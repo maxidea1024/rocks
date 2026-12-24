@@ -228,6 +228,53 @@ TEST(DistanceFieldScene_MaterialsDecideTheRows) {
     CHECK(bench.objects.ObjectOf(0) != NoDistanceFieldObject);
 }
 
+// GPU Scene 행의 표는 객체 번호를 따라가고, 바뀐 행만 다시 올린다.
+TEST(DistanceFieldScene_GpuRowTableFollowsTheObjects) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const RenderInstanceAdd adds[] = {InstanceAddOf(0, TranslationOf(0.0)),
+                                      InstanceAddOf(1, TranslationOf(300.0)),
+                                      InstanceAddOf(2, TranslationOf(600.0))};
+    REQUIRE(bench.Add(adds));
+    const auto matches = [&]() noexcept {
+        const Span<const uint32> table = bench.objects.GpuRowObjects();
+        uint32 listed = 0;
+        for (uint32 gpuRow = 0; gpuRow < table.Size(); ++gpuRow) {
+            if (table[gpuRow] != NoDistanceFieldObject) {
+                ++listed;
+                const uint32 sceneRow = table[gpuRow] < bench.objects.ObjectCount()
+                                            ? bench.objects.SceneRowOf(table[gpuRow])
+                                            : NoGpuSceneRow;
+                if (bench.gpu.GpuRowOf(sceneRow) != gpuRow) {
+                    return false;
+                }
+            }
+        }
+
+        return listed == bench.objects.ObjectCount();
+    };
+    CHECK(matches() && bench.objects.GpuRowObjectsStale());
+    bench.objects.MarkUploaded();
+    CHECK(!bench.objects.GpuRowObjectsStale() && bench.objects.DirtyGpuRowObjects().IsEmpty());
+
+    // 빼면 뺀 행이 비고, 옮겨 온 마지막 객체의 행이 새 번호를 가리킨다.
+    REQUIRE(bench.Remove(0));
+    CHECK(matches());
+    uint32 dirty = 0;
+    for (const ElementRange& range : bench.objects.DirtyGpuRowObjects()) {
+        dirty += range.count;
+    }
+
+    CHECK(dirty == 2);
+    bench.objects.MarkUploaded();
+    REQUIRE(bench.Remove(1));
+    CHECK(matches());
+
+    // 처음부터 다시 훑으면 전체를 올린다.
+    bench.objects.Clear(bench.streaming);
+    CHECK(bench.objects.GpuRowObjects().IsEmpty() && bench.objects.GpuRowObjectsStale());
+}
+
 // 빼면 마지막 객체가 그 자리로 오고, 그 자리만 다시 올린다.
 TEST(DistanceFieldScene_RemovalMovesTheLastObject) {
     Bench bench;

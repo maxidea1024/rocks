@@ -1,5 +1,6 @@
 #include <Renderer/DistanceFieldScene.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/MathUtility.h>
 #include <RenderData/RenderMeshDistanceField.h>
@@ -195,7 +196,8 @@ uint32 DistanceFieldWantedMips(const Box<double>& bounds,
 }
 
 DistanceFieldScene::DistanceFieldScene(Allocator& allocator) noexcept
-    : objects_(allocator), objectOfRow_(allocator), rows_(allocator), dirty_(allocator),
+    : objects_(allocator), objectOfRow_(allocator), objectOfGpuRow_(allocator),
+      dirtyGpuRows_(allocator), rows_(allocator), dirty_(allocator),
       modified_{Array<Box<double>>(allocator), Array<Box<double>>(allocator)},
       refined_{Array<Box<double>>(allocator), Array<Box<double>>(allocator)},
       firstOfAsset_(allocator) {
@@ -224,6 +226,11 @@ Result<void> DistanceFieldScene::Update(const RenderScene& scene, const GpuScene
     }
 
     if (auto built = dirty_.BuildRanges(ObjectCount()); !built) {
+        return built;
+    }
+
+    if (auto built = dirtyGpuRows_.BuildRanges(static_cast<uint32>(objectOfGpuRow_.Size()));
+        !built) {
         return built;
     }
 
@@ -282,6 +289,10 @@ Result<void> DistanceFieldScene::Refresh(const RenderScene& scene, const GpuScen
 
         if (auto marked = dirty_.Mark(index); !marked) {
             return marked;
+        }
+
+        if (auto bound = BindGpuRow(index, gpuRow); !bound) {
+            return bound;
         }
 
         rows_[usize{index} * DistanceFieldObjectFloat4Count + DistanceFieldObjectExtent].w =
@@ -410,6 +421,10 @@ Result<void> DistanceFieldScene::UpdateRow(uint32 row, const RenderScene& scene,
         object.composited = composited;
     }
 
+    if (auto bound = BindGpuRow(index, gpuRow); !bound) {
+        return bound;
+    }
+
     Object& object = objects_[index];
     const bool waits = gpuRow == NoGpuSceneRow;
     waitingGpuRows_ += waits ? 1u : 0u;
@@ -436,6 +451,14 @@ Result<void> DistanceFieldScene::RemoveObject(uint32 object,
         if (auto marked = dirty_.Mark(object); !marked) {
             return marked;
         }
+
+        if (auto marked = dirtyGpuRows_.Mark(objects_[last].gpuRow); !marked) {
+            return marked;
+        }
+    }
+
+    if (auto unbound = BindGpuRow(object, NoGpuSceneRow); !unbound) {
+        return unbound;
     }
 
     if (auto added = AddModified(removed.moving, removed.bounds); !added) {
@@ -451,6 +474,10 @@ Result<void> DistanceFieldScene::RemoveObject(uint32 object,
         objects_[object] = objects_[last];
         LinkAsset(object);
         objectOfRow_[objects_[object].sceneRow] = object;
+        if (const uint32 gpuRow = objects_[object].gpuRow; gpuRow != NoGpuSceneRow) {
+            objectOfGpuRow_[gpuRow] = object;
+        }
+
         for (uint32 at = 0; at < DistanceFieldObjectFloat4Count; ++at) {
             rows_[usize{object} * DistanceFieldObjectFloat4Count + at] =
                 rows_[usize{last} * DistanceFieldObjectFloat4Count + at];
@@ -468,6 +495,10 @@ void DistanceFieldScene::Clear(MeshDistanceFieldStreaming& streaming) noexcept {
         objectOfRow_[object.sceneRow] = NoDistanceFieldObject;
     }
 
+    // 지운 행을 하나씩 적지 않는다(할당에 실패할 수 있다).
+    objectOfGpuRow_.Clear();
+    dirtyGpuRows_.Clear();
+    gpuRowsStale_ = true;
     objects_.Clear();
     rows_.Clear();
     dirty_.Clear();
@@ -479,6 +510,48 @@ void DistanceFieldScene::Clear(MeshDistanceFieldStreaming& streaming) noexcept {
     waitingGpuRows_ = 0;
     scanCursor_ = 0;
     synced_ = false;
+}
+
+Result<void> DistanceFieldScene::BindGpuRow(uint32 object, uint32 gpuRow) noexcept {
+    const uint32 previous = objects_[object].gpuRow;
+    if (previous == gpuRow) {
+        return Result<void>::Success();
+    }
+
+    // 표시와 자리를 먼저 얻는다(실패하면 표가 그대로다).
+    for (const uint32 row : {previous, gpuRow}) {
+        if (row != NoGpuSceneRow) {
+            if (auto marked = dirtyGpuRows_.Mark(row); !marked) {
+                return marked;
+            }
+        }
+    }
+
+    if (gpuRow != NoGpuSceneRow) {
+        if (auto grown = objectOfGpuRow_.TryEnsureCapacity(usize{gpuRow} + 1); !grown) {
+            return grown;
+        }
+
+        // 새 칸의 빈 값도 올린다.
+        while (objectOfGpuRow_.Size() <= gpuRow) {
+            const uint32 added = static_cast<uint32>(objectOfGpuRow_.Size());
+            if (auto marked = dirtyGpuRows_.Mark(added); !marked) {
+                return marked;
+            }
+
+            (void)objectOfGpuRow_.TryPushBack(NoDistanceFieldObject);
+        }
+
+        objectOfGpuRow_[gpuRow] = object;
+    }
+
+    // 그 행을 이미 다른 객체가 받았으면 두다.
+    if (previous != NoGpuSceneRow && objectOfGpuRow_[previous] == object) {
+        objectOfGpuRow_[previous] = NoDistanceFieldObject;
+    }
+
+    objects_[object].gpuRow = gpuRow;
+    return Result<void>::Success();
 }
 
 Result<void> DistanceFieldScene::AddModified(bool moving, const Box<double>& bounds) noexcept {
@@ -580,6 +653,8 @@ void DistanceFieldScene::SetWanted(Object& object, uint32 wanted,
 
 void DistanceFieldScene::MarkUploaded() noexcept {
     dirty_.Clear();
+    dirtyGpuRows_.Clear();
+    gpuRowsStale_ = false;
 }
 
 } // namespace rocks::render

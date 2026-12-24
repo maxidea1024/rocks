@@ -252,6 +252,28 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.feedback.tile_size", "8"));
     REQUIRE(Assign(context, "render.radia.feedback.level_bias", "0.5"));
     REQUIRE(Assign(context, "render.radia.feedback.min_page_hits", "4"));
+    REQUIRE(Assign(context, "render.radia.probe.downsample", "8"));
+    REQUIRE(Assign(context, "render.radia.probe.trace_resolution", "4"));
+    REQUIRE(Assign(context, "render.radia.probe.adaptive", "0"));
+    REQUIRE(Assign(context, "render.radia.probe.adaptive_fraction", "0.25"));
+    REQUIRE(Assign(context, "render.radia.probe.importance_sampling", "0"));
+    REQUIRE(Assign(context, "render.radia.probe.min_trace_pdf", "0.2"));
+    REQUIRE(Assign(context, "render.radia.probe.screen_traces", "0"));
+    REQUIRE(Assign(context, "render.radia.probe.screen_iterations", "20"));
+    REQUIRE(Assign(context, "render.radia.probe.screen_thickness", "0.05"));
+    REQUIRE(Assign(context, "render.radia.probe.history_depth_thickness", "0.01"));
+    REQUIRE(Assign(context, "render.radia.probe.mesh_trace_distance", "90"));
+    REQUIRE(Assign(context, "render.radia.probe.max_ray_intensity", "5"));
+    REQUIRE(Assign(context, "render.radia.probe.spatial_filter", "0"));
+    REQUIRE(Assign(context, "render.radia.probe.spatial_filter.passes", "2"));
+    REQUIRE(Assign(context, "render.radia.probe.spatial_filter.max_hit_angle", "20"));
+    REQUIRE(Assign(context, "render.radia.probe.spatial_filter.position_scale", "500"));
+    REQUIRE(Assign(context, "render.radia.probe.temporal", "0"));
+    REQUIRE(Assign(context, "render.radia.probe.temporal.max_frames", "5"));
+    REQUIRE(Assign(context, "render.radia.probe.temporal.distance_threshold", "0.02"));
+    REQUIRE(Assign(context, "render.radia.probe.temporal.fast_update", "0.5"));
+    REQUIRE(Assign(context, "render.radia.probe.temporal.moving_fraction", "0.2"));
+    REQUIRE(Assign(context, "render.radia.probe.fixed_jitter", "3"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -345,6 +367,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.radiosity = render::RadiaRadiositySettings{false, 16.0f, 2,    8,     2, false, 50.0f,
                                                      10.0f, 3.0f,  6.0f, false, 8, 1};
     radia.feedback = render::RadiaFeedbackSettings{false, 8, 0.5f, 4};
+    radia.probe = render::RadiaProbeSettings{8,     4,     false, 0.25f, false, 0.2f, false, 20,
+                                             0.05f, 0.01f, 90.0f, 5.0f,  false, 2,    20.0f, 500.0f,
+                                             false, 5,     0.02f, 0.5f,  0.2f,  3};
     CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 

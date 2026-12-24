@@ -4,6 +4,8 @@
 #include <Renderer/RadiaSettings.h>
 #include <Renderer/RendererSettings.h>
 
+#include "RadiaProbeCVars.h"
+
 // Radia 장면 설정이다(Docs/Design/Renderer 37.5f절 3.5 — UE r.LumenScene.*). 범위 밖 대입은
 // 거부한다.
 namespace rocks::render {
@@ -349,6 +351,10 @@ constinit CVar<bool> VisualizeFinestPagesVar =
 
 Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
     namespace cvars = radia_cvars_detail;
+    if (auto probe = RegisterRadiaProbeCVars(context); !probe) {
+        return probe;
+    }
+
     return context.Register(
         cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar, cvars::AtlasSizeVar,
         cvars::CapturesPerFrameVar, cvars::CaptureFactorVar, cvars::CaptureMarginVar,
@@ -433,6 +439,7 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.placement.direction = cvars::VisualizeCardDirectionVar.Get();
     settings.visualize.meshTraceDistance = cvars::VisualizeMeshTraceDistanceVar.Get();
     settings.visualize.finestPages = cvars::VisualizeFinestPagesVar.Get();
+    settings.probe = RadiaProbeSettingsFromCVars();
     return settings;
 }
 

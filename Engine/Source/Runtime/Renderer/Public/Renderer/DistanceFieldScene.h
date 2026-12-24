@@ -21,6 +21,8 @@ class RenderScene;
 
 // 거리장 객체가 없다는 마커다.
 inline constexpr uint32 NoDistanceFieldObject = NumericLimits<uint32>::Max();
+// 객체가 GPU Scene 행을 받지 못했다는 마커다(NoGpuSceneRow와 같다).
+inline constexpr uint32 NoDistanceFieldGpuRow = NumericLimits<uint32>::Max();
 // 넣는 객체의 최소 축 배율과 최대 경계 반지름(cm — 이상이면 뺀다)이다(UE).
 inline constexpr double DistanceFieldMinObjectScale = 1.0e-4;
 inline constexpr double DistanceFieldMaxObjectRadius = 100000.0;
@@ -98,6 +100,20 @@ public:
         return dirty_.Ranges();
     }
 
+    // GPU Scene 행 → 객체 번호의 GPU 표(없으면 NoDistanceFieldObject)와, 마지막 MarkUploaded 뒤
+    // 바뀐 행의 구간이다. GpuRowObjectsStale이 참이면 구간이 모자라므로 전체를 올려야 한다.
+    Span<const uint32> GpuRowObjects() const noexcept {
+        return objectOfGpuRow_.View();
+    }
+
+    Span<const ElementRange> DirtyGpuRowObjects() const noexcept {
+        return dirtyGpuRows_.Ranges();
+    }
+
+    bool GpuRowObjectsStale() const noexcept {
+        return gpuRowsStale_;
+    }
+
     void MarkUploaded() noexcept;
 
     // 이번 Update에서 바뀐 자리의 world 상자다. 움직일 수 있는 객체와 아닌 객체를 나눈다. 전체를
@@ -132,6 +148,8 @@ public:
 private:
     struct Object {
         uint32 sceneRow = 0;
+        // GPU Scene 행이다(아직 없으면 NoDistanceFieldGpuRow).
+        uint32 gpuRow = NoDistanceFieldGpuRow;
         uint32 asset = 0;
         uint32 wanted = 1;
         bool moving = false;
@@ -154,6 +172,8 @@ private:
                            MeshDistanceFieldStreaming& streaming,
                            const DistanceFieldSceneInput& input) noexcept;
     Result<void> RemoveObject(uint32 object, MeshDistanceFieldStreaming& streaming) noexcept;
+    // 객체를 GPU Scene 행의 표에 올린다. 오류: 할당 실패.
+    Result<void> BindGpuRow(uint32 object, uint32 gpuRow) noexcept;
     Result<void> AddModified(bool moving, const Box<double>& bounds) noexcept;
     Result<void> ReserveAsset(uint32 asset) noexcept;
     void LinkAsset(uint32 object) noexcept;
@@ -164,6 +184,8 @@ private:
 
     Array<Object> objects_;
     Array<uint32> objectOfRow_;
+    Array<uint32> objectOfGpuRow_;
+    DirtyElementList dirtyGpuRows_;
     Array<shader::ShaderFloat4> rows_;
     DirtyElementList dirty_;
     // 0은 움직이지 않는 객체, 1은 움직일 수 있는 객체다.
@@ -182,6 +204,7 @@ private:
     bool synced_ = false;
     bool everythingChanged_ = false;
     bool refinedEverything_ = false;
+    bool gpuRowsStale_ = true;
 };
 
 // 장면 행이 거리장에 들어가는가다(37.5b절 1·3.2 — 메시에 거리장이 있는지는 보지 않는다).

@@ -1,0 +1,250 @@
+// probe의 광선을 화면의 깊이로 추적한다(엔진 셰이더 타입 RadiaProbeScreenTraceCompute — Docs/Design/Renderer 37.5m절 4, UE
+// LumenScreenProbeTracing.usf ScreenProbeTraceScreenTexturesCS·LumenScreenTracing.ush·HZBTracing.ush). thread 하나가 광선
+// 하나다. 맞으면 지난 프레임의 장면 색을 적고, 아니면 멈춘 거리만 적는다. 그 광선은 RadiaProbeFieldTrace가 잇는다.
+//
+// 단계 L은 한 변이 2^L픽셀인 칸이다. 0은 장면 깊이, 그 위는 가장 가까운 깊이의 HZB에서 mip L − 1이다.
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSky.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
+#include "/Engine/Shared/VelocityLayout.h"
+
+// 칸의 경계를 넘을 때 더 나아가는 거리(픽셀)다.
+static const float RadiaScreenTraceNudge = 0.01;
+// 가까운 평면까지 가지 않게 줄인다.
+static const float RadiaScreenTraceNearScale = 0.95;
+// 화면의 속도가 이 비율(깊이 대비)을 넘으면 움직인 것이다.
+static const float RadiaProbeMovingSpeed = 0.005;
+static const float RadiaProbeMovingMinDepth = 100.0;
+// 두께와 지난 깊이를 견줄 때 잡음으로 허용 오차를 이 사이에서 바꾼다.
+static const float2 RadiaHistoryToleranceRange = float2(0.5, 2.0);
+
+struct RadiaScreenTrace {
+    bool found;
+    // 멈춘 자리까지의 거리(cm)다.
+    float distanceAlong;
+    // 맞은 픽셀과 그 깊이다.
+    float2 pixel;
+    float deviceZ;
+};
+
+// 화면 가장자리 20%에서 0으로 줄어든다.
+float RadiaScreenVignette(float2 uv) {
+    const float2 edge = saturate(abs(uv * 2.0 - 1.0) * 5.0 - 4.0);
+    return saturate(1.0 - dot(edge, edge));
+}
+
+float RadiaClosestDepth(uint2 cell, uint level) {
+    float deviceZ = 0.0;
+    if (level == 0u) {
+        deviceZ = sceneDepth.Load(int3(int2(viewRectMin) + int2(cell), 0));
+    } else {
+        deviceZ = radiaClosestHzb.Load(int3(int2(cell), int(level) - 1));
+    }
+
+    return deviceZ;
+}
+
+// 화면 UV(왼쪽 위가 0)다. 앞에 있지 않은 점은 부르는 쪽이 거른다.
+float2 RadiaScreenUv(float4 clip) {
+    const float2 screen = clip.xy / max(clip.w, 1.0e-6);
+    return float2(screen.x * 0.5 + 0.5, 0.5 - screen.y * 0.5);
+}
+
+RadiaScreenTrace TraceRadiaScreen(float3 start, float3 direction, float maxDistance) {
+    RadiaScreenTrace trace;
+    trace.found = false;
+    trace.distanceAlong = 0.0;
+    trace.pixel = float2(0.0, 0.0);
+    trace.deviceZ = 0.0;
+
+    // 카메라 쪽으로 오는 광선은 가까운 평면 앞에서 끝낸다.
+    const float startDepth = mul(float4(start, 1.0), translatedWorldToView).z;
+    const float towardCamera = -mul(float4(direction, 0.0), translatedWorldToView).z;
+    float reach = maxDistance;
+    if (towardCamera > 0.0) {
+        reach = min(reach, max(startDepth - nearPlane, 0.0) * RadiaScreenTraceNearScale / max(towardCamera, 1.0e-6));
+    }
+
+    const float4 clipStart = mul(float4(start, 1.0), translatedWorldToClip);
+    const float4 clipEnd = mul(float4(start + direction * reach, 1.0), translatedWorldToClip);
+    const float3 first = float3(RadiaScreenUv(clipStart) * renderSize, clipStart.z / max(clipStart.w, 1.0e-6));
+    const float3 last = float3(RadiaScreenUv(clipEnd) * renderSize, clipEnd.z / max(clipEnd.w, 1.0e-6));
+    const float3 along = last - first;
+    const bool inside = all(first.xy >= 0.0) && all(first.xy < renderSize) && startDepth > 0.0 && reach > 0.0;
+    if (inside) {
+        // 축과 나란한 광선은 아주 작은 기울기로 본다.
+        const float3 safe = float3(abs(along.x) < 1.0e-6 ? 1.0e-6 : along.x, abs(along.y) < 1.0e-6 ? 1.0e-6 : along.y,
+                                   abs(along.z) < 1.0e-12 ? 1.0e-12 : along.z);
+        const float3 inverse = 1.0 / safe;
+        const float2 forward = float2(safe.x > 0.0 ? 1.0 : 0.0, safe.y > 0.0 ? 1.0 : 0.0);
+        const float2 nudge = (forward * 2.0 - 1.0) * RadiaScreenTraceNudge;
+        // 화면을 나가는 때다.
+        const float2 leave = (forward * renderSize - first.xy) * inverse.xy;
+        const float ending = saturate(min(leave.x, leave.y));
+        uint width = 0u;
+        uint height = 0u;
+        radiaClosestHzb.GetDimensions(width, height);
+        const uint lastLevel = max(firstbithigh(max(width, height)), 1u);
+
+        float time = 0.0;
+        // 마지막으로 표면 앞에 있던 때다.
+        float visible = 0.0;
+        uint level = 1u;
+        bool stopped = false;
+        [loop]
+        for (uint stepIndex = 0u; stepIndex < RadiaProbeRoot.probeControl.z && time < ending && !stopped;
+             ++stepIndex) {
+            const float2 at = clamp(first.xy + along.xy * time + nudge, float2(0.0, 0.0), renderSize - 0.5);
+            const float rayZ = first.z + along.z * time;
+            const float cellSize = float(1u << level);
+            const uint2 cell = uint2(at / cellSize);
+            const float2 crossing = ((float2(cell) + forward) * cellSize + nudge - first.xy) * inverse.xy;
+            const float nextCell = max(min(crossing.x, crossing.y), time);
+            const float surfaceZ = RadiaClosestDepth(cell, level);
+            // reversed-Z라 큰 쪽이 앞이다.
+            if (rayZ > surfaceZ) {
+                visible = time;
+                const float surfaceTime = (surfaceZ - first.z) * inverse.z;
+                if (safe.z < 0.0 && surfaceTime < nextCell) {
+                    time = max(surfaceTime, time);
+                    if (level == 0u) {
+                        trace.found = true;
+                        trace.deviceZ = surfaceZ;
+                        stopped = true;
+                    } else {
+                        --level;
+                    }
+                } else {
+                    time = nextCell;
+                    level = min(level + 1u, lastLevel);
+                }
+            } else if (level > 0u) {
+                --level;
+            } else {
+                // 물체의 두께 안이면 맞은 것이고, 더 뒤면 그 물체의 뒤로 들어간 것이라 알 수 없다.
+                const float rayDepth = ConvertFromDeviceZ(rayZ);
+                const float behind = rayDepth - ConvertFromDeviceZ(surfaceZ);
+                trace.found = behind < RadiaProbeRoot.probeScreen.x * rayDepth;
+                trace.deviceZ = surfaceZ;
+                stopped = true;
+            }
+        }
+
+        if (!stopped) {
+            visible = min(time, ending);
+        }
+
+        // 화면에서 나아간 비율을 거리로 바꾼다. 원근에서는 clip w의 역수가 고르게 바뀐다.
+        const float reached = trace.found ? time : visible;
+        const float weighted = reached * clipStart.w;
+        trace.distanceAlong = reach * saturate(weighted / max((1.0 - reached) * clipEnd.w + weighted, 1.0e-6));
+        trace.pixel = clamp(first.xy + along.xy * reached + nudge, float2(0.0, 0.0), renderSize - 0.5);
+    }
+
+    return trace;
+}
+
+// 표면이 스스로 움직인 거리(cm)다. 카메라가 움직인 몫은 뺀다. 지난 화면의 자리도 돌려준다.
+float RadiaScreenMotion(float2 pixel, float3 position, float depth, out float2 previousUv) {
+    const float3 moved =
+        position + ((cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow));
+    const float4 clip = mul(float4(moved, 1.0), prevTranslatedWorldToClipNoJitter);
+    const float2 stillUv = RadiaScreenUv(clip);
+    previousUv = clip.w > 0.0 ? stillUv : float2(-1.0, -1.0);
+    float motion = 0.0;
+    if (RadiaProbeHas(RadiaProbeFlagVelocity)) {
+        const float2 velocity = sceneVelocity.Load(int3(int2(viewRectMin + pixel), 0)).xy;
+        if (velocity.x < VelocityNotWrittenMarker) {
+            const float2 currentUv =
+                RadiaScreenUv(mul(float4(position, 1.0), translatedWorldToClipNoJitter));
+            previousUv = currentUv + velocity;
+            const float scale = viewToClip[3][3] >= 1.0 ? 1.0 : depth;
+            motion = length((previousUv - stillUv) * 2.0 * float2(1.0 / viewToClip[0][0], 1.0 / viewToClip[1][1])) *
+                     scale;
+        }
+    }
+
+    return motion;
+}
+
+// 맞은 표면의 밝기다. 지난 화면에서 같은 표면을 찾지 못하면 거짓이다.
+bool ReadRadiaPreviousScene(float3 position, float2 pixel, float2 previousUv, float noise, out float3 radiance) {
+    radiance = float3(0.0, 0.0, 0.0);
+    bool found = false;
+    const float vignette = min(RadiaScreenVignette(pixel * invRenderSize), RadiaScreenVignette(previousUv));
+    if (all(previousUv >= 0.0) && all(previousUv < 1.0) && vignette > noise) {
+        const float3 moved =
+            position + ((cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow));
+        const float expected = mul(float4(moved, 1.0), prevTranslatedWorldToView).z;
+        uint width = 0u;
+        uint height = 0u;
+        radiaPreviousSceneDepth.GetDimensions(width, height);
+        const float stored = radiaPreviousSceneDepth.Load(int3(int2(previousUv * float2(float(width), float(height))), 0));
+        const float tolerance = RadiaProbeRoot.probeScreen.y *
+                                lerp(RadiaHistoryToleranceRange.x, RadiaHistoryToleranceRange.y, noise);
+        if (stored > 0.0 && abs(stored - expected) < tolerance * expected) {
+            const float4 placed = RadiaProbeRoot.probePreviousColor;
+            const float3 color =
+                radiaPreviousSceneColor.SampleLevel(radiaPreviousSceneColorSampler, previousUv * placed.xy + placed.zw, 0.0)
+                    .rgb;
+            // 유한하지 않은 값과 음수는 0이다.
+            radiance = -min(-color, 0.0) * RadiaProbeRoot.probeScale.y;
+            found = true;
+        }
+    }
+
+    return found;
+}
+
+[numthreads(64, 1, 1)]
+void RadiaProbeScreenTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint side = RadiaProbeRoot.probeTrace.x;
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    const uint index = number / (side * side);
+    const uint count = min(radiaProbeCounts.Load(0u), RadiaProbeRoot.probeControl.x);
+    if (index < count) {
+        const uint slot = number % (side * side);
+        const uint2 probeAtlas = RadiaProbeAtlasOf(index);
+        const uint2 texel = probeAtlas * side + uint2(slot % side, slot / side);
+        const float4 probe = radiaProbePosition.Load(int3(int2(probeAtlas), 0));
+        RadiaProbeHit hit;
+        hit.distanceAlong = 0.0;
+        // 표면이 없는 probe의 광선은 끝난 것으로 적어 뒤 pass가 건너뛰게 한다.
+        hit.found = probe.w <= 0.0;
+        hit.moving = false;
+        float3 radiance = float3(0.0, 0.0, 0.0);
+        if (!hit.found && RadiaProbeHas(RadiaProbeFlagPreviousScene) && RadiaProbeRoot.probeControl.z != 0u) {
+            const RadiaProbeNormal facing =
+                DecodeRadiaProbeNormal(radiaProbeNormal.Load(int3(int2(probeAtlas), 0)));
+            const float3 direction = RadiaProbeRayDirection(
+                UnpackRadiaProbeRay(radiaProbeRayInfo.Load(int3(int2(texel), 0))), RadiaProbeRayOffset(probeAtlas));
+            const float2 pixel = float2(UnpackRadiaProbePair(radiaProbePixels.Load(index * 4u)));
+            // 픽셀 하나의 크기만큼 표면에서 띄운다.
+            const float2 center = viewRectMin + pixel + 0.5;
+            const float3 corner = ScreenToTranslatedWorld(center + 0.5, ConvertToDeviceZ(probe.w));
+            const float bias = 2.0 * abs(dot(corner - probe.xyz, facing.normal)) + 1.0e-4 * probe.w;
+            const RadiaScreenTrace trace =
+                TraceRadiaScreen(probe.xyz + facing.normal * bias, direction, RadiaProbeRoot.probeScreen.z);
+            hit.distanceAlong = trace.distanceAlong;
+            // 잎 사이의 화면 추적은 잎 자신에 걸리므로 거리장에 맡긴다.
+            if (trace.found && !LoadRadiaProbeSurface(uint2(trace.pixel)).foliage) {
+                const float2 hitScreen = viewRectMin + trace.pixel;
+                const float3 position = ScreenToTranslatedWorld(hitScreen, trace.deviceZ);
+                const float depth = ConvertFromDeviceZ(trace.deviceZ);
+                float2 previousUv;
+                float2 ownPreviousUv;
+                const float speed = RadiaScreenMotion(trace.pixel, position, depth, previousUv);
+                const float ownSpeed = RadiaScreenMotion(pixel, probe.xyz, probe.w, ownPreviousUv);
+                const float noise = BlueNoiseScalar(radiaProbeNoise, texel, RadiaProbeRoot.probeTrace.w);
+                if (ReadRadiaPreviousScene(position, trace.pixel, previousUv, noise, radiance)) {
+                    hit.found = true;
+                    hit.moving = abs(speed - ownSpeed) / max(probe.w, RadiaProbeMovingMinDepth) > RadiaProbeMovingSpeed;
+                    radiance += RadiaProbeSkyLeak(direction, trace.distanceAlong);
+                }
+            }
+        }
+
+        radiaProbeRadianceTarget[texel] = float4(radiance, 0.0);
+        radiaProbeHitsTarget[texel] = PackRadiaProbeHit(hit);
+    }
+}

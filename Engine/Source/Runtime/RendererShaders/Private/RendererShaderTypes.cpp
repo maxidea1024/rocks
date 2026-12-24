@@ -19,6 +19,7 @@
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
 #include "RadiaLightingShaderTypeDescs.h"
+#include "RadiaProbeShaderTypeDescs.h"
 #include "RadiaShaderTypeDescs.h"
 #include "RoughRefractionShaderTypeDescs.h"
 #include "SuperResolutionShaderTypeDescs.h"
@@ -3340,6 +3341,14 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &radia::RadiosityFilterComputeDesc,
     &radia::RadiosityProbesComputeDesc,
     &radia::RadiosityIntegrateComputeDesc,
+    // Radia 화면 probe(37.5m절 RD6a)다.
+    &radia::ProbePlaceComputeDesc,
+    &radia::ProbeAdaptiveComputeDesc,
+    &radia::ProbeArgumentsComputeDesc,
+    &radia::ProbeRaysComputeDesc,
+    &radia::ProbeScreenTraceComputeDesc,
+    &radia::ProbeCompactComputeDesc,
+    &radia::ProbeFieldTraceComputeDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

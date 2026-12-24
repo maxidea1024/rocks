@@ -322,6 +322,10 @@ float4 ProbeEncodingFloat(uint f, uint s, uint c) {
             result = float4(DecodeHemiOctahedral(EncodeHemiOctahedral(upper)), 0.0);
         } else if (s == 3u) {
             result = float4(ReconstructNormalZ(ProbeVector(c, 3u).xy * 0.75), 0.0);
+        } else if (s == 5u) {
+            result = float4(DecodeEqualAreaOctahedral(float2(ProbeUnit(c, 4u), ProbeUnit(c, 5u))), 0.0);
+        } else if (s == 6u) {
+            result = float4(DecodeEqualAreaOctahedral(EncodeEqualAreaOctahedral(n)), 0.0);
         } else {
             const uint quantizeBits = Probe.control.w & 0x1fu;
             const uint2 code = uint2(ProbeBits(c, 4u), ProbeBits(c, 5u)) & ((1u << quantizeBits) - 1u);

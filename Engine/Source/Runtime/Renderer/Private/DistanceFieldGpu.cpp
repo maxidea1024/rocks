@@ -37,7 +37,8 @@ constexpr uint32 DistanceFieldAtlasSide = DistanceFieldAtlasBricksPerAxis * Dist
 static_assert(DistanceFieldAtlasBricksPerAxis == MeshDistanceFieldAtlasBricksPerAxis &&
                   DistanceFieldBrickSize == RenderMeshDistanceFieldBrickSize &&
                   DistanceFieldUniqueBrickSize == RenderMeshDistanceFieldUniqueBrickSize &&
-                  DistanceFieldEmptyBrick == RenderMeshDistanceFieldEmptyBrick,
+                  DistanceFieldEmptyBrick == RenderMeshDistanceFieldEmptyBrick &&
+                  DistanceFieldNoObject == NoDistanceFieldObject,
               "the shader layout must match the CPU distance field constants");
 
 graphics::PipelineBindingNames DistanceFieldUploadBindingNames() noexcept {
@@ -211,13 +212,26 @@ Result<void> DistanceFieldGpu::Prepare(const SceneGpuFrame& frame, RendererDista
         return uploaded;
     }
 
+    SceneTableContents gpuRows;
+    gpuRows.bytes = engine_compute::BytesOf(objects->GpuRowObjects());
+    gpuRows.dirty = objects->DirtyGpuRowObjects();
+    gpuRows.strideBytes = sizeof(uint32);
+    gpuRows.format = graphics::PixelFormat::R32Uint;
+    gpuRows.name = "DistanceFieldGpuRowObjects";
+    gpuRows.all = objects->GpuRowObjectsStale();
+    if (auto uploaded = entry->gpuRowObjects.Update(frame, *allocator_, gpuRows); !uploaded) {
+        return uploaded;
+    }
+
     objects->MarkUploaded();
     auto view = entry->objects.Import(frame, upload);
-    if (!view) {
-        return Result<void>::Failure(view.Error());
+    auto gpuRowView = entry->gpuRowObjects.Import(frame, gpuRows);
+    if (!view || !gpuRowView) {
+        return Result<void>::Failure(!view ? view.Error() : gpuRowView.Error());
     }
 
     entry->view = view.Value();
+    entry->gpuRowView = gpuRowView.Value();
     entry->objectCount = objects->ObjectCount();
     entry->preparedFrame = frame.number;
     return shared;
@@ -414,6 +428,7 @@ bool DistanceFieldGpu::FindBinding(RenderSceneId scene, DistanceFieldBinding& ou
             out.indirection = graphIndirection_;
             out.atlas = graphAtlas_;
             out.objectCount = entry.objectCount;
+            out.gpuRowObjects = entry.gpuRowView;
             return true;
         }
     }
@@ -482,6 +497,7 @@ void DistanceFieldGpu::RemoveScene(RenderSceneId scene, Array<RenderHandle>& ret
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index].scene == scene) {
             scenes_[index].objects.Release(retired, "DistanceFieldObjects");
+            scenes_[index].gpuRowObjects.Release(retired, "DistanceFieldGpuRowObjects");
             (void)scenes_.TryRemoveAt(index);
             return;
         }
@@ -491,6 +507,7 @@ void DistanceFieldGpu::RemoveScene(RenderSceneId scene, Array<RenderHandle>& ret
 void DistanceFieldGpu::Release(Array<RenderHandle>& retired) noexcept {
     for (SceneEntry& entry : scenes_) {
         entry.objects.Release(retired, "DistanceFieldObjects");
+        entry.gpuRowObjects.Release(retired, "DistanceFieldGpuRowObjects");
     }
 
     scenes_.Clear();

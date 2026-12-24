@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Renderer/RadiaProbeSettings.h>
 
 namespace rocks::render {
 
@@ -169,6 +170,7 @@ struct RadiaSettings {
     RadiaLightingSettings lighting{};
     RadiaRadiositySettings radiosity{};
     RadiaFeedbackSettings feedback{};
+    RadiaProbeSettings probe{};
 
     bool operator==(const RadiaSettings&) const noexcept = default;
 };

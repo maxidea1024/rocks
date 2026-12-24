@@ -1,0 +1,106 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
+#include <RenderGraph/Parameters/GraphBufferUavParameter.h>
+#include <RenderGraph/Parameters/GraphTextureParameter.h>
+#include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
+#include <RenderGraph/Parameters/GraphTextureUavParameter.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+#include <ShaderCore/ShaderResourceTypes.h>
+
+// Radia 화면 probe pass의 상수와 자원이다(Docs/Design/Renderer 37.5m절). 빌드가
+// RadiaProbeShaderParameters.shaderparams.h(생성 표)와
+// /Engine/Generated/RendererShaders/<구조체 이름>.rsh(생성 HLSL)를 만든다. 배치는
+// Shared/RadiaProbeLayout.h이고 채우는 쪽은 Renderer/RadiaProbeGpu다.
+namespace rocks::render {
+
+// probe를 놓고 추적하는 CS들의 자원이다(엔진 타입 RadiaProbePlaceCompute·
+// RadiaProbeAdaptiveCompute·RadiaProbeArgumentsCompute·RadiaProbeRaysCompute·
+// RadiaProbeScreenTraceCompute·RadiaProbeCompactCompute·RadiaProbeFieldTraceCompute — 4절). CS마다
+// 저마다 일부만 쓴다. 이름이 …Target인 것은 앞의 같은 자원을 쓰는 view다. 장면 색의 짝 샘플러는
+// bilinear clamp, surface cache 둘은 point clamp, 거리장은 bilinear clamp다.
+ROCKS_SHADER_PARAMETERS(Name = "RadiaProbe")
+struct alignas(16) RadiaProbeParameters {
+    // 화면의 표면이다. Forward+에는 GBuffer가 없다(RadiaProbeFlagGBuffer가 꺼져 있다).
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> gbufferA;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> gbufferB;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> sceneVelocity;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaClosestHzb;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaProbeNoise;
+    // 놓은 probe다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaProbePosition;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaProbeNormal;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaProbeCounts;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaProbePixels;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<uint32>> radiaProbeRayInfo;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<uint32>> radiaProbeHits;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaRemainingCounts;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaRemainingRays;
+    // 지난 프레임의 것이다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>>
+        radiaPreviousProbePosition;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>>
+        radiaPreviousProbeRadiance;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaPreviousSceneColor;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaPreviousSceneDepth;
+    // 거리장과 surface cache, 하늘이다. distanceFieldObjectRows는 GPU Scene 행 → 객체 번호다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldIndirection;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldObjectRows;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> globalDistanceFieldClipmaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageTable;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldPageAtlas;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldCoverageAtlas;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldMip;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCards;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaMeshCards;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint2>> radiaPages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> radiaCardPages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> radiaInstances;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceValues;
+    GraphTextureParameter<shader::ShaderTextureCube<>> radiaSkyCube;
+    // 쓰는 것이다.
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
+        radiaProbePositionTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        radiaProbeNormalTarget;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaProbeCountsTarget;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaProbePixelsTarget;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaProbeHeadersTarget;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaProbeArgumentsTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        radiaProbeRayInfoTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        radiaProbeRadianceTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        radiaProbeHitsTarget;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaRemainingCountsTarget;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaRemainingRaysTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        radiaFeedbackTarget;
+};
+
+// 그 상수다(128 byte — 뜻은 Radia/RadiaProbeCommon.rsh).
+ROCKS_SHADER_PARAMETERS(Name = "RadiaProbeRoot", RootConstants)
+struct alignas(16) RadiaProbeConstants {
+    shader::ShaderUint4 probeGrid;
+    shader::ShaderUint4 probeTrace;
+    shader::ShaderUint4 probeControl;
+    shader::ShaderFloat4 probeScreen;
+    shader::ShaderFloat4 probePreviousColor;
+    shader::ShaderFloat4 probeField;
+    shader::ShaderUint4 probeFeedback;
+    shader::ShaderFloat4 probeScale;
+};
+
+} // namespace rocks::render

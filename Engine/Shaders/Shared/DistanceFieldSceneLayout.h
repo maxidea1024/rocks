@@ -51,6 +51,9 @@ ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectDrawDistance = 10;
 ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectVolumeScale = 11;
 ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectFloat4Count = 12;
 
+// ---- 장면 행 → 객체 번호의 표: 거리장 객체가 없는 행의 값이다 ----
+ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldNoObject = ~0u;
+
 // ---- 객체 플래그(UE와 같은 값, 4는 비어 있다) ----
 // 자주 움직인다(움직일 수 있는 인스턴스).
 ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectOftenMoving = 1u;

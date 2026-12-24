@@ -1,0 +1,187 @@
+// probe마다 어느 칸으로 광선을 쏠지 정한다(엔진 셰이더 타입 RadiaProbeRaysCompute — Docs/Design/Renderer 37.5m절 4, UE
+// LumenScreenProbeImportanceSampling.usf). 묶음 하나가 probe 하나다. 칸의 확률은 둘레 표면의 cosine과 지난 프레임에 그
+// 칸에서 온 밝기의 곱이다. 확률이 작은 칸 셋을 버릴 때마다 가장 큰 칸 하나를 넷으로 쪼갠다.
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+#include "/Engine/Private/Radia/RadiaProbeInterpolation.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
+
+#define RADIA_PROBE_RAY_THREADS 64u
+// 둘레에서 법선을 읽는 자리의 한 변이다.
+#define RADIA_PROBE_NORMALS_SIDE 8u
+
+// 지난 프레임의 probe가 같은 표면이라고 볼 무게다.
+static const float RadiaProbePreviousMinWeight = 0.1;
+
+// xyz는 법선, w는 무게다.
+groupshared float4 groupNormals[RADIA_PROBE_RAY_THREADS];
+// 칸마다의 cosine 평균과 지난 밝기, 그 둘로 구한 확률(평균 1)과 확률의 순서로 놓은 칸이다.
+groupshared float2 groupFactors[RadiaProbeMaxRays];
+groupshared float groupChance[RadiaProbeMaxRays];
+groupshared uint groupOrder[RadiaProbeMaxRays];
+
+// 지난 프레임의 이웃 probe 넷이다.
+struct RadiaPreviousProbes {
+    uint2 tiles[4];
+    float4 weights;
+    float total;
+};
+
+RadiaPreviousProbes FindRadiaPreviousProbes(float4 probe) {
+    RadiaPreviousProbes previous;
+    [unroll]
+    for (uint clearIndex = 0u; clearIndex < 4u; ++clearIndex) {
+        previous.tiles[clearIndex] = uint2(0u, 0u);
+    }
+
+    previous.weights = float4(0.0, 0.0, 0.0, 0.0);
+    if (RadiaProbeHas(RadiaProbeFlagPreviousProbes) && probe.w > 0.0) {
+        const float3 moved =
+            probe.xyz + ((cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow));
+        const float4 clip = mul(float4(moved, 1.0), prevTranslatedWorldToClipNoJitter);
+        const float2 screen = clip.xy / max(clip.w, 1.0e-3);
+        const float2 uv = float2(screen.x * 0.5 + 0.5, 0.5 - screen.y * 0.5);
+        const float2 grid = float2(RadiaProbeRoot.probeGrid.xy);
+        const float2 at = uv * renderSize / float(RadiaProbeRoot.probeGrid.w) - 0.5;
+        const float2 tile = clamp(floor(at), float2(0.0, 0.0), max(grid - 2.0, 0.0));
+        if (clip.w > 0.0 && all(uv >= 0.0) && all(uv <= 1.0)) {
+            [unroll]
+            for (uint corner = 0u; corner < 4u; ++corner) {
+                const uint2 number =
+                    min(uint2(tile) + uint2(corner & 1u, corner >> 1u), RadiaProbeRoot.probeGrid.xy - 1u);
+                const float4 found = radiaPreviousProbePosition.Load(int3(int2(number), 0));
+                const float away = length(found.xyz - moved) / max(probe.w, 1.0e-3);
+                const float weight = found.w > 0.0 ? exp2(-RadiaProbePlaneScale * away * away) : 0.0;
+                previous.tiles[corner] = number;
+                previous.weights[corner] = weight > RadiaProbePreviousMinWeight ? weight : 0.0;
+            }
+        }
+    }
+
+    previous.total = dot(previous.weights, float4(1.0, 1.0, 1.0, 1.0));
+    return previous;
+}
+
+[numthreads(64, 1, 1)]
+void RadiaProbeRaysCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapLinearGroupId(groupId);
+    const uint2 probeAtlas = RadiaProbeAtlasOf(index);
+    const float4 probe = radiaProbePosition.Load(int3(int2(probeAtlas), 0));
+    const RadiaProbeNormal facing = DecodeRadiaProbeNormal(radiaProbeNormal.Load(int3(int2(probeAtlas), 0)));
+    const uint side = RadiaProbeRoot.probeTrace.x;
+    const uint rayCount = min(side * side, RadiaProbeMaxRays);
+
+    // 첫 자리는 probe 자신이라 무게의 합이 0이 되지 않는다.
+    float4 around = float4(facing.normal, 1.0);
+    if (groupIndex != 0u) {
+        const float spacing = float(RadiaProbeRoot.probeGrid.w) / float(RADIA_PROBE_NORMALS_SIDE);
+        const float2 cell =
+            float2(float(groupIndex % RADIA_PROBE_NORMALS_SIDE), float(groupIndex / RADIA_PROBE_NORMALS_SIDE));
+        const float2 center = float2(UnpackRadiaProbePair(radiaProbePixels.Load(index * 4u)));
+        const float2 pixel = clamp(floor(center + (cell - 3.5) * spacing + 0.5), float2(0.0, 0.0), renderSize - 1.0);
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(uint2(pixel));
+        const float weight = surface.valid ? RadiaProbePlaneWeight(probe, surface.position, facing.normal,
+                                                                   surface.depth, RadiaProbePlaneScale)
+                                           : 0.0;
+        around = float4(surface.normal, weight);
+    }
+
+    groupNormals[groupIndex] = around;
+    GroupMemoryBarrierWithGroupSync();
+
+    const RadiaPreviousProbes previous = FindRadiaPreviousProbes(probe);
+    uint ray = 0u;
+    [loop]
+    for (ray = groupIndex; ray < rayCount; ray += RADIA_PROBE_RAY_THREADS) {
+        RadiaProbeRay whole;
+        whole.cell = uint2(ray % side, ray / side);
+        whole.level = 0u;
+        const float3 direction = RadiaProbeRayDirection(whole, float2(0.5, 0.5));
+        float2 cosine = float2(0.0, 0.0);
+        [loop]
+        for (uint neighbor = 0u; neighbor < RADIA_PROBE_RAY_THREADS; ++neighbor) {
+            const float4 surface = groupNormals[neighbor];
+            const float along = dot(surface.xyz, direction);
+            cosine += float2(facing.foliage ? abs(along) : saturate(along), 1.0) * surface.w;
+        }
+
+        float lighting = 1.0;
+        if (previous.total > 0.0) {
+            lighting = 0.0;
+            [unroll]
+            for (uint corner = 0u; corner < 4u; ++corner) {
+                const uint2 texel = previous.tiles[corner] * side + whole.cell;
+                const float3 radiance = radiaPreviousProbeRadiance.Load(int3(int2(texel), 0)).rgb;
+                lighting += Luminance(radiance) * previous.weights[corner] / max(previous.total, 1.0e-6);
+            }
+        }
+
+        groupFactors[ray] = float2(cosine.x / max(cosine.y, 1.0e-6), lighting);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    // 지난 밝기가 모두 0이면 cosine만 쓴다.
+    float2 total = float2(0.0, 0.0);
+    [loop]
+    for (ray = 0u; ray < rayCount; ++ray) {
+        const float2 factors = groupFactors[ray];
+        total += float2(factors.x * factors.y, factors.x);
+    }
+
+    const bool lit = total.x > 1.0e-8 * total.y;
+    const float average = max(lit ? total.x : total.y, 1.0e-20) / float(rayCount);
+    [loop]
+    for (ray = groupIndex; ray < rayCount; ray += RADIA_PROBE_RAY_THREADS) {
+        const float2 factors = groupFactors[ray];
+        groupChance[ray] = factors.x * (lit ? factors.y : 1.0) / average;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    [loop]
+    for (ray = groupIndex; ray < rayCount; ray += RADIA_PROBE_RAY_THREADS) {
+        const float chance = groupChance[ray];
+        uint rank = 0u;
+        [loop]
+        for (uint against = 0u; against < rayCount; ++against) {
+            const float compared = groupChance[against];
+            rank += (compared < chance || (compared == chance && against < ray)) ? 1u : 0u;
+        }
+
+        groupOrder[min(rank, RadiaProbeMaxRays - 1u)] = ray;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    uint dropped = 0u;
+    if (RadiaProbeHas(RadiaProbeFlagImportance)) {
+        [loop]
+        for (ray = 0u; ray < rayCount; ++ray) {
+            dropped += groupChance[ray] < RadiaProbeRoot.probeScreen.w ? 1u : 0u;
+        }
+    }
+
+    const uint split = min(dropped / 3u, rayCount / 4u);
+    [loop]
+    for (ray = groupIndex; ray < rayCount; ray += RADIA_PROBE_RAY_THREADS) {
+        const uint slot = groupOrder[ray];
+        uint source = slot;
+        uint piece = 0u;
+        bool finer = ray >= rayCount - split;
+        if (ray < split * 3u) {
+            source = groupOrder[rayCount - 1u - ray / 3u];
+            piece = ray % 3u + 1u;
+            finer = true;
+        }
+
+        RadiaProbeRay chosen;
+        chosen.cell = uint2(source % side, source / side);
+        chosen.level = finer ? 1u : 0u;
+        if (finer) {
+            chosen.cell = chosen.cell * 2u + uint2(piece & 1u, piece >> 1u);
+        }
+
+        const uint2 texel = probeAtlas * side + uint2(slot % side, slot / side);
+        radiaProbeRayInfoTarget[texel] = PackRadiaProbeRay(chosen);
+    }
+}

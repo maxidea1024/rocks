@@ -53,6 +53,8 @@ struct DistanceFieldBinding {
     GraphBufferView indirection;
     GraphTexture atlas;
     uint32 objectCount = 0;
+    // GPU Scene 행 → 객체 번호다(37.5m절 RDD96). 전역 거리장의 객체 격자에서 객체를 찾을 때 쓴다.
+    GraphBufferView gpuRowObjects;
 };
 
 // 거리장의 GPU 자원이다(37.5b절 3.4): 렌더러에 하나인 atlas·에셋 표·칸 값과, 장면마다의 객체 표를
@@ -111,7 +113,9 @@ private:
     struct SceneEntry {
         RenderSceneId scene;
         SceneTableBuffer objects;
+        SceneTableBuffer gpuRowObjects;
         GraphBufferView view;
+        GraphBufferView gpuRowView;
         uint32 objectCount = 0;
         uint64 preparedFrame = NumericLimits<uint64>::Max();
     };

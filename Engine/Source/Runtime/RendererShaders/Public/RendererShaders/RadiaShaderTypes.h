@@ -64,6 +64,18 @@ ROCKS_SHADER_TYPE_NAME(RadiaShadowObjectsComputeType, "RadiaShadowObjectsCompute
 ROCKS_SHADER_TYPE_NAME(RadiaShadowTilesComputeType, "RadiaShadowTilesCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaShadowOffsetsComputeType, "RadiaShadowOffsetsCompute");
 
+// 화면 probe의 배치와 추적이다(37.5m절 4): 타일마다 놓기, 더 놓기, 간접 인자, 광선 고르기, 화면
+// 추적, 남은 광선 모으기, 거리장 추적.
+ROCKS_SHADER_TYPE_NAME(RadiaProbePlaceComputeType, "RadiaProbePlaceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaProbeAdaptiveComputeType, "RadiaProbeAdaptiveCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaProbeArgumentsComputeType, "RadiaProbeArgumentsCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaProbeRaysComputeType, "RadiaProbeRaysCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaProbeScreenTraceComputeType, "RadiaProbeScreenTraceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaProbeCompactComputeType, "RadiaProbeCompactCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaProbeFieldTraceComputeType, "RadiaProbeFieldTraceCompute");
+// RadiaProbePlaceCompute가 더 놓은 probe를 적는가다(0·1).
+inline constexpr char RadiaProbeExtraDimension[] = "RADIA_PROBE_EXTRA";
+
 // 버퍼와 쓰기 텍스처의 이름이다(PipelineBindingNames에 적는다).
 inline constexpr char RadiaCardsName[] = "radiaCards";
 inline constexpr char RadiaMeshCardsName[] = "radiaMeshCards";
@@ -111,5 +123,21 @@ inline constexpr char RadiosityBlueTargetName[] = "radiosityBlueTarget";
 inline constexpr char RadiaIndirectUpdateTargetName[] = "radiaIndirectUpdateTarget";
 inline constexpr char RadiaVisualizeOutputName[] = "radiaVisualizeOutput";
 inline constexpr char RadiaFeedbackTargetName[] = "radiaFeedbackTarget";
+inline constexpr char RadiaProbeCountsName[] = "radiaProbeCounts";
+inline constexpr char RadiaProbePixelsName[] = "radiaProbePixels";
+inline constexpr char RadiaRemainingCountsName[] = "radiaRemainingCounts";
+inline constexpr char RadiaRemainingRaysName[] = "radiaRemainingRays";
+inline constexpr char DistanceFieldObjectRowsName[] = "distanceFieldObjectRows";
+inline constexpr char RadiaProbePositionTargetName[] = "radiaProbePositionTarget";
+inline constexpr char RadiaProbeNormalTargetName[] = "radiaProbeNormalTarget";
+inline constexpr char RadiaProbeCountsTargetName[] = "radiaProbeCountsTarget";
+inline constexpr char RadiaProbePixelsTargetName[] = "radiaProbePixelsTarget";
+inline constexpr char RadiaProbeHeadersTargetName[] = "radiaProbeHeadersTarget";
+inline constexpr char RadiaProbeArgumentsTargetName[] = "radiaProbeArgumentsTarget";
+inline constexpr char RadiaProbeRayInfoTargetName[] = "radiaProbeRayInfoTarget";
+inline constexpr char RadiaProbeRadianceTargetName[] = "radiaProbeRadianceTarget";
+inline constexpr char RadiaProbeHitsTargetName[] = "radiaProbeHitsTarget";
+inline constexpr char RadiaRemainingCountsTargetName[] = "radiaRemainingCountsTarget";
+inline constexpr char RadiaRemainingRaysTargetName[] = "radiaRemainingRaysTarget";
 
 } // namespace rocks::render
