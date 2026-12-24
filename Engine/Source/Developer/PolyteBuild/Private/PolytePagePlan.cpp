@@ -17,6 +17,7 @@ constexpr uint32 RootPageKb = PolyteRootPageWords / 256;
 constexpr uint32 MortonBits = 10;
 
 struct GroupOrder {
+    bool root = false;
     uint32 level = 0;
     uint32 place = 0;
     uint32 group = 0;
@@ -30,8 +31,8 @@ uint32 SpreadBits(uint32 value) noexcept {
     return (value | (value << 2)) & 0x09249249u;
 }
 
-// 거친 묶음이 먼저이고 한 단계 안에서는 Morton 차례다. 단계마다 방향을 뒤집어 한 단계의 끝과 다음
-// 단계의 처음이 가깝다.
+// 부모가 없는 묶음이 맨 앞이고 그다음은 거친 단계부터다. 한 단계 안에서는 Morton 차례이고, 단계마다
+// 방향을 뒤집어 한 단계의 끝과 다음 단계의 처음이 가깝다.
 Result<void> OrderGroups(const PolyteDag& dag, Array<GroupOrder>& order) noexcept {
     if (auto sized = order.TryResize(dag.groups.Size()); !sized) {
         return sized;
@@ -58,12 +59,17 @@ Result<void> OrderGroups(const PolyteDag& dag, Array<GroupOrder>& order) noexcep
         const PolyteClusterGroup& group = dag.groups[index];
         const Vec3 offset = group.lodSphere.center - low;
         const uint32 code = cell(offset.x) | (cell(offset.y) << 1) | (cell(offset.z) << 2);
+        order[index].root = group.root;
         order[index].level = group.level;
         order[index].place = (group.level & 1u) != 0 ? ~code : code;
         order[index].group = index;
     }
 
     algo::Sort(order.View(), [](const GroupOrder& a, const GroupOrder& b) noexcept {
+        if (a.root != b.root) {
+            return a.root;
+        }
+
         if (a.level != b.level) {
             return a.level > b.level;
         }
@@ -96,10 +102,21 @@ public:
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+        // 뿌리 묶음은 대신 그릴 부모가 없으므로 모두 루트 page에 둔다. 그래서 루트 page가 설정보다
+        // 늘 수 있다.
         for (const GroupOrder& entry : order) {
+            if (placingRoots_ && !entry.root) {
+                placingRoots_ = false;
+                rootPages_ = math::Max(rootPages_, static_cast<uint32>(out_.pages.Size()));
+            }
+
             if (auto placed = PlaceGroup(entry.group); !placed) {
                 return placed;
             }
+        }
+
+        if (placingRoots_) {
+            rootPages_ = static_cast<uint32>(out_.pages.Size());
         }
 
         if (auto closed = plan_.pageStarts.TryPushBack(static_cast<uint32>(plan_.pieces.Size()));
@@ -152,8 +169,9 @@ private:
 
     Result<void> PlacePiece(uint32 group, uint32 piece) noexcept {
         const uint32 words = codes_[piece].Words();
-        const uint32 limit =
-            out_.pages.Size() <= rootPages_ ? PolyteRootPageWords : PolyteStreamingPageWords;
+        const uint32 limit = placingRoots_ || out_.pages.Size() <= rootPages_
+                                 ? PolyteRootPageWords
+                                 : PolyteStreamingPageWords;
         if (out_.pages.IsEmpty() || out_.pages.Last().wordCount + words > limit) {
             if (auto opened = OpenPage(); !opened) {
                 return opened;
@@ -273,6 +291,7 @@ private:
     PolyteEncodedMesh& out_;
     Array<ChildOrder> children_;
     uint32 rootPages_ = 1;
+    bool placingRoots_ = true;
 };
 
 } // namespace polyte_page_plan

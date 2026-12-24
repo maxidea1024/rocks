@@ -241,7 +241,8 @@ Result<void> BuildHierarchy(const PolyteDag& dag, Span<const ClusterCode> codes,
     TreeBuilder builder(scratch);
     Array<Item> items(scratch);
     Array<Item> roots(scratch);
-    // 조각은 단계가 거친 것부터 놓여 있다.
+    // 조각은 뿌리 묶음, 그다음 단계가 거친 것부터 놓여 있다. 뿌리 묶음의 단계가 여럿이면 그만큼
+    // 트리가 는다.
     for (uint32 begin = 0; begin < out.parts.Size();) {
         const uint32 level = dag.groups[out.parts[begin].group].level;
         items.Clear();
@@ -261,7 +262,11 @@ Result<void> BuildHierarchy(const PolyteDag& dag, Span<const ClusterCode> codes,
                 const uint32 piece = plan.pieces[first + index];
                 const PolyteCluster& cluster = dag.set.clusters[codes[piece].source];
                 Grow(item.boxMin, item.boxMax, codes[piece].boxMin, codes[piece].boxMax);
-                item.minError = math::Min(item.minError, RoundedError(cluster.lodError));
+                // 더 자세한 것이 없으면 자기 오차와 관계없이 그린다. 0으로 적어야 이 값으로 거르는
+                // 쪽이 가장 자세한 cluster를 버리지 않는다.
+                const uint32 error =
+                    cluster.generatingGroup == PolyteNoGroup ? 0u : RoundedError(cluster.lodError);
+                item.minError = math::Min(item.minError, error);
             }
 
             if (auto added = items.TryPushBack(item); !added) {

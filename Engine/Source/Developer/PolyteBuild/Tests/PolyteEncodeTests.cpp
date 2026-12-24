@@ -275,6 +275,16 @@ void CheckTables(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator&
                 const PolyteClusterGroup& source = dag.groups[part.group];
                 CHECK(HalfFloat(box[3] >> 16) >= source.parentLodError || !source.root);
                 CHECK((HalfFloat(box[3] >> 16) == __builtin_huge_valf()) == source.root);
+                // 대신 그릴 부모가 없는 묶음은 늘 올라와 있다.
+                CHECK(!source.root || part.page < mesh.rootPageCount);
+                bool finest = false;
+                for (const uint32 child : dag.Children(source)) {
+                    finest = finest || dag.set.clusters[child].generatingGroup == PolyteNoGroup;
+                }
+
+                // 더 자세한 것이 없는 cluster는 오차로 거르지 않는다.
+                CHECK((group.partCount == 1 && finest) == ((box[3] & 0xffffu) == 0) ||
+                      group.partCount != 1);
             } else {
                 CHECK(info[1] == 0);
             }
@@ -675,6 +685,43 @@ TEST(PolyteEncode_KeepsMoreRootPages) {
     }
 
     CHECK(roots[0] == 1 && roots[1] == 1 && roots[2] == 2 && roots[3] > 4);
+}
+
+// 줄지 않은 메시는 뿌리 cluster가 한 page를 넘는다. 그래도 모두 루트 page에 든다.
+TEST(PolyteEncode_KeepsEveryRootResident) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    MakeSphere(mesh, 60, 120);
+    PolyteDag dag(allocator);
+    REQUIRE(BuildPolyteDag(mesh.Input(), dag));
+    // 가장 자세한 단계만 남기고 모두 뿌리로 만든다.
+    while (dag.groups.Last().level != 0) {
+        REQUIRE(dag.groups.TryPopBack());
+    }
+
+    while (dag.set.clusters.Last().generatingGroup != PolyteNoGroup) {
+        REQUIRE(dag.set.clusters.TryPopBack());
+    }
+
+    for (PolyteClusterGroup& group : dag.groups) {
+        group.root = true;
+        group.parentCount = 0;
+    }
+
+    PolyteEncodedMesh encoded(allocator);
+    REQUIRE(EncodePolyteDag(dag, PolyteEncodeSettings{}, encoded));
+    CheckTables(dag, encoded, allocator);
+    uint32 roots = 0;
+    for (const PolyteClusterGroup& group : dag.groups) {
+        roots += group.root ? group.childCount : 0;
+    }
+
+    CHECK(roots > 14);
+    CHECK(encoded.rootPageCount > 1);
+    // 루트만 올라와도 그릴 것이 있다.
+    Walk walk(allocator);
+    WalkHierarchy(encoded, encoded.rootPageCount, Vec3d(200.0, 0.0, 0.0), 1000.0, allocator, walk);
+    CHECK(!walk.corners.IsEmpty());
 }
 
 TEST(PolyteEncode_BytesDoNotDependOnThreads) {

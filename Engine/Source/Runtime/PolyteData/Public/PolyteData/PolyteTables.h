@@ -94,6 +94,11 @@ public:
         return parents_.Slice(group.firstParent, group.parentCount);
     }
 
+    // 뿌리에서 가장 깊은 노드까지의 노드 수다. culling의 단계 수 상한이다.
+    uint32 HierarchyDepth() const noexcept {
+        return hierarchyDepth_;
+    }
+
     // GPU에 그대로 올리는 계층 노드다(노드마다 PolyteHierarchyNodeWords개, 0번이 뿌리).
     Span<const uint32> HierarchyWords() const noexcept {
         return nodes_;
@@ -104,9 +109,11 @@ private:
 
     bool CheckPages() const noexcept;
     bool CheckGroups() const noexcept;
-    bool CheckNodes() const noexcept;
+    // 노드를 보면서 깊이도 센다.
+    bool CheckNodes() noexcept;
 
     PolyteTableCounts counts_;
+    uint32 hierarchyDepth_ = 0;
     Span<const uint32> pages_;
     Span<const uint32> parts_;
     Span<const uint32> groups_;

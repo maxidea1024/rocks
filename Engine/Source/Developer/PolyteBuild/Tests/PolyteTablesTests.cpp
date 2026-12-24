@@ -4,6 +4,7 @@
 #include <RenderBase/LcgFractionStream.h>
 #include <TestSupport/Test.h>
 
+#include "../../../../Shaders/Shared/PolyteLayout.h"
 #include "PolyteTestMeshes.h"
 
 // 인코더가 적은 표를 런타임이 읽는 시험이다(Docs/Design/Polyte 3.3–3.4절).
@@ -104,6 +105,7 @@ TEST(PolyteTables_ReadsTheEncoderResult) {
         }
 
         CHECK(tables.HierarchyWords().Size() == made.encoded.hierarchyWords.Size());
+        CHECK(tables.HierarchyDepth() == made.encoded.hierarchyDepth);
     }
 }
 
@@ -146,6 +148,10 @@ TEST(PolyteTables_RejectsBrokenTables) {
         {starts.dependencies, 0},
         {starts.dependencies, made.counts.pages - 1},
         {starts.parents, made.counts.pages << PolytePlacePageShift},
+        // 뿌리 노드의 첫 칸: 자식 번호, page 범위, 종류다.
+        {starts.nodes + polyte_layout::PolyteNodeBoxExtent + 3, made.counts.nodes},
+        {starts.nodes + polyte_layout::PolyteNodeChildInfo, 1},
+        {starts.nodes + polyte_layout::PolyteNodeChildInfo + 1, 0},
     };
     for (const Change& change : changes) {
         const uint32 before = made.words[change.word];

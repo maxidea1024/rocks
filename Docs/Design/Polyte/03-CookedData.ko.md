@@ -39,7 +39,8 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 
 - 루트 page 32 KiB, 스트리밍 page 128 KiB다. 단위는 GPU에 올라간 크기다. 빈 끝은 저장하지 않는다.
 - 한 묶음의 cluster는 한 page나 이어진 page들에 놓는다. 나뉜 조각은 묶음마다 32개 이하다.
-- 가까운 묶음끼리 같은 page에 놓는다. 순서는 단계, 그다음 Morton 순서다.
+- 가까운 묶음끼리 같은 page에 놓는다. 순서는 뿌리 묶음, 그다음 거친 단계부터, 한 단계 안에서는 Morton 순서다.
+- 뿌리 묶음은 대신 그릴 부모가 없으므로 모두 루트 page에 둔다. 그래서 루트 page 수는 `targetMinimumResidencyInKb`가 정한 수보다 많을 수 있다.
 - page 표는 page마다 cluster 수, 든 조각의 구간, 종속 page의 구간이다. 어떤 묶음을 그리려면 그 묶음의 부모가 든 page가 먼저 있어야 하므로 종속은 늘 앞 번호다. 루트 page는 적지 않는다.
 - 조각 표는 조각마다 묶음, page, page 안 cluster 구간, 계층의 잎 칸이다. page 하나가 올라오면 채울 칸을 바로 안다.
 - 묶음 표는 묶음마다 조각의 구간과 부모 cluster의 자리(`page << 12 | page 안 번호`)다. 조각이 모두 올라오면 부모의 "지금은 잎" 표시를 지운다(4.4절).
@@ -50,7 +51,7 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 노드 하나가 자식 4칸을 가진다. 칸마다 다음을 적는다.
 
 - LOD 구, 경계 상자 중심과 반크기
-- 아래 cluster의 최소 LOD 오차, 최대 부모 LOD 오차(half 2개, 최소는 내림·최대는 올림)
+- 아래 cluster의 최소 LOD 오차, 최대 부모 LOD 오차(half 2개, 둘 다 cluster 머리와 같은 올림). 더 자세한 것이 없는 cluster는 최소 오차에 0으로 센다. 오차와 관계없이 그리기 때문이다
 - 내부 노드면 자식 노드 번호, 잎이면 cluster 시작과 수, page 범위
 - 잎의 cluster 시작은 page가 올라올 때 CPU가 채운다. 비어 있으면 "아직 없음"이다
 
@@ -66,13 +67,13 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 | `PercentTriangles` | `fallbackPercentTriangles`. 1이면 줄이지 않는다 |
 | `RelativeError` | `fallbackRelativeError`. 0이면 줄이지 않는다 |
 
-상대 오차의 기준 길이는 `sqrt(min(2 · 표면적, 상자 겉넓이)) / 100`이다. 하한은 삼각형 64개다. 계층에서 목표보다 4096개쯤 많은 절단면을 꺼낸 뒤 마지막으로 한 번 더 줄인다(`NB/NaniteBuilder.cpp:407–460`). 줄이지 않는 설정이면 LOD 0은 원본 그대로다.
+상대 오차의 기준 길이는 `sqrt(min(2 · 표면적, 상자 겉넓이)) / 100`이다. 하한은 삼각형 64개다. 계층에서 목표에 맞는 절단면을 꺼낸 뒤 마지막으로 한 번 더 줄인다. 삼각형 수가 목표이면 4096개쯤 많게 꺼낸다. 오차가 목표이면 여유가 거의 없다(UE와 같다) (`NB/NaniteBuilder.cpp:407–460`). 줄이지 않는 설정이면 LOD 0은 원본 그대로다.
 
 - 섹션의 수와 차례는 원본과 같다. 삼각형이 모두 없어진 섹션은 0개로 남는다. 그래서 섹션 번호를 쓰는 설정과 6.3절의 상태가 두 표현에서 같다.
 - tangent를 저장하지 않는 메시는 줄인 뒤 MikkTSpace로 다시 구한다. 꼭짓점마다 다르면 정점을 나눈다. UE는 나누지 않는다. 그러면 UV가 거울처럼 접히는 경계에서 한쪽 tangent가 틀린다(이름 있는 차이).
 - `shapePreservation`이 `PreserveArea`이면 열린 테두리를 넓혀 넓이를 지킨다(2.4절과 같은 규칙).
 
-결과는 LOD 0 자리에 들어간다. LOD 1부터와 화면 크기, 상자는 그대로다. 원본이 필요한 소비자는 원래 LOD 0에서 만든다: 거리장(37.5a절), 카드(37.5e절), 정밀 충돌, Ignis 굽기(PYD9·PYD12).
+결과는 LOD 0 자리에 들어간다. LOD 1부터와 화면 크기, 상자는 그대로다. 원본이 필요한 소비자는 원래 LOD 0에서 만든다: 거리장(37.5a절), 카드(37.5e절), 정밀 충돌, Ignis 굽기(PYD9·PYD12). 개발 구성은 쿠킹한 충돌 형상의 형식이 맞지 않으면 렌더 LOD로 다시 만든다. Polyte 메시의 충돌 LOD가 0이면 그렇게 하지 않는다. 줄인 메시로 바뀌기 때문이다. 쿠킹한 정밀 충돌이 없는 Polyte 메시는 Warning을 남기고 대체 메시를 쓴다.
 
 `generateFallback`이 `PlatformDefault`이고 대상 프로필이 Polyte 전용이라고 해도 Rocks는 대체 메시를 늘 만든다(PYD8).
 
@@ -84,7 +85,7 @@ cluster 머리는 uint4 여섯(96 byte)이다: 개수·비트 수·offset, 위�
 2. 계층을 만들고, `keepPercentTriangles`·`trimRelativeError`가 정하면 자르고, 인코딩하고, 대체 메시를 만든다.
 3. 대체 메시는 LOD 0과 같은 정점 순서·패킹 단계를 지난다.
 
-너겟은 메시 렌더 데이터와 따로 둔다: bucket `polyte`. 값은 머리, 표, 모든 page, 대체 메시(있을 때)다. 적중한 값도 로드 검증과 `Open` 둘을 모두 지나야 쓴다. 키는 LOD 0의 입력(원본 정체성, 빌드 설정, 섹션 정보, 슬롯 이름, 빌드 규칙의 버전들), 색 형식, 결과를 바꾸는 `VirtualGeometrySettings` 값, `PolyteBuildVersion`, page 배치 버전이다. 머티리얼 교체로는 다시 빌드하지 않는다.
+너겟은 메시 렌더 데이터와 따로 둔다: bucket `polyte`. 값은 머리, 표, 모든 page, 대체 메시(있을 때)다. 적중한 값도 로드 검증과 `Open` 둘을 모두 지나야 쓴다. page마다의 cluster 수, 계층 깊이, cluster 수는 표와 머리를 서로 견준다. 키는 LOD 0의 입력(원본 정체성, 빌드 설정, 섹션 정보, 슬롯 이름, 빌드 규칙의 버전들), 색 형식, 결과를 바꾸는 `VirtualGeometrySettings` 값, `PolyteBuildVersion`, page 배치 버전이다. 머티리얼 교체로는 다시 빌드하지 않는다. 같은 버전들은 패키지 키(`WriteSettingsKey`)에도 들어가므로 버전만 올려도 이미 쿠킹한 패키지를 다시 만든다.
 
 만들 수 없는 메시는 오류가 아니다. 경고를 내고 보통 메시로 쿠킹한다.
 

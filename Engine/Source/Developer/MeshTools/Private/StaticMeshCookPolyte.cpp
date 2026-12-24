@@ -196,7 +196,33 @@ Result<bool> CopyWords(Span<const uint8> bytes, Array<uint32>& out) noexcept {
     return Result<bool>::Success(true);
 }
 
-// 로드 검증을 그대로 쓰도록 bulk 참조를 임시로 채운 shape를 본다.
+// page를 열고 표·머리와 맞는지 본다.
+bool ValidPages(const CookedPolyte& cooked, const PolyteTablesView& tables) noexcept {
+    uint64 first = 0;
+    uint64 clusters = 0;
+    for (uint32 page = 0; page < cooked.pageBytes.Size(); ++page) {
+        const uint32 bytes = cooked.pageBytes[page];
+        const uint64 words = bytes / sizeof(uint32);
+        if (bytes % sizeof(uint32) != 0 || first + words > cooked.pageWords.Size()) {
+            return false;
+        }
+
+        auto opened = PolytePageView::Open(
+            cooked.pageWords.View().Slice(static_cast<usize>(first), static_cast<usize>(words)),
+            cooked.shape.sectionCount);
+        if (!opened || opened.Value().ClusterCount() != tables.Page(page).clusterCount) {
+            return false;
+        }
+
+        first += words;
+        clusters += opened.Value().ClusterCount();
+    }
+
+    return first == cooked.pageWords.Size() && clusters == cooked.shape.clusterCount &&
+           tables.HierarchyDepth() == cooked.shape.hierarchyDepth;
+}
+
+// 로드 검증을 그대로 쓰도록 bulk 참조를 임시로 채운 shape를 보고 표와 page를 연다.
 Result<bool> ValidShape(const CookedPolyte& cooked, uint32 sectionCount) noexcept {
     StaticMeshPolyte shape(cooked.pageBytes.GetAllocator());
     shape.positionPrecision = cooked.shape.positionPrecision;
@@ -231,25 +257,8 @@ Result<bool> ValidShape(const CookedPolyte& cooked, uint32 sectionCount) noexcep
         return Result<bool>::Success(false);
     }
 
-    return Result<bool>::Success(
-        static_cast<bool>(PolyteTablesView::Open(cooked.tables.View(), shape.TableCounts())));
-}
-
-bool ValidPages(const CookedPolyte& cooked) noexcept {
-    uint64 first = 0;
-    for (const uint32 bytes : cooked.pageBytes) {
-        const uint64 words = bytes / sizeof(uint32);
-        if (bytes % sizeof(uint32) != 0 || first + words > cooked.pageWords.Size() ||
-            !PolytePageView::Open(
-                cooked.pageWords.View().Slice(static_cast<usize>(first), static_cast<usize>(words)),
-                cooked.shape.sectionCount)) {
-            return false;
-        }
-
-        first += words;
-    }
-
-    return first == cooked.pageWords.Size();
+    auto tables = PolyteTablesView::Open(cooked.tables.View(), shape.TableCounts());
+    return Result<bool>::Success(tables && ValidPages(cooked, tables.Value()));
 }
 
 Result<bool> ValidFallback(CookedPolyte& cooked) noexcept {
@@ -323,8 +332,8 @@ Result<bool> AcceptPolyte(const NuggetCacheGetResult& got, uint32 sectionCount,
     }
 
     auto shape = ValidShape(cooked, sectionCount);
-    if (!shape || !shape.Value() || !ValidPages(cooked)) {
-        return shape ? Result<bool>::Success(false) : Result<bool>::Failure(shape.Error());
+    if (!shape || !shape.Value()) {
+        return shape;
     }
 
     return ValidFallback(cooked);

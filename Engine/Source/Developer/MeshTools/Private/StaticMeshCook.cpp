@@ -18,6 +18,8 @@
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <Platform/Memory.h>
+#include <PolyteBuild/PolyteDag.h>
+#include <PolyteBuild/PolyteEncode.h>
 
 #include "CookPhysicsSettings.h"
 #include "MeshBuildSettingsKey.h"
@@ -1321,6 +1323,16 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
 void StaticMeshCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
                                                const AssetIndexEntry& entry) const noexcept {
     (void)entry;
+    // 너겟 키에 넣는 빌드 규칙의 버전들이다. 여기에도 있어야 버전만 올렸을 때 이미 쿠킹한 패키지를
+    // 다시 만든다.
+    writer.WriteU32(StaticMeshBuildVersion);
+    writer.WriteU32(MeshMikkTSpacePatchVersion);
+    writer.WriteU32(MeshBuildThresholdVersion);
+    writer.WriteU32(MeshLightmapUvLayoutVersion);
+    writer.WriteU32(StaticMeshReductionVersion);
+    writer.WriteU32(StaticMeshVertexOrderVersion);
+    writer.WriteU32(PolyteBuildVersion);
+    writer.WriteU32(PolytePageLayoutVersion);
     cook_physics::WriteCookedShapeFormatKey(writer, physics_);
 }
 

@@ -138,13 +138,21 @@ bool PolyteTablesView::CheckGroups() const noexcept {
 }
 
 // 노드가 넓이 우선 번호의 트리이고 잎 칸이 조각과 하나씩 짝인지 본다.
-bool PolyteTablesView::CheckNodes() const noexcept {
+bool PolyteTablesView::CheckNodes() noexcept {
     using namespace polyte_layout;
     uint32 nextNode = 1;
     uint32 leaves = 0;
+    uint32 levelEnd = 1;
+    hierarchyDepth_ = 1;
     for (uint32 number = 0; number < counts_.nodes; ++number) {
         if (number >= nextNode) {
             return false;
+        }
+
+        // 넓이 우선 번호이므로 한 깊이가 끝날 때까지 나온 자식이 다음 깊이다.
+        if (number == levelEnd) {
+            ++hierarchyDepth_;
+            levelEnd = nextNode;
         }
 
         const uint32* const node = &nodes_[static_cast<usize>(number) * PolyteNodeWords];
