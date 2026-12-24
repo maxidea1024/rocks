@@ -236,7 +236,7 @@
   - `RendererLaneScenes`·`SceneLaneRenderer`:
     - `Open`이 `EngineRenderResources*`를 받는 판을 더한다(집합 둘·공급자를 거기서 읽는다).
     - `Record`·`Render` 첫머리에 `ProjectShaders()` epoch를 보고 바뀌었으면 `ReplaceProjectShaders`를 부른다.
-    - 교체 적용(`ApplyShaderUpdates`)은 지금처럼 자원 주인이 프레임 맨 앞에서 한 번 한다.
+    - 교체 적용(`ApplyShaderUpdates`)은 그 자원으로 연 lane 렌더러(UI·장면)가 자기 프레임 맨 앞에서 한다. 먼저 온 프레임이 받고, 나머지는 할 일이 없다(2026-12-24 — 전에는 UI 프레임만 했다).
     - 주의: 엔진 집합 교체는 이 단계에서 장면 렌더러가 따르지 않는다(SH4 감시 교체 뒤 장면 pass는 lease로 붙잡은 옛 엔진 집합으로 그린다 — 후속).
 - **묶음 상태 규칙(MRD19 2, MDS7 — Renderer).**
   - `RendererMaterialContext::bundleProvision(user, bundleId)`를 둔다(null이면 Unknown). RendererGpu는 다음처럼 답한다.

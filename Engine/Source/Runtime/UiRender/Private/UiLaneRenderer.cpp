@@ -780,7 +780,7 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& s
     shaders_ = &shaders;
     project_ = project;
     builtins_ = builtins;
-    failedShaders_ = nullptr;
+    failedShaderEpoch_ = 0;
     resources_ = nullptr;
     format_ = format;
     pool_ = Move(pool.Value());
@@ -1025,7 +1025,7 @@ void UiLaneRenderer::Close(graphics::Device& device) noexcept {
     project_ = nullptr;
     builtins_ = nullptr;
     shaders_ = nullptr;
-    failedShaders_ = nullptr;
+    failedShaderEpoch_ = 0;
     resources_ = nullptr;
 }
 
@@ -2524,14 +2524,11 @@ void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& 
     // 다시 만들기에 실패하면 옛 파이프라인(lease로 붙잡은 옛 집합)으로 계속 그리고, 같은 집합은
     // 다음 교체까지 다시 시도하지 않는다(계획 14.1절 "hot reload 실패 시 이전 검증 버전 유지").
     if (resources_) {
-        if (resources_->ApplyShaderUpdates(nullptr)) {
-            failedShaders_ = nullptr;
-        }
-
+        (void)resources_->ApplyShaderUpdates(nullptr);
         render::ShaderSet* current = resources_->Shaders();
-        if (current && current != shaders_ && current != failedShaders_) {
+        if (current && current != shaders_ && current->Epoch() != failedShaderEpoch_) {
             if (auto reloaded = ReloadShaders(context.Device(), *current); !reloaded) {
-                failedShaders_ = current;
+                failedShaderEpoch_ = current->Epoch();
                 Log::Error(LogUiLane,
                            "The UI pipelines could not be rebuilt after a shader swap; the "
                            "previous shaders stay in use: {Error}",
