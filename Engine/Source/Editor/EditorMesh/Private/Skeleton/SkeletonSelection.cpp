@@ -87,8 +87,8 @@ void SkeletonSelection::Clear() noexcept {
 void SkeletonSelection::KeepIn(const SkeletonModel& model) noexcept {
     usize kept = 0;
     for (const SkeletonItemRef& item : items_) {
-        if (model.Find(item) != NoSkeletonItem) {
-            items_[kept++] = item;
+        if (const uint32 found = model.Find(item); found != NoSkeletonItem) {
+            items_[kept++] = model.Items()[found].ref;
         }
     }
 

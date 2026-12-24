@@ -463,9 +463,10 @@ Result<void> SkeletonSocketEditing::Rename(const SkeletonItemRef& socket, String
         return NotifyFailed(Title, renamed.Error());
     }
 
-    return Edit(Title, SheetEdit::CreateLambda([&socket, pick, name = renamed.Value()](
-                                                   SkeletonSocketSheet& sheet,
-                                                   Array<SkeletonItemRef>& select) noexcept {
+    const Name name = renamed.Value();
+    return Edit(Title, SheetEdit::CreateLambda([this, &socket, pick,
+                                                &name](SkeletonSocketSheet& sheet,
+                                                       Array<SkeletonItemRef>& select) noexcept {
                     BoneSocket* const found = sheet.Find(socket);
                     if (found == nullptr) {
                         return Result<void>::Failure(ErrorCode::NotFound);
@@ -477,8 +478,23 @@ Result<void> SkeletonSocketEditing::Rename(const SkeletonItemRef& socket, String
                         sheet.Side(socket.kind).changed = true;
                     }
 
-                    return pick ? select.TryPushBack({.kind = socket.kind, .name = name})
-                                : Result<void>::Success();
+                    const SkeletonItemRef next{.kind = socket.kind, .name = name};
+                    if (pick) {
+                        return select.TryPushBack(next);
+                    }
+
+                    // 고른 것 가운데 있으면 그 자리를 새 이름이 잇는다.
+                    const SkeletonSelection& picked = args_.state->Selection();
+                    if (picked.IsSelected(socket)) {
+                        for (const SkeletonItemRef& item : picked.Items()) {
+                            if (auto added = select.TryPushBack(item == socket ? next : item);
+                                !added) {
+                                return added;
+                            }
+                        }
+                    }
+
+                    return Result<void>::Success();
                 }));
 }
 

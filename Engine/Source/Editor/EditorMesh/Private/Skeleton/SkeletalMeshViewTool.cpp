@@ -117,6 +117,16 @@ Result<void> SkeletalMeshViewTool::Start(StartArgs&& args) noexcept {
     }
 
     if (ready) {
+        auto heard =
+            args_.state->OnAssetsRead().TryAddRaw(&gizmo_, &SkeletonSocketGizmo::OnAssetsRead);
+        if (heard) {
+            assetsRead_ = heard.Value();
+        } else {
+            ready = Result<void>::Failure(heard.Error());
+        }
+    }
+
+    if (ready) {
         auto heard = args_.state->Selection().OnChanged().TryAddRaw(
             this, &SkeletalMeshViewTool::OnSelectionChanged);
         if (heard) {
@@ -159,9 +169,11 @@ void SkeletalMeshViewTool::Release() noexcept {
     (void)args_.viewport->SetOverlay({});
     (void)args_.state->OnPreviewChanged().Remove(previewChanged_);
     (void)args_.state->Selection().OnChanged().Remove(selectionChanged_);
+    (void)args_.state->OnAssetsRead().Remove(assetsRead_);
     (void)args_.state->OnModelChanged().Remove(modelChanged_);
     previewChanged_ = {};
     selectionChanged_ = {};
+    assetsRead_ = {};
     modelChanged_ = {};
     gizmoHoldsLeft_ = false;
     boneSize_.Release();
@@ -198,7 +210,7 @@ void SkeletalMeshViewTool::Redraw() noexcept {
 void SkeletalMeshViewTool::OnModelChanged() noexcept {
     // 그린 소켓의 번호가 다른 것을 가리킬 수 있다.
     click_ = {};
-    gizmo_.OnModelChanged();
+    gizmo_.OnTargetChanged();
     Redraw();
 }
 

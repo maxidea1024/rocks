@@ -63,8 +63,8 @@ public:
 
     // 고른 것이 바뀌었다. 다음 움직임이 가리킨 부위를 다시 정한다.
     void OnTargetChanged() noexcept;
-    // 본이나 소켓이 바뀌었다. 끄는 중이면 쓰지 않고 끝낸다.
-    void OnModelChanged() noexcept;
+    // 에셋을 다시 읽었다. 끄는 중이면 쓰지 않고 끝낸다.
+    void OnAssetsRead() noexcept;
 
     bool IsDragging() const noexcept {
         return drag_.IsActive();

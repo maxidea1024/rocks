@@ -42,7 +42,8 @@ public:
     Result<void> Toggle(const SkeletonItemRef& item) noexcept;
     void Clear() noexcept;
 
-    // model에 없는 항목을 뺀다. 에셋이 바뀐 뒤에 부른다. OnChanged로 알리지 않는다 — 모델이 바뀐
+    // model에 없는 항목을 빼고, 남은 항목의 이름을 model의 글(대소문자)로 맞춘다. 에셋이 바뀐 뒤에
+    // 부른다. OnChanged로 알리지 않는다 — 모델이 바뀐
     // 것을 듣는 쪽(SkeletonState::OnModelChanged)이 고른 것도 다시 읽는다.
     void KeepIn(const SkeletonModel& model) noexcept;
 

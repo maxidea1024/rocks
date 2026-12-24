@@ -168,7 +168,7 @@ void SkeletonSocketGizmo::Redraw() noexcept {
 // ---- 모드 ----
 
 bool SkeletonSocketGizmo::IsModeActive(EditorViewportGizmoMode mode) const noexcept {
-    return mode == mode_ && Target() != NoSkeletonItem;
+    return mode == mode_ && Frame().HasValue();
 }
 
 bool SkeletonSocketGizmo::CanSetMode(EditorViewportGizmoMode mode) const noexcept {
@@ -188,7 +188,7 @@ void SkeletonSocketGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
 }
 
 bool SkeletonSocketGizmo::CanCycleMode() const noexcept {
-    return !drag_.IsActive() && Target() != NoSkeletonItem;
+    return !drag_.IsActive() && Frame().HasValue();
 }
 
 void SkeletonSocketGizmo::CycleMode() noexcept {
@@ -213,7 +213,7 @@ void SkeletonSocketGizmo::OnTargetChanged() noexcept {
     }
 }
 
-void SkeletonSocketGizmo::OnModelChanged() noexcept {
+void SkeletonSocketGizmo::OnAssetsRead() noexcept {
     // 다른 쪽이 고친 소켓에 시작할 때의 값을 덮어쓰지 않는다.
     FinishDrag(false);
     OnTargetChanged();

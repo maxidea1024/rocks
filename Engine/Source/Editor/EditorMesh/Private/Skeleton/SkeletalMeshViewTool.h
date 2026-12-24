@@ -217,6 +217,7 @@ private:
     StartArgs args_{};
     NamePool* names_ = nullptr;
     DelegateHandle modelChanged_{};
+    DelegateHandle assetsRead_{};
     DelegateHandle selectionChanged_{};
     DelegateHandle previewChanged_{};
     BoneDrawSize boneSize_;

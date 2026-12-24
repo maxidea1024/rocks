@@ -178,6 +178,8 @@ private:
     // UE CommitValue: 범위로 자르고, Spin·ArrowKey(·AlwaysUsesDeltaSnap)는 Delta에 맞춘다.
     void CommitValue(double value, double spinValue, CommitMethod method,
                      Optional<SpinCommitReason> committed) noexcept;
+    // 지금 모드에서 보일 글을 text에 쓴다.
+    Result<void> WriteText(String& text) const noexcept;
     Result<void> RefreshText() noexcept;
     void EnterTextMode(uint32 user, FocusCause cause) noexcept;
     void ExitTextMode() noexcept;

@@ -36,7 +36,8 @@ using namespace skeleton_state_file;
 
 SkeletonState::SkeletonState(Allocator& allocator) noexcept
     : allocator_(allocator), model_(allocator), selection_(allocator), requiredBones_(allocator),
-      weightedBones_(allocator), modelChanged_(allocator), previewChanged_(allocator) {
+      weightedBones_(allocator), modelChanged_(allocator), assetsRead_(allocator),
+      previewChanged_(allocator) {
 }
 
 SkeletonState::~SkeletonState() noexcept {
@@ -156,17 +157,18 @@ void SkeletonState::Refresh() noexcept {
     SkeletonModel next(allocator_);
     ReadInto(next);
     const bool previewed = DropPreview();
-    if (next.IsSame(model_)) {
-        if (previewed) {
-            previewChanged_.Broadcast();
-        }
-
-        return;
+    const bool changed = !next.IsSame(model_);
+    if (changed) {
+        model_ = Move(next);
+        selection_.KeepIn(model_);
     }
 
-    model_ = Move(next);
-    selection_.KeepIn(model_);
-    modelChanged_.Broadcast();
+    assetsRead_.Broadcast();
+    if (changed) {
+        modelChanged_.Broadcast();
+    } else if (previewed) {
+        previewChanged_.Broadcast();
+    }
 }
 
 void SkeletonState::ReadInto(SkeletonModel& out) noexcept {

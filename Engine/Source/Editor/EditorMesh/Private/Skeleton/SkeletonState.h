@@ -80,6 +80,12 @@ public:
         return modelChanged_;
     }
 
+    // 에셋을 다시 읽을 때마다 부른다. 모델에 없는 값(Force Always Animated 등)만 바뀌었어도 부른다.
+    // 모델과 고른 것은 이미 새 값이고, 모델도 달라졌으면 OnModelChanged가 뒤따른다.
+    MulticastDelegate<void()>& OnAssetsRead() noexcept {
+        return assetsRead_;
+    }
+
     // ---- 끄는 동안의 값 ----
 
     // 두 에셋은 그대로 두고 모델의 소켓 하나를 preview의 자리에 보인다. 앞의 미리 보기는 되돌린다.
@@ -128,6 +134,7 @@ private:
     // 마지막 읽기가 실패했고 이미 알렸다.
     bool readFailed_ = false;
     MulticastDelegate<void()> modelChanged_;
+    MulticastDelegate<void()> assetsRead_;
     Optional<SkeletonSocketPreview> preview_{};
     SkeletonSocketPlace previewStart_{};
     MulticastDelegate<void()> previewChanged_;

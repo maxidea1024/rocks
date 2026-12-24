@@ -83,6 +83,9 @@ public:
     // 칸과 행 상태에 지금 값을 보인다. 끄는 동안에는 그 필드의 칸을 건드리지 않는다.
     void ShowValues() noexcept;
 
+    // 에셋을 다시 읽었다. 끄던 값을 새 값에 덮어쓰지 않게 버린다.
+    void OnAssetsRead() noexcept;
+
     // 보이는 소켓들이다(고른 차례).
     Span<const SkeletonItemRef> Sockets() const noexcept;
     bool IsDragging() const noexcept {
@@ -171,6 +174,7 @@ private:
     WeakPtr<ui::CheckBox> animated_;
     // 콤보 항목의 본이다. 지금 부모가 에셋에 없으면 첫 항목이 그 이름이다.
     Array<SkeletonItemRef> bones_;
+    bool hasMissingBone_ = false;
 };
 
 } // namespace rocks::editor

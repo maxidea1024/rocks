@@ -303,6 +303,12 @@ TEST(SkeletonDetails_Name) {
     // 손대지 않은 확정은 아무것도 쓰지 않는다.
     bench.TypeName("HANDLE");
     CHECK(bench.Unchanged());
+    // 밖에서 되돌려도 따라간다.
+    REQUIRE(bench.Undo());
+    bench.Frames();
+    CHECK(bench.NameEditor().GetText() == "Handle");
+    bench.TypeName("Handle");
+    CHECK(bench.Unchanged());
 }
 
 // 부모는 그 소켓의 에셋에 있는 본에서 고르고 상대 변환은 그대로다. 에셋에 없는 부모도 이름이
@@ -327,7 +333,29 @@ TEST(SkeletonDetails_Bone) {
     bench.records = bench.UndoCount();
     CHECK(bench.PickBone("hand") && bench.Recorded("Re-parent Socket") &&
           bench.IsOn(OnMesh, "Grip", "hand"));
-    CHECK(!bench.PickBone("lost"));
+    // 없는 이름은 더 고를 수 없다.
+    CHECK(bench.ShownBone() == "hand" && !bench.PickBone("lost"));
+
+    // 목록을 만든 뒤에 고칠 수 없게 되었으면 알리고 부모를 그대로 보인다.
+    bench.assets.scene.bodyDoc->SetReadOnly(true);
+    WarningCapture warnings;
+    CHECK(bench.PickBone("root") && warnings.Take() == 1u && bench.Unchanged() &&
+          bench.ShownBone() == "hand");
+    bench.assets.scene.bodyDoc->SetReadOnly(false);
+}
+
+// 화면이 자릿수를 줄여 보이는 값은 칸에 들어갔다 나와도 그대로다.
+TEST(SkeletonDetails_UntouchedValueStays) {
+    DetailsBench bench;
+    const Vec3d exact(1.0 / 3.0, 2.0, 3.0);
+    REQUIRE(bench.ready && bench.SetPlace("Grip", exact) && bench.Show(OnMesh, "Grip"));
+    ui::SpinBox* const spin = bench.Rows().VectorBox(SocketField::Location)->Entry(0)->Spin();
+    REQUIRE(spin != nullptr);
+    CHECK(bench.app.SetFocus(SectionTestUser, *spin));
+    CHECK(bench.app.RouteKey(SectionTestUser, input::InputEvent::KeyDown(input::Key::Enter)));
+    REQUIRE(spin->IsEditing());
+    CHECK(bench.app.SetFocus(SectionTestUser, SharedPtr<ui::Element>{}));
+    CHECK(!spin->IsEditing() && bench.Unchanged() && bench.PlaceIs(OnMesh, "Grip", exact));
 }
 
 // 칸을 끄는 동안에는 화면만 바뀌고 놓을 때 한 번 쓴다.
@@ -393,6 +421,40 @@ TEST(SkeletonDetails_DragInterrupted) {
     }
 }
 
+// 칸을 잡고 아직 움직이지 않은 사이에 에셋이 바뀌어도 그 값을 덮어쓰지 않는다.
+TEST(SkeletonDetails_DragSeesEarlyChange) {
+    DetailsBench bench;
+    REQUIRE(bench.ready && bench.Show(OnMesh, "Grip"));
+    ui::SpinBox* const spin = bench.Rows().VectorBox(SocketField::Location)->Entry(0)->Spin();
+    REQUIRE(spin != nullptr && bench.Grab(*spin) && !bench.state->Preview().HasValue());
+    REQUIRE(bench.SetPlace("Grip", Vec3d(5.0, 6.0, 7.0)));
+    CHECK(!bench.Rows().IsDragging());
+    bench.Pull(40.0f);
+    CHECK(!bench.state->Preview().HasValue());
+    bench.Drop();
+    CHECK(bench.Unchanged() && bench.PlaceIs(OnMesh, "Grip", Vec3d(5.0, 6.0, 7.0)) &&
+          bench.Rows().VectorBox(SocketField::Location)->Component(0) == Optional<double>(5.0));
+}
+
+// 끄는 중의 화살표 키는 끄는 값을 한 단계 옮길 뿐 끌기를 끝내지 않는다.
+TEST(SkeletonDetails_ArrowWhileDragging) {
+    DetailsBench bench;
+    REQUIRE(bench.ready && bench.Show(OnMesh, "Grip"));
+    ui::SpinBox* const spin = bench.Rows().VectorBox(SocketField::Location)->Entry(0)->Spin();
+    REQUIRE(spin != nullptr && bench.Grab(*spin));
+    bench.Pull(40.0f);
+    const double pulled = spin->Value();
+    CHECK(bench.app.SetFocus(SectionTestUser, *spin));
+    CHECK(bench.app.RouteKey(SectionTestUser, input::InputEvent::KeyDown(input::Key::Up)));
+    CHECK(spin->Value() > pulled && bench.Rows().IsDragging() && bench.Unchanged());
+    const double stepped = spin->Value();
+    bench.Pull(40.0f);
+    CHECK(spin->Value() > stepped);
+    bench.Drop();
+    CHECK(bench.Recorded("Edit relativeLocation") &&
+          bench.PlaceIs(OnMesh, "Grip", Vec3d(spin->Value(), 0.0, 0.0)));
+}
+
 // 값을 치다가 다른 소켓을 고르면 확정은 치던 칸이 보이던 소켓의 것이다.
 TEST(SkeletonDetails_LateCommit) {
     DetailsBench bench;
@@ -405,6 +467,17 @@ TEST(SkeletonDetails_LateCommit) {
     CHECK(bench.Recorded("Rename Socket") && bench.Names(OnMesh, handle) &&
           bench.Picked(OnSkeleton, "Back"));
     bench.Frames();
+
+    // 치던 소켓이 새로 고른 것 가운데 있으면 고른 채로 남는다.
+    const auto back = bench.Rows().TextBox(SkeletonSocketRow::Name);
+    back->Editor().OnFocusReceived(SectionTestUser);
+    const SkeletonItemRef both[] = {bench.Ref(OnSkeleton, "Back"), bench.Ref(OnMesh, "Handle")};
+    REQUIRE(back->Editor().SetText("Rear") && bench.Pick(both));
+    back->Editor().OnFocusLost(SectionTestUser);
+    const Span<const SkeletonItemRef> kept = bench.state->Selection().Items();
+    CHECK(bench.Recorded("Rename Socket") && kept.Size() == 2u &&
+          kept[0] == bench.Ref(OnSkeleton, "Rear") && kept[1] == both[1]);
+    REQUIRE(bench.Undo() && bench.Show(OnSkeleton, "Back"));
 
     const auto location = bench.Rows().VectorBox(SocketField::Location);
     ui::SpinBox* const spin = location->Entry(1)->Spin();
@@ -449,6 +522,13 @@ TEST(SkeletonDetails_ResetAndReadOnly) {
     CHECK(bench.Recorded("Edit forceAlwaysAnimated") && bench.Socket(OnMesh, "Grip", stopped) &&
           bench.Socket(OnSkeleton, "Back", stopped) &&
           bench.Describe(SkeletonSocketRow::AlwaysAnimated, item) && item.differsFromDefault);
+    // 모델에 없는 값이지만 되돌리면 칸이 따라간다.
+    REQUIRE(bench.Undo());
+    CHECK(animated->GetState() == ui::CheckState::Checked &&
+          bench.Describe(SkeletonSocketRow::AlwaysAnimated, item) && !item.differsFromDefault);
+    REQUIRE(bench.assets.Redo());
+    bench.records = bench.UndoCount();
+    CHECK(animated->GetState() == ui::CheckState::Unchecked);
     bench.Rows().OnResetToDefault(SkeletonSocketRows::KeyOf(SkeletonSocketRow::AlwaysAnimated));
     CHECK(bench.Recorded("Edit forceAlwaysAnimated") && !bench.Socket(OnMesh, "Grip", stopped));
 

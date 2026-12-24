@@ -194,11 +194,6 @@ void SkeletonSocketRows::ShowValues() noexcept {
         return;
     }
 
-    if (drag_ == Drag::Active && previewed_ && !args_.state->Preview().HasValue()) {
-        // 에셋을 다시 읽어 미리 보기가 끝났다. 끄던 값을 새 값에 덮어쓰지 않는다.
-        drag_ = Drag::Done;
-    }
-
     Result<void> shown = ReadValues();
     if (shown) {
         shown = ShowCells();
@@ -206,6 +201,13 @@ void SkeletonSocketRows::ShowValues() noexcept {
 
     WarnRows(shown, "show the values of the sockets");
     args_.onValuesShown.ExecuteIfBound();
+}
+
+void SkeletonSocketRows::OnAssetsRead() noexcept {
+    if (drag_ == Drag::Active) {
+        // 단추를 놓을 때까지 남은 움직임은 버린다. 미리 보기는 상태가 이미 끝냈다.
+        DropDrag(Drag::Done);
+    }
 }
 
 Result<void> SkeletonSocketRows::ShowCells() noexcept {
@@ -582,6 +584,7 @@ Result<void> SkeletonSocketRows::FillBones(ui::SearchableComboBox& box) noexcept
     }
 
     bones_ = Move(bones);
+    hasMissingBone_ = isMissing;
     return Result<void>::Success();
 }
 
@@ -599,7 +602,9 @@ Result<void> SkeletonSocketRows::ShowBone() noexcept {
     const int32 selected = box->Combo() != nullptr ? box->Combo()->SelectedIndex() : -1;
     const bool same = selected >= 0 && static_cast<usize>(selected) < bones_.Size() &&
                       bones_[static_cast<usize>(selected)].name == values_.bone.Value();
-    return same ? Result<void>::Success() : FillBones(*box);
+    // 에셋에 없는 이름의 항목은 그것이 부모인 동안에만 있다.
+    const bool stale = hasMissingBone_ && selected != 0;
+    return same && !stale ? Result<void>::Success() : FillBones(*box);
 }
 
 void SkeletonSocketRows::HandleBoneOpening() noexcept {
@@ -615,8 +620,14 @@ void SkeletonSocketRows::HandleBonePicked(const SocketList& sockets, int32 index
     }
 
     const SkeletonItemRef bone = bones_[static_cast<usize>(index)];
+    const SkeletonItemRef socket = (*sockets)[0];
     if (values_.bone.HasValue() && values_.bone.Value() != bone.name) {
-        (void)args_.editing->Reparent((*sockets)[0], bone, false);
+        if (args_.editing->CanDrop(socket, bone, false)) {
+            (void)args_.editing->Reparent(socket, bone, false);
+        } else {
+            WarnRows(Result<void>::Failure(ErrorCode::PermissionDenied),
+                     "move the socket to the picked bone");
+        }
     }
 
     ShowValues();
@@ -782,8 +793,9 @@ void SkeletonSocketRows::CommitComponent(const SocketList& sockets, SocketField 
         return;
     }
 
+    // 끄는 중의 화살표 키도 여기로 온다. 끌기는 이어진다.
     DragComponent(sockets, component, value);
-    if (drag_ == Drag::Active) {
+    if (drag_ == Drag::Active && reason == ui::SpinCommitReason::Spin) {
         // 쓰는 동안의 알림이 끌기를 다시 보지 않게 먼저 닫는다.
         drag_ = Drag::Done;
         auto title = TryFormat(allocator_, "Edit {}", SocketFieldName(field));

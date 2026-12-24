@@ -97,12 +97,13 @@ Result<void> SkeletonDetailsPanel::Initialize(Args&& args) noexcept {
 
     // 여기서부터 실패하면 소멸자가 건 것을 푼다.
     state_ = Move(args.state);
-    auto model = state_->OnModelChanged().TryAddRaw(this, &SkeletonDetailsPanel::Sync);
+    // LOD의 본이나 소켓 거르기만 바뀌면 값은 그대로다.
+    auto assets = state_->OnAssetsRead().TryAddRaw(this, &SkeletonDetailsPanel::HandleAssetsRead);
     auto selection = state_->Selection().OnChanged().TryAddRaw(this, &SkeletonDetailsPanel::Sync);
     auto preview =
         state_->OnPreviewChanged().TryAddRaw(this, &SkeletonDetailsPanel::HandlePreviewChanged);
-    if (!model || !selection || !preview) {
-        return Result<void>::Failure(!model       ? model.Error()
+    if (!assets || !selection || !preview) {
+        return Result<void>::Failure(!assets      ? assets.Error()
                                      : !selection ? selection.Error()
                                                   : preview.Error());
     }
@@ -117,7 +118,7 @@ void SkeletonDetailsPanel::Disconnect() noexcept {
     }
 
     if (state_) {
-        (void)state_->OnModelChanged().RemoveAll(this);
+        (void)state_->OnAssetsRead().RemoveAll(this);
         (void)state_->Selection().OnChanged().RemoveAll(this);
         (void)state_->OnPreviewChanged().RemoveAll(this);
         state_.Reset();
@@ -139,6 +140,11 @@ void SkeletonDetailsPanel::Sync() noexcept {
     } else {
         rows_->ShowValues();
     }
+}
+
+void SkeletonDetailsPanel::HandleAssetsRead() noexcept {
+    rows_->OnAssetsRead();
+    Sync();
 }
 
 void SkeletonDetailsPanel::HandlePreviewChanged() noexcept {

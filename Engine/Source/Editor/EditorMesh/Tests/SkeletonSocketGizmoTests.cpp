@@ -358,6 +358,27 @@ TEST(SkeletonSocketGizmo_StopsWhenDocumentChanges) {
     }
 }
 
+// 화면의 LOD나 소켓 거르기만 바뀌면 끌기는 이어진다.
+TEST(SkeletonSocketGizmo_KeepsDragWhenViewChanges) {
+    GizmoBench bench;
+    REQUIRE(bench.ready && bench.Select(OnMesh, "Grip", EditorViewportGizmoMode::Translate) &&
+            bench.GrabX());
+    bench.Drag(Vec3d(10.0, 0.0, 0.0));
+    const Name root[] = {bench.assets.scene.Intern("root")};
+    REQUIRE(bench.State().SetLodBones(root, root));
+    bench.State().SetSocketFilter(editor::SkeletonSocketFilter::Mesh);
+    CHECK(bench.Tool().Gizmo().IsDragging() && bench.State().Preview().HasValue());
+    bench.Drop(Vec3d(20.0, 0.0, 0.0));
+    CHECK(bench.Recorded("Translate Socket") &&
+          bench.SocketAt(OnMesh, "Grip", Vec3d(20.0, 0.0, 0.0)));
+
+    // 거르기에 걸러진 소켓에는 gizmo가 없으므로 모드 명령도 꺼진다.
+    CHECK(bench.Tool().Gizmo().CanCycleMode());
+    bench.State().SetSocketFilter(editor::SkeletonSocketFilter::Skeleton);
+    CHECK(!bench.Tool().Gizmo().CanCycleMode() &&
+          !bench.Tool().Gizmo().IsModeActive(EditorViewportGizmoMode::Translate));
+}
+
 // 마우스를 잃거나 창을 놓으면 그때까지의 값으로 끝난다. 쓰지 못하면 알리고 에셋의 자리로 돌아온다.
 TEST(SkeletonSocketGizmo_Ends) {
     for (const bool released : {false, true}) {

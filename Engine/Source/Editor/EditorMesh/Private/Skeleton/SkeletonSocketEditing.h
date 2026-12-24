@@ -106,7 +106,8 @@ public:
 
     // socket의 이름으로 쓸 수 있는 글인지다. 아니면 error에 까닭을 준다. 같은 에셋의 소켓만 본다.
     bool ValidateName(const SkeletonItemRef& socket, StringView text, Text& error) const noexcept;
-    // 앞뒤 빈칸을 뗀 text로 바꾸고, pick이면 고른다. 오류: 쓸 수 없는 이름이나 없는 소켓
+    // 앞뒤 빈칸을 뗀 text로 바꾸고, pick이면 고른다. 아니면 고른 것은 그대로다(고른 소켓이면 고른
+    // 채로 남는다). 오류: 쓸 수 없는 이름이나 없는 소켓
     // InvalidArgument, 이름 풀·쓰기의 오류.
     Result<void> Rename(const SkeletonItemRef& socket, StringView text, bool pick = true) noexcept;
 

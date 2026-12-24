@@ -61,6 +61,7 @@ public:
 private:
     // 고른 것이나 두 에셋이 바뀌었다.
     void Sync() noexcept;
+    void HandleAssetsRead() noexcept;
     void HandlePreviewChanged() noexcept;
     void ShowContent() noexcept;
     void UpdateStates() noexcept;

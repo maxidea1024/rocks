@@ -512,18 +512,21 @@ void SpinBox::CommitValue(double value, double spinValue, CommitMethod method,
     }
 }
 
+Result<void> SpinBox::WriteText(String& text) const noexcept {
+    const TextOverride& override = editing_ ? editText_ : displayText_;
+    return override.IsBound() && override.Execute(value_, text)
+               ? Result<void>::Success()
+               : FormatNumberWithUnit(value_, FormatOptions(), units_, text);
+}
+
 Result<void> SpinBox::RefreshText() noexcept {
     if (!editor_) {
         return Result<void>::Success();
     }
 
     String text(allocator_);
-    const TextOverride& override = editing_ ? editText_ : displayText_;
-    if (!override.IsBound() || !override.Execute(value_, text)) {
-        auto formatted = FormatNumberWithUnit(value_, FormatOptions(), units_, text);
-        if (!formatted) {
-            return formatted;
-        }
+    if (auto written = WriteText(text); !written) {
+        return written;
     }
 
     filtering_ = true;
@@ -618,7 +621,12 @@ void SpinBox::HandleTextCommitted(StringView text, TextCommitReason reason) noex
     // TextField_OnTextCommitted).
     const SpinCommitReason committed =
         reason == TextCommitReason::Enter ? SpinCommitReason::Enter : SpinCommitReason::FocusLost;
-    auto parsed = ParseNumberWithUnit(text, value_, kind_, units_);
+    // 보이는 글은 줄인 수일 수 있다. 손대지 않은 글은 다시 읽지 않고 지금 값을 확정한다(초점만
+    // 지나가도 자릿수가 깎이지 않게).
+    String current(allocator_);
+    const bool untouched = WriteText(current) && text == current.View();
+    auto parsed = untouched ? Result<double>::Success(value_)
+                            : ParseNumberWithUnit(text, value_, kind_, units_);
     if (reason != TextCommitReason::Enter) {
         ExitTextMode();
     }
