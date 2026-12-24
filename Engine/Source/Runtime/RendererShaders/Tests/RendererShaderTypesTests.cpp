@@ -714,8 +714,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             SkyCloudComposeTypeCount + EditorPickTypeCount + DebugPrintTypeCount +
             DepthOfFieldTypeCount + MotionBlurTypeCount + LensTypeCount +
             ConvolutionBloomTypeCount + CustomStencilCopyTypeCount +
-            expected.heterogeneousVolumeCombinations +
-            expected.sparseVolumeTextureCombinations + expected.illuminanceMeterStampCombinations;
+            expected.heterogeneousVolumeCombinations + expected.sparseVolumeTextureCombinations +
+            expected.illuminanceMeterStampCombinations;
         if (combinations.Size() != expectedCount) {
             PrintRendererShaderCombinationCounts(expected.format, combinations);
         }
@@ -955,6 +955,53 @@ TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
         REQUIRE(type != nullptr);
         REQUIRE(type->parameterLayouts.Size() == 7);
         CHECK(type->parameterLayouts[6].name == StringView("CloudShadowSampling"));
+    }
+}
+
+// 엔진 기본 머티리얼은 머티리얼 pass마다, 그 타입을 거르지 않는 정점 입력마다 셰이더를 갖는다
+// (쿠킹의 완결 검사 DefaultMaterialComplete와 같은 조건이다).
+TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
+    MaterialShaderTraits traits(manager_test::TestAllocator());
+    traits.shadingModels = Bit(ShadingModel::DefaultLit);
+    traits.engineDefaultMaterial = true;
+    const Array<uint8> bytes = TraitsBytes(traits);
+    for (const StringView format : {StringView("D3D12_SM6"), StringView("D3D11_SM5"),
+                                    StringView("VULKAN_SM5"), StringView("METAL_SM5")}) {
+        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
+            constexpr uint32 Skipped =
+                shader::ShaderTypeDevelopmentOnly | shader::ShaderTypeDomainSpecific;
+            if ((type->flags & shader::ShaderTypeMaterialShader) == 0 ||
+                (type->flags & Skipped) != 0 ||
+                (type->flags & shader::ShaderTypeVertexInputAxis) == 0 ||
+                !shader::ShaderTypeAvailableInFormat(*type, facts)) {
+                continue;
+            }
+
+            for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+                if (!input.usedWithMaterials ||
+                    (input.shouldCompile != nullptr && !input.shouldCompile(*type, 0, facts))) {
+                    continue;
+                }
+
+                const bool compiled = type->materialShouldCompile == nullptr ||
+                                      type->materialShouldCompile(bytes.View(), input.id, 0, facts);
+                CHECK(compiled);
+                if (!compiled) {
+                    printf("%.*s has no shader for %.*s\n",
+                           static_cast<int>(type->name.ByteCount()), type->name.Data(),
+                           static_cast<int>(input.name.ByteCount()), input.name.Data());
+                }
+            }
+        }
+    }
+
+    const shader::ShaderTypeDesc* velocity = FindType("VelocityMaterialVertex");
+    REQUIRE(velocity != nullptr);
+    for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+        CHECK((input.shouldCompile != nullptr &&
+               !input.shouldCompile(*velocity, 0, FormatFacts("D3D12_SM6"))) ==
+              (input.name == StringView("Terrain")));
     }
 }
 
