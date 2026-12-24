@@ -5,6 +5,7 @@
 #include "MeshDetailsTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 
 // 메시 편집기 LOD 범주·섹션 행 시험이다(Docs/Design/MeshEditor 8.6절 10 MX2b2b): 범주 이름·머리 글,
 // 섹션 수·No Sections·처음 펼침, 슬롯 콤보(글·Modified·Default·되돌리면 -1·천·범위 밖·읽지 못한
@@ -318,14 +319,16 @@ TEST(MeshDetailsSections_SkeletalCategories) {
     CHECK(FindCombo(value.Get(), "Disabled") != nullptr);
 }
 
-// 좁은 값 칸: 콤보 글은 끝을 줄여 화살표를 덮지 않고, 정적 메시 체크는 다음 줄로 넘어가 모두 칸
-// 안에 있다.
+// 좁은 값 칸: 콤보는 이름 아래 줄로 내려가 글이 모두 보이고, 정적 메시 체크는 다음 줄로 넘어가
+// 모두 칸 안에 있다. 더 좁으면 콤보 글의 끝을 줄인다.
 TEST(MeshDetailsSections_NarrowValueFits) {
     Scene scene;
     REQUIRE(scene.ready);
     constexpr Vec2 NarrowValue{150, 600};
     // 감싼 체크 줄의 높이는 배치 뒤 다시 잰다.
     constexpr uint32 SettleFrames = 3;
+    // 같은 줄의 두 글은 이보다 가깝고 다음 줄의 글은 이보다 멀다.
+    constexpr float LineStep = 10.0f;
     for (const MeshEditorKind kind : {MeshEditorKind::Static, MeshEditorKind::Skeletal}) {
         Sections details(scene, kind);
         REQUIRE(details.ready);
@@ -351,7 +354,32 @@ TEST(MeshDetailsSections_NarrowValueFits) {
         } else {
             const ui::TextLabel* tangents = FindText(value.Get(), "Disabled");
             REQUIRE(tangents != nullptr);
-            CHECK(inside(*tangents) && tangents->IsElided());
+            CHECK(inside(*tangents) && !tangents->IsElided());
+            const auto top = [&value](StringView text) noexcept {
+                const ui::TextLabel* label = FindText(value.Get(), text);
+                const auto bounds = label != nullptr
+                                        ? label->GetGeometry().WindowBounds()
+                                        : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+                return bounds ? bounds.Value().min.y : -1.0f;
+            };
+            CHECK(top("Recompute Tangents") >= 0 &&
+                  top("Disabled") > top("Recompute Tangents") + LineStep);
+            constexpr Vec2 WideValue{250, 600};
+            constexpr Vec2 TinyValue{56, 600};
+            const auto settle = [&app](Vec2 size) noexcept {
+                for (uint32 frame = 0; frame < SettleFrames; ++frame) {
+                    app.BeginFrame();
+                    if (!app.PrepareLayout(ui::Geometry::Root(size, {}), SectionTestDpi)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            };
+            REQUIRE(settle(WideValue));
+            CHECK(math::Abs(top("Disabled") - top("Recompute Tangents")) < LineStep);
+            REQUIRE(settle(TinyValue));
+            CHECK(tangents->IsElided());
         }
 
         app.SetRoot({});

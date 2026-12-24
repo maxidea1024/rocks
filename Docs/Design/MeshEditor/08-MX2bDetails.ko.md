@@ -176,7 +176,7 @@ UE는 스킨 메시 P 2911–2996행(`AddLODLevelCategories` 첫 블록)과 정�
    - UE의 Highlight·Isolate 체크(P 5548행, S 2300행)는 viewport가 있어야 하므로 MX5에서 더한다.
    - 스킨 메시 LOD 0: "Generate Up To" 체크, 켜져 있으면 숫자 칸이다. 툴팁은 "Generated LODs will use section {0} up to the specified value, and ignore it for lower quality LODs"다. 최솟값은 그 LOD 번호, 슬라이더 최댓값은 max(8, LOD 수)다. 체크를 켜면 그 LOD 번호, 끄면 -1을 쓴다. 숫자는 확정할 때만 쓴다(슬라이더를 움직이는 동안은 칸 안의 값만 바뀐다 — undo 하나).
    - 꺼진 섹션(스킨 메시 `disabled`): 위 칸 대신 "Disabled" 글이다. 툴팁은 "The section will not be rendered."다.
-4. **섹션 행 값 칸**: 머티리얼 칸(지금 머티리얼 — 고르기·비우기 없음) 아래에 줄이 있다.
+4. **섹션 행 값 칸**: 머티리얼 칸(지금 머티리얼 — 고르기·비우기 없음) 아래에 줄이 있다. 콤보 줄은 값 칸이 210보다 좁거나 콤보 글이 길면 콤보를 이름 아래 줄로 넘긴다(UE는 넘친 글이 잘린다).
    - "Material Slot" 콤보: 글은 "[{번호}] {슬롯 이름}"이다. 스킨 메시는 기본 슬롯과 다르면 끝에 " (Modified)"가 붙는다. 메뉴는 지금 슬롯을 뺀 모든 슬롯이고, 기본 슬롯은 이름 끝에 " (Default)"가 붙는다(P 5195행). 항목 툴팁은 "Set the material slot name for this section"이다.
    - 콤보 툴팁: 기본과 다르면 "This section material slot was change from the default value [{DefaultMaterialIndex}]."다. 천에 묶인 섹션이면 콤보가 꺼지고 "Cannot change the material slot when the mesh section use the cloth system."이다. 묶임은 그 LOD `clothBindings`에 섹션이 있는지다.
    - 정적 메시 줄(S 2331행, 이어 놓고 칸이 좁으면 다음 줄로 넘긴다 — UE는 넘친 체크가 잘린다): "Cast Shadow", "Enable Collision", "Visible In Ray Tracing", "Affect Distance Field Lighting", "Force Opaque" 체크다. "Enable Collision"은 `lodForCollision`이 이 LOD일 때만 켜진다. 툴팁은 꺼졌으면 "This LOD is not used for collision, see the LODForCollision setting."이고, 켜졌으면 "Controls whether this section ever has per-poly collision. Disabling this where possible will lower memory usage for this mesh."다.
