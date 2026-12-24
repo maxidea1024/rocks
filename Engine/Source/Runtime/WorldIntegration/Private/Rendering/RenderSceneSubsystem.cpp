@@ -359,6 +359,11 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
         return;
     }
 
+    for (const DynamicMaterialUse& use : primitive.dynamicMaterials) {
+        connection_->UnuseDynamicMaterial(use.id);
+    }
+
+    primitive.dynamicMaterials.Clear();
     if (primitive.materialsUsed) {
         for (const AssetId material : primitive.materials) {
             connection_->UnuseMaterial(material);
@@ -373,6 +378,99 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
         connection_->UnuseMesh(primitive.mesh);
         primitive.meshUsed = false;
     }
+}
+
+render::RenderMaterialId
+RenderSceneSubsystem::ResolveDynamicMaterial(Primitive& primitive, const MeshComponent& component,
+                                             uint32 slot, AssetId parent,
+                                             render::RenderMaterialId shared) noexcept {
+    if (component.DynamicMaterial(slot) == nullptr || parent.IsNull()) {
+        return shared;
+    }
+
+    for (const DynamicMaterialUse& use : primitive.dynamicMaterials) {
+        if (use.slot == slot) {
+            return use.id;
+        }
+    }
+
+    auto used = connection_->UseDynamicMaterial(parent);
+    DynamicMaterialUse use;
+    use.slot = slot;
+    use.id = used ? used.Value() : render::RenderMaterialId{};
+    Result<void> kept =
+        used ? primitive.dynamicMaterials.TryPushBack(use) : Result<void>::Failure(used.Error());
+    if (kept) {
+        return use.id;
+    }
+
+    if (used) {
+        connection_->UnuseDynamicMaterial(use.id);
+    }
+
+    Log::Warning(LogRenderScene,
+                 "A dynamic instance of material {Asset} could not be created ({Error}); the "
+                 "section is drawn with the shared material",
+                 parent, ErrorCodeName(kept.Error()));
+    return shared;
+}
+
+void RenderSceneSubsystem::UseSharedMaterial(Primitive& primitive,
+                                             render::RenderMaterialId instance) noexcept {
+    for (usize section = 0; section < primitive.materials.Size(); ++section) {
+        if (!(primitive.materialIds[section] == instance)) {
+            continue;
+        }
+
+        // section이 부모의 사용자를 이미 잡고 있다 — id만 얻고 더한 사용자는 놓는다.
+        const auto shared = connection_->UseMaterial(primitive.materials[section]);
+        primitive.materialIds[section] = shared ? shared.Value() : render::RenderMaterialId{};
+        if (shared) {
+            connection_->UnuseMaterial(primitive.materials[section]);
+        }
+    }
+
+    connection_->UnuseDynamicMaterial(instance);
+}
+
+bool RenderSceneSubsystem::ApplyDynamicMaterials(Primitive& primitive,
+                                                 const MeshComponent& component) noexcept {
+    bool ready = true;
+    for (usize index = 0; index < primitive.dynamicMaterials.Size(); ++index) {
+        DynamicMaterialUse& use = primitive.dynamicMaterials[index];
+        const DynamicMaterialValues* values = component.DynamicMaterial(use.slot);
+        if (values == nullptr || (use.applied && use.version == values->Version())) {
+            continue;
+        }
+
+        const uint64 version = values->Version();
+        auto applied = connection_->ApplyDynamicMaterial(use.id, *values);
+        if (applied && applied.Value()) {
+            use.applied = true;
+            use.version = version;
+        } else if (!applied) {
+            if (!use.failureReported) {
+                use.failureReported = true;
+                Log::Warning(LogRenderScene,
+                             "Material values of slot {Slot} could not be applied ({Error}); the "
+                             "mesh is drawn with {Kept}",
+                             use.slot, ErrorCodeName(applied.Error()),
+                             use.applied ? "the values it had" : "the shared material");
+            }
+
+            if (!use.applied) {
+                // 만들지 못한 인스턴스를 기다리면 메시가 끝내 보이지 않는다 — 공유 머티리얼로
+                // 그린다.
+                UseSharedMaterial(primitive, use.id);
+                (void)primitive.dynamicMaterials.TryRemoveAt(index--);
+                continue;
+            }
+        }
+
+        ready = ready && use.applied;
+    }
+
+    return ready;
 }
 
 void RenderSceneSubsystem::RestartPrimitive(Primitive& primitive) noexcept {
@@ -456,6 +554,13 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
 
         if (primitive.state == PrimitiveState::Pending) {
             PreparePrimitive(primitive);
+        } else if (primitive.state == PrimitiveState::Live &&
+                   !primitive.dynamicMaterials.IsEmpty()) {
+            // 실행 중 바뀐 머티리얼 값이다(MaterialSystem 9.6절 — 바뀐 것만 렌더러에 간다).
+            (void)world_->With<MeshComponent>(primitive.component,
+                                              [&](MeshComponent& component) noexcept {
+                                                  (void)ApplyDynamicMaterials(primitive, component);
+                                              });
         }
     }
 
@@ -521,8 +626,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             }
 
             for (usize section = 0; section < sections; ++section) {
-                const AssetId material =
-                    component.RenderMaterialAsset(info.sectionMaterialIndices[section]);
+                const uint32 slot = info.sectionMaterialIndices[section];
+                const AssetId material = component.RenderMaterialAsset(slot);
                 auto used = connection_->UseMaterial(material);
                 if (!used) {
                     Log::Warning(LogRenderScene,
@@ -533,7 +638,10 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                 }
 
                 primitive.materials[section] = used ? material : AssetId{};
-                primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
+                primitive.materialIds[section] =
+                    used
+                        ? ResolveDynamicMaterial(primitive, component, slot, material, used.Value())
+                        : render::RenderMaterialId{};
             }
 
             primitive.materialsUsed = true;
@@ -556,6 +664,14 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                              "Material {Asset} could not be used for rendering; the section "
                              "is drawn with the engine default material",
                              material);
+                for (usize index = 0; index < primitive.dynamicMaterials.Size(); ++index) {
+                    if (primitive.dynamicMaterials[index].id == primitive.materialIds[section]) {
+                        connection_->UnuseDynamicMaterial(primitive.dynamicMaterials[index].id);
+                        (void)primitive.dynamicMaterials.TryRemoveAt(index);
+                        break;
+                    }
+                }
+
                 connection_->UnuseMaterial(material);
                 primitive.materials[section] = AssetId{};
                 primitive.materialIds[section] = render::RenderMaterialId{};
@@ -567,7 +683,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             }
         }
 
-        ready = true;
+        ready = ApplyDynamicMaterials(primitive, component);
     };
     if (primitive.kind == RenderMeshKind::Skinned) {
         (void)world_->With<SkinnedMeshComponent>(
@@ -683,6 +799,11 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         for (const AssetId material : primitive.materials) {
             sendable =
                 sendable && (connection_ == nullptr || connection_->IsMaterialSendable(material));
+        }
+
+        for (const DynamicMaterialUse& use : primitive.dynamicMaterials) {
+            sendable = sendable &&
+                       (connection_ == nullptr || connection_->IsDynamicMaterialSendable(use.id));
         }
 
         const bool needsAdd = !primitive.addSent && sendable;

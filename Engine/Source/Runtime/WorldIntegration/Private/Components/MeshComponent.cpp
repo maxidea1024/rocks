@@ -123,6 +123,58 @@ Result<void> MeshComponent::SetMaterial(int32 index,
     return Result<void>::Success();
 }
 
+Result<void> MeshComponent::CreateDynamicMaterialInstance(int32 index) noexcept {
+    if (index < 0 || index >= MaxMaterialSlots) {
+        return component_checks::Invalid();
+    }
+
+    const uint32 slot = static_cast<uint32>(index);
+    if (DynamicMaterial(slot) != nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto added = dynamicMaterials_.TryEmplaceBack(dynamicMaterials_.GetAllocator());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    added.Value()->slot = slot;
+    // section이 쓰는 렌더 머티리얼 id가 바뀐다.
+    MarkRenderStateDirtyIfPresent();
+    return Result<void>::Success();
+}
+
+Result<void> MeshComponent::SetMaterialScalar(int32 index, Name name, float value) noexcept {
+    for (MeshDynamicMaterial& material : dynamicMaterials_) {
+        if (index >= 0 && material.slot == static_cast<uint32>(index)) {
+            return material.values.SetScalar(name, value);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> MeshComponent::SetMaterialVector(int32 index, Name name,
+                                              const LinearColor& value) noexcept {
+    for (MeshDynamicMaterial& material : dynamicMaterials_) {
+        if (index >= 0 && material.slot == static_cast<uint32>(index)) {
+            return material.values.SetVector(name, value);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+const DynamicMaterialValues* MeshComponent::DynamicMaterial(uint32 index) const noexcept {
+    for (const MeshDynamicMaterial& material : dynamicMaterials_) {
+        if (material.slot == index) {
+            return &material.values;
+        }
+    }
+
+    return nullptr;
+}
+
 void MeshComponent::OnMaterialSlotChanged() noexcept {
     if (materialsSettling_) {
         FinishMaterialSettling();

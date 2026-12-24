@@ -26,6 +26,7 @@ namespace rocks {
 struct RenderLightRead;
 struct TextureRenderInfo;
 
+class MeshComponent;
 class RenderSceneConnection;
 
 // 렌더 프리미티브 id다(월드 안 — 컴포넌트가 Render 상태로 갖는다).
@@ -260,9 +261,19 @@ private:
         Live
     };
 
+    // 프리미티브가 쓰는 동적 머티리얼 인스턴스 하나다(메시 슬롯마다 — MaterialSystem 9.6절).
+    struct DynamicMaterialUse {
+        uint32 slot = 0;
+        render::RenderMaterialId id;
+        // 적용한 DynamicMaterialValues::Version이다(applied가 참일 때).
+        uint64 version = 0;
+        bool applied = false;
+        bool failureReported = false;
+    };
+
     struct Primitive {
         explicit Primitive(Allocator& allocator) noexcept
-            : materials(allocator), materialIds(allocator) {
+            : materials(allocator), materialIds(allocator), dynamicMaterials(allocator) {
         }
 
         PrimitiveState state = PrimitiveState::Free;
@@ -277,6 +288,9 @@ private:
         bool materialsUsed = false;
         Array<AssetId> materials;
         Array<render::RenderMaterialId> materialIds;
+        // 동적 인스턴스다. 그 슬롯을 쓰는 section은 materials에 부모 에셋을, materialIds에
+        // 인스턴스의 id를 둔다.
+        Array<DynamicMaterialUse> dynamicMaterials;
         render::RenderInstanceId instance;
         bool addSent = false;
         bool addInFlight = false;
@@ -411,6 +425,17 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
+    // section이 쓰는 슬롯 slot의 동적 인스턴스 id다(부모 parent로 만들거나 이미 만든 것 —
+    // 컴포넌트에 동적 인스턴스가 없으면 shared 그대로). 만들지 못하면 Warning을 남기고 shared를
+    // 쓴다.
+    render::RenderMaterialId ResolveDynamicMaterial(Primitive& primitive,
+                                                    const MeshComponent& component, uint32 slot,
+                                                    AssetId parent,
+                                                    render::RenderMaterialId shared) noexcept;
+    // 바뀐 값을 연결에 적용한다. 모든 인스턴스가 값을 가졌으면 참이다(거짓이면 부모를 기다린다).
+    bool ApplyDynamicMaterials(Primitive& primitive, const MeshComponent& component) noexcept;
+    // instance를 쓰던 section을 부모의 공유 머티리얼로 돌리고 instance를 놓는다.
+    void UseSharedMaterial(Primitive& primitive, render::RenderMaterialId instance) noexcept;
     void ReleaseUses(Primitive& primitive) noexcept;
     // Live 프리미티브의 인스턴스를 빼고 자원을 놓은 뒤 대기로 돌린다(skinned LOD 바뀜 — 38.5d절
     // RS12d2).

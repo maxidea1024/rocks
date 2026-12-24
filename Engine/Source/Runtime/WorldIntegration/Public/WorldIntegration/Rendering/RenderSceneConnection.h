@@ -6,10 +6,12 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RendererFramePacket.h>
+#include <WorldIntegration/Materials/DynamicRenderMaterial.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
@@ -156,6 +158,21 @@ public:
 
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept;
 
+    // --- 동적 머티리얼 인스턴스(Docs/Design/MaterialSystem 9.6절 — 메시 컴포넌트의 슬롯마다) ---
+    // parent의 셰이더·텍스처를 쓰고 값만 따로 갖는 렌더 머티리얼을 만든다(parent 사용자를 하나
+    // 잡는다). 값 표는 parent가 준비된 뒤 ApplyDynamicMaterial이 만든다. 오류: null parent
+    // InvalidArgument, 자원 요청 오류, id 한도, 할당 실패.
+    Result<render::RenderMaterialId> UseDynamicMaterial(AssetId parent) noexcept;
+    // 놓는다. 렌더러에 있으면 제거를 싣고, 값 표는 lane 마커가 도달할 때까지 산다.
+    void UnuseDynamicMaterial(render::RenderMaterialId id) noexcept;
+    // values를 이름으로 적용한다. 바뀐 값은 다음 BuildFrame이 싣는다. 참이면 적용했다(거짓:
+    // parent가 아직 준비되지 않았다 — 다시 부른다). 오류: 모르는 id NotFound, 값 표 만들기 실패.
+    Result<bool> ApplyDynamicMaterial(render::RenderMaterialId id,
+                                      const DynamicMaterialValues& values) noexcept;
+    bool IsDynamicMaterialSendable(render::RenderMaterialId id) const noexcept;
+
+    uint32 LiveDynamicMaterials() const noexcept;
+
     // --- 텍스처(지정 cube가 쓴다 — 사용자 수, Renderer 30.3절 RS7b5a) ---
     // texture 사용자를 하나 더한다(첫 사용자면 자원을 요청한다). 렌더러 id는 없다(desc가 lane
     // handle을 바로 싣는다). 사용자가 0이 되면 다음 Commit(true)의 lane 마커가 도달한 뒤 놓는다 —
@@ -288,7 +305,9 @@ private:
         // 놓을 자원 없음 — 렌더러 제거와 id index 재사용만이다.
         SubsurfaceProfile,
         // 메시와 같다(렌더러 제거 → 표지 → 자원 Release).
-        SparseVolumeTexture
+        SparseVolumeTexture,
+        // 렌더러 제거 뒤 값 표를 지운다(dynamicMaterials_의 항목 — parent 사용자는 이미 놓았다).
+        DynamicMaterial
     };
 
     // 사용자가 0이 된 뒤 렌더러 제거·자원 Release를 기다리는 항목이다.
@@ -306,6 +325,20 @@ private:
         render::LaneMarker marker;
         bool markerSet = false;
         // 자원을 이미 놓았다(목록에서 지울 항목 — lane이 멈춘 종료 경로).
+        bool released = false;
+    };
+
+    // 동적 머티리얼 인스턴스 하나다. released면 렌더러 제거를 기다린다.
+    struct DynamicMaterial {
+        DynamicMaterial(Allocator& allocator, AssetId parent) noexcept
+            : material(allocator, parent) {
+        }
+
+        DynamicRenderMaterial material;
+        SlotHandle slot;
+        bool added = false;
+        bool addInFlight = false;
+        bool updateInFlight = false;
         bool released = false;
     };
 
@@ -361,6 +394,13 @@ private:
                                      render::RenderMaterialDesc& desc) const noexcept;
     // 이번 BuildFrame에 실은 SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
     void NoteSparseVolumeTextureAddsSent() noexcept;
+    // 동적 인스턴스의 이번 추가·갱신을 정하고 수를 더한다. parent의 추가 여부를 본 뒤에 부른다.
+    void ScheduleDynamicMaterials(usize& adds, usize& updates) noexcept;
+    // 정한 추가·갱신을 채운다. 오류: 할당 실패, parent 기술 없음.
+    Result<void> FillDynamicMaterials(FrameArena& arena, Span<render::RenderMaterialAdd> adds,
+                                      Span<render::RenderMaterialUpdate> updates) noexcept;
+    void CommitDynamicMaterials(bool accepted) noexcept;
+    void EraseDynamicMaterial(SlotHandle slot) noexcept;
     // 이번 BuildFrame의 추가 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 — Commit(true)가
     // 보내지 않은 추가를 added로 만들지 않게).
     void ClearAddsInFlight() noexcept;
@@ -379,6 +419,9 @@ private:
     HashMap<AssetId, MaterialProfiles, AssetIdHash> materialProfiles_;
     // 머티리얼 에셋 → 사용자를 잡은 SVT 목록이다(SVT 표 순, null이면 없는 칸).
     HashMap<AssetId, Array<AssetId>, AssetIdHash> materialSparseVolumes_;
+    // 동적 머티리얼 인스턴스다(렌더 머티리얼 id의 index로 찾는다 — 공유 머티리얼과 번호를 나눈다).
+    // key는 index와 generation이다(RenderSceneDynamicMaterials.cpp KeyOf).
+    HashMap<uint64, UniquePtr<DynamicMaterial>> dynamicMaterials_;
     SlotPool meshSlots_;
     SlotPool materialSlots_;
     SlotPool profileSlots_;

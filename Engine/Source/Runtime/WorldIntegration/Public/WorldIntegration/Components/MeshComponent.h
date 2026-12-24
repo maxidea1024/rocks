@@ -8,10 +8,20 @@
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Primitives/PrimitiveComponent.h>
+#include <WorldIntegration/Materials/DynamicMaterialValues.h>
 
 namespace rocks {
 
 struct ComponentAssetReady;
+
+// 메시 슬롯 하나의 실행 중 머티리얼 값이다(MeshComponent::CreateDynamicMaterialInstance).
+struct MeshDynamicMaterial {
+    explicit MeshDynamicMaterial(Allocator& allocator) noexcept : values(allocator) {
+    }
+
+    uint32 slot = 0;
+    DynamicMaterialValues values;
+};
 
 // 머티리얼을 가진 메시 컴포넌트의 기반이다(UE UMeshComponent — Docs/Design/EngineRuntime 30.2절).
 // 데이터만 있다: 머티리얼 해석(override → 메시 슬롯 머티리얼, overlay 우선순위)은 메시 슬롯 정보를
@@ -51,7 +61,7 @@ public:
     explicit MeshComponent(Allocator& allocator) noexcept
         : PrimitiveComponent(allocator), overrideMaterials_(allocator), overlayMaterial_(allocator),
           materialSlotsOverlayMaterial_(allocator), overrideSlotMaterials_(allocator),
-          overrideSlotStates_(allocator) {
+          overrideSlotStates_(allocator), dynamicMaterials_(allocator) {
         castShadow_ = true;
         useAsOccluder_ = true;
         // UE MeshComponent.cpp:32 bCanEverAffectNavigation = true.
@@ -80,6 +90,28 @@ public:
     virtual usize NumMaterials() const noexcept {
         return 0;
     }
+
+    // --- 동적 머티리얼 인스턴스(Docs/Design/MaterialSystem 9.6절) ---
+    //
+    // 실행 중 이 컴포넌트에서만 머티리얼 파라미터를 바꾼다(UE CreateDynamicMaterialInstance ·
+    // SetScalarParameterValue). 슬롯의 머티리얼(override 또는 메시 머티리얼)을 부모로 삼고, 같은
+    // 머티리얼을 쓰는 다른 컴포넌트에는 영향이 없다. 값은 저장하지 않는다. 머티리얼이 로드되기 전에
+    // 불러도 되고(준비되면 적용한다), SetMaterial로 부모를 바꿔도 값은 남는다.
+    //
+    // 사용 예:
+    //   (void)mesh.CreateDynamicMaterialInstance(0);
+    //   (void)mesh.SetMaterialScalar(0, engine.Names().TryIntern("Speed").Value(), 220.0f);
+
+    // 슬롯 index의 인스턴스를 만든다. 이미 있으면 그대로 둔다. 오류: 범위 밖 번호 InvalidArgument,
+    // 할당 실패.
+    Result<void> CreateDynamicMaterialInstance(int32 index) noexcept;
+    // 인스턴스의 전역 파라미터 name을 바꾼다(다음 프레임에 그려진다). 부모에 없는 이름은 렌더러에
+    // 처음 보낼 때 Warning을 한 번 남기고 무시한다. 오류: 인스턴스가 없으면 NotFound, None 이름
+    // InvalidArgument, 할당 실패.
+    Result<void> SetMaterialScalar(int32 index, Name name, float value) noexcept;
+    Result<void> SetMaterialVector(int32 index, Name name, const LinearColor& value) noexcept;
+    // 슬롯 index의 값이다(인스턴스가 없으면 nullptr — 렌더 장면이 읽는다).
+    const DynamicMaterialValues* DynamicMaterial(uint32 index) const noexcept;
 
     // --- 편집 Wireframe 색(Renderer 42.5c절 RN6c) ---
 
@@ -210,6 +242,8 @@ private:
     // MaterialSlotState).
     ROCKS_NATIVE() Array<BodyMaterial> overrideSlotMaterials_;
     ROCKS_NATIVE() Array<uint8> overrideSlotStates_;
+    // 동적 머티리얼 인스턴스 값이다(슬롯마다 하나 — 만든 순서).
+    ROCKS_NATIVE() Array<MeshDynamicMaterial> dynamicMaterials_;
     // 등록 때 낸 요청을 기다리는 중이다(body를 만들지 않는다).
     ROCKS_NATIVE() bool materialsSettling_ = false;
     // 렌더 장면 프리미티브 id(slot index·generation — 0이면 없음)다.

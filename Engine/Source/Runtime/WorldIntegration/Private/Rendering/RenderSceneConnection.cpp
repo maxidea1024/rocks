@@ -67,9 +67,9 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
     : allocator_(allocator), resources_(resources), lane_(lane), worlds_(allocator),
       meshes_(allocator), materials_(allocator), textures_(allocator), profiles_(allocator),
       sparseVolumeTextures_(allocator), materialProfiles_(allocator),
-      materialSparseVolumes_(allocator), meshSlots_(allocator), materialSlots_(allocator),
-      profileSlots_(allocator), sparseVolumeTextureSlots_(allocator), releases_(allocator),
-      removedScenes_(allocator) {
+      materialSparseVolumes_(allocator), dynamicMaterials_(allocator), meshSlots_(allocator),
+      materialSlots_(allocator), profileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
+      releases_(allocator), removedScenes_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -196,6 +196,7 @@ RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind
                    "Render scene texture retirement has no id slot to free");
         break;
     case RetiringKind::Material:
+    case RetiringKind::DynamicMaterial:
         break;
     }
 
@@ -452,6 +453,9 @@ void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
         break;
     case RetiringKind::SparseVolumeTexture:
         resources_.ReleaseSparseVolumeTexture(entry.asset);
+        break;
+    case RetiringKind::DynamicMaterial:
+        EraseDynamicMaterial(entry.slot);
         break;
     case RetiringKind::SubsurfaceProfile:
         break;
@@ -796,6 +800,7 @@ void RenderSceneConnection::ClearAddsInFlight() noexcept {
         [](const AssetId&, ProfileShared& entry) noexcept { entry.shared.addInFlight = false; });
     sparseVolumeTextures_.ForEach(
         [](const AssetId&, Shared& shared) noexcept { shared.addInFlight = false; });
+    CommitDynamicMaterials(false);
 }
 
 void RenderSceneConnection::Update() noexcept {
@@ -811,6 +816,9 @@ void RenderSceneConnection::Update() noexcept {
     }
 
     (void)releases_.TryResize(kept);
+    dynamicMaterials_.ForEach([this](const uint64&, UniquePtr<DynamicMaterial>& entry) noexcept {
+        entry->material.Recycle(lane_);
+    });
     // Stop 뒤에는 기본 머티리얼을 놓는 중이라 준비 판정을 하지 않는다.
     if (!started_ || stopping_) {
         return;
@@ -987,6 +995,9 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
         materialAdds += shared.addInFlight ? 1u : 0u;
     });
+    const usize sharedMaterialAdds = materialAdds;
+    usize materialUpdates = 0;
+    ScheduleDynamicMaterials(materialAdds, materialUpdates);
     usize profileAdds = 0;
     profiles_.ForEach([&](const AssetId&, ProfileShared& entry) noexcept {
         entry.shared.addInFlight = !entry.shared.added;
@@ -999,7 +1010,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     for (Retiring& entry : releases_) {
         entry.removeInFlight = entry.removeNeeded && !entry.markerSet;
         meshRemoves += entry.removeInFlight && entry.kind == RetiringKind::Mesh ? 1u : 0u;
-        materialRemoves += entry.removeInFlight && entry.kind == RetiringKind::Material ? 1u : 0u;
+        materialRemoves += entry.removeInFlight && (entry.kind == RetiringKind::Material ||
+                                                    entry.kind == RetiringKind::DynamicMaterial)
+                               ? 1u
+                               : 0u;
         profileRemoves +=
             entry.removeInFlight && entry.kind == RetiringKind::SubsurfaceProfile ? 1u : 0u;
         svtRemoves +=
@@ -1022,6 +1036,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     auto packets = arena.TryNewArray<render::RendererFramePacket>(packetCount);
     auto meshAddArray = arena.TryNewArray<render::RenderMeshAdd>(meshAdds);
     auto materialAddArray = arena.TryNewArray<render::RenderMaterialAdd>(materialAdds);
+    auto materialUpdateArray = arena.TryNewArray<render::RenderMaterialUpdate>(materialUpdates);
     auto meshRemoveArray = arena.TryNewArray<render::RenderMeshId>(meshRemoves);
     auto materialRemoveArray = arena.TryNewArray<render::RenderMaterialId>(materialRemoves);
     auto profileAddArray = arena.TryNewArray<render::RenderSubsurfaceProfileAdd>(profileAdds);
@@ -1031,7 +1046,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     auto svtRemoveArray = arena.TryNewArray<render::RenderSparseVolumeTextureId>(svtRemoves);
     if (!packets || !meshAddArray || !materialAddArray || !meshRemoveArray ||
         !materialRemoveArray || !profileAddArray || !profileSettingsArray || !profileRemoveArray ||
-        !svtAddArray || !svtRemoveArray) {
+        !svtAddArray || !svtRemoveArray || !materialUpdateArray) {
         ClearAddsInFlight();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -1060,6 +1075,16 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             }
         }
     });
+    if (filled) {
+        // 동적 인스턴스는 parent 뒤에 둔다(parent가 잡은 profile·SVT id를 쓴다).
+        filled = FillDynamicMaterials(
+            arena,
+            Span<render::RenderMaterialAdd>(materialAddArray.Value().Data() + sharedMaterialAdds,
+                                            materialAdds - sharedMaterialAdds),
+            Span<render::RenderMaterialUpdate>(materialUpdateArray.Value().Data(),
+                                               materialUpdates));
+    }
+
     if (!filled) {
         ClearAddsInFlight();
         return filled;
@@ -1097,6 +1122,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             meshRemoveArray.Value()[meshRemove++] = render::RenderMeshId{entry.slot};
             break;
         case RetiringKind::Material:
+        case RetiringKind::DynamicMaterial:
             materialRemoveArray.Value()[materialRemove++] = render::RenderMaterialId{entry.slot};
             break;
         case RetiringKind::SubsurfaceProfile:
@@ -1149,6 +1175,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                 profileAddArray.Value().Data(), profileAdds);
             packet.changes.materialAdds = Span<const render::RenderMaterialAdd>(
                 materialAddArray.Value().Data(), materialAdds);
+            packet.changes.materialUpdates = Span<const render::RenderMaterialUpdate>(
+                materialUpdateArray.Value().Data(), materialUpdates);
             packet.changes.meshAdds =
                 Span<const render::RenderMeshAdd>(meshAddArray.Value().Data(), meshAdds);
             packet.changes.sparseVolumeTextureAdds =
@@ -1287,6 +1315,7 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         shared.added = shared.added || (accepted && shared.addInFlight);
         shared.addInFlight = false;
     });
+    CommitDynamicMaterials(accepted);
     if (!accepted) {
         for (Retiring& entry : releases_) {
             entry.removeInFlight = false;
