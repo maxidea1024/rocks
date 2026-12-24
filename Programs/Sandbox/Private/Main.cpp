@@ -48,7 +48,8 @@
 //                                  --inventory는 HUD에 더해 inventory 견본(W_Inventory, 항목
 //                                  1만)을 바로 연다(--hud 포함 — UiToolkit 53.7.5절 UH3e4)
 //                                  --hud-only는 시험용으로 월드를 그리지 않고 HUD만 검정
-//                                  바탕에 그린다(--hud 필요 — UiToolkit 51.10절 UG6b)
+//                                  바탕에 그린다(--hud가 없으면 검정만 — UiToolkit 51.10절
+//                                  UG6b)
 //                                  --hud-ui-only-until-frame N은 시험용으로 HUD 첫 플레이어를
 //                                  UiOnly로 두고 N번째 프레임에 GameOnly로 돌린다(--hud 필요)
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
@@ -518,11 +519,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
     // 게임 HUD는 창 렌더 경로가 있는 엔진 실행에서만 쓴다(UiToolkit 51.5절). HUD 입력 모드 시험은
     // --hud가 있어야 한다(51.6절 "UG2b 세부").
-    if (options.hud && (!engine || !options.window || !options.render)) {
+    if ((options.hud || options.hudOnly) && (!engine || !options.window || !options.render)) {
         return Usage();
     }
 
-    if ((options.hudUiOnlyUntilFrame != 0 || options.hudOnly) && !options.hud) {
+    if (options.hudUiOnlyUntilFrame != 0 && !options.hud) {
         return Usage();
     }
 

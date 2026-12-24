@@ -875,8 +875,12 @@ void RenderSceneConnection::Update() noexcept {
         shaderFatalReported_ = true;
         Log::Fatal(LogRenderSceneConnection,
                    "The shader bundle of the engine default material {Asset} cannot be provided "
-                   "({Readiness}); render scenes would wait forever",
-                   EngineDefaultSurfaceMaterialId, RenderSceneShaderReadinessName(readiness));
+                   "({Readiness}: {Reason}); render scenes would wait forever",
+                   EngineDefaultSurfaceMaterialId, RenderSceneShaderReadinessName(readiness),
+                   StringView(readiness == RenderSceneShaderReadiness::NoArtifact
+                                  ? "the content was not cooked for the shader format of this "
+                                    "graphics backend"
+                                  : "the shader provider does not have it"));
     }
 }
 

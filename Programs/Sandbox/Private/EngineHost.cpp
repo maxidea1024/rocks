@@ -2416,15 +2416,17 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
 
 // 시작 화면 Shaders 단계(SplashScreen 8.3절 PG5 연결): 창 엔진 실행을 OpenGL ES로 띄운다(Windows
 // 쿠킹 프로필에 없는 형식이라 Development 공급자가 만든다 — 너겟 적중도 job으로 센다). 자식이
-// 남기는 "Startup shader preparation reported N of M"이 N = M > 0이어야 한다. 스플래시를 띄울 수
-// 없는 데스크톱(세션 끊김)이면 판정 불가다. 반환: 0 통과, 1 실패, 2 판정 불가.
+// 남기는 "Startup shader preparation reported N of M"이 N = M > 0이어야 한다. 그 쿠킹에는 이 형식의
+// 머티리얼도 없으므로 월드를 그리지 않는다(`--hud-only` — 기본 머티리얼의 묶음이 없으면 Fatal이다).
+// 스플래시를 띄울 수 없는 데스크톱(세션 끊김)이면 판정 불가다. 반환: 0 통과, 1 실패, 2 판정 불가.
 uint32 CheckStartupShaderStep() noexcept {
     if (platform::QueryDesktopSessionState() == platform::DesktopSessionState::Disconnected) {
         return 2;
     }
 
-    const platform::ProcessArgument arguments[] = {
-        {"--engine", 8}, {"--window", 8}, {"--frames", 8}, {"3", 1}, {"--graphics=opengl", 17}};
+    const platform::ProcessArgument arguments[] = {{"--engine", 8},           {"--window", 8},
+                                                   {"--frames", 8},           {"3", 1},
+                                                   {"--graphics=opengl", 17}, {"--hud-only", 10}};
     static char errorText[SelfTestOutputBytes];
     const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
     constexpr StringView Marker = "Startup shader preparation reported ";
