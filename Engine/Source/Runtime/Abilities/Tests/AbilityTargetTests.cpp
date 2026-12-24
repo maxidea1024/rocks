@@ -20,6 +20,7 @@
 #include <Abilities/EffectTagConditions.h>
 #include <Abilities/FilterAbilityTargets.h>
 #include <Abilities/FindAbilitySystem.h>
+#include <Base/InitializerList.h>
 #include <World/Physics/HitResult.generated.h>
 
 // 대상 자료와 그 적용, 거르기의 시험이다(Docs/Design/Abilities 7.3절).
