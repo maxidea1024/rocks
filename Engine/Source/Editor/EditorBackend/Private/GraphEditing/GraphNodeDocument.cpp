@@ -7,6 +7,8 @@
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/GraphEditing/GraphNodeObject.generated.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <NodeGraph/GraphClone.h>
+#include <NodeGraph/GraphDocument.generated.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
@@ -209,6 +211,7 @@ Result<void> GraphNodeDocument::Reload(Entry& entry, const GraphNodeValue& value
 
     target.Value()->properties = Move(properties);
     target.Value()->description = Move(description);
+    target.Value()->hasDescription = !value.isComment;
     // 기준은 노드 종류가 정한다. 같은 종류면 다시 만들지 않는다.
     if (entry.nodeType != value.nodeType || entry.type != value.type) {
         entry.baseline.Clear();
@@ -381,6 +384,43 @@ Result<void> GraphNodeDocument::MakeReset(const Entry& entry, PropertyPath path,
 
     return CopyGraphNodeField(allocator_, entry.canonical.View(), entry.baseline.View(),
                               path.steps.Mid(1), out);
+}
+
+Result<void> GraphNodeDocument::WriteComment(const nodegraph::CommentBox& comment,
+                                             Array<uint8>& out) const noexcept {
+    auto type = objects_.Types().AcquireValueType(GeneratedType<nodegraph::CommentBox>::Id(),
+                                                  TypeKind::Struct);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    auto saved =
+        SaveStructRecord(allocator_, objects_, objects_.OwnerAccess(), type.Value(), &comment);
+    if (!saved) {
+        return Result<void>::Failure(saved.Error());
+    }
+
+    out = Move(saved.Value());
+    return Result<void>::Success();
+}
+
+Result<void> GraphNodeDocument::ReadComment(Span<const uint8> record,
+                                            nodegraph::CommentBox& out) const noexcept {
+    auto type = objects_.Types().AcquireValueType(GeneratedType<nodegraph::CommentBox>::Id(),
+                                                  TypeKind::Struct);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    // Record 읽기는 Registry의 allocator로 만든 값에 한다.
+    nodegraph::CommentBox read(objects_.ObjectAllocator());
+    if (auto loaded = LoadStructRecord(allocator_, objects_, objects_.OwnerAccess(), record,
+                                       type.Value(), &read);
+        !loaded) {
+        return Result<void>::Failure(loaded.Error());
+    }
+
+    return nodegraph::CloneCommentBox(read, out);
 }
 
 bool GraphNodeDocument::IsDescription(PropertyPath path) noexcept {

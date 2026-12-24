@@ -19,11 +19,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 새 주석의 문구와 색이다(UE MaterialEditor CreateNewMaterialExpressionComment·
-// GraphEditorSettings DefaultCommentNodeTitleColor). 문구는 문서에 남는 값이라 번역하지 않는다.
-constexpr StringView NewCommentText = "Comment";
-constexpr LinearColor NewCommentColor{0.15f, 0.15f, 0.15f, 0.5f};
-
 // 지금 그래프의 주석이다(배치가 없으면 빈 목록).
 Span<const nodegraph::CommentBox> CommentsOf(const nodegraph::GraphDocumentLayout& layout,
                                              Guid graph) noexcept {
@@ -112,6 +107,12 @@ Optional<Box2<float>> GraphCanvas::CommentTitleBounds(Guid comment) const noexce
     return Box2<float>(box.min, {box.max.x, box.min.y + element->TitleHeight()});
 }
 
+Vec2 GraphCanvas::CommentBubbleSize(Guid comment) const noexcept {
+    const GraphCommentElement* element =
+        commentLayer_.Get() != nullptr ? commentLayer_->Find(comment) : nullptr;
+    return element != nullptr ? element->BubbleSize() : Vec2{};
+}
+
 bool GraphCanvas::HitTestComments(Vec2 graphPoint, GraphHit& hit) const noexcept {
     if (commentLayer_.Get() == nullptr) {
         return false;
@@ -162,32 +163,32 @@ Result<void> GraphCanvas::CollectSelectedComments(Array<Guid>& out) const noexce
     return Result<void>::Success();
 }
 
-Result<void> GraphCanvas::AppendCommentContents(const GraphViewRead& read, OrderedSet<Guid>& nodes,
-                                                OrderedSet<Guid>& comments) noexcept {
+Result<void> GraphCanvas::CollectGraphBoxes(const GraphViewRead& read,
+                                            Array<GraphBoxItem>& outNodes,
+                                            Array<GraphBoxItem>& outComments) const noexcept {
+    outNodes.Clear();
+    outComments.Clear();
     const Span<const nodegraph::CommentBox> boxes = CommentsOf(read.Layout(), graph_);
-    Array<GraphBoxItem> commentItems(allocator_);
-    if (auto reserved = commentItems.TryReserve(boxes.Size()); !reserved) {
+    if (auto reserved = outComments.TryReserve(boxes.Size()); !reserved) {
         return reserved;
     }
 
     for (const nodegraph::CommentBox& comment : boxes) {
         const Vec2 size{math::Max(comment.size.x, 0.0f), math::Max(comment.size.y, 0.0f)};
         // 예약했으므로 실패하지 않는다.
-        (void)commentItems.TryPushBack(
+        (void)outComments.TryPushBack(
             GraphBoxItem{.id = comment.id,
                          .box = Box2<float>(comment.position, comment.position + size),
                          .moveContents = comment.moveContents});
     }
 
     // 노드 자리는 문서 배치, 크기는 측정이다(앞 명령 결과가 아직 요소에 닿지 않았어도 맞다). 배치가
-    // 없는 노드는 요소 자리다(CollectNodePlaces와 같다). 재지 않은 노드는 담지 않는다(크기를 몰라
-    // 안에 들었는지 정할 수 없다).
+    // 없는 노드는 요소 자리다(CollectNodePlaces와 같다).
     HashMap<Guid, const nodegraph::NodeLayout*> layouts(allocator_);
     if (auto built = BuildNodeLayoutLookup(read.Layout(), graph_, layouts); !built) {
         return built;
     }
 
-    Array<GraphBoxItem> nodeItems(allocator_);
     for (usize index = 0; index < NodeElementCount(); ++index) {
         const GraphNodeElement* element = NodeElementAt(index);
         const Optional<Box2<float>> measured =
@@ -200,9 +201,20 @@ Result<void> GraphCanvas::AppendCommentContents(const GraphViewRead& read, Order
         const nodegraph::NodeLayout* const* layout = layouts.Find(node);
         const Vec2 at = layout != nullptr ? (*layout)->position : measured->min;
         const Box2<float> box(at, at + measured->Size());
-        if (auto pushed = nodeItems.TryPushBack(GraphBoxItem{.id = node, .box = box}); !pushed) {
+        if (auto pushed = outNodes.TryPushBack(GraphBoxItem{.id = node, .box = box}); !pushed) {
             return pushed;
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> GraphCanvas::AppendCommentContents(const GraphViewRead& read, OrderedSet<Guid>& nodes,
+                                                OrderedSet<Guid>& comments) noexcept {
+    Array<GraphBoxItem> nodeItems(allocator_);
+    Array<GraphBoxItem> commentItems(allocator_);
+    if (auto collected = CollectGraphBoxes(read, nodeItems, commentItems); !collected) {
+        return collected;
     }
 
     // comments에 이미 든 것이 뿌리다. 담는 집합과 따로 두어야 뿌리 차례가 흔들리지 않는다.
@@ -298,6 +310,41 @@ Result<void> GraphCanvas::AppendCommentMoves(const GraphViewRead& read,
     return Result<void>::Success();
 }
 
+Result<void> GraphCanvas::AppendCommentBoxes(const GraphViewRead& read,
+                                             Span<const GraphBoxItem> comments,
+                                             nodegraph::GraphCommandList& list) noexcept {
+    if (comments.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    HashMap<Guid, const nodegraph::CommentBox*> known(allocator_);
+    for (const nodegraph::CommentBox& comment : CommentsOf(read.Layout(), graph_)) {
+        if (auto inserted = known.Insert(Guid(comment.id), &comment); !inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+    }
+
+    for (const GraphBoxItem& item : comments) {
+        const nodegraph::CommentBox* const* found = known.Find(item.id);
+        if (found == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        nodegraph::CommentBox next(allocator_);
+        if (auto copied = nodegraph::CloneCommentBox(**found, next); !copied) {
+            return copied;
+        }
+
+        next.position = item.box.min;
+        next.size = item.box.Size();
+        if (auto added = list.SetComment(graph_, next); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> GraphCanvas::AppendCommentRemovals(Span<const Guid> comments,
                                                 nodegraph::GraphCommandList& list) noexcept {
     for (const Guid& comment : comments) {
@@ -344,7 +391,7 @@ bool GraphCanvas::CreateComment() noexcept {
     return CreateCommentAt(PastePoint());
 }
 
-bool GraphCanvas::CreateCommentAt(Vec2 graphPoint) noexcept {
+bool GraphCanvas::CreateCommentAt(Vec2 graphPoint, uint32 user) noexcept {
     if (!EditReady("create a comment", true, false) || graph_ == Guid{}) {
         return false;
     }
@@ -363,7 +410,7 @@ bool GraphCanvas::CreateCommentAt(Vec2 graphPoint) noexcept {
     const Box2<float> box = MakeGraphCommentBox(boxes.View(), graphPoint);
     comment.position = box.min;
     comment.size = box.Size();
-    comment.color = NewCommentColor;
+    comment.color = nodegraph::NewCommentColor;
     nodegraph::GraphCommandList list(allocator_);
     if (built) {
         auto id = ids->Next();
@@ -372,7 +419,7 @@ bool GraphCanvas::CreateCommentAt(Vec2 graphPoint) noexcept {
     }
 
     if (built) {
-        built = comment.text.TryAssign(NewCommentText);
+        built = comment.text.TryAssign(nodegraph::NewCommentText);
     }
 
     if (built) {
@@ -400,6 +447,10 @@ bool GraphCanvas::CreateCommentAt(Vec2 graphPoint) noexcept {
     if (model_.Get() == model.Get() && graph_ == target) {
         const Guid created[] = {comment.id};
         SetSelection({}, created);
+        // 바로 이름을 고친다(GD-V92 — Esc면 "Comment"로 남는다).
+        if (model_.Get() == model.Get() && graph_ == target) {
+            (void)RenameComment(comment.id, user);
+        }
     }
 
     return true;

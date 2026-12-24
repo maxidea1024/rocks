@@ -9,6 +9,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <NodeGraph/GraphClone.h>
 #include <NodeGraph/GraphCommand.h>
+#include <NodeGraph/GraphDocument.generated.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
 namespace rocks::editor {
@@ -74,6 +75,26 @@ bool ReadGraphNodeValue(const GraphSessionRead& read, Guid graph, Guid node,
         .properties = found->properties.bytes.View(),
         .description = layout != nullptr ? layout->bubble.View() : StringView()};
     return true;
+}
+
+// graph의 comment다(없으면 null).
+const nodegraph::CommentBox* FindGraphComment(const nodegraph::GraphDocumentLayout& layout,
+                                              Guid graph, Guid comment) noexcept {
+    for (const nodegraph::GraphLayout& candidate : layout.graphs) {
+        if (candidate.graph != graph) {
+            continue;
+        }
+
+        for (const nodegraph::CommentBox& entry : candidate.comments) {
+            if (entry.id == comment) {
+                return &entry;
+            }
+        }
+
+        return nullptr;
+    }
+
+    return nullptr;
 }
 
 // 기준값 되돌리기의 undo 이름이다(다른 객체의 되돌리기와 같다).
@@ -262,13 +283,14 @@ EditDocument& GraphNodeEditing::Document() const noexcept {
     return *document_;
 }
 
-bool GraphNodeEditing::IsShowing(Guid graph, Span<const Guid> nodes) const noexcept {
-    if (nodes_.Size() != nodes.Size() || (graph_ != graph && !nodes.IsEmpty())) {
+bool GraphNodeEditing::IsShowing(Guid graph, Span<const Guid> items, bool comments) const noexcept {
+    if (nodes_.Size() != items.Size() ||
+        (!items.IsEmpty() && (graph_ != graph || comments_ != comments))) {
         return false;
     }
 
-    for (usize index = 0; index < nodes.Size(); ++index) {
-        if (nodes_[index] != nodes[index]) {
+    for (usize index = 0; index < items.Size(); ++index) {
+        if (nodes_[index] != items[index]) {
             return false;
         }
     }
@@ -276,12 +298,94 @@ bool GraphNodeEditing::IsShowing(Guid graph, Span<const Guid> nodes) const noexc
     return true;
 }
 
+Result<bool> GraphNodeEditing::ReadItem(const GraphSessionRead& read, Guid item, bool comments,
+                                        Guid graph, Array<uint8>& storage,
+                                        detail::GraphNodeValue& out) const noexcept {
+    if (!comments) {
+        return Result<bool>::Success(ReadGraphNodeValue(read, graph, item, out));
+    }
+
+    const nodegraph::CommentBox* comment = FindGraphComment(read.Layout(), graph, item);
+    if (comment == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    // 자리와 크기는 캔버스의 몫이라 담지 않는다. 상자를 끄는 동안 대리 값을 다시 읽지 않고, 고친
+    // 값을 쓸 때는 문서의 지금 자리를 쓴다(AppendProperties).
+    nodegraph::CommentBox shown(allocator_);
+    if (auto copied = nodegraph::CloneCommentBox(*comment, shown); !copied) {
+        return Result<bool>::Failure(copied.Error());
+    }
+
+    shown.position = {};
+    shown.size = {};
+    if (auto written = document_->WriteComment(shown, storage); !written) {
+        return Result<bool>::Failure(written.Error());
+    }
+
+    out = detail::GraphNodeValue{.node = item,
+                                 .nodeType = {},
+                                 .type = GeneratedType<nodegraph::CommentBox>::Id(),
+                                 .properties = storage.View(),
+                                 .description = {},
+                                 .isComment = true};
+    return Result<bool>::Success(true);
+}
+
+Result<void> GraphNodeEditing::WriteDefaults(const GraphSessionRead& read, Name nodeType,
+                                             Array<uint8>& out,
+                                             Span<const StringView>& identity) const noexcept {
+    if (!comments_) {
+        return WriteGraphNodeDefaults(read, nodeType, allocator_, out, identity);
+    }
+
+    nodegraph::CommentBox comment(allocator_);
+    comment.color = nodegraph::NewCommentColor;
+    if (auto named = comment.text.TryAssign(nodegraph::NewCommentText); !named) {
+        return named;
+    }
+
+    return document_->WriteComment(comment, out);
+}
+
+Result<void> GraphNodeEditing::AppendProperties(const GraphSessionRead& read,
+                                                nodegraph::GraphCommandList& list, Guid item,
+                                                Span<const uint8> properties) const noexcept {
+    if (!comments_) {
+        return list.SetNodeProperties(graph_, item, properties);
+    }
+
+    const nodegraph::CommentBox* current = FindGraphComment(read.Layout(), graph_, item);
+    if (current == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    nodegraph::CommentBox comment(allocator_);
+    if (auto decoded = document_->ReadComment(properties, comment); !decoded) {
+        return decoded;
+    }
+
+    comment.position = current->position;
+    comment.size = current->size;
+
+    return list.SetComment(graph_, comment);
+}
+
 Result<void> GraphNodeEditing::Show(Guid graph, Span<const Guid> nodes) noexcept {
+    return ShowItems(graph, nodes, false);
+}
+
+Result<void> GraphNodeEditing::ShowComments(Guid graph, Span<const Guid> comments) noexcept {
+    return ShowItems(graph, comments, true);
+}
+
+Result<void> GraphNodeEditing::ShowItems(Guid graph, Span<const Guid> nodes,
+                                         bool comments) noexcept {
     if (!IsOpen()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (IsShowing(graph, nodes)) {
+    if (IsShowing(graph, nodes, comments)) {
         return Result<void>::Success();
     }
 
@@ -295,14 +399,27 @@ Result<void> GraphNodeEditing::Show(Guid graph, Span<const Guid> nodes) noexcept
         return reserved;
     }
 
+    // 주석의 바이트를 빌려 줄 자리다(먼저 다 만들어 옮겨지지 않는다).
+    Array<Array<uint8>> storage(allocator_);
+    if (auto reserved = storage.TryReserve(nodes.Size()); !reserved) {
+        return reserved;
+    }
+
     auto read = session_->Read();
     if (!read) {
         return Result<void>::Failure(read.Error());
     }
 
     for (const Guid node : nodes) {
+        (void)storage.TryPushBack(Array<uint8>(allocator_));
         detail::GraphNodeValue value;
-        if (ReadGraphNodeValue(read.Value(), graph, node, value)) {
+        auto found =
+            ReadItem(read.Value(), node, comments, graph, storage[storage.Size() - 1], value);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        if (found.Value()) {
             (void)values.TryPushBack(value);
         }
     }
@@ -311,6 +428,7 @@ Result<void> GraphNodeEditing::Show(Guid graph, Span<const Guid> nodes) noexcept
         return replaced;
     }
 
+    comments_ = comments;
     ReadBaselines(read.Value());
     graph_ = graph;
     nodes_ = Move(shown);
@@ -349,7 +467,7 @@ void GraphNodeEditing::ReadBaselines(const GraphSessionRead& read) noexcept {
             Array<uint8> defaults(allocator_);
             entry.baselineReady = true;
             Span<const StringView> identity;
-            made = WriteGraphNodeDefaults(read, entry.nodeType, allocator_, defaults, identity);
+            made = WriteDefaults(read, entry.nodeType, defaults, identity);
             if (made) {
                 made = document_->SetBaseline(entry, defaults.View());
             }
@@ -440,7 +558,7 @@ Result<void> GraphNodeEditing::Reset(Span<const ObjectHandle> targets,
                 Array<uint8> properties(allocator_);
                 appended = document_->MakeReset(*entry, path, properties);
                 if (appended) {
-                    appended = list.SetNodeProperties(graph_, entry->node, properties.View());
+                    appended = AppendProperties(read.Value(), list, entry->node, properties.View());
                 }
             }
 
@@ -552,8 +670,17 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
         }
 
         detail::GraphNodeValue current;
-        if (!ReadGraphNodeValue(read.Value(), graph_, entry.node, current) ||
-            !detail::GraphNodeDocument::Matches(entry, current)) {
+        Array<uint8> storage(allocator_);
+        const auto found = ReadItem(read.Value(), entry.node, comments_, graph_, storage, current);
+        if (!found) {
+            if (!abandon(found.Error())) {
+                return false;
+            }
+
+            continue;
+        }
+
+        if (!found.Value() || !detail::GraphNodeDocument::Matches(entry, current)) {
             if (live) {
                 return false;
             }
@@ -590,7 +717,7 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
 
         Result<void> appended = Result<void>::Success();
         if (write.propertiesChanged) {
-            appended = list.SetNodeProperties(graph_, entry.node, write.properties.View());
+            appended = AppendProperties(read.Value(), list, entry.node, write.properties.View());
         }
 
         if (appended && descriptionChanged) {
@@ -809,7 +936,13 @@ bool GraphNodeEditing::Concerns(const nodegraph::GraphChangeBatch& batch) const 
         case nodegraph::GraphChangeKind::NodeAdded:
         case nodegraph::GraphChangeKind::NodePropertiesChanged:
         case nodegraph::GraphChangeKind::NodeLayoutChanged:
-            if (change.graph == graph_ && nodes_.Contains(change.node)) {
+            if (!comments_ && change.graph == graph_ && nodes_.Contains(change.node)) {
+                return true;
+            }
+
+            break;
+        case nodegraph::GraphChangeKind::CommentChanged:
+            if (comments_ && change.graph == graph_ && nodes_.Contains(change.node)) {
                 return true;
             }
 
@@ -871,9 +1004,16 @@ void GraphNodeEditing::Flush() noexcept {
     bool reloaded = false;
     for (detail::GraphNodeDocument::Entry& entry : document_->Entries()) {
         detail::GraphNodeValue value;
+        Array<uint8> storage(allocator_);
+        const auto found = ReadItem(read.Value(), entry.node, comments_, graph_, storage, value);
+        if (!found) {
+            Log::Error(LogEditorBackend, "A graph comment could not be read again ({Error})",
+                       ErrorCodeName(found.Error()));
+            continue;
+        }
+
         // 지운 노드의 대리 객체는 다음 Show가 치운다(부른 쪽 선택이 곧 바뀐다).
-        if (!ReadGraphNodeValue(read.Value(), graph_, entry.node, value) ||
-            (!entry.stale && detail::GraphNodeDocument::Matches(entry, value))) {
+        if (!found.Value() || (!entry.stale && detail::GraphNodeDocument::Matches(entry, value))) {
             continue;
         }
 

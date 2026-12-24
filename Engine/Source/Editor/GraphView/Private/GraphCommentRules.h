@@ -8,6 +8,7 @@
 #include <Core/Math/Rect.h>
 #include <Core/Result.h>
 #include <GraphView/GraphHit.h>
+#include <UiCore/Element.h>
 
 namespace rocks::editor {
 
@@ -23,6 +24,12 @@ inline constexpr float GraphCommentLowTitleEdge = 0.4f;
 // 선택을 감싸 만들 때의 여백과, 선택이 없을 때의 크기다(UE Bounds 50·NewComment 400×100).
 inline constexpr float GraphCommentPadding = 50.0f;
 inline constexpr Vec2 GraphCommentDefaultSize{400.0f, 100.0f};
+// 크기를 바꿀 때의 최소 크기다(UE 30을 격자에 올린 값 — GD-V94).
+inline constexpr float GraphCommentMinSize = 32.0f;
+// 이름을 고칠 때 글자가 화면에서 이보다 작아지지 않는다(px). 축소한 보기에서도 읽고 쓸 수 있다.
+inline constexpr float GraphCommentRenameTextPixels = 12.0f;
+// 이름 고치는 칸의 최소 폭이다(px).
+inline constexpr float GraphCommentRenameMinWidth = 160.0f;
 
 // 그래프 좌표의 상자 하나다(노드나 주석).
 struct GraphBoxItem {
@@ -58,6 +65,18 @@ Result<void> SortGraphCommentsForPaint(Span<const GraphBoxItem> comments,
 // 선택 boxes를 감싸는 새 주석의 상자다(여백 GraphCommentPadding, 네 변을 바깥쪽 격자에 맞춘다).
 // boxes가 비었으면 point를 격자에 맞춘 자리에 GraphCommentDefaultSize다.
 Box2<float> MakeGraphCommentBox(Span<const Box2<float>> boxes, Vec2 point) noexcept;
+
+// 크기를 바꾸는 여덟 자리인지다(제목·없음은 거짓).
+bool IsGraphCommentEdge(GraphCommentZone zone) noexcept;
+
+// start의 zone 가장자리를 끌어 delta만큼 움직인 상자다(GD-V94 — UE SGraphNodeResizable). 끄는 축의
+// 크기만 격자(GraphSnapGridSize)에 맞추고, 최소는 GraphCommentMinSize다. 반대쪽 변은 제자리다.
+// 가장자리가 아니면 start 그대로다.
+Box2<float> ResizeGraphCommentBox(const Box2<float>& start, GraphCommentZone zone,
+                                  Vec2 delta) noexcept;
+
+// zone에서 보일 커서다(제목은 이동, 가장자리는 방향별 크기 조절, 없음은 화살표).
+input::MouseCursor GraphCommentCursor(GraphCommentZone zone) noexcept;
 
 // 바탕 background 위에서 읽히는 글자색이다(밝기 0.5를 경계로 밝거나 어둡다 — GD-V96).
 LinearColor GraphCommentTextColor(const LinearColor& background) noexcept;

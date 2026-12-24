@@ -206,4 +206,35 @@ TEST(GraphView_CommentRulesTextColor) {
     CHECK(onDark.Luminance() > 0.7f);
 }
 
+// 끄는 축의 크기만 격자에 맞고 반대쪽 변은 제자리다. 최소보다 줄지 않는다.
+TEST(GraphView_CommentRulesResize) {
+    const Box2<float> start({8, 8}, {208, 108});
+    const auto resized = [&start](GraphCommentZone zone, Vec2 delta) noexcept {
+        return editor::ResizeGraphCommentBox(start, zone, delta);
+    };
+    struct ResizeCase {
+        GraphCommentZone zone;
+        Vec2 delta;
+        Vec2 min;
+        Vec2 max;
+    };
+    const ResizeCase cases[] = {
+        {GraphCommentZone::Right, {30, 90}, {8, 8}, {232, 108}},
+        {GraphCommentZone::Left, {-30, 90}, {-16, 8}, {208, 108}},
+        {GraphCommentZone::Bottom, {90, 30}, {8, 8}, {208, 136}},
+        {GraphCommentZone::Top, {90, -30}, {8, -20}, {208, 108}},
+        {GraphCommentZone::TopLeft, {-30, -30}, {-16, -20}, {208, 108}},
+        {GraphCommentZone::TopRight, {30, -30}, {8, -20}, {232, 108}},
+        {GraphCommentZone::BottomLeft, {-30, 30}, {-16, 8}, {208, 136}},
+        {GraphCommentZone::BottomRight, {30, 30}, {8, 8}, {232, 136}},
+        {GraphCommentZone::BottomRight, {-900, -900}, {8, 8}, {40, 40}},
+        {GraphCommentZone::TopLeft, {900, 900}, {176, 76}, {208, 108}},
+        {GraphCommentZone::Title, {30, 30}, {8, 8}, {208, 108}},
+    };
+    for (const ResizeCase& entry : cases) {
+        const Box2<float> box = resized(entry.zone, entry.delta);
+        CHECK(box.min == entry.min && box.max == entry.max);
+    }
+}
+
 } // namespace graph_comment_rules_tests_file

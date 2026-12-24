@@ -108,6 +108,11 @@ private:
     bool failureLogged_ = false;
 };
 
+// 결과 노드가 아닌 노드의 핀 이름을 정한다(MEP10 — UE UMaterialGraphNode): 서술 이름이 없으면
+// 이름을 보이지 않고, 입력의 긴 이름은 줄여 쓴다(Coordinates → UVs). 그 밖은 서술 이름 그대로다.
+void PresentMaterialPinName(const nodegraph::PinDescriptor& pin,
+                            GraphPinPresentation& out) noexcept;
+
 // 묶기 노드 입력(풀기 노드면 출력) 가운데 pin에 맞는 핀 키다(그 노드에 없으면 빈 글).
 StringView MaterialAttributePinKey(material::MaterialOutputPin pin, bool isBreak) noexcept;
 

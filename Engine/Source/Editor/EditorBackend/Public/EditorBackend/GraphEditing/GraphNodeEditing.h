@@ -24,8 +24,8 @@ struct GraphNodeValue;
 struct GraphNodeWrite;
 } // namespace detail
 
-// 그래프 노드의 속성과 설명을 객체처럼 편집하게 한다(Docs/Design/MaterialEditor 7장 ME2). 노드
-// 속성은 Record 바이트라 Inspector가 바로 볼 수 없다. 이 클래스는 보일 노드마다 대리
+// 그래프 노드의 속성과 설명, 주석 상자를 객체처럼 편집하게 한다(Docs/Design/MaterialEditor 7장
+// ME2). 노드 속성은 Record 바이트라 Inspector가 바로 볼 수 없다. 이 클래스는 보일 노드마다 대리
 // 객체(GraphNodeObject)를 자기 문서에 만들고 그래프 세션과 잇는다. 그래프 도메인을 모르므로 그래프
 // 편집기면 어디서나 쓴다.
 //
@@ -90,6 +90,11 @@ public:
     // 오류: 세션이 없음 NotReady, 대리 편집 중(끌기·통지) Busy, 문서 읽기·할당 실패. 실패하면
     // 지금 보이는 것이 그대로다.
     Result<void> Show(Guid graph, Span<const Guid> nodes) noexcept;
+
+    // graph의 주석 상자를 보인다(노드 대신 — NodeGraph 11.4.12절 GD-V100). 값은 CommentBox의 편집
+    // 필드이고 되돌리기 기준은 새 주석의 값이다. 나머지는 Show와 같다. 비운 목록은 Show의 빈
+    // 목록과 같다.
+    Result<void> ShowComments(Guid graph, Span<const Guid> comments) noexcept;
 
     // 보이는 노드의 대리 객체다(Show 순서). 다음 Show까지 유효하다.
     Span<const ObjectHandle> Targets() const noexcept;
@@ -165,7 +170,19 @@ private:
     void MarkPending() noexcept;
     // batch가 보이는 노드의 값이나 종류를 바꿨는지다.
     bool Concerns(const nodegraph::GraphChangeBatch& batch) const noexcept;
-    bool IsShowing(Guid graph, Span<const Guid> nodes) const noexcept;
+    bool IsShowing(Guid graph, Span<const Guid> items, bool comments) const noexcept;
+    // Show와 ShowComments의 공통이다.
+    Result<void> ShowItems(Guid graph, Span<const Guid> items, bool comments) noexcept;
+    // 문서에서 item(노드나 주석)의 보일 값을 읽는다. 주석의 바이트는 storage에 만든다(out이
+    // 빌린다). 없으면 거짓이다. 오류: 주석 Record 쓰기 실패.
+    Result<bool> ReadItem(const GraphSessionRead& read, Guid item, bool comments, Guid graph,
+                          Array<uint8>& storage, detail::GraphNodeValue& out) const noexcept;
+    // 새 노드나 새 주석의 속성 바이트와, 하나마다 따로 정하는 필드다.
+    Result<void> WriteDefaults(const GraphSessionRead& read, Name nodeType, Array<uint8>& out,
+                               Span<const StringView>& identity) const noexcept;
+    // item의 속성을 properties로 바꾸는 명령을 list에 넣는다. 주석의 자리와 크기는 문서의 것이다.
+    Result<void> AppendProperties(const GraphSessionRead& read, nodegraph::GraphCommandList& list,
+                                  Guid item, Span<const uint8> properties) const noexcept;
     // 구독을 모두 뗀다.
     void Detach() noexcept;
     void Stop() noexcept;
@@ -183,6 +200,8 @@ private:
     // 보이는 그래프와 부른 쪽이 준 노드 목록이다.
     Guid graph_;
     Array<Guid> nodes_;
+    // nodes_가 주석 id다.
+    bool comments_ = false;
     // 자기 그래프 명령을 실행하는 중이다(그 통지는 다시 읽을 까닭이 아니다).
     bool writing_ = false;
     bool pending_ = false;

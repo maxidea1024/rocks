@@ -28,6 +28,12 @@ float CeilToGrid(float value) noexcept {
     return -FloorToGrid(-value);
 }
 
+// 끄는 변 하나의 새 길이다. moving은 변이 길이를 늘리는 방향으로 움직인 거리다.
+float ResizedLength(float length, float moving) noexcept {
+    return math::Max(math::Round((length + moving) / GraphSnapGridSize) * GraphSnapGridSize,
+                     GraphCommentMinSize);
+}
+
 Result<bool> AddOnce(OrderedSet<Guid>& set, Guid id) noexcept {
     if (set.Contains(id)) {
         return Result<bool>::Success(false);
@@ -198,6 +204,60 @@ Box2<float> MakeGraphCommentBox(Span<const Box2<float>> boxes, Vec2 point) noexc
     return Box2<float>(
         {FloorToGrid(low.x - GraphCommentPadding), FloorToGrid(low.y - GraphCommentPadding)},
         {CeilToGrid(high.x + GraphCommentPadding), CeilToGrid(high.y + GraphCommentPadding)});
+}
+
+bool IsGraphCommentEdge(GraphCommentZone zone) noexcept {
+    return zone != GraphCommentZone::None && zone != GraphCommentZone::Title;
+}
+
+Box2<float> ResizeGraphCommentBox(const Box2<float>& start, GraphCommentZone zone,
+                                  Vec2 delta) noexcept {
+    const bool left = zone == GraphCommentZone::Left || zone == GraphCommentZone::TopLeft ||
+                      zone == GraphCommentZone::BottomLeft;
+    const bool right = zone == GraphCommentZone::Right || zone == GraphCommentZone::TopRight ||
+                       zone == GraphCommentZone::BottomRight;
+    const bool top = zone == GraphCommentZone::Top || zone == GraphCommentZone::TopLeft ||
+                     zone == GraphCommentZone::TopRight;
+    const bool bottom = zone == GraphCommentZone::Bottom || zone == GraphCommentZone::BottomLeft ||
+                        zone == GraphCommentZone::BottomRight;
+    const Vec2 size = start.Size();
+    Box2<float> box = start;
+    if (left) {
+        box.min.x = start.max.x - ResizedLength(size.x, -delta.x);
+    } else if (right) {
+        box.max.x = start.min.x + ResizedLength(size.x, delta.x);
+    }
+
+    if (top) {
+        box.min.y = start.max.y - ResizedLength(size.y, -delta.y);
+    } else if (bottom) {
+        box.max.y = start.min.y + ResizedLength(size.y, delta.y);
+    }
+
+    return box;
+}
+
+input::MouseCursor GraphCommentCursor(GraphCommentZone zone) noexcept {
+    switch (zone) {
+    case GraphCommentZone::Title:
+        return input::MouseCursor::Move;
+    case GraphCommentZone::Left:
+    case GraphCommentZone::Right:
+        return input::MouseCursor::ResizeHorizontal;
+    case GraphCommentZone::Top:
+    case GraphCommentZone::Bottom:
+        return input::MouseCursor::ResizeVertical;
+    case GraphCommentZone::TopLeft:
+    case GraphCommentZone::BottomRight:
+        return input::MouseCursor::ResizeNorthWestSouthEast;
+    case GraphCommentZone::TopRight:
+    case GraphCommentZone::BottomLeft:
+        return input::MouseCursor::ResizeNorthEastSouthWest;
+    case GraphCommentZone::None:
+        break;
+    }
+
+    return input::MouseCursor::Arrow;
 }
 
 LinearColor GraphCommentTextColor(const LinearColor& background) noexcept {

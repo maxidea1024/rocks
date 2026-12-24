@@ -1,3 +1,4 @@
+#include "GraphCommentArrange.h"
 #include "GraphEditorCommandText.h"
 #include "GraphGestureRules.h"
 #include "GraphLayoutLookup.h"
@@ -25,7 +26,8 @@ namespace rocks::editor {
 
 namespace {
 
-// 명령마다 필요한 선택 노드 수다(UE FAlignmentHelper > 1, DistributeNodes > 2, StackNodes > 1).
+// 명령마다 필요한 선택 수다(노드와 주석 — 주석이 데리고 가는 것은 세지 않는다)(UE FAlignmentHelper
+// > 1, DistributeNodes > 2, StackNodes > 1).
 constexpr usize ArrangeAlignMinimum = 2;
 constexpr usize ArrangeDistributeMinimum = 3;
 constexpr usize ArrangeStackMinimum = 2;
@@ -240,18 +242,20 @@ GraphCanvas::HoveredStraightenEdge(const GraphViewRead& read,
     return found;
 }
 
-GraphEditResult GraphCanvas::ApplyArranged(Span<const nodegraph::ArrangedPosition> moved,
-                                           const Text& title, StringView action) noexcept {
-    if (moved.IsEmpty()) {
+GraphEditResult GraphCanvas::ApplyArranged(Span<const nodegraph::ArrangedPosition> nodes,
+                                           Span<const DragNode> commentPlaces,
+                                           Span<const GraphBoxItem> commentBoxes, const Text& title,
+                                           StringView action) noexcept {
+    if (nodes.IsEmpty() && commentPlaces.IsEmpty() && commentBoxes.IsEmpty()) {
         return {};
     }
 
     Array<DragNode> places(allocator_);
-    if (auto reserved = places.TryReserve(moved.Size()); !reserved) {
+    if (auto reserved = places.TryReserve(nodes.Size()); !reserved) {
         return ArrangeFailure(reserved.Error());
     }
 
-    for (const nodegraph::ArrangedPosition& entry : moved) {
+    for (const nodegraph::ArrangedPosition& entry : nodes) {
         (void)places.TryPushBack(DragNode{entry.node, entry.position});
     }
 
@@ -263,6 +267,15 @@ GraphEditResult GraphCanvas::ApplyArranged(Span<const nodegraph::ArrangedPositio
         }
 
         if (auto appended = AppendMoves(read.Value(), places.View(), Vec2{}, list); !appended) {
+            return ArrangeFailure(appended.Error());
+        }
+
+        if (auto appended = AppendCommentMoves(read.Value(), commentPlaces, Vec2{}, list);
+            !appended) {
+            return ArrangeFailure(appended.Error());
+        }
+
+        if (auto appended = AppendCommentBoxes(read.Value(), commentBoxes, list); !appended) {
             return ArrangeFailure(appended.Error());
         }
     }
@@ -278,6 +291,31 @@ GraphEditResult GraphCanvas::ApplyArranged(Span<const nodegraph::ArrangedPositio
     return executed;
 }
 
+Result<void> GraphCanvas::CollectArrangeGroups(const GraphViewRead& read,
+                                               const nodegraph::Graph& graph,
+                                               Array<GraphBoxItem>& outNodes,
+                                               Array<GraphBoxItem>& outComments,
+                                               GraphArrangeGroups& out) const noexcept {
+    if (auto collected = CollectGraphBoxes(read, outNodes, outComments); !collected) {
+        return collected;
+    }
+
+    Array<Guid> ids(allocator_);
+    if (auto collected = CollectSelectedInGraph(graph, ids); !collected) {
+        return collected;
+    }
+
+    OrderedSet<Guid> chosen(allocator_);
+    for (const Guid& id : ids) {
+        if (auto added = chosen.Add(Guid(id)); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    return GroupGraphArrangeItems(outNodes.View(), outComments.View(), chosen, commentSelection_,
+                                  out);
+}
+
 GraphEditResult GraphCanvas::ArrangeSelected(StringView action, usize minimum, const Text& title,
                                              nodegraph::GraphAlignment alignment,
                                              Optional<Guid> cardinal,
@@ -287,11 +325,10 @@ GraphEditResult GraphCanvas::ArrangeSelected(StringView action, usize minimum, c
         return *refused;
     }
 
-    if (selection_.Count() < minimum) {
-        return {};
-    }
-
-    Array<nodegraph::ArrangeNode> nodes(allocator_);
+    Array<nodegraph::ArrangeNode> items(allocator_);
+    Array<GraphBoxItem> nodeBoxes(allocator_);
+    Array<GraphBoxItem> commentBoxes(allocator_);
+    GraphArrangeGroups groups(allocator_);
     {
         auto read = model_->Read();
         if (!read) {
@@ -303,31 +340,68 @@ GraphEditResult GraphCanvas::ArrangeSelected(StringView action, usize minimum, c
             return {};
         }
 
-        Array<Guid> ids(allocator_);
-        if (auto collected = CollectSelectedInGraph(*graph, ids); !collected) {
-            return ArrangeFailure(collected.Error());
+        if (auto grouped =
+                CollectArrangeGroups(read.Value(), *graph, nodeBoxes, commentBoxes, groups);
+            !grouped) {
+            return ArrangeFailure(grouped.Error());
         }
 
-        if (auto measured = CollectArrangeNodes(read.Value(), ids.View(), nodes); !measured) {
+        if (!groups.comments.IsEmpty() && nodeBoxes.Size() < graph->nodes.Size()) {
+            // 재지 않은 노드는 주석 안에 있는지 알 수 없다. 내용을 두고 상자만 옮기지 않는다.
+            Log::Warning(LogGraphView,
+                         "A graph canvas cannot arrange comments before every node is measured");
+            return ArrangeFailure(ErrorCode::NotReady);
+        }
+
+        if (auto measured = CollectArrangeNodes(read.Value(), groups.nodes.View(), items);
+            !measured) {
             return ArrangeFailure(measured.Error());
         }
     }
 
-    if (cardinal && !selection_.Contains(*cardinal)) {
-        cardinal = {};
+    for (const GraphBoxItem& comment : commentBoxes) {
+        if (!groups.comments.Contains(comment.id)) {
+            continue;
+        }
+
+        if (auto pushed = items.TryPushBack(
+                nodegraph::ArrangeNode{comment.id, comment.box.min, comment.box.Size()});
+            !pushed) {
+            return ArrangeFailure(pushed.Error());
+        }
+    }
+
+    if (items.Size() < minimum) {
+        return {};
+    }
+
+    // 메뉴를 연 것이 주석을 따라가면 그 주석이 기준이다. 정리하지 않는 것이면 기준이 없다.
+    if (cardinal) {
+        if (const Guid* leader = groups.followers.Find(*cardinal)) {
+            cardinal = *leader;
+        }
+
+        bool arranged = false;
+        for (const nodegraph::ArrangeNode& item : items) {
+            arranged = arranged || item.node == *cardinal;
+        }
+
+        if (!arranged) {
+            cardinal = {};
+        }
     }
 
     Array<nodegraph::ArrangedPosition> moved(allocator_);
     Result<void> computed = Result<void>::Success();
     if (distribute) {
-        computed = nodegraph::DistributeNodes(nodes.View(), *distribute, allocator_, moved);
+        computed = nodegraph::DistributeNodes(items.View(), *distribute, allocator_, moved);
     } else if (stack) {
         const float padding = *stack == nodegraph::GraphAxis::Horizontal
                                   ? GraphSnapGridSize * ArrangeStackHorizontalFactor
                                   : GraphSnapGridSize;
-        computed = nodegraph::StackNodes(nodes.View(), *stack, padding, allocator_, moved);
+        computed = nodegraph::StackNodes(items.View(), *stack, padding, allocator_, moved);
     } else {
-        computed = nodegraph::AlignNodes(nodes.View(), alignment, cardinal, allocator_, moved);
+        computed = nodegraph::AlignNodes(items.View(), alignment, cardinal, allocator_, moved);
     }
 
     if (!computed) {
@@ -336,7 +410,64 @@ GraphEditResult GraphCanvas::ArrangeSelected(StringView action, usize minimum, c
         return ArrangeFailure(computed.Error());
     }
 
-    return ApplyArranged(moved.View(), title, action);
+    // 스스로 자리를 정한 것은 셈한 자리 그대로다(옮긴 거리를 더해 다시 만들면 float 반올림으로 맞춘
+    // 자리가 어긋난다). 데리고 가는 것은 옮긴 거리만큼 따라간다.
+    struct ArrangedShift {
+        Vec2 position;
+        Vec2 shift;
+    };
+
+    HashMap<Guid, ArrangedShift> arranged(allocator_);
+    for (const nodegraph::ArrangeNode& item : items) {
+        for (const nodegraph::ArrangedPosition& entry : moved) {
+            if (!(entry.node == item.node)) {
+                continue;
+            }
+
+            if (auto inserted = arranged.Insert(
+                    Guid(item.node), ArrangedShift{entry.position, entry.position - item.position});
+                !inserted) {
+                return ArrangeFailure(inserted.Error());
+            }
+        }
+    }
+
+    const auto placeOf = [&groups, &arranged](const GraphBoxItem& item) noexcept -> Optional<Vec2> {
+        const Guid* leader = groups.followers.Find(item.id);
+        const ArrangedShift* found = arranged.Find(leader != nullptr ? *leader : item.id);
+        if (found == nullptr) {
+            return {};
+        }
+
+        return leader != nullptr ? item.box.min + found->shift : found->position;
+    };
+    Array<nodegraph::ArrangedPosition> places(allocator_);
+    for (const GraphBoxItem& node : nodeBoxes) {
+        const Optional<Vec2> place = placeOf(node);
+        if (!place) {
+            continue;
+        }
+
+        if (auto pushed = places.TryPushBack(nodegraph::ArrangedPosition{node.id, *place});
+            !pushed) {
+            return ArrangeFailure(pushed.Error());
+        }
+    }
+
+    // 크기는 건드리지 않는다.
+    Array<DragNode> placedComments(allocator_);
+    for (const GraphBoxItem& comment : commentBoxes) {
+        const Optional<Vec2> place = placeOf(comment);
+        if (!place) {
+            continue;
+        }
+
+        if (auto pushed = placedComments.TryPushBack(DragNode{comment.id, *place}); !pushed) {
+            return ArrangeFailure(pushed.Error());
+        }
+    }
+
+    return ApplyArranged(places.View(), placedComments.View(), {}, title, action);
 }
 
 GraphEditResult GraphCanvas::AlignSelection(nodegraph::GraphAlignment alignment,
@@ -421,7 +552,7 @@ GraphEditResult GraphCanvas::StraightenConnections() noexcept {
         return ArrangeFailure(computed.Error());
     }
 
-    return ApplyArranged(moved.View(), Text(GraphStraightenText), action);
+    return ApplyArranged(moved.View(), {}, {}, Text(GraphStraightenText), action);
 }
 
 GraphEditResult
@@ -508,7 +639,50 @@ GraphCanvas::StraightenPinConnections(const GraphPinRef& pin,
         return ArrangeFailure(computed.Error());
     }
 
-    return ApplyArranged(moved.View(), Text(GraphStraightenText), action);
+    return ApplyArranged(moved.View(), {}, {}, Text(GraphStraightenText), action);
+}
+
+Result<void> GraphCanvas::CollectAutoArrangeNodes(const GraphViewRead& read,
+                                                  const nodegraph::Graph& graph,
+                                                  Array<Guid>& out) const noexcept {
+    out.Clear();
+    const bool everything = selection_.IsEmpty() && commentSelection_.IsEmpty();
+    OrderedSet<Guid> chosen(allocator_);
+    if (auto copied = CopySelectionSet(selection_, chosen); !copied) {
+        return copied;
+    }
+
+    if (!commentSelection_.IsEmpty()) {
+        Array<GraphBoxItem> nodeBoxes(allocator_);
+        Array<GraphBoxItem> commentBoxes(allocator_);
+        if (auto collected = CollectGraphBoxes(read, nodeBoxes, commentBoxes); !collected) {
+            return collected;
+        }
+
+        // 고른 주석의 안을 정리하라는 뜻이므로 함께 움직이는지(Group Mode)는 보지 않는다.
+        for (GraphBoxItem& comment : commentBoxes) {
+            comment.moveContents = true;
+        }
+
+        OrderedSet<Guid> held(allocator_);
+        if (auto contained = CollectGraphCommentContents(nodeBoxes.View(), commentBoxes.View(),
+                                                         commentSelection_, chosen, held);
+            !contained) {
+            return contained;
+        }
+    }
+
+    for (const nodegraph::GraphNode& node : graph.nodes) {
+        if (!everything && !chosen.Contains(node.id)) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(Guid(node.id)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 GraphEditResult GraphCanvas::AutoArrange() noexcept {
@@ -517,12 +691,11 @@ GraphEditResult GraphCanvas::AutoArrange() noexcept {
         return *refused;
     }
 
-    if (selection_.Count() > 0 && selection_.Count() < ArrangeAutoMinimum) {
-        return {};
-    }
-
+    const bool everything = selection_.IsEmpty() && commentSelection_.IsEmpty();
     Array<nodegraph::ArrangeNode> nodes(allocator_);
     Array<nodegraph::ArrangeLink> links(allocator_);
+    Array<GraphBoxItem> before(allocator_);
+    Array<GraphBoxItem> comments(allocator_);
     {
         auto read = model_->Read();
         if (!read) {
@@ -535,17 +708,11 @@ GraphEditResult GraphCanvas::AutoArrange() noexcept {
         }
 
         Array<Guid> ids(allocator_);
-        if (selection_.IsEmpty()) {
-            for (const nodegraph::GraphNode& node : graph->nodes) {
-                if (auto pushed = ids.TryPushBack(Guid(node.id)); !pushed) {
-                    return ArrangeFailure(pushed.Error());
-                }
-            }
-        } else if (auto collected = CollectSelectedInGraph(*graph, ids); !collected) {
+        if (auto collected = CollectAutoArrangeNodes(read.Value(), *graph, ids); !collected) {
             return ArrangeFailure(collected.Error());
         }
 
-        if (ids.IsEmpty()) {
+        if (ids.IsEmpty() || (!everything && ids.Size() < ArrangeAutoMinimum)) {
             return {};
         }
 
@@ -555,6 +722,10 @@ GraphEditResult GraphCanvas::AutoArrange() noexcept {
 
         if (auto linked = CollectArrangeLinks(*graph, ids.View(), links); !linked) {
             return ArrangeFailure(linked.Error());
+        }
+
+        if (auto collected = CollectGraphBoxes(read.Value(), before, comments); !collected) {
+            return ArrangeFailure(collected.Error());
         }
     }
 
@@ -569,19 +740,45 @@ GraphEditResult GraphCanvas::AutoArrange() noexcept {
 
     // 자리가 바뀐 노드만 배치를 바꾼다(모두 그대로면 undo 항목이 생기지 않는다).
     Array<nodegraph::ArrangedPosition> moved(allocator_);
+    HashMap<Guid, Vec2> places(allocator_);
     for (usize i = 0; i < placed.Size(); ++i) {
-        const Vec2 before = nodes[i].position;
-        const Vec2 after = placed[i].position;
-        if (before.x == after.x && before.y == after.y) {
+        const Vec2 from = nodes[i].position;
+        const Vec2 to = placed[i].position;
+        if (from.x == to.x && from.y == to.y) {
             continue;
         }
 
         if (auto pushed = moved.TryPushBack(placed[i]); !pushed) {
             return ArrangeFailure(pushed.Error());
         }
+
+        if (auto inserted = places.Insert(Guid(placed[i].node), Vec2(to)); !inserted) {
+            return ArrangeFailure(inserted.Error());
+        }
     }
 
-    return ApplyArranged(moved.View(), Text(GraphAutoArrangeText), action);
+    // 노드를 담은 주석은 새 자리에 다시 맞춘다(GD-V99).
+    Array<GraphBoxItem> after(allocator_);
+    if (auto reserved = after.TryReserve(before.Size()); !reserved) {
+        return ArrangeFailure(reserved.Error());
+    }
+
+    for (const GraphBoxItem& node : before) {
+        GraphBoxItem next = node;
+        if (const Vec2* place = places.Find(node.id)) {
+            next.box = Box2<float>(*place, *place + node.box.Size());
+        }
+
+        (void)after.TryPushBack(next); // 예약했으므로 실패하지 않는다.
+    }
+
+    Array<GraphBoxItem> refitted(allocator_);
+    if (auto fitted = RefitGraphComments(before.View(), after.View(), comments.View(), refitted);
+        !fitted) {
+        return ArrangeFailure(fitted.Error());
+    }
+
+    return ApplyArranged(moved.View(), {}, refitted.View(), Text(GraphAutoArrangeText), action);
 }
 
 bool GraphCanvas::SelectConnectedNodes(nodegraph::PinDirection direction) noexcept {
@@ -667,16 +864,42 @@ bool GraphCanvas::SelectUpstreamNodes() noexcept {
     return SelectConnectedNodes(nodegraph::PinDirection::Input);
 }
 
+usize GraphCanvas::ArrangeItemCount() const noexcept {
+    if (commentSelection_.IsEmpty() || model_.Get() == nullptr) {
+        return selection_.Count();
+    }
+
+    auto read = model_->Read();
+    if (!read) {
+        return 0;
+    }
+
+    const nodegraph::Graph* graph = read.Value().View().FindGraph(graph_);
+    if (graph == nullptr) {
+        return 0;
+    }
+
+    Array<GraphBoxItem> nodeBoxes(allocator_);
+    Array<GraphBoxItem> commentBoxes(allocator_);
+    GraphArrangeGroups groups(allocator_);
+    if (auto grouped = CollectArrangeGroups(read.Value(), *graph, nodeBoxes, commentBoxes, groups);
+        !grouped) {
+        return 0;
+    }
+
+    return groups.nodes.Size() + groups.comments.Size();
+}
+
 bool GraphCanvas::CanAlignSelection() const noexcept {
-    return EditIdle() && selection_.Count() >= ArrangeAlignMinimum;
+    return EditIdle() && ArrangeItemCount() >= ArrangeAlignMinimum;
 }
 
 bool GraphCanvas::CanDistributeSelection() const noexcept {
-    return EditIdle() && selection_.Count() >= ArrangeDistributeMinimum;
+    return EditIdle() && ArrangeItemCount() >= ArrangeDistributeMinimum;
 }
 
 bool GraphCanvas::CanStackSelection() const noexcept {
-    return EditIdle() && selection_.Count() >= ArrangeStackMinimum;
+    return EditIdle() && ArrangeItemCount() >= ArrangeStackMinimum;
 }
 
 bool GraphCanvas::HasStraightenTarget() const noexcept {
@@ -713,7 +936,7 @@ bool GraphCanvas::CanAutoArrange() const noexcept {
         return true;
     }
 
-    if (!selection_.IsEmpty()) {
+    if (commentSelection_.IsEmpty() && !selection_.IsEmpty()) {
         return false;
     }
 
@@ -723,7 +946,14 @@ bool GraphCanvas::CanAutoArrange() const noexcept {
     }
 
     const nodegraph::Graph* graph = read.Value().View().FindGraph(graph_);
-    return graph != nullptr && !graph->nodes.IsEmpty();
+    if (graph == nullptr || commentSelection_.IsEmpty()) {
+        return graph != nullptr && !graph->nodes.IsEmpty();
+    }
+
+    // 고른 주석은 안의 노드를 정리한다.
+    Array<Guid> inside(allocator_);
+    return static_cast<bool>(CollectAutoArrangeNodes(read.Value(), *graph, inside)) &&
+           inside.Size() >= ArrangeAutoMinimum;
 }
 
 bool GraphCanvas::CanSelectConnectedNodes() const noexcept {
@@ -843,8 +1073,9 @@ void GraphCanvas::AddArrangeEntries(ui::MenuBuilder& menu) noexcept {
                            ? CommandShortcut(*graphEditorCommands_, id)
                            : ui::KeyChord{};
             };
-            // 메뉴를 연 노드가 정렬 기준이다(UE GetGraphNodeForMenu — 단축키에는 없다).
-            const Guid cardinal = contextNode_;
+            // 메뉴를 연 노드나 주석이 정렬 기준이다(UE GetGraphNodeForMenu — 단축키에는 없다).
+            const Guid cardinal =
+                contextKind_ == GraphContextMenuKind::Comment ? contextComment_ : contextNode_;
             struct AlignEntry {
                 Guid id;
                 nodegraph::GraphAlignment alignment;

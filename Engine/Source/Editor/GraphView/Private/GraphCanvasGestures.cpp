@@ -1,4 +1,5 @@
 #include "GraphCommentLayer.h"
+#include "GraphCommentRules.h"
 #include "GraphGestureRules.h"
 #include "GraphLayoutLookup.h"
 #include "GraphNodeLayer.h"
@@ -503,7 +504,7 @@ bool GraphCanvas::CancelInteraction() noexcept {
         return false;
     }
 
-    if (leftGesture_ == LeftGesture::NodeDrag) {
+    if (DragBracketOpen()) {
         FinishNodeDrag(false);
     }
 
@@ -517,7 +518,7 @@ void GraphCanvas::FinishNodeDrag(bool commit) noexcept {
     if (model_.Get() == nullptr || model_->InteractionOwner() != this) {
         // 밖에서(셸·다른 편집) bracket이 닫혔거나 모델이 닫혔다 — 끈 결과는 이미 없다.
         Log::Warning(LogGraphView,
-                     "A graph canvas node drag lost its interaction before it ended; the drag is "
+                     "A graph canvas drag lost its interaction before it ended; the drag is "
                      "dropped");
         return;
     }
@@ -529,7 +530,7 @@ void GraphCanvas::FinishNodeDrag(bool commit) noexcept {
         }
 
         Log::Warning(LogGraphView,
-                     "A graph canvas could not commit its node drag ({Error}, issue {Issue}); "
+                     "A graph canvas could not commit its drag ({Error}, issue {Issue}); "
                      "cancelling it",
                      ErrorCodeName(committed.error), static_cast<uint32>(committed.issue));
         // 실패한 commit이 bracket을 열어 두면 되돌린다(열린 채 두면 모델이 계속 Busy다).
@@ -541,7 +542,7 @@ void GraphCanvas::FinishNodeDrag(bool commit) noexcept {
     const GraphEditResult cancelled = model_->CancelInteraction(this);
     if (!cancelled.IsSuccess()) {
         Log::Error(LogGraphView,
-                   "A graph canvas could not cancel its node drag ({Error}, issue {Issue})",
+                   "A graph canvas could not cancel its drag ({Error}, issue {Issue})",
                    ErrorCodeName(cancelled.error), static_cast<uint32>(cancelled.issue));
     }
 }
@@ -610,6 +611,9 @@ Optional<ui::PointerReply> GraphCanvas::HandleLeftPointer(const ui::PointerEvent
 }
 
 ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept {
+    // 고치던 이름을 먼저 넣는다. 초점은 이 누름 뒤에 옮겨지므로, 누르자마자 bracket을 여는 연결선
+    // 옮기기가 이름을 막지 않게 한다.
+    CloseCommentRename(true, false);
     GraphHit hit = HitTestGraph(local);
     if (hit.kind == GraphHitKind::AdvancedArrow) {
         // 화살표 줄 누름은 단추다(11.4.11절 ME0c — 선택은 그대로). 바꿀 수 없으면 노드 누름이다.
@@ -627,6 +631,13 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
     if (hit.kind == GraphHitKind::Node && event.clickCount == DoubleClickCount &&
         onNodeDoubleClicked_.IsBound()) {
         onNodeDoubleClicked_.Execute(hit.node);
+        return {.handled = true};
+    }
+
+    // 주석 제목을 두 번 누르면 이름을 고친다(GD-V95). 고칠 수 없으면 여느 누름이다.
+    if (hit.kind == GraphHitKind::Comment && hit.zone == GraphCommentZone::Title &&
+        event.clickCount == DoubleClickCount && EditIdle()) {
+        (void)RenameComment(hit.comment, event.userId);
         return {.handled = true};
     }
 
@@ -669,11 +680,22 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
     } else if (const Optional<Box2<float>> comment = CommentBounds(hit.comment);
                comment && hit.kind == GraphHitKind::Comment &&
                hit.zone == GraphCommentZone::Title) {
-        // 제목 띠는 노드 몸통처럼 고르고 끈다. 가장자리는 크기 조절(NG6b2) 전까지 빈 곳이다.
+        // 제목 띠는 노드 몸통처럼 고르고 끈다.
         leftGesture_ = LeftGesture::NodePress;
         pressNode_ = hit.comment;
         pressIsComment_ = true;
         grabOffset_ = graphPoint - comment->min;
+    } else if (comment && hit.kind == GraphHitKind::Comment && IsGraphCommentEdge(hit.zone) &&
+               model_.Get() != nullptr && !model_->IsReadOnly()) {
+        // 가장자리는 크기를 바꾼다(GD-V94). 움직이지 않고 떼면 제목처럼 고른다. 고칠 수 없으면
+        // 몸통처럼 marquee다.
+        leftGesture_ = LeftGesture::CommentEdgePress;
+        pressNode_ = hit.comment;
+        pressIsComment_ = true;
+        grabOffset_ = graphPoint;
+        resizeZone_ = hit.zone;
+        resizeStart_ = *comment;
+        resizeBox_ = *comment;
     } else {
         leftGesture_ = LeftGesture::Marquee;
         marqueeStart_ = graphPoint;
@@ -734,10 +756,14 @@ ui::PointerReply GraphCanvas::MoveLeftGesture(const ui::PointerEvent& event, Vec
         // drag 시작 선택은 이 이동 사건의 수식키다(UE StartDraggingNode 978행).
         StartNodeDrag(GraphPointerModifiers{ControlDown(event.userId), ShiftDown(event.userId),
                                             AltDown(event.userId)});
+    } else if (leftGesture_ == LeftGesture::CommentEdgePress) {
+        StartCommentResize();
     }
 
     if (leftGesture_ == LeftGesture::NodeDrag) {
         UpdateNodeDrag(graphCursor);
+    } else if (leftGesture_ == LeftGesture::CommentResize) {
+        UpdateCommentResize(graphCursor);
     } else if (leftGesture_ == LeftGesture::Marquee) {
         UpdateMarquee(graphCursor);
     }
@@ -866,21 +892,23 @@ void GraphCanvas::UpdateNodeDrag(Vec2 graphCursor) noexcept {
         }
     }
 
+    if (SendDragUpdate(list)) {
+        dragDelta_ = delta;
+    }
+}
+
+bool GraphCanvas::SendDragUpdate(const nodegraph::GraphCommandList& list) noexcept {
     // 실패한 이동은 버린다(bracket은 열린 채 — 다음 이동이 다시 시도한다). 로그는 몸짓마다 한
     // 번이다(이동마다 쌓이지 않게).
     const GraphEditResult updated = model_->UpdateInteraction(this, list);
-    if (!updated.IsSuccess()) {
-        if (!dragWarned_) {
-            dragWarned_ = true;
-            Log::Warning(LogGraphView,
-                         "A graph canvas could not move its nodes ({Error}, issue {Issue})",
-                         ErrorCodeName(updated.error), static_cast<uint32>(updated.issue));
-        }
-
-        return;
+    if (!updated.IsSuccess() && !dragWarned_) {
+        dragWarned_ = true;
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not update its drag ({Error}, issue {Issue})",
+                     ErrorCodeName(updated.error), static_cast<uint32>(updated.issue));
     }
 
-    dragDelta_ = delta;
+    return updated.IsSuccess();
 }
 
 void GraphCanvas::UpdateMarquee(Vec2 graphCursor) noexcept {
@@ -972,6 +1000,7 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
                                           AltDown(event.userId)};
     switch (leftGesture_) {
     case LeftGesture::NodeDrag:
+    case LeftGesture::CommentResize:
         FinishNodeDrag(true);
         break;
     case LeftGesture::Connect:
@@ -980,7 +1009,8 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
         }
 
         break;
-    case LeftGesture::NodePress: {
+    case LeftGesture::NodePress:
+    case LeftGesture::CommentEdgePress: {
         // 움직이지 않은 클릭이다(UE ClickedOnNode — 놓을 때 정한다).
         if (auto clicked = SelectPressed(false, modifiers); !clicked) {
             Log::Warning(LogGraphView, "A graph canvas could not select the clicked node ({Error})",

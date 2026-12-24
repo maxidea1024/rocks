@@ -9,6 +9,10 @@
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
+#include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
+#include <MaterialSchema/Nodes/Switches/SwitchInput.generated.h>
+#include <MaterialSchema/Nodes/Vectors/VectorsNodeEnums.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <Meta/TypeSchema.h>
@@ -1445,6 +1449,81 @@ TEST(MaterialNewNodeProperties_DefaultsAndText) {
     CHECK(
         node.env.material.WriteNewNodeProperties(node.view, unknown, &ids, node.env.allocator, out)
             .Error() == ErrorCode::NotFound);
+}
+
+// 새 노드의 첫 배열 원소와 UE가 새로 만들 때 바꾸는 칸이다(MaterialEditor 9장 MEN5·MEN6).
+TEST(MaterialNewNodeProperties_FirstElements) {
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    nodegraph::SeededGraphIdSource ids(0x4e4e5034ull, Guid{0x4e4e50, 4});
+    Allocator& allocator = node.env.allocator;
+    const auto count = [&](StringView type, StringView field, const TypeSchema& element) noexcept {
+        bool written = false;
+        const Array<uint8> bytes = node.Write(node.env.material, type, &ids, written);
+        CHECK(written);
+        auto reader =
+            nodegraph::NodePropertyReader::Open(allocator, bytes.View(), node.PropertiesOf(type));
+        if (!reader) {
+            return usize{0};
+        }
+
+        auto list = reader.Value().OpenStructArray(field, element);
+        return list ? list.Value().Count() : usize{0};
+    };
+    CHECK(count("Material.CustomHlsl", "inputs", GeneratedType<CustomInput>::Schema()) == 1);
+    CHECK(count("Material.Switch", "inputs", GeneratedType<SwitchInput>::Schema()) == 1);
+    CHECK(count("Material.Operator", "dynamicInputs", GeneratedType<OperatorInput>::Schema()) == 2);
+
+    bool written = false;
+    const Array<uint8> transform =
+        node.Write(node.env.material, "Material.TransformPosition", &ids, written);
+    REQUIRE(written);
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator, transform.View(), node.PropertiesOf("Material.TransformPosition"));
+    REQUIRE(reader);
+    CHECK(reader.Value().ReadInteger("transformType", -1).Value() ==
+          static_cast<int64>(PositionTransformSpace::World));
+    CHECK(reader.Value().ReadInteger("transformSourceType", -1).Value() == -1);
+}
+
+// DynamicParameter는 이름 넷을 갖고, 같은 번호의 노드가 있으면 그 이름과 기본값을 따른다.
+TEST(MaterialNewNodeProperties_DynamicParameterNames) {
+    constexpr StringView Type = "Material.DynamicParameter";
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    nodegraph::SeededGraphIdSource ids(0x4e4e5035ull, Guid{0x4e4e50, 5});
+    Allocator& allocator = node.env.allocator;
+    const TypeSchema& schema = node.PropertiesOf(Type);
+    const auto first = [&](nodegraph::GraphIdSource* source) noexcept {
+        bool written = false;
+        const Array<uint8> bytes = node.Write(node.env.material, Type, source, written);
+        CHECK(written);
+        auto reader = nodegraph::NodePropertyReader::Open(allocator, bytes.View(), schema);
+        Array<StringView> names(allocator);
+        String text(allocator);
+        CHECK(reader && reader.Value().ReadTextArray("paramNames", names) && names.Size() == 4 &&
+              text.TryAppend(names[0]));
+        return text;
+    };
+    const auto add = [&](Guid id, int64 index, StringView name) noexcept {
+        const StringView names[] = {name, "G", "B", "A"};
+        nodegraph::NodePropertyWriter writer(allocator, schema);
+        REQUIRE(writer.WriteTextArray("paramNames", names));
+        REQUIRE(writer.WriteInteger("parameterIndex", index));
+        auto bytes = writer.Finish();
+        REQUIRE(bytes);
+        REQUIRE(node.AddNode(id, Type, bytes.Value()));
+    };
+    CHECK(first(&ids).View() == StringView("Param1"));
+
+    // 번호가 다른 노드는 보지 않는다. 같은 번호가 여럿이면 앞의 것이다.
+    add(Guid{2, 1}, 1, "Other");
+    CHECK(first(&ids).View() == StringView("Param1"));
+    add(Guid{2, 2}, 0, "Fade");
+    add(Guid{2, 3}, 0, "Late");
+    CHECK(first(&ids).View() == StringView("Fade"));
+    // 시험 노드는 문서를 보지 않는다.
+    CHECK(first(nullptr).View() == StringView("Param1"));
 }
 
 // 식별 필드(Docs/Design/MaterialEditor MED23)는 엔진 노드 전부에서 맞는다: 식별자를 받아 쓴 새

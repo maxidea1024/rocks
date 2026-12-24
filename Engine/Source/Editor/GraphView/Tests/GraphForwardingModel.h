@@ -54,12 +54,18 @@ public:
 
     GraphEditResult BeginInteraction(const Text& title,
                                      GraphInteractionOwner owner) noexcept override {
+        lastTitle.Clear();
+        (void)lastTitle.TryAppend(title.SourcePattern());
         return inner_->BeginInteraction(title, owner);
     }
 
     GraphEditResult
     UpdateInteraction(GraphInteractionOwner owner,
                       const nodegraph::GraphCommandList& commands) noexcept override {
+        if (refuseUpdates) {
+            return RejectedResult(CommandIssue::NotPermitted);
+        }
+
         return inner_->UpdateInteraction(owner, commands);
     }
 
@@ -116,6 +122,8 @@ public:
     bool failReads = false;
     // commit을 거부한다(bracket은 열어 둔다).
     bool refuseCommits = false;
+    // 참이면 UpdateInteraction이 NotPermitted 거부다.
+    bool refuseUpdates = false;
     uint32 commits = 0;
     // Execute를 거부한다(NotPermitted — 노드 생성 메뉴 실행 실패 시험).
     bool refuseExecutes = false;

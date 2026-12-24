@@ -20,6 +20,9 @@ struct GraphPinPresentation {
     bool inactive = false;
     // 서술 이름 대신 쓸 이름이다(빈 Text면 서술 이름).
     Text name{};
+    // 이름 글을 보이지 않는다(핀 그림만). 참이면 name을 보지 않고, 서술 이름이 없는 데이터 핀도 키
+    // 원문을 보이지 않는다.
+    bool unnamed = false;
     // 핀 위에 머물 때의 글이다(빈 Text면 없음 — GraphCanvas::SetPinToolTipSource의 글이 앞선다).
     Text toolTip{};
 };

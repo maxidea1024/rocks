@@ -321,6 +321,63 @@ TEST(MaterialPins_EveryNodePinIsMapped) {
     }
 }
 
+// 결과 노드가 아닌 노드의 핀 이름이다(MEP10 — UE GetShortenPinName·CreateOutputPins). 노드 종류의
+// 서술을 그대로 넣어 본다.
+TEST(MaterialPins_NodePinNames) {
+    PinBench bench;
+    REQUIRE(bench.ready);
+    struct Case {
+        StringView type;
+        StringView key;
+        PinDirection direction;
+        // 빈 글이면 이름을 보이지 않는다.
+        StringView shown;
+    };
+
+    constexpr Case Cases[] = {
+        {"Material.Multiply", "Result", PinDirection::Output, ""},
+        {"Material.Floor", "Input", PinDirection::Input, ""},
+        {"Material.TextureSample", "Coordinates", PinDirection::Input, "UVs"},
+        {"Material.TextureSample", "TextureObject", PinDirection::Input, "Tex"},
+        {"Material.Power", "Exponent", PinDirection::Input, "Exp"},
+        {"Material.If", "AGreaterThanB", PinDirection::Input, "A > B"},
+    };
+    for (const Case& one : Cases) {
+        const Guid id = bench.fixture.Add(one.type);
+        const nodegraph::GraphNode* node = bench.fixture.Find(id);
+        REQUIRE(node != nullptr);
+        const nodegraph::GraphReadView view(bench.fixture.document, bench.env.registry);
+        nodegraph::PinList pins(bench.env.allocator);
+        REQUIRE(view.CollectPins(bench.fixture.Main(), *node, pins));
+        bool seen = false;
+        for (const PinDescriptor& pin : pins.View()) {
+            if (pin.direction != one.direction || !(pin.key == bench.env.Intern(one.key))) {
+                continue;
+            }
+
+            seen = true;
+            GraphPinPresentation out;
+            bench.pins.Present({*node, pin}, out);
+            CHECK(out.unnamed == one.shown.IsEmpty());
+            CHECK(one.shown.IsEmpty() ? out.name.IsEmpty() : TextIs(out.name, one.shown));
+        }
+
+        CHECK(seen);
+    }
+
+    // 줄임 이름이 없는 입력과 이름 있는 출력은 서술 이름 그대로다(출력은 줄이지 않는다).
+    PinDescriptor plain;
+    plain.displayName = "HeightRatioInput";
+    plain.direction = PinDirection::Input;
+    GraphPinPresentation kept;
+    editor::PresentMaterialPinName(plain, kept);
+    CHECK(!kept.unnamed && kept.name.IsEmpty());
+    plain.displayName = "Coordinates";
+    plain.direction = PinDirection::Output;
+    editor::PresentMaterialPinName(plain, kept);
+    CHECK(!kept.unnamed && kept.name.IsEmpty());
+}
+
 } // namespace material_pin_presenter_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

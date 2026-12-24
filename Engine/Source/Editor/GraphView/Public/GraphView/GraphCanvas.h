@@ -39,6 +39,7 @@
 
 namespace rocks::ui {
 
+class EditableTextBox;
 class MenuAnchor;
 class MenuBuilder;
 class MenuPanel;
@@ -56,7 +57,9 @@ struct GraphFragment;
 namespace rocks::editor {
 
 class GraphActionMenu;
+struct GraphArrangeGroups;
 class GraphCommentLayer;
+struct GraphBoxItem;
 struct GraphNodeContent;
 class GraphNodeElement;
 class GraphNodeLayer;
@@ -72,7 +75,8 @@ class GraphWireLayer;
 //
 // 오른쪽 버튼을 움직임 문턱(PointerDragThreshold, 창 px) 안에서 떼면 문맥 메뉴 요청이다 — 처리기
 // (SetOnContextMenu)가 있으면 처리기, 없으면 핀 위면 핀 문맥 메뉴, 노드 위면 노드 문맥 메뉴
-// (NG5e2b — OpenPinContextMenu·OpenNodeContextMenu), 빈 곳·연결선 위면 노드 생성
+// (NG5e2b — OpenPinContextMenu·OpenNodeContextMenu), 주석 제목·가장자리 위면 주석 메뉴
+// (OpenCommentContextMenu), 빈 곳·연결선 위면 노드 생성
 // 메뉴(OpenActionMenu — NG5e)를 연다. 끈 뒤 떼면 커서를 누른 그래프 점의 지금 자리(패널 안으로
 // 자름)에 둔다(UE SoftwareCursorPosition).
 //
@@ -231,6 +235,10 @@ public:
     // NotFound).
     Result<void> OpenPinContextMenu(const GraphPinRef& pin, Vec2 graphPoint,
                                     uint32 user = 0) noexcept;
+    // 주석 메뉴(11.4.12절 GD-V98)를 연다: Rename·Delete·Cut·Copy·Duplicate와, 노드도 골랐으면
+    // 노드 메뉴의 정렬 항목이다. 주석이 선택에 없으면 그것 하나로 고른다. 닫힘·읽기 전용·오류
+    // 규칙은 OpenNodeContextMenu와 같다.
+    Result<void> OpenCommentContextMenu(Guid comment, Vec2 graphPoint, uint32 user = 0) noexcept;
     // 문맥 메뉴를 닫는다(열려 있지 않으면 아무것도 하지 않는다).
     void CloseContextMenu() noexcept;
     // 문맥 메뉴가 열려 있는지다.
@@ -549,14 +557,33 @@ public:
     bool DuplicateSelection() noexcept;
     // 주석 상자를 만든다(11.4.12절 GD-V92 — UE Create Comment, C). 고른 노드·주석이 있으면 모두
     // 감싸고, 없으면 graphPoint(CreateComment는 PastePoint)에 기본 크기로 둔다. 명령 하나(제목
-    // "Create Comment")이고 만든 주석만 고른다. 거짓: 읽기 전용·모델 없음(Info), 몸짓 중, 명령
-    // 만들기·실행 실패(Warning).
+    // "Create Comment")이고 만든 주석만 고른 뒤 이름 고치기를 연다. 거짓: 읽기 전용·모델
+    // 없음(Info), 몸짓 중, 명령 만들기·실행 실패(Warning).
     //
     // 사용 예(도구 막대 단추):
     //   if (canvas->CanCreateComment()) { (void)canvas->CreateComment(); }
     bool CreateComment() noexcept;
-    bool CreateCommentAt(Vec2 graphPoint) noexcept;
+    bool CreateCommentAt(Vec2 graphPoint, uint32 user = 0) noexcept;
     bool CanCreateComment() const noexcept;
+    // 주석의 이름을 고친다(GD-V95 — UE는 제목 두 번 누르기, 우리는 F2도). 제목 자리에 여러 줄 글
+    // 칸을 열고 user의 초점을 준 뒤 글 전체를 고른다. Enter와 초점 잃음이 확정(명령 하나, 제목
+    // "Rename Comment" — 글이 같으면 없다), Shift+Enter가 새 줄, Esc가 취소다. 그래프나 모델을
+    // 바꾸면 확정하고, 주석이 사라지거나 모델이 닫히면 버린다. 거짓: 고칠 수 없음(읽기 전용은
+    // Info, 몸짓 중), 주석이 없음·칸을 열지 못함(Warning).
+    //
+    // 사용 예(목록 패널의 Rename):
+    //   (void)canvas->RenameComment(comment);
+    bool RenameComment(Guid comment, uint32 user = 0) noexcept;
+    // 고른 주석 하나의 이름을 고친다(F2). CanRenameComment는 노드 없이 주석 하나만 골랐고 고칠 수
+    // 있는지다.
+    bool RenameSelectedComment() noexcept;
+    bool CanRenameComment() const noexcept;
+    // 이름을 고치는 중인 주석과 그 글 칸이다(아니면 0·null — 시험·진단).
+    Guid RenamingComment() const noexcept {
+        return renameComment_;
+    }
+
+    ui::EditableTextBox* CommentRenameBox() const noexcept;
     // 화면의 주석 수와 상자·제목 띠다(그래프 좌표 — 화면에 없으면 비었다, 시험·진단). 제목 띠
     // 높이는 측정한 뒤의 값이다.
     usize CommentElementCount() const noexcept;
@@ -564,6 +591,8 @@ public:
     Optional<Box2<float>> CommentTitleBounds(Guid comment) const noexcept;
     // 화면의 주석이 고른 테두리로 보이는지다(marquee 중에는 미리보기 — 시험·진단).
     bool CommentShownSelected(Guid comment) const noexcept;
+    // 보이는 말풍선의 화면 크기다(축소하지 않았거나 꺼져 있으면 0 — 시험·진단).
+    Vec2 CommentBubbleSize(Guid comment) const noexcept;
     // 모델 Undo·Redo다(몸짓·bracket 중이면 할 것 없음, 읽기 전용이면 Info와 false).
     bool UndoEdit() noexcept;
     bool RedoEdit() noexcept;
@@ -712,6 +741,11 @@ public:
         return leftGesture_ == LeftGesture::NodeDrag;
     }
 
+    // 주석 크기 조절 bracket이 열려 있는지다(진단·시험).
+    bool CommentResizeOpen() const noexcept {
+        return leftGesture_ == LeftGesture::CommentResize;
+    }
+
     // 그리기 순서 index번째 노드 Element다(선택되지 않은 노드 다음 선택 노드 — 적중은 역순, 범위
     // 밖이면 null).
     const GraphNodeElement* PaintedNodeAt(usize index) const noexcept;
@@ -753,6 +787,8 @@ public:
     }
 
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    // 주석 제목은 이동, 가장자리는 크기 조절 커서다(고칠 수 있을 때만).
+    input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept override;
 
 private:
     // 왼쪽 버튼 몸짓이다.
@@ -762,6 +798,10 @@ private:
         NodePress,
         // 노드·주석 drag bracket이 열렸다.
         NodeDrag,
+        // 주석 가장자리를 눌렀다(문턱 안 — 떼면 클릭, 넘으면 크기 조절).
+        CommentEdgePress,
+        // 주석 크기 조절 bracket이 열렸다.
+        CommentResize,
         // 빈 곳·연결선을 눌렀다(문턱 안 — 떼면 선택 비움, 넘으면 marquee).
         Marquee,
         // 핀에서 연결 drag 중이다(NG5d — 문턱 없이 누를 때부터).
@@ -825,8 +865,15 @@ private:
     Result<void> SelectPressed(bool drag, const GraphPointerModifiers& modifiers) noexcept;
     // 문턱을 넘은 첫 이동에서 선택을 정하고 노드 drag bracket을 연다(실패면 Ended).
     void StartNodeDrag(const GraphPointerModifiers& modifiers) noexcept;
-    // 노드 drag bracket을 닫는다(commit 실패면 되돌린다 — 열린 채 두지 않는다).
+    // 노드 drag나 주석 크기 조절의 bracket을 닫는다(commit 실패면 되돌린다 — 열린 채 두지 않는다).
     void FinishNodeDrag(bool commit) noexcept;
+    // 그 bracket이 열려 있는지다.
+    bool DragBracketOpen() const noexcept {
+        return leftGesture_ == LeftGesture::NodeDrag || leftGesture_ == LeftGesture::CommentResize;
+    }
+
+    // drag bracket을 갱신한다(거부는 거짓 — 몸짓마다 Warning 한 번).
+    bool SendDragUpdate(const nodegraph::GraphCommandList& list) noexcept;
     // 누른 포인터(source·user·pointer)의 사건인지다.
     bool IsPressPointer(const ui::PointerEvent& event) const noexcept;
     // 기준 노드 격자 맞춤으로 선택 노드를 옮긴다(bracket 갱신).
@@ -913,12 +960,18 @@ private:
     void ApplyCommentSelectionLook() noexcept;
     // 점 아래 주석의 제목이나 가장자리를 hit에 채운다(없으면 거짓이고 hit은 그대로다).
     bool HitTestComments(Vec2 graphPoint, GraphHit& hit) const noexcept;
+    // 점 아래 노드나 그 핀·화살표 줄을 hit에 채운다(없으면 거짓이고 hit은 그대로다).
+    bool HitTestNodes(Vec2 panelPoint, GraphHit& hit) const noexcept;
     // 점 아래 가장 가까운 연결선을 hit에 채운다(없으면 거짓이고 hit은 그대로다).
     bool HitTestWires(Vec2 panelPoint, GraphHit& hit) const noexcept;
     // 고른 주석을 문서 순서로 out에 더한다(모델이 있어야 한다).
     Result<void> CollectSelectedComments(Array<Guid>& out) const noexcept;
     // 고른 노드·주석의 화면 상자를 out에 더한다(재지 않은 노드는 뺀다).
     Result<void> CollectSelectionBoxes(Array<Box2<float>>& out) const noexcept;
+    // 그래프의 모든 노드와 주석 상자다. 자리는 문서 배치, 노드 크기는 측정이다(재지 않은 노드는
+    // 담지 않는다 — 크기를 몰라 안에 들었는지 정할 수 없다).
+    Result<void> CollectGraphBoxes(const GraphViewRead& read, Array<GraphBoxItem>& outNodes,
+                                   Array<GraphBoxItem>& outComments) const noexcept;
     // comments 안에 완전히 든 노드와 주석을 두 집합에 더한다(GD-V93).
     Result<void> AppendCommentContents(const GraphViewRead& read, OrderedSet<Guid>& nodes,
                                        OrderedSet<Guid>& comments) noexcept;
@@ -930,6 +983,26 @@ private:
                                     Vec2 delta, nodegraph::GraphCommandList& list) noexcept;
     Result<void> AppendCommentRemovals(Span<const Guid> comments,
                                        nodegraph::GraphCommandList& list) noexcept;
+
+    // 문턱을 넘은 첫 이동에서 주석 크기 조절 bracket을 연다(실패면 Ended — GD-V94).
+    void StartCommentResize() noexcept;
+    void UpdateCommentResize(Vec2 graphCursor) noexcept;
+    // 지금 문서의 주석을 out에 복제한다. 오류: NotFound, 읽기·할당 실패.
+    Result<void> CopyComment(Guid comment, nodegraph::CommentBox& out) const noexcept;
+    // 이름 칸을 처음 쓸 때 만든다(GraphCanvasCommentEdit.cpp — GD-V95).
+    Result<void> MakeCommentRenameBox() noexcept;
+    // 이름 칸이 열려 있고 초점을 쥐었는지다.
+    bool CommentRenameFocused() const noexcept;
+    // 단축키로 만들기다. 만들고 연 이름 칸이 그 키의 글자를 받지 않게 한다.
+    void CreateCommentFromKey() noexcept;
+    // 이름 칸을 닫는다. commit이면 바뀐 글을 명령 하나로 넣고, returnFocus면 초점을 캔버스로
+    // 돌린다. 열려 있지 않으면 아무것도 하지 않는다.
+    void CloseCommentRename(bool commit, bool returnFocus) noexcept;
+    // 이름 칸의 콜백을 끊는다(캔버스가 사라지기 전).
+    void DetachCommentRename() noexcept;
+    ui::KeyReply OnCommentRenameKey(const ui::KeyEvent& key) noexcept;
+    // 이름 칸을 주석 제목 자리에 놓는다(주석이 사라졌으면 닫는다).
+    Result<void> PlaceCommentRename(const ui::Geometry& geometry) noexcept;
 
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
@@ -973,6 +1046,10 @@ private:
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
     Result<void> BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept;
     Result<void> BuildPinContextMenu(ui::MenuBuilder& menu) noexcept;
+    Result<void> BuildCommentContextMenu(ui::MenuBuilder& menu) noexcept;
+    // Delete·Cut·Copy·Duplicate 항목이다(노드 메뉴와 주석 메뉴가 함께 쓴다). 읽기 전용이면 Copy만
+    // 남는다.
+    void AddSelectionEntries(ui::MenuBuilder& menu, bool deletable) noexcept;
     // 확장 처리기를 section으로 부른다.
     void ExtendContextMenu(ui::MenuBuilder& menu, StringView section) noexcept;
     // 문맥 메뉴의 문맥이다(selection은 selectionScratch_를 빌린다).
@@ -982,6 +1059,7 @@ private:
                                                    Vec2 graphPoint, uint32 user) noexcept;
     // 노드·핀 오른쪽 클릭의 선택 규칙이다(노드가 선택에 없으면 그 노드 하나 — UE SGraphPanel).
     void SelectForContextMenu(Guid node) noexcept;
+    void SelectCommentForContextMenu(Guid comment) noexcept;
     // 문맥 메뉴 대상(노드, kind가 Pin이면 그 방향의 핀)이 지금 그래프에 있는지 본다. 없으면 원인을
     // Warning으로 남긴다(NotReady·NotFound·읽기 오류).
     Result<void> CheckContextTarget(GraphContextMenuKind kind, const GraphPinRef& pin) noexcept;
@@ -1045,10 +1123,27 @@ private:
     // 마우스 아래 핀 대체 연결이다(재경유 핀 제외, 연결이 정확히 하나 — 없으면 비었다).
     Optional<nodegraph::GraphEdge>
     HoveredStraightenEdge(const GraphViewRead& read, const nodegraph::Graph& graph) const noexcept;
-    // 계산한 위치를 배치 명령 하나로 실행한다(빈 목록은 빈 성공).
-    GraphEditResult ApplyArranged(Span<const nodegraph::ArrangedPosition> moved, const Text& title,
+    // 노드 자리, 주석 자리(문서 차례), 주석 상자(자리와 크기)를 명령 목록 하나로 실행한다(모두
+    // 비었으면 빈 성공).
+    GraphEditResult ApplyArranged(Span<const nodegraph::ArrangedPosition> nodes,
+                                  Span<const DragNode> commentPlaces,
+                                  Span<const GraphBoxItem> commentBoxes, const Text& title,
                                   StringView action) noexcept;
-    // 선택 노드 정렬·분배·쌓기 공통 실행이다.
+    // 주석의 자리와 크기를 바꾸는 명령을 list에 더한다.
+    Result<void> AppendCommentBoxes(const GraphViewRead& read, Span<const GraphBoxItem> comments,
+                                    nodegraph::GraphCommandList& list) noexcept;
+    // 자동 배치할 노드다(그래프 순서): 고른 노드와 고른 주석 안의 노드(Group Mode와 상관없이), 고른
+    // 것이 없으면 모두다.
+    Result<void> CollectAutoArrangeNodes(const GraphViewRead& read, const nodegraph::Graph& graph,
+                                         Array<Guid>& out) const noexcept;
+    // 고른 것을 정리할 묶음으로 나눈다(GD-V99). outNodes·outComments는 그래프의 모든 상자다.
+    Result<void> CollectArrangeGroups(const GraphViewRead& read, const nodegraph::Graph& graph,
+                                      Array<GraphBoxItem>& outNodes,
+                                      Array<GraphBoxItem>& outComments,
+                                      GraphArrangeGroups& out) const noexcept;
+    // 고른 것 가운데 스스로 자리를 정하는 노드와 주석의 수다(읽지 못하면 0).
+    usize ArrangeItemCount() const noexcept;
+    // 선택한 노드·주석의 정렬·분배·쌓기 공통 실행이다(주석은 안의 것을 데리고 간다 — GD-V99).
     GraphEditResult ArrangeSelected(StringView action, usize minimum, const Text& title,
                                     nodegraph::GraphAlignment alignment, Optional<Guid> cardinal,
                                     Optional<nodegraph::GraphAxis> distribute,
@@ -1238,6 +1333,17 @@ private:
     Vec2 marqueeEnd_{};
     Array<DragNode> dragNodes_;
     Array<DragNode> dragComments_;
+    // 크기를 바꾸는 가장자리, 누를 때의 상자, 마지막으로 반영한 상자다(잡은 점은 grabOffset_).
+    GraphCommentZone resizeZone_ = GraphCommentZone::None;
+    Box2<float> resizeStart_{};
+    Box2<float> resizeBox_{};
+    // 주석 이름 칸이다. 처음 쓸 때 만들어 다시 쓴다. renameComment_가 0이면 닫혀 있다.
+    SharedPtr<ui::EditableTextBox> renameBox_;
+    Guid renameComment_;
+    uint32 renameUser_ = 0;
+    float renameFontSize_ = 1.0f;
+    // 칸을 연 키의 글자가 아직 올 수 있는지다(OnCommentRenameKey가 버린다).
+    bool renameSwallowText_ = false;
     Vec2 dragAnchorStart_{};
     Vec2 dragDelta_{};
     // 연결 drag(NG5d1)다: 시작 핀, 커서(패널 좌표), 대상 핀과 그 판정(시작 핀 순서 — 시작 핀
@@ -1269,6 +1375,7 @@ private:
     // 직전에 모아 factory가 복사해 가는 항목.
     SharedPtr<ui::MenuAnchor> actionAnchor_;
     Vec2 menuGraphPoint_{};
+    uint32 menuUser_ = 0;
     Array<GraphPinRef> menuPins_;
     Array<nodegraph::GraphActionEntry> menuEntries_;
     // 노드·핀 문맥 메뉴(NG5e2b)다: 자리 anchor, 연 대상·자리·사용자, 핀 메뉴의 간선과 하위 메뉴
@@ -1277,6 +1384,7 @@ private:
     SharedPtr<ui::MenuAnchor> contextAnchor_;
     GraphContextMenuKind contextKind_ = GraphContextMenuKind::Empty;
     Guid contextNode_;
+    Guid contextComment_;
     GraphPinRef contextPin_;
     Vec2 contextPoint_{};
     uint32 contextUser_ = 0;

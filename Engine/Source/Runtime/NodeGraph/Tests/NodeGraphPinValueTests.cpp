@@ -218,8 +218,7 @@ TEST(NodeGraph_PinValueWriterErrors) {
     CHECK(doubleReader.Value().ReadDouble("x", 0.0).Value() == 0.25);
 }
 
-// 정수 폭 한도(부호 없는 필드의 음수 포함)·Guid·Name·Bool 필드와 받지 않는
-// 종류(enum·struct·배열)다.
+// 정수 폭 한도(부호 없는 필드의 음수 포함)·Guid·Name·Bool 필드와 맞지 않는 종류다.
 TEST(NodeGraph_PinValueWriterFieldKinds) {
     TestEnv env;
     REQUIRE(env.ready);
@@ -251,6 +250,59 @@ TEST(NodeGraph_PinValueWriterFieldKinds) {
     REQUIRE(layoutReader);
     CHECK(layoutReader.Value().ReadBool("bubbleVisible", false).Value());
     CHECK(layoutReader.Value().ReadText("bubble").Value() == "note");
+}
+
+// enum은 필드의 enum 타입으로만, struct 배열은 필드의 원소 타입으로만 쓴다. 다른 Record의 필드를
+// 그대로 옮길 수 있다.
+TEST(NodeGraph_PinValueWriterEnumArrayCopy) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    const TypeSchema& nodeSchema = GeneratedType<GraphNode>::Schema();
+    const TypeSchema& entrySchema = GeneratedType<PinValueEntry>::Schema();
+    NodePropertyWriter entry(env.allocator, entrySchema);
+    REQUIRE(entry.WriteText("pin", "A"));
+    auto entryBytes = entry.Finish();
+    REQUIRE(entryBytes);
+    const Span<const Array<uint8>> items(&entryBytes.Value(), 1);
+
+    NodePropertyWriter node(env.allocator, nodeSchema);
+    CHECK(node.WriteEnum("enableState", PinDirection::Output).Error() == ErrorCode::TypeMismatch);
+    CHECK(node.WriteEnum("typeSchemaVersion", NodeEnableState::Disabled).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(node.WriteRecordArray("inputDefaults", nodeSchema, items).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(node.WriteRecordArray("type", entrySchema, items).Error() == ErrorCode::TypeMismatch);
+    CHECK(node.WriteTextArray("inputDefaults", {}).Error() == ErrorCode::TypeMismatch);
+    // 원소가 그 schema의 Record가 아니다.
+    const Array<uint8> broken(env.allocator);
+    CHECK(node.WriteRecordArray("inputDefaults", entrySchema, Span<const Array<uint8>>(&broken, 1))
+              .Error() == ErrorCode::InvalidArgument);
+    REQUIRE(node.WriteEnum("enableState", NodeEnableState::Disabled));
+    REQUIRE(node.WriteRecordArray("inputDefaults", entrySchema, items));
+    CHECK(node.WriteRecordArray("inputDefaults", entrySchema, items).Error() ==
+          ErrorCode::AlreadyExists);
+    auto bytes = node.Finish();
+    REQUIRE(bytes);
+
+    auto reader = NodePropertyReader::Open(env.allocator, bytes.Value().View(), nodeSchema);
+    REQUIRE(reader);
+    CHECK(reader.Value().ReadInteger("enableState", -1).Value() ==
+          static_cast<int64>(NodeEnableState::Disabled));
+    auto list = reader.Value().OpenStructArray("inputDefaults", entrySchema);
+    REQUIRE(list);
+    CHECK(list.Value().Count() == 1);
+
+    // 두 필드를 옮기면 같은 byte다. 기록되지 않은 필드는 쓰지 않는다.
+    NodePropertyWriter copy(env.allocator, nodeSchema);
+    REQUIRE(copy.CopyField("inputDefaults", reader.Value()));
+    REQUIRE(copy.CopyField("enableState", reader.Value()));
+    REQUIRE(copy.CopyField("id", reader.Value()));
+    CHECK(copy.CopyField("missing", reader.Value()).Error() == ErrorCode::NotFound);
+    auto copied = copy.Finish();
+    REQUIRE(copied);
+    CHECK(SameBytes(copied.Value(), bytes.Value()));
+    NodePropertyWriter other(env.allocator, entrySchema);
+    CHECK(other.CopyField("pin", reader.Value()).Error() == ErrorCode::TypeMismatch);
 }
 
 // 기본값과 같으면 저장 값이 없을 때 명령 없음, 있으면 Reset이다. 다르면 Set(Encode byte)이다.

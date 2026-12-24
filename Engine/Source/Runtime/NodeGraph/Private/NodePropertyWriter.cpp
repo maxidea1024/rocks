@@ -1,8 +1,11 @@
 #include <NodeGraph/NodePropertyWriter.h>
 
 #include <Base/NumericLimits.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
+#include <Serialization/RecordList.h>
+#include <Serialization/ValueArray.h>
 
 // 값 struct Record 쓰기다(Docs/Design/NodeGraph 11.4.7절 NG5e2).
 namespace rocks::nodegraph {
@@ -15,7 +18,7 @@ bool PropertyWriterUnsignedKind(ValueKind kind) noexcept {
            kind == ValueKind::UInt64;
 }
 
-// 부호 있는 정수 필드 종류인지다(enum은 받지 않는다 — 머리말).
+// 부호 있는 정수 필드 종류인지다(enum은 WriteEnum이 받는다).
 bool PropertyWriterSignedKind(ValueKind kind) noexcept {
     return kind == ValueKind::Int8 || kind == ValueKind::Int16 || kind == ValueKind::Int32 ||
            kind == ValueKind::Int64;
@@ -230,6 +233,140 @@ Result<void> NodePropertyWriter::WriteText(StringView field, StringView value) n
     }
 
     return Store(index.Value(), static_cast<uint32>(WireType::String), payload.View());
+}
+
+Result<void> NodePropertyWriter::WriteEnumValue(StringView field, TypeId type,
+                                                int64 value) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    const ValueType& target = schema_->fields[index.Value()].value;
+    if (target.kind != ValueKind::Enum || target.type != type) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    if (auto written = payload.WriteI64(value); !written) {
+        return written;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::I64), payload.View());
+}
+
+Result<void> NodePropertyWriter::WriteTextArray(StringView field,
+                                                Span<const StringView> values) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    const FieldSchema& target = schema_->fields[index.Value()];
+    if (target.value.kind != ValueKind::Array ||
+        (target.element.kind != ValueKind::Utf8String && target.element.kind != ValueKind::Name)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (values.Size() > target.maxElements) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    auto array =
+        ValueArrayWriter::Begin(payload, WireType::String, static_cast<uint32>(values.Size()),
+                                ArchiveLimits{}.maxValueBytes, target.maxElements);
+    if (!array) {
+        return Result<void>::Failure(array.Error());
+    }
+
+    for (StringView value : values) {
+        if (auto written = payload.WriteString(value); !written) {
+            return written;
+        }
+    }
+
+    if (auto ended = array.Value().End(); !ended) {
+        return ended;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::ValueArray), payload.View());
+}
+
+Result<void> NodePropertyWriter::WriteRecordArray(StringView field, const TypeSchema& element,
+                                                  Span<const Array<uint8>> items) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    const FieldSchema& target = schema_->fields[index.Value()];
+    if (target.value.kind != ValueKind::Array || target.element.kind != ValueKind::Struct ||
+        target.element.type != element.id) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (items.Size() > target.maxElements) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    ArchiveWriter payload(*allocator_);
+    auto list = RecordListWriter::Begin(payload, static_cast<uint32>(items.Size()));
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    for (const Array<uint8>& item : items) {
+        auto header = ReadRecordHeader(item.View());
+        if (!header || header.Value().schema != element.id ||
+            header.Value().schemaVersion != element.version) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto begun = list.Value().BeginItem(); !begun) {
+            return begun;
+        }
+
+        if (auto written = payload.WriteRaw(item.View()); !written) {
+            return written;
+        }
+
+        if (auto ended = list.Value().EndItem(); !ended) {
+            return ended;
+        }
+    }
+
+    if (auto ended = list.Value().End(); !ended) {
+        return ended;
+    }
+
+    return Store(index.Value(), static_cast<uint32>(WireType::RecordList), payload.View());
+}
+
+Result<void> NodePropertyWriter::CopyField(StringView field, NodePropertyReader& source) noexcept {
+    auto index = Prepare(field);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+
+    if (source.Schema().id != schema_->id) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (source.StoredVersion() != schema_->version) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto found = source.Find(field);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (!found.Value()) {
+        return Result<void>::Success();
+    }
+
+    return Store(index.Value(), found.Value()->wireType, found.Value()->payload);
 }
 
 Result<Array<uint8>> NodePropertyWriter::Finish() const noexcept {

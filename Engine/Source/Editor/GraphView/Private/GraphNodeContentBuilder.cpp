@@ -373,9 +373,9 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
                 continue;
             }
 
-            Text name = Move(presentation.name);
-            if (!name.IsEmpty()) {
-                // 처리기가 준 이름이다.
+            Text name = presentation.unnamed ? Text() : Move(presentation.name);
+            if (presentation.unnamed || !name.IsEmpty()) {
+                // 처리기가 정한 이름이다.
             } else if (!pin.displayName.IsEmpty()) {
                 name = Text::FromValue(pin.displayName);
             } else if (pin.kind != nodegraph::PinKind::Flow) {
