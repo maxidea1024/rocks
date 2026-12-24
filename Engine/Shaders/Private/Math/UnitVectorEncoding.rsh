@@ -57,6 +57,20 @@ float2 EncodeEqualAreaOctahedral(float3 n) {
     return p * SignNotZero(n.xy) * 0.5 + 0.5;
 }
 
+// 팔면체를 side × side칸으로 나눈 격자에서 한 칸 밖(−1과 side)을 이어지는 안쪽 칸으로 옮긴다. 안쪽 칸은 그대로다.
+uint2 WrapOctahedralCell(int2 cell, int side) {
+    int2 wrapped = cell;
+    if (wrapped.x < 0 || wrapped.x >= side) {
+        wrapped = int2(clamp(wrapped.x, 0, side - 1), side - 1 - wrapped.y);
+    }
+
+    if (wrapped.y < 0 || wrapped.y >= side) {
+        wrapped = int2(side - 1 - wrapped.x, clamp(wrapped.y, 0, side - 1));
+    }
+
+    return uint2(wrapped);
+}
+
 // 위 반구(z ≥ 0) 단위 벡터 → [-1, 1]² 반구 팔면체 좌표다(정사각형을 45° 돌려 전부 쓴다).
 float2 EncodeHemiOctahedral(float3 n) {
     const float2 p = n.xy * (1.0 / (abs(n.x) + abs(n.y) + n.z));

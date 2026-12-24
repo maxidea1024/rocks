@@ -11,6 +11,8 @@
 // 거리장을 추적하는 거리(cm), surface cache의 빛에 곱할 배율, 맞은 광선에 더하는 하늘의 비율), probeFeedback = 되먹임의
 // 자리(Radia/RadiaSurfaceFeedback.rsh의 control), probeScale = (되먹임의 단계에 더하는 값, 지난 장면 색에 곱할 배율, 하늘을
 // 다 더하는 거리(cm), 카메라에서 이 거리(cm)부터 객체마다의 거리장을 쓰지 않는다)이다.
+// 빛을 모으는 CS(RadiaProbeComposite·RadiaProbeFilter·RadiaProbeIrradiance)에서 probeScreen은 (광선 하나의 밝기의 상한, 섞지
+// 않는 각도(라디안), 깊이 차이의 배율, 0)이고 그 뒤는 쓰지 않는다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

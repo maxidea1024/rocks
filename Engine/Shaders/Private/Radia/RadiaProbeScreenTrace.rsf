@@ -179,14 +179,15 @@ bool ReadRadiaPreviousScene(float3 position, float2 pixel, float2 previousUv, fl
         uint width = 0u;
         uint height = 0u;
         radiaPreviousSceneDepth.GetDimensions(width, height);
-        const float stored = radiaPreviousSceneDepth.Load(int3(int2(previousUv * float2(float(width), float(height))), 0));
+        const int2 texel = int2(previousUv * float2(float(width), float(height)));
+        const float stored = radiaPreviousSceneDepth.Load(int3(texel, 0));
         const float tolerance = RadiaProbeRoot.probeScreen.y *
                                 lerp(RadiaHistoryToleranceRange.x, RadiaHistoryToleranceRange.y, noise);
         if (stored > 0.0 && abs(stored - expected) < tolerance * expected) {
             const float4 placed = RadiaProbeRoot.probePreviousColor;
+            const float2 colorUv = previousUv * placed.xy + placed.zw;
             const float3 color =
-                radiaPreviousSceneColor.SampleLevel(radiaPreviousSceneColorSampler, previousUv * placed.xy + placed.zw, 0.0)
-                    .rgb;
+                radiaPreviousSceneColor.SampleLevel(radiaPreviousSceneColorSampler, colorUv, 0.0).rgb;
             // 유한하지 않은 값과 음수는 0이다.
             radiance = -min(-color, 0.0) * RadiaProbeRoot.probeScale.y;
             found = true;

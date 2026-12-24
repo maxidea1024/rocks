@@ -73,6 +73,10 @@ ROCKS_SHADER_TYPE_NAME(RadiaProbeRaysComputeType, "RadiaProbeRaysCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeScreenTraceComputeType, "RadiaProbeScreenTraceCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeCompactComputeType, "RadiaProbeCompactCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeFieldTraceComputeType, "RadiaProbeFieldTraceCompute");
+// 추적한 빛을 칸마다 모으기, 이웃 probe와 섞기, 법선마다의 조도다(37.5m절 5).
+ROCKS_SHADER_TYPE_NAME(RadiaProbeCompositeComputeType, "RadiaProbeCompositeCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaProbeFilterComputeType, "RadiaProbeFilterCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaProbeIrradianceComputeType, "RadiaProbeIrradianceCompute");
 // RadiaProbePlaceCompute가 더 놓은 probe를 적는가다(0·1).
 inline constexpr char RadiaProbeExtraDimension[] = "RADIA_PROBE_EXTRA";
 
@@ -137,6 +141,8 @@ inline constexpr char RadiaProbeArgumentsTargetName[] = "radiaProbeArgumentsTarg
 inline constexpr char RadiaProbeRayInfoTargetName[] = "radiaProbeRayInfoTarget";
 inline constexpr char RadiaProbeRadianceTargetName[] = "radiaProbeRadianceTarget";
 inline constexpr char RadiaProbeHitsTargetName[] = "radiaProbeHitsTarget";
+inline constexpr char RadiaProbeMovingTargetName[] = "radiaProbeMovingTarget";
+inline constexpr char RadiaProbeIrradianceTargetName[] = "radiaProbeIrradianceTarget";
 inline constexpr char RadiaRemainingCountsTargetName[] = "radiaRemainingCountsTarget";
 inline constexpr char RadiaRemainingRaysTargetName[] = "radiaRemainingRaysTarget";
 

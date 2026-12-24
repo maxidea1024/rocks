@@ -55,4 +55,14 @@ inline constexpr shader::ShaderTypeDesc ProbeFieldTraceComputeDesc =
     MakeType(RadiaProbeFieldTraceComputeType, "/Engine/Private/Radia/RadiaProbeFieldTrace.rsf",
              shader::ShaderStageCompute, ProbeTraceLayouts);
 
+inline constexpr shader::ShaderTypeDesc ProbeCompositeComputeDesc =
+    MakeType(RadiaProbeCompositeComputeType, "/Engine/Private/Radia/RadiaProbeComposite.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc ProbeFilterComputeDesc =
+    MakeType(RadiaProbeFilterComputeType, "/Engine/Private/Radia/RadiaProbeFilter.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc ProbeIrradianceComputeDesc =
+    MakeType(RadiaProbeIrradianceComputeType, "/Engine/Private/Radia/RadiaProbeIrradiance.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+
 } // namespace rocks::render::radia

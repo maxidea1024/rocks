@@ -31,12 +31,11 @@ ROCKS_RADIA_CONSTANT RadiaProbeHitMoving = 2u;
 ROCKS_RADIA_CONSTANT RadiaProbeHitFlags = 3u;
 
 // ---- 간접 dispatch 인자의 자리(byte) ----
-// 더 놓은 probe(thread 하나씩), probe(묶음 하나씩), 광선(thread 하나씩), 조도 texel(thread 하나씩)이다.
+// 더 놓은 probe(thread 하나씩), probe(묶음 하나씩), 광선(thread 하나씩)이다.
 ROCKS_RADIA_CONSTANT RadiaProbeExtraArguments = 0u;
 ROCKS_RADIA_CONSTANT RadiaProbeGroupArguments = 12u;
 ROCKS_RADIA_CONSTANT RadiaProbeRayArguments = 24u;
-ROCKS_RADIA_CONSTANT RadiaProbeIrradianceArguments = 36u;
-ROCKS_RADIA_CONSTANT RadiaProbeArgumentBytes = 48u;
+ROCKS_RADIA_CONSTANT RadiaProbeArgumentBytes = 36u;
 // 화면에서 끝나지 않은 광선의 목록에서 한 칸의 byte 수(texel x | y << 16, 거리)다.
 ROCKS_RADIA_CONSTANT RadiaProbeRemainingBytes = 8u;
 

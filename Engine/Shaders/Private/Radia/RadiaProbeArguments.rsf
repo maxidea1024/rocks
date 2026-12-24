@@ -12,7 +12,4 @@ void RadiaProbeArgumentsCompute() {
     WriteDispatchArguments(radiaProbeArgumentsTarget, RadiaProbeGroupArguments, DispatchArgumentsForThreads(count, 1u));
     WriteDispatchArguments(radiaProbeArgumentsTarget, RadiaProbeRayArguments,
                            DispatchArgumentsForThreads(count * side * side, 64u));
-    // 조도는 칸마다 하나이고 테두리가 한 texel씩 있다.
-    WriteDispatchArguments(radiaProbeArgumentsTarget, RadiaProbeIrradianceArguments,
-                           DispatchArgumentsForThreads(count * (side + 2u) * (side + 2u), 64u));
 }

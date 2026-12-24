@@ -19,7 +19,7 @@
 #include <Renderer/RadiaSurfaceFeedback.h>
 #include <Renderer/RadiaSurfaceGpu.h>
 
-// 화면 probe를 놓고 광선을 추적하는 pass들이다(Docs/Design/Renderer 37.5m절 4, UE
+// 화면 probe를 놓고 광선을 추적해 모으는 pass들이다(Docs/Design/Renderer 37.5m절 4·5, UE
 // LumenScreenProbeGather). 화면의 깊이, 객체마다의 거리장, 전역 거리장, 하늘의 순서로 추적한다.
 // 렌더 lane에서만 부른다.
 //
@@ -27,7 +27,7 @@
 //   RadiaProbeInputs inputs;
 //   inputs.layout = MakeRadiaProbeLayout(settings.probe, quality, view.renderSize);
 //   ... // FindBinding으로 얻은 거리장·Radia 자원, 장면 깊이·HZB, 지난 프레임의 것
-//   auto traced = AddRadiaProbeTracePasses(frame, probeShaders, lightingShaders, inputs);
+//   auto probes = AddRadiaProbePasses(frame, probeShaders, lightingShaders, inputs);
 namespace rocks::render {
 
 struct SceneGpuFrame;
@@ -48,9 +48,12 @@ struct RadiaProbeShaders {
     RadiaProbeShaderPass screenTrace;
     RadiaProbeShaderPass compact;
     RadiaProbeShaderPass fieldTrace;
+    RadiaProbeShaderPass composite;
+    RadiaProbeShaderPass filter;
+    RadiaProbeShaderPass irradiance;
 
     bool IsOpen() const noexcept {
-        return fieldTrace.shader.map != nullptr;
+        return irradiance.shader.map != nullptr;
     }
 };
 
@@ -101,7 +104,7 @@ struct RadiaProbeInputs {
     uint64 frameNumber = 0;
 };
 
-// 추적한 결과다(37.5m절 3). 그것을 만든 그래프에서만 쓴다.
+// 추적하고 모은 결과다(37.5m절 3). 그것을 만든 그래프에서만 쓴다.
 struct RadiaProbeTargets {
     RadiaProbeLayout layout;
     GraphTexture position;
@@ -112,8 +115,13 @@ struct RadiaProbeTargets {
     // 뒤 pass의 간접 dispatch 인자다(Shared/RadiaProbeLayout.h의 RadiaProbe…Arguments).
     GraphBuffer arguments;
     GraphTexture rayInfo;
-    GraphTexture radiance;
+    GraphTexture traceRadiance;
     GraphTexture hits;
+    // 칸마다의 빛(필터 전, a는 맞은 거리)이다. 다음 프레임이 광선을 고를 때 읽는다.
+    GraphTexture radiance;
+    // 필터한 빛으로 구한 법선 방향마다의 조도와, probe마다 움직인 광선의 비율이다.
+    GraphTexture irradiance;
+    GraphTexture moving;
 };
 
 // 셰이더를 연다. 오류: 집합에 없으면 NotFound(out은 그대로다), 그 밖에는 자원 map 오류다.
@@ -121,11 +129,10 @@ ROCKS_RENDERER_API Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet&
                                                 const SharedConstantSlotTable& slots,
                                                 RadiaProbeShaders& out) noexcept;
 
-// 배치와 추적의 pass를 넣는다. 오류: 입력이 비었거나 열지 않은 셰이더면 InvalidArgument, 그 밖에는
-// 할당·파이프라인·그래프 오류다.
+// 배치와 추적, 모으기의 pass를 넣는다. 오류: 입력이 비었거나 열지 않은 셰이더면 InvalidArgument, 그
+// 밖에는 할당·파이프라인·그래프 오류다.
 ROCKS_RENDERER_API Result<RadiaProbeTargets>
-AddRadiaProbeTracePasses(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
-                         const RadiaLightingShaders& lighting,
-                         const RadiaProbeInputs& inputs) noexcept;
+AddRadiaProbePasses(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
+                    const RadiaLightingShaders& lighting, const RadiaProbeInputs& inputs) noexcept;
 
 } // namespace rocks::render

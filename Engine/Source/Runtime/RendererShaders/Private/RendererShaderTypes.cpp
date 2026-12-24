@@ -3341,7 +3341,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &radia::RadiosityFilterComputeDesc,
     &radia::RadiosityProbesComputeDesc,
     &radia::RadiosityIntegrateComputeDesc,
-    // Radia 화면 probe(37.5m절 RD6a)다.
+    // Radia 화면 probe(37.5m절)다.
     &radia::ProbePlaceComputeDesc,
     &radia::ProbeAdaptiveComputeDesc,
     &radia::ProbeArgumentsComputeDesc,
@@ -3349,6 +3349,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &radia::ProbeScreenTraceComputeDesc,
     &radia::ProbeCompactComputeDesc,
     &radia::ProbeFieldTraceComputeDesc,
+    &radia::ProbeCompositeComputeDesc,
+    &radia::ProbeFilterComputeDesc,
+    &radia::ProbeIrradianceComputeDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

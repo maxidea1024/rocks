@@ -15,9 +15,10 @@
 // Shared/RadiaProbeLayout.h이고 채우는 쪽은 Renderer/RadiaProbeGpu다.
 namespace rocks::render {
 
-// probe를 놓고 추적하는 CS들의 자원이다(엔진 타입 RadiaProbePlaceCompute·
+// probe를 놓고 추적하고 모으는 CS들의 자원이다(엔진 타입 RadiaProbePlaceCompute·
 // RadiaProbeAdaptiveCompute·RadiaProbeArgumentsCompute·RadiaProbeRaysCompute·
-// RadiaProbeScreenTraceCompute·RadiaProbeCompactCompute·RadiaProbeFieldTraceCompute — 4절). CS마다
+// RadiaProbeScreenTraceCompute·RadiaProbeCompactCompute·RadiaProbeFieldTraceCompute — 4절,
+// RadiaProbeCompositeCompute·RadiaProbeFilterCompute·RadiaProbeIrradianceCompute — 5절). CS마다
 // 저마다 일부만 쓴다. 이름이 …Target인 것은 앞의 같은 자원을 쓰는 view다. 장면 색의 짝 샘플러는
 // bilinear clamp, surface cache 둘은 point clamp, 거리장은 bilinear clamp다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaProbe")
@@ -36,6 +37,9 @@ struct alignas(16) RadiaProbeParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaProbePixels;
     GraphTextureSrvParameter<shader::ShaderTexture2D<uint32>> radiaProbeRayInfo;
     GraphTextureSrvParameter<shader::ShaderTexture2D<uint32>> radiaProbeHits;
+    // 추적한 빛이나, 칸마다 모은 빛이다. radiaProbeMoving은 probe마다 움직인 광선의 비율이다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaProbeRadiance;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaProbeMoving;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaRemainingCounts;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaRemainingRays;
     // 지난 프레임의 것이다.
@@ -83,6 +87,11 @@ struct alignas(16) RadiaProbeParameters {
         radiaProbeRadianceTarget;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
         radiaProbeHitsTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR16f>>
+        radiaProbeMovingTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        radiaProbeIrradianceTarget;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaRemainingCountsTarget;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaRemainingRaysTarget;
     GraphTextureUavParameter<

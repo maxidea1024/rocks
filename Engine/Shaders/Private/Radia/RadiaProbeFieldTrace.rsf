@@ -148,9 +148,9 @@ void RadiaProbeFieldTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : S
                 const DistanceFieldObject object = LoadDistanceFieldObject(mesh.object);
                 hit.found = true;
                 hit.distanceAlong = mesh.distanceAlong;
+                const float3 position = start + direction * mesh.distanceAlong;
                 normal = DistanceFieldObjectHitNormal(
-                    object, DistanceFieldRelativePosition(object, cameraPositionHigh,
-                                                          cameraPositionLow + (start + direction * mesh.distanceAlong)));
+                    object, DistanceFieldRelativePosition(object, cameraPositionHigh, cameraPositionLow + position));
                 objects = RadiaMeshHitObjects(object.sceneRow);
             }
         }
