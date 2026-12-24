@@ -65,7 +65,7 @@
   ],
   "files": {
     "LICENSE": "457f1b500e0adf6bc059edddfa78a2f62012e7c3bb43476c20e0bd23b25ba0eb",
-    "miniaudio.h": "14caa71f2f073f6b764518cdfae6b466b260d90bea093aeb89aaaaf2848b23e6"
+    "miniaudio.h": "5942c8635184e404ac04b50645b1e03a8fe54447cb92736e0f8c0dde8266613d"
   },
   "pragmaDirectives": [
     {
@@ -427,7 +427,7 @@
     {
       "file": "miniaudio.h",
       "upstreamSha256": "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e",
-      "reason": "The /* End MurmurHash3 */ block pushes the GCC diagnostic stack again instead of popping it (upstream typo), so the implementation leaves one push unbalanced and the -Wimplicit-fallthrough suppression active for the rest of the translation unit; the push becomes a pop."
+      "reason": "The /* End MurmurHash3 */ block pushes the GCC diagnostic stack again instead of popping it (upstream typo), so the implementation leaves one push unbalanced and the -Wimplicit-fallthrough suppression active for the rest of the translation unit; the push becomes a pop. On iOS ma_device_init no longer creates ma_ios_notification_handler: its observers run on another thread with a raw ma_device pointer and ma_device_uninit does not wait for a notification in progress, so closing a device could race with an interruption or a route change. AudioMiniaudio observes AVAudioSession itself (Docs/Design/AudioSystem section 3.62.7). The replacement keeps the line count, so pragmaDirectives lines are unchanged."
     }
   ]
 }

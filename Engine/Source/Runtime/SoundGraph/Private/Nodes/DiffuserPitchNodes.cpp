@@ -374,14 +374,17 @@ void ExecuteSubharmonizer(void* state, const SoundNodeContext& context) noexcept
 } // namespace
 
 const SoundNodeType DiffuserNode{
-    "Sound.Diffuser", 1, &DescribeDiffuser, &DiffuserStateBytes, &InitDiffuser, &ExecuteDiffuser};
+    "Sound.Diffuser",   1, &DescribeDiffuser, &DiffuserStateBytes, &InitDiffuser, &ExecuteDiffuser,
+    &CopySoundNodeState};
 
 const SoundNodeType DelayPitchShiftNode{"Sound.DelayPitchShift", 1,
                                         &DescribePitchShift,     &PitchShiftStateBytes,
-                                        &InitPitchShift,         &ExecutePitchShift};
+                                        &InitPitchShift,         &ExecutePitchShift,
+                                        &CopySoundNodeState};
 
 const SoundNodeType SubharmonizerNode{"Sound.Subharmonizer",  1,
                                       &DescribeSubharmonizer, &SubharmonizerStateBytes,
-                                      &InitSubharmonizer,     &ExecuteSubharmonizer};
+                                      &InitSubharmonizer,     &ExecuteSubharmonizer,
+                                      &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

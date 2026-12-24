@@ -36,6 +36,8 @@ constexpr uint32 SpinLimit = 100000000;
 // 가짜 backend 설정이다(교체 사이에 시험이 바꾼다).
 struct SwapFakeState {
     ErrorCode openError = ErrorCode::None;
+    // 다음 Start 한 번만 실패시킨다.
+    ErrorCode startError = ErrorCode::None;
     // 0이면 요청 레이아웃 칸 그대로다(장치 위치 없음).
     uint32 deviceChannels = 0;
     AudioChannel positions[MaxDeviceChannels] = {};
@@ -48,7 +50,8 @@ struct SwapFakeState {
     AudioOutputCallback* callback = nullptr;
     AudioOutputFormat format;
     bool running = false;
-    // 스레드 렌더 시험: Stop을 막는 gate와 Start 알림이다.
+    // 스레드 렌더 시험: Stop에 들어왔다는 알림, Stop을 막는 gate, Start 알림이다.
+    platform::ManualResetEvent* stopping = nullptr;
     platform::ManualResetEvent* stopGate = nullptr;
     platform::ManualResetEvent* started = nullptr;
 
@@ -90,6 +93,12 @@ public:
 
     Result<void> Start() noexcept override {
         state_.Add('S');
+        if (state_.startError != ErrorCode::None) {
+            const ErrorCode error = state_.startError;
+            state_.startError = ErrorCode::None;
+            return Result<void>::Failure(error);
+        }
+
         state_.running = true;
         if (state_.started != nullptr) {
             state_.started->Signal();
@@ -100,6 +109,10 @@ public:
 
     Result<void> Stop() noexcept override {
         state_.Add('T');
+        if (state_.stopping != nullptr) {
+            state_.stopping->Signal();
+        }
+
         if (state_.stopGate != nullptr) {
             (void)state_.stopGate->Wait(GateTimeoutMs);
         }
@@ -400,6 +413,170 @@ TEST(Audio_DeviceSwap_ThreadStallAndBlockingStop) {
     CHECK(status == AudioDeviceSwapStatus::Succeeded);
     CHECK(device->Info().lastSwapReason == AudioDeviceSwapReason::Stalled);
     state.stopGate = nullptr;
+    device->Close();
+}
+
+// 멈춤: backend만 멈추고 장치는 연 채다. 소비가 없으면 믹서 시계가 멈추고, 다시 시작하면 같은
+// voice가 멈춘 표본 바로 다음부터 이어진다. 멈춘 동안 교체 요청과 이벤트, 멈춘 콜백 감지는 쉰다.
+TEST(Audio_DeviceSuspend_KeepsPosition) {
+    SystemAllocator allocator;
+    SwapFakeState state;
+    UniquePtr<AudioOutputDevice> device =
+        OpenWithFake(state, ChannelLayout::Stereo, AudioRenderMode::Manual, allocator);
+    // 표본마다 값이 달라야 이어진 자리가 보인다.
+    constexpr float RampPeak = 0.8f;
+    constexpr float MonoToStereo = 0.5f;
+    const float zero[] = {0.0f};
+    WideClip clip(1, zero, allocator);
+    for (uint32 at = 0; at < ClipFrames; ++at) {
+        clip.samples[at] = RampPeak * static_cast<float>(at) / static_cast<float>(ClipFrames);
+    }
+
+    clip.Play(*device);
+    float values[MaxOutputChannels] = {};
+    PumpSettled(*device, state, values);
+    const float before = values[0];
+    CHECK(before > 0.0f);
+
+    state.count = 0;
+    CHECK(device->Suspend(0) && device->IsSuspended() && !state.running);
+    CHECK(device->Suspend(0) && state.count == 1);
+    const uint64 frame = device->Mixer().CompletedMixFrame();
+    device->RenderAvailable();
+    CHECK(device->Mixer().CompletedMixFrame() == frame);
+    state.events = AudioDeviceEventLost;
+    CHECK(device->PollDeviceEvents() == 0 && device->PollSwap() == AudioDeviceSwapStatus::Idle);
+    CHECK(device->RequestSwap(AudioDeviceId{}, AudioDeviceSwapReason::Requested).Error() ==
+          ErrorCode::NotReady);
+
+    device->Resume();
+    CHECK(!device->IsSuspended() && state.running);
+    CHECK(device->PollSwap() == AudioDeviceSwapStatus::Succeeded);
+    CHECK(state.count == 2 && state.calls[0] == 'T' && state.calls[1] == 'S');
+    CHECK(device->Info().swaps == 0);
+    // 멈춘 동안 온 장치 이벤트는 돌아온 뒤 보인다.
+    CHECK(device->PollDeviceEvents() == AudioDeviceEventLost);
+    PumpFake(*device, state, Block, values);
+    const float expected = before + MonoToStereo * RampPeak * static_cast<float>(Block) /
+                                        static_cast<float>(ClipFrames);
+    CHECK(Near(values[0], expected) && Near(values[1], expected));
+    CHECK(device->Mixer().CompletedMixFrame() > frame);
+}
+
+// 멈춘 사이 장치가 사라졌으면 기본 장치로 다시 열고, 그것도 안 되면 Null이다.
+TEST(Audio_DeviceSuspend_ReopensLostDevice) {
+    SystemAllocator allocator;
+    SwapFakeState state;
+    UniquePtr<AudioOutputDevice> device =
+        OpenWithFake(state, ChannelLayout::Stereo, AudioRenderMode::Manual, allocator);
+    CHECK(device->Suspend(0));
+    state.startError = ErrorCode::NotFound;
+    device->Resume();
+    CHECK(device->PollSwap() == AudioDeviceSwapStatus::Succeeded);
+    CHECK(device->Info().swaps == 1 && !device->Info().usingNull &&
+          device->Info().lastSwapReason == AudioDeviceSwapReason::Resumed);
+
+    CHECK(device->Suspend(0));
+    state.startError = ErrorCode::NotFound;
+    state.openError = ErrorCode::NotFound;
+    device->Resume();
+    CHECK(device->PollSwap() == AudioDeviceSwapStatus::FellBackToNull && device->Info().usingNull);
+
+    // Null도 멈추고 다시 시작한다.
+    CHECK(device->Suspend(0));
+    device->Resume();
+    CHECK(device->PollSwap() == AudioDeviceSwapStatus::Succeeded && device->Info().usingNull);
+    device->Close();
+    // 닫은 장치에는 멈출 것이 없다.
+    CHECK(device->Suspend(0) && !device->IsSuspended());
+}
+
+// 실 backend 없이 연 장치(Null만)도 멈추고 다시 시작하며 교체로 세지 않는다.
+TEST(Audio_DeviceSuspend_WithoutBackend) {
+    SystemAllocator allocator;
+    AudioOutputRequest request;
+    request.sampleRate = Rate;
+    request.layout = ChannelLayout::Stereo;
+    request.callbackFrames = Block;
+    AudioOutputDeviceOptions options;
+    options.renderMode = AudioRenderMode::Manual;
+    options.nullMode = NullAudioOutputMode::Manual;
+    auto opened =
+        AudioOutputDevice::TryOpen(ConfigOf(ChannelLayout::Stereo), UniquePtr<AudioOutputBackend>(),
+                                   request, options, allocator);
+    REQUIRE(opened);
+    AudioOutputDevice& device = *opened.Value();
+    REQUIRE(!device.HasBackend() && device.Info().usingNull);
+    CHECK(device.Suspend(0));
+    device.Resume();
+    CHECK(device.PollSwap() == AudioDeviceSwapStatus::Succeeded && !device.IsSwapping());
+    CHECK(device.Info().usingNull && device.Info().swaps == 0);
+}
+
+// 앞 멈춤의 늦은 끝을 새 멈춤의 끝으로 보지 않는다: 시간을 넘긴 멈춤이 Stop 안에 있을 때 재개하고
+// 다시 멈추면, 두 번째 Stop까지 끝나야 true다.
+TEST(Audio_DeviceSuspend_WaitsForOwnRequest) {
+    SystemAllocator allocator;
+    SwapFakeState state;
+    UniquePtr<AudioOutputDevice> device =
+        OpenWithFake(state, ChannelLayout::Stereo, AudioRenderMode::Thread, allocator);
+    platform::ManualResetEvent gate;
+    platform::ManualResetEvent stopping;
+    state.count = 0;
+    state.stopGate = &gate;
+    state.stopping = &stopping;
+    CHECK(!device->Suspend(0));
+    REQUIRE(stopping.Wait(GateTimeoutMs) == platform::WaitResult::Signaled);
+    device->Resume();
+    gate.Signal();
+    CHECK(device->Suspend(GateTimeoutMs));
+    CHECK(state.count == 3 && !state.running);
+    CHECK(state.calls[0] == 'T' && state.calls[1] == 'S' && state.calls[2] == 'T');
+    device->Close();
+}
+
+// 스레드 렌더: 진행 중인 교체가 끝난 뒤 멈춘다. 기다리는 시간이 지나도 일은 이어지고, 그 사이의
+// Resume은 멈춤을 취소한다. 멈추는 중의 Resume은 멈춤이 끝난 뒤 다시 시작한다.
+TEST(Audio_DeviceSuspend_ThreadOrder) {
+    SystemAllocator allocator;
+    SwapFakeState state;
+    UniquePtr<AudioOutputDevice> device =
+        OpenWithFake(state, ChannelLayout::Stereo, AudioRenderMode::Thread, allocator);
+    platform::ManualResetEvent gate;
+    platform::ManualResetEvent started;
+    const auto finish = [&device]() noexcept {
+        AudioDeviceSwapStatus status = AudioDeviceSwapStatus::InProgress;
+        for (uint32 spin = 0; spin < SpinLimit && status == AudioDeviceSwapStatus::InProgress;
+             ++spin) {
+            status = device->PollSwap();
+            platform::YieldThread();
+        }
+
+        return status;
+    };
+
+    // 교체가 Stop에서 막힌 동안 멈춤을 요청했다가 취소한다.
+    state.count = 0;
+    state.stopGate = &gate;
+    state.started = &started;
+    REQUIRE(device->RequestSwap(AudioDeviceId{}, AudioDeviceSwapReason::Requested));
+    CHECK(!device->Suspend(0) && device->IsSuspended());
+    device->Resume();
+    CHECK(!device->IsSuspended());
+    gate.Signal();
+    CHECK(finish() == AudioDeviceSwapStatus::Succeeded);
+    CHECK(state.count == 4 && state.calls[3] == 'S');
+
+    // 멈춤이 끝나기를 기다린다.
+    CHECK(device->Suspend(GateTimeoutMs) && !state.running);
+    started.Reset();
+    device->Resume();
+    REQUIRE(started.Wait(GateTimeoutMs) == platform::WaitResult::Signaled);
+    CHECK(finish() == AudioDeviceSwapStatus::Succeeded && state.running);
+    CHECK(state.count == 6);
+
+    // 멈춘 채 닫는다.
+    CHECK(device->Suspend(GateTimeoutMs));
     device->Close();
 }
 

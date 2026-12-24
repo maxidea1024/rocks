@@ -1,7 +1,9 @@
 #include <SoundGraph/SoundGraphProgram.h>
 
 #include "SoundGraphBankSlots.h"
+#include "SoundGraphNodeKeys.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 
@@ -31,9 +33,9 @@ bool IsValueType(SoundPinType type) noexcept {
 } // namespace
 
 SoundGraphProgram::SoundGraphProgram(Allocator& allocator) noexcept
-    : nodes_(allocator), pinSlots_(allocator), slots_(allocator), constants_(allocator),
-      inputs_(allocator), valueOutputs_(allocator), addresses_(allocator), beatClocks_(allocator),
-      clips_(allocator), strings_(allocator), arrays_(allocator) {
+    : nodes_(allocator), nodeKeys_(allocator), pinSlots_(allocator), slots_(allocator),
+      constants_(allocator), inputs_(allocator), valueOutputs_(allocator), addresses_(allocator),
+      beatClocks_(allocator), clips_(allocator), strings_(allocator), arrays_(allocator) {
     for (uint32& slot : outputSlots_) {
         slot = NoSoundSlot;
     }
@@ -587,6 +589,17 @@ Result<void> SoundGraphBuilder::SetSharedKey(uint32 node, const Guid& key) noexc
     return Result<void>::Success();
 }
 
+Result<void> SoundGraphBuilder::SetNodeKey(uint32 node, const Guid& key) noexcept {
+    if (node >= nodes_.Size()) {
+        return Fail(SoundGraphBuildCode::PinOutOfRange, ErrorCode::InvalidArgument, node,
+                    NoSoundSlot);
+    }
+
+    nodes_[node].nodeKey = key;
+    hasNodeKeys_ = hasNodeKeys_ || key != Guid{};
+    return Result<void>::Success();
+}
+
 Result<void> SoundGraphBuilder::ConnectValueOutput(uint32 output, uint32 fromNode,
                                                    uint32 fromPin) noexcept {
     if (output >= valueOutputs_.Size()) {
@@ -743,6 +756,30 @@ Result<uint32> SoundGraphBuilder::AssignSharedGroups(Span<const uint32> order,
     }
 
     return Result<uint32>::Success(static_cast<uint32>(firsts.Size()));
+}
+
+Result<uint32> FindDuplicateNodeKey(Span<const Guid> keys, Allocator& allocator) noexcept {
+    Array<uint32> sorted(allocator);
+    if (!sorted.TryReserve(keys.Size())) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 index = 0; index < keys.Size(); ++index) {
+        if (keys[index] != Guid{}) {
+            (void)sorted.TryPushBack(index);
+        }
+    }
+
+    algo::Sort(sorted.View(), [&](uint32 left, uint32 right) noexcept {
+        return keys[left] == keys[right] ? left < right : GuidLess(keys[left], keys[right]);
+    });
+    for (usize at = 1; at < sorted.Size(); ++at) {
+        if (keys[sorted[at]] == keys[sorted[at - 1]]) {
+            return Result<uint32>::Success(sorted[at]);
+        }
+    }
+
+    return Result<uint32>::Success(NoSoundSlot);
 }
 
 Result<void> SoundGraphBuilder::Check(SoundGraphBuildError& error) const noexcept {
@@ -953,6 +990,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
     Array<uint32> freeAudio(allocator_);
     if (!outputSlot.TryResize(outputTypes_.Size()) || !freeAudio.TryReserve(outputTypes_.Size()) ||
         !program.nodes_.TryReserve(nodeCount) ||
+        !program.nodeKeys_.TryReserve(hasNodeKeys_ ? nodeCount : 0) ||
         !program.pinSlots_.TryReserve(sources_.Size() + outputTypes_.Size())) {
         return Built::Failure(ErrorCode::OutOfMemory);
     }
@@ -1039,6 +1077,20 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
         }
 
         (void)program.nodes_.TryPushBack(record);
+        if (hasNodeKeys_) {
+            (void)program.nodeKeys_.TryPushBack(pending.nodeKey);
+        }
+    }
+
+    auto duplicate = FindDuplicateNodeKey(program.nodeKeys_.View(), allocator_);
+    if (!duplicate) {
+        return Built::Failure(duplicate.Error());
+    }
+
+    if (duplicate.Value() != NoSoundSlot) {
+        error = SoundGraphBuildError{SoundGraphBuildCode::DuplicateNodeKey,
+                                     program.nodes_[duplicate.Value()].sourceNode, NoSoundSlot};
+        return Built::Failure(ErrorCode::InvalidArgument);
     }
 
     program.outputFormat_ = outputFormat_;

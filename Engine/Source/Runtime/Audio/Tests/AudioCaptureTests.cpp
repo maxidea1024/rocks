@@ -512,6 +512,36 @@ TEST(Audio_CaptureStopStartShutdown) {
     stream->Shutdown();
 }
 
+// 앱이 뒤로 간 동안 장치만 멈춘다. 게임이 정한 상태는 그대로이고, 풀 때 Running인 것만 다시 돈다.
+TEST(Audio_CaptureSuspendKeepsState) {
+    Rig rig;
+    SharedPtr<AudioCaptureStream> stream = rig.OpenOrDie();
+    NullAudioCapture& backend = *rig.host.LastBackend();
+    static Ramp ramp;
+    ramp.Fill(1, 600);
+    stream->SetSuspended(true);
+    CHECK(stream->State() == AudioCaptureState::Running && !backend.Push(ramp.samples, 600));
+    stream->SetSuspended(false);
+    CHECK(stream->State() == AudioCaptureState::Running && backend.Push(ramp.samples, 600));
+
+    // 뒤에 있는 동안 게임이 멈춘 것은 돌아와도 멈춰 있다.
+    stream->SetSuspended(true);
+    REQUIRE(stream->Stop());
+    stream->SetSuspended(false);
+    CHECK(stream->State() == AudioCaptureState::Stopped && !backend.Push(ramp.samples, 600));
+
+    // 뒤에 있는 동안 시작한 것은 돌아온 뒤 돈다.
+    stream->SetSuspended(true);
+    REQUIRE(stream->Start());
+    CHECK(stream->State() == AudioCaptureState::Running && !backend.Push(ramp.samples, 600));
+    stream->SetSuspended(false);
+    CHECK(backend.Push(ramp.samples, 600));
+    stream->SetSuspended(true);
+    stream->Shutdown();
+    stream->SetSuspended(false);
+    CHECK(stream->State() == AudioCaptureState::Closed);
+}
+
 // 장치가 사라지면 Update가 Lost로 바꾸고 생성기는 0이다.
 TEST(Audio_CaptureDeviceLost) {
     Rig rig;

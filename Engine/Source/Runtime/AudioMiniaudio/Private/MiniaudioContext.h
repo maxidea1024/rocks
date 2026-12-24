@@ -26,6 +26,10 @@ enum class MiniaudioBackendChoice : uint8 {
 ma_result InitMiniaudioContext(ma_context& context, const ma_context_config& config,
                                MiniaudioBackendChoice choice) noexcept;
 
+// context를 여닫을 때 iOS 오디오 세션을 바꾸지 않게 한다. 세션은 MiniaudioSession.h가 다룬다. 다른
+// 플랫폼에서는 하는 일이 없다.
+void LeaveAudioSessionAlone(ma_context_config& config) noexcept;
+
 // backend의 ma_device_id를 문자열로 옮긴다(3.34.3절 표). 길이(NUL 제외)이고, 칸에 다 들어가지
 // 않거나 모르는 backend면 0이다.
 usize EncodeMiniaudioDeviceId(ma_backend backend, const ma_device_id& id, Span<char> out) noexcept;
