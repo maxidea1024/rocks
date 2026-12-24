@@ -111,6 +111,12 @@ public:
         saveRegion_ = Move(save);
     }
 
+    // SetOnSaveRegion의 창이 아직 답하지 않았는지 알려 줄 함수다. 그동안 Export를 다시 눌러도
+    // 처음부터 묻지 않는다. 남은 창의 답이 다른 것의 파일이 되지 않게 한다.
+    void SetIsSavingRegion(Delegate<bool()>&& isSaving) noexcept {
+        isSavingRegion_ = Move(isSaving);
+    }
+
     // 파일 창이 고른 path를 가져올 파일로 정한다. 모드를 놓았으면 아무 일도 없다.
     void ChooseFile(StringView path) noexcept {
         if (mode_ != nullptr) {
@@ -449,6 +455,7 @@ private:
     Delegate<void()> browseExport_;
     Delegate<void()> browseRegion_;
     Delegate<void(StringView, const TerrainRegionExport::Item&)> saveRegion_;
+    Delegate<bool()> isSavingRegion_;
     TerrainRegionExportSteps regionExport_;
     editor::InspectorRowUi rowUi_;
     editor::InspectorRefreshRequest refresh_;

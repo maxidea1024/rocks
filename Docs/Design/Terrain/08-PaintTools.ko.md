@@ -426,14 +426,16 @@ New 도구에 UE와 같은 차례로 더한다: Material, Layer Alphamap Type, D
 
 - 높이 파일은 반드시 있어야 한다(UE). 체크한 layer는 모두 파일이 있어야 하고, 하나라도 없으면 단추가 꺼지고 "Choose the gizmo heightmap file and a file for every checked layer."를 알린다. 높이 파일만 비어 있고 체크한 것이 없으면 알리지 않는다.
 - Import를 누르면 높이를 읽고, 그 크기로 weight를 읽는다. 읽기가 끝나야 까닭을 알 수 있으므로 줄의 오류 표시는 쓰지 않는다: 하나라도 읽지 못했거나 크기가 높이와 다르면(TN8e2의 문구) 아무것도 바꾸지 않고 그 까닭을 알린다. 앞선 것의 까닭이 먼저다. weight 파일의 까닭 앞에는 파일 이름을 붙인다("Grass.png: …").
+- 체크한 두 줄이 같은 layer info를 쓰면 읽지 않고 "Another target layer already uses this layer info"를 알린다. 목록의 조작은 이것을 막지만 Inspector에서 목록을 직접 고치면 생긴다. Import/Export 도구도 같다.
 - 고른 것은 누른 때의 값이다. 읽는 동안 줄을 바꾸거나 파일을 다시 골라도 그 읽기는 그대로 간다. 버리는 때는 8.9.8절과 같다.
 - 복사본에는 높이와 체크한 layer가 든다. weight는 파일의 값이고 샘플마다의 비율은 1이다. 모두 0인 파일도 복사본의 layer다(값 배열은 비운다). 그래서 붙이면 그 layer를 지운다. 체크하지 않은 layer는 복사본에 없고 붙여도 그대로다.
 
 **상자의 내보내기.**
 
-- 복사본에 든 것마다 저장 창을 차례로 연다: 높이, 그다음 layer마다(CP:575). 칠이 하나도 없는 layer는 묻지 않는다. 지형의 칠 layer가 모두 복사본에 들므로 묻는 창이 칠하지 않은 layer만큼 늘기 때문이다. 처음 이름은 `Heightmap.png`와 `<layer 이름>.png`이고 창의 제목은 "Export Heightmap"과 "Export Layer <이름>"이다. 다음 창은 앞에서 고른 폴더에서 연다.
+- 복사본에 든 것마다 저장 창을 차례로 연다: 높이, 그다음 layer마다(CP:575). 칠이 하나도 없는 layer는 묻지 않는다. 지형의 칠 layer가 모두 복사본에 들므로 묻는 창이 칠하지 않은 layer만큼 늘기 때문이다. 처음 이름은 `Heightmap.png`와 `<layer 이름>.png`(파일 이름에 쓸 수 없는 글자는 `_`)이고 창의 제목은 "Export Heightmap"과 "Export Layer <이름>"이다. 다음 창은 앞에서 고른 폴더에서 연다.
+- 늘 모두 묻는다. UE는 `bApplyToAllTargets`를 끄면 지금 고른 대상만 묻는다(기본은 켜짐). Rocks에는 그 옵션이 없다.
 - layer의 이름은 대상 지형의 목록에서 layer info로 찾는다. 목록에 없으면(다른 지형에서 복사함) layer info 에셋의 이름, 그것도 없으면 `AssetId`의 글이다. 구멍은 `Visibility`다.
-- 하나를 취소하면 아무것도 쓰지 않는다. 묻는 동안 복사본이 바뀌었으면 쓰지 않고 "The copied data changed while the files were chosen. Export again."을 알린다. 모드나 도구가 바뀌었으면 말없이 버린다.
+- 하나를 취소하면 아무것도 쓰지 않는다. 묻는 동안 복사본이 바뀌었으면 다음 창을 열지 않고, 쓰지도 않고 "The copied data changed while the files were chosen. Export again."을 알린다. 모드나 도구가 바뀌었으면 말없이 버린다.
 - 쓸 수 없는 확장자나 겹치는 파일은 TN8e2와 같은 문구를 알리고 하나도 쓰지 않는다. 한 파일을 쓰지 못해도 나머지는 쓴다.
 - 비율이 0인 샘플은 weight도 0이다. 비율이 1보다 작으면 복사한 값을 그대로 쓴다(UE도 비율을 곱하지 않는다).
 

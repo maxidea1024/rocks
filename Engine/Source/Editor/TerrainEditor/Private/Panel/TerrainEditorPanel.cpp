@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Import/TerrainFileLayer.h"
+#include "../Import/TerrainLayerFileName.h"
 #include "../Mode/TerrainEditMode.h"
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
@@ -200,6 +201,8 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
     layout_->SetOnSaveRegion(
         Delegate<void(StringView, const TerrainRegionExport::Item&)>::CreateRaw(
             this, &TerrainEditorPanel::SaveRegion));
+    layout_->SetIsSavingRegion(
+        Delegate<bool()>::CreateRaw(this, &TerrainEditorPanel::IsSavingRegion));
     regionDialog_ = regionDialog.Value();
     regionDialog_->SetOnPicked(TerrainFileDialog::PickedCallback::CreateWeak(
         layout_, &TerrainPanelLayout::ChooseRegionFile));
@@ -608,8 +611,19 @@ void TerrainEditorPanel::BrowseLayer(StringView layer) noexcept {
     const TerrainLayerFileSettings* file = settings.Value()->FindLayerFile(layer);
     const bool hasFile = file != nullptr && !file->exportFile.IsEmpty();
     const bool isVisibility = EqualsIgnoringAsciiCase(layer, EngineTerrainHoleLayerName);
-    const StringView name = isVisibility ? TerrainFileLayer::VisibilityName : layer;
-    (void)layerDialog_->Save(mode_->ImportFolder(), hasFile ? file->exportFile.View() : name);
+    constexpr usize NameBytes = 128;
+    StringBuilder<NameBytes> name(allocator_);
+    if (auto made = AppendTerrainLayerFileName(
+            isVisibility ? TerrainFileLayer::VisibilityName : layer, name);
+        !made) {
+        Log::Error(LogTerrainEditor,
+                   "The export file name of layer {Layer} could not be made: {Error}", layer,
+                   ErrorCodeName(made.Error()));
+        return;
+    }
+
+    (void)layerDialog_->Save(mode_->ImportFolder(),
+                             hasFile ? file->exportFile.View() : name.View());
 }
 
 void TerrainEditorPanel::BrowseRegion() noexcept {
@@ -629,8 +643,12 @@ void TerrainEditorPanel::SaveRegion(StringView folder,
 
     constexpr usize NameBytes = 128;
     StringBuilder<NameBytes> name(allocator_);
-    name.Append(item.name.View()).Append(PanelRegionLayerExtension);
-    if (auto made = name.Status(); !made) {
+    auto made = AppendTerrainLayerFileName(item.name.View(), name);
+    if (made) {
+        made = name.TryAppend(PanelRegionLayerExtension);
+    }
+
+    if (!made) {
         Log::Error(LogTerrainEditor,
                    "The export file name of layer {Layer} could not be made: "
                    "{Error}",
@@ -639,6 +657,10 @@ void TerrainEditorPanel::SaveRegion(StringView folder,
     }
 
     (void)regionLayerDialog_->Save(folder, name.View(), item.name.View());
+}
+
+bool TerrainEditorPanel::IsSavingRegion() const noexcept {
+    return regionDialog_->IsPending() || regionLayerDialog_->IsPending();
 }
 
 // --- 배치

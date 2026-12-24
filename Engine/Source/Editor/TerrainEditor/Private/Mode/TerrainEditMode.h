@@ -297,6 +297,9 @@ public:
     //       mode.ExportRegionFiles(wanted);
     //   }
     Result<void> CollectRegionExport(TerrainRegionExport& out) const noexcept;
+    // CollectRegionExport가 채운 wanted를 아직 쓸 수 있는지다. 그 뒤에 복사한 영역이 바뀌었으면
+    // 알린다. 파일을 묻는 동안 다음 것을 묻기 전에 부른다.
+    bool CheckRegionExport(const TerrainRegionExport& wanted) noexcept;
     // 복사한 영역을 wanted의 파일들에 쓴다. 확장자가 없으면 png다. wanted를 채운 뒤에 복사한 영역이
     // 바뀌었으면 쓰지 않고 알린다. 쓸 수 없는 때면 아무 일도 없다.
     void ExportRegionFiles(const TerrainRegionExport& wanted) noexcept;

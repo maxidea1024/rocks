@@ -4,10 +4,16 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Base/InitializerList.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
+#include <Object/ObjectHandle.h>
 #include <Terrain/TerrainEngineAssetIds.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainTools/World/TerrainTargetLayerOps.h>
 #include <TestSupport/Test.h>
+#include <World/World.h>
 
 #include "../Private/Commandlets/TerrainExportOptions.h"
 #include "../Private/Commandlets/TerrainImportOptions.h"
@@ -36,6 +42,35 @@ struct WeightCommandScene : CommandScene {
                MakeLayerInfo(ServiceRockPath, OpsRock,
                              TerrainLayerBlendMethod::FinalWeightBlending) &&
                SpawnTerrain(false) && Label(spawned.owner, CommandLabel) && SaveAndClose();
+    }
+
+    // 저장한 레벨의 칠 layer 이름을 바꾼다. layer info는 떨어진다.
+    bool RenameSaved(StringView from, StringView to) noexcept {
+        if (!OpenLevel()) {
+            return false;
+        }
+
+        {
+            auto unrecorded = History().BeginUnrecorded();
+            NamePool* names = GetWorld().Objects().Names();
+            const auto name = names->TryIntern(from);
+            const auto newName = names->TryIntern(to);
+            auto terrain = Owner();
+            if (!unrecorded || !name || !newName ||
+                !RenameTerrainTargetLayer(GetWorld(), terrain, name.Value(), newName.Value())) {
+                return false;
+            }
+        }
+
+        return SaveAndClose();
+    }
+
+    ObjectHandle Owner() noexcept {
+        const TerrainWorldSubsystem* terrains = GetWorld().GetSubsystem<TerrainWorldSubsystem>();
+        const TerrainInfo* info =
+            terrains != nullptr ? terrains->FindInfo(OpsTerrainGuid()) : nullptr;
+        CHECK(info != nullptr);
+        return info != nullptr ? info->Owner() : ObjectHandle{};
     }
 
     // "--weight=<layer>=<시험 폴더>/<name>"이다. index마다 다른 버퍼라 둘을 함께 줄 수 있다.
@@ -171,6 +206,44 @@ TEST(TerrainWeightCommand_ImportsAndExports) {
     CHECK(scene.capture.out.View().Contains("the level was not saved",
                                             StringComparison::CaseSensitive));
     CHECK(scene.EditorErrors() == 0 && scene.EditorWarnings() == 0);
+}
+
+// 한 파일을 쓰지 못해도 나머지는 쓰고 종료 코드로 알린다. 병합한 값도 weight까지 쓴다.
+TEST(TerrainWeightCommand_ExportsMergedAndPartly) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    WeightCommandScene scene(env);
+    REQUIRE(scene.StartWeights(env));
+    const TerrainWeightImage rock = WeightCommandScene::Pattern(OpsSide, WeightCommandFirst);
+    REQUIRE(scene.WriteWeights("Rock.r8", rock));
+    // .r8은 크기를 담지 않는다. 지형과 같은 크기 후보를 고른다.
+    CHECK(scene.Import(CommandLevel, scene.Weight("Rock", "Rock.r8")) == CommandDone);
+    CHECK(WeightCommandScene::IsSame(scene.SavedWeights(OpsRock), rock));
+
+    CHECK(scene.Export(CommandLevel, scene.File("Out.png"),
+                       scene.Weight("Grass", "NoFolder/Grass.png"),
+                       scene.Weight("Rock", "Rock.png", 1)) == CommandFailed);
+    CHECK(scene.Said("Grass.png"));
+    CHECK(scene.ReadFile("Out.png").IsValid());
+    CHECK(WeightCommandScene::IsSame(scene.ReadWeightFile("Rock.png"), rock));
+
+    CHECK(scene.Export(CommandLevel, StringView("--merged"), scene.Weight("Rock", "Merged.png")) ==
+          CommandDone);
+    CHECK(scene.ReadWeightFile("Merged.png").IsValid());
+}
+
+// layer info가 없는 칠 layer에는 weight를 넣거나 꺼낼 수 없다.
+TEST(TerrainWeightCommand_NeedsLayerInfo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    WeightCommandScene scene(env);
+    REQUIRE(scene.StartWeights(env) && scene.RenameSaved("Rock", "Stone"));
+    REQUIRE(
+        scene.WriteWeights("Rock.png", WeightCommandScene::Pattern(OpsSide, WeightCommandFirst)));
+    CHECK(scene.Import(CommandLevel, scene.Weight("Stone", "Rock.png")) == CommandFailed);
+    CHECK(scene.Said("has no layer info"));
+    CHECK(scene.Export(CommandLevel, scene.Weight("Stone", "Out.png")) == CommandFailed);
+    CHECK(scene.Said("has no layer info"));
 }
 
 // 까닭에는 파일 이름이 있고, 저장된 레벨은 그대로다.

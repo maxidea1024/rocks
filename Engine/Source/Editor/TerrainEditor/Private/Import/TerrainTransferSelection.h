@@ -62,6 +62,9 @@ struct TerrainTransferSelection {
     bool HasEveryFile() const noexcept {
         return Count() > 0 && FileCount() == Count();
     }
+    // 두 칠 layer가 같은 layer info를 쓰는지다. 그 weight는 하나라 두 파일을 함께 넣을 수 없다.
+    // 목록의 조작은 막지만 Inspector에서 목록을 직접 고치면 그렇게 된다.
+    bool HasSharedLayerInfo() const noexcept;
     // 처음 것의 파일이다. 체크한 것이 없으면 비어 있다.
     StringView FirstFile() const noexcept {
         return usesHeightmap      ? heightmapFile.View()

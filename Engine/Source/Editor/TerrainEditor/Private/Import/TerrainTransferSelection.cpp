@@ -124,6 +124,19 @@ TerrainTransferSelection::ReadRegion(const TerrainToolSettings& settings,
     return read;
 }
 
+bool TerrainTransferSelection::HasSharedLayerInfo() const noexcept {
+    for (usize index = 0; index < layers.Size(); ++index) {
+        for (usize before = 0; before < index; ++before) {
+            if (!layers[index].layerInfo.IsNull() &&
+                layers[before].layerInfo == layers[index].layerInfo) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 usize TerrainTransferSelection::FileCount() const noexcept {
     usize count = usesHeightmap && !heightmapFile.IsEmpty() ? 1u : 0u;
     for (const Layer& layer : layers) {

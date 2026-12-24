@@ -242,6 +242,12 @@ void TerrainEditMode::ImportFiles(const ui::Element& from) noexcept {
         return;
     }
 
+    if (ReadTransfer().HasSharedLayerInfo()) {
+        NoteTransfer(ui::NoticeKind::Warning,
+                     TerrainTargetLayerRefusalText(TerrainTargetLayerRefusal::LayerInfoInUse));
+        return;
+    }
+
     const Optional<ImportQuestion> question = ImportSizeQuestion(*ImportSize());
     if (!question) {
         ContinueImport();

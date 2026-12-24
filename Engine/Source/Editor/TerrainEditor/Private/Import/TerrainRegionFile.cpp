@@ -259,6 +259,11 @@ void TerrainRegionFile::StartWriting(const TerrainRegionExport& wanted,
     }
 }
 
+void TerrainRegionFile::RefuseSharedLayerInfo() noexcept {
+    Note(ui::NoticeKind::Warning,
+         TerrainTargetLayerRefusalText(TerrainTargetLayerRefusal::LayerInfoInUse));
+}
+
 void TerrainRegionFile::RefuseChangedClip() noexcept {
     Note(ui::NoticeKind::Warning, TerrainRegionExportChangedText());
 }

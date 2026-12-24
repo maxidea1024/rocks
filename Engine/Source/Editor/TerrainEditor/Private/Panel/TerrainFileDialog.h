@@ -80,6 +80,11 @@ public:
     // 같다.
     Result<void> Save(StringView folder, StringView file, StringView layer = {}) noexcept;
 
+    // 창을 열기로 하고 아직 답을 받지 않았는지다.
+    bool IsPending() const noexcept {
+        return isPending_;
+    }
+
     // 고른 파일을 받는다. 타일 가운데 하나면 먼저 묻는다: Yes는 타일 전체, No는 그 파일이고,
     // 답하지 않고 닫으면 고르지 않은 것이다. 폴더를 읽지 못하거나 물을 수 없으면 Warning을 남기고
     // 그 파일을 쓴다.

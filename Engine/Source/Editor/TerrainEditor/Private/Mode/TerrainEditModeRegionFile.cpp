@@ -47,10 +47,18 @@ void TerrainEditMode::ImportRegionFile() noexcept {
     FinishPress();
     // 대상이 사라졌으면 도구가 바뀐다.
     RefreshStale();
-    if (CanImportRegionFile()) {
-        regionFile_.StartReading(ReadRegionFiles());
-        modes_.RequestUpdate();
+    if (!CanImportRegionFile()) {
+        return;
     }
+
+    modes_.RequestUpdate();
+    TerrainTransferSelection wanted = ReadRegionFiles();
+    if (wanted.HasSharedLayerInfo()) {
+        regionFile_.RefuseSharedLayerInfo();
+        return;
+    }
+
+    regionFile_.StartReading(Move(wanted));
 }
 
 void TerrainEditMode::UpdateRegionFile() noexcept {
@@ -177,17 +185,26 @@ Result<void> TerrainEditMode::ReadRegionLayerName(const AssetId& layerInfo,
     return made ? out.TryAssign(text.View()) : Move(made);
 }
 
-void TerrainEditMode::ExportRegionFiles(const TerrainRegionExport& wanted) noexcept {
+bool TerrainEditMode::CheckRegionExport(const TerrainRegionExport& wanted) noexcept {
     if (!CanExportRegionFile() || wanted.items.IsEmpty()) {
+        return false;
+    }
+
+    if (!(wanted.clipId == clip_->id)) {
+        regionFile_.RefuseChangedClip();
+        modes_.RequestUpdate();
+        return false;
+    }
+
+    return true;
+}
+
+void TerrainEditMode::ExportRegionFiles(const TerrainRegionExport& wanted) noexcept {
+    if (!CheckRegionExport(wanted)) {
         return;
     }
 
     modes_.RequestUpdate();
-    if (!(wanted.clipId == clip_->id)) {
-        regionFile_.RefuseChangedClip();
-        return;
-    }
-
     KeepImportFolder(wanted.items[wanted.items.Size() - 1].path.View());
     regionFile_.StartWriting(wanted, *clip_);
 }

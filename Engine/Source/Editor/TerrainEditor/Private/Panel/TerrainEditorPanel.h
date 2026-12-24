@@ -154,6 +154,7 @@ private:
     void BrowseLayer(StringView layer) noexcept;
     void BrowseRegion() noexcept;
     void SaveRegion(StringView folder, const TerrainRegionExport::Item& item) noexcept;
+    bool IsSavingRegion() const noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;

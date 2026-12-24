@@ -84,6 +84,8 @@ public:
     // 형식이나 겹치는 파일이 있으면 알림만 남기고 하나도 쓰지 않는다. 시작하지 못하면 Error 로그와
     // 알림을 남긴다.
     void StartWriting(const TerrainRegionExport& wanted, const TerrainRegionClip& clip) noexcept;
+    // 두 칠 layer가 같은 layer info를 써서 읽지 않았다고 알린다.
+    void RefuseSharedLayerInfo() noexcept;
     // 묻는 동안 복사본이 바뀌어 쓰지 않았다고 알린다.
     void RefuseChangedClip() noexcept;
     // 쓰기가 끝났는지 본다. 이번에 끝났으면 참이다. 실패는 Error 로그를 남긴다. isShown이 아니면

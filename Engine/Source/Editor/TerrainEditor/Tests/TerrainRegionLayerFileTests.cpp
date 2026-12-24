@@ -4,27 +4,34 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/Path.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorViewport/Modes/EditorModeCall.h>
+#include <EditorViewport/Modes/EditorModeManager.h>
 #include <Object/AssetId.h>
 #include <TerrainEditor/Tools/TerrainLayerFileSet.h>
 #include <TerrainEditor/Tools/TerrainLayerFileSettings.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 #include <TerrainTools/Region/TerrainRegionClip.h>
 #include <TerrainTools/Region/TerrainRegionText.h>
+#include <TerrainTools/World/TerrainTargetLayerOps.h>
 #include <TestSupport/Test.h>
 #include <TestSupport/TestGate.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 
+#include "../Private/Import/TerrainLayerFileName.h"
 #include "../Private/Import/TerrainRegionExport.h"
+#include "../Private/Import/TerrainTransferSelection.h"
 #include "../Private/Layers/TerrainPaintLayerEditing.h"
 #include "../Private/Mode/TerrainEditText.h"
 #include "../Private/Panel/TerrainPanelLayout.h"
@@ -404,6 +411,74 @@ TEST(TerrainRegionLayerFile_ChangesWhileAsking) {
     CHECK(!scene.HasFile("Out.png") && !scene.HasFile("OutGrass.png"));
 }
 
+// 다음을 묻기 전에 복사본을 본다. 창이 답하기 전에 다시 눌러도 차례는 그대로다.
+TEST(TerrainRegionLayerFile_ChecksBetweenAsks) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RegionLayerScene scene(env);
+    REQUIRE(scene.StartRegion(env) && scene.ImportGrass() && scene.StartPanel());
+    TerrainEditMode& mode = *scene.Mode();
+    TerrainPanelLayout& layout = *scene.panel->Layout();
+    scene.PressExport();
+    scene.ImportRegion();
+    REQUIRE(mode.HasCopiedRegion() && scene.asks.Size() == 1);
+    layout.ExportRegion(scene.folder.Path("Out.png"));
+    CHECK(scene.asks.Size() == 1 && !mode.NeedsTick());
+    CHECK(scene.ShowsRegion(ui::NoticeKind::Warning, TerrainRegionExportChangedText()));
+
+    scene.PressExport();
+    layout.ExportRegion(scene.folder.Path("Out.png"));
+    REQUIRE(scene.asks.Size() == 2);
+    layout.SetIsSavingRegion(Delegate<bool()>::CreateLambda([]() noexcept { return true; }));
+    scene.PressExport();
+    CHECK(scene.asks.IsEmpty());
+    layout.ExportRegion(scene.folder.Path("OutGrass.png"));
+    CHECK(mode.NeedsTick());
+    scene.FinishImport();
+    CHECK(scene.HasFile("Out.png") && scene.HasFile("OutGrass.png"));
+}
+
+// 읽는 동안 모드를 끝내면 버린다.
+TEST(TerrainRegionLayerFile_StopsWithMode) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    RegionLayerScene scene(env);
+    REQUIRE(scene.StartRegion(env));
+    REQUIRE(scene.WriteImage("Peak.png", RegionLayerScene::Pattern(TransferTestExtent)) &&
+            scene.WriteWeights("Grass.png",
+                               RegionLayerScene::Weights(TransferTestExtent, RegionLayerFirst)));
+    scene.Mode()->ChooseRegionFile(scene.folder.Path("Peak.png"));
+    scene.ChooseLayer("Grass", "Grass.png");
+    scene.Mode()->ImportRegionFile();
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    REQUIRE(scene.modes.Activate(TerrainEditMode::Id));
+    CHECK(!RegionLayerScene::Clip());
+    CHECK(!scene.Mode()->HasCopiedRegion() && !scene.Mode()->RegionFileNotice());
+}
+
+// 같은 layer info를 쓰는 두 줄은 함께 넣을 수 없다. layer info가 없는 줄은 겹친 것이 아니다.
+TEST(TerrainRegionLayerFile_SharedLayerInfo) {
+    TerrainTransferSelection selection;
+    for (const AssetId& layerInfo : {OpsGrass, AssetId{}, AssetId{}, OpsRock}) {
+        TerrainTransferSelection::Layer layer;
+        layer.layerInfo = layerInfo;
+        REQUIRE(selection.layers.TryPushBack(Move(layer)));
+    }
+
+    CHECK(!selection.HasSharedLayerInfo());
+    selection.layers[1].layerInfo = OpsRock;
+    CHECK(selection.HasSharedLayerInfo());
+}
+
+// 저장 창의 처음 이름에는 파일 이름에 쓸 수 없는 글자가 없다.
+TEST(TerrainRegionLayerFile_FileName) {
+    constexpr usize NameBytes = 64;
+    AssetEnv env;
+    StringBuilder<NameBytes> name(env.allocator);
+    REQUIRE(AppendTerrainLayerFileName("Snow/Ice: \"\xEB\x88\x88\"\n?.png", name));
+    CHECK(name.View() == "Snow_Ice_ _\xEB\x88\x88___.png");
+}
+
 // 이름은 지형의 목록에서 찾고, 목록에 없으면 에셋의 이름이다.
 TEST(TerrainRegionLayerFile_Names) {
     AssetEnv env;
@@ -426,12 +501,24 @@ TEST(TerrainRegionLayerFile_Names) {
     CHECK(wanted.items[1].name.View() == "Grass");
     CHECK(wanted.items[2].name.View() == TerrainFileLayer::VisibilityName);
 
+    // 이름을 바꾸면 layer info가 떨어져 목록에서 찾지 못한다.
     REQUIRE(scene.Layers().Rename(scene.PaintName("Grass"), "Meadow") && scene.Settle());
     REQUIRE(mode.CollectRegionExport(wanted) && wanted.items.Size() == 3);
-    CHECK(wanted.items[1].name.View() == "Meadow");
-    REQUIRE(scene.Layers().Remove(scene.PaintName("Meadow")) && scene.Settle());
-    REQUIRE(mode.CollectRegionExport(wanted) && wanted.items.Size() == 3);
     CHECK(wanted.items[1].name.View() == "Grass");
+
+    // 목록의 이름이 에셋의 이름보다 먼저다. 편집 명령은 이름이 다른 에셋을 받지 않는다.
+    {
+        auto unrecorded = scene.tools.setup.History().BeginUnrecorded();
+        TerrainDiscardChangeSink sink;
+        REQUIRE(unrecorded);
+        auto assigned =
+            SetTerrainTargetLayerInfo(scene.tools.setup.GetWorld(), scene.Info().Owner(),
+                                      scene.PaintName("Meadow"), OpsGrass, sink);
+        REQUIRE(assigned && assigned.Value());
+    }
+
+    REQUIRE(scene.Settle() && mode.CollectRegionExport(wanted) && wanted.items.Size() == 3);
+    CHECK(wanted.items[1].name.View() == "Meadow");
 }
 
 // 상자의 줄은 상자의 값을 바꾼다.

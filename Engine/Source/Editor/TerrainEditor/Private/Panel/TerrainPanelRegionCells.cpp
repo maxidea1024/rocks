@@ -230,6 +230,10 @@ void TerrainPanelLayout::PressRegionImport() noexcept {
 }
 
 void TerrainPanelLayout::PressRegionExport() noexcept {
+    if (isSavingRegion_.IsBound() && isSavingRegion_.Execute()) {
+        return;
+    }
+
     regionExport_.Start(*mode_);
     ContinueRegionExport();
 }
@@ -242,6 +246,12 @@ void TerrainPanelLayout::ExportRegion(StringView path) noexcept {
 }
 
 void TerrainPanelLayout::ContinueRegionExport() noexcept {
+    // 이미 쓸 수 없게 된 것을 더 묻지 않는다.
+    if (!mode_->CheckRegionExport(regionExport_.Files())) {
+        regionExport_.Clear();
+        return;
+    }
+
     if (const TerrainRegionExport::Item* item = regionExport_.Current()) {
         const auto previous = Path::Directory(regionExport_.Previous());
         const bool hasPrevious = previous && !previous.Value().IsEmpty();
