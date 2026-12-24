@@ -71,6 +71,9 @@ public:
     bool autoBlendOut = true;
     // 재생 배율에 곱한다(유한).
     ROCKS_PROPERTY(Edit, Category = "Animation") float rateScale = 1.0f;
+    // 배율이 1이 아닐 때 구간마다 빠르기를 달리할 커브다(5.5절). curves에 있는 이름이어야 한다.
+    // 값이 큰 구간이 더 많이 빨라지거나 느려진다. 비어 있으면 모든 구간의 빠르기가 같다.
+    ROCKS_PROPERTY(Edit, Category = "Time Stretch") Name timeStretchCurve;
 };
 
 // 새 컴포지션에 기본 트랙(DefaultSlot, 세그먼트 없음)과 기본 섹션(Default, 0초)을 넣는다. 에셋을

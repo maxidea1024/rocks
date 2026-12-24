@@ -4,6 +4,7 @@
 #include <Animation/Composition/AnimationCompositionValidation.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBlendData.h>
 #include <AnimationRuntime/Composition/AnimationCompositionClip.h>
+#include <AnimationRuntime/Composition/AnimationCompositionStretchMarker.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTrack.h>
 
 namespace rocks {
@@ -19,7 +20,7 @@ namespace rocks {
 struct AnimationCompositionData {
     explicit AnimationCompositionData(Allocator& allocator) noexcept
         : clips(allocator), tracks(allocator), sections(allocator), events(allocator),
-          curves(allocator), blendIn(allocator), blendOut(allocator) {
+          curves(allocator), stretchMarkers(allocator), blendIn(allocator), blendOut(allocator) {
     }
 
     // 스켈레톤의 대표 에셋 id다. 메시의 스켈레톤과 같아야 재생할 수 있다.
@@ -34,6 +35,8 @@ struct AnimationCompositionData {
     // 자체 이벤트다. 시간은 타임라인 기준이고 time과 time + duration이 컴포지션 길이를 넘지 않는다.
     Array<ClipEvent> events;
     Array<ClipCurve> curves;
+    // 시간 늘이기 커브를 구운 것이다(5.5절). 쓰지 않으면 비어 있다.
+    Array<AnimationCompositionStretchMarker> stretchMarkers;
     AnimationCompositionBlendData blendIn;
     AnimationCompositionBlendData blendOut;
     float blendOutTriggerTime = -1.0f;

@@ -1,5 +1,6 @@
 #include "AnimationCompositionWalk.h"
 
+#include <AnimationRuntime/Composition/AnimationCompositionStretch.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 
@@ -7,11 +8,12 @@ namespace rocks::animation_composition_detail {
 
 AnimationCompositionWalk::AnimationCompositionWalk(const AnimationCompositionTimeline& timeline,
                                                    const AnimationCompositionStart& start) noexcept
-    : timeline_(timeline), speed_(math::Abs(static_cast<double>(start.rate))),
-      forward_(start.rate > 0.0f), section_(start.section), beginPosition_(start.position) {
+    : timeline_(timeline), stretch_(start.stretch),
+      speed_(math::Abs(static_cast<double>(start.rate))), forward_(start.rate > 0.0f),
+      section_(start.section), beginPosition_(start.position) {
     ROCKS_ASSERT(speed_ > 0.0);
-    endDistance_ =
-        math::Abs(static_cast<double>(EndPosition()) - static_cast<double>(beginPosition_));
+    beginEven_ = Even(beginPosition_);
+    endDistance_ = math::Abs(Even(EndPosition()) - beginEven_);
 }
 
 float AnimationCompositionWalk::EndPosition() const noexcept {
@@ -25,9 +27,12 @@ float AnimationCompositionWalk::PositionAt(double elapsed) const noexcept {
     }
 
     const double moved = math::Max((elapsed - BeginTime()) * speed_, 0.0);
-    const double begin = static_cast<double>(beginPosition_);
-    const float position = static_cast<float>(forward_ ? begin + moved : begin - moved);
-    return forward_ ? math::Min(position, EndPosition()) : math::Max(position, EndPosition());
+    const double even = forward_ ? beginEven_ + moved : beginEven_ - moved;
+    const float position =
+        static_cast<float>(stretch_ != nullptr ? stretch_->ToPosition(even) : even);
+    // 되돌린 위치는 반올림 때문에 들어온 위치보다 앞설 수 있다.
+    return forward_ ? math::Clamp(position, beginPosition_, EndPosition())
+                    : math::Clamp(position, EndPosition(), beginPosition_);
 }
 
 uint32 AnimationCompositionWalk::NextSection(uint32 section) const noexcept {
@@ -42,7 +47,12 @@ float AnimationCompositionWalk::EntryPosition(uint32 section) const noexcept {
 
 double AnimationCompositionWalk::SectionLength(uint32 section) const noexcept {
     const AnimationCompositionTimelineSection& value = timeline_.Section(section);
-    return static_cast<double>(value.end) - static_cast<double>(value.start);
+    return Even(value.end) - Even(value.start);
+}
+
+double AnimationCompositionWalk::Even(float position) const noexcept {
+    const double exact = static_cast<double>(position);
+    return stretch_ != nullptr ? stretch_->ToEven(exact) : exact;
 }
 
 bool AnimationCompositionWalk::Step() noexcept {
@@ -62,6 +72,7 @@ bool AnimationCompositionWalk::Step() noexcept {
 
     section_ = next;
     beginPosition_ = EntryPosition(next);
+    beginEven_ = Even(beginPosition_);
     if (looping_) {
         UpdateLoopDistances();
         return true;

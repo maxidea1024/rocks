@@ -1,5 +1,6 @@
 #include <Animation/Composition/AnimationCompositionSection.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLocation.h>
+#include <AnimationRuntime/Composition/AnimationCompositionStretch.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -511,6 +512,8 @@ TEST(CompositionTimeline_SplitsAgree) {
     constexpr uint32 SplitCounts[] = {7, 1000};
     // 이진 소수가 아닌 시간과 배율이라 반올림이 생긴다.
     constexpr float Rates[] = {1.0f, 0.7f, 3.3f, -1.0f, -0.7f, -3.3f};
+    constexpr AnimationCompositionStretchMarker Markers[] = {
+        {0.0, 0.2f}, {0.25, 0.0f}, {0.5, 1.0f}, {0.8, 0.4f}};
     TimelineFixture fixture;
     REQUIRE(fixture.ready);
     Array<AnimationCompositionRange>& whole = fixture.ranges;
@@ -520,13 +523,19 @@ TEST(CompositionTimeline_SplitsAgree) {
         return CollectWithCuts(fixture.timeline, start, cuts.View(), Total, split) &&
                SameRanges(whole, split);
     };
-    const auto agrees = [&]() noexcept {
+    AnimationCompositionStretch stretch(fixture.allocator);
+    const auto agreesWith = [&](bool isStretched) noexcept {
         for (const float rate : Rates) {
+            if (!stretch.Update(Markers, fixture.timeline.Length(), rate)) {
+                return false;
+            }
+
             for (uint32 section = 0; section < fixture.timeline.SectionCount(); ++section) {
                 const AnimationCompositionTimelineSection& value =
                     fixture.timeline.Section(section);
-                const AnimationCompositionStart start =
+                AnimationCompositionStart start =
                     StartAt(section, value.start + (value.end - value.start) * 0.5f, rate);
+                start.stretch = isStretched ? &stretch : nullptr;
                 if (!CollectWithCuts(fixture.timeline, start, {}, Total, whole) ||
                     whole.IsEmpty()) {
                     return false;
@@ -551,6 +560,8 @@ TEST(CompositionTimeline_SplitsAgree) {
 
         return true;
     };
+    // 시간을 늘여도 마찬가지다.
+    const auto agrees = [&]() noexcept { return agreesWith(false) && agreesWith(true); };
 
     // 자기 반복.
     REQUIRE(fixture.Build({{"A", 0.0f, "B"}, {"B", 0.3f, "B"}, {"C", 0.71f, ""}}, 1.13f));

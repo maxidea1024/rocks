@@ -348,7 +348,6 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
             {{"settings.ParentAsset", R"({"objectPath": "/Game/A/P.P"})"}, "ParentAsset"},
             {{"settings.AssetMappingTable", R"({"objectPath": "/Game/A/T.T"})"},
              "AssetMappingTable"},
-            {{"settings.TimeStretchCurveName", R"("glow")"}, "TimeStretchCurveName"},
             {{"data.sections.1.metadataCount", "2"}, "CompositeSections"},
         };
         for (const auto& item : cases) {
@@ -357,6 +356,13 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
             CHECK(RowOf(item.row) != ExchangeUnknownSettingDetail &&
                   attempt.OnlyWarns(RowOf(item.row), 1));
         }
+
+        // 이름이 같은 커브가 있어야 시간을 늘인다. 대소문자는 가리지 않는다.
+        const JsonEdit stretched{"settings.TimeStretchCurveName", R"("GLOW")"};
+        Attempt found(allocator, env, Span<const JsonEdit>(&stretched, 1));
+        CHECK(found.Built() && found.composition.Spec().timeStretchCurve == "Glow");
+        Attempt missing(allocator, env, {});
+        CHECK(missing.Built() && missing.composition.Spec().timeStretchCurve.IsEmpty());
 
         const JsonEdit foreign{"settings.BlendProfileIn", R"({"objectPath": "/Game/A/B.B:Fast"})"};
         Attempt dropped(allocator, env, Span<const JsonEdit>(&foreign, 1));

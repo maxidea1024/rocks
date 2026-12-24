@@ -418,7 +418,12 @@ Result<void> ValidateAnimationComposition(ObjectRegistry& registry,
         return Invalid(failure, Issue::RateScale);
     }
 
-    return Result<void>::Success();
+    bool hasStretchCurve = composition.timeStretchCurve.IsNone();
+    for (const ClipCurve& curve : composition.curves) {
+        hasStretchCurve = hasStretchCurve || curve.name == composition.timeStretchCurve;
+    }
+
+    return hasStretchCurve ? Result<void>::Success() : Invalid(failure, Issue::TimeStretchCurve);
 }
 
 const char* AnimationCompositionIssueName(AnimationCompositionIssue issue) noexcept {
@@ -485,6 +490,8 @@ const char* AnimationCompositionIssueName(AnimationCompositionIssue issue) noexc
         return "BlendOutTriggerTime";
     case AnimationCompositionIssue::RateScale:
         return "RateScale";
+    case AnimationCompositionIssue::TimeStretchCurve:
+        return "TimeStretchCurve";
     }
 
     return "Unknown";

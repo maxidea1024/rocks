@@ -8,9 +8,10 @@ namespace rocks::animation_composition_detail {
 // 시작점에서 섹션을 하나씩 따라가는 계산이다(Docs/Design/AnimationComposition 5.1절). 위치, 시간
 // 범위, 끝나는 시간이 모두 이것을 써서 섹션을 떠나는 시간이 정확히 같다.
 //
-// 섹션마다 시작점부터 움직인 거리를 갖고, 시간은 거리 ÷ |배율|이다. 섹션 수만큼 걸으면 반드시 반복
-// 안이다. 거기서부터는 거리를 "반복에 들어간 거리 + 한 바퀴 × 바퀴 수 + 바퀴 안 거리"로 구하므로
-// 한 바퀴씩 걸은 결과와 건너뛴 결과가 같다.
+// 섹션마다 시작점부터 움직인 거리를 갖고, 시간은 거리 ÷ |배율|이다. 시간 늘이기가 있으면 거리는
+// 고른 위치에서 잰다(5.5절). 섹션 수만큼 걸으면 반드시 반복 안이다. 거기서부터는 거리를 "반복에
+// 들어간 거리 + 한 바퀴 × 바퀴 수 + 바퀴 안 거리"로 구하므로 한 바퀴씩 걸은 결과와 건너뛴 결과가
+// 같다.
 //
 // 계약: start.rate는 0이 아니다. timeline은 이 객체보다 오래 산다.
 class AnimationCompositionWalk {
@@ -51,7 +52,9 @@ public:
 private:
     uint32 NextSection(uint32 section) const noexcept;
     float EntryPosition(uint32 section) const noexcept;
+    // 고른 위치에서 잰 길이다.
     double SectionLength(uint32 section) const noexcept;
+    double Even(float position) const noexcept;
     void EnterLoop() noexcept;
     // 반복 안에서 지금 섹션의 거리 둘을 다시 구한다.
     void UpdateLoopDistances() noexcept;
@@ -59,10 +62,13 @@ private:
     void SkipLaps(double elapsed) noexcept;
 
     const AnimationCompositionTimeline& timeline_;
+    const AnimationCompositionStretch* stretch_ = nullptr;
     double speed_ = 0.0;
     bool forward_ = true;
     uint32 section_ = 0;
     float beginPosition_ = 0.0f;
+    // beginPosition_의 고른 위치다.
+    double beginEven_ = 0.0;
     double beginDistance_ = 0.0;
     double endDistance_ = 0.0;
     uint32 steps_ = 0;

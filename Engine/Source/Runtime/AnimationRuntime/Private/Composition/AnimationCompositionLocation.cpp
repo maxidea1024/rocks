@@ -1,6 +1,7 @@
 #include "AnimationCompositionWalk.h"
 
 #include <AnimationRuntime/Composition/AnimationCompositionLocation.h>
+#include <AnimationRuntime/Composition/AnimationCompositionStretch.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 
@@ -93,8 +94,11 @@ double FindAnimationCompositionElapsed(const AnimationCompositionRange& range,
     ROCKS_ASSERT(math::IsFinite(start.rate) && start.rate != 0.0f);
     ROCKS_ASSERT(position >= math::Min(range.begin, range.end) &&
                  position <= math::Max(range.begin, range.end));
-    const double moved =
-        math::Abs(static_cast<double>(position) - static_cast<double>(range.enteredPosition));
+    const auto even = [&](float at) noexcept {
+        const double exact = static_cast<double>(at);
+        return start.stretch != nullptr ? start.stretch->ToEven(exact) : exact;
+    };
+    const double moved = math::Abs(even(position) - even(range.enteredPosition));
     const double speed = math::Abs(static_cast<double>(start.rate));
     return math::Min(range.enteredAt + moved / speed, range.leavesAt);
 }

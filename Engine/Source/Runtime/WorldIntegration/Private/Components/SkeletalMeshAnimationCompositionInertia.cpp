@@ -139,6 +139,10 @@ Result<void> SkeletalMeshAnimationCompositions::ApplyInertialBlend(
 
 void SkeletalMeshAnimationCompositions::ForgetPose() noexcept {
     player_.ClearInertialRequests();
+    ForgetPoseHistory();
+}
+
+void SkeletalMeshAnimationCompositions::ForgetPoseHistory() noexcept {
     secondsSincePose_ = 0.0;
     if (inertializer_) {
         inertializer_->Reset();

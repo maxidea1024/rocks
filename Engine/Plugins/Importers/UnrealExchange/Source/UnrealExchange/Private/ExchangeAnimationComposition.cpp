@@ -341,10 +341,7 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
 
         for (const ClipImportCurve& curve : out.curves_) {
             if (EqualsIgnoringAsciiCase(curve.name, stretch)) {
-                if (auto warned = WarnRow(SettingRow::TimeStretchCurveName, "TimeStretchCurveName");
-                    !warned) {
-                    return warned;
-                }
+                spec.timeStretchCurve = curve.name;
             }
         }
 

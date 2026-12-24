@@ -13,8 +13,8 @@
 // 시간을 모두 같은 식으로 구하므로 경과 시간을 어떻게 나눠 불러도 결과가 이어진다.
 //
 // 공통 계약(ROCKS_ASSERT): start.section은 timeline의 섹션이고 start.position은 그 범위 안이다.
-// 배율과 경과 시간은 유한하고 경과 시간은 0 이상이다.
-// 스레드: timeline을 읽기만 한다.
+// 배율과 경과 시간은 유한하고 경과 시간은 0 이상이다. start.stretch는 비어 있거나 그 배율과
+// timeline의 길이로 만든 것이다. 스레드: timeline을 읽기만 한다.
 namespace rocks {
 
 class AnimationCompositionTimeline;

@@ -199,6 +199,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationComposition::timeStretchCurve",
+      "id": "cfe0fa8dd2064b56aa2f55c4af0573e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationCompositionBlend::boneProfile",
       "id": "11076da4748440469ef7eb550b499dc8",
       "aliases": [],

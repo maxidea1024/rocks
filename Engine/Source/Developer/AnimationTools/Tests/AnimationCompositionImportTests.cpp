@@ -173,6 +173,7 @@ struct SpecData {
         spec.blendOutTriggerTime = 0.75f;
         spec.autoBlendOut = false;
         spec.rateScale = 1.5f;
+        spec.timeStretchCurve = "Glow";
     }
 
     CompositionImportSegment first[2];
@@ -249,7 +250,8 @@ TEST(AnimationCompositionImport_FillsFields) {
           made->blendIn.customCurve.Handle().IsNull() && made->blendOut.time == 0.5f &&
           made->blendOut.easing == BlendEasing::Custom &&
           made->blendOut.customCurve.Handle() == scene.curve.object &&
-          made->blendOutTriggerTime == 0.75f && !made->autoBlendOut && made->rateScale == 1.5f);
+          made->blendOutTriggerTime == 0.75f && !made->autoBlendOut && made->rateScale == 1.5f &&
+          made->timeStretchCurve == scene.N("Glow"));
     CHECK(made->blendIn.mode == AnimationBlendMode::Standard &&
           made->blendIn.boneProfile == scene.N("FastHead") &&
           made->blendOut.mode == AnimationBlendMode::Inertial &&
@@ -358,6 +360,12 @@ TEST(AnimationCompositionImport_Rejects) {
         data.spec.blendIn.boneProfile = StringView("\xFF\xFE", 2);
         CHECK(rejects(data.spec, Setting, 1));
     }
+
+    {
+        SpecData data(allocator);
+        data.spec.timeStretchCurve = StringView("\xFF\xFE", 2);
+        CHECK(rejects(data.spec, Setting, 3));
+    }
 }
 
 // 재임포트: 트랙·섹션·커브·클립은 늘 명세 값이다. 이벤트와 재생 설정은 표시가 있을 때만 바뀐다.
@@ -394,7 +402,8 @@ TEST(AnimationCompositionImport_Reimport) {
     CHECK(made->events.Size() == 2 && made->eventTracks.Size() == 2 && !made->autoBlendOut &&
           made->rateScale == 1.5f && made->blendOut.customCurve.Handle() == scene.curve.object &&
           made->blendOut.mode == AnimationBlendMode::Inertial &&
-          made->blendOut.boneProfile == scene.N("SoftSpine"));
+          made->blendOut.boneProfile == scene.N("SoftSpine") &&
+          made->timeStretchCurve == scene.N("Glow"));
 
     spec.blendIn.customCurve = AssetId{};
     spec.replaceSettingsOnReimport = true;
@@ -407,7 +416,7 @@ TEST(AnimationCompositionImport_Reimport) {
           made->blendOut.easing == BlendEasing::Hermite &&
           made->blendOut.customCurve.Handle().IsNull() &&
           made->blendOut.mode == AnimationBlendMode::Standard &&
-          made->blendOut.boneProfile.IsNone());
+          made->blendOut.boneProfile.IsNone() && made->timeStretchCurve.IsNone());
 }
 
 } // namespace animation_composition_import_tests_file

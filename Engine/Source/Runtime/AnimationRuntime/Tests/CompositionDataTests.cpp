@@ -6,6 +6,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Core/Math/MathUtility.h>
+#include <TestSupport/MathTestSupport.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -22,6 +23,7 @@ TEST(CompositionData_Read) {
     fixture.scene.Value()->blendIn.boneProfile = fixture.scene.N("FastHead");
     fixture.scene.Value()->blendOut.boneProfile = fixture.scene.N("SoftSpine");
     fixture.scene.Value()->blendOut.mode = AnimationBlendMode::Inertial;
+    fixture.scene.Value()->timeStretchCurve = fixture.scene.N("heat");
     REQUIRE(fixture.Load());
     AnimationCompositionData data(fixture.env.allocator);
     AnimationCompositionDiagnostic failure;
@@ -66,6 +68,12 @@ TEST(CompositionData_Read) {
     CHECK(data.blendIn.mode == AnimationBlendMode::Standard &&
           data.blendOut.mode == AnimationBlendMode::Inertial);
     CHECK(data.blendOutTriggerTime == 0.75f && !data.autoBlendOut && data.rateScale == 1.5f);
+    // Heat는 0초의 1에서 1초의 2까지 곧게 오른다. 세기는 0.5에서 1이고, 이웃한 표본은 0.0083 차이라
+    // 하나씩 걸러 남는다.
+    REQUIRE(data.stretchMarkers.Size() == 31);
+    CHECK(data.stretchMarkers[0].position == 0.0 && data.stretchMarkers[0].strength == 0.5f);
+    CHECK(Near(data.stretchMarkers[1].position, 2.0 / 60.0, 1.0e-9) &&
+          data.stretchMarkers[30].position == 1.0 && data.stretchMarkers[30].strength == 1.0f);
 
     // 재생 자료만으로 타임라인을 만든다.
     AnimationCompositionTimeline timeline(fixture.env.allocator);
@@ -88,6 +96,8 @@ TEST(CompositionData_EventsAndRootMotion) {
     REQUIRE(fixture.Read(data));
     REQUIRE(data.events.Size() == 3);
     CHECK(data.events[1].time == 1.0f && data.events[1].duration == 0.5f);
+    // 커브를 고르지 않았다.
+    CHECK(data.stretchMarkers.IsEmpty());
     CHECK(data.events[2].time == CompositionLength && data.events[2].duration == 0.0f);
     CHECK(data.hasRootMotion);
 }
@@ -293,7 +303,9 @@ TEST(CompositionData_ReadFailures) {
 TEST(CompositionData_AllocationFailures) {
     constexpr uint32 MaxAttempts = 1000;
     DataFixture fixture;
-    REQUIRE(fixture.ready && fixture.MakeClipsAdditive() && fixture.Load());
+    REQUIRE(fixture.ready && fixture.MakeClipsAdditive());
+    fixture.scene.Value()->timeStretchCurve = fixture.scene.N("Heat");
+    REQUIRE(fixture.Load());
     NFailAllocator failing(fixture.env.allocator);
     uint32 failures = 0;
     for (uint32 attempt = 1; attempt <= MaxAttempts; ++attempt) {
@@ -303,7 +315,7 @@ TEST(CompositionData_AllocationFailures) {
         const auto read = fixture.Read(data, &failure);
         failing.DisableFailure();
         if (read) {
-            CHECK(data.clips.Size() == 3);
+            CHECK(data.clips.Size() == 3 && !data.stretchMarkers.IsEmpty());
             break;
         }
 

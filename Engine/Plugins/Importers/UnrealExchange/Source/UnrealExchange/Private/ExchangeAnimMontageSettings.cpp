@@ -46,7 +46,7 @@ constexpr ExchangeSettingRow BlendMembers[] = {
 // 21.6절 표다(행 번호 = 배열 번호 — ExchangeAnimMontageSettingRow).
 constexpr ExchangeSettingRow AnimMontageRows[] = {
     // 0–8: 명세로 옮김(값은 코드가 번역 문서에서 읽는다). TimeStretchCurveName은 그 이름의 커브가
-    // 있을 때의 경고에만 쓴다.
+    // 있을 때만 옮긴다.
     Row("Skeleton", Kind::Reference),
     StructRow("BlendIn", Kind::Struct, BlendMembers),
     StructRow("BlendOut", Kind::Struct, BlendMembers),

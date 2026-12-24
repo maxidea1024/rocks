@@ -169,7 +169,7 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
 void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {
     clipLocalShown_ = false;
     if (animationCompositions_) {
-        animationCompositions_->ForgetPose();
+        animationCompositions_->ForgetPoseHistory();
     }
 }
 

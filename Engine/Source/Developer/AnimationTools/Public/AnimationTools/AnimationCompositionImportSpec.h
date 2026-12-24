@@ -39,6 +39,8 @@ struct AnimationCompositionImportSpec {
     float blendOutTriggerTime = -1.0f;
     bool autoBlendOut = true;
     float rateScale = 1.0f;
+    // 시간 늘이기에 쓸 자체 커브의 이름이다. 비어 있으면 쓰지 않는다.
+    StringView timeStretchCurve{};
     // 재임포트에서도 이벤트·이벤트 트랙·재생 설정을 명세 값으로 바꾼다. 거짓이면 보존한다.
     bool replaceSettingsOnReimport = false;
 };

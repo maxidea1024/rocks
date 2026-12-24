@@ -73,13 +73,14 @@ struct AnimationCompositionImportSpec {
     float blendOutTriggerTime = -1.0f;
     bool autoBlendOut = true;
     float rateScale = 1.0f;
+    StringView timeStretchCurve{};                     // 비어 있으면 쓰지 않는다
     bool replaceSettingsOnReimport = false;
 };
 ```
 
 - 같은 클립은 `clips`에 한 번만 넣고 세그먼트는 번호로 가리킨다. 순서는 처음 나온 순서다.
 - 이벤트는 (시간, 트랙), 섹션은 시작 시간 순으로 정렬한다.
-- **재임포트:** 트랙, 세그먼트, 섹션, 커브는 명세 값으로 바꾼다. 이벤트와 블렌드 설정, 배율은 `replaceSettingsOnReimport`가 거짓이면 보존한다. 클립 임포트와 같은 규칙이다.
+- **재임포트:** 트랙, 세그먼트, 섹션, 커브는 명세 값으로 바꾼다. 이벤트와 블렌드 설정, 배율, 시간 늘이기 커브의 이름은 `replaceSettingsOnReimport`가 거짓이면 보존한다. 클립 임포트와 같은 규칙이다.
 - 쓴 뒤 `ValidateAnimationComposition`을 부른다. 위반은 실패가 아니라 그 진단 코드의 경고(detail = 진단 번호)이고, 어긴 규칙의 이름은 로그와 `issue`에 남는다. 만들다 만 에셋도 저장할 수 있어야 하고(ACD8), UE에도 클립이 짧아져 어긋난 montage가 있다. 쿠킹과 로드는 그대로 거부한다. 트랙이나 섹션이 하나도 없는 명세처럼 에셋을 만들 수 없는 것만 `InvalidSetting`으로 실패한다. 스켈레톤이나 클립 id가 빈 명세도 여기에 든다.
 - 슬롯이 스켈레톤에 없으면 그 검증이 알린다. 임포트가 스켈레톤을 고치지 않는다. 스켈레톤을 함께 옮기면 21.2절 때문에 생기지 않는다.
 
@@ -102,7 +103,7 @@ struct AnimationCompositionImportSpec {
 | `BlendModeIn`, `BlendModeOut` | `blendIn.mode`, `blendOut.mode` | `Inertialization` → `Inertial`(EnumMap) |
 | `BlendProfileIn`, `BlendProfileOut` | `blendIn.boneProfile`, `blendOut.boneProfile` | 코드가 본다(21.8절) |
 | `SyncGroup` | 없음 | 비어 있지 않으면 경고. ACM11 |
-| `TimeStretchCurveName` | 없음 | 그 이름의 커브가 `data.curves`에 있을 때만 경고. 커브가 없으면 UE도 쓰지 않는다 |
+| `TimeStretchCurveName` | `timeStretchCurve` | 그 이름의 커브가 `data.curves`에 있을 때만 옮긴다(이름은 대소문자를 가리지 않고, 커브의 이름을 쓴다). 커브가 없으면 UE도 쓰지 않으므로 비운다 |
 | `MetaData`, `ParentAsset`, `AssetMappingTable` | 없음 | 비어 있지 않으면 경고 |
 | `bEnableRootMotionTranslation`, `bEnableRootMotionRotation`, `RootMotionRootLock` | 없음 | UE 4.5에서 없어진 설정. 앞의 둘 가운데 하나라도 켜졌으면 경고. UE가 로드할 때 클립에 옮겨 적는다 |
 | `bLoop`, `SyncSlotIndex`, `MarkerData`, `BranchingPointMarkers`, `BranchingPointStateNotifyIndices`, `TimeStretchCurve`(구운 파생 값), `CommonTargetFrameRate`, `SequenceLength`, `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 파생 값이거나 편집기 값, montage가 쓰지 않는 값 |

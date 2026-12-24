@@ -328,6 +328,11 @@ constexpr BrokenRule BrokenRules[] = {
          return true;
      },
      Issue::RateScale},
+    {[](CompositionScene& s) noexcept {
+         s.Value()->timeStretchCurve = s.N("Loop"); // 커브가 아닌 이름
+         return true;
+     },
+     Issue::TimeStretchCurve},
 };
 
 } // namespace
@@ -500,6 +505,7 @@ TEST(AnimationComposition_ValidateAccepts) {
     value.blendIn.boneProfile = scene.N("fasthead");
     value.blendOut.boneProfile = scene.N("SoftSpine");
     value.blendOut.mode = AnimationBlendMode::Inertial;
+    value.timeStretchCurve = scene.N("heat");
     CHECK(scene.Validate());
     // 가산 종류가 모두 같은 클립은 한 트랙에 함께 놓을 수 있다.
     scene.Clip(scene.swing)->additive.type = AdditiveType::LocalSpace;
@@ -615,6 +621,7 @@ TEST(AnimationComposition_PackageRoundTrip) {
     REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
     CompositionScene scene(env, *env.source);
     REQUIRE(scene.ready);
+    scene.Value()->timeStretchCurve = scene.N("Heat");
     const SceneAsset assets[] = {scene.skeleton, scene.swing, scene.recover, scene.curve,
                                  scene.composition};
     constexpr usize Count = 5;
@@ -684,7 +691,7 @@ TEST(AnimationComposition_PackageRoundTrip) {
     REQUIRE(curve != nullptr);
     CHECK(curve->Evaluate(1.0f) == 1.0f);
     CHECK(loaded->blendOutTriggerTime == 0.75f && !loaded->autoBlendOut &&
-          loaded->rateScale == 1.5f);
+          loaded->rateScale == 1.5f && loaded->timeStretchCurve == scene.N("Heat"));
 
     // 만들다 만 에셋도 저장된다.
     scene.Value()->sections.Clear();
@@ -696,7 +703,7 @@ TEST(AnimationComposition_PackageRoundTrip) {
 
 // 진단 이름: 모든 규칙이 고유한 이름을 갖고 열거 밖은 "Unknown"이다. 위치는 detail로 옮긴다.
 TEST(AnimationComposition_DiagnosticNames) {
-    constexpr uint32 last = static_cast<uint32>(Issue::RateScale);
+    constexpr uint32 last = static_cast<uint32>(Issue::TimeStretchCurve);
     for (uint32 index = 0; index <= last; ++index) {
         const StringView name(AnimationCompositionIssueName(static_cast<Issue>(index)));
         CHECK(name != StringView("Unknown"));

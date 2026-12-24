@@ -3,6 +3,7 @@
 #include <Animation/Composition/AnimationComposition.h>
 #include <Animation/Skeleton.generated.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
+#include <AnimationRuntime/Composition/AnimationCompositionStretch.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -82,6 +83,22 @@ Result<void> ReadBlend(ObjectRegistry& registry, const ObjectAccessContext& acce
                                        });
 }
 
+// 이름이 name인 자체 커브를 표식으로 굽는다(5.5절). 검증이 그 커브가 있는지 봤다.
+Result<void> ReadStretch(const Array<ClipCurve>& curves, Name name, float length,
+                         Array<AnimationCompositionStretchMarker>& out) noexcept {
+    if (name.IsNone()) {
+        return Result<void>::Success();
+    }
+
+    for (const ClipCurve& curve : curves) {
+        if (curve.name == name) {
+            return BakeAnimationCompositionStretch(curve.curve, length, out);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
 // 첫 트랙의 슬롯이 속한 그룹 이름이다(검증이 모든 트랙이 같은 그룹인지 봤다).
 Result<Name> ReadSlotGroup(const Skeleton& skeleton, NamePool& names, Name slot) noexcept {
     auto group = FindAnimationSlotGroup(skeleton, names, slot);
@@ -117,6 +134,12 @@ Result<void> ReadRest(ObjectRegistry& registry, const ObjectAccessContext& acces
 
     if (auto copied = CopyClipCurves(composition.curves.View(), out.curves); !copied) {
         return copied;
+    }
+
+    if (auto read =
+            ReadStretch(out.curves, composition.timeStretchCurve, out.length, out.stretchMarkers);
+        !read) {
+        return read;
     }
 
     if (auto read = ReadBlend(registry, access, composition.blendIn, out.blendIn); !read) {

@@ -229,7 +229,13 @@ TEST(SkeletalMeshInertialBlend_ClipLoadsWhileRequested) {
 
 // leader를 따르다 풀면 참조 pose에서 이어진다. 따르기 전의 자기 pose는 쓰지 않는다.
 TEST(SkeletalMeshInertialBlend_AfterLeader) {
-    for (const bool isTickedWhileFollowing : {false, true}) {
+    enum class Order : uint8 {
+        Unticked,
+        Ticked,
+        // 따르는 동안 재생하고 같은 프레임에 푼다.
+        PlayedFirst
+    };
+    for (const Order order : {Order::Unticked, Order::Ticked, Order::PlayedFirst}) {
         InertialRig rig;
         REQUIRE(rig.ready && rig.HoldClip(0.5f) && rig.Apply(Attack, rig.Inertial(true, true)) &&
                 rig.Tick(HalfBlend));
@@ -240,10 +246,12 @@ TEST(SkeletalMeshInertialBlend_AfterLeader) {
             });
         };
         REQUIRE(!leader.IsNull() && follow(leader));
-        REQUIRE(!isTickedWhileFollowing || rig.Tick(HalfBlend));
+        REQUIRE(order != Order::Ticked || rig.Tick(HalfBlend));
+        const bool isPlayedFirst = order == Order::PlayedFirst;
+        REQUIRE(!isPlayedFirst || !rig.Play(Attack).IsNull());
         REQUIRE(follow(ObjectHandle{}));
         CHECK(rig.IsReference());
-        REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(HalfBlend));
+        REQUIRE((isPlayedFirst || !rig.Play(Attack).IsNull()) && rig.Tick(HalfBlend));
         CHECK(rig.IsPlayedFromReference(HalfBlend));
     }
 }

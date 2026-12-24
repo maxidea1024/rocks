@@ -45,9 +45,9 @@ AnimationCompositionInstance::AnimationCompositionInstance(
     const AnimationCompositionPlaySource& source, AnimationCompositionNoticeQueue& notices,
     AnimationCompositionInertialRequests& inertialRequests) noexcept
     : handle_(handle), source_(source), notices_(notices), inertialRequests_(inertialRequests),
-      timeline_(allocator), fires_(allocator), immediateStates_(allocator), ranges_(allocator),
-      found_(allocator), hits_(allocator), queue_(allocator), tracker_(allocator),
-      dispatch_(allocator), endDispatch_(allocator) {
+      timeline_(allocator), stretch_(allocator), fires_(allocator), immediateStates_(allocator),
+      ranges_(allocator), found_(allocator), hits_(allocator), queue_(allocator),
+      tracker_(allocator), dispatch_(allocator), endDispatch_(allocator) {
     hasImmediateEvents_ = HasImmediateEvent(Data().events);
     for (const AnimationCompositionClip& clip : Data().clips) {
         hasImmediateEvents_ = hasImmediateEvents_ || HasImmediateEvent(clip.data->events);
@@ -108,12 +108,10 @@ AnimationCompositionInstance::ReadStart(const AnimationCompositionPlaySettings& 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    playRate_ = settings.playRate;
     paused_ = settings.resume && settings.resume->paused;
     start_.section = section;
     start_.position = position;
-    start_.rate = Speed();
-    return Result<void>::Success();
+    return SetSpeed(settings.playRate);
 }
 
 Result<void>
@@ -388,8 +386,10 @@ Result<void> AnimationCompositionInstance::SetPlayRate(float rate) noexcept {
     }
 
     Rebase();
-    playRate_ = rate;
-    start_.rate = Speed();
+    if (auto set = SetSpeed(rate); !set) {
+        return set;
+    }
+
     DropMoment();
     UpdateBlendOutTime();
     return Result<void>::Success();
@@ -405,6 +405,20 @@ void AnimationCompositionInstance::SetPaused(bool paused) noexcept {
 
 float AnimationCompositionInstance::Speed() const noexcept {
     return paused_ ? 0.0f : playRate_ * Data().rateScale;
+}
+
+Result<void> AnimationCompositionInstance::SetSpeed(float playRate) noexcept {
+    // 일시정지는 배율을 바꾸지 않으므로 늘이기도 그대로다.
+    if (auto updated = stretch_.Update(Data().stretchMarkers.View(), Data().length,
+                                       playRate * Data().rateScale);
+        !updated) {
+        return updated;
+    }
+
+    playRate_ = playRate;
+    start_.rate = Speed();
+    start_.stretch = stretch_.IsUniform() ? nullptr : &stretch_;
+    return Result<void>::Success();
 }
 
 void AnimationCompositionInstance::DropMoment() noexcept {

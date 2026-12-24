@@ -24,6 +24,8 @@ constexpr uint64 SkeletonPosition = 0;
 constexpr uint64 BlendInCurvePosition = 1;
 constexpr uint64 BlendOutCurvePosition = 2;
 constexpr uint64 ClipPosition = 3;
+// 이름이 잘못된 timeStretchCurve의 InvalidSetting detail이다.
+constexpr uint64 TimeStretchCurvePosition = 3;
 
 // 명세에서 만든 값이다(출력에 쓰기 전).
 struct CompositionValues {
@@ -45,6 +47,7 @@ struct CompositionValues {
     ObjectHandle blendOutCurve{};
     Name blendInProfile{};
     Name blendOutProfile{};
+    Name timeStretchCurve{};
     uint64 droppedProperties = 0;
 };
 
@@ -141,10 +144,10 @@ Result<void> BuildSections(AssetImportContext& context, NamePool& names,
 }
 
 // 빈 이름은 None이다.
-Result<Name> InternProfile(AssetImportContext& context, NamePool& names,
-                           const CompositionImportBlend& blend, uint64 position) noexcept {
-    return blend.boneProfile.IsEmpty() ? Result<Name>::Success(Name{})
-                                       : InternChecked(context, names, blend.boneProfile, position);
+Result<Name> InternOptional(AssetImportContext& context, NamePool& names, StringView text,
+                            uint64 position) noexcept {
+    return text.IsEmpty() ? Result<Name>::Success(Name{})
+                          : InternChecked(context, names, text, position);
 }
 
 // 이벤트·이벤트 트랙과 블렌드의 커브 참조·프로필 이름을 만든다(보존하는 재임포트는 부르지 않는다).
@@ -173,16 +176,23 @@ Result<void> BuildSettings(AssetImportContext& context, NamePool& names,
         return Result<void>::Failure(blendOut.Error());
     }
 
-    auto profileIn = InternProfile(context, names, spec.blendIn, BlendInCurvePosition);
+    auto profileIn = InternOptional(context, names, spec.blendIn.boneProfile, BlendInCurvePosition);
     if (!profileIn) {
         return Result<void>::Failure(profileIn.Error());
     }
 
-    auto profileOut = InternProfile(context, names, spec.blendOut, BlendOutCurvePosition);
+    auto profileOut =
+        InternOptional(context, names, spec.blendOut.boneProfile, BlendOutCurvePosition);
     if (!profileOut) {
         return Result<void>::Failure(profileOut.Error());
     }
 
+    auto stretch = InternOptional(context, names, spec.timeStretchCurve, TimeStretchCurvePosition);
+    if (!stretch) {
+        return Result<void>::Failure(stretch.Error());
+    }
+
+    out.timeStretchCurve = stretch.Value();
     out.blendInProfile = profileIn.Value();
     out.blendOutProfile = profileOut.Value();
     out.blendInCurve = blendIn.Value();
@@ -261,6 +271,7 @@ Result<void> WriteComposition(ObjectRegistry& registry, const ObjectAccessContex
     composition.blendOutTriggerTime = spec.blendOutTriggerTime;
     composition.autoBlendOut = spec.autoBlendOut;
     composition.rateScale = spec.rateScale;
+    composition.timeStretchCurve = values.timeStretchCurve;
     if (auto written = WriteBlend(registry, access, output, spec.blendIn, values.blendInCurve,
                                   values.blendInProfile, composition.blendIn);
         !written) {

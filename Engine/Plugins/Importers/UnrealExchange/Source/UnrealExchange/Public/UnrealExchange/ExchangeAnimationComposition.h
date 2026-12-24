@@ -46,7 +46,7 @@ public:
     // 경고(UnsupportedSetting, detail = 표 행 번호): 번역의 경고, 메타데이터가 있거나 없는 섹션을
     // 가리켜 연결을 끊은 섹션마다 CompositeSections(key = 섹션 이름), 커브 없는 Custom 블렌드를
     // Linear로 바꿈 BlendIn·BlendOut, 다른 스켈레톤의 블렌드 프로필을 비움
-    // BlendProfileIn·BlendProfileOut, 시간 늘이기 커브가 있음 TimeStretchCurveName.
+    // BlendProfileIn·BlendProfileOut.
     //
     // 오류(failure.code·detail — 세그먼트 번호는 모든 트랙을 이어 센다): 호출 계약(asset·registry
     // 없음, montage가 아님, 두 번 부름) InvalidSource / InvalidArgument, 덤프 형식 CorruptBundle /

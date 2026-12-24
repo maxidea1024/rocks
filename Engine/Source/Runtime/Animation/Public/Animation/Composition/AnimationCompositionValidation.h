@@ -46,7 +46,8 @@ enum class AnimationCompositionIssue : uint8 {
     BlendCurve,          // Custom인데 customCurve가 없거나 키가 없음(0 = blendIn, 1 = blendOut)
     BlendProfile,        // 스켈레톤에 없는 boneProfile(0 = blendIn, 1 = blendOut)
     BlendOutTriggerTime, // blendOutTriggerTime이 비유한
-    RateScale            // rateScale이 비유한
+    RateScale,           // rateScale이 비유한
+    TimeStretchCurve     // timeStretchCurve가 자체 커브에 없음
 };
 
 // 규칙 이름이다(예: SectionTime → "SectionTime"). 모르는 값은 "Unknown"이다. 정적 수명이다.

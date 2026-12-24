@@ -16,6 +16,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionRange.h>
 #include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
 #include <AnimationRuntime/Composition/AnimationCompositionStart.h>
+#include <AnimationRuntime/Composition/AnimationCompositionStretch.h>
 #include <AnimationRuntime/Composition/AnimationCompositionTimeline.h>
 #include <AnimationRuntime/Composition/AnimationCompositionWeightSpan.h>
 #include <AnimationRuntime/Composition/AnimationSlotPlayback.h>
@@ -235,6 +236,9 @@ private:
 
     // 위치
     float Speed() const noexcept;
+    // 재생 배율과 그에 맞는 시간 늘이기를 정한다(5.5절). 재생을 시작한 뒤에는 실패하지 않는다.
+    // 오류: 할당 실패이고 그때 그대로다.
+    Result<void> SetSpeed(float playRate) noexcept;
     // 시작점의 즉시 이벤트를 처리하는 중이거나 아직 부를 것이 남았는지다. 그동안은 이벤트가 속한
     // 섹션에 있는 것으로 본다(8.2절).
     bool IsHandlingStart() const noexcept {
@@ -313,7 +317,9 @@ private:
     AnimationCompositionInertialRequests& inertialRequests_;
     AnimationCompositionTimeline timeline_;
 
+    // 배율은 SetSpeed로만 바꾼다.
     AnimationCompositionStart start_;
+    AnimationCompositionStretch stretch_;
     double baseTime_ = 0.0;
     // 시작점부터 이미 진행한 경과 시간이다.
     double elapsed_ = 0.0;

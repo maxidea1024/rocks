@@ -191,6 +191,9 @@ public:
     // 기억한 pose와 진행 중인 관성 블렌드를 버린다. 보이던 pose가 애니메이션의 것이 아니게 됐을 때
     // 부른다(메시 교체, 참조 pose, leader pose).
     void ForgetPose() noexcept;
+    // 기억한 pose와 진행 중인 관성 블렌드만 지운다. 기다리던 요청은 다음 평가가 지금 보이는
+    // pose에서 시작한다.
+    void ForgetPoseHistory() noexcept;
 
     // 컴포넌트의 slotLayers가 바뀌었다.
     void OnSlotLayersChanged() noexcept;
