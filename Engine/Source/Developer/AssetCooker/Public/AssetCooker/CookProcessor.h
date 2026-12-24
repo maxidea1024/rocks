@@ -112,6 +112,11 @@ enum class CookDependencyRule : uint8 {
     // Soft를 cookSoftReferences와 무관하게 따라간다(진단 규칙은 Soft 그대로). Hard는 Default와
     // 같다.
     Follow,
+    // 거쳐 간다: 대상의 의존은 대상에 넣고, 대상 자신은 이 간선으로는 넣지 않는다. 처리기가 그
+    // 에셋의 내용을 자기 쿠킹 패키지에 옮겨 담는다는 뜻이다(스트리밍 레벨의 조명 자료 —
+    // Docs/Design/Ignis 14.17.4절). Skip처럼 쿠킹 패키지에 그 참조를 남기지 않는다. Hard·Soft와
+    // cookSoftReferences를 보지 않는다. 다른 간선이 걸면 대상이 된다.
+    Through,
 };
 
 // 처리기다. Cook의 기본은 에디터 객체 그래프를 그대로 쿠킹 패키지로 쓴다(UE가 패키지를 대상
@@ -146,13 +151,13 @@ public:
 
     // 이 프로파일에서 entry(대상 — 이 처리기의 타입)가 dependency 간선(Hard·Soft만 묻는다)을
     // 어떻게 쓰는지 답한다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정" — 예: 모바일 프로파일의 HQ
-    // 라이트맵 텍스처는 Skip, 레벨의 Soft 조명 자료는 Follow). 대상 계산과 에디터 원천의 준비
-    // 폐포가 이 답으로 간선을 따라간다(CookDependencyFollowed). 색인 정보(entry의 태그·의존)와
-    // 프로파일만 본다(패키지를 열지 않는다). 같은 입력이면 같은 답이어야 하고, 할당하지 않으며
-    // Registry와 인스턴스의 가변 상태를 건드리지 않는다 — 에디터 원천 Thread 방식에서는 준비
-    // 스레드(대상 계산)와 원천 소유 스레드(Begin의 준비 폐포)가 동시에 부른다. 계약: Skip이라고
-    // 답한 의존을 쿠킹 패키지에 남기지 않는다(남기면 매니페스트 검증이 실패해 쿠킹이 게시되지
-    // 않는다). 기본은 Default다.
+    // 라이트맵 텍스처는 Skip, 레벨의 Soft 조명 자료는 Follow, 스트리밍 레벨이면 Through). 대상
+    // 계산과 에디터 원천의 준비 폐포가 이 답으로 간선을 따라간다(CookDependencyFollowed). 색인
+    // 정보(entry의 태그·의존)와 프로파일만 본다(패키지를 열지 않는다). 같은 입력이면 같은 답이어야
+    // 하고, 할당하지 않으며 Registry와 인스턴스의 가변 상태를 건드리지 않는다 — 에디터 원천 Thread
+    // 방식에서는 준비 스레드(대상 계산)와 원천 소유 스레드(Begin의 준비 폐포)가 동시에 부른다.
+    // 계약: Skip이라고 답한 의존을 쿠킹 패키지에 남기지 않는다(Through도 같다. 남기면 매니페스트
+    // 검증이 실패해 쿠킹이 게시되지 않는다). 기본은 Default다.
     virtual CookDependencyRule
     ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
                            const PackageDependencyEntry& dependency) const noexcept {
