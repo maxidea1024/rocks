@@ -449,6 +449,10 @@ enum class LevelChange : uint8 {
     Removing,
     // 레벨 조명 자료를 다시 구웠다(World::SetLevelLightingData). Level은 그대로 있다.
     LightingDataChanged,
+    // 편입이 끝났다. 배치된 prefab을 펼치고 참조를 되살리고 레벨 스크립트를 깨운 뒤, 새 Actor의
+    // BeginPlay 앞이다. 레벨의 Actor를 모두 보아야 하는 쪽은 Adopted가 아니라 이것을 쓴다
+    // (World::NotifyLevelAdoptionFinished — Docs/Design/WorldStreaming 4.10절).
+    AdoptionFinished,
 };
 
 // 스트리밍 셀이 아니라는 셀 번호다(LevelAdoptOptions::streamingCell, World::GetLevelStreamingCell).
@@ -498,6 +502,9 @@ struct LevelAdoptOptions {
     // Level 레코드가 기억하고 World::GetLevelStreamingCell로 돌려준다. 셀은 levelAsset이 있어야
     // 하고 main·levelInstanceGuid·항등이 아닌 levelTransform과 함께 쓸 수 없다(InvalidArgument).
     int32 streamingCell = NoStreamingCell;
+    // 셀의 형상과 navigation modifier가 저장한 navmesh에 들어 있는지다(StreamingCellRecord의 같은
+    // 이름 값 — Docs/Design/Navigation 8.7절). 셀이 아니면 보지 않는다.
+    bool baseNavigation = true;
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

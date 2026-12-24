@@ -22,13 +22,14 @@ struct TryoutLevelStreaming {
     };
 
     explicit TryoutLevelStreaming(Allocator& allocator) noexcept
-        : descriptors(allocator), layers(allocator) {
+        : descriptors(allocator), layers(allocator), navigation(allocator) {
     }
 
     void Clear() noexcept {
         enabled = false;
         descriptors.Clear();
         layers.Clear();
+        navigation.Clear();
         hooks = nullptr;
     }
 
@@ -38,6 +39,9 @@ struct TryoutLevelStreaming {
     Array<StreamingActorDescriptor> descriptors;
     // WorldStreamingSettings::layers와 같은 순서다.
     Array<Layer> layers;
+    // 셀에 나눌 navigation 데이터다(NavLevelDataKind::Whole — Docs/Design/Navigation 8.2절 ND70).
+    // 편집 World의 navmesh나 레벨 에셋이 저장한 데이터이고, 비면 레벨에 데이터가 없다.
+    Array<uint8> navigation;
     // 배치 원소를 읽는 hook 표다. 빌린 것이고 Tryout이 끝날 때까지 산다.
     const AssetTypeHookTable* hooks = nullptr;
 };
