@@ -2,6 +2,7 @@
 
 #include <Abilities/AbilityTargetActor.h>
 #include <AbilitiesTestFixtures/TestTargetCall.h>
+#include <Base/InitializerList.h>
 #include <Base/Types.h>
 #include <Core/Function.h>
 #include <Core/Memory/Allocator.h>
@@ -33,7 +34,10 @@ public:
     ROCKS_NATIVE() ErrorCode failure = ErrorCode::None;
     // 호출을 센 뒤 부른다.
     ROCKS_NATIVE() Function<void(TestTargetCall)> hook;
-    ROCKS_NATIVE() uint32 calls[4] = {};
+    ROCKS_NATIVE() uint32 calls[6] = {};
+
+    Result<void> OnAwake() noexcept override;
+    void OnEnable() noexcept override;
 
 protected:
     void OnStartTargeting() noexcept override;

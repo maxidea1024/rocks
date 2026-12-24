@@ -9,6 +9,7 @@
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/AttributeKey.h>
 #include <Base/InitializerList.h>
+#include <Collision/Tests/CollisionConfigTestSupport.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -96,7 +97,8 @@ struct AbilityScene {
     // 난수를 되풀이하기 위한 World의 seed다.
     static constexpr uint64 Seed = 20261224;
 
-    // outer는 World 바깥의 Subsystem을 찾는 길이다. withPhysics면 충돌과 겹침이 있는 World다.
+    // outer는 World 바깥의 Subsystem을 찾는 길이다. withPhysics면 충돌과 겹침이 있고, 엔진이 싣는
+    // 충돌 profile을 쓰는 World다.
     explicit AbilityScene(WorldKind kind = WorldKind::Game, bool withTags = true,
                           OuterSubsystemLookup outer = {}, bool withPhysics = false) noexcept;
     ~AbilityScene();
@@ -178,6 +180,8 @@ struct AbilityScene {
     ModuleRegistration modules;
     NamePool names;
     tags::TagDictionary dictionary;
+    // 충돌 profile이 든 설정이다. withPhysics일 때만 있다.
+    UniquePtr<test::collision::CollisionConfig> settings;
     UniquePtr<World> world;
 };
 

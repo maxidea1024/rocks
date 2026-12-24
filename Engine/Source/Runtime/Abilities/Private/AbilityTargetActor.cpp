@@ -2,6 +2,8 @@
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityTargetActor.h>
+#include <Abilities/TargetReticle.generated.h>
+#include <Abilities/TargetReticle.h>
 #include <Abilities/Tasks/WaitTargetsTask.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
@@ -94,6 +96,21 @@ void AbilityTargetActor::CancelTargets() noexcept {
     }
 }
 
+Result<void> AbilityTargetActor::CheckSettings() const noexcept {
+    World& world = GetWorld();
+    if (!reticleScale.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!reticleClass.IsNull()) {
+        if (const auto found = reticleClass.Resolve(world.Objects().Types()); !found) {
+            return Result<void>::Failure(found.Error());
+        }
+    }
+
+    return detail::AbilityTargetSieve(world, filter, {}, world.Objects().ObjectAllocator()).Check();
+}
+
 void AbilityTargetActor::OnStartTargeting() noexcept {
 }
 
@@ -105,6 +122,16 @@ void AbilityTargetActor::OnAim() noexcept {
 
 bool AbilityTargetActor::CanConfirm() const noexcept {
     return true;
+}
+
+Vec3d AbilityTargetActor::AimLocation() const noexcept {
+    const auto place = GetWorld().With<Actor>(
+        Avatar(), [](const Actor& avatar) noexcept { return avatar.ActorLocation(); });
+    return place ? place.Value() : ActorLocation();
+}
+
+ObjectHandle AbilityTargetActor::AimActor() const noexcept {
+    return {};
 }
 
 bool AbilityTargetActor::AcceptsTarget(ObjectHandle) const noexcept {
@@ -162,7 +189,7 @@ ObjectHandle AbilityTargetActor::SourceActor() const noexcept {
 void AbilityTargetActor::OnLateTick(const TickContext& context) noexcept {
     Actor::OnLateTick(context);
     if (task_ != nullptr && task_->KeepAiming()) {
-        OnAim();
+        UpdateAim();
     }
 }
 
@@ -177,19 +204,59 @@ void AbilityTargetActor::OnDestroy(EndPlayReason reason) noexcept {
 
 // --- WaitTargetsTask가 부르는 함수 ---
 
-Result<void> AbilityTargetActor::CheckFilter() const noexcept {
-    World& world = GetWorld();
-    return detail::AbilityTargetSieve(world, filter, {}, world.Objects().ObjectAllocator()).Check();
-}
-
 void AbilityTargetActor::StartTargeting(WaitTargetsTask& task) noexcept {
     task_ = &task;
     socketReported_ = false;
     OnStartTargeting();
     // 재정의가 조준을 끝낼 수 있다.
     if (task_ != nullptr) {
-        OnAim();
+        SpawnReticle();
     }
+
+    if (task_ != nullptr) {
+        UpdateAim();
+    }
+}
+
+void AbilityTargetActor::SpawnReticle() noexcept {
+    if (reticleClass.IsNull()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    SpawnParams params = SpawnParams::At(Transform(Quatd::Identity(), AimLocation(), reticleScale));
+    params.owner = Handle();
+    const auto spawned = world.SpawnActorDeferred(reticleClass.Id(), params);
+    ErrorCode error = spawned.Error();
+    if (spawned) {
+        // 만드는 게임 코드가 조준을 끝내면 StopTargeting이 없앤다.
+        reticle_ = spawned.Value();
+        (void)world.With<TargetReticle>(reticle_, [](TargetReticle& reticle) noexcept {
+            return reticle.SetActorEnableCollision(false);
+        });
+        error = world.FinishSpawning(spawned.Value()).Error();
+    }
+
+    if (error != ErrorCode::None && task_ != nullptr) {
+        Log::Error(LogAbilities, "The target reticle of actor {Avatar} could not be made: {Error}",
+                   world.GetEntityId(Avatar()), ErrorCodeName(error));
+        reticle_ = {};
+    }
+}
+
+void AbilityTargetActor::UpdateAim() noexcept {
+    OnAim();
+    if (task_ == nullptr || reticle_.IsNull()) {
+        return;
+    }
+
+    const Vec3d location = AimLocation();
+    const Vec3d from = SourceTransform().translation;
+    const ObjectHandle target = AimActor();
+    const bool canChoose = CanConfirm();
+    (void)GetWorld().With<TargetReticle>(reticle_, [&](TargetReticle& reticle) noexcept {
+        reticle.Place(location, from, target, canChoose);
+    });
 }
 
 void AbilityTargetActor::StopTargeting() noexcept {
@@ -198,11 +265,15 @@ void AbilityTargetActor::StopTargeting() noexcept {
         const SharedPtr<GameplayTask> hold = task_->SharedFromThis();
         OnStopTargeting();
         task_ = nullptr;
+        if (!reticle_.IsNull()) {
+            (void)GetWorld().DestroyActor(reticle_);
+            reticle_ = {};
+        }
     }
 }
 
 Result<bool> AbilityTargetActor::Choose(AbilityTargetData& targets) noexcept {
-    OnAim();
+    UpdateAim();
     if (task_ == nullptr || !CanConfirm()) {
         return Result<bool>::Success(false);
     }

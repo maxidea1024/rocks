@@ -272,6 +272,107 @@ TEST(WaitTargetsTask_SurvivesAnAbilityEndedByItsActor) {
     }
 }
 
+// 능력이 끝나며 조준도 끝낸다. 그때도 조준하던 컴포넌트를 볼 수 있다.
+TEST(WaitTargetsTask_KnowsTheSystemWhileItStops) {
+    TargetingScene scene;
+    REQUIRE(scene.Aim({}) == ErrorCode::None);
+    TestTargetActor& aimer = scene.Aimer();
+    scene.Hook(aimer, [&](TestTargetCall call) noexcept {
+        if (call == TestTargetCall::Stop) {
+            CHECK(aimer.TargetingSystem() == scene.component && aimer.Avatar() == scene.avatar);
+            scene.Note("stop");
+        }
+    });
+    REQUIRE(scene.Running().End());
+    CHECK(scene.Noted("stop"));
+    aimer.hook.Reset();
+}
+
+// 조준 Actor를 만드는 동안 능력이 끝났다.
+TEST(WaitTargetsTask_SurvivesAnAbilityEndedWhileSpawning) {
+    TargetingScene scene;
+    CHECK(scene.Target<TestTargetActor>({}, [&](TestTargetActor& actor) noexcept {
+        scene.Hook(actor, [&scene](TestTargetCall call) noexcept {
+            if (call == TestTargetCall::Awake) {
+                (void)scene.Running().End();
+            }
+        });
+    }) == ErrorCode::NotReady);
+    CHECK(scene.IsGone(scene.aim) && scene.Noted(""));
+}
+
+// 만드는 동안 스스로 다른 조준에 쓰이면 뒤의 것을 취소한다.
+TEST(WaitTargetsTask_CancelsWhenItsActorIsTaken) {
+    TargetingScene scene;
+    ability_test::AbilityLogs logs;
+    REQUIRE(scene.Target<TestTargetActor>({}, [&](TestTargetActor& actor) noexcept {
+        scene.Hook(actor, [&scene](TestTargetCall call) noexcept {
+            // OnAwake에서는 아직 다 만들지 않았다.
+            if (call == TestTargetCall::Awake) {
+                CHECK(scene.AimWith(scene.aim) == ErrorCode::NotReady);
+            } else if (call == TestTargetCall::Enable) {
+                CHECK(scene.AimWith(scene.aim) == ErrorCode::None);
+            }
+        });
+    }) == ErrorCode::None);
+    CHECK(logs.Took(1, 0, "already targets") && scene.Noted("cancelled"));
+    // 만든 task가 Actor를 없애므로 빌린 쪽도 다음 프레임에 취소된다.
+    scene.Frame();
+    scene.Frame();
+    CHECK(scene.Noted("cancelled") && scene.Confirm() == 0);
+}
+
+TEST(WaitTargetsTask_CancelsWhenItsWorldChanges) {
+    TargetingScene scene;
+    // 빌린 Actor가 사라졌다.
+    const ObjectHandle own = scene.Own();
+    REQUIRE(scene.AimWith(own) == ErrorCode::None);
+    REQUIRE(scene.TheWorld().DestroyActor(own));
+    scene.Frame();
+    scene.Frame();
+    CHECK(scene.Noted("cancelled") && scene.Confirm() == 0);
+    // 몸이 사라졌다.
+    REQUIRE(scene.Aim({}) == ErrorCode::None);
+    REQUIRE(scene.TheWorld().DestroyActor(scene.avatar));
+    scene.Frame();
+    scene.Frame();
+    CHECK(scene.Noted("cancelled") && scene.IsGone(scene.aim));
+}
+
+// 여러 번 고르는 조준의 시간은 고를 때마다 다시 세지 않는다. 멈춘 동안에는 가지 않는다.
+TEST(WaitTargetsTask_KeepsItsTimeLimit) {
+    TargetingScene scene;
+    REQUIRE(scene.Aim({.seconds = Limit, .once = false}) == ErrorCode::None);
+    scene.Frame(Limit * 0.6);
+    CHECK(scene.Confirm() == 1 && scene.Noted("chosen"));
+    const uint32 aims = scene.Calls(TestTargetCall::Aim);
+    scene.TheWorld().SetPaused(true);
+    scene.Frame(Limit);
+    CHECK(scene.Noted("") && scene.Calls(TestTargetCall::Aim) == aims);
+    scene.TheWorld().SetPaused(false);
+    scene.Frame(Limit * 0.6);
+    CHECK(scene.Noted("late") && scene.IsGone(scene.aim));
+}
+
+// 수치를 계산하는 가운데에는 고르지도 그만두지도 않는다.
+TEST(WaitTargetsTask_IgnoresAnswersInsideACalculation) {
+    TargetingScene scene;
+    const ObjectHandle other = scene.world.MakeWith<ability_test::TestVitalsSet>();
+    ability_test::TestVitalsSet& vitals = scene.world.Attached<ability_test::TestVitalsSet>(other);
+    REQUIRE(scene.Aim({}) == ErrorCode::None);
+    vitals.hookData = &scene;
+    vitals.clampHook = [](const ability_test::TestVitalsSet& set, const AttributeKey&) noexcept {
+        TargetingScene& asked = *static_cast<TargetingScene*>(set.hookData);
+        asked.Aimer().SubmitTargets();
+        asked.Aimer().CancelTargets();
+    };
+    const ability_test::VitalKeys keys;
+    REQUIRE(scene.world.Abilities(other).SetAttributeBase(keys.health, 40.0f));
+    vitals.clampHook = nullptr;
+    CHECK(scene.Noted("") && scene.Aimer().IsTargeting());
+    CHECK(scene.Confirm() == 1 && scene.Noted("chosen"));
+}
+
 // 고르는 가운데 또 고르기를 되풀이하지 않는다.
 TEST(WaitTargetsTask_DoesNotChooseInsideAChoice) {
     TargetingScene scene;

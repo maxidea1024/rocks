@@ -4,6 +4,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Debug/DebugDraw.h>
 #include <World/Physics/WorldCollision.h>
@@ -29,17 +30,28 @@ TargetRadiusActor::TargetRadiusActor(Allocator& allocator) noexcept
 TargetRadiusActor::~TargetRadiusActor() noexcept {
 }
 
+Result<void> TargetRadiusActor::CheckSettings() const noexcept {
+    return math::IsFinite(radius) && radius >= 0.0
+               ? AbilityTargetActor::CheckSettings()
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
 void TargetRadiusActor::OnAim() noexcept {
+    center_ = SourceTransform().translation;
     if (debugDraw) {
-        DrawDebugSphere(GetWorld(), SourceTransform().translation, static_cast<float>(radius),
-                        AreaSegments, Color::Green());
+        DrawDebugSphere(GetWorld(), center_, static_cast<float>(radius), AreaSegments,
+                        Color::Green());
     }
+}
+
+Vec3d TargetRadiusActor::AimLocation() const noexcept {
+    return center_;
 }
 
 Result<void> TargetRadiusActor::CollectTargets(AbilityTargetData& targets) noexcept {
     World& world = GetWorld();
     Allocator& allocator = world.Objects().ObjectAllocator();
-    const Vec3d center = SourceTransform().translation;
+    const Vec3d center = center_;
     const uint64 types = pawnsOnly ? CollisionObjectTypeBit(CollisionChannel::Pawn)
                                    : AllObjectTypes(world.CollisionProfiles());
     Array<OverlapResult> overlaps(allocator);

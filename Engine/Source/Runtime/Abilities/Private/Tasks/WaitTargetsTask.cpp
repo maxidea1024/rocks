@@ -1,10 +1,12 @@
 #include "../AbilitySystemAccess.h"
 #include "../AbilitySystemState.h"
+#include "../AttributeSolver.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/AbilityTargetActor.generated.h>
 #include <Abilities/Tasks/WaitTargetsTask.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
@@ -36,7 +38,8 @@ Result<void> WaitTargetsTask::Prepare() noexcept {
     const AbilitySystemComponent& abilities = *AbilitySystem();
     World& world = abilities.GetWorld();
     avatar_ = abilities.AvatarActor();
-    if (!world.GetActorState(avatar_)) {
+    system_ = abilities.Handle();
+    if (!world.GetActorState(avatar_) || world.IsPendingDestroy(avatar_)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -100,7 +103,7 @@ Result<void> WaitTargetsTask::TakeActor(World& world) noexcept {
     return world.With<AbilityTargetActor>(
         actor_, [](const AbilityTargetActor& actor) noexcept -> Result<void> {
             return actor.IsTargeting() ? Result<void>::Failure(ErrorCode::Busy)
-                                       : actor.CheckFilter();
+                                       : actor.CheckSettings();
         });
 }
 
@@ -113,7 +116,9 @@ Result<void> WaitTargetsTask::SpawnActor(World& world, const Preparation& prepar
         avatar_, [](const Actor& avatar) noexcept { return avatar.ActorLocation(); });
     SpawnParams params = SpawnParams::At(
         Transform(Quatd::Identity(), place ? place.Value() : Vec3d::Zero(), Vec3d::One()));
-    params.owner = OwnerActor();
+    // 떠나는 Actor는 소유자가 되지 못한다.
+    const ObjectHandle owner = OwnerActor();
+    params.owner = world.IsPendingDestroy(owner) ? ObjectHandle{} : owner;
     params.instigator = avatar_;
     const auto actor = world.SpawnActorDeferred(options_.type.Id(), params);
     if (!actor) {
@@ -134,13 +139,25 @@ Result<void> WaitTargetsTask::SpawnActor(World& world, const Preparation& prepar
     }
 
     return world.With<AbilityTargetActor>(
-        actor_, [](const AbilityTargetActor& actor) noexcept { return actor.CheckFilter(); });
+        actor_, [](const AbilityTargetActor& actor) noexcept { return actor.CheckSettings(); });
 }
 
 void WaitTargetsTask::Activate() noexcept {
     AbilityTask::Activate();
+    World& world = GetWorld();
+    // 만드는 동안 스스로 다른 조준을 시작했을 수 있다.
+    const auto taken = world.With<AbilityTargetActor>(
+        actor_, [](const AbilityTargetActor& actor) noexcept { return actor.IsTargeting(); });
+    if (taken && taken.Value()) {
+        Log::Error(LogAbilities,
+                   "The target actor of actor {Avatar} already targets for another task",
+                   world.GetEntityId(avatar_));
+        Finish(TargetAnswer::Cancelled);
+        return;
+    }
+
     targeting_ = true;
-    const auto started = GetWorld().With<AbilityTargetActor>(
+    const auto started = world.With<AbilityTargetActor>(
         actor_, [&](AbilityTargetActor& actor) noexcept { actor.StartTargeting(*this); });
     if (!started) {
         // 만드는 동안 스스로 사라졌다.
@@ -181,7 +198,8 @@ bool WaitTargetsTask::KeepAiming() noexcept {
 }
 
 void WaitTargetsTask::Submit() noexcept {
-    if (!targeting_ || choosing_) {
+    // 계산 안에서는 답을 들을 함수를 부르지 못한다.
+    if (!targeting_ || choosing_ || detail::AttributeSolver::IsSolving()) {
         return;
     }
 
@@ -212,7 +230,7 @@ void WaitTargetsTask::Submit() noexcept {
 }
 
 void WaitTargetsTask::Cancel() noexcept {
-    if (targeting_) {
+    if (targeting_ && !detail::AttributeSolver::IsSolving()) {
         Finish(TargetAnswer::Cancelled);
     }
 }
@@ -225,11 +243,6 @@ void WaitTargetsTask::LoseActor() noexcept {
     if (!answered_) {
         (void)SetTimer(0.0);
     }
-}
-
-ObjectHandle WaitTargetsTask::System() const noexcept {
-    const AbilitySystemComponent* const system = AbilitySystem();
-    return system != nullptr ? system->Handle() : ObjectHandle{};
 }
 
 void WaitTargetsTask::Finish(TargetAnswer answer, const AbilityTargetData* targets) noexcept {

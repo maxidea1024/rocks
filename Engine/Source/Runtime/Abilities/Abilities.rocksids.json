@@ -360,6 +360,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityTargetActor::base",
+      "id": "d06b8be5338d4b9baff26e1349b7e821",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityTargetActor::debugDraw",
       "id": "e7b9a1c8293b4dbb83a00b760e745cbd",
       "aliases": [],
@@ -369,6 +376,20 @@
       "kind": "field",
       "name": "rocks::AbilityTargetActor::filter",
       "id": "7875dac27d5e4fb7a785d136eb67b38c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetActor::reticleClass",
+      "id": "cc66148945e24c00a14996e6b592b1a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetActor::reticleScale",
+      "id": "7b4386071011488b8384097f2cca1139",
       "aliases": [],
       "retired": false
     },
@@ -1151,6 +1172,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TargetGroundActor::collisionHeight",
+      "id": "2f19064d5ef0445f8b440c4b41c57291",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetGroundActor::collisionRadius",
+      "id": "351dfd693256443d9c32a9297667e168",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetGroundActor::maxSlope",
+      "id": "e0b578815eed4389a4bcc5014589ad7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetPlacementActor::blockedMaterial",
+      "id": "3e5264a321ad4ffcb14e33cd026397ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetPlacementActor::placedClass",
+      "id": "8d13e7ac02874920b76f50e862c5692a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetPlacementActor::previewMaterial",
+      "id": "084c3752e2a640bdb775e45200fe8573",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetPlacementActor::rotation",
+      "id": "78d222c7be7f415697adab6b200d9f53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetRadiusActor::pawnsOnly",
       "id": "28b78debcd284fe78d863ea9956b325b",
       "aliases": [],
@@ -1160,6 +1230,27 @@
       "kind": "field",
       "name": "rocks::TargetRadiusActor::radius",
       "id": "9cb09a34b4774757b51684d42a23f1fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetReticle::base",
+      "id": "423848961d4444deac08fc812d10484a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetReticle::facing",
+      "id": "e77049833d784dc1b0714448217db4cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetReticle::snapToActor",
+      "id": "e3685a0339b24043863254c547275a2e",
       "aliases": [],
       "retired": false
     },
@@ -1669,8 +1760,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TargetGroundActor",
+      "id": "60d098775fb2499ca751089baa1d18b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TargetPlacementActor",
+      "id": "ce0eeff50cda47f383b8360f1d0c8933",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TargetRadiusActor",
       "id": "7873eb2630334eb08d5c0c7637daff96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TargetReticle",
+      "id": "10118943aeac41389002aa16bab2a758",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TargetReticleFacing",
+      "id": "ebd2edfea8414e0482ef08c16a4d69b3",
       "aliases": [],
       "retired": false
     },

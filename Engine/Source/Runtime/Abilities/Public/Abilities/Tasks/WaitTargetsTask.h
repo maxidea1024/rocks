@@ -6,6 +6,7 @@
 #include <Abilities/AbilityWatchHandle.h>
 #include <Abilities/TargetAnswer.h>
 #include <Abilities/TargetConfirm.h>
+#include <Base/InitializerList.h>
 #include <Core/Function.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -57,9 +58,10 @@ public:
     //
     // 오류: type과 actor를 둘 다 정했거나 정하지 않았거나, 음수나 유한하지 않은 seconds거나, once를
     // 끈 Instant거나, 조준 Actor의 클래스가 아닌 type이나 filter.requiredClass면 InvalidArgument,
-    // 등록되지 않은 클래스거나 몸이 없으면 NotFound. actor가 조준 Actor가 아니면 TypeMismatch, 이미
-    // 조준하고 있으면 Busy, 아직 다 만들지 않았으면 NotReady, 없애기로 했으면 Destroyed, 사라졌으면
-    // StaleHandle. prepare의 오류, World::SpawnActor의 오류, 나머지는 AbilityTask::StartNew와 같다.
+    // 등록되지 않은 클래스거나 몸이 없거나 떠나는 가운데면 NotFound. actor가 조준 Actor가 아니면
+    // TypeMismatch, 이미 조준하고 있으면 Busy, 아직 다 만들지 않았으면 NotReady, 없애기로 했으면
+    // Destroyed, 사라졌거나 Actor가 아니면 StaleHandle. 조준 Actor의 CheckSettings와 prepare의
+    // 오류, World::SpawnActor의 오류, 나머지는 AbilityTask::StartNew와 같다.
     template <class Prepare, class Call>
     static Result<SharedPtr<WaitTargetsTask>> Start(Ability& ability, const Options& options,
                                                     Prepare&& prepare, Call&& function) noexcept {
@@ -119,7 +121,9 @@ private:
     // 조준 Actor가 사라졌다. 다음 프레임에 취소한다. Actor를 정리하는 가운데 게임의 함수를 부르지
     // 않기 위해서다.
     void LoseActor() noexcept;
-    ObjectHandle System() const noexcept;
+    ObjectHandle System() const noexcept {
+        return system_;
+    }
 
     void Finish(TargetAnswer answer, const AbilityTargetData* targets = nullptr) noexcept;
     void StopTargeting(World& world) noexcept;
@@ -131,6 +135,8 @@ private:
     Preparation preparation_;
     AbilityWatchHandle watch_;
     ObjectHandle avatar_{};
+    // 능력을 가진 AbilitySystemComponent다. 능력이 끝나는 가운데도 조준 Actor가 본다.
+    ObjectHandle system_{};
     ObjectHandle actor_{};
     // actor_를 이 task가 만들었으면 그 World다. 아니면 null이다.
     World* spawnWorld_ = nullptr;
