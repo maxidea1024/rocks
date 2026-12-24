@@ -1,4 +1,4 @@
-#include <AnimationRuntime/Composition/AnimationCompositionHandle.h>
+#include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Platform/Atomics.h>
 
 namespace rocks {

@@ -1,12 +1,12 @@
 #pragma once
 
 #include <Animation/AnimationClip.h>
+#include <Animation/Composition/AnimationCompositionHandle.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
 #include <AnimationRuntime/ClipEventDispatch.h>
 #include <AnimationRuntime/ClipEventHit.h>
 #include <AnimationRuntime/ClipEventStateTracker.h>
-#include <AnimationRuntime/Composition/AnimationCompositionHandle.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/QueuedClipEvent.h>

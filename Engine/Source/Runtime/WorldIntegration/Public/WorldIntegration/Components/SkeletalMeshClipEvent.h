@@ -1,6 +1,6 @@
 #pragma once
 
-#include <AnimationRuntime/Composition/AnimationCompositionHandle.h>
+#include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Base/Types.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
@@ -40,7 +40,7 @@ struct SkeletalMeshClipEvent {
     // 컴포지션의 즉시 이벤트인지다(Docs/Design/AnimationComposition 8.2절).
     ROCKS_PROPERTY() bool immediate = false;
     // 이벤트를 낸 컴포지션 재생이다. 단일 클립의 이벤트면 null이다.
-    ROCKS_NATIVE() AnimationCompositionHandle composition;
+    ROCKS_PROPERTY() AnimationCompositionHandle composition;
 };
 
 } // namespace rocks

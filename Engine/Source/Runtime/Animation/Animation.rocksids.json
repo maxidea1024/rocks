@@ -213,6 +213,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationCompositionHandle::id",
+      "id": "9faa569fcfa14a3b85c458d2a0d871b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationCompositionSection::name",
       "id": "b85578dce3694170b9a4d10deb4d8fb1",
       "aliases": [],
@@ -884,6 +891,13 @@
       "kind": "type",
       "name": "rocks::AnimationCompositionBlend",
       "id": "d6bfd585357044cdb99d6d54e1a2807c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationCompositionHandle",
+      "id": "1bc7ca946dae43c6b9e3f7f7a16ddcf0",
       "aliases": [],
       "retired": false
     },

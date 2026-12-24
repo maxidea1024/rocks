@@ -10,6 +10,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationCompositionChange::handle",
+      "id": "d516342bb9b14339acc24f7cb179ae1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationCompositionChange::interrupted",
       "id": "d07c494f5f2d403dab0e22bc55ab2c94",
       "aliases": [],
@@ -376,6 +383,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshActor::shouldDoAnimNotifies_",
       "id": "9586817e699644e38f8b672e0ee6f87e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClipEvent::composition",
+      "id": "57a605ab5ec74f0d9e4203d699e60649",
       "aliases": [],
       "retired": false
     },

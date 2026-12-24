@@ -1,6 +1,6 @@
 #pragma once
 
-#include <AnimationRuntime/Composition/AnimationCompositionHandle.h>
+#include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
@@ -35,7 +35,7 @@ struct AnimationCompositionChange {
     ROCKS_PROPERTY()
     AnimationCompositionNotStartedReason reason = AnimationCompositionNotStartedReason::None;
     // 통지의 재생이다.
-    ROCKS_NATIVE() AnimationCompositionHandle handle;
+    ROCKS_PROPERTY() AnimationCompositionHandle handle;
 };
 
 } // namespace rocks

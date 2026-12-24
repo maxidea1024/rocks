@@ -1,7 +1,7 @@
 #pragma once
 
+#include <Animation/Composition/AnimationCompositionHandle.h>
 #include <AnimationRuntime/Composition/AnimationCompositionBinding.h>
-#include <AnimationRuntime/Composition/AnimationCompositionHandle.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayBlend.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlaySettings.h>
