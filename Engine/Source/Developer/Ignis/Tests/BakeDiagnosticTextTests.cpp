@@ -3,6 +3,7 @@
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Ignis/BakeDiagnosticText.h>
+#include <IgnisCore/Volume/BakeVolumeGrid.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
@@ -84,6 +85,20 @@ TEST(BakeDiagnosticText_FillsArguments) {
     CHECK(ShowsAs(diagnostic, "The level could not be split into streaming cells (CorruptData), so "
                               "its cells share lightmap textures and use more memory. Fix the "
                               "errors in the log and build lighting again."));
+
+    diagnostic.code = IgnisDiagnosticCode::VolumeBricksDropped;
+    diagnostic.detail = 12;
+    diagnostic.values[0] = 7600;
+    diagnostic.values[1] = 30;
+    CHECK(ShowsAs(diagnostic, "Volume lightmap bricks were dropped to stay inside the 30 MiB "
+                              "memory limit (dropped: 12, kept: 7600)."));
+
+    diagnostic.code = IgnisDiagnosticCode::VolumeCellSizeIncreased;
+    diagnostic.detail = static_cast<uint64>(ignis::BakeVolumeGrowth::Index);
+    diagnostic.values[0] = 200;
+    diagnostic.values[1] = 400;
+    CHECK(ShowsAs(diagnostic, "The level is too large for a volume lightmap with 200 cm cells, so "
+                              "400 cm cells were used. Make the importance volumes smaller."));
 }
 
 } // namespace rocks::bake_diagnostic_text_tests

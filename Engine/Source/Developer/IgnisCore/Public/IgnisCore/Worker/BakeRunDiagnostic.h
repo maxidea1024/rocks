@@ -21,7 +21,9 @@ inline constexpr uint32 NoBakeAllocation = NumericLimits<uint32>::Max();
 //   IGN019   거절한 때의 사용량(byte)    더 달라고 한 양, 상한(byte)
 //   IGN020   버린 표본 수                끝낸 표본 수
 //   IGN022   층이 넘친 광선 수           -
+//   IGN024   거둔 벽돌 수                남은 벽돌 수, 상한(MiB)
 //   IGN025   BakeUnitFileField           다시 계산하는 단위 수
+//   IGN042   BakeVolumeGrowth            설정한 셀 크기, 쓴 셀 크기(cm)
 struct BakeRunDiagnostic {
     friend constexpr bool operator==(const BakeRunDiagnostic&,
                                      const BakeRunDiagnostic&) noexcept = default;

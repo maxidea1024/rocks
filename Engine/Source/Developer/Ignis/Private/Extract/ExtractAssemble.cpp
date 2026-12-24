@@ -1,4 +1,5 @@
 #include "../Fingerprint/BakeFingerprints.h"
+#include "BakeTargetLevelLess.h"
 #include "ExtractState.h"
 
 #include <Base/NumericLimits.h>
@@ -161,6 +162,51 @@ Result<void> AddAllocationObject(ExtractState& state, ObjectHandle component, ui
 }
 
 // 메시·인스턴스·할당·머티리얼 조합을 채운다.
+// 순회한 Level에 번호를 준다: 주 Level이 0이고 나머지는 1부터 (에셋 id, 인스턴스 Guid) 순이다.
+// 결과를 게시할 번호를 scene.bakedLevels에 담는다.
+Result<void> NumberLevels(const ExtractState& state, BakeExtractResult& out) noexcept {
+    BakeTargetLevel main;
+    for (const TargetLevelRecord& record : state.levels) {
+        main = record.main ? record.target : main;
+    }
+
+    if (!out.levels.TryReserve(state.levels.Size() + 1)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    (void)out.levels.TryPushBack(main);
+    for (const TargetLevelRecord& record : state.levels) {
+        // 저장하지 않은 Level은 여럿이어도 대상이 같다.
+        if (!out.levels.Contains(record.target)) {
+            (void)out.levels.TryPushBack(record.target);
+        }
+    }
+
+    algo::Sort(out.levels.View().Slice(1, out.levels.Size() - 1), BakeTargetLevelLess);
+    for (uint32 number = 0; number < out.levels.Size(); ++number) {
+        bool isBaked = false;
+        for (const TargetLevelRecord& record : state.levels) {
+            isBaked = isBaked || (record.inBuildSet && record.target == out.levels[number]);
+        }
+
+        if (isBaked && !out.scene.bakedLevels.TryPushBack(number)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// NumberLevels가 준 번호다. 인스턴스는 순회한 Level의 것이므로 늘 있다.
+uint32 LevelNumberOf(const BakeExtractResult& out, const BakeTargetLevel& level) noexcept {
+    if (level == out.levels[0]) {
+        return 0;
+    }
+
+    const Span<const BakeTargetLevel> others = out.levels.View().Slice(1, out.levels.Size() - 1);
+    return static_cast<uint32>(algo::LowerBound(others, level, BakeTargetLevelLess)) + 1;
+}
+
 Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noexcept {
     BakeScene& scene = out.scene;
     Allocator& allocator = state.allocator;
@@ -307,6 +353,8 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         instance.flags = record.flags;
         instance.diffuseBoost = component.diffuseBoost;
         instance.emissiveBoost = component.emissiveBoost;
+        instance.level = LevelNumberOf(out, component.level);
+        instance.lightmapResolution = record.receivableResolution;
         for (const MeshBuildSection& section : mesh.lods[record.lod].sections) {
             if (auto pushed = scene.instanceMaterials.TryPushBack(
                     comboOf(SectionMaterial(component, mesh, section.materialIndex)));
@@ -577,6 +625,10 @@ bool HasError(const ExtractState& state) noexcept {
 Result<void> AssembleScene(ExtractState& state, BakeExtractResult& out) noexcept {
     out.scene.settings = state.settings;
     out.scene.origin = extract_assemble::OriginOf(state);
+    if (auto levels = extract_assemble::NumberLevels(state, out); !levels) {
+        return levels;
+    }
+
     if (auto instances = extract_assemble::AssembleInstances(state, out); !instances) {
         return instances;
     }

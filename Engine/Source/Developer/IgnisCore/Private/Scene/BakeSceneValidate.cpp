@@ -336,10 +336,17 @@ Result<void> ValidateBakeScene(const BakeScene& scene) noexcept {
 
         nextMaterial += scene.meshes[instance.mesh].sections.Size();
 
-        // 인스턴스가 가리키는 할당은 그 인스턴스를 가리킨다.
+        // 인스턴스가 가리키는 할당은 그 인스턴스를 가리키고 해상도가 같다.
         if (instance.allocation != BakeNoAllocation &&
             (instance.allocation >= allocationCount ||
-             scene.allocations[instance.allocation].instance != index)) {
+             scene.allocations[instance.allocation].instance != index ||
+             scene.allocations[instance.allocation].resolution != instance.lightmapResolution)) {
+            return bake_scene_validate::Invalid();
+        }
+    }
+
+    for (usize index = 1; index < scene.bakedLevels.Size(); ++index) {
+        if (scene.bakedLevels[index - 1] >= scene.bakedLevels[index]) {
             return bake_scene_validate::Invalid();
         }
     }

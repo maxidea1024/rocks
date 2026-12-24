@@ -33,6 +33,9 @@ inline constexpr uint32 BakeSceneChunkSchemaVersion = 1;
 // Settings chunk의 schema 판이다(IG7a — supportLowQualityLightmaps를 더했다, Docs/Design/Ignis
 // 14.15.3절).
 inline constexpr uint32 BakeSceneSettingsSchemaVersion = 2;
+// Instances chunk의 schema 판이다(IG8a — level·lightmapResolution과 bakedLevels를 더했다,
+// Docs/Design/Ignis 14.18.4절).
+inline constexpr uint32 BakeSceneInstancesSchemaVersion = 2;
 // Lights chunk의 schema 판이다(IG7a — uniformPenumbraSize를 더했다, Docs/Design/Ignis 14.15.7절).
 inline constexpr uint32 BakeSceneLightsSchemaVersion = 5;
 // StationaryChannels chunk의 schema 판이다(IG6a — 광원마다 채널 하나를 담는다).

@@ -50,6 +50,7 @@ public:
         scene.settings.maxBounces = 3;
         BakeInstance& floor = scene.instances[Floor];
         floor.allocation = 0;
+        floor.lightmapResolution = Resolution;
         if (isTwoSided) {
             floor.flags |= BakeInstanceFlagBit(BakeInstanceFlags::UseTwoSidedLighting);
         }

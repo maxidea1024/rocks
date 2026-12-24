@@ -840,12 +840,28 @@ TEST(BakeFingerprint_PublishLevels) {
     CHECK(hasOnly(mainOnly, true));
     CHECK(SameArray(mainOnly.bakedLevels, whole.bakedLevels));
 
+    // Level 번호는 주 Level이 0이고 나머지는 (에셋 id, 인스턴스 Guid) 순이다. 굽기 집합과 관계없이
+    // 같고, 게시할 번호만 다르다. 저장한 적 없는 Level이 1이다.
+    REQUIRE(whole.levels.Size() == 4);
+    CHECK((whole.levels[0] == BakeTargetLevel{MainLevelAsset, Guid{}}));
+    CHECK(whole.levels[1] == BakeTargetLevel{});
+    CHECK((whole.levels[2] == BakeTargetLevel{SubLevelAsset, Guid{}}));
+    CHECK((whole.levels[3] == BakeTargetLevel{SubLevelAsset, FirstPlacement}));
+    CHECK(whole.levels == mainOnly.levels);
+    REQUIRE(mainOnly.scene.bakedLevels.Size() == 2);
+    CHECK((mainOnly.scene.bakedLevels[0] == 0 && mainOnly.scene.bakedLevels[1] == 3));
+    for (usize index = 0; index < whole.scene.instances.Size(); ++index) {
+        CHECK(whole.levels[whole.scene.instances[index].level] == whole.instanceLevels[index]);
+    }
+
     const ObjectHandle onlySub[] = {subLevel};
     BakeExtractResult subOnly;
     REQUIRE(extract(onlySub, subOnly) == ErrorCode::None);
     CHECK(subOnly.mainLevel == MainLevelAsset);
     REQUIRE(subOnly.publishLevels.Size() == 1);
     CHECK(subOnly.publishLevels[0] == SubLevelAsset);
+    REQUIRE(subOnly.scene.bakedLevels.Size() == 1);
+    CHECK(subOnly.scene.bakedLevels[0] == 2);
     CHECK(hasOnly(subOnly, false));
     CHECK(mainOnly.scene.allocations.Size() + subOnly.scene.allocations.Size() ==
           whole.scene.allocations.Size());

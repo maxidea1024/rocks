@@ -3,12 +3,14 @@
 #include <Core/Error.h>
 #include <Ignis/BakeDiagnosticText.h>
 #include <IgnisCore/Backend/BakeUnitFileField.h>
+#include <IgnisCore/Volume/BakeVolumeGrid.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <Localization/Loc.h>
 #include <MaterialCompiler/MaterialIrOp.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
 #include "../Extract/BakeDiagnosticDetail.h"
+#include "../Lightmap/BakeVolumeMismatch.h"
 #include "../Material/BakeMaterialScan.h"
 #include "CheckPublishLevels.h"
 
@@ -372,6 +374,40 @@ Text StreamingCellsText(const BakeDiagnostic& diagnostic) noexcept {
     return Text::Format(pattern, {{"Error", ErrorText(diagnostic.detail)}});
 }
 
+Text VolumeCellSizeText(const BakeDiagnostic& diagnostic) noexcept {
+    const Text pattern =
+        static_cast<ignis::BakeVolumeGrowth>(diagnostic.detail) == ignis::BakeVolumeGrowth::Memory
+            ? Loc("Ignis.Diagnostic.VolumeCellSizeMemory",
+                  "A volume lightmap with {Configured} cm cells does not fit in its memory limit, "
+                  "so {Used} cm cells were used. Raise the limit or make the importance volumes "
+                  "smaller.")
+            : Loc("Ignis.Diagnostic.VolumeCellSizeIndex",
+                  "The level is too large for a volume lightmap with {Configured} cm cells, so "
+                  "{Used} cm cells were used. Make the importance volumes smaller.");
+    return Text::Format(pattern,
+                        {{"Configured", diagnostic.values[0]}, {"Used", diagnostic.values[1]}});
+}
+
+Text VolumeMismatchText(uint64 detail) noexcept {
+    switch (static_cast<BakeVolumeMismatch>(detail)) {
+    case BakeVolumeMismatch::NeighborBricks:
+        return Loc("Ignis.Diagnostic.VolumeNeighborBricks",
+                   "The volume lightmap of the main level is older than this level's, so seams can "
+                   "show between them. Build lighting for both levels together.");
+    case BakeVolumeMismatch::StalePart:
+        return Loc("Ignis.Diagnostic.VolumeStalePart",
+                   "The volume lightmap of the main level changed shape, so the one baked for this "
+                   "level is not used. Build lighting for both levels together.");
+    case BakeVolumeMismatch::Grid:
+        break;
+    }
+
+    return Loc(
+        "Ignis.Diagnostic.VolumeGridMismatch",
+        "The volume lightmap of this level does not fit the one of the main level, so it was "
+        "not saved. Build lighting for both levels together.");
+}
+
 Text SamplesText(const BakeDiagnostic& diagnostic) noexcept {
     // 하늘 capture의 진단은 끝낸 표본 수를 담지 않는다.
     if (diagnostic.values[0] == 0) {
@@ -506,9 +542,11 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
         return TextureSourceText(detail);
     case IgnisDiagnosticCode::VolumeBricksDropped: {
         const Text pattern = Loc("Ignis.Diagnostic.BricksDropped",
-                                 "Volume lightmap bricks were dropped to stay inside the memory "
-                                 "limit (count: {Count}).");
-        return Text::Format(pattern, {{"Count", detail}});
+                                 "Volume lightmap bricks were dropped to stay inside the {Limit} "
+                                 "MiB memory limit (dropped: {Count}, kept: {Kept}).");
+        return Text::Format(
+            pattern,
+            {{"Limit", diagnostic.values[1]}, {"Count", detail}, {"Kept", diagnostic.values[0]}});
     }
 
     case IgnisDiagnosticCode::ResumeNotPossible: {
@@ -564,6 +602,10 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
         return PublishText(diagnostic);
     case IgnisDiagnosticCode::StreamingCellsUnavailable:
         return StreamingCellsText(diagnostic);
+    case IgnisDiagnosticCode::VolumeCellSizeIncreased:
+        return VolumeCellSizeText(diagnostic);
+    case IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel:
+        return VolumeMismatchText(detail);
     }
 
     const Text pattern = Loc("Ignis.Diagnostic.Unknown", "Unknown light bake diagnostic {Code}.");

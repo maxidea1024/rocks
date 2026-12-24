@@ -71,6 +71,7 @@ public:
         BakeScene& scene = builder_.Scene();
         BakeInstance& target = scene.instances[instance];
         target.allocation = static_cast<uint32>(scene.allocations.Size());
+        target.lightmapResolution = resolution;
         if (isTwoSided) {
             target.flags |= BakeInstanceFlagBit(BakeInstanceFlags::UseTwoSidedLighting);
         }

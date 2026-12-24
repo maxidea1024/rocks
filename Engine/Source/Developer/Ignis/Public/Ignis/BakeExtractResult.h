@@ -40,6 +40,8 @@ namespace rocks {
 // - mainLevel: 주 Level의 에셋 id다. Level 인스턴스의 결과는 이 Level의 자료에 넣는다(9.6절).
 // - publishLevels: 결과를 게시할 Level의 에셋 id다(id 순). 굽기 집합에 든 Level이고 Level
 //   인스턴스는 없다. 저장하지 않은 Level은 빈 id로 들어간다.
+// - levels: BakeInstance::level 번호마다의 대상 Level이다. 0이 주 Level이고 나머지는 (에셋 id,
+//   인스턴스 Guid) 순이다. status가 Disabled면 빈다.
 //
 // 예:
 //   BakeExtractResult result;
@@ -69,6 +71,7 @@ struct ROCKS_IGNIS_API BakeExtractResult {
     Array<Guid> bakedLevelInstances;
     AssetId mainLevel;
     Array<AssetId> publishLevels;
+    Array<BakeTargetLevel> levels;
 };
 
 } // namespace rocks

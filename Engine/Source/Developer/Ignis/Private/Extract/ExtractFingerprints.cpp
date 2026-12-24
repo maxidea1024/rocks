@@ -1,4 +1,5 @@
 #include "../Fingerprint/BakeFingerprints.h"
+#include "BakeTargetLevelLess.h"
 #include "ExtractState.h"
 #include "ExtractSurfaceKeys.h"
 
@@ -30,14 +31,6 @@ struct LevelGroup {
     NuggetKeyWriter writer;
     ContentHash digest{};
 };
-
-bool TargetLess(const BakeTargetLevel& left, const BakeTargetLevel& right) noexcept {
-    if (!(left.level == right.level)) {
-        return GuidLess(left.level.value, right.level.value);
-    }
-
-    return GuidLess(left.levelInstance, right.levelInstance);
-}
 
 template <typename T>
 void WriteArray(NuggetKeyWriter& writer, const Array<T>& values) noexcept {
@@ -263,7 +256,7 @@ private:
     Result<void> MakeGroups() noexcept {
         algo::Sort(state_.levels.View(),
                    [](const TargetLevelRecord& left, const TargetLevelRecord& right) noexcept {
-                       return TargetLess(left.target, right.target);
+                       return BakeTargetLevelLess(left.target, right.target);
                    });
         for (const TargetLevelRecord& level : state_.levels) {
             if (!groups_.IsEmpty() && groups_[groups_.Size() - 1]->target == level.target) {
@@ -293,7 +286,7 @@ private:
         const usize at = algo::LowerBound(
             groups_.View(), target,
             [](const UniquePtr<LevelGroup>& group, const BakeTargetLevel& key) noexcept {
-                return TargetLess(group->target, key);
+                return BakeTargetLevelLess(group->target, key);
             });
         return groups_[at]->writer;
     }

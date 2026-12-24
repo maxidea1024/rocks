@@ -345,7 +345,7 @@ private:
 
 // 원소마다 적어도 이만큼 byte가 있다(개수 검사용 — 실제보다 작거나 같다).
 constexpr usize MeshMinBytes = 16 + 4 + 8 * 8;
-constexpr usize InstanceMinBytes = 16 + 4 * 4 + 12 * 4 + 4 * 4;
+constexpr usize InstanceMinBytes = 16 + 4 * 4 + 12 * 4 + 6 * 4;
 constexpr usize AllocationMinBytes = 12;
 constexpr usize MaterialComboMinBytes = 16 + ContentHash::Bytes + 1;
 constexpr usize LightMinBytes = 16 + 2;
@@ -476,11 +476,18 @@ void EncodeInstances(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
         encoder.F32(instance.diffuseBoost);
         encoder.F32(instance.emissiveBoost);
         encoder.U32(instance.allocation);
+        encoder.U32(instance.level);
+        encoder.U32(instance.lightmapResolution);
     }
 
     encoder.Count(scene.instanceMaterials.Size());
     for (const uint32 combo : scene.instanceMaterials) {
         encoder.U32(combo);
+    }
+
+    encoder.Count(scene.bakedLevels.Size());
+    for (const uint32 level : scene.bakedLevels) {
+        encoder.U32(level);
     }
 }
 
@@ -497,9 +504,12 @@ void DecodeInstances(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         instance.diffuseBoost = decoder.F32();
         instance.emissiveBoost = decoder.F32();
         instance.allocation = decoder.U32();
+        instance.level = decoder.U32();
+        instance.lightmapResolution = decoder.U32();
         return instance;
     });
     decoder.Elements(scene.instanceMaterials, 4, [&]() noexcept { return decoder.U32(); });
+    decoder.Elements(scene.bakedLevels, 4, [&]() noexcept { return decoder.U32(); });
 }
 
 void EncodeAllocations(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
@@ -834,6 +844,8 @@ uint32 SchemaOf(BakeSceneChunk kind) noexcept {
     switch (kind) {
     case BakeSceneChunk::Settings:
         return BakeSceneSettingsSchemaVersion;
+    case BakeSceneChunk::Instances:
+        return BakeSceneInstancesSchemaVersion;
     case BakeSceneChunk::Lights:
         return BakeSceneLightsSchemaVersion;
     case BakeSceneChunk::MaterialCombos:
