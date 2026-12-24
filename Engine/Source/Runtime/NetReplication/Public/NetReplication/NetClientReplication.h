@@ -93,8 +93,8 @@ struct NetClientReplicationDesc {
 // frame이 끝나면 객체에 옮긴다. 상대가 보낸 bit는 모두 믿지 않는다.
 //
 // Registry의 소유 스레드에서만 쓴다. registry·host·table은 이것보다 오래 살아야 한다. 받은 이름은
-// Registry의 이름 표에 넣는다. 넘겨받는 context의 references는 보지 않는다. host의 함수와 필드 통지를
-// 받은 코드에서는 이 클래스의 바꾸는 함수를 부르지 않는다.
+// Registry의 이름 표에 넣는다. 넘겨받는 context의 references는 보지 않는다. host의 함수와 필드
+// 통지를 받은 코드에서는 이 클래스의 바꾸는 함수를 부르지 않는다.
 //
 // 사용 예:
 //   NetClientReplication replication(registry, access, host, table, {});
