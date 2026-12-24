@@ -1,0 +1,196 @@
+#include <Renderer/PolyteViewGpu.h>
+
+#include <Renderer/PolyteGpu.h>
+#include <Renderer/PolyteSectionTable.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/SceneGpuFrame.h>
+#include <Renderer/SceneTableBuffer.h>
+#include <RendererShaders/RendererShaderParameters.h>
+
+namespace rocks::render {
+
+namespace polyte_view {
+
+PolyteCullView CullViewOf(const PolyteViewInputs& inputs) noexcept {
+    const ViewConstants& constants = *inputs.view;
+    const IntVec2 hzbSize = HzbSizeFor(inputs.renderSize);
+    PolyteCullView view;
+    view.current.translatedToClip = constants.translatedWorldToClip;
+    view.current.viewToClip = constants.viewToClip;
+    view.current.positionHigh = constants.cameraPositionHigh;
+    view.current.positionLow = constants.cameraPositionLow;
+    view.current.viewSize = inputs.renderSize;
+    view.current.hzbSize = hzbSize;
+    view.current.hzbMips = HzbMipCountFor(hzbSize);
+    view.previous = view.current;
+    view.previous.translatedToClip = constants.prevTranslatedWorldToClip;
+    view.previous.viewToClip = constants.prevViewToClip;
+    view.previous.positionHigh = constants.prevCameraPositionHigh;
+    view.previous.positionLow = constants.prevCameraPositionLow;
+    view.forward = inputs.forward;
+    view.nearPlane = constants.nearPlane;
+    view.occlusion = !inputs.previousHzb.IsNull();
+    return view;
+}
+
+} // namespace polyte_view
+
+Result<GraphBufferView> UploadPolyteSections(const SceneGpuFrame& frame, Allocator& allocator,
+                                             SceneTableBuffer& buffer,
+                                             PolyteSectionTable& table) noexcept {
+    const Span<const uint32> states = table.States();
+    if (states.IsEmpty()) {
+        return Result<GraphBufferView>::Success(GraphBufferView{});
+    }
+
+    SceneTableContents contents;
+    contents.bytes = AsBytes(states);
+    contents.dirty = table.DirtyRanges();
+    contents.strideBytes = sizeof(uint32);
+    contents.format = graphics::PixelFormat::R32Uint;
+    contents.name = PolyteSectionsLabel;
+    if (auto updated = buffer.Update(frame, allocator, contents); !updated) {
+        return Result<GraphBufferView>::Failure(updated.Error());
+    }
+
+    table.MarkUploaded();
+    return buffer.Import(frame, contents);
+}
+
+PolyteViewGpu::PolyteViewGpu(Allocator& allocator) noexcept
+    : culling_(allocator), raster_(allocator), exporter_(allocator) {
+}
+
+Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
+    open_ = false;
+    if (auto opened = culling_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    if (auto opened = raster_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    if (auto opened = exporter_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    open_ = true;
+    return Result<void>::Success();
+}
+
+void PolyteViewGpu::BeginFrame(const SceneGpuFrame& frame,
+                               const PolyteSettings& settings) noexcept {
+    if (frame_ == frame.number) {
+        return;
+    }
+
+    frame_ = frame.number;
+    countedView_ = views_ > 0 ? (countedView_ + 1) % views_ : 0;
+    views_ = 0;
+    culling_.Collect(frame.device, settings);
+    culling_.Request(frame.device, frame.handles, frame.retired);
+}
+
+Result<PolyteViewOutput> PolyteViewGpu::AddMain(const SceneGpuFrame& frame,
+                                                const PolyteSettings& settings,
+                                                const PolyteViewInputs& inputs) noexcept {
+    using Out = Result<PolyteViewOutput>;
+    if (!open_ || inputs.meshes == nullptr || inputs.view == nullptr || inputs.sections.IsNull()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const PolyteCullView view = polyte_view::CullViewOf(inputs);
+    PolyteCullInputs cull;
+    cull.scene = inputs.scene;
+    cull.meshes = inputs.meshes;
+    cull.candidates = inputs.candidates;
+    cull.views = Span<const PolyteCullView>(&view, 1);
+    cull.previousHzb = inputs.previousHzb;
+    auto culled = culling_.AddMain(frame, settings, cull);
+    if (!culled) {
+        return Out::Failure(culled.Error());
+    }
+
+    auto target = raster_.CreateTarget(frame, inputs.renderSize);
+    if (!target) {
+        return Out::Failure(target.Error());
+    }
+
+    const PolyteViewOutput drawn{culled.Value(), target.Value()};
+    if (auto added = AddRaster(frame, inputs, drawn, true); !added) {
+        return Out::Failure(added.Error());
+    }
+
+    if (!drawn.culled.needsPost) {
+        if (auto added = AddCounters(frame); !added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    return Out::Success(drawn);
+}
+
+Result<void> PolyteViewGpu::AddPost(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
+                                    const PolyteViewOutput& drawn,
+                                    GraphTextureView currentHzb) noexcept {
+    if (!drawn.culled.needsPost) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = culling_.AddPost(frame, currentHzb); !added) {
+        return added;
+    }
+
+    if (auto added = AddRaster(frame, inputs, drawn, false); !added) {
+        return added;
+    }
+
+    return AddCounters(frame);
+}
+
+Result<void> PolyteViewGpu::AddVelocity(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
+                                        const PolyteViewOutput& drawn, GraphTexture velocity,
+                                        graphics::PixelFormat format) noexcept {
+    PolyteVelocityInputs exported;
+    exported.culled = &drawn.culled;
+    exported.meshes = inputs.meshes;
+    exported.sections = inputs.sections;
+    exported.view = inputs.view;
+    exported.depth = inputs.depth;
+    exported.velocity = velocity;
+    exported.velocityFormat = format;
+    return exporter_.AddVelocity(frame, drawn.visibility, exported);
+}
+
+void PolyteViewGpu::Release(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
+    culling_.Release(device, retired);
+    frame_ = NumericLimits<uint64>::Max();
+    views_ = 0;
+    open_ = false;
+}
+
+Result<void> PolyteViewGpu::AddRaster(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
+                                      const PolyteViewOutput& drawn, bool clearDepth) noexcept {
+    PolyteRasterInputs raster;
+    raster.culled = &drawn.culled;
+    raster.meshes = inputs.meshes;
+    raster.sections = inputs.sections;
+    raster.depth = inputs.depth.texture;
+    raster.depthOrigin = inputs.depth.origin;
+    raster.depthFormat = inputs.depth.format;
+    raster.clearDepth = clearDepth;
+    if (auto added = raster_.AddRaster(frame, raster, drawn.visibility); !added) {
+        return added;
+    }
+
+    return exporter_.AddDepth(frame, drawn.visibility, inputs.depth);
+}
+
+Result<void> PolyteViewGpu::AddCounters(const SceneGpuFrame& frame) noexcept {
+    const bool counted = views_ == countedView_;
+    ++views_;
+    return counted ? culling_.AddCounters(frame) : Result<void>::Success();
+}
+
+} // namespace rocks::render

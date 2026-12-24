@@ -8,6 +8,8 @@
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
 
+#include "PostPassHelpers.h"
+
 // MSAA resolve·표본 펼치기 pass다(Docs/Design/Renderer 31.4절 RS8a).
 namespace rocks::render {
 
@@ -47,20 +49,6 @@ Result<uint32> MsaaTextureSlot(ShaderSet& shaders, uint32 entry, StringView name
     }
 
     return graphics::FindTextureSlot(*layout, name);
-}
-
-graphics::Viewport RectViewport(IntVec2 min, IntVec2 size) noexcept {
-    return graphics::Viewport{static_cast<float>(min.x),
-                              static_cast<float>(min.y),
-                              static_cast<float>(size.x),
-                              static_cast<float>(size.y),
-                              0.0f,
-                              1.0f};
-}
-
-graphics::ScissorRect RectScissor(IntVec2 min, IntVec2 size) noexcept {
-    return graphics::ScissorRect{static_cast<uint32>(min.x), static_cast<uint32>(min.y),
-                                 static_cast<uint32>(size.x), static_cast<uint32>(size.y)};
 }
 
 bool IsResolvableSampleCount(uint32 samples) noexcept {
@@ -133,8 +121,10 @@ Result<void> AddDepthResolvePass(RenderGraph& graph, PipelineCache& cache, Shade
         accesses.ColorTarget(color);
     }
 
-    const graphics::Viewport viewport = RectViewport(inputs.viewRectMin, inputs.renderSize);
-    const graphics::ScissorRect scissor = RectScissor(inputs.viewRectMin, inputs.renderSize);
+    const graphics::Viewport viewport =
+        post_pass::RectViewport(inputs.viewRectMin, inputs.renderSize);
+    const graphics::ScissorRect scissor =
+        post_pass::RectScissor(inputs.viewRectMin, inputs.renderSize);
     const GraphTexture depthSource = inputs.depthSource;
     const GraphTexture velocitySource = inputs.velocitySource;
     const uint32 depthTexture = depthSlot.Value();
@@ -178,8 +168,10 @@ Result<void> AddColorResolvePass(RenderGraph& graph, PipelineCache& cache, Shade
     color.load = GraphLoadAction::Clear;
     color.clear = inputs.colorClear;
     accesses.ColorTarget(color);
-    const graphics::Viewport viewport = RectViewport(inputs.viewRectMin, inputs.renderSize);
-    const graphics::ScissorRect scissor = RectScissor(inputs.viewRectMin, inputs.renderSize);
+    const graphics::Viewport viewport =
+        post_pass::RectViewport(inputs.viewRectMin, inputs.renderSize);
+    const graphics::ScissorRect scissor =
+        post_pass::RectScissor(inputs.viewRectMin, inputs.renderSize);
     const GraphTexture source = inputs.colorSource;
     const uint32 texture = slot.Value();
     auto added = graph.AddFullscreenPass(

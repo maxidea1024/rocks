@@ -22,12 +22,6 @@ namespace rocks::render {
 struct PolyteBinding;
 struct SceneGpuFrame;
 
-// 볼 인스턴스 하나다. row의 최상위 bit(PolyteAlwaysVisible)가 서면 화면 밖과 가림을 보지 않는다.
-struct PolyteCullCandidate {
-    uint32 row = 0;
-    uint32 view = 0;
-};
-
 // culling 한 번의 입력이다. 모두 이 그래프의 것이다.
 struct PolyteCullInputs {
     // GPU Scene 항목(RGBA32Float)이다.

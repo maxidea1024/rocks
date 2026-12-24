@@ -12,7 +12,7 @@
 // PolyteShaderParameters.shaderparams.h(생성 표)와 /Engine/Generated/RendererShaders/<구조체
 // 이름>.rsh(생성 HLSL)를 만든다. 버퍼의 배치는 Shared/PolyteLayout.h와
 // Shared/PolyteCullLayout.h, Shared/PolyteVisibilityLayout.h이고 채우는 쪽은
-// Renderer/PolyteCullGpu와 Renderer/PolyteRasterGpu다.
+// Renderer/PolyteCullGpu, Renderer/PolyteRasterGpu, Renderer/PolyteExportGpu다.
 namespace rocks::render {
 
 // culling CS들의 자원이다. CS마다 저마다 일부만 쓴다.
@@ -73,6 +73,25 @@ struct alignas(16) PolyteRasterParameters {
 ROCKS_SHADER_PARAMETERS(Name = "PolyteRaster", RootConstants)
 struct alignas(16) PolyteRasterConstants {
     shader::ShaderUint4 polyteRasterSize;
+};
+
+// visibility buffer를 읽어 장면 깊이와 velocity를 쓰는 PS들의 자원이다(6.1절). 깊이는
+// polyteVisibilityRead만 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteExportResources")
+struct alignas(16) PolyteExportParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    // 현재와 이전의 카메라다(PolyteExportCameraFloat4Count행).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteExportCamera;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
+};
+
+// 그 상수다(16 byte — 뜻은 Polyte/PolyteExport.rsf).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteExport", RootConstants)
+struct alignas(16) PolyteExportConstants {
+    shader::ShaderUint4 polyteExportRect;
 };
 
 } // namespace rocks::render

@@ -51,6 +51,8 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteCandidateWords = 2u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteRowMask = 0xFFFFFFu;
 // 화면 밖과 가림을 보지 않는다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteAlwaysVisible = 1u << 31u;
+// velocity를 쓴다. culling은 보지 않고 보이는 목록까지 그대로 넘긴다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteWritesVelocity = 1u << 30u;
 // 노드, cluster 후보, 보이는 cluster: GPU Scene 행 | 플래그, 가리키는 것, view 번호 | 플래그다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemWords = 3u;
 // 노드 항목이 가리키는 것: 노드 번호 | 볼 자식의 bit(28)다. cluster 항목은 cluster 자리다.

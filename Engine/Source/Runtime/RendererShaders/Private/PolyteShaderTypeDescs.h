@@ -18,6 +18,10 @@ inline constexpr shader::ShaderParameterLayout RasterLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteRasterParameters>(),
     shader::ShaderParameterLayoutOf<PolyteRasterConstants>()};
 
+inline constexpr shader::ShaderParameterLayout ExportLayouts[] = {
+    shader::ShaderParameterLayoutOf<PolyteExportParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteExportConstants>()};
+
 // 64 bit 이미지 원자 연산이 있는 backend만이다(PolyteCapsOf).
 inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
                           const shader::ShaderFormatFacts& format) noexcept {
@@ -46,6 +50,15 @@ constexpr shader::ShaderTypeDesc MakeCullType(const shader::ShaderTypeName& type
     return desc;
 }
 
+constexpr shader::ShaderTypeDesc MakeExportType(const shader::ShaderTypeName& type) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, "/Engine/Private/Polyte/PolyteExport.rsf", type.name,
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = ExportLayouts;
+    desc.shouldCompile = &ShouldCompile;
+    return desc;
+}
+
 inline constexpr shader::ShaderTypeDesc InstanceCullComputeDesc =
     MakeCullType(PolyteInstanceCullComputeType, "/Engine/Private/Polyte/PolyteInstanceCull.rsf");
 inline constexpr shader::ShaderTypeDesc NodeCullComputeDesc =
@@ -71,5 +84,9 @@ inline constexpr shader::ShaderTypeDesc RasterHardwareVertexDesc = MakeRasterTyp
 inline constexpr shader::ShaderTypeDesc RasterHardwarePixelDesc =
     MakeRasterType(PolyteRasterHardwarePixelType, "/Engine/Private/Polyte/PolyteRasterHardware.rsf",
                    shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
+inline constexpr shader::ShaderTypeDesc DepthExportPixelDesc =
+    MakeExportType(PolyteDepthExportPixelType);
+inline constexpr shader::ShaderTypeDesc VelocityExportPixelDesc =
+    MakeExportType(PolyteVelocityExportPixelType);
 
 } // namespace rocks::render::polyte

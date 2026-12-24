@@ -41,6 +41,7 @@
 #include <Renderer/DistanceFieldVisualizeGpu.h>
 #include <Renderer/GlobalDistanceFieldGpu.h>
 #include <Renderer/PolyteGpu.h>
+#include <Renderer/PolyteViewGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
 #include <Renderer/ExposureIlluminanceGpu.h>
@@ -415,7 +416,7 @@ struct RendererSceneOutput {
     // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
     GraphTexture shadowAtlas{};
     // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 마커(R32Uint, 그 view
-    // RenderViewResult::visibleRows 순 — 비트 0 1차 보임, 비트 1 2차 보임), occlusion을 했는가, 1차
+    // RenderViewResult::MeshRows 순 — 비트 0 1차 보임, 비트 1 2차 보임), occlusion을 했는가, 1차
     // 깊이의 현재 HZB furthest(V3 — occlusion일 때만)다.
     GraphBuffer cullingFlags{};
     bool occlusion = false;
@@ -1513,6 +1514,8 @@ private:
         // 마지막 UploadScene의 Renderer 프레임 번호다(AddScenePasses 순서 검사).
         uint64 uploadedFrame = 0;
         UniquePtr<ConstantBlock> sceneConstants;
+        // Polyte 섹션 상태 표다(Docs/Design/Polyte 6.3절).
+        SceneTableBuffer polyteSections;
         // view 순번마다 View 상수 블록이다(장면마다 따로 — 같은 그래프에 장면이 여럿이어도 섞이지
         // 않는다).
         Array<UniquePtr<ConstantBlock>> viewConstants;
@@ -3393,6 +3396,7 @@ private:
     GlobalDistanceFieldGpu globalDistanceFields_;
     // Polyte page 버퍼와 표다(Docs/Design/Polyte 4.1절).
     PolyteGpu polyte_;
+    PolyteViewGpu polyteViews_;
     // 장면마다의 Radia 표다(37.5f절 4.1).
     RadiaSceneGpu radiaScenes_;
     // 장면마다의 surface cache atlas(37.5g절)와, 카드 캡처 묶음이 목록 상한을 넘었음을 알렸는가다.

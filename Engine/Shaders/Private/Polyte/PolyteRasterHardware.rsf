@@ -34,6 +34,9 @@ void PolyteRasterHardwareVertex(uint vertexId : SV_VertexID, uint instanceId : S
 void PolyteRasterHardwarePixel(float4 position : SV_Position, nointerpolation uint2 surface : TEXCOORD0,
                                bool isFrontFace : SV_IsFrontFace) {
     if (surface.y != (isFrontFace ? PolyteCullFront : PolyteCullBack)) {
-        InterlockedMax(polyteVisibility[uint2(position.xy)], EncodePolyteSurface(position.z, surface.x));
+        // visibility buffer는 view 사각형만 갖는다.
+        const uint origin = PolyteRaster.polyteRasterSize.w;
+        const uint2 pixel = uint2(position.xy) - uint2(origin & 0xFFFFu, origin >> 16u);
+        InterlockedMax(polyteVisibility[pixel], EncodePolyteSurface(position.z, surface.x));
     }
 }

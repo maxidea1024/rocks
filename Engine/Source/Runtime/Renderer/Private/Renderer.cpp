@@ -325,6 +325,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto built = particles_.Build(packet.particles, particleSettings_, maxParticleDataElements_,
                                       meshes_, materials_, scene, frame);
         !built) {
+        gpuScene.RequestResync();
         return built;
     }
 
@@ -332,12 +333,20 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     lastScene_ = packet.scene;
     // Polyte page(Docs/Design/Polyte 4.1절)다. 그릴 수 있는 메시를 그리기 목록보다 먼저 정한다.
     if (auto updated = polyte_.Update(frame); !updated) {
+        gpuScene.RequestResync();
+        return updated;
+    }
+
+    // 섹션 상태 표의 자리를 GPU Scene 항목이 갖는다.
+    if (auto updated = polyte_.UpdateSections(scene, meshes_); !updated) {
+        gpuScene.RequestResync();
         return updated;
     }
 
     // GPU Scene 행·업로드 목록(22.7절)과 Scene 상수다. 메시 제거 뒤라도 살아 있는 행의 메시는
     // 남는다.
-    if (auto updated = gpuScene.Update(scene, meshes_, frame); !updated) {
+    if (auto updated = gpuScene.Update(scene, meshes_, frame, polyte_.FindSections(scene.Id()));
+        !updated) {
         return updated;
     }
 
@@ -479,6 +488,7 @@ Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
             scenes_[index]->Clear(meshes_, materials_);
             distanceFields_.RemoveScene(id);
             radia_.RemoveScene(id);
+            polyte_.RemoveScene(id);
             (void)gpuScenes_.TryRemoveAt(index);
             usize kept = 0;
             for (usize entry = 0; entry < history_.Size(); ++entry) {
@@ -1926,6 +1936,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     // depth prepass 묶음과 velocity 묶음(움직인 행만, historyReset view는 없음 — 22.9절)이다.
+    result.polyte.Clear();
     result.batches.Clear();
     result.velocityBatches.Clear();
     result.materialVelocityBatches.Clear();
@@ -1968,6 +1979,30 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         return Result<void>::Success();
     }
 
+    // 화면에서 작은 물체는 카메라 움직임만 쓴다(51.6.7절 PP3c — UE도 motion blur를 끈 view에
+    // 적용한다).
+    const float perObjectSize = result.view.post.motionBlur.perObjectSize;
+    InstanceScreenSizeLimit sizeLimit;
+    sizeLimit.viewOrigin = result.view.cameraLocation;
+    sizeLimit.viewToClip = result.view.viewToClip;
+    sizeLimit.minScreenRadiusSquared = math::Square(perObjectSize * 0.5f / 100.0f);
+    const InstanceScreenSizeLimit* const velocityLimit =
+        perObjectSize > 0.0f ? &sizeLimit : nullptr;
+    // Polyte로 그리는 행은 아래 depth·velocity·base pass 묶음에서 뺀다(Docs/Design/Polyte 5.1.1절).
+    if (result.view.renderPath == RenderPath::Deferred && !skyMeshes) {
+        PolyteViewRowsInputs inputs;
+        inputs.scene = &scene;
+        inputs.gpuScene = &gpuScene;
+        inputs.meshes = &meshes_;
+        inputs.polyte = &polyte_;
+        inputs.visibleRows = result.visibleRows.View();
+        inputs.velocity = !result.historyReset;
+        inputs.sizeLimit = velocityLimit;
+        if (auto split = SplitPolyteRows(inputs, result.polyte); !split) {
+            return split;
+        }
+    }
+
     // 위치 전용 depth·머티리얼 depth·base pass 묶음이다(23.5절 — prepass를 그릴지는 GPU 쪽이
     // 정한다).
     struct PassBatches {
@@ -1988,9 +2023,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         auto appended = AppendInstanceBatches(
-            scene, gpuScene, result.visibleRows.View(), entry.pass, maxInstanceIndices_,
-            *allocator_, instanceIndices_, *entry.batches, false, &instanceCandidates_, entry.group,
-            nullptr, RenderInstanceNoMainPass, &particles_);
+            scene, gpuScene, result.MeshRows(), entry.pass, maxInstanceIndices_, *allocator_,
+            instanceIndices_, *entry.batches, false, &instanceCandidates_, entry.group, nullptr,
+            RenderInstanceNoMainPass, &particles_);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
         }
@@ -2010,18 +2045,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // velocity는 간추리기 목록의 마지막이다(RendererGpu가 view 항목 범위를 그 목록들이 잇닿는
     // 것으로 본다 — 투명·굴절 묶음보다 먼저 붙인다, 28.4.2절 RS5c3 구현에서 고침).
     if (!result.historyReset) {
-        // 화면에서 작은 물체는 카메라 움직임만 쓴다(51.6.7절 PP3c — UE도 motion blur를 끈 view에
-        // 적용한다).
-        const float perObjectSize = result.view.post.motionBlur.perObjectSize;
-        InstanceScreenSizeLimit sizeLimit;
-        sizeLimit.viewOrigin = result.view.cameraLocation;
-        sizeLimit.viewToClip = result.view.viewToClip;
-        sizeLimit.minScreenRadiusSquared = math::Square(perObjectSize * 0.5f / 100.0f);
         const auto append = [&](MeshPass pass, Array<InstanceBatch>& out) noexcept {
-            return AppendInstanceBatches(
-                scene, gpuScene, result.visibleRows.View(), pass, maxInstanceIndices_, *allocator_,
-                instanceIndices_, out, true, &instanceCandidates_, InstanceCandidateFinalGroup,
-                perObjectSize > 0.0f ? &sizeLimit : nullptr, RenderInstanceNoMainPass, &particles_);
+            return AppendInstanceBatches(scene, gpuScene, result.MeshRows(), pass,
+                                         maxInstanceIndices_, *allocator_, instanceIndices_, out,
+                                         true, &instanceCandidates_, InstanceCandidateFinalGroup,
+                                         velocityLimit, RenderInstanceNoMainPass, &particles_);
         };
         auto velocity = append(MeshPass::Velocity, result.velocityBatches);
         if (!velocity) {

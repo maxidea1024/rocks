@@ -407,6 +407,15 @@ public:
         return removedRows_.View();
     }
 
+    // section 머티리얼이나 그리기 항목이 바뀐 행과 지운 행이다(중복 없음, 순서는 정하지 않는다).
+    // ClearChangedSectionRows까지 여러 적용에 걸쳐 쌓인다(Polyte 섹션 상태 표 — Docs/Design/Polyte
+    // 6.3절).
+    Span<const uint32> ChangedSectionRows() const noexcept {
+        return changedSectionRows_.View();
+    }
+
+    void ClearChangedSectionRows() noexcept;
+
     // 성공한 적용 수다(장면의 프레임 번호 — ViewHistory의 "직전 프레임" 판정, 22.4절 개정 24).
     uint64 ApplyCount() const noexcept {
         return applyCount_;
@@ -510,6 +519,7 @@ private:
     // section 판정과 그리기 항목을 다시 만든다. 켜진 WPO나 최대 변위가 바뀌었으면 참이다(GPU Scene
     // 항목과 bounds가 바뀐다 — 53.5절).
     bool RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
+    void MarkSectionsChanged(uint32 row) noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 
     // 인스턴스 추가의 종류·메시·section 머티리얼 검사다(위반이면 이유 — 통과면 nullptr).
@@ -621,6 +631,8 @@ private:
     Array<BoxSphereBounds<double>> worldBounds_;
     // 다음 적용이 변경 행으로 둘 행이다(적용 밖에서 바뀐 행).
     Array<bool> dirtyPending_;
+    // changedSectionRows_에 이미 있는가다.
+    Array<bool> sectionsChanged_;
     Array<bool> negativeDeterminant_;
     Array<uint64> dirtyFrame_;
     Array<uint64> shapeFrame_;
@@ -637,6 +649,7 @@ private:
     Array<Vec3> clothScratchValues_;
     Array<uint32> dirtyRows_;
     Array<uint32> removedRows_;
+    Array<uint32> changedSectionRows_;
     Array<uint32> movedThisFrame_;
     Array<uint32> movedLastFrame_;
     // 항목이 있는 Particles 행이다(다음 SetParticleDraws가 비운다).

@@ -23,6 +23,13 @@ struct PolyteCullCamera {
     uint32 hzbMips = 0;
 };
 
+// 볼 인스턴스 하나다. row의 위쪽 bit는 플래그다(Shared/PolyteCullLayout.h PolyteAlwaysVisible·
+// PolyteWritesVelocity).
+struct PolyteCullCandidate {
+    uint32 row = 0;
+    uint32 view = 0;
+};
+
 // 보이는 cluster를 그리는 방식이다.
 enum class PolyteRasterMode : uint8 {
     // 모서리의 화면 길이로 고른다.

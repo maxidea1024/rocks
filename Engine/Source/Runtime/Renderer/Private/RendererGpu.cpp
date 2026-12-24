@@ -649,8 +649,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
-      radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
-      radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      polyteViews_(allocator), radiaScenes_(allocator), radiaSurfaces_(allocator),
+      radiaLighting_(allocator), radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
       radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
@@ -1754,6 +1754,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     globalDistanceFields_.SetShaders(Move(globalDistanceFieldShaders));
     distanceFieldVisualize_ = Move(distanceFieldVisualize);
     distanceFieldVisualizeReported_ = false;
+    // Polyte를 쿠킹하지 않는 backend면 NotFound이고 닫혀 있다.
+    if (auto opened = polyteViews_.Open(shaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        Log::Error(LogRenderer, "Polyte shaders could not be opened: {Error}",
+                   ErrorCodeName(opened.Error()));
+    }
+
     radiaScenes_.SetShaders(Move(radiaSceneShaders));
     radiaSurfaces_.SetShaders(Move(radiaSurfaceShaders));
     radiaLighting_.SetShaders(Move(radiaLightingShaders));
@@ -2270,6 +2277,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         }
     }
 
+    scene.polyteSections.Release(retired, PolyteSectionsLabel);
     if (auto pushed = retired.TryPushBack(scene.instanceData); !pushed) {
         Log::Error(LogRenderer,
                    "GPU Scene buffer handle {Index} could not be handed back for retire: {Error}",
@@ -3087,6 +3095,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     distanceFields_.Release(retired);
     globalDistanceFields_.Release(retired);
     polyte_.Release(retired);
+    polyteViews_.Release(device, retired);
     radiaScenes_.Release(retired);
     radiaSurfaces_.Release(retired);
     radiaLighting_.Release(retired);
@@ -6240,6 +6249,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     UpdateExposureReadbacks(device, handles, buffers, frameViews, retired);
     RequestLightGridFeedback(device, handles, buffers, retired);
     RequestRadiaFeedback(device, handles, buffers, retired);
+    polyteViews_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {
@@ -6611,6 +6621,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
     if (!instanceData) {
         return Result<void>::Failure(instanceData.Error());
+    }
+
+    // 올리지 못하면 Polyte 후보를 그리는 view가 아래에서 실패로 알린다.
+    GraphBufferView polyteSections;
+    if (PolyteSectionTable* sections = renderer_->Polyte().FindSections(scene);
+        sections != nullptr && renderer_->Polyte().IsActive()) {
+        auto uploaded =
+            UploadPolyteSections(sceneFrame, *allocator_, buffers.polyteSections, *sections);
+        polyteSections = uploaded ? uploaded.Value() : GraphBufferView{};
     }
 
     graphics::BufferViewDesc dataView;
@@ -10044,7 +10063,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         };
 
         // GPU 인스턴스 culling 입력(27.4절 RS4b): view 항목 범위·항목마다 묶음 시작, 판정 후보(GPU
-        // Scene 행 | 늘 보임 — WPO 인스턴스와 GPU 행이 없는 행), 후보 마커.
+        // Scene 행 | 늘 보임 — WPO 인스턴스와 GPU 행이 없는 행), 후보 마커. Polyte로 그리는 행은
+        // 자기 culling이 있다.
+        const Span<const uint32> meshRows = view.MeshRows();
         InstanceCullingInputs culling;
         culling.sceneData = instanceDataView.Value();
         culling.indices = instanceIndicesView.Value();
@@ -10078,8 +10099,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             culling.entryCount = end - begin;
             auto starts =
                 graph.Arena().TryNewArray<uint32>(culling.entryCount > 0 ? culling.entryCount : 1u);
-            auto rows = graph.Arena().TryNewArray<uint32>(
-                view.visibleRows.Size() > 0 ? view.visibleRows.Size() : 1u);
+            auto rows =
+                graph.Arena().TryNewArray<uint32>(meshRows.Size() > 0 ? meshRows.Size() : 1u);
             if (!starts || !rows) {
                 return Result<void>::Failure(!starts ? starts.Error() : rows.Error());
             }
@@ -10115,8 +10136,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            for (usize index = 0; index < view.visibleRows.Size(); ++index) {
-                const uint32 row = view.visibleRows[index];
+            for (usize index = 0; index < meshRows.Size(); ++index) {
+                const uint32 row = meshRows[index];
                 const uint32 gpuRow = gpuScene->GpuRowOf(row);
                 const bool always = gpuRow == NoGpuSceneRow || renderScene->OcclusionExempt(row);
                 rows.Value()[index] = (gpuRow == NoGpuSceneRow ? 0u : gpuRow) |
@@ -10126,10 +10147,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             auto startsView = UploadUintBuffer(
                 graph, Span<const uint32>(starts.Value().Data(), culling.entryCount),
                 "InstanceBatchStarts");
-            auto rowsView = UploadUintBuffer(
-                graph, Span<const uint32>(rows.Value().Data(), view.visibleRows.Size()),
-                "InstanceCullCandidates");
-            culling.candidateCount = static_cast<uint32>(view.visibleRows.Size());
+            auto rowsView =
+                UploadUintBuffer(graph, Span<const uint32>(rows.Value().Data(), meshRows.Size()),
+                                 "InstanceCullCandidates");
+            culling.candidateCount = static_cast<uint32>(meshRows.Size());
             auto flags = CreateUintBuffer(graph, culling.candidateCount, "InstanceCullFlags");
             if (!startsView || !rowsView || !flags) {
                 return Result<void>::Failure(!startsView ? startsView.Error()
@@ -10184,6 +10205,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return constants;
         };
 
+        GraphTextureView occlusionPreviousHzb;
         if (occlusion) {
             // 1차(V2): 직전 HZB, 이전 변환·직전 카메라·직전 행렬(jitter 포함 — 27.3절).
             GraphImportOptions importOptions;
@@ -10199,6 +10221,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(!previousView ? previousView.Error() : rows.Error());
             }
 
+            occlusionPreviousHzb = previousView.Value();
             if (auto added = AddInstanceCullPass(
                     graph, instanceCulling_, culling, 1u, rows.Value(), previousView.Value(),
                     cullConstants(view.constants.prevViewToClip, previousHzb.size,
@@ -10225,6 +10248,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return uploaded;
             }
         }
+
+        // Polyte(Docs/Design/Polyte 5.1절)는 보통 메시의 깊이보다 먼저 그린다. 그리지 못하면 이
+        // 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
+        PolyteViewInputs polyteInputs;
+        PolyteViewOutput polyteDrawn;
+        if (!view.polyte.candidates.IsEmpty()) {
+            const Vec3d forward = ViewForwardOf(view.view);
+            polyteInputs.meshes = polyte_.Binding();
+            polyteInputs.view = &view.constants;
+            polyteInputs.forward =
+                shader::ShaderFloat3{static_cast<float>(forward.x), static_cast<float>(forward.y),
+                                     static_cast<float>(forward.z)};
+            polyteInputs.renderSize = view.view.renderSize;
+            polyteInputs.candidates = view.polyte.candidates.View();
+            polyteInputs.scene = instanceDataView.Value();
+            polyteInputs.sections = polyteSections;
+            polyteInputs.depth =
+                PolyteExportDepth{depthAttachment, sceneDepthFormat_, view.view.viewRectMin};
+            polyteInputs.previousHzb = occlusionPreviousHzb;
+            auto drawn =
+                polyteViews_.AddMain(sceneFrame, renderer_->Polyte().Settings(), polyteInputs);
+            if (drawn) {
+                polyteDrawn = drawn.Value();
+            } else {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(drawn.Error()));
+            }
+        }
+
+        // 참이면 깊이에 이미 그린 것이 있어 지우지 않고 잇는다.
+        const bool depthStarted = !polyteDrawn.IsEmpty();
 
         // 그리기마다 간접 인자(27.7절): section마다 template(indexCount, firstIndex, 묶음
         // 시작·수)을 만들고 인자 pass를 더한 뒤 그리기를 간접으로 바꾼다.
@@ -10309,9 +10362,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         };
 
         // depth prepass(23.5절): 위치 전용 묶음, 그다음 머티리얼 depth 묶음(마스크·WPO·PDO)이다.
-        // list는 그 단계 간추린 목록이고 load면 앞 단계 깊이에 이어 그린다(27.4절 P2).
+        // list는 그 단계 간추린 목록이고, 2차는 앞 단계 깊이에 이어 그린다(27.4절 P2).
         const auto addDepthPrepass = [&](const InstanceList& list,
-                                         bool load) noexcept -> Result<void> {
+                                         bool secondPhase) noexcept -> Result<void> {
             GraphPassAccesses depthAccesses(graph);
             auto positionDraws =
                 recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses, deferred);
@@ -10338,7 +10391,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             // 2차는 1차에서 가린 후보만 그린다. 간추리지 않는 그리기는 1차가 모두 그렸다.
-            if (load) {
+            if (secondPhase) {
                 usize kept = 0;
                 for (usize index = 0; index < count; ++index) {
                     if (!combined.Value()[index].direct) {
@@ -10359,7 +10412,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             depthParameters->sceneResources.instanceIndices.view = list.listRead;
             GraphDepthTarget depthTarget;
             depthTarget.texture = depthAttachment;
-            if (load) {
+            if (secondPhase || depthStarted) {
                 depthTarget.depthLoad = GraphLoadAction::Load;
                 depthTarget.stencilLoad = GraphLoadAction::Load;
             } else {
@@ -10394,7 +10447,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         };
 
         if (prepass) {
-            // P1: 1차 보임(occlusion이 없으면 모두)이다. 깊이를 0(reversed-Z 먼 평면)으로 지운다.
+            // P1: 1차 보임(occlusion이 없으면 모두)이다. 깊이를 0(reversed-Z 먼 평면)으로 지운다
+            // (Polyte가 먼저 그렸으면 그 깊이에 잇는다).
             auto p1 = AddInstanceListPasses(graph, instanceCulling_, lightGrid_, culling, 1u,
                                             InstanceCandidateDepthGroup, "InstanceListP1");
             if (!p1) {
@@ -10438,6 +10492,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                   current.Value().mips));
                 !added) {
                 return added;
+            }
+
+            // 실패해도 앞 단계에서 그린 것은 남는다.
+            if (auto added = polyteViews_.AddPost(sceneFrame, polyteInputs, polyteDrawn,
+                                                  currentView.Value());
+                !added) {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
             }
 
             auto p2 = AddInstanceListPasses(graph, instanceCulling_, lightGrid_, culling, 2u,
@@ -11161,10 +11222,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             GraphDepthTarget depthTarget;
             depthTarget.texture = depthAttachment;
-            if (prepass) {
-                // 깊이는 읽기만 하지만 decal 수신 스텐실을 쓰므로 attachment는 쓰기 가능이다(UE
-                // DepthRead_StencilWrite — 장치에 깊이만 읽기 전용인 attachment가 없다,
-                // 파이프라인이 깊이 쓰기를 끈다, 30.5절 RS7d0).
+            if (prepass || depthStarted) {
+                // prepass가 있으면 깊이는 읽기만 하지만 decal 수신 스텐실을 쓰므로 attachment는
+                // 쓰기 가능이다(UE DepthRead_StencilWrite — 장치에 깊이만 읽기 전용인 attachment가
+                // 없다, 파이프라인이 깊이 쓰기를 끈다, 30.5절 RS7d0).
                 depthTarget.depthLoad = GraphLoadAction::Load;
                 depthTarget.stencilLoad = GraphLoadAction::Load;
             } else {
@@ -11975,6 +12036,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                            });
                 !added) {
                 return Result<void>::Failure(added.Error());
+            }
+
+            if (depthStarted && view.polyte.writesVelocity) {
+                if (auto added = polyteViews_.AddVelocity(sceneFrame, polyteInputs, polyteDrawn,
+                                                          velocityTarget, sceneVelocityFormat_);
+                    !added) {
+                    renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+                }
             }
 
             output.velocity = velocity.Value();

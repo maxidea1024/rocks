@@ -16,6 +16,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PolyteCullView.h>
 #include <Renderer/PolyteGpu.h>
+#include <Renderer/PolyteRasterGpu.h>
 #include <Renderer/RendererPolyte.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -36,6 +37,9 @@ struct PolyteTestLog {
 };
 
 inline constexpr rocks::IntVec2 PolyteTestScreen{1280, 720};
+// PolytePlace(0, 0)의 카메라가 보는 방향과 오른쪽이다. 위는 +z다.
+inline constexpr rocks::Vec3d PolyteTestForward{0.8, 0.6, 0.0};
+inline constexpr rocks::Vec3d PolyteTestRight{-0.6, 0.8, 0.0};
 inline constexpr float PolyteTestNear = 10.0f;
 
 // 카메라는 큰 world 자리에서 (0.8, 0.6, 0)을 본다. 원근은 가로 90도이고 직교의 가로 반은 800
@@ -94,6 +98,16 @@ public:
     bool ReadWords(rocks::render::RenderHandle handle, rocks::uint64 firstWord,
                    rocks::Span<rocks::uint32> out) noexcept;
 
+    // 내보낸 텍스처의 mip 0 전체를 읽는다.
+    bool ReadTexture(rocks::render::RenderHandle handle, rocks::Span<rocks::uint8> out) noexcept;
+
+    // visibility buffer를 읽을 수 있는 텍스처로 옮기는 pass를 넣고, 실행한 뒤 그것을 읽는다.
+    bool AddVisibilityRead(rocks::render::RenderGraph& graph,
+                           const rocks::render::PolyteVisibilityTarget& target,
+                           rocks::render::RenderHandle& out) noexcept;
+    bool ReadVisibility(rocks::render::RenderHandle handle, rocks::IntVec2 size,
+                        rocks::Array<rocks::uint64>& out) noexcept;
+
     // 다 쓴 handle을 회수 목록에 넣는다(null은 무동작).
     void Retire(rocks::render::RenderHandle handle) noexcept;
     bool EndFrame() noexcept;
@@ -144,6 +158,7 @@ private:
     void RetireAll() noexcept;
 
     PolyteTestLog& log_;
+    rocks::Allocator& allocator_;
     rocks::graphics::Device& device_;
     rocks::render::ShaderSet& shaders_;
     rocks::render::RenderHandleTable handles_;
@@ -153,6 +168,7 @@ private:
     rocks::Array<rocks::render::RenderHandle> retired_;
     rocks::render::RendererPolyte polyte_;
     rocks::render::PolyteGpu gpu_;
+    rocks::graphics::PipelineHandle readPipeline_;
     rocks::Array<rocks::uint32> pages_;
     rocks::uint32 meshCount_ = 0;
     rocks::uint32 pageCount_ = 0;

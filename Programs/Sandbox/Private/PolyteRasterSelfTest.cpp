@@ -11,7 +11,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Quaternion.h>
-#include <RenderGraph/GraphPassAccesses.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/PolyteCullGpu.h>
 #include <Renderer/PolyteRasterGpu.h>
@@ -34,10 +33,6 @@ using render::PolyteRasterMode;
 using shader::ShaderFloat4;
 
 constexpr uint32 RasterListCapacity = 65536;
-// 읽는 CS의 그룹 한 변이다(ImageAtomic64.rsf ReadCS).
-constexpr uint32 RasterReadGroupSide = 4;
-// 아래 word와 위 word다.
-constexpr uint32 RasterWordSlices = 2;
 // 구멍을 찾을 때 줄여 보는 폭이다: LOD 오차가 화면에서 한 픽셀 남짓이고 면은 구보다 안쪽이다.
 constexpr double RasterHolePixels = 3.0;
 constexpr double RasterHoleRadius = 97.0;
@@ -95,8 +90,6 @@ private:
     bool AddScene(const RasterCase& drawn) noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame, const RasterCase& drawn,
                    Exported& out) noexcept;
-    bool AddRead(render::RenderGraph& graph, const render::PolyteVisibilityTarget& target,
-                 render::RenderHandle& out) noexcept;
     bool Read(const Exported& from, RasterImage& out) noexcept;
     void Compare(const RasterCase& drawn, const RasterImage& image) noexcept;
     uint32 CountHoles(const RasterCase& drawn, Span<const uint64> pixels) const noexcept;
@@ -105,7 +98,6 @@ private:
     PolyteTestRenderer renderer_;
     render::PolyteCullGpu culling_;
     render::PolyteRasterGpu raster_;
-    graphics::PipelineHandle readPipeline_;
     render::PolyteCullView view_;
     Array<ShaderFloat4> scene_;
     Array<render::PolyteCullCandidate> candidates_;
@@ -116,15 +108,9 @@ private:
 
 bool PolyteRasterRun::Open(render::ShaderSet& shaders, PolyteTestMesh& large,
                            PolyteTestMesh& small) noexcept {
-    graphics::ComputePipelineDesc readDesc;
-    readDesc.bindings.writableTextures[0] = "Words";
-    auto read = ::sandbox::shaders::CreateComputePipeline(
-        renderer_.Device(), ::sandbox::shaders::ImageAtomic64ReadCS, readDesc);
-    readPipeline_ = read ? read.Value() : graphics::PipelineHandle{};
     culling_.SetCapacity(
         render::PolyteCullCapacity{RasterListCapacity, RasterListCapacity, RasterListCapacity});
-    return test_.Check(read.IsOk(), "the read back pipeline is created") &&
-           test_.Check(culling_.Open(shaders).IsOk() && raster_.Open(shaders).IsOk(),
+    return test_.Check(culling_.Open(shaders).IsOk() && raster_.Open(shaders).IsOk(),
                        "the culling and raster shaders open") &&
            renderer_.Track(0, large) && renderer_.Track(1, small) && renderer_.LoadEveryPage();
 }
@@ -176,54 +162,6 @@ bool PolyteRasterRun::AddScene(const RasterCase& drawn) noexcept {
     return true;
 }
 
-bool PolyteRasterRun::AddRead(render::RenderGraph& graph,
-                              const render::PolyteVisibilityTarget& target,
-                              render::RenderHandle& out) noexcept {
-    static TraceScopeName passName("Sandbox.PolyteVisibilityRead");
-    graphics::TextureDesc desc;
-    desc.dimension = graphics::TextureDimension::Texture3D;
-    desc.width = static_cast<uint32>(target.size.x);
-    desc.height = static_cast<uint32>(target.size.y);
-    desc.depth = RasterWordSlices;
-    desc.format = graphics::PixelFormat::R32Uint;
-    desc.usage = graphics::TextureUsage::Storage;
-    auto words = graph.CreateTexture(desc, "PolyteVisibilityWords");
-    if (!words) {
-        return false;
-    }
-
-    graphics::TextureViewDesc viewDesc;
-    viewDesc.mipCount = 1;
-    viewDesc.access = graphics::ViewAccess::ReadWrite;
-    auto write = graph.CreateTextureView(words.Value(), viewDesc);
-    if (!write) {
-        return false;
-    }
-
-    const render::GraphTextureView wordsView = write.Value();
-    const render::GraphTexture visibility = target.texture;
-    const graphics::PipelineHandle pipeline = readPipeline_;
-    render::GraphPassAccesses accesses(graph);
-    accesses.Texture(visibility, graphics::ResourceAccess::SrvCompute)
-        .TextureView(wordsView, graphics::ResourceAccess::UavCompute);
-    const uint32 groups[2] = {(desc.width + RasterReadGroupSide - 1) / RasterReadGroupSide,
-                              (desc.height + RasterReadGroupSide - 1) / RasterReadGroupSide};
-    auto added = graph.AddPass(
-        passName, render::GraphPassKind::Compute, render::GraphPassFlags::None, accesses,
-        [pipeline, visibility, wordsView, x = groups[0],
-         y = groups[1]](render::GraphPassContext& pass) noexcept {
-            graphics::CommandContext& commands = pass.Commands();
-            commands.SetPipeline(pipeline);
-            commands.SetTexture(graphics::ShaderStage::Compute, 0, pass.Texture(visibility));
-            commands.SetWritableTexture(0, pass.View(wordsView));
-            commands.Dispatch(x, y);
-        });
-    auto exported = added ? graph.ExportTexture(words.Value())
-                          : Result<render::RenderHandle>::Failure(added.Error());
-    out = exported ? exported.Value() : render::RenderHandle{};
-    return exported.IsOk();
-}
-
 bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const RasterCase& drawn,
                                 Exported& out) noexcept {
     render::RenderGraph& graph = frame.graph;
@@ -270,7 +208,7 @@ bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const Raster
     }
 
     ok = test_.Check(ok, "the raster passes are recorded") &&
-         test_.Check(AddRead(graph, target.Value(), out.words), "the read back is recorded");
+         renderer_.AddVisibilityRead(graph, target.Value(), out.words);
     auto state = graph.ExportBuffer(culled.Value().state, graphics::ResourceAccess::CopySource);
     auto visible = graph.ExportBuffer(culled.Value().visible, graphics::ResourceAccess::CopySource);
     out.state = state ? state.Value() : render::RenderHandle{};
@@ -280,24 +218,10 @@ bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const Raster
 }
 
 bool PolyteRasterRun::Read(const Exported& from, RasterImage& out) noexcept {
-    const usize count =
-        static_cast<usize>(PolyteTestScreen.x) * static_cast<usize>(PolyteTestScreen.y);
-    Array<uint32> words(allocator_);
-    auto texture = renderer_.Handles().Texture(from.words);
     const bool ok = renderer_.ReadWords(from.state, 0, Span<uint32>(out.state)) &&
                     out.visible.TryResize(usize{from.capacity} * layout::PolyteItemWords) &&
                     renderer_.ReadWords(from.visible, 0, out.visible.View()) &&
-                    words.TryResize(count * RasterWordSlices) && out.pixels.TryResize(count) &&
-                    texture &&
-                    renderer_.Device()
-                        .ReadTexture(texture.Value(), 0, 0,
-                                     Span<uint8>(reinterpret_cast<uint8*>(words.Data()),
-                                                 words.Size() * sizeof(uint32)))
-                        .IsOk();
-    for (usize pixel = 0; ok && pixel < count; ++pixel) {
-        out.pixels[pixel] = uint64{words[count + pixel]} << 32 | words[pixel];
-    }
-
+                    renderer_.ReadVisibility(from.words, PolyteTestScreen, out.pixels);
     return test_.Check(ok, "the image and the lists read back");
 }
 
@@ -400,10 +324,6 @@ void PolyteRasterRun::Run(const RasterCase& drawn, RasterImage& out) noexcept {
 }
 
 void PolyteRasterRun::Close() noexcept {
-    if (!readPipeline_.IsNull()) {
-        renderer_.Device().Retire(readPipeline_);
-    }
-
     culling_.Release(renderer_.Device(), renderer_.Retired());
     renderer_.Close();
 }

@@ -15,6 +15,8 @@ ROCKS_SHADER_TYPE_NAME(PolyteRasterArgsComputeType, "PolyteRasterArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterSoftwareComputeType, "PolyteRasterSoftwareCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwareVertexType, "PolyteRasterHardwareVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwarePixelType, "PolyteRasterHardwarePixel");
+ROCKS_SHADER_TYPE_NAME(PolyteDepthExportPixelType, "PolyteDepthExportPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteVelocityExportPixelType, "PolyteVelocityExportPixel");
 
 inline constexpr char PolyteSceneName[] = "polyteScene";
 inline constexpr char PolyteCandidatesName[] = "polyteCandidates";
@@ -35,5 +37,6 @@ inline constexpr char PolyteStateReadName[] = "polyteStateRead";
 inline constexpr char PolyteVisibleReadName[] = "polyteVisibleRead";
 inline constexpr char PolyteRasterArgumentsName[] = "polyteRasterArguments";
 inline constexpr char PolyteVisibilityName[] = "polyteVisibility";
+inline constexpr char PolyteExportCameraName[] = "polyteExportCamera";
 
 } // namespace rocks::render

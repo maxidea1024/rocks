@@ -139,13 +139,14 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       evaluateWorldOffset_(allocator), worldOffsetWritesVelocity_(allocator),
       worldOffsetDisableDistance_(allocator), sortPriority_(allocator),
       sortDistanceOffset_(allocator), meshBounds_(allocator), worldBounds_(allocator),
-      dirtyPending_(allocator), negativeDeterminant_(allocator), dirtyFrame_(allocator),
-      shapeFrame_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
-      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
-      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
-      removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
-      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
+      dirtyPending_(allocator), sectionsChanged_(allocator), negativeDeterminant_(allocator),
+      dirtyFrame_(allocator), shapeFrame_(allocator), transformFrame_(allocator),
+      teleportFrame_(allocator), rows_(allocator), kind_(allocator), skins_(allocator),
+      cloths_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
+      dirtyRows_(allocator), removedRows_(allocator), changedSectionRows_(allocator),
+      movedThisFrame_(allocator), movedLastFrame_(allocator), particleDrawRows_(allocator),
+      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -209,6 +210,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(meshBounds_, rows);
     ensure(worldBounds_, rows);
     ensure(dirtyPending_, rows);
+    ensure(sectionsChanged_, rows);
     ensure(negativeDeterminant_, rows);
     ensure(dirtyFrame_, rows);
     ensure(shapeFrame_, rows);
@@ -220,6 +222,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(cloths_, rows);
     ensure(dirtyRows_, rows);
     ensure(removedRows_, rows);
+    ensure(changedSectionRows_, rows);
     ensure(movedThisFrame_, rows);
     ensure(movedLastFrame_, rows);
     if (!reserved) {
@@ -246,6 +249,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(meshBounds_, rows);
     ResizeReserved(worldBounds_, rows);
     ResizeReserved(dirtyPending_, rows);
+    ResizeReserved(sectionsChanged_, rows);
     ResizeReserved(negativeDeterminant_, rows);
     ResizeReserved(dirtyFrame_, rows);
     ResizeReserved(shapeFrame_, rows);
@@ -1153,6 +1157,7 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
 bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
     RowSections& sections = rows_[row];
     ++sections.materialStamp;
+    MarkSectionsChanged(row);
     missingDefault_ -= sections.missingDefault;
     sections.missingDefault = 0;
     waiting_ -= sections.waiting;
@@ -1387,9 +1392,25 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     return changed;
 }
 
+void RenderScene::MarkSectionsChanged(uint32 row) noexcept {
+    if (!sectionsChanged_[row]) {
+        sectionsChanged_[row] = true;
+        PushReserved(changedSectionRows_, row);
+    }
+}
+
+void RenderScene::ClearChangedSectionRows() noexcept {
+    for (const uint32 row : changedSectionRows_) {
+        sectionsChanged_[row] = false;
+    }
+
+    changedSectionRows_.Clear();
+}
+
 void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
                             RenderMaterialTable& materials) noexcept {
     alive_[row] = false;
+    MarkSectionsChanged(row);
     if (kind_[row] != RenderInstanceKind::Particles) {
         meshes.RemoveUser(mesh_[row]);
     }

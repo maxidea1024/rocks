@@ -13,6 +13,19 @@
 
 Polyte 인스턴스는 이 순서에서 보통 메시의 1차 depth prepass와 함께 돈다. 이 순서는 Renderer 5장의 V1–V4 두 단계 구조와 같다. 이전 HZB에서 탈락한 것을 버리지 않으므로 카메라가 갑자기 움직여도 구멍이 없다. 카메라가 끊기거나 이전 HZB가 없으면 Main pass가 가림 판정 없이 모두 그리고 Post pass는 없다.
 
+### 5.1.1 view에서 후보 고르기
+
+렌더러는 view마다 V1이 고른 행을 둘로 나눈다. 아래를 모두 만족하면 Polyte 후보이고, 나머지는 보통 메시로 그린다.
+
+- view: `RenderPath::Deferred`이고 Wireframe이 아니며 하늘 메시만 그리는 view가 아니다
+- 메시: Polyte 데이터가 있고 루트 page가 올라와 있다
+- 행: 1.3절의 플래그와 머티리얼 조건, 메인 pass에 그림, 섹션 상태 표의 자리가 있음, 머티리얼 래스터가 필요 없음(PYD23)
+- GPU Scene 행이 있고 24비트 안이다
+
+후보는 depth prepass, velocity, base pass의 항목을 만들지 않고 인스턴스 가림 후보에도 들어가지 않는다. 그림자, custom depth, 선택 외곽선, 카드 캡처, 거리장은 PY9까지 대체 메시의 항목을 그대로 쓴다.
+
+GPU가 그리지 못하는 일이 생기면(셰이더 없음, 버퍼 할당 실패, 용량 상한) 그 프레임의 후보는 비고, `RendererPolyte`가 Error를 한 번 내고 자기를 끈다. 다음 프레임부터 모두 대체 메시다(PYD24). 장치 자원을 다시 만들면 다시 켠다.
+
 ## 5.2 view
 
 culling은 view 여럿을 한 번에 받는다(`PolyteCullViews` 표, 최대 4096). 메인 view 하나, 그림자 cascade·cube 면·spot, 카드 캡처가 모두 같은 경로다. view마다 이동 행렬, 이전 행렬, 대상 사각형, HZB 사각형, LOD 배율, 가까운 평면, 플래그(HZB 시험, 가까운 평면 자르기, 앞뒤 뒤집기, 거리 culling)를 가진다. 좌표는 렌더러의 카메라 상대 규칙(큰 좌표 나눔)을 따른다.
@@ -121,7 +134,11 @@ PS는 색 대상 없이 visibility buffer에 `InterlockedMax`한다. 장면 깊�
 | 3 | `PolyteRasterSoftwareCompute` | 목록 앞쪽 cluster마다 group 하나 |
 | 4 | `PolyteRasterHardwareVertex`·`Pixel` | 목록 뒤쪽 cluster마다 인스턴스 하나 |
 
-Group 수가 65535를 넘을 수 있으므로 인자는 `ComputeDispatch.rsh`의 접기 규칙을 쓴다. 한 번의 래스터는 view 하나다. 그림자처럼 view가 여럿인 경우는 PY9에서 목록의 view 번호로 넓힌다. culling 객체는 한 프레임에 여러 view가 차례로 쓰고, 카운터는 프레임마다 view 하나씩 돌아가며 읽는다. 용량은 한 번이라도 넘친 view에 맞춰 자란다.
+Group 수가 65535를 넘을 수 있으므로 인자는 `ComputeDispatch.rsh`의 접기 규칙을 쓴다. 한 번의 래스터는 view 하나다. 그림자처럼 view가 여럿인 경우는 PY9에서 목록의 view 번호로 넓힌다. culling 객체는 한 프레임에 여러 view가 차례로 쓰고, 카운터는 프레임마다 view 하나씩 돌아가며 읽는다.
+
+visibility buffer는 view의 렌더 크기이고 원점은 view 사각형의 왼쪽 위다. 하드웨어 래스터가 붙이는 장면 깊이는 여러 view가 나눠 쓰는 대상일 수 있으므로 viewport를 view 사각형으로 두고, 픽셀 셰이더가 사각형의 시작을 빼서 적는다. 내보내기 pass도 같은 viewport를 쓰고 같은 값을 빼서 읽는다.
+
+ 용량은 한 번이라도 넘친 view에 맞춰 자란다.
 
 `PolyteRasterGpu`가 이 pass들을 소유하고 `PolyteCullOutput`을 받는다. 시험은 강제 방식(`PolyteRasterMode`: 섞음, 소프트웨어만, 하드웨어만)을 준다. culling이 방식을 고르므로 강제는 cluster culling의 배율로 한다. 소프트웨어만은 가까운 평면에 걸친 cluster가 없는 장면에서만 쓴다.
 
@@ -137,7 +154,7 @@ Group 수가 65535를 넘을 수 있으므로 인자는 `ComputeDispatch.rsh`의
 
 ### 5.6.1 무게중심 좌표
 
-`PolyteBarycentrics`는 세 정점의 clip 위치와 픽셀의 NDC에서 원근이 맞는 무게중심 좌표와 그 화면 기울기 둘을 구한다. 각 정점을 (x, y, w) 벡터로 보고 역행렬 대신 세 외적의 행렬식을 쓰므로, w가 음수인 정점이 있어도(가까운 평면에 걸친 삼각형) 맞다. 결과를 쓰는 곳은 velocity(6.1절)와 PY7의 정점 속성이다.
+`PolyteBarycentrics`는 세 정점의 clip 위치와 픽셀의 NDC에서 원근이 맞는 무게중심 좌표를 구한다. 먼저 각 정점을 픽셀 기준으로 옮긴다: `offset = clip.xy − ndc · clip.w`. 한 정점의 무게는 나머지 두 `offset`의 2차원 외적이고, 셋의 합으로 나눈다. 정점을 (x, y, w) 벡터로 보고 세 외적을 내적하는 식과 수학적으로 같지만, 그 식은 픽셀 크기의 삼각형에서 거의 같은 큰 수를 빼므로 쓰지 않는다. w로 나누지 않으므로 w가 음수인 정점이 있어도(가까운 평면에 걸친 삼각형) 맞다. 결과를 쓰는 곳은 velocity(6.1절)와 PY7의 정점 속성이고, 화면 기울기는 PY7에서 더한다.
 
 ## 5.7 래스터 bin
 

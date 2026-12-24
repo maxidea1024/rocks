@@ -5,6 +5,7 @@
 #include <Graphics/Device.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
+#include <Renderer/PolyteSectionTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererLog.h>
@@ -96,7 +97,7 @@ uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
 }
 
 void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMeshTable& meshes,
-                       shader::ShaderFloat4* out) noexcept {
+                       shader::ShaderFloat4* out, const PolyteSectionTable* sections) noexcept {
     const Mat4d& current = scene.LocalToWorld(sceneRow);
     const Mat4d& previous = scene.PreviousLocalToWorld(sceneRow);
     const Vec3d currentHigh = HighPart(current.GetTranslation());
@@ -139,11 +140,14 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         wire.r + wire.g * GpuSceneWireframeGreenScale + wire.b * GpuSceneWireframeBlueScale;
     out[GpuSceneActorFloat4] = {static_cast<float>(actor.x), static_cast<float>(actor.y),
                                 static_cast<float>(actor.z), static_cast<float>(packedWire)};
+    const uint32 polyteRow = PolyteRowOf(scene, sceneRow, meshes);
+    const uint32 sectionStart =
+        polyteRow != NoPolyteMesh && sections != nullptr ? sections->StartOf(sceneRow) : 0u;
     out[GpuSceneWorldOffsetFloat4] = {
         scene.WorldOffsetExtent(sceneRow),
         static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)),
         // 없으면(NoPolyteMesh) 더해서 0이 된다.
-        static_cast<float>(PolyteRowOf(scene, sceneRow, meshes) + 1u), 0.0f};
+        static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};
 }
 
 GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept
@@ -321,8 +325,8 @@ void GpuScene::ReleaseExternalRow(uint32 row) noexcept {
     (void)freeExternals_.TryPushBack(index);
 }
 
-Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& meshes,
-                              uint64 frame) noexcept {
+Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& meshes, uint64 frame,
+                              const PolyteSectionTable* sections) noexcept {
     if (frame <= lastFrame_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -488,11 +492,12 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
     resync_ = false;
     uploaded_ = false;
     lastFrame_ = frame;
-    BuildUpload(scene, meshes);
+    BuildUpload(scene, meshes, sections);
     return Result<void>::Success();
 }
 
-void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes) noexcept {
+void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes,
+                           const PolyteSectionTable* sections) noexcept {
     uploadRows_.Sort();
     usize unique = 0;
     for (usize index = 0; index < uploadRows_.Size(); ++index) {
@@ -520,7 +525,7 @@ void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& mesh
         } else if (const uint32 external = ExternalIndexOf(gpuRow); external != NoGpuSceneRow) {
             PackExternalGpuSceneEntry(externals_[external].entry, entry);
         } else {
-            PackGpuSceneEntry(scene, sceneRow, meshes, entry);
+            PackGpuSceneEntry(scene, sceneRow, meshes, entry, sections);
         }
 
         if (!ranges_.IsEmpty() && ranges_.Last().firstRow + ranges_.Last().rowCount == gpuRow) {

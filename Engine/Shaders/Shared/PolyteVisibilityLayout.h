@@ -38,6 +38,20 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterArgumentWords = 8u;
 // 줄의 시작 + 1은 GPU Scene 항목 WorldOffset의 w다. 0이면 표가 없고 모든 섹션의 상태는 0이다.
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionTwoSided = 1u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionHidden = 2u;
+// velocity에 화소 애니메이션 표시를 쓴다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionPixelAnimation = 4u;
+
+// ---- 내보내기 카메라(PolyteExportCamera): float4 행 ----
+// jitter를 포함한 현재, jitter 없는 현재와 이전의 카메라 상대 world → clip(네 행씩), 그리고 두 카메라 위치의
+// 상위와 하위다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportClip = 0u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportClipNoJitter = 4u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportPreviousClip = 8u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportCameraHigh = 12u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportCameraLow = 13u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportPreviousCameraHigh = 14u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportPreviousCameraLow = 15u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportCameraFloat4Count = 16u;
 
 ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityTriangleMask + 1u == PolyteLayoutMaxTriangles,
                            "a pixel names every triangle of a cluster");

@@ -29,8 +29,10 @@ struct PolyteRasterInputs {
     const PolyteBinding* meshes = nullptr;
     // 섹션 상태 표(R32Uint)다. null이면 모든 섹션이 보이는 단면이다.
     GraphBufferView sections;
-    // 대상과 크기가 같은 장면 깊이(reversed-Z)다. 시험만 하고 쓰지 않는다.
+    // 장면 깊이(reversed-Z)다. depthOrigin에서 시작하는 사각형이 대상과 겹친다. 시험만 하고 쓰지
+    // 않는다.
     GraphTexture depth;
+    IntVec2 depthOrigin;
     graphics::PixelFormat depthFormat = graphics::PixelFormat::Unknown;
     // 참이면 깊이와 스텐실을 0으로 지우고 시작한다.
     bool clearDepth = false;

@@ -1,3 +1,4 @@
+#include "PolyteSceneBench.h"
 #include "PolyteStreamingTestData.h"
 #include "RendererTestInstances.h"
 #include "RendererTestMaterials.h"
@@ -18,6 +19,8 @@ using namespace rocks::render;
 
 namespace renderer_polyte_tests_file {
 
+using polyte_scene_test::BuildPolyteSphere;
+using polyte_scene_test::PolyteSceneBench;
 using polyte_streaming_test::PageSource;
 using polyte_streaming_test::StreamedMesh;
 using renderer_test::BoxMesh;
@@ -31,87 +34,6 @@ using renderer_test::TranslationOf;
 
 constexpr RenderSceneId Scene{12, 1, 0};
 constexpr uint32 FrameSlots = 2;
-
-void BuildPolyteSphere(StreamedMesh& out) {
-    polyte_test::TestMesh sphere(out.tables.GetAllocator());
-    polyte_test::MakeSphere(sphere, 24, 48, 1);
-    out.Build(sphere, 1);
-}
-
-// 메시 0에는 Polyte가 있고 메시 1에는 없는 장면이다.
-struct EntryBench {
-    EntryBench() noexcept
-        : polyte(allocator), source(allocator, polyte), mesh(50.0),
-          masked(allocator, MaskedOptions()), translucent(allocator, TranslucentOptions()),
-          sky(allocator, SkyOptions()), meshes(allocator), materials(allocator),
-          scene(allocator, Scene), gpu(allocator, GpuSceneDesc{64, FrameSlots}) {
-        BuildPolyteSphere(polyte);
-        desc = polyte.Desc(&source);
-        RenderMeshDesc withPolyte = mesh.desc;
-        withPolyte.polyte = &desc;
-        ready = materials.ready && masked.ready && translucent.ready && sky.ready &&
-                materials.table.Add(MaskedId, masked.Desc()).IsOk() &&
-                materials.table.Add(TranslucentId, translucent.Desc()).IsOk() &&
-                materials.table.Add(SkyId, sky.Desc()).IsOk() &&
-                meshes.Add(BoxMeshId(), withPolyte).IsOk() &&
-                meshes.Add(BoxMeshId(1), mesh.desc).IsOk();
-        if (ready) {
-            meshes.SetPolyteRow(BoxMeshId(), PolyteRow);
-        }
-    }
-
-    ~EntryBench() {
-        scene.Clear(meshes, materials);
-    }
-
-    static TestMaterialOptions MaskedOptions() noexcept {
-        TestMaterialOptions options;
-        options.blendMode = BlendMode::Masked;
-        options.usesOpacityMask = true;
-        options.shaderSet = 0x5B;
-        return options;
-    }
-
-    static TestMaterialOptions TranslucentOptions() noexcept {
-        TestMaterialOptions options;
-        options.blendMode = BlendMode::Translucent;
-        options.shaderSet = 0x5C;
-        return options;
-    }
-
-    static TestMaterialOptions SkyOptions() noexcept {
-        TestMaterialOptions options;
-        options.isSky = true;
-        options.shaderSet = 0x5D;
-        return options;
-    }
-
-    bool Apply(const SceneChangeList& changes) noexcept {
-        ++frame;
-        return scene.ApplyInstanceChanges(changes, meshes, materials, frame).IsOk() &&
-               gpu.Update(scene, meshes, frame).IsOk();
-    }
-
-    static constexpr RenderMaterialId MaskedId{SlotHandle{1, 1}};
-    static constexpr RenderMaterialId TranslucentId{SlotHandle{2, 1}};
-    static constexpr RenderMaterialId SkyId{SlotHandle{3, 1}};
-    static constexpr uint32 PolyteRow = 6;
-
-    SystemAllocator allocator;
-    StreamedMesh polyte;
-    PageSource source;
-    RenderMeshPolyteDesc desc;
-    BoxMesh mesh;
-    TestMaterial masked;
-    TestMaterial translucent;
-    TestMaterial sky;
-    RenderMeshTable meshes;
-    renderer_test::ReadyMaterials materials;
-    RenderScene scene;
-    GpuScene gpu;
-    uint64 frame = 0;
-    bool ready = false;
-};
 
 } // namespace renderer_polyte_tests_file
 
@@ -127,16 +49,17 @@ TEST(GpuScene_PolyteEntryFollowsTheConditions) {
         bool masked;
     };
 
-    const Case cases[] = {{0, renderer_test::DrawMaterialId, 0, true, false},
-                          {1, renderer_test::DrawMaterialId, 0, false, false},
-                          {0, renderer_test::DrawMaterialId, RenderInstanceNoPolyte, false, false},
-                          {0, EntryBench::MaskedId, 0, true, true},
-                          {0, EntryBench::MaskedId, RenderInstancePolyteForceMasked, true, false},
-                          {0, EntryBench::TranslucentId, 0, false, false},
-                          {0, EntryBench::SkyId, 0, false, false},
-                          {0, RenderMaterialId{}, 0, false, false}};
+    const Case cases[] = {
+        {0, renderer_test::DrawMaterialId, 0, true, false},
+        {1, renderer_test::DrawMaterialId, 0, false, false},
+        {0, renderer_test::DrawMaterialId, RenderInstanceNoPolyte, false, false},
+        {0, PolyteSceneBench::MaskedId, 0, true, true},
+        {0, PolyteSceneBench::MaskedId, RenderInstancePolyteForceMasked, true, false},
+        {0, PolyteSceneBench::TranslucentId, 0, false, false},
+        {0, PolyteSceneBench::SkyId, 0, false, false},
+        {0, RenderMaterialId{}, 0, false, false}};
     for (const Case& value : cases) {
-        EntryBench bench;
+        PolyteSceneBench bench;
         REQUIRE(bench.ready);
         RenderInstanceAdd add = InstanceAddOf(
             0, TranslationOf(0.0), PlainInstanceFlags | value.extraFlags, BoxMeshId(value.mesh));
@@ -147,8 +70,8 @@ TEST(GpuScene_PolyteEntryFollowsTheConditions) {
         REQUIRE(bench.gpu.UploadRanges().Size() == 1);
         const shader::ShaderFloat4* entry = bench.gpu.UploadData().Data();
         CHECK(entry[GpuSceneWorldOffsetFloat4].z ==
-              (value.drawn ? static_cast<float>(EntryBench::PolyteRow + 1) : 0.0f));
-        CHECK(entry[GpuSceneWorldOffsetFloat4].w == 0.0f);
+              (value.drawn ? static_cast<float>(bench.PolyteRow() + 1) : 0.0f));
+        CHECK(entry[GpuSceneWorldOffsetFloat4].w == (value.drawn ? 1.0f : 0.0f));
         const uint32 flags = static_cast<uint32>(entry[GpuSceneCurrentPositionFloat4].w);
         CHECK(((flags & GpuSceneInstanceFlagPolyteMasked) != 0) == value.masked);
     }
@@ -156,7 +79,7 @@ TEST(GpuScene_PolyteEntryFollowsTheConditions) {
 
 // 머티리얼만 바뀌어도 그 행의 항목을 다시 적는다.
 TEST(GpuScene_PolyteEntryFollowsMaterialChanges) {
-    EntryBench bench;
+    PolyteSceneBench bench;
     REQUIRE(bench.ready);
     const RenderInstanceAdd add = InstanceAddOf(0, TranslationOf(0.0));
     SceneChangeList changes;
@@ -167,7 +90,7 @@ TEST(GpuScene_PolyteEntryFollowsMaterialChanges) {
 
     RenderMaterialAssignment assigned;
     assigned.instance = InstanceId(0);
-    assigned.material = EntryBench::TranslucentId;
+    assigned.material = PolyteSceneBench::TranslucentId;
     SceneChangeList materials;
     materials.materialAssignments = Span<const RenderMaterialAssignment>(&assigned, 1);
     REQUIRE(bench.Apply(materials));

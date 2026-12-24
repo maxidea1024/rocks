@@ -1,0 +1,475 @@
+#include "PolyteExportSelfTest.h"
+
+#include <stdio.h>
+
+#if SANDBOX_POLYTE_BUILD
+#include "PolyteTestMesh.h"
+#include "PolyteTestRenderer.h"
+#include "SandboxShaders.h"
+#include <Core/Containers/Array.h>
+#include <Core/Math/Float16.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/MatrixFactory.h>
+#include <Core/Math/Quaternion.h>
+#include <RenderGraph/GraphPassAccesses.h>
+#include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/PolyteViewGpu.h>
+#include <Renderer/RenderView.h>
+#include <Renderer/RendererGpu.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <Shared/GpuSceneLayout.h>
+#include <Shared/PolyteCullLayout.h>
+#include <Shared/PolyteVisibilityLayout.h>
+#include <Shared/VelocityLayout.h>
+#endif
+
+namespace sandbox {
+
+using namespace rocks;
+
+#if SANDBOX_POLYTE_BUILD
+namespace {
+
+namespace layout = polyte_layout;
+using shader::ShaderFloat4;
+
+// 장면 깊이와 그 안의 view 사각형이다.
+constexpr IntVec2 ExportBufferSize{1400, 800};
+constexpr IntVec2 ExportOrigin{72, 40};
+// 두 번째 경우에 먼저 있던 깊이의 거리(cm)다.
+constexpr double ExportWallDistance = 700.0;
+// 현재 프레임의 jitter(clip 공간)다.
+constexpr Vec2 ExportJitter{0.0006f, -0.0009f};
+// 섹션 상태 표에서 화소 애니메이션이 있는 줄의 자리 + 1이다.
+constexpr uint32 ExportAnimatedSection = 1;
+// half로 적은 값의 상대 오차에, 깊이에서 되살린 자리의 오차를 더한 것이다.
+constexpr double ExportRelativeTolerance = 2.0e-3;
+constexpr double ExportVelocityTolerance = 1.0e-4;
+constexpr double ExportRatioTolerance = 1.0e-3;
+
+struct ExportInstance {
+    Mat4d linear;
+    Vec3d position;
+    Mat4d previousLinear;
+    Vec3d previousPosition;
+    uint32 mesh = 0;
+    uint32 section = 0;
+    bool writesVelocity = true;
+};
+
+struct ExportCase {
+    const char* name = "";
+    // 이전 HZB가 모두 가리고, Post 앞에 더 가까운 깊이가 들어온다.
+    bool second = false;
+};
+
+struct ExportImage {
+    explicit ExportImage(Allocator& allocator) noexcept
+        : visible(allocator), pixels(allocator), depth(allocator), velocity(allocator) {
+    }
+
+    Array<uint32> visible;
+    Array<uint64> pixels;
+    // 장면 버퍼 전체다.
+    Array<float> depth;
+    Array<Float16> velocity;
+};
+
+class PolyteExportRun {
+public:
+    PolyteExportRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
+                    render::ShaderSet& shaders) noexcept
+        : test_(test), renderer_(test, device, allocator, shaders), views_(allocator),
+          scene_(allocator), candidates_(allocator), instances_(allocator), allocator_(allocator) {
+    }
+
+    bool Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small) noexcept;
+    void Run(const ExportCase& drawn) noexcept;
+    void Close() noexcept;
+
+private:
+    struct Exported {
+        render::RenderHandle visible;
+        render::RenderHandle words;
+        render::RenderHandle depth;
+        render::RenderHandle velocity;
+        uint32 capacity = 0;
+    };
+
+    bool AddScene() noexcept;
+    void MakeView() noexcept;
+    bool AddClear(render::RenderGraph& graph, render::GraphTexture texture, bool depth) noexcept;
+    bool AddPasses(const render::SceneGpuFrame& frame, const ExportCase& drawn,
+                   Exported& out) noexcept;
+    bool Read(const Exported& from, ExportImage& out) noexcept;
+    void Compare(const ExportCase& drawn, const ExportImage& image) noexcept;
+    // 픽셀의 깊이에서 되살린 자리의 velocity(xy)와 깊이 비(z)다.
+    Vec3d VelocityAt(const ExportInstance& instance, int32 x, int32 y, double depth) const noexcept;
+
+    PolyteTestLog& test_;
+    PolyteTestRenderer renderer_;
+    render::PolyteViewGpu views_;
+    render::ViewConstants constants_{};
+    render::PolyteCullCamera hzbCamera_;
+    Vec3d previousCamera_;
+    Array<ShaderFloat4> scene_;
+    Array<render::PolyteCullCandidate> candidates_;
+    // 차례가 행이다.
+    Array<ExportInstance> instances_;
+    Allocator& allocator_;
+};
+
+bool PolyteExportRun::Open(render::ShaderSet& shaders, PolyteTestMesh& large,
+                           PolyteTestMesh& small) noexcept {
+    return test_.Check(views_.Open(shaders).IsOk(), "the Polyte shaders open") &&
+           renderer_.Track(0, large) && renderer_.Track(1, small) && renderer_.LoadEveryPage();
+}
+
+bool PolyteExportRun::AddScene() noexcept {
+    const uint32 large = renderer_.MeshRow(0);
+    const uint32 small = renderer_.MeshRow(1);
+    const Mat4d turn = MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), 0.7));
+    const Mat4d turned = MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), 0.6));
+    const Mat4d mirror = Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0));
+    const ExportInstance all[] = {
+        // 옆으로 가며 돌고, 다가온다.
+        {turn, PolytePlace(500.0, -120.0), turned, PolytePlace(515.0, -140.0), large},
+        // 멈춰 있고 velocity를 쓰지 않는다.
+        {turn, PolytePlace(560.0, 170.0), turn, PolytePlace(560.0, 170.0), small, 0, false},
+        // 뒤집었고 크기도 바뀐다. 두 번째 경우에는 먼저 있던 깊이 뒤다.
+        {mirror * turn, PolytePlace(900.0, -350.0), Mat4d::Scale(Vec3d(0.9, 1.1, 1.0)) * turn,
+         PolytePlace(900.0, -330.0), large, ExportAnimatedSection},
+        // 카메라만 움직인다. 두 번째 경우에는 앞쪽 일부만 보인다.
+        {turn, PolytePlace(720.0, 330.0), turn, PolytePlace(720.0, 330.0), large}};
+    scene_.Clear();
+    candidates_.Clear();
+    instances_.Clear();
+    Array<ShaderFloat4> previous(allocator_);
+    for (const ExportInstance& instance : all) {
+        const uint32 row = static_cast<uint32>(instances_.Size());
+        const uint32 flags = instance.writesVelocity ? layout::PolyteWritesVelocity : 0u;
+        previous.Clear();
+        if (!AppendPolyteInstance(scene_, instance.linear, instance.position, instance.mesh) ||
+            !AppendPolyteInstance(previous, instance.previousLinear, instance.previousPosition,
+                                  instance.mesh) ||
+            !candidates_.TryPushBack(render::PolyteCullCandidate{row | flags, 0}) ||
+            !instances_.TryPushBack(instance)) {
+            return false;
+        }
+
+        ShaderFloat4* const entry = &scene_[usize{row} * render::GpuSceneInstanceFloat4Count];
+        entry[render::GpuSceneWorldOffsetFloat4].w = static_cast<float>(instance.section);
+        for (uint32 part = 0; part < 4; ++part) {
+            entry[render::GpuScenePreviousPositionFloat4 + part] =
+                previous[render::GpuSceneCurrentPositionFloat4 + part];
+        }
+    }
+
+    return true;
+}
+
+void PolyteExportRun::MakeView() noexcept {
+    const render::PolyteCullCamera camera = MakePolyteTestView(false).current;
+    previousCamera_ = PolytePlace(-6.0, 4.0) + Vec3d(0.0, 0.0, 2.0);
+    constants_.translatedWorldToClip = camera.translatedToClip;
+    constants_.translatedWorldToClipNoJitter = camera.translatedToClip;
+    constants_.prevTranslatedWorldToClip = camera.translatedToClip;
+    constants_.prevTranslatedWorldToClipNoJitter = camera.translatedToClip;
+    constants_.viewToClip = camera.viewToClip;
+    constants_.prevViewToClip = camera.viewToClip;
+    for (uint32 row = 0; row < 4; ++row) {
+        const float w = camera.translatedToClip[row][3];
+        constants_.translatedWorldToClip[row][0] += ExportJitter.x * w;
+        constants_.translatedWorldToClip[row][1] += ExportJitter.y * w;
+    }
+
+    constants_.cameraPositionHigh = camera.positionHigh;
+    constants_.cameraPositionLow = camera.positionLow;
+    render::SplitDoubleFloat(previousCamera_, constants_.prevCameraPositionHigh,
+                             constants_.prevCameraPositionLow);
+    constants_.nearPlane = PolyteTestNear;
+    hzbCamera_ = camera;
+    hzbCamera_.hzbSize = render::HzbSizeFor(PolyteTestScreen);
+    hzbCamera_.hzbMips = render::HzbMipCountFor(hzbCamera_.hzbSize);
+}
+
+// 깊이면 벽의 깊이로, 색이면 쓰지 않은 velocity의 표지로 지운다.
+bool PolyteExportRun::AddClear(render::RenderGraph& graph, render::GraphTexture texture,
+                               bool depth) noexcept {
+    static TraceScopeName passName("Sandbox.PolyteExportClear");
+    render::GraphPassAccesses accesses(graph);
+    if (depth) {
+        render::GraphDepthTarget target;
+        target.texture = texture;
+        target.clearDepth = static_cast<float>(PolyteTestNear / ExportWallDistance);
+        accesses.DepthTarget(target);
+    } else {
+        render::GraphColorTarget target;
+        target.texture = texture;
+        target.clear = graphics::ClearColor{render::VelocityNotWrittenMarker, 0.0f, 0.0f, 0.0f};
+        accesses.ColorTarget(target);
+    }
+
+    return graph
+        .AddPass(passName, render::GraphPassKind::Raster, render::GraphPassFlags::None, accesses,
+                 [](render::GraphPassContext&) noexcept {})
+        .IsOk();
+}
+
+bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const ExportCase& drawn,
+                                Exported& out) noexcept {
+    render::RenderGraph& graph = frame.graph;
+    constexpr uint32 Sections[] = {layout::PolyteSectionPixelAnimation};
+    auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
+    auto sections =
+        render::UploadUintBuffer(graph, Span<const uint32>(Sections), "PolyteTestSections");
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(ExportBufferSize.x);
+    desc.height = static_cast<uint32>(ExportBufferSize.y);
+    desc.format = graphics::PixelFormat::D32Float;
+    desc.usage = graphics::TextureUsage::DepthStencil;
+    auto depth = graph.CreateTexture(desc, "PolyteTestDepth");
+    const graphics::PixelFormat depthFormat = desc.format;
+    desc.format = render::RendererSceneVelocityFormatOf(frame.device.Info().backend);
+    desc.usage = graphics::TextureUsage::RenderTarget;
+    auto velocity = graph.CreateTexture(desc, "PolyteTestVelocity");
+    auto closed = MakePolyteTestHzb(graph, hzbCamera_, 1.0f);
+    auto open = MakePolyteTestHzb(graph, hzbCamera_, 0.0f);
+    if (!test_.Check(scene && sections && depth && velocity && closed && open,
+                     "the test inputs are made")) {
+        return false;
+    }
+
+    const Vec3 forward(PolyteTestForward);
+    render::PolyteViewInputs inputs;
+    inputs.meshes = renderer_.Binding();
+    inputs.view = &constants_;
+    inputs.forward = shader::ShaderFloat3{forward.x, forward.y, forward.z};
+    inputs.renderSize = PolyteTestScreen;
+    inputs.candidates = candidates_.View();
+    inputs.scene = scene.Value();
+    inputs.sections = sections.Value();
+    inputs.depth = render::PolyteExportDepth{depth.Value(), depthFormat, ExportOrigin};
+    inputs.previousHzb = drawn.second ? closed.Value() : render::GraphTextureView{};
+    views_.BeginFrame(frame, renderer_.Polyte().Settings());
+    auto main = views_.AddMain(frame, renderer_.Polyte().Settings(), inputs);
+    if (!test_.Check(main.IsOk() && !main.Value().IsEmpty(), "the main pass is recorded")) {
+        return false;
+    }
+
+    if (drawn.second &&
+        !test_.Check(AddClear(graph, depth.Value(), true) &&
+                         views_.AddPost(frame, inputs, main.Value(), open.Value()).IsOk(),
+                     "the second pass is recorded")) {
+        return false;
+    }
+
+    const bool ok =
+        test_.Check(
+            AddClear(graph, velocity.Value(), false) &&
+                views_.AddVelocity(frame, inputs, main.Value(), velocity.Value(), desc.format)
+                    .IsOk(),
+            "the velocity export is recorded") &&
+        renderer_.AddVisibilityRead(graph, main.Value().visibility, out.words);
+    const auto handleOf = [](const Result<render::RenderHandle>& exported) noexcept {
+        return exported ? exported.Value() : render::RenderHandle{};
+    };
+    constexpr graphics::ResourceAccess ReadBack = graphics::ResourceAccess::CopySource;
+    out.visible = handleOf(graph.ExportBuffer(main.Value().culled.visible, ReadBack));
+    out.depth = handleOf(graph.ExportTexture(depth.Value(), ReadBack));
+    out.velocity = handleOf(graph.ExportTexture(velocity.Value(), ReadBack));
+    out.capacity = main.Value().culled.capacity.visible;
+    return ok && test_.Check(!out.visible.IsNull() && !out.depth.IsNull() && !out.velocity.IsNull(),
+                             "the results are exported");
+}
+
+bool PolyteExportRun::Read(const Exported& from, ExportImage& out) noexcept {
+    const usize count =
+        static_cast<usize>(ExportBufferSize.x) * static_cast<usize>(ExportBufferSize.y);
+    const auto bytesOf = [](auto& values) noexcept {
+        return Span<uint8>(reinterpret_cast<uint8*>(values.Data()),
+                           values.Size() * sizeof(values[0]));
+    };
+    return test_.Check(out.visible.TryResize(usize{from.capacity} * layout::PolyteItemWords) &&
+                           renderer_.ReadWords(from.visible, 0, out.visible.View()) &&
+                           renderer_.ReadVisibility(from.words, PolyteTestScreen, out.pixels) &&
+                           out.depth.TryResize(count) && out.velocity.TryResize(count * 4) &&
+                           renderer_.ReadTexture(from.depth, bytesOf(out.depth)) &&
+                           renderer_.ReadTexture(from.velocity, bytesOf(out.velocity)),
+                       "the images read back");
+}
+
+Vec3d PolyteExportRun::VelocityAt(const ExportInstance& instance, int32 x, int32 y,
+                                  double depth) const noexcept {
+    const Vec3d up(0.0, 0.0, 1.0);
+    const double halfWidth = 1.0 / constants_.viewToClip[0][0];
+    const double halfHeight = 1.0 / constants_.viewToClip[1][1];
+    const double ndcX = (x + 0.5) * 2.0 / PolyteTestScreen.x - 1.0 - ExportJitter.x;
+    const double ndcY = 1.0 - (y + 0.5) * 2.0 / PolyteTestScreen.y - ExportJitter.y;
+    const double distance = PolyteTestNear / depth;
+    const Vec3d world =
+        PolytePlace(0.0, 0.0) +
+        (PolyteTestForward + PolyteTestRight * (ndcX * halfWidth) + up * (ndcY * halfHeight)) *
+            distance;
+    auto inverse = instance.linear.TryInverse();
+    const Vec3d local =
+        inverse ? inverse.Value().TransformVector(world - instance.position) : Vec3d(0.0, 0.0, 0.0);
+    const Vec3d before = instance.previousLinear.TransformVector(local) +
+                         instance.previousPosition - previousCamera_;
+    const double beforeDistance = Dot(before, PolyteTestForward);
+    const double beforeX = Dot(before, PolyteTestRight) / (beforeDistance * halfWidth);
+    const double beforeY = Dot(before, up) / (beforeDistance * halfHeight);
+    return Vec3d((beforeX - ndcX) * 0.5, (beforeY - ndcY) * -0.5, distance / beforeDistance - 1.0);
+}
+
+void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image) noexcept {
+    const float wall =
+        drawn.second ? static_cast<float>(PolyteTestNear / ExportWallDistance) : 0.0f;
+    uint32 covered = 0;
+    uint32 wrongDepth = 0;
+    uint32 written = 0;
+    uint32 wrongVelocity = 0;
+    uint32 hidden = 0;
+    double worst = 0.0;
+    for (int32 y = 0; y < ExportBufferSize.y; ++y) {
+        for (int32 x = 0; x < ExportBufferSize.x; ++x) {
+            const usize place = static_cast<usize>(y) * static_cast<usize>(ExportBufferSize.x) +
+                                static_cast<usize>(x);
+            const IntVec2 inside(x - ExportOrigin.x, y - ExportOrigin.y);
+            const bool contained = inside.x >= 0 && inside.y >= 0 &&
+                                   inside.x < PolyteTestScreen.x && inside.y < PolyteTestScreen.y;
+            const uint64 value = contained
+                                     ? image.pixels[static_cast<usize>(inside.y) *
+                                                        static_cast<usize>(PolyteTestScreen.x) +
+                                                    static_cast<usize>(inside.x)]
+                                     : 0;
+            const uint32 code = static_cast<uint32>(value);
+            const float drawnDepth = platform::BitCast<float>(static_cast<uint32>(value >> 32));
+            const bool seen = code != 0 && drawnDepth >= wall;
+            covered += code != 0 ? 1u : 0u;
+            hidden += code != 0 && !seen ? 1u : 0u;
+            wrongDepth += image.depth[place] != (seen ? drawnDepth : wall) ? 1u : 0u;
+
+            const Float16* const texel = &image.velocity[place * 4];
+            const uint32 cluster = (code >> layout::PolyteVisibilityTriangleBits) - 1;
+            const uint32 word = seen ? image.visible[usize{cluster} * layout::PolyteItemWords] : 0;
+            const uint32 row = word & layout::PolyteRowMask;
+            if (!seen || (word & layout::PolyteWritesVelocity) == 0) {
+                wrongVelocity += texel[0].ToFloat() != render::VelocityNotWrittenMarker ||
+                                         texel[1].ToFloat() != 0
+                                     ? 1u
+                                     : 0u;
+                continue;
+            }
+
+            ++written;
+            if (row >= instances_.Size()) {
+                ++wrongVelocity;
+                continue;
+            }
+
+            const ExportInstance& instance = instances_[row];
+            const Vec3d expected = VelocityAt(instance, inside.x, inside.y, drawnDepth);
+            const double errors[3] = {math::Abs(texel[0].ToFloat() - expected.x),
+                                      math::Abs(texel[1].ToFloat() - expected.y),
+                                      math::Abs(texel[2].ToFloat() - expected.z)};
+            const double limits[3] = {
+                ExportVelocityTolerance + math::Abs(expected.x) * ExportRelativeTolerance,
+                ExportVelocityTolerance + math::Abs(expected.y) * ExportRelativeTolerance,
+                ExportRatioTolerance + math::Abs(expected.z) * ExportRelativeTolerance};
+            const float flags =
+                instance.section == ExportAnimatedSection ? render::VelocityPixelAnimation : 0.0f;
+            worst = math::Max(worst, math::Max(errors[0], errors[1]));
+            wrongVelocity += errors[0] > limits[0] || errors[1] > limits[1] ||
+                                     errors[2] > limits[2] || texel[3].ToFloat() != flags
+                                 ? 1u
+                                 : 0u;
+        }
+    }
+
+    printf("    %s Polyte export %s: %u pixels drawn, %u behind the wall, %u with velocity, wrong "
+           "depth %u, wrong velocity %u, largest velocity error %.6f\n",
+           test_.backend, drawn.name, covered, hidden, written, wrongDepth, wrongVelocity, worst);
+    (void)test_.Check(covered > 0 && written > 0 && written < covered - hidden,
+                      "some instances write velocity and some do not");
+    (void)test_.Check(drawn.second == (hidden > 0), "the wall hides what is behind it");
+    (void)test_.Check(wrongDepth == 0, "the scene depth is the visibility depth");
+    (void)test_.Check(wrongVelocity == 0, "the velocity matches the CPU value");
+}
+
+void PolyteExportRun::Run(const ExportCase& drawn) noexcept {
+    if (!test_.Check(AddScene(), "the instances are written")) {
+        return;
+    }
+
+    MakeView();
+    Exported exported;
+    bool ok = renderer_.RunFrame([&](const render::SceneGpuFrame& frame) noexcept {
+        return AddPasses(frame, drawn, exported);
+    });
+    ExportImage image(allocator_);
+    ok = ok && Read(exported, image);
+    renderer_.Retire(exported.visible);
+    renderer_.Retire(exported.words);
+    renderer_.Retire(exported.depth);
+    renderer_.Retire(exported.velocity);
+    if (renderer_.EndFrame() && ok) {
+        Compare(drawn, image);
+    }
+}
+
+void PolyteExportRun::Close() noexcept {
+    views_.Release(renderer_.Device(), renderer_.Retired());
+    renderer_.Close();
+}
+
+} // namespace
+
+uint32 RunPolyteExportChecks(const char* name, graphics::Device& device,
+                             Allocator& allocator) noexcept {
+    PolyteTestLog test;
+    test.backend = name;
+    test.area = "Polyte export";
+    if (!render::PolyteCapsOf(device).supported) {
+        printf("  [NOT RUN] %s Polyte export: the device has no 64 bit image atomics for Polyte\n",
+               name);
+        return 0;
+    }
+
+    render::ShaderSet* set = shaders::ActiveSet();
+    if (!test.Check(set != nullptr, "the active engine shader set is ready")) {
+        return test.failures;
+    }
+
+    const uint64 validationBefore = device.ValidationErrorCount();
+    PolyteTestMesh large(allocator);
+    PolyteTestMesh small(allocator);
+    if (!test.Check(large.Build(128, 256) && small.Build(12, 24), "the test meshes are built")) {
+        return test.failures;
+    }
+
+    {
+        PolyteExportRun run(test, device, allocator, *set);
+        if (run.Open(*set, large, small)) {
+            const ExportCase cases[] = {{"first pass", false}, {"second pass", true}};
+            for (const ExportCase& drawn : cases) {
+                run.Run(drawn);
+            }
+        }
+
+        run.Close();
+    }
+
+    (void)test.Check(large.IsReleased() && small.IsReleased(),
+                     "the renderer released every source");
+    (void)test.Check(device.ValidationErrorCount() == validationBefore, "no validation errors");
+    return test.failures;
+}
+#else
+uint32 RunPolyteExportChecks(const char* name, graphics::Device&, Allocator&) noexcept {
+    printf("  [NOT RUN] %s Polyte export: this build has no Polyte builder\n", name);
+    return 0;
+}
+#endif
+
+} // namespace sandbox

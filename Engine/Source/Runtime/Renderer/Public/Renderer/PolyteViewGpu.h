@@ -1,0 +1,131 @@
+#pragma once
+
+#include <Base/NumericLimits.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <GraphicsTypes/PixelFormat.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderGraph/GraphTypes.h>
+#include <Renderer/PolyteCullGpu.h>
+#include <Renderer/PolyteExportGpu.h>
+#include <Renderer/PolyteRasterGpu.h>
+#include <Renderer/PolyteSettings.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+
+namespace rocks::render {
+
+class PolyteSectionTable;
+class SceneTableBuffer;
+struct ViewConstants;
+
+// 섹션 상태 표에서 바뀐 구간을 장치에 올리고 이 그래프의 view(R32Uint)를 준다. 표가 비었으면
+// null이다. buffer는 PolyteSectionsLabel로 놓는다. 오류: 장치의 버퍼 상한을 넘으면
+// CapacityExceeded, 할당·장치 실패. 올리지 못한 구간은 다음에 다시 올린다.
+ROCKS_RENDERER_API Result<GraphBufferView> UploadPolyteSections(const SceneGpuFrame& frame,
+                                                                Allocator& allocator,
+                                                                SceneTableBuffer& buffer,
+                                                                PolyteSectionTable& table) noexcept;
+inline constexpr char PolyteSectionsLabel[] = "PolyteSections";
+
+// Polyte로 그리는 view 하나다. 모두 이 그래프의 것이다.
+struct PolyteViewInputs {
+    // null이면 그릴 수 없다(InvalidArgument).
+    const PolyteBinding* meshes = nullptr;
+    const ViewConstants* view = nullptr;
+    // 보는 방향이다(단위 길이).
+    shader::ShaderFloat3 forward;
+    IntVec2 renderSize;
+    Span<const PolyteCullCandidate> candidates;
+    // GPU Scene 항목(RGBA32Float)과 섹션 상태 표(R32Uint)다.
+    GraphBufferView scene;
+    GraphBufferView sections;
+    PolyteExportDepth depth;
+    // 이전 프레임의 furthest HZB다. null이면 가림을 보지 않는다. view의 크기와 HZB의 크기는 두
+    // 프레임이 같다.
+    GraphTextureView previousHzb;
+};
+
+// view 하나를 그린 결과다. 만든 그래프에서만 쓴다.
+struct PolyteViewOutput {
+    PolyteCullOutput culled;
+    PolyteVisibilityTarget visibility;
+
+    bool IsEmpty() const noexcept {
+        return culled.IsEmpty();
+    }
+};
+
+// view의 Polyte 인스턴스를 장면 깊이와 velocity에 그린다(Docs/Design/Polyte 5.1–6.1절, UE
+// DeferredShadingRenderer RenderNanite). cluster 고르기, 래스터, 내보내기를 순서대로 부르고,
+// 카운터는 프레임마다 view 하나씩 돌아가며 읽는다. RendererGpu가 하나를 갖는다.
+//
+// 사용 예(장면마다, depth prepass 자리):
+//   views.BeginFrame(frame, settings);                        // 그래프 기록 전
+//   auto drawn = views.AddMain(frame, settings, inputs);      // 깊이를 지우고 시작한다
+//   ... 보통 메시의 depth prepass를 잇고 현재 HZB를 만든다 ...
+//   (void)views.AddPost(frame, inputs, drawn.Value(), hzb);
+//   ... velocity pass ...
+//   (void)views.AddVelocity(frame, inputs, drawn.Value(), velocity, format);
+//
+// 한 view의 AddMain과 AddPost 사이에 다른 view의 AddMain을 부르지 않는다. 스레드: 렌더 lane
+// 전용이다.
+class ROCKS_RENDERER_API PolyteViewGpu {
+public:
+    explicit PolyteViewGpu(Allocator& allocator) noexcept;
+    PolyteViewGpu(const PolyteViewGpu&) = delete;
+    PolyteViewGpu& operator=(const PolyteViewGpu&) = delete;
+
+    // 엔진 셰이더에서 연다. 실패하면 닫힌 상태다. 오류: 집합에 없으면 NotFound(Polyte를 쿠킹하지
+    // 않는 backend), 할당 실패.
+    Result<void> Open(ShaderSet& shaders) noexcept;
+
+    bool IsOpen() const noexcept {
+        return open_;
+    }
+
+    // 다 온 카운터를 읽고 다음 것을 요청한다. 렌더러 프레임의 첫 호출만 일한다. 그래프를 실행하는
+    // 중이 아닐 때 부른다.
+    void BeginFrame(const SceneGpuFrame& frame, const PolyteSettings& settings) noexcept;
+
+    // 이전 프레임에 보인 것을 그린다. 깊이와 스텐실을 0으로 지우고 시작한다. 오류: 셰이더가 없거나
+    // 입력이 모자라면 InvalidArgument, 할당·그래프·파이프라인 오류.
+    Result<PolyteViewOutput> AddMain(const SceneGpuFrame& frame, const PolyteSettings& settings,
+                                     const PolyteViewInputs& inputs) noexcept;
+
+    // AddMain이 가려졌다고 본 것을 현재 furthest HZB로 다시 보고 마저 그린다. AddMain에
+    // previousHzb를 주지 않았으면 무동작이다. 오류: AddMain과 같다.
+    Result<void> AddPost(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
+                         const PolyteViewOutput& drawn, GraphTextureView currentHzb) noexcept;
+
+    // 움직이는 인스턴스의 velocity를 이미 그린 velocity에 잇는다. 오류: AddMain과 같다.
+    Result<void> AddVelocity(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
+                             const PolyteViewOutput& drawn, GraphTexture velocity,
+                             graphics::PixelFormat format) noexcept;
+
+    // 장치 자원을 놓고 닫는다.
+    void Release(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
+
+    const PolyteCullGpu& Culling() const noexcept {
+        return culling_;
+    }
+
+private:
+    Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
+                           const PolyteViewOutput& drawn, bool clearDepth) noexcept;
+    Result<void> AddCounters(const SceneGpuFrame& frame) noexcept;
+
+    PolyteCullGpu culling_;
+    PolyteRasterGpu raster_;
+    PolyteExportGpu exporter_;
+    uint64 frame_ = NumericLimits<uint64>::Max();
+    // 이 프레임에 그린 view 수와, 그 가운데 카운터를 읽는 순번이다.
+    uint32 views_ = 0;
+    uint32 countedView_ = 0;
+    bool open_ = false;
+};
+
+} // namespace rocks::render

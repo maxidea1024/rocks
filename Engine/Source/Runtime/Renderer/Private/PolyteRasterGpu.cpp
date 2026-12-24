@@ -54,12 +54,25 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     return names;
 }
 
+// root 상수에 두 축을 16 bit씩 넣는다.
+constexpr uint32 OriginAxisBits = 16;
+
+bool IsPackable(IntVec2 origin) noexcept {
+    constexpr int32 Limit = 1 << OriginAxisBits;
+    return origin.x >= 0 && origin.y >= 0 && origin.x < Limit && origin.y < Limit;
+}
+
+uint32 PackOrigin(IntVec2 origin) noexcept {
+    return static_cast<uint32>(origin.x) | static_cast<uint32>(origin.y) << OriginAxisBits;
+}
+
 struct HardwareRecord {
     const ShaderResourceMap* map = nullptr;
     const PolyteRasterParameters* parameters = nullptr;
     graphics::PipelineHandle pipeline;
     PolyteRasterConstants constants{};
     GraphBuffer arguments;
+    IntVec2 origin;
     IntVec2 size;
     uint32* failures = nullptr;
 };
@@ -67,10 +80,8 @@ struct HardwareRecord {
 void ExecuteHardware(GraphPassContext& pass, const HardwareRecord& record) noexcept {
     graphics::CommandContext& commands = pass.Commands();
     commands.SetPipeline(record.pipeline);
-    commands.SetViewport(graphics::Viewport{0.0f, 0.0f, static_cast<float>(record.size.x),
-                                            static_cast<float>(record.size.y), 0.0f, 1.0f});
-    commands.SetScissor(graphics::ScissorRect{0, 0, static_cast<uint32>(record.size.x),
-                                              static_cast<uint32>(record.size.y)});
+    commands.SetViewport(post_pass::RectViewport(record.origin, record.size));
+    commands.SetScissor(post_pass::RectScissor(record.origin, record.size));
     if (!pass.SetParameters(*record.map, record.parameters).IsOk() ||
         !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk()) {
         if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
@@ -229,7 +240,8 @@ Result<void> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
                                         const PolyteRasterInputs& inputs,
                                         const PolyteVisibilityTarget& target) noexcept {
     if (!IsOpen() || inputs.culled == nullptr || inputs.depth.IsNull() || target.write.IsNull() ||
-        (!inputs.culled->IsEmpty() && inputs.meshes == nullptr)) {
+        (!inputs.culled->IsEmpty() && inputs.meshes == nullptr) ||
+        !polyte_raster::IsPackable(inputs.depthOrigin)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -276,7 +288,7 @@ Result<void> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
     PolyteRasterConstants constants{};
     constants.polyteRasterSize =
         shader::ShaderUint4{static_cast<uint32>(target.size.x), static_cast<uint32>(target.size.y),
-                            culled.capacity.visible, 0u};
+                            culled.capacity.visible, polyte_raster::PackOrigin(inputs.depthOrigin)};
     auto added = engine_compute::AddDispatch(
         graph, frame.cache, frame.shaders, shaders_.arguments.entry, *shaders_.arguments.map,
         polyte_raster::BindingNames(), count, constants, GraphTextureView{},
@@ -298,6 +310,7 @@ Result<void> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
     record.parameters = draw;
     record.constants = constants;
     record.arguments = arguments.Value();
+    record.origin = inputs.depthOrigin;
     record.size = target.size;
     return polyte_raster::AddHardware(frame, shaders_.hardware, shaders_.hardwareVertex, inputs,
                                       record);

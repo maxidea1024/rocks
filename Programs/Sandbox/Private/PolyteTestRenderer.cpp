@@ -1,6 +1,7 @@
 #include "PolyteTestRenderer.h"
 
 #if SANDBOX_POLYTE_BUILD
+#include "SandboxShaders.h"
 #include <Platform/Memory.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <Renderer/PolytePageStreaming.h>
@@ -22,6 +23,10 @@ constexpr IntVec2 PolyteTestHzbSize{640, 360};
 constexpr uint32 PolyteTestHzbMips = 10;
 constexpr float PolyteOrthoFar = 5000.0f;
 constexpr uint32 MaxPolyteLoadFrames = 32;
+// 읽는 CS의 그룹 한 변이다(ImageAtomic64.rsf ReadCS).
+constexpr uint32 PolyteReadGroupSide = 4;
+// 아래 word와 위 word다.
+constexpr uint32 PolyteWordSlices = 2;
 // world 자리가 커도 카메라에 상대적으로 계산하는지 본다.
 const Vec3d PolyteCameraPlace(1203040.0, -508030.0, 3020.0);
 
@@ -38,8 +43,8 @@ bool PolyteTestLog::Check(bool condition, const char* what) noexcept {
 
 render::PolyteCullView MakePolyteTestView(bool ortho) noexcept {
     // 앞, 오른쪽, 위다(서로 직교한다).
-    const Vec3 forward(0.8f, 0.6f, 0.0f);
-    const Vec3 right(-0.6f, 0.8f, 0.0f);
+    const Vec3 forward(PolyteTestForward);
+    const Vec3 right(PolyteTestRight);
     const float aspect =
         static_cast<float>(PolyteTestScreen.x) / static_cast<float>(PolyteTestScreen.y);
     // 직교의 가로 반은 800 cm다.
@@ -76,7 +81,7 @@ render::PolyteCullView MakePolyteTestView(bool ortho) noexcept {
 }
 
 Vec3d PolytePlace(double ahead, double side) noexcept {
-    return PolyteCameraPlace + Vec3d(0.8 * ahead - 0.6 * side, 0.6 * ahead + 0.8 * side, 0.0);
+    return PolyteCameraPlace + PolyteTestForward * ahead + PolyteTestRight * side;
 }
 
 bool AppendPolyteInstance(Array<ShaderFloat4>& scene, const Mat4d& linear, const Vec3d& position,
@@ -150,9 +155,9 @@ Result<render::GraphTextureView> MakePolyteTestHzb(render::RenderGraph& graph,
 
 PolyteTestRenderer::PolyteTestRenderer(PolyteTestLog& log, graphics::Device& device,
                                        Allocator& allocator, render::ShaderSet& shaders) noexcept
-    : log_(log), device_(device), shaders_(shaders), handles_(allocator), pool_(allocator, device),
-      arena_(allocator), cache_(allocator, device), retired_(allocator), polyte_(allocator),
-      gpu_(allocator), pages_(allocator) {
+    : log_(log), allocator_(allocator), device_(device), shaders_(shaders), handles_(allocator),
+      pool_(allocator, device), arena_(allocator), cache_(allocator, device), retired_(allocator),
+      polyte_(allocator), gpu_(allocator), pages_(allocator) {
     polyte_.SetCaps(render::PolyteCapsOf(device));
     polyte_.SetSettings(render::PolyteSettings{});
 }
@@ -230,6 +235,88 @@ bool PolyteTestRenderer::ReadWords(render::RenderHandle handle, uint64 firstWord
                          .IsOk();
 }
 
+bool PolyteTestRenderer::AddVisibilityRead(render::RenderGraph& graph,
+                                           const render::PolyteVisibilityTarget& target,
+                                           render::RenderHandle& out) noexcept {
+    static TraceScopeName passName("Sandbox.PolyteVisibilityRead");
+    if (readPipeline_.IsNull()) {
+        graphics::ComputePipelineDesc readDesc;
+        readDesc.bindings.writableTextures[0] = "Words";
+        auto made = ::sandbox::shaders::CreateComputePipeline(
+            device_, ::sandbox::shaders::ImageAtomic64ReadCS, readDesc);
+        if (!log_.Check(made.IsOk(), "the read back pipeline is created")) {
+            return false;
+        }
+
+        readPipeline_ = made.Value();
+    }
+
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture3D;
+    desc.width = static_cast<uint32>(target.size.x);
+    desc.height = static_cast<uint32>(target.size.y);
+    desc.depth = PolyteWordSlices;
+    desc.format = graphics::PixelFormat::R32Uint;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto words = graph.CreateTexture(desc, "PolyteVisibilityWords");
+    if (!log_.Check(words.IsOk(), "the read back texture is made")) {
+        return false;
+    }
+
+    graphics::TextureViewDesc viewDesc;
+    viewDesc.mipCount = 1;
+    viewDesc.access = graphics::ViewAccess::ReadWrite;
+    auto write = graph.CreateTextureView(words.Value(), viewDesc);
+    if (!log_.Check(write.IsOk(), "the read back view is made")) {
+        return false;
+    }
+
+    const render::GraphTextureView wordsView = write.Value();
+    const render::GraphTexture visibility = target.texture;
+    const graphics::PipelineHandle pipeline = readPipeline_;
+    render::GraphPassAccesses accesses(graph);
+    accesses.Texture(visibility, graphics::ResourceAccess::SrvCompute)
+        .TextureView(wordsView, graphics::ResourceAccess::UavCompute);
+    const uint32 groups[2] = {(desc.width + PolyteReadGroupSide - 1) / PolyteReadGroupSide,
+                              (desc.height + PolyteReadGroupSide - 1) / PolyteReadGroupSide};
+    auto added = graph.AddPass(
+        passName, render::GraphPassKind::Compute, render::GraphPassFlags::None, accesses,
+        [pipeline, visibility, wordsView, x = groups[0],
+         y = groups[1]](render::GraphPassContext& pass) noexcept {
+            graphics::CommandContext& commands = pass.Commands();
+            commands.SetPipeline(pipeline);
+            commands.SetTexture(graphics::ShaderStage::Compute, 0, pass.Texture(visibility));
+            commands.SetWritableTexture(0, pass.View(wordsView));
+            commands.Dispatch(x, y);
+        });
+    auto exported = added ? graph.ExportTexture(words.Value())
+                          : Result<render::RenderHandle>::Failure(added.Error());
+    out = exported ? exported.Value() : render::RenderHandle{};
+    return log_.Check(exported.IsOk(), "the read back is recorded");
+}
+
+bool PolyteTestRenderer::ReadTexture(render::RenderHandle handle, Span<uint8> out) noexcept {
+    auto texture = handles_.Texture(handle);
+    return texture && device_.ReadTexture(texture.Value(), 0, 0, out).IsOk();
+}
+
+bool PolyteTestRenderer::ReadVisibility(render::RenderHandle handle, IntVec2 size,
+                                        Array<uint64>& out) noexcept {
+    const usize count = static_cast<usize>(size.x) * static_cast<usize>(size.y);
+    Array<uint32> words(allocator_);
+    if (!words.TryResize(count * PolyteWordSlices) || !out.TryResize(count) ||
+        !ReadTexture(handle, Span<uint8>(reinterpret_cast<uint8*>(words.Data()),
+                                         words.Size() * sizeof(uint32)))) {
+        return false;
+    }
+
+    for (usize pixel = 0; pixel < count; ++pixel) {
+        out[pixel] = uint64{words[count + pixel]} << 32 | words[pixel];
+    }
+
+    return true;
+}
+
 void PolyteTestRenderer::Retire(render::RenderHandle handle) noexcept {
     if (!handle.IsNull()) {
         (void)log_.Check(retired_.TryPushBack(handle).IsOk(), "the handle is retired");
@@ -276,6 +363,11 @@ void PolyteTestRenderer::RetireAll() noexcept {
 void PolyteTestRenderer::Close() noexcept {
     for (uint32 slot = 0; slot < meshCount_; ++slot) {
         polyte_.UntrackMesh(slot);
+    }
+
+    if (!readPipeline_.IsNull()) {
+        device_.Retire(readPipeline_);
+        readPipeline_ = graphics::PipelineHandle{};
     }
 
     polyte_.Streaming().CollectReleased();

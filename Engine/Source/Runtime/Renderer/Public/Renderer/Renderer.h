@@ -35,6 +35,7 @@
 #include <Renderer/VolumetricCloudShadow.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
+#include <Renderer/PolyteViewRows.h>
 #include <Renderer/PostChainSettings.h>
 #include <Renderer/PostExposureReadback.h>
 #include <Renderer/PostMaterials.h>
@@ -363,7 +364,7 @@ struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
-          visibleRows(allocator), batches(allocator), velocityBatches(allocator),
+          visibleRows(allocator), polyte(allocator), batches(allocator), velocityBatches(allocator),
           materialVelocityBatches(allocator), motionVectorOffsetBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), skyBatches(allocator),
           translucentBatches(allocator), distortionBatches(allocator),
@@ -466,6 +467,16 @@ struct RenderViewResult {
     SkyAtmosphereConstants skyAtmosphereConstants;
     // 보이는 장면 행(오름차순)이다.
     Array<uint32> visibleRows;
+    // visibleRows를 나눈 것이다(Docs/Design/Polyte 5.1.1절). Polyte로 그리는 인스턴스가 없으면
+    // 비었다.
+    PolyteViewRows polyte;
+
+    // depth prepass, velocity, base pass를 보통 메시로 그리는 행이다. 이 pass들의 간추리기 후보
+    // 번호는 이 목록 안의 번호다.
+    Span<const uint32> MeshRows() const noexcept {
+        return polyte.candidates.IsEmpty() ? visibleRows.View() : polyte.meshRows.View();
+    }
+
     // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).
     Array<InstanceBatch> batches;
     // velocity 묶음(움직인 행만 — historyReset view는 비었다, 22.9절)이다.

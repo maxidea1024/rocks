@@ -3410,6 +3410,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::RasterSoftwareComputeDesc,
     &polyte::RasterHardwareVertexDesc,
     &polyte::RasterHardwarePixelDesc,
+    &polyte::DepthExportPixelDesc,
+    &polyte::VelocityExportPixelDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

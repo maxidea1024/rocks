@@ -13,9 +13,9 @@
 | PY6a | page 읽기 셰이더, visibility buffer, `PolyteRasterGpu`, CPU 참조와 Sandbox 대조 | PYR1 |
 | PY6b | 섹션 상태 표, `RendererGpu` 연결: view마다 후보 나누기, Main과 Post 순서, 깊이와 velocity 내보내기 | PY6a |
 | PY6c | 시각화 셋, 뷰포트 메뉴 | PY6b |
-| PY7 | bin 나누기, `PolyteVertexInput`, 셰이딩 compute, 섹션 상태, 정적 조명, Layered. 끝나면 Windows 프로필의 `polyte`를 켠다 | PY6 |
+| PY7 | bin 나누기, `PolyteVertexInput`, 셰이딩 compute, 섹션 상태, 정적 조명, Layered | PY6 |
 | PY8 | 머티리얼 래스터 bin: Masked, pixel depth offset, WPO와 거리 끔 | PY7 |
-| PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM | PY7 |
+| PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM. 끝나면 Windows 프로필의 `polyte`를 켠다(PYD25) | PY8 |
 | PY10 | page 스트리밍(4.2–4.5절), 화질 배율, 나머지 시각화·통계, 에디터(메시 편집기 Polyte 설정 적용·통계, view 메뉴), 품질 묶음 | PY9 |
 | PY11+ | 스킨, tessellation, voxel, assembly, 반투명 | 따로 설계 |
 
@@ -42,6 +42,8 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - 자가 검사 장면 PY: 같은 장면을 대체 메시(오차 0)와 Polyte로 그려 GBuffer와 최종 색을 비교한다. 장면에는 머티리얼 셋, 섹션 숨김, 음수 배율, 양면, Masked, WPO, 움직이는 인스턴스, 카메라 끊김, 가까운 평면에 걸친 메시가 있다.
 - 두 단계 culling: 벽이 갑자기 사라지는 프레임에 뒤 물체가 바로 보인다.
 - 스트리밍: 자리를 page 4개로 줄여도 구멍이 없고, 요청 결과가 충분해지면 상주 전체와 같은 영상이 된다. 읽기 실패·메시 해제·재등록을 섞는다.
+- 섹션 상태 표(CPU, PY6b): 머티리얼을 바꾸거나 인스턴스를 지우고 다시 만들 때 줄의 값과 자리, 올릴 구간, 넘침. view 후보: Polyte 행은 보통 메시 pass와 가림 후보에 없고 그림자 항목은 남는다.
+- Sandbox `RunPolyteExportChecks`(PY6b): 렌더러가 쓰는 `PolyteViewGpu`를 장면 깊이보다 작은 view 사각형에 돌린다. 내보낸 깊이가 visibility buffer와 픽셀마다 bit까지 같고 사각형 밖은 비어 있다. velocity는 깊이에서 되살린 자리를 이전 변환과 이전 카메라로 옮긴 CPU 값과 맞고, 쓰지 않는 인스턴스에는 표지가 남는다. Main과 Post 사이에 더 가까운 깊이가 들어오면 그 뒤의 픽셀은 깊이도 velocity도 바꾸지 않는다.
 - page 상태(CPU, PY4): 표와 가짜 소스로 올리기 차례(종속 page 먼저), 묶음이 갖춰지기 전에는 잎 칸이 비어 있고 부모 bit가 서 있음, 자리 부족, 읽기 실패와 다시 읽기, 읽는 중 메시 해제, GPU 자원 손실 뒤 다시 올리기를 본다. 모든 상태에서 CPU 절단면이 틈 없이 하나로 정해진다.
 - 넘침: 용량을 작게 해 Warning과 다음 프레임 확장을 본다.
 - D3D12와 Vulkan 모두.
@@ -72,6 +74,9 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD20 | 양면과 숨김은 bin이 아니라 섹션 상태의 bit다 | 고정 기능 bin이 하나로 남는다. 뒷면을 PS가 버리므로 큰 뒷면 삼각형에 픽셀 비용이 든다. 대부분의 삼각형은 소프트웨어로 가므로 작다. UE는 파이프라인 상태로 나눈다. 이름 있는 차이다 |
 | PYD21 | 소프트웨어 래스터의 모서리식은 32비트 정수이고 삼각형은 64픽셀 이하다 | 틈과 겹침이 없음을 식으로 보일 수 있다. UE는 float이고 상자를 64픽셀로 자른다 |
 | PYD22 | velocity는 무게중심 좌표로 되찾은 local 위치로 계산한다 | 6.1.2절 |
+| PYD23 | PY8 전에는 머티리얼 래스터가 필요한 행을 대체 메시로 그린다 | 고정 기능으로 그리면 Masked의 구멍이 막히고 WPO가 멈춘다. 틀린 그림보다 보통 메시가 낫다 |
+| PYD24 | GPU가 그리지 못하면 Error를 한 번 내고 다음 프레임부터 대체 메시로 바꾼다 | 물체가 조용히 사라지면 안 된다. CPU 목록은 이미 후보를 뺐으므로 같은 프레임에 되돌릴 수 없다 |
+| PYD25 | 프로필의 `polyte`는 PY9 뒤에 켠다 | 그 전에는 그림자가 대체 메시여서 표면과 그림자가 어긋난다 |
 
 ## 7.4 선행 요구
 

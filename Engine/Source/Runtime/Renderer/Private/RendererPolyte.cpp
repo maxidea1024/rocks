@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Renderer/RenderScene.h>
 #include <Renderer/RendererLog.h>
 #include <Shared/PolyteLayout.h>
 
@@ -16,7 +17,8 @@ constexpr uint64 PolyteMaxPageBufferBytes = 4ull * 1024ull * 1024ull * 1024ull -
 
 } // namespace
 
-RendererPolyte::RendererPolyte(Allocator& allocator) noexcept : streaming_(allocator) {
+RendererPolyte::RendererPolyte(Allocator& allocator) noexcept
+    : streaming_(allocator), allocator_(&allocator), sections_(allocator) {
 }
 
 void RendererPolyte::SetSettings(const PolyteSettings& settings) noexcept {
@@ -26,6 +28,7 @@ void RendererPolyte::SetSettings(const PolyteSettings& settings) noexcept {
 
 void RendererPolyte::SetCaps(const PolyteCaps& caps) noexcept {
     caps_ = caps;
+    unavailable_ = false;
     ApplyCapacity();
 }
 
@@ -50,7 +53,7 @@ Result<void> RendererPolyte::Update(uint64 frame) noexcept {
                   "meshes are drawn with their fallback meshes (reported once)");
     }
 
-    if (!requested || !caps_.supported) {
+    if (!requested || !caps_.supported || unavailable_) {
         if (active_) {
             active_ = false;
             updatedFrame_ = NumericLimits<uint64>::Max();
@@ -67,6 +70,68 @@ Result<void> RendererPolyte::Update(uint64 frame) noexcept {
 
     updatedFrame_ = frame;
     return streaming_.Update();
+}
+
+Result<void> RendererPolyte::UpdateSections(RenderScene& scene,
+                                            const RenderMeshTable& meshes) noexcept {
+    PolyteSectionTable* table = FindSections(scene.Id());
+    if (table == nullptr) {
+        auto created = UniquePtr<SceneSections>::TryMake(*allocator_, *allocator_, scene.Id());
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        table = &created.Value()->table;
+        if (auto pushed = sections_.TryPushBack(Move(created.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto updated = table->Update(scene, meshes); !updated) {
+        return updated;
+    }
+
+    scene.ClearChangedSectionRows();
+    return Result<void>::Success();
+}
+
+PolyteSectionTable* RendererPolyte::FindSections(RenderSceneId scene) noexcept {
+    for (UniquePtr<SceneSections>& entry : sections_) {
+        if (entry->scene == scene) {
+            return &entry->table;
+        }
+    }
+
+    return nullptr;
+}
+
+const PolyteSectionTable* RendererPolyte::FindSections(RenderSceneId scene) const noexcept {
+    for (const UniquePtr<SceneSections>& entry : sections_) {
+        if (entry->scene == scene) {
+            return &entry->table;
+        }
+    }
+
+    return nullptr;
+}
+
+void RendererPolyte::RemoveScene(RenderSceneId scene) noexcept {
+    for (usize index = 0; index < sections_.Size(); ++index) {
+        if (sections_[index]->scene == scene) {
+            (void)sections_.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+void RendererPolyte::MarkUnavailable(const char* reason) noexcept {
+    if (!unavailable_) {
+        unavailable_ = true;
+        Log::Error(LogRenderer,
+                   "Polyte cannot draw ({Reason}); Polyte meshes are drawn with their fallback "
+                   "meshes until the device resources are created again",
+                   reason);
+    }
 }
 
 } // namespace rocks::render
