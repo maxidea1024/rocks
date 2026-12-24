@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../Private/Collision/CollisionViewState.h"
+#include "../Private/Collision/MeshCollisionEditing.h"
+#include "../Private/Sockets/MeshSocketEditing.h"
 #include "../Private/Sockets/MeshSocketTools.h"
 #include "../Private/Viewport/MeshDrawSource.h"
 #include "../Private/Viewport/StaticMeshViewTool.h"
@@ -136,8 +138,9 @@ private:
 // 카메라는 위에서 똑바로 내려다보는 직교이고 한 픽셀이 1 cm다.
 struct ViewBench {
     ViewBench() noexcept
-        : settings(worlds), mesh(scene.allocator), collision(scene.allocator), set(scene.allocator),
-          bindings(scene.allocator), tool(scene.allocator), out(scene.allocator) {
+        : settings(worlds), mesh(scene.allocator), collisionEditing(scene.allocator),
+          collision(collisionEditing.State()), set(scene.allocator), bindings(scene.allocator),
+          tool(scene.allocator), out(scene.allocator) {
         if (!scene.ready || !worlds.registered || !settings.ready ||
             !mesh_socket_test::PutSockets(scene) || !PutShapes()) {
             return;
@@ -157,6 +160,13 @@ struct ViewBench {
         }
 
         own->Release();
+        if (!collisionEditing.Start({.document = scene.boxDoc,
+                                     .commands = &scene.commands,
+                                     .mesh = scene.box,
+                                     .assets = &scene.assets.session})) {
+            return;
+        }
+
         mesh.info = MeshDrawInfo{.key = {.mesh = scene.box, .lod = 0},
                                  .vertexCount = 4,
                                  .triangleCount = 2,
@@ -168,6 +178,7 @@ struct ViewBench {
 
     ~ViewBench() noexcept {
         tool.Release();
+        collisionEditing.Release();
         screen.Reset();
     }
 
@@ -213,8 +224,8 @@ struct ViewBench {
                 .source = source ? UniquePtr<editor::MeshDrawSource>(Move(source.Value()))
                                  : UniquePtr<editor::MeshDrawSource>(),
                 .preview = &screen->State(),
-                .sockets = &Sockets(),
-                .collision = &collision,
+                .sockets = &SocketEditing(),
+                .collision = &collisionEditing,
                 .editCommands = editCommands};
     }
 
@@ -222,10 +233,12 @@ struct ViewBench {
         return tool.Start(Args());
     }
 
+    // 소켓 자리(원점 둘레)가 누를 자리(SectionClickAt)에서 멀게 X를 비켜 본다. 고른 소켓의 gizmo가
+    // 다음 클릭을 받지 않는다.
     bool LookDown() noexcept {
         editor::EditorViewportCamera camera;
         camera.type = editor::EditorViewportType::Top;
-        camera.ortho.location = Vec3d(0.0, 0.0, 1000.0);
+        camera.ortho.location = Vec3d(-200.0, 0.0, 1000.0);
         camera.orthoZoom = editor::EditorViewportOrthoZoomDivisor;
         return Viewport().View().Navigation().SetCamera(camera).IsOk();
     }
@@ -234,8 +247,12 @@ struct ViewBench {
         return screen->Viewport();
     }
 
+    editor::MeshSocketEditing& SocketEditing() noexcept {
+        return screen->window->window->Sockets()->Editing();
+    }
+
     editor::SocketViewState& Sockets() noexcept {
-        return screen->window->window->Sockets()->Editing().State();
+        return SocketEditing().State();
     }
 
     // 한 프레임을 그린다.
@@ -342,7 +359,9 @@ struct ViewBench {
     PreviewWorlds worlds;
     PreviewConfig settings;
     FakeMesh mesh;
-    editor::CollisionViewState collision;
+    editor::MeshCollisionEditing collisionEditing;
+    // collisionEditing이 고른 것이다.
+    editor::CollisionViewState& collision;
     ui::CommandSet set;
     ui::BindingManager bindings;
     SharedPtr<ui::CommandList> editCommands;

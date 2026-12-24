@@ -57,8 +57,8 @@ TEST(MeshSocketEditing_Create) {
     CHECK(bench.Names(Span<const StringView>(reused, 6)) && bench.Selected({}));
 }
 
-// 복제는 번호 차례로 끝에 더하고 새것을 고른다. 값은 같고 임포트한 표시는 떼며, 이름에는 비어 있는
-// 번호가 붙는다.
+// 복제는 번호 차례로 끝에 더하고 새것을 고른 차례대로 고른다. 값은 같고 임포트한 표시는 떼며,
+// 이름에는 비어 있는 번호가 붙는다.
 TEST(MeshSocketEditing_Duplicate) {
     SocketBench bench;
     REQUIRE(bench.ready);
@@ -69,7 +69,7 @@ TEST(MeshSocketEditing_Duplicate) {
     REQUIRE(bench.editing->DuplicateSelected());
     CHECK(bench.Recorded("Duplicate Socket"));
     const StringView names[] = {"Muzzle", "Grip", "Sight", "Muzzle_0", "Grip_0"};
-    const uint32 copies[] = {3, 4};
+    const uint32 copies[] = {4, 3};
     CHECK(bench.Names(names) && bench.Selected(copies));
     CHECK(bench.Socket(3, [](const MeshSocket& socket) noexcept {
         return !socket.createdAtImport && socket.relativeLocation.x == 10.0 &&

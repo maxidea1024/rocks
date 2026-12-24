@@ -24,6 +24,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportGizmo.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -39,6 +40,7 @@ namespace static_mesh_view_self_check_file {
 
 namespace {
 
+constexpr StringView GizmoCaptureName = "StaticMeshViewportGizmo.ppm";
 constexpr StringView ShapesCaptureName = "StaticMeshViewportShapes.ppm";
 constexpr StringView ShowMenuCaptureName = "StaticMeshViewportShowMenu.ppm";
 constexpr StringView UvCaptureName = "StaticMeshViewportUv.ppm";
@@ -46,6 +48,9 @@ constexpr StringView CheckSocketName = "SelfTestSocket";
 constexpr StringView LodComboText = "LOD Auto";
 // 클릭의 답이 와야 하는 프레임 수다. 답은 readback 몇 프레임 뒤에 온다.
 constexpr uint32 AnswerFrames = 60;
+// 이동 축의 화살표가 원점에서 떨어진 거리(gizmo 단위)와, 그것을 끄는 거리(픽셀)다.
+constexpr double ArrowUnits = 79.0;
+constexpr double DragPixels = 40.0;
 
 bool ExpectView(bool condition, StringView what, bool& passed) noexcept {
     if (!condition) {
@@ -139,28 +144,33 @@ Optional<EditorViewportProjection> ProjectionOf(const EditorPreviewViewport& vie
                                           viewport.View().PixelSize());
 }
 
-// point가 보이는 자리를 왼쪽 단추로 누르고 답이 올 때까지 프레임을 돌린다.
-bool ClickAt(const EditorPreviewViewport& viewport, const Vec3d& point,
-             const PanelSelfCheckContext& context) noexcept {
+// viewport의 픽셀 pixel에 왼쪽 단추의 마우스 이벤트를 보낸다.
+bool SendPointer(const EditorPreviewViewport& viewport, ui::PointerEventType type,
+                 const Vec2d& pixel) noexcept {
     const EditorViewportView& view = viewport.View();
     ui::Application* const app = ui::Application::Find(view);
     const auto bounds = view.GetGeometry().WindowBounds();
-    const Optional<EditorViewportProjection> projection = ProjectionOf(viewport);
-    const Optional<Vec2d> pixel =
-        projection.HasValue() ? projection.Value().WorldToPixel(point) : Optional<Vec2d>();
-    if (app == nullptr || !bounds || !pixel.HasValue()) {
+    if (app == nullptr || !bounds) {
         return false;
     }
 
     const Vec2 size = bounds.Value().max - bounds.Value().min;
-    const Vec2 at = bounds.Value().min +
-                    Vec2(static_cast<float>(pixel.Value().x / view.PixelSize().x) * size.x,
-                         static_cast<float>(pixel.Value().y / view.PixelSize().y) * size.y);
-    for (const ui::PointerEventType type : {ui::PointerEventType::Down, ui::PointerEventType::Up}) {
-        if (!app->RoutePointer(
-                {.type = type, .position = at, .button = input::MouseButton::Left})) {
-            return false;
-        }
+    const Vec2 at =
+        bounds.Value().min + Vec2(static_cast<float>(pixel.x / view.PixelSize().x) * size.x,
+                                  static_cast<float>(pixel.y / view.PixelSize().y) * size.y);
+    return app->RoutePointer({.type = type, .position = at, .button = input::MouseButton::Left})
+        .IsOk();
+}
+
+// point가 보이는 자리를 왼쪽 단추로 누르고 답이 올 때까지 프레임을 돌린다.
+bool ClickAt(const EditorPreviewViewport& viewport, const Vec3d& point,
+             const PanelSelfCheckContext& context) noexcept {
+    const Optional<EditorViewportProjection> projection = ProjectionOf(viewport);
+    const Optional<Vec2d> pixel =
+        projection.HasValue() ? projection.Value().WorldToPixel(point) : Optional<Vec2d>();
+    if (!pixel.HasValue() || !SendPointer(viewport, ui::PointerEventType::Down, pixel.Value()) ||
+        !SendPointer(viewport, ui::PointerEventType::Up, pixel.Value())) {
+        return false;
     }
 
     for (uint32 frame = 0; frame < AnswerFrames && viewport.IsPickPending(); ++frame) {
@@ -185,6 +195,67 @@ Optional<Vec3d> VisibleEdgeMiddle(const MeshDrawGeometry& geometry,
     }
 
     return {};
+}
+
+// 고른 소켓의 gizmo를 캡처하고, 화면에서 가장 긴 축을 끌어 소켓을 옮긴 뒤 실행 취소한다. 화살표나
+// 끌 자리가 화면 밖인 축은 누를 수 없으니 뺀다.
+bool CheckGizmo(const EditorPreviewViewport& viewport, StaticMeshViewTool& tool,
+                TransactionHistory& history, const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    ExpectView(DrawScene(context) && context.capture.Execute(GizmoCaptureName),
+               "the capture of the gizmo is written", passed);
+    const Optional<EditorViewportProjection> projection = ProjectionOf(viewport);
+    const Optional<EditorViewportGizmoFrame> frame = tool.Gizmo().Frame();
+    if (!ExpectView(projection.HasValue() && frame.HasValue(), "the socket has a gizmo", passed)) {
+        return false;
+    }
+
+    const Vec3d origin = frame.Value().origin;
+    const double arrow = ArrowUnits * EditorViewportGizmoSizeCoefficient *
+                         static_cast<double>(viewport.View().DpiScale()) *
+                         projection.Value().WorldPerPixel(origin);
+    const Vec2d center = projection.Value().WorldToPixel(origin).ValueOr(Vec2d());
+    const auto size = viewport.View().PixelSize();
+    const auto inside = [&size](const Vec2d& pixel) noexcept {
+        return pixel.x > 0.0 && pixel.y > 0.0 && pixel.x < size.x && pixel.y < size.y;
+    };
+    Vec2d grabbed = center;
+    Vec2d target = center;
+    for (const Vec3d& axis : {frame.Value().axisX, frame.Value().axisY, frame.Value().axisZ}) {
+        const Vec2d tip = projection.Value().WorldToPixel(origin + axis * arrow).ValueOr(center);
+        const double length = (tip - center).Length();
+        if (length <= (grabbed - center).Length()) {
+            continue;
+        }
+
+        const Vec2d end = tip + (tip - center) * (DragPixels / length);
+        if (inside(tip) && inside(end)) {
+            grabbed = tip;
+            target = end;
+        }
+    }
+
+    if (!ExpectView(grabbed != center, "the gizmo has a visible axis", passed)) {
+        return false;
+    }
+
+    const usize records = history.UndoCount();
+    ExpectView(
+        SendPointer(viewport, ui::PointerEventType::Down, grabbed) && tool.Gizmo().IsDragging() &&
+            SendPointer(viewport, ui::PointerEventType::Move, target) &&
+            context.drawFrames.Execute() &&
+            SendPointer(viewport, ui::PointerEventType::Up, target) && !tool.Gizmo().IsDragging(),
+        "the gizmo takes a drag", passed);
+    const Optional<EditorViewportGizmoFrame> moved = tool.Gizmo().Frame();
+    ExpectView(moved.HasValue() && (moved.Value().origin - origin).Length() > 0.0 &&
+                   history.UndoCount() == records + 1,
+               "the drag moves the socket", passed);
+    ExpectView(history.UndoCount() == records + 1 && history.Undo().IsOk(),
+               "the drag can be undone", passed);
+    const Optional<EditorViewportGizmoFrame> restored = tool.Gizmo().Frame();
+    ExpectView(restored.HasValue() && restored.Value().origin == origin,
+               "undo returns the socket to its place", passed);
+    return passed;
 }
 
 // UV 채널 0을 펴고 변 하나를 눌러 고른 화면을 캡처한다.
@@ -257,6 +328,7 @@ bool CheckStaticMeshView(const StaticMeshViewSelfCheckArgs& args,
     ExpectView(ClickAt(viewport, place + Vec3d(0.0, 0.0, MeshWireSocketSize), context) &&
                    sockets.IsSelected(socket),
                "a click selects the socket", passed);
+    passed = CheckGizmo(viewport, *tool, args.history, context) && passed;
     sockets.Clear();
     tool->ToggleCollision();
     tool->Views().Toggle(StaticMeshView::Normals);

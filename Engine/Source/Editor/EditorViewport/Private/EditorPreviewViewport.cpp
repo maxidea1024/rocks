@@ -11,6 +11,7 @@
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportGizmoModes.h>
 #include <EditorViewport/EditorViewportGrid.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/EditorViewportViewCommands.h>
@@ -301,6 +302,38 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
              .isChecked = Delegate<bool()>::CreateLambda([self]() noexcept {
                  return self->scene_ != nullptr && self->scene_->IsEnvironmentVisible();
              })});
+    }
+
+    // 도구의 gizmo다(MeshEditor 16.7절 6 — UE FEditorViewportClient의 widget 모드 명령).
+    const auto modes = [self]() noexcept {
+        return self->tool_ != nullptr ? self->tool_->GizmoModes() : nullptr;
+    };
+    for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
+        const EditorViewportGizmoMode mode = command.mode;
+        if (mapped) {
+            mapped = list.Value()->Map(
+                command.id, {.execute = Delegate<void()>::CreateLambda(
+                                 [modes, mode]() noexcept { modes()->SetMode(mode); }),
+                             .canExecute = Delegate<bool()>::CreateLambda([modes, mode]() noexcept {
+                                 const EditorViewportGizmoModes* const now = modes();
+                                 return now != nullptr && now->CanSetMode(mode);
+                             }),
+                             .isChecked = Delegate<bool()>::CreateLambda([modes, mode]() noexcept {
+                                 const EditorViewportGizmoModes* const now = modes();
+                                 return now != nullptr && now->IsModeActive(mode);
+                             })});
+        }
+    }
+
+    if (mapped) {
+        mapped =
+            list.Value()->Map(EditorViewportCycleGizmoModeCommand,
+                              {.execute = Delegate<void()>::CreateLambda(
+                                   [modes]() noexcept { modes()->CycleMode(); }),
+                               .canExecute = Delegate<bool()>::CreateLambda([modes]() noexcept {
+                                   const EditorViewportGizmoModes* const now = modes();
+                                   return now != nullptr && now->CanCycleMode();
+                               })});
     }
 
     if (!mapped) {

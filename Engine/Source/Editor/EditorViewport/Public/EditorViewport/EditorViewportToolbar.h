@@ -64,4 +64,13 @@ ROCKS_EDITORVIEWPORT_API Result<void>
 AppendEditorViewportSettingsCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
                                    const EditorViewportToolbarTarget& target) noexcept;
 
+// gizmo 모드 단추 넷(Select · Translate · Rotate · Scale)을 더한다(UE 새 viewport 툴바의 Transform
+// 묶음). commands는 EditorViewportGizmoModeCommands를 이은 목록이고 툴바보다 오래 산다.
+//
+// 사용 예(툴바 동적 묶음):
+//   bar.BeginSection("Transform");
+//   AppendEditorViewportGizmoModes(bar, *viewport.Commands());
+ROCKS_EDITORVIEWPORT_API void
+AppendEditorViewportGizmoModes(ui::ToolBarBuilder& bar, const ui::CommandList& commands) noexcept;
+
 } // namespace rocks::editor

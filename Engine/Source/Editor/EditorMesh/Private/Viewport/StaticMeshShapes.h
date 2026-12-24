@@ -37,6 +37,7 @@ public:
 
     struct Shape {
         CollisionShapeRef ref{};
+        Transform pose{};
         // 형상을 덮는 상자다(점을 읽지 못한 convex면 빈 값).
         Optional<Box<double>> bounds{};
         usize firstLine = 0;

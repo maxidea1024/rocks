@@ -490,6 +490,64 @@ TEST(CollisionEditing_Scale) {
     CHECK(collision.spheres[0].radius == radius);
 }
 
+// 되돌리기는 가리킨 형상만 앞의 값으로 바꾼다. 어느 한쪽에 없으면 그대로다.
+TEST(CollisionEditing_CopyAndRestore) {
+    SystemAllocator allocator;
+    SimpleCollision collision(allocator);
+    REQUIRE(FillShapes(collision));
+    SimpleCollision saved(allocator);
+    CollisionSphere extra;
+    REQUIRE(saved.spheres.TryPushBack(extra) && saved.spheres.TryPushBack(extra));
+    REQUIRE(CopySimpleCollision(collision, saved));
+    CHECK(saved.spheres.Size() == 1 && saved.boxes.Size() == 1 && saved.capsules.Size() == 1 &&
+          saved.taperedCapsules.Size() == 1 && saved.cylinders.Size() == 1 &&
+          saved.convexes.Size() == 1);
+
+    Transform moved[6];
+    for (usize index = 0; index < 6; ++index) {
+        const auto pose = CollisionShapeTransform(collision, AllShapes[index]);
+        REQUIRE(pose.HasValue());
+        moved[index] = pose.Value();
+        moved[index].translation = moved[index].translation + Vec3d(5.0, 6.0, 7.0);
+        REQUIRE(SetCollisionShapeTransform(collision, AllShapes[index], moved[index]));
+    }
+
+    for (usize index = 0; index < 6; ++index) {
+        REQUIRE(RestoreCollisionShape(collision, saved, AllShapes[index]));
+        for (usize other = 0; other < 6; ++other) {
+            const Vec3d place = CollisionShapeTransform(collision, AllShapes[other])
+                                    .ValueOr(Transform())
+                                    .translation;
+            const Vec3d expected = other <= index ? moved[other].translation - Vec3d(5.0, 6.0, 7.0)
+                                                  : moved[other].translation;
+            CHECK(place.Equals(expected, PoseTolerance));
+        }
+    }
+
+    const SimpleCollision empty(allocator);
+    CollisionShapeRef missing = AllShapes[0];
+    missing.index = 1;
+    CHECK(!RestoreCollisionShape(collision, empty, AllShapes[0]) &&
+          !RestoreCollisionShape(collision, saved, missing) &&
+          !RestoreCollisionShape(collision, saved, {}));
+    CHECK(collision.spheres.Size() == 1);
+
+    bool finished = false;
+    for (uint64 attempt = 1; attempt < 20 && !finished; ++attempt) {
+        test::NFailAllocator failing(allocator);
+        SimpleCollision copy(failing);
+        failing.FailOnAttempt(attempt);
+        const Result<void> copied = CopySimpleCollision(collision, copy);
+        finished = copied.IsOk();
+        if (!finished) {
+            CHECK(copied.Error() == ErrorCode::OutOfMemory && copy.spheres.IsEmpty() &&
+                  copy.convexes.IsEmpty());
+        }
+    }
+
+    CHECK(finished);
+}
+
 // 같은 자세의 같은 종류만 겹친다. 새 형상은 빈 자리까지 밀린다.
 TEST(CollisionEditing_OverlapAndSeparate) {
     SystemAllocator allocator;

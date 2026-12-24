@@ -5,6 +5,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -91,6 +92,8 @@ public:
     Result<void> DeleteSelected() noexcept;
     // 고른 것을 (20, 20, 20) 옮긴 자리에 복제하고 새 형상을 고른다.
     Result<void> DuplicateSelected() noexcept;
+    // 고른 것을 offset만큼 옮긴 자리에 복제하고 새 형상을 같은 차례로 고른다.
+    Result<void> DuplicateSelected(const Vec3d& offset) noexcept;
 
     // 고른 것을 클립보드 글로 쓴다(읽기 전용이어도 된다). out은 비운 뒤 쓴다.
     Result<void> WriteSelected(String& out) noexcept;
@@ -99,10 +102,16 @@ public:
     // 정적 메시 asset의 단순 충돌, 충돌 복잡도, 기본 충돌 값, 양면, 물리 머티리얼을 가져온다.
     Result<void> CopyFrom(AssetId asset) noexcept;
 
+    // 지금의 단순 충돌을 out에 담는다. 실패는 알리지 않는다.
+    Result<void> ReadCollision(SimpleCollision& out) const noexcept;
     // 나누기에 넣을 삼각형을 읽는다. 충돌을 켠 섹션이 없으면 비어 있다. 실패는 알리지 않는다.
     Result<void> ReadTriangles(CollisionTriangles& out) const noexcept;
     // 단순 충돌을 hulls의 convex로 바꾼다. 고른 것은 비운다.
     Result<void> ReplaceWithHulls(Array<ConvexGeometry>&& hulls) noexcept;
+
+    // 단순 충돌을 apply로 고친다(viewport의 gizmo). apply는 바꿨으면 참을 준다. 실패하면 알린다.
+    Result<void> EditCollision(StringView title,
+                               const Delegate<Result<bool>(SimpleCollision&)>& apply) noexcept;
 
     // 만들 것이 없었음을 알린다(UE "Could not create geometry.").
     void NotifyNoGeometry() noexcept;
@@ -117,9 +126,6 @@ private:
     Result<void> ReadBase(MeshSource& source, Vec3d& scale) const noexcept;
     // clip의 convex를 대상 패키지로 옮기고 placement대로 넣는다. 실패하면 옮긴 것을 떼고 알린다.
     Result<void> Place(CollisionClip& clip, StringView title, Placement& placement) noexcept;
-    // simpleCollision 하나를 고친다. 실패하면 알린다.
-    Result<void> EditCollision(StringView title,
-                               const Delegate<Result<bool>(SimpleCollision&)>& apply) noexcept;
     // 고치기의 실패를 알린다. 로그는 MeshEditTarget이 남겼다.
     Result<void> NotifyEditFailed(ErrorCode error) noexcept;
 

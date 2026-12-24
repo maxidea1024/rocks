@@ -11,6 +11,7 @@
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorPreviewViewportTool.h>
+#include <EditorViewport/EditorViewportGizmoModes.h>
 #include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportView.h>
@@ -120,6 +121,33 @@ protected:
     }
 };
 
+// 모드와 부른 횟수를 적는 gizmo다. Rotate는 고를 수 없다.
+class RecordingModes final : public editor::EditorViewportGizmoModes {
+public:
+    bool IsModeActive(editor::EditorViewportGizmoMode asked) const noexcept override {
+        return asked == mode;
+    }
+
+    bool CanSetMode(editor::EditorViewportGizmoMode asked) const noexcept override {
+        return asked != editor::EditorViewportGizmoMode::Rotate;
+    }
+
+    void SetMode(editor::EditorViewportGizmoMode next) noexcept override {
+        mode = next;
+    }
+
+    bool CanCycleMode() const noexcept override {
+        return cycles == 0;
+    }
+
+    void CycleMode() noexcept override {
+        ++cycles;
+    }
+
+    editor::EditorViewportGizmoMode mode = editor::EditorViewportGizmoMode::Translate;
+    uint32 cycles = 0;
+};
+
 // 불린 횟수를 세는 도구다.
 class RecordingTool final : public editor::EditorPreviewViewportTool {
 public:
@@ -172,6 +200,11 @@ public:
         return blocksPicking;
     }
 
+    editor::EditorViewportGizmoModes* GizmoModes() noexcept override {
+        return modes;
+    }
+
+    editor::EditorViewportGizmoModes* modes = nullptr;
     bool blocksPicking = false;
 
     input::Key handledKey = input::Key::None;
@@ -918,6 +951,41 @@ TEST(EditorPreviewViewport_PicksLastClick) {
     CHECK(viewport.IsPickPending());
     viewport.SetOnPick({});
     CHECK(!viewport.IsPickPending() && answers == 2u);
+}
+
+// gizmo 명령은 도구가 준 모드로 간다. 도구나 gizmo가 없으면 꺼진다.
+TEST(EditorPreviewViewport_GizmoModeCommands) {
+    PreviewBench bench;
+    REQUIRE(bench.ok && bench.viewport->Commands() != nullptr);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    const ui::CommandList& commands = *viewport.Commands();
+    const auto allOff = [&commands]() noexcept {
+        bool off = !commands.IsEnabled(editor::EditorViewportCycleGizmoModeCommand);
+        for (const editor::EditorViewportGizmoModeCommand& command :
+             editor::EditorViewportGizmoModeCommands) {
+            off = off && !commands.IsEnabled(command.id) && !commands.IsChecked(command.id);
+        }
+
+        return off;
+    };
+    CHECK(allOff());
+    RecordingTool tool;
+    viewport.SetTool(&tool);
+    CHECK(allOff());
+
+    RecordingModes modes;
+    tool.modes = &modes;
+    CHECK(commands.IsChecked(editor::EditorViewportTranslateModeCommand) &&
+          !commands.IsEnabled(editor::EditorViewportRotateModeCommand) &&
+          !commands.Execute(editor::EditorViewportRotateModeCommand));
+    CHECK(commands.Execute(editor::EditorViewportScaleModeCommand) &&
+          modes.mode == editor::EditorViewportGizmoMode::Scale &&
+          commands.IsChecked(editor::EditorViewportScaleModeCommand) &&
+          !commands.IsChecked(editor::EditorViewportTranslateModeCommand));
+    CHECK(commands.Execute(editor::EditorViewportCycleGizmoModeCommand) && modes.cycles == 1u &&
+          !commands.IsEnabled(editor::EditorViewportCycleGizmoModeCommand));
+    viewport.SetTool(nullptr);
+    CHECK(allOff());
 }
 
 // F는 처리기가 먼저 받고, 처리하지 않았을 때만 대상을 맞춘다.

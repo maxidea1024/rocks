@@ -619,8 +619,8 @@ Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args)
                                  .shaper = editor.details.shaper,
                                  .source = UniquePtr<MeshDrawSource>(Move(source.Value())),
                                  .preview = &previewState_,
-                                 .sockets = &sockets_->Editing().State(),
-                                 .collision = collision_ ? &collision_->Editing().State() : nullptr,
+                                 .sockets = &sockets_->Editing(),
+                                 .collision = collision_ ? &collision_->Editing() : nullptr,
                                  .editCommands = sockets_->Commands()});
         !started) {
         return started;

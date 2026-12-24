@@ -2,6 +2,7 @@
 
 #include "MeshDrawSource.h"
 #include "MeshEdgePicking.h"
+#include "StaticMeshGizmo.h"
 #include "StaticMeshOverlay.h"
 #include "StaticMeshShapes.h"
 #include "StaticMeshViewState.h"
@@ -32,8 +33,11 @@ class CollisionViewState;
 class EditCommands;
 class EditDocument;
 class EditorPreviewViewport;
+class EditorViewportGizmoGuideView;
 class EditorViewportProjection;
+class MeshCollisionEditing;
 class MeshPreviewState;
+class MeshSocketEditing;
 class SocketViewState;
 struct EditorPreviewPick;
 
@@ -43,14 +47,15 @@ inline constexpr usize StaticMeshMaxLines = 400'000;
 inline constexpr usize StaticMeshMaxUvEdges = 200'000;
 
 // 정적 메시 viewport의 도구다(Docs/Design/MeshEditor 16.6절 — UE FStaticMeshEditorViewportClient):
-// 소켓과 충돌, 법선 같은 보기를 그리고, 클릭으로 소켓·충돌 형상·변을 고르고, F와 편집 키를 받고,
-// 화면 글과 UV 상자를 채운다. 정적 메시 창이 하나를 갖는다. UI 스레드 전용이다.
+// 소켓과 충돌, 법선 같은 보기를 그리고, 클릭으로 소켓·충돌 형상·변을 고르고, 고른 것의 gizmo를
+// 움직이고(16.7절), F와 편집 키를 받고, 화면 글과 UV 상자를 채운다. 정적 메시 창이 하나를 갖는다.
+// UI 스레드 전용이다.
 //
 // 사용 예(정적 메시 창):
 //   viewTool_->Start({.document = document, .commands = commands, .mesh = mesh,
 //                     .viewport = preview_->Viewport().Get(), .shaper = shaper,
 //                     .source = Move(reader), .preview = &previewState_,
-//                     .sockets = &sockets_->Editing().State(), ...});
+//                     .sockets = &sockets_->Editing(), ...});
 //   ...소켓·충돌 도구와 미리보기를 놓기 전에...
 //   viewTool_->Release();
 class StaticMeshViewTool final : public EditorPreviewViewportTool, private DocumentListener {
@@ -64,9 +69,9 @@ public:
         SharedPtr<ui::TextShaper> shaper{};
         UniquePtr<MeshDrawSource> source{};
         const MeshPreviewState* preview = nullptr;
-        SocketViewState* sockets = nullptr;
+        MeshSocketEditing* sockets = nullptr;
         // 선택 — 충돌 도구가 없으면 형상은 보이지 않는다.
-        CollisionViewState* collision = nullptr;
+        MeshCollisionEditing* collision = nullptr;
         // 선택 — viewport에 초점이 있을 때 키를 받는 공용 편집 명령이다.
         SharedPtr<ui::CommandList> editCommands{};
     };
@@ -90,7 +95,7 @@ public:
 
     // 단순 충돌 보기다(충돌 도구가 없으면 거짓이고 바꿀 수 없다).
     bool HasCollision() const noexcept {
-        return args_.collision != nullptr;
+        return collision_ != nullptr;
     }
     bool IsCollisionShown() const noexcept;
     void ToggleCollision() noexcept;
@@ -107,22 +112,38 @@ public:
         return overlay_;
     }
 
+    StaticMeshGizmo& Gizmo() noexcept {
+        return gizmo_;
+    }
+
+    // 끌기 가이드다(Start 전에는 null — 시험).
+    const SharedPtr<EditorViewportGizmoGuideView>& Guide() const noexcept {
+        return guide_;
+    }
+
     // --- EditorPreviewViewportTool ---
     Result<void> DrawElements(const render::ViewDesc& view,
                               SceneViewElements& out) noexcept override;
     bool OnKey(const ui::KeyEvent& key) noexcept override;
+    EditorViewportGizmoModes* GizmoModes() noexcept override {
+        return &gizmo_;
+    }
 
-    // --- EditorViewportInteraction --- (누름은 모두 카메라의 것이고 클릭만 쓴다)
-    bool OnLeftDown(const EditorViewportPointer&) noexcept override {
-        return false;
+    // --- EditorViewportInteraction --- (gizmo가 잡지 않은 누름은 카메라의 것이다)
+    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override {
+        return gizmo_.OnLeftDown(pointer);
     }
-    void OnLeftDrag(const EditorViewportPointer&) noexcept override {
+    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override {
+        gizmo_.OnLeftDrag(pointer);
     }
-    void OnLeftUp(const EditorViewportPointer&) noexcept override {
+    void OnLeftUp(const EditorViewportPointer& pointer) noexcept override {
+        gizmo_.OnLeftUp(pointer);
     }
     void OnLeftLost() noexcept override {
+        gizmo_.OnLeftLost();
     }
-    void OnHover(const Optional<EditorViewportPointer>&) noexcept override {
+    void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override {
+        gizmo_.OnHover(pointer);
     }
     void OnClick(const EditorViewportClick& click) noexcept override;
 
@@ -145,6 +166,13 @@ private:
 
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
     void Redraw() noexcept;
+    // 소켓 목록이나 고른 소켓이 바뀌었다.
+    void OnSocketsChanged() noexcept;
+    void OnCollisionChanged() noexcept;
+    // 화면 글과 가이드를 viewport에 얹는다.
+    Result<void> MountOverlay() noexcept;
+    // 클릭한 정점이 고른 소켓의 자리가 되는지다.
+    bool SnapsToVertices() const noexcept;
 
     // 그리는 메시가 바뀌었으면 푼 사본과 고른 변을 버린다.
     void FollowMesh(const Optional<MeshDrawInfo>& info) noexcept;
@@ -168,17 +196,26 @@ private:
 
     void OnPick(const EditorPreviewPick& pick) noexcept;
     void PickElement(uint32 element, bool toggle) noexcept;
+    // 고른 소켓을 모두 정점 vertex로 옮긴다.
+    void SnapSockets(uint32 vertex) noexcept;
     void PickEdges(const PendingClick& click, const EditorViewportModifiers& modifiers) noexcept;
     bool Focus() noexcept;
     void WarnPick(ErrorCode error) const noexcept;
 
     Allocator& allocator_;
     StartArgs args_{};
+    // args_의 소켓과 충돌이 고른 것이다.
+    SocketViewState* sockets_ = nullptr;
+    CollisionViewState* collision_ = nullptr;
     bool started_ = false;
     DelegateHandle socketsChanged_{};
+    // 마지막으로 본 고른 소켓이다. 새로 골랐는지를 안다.
+    Array<uint32> seenSockets_;
     StaticMeshViewState views_;
     StaticMeshShapes shapes_;
+    StaticMeshGizmo gizmo_;
     SharedPtr<StaticMeshOverlay> overlay_;
+    SharedPtr<EditorViewportGizmoGuideView> guide_;
 
     // 푼 사본이 어느 메시의 것인지다. 읽기는 메시마다 한 번만 한다.
     Optional<MeshDrawKey> drawn_{};

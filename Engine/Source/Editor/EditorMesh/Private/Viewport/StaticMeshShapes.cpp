@@ -146,6 +146,8 @@ Result<void> StaticMeshShapes::AppendShapes(const StaticMesh& mesh,
         for (usize index = 0; index < kind.count; ++index) {
             Shape shape;
             shape.ref = {.kind = kind.kind, .index = static_cast<uint32>(index)};
+            // 방금 센 번호라 늘 있다.
+            shape.pose = CollisionShapeTransform(collision, shape.ref).ValueOr(Transform());
             shape.firstLine = lines_.Size();
             const ConvexGeometry* const hull =
                 kind.kind == SimpleCollisionShapeKind::Convex ? &hulls_[index].geometry : nullptr;

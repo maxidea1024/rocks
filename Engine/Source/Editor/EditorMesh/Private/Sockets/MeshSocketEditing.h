@@ -2,6 +2,7 @@
 
 #include "../MeshEditTarget.h"
 #include "SocketFields.h"
+#include "SocketPose.h"
 #include "SocketViewState.h"
 
 #include <Base/Types.h>
@@ -74,7 +75,7 @@ public:
 
     // 끝에 새 소켓을 더하고 고른다.
     Result<void> Create() noexcept;
-    // 고른 소켓을 끝에 복제하고 새것을 고른다. 고른 것이 없으면 아무것도 하지 않는다.
+    // 고른 소켓을 끝에 복제하고 새것을 같은 차례로 고른다. 고른 것이 없으면 아무것도 하지 않는다.
     Result<void> DuplicateSelected() noexcept;
     Result<void> DeleteSelected() noexcept;
     // 앞뒤 빈칸을 뗀 name으로 바꾼다. 오류: 쓸 수 없는 이름이나 없는 번호 InvalidArgument, 이름
@@ -92,6 +93,13 @@ public:
     Result<void> SetComponent(SocketField field, uint32 component, double value) noexcept;
     Result<void> SetTag(StringView tag) noexcept;
     Result<void> ResetField(SocketField field) noexcept;
+
+    // 고른 소켓들의 위치와 회전을 고른 차례로 out에 담는다(앞 내용은 버린다). 오류: 읽기·할당의
+    // 오류.
+    Result<void> ReadPoses(Array<SocketPose>& out) const noexcept;
+    // poses의 소켓마다 위치와 회전을 쓴다(viewport의 gizmo와 정점 클릭). 오류: 없는 소켓이 있으면
+    // NotFound이고 모두 그대로다.
+    Result<void> SetPoses(Span<const SocketPose> poses, StringView title) noexcept;
 
 private:
     using SocketsEdit = Delegate<Result<bool>(Array<MeshSocket>&)>;

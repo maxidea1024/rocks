@@ -200,6 +200,15 @@ Result<void> MeshCollisionEditing::ReadBase(MeshSource& source, Vec3d& scale) co
     return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
 }
 
+Result<void> MeshCollisionEditing::ReadCollision(SimpleCollision& out) const noexcept {
+    const auto read = target_.Visit(
+        false, MeshVisitor::CreateLambda([&out](const MeshView& view) noexcept -> Result<bool> {
+            const auto copied = CopySimpleCollision(view.staticMesh->simpleCollision, out);
+            return copied ? Result<bool>::Success(true) : Failed(copied);
+        }));
+    return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+}
+
 Result<void> MeshCollisionEditing::ReadTriangles(CollisionTriangles& out) const noexcept {
     MeshSource source(allocator_);
     out.positions.Clear();
@@ -514,6 +523,10 @@ Result<void> MeshCollisionEditing::DeleteSelected() noexcept {
 }
 
 Result<void> MeshCollisionEditing::DuplicateSelected() noexcept {
+    return DuplicateSelected(DuplicateOffset);
+}
+
+Result<void> MeshCollisionEditing::DuplicateSelected(const Vec3d& offset) noexcept {
     constexpr StringView Title = "Duplicate Collision";
     Array<CollisionShapeRef> shapes(allocator_);
     if (auto copied = shapes.TryAppend(state_.Selected()); !copied) {
@@ -525,11 +538,11 @@ Result<void> MeshCollisionEditing::DuplicateSelected() noexcept {
     }
 
     auto duplicated = EditCollision(
-        Title,
-        CollisionEdit::CreateLambda([&shapes](SimpleCollision& collision) noexcept -> Result<bool> {
-            const auto done = DuplicateCollisionShapes(collision, shapes.View(), DuplicateOffset);
-            return done ? Result<bool>::Success(true) : Failed(done);
-        }));
+        Title, CollisionEdit::CreateLambda(
+                   [&shapes, &offset](SimpleCollision& collision) noexcept -> Result<bool> {
+                       const auto done = DuplicateCollisionShapes(collision, shapes.View(), offset);
+                       return done ? Result<bool>::Success(true) : Failed(done);
+                   }));
     if (duplicated) {
         state_.Select(Move(shapes));
     }

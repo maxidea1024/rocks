@@ -58,6 +58,21 @@ ROCKS_MESHTOOLS_API bool ScaleCollisionShape(SimpleCollision& collision,
                                              const CollisionShapeRef& shape,
                                              const Vec3d& scaleDelta, double meshRadius) noexcept;
 
+// saved에서 shape가 가리키는 형상을 collision의 같은 번호에 그대로 쓴다. 끌기의 걸음마다 시작할
+// 때의 모양에서 다시 셈할 때 쓴다. 어느 한쪽에라도 없는 형상이면 거짓이고 그대로다.
+//
+// 사용 예:
+//   RestoreCollisionShape(collision, atDragStart, shape);
+//   ScaleCollisionShape(collision, shape, totalScaleDelta, radius);
+ROCKS_MESHTOOLS_API bool RestoreCollisionShape(SimpleCollision& collision,
+                                               const SimpleCollision& saved,
+                                               const CollisionShapeRef& shape) noexcept;
+
+// collision의 형상을 모두 out에 담는다(앞 내용은 버린다). convex는 같은 bulk를 가리킨다. 오류: 할당
+// 실패 OutOfMemory(out은 빈다).
+ROCKS_MESHTOOLS_API Result<void> CopySimpleCollision(const SimpleCollision& collision,
+                                                     SimpleCollision& out) noexcept;
+
 // 같은 종류에 자세가 같은(1e-4 안) 다른 형상이 있는지다(UE OverlapsExistingPrim — 크기는 보지
 // 않는다).
 ROCKS_MESHTOOLS_API bool OverlapsCollisionShape(const SimpleCollision& collision,

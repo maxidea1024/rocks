@@ -5,8 +5,11 @@
 #include "StaticMeshViewTool.h"
 
 #include "../Collision/CollisionViewState.h"
+#include "../Collision/MeshCollisionEditing.h"
 #include "../EditorMeshLog.h"
 #include "../Preview/MeshPreviewState.h"
+#include "../Sockets/MeshSocketEditing.h"
+#include "../Sockets/SocketPose.h"
 #include "../Sockets/SocketViewState.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -17,6 +20,7 @@
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportGizmo.h>
+#include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Object/ObjectRegistry.h>
@@ -24,6 +28,7 @@
 #include <RenderData/RenderSimpleElements.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
@@ -60,6 +65,11 @@ constexpr double ScreenSizeSteps = 1000.0;
 // 없는 것이다.
 constexpr uint32 ElementIndexBits = 16;
 constexpr uint32 ElementIndexLimit = 1u << ElementIndexBits;
+// 정점의 요소 id는 이 값 더하기 번호다. 형상 종류가 쓰는 자리 뒤이고, 정점 보기의 선 상한이 정점
+// 수를 id의 상한(1 << 20)보다 먼저 막는다.
+constexpr uint32 FirstVertexElement =
+    ((static_cast<uint32>(SimpleCollisionShapeKind::Convex) + 1) << ElementIndexBits) + 1;
+static_assert(FirstVertexElement + StaticMeshMaxLines / BoxLines < (1u << 20));
 
 constexpr uint32 ElementId(SimpleCollisionShapeKind kind, usize index) noexcept {
     return index >= ElementIndexLimit
@@ -144,8 +154,8 @@ bool StaticMeshViewTool::Budget::Take(StaticMeshLayer layer, usize count) noexce
 }
 
 StaticMeshViewTool::StaticMeshViewTool(Allocator& allocator) noexcept
-    : allocator_(allocator), shapes_(allocator), geometry_(allocator), complexLines_(allocator),
-      edges_(allocator), labels_(allocator) {
+    : allocator_(allocator), seenSockets_(allocator), shapes_(allocator), gizmo_(allocator),
+      geometry_(allocator), complexLines_(allocator), edges_(allocator), labels_(allocator) {
 }
 
 StaticMeshViewTool::~StaticMeshViewTool() noexcept {
@@ -168,14 +178,34 @@ Result<void> StaticMeshViewTool::Start(StartArgs&& args) noexcept {
         return Result<void>::Failure(overlay.Error());
     }
 
+    auto guide =
+        SharedPtr<EditorViewportGizmoGuideView>::TryMake(allocator_, allocator_, args.shaper);
+    if (!guide) {
+        return Result<void>::Failure(guide.Error());
+    }
+
+    if (auto made = guide.Value()->Initialize(); !made) {
+        return made;
+    }
+
     // 여기서부터 실패하면 Release가 건 것을 푼다.
     args_ = Move(args);
+    sockets_ = &args_.sockets->State();
+    collision_ = args_.collision != nullptr ? &args_.collision->State() : nullptr;
     started_ = true;
     overlay_ = Move(overlay.Value());
+    guide_ = Move(guide.Value());
     shapes_.Start(*args_.document, *args_.commands, args_.mesh);
+    gizmo_.Start({.document = args_.document,
+                  .commands = args_.commands,
+                  .sockets = args_.sockets,
+                  .collision = args_.collision,
+                  .shapes = &shapes_,
+                  .viewport = args_.viewport,
+                  .guide = guide_.Get()});
     Result<void> ready = args_.document->AddListener(*this);
     if (ready) {
-        auto heard = args_.sockets->OnChanged().TryAddRaw(this, &StaticMeshViewTool::Redraw);
+        auto heard = sockets_->OnChanged().TryAddRaw(this, &StaticMeshViewTool::OnSocketsChanged);
         if (heard) {
             socketsChanged_ = heard.Value();
         } else {
@@ -184,7 +214,7 @@ Result<void> StaticMeshViewTool::Start(StartArgs&& args) noexcept {
     }
 
     if (ready) {
-        ready = args_.viewport->SetOverlay(SharedPtr<ui::Element>(overlay_));
+        ready = MountOverlay();
     }
 
     if (!ready) {
@@ -193,9 +223,9 @@ Result<void> StaticMeshViewTool::Start(StartArgs&& args) noexcept {
     }
 
     views_.SetOnChanged(Delegate<void()>::CreateRaw(this, &StaticMeshViewTool::Redraw));
-    if (args_.collision != nullptr) {
-        args_.collision->SetOnChanged(
-            Delegate<void()>::CreateRaw(this, &StaticMeshViewTool::Redraw));
+    if (collision_ != nullptr) {
+        collision_->SetOnChanged(
+            Delegate<void()>::CreateRaw(this, &StaticMeshViewTool::OnCollisionChanged));
     }
 
     args_.viewport->SetOnPick(EditorPreviewViewport::PickHandler::CreateLambda(
@@ -211,16 +241,18 @@ void StaticMeshViewTool::Release() noexcept {
         return;
     }
 
+    // 끄는 중이면 지금 값으로 끝난다.
+    gizmo_.Release();
     started_ = false;
     args_.viewport->SetTool(nullptr);
     args_.viewport->SetOnPick({});
     args_.viewport->SetOnFocus({});
     (void)args_.viewport->SetOverlay({});
-    if (args_.collision != nullptr) {
-        args_.collision->SetOnChanged({});
+    if (collision_ != nullptr) {
+        collision_->SetOnChanged({});
     }
 
-    (void)args_.sockets->OnChanged().Remove(socketsChanged_);
+    (void)sockets_->OnChanged().Remove(socketsChanged_);
     socketsChanged_ = {};
     args_.document->RemoveListener(*this);
     views_.SetOnChanged({});
@@ -228,12 +260,53 @@ void StaticMeshViewTool::Release() noexcept {
     shapes_.Release();
     FollowMesh({});
     click_ = {};
+    seenSockets_.Clear();
+    sockets_ = nullptr;
+    collision_ = nullptr;
     args_ = {};
+}
+
+Result<void> StaticMeshViewTool::MountOverlay() noexcept {
+    auto layers = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    if (!layers) {
+        return Result<void>::Failure(layers.Error());
+    }
+
+    layers.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    Result<void> added = layers.Value()->TryAddSlot(SharedPtr<ui::Element>(overlay_), 0);
+    if (added) {
+        added = layers.Value()->TryAddSlot(SharedPtr<ui::Element>(guide_), 1);
+    }
+
+    return added ? args_.viewport->SetOverlay(SharedPtr<ui::Element>(layers.Value())) : Move(added);
 }
 
 void StaticMeshViewTool::OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept {
     (void)document;
     (void)revision;
+    gizmo_.OnTargetChanged();
+    Redraw();
+}
+
+void StaticMeshViewTool::OnCollisionChanged() noexcept {
+    gizmo_.OnTargetChanged();
+    Redraw();
+}
+
+void StaticMeshViewTool::OnSocketsChanged() noexcept {
+    const Span<const uint32> selected = sockets_->Selected();
+    if (!SameSockets(selected, seenSockets_.View())) {
+        seenSockets_.Clear();
+        // 담지 못하면 다음 알림에서 한 번 더 새로 고른 것으로 볼 뿐이다.
+        (void)seenSockets_.TryAppend(selected);
+        if (!selected.IsEmpty()) {
+            edges_.Clear();
+            uvSelectionDirty_ = true;
+            gizmo_.OnSocketsPicked();
+        }
+    }
+
+    gizmo_.OnTargetChanged();
     Redraw();
 }
 
@@ -242,12 +315,12 @@ void StaticMeshViewTool::Redraw() noexcept {
 }
 
 bool StaticMeshViewTool::IsCollisionShown() const noexcept {
-    return args_.collision != nullptr && args_.collision->IsShown();
+    return collision_ != nullptr && collision_->IsShown();
 }
 
 void StaticMeshViewTool::ToggleCollision() noexcept {
-    if (args_.collision != nullptr) {
-        args_.collision->SetShown(!args_.collision->IsShown());
+    if (collision_ != nullptr) {
+        collision_->SetShown(!collision_->IsShown());
     }
 }
 
@@ -342,6 +415,7 @@ Result<void> StaticMeshViewTool::DrawElements(const render::ViewDesc& view,
         EditorViewportProjection::Make(shown.Navigation().Camera(), shown.PixelSize());
     if (!info.HasValue() || !projection.HasValue()) {
         overlay_->ClearAll();
+        gizmo_.Hide();
         // 다시 보일 때 상자를 새로 만든다.
         uvDirty_ = true;
         return Result<void>::Success();
@@ -383,6 +457,10 @@ Result<void> StaticMeshViewTool::DrawElements(const render::ViewDesc& view,
         drawn = DrawBounds(info.Value(), out);
     }
 
+    if (drawn) {
+        drawn = gizmo_.Append(projection.Value(), info.Value().boundsRadius, out);
+    }
+
     if (!UpdateUvEdges(info.Value())) {
         budget.skipped |= 1u << static_cast<uint32>(StaticMeshLayer::UvEdges);
     }
@@ -405,7 +483,7 @@ Result<void> StaticMeshViewTool::DrawSockets(SceneViewElements& out,
         lines.Clear();
         Result<void> added = AppendSocketWire(sockets[index].pose, lines);
         if (added) {
-            const bool selected = args_.sockets->IsSelected(static_cast<uint32>(index));
+            const bool selected = sockets_->IsSelected(static_cast<uint32>(index));
             added = AddLines(out, RenderDepthGroup::Foreground, lines.View(),
                              selected ? SocketSelectedColor : SocketColor,
                              ElementId(SimpleCollisionShapeKind::None, index));
@@ -423,7 +501,7 @@ Result<void> StaticMeshViewTool::DrawSimpleCollision(SceneViewElements& out,
                                                      Budget& budget) const noexcept {
     const bool asComplex =
         views_.IsShown(StaticMeshView::ComplexCollision) && shapes_.UsesSimpleAsComplex();
-    if (args_.collision == nullptr || (!args_.collision->IsShown() && !asComplex)) {
+    if (collision_ == nullptr || (!collision_->IsShown() && !asComplex)) {
         return Result<void>::Success();
     }
 
@@ -437,7 +515,7 @@ Result<void> StaticMeshViewTool::DrawSimpleCollision(SceneViewElements& out,
     }
 
     for (const StaticMeshShapes::Shape& shape : shapes_.Shapes()) {
-        const bool selected = args_.collision->IsSelected(shape.ref);
+        const bool selected = collision_->IsSelected(shape.ref);
         if (auto added = AddLines(out, RenderDepthGroup::World, shapes_.Lines(shape),
                                   selected ? SimpleSelectedColor : SimpleColor,
                                   ElementId(shape.ref.kind, shape.ref.index));
@@ -527,13 +605,16 @@ Result<void> StaticMeshViewTool::DrawVertices(SceneViewElements& out,
         added = out.Reserve(RenderDepthGroup::World, count);
     }
 
-    for (const Vec3& position : geometry_.positions) {
-        const Vec3d center = ToWorld(position);
+    const bool pickable = SnapsToVertices();
+    for (usize vertex = 0; vertex < geometry_.positions.Size(); ++vertex) {
+        const Vec3d center = ToWorld(geometry_.positions[vertex]);
+        const uint32 element = pickable ? FirstVertexElement + static_cast<uint32>(vertex) : 0;
         for (const MeshWireLine& line : box) {
             if (added) {
-                added = out.AddLine(
-                    RenderDepthGroup::World,
-                    {.start = center + line.start, .end = center + line.end, .color = VertexColor});
+                added = out.AddLine(RenderDepthGroup::World, {.start = center + line.start,
+                                                              .end = center + line.end,
+                                                              .color = VertexColor,
+                                                              .hitProxy = element});
             }
         }
     }
@@ -709,6 +790,15 @@ void StaticMeshViewTool::OnPick(const EditorPreviewPick& pick) noexcept {
     }
 
     const uint32 element = NearestElement(pick.result, pick.point);
+    if (element >= FirstVertexElement) {
+        // 답이 오는 사이 소켓을 놓았으면 없던 일이다.
+        if (SnapsToVertices()) {
+            SnapSockets(element - FirstVertexElement);
+        }
+
+        return;
+    }
+
     if (element != 0) {
         PickElement(element, pick.click.pointer.modifiers.control);
     } else {
@@ -724,41 +814,43 @@ void StaticMeshViewTool::PickElement(uint32 element, bool toggle) noexcept {
     const uint32 index = (element - 1) & (ElementIndexLimit - 1);
     edges_.Clear();
     if (kind != SimpleCollisionShapeKind::None) {
-        if (args_.collision == nullptr) {
+        if (collision_ == nullptr) {
             return;
         }
 
         const CollisionShapeRef shape{.kind = kind, .index = index};
-        args_.sockets->Clear();
-        if (toggle && args_.collision->IsSelected(shape)) {
-            args_.collision->Remove(shape);
+        sockets_->Clear();
+        if (toggle && collision_->IsSelected(shape)) {
+            collision_->Remove(shape);
             return;
         }
 
         if (!toggle) {
-            args_.collision->Clear();
+            collision_->Clear();
         }
 
-        if (auto added = args_.collision->Add(shape); !added) {
+        if (auto added = collision_->Add(shape); !added) {
             WarnPick(added.Error());
         }
 
+        gizmo_.OnShapePicked();
+
         return;
     }
 
-    if (index >= args_.sockets->Entries().Size()) {
+    if (index >= sockets_->Entries().Size()) {
         return;
     }
 
-    if (args_.collision != nullptr) {
-        args_.collision->Clear();
+    if (collision_ != nullptr) {
+        collision_->Clear();
     }
 
-    Array<uint32> next(args_.sockets->GetAllocator());
+    Array<uint32> next(sockets_->GetAllocator());
     Result<void> added = Result<void>::Success();
-    const bool removes = toggle && args_.sockets->IsSelected(index);
+    const bool removes = toggle && sockets_->IsSelected(index);
     if (toggle) {
-        for (const uint32 socket : args_.sockets->Selected()) {
+        for (const uint32 socket : sockets_->Selected()) {
             if (added && socket != index) {
                 added = next.TryPushBack(socket);
             }
@@ -774,14 +866,43 @@ void StaticMeshViewTool::PickElement(uint32 element, bool toggle) noexcept {
         return;
     }
 
-    args_.sockets->Select(Move(next));
+    sockets_->Select(Move(next));
+}
+
+bool StaticMeshViewTool::SnapsToVertices() const noexcept {
+    return views_.IsShown(StaticMeshView::Sockets) && views_.IsShown(StaticMeshView::Vertices) &&
+           !sockets_->Selected().IsEmpty() && args_.sockets->CanEdit();
+}
+
+void StaticMeshViewTool::SnapSockets(uint32 vertex) noexcept {
+    if (!ReadyGeometry() || vertex >= geometry_.positions.Size() ||
+        vertex >= geometry_.normals.Size() || vertex >= geometry_.tangents.Size()) {
+        return;
+    }
+
+    const Optional<Rotator<double>> rotation = SocketRotationOnSurface(
+        ToWorld(geometry_.normals[vertex]), ToWorld(geometry_.tangents[vertex]));
+    Array<SocketPose> poses(allocator_);
+    if (auto read = args_.sockets->ReadPoses(poses); !read) {
+        WarnPick(read.Error());
+        return;
+    }
+
+    for (SocketPose& pose : poses) {
+        pose.location = ToWorld(geometry_.positions[vertex]);
+        // 법선이 없는 메시면 자리만 옮긴다.
+        pose.rotation = rotation.ValueOr(pose.rotation);
+    }
+
+    // 실패는 소켓 편집이 알린다.
+    (void)args_.sockets->SetPoses(poses.View(), "Snap Socket to Vertex");
 }
 
 void StaticMeshViewTool::PickEdges(const PendingClick& click,
                                    const EditorViewportModifiers& modifiers) noexcept {
-    args_.sockets->Clear();
-    if (args_.collision != nullptr) {
-        args_.collision->Clear();
+    sockets_->Clear();
+    if (collision_ != nullptr) {
+        collision_->Clear();
     }
 
     if (!modifiers.control && !modifiers.shift) {
@@ -827,7 +948,7 @@ bool StaticMeshViewTool::Focus() noexcept {
     const auto include = [&box](const Box<double>& part) noexcept {
         box = box.HasValue() ? box.Value().Union(part) : part;
     };
-    for (const uint32 socket : args_.sockets->Selected()) {
+    for (const uint32 socket : sockets_->Selected()) {
         if (socket < shapes_.Sockets().Size()) {
             const Vec3d place = shapes_.Sockets()[socket].pose.translation;
             const Vec3d margin(SocketFocusMargin, SocketFocusMargin, SocketFocusMargin);
@@ -835,9 +956,9 @@ bool StaticMeshViewTool::Focus() noexcept {
         }
     }
 
-    if (!box.HasValue() && args_.collision != nullptr) {
+    if (!box.HasValue() && collision_ != nullptr) {
         for (const StaticMeshShapes::Shape& shape : shapes_.Shapes()) {
-            if (args_.collision->IsSelected(shape.ref) && shape.bounds.HasValue()) {
+            if (collision_->IsSelected(shape.ref) && shape.bounds.HasValue()) {
                 include(shape.bounds.Value());
             }
         }
@@ -858,6 +979,11 @@ bool StaticMeshViewTool::Focus() noexcept {
 }
 
 bool StaticMeshViewTool::OnKey(const ui::KeyEvent& key) noexcept {
+    if (gizmo_.IsDragging() && key.input.type == input::InputEventType::KeyDown) {
+        // Delete나 실행 취소가 끌기에 섞이지 않게 삼킨다.
+        return true;
+    }
+
     return key.input.type == input::InputEventType::KeyDown && args_.editCommands &&
            args_.editCommands->Process(key.chord, key.input.repeat);
 }

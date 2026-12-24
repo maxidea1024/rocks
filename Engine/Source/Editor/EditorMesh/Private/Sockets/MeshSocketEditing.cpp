@@ -276,9 +276,14 @@ Result<void> MeshSocketEditing::DuplicateSelected() noexcept {
     }
 
     // 이름은 고치기 전에 모두 정한다. entries에 새 이름을 이어 붙여 서로도 겹치지 않는다.
+    Array<uint32> picked(allocator_);
     Array<uint32> sources(allocator_);
     Array<SocketEntry> entries(allocator_);
-    auto ready = sources.TryAppend(state_.Selected());
+    auto ready = picked.TryAppend(state_.Selected());
+    if (ready) {
+        ready = sources.TryAppend(state_.Selected());
+    }
+
     if (ready) {
         ready = entries.TryAppend(state_.Entries());
     }
@@ -336,11 +341,17 @@ Result<void> MeshSocketEditing::DuplicateSelected() noexcept {
                      return appended ? Result<bool>::Success(true) : Failed(appended);
                  }));
     if (duplicated) {
-        for (usize index = 0; index < sources.Size(); ++index) {
-            sources[index] = static_cast<uint32>(before + index);
+        // 고른 차례를 지킨다. gizmo는 처음 고른 소켓에 선다.
+        for (uint32& socket : picked) {
+            usize copy = 0;
+            while (sources[copy] != socket) {
+                ++copy;
+            }
+
+            socket = static_cast<uint32>(before + copy);
         }
 
-        state_.Select(Move(sources));
+        state_.Select(Move(picked));
     }
 
     return duplicated;
@@ -495,6 +506,52 @@ Result<void> MeshSocketEditing::ResetField(SocketField field) noexcept {
                                        ResetSocketField(socket, field);
                                        return Result<bool>::Success(changed);
                                    }));
+}
+
+Result<void> MeshSocketEditing::ReadPoses(Array<SocketPose>& out) const noexcept {
+    out.Clear();
+    const auto read = target_.Visit(
+        false,
+        MeshVisitor::CreateLambda([this, &out](const MeshView& view) noexcept -> Result<bool> {
+            const Array<MeshSocket>& sockets = view.staticMesh->sockets;
+            for (const uint32 index : state_.Selected()) {
+                if (index >= sockets.Size()) {
+                    continue;
+                }
+
+                const auto added = out.TryPushBack({.socket = index,
+                                                    .location = sockets[index].relativeLocation,
+                                                    .rotation = sockets[index].relativeRotation});
+                if (!added) {
+                    return Failed(added);
+                }
+            }
+
+            return Result<bool>::Success(true);
+        }));
+    return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+}
+
+Result<void> MeshSocketEditing::SetPoses(Span<const SocketPose> poses, StringView title) noexcept {
+    return Edit(title, SocketsEdit::CreateLambda(
+                           [poses](Array<MeshSocket>& sockets) noexcept -> Result<bool> {
+                               for (const SocketPose& pose : poses) {
+                                   if (pose.socket >= sockets.Size()) {
+                                       return Result<bool>::Failure(ErrorCode::NotFound);
+                                   }
+                               }
+
+                               bool changed = false;
+                               for (const SocketPose& pose : poses) {
+                                   MeshSocket& socket = sockets[pose.socket];
+                                   changed = changed || socket.relativeLocation != pose.location ||
+                                             socket.relativeRotation != pose.rotation;
+                                   socket.relativeLocation = pose.location;
+                                   socket.relativeRotation = pose.rotation;
+                               }
+
+                               return Result<bool>::Success(changed);
+                           }));
 }
 
 // ---- 알림 ----

@@ -44,7 +44,13 @@ TEST(StaticMeshView_DrawsSockets) {
 
     bench.tool.Views().Toggle(StaticMeshView::Sockets);
     REQUIRE(bench.Draw());
-    CHECK(bench.out.IsEmpty() && bench.tool.Overlay()->Sockets().IsEmpty());
+    // 고른 소켓의 gizmo는 남는다.
+    CHECK(bench.LineCount(RenderDepthGroup::Foreground, SocketColor) == 0u &&
+          bench.LineCount(RenderDepthGroup::Foreground, SocketSelected) == 0u &&
+          bench.tool.Overlay()->Sockets().IsEmpty());
+    bench.Sockets().Clear();
+    REQUIRE(bench.Draw());
+    CHECK(bench.out.IsEmpty());
 }
 
 // 저장하지 않은 소켓도 다음 그리기에 보인다.

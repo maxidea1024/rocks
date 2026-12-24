@@ -17,6 +17,7 @@ struct KeyEvent;
 
 namespace rocks::editor {
 
+class EditorViewportGizmoModes;
 class SceneViewElements;
 
 // 미리보기 viewport에 얹는 도구 하나다(Docs/Design/MeshEditor 14.7절 1 — UE FEdMode 자리). 에셋
@@ -45,6 +46,12 @@ public:
     virtual bool OnKey(const ui::KeyEvent& key) noexcept {
         (void)key;
         return false;
+    }
+
+    // 도구의 gizmo 모드다. viewport의 모드 명령(Q·W·E·R·Space)이 여기로 간다. null이면 그 명령은
+    // 꺼진다. 도구가 걸려 있는 동안 산다.
+    virtual EditorViewportGizmoModes* GizmoModes() noexcept {
+        return nullptr;
     }
 };
 

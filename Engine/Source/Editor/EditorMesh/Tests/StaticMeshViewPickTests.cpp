@@ -203,6 +203,70 @@ TEST(StaticMeshViewPick_StaleAnswer) {
     CHECK(bench.tool.SelectedEdges().IsEmpty());
 }
 
+// 소켓을 고른 채 정점을 누르면 고른 소켓이 모두 그 정점에 붙는다. 고른 것은 그대로다.
+TEST(StaticMeshViewPick_SnapsSocketsToVertex) {
+    ViewBench bench;
+    REQUIRE(bench.ready);
+    // 정점 1은 (100, 0, 0)이고 법선이 Z, 접선이 X다.
+    const auto vertex = [&bench]() noexcept {
+        return bench.Draw() ? bench.ElementOf(RenderDepthGroup::World, BoxLines) : 0;
+    };
+    bench.tool.Views().Toggle(StaticMeshView::Vertices);
+    CHECK(vertex() == 0u);
+    const uint32 both[] = {1, 0};
+    Array<uint32> picked(bench.scene.allocator);
+    REQUIRE(picked.TryAppend(both));
+    bench.Sockets().Select(Move(picked));
+    const uint32 element = vertex();
+    REQUIRE(element != 0u);
+    const usize records = bench.scene.boxDoc->History().UndoCount();
+    bench.Click();
+    REQUIRE(bench.Answer(element));
+    CHECK(SelectedSockets(bench, both));
+    CHECK(bench.scene.boxDoc->History().UndoCount() == records + 1 &&
+          bench.scene.boxDoc->History().NextUndoTitle() == StringView("Snap Socket to Vertex"));
+    CHECK(bench.scene.ReadBox([](const StaticMesh& mesh) noexcept {
+        for (uint32 socket = 0; socket < 2; ++socket) {
+            const Quatd turned = mesh.sockets[socket].relativeRotation.ToQuaternion();
+            if (mesh.sockets[socket].relativeLocation != Vec3d(100.0, 0.0, 0.0) ||
+                !turned.GetAxisY().Equals(Vec3d::UnitZ(), 1.0e-6) ||
+                !turned.GetAxisZ().Equals(Vec3d::UnitX(), 1.0e-6)) {
+                return false;
+            }
+        }
+
+        return mesh.sockets[2].relativeLocation == Vec3d(20.0, 5.0, 0.0);
+    }));
+
+    // 답이 오는 사이 소켓을 놓으면 없던 일이다.
+    bench.Click();
+    bench.Sockets().Clear();
+    REQUIRE(bench.Answer(element));
+    CHECK(bench.scene.boxDoc->History().UndoCount() == records + 1);
+}
+
+// 소켓이나 정점을 보지 않거나 고칠 수 없으면 정점은 눌리지 않는다.
+TEST(StaticMeshViewPick_VertexNeedsSocketsAndViews) {
+    ViewBench bench;
+    REQUIRE(bench.ready);
+    const auto pickable = [&bench]() noexcept {
+        return bench.Draw() && bench.ElementOf(RenderDepthGroup::World, 0) != 0u;
+    };
+    Array<uint32> picked(bench.scene.allocator);
+    REQUIRE(picked.TryPushBack(0));
+    bench.Sockets().Select(Move(picked));
+    CHECK(!pickable());
+    bench.tool.Views().Toggle(StaticMeshView::Vertices);
+    CHECK(pickable());
+    bench.tool.Views().Toggle(StaticMeshView::Sockets);
+    CHECK(!pickable());
+    bench.tool.Views().Toggle(StaticMeshView::Sockets);
+    bench.scene.boxDoc->SetReadOnly(true);
+    CHECK(!pickable());
+    bench.scene.boxDoc->SetReadOnly(false);
+    CHECK(pickable());
+}
+
 // 그리기 전의 클릭은 아무것도 고르지 않는다.
 TEST(StaticMeshViewPick_BeforeFirstDraw) {
     ViewBench bench;

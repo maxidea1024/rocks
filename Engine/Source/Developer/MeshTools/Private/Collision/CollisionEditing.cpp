@@ -353,6 +353,68 @@ bool ScaleCollisionShape(SimpleCollision& collision, const CollisionShapeRef& sh
     return resized;
 }
 
+bool RestoreCollisionShape(SimpleCollision& collision, const SimpleCollision& saved,
+                           const CollisionShapeRef& shape) noexcept {
+    if (!HasCollisionShape(collision, shape) || !HasCollisionShape(saved, shape)) {
+        return false;
+    }
+
+    switch (shape.kind) {
+    case SimpleCollisionShapeKind::Sphere:
+        collision.spheres[shape.index] = saved.spheres[shape.index];
+        break;
+    case SimpleCollisionShapeKind::Box:
+        collision.boxes[shape.index] = saved.boxes[shape.index];
+        break;
+    case SimpleCollisionShapeKind::Capsule:
+        collision.capsules[shape.index] = saved.capsules[shape.index];
+        break;
+    case SimpleCollisionShapeKind::TaperedCapsule:
+        collision.taperedCapsules[shape.index] = saved.taperedCapsules[shape.index];
+        break;
+    case SimpleCollisionShapeKind::Cylinder:
+        collision.cylinders[shape.index] = saved.cylinders[shape.index];
+        break;
+    case SimpleCollisionShapeKind::Convex:
+        collision.convexes[shape.index] = saved.convexes[shape.index];
+        break;
+    case SimpleCollisionShapeKind::None:
+        return false;
+    }
+
+    return true;
+}
+
+Result<void> CopySimpleCollision(const SimpleCollision& collision, SimpleCollision& out) noexcept {
+    out = SimpleCollision(out.boxes.GetAllocator());
+    Result<void> copied = out.spheres.TryAppend(collision.spheres.View());
+    if (copied) {
+        copied = out.boxes.TryAppend(collision.boxes.View());
+    }
+
+    if (copied) {
+        copied = out.capsules.TryAppend(collision.capsules.View());
+    }
+
+    if (copied) {
+        copied = out.taperedCapsules.TryAppend(collision.taperedCapsules.View());
+    }
+
+    if (copied) {
+        copied = out.cylinders.TryAppend(collision.cylinders.View());
+    }
+
+    if (copied) {
+        copied = out.convexes.TryAppend(collision.convexes.View());
+    }
+
+    if (!copied) {
+        out = SimpleCollision(out.boxes.GetAllocator());
+    }
+
+    return copied;
+}
+
 bool OverlapsCollisionShape(const SimpleCollision& collision,
                             const CollisionShapeRef& shape) noexcept {
     bool overlaps = false;
