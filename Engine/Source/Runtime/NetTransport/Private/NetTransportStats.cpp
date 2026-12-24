@@ -164,6 +164,10 @@ constinit NetStat StatConnRecvQueueFull{
     "net.conn.recv_queue_full", NetStatKind::Counter,
     NetStatScope::Connection,   NetStatAlways,
     NetStatUnit::Count,         "Packets dropped because the receive queue was full"};
+constinit NetStat StatConnRecvRetried{
+    "net.conn.recv_retried",  NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Packets left unacknowledged because they could not be taken yet"};
 constinit NetStat StatConnUnstableSeconds{
     "net.conn.unstable_seconds", NetStatKind::Counter,
     NetStatScope::Connection,    NetStatAlways,
@@ -346,6 +350,7 @@ Result<void> TryRegisterNetTransportStats() noexcept {
                               &StatConnOpenFailed,
                               &StatConnRecvLimitDropped,
                               &StatConnRecvQueueFull,
+                              &StatConnRecvRetried,
                               &StatConnUnstableSeconds,
                               &StatReliableSent,
                               &StatReliableResent,

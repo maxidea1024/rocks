@@ -27,6 +27,8 @@ constexpr uint32 CloseSendCount = 3;
 // CloseAfterMessages가 도착을 기다리는 시간이다.
 constexpr uint64 CloseFlushNs = 2'000'000'000;
 constexpr uint32 LossBurstLength = 3;
+// 이만큼 이어서 받지 못하면 알린다.
+constexpr uint32 RetriesBeforeWarning = 16;
 // 표본이 평활값의 이 배를 넘고 차이가 최소 폭보다 크면 급증이다.
 constexpr uint64 RttSpikeFactor = 2;
 constexpr uint64 RttSpikeMinimumNs = 20'000'000;
@@ -175,6 +177,11 @@ Result<uint32> NetConnection::TrySendMessage(Span<const uint8> message) noexcept
     }
 
     return queued;
+}
+
+NetMessageRoom NetConnection::MessageRoom() const noexcept {
+    const bool canSend = state_ == NetConnectionState::Open && !dropping_ && !closeAfterMessages_;
+    return canSend ? reliable_.Room() : NetMessageRoom{};
 }
 
 void NetConnection::SetMaxSendRate(uint32 bytesPerSecond) noexcept {
@@ -393,6 +400,7 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick)
 
     bool eliciting = false;
     if (ReadBody(body, packet.receiveNs, eliciting)) {
+        retryRun_ = 0;
         history_.Confirm(packet.number, packet.receiveNs, eliciting);
         // 서버가 보낸 것은 내 receiverIndex를 알아야 만들 수 있다.
         peerConfirmed_ = true;
@@ -412,6 +420,7 @@ bool NetConnection::ReadBody(Span<const uint8> body, uint64 receiveNs, bool& eli
             NetBitReader content(frame.content);
             const NetFrameOutcome outcome = client_->OnFrame(*this, frame.kind, content);
             if (outcome == NetFrameOutcome::Retry) {
+                CountRetry();
                 return false;
             }
 
@@ -449,24 +458,46 @@ bool NetConnection::HandleMessage(Span<const uint8> content) noexcept {
 
     if (outcome == NetReliableOutcome::OutOfMemory) {
         // ACK하지 않으면 상대가 다시 보낸다.
+        CountRetry();
         return false;
     }
 
     while (state_ == NetConnectionState::Open) {
-        const Array<uint8> message = reliable_.TakeReady();
+        const Span<const uint8> message = reliable_.PeekReady();
         if (message.IsEmpty()) {
             break;
         }
 
-        stats_.Add(StatReliableDelivered);
-        if (!client_->OnMessage(*this, message.View())) {
-            ReportViolation(NetViolation::ClientRejected,
-                            static_cast<uint32>(NetFrameKind::Message));
+        const NetFrameOutcome taken = client_->OnMessage(*this, message);
+        if (taken == NetFrameOutcome::Retry) {
+            // 이 패킷을 ACK하지 않으므로 상대가 조각을 다시 보내고, 그때 다시 준다.
+            CountRetry();
             return false;
         }
+
+        if (taken == NetFrameOutcome::Rejected) {
+            // 순서가 있는 흐름이라 건너뛸 수 없고, 다시 받아도 같다.
+            ReportViolation(NetViolation::ClientRejected,
+                            static_cast<uint32>(NetFrameKind::Message));
+            Close(NetCloseReason::ProtocolViolation);
+            return false;
+        }
+
+        reliable_.PopReady();
+        stats_.Add(StatReliableDelivered);
     }
 
     return true;
+}
+
+void NetConnection::CountRetry() noexcept {
+    stats_.Add(StatConnRecvRetried);
+    // 상대에게는 손실로만 보이므로 여기서 알리지 않으면 까닭을 찾을 수 없다.
+    if (++retryRun_ == RetriesBeforeWarning) {
+        Log::Warning(LogNetConn,
+                     "Connection {Id} could not take {Count} packets in a row. Is memory short?",
+                     id_, retryRun_);
+    }
 }
 
 void NetConnection::ObserveAddress(const NetReceivedPacket& packet) noexcept {
@@ -621,9 +652,14 @@ void NetConnection::OnPacketFate(const NetPacketFate& fate) noexcept {
 
     for (const NetPacketItem& item : fate.items) {
         // 닫는 중이면 다시 보낼 일도 알릴 일도 없다.
-        if (item.kind == NetPacketItemMessage && !dropping_ &&
-            reliable_.OnFragmentFate(item, fate.delivered)) {
-            client_->OnMessageDelivered(*this, item.first);
+        if (item.kind != NetPacketItemMessage || dropping_) {
+            continue;
+        }
+
+        uint32 sequence = reliable_.OldestUnconfirmed();
+        for (uint32 left = reliable_.OnFragmentFate(item, fate.delivered); left != 0 && !dropping_;
+             --left) {
+            client_->OnMessageDelivered(*this, sequence++);
         }
     }
 }
