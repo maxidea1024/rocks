@@ -72,9 +72,11 @@ private:
         friend bool operator==(const ReportedFault&, const ReportedFault&) = default;
     };
 
-    void DropQueued(ObjectHandle component, tags::TagId tag, usize end) noexcept;
+    void DropQueued(ObjectHandle component, tags::TagId tag) noexcept;
+    bool EndsLater(usize index) const noexcept;
     bool PlayQueued(World& world, AbilityCueLibrary& library, usize index) noexcept;
     bool Begin(World& world, usize index) noexcept;
+    bool CanPlay(World& world, usize index) const noexcept;
     bool IsTooLate(World& world, const AbilityCueLibrary& library,
                    const QueuedAbilityCue& cue) noexcept;
     void PlayChain(World& world, const AbilityCueLibrary& library, usize first,

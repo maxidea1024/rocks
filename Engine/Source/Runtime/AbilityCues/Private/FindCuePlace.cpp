@@ -3,6 +3,7 @@
 #include "QueuedAbilityCue.h"
 
 #include <AbilityCues/CuePlacementTemplate.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
@@ -20,6 +21,20 @@ bool HasCueSocket(World& world, ObjectHandle component, StringView socket) noexc
     const auto has = world.With<SceneComponent>(
         component, [&](const SceneComponent& scene) noexcept { return scene.HasSocket(socket); });
     return has && has.Value();
+}
+
+// socket의 월드 자리다. socket이 비면 scene의 자리다. 크기가 0이거나 비틀려 Transform 하나로 정확히
+// 쓸 수 없으면 위치는 맞고 회전과 크기는 성분별로 합친 값이다.
+Transform CueTransformOf(const SceneComponent& scene, StringView socket) noexcept {
+    if (const auto exact = scene.GetSocketTransform(socket, TransformSpace::World)) {
+        return exact.Value();
+    }
+
+    const auto local = scene.GetSocketTransform(socket, TransformSpace::Component);
+    return Transform(scene.WorldQuaternion(),
+                     local ? scene.WorldMatrix().TransformPoint(local.Value().translation)
+                           : scene.WorldLocation(),
+                     scene.WorldScale3D());
 }
 
 // 연출이 붙을 SceneComponent다. attachComponent, target에서 socket을 가진 것, target의 뿌리의
@@ -75,8 +90,7 @@ FoundCuePlace FindCuePlace(World& world, const QueuedAbilityCue& cue,
     } else if (!component.IsNull()) {
         const auto placed =
             world.With<SceneComponent>(component, [&](const SceneComponent& scene) noexcept {
-                return scene.GetSocketTransform(hasSocket ? socket : StringView(),
-                                                TransformSpace::World);
+                return CueTransformOf(scene, hasSocket ? socket : StringView());
             });
         if (!placed) {
             return found;
@@ -114,7 +128,7 @@ Optional<Transform> FindCueTargetPlace(World& world, ObjectHandle attachComponen
                                        ObjectHandle target) noexcept {
     const ObjectHandle component = FindCueComponent(world, attachComponent, target, {});
     const auto placed = world.With<SceneComponent>(
-        component, [](const SceneComponent& scene) noexcept { return scene.TryWorldTransform(); });
+        component, [](const SceneComponent& scene) noexcept { return CueTransformOf(scene, {}); });
     return placed ? Optional<Transform>(placed.Value()) : Optional<Transform>();
 }
 

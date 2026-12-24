@@ -104,6 +104,25 @@ TEST(CuePlace_UsesTheTargetOrTheCue) {
     CHECK(scene.Plays(attached) && scene.PlayedAt(There));
 }
 
+// 크기가 0이거나 비틀린 대상도 자리는 안다.
+TEST(CuePlace_FindsTargetsWithoutAnExactTransform) {
+    PlaceScene scene;
+    scene.Begin();
+    REQUIRE(scene.world.Get<SceneComponent>(scene.Root()).SetRelativeScale(Vec3d(0.0, 0.0, 0.0)));
+    CHECK(scene.Plays() && scene.PlayedAt(Here));
+
+    SceneComponent& root = scene.world.Get<SceneComponent>(scene.Root());
+    REQUIRE(root.SetRelativeTransform(
+        Transform(Rotator<double>{0.0, 90.0, 0.0}.ToQuaternion(), Here, Vec3d(1.0, 2.0, 1.0))));
+    const ObjectHandle arm = scene.AddSocket();
+    REQUIRE(scene.world.Get<SceneComponent>(arm).SetRelativeRotation(
+        Rotator<double>{0.0, 45.0, 0.0}.ToQuaternion()));
+    CHECK(!scene.world.Get<SceneComponent>(arm).TryWorldTransform());
+    AbilityCueParameters parameters;
+    parameters.attachComponent = arm;
+    CHECK(scene.Plays(parameters) && scene.PlayedAt(Here));
+}
+
 TEST(CuePlace_AttachesToTheTarget) {
     PlaceScene scene;
     CuePlacement& placement = scene.Edit().placement;

@@ -92,7 +92,7 @@ void AbilityCuePlayer::Add(World& world, const AbilityCueNotice& notice) noexcep
     cue.target = notice.target;
     cue.parameters = notice.parameters;
     cue.time = world.Clock().GameTimeSeconds();
-    // 켜 두는 것은 대상이 살아 있을 때만 낸다.
+    // 켜 두는 것은 대상이 살아 있을 때만 내므로 자리를 기억하지 않는다.
     if (notice.event != AbilityCueEvent::Active && !cue.parameters.location.HasValue()) {
         cue.targetPlace = FindCueTargetPlace(world, cue.parameters.attachComponent, cue.target);
     }
@@ -109,21 +109,33 @@ void AbilityCuePlayer::Add(World& world, const AbilityCueNotice& notice) noexcep
     Log::Error(LogAbilities, "An ability cue was dropped: {Error}", ErrorCodeName(added.Error()));
     if (notice.event == AbilityCueEvent::Removed) {
         // 끄는 신호를 잃으면 켜 둔 것이 남는다. 자리를 잡지 않고 표시만 한다.
-        DropQueued(notice.component, notice.tag, queue_.Size());
+        DropQueued(notice.component, notice.tag);
         if (Loop* const loop = FindLoop(notice.component, notice.tag)) {
             loop->ended = true;
         }
     }
 }
 
-// 줄의 end보다 앞에 있는 같은 신호의 Active를 버린다.
-void AbilityCuePlayer::DropQueued(ObjectHandle component, tags::TagId tag, usize end) noexcept {
-    for (usize index = 0; index < end; ++index) {
-        QueuedAbilityCue& cue = queue_[index];
+// 줄에 있는 같은 신호의 Active를 버린다.
+void AbilityCuePlayer::DropQueued(ObjectHandle component, tags::TagId tag) noexcept {
+    for (QueuedAbilityCue& cue : queue_) {
         if (cue.event == AbilityCueEvent::Active && cue.component == component && cue.tag == tag) {
             cue.done = true;
         }
     }
+}
+
+// 줄의 index 뒤에 그 신호를 끄는 Removed가 있는지다.
+bool AbilityCuePlayer::EndsLater(usize index) const noexcept {
+    for (usize later = index + 1; later < queue_.Size(); ++later) {
+        const QueuedAbilityCue& cue = queue_[later];
+        if (cue.event == AbilityCueEvent::Removed && cue.component == queue_[index].component &&
+            cue.tag == queue_[index].tag) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // --- 내기 ---
@@ -160,14 +172,12 @@ bool AbilityCuePlayer::PlayQueued(World& world, AbilityCueLibrary& library, usiz
         return true;
     }
 
-    // 내는 동안 신호가 더 와서 줄이 옮겨질 수 있다.
-    const QueuedAbilityCue cue = queue_[index];
-    const bool needsComponent =
-        cue.event == AbilityCueEvent::Active || cue.event == AbilityCueEvent::Removed;
-    if (needsComponent && !IsLiveCueObject(world, cue.component)) {
+    if (!CanPlay(world, index)) {
         return true;
     }
 
+    // 내는 동안 신호가 더 와서 줄이 옮겨질 수 있다.
+    const QueuedAbilityCue cue = queue_[index];
     if (cue.waited && cue.event != AbilityCueEvent::Active && IsTooLate(world, library, cue)) {
         return true;
     }
@@ -221,13 +231,25 @@ bool AbilityCuePlayer::Begin(World& world, usize index) noexcept {
     const QueuedAbilityCue cue = queue_[index];
     if (cue.event == AbilityCueEvent::Removed) {
         // 끄는 것은 에셋을 기다리지 않는다.
-        DropQueued(cue.component, cue.tag, index);
         if (const Loop* const loop = FindLoop(cue.component, cue.tag)) {
             StopLoop(world, static_cast<usize>(loop - loops_.Data()));
         }
     }
 
-    return AskCueReceiver(world, cue) == CueReceiverAnswer::PassOn;
+    return !cue.stopsOnly && AskCueReceiver(world, cue) == CueReceiverAnswer::PassOn;
+}
+
+// 아직 낼 신호인지다. 붙어 있는 신호는 컴포넌트와 몸 Actor가 살아 있어야 하고, 곧 꺼질 것은 켜지
+// 않는다. 켰다 바로 끄면 이펙트가 한 번 번쩍인다.
+bool AbilityCuePlayer::CanPlay(World& world, usize index) const noexcept {
+    const QueuedAbilityCue& cue = queue_[index];
+    const bool isActive = cue.event == AbilityCueEvent::Active;
+    if (cue.done || (isActive && EndsLater(index))) {
+        return false;
+    }
+
+    return (!isActive && cue.event != AbilityCueEvent::Removed) ||
+           (IsLiveCueObject(world, cue.component) && IsLiveCueObject(world, cue.target));
 }
 
 bool AbilityCuePlayer::IsTooLate(World& world, const AbilityCueLibrary& library,
@@ -356,8 +378,8 @@ void AbilityCuePlayer::StopLostLoops(World& world) noexcept {
     usize index = 0;
     while (index < loops_.Size()) {
         const Loop& loop = loops_[index];
-        const bool isLost = !IsLiveCueObject(world, loop.component) ||
-                            (!loop.target.IsNull() && !IsLiveCueObject(world, loop.target));
+        const bool isLost =
+            !IsLiveCueObject(world, loop.component) || !IsLiveCueObject(world, loop.target);
         if (loop.ended || isLost) {
             StopLoop(world, index);
         } else {
@@ -379,8 +401,10 @@ void AbilityCuePlayer::StopLoop(World& world, usize index) noexcept {
 uint32 AbilityCuePlayer::RemapHandles(ActorRegenerationRemap remap, void* user) noexcept {
     uint32 changed = 0;
     for (QueuedAbilityCue& cue : queue_) {
-        changed += RemapRegenerationHandle(cue.component, remap, user) +
-                   RemapRegenerationHandle(cue.target, remap, user) +
+        const uint32 components = RemapRegenerationHandle(cue.component, remap, user);
+        // 옛 컴포넌트는 World를 떠나며 켜 둔 신호마다 Removed를 보낸다. 게임이 끝낸 것이 아니다.
+        cue.stopsOnly = cue.stopsOnly || (components != 0 && cue.event == AbilityCueEvent::Removed);
+        changed += components + RemapRegenerationHandle(cue.target, remap, user) +
                    RemapParameters(cue.parameters, remap, user);
     }
 

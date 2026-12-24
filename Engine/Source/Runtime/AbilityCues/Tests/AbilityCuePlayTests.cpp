@@ -3,7 +3,12 @@
 #include <AbilitiesTestFixtures/TestCueReceiverActor.generated.h>
 #include <AbilitiesTestFixtures/TestCueReceiverActor.h>
 #include <Abilities/AbilityCueNotice.h>
+#include <Abilities/AbilityWorldSubsystem.h>
+#include <Abilities/IAbilityCueSink.h>
 #include <Base/InitializerList.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <World/Subsystem.h>
 
 // 받은 신호로 연출 에셋을 찾고 내고 끄는 시험이다(Docs/Design/Abilities 8.5·8.6절).
 namespace rocks::test {
@@ -68,6 +73,37 @@ struct HeavyAssetScene : CuePlayScene {
     ObjectHandle component;
 };
 
+// 연출보다 먼저 신호를 받겠다고 나선 곳이다.
+class EarlyCueSink final : public WorldSubsystem, private IAbilityCueSink {
+public:
+    static WorldSubsystemType Type() noexcept {
+        static const SubsystemKey dependencies[] = {SubsystemKeyOf<AbilityWorldSubsystem>()};
+        WorldSubsystemType type;
+        type.key = SubsystemKeyOf<EarlyCueSink>();
+        type.name = "EarlyCueSink";
+        type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<WorldSubsystem>> {
+            auto made = UniquePtr<EarlyCueSink>::TryMake(allocator);
+            return made ? Result<UniquePtr<WorldSubsystem>>::Success(
+                              UniquePtr<WorldSubsystem>(Move(made.Value())))
+                        : Result<UniquePtr<WorldSubsystem>>::Failure(made.Error());
+        };
+        type.dependencies = dependencies;
+        return type;
+    }
+
+    Result<void> Initialize(World& world) noexcept override {
+        return world.GetSubsystem<AbilityWorldSubsystem>()->SetCueSink(*this);
+    }
+
+    void Deinitialize(World& world) noexcept override {
+        world.GetSubsystem<AbilityWorldSubsystem>()->ClearCueSink(*this);
+    }
+
+private:
+    void HandleCue(World&, const AbilityCueNotice&) noexcept override {
+    }
+};
+
 struct HandlePair {
     ObjectHandle from;
     ObjectHandle to;
@@ -98,7 +134,7 @@ TEST(AbilityCuePlay_PlaysEachList) {
     CHECK(scene.FrameTook({-2, 4}));
     CHECK(scene.FrameTook({}));
 
-    // 한 프레임 안에 켜고 꺼도 차례대로 낸다.
+    // 한 프레임 안에 켜고 끄면 loop는 켜지 않는다.
     scene.Remove(component, scene.Start(component, Heavy));
     CHECK(scene.FrameTook({1, 4}));
 }
@@ -225,6 +261,27 @@ TEST(AbilityCuePlay_DropsWhatIsTooLate) {
     CHECK(scene.world.Frame(LongWait) && scene.Took({3}) && logs.Took(0));
 }
 
+// 함께 낼 조상의 에셋만 늦어도 모두 읽은 뒤에 한꺼번에 낸다.
+TEST(AbilityCuePlay_WaitsForTheParent) {
+    CuePlayScene scene;
+    const ObjectHandle heavy = scene.Cue(Heavy);
+    (void)scene.Add(heavy, List::Executed, 1);
+    scene.assets.EditCue(heavy).callParent = true;
+    (void)scene.assets.Effect();
+    const uint64 needed[] = {scene.LastPackage()};
+    const ObjectHandle attack = scene.Cue(Attack, Span<const uint64>(needed));
+    if (!scene.Add(attack, List::Executed, 2)
+             .asset.TryAssign(asset_test::FixedId(needed[0]), StringView())) {
+        platform::Fatal("Test cue could not refer to its asset");
+    }
+
+    scene.Open();
+    scene.Execute(scene.world.Give(scene.SpawnAt({})), Heavy);
+    CHECK(scene.FrameTook({}));
+    scene.Settle();
+    CHECK(scene.FrameTook({1, 2}));
+}
+
 TEST(AbilityCuePlay_DoesNotStartWhatEndedWhileLoading) {
     HeavyAssetScene scene;
     const AbilityCueHandle first = scene.Start(scene.component, Heavy);
@@ -314,6 +371,33 @@ TEST(AbilityCuePlay_StopsWhenTheTargetGoes) {
     CHECK(scene.FrameTook({}));
 }
 
+// 신호에 위치가 있어도 몸이 사라졌으면 붙어 있는 것은 켜지 않고, 끝나는 것도 내지 않는다.
+TEST(AbilityCuePlay_NeedsTheBodyEvenWithALocation) {
+    CuePlayScene scene;
+    (void)FullCue(scene, Heavy);
+    scene.Open();
+    const ObjectHandle owner = scene.SpawnAt({});
+    const ObjectHandle component = scene.world.Give(owner);
+    AbilityCueParameters parameters;
+    parameters.location = Vec3d(1.0, 2.0, 3.0);
+    const ObjectHandle first = scene.SpawnAt({});
+    REQUIRE(scene.world.Abilities(component).SetActors(owner, first));
+    const AbilityCueHandle cue = scene.Start(component, Heavy, parameters);
+    CHECK(scene.FrameTook({1, 2}));
+    REQUIRE(scene.world.world->DestroyActor(first));
+    CHECK(scene.FrameTook({-2}));
+    scene.Remove(component, cue);
+    CHECK(scene.FrameTook({}));
+
+    // 내기 전에 몸이 사라졌다.
+    const ObjectHandle second = scene.SpawnAt({});
+    REQUIRE(scene.world.Abilities(component).SetActors(owner, second));
+    (void)scene.Start(component, Heavy, parameters);
+    REQUIRE(scene.world.world->DestroyActor(second));
+    CHECK(scene.FrameTook({1}));
+    CHECK(scene.FrameTook({}));
+}
+
 TEST(AbilityCuePlay_StopsWhenTheWorldEnds) {
     CuePlayScene scene;
     (void)FullCue(scene, Heavy);
@@ -324,6 +408,46 @@ TEST(AbilityCuePlay_StopsWhenTheWorldEnds) {
     scene.Execute(component, Heavy);
     scene.world.End();
     CHECK(scene.Took({-2}));
+}
+
+// 에셋을 읽는 동안 World가 끝나면 늦게 온 답은 버린다.
+TEST(AbilityCuePlay_EndsWhileLoading) {
+    CuePlayScene cues;
+    (void)FullCue(cues, Heavy);
+    cues.Publish();
+    cues.Execute(cues.world.Give(cues.SpawnAt({})), Heavy);
+    CHECK(cues.FrameTook({}));
+    cues.world.End();
+    cues.Settle();
+    CHECK(cues.Took({}));
+
+    HeavyAssetScene assets;
+    assets.Execute(assets.component, Heavy);
+    CHECK(assets.FrameTook({}));
+    assets.world.End();
+    assets.Settle();
+    CHECK(assets.Took({}));
+}
+
+// 켠 것을 끌 함수를 맡지 못하면 바로 끈다.
+TEST(AbilityCuePlay_StopsWhatItCannotKeep) {
+    CuePlayScene scene;
+    (void)scene.Add(scene.Cue(Heavy), List::Loop, 1);
+    scene.Open();
+    scene.OnPlay([&](int32 mark, CuePlayContext& context) noexcept {
+        scene.Write(mark);
+        scene.world.memory.FailOnAttempt(1);
+        Result<void> kept = context.StopWith([&](World&) noexcept { scene.Write(-1); });
+        scene.world.memory.DisableFailure();
+        return kept;
+    });
+    AbilityLogs logs;
+    const ObjectHandle component = scene.world.Give(scene.SpawnAt({}));
+    const AbilityCueHandle cue = scene.Start(component, Heavy);
+    CHECK(scene.FrameTook({1, -1}));
+    CHECK(logs.Took(0, 1, "could not play loop 0: OutOfMemory"));
+    scene.Remove(component, cue);
+    CHECK(scene.FrameTook({}));
 }
 
 // 끝나지 않는 것을 한 번짜리 목록에 넣은 잘못이다. 켠 것은 바로 끈다.
@@ -456,6 +580,21 @@ TEST(AbilityCuePlay_FollowsRegeneratedObjects) {
     CHECK(scene.FrameTook({2}) && isMoved);
 }
 
+// 컴포넌트가 다시 만들어지며 온 Removed는 끄기만 한다. 게임이 끝낸 것이 아니다.
+TEST(AbilityCuePlay_OnlyStopsForARegeneratedComponent) {
+    CuePlayScene scene;
+    (void)FullCue(scene, Heavy);
+    scene.Open();
+    const ObjectHandle actor = scene.SpawnAt({});
+    const ObjectHandle old = scene.world.Give(actor);
+    const AbilityCueHandle cue = scene.Start(old, Heavy);
+    CHECK(scene.FrameTook({1, 2}));
+    scene.Remove(old, cue);
+    HandlePair moved{old, scene.world.Give(scene.SpawnAt({}))};
+    REQUIRE(scene.world.world->RemapRegeneratedHandles(&HandlePair::Find, &moved));
+    CHECK(scene.FrameTook({-2}));
+}
+
 // 줄을 늘리지 못해도 켜 둔 것은 꺼진다.
 TEST(AbilityCuePlay_StopsEvenWithoutMemory) {
     CuePlayScene scene;
@@ -510,11 +649,18 @@ TEST(AbilityCueSubsystem_ExistsWithTheAbilities) {
     const WorldSubsystemType type = AbilityCueSubsystem::Type();
     const Span<const WorldSubsystemType> extra(&type, 1);
     for (const WorldKind kind : {WorldKind::Editor, WorldKind::Preview, WorldKind::Tryout}) {
+        AbilityLogs logs;
         AbilityScene scene(kind, true, {}, false, extra);
         REQUIRE(scene.Ready());
         const bool exists = scene.world->GetSubsystem<AbilityCueSubsystem>() != nullptr;
         CHECK(exists == (kind != WorldKind::Editor));
+        CHECK(logs.Took(0));
     }
+
+    // 신호를 받는 곳은 하나다.
+    const WorldSubsystemType both[] = {EarlyCueSink::Type(), type};
+    CHECK(!AbilityScene(WorldKind::Game, true, {}, false, Span<const WorldSubsystemType>(both))
+               .Ready());
 
     AbilityScene untagged(WorldKind::Game, false, {}, false, extra);
     REQUIRE(untagged.Ready());

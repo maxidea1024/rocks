@@ -31,8 +31,8 @@ WorldSubsystemType AbilityCueSubsystem::Type() noexcept {
                     : Result<UniquePtr<WorldSubsystem>>::Failure(made.Error());
     };
     type.dependencies = dependencies;
-    // 어느 World에 만들지는 AbilityWorldSubsystem이 정한다.
-    type.shouldCreate = [](const void*) noexcept { return true; };
+    // 능력 체계가 있는 World에만 만든다.
+    type.shouldCreate = AbilityWorldSubsystem::Type().shouldCreate;
     return type;
 }
 
@@ -77,7 +77,11 @@ Result<void> AbilityCueSubsystem::Initialize(World& world) noexcept {
 }
 
 void AbilityCueSubsystem::OnWorldEndPlay(World& world) noexcept {
-    Close(world);
+    // World가 다시 시작할 수 있으므로 신호는 계속 받는다. 에셋은 Deinitialize가 놓는다.
+    if (player_) {
+        const ObjectAccessScope scope(world.Access());
+        player_->Close(world);
+    }
 }
 
 void AbilityCueSubsystem::Deinitialize(World& world) noexcept {

@@ -24,6 +24,8 @@ struct QueuedAbilityCue {
     bool begun = false;
     // 에셋을 읽지 못해 다음 프레임으로 넘어온 적이 있는지다.
     bool waited = false;
+    // 끄기만 한다. 다시 만들어진 컴포넌트가 보낸 Removed다.
+    bool stopsOnly = false;
     // 끝났다. 줄을 정리할 때 뺀다.
     bool done = false;
 };
