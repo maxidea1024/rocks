@@ -73,6 +73,8 @@ public:
     // "#조각" 링크와 같다: 그 slug의 제목을 조상 ScrollView에서 보이게 한다. 없으면 NotFound(경고).
     Result<void> ScrollToHeading(StringView slug) noexcept;
 
+    // 글 전체가 글자 노드 하나이고, 링크만 따로 노드가 있다(RichText와 같다).
+    AccessibleRole GetAccessibleRole() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;

@@ -244,6 +244,12 @@ void SearchBox::Clear(uint32 user) noexcept {
     }
 }
 
+void SearchBox::ResetCallbacks() noexcept {
+    changed_ = {};
+    committed_ = {};
+    search_ = {};
+}
+
 void SearchBox::SetSearchResult(Optional<SearchResultInfo> result) noexcept {
     result_ = result;
     if (result && resultLabel_ && shaper_) {
@@ -431,6 +437,10 @@ Result<void> SearchBox::Arrange(const Geometry& geometry) noexcept {
     }
 
     return arranged;
+}
+
+AccessibleRole SearchBox::GetAccessibleRole() const noexcept {
+    return AccessibleRole::TextEdit;
 }
 
 } // namespace rocks::ui

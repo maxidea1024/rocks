@@ -179,6 +179,8 @@ Result<void> PropertyGrid::Initialize(Args&& args) noexcept {
         Delegate<void(uint64, bool)>::CreateLambda([self](uint64 key, bool expanded) noexcept {
             self->ExpansionChanged(key, false, expanded);
         }));
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+    tree_->SetRowPainting(ListRowPainting::TextColor);
     tree_->SetSelectionMode(ListSelectionMode::None);
     tree_->SetSelectOnNavigation(false);
     tree_->SetRowHeightMode(ListRowHeightMode::Measured);
@@ -1619,10 +1621,6 @@ Result<void> PropertyGrid::OnPaintOverlay(PaintList& list, int32 layer) const no
     }
 
     return Element::OnPaintOverlay(list, layer);
-}
-
-AccessibleRole PropertyGrid::GetAccessibleRole() const noexcept {
-    return AccessibleRole::Tree;
 }
 
 } // namespace rocks::ui

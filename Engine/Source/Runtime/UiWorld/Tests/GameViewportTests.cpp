@@ -723,6 +723,10 @@ TEST(UiWorld_GameViewportPlayersGetLayersAndLeaveCleanly) {
     const ObjectHandle first = fixture.Player(0);
     REQUIRE(!first.IsNull());
 
+    // 게임 화면이 물려주는 전경색은 흰색이다(편집기 창과 달리 테마를 따르지 않는다 — 53.16.2절).
+    CHECK((fixture.viewport.App().GetForegroundColor() ==
+           ui::ColorRef::Specified(LinearColor{1, 1, 1, 1})));
+
     // 첫 LocalPlayer는 Attach 전에 생겼다.
     REQUIRE(subsystem->Attach(fixture.viewport));
     CHECK(fixture.viewport.PlayerLayerCount() == 1);

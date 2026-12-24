@@ -98,7 +98,6 @@ Result<void> ComponentTreeRow::Initialize() noexcept {
     icon_->SetVisibility(ui::Visibility::HitTestInvisible);
     label_ = label.Value();
     label_->SetVisibility(ui::Visibility::HitTestInvisible);
-    label_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
     // 긴 이름은 행 경계에서 자른다.
     label_->SetClipping(ui::ElementClipping::OnDemand);
     editor_ = editor.Value();

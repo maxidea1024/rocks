@@ -8,9 +8,9 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <World/Actor.generated.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
-#include <UiWorld/WorldWidgetInteraction.h>
 #include <UiWorld/WorldWidgetPresenter.h>
 #include <World/Tests/ComponentEditTestSupport.h>
+#include <World/World.h>
 
 namespace rocks::ui {
 
@@ -61,30 +61,34 @@ TEST(UiWorld_WidgetRayUsesPivotPlayerCaptureAndProjectedPlayerLayer) {
         REQUIRE(
             button.Value().Get().Value()->OnClicked().TryAddLambda([&]() noexcept { ++clicked; }));
         REQUIRE(widget.SetWidget(owner.Value().Handle()));
-        const ObjectHandle hits[] = {added.Value()};
-        WorldWidgetInteraction pointer(2, 7), other(3, 7);
-        auto down = pointer.Route(world, hits, {6, 0, 0}, {-1, 0, 0}, PointerEventType::Down);
+        // 누른 포인터가 아닌 다른 사용자의 놓음은 누름을 끝내지 않는다.
+        const auto route = [&](uint32 user, PointerEventType type) noexcept {
+            return widget.RoutePointerRay({6, 0, 0}, {-1, 0, 0}, {type, {}, 7, user});
+        };
+        auto down = route(2, PointerEventType::Down);
         REQUIRE(down && down.Value());
-        auto stray = other.Route(world, hits, {6, 0, 0}, {-1, 0, 0}, PointerEventType::Up);
+        auto stray = route(3, PointerEventType::Up);
         REQUIRE(stray);
         CHECK(clicked == 0);
-        auto released = pointer.Route(world, {}, {6, 0, 0}, {-1, 0, 0}, PointerEventType::Up);
+        auto released = route(2, PointerEventType::Up);
         REQUIRE(released && released.Value());
         CHECK(clicked == 1);
         widget.SetScreenSpace(true, 2);
         REQUIRE(widget.SetRelativeLocation({0, 0, 0.5}));
         auto layer = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
         REQUIRE(layer);
-        auto wrong = widget.ProjectToPlayer(3, Mat4d::Identity(), {100, 80}, layer.Value());
+        WorldWidgetPlayerView view;
+        view.rectSize = {100, 80};
+        auto wrong = widget.ProjectToPlayer(3, view, 1, false, layer.Value());
         REQUIRE(wrong);
         CHECK(!wrong.Value());
-        auto placed = widget.ProjectToPlayer(2, Mat4d::Identity(), {100, 80}, layer.Value());
+        auto placed = widget.ProjectToPlayer(2, view, 1, false, layer.Value());
         REQUIRE(placed && placed.Value());
         REQUIRE(layer.Value()->Arrange(Geometry::Root({100, 80}, {})));
         CHECK(widget.WindowRoot()->GetGeometry().render.tx == 40);
         CHECK(widget.WindowRoot()->GetGeometry().render.ty == 30);
-        REQUIRE(widget.SetRelativeLocation({0, 0, -1}));
-        auto culled = widget.ProjectToPlayer(2, Mat4d::Identity(), {100, 80}, layer.Value());
+        widget.SetVisibility(false);
+        auto culled = widget.ProjectToPlayer(2, view, 1, false, layer.Value());
         REQUIRE(culled);
         CHECK(!culled.Value() && layer.Value()->ChildCount() == 0);
         // 위젯을 바꾸면 옛 위젯의 Element를 명시 ReleaseElements로 푼다(UE
@@ -134,7 +138,7 @@ TEST(UiWorld_WidgetPresenterRedrawsADroppedTarget) {
         UiDrawBuffer buffer(allocator);
         const auto prepare = [&](uint64 frame) noexcept {
             buffer.Clear();
-            return presenter.Prepare(widget, frame, buffer);
+            return presenter.Prepare(widget, frame, {}, buffer);
         };
         auto first = prepare(0);
         REQUIRE(first);
@@ -204,8 +208,9 @@ TEST(UiWorld_WidgetFieldsAcceptEdits) {
         REQUIRE(layer);
         const auto project = [&]() noexcept {
             return target.Of<WorldWidgetComponent>([&](WorldWidgetComponent& value) noexcept {
-                auto placed =
-                    value.ProjectToPlayer(0, Mat4d::Identity(), Vec2(100.0f, 80.0f), layer.Value());
+                WorldWidgetPlayerView view;
+                view.rectSize = {100, 80};
+                auto placed = value.ProjectToPlayer(0, view, 1, false, layer.Value());
                 return placed && placed.Value();
             });
         };
@@ -226,6 +231,25 @@ TEST(UiWorld_WidgetFieldsAcceptEdits) {
         CHECK(layer.Value()->ChildCount() == 0 && inWindow());
         CHECK(target.Of<WorldWidgetComponent>(
             [](const WorldWidgetComponent& value) noexcept { return !value.IsScreenSpace(); }));
+
+        // 크기와 모양을 편집하고 되돌리면 지금 그리는 크기와 상자도 따라간다.
+        const auto isDrawn = [&](Vec2 size) noexcept {
+            return target.Of<WorldWidgetComponent>([&](const WorldWidgetComponent& value) noexcept {
+                BodyGeometry geometry(allocator);
+                return value.CurrentDrawSize() == size && value.BuildBodyGeometry(geometry) &&
+                       geometry.Size() == 1 && geometry.View()[0].halfExtent.z == size.y * 0.5;
+            });
+        };
+        REQUIRE(target.Edit("drawSize.y", 30.0f));
+        world.FlushDeferredEditEffects();
+        CHECK(isDrawn({40, 30}));
+        REQUIRE(recorder.Undo());
+        world.FlushDeferredEditEffects();
+        CHECK(isDrawn({40, 1}));
+        REQUIRE(target.Edit("cylinderArcAngle", 400.0f));
+        CHECK(target.Of<WorldWidgetComponent>([](const WorldWidgetComponent& value) noexcept {
+            return value.CylinderArcAngle() == 180.0f;
+        }));
     }
 
     REQUIRE(world.Shutdown());

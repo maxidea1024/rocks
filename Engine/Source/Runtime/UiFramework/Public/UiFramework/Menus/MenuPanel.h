@@ -75,6 +75,8 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+    AccessibleRole GetAccessibleRole() const noexcept override;
+    bool RevealDescendant(const SharedPtr<Element>& child) noexcept override;
     Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;

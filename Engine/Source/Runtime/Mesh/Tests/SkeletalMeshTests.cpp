@@ -136,6 +136,14 @@ TEST(SkeletalMesh_LodGenerated) {
     lod.reduction.terminationCriterion = SkeletalMeshReductionTermination::TrianglesOrVertices;
     lod.reduction.percentVertices = 1.0f;
     CHECK(!IsSkeletalMeshLodGenerated(lod, 1));
+    // baked가 있는 inline 축소는 원본 수가 상한 아래여도 생성이고(UE는 렌더 정점으로 센다), 축소를
+    // 끄면(비율 1) baked가 있어도 원본이다.
+    lod.hasBakedSource = true;
+    CHECK(!IsSkeletalMeshLodGenerated(lod, 0));
+    lod.reduction.terminationCriterion = SkeletalMeshReductionTermination::AbsoluteVertices;
+    CHECK(IsSkeletalMeshLodGenerated(lod, 0));
+    lod.hasBakedSource = false;
+    CHECK(!IsSkeletalMeshLodGenerated(lod, 0));
 }
 
 // 에디터·쿠킹 패키지 왕복이다.
