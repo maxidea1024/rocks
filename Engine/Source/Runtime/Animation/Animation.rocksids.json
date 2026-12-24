@@ -1052,6 +1052,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::RootMotionMode",
+      "id": "e68523118f0a4c959214c618ab7512e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::RootMotionRootLock",
       "id": "fc6dae4e79914853ad80da5314557293",
       "aliases": [],

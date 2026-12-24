@@ -15,6 +15,7 @@ namespace rocks {
 
 class AnimationCompositionPlayer;
 class RequiredBones;
+class RootMotionAccumulator;
 struct AnimationSlotLayer;
 struct SkinnedMeshShared;
 
@@ -46,12 +47,21 @@ public:
     bool Covers(Name slot) const noexcept;
 
     // player의 재생을 레이어 순서로 local과 curves에 덮는다. required의 평가 목록 칸만 바꾼다.
+    // locksRoot면 rootMotion.enable을 켠 클립의 root를 고정한다.
     // 오류: 할당 실패. 그때 local과 curves는 끝난 레이어까지의 결과다.
     //
     // 계약(ROCKS_ASSERT): 같은 mesh로 Prepare가 성공했고 local의 길이는 메시 본 수다.
     Result<void> Evaluate(const SkinnedMeshShared& mesh, const RequiredBones& required,
-                          const AnimationCompositionPlayer& player, Span<Transform3f> local,
-                          CurveSet& curves) noexcept;
+                          const AnimationCompositionPlayer& player, bool locksRoot,
+                          Span<Transform3f> local, CurveSet& curves) noexcept;
+
+    // player가 이번 프레임에 모은 root motion을 화면에 보이는 비율로 motion에 섞는다(8.3절). 뒤의
+    // 레이어가 덮은 만큼 앞 레이어의 몫이 줄고, 가지만 덮는 레이어는 root 본의 가중만큼만 덮는다.
+    // 돌려주는 값은 모든 레이어를 지나 단일 클립에 남는 비율(0–1)이다. 오류: 할당 실패.
+    //
+    // 계약(ROCKS_ASSERT): Prepare가 성공했다.
+    Result<float> BlendRootMotion(const AnimationCompositionPlayer& player,
+                                  RootMotionAccumulator& motion) noexcept;
 
 private:
     // 준비한 레이어 하나다.

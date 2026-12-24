@@ -144,7 +144,8 @@ public:
     // 처리 목록에서 이벤트 하나를 꺼낸다. 없으면 거짓이다.
     bool PopEvent(AnimationCompositionEvent& out) noexcept;
 
-    Transform3f RootMotion() const noexcept;
+    // 이번 프레임에 낸 움직임이다. 위치가 움직이지 않았으면 비어 있다.
+    Optional<Transform3f> RootMotion() const noexcept;
 
 private:
     // 한 위치에서 일어나는 일의 차례다. 시간을 그 위치에서 나눠도 차례가 같다.

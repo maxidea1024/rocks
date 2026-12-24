@@ -5,6 +5,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionClipPosition.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationSlotEvaluation.h>
+#include <AnimationRuntime/Composition/AnimationSlotWeights.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Math/MathUtility.h>
@@ -496,6 +497,40 @@ TEST(AnimationSlot_Allocation) {
             fixture.Evaluate(playbacks, scratch));
     CHECK(failing.Attempts() == before);
     CHECK(NearVector(fixture.out[Child].translation, expected));
+}
+
+// 슬롯 안의 비율이다. 가중의 합이 1을 넘으면 나누고, 가산 재생은 바탕을 덮지 않는다.
+TEST(AnimationSlot_Shares) {
+    SystemAllocator allocator;
+    AnimationCompositionData filled(allocator);
+    AnimationCompositionTrack used(allocator);
+    REQUIRE(AddSegment(used, 0.0f, 1.0f, 1.0, 1) && filled.tracks.TryPushBack(Move(used)) &&
+            filled.tracks.TryPushBack(AnimationCompositionTrack(allocator)));
+    AnimationCompositionData additive(allocator);
+    AnimationCompositionTrack added(allocator);
+    added.additiveType = AdditiveType::LocalSpace;
+    REQUIRE(AddSegment(added, 0.0f, 1.0f, 1.0, 1) && additive.tracks.TryPushBack(Move(added)));
+    const auto play = [](const AnimationCompositionData& data, uint32 track,
+                         float weight) noexcept {
+        AnimationSlotPlayback playback;
+        playback.composition = &data;
+        playback.track = track;
+        playback.weight = weight;
+        return playback;
+    };
+
+    CHECK(ComputeAnimationSlotWeights({}).source == 1.0f);
+    const AnimationSlotPlayback half[] = {play(filled, 0, 0.5f), play(filled, 1, 1.0f)};
+    AnimationSlotWeights weights = ComputeAnimationSlotWeights(half);
+    // 세그먼트가 없는 트랙은 슬롯을 쓰지 않는다.
+    CHECK(weights.source == 0.5f && weights.Of(half[0]) == 0.5f && weights.Of(half[1]) == 0.0f);
+    const AnimationSlotPlayback over[] = {play(filled, 0, 1.0f), play(filled, 0, 0.6f)};
+    weights = ComputeAnimationSlotWeights(over);
+    CHECK(weights.source == 0.0f && Near(weights.Of(over[0]), 1.0f / 1.6f, Tolerance) &&
+          Near(weights.Of(over[1]), 0.6f / 1.6f, Tolerance));
+    const AnimationSlotPlayback mixed[] = {play(filled, 0, 0.25f), play(additive, 0, 0.5f)};
+    weights = ComputeAnimationSlotWeights(mixed);
+    CHECK(weights.source == 0.75f && weights.Of(mixed[0]) == 0.25f && weights.Of(mixed[1]) == 0.5f);
 }
 
 } // namespace animation_slot_tests_file

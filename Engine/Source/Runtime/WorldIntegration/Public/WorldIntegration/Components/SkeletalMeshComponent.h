@@ -2,6 +2,7 @@
 
 #include <Animation/AnimationClip.h>
 #include <Animation/Composition/AnimationCompositionHandle.h>
+#include <Animation/RootMotionMode.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
 #include <AnimationRuntime/ClipEventDispatch.h>
@@ -39,9 +40,11 @@
 #include <WorldIntegration/Components/AnimationSlotLayer.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
 #include <WorldIntegration/Components/ClipInSlotOptions.h>
+#include <WorldIntegration/Components/SkeletalMeshAnimationAdvance.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
+#include <World/Movement/IRootMotionProvider.h>
 #include <World/Physics/BodyForce.h>
 #include <World/Physics/BodyKinematics.h>
 #include <World/Physics/PhysicsBodyHandle.h>
@@ -57,7 +60,6 @@ class SkeletalMeshAnimationCompositions;
 class SkeletalMeshClothInstance;
 struct ClothEnvironmentBody;
 struct SkeletalMeshBoneQuery;
-struct SkeletalMeshPoseTickPlan;
 struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
 
@@ -74,7 +76,8 @@ struct SkeletalMeshClothSources;
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(DisplayName = "Skeletal Mesh", Category = "Rendering")
-class ROCKS_WORLDINTEGRATION_API SkeletalMeshComponent : public SkinnedMeshComponent {
+class ROCKS_WORLDINTEGRATION_API SkeletalMeshComponent : public SkinnedMeshComponent,
+                                                         public IRootMotionProvider {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -899,6 +902,29 @@ public:
     // 오류: 슬롯이나 본 이름이 비어 있으면 InvalidArgument, 할당 실패. 실패하면 그대로다.
     Result<void> SetSlotLayers(Span<const AnimationSlotLayer> layers) noexcept;
 
+    // --- root motion(Docs/Design/AnimationComposition 8.3절) ---
+
+    // 애니메이션이 움직인 root를 어떻게 쓸지다. 기본은 컴포지션의 움직임만 쓴다.
+    rocks::RootMotionMode RootMotionMode() const noexcept {
+        return rootMotionMode_;
+    }
+
+    // 다음 시간 진행과 pose 평가부터 쓴다.
+    void SetRootMotionMode(rocks::RootMotionMode mode) noexcept {
+        Change(rootMotionMode_, mode);
+    }
+
+    // 지금 Actor를 움직이는 root motion을 재생하는지다(UE IsPlayingRootMotion).
+    // AnimationCompositionsOnly면 root motion이 있는 활성 재생이 있을 때, Everything이면 늘 참이다.
+    // 다른 pose를 따르거나 애니메이션 시간을 진행하지 않는 컴포넌트(enableAnimation이 꺼짐,
+    // pauseAnims, noSkeletonUpdate)는 거짓이다.
+    bool IsPlayingRootMotion() const noexcept override;
+
+    // 애니메이션 시간을 진행하고 움직임을 준다. Actor를 직접 옮기는 쪽만 부른다(Character의 이동이
+    // 부른다). 그 밖의 Actor는 컴포넌트의 Tick이 옮긴다. deltaSeconds에는 globalAnimRateScale이
+    // 곱해진다. 컴포넌트가 앞서 스스로 진행한 움직임이 남아 있으면 그 앞에 이어 붙인다.
+    Optional<Transform3f> AdvanceRootMotion(double deltaSeconds) noexcept override;
+
     // 지금 시간의 애니메이션 pose에서 bones(BoneIndex의 번호)의 component 공간 변환을 out에
     // 계산한다(8.4절). 단일 클립 위에 컴포지션을 덮은 값이고 물리로 섞은 결과는 넣지 않는다. 그
     // 본과 조상만 계산하므로, pose를 계산하지 않는 전용 서버에서 무기 판정 등에 쓴다. 컴포넌트의
@@ -1661,14 +1687,29 @@ private:
     void OnPoseWritten() noexcept;
     // 미룬 마무리를 한다(UE FinalizeAnimationUpdate — skinning·소켓 자식·overlap·bounds·follower).
     void FinalizeDeferredPose() noexcept;
-    // 단일 노드 시간 진행·평가·이벤트다(OnPoseTick 본문 — SkeletalMeshClipPlayback.cpp).
-    void TickSingleNodePose(const TickContext& context,
-                            const SkeletalMeshPoseTickPlan& plan) noexcept;
+    // 애니메이션 시간을 진행할 수 있는 컴포넌트인지다(AnimationComposition 6.9절). leader의 pose를
+    // 따르거나 애니메이션을 껐으면 거짓이다.
+    bool CanAnimate() const noexcept;
+    // 이번 프레임의 시간 진행(이동이 이미 했으면 건너뛴다), Actor 이동, pose 평가, 이벤트를 차례로
+    // 한다. pose를 계산하는 Tick이었는지 돌려준다.
+    bool TickAnimation(double deltaSeconds) noexcept;
+    // 시간을 deltaSeconds(배율 적용 전)만큼 진행하고 즉시 이벤트를 부른다. 결과는
+    // animationAdvance_에 남는다. pose와 그 밖의 이벤트는 그대로다(SkeletalMeshRootMotion.cpp).
+    void AdvanceAnimation(double deltaSeconds) noexcept;
+    // AdvanceAnimation이 남긴 이벤트와 통지를 낸다.
+    void SendAnimationEvents() noexcept;
+    // 방금 진행한 시간의 움직임이다. compositionsAdvanced는 컴포지션의 시간도 흘렀는지다. 없으면
+    // 비어 있다.
+    Optional<Transform3f> CollectRootMotion(bool compositionsAdvanced) noexcept;
+    // 단일 클립이 방금 진행한 시간에 낸 움직임이다. 없으면 비어 있다.
+    Optional<Transform3f> ClipRootMotion() const noexcept;
+    // 스스로 진행한 Tick의 움직임을 Actor에 쓰거나, 직접 움직이는 Actor를 위해 갖고 있는다.
+    void ApplyOwnRootMotion() noexcept;
+    // Actor의 root를 motion만큼 옮긴다(UE에는 없다 — 8.3.3절).
+    void MoveOwner(const Transform3f& motion) noexcept;
+    void MoveOwnerRoot(SceneComponent& root, const Transform3f& motion) noexcept;
     // 컴포지션 재생 상태를 처음 쓸 때 만든다. 오류: 할당 실패.
     Result<void> EnsureAnimationCompositions() noexcept;
-    // 컴포지션 재생의 프레임 앞(시간·즉시 이벤트)과 뒤(이벤트·통지)다.
-    void BeginAnimationCompositionTick(const TickContext& context) noexcept;
-    void EndAnimationCompositionTick() noexcept;
 
     // --- Sparks가 부르는 컴포지션 함수(Docs/Design/AnimationComposition 6.11절) ---
     // 같은 이름의 C++ 함수를 부른다. 이름은 문자열로, 옵션은 풀어서 받는다. 빈 문자열은 빈
@@ -1802,6 +1843,10 @@ private:
                        "Animation slots applied over the pose, in order. Leave it empty to apply "
                        "DefaultSlot to the whole body.")
     Array<AnimationSlotLayer> slotLayers_;
+    ROCKS_PROPERTY(ReadOnly, Name = "rootMotionMode", Edit, Category = "Animation",
+                   Help = "What to do with movement of the root bone. By default only animation "
+                          "compositions move the actor.")
+    rocks::RootMotionMode rootMotionMode_ = rocks::RootMotionMode::AnimationCompositionsOnly;
     ROCKS_PROPERTY(ReadOnly, Name = "pauseAnims", Edit, Advanced, Category = "Animation")
     bool pauseAnims_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "enableAnimation", Edit, Advanced, Category = "Animation",
@@ -1945,6 +1990,14 @@ private:
 
     // 컴포지션 재생 상태다(처음 재생할 때 만든다 — Docs/Design/AnimationComposition 6.9절).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshAnimationCompositions> animationCompositions_;
+    // 마지막 시간 진행의 결과와, 스스로 진행한 Tick의 움직임이다. 뒤의 것은 다음
+    // AdvanceRootMotion이 가져가거나 다음에 스스로 진행할 때 버린다.
+    ROCKS_NATIVE() SkeletalMeshAnimationAdvance animationAdvance_;
+    ROCKS_NATIVE() Optional<Transform3f> keptRootMotion_;
+    // 시간을 진행하거나 그 이벤트를 내는 중이다. 처리기가 시간을 다시 진행하지 못하게 한다.
+    ROCKS_NATIVE() bool isAnimationBusy_ = false;
+    // root motion으로 옮길 수 없는 Actor라는 Warning을 이미 남겼는지다(컴포넌트마다 한 번).
+    ROCKS_NATIVE() bool rootMotionBlockedReported_ = false;
     // EvaluateAnimationBones의 작업 버퍼다(처음 부를 때 만든다).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshBoneQuery> boneQuery_;
 

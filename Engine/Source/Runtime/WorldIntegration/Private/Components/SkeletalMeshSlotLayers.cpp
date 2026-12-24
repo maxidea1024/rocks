@@ -7,9 +7,11 @@
 #include <AnimationRuntime/BoneMask.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
 #include <AnimationRuntime/Composition/AnimationSlotEvaluation.h>
+#include <AnimationRuntime/Composition/AnimationSlotWeights.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseBlendPerBone.h>
 #include <AnimationRuntime/RequiredBones.h>
+#include <AnimationRuntime/RootMotionAccumulator.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -139,7 +141,8 @@ bool SkeletalMeshSlotLayers::Covers(Name slot) const noexcept {
 Result<void> SkeletalMeshSlotLayers::Evaluate(const SkinnedMeshShared& mesh,
                                               const RequiredBones& required,
                                               const AnimationCompositionPlayer& player,
-                                              Span<Transform3f> local, CurveSet& curves) noexcept {
+                                              bool locksRoot, Span<Transform3f> local,
+                                              CurveSet& curves) noexcept {
     ROCKS_ASSERT(meshGeneration_ == mesh.generation && local.Size() == mesh.bones.BoneCount());
     for (const Layer& layer : layers_) {
         if (layer.slot.IsNone()) {
@@ -154,11 +157,9 @@ Result<void> SkeletalMeshSlotLayers::Evaluate(const SkinnedMeshShared& mesh,
             continue;
         }
 
-        // root 고정은 ACM7이 RootMotionMode와 함께 켠다.
-        constexpr bool ExtractRootMotion = false;
         if (auto evaluated =
-                EvaluateAnimationSlot(mesh.bones, required, playbacks_.View(), ExtractRootMotion,
-                                      local, curves, pose_.View(), curves_, scratch_);
+                EvaluateAnimationSlot(mesh.bones, required, playbacks_.View(), locksRoot, local,
+                                      curves, pose_.View(), curves_, scratch_);
             !evaluated) {
             return evaluated;
         }
@@ -179,6 +180,49 @@ Result<void> SkeletalMeshSlotLayers::Evaluate(const SkinnedMeshShared& mesh,
     }
 
     return Result<void>::Success();
+}
+
+Result<float> SkeletalMeshSlotLayers::BlendRootMotion(const AnimationCompositionPlayer& player,
+                                                      RootMotionAccumulator& motion) noexcept {
+    ROCKS_ASSERT(meshGeneration_ != 0);
+    // 컴포지션의 움직임은 첫 트랙이 낸다.
+    constexpr uint32 MotionTrack = 0;
+    // 스켈레톤의 root 본은 메시의 첫 본이다.
+    constexpr usize RootBone = 0;
+    // 뒤의 레이어를 지나 결과에 남는 비율이다. 마지막 레이어부터 거슬러 간다.
+    float remaining = 1.0f;
+    for (usize index = layers_.Size(); index > 0; --index) {
+        const Layer& layer = layers_[index - 1];
+        if (layer.slot.IsNone()) {
+            continue;
+        }
+
+        if (auto collected = player.CollectSlot(layer.slot, playbacks_); !collected) {
+            return Result<float>::Failure(collected.Error());
+        }
+
+        if (playbacks_.IsEmpty()) {
+            continue;
+        }
+
+        const float rootWeight =
+            layer.isWholeBody ? 1.0f : masks_[layer.firstMask + RootBone].weight;
+        const AnimationSlotWeights weights = ComputeAnimationSlotWeights(playbacks_.View());
+        for (const AnimationSlotPlayback& playback : playbacks_) {
+            const float share = remaining * rootWeight * weights.Of(playback);
+            if (playback.track != MotionTrack || share <= 0.0f) {
+                continue;
+            }
+
+            if (const Optional<Transform3f> moved = player.RootMotion(playback.handle); moved) {
+                motion.AccumulateWithBlend(*moved, share);
+            }
+        }
+
+        remaining *= (1.0f - rootWeight) + rootWeight * weights.source;
+    }
+
+    return Result<float>::Success(remaining);
 }
 
 Result<void> SkeletalMeshSlotLayers::BlendMasked(const SkinnedMeshShared& mesh,

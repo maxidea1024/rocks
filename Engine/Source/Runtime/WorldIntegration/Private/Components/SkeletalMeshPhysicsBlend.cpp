@@ -20,7 +20,6 @@
 
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshClothSettings.h"
-#include "SkeletalMeshPoseTickPlan.h"
 
 // SkeletalMeshComponent 래그돌의 시뮬레이션 전환·섞기 무게·애니메이션 → body·end physics(루트 이동·
 // 섞기·마무리)·순간이동 통지다(Docs/Design/PhysicsModule 9.5절 3·4·5·6·10 PH9d2 — UE
@@ -588,17 +587,7 @@ void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
     // 지난 섞기 결과가 다음 입력이 되지 않게 애니메이션 pose로 되돌린 뒤 평가한다.
     const bool wasBlended = poseBlended_;
     RestoreAnimationPose();
-    // 보이지 않으면 설정에 따라 일부만 한다(Docs/Design/AnimationComposition 8.4절).
-    const SkeletalMeshPoseTickPlan plan = PlanSkeletalMeshPoseTick(
-        IsPoseVisible(), VisibilityBasedPoseTick(),
-        animationCompositions_ && !animationCompositions_->IsIdle(), context.deltaSeconds > 0.0);
-    if (plan.advancesCompositions) {
-        BeginAnimationCompositionTick(context);
-    }
-
-    TickSingleNodePose(context, plan);
-    EndAnimationCompositionTick();
-    if (!plan.evaluatesPose) {
+    if (!TickAnimation(context.deltaSeconds)) {
         // 되돌린 pose로 kinematic body를 옮긴다. 옮기지 않으면 래그돌을 끈 자리에 남는다.
         if (wasBlended) {
             UpdateKinematicBonesToAnim(TeleportMode::None, true);

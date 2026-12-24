@@ -6,6 +6,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionClipPosition.h>
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationSlotEvaluation.h>
+#include <AnimationRuntime/Composition/AnimationSlotWeights.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseAdditive.h>
 #include <AnimationRuntime/PoseBlend.h>
@@ -40,18 +41,8 @@ public:
                               CurveSet& outCurves) noexcept;
 
 private:
-    // 세그먼트가 없는 트랙은 슬롯을 쓰지 않는 것과 같다(UE UAnimMontage::IsValidSlot).
-    static bool UsesSlot(const AnimationSlotPlayback& playback) noexcept {
-        return !playback.composition->tracks[playback.track].segments.IsEmpty();
-    }
-
     static AdditiveType Additive(const AnimationSlotPlayback& playback) noexcept {
         return playback.composition->tracks[playback.track].additiveType;
-    }
-
-    // 합이 1을 넘지 않게 나눈 가중이다.
-    float Weight(const AnimationSlotPlayback& playback) const noexcept {
-        return totalWeight_ > 1.0f ? playback.weight / totalWeight_ : playback.weight;
     }
 
     // 작업 버퍼의 at번째 pose다.
@@ -69,23 +60,18 @@ private:
     const RequiredBones& required_;
     bool extractRootMotion_ = false;
     AnimationSlotScratch& scratch_;
-    float totalWeight_ = 0.0f;
+    AnimationSlotWeights weights_;
 };
 
 Result<void> AnimationSlotEvaluator::Prepare(Span<const AnimationSlotPlayback> playbacks) noexcept {
     // 가산 재생은 하나씩 더하므로 버퍼 하나를 돌려 쓴다.
     usize blended = 0;
-    totalWeight_ = 0.0f;
+    weights_ = ComputeAnimationSlotWeights(playbacks);
     for (const AnimationSlotPlayback& playback : playbacks) {
-        ROCKS_ASSERT(playback.composition != nullptr && playback.binding != nullptr);
-        ROCKS_ASSERT(playback.track < playback.composition->tracks.Size());
-        ROCKS_ASSERT(math::IsFinite(playback.weight) && playback.weight >= 0.0f);
-        if (!UsesSlot(playback)) {
-            continue;
+        ROCKS_ASSERT(playback.binding != nullptr);
+        if (UsesAnimationSlot(playback) && Additive(playback) == AdditiveType::None) {
+            ++blended;
         }
-
-        totalWeight_ += playback.weight;
-        blended += Additive(playback) == AdditiveType::None ? 1 : 0;
     }
 
     const usize poseCount = math::Max<usize>(blended, 1);
@@ -130,15 +116,10 @@ Result<void> AnimationSlotEvaluator::Blend(Span<const AnimationSlotPlayback> pla
     scratch_.blendPoses.Clear();
     scratch_.blendCurves.Clear();
     scratch_.blendWeights.Clear();
-    float sourceWeight = 1.0f;
     for (const AnimationSlotPlayback& playback : playbacks) {
-        const float weight = Weight(playback);
-        if (!UsesSlot(playback) || Additive(playback) != AdditiveType::None) {
-            continue;
-        }
-
-        sourceWeight -= weight;
-        if (!animation_runtime_detail::IsRelevantWeight(weight)) {
+        const float weight = weights_.Of(playback);
+        if (Additive(playback) != AdditiveType::None ||
+            !animation_runtime_detail::IsRelevantWeight(weight)) {
             continue;
         }
 
@@ -162,10 +143,10 @@ Result<void> AnimationSlotEvaluator::Blend(Span<const AnimationSlotPlayback> pla
     }
 
     // 바탕은 UE처럼 마지막에 더한다. 회전의 반구가 첫 pose를 따르기 때문이다.
-    if (animation_runtime_detail::IsRelevantWeight(sourceWeight)) {
+    if (animation_runtime_detail::IsRelevantWeight(weights_.source)) {
         (void)scratch_.blendPoses.TryPushBack(source);
         (void)scratch_.blendCurves.TryPushBack(&sourceCurves);
-        (void)scratch_.blendWeights.TryPushBack(sourceWeight);
+        (void)scratch_.blendWeights.TryPushBack(weights_.source);
     }
 
     BlendPoses(scratch_.blendPoses.View(), scratch_.blendWeights.View(), required_.Evaluate(), out);
@@ -177,9 +158,8 @@ Result<void> AnimationSlotEvaluator::AddAdditives(Span<const AnimationSlotPlayba
                                                   CurveSet& outCurves) noexcept {
     for (const AnimationSlotPlayback& playback : playbacks) {
         const AdditiveType type = Additive(playback);
-        const float weight = Weight(playback);
-        if (!UsesSlot(playback) || type == AdditiveType::None ||
-            !animation_runtime_detail::IsRelevantWeight(weight)) {
+        const float weight = weights_.Of(playback);
+        if (type == AdditiveType::None || !animation_runtime_detail::IsRelevantWeight(weight)) {
             continue;
         }
 

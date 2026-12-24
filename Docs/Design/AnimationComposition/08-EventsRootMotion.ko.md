@@ -91,13 +91,20 @@ public:
 
 // World/Movement/RootMotionMove.h
 struct RootMotionMove { Vec3d translation; Quatd rotation; };   // World 공간
-ObjectHandle FindRootMotionProvider(World& world, ObjectHandle actor) noexcept;
+// before가 있으면 목록에서 그 컴포넌트보다 앞만 본다.
+ObjectHandle FindRootMotionProvider(World& world, ObjectHandle actor,
+                                    ObjectHandle before = {}) noexcept;
+// provider가 IRootMotionProvider가 아니면 비어 있다.
+Optional<Transform3f> AdvanceRootMotion(World& world, ObjectHandle provider,
+                                        double deltaSeconds) noexcept;
 RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transform& actor,
                                         const Transform3f& motion) noexcept;
 ```
 
 - `AnimationCompositionsOnly`에서는 root motion이 있는 활성 재생이 있으면 재생 중이다. 일시정지했거나 끝에 머문 재생도 재생 중이다. `Everything`이면 늘 재생 중이다. `None`과 `Discard`, leader의 pose를 따르는 컴포넌트, 시간을 진행하지 않는 컴포넌트(6.9절)는 아니다.
 - `AdvanceRootMotion`의 결과는 위치가 움직인 재생이 있을 때만 있다. 일시정지했거나 배율이 0이거나 섹션 끝에 머물면 비어 있고, 그동안 캐릭터는 입력으로 움직인다. UE와 같다.
+- 애니메이션 이벤트의 처리기 안에서 `AdvanceRootMotion`을 부르면 시간을 진행하지 않고 Warning과 함께 빈 값을 준다. 같은 시간을 겹쳐 진행하지 않기 위해서다.
+- `Everything`에서 진행하는 동안 끝난 재생은 그 진행의 몫이 없다. 끝난 재생은 가중이 0이다. `AnimationCompositionsOnly`에서는 활성인 동안의 움직임까지 쓴다.
 - World 공간으로 바꿀 때는 컴포넌트가 움직인 만큼 Actor가 함께 움직인 것으로 본다. 메시가 캡슐에서 떨어져 있거나 돌아가 있어도 맞는다(UE `ConvertLocalRootMotionToWorld`). 컴포넌트의 World scale이 이동에 곱해진다.
 
 ### 8.3.2 캐릭터
@@ -109,6 +116,8 @@ RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transf
 - 한 프레임에 `AdvanceRootMotion`을 여러 번 불러도 된다. 고정 tick으로 이동하는 네트워크 예측이 그렇다. 다시 부르면 앞 번에 남은 이벤트와 통지를 먼저 낸다.
 - 이동이 진행시키지 않은 프레임에는 컴포넌트가 스스로 진행한다. 이때 나온 움직임은 한 번만 갖고 있다가 다음 `AdvanceRootMotion`의 앞에 이어 붙인다. 이벤트 처리기가 프레임 도중에 재생을 시작해도 첫 움직임이 빠지지 않게 하기 위해서다. 그 사이에 스스로 다시 진행하면 앞의 것은 버린다.
 - 이동할 수 없는 상태(이동 모드 `None`, 물리 시뮬레이션)여도 시간은 진행하고 움직임은 버린다.
+- 붙지 않은 메시는 첫 이동 뒤에야 간선이 걸린다. 메시가 그 프레임에 먼저 Tick했으면 그 프레임만 시간이 두 번 흐른다. 메시를 캡슐에 붙이면 생기지 않는다.
+- 한 프레임에 여러 번 진행하다가 재생이 끝나면 `IsPlayingRootMotion()`이 거짓이 된다. 그 프레임의 남은 호출은 시간을 진행하지 않는다. 블렌드 아웃은 다음 프레임부터 이어진다.
 
 ### 8.3.3 그 밖의 Actor
 

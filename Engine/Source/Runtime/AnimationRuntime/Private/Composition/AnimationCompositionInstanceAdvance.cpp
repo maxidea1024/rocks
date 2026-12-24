@@ -571,7 +571,8 @@ Result<void> AnimationCompositionInstance::Commit(const AnimationCompositionRang
     const bool extractsMotion =
         scope_ == AnimationCompositionRootMotionScope::All ||
         (scope_ == AnimationCompositionRootMotionScope::ActiveOnly && IsActive());
-    if (extractsMotion && Data().hasRootMotion) {
+    // 멈춰 있는 재생은 움직임을 내지 않는다. 그동안 캐릭터는 입력으로 움직인다(8.3.1절).
+    if (extractsMotion && Data().hasRootMotion && range.begin != range.end) {
         rootMotion_.Accumulate(
             ExtractAnimationCompositionRootMotion(Data(), *source_.binding, one));
     }
@@ -744,8 +745,8 @@ bool AnimationCompositionInstance::PopEvent(AnimationCompositionEvent& out) noex
     return true;
 }
 
-Transform3f AnimationCompositionInstance::RootMotion() const noexcept {
-    return rootMotion_.HasRootMotion() ? rootMotion_.Transform() : Transform3f::Identity();
+Optional<Transform3f> AnimationCompositionInstance::RootMotion() const noexcept {
+    return rootMotion_.HasRootMotion() ? Optional<Transform3f>(rootMotion_.Transform()) : NullOpt;
 }
 
 const ClipEvent& AnimationCompositionInstance::EventAt(uint32 clip,

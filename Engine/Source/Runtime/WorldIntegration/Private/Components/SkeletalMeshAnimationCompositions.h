@@ -6,6 +6,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionPlayBlend.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlaySettings.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
+#include <AnimationRuntime/Composition/AnimationCompositionRootMotionScope.h>
 #include <AnimationRuntime/Composition/AnimationSlotClipSettings.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/RandomStream.h>
@@ -26,6 +27,7 @@
 namespace rocks {
 
 class RequiredBones;
+class RootMotionAccumulator;
 class SkeletalMeshComponent;
 struct AnimationCompositionChange;
 struct SkinnedMeshShared;
@@ -35,9 +37,9 @@ struct SkinnedMeshShared;
 // 컴포넌트가 사라질 때까지 둔다. WorldIntegration 비공개 타입이다.
 //
 // 사용 예(한 프레임):
-//   compositions.BeginTick(component, delta);
+//   compositions.Advance(component, delta, AnimationCompositionRootMotionScope::ActiveOnly);
 //   ... // 단일 클립의 진행, pose 평가, 이벤트
-//   compositions.EndTick(component);
+//   compositions.SendEvents(component);
 //
 // 컴포넌트를 갖지 않고 부를 때마다 받는다(owner). 조작 함수의 오류는 SkeletalMeshComponent의 같은
 // 이름 함수와 같다. 스레드: World의 게임 스레드 전용이다.
@@ -109,11 +111,40 @@ public:
     // 모든 항목을 놓는다(등록 해제). Reset 뒤에 부른다.
     void ReleaseEntries(SkeletalMeshComponent& owner) noexcept;
 
-    // 시간을 delta(초, 0 이상)만큼 진행하고 즉시 이벤트를 부른다. EndTick까지는 조작 함수가 만든
-    // 이벤트와 통지를 바로 내지 않고 EndTick이 낸다.
-    void BeginTick(SkeletalMeshComponent& owner, double delta) noexcept;
-    // 이번 프레임의 이벤트와 통지를 부른다. BeginTick을 부르지 않았으면 아무것도 하지 않는다.
-    void EndTick(SkeletalMeshComponent& owner) noexcept;
+    // 시간을 delta(초, 0 이상)만큼 진행하고 즉시 이벤트를 부른다. scope의 root motion을 모은다.
+    // 앞서 내지 않은 이벤트와 통지가 있으면 먼저 낸다. 할당하지 못해 시간이 흐르지 않았으면
+    // 거짓이다. 그때 움직임은 앞 진행의 것이므로 쓰지 않는다.
+    bool Advance(SkeletalMeshComponent& owner, double delta,
+                 AnimationCompositionRootMotionScope scope) noexcept;
+    // 쌓인 이벤트와 통지를 부른다.
+    void SendEvents(SkeletalMeshComponent& owner) noexcept;
+    // 참인 동안에는 조작 함수가 만든 이벤트와 통지를 바로 내지 않는다. 컴포넌트의 Tick이 시간
+    // 진행부터 이벤트까지를 한 묶음으로 할 때 켠다.
+    void SetEventsHeld(bool held) noexcept {
+        eventsHeld_ = held;
+    }
+
+    // 이벤트나 통지의 처리기를 부르는 중인지다.
+    bool IsSendingEvents() const noexcept {
+        return draining_;
+    }
+
+    // root motion이 있는 활성 재생이 있는지다.
+    bool HasActiveRootMotion() const noexcept {
+        return player_.HasActiveRootMotion();
+    }
+
+    // 마지막 Advance의 움직임을 재생을 시작한 순서로 이어 붙인다. 가중은 곱하지 않는다.
+    Optional<Transform3f> CombinedRootMotion() const noexcept {
+        return player_.CombinedRootMotion();
+    }
+
+    // 마지막 Advance의 움직임을 화면에 보이는 비율로 motion에 섞고, 단일 클립에 남은 비율(0–1)을
+    // 돌려준다(8.3절). 오류: 할당 실패. 그때 motion은 정하지 않는다.
+    //
+    // 계약: mesh는 지금 메시 사본이다.
+    Result<float> BlendRootMotion(const SkeletalMeshComponent& owner, const SkinnedMeshShared& mesh,
+                                  RootMotionAccumulator& motion) noexcept;
 
     // 진행 중인 재생을 슬롯 레이어 순서로 local과 curves에 덮는다(7.2절). 오류: 할당 실패. 그때
     // local과 curves는 끝난 레이어까지의 결과다.
@@ -279,6 +310,8 @@ private:
     void CancelAll(SkeletalMeshComponent& owner,
                    AnimationCompositionNotStartedReason reason) noexcept;
 
+    bool AdvanceFrame(SkeletalMeshComponent& owner, double delta,
+                      AnimationCompositionRootMotionScope scope) noexcept;
     // 쌓인 이벤트와 통지를 모두 낸다. 이미 내는 중이면 바깥이 이어서 낸다.
     void Drain(SkeletalMeshComponent& owner) noexcept;
     void DrainNow(SkeletalMeshComponent& owner) noexcept;
@@ -298,7 +331,7 @@ private:
     SkeletalMeshSlotLayers slotLayers_;
     RandomStream random_;
     uint64 useCounter_ = 0;
-    bool inTick_ = false;
+    bool eventsHeld_ = false;
     bool draining_ = false;
     bool silent_ = false;
     // Ended를 냈고 allAnimationCompositionsEnded를 아직 판단하지 않았다.

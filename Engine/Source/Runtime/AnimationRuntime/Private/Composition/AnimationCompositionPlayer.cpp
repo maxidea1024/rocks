@@ -1,6 +1,7 @@
 #include "AnimationCompositionInstance.h"
 
 #include <AnimationRuntime/Composition/AnimationCompositionPlayer.h>
+#include <AnimationRuntime/RootMotionAccumulator.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -228,6 +229,16 @@ bool AnimationCompositionPlayer::IsIdle() const noexcept {
     return true;
 }
 
+bool AnimationCompositionPlayer::HasActiveRootMotion() const noexcept {
+    for (const UniquePtr<Instance>& instance : instances_) {
+        if (instance->IsActive() && instance->Data().hasRootMotion) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void>
 AnimationCompositionPlayer::BeginFrame(double delta,
                                        AnimationCompositionRootMotionScope scope) noexcept {
@@ -391,6 +402,7 @@ AnimationCompositionPlayer::CollectSlot(Name slot,
             entry.position = position.position;
             entry.atSectionEnd = instance->IsAtSectionEnd(position);
             entry.weight = instance->WeightAt(now_);
+            entry.handle = instance->Handle();
             if (auto added = out.TryPushBack(entry); !added) {
                 return added;
             }
@@ -400,7 +412,7 @@ AnimationCompositionPlayer::CollectSlot(Name slot,
     return Result<void>::Success();
 }
 
-Transform3f
+Optional<Transform3f>
 AnimationCompositionPlayer::RootMotion(AnimationCompositionHandle handle) const noexcept {
     for (const UniquePtr<Instance>& instance : instances_) {
         if (instance->Handle() == handle) {
@@ -408,7 +420,18 @@ AnimationCompositionPlayer::RootMotion(AnimationCompositionHandle handle) const 
         }
     }
 
-    return Transform3f::Identity();
+    return NullOpt;
+}
+
+Optional<Transform3f> AnimationCompositionPlayer::CombinedRootMotion() const noexcept {
+    RootMotionAccumulator combined;
+    for (const UniquePtr<Instance>& instance : instances_) {
+        if (const Optional<Transform3f> motion = instance->RootMotion(); motion) {
+            combined.Accumulate(*motion);
+        }
+    }
+
+    return combined.HasRootMotion() ? Optional<Transform3f>(combined.Transform()) : NullOpt;
 }
 
 void AnimationCompositionPlayer::EndAll() noexcept {

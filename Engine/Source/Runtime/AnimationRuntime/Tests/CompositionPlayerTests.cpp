@@ -637,7 +637,9 @@ struct MovingFixture : PlayerFixture {
                         static_cast<double>(ClipLength) / static_cast<double>(pieces),
                         [](const AnimationCompositionEvent&) noexcept {}, scope) &&
                     ready;
-            distance += player.RootMotion(handle).translation.x;
+            if (const Optional<Transform3f> moved = player.RootMotion(handle); moved) {
+                distance += moved->translation.x;
+            }
         }
 
         player.EndAll();
@@ -669,6 +671,41 @@ TEST(CompositionPlayer_RootMotion) {
     CHECK(Near(fixture.Distance(16, AnimationCompositionRootMotionScope::All, 4), 7.5f,
                DistanceTolerance));
     CHECK(fixture.ready);
+}
+
+// 위치가 움직인 프레임에만 움직임이 있고, 활성인 재생이 있는 동안만 root motion을 재생 중이다.
+TEST(CompositionPlayer_RootMotionPresence) {
+    MovingFixture fixture;
+    REQUIRE(fixture.ready);
+    AnimationCompositionPlayer& player = fixture.player;
+    CHECK(!player.HasActiveRootMotion() && !player.CombinedRootMotion());
+    const AnimationCompositionHandle handle = fixture.Play(fixture.moving);
+    CHECK(player.HasActiveRootMotion());
+    REQUIRE(fixture.Frame(0.0));
+    CHECK(!player.RootMotion(handle) && !player.CombinedRootMotion());
+    REQUIRE(fixture.Frame(0.5));
+    CHECK(player.RootMotion(handle) && player.CombinedRootMotion());
+    CHECK(Near(player.CombinedRootMotion()->translation.x, 5.0f, Tolerance));
+
+    // 멈춘 재생은 재생 중이지만 움직이지 않는다.
+    REQUIRE(player.SetPaused(handle, true));
+    REQUIRE(fixture.Frame(0.5));
+    CHECK(player.HasActiveRootMotion() && !player.CombinedRootMotion());
+    REQUIRE(player.SetPaused(handle, false) && player.Stop(handle));
+    CHECK(!player.HasActiveRootMotion());
+    REQUIRE(fixture.Frame(0.125));
+    CHECK(!player.CombinedRootMotion());
+
+    // rootMotion을 끈 클립을 지나도 위치가 움직였으면 항등이다. 한 프레임에 끊고 새로 시작하면 앞
+    // 재생의 남은 블렌드 아웃은 섞이지 않는다.
+    EditClip(fixture.moving->clips[0]).rootMotion.enable = false;
+    const AnimationCompositionHandle still = fixture.Play(fixture.moving);
+    REQUIRE(!still.IsNull() && fixture.Frame(0.5));
+    REQUIRE(player.CombinedRootMotion());
+    CHECK(player.CombinedRootMotion()->translation.x == 0.0f);
+    // 끝난 재생의 움직임도 그 프레임에는 남아 있다.
+    REQUIRE(fixture.Frame(2.0));
+    CHECK(player.IsIdle() && player.RootMotion(still) && !player.HasActiveRootMotion());
 }
 
 // 어느 할당이 실패해도 새 재생은 시작하지 않고 앞 재생은 끊기지 않는다. 배열이 커지는 순간도 지나게

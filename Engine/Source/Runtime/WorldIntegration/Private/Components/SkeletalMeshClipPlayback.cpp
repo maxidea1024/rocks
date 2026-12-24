@@ -22,7 +22,6 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
-#include "SkeletalMeshPoseTickPlan.h"
 
 namespace rocks {
 
@@ -237,45 +236,6 @@ void SkeletalMeshComponent::ClampClipTime() noexcept {
     }
 }
 
-void SkeletalMeshComponent::TickSingleNodePose(const TickContext& context,
-                                               const SkeletalMeshPoseTickPlan& plan) noexcept {
-    // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
-    // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절). 단일 클립이 없어도 컴포지션을
-    // 재생했으면 평가한다. 마지막 재생이 끝나면 참조 pose로 돌아간다. 이번 Tick의 즉시 이벤트
-    // 처리기가 leader pose를 걸었으면 그 pose를 덮어쓰지 않는다.
-    if ((!singleNodeActive_ && !animationCompositions_) || !enableAnimation_ || noSkeletonUpdate_ ||
-        !LeaderPoseComponent().IsNull()) {
-        return;
-    }
-
-    // UE ShouldTickPose(:1915): 일시정지면 시간만 진행하지 않고 pose는 지금 시간으로 평가한다
-    // (RefreshBoneTransforms). 진행은 UE TickAnimation(DeltaTime × GlobalAnimRateScale)이다.
-    const float startTime = clipTime_;
-    float move = 0.0f;
-    const bool advances = singleNodeActive_ && !pauseAnims_ && plan.advancesClip;
-    if (advances) {
-        move = AdvanceClip(static_cast<float>(context.deltaSeconds) * globalAnimRateScale_);
-    }
-
-    if (plan.evaluatesPose) {
-        EvaluateAnimationPose();
-    }
-
-    // 이벤트는 진행·평가 뒤다(UE TriggerAnimNotifies — 처리기가 이번 pose를 본다). 일시정지는
-    // TickAnimation이 없어 발행도 없고(UE ShouldTickPose :1915), suppressNotifyEventDispatch면 이
-    // 프레임 구간을 버린다(활성 구간은 그대로).
-    if (suppressNotifyEventDispatch_) {
-        return;
-    }
-
-    if (advances) {
-        DispatchClipEvents(startTime, move, clipLooping_);
-    } else if (plan.endsClipEvents && !pauseAnims_) {
-        // UE UpdateAnimation(:709): 컴포지션만 진행하면 이벤트 목록을 비워 구간 이벤트가 끝난다.
-        EndClipEvents(true);
-    }
-}
-
 float SkeletalMeshComponent::AdvanceClip(float deltaSeconds) noexcept {
     // 클립 사본이 없으면 진행하지 않는다(UE CurrentAsset 없음).
     if (!loadedClip_) {
@@ -427,14 +387,14 @@ void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
     }
 
     const AnimationClipShared& clip = *loadedClip_;
-    // root 고정은 클립 rootMotion.enable·forceRootLock이 정한다(UE FAnimExtractContext(…,
-    // Sequence->bEnableRootMotion)). 추출한 root motion은 쓰지 않는다(UE 기본
-    // RootMotionFromMontagesOnly). component 칸은 부르는 쪽이 다시 채운다.
+    // None이 아니면 rootMotion.enable을 켠 클립의 root를 고정한다. 움직임을 쓰지 않는
+    // AnimationCompositionsOnly에서도 고정한다(UE 단일 노드 — AnimationComposition 8.3절).
+    // component 칸은 부르는 쪽이 다시 채운다.
     ClipPoseContext context;
     context.seconds = clipTime_;
     context.interpolation = clip.interpolation;
     context.rootMotion = clip.rootMotion;
-    context.extractRootMotion = true;
+    context.extractRootMotion = rootMotionMode_ != rocks::RootMotionMode::None;
     EvaluateClipPose(mesh.bones, clipBinding_, clip.playback, required, context, local, component);
 }
 

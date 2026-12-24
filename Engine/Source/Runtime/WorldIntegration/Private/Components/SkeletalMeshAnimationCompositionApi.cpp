@@ -278,18 +278,4 @@ void SkeletalMeshComponent::OnSkinnedMeshLoadFailed() noexcept {
     }
 }
 
-void SkeletalMeshComponent::BeginAnimationCompositionTick(const TickContext& context) noexcept {
-    // 단일 클립과 같은 조건이다(6.9절). leader를 따르면 OnPoseTick이 불리지 않는다.
-    if (animationCompositions_ && enableAnimation_ && !noSkeletonUpdate_ && !pauseAnims_) {
-        animationCompositions_->BeginTick(*this, context.deltaSeconds *
-                                                     static_cast<double>(globalAnimRateScale_));
-    }
-}
-
-void SkeletalMeshComponent::EndAnimationCompositionTick() noexcept {
-    if (animationCompositions_) {
-        animationCompositions_->EndTick(*this);
-    }
-}
-
 } // namespace rocks

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Base/Types.h>
 
 namespace rocks {
@@ -21,6 +22,9 @@ struct AnimationSlotPlayback {
     bool atSectionEnd = false;
     // 재생 가중이다(0 이상, 유한).
     float weight = 0.0f;
+    // 재생기의 재생이다. AnimationCompositionPlayer::RootMotion으로 움직임을 찾을 때 쓴다. 평가는
+    // 쓰지 않는다.
+    AnimationCompositionHandle handle;
 };
 
 } // namespace rocks

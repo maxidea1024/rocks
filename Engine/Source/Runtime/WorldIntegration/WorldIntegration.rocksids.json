@@ -738,6 +738,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::rootMotionMode_",
+      "id": "ccae1fdc46fb4f2da5d485479878fc1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::scriptAnimationCompositionChanged",
       "id": "523349d5f40140eba1b717f50959d95e",
       "aliases": [],

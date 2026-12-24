@@ -14,16 +14,17 @@ struct SkeletalMeshPoseTickPlan {
 };
 
 // 보이는지와 option으로 할 일을 정한다. isPlaying은 Tick을 시작할 때 진행 중인 컴포지션이
-// 있는지, isAdvancing은 이번 Tick에 시간이 흐르는지다.
+// 있는지, movesOwner는 그 가운데 root motion으로 Actor를 옮기는 재생이 있는지, isAdvancing은 이번
+// Tick에 시간이 흐르는지다.
 //
 // 사용 예:
 //   const SkeletalMeshPoseTickPlan plan =
 //       PlanSkeletalMeshPoseTick(IsPoseVisible(), VisibilityBasedPoseTick(), isPlaying,
-//                                delta > 0.0);
+//                                movesOwner, delta > 0.0);
 //   if (plan.evaluatesPose) { EvaluateAnimationPose(); }
 constexpr SkeletalMeshPoseTickPlan PlanSkeletalMeshPoseTick(bool isVisible,
                                                             VisibilityBasedPoseTick option,
-                                                            bool isPlaying,
+                                                            bool isPlaying, bool movesOwner,
                                                             bool isAdvancing) noexcept {
     SkeletalMeshPoseTickPlan plan;
     if (isVisible) {
@@ -46,8 +47,9 @@ constexpr SkeletalMeshPoseTickPlan PlanSkeletalMeshPoseTick(bool isVisible,
         plan.endsClipEvents = isPlaying && isAdvancing;
         break;
     case VisibilityBasedPoseTick::OnlyTickPoseWhenRendered:
-        plan.advancesCompositions = false;
-        plan.advancesClip = false;
+        // 보이지 않아도 Actor는 움직여야 한다.
+        plan.advancesCompositions = movesOwner;
+        plan.advancesClip = movesOwner;
         plan.evaluatesPose = false;
         break;
     }

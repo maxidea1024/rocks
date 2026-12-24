@@ -92,6 +92,8 @@ public:
     AnimationCompositionHandle Active(Name slotGroup) const noexcept;
     // 끝나지 않은 재생이 하나도 없는지다.
     bool IsIdle() const noexcept;
+    // root motion이 있는 활성 재생이 있는지다. 일시정지했거나 섹션 끝에 머문 재생도 센다.
+    bool HasActiveRootMotion() const noexcept;
 
     // 시간 delta(초)만큼 진행을 시작한다. 실패하면 시간이 흐르지 않고 프레임도 시작하지 않는다.
     //
@@ -115,9 +117,14 @@ public:
     // BeginFrame까지 유효하다.
     Result<void> CollectSlot(Name slot, Array<AnimationSlotPlayback>& out) const noexcept;
 
-    // 이번 프레임에 재생 하나가 낸 root motion(component 공간)이다. 움직임이 없으면 항등이다. 이번
-    // 프레임에 끝난 재생도 다음 BeginFrame까지 찾을 수 있다.
-    Transform3f RootMotion(AnimationCompositionHandle handle) const noexcept;
+    // 이번 프레임에 재생 하나가 낸 root motion(component 공간)이다. 이번 프레임에 끝난 재생도 다음
+    // BeginFrame까지 찾을 수 있다. 위치가 움직이지 않았거나 BeginFrame의 scope 밖이면 비어 있다.
+    // 위치가 움직였으면 rootMotion.enable이 꺼진 클립을 지나도 항등이 들어 있다(UE와 같다).
+    Optional<Transform3f> RootMotion(AnimationCompositionHandle handle) const noexcept;
+
+    // 이번 프레임에 모은 움직임을 재생을 시작한 순서로 이어 붙인다. 가중은 곱하지 않는다. 움직인
+    // 재생이 없으면 비어 있다. scope가 ActiveOnly일 때 쓴다.
+    Optional<Transform3f> CombinedRootMotion() const noexcept;
 
     // 모든 재생을 바로 끝낸다(컴포넌트가 사라지거나 메시가 바뀔 때). 프레임 안에서 부르면 그
     // 프레임도 끝난다. 그 뒤 NextImmediateEvent, NextEvent, NextNotice를 비우면 진행 중이던 구간

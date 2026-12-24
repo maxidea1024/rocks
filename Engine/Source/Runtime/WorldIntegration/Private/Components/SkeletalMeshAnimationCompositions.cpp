@@ -614,7 +614,20 @@ Result<void> SkeletalMeshAnimationCompositions::EvaluateLayers(const SkeletalMes
         return prepared;
     }
 
-    return slotLayers_.Evaluate(mesh, required, player_, local, curves);
+    // root의 움직임을 Actor에 쓰거나 버리면 pose의 root를 고정한다(8.3절).
+    const bool locksRoot = owner.RootMotionMode() != RootMotionMode::None;
+    return slotLayers_.Evaluate(mesh, required, player_, locksRoot, local, curves);
+}
+
+Result<float>
+SkeletalMeshAnimationCompositions::BlendRootMotion(const SkeletalMeshComponent& owner,
+                                                   const SkinnedMeshShared& mesh,
+                                                   RootMotionAccumulator& motion) noexcept {
+    if (auto prepared = slotLayers_.Prepare(mesh, owner.SlotLayers()); !prepared) {
+        return Result<float>::Failure(prepared.Error());
+    }
+
+    return slotLayers_.BlendRootMotion(player_, motion);
 }
 
 // --- 설정 ---

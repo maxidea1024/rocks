@@ -3127,6 +3127,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::RootMotionFixture",
+      "id": "6a116db3f4a04e95ad31e47f03c4d534",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::SaveActor",
       "id": "97e5577857f34e8fbb7f65c81891e444",
       "aliases": [],
