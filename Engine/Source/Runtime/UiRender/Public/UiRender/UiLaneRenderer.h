@@ -7,8 +7,10 @@
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <UiCore/Rendering/ColorVision.h>
 #include <UiRender/DrawBatchRenderer.h>
 #include <UiRender/UiFramePacket.h>
+#include <UiRender/UiHdrComposite.h>
 #include <UiRender/UiMaterialPass.h>
 #include <UiRender/UiMaterialTable.h>
 
@@ -60,6 +62,29 @@ struct UiMaterialDiagnostics {
     bool projectSet = false;
 };
 
+// 창에 장면과 UI를 따로 그릴 때의 층이다(Docs/Design/Renderer 51.8.17절). 그래프 하나 안에서만
+// 쓴다. 호스트가 scene을 채워 AddPasses에 주면 UI가 ui에 쌓이고, AddWindowComposite가 합친다.
+struct UiWindowLayers {
+    // 장면 층이다: 창 크기, 선형 sRGB 원색, 1.0 = paper white(렌더러의 표시 색 그대로).
+    render::GraphTexture scene{};
+    // UI 층이다. 첫 AddPasses가 만든다. 호스트는 비워 둔다.
+    render::GraphTexture ui{};
+    // 화면 갈무리 대상이다(창 크기 RGBA8UnormSrgb 렌더 타깃). 있으면 SDR로 합친 그림도 쓴다. HDR
+    // 스왑체인은 갈무리 형식과 달라 복사하지 못한다.
+    render::GraphTexture capture{};
+};
+
+// 창이 지금 어떻게 나오는가다.
+struct UiWindowOutput {
+    graphics::SwapChainColorSpace colorSpace = graphics::SwapChainColorSpace::Srgb;
+    // 창이 놓인 화면이다. HDR로 나오는 창에서만 뜻이 있다.
+    graphics::SwapChainDisplay display{};
+
+    bool IsHdr() const noexcept {
+        return colorSpace != graphics::SwapChainColorSpace::Srgb;
+    }
+};
+
 // UI 프레임을 RenderGraph pass로 기록하는 Render lane 쪽 렌더러다(Docs/Design/UiToolkit 18.4절,
 // UE FSlateRHIRenderer의 render thread 부분). 렌더 lane 처리기가 소유하고, 장치는 그 lane에서만
 // 만진다. 게임 lane 쪽 짝은 LaneUiRenderer다.
@@ -106,6 +131,11 @@ public:
         uint64 clipZoneCommandsSkipped = 0;
         // 회전 clip이 있어 중간 텍스처에 그린 뒤 스왑 체인으로 옮긴 창 프레임 수다.
         uint64 windowStencilFrames = 0;
+        // 색각 pass를 넣은 창 프레임 수다.
+        uint64 colorVisionFrames = 0;
+        // 장면 층과 UI 층을 합친 창 프레임 수와, 배경 흐림 앞에서 두 층을 합친 횟수다.
+        uint64 windowComposites = 0;
+        uint64 backdropComposites = 0;
         // 실행한 그래프가 연 장치 기록(제출) 수의 합이다(RenderGraph GraphStats::recordings — 장치
         // timestamp 칸은 기록마다 하나다, Docs/Design/UiToolkit 50.2절 "timestamp 칸").
         uint64 recordings = 0;
@@ -186,9 +216,15 @@ public:
     // 사용 예(장면 뒤 같은 창에 UI — Sandbox ScreenRenderer, UT5):
     //   ...장면 pass들이 SwapChainTarget(swapChain, GraphLoadAction::Clear, background)로 그린다...
     //   ui.AddPasses(graph, context, target, render::GraphLoadAction::Load);
-    Result<void>
-    AddPasses(render::RenderGraph& graph, render::RenderLaneContext& context, UiFrameTarget& target,
-              render::GraphLoadAction windowLoad = render::GraphLoadAction::Clear) noexcept;
+    //
+    // layers를 주면 창에 바로 그리지 않고 layers->ui에 쌓는다(windowLoad는 쓰지 않는다). 같은 창의
+    // 대상이 여럿이면 순서대로 이어 그린다. 다 그린 뒤 AddWindowComposite를 부른다. HDR로 나오는
+    // 창에 layers 없이 Load로 그리면 InvalidArgument다(스왑체인의 색 공간에서는 UI를 섞지 못한다).
+    // layers 없이 Clear로 그리는 HDR 창은 이 함수가 층을 만들고 합친다.
+    Result<void> AddPasses(render::RenderGraph& graph, render::RenderLaneContext& context,
+                           UiFrameTarget& target,
+                           render::GraphLoadAction windowLoad = render::GraphLoadAction::Clear,
+                           UiWindowLayers* layers = nullptr) noexcept;
 
     // UI 묶음(텍스처 없는 명령 — 단색·둥근 상자)을 장면 대상에 이어 그리는 pass를 더한다(장면 기록
     // 함수가 표식·배경을 UI 셰이더로 그릴 때). 첫 pass면 장면 clear 색으로 지운다.
@@ -211,6 +247,37 @@ public:
     //   const graphics::SwapChainHandle swapChain = ui.WindowSwapChain(window);
     //   accesses.SwapChainTarget(swapChain, render::GraphLoadAction::Clear, clear);
     graphics::SwapChainHandle WindowSwapChain(UiWindowSurfaceId id) const noexcept;
+
+    // --- HDR 창(UiLaneRendererHdr.cpp — Docs/Design/Renderer 51.8.17절) ---
+
+    // 창을 HDR 화면에 내는 설정이다(렌더 lane — LaneUiRenderer::SetHdrOutput 작업). 다음
+    // UpdateWindowOutput부터 걸린다.
+    void SetHdrOutput(const UiHdrOutputSettings& settings) noexcept;
+    const UiHdrOutputSettings& HdrOutput() const noexcept;
+    // 창이 놓인 화면에 맞춰 스왑체인의 색 공간을 고르고 바꾼다. 화면은 처음, 크기를 바꾼 뒤,
+    // 1초마다 다시 묻는다. 창이 HDR을 거절하면 Warning을 한 번 남기고 SDR로 둔다. 그 창에 첫 pass를
+    // 선언하기 전에 부른다. AddPasses는 layers 없이 Clear로 그릴 때 스스로 부른다. 실패: 모르는 창
+    // NotFound, 장치 오류.
+    //
+    // 사용 예(장면과 UI를 한 그래프에 그리는 처리기):
+    //   auto colorSpace = ui.UpdateWindowOutput(window, device);
+    //   if (colorSpace.Value() != graphics::SwapChainColorSpace::Srgb) {
+    //       layers.scene = sceneLayer;   // 장면 pass들이 여기에 그린다
+    //       ui.AddPasses(graph, context, target, render::GraphLoadAction::Clear, &layers);
+    //       ui.AddWindowComposite(graph, device, window, layers);
+    //   }
+    Result<graphics::SwapChainColorSpace> UpdateWindowOutput(UiWindowSurfaceId id,
+                                                             graphics::Device& device) noexcept;
+    // layers의 두 층을 합쳐 창에 쓴다. 색각 보정도 여기서 건다. UI를 그리지 못했으면 layers.ui가
+    // 비어 있어 장면만 나온다. SDR 창이면 0–1로 자른다. 실패: 모르는 창 NotFound, 층이 하나도 없음
+    // InvalidArgument, 파이프라인·그래프 오류.
+    Result<void> AddWindowComposite(render::RenderGraph& graph, graphics::Device& device,
+                                    UiWindowSurfaceId id, const UiWindowLayers& layers) noexcept;
+    // 창의 화면을 다음 UpdateWindowOutput에서 바로 다시 묻게 한다. 거절도 잊는다.
+    void RefreshWindowOutput(UiWindowSurfaceId id) noexcept;
+    // 마지막 UpdateWindowOutput의 결과다(어느 스레드에서나). 게임 view가 자기 출력 설정을 맞추는 데
+    // 쓴다. 모르는 창은 SDR이다.
+    UiWindowOutput WindowOutput(UiWindowSurfaceId id) noexcept;
 
     // 표면 작업의 결과다(어느 스레드에서나). 게임 lane은 PostSurfaceAndWait 뒤에 읽는다. 읽으면
     // 지운다. 작업이 없었으면 None이다.
@@ -241,6 +308,11 @@ public:
     // 머티리얼 artifact 품질을 바꾼다(렌더 lane — LaneUiRenderer::SetMaterialQuality 작업).
     void SetMaterialQuality(material::MaterialQualityLevel quality) noexcept;
     material::MaterialQualityLevel MaterialQuality() const noexcept;
+
+    // 모든 창의 색각 보정·흉내를 정한다(렌더 lane — LaneUiRenderer::SetColorVision 작업). 다음
+    // AddPasses부터 창 대상의 마지막 pass로 건다(Docs/Design/Renderer 51.8.8절).
+    void SetColorVision(const ColorVisionSettings& settings) noexcept;
+    const ColorVisionSettings& ColorVision() const noexcept;
 
     // UI 파이프라인을 만든 셰이더 집합이다(lease를 잡고 있다 — 닫혀 있으면 null). 렌더 lane에서만
     // 쓴다.
@@ -283,6 +355,21 @@ private:
         graphics::SwapChainHandle swapChain{};
         uint32 width = 0;
         uint32 height = 0;
+        // 스왑체인의 지금 색 공간이다.
+        graphics::SwapChainColorSpace colorSpace = graphics::SwapChainColorSpace::Srgb;
+        // 마지막으로 물은 화면이다. displayKnown이 거짓이면 아직 답을 받지 못했다.
+        graphics::SwapChainDisplay display{};
+        uint64 displayQueriedMs = 0;
+        bool displayKnown = false;
+        bool displayStale = true;
+        // 이 화면·설정에서 창이 HDR을 거절했다.
+        bool hdrRefused = false;
+    };
+
+    // 게임 lane이 읽는 창 출력이다(resultGate_).
+    struct PublishedOutput {
+        UiWindowSurfaceId id{};
+        UiWindowOutput output;
     };
 
     struct SurfaceResult {
@@ -305,6 +392,9 @@ private:
         graphics::ClearColor clear{};
         // 회전 clip을 stencil로 그릴 수 있다(장면 대상은 stencil 경로가 없다 — 45.7절 SH-F4b 7항).
         bool stencil = true;
+        // UI 층에 그릴 때 그 아래에 놓일 장면 층이다. 있으면 배경 흐림이 장면 위에 지금까지의 UI를
+        // 얹은 그림을 읽는다(Docs/Design/Renderer 51.8.17절).
+        render::GraphTexture scene{};
     };
 
     Result<void> AddBatchPass(render::RenderGraph& graph, render::RenderLaneContext& context,
@@ -329,6 +419,38 @@ private:
                                                     uint32 height,
                                                     graphics::PixelFormat format) noexcept;
     WindowSurface* FindWindow(UiWindowSurfaceId id) noexcept;
+
+    // --- 색각(UiLaneRendererColorVision.cpp — Docs/Design/Renderer 51.8.8절) ---
+
+    // 창에 UI를 다 그린 뒤 색각 pass를 넣는다. 설정이 화면을 바꾸지 않으면 아무것도 하지 않는다.
+    // 파이프라인·사본 텍스처를 준비하지 못하면 Error를 한 번 남기고 원래 색으로 둔다(성공).
+    // 실패: 그래프에 pass를 넣지 못함.
+    Result<void> AddColorVisionPass(render::RenderGraph& graph, graphics::Device& device,
+                                    graphics::SwapChainHandle swapChain, uint32 width,
+                                    uint32 height) noexcept;
+    // 색각 파이프라인을 처음 쓸 때 만든다. 실패하면 셰이더 교체까지 다시 만들지 않는다(false).
+    bool PrepareColorVisionPipeline(graphics::Device& device) noexcept;
+    // 색각 파이프라인을 Retire하고 다시 만들 수 있게 둔다(셰이더 교체·Close).
+    void RetireColorVision(graphics::Device& device) noexcept;
+
+    // --- HDR 창(UiLaneRendererHdr.cpp) ---
+
+    // 때가 되었으면 창의 화면을 다시 묻는다. 화면이 바뀌면 거절을 잊는다.
+    void QueryWindowDisplay(WindowSurface& window, graphics::Device& device) noexcept;
+    void PublishWindowOutput(const WindowSurface& window) noexcept;
+    // target의 묶음을 창의 UI 층에 그린다. layers가 null이면 창 바탕색 위에 그리고 바로 합친다.
+    Result<void> AddWindowLayerPass(render::RenderGraph& graph, render::RenderLaneContext& context,
+                                    const UiFrameTarget& target, UiWindowLayers* layers,
+                                    Span<const render::RenderHandle> producedTargets,
+                                    Span<const render::GraphTexture> producedTextures) noexcept;
+    // 배경 흐림이 읽을 그림을 만든다: 장면 층 위에 지금까지의 UI(그래프 밖 사본)를 얹는다.
+    Result<render::GraphTexture> AddBackdropComposite(render::RenderGraph& graph,
+                                                      graphics::Device& device,
+                                                      render::GraphTexture scene,
+                                                      graphics::TextureHandle layer, uint32 width,
+                                                      uint32 height) noexcept;
+    // 합성 파이프라인을 놓고 창들이 화면을 다시 묻게 한다(셰이더 교체·Close).
+    void RetireHdrComposite(graphics::Device& device) noexcept;
 
     // --- 머티리얼(UiLaneRendererMaterials.cpp — 41.11절 b3b) ---
 
@@ -397,10 +519,22 @@ private:
     // 대상 혼합 공간마다의 묶음이다(53.8절 4항 — 열려 있으면 둘 다 있다).
     UniquePtr<Pipelines> gammaPipelines_;
     UniquePtr<Pipelines> linearPipelines_;
+    ColorVisionSettings colorVision_;
+    // 색각 파이프라인과 사본 텍스처 slot이다(처음 쓸 때 만든다 — 창 형식).
+    graphics::PipelineHandle colorVisionPipeline_{};
+    uint32 colorVisionSlot_ = graphics::MaxResourceSlots;
+    bool colorVisionFailed_ = false;
+    // 색각을 걸지 못한 프레임 수다(기록 함수가 주소로 받아 센다 — 처음만 Error 로그).
+    platform::Atomic<uint64> colorVisionFailures_{0};
+    UiHdrOutputSettings hdrOutput_;
+    UiHdrComposite hdrComposite_;
+    // 화면을 묻지 못한 것을 Warning으로 남겼다(처음 한 번만).
+    bool displayQueryReported_ = false;
     UniquePtr<render::GraphResourcePool> pool_;
     Array<WindowSurface> windows_;
     platform::Mutex resultGate_;
     Array<SurfaceResult> results_;
+    Array<PublishedOutput> outputs_;
     Array<CaptureResult> captures_;
     Stats stats_;
     // BackdropCopyFailures 누계다(기록 함수가 주소로 받아 센다).

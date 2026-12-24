@@ -317,16 +317,18 @@ Android 창·입력(UE처럼 NativeActivity 상속 액티비티와 `android_nati
 
 ## 앱 수명 이벤트 (2026-11-22 설계, 오디오 요구)
 
-[오디오 시스템](AudioSystem/06-Phases.ko.md) PR9가 요구한다. 데스크톱 창 포커스는 PlatformWindow가 이미 준다(`Window::HasFocus`·`FocusLost` — `Engine/Source/Runtime/PlatformWindow/Public/PlatformWindow/Window.h:72,98`). 비활성 창 볼륨(`audio.unfocused.volume`)은 이것으로 한다. 없는 것은 창과 무관한 앱 수준 수명이다.
+[오디오 시스템](AudioSystem/06-Phases.ko.md) PR9가 요구한다. 데스크톱 창 포커스는 PlatformWindow가 이미 준다(`Window::HasFocus`·`FocusLost` — `Engine/Source/Runtime/PlatformWindow/Public/PlatformWindow/Window.h:72,98`). 비활성 창 볼륨(`audio.unfocused.volume`)은 이것으로 한다. 창과 무관한 앱 수준 수명은 이 절의 큐가 알린다. 큐는 `<Platform/AppLifecycle.h>`에 구현했고(2026-12-23, 오디오 AU9e1), 세부는 [오디오 3.62절](AudioSystem/03-Design/03.62-Au9eAppLifecycle.ko.md)이 정한다.
 
 UE 5.8은 `FCoreDelegates`의 `ApplicationWillDeactivateDelegate`·`ApplicationHasReactivatedDelegate`·`ApplicationWillEnterBackgroundDelegate`·`ApplicationHasEnteredForegroundDelegate`·`GetApplicationWillTerminateDelegate`(`Engine/Source/Runtime/Core/Public/Misc/CoreDelegates.h:349–366`)로 알리고, Android 오디오 포커스는 `GameActivity`의 `onAudioFocusChange`(`Engine/Build/Android/Java/src/com/epicgames/unreal/GameActivity.java.template:5074`)가 받는다.
 
 - 이벤트: `platform::AppLifecycleEvent { Activated, Deactivated, EnteredBackground, EnteredForeground, WillTerminate, AudioFocusLost, AudioFocusLostTransient, AudioFocusDuck, AudioFocusGained, LowMemory }`. `LowMemory`는 Android `APP_CMD_LOW_MEMORY`다([Android 실행 기반](AndroidPlatform.ko.md) 4절, 2026-11-24 추가). Android 창 생성·파괴(`APP_CMD_INIT_WINDOW`·`TERM_WINDOW`)는 수명 이벤트가 아니라 창 신호이며 같은 문서 4절이 정한다.
-- 전달: OS 콜백 스레드는 고정 크기 큐에 넣기만 한다. 엔진 호스트가 `PumpEvents`에서 게임 스레드로 꺼내 전달한다. UE처럼 OS 스레드에서 delegate를 바로 부르지 않는다(콜백 안에서 게임 상태를 만지지 않게). 큐가 차면 같은 종류는 합치고 버린 수를 센다.
+- 전달: OS 콜백 스레드는 고정 크기 큐에 넣기만 한다. 엔진 호스트가 `PumpEvents`에서 게임 스레드로 꺼내 전달한다. UE처럼 OS 스레드에서 delegate를 바로 부르지 않는다(콜백 안에서 게임 상태를 만지지 않게). 큐가 차면 같은 묶음(활성, 배경, 포커스, 메모리, 종료)의 마지막 것만 남기고 합친 수를 센다. 활성과 배경은 상태가 바뀔 때만 넣는다.
 - Windows·macOS: 앱의 어느 창도 포커스가 없으면 `Deactivated`, 하나라도 얻으면 `Activated`(`WM_ACTIVATEAPP`·`NSApplicationDidResignActiveNotification`/`DidBecomeActive`). 백그라운드·오디오 포커스 이벤트는 없다.
-- Android: `onPause`·`onResume` → `EnteredBackground`·`EnteredForeground`, `AudioManager` 포커스 변경 → 오디오 포커스 이벤트. iOS는 보류 플랫폼이라 정하지 않는다(오디오 세션 인터럽션은 iOS 착수 때).
+- Android: `onPause`·`onResume` → `EnteredBackground`·`EnteredForeground`, `onWindowFocusChanged` → `Activated`·`Deactivated`, `onLowMemory` → `LowMemory`, `onDestroy` → `WillTerminate`, `AudioManager` 포커스 변경 → 오디오 포커스 이벤트(요청한 동안만 — 오디오 3.62.6절).
+- iOS: [iOS 실행 기반](IosPlatform.ko.md) 6.2절의 테이블대로 넣는다. 오디오 세션 인터럽션은 `AudioFocusLostTransient`와 `AudioFocusGained`다(오디오 AU9e3).
 - `WillTerminate`는 정상 종료 요청과 같은 경로([크래시 처리·실행](CrashHandlingAndLaunch.ko.md) 20절)로 잇는다.
-- 단계: Windows·macOS 활성 이벤트는 오디오 AU3과 함께, Android는 오디오 AU9와 함께 구현한다.
+- 뒤로 간 동안 게임 루프는 `AppLifecyclePump`(`<Engine/AppLifecyclePump.h>`)에서 기다린다. 창을 쓰는 호스트가 `PumpEvents`에서 부른다.
+- 단계: 오디오 AU9e1에서 구현했다. Android 오디오 포커스는 AU9e2에서, iOS 인터럽션은 AU9e3에서 구현했다.
 
 ## UE 5.8 원본 기준 기반 기능 후속 목록
 

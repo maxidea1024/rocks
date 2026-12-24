@@ -12,8 +12,8 @@ namespace rocks::render {
 namespace {
 
 // section 하나가 만드는 그리기 항목 상한이다(depth·velocity·base pass·그림자 depth·Wireframe —
-// 42.5c절 RN6c, 편집 hit proxy — 49.4절 SP-RN2a).
-constexpr usize DrawItemsPerSection = 6;
+// 42.5c절 RN6c, 편집 hit proxy — 49.4절 SP-RN2a, custom depth — 51.9.5절 PP6b).
+constexpr usize DrawItemsPerSection = 7;
 
 // 편집 Wireframe 항목(42.5c절 RN6c)이다: WPO section은 section 머티리얼과 그 컬(UE 원래 머티리얼
 // 경로 — 정점 변형·마스크가 남는다), 나머지는 머티리얼 없음·컬 없음(UE WireframeMaterial)이다.
@@ -33,6 +33,15 @@ DrawItemKey HitProxyItem(MeshPass pass, const material::MaterialShaderTraitsFixe
                          uint32 section) noexcept {
     return HitProxyMaterialNeeded(traits) ? DrawItemKey{pass, mesh, cull, material, section}
                                           : DrawItemKey{pass, mesh, cull, {}, section};
+}
+
+// custom depth 항목(51.9.5절 PP6b)이다. 컬은 물체와 머티리얼의 것 그대로다.
+DrawItemKey CustomDepthItem(const material::MaterialShaderTraitsFixed& traits, RenderMeshId mesh,
+                            graphics::CullMode cull, RenderMaterialId material,
+                            uint32 section) noexcept {
+    return CustomDepthMaterialNeeded(traits)
+               ? DrawItemKey{MeshPass::CustomDepth, mesh, cull, material, section}
+               : DrawItemKey{MeshPass::CustomDepth, mesh, cull, {}, section};
 }
 
 // 아래 둘은 용량을 먼저 확보한 배열만 부른다(실패하지 않는다 — Reserve).
@@ -110,14 +119,14 @@ bool SameClothVectors(Span<const Vec3> left, Span<const Vec3> right) noexcept {
 RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
       localToWorld_(allocator), previousLocalToWorld_(allocator), actorWorldPosition_(allocator),
-      flags_(allocator), wireframeColor_(allocator), maxDrawDistance_(allocator),
-      worldBounds_(allocator), negativeDeterminant_(allocator), dirtyFrame_(allocator),
-      shapeFrame_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
-      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
-      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
-      removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), terrains_(allocator) {
+      flags_(allocator), wireframeColor_(allocator), customDepth_(allocator),
+      maxDrawDistance_(allocator), worldBounds_(allocator), negativeDeterminant_(allocator),
+      dirtyFrame_(allocator), shapeFrame_(allocator), transformFrame_(allocator),
+      teleportFrame_(allocator), rows_(allocator), kind_(allocator), skins_(allocator),
+      cloths_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
+      dirtyRows_(allocator), removedRows_(allocator), movedThisFrame_(allocator),
+      movedLastFrame_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -169,6 +178,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(actorWorldPosition_, rows);
     ensure(flags_, rows);
     ensure(wireframeColor_, rows);
+    ensure(customDepth_, rows);
     ensure(maxDrawDistance_, rows);
     ensure(worldBounds_, rows);
     ensure(negativeDeterminant_, rows);
@@ -196,6 +206,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(actorWorldPosition_, rows);
     ResizeReserved(flags_, rows);
     ResizeReserved(wireframeColor_, rows);
+    ResizeReserved(customDepth_, rows);
     ResizeReserved(maxDrawDistance_, rows);
     ResizeReserved(worldBounds_, rows);
     ResizeReserved(negativeDeterminant_, rows);
@@ -396,6 +407,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         actorWorldPosition_[row] = desc.actorWorldPosition;
         flags_[row] = desc.flags;
         wireframeColor_[row] = desc.wireframeColor;
+        customDepth_[row] = desc.customDepth;
         maxDrawDistance_[row] = desc.maxDrawDistance;
         transformFrame_[row] = 0;
         teleportFrame_[row] = 0;
@@ -1032,6 +1044,12 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         // 양면 머티리얼은 컬하지 않는다(21.3절 — UE DepthRendering.cpp:1016–1017).
         const graphics::CullMode cull =
             material->state.twoSided ? graphics::CullMode::None : objectCull;
+        // custom depth(51.9.5절 PP6b)는 물·반투명 section도 같은 규칙이라 갈래 앞에서 넣는다.
+        if (customDepth_[row].enabled && CustomDepthPassNeeded(material->traits)) {
+            (void)sections.items.TryPushBack(
+                CustomDepthItem(material->traits, mesh_[row], cull, id, section));
+        }
+
         // 투명 section은 투명 항목 하나다(28.3절 — depth·velocity·base·그림자가 아니다). 굴절
         // 머티리얼은 굴절 누적 항목도 갖는다(28.4절).
         if (TranslucentPassNeeded(material->traits)) {

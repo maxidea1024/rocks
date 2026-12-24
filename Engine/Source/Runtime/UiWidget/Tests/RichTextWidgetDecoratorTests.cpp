@@ -495,10 +495,11 @@ TEST(UiWidget_RichTextInlineWidgetDroppedBeforeAttachIsReleased) {
     REQUIRE(text);
     REQUIRE(text->SetDecoratorClasses(ProbeClasses));
     InlineProbe::totalDestructs = 0;
-    // 처음 셰이핑은 Initialize의 빈 글자가 아니라 본문이다.
+    // 본문 셰이핑이 실패한다. RichText가 그 실패를 Warning 하나로 남긴다.
     bench.rich.shaper->failNext = true;
     CHECK(text->TakeElement(objects).Error() == ErrorCode::IoError);
     CHECK(InlineProbe::totalDestructs == 1);
+    CHECK(warnings.UiWarnings() == 1);
 
     {
         auto element = text->TakeElement(objects);
@@ -511,7 +512,7 @@ TEST(UiWidget_RichTextInlineWidgetDroppedBeforeAttachIsReleased) {
         CHECK(InlineProbe::totalDestructs == 4);
     }
 
-    CHECK(warnings.UiWarnings() == 0);
+    CHECK(warnings.UiWarnings() == 1);
 }
 
 // 순서는 SetDecorators로 준 것 → 클래스 순이다. 빈 참조는 조용히, 추상·미등록 클래스는 Warning을

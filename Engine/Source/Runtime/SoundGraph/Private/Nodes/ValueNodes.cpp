@@ -310,6 +310,11 @@ void ExecuteSampleAndHold(void* state, const SoundNodeContext& context) noexcept
     });
 }
 
+void CarryValue(SoundNodeCarry& carry) noexcept {
+    carry.CopyState();
+    carry.HoldString(carry.To<HeldValueState>().text);
+}
+
 } // namespace
 
 const SoundNodeType ValueNode{"Sound.Value",
@@ -317,17 +322,25 @@ const SoundNodeType ValueNode{"Sound.Value",
                               &DescribeValue,
                               &ValueStateBytes<HeldValueState>,
                               &ValueStateInit<HeldValueState>,
-                              &ExecuteValue};
-const SoundNodeType RandomNode{
-    "Sound.Random", 1, &DescribeRandom, &ValueStateBytes<RandomState>, &InitRandom, &ExecuteRandom};
+                              &ExecuteValue,
+                              &CarryValue};
+const SoundNodeType RandomNode{"Sound.Random",
+                               1,
+                               &DescribeRandom,
+                               &ValueStateBytes<RandomState>,
+                               &InitRandom,
+                               &ExecuteRandom,
+                               &CopySeededSoundNodeState<RandomState>};
 const SoundNodeType InterpToNode{"Sound.InterpTo",
                                  1,
                                  &DescribeInterpTo,
                                  &ValueStateBytes<InterpState>,
                                  &ValueStateInit<InterpState>,
-                                 &ExecuteInterpTo};
+                                 &ExecuteInterpTo,
+                                 &CopySoundNodeState};
 const SoundNodeType SampleAndHoldNode{"Sound.SampleAndHold",      1,
                                       &DescribeSampleAndHold,     &ValueStateBytes<HoldState>,
-                                      &ValueStateInit<HoldState>, &ExecuteSampleAndHold};
+                                      &ValueStateInit<HoldState>, &ExecuteSampleAndHold,
+                                      &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

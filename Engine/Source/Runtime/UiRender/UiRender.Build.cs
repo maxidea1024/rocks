@@ -17,6 +17,7 @@ public sealed class UiRender : EngineModuleRules
     // DeterministicMath encodes clear colors and glass tints for gamma space targets (UiToolkit 53.8).
     // UiRender does not depend on RendererShaders so UI-only programs do not register the renderer shader types.
     // TraceCapture publishes the glyph and vector atlas page counts as trace counters (UiToolkit 53.10.4).
+    // Config: the render.hdr.ui.* settings (Docs/Design/Renderer section 51.8.17).
     // RasterCodec builds the signed distance fields of vector images for arbitrary glass shapes (UiToolkit 43.8).
-    protected override string[] PrivateDependencies => ["DeterministicMath", "ModuleLoader", "NanoSvg", "RasterCodec", "TraceCapture"];
+    protected override string[] PrivateDependencies => ["Config", "DeterministicMath", "ModuleLoader", "NanoSvg", "RasterCodec", "TraceCapture"];
 }

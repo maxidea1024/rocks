@@ -2,6 +2,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
+#include <Platform/AppLifecycle.h>
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
 #include <Platform/DynamicLibrary.h>
@@ -2399,6 +2400,11 @@ private:
             }
 
             return 0;
+        case WM_ACTIVATEAPP:
+            // 앱의 모든 창에 온다. 같은 상태는 큐가 거른다.
+            PostAppLifecycleEvent(wParam != FALSE ? AppLifecycleEvent::Activated
+                                                  : AppLifecycleEvent::Deactivated);
+            return 0;
         case WM_SETFOCUS:
             focused_ = true;
             ApplyMouseClip();
@@ -3168,6 +3174,14 @@ void WakeMessageWait() noexcept {
         // 빈 메시지 하나로 대기를 푼다(다음 PumpMessages가 버린다).
         (void)PostThreadMessageW(static_cast<DWORD>(thread), WM_NULL, 0, 0);
     }
+}
+
+bool IsApplicationForeground() noexcept {
+    // 포커스가 옮겨 가는 동안은 앞 창이 없을 수 있다. 그때는 앞이 아니다.
+    const HWND window = GetForegroundWindow();
+    DWORD process = 0;
+    return window != nullptr && GetWindowThreadProcessId(window, &process) != 0 &&
+           process == GetCurrentProcessId();
 }
 
 bool EnableHighDpiAwareness() noexcept {

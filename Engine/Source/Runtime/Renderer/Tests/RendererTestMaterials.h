@@ -34,6 +34,8 @@ struct TestMaterialOptions {
     bool usesOpacityMask = false;
     bool usesWpo = false;
     bool usesPdo = false;
+    // 반투명이 custom depth에도 그린다(51.9.5절 PP6b).
+    bool translucentCustomDepthWrites = false;
     uint32 shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
     // 파라미터 컬렉션 하나를 쓴다(RS0b 미지원 — Skip Collections).
     bool usesCollection = false;
@@ -47,6 +49,8 @@ struct TestMaterialOptions {
     bool usesTexture = false;
     // float4 하나를 이 값으로 채우는 상수 프로그램이다.
     float constant[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+    // float4를 상수 대신 Vector 파라미터 하나(기본값 constant)로 채운다.
+    bool usesParameter = false;
     // subsurface profile 표 크기다(32.6.5절 — 0..3). 0이 아니면 두 번째 float4의 성분 k(< 수)가
     // profile 번호 k의 행/255이고 성분 [수]가 기본 표지(DefaultSubsurfaceProfileReference)의
     // 행/255다.
@@ -70,6 +74,7 @@ struct TestMaterial {
         traits.usesOpacityMask = options.usesOpacityMask;
         traits.usesWpo = options.usesWpo;
         traits.usesPdo = options.usesPdo;
+        traits.translucentCustomDepthWrites = options.translucentCustomDepthWrites;
         ready = artifacts.TryEmplaceBack(allocator).IsOk();
         material::MaterialArtifact& artifact = artifacts[0];
         ready = ready && material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk();
@@ -81,6 +86,20 @@ struct TestMaterial {
             uint32 bits = 0;
             platform::MemoryCopy(&bits, &options.constant[index], sizeof(bits));
             constant.immediates[index] = bits;
+        }
+
+        if (options.usesParameter) {
+            constant = material::MaterialConstantInstruction{};
+            constant.op = material::MaterialConstantOp::Parameter;
+            constant.components = 4;
+            ready = ready && artifact.parameters.TryPushBack(0u).IsOk() &&
+                    parameters.TryEmplaceBack(allocator).IsOk();
+            if (ready) {
+                parameters[0].type = material::MaterialParameterType::Vector;
+                for (usize index = 0; index < 4; ++index) {
+                    parameters[0].defaults[index] = options.constant[index];
+                }
+            }
         }
 
         material::MaterialConstantSlot slot;
@@ -110,6 +129,7 @@ struct TestMaterial {
                         artifact.constants.TryPushBack(profileSlot).IsOk();
             }
         }
+
         if (options.usesCollection) {
             ready = ready && artifact.collections.TryPushBack(0).IsOk();
             collectionCount = 1;

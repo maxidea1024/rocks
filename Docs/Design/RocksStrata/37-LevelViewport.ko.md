@@ -156,6 +156,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 22 | 2026-12-22 | 노출 덮어쓰기(렌더러 51.4.6절 PP1f5): Camera 메뉴 Exposure 묶음, 저장 값 둘, `LevelViewportPreferences`가 viewport 값 전부를 읽고 씀 |
 | 14 | 2026-12-18 | 바닥 격자·축 표시(37.14절 — 사용자 보고 "격자도 축 표시도 없다"): 공급자 view별 편집 단순 요소(STD222), 단계·거리 흐려짐 선 격자(STD223), 편집 합성 알파 블렌드(STD224 — 렌더 경계), Show 메뉴 Grid(STD225 — STD196 갱신), 축 표시(STD226). 격자 맞춤·Snapping은 ST9c 그대로 |
 | 15 | 2026-12-19 | 격자 일렁임(37.14절 4a STD231 — 사용자 보고 "Lit에서 가만히 있어도 격자가 일렁인다, Unlit은 괜찮다"): 편집 합성 선을 TAA jitter 없는 행렬로 만들고, 합성 PS가 장면 깊이를 jitter만큼 옮긴 자리에서 겹선형으로 읽어 부드러운 깊이 여유로 판정(렌더러 39.5b절 개정 484) |
 | 16 | 2026-12-19 | 편집 World 프레임 끝 갱신(37.14절 4b STD232 — 사용자 보고 "큐브 같은 오브젝트를 배치해도 안 보인다"): 편집 World는 Tick하지 않아 미룬 편집 효과·시스템 상태 다시 보내기가 돌지 않았다. `World::UpdateEditorFrame`·`HasPendingFrameUpdates`, `EditorLevelSession::UpdateWorldFrame`, 셸 장면 프레임 hook 맨 앞에서 부름. 37.7절 2 갱신. 격자 jitter 번호 STD227 → STD231(36장 기본 도형과 겹침) |
@@ -336,15 +337,15 @@ UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private
    - 묶음 `Left`(지금 빈 확장 자리 — Transform·Snapping은 ST9c)와 `Right`다. `Right` 순서: Camera, View Modes, Performance and Scalability, Settings.
    - 항목은 동적 묶음으로 채운다. 채우기 문맥 객체 `LevelViewportToolbarContext{panel}`(UE `UUnrealEdViewportToolbarContext`)에서 패널을 찾는다.
    - 아래 네 메뉴의 항목은 `EditorViewport`의 `AppendEditorViewportToolbar`가 짓고, 명령은 `MapEditorViewportViewCommands`가 묶는다(개정 26). 에셋 미리보기 viewport가 같은 것을 쓴다([48장](48-AssetPreview.ko.md) 48.4절 4). 패널은 `EditorViewportToolbarTarget`으로 자기 view를 알린다. 표시 글의 Loc 키는 `EditorViewport.Toolbar.*`다.
-     - Camera: 콤보 글은 지금 보기 종류 이름(UE `GetCameraSubmenuLabelFromViewportType`). 메뉴 묶음: Perspective(Perspective), Orthographic(Top·Bottom·Left·Right·Front·Back), Movement(Camera Speed 숫자 칸 — 값 범위 [0.00001, 10000], 끌기 범위 [0.33, 32], 지수 3 — UE `CreateCameraSpeedMenu`·`MinUISpeed`·`MaxUISpeed`. Frame Selected), View(Field of View 숫자 칸 — [5, 170]°).
+     - Camera: 콤보 글은 지금 보기 종류 이름(UE `GetCameraSubmenuLabelFromViewportType`). 메뉴 묶음: Perspective(Perspective), Orthographic(Top·Bottom·Left·Right·Front·Back), Movement(Camera Speed 숫자 칸 — 값 범위 [0.00001, 10000], 끌기 범위 [0.33, 32], 지수 3 — UE `CreateCameraSpeedMenu`·`MinUISpeed`·`MaxUISpeed`. Frame Selected), View(Field of View 숫자 칸 — [5, 170]°), Exposure(Game Settings 체크·EV100 숫자 칸 — 렌더러 51.4.6절 PP1f5, 확정하면 `SetOnExposureCommitted`로 레벨 viewport가 저장한다).
      - View Modes: 콤보 글은 지금 모드 이름(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections). 메뉴 묶음 View Mode에 여섯 명령(라디오).
      - Performance and Scalability: Realtime 명령(체크).
      - Settings: Mouse Scroll Camera Speed 숫자 칸(정수 1–8).
    - 숫자 칸은 `SpinBox`다(값이 바뀔 때마다 조작에 넣는다 — 화각은 `SetCamera`가 아닌 화각만 바꾸는 길이라 `cut`이 없다).
    - 셸 `ShellMenuToolBar`를 공개(`EditorFramework/Menus/ShellMenuToolBar.h`)로 옮기고 다시 짓기 요청 `RequestRebuild()`를 더한다. 패널이 툴바를 쥐고, 요소 바뀜 통지(4)마다 다시 짓기를 요청한다(콤보 글이 바뀐다 — UE 툴바 글 attribute 대응).
 7. **Realtime 저장·원격 세션.**
-   - 설정 `LevelViewportUserSettings`(LevelEditor 공개 — `Settings(Branch = "Editor", Section = "LevelViewport")`): `OrderedMap<String, LevelViewportInstanceSettings> viewports`(UserConfig — UE `PerInstanceSettings` 대응), `LevelViewportInstanceSettings{bool realtime = true}`. 키는 패널의 viewport 키(첫 판 `LevelViewport0`)다. 모듈 `RegisterSettings`가 등록한다.
-   - 읽고 쓰기는 `LevelViewportPreferences`(LevelEditor 비공개 — `PlacementPreferences`와 같은 꼴: 참조 수 Attach·Release, 사용자 층 입력을 전용 태그 `levelviewport`로 바꿔 넣고 Sync 뒤 저장, 사용자 층 폴더가 없으면 메모리만 두고 Info 한 번). `Realtime(key) → Optional<bool>`, `SetRealtime(key, value)`.
+   - 설정 `LevelViewportUserSettings`(LevelEditor 공개 — `Settings(Branch = "Editor", Section = "LevelViewport")`): `OrderedMap<String, LevelViewportInstanceSettings> viewports`(UserConfig — UE `PerInstanceSettings` 대응), `LevelViewportInstanceSettings{bool realtime = true, bool fixedExposure = false, float fixedEv100 = 1}`(노출 둘은 렌더러 51.4.6절 PP1f5). 키는 패널의 viewport 키(첫 판 `LevelViewport0`)다. 모듈 `RegisterSettings`가 등록한다.
+   - 읽고 쓰기는 `LevelViewportPreferences`(LevelEditor 비공개 — `PlacementPreferences`와 같은 꼴: 참조 수 Attach·Release, 사용자 층 입력을 전용 태그 `levelviewport`로 바꿔 넣고 Sync 뒤 저장, 사용자 층 폴더가 없으면 메모리만 두고 Info 한 번). `Viewport(key) → Optional<LevelViewportInstanceSettings>`, `SetViewport(key, value)`(viewport 값 전부 — 개정 22).
    - 원격 세션: PlatformWindow `platform::IsRemoteSession()`(새 — UE `FPlatformMisc::IsRemoteSession`. Win64 `GetSystemMetrics(SM_REMOTESESSION)`이 0이 아니면 참, 그 밖 플랫폼은 거짓 — UE Generic과 같다).
 8. **배치 위치·Frame Selected bounds**(LevelEditor).
    - 배치 위치 `LevelViewportPlacementLocation(const EditorViewportCamera&) → Vec3d`(UE `GetActorPositionInFrontOfCamera`): 원근은 카메라 위치 + 앞 × (50 + 768)(기본 원기둥 반경 50 cm, `BackgroundDropDistance` 768 — BaseEditorPerProjectUserSettings.ini), 직교는 직교 카메라 위치(화면 가운데)다. 배치 메뉴(`PlacementMenus`)는 지금 viewport(5)가 있으면 그 위치, 없으면 원점이다(지금과 같다 — 37.7절 10·11).
@@ -484,8 +485,9 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
 4. **STD236.**
    - **질의 함수.** `SceneViewRegistry::SetContentLoadingQuery(ContentLoadingQuery query, void* user)`는 렌더 캐시에 로드·업로드가 남았는지 묻는 함수(`bool(void*) noexcept`)를 건다.
      - 셸 장면 렌더(`ShellSceneRendering`)가 자기 연결로 건다.
-     - 셈은 `SceneLoadsInFlight`다: 메시 Loading·Uploading, 머티리얼 Loading·WaitingTextures, 텍스처 Loading·Uploading. `ShellSceneConnection::HasPendingWork`도 같은 함수를 쓴다.
+     - 셈은 `SceneLoadsInFlight`(WorldIntegration — Sandbox와 함께 쓴다)다: 메시 Loading·Uploading, 머티리얼 Loading·WaitingTextures, 텍스처 Loading·Uploading. `ShellSceneConnection::HasPendingWork`도 같은 함수를 쓴다.
      - 연결이 없거나 질의가 없으면 로드 없음이다.
+     - 내용을 기다리는 view는 preExposure도 고정 1이다(렌더러 51.4.1절 개정 637).
    - **내용 대기.** 등록마다 "내용 대기" 표시가 있고, `Add` 때 켠다. 레벨을 다시 열면 패널이 새로 건다(`ConnectView`). 그래서 레벨마다 한 번이다.
    - **cut을 켜는 때.** `FillViews`가 대기 중인 공급자의 view를 채운 뒤 로드가 없으면 그 view의 `cut`을 켠다. 공급자가 이미 켠 cut은 그대로다.
      - 묻는 때는 `BuildFrame` 안의 view 채우기다. 이번 프레임에 준비된 인스턴스가 실린 뒤라, 렌더러가 그 인스턴스를 넣은 장면을 cut으로 그린다. 시점 경쟁이 없다.

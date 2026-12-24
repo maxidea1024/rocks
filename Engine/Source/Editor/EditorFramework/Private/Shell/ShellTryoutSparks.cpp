@@ -9,7 +9,6 @@
 #include <EditorBackend/ProjectBuild/SparksTryoutPlan.h>
 #include <EditorShellApi/EditorShell.h>
 #include <Localization/Loc.h>
-#include <Platform/Fatal.h>
 #include <Platform/File.h>
 #include <ScriptGame/ScriptGameSubsystem.h>
 
@@ -53,17 +52,9 @@ bool ShellTryoutSparks::Boot(ShellTryoutSettings& settings) noexcept {
     return true;
 }
 
-void ShellTryoutSparks::AddEngineSubsystems(Span<EngineSubsystemType> storage,
-                                            usize& count) const noexcept {
-    if (!scripts_) {
-        return;
-    }
-
-    if (count >= storage.Size()) {
-        platform::Fatal("The Tryout engine subsystem list has no slot for ScriptGameSubsystem");
-    }
-
-    storage[count++] = ScriptGameSubsystem::Type();
+Result<void>
+ShellTryoutSparks::AddEngineSubsystems(Array<EngineSubsystemType>& subsystems) const noexcept {
+    return scripts_ ? subsystems.TryPushBack(ScriptGameSubsystem::Type()) : Result<void>::Success();
 }
 
 bool ShellTryoutSparks::Plan() noexcept {

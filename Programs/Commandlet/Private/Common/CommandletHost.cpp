@@ -17,6 +17,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <DialogueTools/DialogueScriptCommandlets.h>
 #include <HostConfig/HostSettings.h>
+#include <IgnisCommandlets/BakeLightingCommandlet.h>
+#include <Launch/Application.h>
 #include <LocalizationTools/TextAcceptCommandlet.h>
 #include <LocalizationTools/TextCheckCommandlet.h>
 #include <LocalizationTools/TextCookCommandlet.h>
@@ -515,6 +517,18 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     CookCommandContext cookContext{&assetContext, &modules};
     registered = registry.Register({"asset-cook", "Cook the project for a target profile.",
                                     &RunCookWithShaderStage, &cookContext});
+    if (!registered) {
+        return 1;
+    }
+
+    BakeLightingCommandContext bakeContext;
+    bakeContext.assets = &assetContext;
+    // Main이 이 명령에만 Ctrl-C 처리를 켠다.
+    bakeContext.progress.terminationRequested = [](void*) noexcept {
+        return launch::IsTerminationRequested();
+    };
+    registered = registry.Register({BakeLightingName, "Bake the static lighting of levels.",
+                                    &RunBakeLightingCommand, &bakeContext});
     if (!registered) {
         return 1;
     }

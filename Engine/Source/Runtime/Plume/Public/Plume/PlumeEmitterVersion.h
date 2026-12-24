@@ -16,6 +16,7 @@
 #include <Plume/ParticleAllocationMode.h>
 #include <Plume/PlumeAssetVersion.h>
 #include <Plume/PlumeBoundsMode.h>
+#include <Plume/PlumeEventHandler.h>
 #include <Plume/PlumeInterpolatedSpawnMode.h>
 #include <Plume/PlumeRendererProperties.h>
 #include <Plume/PlumeScript.h>
@@ -31,7 +32,7 @@ class PlumeEmitter;
 
 // 이미터 버전 하나의 데이터다(Docs/Design/Plume/04-AssetModel.ko.md 4.4·4.11.3절, UE
 // FVersionedNiagaraEmitterData). PlumeEmitter의 하위 객체로 살고 단계 스크립트·렌더러를 하위 객체로
-// 소유한다. 이벤트 처리기(PU5)·시뮬레이션 단계(PU10)·규모 필드(PU12)·렌더러 binding(PU6)은 그
+// 소유한다. 시뮬레이션 단계(PU10)·규모 필드(PU12)·렌더러 binding(PU6)은 그
 // 단계에서 더한다(4.11.1절).
 //
 // 스레드: 자산 객체 Registry의 소유 스레드 전용이다.
@@ -41,7 +42,7 @@ class ROCKS_PLUME_API PlumeEmitterVersion final : public Object {
 
 public:
     explicit PlumeEmitterVersion(Allocator& allocator) noexcept
-        : renderers(allocator), emitterDependencies(allocator)
+        : renderers(allocator), emitterDependencies(allocator), eventHandlers(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           attributesToPreserve(allocator), parent(allocator), graph(allocator),
@@ -73,6 +74,8 @@ public:
     ROCKS_PROPERTY() ObjectRefArray<PlumeRendererProperties> renderers;
     // 포트가 읽는 다른 이미터 자리 id다(실행 순서).
     ROCKS_PROPERTY() Array<Guid> emitterDependencies;
+    // 이벤트 처리기다(8.21.2절). 차례가 처리기 스크립트 차례다.
+    ROCKS_PROPERTY() Array<PlumeEventHandler> eventHandlers;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 이 버전에서 바뀐 것이다(UE VersionChangeDescription — 편집 전용).

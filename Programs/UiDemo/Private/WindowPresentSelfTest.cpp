@@ -39,6 +39,17 @@ constexpr uint32 WindowPresentHeight = 24;
 // 창 흐림 검사의 색 상자(왼쪽 반)·흐림 세기다.
 constexpr LinearColor BlurProbeColor{0.9f, 0.3f, 0.1f, 1.0f};
 constexpr float BlurProbeRadius = 4.0f;
+// 색각 검사의 세로 색 띠(빨강·초록·파랑·섞인 색)다. 창 pass 뒤에 창을 옮겨 읽는다.
+constexpr LinearColor ColorVisionBars[] = {{0.8f, 0.05f, 0.05f, 1.0f},
+                                           {0.05f, 0.6f, 0.1f, 1.0f},
+                                           {0.1f, 0.15f, 0.9f, 1.0f},
+                                           {0.7f, 0.5f, 0.2f, 1.0f}};
+constexpr usize ColorVisionBarCount = sizeof(ColorVisionBars) / sizeof(ColorVisionBars[0]);
+// 8 bit 값을 풀었다가 다시 부호화하는 반올림 오차다.
+constexpr int ColorVisionTolerance = 2;
+constexpr usize BytesPerPixel = 4;
+
+TraceScopeName ColorVisionCaptureName("UiDemo.ColorVisionCapture");
 
 // 왼쪽 반 색 상자 위에 창 전체 BlurBackdrop 상자를 그리는 batch를 batch에 만들고 frame으로
 // 옮긴다(흐림 명령이 하나 이상 있어야 성공).
@@ -68,6 +79,139 @@ bool BuildBlurBatch(DrawBatch& batch, Array<UiFrameTexture>& textures, UiFrameBa
     frame.commands = batch.Commands();
     frame.textures = textures.View();
     return true;
+}
+
+// 색 띠 넷을 그리는 batch를 batch에 만들고 frame으로 옮긴다.
+bool BuildColorBars(DrawBatch& batch, Array<UiFrameTexture>& textures, UiFrameBatch& frame,
+                    uint32 width, uint32 height) noexcept {
+    PaintList list(textures.GetAllocator());
+    const float barWidth = static_cast<float>(width) / static_cast<float>(ColorVisionBarCount);
+    for (usize index = 0; index < ColorVisionBarCount; ++index) {
+        const PaintBox bar{Geometry::Root({barWidth, static_cast<float>(height)},
+                                          {barWidth * static_cast<float>(index), 0}),
+                           ColorVisionBars[index], 0};
+        if (!list.TryAddBox(bar)) {
+            return false;
+        }
+    }
+
+    if (!batch.Build(list) || !textures.TryResize(batch.Commands().Size())) {
+        return false;
+    }
+
+    frame.vertices = batch.Vertices();
+    frame.indices = batch.Indices();
+    frame.commands = batch.Commands();
+    frame.textures = textures.View();
+    return true;
+}
+
+// settings로 target을 그린 창의 픽셀을 pixels에 읽는다(present하기 전에 capture로 옮긴다).
+bool DrawWithColorVision(render::RenderFrameContext& context, UiLaneRenderer& ui,
+                         render::GraphResourcePool& pool, UiFrameTarget& target,
+                         const ColorVisionSettings& settings, graphics::TextureHandle capture,
+                         Array<uint8>& pixels) noexcept {
+    ui.SetColorVision(settings);
+    bool copied = false;
+    {
+        render::RenderGraph graph(render::MakeRenderGraphDesc(context, pool));
+        if (!ui.AddPasses(graph, context, target)) {
+            return false;
+        }
+
+        render::GraphPassAccesses accesses(graph);
+        accesses.SwapChainTarget(ui.WindowSwapChain(target.window), render::GraphLoadAction::Load,
+                                 {}, graphics::SwapChainEncoding::Raw);
+        auto added = graph.AddPass(ColorVisionCaptureName, render::GraphPassKind::Raster,
+                                   render::GraphPassFlags::HasSideEffects, accesses,
+                                   [capture, &copied](render::GraphPassContext& pass) noexcept {
+                                       copied = pass.Commands().CopyPassTarget(capture).IsOk();
+                                   });
+        if (!added || !graph.Execute()) {
+            return false;
+        }
+    }
+
+    return copied &&
+           pixels.TryResize(static_cast<usize>(target.width) * target.height * BytesPerPixel) &&
+           context.Device().ReadPixels(capture, pixels.View());
+}
+
+// changed가 original에 settings의 행렬을 건 색인지 본다(행렬은 부호화한 값에 건다).
+bool MatchesColorVision(const Array<uint8>& original, const Array<uint8>& changed,
+                        const ColorVisionSettings& settings) noexcept {
+    const ColorVisionMatrix matrix = MakeColorVisionMatrix(settings);
+    for (usize pixel = 0; pixel + BytesPerPixel <= original.Size(); pixel += BytesPerPixel) {
+        for (usize row = 0; row < 3; ++row) {
+            float value = 0.0f;
+            for (usize column = 0; column < 3; ++column) {
+                value += matrix.m[row][column] * static_cast<float>(original[pixel + column]);
+            }
+
+            const float clamped = value < 0.0f ? 0.0f : value > 255.0f ? 255.0f : value;
+            const int expected = static_cast<int>(clamped + 0.5f);
+            const int difference = static_cast<int>(changed[pixel + row]) - expected;
+            if (difference > ColorVisionTolerance || difference < -ColorVisionTolerance) {
+                Log::Error(
+                    LogUiDemo, "Color vision pixel byte {Offset} is {Actual}, expected {Expected}",
+                    static_cast<uint64>(pixel + row), static_cast<uint32>(changed[pixel + row]),
+                    static_cast<uint32>(expected));
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 색각 흉내·보정·보정 뒤 흉내가 창 픽셀에 행렬 그대로 걸리는지 본다(Docs/Design/Renderer 51.8.8절).
+// 실패한 단계 이름을 돌려준다(성공이면 빈 문자열). 설정은 끝에 되돌린다.
+StringView CheckColorVision(render::RenderFrameContext& context, UiLaneRenderer& ui,
+                            render::GraphResourcePool& pool, UiFrameTarget target) noexcept {
+    DrawBatch batch(ui.GetAllocator());
+    Array<UiFrameTexture> textures(ui.GetAllocator());
+    if (!BuildColorBars(batch, textures, target.batch, target.width, target.height)) {
+        return "the color bar batch could not be built";
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = target.width;
+    desc.height = target.height;
+    desc.format = graphics::PixelFormat::RGBA8Unorm;
+    desc.usage = graphics::TextureUsage::RenderTarget;
+    auto capture = context.Device().CreateTexture(desc, {});
+    if (!capture) {
+        return "the color vision capture texture could not be created";
+    }
+
+    const ColorVisionSettings previous = ui.ColorVision();
+    Array<uint8> original(ui.GetAllocator());
+    Array<uint8> changed(ui.GetAllocator());
+    StringView failed;
+    if (!DrawWithColorVision(context, ui, pool, target, {}, capture.Value(), original)) {
+        failed = "the window could not be drawn and captured without color vision";
+    }
+
+    constexpr ColorVisionSettings Cases[] = {{ColorVisionType::Deuteranope, 1.0f, false, false},
+                                             {ColorVisionType::Protanope, 1.0f, true, false},
+                                             {ColorVisionType::Tritanope, 0.6f, true, true}};
+    for (const ColorVisionSettings& settings : Cases) {
+        if (!failed.IsEmpty()) {
+            break;
+        }
+
+        const uint64 frames = ui.Statistics().colorVisionFrames;
+        if (!DrawWithColorVision(context, ui, pool, target, settings, capture.Value(), changed) ||
+            ui.Statistics().colorVisionFrames != frames + 1) {
+            failed = "a color vision window frame was not drawn";
+        } else if (!MatchesColorVision(original, changed, settings)) {
+            failed = "the color vision window pixels differ from the matrix";
+        }
+    }
+
+    ui.SetColorVision(previous);
+    context.Device().Retire(capture.Value());
+    return failed;
 }
 
 // 창에 그린 byte를 읽는 검사의 바탕·반투명 색, 허용 오차(byte)다.
@@ -267,7 +411,7 @@ void CheckWindowPresentOnLane(render::RenderFrameContext& context,
         }
     }
 
-    return finish({});
+    return finish(CheckColorVision(context, ui, pool, target));
 }
 
 } // namespace

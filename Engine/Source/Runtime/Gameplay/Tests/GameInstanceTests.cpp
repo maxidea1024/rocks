@@ -96,6 +96,11 @@ public:
     void Deinitialize(GameInstance&) noexcept override {
         Record("gis.deinit");
     }
+
+    void OnAppLifecycleEvent(GameInstance&, platform::AppLifecycleEvent event) noexcept override {
+        Record(event == platform::AppLifecycleEvent::EnteredBackground ? "gis.background"
+                                                                       : "gis.lifecycle");
+    }
 };
 
 class RecordingPlayerSubsystem final : public LocalPlayerSubsystem {
@@ -153,6 +158,11 @@ protected:
         // 현재 World는 이미 끝났고 Subsystem·LocalPlayer는 아직 있다.
         CHECK(CurrentWorld() == nullptr);
         CHECK(GetSubsystem<RecordingGameSubsystem>() != nullptr);
+    }
+
+    void OnAppLifecycleEvent(platform::AppLifecycleEvent event) noexcept override {
+        Record(event == platform::AppLifecycleEvent::EnteredBackground ? "gi.background"
+                                                                       : "gi.lifecycle");
     }
 };
 
@@ -480,6 +490,18 @@ TEST(GameInstance_StartFailuresRollBackInReverse) {
         CHECK(EventsAre(failed));
         CHECK(fixture.engine->WorldCount() == 0);
     }
+}
+
+// 앱 수명 이벤트는 GameInstance Subsystem 다음에 GameInstance가 받는다.
+TEST(GameInstance_AppLifecycleReachesSubsystemsAndGame) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    ResetEvents();
+    fixture.engine->DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredBackground);
+    fixture.engine->DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredForeground);
+    const char* const expected[] = {"gis.background", "gi.background", "gis.lifecycle",
+                                    "gi.lifecycle"};
+    CHECK(EventsAre(expected));
 }
 
 // 서버는 셀을 거리로 고르지 않는다(Docs/Design/WorldStreaming 4.9절).

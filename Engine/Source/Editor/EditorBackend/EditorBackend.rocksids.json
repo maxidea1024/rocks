@@ -10,6 +10,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::quality",
+      "id": "c7410bddb22843809d0462d56bed025e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::showUnbuiltMessage",
+      "id": "df9f9649cc0d4e5d979473708e76d502",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::LoadingSavingSettings::assets",
       "id": "05f4010e3d5040c389017256958429e7",
       "aliases": [
@@ -98,6 +112,13 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPreferences::enableGameSound",
+      "id": "86bc7174e48e420fb1075b82f1ed527b",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "function",
       "name": "rocks::editor::EditorCultureOptions::EditorLanguages",
       "id": "7e530af831df4971a5b09bcd4b606bf6",
@@ -129,6 +150,13 @@
       "kind": "type",
       "name": "rocks::editor::LevelLoadAtStartup",
       "id": "08c9e59913e64b559099e2e49154bfcb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::LightingBuildUserSettings",
+      "id": "5b10271ea0d44f7a9fc0b235a3f6b123",
       "aliases": [],
       "retired": false
     },
@@ -173,6 +201,13 @@
       "kind": "type",
       "name": "rocks::editor::TryoutPlaySettings",
       "id": "b972d98df1f54f24ada3acfa1bf01ecd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TryoutPreferences",
+      "id": "883dbc9f69294740962b501ee593ab37",
       "aliases": [],
       "retired": false
     }

@@ -108,7 +108,9 @@ constexpr rocks::StringView StrataFeatureModules[] = {
 // 갖춰진다.
 constexpr rocks::StringView StrataRuntimeModules[] = {"Ai",
                                                       "EngineAudio",
+                                                      "EnginePlume",
                                                       "GameplayStateTree",
+                                                      "NetGame",
                                                       "Plume",
                                                       "PlumeSchema",
                                                       "SaveGame",
