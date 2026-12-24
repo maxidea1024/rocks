@@ -1,0 +1,54 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Text/StringView.h>
+
+namespace sandbox {
+
+// 옵션창의 탭이다.
+enum class SkyCarrierGraphicsTab : rocks::uint8 {
+    Display,
+    Scaling,
+    Lighting,
+    Sky,
+    Effects,
+    Detail
+};
+inline constexpr rocks::usize SkyCarrierGraphicsTabCount = 6;
+
+// 옵션의 값 하나다. assignments는 이 값이 바꿀 설정을 빈칸으로 이은 `이름=값` 목록이다. 이름은 셋
+// 중 하나다: `render.*`는 엔진 설정, `post.*`는 옵션 전용 후처리 볼륨의 값, `window.*`는 창의
+// 값이다.
+struct SkyCarrierGraphicsChoice {
+    const char* label;
+    const char* assignments;
+};
+
+// 옵션 한 줄이다. hint는 창 아래에 보이는 설명이다.
+struct SkyCarrierGraphicsOption {
+    SkyCarrierGraphicsTab tab;
+    const char* label;
+    const char* hint;
+    rocks::Span<const SkyCarrierGraphicsChoice> choices;
+};
+
+// 옵션 전부다(Docs/Design/SkyCarrierDemo.ko.md "그래픽스 옵션"). 탭의 순서대로 이어져 있다. 엔진
+// 설정이 늘면 표에 줄을 더한다.
+//
+// 사용 예:
+//   for (const SkyCarrierGraphicsOption& option : SkyCarrierGraphicsOptions()) { ... }
+rocks::Span<const SkyCarrierGraphicsOption> SkyCarrierGraphicsOptions() noexcept;
+
+// 탭의 이름이다.
+const char* SkyCarrierGraphicsTabName(SkyCarrierGraphicsTab tab) noexcept;
+
+// assignments에서 다음 대입 하나를 name과 value로 떼어 낸다. 남은 것이 없으면 거짓이다.
+//
+// 사용 예:
+//   StringView rest(choice.assignments), name, value;
+//   while (NextSkyCarrierAssignment(rest, name, value)) { ... }
+bool NextSkyCarrierAssignment(rocks::StringView& assignments, rocks::StringView& name,
+                              rocks::StringView& value) noexcept;
+
+} // namespace sandbox
