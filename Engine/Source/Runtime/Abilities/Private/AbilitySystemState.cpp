@@ -84,6 +84,7 @@ bool AbilitySystemState::NotifyTag() noexcept {
     }
 
     const TagCountChange& changed = change.Value();
+    abilities_.OnTagChanged(changed);
     tagWatches_.Notify(
         [&](const TagWatchKey& key) noexcept {
             return key.tag == changed.tag &&

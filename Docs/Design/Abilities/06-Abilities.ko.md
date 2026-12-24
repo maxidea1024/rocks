@@ -136,7 +136,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 
 - `SendEvent(event) → Result<uint32>`는 이 컴포넌트에 보낸다. 반환은 시작한 능력의 수다. Actor에 보내려면 `SendAbilityEvent(world, actor, event)`를 쓴다. 능력 체계가 없는 Actor면 `NotFound`다. 태그가 없으면 `InvalidArgument`, 계산과 `CanActivate` 안이면 `Busy`다.
 - 받는 능력을 먼저 고른 뒤 받은 순서로 시작한다. 맞는 항목이 여럿이어도 한 번이다. UE는 태그마다 찾아 이벤트 하나에 같은 능력을 두 번 시작시키기도 한다.
-- 이벤트는 부르는 동안만 유효하다. 능력은 `AbilityActivationContext::event`로 `CanActivate`와 `OnActivate`에서 읽는다. 뒤에 쓰려면 `TryClone`으로 베낀다. 미룬 시작(6.8절)은 엔진이 베껴 둔다. 문맥의 `custom`을 베낄 수 없으면 시작이 그 오류로 실패한다.
+- 이벤트는 부르는 동안만 유효하다. 능력은 `AbilityActivationContext::event`로 `CanActivate`와 `OnActivate`에서 읽는다. 뒤에 쓰려면 `TryClone`으로 베낀다. 미룬 시작(6.8절)은 엔진이 베껴 둔다. 기다리는 동안 이벤트가 더 와도 첫 이벤트로 한 번 시작한다. 아직 읽고 있는 능력은 이벤트를 듣지 않는다. 문맥의 `custom`을 베낄 수 없으면 시작이 그 오류로 실패한다.
 - 코드가 고른 능력 하나를 이벤트로 시작하려면 `TryActivate(handle, event)`를 부른다. `triggers`와 상관없다.
 - 도는 능력은 7장의 `WaitEvent`로 같은 이벤트를 기다린다.
 
@@ -146,7 +146,9 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 
 - 이벤트로 시작한 것과 같은 값을 받는다. `tag`는 항목의 태그, `magnitude`는 태그의 수, `instigator`와 `target`은 소유 Actor다.
 - `TagPresent`인 능력은 받을 때 태그가 이미 있으면 바로 시작한다. 스스로 시작하는 능력(`passive`)과 같은 때다. UE는 시작하지 않아, 태그와 능력 가운데 무엇이 먼저 왔는지로 결과가 갈린다. `TagAdded`는 바뀌는 순간을 듣는 것이라 시작하지 않는다.
-- 잃을 때의 취소는 `SetCancelable(false)`인 능력에는 듣지 않는다. 막혀서 시작하지 못했거나 스스로 끝난 능력은 태그를 다시 얻을 때까지 시작하지 않는다.
+- `TagPresent`인 능력이 이미 돌고 있으면 태그를 얻어도 그대로 둔다. `Failed`도 없다. `TagPresent` 항목이 여럿이면 하나라도 가진 동안 돌고, 모두 잃어야 취소한다. 미룬 시작이 기다리는 사이에 태그를 잃으면 시작하지 않는다.
+- 컴포넌트가 시작하기 전에 생긴 태그는 처음부터 있던 태그와 같다. `TagAdded`는 듣지 않고, `TagPresent`는 컴포넌트가 시작할 때 시작한다.
+- 잃을 때의 취소는 `SetCancelable(false)`인 능력에는 듣지 않는다. 막혀서 시작하지 못했거나 스스로 끝난 능력은 태그를 다시 얻을 때까지 시작하지 않는다. 다만 몸 Actor가 바뀌면 `passive`처럼 한 번 더 해 본다.
 - 같은 처리 안에서 생겼다 사라진 태그는 알리지 않으므로(2.5절) 시작하지도 않는다.
 
 **데이터 오류.** 항목의 태그가 비었거나 사전에 없다. 같은 태그를 두 번 적었다(`TagAdded`와 `TagPresent`에 같은 태그를 적은 것도 그렇다). `TagPresent`의 태그나 그 하위 태그가 자신의 `ownedTags`에 있다. 도는 동안 스스로 태그를 쥐고 있어 끝나지 않기 때문이다.

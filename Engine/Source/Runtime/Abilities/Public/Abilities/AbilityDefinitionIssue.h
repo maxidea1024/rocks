@@ -52,6 +52,13 @@ struct AbilityDefinitionIssue {
         StackingCooldownTags,
         // 비용이나 재사용 대기에 확률 규칙이 있다. 물을 때마다 답이 바뀐다.
         UncertainEffect,
+        // triggers 항목의 태그가 비었다.
+        MissingTriggerTag,
+        // 앞의 triggers 항목과 태그가 같다.
+        RepeatedTrigger,
+        // TagPresent의 태그나 그 하위 태그가 ownedTags에 있다. 도는 동안 스스로 태그를 쥐고 있어
+        // 끝나지 않는다.
+        TriggerHoldsItself,
     };
 
     enum class Part : uint8 {
@@ -62,6 +69,9 @@ struct AbilityDefinitionIssue {
         BlockAbilities,
         OwnedTags,
         Activation,
+        Source,
+        Target,
+        Triggers,
         Effects,
         Cost,
         Cooldown,
@@ -73,8 +83,8 @@ struct AbilityDefinitionIssue {
 
     Kind kind = Kind::MissingClass;
     Part part = Part::Ability;
-    // Parameters면 멤버, Effects면 항목의 번호다. Cost면 그 효과의 변경이나 실행 항목의 번호다.
-    // 아니면 0이다.
+    // Parameters면 멤버, Effects와 Triggers면 항목의 번호다. Cost면 그 효과의 변경이나 실행 항목의
+    // 번호다. 아니면 0이다.
     uint32 item = 0;
 };
 

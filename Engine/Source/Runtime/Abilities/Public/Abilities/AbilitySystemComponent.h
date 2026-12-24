@@ -46,6 +46,8 @@
 
 namespace rocks {
 
+struct AbilityEventData;
+
 namespace detail {
 class AbilityList;
 class AbilitySystemState;
@@ -438,6 +440,20 @@ public:
     //   const auto activated = abilities.TryActivate(dash_);
     //   if (activated && activated.Value().IsStarted()) { ... }
     Result<AbilityActivation> TryActivate(const AbilityHandle& ability) noexcept;
+
+    // 코드가 고른 능력을 이벤트로 시작시킨다(UE TriggerAbilityFromGameplayEvent). 정의의 triggers와
+    // 상관없다. 이벤트는 부르는 동안만 쓴다. 미룬 시작은 베껴 둔다. 오류는 위의 것과, 태그가
+    // 비었거나 World의 태그 사전 것이 아니면 InvalidArgument, 미뤄야 하는데 베낄 수 없으면
+    // Unsupported.
+    Result<AbilityActivation> TryActivate(const AbilityHandle& ability,
+                                          const AbilityEventData& event) noexcept;
+
+    // 이벤트를 받는다(UE HandleGameplayEvent — Docs/Design/Abilities 6.6절). triggers에 이 태그나
+    // 상위 태그의 Event가 있는 능력을 받은 순서로 시작시킨다. 아직 읽고 있는 능력은 듣지 않는다.
+    // 반환: 시작한 수다. 막힌 것은 Failed로 알린다. 하나가 오류여도 나머지는 시작시키고 Error를
+    // 남긴다. 오류: NotReady, Busy, 태그가 비었거나 World의 태그 사전 것이 아니면 InvalidArgument.
+    // Actor에 보내려면 SendAbilityEvent를 쓴다.
+    Result<uint32> SendEvent(const AbilityEventData& event) noexcept;
 
     // 지금 시작하면 될지를 묻는다(UE CanActivateAbility). 시작하지도 알리지도 않는다. 반환: 막는
     // 까닭이다. 시작할 수 있으면 None이다. 화면의 버튼과 AI가 쓴다. 오류는 위와 같다.

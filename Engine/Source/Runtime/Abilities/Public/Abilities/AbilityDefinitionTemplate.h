@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Abilities/AbilityInstancing.h>
+#include <Abilities/AbilityTriggerKind.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -11,6 +12,7 @@
 #include <Object/AssetId.h>
 #include <Object/PropertyBag.h>
 #include <Tags/ResolvedTagRequirements.h>
+#include <Tags/TagId.h>
 #include <Tags/TagIdSet.h>
 
 namespace rocks {
@@ -23,10 +25,16 @@ struct AbilityDefinitionTemplate {
         uint32 effect = 0;
     };
 
+    struct Trigger {
+        AbilityTriggerKind kind = AbilityTriggerKind::Event;
+        tags::TagId tag{};
+    };
+
     AbilityDefinitionTemplate(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
         : name(allocator), effects(allocator), abilityTags(dictionary, allocator),
           cancelAbilities(dictionary, allocator), blockAbilities(dictionary, allocator),
           ownedTags(dictionary, allocator), activation(dictionary, allocator),
+          source(dictionary, allocator), target(dictionary, allocator), triggers(allocator),
           cooldownTags(dictionary, allocator), cooldownBlocks(dictionary, allocator) {
     }
 
@@ -47,6 +55,11 @@ struct AbilityDefinitionTemplate {
     tags::TagIdSet ownedTags;
 
     tags::ResolvedTagRequirements activation;
+    // 이벤트로 시작할 때만 본다.
+    tags::ResolvedTagRequirements source;
+    tags::ResolvedTagRequirements target;
+    // 태그는 겹치지 않는다.
+    Array<Trigger> triggers;
     // PerActor에만 참이다.
     bool retrigger = false;
     bool passive = false;

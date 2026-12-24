@@ -101,6 +101,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityDefinition::source",
+      "id": "597aa789398f4b36890b08b2009db053",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::target",
+      "id": "2f9ff134c2e64c5fb08c5ec6ca0c4f22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::triggers",
+      "id": "3f67877e5cbb4c9ea45cf686bf3f0f21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityEffect::clearOnOverflow",
       "id": "62e7a03164ed4f19a96073df82cc02de",
       "aliases": [],
@@ -299,6 +320,20 @@
       "kind": "field",
       "name": "rocks::AbilitySystemComponent::tagEffects_",
       "id": "4cc270280b2b4d4a92f87b6c665b3e35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTrigger::kind",
+      "id": "a673bb8eb999497ab855a8bae9e707e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTrigger::tag",
+      "id": "5ed60b429c1e4ccaa617d2952fd03ae4",
       "aliases": [],
       "retired": false
     },
@@ -957,6 +992,20 @@
       "kind": "type",
       "name": "rocks::AbilitySystemComponent",
       "id": "7068fda902a0455a97f44dfecfad9277",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTrigger",
+      "id": "e5c8c58540a44a1286673976917a6c88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTriggerKind",
+      "id": "b30f99b7f6194469ae779669d50778d5",
       "aliases": [],
       "retired": false
     },

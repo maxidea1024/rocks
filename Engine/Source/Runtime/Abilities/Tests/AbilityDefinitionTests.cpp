@@ -54,6 +54,15 @@ bool HasIssues(EffectScene& scene, ObjectHandle definition,
     return matched;
 }
 
+void AddTrigger(AbilityDefinition& data, AbilityTriggerKind kind, const tags::Tag& tag) noexcept {
+    AbilityTrigger trigger;
+    trigger.kind = kind;
+    trigger.tag = tag;
+    if (!data.triggers.TryPushBack(trigger)) {
+        platform::Fatal("Test trigger could not be added");
+    }
+}
+
 // seconds 동안 붙고 tag를 주는 효과다. 빈 태그는 주지 않는다.
 ObjectHandle MakeCooldown(EffectScene& scene, StringView tag, float seconds = 2.0f) noexcept {
     const ObjectHandle effect = scene.Effect();
@@ -81,6 +90,10 @@ TEST(AbilityDefinition_ReadsEveryField) {
     scene.AddTag(data.ownedTags, "State.Rooted");
     scene.AddTag(data.activation.required, "Team");
     scene.AddTag(data.activation.ignored, "State.Stunned");
+    scene.AddTag(data.source.required, "Ability");
+    scene.AddTag(data.target.ignored, "Team");
+    AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State.Stunned"));
+    AddTrigger(data, AbilityTriggerKind::Event, scene.Tag("Team"));
     REQUIRE(scene.AddParameter(definition, "power", PropertyBagPropertyType::Int32)
                 .SetInt64("power", 7));
     CHECK(HasIssues(scene, definition, {}));
@@ -101,6 +114,12 @@ TEST(AbilityDefinition_ReadsEveryField) {
     CHECK(only(made.blockAbilities, "Team") && only(made.ownedTags, "State.Rooted"));
     CHECK(only(made.activation.Required(), "Team"));
     CHECK(only(made.activation.Ignored(), "State.Stunned"));
+    CHECK(only(made.source.Required(), "Ability") && only(made.target.Ignored(), "Team"));
+    REQUIRE(made.triggers.Size() == 2);
+    CHECK(made.triggers[0].kind == AbilityTriggerKind::TagPresent);
+    CHECK(made.triggers[0].tag == scene.dictionary.Find("State.Stunned"));
+    CHECK(made.triggers[1].kind == AbilityTriggerKind::Event);
+    CHECK(made.triggers[1].tag == scene.dictionary.Find("Team"));
     const auto power = made.parameters.GetInt64("power");
     CHECK(power && power.Value() == 7);
     CHECK(logs.Took(0));
@@ -145,8 +164,9 @@ TEST(AbilityDefinition_ChecksTheTags) {
     EffectScene scene;
     const ObjectHandle definition = scene.Definition();
     AbilityDefinition& data = scene.EditDefinition(definition);
-    for (tags::TagSet* const set : {&data.abilityTags, &data.cancelAbilities, &data.blockAbilities,
-                                    &data.ownedTags, &data.activation.required}) {
+    for (tags::TagSet* const set :
+         {&data.abilityTags, &data.cancelAbilities, &data.blockAbilities, &data.ownedTags,
+          &data.activation.required, &data.source.ignored, &data.target.required}) {
         REQUIRE(set->tags.TryPushBack(MissingTag));
     }
 
@@ -155,7 +175,32 @@ TEST(AbilityDefinition_ChecksTheTags) {
                      {Kind::UnknownTag, Part::CancelAbilities},
                      {Kind::UnknownTag, Part::BlockAbilities},
                      {Kind::UnknownTag, Part::OwnedTags},
-                     {Kind::UnknownTag, Part::Activation}}));
+                     {Kind::UnknownTag, Part::Activation},
+                     {Kind::UnknownTag, Part::Source},
+                     {Kind::UnknownTag, Part::Target}}));
+}
+
+TEST(AbilityDefinition_ChecksTheTriggers) {
+    EffectScene scene;
+    const ObjectHandle definition = scene.Definition();
+    AbilityDefinition& data = scene.EditDefinition(definition);
+    AddTrigger(data, AbilityTriggerKind::Event, {});
+    AddTrigger(data, AbilityTriggerKind::Event, MissingTag);
+    AddTrigger(data, AbilityTriggerKind::TagAdded, scene.Tag("State.Stunned"));
+    // 종류가 달라도 같은 태그다. 상위 태그는 다른 태그다.
+    AddTrigger(data, AbilityTriggerKind::Event, scene.Tag("State.Stunned"));
+    AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State"));
+    CHECK(HasIssues(scene, definition,
+                    {{Kind::MissingTriggerTag, Part::Triggers, 0},
+                     {Kind::UnknownTag, Part::Triggers, 1},
+                     {Kind::RepeatedTrigger, Part::Triggers, 3}}));
+    data.triggers.Clear();
+    // 하위 태그를 쥐고 있어도 상위 태그를 가진 것이다. 얻을 때만 듣는 능력은 괜찮다.
+    scene.AddTag(data.ownedTags, "State.Stunned.Long");
+    AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State.Stunned"));
+    AddTrigger(data, AbilityTriggerKind::TagAdded, scene.Tag("State.Stunned.Long"));
+    AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State.Rooted"));
+    CHECK(HasIssues(scene, definition, {{Kind::TriggerHoldsItself, Part::Triggers, 0}}));
 }
 
 TEST(AbilityDefinition_ChecksTheActivation) {
@@ -317,6 +362,7 @@ TEST(AbilityDefinition_BuildSurvivesOutOfMemory) {
     scene.AddTag(data.abilityTags, "Ability.Dash");
     scene.AddTag(data.ownedTags, "State.Rooted");
     scene.AddTag(data.activation.required, "Team");
+    AddTrigger(data, AbilityTriggerKind::Event, scene.Tag("Team"));
     (void)scene.AddParameter(definition, "power", PropertyBagPropertyType::Int32);
     const ObjectHandle cost = scene.Effect();
     (void)scene.Modifier(cost, "mana", AttributeOp::Add);

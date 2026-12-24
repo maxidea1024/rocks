@@ -50,6 +50,13 @@ const char* DescribeAbilityDefinitionIssue(AbilityDefinitionIssue::Kind kind) no
                "ability would replace them; grant the tags in the effect";
     case Kind::UncertainEffect:
         return "a cost or a cooldown can't have a chance rule";
+    case Kind::MissingTriggerTag:
+        return "the trigger has no tag";
+    case Kind::RepeatedTrigger:
+        return "another trigger has the same tag";
+    case Kind::TriggerHoldsItself:
+        return "ownedTags would keep the tag that this trigger waits to lose, so the ability would "
+               "never end";
     }
 
     return "unknown problem";
@@ -72,6 +79,12 @@ const char* AbilityDefinitionPartName(AbilityDefinitionIssue::Part part) noexcep
         return "ownedTags";
     case Part::Activation:
         return "activation";
+    case Part::Source:
+        return "source";
+    case Part::Target:
+        return "target";
+    case Part::Triggers:
+        return "triggers";
     case Part::Effects:
         return "effects";
     case Part::Cost:

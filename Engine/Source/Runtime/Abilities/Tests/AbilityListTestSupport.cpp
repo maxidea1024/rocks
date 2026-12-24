@@ -108,6 +108,9 @@ AbilityListScene::~AbilityListScene() {
     probe.hook.Reset();
     probe.prepareCost.Reset();
     probe.prepareCooldown.Reset();
+    probe.affordsExtra.Reset();
+    probe.payExtra.Reset();
+    probe.onContext.Reset();
     recording.Reset();
     world.End();
 }

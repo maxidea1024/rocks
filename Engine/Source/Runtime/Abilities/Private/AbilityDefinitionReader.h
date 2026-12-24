@@ -51,8 +51,11 @@ private:
                               AbilityDefinitionTemplate& out) noexcept;
     Result<void> CheckParameters(const AbilityDefinition& source, const TypeLease& type) noexcept;
     Result<void> ReadTags(const tags::TagSet& source, Part part, tags::TagIdSet& out) noexcept;
-    Result<void> ReadActivation(const tags::TagRequirements& source,
-                                tags::ResolvedTagRequirements& out) noexcept;
+    Result<void> ReadRequirements(const tags::TagRequirements& source, Part part,
+                                  tags::ResolvedTagRequirements& out) noexcept;
+    // out의 ownedTags를 읽은 뒤에 부른다.
+    Result<void> ReadTriggers(const AbilityDefinition& source,
+                              AbilityDefinitionTemplate& out) noexcept;
 
     Result<void> ReadEffects(const AbilityDefinition& source,
                              AbilityDefinitionTemplate& out) noexcept;

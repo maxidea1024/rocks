@@ -22,6 +22,13 @@ void TellAndRun(TestAbilityCall call, TestAbility& ability, bool cancelled = fal
     }
 }
 
+void TellContext(TestAbilityCall call, const AbilityActivationContext& context) noexcept {
+    TestAbilityProbe* const probe = TestAbilityProbe::Current();
+    if (probe != nullptr && probe->onContext) {
+        probe->onContext(call, context);
+    }
+}
+
 } // namespace
 
 TestAbility::~TestAbility() noexcept {
@@ -29,7 +36,7 @@ TestAbility::~TestAbility() noexcept {
 
 bool TestAbility::CanActivate(const AbilityActivationContext& context,
                               AbilityActivationReasons& reasons) const noexcept {
-    (void)context;
+    TellContext(TestAbilityCall::CanActivate, context);
     TellCall(TestAbilityCall::CanActivate, *this);
     TestAbilityProbe* const probe = TestAbilityProbe::Current();
     if (probe == nullptr) {
@@ -72,7 +79,7 @@ void TestAbility::PayExtraCost() noexcept {
 }
 
 void TestAbility::OnActivate(const AbilityActivationContext& context) noexcept {
-    (void)context;
+    TellContext(TestAbilityCall::Activate, context);
     ++activations;
     TellAndRun(TestAbilityCall::Activate, *this);
     if (endsAtOnce) {

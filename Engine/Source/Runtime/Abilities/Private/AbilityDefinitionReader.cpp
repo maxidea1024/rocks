@@ -64,7 +64,19 @@ Result<void> AbilityDefinitionReader::Read(ObjectHandle definition,
         return read;
     }
 
-    if (auto read = ReadActivation(source.activation, out.activation); !read) {
+    if (auto read = ReadRequirements(source.activation, Part::Activation, out.activation); !read) {
+        return read;
+    }
+
+    if (auto read = ReadRequirements(source.source, Part::Source, out.source); !read) {
+        return read;
+    }
+
+    if (auto read = ReadRequirements(source.target, Part::Target, out.target); !read) {
+        return read;
+    }
+
+    if (auto read = ReadTriggers(source, out); !read) {
         return read;
     }
 
@@ -348,17 +360,61 @@ Result<void> AbilityDefinitionReader::ReadCooldown(const AbilityDefinition& sour
                                   : Result<void>::Success();
 }
 
-Result<void> AbilityDefinitionReader::ReadActivation(const tags::TagRequirements& source,
-                                                     tags::ResolvedTagRequirements& out) noexcept {
+Result<void>
+AbilityDefinitionReader::ReadRequirements(const tags::TagRequirements& source, Part part,
+                                          tags::ResolvedTagRequirements& out) noexcept {
     const auto unknown = out.Read(source);
     if (unknown) {
-        return unknown.Value() == 0 ? Result<void>::Success()
-                                    : Add(Kind::UnknownTag, Part::Activation);
+        return unknown.Value() == 0 ? Result<void>::Success() : Add(Kind::UnknownTag, part);
     }
 
-    return unknown.Error() == ErrorCode::InvalidArgument
-               ? Add(Kind::MalformedTagQuery, Part::Activation)
-               : Result<void>::Failure(unknown.Error());
+    return unknown.Error() == ErrorCode::InvalidArgument ? Add(Kind::MalformedTagQuery, part)
+                                                         : Result<void>::Failure(unknown.Error());
+}
+
+Result<void> AbilityDefinitionReader::ReadTriggers(const AbilityDefinition& source,
+                                                   AbilityDefinitionTemplate& out) noexcept {
+    for (usize index = 0; index < source.triggers.Size(); ++index) {
+        const AbilityTrigger& entry = source.triggers[index];
+        const uint32 item = static_cast<uint32>(index);
+        const tags::TagId tag = tags::Resolve(dictionary_, entry.tag);
+        if (!tag.IsValid()) {
+            const Kind kind = entry.tag == tags::Tag{} ? Kind::MissingTriggerTag : Kind::UnknownTag;
+            if (auto added = Add(kind, Part::Triggers, item); !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        bool repeated = false;
+        for (const AbilityDefinitionTemplate::Trigger& earlier : out.triggers) {
+            repeated = repeated || earlier.tag == tag;
+        }
+
+        if (repeated) {
+            if (auto added = Add(Kind::RepeatedTrigger, Part::Triggers, item); !added) {
+                return added;
+            }
+        }
+
+        bool holds = false;
+        for (const tags::TagId owned : out.ownedTags.Tags()) {
+            holds = holds || dictionary_.Matches(owned, tag);
+        }
+
+        if (holds && entry.kind == AbilityTriggerKind::TagPresent) {
+            if (auto added = Add(Kind::TriggerHoldsItself, Part::Triggers, item); !added) {
+                return added;
+            }
+        }
+
+        if (auto added = out.triggers.TryPushBack({entry.kind, tag}); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

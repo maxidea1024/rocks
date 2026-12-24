@@ -2,7 +2,9 @@
 
 #include <Abilities/AbilityEffectEntry.h>
 #include <Abilities/AbilityInstancing.h>
+#include <Abilities/AbilityTrigger.h>
 #include <AssetRuntime/Package.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
@@ -34,7 +36,7 @@ public:
     explicit AbilityDefinition(Allocator& allocator) noexcept
         : effects(allocator), abilityTags(allocator), cancelAbilities(allocator),
           blockAbilities(allocator), ownedTags(allocator), cooldownTags(allocator),
-          activation(allocator) {
+          activation(allocator), source(allocator), target(allocator), triggers(allocator) {
     }
 
     // --- 행동 ---
@@ -74,6 +76,12 @@ public:
 
     // 소유자의 태그가 맞아야 시작한다.
     ROCKS_PROPERTY(Edit, Category = "Activation") tags::TagRequirements activation;
+    // 이벤트나 태그로 시작할 때, 일으킨 쪽과 당한 쪽의 태그도 맞아야 한다(AbilityEventData). 코드가
+    // 이벤트 없이 시작하면 보지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Activation") tags::TagRequirements source;
+    ROCKS_PROPERTY(Edit, Category = "Activation") tags::TagRequirements target;
+    // 스스로 시작하는 까닭이다. 하나라도 맞으면 시작을 해 본다. 태그는 겹치지 않아야 한다.
+    ROCKS_PROPERTY(Edit, Category = "Activation") Array<AbilityTrigger> triggers;
     // 돌고 있을 때 다시 시작하면 끝내고 새로 시작한다. 꺼져 있으면 시작하지 않는다. PerActor에만
     // 쓴다. 조건은 앞의 것이 도는 채로 본다. 자신의 태그를 blockAbilities로 막는 능력은
     // Ability::SetBlocking(false)를 부른 뒤에만 다시 시작한다.

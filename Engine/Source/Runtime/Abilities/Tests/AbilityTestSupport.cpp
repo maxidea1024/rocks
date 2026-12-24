@@ -27,7 +27,7 @@ constexpr uint64 AbilityContext = 0x4142494c49545931ull;
 constexpr StringView TagText =
     R"({ tags: [ { name: "State.Stunned.Long" }, { name: "State.Rooted" }, { name: "Team" },
         { name: "Ability.Attack.Heavy" }, { name: "Ability.Attack.Light" }, { name: "Ability.Dash" },
-        { name: "Ability.ActivateFail.NotReady" }, { name: "Ability.ActivateFail.NoAvatar" },
+        { name: "Event.Hit.Critical" }, { name: "Ability.ActivateFail.NotReady" }, { name: "Ability.ActivateFail.NoAvatar" },
         { name: "Ability.ActivateFail.Inhibited" }, { name: "Ability.ActivateFail.AlreadyActive" },
         { name: "Ability.ActivateFail.TagsBlocked" }, { name: "Ability.ActivateFail.TagsMissing" },
         { name: "Ability.ActivateFail.Rejected" }, { name: "Ability.ActivateFail.Cancelled" } ] })";

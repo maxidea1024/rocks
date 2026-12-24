@@ -12,6 +12,7 @@
 #include <Abilities/AbilityEffectHandle.h>
 #include <Abilities/AbilityEffectSpec.h>
 #include <Abilities/AbilityEvent.h>
+#include <Abilities/AbilityEventData.h>
 #include <Abilities/AbilityGrantOptions.h>
 #include <Abilities/AbilityHandle.h>
 #include <Abilities/AbilityRemoval.h>
@@ -19,6 +20,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
@@ -29,6 +31,7 @@
 namespace rocks {
 
 class Ability;
+struct TagCountChange;
 
 namespace detail {
 
@@ -71,20 +74,32 @@ public:
     // 오류: NotReady, 없는 번호면 NotFound, 계산 안이면 Busy, CapacityExceeded, 할당 실패.
     Result<void> Remove(uint64 serial, AbilityRemoval how) noexcept;
 
-    // 컴포넌트가 시작했다. 이때부터 스스로 시작하는 능력을 시작시킨다.
+    // 컴포넌트가 시작했다. 이때부터 스스로 시작하는 능력과 태그를 듣는 능력을 시작시킨다.
     void Begin() noexcept;
 
     // --- 시작과 끝 ---
 
     // 오류: NotReady, 없거나 빼기로 한 번호면 NotFound, 계산 안이면 Busy, 능력 객체를 만들거나
     // 태그를 걸지 못하면 그 오류.
-    Result<AbilityActivation> Activate(uint64 serial) noexcept;
+    Result<AbilityActivation> Activate(uint64 serial) noexcept {
+        return Activate(serial, StartCause{});
+    }
+
+    // 이벤트로 시작한다. 오류: 태그가 비었거나 사전이 다르면 InvalidArgument, 나머지는 위와 같다.
+    Result<AbilityActivation> Activate(uint64 serial, const AbilityEventData& event) noexcept;
     // asset으로 받은 것 가운데 첫째다.
     Result<AbilityActivation> ActivateDefinition(AssetId asset) noexcept;
     // tags를 모두 가진 능력을 받은 순서로 시작한다. tags가 비었으면 아무것도 고르지 않는다. 반환:
     // 시작한 수. 오류: NotReady, Busy, 할당 실패. 하나가 오류여도 나머지는 시작한다. 그 오류는
     // Error로 남긴다.
     Result<uint32> ActivateByTags(const tags::TagIdSet& tags) noexcept;
+
+    // 이 이벤트를 듣는 능력을 받은 순서로 시작한다. 반환: 시작한 수. 오류: NotReady, Busy, 태그가
+    // 비었거나 사전이 다르면 InvalidArgument. 하나가 오류여도 나머지는 시작한다.
+    Result<uint32> SendEvent(const AbilityEventData& event) noexcept;
+
+    // 소유자의 태그가 바뀌었다. 그 태그를 듣는 능력을 시작하거나 취소한다.
+    void OnTagChanged(const TagCountChange& change) noexcept;
 
     // 지금 시작하면 될지를 본다. 시작하지도 알리지도 않는다. 반환: 막는 까닭이다. 오류는
     // Activate와 같다.
@@ -157,6 +172,15 @@ public:
 
 private:
     using Phase = AbilityInstance::Phase;
+    using Trigger = AbilityDefinitionTemplate::Trigger;
+
+    // 능력을 시작시킨 것이다.
+    struct StartCause {
+        // 이벤트로 시작한 것이 아니면 null이다. 부르는 동안만 유효하다.
+        const AbilityEventData* event = nullptr;
+        // 소유자가 event의 태그를 가진 동안만 돈다.
+        bool whilePresent = false;
+    };
 
     struct Change {
         enum class Kind : uint8 {
@@ -168,6 +192,9 @@ private:
         Kind kind = Kind::Give;
         AbilityRemoval how = AbilityRemoval::Cancel;
         SharedPtr<AbilityGrant> grant{};
+        // Start만 쓴다. StartCause의 것을 베낀 것이다.
+        UniquePtr<AbilityEventData> event{};
+        bool whilePresent = false;
     };
 
     // 목록을 잠근다. 가장 바깥의 것이 사라질 때 미룬 일을 한다.
@@ -205,26 +232,46 @@ private:
     template <class Function>
     bool Call(AbilityInstance& instance, Function&& function) noexcept;
 
-    Result<AbilityActivation> Start(const SharedPtr<AbilityGrant>& grant) noexcept;
-    // 시작시키고, 오류면 Error로 남긴다.
-    void StartAndReport(const SharedPtr<AbilityGrant>& grant) noexcept;
-    // 스스로 시작하는 능력이면 시작시킨다.
-    void StartPassive(const SharedPtr<AbilityGrant>& grant) noexcept;
+    Result<AbilityActivation> Activate(uint64 serial, const StartCause& cause) noexcept;
+    Result<AbilityActivation> Start(const SharedPtr<AbilityGrant>& grant,
+                                    const StartCause& cause) noexcept;
+    // 지금 부르는 함수가 끝난 뒤에 시작한다. 이미 기다리는 시작이 있으면 그것으로 한다.
+    Result<void> StartLater(const SharedPtr<AbilityGrant>& grant, const StartCause& cause) noexcept;
+    // 시작시키고, 오류면 Error로 남긴다. 반환: 시작했는지다.
+    bool StartAndReport(const SharedPtr<AbilityGrant>& grant, const StartCause& cause) noexcept;
+    // passive거나, TagPresent의 태그를 소유자가 이미 가진 능력이면 시작시킨다.
+    void StartSelf(const SharedPtr<AbilityGrant>& grant) noexcept;
+    void StartByTag(const SharedPtr<AbilityGrant>& grant, const Trigger& trigger) noexcept;
+    // TagPresent의 태그 가운데 소유자가 가졌다고 알린 첫째다. 없으면 비었다.
+    tags::TagId PresentTag(const AbilityGrant& grant) const noexcept;
+    // 도는 것을 취소한다. SetCancelable(false)면 그대로다.
+    void CancelGrant(AbilityGrant& grant) noexcept;
+    Result<void> CheckEvent(const AbilityEventData& event) const noexcept;
     AbilityFailure CheckState(const AbilityGrant& grant) const noexcept;
     // 이 시작을 지금 부르는 함수가 끝난 뒤로 미뤄야 하는지다.
     bool MustWait(const AbilityGrant& grant) const noexcept;
-    AbilityFailure CheckTags(const AbilityGrant& grant) const noexcept;
+    static AbilityFailure CheckRequirements(const tags::ResolvedTagRequirements& requirements,
+                                            const tags::TagIdSet& tags) noexcept;
+    AbilityFailure CheckTags(const AbilityGrant& grant,
+                             const AbilityEventData* event) const noexcept;
+    // 이벤트의 양쪽 태그가 정의의 source와 target에 맞는지다.
+    AbilityFailure CheckEventTags(const AbilityDefinitionTemplate& data,
+                                  const AbilityEventData& event) const noexcept;
+    // actor가 지금 가진 태그가 맞는지다. 태그를 가질 수 없는 것이면 태그가 없는 것이다.
+    AbilityFailure CheckActorTags(const tags::ResolvedTagRequirements& requirements,
+                                  ObjectHandle actor) const noexcept;
     // CheckState 뒤의 조건을 차례로 본다: 재사용 대기, 비용, 태그, CanActivate. 능력이 거절했으면
     // reasons에 까닭의 태그를 모두 적는다. report면 비용을 셈하지 못한 까닭을 로그에 남긴다. 오류:
     // 능력이 빠졌으면 NotFound, 할당 실패.
-    Result<AbilityFailure> CheckConditions(const AbilityGrant& grant,
+    Result<AbilityFailure> CheckConditions(const AbilityGrant& grant, const AbilityEventData* event,
                                            AbilityActivationReasons& reasons, bool report) noexcept;
     // CanActivate에 묻는다.
-    Result<AbilityFailure> Ask(const AbilityGrant& grant,
+    Result<AbilityFailure> Ask(const AbilityGrant& grant, const AbilityEventData* event,
                                AbilityActivationReasons& reasons) noexcept;
     Result<SharedPtr<AbilityInstance>> InstanceToRun(const SharedPtr<AbilityGrant>& grant) noexcept;
     Result<AbilityActivation> Run(const SharedPtr<AbilityGrant>& grant,
-                                  const SharedPtr<AbilityInstance>& instance) noexcept;
+                                  const SharedPtr<AbilityInstance>& instance,
+                                  const AbilityEventData* event) noexcept;
     AbilityActivation Refuse(const AbilityGrant& grant, AbilityFailure failure) noexcept;
     AbilityActivation Refuse(const AbilityGrant& grant, AbilityFailure failure,
                              Span<const tags::TagId> reasons) noexcept;

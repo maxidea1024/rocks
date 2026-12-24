@@ -8,6 +8,7 @@
 namespace rocks {
 
 class AbilityEffectSpec;
+struct AbilityActivationContext;
 
 } // namespace rocks
 
@@ -36,6 +37,8 @@ public:
     bool allows = true;
     // 거절할 때 더하는 까닭이다. 비면 더하지 않는다.
     tags::TagId reason{};
+    // CanActivate와 OnActivate가 받은 문맥이다. 다른 함수보다 먼저 부른다.
+    Function<void(TestAbilityCall, const AbilityActivationContext&)> onContext;
     // CanActivate 안에서 부른다.
     Function<void(const TestAbility&)> whileAsked;
     // PrepareCost와 PrepareCooldown이 부르고 그 답을 돌려준다.

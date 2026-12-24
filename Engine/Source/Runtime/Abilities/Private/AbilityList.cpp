@@ -192,13 +192,17 @@ void AbilityList::RunChange(const Change& change) noexcept {
         }
 
         return;
-    case Change::Kind::Start:
+    case Change::Kind::Start: {
         grant->startWaiting = false;
-        if (!grant->gone && !grant->removeWhenEnded) {
-            StartAndReport(grant);
+        // 기다리는 사이에 태그를 잃었으면 시작할 까닭이 없다.
+        const bool lost =
+            change.whilePresent && !closed_ && owner_.Tags()->ReportedCount(change.event->tag) == 0;
+        if (!grant->gone && !grant->removeWhenEnded && !lost) {
+            (void)StartAndReport(grant, {change.event.Get(), change.whilePresent});
         }
 
         return;
+    }
     }
 }
 
@@ -328,7 +332,7 @@ void AbilityList::Prepare(const SharedPtr<AbilityGrant>& grant) noexcept {
     if (!grant->gone) {
         grant->granted = true;
         Notify({.kind = AbilityEventKind::Granted}, *grant);
-        StartPassive(grant);
+        StartSelf(grant);
     }
 }
 
@@ -445,7 +449,7 @@ void AbilityList::Begin() noexcept {
     for (usize index = 0; index < grants_.Size(); ++index) {
         const SharedPtr<AbilityGrant> grant = grants_[index];
         if (grant->prepared) {
-            StartPassive(grant);
+            StartSelf(grant);
         }
     }
 }
@@ -475,7 +479,7 @@ void AbilityList::OnAvatarSet() noexcept {
         }
 
         if (!grant->gone) {
-            StartPassive(grant);
+            StartSelf(grant);
         }
     }
 }

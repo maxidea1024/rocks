@@ -135,9 +135,9 @@ public:
 
     // 모인 알림을 차례로 보낸다. 태그가 바뀌었으면 태그 조건이 있는 효과를 먼저 다시 보고
     // (ActiveEffectList::ReviewConditions), 태그가 거는 효과를 맞추고(TagEffectResponder::Review),
-    // 태그 조건이 있는 변경을 다시 센다. 보내는
-    // 가운데나 묶음의 hook 안에서 부르면 바깥의 것이 이어서 보낸다. 수치를 다시 세는 가운데면 끝난
-    // 뒤에 보낸다.
+    // 태그 조건이 있는 변경을 다시 센다. 태그의 알림은 그 태그로 스스로 시작하는 능력이 먼저
+    // 받는다(AbilityList::OnTagChanged). 보내는 가운데나 묶음의 hook 안에서 부르면 바깥의 것이
+    // 이어서 보낸다. 수치를 다시 세는 가운데면 끝난 뒤에 보낸다.
     void Flush() noexcept;
 
     // 컴포넌트가 World를 떠난다. 능력은 부르는 쪽이 먼저 닫는다(AbilityList::Close).

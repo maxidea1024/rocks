@@ -758,6 +758,23 @@ AbilitySystemComponent::TryActivate(const AbilityHandle& ability) noexcept {
                                          : Activated::Failure(ErrorCode::NotFound);
 }
 
+Result<AbilityActivation>
+AbilitySystemComponent::TryActivate(const AbilityHandle& ability,
+                                    const AbilityEventData& event) noexcept {
+    using Activated = Result<AbilityActivation>;
+    if (!state_) {
+        return Activated::Failure(ErrorCode::NotReady);
+    }
+
+    return ability.component == Handle() ? state_->Abilities().Activate(ability.serial, event)
+                                         : Activated::Failure(ErrorCode::NotFound);
+}
+
+Result<uint32> AbilitySystemComponent::SendEvent(const AbilityEventData& event) noexcept {
+    return state_ ? state_->Abilities().SendEvent(event)
+                  : Result<uint32>::Failure(ErrorCode::NotReady);
+}
+
 Result<AbilityFailure> AbilitySystemComponent::CanActivate(const AbilityHandle& ability) noexcept {
     using Checked = Result<AbilityFailure>;
     if (!state_) {
