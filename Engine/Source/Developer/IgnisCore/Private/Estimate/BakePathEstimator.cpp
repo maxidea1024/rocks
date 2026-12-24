@@ -72,8 +72,9 @@ struct BakePathEstimator::Path {
                           : cosine * BakePathEstimator_cpp::InversePi;
     }
 
+    // 볼륨 표본점은 기하 법선이 0이라 밀리지 않는다.
     Vec3 RayOrigin() const noexcept {
-        return IsVolume() ? position : OffsetBakeRayOrigin(position, hitDistance, geometricNormal);
+        return OffsetBakeRayOrigin(position, hitDistance, geometricNormal);
     }
 
     const BakePathStart* start = nullptr;

@@ -7,6 +7,7 @@
 
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <IgnisCore/Backend/BakeMemoryBudget.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
 #include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
@@ -16,13 +17,17 @@
 #include <IgnisCore/Estimate/BakeSampleCounts.h>
 #include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Worker/BakeDiagnosticFile.h>
+#include <IgnisCore/Volume/BakeVolumePoint.h>
+#include <IgnisCore/Volume/BakeVolumeSelection.h>
 #include <IgnisCore/Volume/BakeVolumeTree.h>
 #include <IgnisCore/Worker/BakeSampleSource.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
+#include <IgnisCpu/MakeCpuBackend.h>
 #include <IgnisRunner/BakeWorkerArguments.h>
 #include <IgnisRunner/RunBake.h>
 #include <Platform/Thread.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::ignis::test::run_bake_tests_file {
@@ -101,6 +106,35 @@ uint32 UnitCountOf(const BakeRunFolder& folder, Allocator& allocator) noexcept {
     auto result = ReadBakeResultFile(bytes.View(), allocator);
     CHECK(result);
     return result ? result.Value().unitCount : 0;
+}
+
+// 폴더의 볼륨 단위들이 가진 표본점을 단위 순서로 이은 것이다.
+Array<BakeVolumeAccumulator> VolumePointsOf(const BakeRunFolder& folder, uint32 firstUnit,
+                                            Allocator& allocator) noexcept {
+    Array<BakeVolumeAccumulator> out(allocator);
+    const uint32 units = UnitCountOf(folder, allocator);
+    for (uint32 unit = firstUnit; unit < units; ++unit) {
+        Array<uint8> bytes(allocator);
+        auto name = TryFormat(allocator, "units/{:08x}.rigu", unit);
+        CHECK((name && folder.Read(name.Value().View(), bytes)));
+        auto file = ReadBakeVolumeUnitFile(bytes.View(), allocator);
+        CHECK(file);
+        CHECK((file && out.TryAppend(file.Value().data.points.View())));
+    }
+
+    return out;
+}
+
+bool SameHemisphere(const BakeVolumeHemisphere& left, const BakeVolumeHemisphere& right) noexcept {
+    return platform::MemoryCompare(&left, &right, sizeof(BakeVolumeHemisphere)) == 0;
+}
+
+// 넘친 광선 수는 단위의 합만 파일에 있어 보지 않는다.
+bool SamePoint(const BakeVolumeAccumulator& left, const BakeVolumeAccumulator& right) noexcept {
+    return SameHemisphere(left.hemispheres[0], right.hemispheres[0]) &&
+           SameHemisphere(left.hemispheres[1], right.hemispheres[1]) &&
+           left.shadowSampleCount == right.shadowSampleCount &&
+           left.shadowOpenCount == right.shadowOpenCount;
 }
 
 // 첫 단위 파일이 생기면 취소를 요청한다.
@@ -662,6 +696,74 @@ TEST(RunBake_VolumeFollowsTheBuildSet) {
     REQUIRE(none.WriteScene(scene.Scene()));
     REQUIRE(RunBake(DescOf(none), allocator) == BakeWorkerExit::Success);
     CHECK(UnitCountOf(none, allocator) == VolumeScene::Plates);
+}
+
+// Level 하나만 골라 구우면 그 벽돌과 곁의 벽돌만 굽고, 그 값은 전체를 구운 것과 같다. 값은 벽돌의
+// 자리에서 바로 표본한 것이기도 하다.
+TEST(RunBake_VolumePointsBelongToTheirBricks) {
+    SystemAllocator allocator;
+    BakeFileTestScene builder(1, 1, allocator);
+    // 방에서 여섯 칸보다 먼 곳에 다른 Level의 판을 놓는다.
+    constexpr uint32 OtherLevel = 1;
+    builder.AddPlate(Vec3(450.0f, 0.0f, 0.0f), 3.0f, BakeFileTestScene::PlateResolution, false);
+    BakeScene& scene = builder.Scene();
+    scene.settings.volumeLightmapDetailCellSize = VolumeScene::CellSize;
+    scene.settings.volumeLightmapQualityMultiplier = 1.0f;
+    scene.instances[scene.instances.Size() - 1].level = OtherLevel;
+    REQUIRE((builder.IsReady() && scene.bakedLevels.TryPushBack(OtherLevel)));
+    const auto allocations = static_cast<uint32>(scene.allocations.Size());
+
+    WorkerScheduler scheduler(allocator);
+    REQUIRE(scheduler.Start(WorkerSchedulerConfig{.workerCount = 1}));
+    BakeMemoryBudget budget(Budget);
+    auto backend = MakeCpuBackend({.scheduler = &scheduler, .budget = &budget}, allocator);
+    REQUIRE(backend);
+    REQUIRE(backend.Value()->Prepare(scene, {}));
+    BakeSerialSplitter splitter;
+    auto tree = BuildBakeVolumeTree(scene, splitter, allocator);
+    REQUIRE(tree);
+    REQUIRE(TrimBakeVolumeTree(tree.Value(), scene, *backend.Value(), splitter, {}));
+    const BakeVolumeTree& bricks = tree.Value();
+
+    BakeRunFolder whole(allocator);
+    REQUIRE(whole.WriteScene(scene));
+    REQUIRE(RunBake(DescOf(whole), allocator) == BakeWorkerExit::Success);
+    const Array<BakeVolumeAccumulator> all = VolumePointsOf(whole, allocations, allocator);
+    REQUIRE(all.Size() == bricks.bricks.Size() * BakeVolumeBrickPoints);
+
+    REQUIRE(scene.bakedLevels.TryRemoveAt(0));
+    BakeRunFolder one(allocator);
+    REQUIRE(one.WriteScene(scene));
+    REQUIRE(RunBake(DescOf(one), allocator) == BakeWorkerExit::Success);
+    auto selected = SelectBakeVolumeBricks(bricks, scene.bakedLevels.View(), allocator);
+    REQUIRE(selected);
+    const Array<BakeVolumeAccumulator> part = VolumePointsOf(one, allocations, allocator);
+    REQUIRE(part.Size() == selected.Value().Size() * BakeVolumeBrickPoints);
+    const usize last = selected.Value().Size() - 1;
+    // 고른 벽돌의 자리와 나무의 번호가 다르다.
+    REQUIRE((bricks.bricks[selected.Value()[last]].step == 0 && selected.Value()[last] != last));
+
+    const uint32 samples = BakeVolumeSamples(scene.settings);
+    for (usize slot = 0; slot < selected.Value().Size(); ++slot) {
+        const uint32 brick = selected.Value()[slot];
+        bool isSame = true;
+        for (uint32 point = 0; point < BakeVolumeBrickPoints; ++point) {
+            isSame = isSame && SamePoint(part[slot * BakeVolumeBrickPoints + point],
+                                         all[brick * BakeVolumeBrickPoints + point]);
+        }
+
+        CHECK(isSame);
+        const uint32 probe = static_cast<uint32>(slot % BakeVolumeBrickPoints);
+        const BakeVolumePoint point = BakeVolumePointOf(bricks.grid, bricks.bricks[brick], probe);
+        BakeVolumeAccumulator expected;
+        REQUIRE(backend.Value()->AccumulateVolume(Span<const BakeVolumePoint>(&point, 1), 0,
+                                                  samples,
+                                                  Span<BakeVolumeAccumulator>(&expected, 1), {}));
+        CHECK(SamePoint(part[slot * BakeVolumeBrickPoints + probe], expected));
+    }
+
+    backend.Value().Reset();
+    (void)scheduler.Shutdown();
 }
 
 // 메모리 상한 때문에 거둔 벽돌(IGN024)과 키운 셀(IGN042)을 알린다.

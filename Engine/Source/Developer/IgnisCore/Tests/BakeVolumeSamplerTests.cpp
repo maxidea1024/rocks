@@ -269,6 +269,39 @@ TEST(BakeVolumeSampler_PointLightFallsOff) {
     CHECK(result.direct.IsNear(Irradiance * Band0));
 }
 
+// 수평선에 걸친 구 광원이다. 두 반구가 한 부분씩 세도 합은 광원 전체이고, 광원과 방향 표본을 섞어도
+// 값이 같다.
+TEST(BakeVolumeSampler_SphereLightAcrossTheHorizon) {
+    SystemAllocator allocator;
+    constexpr double Intensity = 20000.0;
+    constexpr double Distance = 100.0;
+    constexpr double Radius = 60.0;
+    const float heights[] = {0.0f, 30.0f, -30.0f};
+    for (const float height : heights) {
+        BakeTraceTestScene scene(allocator);
+        AddSpeck(scene);
+        BakeLight& bulb = scene.AddLight(BakeLightType::Point);
+        const auto along = static_cast<float>(math::Sqrt(Distance * Distance - height * height));
+        bulb.position = Vec3(along, 0.0f, height);
+        bulb.brightness = static_cast<float>(Intensity);
+        bulb.sourceRadius = static_cast<float>(Radius);
+        bulb.attenuationRadius = 100000.0f;
+        const Estimate result = Run(scene, PointAt(Vec3d()));
+        REQUIRE(result.isReady);
+        // 휘도 I / (π r²)가 반각 asin(r / d)인 원뿔을 채운다. 띠 l의 계수는 축 방향 P_l의 적분이다.
+        const double radiance = Intensity / (BakePi * Radius * Radius);
+        const double edge = math::Sqrt(1.0 - Radius * Radius / (Distance * Distance));
+        const double flux = radiance * 2.0 * BakePi;
+        CHECK(result.coefficients[0].IsNear(flux * (1.0 - edge) * Band0));
+        const double band1 = flux * (1.0 - edge * edge) * 0.5;
+        CHECK(result.coefficients[2].IsNear(band1 * Band1 * height / Distance));
+        CHECK(result.coefficients[3].IsNear(-band1 * Band1 * along / Distance));
+        const bool isUpDark = SameBits(result.total.hemispheres[0].direct, BakeVolumeSh{});
+        const bool isDownDark = SameBits(result.total.hemispheres[1].direct, BakeVolumeSh{});
+        CHECK((!isUpDark && !isDownDark));
+    }
+}
+
 // 방향마다 다른 하늘의 계수는 하늘 휘도와 Y_i를 구 전체에서 곱해 더한 값이다.
 TEST(BakeVolumeSampler_UnevenSkyMatchesDirectIntegration) {
     SystemAllocator allocator;
@@ -348,6 +381,58 @@ TEST(BakeVolumeSampler_IrradianceMatchesTheLightmap) {
     CHECK(math::Abs(irradiance / texel.Value() - 1.0) < Tolerance);
 }
 
+// 하늘의 반을 가린 벽 곁이다. 열린 쪽 사분구만 적분하면 (½, 0, ½)이다. 그림자를 끈 하늘에는
+// 가림이 없다.
+TEST(BakeVolumeSampler_HalfOpenSkyBendsTheNormal) {
+    SystemAllocator allocator;
+    const bool shadows[] = {true, false};
+    for (const bool castShadow : shadows) {
+        BakeTraceTestScene scene(allocator);
+        // x = −1의 아주 넓은 양면 벽이다.
+        (void)scene.AddQuad(Vec3(-1.0f, 0.0f, 0.0f), Vec3::UnitY() * 100000.0f,
+                            Vec3::UnitZ() * 100000.0f, scene.AddMaterial(Gray(0.0f, 0.0f, true)));
+        BakeSky& sky = scene.SetUniformSky(LinearColor::White(), BakeLightMobility::Stationary);
+        sky.castShadow = castShadow;
+        const Estimate result = Run(scene, PointAt(Vec3d()));
+        REQUIRE(result.isReady);
+        // ∫ ω / π dω의 x 성분은 사분구에서 1 / 2, z 성분은 1 / 2다.
+        CHECK(result.skyX.IsNear(castShadow ? 0.5 : 0.0));
+        CHECK(result.skyZ.IsNear(castShadow ? 0.5 : 0.0));
+        CHECK(result.IsOnly(0, 0.0));
+    }
+}
+
+// 태양의 반각만큼 그림자 가장자리가 흐려진다. 자리를 흔들지 않아도 반쯤 막힌다.
+TEST(BakeVolumeSampler_ShadowingFollowsTheSourceAngle) {
+    SystemAllocator allocator;
+    constexpr float Height = 1000.0f;
+    constexpr float Reach = 5000.0f;
+    // 각지름 10도의 원반이 높이 1000에서 덮는 반지름은 87이다.
+    constexpr float SourceAngle = 10.0f;
+    constexpr float DiskRadius = 87.0f;
+    struct Case {
+        float edge;
+        float low;
+        float high;
+    };
+
+    const Case cases[] = {{-1.1f, 0.0f, 0.0f}, {0.0f, 0.3f, 0.7f}, {1.1f, 1.0f, 1.0f}};
+    const Vec3 axes[] = {Vec3::UnitX(), Vec3::UnitY()};
+    for (const Vec3& axis : axes) {
+        for (const Case& item : cases) {
+            BakeTraceTestScene scene(allocator);
+            const Vec3 side = Cross(Vec3::UnitZ(), axis);
+            (void)scene.AddQuad(axis * (item.edge * DiskRadius + Reach) + Vec3::UnitZ() * Height,
+                                axis * Reach, side * Reach, scene.AddMaterial(Gray(0.0f)));
+            AddSun(scene, 0).lightSourceAngle = SourceAngle;
+            const Estimate result = Run(scene, PointAt(Vec3d()), BakeVolumeShadowSamples);
+            REQUIRE(result.isReady);
+            const float open = result.total.Resolve().directionalLightShadowing;
+            CHECK((open >= item.low && open <= item.high));
+        }
+    }
+}
+
 // 흔든 자리가 간격 한 칸의 상자를 고르게 덮는다. 위에서 내려오는 빛의 절반을 가린 판의 가장자리를
 // 축마다 옮겨 가며 열린 비율로 본다.
 TEST(BakeVolumeSampler_JitterCoversTheCell) {
@@ -368,6 +453,18 @@ TEST(BakeVolumeSampler_JitterCoversTheCell) {
             const double open = 0.5 + edge / Spacing;
             CHECK(math::Abs(result.total.Resolve().directionalLightShadowing - open) < 0.15);
         }
+    }
+
+    // 높이는 옆에서 오는 빛으로 본다. 판이 height 아래를 가린다.
+    for (const float height : edges) {
+        BakeTraceTestScene scene(allocator);
+        (void)scene.AddQuad(Vec3(60.0f, 0.0f, height - Reach), Vec3::UnitY() * Reach,
+                            Vec3::UnitZ() * Reach, scene.AddMaterial(Gray(0.0f)));
+        AddSun(scene, 0).direction = -Vec3::UnitX();
+        const Estimate result = Run(scene, PointAt(Vec3d(), Spacing), BakeVolumeShadowSamples);
+        REQUIRE(result.isReady);
+        const double open = 0.5 - height / Spacing;
+        CHECK(math::Abs(result.total.Resolve().directionalLightShadowing - open) < 0.15);
     }
 }
 
