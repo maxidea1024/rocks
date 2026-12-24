@@ -14,8 +14,15 @@ namespace rocks::editor {
 namespace {
 
 bool SameEmphasis(const GraphWireEmphasis& left, const GraphWireEmphasis& right) noexcept {
-    if (!(left.pin == right.pin) || static_cast<bool>(left.wire) != static_cast<bool>(right.wire)) {
+    if (left.immediate != right.immediate || left.pins.Size() != right.pins.Size() ||
+        static_cast<bool>(left.wire) != static_cast<bool>(right.wire)) {
         return false;
+    }
+
+    for (usize index = 0; index < left.pins.Size(); ++index) {
+        if (!(left.pins[index] == right.pins[index])) {
+            return false;
+        }
     }
 
     return !left.wire || SameGraphEdgeEnds(*left.wire, *right.wire);
@@ -28,7 +35,7 @@ constexpr double WireFadeEndSeconds = GraphWireHoverFadeDelay + GraphWireHoverFa
 
 GraphWireLayer::GraphWireLayer(Allocator& allocator) noexcept
     : Element(allocator), wires_(allocator), previews_(allocator), painter_(allocator),
-      ribbon_(allocator), allocator_(allocator) {
+      ribbon_(allocator), allocator_(allocator), emphasisPins_(allocator) {
     // 연결선 적중은 캔버스가 한다(HitTestGraph).
     SetVisibility(ui::Visibility::HitTestInvisible);
 }
@@ -118,25 +125,36 @@ Result<void> GraphWireLayer::SetPreviewWires(Span<const GraphPreviewWire> wires)
 }
 
 void GraphWireLayer::SetEmphasis(const GraphWireEmphasis& emphasis, float darkFraction) noexcept {
-    const bool changed = !SameEmphasis(emphasis, emphasis_);
+    const bool changed = !SameEmphasis(emphasis, Emphasis());
     if (!changed && darkFraction == darkFraction_) {
         return;
     }
 
-    emphasis_ = emphasis;
     darkFraction_ = darkFraction;
     if (changed) {
-        // 대상이 바뀌면 그 프레임 시각부터 다시 잰다(UE도 hover가 바뀐 시각부터 지연을 센다).
-        // 연결선 hover는 지연 없이 바로 fade를 시작한다(UE SGraphPanel::OnSplineHoverStateChanged가
-        // 시작 시각을 지연만큼 당긴다).
-        hoverStart_ = FindFrameTime().current;
-        if (emphasis_.wire) {
-            hoverStart_ -= GraphWireHoverFadeDelay;
+        const bool running = emphasisImmediate_ && emphasis.immediate;
+        emphasisPins_.Clear();
+        emphasisWire_ = emphasis.wire;
+        emphasisImmediate_ = emphasis.immediate;
+        if (auto kept = emphasisPins_.TryAppend(emphasis.pins); !kept) {
+            Log::Warning(LogGraphView, "A graph wire layer could not keep its emphasis ({Error})",
+                         ErrorCodeName(kept.Error()));
+            emphasisPins_.Clear();
         }
 
-        fadeTimer_.Reset();
-        if (!emphasis_.Empty()) {
-            StartFade();
+        // 대상이 바뀌면 그 프레임 시각부터 다시 잰다(UE도 hover가 바뀐 시각부터 지연을 센다).
+        // 연결선 hover와 표시한 핀은 지연 없이 바로 fade를 시작한다(UE SGraphPanel::
+        // OnSplineHoverStateChanged가 시작 시각을 지연만큼 당긴다).
+        if (!running) {
+            hoverStart_ = FindFrameTime().current;
+            if (emphasisWire_ || emphasisImmediate_) {
+                hoverStart_ -= GraphWireHoverFadeDelay;
+            }
+
+            fadeTimer_.Reset();
+            if (!Emphasis().Empty()) {
+                StartFade();
+            }
         }
     }
 
@@ -177,21 +195,19 @@ void GraphWireLayer::StepFade() noexcept {
 }
 
 bool GraphWireLayer::Emphasized(const GraphWireEntry& wire) const noexcept {
-    if (emphasis_.wire) {
-        return SameGraphEdgeEnds(*emphasis_.wire, wire.edge);
+    if (emphasisWire_ && SameGraphEdgeEnds(*emphasisWire_, wire.edge)) {
+        return true;
     }
 
-    if (!emphasis_.pin) {
-        return false;
+    for (const GraphPinRef& pin : emphasisPins_) {
+        const bool output = pin.direction == nodegraph::PinDirection::Output;
+        if ((output ? wire.edge.fromNode : wire.edge.toNode) == pin.node &&
+            (output ? wire.edge.fromPin : wire.edge.toPin) == pin.pin) {
+            return true;
+        }
     }
 
-    // hover 핀과 그에 연결된 핀들이 집합이다 — 양 끝이 모두 집합인 선은 hover 핀에 닿은 선이다.
-    const GraphPinRef& pin = *emphasis_.pin;
-    if (pin.direction == nodegraph::PinDirection::Output) {
-        return wire.edge.fromNode == pin.node && wire.edge.fromPin == pin.pin;
-    }
-
-    return wire.edge.toNode == pin.node && wire.edge.toPin == pin.pin;
+    return false;
 }
 
 Vec2 GraphWireLayer::ComputeDesiredSize(float) const noexcept {
@@ -254,7 +270,7 @@ Result<void> GraphWireLayer::PaintSignal(ui::PaintList& list, GraphWireEntry& wi
 
 Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
     const ui::Geometry& geometry = GetGeometry();
-    const bool emphasis = !emphasis_.Empty();
+    const bool emphasis = !Emphasis().Empty();
     const float fraction =
         emphasis ? ComputeWireHoverFraction(list.GetFrameTime().current - hoverStart_) : 0.0f;
     for (GraphWireEntry& wire : wires_) {
@@ -266,6 +282,10 @@ Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
         wire.painted = emphasis
                            ? ApplyWireEmphasis(wire.look, Emphasized(wire), darkFraction_, fraction)
                            : wire.look;
+        if (wire.sliced) {
+            wire.painted.color.a *= GraphSlicedWireAlpha;
+        }
+
         const GraphWireActivity activity =
             activity_.IsBound() ? activity_.Execute(wire.edge) : GraphWireActivity{};
         wire.painted = ApplyWireActivity(wire.painted, activity);
@@ -277,8 +297,7 @@ Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
         wire.paintedSignal = 0.0f;
         if (auto painted =
                 painter_.Paint(list, geometry, wire.segments, wire.start, wire.end,
-                               nodegraph::PinDirection::Output, nodegraph::PinDirection::Input,
-                               form_, wire.painted, layer);
+                               wire.startDirection, wire.endDirection, form_, wire.painted, layer);
             !painted) {
             return painted;
         }

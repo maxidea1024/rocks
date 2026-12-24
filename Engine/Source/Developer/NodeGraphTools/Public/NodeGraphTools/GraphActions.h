@@ -131,6 +131,8 @@ ROCKS_NODEGRAPHTOOLS_API void SortGraphActions(Span<GraphActionEntry> entries) n
 // 핀을 순서대로 보며 막힘 없이 이을 수 있는 첫 핀과 잇는다. 판정이 끈 핀 쪽 기존 간선을 바꾸는
 // 것이면 사이에 끼운다 — 끈 입력 핀이면 기존 출처 → 새 노드 입력, 끈 출력 핀이면 새 노드 출력 →
 // 기존 첫 대상을 먼저 잇는다. 변환 노드 판정은 쓰지 않는다 — UE AutowireNewNode·InsertNewNode).
+// 끈 핀이 {출력, 입력}이고 둘을 잇는 간선이 있으면(연결선에서 연 메뉴 — 11.4.15절 GD-V131) 그
+// 간선 사이에 끼운다. 새 노드에 입력 핀과 맞는 출력이 없으면 출력 핀만 잇고 간선은 그대로 둔다.
 // 잇지 못한 끈 핀은 Info, 핀 목록을 모르는 종류(노드만 더함)는 Warning으로 남긴다. Domain: schema
 // BuildMenuActionCommands.
 //
@@ -156,5 +158,22 @@ ROCKS_NODEGRAPHTOOLS_API Result<Guid> BuildPlaceNodeCommands(const GraphMenuQuer
                                                              Span<const uint8> properties,
                                                              GraphIdSource& ids, Allocator& scratch,
                                                              GraphCommandList& out) noexcept;
+
+// graph의 간선 edge(양 끝만 본다) 사이에 재경유를 넣는 명령을 out에 더한다(11.4.15절 GD-V127). 새
+// 재경유의 왼쪽 위가 position에 온다(격자에 맞추지 않는다). 출력 핀이 간선 순서를 지키는 핀이면 새
+// 간선이 원래 자리를 물려받는다. 돌려주는 값은 재경유의 노드 id다.
+//
+// 사용 예(연결선을 두 번 누름):
+//   auto made = BuildInsertRerouteCommands(view, graph, edge, corner, ids, scratch, commands);
+//   if (made && model->Execute(commands, title).IsSuccess()) { Select(made.Value()); }
+//
+// 오류: 그래프나 간선이 없으면 NotFound, 두 끝 가운데 재경유를 이을 수 없는 핀이 있으면(고아 핀
+// 등) Unsupported, ids·out·할당 오류, 핀 목록·연결 판정의 오류. 실패하면 out에 이미 더한 명령이
+// 남을 수 있다.
+ROCKS_NODEGRAPHTOOLS_API Result<Guid> BuildInsertRerouteCommands(const GraphReadView& view,
+                                                                 Guid graph, const GraphEdge& edge,
+                                                                 Vec2 position, GraphIdSource& ids,
+                                                                 Allocator& scratch,
+                                                                 GraphCommandList& out) noexcept;
 
 } // namespace rocks::nodegraph

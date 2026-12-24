@@ -331,7 +331,7 @@ TEST(GraphView_CommentReadOnly) {
     CHECK(canvas.CommentElementCount() == 2 && !comment.model->CanUndo());
 }
 
-// 주석 제목 아래를 지나는 연결선은 Alt 누름으로 끊는다. 수식키가 없으면 주석을 고른다.
+// 주석 제목 아래를 지나는 연결선은 Alt 클릭으로 끊는다. 수식키가 없으면 주석을 고른다.
 TEST(GraphView_CommentWireBeneath) {
     CommentBench comment;
     REQUIRE(comment.ok);

@@ -30,10 +30,15 @@ struct GraphWireEntry {
     // 겹치는지다.
     Vec2 start{};
     Vec2 end{};
+    // 두 끝의 휘는 방향이다. 거꾸로 흐르는 재경유에 닿은 끝은 뒤집힌다(11.4.15절 GD-V123).
+    nodegraph::PinDirection startDirection = nodegraph::PinDirection::Output;
+    nodegraph::PinDirection endDirection = nodegraph::PinDirection::Input;
     bool placed = false;
     bool visible = false;
     // 끝점을 못 찾은 경고를 이미 남겼는지다(배치마다 되풀이하지 않는다).
     bool loggedMissing = false;
+    // 자르기 선에 걸렸다(절반 투명하게 그린다 — 11.4.15절 GD-V128).
+    bool sliced = false;
     // 마지막 그리기의 모양(강조 적용 뒤 — 진단·시험)과 선분 캐시다. paintedOnce는 한 번이라도
     // 그렸는지다(그리기 전 painted는 의미가 없다).
     GraphWireLook painted;
@@ -43,14 +48,22 @@ struct GraphWireEntry {
     GraphWireSegments segments;
 };
 
-// hover 강조 대상이다(UE ApplyHoverDeemphasis의 hover 집합 — 11.4절 GD-V15). 핀은 연결이 있을
-// 때만 넣는다. 둘 다 없으면 강조하지 않는다.
+// 자르기 선에 걸린 연결선의 알파 배율이다(UE).
+inline constexpr float GraphSlicedWireAlpha = 0.5f;
+
+// hover 강조 대상이다(UE ApplyHoverDeemphasis의 hover 집합 — 11.4절 GD-V15). pins 가운데 하나에
+// 닿은 선이나 wire 하나를 강조한다. pins는 hover 핀·표시한 핀과 재경유를 거쳐 이어진 핀이고
+// (11.4.15절 GD-V126·GD-V129), 연결이 있을 때만 넣는다. 둘 다 없으면 강조하지 않는다. pins는
+// 부르는 동안만 빌린다.
 struct GraphWireEmphasis {
-    Optional<GraphPinRef> pin;
+    Span<const GraphPinRef> pins;
     Optional<nodegraph::GraphEdge> wire;
+    // 기다림 없이 강조한다(핀을 표시한 동안). 이미 이렇게 강조하는 중이면 대상이 바뀌어도 fade를
+    // 다시 시작하지 않는다.
+    bool immediate = false;
 
     bool Empty() const noexcept {
-        return !pin && !wire;
+        return pins.IsEmpty() && !wire;
     }
 };
 
@@ -91,12 +104,9 @@ public:
         return wires_[index];
     }
 
-    // hover 강조 대상과 약화 섞기 비율(도메인 HoverDeemphasisDarkFraction)을 바꾼다.
+    // hover 강조 대상과 약화 섞기 비율(도메인 HoverDeemphasisDarkFraction)을 바꾼다. 핀 목록을 담지
+    // 못하면 Warning 로그와 함께 강조를 지운다.
     void SetEmphasis(const GraphWireEmphasis& emphasis, float darkFraction) noexcept;
-
-    const GraphWireEmphasis& Emphasis() const noexcept {
-        return emphasis_;
-    }
 
     // 미리보기 선을 바꾼다(빈 목록이면 지운다). 오류: 할당 실패(앞 미리보기는 지운 채다).
     Result<void> SetPreviewWires(Span<const GraphPreviewWire> wires) noexcept;
@@ -139,6 +149,10 @@ private:
         GraphWireSegments segments;
     };
 
+    GraphWireEmphasis Emphasis() const noexcept {
+        return {emphasisPins_.View(), emphasisWire_, emphasisImmediate_};
+    }
+
     bool Emphasized(const GraphWireEntry& wire) const noexcept;
     Result<void> PaintSignal(ui::PaintList& list, GraphWireEntry& wire, Span<const float> history,
                              int32 layer) const noexcept;
@@ -152,7 +166,10 @@ private:
     mutable GraphWireRibbon ribbon_;
     GraphWireActivitySource activity_;
     Allocator& allocator_;
-    GraphWireEmphasis emphasis_;
+    // 강조 대상이다(GraphWireEmphasis를 담아 둔 것).
+    Array<GraphPinRef> emphasisPins_;
+    Optional<nodegraph::GraphEdge> emphasisWire_;
+    bool emphasisImmediate_ = false;
     GraphWireForm form_;
     float darkFraction_ = 0.0f;
     // 강조 대상이 바뀐 프레임 시각(초)이다.

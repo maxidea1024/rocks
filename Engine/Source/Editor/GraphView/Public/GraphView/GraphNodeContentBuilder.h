@@ -41,6 +41,9 @@ struct GraphNodeContentInput {
 // 있으면 hiddenInputs·hiddenOutputs에 적는다) 흐림·이름(없음도 정한다)·툴팁을 쓴다. 흐린 핀은 값
 // 편집기가 없다.
 //
+// 재경유(Graph.Reroute)는 reroute가 참이고 핀 이름이 없다(11.4.15절 GD-V121). 고아 핀이 남았으면
+// 여느 노드로 만든다 — 점 하나로는 그 핀을 보일 수 없다.
+//
 // 핀 값(11.4.7절 NG5e2 GD-V51·GD-V52): 연결 없는 입력 Data 핀(정책 Hidden 아님)은 도메인 schema의
 // DescribePinValue로 편집기 kind를 정하고, 저장 값이 있으면 DecodePinValue로 읽는다(실패면
 // corrupt와 기본값, error CorruptData). 고아 입력 핀은 저장 값이 있을 때만 lastType으로 서술해 읽기

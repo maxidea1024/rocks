@@ -302,6 +302,7 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.hiddenInputs.Clear();
     out.hiddenOutputs.Clear();
     out.disabled = node.enableState == nodegraph::NodeEnableState::Disabled;
+    out.reroute = false;
     out.issue = GraphNodeIssue::None;
     out.pinsError = ErrorCode::None;
     out.advancedArrow = false;
@@ -445,6 +446,13 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
         if (auto added = AppendLoose(input, &pins, false, true, domain, out.outputs, allocator);
             !added) {
             return added;
+        }
+
+        // 입력 하나와 출력 하나만 있을 때 점이다(GD-V121).
+        if (registry.IsReroute(node.type) && out.inputs.Size() == 1 && out.outputs.Size() == 1) {
+            out.reroute = true;
+            out.inputs[0].name = Text();
+            out.outputs[0].name = Text();
         }
     }
 

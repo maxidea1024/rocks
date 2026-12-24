@@ -134,6 +134,13 @@ struct GraphNodeStyle {
     // hover 테두리(MEG6 — 포인터가 노드 위, 선택 테두리가 있으면 그것만): 색(sRGB #5A5A5A)·두께.
     LinearColor hoverOutlineColor{0.1022f, 0.1022f, 0.1022f, 1.0f};
     float hoverOutlineWidth = 1.0f;
+    // 재경유 점 노드의 크기다(11.4.15절 GD-V121 — UE SGraphNodeKnot NodeSpacerSize). 점은 가운데다.
+    Vec2 rerouteSize{42.0f, 24.0f};
+    // 포인터가 올라간 핀과 표시한 핀(11.4.15절 GD-V129)의 바탕이다(UE Graph.Pin.BackgroundHovered).
+    // 핀 위젯 상자를 칠한다. 재경유 점은 그림보다 pinCueRadius만큼 큰 원이다.
+    LinearColor hoveredPinColor{1.0f, 1.0f, 1.0f, 0.12f};
+    LinearColor markedPinColor{1.0f, 1.0f, 1.0f, 0.24f};
+    float pinCueRadius = 3.0f;
 
     // 핀 값 편집기(Docs/Design/NodeGraph 11.4.7절 GD-V53·GD-V54 — UE SGraphPinNum SNumericEntryBox
     // MinDesiredValueWidth 18·원하는 폭 64·최대 400, SGraphPin SWrapBox PreferredSize 150,

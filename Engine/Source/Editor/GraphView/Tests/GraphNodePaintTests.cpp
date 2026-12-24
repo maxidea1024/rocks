@@ -133,6 +133,11 @@ TEST(GraphView_NodePaintFlat) {
     for (usize index = 0; index < canvas.NodeElementCount(); ++index) {
         const GraphNodeElement* element = canvas.NodeElementAt(index);
         REQUIRE(element != nullptr);
+        if (element->Content().reroute) {
+            // 재경유 점은 본문이 없다(GraphCanvasRerouteTests가 본다).
+            continue;
+        }
+
         REQUIRE(Paint(*element, list));
         // 비활성 노드 테두리는 본문처럼 알파 ×disabledBodyAlpha다.
         LinearColor border = style.bodyBorderColor;
@@ -245,6 +250,11 @@ TEST(GraphView_NodePaintPinIcons) {
     for (usize node = 0; node < canvas.NodeElementCount(); ++node) {
         const GraphNodeElement* element = canvas.NodeElementAt(node);
         REQUIRE(element != nullptr);
+        if (element->Content().reroute) {
+            // 재경유 점은 두 핀이 한 그림이다(GraphCanvasRerouteTests가 본다).
+            continue;
+        }
+
         REQUIRE(Paint(*element, list));
         const editor::GraphNodeContent& content = element->Content();
         sawDisabled = sawDisabled || content.disabled;
@@ -548,7 +558,7 @@ TEST(GraphView_NodePaintIssueRowsAndBubble) {
 
     const GraphNodeElement* bubbled = canvas.FindNodeElement(SampleParamB);
     REQUIRE(bubbled != nullptr);
-    REQUIRE(bubbled->TopOverhang() > 0.0f);
+    REQUIRE(bubbled->PaintOverhang().top > 0.0f);
     REQUIRE(Paint(*bubbled, list));
     bool bubble = false;
     for (const ui::PaintBox& box : list.Boxes()) {

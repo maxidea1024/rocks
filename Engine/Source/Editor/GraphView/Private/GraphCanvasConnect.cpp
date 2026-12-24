@@ -143,17 +143,44 @@ ui::PointerReply GraphCanvas::PressPin(const ui::PointerEvent& event, const Grap
     }
 
     RecordPress(event);
-    if (press == GraphPinPress::Connect) {
-        const GraphPinRef pins[] = {pin};
-        return BeginConnect(Span<const GraphPinRef>(pins), pin, local);
+    if (press == GraphPinPress::Mark) {
+        // 떼면 표시하고 끌면 연결을 복사한다(11.4.15절 GD-V129).
+        pressPin_ = pin;
+        leftGesture_ = LeftGesture::PinMark;
+        return {.handled = true, .capture = true};
     }
 
-    // 옮기기·복사는 간선의 건너편 핀들에서 끈다(UE 448–513행 — 중복 없이 간선 순서).
+    if (press == GraphPinPress::Connect) {
+        const GraphPinRef pins[] = {pin};
+        const ui::PointerReply reply = BeginConnect(Span<const GraphPinRef>(pins), pin, local);
+        if (leftGesture_ == LeftGesture::Connect && RerouteDot(pin.node) != nullptr) {
+            connectReroute_ = pin.node;
+            connectOrigin_ = view_.PanelToGraph(local);
+        }
+
+        return reply;
+    }
+
+    // 옮기기는 간선의 건너편 핀들에서 끈다(UE 448–513행).
     Array<GraphPinRef> others(allocator_);
+    if (auto collected = CollectOppositePins(edges.View(), pin.direction, others); !collected) {
+        Log::Warning(LogGraphView, "A graph canvas could not start a pin connection ({Error})",
+                     ErrorCodeName(collected.Error()));
+        return {.handled = true};
+    }
+
+    return StartConnectMove(edges.View(), others.View(), pin,
+                            Text(Loc("GraphView.MovePinLinks", "Move Pin Links")), local);
+}
+
+Result<void> GraphCanvas::CollectOppositePins(Span<const nodegraph::GraphEdge> edges,
+                                              nodegraph::PinDirection direction,
+                                              Array<GraphPinRef>& out) noexcept {
+    out.Clear();
     for (const nodegraph::GraphEdge& edge : edges) {
-        const GraphPinRef other = OppositeConnectPin(edge, pin.direction);
+        const GraphPinRef other = OppositeConnectPin(edge, direction);
         bool seen = false;
-        for (const GraphPinRef& kept : others) {
+        for (const GraphPinRef& kept : out) {
             seen = seen || kept == other;
         }
 
@@ -161,19 +188,12 @@ ui::PointerReply GraphCanvas::PressPin(const ui::PointerEvent& event, const Grap
             continue;
         }
 
-        if (auto pushed = others.TryPushBack(other); !pushed) {
-            Log::Warning(LogGraphView, "A graph canvas could not start a pin connection ({Error})",
-                         ErrorCodeName(pushed.Error()));
-            return {.handled = true};
+        if (auto pushed = out.TryPushBack(other); !pushed) {
+            return pushed;
         }
     }
 
-    if (press == GraphPinPress::CopyLinks) {
-        return BeginConnect(others.View(), pin, local);
-    }
-
-    return StartConnectMove(edges.View(), others.View(), pin,
-                            Text(Loc("GraphView.MovePinLinks", "Move Pin Links")), local);
+    return Result<void>::Success();
 }
 
 Optional<ui::PointerReply> GraphCanvas::PressWire(const ui::PointerEvent& event,
@@ -186,13 +206,11 @@ Optional<ui::PointerReply> GraphCanvas::PressWire(const ui::PointerEvent& event,
         return {};
     }
 
-    const nodegraph::GraphEdge edges[] = {hit.edge};
-    if (press == GraphWirePress::BreakLink) {
-        // UE BreakSinglePinLink(자르기 끔 — 누를 때).
-        BreakEdges(Span<const nodegraph::GraphEdge>(edges),
-                   Text(Loc("GraphView.BreakPinLink", "Break Pin Link")));
-        return ui::PointerReply{.handled = true};
+    if (press == GraphWirePress::Slice) {
+        return BeginSlice(event, hit, local);
     }
+
+    const nodegraph::GraphEdge edges[] = {hit.edge};
 
     // 커서에 가까운 끝(hit.direction)을 떼고 그 건너편 끝 핀에서 끈다(UE
     // OnMouseDownDisconnectClosestPinFromWire).
@@ -382,12 +400,12 @@ ui::PointerReply GraphCanvas::BeginConnect(Span<const GraphPinRef> pins,
 void GraphCanvas::MoveConnect(Vec2 local) noexcept {
     connectCursor_ = local;
     const GraphHit hit = HitTestGraph(local);
-    Optional<GraphPinRef> target;
-    if (hit.kind == GraphHitKind::Pin) {
-        target = GraphPinRef{hit.node, hit.pin, hit.direction};
+    const bool restarted = UpdateRerouteStart(local, hit);
+    if (restarted) {
+        ApplyAllConnectDims();
     }
 
-    UpdateConnectTarget(target, false);
+    UpdateConnectTarget(ResolveConnectTarget(hit), restarted);
     // 미리보기 선 끝과 피드백 자리는 배치가 정한다.
     InvalidateArrangement();
     InvalidatePaint();
@@ -406,6 +424,12 @@ void GraphCanvas::UpdateConnectTarget(const Optional<GraphPinRef>& target, bool 
     }
 
     connectTarget_ = target;
+    UpdatePinCues(false);
+    BuildFeedback(connectPins_.View(), target);
+}
+
+void GraphCanvas::BuildFeedback(Span<const GraphPinRef> starts,
+                                const Optional<GraphPinRef>& target) noexcept {
     connectChecks_.Clear();
     Array<GraphConnectLine> lines(allocator_);
     Result<void> built = Result<void>::Success();
@@ -423,7 +447,7 @@ void GraphCanvas::UpdateConnectTarget(const Optional<GraphPinRef>& target, bool 
             }
         } else {
             const nodegraph::GraphReadView view = read.Value().View();
-            for (const GraphPinRef& start : connectPins_) {
+            for (const GraphPinRef& start : starts) {
                 // 시작 핀 자신은 판정하지 않는다(UE FDragConnection::HoverTargetChanged).
                 if (start == *target) {
                     continue;
@@ -658,6 +682,7 @@ void GraphCanvas::DiscardConnect() noexcept {
     }
 
     connectMovePin_.Reset();
+    connectReroute_.Reset();
 
     const bool had = !connectPins_.IsEmpty() || connectTarget_ || !connectMessages_.IsEmpty();
     connectPins_.Clear();
@@ -666,10 +691,17 @@ void GraphCanvas::DiscardConnect() noexcept {
     connectMessages_.Clear();
     connectTexts_.Clear();
     connectStale_ = false;
+    if (markTarget_) {
+        // 핀 표시의 판정 상자도 함께 사라지므로 핀 툴팁을 되돌린다.
+        markTarget_.Reset();
+        UpdatePinToolTip();
+    }
+
     if (!had) {
         return;
     }
 
+    UpdatePinCues(false);
     nodes_.ForEach([](const Guid& id, NodeEntry& entry) noexcept {
         (void)id;
         if (entry.element.Get() != nullptr) {
@@ -710,6 +742,8 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
     };
 
     const GraphHit hit = HitTestGraph(local);
+    (void)UpdateRerouteStart(local, hit);
+    const Optional<GraphPinRef> dropped = ResolveConnectTarget(hit);
     // 시작 핀은 상태를 비운 뒤에도 쓰므로 복사한다(처리기·명령이 캔버스를 바꿀 수 있다).
     Array<GraphPinRef> pins(allocator_);
     if (auto copied = pins.TryAppend(connectPins_.View()); !copied) {
@@ -720,7 +754,7 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
         return;
     }
 
-    if (hit.kind != GraphHitKind::Pin) {
+    if (!dropped) {
         // 핀 밖이다: drop 처리기가 있으면 처리기, 없으면 끈 핀으로 노드 생성 메뉴다(NG5e).
         // 옮기기는 끊기를 commit한 뒤 부른다(GD-V41 — UE도 끊긴 뒤 메뉴).
         const Vec2 graphPoint = view_.PanelToGraph(local);
@@ -752,7 +786,7 @@ void GraphCanvas::EndConnect(Vec2 local) noexcept {
         return;
     }
 
-    const GraphPinRef target{hit.node, hit.pin, hit.direction};
+    const GraphPinRef target = *dropped;
     nodegraph::GraphCommandList list(allocator_);
     usize connections = 0;
     bool checkFailed = false;
@@ -924,14 +958,16 @@ void GraphCanvas::RevalidateConnect() noexcept {
 
 GraphWireLook GraphCanvas::ConnectStartLook(const GraphPinRef& pin) const noexcept {
     const GraphVisualRegistry& visuals = Visuals();
-    const PinSlot slot = FindPinSlot(pin);
+    // 재경유에서 끄는 선은 거슬러 처음 나온 핀의 색이다(GD-V122).
+    const bool reroute = RerouteDot(pin.node) != nullptr;
+    const PinSlot slot = reroute ? ResolveRerouteSource(pin.node) : FindPinSlot(pin);
     if (slot.node == nullptr || slot.node->Content().issue != GraphNodeIssue::None) {
         return ComputeWireLook(visuals.DefaultPinColor(nodesDomain_), nodegraph::PinKind::Data,
                                false, false);
     }
 
     const GraphNodeContent& content = slot.node->Content();
-    const GraphNodePinContent& row = pin.direction == nodegraph::PinDirection::Input
+    const GraphNodePinContent& row = pin.direction == nodegraph::PinDirection::Input && !reroute
                                          ? content.inputs[slot.index]
                                          : content.outputs[slot.index];
     // 끌기 중에는 시작 핀으로 판정한다(시작 핀이 입력이어도 — UE DetermineWiringStyle 미리보기).

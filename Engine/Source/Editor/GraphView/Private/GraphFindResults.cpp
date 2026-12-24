@@ -244,10 +244,8 @@ Result<void> GraphFindResults::Collect(Optional<Span<const Guid>> nodes) noexcep
         }
 
         const nodegraph::GraphReadView view = read.Value().View();
-        const GraphFindTextResolver resolve =
-            GraphFindTextResolver::CreateLambda([this](const Text& text, String& out) noexcept {
-                return ResolveShownText(text, out);
-            });
+        const GraphFindTextResolver resolve = GraphFindTextResolver::CreateLambda(
+            [this](const Text& text, String& out) noexcept { return ResolveShownText(text, out); });
         const GraphFindInput input{.view = view,
                                    .layout = read.Value().Layout(),
                                    .visuals = canvas->Visuals(),
