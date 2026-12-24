@@ -77,6 +77,11 @@ public:
     // 창 client 크기(픽셀)와 UI 배율이다. UI 좌표 = 픽셀 / 배율. 0 크기, 유한하지 않거나 0 이하
     // 배율은 InvalidArgument다.
     Result<void> Resize(uint32 width, uint32 height, float scale) noexcept;
+    // UI 좌표로 본 크기(픽셀 / 배율)다. Resize 전이면 0이다. 배치 전에 화면 너비가 필요할 때 쓴다.
+    //
+    // 사용 예:
+    //   const float available = viewport.LogicalSize().x - margin;
+    Vec2 LogicalSize() const noexcept;
     // 창이 전체 화면인지다(LockInFullscreen 판정).
     void SetFullscreen(bool fullscreen) noexcept;
     // 창(창 안 viewport면 그 패널)의 키보드 focus다. 첫 값은 focus 있음이다. 잃으면 capture를 푼다

@@ -16,6 +16,7 @@
 #include <SubtitleUi/SubtitleWidget.generated.h>
 #include <SubtitleUi/SubtitleWidget.h>
 #include <TestSupport/Test.h>
+#include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiScreens/Screen.h>
@@ -325,6 +326,44 @@ struct DisplayWorld {
         return border && border.Value().Get().Value()->GetVisibility() == wanted;
     }
 
+    // 화면을 그려 배치한 뒤 대사 글자 칸의 크기(UI 좌표)를 돌려준다. 읽지 못하면 0이다.
+    Vec2 DialogueSize() noexcept {
+        // 배치에서 바뀐 줄 수는 다음 배치의 크기에 반영된다.
+        for (uint32 pass = 0; pass < 2; ++pass) {
+            ui::UiDrawBuffer buffer(fixture.allocator);
+            const ui::UiWindowSurfaceId window{.handle = {.index = 2, .generation = 1}};
+            if (!fixture.viewport.Record(window, buffer)) {
+                return {};
+            }
+        }
+
+        ObjectRegistry& objects = fixture.engine->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto screen = objects.Resolve<ui::UserWidget>(access, display->DisplayedWidget());
+        if (!screen) {
+            return {};
+        }
+
+        auto tree = objects.Resolve<ui::WidgetTree>(access, screen.Value().Get().Value()->Tree());
+        if (!tree) {
+            return {};
+        }
+
+        auto found = tree.Value().Get().Value()->FindWidget(objects, "dialogueText");
+        if (!found) {
+            return {};
+        }
+
+        auto label = objects.Resolve<ui::TextLabelWidget>(access, found.Value());
+        if (!label) {
+            return {};
+        }
+
+        auto geometry = label.Value().Get().Value()->GetCachedGeometry();
+        return geometry ? geometry.Value().size : Vec2{};
+    }
+
     // 지금 붙은 화면이 widget인지다.
     bool UsesWidget(ObjectHandle widget) const noexcept {
         return !widget.IsNull() && display->DisplayedWidget() == widget;
@@ -489,6 +528,41 @@ TEST(SubtitleUi_PriorityReplacesText) {
     scope.subtitles->Hide(visible->handle);
     REQUIRE(fixture.Frames());
     CHECK(scope.Draws(nullptr));
+}
+
+// 짧은 자막 다음의 긴 자막은 짧은 자막의 너비에 갇히지 않고 한 줄로 보인다. 화면이 좁으면 화면
+// 너비에서 줄을 나누고, 다시 넓어지면 한 줄로 돌아온다(창 크기만 바뀌어도 맞춘다).
+TEST(SubtitleUi_LongLineAfterShortLine) {
+    constexpr const char* Long = "Guard: Halt! Nobody passes.";
+    // FixedShaper의 글자 너비 7에 글자 수를 곱한 값이다.
+    constexpr float LongWidth = 7.0f * 27.0f;
+    // 화면 너비 240에서 좌우 여백(화면 48씩, 배경 16씩)을 뺀 값이다.
+    constexpr float NarrowText = 240.0f - 128.0f;
+    DisplayEngine fixture;
+    REQUIRE(fixture.Start());
+    DisplayWorld scope(fixture);
+    REQUIRE(scope.Ready());
+    REQUIRE(scope.Show("Hi", SubtitleType::Subtitle, 1.0f).IsValid());
+    REQUIRE(fixture.Frames());
+    const Vec2 brief = scope.DialogueSize();
+    CHECK(brief.x > 0.0f && brief.x < LongWidth);
+
+    REQUIRE(scope.Show(Long, SubtitleType::Subtitle, 9.0f).IsValid());
+    REQUIRE(fixture.Frames());
+    const Vec2 wide = scope.DialogueSize();
+    CHECK(wide.x == LongWidth);
+    CHECK(wide.y == brief.y);
+
+    // 배율 2인 480 픽셀은 UI 좌표 240이다.
+    REQUIRE(fixture.viewport.Resize(480, ViewportHeight, 2.0f));
+    REQUIRE(fixture.Frames());
+    const Vec2 narrow = scope.DialogueSize();
+    CHECK(narrow.x > 0.0f && narrow.x <= NarrowText);
+    CHECK(narrow.y > brief.y);
+
+    REQUIRE(fixture.viewport.Resize(ViewportWidth, ViewportHeight, 1.0f));
+    REQUIRE(fixture.Frames());
+    CHECK(scope.DialogueSize() == wide);
 }
 
 // 자막 화면은 화면 전체를 덮어도 포인터를 받지 않는다.

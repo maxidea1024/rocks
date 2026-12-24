@@ -128,6 +128,10 @@ Result<void> GameViewportUi::Resize(uint32 width, uint32 height, float scale) no
     return Result<void>::Success();
 }
 
+Vec2 GameViewportUi::LogicalSize() const noexcept {
+    return Vec2(static_cast<float>(width_) / scale_, static_cast<float>(height_) / scale_);
+}
+
 void GameViewportUi::SetFullscreen(bool fullscreen) noexcept {
     fullscreen_ = fullscreen;
     SyncWindow();
@@ -305,7 +309,7 @@ Result<void> GameViewportUi::UpdateBatch(ui::UiDrawBuffer& buffer) noexcept {
     }
 
     // 배율은 창 루트 변환으로 준다(ScreenOverlay·UiDemo와 같은 방식 — UiToolkit 19.2절).
-    const Vec2 viewport(static_cast<float>(width_) / scale_, static_cast<float>(height_) / scale_);
+    const Vec2 viewport = LogicalSize();
     if (auto arranged = app_.PrepareLayout(
             ui::Geometry::Root(viewport, {.m00 = scale_, .m11 = scale_}), scale_);
         !arranged) {
