@@ -174,3 +174,12 @@
 | PUD193 | `KeepWorldPosition`은 `AttachTo` KeepWorld, `SnapToTarget` 크기는 UE 식을 축별로 직접 계산, 0 성분 `InvalidArgument` | 차이 | 8.24.4절 | UE `GetSafeScaleReciprocal`(0을 0으로) |
 | PUD194 | `SpawnEffectAttached`도 subsystem이 없으면 인자를 보기 전에 null handle | 결정 | 8.24.4절 — 서버가 같은 호출을 그대로 씀 | 인자 검사 먼저 |
 | PUD195 | 효과 Actor의 컴포넌트에 붙인 효과는 그 효과 Actor에 들어가 함께 없어진다 | 차이 | 8.24.2절 | UE처럼 World 설정 Actor 밑 — 부모가 없어져도 남음 |
+| PUD196 | PU6을 a(자산·binding·컴파일·layout·경계)·b(cutout)·c(렌더 데이터)·d(머티리얼 계약)·e(대상 연결·장면·스크린샷)로 나누고 FU13 없이 되는 a·b를 앞에 둠 | 순서 | 10.12.1절 — Renderer FU13이 engine-runtime에 없음 | FU13을 기다림 |
+| PUD197 | 렌더러 binding은 `{rootName, type, source}`만 저장하고 풀이 결과는 쓸 때 계산 | 차이(저장) | 10.12.3절 — 캐시 불일치가 없고 이미터 이름이 바뀌어도 그대로 | UE처럼 캐시 필드 저장 |
+| PUD198 | 이전 프레임 binding 여덟은 원 binding에서 만듦(저장 안 함) | 같음 | 10.12.2절 — UE도 `Transient` | 필드로 저장 |
+| PUD199 | `Plume` → `Material` 모듈 의존(`ObjectRef<MaterialBase>`) | 결정 | 10.12.2절 — Hard 참조로 쿠킹이 머티리얼을 싣는다 | `SoftObjectRef<Asset>` |
+| PUD200 | binding 타입 성분 수가 layout 슬롯과 다르면 열 없음 + 경고 한 번 | 차이 | 10.12.5절 — UE는 잘못된 offset을 조용히 읽음 | UE처럼 그대로 읽음 |
+| PUD201 | `materialParamValidMask`는 런타임 layout이 열을 찾은 dynamic parameter 슬롯마다 0xF로 계산 | 같음(값) | 10.12.5절 — `…ChannelMask` static 변수가 없으면 UE도 0xF | UE처럼 편집 때 계산해 자산에 저장 |
+| PUD202 | 프로젝트 렌더 기본값은 `PlumeRenderDefaults` struct로 받고 설정 로드는 11.9절 `PlumeSettings`와 함께 | 순서 | 10.12.6절 | 지금 `PlumeSettings` 전체 구현 |
+| PUD203 | 입자로 풀리는 binding의 이전 이름은 `Previous`를 맨 앞에 넣음(`Particles.Previous.Module.Foo`) | 차이 | 10.12.3절 — Plume 컴파일러는 `Particles.` 바로 뒤 `Previous`만 알아본다(PUD78) | UE처럼 첫 마디 뒤 — 열이 안 생겨 조용히 기본값 |
+| PUD204 | 컴파일 결과 `RendererBindings` 구역은 쓰지 않음(구역 번호는 형식에 남김) — binding은 실행 설정이 layout으로 푼다 | 차이 | 10.12.5절 — PUD197과 짝, UE도 `CacheFromCompiledData`에서 푼다 | 컴파일러가 offset 구역을 씀 |
