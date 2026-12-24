@@ -15,6 +15,8 @@
 #include <Plume/PlumeEmitter.generated.h>
 #include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
+#include <Plume/PlumeRendererBindingContext.h>
+#include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeScript.generated.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeTypeLayout.h>
@@ -25,6 +27,9 @@
 namespace rocks {
 
 namespace {
+
+// 렌더러가 묶은 이름 가운데 입자 속성의 머리다(10.12.4절 — 입자로 풀린 이름만 다듬기 씨앗).
+constexpr StringView AssetRequestParticlesPrefix = "Particles.";
 
 // static 값 byte 수(int32 하나)와 position 저장·실행 byte 수다(5.8.1절).
 constexpr usize AssetRequestStaticBytes = sizeof(int32);
@@ -352,6 +357,114 @@ Result<void> AssetRequestEventHandlers(const nodegraph::NodeTypeRegistry& regist
     return Result<void>::Success();
 }
 
+// name을 겹침 없이 out에 더한다.
+Result<void> AssetRequestAddUnique(Name name, Array<Name>& out) noexcept {
+    for (const Name existing : out) {
+        if (existing == name) {
+            return Result<void>::Success();
+        }
+    }
+
+    return out.TryPushBack(name);
+}
+
+// 이름 글을 Name으로 바꿔 겹침 없이 더한다. particlesOnly면 입자 속성 이름만 더한다.
+Result<void> AssetRequestInternNames(NamePool& names, Span<const String> texts, bool particlesOnly,
+                                     Array<Name>& out) noexcept {
+    for (const String& text : texts) {
+        if (particlesOnly && !text.View().StartsWith(AssetRequestParticlesPrefix)) {
+            continue;
+        }
+
+        auto name = names.TryIntern(text.View());
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        if (auto added = AssetRequestAddUnique(name.Value(), out); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 이름 글 순(byte 순)으로 정렬한다(키·합성이 같은 순서를 보게).
+Result<void> AssetRequestSortNames(NamePool& names, Array<Name>& out) noexcept {
+    for (usize index = 1; index < out.Size(); ++index) {
+        const Name key = out[index];
+        auto keyLease = names.Acquire(key);
+        if (!keyLease) {
+            return Result<void>::Failure(keyLease.Error());
+        }
+
+        usize slot = index;
+        while (slot > 0) {
+            auto lease = names.Acquire(out[slot - 1]);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            if (StringView::CompareBytes(lease.Value().View(), keyLease.Value().View()) <= 0) {
+                break;
+            }
+
+            out[slot] = out[slot - 1];
+            --slot;
+        }
+
+        out[slot] = key;
+    }
+
+    return Result<void>::Success();
+}
+
+// 이미터 버전 렌더러들의 binding 이름을 모은다(10.12.4절 — UE GetBoundAttributes·컴파일 Id
+// AdditionalVariables). bound는 켜진 렌더러의 입자 속성 이름(겹침 없이 만난 순서), previous는 소스
+// 모드 Particles인 렌더러(켜짐과 상관없이)의 이전 값 이름(겹침 없이 이름 순)이다.
+Result<void> AssetRequestRendererNames(ObjectRegistry& objects, NamePool& names,
+                                       const PlumeEmitterVersion& version, StringView emitterName,
+                                       const PlumeRenderDefaults& defaults, Array<Name>& bound,
+                                       Array<Name>& previous) noexcept {
+    PlumeRendererBindingContext context;
+    context.sourceEmitterName = emitterName;
+    context.renderDefaults = defaults;
+    for (usize index = 0; index < version.renderers.Size(); ++index) {
+        Borrow<PlumeRendererProperties> borrow;
+        auto renderer = AssetRequestResolve(objects, version.renderers[index], "renderer", borrow);
+        if (!renderer) {
+            return Result<void>::Failure(renderer.Error());
+        }
+
+        const PlumeRendererProperties& properties = *renderer.Value();
+        Array<String> texts(detail::PlumeCompilerAllocator());
+        if (properties.enabled) {
+            if (auto collected = properties.CollectBoundAttributes(context, texts); !collected) {
+                return collected;
+            }
+
+            if (auto added = AssetRequestInternNames(names, texts.View(), true, bound); !added) {
+                return added;
+            }
+        }
+
+        if (properties.SourceMode() != PlumeRendererSourceMode::Particles) {
+            continue;
+        }
+
+        texts.Clear();
+        if (auto collected = properties.CollectPreviousAttributes(context, texts); !collected) {
+            return collected;
+        }
+
+        if (auto added = AssetRequestInternNames(names, texts.View(), true, previous); !added) {
+            return added;
+        }
+    }
+
+    return AssetRequestSortNames(names, previous);
+}
+
 // 이미터 버전 하나의 요청 원소다(이름은 뒤에 이름 글로 채운다).
 Result<PlumeSystemCompileEmitter> AssetRequestEmitter(const nodegraph::NodeTypeRegistry& registry,
                                                       const PlumeEmitterSlot& slot,
@@ -464,6 +577,20 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
             return text;
         }
 
+        Array<Name> bound(detail::PlumeCompilerAllocator());
+        Array<Name> previous(detail::PlumeCompilerAllocator());
+        if (auto collected =
+                AssetRequestRendererNames(objects, names, data, out.emitterNames[index].View(),
+                                          out.renderDefaults, bound, previous);
+            !collected) {
+            return collected;
+        }
+
+        if (!out.rendererAttributes.TryPushBack(Move(bound)) ||
+            !out.rendererPreviousAttributes.TryPushBack(Move(previous))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         // 비활성 slot은 컴파일하지 않으므로 즉시 상수·static 값을 모으지 않는다(UE도 비활성 이미터
         // 스크립트를 컴파일하지 않는다).
         if (!slot.enabled) {
@@ -484,6 +611,9 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
     for (usize index = 0; index < out.emitters.Size(); ++index) {
         out.emitters[index].name = out.emitterNames[index].View();
         out.emitters[index].eventHandlers = out.eventHandlers[index].View();
+        out.emitters[index].rendererAttributes = out.rendererAttributes[index].View();
+        out.emitters[index].rendererPreviousAttributes =
+            out.rendererPreviousAttributes[index].View();
     }
 
     for (usize index = 0; index < out.constantNames.Size(); ++index) {
@@ -504,6 +634,7 @@ Result<void> BuildPlumeSystemCompileRequest(ObjectRegistry& objects, ObjectHandl
     // 실패하면 out을 쓰지 않는다(새 입력에 만들고 성공하면 옮긴다).
     PlumeSystemCompileInputs built(*out.registry);
     built.scripts = out.scripts;
+    built.renderDefaults = out.renderDefaults;
     if (auto result = AssetRequestBuild(objects, system, forCook, built); !result) {
         return result;
     }
