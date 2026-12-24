@@ -100,7 +100,7 @@ Optional<Transform3f> SkeletalMeshComponent::AdvanceRootMotion(double deltaSecon
     }
 
     // 컴포넌트가 이 프레임에 먼저 Tick했다. 이동 뒤에 Tick하는 간선은 처음 움직임을 가져갈 때
-    // 걸린다. 시간은 한 프레임에 한 번만 흐른다(UE PoseTickedThisFrame).
+    // 걸린다. 먼저 Tick한 프레임의 시간은 이미 흘렀다.
     if (HasWorld() && tickAdvancedFrame_ == GetWorld().LastStep().frameIndex) {
         const Optional<Transform3f> ticked = keptRootMotion_;
         keptRootMotion_.Reset();

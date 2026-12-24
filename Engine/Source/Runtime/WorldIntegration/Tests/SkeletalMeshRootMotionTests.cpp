@@ -33,6 +33,26 @@ public:
     }
 };
 
+// 옮겨질 때마다 메시의 시간을 진행해 달라고 하는 root다(겹침 처리기 자리).
+class AskingRoot final : public SceneComponent {
+    ROCKS_NATIVE_TYPE(AskingRoot, SceneComponent, 0x4b9d27e6a1c05f83ull, 0xd2683f1c7ae4b095ull)
+
+public:
+    explicit AskingRoot(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+
+    SkeletalMeshComponent* mesh = nullptr;
+    uint32 refused = 0;
+
+protected:
+    void OnTransformUpdated() noexcept override {
+        if (mesh != nullptr) {
+            CHECK(mesh->IsPlayingRootMotion());
+            refused += mesh->AdvanceRootMotion(0.25) ? 0 : 1;
+        }
+    }
+};
+
 // root를 0에서 length초 동안 Speed로 움직이게 바꾼다.
 bool MakeMoving(AnimationClipData& data, float length) noexcept {
     data.playback.sampleRate = FrameRate::TryCreate(1, static_cast<uint32>(length)).Value();
@@ -168,6 +188,47 @@ struct MoverRig : MotionRig {
         }
     }
 
+    TypeRegistrationToken token{};
+    bool hasToken = false;
+};
+
+// Actor의 root가 AskingRoot이고 메시는 거기에 붙어 있다.
+struct AskingRig : MotionRig {
+    AskingRig() noexcept {
+        auto registered = RegisterNativeClass<AskingRoot>(fixture.types);
+        if (!ready || !registered) {
+            ready = false;
+            return;
+        }
+
+        token = registered.Value();
+        hasToken = true;
+        ObjectHandle owner;
+        ready = With([&](SkeletalMeshComponent& c) noexcept {
+            owner = c.GetOwner();
+            return true;
+        });
+        auto added = fixture.world->AddComponent<AskingRoot>(owner);
+        ready = ready && added.IsOk();
+        if (!ready) {
+            return;
+        }
+
+        root = added.Value();
+        const auto placed = fixture.world->With<Actor>(
+            owner, [&](Actor& actor) noexcept { return actor.SetRootComponent(root); });
+        ready = placed.IsOk() &&
+                With([&](SkeletalMeshComponent& c) noexcept { return c.AttachTo(root).IsOk(); });
+    }
+
+    ~AskingRig() {
+        fixture.world.Reset();
+        if (hasToken) {
+            CHECK(fixture.types.Unregister(token).IsOk());
+        }
+    }
+
+    ObjectHandle root{};
     TypeRegistrationToken token{};
     bool hasToken = false;
 };
@@ -560,7 +621,95 @@ TEST(SkeletalMeshRootMotion_OrderWhenAdvancedAgain) {
     (void)rig.Advance(0.0625);
     const Seen swing = Fired({}, Phase::Began, rig.N("swing"));
     CHECK(rig.recorder.IsBefore(swing, Fired(handle, Phase::Triggered, rig.N("hit"))));
-    CHECK(rig.recorder.IsBefore(swing, Change(handle, Kind::BlendingOut)));
+    CHECK(rig.recorder.IsBefore(swing, Change(handle, Kind::BlendingOut, true)));
+}
+
+// 이동이 시간을 진행한 뒤에 애니메이션을 꺼도 지나온 구간의 이벤트는 그 프레임의 Tick이 낸다.
+TEST(SkeletalMeshRootMotion_DisabledAfterAdvance) {
+    MoverRig rig;
+    REQUIRE(rig.ready && rig.PlayMovingClip(true, true));
+    const MutableComposition data = rig.Moving();
+    REQUIRE(data && rig.AddEvent(data, "hit", 0.125f, 0.0f, false) && rig.Apply(Attack, data));
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull());
+    // 단일 클립은 0.3초의 step을 지난다.
+    CHECK(rig.Advance(0.375) > 0.0f);
+    REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
+        c.SetEnableAnimation(false);
+        return true;
+    }));
+    const Seen step = Fired({}, Phase::Triggered, rig.N("step"));
+    CHECK(!rig.recorder.Has(step));
+    REQUIRE(rig.Tick(0.375));
+    CHECK(rig.recorder.IsBefore(step, Fired(handle, Phase::Triggered, rig.N("hit"))));
+
+    // 꺼진 동안에는 시간이 흐르지 않아 0.5초의 swing이 시작하지 않는다.
+    REQUIRE(rig.Tick(0.375));
+    CHECK(!rig.recorder.Has(Fired({}, Phase::Began, rig.N("swing"))));
+    CHECK(rig.IsAt(handle, "A", 0.375f));
+}
+
+// Actor를 옮기는 동안 불린 처리기는 시간을 다시 진행하지 못한다.
+TEST(SkeletalMeshRootMotion_AskedWhileMoving) {
+    AskingRig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Moving()));
+    const Handle handle = rig.Play(Attack);
+    REQUIRE(!handle.IsNull());
+    SkeletalMeshComponent* mesh = nullptr;
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        mesh = &c;
+        return true;
+    }));
+    const auto ask = [&](SkeletalMeshComponent* target) noexcept {
+        uint32 refused = 0;
+        CHECK(rig.fixture.world
+                  ->With<AskingRoot>(rig.root,
+                                     [&](AskingRoot& value) noexcept {
+                                         value.mesh = target;
+                                         refused = value.refused;
+                                     })
+                  .IsOk());
+        return refused;
+    };
+    (void)ask(mesh);
+    REQUIRE(rig.Tick(0.5));
+    CHECK(ask(nullptr) > 0);
+    CHECK(rig.IsAt(handle, "A", 0.5f) && rig.IsActorAt(Speed * 0.5f));
+}
+
+// 컴포지션의 시간이 할당 실패로 흐르지 않은 프레임에도 단일 클립의 몫은 움직인다.
+TEST(SkeletalMeshRootMotion_AllocationFailures) {
+    constexpr uint64 MaxAttempts = 256;
+    bool finished = false;
+    uint32 stalled = 0;
+    for (uint64 attempt = 1; attempt <= MaxAttempts && !finished; ++attempt) {
+        MotionRig rig;
+        REQUIRE(rig.ready && rig.PlayMovingClip() && rig.Apply(Attack, rig.Moving()) &&
+                rig.Apply(Wave, rig.Pose("Arms", "UpperBody", 0.0f, PlayedArm)));
+        rig.SetMode(Mode::Everything);
+        // 재생이 둘이면 첫 Tick이 통지의 자리를 늘린다.
+        const Handle handle = rig.Play(Attack);
+        REQUIRE(!handle.IsNull() && !rig.Play(Wave).IsNull());
+        NFailAllocator& allocator = rig.fixture.worldAllocator;
+        allocator.FailOnAttempt(attempt);
+        const bool ticked = rig.Tick(HalfBlend);
+        finished = allocator.Attempts() < attempt;
+        allocator.DisableFailure();
+        REQUIRE(ticked);
+        const float moved = Speed * static_cast<float>(HalfBlend);
+        if (rig.IsAt(handle, "A", 0.0f)) {
+            ++stalled;
+            CHECK(rig.IsActorAt(moved));
+        } else {
+            CHECK(rig.IsActorAt(moved) || (!finished && rig.IsActorAt(0.0f)));
+        }
+
+        const float before = rig.ActorX();
+        REQUIRE(rig.Tick(HalfBlend));
+        CHECK(rig.IsActorAt(before + moved));
+    }
+
+    CHECK(finished && stalled > 0);
 }
 
 // 컴포넌트가 이동보다 먼저 Tick한 프레임에는 이동이 시간을 다시 진행하지 않고 그 움직임을 쓴다.

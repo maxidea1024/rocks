@@ -218,6 +218,7 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
     // 이동이 앞서 진행한 시간과 갖고 있던 움직임은 다시 등록한 뒤에 쓰지 않는다.
     animationAdvance_ = SkeletalMeshAnimationAdvance{};
     keptRootMotion_.Reset();
+    tickAdvancedFrame_ = NoTickFrame;
 
     ReleaseBodyOverrides();
     // 천 인스턴스는 기반 해제 전에 지운다(UE SMC:1105–1106).
