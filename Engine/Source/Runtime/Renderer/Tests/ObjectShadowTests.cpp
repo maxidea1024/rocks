@@ -542,6 +542,29 @@ TEST(ObjectShadow_CapCountsVisibleShadows) {
     }
 }
 
+// 비스듬한 빛이 화면을 비켜 가면 상한을 쓰지 않는다. 그림자가 지나는 길을 감싼 상자는 화면에
+// 닿는다.
+TEST(ObjectShadow_CapSkipsSlantedShadows) {
+    ShadowBench bench;
+    REQUIRE(bench.surface.ready);
+    render::RendererSystemSettings settings;
+    settings.shadows.maxObjects = 1;
+    bench.renderer.SetSystemSettings(settings);
+    // 카메라 뒤 왼쪽의 물체에서 빛이 더 왼쪽 앞으로 나아간다. direction은 광원 쪽이다.
+    bench.positions[0] = Vec3d(-400.0, -400.0, 0.0);
+    bench.sun.direction = Vec3d(-1.0, 4.0, 0.0).NormalizedOr(Vec3d(0.0, 1.0, 0.0));
+    bench.sun.tangent = Vec3d(0.0, 0.0, 1.0);
+    REQUIRE(bench.Start(
+        {render::RenderInstanceCastInsetShadow, render::RenderInstanceCastInsetShadow, 0}));
+    const render::ShadowFrame& shadows = bench.renderer.Shadows();
+    REQUIRE(bench.ViewCount(ShadowViewKind::Object) == 1);
+    for (const ShadowViewSetup& setup : shadows.views) {
+        CHECK(setup.kind != ShadowViewKind::Object || setup.casterRow == 1u);
+    }
+
+    CHECK(shadows.droppedObjects == 0u);
+}
+
 // atlas가 모자라 먼 cascade를 빼면 남은 cascade의 끝에서 구운 값으로 넘어간다.
 TEST(ObjectShadow_DroppedCascadesFallBackToMask) {
     ShadowBench bench;

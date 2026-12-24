@@ -44,7 +44,7 @@ bool ReadsMaskEverywhere(const RenderScene& scene, uint32 row) noexcept {
 }
 
 // 물체와 그 그림자가 지나는 부피가 view 하나에라도 보일 수 있는가다. 구를 빛 방향으로 받는
-// 거리만큼 민 부피의 상자로 본다.
+// 거리만큼 민 capsule이다.
 bool MayShowObjectShadow(const RenderLightDesc& sun, const Vec3d& center, double radius,
                          const ShadowSettings& settings,
                          Span<const RenderViewResult> views) noexcept {
@@ -52,15 +52,10 @@ bool MayShowObjectShadow(const RenderLightDesc& sun, const Vec3d& center, double
     const Vec3d end =
         center -
         sun.direction * math::Max(ObjectShadowCastDistance(radius, settings) - radius, 0.0);
-    const Vec3d extent(radius, radius, radius);
-    const Vec3d low(math::Min(center.x, end.x), math::Min(center.y, end.y),
-                    math::Min(center.z, end.z));
-    const Vec3d high(math::Max(center.x, end.x), math::Max(center.y, end.y),
-                     math::Max(center.z, end.z));
     for (const RenderViewResult& view : views) {
         const Vec3d& camera = view.view.cameraLocation;
-        const Box<double> box(low - extent - camera, high + extent - camera);
-        if (Overlap(view.view.frustum, box) == QueryResult::Hit) {
+        const Capsule<double> swept(center - camera, end - camera, radius);
+        if (Overlap(view.view.frustum, swept) == QueryResult::Hit) {
             return true;
         }
     }

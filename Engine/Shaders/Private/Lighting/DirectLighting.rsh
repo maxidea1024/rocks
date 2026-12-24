@@ -1680,8 +1680,8 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     const float contactOcclusion =
         ContactShadowOcclusion(light.contactShadowLength, light.contactShadowCastingIntensity,
                                light.contactShadowNonCastingIntensity, light.contactShadowEligible,
-                               light.castsDynamicShadows, shading.shadingModel, shading.opacity, P, normalize(toLight),
-                               viewDepth, svPosition);
+                               light.castsShadows, light.castsDynamicShadows, shading.shadingModel, shading.opacity, P,
+                               normalize(toLight), viewDepth, svPosition);
     shadow.x *= 1.0 - contactOcclusion;
     transmissionShadow *= 1.0 - contactOcclusion;
 #endif

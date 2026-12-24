@@ -135,6 +135,7 @@ ContactShadowLight ContactShadowLightFromPacked(const shader::ShaderFloat4* ligh
     light.eligible = contact.w > ContactEligibleThreshold;
     const uint32 flags = static_cast<uint32>(lightData[ContactLightFlagsRow].z + 0.5f);
     light.castsShadows = (flags & ForwardLightFlagShadows) != 0;
+    light.castsDynamicShadows = light.castsShadows && (flags & ForwardLightFlagMaskOnly) == 0;
     const shader::ShaderFloat4& direction = lightData[ContactLightDirectionRow];
     const uint32 kind = static_cast<uint32>(direction.w + 0.5f) % ForwardLightChannelScale;
     light.directional = kind == static_cast<uint32>(RenderLightKind::Directional);
@@ -206,11 +207,11 @@ bool ComputeContactShadowReference(const ContactShadowLight& light,
                 ContactMul(ContactVec4{p.x, p.y, p.z, 1.0}, inputs.translatedWorldToView).z;
             const double screenScale = orthographic ? 1.0 : inputs.clipToView.At(1, 1) * viewDepth;
             double rayLength = 0.0;
-            if (light.castsShadows && light.length != 0.0f) {
+            if (light.castsDynamicShadows && light.length != 0.0f) {
                 rayLength = light.length < 0.0f ? -light.length : light.length * screenScale;
             }
 
-            if (!light.castsShadows && surface.shadingModel == hair) {
+            if (!light.castsDynamicShadows && surface.shadingModel == hair) {
                 rayLength = ContactShadowHairScreenLength * screenScale;
             }
 

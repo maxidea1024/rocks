@@ -856,4 +856,38 @@ TEST(WorldIntegration_SkyDiffuseFollowsLighting) {
     }
 }
 
+// 구운 하늘 가림은 그림자를 드리우는 sky light에만 곱한다. 그림자를 바꾸면 값만 다시 보내고 장면은
+// 다시 찍지 않는다(30.6.9절).
+TEST(WorldIntegration_SkyShadowsFollowComponent) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    LitRenderRig rig(env);
+    REQUIRE((rig.Connect(true) && rig.scene.MakeAuthor()));
+    const AuthoredLevel source = rig.scene.Author(true);
+    const ObjectHandle light = rig.scene.AuthorLight<SkyLightComponent>(source);
+    REQUIRE(!light.IsNull());
+    const LightBakeKey key = rig.scene.AuthoredKey(light);
+    const auto setShadows = [&](bool cast) noexcept {
+        return IsTrue(rig.scene.world->With<SkyLightComponent>(
+            rig.scene.FindComponent(key), [cast](SkyLightComponent& component) noexcept {
+                return component.SetCastShadows(cast).IsOk();
+            }));
+    };
+    const ObjectHandle level = rig.Play(source, SpecOf(LitAId, 1),
+                                        [&](ObjectHandle) noexcept { return setShadows(false); });
+    REQUIRE(!level.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.skyLightChanged);
+    const render::RenderSkyLightDesc before = frame.packets[0].changes.skyLight;
+    CHECK((before.present && !before.castShadows));
+
+    REQUIRE(setShadows(true));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.skyLightChanged);
+    CHECK(frame.packets[0].changes.skyLight.castShadows);
+    CHECK(frame.packets[0].changes.skyLight.captureRevision == before.captureRevision);
+    REQUIRE(rig.subsystem->AttachConnection(nullptr));
+}
+
 } // namespace render_scene_static_lighting_tests
