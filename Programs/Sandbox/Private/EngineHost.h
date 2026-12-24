@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SandboxConversation.h"
 #include "SandboxShowcase.h"
 #include "SandboxSky.h"
 #include "ScreenHost.h"
@@ -56,6 +57,11 @@ struct EngineHostOptions {
     // UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md 53.7.5절 UH3e4). 글꼴이나 쿠킹의 견본이
     // 없어 열지 못하면 실행 실패다. hud가 참이어야 한다.
     bool inventory = false;
+    // HUD를 띄운 뒤 대화 견본을 연다(`--conversation=dialogue|chat|subtitles` — Docs/Design/
+    // UiToolkit/53-Ut6Completion/53.09-Uh4Design.ko.md 53.9.5절 18항). 첫 프레임 전에 열고,
+    // captureAfterHudReady가 있으면 HUD 표시줄이 준비된 프레임에 연다(패드 주입과 기준 프레임이
+    // 같다). 글꼴이나 쿠킹의 견본이 없으면 실행 실패다. hud가 참이어야 한다.
+    SandboxConversationKind conversation = SandboxConversationKind::None;
     // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장, 지형
     // 장면은 Docs/Design/Terrain 14.7.4절과 14.7.5절).
     SandboxShowcase showcase = SandboxShowcase::None;

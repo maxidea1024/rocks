@@ -83,9 +83,9 @@ SharedPtr<ui::TextShaper> SandboxFonts::Shaper() const noexcept {
     return state_ ? state_->shaper : SharedPtr<ui::TextShaper>{};
 }
 
-Result<void> SandboxFonts::BeginFrame(ui::Application& app) noexcept {
+Result<bool> SandboxFonts::BeginFrame(ui::Application& app) noexcept {
     if (!state_) {
-        return Result<void>::Success();
+        return Result<bool>::Success(false);
     }
 
     ui::FontText& text = state_->text;
@@ -96,7 +96,7 @@ Result<void> SandboxFonts::BeginFrame(ui::Application& app) noexcept {
     text.SetHangulWrapping(ui::ReadUiHangulWrapping());
     if (TextContextProvider* provider = DefaultTextContextProvider(); provider != nullptr) {
         if (auto set = text.SetCulture(provider->Acquire().Culture()); !set) {
-            return set;
+            return Result<bool>::Failure(set.Error());
         }
     }
 
@@ -104,9 +104,7 @@ Result<void> SandboxFonts::BeginFrame(ui::Application& app) noexcept {
         app.InvalidateTextShaping();
     }
 
-    // 게임 UI는 프레임마다 다시 그리므로 반영한 글리프가 있는지는 볼 필요가 없다.
-    auto pumped = text.PumpDistanceFields();
-    return pumped ? Result<void>::Success() : Result<void>::Failure(pumped.Error());
+    return text.PumpDistanceFields();
 }
 
 Result<void> SandboxFonts::Upload() noexcept {
@@ -126,8 +124,8 @@ SharedPtr<ui::TextShaper> SandboxFonts::Shaper() const noexcept {
     return {};
 }
 
-Result<void> SandboxFonts::BeginFrame(ui::Application&) noexcept {
-    return Result<void>::Success();
+Result<bool> SandboxFonts::BeginFrame(ui::Application&) noexcept {
+    return Result<bool>::Success(false);
 }
 
 Result<void> SandboxFonts::Upload() noexcept {

@@ -24,8 +24,11 @@ namespace rocks {
 
 class ObjectBatchPublish;
 class EditObservers;
+class NotifySuppression;
+struct NetApplyContext;
 class PreparedReferenceArray;
 class PreparedStructElements;
+class StringBuilderBase;
 struct BatchTargetCheck;
 struct BatchEdgeChange;
 
@@ -44,6 +47,11 @@ struct ScriptObjectAccess;
 template <class T>
 Result<void> SetPathMemberReference(PathCursor& cursor, ObjectRef<T>& field,
                                     ObjectHandle target) noexcept;
+
+// 살아 있는 객체의 참조 멤버 쓰기 단일 지점이다(정의는 Object/OwnedReference.h).
+template <class T>
+Result<void> SetOwnedReference(const RuntimeReferenceOwner& owner, ObjectRef<T>& field,
+                               ObjectHandle target) noexcept;
 
 } // namespace detail
 
@@ -230,6 +238,15 @@ public:
     //   String name(allocator);
     //   if (auto got = registry.GetName(access, socket, name); !got) { return got; }
     Result<void> GetName(const ObjectAccessContext&, ObjectHandle, String& out) const noexcept;
+
+    // 위와 같고 builder 뒤에 붙인다. 이름은 MaxNameComponentBytes를 넘지 않으므로, 그만큼 빈 자리가
+    // 있는 StringBuilder면 할당하지 않는다(할당 실패로 결과가 달라지면 안 되는 곳에 쓴다).
+    //
+    // 사용 예:
+    //   StringBuilder<MaxNameComponentBytes + 1> name(allocator);
+    //   if (auto got = registry.GetName(access, socket, name); !got) { return got; }
+    Result<void> GetName(const ObjectAccessContext&, ObjectHandle,
+                         StringBuilderBase& out) const noexcept;
 
     // handle의 객체 경로(outermost 아래 이름을 '.'로 이은 것, 대표 자식의 빈 이름은 건너뛴다 — 예:
     // 대표 에셋 아래 Body 아래 Socket = "Body.Socket")를 out 뒤에 붙인다. outermost와 대표 자식은
@@ -876,6 +893,38 @@ public:
     //   group.Value().End(); // health 구독자는 한 번 받는다
     Result<NotifyGroup> BeginNotifyGroup(const ObjectAccessContext& access) noexcept;
 
+    // 통지 묶음이 열려 있는지다. 통지의 순서를 스스로 정하는 쪽(복제의 받는 쪽)이 묶음 안에서
+    // 불리지 않았는지 볼 때 쓴다.
+    bool IsInNotifyGroup() const noexcept {
+        return notifyGroupDepth_ != 0;
+    }
+
+    // 받은 값의 변경 통지다(Docs/Design/GameNetworking 6.21절 — 복제의 받는 쪽만 쓴다). 구독자는
+    // 도는 동안 NetApplyContext::Current()로 context를 읽는다. 다른 모든 통지는 문맥을 None으로
+    // 가린다. 복제 표시를 세우지 않는다. id가 통지 대상이 아니거나 구독자가 없으면 아무것도 하지
+    // 않고 Success다. 통지 묶음이나 SuppressNotifications 안이면 Fatal이다(순서가 깨지거나
+    // 사라진다). 그 밖의 오류는 Notify와 같다.
+    Result<void> NotifyReplicated(const ObjectAccessContext& access, ObjectHandle object, Guid id,
+                                  const NetApplyContext& context) noexcept;
+
+    // 이 필드의 통지를 받는 구독이 있는지다(모든 대상을 받는 구독도 센다). 접근이 맞지 않거나 살아
+    // 있지 않은 객체면 거짓이다.
+    bool HasSubscribers(const ObjectAccessContext& access, ObjectHandle object,
+                        Guid id) const noexcept;
+
+    // 돌려준 것이 살아 있는 동안 통지를 내지 않는다(Docs/Design/GameNetworking 6.19절 — 받은 값을
+    // object의 필드 id에 쓰는 호출 하나만 덮는다). 쓴 쪽이 나중에 NotifyReplicated로 알린다. 그동안
+    // 이 필드가 아닌 통지가 나오면(원소의 생성자나 소멸자가 객체를 고친 것이다) 그것도 막고
+    // NotifySuppression이 센다. 구독자가 없는 객체의 것은 세지 못한다. 겹치거나 소유 스레드 밖이면
+    // Fatal이다.
+    //
+    // 사용 예:
+    //   auto quiet = registry.SuppressNotifications(access, object, fieldId);
+    //   WriteReceivedValue();
+    //   if (quiet.Unexpected() != 0) { ... }
+    NotifySuppression SuppressNotifications(const ObjectAccessContext& access, ObjectHandle object,
+                                            Guid id) noexcept;
+
     // 편집 관찰자 목록을 건다(Docs/Design/ChangeNotification.ko.md CN-D18 — Object/EditObjects.h,
     // 에디터 데이터 빌드의 편집 진입점이 쓴다). nullptr이면 뗀다. 목록은 걸린 동안 살아야 한다.
     // 소유 스레드에서 부른다(게임 빌드에도 자리는 있다 — 쓰는 곳이 없을 뿐이다).
@@ -1123,8 +1172,8 @@ private:
     friend ROCKS_OBJECTRUNTIME_API void detail::ReleaseEncodePin(ObjectRegistry*,
                                                                  ObjectHandle) noexcept;
     template <class T>
-    friend Result<void> detail::SetPathMemberReference(detail::PathCursor&, ObjectRef<T>&,
-                                                       ObjectHandle) noexcept;
+    friend Result<void> detail::SetOwnedReference(const RuntimeReferenceOwner&, ObjectRef<T>&,
+                                                  ObjectHandle) noexcept;
     friend struct detail::ObjectRegistryAccess;
     friend class detail::NetContainerBase;
     friend struct detail::ScriptObjectAccess;
@@ -1132,6 +1181,7 @@ private:
     friend class PreparedStructElements;
     friend class FieldWriteOperation;
     friend class NotifyGroup;
+    friend class NotifySuppression;
     friend class ObjectSlotHold;
 
     struct Slot;
@@ -1372,8 +1422,10 @@ private:
     Result<void> NotifyChecked(const ObjectAccessContext& access, ObjectHandle object,
                                Guid targetId, uint32 index) noexcept;
     // 복제 표시를 세우지 않는 NotifyChecked다(이미 세운 호출자용).
+    // replicated가 있으면 받은 값의 통지다. 구독자가 그 문맥을 본다.
     Result<void> NotifyUnmarked(const ObjectAccessContext& access, ObjectHandle object,
-                                Guid targetId, uint32 index) noexcept;
+                                Guid targetId, uint32 index,
+                                const NetApplyContext* replicated = nullptr) noexcept;
     // 복제 필드의 변경 표시다(ObjectRegistryNetDirty.cpp). 켠 객체를 다른 스레드가 쓰면 Fatal이다.
     void MarkNetWritten(ObjectHandle object, Guid field) noexcept;
     // 원소 단위 컨테이너 필드에 자기 자리를 알려 준다.
@@ -1519,7 +1571,7 @@ private:
                                            uint64 transaction) noexcept;
 
     // StructRefArray 원소 위치(detail::StructRefArrayAccess::Location)로 고르는 live 원소 참조
-    // 쓰기다. 경로 접근(B6)의 참조 멤버 쓰기 단일 지점 detail::SetPathMemberReference만 friend로
+    // 쓰기다. 형식을 모르는 쓰기의 단일 지점 detail::SetOwnedReference만 friend로
     // 부른다 — 경로 thunk는 원소를 고른 단계의 배열 타입을 모르고 위치만 들고 내려온다. 위조한
     // 위치를 공개 API로 받지 않으려고 private이다. 검사(owner Alive와 Borrow, 컨테이너가 owner
     // 저장소 안, index < Size(), field가 그 원소 블록 안 — 아니면 InvalidArgument), 대상 규칙,
@@ -1631,6 +1683,8 @@ private:
     ObjectHandle HandleOf(const Slot&) const noexcept;
     // 공개된 객체(Alive·DestroyRequested, cutoff 아님)의 슬롯이다. 아니면 StaleHandle·Destroyed다.
     Result<Slot*> FindPublishedLocked(ObjectHandle) const noexcept;
+    // handle의 이름을 잠금 안에서 out(MaxNameComponentBytes 이상)에 복사하고 byte 수를 돌려준다.
+    Result<usize> CopyName(const ObjectAccessContext&, ObjectHandle, Span<char> out) const noexcept;
     // FindPublishedLocked에 transaction(0이 아니면)의 공개 전 객체(생성자 실행 뒤, cutoff 아님)를
     // 더한다.
     Result<Slot*> FindVisibleLocked(ObjectHandle, uint64 transaction) const noexcept;
@@ -1855,6 +1909,8 @@ private:
     };
 
     uint32 notifyGroupDepth_ = 0;
+    // 살아 있는 SuppressNotifications다(소유 스레드만).
+    NotifySuppression* suppression_ = nullptr;
     // 편집 관찰자 목록, 진행 중인 Interactive 편집 수, undo 적용 중 표시다(CN-D18·CN-D27·CN-D28 —
     // 소유 스레드만).
     EditObservers* editObservers_ = nullptr;

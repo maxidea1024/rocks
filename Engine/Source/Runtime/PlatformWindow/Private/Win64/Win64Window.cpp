@@ -2,6 +2,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
+#include <Platform/AppLifecycle.h>
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
 #include <Platform/DynamicLibrary.h>
@@ -17,6 +18,7 @@
 #include "../Common/RawMouseDelta.h"
 #include "../Common/OsFileDragSession.h"
 #include "../Common/TextInputSession.h"
+#include "Win64Accessibility.h"
 #include "Win64FileDropTarget.h"
 #include "Win64TextServices.h"
 
@@ -373,7 +375,7 @@ class Win64Window final : public Window, private Win64FileDropHost {
 public:
     explicit Win64Window(Allocator& allocator) noexcept
         : customCursors_(allocator), allocator_(allocator), pending_(allocator),
-          textServices_(allocator, textInput_) {
+          textServices_(allocator, textInput_), accessibility_(allocator) {
     }
 
     ~Win64Window() override {
@@ -388,6 +390,7 @@ public:
         DisableOsFileDrag();
         // TSF 문서를 창보다 먼저 뗀다(창 문서 연결을 되돌린다).
         textServices_.Shutdown();
+        accessibility_.Shutdown();
         if (window_ != nullptr) {
             SetWindowLongPtrW(window_, GWLP_USERDATA, 0);
             DestroyWindow(window_);
@@ -852,6 +855,7 @@ public:
 
         width_ = desc.width;
         height_ = desc.height;
+        accessibility_.Attach(window_);
         // TSF 연결(Docs/Design/UiToolkit 22.13절). 실패하면 IME는 IMM만 쓴다. 입력기 바뀜은 OS 콜백
         // 안에서 오므로 표시만 하고 TakeEvents에서 문맥을 다시 붙인다.
         (void)textServices_.Initialize(window_,
@@ -1526,6 +1530,32 @@ public:
         return customFrame_ ? WindowFrame::Custom : WindowFrame::System;
     }
 
+    void SetAccessibilityEnabled(bool enabled) noexcept override {
+        AssertOwnerThread();
+        accessibility_.SetEnabled(enabled);
+    }
+
+    bool IsAccessibilityActive() const noexcept override {
+        AssertOwnerThread();
+        return accessibility_.IsActive();
+    }
+
+    void PublishAccessibility(UniquePtr<AccessibilitySnapshot> snapshot) noexcept override {
+        AssertOwnerThread();
+        accessibility_.Publish(Move(snapshot));
+    }
+
+    Result<void>
+    TakeAccessibilityRequests(Array<AccessibilityRequest>& requests) noexcept override {
+        AssertOwnerThread();
+        return accessibility_.TakeRequests(requests);
+    }
+
+    void AnnounceAccessibility(StringView text) noexcept override {
+        AssertOwnerThread();
+        accessibility_.Announce(text);
+    }
+
     Result<void> SetTitle(StringView text) noexcept override {
         wchar_t title[MaxTitleCharacters];
         if (!ToWide(text, title)) {
@@ -2184,6 +2214,12 @@ private:
         case WM_DROPFILES:
             HandleOsFileDrop(reinterpret_cast<HDROP>(wParam));
             return 0;
+        case WM_GETOBJECT: {
+            LRESULT answer = 0;
+            return accessibility_.HandleGetObject(wParam, lParam, answer)
+                       ? answer
+                       : DefWindowProcW(window_, message, wParam, lParam);
+        }
         case WM_NCCALCSIZE:
             // 직접 그린 창은 창 전체가 client다. 최대화 중에는 OS가 화면 밖으로 내미는 테두리
             // 두께만큼 안으로 들인다(UE WindowsApplication.cpp 2490–2520행).
@@ -2363,6 +2399,11 @@ private:
                 liveResizing_ = false;
             }
 
+            return 0;
+        case WM_ACTIVATEAPP:
+            // 앱의 모든 창에 온다. 같은 상태는 큐가 거른다.
+            PostAppLifecycleEvent(wParam != FALSE ? AppLifecycleEvent::Activated
+                                                  : AppLifecycleEvent::Deactivated);
             return 0;
         case WM_SETFOCUS:
             focused_ = true;
@@ -2826,6 +2867,8 @@ private:
     TextInputSession textInput_;
     // TSF 연결이다(22.13절 — textInput_ 뒤에 둔다: 그 기록 세션을 쓴다).
     Win64TextServices textServices_;
+    // UI Automation 연결이다(Docs/Design/UiToolkit 53.14절).
+    Win64Accessibility accessibility_;
     // TSF 기록이 넘쳤다(다음 ProcessTextInput이 TSF 조합을 끝낸다).
     bool textServicesOverflowed_ = false;
     // 활성 입력기 종류가 바뀌었다(다음 TakeEvents가 문맥을 다시 붙인다).
@@ -3131,6 +3174,14 @@ void WakeMessageWait() noexcept {
         // 빈 메시지 하나로 대기를 푼다(다음 PumpMessages가 버린다).
         (void)PostThreadMessageW(static_cast<DWORD>(thread), WM_NULL, 0, 0);
     }
+}
+
+bool IsApplicationForeground() noexcept {
+    // 포커스가 옮겨 가는 동안은 앞 창이 없을 수 있다. 그때는 앞이 아니다.
+    const HWND window = GetForegroundWindow();
+    DWORD process = 0;
+    return window != nullptr && GetWindowThreadProcessId(window, &process) != 0 &&
+           process == GetCurrentProcessId();
 }
 
 bool EnableHighDpiAwareness() noexcept {

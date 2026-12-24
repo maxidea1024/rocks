@@ -21,4 +21,8 @@ Result<void> MenuSeparator::OnPaint(PaintList& list, int32 layer) const noexcept
                             LinearColor{1, 1, 1, 1}, layer);
 }
 
+AccessibleRole MenuSeparator::GetAccessibleRole() const noexcept {
+    return AccessibleRole::Separator;
+}
+
 } // namespace rocks::ui

@@ -52,12 +52,12 @@
 | 모듈 | 그룹 | 내용 | 의존(주요) |
 |---|---|---|---|
 | `PlumeVm` | Runtime | 바이트코드 형식·해석기·로드 시 검증·외부 함수 결합 | Core |
-| `Plume` | Runtime | 자산 타입(쿠킹 형식 포함), 타입 등록표, 매개변수 저장소, 입자 데이터셋, 시뮬레이션(월드 관리자는 제외한 인스턴스·묶음·이미터), 데이터 포트 틀과 World 무관 포트, 규모 판정 계산, 효과 채널 데이터 | Core, ObjectRuntime, AssetRuntime, CurveAssets, PlumeVm |
+| `Plume` | Runtime | 자산 타입(쿠킹 형식 포함), 타입 등록표, 매개변수 저장소, 입자 데이터셋, 시뮬레이션(월드 관리자는 제외한 인스턴스·묶음·이미터), 데이터 포트 틀과 World 무관 포트, 규모 판정 계산, 효과 채널 데이터 | Core, ObjectRuntime, AssetRuntime, CurveAssets, PlumeVm, Material(렌더러 머티리얼 참조 — PUD199), Mesh(메시 렌더러 정적 메시 참조 — PUD216) |
 | `PlumeRender` | ClientOnly | GPU 시뮬레이션 실행기, 렌더러 장면 표현(sprite·ribbon·mesh·light·decal·volume), 정점 입력, 정렬·간접 인자, readback, 렌더 쪽 포트 프록시 | Plume, Renderer, RenderGraph, RenderBase, Material, MaterialRuntime, ShaderCore |
 | `EnginePlume` | Runtime | `EffectComponent`, `PlumeWorldSubsystem`, 풀, cull proxy, World·물리·메시·애니메이션 포트, 효과 채널 처리기, Sparks 노출, 장면 연결 interface `PlumeSceneBridge` | Plume, World, WorldIntegration, Physics, Animation, EngineAudio |
 | `PlumeSchema` | Runtime(편집 데이터) | 스크립트 그래프 노드 종류·핀 타입·연산 목록(NodeGraph 도메인 schema) | NodeGraph, Plume |
 | `PlumeCompiler` | Developer | 스택 합성, 매개변수 맵 이력, static 해석, typed IR, VM 백엔드, HLSL 백엔드, 속성 다듬기, 컴파일 키 | PlumeSchema, Plume, PlumeVm, ShaderCompiler, NodeGraphTools |
-| `PlumeCook` | Developer | 쿠킹 처리기(시스템 단위 컴파일 결과·셰이더·즉시 상수 굽기·플랫폼 거르기), commandlet(18.11절 표) | PlumeCompiler, AssetCooker |
+| `PlumeCook` | Developer | 쿠킹 처리기(시스템 단위 컴파일 결과·셰이더·즉시 상수 굽기·플랫폼 거르기, 이미터·시스템 패키지 cutout 굽기 — 10.13절), commandlet(18.11절 표) | PlumeCompiler, AssetCooker, Plume, Texture, RenderBase(`LcgFractionStream`) |
 | `EditorPlume` | Editor | 자산 편집기 전부(15–18장), ViewModel, 미리보기, 디버거 화면 | EditorFramework, EditorBackend, GraphView, Inspector, ToolElements, EditorCurve, PlumeCompiler |
 
 셰이더는 `Engine/Shaders/Private/Plume/`(`.rsf` 진입·`.rsh` 공용, EngineShaders 3장 규칙)에 둔다. 영역 이름은 EngineShaders 표에 "A36 Plume"으로 더한다(PUR3).

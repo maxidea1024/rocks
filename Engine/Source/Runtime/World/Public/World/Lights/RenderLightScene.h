@@ -38,6 +38,12 @@ public:
     // 색·세기·반경 등 값이 바뀌었다(id를 유지한 채 프레임 끝에 한 번 다시 읽는다). 모르는 handle은
     // 무동작이다.
     virtual void MarkLightValuesDirty(SlotHandle light) noexcept = 0;
+
+    // 반사 capture를 다시 찍으라는 요청이다(Renderer 53.9절 — 값이 같아도 찍는다).
+    // immediate는 프레임 예산과 상관없이 찍고, smoothBlend는 옛 내용에서 새 내용으로 서서히
+    // 바꾼다. 모르는 handle과 반사 capture가 아닌 항목은 무동작이다.
+    virtual void RefreshReflectionCapture(SlotHandle capture, bool immediate,
+                                          bool smoothBlend) noexcept = 0;
 };
 
 } // namespace rocks

@@ -50,6 +50,11 @@ void RichText::ForEachVisibleCluster(Visit&& visit) const noexcept {
     const auto one = [&](usize row, usize index, float shift) noexcept -> bool {
         const text::TextLine& line = lines[row];
         const text::VisualCluster& cluster = visual[line.firstVisual + index];
+        // 아직 드러나지 않은 글자는 건너뛴다(53.9.4절).
+        if (!label_->IsClusterRevealed(cluster.logicalIndex)) {
+            return true;
+        }
+
         const float x = cluster.x + shift;
         return visit(cluster.logicalIndex,
                      Box2<float>({x, line.y}, {x + cluster.advance, line.y + line.height}));
@@ -309,7 +314,7 @@ Result<void> RichText::ActivateLink(usize index) noexcept {
 
 Result<void> RichText::InstallToolTip() noexcept {
     // 툴팁 칸은 늘 단다 — href 툴팁을 꺼도 잘린 글자의 전체 글자 툴팁은 남는다(27.9절).
-    return SetToolTipFactory(
+    return SetOwnToolTipFactory(
         ToolTipFactory::CreateLambda([this]() noexcept { return MakeLinkToolTip(); }));
 }
 
@@ -344,7 +349,8 @@ Result<SharedPtr<Element>> RichText::MakeLinkToolTip() noexcept {
 }
 
 Result<SharedPtr<Element>> RichText::MakeFullTextToolTip() noexcept {
-    if (!label_ || !shaper_ || !label_->IsTruncated()) {
+    // 드러내는 중에는 남은 글자가 툴팁으로 먼저 보이지 않게 만들지 않는다(53.9.4절).
+    if (!label_ || !shaper_ || !label_->IsTruncated() || label_->IsPartlyRevealed()) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
@@ -363,6 +369,9 @@ Result<SharedPtr<Element>> RichText::MakeFullTextToolTip() noexcept {
     TextStyle style = style_;
     style.color = tipStyle.text.color;
     auto made = full.Initialize(style);
+    // 태그 없는 글자는 툴팁 글자색이다(위 style과 같다).
+    full.baseRun_ = baseRun_;
+    full.baseRun_.color = {};
     if (made) {
         full.Styles().Clear();
         made = full.Styles().AddAll(styles_);

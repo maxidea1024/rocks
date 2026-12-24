@@ -723,6 +723,10 @@ TEST(UiWorld_GameViewportPlayersGetLayersAndLeaveCleanly) {
     const ObjectHandle first = fixture.Player(0);
     REQUIRE(!first.IsNull());
 
+    // 게임 화면이 물려주는 전경색은 흰색이다(편집기 창과 달리 테마를 따르지 않는다 — 53.16.2절).
+    CHECK((fixture.viewport.App().GetForegroundColor() ==
+           ui::ColorRef::Specified(LinearColor{1, 1, 1, 1})));
+
     // 첫 LocalPlayer는 Attach 전에 생겼다.
     REQUIRE(subsystem->Attach(fixture.viewport));
     CHECK(fixture.viewport.PlayerLayerCount() == 1);
@@ -3404,11 +3408,8 @@ TEST(UiWorld_ActionBarFollowsScreenActions) {
         REQUIRE(ActionBarClick(fixture, bar.Value(), 2));
         CHECK(ActionBarScreenCount(fixture, stack.Value()) == 0);
         REQUIRE(subsystem->RemoveWidget(hud.Handle()));
-        // 다시 만들기로 뗀 entry·뒤로 간 화면·뗀 HUD UserWidget의 해체는 다음 UI frame에
-        // 돈다(21.4절 미룬 해체 — 대기열이 RootRef를 쥔다). 시험은 frame을 더 돌리지 않으므로 지금
-        // 돌린다.
-        CHECK(fixture.viewport.App().PendingTeardownCount() > 0);
-        (void)fixture.viewport.App().RunDeferredTeardown();
+        // HUD를 떼는 것은 명시 해제라 뒤로 간 화면까지 바로 해체한다(21.4절 — 미룬 해체가 없다).
+        CHECK(fixture.viewport.App().PendingTeardownCount() == 0);
     }
 
     // 단추 클래스가 없으면 빈 표시줄이다(Error 한 번).

@@ -121,6 +121,15 @@ graphics::PipelineBindingNames VolumetricCloudComposeBindingNames() noexcept {
     return names;
 }
 
+// 구름 위 공중 원근 PS가 불투명 그림자(53.6절)에 읽는 광원 데이터 buffer view 이름이다.
+constexpr uint32 VolumetricCloudAerialLightDataSlot = 0;
+
+graphics::PipelineBindingNames VolumetricCloudAerialBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[VolumetricCloudAerialLightDataSlot] = "opaqueShadowLightData";
+    return names;
+}
+
 // 합성 파라미터(1표본 판 또는 표본별 판 — 같은 멤버 이름, 44.5f절 VC6g)를 채운다. parameters가
 // null(할당 실패)이면 null을 돌려준다.
 // cloudSecondary는 min/max 합성(44.5g절 VC8c)만 읽는다(아니면 null).
@@ -191,7 +200,8 @@ Result<GraphTexture> AddVolumetricCloudHighQualityPass(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
     const VolumetricCloudShaders& opened, const FullscreenPixelShader& pixel,
     const VolumetricCloudHighQualityInputs& inputs, const void* parameters,
-    GraphPassAccesses& accesses, TraceScopeName& name, const char* what) noexcept {
+    GraphPassAccesses& accesses, TraceScopeName& name, const char* what,
+    const graphics::PipelineBindingNames& names = {}) noexcept {
     using ResultType = Result<GraphTexture>;
     const bool sceneOutput = !inputs.sceneColor.IsNull();
     auto request = FullscreenPipelineRequest(
@@ -202,6 +212,7 @@ Result<GraphTexture> AddVolumetricCloudHighQualityPass(
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
+    pipeline.state.bindings = names;
     if (sceneOutput) {
         // 직접 배치 추적과 같은 섞기다(UE BF_One·BF_SourceAlpha, 알파 BF_Zero·BF_SourceAlpha).
         graphics::ColorTargetBlend blend;
@@ -556,7 +567,7 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
             allocator, shaders, slots, opened.vertexEntry,
             VolumetricCloudAerialPerspectivePixelType,
             shader::ShaderParameterLayoutOf<VolumetricCloudAerialPerspectiveParameters>(),
-            "aerial perspective", opened.aerialPerspective);
+            "aerial perspective", opened.aerialPerspective, VolumetricCloudAerialBindingNames());
         !built) {
         return built;
     }
@@ -1068,7 +1079,8 @@ Result<GraphTexture> AddVolumetricCloudAerialPerspectivePass(
     if (!VolumetricCloudHighQualityInputsUsable(opened, inputs) ||
         resources.transmittanceLut.IsNull() || resources.multiScatteringLut.IsNull() ||
         resources.cloudShadowMaps[0].IsNull() || resources.cloudShadowMaps[1].IsNull() ||
-        resources.cloudSkyAoMap.IsNull()) {
+        resources.cloudSkyAoMap.IsNull() || resources.opaqueLightData.IsNull() ||
+        resources.opaqueShadowAtlas.IsNull()) {
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1081,8 +1093,12 @@ Result<GraphTexture> AddVolumetricCloudAerialPerspectivePass(
         parameters->multiScatteringLut.texture = resources.multiScatteringLut;
         FillCloudShadowMapResources(resources.cloudShadowMaps, parameters->cloudShadowMaps);
         FillCloudSkyAoMapResource(resources.cloudSkyAoMap, parameters->cloudSkyAoMap);
+        parameters->opaqueShadowLightData.view = resources.opaqueLightData;
+        parameters->opaqueShadowAtlas.texture = resources.opaqueShadowAtlas;
         accesses.Texture(resources.transmittanceLut, graphics::ResourceAccess::SrvGraphics)
-            .Texture(resources.multiScatteringLut, graphics::ResourceAccess::SrvGraphics);
+            .Texture(resources.multiScatteringLut, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(resources.opaqueLightData, graphics::ResourceAccess::SrvGraphics)
+            .Texture(resources.opaqueShadowAtlas, graphics::ResourceAccess::SrvGraphics);
         AddCloudShadowMapAccesses(resources.cloudShadowMaps, graphics::ResourceAccess::SrvGraphics,
                                   accesses);
         AddCloudSkyAoMapAccess(resources.cloudShadowMaps, resources.cloudSkyAoMap,
@@ -1091,7 +1107,8 @@ Result<GraphTexture> AddVolumetricCloudAerialPerspectivePass(
 
     return AddVolumetricCloudHighQualityPass(
         graph, cache, shaders, opened, opened.aerialPerspective, inputs, parameters, accesses,
-        VolumetricCloudAerialPerspectivePassName, "VolumetricCloudAerialPerspective");
+        VolumetricCloudAerialPerspectivePassName, "VolumetricCloudAerialPerspective",
+        VolumetricCloudAerialBindingNames());
 }
 
 Result<GraphTexture>

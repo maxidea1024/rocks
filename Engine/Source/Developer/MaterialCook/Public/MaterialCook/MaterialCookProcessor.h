@@ -53,6 +53,13 @@ public:
         formats_ = formats;
     }
 
+    // 쿠킹 렌더 경로(ShaderRenderPathBits — CookRenderPathBits)다. 표면 저장 방식을 정하므로 설정
+    // 키에 들어간다(LayeredSurface 8.4절). RegisterMaterialCookProcessor가 테이블의 쿠킹 규칙에서
+    // 채운다.
+    void SetRenderPaths(uint32 renderPaths) noexcept {
+        renderPaths_ = renderPaths;
+    }
+
     // 실행 안 셰이더 묶음 테이블이다(null이면 너겟만 — 12.8절 MS3d4). 처리기가 만든 Record를
     // (AssetId, cookKey)로 넣는다.
     void SetBundleTable(MaterialShaderBundleTable* table) noexcept {
@@ -136,6 +143,7 @@ private:
 
     Allocator* allocator_;
     Span<const shader::ShaderFormatFacts> formats_;
+    uint32 renderPaths_ = shader::ShaderRenderPathForwardPlus;
     const material::MaterialAttributeTable* attributes_;
     MaterialShaderBundleTable* bundleTable_ = nullptr;
     // 아래 네 칸을 지킨다. lock 순서는 라이브러리 구독 lock → 이 lock → 라이브러리 lock이다.
@@ -148,8 +156,9 @@ private:
     material::MaterialNodeLibraryListener nodesListener_;
 };
 
-// 쿠킹 처리기 등록이다(state = MaterialCookProcessor*, 명령 동안 산다). 오류: null state
-// InvalidArgument, CookProcessorTable::Register의 오류.
+// 쿠킹 처리기 등록이다(state = MaterialCookProcessor*, 명령 동안 산다). 표에 쿠킹 규칙이 있으면
+// (CookProcessorTable::SetSettings) 처리기의 렌더 경로를 그 값으로 바꾼다. 오류: null state와
+// 잘못된 renderPaths InvalidArgument, CookProcessorTable::Register의 오류.
 ROCKS_MATERIALCOOK_API Result<void>
 RegisterMaterialCookProcessor(void* state, CookProcessorTable& table) noexcept;
 

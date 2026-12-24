@@ -329,6 +329,8 @@ TEST(StaticLighting_LevelLightingDataValidateRejectsHeaderAndInstances) {
     CheckCorrupt([](LevelLightingData& data) { data.formatVersion = 1; });
     // 판 2는 지문 정의 버전과 구운 Level 목록이 없다(14.9.10절).
     CheckCorrupt([](LevelLightingData& data) { data.formatVersion = 2; });
+    // 판 3은 인스턴스 항목의 주인이 없다.
+    CheckCorrupt([](LevelLightingData& data) { data.formatVersion = 3; });
 #if ROCKS_WITH_EDITOR_DATA
     // 실제로 쓴 백엔드만 담는다(Auto·범위 밖 거부), 등급도 범위 안이어야 한다.
     CheckCorrupt([](LevelLightingData& data) { data.bakedBackend = LightBakeBackend::Auto; });

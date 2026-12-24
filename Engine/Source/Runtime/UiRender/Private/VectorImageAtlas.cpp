@@ -12,6 +12,7 @@
 #include <Platform/File.h>
 #include <RasterCodec/RasterDistanceField.h>
 #include <TextLayout/FontAtlas.h>
+#include <TraceCapture/TraceCounter.h>
 
 #include "RocksNanoSvg.h"
 
@@ -22,6 +23,10 @@ namespace {
 
 // RGBA 화소 byte 수다.
 constexpr uint32 RgbaBytes = 4;
+
+// 살아 있는 모든 벡터 이미지 atlas의 페이지(단독 텍스처 포함)
+// 합이다(Docs/Design/UiToolkit 53.10.4절 4항).
+TraceCounter VectorPages{"ui.atlas.vector_pages", TraceCounterKind::Integer};
 
 // 키 경로 확장자다.
 constexpr StringView SvgExtension = ".svg";
@@ -499,6 +504,7 @@ Result<usize> VectorImageAtlas::State::AddPage(UiRenderer& renderer, Page&& entr
         return Result<usize>::Failure(pushed.Error());
     }
 
+    VectorPages.Add(1);
     return Result<usize>::Success(pages.Size() - 1);
 }
 
@@ -806,6 +812,7 @@ void VectorImageAtlas::ReleasePages() noexcept {
         renderer_.ReleaseTexture(page.slot);
     }
 
+    VectorPages.Add(-static_cast<int64>(state_->pages.Size()));
     state_->pages.Clear();
 }
 

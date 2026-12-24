@@ -1,6 +1,7 @@
 // Component 등록 hook 짝 시험이다(Docs/Design/EngineRuntime 17.8절 — UE PostRegisterAllComponents·
 // UnregisterAllComponents, 지형 TN2c1 요청): 게임 World와 편집 World의 순서, 등록 안 파괴는 둘 다
 // 없음, hook 안 파괴, 나중에 더한·따로 파괴한 Component에는 없음, hook이 보는 Spawn Transform.
+#include <Base/InitializerList.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -272,26 +273,18 @@ TEST(WorldRegistrationHooks_GameWorldShutdownCallsUnregistering) {
     CHECK(RegistrationHookEventsAre(destroyed));
 }
 
-// 편집 World의 등록 hook은 Spawn Transform 뒤라 옮긴 위치를 본다(UE PostSpawnInitialize). 게임
-// World는 Spawn Transform을 Actor OnAwake 뒤에 쓰므로(17.3절) PreAwake 전의 hook은 옮기기 전
-// 위치를 본다.
+// 등록 hook은 이미 있던 root가 Spawn Transform을 받은 뒤라 옮긴 위치를 본다(17.3절 ERD196 — UE
+// PostSpawnInitialize).
 TEST(WorldRegistrationHooks_SpawnTransformOrder) {
     const Transform at(Quatd::Identity(), Vec3d(RegistrationHookSpawnX, 0.0, 0.0), Vec3d::One());
-    {
-        RegistrationHookWorld fixture(WorldKind::Editor);
+    for (const WorldKind kind : {WorldKind::Editor, WorldKind::Game}) {
+        RegistrationHookWorld fixture(kind);
         REQUIRE(fixture.Ready());
         auto seen = fixture.SpawnPlacedAt(at);
         REQUIRE(seen);
         CHECK(seen.Value() == Vec3d(RegistrationHookSpawnX, 0.0, 0.0));
         REQUIRE(fixture.world->Shutdown());
     }
-
-    RegistrationHookWorld fixture(WorldKind::Game);
-    REQUIRE(fixture.Ready());
-    auto seen = fixture.SpawnPlacedAt(at);
-    REQUIRE(seen);
-    CHECK(seen.Value() == Vec3d::Zero());
-    REQUIRE(fixture.world->Shutdown());
 }
 
 // Component OnRegister 안에서 Actor 파괴가 요청되면 등록 hook도 해제 hook도 없다(Component

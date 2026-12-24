@@ -101,6 +101,12 @@ struct ActorBatch {
     // 구간(groups)마다 구움·바깥 부착·원자 hook, 클러스터 소속은 실제 소속 질의로 적는다.
     bool spawned = false;
     bool inspectMembership = false;
+    // 레벨이 준 Actor들이다(레벨 본문이나 배치 prefab — ActorRecord::fromLevel).
+    bool fromLevel = false;
+    // 복제로 받은 Actor들이다(ActorAdoptOptions::received).
+    bool received = false;
+    // Entity ID가 이번 spawn에 새로 낸 난수에서 왔다(ActorAdoptOptions::freshIds).
+    bool freshIds = false;
     Span<const Guid> entityIds;
     Span<const ActorAdoptGroup> groups;
     // Actor마다 앵커 frame이다(ActorAdoptOptions::rootFrames — 비면 모두 항등).

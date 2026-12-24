@@ -38,7 +38,7 @@ constinit NetStat StatReplRecordsSent{
 
 constinit NetStat StatReplOversize{
     "net.repl.oversize", NetStatKind::Counter, NetStatScope::Host,
-    NetStatAlways,       NetStatUnit::Count,   "Object records not sent, larger than a packet"};
+    NetStatAlways,       NetStatUnit::Count,   "Object records not sent, larger than a message"};
 
 constinit NetStat StatReplSlotsAwaitingReuse{"net.repl.slots_awaiting_reuse",
                                              NetStatKind::Gauge,
@@ -60,6 +60,11 @@ constinit NetStat StatReplCreateReplaced{
     NetStatScope::Host,         NetStatAlways,
     NetStatUnit::Count,         "Received creates that replaced a live object"};
 
+constinit NetStat StatReplDestroyIgnored{
+    "net.repl.destroy_ignored", NetStatKind::Counter,
+    NetStatScope::Host,         NetStatAlways,
+    NetStatUnit::Count,         "Received destroys of objects that wait to be kept"};
+
 constinit NetStat StatReplDestroyUnknown{
     "net.repl.destroy_unknown", NetStatKind::Counter,
     NetStatScope::Host,         NetStatAlways,
@@ -80,14 +85,129 @@ constinit NetStat StatReplApplyRejected{
     NetStatScope::Host,        NetStatAlways,
     NetStatUnit::Count,        "Received values the object did not take"};
 
+constinit NetStat StatReplApplyDropped{
+    "net.repl.apply_dropped", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Received changes for objects the game destroyed here"};
+
+constinit NetStat StatReplEntriesSkipped{
+    "net.repl.entries_skipped",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Received elements over the container limit, taken when sent again"};
+
+constinit NetStat StatReplInitialOverwritten{
+    "net.repl.initial_overwritten",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "First received values that the new object overwrote, written again"};
+
+constinit NetStat StatReplSuppressedNotifications{
+    "net.repl.suppressed_notifications",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Notifications lost because code changed an object while a received value was written"};
+
+constinit NetStat StatReplFinishFailed{
+    "net.repl.finish_failed", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Received objects and subobjects that failed to start"};
+
+constinit NetStat StatReplPreviousLost{
+    "net.repl.previous_lost", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Received values whose previous value could not be copied"};
+
+constinit NetStat StatReplLargeRecords{
+    "net.repl.large_records", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Object records sent as a reliable message, larger than a packet"};
+
+constinit NetStat StatReplLargeWaiting{
+    "net.repl.large_waiting", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Times a large record waited for room in the message queue"};
+
+constinit NetStat StatReplDeferred{
+    "net.repl.deferred", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,       NetStatUnit::Count,   "Fields and large records put off, out of memory"};
+
+constinit NetStat StatReplDetached{
+    "net.repl.detached", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,       NetStatUnit::Count,   "Objects kept after their replication stopped"};
+
+constinit NetStat StatReplDetachedUnfinished{"net.repl.detached_unfinished",
+                                             NetStatKind::Counter,
+                                             NetStatScope::Host,
+                                             NetStatAlways,
+                                             NetStatUnit::Count,
+                                             "Objects kept without their last received values"};
+
+constinit NetStat StatReplChecksumMismatch{
+    "net.repl.checksum_mismatch", NetStatKind::Counter,
+    NetStatScope::Host,           NetStatAlways,
+    NetStatUnit::Count,           "Objects whose received state differs from the sent state"};
+
+constinit NetStat StatReplTokens{"net.repl.tokens",  NetStatKind::Gauge,
+                                 NetStatScope::Host, NetStatAlways,
+                                 NetStatUnit::Count, "Names, assets and classes with a number"};
+
+constinit NetStat StatReplTokenBytes{
+    "net.repl.token_bytes", NetStatKind::Counter,
+    NetStatScope::Host,     NetStatAlways,
+    NetStatUnit::Bytes,     "Bytes sent as names, assets and classes instead of numbers"};
+
+constinit NetStat StatReplTokensFull{
+    "net.repl.tokens_full", NetStatKind::Counter,
+    NetStatScope::Host,     NetStatAlways,
+    NetStatUnit::Count,     "Names, assets and classes sent without a number, table full"};
+
+constinit NetStat StatReplUnresolvedRefs{
+    "net.repl.unresolved_refs", NetStatKind::Gauge,
+    NetStatScope::Host,         NetStatAlways,
+    NetStatUnit::Count,         "Received references whose object does not exist here"};
+
 Result<void> TryRegisterNetReplicationStats() noexcept {
-    NetStat* const stats[] = {
-        &StatQuantizeClamped,        &StatQuantizeRejected,   &StatReplObjects,
-        &StatReplDirtyObjects,       &StatReplQuantized,      &StatReplUnchanged,
-        &StatReplMissedDirty,        &StatReplRecordsSent,    &StatReplOversize,
-        &StatReplSlotsAwaitingReuse, &StatReplCreated,        &StatReplDestroyed,
-        &StatReplCreateReplaced,     &StatReplDestroyUnknown, &StatReplEpochSkipped,
-        &StatReplApplyRetry,         &StatReplApplyRejected};
+    NetStat* const stats[] = {&StatQuantizeClamped,
+                              &StatQuantizeRejected,
+                              &StatReplObjects,
+                              &StatReplDirtyObjects,
+                              &StatReplQuantized,
+                              &StatReplUnchanged,
+                              &StatReplMissedDirty,
+                              &StatReplRecordsSent,
+                              &StatReplOversize,
+                              &StatReplSlotsAwaitingReuse,
+                              &StatReplCreated,
+                              &StatReplDestroyed,
+                              &StatReplCreateReplaced,
+                              &StatReplDestroyUnknown,
+                              &StatReplDestroyIgnored,
+                              &StatReplEpochSkipped,
+                              &StatReplApplyRetry,
+                              &StatReplApplyRejected,
+                              &StatReplLargeRecords,
+                              &StatReplDetached,
+                              &StatReplChecksumMismatch,
+                              &StatReplTokens,
+                              &StatReplTokenBytes,
+                              &StatReplTokensFull,
+                              &StatReplUnresolvedRefs,
+                              &StatReplLargeWaiting,
+                              &StatReplDeferred,
+                              &StatReplApplyDropped,
+                              &StatReplEntriesSkipped,
+                              &StatReplDetachedUnfinished,
+                              &StatReplInitialOverwritten,
+                              &StatReplSuppressedNotifications,
+                              &StatReplFinishFailed,
+                              &StatReplPreviousLost};
     return NetStatRegistry::TryRegister(stats);
 }
 

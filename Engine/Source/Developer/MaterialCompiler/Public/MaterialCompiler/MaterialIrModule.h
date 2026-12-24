@@ -11,6 +11,7 @@
 #include <MaterialCompiler/MaterialIrCustomOutput.h>
 #include <MaterialCompiler/MaterialIrCustomTable.h>
 #include <MaterialCompiler/MaterialIrDefine.h>
+#include <MaterialCompiler/MaterialIrLayeredSurface.h>
 #include <MaterialCompiler/MaterialIrTextPool.h>
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialContextValue.h>
@@ -41,11 +42,14 @@ enum class IrEntry : uint8 {
     Normal = 8,
     // 정점 빈도 custom 출력과 그 이전 프레임 값이다(6.11절 MS2d3 — FirstPersonOutput).
     CustomOutputVertex = 9,
-    CustomOutputVertexPrevious = 10
+    CustomOutputVertexPrevious = 10,
+    // closure 여럿으로 내보낸 표면의 값이다(LayeredSurface 8.9절 — EvaluateMaterialLayeredClosures,
+    // 픽셀). slot은 셰이더 구조체 LayeredMaterialClosures의 칸이다(예: "items[0].roughness").
+    LayeredSurface = 11
 };
 
 // 진입점 수다(마지막 값 + 1).
-inline constexpr uint32 IrEntryCount = 11;
+inline constexpr uint32 IrEntryCount = 12;
 
 // 진입점 결과 칸 하나다. slot은 출력 핀 키(예: "WorldPositionOffset")나 사용자 출력의
 // "<이름><번호>"다. 한 모듈 안에서 (entry, slot)은 유일하다. 모듈의 결과는 모듈이 갖는 글을
@@ -150,6 +154,14 @@ public:
         decalWrites_ = mask;
     }
 
+    // closure 여럿으로 내보낸 표면의 모양이다(LayeredSurface 8.9절). closureCount 0이면 없다.
+    const IrLayeredSurface& LayeredSurface() const noexcept {
+        return layered_;
+    }
+
+    // 모양을 두고 IR hash에 섞는다(BuildIrModule 뒤에 부른다).
+    void SetLayeredSurface(const IrLayeredSurface& layered) noexcept;
+
     // 진입점에서 닿는 Custom HLSL 함수다(6.13절 MS2f5 — 처음 닿은 값 순서, CustomCall 즉시값 [0]이
     // 이 번호다).
     const IrCustomTable& CustomFunctions() const noexcept {
@@ -211,6 +223,7 @@ public:
         hash_ = ContentHash{};
         shadingModels_ = 0;
         decalWrites_ = 0;
+        layered_ = IrLayeredSurface{};
         for (MaterialContextFeatureMask& features : entryFeatures_) {
             features = NoMaterialContextFeatures;
         }
@@ -237,6 +250,7 @@ private:
     ContentHash hash_{};
     uint32 shadingModels_ = 0;
     uint8 decalWrites_ = 0;
+    IrLayeredSurface layered_{};
     MaterialContextFeatureMask entryFeatures_[IrEntryCount] = {};
     MaterialCapabilityTier requiredTier_ = MaterialCapabilityTier::Mobile;
     uint32 interpolantComponents_ = 0;

@@ -9,6 +9,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/Transform.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Time/GameClock.h>
 #include <Core/Traits.h>
@@ -25,7 +26,7 @@
 #include <World/ActorNoise.h>
 #include <World/ActorRegeneration.h>
 #include <World/ComponentAnchorFrame.h>
-#include <World/ActorPlayObserver.h>
+#include <World/ActorObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
 #include <World/Streaming/StreamingBlockScope.h>
 #include <World/Streaming/WorldStreamingMode.h>
@@ -51,6 +52,8 @@ class ObjectSlotHold;
 class WorldCreationPermit;
 class PhysicsScene;
 class NavigationSystem;
+class WorldSaveSource;
+struct SpawnedPrefabInstance;
 class BodyMaterialResolver;
 class ScriptObjectHost;
 class IStreamingSourceProvider;
@@ -105,6 +108,12 @@ public:
 
     // 참이면 pause 중에도 unscaled delta로 OnTick을 받는다(UE IsTickableWhenPaused).
     virtual bool TickWhenPaused() const noexcept {
+        return false;
+    }
+
+    // 참이면 Tick하지 않는 편집 World에서도 UpdateEditorFrame마다 OnTick을 받는다(IsTickable도
+    // 참이어야 한다 — UE IsTickableInEditor, 16장 ERD202).
+    virtual bool TickInEditor() const noexcept {
         return false;
     }
 
@@ -228,10 +237,19 @@ struct SpawnParams {
     // 소속 Level이다. null이면 영구 Level이다. 파괴 대기 중인 Level이면 Spawn이 Destroyed로
     // 실패한다.
     ObjectHandle level;
-    // hasTransform이면 FinishSpawning이 root SceneComponent의 상대 Transform으로 쓴다(root에 부모가
-    // 없으면 월드 Transform — UE SpawnTransform, 17.3절). root가 없으면 무시한다.
+    // hasTransform이면 FinishSpawning이 root SceneComponent에 쓴다(root 상대 Transform ×
+    // transform이 root의 월드 Transform이다 — UE SpawnTransform, 17.3절). root가 이미 있으면
+    // Component OnRegister 전에 쓰므로 OnRegister와 OnAwake가 옮긴 위치를 본다. OnRegister가 만든
+    // root는 등록을 마친 뒤, Actor OnAwake가 만든 root는 OnAwake 뒤에 쓴다. root가 없으면 무시한다.
     Transform transform;
     bool hasTransform = false;
+    // 참이면 root의 클래스 기본 상대 Transform을 곱하지 않고 transform을 그대로 쓴다. 전에 있던
+    // Actor를 그 자리에 다시 만들 때 쓴다(Docs/Design/SaveGame.ko.md 7.1절 SV-D30).
+    bool replacesRootTransform = false;
+    // 참이면 지금이 Play 전이어도 게임 중에 만든 Actor로 다룬다(Runtime 출처,
+    // Level::SpawnedActors). 맵을 여는 동안 저장된 Actor를 되살릴 때 쓴다. 그래야 다음 저장에도
+    // 담긴다. 편집 World에는 게임 중이 없으므로 보지 않는다.
+    bool spawnedDuringPlay = false;
     // 소유 Actor·원인(Actor::SetOwner·SetInstigator와 같은 검사 — 실패하면 Spawn이 실패한다).
     ObjectHandle owner;
     ObjectHandle instigator;
@@ -352,6 +370,17 @@ struct ActorAdoptOptions {
     Span<const ComponentAnchorFrame> rootFrames;
     // 선택 — 주면 들어올 때 None으로 비우고, 실패에 세부 원인이 있으면 적는다.
     ActorAdoptFailure* failureCause = nullptr;
+    // 레벨의 배치를 펼친 Actor다. 저장 상태 접점(WorldSaveSource)이 레벨 본문의 Actor처럼 다룬다.
+    bool fromLevel = false;
+    // 선택 — 게임이 만든 prefab 인스턴스다. World와 함께 저장할 Actor가 있으면 hook을 돌리기 전에
+    // 저장 상태 접점에 알린다. actors의 순서와 수는 편입하는 Actor와 같다.
+    const SpawnedPrefabInstance* spawnedPrefab = nullptr;
+    // entityIds가 이번 spawn에 새로 낸 난수에서 왔다. 실행마다 다른 ID이므로 난수 key로 쓰지 않고
+    // 게임 중 Spawn 순번을 매긴다(World::RandomSeedOf).
+    bool freshIds = false;
+    // 서버에서 복제로 받은 Actor들이다(World::MarkActorReceived와 같은 표시). OnAwake도 맞는
+    // HasAuthority를 보게 hook보다 먼저 세운다.
+    bool received = false;
 };
 
 // World::AdoptActors 결과다.
@@ -423,6 +452,9 @@ inline constexpr usize MaxLevelPlacementHookTypes = 16;
 struct WorldDesc {
     // 진단용 이름이다. World가 복사해 보관한다.
     StringView name;
+    // World의 난수 seed다(World::Seed). 비우면 OS 난수로 정한다. 같은 결과를 되풀이해야 하는
+    // 실행(replay·시험)은 값을 준다.
+    Optional<uint64> seed;
     // 이 World 객체들의 실행 문맥이다. 살아 있는 World끼리 겹치지 않는 값이어야 한다.
     ContextId context;
     TimeStepPolicy timeStep;
@@ -459,6 +491,11 @@ struct WorldDesc {
     // 넣는다). 비면 WorldSettings다. WorldSettings 파생이고 만들 수 있는(추상 아님) 등록 클래스가
     // 아니면 Initialize가 InvalidArgument다.
     TypeId worldSettingsType{};
+    // 게임 결과를 정하는 World(서버, 단독 실행)인지다(World::HasAuthority). Subsystem의
+    // Initialize도 물을 수 있게 만들 때 정한다.
+    bool hasAuthority = true;
+    // 스트리밍 셀을 고르는 방식이다(World::StreamingMode).
+    WorldStreamingMode streamingMode = WorldStreamingMode::BySources;
 };
 
 namespace detail {
@@ -647,6 +684,83 @@ public:
     // TearingDown에서만 받고 다른 상태는 InvalidArgument, 다른 접점이 꽂혀 있으면 AlreadyExists다.
     // 접점은 뗄 때까지 살아 있어야 한다.
     Result<void> SetNavigationSystem(NavigationSystem* system) noexcept;
+
+    // 이 World의 저장 상태 접점이다(Docs/Design/SaveGame.ko.md 7절). WorldSave 모듈의
+    // WorldSaveSubsystem이 꽂고, 없으면 nullptr이다(레벨은 늘 처음 상태로 올라온다).
+    WorldSaveSource* GetSaveSource() const noexcept {
+        return saveSource_;
+    }
+
+    // 저장 상태 접점을 꽂거나(source) 뗀다(nullptr). 규칙은 SetNavigationSystem과 같다.
+    Result<void> SetSaveSource(WorldSaveSource* source) noexcept;
+
+    // 공개 전 노드에 저장된 값을 쓴다(레벨 본문과 prefab을 만드는 모듈이 Commit 전에 부른다). nodes
+    // 가운데 Actor만 보고 null은 건너뛴다. localEntities는 노드마다 레벨 지역 Entity ID이고, 비면
+    // Actor의 저장 값을 쓴다. 접점이나 저장된 값이 없으면 할 일 없이 성공이다.
+    //
+    // 사용 예:
+    //   auto applied = world.ApplySavedActorValues(transaction, options.levelInstanceGuid, nodes);
+    //   if (!applied) { return applied; }   // transaction을 버린다
+    //
+    // 오류: 두 목록의 길이가 다름 InvalidArgument, 할당 실패, 접점의 오류.
+    Result<void> ApplySavedActorValues(ConstructionContext& transaction,
+                                       const Guid& levelInstanceGuid,
+                                       Span<const ObjectHandle> nodes,
+                                       Span<const Guid> localEntities = {}) noexcept;
+
+    // 공개 전 Actor에 ApplySavedActorValues를 부를지다. fromLevel은 레벨이 준 Actor인지다.
+    bool RestoresSavedValues(bool fromLevel) const noexcept;
+
+    // level 에셋을 주 레벨로 준비하기 시작한다고 저장 상태 접점에 알린다(레벨 본문을 만드는 모듈이
+    // 첫 노드를 만들기 전에 부른다). 접점이 없으면 할 일 없이 성공이다. 오류: 접점의 오류.
+    Result<void> PrepareSavedState(AssetId level) noexcept;
+
+    // level의 본문과 배치를 모두 만들었다고 저장 상태 접점에 알린다. 게임이 만들었던 Actor가 여기서
+    // 다시 생긴다. 레벨 스크립트를 깨우기 전에 부른다.
+    void RestoreSpawnedActors(ObjectHandle level) noexcept;
+
+    // object(Actor나 Component)에 저장된 값을 되돌렸다고 스크립트 host에 알린다. 저장 상태 접점이
+    // OnActorArriving 안에서 부른다. 스크립트가 없는 World면 아무것도 하지 않는다.
+    void NotifySavedValuesRestored(ObjectHandle object) noexcept;
+
+    // EndPlay를 시작했는지다. Shutdown이 끝날 때까지 참이다. 참이면 Actor가 이미 정리됐거나
+    // 정리되는 중이라 World의 상태를 담을 수 없다.
+    bool HasEndedPlay() const noexcept {
+        return endedPlay_ || state_ == WorldState::EndingPlay ||
+               state_ == WorldState::TearingDown || state_ == WorldState::Destroyed;
+    }
+
+    // 게임이 파괴를 요청했지만 스크립트 단계가 끝나지 않아 아직 살아 있는 Actor를 out 뒤에 붙인다
+    // (ERD104). World의 상태를 담는 쪽이 이미 지운 것으로 다룬다. 같은 Actor가 두 번 나올 수 있다.
+    // 오류: 할당 실패.
+    Result<void> CollectRequestedDestroys(Array<ObjectHandle>& out) const noexcept;
+
+    // Spawn 인자의 Transform을 아직 쓰지 않은 Actor의 루트가 놓일 World 위치다. 지연 Spawn
+    // 중이거나, OnRegister나 OnAwake가 루트를 막 만들어 그 hook이 끝나기를 기다리는 때다. 이미
+    // 썼거나 루트나 인자가 없으면 NotFound, 나타낼 수 없는 합성이면 그 오류다.
+    Result<Transform> GetPendingRootWorld(ObjectHandle actor) noexcept;
+
+    // 레벨이 준 Actor인지다. 레벨 본문의 Actor와 배치를 펼친 Actor가 참이고, 게임이 만든 Actor와 이
+    // World에 없는 handle은 거짓이다.
+    bool IsActorFromLevel(ObjectHandle actor) const noexcept;
+
+    // --- 객체 단위 권한(Docs/Design/EngineRuntime 44.9절) ---
+
+    // actor와 그 Component들의 상태를 이쪽이 정하는지다(Actor::HasAuthority의 답). 권한 World면
+    // 참이다. 클라이언트 World면 로컬 묶음만 참이다: 복제로 받은 Actor가 아니고, Actor와 그
+    // Component에 복제 클래스가 하나도 없다. 정리 hook이 도는 동안에도 답이 바뀌지 않는다. 이
+    // World에 없는 handle이면 World 값이다.
+    bool HasActorAuthority(ObjectHandle actor) const noexcept;
+
+    // 이 World의 Actor나 Component가 복제 클래스인지다. 자기나 base에 복제 필드가 있으면 참이고,
+    // 모든 Actor와 Component가 갖는 Actor·Component 자신의 복제 필드는 세지 않는다. 이 World에 없는
+    // handle이면 거짓이다.
+    bool IsReplicatedClass(ObjectHandle object) const noexcept;
+
+    // actor를 서버에서 복제로 받았다고 적는다. 클라이언트의 복제 계층이 Actor를 만든 직후, 끝내기
+    // 전에 부른다. 되돌리지 않는다(복제가 끊겨 남은 Actor도 권한이 없다). 오류: 이 World에 없는
+    // handle이면 StaleHandle.
+    Result<void> MarkActorReceived(ObjectHandle actor) noexcept;
 
     // --- 스크립트 객체(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D2) ---
 
@@ -1103,20 +1217,26 @@ public:
     // 아무것도 하지 않는다. 처리 중 다시 쌓인 항목도 같은 호출에서 돈다.
     void FlushDeferredEditEffects() noexcept;
 
-    // 대기 중인 미룬 부수 효과 수다(시험·진단).
+    // 대기 중인 미룬 부수 효과 수다(시험·진단). 대기열에 넣지 못해 다음 flush가 모두 훑는 것은 세지
+    // 않는다(HasDeferredEditEffects로 본다).
     usize DeferredEditEffectCount() const noexcept {
         return pendingEditEffects_.Size();
+    }
+
+    // FlushDeferredEditEffects가 할 일이 있는지다.
+    bool HasDeferredEditEffects() const noexcept {
+        return pendingEditEffects_.Size() != 0 || rescanEditEffects_;
     }
 
     // Tick하지 않는 World(에디터 편집 World)의 프레임 갱신이다(Docs/Design/RocksStrata 37.14절
     // 4b STD232·37.18절 STD278 — UE 편집 World Tick(LEVELTICK_TimeOnly)의 시간 진행과 끝의
     // SendAllEndOfFrameUpdates 자리). WorldSettings 값을 다시 읽고 시계를 realDeltaSeconds만큼
     // 진행한 뒤(LastStep이 그 계획이 된다 — view delta·시간의 소스) Tick과 같은 순서로 미룬 편집
-    // 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기를 한다. Tick 함수·고정 스텝·물리·파괴 정리는
-    // 하지 않는다(고정 스텝 수는 계획에 남지만 돌리지 않는다). 호스트가 장면을 그리기 직전
-    // 프레임마다 앞 프레임과의 실제 시간 차를 넘겨 부른다. 오류는 Settle 진입과 같다:
-    // Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown. 음수·비유한
-    // delta는 InvalidArgument이고 시계와 대기열은 그대로다.
+    // 효과 → 넘긴 지연 변경 → TickInEditor인 Subsystem → 시스템 상태 다시 보내기를 한다. 그 밖의
+    // Tick 함수·고정 스텝·물리·파괴 정리는 하지 않는다(고정 스텝 수는 계획에 남지만 돌리지 않는다).
+    // 호스트가 장면을 그리기 직전 프레임마다 앞 프레임과의 실제 시간 차를 넘겨 부른다. 오류는
+    // Settle 진입과 같다: Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료 이후
+    // ShuttingDown. 음수·비유한 delta는 InvalidArgument이고 시계와 대기열은 그대로다.
     //
     // 사용 예:
     //   if (auto updated = world.UpdateEditorFrame(frameSeconds); !updated) {
@@ -1128,7 +1248,7 @@ public:
     // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시 보내기
     // 가운데 하나 — 호스트의 유휴 대기 판정).
     bool HasPendingFrameUpdates() const noexcept {
-        return pendingEditEffects_.Size() != 0 || deferredChanges_.Size() != 0 ||
+        return HasDeferredEditEffects() || deferredChanges_.Size() != 0 ||
                systemStateUpdates_.Size() != 0;
     }
 
@@ -1247,6 +1367,15 @@ public:
 
     Result<ActorState> GetActorState(ObjectHandle actor) const noexcept;
 
+    // actor가 owner이거나, actor에서 소유자(Actor::Owner)를 따라 올라가면 owner가 나오는지다(UE
+    // AActor::IsOwnedBy). 소유 사슬은 이것으로 걷는다: 복제로 받은 소유자들은 잠깐 고리를 이룰 수
+    // 있는데, 고리에 들면 거짓으로 끝난다. owner가 null이거나 사슬에 사라진 Actor가 있으면
+    // 거짓이다.
+    //
+    // 사용 예(내 무기가 쏜 것인지):
+    //   const bool mine = world.IsActorOwnedBy(projectile, myPawn);
+    bool IsActorOwnedBy(ObjectHandle actor, ObjectHandle owner) noexcept;
+
     // Actor의 게임 숨김·충돌 켬 마커다(Actor::IsHidden·GetActorEnableCollision의 장부 사본 —
     // Docs/Design/WorldSettings 3.4.1절). 레코드가 없으면 숨김 거짓·충돌 참이다(Actor 마커가
     // 없으면 컴포넌트 자기 값).
@@ -1272,6 +1401,30 @@ public:
     // Level의 Actor 배열은 순서를 정하지 않으므로(7.2절) 만든 순서가 필요한 곳(PlayerStart 선택 —
     // Docs/Design/EngineRuntime 19.2절)은 이 번호를 쓴다. 레코드가 없으면 StaleHandle이다.
     Result<uint64> GetSpawnOrder(ObjectHandle actor) const noexcept;
+
+    // 이 World의 난수 seed다(WorldDesc::seed, 없으면 만들 때 OS 난수로 정한 값). 되풀이하려면 이
+    // 값을 남겼다가 다음 World의 WorldCreateDesc::seed로 준다.
+    uint64 Seed() const noexcept {
+        return seed_;
+    }
+
+    // object의 난수 stream seed다. World seed와 객체의 안정 key를 섞은 값이라, 같은 World seed로
+    // 같은 순서로 실행하면 같은 객체가 같은 값을 받는다. 안정 key는 다음과 같다.
+    // - 레벨에 놓인 Actor와 게임이 ID를 정해 Spawn한 Actor: Entity ID. 레벨을 내렸다 올리면
+    // 처음부터
+    //   다시 뽑는다.
+    // - 게임 중 Spawn한 Actor(prefab 포함): 이 World에서 게임 중 Spawn한 순번. 레벨에 놓인 Actor는
+    //   세지 않는다. 스트리밍으로 올라온 Actor가 Spawn한 것은 세므로, 올라오는 시점이 다르면 그
+    //   뒤의 순번이 달라질 수 있다.
+    // - 저장에서 되살린 Actor: 되살린 순번(위의 순번과 따로 센다)
+    // - Actor 아래 객체(Component 등): 그 Actor의 key와 Actor부터의 이름들
+    // - Actor에 속하지 않은 객체: 이 함수를 처음 부른 순번 — 결과를 보관해 쓴다(부를 때마다
+    //   다르다)
+    // null은 World 자체의 stream seed다. 암호용 값이 아니다.
+    //
+    // 사용 예(Actor마다 다르고 되풀이되는 난수):
+    //   RandomStream random(world.RandomSeedOf(actor));
+    uint64 RandomSeedOf(ObjectHandle object) noexcept;
 
     // 레코드가 있는 모든 Actor(Constructed·파괴 대기 포함)의 handle을 visitor(ObjectHandle)로
     // 넘긴다. 순회 중 Spawn·Destroy 요청은 허용하며 새 Actor는 이번 순회에 포함되지 않을 수 있다.
@@ -1480,21 +1633,25 @@ public:
         }
     }
 
-    // Actor 시작·끝 관찰자를 둔다(UE APawn::OnPawnBeginPlay·AActor::OnEndPlay의 자리 —
-    // Docs/Design/AiRuntime 9.5절, 하나, null이면 끈다). AI perception 시스템이 Initialize에서
-    // 걸고 Deinitialize에서 뗀다. Started는 Actor가 Playing이 된 직후, Ending은 Started를 받은
-    // Actor의 정리 직전(OnFrameworkEndPlay 앞)이다.
-    //   world.SetActorPlayObserver(&OnActorPlay, this);    // Initialize
-    //   world.SetActorPlayObserver(nullptr, nullptr);      // Deinitialize
-    void SetActorPlayObserver(ActorPlayObserver observer, void* context) noexcept {
-        actorPlayObserver_ = observer;
-        actorPlayObserverContext_ = context;
-    }
+    // Actor의 시작·끝·소유자·Component 변화를 듣는 관찰자를 더하고 뺀다(Docs/Design/EngineRuntime
+    // 44.13절 — 알림 종류와 시점은 ActorNoticeKind). 더한 순서로 부른다. 알림을 받는 도중에도
+    // 더하고 뺄 수 있다. 더한 것은 다음 알림부터 받고, 뺀 것은 그 뒤로 받지 않는다(지금 도는
+    // 알림에서 아직 차례가 오지 않았어도).
+    //
+    // 늦게 더한 관찰자는 앞서 시작한 Actor의 Starting을 받지 못하지만 그 Actor의 나머지 알림은
+    // 받는다. 이미 시작한 Actor는 ForEachActor와 IsActorStartAnnounced로 찾는다.
+    //
+    // 오류: observer가 null이면 InvalidArgument, 같은 observer와 context가 이미 있으면
+    // AlreadyExists(더하기), 없으면 NotFound(빼기), 할당 실패 OutOfMemory. context는 뺄 때까지 살아
+    // 있어야 한다.
+    //   (void)world.AddActorObserver(&OnActor, this);       // Initialize
+    //   (void)world.RemoveActorObserver(&OnActor, this);    // Deinitialize
+    Result<void> AddActorObserver(ActorObserver observer, void* context) noexcept;
+    Result<void> RemoveActorObserver(ActorObserver observer, void* context) noexcept;
 
-    // 걸린 Actor 관찰자다(없으면 null — 자리가 비었는지 보는 쪽이 쓴다).
-    ActorPlayObserver CurrentActorPlayObserver() const noexcept {
-        return actorPlayObserver_;
-    }
+    // actor의 Starting 알림을 보냈는지다. 정리가 시작되면(Ending) 거짓이고, 이 World에 없는
+    // handle도 거짓이다.
+    bool IsActorStartAnnounced(ObjectHandle actor) const noexcept;
 
     // 걸린 소음 처리기다(없으면 null).
     NoiseHandler CurrentNoiseHandler() const noexcept {
@@ -1665,6 +1822,7 @@ public:
     // (Removing — 첫 요청에서 한 번, Actor 파괴를 큐에 넣기 전) 더한 순서로 부를 listener를
     // 더한다·지운다(Docs/Design/Ignis 14.6.6절). CreateLevel·persistent Level·EndPlay·Shutdown
     // 정리는 알리지 않는다. 조명을 다시 구우면 LightingDataChanged가 온다(SetLevelLightingData).
+    // 배치된 prefab까지 펼친 뒤에는 AdoptionFinished가 온다(NotifyLevelAdoptionFinished).
     // Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
     // 파괴는 알리지 않는다). listener는 hook이다 — 그 안의 편입(AdoptLevel)·파괴(DestroyLevel)·
     // Shutdown은 Busy다. owner는 그동안 살아 있어야 한다.
@@ -1679,6 +1837,20 @@ public:
     //   (void)world.AddLevelListener(&OnLevel, &registry);
     Result<void> AddLevelListener(LevelListener listener, void* owner) noexcept;
     Result<void> RemoveLevelListener(LevelListener listener, void* owner) noexcept;
+
+    // level의 편입이 끝났다고 레벨 listener에 LevelChange::AdoptionFinished를 알린다. 레벨 로더의
+    // AdoptPreparedLevel이 배치 펼치기·참조 되살리기·레벨 스크립트 깨우기 뒤에 부른다. AdoptLevel을
+    // 직접 쓰는 쪽은 펼칠 것을 마친 뒤 부른다(부르지 않으면 이 알림이 없다 —
+    // Docs/Design/WorldStreaming 4.10절).
+    // 오류: 이 World의 Level이 아니면 StaleHandle, 파괴를 요청한 Level이면 Destroyed, Adopted를
+    // 알리지 않은 Level이면 InvalidArgument, 이미 알렸으면 AlreadyExists, 레벨 listener에 알리는
+    // 중이면 Busy.
+    //
+    // 사용 예:
+    //   auto adopted = world.AdoptLevel(Move(root), Move(options));
+    //   /* 레벨에 딸린 것을 만든다 */
+    //   (void)world.NotifyLevelAdoptionFinished(adopted.Value().level);
+    Result<void> NotifyLevelAdoptionFinished(ObjectHandle level) noexcept;
 
     // 셀 스트리밍 소스 제공자를 더한다·뺀다(UE UWorldPartitionSubsystem::
     // RegisterStreamingSourceProvider — Docs/Design/WorldStreaming 4.2절). 스트리밍을 쓰지 않는
@@ -1727,13 +1899,25 @@ public:
     Result<void> BlockTillStreamed(StreamingBlockScope scope) noexcept;
 
     // 스트리밍 셀을 고르는 방식이다(Docs/Design/WorldStreaming 4.9절). 기본은 BySources다.
-    // GameInstance가 NetMode에 맞춰 맵을 열 때 정한다. 바꾸면 다음 판정부터 듣는다.
+    // GameInstance가 NetMode에 맞춰 World를 만들 때 정한다(WorldDesc::streamingMode). 바꾸면 다음
+    // 판정부터 듣는다.
     void SetStreamingMode(WorldStreamingMode mode) noexcept {
         streamingMode_ = mode;
     }
 
     WorldStreamingMode StreamingMode() const noexcept {
         return streamingMode_;
+    }
+
+    // 이 World가 게임 결과를 정하는 쪽(서버, 단독 실행)인지다(Docs/Design/EngineRuntime 44.9절).
+    // 만들 때 정하고(WorldDesc::hasAuthority — 기본은 참), GameInstance는 NetMode가 Client면
+    // 거짓으로 만든다. 객체를 두고 물을 때는 Actor::HasAuthority를 쓴다.
+    void SetHasAuthority(bool authority) noexcept {
+        hasAuthority_ = authority;
+    }
+
+    bool HasAuthority() const noexcept {
+        return hasAuthority_;
     }
 
     // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
@@ -1810,7 +1994,8 @@ public:
     //   (void)world.SpawnLevelPlacements(adopted.Value().level);
     //   auto finished = world.FinishLevelScript(adopted.Value().level);
     //
-    // 오류: Created World InvalidArgument, 종료 중 ShuttingDown, hook 안 Busy, 모르는 Level
+    // 오류: Created World InvalidArgument, 종료 중 ShuttingDown, 편입할 수 없는 자리
+    // (CanAdoptLevelNow가 거짓 — LevelStreaming 단계 밖의 hook·Tick 안) Busy, 모르는 Level
     // StaleHandle, 파괴 대기 Level Destroyed, FinishSpawning의 오류.
     Result<void> FinishLevelScript(ObjectHandle level) noexcept;
 
@@ -2154,6 +2339,16 @@ public:
     //   const ObjectHandle baked = streamed ? world.MainLevel() : level;
     Result<int32> GetLevelStreamingCell(ObjectHandle level) const noexcept;
 
+    // level의 형상과 navigation modifier가 저장한 navmesh에 들어 있는지다
+    // (LevelAdoptOptions::baseNavigation — Docs/Design/Navigation 8.7절). 거짓이면 그 셀이 오르내릴
+    // 때마다 닿는 tile을 다시 지어야 한다. 셀이 아닌 Level은 늘 참이다. 이 World의 Level이 아니면
+    // StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto base = world.IsLevelBaseNavigation(level);
+    //   if (base && !base.Value()) { /* 닿는 tile을 다시 짓기 */ }
+    Result<bool> IsLevelBaseNavigation(ObjectHandle level) const noexcept;
+
     // level을 편입할 때 받은 레벨 조명 자료 AssetId다(LevelAdoptOptions::lightingData —
     // CreateLevel·자료 없는 편입은 빈 값, Docs/Design/Ignis 14.6.6절). 이 World의 Level이 아니면
     // StaleHandle이다.
@@ -2163,6 +2358,15 @@ public:
     //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
     Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
 
+    // level을 편입할 때 받은 구운 조명 결과다(LevelAdoptOptions::lightingPayload —
+    // Docs/Design/Ignis 14.17.6절). 없으면 null이다. 이 World의 Level이 아니면 StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto payload = world.GetLevelLightingPayload(level);
+    //   if (payload) { const auto* part = LightingPartPayload::From(payload.Value().Get()); … }
+    Result<SharedPtr<const LevelLightingPayload>>
+    GetLevelLightingPayload(ObjectHandle level) const noexcept;
+
     // level의 조명 자료를 바꾸고 레벨 listener에 LevelChange::LightingDataChanged를 알린다. 조명을
     // 구워 저장한 뒤 부른다(Docs/Design/Ignis 14.16.3절). id가 전과 같아도 알린다. 내용이
     // 바뀌었다는 뜻이다. 조명 등록부가 옛 판을 놓고 새 판을 읽는다. 빈 id면 구운 조명이 없어진다.
@@ -2171,8 +2375,9 @@ public:
     //   (void)world.SetLevelLightingData(world.MainLevel(), published.data);
     //
     // 오류: 이 World의 Level이 아니면 StaleHandle, Level 인스턴스나 스트리밍 셀이거나(자료는 주
-    // Level의 것이다) Adopted를 알리지 않은 Level이면 InvalidArgument, 파괴를 요청한 Level이면
-    // Destroyed, 레벨 listener에 알리는 중이면 Busy.
+    // Level의 것이다) 결과를 함께 읽은 Level이거나(GetLevelLightingPayload) Adopted를 알리지 않은
+    // Level이면 InvalidArgument, 파괴를 요청한 Level이면 Destroyed, 레벨 listener에 알리는 중이면
+    // Busy.
     Result<void> SetLevelLightingData(ObjectHandle level, AssetId lightingData) noexcept;
 
     // 이 World에 LightComponent가 새로 들어올 때마다 오르는 번호다(컴포넌트 더하기·Actor Spawn·
@@ -2664,9 +2869,14 @@ private:
         bool componentsRegistered = false;
         // Spawn 인자의 Transform이다(FinishSpawning이 root에 쓴다).
         bool hasSpawnTransform = false;
+        bool spawnReplacesRoot = false;
         Transform spawnTransform;
         // Spawn 순번이다(GetSpawnOrder — spawnedTotal_로 매긴다).
         uint64 spawnOrder = 0;
+        // 게임 중 Spawn 순번이다(실행마다 다른 Entity ID를 받은 Actor만, 아니면 0 — RandomSeedOf).
+        // respawned면 저장에서 되살린 순번이다.
+        uint64 runtimeSpawn = 0;
+        bool respawned = false;
         // World 안 Entity ID다(entityIndex_의 key — 레벨 인스턴스면 결합 값, WorldEditing 2.3절).
         Guid entityId;
         // 마지막 SetLifeSpan의 번호다(0이면 없음 — 힙의 오래된 항목은 번호가 달라 무시한다).
@@ -2689,8 +2899,8 @@ private:
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
-        // Actor 관찰자에 Started를 보냈다(정리 때 Ending을 보낸다 — Docs/Design/AiRuntime 9.5절).
-        bool playObserved = false;
+        // Actor 관찰자에 Starting을 알렸다(관찰자가 없어도 세운다 — 정리가 Ending을 알리며 내린다).
+        bool startAnnounced = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
         bool discardOnDestroy = false;
         // 지연 변경 큐(모으는 쪽)에 있는 종류 비트다(ChangeQueuedBit — 큐를 바꿀 때 지운다).
@@ -2700,6 +2910,15 @@ private:
         uint32 levelPosition = 0;
         // Level의 spawnedActors_ 소속이다(AdoptActors Spawned — Docs/Design/Prefab 12.2절).
         bool spawnedList = false;
+        // 레벨이 준 Actor다(레벨 본문이나 배치 prefab). 게임이 지우면 저장 상태 접점에 알린다.
+        bool fromLevel = false;
+        // 복제 클래스다(IsReplicatedClass).
+        bool netClass = false;
+        // Actor나 그 Component에 복제 클래스가 있다. Component 하나를 뺄 때만 다시 센다. Actor를
+        // 정리하는 동안에는 그대로라 정리 hook이 같은 답을 받는다.
+        bool netBundle = false;
+        // 서버에서 복제로 받았다(MarkActorReceived).
+        bool netReceived = false;
         // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
         uint32 ledgerEntry = 0;
         // 외부 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 0이면 없음).
@@ -2742,6 +2961,8 @@ private:
     struct ComponentRecord {
         ObjectHandle component;
         ObjectHandle actor;
+        // 복제 클래스다(IsReplicatedClass).
+        bool netClass = false;
         // Component의 ticks_ 사본이다(등록 때 맞춘다). 이미 해제된 handle이 남아도 해제는 세대로
         // 거부되므로 안전하다.
         TickHandle ticks[detail::TickHookCount];
@@ -2775,12 +2996,18 @@ private:
         AssetId levelAsset;
         // 편입 때 받은 스트리밍 셀 번호다(셀이 아니면 NoStreamingCell).
         int32 streamingCell = NoStreamingCell;
+        // 저장한 navmesh에 든 셀인지다(편입 옵션 — 셀이 아니면 참).
+        bool baseNavigation = true;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
+        // 편입 때 받은 구운 조명 결과다(없으면 null).
+        SharedPtr<const LevelLightingPayload> lightingPayload;
         // 편입 때 받은 레벨 Transform이다(Docs/Design/Prefab 16.42.2절 T1 — 기본 identity).
         Transform levelTransform;
         // 레벨 listener에 Adopted를 알렸다(Removing은 이 Level만 알린다 — 14.6.6절).
         bool announced = false;
+        // 레벨 listener에 AdoptionFinished를 알렸다(한 번만 알린다).
+        bool adoptionFinished = false;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
         UniquePtr<LevelKeepAlive> keepAlive;
         // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는
@@ -3004,10 +3231,11 @@ private:
                                                   bool* failed = nullptr) noexcept;
     // 편집 World 모드의 생성 초기화(통로 Construct — ScriptRuntime 35장 32.110절 f3c-D2)다. Actor는
     // decode하지 않았으면 자기 Construct 뒤 Component마다 ConstructExternalComponent다(게임 경로
-    // Awake 순서). 예외: Spawn 중 C++ 등록
-    // hook(OnFrameworkComponentsRegistered·OnTransformUpdated)이 붙인 Component는 그
-    // AddComponent에서 바로 Construct되어 Actor보다 먼저다(게임 경로는 Actor Awake 뒤로 미룬다 —
-    // `$init`은 상수식·component 생성뿐이라 Sparks에서 보이는 차이가 없다, 32.111절 리뷰 N2).
+    // Awake 순서). 예외: Spawn 중 Component 등록을 마친 뒤의 C++
+    // hook(OnFrameworkComponentsRegistered, OnRegister가 만든 root를 놓을 때의
+    // OnTransformUpdated)이 붙인 Component는 그 AddComponent에서 바로 Construct되어 Actor보다
+    // 먼저다(게임 경로는 Actor Awake 뒤로 미룬다 — `$init`은 상수식·component 생성뿐이라 Sparks에서
+    // 보이는 차이가 없다, 32.111절 리뷰 N2).
     // Component는 한 번만(externalConstructed_), decode했거나 파괴 대기면 하지 않는다. 거짓이면
     // Faulted다: 실패한 Component는 이미 파괴 표시했고(MarkComponentDestroy), Actor와 나머지
     // Component는 호출자가 DestroyActorFor로 정리한다(N4).
@@ -3123,6 +3351,13 @@ private:
     // 다음 프레임 시작에 시작하도록 큐에 넣는다(중복 없이).
     void QueueComponentStart(ObjectHandle component) noexcept;
     void ProcessStarts() noexcept;
+    // Actor 관찰자에 Starting을 한 번 알린다(이미 알렸으면 아무것도 하지 않는다).
+    void AnnounceActorStart(ObjectHandle actor) noexcept;
+    // Starting을 알린 Actor의 알림이면 관찰자에게 보낸다(아니면 버린다).
+    void NoticeAnnouncedActor(ActorNoticeKind kind, ObjectHandle actor,
+                              ObjectHandle component) noexcept;
+    // 관찰자를 더한 순서로 hook 범위 안에서 부른다.
+    void NotifyActorObservers(const ActorNotice& notice) noexcept;
     // 파괴 큐가 빌 때까지 정리한다(Tick 밖 정리 — Settle·EndPlay·Shutdown).
     void FlushDestroys() noexcept;
     // Tick 안 정리다: rounds가 남은 동안 round를 돌고 쓴 만큼 줄인다. 큐가 비었으면 참이다.
@@ -3140,9 +3375,10 @@ private:
                              bool ownerDestroyed) noexcept;
     void DestroyActorNow(ObjectHandle actor) noexcept;
     // 미룬 편집 효과가 있는 객체를 대기열에 넣는다(Actor·Component::DeferEditEffect — WorldEditing
-    // 3.1절 3항). 넣지 못하면(할당 실패) 원인을 Error로 남기고 거짓이다(호출자가 비트를 지워 다음
-    // 편집이 다시 넣는다).
-    bool QueueEditEffect(ObjectHandle object) noexcept;
+    // 3.1절 3항). 메모리가 없어 넣지 못하면 다음 flush가 World의 객체를 모두 훑게 한다.
+    void QueueEditEffect(ObjectHandle object) noexcept;
+    // World의 모든 Actor와 Component에서 비트가 켜진 효과를 한다.
+    void FlushAllEditEffects() noexcept;
     // handles(object의 hook별 Tick)를 settings에 맞춘다: 꺼진 hook은 풀고, 남은 등록은 phase·
     // priority·interval을 제자리에서 고치고(tickWhenPaused가 바뀌면 그 hook만 다시 등록), 켜진
     // hook을 등록한다(RefreshTicks).
@@ -3202,6 +3438,13 @@ private:
     // AddComponent·SpawnActor 공용, Docs/Design/Prefab 10.7절). Actor 레코드가 있어야 하고 그 목록
     // 용량은 호출자가 확보했다. 색인 할당 실패(OutOfMemory)면 아무것도 바꾸지 않는다.
     Result<void> RecordComponent(ObjectHandle actor, ObjectHandle component) noexcept;
+    // object의 클래스에 Actor(actor가 참)나 Component 자신의 것 말고 복제 필드가 있는지 타입에서
+    // 본다.
+    bool HasOwnNetFields(ObjectHandle object, bool actor) noexcept;
+    // 장부에 넣은 Actor의 복제 표시를 정한다(장부에 이미 있는 Component까지).
+    void NoteActorNetClass(ObjectHandle actor) noexcept;
+    // Component 하나를 목록에서 뺀 Actor의 netBundle을 다시 정한다.
+    void RefreshNetBundle(ActorRecord& record) noexcept;
     // RecordComponent를 되돌린다(색인·Actor 레코드 목록에서 빼고 world_·owner_를 비운다).
     void ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) noexcept;
     // SpawnActor가 만든 선언 subobject(테이블 순서)를 장부에 넣고, 모두 넣은 뒤 타입 규칙을
@@ -3249,13 +3492,19 @@ private:
     // 정리 뒤 최종 부모 기준, 알림 없음). 부착 재구성 전에 부른다.
     void ApplyLevelTransformToBatch(detail::ActorBatch& batch,
                                     const Transform& levelTransform) noexcept;
+    // 레벨이 준 Actor를 깨우기 전에 저장 상태 접점에 알리고, 지울 것을 지우고 옮길 것을 옮긴다
+    // (Docs/Design/SaveGame.ko.md 7.1절 SV-D28·D29). 부착 재구성 뒤, 수명 앞에 부른다.
+    void ReceiveSavedActorState(detail::ActorBatch& batch) noexcept;
+    // 부모 없는 root를 World 위치 world에 둔다(등록 전 — 알림 없음).
+    void PlaceSavedRoot(ObjectHandle root, const Transform& world) noexcept;
     uint32 FinishActorBatchLifetimes(detail::ActorBatch& batch,
                                      Span<uint8> groupFailed = {}) noexcept;
     // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
     bool FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept;
-    // FinishSpawning의 깨우기 단계다(등록 → PreAwake → OnAwake → Component → Spawn Transform →
-    // PostAwake). 성공하면 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고 ActivateActor가
-    // 끈다 — 편집 World·파괴 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
+    // FinishSpawning의 깨우기 단계다(Spawn Transform → 등록 → PreAwake → OnAwake → Component →
+    // PostAwake. OnRegister가 만든 root는 등록 뒤에, OnAwake가 만든 root는 Component 단계 전에
+    // Spawn Transform을 받는다). 성공하면 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고
+    // ActivateActor가 끈다 — 편집 World·파괴 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
     Result<bool> AwakenActor(ObjectHandle actor) noexcept;
     // FinishSpawning의 켜기 단계다(Initialized → 활성이면 OnEnable → 시작 큐). AwakenActor가 참을
     // 돌려준 Actor에만 부른다. 생성 중 Enable이 외부 통로에서 Faulted면 Actor를 정리하고 그
@@ -3353,6 +3602,12 @@ private:
         ObjectHandle actor;
     };
 
+    // 게임 중에 만든 prefab 인스턴스를 저장 상태 접점에 알린다. World와 함께 저장할 Actor가 없으면
+    // 아무것도 하지 않는다.
+    void NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept;
+    // 게임이 요청한 파괴다. 레벨이 준 Actor면 저장 상태 접점에 알린다. 만들기에 실패해 되돌리는
+    // 파괴는 DestroyActorFor를 바로 부른다. 그래야 레벨이 다시 올라올 때 새로 만든다.
+    Result<void> DestroyActorByGame(ObjectHandle actor) noexcept;
     // 정리 이유를 주는 DestroyActor다(먼저 정한 이유를 유지).
     Result<void> DestroyActorFor(ObjectHandle actor, EndPlayReason reason) noexcept;
     // --- WorldSettings 내부(WorldSettingsLevels.cpp) ---
@@ -3418,6 +3673,11 @@ private:
         ObjectHandle owner;
     };
     WorldStreamingMode streamingMode_ = WorldStreamingMode::BySources;
+    bool hasAuthority_ = true;
+    // Actor와 Component 자신의 복제 필드 수다(HasOwnNetFields가 처음 쓸 때 정한다).
+    static constexpr uint32 UnknownNetFields = NumericLimits<uint32>::Max();
+    uint32 actorNetFields_ = UnknownNetFields;
+    uint32 componentNetFields_ = UnknownNetFields;
     StreamingBlocker streamingBlocker_ = nullptr;
     void* streamingBlockerOwner_ = nullptr;
     Optional<StreamingBlockScope> requestedStreamingBlock_;
@@ -3431,6 +3691,9 @@ private:
                                              LevelAdoptOptions&& options) noexcept;
     // tickable WorldSubsystem의 OnTick을 부른다(엔진 단계 TickableSubsystems의 World 부분).
     void RunTickableSubsystems(const TickPhaseFrame& frame) noexcept;
+    // 편집 프레임에 TickInEditor인 Subsystem만 돌린다(UpdateEditorFrame).
+    void RunEditorTickableSubsystems() noexcept;
+    void TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame) noexcept;
     // World API 밖에서 파괴(RequestDestroy·Object::Destroy)된 Actor·Component·Level을 찾아 World
     // 파괴로 돌린다(Actor는 DestroyActor, Component는 파괴 큐, Level은 DestroyLevel — 영구 Level은
     // Fatal). 하나라도 있으면 참.
@@ -3483,6 +3746,8 @@ private:
         ObjectHandle actor;
         uint32 position = 0;
         bool spawnedList = false;
+        bool fromLevel = false;
+        bool netReceived = false;
         ObjectOrigin origin = ObjectOrigin::Default;
         uint32 ledgerEntry = 0;
         uint32 ledgerInstance = 0;
@@ -3538,6 +3803,8 @@ private:
     HashMap<Guid, ObjectHandle> entityIndex_;
     // 미룬 편집 효과가 있는 객체다(FlushDeferredEditEffects — WorldEditing 3.1절 3항).
     Array<ObjectHandle> pendingEditEffects_{allocator_};
+    // 위 목록에 넣지 못한 객체가 있다.
+    bool rescanEditEffects_ = false;
     Array<LevelRecord> levels_;
     // Level 객체의 슬롯 번호 집합이다(값은 쓰지 않는다). 파괴 요청 목록에서 Level을 Level 수에
     // 비례하는 훑기 없이 가려낸다(RepairBypassedObjects).
@@ -3624,6 +3891,8 @@ private:
     PhysicsScene* physicsScene_ = nullptr;
     // 내비게이션 접점이다(빌림 — NavigationWorldSubsystem이 소유).
     NavigationSystem* navigationSystem_ = nullptr;
+    // 저장 상태 접점이다(빌림 — WorldSaveSubsystem이 소유).
+    WorldSaveSource* saveSource_ = nullptr;
     // 스크립트 객체 host다(빌림 — ScriptWorld의 ScriptWorldSubsystem이 소유).
     ScriptObjectHost* scriptObjectHost_ = nullptr;
     // body 물리 재질 해석 접점이다(빌림 — BodyMaterialResolverSubsystem이 소유).
@@ -3671,6 +3940,11 @@ private:
     uint32 componentCount_ = 0;
     uint64 lightRevision_ = 0;
     uint64 spawnedTotal_ = 0;
+    // 난수 seed와 안정 key 순번이다(RandomSeedOf).
+    uint64 seed_ = 0;
+    uint64 runtimeSpawns_ = 0;
+    uint64 respawns_ = 0;
+    uint64 looseRandomSeeds_ = 0;
     uint64 destroyedTotal_ = 0;
     uint64 phaseNanoseconds_[TickPhaseCount] = {};
     uint64 tickNanoseconds_ = 0;
@@ -3707,9 +3981,15 @@ private:
     // 소음 처리기와 그 context다(SetNoiseHandler).
     NoiseHandler noiseHandler_ = nullptr;
     void* noiseHandlerContext_ = nullptr;
-    // Actor 시작·끝 관찰자와 그 context다(SetActorPlayObserver).
-    ActorPlayObserver actorPlayObserver_ = nullptr;
-    void* actorPlayObserverContext_ = nullptr;
+    // Actor 관찰자다(AddActorObserver). 알리는 도중에 뺀 것은 observer를 비워 두고, 가장 바깥
+    // 알림이 끝난 뒤 목록에서 지운다.
+    struct ActorObserverEntry {
+        ActorObserver observer = nullptr;
+        void* context = nullptr;
+    };
+    Array<ActorObserverEntry> actorObservers_{allocator_};
+    uint32 actorNoticeDepth_ = 0;
+    bool actorObserversRemoved_ = false;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
     // 후처리 원천이다(PostProcessSources).

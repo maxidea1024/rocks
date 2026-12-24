@@ -18,6 +18,7 @@
 |---|---|---|---|---|
 | FT1 | 서드파티 도입(8장): FT1a FreeType·LibPng(Zlib·Brotli 연결), FT1b HarfBuzz(hb-icu는 FT1c 뒤 연결), FT1c ICU·데이터 부분집합·staging, FT1d msdfgen(nanosvg는 UiToolkit UT2로 — 8.1절), FT1e 시험 글꼴·연결 시험·고지 | 없음 | 8.5절 | **지금 가능** |
 | FT2 | `TextLayout` 글꼴 코어(6장 라이브러리 중립 부분)와 `TextLayoutBackend`(ClientOnly, 라이브러리 구현·등록): face·metric·hinting, 조합 탐색, shaping·측정, Bitmap·컬러·외곽선 래스터, 전처리 geometry·거리장, 글리프 cache CPU, CVar | FT1 | FV1–FV7 | UiToolkit UT2의 TextLayout 부분(고정 순서) |
+| FT2f | **전처리 geometry의 자기 교차 풀기(미구현).** 윤곽 하나가 자기 자신과 교차하는 글리프는 거리장에서 교차 자리에 홈이 생긴다. Roboto Regular의 `e`가 그렇다(윤곽 하나, `OVERLAP_SIMPLE` 표시). msdfgen의 `overlapSupport`는 서로 다른 윤곽의 겹침만 다룬다. UE는 에디터의 글꼴 전처리에서 `msdfgen::resolveShapeGeometry`(Skia)로 윤곽을 풀고, 래스터 결과가 달라지는 글리프만 푼 윤곽을 저장한다(`FontGeometryPreprocessing.cpp` 144–171행). Rocks에는 Skia가 없으므로 경로 단순화를 자체로 만들지 라이브러리를 들일지 착수할 때 정한다 | FT2e | `UiDemo --snapshot`의 `Gallery-DistanceFieldText`에서 `e`의 홈이 없음, 자기 교차 윤곽 시험(교차 자리의 거리가 안쪽) | 거리장 글자를 게임에서 쓰기 전 |
 | FT3 | Font 모듈: 열거형·FontFace·Font·저장 기술·검증·face 공급자·Resolve·로딩 방식 셋 | FT2, FP1(LazyLoad·Stream) | FV8–FV10 | FT2 뒤 |
 | FT4 | FontTools: 임포터·재임포트·같은 이름 Font·쿠킹 처리기·서버 쿠킹 | FT3, FP6(서버 쿠킹) | FV11–FV13 | FT3 뒤 |
 | FT5 | 미리 구운 글꼴 생성기(페이지 패키지 포함) | FT4 | FV14 | FT4 뒤 |

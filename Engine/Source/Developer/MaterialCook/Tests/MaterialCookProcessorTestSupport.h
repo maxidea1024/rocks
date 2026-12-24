@@ -74,8 +74,12 @@
 #include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceToonProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceToonProperties.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
+#include <Material/ToonProfile.generated.h>
+#include <Material/ToonProfile.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.h>

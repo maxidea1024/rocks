@@ -497,7 +497,7 @@ public:
 // fence 완료 뒤 query 결과를 읽는다.
 class TimestampSourceImpl final : public TimestampSource {
 public:
-    TimestampReadState ReadTimestamps(uint32 first, uint32 count, uint64* ticks) noexcept override;
+    TimestampReadState ReadTimestamps(TimestampRange range, uint64* ticks) noexcept override;
 
     VulkanDevice* owner = nullptr;
 };
@@ -924,7 +924,9 @@ private:
     void Barrier(VkCommandBuffer buffer, VkImage image, VkImageLayout from, VkImageLayout to,
                  uint32 baseMip = 0, uint32 mipCount = VK_REMAINING_MIP_LEVELS,
                  VkPipelineStageFlags extraSourceStages = 0) const noexcept;
-    void ResetTimestampSlots() noexcept;
+    void ResetTimestampQueries() noexcept;
+    // 기록이 끝났다: timestamp 구간을 fence로 닫고, 초기화한 채 남은 칸을 기억한다.
+    void SettleTimestampQueries(uint64 fence, bool submitted) noexcept;
 
     // --- VulkanAccess.cpp(GX5 명시 접근 상태) ---
     // image mip 구간의 접근 상태 from → to barrier를 buffer에 기록한다. 같은 상태의 읽기는
@@ -1227,10 +1229,9 @@ private:
     DeviceShaderTable shaders_;
     uint64 timestampFrequency_ = 0;
     uint64 timestampMask_ = 0;
-    // 초기화가 필요한 slot(bit)과 이번 기록이 초기화한·쓴 slot이다.
-    uint32 dirtySlots_ = 0;
-    uint32 resetThisFrame_ = 0;
-    uint32 usedThisFrame_ = 0;
+    // 이번 기록이 초기화해 둔 query 구간과, 앞 제출이 초기화하고 쓰지 않은 구간이다.
+    TimestampRange recordingQueries_;
+    TimestampRange cleanQueries_;
     PFN_vkGetCalibratedTimestampsKHR getCalibratedTimestamps_ = nullptr;
 
     // 검증(드라이버 스레드에서도 쓴다).

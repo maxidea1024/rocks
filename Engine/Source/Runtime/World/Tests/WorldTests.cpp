@@ -1639,16 +1639,16 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
     // CT3).
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        // 상속 필드 수다(Actor 12·Component 3·SceneComponent 15 — 태그 31.4절·Actor 이벤트 셋
+        // 상속 필드 수다(Actor 15·Component 3·SceneComponent 15 — 태그 31.4절·Actor 이벤트 셋
         // PhysicsModule 7.1.14절·영속 Entity ID WorldEditing 2.1절·Actor 표지 셋
         // WorldSettings 3.4.1절 포함).
         {NativeTypeIdOf<LoggingComponent>(), ObjectTypeIdOf<Component>(),
          3 + ComponentEditorFields},
-        {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields},
-        {NativeTypeIdOf<PhaseActor>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields},
-        {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields},
-        {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields},
-        {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields},
+        {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
+        {NativeTypeIdOf<PhaseActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
+        {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
+        {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
+        {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
         {NativeTypeIdOf<TickingScene>(), ObjectTypeIdOf<SceneComponent>(),
          15 + ComponentEditorFields},
     };

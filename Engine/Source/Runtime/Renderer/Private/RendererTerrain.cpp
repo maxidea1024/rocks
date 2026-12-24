@@ -12,8 +12,7 @@
 // 항목, 그림자 caster, 프레임 자료 — 45.2.12절 TNR1d3b voxel LOD 블록).
 namespace rocks::render {
 
-Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult& result,
-                                      bool editorView) noexcept {
+void Renderer::ClearViewTerrain(RenderViewResult& result) noexcept {
     result.visibleTerrain.Clear();
     result.terrainLods.Clear();
     result.terrainDraws.Clear();
@@ -21,6 +20,11 @@ Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult
     result.terrainCullRows.Clear();
     result.terrainWaiting = 0;
     result.terrainDisplaysWaiting = 0;
+}
+
+Result<void> Renderer::AddViewTerrain(const RenderScene& scene, RenderViewResult& result,
+                                      bool editorView) noexcept {
+    ClearViewTerrain(result);
     const RenderTerrainTable& table = scene.Terrains();
     if (table.LiveCount() == 0) {
         return Result<void>::Success();
@@ -125,7 +129,8 @@ Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowVi
                                         bool split, ShadowViewBatches& range) noexcept {
     range.terrainOffset = static_cast<uint32>(shadows_.terrainDraws.Size());
     range.terrainCount = 0;
-    if (!terrainSettings_.allowShadows || viewCount_ == 0) {
+    // 물체별 그림자에는 그 물체만 있다(53.3절).
+    if (!terrainSettings_.allowShadows || setup.kind == ShadowViewKind::Object || viewCount_ == 0) {
         return Result<void>::Success();
     }
 
@@ -141,9 +146,9 @@ Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowVi
         lodBlock = terrainVoxelLods_.View().Slice(setup.index * cells, cells);
         range.terrainLodBlock = TerrainVoxelLodBlock(setup.index);
     } else {
-        // LOD 블록은 그 그림자 view의 주 view 것이다(cascade는 그 view, local은 view 0 — UE
+        // LOD 블록은 그 그림자 view의 주 view 것이다(cascade는 그 view, local은 묶음의 첫 view — UE
         // FindViewForShadow가 처음 관련 view를 고른다).
-        const uint32 lodView = setup.kind == ShadowViewKind::Cascade ? setup.viewIndex : 0u;
+        const uint32 lodView = setup.contextView;
         if (lodView >= viewCount_) {
             return Result<void>::Success();
         }

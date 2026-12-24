@@ -90,8 +90,11 @@ Result<void> NetShapeTree::Build(const TypeLease& type, NetSchemaFailure& failur
         failure.field = TextOf(schema.name);
         failure.member = StringView();
         const RuntimeFieldOps* ops = type.FieldOps(index);
-        const Source source{schema, ops != nullptr ? ops->container : nullptr,
-                            type.FieldEnum(index), type.FieldKeyEnum(index),
+        const Source source{schema,
+                            ops != nullptr ? ops->container : nullptr,
+                            ops != nullptr ? ops->assignReference : nullptr,
+                            type.FieldEnum(index),
+                            type.FieldKeyEnum(index),
                             type.FieldStruct(index)};
         if (auto filled = Fill(shapes.Value()[number], source); !filled) {
             return filled;
@@ -115,6 +118,7 @@ Result<void> NetShapeTree::Fill(NetValueShape& shape, const Source& source) noex
     shape.kind = schema.value.kind;
     shape.type = schema.value.type;
     shape.net = schema.net;
+    shape.assignReference = source.assignReference;
     const bool isContainer = shape.kind == ValueKind::Array || shape.kind == ValueKind::Set ||
                              shape.kind == ValueKind::Map || shape.kind == ValueKind::Optional ||
                              shape.kind == ValueKind::StaticArray;
@@ -125,8 +129,7 @@ Result<void> NetShapeTree::Fill(NetValueShape& shape, const Source& source) noex
     }
 
     if (source.container == nullptr) {
-        return Fail(ErrorCode::Unsupported,
-                    "a container of strong references cannot be replicated yet");
+        return Fail(ErrorCode::Unsupported, "this container has no value operations");
     }
 
     const bool isMap = shape.kind == ValueKind::Map;
@@ -226,8 +229,12 @@ Result<void> NetShapeTree::FillStruct(NetValueShape& shape, const StructView& st
         }
 
         NetValueShape& target = shapes.Value()[position];
-        const Source source{member, ops.container, structure.FieldEnum(index),
-                            structure.FieldKeyEnum(index), structure.FieldStruct(index)};
+        const Source source{member,
+                            ops.container,
+                            ops.assignReference,
+                            structure.FieldEnum(index),
+                            structure.FieldKeyEnum(index),
+                            structure.FieldStruct(index)};
         if (auto filled = Fill(target, source); !filled) {
             return filled;
         }

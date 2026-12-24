@@ -167,5 +167,45 @@
 | PUD161 | World 하나는 호스트 하나(시간·호스트 난수 공유)이고 phase 무리 tick(`BeginFrame`·`TickGroup`·`EndFrame`)을 쓴다. 열린 프레임 동안 같은 인자를 무리마다 넘기고 `ticking_`은 `TickGroup` 안에서만 참(무리 사이 solo·추가 허용). `Tick` 의미는 그대로 | 같음 | 8.22.2절 — 묶음 결과는 `Tick`과 bit까지 같음 | phase마다 호스트 — 시간·난수가 갈라짐 |
 | PUD162 | 실효 phase는 부모 설정 phase(`Late` hook 포함)의 **다음** phase(UE `CalculateTickGroup` +1), 자기 phase와 max 안 함. 강등은 바로, 승격은 프레임 끝에 옮긴다 | 같음(Physics 구간만 대응 차이) | 8.22.6절 — 8.2절 표 정정 | 같은 phase — 부모보다 먼저 돌 수 있음 |
 | PUD163 | 완료 알림은 무리 tick 안이면 phase 항목의 무리 tick 뒤, 밖이면 바로 보낸다(활성 번호로 한 번). 무리 tick 안의 삭제는 알림 뒤 | 차이 | 8.22.7절 — 호스트 처리기 안 삭제 금지 계약, 관측 결과는 UE TickEnd 삭제와 같음 | UE 그대로 TickEnd — Rocks에 같은 자리가 없음 |
-| PUD164 | `Plume.SpawnAt`은 효과용 임시 Actor를 만들고 자동 파괴면 함께 없앤다 | 차이 | 8.22.8절 — Rocks 컴포넌트는 Actor 소유 | UE처럼 World 설정 Actor 밑 — 수명이 World 끝까지 쌓임 |
+| PUD164 | `Plume.SpawnAt`은 효과용 임시 Actor를 만들고 root 효과 컴포넌트가 없어지면 함께 없앤다(PUD192가 넓힘) | 차이 | 8.22.8절 — Rocks 컴포넌트는 Actor 소유 | UE처럼 World 설정 Actor 밑 — 수명이 World 끝까지 쌓임 |
 | PUD165 | 풀 방식 `AutoRelease`는 None으로 동작하고 경고 한 번, `ManualRelease`는 `Unsupported` | 차이 | 8.22.8절 — `AutoRelease`는 쓰는 쪽이 보는 동작이 None과 같음(성능만 다름), `ManualRelease`는 다른 동작 | 모두 경고 후 None — `ManualRelease`의 수명 계약을 조용히 바꿈. 모두 `Unsupported` — 흔한 `AutoRelease` 효과가 안 보임 |
+| PUD191 | 생성 함수의 C++ 모양은 자유 함수 `SpawnEffectAt`·`SpawnEffectAttached`(효과 컴포넌트 handle, null = 만들지 않음)와 옵션 struct, 변환은 `Transform` 하나 | 결정 | 8.24.4절 — Sparks 이름·나뉜 인자는 바인딩 단계 | 위치·회전·크기 인자 셋 |
+| PUD192 | `EffectActor`는 root 효과 컴포넌트가 파괴되면 언제나 함께 없어진다(해제에서 처리 — 편집 World 포함) | 개선 | 8.24.2절 | 자동 파괴일 때만 |
+| PUD193 | `KeepWorldPosition`은 `AttachTo` KeepWorld, `SnapToTarget` 크기는 UE 식을 축별로 직접 계산, 0 성분 `InvalidArgument` | 차이 | 8.24.4절 | UE `GetSafeScaleReciprocal`(0을 0으로) |
+| PUD194 | `SpawnEffectAttached`도 subsystem이 없으면 인자를 보기 전에 null handle | 결정 | 8.24.4절 — 서버가 같은 호출을 그대로 씀 | 인자 검사 먼저 |
+| PUD195 | 효과 Actor의 컴포넌트에 붙인 효과는 그 효과 Actor에 들어가 함께 없어진다 | 차이 | 8.24.2절 | UE처럼 World 설정 Actor 밑 — 부모가 없어져도 남음 |
+| PUD196 | PU6을 a(자산·binding·컴파일·layout·경계)·b(cutout)·c(렌더 데이터)·d(머티리얼 계약)·e(대상 연결·장면·스크린샷)로 나누고 FU13 없이 되는 a·b를 앞에 둠 | 순서 | 10.12.1절 — Renderer FU13이 engine-runtime에 없음 | FU13을 기다림 |
+| PUD197 | 렌더러 binding은 `{rootName, type, source}`만 저장하고 풀이 결과는 쓸 때 계산 | 차이(저장) | 10.12.3절 — 캐시 불일치가 없고 이미터 이름이 바뀌어도 그대로 | UE처럼 캐시 필드 저장 |
+| PUD198 | 이전 프레임 binding 여덟은 원 binding에서 만듦(저장 안 함) | 같음 | 10.12.2절 — UE도 `Transient` | 필드로 저장 |
+| PUD199 | `Plume` → `Material` 모듈 의존(`ObjectRef<MaterialBase>`) | 결정 | 10.12.2절 — Hard 참조로 쿠킹이 머티리얼을 싣는다 | `SoftObjectRef<Asset>` |
+| PUD200 | binding 타입 성분 수가 layout 슬롯과 다르면 열 없음 + 경고 한 번 | 차이 | 10.12.5절 — UE는 잘못된 offset을 조용히 읽음 | UE처럼 그대로 읽음 |
+| PUD201 | `materialParamValidMask`는 런타임 layout이 열을 찾은 dynamic parameter 슬롯마다 0xF로 계산 | 같음(값) | 10.12.5절 — `…ChannelMask` static 변수가 없으면 UE도 0xF | UE처럼 편집 때 계산해 자산에 저장 |
+| PUD202 | 프로젝트 렌더 기본값은 `PlumeRenderDefaults` struct로 받고 설정 로드는 11.9절 `PlumeSettings`와 함께 | 순서 | 10.12.6절 | 지금 `PlumeSettings` 전체 구현 |
+| PUD203 | 입자·이미터로 풀리는 binding의 이전 이름은 이름공간(`Particles.`·`Emitter.`)을 붙인 뒤 첫 마디 뒤에 `Previous`를 넣음(root는 `Previous.`로 시작 — `Particles.Previous.Module.Foo`, Explicit 소스 유지) | 차이 | 10.12.3절 — UE는 이름공간 없는 `RootName` 마디 기준(여러 마디 이름은 `Particles.Module.Previous.Foo` — Plume 컴파일러는 `Particles.` 바로 뒤 `Previous`만 알아봄, PUD78)이고 이전 binding을 `ImplicitFromSource`로 되돌림 | UE대로 rootName 마디 기준·소스 되돌림 |
+| PUD204 | 컴파일 결과 `RendererBindings` 구역은 쓰지 않음(구역 번호는 형식에 남김) — binding은 실행 설정이 layout으로 푼다 | 차이 | 10.12.5절 — PUD197과 짝, UE도 `CacheFromCompiledData`에서 푼다 | 컴파일러가 offset 구역을 씀 |
+| PUD205 | binding 이름과 머티리얼 attribute binding 변수 이름은 `String`, 기본값은 생성자에서 만들고 할당 실패는 Fatal | 차이(저장) | 10.12.2절 — `Name`은 등록표 pool이 필요해 객체 생성자에서 만들 수 없음 | `Name` + init hook |
+| PUD206 | 머티리얼 cutout 텍스처 찾기는 PU17 편집 동작, 편집기 미리보기 cutout은 PU16(저장하지 않는 자리), 렌더러 피드백은 PU17 | 순서 | 10.13.1절 — UE도 찾기는 편집 때만, 쿠킹은 저장된 `CutoutTexture`만 | PU6b에서 머티리얼 사슬 걷기까지 |
+| PUD207 | cutout 다음 프레임 좌표를 가로 수로 나눠 구함 — UE와 같은 결과는 한 행 격자에서만 | 차이 | 10.13.3절 — UE는 프레임 수로 나눠 세로 1 이상 행에서 다른 texel을 합침(버그) | UE 식 그대로 |
+| PUD208 | SubUV 프레임 수 상한 4096, 넘으면 `InvalidArgument`(`cutoutIgnoreSubUv`에도) | 차이 | 10.13.1절 — Plume 쿠킹 비용·되풀이 메모리 상한 | 상한 없음 |
+| PUD209 | 2D 볼록 껍질 반복이 점 수를 넘으면 실패, 굽기는 그 프레임을 기본 프레임으로 하고 처리기 경고 | 차이 | 10.13.2절 — UE는 반대각선 일직선 후보에서 돌아오지 않음 | UE 그대로 |
+| PUD210 | cutout 결과는 너겟 bucket `plume`에 UE DDC 키 성분으로 | 같음 | 10.13.4절 | 매번 굽기 |
+| PUD211 | UE가 그 파일을 굽는 형식으로 읽음(UE 여섯 + `GA8`·`GA16`), `G16`·`R16F`는 기본 프레임 + 처리기 경고, `.hdr`은 굽는다 | 같음(파일 기준) · `.hdr` 차이 | 10.13.3절 | Plume 원본 형식 이름으로만 판정 |
+| PUD212 | cutout 굽기 함수·패키지 cutout 쿠킹은 `PlumeCook`, 이미터·시스템 처리기가 같은 공용 단계를 부름 | 결정 | 10.13.4절 — 렌더러가 든 패키지마다(이미터·시스템 사본) 실림 | `Plume` 런타임 모듈, 이미터 처리기만 |
+| PUD213 | 8 정점 표본은 `RenderBase` `LcgFractionStream`(UE `FRandomStream` 수열) | 같음 | 10.13.3절 | Core `RandomStream`(다른 수열), Core로 옮김 |
+| PUD214 | `cutoutTexture` 패키지를 이미터·시스템 Build 의존으로 | 결정 | 10.13.5절 — EditorOnly 간선은 cookKey에 들어가지 않음 | 너겟 키만 |
+| PUD215 | PU7을 a(자산·binding·layout·경계)·b(Ribbon CPU 정점)·c(Light 모으기)·d(Mesh 준비)·e(렌더 연결·장면)로 나누고 FU13·PUR16 없이 되는 a–d를 앞에 둠 | 순서 | 10.14.1절 | 기다림 |
+| PUD216 | `Plume` → `Mesh` 모듈 의존(`ObjectRef<StaticMesh>`) | 결정 | 10.14.2절 — PUD199와 같음 | `SoftObjectRef<Asset>` |
+| PUD217 | `PlumeParameterBinding`은 화면 이름만 저장하고 쓸 때 `Emitter.`를 푼다 | 차이(저장) | 10.14.4절 — PUD197과 짝 | UE처럼 풀린 이름·화면 이름 둘 다 |
+| PUD218 | 값 있는 binding의 값은 `binding.type`의 byte 표현(`PlumeStoredParameter`와 같은 인코딩), 읽기는 타입 검사 | 결정 | 10.14.2절 — UE도 byte 배열이고 쓰임이 int·float·vec2·vec3(PU14 분석 이미터)로 갈림 | int32 고정(PU14에서 다시 바꿔야 함) |
+| PUD219 | Ribbon 잇기·리본 번호 binding 열 타입이 다르면 경고 한 번 뒤 다음 후보 | 차이 | 10.14.5절 — UE accessor는 조용히 무효 | 조용히 다음 후보 |
+| PUD220 | 메시 경계는 찾기 인터페이스(`Found`·`NoRenderData`·`NotFound`)로 얻고, 못 얻은 메시는 경계에서 빼고 읽기마다 메시 자산당 경고 한 번, 찾기 없음은 `InvalidArgument`, 편집기 미리보기는 render data 있는 찾기를 넘김 | 차이 | 10.14.6절 — UE 메시는 늘 render data가 있고 Rocks 편집 패키지는 비어 있음 | 0 상자로 넣음, Mesh 모듈에 원본 LOD 경계 함수 |
+| PUD221 | Mesh 경계에서 음수 `scale` 성분은 그 성분 min·max를 바꿔 합친다 | 차이(UE 결함) | 10.14.6절 — UE는 뒤집힌 상자를 합쳐 다른 메시와 섞이면 extent가 작아짐 | UE 그대로 |
+| PUD222 | 잇기 순서가 같은 입자는 입자 번호 오름차순(안정 정렬), Float NaN은 맨 뒤 | 차이(결정성) | 10.15.5절 — UE `TArray::Sort`는 불안정이고 NaN 순서가 정해지지 않음 | UE처럼 정하지 않음 |
+| PUD223 | 단면 bit 칸(`BitsNeededForShape`·`BitMaskForShape`)을 만들지 않음 | 결정 | 10.15.2절 — 렌더러가 나눔 하나를 인스턴스로 그려(FU13b FUD34) 정점 번호에 bit를 채우지 않음 | UE 값 그대로 둠 |
+| PUD224 | `maxNumRibbons`는 CPU 생성의 상한이 아님 | UE와 같음 | 10.15.4절 — UE도 GPU 버퍼 할당(NIR:495)에만 씀, GPU 초기화는 PU9 | CPU에서 리본을 자름 |
+| PUD225 | 리본 시작·끝 위치는 시뮬레이션 공간 값으로 두고 PU7e가 월드로 바꿈 | 차이(UE 결함) | 10.15.2절 — FU13b는 월드 위치를 받음, UE는 local 공간 위치를 view와 그대로 비교해 local 이미터의 순서 뒤집기가 틀림(NIRH:122–136) | PU7b가 변환(이미터 변환을 입력에 더해야 함) |
+| PUD226 | UE CVar 상수(`MinSegmentLength`)는 상수로 두고 PU12에서 CVar | 순서 | 10.15.2절 — PlumeLimits와 같은 규칙 | 지금 CVar |
+| PUD227 | U 분모가 정확히 0이면 가장자리 비율 0으로, `tilingLength == 0`은 배율 1·offset 0(실행 설정 경고 한 번), 음수 분모는 UE 그대로 | 차이(UE 결함) | 10.15.6절 — UE는 무한·NaN을 넘기고 FU13b가 묶음을 버림 | UE 그대로 |
+| PUD228 | Custom 정점이 512개를 넘으면 Plane 단면과 실행 설정 경고 한 번 | 차이 | 10.15.3절 — UE는 상한이 없고 FU13b는 사각형 512개가 상한이라 묶음 전체를 버림 | FU13b 상한을 올림(정점 번호 `uint16`·고정 index buffer를 바꿔야 함) |
+| PUD229 | `useGpuInit`이어도 PU9 전에는 CPU로 만든다 | 순서 | 10.15.5절 — UE는 GPU 초기화면 CPU 생성을 건너뛰지만(NIR:1053) Rocks에 GPU 초기화가 없음 | 그리지 않음 |
+| PUD230 | 고정 나눔의 `customFactor ≤ 0`은 1 | 차이(UE 결함) | 10.15.9절 — UE는 0을 돌려줘 그리기 자료가 깨짐 | UE 그대로 |

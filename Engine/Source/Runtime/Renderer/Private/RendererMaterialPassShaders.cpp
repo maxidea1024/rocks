@@ -15,10 +15,19 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
     switch (selection.pass) {
     case MeshPass::MaterialDepth:
         // Deferred view의 머티리얼 depth는 GBuffer가 거부하는 머티리얼을 뺀다(깊이만 남아 검은
-        // 실루엣이 뒤를 가리지 않게 — 원인 Error는 base pass가 낸다).
-        if (passes.hasDepth &&
-            (!selection.gbuffer || GBufferDrawFailure(passes, true, features) == 0)) {
+        // 실루엣이 뒤를 가리지 않게 — 원인 Error는 base pass가 낸다). 다층 저장 view는 거부 규칙이
+        // 없다(LayeredSurface 8.6절).
+        if (passes.hasDepth && (!selection.gbuffer || selection.layered ||
+                                GBufferDrawFailure(passes, true, features) == 0)) {
             choice.shaders = &passes.depth;
+        }
+
+        break;
+    case MeshPass::MaterialVelocity:
+        // 머티리얼 velocity(53.5절 FU5)도 머티리얼 depth와 같은 규칙으로 뺀다.
+        if (passes.hasVelocity && (!selection.gbuffer || selection.layered ||
+                                   GBufferDrawFailure(passes, true, features) == 0)) {
+            choice.shaders = &passes.velocity;
         }
 
         break;
@@ -26,8 +35,14 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
         choice.shaders = passes.hasDepth ? &passes.depth : nullptr;
         break;
     case MeshPass::BasePass:
+    case MeshPass::Sky:
         if (!selection.gbuffer) {
             choice.shaders = &passes.base;
+            break;
+        }
+
+        if (selection.layered) {
+            choice.shaders = &passes.layeredGBuffer;
             break;
         }
 

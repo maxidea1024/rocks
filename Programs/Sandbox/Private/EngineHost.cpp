@@ -35,6 +35,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <AssetRuntime/CookedManifest.h>
+#include <Engine/AppLifecyclePump.h>
 #include <Engine/Engine.h>
 #include <Engine/ModuleStartProgress.h>
 #include <Engine/SplashSettings.h>
@@ -76,6 +77,8 @@
 #include <PlatformWindow/Window.h>
 #include <Progress/ProgressCounter.h>
 #include <RenderBase/CookedManifestShaderLibraries.h>
+#include <RenderBase/ProjectShaderSettings.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <SplashScreen/SplashScreen.h>
 #include <SplashScreen/StartupProgress.h>
 #if SANDBOX_EDITOR_SOURCE
@@ -177,9 +180,10 @@ Result<void> RegisterSandboxEngineHostTypes(TypeRegistry& types) noexcept {
     return RegisterSandboxMenuScreens(types);
 }
 
-// 자체 시험이 띄우는 자식의 프레임 수와 대기 상한이다(상한은 멈춘 자식을 끊는 장치일 뿐이다).
+// 자체 시험이 띄우는 자식의 프레임 수와 대기 상한이다(상한은 멈춘 자식을 끊는 장치일 뿐이다. 다른
+// 빌드가 함께 도는 기계에서는 멀쩡한 자식도 1분을 넘기므로 넉넉히 둔다).
 constexpr uint64 SelfTestFrames = 3;
-constexpr uint32 SelfTestTimeoutMilliseconds = 60000;
+constexpr uint32 SelfTestTimeoutMilliseconds = 300000;
 
 // 자식 stderr를 모으는 버퍼 크기다.
 constexpr usize SelfTestOutputBytes = 64 * 1024;
@@ -289,7 +293,7 @@ private:
 // 종료 요청 다리(설계 20절): Ctrl-C·Ctrl-Break·SIGINT·SIGTERM 처리기는 launch::RequestTermination
 // 원자 표시만 남긴다. 게임 스레드가 여기서 그 표시를 보고 Engine::RequestExit를 불러 정상 종료로
 // 잇는다. 창 닫기 버튼도 같은 길로 끝낸다.
-class HostLoopBridge final : public EngineLoopHooks {
+class HostLoopBridge final : public EngineLoopHooks, private AppLifecyclePump::Host {
 public:
     struct Options {
         // 시험용: 0이 아니면 이 번째 PumpEvents에서 종료 요청 표시를 남긴다.
@@ -324,6 +328,8 @@ public:
         // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
         uint64 captureAfterHudReady = 0;
         uint64 hudReadyDeadline = 0;
+        // 준비 프레임에 대화 견본을 여는지다(SandboxGameHud::OpenConversation).
+        bool conversationWhenReady = false;
         // 준비 프레임 R 기준 패드 주입이다(UG6a 3항 — 앞 padInjectionCount개).
         EnginePadInjection padInjections[MaxEnginePadInjections] = {};
         usize padInjectionCount = 0;
@@ -339,7 +345,19 @@ public:
 
     HostLoopBridge(Allocator& allocator, input::InputQueue& queue, const Options& options) noexcept
         : queue_(queue), options_(options), toGame_(allocator) {
+        if (options_.window != nullptr) {
+            platform::SetAppLifecycleWake(&platform::WakeMessageWait);
+        }
     }
+
+    ~HostLoopBridge() noexcept {
+        if (options_.window != nullptr) {
+            platform::SetAppLifecycleWake(nullptr);
+        }
+    }
+
+    HostLoopBridge(const HostLoopBridge&) = delete;
+    HostLoopBridge& operator=(const HostLoopBridge&) = delete;
 
     // 엔진 LocalPlayer가 읽는 입력 소스다(GameInstance::SetLocalPlayerInput).
     const input::InputState& Input() const noexcept {
@@ -372,6 +390,11 @@ public:
     // HUD 표시줄 준비 캡처가 계획한 프레임(R + K + 1)에 종료를 요청했는가와 준비된 프레임 R이다.
     bool HudReadyExitRequested() const noexcept {
         return hudReadyExitRequested_;
+    }
+
+    // 준비된 프레임에 대화 견본을 열지 못했는가다(실행 실패).
+    bool ConversationFailed() const noexcept {
+        return conversationFailed_;
     }
 
     uint64 HudReadyFrame() const noexcept {
@@ -430,7 +453,7 @@ public:
 
     // 렌더 lane slot 대기 중 창 메시지 펌프다(5.3절 — 펌프한 이벤트는 다음 PumpEvents가 모은다).
     render::RenderLanePump LanePump() noexcept {
-        return {&PumpWindow, this};
+        return {&PumpLaneWindow, this};
     }
 
     void PumpEvents(Engine& engine) noexcept override {
@@ -455,23 +478,22 @@ public:
                 }
             }
 
-            options_.window->PumpEvents(queue_);
+            pumping_ = &engine;
+            lifecycle_.Dispatch(engine);
+            PumpWindow();
+            // 앱이 뒤로 갔으면 돌아오거나 끝날 때까지 여기서 기다린다(AudioSystem 3.62.5절).
+            lifecycle_.WaitWhileInBackground(engine, *this);
+            pumping_ = nullptr;
             // 창 포커스가 비활성 창 볼륨(audio.unfocused.volume)을 정한다(3.35.9절).
             if (auto* audio = engine.GetSubsystem<AudioEngineSubsystem>()) {
                 audio->SetApplicationForeground(options_.window->HasFocus());
             }
 
-            const bool rendering = screen_ != nullptr && screen_->IsRunning();
-            // 잃은 surface는 렌더 lane이 스왑체인을 놓은 뒤(handshake) 놓았다고 알린다(Android 창
-            // 파괴 gate — Docs/Design/AndroidPlatform.ko.md 4절).
-            if (options_.window->ConsumeSurfaceLost()) {
-                if (rendering) {
-                    screen_->ReleaseSurface();
-                }
-
-                options_.window->AcknowledgeSurfaceLost();
+            if (launch::IsTerminationRequested()) {
+                engine.RequestExit();
             }
 
+            const bool rendering = screen_ != nullptr && screen_->IsRunning();
             // 크기 변경은 렌더 lane의 표면 작업이다(새 surface면 스왑체인을 다시 만든다). 렌더가
             // 없으면 빈 프레임을 낸다(Android는 첫 프레임 전까지 입력을 보내지 않는다).
             uint32 width = 0;
@@ -553,6 +575,10 @@ public:
 
             if (brushes_ != nullptr) {
                 brushesLoading_ = brushes_->Update();
+            }
+
+            if (hud_ != nullptr) {
+                hud_->Update();
             }
 
             UpdateHudReadyCapture(engine);
@@ -721,6 +747,13 @@ private:
                     "The HUD action bar is ready at frame {Frame}: {Entries} entries, {Icons} "
                     "icons shown",
                     pumped_, state.Value().entries, state.Value().iconsShown);
+                if (options_.conversationWhenReady && !hud_->OpenConversation()) {
+                    // 원인은 OpenConversation이 Error로 남긴다. 견본 없는 화면을 찍지 않고 끝낸다.
+                    conversationFailed_ = true;
+                    hudReadyExitRequested_ = true;
+                    engine.RequestExit();
+                    return;
+                }
             } else if (pumped_ == options_.hudReadyDeadline && !hudReadyWarned_) {
                 hudReadyWarned_ = true;
                 Log::Error(LogSandboxHost,
@@ -840,7 +873,32 @@ private:
     }
 
 #endif
-    static void PumpWindow(void* raw) noexcept {
+    // --- AppLifecyclePump::Host ---
+
+    void PumpWindow() noexcept override {
+        options_.window->PumpEvents(queue_);
+        // 잃은 surface는 렌더 lane이 스왑체인을 놓은 뒤(handshake) 놓았다고 알린다(Android 창 파괴
+        // gate — Docs/Design/AndroidPlatform.ko.md 4절). iOS는 알린 뒤 앱을 바로 멈출 수 있으므로
+        // 뒤로 갔다는 이벤트를 먼저 전한다.
+        if (options_.window->ConsumeSurfaceLost()) {
+            lifecycle_.Dispatch(*pumping_);
+            if (screen_ != nullptr && screen_->IsRunning()) {
+                screen_->ReleaseSurface();
+            }
+
+            options_.window->AcknowledgeSurfaceLost();
+        }
+    }
+
+    void WaitForWork() noexcept override {
+        platform::WaitForMessages(platform::InfiniteTimeout);
+    }
+
+    bool IsExitRequested() noexcept override {
+        return launch::IsTerminationRequested() || options_.window->IsCloseRequested();
+    }
+
+    static void PumpLaneWindow(void* raw) noexcept {
         auto* self = static_cast<HostLoopBridge*>(raw);
         if (self->options_.window != nullptr) {
             self->options_.window->PumpEvents(self->queue_);
@@ -849,6 +907,9 @@ private:
 
     input::InputQueue& queue_;
     Options options_;
+    AppLifecyclePump lifecycle_;
+    // PumpEvents가 도는 동안의 엔진이다(PumpWindow가 이벤트를 전한다).
+    Engine* pumping_ = nullptr;
     // 스플래시 넘기기에서 끝난 프레임 수와 주 창을 보였는지다(보인 다음 프레임에 스플래시를
     // 숨긴다).
     uint64 handOffFrames_ = 0;
@@ -863,6 +924,7 @@ private:
     uint64 hudReadyFrame_ = 0;
     uint64 hudReadyExitFrame_ = 0;
     bool hudReadyExitRequested_ = false;
+    bool conversationFailed_ = false;
     bool hudReadyWarned_ = false;
     input::InputState input_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
@@ -1311,6 +1373,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.captureAtFrame = 0;
         hookOptions.captureAfterHudReady = options.captureAfterHudReady;
         hookOptions.hudReadyDeadline = options.frames;
+        hookOptions.conversationWhenReady = options.conversation != SandboxConversationKind::None;
         for (usize index = 0; index < options.padInjectionCount; ++index) {
             hookOptions.padInjections[index] = options.padInjections[index];
         }
@@ -1449,8 +1512,15 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                                       "cooked shader libraries");
         } else if (auto created = create()) {
             device = Move(created.Value());
+            // 시작 렌더 설정(render.* 시작 CVar — Renderer 53.1절 FU1)과 프로젝트 셰이더 설정이다.
+            render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
+            if (engineAssets != nullptr) {
+                startup.project =
+                    render::ProjectShaderSettingsFrom(engineAssets->Manifest().shaderSettings);
+            }
+
             auto host = UniquePtr<screen::ScreenHost>::TryMake(allocator, allocator, *device,
-                                                               shaders::Host(), upscalers);
+                                                               shaders::Host(), startup, upscalers);
             // 창 화면에는 상태 패널(UI overlay)을 켠다(Docs/Design/RenderBase 18.5절 9항 — F1).
             if (host && !capturing) {
                 host.Value()->EnableOverlay();
@@ -1680,6 +1750,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             made.Value()->SetAssetResolver(uiBrushes.Get());
             made.Value()->SetTextShaper(fonts ? fonts->Shaper() : SharedPtr<ui::TextShaper>{});
             made.Value()->RequireInventory(options.inventory);
+            made.Value()->RequireConversation(options.conversation);
         }
 
         auto shown = made ? made.Value()->Show(engine, client, *screenHost, options.hud)
@@ -1701,6 +1772,14 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     // `--inventory`: 첫 프레임 전에 연다(원인은 OpenInventory가 남긴다).
     if (options.inventory && (!hud || !hud->OpenInventory())) {
+        releaseHud();
+        (void)engine.Shutdown();
+        return 1;
+    }
+
+    // `--conversation`: 준비 캡처가 아니면 첫 프레임 전에 연다(원인은 OpenConversation이 남긴다).
+    if (options.conversation != SandboxConversationKind::None &&
+        (!hud || (options.captureAfterHudReady == 0 && !hud->OpenConversation()))) {
         releaseHud();
         (void)engine.Shutdown();
         return 1;
@@ -1742,6 +1821,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     if (capturing && !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
+        exitCode = 1;
+    }
+
+    if (bridge.ConversationFailed()) {
         exitCode = 1;
     }
 
@@ -1837,6 +1920,12 @@ ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorTe
     run.timeoutMilliseconds = SelfTestTimeoutMilliseconds;
     const platform::ProcessRunResult result = platform::RunProcess(info, run);
     child.unsupported = result.status.code == platform::FileCode::Unsupported;
+    // 시간이 다한 것은 자식의 로그에 남지 않으므로 여기서 알린다.
+    if (result.timedOut) {
+        printf("  [engine host] the child process was stopped after %u ms\n",
+               SelfTestTimeoutMilliseconds);
+    }
+
     child.exited =
         result.status && !result.timedOut && result.exit.kind == platform::ProcessExitKind::Exited;
     child.code = result.exit.code;
@@ -3857,10 +3946,12 @@ bool SandboxLinesInOrder(StringView text, Span<const StringView> lines) noexcept
     return true;
 }
 
-// HUD 위 화면 자식 실행 하나다(일시 정지 메뉴·inventory): HUD 창 엔진에 injections를 준비 프레임
-// 기준으로 넣고 준비 뒤 captureAfter 프레임에 capture를 찍는다.
+// HUD 위 화면 자식 실행 하나다(일시 정지 메뉴·inventory·대화 견본): HUD 창 엔진에 injections를 준비
+// 프레임 기준으로 넣고 준비 뒤 captureAfter 프레임에 capture를 찍는다. extra가 비어 있지 않으면
+// 인자 하나로 더하고, frameLimit은 준비되지 않을 때의 상한 프레임이다.
 ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char* const> injections,
-                           StringView captureAfter, char* errorText, usize errorBytes) noexcept {
+                           StringView captureAfter, char* errorText, usize errorBytes,
+                           StringView extra = {}, uint32 frameLimit = PauseMenuFrames) noexcept {
     SystemAllocator allocator;
     String assignment(allocator);
     if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root)) {
@@ -3869,7 +3960,7 @@ ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char*
 
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
-    (void)framesText.TryAppendFormat("{}", PauseMenuFrames);
+    (void)framesText.TryAppendFormat("{}", frameLimit);
     platform::ProcessArgument arguments[PauseMenuMaxArguments] = {
         {"--engine", 8},
         {"--window", 8},
@@ -3886,6 +3977,10 @@ ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char*
         {captureAfter.Data(), captureAfter.ByteCount()},
         {assignment.CStr(), assignment.View().ByteCount()}};
     usize count = 14;
+    if (!extra.IsEmpty()) {
+        arguments[count++] = {extra.Data(), extra.ByteCount()};
+    }
+
     for (const char* injection : injections) {
         if (count + 2 > PauseMenuMaxArguments) {
             return ChildRun{};
@@ -3897,6 +3992,12 @@ ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char*
 
     return RunChild(Span<const platform::ProcessArgument>(arguments, count), errorText, errorBytes);
 }
+
+// HUD를 내릴 때 남기는 캐시 재사용 줄과, 한 번도 재사용하지 못했을 때의
+// 줄이다(SandboxGameHud::Hide).
+constexpr StringView HudPaintCacheLine = "[Info][Sandbox.Hud] Game HUD paint cache: ";
+constexpr StringView HudPaintCacheUnusedLine =
+    "[Info][Sandbox.Hud] Game HUD paint cache: 0 branches";
 
 // 일시 정지 메뉴 검사다(UG6a 4항): TestContent 쿠킹으로 HUD 창 엔진을 패드 주입으로 돌려, 흐름
 // 실행은 메뉴 열기·설정 화면·체크·뒤로 두 번의 로그 순서와 Resume 클릭이 없음(초점이 Settings로
@@ -3936,14 +4037,20 @@ uint32 CheckSandboxPauseMenu() noexcept {
     const bool ordered = SandboxLinesInOrder(flow.stderrText, PauseMenuFlowLines);
     const bool noResume =
         !flow.stderrText.Contains(PauseMenuResumeLine, StringComparison::CaseSensitive);
-    const bool flowPassed = flowClean && ordered && noResume;
+    // 메뉴를 여닫는 동안 HUD의 고정 부분은 다시 기록하지 않고 옮겨 쓴다(53.10.5절 1항).
+    const bool reused =
+        flow.stderrText.Contains(HudPaintCacheLine, StringComparison::CaseSensitive) &&
+        !flow.stderrText.Contains(HudPaintCacheUnusedLine, StringComparison::CaseSensitive);
+    const bool flowPassed = flowClean && ordered && noResume && reused;
     printf("  [%s] engine host: sandbox pause menu opens with the pad, moves the focus, toggles "
            "the pad setting and goes back twice (D3D12)\n",
            flowPassed ? "PASS" : "FAIL");
     if (!flowPassed) {
-        printf("    exit %u, no error lines %d, lines in order %d, no resume %d, stderr:\n%.*s\n",
-               flow.code, flowClean ? 1 : 0, ordered ? 1 : 0, noResume ? 1 : 0,
-               static_cast<int>(flow.stderrText.ByteCount()), flow.stderrText.Data());
+        printf(
+            "    exit %u, no error lines %d, lines in order %d, no resume %d, HUD cache reused %d, "
+            "stderr:\n%.*s\n",
+            flow.code, flowClean ? 1 : 0, ordered ? 1 : 0, noResume ? 1 : 0, reused ? 1 : 0,
+            static_cast<int>(flow.stderrText.ByteCount()), flow.stderrText.Data());
         return 1;
     }
 
@@ -4098,6 +4205,199 @@ uint32 CheckSandboxInventory() noexcept {
     return 0;
 }
 
+// 대화 견본 검사(Docs/Design/UiToolkit/53-Ut6Completion/53.09-Uh4Design.ko.md 53.9.5절 19항) 하나의
+// 값이다. 견본은 준비 프레임 R에 열리므로 주입 프레임이 대사·자막 시간과 같은 기준이다.
+struct ConversationCheck {
+    // 출력에 쓰는 이름과 `--conversation` 인자다.
+    const char* name;
+    StringView argument;
+    // 흐름 실행의 주입·캡처 프레임과, 순서대로 나와야 하는 줄·나오면 안 되는 줄이다.
+    Span<const char* const> flowInjections;
+    StringView flowCaptureAfter;
+    Span<const StringView> lines;
+    StringView absent;
+    // 캡처 실행의 주입·캡처 프레임이다(그림은 사람이 아니라 만든 쪽이 직접 본다).
+    Span<const char* const> shotInjections;
+    StringView shotCaptureAfter;
+    // 캡처 파일 이름이다(쿠킹 루트 두 단계 위에 쓴다).
+    const char* flowCapture;
+    const char* shotCapture;
+};
+
+// 자막은 6초를 흘려야 하므로 상한을 넉넉히 둔다.
+constexpr uint32 ConversationFrames = 960;
+
+// 대화: 0번을 건너뛰고 다음으로 → 1번은 끝까지 기다렸다가 다음으로 → 2번을 건너뛰고 둘째 선택지 →
+// 4번을 건너뛰고 끝낸다.
+constexpr const char* const DialogueFlowInjections[] = {"4:South",   "10:South",     "110:South",
+                                                        "116:South", "124:DPadDown", "130:South",
+                                                        "136:South", "142:South"};
+constexpr StringView DialogueFlowLines[] = {
+    "[Info][ConversationSample] Dialogue started with 5 lines",
+    "[Info][ConversationSample] Line 0 started",
+    "[Info][ConversationSample] Line 0 skipped to the end",
+    "[Info][ConversationSample] Line 1 started",
+    "[Info][ConversationSample] Line 1 is fully shown",
+    "[Info][ConversationSample] Line 2 started",
+    "[Info][ConversationSample] Line 2 skipped to the end",
+    "[Info][ConversationSample] Line 2: chose 1",
+    "[Info][ConversationSample] Line 4 started",
+    "[Info][ConversationSample] Line 4 skipped to the end",
+    "[Info][ConversationSample] Dialogue finished"};
+constexpr const char* const DialogueShotInjections[] = {"4:South", "10:South", "110:South",
+                                                        "116:South", "124:DPadDown"};
+// 채팅: 쓰다 만 글자를 보내기 버튼으로 보내고, 빈 입력란에서 한 번 더 눌러도 보내지 않으며, 닫는다.
+constexpr const char* const ChatFlowInjections[] = {"4:DPadRight", "10:South", "16:DPadRight",
+                                                    "22:South", "30:East"};
+constexpr StringView ChatFlowLines[] = {
+    "[Info][ConversationSample] Chat opened with 3 messages",
+    "[Info][ConversationSample] Message sent, 4 messages",
+    "[Info][ConversationSample] Nothing to send, the message is empty",
+    "[Info][ConversationSample] Chat closed with 4 messages"};
+constexpr const char* const ChatShotInjections[] = {"4:DPadRight", "10:South"};
+// 자막: 이어지는 두 줄, 밀리는 낮은 우선순위(2 → 3), 함께 보이는 다른 종류(4), 뜨지 않는 5번이다.
+constexpr StringView SubtitleFlowLines[] = {
+    "[Info][ConversationSample] Subtitle reel started with 6 cues",
+    "[Info][ConversationSample] Subtitle 0 is visible as subtitle",
+    "[Info][ConversationSample] Subtitle 1 is visible as subtitle",
+    "[Info][ConversationSample] Subtitle 2 is visible as subtitle",
+    "[Info][ConversationSample] Subtitle 4 is visible as closed caption",
+    "[Info][ConversationSample] Subtitle 3 is visible as subtitle",
+    "[Info][ConversationSample] Subtitle reel finished"};
+
+constexpr ConversationCheck ConversationChecks[] = {
+    {"dialogue skips, advances, takes the second choice and finishes with the pad",
+     "--conversation=dialogue", DialogueFlowInjections, "150", DialogueFlowLines,
+     "[Info][ConversationSample] Line 3 started", DialogueShotInjections, "130",
+     "/../../SandboxDialogueFlow.png", "/../../SandboxDialogue.png"},
+    {"chat sends the draft once with the send button and closes with the pad",
+     "--conversation=chat", ChatFlowInjections, "36", ChatFlowLines,
+     "[Info][ConversationSample] Message sent, 5 messages", ChatShotInjections, "18",
+     "/../../SandboxChatFlow.png", "/../../SandboxChat.png"},
+    {"subtitles appear in order, by priority and by type", "--conversation=subtitles",
+     Span<const char* const>(), "390", SubtitleFlowLines,
+     "[Info][ConversationSample] Subtitle 5 is visible", Span<const char* const>(), "270",
+     "/../../SandboxSubtitlesFlow.png", "/../../SandboxSubtitles.png"}};
+
+// 견본이 떠 있는 캡처와 닫힌 뒤 캡처가 이만큼은 달라야 견본이 화면에 그려진 것이다. 장면은 고정
+// 시간으로 돌아 두 캡처의 배경이 같다(채널 차이 4 이하).
+constexpr int32 ConversationPixelTolerance = 32;
+constexpr uint64 ConversationMinimumPixels = 500;
+
+// 크기와 형식이 같은 두 그림에서 채널 차이가 tolerance를 넘는 화소 수다. 크기나 형식이 다르면
+// 0이다.
+uint64 CountDifferentPixels(const raster::RasterImage& a, const raster::RasterImage& b,
+                            int32 tolerance) noexcept {
+    if (a.width != b.width || a.height != b.height || a.format != raster::PixelFormat::RGBA8 ||
+        b.format != raster::PixelFormat::RGBA8) {
+        return 0;
+    }
+
+    uint64 different = 0;
+    const usize pixels = usize{a.width} * a.height;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        for (usize channel = 0; channel < 3; ++channel) {
+            const int32 delta = static_cast<int32>(a.pixels[pixel * 4 + channel]) -
+                                static_cast<int32>(b.pixels[pixel * 4 + channel]);
+            if (delta > tolerance || delta < -tolerance) {
+                ++different;
+                break;
+            }
+        }
+    }
+
+    return different;
+}
+
+// 대화 견본 하나를 흐름 실행과 캡처 실행으로 본다. 로그만으로는 그려졌는지 알 수 없으므로(자막은
+// 자막 목록만 있어도 순서 로그가 나온다) 두 캡처의 그림도 견준다. 실패 수(0·1)나 NOT RUN(2)이다.
+uint32 CheckConversation(StringView root, const ConversationCheck& check) noexcept {
+    SystemAllocator allocator;
+    String flowCapture(allocator);
+    String shotCapture(allocator);
+    if (!flowCapture.TryAppend(root) || !flowCapture.TryAppend(check.flowCapture) ||
+        !shotCapture.TryAppend(root) || !shotCapture.TryAppend(check.shotCapture)) {
+        printf("  [FAIL] engine host: sandbox %s (could not build the arguments)\n", check.name);
+        return 1;
+    }
+
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun flow =
+        RunPauseMenuChild(root, flowCapture.View(), check.flowInjections, check.flowCaptureAfter,
+                          errorText, sizeof(errorText), check.argument, ConversationFrames);
+    if (flow.unsupported) {
+        printf("  [NOT RUN] engine host: sandbox %s (this platform cannot start processes)\n",
+               check.name);
+        return 2;
+    }
+
+    const bool flowClean =
+        flow.exited && flow.code == 0 &&
+        !flow.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    const bool ordered = SandboxLinesInOrder(flow.stderrText, check.lines);
+    const bool absent = !flow.stderrText.Contains(check.absent, StringComparison::CaseSensitive);
+    const bool flowPassed = flowClean && ordered && absent;
+    printf("  [%s] engine host: sandbox %s (D3D12)\n", flowPassed ? "PASS" : "FAIL", check.name);
+    if (!flowPassed) {
+        printf("    exit %u, no error lines %d, lines in order %d, no unexpected line %d, "
+               "stderr:\n%.*s\n",
+               flow.code, flowClean ? 1 : 0, ordered ? 1 : 0, absent ? 1 : 0,
+               static_cast<int>(flow.stderrText.ByteCount()), flow.stderrText.Data());
+        return 1;
+    }
+
+    const ChildRun shot =
+        RunPauseMenuChild(root, shotCapture.View(), check.shotInjections, check.shotCaptureAfter,
+                          errorText, sizeof(errorText), check.argument, ConversationFrames);
+    raster::DecodeResult decoded(allocator);
+    raster::DecodeResult closed(allocator);
+    const bool captured = shot.exited && shot.code == 0 &&
+                          LoadPng(allocator, shotCapture.CStr(), decoded) &&
+                          LoadPng(allocator, flowCapture.CStr(), closed);
+    const bool shotClean =
+        !shot.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    const uint64 drawnPixels =
+        captured ? CountDifferentPixels(decoded.image, closed.image, ConversationPixelTolerance)
+                 : 0;
+    const bool shotPassed = captured && shotClean && drawnPixels >= ConversationMinimumPixels;
+    printf("  [%s] engine host: sandbox conversation capture shows the sample (%llu pixels differ "
+           "from the closed sample, %s)\n",
+           shotPassed ? "PASS" : "FAIL", static_cast<unsigned long long>(drawnPixels),
+           shotCapture.CStr());
+    if (!shotPassed) {
+        printf("    exit %u, captured %d, no error lines %d, stderr:\n%.*s\n", shot.code,
+               captured ? 1 : 0, shotClean ? 1 : 0, static_cast<int>(shot.stderrText.ByteCount()),
+               shot.stderrText.Data());
+        return 1;
+    }
+
+    return 0;
+}
+
+// 대화 견본 검사다(UH4d): TestContent 쿠킹으로 대화·채팅·자막을 차례로 돌린다. 쿠킹이나 글꼴이
+// 없으면 NOT RUN(2), 하나라도 실패하면 1이다.
+uint32 CheckSandboxConversations() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: sandbox conversations (no TestContent cook)\n");
+        return 2;
+    }
+
+    if (!SandboxFonts::IsSupported()) {
+        printf("  [NOT RUN] engine host: sandbox conversations (this build has no text fonts)\n");
+        return 2;
+    }
+
+    uint32 result = 0;
+    for (const ConversationCheck& check : ConversationChecks) {
+        const uint32 checked = CheckConversation(root.View(), check);
+        result = checked == 1 || result == 1 ? 1 : math::Max(result, checked);
+    }
+
+    return result;
+}
+
 // HUD 화소 검사(Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6b 3항)의 값이다.
 // 기준은 UiDemo `--pixel-check` 장면 SandboxHud의 기준 이미지(쿠킹 루트 기준 상대 경로)이고,
 // 동작 표시줄 자리(오른쪽 아래 — UiDemo에는 플레이어가 없어 빈다)는 대조에서 뺀다.
@@ -4231,8 +4531,12 @@ uint32 RunGameHudSelfTest() noexcept {
     const uint32 input = CheckHudUiOnlyInput();
     const uint32 menu = CheckSandboxPauseMenu();
     const uint32 inventory = CheckSandboxInventory();
+    const uint32 conversations = CheckSandboxConversations();
     const uint32 pixels = CheckSandboxHudPixels();
-    return hud == 1 || input == 1 || menu == 1 || inventory == 1 || pixels == 1 ? 1u : hud;
+    return hud == 1 || input == 1 || menu == 1 || inventory == 1 || conversations == 1 ||
+                   pixels == 1
+               ? 1u
+               : hud;
 }
 
 uint32 RunEngineHostSelfTest() noexcept {

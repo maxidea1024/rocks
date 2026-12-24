@@ -7,7 +7,8 @@ public sealed class UiFramework : EngineModuleRules
     protected override string ModuleName => "UiFramework";
 
     // Md4c parses markdown for MarkdownView (Docs/Design/UiToolkit/28-Markdown.ko.md section 28.1).
-    protected override string[] PrivateDependencies => ["PlatformBase", "Md4c"];
+    // TraceCapture: UiStatisticsPublisher publishes the per-frame UI statistics as trace counters (section 53.10.4).
+    protected override string[] PrivateDependencies => ["PlatformBase", "Md4c", "TraceCapture"];
 
     // MaterialRuntime/MaterialSchema back MaterialBrush (the dynamic material instance value table, Docs/Design/UiToolkit
     // section 41.12).

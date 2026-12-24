@@ -185,6 +185,9 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     batch.clustered = levelRecord->clustered;
     batch.spawned = spawned;
     batch.inspectMembership = true;
+    batch.fromLevel = options.fromLevel;
+    batch.received = options.received;
+    batch.freshIds = options.freshIds;
     batch.entityIds = options.entityIds;
     // 레벨 인스턴스 Level이면 entityIds(레벨 지역 값)를 레벨 편입과 같은 식으로 유도한다(14.7절).
     batch.instanceGuid = levelRecord->instanceGuid;
@@ -301,8 +304,7 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
 
             if (!group.owner.IsNull() || !group.instigator.IsNull()) {
                 (void)With<Actor>(handle, [&group](Actor& value) noexcept {
-                    value.owner_ = group.owner;
-                    value.instigator_ = group.instigator;
+                    value.LinkOwnership(group.owner, group.instigator);
                 });
             }
         }
@@ -338,6 +340,11 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     // Level 간선이 소유를 넘겨받았다.
     for (RootRef<Object>& root : actors) {
         root.Reset();
+    }
+
+    // hook보다 먼저 알린다. hook 안에서 World를 담아도 이 인스턴스가 빠지지 않는다.
+    if (options.spawnedPrefab != nullptr) {
+        NotifyPrefabSpawned(*options.spawnedPrefab);
     }
 
     ActorAdoption report;

@@ -12,11 +12,13 @@
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiCore/Rendering/SurfaceRecorder.h>
 #include <UiFramework/Application/InputAdapter.h>
+#include <UiFramework/Statistics/UiStatisticsPublisher.h>
 #include <UiFramework/Text/TextKeyViewer.h>
 #include <UiFramework/Window/WindowChrome.h>
 #include <UiWindowHost/Services/DesktopScreenColor.h>
 #include <UiWindowHost/Services/NativeWindowAttention.h>
 #include <UiWindowHost/Services/SystemLinkService.h>
+#include <UiWindowHost/Services/WindowAccessibility.h>
 #include <UiWindowHost/Services/WindowCursor.h>
 #include <UiWindowHost/Services/WindowTextInput.h>
 #include <UiWindowHost/Window/FrameStats.h>
@@ -70,6 +72,11 @@ public:
     // 창 제목이다(UiWindowSet::Add — 무효면 OS 제목을 건드리지 않는다).
     const Text& Title() const noexcept {
         return title_;
+    }
+
+    // 마지막 프레임의 UI 통계다(Docs/Design/UiToolkit 53.10.4절 — 최소화한 창은 한 일이 0이다).
+    const UiFrameStatistics& Statistics() const noexcept {
+        return statistics_.Statistics();
     }
 
     // 집합의 첫 창(주 창)이다. 주 창이 닫히면 UiWindowSet::Run이 끝난다.
@@ -147,6 +154,7 @@ private:
     SharedPtr<DesktopScreenColor> screenColor_;
     SharedPtr<SystemLinkService> links_;
     SharedPtr<NativeWindowAttention> attention_;
+    SharedPtr<WindowAccessibility> accessibility_;
     // 이 창이 owner인 모달 창 서비스다(41.3절 — UiWindowSet::Add가 단다).
     SharedPtr<UiWindowModalService> modal_;
     // 이 창이 owner인 시스템 모달 서비스다(RocksStrata 23장 STD59 — UiWindowSet::Add가 단다).
@@ -163,6 +171,7 @@ private:
     FrameStats stats_;
     // 로그에서 창을 가르는 번호다(만든 순서 — 0은 주 창).
     uint32 statsIndex_ = 0;
+    UiStatisticsPublisher statistics_;
 };
 
 } // namespace rocks::ui

@@ -98,8 +98,9 @@ TEST(WorldIntegration_RenderSceneRuntimeMaterialTextureContent) {
     REQUIRE((reader && other));
     const Optional<render::RenderHandle> handle = rig.scene->FindTerrainTexture(weights.Value());
     REQUIRE(handle.HasValue());
-    REQUIRE(
-        store.SetTexture(reader.Value(), parent.Named("Weights"), RuntimeMaterialTexture(*handle)));
+    REQUIRE(store.SetTexture(
+        reader.Value(), parent.Named("Weights"),
+        RuntimeMaterialTexture(*handle, rig.scene->TerrainTextureExtent(weights.Value()))));
     auto usedReader = rig.connection->UseMaterial(reader.Value());
     auto usedOther = rig.connection->UseMaterial(other.Value());
     REQUIRE((usedReader && usedOther));

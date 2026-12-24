@@ -2,7 +2,9 @@
 
 // 실행 중 navmesh 갱신 상태다(Docs/Design/Navigation 4.10절 NV4a3a — 색인·dirty 영역·agent별 대기
 // tile).
+#include "NavDebugCollection.h"
 #include "NavElementIndex.h"
+#include "NavNoticeOrigin.h"
 #include "NavTileJob.h"
 
 #include <Core/Containers/Array.h>
@@ -26,13 +28,25 @@ inline constexpr uint8 NavDirtyDynamicModifier = 1u << 1;
 inline constexpr uint8 NavDirtyNavigationBounds = 1u << 2;
 inline constexpr uint8 NavDirtyUseAgentHeight = 1u << 3;
 
+// 고정 형상이 바뀐 영역인지다(Docs/Design/Navigation 8.7.2절 규칙 6 — 셀로 나눈 맵만).
+enum class NavDirtyFrozen : uint8 {
+    None,
+    // 올라온 저장 셀의 형상을 더했다. 그 형상 없이 다시 지은 tile을 고친다.
+    Added,
+    // 내려간 셀의 형상을 뺐다. 주 데이터의 목록에 없는 좌표만 다시 짓는다.
+    Removed,
+};
+
 // 한 Tick에 쌓인 바뀐 영역이다(월드 AABB, 표지).
 struct NavDirtyArea {
     Box<double> bounds;
     uint8 flags = 0;
-    // 편입 통지 영역이면 그 레벨이다(그 레벨이 쌓기 맨 위인 좌표는 빼고 쌓는다 — Docs/Design/
-    // Navigation 5.5절 NV5d).
-    ObjectHandle dataLevel;
+    // 편입 통지면 그 레벨이 쌓기 맨 위인 좌표는 빼고 쌓는다(5.5절 NV5d). 셀로 나눈 맵의 agent는
+    // 8.7.2절 규칙 1·2를 따른다.
+    NavNoticeOrigin origin;
+    NavDirtyFrozen frozen = NavDirtyFrozen::None;
+    // 셀로 나눈 맵의 주 데이터를 가진 agent만 본다(8.7.2절 규칙 9로 쌓은 영역).
+    bool streamedAgentsOnly = false;
 };
 
 // 대기 tile 하나다(도착 번호 — seed 정렬에서 거리가 같으면 들어온 차례, 4.10절 NV4b).
@@ -47,7 +61,8 @@ struct NavPendingTile {
 struct NavPendingTiles {
     NavPendingTiles() noexcept
         : queue(NavigationAllocator()), queued(NavigationAllocator()),
-          building(NavigationAllocator()), active(NavigationAllocator()) {
+          building(NavigationAllocator()), active(NavigationAllocator()),
+          rebuiltUntil(NavigationAllocator()) {
     }
 
     // 대기를 비운다(짓는 중 집합·문맥은 그대로).
@@ -62,6 +77,10 @@ struct NavPendingTiles {
     HashSet<uint64> building;
     // 활성 tile 좌표 열쇠다(4.10절 NV4c — 활성 tile 모드에서만 쓴다, UE ActiveTileSet).
     HashSet<uint64> active;
+    // 막 붙은 좌표와 붉게 두는 끝 시각이다(displayTime 기준, 9.6절 ND79). 디버그 표시가 켜져 있을
+    // 때만 적는다. 가장 늦은 끝이 지나면 비운다.
+    HashMap<uint64, double> rebuiltUntil;
+    double lastRebuiltUntil = 0.0;
     uint64 nextSequence = 0;
     // 붙이기 세대다(5.5절 NV5d — 레벨 데이터 붙이기·떼기 때 올린다, job이 낼 때 담는다).
     uint64 attachStamp = 0;
@@ -122,8 +141,8 @@ struct NavDynamicState {
     bool geometryPending = false;
     // 편입 창 레벨이다(OnLevelAdopting부터 다음 Tick 처음까지 — NV5d 통지 소속 판정).
     HashSet<ObjectHandle> adoptingLevels;
-    // 다음 Tick 처음에 다시 모을 nav 관여 컴포넌트다(2.7.1절 ND57 — 한 프레임 바뀜 합침).
-    HashSet<ObjectHandle> relevantPending;
+    // 다음 Tick 처음에 다시 모을 nav 관여 컴포넌트와 그 통지다(2.7.1절 ND57 — 한 프레임 바뀜 합침).
+    HashMap<ObjectHandle, NavNoticeOrigin> relevantPending;
     // 경계 volume 바뀜이 쌓였다(다음 Tick이 경계를 다시 모아 바꾼다 — 4.10절 NV4a3b).
     bool boundsChanged = false;
     // 고정 범위를 넘은 경계의 지연 전체 다시 짓기를 세는 중이다(남은 초).
@@ -139,6 +158,10 @@ struct NavDynamicState {
     // NextInvokersUpdateTime).
     double worldTime = 0.0;
     double nextInvokerUpdate = 0.0;
+    // 시간 배율을 따르지 않는 시간이다(디버그 표시). World가 멈추면 Tick이 없어 함께 멈춘다.
+    double displayTime = 0.0;
+    // 디버그 표시가 모아 둔 입력 형상이다(9.6절 ND80).
+    NavDebugCollection debugCollection;
     // 내기를 시작하는 agent다(Tick마다 돈다 — 한 agent의 독점 방지).
     usize nextAgent = 0;
     // Submit 역압력(CapacityExceeded)이 짓는 중 job 없이 이어진 Tick 수와 그 Warning을 남겼는지다.

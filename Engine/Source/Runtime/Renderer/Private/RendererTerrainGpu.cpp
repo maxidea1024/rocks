@@ -193,6 +193,9 @@ Result<graphics::PipelineHandle> RendererGpu::TerrainMaterialPipelineFor(
     passState.writesGBufferD = writesGBufferD;
     passState.prepass = request.prepass;
     passState.withoutDepth = request.withoutDepth;
+    passState.layered = request.layered;
+    passState.responsiveStencil = request.responsiveStencil;
+    passState.roughDistortion = request.roughDistortion;
     passState.translucentBlend = request.translucentBlend;
     passState.dualSourceBlending = project_->Library().Facts().dualSourceBlending;
     passState.viewSamples = request.sampleCount;
@@ -287,9 +290,9 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
         chosen = TerrainPassesOf(device, item.material);
         MaterialPassShaderChoice choice;
         if (chosen.passes != nullptr) {
-            choice = ChooseMaterialPassShaders(
-                features, *chosen.owner, *chosen.passes,
-                {item.pass, request.gbuffer, request.gbufferD, request.translucentVolumeView});
+            choice = ChooseMaterialPassShaders(features, *chosen.owner, *chosen.passes,
+                                               {item.pass, request.gbuffer, request.gbufferD,
+                                                request.translucentVolumeView, request.layered});
         }
 
         outcome.translucencyVolumeMarkMissing =
@@ -464,8 +467,10 @@ RendererGpu::RecordTerrainDraw(TerrainDrawFrame& frame, const TerrainDrawRequest
     draw.instanceCount = 1;
     draw.listEntry = request.phase == TerrainDrawPhase::Direct ? NoDrawListEntry : item.listEntry;
     draw.material = bound;
-    draw.stencilReference =
-        item.pass == MeshPass::BasePass && desc.receivesDecals ? RendererStencilReceiveDecal : 0u;
+    draw.stencilReference = item.pass == MeshPass::BasePass && desc.receivesDecals
+                                ? RendererStencilReceiveDecal
+                            : request.responsiveStencil ? RendererStencilResponsiveAA
+                                                        : 0u;
     draw.castContactShadow = item.pass == MeshPass::BasePass && desc.castContactShadow;
     const bool translucent = item.pass == MeshPass::Translucent;
     draw.alphaHoldout = (item.pass == MeshPass::BasePass || translucent ||
@@ -543,10 +548,12 @@ RendererGpu::RecordTerrainDraws(TerrainDrawFrame& frame, const TerrainDrawReques
     }
 
     // Deferred view의 위치 전용 depth는 그 행의 base 머티리얼을 GBuffer가 거부하면 뺀다(메시
-    // rejectedInDeferredView와 같다 — 깊이만 남아 검은 실루엣이 뒤를 가리지 않게). 거부한 행을 행
+    // rejectedInDeferredView와 같다 — 깊이만 남아 검은 실루엣이 뒤를 가리지 않게. 다층 저장 view는
+    // 거부 규칙이 없다). 거부한 행을 행
     // 번호 bit로 한 번 모은다(항목마다 base 항목을 찾지 않는다).
     BitArray rejectedRows(*allocator_);
-    if (request.group == TerrainPassGroup::Depth && request.gbuffer && project_ != nullptr) {
+    if (request.group == TerrainPassGroup::Depth && request.gbuffer && !request.layered &&
+        project_ != nullptr) {
         const graphics::DeviceFeatures& features = frame.device->Caps().features;
         for (const TerrainDrawItem& base : request.items) {
             if (base.pass != MeshPass::BasePass) {

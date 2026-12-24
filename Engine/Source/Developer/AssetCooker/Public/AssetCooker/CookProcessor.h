@@ -60,6 +60,9 @@ struct CookContext {
     // 쿠킹 색인이다(처리기가 WriteDerivedKey와 같은 유도를 Cook에서 한다 —
     // Docs/Design/MaterialSystem 16절 MAS5). 색인 없는 호스트·시험은 null이다.
     const AssetIndex* index = nullptr;
+    // 쿠킹에서 뺀 에셋이다(CookTargetSet::excluded — id 순). 의존 에셋의 내용을 자기 패키지에
+    // 옮기는 처리기(CookDependencyRule::Through)는 여기 든 에셋을 옮기지 않는다.
+    Span<const AssetId> excluded{};
     // 이 대상의 패키지 cookKey다(실행기가 Cook 전에 계산한 재사용 키 — 처리기가 쿠킹 패키지와
     // 짝짓는 부가 Record의 키로 쓴다, Docs/Design/MaterialSystem 16절 MAS9).
     ContentHash cookKey{};
@@ -119,6 +122,11 @@ enum class CookDependencyRule : uint8 {
     // Soft를 cookSoftReferences와 무관하게 따라간다(진단 규칙은 Soft 그대로). Hard는 Default와
     // 같다.
     Follow,
+    // 거쳐 간다: 대상의 의존은 대상에 넣고, 대상 자신은 이 간선으로는 넣지 않는다. 처리기가 그
+    // 에셋의 내용을 자기 쿠킹 패키지에 옮겨 담는다는 뜻이다(스트리밍 레벨의 조명 자료 —
+    // Docs/Design/Ignis 14.17.4절). Skip처럼 쿠킹 패키지에 그 참조를 남기지 않는다. Hard·Soft와
+    // cookSoftReferences를 보지 않는다. 다른 간선이 걸면 대상이 된다.
+    Through,
 };
 
 // 처리기다. Cook의 기본은 에디터 객체 그래프를 그대로 쿠킹 패키지로 쓴다(UE가 패키지를 대상
@@ -166,13 +174,13 @@ public:
 
     // 이 프로파일에서 entry(대상 — 이 처리기의 타입)가 dependency 간선(Hard·Soft만 묻는다)을
     // 어떻게 쓰는지 답한다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정" — 예: 모바일 프로파일의 HQ
-    // 라이트맵 텍스처는 Skip, 레벨의 Soft 조명 자료는 Follow). 대상 계산과 에디터 소스의 준비
-    // 폐포가 이 답으로 간선을 따라간다(CookDependencyFollowed). 색인 정보(entry의 태그·의존)와
-    // 프로파일만 본다(패키지를 열지 않는다). 같은 입력이면 같은 답이어야 하고, 할당하지 않으며
-    // Registry와 인스턴스의 가변 상태를 건드리지 않는다 — 에디터 소스 Thread 방식에서는 준비
-    // 스레드(대상 계산)와 소스 소유 스레드(Begin의 준비 폐포)가 동시에 부른다. 계약: Skip이라고
-    // 답한 의존을 쿠킹 패키지에 남기지 않는다(남기면 매니페스트 검증이 실패해 쿠킹이 게시되지
-    // 않는다). 기본은 Default다.
+    // 라이트맵 텍스처는 Skip, 레벨의 Soft 조명 자료는 Follow, 스트리밍 레벨이면 Through). 대상
+    // 계산과 에디터 소스의 준비 폐포가 이 답으로 간선을 따라간다(CookDependencyFollowed). 색인
+    // 정보(entry의 태그·의존)와 프로파일만 본다(패키지를 열지 않는다). 같은 입력이면 같은 답이어야
+    // 하고, 할당하지 않으며 Registry와 인스턴스의 가변 상태를 건드리지 않는다 — 에디터 소스 Thread
+    // 방식에서는 준비 스레드(대상 계산)와 소스 소유 스레드(Begin의 준비 폐포)가 동시에 부른다.
+    // 계약: Skip이라고 답한 의존을 쿠킹 패키지에 남기지 않는다(Through도 같다. 남기면 매니페스트
+    // 검증이 실패해 쿠킹이 게시되지 않는다). 기본은 Default다.
     virtual CookDependencyRule
     ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
                            const PackageDependencyEntry& dependency) const noexcept {
@@ -271,6 +279,17 @@ public:
         return *types_;
     }
 
+    // 이 실행의 쿠킹 규칙이다(호스트가 처리기를 등록하기 전에 건다 — 빌리고, 표보다 오래 산다).
+    // 결과가 쿠킹 규칙에 달린 처리기가 등록 때 읽는다(예: 머티리얼의 렌더 경로 — LayeredSurface
+    // 8.4절). 걸지 않으면 null이다(기본 규칙으로 본다).
+    void SetSettings(const CookSettings* settings) noexcept {
+        settings_ = settings;
+    }
+
+    const CookSettings* Settings() const noexcept {
+        return settings_;
+    }
+
 private:
     struct Entry {
         TypeId type{};
@@ -279,6 +298,7 @@ private:
 
     TypeRegistry* types_;
     const CookProcessor* fallback_;
+    const CookSettings* settings_ = nullptr;
     Array<Entry> entries_;
     DerivedAssetGeneratorTable derivedGenerators_;
 };

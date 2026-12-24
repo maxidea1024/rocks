@@ -31,39 +31,29 @@ LoadPriority PrepareHigher(LoadPriority left, LoadPriority right) noexcept {
 class PrepareClosureWalk {
 public:
     PrepareClosureWalk(EditorAssetSource::Impl& impl, Array<AssetId>& out) noexcept
-        : impl_(impl), out_(out), seen_(impl.allocator), queue_(impl.allocator) {
+        : impl_(impl), out_(out), targets_(impl.allocator), followed_(impl.allocator),
+          queue_(impl.allocator) {
     }
 
     Result<void> Run(const AssetIndexEntry& root) noexcept {
-        if (auto added = seen_.Add(root.id); !added) {
+        if (auto added = targets_.Add(root.id); !added) {
             return Result<void>::Failure(added.Error());
         }
 
-        if (auto pushed = queue_.TryPushBack(&root); !pushed) {
+        if (auto pushed = queue_.TryPushBack(Step{&root, true}); !pushed) {
             return pushed;
         }
 
         for (usize at = 0; at < queue_.Size(); ++at) {
-            const AssetIndexEntry& entry = *queue_[at];
-            if (auto pushed = out_.TryPushBack(entry.id); !pushed) {
-                return pushed;
-            }
-
-            // 대상 계산(EditorSource 모드)과 같은 판정이다 — Skip한 Hard는 빠지고 Follow한 Soft는
-            // 따라간다(AssetSystem 10.2절 "IG1c1 개정").
-            auto classifier = FindCookDependencyClassifier(impl_.config.processors, entry);
-            if (!classifier) {
-                return Result<void>::Failure(classifier.Error());
-            }
-
-            for (const PackageDependencyEntry& dependency : entry.dependencies) {
-                if (!CookDependencyFollowed(classifier.Value(), &impl_.profile, entry, dependency,
-                                            false)) {
-                    continue;
+            const Step step = queue_[at];
+            const AssetIndexEntry& entry = *step.entry;
+            if (step.isTarget) {
+                if (auto pushed = out_.TryPushBack(entry.id); !pushed) {
+                    return pushed;
                 }
 
-                if (auto visited = Visit(dependency.asset); !visited) {
-                    return visited;
+                if (auto followed = FollowBundles(entry); !followed) {
+                    return followed;
                 }
             }
 
@@ -78,7 +68,7 @@ public:
                 }
             }
 
-            if (auto followed = FollowBundles(entry); !followed) {
+            if (auto followed = FollowDependencies(entry); !followed) {
                 return followed;
             }
         }
@@ -88,6 +78,46 @@ public:
     }
 
 private:
+    // 폐포를 넓힐 에셋이다. 대상이 아니면 거쳐 가기만 한다(CookDependencyRule::Through).
+    struct Step {
+        const AssetIndexEntry* entry = nullptr;
+        bool isTarget = false;
+    };
+
+    // entry의 의존을 따라간다. 거쳐 간 에셋이 뒤에 대상이 되어도 한 번만 한다.
+    Result<void> FollowDependencies(const AssetIndexEntry& entry) noexcept {
+        auto first = followed_.Add(entry.id);
+        if (!first) {
+            return Result<void>::Failure(first.Error());
+        }
+
+        if (first.Value() != InsertOutcome::Inserted) {
+            return Result<void>::Success();
+        }
+
+        // 대상 계산(EditorSource 모드)과 같은 판정이다 — Skip한 Hard는 빠지고 Follow한 Soft는
+        // 따라간다(AssetSystem 10.2절 "IG1c1 개정").
+        auto classifier = FindCookDependencyClassifier(impl_.config.processors, entry);
+        if (!classifier) {
+            return Result<void>::Failure(classifier.Error());
+        }
+
+        for (const PackageDependencyEntry& dependency : entry.dependencies) {
+            const CookDependencyReach reach = CookDependencyFollowed(
+                classifier.Value(), &impl_.profile, entry, dependency, false);
+            if (reach == CookDependencyReach::None) {
+                continue;
+            }
+
+            if (auto visited = Visit(dependency.asset, reach == CookDependencyReach::Target);
+                !visited) {
+                return visited;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Result<void> FollowBundles(const AssetIndexEntry& entry) noexcept {
         auto primary = impl_.judge.Judge(entry);
         if (!primary) {
@@ -106,7 +136,7 @@ private:
 
         for (const CookTargetBundle& bundle : bundles) {
             for (const AssetId member : bundle.members) {
-                if (auto visited = Visit(member); !visited) {
+                if (auto visited = Visit(member, true); !visited) {
                     return visited;
                 }
             }
@@ -115,14 +145,15 @@ private:
         return Result<void>::Success();
     }
 
-    Result<void> Visit(AssetId asset) noexcept {
-        auto added = seen_.Add(asset);
-        if (!added) {
-            return Result<void>::Failure(added.Error());
+    Result<void> Visit(AssetId asset, bool isTarget) noexcept {
+        if (targets_.Contains(asset) || (!isTarget && followed_.Contains(asset))) {
+            return Result<void>::Success();
         }
 
-        if (added.Value() != InsertOutcome::Inserted) {
-            return Result<void>::Success();
+        if (isTarget) {
+            if (auto added = targets_.Add(asset); !added) {
+                return Result<void>::Failure(added.Error());
+            }
         }
 
         auto found = impl_.config.index->FindById(asset);
@@ -130,13 +161,15 @@ private:
             return Result<void>::Success();
         }
 
-        return queue_.TryPushBack(found.Value());
+        return queue_.TryPushBack(Step{found.Value(), isTarget});
     }
 
     EditorAssetSource::Impl& impl_;
     Array<AssetId>& out_;
-    HashSet<AssetId, SeededHash<AssetId>> seen_;
-    Array<const AssetIndexEntry*> queue_;
+    HashSet<AssetId, SeededHash<AssetId>> targets_;
+    // 의존을 이미 따라간 에셋이다.
+    HashSet<AssetId, SeededHash<AssetId>> followed_;
+    Array<Step> queue_;
 };
 
 // 붙을 Pending 기록이다(폐포에 asset이 든 것 중 Begin 순번이 가장 이른 것 — 없으면 null). 일에

@@ -17,6 +17,7 @@
 #include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
+#include "RoughRefractionShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
@@ -29,13 +30,16 @@ constexpr LogCategory LogRendererShaders{"RendererShaders"};
 constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
+constexpr char LayeredGBufferSource[] = "/Engine/Private/BasePass/LayeredGBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char DeferredToonLightingSource[] = "/Engine/Private/Deferred/DeferredToonLighting.rsf";
 constexpr char ScreenSpaceReflectionsSource[] =
     "/Engine/Private/Deferred/ScreenSpaceReflections.rsf";
 constexpr char ScreenSpaceReflectionsTemporalSource[] =
     "/Engine/Private/Deferred/ScreenSpaceReflectionsTemporal.rsf";
 constexpr char RectLightAtlasSource[] = "/Engine/Private/Lighting/RectLightAtlas.rsf";
 constexpr char LightProfileAtlasSource[] = "/Engine/Private/Lighting/LightProfileAtlas.rsf";
+constexpr char ToonProfileAtlasSource[] = "/Engine/Private/Lighting/ToonProfileAtlas.rsf";
 constexpr char SingleLayerWaterCompositeSource[] =
     "/Engine/Private/Deferred/SingleLayerWaterComposite.rsf";
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
@@ -132,6 +136,9 @@ constexpr char TranslucencyVolumeMarkIndirectArgsSource[] =
     "/Engine/Private/Lighting/TranslucencyVolumeMarkIndirectArgs.rsf";
 constexpr char TranslucencyVolumeMarkCopySource[] =
     "/Engine/Private/Lighting/TranslucencyVolumeMarkCopy.rsf";
+constexpr char LayeredGBufferResolveSource[] = "/Engine/Private/Layered/LayeredGBufferResolve.rsf";
+constexpr char LayeredClosureLightingSource[] =
+    "/Engine/Private/Layered/LayeredClosureLighting.rsf";
 constexpr char AmbientCubemapCompositeSource[] =
     "/Engine/Private/Deferred/AmbientCubemapComposite.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
@@ -184,6 +191,7 @@ constexpr char LocalExposureFusionSetupSource[] =
 constexpr char LocalExposureFusionBlendSource[] =
     "/Engine/Private/PostProcess/LocalExposureFusionBlend.rsf";
 constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
+constexpr char PostSmaaSource[] = "/Engine/Private/PostProcess/PostSmaa.rsf";
 constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
 constexpr char PostCanvasTextSource[] = "/Engine/Private/PostProcess/PostCanvasText.rsf";
 constexpr char VisualizeLocalExposureSource[] =
@@ -203,6 +211,7 @@ constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepth
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
 constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
+constexpr char VelocityMaterialSource[] = "/Engine/Private/BasePass/VelocityMaterialPass.rsf";
 constexpr char WireframeSource[] = "/Engine/Private/BasePass/WireframePass.rsf";
 constexpr char WireframeMaterialSource[] = "/Engine/Private/BasePass/WireframeMaterialPass.rsf";
 constexpr char HitProxySource[] = "/Engine/Private/Editor/HitProxyPass.rsf";
@@ -215,6 +224,7 @@ constexpr char LightGridCountSource[] = "/Engine/Private/Lighting/LightGridCount
 constexpr char LightGridScanGroupSource[] = "/Engine/Private/Lighting/LightGridScanGroup.rsf";
 constexpr char LightGridScanAddSource[] = "/Engine/Private/Lighting/LightGridScanAdd.rsf";
 constexpr char LightGridWriteSource[] = "/Engine/Private/Lighting/LightGridWrite.rsf";
+constexpr char LightGridFeedbackSource[] = "/Engine/Private/Lighting/LightGridFeedback.rsf";
 constexpr char InstanceOcclusionCullSource[] = "/Engine/Private/Scene/InstanceOcclusionCull.rsf";
 constexpr char InstanceListSelectSource[] = "/Engine/Private/Scene/InstanceListSelect.rsf";
 constexpr char InstanceListWriteSource[] = "/Engine/Private/Scene/InstanceListWrite.rsf";
@@ -348,6 +358,7 @@ constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>()};
 
 // renderPaths는 ShaderRenderPathBits(0 — 두 경로가 같이 쓰는 depth pass)다.
@@ -393,6 +404,25 @@ constexpr shader::ShaderTypeDesc GBufferVertexDesc =
 constexpr shader::ShaderTypeDesc GBufferPixelDesc =
     MakeMaterialPass(GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
                      &GBufferPassShouldCompile, shader::ShaderRenderPathDeferred);
+
+// 다층 표면 base pass(LayeredSurface 8.6절 LS2c — DeferredLayered만, 기능 adaptiveSurface). 저장
+// 이미지는 머티리얼에 따라 쓰지만 요구 기능은 타입 단위이므로 PS에 늘 적는다.
+constexpr shader::ShaderTypeDesc MakeLayeredGBufferPass(shader::ShaderTypeName name,
+                                                        StringView entry, uint32 stage,
+                                                        uint32 requiredFeatures) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(name, LayeredGBufferSource, entry, stage,
+                                                   &MaterialPassShouldCompile<&OpaquePassNeeded>,
+                                                   shader::ShaderRenderPathDeferredLayered);
+    desc.requiredFeatures = requiredFeatures;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredGBufferVertexDesc =
+    MakeLayeredGBufferPass(LayeredGBufferVertexType, "LayeredGBufferVertex",
+                           shader::ShaderStageVertex, shader::ShaderFeatureAdaptiveSurface);
+constexpr shader::ShaderTypeDesc LayeredGBufferPixelDesc = MakeLayeredGBufferPass(
+    LayeredGBufferPixelType, "LayeredGBufferPixel", shader::ShaderStagePixel,
+    shader::ShaderFeatureAdaptiveSurface | shader::ShaderFeaturePixelStorage);
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
@@ -408,6 +438,23 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc = MakeVelocityPa
     VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPass(
     VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel", shader::ShaderStagePixel);
+
+// 머티리얼 velocity의 거르기다(53.5절 FU5): 머티리얼 depth와 같은 머티리얼, 메시 정점
+// 입력만이다(지형은 velocity pass에 없다).
+bool VelocityMaterialShouldCompile(Span<const uint8> traitsBytes,
+                                   shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                   const shader::ShaderFormatFacts& format) noexcept {
+    return IsMeshVertexInput(vertexInputType) &&
+           MaterialPassShouldCompile<&DepthPassVertexNeeded>(traitsBytes, vertexInputType,
+                                                             permutationId, format);
+}
+
+constexpr shader::ShaderTypeDesc VelocityMaterialVertexDesc =
+    MakeMaterialPass(VelocityMaterialVertexType, VelocityMaterialSource, "VelocityMaterialVertex",
+                     shader::ShaderStageVertex, &VelocityMaterialShouldCompile, 0);
+constexpr shader::ShaderTypeDesc VelocityMaterialPixelDesc =
+    MakeMaterialPass(VelocityMaterialPixelType, VelocityMaterialSource, "VelocityMaterialPixel",
+                     shader::ShaderStagePixel, &VelocityMaterialShouldCompile, 0);
 // 편집 Wireframe(42.5c절 RN6c)이다: 엔진 타입 둘(정점 입력 축)과 WPO 머티리얼 타입 둘이다.
 constexpr shader::ShaderTypeDesc WireframeVertexDesc = MakeEngineMeshPass(
     WireframeVertexType, WireframeSource, "WireframeVertex", shader::ShaderStageVertex);
@@ -626,6 +673,8 @@ constexpr shader::ShaderTypeDesc LightGridScanAddComputeDesc = MakeLightGridComp
     LightGridScanAddComputeType, LightGridScanAddSource, "LightGridScanAddCompute", true);
 constexpr shader::ShaderTypeDesc LightGridWriteComputeDesc = MakeLightGridCompute(
     LightGridWriteComputeType, LightGridWriteSource, "LightGridWriteCompute", false);
+constexpr shader::ShaderTypeDesc LightGridFeedbackComputeDesc = MakeLightGridCompute(
+    LightGridFeedbackComputeType, LightGridFeedbackSource, "LightGridFeedbackCompute", false);
 
 // 인스턴스 occlusion culling·간추리기·간접 인자 CS다(27.6절 RS4b — 퍼뮤테이션 없음, 모든 형식).
 constexpr shader::ShaderParameterLayout InstanceCullLayouts[] = {
@@ -770,12 +819,22 @@ constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
 constexpr shader::ShaderPermutationDimension DeferredLightingDimensions[] = {
     shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
     shader::ShaderPermutationDimension::Bool("IRIS_NORMAL")};
+// Toon 전용 차원(ToonShading 6.2·6.3절)은 뒤에 붙어 앞 비트를 바꾸지 않는다.
+constexpr shader::ShaderPermutationDimension DeferredToonLightingDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("IRIS_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("TOON_UNIFIED_DIFFUSE")};
+constexpr shader::ShaderPermutationDimension ReflectionEnvironmentToonDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("IRIS_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("TOON_REFLECTION_QUANTIZATION")};
 
-constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel(shader::ShaderTypeName name) noexcept {
-    shader::ShaderTypeDesc desc =
-        shader::MakeShaderTypeDesc(name, DeferredLightingSource, name.name,
-                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+constexpr shader::ShaderTypeDesc
+MakeDeferredLightingPixel(shader::ShaderTypeName name,
+                          const char* source = DeferredLightingSource) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, source, name.name, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = DeferredLightingLayouts;
     desc.permutation.dimensions = DeferredLightingDimensions;
     return desc;
@@ -785,6 +844,19 @@ constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc =
     MakeDeferredLightingPixel(DeferredLightingPixelType);
 constexpr shader::ShaderTypeDesc DeferredDefaultLitPixelDesc =
     MakeDeferredLightingPixel(DeferredDefaultLitPixelType);
+// Toon 픽셀의 조명·반사 PS(ToonShading 6.5절)다.
+constexpr shader::ShaderTypeDesc
+MakeDeferredToonPixel(shader::ShaderTypeName name,
+                      Span<const shader::ShaderPermutationDimension> dimensions) noexcept {
+    shader::ShaderTypeDesc desc = MakeDeferredLightingPixel(name, DeferredToonLightingSource);
+    desc.permutation.dimensions = dimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DeferredToonLightingPixelDesc =
+    MakeDeferredToonPixel(DeferredToonLightingPixelType, DeferredToonLightingDimensions);
+constexpr shader::ShaderTypeDesc ReflectionEnvironmentToonPixelDesc =
+    MakeDeferredToonPixel(ReflectionEnvironmentToonPixelType, ReflectionEnvironmentToonDimensions);
 // screen-space 반사 PS(34.2절 RS10b — Deferred만, 품질 퍼뮤테이션 1–4)다.
 constexpr shader::ShaderParameterLayout ScreenSpaceReflectionLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -797,7 +869,7 @@ constexpr shader::ShaderTypeDesc MakeScreenSpaceReflectionsPixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         ScreenSpaceReflectionsPixelType, ScreenSpaceReflectionsSource,
         "ScreenSpaceReflectionsPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = ScreenSpaceReflectionLayouts;
     desc.permutation.dimensions = ScreenSpaceReflectionDimensions;
     return desc;
@@ -815,7 +887,7 @@ constexpr shader::ShaderTypeDesc MakeScreenSpaceReflectionsTemporalPixel() noexc
         ScreenSpaceReflectionsTemporalPixelType, ScreenSpaceReflectionsTemporalSource,
         "ScreenSpaceReflectionsTemporalPixel", shader::ShaderStagePixel,
         shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = ScreenSpaceReflectionTemporalLayouts;
     return desc;
 }
@@ -940,7 +1012,7 @@ constexpr shader::ShaderTypeDesc MakeSingleLayerWaterCompositePixel() noexcept {
         SingleLayerWaterCompositePixelType, SingleLayerWaterCompositeSource,
         "SingleLayerWaterCompositePixel", shader::ShaderStagePixel,
         shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = SingleLayerWaterCompositeLayouts;
     return desc;
 }
@@ -982,6 +1054,21 @@ constexpr shader::ShaderTypeDesc MakeLightProfileAtlasPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc LightProfileAtlasFillPixelDesc = MakeLightProfileAtlasPixel();
 
+// toon profile atlas 채우기 PS(Docs/Design/ToonShading 5절 — 두 경로, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout ToonProfileAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<ToonProfileAtlasConstants>(),
+    shader::ShaderParameterLayoutOf<ToonProfileAtlasParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeToonProfileAtlasPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        ToonProfileAtlasFillPixelType, ToonProfileAtlasSource, "ToonProfileAtlasFillPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = ToonProfileAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ToonProfileAtlasFillPixelDesc = MakeToonProfileAtlasPixel();
+
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b·32.8.5절 RS9b3c — 정점 입력 축·퍼뮤테이션 없음,
 // 모드는 draw 상수, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout SubsurfaceRecombineLayouts[] = {
@@ -993,7 +1080,7 @@ constexpr shader::ShaderTypeDesc MakeSubsurfaceRecombinePixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         SubsurfaceRecombinePixelType, SubsurfaceRecombineSource, "SubsurfaceRecombinePixel",
         shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = SubsurfaceRecombineLayouts;
     return desc;
 }
@@ -1011,7 +1098,7 @@ constexpr shader::ShaderTypeDesc MakeSubsurfaceTileCompute(shader::ShaderTypeNam
                                                            StringView entry) noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         name, source, entry, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = SubsurfaceTileLayouts;
     return desc;
 }
@@ -1035,7 +1122,7 @@ constexpr shader::ShaderTypeDesc MakeSubsurfaceSeparableCompute(shader::ShaderTy
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, SubsurfaceSeparableSource, entry,
                                    shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = SubsurfaceSeparableLayouts;
     return desc;
 }
@@ -1058,7 +1145,7 @@ constexpr shader::ShaderTypeDesc MakeSubsurfaceBurleyCompute(shader::ShaderTypeN
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, SubsurfaceBurleySource, entry, shader::ShaderStageCompute,
                                    shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = SubsurfaceBurleyLayouts;
     return desc;
 }
@@ -1088,7 +1175,7 @@ MakeAmbientOcclusionCompute(shader::ShaderTypeName name, StringView source, Stri
                             Span<const shader::ShaderParameterLayout> layouts) noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         name, source, entry, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = layouts;
     return desc;
 }
@@ -1205,9 +1292,10 @@ constexpr shader::ShaderParameterLayout TranslucentVolumeLayouts[] = {
 
 constexpr shader::ShaderTypeDesc
 MakeTranslucentVolumePass(shader::ShaderTypeName name, StringView entry, uint32 stage) noexcept {
-    shader::ShaderTypeDesc desc = MakeMaterialPass(
-        name, TranslucentVolumeSource, entry, stage,
-        &MaterialPassShouldCompile<&TranslucentVolumePassNeeded>, shader::ShaderRenderPathDeferred);
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, TranslucentVolumeSource, entry, stage,
+                         &MaterialPassShouldCompile<&TranslucentVolumePassNeeded>,
+                         shader::DeferredShaderRenderPaths);
     desc.parameterLayouts = TranslucentVolumeLayouts;
     return desc;
 }
@@ -1232,7 +1320,7 @@ constexpr shader::ShaderTypeDesc MakeTranslucencyVolumeMarkPass(shader::ShaderTy
                                                                 uint32 stage) noexcept {
     shader::ShaderTypeDesc desc = MakeMaterialPass(
         name, TranslucencyVolumeMarkSource, entry, stage,
-        &MaterialPassShouldCompile<&TranslucentPassNeeded>, shader::ShaderRenderPathDeferred);
+        &MaterialPassShouldCompile<&TranslucentPassNeeded>, shader::DeferredShaderRenderPaths);
     desc.requiredFeatures = shader::ShaderFeaturePixelStorage;
     desc.parameterLayouts = TranslucencyVolumeMarkLayouts;
     return desc;
@@ -1285,6 +1373,7 @@ constexpr shader::ShaderParameterLayout SingleLayerWaterLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
     shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
 
@@ -1304,7 +1393,7 @@ constexpr shader::ShaderTypeDesc SingleLayerWaterForwardPixelDesc =
                   shader::ShaderStagePixel, shader::ShaderRenderPathForwardPlus);
 constexpr shader::ShaderTypeDesc SingleLayerWaterGBufferPixelDesc =
     MakeWaterPass(SingleLayerWaterGBufferPixelType, "SingleLayerWaterGBufferPixel",
-                  shader::ShaderStagePixel, shader::ShaderRenderPathDeferred);
+                  shader::ShaderStagePixel, shader::DeferredShaderRenderPaths);
 
 constexpr shader::ShaderTypeDesc MakeDistortionPass(shader::ShaderTypeName name, StringView entry,
                                                     uint32 stage) noexcept {
@@ -1370,13 +1459,13 @@ constexpr shader::ShaderTypeDesc DeferredDecalPixelDesc = MakeDecalPixel(
     &DecalPassShouldCompile<&DeferredDecalPassNeeded>, shader::ShaderRenderPathDeferred);
 constexpr shader::ShaderTypeDesc DBufferDecalPixelDesc = MakeDecalPixel(
     DBufferDecalPixelType, DBufferDecalSource, &DecalPassShouldCompile<&DBufferDecalPassNeeded>,
-    shader::ShaderRenderPathForwardPlus);
+    shader::DBufferShaderRenderPaths);
 constexpr shader::ShaderTypeDesc DeferredDecalEmissivePixelDesc = MakeDecalPixel(
     DeferredDecalEmissivePixelType, DeferredDecalEmissiveSource,
-    &DecalPassShouldCompile<&DecalEmissivePassNeeded>, shader::ShaderRenderPathForwardPlus);
+    &DecalPassShouldCompile<&DecalEmissivePassNeeded>, shader::DBufferShaderRenderPaths);
 constexpr shader::ShaderTypeDesc DeferredDecalAmbientOcclusionPixelDesc = MakeDecalPixel(
     DeferredDecalAmbientOcclusionPixelType, DeferredDecalAmbientOcclusionSource,
-    &DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>, shader::ShaderRenderPathDeferred);
+    &DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>, shader::DeferredShaderRenderPaths);
 
 // 광원 함수 atlas slot PS(32.14.7절 RS9e4)다: LightFunction 영역 전용 머티리얼 타입(정점 입력 축
 // 없음, 경로 무관), 파라미터는 메시 pass 넷(머티리얼 공급이 GPU Scene 읽기를 include한다)이다.
@@ -2001,7 +2090,7 @@ constexpr shader::ShaderTypeDesc MakeTranslucencyLightingVolumeCompute(
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         name, source, name.name, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
     desc.requiredFeatures = shader::ShaderFeatureCompute;
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = layouts;
     desc.permutation.dimensions = dimensions;
     return desc;
@@ -2088,7 +2177,7 @@ MakeTranslucencyLightingVolumeVisualize(shader::ShaderTypeName name, uint32 stag
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, TranslucencyLightingVolumeVisualizeSource, name.name,
                                    stage, shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = TranslucencyLightingVolumeVisualizeLayouts;
     return desc;
 }
@@ -2172,7 +2261,7 @@ constexpr shader::ShaderTypeDesc MakeAmbientCubemapCompositePixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         AmbientCubemapCompositePixelType, AmbientCubemapCompositeSource,
         "AmbientCubemapCompositePixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.parameterLayouts = AmbientCubemapCompositeLayouts;
     desc.permutation.dimensions = DeferredLightingDimensions;
     return desc;
@@ -2180,6 +2269,44 @@ constexpr shader::ShaderTypeDesc MakeAmbientCubemapCompositePixel() noexcept {
 
 constexpr shader::ShaderTypeDesc AmbientCubemapCompositePixelDesc =
     MakeAmbientCubemapCompositePixel();
+
+// 다층 표면 화소 데이터 해독 PS(LayeredSurface 8.7절 — DeferredLayered만)다.
+constexpr shader::ShaderParameterLayout LayeredGBufferResolveLayouts[] = {
+    shader::ShaderParameterLayoutOf<LayeredGBufferResolveParameters>()};
+
+constexpr shader::ShaderPermutationDimension LayeredGBufferResolveDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("IRIS_NORMAL"),
+    shader::ShaderPermutationDimension::Bool("LAYERED_RESOLVE_CUSTOM_DATA")};
+
+constexpr shader::ShaderTypeDesc MakeLayeredGBufferResolvePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LayeredGBufferResolvePixelType, LayeredGBufferResolveSource, "LayeredGBufferResolvePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferredLayered;
+    desc.requiredFeatures = shader::ShaderFeatureAdaptiveSurface;
+    desc.parameterLayouts = LayeredGBufferResolveLayouts;
+    desc.permutation.dimensions = LayeredGBufferResolveDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredGBufferResolvePixelDesc = MakeLayeredGBufferResolvePixel();
+
+// 여러 겹 화소의 조명 PS 둘이다(LayeredSurface 8.7절 — DeferredLayered만). 자원과 퍼뮤테이션은
+// GBuffer 조명과 같다.
+constexpr shader::ShaderTypeDesc
+MakeLayeredClosureLightingPixel(shader::ShaderTypeName name) noexcept {
+    shader::ShaderTypeDesc desc = MakeDeferredLightingPixel(name);
+    desc.sourcePath = LayeredClosureLightingSource;
+    desc.renderPaths = shader::ShaderRenderPathDeferredLayered;
+    desc.requiredFeatures = shader::ShaderFeatureAdaptiveSurface;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredClosureLightingPixelDesc =
+    MakeLayeredClosureLightingPixel(LayeredClosureLightingPixelType);
+constexpr shader::ShaderTypeDesc LayeredClosureReflectionPixelDesc =
+    MakeLayeredClosureLightingPixel(LayeredClosureReflectionPixelType);
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -2671,6 +2798,8 @@ constexpr shader::ShaderParameterLayout BloomBlurLayouts[] = {
     shader::ShaderParameterLayoutOf<BloomBlurConstants>()};
 constexpr shader::ShaderParameterLayout PostFxaaLayouts[] = {
     shader::ShaderParameterLayoutOf<PostFxaaConstants>()};
+constexpr shader::ShaderParameterLayout PostSmaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostSmaaConstants>()};
 constexpr shader::ShaderParameterLayout PostUpscaleLayouts[] = {
     shader::ShaderParameterLayoutOf<PostUpscaleConstants>()};
 constexpr shader::ShaderParameterLayout PostCanvasTextLayouts[] = {
@@ -2720,7 +2849,7 @@ constexpr shader::ShaderTypeDesc MakeExposureIlluminanceCompute() noexcept {
     shader::ShaderTypeDesc desc = MakePostChainType(
         ExposureIlluminanceComputeType, ExposureIlluminanceSource, "ExposureIlluminanceCompute",
         shader::ShaderStageCompute, ExposureIlluminanceLayouts);
-    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
     desc.permutation.dimensions = DeferredLightingDimensions;
     return desc;
 }
@@ -2769,6 +2898,15 @@ constexpr shader::ShaderTypeDesc PostTemporalAALightShaftComputeDesc = MakePostC
     shader::ShaderStageCompute, PostTemporalAALayouts);
 constexpr shader::ShaderTypeDesc PostFxaaPixelDesc = MakePostChainType(
     PostFxaaPixelType, PostFxaaSource, "PostFxaaPixel", shader::ShaderStagePixel, PostFxaaLayouts);
+constexpr shader::ShaderTypeDesc PostSmaaEdgePixelDesc =
+    MakePostChainType(PostSmaaEdgePixelType, PostSmaaSource, "PostSmaaEdgePixel",
+                      shader::ShaderStagePixel, PostSmaaLayouts);
+constexpr shader::ShaderTypeDesc PostSmaaWeightPixelDesc =
+    MakePostChainType(PostSmaaWeightPixelType, PostSmaaSource, "PostSmaaWeightPixel",
+                      shader::ShaderStagePixel, PostSmaaLayouts);
+constexpr shader::ShaderTypeDesc PostSmaaBlendPixelDesc =
+    MakePostChainType(PostSmaaBlendPixelType, PostSmaaSource, "PostSmaaBlendPixel",
+                      shader::ShaderStagePixel, PostSmaaLayouts);
 constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
     MakePostChainType(PostUpscalePixelType, PostUpscaleSource, "PostUpscalePixel",
                       shader::ShaderStagePixel, PostUpscaleLayouts);
@@ -2807,9 +2945,13 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ForwardOpaquePixelDesc,
     &GBufferVertexDesc,
     &GBufferPixelDesc,
+    &LayeredGBufferVertexDesc,
+    &LayeredGBufferPixelDesc,
     &DepthPositionOnlyVertexDesc,
     &VelocityPositionOnlyVertexDesc,
     &VelocityPositionOnlyPixelDesc,
+    &VelocityMaterialVertexDesc,
+    &VelocityMaterialPixelDesc,
     &WireframeVertexDesc,
     &WireframePixelDesc,
     &WireframeMaterialVertexDesc,
@@ -2825,8 +2967,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LightGridScanGroupComputeDesc,
     &LightGridScanAddComputeDesc,
     &LightGridWriteComputeDesc,
+    &LightGridFeedbackComputeDesc,
     &DeferredLightingPixelDesc,
     &DeferredDefaultLitPixelDesc,
+    &DeferredToonLightingPixelDesc,
+    &ReflectionEnvironmentToonPixelDesc,
     &ReflectionEnvironmentPixelDesc,
     &ScreenSpaceReflectionsPixelDesc,
     &ScreenSpaceReflectionsTemporalPixelDesc,
@@ -2844,6 +2989,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &RectLightAtlasFillPixelDesc,
     &RectLightAtlasFilterPixelDesc,
     &LightProfileAtlasFillPixelDesc,
+    &ToonProfileAtlasFillPixelDesc,
     &SubsurfaceRecombinePixelDesc,
     &SubsurfaceTileMarkComputeDesc,
     &SubsurfaceTileListComputeDesc,
@@ -2944,6 +3090,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DebugPrintTextVertexDesc,
     &DebugPrintTextPixelDesc,
     &AmbientCubemapCompositePixelDesc,
+    &LayeredGBufferResolvePixelDesc,
+    &LayeredClosureLightingPixelDesc,
+    &LayeredClosureReflectionPixelDesc,
     &TranslucencyVolumeMarkVertexDesc,
     &TranslucencyVolumeMarkPixelDesc,
     &TranslucentShadowDepthVertexDesc,
@@ -3010,6 +3159,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &BloomDownsampleComputeDesc,
     &BloomBlurComputeDesc,
     &PostFxaaPixelDesc,
+    &PostSmaaEdgePixelDesc,
+    &PostSmaaWeightPixelDesc,
+    &PostSmaaBlendPixelDesc,
     &PostUpscalePixelDesc,
     &PostCanvasTextPixelDesc,
     &VisualizeLocalExposurePixelDesc,
@@ -3083,6 +3235,12 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &lens::LensDistortionLutComputeDesc,
     &lens::LensDistortionPixelDesc,
     &lens::HitProxyDistortComputeDesc,
+    // 거친 굴절(53.10절 FU10)이다.
+    &rough_refraction::CopyComputeDesc,
+    &rough_refraction::FilterComputeDesc,
+    &rough_refraction::ApplyPixelDesc,
+    &rough_refraction::ApplyCompositePixelDesc,
+    &rough_refraction::ApplyMsaaPixelDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,
@@ -3096,6 +3254,13 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &fsr::GenerateReactiveComputeDesc,
 };
 
+// 지형은 움직이지 않아 머티리얼 velocity를 쓰지 않는다(45.2.6절).
+bool TerrainVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
+                                     const shader::ShaderFormatFacts&) noexcept {
+    return type.nameHash != VelocityMaterialVertexType.hash &&
+           type.nameHash != VelocityMaterialPixelType.hash;
+}
+
 constexpr shader::ShaderVertexInputType VertexInputs[] = {
     shader::MakeMaterialVertexInputType(StaticMeshVertexInputName, StaticMeshVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
@@ -3108,7 +3273,8 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
                                         SkinnedMeshClothVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
     shader::MakeMaterialVertexInputType(TerrainVertexInputName, TerrainVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine)};
+                                        shader::ShaderTypeOwner::Engine,
+                                        &TerrainVertexInputShouldCompile)};
 
 } // namespace
 
@@ -3230,6 +3396,11 @@ bool SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& trait
            traits.shadingModels == ShadingModelBit(ShadingModel::SingleLayerWater);
 }
 
+bool SkyPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.isSky && traits.domain == MaterialDomain::Surface &&
+           (traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked);
+}
+
 bool GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
                            const shader::ShaderFormatFacts& format) noexcept {
     return (traits.shadingModels & GBufferCustomDataShadingModels) == 0 ||
@@ -3344,20 +3515,26 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     // GBuffer pass는 거르기와 같은 형식 조건이다(GBuffer D 모델 + MRT 4 형식은 GBuffer pass가 없다
     // — Deferred view가 그 그리기를 Error와 함께 뺀다, 32.3절 RS9a1 결정 RN4).
     const bool gbuffer = !translucent && !water && GBufferPassFitsFormat(traits, facts);
+    const bool velocity =
+        IsMeshVertexInput(vertexInputType) && (all || DepthPassVertexNeeded(traits));
     const bool complete =
         present(ForwardOpaqueVertexDesc, !translucent && !water) &&
         present(ForwardOpaquePixelDesc, !translucent && !water) &&
         present(SingleLayerWaterVertexDesc, water) &&
         present(SingleLayerWaterForwardPixelDesc, water) &&
         present(SingleLayerWaterGBufferPixelDesc, water) && present(GBufferVertexDesc, gbuffer) &&
-        present(GBufferPixelDesc, gbuffer) && present(TranslucentVertexDesc, translucent) &&
-        present(TranslucentPixelDesc, translucent) &&
+        present(GBufferPixelDesc, gbuffer) &&
+        present(LayeredGBufferVertexDesc, !translucent && !water) &&
+        present(LayeredGBufferPixelDesc, !translucent && !water) &&
+        present(TranslucentVertexDesc, translucent) && present(TranslucentPixelDesc, translucent) &&
         present(TranslucentVolumeVertexDesc, TranslucentVolumePassNeeded(traits)) &&
         present(TranslucentVolumePixelDesc, TranslucentVolumePassNeeded(traits)) &&
         present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&
         present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&
         present(DepthPassVertexDesc, all || CustomDepthMaterialNeeded(traits)) &&
         present(DepthPassPixelDesc, all || CustomDepthPixelNeeded(traits)) &&
+        present(VelocityMaterialVertexDesc, velocity) &&
+        present(VelocityMaterialPixelDesc, velocity) &&
         present(ShadowDepthVertexDesc, all || ShadowDepthMaterialNeeded(traits)) &&
         present(ShadowDepthPixelDesc, all || ShadowDepthMaterialNeeded(traits)) &&
         present(WireframeMaterialVertexDesc, WireframeMaterialNeeded(traits)) &&

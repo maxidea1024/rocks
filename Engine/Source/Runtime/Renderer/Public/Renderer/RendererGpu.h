@@ -9,7 +9,6 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
-#include <MaterialRuntime/MaterialTextureExtent.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderParameters.h>
@@ -23,6 +22,8 @@
 #include <Renderer/AmbientCubemapGpu.h>
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
+#include <Renderer/LayeredGBufferResolveGpu.h>
+#include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/CustomDepth.h>
 #include <Renderer/CustomDepthGpu.h>
 #include <Renderer/DebugPrintGpu.h>
@@ -58,6 +59,7 @@
 #include <Renderer/SparseVolumeTextureGpu.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
+#include <Renderer/ToonProfileAtlasGpu.h>
 #include <Renderer/TemporalUpscalerAdapter.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/TemporalUpscalerViewStates.h>
@@ -74,6 +76,7 @@
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LensDistortionGpu.h>
+#include <Renderer/LightGridFeedback.h>
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
@@ -119,6 +122,7 @@ class BuiltinResources;
 class Renderer;
 class TemporalUpscalerRegistry;
 struct RenderViewResult;
+struct RendererSystemSettings;
 struct ShadowFrame;
 class RenderGraph;
 class RenderHandleTable;
@@ -146,6 +150,10 @@ inline constexpr graphics::PixelFormat RendererSceneDepthFormats[] = {
 // 장면 스텐실의 decal 수신 bit다(UE STENCIL_RECEIVE_DECAL_BIT_ID 7 — 30.5절 RS7d0). base pass가
 // decal을 받는 인스턴스에 쓰고 decal pass가 읽는다.
 inline constexpr uint8 RendererStencilReceiveDecal = 1u << 7;
+// 장면 스텐실의 responsive AA bit다(UE STENCIL_TEMPORAL_RESPONSIVE_AA_BIT_ID 3 — 53.8절).
+// responsiveAntialiasing 반투명이 쓰고 TAA가 읽는다(PostTemporalAA.rsf TemporalResponsiveStencil과
+// 같은 값).
+inline constexpr uint8 RendererStencilResponsiveAA = 1u << 3;
 
 // velocity 형식이다(22.9절 테이블). clear 값은 (RendererVelocityNotWrittenMarker, 0)이다.
 inline constexpr graphics::PixelFormat RendererSceneVelocityFormat =
@@ -299,12 +307,22 @@ struct RendererSceneOutput {
     // Deferred view의 GBuffer D다(32.3절 RS9a1 — 그 view의 GBuffer PS 가운데 D를 쓰는 것이 있을
     // 때만, 아니면 비어 있다).
     GraphTexture gbufferD{};
+    // Deferred view의 표면 저장 방식과 다층 저장일 때의 화소 데이터(R32Uint 배열)·최상층
+    // 데이터(R32Uint)다(LayeredSurface 8.6절 — GBuffer 저장이면 비어 있다). 다층 저장이면 base pass
+    // 바로 뒤의 해독 pass가 GBuffer A–D를 채운다(8.7절).
+    DeferredStorage deferredStorage = DeferredStorage::None;
+    GraphTexture layeredSurface{};
+    GraphTexture layeredTopLayer{};
+    // 여러 겹 화소를 낼 수 있는 머티리얼이 view에 있는가다. 없으면 closure 조명 pass를 넣지 않는다.
+    bool layeredClosures = false;
     // view shading model mask다(32.6.13절 RS9b2b — UE ShadingModelMaskInView): Deferred view에서
     // GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR, Forward+ view·머티리얼 pass가
     // 없으면 0이다.
     uint32 shadingModelMask = 0;
     // Deferred 직접광에 DefaultLit 전용 PS를 썼는가다(43.5b절 BW2 — 시험·진단).
     bool deferredLightingDefaultLit = false;
+    // Toon 픽셀의 조명·반사 합성 pass를 넣었는가다(ToonShading 6.5절 — 시험·진단).
+    bool deferredToonLighting = false;
     // 재합성 전 SceneColor다(32.6.13절 RS9b2b — 재합성 pass가 있는 view만, 알파 = 산란 휘도 ×
     // preExposure). 재합성이 있으면 sceneColor는 재합성 결과(새 텍스처)다.
     GraphTexture sceneColorBeforeSubsurface{};
@@ -420,6 +438,8 @@ struct RendererSceneOutput {
     // custom depth·stencil(51.9.5절 PP6b — 시험·진단이 export해 읽는다, 장면 깊이 형식·장면 크기·
     // 1표본)이다. 켠 물체를 그린 view만 있고 나머지는 비어 있다.
     GraphTexture customDepth{};
+    // 굴절 누적(28.5절 — 시험·진단이 export해 읽는다)이다. 굴절 머티리얼을 그린 view만 있다.
+    GraphTexture distortion{};
     // 외부 업스케일러의 반투명 앞 장면 색(50.6절 UP2d — 시험·진단이 export해 읽는다,
     // SceneColorCopyFormat 장면 extent)이다. 고른 어댑터가 읽고(caps needsPreTranslucencyColor)
     // 반투명을 그린 view만 있다. scene 공급 복사본이 있으면 같은 텍스처다.
@@ -469,6 +489,8 @@ struct RendererDisplayTarget {
     bool written = false;
     // 스왑체인 대신 쓸 그래프 텍스처다(창의 장면 층 — 51.8.17절). swapChain과 하나만 준다.
     GraphTexture texture{};
+    // 대상의 크기(픽셀)다. 주면 view 출력 사각형이 그 안에 있는지 검사한다(0이면 하지 않는다).
+    IntVec2 size;
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
@@ -481,6 +503,19 @@ struct RendererGpuDesc {
     // ShouldForceFullDepthPass — 정적 결정). 끄면 Forward+ view의 BeforeBasePass decal을 그리지
     // 않는다(Warning 한 번). Deferred(GBuffer decal)와 Emissive decal은 이 값과 무관하다.
     bool dbufferDecals = true;
+    // Deferred view의 표면을 다층 화소 데이터로 저장하는가다(render.layered.storage —
+    // LayeredSurfaceStorageSetting(), UE r.Substrate.GBufferFormat). 프로젝트 셰이더가 두 저장을
+    // 모두 쿠킹했을 때만 고르고, 하나만 쿠킹했으면 그것을 쓴다(SelectDeferredStorage).
+    bool layeredSurfaceStorage = true;
+    // toon profile atlas의 폭이다(render.toon.profile_resolution — ToonProfileResolutionSetting(),
+    // 64·128·256으로 올린다). ramp 표본 수이자 패턴 타일 한 변이다.
+    uint32 toonProfileResolution = DefaultToonProfileResolution;
+    // Deferred view의 Toon 표면이 모든 광원을 모은 뒤 확산 ramp를 한 번만 읽는가다
+    // (render.toon.unified_diffuse — ToonUnifiedDiffuseSetting(), ToonShading 6.2절).
+    bool toonUnifiedDiffuse = false;
+    // Deferred view의 Toon 표면이 간접 반사를 profile의 계단으로 나누는가다
+    // (render.toon.reflection_quantization — ToonReflectionQuantizationSetting(), 6.3절).
+    bool toonReflectionQuantization = false;
     // Forward+ 주 view의 MSAA 표본 수다(render.msaa_count — MsaaCountSetting(), 1·2·4, 31.2절 결정
     // RS8-1). 장치가 낮출 수 있다(SelectMsaaSampleCount).
     uint32 msaaSampleCount = 1;
@@ -523,12 +558,9 @@ struct RendererGpuDesc {
     const TemporalUpscalerRegistry* temporalUpscalers = nullptr;
 };
 
-// 판정 문맥의 텍스처 크기 hook이다(MaterialTextureExtent — 머티리얼 상수 TextureSize 입력). handle
-// 테이블은 텍스처 desc를 갖지 않으므로 텍스처를 올린 쪽이 준다. 없으면 {0, 0, 0}이다(23.4절).
+// 머티리얼 판정이 렌더러 밖에 묻는 것이다(23.4절). 텍스처 크기는 머티리얼 기술에 들어 있다
+// (RenderMaterialDesc::textureExtents — 53.4절).
 struct RendererGpuMaterialHooks {
-    void* user = nullptr;
-    material::MaterialTextureExtent (*textureExtent)(void* user,
-                                                     RenderTextureRef texture) noexcept = nullptr;
     // 머티리얼 묶음 공급 상태를 물을 공급자다(MaterialSystem 11.6절 MDS-3 세부 — 개발 실행의
     // EngineShaderHost::Provider, null이면 모든 묶음이 Unknown). 렌더러보다 오래 산다.
     const ShaderProvider* provider = nullptr;
@@ -692,6 +724,12 @@ public:
     // 항목 없음 NotFound, 지도 실패 InvalidArgument(Log Error).
     Result<void> Open(ShaderSet& shaders, ShaderSet* projectShaders,
                       const SharedConstantSlotTable& slots) noexcept;
+
+    // 실행 중에 바뀌는 설정 가운데 GPU 쪽이 쓰는 칸(SSR 품질·시간 필터·Forward+ 세기, sky light
+    // 시간 분할, VoxelConeTracing)을 바꾼다(53.1절 FU1 — RendererLaneScenes::SetSystemSettings가
+    // Renderer::SetSystemSettings와 함께 부른다). 그래프 기록 밖에서 부른다. 다음
+    // AddScenePasses부터 쓴다. 주지 않으면 RendererGpuDesc 값이다.
+    void SetSystemSettings(const RendererSystemSettings& settings) noexcept;
 
     // 머티리얼 판정 문맥(RendererMaterialContext — 23.5절)을 만들어 Renderer::SetMaterialContext로
     // 건다: 형식 사실은 Project 집합 라이브러리의 facts, 품질 None, 묶음 판정은
@@ -863,6 +901,15 @@ public:
     };
     SubsurfaceAtlasHandles LatestSubsurfaceProfileAtlas(RenderSceneId scene) const noexcept;
 
+    // 장면의 toon profile atlas(ToonProfileAtlasFormat, 시험 readback)와 폭·slice 수다. 아직 없으면
+    // null·0이다.
+    struct ToonProfileAtlasHandles {
+        RenderHandle texture;
+        uint32 resolution = 0;
+        uint32 slices = 0;
+    };
+    ToonProfileAtlasHandles LatestToonProfileAtlas(RenderSceneId scene) const noexcept;
+
     // 마지막 AddScenePasses가 view 하나에 export한 볼륨 구름 재구성 결과(44.5c절 VC3 — Mode 0
     // history, 시험 readback: (휘도, 투과율) RGBA16Float·(앞 깊이 km, 깊이 버퍼 거리 km)
     // RG16Float)와 그 크기· 프레임 번호다. min/max 갈래(44.5g절 VC8c)면 minMax가 참이고 깊이는
@@ -941,14 +988,18 @@ public:
     ViewExposureFeedback ExposureFeedbackOf(RenderSceneId scene,
                                             ViewId view) const noexcept override;
 
-    // scene의 노출 readback ring을 회수해 view feedback을 갱신한다(51.4.1절 PP1a — UE
-    // UpdateLastExposureFromBuffer). Renderer::ApplyFrame(BuildViews가 feedback을 읽는다)보다 먼저
-    // 불러야 프레임 f 노출이 f+2 view의 노출 전 배율이 된다(UE와 같은 지연).
-    // RendererLaneScenes::Record가 packet마다 부르고, ApplyFrame을 직접 부르는 호출자도 같은 순서로
-    // 부른다. scene이 없으면 아무 일도 하지 않는다.
-    void CollectSceneExposureReadbacks(graphics::Device& device, RenderSceneId scene) noexcept;
+    // scene의 readback을 회수한다: light grid 진단(53.4절)과 노출이다. 노출은 ring을 회수해 view
+    // feedback을 갱신한다(51.4.1절 PP1a — UE UpdateLastExposureFromBuffer).
+    // Renderer::ApplyFrame(BuildViews가 feedback을 읽는다)보다 먼저 불러야 프레임 f 노출이 f+2
+    // view의 노출 전 배율이 된다(UE와 같은 지연). RendererLaneScenes::Record가 packet마다 부르고,
+    // ApplyFrame을 직접 부르는 호출자도 같은 순서로 부른다. scene이 없으면 아무 일도 하지 않는다.
+    void CollectSceneReadbacks(graphics::Device& device, RenderSceneId scene) noexcept;
 
-    // 마지막으로 처리한 scene의 CollectSceneExposureReadbacks가 회수한 판 수와 AddScenePasses가
+    // scene의 light grid 목록에 필요한 항목 수와 용량이다(53.4절 FU4 — 몇 프레임 앞 값, 아직
+    // 읽지 못했으면 0).
+    LightGridFeedback LightGridFeedbackOf(RenderSceneId scene) const noexcept;
+
+    // 마지막으로 처리한 scene의 CollectSceneReadbacks가 회수한 판 수와 AddScenePasses가
     // 요청한 노출 readback 수다(51.4.1절 — 진단·시험, scene마다 다시 센다).
     uint32 LastFrameExposureReadbackRequests() const noexcept {
         return lastFrameExposureReadbackRequests_;
@@ -962,6 +1013,16 @@ public:
     // 하나, 시험·진단).
     uint32 LastFrameLightShaftHistories() const noexcept {
         return lastFrameLightShaftHistories_;
+    }
+
+    // 마지막 AddScenePasses에서 배경을 흐린 굴절 view 수와, 그 가운데 배경 TAA history를 이어 쓴
+    // view 수다(53.10절 FU10 — 시험·진단).
+    uint32 LastFrameRoughRefractionViews() const noexcept {
+        return lastFrameRoughRefractionViews_;
+    }
+
+    uint32 LastFrameRoughRefractionHistories() const noexcept {
+        return lastFrameRoughRefractionHistories_;
     }
 
     // 마지막 AddScenePasses에서 볼륨 안개 history를 이어 쓴 view 수다(40.5c절 VF3 — 시험·진단).
@@ -1140,7 +1201,7 @@ private:
     // view 하나의 노출 readback 상태다(51.4.1절 PP1a — ring·직전 값·알림).
     struct ExposureReadbackState {
         ViewId view;
-        ExposureReadbackRing ring;
+        ReadbackRing ring;
         ViewExposureFeedback feedback;
         bool badValueReported = false;
         // 회수 실패·요청 실패·판 상태 오류를 따로 한 번씩 알린다.
@@ -1234,6 +1295,15 @@ private:
         IntVec2 size;
     };
 
+    // view 하나의 export한 거친 굴절 배경 TAA 결과(원점 사각형)와 그 크기·노출 전 배율이다(53.10절
+    // FU10). historyReset이면 버린다.
+    struct RoughRefractionHistoryEntry {
+        ViewId view;
+        RenderHandle handle;
+        IntVec2 size;
+        float preExposure = 1.0f;
+    };
+
     // view 하나의 export한 볼륨 구름 재구성 결과다(44.5c절 VC3 — UE VolumetricReconstructRT
     // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율, min/max 갈래(44.5g절 VC8c)면 closest
     // 색, 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2). historyReset이면 버리고, 방식·크기나
@@ -1320,10 +1390,11 @@ private:
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), editorViewConstants(allocator),
               customDepthViewConstants(allocator), shadowConstants(allocator),
-              translucentShadowConstants(allocator), shadowCache(allocator),
-              voxelMaterialConstants(allocator), postMaterialConstants(allocator),
-              postMaterialOverrides(allocator), fogConstants(allocator),
-              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
+              shadowViewConstants(allocator), translucentShadowConstants(allocator),
+              shadowCache(allocator), voxelMaterialConstants(allocator),
+              postMaterialConstants(allocator), postMaterialOverrides(allocator),
+              fogConstants(allocator), skyAtmosphereConstants(allocator),
+              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
               cloudSkyAoSamplingConstants(allocator),
@@ -1345,10 +1416,11 @@ private:
               latestSubsurfaceHistory(allocator), previousSubsurfaceHistory(allocator),
               latestVolumetricFog(allocator), previousVolumetricFog(allocator),
               latestLightShaft(allocator), previousLightShaft(allocator),
+              latestRoughRefraction(allocator), previousRoughRefraction(allocator),
               latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
-              rectLightAtlasLayout(allocator), lightProfileAtlasLayout(allocator),
-              voxelViews(allocator), terrainHeightmapReports(allocator),
-              terrainRecordFailures(allocator) {
+              toonProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
+              lightProfileAtlasLayout(allocator), voxelViews(allocator),
+              terrainHeightmapReports(allocator), terrainRecordFailures(allocator) {
         }
 
         RenderSceneId scene;
@@ -1366,6 +1438,8 @@ private:
         Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
+        // 그림자 view 순번마다 머티리얼 문맥 View 상수 블록이다(53.3절).
+        Array<UniquePtr<ConstantBlock>> shadowViewConstants;
         // 반투명 그림자 순번마다 TranslucentShadowDepth 상수 블록이다(52.12절 TLV6c2).
         Array<UniquePtr<ConstantBlock>> translucentShadowConstants;
         // whole-scene 그림자 캐시 항목이다(43.5c절 BW3a).
@@ -1384,6 +1458,8 @@ private:
         // view 순번마다 Forward+ screen-space 반사 상수 블록이다(34.2절 RS10d — 설정이 켜진
         // Forward+ view만 채운다).
         Array<UniquePtr<ConstantBlock>> forwardSsrConstants;
+        // sky light 색 배율을 준 반사 capture의 상수 블록(job마다 하나 — 53.9절)이다.
+        Array<UniquePtr<ConstantBlock>> captureSkyLightConstants;
         // view 순번마다 VolumetricCloud 상수 블록이다(44.5b절 VC2 — 구름을 그리는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> volumetricCloudConstants;
         // 구름 맵 추적 상수(44.5d절 VC4·44.5e절 VC5b — view × 맵 칸(VolumetricCloudMapSlots)마다)와
@@ -1418,6 +1494,10 @@ private:
         // view마다 readback 상태다(51.4.1절 PP1a).
         Array<ExposureEntry> latestExposureReadback;
         Array<ExposureReadbackState> exposureReadbacks;
+        // light grid 넘침 진단 상태와 마지막 AddScenePasses가 export한 판이다(53.4절 FU4 — 판은
+        // 다음 AddScenePasses 시작에 요청한다. null이면 없음).
+        LightGridFeedbackState lightGridFeedback;
+        RenderHandle latestLightGridFeedback;
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
@@ -1442,6 +1522,10 @@ private:
         Array<ReprojectionColorEntry> previousReprojectionColor;
         // 준비해 둔 convolution bloom 커널이다(51.8.11절 PP5c). 한 프레임 쓰지 않으면 회수한다.
         Array<BloomKernelEntry> bloomKernels;
+        // SMAA 넓이 테이블이다(53.8절 FU8 — 처음 쓰는 프레임에 만들고 계속 둔다). 그래프 텍스처는
+        // 이번 그래프에서 처음 쓸 때 채운다.
+        RenderHandle smaaArea;
+        GraphTexture smaaAreaTexture{};
         // 마지막 AddScenePasses가 export한 Burley 품질 history와 이어 쓸 직전 history다(32.9.5절).
         Array<SubsurfaceHistoryEntry> latestSubsurfaceHistory;
         Array<SubsurfaceHistoryEntry> previousSubsurfaceHistory;
@@ -1450,6 +1534,8 @@ private:
         Array<VolumetricFogHistoryEntry> previousVolumetricFog;
         Array<LightShaftHistoryEntry> latestLightShaft;
         Array<LightShaftHistoryEntry> previousLightShaft;
+        Array<RoughRefractionHistoryEntry> latestRoughRefraction;
+        Array<RoughRefractionHistoryEntry> previousRoughRefraction;
         // 마지막 AddScenePasses가 export한 볼륨 구름 재구성 결과와 이어 쓸 직전 것이다(44.5c절
         // VC3).
         Array<VolumetricCloudHistoryEntry> latestVolumetricCloud;
@@ -1499,6 +1585,10 @@ private:
         RenderHandle subsurfaceAtlas;
         uint32 subsurfaceAtlasHeight = 0;
         uint64 subsurfaceAtlasRevision = 0;
+        // toon profile atlas(ToonShading 5절 — export handle과 담은 내용)다. 내용이 같으면
+        // import하고, 바뀌면 새로 만들어 export한다(옛 handle은 retired).
+        RenderHandle toonProfileAtlas;
+        ToonProfileAtlasLayout toonProfileAtlasLayout;
         // rect light source texture atlas(32.14.5절 RS9e2c — export handle과 그 배치)다. 배치가
         // 같으면 import하고, 바뀌면 새로 그려 export한다(옛 handle은 retired).
         RenderHandle rectLightAtlas;
@@ -1529,6 +1619,8 @@ private:
         // 광원 profile atlas(32.14.6절 RS9e3 — slice 0 rect light LTC 테이블, 1부터 IES)다.
         GraphTexture lightProfileAtlas;
         ConstantBlock* constants = nullptr;
+        // constants 블록의 값이다(배율을 준 capture view가 색만 바꿔 쓴다 — 53.9절).
+        SkyLightConstants values;
         // 이번 프레임에 sky face view가 채우는 장면 capture cube다(30.3절 RS7b5c2 — 그동안 cube·
         // irradiance는 검은 자원이고, 마지막 face가 필터 결과로 바꾼 뒤 null로 둔다).
         GraphTexture sceneCapture;
@@ -1564,7 +1656,8 @@ private:
     // 이번 프레임의 지정 cube capture job을 face view 없이 slot에 쓴다(30.3절 RS7b5c). Ready가 아닌
     // cube(계약 밖)는 handle마다 Warning 한 번 뒤 다음 프레임에 다시 찍고, 쓰지 못한 slot은 검고
     // 투명하게 지운다.
-    Result<void> AddSpecifiedReflectionCaptures(RenderHandleTable& handles, RenderGraph& graph,
+    Result<void> AddSpecifiedReflectionCaptures(const graphics::Device& device,
+                                                RenderHandleTable& handles, RenderGraph& graph,
                                                 PipelineCache& cache, RenderSceneId scene,
                                                 ReflectionArrayFrame& array) noexcept;
     // capture face view 하나의 장면 색을 capture cube에 옮기고 마지막 face면 축소·필터로 배열
@@ -1710,6 +1803,11 @@ private:
     Result<void>
     UpdateSparseVolumeTextureStreaming(RenderGraph& graph, PipelineCache& cache,
                                        const RenderSparseVolumeTextureTable& table) noexcept;
+    // 장면의 toon profile atlas를 이번 프레임 셰이딩 자원으로 둔다. profile 값·폭·읽을 수 있는 패턴
+    // texture가 그대로면 import하고, 하나라도 바뀌면 전체를 다시 만든다.
+    Result<void> PrepareToonProfileAtlas(const RenderHandleTable& handles, RenderGraph& graph,
+                                         PipelineCache& cache, SceneBuffers& buffers,
+                                         Array<RenderHandle>& retired, GraphTexture& out) noexcept;
     Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
                                                const RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -1791,6 +1889,13 @@ private:
     // 한다.
     static void BeginBloomKernelFrame(const RenderHandleTable& handles, SceneBuffers& buffers,
                                       Array<RenderHandle>& retired) noexcept;
+
+    // SMAA를 쓰는 view의 넓이 테이블(53.8절 FU8)을 채운다. 없으면 만들어 export한다.
+    Result<void> PrepareSmaa(RenderGraph& graph, SceneBuffers& buffers,
+                             const RenderViewResult& view, PostChainInputs& post) noexcept;
+    // Ready가 아닌 넓이 테이블을 retired로 넘긴다. retired에는 자리가 있어야 한다.
+    static void BeginSmaaFrame(const RenderHandleTable& handles, SceneBuffers& buffers,
+                               Array<RenderHandle>& retired) noexcept;
 
     // 후처리 사슬의 톤 매핑 LUT 입력(51.8절 PP5a)을 채운다. 섞을 LUT 텍스처 가운데 Ready이고 폭이
     // 높이²인 2D만 import한다. 아니면 그 가중을 원래 색에 더하고 자리마다 Warning을 한 번 남긴다.
@@ -1940,14 +2045,14 @@ private:
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
-            : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
-              voxel(allocator), translucent(allocator), translucentVolume(allocator),
-              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
-              distortion(allocator), water(allocator), waterGBuffer(allocator),
-              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
-              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
-              volumetricFogVoxelize(allocator), volumetricCloud(allocator),
+            : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
+              velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
+              editorSelection(allocator), voxel(allocator), translucent(allocator),
+              translucentVolume(allocator), translucencyVolumeMark(allocator),
+              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
+              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
+              postMaterial(allocator), volumetricFogVoxelize(allocator), volumetricCloud(allocator),
               volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
               volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
@@ -1974,8 +2079,19 @@ private:
         // GBuffer pass가 쿠킹 형식에 없다(32.3절 RS9a1 — GBuffer D 모델 머티리얼 × MRT 4 형식, 결정
         // RN4: Forward+ view에서만 그린다, Deferred view는 Error 한 번과 함께 뺀다).
         bool gbufferUnsupported = false;
+        // 다층 저장 base pass다(LayeredSurface 8.6절 — 경로 DeferredLayered를 쿠킹했고 장치가 PS
+        // 저장 이미지를 쓸 때만).
+        MaterialPassShaders layeredGBuffer;
+        // 다층 저장 base pass가 prepass 깊이 사본과 직접 비교하는가다(저장 이미지에 쓰는 PDO
+        // 머티리얼 — 깊이 시험을 앞당길 수 없다).
+        bool layeredDepthCompare = false;
+        // 다층 저장에서 쓰는 shading model·단어 수다(layeredGBuffer가 있을 때만).
+        LayeredMaterialUse layeredUse;
         MaterialPassShaders depth;
         bool hasDepth = false;
+        // 머티리얼 velocity(53.5절 FU5 — 마스크·WPO·PDO, 엔진 기본 머티리얼)다.
+        MaterialPassShaders velocity;
+        bool hasVelocity = false;
         // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
         MaterialPassShaders shadow;
         bool hasShadow = false;
@@ -2211,6 +2327,9 @@ private:
                                         Array<ImportedBuffer>& imported) noexcept;
     // 렌더러 MSAA 표본 수를 한 번 정한다(31.9절 RS8b2 — 장면 깊이 형식을 고른 뒤, msaaSamples_).
     void DecideMsaaSampleCount(const graphics::Device& device) noexcept;
+
+    // 이 장치에서 거친 굴절(53.10절 FU10)을 그릴 수 있는가다. 거짓이면 Warning을 한 번 남긴다.
+    bool RoughRefractionUsable(const graphics::Device& device) noexcept;
     // Renderer::GetMaxAnisotropy(호스트가 준 render.max_anisotropy)를 장치 기본 이방성으로
     // 준다(33.2절 — 장면 pass 앞). 0(주지 않음)이면 장치를 건드리지 않는다. 장치가 Busy면
     // (다른 lane이 기록 중) 다음 프레임에 다시 준다. 다른 실패는 값마다 한 번 Warning을 남기고
@@ -2279,12 +2398,13 @@ private:
     // 수(그림자는 1), viewConstantSamples는 묶인 View 블록의 표본 수다. gbuffer는 Deferred
     // view(base는 GBuffer pass, depth는 GBuffer가 거부하는 머티리얼을 뺀다), gbufferD는 그 base
     // pass에 GBuffer D가 붙었는가, prepass는 깊이를 prepass가 만들었는가(base 깊이 상태)다.
-    // withoutDepth·translucentBlend는 투명 pass 상태이고 translucentVolumeView는 투명 pass가 볼륨
-    // 조명 셰이더를 고르는 view인가다(셋 다 메시 묶음과 섞는 pass — 45.2.12절 TNR1d2).
-    // shadowCache는 그림자 캐시 정적 pass에 그리는가다(진단 값). skipUnready는 heightmap이 Ready가
-    // 아닌 행을 검정 fallback으로 그리지 않고 빼는가다(voxel 태양 그림자 — voxel에 없는 표면이
-    // 그림자만 드리우지 않게, 45.2.12절 TNR1d3c). phase는 가림 단계다(Direct가
-    // 아니면 부르는 쪽이 그 단계의 간접 인자를 만든다 — NoteTerrainIndirect).
+    // layered는 다층 저장 Deferred view인가(LayeredSurface 8.6절 — gbuffer와 함께 참이고 거부
+    // 규칙이 없다)다. withoutDepth·translucentBlend는 투명 pass 상태이고 translucentVolumeView는
+    // 투명 pass가 볼륨 조명 셰이더를 고르는 view인가다(셋 다 메시 묶음과 섞는 pass — 45.2.12절
+    // TNR1d2). shadowCache는 그림자 캐시 정적 pass에 그리는가다(진단 값). skipUnready는 heightmap이
+    // Ready가 아닌 행을 검정 fallback으로 그리지 않고 빼는가다(voxel 태양 그림자 — voxel에 없는
+    // 표면이 그림자만 드리우지 않게, 45.2.12절 TNR1d3c). phase는 가림 단계다(Direct가 아니면 부르는
+    // 쪽이 그 단계의 간접 인자를 만든다 — NoteTerrainIndirect).
     struct TerrainDrawRequest {
         TerrainPassGroup group = TerrainPassGroup::Base;
         Span<const TerrainDrawItem> items;
@@ -2297,6 +2417,11 @@ private:
         bool withoutDepth = false;
         TranslucentBlendPass translucentBlend = TranslucentBlendPass::Standard;
         bool translucentVolumeView = false;
+        // 투명 pass가 responsive AA 스텐실을 쓰는가(53.8절), 굴절 누적 pass가 거친 굴절 대상 둘도
+        // 쓰는가(53.10절)다.
+        bool responsiveStencil = false;
+        bool roughDistortion = false;
+        bool layered = false;
         bool shadowCache = false;
         bool skipUnready = false;
         TerrainDrawPhase phase = TerrainDrawPhase::Direct;
@@ -2315,12 +2440,15 @@ private:
 
     // 머티리얼 pass 셰이더를 고르는 조건이다. gbuffer는 Deferred view(base·물은 GBuffer 셰이더,
     // depth는 GBuffer가 거부하는 머티리얼을 뺀다), gbufferD는 base pass에 GBuffer D가 붙었는가,
-    // translucentVolumeView는 투명 pass가 볼륨 조명 셰이더를 고르는 view인가(52.12절 TLV6a)다.
+    // translucentVolumeView는 투명 pass가 볼륨 조명 셰이더를 고르는 view인가(52.12절 TLV6a),
+    // layered는 다층 저장 Deferred view인가(LayeredSurface 8.6절 — base는 다층 저장 셰이더이고
+    // GBuffer 거부 규칙이 없다)다.
     struct MaterialPassSelection {
         MeshPass pass = MeshPass::BasePass;
         bool gbuffer = false;
         bool gbufferD = false;
         bool translucentVolumeView = false;
+        bool layered = false;
     };
 
     // 고른 셰이더다. shaders가 null이면 그 pass에 그리지 않는다(원인은 고르기가 알렸거나 묶음에 그
@@ -2603,12 +2731,19 @@ private:
     // 그릴 수 있고 D를 쓰는 것이 있다)다. 머티리얼을 준비하므로 recordMaterialDraws 전에 부른다.
     bool ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches,
                            Span<const TerrainDrawItem> terrain) noexcept;
+    // view의 다층 저장 base pass에 prepass 깊이 사본이 필요한가다(LayeredSurface 8.6절).
+    bool LayeredStorageNeedsDepthCopy(graphics::Device& device, Span<const InstanceBatch> batches,
+                                      Span<const TerrainDrawItem> terrain) noexcept;
     // view의 GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR다(32.6.13절 RS9b2b — UE
     // ShadingModelMaskInView). Deferred view에서 거부되는 머티리얼은 빼고, 열리지 않은 머티리얼은
     // 그리지 않으므로 뺀다. 불변식: GBuffer를 쓰는 그리기 전부(불투명·masked 목록)의 상위 집합이다.
-    // 지형 base 그리기의 머티리얼(지형 pass 묶음 — 45.2.10절)도 넣는다.
+    // 지형 base 그리기의 머티리얼(지형 pass 묶음 — 45.2.10절)도 넣는다. layered면 다층 저장 view라
+    // GBuffer 거부 규칙이 없다.
     uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
-                                Span<const TerrainDrawItem> terrain) noexcept;
+                                Span<const TerrainDrawItem> terrain, bool layered) noexcept;
+    // 다층 저장 view가 그리는 머티리얼(지형 포함)의 저장을 합친 값이다(단어 수는 최댓값).
+    LayeredMaterialUse ViewLayeredUse(graphics::Device& device, Span<const InstanceBatch> batches,
+                                      Span<const TerrainDrawItem> terrain) noexcept;
     // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
     // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
     struct DecalStageInputs {
@@ -2616,8 +2751,13 @@ private:
         Span<const ViewDecal> decals;
         const RenderView* view = nullptr;
         const SharedConstantBindings* bindings = nullptr;
-        // 장면 자원 파라미터(메시 pass와 같은 값 — sceneDepth는 이 함수가 채운다)다.
+        // 장면 자원 파라미터(메시 pass와 같은 값 — sceneDepth는 이 함수가 채운다)다. readsScene이면
+        // sceneGBufferA(검정 자리)·sceneCustomDepth·sceneCustomStencil도 채워져 있다.
         const MeshPassParameters* sceneParameters = nullptr;
+        // 이 stage의 어떤 decal이 장면 텍스처를 읽는가다(53.7절 FU7). readsWorldNormal이면 GBuffer
+        // A를 attachment로 묶지 않은 구간이 그 법선을 읽는다.
+        bool readsScene = false;
+        bool readsWorldNormal = false;
         GraphTexture sceneColor;
         GraphTexture gbufferA;
         GraphTexture gbufferB;
@@ -2671,7 +2811,13 @@ private:
 
     // 장면의 SkyLight 상수 블록(30.2절 RS7a2 — 없으면 만든다)이다. 값은 PrepareSkyLight가 채운다.
     Result<ConstantBlock*> SkyLightConstantBlock(SceneBuffers& scene) noexcept;
+    // view가 묶을 SkyLight 블록이다: sky light 색 배율을 준 반사 capture view(53.9절)면 job의
+    // 블록을 배율을 곱한 값으로 채우고(첫 face에서 한 번), 아니면 장면 블록이다.
+    Result<ConstantBlock*> ViewSkyLightConstantBlock(graphics::Device& device, SceneBuffers& scene,
+                                                     const RenderViewResult& view,
+                                                     const SkyLightGraphResources& sky) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> ShadowViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,
                                                           usize index) noexcept;
     Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
@@ -2693,12 +2839,20 @@ private:
 
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
     // 노출 readback을 요청한다(51.4.1절 PP1a — 그래프 기록 전, UE EnqueueExposureBufferReadback —
-    // 회수는 ApplyFrame 앞의 CollectSceneExposureReadbacks): 이번 프레임에 없는 view의 상태와
+    // 회수는 ApplyFrame 앞의 CollectSceneReadbacks): 이번 프레임에 없는 view의 상태와
     // readback을 끈 view의 ring을 놓고, readback view마다 직전 프레임 판을 요청한다. 담겨 있던 판
     // handle은 모두 retired로 넘긴다.
     void UpdateExposureReadbacks(graphics::Device& device, RenderHandleTable& handles,
                                  SceneBuffers& buffers, Span<const RenderViewResult> frameViews,
                                  Array<RenderHandle>& retired) noexcept;
+    // light grid 넘침 진단이다(53.4절 FU4, RendererLightGridFeedback.cpp): 끝난 readback을 읽어
+    // 넘쳤으면 Warning을 남긴다 / 앞 프레임의 판을 요청하고 handle을 retired로 넘긴다 / 고리의
+    // 요청을 모두 놓는다.
+    void CollectLightGridFeedback(graphics::Device& device, SceneBuffers& buffers) noexcept;
+    void RequestLightGridFeedback(graphics::Device& device, RenderHandleTable& handles,
+                                  SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
+    void ReleaseLightGridFeedback(graphics::Device& device, SceneBuffers& buffers,
+                                  Array<RenderHandle>& retired) noexcept;
     // 엔진 집합의 pass 셰이더·지도를 열고 그 집합 lease를 잡는다(지금 집합이 있으면 그 lease를
     // 놓는다 — 23.10절 RS0b6). 늦게 만드는 파이프라인을 비운다. Open과 ReplaceEngineShaders가
     // 부른다. 실패하면 멤버를 바꾸지 않는다.
@@ -2801,6 +2955,8 @@ private:
     uint32 lastFrameExposureReadbacksCollected_ = 0;
     uint32 lastFrameVolumetricFogHistoryViews_ = 0;
     uint32 lastFrameLightShaftHistories_ = 0;
+    uint32 lastFrameRoughRefractionViews_ = 0;
+    uint32 lastFrameRoughRefractionHistories_ = 0;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
     bool skinCapacityReported_ = false;
     // 이번 장면 기록의 skin 레코드(장면 행 → 헤더 원소 번호, 그래프 arena — 38.5a절 RS12a)다.
@@ -2823,6 +2979,9 @@ private:
     DeferredLightingShaders deferredLighting_;
     // DefaultLit 전용 Deferred 조명 PS(43.5b절 BW2 — deferredLighting_과 같이 열린다)다.
     DeferredLightingShaders defaultLitLighting_;
+    // Toon 픽셀의 직접광·반사 합성 PS(ToonShading 6.5절 — deferredLighting_과 같이 열린다)다.
+    DeferredLightingShaders toonLighting_;
+    DeferredLightingShaders toonReflection_;
     // Deferred 반사 합성 pass(34.2절 RS10a — deferredLightingOpen_과 같이 열린다)다.
     DeferredLightingShaders reflectionEnvironment_;
     // screen-space 반사 PS(34.2절 RS10b — Deferred와 같이 쿠킹된다)다.
@@ -2840,6 +2999,13 @@ private:
     // 있는 Deferred view를 만나면 Error 한 번이다. 쓸 수 없는 cube ref는 항목 칸마다 Warning 한 번
     // 표지다.
     AmbientCubemapCompositeShaders ambientCubemapComposite_;
+    // 다층 표면 화소 데이터 해독이다(LayeredSurface 8.7절 — DeferredLayered와 같이 쿠킹된다).
+    // 열리지 않았는데 Project가 DeferredLayered를 쿠킹했으면 Error 한 번이다.
+    LayeredGBufferResolveShaders layeredGBufferResolve_;
+    // 여러 겹 화소의 직접광과 sky·반사 PS(LayeredSurface 8.7절)다. 해독 PS와 같이 열린다.
+    DeferredLightingShaders layeredClosureLighting_;
+    DeferredLightingShaders layeredClosureReflection_;
+    bool layeredGBufferResolveMissingReported_ = false;
     bool ambientCubemapCompositeMissingReported_ = false;
     TextureReportSet ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];
     // rect light source texture atlas 채우기·필터(32.14.5절 RS9e2c)와 알림 마커다.
@@ -2886,6 +3052,11 @@ private:
     LightProfileAtlasShaders lightProfileAtlas_;
     bool lightProfileAtlasOpen_ = false;
     bool lightProfileAtlasMissingReported_ = false;
+    // toon profile atlas 채우기 셰이더와, slice마다 읽을 패턴 texture(프레임마다 다시 채운다)다.
+    ToonProfileAtlasShaders toonProfileAtlas_;
+    bool toonProfileAtlasOpen_ = false;
+    bool toonProfileAtlasMissingReported_ = false;
+    Array<ToonProfileAtlasSource> toonSources_;
     bool waterCompositeMissingReported_ = false;
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와
     // 재합성이 필요한 view에서 없음을 알렸는가(한 번)다.
@@ -3123,6 +3294,9 @@ private:
     PostChainShaders post_;
     // 굴절 적용 pass(28.4절 RS5c)다.
     DistortionShaders distortion_;
+    // 거친 굴절의 배경 pass와, 장치가 받지 못함을 알렸는가(53.10절 FU10 — Warning 한 번)다.
+    RoughRefractionShaders roughRefraction_;
+    bool roughRefractionUnsupportedReported_ = false;
     // 반투명 scene 공급의 장면 색 복사(28.7절 RS5f)다.
     SceneColorCopyShaders sceneColorCopy_;
     // texture view가 없는 장치의 custom stencil 복사(51.9.5절 PP6b)와 셰이더 없음을 알렸는가다.
@@ -3136,11 +3310,9 @@ private:
     TranslucencyComposeShaders translucencyCompose_;
     // 반투명 holdout 초기화·합성(46.7절 HO4)이다.
     TranslucentHoldoutShaders translucentHoldout_;
-    // scene을 읽는 decal 머티리얼을 알렸는가(28.7절 RS5f — decal은 scene 공급 밖, Warning 한 번)다.
-    bool decalSceneReadsReported_ = false;
-    // OpenGL backend에서 투명 pass가 깊이 attachment와 같은 텍스처를 표본함을 알렸는가(28.7절 RS5f
-    // — GLES feedback, RS-T23 전 Warning 한 번)다.
-    bool translucentDepthFeedbackReported_ = false;
+    // DBuffer decal이 아직 그리지 않은 custom depth를 읽음을 알렸는가(53.7절 FU7 —
+    // render.custom_depth.order 1, Warning 한 번)다.
+    bool decalCustomDepthReported_ = false;
     // Forward+ view에서 GBuffer scene texture를 읽는 투명 머티리얼을 알렸는가(28.7.1절 RS5f2a —
     // 검정 해독 값, Warning 한 번)다.
     bool forwardGBufferReadsReported_ = false;

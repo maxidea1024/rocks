@@ -1,0 +1,32 @@
+// toon profile atlas 채우기 PS다(엔진 타입 ToonProfileAtlasFillPixel — Docs/Design/ToonShading 5절).
+// FullscreenTriangleVertex와 짝이고 대상은 atlas slice 하나 전체다.
+// - 앞 다섯 행(ramp 넷과 숫자 값)은 CPU가 만들어 올린 행 texture에서 그대로 옮긴다.
+// - 패턴 타일 둘은 원본 texture를 wrap으로 표본한다. 바깥 1 texel의 UV는 0–1 밖이라 반대쪽 값이 된다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ToonProfileAtlasConstants.rsh"
+#include "/Engine/Generated/RendererShaders/ToonProfileAtlasParameters.rsh"
+#include "/Engine/Shared/ToonProfileLayout.h"
+
+float4 ToonProfileAtlasFillPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 pixel = int2(svPosition.xy);
+    const int resolution = ToonProfileAtlas.atlas.x;
+    const float4 mips = ToonProfileAtlas.patternMips;
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    [branch] if (pixel.y < int(ToonAtlasPatternRow)) {
+        result = profileRows.Load(int3(pixel.x, ToonProfileAtlas.atlas.y + pixel.y, 0));
+    } else {
+        const int row = pixel.y - int(ToonAtlasPatternRow);
+        const bool hatchingTile = row >= resolution;
+        const float2 texel = float2(float(pixel.x), float(hatchingTile ? row - resolution : row)) + 0.5;
+        const float border = float(ToonPatternBorder);
+        const float2 uv = (texel - border) / (float(resolution) - 2.0 * border);
+        [branch] if (hatchingTile) {
+            result = hatchingTexture.SampleLevel(hatchingTextureSampler, uv, mips.z);
+        } else {
+            result.x = diffuseOffsetTexture.SampleLevel(diffuseOffsetTextureSampler, uv, mips.x).x;
+            result.y = specularOffsetTexture.SampleLevel(specularOffsetTextureSampler, uv, mips.y).y;
+        }
+    }
+
+    return result;
+}

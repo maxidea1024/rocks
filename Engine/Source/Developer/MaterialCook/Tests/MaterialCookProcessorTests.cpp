@@ -11,6 +11,8 @@
 #include <MaterialCook/MaterialTranslationKey.h>
 #include <Base/Compiler.h>
 
+#include <MaterialCook/MaterialCookTarget.h>
+
 // Material 쿠킹 처리기 시험이다(Docs/Design/MaterialSystem 12.8절 MS3d3): 파라미터 하나·텍스처
 // 샘플 하나인 머티리얼을 사실이 같은 형식 둘로 쿠킹해 쿠킹 로드로 파라미터 테이블·artifact(두
 // 형식이 한 artifact를 공유)·(형식, 품질) 테이블·구조 검증을 보고, 에디터 객체가 그대로인지, 너겟
@@ -1161,6 +1163,8 @@ TEST(MaterialCook_ProcessorSettingsKeyFollowsNodes) {
     expected.WriteString(facts[0].FormatId());
     WriteMaterialTranslationTarget(
         expected, MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts[0]));
+    // 다층 저장을 쿠킹하지 않는 렌더 경로다.
+    expected.WriteBool(false);
     auto expectedKey = expected.Finish();
     REQUIRE(expectedKey);
     CHECK(plain == expectedKey.Value());
@@ -1206,6 +1210,93 @@ TEST(MaterialCook_ProcessorSettingsKeyFollowsOutputDefinition) {
     const ContentHash zero = keyWith(material::MaterialCustomOutputMissing::Zero);
     CHECK(keyWith(material::MaterialCustomOutputMissing::Zero) == zero);
     CHECK(!(keyWith(material::MaterialCustomOutputMissing::Skip) == zero));
+}
+
+// 표면 저장 방식(LayeredSurface 8.4절 LS2g2): 렌더 경로에 DeferredLayered가 있고 형식이
+// adaptiveSurface를 가질 때만 Adaptive이고 예산은 프로필 값이다. 설정 키도 그때만 바뀐다.
+TEST(MaterialCook_LayeredSurfaceTarget) {
+    constexpr uint32 Layered =
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered;
+    SystemAllocator allocator;
+    shader::ShaderFormatFacts plain[] = {Facts("TEST_PC", shader::ShaderPlatformClassPc)};
+    shader::ShaderFormatFacts adaptive[] = {Facts("TEST_PC", shader::ShaderPlatformClassPc)};
+    adaptive[0].features |= shader::ShaderFeatureAdaptiveSurface;
+    ShaderSettings settings;
+    settings.irisNormal = true;
+    settings.layeredBytesPerPixel = 128;
+    settings.layeredClosuresPerPixel = 6;
+    const auto target = [&settings](const shader::ShaderFormatFacts& facts, uint32 paths) noexcept {
+        return MakeMaterialCookTarget(material::MaterialQualityLevel::None, facts, settings, paths);
+    };
+    const material::MaterialTranslationTarget layered = target(adaptive[0], Layered);
+    CHECK(layered.surfaceStorage == material::MaterialSurfaceStorage::Adaptive);
+    CHECK(layered.surfaceBytesPerPixel == 128);
+    CHECK(layered.surfaceClosuresPerPixel == 6);
+    CHECK(layered.irisNormal);
+    CHECK(target(adaptive[0], shader::ShaderRenderPathDeferred).surfaceStorage ==
+          material::MaterialSurfaceStorage::Blendable);
+    CHECK(target(plain[0], Layered).surfaceStorage == material::MaterialSurfaceStorage::Blendable);
+
+    const auto key = [&allocator](Span<const shader::ShaderFormatFacts> formats,
+                                  uint32 paths) noexcept {
+        MaterialCookProcessor processor(allocator, formats, nullptr);
+        processor.SetRenderPaths(paths);
+        AssetIndexEntry entry(allocator);
+        NuggetKeyWriter writer;
+        processor.WriteSettingsKey(writer, entry);
+        return writer.Finish();
+    };
+    auto deferred = key(adaptive, shader::ShaderRenderPathDeferred);
+    auto withLayered = key(adaptive, Layered);
+    auto plainDeferred = key(plain, shader::ShaderRenderPathDeferred);
+    auto plainLayered = key(plain, Layered);
+    REQUIRE(deferred);
+    REQUIRE(withLayered);
+    REQUIRE(plainDeferred);
+    REQUIRE(plainLayered);
+    CHECK(!(deferred.Value() == withLayered.Value()));
+    CHECK(plainDeferred.Value() == plainLayered.Value());
+}
+
+// 등록이 테이블의 쿠킹 규칙에서 렌더 경로를 읽는다. 규칙이 없으면 기본(ForwardPlus)이고, 모르는
+// 이름이면 등록이 실패한다.
+TEST(MaterialCook_RegistrationReadsRenderPaths) {
+    asset_test::AssetEnv env;
+    DefaultCookProcessor fallback;
+    const auto registerWith = [&](const char* path, NuggetKeyWriter& writer) noexcept {
+        shader::ShaderFormatFacts formats[] = {Facts("TEST_PC", shader::ShaderPlatformClassPc)};
+        formats[0].features |= shader::ShaderFeatureAdaptiveSurface;
+        MaterialCookProcessor processor(env.allocator, formats, nullptr);
+        CookSettings settings(env.allocator);
+        String name(env.allocator);
+        if (path != nullptr &&
+            (!name.TryAssign(path) || !settings.renderPaths.TryPushBack(Move(name)))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        CookProcessorTable table(env.allocator, env.types, fallback);
+        table.SetSettings(path != nullptr ? &settings : nullptr);
+        auto registered = RegisterMaterialCookProcessor(&processor, table);
+        AssetIndexEntry entry(env.allocator);
+        processor.WriteSettingsKey(writer, entry);
+        return registered;
+    };
+    NuggetKeyWriter none;
+    NuggetKeyWriter forward;
+    NuggetKeyWriter layered;
+    NuggetKeyWriter unknown;
+    REQUIRE(registerWith(nullptr, none));
+    REQUIRE(registerWith("ForwardPlus", forward));
+    REQUIRE(registerWith("DeferredLayered", layered));
+    CHECK(registerWith("Layered", unknown).Error() == ErrorCode::InvalidArgument);
+    auto noneKey = none.Finish();
+    auto forwardKey = forward.Finish();
+    auto layeredKey = layered.Finish();
+    REQUIRE(noneKey);
+    REQUIRE(forwardKey);
+    REQUIRE(layeredKey);
+    CHECK(noneKey.Value() == forwardKey.Value());
+    CHECK(!(layeredKey.Value() == forwardKey.Value()));
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -2763,16 +2854,16 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     REQUIRE(report.formats.Size() == 1);
     CHECK(report.formats[0].materialBundles == 1);
 
-    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 열하나다(Renderer 21.4절 거르기 테이블 — depth
-    // pass 둘·Forward+ 둘, 26.5절 그림자 머티리얼 둘: depth pass 타입이 필요한 머티리얼은
-    // 그림자 pass도 머티리얼로 그린다 — ShadowDepthMaterialNeeded, 36.4b절 VC4a voxel 재질 둘 —
-    // 불투명, 49장 SP-RN2 hit proxy 머티리얼 셋 — 마스크·PDO면 HitProxyMaterialNeeded. 형식에
-    // Deferred가 없어 GBuffer 타입은 없다. 사용 대상이 StaticMesh뿐이라 SkinnedMesh 조합은 없다
-    // — 38.5a절 RS12a).
+    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 열셋이다(Renderer 21.4절 거르기 테이블 — depth
+    // pass 둘·Forward+ 둘, 53.5절 머티리얼 velocity 둘(depth pass와 같은 조건), 26.5절 그림자
+    // 머티리얼 둘: depth pass 타입이 필요한 머티리얼은 그림자 pass도 머티리얼로 그린다 —
+    // ShadowDepthMaterialNeeded, 36.4b절 VC4a voxel 재질 둘 — 불투명, 49장 SP-RN2 hit proxy
+    // 머티리얼 셋 — 마스크·PDO면 HitProxyMaterialNeeded. 형식에 Deferred가 없어 GBuffer 타입은
+    // 없다. 사용 대상이 StaticMesh뿐이라 SkinnedMesh 조합은 없다 — 38.5a절 RS12a).
     shader::ShaderLibraryView view;
     REQUIRE(view.Open(library.View()));
     CHECK(view.Kind() == shader::ShaderLibraryKind::Project);
-    CHECK(view.EntryCount() == 11);
+    CHECK(view.EntryCount() == 13);
     // MS3e: 묶음 소스가 센 job 수가 라이브러리 단계가 컴파일한 항목 수와 같다.
     CHECK(jobs[0].jobs == view.EntryCount());
     const uint64 bundleId = shader::MaterialShaderBundleId(sink.bundles[0].shaderSetId);
@@ -2780,6 +2871,8 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
                                     "DepthPassPixel",
                                     "ForwardOpaqueVertex",
                                     "ForwardOpaquePixel",
+                                    "VelocityMaterialVertex",
+                                    "VelocityMaterialPixel",
                                     "ShadowDepthVertex",
                                     "ShadowDepthPixel",
                                     "VoxelMaterialVertex",
@@ -3703,7 +3796,7 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
             CHECK(failure.asset == asset_test::FixedId(MaterialIdValue));
             CHECK(failure.vertexInputType == render::StaticMeshVertexInputName.hash);
             CHECK(type == "ForwardOpaquePixel" || type == "DepthPassPixel" ||
-                  type == "VoxelMaterialPixel");
+                  type == "VoxelMaterialPixel" || type == "VelocityMaterialPixel");
             CHECK(mentions(failure.diagnostics.View(), "sampled texture count"));
         }
 
@@ -4102,6 +4195,137 @@ TEST(MaterialCook_ProcessorDefaultSubsurfaceProfile) {
     CHECK(material::ValidateCookedMaterial(
         cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
         cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 0));
+}
+
+// 표면을 Surface Toon 노드(profile, null이면 기본 toon profile)로 바꾼다.
+bool UseToonSurface(ProcessorScene& scene, AssetId profile) noexcept {
+    constexpr Guid ToonSurfaceNodeId{0x11, 0x46};
+    return asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            material::SurfaceToonProperties properties;
+            properties.toonProfile.assetId = profile;
+            if (!scene.AddNode(value.graph, ToonSurfaceNodeId, "Material.SurfaceToon",
+                               &properties)) {
+                return false;
+            }
+
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.fromNode == UnlitNodeId) {
+                    edge.fromNode = ToonSurfaceNodeId;
+                    return true;
+                }
+            }
+
+            return false;
+        });
+}
+
+// 머티리얼·brick·(있으면) toon profile을 쿠킹·로드해 첫 artifact의 ToonProfile 명령 번호들과 쿠킹된
+// Material::toonProfiles 크기를 돌려준다. 그 크기로 검증이 통과하고, 번호가 표 밖이면 손상이어야
+// 한다.
+bool CookToonReferences(ProcessorScene& scene, uint64 profileId, Array<uint64>& references,
+                        usize& tableSize) noexcept {
+    constexpr usize ToonSlot = 2;
+    Allocator& allocator = scene.env.allocator;
+    CookOut material(allocator);
+    DefaultCookProcessor dependencies;
+    CookOut brick(allocator);
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    if (!scene.Cook(material) || !dependencies.Cook(brickContext)) {
+        return false;
+    }
+
+    Array<uint8> files[] = {asset_test::Copy(allocator, material.sink.Bytes()),
+                            asset_test::Copy(allocator, brick.sink.Bytes()),
+                            Array<uint8>(allocator)};
+    usize count = ToonSlot;
+    if (profileId != 0) {
+        CookOut profile(allocator);
+        CookContext context = scene.Context(scene.packages[ToonSlot].Handle(), profileId, profile);
+        if (!dependencies.Cook(context)) {
+            return false;
+        }
+
+        files[count++] = asset_test::Copy(allocator, profile.sink.Bytes());
+    }
+
+    RootRef<Object> loaded[ToonSlot + 1];
+    ObjectHandle handles[ToonSlot + 1];
+    if (!asset_test::LoadAll(scene.env, *scene.env.target, Span<Array<uint8>>(files, count),
+                             PackageKind::Cooked, nullptr, Span<RootRef<Object>>(loaded, count),
+                             Span<ObjectHandle>(handles, count))) {
+        return false;
+    }
+
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    const Material* cooked =
+        found ? asset_test::Pointer<Material>(*scene.env.target, found.Value()) : nullptr;
+    if (cooked == nullptr || cooked->artifacts.Size() != 1) {
+        return false;
+    }
+
+    for (const material::MaterialConstantInstruction& instruction : cooked->artifacts[0].program) {
+        if (instruction.op == material::MaterialConstantOp::ToonProfile &&
+            !references.TryPushBack(
+                instruction.immediates[material::MaterialConstantTableImmediate])) {
+            return false;
+        }
+    }
+
+    tableSize = cooked->toonProfiles.Size();
+    const auto validate = [&](usize toonProfiles) noexcept {
+        return material::ValidateCookedMaterial(
+            cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+            cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 0, 0,
+            toonProfiles);
+    };
+    return validate(tableSize).IsOk() &&
+           (tableSize == 0 || validate(tableSize - 1).Error() == ErrorCode::CorruptData);
+}
+
+// toon profile(ToonShading 4.2절): 노드 profile은 동기화가 Material::toonProfiles에 넣고 artifact
+// 명령은 그 번호다. 동기화 전이면 MaterialReferencesOutOfSync다.
+TEST(MaterialCook_ProcessorToonProfiles) {
+    constexpr uint64 ToonIdValue = 0x9f0;
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle toon = scene.MakeAsset<ToonProfile>(ToonIdValue, 2);
+    REQUIRE(!toon.IsNull());
+    REQUIRE(UseToonSurface(scene, asset_test::FixedId(ToonIdValue)));
+    {
+        CookOut out(scene.env.allocator);
+        CHECK(!scene.Cook(out));
+        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
+        CHECK(out.failure.related == asset_test::FixedId(ToonIdValue));
+    }
+
+    REQUIRE(scene.Sync());
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            return value.toonProfiles.Size() == 1 && value.toonProfiles[0] == toon &&
+                   value.subsurfaceProfiles.IsEmpty();
+        }));
+    Array<uint64> references(scene.env.allocator);
+    usize tableSize = 0;
+    REQUIRE(CookToonReferences(scene, ToonIdValue, references, tableSize));
+    CHECK(tableSize == 1);
+    REQUIRE(references.Size() == 1);
+    CHECK(references[0] == 0);
+}
+
+// 빈 toon profile은 기본 표지다(평가가 0번 행을 쓴다 — UE 노드도 null이면 상수 0이다).
+TEST(MaterialCook_ProcessorDefaultToonProfile) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(UseToonSurface(scene, AssetId{}));
+    REQUIRE(scene.Sync());
+    Array<uint64> references(scene.env.allocator);
+    usize tableSize = 1;
+    REQUIRE(CookToonReferences(scene, 0, references, tableSize));
+    CHECK(tableSize == 0);
+    REQUIRE(references.Size() == 1);
+    CHECK(references[0] == material::DefaultToonProfileReference);
 }
 
 // 표면을 두 FromShadingModel(SubsurfaceProfile 모델)의 수평 병합으로 바꾼다. Mix는 접히지 않는

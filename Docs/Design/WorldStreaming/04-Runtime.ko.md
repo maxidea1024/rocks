@@ -92,7 +92,7 @@ Result<void> LevelLoader::FinishRequest(const LevelLoadTicket& ticket) noexcept;
 - `LevelLoadOptions`에 `int32 streamingCell = NoStreamingCell(−1)`을 더한다. 셀 요청은 `main`·`levelInstanceGuid`·항등이 아닌 `levelTransform`과 함께 쓸 수 없다(`InvalidArgument`). 번호가 셀 표 밖이면 `InvalidArgument`(callback으로 온다).
 - 단계는 지금 상태 기계 그대로다: 에셋 준비 → 본문 읽기 → 해석 → worker 검증 → `PrepareLevelBody`. 셀 요청은 에셋 준비 단계에서 레벨 lease 뒤에 셀 `assets`를 모두 요청하고 다 준비될 때까지 기다린다. 하나라도 실패하면 셀 실패다(주 본문의 Hard 의존 실패와 같다).
 - `PreparedLevel`의 keepAlive는 레벨 lease와 셀 `assets` lease 모두를 쥔다. 셀 Level이 World에서 지워질 때 함께 놓인다.
-- 셀 요청은 조명 자료를 읽지 않는다(3.6절 규칙 5 — 주 Level이 가진다). navigation 자료는 NV9b부터 셀 칸의 것을 본문과 함께 읽는다([내비게이션](../Navigation/08-StreamingCells.ko.md) 8.5절). 그 전에는 주 Level이 가진다.
+- 셀 요청은 그 셀의 조명 몫(`lightingPart`)을 본문과 함께 읽고, 그 텍스처를 셀 에셋과 같은 때에 요청한다(3.6절 규칙 5, Ignis 14.17.6절). 몫을 읽지 못하면 Warning을 남기고 조명 없이 편입한다. 전용 서버는 읽지 않는다. navigation 자료는 NV9b부터 셀 칸의 것을 본문과 함께 읽는다([내비게이션](../Navigation/08-StreamingCells.ko.md) 8.5절). 그 전에는 주 Level이 가진다.
 - `RequestLevel`은 `RequestPreparedLevel`의 준비 결과를 그 자리에서 편입하는 것과 같게 다시 짠다(길 하나).
 - 스트리밍 레벨을 `main` 없이 요청하면 `Unsupported`다(2.1절 규칙 1 — `LevelAsset::streaming` 칸으로 안다). 셀 요청은 예외다.
 - 셀이 있는 레벨을 스트리밍 driver(4.3.2절)가 없는 World에서 `main`으로 요청하면 `Unsupported`다. 셀을 읽을 쪽이 없어 셀 Actor가 조용히 빠진 맵이 열리기 때문이다. 호스트는 World Subsystem 목록에 `WorldStreamingSubsystem::Type()`을 넣는다. 셀 요청은 driver 없이도 된다(셀을 직접 다루는 도구).
@@ -305,7 +305,7 @@ World가 요청 표시와 처리 함수 자리를 가진다(Engine은 `WorldStre
 
 - `World::RequestStreamingBlock(scope)` — 표시를 세운다(UE `bRequestedBlockOnAsyncLoading`). 여러 번 부르면 넓은 범위가 남는다. 범위 `StreamingBlockScope`는 `SlowCells`(`blockOnSlowStreaming` 격자의 셀만)와 `AllCells`다.
 - `World::SetStreamingBlocker(function, user)` — `WorldStreamingSubsystem`이 단다.
-- `World::BlockTillStreamed(scope)` — 표시를 지우고 처리 함수를 부른다. 기다리는 동안 새로 온 요청은 다음 프레임 몫이다. 함수가 없으면 표시만 지운다. Tick·hook 안이면 `Busy`다.
+- `World::BlockTillStreamed(scope)` — 표시를 지우고 처리 함수를 부른다. 기다리는 동안 새로 온 요청은 다음 프레임 몫이다. 함수가 없으면 표시만 지운다. 끝에 `NavigationSystem::OnStreamingBlocked()`를 불러 나눠 붙이던 셀의 navigation tile을 마저 붙인다([내비게이션](../Navigation/08-StreamingCells.ko.md) 8.6.1절). Tick·hook 안이면 `Busy`다.
 
 부르는 자리:
 
@@ -354,7 +354,12 @@ UE `GetStreamingPerformanceForCell`(`WorldPartitionRuntimeHash.cpp:246-290`)과 
 ## 4.10 다른 기능이 보는 셀 Level
 
 - `Loaded` 셀은 World에 편입하지 않으므로 `ForEachLevel`, Actor 찾기, 태그 찾기(엔진 런타임 31.5절)에 나오지 않는다. 그래서 31.5절이 미뤄 둔 "보이지 않는 Level 거르기"는 따로 더할 것이 없다. 파괴 대기 Actor는 이미 뺀다.
-- 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`가 비어 있다. 조명 등록부는 `GetLevelStreamingCell(level) >= 0`인 Level의 구운 자료를 주 Level에서 찾는다(Ignis IG7d1 — 14.16.3절). 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. navigation 자료는 NV9b부터 셀마다 있고, 그 전에는 비어 있다.
+- 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`가 비어 있다. 셀의 구운 조명은 `LevelAdoptOptions::lightingPayload`로 넘긴다(Ignis 14.17.6절). 조명 등록부는 셀의 구운 자료를 그 셀의 몫에서 먼저, 없으면 주 Level에서 찾는다. 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. navigation 자료는 NV9b부터 셀마다 있고, 그 전에는 비어 있다.
+- 셀의 Actor를 모두 보아야 하는 쪽(게임 네트워킹의 `LevelBlock`)은 `LevelChange::AdoptionFinished`를 쓴다. `Adopted`는 배치된 prefab을 펼치기 전이라 펼친 Actor가 아직 없다. `AdoptPreparedLevel`이 배치 펼치기, 참조 되살리기, 레벨 스크립트 깨우기를 마친 뒤, 그 Level Actor의 BeginPlay 전에 `World::NotifyLevelAdoptionFinished(level)`로 알린다. 내비게이션 `OnLevelAdopted`와 같은 자리다.
+  - `Adopted`를 알린 Level만, 한 번만 알린다. 그 사이 hook이 파괴를 요청한 Level에는 알리지 않는다. 그 Level은 `Adopted`와 `Removing`만 받는다.
+  - 배치나 Actor가 일부 실패해도 알린다(편입은 성공이다). 셀이 아닌 Level(주 Level·레벨 인스턴스)도 같다.
+  - `World::AdoptLevel`을 직접 쓰는 쪽은 펼칠 것을 마친 뒤 스스로 부른다. 부르지 않으면 이 통지가 없다.
+  - 내리는 쪽은 `Removing`이다. 그때 Actor·`GetEntityId`·`GetLevelStreamingCell`을 모두 쓸 수 있다. World의 `EndPlay`·`Shutdown` 정리는 알리지 않는다.
 - 조명을 다시 구우면 주 Level이 `LevelChange::LightingDataChanged`를 받는다. 스트리밍은 이것에 반응하지 않는다. 멈추는 것은 `Removing`에서만이다.
 
 ## 4.11 끝

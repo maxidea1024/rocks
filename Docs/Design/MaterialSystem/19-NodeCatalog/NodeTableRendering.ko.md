@@ -145,7 +145,7 @@
 | `UMaterialExpressionSubstrateMetalnessToDiffuseAlbedoF0` | `Material.MetalnessToDiffuseAlbedoF0` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateHazinessToSecondaryRoughness` | `Material.HazinessToSecondaryRoughness` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateThinFilm` | `Material.ThinFilm` | 구현 | MS2d | — |  |
-| `UMaterialExpressionSubstrateToonBSDF` | `Material.SurfaceToon` | TODO | MS2d | `MPQ-ToonShading` | UE Experimental. Renderer shading model 목록(14.2절)에 Toon이 없고 Toon profile 에셋도 없다 |
+| `UMaterialExpressionSubstrateToonBSDF` | `Material.SurfaceToon` | 구현 | MS2d | — | UE Experimental(개정 158 — [ToonShading](../../ToonShading.ko.md)) |
 | `UMaterialExpressionHairAttributes` | `Material.HairAttributes` | 구현 | MS2b | `hair` |  |
 | `UMaterialExpressionHairColor` | `Material.HairColor` | 구현 | MS2f | — |  |
 

@@ -9,7 +9,7 @@
 | 묶음 | 내용 |
 |---|---|
 | MS2d1 | 표면 기반: 표면 기록·IR `SurfaceRef`, 출력 노드 `Surface` 핀, 내보내기(`SurfaceAttributes` — `subsurfaceColor` 추가), `SurfaceFromShadingModel`·`ShadingModel` 노드, shading model 집합 정의, 대표 노멀 진입점(`EvaluateMaterialNormal`)·순환 검사, AO 활성 좁히기, 영역 표면(LightFunction·PostProcess·UserInterface·ToDecal·VolumetricFogCloud)·Unlit |
-| MS2d2 | BSDF·연산: Slab·SimpleClearCoat·Hair·Eye·SingleLayerWater, 연산(HorizontalMix·VerticalLayer·Add·Weight·Select) parameter blending, 고전 preset → slab 변환(연산 아래의 preset), 도우미 넷(TransmittanceToMeanFreePath·MetalnessToDiffuseAlbedoF0·HazinessToSecondaryRoughness·ThinFilm), Toon TODO |
+| MS2d2 | BSDF·연산: Slab·SimpleClearCoat·Hair·Eye·SingleLayerWater, 연산(HorizontalMix·VerticalLayer·Add·Weight·Select) parameter blending, 고전 preset → slab 변환(연산 아래의 preset), 도우미 넷(TransmittanceToMeanFreePath·MetalnessToDiffuseAlbedoF0·HazinessToSecondaryRoughness·ThinFilm), Toon(개정 158) |
 | MS2d3 | 추가 출력 노드·custom 출력 진입점(번호별 함수·존재 정의·정점 빈도), MaterialCache TODO |
 
 `SurfaceFromAttributes`는 MaterialAttributes 값(MS2e)을 받으므로 **MS2e로 옮긴다**(15장 단계 표를 고친다). MS2d 동안 이 노드는 `NotYetLowered`다.
@@ -55,7 +55,7 @@
 - **허용 표.** UE STC:388–394와 같다: Weight {Unlit·Slab·Toon}, Select {Slab·Hair·Eye·Toon}, Horizontal·Vertical·Add·ToDecal {Slab}. 어기면 UE 문구에서 제품 이름만 바꾼 "Surface error: Operator <연산> cannot be used with the following data flowing through <BSDF 목록>."(19.5절 개정 145)(V1 자리 — UnsupportedCapability). 고전 preset은 연산 아래에서 UE `SubstrateConvertLegacyMaterialDynamic`(SLC:153–524)으로 slab이 된다(DefaultLit·Subsurface·TwoSidedFoliage·Cloth·ClearCoat·ThinTranslucent — 조사표 식), Hair·Eye·SLW·Unlit preset은 그 전용 BSDF다.
 - **SingleLayerWater**는 parameter blending에 쓸 수 없다(UE 문구 둘에서 제품 이름만 바꾼다 — MES:2368–2375, 19.5절 개정 145).
 - **도우미**는 UE 식 그대로 IR로 펼친다(조사표 — TransmittanceToMFP, MetalnessToDiffuseAlbedoF0, HazinessToSecondaryRoughness, ThinFilm). ThinFilm은 아래 "MS2d2 구현 세부"대로 IR로 펼친다(개정 26 — 새 IR 연산을 두지 않는다).
-- `SurfaceToon`은 TODO(MPQ-ToonShading — 이미 `.Missing`) 늦은 진단, profile 속성(subsurfaceProfile·specularProfile)이 값을 가지면 그 노드 위치에 PrerequisiteMissing(MS-T12 (b)).
+- `SurfaceToon`은 고전 칸에 패턴 UV(CustomData0·1)와 toon profile 값(IR `ToonProfile`)을 더한 기록이다(개정 158 — [ToonShading](../../ToonShading.ko.md) 4절). profile 속성 가운데 specularProfile이 값을 가지면 그 노드 위치에 PrerequisiteMissing(MS-T12 (b)).
 
 **MS2d2 구현 세부.** 세 묶음으로 나눈다: MS2d2a BSDF 다섯(Slab·SimpleClearCoat·Hair·Eye·SingleLayerWater)과 slab 내보내기, MS2d2b 연산 접기·허용 표·고전 preset 변환, MS2d2c 도우미 넷.
 - **기록과 slab.** BSDF 노드 기록은 그 노드의 입력 값이다(UE "simplification"을 lowering에서 적용 — 표지 입력이 연결되지 않으면 그 매개변수는 기본값 상수). 접기에 쓰는 slab 값 묶음(`SurfaceSlab`: DiffuseAlbedo·F0·F90·Roughness·Anisotropy·Normal·Tangent·SSSMFP·VolumeMFP(UE `TmpMFP`)·PhaseAnisotropy·RadiusScale·Emissive·HazeRoughness·HazeWeight·FuzzRoughness·FuzzAmount·FuzzColor·Thickness·Coverage와 표지)은 출력 노드가 접을 때 만든다. 두께와 층 위치는 부모 연산이 정하기 때문이다(UE 두께 stack — VerticalLayer `Thickness`는 Top 쪽에만, Base는 부모 두께 — 와 `bIsBottom`). 같은 기록이 다른 경로로 닿으면 경로마다 따로 만든다.
@@ -84,7 +84,7 @@
     - **연산 트리.** 뿌리 기록에서 경로마다 노드를 편다(UE 경로 GUID와 같다). 사용자 parameter blending 기록은 펴지 않고 연산 노드 하나로 둔다(그 아래는 늘 버려진다 — 아래 Weight가 있으면 `weightBelow`로 coverage < 1 판정에만 쓴다). 펴는 노드는 연산 수 한도(15) 안이다.
     - **루프(UE STC:687–1334 그대로).** 단순화 순서는 Horizontal·Vertical·Add를 (층 깊이 = 지난 Vertical 아래 가지 수, 전위 번호) 오름차순으로 두고 뒤에서 뺀다. 첫 회는 그대로 센다. 예산을 넘으면 회마다 가장 깊은 연산 하나에 blending을 켜고, 다 켜면 완전 단순화로 본다. 그래도 넘으면 모든 BSDF 기능을 끈다. 그래도 넘으면 V9 "Material could not be simplified to fit in surface per pixel budget."다. 회마다: (1) blending 표지를 내려보내 뿌리는 BSDF로 바꾸고 BSDF 아닌 칸(SingleLayerWater·VolumetricFogCloud)은 표지를 받지 않는다, 버려지지 않은 BSDF마다 closure 번호; (2) 위·아래 층(Vertical 가지 셈); (3) 분류(simple = closure 1·위층이 아닌 색 무게 없음·Complex·Single 기능 없음, single, complexSpecial = glint(Rocks 렌더러는 glint를 쓰지 않아 늘 거짓 — UE glint 꺼진 플랫폼), Hair·Eye 전용 부호화, SingleLayerWater 빠른 길, 버려진 Weight가 있으면 둘 다 거짓); (4) byte(복잡이면 머리 4 + 공유 기저 closure 수 × 4, BSDF마다 simple 8·single 4·전용 4·물 8·색 무게 12·그 밖 4, Slab +8(Blendable이면 기능 byte 없음), EdgeColor·SecondRoughness +4, 바닥 SSS·위층 MFP +4, Fuzz +4, Eye·Hair 표지 +8, Hair·Eye BSDF +8, Unlit 0); (5) 맞는가(byte ≤ 예산 ∧ closure ≤ 예산).
     - **결과.** `MaterialTranslation::surfaceLayout`(`MaterialSurfaceLayout` — `MaterialSchema/MaterialSurfaceLayout.h`)과 `MaterialShaderTraits::surface`(traits 버전 2 — 쿠킹 값에 실린다): 종류 `SurfaceMaterialType`(UE `SUBSTRATE_MATERIAL_TYPE_*` 번호·순서 — 영역 LightFunction·PostProcess·UserInterface·DeferredDecal 먼저, closure 둘 이상이면 MultipleSlabs, BSDF 종류 둘 이상 MultipleBsdfs, Unlit, VolumetricFogCloud, Hair, Eye, SingleLayerWater, 그 밖 SingleSlab), 분류 `SurfaceComplexity`(Simple·Single·Complex·ComplexSpecial — 렌더 타일 종류), closure 수, 화소당 uint 수(⌈byte/4⌉), 기능 합, 단순화했는가(UE `bMaterialOutOfBudgetHasBeenSimplified`). 표면 기록이 없으면(Surface 미연결) UE 기본 BSDF처럼 기능 없는 slab 하나로 센다.
-    - **접기.** 내보내기는 지금처럼 closure 하나로 접는다. Adaptive에서 closure 여럿을 내보내는 것은 렌더 LS2(저장·조명)와 함께 한다 — 위 결과가 그 계약이다. 시험 `MaterialSurfaceOperator_BlendableFullSimplification`·`MaterialSurfaceBudget_*`.
+    - **접기.** 표면 출력은 늘 closure 하나로 접는다. Adaptive에서 slab만 흐르는 불투명·Masked 표면은 closure 여럿을 IR 출력 `LayeredSurface`로 함께 낸다(개정 157 — [LayeredSurface](../../LayeredSurface.ko.md) 8.9절, 해독할 셰이딩 모델 집합은 `surface.layeredShadingModels`). 시험 `MaterialSurfaceOperator_BlendableFullSimplification`·`MaterialSurfaceBudget_*`.
   - **시험.** `MaterialSurfaceOperator_Limits`가 본다.
     - 15개는 통과하고 16개는 오류다.
     - blending 연산 아래는 1개로 센다.

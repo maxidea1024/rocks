@@ -6,7 +6,37 @@ namespace rocks::net::test {
 
 using namespace reflection_fixture;
 
-ReplicationTypes::ReplicationTypes() noexcept : types(allocator), bindings(types, allocator) {
+namespace {
+
+RegistryOptions NamedBy(NamePool& names) noexcept {
+    RegistryOptions options;
+    options.names = &names;
+    return options;
+}
+
+LogSystemConfig SyncLogs() noexcept {
+    LogSystemConfig config;
+    config.mode = LogMode::Sync;
+    return config;
+}
+
+} // namespace
+
+LogCounter::LogCounter(Allocator& allocator) noexcept : logs_(allocator, SyncLogs()) {
+    REQUIRE(logs_.AddSink(*this));
+    REQUIRE(logs_.Start());
+}
+
+Result<void> LogCounter::Write(const LogEvent& event) noexcept {
+    const bool ours = event.category == StringView("NetRepl");
+    warnings += ours && event.level == LogLevel::Warning;
+    errors += ours && event.level == LogLevel::Error;
+    return Result<void>::Success();
+}
+
+ReplicationTypes::ReplicationTypes() noexcept
+    : names(allocator), types(allocator), bindings(types, allocator) {
+    REQUIRE(names.Initialize());
     REQUIRE(TryRegisterNetReplicationStats());
     REQUIRE(generated::CoreTypeBindings::RegisterModuleTypes(bindings));
     REQUIRE(GeneratedType<ReplicatedStance>::Register(types));
@@ -17,10 +47,22 @@ ReplicationTypes::ReplicationTypes() noexcept : types(allocator), bindings(types
     REQUIRE(child);
     childToken = child.Value();
     REQUIRE(GeneratedType<ReplicatedInventory>::Register(types));
-    SharedPtr<const NetTypeSchema> found[4];
-    const TypeId ids[] = {TypeIdOf<ReplicatedModel>(), TypeIdOf<ReplicatedWriter>(),
-                          TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>()};
-    for (usize index = 0; index < 4; ++index) {
+    auto modelChild = GeneratedType<ReplicatedModelChild>::Register(types);
+    REQUIRE(modelChild);
+    modelChildToken = modelChild.Value();
+    REQUIRE(GeneratedType<ReplicatedReferences>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedSlot>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedSpark>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedCargo>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedListener>::Register(types));
+    const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),       TypeIdOf<ReplicatedWriter>(),
+                          TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>(),
+                          TypeIdOf<ReplicatedModelChild>(),  TypeIdOf<ReplicatedReferences>(),
+                          TypeIdOf<ReplicatedLinks>(),       TypeIdOf<ReplicatedListener>()};
+    constexpr usize Count = sizeof(ids) / sizeof(ids[0]);
+    SharedPtr<const NetTypeSchema> found[Count];
+    for (usize index = 0; index < Count; ++index) {
         auto lease = types.Acquire(ids[index]);
         REQUIRE(lease);
         auto schema = schemas.Find(lease.Value());
@@ -40,8 +82,8 @@ RegistryHost::RegistryHost(ObjectRegistry& registry_, Allocator& allocator) noex
 
 Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
                                  Span<ObjectHandle> parts) noexcept {
-    if (failSpawn) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+    if (spawnError != ErrorCode::None) {
+        return Result<void>::Failure(spawnError);
     }
 
     Made made(allocator_);
@@ -59,34 +101,224 @@ Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
     }
 
     made.root = parts[0];
+    made.role = request.role;
+    made.owned = request.owned;
+    lastMade = made.root;
     lastOwned = request.owned;
+    lastRole = request.role;
     ++spawned;
-    return made_.TryPushBack(Move(made));
+    auto pushed = made_.TryPushBack(Move(made));
+    Tell(HostCall::Spawn, request.id);
+    return pushed;
 }
 
-void RegistryHost::FinishSpawn(NetObjectId, ObjectHandle) noexcept {
+Result<NetFinishResult> RegistryHost::FinishSpawn(NetObjectId id, ObjectHandle root) noexcept {
     ++finished;
+    lastFinished = root;
+    Made* made = FindMade(root);
+    CHECK(made != nullptr && !made->finished);
+    if (made != nullptr) {
+        made->finished = true;
+    }
+
+    Tell(HostCall::Finish, id);
+    if (finishError != ErrorCode::None) {
+        Lose(root);
+        return Result<NetFinishResult>::Failure(finishError);
+    }
+
+    made = FindMade(root);
+    for (usize part = made != nullptr ? made->parts.Size() : 0; part > 1; --part) {
+        if (lost.Test(part - 1)) {
+            LosePart(root, made->parts[part - 1].Handle());
+        }
+    }
+
+    return Result<NetFinishResult>::Success(NetFinishResult{lost});
 }
 
-void RegistryHost::Destroy(NetObjectId, ObjectHandle root, NetDestroyReason reason) noexcept {
+void RegistryHost::Tell(HostCall call, NetObjectId id) noexcept {
+    if (onCall != nullptr) {
+        onCall(onCallUser, call, id);
+    }
+}
+
+const RegistryHost::Made* RegistryHost::FindMade(ObjectHandle root) const noexcept {
+    for (const Made& made : made_) {
+        if (made.root == root) {
+            return &made;
+        }
+    }
+
+    return nullptr;
+}
+
+RegistryHost::Made* RegistryHost::FindMade(ObjectHandle root) noexcept {
+    return const_cast<Made*>(static_cast<const RegistryHost*>(this)->FindMade(root));
+}
+
+Result<ObjectHandle> RegistryHost::SpawnSubobject(NetObjectId id, ObjectHandle root,
+                                                  TypeId type) noexcept {
+    if (subobjectError != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(subobjectError);
+    }
+
+    Made* made = FindMade(root);
+    if (made == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::StaleHandle);
+    }
+
+    auto created = registry.NewObject<Object>(access, type, {}, {});
+    if (!created) {
+        return Result<ObjectHandle>::Failure(created.Error());
+    }
+
+    const ObjectHandle handle = created.Value().Handle();
+    if (auto pushed = made->parts.TryPushBack(Move(created.Value())); !pushed) {
+        return Result<ObjectHandle>::Failure(pushed.Error());
+    }
+
+    ++subobjectsMade;
+    lastMade = handle;
+    Tell(HostCall::SpawnSubobject, id);
+    return Result<ObjectHandle>::Success(handle);
+}
+
+Result<void> RegistryHost::FinishSubobject(NetObjectId id, ObjectHandle root,
+                                           ObjectHandle object) noexcept {
+    ++subobjectsFinished;
+    lastFinished = object;
+    const Made* made = FindMade(root);
+    CHECK((made != nullptr && made->finished && !object.IsNull()));
+    Tell(HostCall::FinishSubobject, id);
+    if (finishSubobjectError != ErrorCode::None) {
+        LosePart(root, object);
+        return Result<void>::Failure(finishSubobjectError);
+    }
+
+    return Result<void>::Success();
+}
+
+void RegistryHost::DestroySubobject(NetObjectId id, ObjectHandle root,
+                                    ObjectHandle object) noexcept {
+    ++subobjectsDestroyed;
+    LosePart(root, object);
+    Tell(HostCall::DestroySubobject, id);
+}
+
+void RegistryHost::LosePart(ObjectHandle root, ObjectHandle object) noexcept {
+    Made* made = FindMade(root);
+    for (usize part = 1; made != nullptr && part < made->parts.Size(); ++part) {
+        if (made->parts[part].Handle() == object) {
+            CHECK(made->parts.TryRemoveAt(part));
+            CollectNow();
+            return;
+        }
+    }
+
+    CHECK(made == nullptr); // 게임이 루트를 먼저 없앴을 때만 없다
+}
+
+void RegistryHost::Detach(NetObjectId id, ObjectHandle root) noexcept {
+    ++detached;
+    lastDetached = root;
+    if (Made* made = FindMade(root); made != nullptr) {
+        CHECK((made->finished && !made->detached));
+        made->detached = true;
+    }
+
+    Tell(HostCall::Detach, id);
+}
+
+bool RegistryHost::IsDetached(ObjectHandle object) const noexcept {
+    for (const Made& made : made_) {
+        for (const RootRef<Object>& part : made.parts) {
+            if (made.detached && part.Handle() == object) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void RegistryHost::SetRole(NetObjectId id, ObjectHandle root, NetRole role, bool owned) noexcept {
+    ++rolesStored;
+    if (Made* made = FindMade(root); made != nullptr) {
+        CHECK((made->role != role || made->owned != owned));
+        made->role = role;
+        made->owned = owned;
+    }
+
+    Tell(HostCall::SetRole, id);
+}
+
+void RegistryHost::OnRoleChanged(NetObjectId id, ObjectHandle root, NetRole role,
+                                 bool owned) noexcept {
+    ++roleChanges;
+    const Made* made = FindMade(root);
+    CHECK((made != nullptr && made->finished && made->role == role && made->owned == owned));
+    Tell(HostCall::RoleChanged, id);
+}
+
+NetObjectPhase RegistryHost::PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept {
+    const auto lives = [&](ObjectHandle object) noexcept {
+        const auto state = registry.InspectLifecycle(access, object);
+        return state && state.Value() == ObjectLifecycle::Alive;
+    };
+    const Made* made = FindMade(root);
+    if (made == nullptr || !lives(root)) {
+        return NetObjectPhase::Ending;
+    }
+
+    for (const RootRef<Object>& held : made->parts) {
+        if (held.Handle() == part && lives(part)) {
+            return playing ? NetObjectPhase::Playing : NetObjectPhase::BeforePlay;
+        }
+    }
+
+    return NetObjectPhase::Ending;
+}
+
+bool RegistryHost::Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept {
+    for (const Made& made : made_) {
+        if (made.root == root) {
+            return made.finished && !made.detached && made.role == role && made.owned == owned &&
+                   made.parts.Size() == parts;
+        }
+    }
+
+    return false;
+}
+
+void RegistryHost::Destroy(NetObjectId id, ObjectHandle root, NetDestroyReason reason) noexcept {
     ++destroyed;
     lastReason = reason;
     Lose(root);
+    Tell(HostCall::Destroy, id);
+}
+
+// 받는 쪽 메모리가 모자라거나 통지 중이라 객체를 빌리고 있으면 다음 회수까지 남는다.
+void RegistryHost::CollectNow() noexcept {
+    const auto collected = registry.Collect(access);
+    CHECK((collected || collected.Error() == ErrorCode::OutOfMemory ||
+           collected.Error() == ErrorCode::Busy));
 }
 
 void RegistryHost::Lose(ObjectHandle root) noexcept {
     for (usize index = 0; index < made_.Size(); ++index) {
         if (made_[index].root == root) {
             CHECK(made_.TryRemoveAtSwap(index));
-            CHECK(registry.Collect(access));
+            CollectNow();
             return;
         }
     }
 }
 
 ServerSide::ServerSide(ReplicationTypes& types, const NetServerReplicationDesc& desc) noexcept
-    : registry(types.allocator, types.types, {0x4e525356, 1}), access(registry.OwnerAccess()),
-      replication(registry, access, types.schemas, types.table) {
+    : references(&types.names),
+      registry(types.allocator, types.types, {0x4e525356, 1}, NamedBy(types.names)),
+      access(registry.OwnerAccess()), replication(registry, access, types.schemas, types.table) {
     REQUIRE(stats.TryInitialize(NetStatScope::Host));
     context.references = &references;
     context.stats = &stats;
@@ -94,25 +326,32 @@ ServerSide::ServerSide(ReplicationTypes& types, const NetServerReplicationDesc& 
 }
 
 void ServerSide::Pass() noexcept {
-    CHECK(replication.BeginPass(++tick, 0, context));
+    CHECK(replication.BeginPass(++tick, context));
 }
 
 void ServerSide::Mark(ObjectHandle object, StringView field) noexcept {
+    CHECK(registry.MarkNetDirty(access, object, FieldId(object, field)));
+}
+
+Guid ServerSide::FieldId(ObjectHandle object, StringView field) noexcept {
     auto lease = registry.AcquireType(access, object);
-    REQUIRE(lease);
-    for (const FieldSchema& candidate : lease.Value().Schema().fields) {
+    CHECK(lease);
+    for (usize index = 0; lease && index < lease.Value().Schema().fields.Size(); ++index) {
+        const FieldSchema& candidate = lease.Value().Schema().fields[index];
         if (StringView(candidate.name.Data(), candidate.name.Size()) == field) {
-            CHECK(registry.MarkNetDirty(access, object, candidate.id));
-            return;
+            return candidate.id;
         }
     }
 
     CHECK(false);
+    return Guid{};
 }
 
 ClientSide::ClientSide(ReplicationTypes& types, const NetClientReplicationDesc& desc,
-                       Allocator* objects) noexcept
-    : registry(objects != nullptr ? *objects : types.allocator, types.types, {0x4e52434c, 1}),
+                       Allocator* objects, NamePool* names) noexcept
+    : references(names != nullptr ? names : &types.names),
+      registry(objects != nullptr ? *objects : types.allocator, types.types, {0x4e52434c, 1},
+               NamedBy(names != nullptr ? *names : types.names)),
       host(registry, types.allocator), replication(registry, host.access, host, types.table, desc) {
     REQUIRE(stats.TryInitialize(NetStatScope::Host));
     context.references = &references;
@@ -159,78 +398,195 @@ void Resolve(ServerSide& server, uint32 connection, const TestPacket& packet,
     server.replication.OnPacketFate(connection, fate);
 }
 
+Result<uint32> TestMessages::TrySendMessage(Span<const uint8> message) noexcept {
+    ++attempts;
+    if (failure != ErrorCode::None) {
+        return Result<uint32>::Failure(failure);
+    }
+
+    Message copy(allocator_);
+    CHECK(copy.bytes.TryAppend(message));
+    // 다른 계층의 메시지가 섞이므로 순번은 이어지지 않는다.
+    next_ += 3;
+    copy.sequence = next_;
+    CHECK(queue_.TryPushBack(Move(copy)));
+    return Result<uint32>::Success(next_);
+}
+
+bool TestMessages::DeliverNext(ServerSide& server, ClientSide& client, uint32 connection) noexcept {
+    if (queue_.IsEmpty()) {
+        return false;
+    }
+
+    auto read = client.replication.ReadMessage(Front(), client.context);
+    error = read ? ErrorCode::None : read.Error();
+    if (!read) {
+        return false;
+    }
+
+    server.replication.OnMessageDelivered(connection, FrontSequence());
+    Pop();
+    return true;
+}
+
 uint32 Deliver(ServerSide& server, ClientSide& client, uint32 connection, usize capacity) noexcept {
     uint32 count = 0;
+    TestMessages messages(server.registry.ObjectAllocator());
     TestPacket packet;
     do {
-        WritePacket(server, connection, packet, capacity);
-        if (packet.bytes == 0) {
-            break;
+        do {
+            WritePacket(server, connection, packet, capacity);
+            if (packet.bytes == 0) {
+                break;
+            }
+
+            CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
+            Resolve(server, connection, packet, true);
+            ++count;
+        } while (packet.more && count < 10'000);
+
+        (void)server.replication.SendLargeRecords(connection, messages, server.context);
+        packet.more = messages.Count() != 0;
+        while (messages.DeliverNext(server, client, connection)) {
         }
 
-        CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
-        Resolve(server, connection, packet, true);
-        ++count;
+        CHECK(messages.Count() == 0);
     } while (packet.more && count < 10'000);
 
     return count;
 }
 
-bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
-                  Span<const NetObjectId> objects, Span<const bool> ownerOnly) noexcept {
-    uint32 expected = 0;
+namespace {
+
+// 받는 쪽은 받은 정밀도로만 안다. 그 정밀도로 쓴 bit가 같아야 한다.
+bool IsSameFor(const NetSchema& schema, usize field, Span<const uint8> mine,
+               Span<const uint8> theirs, NetAudience audience,
+               const NetValueContext& context) noexcept {
+    if (!schema.Fields()[field].predicted || audience == NetAudience::Controller) {
+        return schema.IsSame(field, mine, theirs);
+    }
+
+    uint8 left[64]{};
+    uint8 right[64]{};
+    NetBitWriter leftWriter(left);
+    NetBitWriter rightWriter(right);
+    schema.Write(field, mine, leftWriter, audience, context);
+    schema.Write(field, theirs, rightWriter, audience, context);
+    CHECK((!leftWriter.HasOverflowed() && !rightWriter.HasOverflowed()));
+    bool same = leftWriter.BitPosition() == rightWriter.BitPosition();
+    for (usize byte = 0; byte < sizeof(left); ++byte) {
+        same = same && left[byte] == right[byte];
+    }
+
+    return same;
+}
+
+bool HasPartConverged(ServerSide& server, ClientSide& client, NetStateRef mine, NetStateRef theirs,
+                      const NetFieldMask& visible, NetAudience audience) noexcept {
+    const NetTypeSchema& type = *server.replication.Store().Type(mine);
+    const NetSchema& schema = type.Schema();
+    auto borrow = client.registry.Resolve<Object>(client.host.access,
+                                                  client.replication.Store().Object(theirs));
+    if (!borrow) {
+        return false;
+    }
+
+    const Object& object = *borrow.Value().Get().Value();
     bool same = true;
-    for (usize index = 0; index < objects.Size(); ++index) {
-        const NetObjectId id = objects[index];
-        const bool owner = server.replication.OwnerOf(id) == connection;
-        const bool inScope = ownerOnly.IsEmpty() || !ownerOnly[index] || owner;
-        if (server.replication.RecordState(connection, id) !=
-            (inScope ? NetRecordState::Present : NetRecordState::None)) {
-            return false;
+    for (usize field = 0; field < schema.Fields().Size(); ++field) {
+        if (!visible.Test(field)) {
+            continue;
         }
 
+        same =
+            same && IsSameFor(schema, field, server.replication.Store().State(mine),
+                              client.replication.Store().State(theirs), audience, server.context);
+        if (schema.FieldNode(field).hasObjects) {
+            continue; // 이쪽에 없는 대상은 객체에 null로 있다. NetReferenceTests가 따로 본다
+        }
+
+        // 객체에 쓴 값도 다시 양자화하면 같다.
+        auto matches = schema.Matches(field, type.Value(object, field),
+                                      client.replication.Store().State(theirs), client.context);
+        same = same && matches && matches.Value();
+    }
+
+    return same;
+}
+
+} // namespace
+
+bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
+                  Span<const NetObjectId> objects, Span<const TestScope> scopes) noexcept {
+    const NetGroupSet& groups = server.replication.Groups();
+    uint32 expected = 0;
+    for (usize index = 0; index < objects.Size(); ++index) {
+        const NetObjectId id = objects[index];
+        const TestScope scope = scopes.IsEmpty() ? TestScope{} : scopes[index];
+        const bool owner = server.replication.OwnerOf(id) == connection;
+        const bool controller = server.replication.ControllerOf(id) == connection;
+        const bool inScope = (!scope.ownerOnly || owner) &&
+                             (scope.group.IsNull() || groups.IsMember(scope.group, connection));
+        const NetRecordState state = server.replication.RecordState(connection, id);
         if (!inScope) {
+            if (state != NetRecordState::None && !(scope.keep && state == NetRecordState::Paused)) {
+                return false;
+            }
+
+            // 생성이 사라진 채 멈췄으면 받는 쪽에는 없다. 다시 들어오면 생성부터 보낸다.
+            expected += state == NetRecordState::Paused && client.replication.PartCount(id) != 0;
             continue;
         }
 
         ++expected;
         const Span<const NetObjectPart> parts = server.replication.Parts(id);
+        if (state != NetRecordState::Present || client.replication.PartCount(id) != parts.Size()) {
+            return false;
+        }
+
+        usize live = 0;
         for (usize part = 0; part < parts.Size(); ++part) {
-            const NetStateRef mine = server.replication.Capture().Find(parts[part].object);
             const NetStateRef theirs = client.replication.StateOf(id, part);
-            if (!mine.IsValid() || !theirs.IsValid()) {
+            if (parts[part].object.IsNull() != !theirs.IsValid()) {
                 return false;
             }
 
-            const NetTypeSchema& type = *server.replication.Store().Type(mine);
-            const NetSchema& schema = type.Schema();
-            for (usize field = 0; field < schema.Fields().Size(); ++field) {
-                const bool visible =
-                    (owner ? schema.OwnerFields() : schema.OtherFields()).Test(field) &&
-                    schema.Fields()[field].group == NetSchemaField::NoGroup;
-                if (!visible) {
-                    continue;
-                }
-
-                same = same && schema.IsSame(field, server.replication.Store().State(mine),
-                                             client.replication.Store().State(theirs));
-                // 객체에 쓴 값도 다시 양자화하면 같다.
-                auto borrow = client.registry.Resolve<Object>(
-                    client.host.access, client.replication.Store().Object(theirs));
-                if (!borrow) {
-                    return false;
-                }
-
-                const Object& object = *borrow.Value().Get().Value();
-                auto matches =
-                    schema.Matches(field, type.Value(object, field),
-                                   client.replication.Store().State(theirs), client.context);
-                same = same && matches && matches.Value();
+            if (parts[part].object.IsNull()) {
+                continue;
             }
+
+            ++live;
+            const NetStateRef mine = server.replication.Capture().Find(parts[part].object);
+            if (!mine.IsValid() || server.replication.Store().Type(mine)->Type().Id() !=
+                                       client.replication.Store().Type(theirs)->Type().Id()) {
+                return false;
+            }
+
+            const NetSchema& schema = server.replication.Store().Type(mine)->Schema();
+            NetFieldMask visible = owner ? schema.OwnerFields() : schema.OtherFields();
+            for (usize field = 0; field < schema.Fields().Size(); ++field) {
+                const NetSchemaField& entry = schema.Fields()[field];
+                if ((entry.group != NetSchemaField::NoGroup &&
+                     !groups.IsMember(scope.allies, connection)) ||
+                    (part == 0 && entry.name == scope.closed)) {
+                    visible.Clear(field);
+                }
+            }
+
+            if (!HasPartConverged(server, client, mine, theirs, visible,
+                                  controller ? NetAudience::Controller : NetAudience::Observer)) {
+                return false;
+            }
+        }
+
+        const NetRole role = controller ? NetRole::Controlling : NetRole::Observing;
+        if (client.replication.RoleOf(id) != role || client.replication.IsOwned(id) != owner ||
+            !client.host.Knows(client.replication.Find(id), role, owner, live)) {
+            return false;
         }
     }
 
-    return same && client.replication.ObjectCount() == expected;
+    return client.replication.ObjectCount() == expected;
 }
 
 } // namespace rocks::net::test

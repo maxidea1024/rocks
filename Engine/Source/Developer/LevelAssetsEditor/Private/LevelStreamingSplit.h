@@ -15,6 +15,8 @@
 #include <World/Level.h>
 #include <WorldStreamingEditor/StreamingPartition.h>
 
+#include "LevelNavigationSplit.h"
+
 // 스트리밍 레벨의 임시 본문을 셀로 나눈다(Docs/Design/WorldStreaming 3장). 레벨 쿠킹과 Tryout
 // 복제(4.12절)가 함께 쓰므로 편집기에서 돌린 셀이 쿠킹한 셀과 같다.
 namespace rocks::level_detail {
@@ -36,9 +38,10 @@ public:
 // 레벨 하나를 나누는 입력과 결과다.
 struct LevelStreamingSplitState {
     explicit LevelStreamingSplitState(Allocator& stateAllocator) noexcept
-        : allocator(stateAllocator), descriptors(allocator), partition(allocator),
-          actorCells(allocator), blockingGrids(allocator), clientOnlyGrids(allocator),
-          layerTypes(allocator) {
+        : allocator(stateAllocator), descriptors(allocator), navigation(allocator),
+          partition(allocator), actorCells(allocator), placementCells(allocator),
+          blockingGrids(allocator), clientOnlyGrids(allocator), layerTypes(allocator),
+          baseLayers(allocator) {
     }
 
     Allocator& allocator;
@@ -50,15 +53,21 @@ struct LevelStreamingSplitState {
     // LevelAsset::streaming과 streamingDescriptors의 사본이다(부르는 쪽이 채운다).
     bool enabled = false;
     Array<StreamingActorDescriptor> descriptors;
+    // 레벨의 navigation 데이터다(부르는 쪽이 SetSource로 넣는다). 나누기가 묶음을 셀에 놓는다.
+    LevelNavigationSplit navigation;
     // 나눈 결과다. 셀 번호는 partition.cells의 자리다.
     StreamingPartition partition;
     // 셀로 간 Actor의 entity와 셀 번호다.
     HashMap<Guid, uint32> actorCells;
+    // 셀로 간 배치의 행 값(entity)과 셀 번호다. actorCells와 Guid가 겹칠 수 있어 따로 둔다.
+    HashMap<Guid, uint32> placementCells;
     // 격자 번호마다의 blockOnSlowStreaming·clientOnlyVisible이다.
     Array<bool> blockingGrids;
     Array<bool> clientOnlyGrids;
     // 맵 층 번호마다의 종류다.
     Array<WorldLayerType> layerTypes;
+    // 맵 층 번호마다, 그 층의 Actor가 저장한 navmesh에 드는지다.
+    Array<bool> baseLayers;
 };
 
 // LevelRecodeCells::split이다(user = LevelStreamingSplitState*). level(Strip하고 배치를 고친 임시

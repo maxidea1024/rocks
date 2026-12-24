@@ -1,6 +1,7 @@
 #pragma once
 
 #include <RenderBase/Tests/RecordingDevice.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/FrameArena.h>
@@ -31,6 +32,8 @@
 namespace rocks::test::render_scene_test_support {
 
 constexpr AssetId MeshAsset{Guid{0x52534d4553480000ull, 1}};
+// 시험 메시의 렌더 LOD 수다.
+constexpr uint32 MeshLodCount = 3;
 constexpr AssetId MaterialAsset{Guid{0x52534d4154000000ull, 2}};
 // 지정 cube 시험 텍스처다(Renderer 30.3절 RS7b5a — cube와 cube가 아닌 2D).
 constexpr AssetId CubeAsset{Guid{0x5253435542450000ull, 3}};
@@ -92,11 +95,19 @@ struct FakeResources final : public RenderSceneResources {
         usize profileCount = 0;
         AssetId profileOverride{};
         material::SubsurfaceProfileSettings overrideSettings{};
+        // 같은 규칙의 toon profile 칸·값과 override다(Docs/Design/ToonShading 5절).
+        AssetId toonProfiles[MaxProfileSlots] = {};
+        SharedPtr<ToonProfileRenderData> toonData[MaxProfileSlots];
+        usize toonCount = 0;
+        AssetId toonOverride{};
+        SharedPtr<ToonProfileRenderData> toonOverrideData;
         // null이 아니면 Ready일 때 이 정보를 그대로 준다(후처리 머티리얼 — Renderer 51.9.7절).
         const MaterialRenderInfo* materialInfo = nullptr;
         // Ready 머티리얼의 SVT 표 칸이다(MaterialSystem 6.14절 8항).
         AssetId volumes[MaxVolumeSlots] = {};
         usize volumeCount = 0;
+        // Ready 머티리얼의 첫 SVT 파라미터 값이다(Renderer 47.5g절 6).
+        AssetId firstVolume{};
     };
 
     Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept override {
@@ -110,8 +121,13 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {
         const Entry* entry = Find(mesh.asset);
-        if (entry == nullptr || !meshReady) {
+        if (entry == nullptr || !meshReady || (mesh.lod == waitingLod && !waitingLodFailed)) {
             return entry != nullptr;
+        }
+
+        if (mesh.lod == waitingLod) {
+            out.state = MeshRenderState::Failed;
+            return true;
         }
 
         out.state = MeshRenderState::Ready;
@@ -127,7 +143,8 @@ struct FakeResources final : public RenderSceneResources {
             out.desc = &skinned;
         }
 
-        out.sectionMaterialIndices = Span<const uint32>(sectionSlots, 1);
+        out.sectionMaterialIndices =
+            Span<const uint32>(sectionSlots, mesh.lod == twoSectionLod ? 2 : 1);
         return true;
     }
 
@@ -163,8 +180,16 @@ struct FakeResources final : public RenderSceneResources {
         out.subsurfaceProfileOverride = ready ? entry->profileOverride : AssetId{};
         out.subsurfaceProfileOverrideSettings =
             ready && !entry->profileOverride.IsNull() ? &entry->overrideSettings : nullptr;
+        out.toonProfileAssets =
+            Span<const AssetId>(entry->toonProfiles, ready ? entry->toonCount : 0);
+        out.toonProfiles = Span<const SharedPtr<ToonProfileRenderData>>(
+            entry->toonData, ready ? entry->toonCount : 0);
+        out.toonProfileOverride = ready ? entry->toonOverride : AssetId{};
+        out.toonProfileOverrideData =
+            ready && !entry->toonOverride.IsNull() ? &entry->toonOverrideData : nullptr;
         out.sparseVolumeTextureAssets =
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
+        out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
         return true;
     }
 
@@ -217,6 +242,8 @@ struct FakeResources final : public RenderSceneResources {
 
         out.state = entry->svtState;
         out.desc = entry->svtState == SparseVolumeTextureRenderState::Ready ? &svtDesc : nullptr;
+        out.placements =
+            out.desc != nullptr ? svtPlacements : Span<const SparseVolumeTextureFramePlacement>{};
         return true;
     }
 
@@ -279,7 +306,12 @@ struct FakeResources final : public RenderSceneResources {
     // 요청을 거부할 SVT다(null이면 없음).
     AssetId refusedVolume{};
     bool meshReady = true;
-    uint32 sectionSlots[1] = {0};
+    uint32 sectionSlots[2] = {0, 1};
+    // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패다).
+    uint32 waitingLod = NumericLimits<uint32>::Max();
+    bool waitingLodFailed = false;
+    // 이 LOD만 section이 둘이다(머티리얼 slot 0·1).
+    uint32 twoSectionLod = NumericLimits<uint32>::Max();
     render::RenderMeshDesc meshDesc;
     // skinned 메시 기술(LOD마다)과 마지막으로 잡은 메시 키다.
     static constexpr uint32 MaxSkinnedLods = 4;
@@ -288,6 +320,8 @@ struct FakeResources final : public RenderSceneResources {
     RenderMeshKey lastMeshKey{};
     render::RenderMaterialDesc materialDesc;
     render::RenderSparseVolumeTextureDesc svtDesc;
+    // Ready인 SVT의 프레임 배치다(svtDesc.frames와 같은 순서 — 시험이 가진 배열).
+    Span<const SparseVolumeTextureFramePlacement> svtPlacements;
 };
 
 inline bool IsTrue(const Result<bool>& result) noexcept {
@@ -427,6 +461,7 @@ struct SceneRig {
                 mesh.asset = MeshAsset;
                 StaticMeshLoadInfo info(allocator);
                 info.materialSlotCount = 1;
+                info.renderLodCount = MeshLodCount;
                 return component.SetStaticMesh(mesh).IsOk() &&
                        info.renderSlotMaterials.TryPushBack(material).IsOk() &&
                        component.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
@@ -490,5 +525,27 @@ struct SceneRig {
     UniquePtr<World> secondWorld;
     RenderSceneSubsystem* secondScene = nullptr;
 };
+
+// 기본 머티리얼을 실은 첫 프레임을 받아들인다(뒤 프레임은 시험이 더한 것만 싣는다).
+inline bool Prime(SceneRig& rig) noexcept {
+    RenderSceneFrame frame;
+    if (!rig.Frame(frame)) {
+        return false;
+    }
+
+    rig.connection->Commit(true);
+    return true;
+}
+
+// 받아들인 뒤 lane 표지를 기다려 Retiring 항목을 놓는다.
+inline bool Accept(SceneRig& rig) noexcept {
+    rig.connection->Commit(true);
+    if (!rig.Settle()) {
+        return false;
+    }
+
+    rig.connection->Update();
+    return true;
+}
 
 } // namespace rocks::test::render_scene_test_support

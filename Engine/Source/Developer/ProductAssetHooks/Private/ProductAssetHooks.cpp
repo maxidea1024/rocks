@@ -7,6 +7,7 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Material/MaterialAssetHooks.h>
 #include <MeshTools/MeshTypeHooks.h>
+#include <PlumeSchema/PlumeAssetHooks.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
 #include <PrefabEditor/PrefabPlacementEntityValues.h>
@@ -45,6 +46,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     // SoundGraph·Patch 빌드 의존(AudioSystem 3.57.46절 — 부르는 Patch).
     if (auto registered = RegisterSoundGraphAssetHooks(table, tokens); !registered) {
+        return registered;
+    }
+
+    // Plume 시스템·이미터·스크립트 빌드 의존(Plume 8.22.12절 PU5h3b2 — 부르는 스크립트).
+    if (auto registered = RegisterPlumeAssetHooks(table, tokens); !registered) {
         return registered;
     }
 

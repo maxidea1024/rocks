@@ -7,6 +7,7 @@
 #include <UiCore/Styles/ToolBarStyle.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Text/LabelAttribute.h>
 
 namespace rocks::ui {
 
@@ -15,11 +16,11 @@ class TextShaper;
 // 툴바 버튼 블록이다(Docs/Design/UiToolkit 32.4절 — UE SToolBarButtonBlock). 명령·동작 버튼과
 // 토글(Toggle 블록·체크 명령)을 맡는다. 활성은 블록의 canExecute, 보이기는 isVisible(거짓이면
 // Collapsed), 토글 체크는 isChecked에 묶여 프레임마다 묻는다(명령 목록에 바뀜 알림이 없다 —
-// 단축키로 토글해도 모양이 따라온다). 버튼은 툴바 스타일 button, 토글은 toggleButton의 해제
-// 이미지(보통·올림· 눌림)로 그리고 체크면 체크 이미지로 그린다. 툴팁은 보일 때 만든다 — 명령
-// 블록이면 첫 유효 chord를 붙인다("Save (Ctrl+S)" — UE "{ToolTipDescription} ({Keybinding})",
-// 바인딩은 실행 중에 바뀐다). Normal은 초점을 받고 Slim은 받지 않는다. 블록은 툴바가 소유하고
-// 버튼보다 오래 산다.
+// 단축키로 토글해도 모양이 따라온다). 블록에 liveLabel이 있으면 글자도 같다. 버튼은 툴바 스타일
+// button, 토글은 toggleButton의 해제 이미지(보통·올림· 눌림)로 그리고 체크면 체크 이미지로 그린다.
+// 툴팁은 보일 때 만든다 — 명령 블록이면 첫 유효 chord를 붙인다("Save (Ctrl+S)" — UE
+// "{ToolTipDescription} ({Keybinding})", 바인딩은 실행 중에 바뀐다). Normal은 초점을 받고 Slim은
+// 받지 않는다. 블록은 툴바가 소유하고 버튼보다 오래 산다.
 //
 // 사용 예(ToolBarBuilder가 만든다 — 직접 만들 일은 시험뿐):
 //   auto button = SharedPtr<ToolBarButton>::TryMake(allocator, allocator, shaper);
@@ -52,6 +53,7 @@ public:
     Result<Text> BuildToolTipText() const noexcept;
 
     AccessibleState GetAccessibleState() const noexcept override;
+    AccessibleActions GetAccessibleActions() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
     ColorRef GetForegroundColor() const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
@@ -68,6 +70,7 @@ private:
     SharedPtr<const CommandList> commands_;
     CheckBoxStyle toggleStyle_{};
     ElementAttribute<bool, InvalidateReason::Paint> checked_;
+    LabelAttribute label_;
 };
 
 } // namespace rocks::ui

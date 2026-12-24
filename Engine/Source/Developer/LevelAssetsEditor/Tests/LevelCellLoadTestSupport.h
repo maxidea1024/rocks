@@ -1,16 +1,21 @@
 #pragma once
 
 #include "LevelCellCookTestSupport.h"
+#include "LevelLightingTestSupport.h"
+#include "LevelNavigationTestSupport.h"
 #include "LevelStreamingTestSupport.h"
+#include "RecordingNavigation.h"
 
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/ManagerTestSupport.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
+#include <Core/Text/NamePool.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssets/LevelStreamingDriver.h>
+#include <Navigation/NavigationWorldSubsystem.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -20,7 +25,7 @@
 #include <WorldTestFixtures/SaveFixture.generated.h>
 
 // 셀 셋이 있는 맵을 쿠킹해 게임 World에서 읽는 시험 도구다(LevelCellLoadTests·
-// LevelCellStreamingTests).
+// LevelCellStreamingTests·LevelLightingLoadTests).
 namespace rocks::level_cell_load_test {
 
 using namespace level_cell_cook_test;
@@ -122,6 +127,15 @@ struct CellSceneOptions {
     bool streaming = false;
     // 참이면 에셋 없는 셀의 Actor가 맵 층 Night(꺼진 채 시작한다)에 든다.
     bool nightLayer = false;
+    // 비지 않으면 레벨에 저장할 navigation 데이터다. 묶음 칸은 셀과 같고, World는
+    // CellLoadScene::navigation을 갖는다.
+    Span<const uint8> navigation;
+    // 참이면 World가 기록용 대신 진짜 NavigationWorldSubsystem을 갖는다.
+    bool realNavigation = false;
+    // 있으면 셀 셋 대신 구운 레벨(LitLevel)을 짓고 그 텍스처를 모두 에셋으로 둔다.
+    const level_lighting_test::LitLevelOptions* lighting = nullptr;
+    // 0이 아니면 매니페스트에서 뺄 텍스처다.
+    uint64 missingTexture = 0;
 };
 
 inline bool FrameFlag(void* context) noexcept {
@@ -131,8 +145,8 @@ inline bool FrameFlag(void* context) noexcept {
 // 셀 셋이 있는 레벨을 쿠킹해 올린 AssetManager와, LevelLoader가 든 게임 World다.
 struct CellLoadScene {
     CellLoadScene(const char* name, const CellSceneOptions& options) noexcept
-        : source(name), cooked(source.env.allocator), rig(source.env), io(source.env.allocator),
-          scheduler(source.env.allocator) {
+        : source(name), lit(source), cooked(source.env.allocator), rig(source.env),
+          io(source.env.allocator), scheduler(source.env.allocator) {
         ready = source.ready && Cook(options) && Start(options);
     }
 
@@ -146,6 +160,10 @@ struct CellLoadScene {
     }
 
     bool Cook(const CellSceneOptions& options) noexcept {
+        if (options.lighting != nullptr) {
+            return lit.Build(*options.lighting) && CookMain(source, cooked, options.cook).IsOk();
+        }
+
         const auto assign = [&](ObjectHandle actor, uint64 asset) noexcept {
             return Done(source.world->With<SaveActor>(actor, [&](SaveActor& value) noexcept {
                 return value.asset.TryAssign(FixedId(asset), "").IsOk();
@@ -174,6 +192,13 @@ struct CellLoadScene {
         }
 
         if (options.payload && !AddPayload(source, bare, CellPayload)) {
+            return false;
+        }
+
+        if (!options.navigation.IsEmpty() &&
+            (!level_navigation_test::UseSmallChunks(source) ||
+             !level_navigation_test::ExportBytes(sourceNavigation, options.navigation) ||
+             !source.world->SetNavigationSystem(&sourceNavigation))) {
             return false;
         }
 
@@ -209,6 +234,14 @@ struct CellLoadScene {
             (void)rig.scene.Add(NightId);
         }
 
+        if (options.lighting != nullptr) {
+            for (const uint64 texture : level_lighting_test::TextureIds) {
+                if (texture != options.missingTexture) {
+                    (void)rig.scene.Add(texture);
+                }
+            }
+        }
+
         if (!rig.Cook()) {
             return false;
         }
@@ -238,13 +271,26 @@ struct CellLoadScene {
             schedulerStarted = true;
         }
 
-        subsystems[0] = LevelLoader::Type();
-        subsystems[1] = WorldStreamingSubsystem::Type();
+        usize subsystemCount = 0;
+        subsystems[subsystemCount++] = LevelLoader::Type();
+        if (options.streaming) {
+            subsystems[subsystemCount++] = WorldStreamingSubsystem::Type();
+        }
+
+        if (options.realNavigation) {
+            subsystems[subsystemCount++] = NavigationWorldSubsystem::Type();
+        }
+
+        if (!targetNames.Initialize()) {
+            return false;
+        }
+
         WorldDesc desc;
         desc.name = "LevelCellTarget";
         desc.context = {0x4c43454cull, 1};
         desc.timeStep = {TickSeconds, 0.25, 8};
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, options.streaming ? 2 : 1);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, subsystemCount);
+        desc.objects.names = &targetNames;
         desc.gcScheduler = options.workerValidation ? &scheduler : nullptr;
         auto made = UniquePtr<World>::TryMake(source.env.allocator, source.env.allocator,
                                               source.env.types, desc);
@@ -253,6 +299,11 @@ struct CellLoadScene {
         }
 
         world = Move(made.Value());
+        if (!options.navigation.IsEmpty() && !options.realNavigation &&
+            !world->SetNavigationSystem(&navigation)) {
+            return false;
+        }
+
         loader = world->GetSubsystem<LevelLoader>();
         return loader != nullptr && loader->BindManager(*rig.manager).IsOk();
     }
@@ -338,7 +389,11 @@ struct CellLoadScene {
                world->ExternalCreationPermits() == 0;
     }
 
+    // World들보다 오래 산다.
+    level_navigation_test::RecordingNavigation sourceNavigation;
+    level_navigation_test::RecordingNavigation navigation;
     DescriptorScene source;
+    level_lighting_test::LitLevel lit;
     CellCook cooked;
     asset_test::ManagerRig rig;
     asset_test::GateStreamedIo io;
@@ -346,7 +401,9 @@ struct CellLoadScene {
     bool schedulerStarted = false;
     // 참이면 엔진 프레임 안인 것처럼 LoadBlocking을 막는다.
     bool inFrame = false;
-    WorldSubsystemType subsystems[2];
+    WorldSubsystemType subsystems[3];
+    // 읽는 World의 이름 pool이다(World보다 오래 산다).
+    NamePool targetNames{source.env.allocator};
     UniquePtr<World> world;
     LevelLoader* loader = nullptr;
     bool ready = false;

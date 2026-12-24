@@ -126,7 +126,7 @@ TEST(WorldIntegration_RuntimeMaterialStoreLaneTextures) {
 
     REQUIRE(store.SetScalar(id, wetness, 0.5f, true));
     CHECK(store.FindValue(id, wetness)->optional && store.Find(id)->textureVersion == 0);
-    REQUIRE(store.SetTexture(id, weights, RuntimeMaterialTexture(lane)));
+    REQUIRE(store.SetTexture(id, weights, RuntimeMaterialTexture(lane, LaneExtent)));
     REQUIRE(store.SetTexture(id, detail, RuntimeMaterialTexture(FirstTexture)));
     const uint64 textures = store.Find(id)->textureVersion;
     CHECK(textures == 2 && store.UsesLaneTexture(lane));
@@ -142,18 +142,18 @@ TEST(WorldIntegration_RuntimeMaterialStoreLaneTextures) {
     REQUIRE(store.CopyValues(id, other.Value()));
     REQUIRE(store.SetTexture(id, weights, RuntimeMaterialTexture(FirstTexture)));
     CHECK(store.UsesLaneTexture(lane));
-    REQUIRE(store.SetTexture(other.Value(), detail, RuntimeMaterialTexture(lane)));
+    REQUIRE(store.SetTexture(other.Value(), detail, RuntimeMaterialTexture(lane, LaneExtent)));
     REQUIRE(store.Clear(other.Value(), weights));
     CHECK(store.UsesLaneTexture(lane));
     REQUIRE(store.SetScalar(other.Value(), detail, 1.0f));
     CHECK(!store.UsesLaneTexture(lane));
-    REQUIRE(store.SetTexture(other.Value(), weights, RuntimeMaterialTexture(lane)));
+    REQUIRE(store.SetTexture(other.Value(), weights, RuntimeMaterialTexture(lane, LaneExtent)));
     REQUIRE(store.ClearAll(other.Value()));
     CHECK(!store.UsesLaneTexture(lane));
-    REQUIRE(store.SetTexture(other.Value(), weights, RuntimeMaterialTexture(lane)));
+    REQUIRE(store.SetTexture(other.Value(), weights, RuntimeMaterialTexture(lane, LaneExtent)));
     REQUIRE(store.Release(other.Value()));
     CHECK(!store.UsesLaneTexture(lane));
-    REQUIRE(store.SetTexture(id, weights, RuntimeMaterialTexture(lane)));
+    REQUIRE(store.SetTexture(id, weights, RuntimeMaterialTexture(lane, LaneExtent)));
     CHECK(store.UsesLaneTexture(lane));
 
     const uint64 version = store.Find(id)->version;

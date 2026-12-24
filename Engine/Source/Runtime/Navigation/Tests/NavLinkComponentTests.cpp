@@ -4,6 +4,7 @@
 // 떨어짐 길이 0, 관여 끄기, 대기와 Rebuild·EndPlay, 같은 프레임 등록 순서, 주인 Actor 무시, agent
 // 마다 한 번인 보고 Warning(tile 넘김·높은 시작점·다각형 없음)과 모르는 area Warning(이동·관계없는
 // 다시 짓기는 다시 알리지 않고 값 바뀜은 다시 알림).
+#include "../Private/NavDebugConfig.h"
 #include "NavTestGeometry.h"
 
 #include <Collision/BodySettings.generated.h>
@@ -52,7 +53,9 @@
 
 namespace rocks::test::nav_link_component_tests_file {
 
+using nav_test_geometry::BlockProfileName;
 using nav_test_geometry::PathQuery;
+using nav_test_geometry::ProfileLayer;
 
 namespace {
 
@@ -108,17 +111,6 @@ constexpr uint32 BroadcastQuietTicks = 40;
 // 중점 갈래의 짧은 link 반 길이다(두 끝 거리 40 ≤ 200 × 0.25).
 constexpr double BroadcastShortHalf = 20.0;
 
-// 엔진 기본과 같은 이름의 충돌 profile이다(경계 volume·link 컴포넌트 NoCollision, 상자는 클래스
-// 기본 OverlapAllDynamic에서 BlockAll로 바꾼다 — 떨어짐 trace가 상자만 맞는다).
-constexpr const char* BlockProfileName = "BlockAll";
-constexpr const char* ProfileLayer = R"({ "Collision": { "profiles": [
-    { "name": "NoCollision", "collisionEnabled": "NoCollision", "objectTypeName": "WorldStatic",
-      "customResponses": [ { "channel": "Visibility", "response": "Ignore" },
-                           { "channel": "Camera", "response": "Ignore" } ] },
-    { "name": "BlockAll", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "WorldStatic" },
-    { "name": "OverlapAllDynamic", "collisionEnabled": "QueryOnly", "objectTypeName": "WorldDynamic" }
-  ] } })";
-
 constexpr const char* DynamicLayer = R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
 constexpr const char* ModifiersOnlyLayer =
     R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly" } })";
@@ -173,6 +165,7 @@ struct LinkWorldFixture {
                      RegisterNavigationTypes(settings.registration).IsOk() &&
                      context.RegisterSettings<CollisionSettings>().IsOk() &&
                      context.RegisterSettings<NavigationSettings>().IsOk() &&
+                     navigation::RegisterNavDebugConfig(context).IsOk() &&
                      context
                          .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
                                        "<engine>", StringView(ProfileLayer))

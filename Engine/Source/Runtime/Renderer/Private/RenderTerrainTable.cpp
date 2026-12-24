@@ -678,6 +678,19 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
 
     const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
     const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
+    // 하늘 머티리얼은 지형 표면이 될 수 없다(53.2절 FU2).
+    if (SkyPassNeeded(material->traits)) {
+        if (FirstRejection(id)) {
+            Log::Error(
+                LogRenderer,
+                "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
+                "is a sky material; terrain draws only surface materials",
+                row, entry.generation, id.slot.index, id.slot.generation);
+        }
+
+        return pick;
+    }
+
     pick.outcome = TerrainMaterialOutcome::Draw;
     pick.id = id;
     pick.material = material;

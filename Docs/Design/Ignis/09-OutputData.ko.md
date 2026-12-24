@@ -32,7 +32,7 @@
 UE `FLightMapPendingTexture`·`FTextureLayout`(`EN/Private/LightMap.cpp:491, 678–720, 854–937, 2471–2578`)과 같다.
 
 - atlas 크기: X = World `LightBakeSettings.packedLightAndShadowMapTextureSize`(기본 1024, 512–4096의 2의 거듭제곱 — UE `EN/Private/WorldSettings.cpp:138, 890`), Y = X / 2.
-- 할당을 texel 수 내림차순으로 넣는다. 4 texel 정렬. 같은 레벨 결과끼리만 같은 atlas에 넣는다. UE의 경계 구 반경 제한(`GMaxLightmapRadius` 5000 cm — `EN/Private/LightMap.cpp:889`)은 스트리밍하는 라이트맵에만 걸리고 기본은 꺼져 있어 쓰지 않는다(14.15.9절). 라이트맵과 그림자는 같은 자리를 쓴다.
+- 할당을 texel 수 내림차순으로 넣는다. 4 texel 정렬. 같은 레벨 결과끼리만 같은 atlas에 넣는다. 스트리밍 레벨은 같은 셀의 결과끼리만 넣는다(14.17.3절). UE의 경계 구 반경 제한(`GMaxLightmapRadius` 5000 cm — `EN/Private/LightMap.cpp:889`)은 스트리밍하는 라이트맵에만 걸리고 기본은 꺼져 있어 쓰지 않는다(14.15.9절). 라이트맵과 그림자는 같은 자리를 쓴다.
 - padding: 할당마다 테두리 1 texel(크기 −2, 시작 +1). 좌표 scale = 패딩 뺀 크기 / atlas 크기, bias = 시작 / atlas 크기. 한 변이 2 이하인 할당은 테두리가 없다(14.15.9절).
 - 인스턴스 메시(IG10)는 인스턴스마다 UV bias를 갖고, 같은 컴포넌트의 인스턴스를 공통 scale·add로 다시 양자화한다(UE `:2208, 2252–2360`).
 
@@ -93,7 +93,7 @@ UE `UMapBuildDataRegistry`(`EN/Classes/Engine/MapBuildDataRegistry.h:293–449`,
 - **내용**:
   - 머리: 형식 판, `BakeScene` revision, 입력 지문(12.5절), 설정 snapshot, 백엔드·판·seed, checksum, 품질 등급.
   - 라이트맵 atlas: 별도 `Texture2D` 패키지들(HQ·LQ 계수, StaticShadow, SkyOcclusion — `<레벨>_LightingData_<종류><n>_<A|B>` — 다시 구울 때마다 끝 글자를 바꾼다(14.16.2절), ImportOwner = 이 에셋, Hard 참조 — IGD24, 14.6.4절). 텍스처 파이프라인으로 쿠킹된다(압축 10.4절).
-  - 인스턴스 표: (굽기 키, LOD) → (atlas 번호, 라이트맵 좌표 scale·bias, 그림자 좌표 scale·bias, `ScaleVectors[4]`·`AddVectors[4]`(9.1절), 채널 유효 bit, `invUniformPenumbraSize[4]`, 무관 광원 목록, 관련 Static 광원 키 목록(영향 범위가 이 primitive 경계와 겹친 Static 광원 — 11.3절 무효 판정용), 입력 지문(11.3.1절)). LOD를 공유하는 메시는 LOD 0 항목 하나다. UE `FMeshMapBuildData`(`:55–85`)와 `FPrecomputedLightingUniformParameters`(`EN/Public/LightmapUniformShaderParameters.h:16–25`)의 값이다.
+  - 인스턴스 표: (굽기 키, LOD) → (atlas 번호, 라이트맵 좌표 scale·bias, 그림자 좌표 scale·bias, `ScaleVectors[4]`·`AddVectors[4]`(9.1절), 채널 유효 bit, `invUniformPenumbraSize[4]`, 무관 광원 목록, 관련 Static 광원 키 목록(영향 범위가 이 primitive 경계와 겹친 Static 광원 — 11.3절 무효 판정용), 입력 지문(11.3.1절), 주인(Actor의 Entity Guid나 배치의 Guid — 에디터 데이터, 14.17.3절)). LOD를 공유하는 메시는 LOD 0 항목 하나다. UE `FMeshMapBuildData`(`:55–85`)와 `FPrecomputedLightingUniformParameters`(`EN/Public/LightmapUniformShaderParameters.h:16–25`)의 값이다.
   - 광원 표: 굽기 키 → (shadow mask 채널 또는 없음, 정적 조명 포함 여부, 입력 지문).
   - 볼륨 라이트맵: 이 Level과 이 Level이 가진 Level 인스턴스마다 9.5절 층들의 원본 byte(bulk)와 포함된 Static 광원 키 목록(11.3절). 런타임이 GPU 3D 텍스처를 만든다(UE도 텍스처 에셋이 아니다).
   - 광원 정적 그림자 깊이 맵(UE `FStaticShadowDepthMapData` — 이동 객체의 정적 그림자, 14.6.3절. 채우기는 IG6).
@@ -104,3 +104,4 @@ UE `UMapBuildDataRegistry`(`EN/Classes/Engine/MapBuildDataRegistry.h:293–449`,
 - 라이트맵 텍스처는 일반 텍스처 스트리밍을 탄다(LOD 그룹 `Lightmap`·`Shadowmap` — 텍스처 스트리밍 문서의 그룹 규칙). UE는 lightmap 스트리밍을 끄는 쪽이 기본이다(`GAllowStreamingLightmaps=false` — `EN/Private/LightMap.cpp:53`). Rocks는 그룹 규칙(크기 계수)대로 스트리밍한다(결정 IGD12).
 - 볼륨 라이트맵은 Level 단위로 스트리밍된다: Level을 편입하면 적재해 합치고, 해제하면 빼고 놓는다(9.5.2절). 그 byte(벽돌 atlas·색인)는 텍스처 스트리밍과 같은 예산 회계에 Level 상주량으로 들어간다(계획 14.10절 "lightmap mip·probe cell을 streaming budget에 포함"). 벽돌 양은 굽기 때 `volumeLightmapMaximumBrickMemoryMiB`(10.5절)로 이미 제한된다.
 - 쿠킹은 HQ·LQ 중 TargetProfile이 쓰는 쪽만 남긴다.
+- 스트리밍 레벨의 쿠킹은 자료를 셀마다 나눠 레벨 패키지에 싣는다(14.17.4절). 셀을 읽을 때 그 셀의 결과와 텍스처만 읽는다.

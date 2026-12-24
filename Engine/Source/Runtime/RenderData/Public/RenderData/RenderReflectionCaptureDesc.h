@@ -50,6 +50,16 @@ struct RenderReflectionCaptureDesc {
     // 30.3절 RS7b5b)다. cubemap이 null이면 0이다.
     uint32 cubemapMips = 0;
     double sourceCubemapAngle = 0.0;
+    // 실행 중 capture 값이다(Renderer 53.9절 — UE bRuntimeCapture). 켜면 아래 셋을 capture view에
+    // 쓰고 render.reflection_capture.runtime_mode 0에서 계속 다시 찍는다.
+    bool runtimeCapture = false;
+    // capture view의 sky light 색 배율(성분 ≥ 0 — UE RuntimeSkylightScale)이다.
+    Vec3 runtimeSkyLightScale{0.1f, 0.1f, 0.1f};
+    // capture view의 먼 거리(cm, 0이면 끝없음 — UE MaxViewDistance)다. 넘은 물체를 고르지 않는다.
+    double maxViewDistance = 0.0;
+    // 투영의 먼 평면도 maxViewDistance로 두는가(걸친 물체를 화소에서 자른다 — UE
+    // bFiniteFarPlane)다.
+    bool finiteFarPlane = false;
 };
 
 struct RenderReflectionCaptureAdd {
@@ -57,10 +67,20 @@ struct RenderReflectionCaptureAdd {
     RenderReflectionCaptureDesc desc;
 };
 
-// 값 교체다(변환 포함 전체 desc — 다시 찍는다).
+// 값 교체다(변환 포함 전체 desc). 찍은 그림이 달라지는 값이 바뀌면 다시 찍고, 밝기·영향 반경·상자
+// 값만 바뀌면 셰이딩 값만 바뀐다(Renderer 53.9절).
 struct RenderReflectionCaptureUpdate {
     RenderReflectionCaptureId id;
     RenderReflectionCaptureDesc desc;
+};
+
+// 값이 같은 capture를 다시 찍으라는 요청이다(Renderer 53.9절 — UE RefreshCapture).
+struct RenderReflectionCaptureRefresh {
+    RenderReflectionCaptureId id;
+    // 프레임 예산과 상관없이 다음 준비된 프레임에 찍고 fade-in을 하지 않는다.
+    bool immediate = false;
+    // 옛 내용에서 새 내용으로 서서히 바꾼다.
+    bool smoothBlend = false;
 };
 
 } // namespace rocks::render

@@ -74,8 +74,8 @@
 | --- | --- | --- |
 | Components | CM11 `StreamingSourceComponent`를 2.6.4절 모양으로(WS5 뒤) | 아니오 |
 | Terrain | TN12b region을 공간 로드 Actor로, 지형 격자 이름을 `runtimeGrid`에(WS3 뒤). 공유 속성을 가진 `Terrain`은 `CanBeSpatiallyLoaded()` 거짓 | 아니오 |
-| Navigation | 셀별 tile 자료를 셀 표에 둔다. 설계는 [내비게이션](../Navigation/08-StreamingCells.ko.md) 8장(NV9a–d), 셀 쪽 자리는 3.11절이다. 나눠 싣는 쿠킹과 셀 읽기는 NV9b에서 함께 켠다. 그 전에는 주 Level 자료를 한꺼번에 붙인다 | 아니오 |
-| Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 조회는 끝났다(Ignis IG7d1 — `LevelLightingRegistry`, 볼륨 조회 포함). 셀별 나누기는 WS8에 남는다 | WS5 전에 필요 |
+| Navigation | 셀별 tile 자료를 셀 표에 둔다. 설계는 [내비게이션](../Navigation/08-StreamingCells.ko.md) 8장(NV9a–e), 셀 쪽 자리는 3.11절이다. 셀의 tile은 편입 뒤 여러 Tick에 나눠 붙으므로, 길까지 기다리려면 `NavigationSystem::HasPendingLevelTiles()`도 본다. 나눠 싣는 쿠킹과 셀 읽기는 NV9b에서 함께 켠다. 그 전에는 주 Level 자료를 한꺼번에 붙인다 | 아니오 |
+| Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 조회는 끝났다(Ignis IG7d1 — `LevelLightingRegistry`, 볼륨 조회 포함). 셀별 나누기도 끝났다(Ignis 14.17절 IG13a–c). 셀별 볼륨은 IG13e에 남는다 | WS5 전에 필요 |
 | Physics | region 격자가 `World::WithWorldSettings`로 `streaming.mainGrid`·`additionalGrids`의 셀 크기를 읽기(2.2절) | 아니오 |
 | Sparks | reload 대상을 모으기 앞에 `World::NotifyRegenerationPrepare()`와 회수(4.6절)는 WS5에서 이 세션이 `ScriptSession::ApplyPendingReload`에 넣는다(자리는 Sparks와 정함). EI4e: `Teleport` prefetch(4.7.1절), 층 API(4.4.4절), 셀 사이 참조(4.8절) — WS6 뒤 | 아니오 |
 | Strata | `streaming` 설정·Actor 칸은 Inspector에 그대로 나온다. 층 창·셀 보기는 후속 | 아니오 |
@@ -84,7 +84,7 @@
 
 | 보낸 곳 | 요청 | 받을 때 |
 | --- | --- | --- |
-| 게임 네트워킹 11.5절 | 클라이언트가 올리고 내린 셀을 알 수 있는 통지(서버가 그 셀의 `LevelBlock`을 보낸다), 쿠킹이 셀마다 복제되는 배치 객체를 안정 ID 순으로 늘어놓은 목록 | NW6(복제 핵심) 앞. 목록의 형식은 그때 게임 네트워킹 6.1절과 함께 정한다 |
+| 게임 네트워킹 11.5절 | 셀이 들어오고 나가는 통지(서버와 클라이언트가 `LevelBlock`에 쓴다). 레벨 listener의 `AdoptionFinished`(새로 더함)와 `Removing`이다(4.10절). 셀마다 복제되는 배치 객체 목록은 거두었다 — 양쪽이 `GetEntityId` 순으로 정렬한다(게임 네트워킹 6.17절) | NW6e 앞 |
 | 게임 네트워킹 NWD3 | listen server 언급 삭제 | 사용자 결정(게임 네트워킹 11.6절 Q2) 뒤 |
 
 ## 5.5 시험
@@ -151,3 +151,8 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 11(2026-12-23): 서버의 시작을 기다리는 클라이언트 World는 셀 기다리기도 시작할 때 한다(4.7.3절 — 엔진 런타임 44.12절과 맞춤).
 - 개정 12(2026-12-23): WS8 가운데 셀별 navigation 자료의 셀 쪽 자리를 정함 — 공간 자료(3.11절). 나머지는 내비게이션 8장이다.
 - 개정 13(2026-12-23): 공간 자료 issue의 번호 칸 `region`(3.11절 5), 셀의 navigation 자료를 읽는 때(4.3.1·4.10절 — NV9b).
+- 개정 14(2026-12-23): 스트리밍 설정의 navigation 칸 `navigationChunkSize`·`baseNavigationLayers`와 검사를 2.1절에 적음(NV9b·NV9d).
+- 개정 15(2026-12-23): 배치를 펼친 뒤의 레벨 통지 `LevelChange::AdoptionFinished`(4.10절), 게임 네트워킹 요청의 셀별 배치 목록을 거둠(5.4절).
+- 개정 16(2026-12-24): 막고 기다리기의 끝에 navigation tile을 마저 붙임(4.7.3절), 셀 tile을 나눠 붙이는 NV9e(5.4절).
+- 개정 17(2026-12-24): 셀의 조명 칸과 규칙 5(3.6절 — Ignis IG13b). 읽고 편입하는 일은 IG13c에 남는다.
+- 개정 18(2026-12-24): 셀이 자기 조명 몫을 읽고 편입함(4.4·4.10절 — Ignis IG13c).

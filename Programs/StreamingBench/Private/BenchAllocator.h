@@ -2,12 +2,13 @@
 
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Platform/Atomics.h>
 #include <Platform/Memory.h>
 
 namespace streaming_bench {
 
-// 해제가 O(1)인 측정용 할당자다(SystemAllocator의 해제는 살아 있는 할당 수에 비례한다). 한
-// 스레드에서만 쓴다.
+// 해제가 O(1)인 측정용 할당자다(SystemAllocator의 해제는 살아 있는 할당 수에
+// 비례한다). 여러 스레드에서 써도 된다.
 class BenchAllocator final : public rocks::Allocator {
 public:
     rocks::Result<void*> Allocate(rocks::usize bytes, rocks::usize alignment,
@@ -26,7 +27,7 @@ public:
 
         uint8* user = static_cast<uint8*>(base) + prefix;
         reinterpret_cast<usize*>(user)[-1] = prefix;
-        ++live_;
+        live_.FetchAdd<rocks::platform::MemoryOrder::Relaxed>(1);
         return Result<void*>::Success(user);
     }
 
@@ -35,20 +36,20 @@ public:
         if (address != nullptr) {
             uint8* user = static_cast<uint8*>(address);
             platform::AlignedFree(user - reinterpret_cast<usize*>(user)[-1]);
-            --live_;
+            live_.FetchSub<rocks::platform::MemoryOrder::Relaxed>(1);
         }
 
         return Result<void>::Success();
     }
 
     rocks::uint64 Live() const noexcept {
-        return live_;
+        return live_.Load<rocks::platform::MemoryOrder::Relaxed>();
     }
 
 private:
     static constexpr rocks::usize MinPrefix = 2 * sizeof(rocks::usize);
 
-    rocks::uint64 live_ = 0;
+    rocks::platform::Atomic<rocks::uint64> live_;
 };
 
 } // namespace streaming_bench

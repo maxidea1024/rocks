@@ -3,9 +3,12 @@
 #include <Base/InitializerList.h>
 #include <Material/EngineMaterialIds.h>
 #include <Material/MaterialModule.h>
+#include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialOutputPins.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -13,6 +16,8 @@
 #include <MaterialSchema/MaterialPinValue.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.h>
 #include <Object/ModuleRegistration.h>
@@ -21,14 +26,15 @@
 #include <TestSupport/Test.h>
 #include <UnrealExchange/ExchangeMaterialGraph.h>
 #include <UnrealExchange/ExchangeMaterialSettings.h>
+#include <stdio.h>
 
 // 머티리얼 그래프 순수 변환 시험이다(Docs/Design/UnrealExchange 8.7절 14번 "UX4b1b 착수 세부" —
 // UX4b1b1): golden M_Golden(노드·간선·출력·속성·결정적 id·layout), 엔진 LightFunction 머티리얼
-// (domain 변환), M_GoldenSubstrate(FrontMaterial 연결 → 실패), 경로 편집으로 번역 못 한
-// 노드(닿음 = 실패, 안 닿음 = 빠짐), 연결 mask(ComponentMask), Opacity 두 곳, 파라미터 맞춤(기본값
-// 차이·id 충돌·종류 충돌), 상수 입력, 모르는 속성, 짝 없는 연결, 속성 집합 ShadingModel, Decal
-// domain, 호출 계약, 하위 그래프(UX4b1b4a — Composite 접기·중첩·통과·구조 오류), 함수·컬렉션
-// (UX4b1b3a — 함수 그래프, 함수 호출·컬렉션 노드, 덤프 모양 오류, 컬렉션 상한).
+// (고전 핀), M_GoldenSubstrate(FrontMaterial 연결 → 실패), 경로 편집으로 번역 못 한
+// 노드(닿음 = 실패, 안 닿음 = 빠짐), 연결 mask(ComponentMask), 출력 칸과 상수(UX11), 파라미터
+// 맞춤(기본값 차이·id 충돌·종류 충돌), 상수 입력, 모르는 속성, 짝 없는 연결, 속성 집합
+// ShadingModel, Decal domain, 호출 계약, 하위 그래프(UX4b1b4a — Composite 접기·중첩·통과·구조
+// 오류), 함수·컬렉션 (UX4b1b3a — 함수 그래프, 함수 호출·컬렉션 노드, 덤프 모양 오류, 컬렉션 상한).
 using namespace rocks;
 using namespace rocks::exchange_test;
 using namespace rocks::exchange_material_test;
@@ -339,8 +345,8 @@ bool BoundaryKeys(GraphEnv& env, const Array<nodegraph::GraphBoundaryPin>& pins,
 // 머티리얼 스키마 진단에 오류가 없는가(임포터가 쓰기 뒤에 하는 검사와 같다).
 } // namespace
 
-// golden M_Golden: Constant3Vector → BaseColor, ScalarParameter → Roughness. 노드 넷(상수·파라미터·
-// 출력·표면), 간선 셋, 파라미터 속성(이름·기본값·ExpressionGUID → parameterId), layout, 같은 입력은
+// golden M_Golden: Constant3Vector → BaseColor, ScalarParameter → Roughness. 노드 셋(상수·파라미터·
+// 출력), 간선 둘, 파라미터 속성(이름·기본값·ExpressionGUID → parameterId), layout, 같은 입력은
 // 같은 결과(결정적 id).
 TEST(UnrealExchange_MaterialGraphGolden) {
     SystemAllocator allocator;
@@ -356,15 +362,14 @@ TEST(UnrealExchange_MaterialGraphGolden) {
         REQUIRE(first.error == ErrorCode::None);
         CHECK(first.warnings.IsEmpty());
         REQUIRE(first.document.graphs.Size() == 1 && first.layout.graphs.Size() == 1);
-        CHECK(Main(first).nodes.Size() == 4 && Main(first).edges.Size() == 3);
+        CHECK(Main(first).nodes.Size() == 3 && Main(first).edges.Size() == 2);
         const nodegraph::GraphNode* constant = FindType(env, first, "Material.Constant3");
         const nodegraph::GraphNode* scalar = FindType(env, first, "Material.ScalarParameter");
-        const nodegraph::GraphNode* surface =
-            FindType(env, first, "Material.SurfaceFromShadingModel");
         const nodegraph::GraphNode* output = FindType(env, first, "Material.Output");
-        CHECK(HasEdge(env, first, constant, "Result", surface, "BaseColor"));
-        CHECK(HasEdge(env, first, scalar, "Result", surface, "Roughness"));
-        CHECK(HasEdge(env, first, surface, "Result", output, "Surface"));
+        CHECK(HasEdge(env, first, constant, "Result", output, "BaseColor"));
+        CHECK(HasEdge(env, first, scalar, "Result", output, "Roughness"));
+        REQUIRE(output != nullptr);
+        CHECK(output->inputDefaults.IsEmpty() && SchemaClean(env, allocator, first));
         REQUIRE(scalar != nullptr);
         material::ScalarParameterProperties properties;
         REQUIRE(LoadScalar(env, allocator, *scalar, properties));
@@ -375,7 +380,7 @@ TEST(UnrealExchange_MaterialGraphGolden) {
         const Guid expected{(uint64{static_cast<uint32>(-1411924973)} << 32) | 1142335838u,
                             (uint64{273459098} << 32) | static_cast<uint32>(-584260576)};
         CHECK(properties.parameterId == expected);
-        CHECK(first.layout.graphs[0].nodes.Size() == 4);
+        CHECK(first.layout.graphs[0].nodes.Size() == 3);
 
         Attempt second(allocator);
         Run(env, allocator, bundle.Assets()[golden], {}, second);
@@ -395,7 +400,7 @@ TEST(UnrealExchange_MaterialGraphGolden) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 엔진 LightFunction 머티리얼: 표면 노드 없이 EmissiveColor → SurfaceLightFunction.Color → 출력.
+// 엔진 LightFunction 머티리얼: EmissiveColor가 출력의 같은 핀에 바로 간다.
 // GoldenSubstrate: Substrate 모드·옛 핀 모드·잇는 칸·속성 집합·Decal·Toon·별칭(8.8절 8·9번).
 TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
     SystemAllocator allocator;
@@ -410,12 +415,9 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
         Run(env, allocator, baked.Assets()[light], {}, lightFunction);
         REQUIRE(lightFunction.error == ErrorCode::None);
         CHECK(CountType(env, lightFunction, "Material.SurfaceFromShadingModel") == 0);
-        const nodegraph::GraphNode* domain =
-            FindType(env, lightFunction, "Material.SurfaceLightFunction");
+        CHECK(CountType(env, lightFunction, "Material.SurfaceLightFunction") == 0);
         CHECK(HasEdge(env, lightFunction, FindType(env, lightFunction, "Material.Constant"),
-                      "Result", domain, "Color"));
-        CHECK(HasEdge(env, lightFunction, domain, "Result",
-                      FindType(env, lightFunction, "Material.Output"), "Surface"));
+                      "Result", FindType(env, lightFunction, "Material.Output"), "EmissiveColor"));
 
         ExchangeBundle substrate(allocator);
         REQUIRE(OpenFixture(allocator, "GoldenSubstrate.rxbundle", substrate));
@@ -438,7 +440,10 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
         Run(env, allocator, substrate.Assets()[slab], {}, legacy, DefaultTargets, false, &mode);
         REQUIRE(legacy.error == ErrorCode::None);
         CHECK(!mode);
-        CHECK(CountType(env, legacy, "Material.SurfaceFromShadingModel") == 1);
+        const nodegraph::GraphNode* legacyOutput = FindType(env, legacy, "Material.Output");
+        CHECK(CountType(env, legacy, "Material.SurfaceFromShadingModel") == 0);
+        CHECK(HasEdgeInto(env, legacy, legacyOutput, "BaseColor") &&
+              !HasEdgeInto(env, legacy, legacyOutput, "Surface"));
         CHECK(CountWarnings(legacy, AssetDiagnosticCode::InactiveMaterialPin) == 1);
 
         // FrontMaterial이 앞이 끊긴 reroute에만 이어지면 연결 없음이다(옛 핀 모드, 경고 없음).
@@ -534,7 +539,7 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
         CHECK(HasEdge(env, converted, convertedDecal, "Result",
                       FindType(env, converted, "Material.Output"), "Surface"));
 
-        // Toon BSDF(머티리얼 쪽 TODO)가 출력에 닿으면 번역 못 한 노드로 실패한다(결과 3번).
+        // Toon BSDF는 Material.SurfaceToon이 된다(ToonShading 스펙).
         const JsonEdit toon[] = {
             {"data.nodes.+",
              R"({"name": "T0", "class": "MaterialExpressionSubstrateToonBSDF", "position": [0, 0],)"
@@ -542,8 +547,10 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
             {"data.outputs.28.from", R"({"node": "T0", "output": 0})"}};
         Attempt toonRun(allocator);
         Run(env, allocator, substrate.Assets()[slab], toon, toonRun, DefaultTargets, true);
-        CHECK(Rejected(toonRun, AssetDiagnosticCode::UntranslatedMaterialNode,
-                       ErrorCode::Unsupported, 1));
+        REQUIRE(toonRun.error == ErrorCode::None);
+        CHECK(CountType(env, toonRun, "Material.SurfaceToon") == 1);
+        CHECK(HasEdge(env, toonRun, FindType(env, toonRun, "Material.SurfaceToon"), "Result",
+                      FindType(env, toonRun, "Material.Output"), "Surface"));
 
         // bUseSSSDiffusion(8.8절 9번 3): Substrate 프로젝트는 버리고, 꺼진 프로젝트의 참은 경고다.
         CHECK(CountWarningKey(front, AssetDiagnosticCode::UnsupportedSetting, "bUseSSSDiffusion") ==
@@ -609,9 +616,9 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
             &mode);
         REQUIRE(classicRun.error == ErrorCode::None);
         CHECK(!mode);
-        CHECK(Main(classicRun).nodes.Size() == 4);
+        CHECK(Main(classicRun).nodes.Size() == 3);
 
-        // Decal domain: 표면 결과 → SurfaceToDecal.DecalMaterial → 출력.
+        // Decal domain도 같은 핀이다(변환 노드 없음).
         ExchangeBundle bundle(allocator);
         REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
         const uint32 golden = FindAsset(bundle, GoldenMaterialPath);
@@ -619,11 +626,9 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
         Attempt decal(allocator);
         Run(env, allocator, bundle.Assets()[golden], decalEdit, decal);
         REQUIRE(decal.error == ErrorCode::None);
-        const nodegraph::GraphNode* toDecal = FindType(env, decal, "Material.SurfaceToDecal");
-        CHECK(HasEdge(env, decal, FindType(env, decal, "Material.SurfaceFromShadingModel"),
-                      "Result", toDecal, "DecalMaterial"));
-        CHECK(HasEdge(env, decal, toDecal, "Result", FindType(env, decal, "Material.Output"),
-                      "Surface"));
+        CHECK(CountType(env, decal, "Material.SurfaceToDecal") == 0);
+        CHECK(HasEdge(env, decal, FindType(env, decal, "Material.Constant3"), "Result",
+                      FindType(env, decal, "Material.Output"), "BaseColor"));
 
         // 속성 집합 + DefaultLit 아닌 ShadingModel은 traits.shadingModel이다(UXR18 — 숨은 변환이
         // 읽는다, 표면 노드 없음).
@@ -800,7 +805,7 @@ TEST(UnrealExchange_MaterialGraphSubstrateLimits) {
 }
 
 // 번역 못 한 노드: 닿으면 실패(detail = 닿은 수), 닿지 않으면 빼고 경고. 연결 mask가 출력 mask와
-// 다르면 ComponentMask, Opacity는 출력과 표면 두 곳, 모르는 속성은 경고, 짝 없는 연결은 형식 위반.
+// 다르면 ComponentMask, 모르는 속성은 경고, 짝 없는 연결은 형식 위반.
 TEST(UnrealExchange_MaterialGraphEdits) {
     SystemAllocator allocator;
     {
@@ -822,7 +827,7 @@ TEST(UnrealExchange_MaterialGraphEdits) {
         Run(env, allocator, golden, unreachedEdit, unreached);
         REQUIRE(unreached.error == ErrorCode::None);
         CHECK(CountWarnings(unreached, AssetDiagnosticCode::UntranslatedMaterialNode) == 1);
-        CHECK(Main(unreached).nodes.Size() == 3);
+        CHECK(Main(unreached).nodes.Size() == 2);
 
         // 구조로는 닿지만 판정 번역으로는 닿지 않는다: 불투명 머티리얼의 OpacityMask(출력 칸만 —
         // V5 비활성 핀, UX4b1b4b 4). 노드를 빼고 경고만 남긴다.
@@ -835,7 +840,15 @@ TEST(UnrealExchange_MaterialGraphEdits) {
         Run(env, allocator, golden, inactiveEdit, inactive);
         REQUIRE(inactive.error == ErrorCode::None);
         CHECK(CountWarnings(inactive, AssetDiagnosticCode::UntranslatedMaterialNode) == 1);
-        CHECK(Main(inactive).nodes.Size() == 3);
+        CHECK(Main(inactive).nodes.Size() == 2);
+
+        // shading model이 읽지 않는 핀 아래도 닿지 않는다(Unlit의 BaseColor — UX11).
+        const JsonEdit unlitEdit[] = {{"data.nodes.0.class", R"("MaterialExpressionBogus")"},
+                                      {"settings.ShadingModel", R"("MSM_Unlit")"}};
+        Attempt unlit(allocator);
+        Run(env, allocator, golden, unlitEdit, unlit);
+        CHECK(unlit.error == ErrorCode::None &&
+              CountWarnings(unlit, AssetDiagnosticCode::UntranslatedMaterialNode) == 1);
 
         // 판정 대상이 없으면 호출 오류다.
         Attempt noTargets(allocator);
@@ -849,20 +862,8 @@ TEST(UnrealExchange_MaterialGraphEdits) {
         const nodegraph::GraphNode* mask = FindType(env, masked, "Material.ComponentMask");
         CHECK(HasEdge(env, masked, FindType(env, masked, "Material.Constant3"), "Result", mask,
                       "Input"));
-        CHECK(HasEdge(env, masked, mask, "Result",
-                      FindType(env, masked, "Material.SurfaceFromShadingModel"), "BaseColor"));
-
-        const JsonEdit opacityEdit[] = {
-            {"data.outputs.8.from",
-             R"({"node": "MaterialExpressionScalarParameter_0", "output": 0})"}};
-        Attempt opacity(allocator);
-        Run(env, allocator, golden, opacityEdit, opacity);
-        REQUIRE(opacity.error == ErrorCode::None);
-        const nodegraph::GraphNode* scalar = FindType(env, opacity, "Material.ScalarParameter");
-        CHECK(HasEdge(env, opacity, scalar, "Result", FindType(env, opacity, "Material.Output"),
-                      "Opacity"));
-        CHECK(HasEdge(env, opacity, scalar, "Result",
-                      FindType(env, opacity, "Material.SurfaceFromShadingModel"), "Opacity"));
+        CHECK(HasEdge(env, masked, mask, "Result", FindType(env, masked, "Material.Output"),
+                      "BaseColor"));
 
         const JsonEdit unknownEdit[] = {{"data.nodes.1.properties.Bogus", "1"}};
         Attempt unknown(allocator);
@@ -984,9 +985,158 @@ const nodegraph::GraphNode* NodeWithInputDefault(GraphEnv& env, const Attempt& a
 
 } // namespace
 
-// 출력 칸: 두 곳(Opacity)에 가는 mask 연결은 ComponentMask 하나, 색 상수 `{R,G,B,A}`는 Constant3,
-// 상수는 연결보다 우선이고 WorldPositionOffset 상수는 쓰지 않는다. ShadingModel 핀은 설정이
-// FromMaterialExpression일 때만 잇는다. PostProcess·Volume domain 변환.
+namespace {
+
+// UE 출력 칸(golden outputs 번호)과 그 칸이 가는 Material.Output 핀이다.
+struct OutputLink {
+    StringView path;
+    StringView pin;
+};
+
+constexpr OutputLink OutputLinks[] = {
+    {"data.outputs.0.from", "BaseColor"},
+    {"data.outputs.1.from", "Metallic"},
+    {"data.outputs.2.from", "Specular"},
+    {"data.outputs.3.from", "Roughness"},
+    {"data.outputs.4.from", "Anisotropy"},
+    {"data.outputs.5.from", "Normal"},
+    {"data.outputs.6.from", "Tangent"},
+    {"data.outputs.7.from", "EmissiveColor"},
+    {"data.outputs.8.from", "Opacity"},
+    {"data.outputs.9.from", "OpacityMask"},
+    {"data.outputs.10.from", "WorldPositionOffset"},
+    {"data.outputs.11.from", "Displacement"},
+    {"data.outputs.12.from", "SubsurfaceColor"},
+    {"data.outputs.13.from", "CustomData0"},
+    {"data.outputs.14.from", "CustomData1"},
+    {"data.outputs.15.from", "AmbientOcclusion"},
+    {"data.outputs.16.from", "Refraction"},
+    {"data.outputs.17.from", "CustomizedUv0"},
+    {"data.outputs.18.from", "CustomizedUv1"},
+    {"data.outputs.19.from", "CustomizedUv2"},
+    {"data.outputs.20.from", "CustomizedUv3"},
+    {"data.outputs.21.from", "CustomizedUv4"},
+    {"data.outputs.22.from", "CustomizedUv5"},
+    {"data.outputs.23.from", "CustomizedUv6"},
+    {"data.outputs.24.from", "CustomizedUv7"},
+    {"data.outputs.25.from", "PixelDepthOffset"},
+    {"data.outputs.26.from", "ShadingModel"},
+    {"data.outputs.27.from", "SurfaceThickness"},
+};
+
+constexpr StringView FromConstant3 =
+    R"({"node": "MaterialExpressionConstant3Vector_0", "output": 0})";
+constexpr StringView FromScalar = R"({"node": "MaterialExpressionScalarParameter_0", "output": 0})";
+
+// Output 노드 pin의 저장된 값이다. 없거나 읽지 못하면 성분 수 0이다.
+material::MaterialPinValue OutputValue(GraphEnv& env, Allocator& allocator, const Attempt& attempt,
+                                       StringView pin) noexcept {
+    material::MaterialPinValue value;
+    value.componentCount = 0;
+    const nodegraph::GraphNode* output = FindType(env, attempt, "Material.Output");
+    auto key = env.names.TryFind(pin);
+    auto lease = env.types.AcquireValueType(GeneratedType<material::MaterialPinValue>::Id(),
+                                            TypeKind::Struct);
+    if (output == nullptr || !key || !lease) {
+        return value;
+    }
+
+    for (const nodegraph::PinValueEntry& entry : output->inputDefaults) {
+        if (entry.pin == key.Value()) {
+            CHECK(LoadStructRecord(allocator, env.objects, env.access, entry.value.bytes.View(),
+                                   lease.Value(), &value));
+        }
+    }
+
+    return value;
+}
+
+bool SameValue(const material::MaterialPinValue& value, uint8 count, float x, float y = 0.0f,
+               float z = 0.0f) noexcept {
+    return value.componentCount == count && value.x == x && value.y == y && value.z == z;
+}
+
+bool TranslateAttempt(GraphEnv& env, Allocator& allocator, const Attempt& attempt,
+                      material::MaterialTranslation& out) noexcept {
+    const material::MaterialTranslationInput input{attempt.document, env.nodes, env.names,
+                                                   attempt.traits, Guid{1, 2}};
+    return material::TranslateMaterial(allocator, input, out).IsOk() && out.succeeded;
+}
+
+// 두 값의 식이 같은가다(형·연산·즉시값·인자를 끝까지 — 출처 자리는 보지 않는다).
+bool SameExpression(const material::MaterialTranslation& left, material::IrValueId leftId,
+                    const material::MaterialTranslation& right,
+                    material::IrValueId rightId) noexcept {
+    if (leftId == material::NoIrValue || rightId == material::NoIrValue) {
+        return leftId == rightId;
+    }
+
+    const material::IrValue& a = left.module.Values()[leftId];
+    const material::IrValue& b = right.module.Values()[rightId];
+    if (!(a.type == b.type) || a.op != b.op || a.operandCount != b.operandCount) {
+        return false;
+    }
+
+    for (usize slot = 0; slot < material::IrImmediateSlots; ++slot) {
+        if (a.immediate[slot] != b.immediate[slot]) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < a.operandCount; ++index) {
+        if (!SameExpression(left, a.operands[index], right, b.operands[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Output의 고전 핀 연결을 UX11 전 모양(SurfaceFromShadingModel을 거쳐 Surface로)으로 바꾼다.
+bool MakePresetShape(GraphEnv& env, Allocator& allocator, Attempt& attempt) noexcept {
+    const nodegraph::GraphNode* output = FindType(env, attempt, "Material.Output");
+    auto type = env.names.TryIntern("Material.SurfaceFromShadingModel");
+    auto result = env.names.TryIntern("Result");
+    auto surfacePin = env.names.TryIntern("Surface");
+    auto lease = env.types.AcquireValueType(
+        GeneratedType<material::SurfaceFromShadingModelProperties>::Id(), TypeKind::Struct);
+    if (output == nullptr || !type || !result || !surfacePin || !lease) {
+        return false;
+    }
+
+    material::SurfaceFromShadingModelProperties properties;
+    properties.shadingModelOverride = attempt.traits.shadingModel;
+    auto record = SaveStructRecord(allocator, env.objects, env.access, lease.Value(), &properties);
+    const material::MaterialNodeDefinition* definition = env.nodes.Find(type.Value());
+    if (!record || definition == nullptr) {
+        return false;
+    }
+
+    const Guid outputId = output->id;
+    nodegraph::GraphNode surface(allocator);
+    surface.id = Guid{3, 4};
+    surface.type = type.Value();
+    surface.typeSchemaVersion = definition->schemaVersion;
+    nodegraph::Graph& graph = attempt.document.graphs[0];
+    for (nodegraph::GraphEdge& edge : graph.edges) {
+        if (edge.toNode == outputId) {
+            edge.toNode = surface.id;
+        }
+    }
+
+    nodegraph::GraphEdge edge;
+    edge.fromNode = surface.id;
+    edge.fromPin = result.Value();
+    edge.toNode = outputId;
+    edge.toPin = surfacePin.Value();
+    return surface.properties.bytes.TryAppend(record.Value().View()) &&
+           graph.nodes.TryPushBack(Move(surface)) && graph.edges.TryPushBack(edge);
+}
+
+} // namespace
+
+// 출력 칸마다 Material.Output의 같은 핀 하나로 바로 간다(UX11 — 다섯 영역 모두 변환 노드 없음).
+// 속성 집합과 개별 핀은 하나만 잇고 나머지는 경고다.
 TEST(UnrealExchange_MaterialGraphOutputs) {
     SystemAllocator allocator;
     {
@@ -995,72 +1145,287 @@ TEST(UnrealExchange_MaterialGraphOutputs) {
         ExchangeBundle bundle(allocator);
         REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
         const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
-        constexpr StringView FromConstant3 =
-            R"({"node": "MaterialExpressionConstant3Vector_0", "output": 0})";
-        constexpr StringView FromScalar =
-            R"({"node": "MaterialExpressionScalarParameter_0", "output": 0})";
+        for (const OutputLink& link : OutputLinks) {
+            // golden이 이은 두 칸(0·3)을 끊고 link만 잇는다. 같은 칸이면 앞의 편집이 이긴다.
+            const JsonEdit edits[] = {{link.path, FromScalar},
+                                      {"settings.ShadingModel", R"("MSM_FromMaterialExpression")"},
+                                      {"data.outputs.0.from", "null"},
+                                      {"data.outputs.0.mask", "null"},
+                                      {"data.outputs.3.from", "null"}};
+            Attempt attempt(allocator);
+            Run(env, allocator, golden, edits, attempt);
+            REQUIRE(attempt.error == ErrorCode::None);
+            CHECK(HasEdge(env, attempt, FindType(env, attempt, "Material.ScalarParameter"),
+                          "Result", FindType(env, attempt, "Material.Output"), link.pin));
+            CHECK(Main(attempt).nodes.Size() == 3 && Main(attempt).edges.Size() == 1);
+            CHECK(attempt.warnings.IsEmpty());
+        }
 
         const JsonEdit opacityMask[] = {{"data.outputs.8.from", FromConstant3},
                                         {"data.outputs.8.mask", "[1, 0, 0, 0]"}};
         Attempt opacity(allocator);
         Run(env, allocator, golden, opacityMask, opacity);
         REQUIRE(opacity.error == ErrorCode::None);
-        const nodegraph::GraphNode* mask = FindType(env, opacity, "Material.ComponentMask");
         CHECK(CountType(env, opacity, "Material.ComponentMask") == 1);
-        CHECK(HasEdge(env, opacity, mask, "Result", FindType(env, opacity, "Material.Output"),
-                      "Opacity"));
-        CHECK(HasEdge(env, opacity, mask, "Result",
-                      FindType(env, opacity, "Material.SurfaceFromShadingModel"), "Opacity"));
+        CHECK(HasEdge(env, opacity, FindType(env, opacity, "Material.ComponentMask"), "Result",
+                      FindType(env, opacity, "Material.Output"), "Opacity"));
 
-        const JsonEdit constants[] = {
-            {"data.outputs.0.from", "null"},
-            {"data.outputs.0.constant", R"({"R": 0.1, "G": 0.2, "B": 0.3, "A": 1})"},
-            {"data.outputs.3.constant", "0.25"},
-            {"data.outputs.10.constant", "1"}};
-        Attempt constant(allocator);
-        Run(env, allocator, golden, constants, constant);
-        REQUIRE(constant.error == ErrorCode::None);
-        const nodegraph::GraphNode* surface =
-            FindType(env, constant, "Material.SurfaceFromShadingModel");
-        CHECK(CountType(env, constant, "Material.Constant3") == 2);
-        CHECK(HasEdge(env, constant, FindType(env, constant, "Material.Constant"), "Result",
-                      surface, "Roughness"));
-        CHECK(!HasEdge(env, constant, FindType(env, constant, "Material.ScalarParameter"), "Result",
-                       surface, "Roughness"));
-        CHECK(CountType(env, constant, "Material.Constant") == 1 && constant.warnings.IsEmpty());
-
+        // ShadingModel 핀은 FromMaterialExpression일 때만 잇는다. Decal은 DefaultLit이라 아니다.
         const JsonEdit unlitPin[] = {{"settings.ShadingModel", R"("MSM_Unlit")"},
                                      {"data.outputs.26.from", FromScalar}};
         Attempt unlit(allocator);
         Run(env, allocator, golden, unlitPin, unlit);
         REQUIRE(unlit.error == ErrorCode::None);
-        CHECK(!HasEdge(env, unlit, FindType(env, unlit, "Material.ScalarParameter"), "Result",
-                       FindType(env, unlit, "Material.SurfaceFromShadingModel"), "ShadingModel"));
-        const JsonEdit expressionPin[] = {
+        CHECK(!HasEdgeInto(env, unlit, FindType(env, unlit, "Material.Output"), "ShadingModel"));
+        const JsonEdit decalPin[] = {{"settings.ShadingModel", R"("MSM_FromMaterialExpression")"},
+                                     {"settings.MaterialDomain", R"("MD_DeferredDecal")"},
+                                     {"data.outputs.26.from", FromScalar}};
+        Attempt decal(allocator);
+        Run(env, allocator, golden, decalPin, decal);
+        REQUIRE(decal.error == ErrorCode::None);
+        CHECK(!HasEdgeInto(env, decal, FindType(env, decal, "Material.Output"), "ShadingModel"));
+
+        // 영역이 읽지 않는 칸(PostProcess의 BaseColor)도 그대로 잇고, 번역이 경고하며 버린다.
+        struct DomainCase {
+            StringView domain;
+            StringView blend;
+        };
+        constexpr DomainCase Domains[] = {{R"("MD_PostProcess")", R"("BLEND_Opaque")"},
+                                          {R"("MD_LightFunction")", R"("BLEND_Opaque")"},
+                                          {R"("MD_UI")", R"("BLEND_Opaque")"},
+                                          {R"("MD_Volume")", R"("BLEND_Additive")"},
+                                          {R"("MD_DeferredDecal")", R"("BLEND_Translucent")"}};
+        for (const DomainCase& item : Domains) {
+            const JsonEdit edits[] = {{"settings.MaterialDomain", item.domain},
+                                      {"settings.BlendMode", item.blend},
+                                      {"data.outputs.7.from", FromConstant3}};
+            Attempt attempt(allocator);
+            Run(env, allocator, golden, edits, attempt);
+            REQUIRE(attempt.error == ErrorCode::None);
+            const nodegraph::GraphNode* output = FindType(env, attempt, "Material.Output");
+            CHECK(HasEdgeInto(env, attempt, output, "BaseColor") &&
+                  HasEdgeInto(env, attempt, output, "Roughness") &&
+                  HasEdgeInto(env, attempt, output, "EmissiveColor"));
+            CHECK(Main(attempt).nodes.Size() == 3 && attempt.warnings.IsEmpty());
+            material::MaterialTranslation translation(allocator);
+            CHECK(TranslateAttempt(env, allocator, attempt, translation));
+        }
+
+        // 속성 집합이면 개별 핀은 경고하고 버린다.
+        const JsonEdit attributeSet[] = {{"settings.bUseMaterialAttributes", "true"}};
+        Attempt attributes(allocator);
+        Run(env, allocator, golden, attributeSet, attributes);
+        REQUIRE(attributes.error == ErrorCode::None);
+        CHECK(Main(attributes).edges.IsEmpty());
+        CHECK(CountWarningKey(attributes, AssetDiagnosticCode::UnsupportedSetting, "BaseColor") ==
+              1);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// UseConstant 값(UX11): Output의 핀 값이 되고 노드·간선은 없다. 상수가 연결보다 우선이고, 핀 폭에
+// 맞추며, 기본값과 같으면 쓰지 않고, 값을 받지 않는 핀의 상수는 버린다.
+TEST(UnrealExchange_MaterialGraphOutputConstants) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
+        const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
+        const JsonEdit constants[] = {
+            {"data.outputs.0.constant", R"({"R": 0.5, "G": 0.25, "B": 0.125, "A": 1})"},
+            {"data.outputs.1.constant", "0"},
+            {"data.outputs.3.constant", "0.25"},
+            {"data.outputs.5.constant", R"({"X": 0, "Y": 1, "Z": 0})"},
+            {"data.outputs.16.constant", "1.5"}};
+        Attempt constant(allocator);
+        Run(env, allocator, golden, constants, constant);
+        REQUIRE(constant.error == ErrorCode::None);
+        CHECK(constant.warnings.IsEmpty() && Main(constant).edges.IsEmpty());
+        CHECK(CountType(env, constant, "Material.Constant") == 0 &&
+              CountType(env, constant, "Material.Constant3") == 1);
+        CHECK(
+            SameValue(OutputValue(env, allocator, constant, "BaseColor"), 3, 0.5f, 0.25f, 0.125f));
+        CHECK(SameValue(OutputValue(env, allocator, constant, "Roughness"), 1, 0.25f));
+        CHECK(SameValue(OutputValue(env, allocator, constant, "Normal"), 3, 0.0f, 1.0f, 0.0f));
+        // Refraction은 UE에서 수 하나다. Rocks 핀은 세 성분이라 번역이 넓힌다.
+        CHECK(SameValue(OutputValue(env, allocator, constant, "Refraction"), 1, 1.5f));
+        const nodegraph::GraphNode* output = FindType(env, constant, "Material.Output");
+        REQUIRE(output != nullptr);
+        CHECK(output->inputDefaults.Size() == 4);
+        CHECK(SchemaClean(env, allocator, constant));
+        material::MaterialTranslation translation(allocator);
+        CHECK(TranslateAttempt(env, allocator, constant, translation));
+
+        // 값을 받지 않는 핀: 상수만 있으면 아무것도 쓰지 않고, 연결이 있으면 연결을 쓴다.
+        const JsonEdit ignoredEdit[] = {{"data.outputs.4.constant", "1"},
+                                        {"data.outputs.10.constant", R"({"X": 1, "Y": 1, "Z": 1})"},
+                                        {"data.outputs.11.constant", "1"},
+                                        {"data.outputs.17.constant", R"({"X": 1, "Y": 1})"},
+                                        {"data.outputs.25.from", FromScalar},
+                                        {"data.outputs.25.constant", "1"}};
+        Attempt ignored(allocator);
+        Run(env, allocator, golden, ignoredEdit, ignored);
+        REQUIRE(ignored.error == ErrorCode::None);
+        output = FindType(env, ignored, "Material.Output");
+        REQUIRE(output != nullptr);
+        CHECK(output->inputDefaults.IsEmpty() && ignored.warnings.IsEmpty());
+        CHECK(HasEdgeInto(env, ignored, output, "PixelDepthOffset"));
+
+        // TwoSidedFoliage는 비어 있는 SubsurfaceColor가 검정이다(UE — 핀 기본값은 흰색). 명시 값과
+        // 연결은 그대로고, 그래프가 shading model을 고르면 UE가 모은 집합을 본다.
+        const JsonEdit foliageEdit[] = {{"settings.ShadingModel", R"("MSM_TwoSidedFoliage")"}};
+        const JsonEdit foliageWhite[] = {
+            foliageEdit[0], {"data.outputs.12.constant", R"({"R": 1, "G": 1, "B": 1, "A": 1})"}};
+        const JsonEdit foliageLinked[] = {foliageEdit[0], {"data.outputs.12.from", FromConstant3}};
+        const JsonEdit foliageDecal[] = {foliageEdit[0],
+                                         {"settings.MaterialDomain", R"("MD_DeferredDecal")"}};
+        const JsonEdit mixedModels[] = {
             {"settings.ShadingModel", R"("MSM_FromMaterialExpression")"},
-            {"data.outputs.26.from", FromScalar}};
-        Attempt expression(allocator);
-        Run(env, allocator, golden, expressionPin, expression);
-        REQUIRE(expression.error == ErrorCode::None);
-        CHECK(HasEdge(env, expression, FindType(env, expression, "Material.ScalarParameter"),
-                      "Result", FindType(env, expression, "Material.SurfaceFromShadingModel"),
-                      "ShadingModel"));
+            {"settings.ShadingModels.ShadingModelField", "66"}};
+        const JsonEdit otherModels[] = {mixedModels[0],
+                                        {"settings.ShadingModels.ShadingModelField", "6"}};
+        struct FoliageCase {
+            Span<const JsonEdit> edits;
+            bool black;
+        };
+        const FoliageCase foliageCases[] = {{foliageEdit, true},    {foliageWhite, false},
+                                            {foliageLinked, false}, {foliageDecal, false},
+                                            {mixedModels, true},    {otherModels, false}};
+        for (const FoliageCase& item : foliageCases) {
+            Attempt foliage(allocator);
+            Run(env, allocator, golden, item.edits, foliage);
+            REQUIRE(foliage.error == ErrorCode::None);
+            CHECK(SameValue(OutputValue(env, allocator, foliage, "SubsurfaceColor"),
+                            item.black ? 3 : 0, 0.0f));
+        }
 
-        const JsonEdit postEdit[] = {{"settings.MaterialDomain", R"("MD_PostProcess")"},
-                                     {"data.outputs.7.from", FromConstant3}};
-        Attempt post(allocator);
-        Run(env, allocator, golden, postEdit, post);
-        REQUIRE(post.error == ErrorCode::None);
-        CHECK(CountType(env, post, "Material.SurfaceFromShadingModel") == 0);
-        CHECK(HasEdge(env, post, FindType(env, post, "Material.Constant3"), "Result",
-                      FindType(env, post, "Material.SurfacePostProcess"), "Color"));
+        // 폭이 맞지 않는 모양은 경고하고 버린다.
+        const JsonEdit malformedEdit[] = {{"data.outputs.0.constant", "[1, 2]"},
+                                          {"data.outputs.1.constant", "[1, 2, 3]"},
+                                          {"data.outputs.2.constant", R"("half")"}};
+        Attempt malformed(allocator);
+        Run(env, allocator, golden, malformedEdit, malformed);
+        REQUIRE(malformed.error == ErrorCode::None);
+        output = FindType(env, malformed, "Material.Output");
+        REQUIRE(output != nullptr);
+        CHECK(output->inputDefaults.IsEmpty());
+        CHECK(CountWarnings(malformed, AssetDiagnosticCode::UnsupportedSetting) == 3);
 
-        const JsonEdit volumeEdit[] = {{"settings.MaterialDomain", R"("MD_Volume")"}};
-        Attempt volume(allocator);
-        Run(env, allocator, golden, volumeEdit, volume);
-        REQUIRE(volume.error == ErrorCode::None);
-        CHECK(HasEdge(env, volume, FindType(env, volume, "Material.Constant3"), "Result",
-                      FindType(env, volume, "Material.SurfaceVolumetricFogCloud"), "Albedo"));
+        // 상수는 연결이 아니다: decal은 이은 속성만 쓴다(UE).
+        const JsonEdit decalLinks[] = {{"settings.MaterialDomain", R"("MD_DeferredDecal")"},
+                                       {"settings.BlendMode", R"("BLEND_Translucent")"},
+                                       {"data.outputs.3.from", "null"}};
+        const JsonEdit decalConstants[] = {
+            decalLinks[0],
+            decalLinks[1],
+            decalLinks[2],
+            {"data.outputs.0.constant", R"({"R": 1, "G": 0, "B": 0, "A": 1})"}};
+        Attempt linkedDecal(allocator);
+        Run(env, allocator, golden, decalLinks, linkedDecal);
+        material::MaterialTranslation linkedOut(allocator);
+        REQUIRE(linkedDecal.error == ErrorCode::None &&
+                TranslateAttempt(env, allocator, linkedDecal, linkedOut));
+        CHECK(linkedOut.decalWrites == material::MaterialDecalWriteBaseColor);
+        Attempt constantDecal(allocator);
+        Run(env, allocator, golden, decalConstants, constantDecal);
+        material::MaterialTranslation constantOut(allocator);
+        REQUIRE(constantDecal.error == ErrorCode::None &&
+                TranslateAttempt(env, allocator, constantDecal, constantOut));
+        CHECK(constantOut.decalWrites == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// golden의 번역 결과는 UX11 전 모양(SurfaceFromShadingModel)과 같다. 값을 받는 핀의 테이블 판정은
+// 머티리얼 쪽 valueEditable과 같다.
+TEST(UnrealExchange_MaterialGraphOutputsMatchPreset) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
+        const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
+        // 연결 없는 칸의 기본값까지 같아야 하므로 식을 끝까지 견준다. TwoSidedFoliage는
+        // SubsurfaceColor 기본값이 다른 shading model이다(UE — 검정).
+        for (const StringView model :
+             {StringView(R"("MSM_DefaultLit")"), StringView(R"("MSM_TwoSidedFoliage")"),
+              StringView(R"("MSM_ClearCoat")"), StringView(R"("MSM_Unlit")")}) {
+            const JsonEdit edits[] = {{"settings.ShadingModel", model},
+                                      {"data.outputs.7.from", FromConstant3},
+                                      {"data.outputs.0.from", "null"},
+                                      {"data.outputs.0.mask", "null"},
+                                      {"data.outputs.3.from", "null"}};
+            constexpr usize SharedEditCount = 2;
+            const Span<const JsonEdit> all(edits, sizeof(edits) / sizeof(edits[0]));
+            const Span<const JsonEdit> shared(edits, SharedEditCount);
+            // Unlit의 BaseColor·Roughness 핀은 비활성이라 이어도 기본값이다(UE Material.cpp:
+            // 7992–7999). 옛 모양은 연결을 썼으므로 golden이 이은 두 칸을 끊은 것과 견준다.
+            const bool unlit = model == StringView(R"("MSM_Unlit")");
+            Attempt pins(allocator);
+            Attempt preset(allocator);
+            Run(env, allocator, golden, shared, pins);
+            Run(env, allocator, golden, unlit ? all : shared, preset);
+            REQUIRE(pins.error == ErrorCode::None && preset.error == ErrorCode::None);
+            REQUIRE(MakePresetShape(env, allocator, preset));
+            material::MaterialTranslation fromPins(allocator);
+            material::MaterialTranslation fromPreset(allocator);
+            REQUIRE(TranslateAttempt(env, allocator, pins, fromPins) &&
+                    TranslateAttempt(env, allocator, preset, fromPreset));
+            CHECK(fromPins.shadingModels == fromPreset.shadingModels);
+            const auto left = fromPins.module.Results();
+            const auto right = fromPreset.module.Results();
+            // subsurface 모델의 Opacity 핀은 고전 갈래에서만 활성이다(UE Material.cpp:8012–8081).
+            // 불투명이면 Surface를 거친 쪽에는 그 결과가 없다.
+            const bool opacityPin = model == StringView(R"("MSM_TwoSidedFoliage")");
+            CHECK(left.Size() == right.Size() + (opacityPin ? 1 : 0));
+            usize opacities = 0;
+            for (const auto& actual : left) {
+                opacities += actual.entry == material::IrEntry::Opacity ? 1 : 0;
+            }
+
+            CHECK(opacities == (opacityPin ? 1 : 0));
+            for (const auto& expected : right) {
+                usize matched = 0;
+                for (const auto& actual : left) {
+                    if (actual.entry == expected.entry && actual.slot == expected.slot) {
+                        matched +=
+                            SameExpression(fromPins, actual.value, fromPreset, expected.value) ? 1
+                                                                                               : 0;
+                    }
+                }
+
+                if (matched != 1) {
+                    printf("    %.*s: result entry %u slot %.*s differs\n",
+                           static_cast<int>(model.ByteCount()), model.Data(),
+                           static_cast<uint32>(expected.entry),
+                           static_cast<int>(expected.slot.ByteCount()), expected.slot.Data());
+                }
+
+                CHECK(matched == 1);
+            }
+        }
+
+        // 값을 받는 핀에만 상수가 남는다.
+        for (const OutputLink& link : OutputLinks) {
+            const auto pin = material::FindMaterialOutputPin(link.pin);
+            REQUIRE(pin.HasValue());
+            StringBuilder<64> path(allocator);
+            REQUIRE(path.TryAppendFormat(
+                "{}constant",
+                link.path.SliceBytes(0, link.path.ByteCount() - StringView("from").ByteCount())));
+            const JsonEdit edits[] = {{"settings.ShadingModel", R"("MSM_FromMaterialExpression")"},
+                                      {path.View(), "7"}};
+            Attempt attempt(allocator);
+            Run(env, allocator, golden, edits, attempt);
+            REQUIRE(attempt.error == ErrorCode::None);
+            const bool stored = OutputValue(env, allocator, attempt, link.pin).componentCount != 0;
+            CHECK(stored == material::MaterialOutputPinInfoOf(pin.Value()).valueEditable);
+        }
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -1262,9 +1627,9 @@ TEST(UnrealExchange_MaterialGraphSubgraphs) {
         CHECK(CountIn(env, main, "Graph.Reroute") == 0 && CountIn(env, sub, "Graph.Reroute") == 0);
         CHECK(CountIn(env, main, "Material.Multiply") == 0);
         const nodegraph::GraphNode* constant = NodeIn(env, main, "Material.Constant3");
-        const nodegraph::GraphNode* surface = NodeIn(env, main, "Material.SurfaceFromShadingModel");
+        const nodegraph::GraphNode* output = NodeIn(env, main, "Material.Output");
         CHECK(EdgeIn(env, main, constant, "Result", collapsed, "Pin 1"));
-        CHECK(EdgeIn(env, main, collapsed, "Pin 1_2", surface, "BaseColor"));
+        CHECK(EdgeIn(env, main, collapsed, "Pin 1_2", output, "BaseColor"));
         const nodegraph::GraphNode* boundaryIn = NodeIn(env, sub, "Graph.Input");
         const nodegraph::GraphNode* boundaryOut = NodeIn(env, sub, "Graph.Output");
         const nodegraph::GraphNode* multiply = NodeIn(env, sub, "Material.Multiply");
@@ -1274,7 +1639,7 @@ TEST(UnrealExchange_MaterialGraphSubgraphs) {
         // RI1은 빈 입력에서 끝나므로 B는 미연결이다(UE GetTracedInput).
         CHECK(!EdgeIn(env, sub, boundaryIn, "Pin 2", multiply, "B"));
         CHECK(EdgeIn(env, sub, multiply, "Result", boundaryOut, "Pin 1_2"));
-        CHECK(sub->edges.Size() == 3 && main->edges.Size() == 3);
+        CHECK(sub->edges.Size() == 3 && main->edges.Size() == 2);
         const nodegraph::GraphLayout* subLayout = LayoutFor(one, sub);
         const nodegraph::GraphLayout* mainLayout = LayoutFor(one, main);
         REQUIRE(subLayout != nullptr && mainLayout != nullptr);
@@ -1322,8 +1687,7 @@ TEST(UnrealExchange_MaterialGraphSubgraphs) {
         const nodegraph::Graph* emptyGraph = GraphOwnedBy(nested, empty->id);
         REQUIRE(innerGraph != nullptr && emptyGraph != nullptr);
         CHECK(EdgeIn(env, top, NodeIn(env, top, "Material.Constant3"), "Result", outer, "In"));
-        CHECK(EdgeIn(env, top, outer, "Out", NodeIn(env, top, "Material.SurfaceFromShadingModel"),
-                     "BaseColor"));
+        CHECK(EdgeIn(env, top, outer, "Out", NodeIn(env, top, "Material.Output"), "BaseColor"));
         CHECK(EdgeIn(env, outerGraph, NodeIn(env, outerGraph, "Graph.Input"), "In", inner, "A"));
         CHECK(EdgeIn(env, outerGraph, inner, "B", NodeIn(env, outerGraph, "Graph.Output"), "Out"));
         CHECK(EdgeIn(env, innerGraph, NodeIn(env, innerGraph, "Graph.Input"), "A",

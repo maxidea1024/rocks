@@ -42,10 +42,10 @@ struct ShadowCacheCopyRecord {
     uint32* failures = nullptr;
 };
 
-// 그 종류의 캐시 설정이 켜졌는가다(local은 cacheWholeScene, CSM 단은 csmCaching, VoxelSun은
-// 캐시하지 않는다 — 36.6e절 BW5e).
+// 그 종류의 캐시 설정이 켜졌는가다(local은 cacheWholeScene, CSM 단은 csmCaching, VoxelSun과 물체별
+// 그림자는 캐시하지 않는다 — 36.6e절 BW5e·53.3절).
 bool ShadowCacheKindEnabled(const ShadowCacheSettings& settings, ShadowViewKind kind) noexcept {
-    if (kind == ShadowViewKind::VoxelSun) {
+    if (kind == ShadowViewKind::VoxelSun || kind == ShadowViewKind::Object) {
         return false;
     }
 
@@ -142,7 +142,7 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
     const uint64 budget = static_cast<uint64>(settings.wholeSceneCacheMb) * ShadowCacheBytesPerMib;
     for (usize index = 0; index < viewCount; ++index) {
         const ShadowViewSetup& setup = frame.views[index];
-        if (!setup.placed) {
+        if (!setup.placed || setup.group != 0 || !ShadowCacheKindEnabled(settings, setup.kind)) {
             continue;
         }
 

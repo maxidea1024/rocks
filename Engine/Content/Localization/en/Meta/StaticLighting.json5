@@ -8,6 +8,10 @@
       "source": "Checksum",
       "context": "rocks::LevelLightingData::checksum DisplayName"
     },
+    "09485f37-521e-b396-d515-2a517324816f": {
+      "source": "Owner",
+      "context": "rocks::LightmapInstanceEntry::owner DisplayName"
+    },
     "10249918-ae83-a006-e52b-0d5a215fade9": {
       "source": "Volume Lightmap Layer",
       "context": "rocks::VolumeLightmapLayer DisplayName"
@@ -55,6 +59,10 @@
     "367aef14-ebb4-12d4-fe49-f729f6f6cd37": {
       "source": "Pixel Format",
       "context": "rocks::VolumeLightmapLayer::pixelFormat DisplayName"
+    },
+    "3a33506c-520f-8416-5804-6eaff61420e2": {
+      "source": "Owner Is Placement",
+      "context": "rocks::LightmapInstanceEntry::ownerIsPlacement DisplayName"
     },
     "3b80626b-21c2-5d88-d01f-17ecfceab86b": {
       "source": "Size Y",
@@ -179,6 +187,10 @@
     "8f6601f5-35da-401d-1709-f6b5d92dbff7": {
       "source": "Lightmap Atlas",
       "context": "rocks::LightmapAtlas DisplayName"
+    },
+    "909758ed-2186-b478-e7cd-4b4cf86d4765": {
+      "source": "Bake Fingerprint",
+      "context": "rocks::LevelLightingData::bakeFingerprint DisplayName"
     },
     "91503efc-219c-4e7d-00a4-7affffd95d9e": {
       "source": "Ambient Vector",

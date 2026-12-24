@@ -83,19 +83,22 @@ internal static partial class MetaTests
             Verify.Equal(0, exit, probe.LastStdErr);
             string header = probe.Header;
             Verify.Contains("struct ShaderParameterStruct<::probe::PassParameters>", header, "trait specialization");
-            Verify.Contains("{\"rocksPadding0\", ShaderParameterType::Float, 76, 0}", header, "float padding after a 3-component vector");
-            Verify.Contains("{\"rocksPadding1\", ShaderParameterType::Float, 84, 0}", header, "gaps the D3D packing could fill are padded");
-            Verify.Contains("{\"rocksPadding4\", ShaderParameterType::Int, 108, 0}", header, "int padding keeps the slot base type");
+            Verify.Contains("{\"rocksPadding0_PassParameters\", ShaderParameterType::Float, 76, 0}", header, "float padding after a 3-component vector");
+            Verify.Contains("{\"rocksPadding1_PassParameters\", ShaderParameterType::Float, 84, 0}", header, "gaps the D3D packing could fill are padded");
+            Verify.Contains("{\"rocksPadding4_PassParameters\", ShaderParameterType::Int, 108, 0}", header, "int padding keeps the slot base type");
             Verify.Contains("{\"values\", ShaderParameterType::Float4, 128, 2}", header, "array element count");
             Verify.Contains("{\"inner\", ShaderParameterType::Struct, 160, 0, &ShaderParameterStruct<::probe::Inner>::Layout}", header, "nested struct link");
             Verify.Contains("ROCKS_OFFSET_OF(::probe::PassParameters, exposure) == 80", header, "offset static_assert");
             Verify.Contains("\"probe::PassParameters\", \"/Engine/Generated/Probe/PassParameters.rsh\"", header, "identity and virtual path");
             Verify.That(!header.Contains("Default", StringComparison.Ordinal), "static members are not parameters");
             string pass = probe.Shader("PassParameters");
-            Verify.Contains("cbuffer Pass {\n    float4x4 transform;\n    float3 tint;\n    float rocksPadding0;\n    float exposure;\n", pass, "cbuffer members");
+            Verify.Contains("cbuffer Pass {\n    float4x4 transform;\n    float3 tint;\n    float rocksPadding0_PassParameters;\n    float exposure;\n", pass, "cbuffer members");
             Verify.Contains("#ifndef ROCKS_SHADER_STRUCT_Inner\n#define ROCKS_SHADER_STRUCT_Inner\nstruct Inner {\n", pass, "nested struct definition");
             Verify.Contains("    Inner inner;\n};\n", pass, "nested member");
             Verify.Contains("ROCKS_ROOT_CONSTANTS(DrawParameters, Draw);", probe.Shader("DrawParameters"), "root constants declaration");
+            // cbuffer 멤버는 전역 이름이므로 두 구조체의 padding 이름이 서로 달라야 한 셰이더가 둘 다 포함할 수 있다.
+            Verify.Contains("float rocksPadding0_Inner;", pass, "padding names carry the struct name");
+            Verify.That(!pass.Contains("rocksPadding0;", StringComparison.Ordinal), "padding names without the struct name collide");
             // 소스를 나눠 쓰는 모듈은 다른 모듈 이름의 경로를 쓴다. 이름은 식별자여야 한다.
             const string Shared = "ROCKS_SHADER_PARAMETERS()\nstruct alignas(16) Shared {\nShaderFloat4 value;\n};\n";
             Verify.Equal(0, await probe.RunAsync(Shared, virtualModule: "Origin"), probe.LastStdErr);

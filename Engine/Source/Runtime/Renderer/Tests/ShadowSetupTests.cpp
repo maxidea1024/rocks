@@ -153,7 +153,8 @@ TEST(ShadowSetup_CsmSplitsMatchUe) {
     CHECK(render::ComputeCsmCascades(view, none, settings, cascades) == 0);
 }
 
-// 구름이 마지막 단을 읽으면(castShadowsOnClouds·atmosphereSampleLightShadowmap) 마지막 단의 구는
+// 구름·대기가 마지막 단을 읽으면(castShadowsOnClouds나 castShadowsOnAtmosphere(53.6절)와
+// atmosphereSampleLightShadowmap) 마지막 단의 구는
 // 첫 단 near부터 잡는다(UE DirectionalLightComponent.cpp:996–1008 — Renderer 44.5d절 VC4b2): 단
 // 하나 (near부터 거리까지)의 구와 같다. split·fade 값과 다른 단은 그대로이고, 설정을 끄면 확장하지
 // 않는다. 좁은 FOV(20°) view라 마지막 단만의 구가 카메라 쪽을 담지 못해 확장한 구가 더 크다(넓은
@@ -194,10 +195,18 @@ TEST(ShadowSetup_CloudCascadeNearOverride) {
           extended[3].radius == whole[0].radius);
     CHECK(extended[3].radius > plain[3].radius);
 
+    RenderLightDesc atmosphere = sun;
+    atmosphere.castShadowsOnAtmosphere = true;
+    CsmCascade sky[render::MaxShadowCascades];
+    REQUIRE(render::ComputeCsmCascades(view, atmosphere, settings, sky) == 4);
+    CHECK(sky[3].center == extended[3].center && sky[3].radius == extended[3].radius);
+
     ShadowSettings off;
     off.atmosphereSampleLightShadowmap = false;
     CsmCascade disabled[render::MaxShadowCascades];
     REQUIRE(render::ComputeCsmCascades(view, clouds, off, disabled) == 4);
+    CHECK(disabled[3].center == plain[3].center && disabled[3].radius == plain[3].radius);
+    REQUIRE(render::ComputeCsmCascades(view, atmosphere, off, disabled) == 4);
     CHECK(disabled[3].center == plain[3].center && disabled[3].radius == plain[3].radius);
 }
 

@@ -66,7 +66,12 @@ Result<void> AudioEngineSubsystem::PushModulationCommand(
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    return current_->modulationCommands.TryPushBack(command);
+    if (auto pushed = current_->modulationCommands.TryPushBack(command); !pushed) {
+        return pushed;
+    }
+
+    ++modulation_->pushedCommands;
+    return Result<void>::Success();
 }
 
 Result<void> AudioEngineSubsystem::ActivateControlMix(const ControlMixRef& mix) noexcept {
@@ -369,6 +374,16 @@ bool AudioEngineSubsystem::IsControlMixActive(uint64 mixKey) const noexcept {
     return false;
 }
 
+bool AudioEngineSubsystem::AreControlMixesSettled() const noexcept {
+    // 끝난 엔진의 묶음은 돌아오지 않는다.
+    if (modulation_ == nullptr || control_ == nullptr || drained_) {
+        return true;
+    }
+
+    return modulation_->appliedCommands == modulation_->pushedCommands &&
+           lastControlStats_.movingControlMixes == 0;
+}
+
 Optional<float> AudioEngineSubsystem::ControlValue(uint64 modulatorKey) const noexcept {
     if (modulation_ == nullptr) {
         return {};
@@ -443,6 +458,87 @@ Result<void> AudioEngineSubsystem::ReleaseControlModulator(uint64 modulatorKey) 
         }
 
         return Result<void>::Success();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void>
+AudioEngineSubsystem::UpdateControlModulator(const ControlModulatorRef& modulator) noexcept {
+    if (!modulator) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateControlModulatorData(*modulator); !valid) {
+        return valid;
+    }
+
+    engine_audio_detail::ModulationCommand command;
+    command.type = engine_audio_detail::ModulationCommandType::UpdateModulator;
+    command.modulator = modulator;
+    return PushModulationCommand(command);
+}
+
+Result<void>
+AudioEngineSubsystem::OverrideControlModulator(const ControlModulatorRef& modulator) noexcept {
+    if (!modulator) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateControlModulatorData(*modulator); !valid) {
+        return valid;
+    }
+
+    if (auto started = StartModulationState(); !started) {
+        return started;
+    }
+
+    uint64* slot = nullptr;
+    for (uint64& key : modulation_->overrides) {
+        if (key == modulator->key) {
+            slot = &key;
+            break;
+        }
+
+        if (key == 0 && slot == nullptr) {
+            slot = &key;
+        }
+    }
+
+    if (slot == nullptr) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    engine_audio_detail::ModulationCommand command;
+    command.type = engine_audio_detail::ModulationCommandType::OverrideModulator;
+    command.modulator = modulator;
+    if (auto pushed = PushModulationCommand(command); !pushed) {
+        return pushed;
+    }
+
+    *slot = modulator->key;
+    return Result<void>::Success();
+}
+
+Result<void> AudioEngineSubsystem::ClearControlModulatorOverride(uint64 modulatorKey) noexcept {
+    if (modulation_ == nullptr || modulatorKey == 0) {
+        return Result<void>::Success();
+    }
+
+    for (uint64& key : modulation_->overrides) {
+        if (key != modulatorKey) {
+            continue;
+        }
+
+        engine_audio_detail::ModulationCommand command;
+        command.type = engine_audio_detail::ModulationCommandType::ClearModulatorOverride;
+        command.key = modulatorKey;
+        if (auto pushed = PushModulationCommand(command); !pushed) {
+            return pushed;
+        }
+
+        key = 0;
+        break;
     }
 
     return Result<void>::Success();
@@ -529,6 +625,7 @@ void AudioEngineSubsystem::CollectModulation(ControlBatch& batch) noexcept {
         return;
     }
 
+    modulation_->appliedCommands += batch.modulationCommands.Size();
     // 조회 값은 최신 묶음으로 바꾼다(묶음이 채운 것만 — 채우지 않은 묶음은 없다).
     modulation_->values.Clear();
     for (const engine_audio_detail::ModulationValueRecord& record : batch.modulationValues) {
@@ -571,6 +668,29 @@ void AudioEngineSubsystem::CollectModulation(ControlBatch& batch) noexcept {
             }
         }
     }
+}
+
+uint32 AudioEngineSubsystem::ModulatorCount() const noexcept {
+    return modulation_ != nullptr ? static_cast<uint32>(modulation_->values.Size()) : 0;
+}
+
+AudioModulatorSnapshot AudioEngineSubsystem::ModulatorAt(uint32 index) const noexcept {
+    AudioModulatorSnapshot snapshot;
+    if (index >= ModulatorCount()) {
+        return snapshot;
+    }
+
+    const engine_audio_detail::ModulationValueRecord& record = modulation_->values[index];
+    snapshot.key = record.key;
+    snapshot.value = record.value;
+    for (const ControlModulatorRef& known : modulation_->names) {
+        if (known->key == record.key) {
+            snapshot.modulator = known;
+            break;
+        }
+    }
+
+    return snapshot;
 }
 
 Result<void> AudioEngineSubsystem::DescribeModulation(StringBuilderBase& out) const noexcept {

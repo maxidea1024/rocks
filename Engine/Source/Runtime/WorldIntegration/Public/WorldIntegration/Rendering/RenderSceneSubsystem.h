@@ -25,6 +25,8 @@
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
+#include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
+#include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 
 namespace rocks {
 
@@ -135,6 +137,12 @@ public:
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
     // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
+    // 다음 변환 갱신에서 이전 변환을 현재 변환으로 둔다(velocity 0 — Docs/Design/Renderer 53.4절).
+    // 변환 마커도 함께 세운다. 렌더러가 받아들일 때까지 남는다.
+    void ResetSceneVelocity(RenderPrimitiveId primitive) noexcept;
+    // 정적 메시의 RenderLod가 바뀌었을 수 있다고 알린다. 다음 Prepare가 새 LOD를 준비한다.
+    // skinned는 프레임마다 보므로 부르지 않아도 된다. 모르는 id는 무동작이다.
+    void MarkLodDirty(RenderPrimitiveId primitive) noexcept;
 
     // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
     // component의 선택 표시를 정한다(선택 깊이·외곽선). 표시는 컴포넌트 handle 테이블에 남아
@@ -199,11 +207,26 @@ public:
     Result<void> RequestSparseVolumeTexture(AssetId svt, uint32 instanceKey, float frameRate,
                                             float frame, float mip, uint8 flags) noexcept;
 
+    // 이번 프레임 view들을 다음 Prepare가 쓸 스트리밍 view로 둔다(47.5g절 6 — UE 스트리밍 관리자가
+    // 앞 프레임 view를 쓴다). 연결이 BuildFrame에서 view를 채운 뒤 부른다. view가 없는 프레임은 빈
+    // 목록이다(가장 거친 mip을 요청한다). 오류: 할당 실패(목록은 비어 있다).
+    Result<void> SetStreamingViews(Span<const render::ViewDesc> views) noexcept;
+
     // --- 광원(RenderLightScene — 광원 컴포넌트가 부른다) ---
     Result<SlotHandle> AddLight(ObjectHandle component) noexcept override;
     void RemoveLight(SlotHandle light) noexcept override;
     void MarkLightTransformDirty(SlotHandle light) noexcept override;
     void MarkLightValuesDirty(SlotHandle light) noexcept override;
+    void RefreshReflectionCapture(SlotHandle capture, bool immediate,
+                                  bool smoothBlend) noexcept override;
+
+    // 장면의 반사 capture를 모두 다시 찍게 한다(Renderer 53.9절 — UE Build Reflection Captures).
+    // 메시나 조명을 바꾼 뒤 에디터 명령이 부른다. 인자는 ReflectionCaptureComponent::
+    // RefreshCapture와 같다.
+    //
+    // 사용 예(에디터 명령):
+    //   scene->RefreshReflectionCaptures();
+    void RefreshReflectionCaptures(bool immediate = false, bool smoothBlend = false) noexcept;
 
     // --- 지형(RenderTerrainScene — 지형 component가 부른다, Renderer 45.2.1절 TNR1) ---
     // 머티리얼은 에셋이나 런타임 머티리얼이다(지형 14.4.2절 TNR1c2). 머티리얼이 모두 정해진
@@ -235,6 +258,8 @@ public:
 
     // AddTexture가 돌려준 handle의 lane 텍스처다(놓았거나 모르는 handle이면 비어 있다).
     Optional<render::RenderHandle> FindTerrainTexture(SlotHandle texture) const noexcept;
+    // 같은 텍스처의 크기다(놓았거나 모르는 handle이면 (0, 0, 0)).
+    render::RenderTextureExtent TerrainTextureExtent(SlotHandle texture) const noexcept;
 
     // --- 연결(RenderSceneConnection이 부른다) ---
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
@@ -245,7 +270,9 @@ public:
     // - World line batcher(LineBatchSubsystem — 없으면 빈 값, Renderer 39.5d절 RS13d1): 깊이
     // 그룹마다
     //   집합 하나, 수집은 ROCKS_DEBUG_DRAWING이면 Debug, 아니면 Normal(UE line batch proxy 규칙).
-    //   복사한 뒤 일시 batcher를 비운다(LineBatchSubsystem::FlushTransient).
+    //   복사한 뒤 일시 batcher를 비운다(LineBatchSubsystem::FlushTransient). 디버그 그리기
+    //   공급자(DebugDrawSource)는 읽기 직전에 view의 카메라 위치로 부른다(view가 null이면 부르지
+    //   않는다).
     // - 보이는 시각화 컴포넌트(39.5e절 RS13d2): World 깊이 그룹 집합 하나, 수집은 게임·Tryout
     // World면
     //   Normal, 아니면 Editor. view(없으면 null — 화면 크기 배율 1)는 이 World의 view다.
@@ -296,16 +323,12 @@ private:
         Live
     };
 
-    struct Primitive {
-        explicit Primitive(Allocator& allocator) noexcept
+    // 프리미티브가 잡은 렌더 메시와 section 머티리얼이다.
+    struct PrimitiveUses {
+        explicit PrimitiveUses(Allocator& allocator) noexcept
             : materials(allocator), materialIds(allocator) {
         }
 
-        PrimitiveState state = PrimitiveState::Free;
-        uint32 generation = 0;
-        ObjectHandle component{};
-        // 정적·skinned 컴포넌트다(38.5d절 RS12d2 — AddPrimitive가 정한다).
-        RenderMeshKind kind = RenderMeshKind::Static;
         RenderMeshKey mesh{};
         bool meshUsed = false;
         render::RenderMeshId meshId;
@@ -313,11 +336,31 @@ private:
         bool materialsUsed = false;
         Array<SceneMaterialRef> materials;
         Array<render::RenderMaterialId> materialIds;
+    };
+
+    struct Primitive : PrimitiveUses {
+        explicit Primitive(Allocator& allocator) noexcept
+            : PrimitiveUses(allocator), next(allocator) {
+        }
+
+        PrimitiveState state = PrimitiveState::Free;
+        uint32 generation = 0;
+        ObjectHandle component{};
+        // 정적·skinned 컴포넌트다(38.5d절 RS12d2 — AddPrimitive가 정한다).
+        RenderMeshKind kind = RenderMeshKind::Static;
+        // 바꿀 LOD의 메시·머티리얼이다. 모두 준비될 때까지 앞 LOD를 그린다(MeshEditor 13.3절
+        // MXR17).
+        PrimitiveUses next;
+        // LOD를 다시 볼 차례다. 바뀐 LOD로 옮길 때까지 남는다(MarkLodDirty).
+        bool lodDirty = false;
         render::RenderInstanceId instance;
         bool addSent = false;
         bool addInFlight = false;
         bool transformDirty = false;
         bool transformInFlight = false;
+        // 이전 변환 지우기 요청(ResetSceneVelocity)과 이번 packet에 실은 것이다.
+        bool velocityReset = false;
+        bool velocityResetInFlight = false;
         uint32 waitFrames = 0;
         bool waitReported = false;
         // skinned pose 전송(38.5d절 RS12d2): 받아들여진 마지막 skinning frame과 이번 packet에 실은
@@ -382,6 +425,26 @@ private:
         bool hasInFlight = false;
     };
 
+    // 이종 볼륨이 스트리밍하는 SVT의 사용 상태다(Renderer 47.5g절 6). used면 연결 사용자를 잡았다.
+    struct SparseVolumeUse {
+        AssetId texture{};
+        bool used = false;
+        bool reported = false;
+    };
+
+    // 반사 capture 다시 찍기 요청이다.
+    struct CaptureRefresh {
+        bool requested = false;
+        bool immediate = false;
+        bool smoothBlend = false;
+
+        void Merge(const CaptureRefresh& other) noexcept {
+            requested = requested || other.requested;
+            immediate = immediate || other.immediate;
+            smoothBlend = smoothBlend || other.smoothBlend;
+        }
+    };
+
     // 광원 하나다(역할은 송신 때 정한다).
     struct Light {
         bool live = false;
@@ -398,12 +461,17 @@ private:
         bool transformInFlight = false;
         bool valuesDirty = false;
         bool valuesInFlight = false;
+        // 반사 capture 다시 찍기 요청과 이번 packet에 실은 것이다(Renderer 53.9절).
+        CaptureRefresh refresh;
+        CaptureRefresh refreshInFlight;
         // 컴포넌트를 읽지 못함을 알렸다(한 번).
         bool readReported = false;
         // 텍스처 자리(LightTextureSlot 순)와 Prepare가 이번 값을 읽었는지다.
         LightTextureUse textures[LightTextureSlotCount];
         // 광원 함수 머티리얼(32.14.7절 RS9e4) 또는 볼륨 구름 머티리얼(44.5a절 VC1)이다.
         LightMaterialUse material;
+        // 이종 볼륨의 SVT다(머티리얼의 첫 SVT 파라미터).
+        SparseVolumeUse sparseVolume;
         bool texturePrepared = false;
     };
 
@@ -425,6 +493,8 @@ private:
     void ResolveLights() noexcept;
     Result<void> BuildLightChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     Result<void> BuildCaptureChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 렌더러가 받은 capture의 다시 찍기 요청을 싣는다(Renderer 53.9절).
+    Result<void> BuildCaptureRefreshes(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // 지역 안개 볼륨 추가·교체·제거다(Renderer 40.5e절 LFV1 — capture와 같은 규칙, 텍스처 없음).
     Result<void> BuildLocalFogVolumeChanges(FrameArena& arena,
                                             render::SceneChangeList& out) noexcept;
@@ -434,6 +504,15 @@ private:
                                                  render::SceneChangeList& out) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareLightTextures() noexcept;
+    // 이종 볼륨마다 머티리얼의 첫 SVT를 잡고, 컴포넌트에 SVT·프레임 배치를 넣고, 스트리밍을
+    // 요청한다(Renderer 47.5g절 6 — UE TickComponent).
+    void PrepareSparseVolumes() noexcept;
+    // 볼륨이 쓸 SVT 사용자를 wanted로 바꾼다(null이면 놓기만 한다).
+    void UseVolumeTexture(Light& light, AssetId wanted) noexcept;
+    // Ready인 SVT의 값을 컴포넌트에 넣고 요청 하나를 더한다.
+    void StreamVolumeTexture(Light& light, const render::RenderSparseVolumeTextureDesc& desc,
+                             Span<const SparseVolumeTextureFramePlacement> placements,
+                             float mipBias) noexcept;
     // 광원 texture 자리 하나를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처
     // 정보를 채운다.
     LightTextureState ResolveLightTexture(Light& light, LightTextureSlot slot,
@@ -450,13 +529,17 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
-    void ReleaseUses(Primitive& primitive) noexcept;
+    // 컴포넌트가 지금 그릴 메시와 그 section 머티리얼을 uses에 잡는다. 모두 준비됐으면 참이다.
+    bool PrepareUses(const Primitive& primitive, PrimitiveUses& uses) noexcept;
+    // 컴포넌트의 LOD가 잡은 메시와 다르면 새 LOD를 잡고, 준비되면(또는 실패하면) 바꾼다.
+    void UpdatePrimitiveLod(Primitive& primitive) noexcept;
+    void ReleaseUses(PrimitiveUses& uses) noexcept;
     // World에 꽂은 접점을 모두 뗀다.
     void ClearWorldScenes(World& world) noexcept;
     // 로그에 적을 머티리얼 에셋이다(런타임 머티리얼이면 부모).
     AssetId LoggedMaterialAsset(const SceneMaterialRef& material) const noexcept;
-    // Live 프리미티브의 인스턴스를 빼고 자원을 놓은 뒤 대기로 돌린다(skinned LOD 바뀜 — 38.5d절
-    // RS12d2).
+    // 프리미티브의 인스턴스(있으면)를 빼고 대기로 돌린다. 잡은 자원은 놓고 next를 이어받는다(LOD
+    // 바뀜 — 38.5d절 RS12d2, MeshEditor 13.3절 MXR17).
     void RestartPrimitive(Primitive& primitive) noexcept;
     // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
@@ -581,6 +664,8 @@ private:
         render::RenderSparseVolumeTextureRequest request;
     };
     Array<SparseVolumeTextureRequest> sparseVolumeTextureRequests_;
+    // 앞 프레임 view들이다(SetStreamingViews).
+    Array<SparseVolumeStreamingView> streamingViews_;
     bool defaultSent_ = false;
     bool defaultInFlight_ = false;
     Array<Light> lights_;

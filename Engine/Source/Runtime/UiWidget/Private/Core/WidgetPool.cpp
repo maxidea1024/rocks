@@ -1,9 +1,34 @@
+#include "../Extensions/ExtensionObjectName.h"
 #include <Core/ScopeExit.h>
+#include <Core/Text/StringBuilder.h>
 #include <UiWidget/Core/WidgetPool.h>
 
 #include <UiWidget/Core/UserWidget.generated.h>
 
 namespace rocks::ui {
+
+namespace {
+
+// 소유 Widget 아래에 만드는 엔트리의 이름이다(겹치면 PoolEntry_2, …).
+constexpr StringView PoolEntryName = "PoolEntry";
+
+// type의 UserWidget을 owner 아래에 만든다. owner가 비었으면 outer 없이 만든다.
+Result<RootRef<UserWidget>> CreatePoolEntry(ObjectRegistry& objects, TypeId type,
+                                            ObjectHandle owner) noexcept {
+    const auto access = objects.OwnerAccess();
+    if (owner.IsNull()) {
+        return objects.NewObject<UserWidget>(access, type);
+    }
+
+    StringBuilder<> name(objects.ObjectAllocator());
+    if (auto found = FindFreeChildName(objects, owner, PoolEntryName, name); !found) {
+        return Result<RootRef<UserWidget>>::Failure(found.Error());
+    }
+
+    return objects.NewObject<UserWidget>(access, type, owner, name.View());
+}
+
+} // namespace
 
 WidgetPool::WidgetPool(ObjectRegistry& objects, TypeId widgetClass,
                        ObjectHandle owningWidget) noexcept
@@ -11,9 +36,9 @@ WidgetPool::WidgetPool(ObjectRegistry& objects, TypeId widgetClass,
       entries_(objects.ObjectAllocator()) {
 }
 
-WidgetPool::~WidgetPool() noexcept {
-    (void)Reset();
-}
+// 여기서 ReleaseElements를 부르면 OnDestruct(사용자 hook)가 소멸자 안에서 돈다. Element만 놓으면
+// UserWidget Element가 앱의 해체 대기열로 미룬다(Docs/Design/UiToolkit 21.4절).
+WidgetPool::~WidgetPool() noexcept = default;
 
 usize WidgetPool::ActiveCount() const noexcept {
     return activeCount_;
@@ -37,7 +62,7 @@ Result<WidgetPoolEntry> WidgetPool::Acquire() noexcept {
     const bool create = activeCount_ == entries_.Size();
     RootRef<UserWidget> created;
     if (create) {
-        auto object = objects_.NewObject<UserWidget>(access, widgetClass_);
+        auto object = CreatePoolEntry(objects_, widgetClass_, owningWidget_);
         if (!object) {
             return Result<WidgetPoolEntry>::Failure(object.Error());
         }
@@ -51,8 +76,8 @@ Result<WidgetPoolEntry> WidgetPool::Acquire() noexcept {
         return Result<WidgetPoolEntry>::Failure(borrowed.Error());
     }
 
-    // 엔트리는 outer가 없어 조상에서 소유 플레이어를 찾지 못한다. 풀의 소유 Widget 값을 준다(UE
-    // FUserWidgetPool이 OwningWidget으로 CreateWidget — Docs/Design/UiToolkit 51.5절).
+    // 풀의 소유 Widget에서 가장 가까운 소유 플레이어를 준다(UE FUserWidgetPool이 OwningWidget으로
+    // CreateWidget — Docs/Design/UiToolkit 51.5절).
     auto* entry = borrowed.Value().Get().Value();
     if (entry->OwningPlayer().IsNull() && !owningWidget_.IsNull()) {
         auto player = UserWidget::NearestOwningPlayer(objects_, owningWidget_);

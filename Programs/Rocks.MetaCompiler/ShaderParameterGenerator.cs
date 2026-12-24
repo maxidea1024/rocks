@@ -25,7 +25,7 @@ internal static class ShaderParameterGenerator
     private const int SlotBytes = 16;
     private const int MaxAlignment = 16;
 
-    // 생성 padding 멤버 이름의 접두다. 사용자 멤버 이름은 이 접두로 시작할 수 없다.
+    // 생성 padding 멤버 이름의 접두다(rocksPadding<n>_<구조체>). 사용자 멤버 이름은 이 접두로 시작할 수 없다.
     private const string PaddingPrefix = "rocksPadding";
 
     // 생성 C++ 헤더 철자의 접미다.
@@ -942,7 +942,9 @@ internal static class ShaderParameterGenerator
                 int slot = gap / SlotBytes;
                 Base padBase = slot == lastSlot ? lastBase : nested is not null ? Base.Float : scalar!.Base;
                 ScalarType padType = Types.First(type => type.Bytes == 4 && type.Base == padBase);
-                declaration.Members.Add(new Member { Name = PaddingPrefix + padding++.ToString(CultureInfo.InvariantCulture), Offset = gap, Scalar = padType, Padding = true });
+                // cbuffer 멤버는 셰이더 전역 이름이다. 구조체 이름을 붙여 한 셰이더가 여러 cbuffer를 포함해도 겹치지 않게 한다.
+                string padName = PaddingPrefix + padding++.ToString(CultureInfo.InvariantCulture) + "_" + declaration.Simple;
+                declaration.Members.Add(new Member { Name = padName, Offset = gap, Scalar = padType, Padding = true });
                 lastSlot = slot;
                 lastBase = padBase;
             }

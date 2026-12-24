@@ -161,7 +161,9 @@ Result<void> RuntimeMaterialScene::SetInsertedTexture(RuntimeMaterialId id, Name
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    return StoreTexture(id, parameter, RuntimeMaterialTexture(*handle), missing);
+    return StoreTexture(id, parameter,
+                        RuntimeMaterialTexture(*handle, scene_.TerrainTextureExtent(texture)),
+                        missing);
 }
 
 Result<void> RuntimeMaterialScene::ClearValue(RuntimeMaterialId id, Name parameter) noexcept {

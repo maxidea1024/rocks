@@ -78,6 +78,12 @@ TEST(BakeDiagnosticText_FillsArguments) {
     diagnostic.values[0] = 2;
     CHECK(ShowsAs(diagnostic, "The lighting was saved, but old lightmap textures could not be "
                               "deleted (count: 2)."));
+
+    diagnostic.code = IgnisDiagnosticCode::StreamingCellsUnavailable;
+    diagnostic.detail = static_cast<uint64>(ErrorCode::CorruptData);
+    CHECK(ShowsAs(diagnostic, "The level could not be split into streaming cells (CorruptData), so "
+                              "its cells share lightmap textures and use more memory. Fix the "
+                              "errors in the log and build lighting again."));
 }
 
 } // namespace rocks::bake_diagnostic_text_tests

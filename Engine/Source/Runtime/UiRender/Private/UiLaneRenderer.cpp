@@ -2299,6 +2299,14 @@ uint64 UiLaneRenderer::BackdropCopyFailures() const noexcept {
     return backdropCopyFailures_.Load<platform::MemoryOrder::Relaxed>();
 }
 
+uint64 UiLaneRenderer::DroppedTargets() const noexcept {
+    return droppedTargets_.Load<platform::MemoryOrder::Relaxed>();
+}
+
+void UiLaneRenderer::NoteDroppedTargets(usize count) noexcept {
+    (void)droppedTargets_.FetchAdd<platform::MemoryOrder::Relaxed>(count);
+}
+
 Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
                                        render::RenderLaneContext& context, UiFrameTarget& target,
                                        render::GraphLoadAction windowLoad,
@@ -2515,6 +2523,7 @@ void UiLaneRenderer::SetGpuTrace(render::GpuTrace* trace) noexcept {
 void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& packet) noexcept {
     CpuScope frameScope(UiLaneRenderName);
     if (!IsOpen()) {
+        NoteDroppedTargets(packet.Targets().Size());
         context.ReportFailure(ErrorCode::NotReady);
         return;
     }
@@ -2558,6 +2567,7 @@ void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& 
 
         if (!executed) {
             ++stats_.targetsFailed;
+            NoteDroppedTargets(1);
             Log::Warning(LogUiLane, "A UI draw target failed: {Error} ({Detail})",
                          ErrorCodeName(executed.Error()), graph.LastError());
             continue;

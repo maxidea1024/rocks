@@ -46,6 +46,8 @@ Result<SharedPtr<Element>> ListViewBaseWidget::BuildElement(ObjectRegistry& obje
     auto built = CreateView(objects.ObjectAllocator(), source_.ToSharedRef());
     if (built) {
         auto& view = StaticElementCast<ListView>(*built.Value());
+        // 행 모양은 엔트리 위젯의 몫이다(UE SObjectTableRow — 바탕도 글자색도 주지 않는다).
+        view.SetRowPainting(ListRowPainting::None);
         view.SetOnItemClicked(
             Delegate<void(uint64)>::CreateLambda([&objects, owner = Handle()](uint64 key) noexcept {
                 auto widget =
@@ -199,6 +201,11 @@ Result<void> ListViewBaseWidget::SetWheelMultiplier(float multiplier) noexcept {
 double ListViewBaseWidget::ScrollOffset() const noexcept {
     auto live = CachedElement();
     return live ? StaticElementCast<ListView>(*live).ScrollOffset() : 0;
+}
+
+double ListViewBaseWidget::ScrollDistanceRemaining() const noexcept {
+    auto live = CachedElement();
+    return live ? StaticElementCast<ListView>(*live).ScrollDistanceRemaining() : 0;
 }
 
 Result<void> ListViewBaseWidget::ScrollToStart() noexcept {

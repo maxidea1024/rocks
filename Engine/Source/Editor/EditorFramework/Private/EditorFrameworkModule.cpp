@@ -73,6 +73,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
+#include <AssetRuntime/AssetPrepareService.h>
+#include <AssetRuntime/CookedManifest.h>
 #include <Config/ConfigContext.h>
 #include <Core/Time/DateTime.h>
 #include <EditorBackend/Documents/EditorStartupSettings.generated.h>
@@ -98,7 +100,9 @@
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Window.h>
+#include <RenderBase/ProjectShaderSettings.h>
 #include <RenderBase/RenderLane.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <TextCatalog/TextService.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -114,6 +118,7 @@
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
+#include <UiWindowHost/Services/UiAccessibilitySettings.h>
 #include <UiWindowHost/Text/UiFontSettings.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/WorldSubsystemCatalog.h>
@@ -344,8 +349,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                  .configuration = args.buildConfiguration};
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
-                       {args.bootTryoutSettings, args.bootTryoutState}, tryoutScripts,
+                       {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
+    // 기능 모듈이 도는 세션에 닿는 길이다. 확장을 놓으면 이것으로 세션을 먼저 끝낸다.
+    extensions.AttachTryout(&tryout);
+    ROCKS_ON_SCOPE_EXIT {
+        extensions.AttachTryout(nullptr);
+    };
     if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
         !initialized) {
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",
@@ -552,6 +562,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                    commands.Bindings(), shaper.Value(), &assetBrowsing, headless,
                                    {.worlds = &previewWorlds,
                                     .scenes = &scenes,
+                                    .renderer = &renderer,
                                     .commands = &commands,
                                     .menus = &menus,
                                     .settings = args.settings});
@@ -833,6 +844,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ui::ReadUiFontRasterPolicy));
         windows.SetHangulWrappingSource(
             Delegate<text::HangulWrapping()>::CreateStatic(&ui::ReadUiHangulWrapping));
+        windows.SetAccessibilityEnabledSource(
+            Delegate<bool()>::CreateStatic(&ui::ReadUiAccessibilityEnabled));
     }
 
     // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.
@@ -1695,7 +1708,13 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
         return ExitCode(ShellExit::LaneFailed);
     }
 
-    EditorLaneProcessor processor(allocator, shaderHost->SharedConstantSlots());
+    // 시작 렌더 설정(render.* 시작 CVar — Renderer 53.1절 FU1)과 연 프로젝트의 셰이더 설정이다.
+    render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
+    if (const auto* source = args.modules->Services().Find<AssetPrepareService>()) {
+        startup.project = render::ProjectShaderSettingsFrom(source->Manifest().shaderSettings);
+    }
+
+    EditorLaneProcessor processor(allocator, shaderHost->SharedConstantSlots(), startup);
     render::RenderLane lane(allocator, device);
     render::RenderLaneConfig config;
     config.mode = render::RenderLaneMode::Thread;

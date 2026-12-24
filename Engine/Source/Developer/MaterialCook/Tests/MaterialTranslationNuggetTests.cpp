@@ -801,10 +801,12 @@ TEST(MaterialCook_ArtifactFromHandValue) {
         const uint32 singleParameter[] = {0};
         MaterialArtifactLinks singleLinks;
         singleLinks.parameters = singleParameter;
-        // SubsurfaceProfile 단계는 단계마다 profile 번호 하나를 받는다.
+        // SubsurfaceProfile·ToonProfile 단계는 단계마다 profile 번호 하나를 받는다.
         const uint32 singleProfile[] = {0};
         if (op == IrOp::SubsurfaceProfile) {
             singleLinks.subsurfaceProfiles = singleProfile;
+        } else if (op == IrOp::ToonProfile) {
+            singleLinks.toonProfiles = singleProfile;
         }
 
         MaterialArtifact converted(env.allocator);

@@ -4,6 +4,7 @@
 #include "NetValueOps.h"
 
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetReplicationStats.h>
 #include <Object/SoftObjectRef.h>
 #include <Platform/Fatal.h>
 
@@ -61,6 +62,14 @@ NetReferenceCodec& NetValueOps::References() const noexcept {
     return *context_.references;
 }
 
+RuntimeReferenceOwner& NetValueOps::Owner() noexcept {
+    if (owner_.registry == nullptr) {
+        platform::Fatal("NetSchema: writing a strong reference needs the object that owns it");
+    }
+
+    return owner_;
+}
+
 Result<NetStateBlock*> NetValueOps::AllocateBlock(uint32 count, usize size) noexcept {
     ROCKS_ASSERT(size <= NumericLimits<uint32>::Max());
     auto memory = allocator_.Allocate(sizeof(NetStateBlock) + size, alignof(NetStateBlock));
@@ -77,6 +86,12 @@ void NetValueOps::FreeBlock(NetStateBlock* block) noexcept {
     if (!allocator_.Deallocate(block)) {
         platform::Fatal("NetSchema: a state block does not belong to its allocator");
     }
+}
+
+Result<void> NetValueOps::NoteTarget(uint64 key, bool missing) noexcept {
+    return context_.targets != nullptr
+               ? context_.targets->TryPushBack(NetReferenceTarget{key, missing})
+               : Result<void>::Success();
 }
 
 Result<void> NetValueOps::StoreBytes(Span<const uint8> bytes, uint8* cell) noexcept {
@@ -172,18 +187,26 @@ Result<void> NetValueOps::Quantize(const NetValueNode& node, const void* value,
         platform::MemoryCopy(cell, value, sizeof(Guid));
         break;
     case NetValueForm::Name: {
-        // 칸은 byte로 비교하므로 구조체의 빈 자리를 0으로 둔 채 멤버만 옮긴다.
-        const Name name = Load<rocks::Name>(value);
-        Store(cell + offsetof(rocks::Name, domain), name.domain);
-        Store(cell + offsetof(rocks::Name, id), name.id);
-        Store(cell + offsetof(rocks::Name, displayId), name.displayId);
-        Store(cell + offsetof(rocks::Name, number), name.number);
-        Store(cell + offsetof(rocks::Name, kind), name.kind);
+        const auto name = Load<rocks::Name>(value);
+        if (!name.IsNone()) {
+            if (auto valid = References().CheckName(name); !valid) {
+                return valid;
+            }
+        }
+
+        scalar_cell::StoreName(name, cell);
         break;
     }
-    case NetValueForm::Object:
-        platform::MemoryCopy(cell, value, sizeof(ObjectHandle));
-        break;
+    case NetValueForm::Object: {
+        const auto object = Load<ObjectHandle>(value);
+        if (object.IsNull()) {
+            break;
+        }
+
+        const NetObjectReference reference = References().FindObject(object);
+        Store(cell, reference);
+        return NoteTarget(NetReferenceTarget::KeyOf(object), reference.IsNull());
+    }
     case NetValueForm::String: {
         const String& text = *static_cast<const String*>(value);
         if (text.ByteCount() > node.maxCount) {
@@ -334,8 +357,25 @@ Result<void> NetValueOps::SortEntries(const NetValueNode& node, uint8* cell) noe
         order[index] = index;
     }
 
+    // 이름의 글자는 이름 표에서 하나씩 한 번만 얻는다.
+    Array<NameLease> texts(allocator_);
+    if (key.form == NetValueForm::Name) {
+        if (auto sized = texts.TryResize(block->count); !sized) {
+            return sized;
+        }
+
+        for (uint32 index = 0; index < block->count; ++index) {
+            texts[index] = References().TextOf(Load<rocks::Name>(keyAt(index)));
+        }
+    }
+
+    const auto compare = [&](uint32 left, uint32 right) noexcept {
+        return key.form == NetValueForm::Name
+                   ? CompareIgnoringAsciiCase(texts[left].View(), texts[right].View())
+                   : CompareKeys(key, keyAt(left), keyAt(right));
+    };
     order.Sort([&](uint32 left, uint32 right) noexcept {
-        const int compared = CompareKeys(key, keyAt(left), keyAt(right));
+        const int compared = compare(left, right);
         return compared != 0 ? compared < 0 : left < right;
     });
 
@@ -349,7 +389,7 @@ Result<void> NetValueOps::SortEntries(const NetValueNode& node, uint8* cell) noe
     uint32 kept = 0;
     for (uint32 index = 0; index < block->count; ++index) {
         uint8* entry = block->Data() + usize{order[index]} * stride;
-        if (index != 0 && CompareKeys(key, keyAt(order[index - 1]), keyAt(order[index])) == 0) {
+        if (index != 0 && compare(order[index - 1], order[index]) == 0) {
             clamped_ = true;
             order[index] = order[index - 1];
             for (uint32 child = 0; child < node.childCount; ++child) {
@@ -360,6 +400,7 @@ Result<void> NetValueOps::SortEntries(const NetValueNode& node, uint8* cell) noe
         }
 
         platform::MemoryCopy(target->Data() + usize{kept} * stride, entry, stride);
+        order[kept] = order[index];
         ++kept;
     }
 
@@ -367,6 +408,11 @@ Result<void> NetValueOps::SortEntries(const NetValueNode& node, uint8* cell) noe
     target->size = kept * stride;
     Store(cell, target);
     FreeBlock(block);
+    if (orderedNode_ == &node) {
+        (void)order.TryResize(kept); // 줄이기는 실패하지 않는다
+        *order_ = Move(order);
+    }
+
     return Result<void>::Success();
 }
 
@@ -390,8 +436,15 @@ int NetValueOps::CompareKeys(const NetValueNode& key, const uint8* left,
     case NetValueForm::Asset:
     case NetValueForm::Class:
         return CompareGuids(Load<Guid>(left), Load<Guid>(right));
-    case NetValueForm::Name:
-        return References().CompareNames(Load<rocks::Name>(left), Load<rocks::Name>(right));
+    case NetValueForm::Name: {
+        // 양쪽 프로세스에서 같아야 하므로 글자로 정한다. 표기가 다른 같은 이름이 있을 수 있어
+        // 대소문자를 접는다. Name의 같음과 같다.
+        const auto a = Load<rocks::Name>(left);
+        const auto b = Load<rocks::Name>(right);
+        return a == b ? 0
+                      : CompareIgnoringAsciiCase(References().TextOf(a).View(),
+                                                 References().TextOf(b).View());
+    }
     case NetValueForm::String:
         return StringView::CompareBytes(AsText(Load<NetStateBlock*>(left)),
                                         AsText(Load<NetStateBlock*>(right)));
@@ -435,14 +488,29 @@ Result<void> NetValueOps::Dequantize(const NetValueNode& node, const uint8* cell
         break;
     case NetValueForm::Guid:
     case NetValueForm::Asset:
-    case NetValueForm::Class:
         platform::MemoryCopy(value, cell, sizeof(Guid));
         break;
+    case NetValueForm::Class: {
+        auto type = Load<TypeId>(cell);
+        if (type != TypeId{}) {
+            if (auto valid = References().CheckClass(type, node.type); !valid) {
+                if (valid.Error() != ErrorCode::TypeMismatch) {
+                    return valid;
+                }
+
+                type = TypeId{};
+                CountRejected();
+            }
+        }
+
+        Store(value, type);
+        break;
+    }
     case NetValueForm::Name:
         Store(value, Load<rocks::Name>(cell));
         break;
     case NetValueForm::Object:
-        return References().StoreObject(value, node.kind, Load<ObjectHandle>(cell));
+        return DequantizeObject(node, cell, value);
     case NetValueForm::String:
         return static_cast<String*>(value)->TryAssign(AsText(Load<NetStateBlock*>(cell)));
     case NetValueForm::Text: {
@@ -487,34 +555,116 @@ Result<void> NetValueOps::Dequantize(const NetValueNode& node, const uint8* cell
     return Result<void>::Success();
 }
 
+void NetValueOps::CountRejected() noexcept {
+    if (context_.stats != nullptr) {
+        context_.stats->Add(StatReplApplyRejected);
+    }
+}
+
+Result<void> NetValueOps::DequantizeObject(const NetValueNode& node, const uint8* cell,
+                                           void* value) noexcept {
+    const auto reference = Load<NetObjectReference>(cell);
+    ObjectHandle object;
+    if (!reference.IsNull()) {
+        // 타입이 맞지 않으면 대상이 없는 것으로 친다. 컨테이너의 다른 원소까지 버리지 않는다.
+        auto found = References().ObjectOf(reference, node.type);
+        if (found) {
+            object = found.Value();
+        } else if (found.Error() == ErrorCode::TypeMismatch) {
+            CountRejected();
+        } else {
+            return Result<void>::Failure(found.Error());
+        }
+    }
+
+    if (node.assignReference == nullptr) {
+        Store(value, object);
+    } else if (auto set = node.assignReference(Owner(), value, object); !set) {
+        return set;
+    }
+
+    return reference.IsNull() ? Result<void>::Success()
+                              : NoteTarget(NetReferenceTarget::KeyOf(reference), object.IsNull());
+}
+
+Result<void> NetValueOps::FindRejectedKeys(const NetValueNode& node, const uint8* entries,
+                                           usize count, Array<uint32>& rejected) noexcept {
+    const NetValueNode& key = Child(node, 0);
+    if (key.form != NetValueForm::Class) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        const auto type = Load<TypeId>(entries + index * node.entrySize + key.stateOffset);
+        auto valid =
+            type == TypeId{} ? Result<void>::Success() : References().CheckClass(type, key.type);
+        if (valid) {
+            continue;
+        }
+
+        if (valid.Error() != ErrorCode::TypeMismatch) {
+            return valid;
+        }
+
+        if (auto pushed = rejected.TryPushBack(static_cast<uint32>(index)); !pushed) {
+            return pushed;
+        }
+
+        CountRejected();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> NetValueOps::DequantizeEntries(const NetValueNode& node, const uint8* entries,
                                             usize count, void* value) noexcept {
+    // 값과 달리 키는 null로 바꿀 수 없다. 둘이면 키가 겹쳐 필드 전체를 잃고, 하나여도 없던 키가
+    // 생긴다. 그 원소만 뺀다.
+    Array<uint32> rejected(NetAllocator());
+    if (IsMapOrSetForm(node.form)) {
+        if (auto found = FindRejectedKeys(node, entries, count, rejected); !found) {
+            return found;
+        }
+    }
+
     struct Fill {
         NetValueOps& ops;
         const NetValueNode& node;
         const uint8* entries;
-    } fill{*this, node, entries};
+        Span<const uint32> rejected;
+        usize skipped = 0;
+    } fill{*this, node, entries, rejected.View()};
 
+    const RuntimeContainerOps::FillFunction fillEntry = [](void* user, usize index, void* key,
+                                                           void* element) noexcept -> Result<void> {
+        auto& source = *static_cast<Fill*>(user);
+        // 앞의 원소부터 차례로 불린다.
+        while (source.skipped < source.rejected.Size() &&
+               source.rejected[source.skipped] == index + source.skipped) {
+            ++source.skipped;
+        }
+
+        const uint8* entry = source.entries + (index + source.skipped) * source.node.entrySize;
+        void* const parts[] = {key, element};
+        const uint32 first = source.node.childCount == 1 ? 1 : 0;
+        for (uint32 child = 0; child < source.node.childCount; ++child) {
+            const NetValueNode& part = source.ops.Child(source.node, child);
+            if (auto done =
+                    source.ops.Dequantize(part, entry + part.stateOffset, parts[first + child]);
+                !done) {
+                return done;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+
+    const usize kept = count - rejected.Size();
     Allocator& elements =
         context_.valueAllocator != nullptr ? *context_.valueAllocator : NetAllocator();
-    return node.container->replace(
-        value, count, elements, &fill,
-        [](void* user, usize index, void* key, void* element) noexcept -> Result<void> {
-            const auto& source = *static_cast<const Fill*>(user);
-            const uint8* entry = source.entries + index * source.node.entrySize;
-            void* const parts[] = {key, element};
-            const uint32 first = source.node.childCount == 1 ? 1 : 0;
-            for (uint32 child = 0; child < source.node.childCount; ++child) {
-                const NetValueNode& part = source.ops.Child(source.node, child);
-                if (auto done =
-                        source.ops.Dequantize(part, entry + part.stateOffset, parts[first + child]);
-                    !done) {
-                    return done;
-                }
-            }
-
-            return Result<void>::Success();
-        });
+    return node.container->replaceOwned != nullptr
+               ? node.container->replaceOwned(value, Owner(), kept, elements, &fill, fillEntry)
+               : node.container->replace(value, kept, elements, &fill, fillEntry);
 }
 
 bool NetValueOps::IsSameEntry(const NetValueNode& node, const uint8* left,
@@ -583,6 +733,46 @@ bool NetValueOps::IsSame(const NetValueNode& node, const uint8* left,
     default:
         return sameBytes(Load<NetStateBlock*>(left), Load<NetStateBlock*>(right));
     }
+}
+
+bool NetValueOps::DropObjects(const NetValueNode& node, uint8* cell) noexcept {
+    if (!node.hasObjects) {
+        return false;
+    }
+
+    if (node.form == NetValueForm::Object) {
+        const auto reference = Load<NetObjectReference>(cell);
+        if (reference.IsNull() || References().HasObject(reference)) {
+            return false;
+        }
+
+        Store(cell, NetObjectReference{});
+        return true;
+    }
+
+    uint8* entries = cell;
+    usize count = node.form == NetValueForm::FixedArray ? node.maxCount : 1;
+    if (node.form != NetValueForm::Struct && node.form != NetValueForm::Optional &&
+        node.form != NetValueForm::FixedArray) {
+        auto* block = Load<NetStateBlock*>(cell);
+        entries = block != nullptr ? block->Data() : nullptr;
+        count = block != nullptr ? block->count : 0;
+    }
+
+    bool dropped = false;
+    for (usize index = 0; index < count; ++index) {
+        for (uint32 child = 0; child < node.childCount; ++child) {
+            const NetValueNode& part = Child(node, child);
+            dropped =
+                DropObjects(part, entries + index * node.entrySize + part.stateOffset) || dropped;
+        }
+    }
+
+    if (dropped && IsKeyedForm(node.form)) {
+        RaiseFloor(cell, context_.revision); // 원소의 순번 대신 전체를 다시 싣는다
+    }
+
+    return dropped;
 }
 
 void NetValueOps::Release(const NetValueNode& node, uint8* cell) noexcept {

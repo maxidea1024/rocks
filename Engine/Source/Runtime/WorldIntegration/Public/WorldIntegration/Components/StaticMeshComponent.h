@@ -126,6 +126,10 @@ public:
     // 0 = 자동, n ≥ 1 = LOD n − 1 고정. 오류: 음수. minLod도 같다.
     Result<void> SetForcedLodModel(int32 model) noexcept;
 
+    // 렌더 장면이 그릴 LOD다(MeshEditor 13.3절 MXR17). 고정 값이 있으면 그 LOD를 로드 사본의 LOD
+    // 수로 자른 값, 자동이거나 사본이 없으면 0이다(화면 크기로 고르는 자동 선택은 RS1 후속).
+    int32 RenderLod() const noexcept;
+
     int32 MinLod() const noexcept {
         return minLod_;
     }
@@ -167,14 +171,14 @@ public:
 
     // --- World Position Offset ---
 
-    int32 WorldPositionOffsetDisableDistance() const noexcept {
+    int32 WorldPositionOffsetDisableDistance() const noexcept override {
         return worldPositionOffsetDisableDistance_;
     }
 
     // 0 = 끄지 않음(cm). 오류: 음수.
     Result<void> SetWorldPositionOffsetDisableDistance(int32 distance) noexcept;
 
-    bool EvaluatesWorldPositionOffset() const noexcept {
+    bool EvaluatesWorldPositionOffset() const noexcept override {
         return evaluateWorldPositionOffset_;
     }
 
@@ -182,7 +186,7 @@ public:
         Change(evaluateWorldPositionOffset_, evaluate);
     }
 
-    bool WorldPositionOffsetWritesVelocity() const noexcept {
+    bool WorldPositionOffsetWritesVelocity() const noexcept override {
         return worldPositionOffsetWritesVelocity_;
     }
 

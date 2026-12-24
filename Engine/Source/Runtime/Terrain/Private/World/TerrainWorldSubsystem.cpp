@@ -24,6 +24,8 @@
 #include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::TerrainWorldSubsystem)
+
 namespace rocks {
 
 namespace {

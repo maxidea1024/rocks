@@ -184,7 +184,7 @@ BW4 뒤 36장 개정 절을 따로 쓴다(BW5 설계 — 36.6절, 개정 380: BW
 - **BW3a1 구현 기록(개정 371).** `ShadowCasterOftenMoving`·`ShadowStaticCaster`·`ShadowFrame::staticCasters`·`ShadowViewBatches` 정적 몫·`Renderer::MaterialRevision`을 넣었다.
   - local view의 묶음은 정적 몫 → 움직임 몫 순이다. 그리기는 아직 범위 전체다. 깊이만 쓰는 pass라 묶음 순서가 바뀌어도 atlas가 같다(D3D12 self-test 그대로).
   - 단위 `RenderScene_ShadowCasterOftenMoving`이 통과한다. 범위·서명은 BW3a2 장면 SC가 GPU 결과로 본다.
-- **설정.** `ShadowSettings::cacheWholeScene`(기본 참)·`wholeSceneCacheMb`(기본 150 — UE 기본)다. CVar `render.shadow.cache_whole_scene`·`render.shadow.whole_scene_cache_mb`와 `ShadowCacheSettingsFromCVars`를 둔다. 게임 lane이 이것으로 만든 값을 장면 프레임 설정(`SceneFrameSettings::shadowCache`, Sandbox `ScreenPacket::shadowCache`)에 싣고 렌더 lane이 `Renderer::SetShadowCacheSettings`로 넘긴다(개정 660). 그 전에는 읽는 호스트가 없어 세 CVar가 아무 효과가 없었다. 지형 구멍 장면(지형 14.7.4절)의 판정이 찾았다.
+- **설정.** `ShadowSettings::cacheWholeScene`(기본 참)·`wholeSceneCacheMb`(기본 150 — UE 기본)다. CVar `render.shadow.cache_whole_scene`·`render.shadow.whole_scene_cache_mb`와 `ShadowCacheSettingsFromCVars`를 둔다. 게임 lane이 이것으로 만든 값을 렌더러 실행 설정(`RendererSystemSettings::shadows.cache`)에 싣고 렌더 lane이 `Renderer::SetSystemSettings`로 넘긴다(53.1절). 그 전에는 읽는 호스트가 없어 세 CVar가 아무 효과가 없었다. 지형 구멍 장면(지형 14.7.4절)의 판정이 찾았다.
 - **BW3a2 구현 기록(개정 372).** 설계대로다.
   - `ShadowSetup`: `ShadowCacheSettings`(`ShadowSettings::cache`)·`ShadowCacheMode`·`ShadowCacheQuery`·`ChooseShadowCacheMode`·`SameShadowCacheProjection`·`ShadowCacheUnusedSeconds`. `ShadowStaticCaster`는 (행, 모양 변경 프레임)이다.
   - `RendererGpu`(RendererShadowCache.cpp): 장면별 항목 목록 `SceneBuffers::shadowCache`, `PrepareShadowCache`(해제·예산·판정·텍스처), 정적 pass `ShadowCacheStatic`, `ExportShadowCacheEntry`, `AddShadowCacheCopyPass`, `ReleaseShadowCache`(장면 해제·CVar 끔). 진단 `LastFrameShadowCacheModes`.

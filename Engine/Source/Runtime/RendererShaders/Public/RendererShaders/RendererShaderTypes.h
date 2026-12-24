@@ -34,6 +34,12 @@ ROCKS_SHADER_TYPE_NAME(ForwardOpaquePixelType, "ForwardOpaquePixel");
 // 출력은 SV_Target0 SceneColor(emissive)·1–3 GBuffer A·B·C(Renderer/GBufferEncoding.h 배치)다.
 ROCKS_SHADER_TYPE_NAME(GBufferVertexType, "GBufferVertex");
 ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
+// 다층 표면 base pass다(LayeredSurface 8.6절, 원문
+// /Engine/Private/BasePass/LayeredGBufferPass.rsf). 렌더 경로 DeferredLayered에서 GBuffer base
+// pass를 대신한다. PS 출력은 SV_Target0 SceneColor, 1–3 화소 데이터 단어 0–2, 4 최상층 데이터다.
+// 넷째 단어부터와 산란 데이터는 저장 이미지 LayeredStorage에 쓴다(그런 머티리얼만 선언한다).
+ROCKS_SHADER_TYPE_NAME(LayeredGBufferVertexType, "LayeredGBufferVertex");
+ROCKS_SHADER_TYPE_NAME(LayeredGBufferPixelType, "LayeredGBufferPixel");
 // Deferred 조명 pass PS다(25.4절 RS2b, 원문 /Engine/Private/Deferred/DeferredLighting.rsf — 엔진
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
@@ -45,6 +51,12 @@ ROCKS_SHADER_TYPE_NAME(DeferredDefaultLitPixelType, "DeferredDefaultLitPixel");
 // sky light·반사 capture(RS10b부터 SSR)를 조명 pass 뒤 장면 색에 가산한다. 파라미터·퍼뮤테이션은
 // DeferredLightingPixel과 같다.
 ROCKS_SHADER_TYPE_NAME(ReflectionEnvironmentPixelType, "ReflectionEnvironmentPixel");
+// Toon 픽셀만 조명하는 Deferred 직접광·반사 합성 PS 둘(Docs/Design/ToonShading 6.5절, 원문
+// /Engine/Private/Deferred/DeferredToonLighting.rsf)이다. 파라미터는 DeferredLightingPixel과 같고
+// profile atlas를 더 읽는다. 퍼뮤테이션은 DeferredLightingPixel의 것 뒤에 하나씩 더 있다
+// (DeferredToonUnifiedDiffuse, ReflectionEnvironmentToonQuantization).
+ROCKS_SHADER_TYPE_NAME(DeferredToonLightingPixelType, "DeferredToonLightingPixel");
+ROCKS_SHADER_TYPE_NAME(ReflectionEnvironmentToonPixelType, "ReflectionEnvironmentToonPixel");
 // screen-space 반사 PS(34.2절 RS10b, 원문 /Engine/Private/Deferred/ScreenSpaceReflections.rsf —
 // 엔진 타입, Deferred 경로만, 퍼뮤테이션 SSR_QUALITY 1–4 = UE ESSRQuality Low–Epic): 파라미터 View·
 // ScreenSpaceReflections 상수·자원, 출력 RGBA16Float(blend 없음). VS는 FullscreenTriangleVertex다.
@@ -95,10 +107,18 @@ ROCKS_SHADER_TYPE_NAME(RectLightAtlasFilterPixelType, "RectLightAtlasFilterPixel
 // — 두 경로, 파라미터 LightProfileAtlas 상수·자원)다. VS는 엔진 FullscreenTriangleVertex이고 대상은
 // atlas slice 하나 전체다.
 ROCKS_SHADER_TYPE_NAME(LightProfileAtlasFillPixelType, "LightProfileAtlasFillPixel");
+// toon profile atlas 채우기 PS(Docs/Design/ToonShading 5절, 원문
+// /Engine/Private/Lighting/ToonProfileAtlas.rsf — 두 경로)다. VS는 엔진
+// FullscreenTriangleVertex이고 대상은 atlas slice 하나 전체다.
+ROCKS_SHADER_TYPE_NAME(ToonProfileAtlasFillPixelType, "ToonProfileAtlasFillPixel");
 // DeferredLightingPixel의 퍼뮤테이션 id 비트다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL — 32.4절 RS9a2,
 // IRIS_NORMAL — 32.10.4절 RS9b5b, 선언 순 혼합 기수): 0은 둘 다 끔, 비트를 OR한다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;
 inline constexpr uint32 DeferredLightingIrisNormal = 2;
+// DeferredToonLightingPixel의 TOON_UNIFIED_DIFFUSE 비트다(ToonShading 6.2절).
+inline constexpr uint32 DeferredToonUnifiedDiffuse = 4;
+// ReflectionEnvironmentToonPixel의 TOON_REFLECTION_QUANTIZATION 비트다(ToonShading 6.3절).
+inline constexpr uint32 ReflectionEnvironmentToonQuantization = 4;
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b, 원문
 // /Engine/Private/Deferred/SubsurfaceRecombine.rsf — 엔진 타입, 렌더 경로 Deferred일 때만,
 // 퍼뮤테이션 없음). VS는 엔진 FullscreenTriangleVertex, 파라미터는 SubsurfaceRecombine, 출력은 새
@@ -563,6 +583,22 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyVolumeMarkPixelType, "TranslucencyVolumeMarkP
 // 계수)에 덧셈으로 쓴다.
 ROCKS_SHADER_TYPE_NAME(TranslucentShadowDepthVertexType, "TranslucentShadowDepthVertex");
 ROCKS_SHADER_TYPE_NAME(TranslucentShadowDepthPixelType, "TranslucentShadowDepthPixel");
+// 다층 표면 화소 데이터 해독 PS다(LayeredSurface 8.7절, 원문
+// /Engine/Private/Layered/LayeredGBufferResolve.rsf — 렌더 경로 DeferredLayered만,
+// FullscreenTriangleVertex와 짝, 파라미터 LayeredGBufferResolve). 색 타깃은 GBuffer A·B·C이고
+// 퍼뮤테이션 LAYERED_RESOLVE_CUSTOM_DATA면 D까지다. 퍼뮤테이션 id는
+// DeferredLightingClearCoatBottomNormal·DeferredLightingIrisNormal과 아래 비트를 OR한다.
+ROCKS_SHADER_TYPE_NAME(LayeredGBufferResolvePixelType, "LayeredGBufferResolvePixel");
+inline constexpr uint32 LayeredGBufferResolveCustomData = 4;
+// 여러 겹 화소의 조명 PS 둘이다(LayeredSurface 8.7절, 원문
+// /Engine/Private/Layered/LayeredClosureLighting.rsf — 렌더 경로 DeferredLayered만). 화소
+// 데이터에서 closure마다 직접광, sky light·반사를 평가한다. 파라미터·퍼뮤테이션은
+// DeferredLightingPixel과 같다.
+ROCKS_SHADER_TYPE_NAME(LayeredClosureLightingPixelType, "LayeredClosureLightingPixel");
+ROCKS_SHADER_TYPE_NAME(LayeredClosureReflectionPixelType, "LayeredClosureReflectionPixel");
+// LayeredGBufferPixel의 저장 이미지 이름이다(LayeredSurface 8.6절 — 쓰기 텍스처 slot 0, R32Uint
+// 배열).
+inline constexpr char LayeredStorageName[] = "LayeredStorage";
 inline constexpr char TranslucencyVolumeMarkInnerName[] = "TranslucencyVolumeMarkInner";
 inline constexpr char TranslucencyVolumeMarkOuterName[] = "TranslucencyVolumeMarkOuter";
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
@@ -760,6 +796,14 @@ inline constexpr char PostBloomApplyName[] = "BloomApply";
 ROCKS_SHADER_TYPE_NAME(PostFxaaPixelType, "PostFxaaPixel");
 ROCKS_SHADER_TYPE_NAME(PostUpscalePixelType, "PostUpscalePixel");
 inline constexpr char PostLdrColorName[] = "LdrColor";
+// SMAA PS 셋(53.8절 FU8 — PostSmaaConstants)이다. 가장자리는 SceneColor, 가중은 SmaaEdges·SmaaArea,
+// 섞기는 LdrColor·SmaaEdges·SmaaWeights를 읽는다. VS는 FullscreenTriangleVertex다.
+ROCKS_SHADER_TYPE_NAME(PostSmaaEdgePixelType, "PostSmaaEdgePixel");
+ROCKS_SHADER_TYPE_NAME(PostSmaaWeightPixelType, "PostSmaaWeightPixel");
+ROCKS_SHADER_TYPE_NAME(PostSmaaBlendPixelType, "PostSmaaBlendPixel");
+inline constexpr char SmaaEdgesName[] = "SmaaEdges";
+inline constexpr char SmaaWeightsName[] = "SmaaWeights";
+inline constexpr char SmaaAreaName[] = "SmaaArea";
 // canvas 글자 PS(51.4.5절 PP1e1 — PostCanvasTextConstants, 읽기 LdrColor·MiniFontTexture·
 // CanvasLines·CanvasChars)다. VS는 FullscreenTriangleVertex다.
 ROCKS_SHADER_TYPE_NAME(PostCanvasTextPixelType, "PostCanvasTextPixel");
@@ -828,8 +872,8 @@ ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutComposePixelType, "TranslucentHoldoutCo
 ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutComposeMsaaPixelType,
                        "TranslucentHoldoutComposeMsaaPixel");
 // TAA MainUpsampling CS(29.9절 RS6d1 — PostTemporalAAConstants, 읽기 SceneColor·SceneDepth·
-// SceneVelocity·History·Exposure, 쓰기 slot 0 TemporalTarget RGBA16Float)와 group 한 변(UE
-// GTemporalAATileSize 8)이다.
+// SceneVelocity·History·Exposure·SceneStencil, 쓰기 slot 0 TemporalTarget RGBA16Float)와 group 한
+// 변(UE GTemporalAATileSize 8)이다.
 ROCKS_SHADER_TYPE_NAME(PostTemporalAAUpsampleComputeType, "PostTemporalAAUpsampleCompute");
 // TAA Main CS(29.9절 RS6d2 — 같은 소스·상수·slot, 출력 = render 크기)다.
 ROCKS_SHADER_TYPE_NAME(PostTemporalAAMainComputeType, "PostTemporalAAMainCompute");
@@ -840,6 +884,7 @@ inline constexpr char PostTemporalTargetName[] = "TemporalTarget";
 inline constexpr char PostSceneDepthName[] = "SceneDepth";
 inline constexpr char PostSceneVelocityName[] = "SceneVelocity";
 inline constexpr char PostHistoryName[] = "History";
+inline constexpr char PostSceneStencilName[] = "SceneStencil";
 inline constexpr uint32 PostTemporalAAGroupSide = 8;
 // bloom CS group 한 변이다.
 inline constexpr uint32 BloomGroupSide = 8;
@@ -886,6 +931,11 @@ ROCKS_SHADER_TYPE_NAME(IlluminanceMeterStampGBufferDPixelType,
 ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel");
+// 머티리얼 velocity(53.5절 FU5 — /Engine/Private/BasePass/VelocityMaterialPass.rsf, UE
+// VelocityShader.usf): 마스크·WPO·PDO 머티리얼과 엔진 기본 머티리얼이 메시 정점 입력으로
+// 컴파일한다.
+ROCKS_SHADER_TYPE_NAME(VelocityMaterialVertexType, "VelocityMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(VelocityMaterialPixelType, "VelocityMaterialPixel");
 // 편집 보기 모드 Wireframe(Renderer 42.5c절 RN6c, 원문 /Engine/Private/BasePass/WireframePass.rsf —
 // 엔진 타입, 정점 입력 축)이다. 머티리얼 없는 section을 인스턴스 Wireframe 색으로 그린다.
 ROCKS_SHADER_TYPE_NAME(WireframeVertexType, "WireframeVertex");
@@ -969,6 +1019,10 @@ ROCKS_SHADER_TYPE_NAME(LightGridCountComputeType, "LightGridCountCompute");
 ROCKS_SHADER_TYPE_NAME(LightGridScanGroupComputeType, "LightGridScanGroupCompute");
 ROCKS_SHADER_TYPE_NAME(LightGridScanAddComputeType, "LightGridScanAddCompute");
 ROCKS_SHADER_TYPE_NAME(LightGridWriteComputeType, "LightGridWriteCompute");
+// 목록 넘침 진단 CS다(53.4절 FU4 — LightGridConstants, grid 버퍼 → RGBA8 2×1 판).
+ROCKS_SHADER_TYPE_NAME(LightGridFeedbackComputeType, "LightGridFeedbackCompute");
+inline constexpr char LightGridFeedbackSourceName[] = "LightGridFeedbackSource";
+inline constexpr char LightGridFeedbackTargetName[] = "LightGridFeedbackTarget";
 
 // light grid 자원 이름이다(읽기 Buffer·쓰기 RWBuffer, 모두 typed).
 inline constexpr char LightGridCullingName[] = "LightGridCulling";
@@ -1126,7 +1180,8 @@ inline constexpr uint32 GBufferCustomDataShadingModels =
     ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::ClearCoat) |
     ShadingModelBit(ShadingModel::SubsurfaceProfile) |
     ShadingModelBit(ShadingModel::TwoSidedFoliage) | ShadingModelBit(ShadingModel::Cloth) |
-    ShadingModelBit(ShadingModel::Eye) | ShadingModelBit(ShadingModel::Hair);
+    ShadingModelBit(ShadingModel::Eye) | ShadingModelBit(ShadingModel::Hair) |
+    ShadingModelBit(ShadingModel::Toon);
 // SSS 투과 그림자를 받는 shading model 집합이다(SHADINGMODEL_SUBSURFACE_SHADOW_MASK와 같다 — Eye는
 // density 1, 32.10절 RS9b5a).
 inline constexpr uint32 SubsurfaceShadowShadingModels =
@@ -1139,7 +1194,7 @@ inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
 // DefaultLit을, RS9a1(32.3절)이 GBuffer D 모델 넷(Subsurface·ClearCoat·TwoSidedFoliage·Cloth)을,
 // RS9b1b3(32.6.5절)이 SubsurfaceProfile을 더한다(21.4절).
 // RS9d2(32.12절)가 ThinTranslucent(투명 전용 — GBuffer에 오지 않는다)를, RS9d3a(32.13절)가
-// SingleLayerWater(물 pass 전용)를 더한다.
+// SingleLayerWater(물 pass 전용)를 더한다. ToonShading TO3이 Toon을 더한다.
 inline constexpr uint32 RendererSupportedShadingModels =
     ShadingModelBit(ShadingModel::Unlit) | ShadingModelBit(ShadingModel::DefaultLit) |
     GBufferCustomDataShadingModels | ShadingModelBit(ShadingModel::ThinTranslucent) |
@@ -1164,6 +1219,7 @@ RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 
 // pass 타입별 판정이다(21.4절). 지원 머티리얼이 아니면 늘 false다.
 // DepthPassVertex: WPO·PDO·마스크 가운데 하나라도 쓴다(아니면 DepthPositionOnlyVertex가 그린다).
+// 머티리얼 velocity(VelocityMaterialVertex·VelocityMaterialPixel)도 같은 조건이다(53.5절 FU5).
 ROCKS_RENDERERSHADERS_API bool
 DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절, AlphaHoldout — 46.7절
@@ -1183,6 +1239,9 @@ DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept
 // 갖는다 — UE와 같다).
 ROCKS_RENDERERSHADERS_API bool
 SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 하늘 section(Renderer 53.2절 FU2 — UE Material.IsSky())이다. 셰이더는 base pass 것 그대로다.
+ROCKS_RENDERERSHADERS_API bool
+SkyPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // WireframeMaterialVertex·WireframeMaterialPixel: Surface 영역이고 WPO를 쓴다(Renderer 42.5c절 RN6c
 // — UE는 위치를 바꾸는 머티리얼만 원래 머티리얼로 그린다, PrimitiveDrawingUtils.cpp:1640–1650).
 // 블렌드와 무관하다(투명·물 section도 Wireframe 항목을 갖는다).

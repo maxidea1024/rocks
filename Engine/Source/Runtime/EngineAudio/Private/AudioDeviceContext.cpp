@@ -72,8 +72,9 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
     : allocator_(allocator), device_(device), mixer_(device.Mixer()), streams_(streams),
       decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
       voiceOwners_(allocator), clips_(allocator), graphCaches_(allocator), graphWatches_(allocator),
-      graphValueHolds_(allocator), scenes_(allocator), beats_(allocator), modulation_(allocator),
-      signalBuses_(allocator), signalFollowers_(allocator), graphPatches_(allocator),
+      graphReplacing_(allocator), graphValueHolds_(allocator), scenes_(allocator),
+      beats_(allocator), modulation_(allocator), signalBuses_(allocator),
+      signalFollowers_(allocator), signalListeners_(allocator), graphPatches_(allocator),
       graphWaves_(allocator), graphWaveCounters_(allocator), graphWaveScratch_(allocator),
       graphCaptureDirectory_(allocator), voiceSpatializerSettings_(allocator), emitters_(allocator),
       releasing_(allocator), detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
@@ -115,6 +116,7 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
         !chainOverrides_.TryReserve(MaxBusChainOverrides) ||
         !presetUpdates_.TryReserve(MaxPresetUpdates) ||
         !graphWatches_.TryReserve(MaxGraphOutputWatches) ||
+        !graphReplacing_.TryReserve(MaxPlaybacks) ||
         !releasingEffects_.TryReserve(mixer_.Config().maxEffects) ||
         !keyWalk_.TryReserve(mixer_.Config().maxBuses) ||
         !keyVisited_.TryResize(mixer_.Config().maxBuses) ||
@@ -173,6 +175,7 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
     engine_audio_detail::ModulationSystem::FollowerHooks hooks;
     hooks.context = this;
     hooks.acquire = &AcquireFollowerHook;
+    hooks.update = &UpdateFollowerHook;
     hooks.release = &ReleaseFollowerHook;
     hooks.value = &FollowerValueHook;
     modulation_.SetFollowerHooks(hooks);
@@ -200,6 +203,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         activeVoiceLimit_ =
             batch.voiceLimit > maxActiveVoices_ ? maxActiveVoices_ : batch.voiceLimit;
     }
+    ApplyAudition(batch);
     ApplySnapshots(batch);
     ApplyBusSettings(batch);
     reverbMultichannel_ = batch.reverbMultichannel;
@@ -248,6 +252,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     UpdateGraphModulation();
     // 믹서가 더 보지 않는 그래프 신호 버스 링을 놓는다(3.57.44절 f7d).
     CollectGraphPatches();
+    CollectSignalListeners();
     CollectGraphWaveWriters();
     for (ControlCommand& command : batch.commands) {
         switch (command.type) {
@@ -289,11 +294,14 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
             ApplySetGraphParameter(command);
             break;
         case ControlCommandType::ReplaceGraph:
-            ApplyReplaceGraph(command, now);
+            ApplyReplaceGraph(command);
             break;
         case ControlCommandType::WatchGraphOutput:
         case ControlCommandType::UnwatchGraphOutput:
             ApplyGraphWatchCommand(command);
+            break;
+        case ControlCommandType::SetGraphProbes:
+            ApplySetGraphProbes(command);
             break;
         case ControlCommandType::SetBusEffectChainOverride:
         case ControlCommandType::ClearBusEffectChainOverride:
@@ -309,6 +317,10 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::StopSignalBus:
         case ControlCommandType::SetSignalBusSend:
             ApplySignalBusCommand(command, batch);
+            break;
+        case ControlCommandType::ListenSignalBus:
+        case ControlCommandType::ListenOutput:
+            ApplyListen(command);
             break;
         case ControlCommandType::StartCapture:
             ApplyStartCapture(command, batch);
@@ -363,6 +375,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     // 진단 meter·캡처(3.49절).
     mixer_.SetBusMetering(batch.busMetering);
     FillDiagnostics(batch);
+    FillInspection(batch, now);
     PublishRoutes();
     PublishParams(now);
     // Inline 서비스는 묶음마다 이 자리에서 링을 채운다(엔진 Inline 시험이 훅 없이 결정적
@@ -377,6 +390,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     modulation_.TakeMixEnded(batch.modulationMixEnded);
     // SoundGraph 출력 감시 값(3.57.44절 f7a1b)이다.
     FillGraphWatches(batch);
+    FillGraphReplacements(batch);
     // Debug Log(3.57.44절 f7a2)다.
     for (ClipEntry& entry : clips_) {
         if (entry.graphServices) {
@@ -623,7 +637,8 @@ void AudioDeviceContext::Abandon() noexcept {
         record = Record{};
     }
 
-    // 신호 버스·follower 칸은 믹서와 함께 사라진다(3.54.4절).
+    // 신호 버스·follower 칸은 믹서와 함께 사라진다(3.54.4절). 게임이 쥔 듣기에는 더 오지 않는다.
+    signalListeners_.Clear();
     for (SignalBusEntry& entry : signalBuses_) {
         entry = SignalBusEntry{};
     }
@@ -691,6 +706,7 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     stats.beatClocks = beats_.ClockCount();
     stats.controlModulators = modulation_.LiveModulators();
     stats.controlMixes = modulation_.LiveMixes();
+    stats.movingControlMixes = modulation_.MovingMixes();
     stats.modulationDropped = modulation_.Dropped() + modulationRoutingDropped_;
     stats.graphTransmitRejected = graphTransmit_ ? graphTransmit_->Rejected() : 0u;
     FillGraphPatchStats(stats);
@@ -726,6 +742,7 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
         }
 
         entry.graphGenerator->CollectRetired();
+        entry.graph->CollectProbes();
         stats.graphInstances += entry.graphGenerator->LiveInstances();
         stats.graphInstanceBytes += entry.graph->ArenaBytes();
         graphBlocks += entry.graphGenerator->RenderedBlocks();
@@ -861,6 +878,7 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     const uint64 now = mixer_.CompletedMixFrame();
     record.generation = command.handle.generation;
     record.sound = Move(command.sound);
+    record.silenced = audition_.Silences(playable.asset);
     // fade-in은 0에서 옵션 volume까지의 사용자 ramp다(3.35.6절).
     if (command.fadeInFrames != 0) {
         record.volume.StartFrom(0.0f, command.volume, now, command.fadeInFrames);
@@ -930,6 +948,7 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.everAssigned = false;
     record.occlusionPending = false;
     record.occlusionChecked = false;
+    record.occluded = false;
     record.occlusionSequence = 0;
     record.occlusionCheckFrame = now;
     record.occlusionVolume.Set(1.0f);
@@ -966,6 +985,8 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.graphSeed = command.hasGraphSeed ? command.graphSeed : graphSeedCounter_++;
     record.graphInstance = nullptr;
     record.graphReplacement = SoundSourceRef{};
+    record.graphProbes.Reset();
+    record.rejectedGraph.Reset();
     record.cursor = static_cast<double>(command.startFrame);
     record.cursorMixFrame = now;
     record.cursorRunning = true;
@@ -1581,6 +1602,11 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
         ClampGain(record.volume.At(at) * playable.volume * stereo * record.categoryValues.volume *
                   record.modulation.volume * record.focus.volume * record.resume.At(at) *
                   record.concurrencyScale * record.stealFader.At(frame) * record.interiorVolume);
+    // 끈 소리다. voice 배정은 추정 크기를 보므로 바뀌지 않는다(3.61.3절).
+    if (record.silenced) {
+        params.gain = 0.0f;
+    }
+
     // 거리 감쇠 × 차폐 볼륨은 필터 뒤에 건다(UE GetDistanceAndOcclusionAttenuation — 3.45.5절).
     params.attenuationGain =
         math::Clamp(record.spatial.attenuationGain * record.occlusionVolume.At(at), 0.0f,
@@ -1782,6 +1808,11 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         PrepareGraphProgramClips(*instance);
         // 감시 칸은 생성기를 믹서에 넣기 전에 켠다(첫 블록 값·trigger를 잃지 않는다 — f7a1b).
         BindGraphWatches(record, *services.Value(), instance->Program(), true);
+        if (record.graphProbes) {
+            // 교체로 낡은 묶음이면 거부하고 없이 돈다. 교체를 보낸 쪽이 새 묶음을 건다(3.60b.4절).
+            (void)instance->SetProbes(record.graphProbes);
+        }
+
         // 블록 예산(3.57.8절): 블록 기간(B / mix rate)의 audio.graph.budgetpercent %다.
         const double blockSeconds = static_cast<double>(soundgraph::SoundGraphBlockFrames) /
                                     static_cast<double>(environment.mixRate);

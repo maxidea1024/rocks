@@ -26,9 +26,11 @@ enum class MaterialAssetReferenceRole : uint8 {
     // sparse volume texture(SparseVolumeTexture 파생 — Hard, referencedSparseVolumeTextures,
     // 6.14절 MS12).
     SparseVolumeTexture = 8,
+    // toon profile(ToonProfile — Hard, 렌더러 profile 테이블 행 — ToonShading 4.2절).
+    ToonProfile = 9,
     // 물리 재질(PhysicalMaterial — Build 의존. 번역은 내용을 읽지 않는다. 지형 물리 재질 출력을
     // 읽는 쪽이 출력 번호와 짝지운다, Docs/Design/Terrain 14.6.3절).
-    PhysicalMaterial = 9
+    PhysicalMaterial = 10
 };
 
 // 마지막 역할이다(등록 검사의 범위).

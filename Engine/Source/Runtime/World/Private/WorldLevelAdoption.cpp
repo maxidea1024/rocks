@@ -19,6 +19,7 @@
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
+#include <World/WorldSaveSource.h>
 
 // 레벨 편입이다(Docs/Design/EngineRuntime 29절): 로드한 Level 그래프를 장부에 넣고 수명 단계로
 // 진행한다. 순서: 검증(바꾸지 않음) → 용량 → 장부·타입 규칙(실패하면 되돌림) → 정리 → 부착
@@ -88,6 +89,15 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 함께 읽은 조명 결과는 자료 에셋을 대신하고, Level 인스턴스의 결과는 주 Level에
+    // 있다(Docs/Design/Ignis 14.17.6절).
+    if (options.lightingPayload &&
+        (!options.lightingData.IsNull() || options.levelInstanceGuid != Guid{})) {
+        Log::Error(LogWorld, "Level adoption rejected: a lighting payload cannot be combined with "
+                             "a lighting data asset or a level instance");
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
     LevelAdoption report;
     report.level = level;
 
@@ -148,6 +158,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     batch.level = level;
     batch.instanceGuid = options.levelInstanceGuid;
     batch.clustered = options.clustered;
+    batch.fromLevel = true;
     if (auto collected = CollectActorBatch(batch, actors.View()); !collected) {
         return Result<LevelAdoption>::Failure(collected.Error());
     }
@@ -182,6 +193,8 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     levelEntry.Value()->instanceGuid = options.levelInstanceGuid;
     levelEntry.Value()->levelAsset = options.levelAsset;
     levelEntry.Value()->streamingCell = options.streamingCell;
+    levelEntry.Value()->baseNavigation =
+        options.streamingCell == NoStreamingCell || options.baseNavigation;
     levelEntry.Value()->lightingData = options.lightingData;
     // 허용 오차 안의 값은 정확한 항등으로 둔다(GetLevelTransform을 보는 쪽 판정이 갈리지 않게).
     levelEntry.Value()->levelTransform = moved ? options.levelTransform : Transform{};
@@ -229,6 +242,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     // 성공이 확정됐다. 살려 둘 것을 Level 레코드로 옮긴다(실패 경로에서는 호출자 소유로 남는다).
     if (LevelRecord* adoptedRecord = FindLevelRecord(level); adoptedRecord != nullptr) {
         adoptedRecord->keepAlive = Move(options.keepAlive);
+        adoptedRecord->lightingPayload = Move(options.lightingPayload);
     }
 
     // 레벨 Transform을 옮긴다(Docs/Design/Prefab 16.42.2절 T2 — 내비게이션·레벨 listener·부착
@@ -263,6 +277,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
 
     // --- 5. Actor 정리·부착 재구성(29.2절 3·5) ---
     RebuildActorBatchGraph(batch);
+    ReceiveSavedActorState(batch);
 
     // 그래프를 고친 뒤 WorldSettings를 다른 Actor보다 먼저 FinishSpawning하고 알린 뒤 나머지를
     // 깨운다 — 배치 Actor의 OnAwake가 맵의 값을 본다(Docs/Design/WorldSettings 2.5절).
@@ -594,10 +609,21 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         record.spawnOrder = ++spawnedTotal_;
         record.entityId = actor.entityId;
         record.spawnedList = batch.spawned;
+        record.fromLevel = batch.fromLevel;
+        record.netReceived = batch.received;
+        if (batch.freshIds) {
+            record.runtimeSpawn = ++runtimeSpawns_;
+        } else if (batch.spawned && !batch.fromLevel && saveSource_ != nullptr &&
+                   saveSource_->IsRespawning()) {
+            record.runtimeSpawn = ++respawns_;
+            record.respawned = true;
+        }
+
         // 디코드로 만든 Actor다 — 외부 통로 Awake의 fresh는 거짓이다(EI3b1a).
         record.decoded = true;
         // 숨김·충돌·initialLifeSpan 사본(저장 값)이다.
         SyncActorFlags(actor.handle);
+        NoteActorNetClass(actor.handle);
         // 되돌리기(ForgetActorBatch)는 레코드가 있는 Actor마다 하나씩 뺀다.
         FindLevelRecord(level)->actorCount += 1;
         // Actor 묶음 편입은 호출자가 Commit 전에 가입시켰으므로(PrepareActorCluster) 실제 소속을
@@ -627,6 +653,7 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
             ComponentRecord entry;
             entry.component = component.handle;
             entry.actor = actor.handle;
+            entry.netClass = HasOwnNetFields(component.handle, false);
             auto inserted = componentRecords_.Insert(component.handle.slot, entry);
             if (!inserted || inserted.Value() != InsertOutcome::Inserted) {
                 return rollback(inserted ? ErrorCode::InvalidArgument : inserted.Error());
@@ -634,7 +661,9 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
 
             ++componentCount_;
             // 용량을 위에서 확보했다.
-            (void)actors_.Find(slot.Value())->components.TryPushBack(component.handle);
+            ActorRecord& ownerRecord = *actors_.Find(slot.Value());
+            (void)ownerRecord.components.TryPushBack(component.handle);
+            ownerRecord.netBundle = ownerRecord.netBundle || entry.netClass;
             (void)With<Component>(component.handle, [this, &actor](Component& value) noexcept {
                 value.world_ = this;
                 value.owner_ = actor.handle;
@@ -705,6 +734,7 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
 
 uint32 World::FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFailed) noexcept {
     RebuildActorBatchGraph(batch);
+    ReceiveSavedActorState(batch);
     return FinishActorBatchLifetimes(batch, groupFailed);
 }
 

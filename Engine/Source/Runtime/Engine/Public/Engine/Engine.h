@@ -2,12 +2,14 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/NamePool.h>
 #include <Engine/PendingWorkRegistry.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ModuleTypeRegistrations.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/AppLifecycle.h>
 #include <Tags/TagDictionary.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Subsystem.h>
@@ -92,6 +94,11 @@ public:
     virtual void* FindOuterObject(SubsystemKey key) noexcept {
         static_cast<void>(key);
         return nullptr;
+    }
+
+    // 앱 수명 이벤트다(Engine::DispatchAppLifecycleEvent — 초기화 순). EnteredBackground에서
+    // 돌아온 뒤 호스트가 게임 루프를 멈추므로, 멈출 장치와 놓을 자원은 이 안에서 처리한다.
+    virtual void OnAppLifecycleEvent(Engine&, platform::AppLifecycleEvent) noexcept {
     }
 
     // 종료 1단계(계획 3.2절 "신규 요청 차단")다. 새 작업 제출을 막는다. 종료 중 한 번만 불린다.
@@ -203,6 +210,12 @@ public:
     virtual void OnEngineTick(Engine&) noexcept {
     }
 
+    // 앱 수명 이벤트다(UE FCoreDelegates::ApplicationWillEnterBackgroundDelegate 등). Subsystem
+    // 다음에 온다. 게임은 EnteredBackground에서 저장한다 — OS가 뒤로 간 앱을 알림 없이 끝낼 수
+    // 있다.
+    virtual void OnAppLifecycleEvent(Engine&, platform::AppLifecycleEvent) noexcept {
+    }
+
     // 엔진 종료의 첫 단계다(World 파괴 전).
     virtual void OnEngineShutdown(Engine&) noexcept {
     }
@@ -238,6 +251,10 @@ inline constexpr char EngineStageStopped[] = "Engine.Stopped";
 struct EngineConfig {
     // 엔진 Registry(World보다 오래 사는 객체, 예: GameInstance)의 실행 문맥이다.
     ContextId context = {0x524f434b53454e47ull, 1};
+    // seed를 주지 않고 만든 World가 쓸 고정 난수 seed다(되풀이 실행 — 시험·replay). 맵을 옮겨 새로
+    // 만드는 World도 모두 같은 값으로 시작한다. World마다 다르게 하려면 WorldCreateDesc::seed를
+    // 준다. 비우면 World마다 OS 난수다.
+    Optional<uint64> worldSeed;
     // 엔진 이름 pool 한도다(Docs/Design/EngineRuntime 31.2절 — 엔진 Registry·모든 World가 함께 쓰고
     // entry는 엔진 종료까지 회수하지 않는다. 한도에 닿으면 새 이름 intern이 CapacityExceeded다).
     NamePoolConfig names;
@@ -325,6 +342,9 @@ struct EngineConfig {
 // 새 World 설정이다(WorldDesc에서 엔진이 정하는 실행 문맥을 뺀 것).
 struct WorldCreateDesc {
     StringView name;
+    // World 난수 seed다(WorldDesc::seed). 비우면 EngineConfig::worldSeed, 그것도 없으면 OS
+    // 난수다.
+    Optional<uint64> seed;
     TimeStepPolicy timeStep;
     // World 객체 Registry 설정이다. names가 null이면 엔진 이름 pool을 쓴다(31.2절).
     RegistryOptions objects;
@@ -347,6 +367,9 @@ struct WorldCreateDesc {
     // WorldSettings 2.6절). 비우면 엔진이 시작 때 정한 프로젝트
     // 클래스(Engine::WorldSettingsClass)를 쓴다.
     TypeId worldSettingsType;
+    // 게임 결과를 정하는 World인지와 스트리밍 셀을 고르는 방식이다(WorldDesc의 같은 이름).
+    bool hasAuthority = true;
+    WorldStreamingMode streamingMode = WorldStreamingMode::BySources;
     // 만든 뒤 바로 BeginPlay한다. 에디터·미리보기 World는 false로 둔다.
     bool beginPlay = true;
 };
@@ -452,6 +475,26 @@ public:
 
     bool IsExitRequested() const noexcept {
         return exitRequested_;
+    }
+
+    // 앱 수명 이벤트를 Subsystem(초기화 순), client 순으로 알린다. 게임 스레드에서 프로세스 큐를
+    // 꺼내는 호스트가 PumpEvents 안에서 부른다. Running이 아니면 아무것도 하지 않는다.
+    //
+    // 사용 예(호스트의 PumpEvents):
+    //   platform::AppLifecycleEvent events[platform::AppLifecycleQueue::Capacity];
+    //   const uint32 count =
+    //       platform::TakeAppLifecycleEvents(events, platform::AppLifecycleQueue::Capacity);
+    //   for (uint32 index = 0; index < count; ++index) {
+    //       engine.DispatchAppLifecycleEvent(events[index]);
+    //   }
+    void DispatchAppLifecycleEvent(platform::AppLifecycleEvent event) noexcept;
+
+    // PumpEvents 안에서 앱이 뒤로 가 기다린 시간을 이번 프레임의 delta와 프레임 시간 통계
+    // (EngineStats::frameNanoseconds)에서 뺀다. 잰 delta보다 길면 delta는 0이다. 고정
+    // delta(fixedFrameDeltaSeconds)에는 영향이 없다.
+    void ExcludeElapsedTime(uint64 nanoseconds) noexcept {
+        lastClock_ += nanoseconds;
+        excludedNanoseconds_ += nanoseconds;
     }
 
     // 엔진을 정리한다. Uninitialized·Stopped·Failed에서는 아무것도 하지 않고 성공한다. 다음 경우에
@@ -740,6 +783,8 @@ private:
     EngineState state_ = EngineState::Uninitialized;
     uint64 lastClock_ = 0;
     uint64 frameNanoseconds_ = 0;
+    // 이번 프레임에서 뺀 시간이다(ExcludeElapsedTime).
+    uint64 excludedNanoseconds_ = 0;
     uint64 worldTickNanoseconds_ = 0;
     uint32 initializedSteps_ = 0;
     // 종료 hook 단계의 진행 정도다(재시도 때 같은 hook을 다시 부르지 않는다).

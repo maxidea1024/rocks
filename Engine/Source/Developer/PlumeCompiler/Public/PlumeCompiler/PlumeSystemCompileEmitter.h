@@ -23,7 +23,8 @@
 //   sparks.particleSpawnOutput = particleSpawnOut;
 //   sparks.particleUpdateOutput = particleUpdateOut;
 //
-// 수명: name·document·attributesToPreserve·rendererAttributes·eventHandlers·emitterDependencies는
+// 수명: name·document·attributesToPreserve·rendererAttributes·rendererPreviousAttributes·
+// eventHandlers·emitterDependencies는
 // CompilePlumeSystem 호출 동안 살아 있고 바뀌지 않는다. document는 정규 순서이고 요청 등록표의 이름
 // pool을 쓴다. 비활성 이미터는 document가 null이어도 된다.
 namespace rocks {
@@ -53,6 +54,10 @@ struct PlumeSystemCompileEmitter {
     Span<const Name> attributesToPreserve;
     // 활성 렌더러가 묶은 입자 속성 이름이다(UE GetBoundAttributes — PU6부터 채운다).
     Span<const Name> rendererAttributes;
+    // 소스 모드 Particles인 렌더러가 읽는 이전 값 입자 속성 이름이다(UE 컴파일 Id
+    // AdditionalVariables — 10.12.4절). 원본(Particles.X)이 모은 속성에 있으면
+    // Particles.Previous.X를 입자 단계 속성에 더한다. 겹침 없이 이름 순이다.
+    Span<const Name> rendererPreviousAttributes;
     // 이벤트 처리기다(8.21.2절 — 이미터 버전 eventHandlers 차례가 처리기 스크립트 차례다).
     Span<const PlumeSystemCompileEventHandler> eventHandlers;
     // 포트가 읽는 다른 이미터 자리 id다(이미터 버전 emitterDependencies — 실행 순서 계산에만 쓴다).

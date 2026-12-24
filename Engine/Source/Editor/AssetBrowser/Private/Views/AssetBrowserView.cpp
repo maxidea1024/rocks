@@ -8,7 +8,6 @@
 #include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserFolderRow.h"
 #include "AssetBrowserFolderSource.h"
-#include "AssetBrowserImportDialog.h"
 #include "AssetBrowserScrollPanel.h"
 #include "AssetBrowserTexts.h"
 #include "AssetBrowserViewMetrics.h"
@@ -19,6 +18,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Import/ImportFileDialog.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 #include <Localization/Loc.h>
@@ -132,7 +132,7 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
       menuAssets_(allocator), dropPaths_(allocator), dropFolder_(allocator), commitName_(allocator),
       createFolderKey_(allocator), createName_(allocator), folderCreateParentKey_(allocator),
       folderCreateName_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
-      query_(allocator), typeFilter_(allocator) {
+      query_(allocator), typeFilter_(allocator), dialogTarget_(allocator) {
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
@@ -528,7 +528,6 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     }
 
     if (ready) {
-        tiles.Value()->SetSelectionOverlayEnabled(false);
         ready = tiles.Value()->SetTileWidth(AssetBrowserTileWidth, false);
     }
 
@@ -599,6 +598,8 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     }));
     ui::ListView* views[] = {tiles.Value().Get(), list.Value().Get()};
     for (ui::ListView* view : views) {
+        // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+        view->SetRowPainting(ui::ListRowPainting::TextColor);
         view->SetSelectionMode(ui::ListSelectionMode::Multi);
         view->SetOnSelectionChanged(
             Delegate<void(ui::SelectionCause)>::CreateLambda([self](ui::SelectionCause) noexcept {

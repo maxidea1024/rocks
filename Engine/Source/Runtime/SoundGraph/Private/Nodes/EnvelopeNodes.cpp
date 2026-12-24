@@ -466,9 +466,10 @@ void ExecuteAdsr(void* state, const SoundNodeContext& context) noexcept {
 
 } // namespace
 
-const SoundNodeType AdEnvelopeNode{"Sound.AdEnvelope", 1,       &DescribeAd,
-                                   &AdStateBytes,      &InitAd, &ExecuteAd};
+const SoundNodeType AdEnvelopeNode{
+    "Sound.AdEnvelope", 1, &DescribeAd, &AdStateBytes, &InitAd, &ExecuteAd, &CopySoundNodeState};
 const SoundNodeType AdsrEnvelopeNode{"Sound.AdsrEnvelope", 1,         &DescribeAdsr,
-                                     &AdsrStateBytes,      &InitAdsr, &ExecuteAdsr};
+                                     &AdsrStateBytes,      &InitAdsr, &ExecuteAdsr,
+                                     &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

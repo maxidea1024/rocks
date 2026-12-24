@@ -13,6 +13,8 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
+#include <Object/NetApplyContext.h>
 #include <Object/NetContainers.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
@@ -20,12 +22,16 @@
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
 #include <Object/StructRefArray.h>
+#include <ReflectionTestFixtures/ReplicatedSeal.h>
 
 // 복제 지정자의 시험 대상이다(Docs/Design/GameNetworking 6.2·6.16절): 지정자마다 필드 하나, 값
 // 지정자가 있는 struct, 필드를 더하는 파생, 복제할 수 없는 필드가 있는 클래스를 둔다.
 // 등록(ReplicatedFieldTests)과 복제 schema(NetTypeSchemaTests)가 쓴다. ReplicatedWriter와
-// ReplicatedLinks는 쓰기 경로마다 변경 표시가 서는지 본다(NetDirtyTests·NetStateTests).
+// ReplicatedLinks는 쓰기 경로마다 변경 표시가 서는지(NetDirtyTests·NetStateTests), 강한 참조와
+// Registry 컨테이너가 받는 쪽에 쓰이는지(NetStrongReferenceTests) 본다.
+// ReplicatedReferences는 상대가 아는 번호로 바꿔 싣는 값을 둔다(NetReferenceTests).
 // ReplicatedInventory는 원소 단위로 복제하는 컨테이너를 둔다(NetContainersTests).
+// ReplicatedListener는 받은 값을 듣는 함수가 불린 것을 시험에 넘긴다(NetApplyOrderTests).
 namespace rocks::reflection_fixture {
 
 ROCKS_ENUM()
@@ -125,7 +131,7 @@ public:
     }
 };
 
-// 강한 참조는 아직 복제할 수 없다. 등록은 되고 schema 만들기가 필드 이름과 함께 실패한다.
+// 다른 복제 타입의 강한 참조를 둔다.
 ROCKS_CLASS()
 class ReplicatedOwner : public Object {
     ROCKS_GENERATED_BODY()
@@ -219,14 +225,17 @@ class ReplicatedLinks : public Object {
 
 public:
     explicit ReplicatedLinks(Allocator& allocator) noexcept
-        : members(allocator), named(allocator), slots(allocator) {
+        : members(allocator), named(allocator), slots(allocator), byKind(allocator) {
     }
 
     ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedWriter> target;
     ROCKS_PROPERTY(Replicated, Notify) ObjectRefArray<ReplicatedWriter> members;
     ROCKS_PROPERTY(Replicated) ObjectRefMap<int32, ReplicatedWriter> named;
-    ROCKS_PROPERTY(Replicated) StructRefArray<ReplicatedSlot> slots;
+    ROCKS_PROPERTY(Replicated, Notify) StructRefArray<ReplicatedSlot> slots;
+    ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedWriter> pair[2];
+    ROCKS_PROPERTY(Replicated) ReplicatedSlot spare;
     ROCKS_PROPERTY() ObjectRef<ReplicatedWriter> hidden;
+    ROCKS_PROPERTY(Replicated) ObjectRefMap<ClassRef<ReplicatedModel>, ReplicatedWriter> byKind;
 };
 
 ROCKS_CLASS()
@@ -246,6 +255,157 @@ public:
     ROCKS_PROPERTY(Replicated) NetArray<uint8> bytes;
     ROCKS_PROPERTY(Replicated) int32 coins = 0;
     ROCKS_PROPERTY(Replicated, NetMaxCount = 8) NetMap<int32, ReplicatedHit> wounds;
+};
+
+// 이 프로세스에서만 뜻이 있는 값들이다: 약한 참조, 이름, 에셋, 클래스(NetReferenceTests).
+ROCKS_CLASS()
+class ReplicatedReferences : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedReferences(Allocator& allocator) noexcept
+        : members(allocator), named(allocator), tags(allocator), history(allocator),
+          icon(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<Object> target;
+    ROCKS_PROPERTY(Replicated, Transient, NetMaxCount = 8) Array<WeakObjectRef<Object>> members;
+    ROCKS_PROPERTY(Replicated, Transient) NetMap<int32, WeakObjectRef<Object>> named;
+    ROCKS_PROPERTY(Replicated) Name title;
+    ROCKS_PROPERTY(Replicated) OrderedSet<Name> tags;
+    ROCKS_PROPERTY(Replicated) NetList<Name> history;
+    ROCKS_PROPERTY(Replicated) SoftObjectRef<> icon;
+    ROCKS_PROPERTY(Replicated) ClassRef<ReplicatedModel> kind;
+    ROCKS_PROPERTY(Replicated) int32 count = 0;
+};
+
+// 없어질 때 게임 코드가 도는 원소다. 받은 값을 쓰는 동안 옛 원소가 없어진다.
+ROCKS_STRUCT()
+struct ReplicatedSpark {
+    ROCKS_GENERATED_BODY()
+
+    ReplicatedSpark() noexcept = default;
+    ~ReplicatedSpark() {
+        if (onDestroy != nullptr) {
+            onDestroy(user);
+        }
+    }
+
+    ReplicatedSpark(const ReplicatedSpark&) noexcept = default;
+    ReplicatedSpark& operator=(const ReplicatedSpark&) noexcept = default;
+
+    ROCKS_PROPERTY() int32 heat = 0;
+
+    ROCKS_NATIVE() void (*onDestroy)(void* user) noexcept = nullptr;
+    ROCKS_NATIVE() void* user = nullptr;
+};
+
+// 이전 값을 복사하지 못할 수 있는 값이다.
+ROCKS_STRUCT()
+struct ReplicatedCargo {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() int32 weight = 0;
+
+    ROCKS_NATIVE() ReplicatedSeal seal;
+};
+
+// ReplicatedListener의 함수 하나가 불린 것이다. 그 함수가 받지 않는 것은 비어 있다.
+struct ReplicatedCall {
+    StringView name; // "Apply.power", "On.charge"
+    int32 previous = 0;
+    const NetElementChanges<NetList<int32>>* items = nullptr;
+    const NetElementChanges<NetMap<int32, int32>>* counts = nullptr;
+    const NetElementChanges<NetArray<ReplicatedCargo>>* crates = nullptr;
+};
+
+ROCKS_CLASS()
+class ReplicatedListener : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedListener(Allocator& allocator) noexcept
+        : items(allocator), counts(allocator), hit(allocator), sparks(allocator), ranks(allocator),
+          links(allocator), crates(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, Notify, Apply = "ApplyPower", OnReplicated = "OnPower")
+    int32 power = 0;
+    ROCKS_PROPERTY(Replicated, Notify, OnReplicated = "OnCharge") int32 charge = 0;
+    ROCKS_PROPERTY(Replicated, Notify, OnReplicated = "OnItems") NetList<int32> items;
+    ROCKS_PROPERTY(Replicated, OnReplicated = "OnCounts") NetMap<int32, int32> counts;
+    ROCKS_PROPERTY(Replicated, NetSplit, OnReplicated = "OnHit") ReplicatedHit hit;
+    ROCKS_PROPERTY(Replicated, OnReplicated = "OnPair") ObjectRef<ReplicatedWriter> pair[2];
+    ROCKS_PROPERTY(Replicated, Transient, OnReplicated = "OnLeader") WeakObjectRef<Object> leader;
+    ROCKS_PROPERTY(Replicated) int32 quiet = 0;
+    ROCKS_PROPERTY(Replicated) Array<ReplicatedSpark> sparks;
+    // 구독자만 듣는다.
+    ROCKS_PROPERTY(Replicated, Notify) NetSet<int32> ranks;
+    // 원소마다 할당하며 쓰므로 중간에 멈출 수 있다.
+    ROCKS_PROPERTY(Replicated, Notify, OnReplicated = "OnLinks")
+    ObjectRefMap<int32, ReplicatedWriter> links;
+    ROCKS_PROPERTY(Replicated, Notify, OnReplicated = "OnCargo") ReplicatedCargo cargo;
+    ROCKS_PROPERTY(Replicated, Notify, OnReplicated = "OnCrates") NetArray<ReplicatedCargo> crates;
+
+    ROCKS_SETTER(SetPower, power)
+    ROCKS_SETTER(SetCharge, charge)
+
+    // 함수가 불릴 때마다 부른다.
+    ROCKS_NATIVE()
+    void (*onCall)(void* user, ReplicatedListener& self,
+                   const ReplicatedCall& call) noexcept = nullptr;
+    ROCKS_NATIVE() void* user = nullptr;
+
+private:
+    void Tell(const ReplicatedCall& call) noexcept {
+        if (onCall != nullptr) {
+            onCall(user, *this, call);
+        }
+    }
+
+    void ApplyPower() noexcept {
+        Tell({.name = "Apply.power"});
+    }
+
+    void OnPower() noexcept {
+        Tell({.name = "On.power"});
+    }
+
+    void OnCharge(int32 previous) noexcept {
+        Tell({.name = "On.charge", .previous = previous});
+    }
+
+    void OnItems(const NetElementChanges<NetList<int32>>& changes) noexcept {
+        Tell({.name = "On.items", .items = &changes});
+    }
+
+    void OnCounts(const NetElementChanges<NetMap<int32, int32>>& changes) noexcept {
+        Tell({.name = "On.counts", .counts = &changes});
+    }
+
+    void OnHit() noexcept {
+        Tell({.name = "On.hit"});
+    }
+
+    void OnPair() noexcept {
+        Tell({.name = "On.pair"});
+    }
+
+    void OnLinks() noexcept {
+        Tell({.name = "On.links"});
+    }
+
+    void OnCargo(const ReplicatedCargo& previous) noexcept {
+        Tell({.name = "On.cargo", .previous = previous.weight});
+    }
+
+    void OnCrates(const NetElementChanges<NetArray<ReplicatedCargo>>& changes) noexcept {
+        Tell({.name = "On.crates", .crates = &changes});
+    }
+
+    void OnLeader() noexcept {
+        Tell({.name = "On.leader"});
+    }
 };
 
 } // namespace rocks::reflection_fixture

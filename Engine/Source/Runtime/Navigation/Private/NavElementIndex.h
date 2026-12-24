@@ -69,6 +69,11 @@ public:
         return lookup_.Count();
     }
 
+    // 넣기, 빼기, 켜기, 끄기마다 오르는 번호다. 같으면 요소가 그대로다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
     // 비우고 켠다(처음이면 LooseOctree를 만든다). 오류: LooseOctree::TryCreate 오류(OutOfMemory 등
     // — 꺼진 채).
     Result<void> Activate() noexcept;
@@ -78,6 +83,15 @@ public:
 
     // handle의 요소다(없으면 nullptr). 다음 변경까지 유효하다.
     const NavIndexedElement* Find(ObjectHandle handle) const noexcept;
+
+    // 요소마다 visit(ObjectHandle, const NavIndexedElement&)다. 순서는 정해지지 않는다. 도는 동안
+    // 색인을 바꾸지 않는다.
+    template <class Visit>
+    void ForEach(Visit&& visit) const noexcept {
+        lookup_.ForEach([&](const ObjectHandle& handle, const uint32& slot) noexcept {
+            visit(handle, slots_[slot].element);
+        });
+    }
 
     // 요소를 넣거나 고친다(질의는 element.bounds). 오류(색인 그대로): NotReady(꺼짐),
     // InvalidArgument(유효하지 않은 bounds, kind None), CapacityExceeded·Overflow·OutOfMemory
@@ -105,6 +119,7 @@ private:
     Array<Slot> slots_;
     Array<uint32> freeSlots_;
     HashMap<ObjectHandle, uint32> lookup_;
+    uint64 revision_ = 0;
     bool active_ = false;
 };
 

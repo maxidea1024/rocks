@@ -9,6 +9,7 @@
 #include <Config/CVarGroup.h>
 #include <Config/CVarHandle.h>
 #include <Core/Diagnostics/LogCategory.h>
+#include <EngineAudio/AudioVisualization.h>
 
 // EngineAudio 안에서 같이 쓰는 CVar 핸들·상수·로그 범주다(3.35.10절).
 namespace rocks {
@@ -50,6 +51,7 @@ namespace engine_audio_detail {
 
 extern cvar::CVar<float> MasterVolumeVar;
 extern cvar::CVar<float> UnfocusedVolumeVar;
+extern cvar::CVar<int32> InterruptOtherAppsVar;
 extern cvar::BootCVar<int32> MixerBlockFramesVar;
 extern cvar::BootCVar<int32> MixerBufferCountVar;
 extern cvar::BootCVar<int32> MixerSampleRateVar;
@@ -80,6 +82,9 @@ extern cvar::ConsoleCommand AudioPlaybackCommand;
 extern cvar::ConsoleCommand AudioBusesCommand;
 extern cvar::ConsoleCommand AudioCaptureCommand;
 extern cvar::ConsoleCommand AudioStopCaptureCommand;
+extern cvar::ConsoleCommand AudioMuteCommand;
+extern cvar::ConsoleCommand AudioSoloCommand;
+extern cvar::ConsoleCommand AudioClearMutesCommand;
 // 위 진단 명령 전부다(서브시스템이 묶고 푼다).
 Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept;
 extern cvar::BootCVar<int32> StreamRingFramesVar;
@@ -112,6 +117,8 @@ inline constexpr float MaxVirtualUpdateSeconds = 60.0f;
 
 // audio.virtual.* CVar 값을 묶음 값으로 모은다(설정 문맥이 있을 때만 부른다).
 VirtualizationSettings VirtualizationFromSettings() noexcept;
+// audio.visualize.* 값이다(3.61.4절 — 설정 문맥이 있을 때만 부른다).
+AudioVisualizationSettings VisualizationFromSettings() noexcept;
 // audio.graph.* 값이다(3.57.5·3.57.8절).
 GraphSettings GraphFromSettings() noexcept;
 inline constexpr float DefaultGraphBudgetPercent = 50.0f;

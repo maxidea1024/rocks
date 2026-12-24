@@ -65,6 +65,52 @@ uint32 CeilPowerOfTwo(uint64 value) noexcept {
     return static_cast<uint32>(result);
 }
 
+uint32 CeilLogTwo(uint32 value) noexcept {
+    uint32 log = 0;
+    while (value > 1u && (1u << log) < value) {
+        ++log;
+    }
+
+    return log;
+}
+
+// 그림자 안쪽 해상도 상한(UE MaxShadowResolution − 2·border)이다.
+uint32 MaxInnerResolution(const ShadowSettings& settings) noexcept {
+    return settings.maxResolution > 2 * ShadowBorder ? settings.maxResolution - 2 * ShadowBorder
+                                                     : 1u;
+}
+
+// UE ClampShadowResolution: 배율 > 1이면 상한 앞, 아니면 뒤에 곱한다.
+double ClampShadowResolution(double unclamped, float resolutionScale, uint32 maxInner) noexcept {
+    double clamped = unclamped;
+    if (resolutionScale > 1.0f) {
+        clamped *= resolutionScale;
+    }
+
+    clamped = math::Min(clamped, static_cast<double>(maxInner));
+    if (resolutionScale <= 1.0f) {
+        clamped *= resolutionScale;
+    }
+
+    return clamped;
+}
+
+// 물체별 그림자 bias(UE UpdateShaderDepthBias의 per-object directional 갈래 — 사용자 depth bias
+// 대신 평균 0.5)다.
+void ObjectBias(const RenderLightDesc& light, const ShadowSettings& settings,
+                ShadowViewSetup& out) noexcept {
+    constexpr double AverageUserBias = 0.5;
+    constexpr double MaxObjectDepthBias = 0.1;
+    double depthBias = settings.objectDepthBias / (2.0 * out.depthRange);
+    depthBias *= out.halfWidth / math::Max<double>(out.innerResolution, 1.0) * AverageUserBias;
+    depthBias = math::Min(depthBias, MaxObjectDepthBias);
+    const double slope =
+        static_cast<double>(settings.objectSlopeScaleDepthBias) * light.shadowSlopeBias;
+    out.depthBias = static_cast<float>(math::Max(depthBias, 0.0));
+    out.slopeBias = static_cast<float>(math::Max(depthBias * slope, 0.0));
+    out.maxSlopeBias = settings.maxSlopeScaleDepthBias;
+}
+
 // UE CalculateShadowFadeAlpha(ShadowSetup.cpp:534–560).
 float ShadowFadeAlpha(double resolution, uint32 fadeResolution, uint32 minResolution,
                       float exponent) noexcept {
@@ -161,7 +207,8 @@ uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
     const Vec3d forward = view.viewToTranslatedWorld.TransformVector(Vec3d(0.0, 0.0, 1.0));
     // 구름·대기가 마지막 단을 읽으면 그 단의 구는 첫 단 near부터 잡는다(UE
     // DirectionalLightComponent.cpp:996–1008 — split·fade 값은 그대로, 44.5d절 VC4b2).
-    const bool nearOverride = light.castShadowsOnClouds && settings.atmosphereSampleLightShadowmap;
+    const bool nearOverride = (light.castShadowsOnClouds || light.castShadowsOnAtmosphere) &&
+                              settings.atmosphereSampleLightShadowmap;
     for (uint32 index = 0; index < count; ++index) {
         CsmCascade& cascade = out[index];
         const double splitNear =
@@ -323,6 +370,11 @@ void ApplyShadowResolution(const RenderLightDesc& light, const ShadowSettings& s
         return;
     }
 
+    if (setup.kind == ShadowViewKind::Object) {
+        ObjectBias(light, settings, setup);
+        return;
+    }
+
     if (setup.kind != ShadowViewKind::Cascade) {
         LocalBias(light, settings, setup);
         return;
@@ -373,19 +425,8 @@ LocalShadowResolution ComputeLocalShadowResolution(double unclampedResolution,
                                                    float resolutionScale,
                                                    const ShadowSettings& settings) noexcept {
     LocalShadowResolution result;
-    const uint32 maxInner =
-        settings.maxResolution > 2 * ShadowBorder ? settings.maxResolution - 2 * ShadowBorder : 1;
-    // UE ClampShadowResolution: 배율 > 1이면 상한 앞, 아니면 뒤에 곱한다.
-    double clamped = unclampedResolution;
-    if (resolutionScale > 1.0f) {
-        clamped *= resolutionScale;
-    }
-
-    clamped = math::Min(clamped, static_cast<double>(maxInner));
-    if (resolutionScale <= 1.0f) {
-        clamped *= resolutionScale;
-    }
-
+    const uint32 maxInner = MaxInnerResolution(settings);
+    const double clamped = ClampShadowResolution(unclampedResolution, resolutionScale, maxInner);
     // fade는 배율·상한을 거친 해상도로 계산한다(UE r.Shadow.DoesFadeUseResolutionScale 기본 1).
     result.fadeAlpha = ShadowFadeAlpha(clamped, settings.fadeResolution, settings.minResolution,
                                        settings.fadeExponent);
@@ -404,6 +445,91 @@ LocalShadowResolution ComputeLocalShadowResolution(double unclampedResolution,
     const uint32 tile = FloorPowerOfTwo(static_cast<uint32>(desired));
     result.innerResolution = tile > 2 * ShadowBorder ? tile - 2 * ShadowBorder : 1;
     return result;
+}
+
+LocalShadowResolution ComputeObjectShadowResolution(double screenRadius, float resolutionScale,
+                                                    const ShadowSettings& settings) noexcept {
+    const double unclamped = screenRadius * settings.texelsPerPixel;
+    // fade와 안쪽 0 판정은 local 그림자와 같은 식이다.
+    LocalShadowResolution result =
+        ComputeLocalShadowResolution(unclamped, resolutionScale, settings);
+    if (result.innerResolution == 0) {
+        result.fadeAlpha = 0.0f;
+        return result;
+    }
+
+    // UE MaxDesiredResolution(정수 — 자름) → 2^(⌈log2⌉ − 1), 상한.
+    const uint32 maxInner = MaxInnerResolution(settings);
+    const double clamped = ClampShadowResolution(unclamped, resolutionScale, maxInner);
+    const uint32 desired =
+        MaxU(static_cast<uint32>(clamped), MinU(settings.minResolution, maxInner));
+    const uint32 log = CeilLogTwo(MaxU(desired, 1u));
+    result.innerResolution = MinU(log > 0 ? (1u << (log - 1)) : 1u, maxInner);
+    return result;
+}
+
+ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light, uint32 lightRow, uint32 index,
+                                 uint32 casterRow, const Vec3d& center, double radius,
+                                 const LocalShadowResolution& resolution, bool selfShadowOnly,
+                                 const ShadowSettings& settings) noexcept {
+    constexpr double MinObjectRadius = 1.0;
+    ShadowViewSetup setup;
+    setup.kind = ShadowViewKind::Object;
+    setup.lightRow = lightRow;
+    setup.index = index;
+    setup.casterRow = casterRow;
+    setup.selfShadowOnly = selfShadowOnly;
+    FillBasis(light, setup);
+    setup.origin = center;
+    setup.halfWidth = math::Max(radius, MinObjectRadius);
+    setup.depthRange = setup.halfWidth;
+    setup.innerResolution = resolution.innerResolution;
+    setup.tileResolution = resolution.innerResolution + 2 * ShadowBorder;
+    setup.fadeAlpha = resolution.fadeAlpha;
+    ObjectBias(light, settings, setup);
+    return setup;
+}
+
+ObjectShadowFade ComputeObjectShadowFade(double radius, const ShadowSettings& settings) noexcept {
+    // UE SetupPerObjectProjection(ShadowSetup.cpp:952–999)·MaxDistanceToCastInLightW. 물체 깊이는
+    // [−R, R]이고 받는 끝은 −R + 거리다.
+    constexpr double MinFadeLength = 1.0e-6;
+    const double range = 2.0 * radius;
+    const double distance =
+        math::Max(radius * static_cast<double>(settings.objectCastDistanceScale),
+                  static_cast<double>(settings.objectCastDistanceMin));
+    ObjectShadowFade fade;
+    if (!(range > 0.0)) {
+        return fade;
+    }
+
+    if (!(distance > range)) {
+        // 받는 끝이 물체 안이면 사라지는 구간이 없다. 물체 뒤끝에서 자른다.
+        fade.start = 1.0;
+        fade.inverseLength = 1.0 / MinFadeLength;
+        return fade;
+    }
+
+    const double length = math::Min(range, distance - range);
+    fade.start = (distance - length) / range;
+    fade.inverseLength = range / math::Max(length, MinFadeLength);
+    return fade;
+}
+
+uint32 ShadowFilterOf(const ShadowViewSetup& setup, const ShadowSettings& settings) noexcept {
+    constexpr uint32 LowestObjectQuality = 3;
+    constexpr uint32 FullQualityResolution = 512;
+    uint32 quality = math::Clamp(settings.quality, 1u, 5u);
+    if (setup.kind == ShadowViewKind::Object && quality > LowestObjectQuality) {
+        // UE BindShaderShaders: 해상도가 512가 될 때까지 두 배 할 때마다 한 등급.
+        for (uint32 resolution = MaxU(setup.innerResolution, 1u);
+             resolution < FullQualityResolution && quality > LowestObjectQuality; resolution *= 2) {
+            --quality;
+        }
+    }
+
+    // 4와 5는 둘 다 5×5다.
+    return MinU(quality, 4u) - 1u;
 }
 
 ShadowViewSetup MakeSpotShadow(const RenderLightDesc& light, uint32 lightRow,
@@ -559,7 +685,10 @@ double ShadowTransitionScale(const ShadowViewSetup& setup, const RenderLightDesc
     // UE FProjectedShadowInfo::ComputeTransitionSize(ShadowRendering.cpp:2059–).
     constexpr double MinTransitionSize = 0.00001;
     double size;
-    if (IsOrthographicShadow(setup.kind)) {
+    if (setup.kind == ShadowViewKind::Object) {
+        size = 1.0 / math::Max(static_cast<double>(settings.objectTransitionScale), 1.0e-6);
+        size *= 2.0 * light.shadowBias;
+    } else if (IsOrthographicShadow(setup.kind)) {
         size = settings.csmDepthBias / (2.0 * setup.depthRange);
         size *= setup.cascade.radius / math::Max<double>(setup.innerResolution, 1.0);
         size *= light.shadowBias;
@@ -607,7 +736,13 @@ void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& lig
     // local view의 칸 7은 (1 / 안쪽 해상도 — point 투과 표본 반경, UE
     // InvShadowmapResolution, 32.7절, point 면이면 수신 쪽 depth bias·slope bias(장치 깊이 단위
     // — 32.7.6절)와 point 마커 1)이다. cascade는 단 분할 칸이다.
-    if (!cascade) {
+    const bool object = setup.kind == ShadowViewKind::Object;
+    if (object) {
+        const ObjectShadowFade fade = ComputeObjectShadowFade(setup.halfWidth, settings);
+        out[7] = shader::ShaderFloat4{static_cast<float>(fade.start),
+                                      static_cast<float>(fade.inverseLength),
+                                      setup.selfShadowOnly ? 1.0f : 0.0f, setup.fadeAlpha};
+    } else if (!cascade) {
         const bool point = setup.kind == ShadowViewKind::PointFace;
         out[7] = shader::ShaderFloat4{
             static_cast<float>(1.0 / math::Max(setup.innerResolution, 1u)),
@@ -635,11 +770,14 @@ void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& lig
     // z는 정규화 깊이 1의 역수 깊이 범위(cm)다: local 1/(far − near), cascade 1/(2·depthRange) —
     // SSS 투과 그림자가 정규화 깊이 차이를 거리로 바꾼다(32.3절 RS9a1, UE MaxSubjectZ −
     // MinSubjectZ).
-    const double depthSpan = cascade ? 2.0 * setup.depthRange : setup.farZ - setup.nearZ;
-    out[6] =
-        shader::ShaderFloat4{cascade ? 1.0f : 0.0f, static_cast<float>(setup.nearZ),
-                             static_cast<float>(1.0 / math::Max(depthSpan, ShadowMinDepthSpan)),
-                             static_cast<float>(ShadowTransitionScale(setup, light, settings))};
+    // x는 투영 종류와 필터다(directional 1 + d, local −d — d = 3 − 필터 번호, 53.3절).
+    const bool directional = cascade || object;
+    const double depthSpan = directional ? 2.0 * setup.depthRange : setup.farZ - setup.nearZ;
+    const float filterStep = static_cast<float>(3u - ShadowFilterOf(setup, settings));
+    out[6] = shader::ShaderFloat4{
+        directional ? 1.0f + filterStep : 0.0f - filterStep, static_cast<float>(setup.nearZ),
+        static_cast<float>(1.0 / math::Max(depthSpan, ShadowMinDepthSpan)),
+        static_cast<float>(ShadowTransitionScale(setup, light, settings))};
     // w는 저장 깊이에 들어간 그림자 view 깊이 bias(정규화 — UE ProjectionDepthBiasParameters.x, SSS
     // 수신 깊이에 더한다)다. point 면은 저장 깊이에 bias가 없어 0이다(32.7.6절).
     const bool pointFace = setup.kind == ShadowViewKind::PointFace;

@@ -74,7 +74,7 @@ Result<void> PrepareActorCluster(ConstructionContext& transaction, ObjectHandle 
 
 #### 12.2.2 구간 단위 hook
 
-- 구간마다: Actor마다 **깨우기 단계**(지금 `FinishSpawning`의 1–5: 등록 → PreAwake → OnAwake → Component 진행 → Spawn Transform → PostAwake)를 노드 순서로 한다. 하나라도 실패하면(그 Actor는 지금처럼 정리) 구간의 나머지 Actor를 모두 `DestroyActor`로 파괴 요청하고(깨운 Actor는 OnDestroy를 받는다 — 공개된 객체는 정상 파괴 경로, EIP 5.3절) 구간을 실패로 센다. 모두 성공하면 노드 순서로 **켜기 단계**(Initialized → 활성이면 OnEnable → 시작 큐)를 한다. OnStart는 기존 규칙(다음 프레임 시작)이다.
+- 구간마다: Actor마다 **깨우기 단계**(지금 `FinishSpawning`의 1–5: 이미 있는 root의 Spawn Transform → 등록 → PreAwake → OnAwake → `OnAwake`가 만든 root의 Spawn Transform → Component 진행 → PostAwake)를 노드 순서로 한다. 하나라도 실패하면(그 Actor는 지금처럼 정리) 구간의 나머지 Actor를 모두 `DestroyActor`로 파괴 요청하고(깨운 Actor는 OnDestroy를 받는다 — 공개된 객체는 정상 파괴 경로, EIP 5.3절) 구간을 실패로 센다. 모두 성공하면 노드 순서로 **켜기 단계**(Initialized → 활성이면 OnEnable → 시작 큐)를 한다. OnStart는 기존 규칙(다음 프레임 시작)이다.
 - **중간 상태**: 깨운 Actor는 켜기 전까지 `Constructed`이고 `finishing`을 켠 채 둔다 — 그 틈에 다른 hook이 `FinishSpawning(A)`를 부르면 `Busy`, `SetActorEnabled`는 Initialized 전이라 값만 남기고 켜기가 반영한다(지금 규칙). 구간 실패 정리는 `finishing`을 끄고 파괴 요청한다.
 - **구간 실패**: 깨우기 단계가 실패를 돌려준 경우 모두다 — OnAwake·PreAwake·PostAwake 실패, Tick 설정 거부, Spawn Transform 실패, OnRegister 안에서 스스로 파괴(`Destroyed`), 편집 World의 등록 단계 실패.
 - 앞 Actor의 hook이 뒤 Actor를 파괴했으면(파괴 대기) 실패가 아니다 — 깨우기를 건너뛰고, 켜기에서도 건너뛴다(레벨 편입과 같다). OnAwake 안에서 스스로 파괴를 요청한 Actor도 성공이다(SpawnActor와 같다).

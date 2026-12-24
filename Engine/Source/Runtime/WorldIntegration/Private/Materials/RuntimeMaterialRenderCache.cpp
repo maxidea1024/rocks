@@ -1,5 +1,7 @@
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 
+#include "MaterialTextureExtentOf.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -58,12 +60,13 @@ Result<uint32> FindRuntimeParameter(const MaterialRenderInfo& parent,
 // 렌더러가 빌리는 값 사본 하나다. 만든 뒤 바뀌지 않는다.
 struct RuntimeMaterialRenderCache::Snapshot {
     Snapshot(Allocator& allocator, material::DynamicMaterialInstance&& instance) noexcept
-        : values(Move(instance)), textures(allocator), textureAssets(allocator),
-          textureErrors(allocator), held(allocator) {
+        : values(Move(instance)), textures(allocator), textureExtents(allocator),
+          textureAssets(allocator), textureErrors(allocator), held(allocator) {
     }
 
     material::DynamicMaterialInstance values;
     Array<render::RenderTextureRef> textures;
+    Array<render::RenderTextureExtent> textureExtents;
     Array<AssetId> textureAssets;
     Array<ErrorCode> textureErrors;
     // 이 사본이 사용자를 잡은 텍스처다(부모 칸은 부모가 잡고 있다).
@@ -85,6 +88,7 @@ struct RuntimeMaterialRenderCache::Cell {
     RuntimeMaterialTexture wanted;
     RuntimeMaterialTexture shown;
     render::RenderTextureRef shownRef;
+    render::RenderTextureExtent shownExtent;
     bool hasWanted = false;
     bool hasShown = false;
     // wanted를 잡지 못했거나 쓸 수 없다(값이 바뀔 때까지 다시 보지 않는다).
@@ -643,6 +647,7 @@ bool RuntimeMaterialRenderCache::ResolveCell(Entry& entry, Cell& cell) noexcept 
     }
 
     render::RenderTextureRef reference;
+    render::RenderTextureExtent extent;
     graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
     if (!cell.wanted.asset.IsNull()) {
         TextureRenderInfo info;
@@ -667,9 +672,11 @@ bool RuntimeMaterialRenderCache::ResolveCell(Entry& entry, Cell& cell) noexcept 
         }
 
         reference = render::RenderTextureRef{info.handle.slot};
+        extent = MaterialTextureExtentOf(info);
         dimension = info.dimension;
     } else {
         reference = render::RenderTextureRef{cell.wanted.lane.slot};
+        extent = cell.wanted.laneExtent;
     }
 
     // 없음(null)은 렌더러의 기본 텍스처라 차원을 보지 않는다.
@@ -695,6 +702,7 @@ bool RuntimeMaterialRenderCache::ResolveCell(Entry& entry, Cell& cell) noexcept 
 
     cell.shown = cell.wanted;
     cell.shownRef = reference;
+    cell.shownExtent = extent;
     cell.hasShown = true;
     entry.dirty = true;
     return false;
@@ -719,8 +727,8 @@ RuntimeMaterialRenderCache::BuildSnapshot(Entry& entry,
     Snapshot& snapshot = *made.Value();
     const usize base = parent.referencedTextureCount;
     const usize total = base + entry.cells.Size();
-    if (!snapshot.textures.TryResize(total) || !snapshot.textureAssets.TryResize(total) ||
-        !snapshot.textureErrors.TryResize(total) ||
+    if (!snapshot.textures.TryResize(total) || !snapshot.textureExtents.TryResize(total) ||
+        !snapshot.textureAssets.TryResize(total) || !snapshot.textureErrors.TryResize(total) ||
         !snapshot.held.TryEnsureCapacity(entry.cells.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -728,6 +736,9 @@ RuntimeMaterialRenderCache::BuildSnapshot(Entry& entry,
     for (usize index = 0; index < total; ++index) {
         snapshot.textures[index] =
             index < parent.textures.Size() ? parent.textures[index] : render::RenderTextureRef{};
+        snapshot.textureExtents[index] = index < parent.textureExtents.Size()
+                                             ? parent.textureExtents[index]
+                                             : render::RenderTextureExtent{};
         snapshot.textureAssets[index] = index < entry.parentInfo.textureAssets.Size()
                                             ? entry.parentInfo.textureAssets[index]
                                             : AssetId{};
@@ -782,6 +793,7 @@ RuntimeMaterialRenderCache::BuildSnapshot(Entry& entry,
                                  cell.shown.IsNull() ? material::NoMaterialReference : slot);
         if (held && !cell.shown.IsNull()) {
             snapshot.textures[slot] = cell.shownRef;
+            snapshot.textureExtents[slot] = cell.shownExtent;
             snapshot.textureAssets[slot] = cell.shown.asset;
             held = Hold(cell.shown);
             if (held) {
@@ -798,6 +810,7 @@ RuntimeMaterialRenderCache::BuildSnapshot(Entry& entry,
     snapshot.desc = parent;
     snapshot.desc.parameters = values.Parameters();
     snapshot.desc.textures = snapshot.textures.View();
+    snapshot.desc.textureExtents = snapshot.textureExtents.View();
     snapshot.desc.referencedTextureCount = static_cast<uint32>(total);
     snapshot.desc.textureContentRevision = entry.textureContentRevision;
 

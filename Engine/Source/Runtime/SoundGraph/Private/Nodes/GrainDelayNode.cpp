@@ -372,6 +372,15 @@ void ExecuteGrainDelay(void* state, const SoundNodeContext& context) noexcept {
         });
 }
 
+void CarryGrainDelay(SoundNodeCarry& carry) noexcept {
+    audio::DynamicsProcessor* limiter = carry.To<GrainDelayState>().limiter;
+    carry.CopyState();
+    carry.To<GrainDelayState>().limiter = limiter;
+    if (limiter != nullptr && carry.From<GrainDelayState>().limiter != nullptr) {
+        limiter->CopyStateFrom(*carry.From<GrainDelayState>().limiter);
+    }
+}
+
 } // namespace
 
 const SoundNodeType GrainDelayNode{"Sound.GrainDelay",
@@ -380,6 +389,7 @@ const SoundNodeType GrainDelayNode{"Sound.GrainDelay",
                                    &GrainDelayStateBytes,
                                    &InitGrainDelay,
                                    &ExecuteGrainDelay,
+                                   &CarryGrainDelay,
                                    nullptr,
                                    nullptr,
                                    &GrainDelayResourceBytes,

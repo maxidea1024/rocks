@@ -131,6 +131,9 @@
     "AssetKind.TextureCubeArray": {
       "source": "Texture Cube Array"
     },
+    "AssetKind.ToonProfile": {
+      "source": "Toon Profile"
+    },
     "AssetKind.VectorCurveAsset": {
       "source": "Vector Curve"
     },
@@ -153,6 +156,30 @@
       "source": "The asset could not be saved. {Other} must be saved first, but it could not be saved ({Error}, {Diagnostic})."
     },
     "AssetWindow.Error.Title": {
+      "source": "Asset"
+    },
+    "AssetWindow.Reimport.Failed": {
+      "source": "''{Name}'' could not be reimported: {Reason}."
+    },
+    "AssetWindow.Reimport.FailedTitle": {
+      "source": "Reimport"
+    },
+    "AssetWindow.Reimport.MissingTitle": {
+      "source": "Reimport ''{Name}'': ''{File}'' was not found"
+    },
+    "AssetWindow.Reimport.Succeeded": {
+      "source": "Successfully Reimported: {Name} ({Type})"
+    },
+    "AssetWindow.Reimport.SucceededFrom": {
+      "source": "Successfully Reimported: {Name} ({Type}) from file ({File})"
+    },
+    "AssetWindow.Reimport.SucceededMultiple": {
+      "source": "Successfully Reimported: {Name} ({Type}) from file ({File}) and {Count} more"
+    },
+    "AssetWindow.Reimport.Title": {
+      "source": "Reimport ''{Name}''"
+    },
+    "AssetWindow.Reimport.UnknownType": {
       "source": "Asset"
     },
     "BasicShapes.Cone": {
@@ -220,6 +247,39 @@
     },
     "ElementTree.UntitledWindow": {
       "source": "(untitled window)"
+    },
+    "Import.Failure.EditOpen": {
+      "source": "another edit is still in progress"
+    },
+    "Import.Failure.Failed": {
+      "source": "{Error}"
+    },
+    "Import.Failure.FailedDiagnostic": {
+      "source": "{Error}: {Diagnostic}"
+    },
+    "Import.Failure.Locked": {
+      "source": "another process has locked the project"
+    },
+    "Import.FileDialog.AllFiles": {
+      "source": "All Import Files"
+    },
+    "Import.Progress.ImportFile": {
+      "source": "Importing \"{File}\"..."
+    },
+    "Import.Progress.ImportTitle": {
+      "source": "Importing"
+    },
+    "Import.Progress.ReimportFile": {
+      "source": "Reimporting \"{Name}\"..."
+    },
+    "Import.Progress.ReimportTitle": {
+      "source": "Reimporting..."
+    },
+    "Import.Succeeded.Warnings": {
+      "source": "{Count, plural, one {# warning. See the log.} other {# warnings. See the log.}}",
+      "args": {
+        "Count": "number"
+      }
     },
     "Levels.Dialog.NewLevelTitle": {
       "source": "New Level"
@@ -800,8 +860,11 @@
       "note": "Result of a background task."
     },
     "Shell.Progress.PercentFormat": {
-      "source": "{Percent}%",
-      "note": "Percent of a task done."
+      "source": "{Fraction, number, percent}",
+      "note": "Part of a task done, for example 25%.",
+      "args": {
+        "Fraction": "number"
+      }
     },
     "Shell.Progress.WindowTitle": {
       "source": "Working"
@@ -1071,6 +1134,13 @@
     },
     "Shell.Tags.BuildFailed": {
       "source": "The tag dictionary could not be built. Levels open without gameplay tags."
+    },
+    "Shell.TimeFormat": {
+      "source": "{When, date, medium} {When, time, short}",
+      "note": "Date and time of a file or project, for example when it was last opened.",
+      "args": {
+        "When": "date"
+      }
     },
     "Shell.ToolBar.Add": {
       "source": "Add"

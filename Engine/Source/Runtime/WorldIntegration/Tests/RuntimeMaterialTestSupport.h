@@ -33,6 +33,9 @@ enum ParentParameter : uint32 {
 
 inline constexpr uint32 ParentTextureCount = 1;
 inline constexpr SlotHandle ParentTextureSlot{90, 1};
+inline constexpr render::RenderTextureExtent ParentTextureExtent{32, 16, 1};
+// 렌더 lane 텍스처(지형 weightmap)의 시험 크기다.
+inline constexpr render::RenderTextureExtent LaneExtent{128, 64, 1};
 
 struct ParentMaterial {
     explicit ParentMaterial(Allocator& allocator) noexcept
@@ -96,12 +99,15 @@ struct ParentMaterial {
         resources.materialDesc.referencedTextureCount = ParentTextureCount;
         resources.materialDesc.textures =
             Span<const render::RenderTextureRef>(textures, ParentTextureCount);
+        resources.materialDesc.textureExtents =
+            Span<const render::RenderTextureExtent>(extents, ParentTextureCount);
     }
 
     NamePool names;
     Array<material::MaterialParameterInfo> parameters;
     Array<material::MaterialArtifact> artifacts;
     render::RenderTextureRef textures[ParentTextureCount] = {{ParentTextureSlot}};
+    render::RenderTextureExtent extents[ParentTextureCount] = {ParentTextureExtent};
     bool ready = false;
 };
 

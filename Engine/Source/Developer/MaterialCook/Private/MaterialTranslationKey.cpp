@@ -46,6 +46,8 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
         return "SubsurfaceProfile";
     case MaterialAssetReferenceRole::SparseVolumeTexture:
         return "SparseVolumeTexture";
+    case MaterialAssetReferenceRole::ToonProfile:
+        return "ToonProfile";
     case MaterialAssetReferenceRole::PhysicalMaterial:
         return "PhysicalMaterial";
     }
@@ -757,11 +759,13 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
 
             break;
         }
+
         // 위에서 거른다(위치 목록이 대신한다).
         case MaterialAssetReferenceRole::Texture:
         case MaterialAssetReferenceRole::SparseVolumeTexture:
         // profile은 역할·AssetId만이다(번역은 asset id만 쓴다 — Renderer 32.6.5절).
         case MaterialAssetReferenceRole::SubsurfaceProfile:
+        case MaterialAssetReferenceRole::ToonProfile:
         // 물리 재질의 내용은 번역에 들지 않는다.
         case MaterialAssetReferenceRole::PhysicalMaterial:
             break;

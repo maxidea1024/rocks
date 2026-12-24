@@ -1,6 +1,7 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellTryoutHost.h>
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -1500,6 +1501,71 @@ TEST(ShellExtensions_FrameExtensions) {
     log.calls.Clear();
     second.Value().Reset();
     CHECK(log.calls.IsEmpty());
+}
+
+namespace {
+
+// 세션을 끝내 달라는 부름을 세는 Tryout이다. ends가 거짓이면 프레임 안인 척한다.
+struct TryoutHostProbe final : editor::ShellTryoutHost {
+    Result<void> RunInSession(const Delegate<void(Engine&)>&) noexcept override {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    bool EndSessionOf(uint64 extension) noexcept override {
+        ++calls;
+        last = extension;
+        return ends;
+    }
+
+    uint32 calls = 0;
+    uint64 last = 0;
+    bool ends = true;
+};
+
+} // namespace
+
+// Tryout 확장(Docs/Design/AudioSystem 3.60c.3절): 할 일이 있어야 하고 같은 Subsystem은 하나다.
+// 놓으면 셸의 Tryout에 세션을 끝내게 한 뒤 목록에서 빠진다.
+TEST(ShellExtensions_TryoutExtensions) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    const auto listener = []() noexcept {
+        return Delegate<void(Engine&)>::CreateLambda([](Engine&) noexcept {});
+    };
+    auto unnamed = extensions.RegisterTryoutExtension({.started = listener()});
+    CHECK(!unnamed && unnamed.Error() == ErrorCode::InvalidArgument);
+    auto idle = extensions.RegisterTryoutExtension({.owner = "Idle"});
+    CHECK(!idle && idle.Error() == ErrorCode::InvalidArgument);
+
+    static int key = 0;
+    EngineSubsystemType type;
+    type.key = &key;
+    type.name = "Probe";
+    auto first = extensions.RegisterTryoutExtension({.owner = "A", .subsystem = type});
+    REQUIRE(first);
+    auto again = extensions.RegisterTryoutExtension({.owner = "B", .subsystem = type});
+    CHECK(!again && again.Error() == ErrorCode::AlreadyExists);
+    // Subsystem이 없는 확장은 여럿이어도 된다.
+    auto second = extensions.RegisterTryoutExtension({.owner = "B", .started = listener()});
+    auto third = extensions.RegisterTryoutExtension({.owner = "C", .ending = listener()});
+    REQUIRE(second && third);
+    REQUIRE(extensions.TryoutExtensionCount() == 3);
+    const uint64 handle = extensions.TryoutExtensionHandleAt(0);
+    REQUIRE(extensions.FindTryoutExtension(handle));
+    CHECK(extensions.FindTryoutExtension(handle)->owner == "A");
+
+    // 셸에 Tryout이 없으면 바로 놓는다.
+    second.Value().Reset();
+    CHECK(extensions.TryoutExtensionCount() == 2);
+    TryoutHostProbe host;
+    extensions.AttachTryout(&host);
+    CHECK(extensions.Tryout() == &host);
+    first.Value().Reset();
+    CHECK(host.calls == 1 && host.last == handle && !extensions.FindTryoutExtension(handle));
+    host.ends = false;
+    third.Value().Reset();
+    CHECK(host.calls == 2 && extensions.TryoutExtensionCount() == 0);
+    extensions.AttachTryout(nullptr);
 }
 
 } // namespace shell_extensions_tests_file

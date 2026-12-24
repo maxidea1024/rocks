@@ -52,11 +52,14 @@ struct DrawBatch {
     GraphBuffer indirectArgs;
     uint32 firstArg = 0;
     // 스텐실 기준 값이다(base pass — decal을 받으면 RendererStencilReceiveDecal, 30.5절 RS7d0.
-    // custom depth pass — 물체의 스텐실 값, 51.9.5절 PP6b). 스텐실을 쓰지 않는 파이프라인은
+    // custom depth pass — 물체의 스텐실 값, 51.9.5절 PP6b. 투명 pass — responsive AA 재질이면
+    // RendererStencilResponsiveAA, 53.8절). 스텐실을 쓰지 않는 파이프라인은
     // 무시한다.
     uint32 stencilReference = 0;
     // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
     bool castContactShadow = false;
+    // base pass 묶음의 인스턴스가 자기 전용 물체별 그림자를 받는다(53.3절 — 그리기 flag).
+    bool selfShadowOnly = false;
     // base pass·반투명 묶음의 인스턴스가 holdout이다(46.5절 HO2·46.7절 HO4 — 그리기 flag).
     bool alphaHoldout = false;
     // 반투명 holdout 누적 pass의 그리기다(46.7절 HO4 — 그리기 flag).
@@ -74,12 +77,12 @@ struct DrawBatch {
     GraphTexture terrainHeightmap;
 };
 
-// base pass 깊이 상태에 decal 수신 스텐실 쓰기를 더한다(UE SetDepthStencilStateForBasePass —
-// 스텐실 Always·통과 Replace, 쓰기 mask는 수신 bit만, 기준 값은 그리기마다, 30.5절 RS7d0).
-inline graphics::DepthStencilState
-WithReceiveDecalStencil(graphics::DepthStencilState state) noexcept {
+// 깊이 상태에 스텐실 bit 하나의 쓰기를 더한다(UE SetDepthStencilStateForBasePass — 스텐실
+// Always·통과 Replace, 쓰기 mask는 그 bit만, 기준 값은 그리기마다, 30.5절 RS7d0·53.8절 FU8).
+inline graphics::DepthStencilState WithStencilBit(graphics::DepthStencilState state,
+                                                  uint8 bit) noexcept {
     state.stencilTest = true;
-    state.stencilWriteMask = RendererStencilReceiveDecal;
+    state.stencilWriteMask = bit;
     graphics::StencilFace face;
     face.compare = graphics::CompareFunction::Always;
     face.pass = graphics::StencilOperation::Replace;

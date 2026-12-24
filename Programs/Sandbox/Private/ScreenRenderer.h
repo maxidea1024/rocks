@@ -153,8 +153,9 @@ struct ScreenPacket {
     // 후처리 사슬 설정이다(Renderer 41.6c절 개정 606 — 게임 lane이 PostChainSettingsFromCVars()로
     // 싣는다).
     render::PostChainSettings postChain;
-    // 그림자 캐시 설정이다(Renderer 43.5c절 — 게임 lane이 ShadowCacheSettingsFromCVars()로 싣는다).
-    render::ShadowCacheSettings shadowCache;
+    // 그 밖의 실행 중 렌더러 설정이다(Renderer 53.1절 FU1 — 게임 lane이
+    // RendererSystemSettingsFromCVars()로 만든다).
+    render::RendererSystemSettings system;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8Unorm RenderTarget,
@@ -238,9 +239,11 @@ struct ScreenRendererStats {
 // 렌더 lane 처리기다. 엔진 렌더 자원·파이프라인 캐시·그래프 풀·UI 렌더러를 lane에서 만들고 lane에서
 // 정리한다. allocator와 host는 이 객체보다 오래 산다. upscalers는 플러그인 업스케일러 공장
 // 등록부(호스트 서비스 — Renderer 50.7절 UP3c, null이면 엔진 FSR만)이고 이 객체보다 오래 산다.
+// startup은 렌더러를 만들 때 한 번 정하는 설정이다(Renderer 53.1절 FU1).
 class ScreenRenderer final : public render::RenderLaneProcessor {
 public:
     ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host,
+                   const render::RendererStartupSettings& startup,
                    const render::TemporalUpscalerRegistry* upscalers = nullptr) noexcept;
     ~ScreenRenderer() noexcept;
     ScreenRenderer(const ScreenRenderer&) = delete;
@@ -334,9 +337,9 @@ private:
     bool AddInspectorPass(render::RenderFrameContext& context, render::RenderGraph& graph,
                           const ScreenTarget& target, const ScreenPacket& packet) noexcept;
     // packet의 UI 대상을 같은 스왑체인에 Load로 더한다(18.5절 9항). layers가 있으면 창의 UI 층에
-    // 쌓는다.
-    void AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
-                     ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept;
+    // 쌓는다. 더하지 못한 대상 수를 돌려준다.
+    usize AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
+                      ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept;
     // 장면 층과 UI 층을 합쳐 창에 쓴다. 갈무리를 요청한 프레임이면 capture에 그 장치 텍스처를
     // 돌려준다. 실패하면 false다(통계를 올렸다).
     bool AddLayerComposite(render::RenderFrameContext& context, render::RenderGraph& graph,

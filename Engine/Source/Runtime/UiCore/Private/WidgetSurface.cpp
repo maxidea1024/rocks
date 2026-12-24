@@ -56,6 +56,10 @@ Result<void> WidgetSurface::RecordContent(PaintList&) const noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+bool WidgetSurface::FollowsInnerSurfaces() const noexcept {
+    return false;
+}
+
 bool WidgetSurface::ReplacesContent() const noexcept {
     return true;
 }

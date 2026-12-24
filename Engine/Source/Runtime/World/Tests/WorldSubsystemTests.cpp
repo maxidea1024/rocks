@@ -112,7 +112,12 @@ public:
         Log('K', context.paused ? "tp" : "tk");
     }
 
+    bool TickInEditor() const noexcept override {
+        return inEditor;
+    }
+
     static inline bool whenPaused = false;
+    static inline bool inEditor = false;
 };
 
 class LateActor final : public Actor {
@@ -367,6 +372,36 @@ TEST(WorldSubsystem_TickableRunsAtLateUpdateStart) {
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(LogIs("TsgKtp"));
     TickingRecorder::whenPaused = false;
+    REQUIRE(world.Shutdown());
+}
+
+// 16장 ERD202: 편집 프레임에는 TickInEditor인 Subsystem만 돈다. 엔진 단계 콜백과 Actor Tick은 없다.
+TEST(WorldSubsystem_TicksInEditorWhenAsked) {
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, TickingRecorder>("Ticking")};
+    Fixture fixture(types, WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.SetEngineStage(EngineStage::Timers, &RecordStage, const_cast<char*>(&TimersTag)));
+    REQUIRE(world.SpawnActor<LateActor>());
+    ResetLog();
+    REQUIRE(world.UpdateEditorFrame(1.0 / 60.0));
+    CHECK(LogIs(""));
+    TickingRecorder::inEditor = true;
+    REQUIRE(world.UpdateEditorFrame(1.0 / 60.0));
+    CHECK(LogIs("Ktk"));
+
+    // 멈춘 시계에서는 TickWhenPaused인 것만 돈다.
+    world.SetPaused(true);
+    ResetLog();
+    REQUIRE(world.UpdateEditorFrame(1.0 / 60.0));
+    CHECK(LogIs(""));
+    TickingRecorder::whenPaused = true;
+    REQUIRE(world.UpdateEditorFrame(1.0 / 60.0));
+    CHECK(LogIs("Ktp"));
+    TickingRecorder::whenPaused = false;
+    TickingRecorder::inEditor = false;
     REQUIRE(world.Shutdown());
 }
 

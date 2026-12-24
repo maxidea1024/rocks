@@ -13,6 +13,7 @@
 | LZ5 | 에셋·쿠킹: 메타데이터 Text(6.2절), 에셋 Text id 규칙(6.4절)과 인스펙터 Text 편집기, 이진 catalog와 쿠킹(7.6절), 언어별 에셋 판(6.5절), 에디터 미리보기 언어(8.4절) | 10.3절 메타데이터·에셋·쿠킹 행, 쿠킹 결정성, Tryout 미리보기 언어 확인 |
 | LZ6 | Sparks: `Loc` 꼴 변경과 컴파일 때 인자 대조(6.3절), 스크립트 수집 | Sparks 규칙별 양성·음성·golden |
 | LZ7 | 조합 이력(Format·Integer)의 저장·전송 형태(4.9절 "LZ7 구현 규칙"): LZ7a Localization `TextHistory.h`(쓰기·검사·읽기), LZ7b wire Text 형태 4 `Composed`와 리플렉션 codec(저장·세이브 게임이 씀 — 복제는 wire 형태만 함께 쓰고 받은 값은 LZ7c로 읽음), LZ7c 받은 문구 읽기 `ReceivedText.h`(빠진 키를 알리지 않음 — 네트워킹 NW5가 씀) | 10장 조합 이력 두 행 |
+| LZ8 | 백분율과 날짜·시각 서식(5.7절 "LZ8 구현 규칙"): LZ8a `{N, number, percent}`와 숫자 profile의 백분율 칸, LZ8b CLDR dates vendoring·`CldrDates.generated.h`·`FormatDate`·`FormatTime`, LZ8c `DateTime`·`TextWallClock` 인자와 `date`·`time` 자리·이력 표지 9·10·`args`의 `"date"`, LZ8d 쓰는 곳(진행 창·오디오 인스펙터·최근 프로젝트·자동 저장 복원) | 10장 백분율·날짜·시각 두 행 |
 
 LZ1b 측정(2026-12-04, Release, `Programs/TextBench`): intern한 리터럴 변환 약 10 ns·할당 0, 600개를 돌아가며 약 12 ns, 처음 보는 리터럴의 첫 변환 약 0.9 µs(리터럴마다 한 번), `Text::FromValue` 약 100 ns·할당 2, `Loc(...).Format({{"Count", n}})` 약 185 ns·할당 5, 그 해석까지 약 315 ns·할당 7, 보통 노드 `Clone` 약 35 ns. 컴파일 시간은 4.5절(`Loc` 1만 개 0.55초, 기준 0.14초).
 
@@ -192,6 +193,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 
 ### 11.2 순서와 선행
 
+- 번역 테이블은 한동안 원문 `en`만 둔다(사용자 결정 2026-12-24 — 기능이 아직 다 들어오지 않아 문구가 자주 바뀐다). `ko` 등 다른 언어 폴더는 사용자가 시점을 정하면 그때 더한다. 그 전에는 다른 언어 파일을 만들지 않고 `text-sync`로 `en`만 맞춘다. 다른 언어 동작은 시험의 fixture와 pseudo 언어로 본다.
 - LZ2에서 함께 맞출 쓰는 곳(다른 세션 알림, 2026-12-05): UI 알림(`NotificationInfo` — UW4u-a2)은 표시 글자가 `Text`이고 고정 문구가 `Loc`이지만 만들 때 `shaper->Resolve`로 한 번 풀어 셰이핑하므로 언어가 바뀌어도 다시 풀지 않는다 — 9.2절 revision 캐시로 다시 풀게 한다. 필터 막대(UW4u-a1)의 메뉴·툴팁 문구는 메뉴 빌더가 StringView를 받아 영어 원문 상수다 — 메뉴 API Text 전환과 함께 옮긴다.
 - LZ1 → LZ2는 연달아 한다(하드코딩 문자열을 먼저 없앤다). LZ1은 Localization과 그 쓰는 곳(약 170곳의 `Text::Invariant`, allocator 인자)을 바꾸므로 여러 세션의 파일에 닿는다. 착수 전에 공지하고 짧게 끝낸다.
 - LZ2는 UI 세션의 진행 중 작업과 같은 파일을 많이 고친다. 시작 전에 UI 세션과 범위·순서를 맞춘다.
@@ -204,7 +206,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 
 ### 11.3 후속(이 설계의 단계 밖)
 
-- 날짜·시각·기간·통화·백분율 서식(ICU `date`·`time` 인자, UE `AsDate`·`AsCurrency`)
+- 통화·기간 서식, 시간대 이름, 날짜 skeleton(UE `AsCurrency`·`AsTimespan` — 백분율과 날짜·시각은 LZ8에서 함)
 - 언어와 지역 서식을 따로 고르기(UE `SetCurrentLocale`)
 - 에셋 그룹별 언어(UE `SetCurrentAssetGroupCulture` — 예: 음성만 영어)
 - 대소문자 바꾸기·정렬 비교(UE `FText::ToUpper`·`CompareTo`)

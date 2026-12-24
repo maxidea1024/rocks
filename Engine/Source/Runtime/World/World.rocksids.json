@@ -66,8 +66,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::instigator_",
+      "id": "58be8904222e444794fd9983cc6c19c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::label_",
       "id": "1165344715f241c8aa06151fffce24c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::owner_",
+      "id": "fa4ca7e13bdf4181be0e096e847f003e",
       "aliases": [],
       "retired": false
     },
@@ -82,6 +96,13 @@
       "kind": "field",
       "name": "rocks::Actor::runtimeGrid_",
       "id": "976eb0453bb947ba92e921c9a9f6aa90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::savesWithWorld_",
+      "id": "d5cfb6e405714bc3b6833a7138572106",
       "aliases": [],
       "retired": false
     },
@@ -633,6 +654,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::castShadowsOnAtmosphere_",
+      "id": "9c0754753f53444abbff01720130af40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DirectionalLightComponent::castShadowsOnClouds_",
       "id": "c40343bbfc754f4d9229da52cfde0648",
       "aliases": [],
@@ -775,6 +803,13 @@
       "kind": "field",
       "name": "rocks::DirectionalLightComponent::occlusionMaskDarkness_",
       "id": "3ebf992d5598407e894c4a02400481fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::perPixelAtmosphereTransmittance_",
+      "id": "2e49f20e661a4bb58268953e462ae375",
       "aliases": [],
       "retired": false
     },
@@ -7045,6 +7080,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldStreamingSettings::baseNavigationLayers",
+      "id": "9e30fdfd567d4666a940334999605c8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldStreamingSettings::enabled",
       "id": "5fed6d71c9da47008575c4726734ebf4",
       "aliases": [],
@@ -7072,9 +7114,23 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::WorldStreamingSettings::navigationChunkSize",
+      "id": "94bb1f66944243d4a7a3cac74964b9fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "function",
       "name": "rocks::Actor::CheckStillInWorld",
       "id": "e72f9494f6f8471d8a10718da37b2901",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::HasAuthority",
+      "id": "488e5fdcd0b740c99150d6bacd12abb7",
       "aliases": [],
       "retired": false
     },

@@ -4,8 +4,10 @@
 #include "RendererMeshDraw.h"
 
 #include <RenderBase/PipelineStatePresets.h>
+#include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/RoughRefractionGpu.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
 #include <Renderer/TranslucentShadows.h>
 #include <Renderer/VoxelConeTracingGpu.h>
@@ -26,8 +28,15 @@ graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept {
 void SetMaterialPassState(graphics::PipelineDesc& state,
                           const MaterialPassStateDesc& desc) noexcept {
     const RenderMaterial* material = desc.material;
-    if (desc.pass == MeshPass::BasePass) {
-        SetBasePassColorTargets(state, desc.gbuffer, desc.gbufferD, desc.writesGBufferD);
+    // 하늘 메시(53.2절 FU2)는 base pass 셰이더·대상을 쓰고 깊이 상태만 다르다.
+    const bool basePass = desc.pass == MeshPass::BasePass || desc.pass == MeshPass::Sky;
+    if (basePass) {
+        if (desc.layered) {
+            SetLayeredBasePassColorTargets(state);
+        } else {
+            SetBasePassColorTargets(state, desc.gbuffer, desc.gbufferD, desc.writesGBufferD);
+        }
+
         // prepass 켬: 깊이 쓰기 없이 GreaterEqual, early pass에서 마스크한 머티리얼만
         // Equal(UE MaskedInEarlyPass — 결정 RB3). 끔: 쓰기와 함께 GreaterEqual.
         graphics::DepthStencilState depth = desc.prepass ? DepthRead() : DepthReadWrite();
@@ -36,7 +45,11 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
             depth.depthCompare = graphics::CompareFunction::Equal;
         }
 
-        state.depthStencil = WithReceiveDecalStencil(depth);
+        // 하늘은 깊이를 쓰지 않고 decal도 받지 않는다(UE SkyPassRendering.cpp —
+        // DepthRead·GreaterEqual).
+        state.depthStencil = desc.pass == MeshPass::Sky
+                                 ? DepthRead()
+                                 : WithStencilBit(depth, RendererStencilReceiveDecal);
     } else if (desc.pass == MeshPass::Translucent) {
         // 투명(28.3절): SceneColor 하나, 깊이 시험만(쓰기 없음), 머티리얼 블렌드 모드의
         // UE 블렌드다.
@@ -48,9 +61,12 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
                 ? ThinTranslucentBlendOf(material->traits.shadingModels, desc.dualSourceBlending)
                 : ThinTranslucentBlend::None,
             desc.translucentBlend);
-        state.depthStencil = desc.withoutDepth ? graphics::DepthStencilState{} : DepthRead();
+        state.depthStencil = desc.withoutDepth ? graphics::DepthStencilState{}
+                             : desc.responsiveStencil
+                                 ? WithStencilBit(DepthRead(), RendererStencilResponsiveAA)
+                                 : DepthRead();
     } else if (desc.pass == MeshPass::TranslucencyVolumeMark) {
-        // voxel 표지(52.11절 TLV5b2 — UE 깊이 시험 없음·기본 블렌드): 버리는 색 대상 하나
+        // voxel 마커(52.11절 TLV5b2 — UE 깊이 시험 없음·기본 블렌드): 버리는 색 대상 하나
         // (쓰기 마스크 0), 깊이 없음, PS storage image 둘(쓰기 slot 0 inner·1 outer)이다.
         state.colorTargetCount = 1;
         state.colorFormats[0] = TranslucencyVolumeMarkTargetFormat;
@@ -89,6 +105,18 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
         additive.sourceAlpha = graphics::BlendFactor::One;
         additive.destinationAlpha = graphics::BlendFactor::One;
         state.blend[0] = additive;
+        if (desc.roughDistortion) {
+            // 분산·coverage는 더하고 거리는 가장 가까운 것을 남긴다(53.10절 FU10).
+            state.colorTargetCount = 3;
+            state.colorFormats[1] = RoughRefractionVarianceFormat;
+            state.blend[1] = additive;
+            state.colorFormats[2] = RoughRefractionDistanceFormat;
+            graphics::ColorTargetBlend nearest = additive;
+            nearest.colorOperation = graphics::BlendOperation::Min;
+            nearest.alphaOperation = graphics::BlendOperation::Min;
+            state.blend[2] = nearest;
+        }
+
         state.depthStencil = graphics::DepthStencilState{};
     } else if (desc.pass == MeshPass::Wireframe) {
         // 편집 Wireframe(42.5c절 RN6c — WPO 머티리얼): 장면 색 하나, 깊이 시험·쓰기다.
@@ -101,6 +129,11 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
         state.colorTargetCount = 1;
         state.colorFormats[0] = EditorMeshPassColorFormat(desc.pass);
         state.depthStencil = DepthReadWrite();
+    } else if (desc.pass == MeshPass::MaterialVelocity) {
+        // 머티리얼 velocity(53.5절 FU5): 위치 전용 velocity와 같은 대상·깊이 읽기다.
+        state.colorTargetCount = 1;
+        state.colorFormats[0] = RendererSceneVelocityFormat;
+        state.depthStencil = DepthRead();
     } else if (desc.pass == MeshPass::ShadowMaterial) {
         state.colorTargetCount = 0;
         state.depthStencil = ShadowDepthState();
@@ -156,6 +189,8 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
     if (desc.pass == MeshPass::TranslucencyVolumeMark) {
         state.bindings.writableTextures[0] = TranslucencyVolumeMarkInnerName;
         state.bindings.writableTextures[1] = TranslucencyVolumeMarkOuterName;
+    } else if (basePass && desc.layered) {
+        state.bindings.writableTextures[0] = LayeredStorageName;
     }
 }
 

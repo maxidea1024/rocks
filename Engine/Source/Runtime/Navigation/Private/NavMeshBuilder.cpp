@@ -13,6 +13,7 @@
 #include "RecastLogContext.h"
 #include "RecastRuntime.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/Span.h>
@@ -20,6 +21,7 @@
 #include <Core/Move.h>
 #include <Navigation/NavigationSettings.h>
 #include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Task/ParallelFor.h>
 #include <Task/WorkerScheduler.h>
 #include <string.h>
@@ -112,6 +114,8 @@ struct NavTileTask {
     usize triangleCount = 0;
     unsigned char* data = nullptr;
     int dataSize = 0;
+    // 짓는 데 걸린 시간이다(ROCKS_DEBUG_DRAWING이 0이면 0).
+    uint64 buildNanoseconds = 0;
 };
 
 // 지을 tile 목록((ty, tx) 순서 — NV1 직렬 순서)과 tile별 삼각형 번호다.
@@ -510,6 +514,10 @@ int ClampTile(double tile, int minimum, int maximum) noexcept {
 Result<void> BucketTriangles(const navigation::NavBuildPlan& plan, const NavRecastInput& input,
                              NavTileList& tiles) noexcept {
     Array<NavTileTask>& tasks = tiles.tasks;
+    if (tasks.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
     const Span<const NavTileTask> sorted(tasks.Data(), tasks.Size());
     int minTileX = tasks[0].tx;
     int maxTileX = tasks[0].tx;
@@ -1136,9 +1144,17 @@ Result<void> BuildTileList(const NavGeometry& geometry, const navigation::NavBui
             NavTileTask& task = tiles.tasks[i];
             const Span<const uint32> numbers(tiles.triangles.Data() + task.firstTriangle,
                                              task.triangleCount);
+#if ROCKS_DEBUG_DRAWING
+            const uint64 started = platform::MonotonicNanoseconds();
+#endif
             const ErrorCode error =
                 BuildTile(task, plan, input, numbers, agent, generation.partitioning, marks, areas,
                           context, buffers);
+#if ROCKS_DEBUG_DRAWING
+            // 시계 눈금보다 짧아도 지은 tile이다. 0은 시간이 없다는 뜻이다.
+            task.buildNanoseconds =
+                math::Max(platform::MonotonicNanoseconds() - started, uint64{1});
+#endif
             if (error != ErrorCode::None) {
                 return error;
             }
@@ -1218,9 +1234,9 @@ uint64 NextDetourMeshSerial() noexcept {
     return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&serial, 1) + 1;
 }
 
-// Detour navmesh(tile 자리 poolSize)만 잡고 새 판을 준다. state의 계획 tile 폭이 채워져 있어야
-// 한다.
-Result<void> InitDetourMesh(NavMesh::State& state, uint64 poolSize) noexcept {
+// Detour navmesh(tile 자리 poolSize)와 게임 스레드 질의 문맥을 잡고 새 판을 준다(3.1절). state의
+// 계획 tile 폭과 generation이 채워져 있어야 한다.
+Result<void> InitDetour(NavMesh::State& state, uint64 poolSize) noexcept {
     state.mesh = dtAllocNavMesh();
     state.detourMeshSerial = NextDetourMeshSerial();
     if (state.mesh == nullptr) {
@@ -1237,18 +1253,42 @@ Result<void> InitDetourMesh(NavMesh::State& state, uint64 poolSize) noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    if (!state.context.Initialize(state.mesh, state.generation.maxSearchNodes)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     return Result<void>::Success();
 }
 
-// Detour navmesh(tile 자리 poolSize)와 게임 스레드 질의 문맥을 잡는다(3.1절). state의 계획 tile
-// 폭과 generation이 채워져 있어야 한다.
-Result<void> InitDetour(NavMesh::State& state, uint64 poolSize) noexcept {
-    if (Result<void> made = InitDetourMesh(state, poolSize); !made) {
-        return made;
+// 지은 tile을 state의 navmesh에 더하고, 시작점이 이어지지 않은 연결을 droppedLinks에 남긴다.
+Result<void> AddBuiltTiles(NavMesh::State& state, NavTileList& tiles) noexcept {
+    // 부른 스레드에서 tile 순서대로 더한다(결과가 scheduler 유무와 같다).
+    for (NavTileTask& task : tiles.tasks) {
+        if (task.data == nullptr) {
+            continue;
+        }
+
+        const dtStatus added =
+            state.mesh->addTile(task.data, task.dataSize, DT_TILE_FREE_DATA, 0, nullptr);
+        if (dtStatusFailed(added)) {
+            return Result<void>::Failure(StepFailed("add tile", task.tx, task.ty));
+        }
+
+        task.data = nullptr;
+        ++state.tileCount;
+        navigation::SetTileBuildTime(state, {task.tx, task.ty}, task.buildNanoseconds);
     }
 
-    if (!state.context.Initialize(state.mesh, state.generation.maxSearchNodes)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    // tile을 모두 더한 뒤에 본다(개정 54).
+    for (usize t = 0; t < tiles.linkOwnerEnds.Size(); ++t) {
+        const usize first = t == 0 ? 0 : tiles.linkOwnerEnds[t - 1];
+        const Span<const uint32> owners(tiles.linkOwners.Data() + first,
+                                        tiles.linkOwnerEnds[t] - first);
+        if (Result<void> reported = AppendUnconnectedStarts(
+                *state.mesh, {tiles.tasks[t].tx, tiles.tasks[t].ty}, owners, state.droppedLinks);
+            !reported) {
+            return reported;
+        }
     }
 
     return Result<void>::Success();
@@ -1318,32 +1358,8 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
         return BuildFailure(initialized.Error());
     }
 
-    // navmesh에 더하기는 부른 스레드에서 tile 순서대로 한다(결과가 scheduler 유무와 같다).
-    for (NavTileTask& task : tiles.tasks) {
-        if (task.data == nullptr) {
-            continue;
-        }
-
-        const dtStatus added =
-            built.mesh->addTile(task.data, task.dataSize, DT_TILE_FREE_DATA, 0, nullptr);
-        if (dtStatusFailed(added)) {
-            return BuildFailure(StepFailed("add tile", task.tx, task.ty));
-        }
-
-        task.data = nullptr;
-        ++built.tileCount;
-    }
-
-    // 시작점이 이어지지 않은 연결을 보고한다(tile을 모두 더한 뒤 — 개정 54).
-    for (usize t = 0; t < tiles.linkOwnerEnds.Size(); ++t) {
-        const usize first = t == 0 ? 0 : tiles.linkOwnerEnds[t - 1];
-        const Span<const uint32> owners(tiles.linkOwners.Data() + first,
-                                        tiles.linkOwnerEnds[t] - first);
-        if (Result<void> reported = AppendUnconnectedStarts(
-                *built.mesh, {tiles.tasks[t].tx, tiles.tasks[t].ty}, owners, built.droppedLinks);
-            !reported) {
-            return BuildFailure(reported.Error());
-        }
+    if (Result<void> added = AddBuiltTiles(built, tiles); !added) {
+        return BuildFailure(added.Error());
     }
 
     return Result<NavMesh>::Success(NavMesh(Move(state.Value())));
@@ -1404,9 +1420,11 @@ Result<void> BuildTileWith(const navigation::NavBuildPlan& plan, const Vec3d& or
                            const NavMeshGenerationSettings& generation, const NavAreaTable& areas,
                            Span<const Box<double>> bounds, uint32 agentIndex, NavTileCoord tile,
                            const NavGeometry& geometry, unsigned char*& data, int& size,
-                           Array<NavDroppedLink>& dropped, Array<uint32>& owners) noexcept {
+                           uint64& buildNanoseconds, Array<NavDroppedLink>& dropped,
+                           Array<uint32>& owners) noexcept {
     data = nullptr;
     size = 0;
+    buildNanoseconds = 0;
     if (!CheckTileCoord(plan, tile)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1436,6 +1454,7 @@ Result<void> BuildTileWith(const navigation::NavBuildPlan& plan, const Vec3d& or
     NavTileTask& done = tiles.tasks[0];
     data = done.data;
     size = done.data != nullptr ? done.dataSize : 0;
+    buildNanoseconds = done.buildNanoseconds;
     done.data = nullptr;
     return Result<void>::Success();
 }
@@ -1576,10 +1595,10 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavMesh& navMesh, NavTileCoo
     NavTileData result;
     result.coord_ = tile;
     result.buildSerial_ = state->buildSerial;
-    if (Result<void> built =
-            BuildTileWith(state->plan, state->origin, state->agent, state->generation, state->areas,
-                          state->bounds.View(), state->agentIndex, tile, geometry, result.data_,
-                          result.size_, result.droppedLinks_, result.linkOwners_);
+    if (Result<void> built = BuildTileWith(
+            state->plan, state->origin, state->agent, state->generation, state->areas,
+            state->bounds.View(), state->agentIndex, tile, geometry, result.data_, result.size_,
+            result.buildNanoseconds_, result.droppedLinks_, result.linkOwners_);
         !built) {
         return Result<NavTileData>::Failure(built.Error());
     }
@@ -1598,15 +1617,91 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavTileBuildContext& context
     NavTileData result;
     result.coord_ = tile;
     result.buildSerial_ = state->buildSerial;
-    if (Result<void> built =
-            BuildTileWith(state->plan, state->origin, state->agent, state->generation, state->areas,
-                          state->bounds.View(), state->agentIndex, tile, geometry, result.data_,
-                          result.size_, result.droppedLinks_, result.linkOwners_);
+    if (Result<void> built = BuildTileWith(
+            state->plan, state->origin, state->agent, state->generation, state->areas,
+            state->bounds.View(), state->agentIndex, tile, geometry, result.data_, result.size_,
+            result.buildNanoseconds_, result.droppedLinks_, result.linkOwners_);
         !built) {
         return Result<NavTileData>::Failure(built.Error());
     }
 
     return Result<NavTileData>::Success(Move(result));
+}
+
+Result<NavMesh> NavMeshBuilder::BuildSubset(const NavMesh& navMesh, Span<const NavTileCoord> tiles,
+                                            const NavGeometry& geometry,
+                                            WorkerScheduler* scheduler) noexcept {
+    const NavMesh::State* source = NavMeshInternal::StateOf(navMesh);
+    if (source == nullptr || source->mesh == nullptr) {
+        return BuildFailure(ErrorCode::NotReady);
+    }
+
+    navigation::EnsureRecastRuntime();
+    NavTileList list;
+    const double tileWidth = static_cast<double>(source->plan.tileWidth);
+    for (const NavTileCoord tile : tiles) {
+        if (!CheckTileCoord(source->plan, tile)) {
+            return BuildFailure(ErrorCode::InvalidArgument);
+        }
+
+        // 경계 tile 범위 밖 좌표는 처음 빌드가 짓지 않는다.
+        if (!navigation::InBoundsTiles(source->bounds.View(), source->origin, tileWidth, tile)) {
+            continue;
+        }
+
+        NavTileTask task;
+        task.tx = tile.x;
+        task.ty = tile.y;
+        if (!list.tasks.TryPushBack(task)) {
+            return BuildFailure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // BuildTileList는 (y, x) 순서의 tile을 받는다.
+    algo::Sort(list.tasks.View(), [](const NavTileTask& a, const NavTileTask& b) noexcept {
+        return TileBefore(a, b);
+    });
+    auto state = UniquePtr<NavMesh::State>::TryMake(NavigationAllocator());
+    if (!state) {
+        return BuildFailure(ErrorCode::OutOfMemory);
+    }
+
+    NavMesh::State& made = *state.Value();
+    made.plan.config = source->plan.config;
+    made.plan.tileWidth = source->plan.tileWidth;
+    made.plan.minHeight = source->plan.minHeight;
+    made.plan.maxHeight = source->plan.maxHeight;
+    if (!made.plan.filterBounds.TryAppend(source->plan.filterBounds.View()) ||
+        !made.bounds.TryAppend(source->bounds.View())) {
+        return BuildFailure(ErrorCode::OutOfMemory);
+    }
+
+    made.origin = source->origin;
+    made.agent = source->agent;
+    made.generation = source->generation;
+    made.areas = source->areas;
+    made.filter.Reset(source->areas);
+    made.version = 1;
+    made.buildSerial = NextBuildSerial();
+    made.agentIndex = source->agentIndex;
+    // Detour는 tile 자리가 하나는 있어야 한다.
+    made.tilePoolSize = static_cast<uint32>(math::Max(list.tasks.Size(), usize{1}));
+    if (Result<void> built =
+            BuildTileList(geometry, made.plan, made.origin, made.agent, made.generation, made.areas,
+                          made.agentIndex, list, scheduler, false, made.droppedLinks);
+        !built) {
+        return BuildFailure(built.Error());
+    }
+
+    if (Result<void> initialized = InitDetour(made, made.tilePoolSize); !initialized) {
+        return BuildFailure(initialized.Error());
+    }
+
+    if (Result<void> added = AddBuiltTiles(made, list); !added) {
+        return BuildFailure(added.Error());
+    }
+
+    return Result<NavMesh>::Success(NavMesh(Move(state.Value())));
 }
 
 Result<NavTileBuildContext> NavMeshBuilder::CaptureTileContext(const NavMesh& navMesh) noexcept {
@@ -1681,6 +1776,7 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
             }
 
             --state->tileCount;
+            navigation::SetTileBuildTime(*state, tile.coord_, 0);
             markChanged();
         }
 
@@ -1704,6 +1800,7 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
         tile.data_ = nullptr;
         tile.size_ = 0;
         ++state->tileCount;
+        navigation::SetTileBuildTime(*state, tile.coord_, tile.buildNanoseconds_);
         markChanged();
         // 시작점이 이어지지 않은 연결을 tile 결과에 더한다(보고만 — 할당 실패는 Warning, 개정 54).
         if (Result<void> reported = AppendUnconnectedStarts(
@@ -2038,6 +2135,33 @@ Result<void> NavMeshBuilder::CheckLevelOrigin(const NavMesh& navMesh,
     return Result<void>::Success();
 }
 
+Result<NavTileCoord> NavMeshBuilder::LevelTileCoord(const NavMesh& navMesh,
+                                                    const NavLevelAgent& data,
+                                                    NavTileCoord coord) noexcept {
+    if (Result<void> checked = CheckLevelOrigin(navMesh, data); !checked) {
+        return Result<NavTileCoord>::Failure(checked.Error());
+    }
+
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    const double tileWidth = static_cast<double>(state->plan.tileWidth);
+    // tile 번호는 int64로 옮기고 한도(로그 없음)를 본 뒤 줄인다(int 덧셈 넘침 방지).
+    const int64 x =
+        int64{coord.x} + static_cast<int64>((state->origin.x - data.origin.x) / tileWidth);
+    const int64 y =
+        int64{coord.y} + static_cast<int64>((state->origin.y - data.origin.y) / tileWidth);
+    navigation::NavBoundsTiles range;
+    range.firstX = static_cast<double>(x);
+    range.lastX = range.firstX;
+    range.firstY = static_cast<double>(y);
+    range.lastY = range.firstY;
+    if (!navigation::TileRangeInLimits(range, tileWidth, navigation::TileBorder(state->plan))) {
+        return Result<NavTileCoord>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<NavTileCoord>::Success(
+        NavTileCoord{static_cast<int32>(x), static_cast<int32>(y)});
+}
+
 Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavLevelAgent& data,
                                               usize index) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
@@ -2049,29 +2173,16 @@ Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavL
         return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (Result<void> checked = CheckLevelOrigin(navMesh, data); !checked) {
-        return Result<NavTileData>::Failure(checked.Error());
+    const NavLevelTile& source = data.tiles[index];
+    Result<NavTileCoord> moved = LevelTileCoord(navMesh, data, source.coord);
+    if (!moved) {
+        return Result<NavTileData>::Failure(moved.Error());
     }
 
-    const NavLevelTile& source = data.tiles[index];
-    const double tileWidth = static_cast<double>(state->plan.tileWidth);
+    const NavTileCoord coord = moved.Value();
     const Vec3d& on = state->origin;
     const Vec3d& od = data.origin;
     const double d[3] = {on.x - od.x, od.z - on.z, on.y - od.y};
-    // tile 번호는 int64로 옮기고 한도(로그 없음)를 본 뒤 줄인다(int 덧셈 넘침 방지).
-    const int64 x = int64{source.coord.x} + static_cast<int64>(d[0] / tileWidth);
-    const int64 y = int64{source.coord.y} + static_cast<int64>(d[2] / tileWidth);
-    navigation::NavBoundsTiles range;
-    range.firstX = static_cast<double>(x);
-    range.lastX = range.firstX;
-    range.firstY = static_cast<double>(y);
-    range.lastY = range.firstY;
-    if (!navigation::TileRangeInLimits(range, tileWidth, navigation::TileBorder(state->plan))) {
-        return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const NavTileCoord coord{static_cast<int32>(x), static_cast<int32>(y)};
-
     const usize size = source.bytes.Size();
     auto* bytes = static_cast<uint8*>(dtAlloc(static_cast<int>(size), DT_ALLOC_PERM));
     if (bytes == nullptr) {
@@ -2133,6 +2244,11 @@ Result<NavTileData> NavMeshBuilder::TakeTile(NavMesh& navMesh, NavTileCoord coor
     memcpy(bytes, existing->data, static_cast<usize>(existing->dataSize));
     tile.data_ = bytes;
     tile.size_ = existing->dataSize;
+    if (const uint64* built = state->tileBuildNanoseconds.Find(navigation::TileKeyOf(coord));
+        built != nullptr) {
+        tile.buildNanoseconds_ = *built;
+    }
+
     if (dtStatusFailed(state->mesh->removeTile(ref, nullptr, nullptr))) {
         Log::Warning(navigation::LogNavigation, "Navmesh tile ({X}, {Y}) could not be removed",
                      coord.x, coord.y);
@@ -2140,6 +2256,7 @@ Result<NavTileData> NavMeshBuilder::TakeTile(NavMesh& navMesh, NavTileCoord coor
     }
 
     --state->tileCount;
+    navigation::SetTileBuildTime(*state, coord, 0);
     ++state->version;
     return Result<NavTileData>::Success(Move(tile));
 }
@@ -2163,6 +2280,7 @@ Result<void> NavMeshBuilder::RemoveTile(NavMesh& navMesh, NavTileCoord coord) no
     }
 
     --state->tileCount;
+    navigation::SetTileBuildTime(*state, coord, 0);
     ++state->version;
     return Result<void>::Success();
 }
@@ -2179,62 +2297,12 @@ Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSiz
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 새 Detour navmesh에 tile 사본을 자리 순서대로 붙인 뒤 바꿔 끼운다(실패하면 새것만 버린다).
-    // 질의 문맥은 새 navmesh에 다시 묶는다(6.5절 NV6c — 할당 없음).
-    NavMesh::State fresh;
-    fresh.plan.tileWidth = state->plan.tileWidth;
-    fresh.generation = state->generation;
-    if (Result<void> initialized = InitDetourMesh(fresh, tilePoolSize); !initialized) {
-        return initialized;
-    }
-
-    // 자리와 salt를 그대로 둔다(6.4절 NV6b — 관찰한 경로의 ref가 자리 키우기 뒤에도 같은 뜻).
-    // tile 있는 자리는 옛 ref(lastRef)로 붙이고, 빈 자리는 salt만 옮긴다(새 navmesh의 빈 자리
-    // salt는 1이라 그 자리에 붙는 새 tile이 죽은 ref를 되살릴 수 있다 — addTile은 빈 자리 salt를
-    // 그대로 쓴다).
-    const dtNavMesh& old = *state->mesh;
-    for (int slot = 0; slot < old.getMaxTiles(); ++slot) {
-        const dtMeshTile* tile = old.getTile(slot);
-        if (tile == nullptr || tile->header == nullptr) {
-            if (tile != nullptr) {
-                const_cast<dtMeshTile*>(static_cast<const dtNavMesh*>(fresh.mesh)->getTile(slot))
-                    ->salt = tile->salt;
-            }
-
-            continue;
-        }
-
-        auto* bytes = static_cast<uint8*>(dtAlloc(tile->dataSize, DT_ALLOC_PERM));
-        if (bytes == nullptr) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        memcpy(bytes, tile->data, static_cast<usize>(tile->dataSize));
-        if (dtStatusFailed(fresh.mesh->addTile(bytes, tile->dataSize, DT_TILE_FREE_DATA,
-                                               old.getTileRef(tile), nullptr))) {
-            dtFree(bytes);
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
-    // 문맥을 새 navmesh에 묶는다. 실패하면 옛 navmesh에 되돌려 묶는다(같은 크기라 할당이 없다).
-    const uint32 maxNodes = state->generation.maxSearchNodes;
-    navigation::NavQueryContext* const async = state->asyncContext.Get();
-    if (!state->context.Rebind(fresh.mesh, maxNodes) ||
-        (async != nullptr && !async->Rebind(fresh.mesh, maxNodes))) {
-        (void)state->context.Rebind(state->mesh, maxNodes);
-        if (async != nullptr) {
-            (void)async->Rebind(state->mesh, maxNodes);
-        }
-
+    // 자리 배열만 새로 잡는다(Rocks.patch growTiles — 8.6.2절). tile의 데이터·link·자리·salt와
+    // dtNavMesh 객체가 그대로라 다각형 ref도, 이 navmesh를 쥔 질의 문맥과 crowd도 그대로 쓴다.
+    if (dtStatusFailed(state->mesh->growTiles(static_cast<int>(tilePoolSize)))) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 소멸자가 옛 Detour navmesh를 푼다(fresh에 옛것을 넘긴다).
-    dtNavMesh* const oldMesh = state->mesh;
-    state->mesh = fresh.mesh;
-    state->detourMeshSerial = fresh.detourMeshSerial;
-    fresh.mesh = oldMesh;
     state->tilePoolSize = tilePoolSize;
     ++state->version;
     return Result<void>::Success();

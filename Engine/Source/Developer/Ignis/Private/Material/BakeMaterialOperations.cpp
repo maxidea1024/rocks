@@ -13,8 +13,8 @@ using material::IrOp;
 struct OperationRow {
     IrOp op;
     BakeMaterialStatus status;
-    // 평가 함수다. null은 상수 프로그램 전용 셋(Parameter·SubsurfaceProfile·TextureSize — 상수
-    // 블록이 값을 준다, 결정 IGD56)과 미지원 연산(Custom 셋·SparseVolume 넷)이다.
+    // 평가 함수다. null은 상수 프로그램 전용 넷(Parameter·SubsurfaceProfile·ToonProfile·TextureSize
+    // — 상수 블록이 값을 준다, 결정 IGD56)과 미지원 연산(Custom 셋·SparseVolume 넷)이다.
     BakeMaterialEvalFunction evaluate;
 };
 
@@ -130,6 +130,7 @@ constexpr OperationRow Operations[] = {
     {IrOp::SparseVolumePageTable, Unsupported, nullptr},
     {IrOp::SparseVolumeTileData, Unsupported, nullptr},
     {IrOp::SparseVolumeCombine, Unsupported, nullptr},
+    {IrOp::ToonProfile, Exact, nullptr},
 };
 
 static_assert(sizeof(Operations) / sizeof(Operations[0]) == material::IrOpCount,

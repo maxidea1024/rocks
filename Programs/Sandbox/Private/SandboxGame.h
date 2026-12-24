@@ -21,12 +21,13 @@ class SourceShowcase;
 struct SandboxGame {
     // 게임 World Subsystem 수(PhysicsWorldSubsystem·AudioWorldSubsystem·ComponentAssetLoader·
     // BodyMaterialResolverSubsystem — 물리 재질 override 해석·RenderSceneSubsystem·
-    // NavigationWorldSubsystem·LineBatchSubsystem)다. SandboxSource는 지형 색인
+    // NavigationWorldSubsystem·LineBatchSubsystem·DebugTextSubsystem·
+    // SubtitleWorldSubsystem·SubtitleDisplaySubsystem)다. SandboxSource는 지형 색인
     // (TerrainWorldSubsystem)을 더한다.
 #if SANDBOX_EDITOR_SOURCE
-    static constexpr rocks::usize WorldSubsystemCount = 8;
+    static constexpr rocks::usize WorldSubsystemCount = 11;
 #else
-    static constexpr rocks::usize WorldSubsystemCount = 7;
+    static constexpr rocks::usize WorldSubsystemCount = 10;
 #endif
 
     explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},

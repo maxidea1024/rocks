@@ -28,7 +28,8 @@ using Rocks.Build.Rules;
 // module of AssetTypeModules, and the --engine game HUD reads widget assets (Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md section 51.5).
 // The game viewport UI has text only with a font service: the desktop Debug and Development builds use the repository tool fonts (ToolFontSet with
 // TextLayoutBackend through UiWindowHost FontText); other builds have none until the engine font assets exist (Docs/Design/UiToolkit/
-// 53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5, UH3e4). UiInventorySample is the inventory sample screen that the HUD opens.
+// 53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5, UH3e4). UiInventorySample is the inventory sample screen that the HUD opens;
+// UiConversationSample is the dialogue, chat and subtitle samples of --conversation (53.09-Uh4Design.ko.md section 53.9.5, UH4d).
 // UiWorld hosts the game viewport UI (GameViewportUi, GameViewportUiSubsystem, PlayerScreenUi) that shows that HUD; UiScreens is the game
 // screen stack the later UG stages add to the same viewport (section 51.2).
 // RendererShaders registers the renderer mesh pass shader types and the StaticMesh vertex input type (Docs/Design/Renderer section 21.2); the
@@ -92,20 +93,21 @@ public sealed class SandboxProgram : ModuleRules
             // module that depends on it compiles the folder.
             Sources = editorSource ? context.Sources("Programs/Sandbox/Private", "Programs/Sandbox/EditorSource")
                                    : context.Sources("Programs/Sandbox/Private"),
-            // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6).
-            PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared")],
+            // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6). Layouts shared
+            // by C++ and HLSL are included as <Shared/LayeredSurfaceLayout.h> (Docs/Design/LayeredSurface section 8.2).
+            PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared"), context.PathInRoot("Engine/Shaders")],
             PrivateDefines = [$"SANDBOX_OPENGL={(openGl ? 1 : 0)}",
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}",
                 $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
                 $"SANDBOX_TOOL_FONTS={(toolFonts ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
-            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiInventorySample", "InputActions", "RendererShaders", "Renderer", "D3D12Graphics",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "UiInventorySample", "UiConversationSample", "InputActions", "RendererShaders", "Renderer", "D3D12Graphics",
                 "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
-                .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend", "UiWindowHost"] : Array.Empty<string>()),
+                .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend"] : Array.Empty<string>()),
                 .. (editorSource ? ["ContentHashing", "EditorAssetSourceHost", "Material", "Terrain", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }
