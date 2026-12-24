@@ -139,6 +139,11 @@ double ListView::MaxScrollOffset() const noexcept {
     return maxOffset_;
 }
 
+double ListView::ScrollDistanceRemaining() const noexcept {
+    // SetScrollOffset은 다음 배치에서 잘리므로 그 전에는 끝을 넘어 있을 수 있다.
+    return math::Max(0.0, maxOffset_ - offset_);
+}
+
 void ListView::SetPointerScrolling(bool enabled) noexcept {
     pointerScrolling_ = enabled;
 }
@@ -675,6 +680,7 @@ void ListView::RecycleRow(usize index) noexcept {
     const TableItem item = items_[index];
     const uint32 kind = rowKinds_[index];
     (void)Element::RemoveChild(*row);
+    NoteListRow(false);
     (void)items_.TryRemoveAt(index);
     (void)rowKinds_.TryRemoveAt(index);
     // 목록 기록을 먼저 지운 뒤 알린다(통지 처리기가 목록을 바꿔도 번호가 어긋나지 않는다).
@@ -773,6 +779,8 @@ Result<void> ListView::AttachRowAt(uint32 index, usize position) noexcept {
         ReturnRow(Move(row), kind);
         return attached;
     }
+
+    NoteListRow(true);
 
     // 붙는 행이 고를 수 없는 항목인데 선택돼 있으면 선택 기록에서만 지운다(UE SObjectTableRow
     // 755행 — ensure 뒤 Private_SetItemSelection(false, false), 선택 바뀜 신호 없음).

@@ -8,7 +8,8 @@
 // Sandbox 패드 설정 화면이다(Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6a
 // 1항): CheckBox InvertLook가 PadSettings().invertLook를 바꾼다. 일시 정지 메뉴의 Settings 단추가
 // 같은 화면 스택에 올리고, 뒤로(패드 East·Escape)는 화면 기본(맨 위 화면을 지운다)이다. 트리는
-// OnInitializeTree가 코드로 짓는다(글자 없음). 등록은 RegisterSandboxMenuScreens다.
+// OnInitializeTree가 코드로 짓는다(문구는 일시 정지 메뉴와 같다). 등록은
+// RegisterSandboxMenuScreens다.
 //
 // 사용 예(SandboxPauseScreen::OpenSettings):
 //   stack.PushScreen(ClassRef<ui::Screen>(ObjectTypeIdOf<SandboxPadSettingsScreen>()));
