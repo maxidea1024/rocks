@@ -898,8 +898,13 @@ Result<void> CameraDirector::SetCameraShakeScale(CameraShakeHandle handle, doubl
 double CameraDirector::CalcRadialShakeScale(const CameraDirector& director, const Vec3d& epicenter,
                                             double innerRadius, double outerRadius,
                                             double falloff) noexcept {
+    return CalcRadialShakeScale((epicenter - director.View().location).Length(), innerRadius,
+                                outerRadius, falloff);
+}
+
+double CameraDirector::CalcRadialShakeScale(double distance, double innerRadius, double outerRadius,
+                                            double falloff) noexcept {
     // UE CalcRadialShakeScale(PlayerCameraManager.cpp:1339–1356).
-    const double distance = (epicenter - director.View().location).Length();
     if (innerRadius < outerRadius) {
         const double fraction =
             1.0 - math::Clamp((distance - innerRadius) / (outerRadius - innerRadius), 0.0, 1.0);

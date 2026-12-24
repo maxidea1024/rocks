@@ -59,6 +59,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CameraShakeCueElement::everyPlayer",
+      "id": "510b5e7d446d47f3ae7a5cfd3d40f038",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeCueElement::falloff",
+      "id": "d6c10f86aa244c61b312879107cbf653",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeCueElement::innerRadius",
+      "id": "af1a500c17514583875ace9379eb02bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeCueElement::outerRadius",
+      "id": "617c11b9d1614034b9709316db3303be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeCueElement::playSpace",
+      "id": "41dfe90bf792488389e6ee1493c01c76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeCueElement::shake",
+      "id": "9706ca3b59b5426ab894263b589a963b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraShakeCueElement::strength",
+      "id": "6bb578896cd04e97ac8adde44cf14206",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CueCondition::allowedSurfaces",
       "id": "fdcddfd62c7d4f4a8df49ac56e2ef749",
       "aliases": [],
@@ -199,6 +248,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::HapticCueElement::effect",
+      "id": "0169a3b21045418fbb68ad6e5d914fba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticCueElement::looping",
+      "id": "5a6cb0b315ef45bda563b35e662c84f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HapticCueElement::playbackTag",
+      "id": "45bc600ce1d945a99b057facd27b2e0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SoundCueElement::fadeOutMs",
       "id": "0d082cb10f2f44cc9174da8f60a42854",
       "aliases": [],
@@ -229,6 +299,13 @@
       "kind": "type",
       "name": "rocks::AbilityCue",
       "id": "4edb293a931549bd9ac96c03ed4219b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraShakeCueElement",
+      "id": "36f4ff8a81ea498992933b566d90e107",
       "aliases": [],
       "retired": false
     },
@@ -285,6 +362,13 @@
       "kind": "type",
       "name": "rocks::EffectCueElement",
       "id": "5287220b77664eac91680f58a09f0555",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HapticCueElement",
+      "id": "6080d28dd0b1444f8f08c859b172c52f",
       "aliases": [],
       "retired": false
     },

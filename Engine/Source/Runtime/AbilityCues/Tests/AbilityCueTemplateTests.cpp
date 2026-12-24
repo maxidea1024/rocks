@@ -2,8 +2,12 @@
 
 #include <AbilityCues/AbilityCueIssue.h>
 #include <AbilityCues/AbilityCueTemplate.h>
+#include <AbilityCues/CameraShakeCueElement.generated.h>
+#include <AbilityCues/CameraShakeCueElement.h>
 #include <AbilityCues/EffectCueElement.generated.h>
 #include <AbilityCues/EffectCueElement.h>
+#include <AbilityCues/HapticCueElement.generated.h>
+#include <AbilityCues/HapticCueElement.h>
 #include <AbilityCues/SoundCueElement.generated.h>
 #include <AbilityCues/SoundCueElement.h>
 #include <Base/InitializerList.h>
@@ -261,6 +265,79 @@ TEST(AbilityCueTemplate_ChecksTheEffectElement) {
               .Rejected(AbilityCueList::Loop, "the effect must be an asset, not an object in it"));
     REQUIRE(element.system.TryAssign(asset_test::FixedId(1), {}));
     CHECK(Make(scene, cue).cue);
+}
+
+TEST(AbilityCueTemplate_ChecksTheCameraShakeElement) {
+    CueScene scene;
+    const ObjectHandle cue = scene.Cue("Team");
+    CameraShakeCueElement& element =
+        scene.AddElementOf<CameraShakeCueElement>(cue, AbilityCueList::Executed);
+    const auto isRejected = [&](StringView problem) noexcept {
+        return Make(scene, cue).Rejected(AbilityCueList::Executed, problem);
+    };
+    CHECK(isRejected("the camera shake has no pattern"));
+    REQUIRE(element.shake.patterns.TryPushBack(CameraShakePatternSettings{}));
+    CHECK(Make(scene, cue).cue);
+
+    double& duration = element.shake.patterns[0].duration;
+    duration = 0.0;
+    CHECK(isRejected("an endless camera shake must be in the loop list"));
+    duration = PlatformMath::Infinity<double>();
+    CHECK(isRejected("the camera shake has a value that is not finite"));
+    duration = 1.0;
+
+    for (float* const strength : {&element.strength.minimum, &element.strength.maximum}) {
+        for (const float bad : {-0.01f, PlatformMath::QuietNaN<float>()}) {
+            *strength = bad;
+            CHECK(isRejected("the shake strength must not be negative"));
+        }
+
+        *strength = 0.0f;
+        CHECK(Make(scene, cue).cue);
+    }
+
+    element.playSpace = CameraShakePlaySpace::UserDefined;
+    CHECK(isRejected("the play space must be the camera or the world"));
+    element.playSpace = CameraShakePlaySpace::World;
+    // 쓰지 않는 반경은 보지 않는다.
+    element.innerRadius = -1.0;
+    CHECK(Make(scene, cue).cue);
+    element.everyPlayer = true;
+    CHECK(isRejected("the shake radii must not be negative"));
+    element.innerRadius = 0.0;
+    element.outerRadius = PlatformMath::QuietNaN<double>();
+    CHECK(isRejected("the shake radii must not be negative"));
+    element.outerRadius = 100.0;
+    for (const double bad : {0.0, -1.0, PlatformMath::Infinity<double>()}) {
+        element.falloff = bad;
+        CHECK(isRejected("the shake falloff must be positive"));
+    }
+
+    element.falloff = 0.5;
+    CHECK(Make(scene, cue).cue);
+    // 켜 두는 목록에는 끝나지 않는 것도 둔다.
+    CameraShakeCueElement& endless =
+        scene.AddElementOf<CameraShakeCueElement>(cue, AbilityCueList::Loop);
+    CameraShakePatternSettings forever;
+    forever.duration = 0.0;
+    REQUIRE(endless.shake.patterns.TryPushBack(forever));
+    CHECK(Make(scene, cue).cue);
+}
+
+TEST(AbilityCueTemplate_ChecksTheHapticElement) {
+    CueScene scene;
+    const ObjectHandle cue = scene.Cue("Team");
+    HapticCueElement& element = scene.AddElementOf<HapticCueElement>(cue, AbilityCueList::Executed);
+    const auto isRejected = [&](StringView problem) noexcept {
+        return Make(scene, cue).Rejected(AbilityCueList::Executed, problem);
+    };
+    CHECK(isRejected("the haptic effect is not set"));
+    REQUIRE(element.effect.TryAssign(asset_test::FixedId(1), "Part"));
+    CHECK(isRejected("the haptic effect must be an asset, not an object in it"));
+    REQUIRE(element.effect.TryAssign(asset_test::FixedId(1), {}));
+    CHECK(Make(scene, cue).cue);
+    element.looping = true;
+    CHECK(isRejected("a looping haptic effect must be in the loop list"));
 }
 
 TEST(AbilityCueTemplate_ChecksTheSoundElement) {

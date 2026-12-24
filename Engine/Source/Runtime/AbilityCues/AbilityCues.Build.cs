@@ -13,10 +13,11 @@ public sealed class AbilityCues : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // AssetRuntime: the cue asset. Tags: the tag a cue answers to and the tags it asks of its target. Abilities: the cue events and their parameters.
-    // World: AbilityCueSubsystem (section 8.5). AudioAssets, Plume: the sounds and effects the cue elements refer to.
-    protected override string[] PublicDependencies => ["Abilities", "AssetRuntime", "AudioAssets", "ObjectRuntime", "Plume", "Tags", "World"];
+    // World: AbilityCueSubsystem (section 8.5). AudioAssets, InputActions, Plume: the sounds, haptics and effects the cue elements refer to.
+    // Gameplay: the camera shake a cue element holds.
+    protected override string[] PublicDependencies => ["Abilities", "AssetRuntime", "AudioAssets", "Gameplay", "InputActions", "ObjectRuntime", "Plume", "Tags", "World"];
 
     // Collision: the physical surface numbers. Config: game.abilities.cue_max_delay_ms. EngineAssets: the asset manager the cues are read with.
-    // Gameplay: whose screen shows a cue (CueViewer). Audio, EngineAudio, EnginePlume: the sound and effect elements play through the world subsystems.
-    protected override string[] PrivateDependencies => ["Audio", "Collision", "Config", "EngineAssets", "EngineAudio", "EnginePlume", "Gameplay"];
+    // Audio, EngineAudio, EnginePlume: the sound and effect elements play through the world subsystems.
+    protected override string[] PrivateDependencies => ["Audio", "Collision", "Config", "EngineAssets", "EngineAudio", "EnginePlume"];
 }

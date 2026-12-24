@@ -288,6 +288,10 @@ public:
                                        double innerRadius, double outerRadius,
                                        double falloff) noexcept;
 
+    // 위와 같고 거리(cm)를 바로 준다. 카메라가 아닌 곳(Pawn)에서 잴 때 쓴다.
+    static double CalcRadialShakeScale(double distance, double innerRadius, double outerRadius,
+                                       double falloff) noexcept;
+
     // World의 PlayerController마다 CameraDirector에 거리 감쇠 배율로 shake를 시작한다(UE
     // PlayWorldCameraShake — 배율 0도 시작한다). orientTowardsEpicenter이고 Pawn이 있으면
     // UserDefined 공간(epicenter를 향한 회전)이다. 시작하지 못한 Director는 Warning이다.

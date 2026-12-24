@@ -84,9 +84,9 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 |---|---|---|---|
 | `EffectCueElement` | AB6c | Plume 시스템, 크기를 넣을 변수 이름 | 새 입자를 멈추고 남은 입자는 끝까지 보인다 |
 | `SoundCueElement` | AB6c | 소리, 음량, 음높이, 사라지는 시간(ms) | 정한 시간 동안 줄인다 |
-| `CameraShakeCueElement` | AB6d | 흔들림, 세기, 모두에게 낼지, 안쪽·바깥 반경과 줄어드는 지수 | 흔들림을 끝낸다 |
-| `HapticCueElement` | AB6d | 진동 에셋, 되풀이 | 진동을 멈춘다 |
-| `DecalCueElement` | AB6d | 머티리얼, 크기, 사라지기 시작할 때와 걸리는 시간 | 사라지기 시작한다 |
+| `CameraShakeCueElement` | AB6d | 흔들림, 세기, 축, 모두에게 낼지, 안쪽·바깥 반경과 줄어드는 지수 | 흔들림이 잦아들며 끝난다 |
+| `HapticCueElement` | AB6d | 진동 에셋, 되풀이, 바꿔치기 이름 | 진동을 멈춘다 |
+| `DecalCueElement` | 대기 | 머티리얼, 크기, 사라지기 시작할 때와 걸리는 시간 | 사라지기 시작한다 |
 
 음량, 음높이, 흔들림의 세기는 `CueStrength{minimum, maximum}`이다. 정규화한 크기 0을 `minimum`, 1을 `maximum`으로 잇는다. 둘이 같으면 고정된 값이다. 기본은 둘 다 1이다. 범위를 벗어난 크기는 0과 1로 자른다. UE의 렌즈 효과와 입력 장치 속성은 그 기능이 엔진에 생길 때 항목으로 더한다.
 
@@ -108,6 +108,29 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 - 오디오 장치가 없는 실행에서는 아무 일도 하지 않는다.
 
 둘 다 참조가 비었거나 하위 객체를 가리키면 `InvalidAbilityCue`다. `Cue` bundle을 읽지 못한 에셋의 이펙트와 소리는 내지 않는다. 항목은 읽은 에셋을 `CuePlayContext::LoadedAsset(asset)`으로 얻는다. 언어를 바꾼 뒤에도 읽을 때의 판을 준다. 항목이 스스로 거절할 때는 `CuePlayContext::Refuse(problem)`을 돌려주면 그 설명이 로그에 남는다.
+
+### 카메라 흔들림과 진동
+
+둘 다 이 컴퓨터의 플레이어에게만 낸다. 대상에서 플레이어를 찾는 차례는 조건의 `viewer`(아래)와 같다. 플레이어가 없으면 아무 일도 하지 않는다. `viewer`를 따로 정하지 않아도 남의 신호로 내 화면이 흔들리지 않는다.
+
+`CameraShakeCueElement`
+
+- `shake`는 `CameraShakeDefinition`(EngineRuntime 37.8절)이다. 항목이 값으로 갖는다. `strength`는 흔들림의 배율이고 0이면 내지 않는다.
+- `playSpace`는 카메라 축(기본)이나 월드 축이다.
+- `everyPlayer`를 켜면 Pawn을 조종하는 이 컴퓨터의 모든 플레이어에게 낸다. 폭발이 그렇다. 항목의 자리에서 Pawn까지의 거리로 세기를 줄인다. `innerRadius` 안은 그대로이고 `outerRadius`에서 0이 되며, 그 사이는 `falloff` 제곱으로 준다. `innerRadius`가 `outerRadius`보다 작지 않으면 `innerRadius`에서 끊긴다. 둘 다 0이면 거리를 보지 않는다. UE와 같다.
+- `everyPlayer`가 꺼져 있으면 대상을 조종하는 플레이어의 카메라만 흔든다. 거리는 보지 않는다.
+- 끝나지 않는 패턴(`duration`이 0 이하)을 한 번짜리 목록에 두면 `InvalidAbilityCue`다. 끌 때는 패턴의 `blendOutTime`에 걸쳐 잦아든다.
+- `singleInstance`인 흔들림은 한 플레이어에게 항목마다 하나다. 두 대상이 켠 것을 함께 쓰므로, 하나를 끄면 남은 쪽의 것도 끝난다. UE와 같다.
+
+`HapticCueElement`
+
+- `effect`는 `input::HapticEffectAsset`이고 `Cue` bundle로 읽는다. 대상을 조종하는 플레이어의 패드에 낸다. 게임을 멈춘 동안에는 멈춰 있고 게임의 시간 배율을 따른다. UE와 같다.
+- `looping`을 켠 것은 `loop`에만 둔다. 다른 목록이면 `InvalidAbilityCue`다.
+- `playbackTag`를 적으면 같은 플레이어가 같은 이름으로 내던 진동을 바꿔 친다. 비우면 겹쳐 낸다.
+- 끌 때는 진동 에셋과 `playbackTag`가 같은 것을 멈춘다. 다른 연출이 같은 에셋을 같은 이름으로 내고 있으면 그것도 멈춘다. UE와 같다. 따로 끄려면 `playbackTag`를 다르게 적는다.
+- UE의 `bPlayInWorld`(거리에 따라 줄어드는 진동)는 `ForceFeedbackComponent`에 해당하는 것이 엔진에 생길 때 넣는다.
+
+`DecalCueElement`는 데칼 컴포넌트에 머티리얼을 정하는 길이 아직 본선에 없어 기다린다. 렌더링 쪽 작업이 합쳐지면 넣는다.
 
 ### 조건 `CueCondition`
 
