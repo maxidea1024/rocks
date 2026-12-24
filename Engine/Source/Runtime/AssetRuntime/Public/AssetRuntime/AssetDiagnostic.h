@@ -415,8 +415,11 @@ enum class AssetDiagnosticCode : uint16 {
     // 쿠킹 진단 setting = 메시지 code 번호).
     PlumeSystemCompileFailed,
     PlumeSystemCompileWarning,
-    // 애니메이션 컴포지션(Docs/Design/AnimationComposition 4.3절 — ACM1): 규칙 위반 오류.
-    InvalidAnimationComposition
+    // 애니메이션 컴포지션(Docs/Design/AnimationComposition 4.3절): 쿠킹과 로드의 규칙 위반
+    // (InvalidAnimationComposition — 오류), 규칙을 어긴 컴포지션을 임포트함
+    // (AnimationCompositionNotPlayable — 경고, detail = 어긴 항목의 번호, 규칙 이름은 로그).
+    InvalidAnimationComposition,
+    AnimationCompositionNotPlayable
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

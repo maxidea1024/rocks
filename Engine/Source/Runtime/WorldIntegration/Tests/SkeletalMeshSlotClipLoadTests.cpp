@@ -36,6 +36,8 @@ TEST(SkeletalMeshSlotClipLoad_WaitsThenStarts) {
     REQUIRE(rig.Spawn(HeroMesh, twin, other) && rig.Settle());
     const Handle resident = rig.PlayClipOn(twin, HeroClip, "DefaultSlot");
     CHECK(!resident.IsNull() && other.Are({Change(resident, Kind::Started)}));
+    // other가 먼저 사라지므로 컴포넌트를 지금 없앤다.
+    REQUIRE(rig.world->DestroyComponent(twin) && rig.world->Tick(FrameSeconds));
 }
 
 // 메시도 함께 기다린다. 자료를 미리 만들어 둔 재생도 메시가 와야 시작한다.
@@ -279,6 +281,11 @@ TEST(SkeletalMeshSlotClipLoad_ChangesInsideNotStarted) {
         }));
         REQUIRE(rig.Settle());
         CHECK(acted && rig.recorder.Has(NotStarted(unknownSlot, Reason::InvalidOptions)));
+        if (action == Action::Destroy) {
+            // 파괴한 컴포넌트는 다음 Tick에 등록을 해제한다.
+            REQUIRE(rig.world->Tick(FrameSeconds));
+        }
+
         // 핸들마다 마지막 통지가 한 번이거나, 재생하는 중이다.
         const usize finished = rig.recorder.Count(Kind::NotStarted) - 1;
         const usize ended = rig.recorder.Count(Kind::Ended);
@@ -294,6 +301,7 @@ TEST(SkeletalMeshSlotClipLoad_ChangesInsideNotStarted) {
         case Action::ChangeMesh:
         case Action::Destroy:
             CHECK(finished == 1 && started == 0 && ended == 0);
+            CHECK(rig.recorder.Has(NotStarted(face, Reason::ComponentReset)));
             break;
         }
     }
@@ -316,6 +324,7 @@ TEST(SkeletalMeshSlotClipLoad_ReloadWhileWaiting) {
     REQUIRE(shorter && clip.data);
     EditClip(clip).skeleton = FixedId(HeroSkeleton);
     EditClip(clip).playLength = 1.0f;
+    REQUIRE(EditClip(clip).skeletonReference.TryPushBack(Transform::Identity()));
     AnimationSlotClipShared& data = *shorter.Value();
     data.skeleton = FixedId(HeroSkeleton);
     data.section = rig.N("Default");
@@ -325,9 +334,11 @@ TEST(SkeletalMeshSlotClipLoad_ReloadWhileWaiting) {
     REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
         return c.ApplyLoadedSlotClip(FixedId(HeroClip), shorter.Value()).IsOk();
     }));
-    CHECK(rig.recorder.Are({NotStarted(outside, Reason::InvalidOptions)}));
+    // 시작 위치는 메시가 와서 시작할 때 본다.
+    CHECK(rig.recorder.seen.IsEmpty() && rig.IsLoading(kept) && rig.IsLoading(outside));
     REQUIRE(rig.Settle());
-    CHECK(rig.recorder.Has(Change(kept, Kind::Started)));
+    CHECK(rig.recorder.Are(
+        {Change(kept, Kind::Started), NotStarted(outside, Reason::InvalidOptions)}));
     CHECK(rig.PlayClip(HeroClip, "DefaultSlot", options).IsNull() &&
           rig.lastError == ErrorCode::InvalidArgument);
 }

@@ -319,7 +319,7 @@ Result<void> WarnIssue(AssetImportContext& context, ObjectHandle output,
         AnimationCompositionIssueName(found.issue), detail,
         found.related == AnimationCompositionNoIndex ? 0 : found.related,
         ClipIssueName(found.clipIssue));
-    return context.Warn(found.code, detail);
+    return context.Warn(AssetDiagnosticCode::AnimationCompositionNotPlayable, detail);
 }
 
 } // namespace animation_composition_import

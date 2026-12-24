@@ -147,15 +147,15 @@ TEST(CompositionPlayerStretch_BlendOutTime) {
     CHECK(!fixture.player.Find(reverse));
 }
 
-// 구간만으로 맞출 수 없는 배율이다. 앞 1초가 0.990099초, 뒤가 나머지고 전체는 1초다.
+// 구간만으로 맞출 수 없는 배율이다. 앞 1초가 0.990196초, 뒤가 나머지고 전체는 1초다.
 TEST(CompositionPlayerStretch_BeyondLimits) {
     StretchPlayerFixture fixture;
     REQUIRE(fixture.ready);
     const AnimationCompositionHandle handle = fixture.PlayAt(2.0f);
     REQUIRE(fixture.Frame(0.5));
-    CHECK(fixture.IsAt(handle, "A", 0.505f));
+    CHECK(fixture.IsAt(handle, "A", 0.50495f));
     REQUIRE(fixture.Frame(0.495));
-    CHECK(fixture.IsAt(handle, "B", 1.495f));
+    CHECK(fixture.IsAt(handle, "B", 1.49f));
     REQUIRE(fixture.Frame(0.0625));
     CHECK(!fixture.player.Find(handle));
 }
@@ -196,7 +196,8 @@ TEST(CompositionPlayerStretch_Events) {
     CHECK(fixture.IsAt(changed, "B", 1.25f + 0.25f / 3.0f));
 }
 
-// 구간 이벤트도 늘어난 시간에 시작하고 끝난다. 0.5와 1.5는 0.5초와 1.25초에 지난다.
+// 구간 이벤트도 늘어난 시간에 시작하고 끝난다. 0.5와 1.5는 0.5초와 1.25초에 지나고, 끝은 그것을
+// 지난 다음 프레임에 온다.
 TEST(CompositionPlayerStretch_StateEvents) {
     StretchPlayerFixture fixture;
     REQUIRE(fixture.ready && fixture.AddEvent(*fixture.data, 0.5f, 1.0f, false));
@@ -216,6 +217,8 @@ TEST(CompositionPlayerStretch_StateEvents) {
     REQUIRE(fixture.Frame(0.625));
     CHECK(count(Phase::Ended) == 0);
     REQUIRE(fixture.Frame(0.125));
+    CHECK(count(Phase::Ended) == 0);
+    REQUIRE(fixture.Frame(0.0625));
     CHECK(count(Phase::Began) == 1 && count(Phase::Ended) == 1);
 }
 

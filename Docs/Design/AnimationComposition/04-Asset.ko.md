@@ -65,7 +65,7 @@ struct AnimationCompositionBlend {
 
 ## 4.3 검증
 
-쿠킹과 로드에서 같은 함수(`ValidateAnimationComposition`)로 검사하고, 어기면 어느 항목인지 알리며 실패한다. 저장은 막지 않는다. UE처럼 만들다 만 에셋도 저장할 수 있어야 작업을 잃지 않는다. 편집기는 저장할 때 같은 함수로 검사해 문제를 보인다(ACM10).
+쿠킹과 로드에서 같은 함수(`ValidateAnimationComposition`)로 검사하고, 어기면 어느 항목인지 알리며 실패한다. 저장은 막지 않는다. UE처럼 만들다 만 에셋도 저장할 수 있어야 작업을 잃지 않는다. 편집기는 저장할 때 같은 함수로 검사해 문제를 보인다(ACM10). 임포트도 같은 함수로 검사하고, 어기면 만들되 경고 `AnimationCompositionNotPlayable`을 낸다. 쿠킹과 로드의 오류는 `InvalidAnimationComposition`이다. 오류 코드는 경고로 낼 수 없어 둘로 나눈다.
 
 - 슬롯 트랙이 하나 이상이고 컴포지션 길이가 0보다 크다.
 - 슬롯은 스켈레톤에 있고, 한 컴포지션 안에서 겹치지 않으며, 모두 같은 슬롯 그룹에 속한다. `DefaultGroup`의 `DefaultSlot`은 스켈레톤에 적혀 있지 않아도 항상 있다.

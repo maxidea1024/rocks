@@ -109,7 +109,8 @@ bool SkeletalMeshAnimationCompositions::AdvanceFrame(
     if (auto ended = player_.EndFrame(filter, random_); !ended) {
         Log::Warning(
             skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositionEvents,
-            "Animation compositions on skinned mesh {Mesh} dropped events this frame: {Error}",
+            "Animation compositions on skinned mesh {Mesh} dropped events or root motion this "
+            "frame: {Error}",
             owner.GetSkinnedAsset().asset, ErrorCodeName(ended.Error()));
     }
 

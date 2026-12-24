@@ -81,7 +81,7 @@ struct AnimationCompositionImportSpec {
 - 같은 클립은 `clips`에 한 번만 넣고 세그먼트는 번호로 가리킨다. 순서는 처음 나온 순서다.
 - 이벤트는 (시간, 트랙), 섹션은 시작 시간 순으로 정렬한다.
 - **재임포트:** 트랙, 세그먼트, 섹션, 커브는 명세 값으로 바꾼다. 이벤트와 블렌드 설정, 배율, 시간 늘이기 커브의 이름은 `replaceSettingsOnReimport`가 거짓이면 보존한다. 클립 임포트와 같은 규칙이다.
-- 쓴 뒤 `ValidateAnimationComposition`을 부른다. 위반은 실패가 아니라 그 진단 코드의 경고(detail = 진단 번호)이고, 어긴 규칙의 이름은 로그와 `issue`에 남는다. 만들다 만 에셋도 저장할 수 있어야 하고(ACD8), UE에도 클립이 짧아져 어긋난 montage가 있다. 쿠킹과 로드는 그대로 거부한다. 트랙이나 섹션이 하나도 없는 명세처럼 에셋을 만들 수 없는 것만 `InvalidSetting`으로 실패한다. 스켈레톤이나 클립 id가 빈 명세도 여기에 든다.
+- 쓴 뒤 `ValidateAnimationComposition`을 부른다. 위반은 실패가 아니라 경고 `AnimationCompositionNotPlayable`(detail = 진단 번호)이고, 어긴 규칙의 이름은 로그와 `issue`에 남는다. 만들다 만 에셋도 저장할 수 있어야 하고(ACD8), UE에도 클립이 짧아져 어긋난 montage가 있다. 쿠킹과 로드는 그대로 거부한다. 트랙이나 섹션이 하나도 없는 명세처럼 에셋을 만들 수 없는 것만 `InvalidSetting`으로 실패한다. 스켈레톤이나 클립 id가 빈 명세도 여기에 든다.
 - 슬롯이 스켈레톤에 없으면 그 검증이 알린다. 임포트가 스켈레톤을 고치지 않는다. 스켈레톤을 함께 옮기면 21.2절 때문에 생기지 않는다.
 
 `eventTracks`는 `AnimationComposition`의 편집기 전용 필드다(ACM9d에서 더함). 비어 있지 않으면 이벤트의 트랙 번호는 그 범위 안이어야 한다(클립과 같은 규칙). 편집기(ACM10)가 트랙 이름을 보인다.

@@ -50,3 +50,4 @@
 - 개정 40(2026-12-24): AnimationComposition ACM9a — 스켈레톤 임포트 명세에 슬롯 그룹(6.6절 2–4).
 - 개정 41(2026-12-24): AnimationComposition ACM11a1 — 스켈레톤에 본별 블렌드 프로필 `blendProfiles`(6.2절), 새 임포트에서 비우고 재임포트에서 남김(6.6절).
 - 개정 42(2026-12-24): AnimationComposition ACM11a3 — 스켈레톤 임포트 명세에 본별 블렌드 프로필(6.6절 2–4).
+- 개정 44(2026-12-24): 경고 진단 `AnimationCompositionNotPlayable`(11장). 규칙을 어긴 컴포지션의 임포트가 오류 코드로 경고를 내려다 실패하던 것을 고쳤다. 개정 43은 물리 에셋 교환(UX11·UX12)이 쓴다.

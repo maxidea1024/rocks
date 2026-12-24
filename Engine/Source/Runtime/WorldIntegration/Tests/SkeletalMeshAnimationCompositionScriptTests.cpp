@@ -476,7 +476,8 @@ TEST(SkeletalMeshCompositionScript_Events) {
 TEST(SkeletalMeshCompositionScript_ClipEvents) {
     ScriptRig rig;
     REQUIRE(rig.ready && rig.PlayEventClip());
-    for (uint32 tick = 0; tick < 4; ++tick) {
+    // swing이 끝나는 0.7초를 지난 다음 프레임(1초)에 끝 이벤트가 온다.
+    for (uint32 tick = 0; tick < 5; ++tick) {
         REQUIRE(rig.Tick(0.2));
     }
 

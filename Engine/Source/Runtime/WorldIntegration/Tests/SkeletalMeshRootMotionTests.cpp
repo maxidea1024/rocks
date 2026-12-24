@@ -701,7 +701,10 @@ TEST(SkeletalMeshRootMotion_AllocationFailures) {
             ++stalled;
             CHECK(rig.IsActorAt(moved));
         } else {
-            CHECK(rig.IsActorAt(moved) || (!finished && rig.IsActorAt(0.0f)));
+            // 할당에 실패한 재생은 그 프레임의 움직임을 버린다(6.8절). 단일 클립의 몫은 남을 수
+            // 있다.
+            const float x = rig.ActorX();
+            CHECK(rig.IsActorAt(moved) || (!finished && x >= 0.0f && x < moved));
         }
 
         const float before = rig.ActorX();

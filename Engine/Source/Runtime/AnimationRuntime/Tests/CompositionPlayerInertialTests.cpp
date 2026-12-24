@@ -164,8 +164,12 @@ TEST(CompositionPlayerInertial_Replaced) {
     const MutableData body = fixture.MakeInertial("Body", 0.5f, NoInertial);
     const MutableData face = fixture.MakeInertial("Face", NoInertial, NoInertial);
     REQUIRE(body && face);
-    body->hasRootMotion = true;
-    face->hasRootMotion = true;
+    for (const MutableData& data : {body, face}) {
+        // 움직임은 첫 트랙에서 읽는다.
+        REQUIRE(data->tracks.TryPushBack(AnimationCompositionTrack(fixture.allocator)));
+        data->hasRootMotion = true;
+    }
+
     AnimationCompositionPlaySettings standard;
     standard.blendIn = LinearBlend(0.25f);
     const AnimationCompositionHandle first = fixture.Play(face);

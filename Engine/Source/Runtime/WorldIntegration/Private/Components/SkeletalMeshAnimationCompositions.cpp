@@ -152,9 +152,20 @@ ComponentAssetLoader* FindLoader(const SkeletalMeshComponent& owner) noexcept {
     return owner.HasWorld() ? owner.GetWorld().GetSubsystem<ComponentAssetLoader>() : nullptr;
 }
 
+// 파괴를 기다리는 컴포넌트인지다. 시작해도 Started를 내지 못한다(6.9절).
+bool IsBeingDestroyed(const SkeletalMeshComponent& owner) noexcept {
+    if (!owner.HasWorld()) {
+        return false;
+    }
+
+    auto state = owner.GetWorld().GetComponentState(owner.Handle());
+    return !state || state.Value() == ComponentState::PendingDestroy;
+}
+
 // 시간을 진행하는 컴포넌트인지다(6.9절).
 bool CanPlay(const SkeletalMeshComponent& owner) noexcept {
-    return owner.IsRegistered() && owner.EnablesAnimation() && owner.LeaderPoseComponent().IsNull();
+    return owner.IsRegistered() && owner.EnablesAnimation() &&
+           owner.LeaderPoseComponent().IsNull() && !IsBeingDestroyed(owner);
 }
 
 // 기다리던 재생을 시작하지 못한 오류의 이유다.
@@ -965,8 +976,9 @@ Result<void> SkeletalMeshAnimationCompositions::Enqueue(
 }
 
 void SkeletalMeshAnimationCompositions::StartReady(SkeletalMeshComponent& owner) noexcept {
-    // 처리기가 목록과 메시를 바꿀 수 있어 하나를 시작할 때마다 다시 찾는다.
-    while (owner.LoadedSkinnedMesh() != nullptr) {
+    // 처리기가 목록과 메시를 바꾸거나 컴포넌트를 파괴할 수 있어 하나를 시작할 때마다 다시 본다.
+    while (owner.LoadedSkinnedMesh() != nullptr &&
+           !skeletal_mesh_animation_compositions::IsBeingDestroyed(owner)) {
         usize index = 0;
         for (; index < waiting_.Size(); ++index) {
             // 취소한 것은 FlushCancelled가 곧 끝낸다.

@@ -63,7 +63,12 @@ public:
         return Result<BulkDataRef>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 서비스처럼 경고인 코드만 받는다.
     Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept override {
+        if (!AssetDiagnosticIsWarning(code)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         return warnings.TryPushBack(Warning{code, detail});
     }
 
@@ -271,7 +276,7 @@ TEST(AnimationCompositionImport_WarnsAboutIssues) {
     REQUIRE(ImportAnimationComposition(context, test.output.object, data.spec, &issue));
     CHECK(issue.issue == AnimationCompositionIssue::UnknownSlot && issue.index == 1);
     REQUIRE(context.warnings.Size() == 1);
-    CHECK(context.warnings[0].code == AssetDiagnosticCode::InvalidAnimationComposition &&
+    CHECK(context.warnings[0].code == AssetDiagnosticCode::AnimationCompositionNotPlayable &&
           context.warnings[0].detail == 1 && context.failCount == 0);
     CHECK(test.Output()->slotTracks.Size() == 2);
 
