@@ -61,8 +61,11 @@ Result<void> RendererGpu::PrepareRadiaLighting(const SceneGpuFrame& frame,
                                                RenderSceneId scene) noexcept {
     if (!renderer_->Radia().IsActive()) {
         radiaLighting_.Release(frame.retired);
+        radiaWorldProbes_.Release(frame.retired);
         return Result<void>::Success();
     }
+
+    radiaWorldProbes_.Collect(frame);
 
     RadiaSceneBinding tables;
     RadiaSurfaceBinding surface;
@@ -231,7 +234,8 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
                                          GraphTexture& irradiance) noexcept {
     const RendererRadia& radia = renderer_->Radia();
     const RenderSceneId scene = buffers.scene;
-    const bool open = radiaProbes_.IsOpen() && radiaLighting_.IsOpen();
+    const bool open =
+        radiaProbes_.IsOpen() && radiaWorldProbes_.IsOpen() && radiaLighting_.IsOpen();
     if (!open || radia.FindScene(scene) == nullptr || inputs.closestHzb.IsNull()) {
         if (!radiaGatherReported_) {
             radiaGatherReported_ = true;
@@ -280,6 +284,10 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
     inputs.layout = MakeRadiaProbeLayout(inputs.settings.probe, inputs.quality.finalGatherQuality,
                                          inputs.renderSize);
     inputs.frameNumber = frame.number;
+    inputs.worldProbes = &radiaWorldProbes_;
+    inputs.sceneId = scene;
+    inputs.view = view.view.id;
+    inputs.cameraLocation = view.view.cameraLocation;
     if (auto imported = ImportRadiaGatherHistory(frame, buffers, view, inputs, importedHistory);
         !imported) {
         return imported;

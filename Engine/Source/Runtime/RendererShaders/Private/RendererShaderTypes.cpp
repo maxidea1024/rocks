@@ -20,6 +20,7 @@
 #include "MotionBlurShaderTypeDescs.h"
 #include "RadiaLightingShaderTypeDescs.h"
 #include "RadiaProbeShaderTypeDescs.h"
+#include "RadiaWorldProbeShaderTypeDescs.h"
 #include "RadiaShaderTypeDescs.h"
 #include "RoughRefractionShaderTypeDescs.h"
 #include "SuperResolutionShaderTypeDescs.h"
@@ -3354,6 +3355,15 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &radia::ProbeIrradianceComputeDesc,
     &radia::ProbeIntegrateComputeDesc,
     &radia::GatherTemporalComputeDesc,
+    &radia::WorldProbeMarkComputeDesc,
+    &radia::WorldProbeReuseComputeDesc,
+    &radia::WorldProbeAllocateComputeDesc,
+    &radia::WorldProbeSettleComputeDesc,
+    &radia::WorldProbeRankComputeDesc,
+    &radia::WorldProbeBudgetComputeDesc,
+    &radia::WorldProbeSelectComputeDesc,
+    &radia::WorldProbeTraceComputeDesc,
+    &radia::WorldProbeFilterComputeDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

@@ -1,7 +1,7 @@
 // 화면에서 끝나지 않은 광선을 거리장으로 잇는다(엔진 셰이더 타입 RadiaProbeFieldTraceCompute — Docs/Design/Renderer 37.5m절
 // 4, UE LumenScreenProbeTracing.usf ScreenProbeTraceMeshSDFsCS·ScreenProbeTraceVoxelsCS). thread 하나가 광선 하나다.
 // 가까이는 전역 거리장의 객체 격자에서 찾은 객체마다의 거리장, 그 뒤는 전역 거리장이다. 맞으면 surface cache의 최종 조명,
-// 빗나가면 하늘이다.
+// 빗나가면 하늘이다. world probe가 덮는 자리의 광선은 짧은 거리까지만 가고, 빗나가면 world probe를 읽는다(37.5n절 6).
 // 아래 파일들이 읽는 자원의 이름은 이 파일의 파라미터에 있다.
 #include "/Engine/Private/Radia/RadiaProbeCommon.rsh"
 
@@ -10,6 +10,7 @@
 #include "/Engine/Private/Radia/RadiaHitLighting.rsh"
 #include "/Engine/Private/Radia/RadiaProbeSky.rsh"
 #include "/Engine/Private/Radia/RadiaSurfaceFeedback.rsh"
+#include "/Engine/Private/Radia/RadiaWorldProbeSampling.rsh"
 
 // 객체 격자의 칸을 따라가는 걸음 수의 상한과, 본 객체를 기억하는 수다.
 #define RADIA_PROBE_CELL_STEPS 8u
@@ -126,7 +127,9 @@ void RadiaProbeFieldTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : S
         const float3 direction = RadiaProbeRayDirection(chosen, RadiaProbeRayOffset(probeAtlas));
 
         const float bias = RadiaProbeRoot.probeField.x;
-        const float maxDistance = RadiaProbeRoot.probeScreen.z;
+        const RadiaWorldProbeCoverage coverage = RadiaWorldProbeCoverageAt(probe.xyz);
+        const float maxDistance = coverage.covered ? min(RadiaProbeRoot.probeScreen.z, coverage.shortDistance)
+                                                   : RadiaProbeRoot.probeScreen.z;
         const float3 start = probe.xyz + facing * bias;
         // 화면 추적은 표면의 뒤로 조금 들어가 멈출 수 있다.
         const float reached = max(asfloat(entry.y) - 2.0 * bias, bias);
@@ -192,6 +195,13 @@ void RadiaProbeFieldTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : S
                 const float radius = hit.distanceAlong * (2.0 / cells);
                 WriteRadiaFeedback(feedbackPixel, RadiaProbeFeedbackControl(), sum, radius,
                                    RadiaProbeRoot.probeScale.x);
+            }
+        } else if (coverage.covered) {
+            const RadiaWorldProbeSample light = SampleRadiaWorldProbes(coverage, probe.xyz, direction);
+            hit.distanceAlong = min(light.distanceAlong, RadiaProbeRoot.probeScreen.z);
+            radiance = light.radiance * preExposure;
+            if (light.distanceAlong <= RadiaWorldProbeMaxHitDistance) {
+                radiance += RadiaProbeSkyLeak(direction, light.distanceAlong);
             }
         } else {
             radiance = RadiaProbeSky(direction, 0.0);

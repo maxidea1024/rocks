@@ -28,8 +28,8 @@ using radia_test::TraceObjects;
 // 거리장 mip과 카드 캡처, radiosity와 화면의 누적이 끝나고도 남는 수다.
 constexpr uint32 GatherWarmupFrames = 40;
 constexpr uint32 GatherSettleFrames = 24;
-// radiosity가 해의 빛을 다 잊는 데 걸리는 수보다 넉넉하다.
-constexpr uint32 GatherDarkFrames = 90;
+// radiosity가 해의 빛을 다 잊고 world probe를 모두 다시 추적하는 데 걸리는 수보다 넉넉하다.
+constexpr uint32 GatherDarkFrames = 130;
 
 // 견줄 프레임과, 그 앞에 같은 설정으로 기다리는 수다.
 struct GatherPhase {
@@ -40,7 +40,8 @@ struct GatherPhase {
 constexpr GatherPhase GatherPhases[] = {
     {GatherWarmupFrames, {RadiaGatherCheck::Bounce, true, false, false, true}},
     {GatherSettleFrames, {RadiaGatherCheck::NoScreenTraces, false, false, false, true}},
-    // 옮기기 앞의 누적을 화면 추적을 켠 것으로 다시 채운다.
+    {GatherSettleFrames, {RadiaGatherCheck::NoWorldProbes, true, false, false, true, false}},
+    // 옮기기 앞의 누적과 world probe를 다시 채운다.
     {GatherSettleFrames, {RadiaGatherCheck::None, true, false, false, true}},
     {0, {RadiaGatherCheck::Moved, true, true, false, true}},
     {GatherWarmupFrames, {RadiaGatherCheck::Sky, true, true, true, true}},
@@ -52,8 +53,8 @@ constexpr uint32 GatherPixelStep = 6;
 constexpr double GatherAverageTolerance = 0.25;
 constexpr double GatherPixelTolerance = 0.7;
 constexpr uint32 GatherWrongShare = 10;
-// 화면 추적은 결과를 조금만 바꾼다.
-constexpr double GatherScreenTolerance = 0.2;
+// 화면 추적과 world probe는 결과를 조금만 바꾼다.
+constexpr double GatherSameTolerance = 0.2;
 // 장면 색은 half 세 번과 곱셈의 오차 안에서 같다.
 constexpr double GatherComposeTolerance = 0.02;
 constexpr double GatherComposeFloor = 0.02;
@@ -74,6 +75,8 @@ const char* CheckName(RadiaGatherCheck check) noexcept {
         return "bounced light";
     case RadiaGatherCheck::NoScreenTraces:
         return "no screen traces";
+    case RadiaGatherCheck::NoWorldProbes:
+        return "no world probes";
     case RadiaGatherCheck::Moved:
         return "moved camera";
     case RadiaGatherCheck::Sky:
@@ -211,9 +214,9 @@ GatherFrameCounts CountFrames(const render::ViewDesc& view, const Array<uint8>& 
     return counts;
 }
 
-// 화면 추적을 켠 그림과 끈 그림을 견준다. 완전히 같으면 설정이 아무 일도 하지 않은 것이다.
-void CheckScreenTraces(const Array<uint8>& traced, const Array<uint8>& plain,
-                       RadiaGatherSceneCheckFn check) noexcept {
+// 기능(what)을 켠 그림과 끈 그림을 견준다. 완전히 같으면 설정이 아무 일도 하지 않은 것이다.
+void CheckSameBrightness(const Array<uint8>& traced, const Array<uint8>& plain, const char* what,
+                         RadiaGatherSceneCheckFn check) noexcept {
     Vec3d tracedSum = Vec3d::Zero();
     Vec3d plainSum = Vec3d::Zero();
     uint32 changed = 0;
@@ -226,10 +229,10 @@ void CheckScreenTraces(const Array<uint8>& traced, const Array<uint8>& plain,
     }
 
     const double error = LargestRelativeError(plainSum, tracedSum, 1.0);
-    printf("        screen traces change %u pixels and the average by %.3f\n", changed, error);
-    check(changed > 0, "scene RG the screen traces reach the probes");
-    check(error <= GatherScreenTolerance,
-          "scene RG the screen traces keep the brightness of the field traces");
+    printf("        %s change %u pixels and the average by %.3f\n", what, changed, error);
+    check(changed > 0, "scene RG the setting reaches the probes");
+    check(error <= GatherSameTolerance,
+          "scene RG the setting keeps the brightness of the indirect light");
 }
 
 // 불이 꺼진 방에는 자체발광의 빛만 남는다.
@@ -299,12 +302,18 @@ render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& step,
     return view;
 }
 
-render::RendererSystemSettings RadiaGatherSceneSettings() noexcept {
+render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneStep& step) noexcept {
     RadiaLightingSceneStep lighting;
     lighting.radiosity = true;
     render::RendererSystemSettings settings = RadiaLightingSceneSettings(lighting);
     // 작은 그림이라 probe를 촘촘히 놓는다.
     settings.radia.probe.downsample = 8;
+    // 방 안에서도 광선이 world probe에 닿게 칸(25 cm, 50 cm)을 작게 한다.
+    settings.radia.worldProbe.enabled = step.worldProbes;
+    settings.radia.worldProbe.clipmaps = 2;
+    settings.radia.worldProbe.clipmapExtent = 500.0f;
+    settings.radia.worldProbe.gridResolution = 40;
+    settings.radia.worldProbe.probeResolution = 16;
     return settings;
 }
 
@@ -347,7 +356,9 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
 
         check(copied, "scene RG keeps the first image");
     } else if (step.check == RadiaGatherCheck::NoScreenTraces) {
-        CheckScreenTraces(state.bounce, gather, check);
+        CheckSameBrightness(state.bounce, gather, "screen traces", check);
+    } else if (step.check == RadiaGatherCheck::NoWorldProbes) {
+        CheckSameBrightness(state.bounce, gather, "world probes", check);
     }
 }
 

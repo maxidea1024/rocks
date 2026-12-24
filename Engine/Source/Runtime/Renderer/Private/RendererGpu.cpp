@@ -647,7 +647,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), radiaScenes_(allocator),
-      radiaSurfaces_(allocator), radiaLighting_(allocator), radiaPlacementCards_(allocator) {
+      radiaSurfaces_(allocator), radiaLighting_(allocator), radiaWorldProbes_(allocator),
+      radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1528,6 +1529,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 화면 probe가 읽는 world probe(37.5n절)다. 없는 까닭과 알림은 위와 같다.
+    RadiaWorldProbeShaders radiaWorldProbes;
+    if (auto opened = OpenRadiaWorldProbes(*allocator_, shaders, slots, radiaWorldProbes);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 반투명 조명 볼륨 CS(52.5절 TLV1·52.6절 TLV2 — Deferred만)다. Deferred를 쿠킹하지 않은
     // 집합이면 없다(볼륨을 쓰려는 view에서 Error 한 번).
     TranslucencyLightingVolumeShaders translucencyLightingVolume;
@@ -1737,6 +1745,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     radiaVisualize_ = Move(radiaVisualize);
     radiaVisualizeReported_ = false;
     radiaProbes_ = Move(radiaProbes);
+    radiaWorldProbes_.SetShaders(Move(radiaWorldProbes));
     radiaGatherReported_ = false;
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
     translucencyLightingVolumeMissingReported_ = false;
@@ -3057,6 +3066,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     radiaScenes_.Release(retired);
     radiaSurfaces_.Release(retired);
     radiaLighting_.Release(retired);
+    radiaWorldProbes_.Release(retired);
     sparseVolumeTextureBlack_ = GraphTexture{};
     sparseVolumeTextureBlackUint_ = GraphTexture{};
     sparseVolumeTextureZeroUniforms_ = GraphConstantBuffer{};
@@ -3181,6 +3191,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     radiaCardPlacement_ = RadiaCardPlacementShaders{};
     radiaVisualize_ = RadiaVisualizeShaders{};
     radiaProbes_ = RadiaProbeShaders{};
+    radiaWorldProbes_.SetShaders(RadiaWorldProbeShaders{});
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
     translucencyLightingVolumeDebug_ = TranslucencyLightingVolumeDebugShaders{};
@@ -3241,6 +3252,7 @@ void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
     radiaScenes_.RemoveScene(scene, retired);
     radiaSurfaces_.RemoveScene(scene, retired);
     radiaLighting_.RemoveScene(scene, retired);
+    radiaWorldProbes_.RemoveScene(scene, retired);
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->scene == scene) {
             ReleaseScene(device, *scenes_[index], retired);

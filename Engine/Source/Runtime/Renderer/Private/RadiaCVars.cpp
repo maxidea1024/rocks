@@ -5,6 +5,7 @@
 #include <Renderer/RendererSettings.h>
 
 #include "RadiaProbeCVars.h"
+#include "RadiaWorldProbeCVars.h"
 
 // Radia 장면 설정이다(Docs/Design/Renderer 37.5f절 3.5 — UE r.LumenScene.*). 범위 밖 대입은
 // 거부한다.
@@ -349,6 +350,10 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         return probe;
     }
 
+    if (auto worldProbe = RegisterRadiaWorldProbeCVars(context); !worldProbe) {
+        return worldProbe;
+    }
+
     return context.Register(
         cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar, cvars::AtlasSizeVar,
         cvars::CapturesPerFrameVar, cvars::CaptureFactorVar, cvars::CaptureMarginVar,
@@ -432,6 +437,7 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.visualize.meshTraceDistance = cvars::VisualizeMeshTraceDistanceVar.Get();
     settings.visualize.finestPages = cvars::VisualizeFinestPagesVar.Get();
     settings.probe = RadiaProbeSettingsFromCVars();
+    settings.worldProbe = RadiaWorldProbeSettingsFromCVars();
     return settings;
 }
 

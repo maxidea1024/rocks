@@ -29,6 +29,7 @@
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
+#include "MaterialSceneRadiaWorldProbes.h"
 #include "MaterialSceneRadiaLighting.h"
 #include "MaterialSceneRibbons.h"
 #include "MaterialSceneShadingModels.h"
@@ -13596,6 +13597,35 @@ bool BindSpecifiedCaptureCube(graphics::Device& device, Allocator& allocator,
 }
 
 // 장면 RG(화면 probe의 확산 간접광 — 37.5m절 8, MaterialSceneRadiaGather.h)를 그리고 대조한다.
+// view의 world probe 버퍼를 되읽는다.
+bool ReadRadiaWorldProbes(graphics::Device& device, render::RenderHandleTable& handles,
+                          const render::RadiaWorldProbeGpu& probes, render::RenderSceneId scene,
+                          render::ViewId view, RadiaWorldProbeState& out) noexcept {
+    const render::RadiaWorldProbeHandles source = probes.Handles(scene, view);
+    out.layout = source.layout;
+    out.number = source.number;
+    struct Request {
+        render::RenderHandle handle;
+        usize bytes;
+        Array<uint8>* target;
+    };
+
+    const usize cellBytes = RadiaWorldProbeCellBytes(source.layout);
+    const Request requests[] = {
+        {source.cells, cellBytes, &out.cells},
+        {source.previousCells, cellBytes, &out.previousCells},
+        {source.state, RadiaWorldProbeStateBytes(source.layout), &out.state}};
+    for (const Request& request : requests) {
+        auto buffer = handles.Buffer(request.handle);
+        if (!buffer || !request.target->TryResize(request.bytes) ||
+            !device.ReadBuffer(buffer.Value(), 0, request.target->View())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                          render::ShaderSet& projectShaders,
@@ -13682,13 +13712,15 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     Array<uint8> gather(allocator);
     Array<uint8> color(allocator);
     RadiaGatherSceneState state(allocator);
+    RadiaWorldProbeState worldProbes(allocator);
     RadiaGatherSceneStep last;
+    Vec3d lastCamera = Vec3d::Zero();
     for (uint32 index = 0; hasSky && index < RadiaGatherSceneFrames(); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
         const RadiaGatherSceneStep step = RadiaGatherSceneStepOf(index);
         const bool compares = step.check != RadiaGatherCheck::None;
         const render::ViewDesc view = MakeRadiaGatherSceneView(step, path);
-        const render::RendererSystemSettings settings = RadiaGatherSceneSettings();
+        const render::RendererSystemSettings settings = RadiaGatherSceneSettings(step);
         renderer.SetSystemSettings(settings);
         gpu.SetSystemSettings(settings);
         gpu.CollectSceneReadbacks(device, RadiaGatherSceneId);
@@ -13762,6 +13794,22 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                  ReadExported(device, handles, latest, bytes * 2, gather);
             Check(ok, "scene RG scene color and indirect light read back");
         }
+
+        if (ok && compares && step.worldProbes) {
+            ok = ReadRadiaWorldProbes(device, handles, gpu.RadiaWorldProbes(), RadiaGatherSceneId,
+                                      view.id, worldProbes);
+            Check(ok, "scene RG world probes read back");
+            if (ok) {
+                CheckRadiaWorldProbeState(worldProbes, settings.radia.worldProbe.keepFrames,
+                                          step.check != RadiaGatherCheck::Moved, &Check);
+            }
+
+            if (ok && step.check == RadiaGatherCheck::Moved) {
+                CheckRadiaWorldProbeMove(worldProbes, lastCamera, view.cameraLocation, &Check);
+            }
+        }
+
+        lastCamera = view.cameraLocation;
 
         RetireHandle(device, handles, exported, removals);
         for (const render::RenderHandle handle : frameRetired) {

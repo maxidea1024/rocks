@@ -18,6 +18,7 @@
 #include "/Engine/Private/Math/SphericalHarmonics.rsh"
 #include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
+#include "/Engine/Private/Radia/RadiaWorldProbeMath.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
 float4 Bool4(bool value) {
@@ -463,6 +464,30 @@ float4 ProbeRayFloat(uint s, uint c) {
     return result;
 }
 
+// 0은 칸의 번호와 되돌리기, 급한 정도이고, 1은 구 재투영이다(probe를 가운데에 둔 반지름 2의 구).
+float4 ProbeRadiaWorldProbeFloat(uint s, uint c) {
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    if (s == 0u) {
+        const uint grid = 8u + ProbeBits(c, 0u) % 57u;
+        RadiaWorldProbeCell place;
+        place.cell = uint3(ProbeBits(c, 1u), ProbeBits(c, 2u), ProbeBits(c, 3u)) % grid;
+        place.clipmap = ProbeBits(c, 4u) % RadiaWorldProbeMaxClipmaps;
+        const uint number = RadiaWorldProbeCellNumber(place, grid);
+        const RadiaWorldProbeCell found = RadiaWorldProbeCellOf(number, grid);
+        const RadiaWorldProbeCell unpacked = UnpackRadiaWorldProbeCell(PackRadiaWorldProbeCell(place));
+        const bool sameFound = all(found.cell == place.cell) && found.clipmap == place.clipmap;
+        const bool sameUnpacked = all(unpacked.cell == place.cell) && unpacked.clipmap == place.clipmap;
+        const uint updates = ProbeBits(c, 5u) >> (ProbeBits(c, 6u) & 31u);
+        result = float4(float(number), sameFound ? 1.0 : 0.0, sameUnpacked ? 1.0 : 0.0,
+                        float(RadiaWorldProbeRankOf(updates, place.clipmap)));
+    } else {
+        const RadiaWorldProbeRay ray = ReprojectRadiaWorldProbe(ProbeVector(c, 0u), ProbeDirection(c, 3u), 2.0);
+        result = float4(ray.direction, ray.scale);
+    }
+
+    return result;
+}
+
 float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
     const uint f = ProbeFunction();
     const uint s = ProbeSelector();
@@ -503,7 +528,11 @@ float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
         return ProbeSamplingFloat(f, s, c);
     }
 
-    return ProbeRayFloat(s, c);
+    if (f < ProbeRadiaWorldProbe) {
+        return ProbeRayFloat(s, c);
+    }
+
+    return ProbeRadiaWorldProbeFloat(s, c);
 }
 
 // 공유 모서리 watertight 시험이다: 삼각형 A(p0, p1, p2)와 B(p2, p1, p3)가 모서리 p1–p2를 나눈다. 광선은

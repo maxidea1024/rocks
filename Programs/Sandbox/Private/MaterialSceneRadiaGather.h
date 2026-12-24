@@ -11,8 +11,8 @@
 #include "MaterialSceneRadiaCommon.h"
 
 // 장면 RG(화면 probe의 확산 간접광 — Docs/Design/Renderer 37.5m절 8)이다. 장면 RL의 방을 Radia GI로
-// 그리고, 화소마다의 확산 간접광을 CPU 경로 추적과 견준다. 화면 추적, 하늘빛, 시간 누적, 장면 색에
-// 더하는 합성까지 지난다. 두 렌더 경로를 그린다.
+// 그리고, 화소마다의 확산 간접광을 CPU 경로 추적과 견준다. 화면 추적, world probe, 하늘빛, 시간
+// 누적, 장면 색에 더하는 합성까지 지난다. 두 렌더 경로를 그린다.
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId RadiaGatherSceneId{75, 1, 0};
@@ -24,6 +24,8 @@ enum class RadiaGatherCheck : rocks::uint8 {
     Bounce,
     // 화면 추적을 끈 같은 그림이다.
     NoScreenTraces,
+    // world probe를 끈 같은 그림이다(37.5n절).
+    NoWorldProbes,
     // 카메라를 옮긴 바로 다음 프레임이다. 이력이 이어지고 새로 드러난 곳만 처음부터 센다.
     Moved,
     // 하늘빛을 더했다.
@@ -41,6 +43,7 @@ struct RadiaGatherSceneStep {
     bool moved = false;
     bool sky = false;
     bool sun = true;
+    bool worldProbes = true;
 };
 
 rocks::uint32 RadiaGatherSceneFrames() noexcept;
@@ -50,7 +53,8 @@ RadiaGatherSceneStep RadiaGatherSceneStepOf(rocks::uint32 frame) noexcept;
 rocks::Vec3 RadiaGatherSceneSky() noexcept;
 rocks::render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& step,
                                                  rocks::render::RenderPath path) noexcept;
-rocks::render::RendererSystemSettings RadiaGatherSceneSettings() noexcept;
+rocks::render::RendererSystemSettings
+RadiaGatherSceneSettings(const RadiaGatherSceneStep& step) noexcept;
 
 // 앞 프레임의 결과와 견주는 값이다.
 struct RadiaGatherSceneState {

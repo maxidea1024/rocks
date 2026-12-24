@@ -2,19 +2,14 @@
 // GetSkylightLeaking). sky light의 cube에서 읽고, 화면의 노출을 곱한 값이다.
 #pragma once
 
-#include "/Engine/Private/Lighting/SkyLightingCube.rsh"
 #include "/Engine/Private/Radia/RadiaProbeCommon.rsh"
+#include "/Engine/Private/Radia/RadiaSkyRadiance.rsh"
 
 // 맞은 광선에 더하는 하늘의 거칠기다. 새는 빛은 방향이 뚜렷하지 않아야 한다.
 static const float RadiaProbeLeakRoughness = 0.3;
 
 float3 RadiaProbeSky(float3 direction, float roughness) {
-    float3 sky = float3(0.0, 0.0, 0.0);
-    if (SkyLightingPresent()) {
-        sky = SkyLightingCubeReflection(radiaSkyCube, radiaSkyCubeSampler, direction, roughness) * preExposure;
-    }
-
-    return sky;
+    return RadiaSkyRadiance(direction, roughness) * preExposure;
 }
 
 // 막힌 광선에도 조금 더하는 하늘이다. 가까이서 막힐수록 줄인다.

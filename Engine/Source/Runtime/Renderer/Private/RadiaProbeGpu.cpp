@@ -1,11 +1,11 @@
 #include <Renderer/RadiaProbeGpu.h>
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderGraph/RenderGraph.h>
-#include <Renderer/RendererLog.h>
+#include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/RadiaWorldProbeGpu.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/SkyLightGpu.h>
 #include <RendererShaders/RadiaProbeShaderParameters.h>
@@ -14,11 +14,13 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RadiaLightingLayout.h>
 #include <Shared/RadiaProbeLayout.h>
+#include <Shared/RadiaWorldProbeLayout.h>
 
 #include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
+#include "RadiaProbePasses.h"
 
 namespace rocks::render {
 
@@ -52,11 +54,23 @@ constexpr float RadiaProbeMinFullLeakDistance = 0.1f;
 // half가 담는 가장 큰 값이다.
 constexpr float RadiaProbeMaxLeak = 65504.0f;
 
-// 쓰는 자원의 이름은 CS마다 여덟까지라 놓는 쪽, 추적하는 쪽, 모으는 쪽으로 나눈다.
+using RadiaProbeRecorder = radia_probe::Recorder<RadiaProbeParameters, RadiaProbeConstants>;
+
+// 읽는 버퍼의 이름은 CS마다 열여섯, 쓰는 자원의 이름은 여덟까지다. 그래서 거리장을 추적하는 쪽과
+// 나머지를 나누고, 나머지를 놓는 쪽, 추적하는 쪽, 모으는 쪽으로 나눈다.
 graphics::PipelineBindingNames RadiaProbeReadNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = RadiaProbeCountsName;
     names.bufferViews[1] = RadiaProbePixelsName;
+    names.bufferViews[2] = RadiaWorldProbeTableName;
+    names.bufferViews[3] = RadiaWorldProbeCellsName;
+    return names;
+}
+
+graphics::PipelineBindingNames RadiaProbeFieldNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = RadiaWorldProbeTableName;
+    names.bufferViews[1] = RadiaWorldProbeCellsName;
     names.bufferViews[2] = RadiaRemainingCountsName;
     names.bufferViews[3] = RadiaRemainingRaysName;
     names.bufferViews[4] = DistanceFieldObjectsName;
@@ -86,8 +100,10 @@ graphics::PipelineBindingNames RadiaProbePlaceNames() noexcept {
     return names;
 }
 
-graphics::PipelineBindingNames RadiaProbeTraceNames() noexcept {
-    graphics::PipelineBindingNames names = RadiaProbeReadNames();
+// read는 RadiaProbeReadNames나 RadiaProbeFieldNames다.
+graphics::PipelineBindingNames
+RadiaProbeTraceNames(const graphics::PipelineBindingNames& read) noexcept {
+    graphics::PipelineBindingNames names = read;
     names.writableTextures[0] = RadiaProbeRadianceTargetName;
     names.writableTextures[1] = RadiaProbeHitsTargetName;
     names.writableBuffers[2] = RadiaRemainingCountsTargetName;
@@ -242,11 +258,32 @@ Result<void> CreateRadiaProbeBuffers(RenderGraph& graph, const RadiaProbeLayout&
     return Result<void>::Success();
 }
 
+// world probe가 없을 때 묶는 것이다. 표의 clipmap 수가 0이라 나머지는 읽지 않는다.
+Result<RadiaWorldProbeBinding> MakeEmptyWorldProbeBinding(RenderGraph& graph) noexcept {
+    using Out = Result<RadiaWorldProbeBinding>;
+    const shader::ShaderFloat4 rows[RadiaWorldProbeTableHead]{};
+    auto table = UploadFloat4Buffer(graph, rows, "RadiaEmptyWorldProbeTable");
+    auto cells = engine_compute::UploadRawBuffer(graph, {}, "RadiaEmptyWorldProbeCells");
+    auto texture = post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA16Float,
+                                              "RadiaEmptyWorldProbeAtlas");
+    if (!table || !cells || !texture) {
+        return Out::Failure(!table ? table.Error() : !cells ? cells.Error() : texture.Error());
+    }
+
+    RadiaWorldProbeBinding binding;
+    binding.table = table.Value();
+    binding.cells = cells.Value();
+    binding.radiance = texture.Value();
+    binding.hitDistance = texture.Value();
+    return Out::Success(binding);
+}
+
 // CS들이 함께 쓰는 자원이다. CS마다 자원 지도가 자기가 쓰는 것만 고른다. fallback은 없는 입력의
 // 자리다(표지가 꺼져 있어 읽지 않는다).
-Result<const RadiaProbeParameters*> MakeRadiaProbeParameters(RenderGraph& graph,
-                                                             const RadiaProbeInputs& inputs,
-                                                             const RadiaProbeWork& work) noexcept {
+Result<const RadiaProbeParameters*>
+MakeRadiaProbeParameters(RenderGraph& graph, const RadiaProbeInputs& inputs,
+                         const RadiaProbeWork& work,
+                         const RadiaWorldProbeBinding& worldProbes) noexcept {
     using Out = Result<const RadiaProbeParameters*>;
     auto* parameters = graph.AllocateParameters<RadiaProbeParameters>();
     auto fallback = post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA16Float,
@@ -299,6 +336,11 @@ Result<const RadiaProbeParameters*> MakeRadiaProbeParameters(RenderGraph& graph,
     parameters->radiaSurfaceValues.sampler = radia_lighting::TexelSampler();
     parameters->radiaSkyCube.texture = inputs.skyCube;
     parameters->radiaSkyCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
+    parameters->radiaWorldProbeTable.view = worldProbes.table;
+    parameters->radiaWorldProbeCells.view = worldProbes.cells;
+    parameters->radiaWorldProbeRadiance.texture = worldProbes.radiance;
+    parameters->radiaWorldProbeRadiance.sampler = linearClamp;
+    parameters->radiaWorldProbeHitDistance.view = views.Read(worldProbes.hitDistance);
 
     parameters->radiaProbePositionTarget.view = views.Write(targets.position);
     parameters->radiaProbeNormalTarget.view = views.Write(targets.normal);
@@ -422,44 +464,6 @@ Result<void> AddRadiaProbeClears(RenderGraph& graph, const RadiaProbeInputs& inp
     return engine_compute::AddRawClear(graph, zeros, 0u, RadiaProbeClearPassName,
                                        "The Radia probe lists");
 }
-
-// 같은 자원과 상수로 CS들을 잇달아 부른다. 처음 난 오류에서 멈춘다.
-class RadiaProbeRecorder {
-public:
-    RadiaProbeRecorder(const SceneGpuFrame& frame, const RadiaProbeParameters* parameters,
-                       const RadiaProbeConstants& constants,
-                       const SharedConstantBindings& bindings) noexcept
-        : frame_(frame), parameters_(parameters), constants_(constants), bindings_(bindings) {
-    }
-
-    void Add(const RadiaProbeShaderPass& pass, const graphics::PipelineBindingNames& names,
-             TraceScopeName& name, ComputeGroupCount groups,
-             const engine_compute::IndirectGroups& indirect = {}) noexcept {
-        if (!status_) {
-            return;
-        }
-
-        auto added = engine_compute::AddSharedDispatch(
-            frame_.graph, frame_.cache, frame_.shaders, pass.shader.entry, *pass.shader.map, names,
-            parameters_, constants_, bindings_, pass.slots, groups, name, indirect);
-        if (!added) {
-            status_ = false;
-            error_ = added.Error();
-        }
-    }
-
-    Result<void> Status() const noexcept {
-        return status_ ? Result<void>::Success() : Result<void>::Failure(error_);
-    }
-
-private:
-    const SceneGpuFrame& frame_;
-    const RadiaProbeParameters* parameters_;
-    const RadiaProbeConstants& constants_;
-    const SharedConstantBindings& bindings_;
-    bool status_ = true;
-    ErrorCode error_ = ErrorCode::None;
-};
 
 // 추적한 빛을 모으고 섞어 조도로 바꾼다.
 Result<void> AddRadiaProbeGatherPasses(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
@@ -599,7 +603,12 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
                                      const RadiaLightingShaders& lighting,
                                      const RadiaProbeInputs& inputs,
                                      const RadiaProbeWork& work) noexcept {
-    auto parameters = MakeRadiaProbeParameters(frame.graph, inputs, work);
+    auto worldProbes = MakeEmptyWorldProbeBinding(frame.graph);
+    if (!worldProbes) {
+        return Result<void>::Failure(worldProbes.Error());
+    }
+
+    auto parameters = MakeRadiaProbeParameters(frame.graph, inputs, work, worldProbes.Value());
     if (!parameters) {
         return Result<void>::Failure(parameters.Error());
     }
@@ -607,7 +616,8 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
     const RadiaProbeLayout& layout = inputs.layout;
     const RadiaProbeConstants constants = MakeRadiaProbeConstants(inputs);
     const graphics::PipelineBindingNames placeNames = RadiaProbePlaceNames();
-    const graphics::PipelineBindingNames traceNames = RadiaProbeTraceNames();
+    const graphics::PipelineBindingNames traceNames = RadiaProbeTraceNames(RadiaProbeReadNames());
+    const graphics::PipelineBindingNames fieldNames = RadiaProbeTraceNames(RadiaProbeFieldNames());
     const GraphBuffer arguments = work.targets.arguments;
     RadiaProbeRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
     recorder.Add(shaders.place, placeNames, RadiaProbePlacePassName,
@@ -625,6 +635,25 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
         recorder.Add(shaders.placeExtra, placeNames, RadiaProbePlaceExtraPassName,
                      ComputeGroupCount{},
                      engine_compute::IndirectGroups{arguments, RadiaProbeExtraArguments});
+    }
+
+    // 화면 probe가 읽을 world probe를 고친 뒤 광선을 고른다.
+    if (inputs.settings.worldProbe.enabled && inputs.worldProbes != nullptr) {
+        if (auto added = recorder.Status(); !added) {
+            return added;
+        }
+
+        auto updated = inputs.worldProbes->Record(frame, lighting, inputs, work.targets);
+        if (!updated) {
+            return Result<void>::Failure(updated.Error());
+        }
+
+        auto reading = MakeRadiaProbeParameters(frame.graph, inputs, work, updated.Value());
+        if (!reading) {
+            return Result<void>::Failure(reading.Error());
+        }
+
+        recorder.SetParameters(reading.Value());
     }
 
     recorder.Add(shaders.rays, placeNames, RadiaProbeRaysPassName, ComputeGroupCount{},
@@ -646,7 +675,7 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
         return added;
     }
 
-    recorder.Add(shaders.fieldTrace, traceNames, RadiaProbeFieldTracePassName, ComputeGroupCount{},
+    recorder.Add(shaders.fieldTrace, fieldNames, RadiaProbeFieldTracePassName, ComputeGroupCount{},
                  engine_compute::IndirectGroups{work.remainingArguments, 0});
     return recorder.Status();
 }
@@ -665,7 +694,8 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
 
     RadiaProbeShaders opened;
     const graphics::PipelineBindingNames place = RadiaProbePlaceNames();
-    const graphics::PipelineBindingNames trace = RadiaProbeTraceNames();
+    const graphics::PipelineBindingNames trace = RadiaProbeTraceNames(RadiaProbeReadNames());
+    const graphics::PipelineBindingNames field = RadiaProbeTraceNames(RadiaProbeFieldNames());
     const graphics::PipelineBindingNames gather = RadiaProbeGatherNames();
     const graphics::PipelineBindingNames screen = RadiaGatherNames();
     const Request requests[] = {{RadiaProbePlaceComputeType, 0, place, &opened.place},
@@ -675,31 +705,19 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
                                 {RadiaProbeRaysComputeType, 0, place, &opened.rays},
                                 {RadiaProbeScreenTraceComputeType, 0, trace, &opened.screenTrace},
                                 {RadiaProbeCompactComputeType, 0, trace, &opened.compact},
-                                {RadiaProbeFieldTraceComputeType, 0, trace, &opened.fieldTrace},
+                                {RadiaProbeFieldTraceComputeType, 0, field, &opened.fieldTrace},
                                 {RadiaProbeCompositeComputeType, 0, gather, &opened.composite},
                                 {RadiaProbeFilterComputeType, 0, gather, &opened.filter},
                                 {RadiaProbeIrradianceComputeType, 0, gather, &opened.irradiance},
                                 {RadiaProbeIntegrateComputeType, 0, screen, &opened.integrate},
                                 {RadiaGatherTemporalComputeType, 0, screen, &opened.temporal}};
     for (const Request& request : requests) {
-        auto made = post_pass::OpenPass(allocator, shaders, request.type, request.permutation,
-                                        shader::ShaderParameterLayoutOf<RadiaProbeParameters>(),
-                                        request.names);
+        auto made = radia_probe::OpenPass<RadiaProbeParameters>(allocator, shaders, slots,
+                                                                request.type, request.permutation,
+                                                                request.names, *request.target);
         if (!made) {
-            return Result<void>::Failure(made.Error());
+            return made;
         }
-
-        const char* reason = nullptr;
-        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(made.Value().entry)};
-        auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
-        if (!slotMap) {
-            Log::Error(LogRenderer, "Renderer {Type} shared constant map failed: {Reason}",
-                       request.type.name, reason != nullptr ? reason : "no reason");
-            return Result<void>::Failure(slotMap.Error());
-        }
-
-        request.target->shader = Move(made.Value());
-        request.target->slots = slotMap.Value();
     }
 
     out = Move(opened);

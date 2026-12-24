@@ -7,6 +7,7 @@
 #include "/Engine/Private/Radia/RadiaProbeReprojection.rsh"
 #include "/Engine/Private/Radia/RadiaProbeSky.rsh"
 #include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
+#include "/Engine/Private/Radia/RadiaWorldProbeSampling.rsh"
 
 // 칸의 경계를 넘을 때 더 나아가는 거리(픽셀)다.
 static const float RadiaScreenTraceNudge = 0.01;
@@ -192,8 +193,12 @@ void RadiaProbeScreenTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : 
             const float2 center = viewRectMin + pixel + 0.5;
             const float3 corner = ScreenToTranslatedWorld(center + 0.5, ConvertToDeviceZ(probe.w));
             const float bias = 2.0 * abs(dot(corner - probe.xyz, facing.normal)) + 1.0e-4 * probe.w;
+            // world probe가 덮는 자리에서는 그것이 보지 못하는 거리까지만 추적한다.
+            const RadiaWorldProbeCoverage coverage = RadiaWorldProbeCoverageAt(probe.xyz);
+            const float maxDistance = coverage.covered ? min(RadiaProbeRoot.probeScreen.z, coverage.shortDistance)
+                                                       : RadiaProbeRoot.probeScreen.z;
             const RadiaScreenTrace trace =
-                TraceRadiaScreen(probe.xyz + facing.normal * bias, direction, RadiaProbeRoot.probeScreen.z);
+                TraceRadiaScreen(probe.xyz + facing.normal * bias, direction, maxDistance);
             hit.distanceAlong = trace.distanceAlong;
             // 잎 사이의 화면 추적은 잎 자신에 걸리므로 거리장에 맡긴다.
             if (trace.found && !LoadRadiaProbeSurface(uint2(trace.pixel)).foliage) {

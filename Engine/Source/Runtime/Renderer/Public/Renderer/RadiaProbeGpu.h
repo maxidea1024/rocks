@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderBase/ShaderSet.h>
@@ -10,6 +11,8 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/PostRadiaSettings.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/ViewDesc.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/DistanceFieldGpu.h>
 #include <Renderer/GlobalDistanceFieldGpu.h>
@@ -33,6 +36,7 @@
 //   auto probes = AddRadiaProbePasses(frame, probeShaders, lightingShaders, inputs);
 namespace rocks::render {
 
+class RadiaWorldProbeGpu;
 struct SceneGpuFrame;
 
 // 공유 상수를 읽는 CS 하나다.
@@ -80,6 +84,15 @@ struct RadiaProbeHistory {
     GraphTexture gather;
 };
 
+// 화면 probe가 읽는 world probe다(37.5n절 — Shared/RadiaWorldProbeLayout.h). 없으면 모두 null이다.
+struct RadiaWorldProbeBinding {
+    GraphBufferView table;
+    GraphBufferView cells;
+    // 테두리가 있는 빛의 atlas와, 맞은 거리의 atlas다.
+    GraphTexture radiance;
+    GraphTexture hitDistance;
+};
+
 // view 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
 struct RadiaProbeInputs {
     RadiaSettings settings;
@@ -109,6 +122,13 @@ struct RadiaProbeInputs {
     // null이면 맞은 표면이 움직이지 않는 것으로 본다.
     GraphTexture velocity;
     RadiaProbeHistory previous{};
+    // 먼 빛을 담는 world probe다. 설정(RadiaSettings::worldProbe)이 켜져 있고 null이 아니면 화면
+    // probe를 놓은 뒤 갱신해 읽는다. sceneId와 view는 그 상태의 주인이고, cameraLocation은
+    // RenderView::cameraLocation이다.
+    RadiaWorldProbeGpu* worldProbes = nullptr;
+    RenderSceneId sceneId{};
+    ViewId view{};
+    Vec3d cameraLocation{0.0, 0.0, 0.0};
     // 지금 프레임 번호다(SceneGpuFrame::number).
     uint64 frameNumber = 0;
 };

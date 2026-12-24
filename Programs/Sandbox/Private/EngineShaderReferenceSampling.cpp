@@ -135,6 +135,7 @@ void RunRandomProbes(ProbeContext& context) noexcept {
                 if (inner < InnerWrapMargin || inner > 1.0 - InnerWrapMargin) {
                     continue;
                 }
+
                 const double expected = Wrap01(static_cast<double>(52.9829189f) * inner);
                 double d = fabs(v[channels[k]] - expected);
                 d = fmin(d, 1.0 - d);
@@ -583,6 +584,53 @@ bool QuadraticRoots(double a, double b, double c, double& r0, double& r1,
     return true;
 }
 
+// world probe의 칸 번호와 급한 정도, 구 재투영(Docs/Design/Renderer 37.5n절)이다.
+void RunRadiaWorldProbeProbes(ProbeContext& context) noexcept {
+    CheckFloatProbe(
+        context, "RadiaWorldProbe.Cells", MakeProbeRequest(ProbeRadiaWorldProbe, 0, Width, Height),
+        UniformTolerance(0.0, 0.0), [](uint32 c, const float*, ProbeExpectation& e) {
+            const uint32 grid = 8u + ProbeBits(c, 0, 0) % 57u;
+            const uint32 clipmap = ProbeBits(c, 4, 0) % 6u;
+            uint32 number = clipmap;
+            for (uint32 axis = 3; axis > 0; --axis) {
+                number = number * grid + ProbeBits(c, axis, 0) % grid;
+            }
+
+            // 갱신 수가 두 배가 될 때마다 한 칸 급하다.
+            const uint32 updates = ProbeBits(c, 5, 0) >> (ProbeBits(c, 6, 0) & 31u);
+            uint32 rank = 15;
+            for (uint32 left = updates / (clipmap + 1u); left > 1 && rank > 1; left /= 2) {
+                --rank;
+            }
+
+            e.value[0] = number;
+            e.value[1] = 1.0;
+            e.value[2] = 1.0;
+            e.value[3] = rank;
+        });
+    CheckFloatProbe(context, "RadiaWorldProbe.Reproject",
+                    MakeProbeRequest(ProbeRadiaWorldProbe, 1, Width, Height),
+                    UniformTolerance(1.0e-5, 1.0e-5),
+                    [](uint32 c, const float*, ProbeExpectation& e) {
+                        constexpr double Radius = 2.0;
+                        const Double3 offset = ProbeVector(c, 0, 0);
+                        const Double3 direction = ProbeDirection(c, 3, 0);
+                        double inside;
+                        double reach;
+                        double discriminant;
+                        (void)QuadraticRoots(1.0, 2.0 * Dot(offset, direction),
+                                             Dot(offset, offset) - Radius * Radius, inside, reach,
+                                             discriminant);
+                        const Double3 onSphere = Add(offset, Scale(direction, reach));
+                        // 구의 같은 조각을 두 자리에서 본 입체각의 비다.
+                        const double cosine = Dot(onSphere, direction) / Radius;
+                        e.value[0] = onSphere.x / Radius;
+                        e.value[1] = onSphere.y / Radius;
+                        e.value[2] = onSphere.z / Radius;
+                        e.value[3] = reach * reach / (Radius * Radius * cosine);
+                    });
+}
+
 void RunRayProbes(ProbeContext& context) noexcept {
     const char* names[6] = {"RayIntersection.Plane",    "RayIntersection.Sphere",
                             "RayIntersection.Aabb",     "RayIntersection.Cone",
@@ -613,6 +661,7 @@ void RunRayProbes(ProbeContext& context) noexcept {
                     e.absolute[1] = 2.0e-3 * (1.0 + fabs(e.value[1]) * 1.0e-3) / fabs(denominator);
                     return;
                 }
+
                 case 1: {
                     const double radius = 50.0f + ProbeUnit(c, 9, 0) * 200.0f;
                     const Double3 f = Subtract(o, ray.center);
@@ -635,6 +684,7 @@ void RunRayProbes(ProbeContext& context) noexcept {
 
                     return;
                 }
+
                 case 2: {
                     const double extent[3] = {ProbeUnit(c, 9, 0) * 200.0f + 10.0f,
                                               ProbeUnit(c, 10, 0) * 200.0f + 10.0f,
@@ -663,6 +713,7 @@ void RunRayProbes(ProbeContext& context) noexcept {
                     e.mask = hit ? 0x7u : 0x1u;
                     return;
                 }
+
                 case 3:
                 case 4: {
                     const Double3 axis = ProbeDirection(c, 9, 0);
@@ -763,6 +814,7 @@ void RunRayProbes(ProbeContext& context) noexcept {
                     e.mask = hit ? 0x3u : 0x1u;
                     return;
                 }
+
                 default: {
                     const Double3 v0 = Add(ray.center, Scale(ProbeVector(c, 12, 0), 200.0));
                     const Double3 v1 = Add(ray.center, Scale(ProbeVector(c, 15, 0), 200.0));
@@ -829,6 +881,7 @@ void RunRandomSamplingProbes(ProbeContext& context) noexcept {
     RunSamplingProbes(context);
     RunSphericalHarmonicsProbes(context);
     RunRayProbes(context);
+    RunRadiaWorldProbeProbes(context);
 }
 
 } // namespace sandbox::engine_shaders

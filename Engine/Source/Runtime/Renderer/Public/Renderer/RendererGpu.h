@@ -53,6 +53,7 @@
 #include <Renderer/RadiaGatherHistory.h>
 #include <Renderer/RadiaLightingGpu.h>
 #include <Renderer/RadiaProbeGpu.h>
+#include <Renderer/RadiaWorldProbeGpu.h>
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSurfaceGpu.h>
 #include <Renderer/RadiaVisualizeGpu.h>
@@ -1136,6 +1137,11 @@ public:
     // 장면마다의 surface cache 조명 atlas다(37.5h절 3 — 시험·진단의 되읽기).
     const RadiaLightingGpu& RadiaLighting() const noexcept {
         return radiaLighting_;
+    }
+
+    // Radia view마다의 world probe다(37.5n절 3 — 시험·진단의 되읽기).
+    const RadiaWorldProbeGpu& RadiaWorldProbes() const noexcept {
+        return radiaWorldProbes_;
     }
 
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
@@ -3318,6 +3324,8 @@ private:
     // 장면마다의 surface cache atlas(37.5g절)와, 카드 캡처 묶음이 목록 상한을 넘었음을 알렸는가다.
     RadiaSurfaceGpu radiaSurfaces_;
     RadiaLightingGpu radiaLighting_;
+    // view마다의 world probe다(37.5n절).
+    RadiaWorldProbeGpu radiaWorldProbes_;
     bool radiaBatchLimitReported_ = false;
     // 카드 배치 시각화가 view마다 다시 채우는 카드 목록이다.
     Array<uint32> radiaPlacementCards_;

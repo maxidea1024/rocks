@@ -75,6 +75,12 @@ struct alignas(16) RadiaProbeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceValues;
     GraphTextureParameter<shader::ShaderTextureCube<>> radiaSkyCube;
+    // world probe다(37.5n절 — Radia/RadiaWorldProbeSampling.rsh). 없으면 표의 clipmap 수가 0이다.
+    // 빛의 짝 샘플러는 bilinear clamp다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaWorldProbeTable;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaWorldProbeCells;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaWorldProbeRadiance;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaWorldProbeHitDistance;
     // 쓰는 것이다.
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>

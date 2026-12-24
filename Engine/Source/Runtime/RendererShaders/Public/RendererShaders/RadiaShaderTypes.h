@@ -80,6 +80,16 @@ ROCKS_SHADER_TYPE_NAME(RadiaProbeIrradianceComputeType, "RadiaProbeIrradianceCom
 // 픽셀마다 probe에서 읽기와 시간 누적이다(37.5m절 6).
 ROCKS_SHADER_TYPE_NAME(RadiaProbeIntegrateComputeType, "RadiaProbeIntegrateCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaGatherTemporalComputeType, "RadiaGatherTemporalCompute");
+// world probe 캐시의 CS들이다(37.5n절 5·6).
+ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeMarkComputeType, "RadiaWorldProbeMarkCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeReuseComputeType, "RadiaWorldProbeReuseCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeAllocateComputeType, "RadiaWorldProbeAllocateCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeSettleComputeType, "RadiaWorldProbeSettleCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeRankComputeType, "RadiaWorldProbeRankCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeBudgetComputeType, "RadiaWorldProbeBudgetCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeSelectComputeType, "RadiaWorldProbeSelectCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeTraceComputeType, "RadiaWorldProbeTraceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeFilterComputeType, "RadiaWorldProbeFilterCompute");
 // RadiaProbePlaceCompute가 더 놓은 probe를 적는가다(0·1).
 inline constexpr char RadiaProbeExtraDimension[] = "RADIA_PROBE_EXTRA";
 
@@ -151,5 +161,20 @@ inline constexpr char RadiaGatherTargetName[] = "radiaGatherTarget";
 inline constexpr char RadiaSceneDepthTargetName[] = "radiaSceneDepthTarget";
 inline constexpr char RadiaRemainingCountsTargetName[] = "radiaRemainingCountsTarget";
 inline constexpr char RadiaRemainingRaysTargetName[] = "radiaRemainingRaysTarget";
+inline constexpr char RadiaWorldProbeTableName[] = "radiaWorldProbeTable";
+inline constexpr char RadiaWorldProbeCellsName[] = "radiaWorldProbeCells";
+inline constexpr char RadiaWorldProbePreviousCellsName[] = "radiaWorldProbePreviousCells";
+inline constexpr char RadiaWorldProbeWorkName[] = "radiaWorldProbeWork";
+inline constexpr char RadiaWorldProbeTracesName[] = "radiaWorldProbeTraces";
+inline constexpr char RadiaWorldProbeTilesName[] = "radiaWorldProbeTiles";
+inline constexpr char RadiaWorldProbeCellsTargetName[] = "radiaWorldProbeCellsTarget";
+inline constexpr char RadiaWorldProbeStateTargetName[] = "radiaWorldProbeStateTarget";
+inline constexpr char RadiaWorldProbeWorkTargetName[] = "radiaWorldProbeWorkTarget";
+inline constexpr char RadiaWorldProbeTracesTargetName[] = "radiaWorldProbeTracesTarget";
+inline constexpr char RadiaWorldProbeTilesTargetName[] = "radiaWorldProbeTilesTarget";
+inline constexpr char RadiaWorldProbeTracedRadianceTargetName[] =
+    "radiaWorldProbeTracedRadianceTarget";
+inline constexpr char RadiaWorldProbeHitDistanceTargetName[] = "radiaWorldProbeHitDistanceTarget";
+inline constexpr char RadiaWorldProbeRadianceTargetName[] = "radiaWorldProbeRadianceTarget";
 
 } // namespace rocks::render

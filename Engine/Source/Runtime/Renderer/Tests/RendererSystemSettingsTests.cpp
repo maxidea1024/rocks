@@ -273,6 +273,20 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.probe.temporal.fast_update", "0.5"));
     REQUIRE(Assign(context, "render.radia.probe.temporal.moving_fraction", "0.2"));
     REQUIRE(Assign(context, "render.radia.probe.fixed_jitter", "3"));
+    REQUIRE(Assign(context, "render.radia.world_probe.enabled", "0"));
+    REQUIRE(Assign(context, "render.radia.world_probe.clipmaps", "3"));
+    REQUIRE(Assign(context, "render.radia.world_probe.clipmap_extent", "1000"));
+    REQUIRE(Assign(context, "render.radia.world_probe.clipmap_scale", "1.5"));
+    REQUIRE(Assign(context, "render.radia.world_probe.grid_resolution", "32"));
+    REQUIRE(Assign(context, "render.radia.world_probe.atlas_resolution", "64"));
+    REQUIRE(Assign(context, "render.radia.world_probe.probe_resolution", "16"));
+    REQUIRE(Assign(context, "render.radia.world_probe.trace_budget", "50"));
+    REQUIRE(Assign(context, "render.radia.world_probe.keep_frames", "4"));
+    REQUIRE(Assign(context, "render.radia.world_probe.reprojection_radius", "2"));
+    REQUIRE(Assign(context, "render.radia.world_probe.downsample_distance", "3000"));
+    REQUIRE(Assign(context, "render.radia.world_probe.spatial_filter", "0"));
+    REQUIRE(Assign(context, "render.radia.world_probe.spatial_filter.max_hit_angle", "15"));
+    REQUIRE(Assign(context, "render.radia.world_probe.update_all", "1"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -370,6 +384,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.probe = render::RadiaProbeSettings{8,     4,     false, 0.25f, false, 0.2f, false, 20,
                                              0.05f, 0.01f, 90.0f, 5.0f,  false, 2,    20.0f, 500.0f,
                                              false, 5,     0.02f, 0.5f,  0.2f,  3};
+    radia.worldProbe = render::RadiaWorldProbeSettings{
+        false, 3, 1000.0f, 1.5f, 32, 64, 16, 50, 4, 2.0f, 3000.0f, false, 15.0f, true};
     CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 
