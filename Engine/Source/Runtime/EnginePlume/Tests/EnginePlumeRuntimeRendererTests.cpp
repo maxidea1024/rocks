@@ -32,7 +32,9 @@
 // 10.14.5·10.14.6·10.14.9절): 종류별 runtime 목록과 렌더러 번호, 경계 서술 차례, Light 열 이름이
 // 실행 설정으로 옮겨진 뒤에도 살아 있음, Mesh 경계 찾기 없음 오류, 찾지 못한 메시 경고가 읽기
 // 하나에 한 번, Ribbon·Mesh·Light만 있는 Dynamic 이미터의 tick 뒤 경계를 본다. PU7b(10.15-
-// Pu7bRibbonVertexData.ko.md 10.15.8·10.15.11절): Ribbon 단면·설정 복사와 경고 둘.
+// Pu7bRibbonVertexData.ko.md 10.15.8·10.15.11절): Ribbon 단면·설정 복사와 경고 둘. PU7c(10.16-
+// Pu7cLightGather.ko.md 10.16.5·10.16.7절): Light 모으기 설정·매개변수 리더·enabled 리더, 네
+// layout의 binding 타입.
 namespace engine_plume_runtime_renderer_tests_file {
 
 using namespace rocks;
@@ -464,6 +466,115 @@ TEST(EnginePlume_RuntimeDataRibbonWarnings) {
     CHECK(made.Value()->ribbonRenderers[0].generation.hasCustomU0);
     CHECK(logs.Count(RibbonCustomWarning) == 2);
     CHECK(logs.Count(RibbonTilingWarning) == 3);
+}
+
+// PU7c: Light 렌더러는 모으기 설정(노출 혼합은 프로젝트 기본값)과 두 리더를 가진다. Emitter 소스
+// 모드의 이미터 이름(Emitter.X → A.X)은 인스턴스 layout에 이름·타입이 있으면 인스턴스 속성, 없으면
+// Default이고, System 속성·노출 User도 근원이다. enabled binding이 bool이 아니면 Zero 원소 하나,
+// 입자 binding이면 원소 0개다. 네 layout의 매개변수 원소·enabled binding은 binding 타입을 가진다.
+TEST(EnginePlume_RuntimeDataLightReaders) {
+    constexpr float ProjectExposureBlend = 0.4f;
+    HandOptions options;
+    options.positions = true;
+    RuntimeSource source(options);
+    constexpr float GlowValue = 0.5f;
+    source.AddUser(
+        "User.Glow", PlumeTypeRegistry::Name(PlumeTypes::Float),
+        Span<const uint8>(reinterpret_cast<const uint8*>(&GlowValue), sizeof(GlowValue)));
+    PlumeLightRendererProperties light(TestAllocator());
+    light.sourceMode = PlumeRendererSourceMode::Emitter;
+    light.radiusScale = static_cast<float>(LightRadiusScale);
+    const StringView emitter = "A";
+    REQUIRE(PlumeSetBindingName(light.positionBinding, "System.Where",
+                                PlumeRendererSourceMode::Emitter, emitter));
+    REQUIRE(PlumeSetBindingName(light.radiusBinding, "System.Age", PlumeRendererSourceMode::Emitter,
+                                emitter));
+    REQUIRE(PlumeSetBindingName(light.rendererVisibilityTagBinding, "Emitter.ExecutionState",
+                                PlumeRendererSourceMode::Emitter, emitter));
+    REQUIRE(PlumeSetBindingName(light.specularScaleBinding, "User.Glow",
+                                PlumeRendererSourceMode::Emitter, emitter));
+    REQUIRE(PlumeSetBindingName(light.enabledBinding, "User.State",
+                                PlumeRendererSourceMode::Emitter, emitter));
+    PlumeLightRendererProperties particleEnabled(TestAllocator());
+    REQUIRE(PlumeSetBindingName(particleEnabled.enabledBinding, "Particles.Age",
+                                PlumeRendererSourceMode::Particles, emitter));
+    PlumeSpriteRendererProperties sprite(TestAllocator());
+    REQUIRE(PlumeSetBindingName(sprite.positionBinding, "System.Where",
+                                PlumeRendererSourceMode::Particles, emitter));
+    PlumeRibbonRendererProperties ribbon(TestAllocator());
+    REQUIRE(PlumeSetBindingName(ribbon.colorBinding, "User.Tint",
+                                PlumeRendererSourceMode::Particles, emitter));
+    PlumeMeshRendererProperties mesh(TestAllocator());
+    REQUIRE(PlumeSetBindingName(mesh.colorBinding, "System.Tint",
+                                PlumeRendererSourceMode::Particles, emitter));
+    PlumeRendererProperties* enabledByUser[] = {&sprite, &ribbon, &mesh};
+    for (PlumeRendererProperties* renderer : enabledByUser) {
+        REQUIRE(PlumeSetBindingName(renderer->enabledBinding, "User.State",
+                                    PlumeRendererSourceMode::Particles, emitter));
+    }
+
+    const PlumeRendererProperties* renderers[] = {&light, &particleEnabled, &sprite, &ribbon,
+                                                  &mesh};
+    PlumeSlotRenderers slots[1];
+    slots[0].renderers = renderers;
+    PlumeSystemRuntimeInput input = source.Input();
+    input.emitterRenderers = slots;
+    input.renderDefaults.lightInverseExposureBlend = ProjectExposureBlend;
+    auto made = MakePlumeSystemRuntimeData(source.Compiled(), input, TestAllocator());
+    REQUIRE(made);
+    const PlumeSystemRuntimeData& data = *made.Value();
+    REQUIRE(data.lightRenderers.Size() == 2);
+
+    const PlumeRuntimeLightRenderer& runtime = data.lightRenderers[0];
+    CHECK(runtime.gather.sourceMode == PlumeRendererSourceMode::Emitter);
+    CHECK(runtime.gather.radiusScale == static_cast<float>(LightRadiusScale));
+    CHECK(runtime.gather.inverseExposureBlend == ProjectExposureBlend);
+    const Span<const PlumeRendererParameterBinding> bindings = runtime.layout.ParameterBindings();
+    REQUIRE(bindings.Size() == 9);
+    REQUIRE(runtime.parameters.Count() == bindings.Size());
+    using Kind = PlumeRendererParameterSourceKind;
+    for (usize index = 0; index < bindings.Size(); ++index) {
+        const PlumeRendererParameterRead& read = runtime.parameters.Reads()[index];
+        const auto slot = static_cast<PlumeLightLayoutSlot>(bindings[index].slot);
+        Kind expected = Kind::Default;
+        if (slot == PlumeLightLayoutSlot::Position || slot == PlumeLightLayoutSlot::Radius ||
+            slot == PlumeLightLayoutSlot::VisibilityTag) {
+            expected = Kind::InstanceAttribute;
+        } else if (slot == PlumeLightLayoutSlot::SpecularScale) {
+            expected = Kind::User;
+        }
+
+        CHECK(read.kind == expected);
+        CHECK(read.slot == bindings[index].slot);
+    }
+
+    CHECK(bindings[0].name.View() == "System.Where");
+    CHECK(bindings[0].type == PlumeTypes::Position);
+    REQUIRE(runtime.layout.EnabledBinding().name.View() == "User.State");
+    CHECK(runtime.layout.EnabledBinding().type == PlumeTypes::Bool);
+    REQUIRE(runtime.enabled.Count() == 1);
+    CHECK(runtime.enabled.Reads()[0].kind == Kind::Zero);
+    CHECK(data.lightRenderers[1].layout.EnabledBinding().name.IsEmpty());
+    CHECK(data.lightRenderers[1].enabled.Count() == 0);
+    CHECK(data.lightRenderers[1].parameters.Count() == 0);
+
+    REQUIRE(data.spriteRenderers.Size() == 1);
+    REQUIRE(data.spriteRenderers[0].layout.ParameterBindings().Size() == 1);
+    CHECK(data.spriteRenderers[0].layout.ParameterBindings()[0].type == PlumeTypes::Position);
+    REQUIRE(data.ribbonRenderers.Size() == 1);
+    REQUIRE(data.ribbonRenderers[0].layout.ParameterBindings().Size() == 1);
+    CHECK(data.ribbonRenderers[0].layout.ParameterBindings()[0].type == PlumeTypes::Color);
+    REQUIRE(data.meshRenderers.Size() == 1);
+    REQUIRE(data.meshRenderers[0].layout.ParameterBindings().Size() == 1);
+    CHECK(data.meshRenderers[0].layout.ParameterBindings()[0].type == PlumeTypes::Color);
+    const PlumeRendererParameterBinding* enabledBindings[] = {
+        &data.spriteRenderers[0].layout.EnabledBinding(),
+        &data.ribbonRenderers[0].layout.EnabledBinding(),
+        &data.meshRenderers[0].layout.EnabledBinding()};
+    for (const PlumeRendererParameterBinding* enabled : enabledBindings) {
+        CHECK(enabled->name.View() == "User.State");
+        CHECK(enabled->type == PlumeTypes::Bool);
+    }
 }
 
 } // namespace engine_plume_runtime_renderer_tests_file
