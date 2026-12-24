@@ -476,7 +476,10 @@ void TerrainEditorPanel::Refresh() noexcept {
 }
 
 Result<void> TerrainEditorPanel::RefreshNotice() noexcept {
-    const TerrainEditBlock block = mode_->Block();
+    // edit layer의 까닭은 그 목록 아래에 보인다.
+    const TerrainEditBlock found = mode_->Block();
+    const TerrainEditBlock block =
+        mode_->ShowsEditLayers() && IsTerrainLayerBlock(found) ? TerrainEditBlock::None : found;
     notice_->SetVisibility(PanelShown(block != TerrainEditBlock::None));
     return block != TerrainEditBlock::None ? notice_->SetMessage(TerrainEditBlockText(block))
                                            : Result<void>::Success();

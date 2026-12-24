@@ -102,9 +102,9 @@ UE의 Paint 도구는 칠 layer가 없으면 대상이 Invalid다. Rocks의 대�
 
 **헤더 줄.** 이름 칸 "Layers", 값 칸은 수("1 Edit Layer", "{Count} Edit Layers")와 더하기 단추다.
 
-**더하기.** 단추를 누르면 종류를 고르는 창이 열린다. 고르면 `Create`다. 하나만 둘 수 있는 종류가 이미 있으면 까닭을 창으로 알린다(ES:591–594).
+**더하기.** 단추를 누르면 종류를 고르는 창이 열린다. 고르면 `Create`다. 만들지 못하면 까닭을 창으로 알린다(ES:591–594). 하나만 둘 수 있는 종류가 이미 있을 때와 창이 열린 동안 만들 수 없게 된 때다.
 
-- 종류를 고르는 창은 재사용하는 것으로 만든다: `editor::ClassPickerDialog`(`EditorFramework/Dialogs`). 지금 편집기에 클래스를 고르는 창이 없다(Inspector의 클래스 칸과 컴포넌트 더하기는 메뉴다). 다른 편집기도 새 에셋이나 새 객체의 종류를 고를 때 쓴다.
+- 종류를 고르는 창은 재사용하는 것으로 만든다: `editor::ClassPickerDialog`(`EditorFramework/ClassPicker` — RocksStrata 54장). 지금 편집기에 클래스를 고르는 창이 없다(Inspector의 클래스 칸과 컴포넌트 더하기는 메뉴다). 다른 편집기도 새 에셋이나 새 객체의 종류를 고를 때 쓴다.
 - 제목, 바탕 타입, 거르는 함수(없어도 된다)를 받는다. 검색 상자, 표시 이름 순서의 목록, "Select"와 "Cancel" 단추다. 줄은 아이콘과 표시 이름이고 툴팁은 타입의 설명이다. 추상, 폐기, `HiddenInPicker`인 타입은 빠진다.
 - 두 번 누르거나 Enter면 고른 것이다. 아무것도 고르지 않았으면 Select가 꺼진다. 후보가 하나뿐이어도 창을 연다(UE).
 - 제목은 "Pick Terrain Edit Layer Class"다.
@@ -118,7 +118,7 @@ UE의 Paint 도구는 칠 layer가 없으면 대상이 Invalid다. Rocks의 대�
 | 잠금 단추 | 잠금을 바꾼다. 툴팁 "Locks the current layer" |
 | 눈 단추 | 보임을 바꾼다. 잠겼으면 꺼진다 |
 | 이름 | 그 자리에서 고친다. 잠겼으면 고칠 수 없다 |
-| "Alpha"와 숫자 칸 | 대상의 알파. 범위는 높이 −1–1, 칠 0–1, 걸음 0.01. 알파가 없는 종류이거나 잠겼으면 꺼진다. 대상이 Visibility면 자리는 두고 숨긴다 |
+| "Alpha"와 숫자 칸 | 대상의 알파. 범위는 높이 −1–1, 칠 0–1, 걸음 0.01. 알파가 없는 종류이거나 잠겼으면 꺼진다. 대상이 Visibility면 자리는 두고 숨긴다. 칸은 내용의 너비고 남는 너비는 이름이 갖는다 |
 | 보기 단추 | layer 객체를 Inspector에 보인다. 툴팁 "Inspect the edit layer in the Inspector panel" |
 | 지우기 단추 | 묻고 지운다 |
 
@@ -142,7 +142,7 @@ UE의 Paint 도구는 칠 layer가 없으면 대상이 Invalid다. Rocks의 대�
 - 할 수 없는 항목은 꺼지고 툴팁이 까닭이다.
 - 메뉴를 열어도 고른 layer는 그대로다(UE).
 
-**묻는 창.** `TerrainEditPrompter`에 `AskEditLayer(from, shaper, message, accept)`를 더한다. 예라고 답할 때만 한다.
+**묻는 창.** `TerrainEditPrompter`에 `AskEditLayer(from, shaper, message, accept)`(예라고 답할 때만 한다), `AskEditLayerKind`(종류 고르기), `ShowRefusal`(만들지 못한 까닭)을 더한다.
 
 | 명령 | 글 |
 | --- | --- |
@@ -162,10 +162,10 @@ UE의 Paint 도구는 칠 layer가 없으면 대상이 Invalid다. Rocks의 대�
 | `TerrainEditLayerSection` | 묶음의 줄을 더하고 살아 있는 칸을 맞춘다 |
 | `TerrainEditLayerCommands` | 화면이 부르는 명령: 묻는 창, 종류 고르기, 이름 고치기의 예약, Inspector |
 | `TerrainEditLayerListView`, `TerrainEditLayerRow` | 목록과 줄 |
-| `FillTerrainEditLayerMenu` | 메뉴 |
+| `MakeTerrainEditLayerMenu` | 메뉴 |
 | `TerrainEditLayerDragOperation` | 끌기 |
 
-끌어 놓는 줄의 표시와 누름 처리는 Target Layers의 줄과 같다. 두 줄이 함께 쓰는 바탕 `TerrainLayerRowFrame`(`Private/Panel/Layers/`)으로 뽑아 고른 표시, 올린 표시, 놓을 자리의 선, 누름과 끌기의 시작을 맡긴다.
+끌어 놓는 줄의 표시와 누름 처리는 Target Layers의 줄과 같다. 두 줄이 함께 쓰는 바탕 `TerrainLayerRowFrame`(`Private/Panel/Layers/`)으로 뽑아 고른 표시, 올린 표시, 놓을 자리의 선, 누름과 끌기의 시작을 맡긴다. 메뉴를 열고 이름 고치기를 시작하는 목록의 바탕은 `TerrainLayerListFrame`이다.
 
 새 아이콘은 종류 둘(표준, spline)의 SVG다. 잠금, 눈, 돋보기는 있는 것을 쓴다.
 

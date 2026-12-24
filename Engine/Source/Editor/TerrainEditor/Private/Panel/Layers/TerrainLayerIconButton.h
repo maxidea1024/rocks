@@ -21,12 +21,15 @@ class TextShaper;
 
 } // namespace ui
 
-// Target Layers의 그림만 있는 단추를 만든다(Docs/Design/Terrain 8.10.5절). 오류: 할당 실패, 툴팁의
-// 셰이핑 오류.
+// 지형 패널의 목록에 있는 그림만 있는 단추를 만든다(Docs/Design/Terrain 8.10.5절). 오류: 할당 실패,
+// 툴팁의 셰이핑 오류.
 Result<SharedPtr<ui::Button>> MakeTerrainLayerIconButton(Allocator& allocator,
                                                          const SharedPtr<ui::TextShaper>& shaper,
                                                          ui::VectorImageKey icon,
                                                          const Text& toolTip) noexcept;
+
+// MakeTerrainLayerIconButton이 만든 단추의 그림을 바꾼다. 다른 단추면 InvalidArgument다.
+Result<void> SetTerrainLayerButtonIcon(ui::Button& button, ui::VectorImageKey icon) noexcept;
 
 } // namespace rocks
 

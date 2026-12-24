@@ -50,4 +50,9 @@ constexpr bool IsTerrainToolBlock(TerrainEditBlock block) noexcept {
     return block >= TerrainEditBlock::NoOwner;
 }
 
+// 고른 edit layer에 달린 까닭인지다. 패널은 edit layer 목록 아래에 보인다(8.11.3절).
+constexpr bool IsTerrainLayerBlock(TerrainEditBlock block) noexcept {
+    return block >= TerrainEditBlock::NoLayer && block <= TerrainEditBlock::LayerUnsupported;
+}
+
 } // namespace rocks

@@ -23,6 +23,12 @@ public:
                        Delegate<void()>&& accept) noexcept override;
     void AskRemoveLayer(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                         Delegate<void()>&& accept) noexcept override;
+    void AskEditLayer(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                      Text&& message, Delegate<void()>&& accept) noexcept override;
+    void AskEditLayerKind(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                          TypeRegistry& types, Delegate<void(TypeId)>&& accept) noexcept override;
+    void ShowRefusal(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                     Text&& message) noexcept override;
     void AskAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                      StringView folder,
                      Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept override;
@@ -34,7 +40,7 @@ private:
     void OpenAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                       StringView folder, bool isNewTerrain,
                       Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept;
-    // 단추 둘의 창을 열고, answer를 누르면 accept를 부른다.
+    // 창을 열고, answer 단추를 누르면 accept를 부른다.
     Result<void> Ask(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                      ui::AppMessageType type, Text&& message, Text&& title,
                      ui::AppReturnType answer, Delegate<void()>&& accept) noexcept;

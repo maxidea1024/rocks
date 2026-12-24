@@ -10,6 +10,8 @@
 #include "../Mode/TerrainEditText.h"
 #include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTable.h"
+#include "EditLayers/TerrainEditLayerCategory.h"
+#include "EditLayers/TerrainEditLayerSection.h"
 #include "Layers/TerrainLayerFileRows.h"
 #include "Layers/TerrainLayerSection.h"
 #include "Layers/TerrainNewLayerRows.h"
@@ -147,9 +149,15 @@ TerrainPanelLayout::~TerrainPanelLayout() = default;
 
 Result<void> TerrainPanelLayout::Attach(TerrainEditMode& mode) noexcept {
     auto layers = SharedPtr<TerrainLayerSection>::TryMake(allocator_, allocator_);
+    auto editLayers = SharedPtr<TerrainEditLayerSection>::TryMake(allocator_, allocator_);
     auto files = SharedPtr<TerrainLayerFileRows>::TryMake(allocator_, allocator_);
     auto newRows = SharedPtr<TerrainNewLayerRows>::TryMake(allocator_, allocator_);
     auto made = layers ? layers.Value()->Attach(mode) : Result<void>::Failure(layers.Error());
+    if (made) {
+        made = editLayers ? editLayers.Value()->Attach(mode)
+                          : Result<void>::Failure(editLayers.Error());
+    }
+
     if (made && (!files || !newRows)) {
         made = Result<void>::Failure(!files ? files.Error() : newRows.Error());
     }
@@ -166,6 +174,7 @@ Result<void> TerrainPanelLayout::Attach(TerrainEditMode& mode) noexcept {
         fileRows_ = Move(files.Value());
         newRows_ = Move(newRows.Value());
         layers_ = Move(layers.Value());
+        editLayers_ = Move(editLayers.Value());
         mode_ = &mode;
     }
 
@@ -189,6 +198,11 @@ void TerrainPanelLayout::Detach() noexcept {
     if (newRows_) {
         newRows_->Detach();
         newRows_.Reset();
+    }
+
+    if (editLayers_) {
+        editLayers_->Detach();
+        editLayers_.Reset();
     }
 
     if (layers_) {
@@ -230,16 +244,25 @@ Result<void> TerrainPanelLayout::Customize(editor::InspectorLayoutBuilder& layou
         return AddNewRows(layout);
     }
 
-    if (shape_.tool == TerrainToolKind::ImportExport) {
-        return AddTransferRows(layout);
+    if (TerrainToolModeOf(shape_.tool) != TerrainToolMode::Manage) {
+        return AddSculptRows(layout);
     }
 
-    if (shape_.tool == TerrainToolKind::Resize) {
-        return AddResizeRows(layout);
+    auto added = shape_.tool == TerrainToolKind::ImportExport ? AddTransferRows(layout)
+                 : shape_.tool == TerrainToolKind::Resize     ? AddResizeRows(layout)
+                                                              : AddBrushRows(layout);
+    return added ? AddEditLayerRows(layout) : Move(added);
+}
+
+Result<void> TerrainPanelLayout::AddEditLayerRows(editor::InspectorLayoutBuilder& layout) noexcept {
+    if (!shape_.showsEditLayers) {
+        return Result<void>::Success();
     }
 
-    return TerrainToolModeOf(shape_.tool) == TerrainToolMode::Manage ? AddBrushRows(layout)
-                                                                     : AddSculptRows(layout);
+    auto added =
+        layout.EditCategory(PanelEditLayerCategory, editor::InspectorCategoryPriority::Default,
+                            Text(PanelEditLayerCategoryText));
+    return added ? editLayers_->AddRows(layout, PanelEditLayerCategory) : Move(added);
 }
 
 Result<void> TerrainPanelLayout::HideFields(editor::InspectorLayoutBuilder& layout) noexcept {
@@ -492,7 +515,7 @@ TerrainSizing TerrainPanelLayout::Sizing() const noexcept {
 }
 
 TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
-    Shape shape{.tool = mode_->Tool()};
+    Shape shape{.tool = mode_->Tool(), .showsEditLayers = mode_->ShowsEditLayers()};
     const bool isTransfer = shape.tool == TerrainToolKind::ImportExport;
     if (shape.tool != TerrainToolKind::New && !isTransfer) {
         shape.showsMask = IsTerrainMaskTool(shape.tool) ||
@@ -586,6 +609,7 @@ void TerrainPanelLayout::Refresh() noexcept {
 
     SyncCells();
     layers_->Refresh();
+    editLayers_->Refresh();
     if (hasFileRows) {
         fileRows_->Refresh();
     } else if (isNew) {

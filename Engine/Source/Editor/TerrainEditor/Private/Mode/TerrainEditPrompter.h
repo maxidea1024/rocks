@@ -5,6 +5,8 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
+#include <Localization/Text.h>
+#include <Meta/TypeSchema.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
 
 namespace rocks {
@@ -16,6 +18,7 @@ class TextShaper;
 
 } // namespace ui
 
+class TypeRegistry;
 struct TerrainAutoFillOptions;
 
 // 도구를 쓰지 못한 까닭을 창으로 알리고, 하기 전에 묻는다(Docs/Design/Terrain 7.9.4절). 편집기는
@@ -38,6 +41,21 @@ public:
     // 부르지 않는다.
     virtual void AskRemoveLayer(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                                 Delegate<void()>&& accept) noexcept = 0;
+
+    // edit layer를 지우거나 합치거나 비워도 되는지 message로 묻는다(8.11.3절). 예라고 답할 때만
+    // accept를 부른다. 묻지 못하면 부르지 않는다.
+    virtual void AskEditLayer(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                              Text&& message, Delegate<void()>&& accept) noexcept = 0;
+
+    // 새 edit layer의 종류를 고르게 한다(8.11.3절). 고르면 그 종류로 accept를 부른다. 취소하거나
+    // 창을 열지 못하면 부르지 않는다. types는 여는 동안만 쓴다.
+    virtual void AskEditLayerKind(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                                  TypeRegistry& types,
+                                  Delegate<void(TypeId)>&& accept) noexcept = 0;
+
+    // 명령을 하지 못한 까닭 message를 보인다(8.11.3절).
+    virtual void ShowRefusal(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                             Text&& message) noexcept = 0;
 
     // folder의 layer info를 어느 layer에 넣을지 묻는다(8.10.5절). 고른 방식으로 accept를 부른다.
     // 취소하거나 묻지 못하면 부르지 않는다.

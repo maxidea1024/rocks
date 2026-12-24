@@ -4,8 +4,12 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../EditLayers/TerrainEditLayerEditing.h"
+#include "../EditLayers/TerrainEditLayerList.h"
+#include "../Tools/TerrainToolTable.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Move.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 
@@ -38,12 +42,36 @@ Result<void> TerrainEditMode::MakeEditLayers(const editor::PanelServices& servic
     auto layers = UniquePtr<TerrainEditLayerEditing>::TryMake(allocator_, *target_, *preferences_,
                                                               service_, *services.levels,
                                                               Move(queries), MakeRunnerCalls());
-    if (!layers) {
-        return Result<void>::Failure(layers.Error());
+    auto list = UniquePtr<TerrainEditLayerList>::TryMake(allocator_, *target_);
+    if (!layers || !list) {
+        return Result<void>::Failure(!layers ? layers.Error() : list.Error());
     }
 
     editLayers_ = Move(layers.Value());
+    editLayerList_ = Move(list.Value());
     return Result<void>::Success();
+}
+
+bool TerrainEditMode::ShowsEditLayers() const noexcept {
+    return kind_ != TerrainToolKind::New && !IsTerrainMaskTool(kind_) && target_->HasOwner();
+}
+
+void TerrainEditMode::InspectEditLayer(const Guid& layer) noexcept {
+    // 화면의 목록은 한 프레임 늦을 수 있다.
+    TerrainEditLayerList now(*target_);
+    if (!now.Refresh(LayerTargetType())) {
+        return;
+    }
+
+    if (const TerrainEditLayerEntry* entry = now.Find(layer)) {
+        // 모드가 끝나거나 다른 지형으로 옮기면 레벨 선택으로 돌아간다.
+        isInspecting_ = true;
+        services_->levels->RequestInspect(Span<const ObjectHandle>(&entry->object, 1));
+    }
+}
+
+TypeRegistry& TerrainEditMode::Types() const noexcept {
+    return target_->GetWorld().Objects().Types();
 }
 
 TerrainEditRunner::Calls TerrainEditMode::MakeRunnerCalls() noexcept {

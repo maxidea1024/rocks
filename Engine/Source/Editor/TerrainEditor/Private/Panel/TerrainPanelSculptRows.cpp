@@ -6,6 +6,7 @@
 
 #include "../Mode/TerrainEditMode.h"
 #include "../Tools/TerrainToolTable.h"
+#include "EditLayers/TerrainEditLayerCategory.h"
 #include "Layers/TerrainLayerSection.h"
 #include "Layers/TerrainLayerTarget.h"
 
@@ -32,15 +33,16 @@ constexpr StringView SculptToolCategory("Tool Settings");
 constexpr StringView SculptBrushCategory("Brush Settings");
 constexpr StringView SculptMaskCategory("Select Mask");
 constexpr StringView SculptLayerCategory("Target Layers");
-constexpr usize SculptCategoryCount = 5;
+constexpr usize SculptCategoryCount = 6;
 constexpr StringView SculptCategoryOrder[SculptCategoryCount] = {
-    SculptEditorCategory, SculptToolCategory, SculptBrushCategory, SculptMaskCategory,
-    SculptLayerCategory};
+    SculptEditorCategory, SculptToolCategory,     SculptBrushCategory,
+    SculptMaskCategory,   PanelEditLayerCategory, SculptLayerCategory};
 constexpr TextLiteral SculptCategoryTexts[SculptCategoryCount] = {
     Loc("TerrainEditor.Panel.Category.Editor", "Terrain Editor"),
     Loc("TerrainEditor.Panel.Category.Tool", "Tool Settings"),
     Loc("TerrainEditor.Panel.Category.Brush", "Brush Settings"),
     Loc("TerrainEditor.Panel.Category.Mask", "Select Mask"),
+    PanelEditLayerCategoryText,
     Loc("TerrainEditor.Panel.Category.Layers", "Target Layers")};
 
 constexpr TextLiteral SculptKindText = Loc("TerrainEditor.Panel.BrushKind", "Brush Type");
@@ -435,6 +437,10 @@ Result<void> TerrainPanelLayout::AddSculptRows(editor::InspectorLayoutBuilder& l
     if (added && shape_.showsMask) {
         added =
             AddSculptFields(layout, SculptMaskCategory, tool, brush, SculptMaskFields, makeCell);
+    }
+
+    if (added) {
+        added = AddEditLayerRows(layout);
     }
 
     if (added) {

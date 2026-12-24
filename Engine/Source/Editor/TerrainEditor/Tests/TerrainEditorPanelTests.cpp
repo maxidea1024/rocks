@@ -69,18 +69,6 @@ public:
 
 constexpr float DragStep = 40.0f;
 
-// 값 칸 하나를 끈다. Move마다 step만큼 움직인다. 음수면 값이 줄어든다.
-void DragSpin(ui::SpinBox& spin, float step, int32 count) noexcept {
-    (void)spin.OnPointerEvent({.type = ui::PointerEventType::Down, .position = {0.0f, 4.0f}});
-    float at = step;
-    for (int32 index = 0; index <= count; ++index) {
-        (void)spin.OnPointerEvent({.type = ui::PointerEventType::Move, .position = {at, 4.0f}});
-        at += step;
-    }
-
-    (void)spin.OnPointerEvent({.type = ui::PointerEventType::Up, .position = {at - step, 4.0f}});
-}
-
 // 단추 아래의 알림이다. 접혀 있으면 null이다.
 ui::NoticeBox* ShownNotice(const SharedPtr<ui::Element>& actions) noexcept {
     ui::NoticeBox* notice = Part<ui::NoticeBox>(actions);

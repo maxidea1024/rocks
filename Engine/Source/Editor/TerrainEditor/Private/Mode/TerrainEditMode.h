@@ -78,12 +78,14 @@
 namespace rocks {
 
 class TerrainEditLayerEditing;
+class TerrainEditLayerList;
 class TerrainEditorWorldService;
 class TerrainLayerList;
 class TerrainNewLayerEditing;
 class TerrainPaintLayerEditing;
 class TerrainPasteEffect;
 class TerrainWorldDisplay;
+class TypeRegistry;
 struct TerrainExportFiles;
 struct TerrainNewCreateLayer;
 struct TerrainRegionClip;
@@ -185,6 +187,19 @@ public:
     bool AffectsEditLayers() const noexcept {
         return AffectsTerrainEditLayers(kind_);
     }
+    // 고른 edit layer를 고칠 수 없는 까닭이다. 도구가 무엇인지는 보지 않는다.
+    TerrainEditBlock LayerBlock() const noexcept;
+    // 패널에 edit layer 목록을 보일 때인지다(8.11.3절): 대상 지형의 주인이 있고, 도구가 New와
+    // Mask가 아니다.
+    bool ShowsEditLayers() const noexcept;
+    // 패널의 edit layer 목록이다. 패널이 보이기 전에 Refresh한다.
+    TerrainEditLayerList& EditLayerList() noexcept {
+        return *editLayerList_;
+    }
+    // edit layer의 속성을 Inspector에 보인다. 없는 layer면 아무 일도 없다.
+    void InspectEditLayer(const Guid& layer) noexcept;
+    // 열린 레벨의 타입들이다.
+    TypeRegistry& Types() const noexcept;
 
     // 칠할 layer의 이름이다. 지형에 칠할 layer가 없으면 빈 이름이다.
     Name PaintLayer() const noexcept;
@@ -570,8 +585,6 @@ private:
     bool UsesBrush() const noexcept {
         return !TerrainBrushesOf(kind_).IsEmpty();
     }
-    // 대상의 edit layer를 고칠 수 없는 까닭이다.
-    TerrainEditBlock LayerBlock() const noexcept;
     // 도구와 상관없이 레벨을 고칠 수 없는 까닭이다(NoLevel, Tryout).
     TerrainEditBlock ModeBlock() const noexcept;
     // 칠하는 도구인데 칠할 layer나 그 layer info가 없는 까닭이다. 다른 도구는 늘 None이다.
@@ -910,6 +923,7 @@ private:
     UniquePtr<TerrainRegionGizmo> region_;
     UniquePtr<TerrainImportGizmo> importGizmo_;
     UniquePtr<TerrainEditLayerEditing> editLayers_;
+    UniquePtr<TerrainEditLayerList> editLayerList_;
     UniquePtr<TerrainPaintLayerEditing> layers_;
     // layers_의 폴더를 빌린다.
     UniquePtr<TerrainNewLayerEditing> newLayers_;

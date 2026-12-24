@@ -51,49 +51,6 @@ namespace rocks::test::terrain_editor::edit_mode_tests_file {
 
 using namespace edit_mode_support;
 
-namespace {
-
-// Inspector 대신 요청을 세고 마지막 목록을 적는다.
-struct InspectRequests final : editor::EditorLevelSessionListener {
-    explicit InspectRequests(Allocator& allocator) noexcept : last(allocator) {
-    }
-
-    void OnLevelChanged(editor::EditorLevelSession&) noexcept override {
-    }
-
-    void OnInspectRequested(editor::EditorLevelSession&,
-                            Span<const ObjectHandle> objects) noexcept override {
-        ++count;
-        last.Clear();
-        CHECK(last.TryAppend(objects));
-    }
-
-    // 마지막 목록이 순서와 상관없이 expected와 같은지다.
-    bool Has(Span<const ObjectHandle> expected) const noexcept {
-        if (expected.Size() != last.Size()) {
-            return false;
-        }
-
-        for (const ObjectHandle object : expected) {
-            bool found = false;
-            for (const ObjectHandle seen : last) {
-                found = found || seen == object;
-            }
-
-            if (!found) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    int32 count = 0;
-    Array<ObjectHandle> last;
-};
-
-} // namespace
-
 TEST(TerrainEditMode_StrokeThroughInput) {
     AssetEnv env;
     REQUIRE(env.Ready());

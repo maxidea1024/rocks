@@ -7,6 +7,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/CommandSetToken.h>
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -67,12 +68,24 @@ struct LayerQuestion {
     Delegate<void(const TerrainAutoFillOptions&)> fill;
 };
 
+// edit layer 목록의 마지막 물음과 거절이다. accept를 부르면 사용자가 예라고 답한 것이다.
+struct EditLayerQuestion {
+    int32 askCount = 0;
+    int32 kindCount = 0;
+    int32 refusalCount = 0;
+    Text message;
+    Text refusal;
+    Delegate<void()> accept;
+    // 고른 종류로 부른다.
+    Delegate<void(TypeId)> kind;
+};
+
 // 창 대신 부른 까닭과 물음을 적는다.
 class CountingPrompter final : public TerrainEditPrompter {
 public:
     CountingPrompter(Array<TerrainEditBlock>& blocks, ImportSizeQuestion& question,
-                     LayerQuestion& layers) noexcept
-        : blocks_(blocks), question_(question), layers_(layers) {
+                     LayerQuestion& layers, EditLayerQuestion& editLayers) noexcept
+        : blocks_(blocks), question_(question), layers_(layers), editLayers_(editLayers) {
     }
 
     void ShowBlocked(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
@@ -97,6 +110,32 @@ public:
         (void)shaper;
         ++layers_.removeCount;
         layers_.remove = Move(accept);
+    }
+
+    void AskEditLayer(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                      Text&& message, Delegate<void()>&& accept) noexcept override {
+        (void)from;
+        (void)shaper;
+        ++editLayers_.askCount;
+        editLayers_.message = Move(message);
+        editLayers_.accept = Move(accept);
+    }
+
+    void AskEditLayerKind(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                          TypeRegistry& types, Delegate<void(TypeId)>&& accept) noexcept override {
+        (void)from;
+        (void)shaper;
+        (void)types;
+        ++editLayers_.kindCount;
+        editLayers_.kind = Move(accept);
+    }
+
+    void ShowRefusal(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                     Text&& message) noexcept override {
+        (void)from;
+        (void)shaper;
+        ++editLayers_.refusalCount;
+        editLayers_.refusal = Move(message);
     }
 
     void AskAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
@@ -124,6 +163,7 @@ private:
     Array<TerrainEditBlock>& blocks_;
     ImportSizeQuestion& question_;
     LayerQuestion& layers_;
+    EditLayerQuestion& editLayers_;
 };
 
 // 시험이 쓰는 클립보드다. 진짜 클립보드는 건드리지 않는다. 비어 있으면 글자가 없는 것이다.
@@ -158,6 +198,45 @@ public:
     }
 
     int32 updates = 0;
+};
+
+// Inspector 대신 요청을 세고 마지막 목록을 적는다.
+struct InspectRequests final : editor::EditorLevelSessionListener {
+    explicit InspectRequests(Allocator& allocator) noexcept : last(allocator) {
+    }
+
+    void OnLevelChanged(editor::EditorLevelSession&) noexcept override {
+    }
+
+    void OnInspectRequested(editor::EditorLevelSession&,
+                            Span<const ObjectHandle> objects) noexcept override {
+        ++count;
+        last.Clear();
+        CHECK(last.TryAppend(objects));
+    }
+
+    // 마지막 목록이 순서와 상관없이 expected와 같은지다.
+    bool Has(Span<const ObjectHandle> expected) const noexcept {
+        if (expected.Size() != last.Size()) {
+            return false;
+        }
+
+        for (const ObjectHandle object : expected) {
+            bool found = false;
+            for (const ObjectHandle seen : last) {
+                found = found || seen == object;
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    int32 count = 0;
+    Array<ObjectHandle> last;
 };
 
 // 위에서 내려다보는 viewport 하나와 지형 모드를 둔 편집기다.
@@ -232,8 +311,8 @@ struct ModeScene {
         const auto make =
             [this](Allocator& allocator) noexcept -> Result<UniquePtr<editor::EditorMode>> {
             using Made = Result<UniquePtr<editor::EditorMode>>;
-            auto prompter =
-                UniquePtr<CountingPrompter>::TryMake(allocator, blocks, question, layerQuestion);
+            auto prompter = UniquePtr<CountingPrompter>::TryMake(allocator, blocks, question,
+                                                                 layerQuestion, editLayerQuestion);
             if (!prompter) {
                 return Made::Failure(prompter.Error());
             }
@@ -345,6 +424,7 @@ struct ModeScene {
     Array<TerrainEditBlock> blocks;
     ImportSizeQuestion question;
     LayerQuestion layerQuestion;
+    EditLayerQuestion editLayerQuestion;
     EditorModeToken modeToken;
 };
 

@@ -12,8 +12,12 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <EditorFramework/ClassPicker/ClassPickerDialog.h>
 #include <Localization/Loc.h>
+#include <Object/NativeClass.h>
 #include <PlatformWindow/Clipboard.h>
+#include <Terrain/EditLayers/TerrainEditLayer.generated.h>
+#include <Terrain/EditLayers/TerrainEditLayer.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
 
 namespace rocks {
@@ -21,6 +25,8 @@ namespace rocks {
 namespace {
 
 constexpr TextLiteral EditBlockedTitle = Loc("TerrainEditor.Blocked.Title", "Terrain");
+constexpr TextLiteral EditLayerKindTitle =
+    Loc("TerrainEditor.EditLayers.PickKind", "Pick Terrain Edit Layer Class");
 constexpr TextLiteral RemoveLayerTitle =
     Loc("TerrainEditor.Layers.Remove.Title", "Delete Target Layer");
 constexpr TextLiteral RemoveLayerMessage =
@@ -31,25 +37,52 @@ constexpr TextLiteral RemoveLayerMessage =
 void TerrainEditDialogPrompter::ShowBlocked(const ui::Element& from,
                                             const SharedPtr<ui::TextShaper>& shaper,
                                             TerrainEditBlock block) noexcept {
-    if (block == TerrainEditBlock::None) {
-        return;
+    if (block != TerrainEditBlock::None) {
+        ShowRefusal(from, shaper, TerrainEditBlockText(block));
     }
+}
 
-    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
-                                 .writeClipboardText = &platform::WriteClipboardText};
-    auto dialog = SharedPtr<ui::MessageDialog>::TryMake(allocator_, allocator_, shaper, clipboard);
-    Result<void> shown = dialog
-                             ? dialog.Value()->Initialize({.type = ui::AppMessageType::Ok,
-                                                           .message = TerrainEditBlockText(block),
-                                                           .title = Text(EditBlockedTitle)})
-                             : Result<void>::Failure(dialog.Error());
-    if (shown) {
-        shown = dialog.Value()->Show(from, {});
-    }
-
+void TerrainEditDialogPrompter::ShowRefusal(const ui::Element& from,
+                                            const SharedPtr<ui::TextShaper>& shaper,
+                                            Text&& message) noexcept {
+    const Result<void> shown = Ask(from, shaper, ui::AppMessageType::Ok, Move(message),
+                                   Text(EditBlockedTitle), ui::AppReturnType::Ok, {});
     if (!shown) {
         Log::Warning(LogTerrainEditor,
-                     "The reason a terrain tool cannot be used could not be shown: {Error}",
+                     "The reason a terrain edit was refused could not be shown: {Error}",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+void TerrainEditDialogPrompter::AskEditLayerKind(const ui::Element& from,
+                                                 const SharedPtr<ui::TextShaper>& shaper,
+                                                 TypeRegistry& types,
+                                                 Delegate<void(TypeId)>&& accept) noexcept {
+    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                 .writeClipboardText = &platform::WriteClipboardText};
+    auto dialog =
+        SharedPtr<editor::ClassPickerDialog>::TryMake(allocator_, allocator_, shaper, clipboard);
+    const Result<void> shown =
+        dialog ? dialog.Value()->Open(from, types,
+                                      {.title = Text(EditLayerKindTitle),
+                                       .base = ObjectTypeIdOf<TerrainEditLayer>()},
+                                      Move(accept))
+               : Result<void>::Failure(dialog.Error());
+    if (!shown) {
+        Log::Error(LogTerrainEditor,
+                   "The dialog for the kind of a new edit layer could not be opened: {Error}",
+                   ErrorCodeName(shown.Error()));
+    }
+}
+
+void TerrainEditDialogPrompter::AskEditLayer(const ui::Element& from,
+                                             const SharedPtr<ui::TextShaper>& shaper,
+                                             Text&& message, Delegate<void()>&& accept) noexcept {
+    const Result<void> shown = Ask(from, shaper, ui::AppMessageType::YesNo, Move(message),
+                                   Text(EditBlockedTitle), ui::AppReturnType::Yes, Move(accept));
+    if (!shown) {
+        Log::Warning(LogTerrainEditor,
+                     "The question about an edit layer could not be shown: {Error}",
                      ErrorCodeName(shown.Error()));
     }
 }

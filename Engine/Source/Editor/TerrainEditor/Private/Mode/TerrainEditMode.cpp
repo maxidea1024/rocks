@@ -7,6 +7,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../EditLayers/TerrainEditLayerEditing.h"
+#include "../EditLayers/TerrainEditLayerList.h"
 #include "../Layers/TerrainLayerList.h"
 #include "../Layers/TerrainNewLayerEditing.h"
 #include "../Layers/TerrainPaintLayerEditing.h"
@@ -359,6 +360,7 @@ void TerrainEditMode::Stop() noexcept {
     layerList_.Reset();
     newLayers_.Reset();
     layers_.Reset();
+    editLayerList_.Reset();
     editLayers_.Reset();
     importGizmo_.Reset();
     region_.Reset();

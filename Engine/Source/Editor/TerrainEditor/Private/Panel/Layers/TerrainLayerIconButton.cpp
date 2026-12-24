@@ -1,4 +1,4 @@
-// Target Layers의 그림만 있는 단추(Docs/Design/Terrain 8.10.5절).
+// 지형 패널의 목록에 있는 그림만 있는 단추(Docs/Design/Terrain 8.10.5절).
 #include "TerrainLayerIconButton.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -48,6 +48,14 @@ Result<SharedPtr<ui::Button>> MakeTerrainLayerIconButton(Allocator& allocator,
     }
 
     return made ? Move(button) : Made::Failure(made.Error());
+}
+
+Result<void> SetTerrainLayerButtonIcon(ui::Button& button, ui::VectorImageKey icon) noexcept {
+    ui::Frame* image =
+        button.ChildCount() == 1 ? ui::ElementCast<ui::Frame>(button.ChildAt(0)) : nullptr;
+    return image != nullptr
+               ? image->SetStyleBrush(ui::StyleBrush::SvgForeground(icon, LayerButtonIcon))
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 } // namespace rocks

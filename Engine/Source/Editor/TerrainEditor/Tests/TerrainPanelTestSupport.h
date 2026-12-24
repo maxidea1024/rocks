@@ -145,6 +145,18 @@ inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
     return typed;
 }
 
+// 값 칸 하나를 끈다. Move마다 step만큼 움직인다. 음수면 값이 줄어든다.
+inline void DragSpin(ui::SpinBox& spin, float step, int32 count) noexcept {
+    (void)spin.OnPointerEvent({.type = ui::PointerEventType::Down, .position = {0.0f, 4.0f}});
+    float at = step;
+    for (int32 index = 0; index <= count; ++index) {
+        (void)spin.OnPointerEvent({.type = ui::PointerEventType::Move, .position = {at, 4.0f}});
+        at += step;
+    }
+
+    (void)spin.OnPointerEvent({.type = ui::PointerEventType::Up, .position = {at - step, 4.0f}});
+}
+
 // 지형 모드의 패널을 만든 편집기 장면이다. Base는 지형 모드의 장면(ModeScene이나 그것을 넓힌
 // 것)이다.
 template <typename Base>
@@ -217,9 +229,16 @@ struct PanelSceneOf : Base {
         return true;
     }
 
-    // 하나뿐인 범주의 줄이 tags와 같은 차례인지다.
+    // index번 범주가 edit layer 목록인지다.
+    bool HasEditLayers(uint32 index) noexcept {
+        return HasCategory(index, "Edit Layers", {{"EditLayers", "EditLayerList"}});
+    }
+
+    // 첫 범주의 줄이 tags와 같은 차례인지다. 다른 범주는 도구에 따라 보이는 edit layer 목록뿐이다.
     bool HasRows(Span<const StringView> tags) noexcept {
-        if (Rows().RootCount() != 1 || Rows().ChildCount(Rows().RootKey(0)) != tags.Size()) {
+        const bool showsLayers = Mode()->ShowsEditLayers();
+        if (Rows().RootCount() != (showsLayers ? 2u : 1u) || (showsLayers && !HasEditLayers(1)) ||
+            Rows().ChildCount(Rows().RootKey(0)) != tags.Size()) {
             return false;
         }
 

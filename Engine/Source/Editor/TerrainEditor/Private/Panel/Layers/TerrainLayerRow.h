@@ -4,16 +4,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainLayerRowFrame.h"
 #include "TerrainLayerTarget.h"
 
-#include <Base/Types.h>
 #include <Core/Memory/SharedPtr.h>
-#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
-#include <Input/InputTypes.h>
-#include <UiCore/ElementAttribute.h>
-#include <UiFramework/Layout/Frame.h>
 
 namespace rocks {
 
@@ -53,8 +49,8 @@ class VerticalStack;
 //   }
 //
 // 수명: view가 줄을 갖는다. UI 스레드 전용이다.
-class TerrainLayerRow final : public ui::Frame {
-    ROCKS_UI_ELEMENT(TerrainLayerRow, ui::Frame)
+class TerrainLayerRow final : public TerrainLayerRowFrame {
+    ROCKS_UI_ELEMENT(TerrainLayerRow, TerrainLayerRowFrame)
 
 public:
     // layer는 target이 Weight일 때의 이름이다. 나머지는 빈 이름이다.
@@ -75,10 +71,6 @@ public:
     }
     Name Layer() const noexcept {
         return layer_;
-    }
-    // 놓으면 들어갈 자리다. 참이면 이 줄의 아래, 거짓이면 위다. 끄는 줄이 없으면 비어 있다.
-    const Optional<bool>& DropsBelow() const noexcept {
-        return dropsBelow_;
     }
 
     // 줄의 칸이다. 높이와 구멍의 줄에서는 그림 말고 모두 null이다.
@@ -107,20 +99,16 @@ public:
         return channels_;
     }
 
-    ui::AccessibleRole GetAccessibleRole() const noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
-    Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
-    ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
-    void OnPointerCaptureLost(ui::PointerSource source, uint32 userId,
-                              uint32 pointerId) noexcept override;
-    ui::PointerReply OnDragDetected(const ui::PointerEvent& event) noexcept override;
-    ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
-    void OnDragLeave(const ui::DragEvent& event) noexcept override;
-    bool OnDrop(const ui::DragEvent& event) noexcept override;
-
 private:
+    void OnRowClicked() noexcept override;
+    void OnRowMenu(const ui::PointerEvent& event) noexcept override;
+    bool CanDragRow() const noexcept override {
+        return IsWeight();
+    }
+    SharedPtr<editor::EditorDragOperation> BeginRowDrag() noexcept override;
+    DropPlace FindDropPlace(const ui::DragOperation& drag) const noexcept override;
+    void DropRow(const ui::DragOperation& drag) noexcept override;
+
     // 칸을 만든다(TerrainLayerRowCells.cpp).
     Result<void> MakeParts() noexcept;
     Result<void> MakeTargetLabel(ui::HorizontalStack& cells) noexcept;
@@ -133,7 +121,6 @@ private:
     bool IsWeight() const noexcept {
         return target_ == TerrainLayerTarget::Weight;
     }
-    void SetDropsBelow(const Optional<bool>& below) noexcept;
 
     Allocator& allocator_;
     TerrainLayerListView& view_;
@@ -148,11 +135,6 @@ private:
     SharedPtr<ui::Button> remove_;
     SharedPtr<ui::CheckBox> subtractive_;
     SharedPtr<ui::SegmentedControl> channels_;
-    ui::ElementAttribute<bool, ui::InvalidateReason::Paint> isSelected_;
-    // 이 줄에서 누른 단추다.
-    Optional<input::MouseButton> pressed_;
-    Optional<bool> dropsBelow_;
-    uint32 hoverCount_ = 0;
 };
 
 } // namespace rocks

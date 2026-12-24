@@ -53,6 +53,7 @@ struct SegmentOption;
 
 } // namespace ui
 
+class TerrainEditLayerSection;
 class TerrainHeightDropperButton;
 class TerrainLayerFileRows;
 class TerrainNewLayerRows;
@@ -173,6 +174,8 @@ private:
         bool lacksLayerLimit = false;
         // Pattern 붓의 그림이 World 자리에 있다.
         bool isWorldPattern = false;
+        // Edit Layers 묶음이 보인다.
+        bool showsEditLayers = false;
 
         friend bool operator==(const Shape&, const Shape&) noexcept = default;
     };
@@ -280,6 +283,8 @@ private:
     Result<void> AddSculptRows(editor::InspectorLayoutBuilder& layout) noexcept;
     // Target Layers 묶음이다.
     Result<void> AddLayerRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
+    // Edit Layers 묶음이다. 보일 때가 아니면 아무 일도 없다. 묶음의 자리는 부른 차례다.
+    Result<void> AddEditLayerRows(editor::InspectorLayoutBuilder& layout) noexcept;
     Result<void> AddRampRows(editor::InspectorLayoutBuilder& layout, StringView category) noexcept;
     Result<void> AddMirrorRows(editor::InspectorLayoutBuilder& layout,
                                StringView category) noexcept;
@@ -461,6 +466,7 @@ private:
     editor::InspectorRefreshRequest refresh_;
     // Target Layers 묶음의 목록이다. 모드를 놓으면 null이다.
     SharedPtr<TerrainLayerSection> layers_;
+    SharedPtr<TerrainEditLayerSection> editLayers_;
     // Import/Export 도구의 칠 layer 줄이다. 모드를 놓으면 null이다.
     SharedPtr<TerrainLayerFileRows> fileRows_;
     SharedPtr<TerrainNewLayerRows> newRows_;
