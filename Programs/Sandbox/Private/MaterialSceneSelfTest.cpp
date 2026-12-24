@@ -13593,6 +13593,8 @@ void RunBakedTranslucencyScene(graphics::Device& device, Allocator& allocator,
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
     desc.supportPrimitiveAlphaHoldout = true;
+    // blur는 볼륨 라이트맵 밖(가림 1)에서 주입한 voxel을 판 위로 섞는다. 기대값은 한 점의 가림이다.
+    desc.translucencyLightingVolume.blur = false;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
@@ -13616,6 +13618,12 @@ void RunBakedTranslucencyScene(graphics::Device& device, Allocator& allocator,
     Array<Color> texels[LightmapTextureCount] = {Array<Color>(allocator), Array<Color>(allocator)};
     complete =
         complete && FillLightmapSceneTexels(texels[0]) && FillLightmapSceneShadowTexels(texels[1]);
+    // 이 장면의 태양은 채널 0이다. 중간 값이어야 mask를 곱했는지 보인다(장면 LM의 태양은 채널 2).
+    constexpr uint8 SunShadowTexel = 140;
+    for (Color& texel : texels[1]) {
+        texel.r = SunShadowTexel;
+    }
+
     for (usize index = 0; complete && index < LightmapTextureCount; ++index) {
         auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
         textures[index] = reserved ? reserved.Value() : render::RenderHandle{};

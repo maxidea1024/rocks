@@ -1279,7 +1279,7 @@ bool MakeInjectFactorInputs(render::RenderGraph& graph, const InjectFactors& fac
         factors.enabled
             ? UploadInjectAvsm(graph, Span<const uint32>(factors.avsmBuffer, InjectAvsmBufferUints))
             : render::CreateHeterogeneousVolumeShadowAvsmEmpty(graph);
-    // 볼륨 라이트맵은 없다(구운 가림은 장면 VL이 본다).
+    // 볼륨 라이트맵은 없다(구운 가림은 장면 BT가 본다).
     const shader::ShaderFloat4 noVolumeRow[render::GpuSceneInstanceFloat4Count] = {};
     auto volumeRow =
         render::UploadFloat4Buffer(graph, noVolumeRow, "TranslucencyVolumeInjectNoLightmap");

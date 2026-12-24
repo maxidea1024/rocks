@@ -1,6 +1,6 @@
 // base pass의 볼륨 라이트맵 표본이다(Docs/Design/Renderer 30.6.10절 RS7e4 — UE VolumetricLightmapShared.ush,
 // BasePassPixelShader.usf GetPrecomputedIndirectLightingAndSkyLight의 PRECOMPUTED_IRRADIANCE_VOLUME_LIGHTING).
-// STATIC_LIGHTING_POLICY가 볼륨인 base pass PS만 StaticSurfaceLighting.rsh를 거쳐 include한다. 두 텍스처와 샘플러는
+// STATIC_LIGHTING_POLICY가 볼륨인 메시 pass의 PS만 StaticSurfaceLighting.rsh를 거쳐 include한다. 두 텍스처와 샘플러는
 // 그리기마다 묶는다(RendererMaterialDraw.h의 이름과 같아야 한다). 상수는 GPU Scene 버퍼의 볼륨 행이다.
 //
 // CPU 기준은 StaticLighting/Volume/SampleVolumeLightmap.h다. 거르기를 먼저 하고 복원을 뒤에 한다(UE와 같다).

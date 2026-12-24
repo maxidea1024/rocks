@@ -1,4 +1,4 @@
-// 불투명 base pass(GBufferPass.rsf, ForwardOpaquePass.rsf)가 같이 쓰는 정적 조명 입력이다(Docs/Design/Renderer 30.6.4절
+// 정적 조명 정책이 있는 메시 pass(불투명 base pass, 투명, 물)가 같이 쓰는 정적 조명 입력이다(Docs/Design/Renderer 30.6.4절
 // RS7e1·30.6.10절 RS7e4). STATIC_LIGHTING_POLICY가 "없음"이 아닐 때만, 정점 입력(BasePass/MeshPassCommon.rsh) 뒤에
 // include한다. 셰이딩 식은 StaticLighting/StaticSurfaceLighting.rsh다.
 #pragma once

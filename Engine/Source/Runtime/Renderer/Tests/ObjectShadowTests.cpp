@@ -193,6 +193,22 @@ struct ShadowBench {
                InstanceTotal(frame.batches.View().Slice(range.materialOffset, range.materialCount));
     }
 
+    // 그림자 view 하나가 그 행의 물체를 그리는가다(위치 전용 깊이 묶음).
+    bool DrawsRow(usize shadow, uint32 row) const noexcept {
+        const render::ShadowFrame& frame = renderer.Shadows();
+        const render::ShadowViewBatches& range = frame.ranges[shadow];
+        for (const render::InstanceBatch& batch :
+             frame.batches.View().Slice(range.depthOffset, range.depthCount)) {
+            for (const uint32 drawn : renderer.InstanceIndices().Slice(batch.offset, batch.count)) {
+                if (drawn == row) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     // directional 광원의 view 데이터 칸이다(목록의 첫 광원 — 단 slot 번호는 slot).
     shader::ShaderFloat4 SunCell(usize viewIndex, usize cell) const noexcept {
         return renderer.Views()[viewIndex].lightGrid.forwardLightData[cell];
@@ -518,18 +534,22 @@ TEST(ObjectShadow_StationarySunShadowsUnbakedObjects) {
         CHECK(bench.SunCell(0, 8).x == static_cast<float>(expected));
         const render::ShadowFrame& shadows = bench.renderer.Shadows();
         uint32 cascades = 0;
+        bool drawsBaked = false;
         for (usize index = 0; index < shadows.views.Size(); ++index) {
             const ShadowViewSetup& setup = shadows.views[index];
             if (setup.kind == ShadowViewKind::Cascade) {
                 ++cascades;
-                CHECK(setup.forMaskedViews && (!test.isShadowed || bench.CasterCount(index) <= 1));
+                // 물체별 그림자를 받은 두 물체만 빠지고 구운 물체는 남는다.
+                CHECK(setup.forMaskedViews && (!test.isShadowed || (!bench.DrawsRow(index, 0) &&
+                                                                    !bench.DrawsRow(index, 2))));
+                drawsBaked = drawsBaked || bench.DrawsRow(index, 1);
             } else if (setup.kind == ShadowViewKind::Object) {
                 CHECK(setup.forMaskedViews && setup.placed && !setup.selfShadowOnly);
                 CHECK(setup.casterRow != 1 && bench.CasterCount(index) == 1);
             }
         }
 
-        CHECK(cascades > 0 && bench.CascadeCasters(0) > 0);
+        CHECK(cascades > 0 && drawsBaked);
     }
 }
 

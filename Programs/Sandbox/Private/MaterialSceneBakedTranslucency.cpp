@@ -140,12 +140,16 @@ void CheckBakedTranslucencyScene(const Array<Array<uint8>>& images,
         // 볼륨 조명 투명은 Deferred에서만 반투명 조명 볼륨을 읽는다. Forward+는 TranslucentPass다.
         const bool readsVolumeLight = traits.deferred && IsVolumeLit(surface);
         const bool hasPolicy = isWater || readsVolumeLight || traits.fitsTranslucentPolicy;
+        // 구운 가림을 읽지 않는 view는 태양을 주입할 때도 곱하지 않는다(광원 규칙이 view마다
+        // 하나다).
+        const bool readsSunShadow = hasPolicy && traits.readsMasks;
         double gainError = 0.0;
         double irradianceError = 0.0;
         double unlit = 0.0;
         double skyError = 0.0;
         double sunError = 0.0;
         double darkest = 1.0;
+        double lightmapDarkest = 1.0;
         double kept = 0.0;
         double mixed = 0.0;
         double expectedMixed = 0.0;
@@ -196,15 +200,15 @@ void CheckBakedTranslucencyScene(const Array<Array<uint8>>& images,
 
                     const Vec3d sun = at(surface, Frame::SunFull, pixel) - value;
                     double sunRatio = 1.0;
-                    if (readsVolumeLight) {
+                    if (readsSunShadow && readsVolumeLight) {
                         // 주입한 태양의 가림은 물체의 표지나 라이트맵과 상관없다.
                         sunRatio = static_cast<double>(sample.directionalLightShadowing);
-                    } else if (hasPolicy && traits.readsMasks && isLightmapped) {
+                    } else if (readsSunShadow && isLightmapped) {
                         const Vec3d opaqueSun =
                             at(Surface::Opaque, Frame::SunFull, pixel) - opaqueBaked;
                         sunRatio = (at(Surface::Opaque, Frame::SunMasked, pixel) - opaqueBaked).x /
                                    opaqueSun.x;
-                    } else if (hasPolicy && traits.readsMasks && plate == Plate::SingleSample) {
+                    } else if (readsSunShadow && plate == Plate::SingleSample) {
                         sunRatio = static_cast<double>(sample.directionalLightShadowing);
                     }
 
@@ -213,9 +217,15 @@ void CheckBakedTranslucencyScene(const Array<Array<uint8>>& images,
                                          (Divide(masked, sun) - Vec3d(sunRatio, sunRatio, sunRatio))
                                              .MaxAbsComponent());
                     darkest = math::Min(darkest, sunRatio);
+                    if (isLightmapped) {
+                        lightmapDarkest = math::Min(lightmapDarkest, sunRatio);
+                    }
+
                     if (plate != Plate::Unmarked) {
-                        kept = math::Max(kept,
-                                         RelativeError(at(surface, Frame::Holdout, pixel), value));
+                        // 구운 조명을 받지 않는 표면은 0이라 비율로 견줄 수 없다.
+                        const Vec3d held = at(surface, Frame::Holdout, pixel);
+                        kept = math::Max(kept, hasPolicy ? RelativeError(held, value)
+                                                         : (held - value).MaxAbsComponent());
                     }
 
                     // 섞지 않은 하늘 반사는 SkyBaked에서 구운 빛을 뺀 값이다.
@@ -244,8 +254,9 @@ void CheckBakedTranslucencyScene(const Array<Array<uint8>>& images,
               "scene BT stationary sky light is multiplied by the occlusion once");
         check(sunError <= SunTolerance,
               "scene BT stationary sun is multiplied by its baked shadow");
-        if (hasPolicy && (readsVolumeLight || traits.readsMasks)) {
-            check(darkest <= 1.0 - MinimumShadowing, "scene BT covers shadowed parts of the sun");
+        if (readsSunShadow) {
+            check(darkest <= 1.0 - MinimumShadowing && lightmapDarkest <= 1.0 - MinimumShadowing,
+                  "scene BT covers shadowed parts of the sun on the lightmapped and other plates");
         }
 
         if (!isWater) {

@@ -1,5 +1,5 @@
 // base pass의 라이트맵 표본이다(Docs/Design/Renderer 30.6.5절 RS7e1 — UE LightmapCommon.ush). STATIC_LIGHTING_POLICY가
-// 라이트맵인 base pass PS만 StaticSurfaceLighting.rsh를 거쳐 include한다. 계수 atlas와 샘플러는 그리기마다 묶는다
+// 라이트맵인 메시 pass의 PS만 StaticSurfaceLighting.rsh를 거쳐 include한다. 계수 atlas와 샘플러는 그리기마다 묶는다
 // (RendererMaterialDraw.h의 이름과 같아야 한다).
 //
 // 계수 atlas는 위 절반이 계수 0(색), 아래 절반이 계수 1(방향)이다. 샘플러는 trilinear·clamp다.
