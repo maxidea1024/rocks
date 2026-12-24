@@ -395,7 +395,7 @@ public abstract class TestsModule : ModuleRules
         // a tag dictionary and look for the abilities of a pawn in its player state. The preload tests load cooked effects with the cooked scene
         // support of the AI tests.
         ["Abilities"] = ["AbilitiesTestFixtures", "Ai", "AssetTestFixtures", "Collision", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "Input",
-            "InputActions", "WorldIntegration"],
+            "InputActions", "Physics", "WorldIntegration"],
         // The effect cook tests (AB2d3) make effects with the ability test support and cook them like the asset cooker does.
         ["AbilitiesCook"] = ["Abilities", "AbilitiesTestFixtures", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "Collision", "Config", "ConfigTestFixtures", "ContentHashing", "CurveAssets", "Curves",
             "Gameplay", "InputActions", "PropertyBinding", "Tags", "TargetProfiles", "World"],
