@@ -6,6 +6,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringView.h>
+#include <Terrain/EditLayers/TerrainToolTargetType.h>
 #include <TerrainTools/Brush/TerrainBrushKind.h>
 #include <TerrainTools/Paint/TerrainPaintTool.h>
 #include <TerrainTools/World/TerrainSculptTool.h>
@@ -36,6 +37,13 @@ Optional<TerrainPaintTool> TerrainPaintToolOf(TerrainToolKind kind) noexcept;
 constexpr bool IsTerrainMaskTool(TerrainToolKind kind) noexcept {
     return kind == TerrainToolKind::Mask || kind == TerrainToolKind::PaintMask;
 }
+
+// 도구가 고치는 대상이다(8.11.2절 — UE CurrentToolTarget). Manage 탭의 도구와 선택 영역을 칠하는
+// 도구는 비어 있다: 앞 도구의 대상이 남는다.
+Optional<TerrainToolTargetType> TerrainTargetTypeOf(TerrainToolKind kind) noexcept;
+
+// 고른 edit layer에 쓰는 도구인지다(UE DoesCurrentToolAffectEditLayers).
+bool AffectsTerrainEditLayers(TerrainToolKind kind) noexcept;
 
 // kind가 쓸 수 있는 붓을 단추 순서로 준다(UE ValidBrushes). 첫 붓이 처음 붓이다. 비어 있으면
 // 붓 도구가 아니다: component 도구의 붓은 하나뿐이고 고르지 않는다.

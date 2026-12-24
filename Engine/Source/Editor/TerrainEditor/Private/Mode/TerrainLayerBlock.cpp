@@ -15,7 +15,11 @@ TerrainEditBlock TerrainLayerBlock(const TerrainToolTarget& target) noexcept {
         return TerrainEditBlock::NoLayer;
     }
 
-    switch (refusal.Value()) {
+    return TerrainLayerBlockOf(refusal.Value());
+}
+
+TerrainEditBlock TerrainLayerBlockOf(TerrainEditLayerRefusal refusal) noexcept {
+    switch (refusal) {
     case TerrainEditLayerRefusal::None:
         return TerrainEditBlock::None;
     case TerrainEditLayerRefusal::Hidden:

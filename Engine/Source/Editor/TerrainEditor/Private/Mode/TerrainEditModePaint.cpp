@@ -66,20 +66,9 @@ void TerrainEditMode::SetPaintLayer(Name layerName) noexcept {
 }
 
 Result<void> TerrainEditMode::MakePaintLayers(const editor::PanelServices& services) noexcept {
-    TerrainPaintLayerEditing::Calls calls;
-    calls.begin = Delegate<TerrainEditBlock()>::CreateLambda([this]() noexcept {
-        FinishPress();
-        // undo가 남긴 병합을 먼저 한다. 대상이 바뀔 수 있다.
-        RefreshStale();
-        return ModeBlock();
-    });
-    calls.end = Delegate<void()>::CreateLambda([this]() noexcept {
-        RefreshBrush();
-        modes_.RequestUpdate();
-    });
     auto layers = UniquePtr<TerrainPaintLayerEditing>::TryMake(
         allocator_, *target_, *document_, *preferences_, service_, services.assets, services.levels,
-        Move(calls));
+        MakeRunnerCalls());
     if (!layers) {
         return Result<void>::Failure(layers.Error());
     }

@@ -181,7 +181,7 @@ spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings
 | Delete | `Locked` | "Cannot delete a locked edit layer" |
 | Reorder | `Locked`(옮기는 layer — UE 끌기는 잠긴 layer에서 시작하지 않는다, 내려놓는 자리는 보지 않는다) | (Rocks) "Cannot reorder a locked edit layer" |
 | Rename | `Locked` | "Cannot rename a locked edit layer" |
-| Rename | `NameExists`(UE `IsLayerNameUnique` — 자기 자신도 센다, Name 비교라 대소문자 무시) | "This edit layer name already exists" |
+| Rename | `NameExists`(UE `IsLayerNameUnique` — Name 비교라 대소문자 무시. UE는 자기 자신도 세지만 Rocks는 세지 않는다: 대소문자만 바꿀 수 있다, 개정 197) | "This edit layer name already exists" |
 | 보이기 | `Locked` | "Cannot change the visibility of a locked edit layer" |
 | alpha | `AlphaUnsupported`(그 대상 종류의 `SupportsAlphaForTargetType` 거짓 — UE는 잠금보다 먼저 본다) | "Cannot change alpha : the type of layer {0} ({1}) doesn't support alpha"(이름, 종류 — 종류는 형 조각 — 도구 이름 또는 C++ 이름의 마지막 조각, 개정 50. UE는 클래스 표시 이름이고, UI 글은 TN6 Loc가 표시 이름으로 만든다. Rocks 로그 결정, 개정 45) |
 | alpha | `Locked` | "Cannot change the alpha of a locked edit layer" |
@@ -207,7 +207,7 @@ spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings
 - **component 순회.** Create·Delete는 TN2d1처럼 `PruneGone` → `TerrainInfo::ComponentsInRowMajorOrder` → Borrow로 주인·region component를 모두 돈다. 바꾸기 전에 모두 검사한다: 편집 소스가 없는 component는 `InvalidArgument`와 Error(2.7절 TN2d1 규칙), Delete할 GUID 항목이 없거나 Create할 GUID 항목이 이미 있는 component(모든 component가 모든 layer를 가진다는 불변식 위반)도 `InvalidArgument`와 Error다.
 - **Create(종류, 이름)** → 새 GUID(TN2d2a3):
   1. 거부·입력·진입 검사.
-  2. 이름은 UE `GenerateUniqueLayerName`: 이름이 None이 아니고 같은 이름이 없으면 그대로, 아니면 base(None이면 "Layer")에 1부터 번호를 구분자 없이 붙인 첫 빈 이름("Layer1"·"Layer2"…, Name 비교라 대소문자 무시). 메뉴(TN6)는 종류의 `DefaultName()`을 넘긴다(spline은 "Splines").
+  2. 이름은 UE `GenerateUniqueLayerName`: 이름이 None이 아니고 같은 이름이 없으면 그대로, 아니면 base(None이면 "Layer")에 1부터 번호를 구분자 없이 붙인 첫 빈 이름("Layer1"·"Layer2"…, Name 비교라 대소문자 무시). 이름을 주지 않으면(`NullOpt`) 만든 객체의 `DefaultName()`이 요청 이름이다(spline은 "Splines". 개정 197 — 클래스 기본 객체가 없어 만들기 전에는 물을 수 없다). 메뉴가 이렇게 부른다.
   3. 주인 아래에 sink 구조 함수로 객체를 만든다. 객체 이름은 `<형 조각>_<n>`(n은 0부터 `IsNameTaken`이 거짓인 첫 수 — 아래 TN2d2a3 세부). `guid`는 새 GUID, `name`은 2의 이름이다. 새 객체의 첫 값은 편집 밖 직접 쓰기다(아직 어디에도 이어지지 않았다 — UE도 생성 뒤 `SetName`).
   4. component마다 sink 기록(`Added`) 뒤 항목을 넣는다(중립 — 높이 32768·평면 없음). 중간 실패(sink·`OutOfMemory`)면 이번에 넣은 항목을 빼고 객체를 없앤 뒤 그 오류다(5.5절 평면 만들기 규칙과 같다).
   5. `EditObjects`(주인, 항목 `editLayers`)로 끝에 넣는다(맨 위 — UE `Emplace`).
@@ -215,7 +215,7 @@ spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings
   7. 병합 예약은 없다(새 layer는 결과를 바꾸지 않는다 — Rocks 최적화, UE는 `RequestLayersInitialization`). spline layer를 만들면 spline layer 갱신을 요청한다(UE `RequestSplineLayerUpdate` — `OnLayerCreatedInternal` `LandscapeEditLayers.cpp:8929–8930`, 이미 spline이 있을 때 래스터한다). 요청 함수는 TN10(6.2절 "갱신")이 만들고 그때 Create에 건다.
 - **Delete(guid)**(TN2d2a3): 거부·입력·진입 검사 → 기록 크기 셈(component 수 × 항목 byte) → component마다 sink 기록(`Removed` — 항목 전체) → 기록이 모두 성공하면 셈이 sink 예산 `TerrainChangeSink::SnapshotBudgetBytes()`(에디터 sink는 `TransactionLimits::maxSnapshotBytes`)를 넘을 때 Warning(5.7절, 큰 Clear·가져오기와 같다 — 개정 47) → `EditObjects`로 `editLayers`에서 뺀다 → 항목 빼기 → sink 구조 함수로 layer 객체를 없앤다 → 전체 병합 예약(높이·weight). 실패 되돌림은 거꾸로다. 선택 layer 번호는 편집 모드(TN6) 몫이다.
 - **TN2d2a3 세부**(개정 48 — UE `ALandscape::CreateLayer`·`OnLayerCreatedInternal`·`GenerateUniqueLayerName`·`DeleteLayer`(`L/Private/LandscapeEditLayers.cpp:8871·8899·8970·8244`), Strata SO1(ee0a994d4 — 40.13절)):
-  - 함수. `CanCreateTerrainEditLayer(World&, terrain, TypeId kind, const TerrainSettings&)`(거부 값만 — 로그 없음), `CreateTerrainEditLayer(World&, terrain, TypeId kind, Name name, const TerrainSettings&, TerrainChangeSink&)` → 새 layer GUID, `DeleteTerrainEditLayer(World&, terrain, guid, TerrainChangeSink&)` → `Result<void>`(늘 바뀐다). Delete 질의(`CanDeleteTerrainEditLayer`)는 TN2d2a2에 있다.
+  - 함수. `CanCreateTerrainEditLayer(World&, terrain, TypeId kind, const TerrainSettings&)`(거부 값만 — 로그 없음), `CreateTerrainEditLayer(World&, terrain, TypeId kind, const Optional<Name>& name, const TerrainSettings&, TerrainChangeSink&)` → 새 layer GUID, `DeleteTerrainEditLayer(World&, terrain, guid, TerrainChangeSink&)` → `Result<void>`(늘 바뀐다). Delete 질의(`CanDeleteTerrainEditLayer`)는 TN2d2a2에 있다.
   - **sink 구조 함수.** `TerrainChangeSink`의 가상 함수 둘이고 기본 구현은 기록하지 않는다(`TerrainTools` `Private/Edit/TerrainChangeSink.cpp`):
     - `CreateSubobject(World&, ObjectHandle outer, TypeId type, StringView name)` → `Result<ObjectHandle>`. 기본은 World Registry 생성(`ConstructionContext::Create` + `CreateDeclaredSubobjects` + `Commit` — 형이 선언한 subobject도 같은 생성에서 만든다. Strata SO1 리뷰 반영 bf1570e9b의 `NewSubobjectRecorded`와 같은 결과, 개정 49). 에디터 sink(TN2d4)는 `NewSubobjectRecorded`다. 돌려준 handle은 강한 참조로 쥐지 않는다(World Registry에서 Outer는 Inner를 살리지 않는다). 조작이 같은 게임 스레드 안에서 바로 `editLayers`에 잇거나 없앤다.
     - `DestroySubobjects(World&, Span<const ObjectHandle>)` → `Result<void>`. 기본은 객체마다 `ObjectRegistry::Discard`다(이름이 바로 풀리고 `CollectInners`·이름 찾기에서 빠진다 — SO1의 기록 삭제와 같은 결과). 에디터 sink는 `DestroySubobjectsRecorded`다.

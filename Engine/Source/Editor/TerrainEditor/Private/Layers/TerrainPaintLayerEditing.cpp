@@ -75,15 +75,17 @@ TerrainPaintLayerEditing::TerrainPaintLayerEditing(TerrainToolTarget& target,
                                                    TerrainEditorWorldService& service,
                                                    editor::EditorAssetSession* assets,
                                                    const editor::EditorLevelSession* levels,
-                                                   Calls&& calls) noexcept
+                                                   TerrainEditRunner::Calls&& calls) noexcept
     : target_(target), document_(document), preferences_(preferences), assets_(assets),
-      levels_(levels), materialLayers_(target, service), calls_(Move(calls)) {
+      levels_(levels), materialLayers_(target, service),
+      runner_(target, {.failed = &TerrainLayerFailedText, .busy = &TerrainLayerBusyText},
+              Move(calls)) {
 }
 
 // --- 명령
 
 bool TerrainPaintLayerEditing::Add() noexcept {
-    if (!Begin()) {
+    if (!runner_.Begin()) {
         return false;
     }
 
@@ -99,16 +101,17 @@ bool TerrainPaintLayerEditing::Add() noexcept {
         return AddTerrainTargetLayers(target_.GetWorld(), Owner(),
                                       Span<const TerrainCreateTargetLayer>(&layer, 1));
     };
-    const bool changed = Run(LayerAddTitle, TerrainToolTransaction::Edit::CreateLambda(edit));
+    const bool changed =
+        runner_.Run(LayerAddTitle, TerrainToolTransaction::Edit::CreateLambda(edit));
     if (changed) {
         target_.SetPaintLayer(added);
     }
 
-    return End(changed);
+    return runner_.End(changed);
 }
 
 bool TerrainPaintLayerEditing::AddFromMaterials() noexcept {
-    if (!Begin()) {
+    if (!runner_.Begin()) {
         return false;
     }
 
@@ -122,21 +125,22 @@ bool TerrainPaintLayerEditing::AddFromMaterials() noexcept {
     }
 
     if (!collected) {
-        return End(Fail(LayerMaterialsTitle, collected.Error(), TerrainLayerFailedText()));
+        return runner_.End(runner_.Fail(LayerMaterialsTitle, collected.Error()));
     }
 
     if (layers.IsEmpty()) {
-        return End(Refuse(TerrainNoMaterialLayersText()));
+        return runner_.End(runner_.Refuse(TerrainNoMaterialLayersText()));
     }
 
     const auto edit = [&](TerrainChangeSink&) noexcept {
         return AddTerrainTargetLayers(target_.GetWorld(), Owner(), layers.View());
     };
-    return End(Run(LayerMaterialsTitle, TerrainToolTransaction::Edit::CreateLambda(edit)));
+    return runner_.End(
+        runner_.Run(LayerMaterialsTitle, TerrainToolTransaction::Edit::CreateLambda(edit)));
 }
 
 bool TerrainPaintLayerEditing::AutoFill(const TerrainAutoFillOptions& options) noexcept {
-    if (!Begin()) {
+    if (!runner_.Begin()) {
         return false;
     }
 
@@ -145,7 +149,7 @@ bool TerrainPaintLayerEditing::AutoFill(const TerrainAutoFillOptions& options) n
                                    ? ReadFolder(folder)
                                    : Result<void>::Failure(ErrorCode::NotReady);
     if (!found) {
-        return End(Fail(LayerAutoFillTitle, found.Error(), TerrainLayerFailedText()));
+        return runner_.End(runner_.Fail(LayerAutoFillTitle, found.Error()));
     }
 
     // 에셋을 만드는 동안 색인을 빌리지 않도록 먼저 모은다.
@@ -163,7 +167,7 @@ bool TerrainPaintLayerEditing::AutoFill(const TerrainAutoFillOptions& options) n
         if (auto kept =
                 layers.TryPushBack({.layer = layer.layerName, .layerInfo = layer.layerInfo});
             !kept) {
-            return End(Fail(LayerAutoFillTitle, kept.Error(), TerrainLayerFailedText()));
+            return runner_.End(runner_.Fail(LayerAutoFillTitle, kept.Error()));
         }
     }
 
@@ -183,7 +187,7 @@ bool TerrainPaintLayerEditing::AutoFill(const TerrainAutoFillOptions& options) n
 
         if (auto kept = changes.TryPushBack({.layer = layer.layer, .layerInfo = layerInfo});
             !kept) {
-            return End(Fail(LayerAutoFillTitle, kept.Error(), TerrainLayerFailedText()));
+            return runner_.End(runner_.Fail(LayerAutoFillTitle, kept.Error()));
         }
     }
 
@@ -218,36 +222,35 @@ bool TerrainPaintLayerEditing::AutoFill(const TerrainAutoFillOptions& options) n
 
             return Result<void>::Success();
         };
-        if (!Run(LayerAutoFillTitle, TerrainToolTransaction::Edit::CreateLambda(edit))) {
-            return End(false);
+        if (!runner_.Run(LayerAutoFillTitle, TerrainToolTransaction::Edit::CreateLambda(edit))) {
+            return runner_.End(false);
         }
     }
 
     if (hasFailed) {
-        (void)Refuse(TerrainAutoFillPartialText());
+        (void)runner_.Refuse(TerrainAutoFillPartialText());
     } else if (changes.IsEmpty()) {
-        notice_ = TerrainEditNotice{.kind = ui::NoticeKind::Info,
-                                    .message = layers.IsEmpty()
-                                                   ? TerrainAutoFillAssignedText()
-                                                   : TerrainAutoFillNothingText(folder.View())};
+        runner_.Note(ui::NoticeKind::Info, layers.IsEmpty()
+                                               ? TerrainAutoFillAssignedText()
+                                               : TerrainAutoFillNothingText(folder.View()));
     }
 
-    return End(changed);
+    return runner_.End(changed);
 }
 
 bool TerrainPaintLayerEditing::Rename(Name layer, StringView newName) noexcept {
-    if (!Begin()) {
+    if (!runner_.Begin()) {
         return false;
     }
 
     World& world = target_.GetWorld();
     auto refusal = CheckTerrainTargetLayerName(world, Owner(), newName, layer);
     if (!refusal) {
-        return End(Fail(LayerRenameTitle, refusal.Error(), TerrainLayerFailedText()));
+        return runner_.End(runner_.Fail(LayerRenameTitle, refusal.Error()));
     }
 
     if (refusal.Value() != TerrainTargetLayerRefusal::None) {
-        return End(Refuse(TerrainTargetLayerRefusalText(refusal.Value())));
+        return runner_.End(runner_.Refuse(TerrainTargetLayerRefusalText(refusal.Value())));
     }
 
     const bool isCurrent =
@@ -266,30 +269,31 @@ bool TerrainPaintLayerEditing::Rename(Name layer, StringView newName) noexcept {
         changed = done && done.Value();
         return LayerDone(done);
     };
-    changed = Run(LayerRenameTitle, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
+    changed =
+        runner_.Run(LayerRenameTitle, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
     if (changed && isCurrent) {
         target_.SetPaintLayer(renamed);
     }
 
-    return End(changed);
+    return runner_.End(changed);
 }
 
 bool TerrainPaintLayerEditing::Fill(Name layer) noexcept {
-    return Begin() && End(RunWeights(LayerFillTitle, layer, true));
+    return runner_.Begin() && runner_.End(RunWeights(LayerFillTitle, layer, true));
 }
 
 bool TerrainPaintLayerEditing::Clear(Name layer) noexcept {
-    if (!Begin()) {
+    if (!runner_.Begin()) {
         return false;
     }
 
     StringBuilder<LayerTitleBytes> title(TerrainAllocator());
     AppendClearTitle(title);
-    return End(RunWeights(title.View(), layer, false));
+    return runner_.End(RunWeights(title.View(), layer, false));
 }
 
 bool TerrainPaintLayerEditing::Assign(Name layer, const AssetId& layerInfo) noexcept {
-    if (!Begin()) {
+    if (!runner_.Begin()) {
         return false;
     }
 
@@ -302,33 +306,33 @@ bool TerrainPaintLayerEditing::Assign(Name layer, const AssetId& layerInfo) noex
                                   .IsNamed(layerInfo, name.View())
                             : Result<bool>::Failure(read.Error());
         if (!isNamed) {
-            return End(Fail(LayerAssignTitle, isNamed.Error(), TerrainLayerFailedText()));
+            return runner_.End(runner_.Fail(LayerAssignTitle, isNamed.Error()));
         }
 
         if (!isNamed.Value()) {
-            return End(Refuse(TerrainLayerInfoMismatchText()));
+            return runner_.End(runner_.Refuse(TerrainLayerInfoMismatchText()));
         }
     }
 
-    return End(RunAssign(LayerAssignTitle, layer, layerInfo));
+    return runner_.End(RunAssign(LayerAssignTitle, layer, layerInfo));
 }
 
 bool TerrainPaintLayerEditing::ClearHeights() noexcept {
-    return Begin() && End(RunClear(TerrainEditLayerClearTargets::Heightmap));
+    return runner_.Begin() && runner_.End(RunClear(TerrainEditLayerClearTargets::Heightmap));
 }
 
 bool TerrainPaintLayerEditing::ClearHoles() noexcept {
-    return Begin() && End(RunClear(TerrainEditLayerClearTargets::Visibility));
+    return runner_.Begin() && runner_.End(RunClear(TerrainEditLayerClearTargets::Visibility));
 }
 
 bool TerrainPaintLayerEditing::SetSubtractive(Name layer, bool isSubtractive) noexcept {
-    if (!Begin()) {
+    if (!runner_.Begin()) {
         return false;
     }
 
     const TerrainInfoLayer* found = Find(layer);
     if (const TerrainEditBlock block = InfoBlock(found, false); block != TerrainEditBlock::None) {
-        return End(Refuse(TerrainEditBlockText(block)));
+        return runner_.End(runner_.Refuse(TerrainEditBlockText(block)));
     }
 
     const AssetId layerInfo = found->layerInfo;
@@ -339,8 +343,9 @@ bool TerrainPaintLayerEditing::SetSubtractive(Name layer, bool isSubtractive) no
         changed = done && done.Value();
         return LayerDone(done);
     };
-    return End(Run(LayerSubtractiveTitle, TerrainToolTransaction::Edit::CreateLambda(edit)) &&
-               changed);
+    return runner_.End(
+        runner_.Run(LayerSubtractiveTitle, TerrainToolTransaction::Edit::CreateLambda(edit)) &&
+        changed);
 }
 
 bool TerrainPaintLayerEditing::SetOrder(TerrainTargetLayerOrder order, bool isDescending,
@@ -348,7 +353,7 @@ bool TerrainPaintLayerEditing::SetOrder(TerrainTargetLayerOrder order, bool isDe
     // shown은 보통 목록이 가진 값의 뷰다. Begin이 목록을 새로 만들 수 있으므로 먼저 옮겨 담는다.
     Array<Name> shownNames(TerrainAllocator());
     const Result<void> copied = shownNames.TryAppend(shown);
-    if (!Begin()) {
+    if (!runner_.Begin()) {
         return false;
     }
 
@@ -362,8 +367,8 @@ bool TerrainPaintLayerEditing::SetOrder(TerrainTargetLayerOrder order, bool isDe
         ready = ordering.names.TryAppend(shownNames);
     }
 
-    return End(ready ? RunOrdering(LayerOrderTitle, ordering)
-                     : Fail(LayerOrderTitle, ready.Error(), TerrainLayerFailedText()));
+    return runner_.End(ready ? RunOrdering(LayerOrderTitle, ordering)
+                             : runner_.Fail(LayerOrderTitle, ready.Error()));
 }
 
 bool TerrainPaintLayerEditing::MoveLayer(Name layer, Name target, Span<const Name> shown) noexcept {
@@ -374,7 +379,7 @@ bool TerrainPaintLayerEditing::MoveLayer(Name layer, Name target, Span<const Nam
 
     Array<Name> shownNames(TerrainAllocator());
     const Result<void> copied = shownNames.TryAppend(shown);
-    if (!Begin()) {
+    if (!runner_.Begin()) {
         return false;
     }
 
@@ -387,27 +392,28 @@ bool TerrainPaintLayerEditing::MoveLayer(Name layer, Name target, Span<const Nam
         ready = TerrainLayerOrdering::Move(shownNames.View(), layer, target, ordering.names);
     }
 
-    return End(ready ? RunOrdering(LayerMoveTitle, ordering)
-                     : Fail(LayerMoveTitle, ready.Error(), TerrainLayerFailedText()));
+    return runner_.End(ready ? RunOrdering(LayerMoveTitle, ordering)
+                             : runner_.Fail(LayerMoveTitle, ready.Error()));
 }
 
 AssetId TerrainPaintLayerEditing::CreateLayerInfo(Name layer) noexcept {
-    return Begin() ? RunCreateInfo(layer, StringView()) : AssetId{};
+    return runner_.Begin() ? RunCreateInfo(layer, StringView()) : AssetId{};
 }
 
 AssetId TerrainPaintLayerEditing::CreateLayerInfoAt(Name layer, StringView path) noexcept {
-    return Begin() ? RunCreateInfo(layer, path) : AssetId{};
+    return runner_.Begin() ? RunCreateInfo(layer, path) : AssetId{};
 }
 
 bool TerrainPaintLayerEditing::Remove(Name layer) noexcept {
-    if (!Begin()) {
+    if (!runner_.Begin()) {
         return false;
     }
 
     const auto edit = [&](TerrainChangeSink& sink) noexcept {
         return RemoveTerrainTargetLayer(target_.GetWorld(), Owner(), layer, sink);
     };
-    return End(Run(LayerRemoveTitle, TerrainToolTransaction::Edit::CreateLambda(edit)));
+    return runner_.End(
+        runner_.Run(LayerRemoveTitle, TerrainToolTransaction::Edit::CreateLambda(edit)));
 }
 
 // --- 읽기
@@ -531,51 +537,15 @@ Result<void> TerrainPaintLayerEditing::ReadName(Name name, String& out) const no
 
 // --- Transaction
 
-bool TerrainPaintLayerEditing::Begin() noexcept {
-    notice_ = {};
-    if (const TerrainEditBlock block = calls_.begin.Execute(); block != TerrainEditBlock::None) {
-        return End(Refuse(TerrainEditBlockText(block)));
-    }
-
-    // 에셋을 만들기 전에 본다. 그러지 않으면 넣지 못한 에셋이 남는다.
-    if (target_.History().IsOpen()) {
-        return End(Refuse(TerrainLayerBusyText()));
-    }
-
-    if (!target_.HasOwner()) {
-        return End(Refuse(TerrainEditBlockText(
-            target_.Info() != nullptr ? TerrainEditBlock::NoOwner : TerrainEditBlock::NoTerrain)));
-    }
-
-    return true;
-}
-
-bool TerrainPaintLayerEditing::End(bool changed) noexcept {
-    calls_.end.Execute();
-    return changed;
-}
-
-bool TerrainPaintLayerEditing::Run(StringView title,
-                                   const TerrainToolTransaction::Edit& edit) noexcept {
-    TerrainToolTransaction transaction(target_, title);
-    if (auto done = transaction.Run(edit); !done) {
-        transaction.Cancel();
-        return Fail(title, done.Error(), TerrainLayerFailedText());
-    }
-
-    transaction.Close();
-    return true;
-}
-
 bool TerrainPaintLayerEditing::RunAssign(StringView title, Name layer,
                                          const AssetId& layerInfo) noexcept {
     auto refusal = CheckTerrainTargetLayerInfo(target_.GetWorld(), Owner(), layer, layerInfo);
     if (!refusal) {
-        return Fail(title, refusal.Error(), TerrainLayerFailedText());
+        return runner_.Fail(title, refusal.Error());
     }
 
     if (refusal.Value() != TerrainTargetLayerRefusal::None) {
-        return Refuse(TerrainTargetLayerRefusalText(refusal.Value()));
+        return runner_.Refuse(TerrainTargetLayerRefusalText(refusal.Value()));
     }
 
     bool changed = false;
@@ -585,7 +555,7 @@ bool TerrainPaintLayerEditing::RunAssign(StringView title, Name layer,
         changed = assigned && assigned.Value();
         return LayerDone(assigned);
     };
-    return Run(title, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
+    return runner_.Run(title, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
 }
 
 AssetId TerrainPaintLayerEditing::RunCreateInfo(Name layer, StringView path) noexcept {
@@ -609,18 +579,19 @@ AssetId TerrainPaintLayerEditing::RunCreateInfo(Name layer, StringView path) noe
     };
     auto created = ready ? create() : Result<AssetId>::Failure(ready.Error());
     if (!created) {
-        (void)End(Fail(LayerCreateInfoTitle, created.Error(), TerrainLayerInfoFailedText()));
+        (void)runner_.End(
+            runner_.Fail(LayerCreateInfoTitle, created.Error(), TerrainLayerInfoFailedText()));
         return {};
     }
 
     const bool assigned = RunAssign(LayerCreateInfoTitle, layer, created.Value());
-    return End(assigned) ? created.Value() : AssetId{};
+    return runner_.End(assigned) ? created.Value() : AssetId{};
 }
 
 bool TerrainPaintLayerEditing::RunClear(TerrainEditLayerClearTargets targets) noexcept {
     if (const TerrainEditBlock block = TerrainLayerBlock(target_);
         block != TerrainEditBlock::None) {
-        return Refuse(TerrainEditBlockText(block));
+        return runner_.Refuse(TerrainEditBlockText(block));
     }
 
     StringBuilder<LayerTitleBytes> title(TerrainAllocator());
@@ -632,7 +603,7 @@ bool TerrainPaintLayerEditing::RunClear(TerrainEditLayerClearTargets targets) no
         changed = cleared && cleared.Value();
         return LayerDone(cleared);
     };
-    return Run(title.View(), TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
+    return runner_.Run(title.View(), TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
 }
 
 void TerrainPaintLayerEditing::AppendClearTitle(StringBuilderBase& out) const noexcept {
@@ -655,18 +626,18 @@ bool TerrainPaintLayerEditing::RunOrdering(StringView title,
         changed = done && done.Value();
         return LayerDone(done);
     };
-    return Run(title, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
+    return runner_.Run(title, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
 }
 
 bool TerrainPaintLayerEditing::RunWeights(StringView title, Name layer, bool isFill) noexcept {
     const TerrainInfoLayer* found = Find(layer);
     if (found == nullptr) {
-        return Fail(title, ErrorCode::NotFound, TerrainLayerFailedText());
+        return runner_.Fail(title, ErrorCode::NotFound);
     }
 
     const TerrainEditBlock block = isFill ? FillBlock(layer) : ClearBlock(layer);
     if (block != TerrainEditBlock::None) {
-        return Refuse(TerrainEditBlockText(block));
+        return runner_.Refuse(TerrainEditBlockText(block));
     }
 
     const AssetId layerInfo = found->layerInfo;
@@ -680,19 +651,7 @@ bool TerrainPaintLayerEditing::RunWeights(StringView title, Name layer, bool isF
         changed = written && written.Value();
         return LayerDone(written);
     };
-    return Run(title, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
-}
-
-bool TerrainPaintLayerEditing::Refuse(Text&& message) noexcept {
-    notice_ = TerrainEditNotice{.kind = ui::NoticeKind::Warning, .message = Move(message)};
-    return false;
-}
-
-bool TerrainPaintLayerEditing::Fail(StringView what, ErrorCode error, Text&& message) noexcept {
-    Log::Error(LogTerrainEditor, "\"{Title}\" failed and changed nothing: {Error}", what,
-               ErrorCodeName(error));
-    notice_ = TerrainEditNotice{.kind = ui::NoticeKind::Error, .message = Move(message)};
-    return false;
+    return runner_.Run(title, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
 }
 
 } // namespace rocks

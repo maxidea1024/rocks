@@ -3,6 +3,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../EditLayers/TerrainEditLayerEditing.h"
+
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
@@ -208,6 +210,11 @@ void TerrainEditMode::OnPressLost(editor::EditorViewportView& view) noexcept {
 }
 
 void TerrainEditMode::FinishPress() noexcept {
+    // 켜다가 실패했으면 없다.
+    if (editLayers_ != nullptr) {
+        (void)editLayers_->EndAlpha();
+    }
+
     if (press_ == Press::None) {
         return;
     }
@@ -285,7 +292,9 @@ bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
 }
 
 bool TerrainEditMode::CancelCurrent() noexcept {
-    if (IsChanging() || press_ == Press::Blocked) {
+    if (IsDraggingLayerAlpha()) {
+        editLayers_->CancelAlpha();
+    } else if (IsChanging() || press_ == Press::Blocked) {
         CancelPress();
     } else if (pickedFlatten_) {
         EndFlattenPick(false);

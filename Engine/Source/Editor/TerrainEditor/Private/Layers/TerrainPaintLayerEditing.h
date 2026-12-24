@@ -6,7 +6,7 @@
 
 #include "../Mode/TerrainEditBlock.h"
 #include "../Mode/TerrainEditNotice.h"
-#include "../Tools/TerrainToolTransaction.h"
+#include "../Mode/TerrainEditRunner.h"
 #include "TerrainAutoFillOptions.h"
 #include "TerrainMaterialLayers.h"
 
@@ -58,20 +58,12 @@ class EditorLevelSession;
 // 수명: 빌린 것이 모두 더 오래 산다. 게임 스레드 전용이다.
 class TerrainPaintLayerEditing final {
 public:
-    // 명령을 시작하고 끝내는 쪽(편집 모드)이다.
-    struct Calls {
-        // 하던 누름을 끝낸다. 결과는 지금 편집할 수 없는 까닭이다. None이 아니면 명령은 그 까닭을
-        // 알리고 아무 일도 하지 않는다.
-        Delegate<TerrainEditBlock()> begin;
-        // 명령이 끝났다. 화면을 다시 그린다.
-        Delegate<void()> end;
-    };
-
     // assets와 levels는 null일 수 있다(시험). 그러면 layer info를 만들거나 찾는 명령이 실패한다.
     TerrainPaintLayerEditing(TerrainToolTarget& target, const TerrainToolDocument& document,
                              const TerrainToolPreferences& preferences,
                              TerrainEditorWorldService& service, editor::EditorAssetSession* assets,
-                             const editor::EditorLevelSession* levels, Calls&& calls) noexcept;
+                             const editor::EditorLevelSession* levels,
+                             TerrainEditRunner::Calls&& calls) noexcept;
 
     TerrainPaintLayerEditing(const TerrainPaintLayerEditing&) = delete;
     TerrainPaintLayerEditing& operator=(const TerrainPaintLayerEditing&) = delete;
@@ -134,19 +126,13 @@ public:
 
     // 마지막 명령을 하지 못한 까닭이다.
     const Optional<TerrainEditNotice>& Notice() const noexcept {
-        return notice_;
+        return runner_.Notice();
     }
     void ForgetNotice() noexcept {
-        notice_ = {};
+        runner_.ForgetNotice();
     }
 
 private:
-    // 명령 하나의 시작이다. 할 수 없으면 거짓이고 까닭이 Notice에 남는다.
-    bool Begin() noexcept;
-    // 명령을 끝내고 changed를 그대로 돌려준다.
-    bool End(bool changed) noexcept;
-    // edit를 Transaction 하나로 한다. 실패하면 되돌리고 알린다.
-    bool Run(StringView title, const TerrainToolTransaction::Edit& edit) noexcept;
     // layer의 layer info를 바꾸는 Transaction이다.
     bool RunAssign(StringView title, Name layer, const AssetId& layerInfo) noexcept;
     // 새 에셋을 만들어 layer에 넣는다. path가 비면 정한 폴더의 첫 빈 이름이다.
@@ -159,10 +145,6 @@ private:
     bool RunOrdering(StringView title, const TerrainTargetLayerOrdering& ordering) noexcept;
     // 고른 edit layer에서 layer를 채우거나 비운다.
     bool RunWeights(StringView title, Name layer, bool isFill) noexcept;
-
-    // 하지 못했다고 알리고 거짓을 돌려준다.
-    bool Refuse(Text&& message) noexcept;
-    bool Fail(StringView what, ErrorCode error, Text&& message) noexcept;
 
     // 대상 지형의 주인이다. 없으면 null이다.
     ObjectHandle Owner() const noexcept;
@@ -185,8 +167,7 @@ private:
     editor::EditorAssetSession* assets_;
     const editor::EditorLevelSession* levels_;
     TerrainMaterialLayers materialLayers_;
-    Calls calls_;
-    Optional<TerrainEditNotice> notice_;
+    TerrainEditRunner runner_;
 };
 
 } // namespace rocks

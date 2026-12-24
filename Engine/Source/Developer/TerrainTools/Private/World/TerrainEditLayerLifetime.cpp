@@ -224,6 +224,19 @@ Result<Name> TerrainLayerOpsUniqueLayerName(World& world, const TerrainLayerOpsS
     return Result<Name>::Failure(ErrorCode::InvalidArgument);
 }
 
+// 만든 객체 layer의 종류가 정한 이름으로 새 layer의 이름을 짓는다.
+Result<Name> TerrainLayerOpsDefaultName(World& world, const TerrainLayerOpsStack& stack,
+                                        NamePool& names, ObjectHandle layer) noexcept {
+    auto text = world.With<TerrainEditLayer>(
+        layer, [](TerrainEditLayer& value) noexcept { return value.DefaultName(); });
+    if (!text) {
+        return Result<Name>::Failure(text.Error());
+    }
+
+    auto name = names.TryIntern(text.Value());
+    return name ? TerrainLayerOpsUniqueLayerName(world, stack, names, name.Value()) : Move(name);
+}
+
 // 중립 항목이다(높이 32768·평면 없음 — Create).
 Result<TerrainEditLayerData> TerrainLayerOpsNeutralEntry(const Guid& layer,
                                                          usize vertexCount) noexcept {
@@ -272,8 +285,8 @@ CanCreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId kind,
     return TerrainLayerOpsCreateRefusal(world, stack, kind, settings, kindCount);
 }
 
-Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId kind, Name name,
-                                    const TerrainSettings& settings,
+Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId kind,
+                                    const Optional<Name>& name, const TerrainSettings& settings,
                                     TerrainChangeSink& sink) noexcept {
     constexpr StringView operation("create");
     TerrainLayerOpsStack stack;
@@ -298,7 +311,7 @@ Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId k
                                            refusal.Value(), kindCount);
     }
 
-    // 편집 원천은 EditObjects를 거치지 않으므로 편집 진입을 직접 본다.
+    // 편집 소스는 EditObjects를 거치지 않으므로 편집 진입을 직접 본다.
     if (auto entered = world.Objects().CheckEditEntry(world.Access()); !entered) {
         return Result<Guid>::Failure(entered.Error());
     }
@@ -374,10 +387,16 @@ Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId k
             (void)components.TryPushBack(edit.ComponentAt(index));
         }
 
-        auto layerName = TerrainLayerOpsUniqueLayerName(world, stack, *names, name);
-        if (!layerName) {
-            return Result<Guid>::Failure(TerrainLayerOpsFailed(
-                stack.terrainGuid, operation, "name the new edit layer", layerName.Error()));
+        // 이름을 받지 않았으면 객체를 만든 뒤에 그 종류에게 묻는다.
+        Optional<Name> chosen;
+        if (name) {
+            auto layerName = TerrainLayerOpsUniqueLayerName(world, stack, *names, *name);
+            if (!layerName) {
+                return Result<Guid>::Failure(TerrainLayerOpsFailed(
+                    stack.terrainGuid, operation, "name the new edit layer", layerName.Error()));
+            }
+
+            chosen = layerName.Value();
         }
 
         String objectName(TerrainAllocator());
@@ -398,15 +417,26 @@ Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId k
         }
 
         created = made.Value();
+        if (!chosen) {
+            auto layerName = TerrainLayerOpsDefaultName(world, stack, *names, created);
+            if (layerName) {
+                chosen = layerName.Value();
+            } else {
+                failure = TerrainLayerOpsFailed(stack.terrainGuid, operation,
+                                                "name the new edit layer", layerName.Error());
+            }
+        }
+
         // 첫 값은 편집 밖 직접 쓰기다(아직 어디에도 이어지지 않았다 — UE도 생성 뒤 SetName).
-        const Name chosen = layerName.Value();
-        auto set = world.With<TerrainEditLayer>(created, [&](TerrainEditLayer& value) noexcept {
-            value.guid = layer;
-            value.name = chosen;
-        });
-        if (!set) {
-            failure = TerrainLayerOpsFailed(stack.terrainGuid, operation,
-                                            "set up the new edit layer object", set.Error());
+        if (chosen) {
+            auto set = world.With<TerrainEditLayer>(created, [&](TerrainEditLayer& value) noexcept {
+                value.guid = layer;
+                value.name = *chosen;
+            });
+            if (!set) {
+                failure = TerrainLayerOpsFailed(stack.terrainGuid, operation,
+                                                "set up the new edit layer object", set.Error());
+            }
         }
 
         for (usize index = 0; failure == ErrorCode::None && index < edit.ComponentCount();

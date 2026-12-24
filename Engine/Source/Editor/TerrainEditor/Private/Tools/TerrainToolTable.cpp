@@ -103,6 +103,28 @@ Optional<TerrainPaintTool> TerrainPaintToolOf(TerrainToolKind kind) noexcept {
     }
 }
 
+Optional<TerrainToolTargetType> TerrainTargetTypeOf(TerrainToolKind kind) noexcept {
+    if (IsTerrainMaskTool(kind)) {
+        return {};
+    }
+
+    switch (TerrainToolModeOf(kind)) {
+    case TerrainToolMode::Manage:
+        break;
+    case TerrainToolMode::Sculpt:
+        return kind == TerrainToolKind::Visibility ? TerrainToolTargetType::Visibility
+                                                   : TerrainToolTargetType::Heightmap;
+    case TerrainToolMode::Paint:
+        return TerrainToolTargetType::Weightmap;
+    }
+
+    return {};
+}
+
+bool AffectsTerrainEditLayers(TerrainToolKind kind) noexcept {
+    return kind == TerrainToolKind::ImportExport || TerrainTargetTypeOf(kind).HasValue();
+}
+
 Span<const TerrainBrushKind> TerrainBrushesOf(TerrainToolKind kind) noexcept {
     const Span<const TerrainBrushKind> every(ToolTableBrushes);
     switch (kind) {

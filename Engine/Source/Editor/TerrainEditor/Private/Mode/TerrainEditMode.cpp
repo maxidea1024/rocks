@@ -6,6 +6,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../EditLayers/TerrainEditLayerEditing.h"
 #include "../Layers/TerrainLayerList.h"
 #include "../Layers/TerrainNewLayerEditing.h"
 #include "../Layers/TerrainPaintLayerEditing.h"
@@ -195,6 +196,10 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         return made;
     }
 
+    if (auto made = MakeEditLayers(services); !made) {
+        return made;
+    }
+
     auto stroke = UniquePtr<TerrainToolStroke>::TryMake(allocator_, *target_);
     if (!stroke) {
         return Result<void>::Failure(stroke.Error());
@@ -352,6 +357,7 @@ void TerrainEditMode::Stop() noexcept {
     layerList_.Reset();
     newLayers_.Reset();
     layers_.Reset();
+    editLayers_.Reset();
     importGizmo_.Reset();
     region_.Reset();
     mirror_.Reset();
@@ -519,6 +525,10 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     regionFile_.Forget();
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
+    if (const Optional<TerrainToolTargetType> type = TerrainTargetTypeOf(kind); type) {
+        layerTarget_ = *type;
+    }
+
     if (kind == TerrainToolKind::Mirror && MirrorPoint() == Optional<Vec2d>(Vec2d())) {
         PlaceMirrorPoint();
     } else if (kind == TerrainToolKind::CopyPaste) {
@@ -916,6 +926,7 @@ void TerrainEditMode::OnTransactionEvent(const editor::TransactionEvent& event) 
         event.kind == editor::TransactionEventKind::Finalized) {
         stroke_->OnTransactionEnded(event.id);
         brush_->OnTransactionEnded(event.id);
+        editLayers_->OnTransactionEnded(event.id);
     }
 
     // 되돌린 가져오기를 했다고 보이지 않는다.

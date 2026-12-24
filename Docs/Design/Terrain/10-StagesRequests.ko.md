@@ -19,7 +19,7 @@
 | TN6 | 편집 모드 틀(TNR11 — Strata 장 먼저), `TerrainEditMode`, `TerrainEditor` 패널 뼈대, Manage: New·Import(높이)·Select·Add·Delete, 붓 표시·보기 모드(TNR5). 둘로 나눈다: TN6a 편집 표시(붓·선택·mask·보기 모드 — 7.8절), TN6b 모드·패널·Manage 도구·보기 메뉴 | TN4, TNR11, TNR5, ST9b | 실제 UI 경로로 새 지형 만들기·저장·다시 열기(self-test·snapshot) |
 | TN7 | Sculpt 도구 12개(합성 읽기·Flatten eyedropper 포함)·붓 7종·단축키, 기존 지형 가져오기 변환(8.8절) | TN6, ST9c(gizmo가 쓰는 Copy/Paste·Mirror·가져오기 변환만) | 도구별 UE 식 대조 시험, 실제 UI 경로 |
 | TN8 | (8.10절, TN8a–TN8e로 나눈다) Paint 도구·TargetLayers 패널과 칠 layer 썸네일(7.9.7절 — 그리기는 Strata ST8b2)·Create Layer Info 화면·칠 제한·layer 가져오기·내보내기. `TerrainLayerInfo` 새 에셋 만들기 hook(새 layer info 기본)과 `layerName` 태그 hook(2.6절 TN2a 세부) | TN7, TN5 | 칠 시험·화면 |
-| TN9 | EditLayersStack 패널·메뉴(UE 항목 — 7.5절) | TN8 | 조작마다 undo 시험·화면 |
+| TN9 | (8.11절, TN9a–TN9c로 나눈다) EditLayersStack 패널·메뉴(UE 항목 — 7.5절), 종류를 고르는 창, 도구가 만드는 layer | TN8 | 조작마다 undo 시험·화면 |
 | TN10 | spline 데이터·래스터·Splines 도구·텍스트 복사·붙이기·`EditorApplySpline`(메시 생성은 CM6 뒤 TN10b) | TN9, ST9c | 래스터 UE 식 대조·화면 |
 | TN11 | grass type·grass map(TNR10)과 그 쿠킹·배치(component 분할)·수명·`SetGrassEnabled` | TN5, TN12, CM6, TNR10 | 결정적 배치 시험·화면 |
 | TN12 | 쿠킹: 렌더 데이터·충돌·가장자리 일치(9.3절 — LOD 그룹 포함)·대상별 빼기·증분 키·저장 압축 측정(TND17). 충돌 쿠킹 형상(`CookHeightfieldShape`)은 소스 높이·칸 재질이 바뀌면 다시 굽거나 떼야 한다(형식만 맞으면 소스와 대조 없이 복원된다 — 물리 12.11절). CR22 뒤 TN12b: region 공간 로드·격자 크기 바꾸기·편집 영역·spline 메시 Actor | TN3, TN4, TNR13, (TN12b) CR22·CM6 | 쿠킹 결정성·쿠킹 게임에서 같은 결과(1.1절 4 — grass는 TN11 뒤) |

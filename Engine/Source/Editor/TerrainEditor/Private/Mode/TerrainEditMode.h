@@ -40,6 +40,7 @@
 #include "TerrainEditChoice.h"
 #include "TerrainEditNotice.h"
 #include "TerrainEditPrompter.h"
+#include "TerrainEditRunner.h"
 #include "TerrainViewMemory.h"
 
 #include <Base/Guid.h>
@@ -60,6 +61,7 @@
 #include <EditorViewport/EditorViewportNavigation.h>
 #include <EditorViewport/Modes/EditorMode.h>
 #include <EditorViewport/Modes/EditorModeToken.h>
+#include <Terrain/EditLayers/TerrainToolTargetType.h>
 #include <Terrain/TerrainSizing.h>
 #include <TerrainEditor/Tools/TerrainLayerFileSet.h>
 #include <TerrainEditor/Tools/TerrainToolDocument.h>
@@ -74,6 +76,7 @@
 
 namespace rocks {
 
+class TerrainEditLayerEditing;
 class TerrainEditorWorldService;
 class TerrainLayerList;
 class TerrainNewLayerEditing;
@@ -160,6 +163,27 @@ public:
 
     // 지금 도구를 쓸 수 없는 까닭이다.
     TerrainEditBlock Block() const noexcept;
+
+    // --- edit layer(8.11.2절)
+
+    // 도구가 고치는 edit layer다. 고른 것이 없거나 사라졌으면 맨 아래 layer고, 지형이나 주인이
+    // 없으면 null이다.
+    Guid EditLayer() const noexcept;
+    // 도구가 고칠 edit layer를 고른다. 하던 누름은 먼저 끝낸다. undo에 남지 않는다.
+    void SetEditLayer(const Guid& layer) noexcept;
+    // edit layer를 바꾸는 명령이다.
+    TerrainEditLayerEditing& EditLayers() noexcept {
+        return *editLayers_;
+    }
+    // 지금 도구가 고치는 대상이다. 알파와 Clear가 다룬다. Manage 탭과 Mask에서는 앞 도구의
+    // 대상이다.
+    TerrainToolTargetType LayerTargetType() const noexcept {
+        return layerTarget_;
+    }
+    // 지금 도구가 고른 edit layer에 쓰는지다.
+    bool AffectsEditLayers() const noexcept {
+        return AffectsTerrainEditLayers(kind_);
+    }
 
     // 칠할 layer의 이름이다. 지형에 칠할 layer가 없으면 빈 이름이다.
     Name PaintLayer() const noexcept;
@@ -532,6 +556,9 @@ private:
     Result<void> Listen() noexcept;
     // 칠 layer 목록의 명령을 만든다.
     Result<void> MakePaintLayers(const editor::PanelServices& services) noexcept;
+    Result<void> MakeEditLayers(const editor::PanelServices& services) noexcept;
+    // 패널의 명령을 시작하고 끝낼 때 하는 일이다.
+    TerrainEditRunner::Calls MakeRunnerCalls() noexcept;
     void Stop() noexcept;
     // 명령 목록을 만든다. 셸 명령이 없으면 키 없이 간다(Warning).
     void BuildCommands(const editor::PanelServices& services) noexcept;
@@ -669,11 +696,13 @@ private:
     // 대상 지형에서 고른 component를 out에 담는다(먼저 비운다). 실패하면 Warning을 남기고 거짓이다.
     bool ReadSelectedComponents(Array<ObjectHandle>& out) const noexcept;
 
-    // 누름이 값을 바꾸는 중인지다. 이 동안 대상과 붓을 다시 맞추지 않는다.
+    // 누름이나 패널의 끌기가 값을 바꾸는 중인지다. 이 동안 대상과 붓을 다시 맞추지 않는다.
     bool IsChanging() const noexcept {
         return press_ == Press::Stroke || press_ == Press::Brush || press_ == Press::Sizing ||
-               press_ == Press::Border || press_ == Press::Ramp;
+               press_ == Press::Border || press_ == Press::Ramp || IsDraggingLayerAlpha();
     }
+    // 패널에서 edit layer의 알파를 끄는 중인지다.
+    bool IsDraggingLayerAlpha() const noexcept;
     // 누르는 동안 도구를 쓸 수 없게 되었는지다.
     bool IsPressStopped() const noexcept;
     // Sculpt 도구의 값을 바꾼다. now와 같으면 아무 일도 없다.
@@ -828,7 +857,7 @@ private:
     void DragSizing(const Vec2d& pixel) noexcept;
     void CancelSizing() noexcept;
 
-    // 하던 누름을 마지막으로 받은 값으로 끝낸다. 뗄 때까지의 입력은 버린다.
+    // 하던 누름과 패널에서 끌던 알파를 마지막으로 받은 값으로 끝낸다. 뗄 때까지의 입력은 버린다.
     void FinishPress() noexcept;
     void CancelPress() noexcept;
 
@@ -879,6 +908,7 @@ private:
     UniquePtr<TerrainMirrorTool> mirror_;
     UniquePtr<TerrainRegionGizmo> region_;
     UniquePtr<TerrainImportGizmo> importGizmo_;
+    UniquePtr<TerrainEditLayerEditing> editLayers_;
     UniquePtr<TerrainPaintLayerEditing> layers_;
     // layers_의 폴더를 빌린다.
     UniquePtr<TerrainNewLayerEditing> newLayers_;
@@ -899,6 +929,7 @@ private:
     TerrainAddTool add_;
     TerrainDeleteTool delete_;
     TerrainToolKind kind_ = TerrainToolKind::Select;
+    TerrainToolTargetType layerTarget_ = TerrainToolTargetType::Heightmap;
     // 탭마다 마지막에 쓴 도구다. 모드를 껐다 켜도 남는다.
     TerrainToolKind remembered_[TerrainToolModeCount] = {
         TerrainToolKind::Select, TerrainToolKind::Sculpt, TerrainToolKind::Paint};
