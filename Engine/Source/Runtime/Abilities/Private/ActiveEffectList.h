@@ -206,9 +206,10 @@ private:
 
     // 주기 효과를 한 번 실행한다. 크기를 셈하지 못하면 건너뛴다.
     void ExecutePeriodic(ActiveEffect& effect) noexcept;
-    // 셈한 변경을 바탕값에 하고 Executed를 알린다(4.2절).
-    void Execute(const SharedPtr<EffectSpecState>& spec,
-                 const AbilityEffectHandle& effect) noexcept;
+    // 셈한 변경을 바탕값에 하고 연출 신호와 Executed를 보낸다(4.2절). 오류: 할당 실패. 그때는 한
+    // 일이 없다.
+    Result<void> Execute(const SharedPtr<EffectSpecState>& spec,
+                         const AbilityEffectHandle& effect) noexcept;
 
     // 바뀐 태그와 수치를 다시 세고 알린다. 실패하면 Error를 남기고 다음에 다시 센다.
     void Settle() noexcept;

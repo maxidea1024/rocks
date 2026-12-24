@@ -111,7 +111,9 @@ uint32 AbilitySystemComponent::RemapRegenerationHandles(ActorRegenerationRemap r
                                                         void* user) noexcept {
     const uint32 changed = RemapRegenerationHandle(ownerActor_, remap, user) +
                            RemapRegenerationHandle(avatarActor_, remap, user) +
-                           (state_ ? state_->Effects().RemapHandles(remap, user) : 0);
+                           (state_ ? state_->Effects().RemapHandles(remap, user) +
+                                         state_->Cues().RemapHandles(remap, user)
+                                   : 0);
     return changed + GameplayTasksComponent::RemapRegenerationHandles(remap, user);
 }
 
@@ -493,6 +495,66 @@ Result<AbilityWatchHandle> AbilitySystemComponent::WatchEffects(EffectWatcher&& 
     return state_
                ? state_->EffectWatches().Add(detail::AbilitySystemState::AnyEffect, Move(function))
                : Result<AbilityWatchHandle>::Failure(ErrorCode::NotReady);
+}
+
+// --- 연출 신호 ---
+
+Result<void> AbilitySystemComponent::CheckCueUse(tags::TagId tag) const noexcept {
+    return state_ && GetWorld().GetSubsystem<AbilityWorldSubsystem>() == nullptr
+               ? Result<void>::Failure(ErrorCode::NotReady)
+               : CheckTagUse(tag);
+}
+
+AbilityCueParameters AbilitySystemComponent::MakeCueParameters() const noexcept {
+    AbilityCueParameters parameters;
+    parameters.instigator = OwnerActor();
+    parameters.causer = AvatarActor();
+    return parameters;
+}
+
+Result<void> AbilitySystemComponent::ExecuteCue(tags::TagId tag,
+                                                const AbilityCueParameters& parameters) noexcept {
+    if (auto checked = CheckCueUse(tag); !checked) {
+        return checked;
+    }
+
+    state_->Cues().Execute(tag, parameters);
+    return Result<void>::Success();
+}
+
+Result<AbilityCueHandle>
+AbilitySystemComponent::AddCue(tags::TagId tag, const AbilityCueParameters& parameters) noexcept {
+    using Added = Result<AbilityCueHandle>;
+    if (auto checked = CheckCueUse(tag); !checked) {
+        return Added::Failure(checked.Error());
+    }
+
+    const auto serial = state_->Cues().Add(tag, parameters);
+    if (!serial) {
+        return Added::Failure(serial.Error());
+    }
+
+    // 태그가 바뀌었다고 알리는 동안 컴포넌트가 떠날 수 있다.
+    const AbilityCueHandle handle{Handle(), serial.Value()};
+    state_->Flush();
+    return Added::Success(handle);
+}
+
+Result<void> AbilitySystemComponent::RemoveCue(const AbilityCueHandle& cue) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!(cue.component == Handle())) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto removed = state_->Cues().Remove(cue.serial); !removed) {
+        return removed;
+    }
+
+    state_->Flush();
+    return Result<void>::Success();
 }
 
 } // namespace rocks

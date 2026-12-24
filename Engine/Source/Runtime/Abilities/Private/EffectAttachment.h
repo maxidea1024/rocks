@@ -16,14 +16,15 @@ namespace rocks::detail {
 class AbilitySystemState;
 
 // 붙은 효과의 적용 값 하나가 대상에 준 것이다(Docs/Design/Abilities 4.3절): 살아 있는 변경, 태그,
-// 그리고 크기가 읽는 수치에 건 끈. 효과가 쌓이면 적용 값이 바뀌므로 새로 만들어 넣고 앞의 것을
-// 뺀다.
+// 켜 둔 연출 신호, 그리고 크기가 읽는 수치에 건 끈. 효과가 쌓이면 적용 값이 바뀌므로 새로 만들어
+// 넣고 앞의 것을 뺀다.
 //
 // 사용 예:
 //   if (auto given = next->Give(previous); !given) { return given; }   // 실패하면 그대로다
 //   previous->Take();
 //
-// 계약: 없애기 전에 Take나 Release를 부른다. 수치는 dirty로 적기만 하므로 부른 쪽이 다시 센다.
+// 계약: 없애기 전에 Take나 Release를 부른다. 수치는 dirty로 적기만 하므로 부른 쪽이 다시 센다. 연출
+// 신호도 세기만 하므로 부른 쪽이 AbilityCueList의 Start와 Finish로 보낸다.
 class EffectAttachment final : public IAttributeDependent {
 public:
     // spec은 target에 맞춰 잡고 셈한 것이다.
@@ -84,6 +85,9 @@ private:
     };
 
     Result<void> GiveTags() noexcept;
+    Result<void> GiveCues() noexcept;
+    // 켠 신호를 모두 끈다. Give가 가운데서 실패했으면 켠 만큼이다.
+    void TakeCues() noexcept;
     // 아직 붙이지 않은 변경 가운데 크기를 아는 것을 붙인다.
     Result<void> GiveModifiers(const EffectAttachment* before) noexcept;
     // 크기가 읽는 수치 가운데 아직 걸지 않은 것에 끈을 건다.
@@ -99,6 +103,8 @@ private:
     Array<Given> given_;
     // 준 태그의 수다. Give가 가운데서 실패하면 준 만큼만 되돌린다.
     usize givenTags_ = 0;
+    // 켠 신호 태그의 수다. 신호 목록의 차례대로 센다.
+    usize givenCues_ = 0;
     // 끈을 건 수치다. spec_이 잡아 두어 이 객체보다 오래 산다.
     Array<AttributeNode*> reads_;
     SharedPtr<const EffectContributionSource> source_;

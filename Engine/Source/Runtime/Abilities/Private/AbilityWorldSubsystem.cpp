@@ -95,6 +95,21 @@ Result<void> AbilityWorldSubsystem::BindManager(AssetManager& manager) noexcept 
     return templates_->BindManager(manager);
 }
 
+Result<void> AbilityWorldSubsystem::SetCueSink(IAbilityCueSink& sink) noexcept {
+    if (state_->cueSink != nullptr && state_->cueSink != &sink) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    state_->cueSink = &sink;
+    return Result<void>::Success();
+}
+
+void AbilityWorldSubsystem::ClearCueSink(const IAbilityCueSink& sink) noexcept {
+    if (state_ && state_->cueSink == &sink) {
+        state_->cueSink = nullptr;
+    }
+}
+
 void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
     (void)context;
     const double limit = world.Clock().GameTimeSeconds();

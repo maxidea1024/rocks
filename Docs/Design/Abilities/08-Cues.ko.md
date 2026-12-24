@@ -18,18 +18,25 @@ AB6의 범위다. 신호의 타입, 효과의 `cues` 칸, 보내는 길(8.2·8.3
 | `Removed` | 떨어졌을 때 |
 
 - 효과의 `cues` 항목은 `{TagIdSet tags, AttributeRef magnitude, float minLevel, float maxLevel}`이다. 크기를 0–1로 바꿔 함께 보낸다.
-- 코드가 직접 보낼 수 있다: `ExecuteCue(tag, parameters)`, `AddCue(tag, parameters) → AbilityCueHandle`, `RemoveCue(handle)`. 이 쪽에만 보이는 `ExecuteLocalCue`가 따로 있다.
-- 효과가 붙은 동안의 신호는 세어서 켠다. 두 효과가 같은 신호를 주면 하나가 끝나도 `Removed`가 오지 않는다. UE는 태그 수로 같은 일을 한다.
+- 코드가 직접 보낼 수 있다: `ExecuteCue(tag, parameters)`, `AddCue(tag, parameters) → AbilityCueHandle`, `RemoveCue(handle)`. 앞의 둘에 넣을 기본값은 `MakeCueParameters()`가 만든다. 이 쪽에만 보이는 `ExecuteLocalCue`는 복제와 함께 AB9에서 더한다.
+- 효과가 붙은 동안의 신호는 세어서 켠다. 두 효과가 같은 신호를 주면 하나가 끝나도 `Removed`가 오지 않는다. 마지막 것이 끝날 때 한 번 온다. UE는 끝날 때마다 `Removed`를 보내고, 받는 Actor가 태그가 아직 있는지 보고 넘긴다. 결과는 같고, 받는 쪽마다 그 검사를 두지 않아도 된다.
+- 신호가 켜져 있는 동안 대상은 그 태그를 갖는다. 효과가 준 몫으로 세므로 코드의 `RemoveLooseTag`로 빠지지 않는다. UE와 같다.
+- 켜고 끄는 때: 붙거나 쌓이거나 억제가 풀리면 `Started`·`Active`, 지우거나 억제되면 끈다. 억제된 채 붙은 효과는 보내지 않는다. 일부만 빼면 그대로다. 에셋을 고친 뒤 쌓여 신호가 바뀌었으면 없어진 것의 `Removed`를 먼저 보내고 새 것을 켠다. 새 것은 `suppressStackCues`여도 보인다.
+- 컴포넌트가 World를 떠나면 켜져 있던 신호마다 `Removed`를 보낸다. 딸린 값은 비었다.
+- 적용이 가운데서 실패하면 아무 신호도 보내지 않는다.
 - 같은 신호가 쌓일 때마다 다시 오는 것이 기본이고, `suppressStackCues`면 처음 한 번이다.
 
-`AbilityCueParameters`는 정규화한 크기, 원래 크기, 효과 문맥, 맞은 신호 태그와 원래 태그, 원본·대상의 태그, 위치, 방향, 일으킨 Actor와 물건, 원본 객체, 표면 머티리얼, 효과·능력 레벨, 붙일 컴포넌트다.
+`AbilityCueParameters`는 정규화한 크기, 원래 크기, 효과 레벨, 일으킨 Actor와 물건, 원본 객체, 붙일 컴포넌트, 위치, 방향, 표면의 물리 재질이다. 능력 레벨은 AB4에서 더한다.
+
+- 정규화한 크기는 효과 레벨을 `EffectCue`의 범위로 바꾼 것이다. 원래 크기는 `magnitude`의 수치를 바꾸는 변경의 합이다. `Executed`는 hook이 고치고 막은 뒤 실제로 한 크기를 더하고, 나머지는 지금 듣는 변경의 크기를 더한다.
+- 위치와 방향은 문맥의 맞은 자리에서, 없으면 시작점에서 온다. 둘 다 없으면 비었고 대상의 자리를 쓴다.
 
 ## 8.3 보내는 길
 
-`Abilities`는 `IAbilityCueSink`만 안다. `HandleCue(world, target, tag, event, parameters)` 하나다. `AbilityCues` 모듈의 World Subsystem `AbilityCueSubsystem`이 자신을 등록한다. 없으면 신호는 사라진다. 전용 서버에서는 정상이라 로그가 없다. 게임 World인데 없으면 처음 한 번 Verbose다.
+`Abilities`는 `IAbilityCueSink`만 안다. 함수는 `HandleCue(world, notice)` 하나다. `AbilityCueNotice`는 종류, 태그, 컴포넌트와 그 몸 Actor, `AbilityCueParameters`이고, 효과가 보낸 것이면 그 문맥과 원본·대상의 태그가 더 있다. 부르는 동안만 유효하다. `AbilityCues` 모듈의 World Subsystem `AbilityCueSubsystem`이 `AbilityWorldSubsystem::SetCueSink`로 자신을 등록한다. World마다 하나이고, 둘째는 `AlreadyExists`다. 없으면 신호는 사라진다. 전용 서버에서는 정상이므로 Debug 로그 한 번뿐이다.
 
 - 몸 Actor가 `IAbilityCueReceiver`를 구현하면 먼저 받는다. 처리했다고 답하면 에셋을 찾지 않는다.
-- 규칙 안에서 신호를 보내도 게임 상태를 바꿀 수 없다. 재생은 그 프레임의 LateUpdate에 모아서 한다. 그래서 되돌리는 예측이 연출을 두 번 내지 않게 10장이 이 자리에서 거른다.
+- 신호는 효과를 적용하고 지우는 가운데, 게임 코드의 알림보다 먼저 보낸다. 그래서 알림이 그 효과를 지우거나 또 쌓아도 켜고 끄는 차례가 뒤집히지 않는다. 받는 쪽은 게임 상태를 바꿀 수 없고, 수치는 아직 다시 세지 않았을 수 있다. 재생은 그 프레임의 LateUpdate에 모아서 한다. 그래서 되돌리는 예측이 연출을 두 번 내지 않게 10장이 이 자리에서 거른다.
 
 ## 8.4 `AbilityCue` 에셋
 

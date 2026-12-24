@@ -14,6 +14,7 @@ namespace rocks {
 
 class AbilityTemplateSet;
 class AssetManager;
+class IAbilityCueSink;
 
 namespace detail {
 class AbilityTemplateStore;
@@ -65,6 +66,15 @@ public:
     // 에셋을 읽을 곳을 정한다. 엔진의 World에서는 부르지 않아도 엔진의 것을 쓴다. manager는
     // World보다 오래 살아야 한다. 오류: 이미 다른 것이면 AlreadyExists.
     Result<void> BindManager(AssetManager& manager) noexcept;
+
+    // --- 연출 신호 ---
+
+    // 연출 신호를 받을 곳을 정한다(Docs/Design/Abilities 8.3절). sink는 ClearCueSink를 부를 때까지
+    // 산다. 오류: 이미 다른 것이 받으면 AlreadyExists.
+    Result<void> SetCueSink(IAbilityCueSink& sink) noexcept;
+
+    // sink가 더는 받지 않는다. 받던 것이 아니면 아무 일도 하지 않는다.
+    void ClearCueSink(const IAbilityCueSink& sink) noexcept;
 
     // 이 모듈의 안쪽이다. 컴포넌트가 함께 쥔다.
     const SharedPtr<detail::AbilityWorldState>& State() const noexcept {

@@ -40,6 +40,11 @@ uint32 CountMissing(const EffectSpecState& spec) noexcept {
     return count;
 }
 
+void ReportSkippedExecution(const EffectSpecState& spec, ErrorCode error) noexcept {
+    Log::Error(LogAbilities, "Ability Effect ({Asset}) skips one execution: {Error}",
+               spec.Effect().name, ErrorCodeName(error));
+}
+
 } // namespace
 
 // --- 수명 ---
@@ -243,7 +248,10 @@ Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) n
     AbilityEffectApplied applied;
     applied.outcome = AbilityEffectOutcome::Executed;
     applied.skippedModifiers = CountMissing(*spec);
-    Execute(spec, {});
+    if (auto executed = Execute(spec, {}); !executed) {
+        return Applied::Failure(executed.Error());
+    }
+
     RaiseApplied(spec, nullptr);
     return Applied::Success(applied);
 }
@@ -401,6 +409,8 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     }
 
     // 여기부터는 실패하지 않는다.
+    const SharedPtr<EffectSpecState> before =
+        isNew ? SharedPtr<EffectSpecState>{} : effect.attachment->Spec();
     effect.attachment = Move(attachment.Value());
     effect.released = effect.released || !effect.inhibited;
     StartTimers(effect, slots.Value(), timing.Value(), isNew);
@@ -414,6 +424,14 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     applied.outcome = AbilityEffectOutcome::Attached;
     applied.skippedModifiers = CountMissing(*spec);
     applied.effect = HandleOf(effect);
+    if (!effect.inhibited) {
+        // 신호는 게임 코드를 부르기 전에 보낸다. 그래서 켜고 끄는 차례가 뒤집히지 않는다.
+        if (before) {
+            owner_.Cues().Finish(*before);
+        }
+
+        owner_.Cues().Start(*spec, isNew || !spec->Effect().suppressStackCues);
+    }
 
     // 아래에서 부르는 게임 코드가 이 효과를 지우거나 또 쌓을 수 있다. Lock이 있어 자리는 남는다.
     Settle();
@@ -626,6 +644,7 @@ void ActiveEffectList::RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reas
     ReleaseSlots(effect);
     if (!effect.inhibited) {
         effect.attachment->Take();
+        owner_.Cues().Finish(effect.Spec());
     }
 
     Settle();
@@ -752,6 +771,7 @@ Result<void> ActiveEffectList::SetInhibited(uint64 serial, bool inhibited) noexc
     if (inhibited) {
         effect.attachment->Take();
         effect.inhibited = true;
+        owner_.Cues().Finish(effect.Spec());
     } else {
         if (auto captured = effect.Spec().RecaptureMissing(owner_); !captured) {
             return captured;
@@ -777,6 +797,7 @@ Result<void> ActiveEffectList::SetInhibited(uint64 serial, bool inhibited) noexc
         }
 
         effect.released = true;
+        owner_.Cues().Start(effect.Spec(), true);
     }
 
     Settle();
@@ -840,20 +861,30 @@ void ActiveEffectList::ExecutePeriodic(ActiveEffect& effect) noexcept {
     }
 
     if (!prepared) {
-        Log::Error(LogAbilities, "Ability Effect ({Asset}) skips one execution: {Error}",
-                   spec->Effect().name, ErrorCodeName(prepared.Error()));
+        ReportSkippedExecution(*spec, prepared.Error());
         return;
     }
 
     // 셈하지 못하면 이번만 건너뛴다. 까닭은 로그에 있다.
-    if (effect.attachment->Recalculate()) {
-        Execute(spec, HandleOf(effect));
+    if (!effect.attachment->Recalculate()) {
+        return;
+    }
+
+    if (auto executed = Execute(spec, HandleOf(effect)); !executed) {
+        ReportSkippedExecution(*spec, executed.Error());
     }
 }
 
-void ActiveEffectList::Execute(const SharedPtr<EffectSpecState>& spec,
-                               const AbilityEffectHandle& effect) noexcept {
+Result<void> ActiveEffectList::Execute(const SharedPtr<EffectSpecState>& spec,
+                                       const AbilityEffectHandle& effect) noexcept {
     const AbilityEffectTemplate& data = spec->Effect();
+    // 변경마다 실제로 한 크기다. 신호가 쓴다.
+    Array<float> applied(*allocator_);
+    if (auto sized = applied.TryResize(data.modifiers.Size()); !sized) {
+        return sized;
+    }
+
+    bool executed = false;
     const AbilityEffectContext& context = spec->context;
     const AttributeCause cause{data.asset, effect, context.instigator, context.causer,
                                context.sourceComponent};
@@ -880,7 +911,15 @@ void ActiveEffectList::Execute(const SharedPtr<EffectSpecState>& spec,
                                      .context = context,
                                      .level = spec->level,
                                      .stacks = spec->stackCount};
-        (void)attributes.Execute(execution, cause, others);
+        if (attributes.Execute(execution, cause, others)) {
+            applied[index] = execution.magnitude;
+            executed = true;
+        }
+    }
+
+    // 게임 코드가 컴포넌트를 World에서 뺐으면 보일 몸이 없다.
+    if (!closing_ && (executed || data.modifiers.IsEmpty() || !data.cueNeedsModifier)) {
+        owner_.Cues().Execute(*spec, applied.View());
     }
 
     // 변경을 모두 한 뒤에 한 번 알린다.
@@ -892,6 +931,8 @@ void ActiveEffectList::Execute(const SharedPtr<EffectSpecState>& spec,
         event.kind = AbilityEffectEventKind::ExecutedOnTarget;
         source->NotifyEffect(event);
     }
+
+    return Result<void>::Success();
 }
 
 // --- 알림 ---

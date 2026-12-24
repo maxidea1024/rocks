@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Abilities/AbilityCueHandle.h>
+#include <Abilities/AbilityCueParameters.h>
 #include <Abilities/AbilityEffectApplied.h>
 #include <Abilities/AbilityEffectContext.h>
 #include <Abilities/AbilityEffectEvent.h>
@@ -310,6 +312,34 @@ public:
     // InvalidArgument, 할당 실패.
     Result<AbilityWatchHandle> WatchEffects(EffectWatcher&& function) noexcept;
 
+    // --- 연출 신호 ---
+
+    // 이 컴포넌트가 신호를 보낼 때의 값이다. 일으킨 Actor와 옮긴 Actor는 MakeEffectContext와 같다.
+    AbilityCueParameters MakeCueParameters() const noexcept;
+
+    // 연출 신호를 한 번 보낸다(UE ExecuteGameplayCue — Docs/Design/Abilities 8.2절). 게임 결과는
+    // 바뀌지 않는다. 오류: 등록되기 전이거나 World에 AbilityWorldSubsystem이 없으면 NotReady, 태그
+    // 사전이 없는 World면 Unsupported, 사전에 없는 태그면 InvalidArgument.
+    //
+    // 사용 예:
+    //   (void)abilities.ExecuteCue(swing, abilities.MakeCueParameters());
+    Result<void> ExecuteCue(tags::TagId tag, const AbilityCueParameters& parameters = {}) noexcept;
+
+    // 이어지는 신호를 켠다(UE AddGameplayCue). 켜 둔 동안 이 컴포넌트는 tag를 갖는다. 같은 태그를
+    // 여럿이 켰으면 마지막 것을 끌 때 신호가 끝난다. 오류: ExecuteCue의 것과, 태그의 수가 넘치면
+    // Overflow, 할당 실패.
+    //
+    // 사용 예:
+    //   auto cue = abilities.AddCue(shield, abilities.MakeCueParameters());
+    //   ...
+    //   (void)abilities.RemoveCue(cue.Value());
+    Result<AbilityCueHandle> AddCue(tags::TagId tag,
+                                    const AbilityCueParameters& parameters = {}) noexcept;
+
+    // AddCue로 켠 신호를 끈다. 오류: 등록되기 전이면 NotReady, 이미 껐거나 다른 컴포넌트의 것이면
+    // NotFound.
+    Result<void> RemoveCue(const AbilityCueHandle& cue) noexcept;
+
     // --- IAbilitySystemOwner ---
 
     ObjectHandle AbilitySystemHandle() const noexcept override {
@@ -329,6 +359,7 @@ private:
 
     // 태그 함수의 공통 검사다.
     Result<void> CheckTagUse(tags::TagId tag) const noexcept;
+    Result<void> CheckCueUse(tags::TagId tag) const noexcept;
     ObjectHandle LiveActor(ObjectHandle actor) const noexcept;
     // 이 컴포넌트에 붙어 있는 효과다. 없으면 null이다.
     const detail::ActiveEffect* FindEffect(const AbilityEffectHandle& effect) const noexcept;

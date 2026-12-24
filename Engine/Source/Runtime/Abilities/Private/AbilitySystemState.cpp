@@ -12,8 +12,8 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
                                        const SharedPtr<AbilityWorldState>& world,
                                        Allocator& allocator) noexcept
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
-      tagWatches_(allocator), effectWatches_(allocator), effects_(*this, world, allocator),
-      startingEffects_(allocator) {
+      tagWatches_(allocator), effectWatches_(allocator), cues_(*this, world, allocator),
+      effects_(*this, world, allocator), startingEffects_(allocator) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }
@@ -143,6 +143,7 @@ void AbilitySystemState::Flush() noexcept {
 void AbilitySystemState::Close() noexcept {
     closed_ = true;
     effects_.Close();
+    cues_.Close();
     effectWatches_.Clear();
     attributeWatches_.Clear();
     tagWatches_.Clear();

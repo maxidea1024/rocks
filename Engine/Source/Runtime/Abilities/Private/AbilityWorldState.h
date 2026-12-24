@@ -6,7 +6,11 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 
-namespace rocks::detail {
+namespace rocks {
+
+class IAbilityCueSink;
+
+namespace detail {
 
 // World의 능력 컴포넌트들이 함께 쓰는 것이다. AbilityWorldSubsystem이 만들고 컴포넌트마다 쥔다.
 struct AbilityWorldState {
@@ -21,6 +25,11 @@ struct AbilityWorldState {
     Optional<double> itemTime;
     // 지금 하고 있는 적용과 고치기의 깊이다. 컴포넌트를 건너가며 불러도 이어 센다.
     uint32 depth = 0;
+    // 연출 신호를 받는 곳이다. 없으면 신호는 사라진다.
+    IAbilityCueSink* cueSink = nullptr;
+    // 받는 곳이 없다고 이미 알렸다.
+    bool reportedNoCueSink = false;
 };
 
-} // namespace rocks::detail
+} // namespace detail
+} // namespace rocks

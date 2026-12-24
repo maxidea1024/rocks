@@ -50,6 +50,33 @@ Result<void> EffectAttachment::GiveTags() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> EffectAttachment::GiveCues() noexcept {
+    for (const EffectCueTemplate& cue : spec_->Effect().cues) {
+        for (const tags::TagId tag : cue.tags.Tags()) {
+            if (auto added = target_.Cues().TryAdd(tag); !added) {
+                return added;
+            }
+
+            ++givenCues_;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void EffectAttachment::TakeCues() noexcept {
+    for (const EffectCueTemplate& cue : spec_->Effect().cues) {
+        for (const tags::TagId tag : cue.tags.Tags()) {
+            if (givenCues_ == 0) {
+                return;
+            }
+
+            target_.Cues().Remove(tag);
+            --givenCues_;
+        }
+    }
+}
+
 Result<void> EffectAttachment::Watch() noexcept {
     return spec_->ForEachModifierInput([this](AttributeNode& node) noexcept {
         if (reads_.Contains(&node)) {
@@ -107,6 +134,10 @@ Result<void> EffectAttachment::GiveModifiers(const EffectAttachment* before) noe
 
 Result<void> EffectAttachment::Give(const EffectAttachment* before) noexcept {
     auto given = GiveTags();
+    if (given) {
+        given = GiveCues();
+    }
+
     if (given && !spec_->Effect().HasPeriod() && !spec_->Effect().modifiers.IsEmpty()) {
         given = given_.TryResize(spec_->Effect().modifiers.Size());
         if (given && !source_) {
@@ -145,6 +176,7 @@ void EffectAttachment::Take() noexcept {
         (void)target_.Tags()->Remove(granted[givenTags_], TagGrant::Effect);
     }
 
+    TakeCues();
     Release();
 }
 

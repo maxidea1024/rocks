@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AbilityCueList.h"
 #include "AbilityWatchList.h"
 #include "ActiveEffectList.h"
 #include "AttributeTable.h"
@@ -62,6 +63,10 @@ public:
         return effects_;
     }
 
+    AbilityCueList& Cues() noexcept {
+        return cues_;
+    }
+
     // 컴포넌트가 시작할 때 걸 효과다.
     StartingEffectList& StartingEffects() noexcept {
         return startingEffects_;
@@ -121,6 +126,7 @@ private:
     AbilityWatchList<AttributeKey, AttributeChange> attributeWatches_;
     AbilityWatchList<TagWatchKey, TagCountChange> tagWatches_;
     AbilityWatchList<uint64, AbilityEffectEvent> effectWatches_;
+    AbilityCueList cues_;
     ActiveEffectList effects_;
     StartingEffectList startingEffects_;
     // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
