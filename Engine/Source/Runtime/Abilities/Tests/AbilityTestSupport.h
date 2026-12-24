@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Private/AbilitySystemAccess.h"
 #include "../Private/AbilitySystemState.h"
 
 #include <AbilitiesTestFixtures/TestVitalsSet.generated.h>

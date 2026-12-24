@@ -5,6 +5,14 @@
 
 namespace rocks::detail {
 
+namespace {
+
+bool IsNoDivisor(double value) noexcept {
+    return value > -AttributeAggregate::MinDivisor && value < AttributeAggregate::MinDivisor;
+}
+
+} // namespace
+
 float ApplyAttributeOp(AttributeOp op, float value, float magnitude) noexcept {
     switch (op) {
     case AttributeOp::Add:
@@ -14,7 +22,7 @@ float ApplyAttributeOp(AttributeOp op, float value, float magnitude) noexcept {
     case AttributeOp::MultiplyCompound:
         return value * magnitude;
     case AttributeOp::Divide:
-        return magnitude != 0.0f ? value / magnitude : value;
+        return IsNoDivisor(magnitude) ? value : value / magnitude;
     case AttributeOp::Override:
         return magnitude;
     }
@@ -70,7 +78,7 @@ usize AttributeAggregate::MostNegative(float base) const noexcept {
     float lowest = 0.0f;
     for (usize index = 0; index < entries_.Size(); ++index) {
         const Contribution& contribution = entries_[index].contribution;
-        if (!contribution.active || contribution.op == AttributeOp::Override) {
+        if (!contribution.active) {
             continue;
         }
 
@@ -92,7 +100,6 @@ bool AttributeAggregate::IsSkipped(const Contribution& contribution, usize index
     }
 
     return rule == AttributeStackRule::MostNegativeAndAllPositive && index != kept &&
-           contribution.op != AttributeOp::Override &&
            ApplyAttributeOp(contribution.op, base, contribution.magnitude) < base;
 }
 
@@ -154,7 +161,7 @@ AttributeAggregate::Evaluate(float base, AttributeStackRule rule) const noexcept
             continue;
         }
 
-        if (divide == 0.0) {
+        if (IsNoDivisor(divide)) {
             result.dividedByZero = true;
             divide = 1.0;
         }

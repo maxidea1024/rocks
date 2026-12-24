@@ -82,7 +82,9 @@ public:
     // 묶음을 만들어 붙인다. 살아 있는 효과가 이 묶음의 수치를 바꾸고 있었으면 바로 듣는다. 반환: 새
     // 묶음 객체. 오류: World에 등록되기 전이면 NotReady, AttributeSet의 파생이 아니거나 추상
     // 클래스면 InvalidArgument, 등록되지 않은 클래스면 NotFound, 같은 클래스나 그 기반·파생이 이미
-    // 있거나 같은 수치를 가진 묶음이 있으면 AlreadyExists, 묶음의 hook 안이면 Busy, 할당 실패.
+    // 있거나 같은 수치를 가진 묶음이 있으면 AlreadyExists, 묶음의 hook 안이면 Busy, 수치 필드가
+    // ReadOnly면 Unsupported, 묶음의 필드에 적지 못하면 DependencyFailed, 할당 실패. 실패하면 붙은
+    // 것이 없다.
     Result<ObjectHandle> AddAttributeSet(TypeId type) noexcept;
 
     template <class Set>

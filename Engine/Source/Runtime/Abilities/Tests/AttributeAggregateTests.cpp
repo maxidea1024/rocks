@@ -131,6 +131,16 @@ TEST(AttributeAggregate_DivideByZero) {
     CHECK(!aggregate.Evaluate(100.0f, AttributeStackRule::All).dividedByZero);
 }
 
+// 0.1과 0.9는 실수로 정확히 적지 못해 합이 0에 아주 가까운 수가 된다. 그것으로 나누지 않는다.
+TEST(AttributeAggregate_DivideByAlmostZero) {
+    SystemAllocator allocator;
+    AttributeAggregate aggregate(allocator);
+    Put(aggregate, AttributeOp::Divide, 0.1f);
+    Put(aggregate, AttributeOp::Divide, 0.9f);
+    const auto evaluated = aggregate.Evaluate(100.0f, AttributeStackRule::All);
+    CHECK(evaluated.dividedByZero && evaluated.value == 100.0f);
+}
+
 // 줄이는 변경은 가장 많이 줄이는 하나만 센다.
 TEST(AttributeAggregate_MostNegative) {
     SystemAllocator allocator;
@@ -150,6 +160,17 @@ TEST(AttributeAggregate_MostNegative) {
 
     // 줄이는지는 바탕값에 따라 다르다. 바탕값이 작으면 빼기가 가장 세다.
     CHECK(Slowest(aggregate, 100.0f) == 62.5f);
+}
+
+// 값을 줄이는 Override도 가장 많이 줄일 때만 듣는다.
+TEST(AttributeAggregate_MostNegativeOverride) {
+    SystemAllocator allocator;
+    AttributeAggregate aggregate(allocator);
+    Put(aggregate, AttributeOp::Override, 300.0f);
+    Put(aggregate, AttributeOp::Override, 100.0f);
+    CHECK(All(aggregate, 600.0f) == 300.0f && Slowest(aggregate, 600.0f) == 100.0f);
+    Put(aggregate, AttributeOp::Multiply, 0.0f);
+    CHECK(All(aggregate, 600.0f) == 300.0f && Slowest(aggregate, 600.0f) == 0.0f);
 }
 
 // 다른 단계의 변경이어도 바탕값에 혼자 셈해 견준다. 음수 바탕값은 곱해서 커질 수 있다.
@@ -172,6 +193,7 @@ TEST(AttributeOp_AppliesOnce) {
     CHECK(ApplyAttributeOp(AttributeOp::MultiplyCompound, 10.0f, 0.5f) == 5.0f);
     CHECK(ApplyAttributeOp(AttributeOp::Divide, 10.0f, 4.0f) == 2.5f);
     CHECK(ApplyAttributeOp(AttributeOp::Divide, 10.0f, 0.0f) == 10.0f);
+    CHECK(ApplyAttributeOp(AttributeOp::Divide, 10.0f, -1.0e-7f) == 10.0f);
     CHECK(ApplyAttributeOp(AttributeOp::Override, 10.0f, 3.0f) == 3.0f);
 }
 

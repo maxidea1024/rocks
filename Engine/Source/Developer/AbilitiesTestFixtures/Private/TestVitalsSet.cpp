@@ -8,7 +8,11 @@ namespace rocks::abilities_fixture {
 TestVitalsSet::~TestVitalsSet() noexcept = default;
 
 float TestVitalsSet::ClampBase(const AttributeKey& attribute, float value) const noexcept {
-    if (breaksBase && Is(attribute, mana)) {
+    if (clampBaseHook != nullptr) {
+        clampBaseHook(*this, attribute);
+    }
+
+    if ((breaksBase || value == BrokenMana) && Is(attribute, mana)) {
         return platform::PlatformMath::QuietNaN<float>();
     }
 

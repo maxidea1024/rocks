@@ -227,6 +227,55 @@ TEST(AttributeValue_HooksMayChangeOthers) {
     CHECK(logs.Took(0));
 }
 
+// 자르는 hook이 다른 수치로 넘긴 몫은, 자른 값이 그대로여도 바로 알린다.
+TEST(AttributeValue_ClampMayMoveTheExcess) {
+    VitalScene scene;
+    REQUIRE(scene.Ready());
+    TestVitalsSet& set = scene.Set();
+    set.hookData = &scene;
+    set.clampBaseHook = [](const TestVitalsSet& self, const AttributeKey& attribute) {
+        VitalScene& owner = *static_cast<VitalScene*>(self.hookData);
+        if (self.Is(attribute, self.health)) {
+            CHECK(self.AbilitySystem()->SetAttributeBase(owner.keys.mana, 80.0f));
+            CHECK(self.AbilitySystem()->AddLooseTag(owner.Tag("Team")));
+        }
+    };
+    uint32 attributeCalls = 0;
+    uint32 tagCalls = 0;
+    auto onMana = AbilitySystemComponent::AttributeWatcher::TryCreate(
+        scene.system, [&](const AttributeChange& change) noexcept {
+            ++attributeCalls;
+            CHECK(change.now == 80.0f);
+        });
+    auto onTeam = AbilitySystemComponent::TagWatcher::TryCreate(
+        scene.system, [&](const TagCountChange&) noexcept { ++tagCalls; });
+    REQUIRE(onMana && onTeam);
+    const auto mana = scene.Owner().WatchAttribute(scene.keys.mana, Move(onMana.Value()));
+    const auto team =
+        scene.Owner().WatchTag(scene.Tag("Team"), TagWatchKind::Count, Move(onTeam.Value()));
+    REQUIRE(mana && team);
+    // 체력은 이미 최대라 자른 값이 그대로다.
+    REQUIRE(scene.Owner().SetAttributeBase(scene.keys.health, 150.0f));
+    CHECK(scene.Now(scene.keys.health) == 100.0f && scene.Now(scene.keys.mana) == 80.0f);
+    CHECK(attributeCalls == 1 && tagCalls == 1 && set.currentChanges == 1);
+}
+
+// 지금 값이 바뀐 hook에서 다른 수치를 바꿔도 그 알림까지 모두 간다.
+TEST(AttributeValue_CurrentHookMayChangeOthers) {
+    VitalScene scene;
+    REQUIRE(scene.Ready());
+    TestVitalsSet& set = scene.Set();
+    set.hookData = &scene;
+    set.currentHook = [](TestVitalsSet& self, const AttributeKey& attribute, float, float now) {
+        VitalScene& owner = *static_cast<VitalScene*>(self.hookData);
+        if (self.Is(attribute, self.health)) {
+            CHECK(self.AbilitySystem()->SetAttributeBase(owner.keys.mana, now + 1.0f));
+        }
+    };
+    REQUIRE(scene.Owner().SetAttributeBase(scene.keys.health, 10.0f));
+    CHECK(scene.Now(scene.keys.mana) == 11.0f && set.currentChanges == 2);
+}
+
 // 끝없이 서로를 부르는 hook은 정한 깊이에서 멈춘다.
 TEST(AttributeValue_HookDepthIsLimited) {
     AbilityLogs logs;
@@ -263,12 +312,52 @@ TEST(AttributeValue_BusyWhileSolving) {
     CHECK(refused == ErrorCode::Busy && scene.Now(scene.keys.mana) == 20.0f);
 }
 
+// 세는 순서가 여러 컴포넌트에 걸치므로 다른 컴포넌트의 수치도 바꿀 수 없다. 다른 컴포넌트에 건
+// 태그는 다 센 뒤에 알린다.
+TEST(AttributeValue_OthersAreBusyWhileSolving) {
+    struct Probe {
+        VitalScene* scene = nullptr;
+        ObjectHandle other;
+        ErrorCode refused = ErrorCode::None;
+        uint32 tagCalls = 0;
+    };
+
+    VitalScene scene;
+    REQUIRE(scene.Ready());
+    Probe probe{&scene, scene.MakeWith<TestVitalsSet>()};
+    const AttributeKey mana = scene.keys.mana;
+    auto function = AbilitySystemComponent::TagWatcher::TryCreate(
+        scene.system, [&](const TagCountChange&) noexcept {
+            ++probe.tagCalls;
+            CHECK(scene.Now(mana) == 20.0f);
+            CHECK(scene.Abilities(probe.other).SetAttributeBase(mana, 3.0f));
+        });
+    REQUIRE(function);
+    const auto watch =
+        scene.Abilities(probe.other)
+            .WatchTag(scene.Tag("Team"), TagWatchKind::Presence, Move(function.Value()));
+    REQUIRE(watch);
+    TestVitalsSet& set = scene.Set();
+    set.hookData = &probe;
+    set.clampHook = [](const TestVitalsSet& self, const AttributeKey& attribute) {
+        Probe& seen = *static_cast<Probe*>(self.hookData);
+        AbilitySystemComponent& other = seen.scene->Abilities(seen.other);
+        const auto changed = other.SetAttributeBase(attribute, 1.0f);
+        seen.refused = changed ? ErrorCode::None : changed.Error();
+        CHECK(other.AddLooseTag(seen.scene->Tag("Team")) && seen.tagCalls == 0);
+    };
+    REQUIRE(scene.Owner().SetAttributeBase(mana, 20.0f));
+    CHECK(probe.refused == ErrorCode::Busy && probe.tagCalls == 1);
+    CHECK(scene.Now(mana) == 20.0f && scene.Current(probe.other, mana) == 3.0f);
+}
+
 // 할당이 실패하면 바탕값도 지금 값도 그대로다.
 TEST(AttributeValue_SetSurvivesAllocationFailure) {
     VitalScene scene;
     REQUIRE(scene.Ready());
     constexpr uint64 MaxAttempts = 64;
     bool finished = false;
+    uint32 failures = 0;
     float expected = 50.0f;
     for (uint64 attempt = 1; !finished && attempt < MaxAttempts; ++attempt) {
         const float next = expected - 1.0f;
@@ -276,13 +365,14 @@ TEST(AttributeValue_SetSurvivesAllocationFailure) {
         const auto changed = scene.Owner().SetAttributeBase(scene.keys.mana, next);
         finished = scene.memory.Attempts() < attempt;
         scene.memory.DisableFailure();
+        failures += changed ? 0u : 1u;
         expected = changed ? next : expected;
         CHECK(scene.Now(scene.keys.mana) == expected);
         CHECK(scene.Base(scene.component, scene.keys.mana) == expected);
         CHECK(scene.Set().mana.baseValue == expected);
     }
 
-    CHECK(finished);
+    CHECK(finished && failures > 0);
 }
 
 } // namespace attribute_value_tests_file

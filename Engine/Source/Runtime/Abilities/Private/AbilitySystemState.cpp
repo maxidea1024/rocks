@@ -51,8 +51,27 @@ bool AbilitySystemState::NotifyAttribute() noexcept {
     return true;
 }
 
+bool AbilitySystemState::DropNotifications() noexcept {
+    bool dropped = tags_.HasValue() && tags_.Value().DropChanges();
+    float old = 0.0f;
+    while (attributes_.PopChanged(old) != nullptr) {
+        dropped = true;
+    }
+
+    return dropped;
+}
+
 void AbilitySystemState::Flush() noexcept {
-    if (flushing_ || attributes_.IsInHook()) {
+    if (flushing_ || closed_) {
+        return;
+    }
+
+    if (AttributeSolver::IsSolving()) {
+        AttributeSolver::FlushLater(*this);
+        return;
+    }
+
+    if (attributes_.IsInHook()) {
         return;
     }
 
@@ -61,34 +80,27 @@ void AbilitySystemState::Flush() noexcept {
     const auto owner = component_.GetWorld().GetEntityId(component_.GetOwner());
     flushing_ = true;
     uint32 sent = 0;
-    while (NotifyTag() || NotifyAttribute()) {
+    while (sent < MaxNotifications && (NotifyTag() || NotifyAttribute())) {
         ++sent;
-        if (sent < MaxNotifications) {
-            continue;
-        }
+    }
 
+    if (sent == MaxNotifications && DropNotifications()) {
         Log::Error(LogAbilities,
                    "The watchers of actor {Owner} changed attributes or tags more "
                    "than {Limit} times in a row; the remaining notifications are dropped",
                    owner, MaxNotifications);
-        if (tags_.HasValue()) {
-            tags_.Value().DropChanges();
-        }
-
-        float old = 0.0f;
-        while (attributes_.PopChanged(old) != nullptr) {
-        }
     }
 
     flushing_ = false;
 }
 
 void AbilitySystemState::Close() noexcept {
+    closed_ = true;
     attributeWatches_.Clear();
     tagWatches_.Clear();
     attributes_.Close();
     if (tags_.HasValue()) {
-        tags_.Value().DropChanges();
+        (void)tags_.Value().DropChanges();
     }
 }
 

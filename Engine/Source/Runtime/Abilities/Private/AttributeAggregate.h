@@ -20,6 +20,10 @@ public:
     // 단계 수다(UE EGameplayModEvaluationChannel).
     static constexpr uint8 ChannelCount = 10;
 
+    // 이보다 0에 가까운 수로는 나누지 않는다. 0.1과 0.9처럼 실수로 정확히 적지 못하는 몫의 합이
+    // 0이 되지 않고 조금 남기 때문이다.
+    static constexpr double MinDivisor = 1.0e-6;
+
     struct Contribution {
         AttributeOp op = AttributeOp::Add;
         // 앞 단계의 결과가 다음 단계의 바탕값이다. ChannelCount보다 작다.
@@ -72,7 +76,8 @@ private:
     uint64 nextId_ = 1;
 };
 
-// 살아 있는 합산 없이 value에 변경 하나를 바로 한다(즉시 변경). 0으로 나누면 value 그대로다.
+// 살아 있는 합산 없이 value에 변경 하나를 바로 한다(즉시 변경). 0(MinDivisor보다 작은 수)으로
+// 나누면 value 그대로다.
 ROCKS_ABILITIES_API float ApplyAttributeOp(AttributeOp op, float value, float magnitude) noexcept;
 
 } // namespace rocks::detail

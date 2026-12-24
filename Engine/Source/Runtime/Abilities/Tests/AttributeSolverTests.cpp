@@ -147,6 +147,49 @@ TEST(AttributeSolver_CycleIsReportedOnce) {
     CHECK(scene.Current(component, keys.damage) == 12.0f && logs.Took(1, 0, "in a cycle"));
 }
 
+// 알린 고리와 의존이 겹쳐도 다른 고리면 따로 알린다.
+TEST(AttributeSolver_OverlappingCycleIsReported) {
+    AbilityLogs logs;
+    AbilityScene scene;
+    REQUIRE(scene.Ready());
+    const PowerKeys keys;
+    const ObjectHandle component = scene.MakeWith<TestPowerSet>();
+    AbilitySystemComponent& abilities = scene.Abilities(component);
+    ScaledLink forward;
+    ScaledLink back;
+    ScaledLink again;
+    REQUIRE(forward.Connect(scene, component, keys.attack, component, keys.damage, 2.0f));
+    REQUIRE(back.Connect(scene, component, keys.damage, component, keys.attack, 1.0f));
+    REQUIRE(abilities.SetAttributeBase(keys.attack, 3.0f) && logs.Took(1, 0, "in a cycle"));
+    REQUIRE(again.Connect(scene, component, keys.damage, component, keys.attack, 1.0f));
+    REQUIRE(abilities.SetAttributeBase(keys.attack, 4.0f));
+    CHECK(logs.Took(1, 0, "in a cycle"));
+    REQUIRE(abilities.SetAttributeBase(keys.attack, 5.0f) && logs.Took(0));
+    CHECK(scene.Current(component, keys.damage) == 10.0f);
+}
+
+// 고리에 든 의존도 고리 밖에서 읽는 값이 바뀌면 새로 셈한다.
+TEST(AttributeSolver_CycleStillReadsOutside) {
+    AbilityLogs logs;
+    AbilityScene scene;
+    REQUIRE(scene.Ready());
+    const PowerKeys keys;
+    const ObjectHandle component = scene.MakeWith<TestPowerSet>();
+    ScaledLink outside;
+    ScaledLink forward;
+    ScaledLink back;
+    // 힘 → 공격 → 피해 → 공격. outside와 back은 공격을, forward는 피해를 고친다.
+    REQUIRE(outside.Connect(scene, component, keys.strength, component, keys.attack, 1.0f));
+    REQUIRE(forward.Connect(scene, component, keys.attack, component, keys.damage, 1.0f));
+    REQUIRE(back.Connect(scene, component, keys.damage, component, keys.attack, 1.0f));
+    // forward가 힘도 읽게 해 고리로 들어가는 의존으로 만든다.
+    auto strength = scene.State(component).Attributes().FindOrAdd(keys.strength);
+    REQUIRE(strength && strength.Value()->dependents.TryInsert(&forward, 0));
+    REQUIRE(scene.Abilities(component).SetAttributeBase(keys.strength, 20.0f));
+    CHECK(logs.Took(1, 0, "in a cycle") && forward.refreshes == 1);
+    REQUIRE(strength.Value()->dependents.TryRemoveAt(0));
+}
+
 // 자기를 바로 읽는 수치도 고리다.
 TEST(AttributeSolver_SelfCycle) {
     AbilityLogs logs;
@@ -244,12 +287,14 @@ TEST(AttributeSolver_SurvivesAllocationFailure) {
             REQUIRE(table.Settle());
         }
 
-        // 필드에 적다가 실패한 것은 Error를 남기고 앞의 값을 지킨다.
-        if (logs.Took(0)) {
-            CHECK(scene.Current(component, keys.attack) == 1.0f);
-            CHECK(scene.Current(component, keys.damage) == 1.0f);
+        // 필드에 적다가 실패한 것은 Error를 남기고 앞의 값을 지킨다. 다음에 다시 센다.
+        if (!logs.Took(0)) {
+            CHECK(settled && scene.Current(component, keys.damage) == 0.0f);
+            REQUIRE(table.Settle());
         }
 
+        CHECK(scene.Current(component, keys.attack) == 1.0f);
+        CHECK(scene.Current(component, keys.damage) == 1.0f && logs.Took(0));
         REQUIRE(scene.Abilities(component).SetAttributeBase(keys.strength, 4.0f));
         CHECK(scene.Current(component, keys.attack) == 4.0f);
         CHECK(scene.Current(component, keys.damage) == 4.0f);

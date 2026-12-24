@@ -57,7 +57,7 @@ public:
     Optional<TagCountChange> PopChange() noexcept;
 
     // 남은 알림을 버린다. 지금 수를 알린 것으로 본다.
-    void DropChanges() noexcept;
+    bool DropChanges() noexcept;
 
 private:
     struct Entry {

@@ -1,3 +1,4 @@
+#include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
 
 #include <Abilities/AbilitiesLog.h>

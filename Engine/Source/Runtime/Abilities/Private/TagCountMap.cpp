@@ -129,9 +129,13 @@ Optional<TagCountChange> TagCountMap::PopChange() noexcept {
     return {};
 }
 
-void TagCountMap::DropChanges() noexcept {
+bool TagCountMap::DropChanges() noexcept {
+    bool dropped = false;
     while (PopChange().HasValue()) {
+        dropped = true;
     }
+
+    return dropped;
 }
 
 } // namespace rocks::detail

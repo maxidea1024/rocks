@@ -32,13 +32,17 @@ public:
     // 수치가 아닌 필드다.
     ROCKS_PROPERTY(Edit, Category = "Vitals") float regeneration = 1.0f;
 
+    // mana의 바탕값이 이것이면 ClampBase가 NaN을 돌려준다. 묶음을 붙일 때의 시험에 쓴다.
+    static constexpr float BrokenMana = -1234.0f;
+
     // 참이면 그 자르기가 mana에 NaN을 돌려준다.
     ROCKS_NATIVE() bool breaksBase = false;
     ROCKS_NATIVE() bool breaksCurrent = false;
     // 횟수를 센 뒤에 부른다.
     ROCKS_NATIVE() Hook baseHook = nullptr;
     ROCKS_NATIVE() Hook currentHook = nullptr;
-    // ClampCurrent가 자르기 전에 부른다.
+    // ClampBase와 ClampCurrent가 자르기 전에 부른다.
+    ROCKS_NATIVE() ClampHook clampBaseHook = nullptr;
     ROCKS_NATIVE() ClampHook clampHook = nullptr;
     // hook이 쓰는 시험의 값이다.
     ROCKS_NATIVE() void* hookData = nullptr;

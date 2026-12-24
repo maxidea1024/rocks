@@ -8,6 +8,8 @@
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
+#include <Object/ObjectAccessContext.h>
+#include <Object/ObjectRegistry.h>
 
 // Actor에서 능력 컴포넌트와 태그를 찾고, 능력의 Actor를 정하는 시험이다(Docs/Design/Abilities
 // 2.2·2.7절).
@@ -19,6 +21,8 @@ namespace {
 
 using namespace ability_test;
 using abilities_fixture::TestAbilityOwnerActor;
+
+constexpr uint64 OtherContext = 0x4f54484552ull; // "OTHER"
 
 template <class T>
 ObjectHandle SpawnA(AbilityScene& scene) noexcept {
@@ -42,8 +46,40 @@ TEST(FindAbilitySystem_OnTheActor) {
     CHECK(FindAbilitySystem(world, plain).IsNull() && FindTagOwner(world, plain).IsNull());
     CHECK(FindAbilitySystem(world, {}).IsNull() && FindTagOwner(world, {}).IsNull());
 
-    REQUIRE(world.DestroyActor(actor) && scene.Frame());
+    // 곧 파괴될 것은 없는 것이다.
+    REQUIRE(world.DestroyActor(actor));
     CHECK(FindAbilitySystem(world, actor).IsNull() && FindTagOwner(world, actor).IsNull());
+    REQUIRE(scene.Frame());
+    CHECK(FindAbilitySystem(world, actor).IsNull() && FindTagOwner(world, actor).IsNull());
+}
+
+// 컴포넌트를 바꿔 끼운 프레임에도 새 것을 찾는다.
+TEST(FindAbilitySystem_SkipsDyingComponents) {
+    AbilityScene scene;
+    REQUIRE(scene.Ready());
+    World& world = *scene.world;
+    const ObjectHandle actor = scene.Spawn();
+    const ObjectHandle old = scene.Give(actor);
+    REQUIRE(world.DestroyComponent(old));
+    CHECK(FindAbilitySystem(world, actor).IsNull() && FindTagOwner(world, actor).IsNull());
+    CHECK(FindAbilitySystem(world, old).IsNull() && FindTagOwner(world, old).IsNull());
+    const ObjectHandle fresh = scene.Give(actor);
+    CHECK(FindAbilitySystem(world, actor) == fresh && FindTagOwner(world, actor) == fresh);
+}
+
+// 다른 Registry의 문맥 안에서 불러도 답이 같다. 에셋 객체의 콜백이 그런 곳이다.
+TEST(FindAbilitySystem_InsideAnotherContext) {
+    AbilityScene scene;
+    REQUIRE(scene.Ready());
+    World& world = *scene.world;
+    const ObjectHandle driver = scene.Make();
+    const ObjectHandle vehicle = SpawnA<TestAbilityOwnerActor>(scene);
+    REQUIRE(!vehicle.IsNull());
+    scene.Get<TestAbilityOwnerActor>(vehicle).abilities = driver;
+    ObjectRegistry other(scene.system, scene.types, ContextId{OtherContext, 1});
+    const ObjectAccessScope scope(other.OwnerAccess());
+    CHECK(FindAbilitySystem(world, vehicle) == driver);
+    CHECK(FindAbilitySystem(world, driver) == driver && FindTagOwner(world, driver) == driver);
 }
 
 // 스스로 아는 Actor가 먼저다. 지금 없다고 답하면 자기에게 붙은 것을 찾지 않는다.
@@ -89,6 +125,32 @@ TEST(FindAbilitySystem_OnThePlayerState) {
     CHECK(FindAbilitySystem(world, second) == component);
     const ObjectHandle own = scene.Give(second);
     CHECK(FindAbilitySystem(world, second) == own && FindTagOwner(world, second) == own);
+}
+
+struct HandlePair {
+    ObjectHandle from;
+    ObjectHandle to;
+};
+
+// Actor를 다시 만들면(편집기의 재생성) 능력의 Actor도 새 것을 가리킨다.
+TEST(AbilitySystem_ActorsFollowRegeneration) {
+    AbilityScene scene;
+    REQUIRE(scene.Ready());
+    const ObjectHandle owner = scene.Spawn();
+    const ObjectHandle avatar = scene.Spawn();
+    const ObjectHandle fresh = scene.Spawn();
+    AbilitySystemComponent& abilities = scene.Abilities(scene.Give(scene.Spawn()));
+    abilities.SetActors(owner, avatar);
+    const auto remap = [](void* user, ObjectHandle old) noexcept {
+        const HandlePair& pair = *static_cast<const HandlePair*>(user);
+        return old == pair.from ? pair.to : old;
+    };
+    HandlePair avatars{avatar, fresh};
+    REQUIRE(scene.world->RemapRegeneratedHandles(remap, &avatars));
+    CHECK(abilities.OwnerActor() == owner && abilities.AvatarActor() == fresh);
+    HandlePair owners{owner, fresh};
+    REQUIRE(scene.world->RemapRegeneratedHandles(remap, &owners));
+    CHECK(abilities.OwnerActor() == fresh);
 }
 
 TEST(AbilitySystem_Actors) {

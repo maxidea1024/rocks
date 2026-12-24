@@ -51,6 +51,8 @@ struct AttributeNode {
     AttributeValue value{};
     // 다음에 셀 때 쓸 바탕값이다. 세고 나면 value.baseValue와 같다.
     float base = 0.0f;
+    // 묶음을 붙일 때 되풀이해 세면서 앞 차례의 지금 값을 적는다.
+    float attachValue = 0.0f;
     // 감시자에게 마지막으로 알린 지금 값이다.
     float reported = 0.0f;
     AttributeStackRule rule = AttributeStackRule::All;

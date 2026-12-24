@@ -242,6 +242,27 @@ TEST(AttributeWatch_EndlessChangesStop) {
     CHECK(calls == Limit + 1 && logs.Took(0));
 }
 
+// 한도만큼만 바꾸고 멈추면 버린 것이 없으므로 알리지 않는다.
+TEST(AttributeWatch_ExactLimitIsFine) {
+    AbilityLogs logs;
+    AbilityScene scene;
+    REQUIRE(scene.Ready());
+    constexpr uint32 Limit = detail::AbilitySystemState::MaxNotifications;
+    const AttributeKey mana = VitalKeys{}.mana;
+    const ObjectHandle component = scene.MakeWith<TestVitalsSet>();
+    AbilitySystemComponent& abilities = scene.Abilities(component);
+    uint32 calls = 0;
+    const AbilityWatchHandle watch =
+        Watch(scene, component, mana, [&](const AttributeChange& change) noexcept {
+            ++calls;
+            if (calls < Limit) {
+                CHECK(abilities.SetAttributeBase(mana, change.now + 1.0f));
+            }
+        });
+    REQUIRE(abilities.SetAttributeBase(mana, 0.0f));
+    CHECK(calls == Limit && logs.Took(0));
+}
+
 // 컴포넌트가 사라지면 등록도 끝난다. handle은 그보다 오래 살아도 된다.
 TEST(AttributeWatch_EndsWithTheComponent) {
     AbilityWatchHandle watch;

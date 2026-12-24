@@ -27,6 +27,16 @@ public:
     Result<void> Solve(const AbilitySystemState& home, Span<AttributeNode* const> start,
                        Array<SharedPtr<AbilitySystemState>>& others) noexcept;
 
+    // 이 스레드에서 다시 세는 가운데인지다. 세는 순서가 여러 컴포넌트에 걸치므로 컴포넌트마다 두지
+    // 않는다. 이때 묶음의 ClampCurrent가 바탕값을 바꾸려 하면 어느 컴포넌트든 Busy다.
+    static bool IsSolving() noexcept;
+
+    // 다시 세는 동안 바뀐 state의 알림을 세기가 끝난 뒤로 미룬다. 할당하지 않는다.
+    static void FlushLater(AbilitySystemState& state) noexcept;
+
+    // 미룬 알림을 보낸다. 다시 센 쪽이 자기 알림을 보낸 뒤에 부른다.
+    static void FlushWaiting() noexcept;
+
 private:
     // 따라가는 그림의 점이다. 둘 가운데 하나만 있다.
     struct Vertex {
@@ -55,7 +65,6 @@ private:
                                Array<SharedPtr<AbilitySystemState>>& others) const noexcept;
     void CloseCycle(const Vertex& from, const Vertex& to) noexcept;
     void Describe(const Vertex& vertex, StringBuilderBase& out) const noexcept;
-    void SetSolving(bool solving) noexcept;
     void Finish() noexcept;
 
     Allocator* allocator_;

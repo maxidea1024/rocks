@@ -74,14 +74,12 @@ public:
 
     // node의 지금 값을 다시 세어 묶음의 필드에도 적는다. 실패하면 Error를 남기고 앞의 값을
     // 지킨다.
+    // 필드에 적지 못한 수치는 dirty로 남아 다음에 다시 센다.
     void Evaluate(AttributeNode& node) noexcept;
-    void SetSolving(bool solving) noexcept {
-        solving_ = solving;
-    }
 
     // 묶음의 hook이나 다시 세기 안인지다.
     bool IsInHook() const noexcept {
-        return hookDepth_ != 0 || solving_;
+        return hookDepth_ != 0 || AttributeSolver::IsSolving();
     }
 
     // `HealthSet.health` 꼴의 이름이다.
@@ -101,7 +99,19 @@ private:
     void ApplyInitial(const AttributeSetRecord& set, Span<const AttributeInitial> initial) noexcept;
     // 처음 값을 묶음의 필드에 모두 적는다. 자르는 hook이 다른 수치를 읽으므로 자르기 전에 부른다.
     Result<void> WriteInitial(const AttributeSetRecord& set) noexcept;
-    void SettleInitial(const AttributeSetRecord& set) noexcept;
+    // 처음 값을 자르고 센다. 오류: 할당 실패, 묶음의 필드에 적지 못하면 DependencyFailed.
+    Result<void> SettleInitial(const AttributeSetRecord& set) noexcept;
+    // 묶음의 지금 값이 더 바뀌지 않을 때까지 센다. ClampCurrent가 다른 수치를 읽으므로 한 번으로는
+    // 모자랄 수 있다.
+    Result<void> EvaluateSet(const AttributeSetRecord& set) noexcept;
+    // 반환: 자른 것이 있는지다.
+    bool ClampInitial(const AttributeSetRecord& set) noexcept;
+    // ClampBase가 유한하지 않은 값을 돌려줬다고 알린다.
+    void ReportClampBase(const AttributeNode& node) const noexcept;
+    Result<void> WriteBase(AttributeNode& node, float value,
+                           Array<SharedPtr<AbilitySystemState>>& others) noexcept;
+    // 이 컴포넌트와 함께 다시 센 others의 알림을 보낸다.
+    void FlushWith(const Array<SharedPtr<AbilitySystemState>>& others) noexcept;
     void DetachFields(const AttributeSetRecord& set) noexcept;
     void ReleaseObject(const AttributeSetRecord& set) noexcept;
     Result<void> SolveDirty(Array<SharedPtr<AbilitySystemState>>& others) noexcept;
@@ -120,7 +130,6 @@ private:
     AttributeNode* firstPending_ = nullptr;
     AttributeNode* lastPending_ = nullptr;
     uint32 hookDepth_ = 0;
-    bool solving_ = false;
 };
 
 } // namespace detail

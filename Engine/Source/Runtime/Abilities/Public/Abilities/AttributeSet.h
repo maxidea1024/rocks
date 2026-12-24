@@ -36,7 +36,9 @@ class AttributeTable;
 //       }
 //   };
 //
-// hook 안에서 컴포넌트의 SetAttributeBase를 불러도 된다. 묶음을 붙이거나 떼는 것은 Busy다.
+// 수치 필드에 ReadOnly를 붙이지 않는다. 컴포넌트가 리플렉션으로 적으므로 붙이면 묶음을 만들지
+// 못한다. hook 안에서 컴포넌트의 SetAttributeBase를 불러도 된다. 단 ClampCurrent 안에서는 어느
+// 컴포넌트든 Busy다. 묶음을 붙이거나 떼는 것도 Busy다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(Abstract, ScriptType)

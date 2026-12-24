@@ -5,6 +5,7 @@
 
 #include <Abilities/AbilitiesLog.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 
 namespace rocks::detail {
 
@@ -12,7 +13,51 @@ namespace {
 
 constexpr usize CycleTextBytes = 512;
 
+// 한 스레드에서 하는 다시 세기의 상태다.
+struct SolveThread {
+    bool solving = false;
+    // 끝난 뒤에 알림을 보낼 것들이다. AbilitySystemState::waitingNext로 잇는다.
+    AbilitySystemState* firstWaiting = nullptr;
+    AbilitySystemState* lastWaiting = nullptr;
+};
+
+thread_local constinit SolveThread solveThread{};
+
 } // namespace
+
+bool AttributeSolver::IsSolving() noexcept {
+    return solveThread.solving;
+}
+
+void AttributeSolver::FlushLater(AbilitySystemState& state) noexcept {
+    if (state.waitingHold) {
+        return;
+    }
+
+    state.waitingHold = state.SharedFromThis();
+    if (solveThread.lastWaiting == nullptr) {
+        solveThread.firstWaiting = &state;
+    } else {
+        solveThread.lastWaiting->waitingNext = &state;
+    }
+
+    solveThread.lastWaiting = &state;
+}
+
+void AttributeSolver::FlushWaiting() noexcept {
+    while (!solveThread.solving && solveThread.firstWaiting != nullptr) {
+        AbilitySystemState& state = *solveThread.firstWaiting;
+        solveThread.firstWaiting = state.waitingNext;
+        if (solveThread.firstWaiting == nullptr) {
+            solveThread.lastWaiting = nullptr;
+        }
+
+        state.waitingNext = nullptr;
+        const SharedPtr<AbilitySystemState> hold = Move(state.waitingHold);
+        state.waitingHold.Reset();
+        hold->Flush();
+    }
+}
 
 AttributeSolver::AttributeSolver(Allocator& allocator) noexcept
     : allocator_(&allocator), path_(allocator), children_(allocator), outputs_(allocator),
@@ -63,20 +108,23 @@ void AttributeSolver::Describe(const Vertex& vertex, StringBuilderBase& out) con
 }
 
 void AttributeSolver::CloseCycle(const Vertex& from, const Vertex& to) noexcept {
-    // 의존과 수치가 번갈아 이어지므로 끝의 둘 가운데 하나는 의존이다.
-    IAttributeDependent* const closing = from.dependent != nullptr ? from.dependent : to.dependent;
-    closing->frozen = true;
+    // 의존과 수치가 번갈아 이어지므로 끝의 둘 가운데 하나는 의존이다. to가 의존이면 from보다 먼저
+    // 다시 세므로 from의 앞의 값을 읽는다. from이 의존이면 이미 센 to를 또 바꾸지 않게 멈춘다.
+    if (from.dependent != nullptr) {
+        from.dependent->frozen = true;
+    }
 
     usize first = path_.Size() - 1;
     while (!(path_[first].vertex == to)) {
         --first;
     }
 
-    bool reported = false;
+    // 앞에서 알린 고리와 의존 하나만 겹쳐도 다른 고리다.
+    bool reported = true;
     for (usize index = first; index < path_.Size(); ++index) {
         if (IAttributeDependent* const dependent = path_[index].vertex.dependent) {
             dependent->inCycle = true;
-            reported = reported || dependent->cycleReported;
+            reported = reported && dependent->cycleReported;
         }
     }
 
@@ -159,22 +207,15 @@ AttributeSolver::CollectOthers(const AbilitySystemState& home,
     return Result<void>::Success();
 }
 
-void AttributeSolver::SetSolving(bool solving) noexcept {
-    for (const Vertex& vertex : finished_) {
-        if (vertex.node != nullptr) {
-            vertex.node->table.SetSolving(solving);
-        }
-    }
-}
-
 void AttributeSolver::Finish() noexcept {
     const auto reset = [](const Vertex& vertex) noexcept {
         vertex.Visit() = AttributeVisit::None;
         if (IAttributeDependent* const dependent = vertex.dependent) {
             dependent->cycleReported = dependent->inCycle;
             dependent->inCycle = false;
+            // 멈춘 동안 바뀐 값은 다음에 읽는다.
+            dependent->stale = dependent->stale && dependent->frozen;
             dependent->frozen = false;
-            dependent->stale = false;
         }
     };
     for (const Vertex& vertex : finished_) {
@@ -204,7 +245,7 @@ Result<void> AttributeSolver::Solve(const AbilitySystemState& home,
         return collected;
     }
 
-    SetSolving(true);
+    solveThread.solving = true;
     for (usize index = finished_.Size(); index > 0; --index) {
         const Vertex& vertex = finished_[index - 1];
         if (vertex.node != nullptr) {
@@ -226,7 +267,7 @@ Result<void> AttributeSolver::Solve(const AbilitySystemState& home,
         }
     }
 
-    SetSolving(false);
+    solveThread.solving = false;
     Finish();
     return Result<void>::Success();
 }

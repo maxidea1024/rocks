@@ -3,10 +3,10 @@
 #include "AbilityWatchList.h"
 #include "AttributeTable.h"
 #include "TagCountMap.h"
+#include "TagWatchKey.h"
 
 #include <Abilities/AttributeChange.h>
 #include <Abilities/TagCountChange.h>
-#include <Abilities/TagWatchKind.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 
@@ -15,11 +15,6 @@ namespace rocks {
 class AbilitySystemComponent;
 
 namespace detail {
-
-struct TagWatchKey {
-    tags::TagId tag{};
-    TagWatchKind kind = TagWatchKind::Presence;
-};
 
 // AbilitySystemComponent가 World에 있는 동안의 상태다. 컴포넌트가 등록될 때 만들고 떠날 때 닫는다.
 // 알림을 보내는 동안에는 그쪽도 함께 쥔다.
@@ -58,15 +53,21 @@ public:
     }
 
     // 모인 알림을 차례로 보낸다. 보내는 가운데나 묶음의 hook 안에서 부르면 바깥의 것이 이어서
-    // 보낸다.
+    // 보낸다. 수치를 다시 세는 가운데면 끝난 뒤에 보낸다.
     void Flush() noexcept;
 
     // 컴포넌트가 World를 떠난다.
     void Close() noexcept;
 
+    // 다시 세기가 끝나기를 기다리는 동안 AttributeSolver가 쓴다.
+    SharedPtr<AbilitySystemState> waitingHold;
+    AbilitySystemState* waitingNext = nullptr;
+
 private:
     bool NotifyTag() noexcept;
     bool NotifyAttribute() noexcept;
+    // 남은 알림을 버린다. 반환: 버린 것이 있었는지다.
+    bool DropNotifications() noexcept;
 
     AbilitySystemComponent& component_;
     AttributeTable attributes_;
@@ -74,12 +75,7 @@ private:
     AbilityWatchList<AttributeKey, AttributeChange> attributeWatches_;
     AbilityWatchList<TagWatchKey, TagCountChange> tagWatches_;
     bool flushing_ = false;
-};
-
-// 시험과 이 모듈의 안쪽 코드가 컴포넌트의 상태에 닿는 길이다.
-struct ROCKS_ABILITIES_API AbilitySystemAccess {
-    // 등록되지 않은 컴포넌트면 null이다.
-    static AbilitySystemState* State(AbilitySystemComponent& component) noexcept;
+    bool closed_ = false;
 };
 
 } // namespace detail

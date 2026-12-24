@@ -103,15 +103,22 @@ Result<ObjectHandle> AttributeTable::AddSet(TypeId type,
         attached = WriteInitial(set);
     }
 
+    // 자리는 위에서 잡았다. hook이 묶음을 찾을 수 있게 세기 전에 넣는다.
+    (void)sets_.TryPushBack(Move(record.Value()));
+    if (attached) {
+        attached = SettleInitial(set);
+    }
+
     if (!attached) {
         DetachFields(set);
         ReleaseObject(set);
-        return Added::Failure(attached.Error());
+        // 묶음을 붙이고 떼는 일은 hook 안에서 Busy라 끝의 것이 이 묶음이다.
+        (void)sets_.TryPopBack();
     }
 
-    (void)sets_.TryPushBack(Move(record.Value()));
-    SettleInitial(set);
-    return Added::Success(object);
+    Array<SharedPtr<AbilitySystemState>> others(*allocator_);
+    FlushWith(others);
+    return attached ? Added::Success(object) : Added::Failure(attached.Error());
 }
 
 Result<void> AttributeTable::AttachFields(AttributeSetRecord& set) noexcept {
@@ -224,7 +231,52 @@ Result<void> AttributeTable::WriteInitial(const AttributeSetRecord& set) noexcep
     return Result<void>::Success();
 }
 
-void AttributeTable::SettleInitial(const AttributeSetRecord& set) noexcept {
+Result<void> AttributeTable::EvaluateSet(const AttributeSetRecord& set) noexcept {
+    usize count = 0;
+    for (const UniquePtr<AttributeNode>& node : nodes_) {
+        count += node->set == &set ? 1u : 0u;
+    }
+
+    // 수치마다 앞의 하나를 읽는 사슬이면 수치의 수만큼 돌아야 끝난다.
+    bool changed = true;
+    for (usize pass = 0; changed && pass <= count; ++pass) {
+        for (const UniquePtr<AttributeNode>& node : nodes_) {
+            if (node->set == &set) {
+                node->dirty = true;
+                node->attachValue = node->value.currentValue;
+            }
+        }
+
+        Array<SharedPtr<AbilitySystemState>> others(*allocator_);
+        if (auto solved = SolveDirty(others); !solved) {
+            return solved;
+        }
+
+        // 묶음을 다 붙인 뒤에 알린다.
+        for (const SharedPtr<AbilitySystemState>& other : others) {
+            AttributeSolver::FlushLater(*other);
+        }
+
+        changed = false;
+        for (const UniquePtr<AttributeNode>& node : nodes_) {
+            if (node->set != &set) {
+                continue;
+            }
+
+            if (node->dirty) {
+                // 까닭은 로그에 있다.
+                return Result<void>::Failure(ErrorCode::DependencyFailed);
+            }
+
+            changed = changed || node->value.currentValue != node->attachValue;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool AttributeTable::ClampInitial(const AttributeSetRecord& set) noexcept {
+    bool changed = false;
     for (const UniquePtr<AttributeNode>& node : nodes_) {
         if (node->set != &set) {
             continue;
@@ -234,19 +286,38 @@ void AttributeTable::SettleInitial(const AttributeSetRecord& set) noexcept {
         (void)CallSet(set, [&](AttributeSet& object) noexcept {
             clamped = object.ClampBase(node->key, node->base);
         });
-        node->base = platform::PlatformMath::IsFinite(clamped) ? clamped : node->base;
-        node->dirty = true;
-        // 앞의 수치를 자른 결과를 뒤의 수치가 본다.
-        Evaluate(*node);
-        node->dirty = true;
-        // 묶음이 생긴 것은 값이 바뀐 것이 아니다.
-        node->reported = node->value.currentValue;
+        if (platform::PlatformMath::IsFinite(clamped)) {
+            changed = changed || clamped != node->base;
+            node->base = clamped;
+        } else {
+            ReportClampBase(*node);
+        }
     }
 
-    if (auto settled = Settle(); !settled) {
-        Log::Error(LogAbilities, "Could not update the attributes of {Set}: {Error}",
-                   set.type.Name(), ErrorCodeName(settled.Error()));
+    return changed;
+}
+
+Result<void> AttributeTable::SettleInitial(const AttributeSetRecord& set) noexcept {
+    // 살아 있는 효과가 최대 체력을 올리고 있을 수 있다. 바탕값을 자르기 전에 지금 값을 먼저 세야
+    // 체력이 옛 최대에 잘리지 않는다.
+    if (auto evaluated = EvaluateSet(set); !evaluated) {
+        return evaluated;
     }
+
+    if (ClampInitial(set)) {
+        if (auto evaluated = EvaluateSet(set); !evaluated) {
+            return evaluated;
+        }
+    }
+
+    // 묶음이 생긴 것은 값이 바뀐 것이 아니다.
+    for (const UniquePtr<AttributeNode>& node : nodes_) {
+        if (node->set == &set) {
+            node->reported = node->value.currentValue;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void AttributeTable::DetachFields(const AttributeSetRecord& set) noexcept {
@@ -414,6 +485,7 @@ void AttributeTable::Evaluate(AttributeNode& node) noexcept {
                    "Could not write {Set}.{Attribute}: {Error}; the previous value stays",
                    set.type.Name(), node.name, ErrorCodeName(written.Error()));
         node.base = node.value.baseValue;
+        node.dirty = true;
         return;
     }
 
@@ -424,7 +496,7 @@ void AttributeTable::Evaluate(AttributeNode& node) noexcept {
 }
 
 Result<void> AttributeTable::SolveDirty(Array<SharedPtr<AbilitySystemState>>& others) noexcept {
-    if (solving_) {
+    if (AttributeSolver::IsSolving()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -440,20 +512,29 @@ Result<void> AttributeTable::SolveDirty(Array<SharedPtr<AbilitySystemState>>& ot
 
 Result<void> AttributeTable::Settle() noexcept {
     Array<SharedPtr<AbilitySystemState>> others(*allocator_);
-    if (auto solved = SolveDirty(others); !solved) {
-        return solved;
-    }
+    auto solved = SolveDirty(others);
+    FlushWith(others);
+    return solved;
+}
 
+void AttributeTable::FlushWith(const Array<SharedPtr<AbilitySystemState>>& others) noexcept {
     owner_.Flush();
     for (const SharedPtr<AbilitySystemState>& other : others) {
         other->Flush();
     }
 
-    return Result<void>::Success();
+    AttributeSolver::FlushWaiting();
+}
+
+void AttributeTable::ReportClampBase(const AttributeNode& node) const noexcept {
+    Log::Error(LogAbilities,
+               "ClampBase of {Set}.{Attribute} did not return a finite number; its result is "
+               "ignored",
+               node.set->type.Name(), node.name);
 }
 
 Result<void> AttributeTable::SetBase(const AttributeKey& key, float value) noexcept {
-    if (solving_) {
+    if (AttributeSolver::IsSolving()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -466,55 +547,56 @@ Result<void> AttributeTable::SetBase(const AttributeKey& key, float value) noexc
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    const AttributeSetRecord& set = *node->set;
     if (hookDepth_ >= MaxHookDepth) {
         Log::Error(LogAbilities,
                    "The hooks of {Set}.{Attribute} change attributes more than {Limit} levels "
                    "deep; the change is refused",
-                   set.type.Name(), node->name, MaxHookDepth);
+                   node->set->type.Name(), node->name, MaxHookDepth);
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    Array<SharedPtr<AbilitySystemState>> others(*allocator_);
+    auto written = WriteBase(*node, value, others);
+    // 이 값을 바꾸지 못했어도 hook이 바꾼 것이 있을 수 있다.
+    FlushWith(others);
+    return written;
+}
+
+Result<void> AttributeTable::WriteBase(AttributeNode& node, float value,
+                                       Array<SharedPtr<AbilitySystemState>>& others) noexcept {
+    const AttributeSetRecord& set = *node.set;
     float clamped = value;
-    if (!CallSet(set,
-                 [&](AttributeSet& object) noexcept { clamped = object.ClampBase(key, value); })) {
+    if (!CallSet(set, [&](AttributeSet& object) noexcept {
+            clamped = object.ClampBase(node.key, value);
+        })) {
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
 
     if (!platform::PlatformMath::IsFinite(clamped)) {
-        Log::Error(LogAbilities,
-                   "ClampBase of {Set}.{Attribute} did not return a finite number; the previous "
-                   "value stays",
-                   set.type.Name(), node->name);
+        ReportClampBase(node);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const float old = node->value.baseValue;
+    const float old = node.value.baseValue;
     if (clamped == old) {
         return Result<void>::Success();
     }
 
-    node->base = clamped;
-    node->dirty = true;
-    Array<SharedPtr<AbilitySystemState>> others(*allocator_);
+    node.base = clamped;
+    node.dirty = true;
     if (auto solved = SolveDirty(others); !solved) {
-        node->base = old;
+        node.base = old;
         return solved;
     }
 
-    const bool changed = node->value.baseValue != old;
-    if (changed) {
-        (void)CallSet(
-            set, [&](AttributeSet& object) noexcept { object.OnBaseChanged(key, old, clamped); });
+    if (node.value.baseValue == old) {
+        // 필드에 적지 못했다. 까닭은 로그에 있다.
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
-    owner_.Flush();
-    for (const SharedPtr<AbilitySystemState>& other : others) {
-        other->Flush();
-    }
-
-    // 필드에 적지 못했다. 까닭은 로그에 있다.
-    return changed ? Result<void>::Success() : Result<void>::Failure(ErrorCode::DependencyFailed);
+    (void)CallSet(
+        set, [&](AttributeSet& object) noexcept { object.OnBaseChanged(node.key, old, clamped); });
+    return Result<void>::Success();
 }
 
 Result<void> AttributeTable::Apply(const AttributeKey& key, AttributeOp op,

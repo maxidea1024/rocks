@@ -235,6 +235,57 @@ TEST(AttributeSet_ContributionsSurviveReattaching) {
     CHECK(scene.Attached<TestVitalsSet>(component).currentChanges == 1);
 }
 
+// 살아 있는 변경이 최대 체력을 올리고 있으면, 다시 붙인 체력은 오른 최대에서 자른다. 필드의 순서와
+// 상관없고, 붙이는 것은 알리지 않는다.
+TEST(AttributeSet_ReattachingClampsAgainstTheRealMaximum) {
+    AbilityScene scene;
+    REQUIRE(scene.Ready());
+    const VitalKeys keys;
+    const ObjectHandle component = scene.MakeWith<TestVitalsSet>();
+    AbilitySystemComponent& abilities = scene.Abilities(component);
+    detail::AttributeTable& table = scene.State(component).Attributes();
+    REQUIRE(abilities.RemoveAttributeSet(TypeIdOf<TestVitalsSet>()));
+    auto maximum = table.FindOrAdd(keys.maxHealth);
+    auto health = table.FindOrAdd(keys.health);
+    REQUIRE(maximum && health);
+    REQUIRE(table.AddContribution(*maximum.Value(), {.magnitude = 50.0f}));
+    uint32 notices = 0;
+    auto function = AbilitySystemComponent::AttributeWatcher::TryCreate(
+        scene.system, [&](const AttributeChange&) noexcept { ++notices; });
+    REQUIRE(function);
+    const auto watch = abilities.WatchAttribute(keys.health, Move(function.Value()));
+    REQUIRE(watch);
+
+    const auto name = scene.names.TryIntern("health");
+    REQUIRE(name);
+    const AttributeInitial initial{name.Value(), 130.0f};
+    REQUIRE(table.AddSet(TypeIdOf<TestVitalsSet>(), Span<const AttributeInitial>(&initial, 1)));
+    CHECK(scene.Current(component, keys.maxHealth) == 150.0f);
+    CHECK(scene.Base(component, keys.health) == 130.0f);
+    CHECK(scene.Current(component, keys.health) == 130.0f);
+    CHECK(scene.Attached<TestVitalsSet>(component).health.currentValue == 130.0f);
+
+    // 지금 값만 오른 체력도 처음부터 맞다.
+    REQUIRE(abilities.RemoveAttributeSet(TypeIdOf<TestVitalsSet>()));
+    REQUIRE(table.AddContribution(*health.Value(), {.magnitude = 30.0f}));
+    REQUIRE(abilities.AddAttributeSet<TestVitalsSet>());
+    CHECK(scene.Base(component, keys.health) == 100.0f);
+    CHECK(scene.Current(component, keys.health) == 130.0f);
+    CHECK(notices == 0 && scene.Attached<TestVitalsSet>(component).currentChanges == 0);
+}
+
+// 붙일 때 ClampBase가 유한하지 않은 값을 내면 알리고 자르지 않은 값을 쓴다.
+TEST(AttributeSet_BrokenClampIsReportedWhenAttaching) {
+    AbilityLogs logs;
+    AbilityScene scene;
+    REQUIRE(scene.Ready());
+    const InitialValue broken[] = {{"mana", TestVitalsSet::BrokenMana}};
+    const SetSpec set{TypeIdOf<TestVitalsSet>(), broken};
+    const ObjectHandle component = scene.Make(Span<const SetSpec>(&set, 1));
+    CHECK(scene.Current(component, VitalKeys{}.mana) == TestVitalsSet::BrokenMana);
+    CHECK(logs.Took(1, 0, "ClampBase of TestVitalsSet.mana"));
+}
+
 // 할당이 어디서 실패해도 묶음은 통째로 붙거나 붙지 않는다.
 TEST(AttributeSet_AddSurvivesAllocationFailure) {
     AbilityLogs logs;
@@ -257,7 +308,9 @@ TEST(AttributeSet_AddSurvivesAllocationFailure) {
         scene.memory.DisableFailure();
         if (!added) {
             ++failures;
-            CHECK(added.Error() == ErrorCode::OutOfMemory);
+            // 다시 센 값을 필드에 적다가 실패한 것은 까닭이 로그에 있다.
+            CHECK(added.Error() ==
+                  (logs.Took(0) ? ErrorCode::OutOfMemory : ErrorCode::DependencyFailed));
             CHECK(abilities.FindAttributeSet(TypeIdOf<TestVitalsSet>()).IsNull());
             CHECK(!abilities.Attribute(keys.health).HasValue());
             REQUIRE(table.AddSet(TypeIdOf<TestVitalsSet>(), initial.View()));
