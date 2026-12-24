@@ -23,16 +23,19 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class SkeletonSocketCommands;
+class SkeletonSocketEditing;
 class SkeletonState;
 class SkeletonTree;
 
-// Skeleton 탭의 내용이다(Docs/Design/MeshEditor 17.4절): 찾기 칸과 거르기 단추가 있는 윗줄, 그
-// 아래 트리다. 소유 스레드 전용이다.
+// Skeleton 탭의 내용이다(Docs/Design/MeshEditor 17.4절): 더하기 단추, 찾기 칸, 거르기 단추가
+// 있는 윗줄과 그 아래 트리다. 소유 스레드 전용이다.
 //
 // 사용 예:
 //   auto panel = SharedPtr<SkeletonTreePanel>::TryMake(allocator, allocator);
-//   auto ready = panel.Value()->Initialize({.state = state, .options = options, .shaper = shaper,
-//                                           .platform = platform});
+//   auto ready = panel.Value()->Initialize({.state = state, .options = options,
+//                                           .editing = editing, .commands = commands,
+//                                           .shaper = shaper, .platform = platform});
 class SkeletonTreePanel final : public ui::Element {
     ROCKS_UI_ELEMENT(SkeletonTreePanel, ui::Element)
 
@@ -40,6 +43,8 @@ public:
     struct Args {
         SharedPtr<SkeletonState> state{};
         SharedPtr<SkeletonViewOptions> options{};
+        SharedPtr<SkeletonSocketEditing> editing{};
+        SharedPtr<SkeletonSocketCommands> commands{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
     };
@@ -55,7 +60,10 @@ public:
     SkeletonTree* Tree() const noexcept;
     ui::SearchBox* Search() const noexcept;
     ui::ActionButton* FilterButton() const noexcept;
+    ui::ActionButton* NewButton() const noexcept;
 
+    // 더하기 메뉴다(더하기 단추가 연다).
+    Result<SharedPtr<ui::Element>> MakeNewMenu() noexcept;
     // 거르기 메뉴다(단추가 연다).
     Result<SharedPtr<ui::Element>> MakeFilterMenu() noexcept;
 
@@ -63,8 +71,11 @@ public:
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
 
 private:
+    Result<void> BuildTop(ui::StackPanel& top) noexcept;
+    Result<void> BuildNewButton() noexcept;
     Result<void> BuildSearch() noexcept;
     Result<void> BuildFilterButton() noexcept;
+    void ClearSearch() noexcept;
     Result<void> SyncToolTip() noexcept;
     void HandleFilterChanged() noexcept;
 
@@ -75,7 +86,9 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     ui::Platform platform_{};
+    SharedPtr<SkeletonSocketCommands> commands_;
     SharedPtr<ui::StackPanel> column_;
+    SharedPtr<ui::ActionButton> new_;
     SharedPtr<ui::SearchBox> search_;
     SharedPtr<ui::ActionButton> button_;
     SharedPtr<SkeletonTree> tree_;

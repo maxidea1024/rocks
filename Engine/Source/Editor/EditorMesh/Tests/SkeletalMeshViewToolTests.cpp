@@ -2,8 +2,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "GenericCommandsTestSupport.h"
 #include "SkeletalMeshViewTestSupport.h"
 
+#include "../Private/Skeleton/SkeletonSocketCommands.h"
+#include "../Private/Skeleton/SkeletonSocketEditing.h"
 #include "../Private/Skeleton/SkeletonWire.h"
 #include "../Private/Viewport/MeshWire.h"
 
@@ -510,6 +513,44 @@ TEST(SkeletalMeshViewTool_StartArguments) {
     CHECK(bench.Tool().Start(Move(args)).Error() == ErrorCode::InvalidArgument);
     CHECK(bench.Viewport().Tool() == nullptr);
     CHECK(bench.Tool().Start(bench.Args()));
+}
+
+// 칠하지 않을 때 viewport의 키가 소켓 명령을 부른다(17.7절 7).
+TEST(SkeletalMeshViewTool_SocketKeys) {
+    CountingPaint paint;
+    ViewBench bench(nullptr, &paint);
+    REQUIRE(bench.ready);
+    Allocator& allocator = bench.assets.scene.allocator;
+    mesh_editor_window_test::GenericCommands shell(allocator);
+    auto commands = SharedPtr<editor::SkeletonSocketCommands>::TryMake(allocator, allocator);
+    REQUIRE(shell.ready && commands);
+    const SharedPtr<editor::SkeletonSocketEditing> editing = bench.Window().Skeleton()->Editing();
+    REQUIRE(editing);
+    REQUIRE(commands.Value()->Start(
+        {.editing = editing,
+         .shell = &shell.commands,
+         .beginRename = Delegate<void(const editor::SkeletonItemRef&)>::CreateLambda(
+             [](const auto&) noexcept {})}));
+    bench.Tool().Release();
+    auto args = bench.Args();
+    args.socketCommands = commands.Value();
+    REQUIRE(bench.Tool().Start(Move(args)));
+
+    const input::InputEvent press = input::InputEvent::KeyDown(input::Key::Delete);
+    const ui::KeyEvent key{.input = press, .chord = {.key = input::Key::Delete}};
+    const auto back = [&]() noexcept {
+        return bench.assets.Find(*bench.Window().Skeleton()->State(),
+                                 SkeletonItemKind::SkeletonSocket, "Back");
+    };
+    CHECK(!bench.Tool().OnKey(key));
+    REQUIRE(
+        bench.Selection().SelectOne(bench.assets.Ref(SkeletonItemKind::SkeletonSocket, "Back")));
+    paint.painting = true;
+    CHECK(bench.Tool().OnKey(key) && back() != editor::NoSkeletonItem);
+    paint.painting = false;
+    CHECK(bench.Tool().OnKey(key) && back() == editor::NoSkeletonItem);
+    bench.Tool().Release();
+    commands.Value()->Release();
 }
 
 } // namespace skeletal_mesh_view_tool_tests_file

@@ -3,6 +3,7 @@
 #include "../EditorMeshLog.h"
 #include "SkeletonModel.h"
 #include "SkeletonSelection.h"
+#include "SkeletonSocketEditing.h"
 #include "SkeletonState.h"
 #include "SkeletonTreeRow.h"
 
@@ -10,9 +11,6 @@
 #include <Core/Move.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Lists/TreeView.h>
-#include <UiFramework/Menus/MenuBuilder.h>
-#include <UiFramework/Menus/MenuContext.h>
-#include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -22,23 +20,11 @@ namespace skeleton_tree_file {
 
 namespace {
 
-constexpr TextLiteral BoneActionsHeading =
-    Loc("SkeletonTree.BoneActionsHeading", "Selected Bone Actions");
-constexpr TextLiteral CopyBoneNamesText = Loc("SkeletonTree.CopyBoneNames", "Copy Bone Names");
-constexpr TextLiteral CopyBoneNamesToolTip =
-    Loc("SkeletonTree.CopyBoneNamesToolTip", "Copy selected bone names to clipboard");
-
-constexpr StringView CopiedNameSeparator = "\r\n";
-
 void WarnTree(const Result<void>& result, StringView action) noexcept {
     if (!result) {
         Log::Warning(LogEditorMesh, "The skeleton tree could not {Action}: {Error}", action,
                      ErrorCodeName(result.Error()));
     }
-}
-
-bool IsJoint(const SkeletonItemRef& item) noexcept {
-    return !item.IsSocket();
 }
 
 } // namespace
@@ -49,7 +35,11 @@ using namespace skeleton_tree_file;
 
 SkeletonTree::SkeletonTree(Allocator& allocator, Args&& args) noexcept
     : Element(allocator), allocator_(allocator), args_(Move(args)), filter_(allocator),
-      keys_(allocator), collapsed_(allocator), searchText_(allocator) {
+      keys_(allocator), collapsed_(allocator), searchText_(allocator),
+      rename_(PendingRowRename::FindEditor::CreateLambda([this](uint32) noexcept {
+          const SkeletonTreeRow* const row = FindRow(State().Model().Find(renaming_));
+          return row != nullptr ? row->Editor() : nullptr;
+      })) {
 }
 
 SkeletonTree::~SkeletonTree() noexcept {
@@ -57,6 +47,8 @@ SkeletonTree::~SkeletonTree() noexcept {
     if (tree_) {
         tree_->SetOnSelectionChanged({});
         tree_->SetOnExpansionChanged({});
+        tree_->SetOnItemDoubleClicked({});
+        tree_->SetOnRowDragDetected({});
     }
 
     if (contextMenu_) {
@@ -69,7 +61,7 @@ Result<void> SkeletonTree::Initialize() noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!args_.state || !args_.options || !args_.shaper) {
+    if (!args_.state || !args_.options || !args_.editing || !args_.commands || !args_.shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -111,6 +103,12 @@ Result<void> SkeletonTree::Initialize() noexcept {
         this, &SkeletonTree::HandleTreeSelectionChanged));
     tree_->SetOnExpansionChanged(
         Delegate<void(uint64, bool)>::CreateRaw(this, &SkeletonTree::HandleExpansionChanged));
+    tree_->SetOnItemDoubleClicked(
+        Delegate<void(uint64)>::CreateRaw(this, &SkeletonTree::HandleDoubleClicked));
+    tree_->SetOnRowDragDetected(ui::ListView::RowDragHandler::CreateLambda(
+        [this](uint64 key, const ui::PointerEvent&) noexcept { return BeginDrag(key); }));
+    args_.editing->SetOnPicked(
+        Delegate<void()>::CreateRaw(this, &SkeletonTree::HandleSocketsPicked));
     Sync();
     return Result<void>::Success();
 }
@@ -119,6 +117,12 @@ void SkeletonTree::Disconnect() noexcept {
     if (args_.state) {
         (void)args_.state->OnModelChanged().RemoveAll(this);
         (void)args_.state->Selection().OnChanged().RemoveAll(this);
+    }
+
+    if (tree_) {
+        args_.editing->SetOnPicked({});
+        rename_.Cancel();
+        CancelEditing();
     }
 }
 
@@ -176,6 +180,8 @@ void SkeletonTree::Sync() noexcept {
         (void)filter_.Apply(SkeletonModel(allocator_), {});
     }
 
+    // 행을 반납하면 초점을 잃은 칸이 확정한다. 고치던 소켓이 없어졌을 수도 있으므로 먼저 버린다.
+    CancelEditing();
     ApplyExpansion();
     tree_->Refresh();
     syncing_ = false;
@@ -269,29 +275,39 @@ void SkeletonTree::HandlePicked() noexcept {
 
 void SkeletonTree::RevealPicked() noexcept {
     const Span<const SkeletonItemRef> picked = State().Selection().Items();
-    syncing_ = true;
     for (const SkeletonItemRef& ref : picked) {
-        const uint32 item = State().Model().Find(ref);
-        for (uint32 parent = filter_.ParentOf(item); parent != NoSkeletonItem;
-             parent = filter_.ParentOf(parent)) {
-            const uint64 key = keys_.KeyOf(parent);
-            (void)collapsed_.Erase(key);
-            WarnTree(tree_->SetExpanded(key, true), "open the parents of a selected item");
-        }
+        OpenParents(State().Model().Find(ref));
+    }
+
+    if (!picked.IsEmpty()) {
+        ScrollTo(State().Model().Find(picked[picked.Size() - 1]));
+    }
+}
+
+void SkeletonTree::RevealItem(uint32 item) noexcept {
+    OpenParents(item);
+    ScrollTo(item);
+}
+
+void SkeletonTree::OpenParents(uint32 item) noexcept {
+    syncing_ = true;
+    for (uint32 parent = filter_.ParentOf(item); parent != NoSkeletonItem;
+         parent = filter_.ParentOf(parent)) {
+        const uint64 key = keys_.KeyOf(parent);
+        (void)collapsed_.Erase(key);
+        WarnTree(tree_->SetExpanded(key, true), "open the parents of an item");
     }
 
     syncing_ = false;
-    if (picked.IsEmpty()) {
+}
+
+void SkeletonTree::ScrollTo(uint32 item) noexcept {
+    if (!filter_.IsVisible(item)) {
         return;
     }
 
-    const uint32 last = State().Model().Find(picked[picked.Size() - 1]);
-    if (!filter_.IsVisible(last)) {
-        return;
-    }
-
-    if (const auto row = tree_->FindIndex(keys_.KeyOf(last)); row) {
-        WarnTree(tree_->ScrollIndexIntoView(row.Value()), "scroll to a selected item");
+    if (const auto row = tree_->FindIndex(keys_.KeyOf(item)); row) {
+        WarnTree(tree_->ScrollIndexIntoView(row.Value()), "scroll to an item");
     }
 }
 
@@ -342,123 +358,6 @@ Result<void> SkeletonTree::AppendHiddenPicks(Array<SkeletonItemRef>& out) const 
 bool SkeletonTree::IsControlHeld() const noexcept {
     const ui::Application* const app = ui::Application::Find(*this);
     return app != nullptr && app->IsControlDown(app->LastInputUser());
-}
-
-// ---- 문맥 메뉴 ----
-
-Result<void> SkeletonTree::BuildContextMenu() noexcept {
-    auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
-    if (!menu) {
-        return Result<void>::Failure(menu.Error());
-    }
-
-    menu.Value()->SetMenuFactory(
-        ui::MenuAnchor::MenuFactory::CreateRaw(this, &SkeletonTree::MakeContextMenu));
-    if (auto added = TryAddChild(menu.Value()); !added) {
-        return added;
-    }
-
-    contextMenu_ = Move(menu.Value());
-    return Result<void>::Success();
-}
-
-Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
-    using ElementResult = Result<SharedPtr<ui::Element>>;
-    auto context = ui::MenuContext::ForElement(allocator_, *this, args_.shaper, *contextMenu_);
-    if (!context) {
-        return ElementResult::Failure(context.Error());
-    }
-
-    ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
-    menu.BeginSection(Text(BoneActionsHeading));
-    menu.AddEntry(Text(CopyBoneNamesText),
-                  {.execute = Delegate<void()>::CreateRaw(this, &SkeletonTree::CopyBoneNames),
-                   .canExecute = Delegate<bool()>::CreateLambda(
-                       [this]() noexcept { return CanCopyBoneNames(); }),
-                   .toolTip = Text(CopyBoneNamesToolTip)});
-    auto panel = menu.MakePanel();
-    return panel ? ElementResult::Success(panel.Value()) : ElementResult::Failure(panel.Error());
-}
-
-bool SkeletonTree::CanCopyBoneNames() const noexcept {
-    for (const SkeletonItemRef& picked : State().Selection().Items()) {
-        if (IsJoint(picked)) {
-            return args_.platform.writeClipboardText != nullptr;
-        }
-    }
-
-    return false;
-}
-
-void SkeletonTree::CopyBoneNames() noexcept {
-    if (!CanCopyBoneNames()) {
-        return;
-    }
-
-    String names(allocator_);
-    Result<void> written = Result<void>::Success();
-    for (const SkeletonItemRef& picked : State().Selection().Items()) {
-        const uint32 item = State().Model().Find(picked);
-        if (!IsJoint(picked) || item == NoSkeletonItem) {
-            continue;
-        }
-
-        if (written && !names.IsEmpty()) {
-            written = names.TryAppend(CopiedNameSeparator);
-        }
-
-        if (written) {
-            written = names.TryAppend(State().Model().TextOf(item));
-        }
-    }
-
-    if (written) {
-        written = args_.platform.writeClipboardText(names.View());
-    }
-
-    WarnTree(written, "copy the bone names");
-}
-
-ui::PointerReply SkeletonTree::OnPointerEvent(const ui::PointerEvent& event) noexcept {
-    if (!contextMenu_ || event.source != ui::PointerSource::Mouse ||
-        event.button != input::MouseButton::Right ||
-        (event.type != ui::PointerEventType::Down && event.type != ui::PointerEventType::Up)) {
-        return Element::OnPointerEvent(event);
-    }
-
-    if (event.type == ui::PointerEventType::Down) {
-        return {.handled = true};
-    }
-
-    // 고르지 않은 행이면 그것만 고른다. 고른 행이면 여럿을 그대로 둔다.
-    for (usize index = 0; index < tree_->RowCount(); ++index) {
-        const auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index));
-        if (row == nullptr || !row->GetGeometry().Contains(event.position)) {
-            continue;
-        }
-
-        const uint32 item = keys_.ItemOf(row->Item().key);
-        if (item == NoSkeletonItem) {
-            break;
-        }
-
-        const SkeletonItemRef hit = State().Model().Items()[item].ref;
-        if (!State().Selection().IsSelected(hit)) {
-            WarnTree(State().Selection().SelectOne(hit), "select the item under the pointer");
-        }
-
-        break;
-    }
-
-    // 소켓의 명령은 아직 없다(MX9c).
-    ui::AffineTransform2D inverse;
-    if (CanCopyBoneNames() && GetGeometry().render.TryInverse(inverse)) {
-        WarnTree(contextMenu_->OpenAt(inverse.Apply(event.position), event.userId,
-                                      ui::FocusCause::Pointer),
-                 "open its menu");
-    }
-
-    return {.handled = true};
 }
 
 // ---- 행 ----

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "../MeshSettingsServices.h"
+#include "SkeletonItemRef.h"
+#include "SkeletonSocketCommands.h"
+#include "SkeletonSocketEditing.h"
 #include "SkeletonState.h"
 #include "SkeletonTreeTab.h"
 #include "SkeletonViewOptions.h"
@@ -14,10 +17,13 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ObjectHandle.h>
+#include <PlatformWindow/Clipboard.h>
+#include <UiFramework/Application/Platform.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks {
 
+class EditorPackageSet;
 struct SkinnedMeshShared;
 
 namespace config {
@@ -26,29 +32,45 @@ class ConfigContext;
 
 } // namespace config
 
+namespace ui {
+
+class DockManager;
+
+} // namespace ui
+
 } // namespace rocks
 
 namespace rocks::editor {
 
+class AssetEditorWindow;
 class EditDocument;
+class EditorCommands;
 
-// 스킨 메시 창의 스켈레톤 도구 묶음이다(Docs/Design/MeshEditor 17.3·17.4절): 상태, 보기 옵션,
-// Skeleton Tree 탭. 창이 하나를 갖는다. UI 스레드 전용이다.
+// 스킨 메시 창의 스켈레톤 도구 묶음이다(Docs/Design/MeshEditor 17.3·17.4·17.7절): 상태, 보기
+// 옵션, 소켓 편집과 그 명령, Skeleton Tree 탭. 창이 하나를 갖는다. UI 스레드 전용이다.
 //
 // 사용 예:
 //   auto tools = UniquePtr<MeshSkeletonTools>::TryMake(allocator, allocator);
-//   auto started = tools.Value()->Start({.document = document, .mesh = mesh, .shaper = shaper});
+//   auto started = tools.Value()->Start({.document = document, .mesh = mesh, .shaper = shaper,
+//                                        .packages = &packages, .commands = shell});
+//   tools.Value()->SetDocks(docks);
 //   tools.Value()->ShowLod(loadedMesh, 0);   // 미리보기의 LOD가 바뀔 때마다
 class MeshSkeletonTools final {
 public:
-    // document와 config, services는 Release까지 산다. config와 services가 없으면 보기 옵션을 고칠
-    // 수 없다.
+    // 포인터는 Release까지 산다. config와 services가 없으면 보기 옵션을, packages가 없으면 소켓을
+    // 고칠 수 없다. commands가 없으면 소켓의 메뉴 명령과 키가 없다(Warning).
     struct StartArgs {
         EditDocument* document = nullptr;
         ObjectHandle mesh{};
         SharedPtr<ui::TextShaper> shaper{};
         config::ConfigContext* config = nullptr;
         MeshSettingsServices services{};
+        EditorPackageSet* packages = nullptr;
+        const EditorCommands* commands = nullptr;
+        AssetEditorWindow* window = nullptr;
+        // 클립보드다. 시험이 바꾼다.
+        ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
+                              .writeClipboardText = &platform::WriteClipboardText};
     };
 
     explicit MeshSkeletonTools(Allocator& allocator) noexcept : allocator_(allocator) {
@@ -61,7 +83,9 @@ public:
 
     // 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists, 상태·탭의 오류.
     Result<void> Start(const StartArgs& args) noexcept;
-    // 탭 내용, 상태 차례로 놓는다.
+    // 창의 독 영역이다. 소켓의 이름을 바꿀 때 탭을 여는 데 쓴다.
+    void SetDocks(const SharedPtr<ui::DockManager>& docks) noexcept;
+    // 탭 내용, 명령, 편집, 상태 차례로 놓는다.
     void Release() noexcept;
 
     // 화면이 mesh의 LOD lod을 그린다. 그 LOD의 필요 본과 가중치 본을 상태에 넣는다. mesh의 이름은
@@ -78,11 +102,23 @@ public:
         return options_;
     }
 
+    const SharedPtr<SkeletonSocketEditing>& Editing() const noexcept {
+        return editing_;
+    }
+
+    // 트리와 viewport의 소켓 명령이다.
+    const SharedPtr<SkeletonSocketCommands>& Commands() const noexcept {
+        return commands_;
+    }
+
     const SharedPtr<SkeletonTreeTab>& Tab() const noexcept {
         return tab_;
     }
 
 private:
+    // 소켓의 이름 칸을 연다. 탭이 닫혀 있거나 뒤에 있으면 앞으로 가져온다.
+    void BeginRename(const SkeletonItemRef& socket) noexcept;
+    Result<void> ShowTab() noexcept;
     // mesh의 본 번호 bones의 이름을 문서의 pool 이름으로 out에 더한다.
     Result<void> AppendBoneNames(const SkinnedMeshShared& mesh, Span<const uint16> bones,
                                  Array<Name>& out) const noexcept;
@@ -92,7 +128,11 @@ private:
     // 탭의 요소도 함께 쥔다.
     SharedPtr<SkeletonState> state_;
     SharedPtr<SkeletonViewOptions> options_;
+    SharedPtr<SkeletonSocketEditing> editing_;
+    SharedPtr<SkeletonSocketCommands> commands_;
     SharedPtr<SkeletonTreeTab> tab_;
+    WeakPtr<ui::DockManager> docks_;
+    AssetEditorWindow* window_ = nullptr;
 };
 
 } // namespace rocks::editor

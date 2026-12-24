@@ -6,6 +6,7 @@
 #include "SkeletonItemRef.h"
 #include "SkeletonPose.h"
 #include "SkeletonPoseSource.h"
+#include "SkeletonSocketCommands.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -83,6 +84,8 @@ public:
         MeshPreviewState* preview = nullptr;
         // 선택 — 안에 품는 칠하기 도구다. BlocksPicking이 참인 동안이 칠하는 동안이다.
         EditorPreviewViewportTool* paint = nullptr;
+        // 선택 — 칠하지 않는 동안 키를 받는 소켓 명령이다.
+        SharedPtr<SkeletonSocketCommands> socketCommands{};
     };
 
     explicit SkeletalMeshViewTool(Allocator& allocator) noexcept;

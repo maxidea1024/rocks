@@ -1,23 +1,29 @@
 #pragma once
 
+#include "../PendingRowRename.h"
+#include "SkeletonItemRef.h"
 #include "SkeletonTreeFilter.h"
 #include "SkeletonTreeKeys.h"
 #include "SkeletonViewOptions.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <UiCore/DragOverReply.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
 namespace rocks::ui {
 
+struct DragEvent;
 class MenuAnchor;
+class MenuBuilder;
 class TextShaper;
 class TreeView;
 enum class SelectionCause : uint8;
@@ -26,20 +32,26 @@ enum class SelectionCause : uint8;
 
 namespace rocks::editor {
 
+class SkeletonSocketCommands;
+class SkeletonSocketEditing;
 class SkeletonState;
 class SkeletonTreeRow;
 
 inline constexpr float SkeletonTreeRowHeight = 22.0f;
 
 // 스킨 메시 창의 본·가상 본·소켓 트리다(Docs/Design/MeshEditor 17.4절). 거르기와 펼침을 갖고, 고른
-// 것은 SkeletonState의 것을 보인다. 소유 스레드 전용이다.
+// 것은 SkeletonState의 것을 보인다. 소켓의 이름 바꾸기·끌어 놓기·메뉴·키도 받는다(17.7절). 소유
+// 스레드 전용이다.
 //
 // 펼침: 처음에는 모두 펼친다. 찾는 글이 있는 동안에는 언제나 모두 펼치고, 글을 비우면 사용자가 접어
 // 둔 것이 다시 접힌다.
 //
+// 이름 고치기: 모델이 바뀌면 행을 다시 묶으므로 고치던 글은 버린다.
+//
 // 사용 예:
 //   auto tree = SharedPtr<SkeletonTree>::TryMake(
 //       allocator, allocator, SkeletonTree::Args{.state = state, .options = options,
+//                                                .editing = editing, .commands = commands,
 //                                                .shaper = shaper, .platform = platform});
 //   if (auto ready = tree.Value()->Initialize(); !ready) { return ready; }
 //   tree.Value()->SetSearchText("arm");
@@ -50,8 +62,12 @@ public:
     struct Args {
         SharedPtr<SkeletonState> state{};
         SharedPtr<SkeletonViewOptions> options{};
+        SharedPtr<SkeletonSocketEditing> editing{};
+        SharedPtr<SkeletonSocketCommands> commands{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
+        // 찾는 칸을 비우고 SetSearchText({})를 부른다. 없으면 트리만 비운다.
+        Delegate<void()> clearSearch{};
     };
 
     SkeletonTree(Allocator& allocator, Args&& args) noexcept;
@@ -60,7 +76,7 @@ public:
     // 트리를 만들고 상태를 듣는다. 오류: 두 번 AlreadyExists, 재료가 모자람 InvalidArgument, 할당·
     // 구독의 오류.
     Result<void> Initialize() noexcept;
-    // 상태를 그만 듣는다. 요소가 더 살아 있어도 된다.
+    // 상태와 편집을 그만 듣고 고치던 이름을 버린다. 요소가 더 살아 있어도 된다.
     void Disconnect() noexcept;
 
     // 이름에 든 글로 거른다. 오류: 할당 실패(그대로다).
@@ -80,6 +96,25 @@ public:
     // 고른 본과 가상 본의 이름을 줄마다 하나씩 클립보드에 쓴다. 실패는 Warning으로 남긴다.
     void CopyBoneNames() noexcept;
     bool CanCopyBoneNames() const noexcept;
+
+    // 소켓의 이름 칸을 user가 고치게 연다. 찾는 글에 걸러졌으면 글을 비우고, 접힌 부모를 펼친다.
+    // 소켓 거르기로 보이지 않으면 Warning을 남긴다.
+    void BeginRename(const SkeletonItemRef& socket, uint32 user) noexcept;
+    // 이름을 고치는 행이 있는지다.
+    bool IsEditingName() const noexcept;
+
+    // 행이 부른다. key는 행의 항목이다.
+    ui::DragOverReply DragOverRow(uint64 key, const ui::DragEvent& event) noexcept;
+    bool DropOnRow(uint64 key, const ui::DragEvent& event) noexcept;
+    void LeaveRow(const ui::DragEvent& event) noexcept;
+
+    SkeletonSocketEditing& Editing() const noexcept {
+        return *args_.editing;
+    }
+
+    const ui::Platform& PlatformServices() const noexcept {
+        return args_.platform;
+    }
 
     SkeletonState& State() const noexcept {
         return *args_.state;
@@ -113,6 +148,7 @@ public:
     // 항목을 보이는 행이다(화면에 없으면 null).
     SkeletonTreeRow* FindRow(uint32 item) const noexcept;
 
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -129,6 +165,14 @@ private:
 
     Result<void> BuildContextMenu() noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
+    // 고른 소켓 하나를 다른 에셋으로 옮기는 명령이다.
+    void AddSocketPlaceCommand(ui::MenuBuilder& menu) const noexcept;
+    ui::PointerReply BeginDrag(uint64 key) noexcept;
+    void HandleDoubleClicked(uint64 key) noexcept;
+    // 편집이 고른 소켓이 찾는 글에 걸러졌으면 글을 비워 보이게 한다.
+    void HandleSocketsPicked() noexcept;
+    void ClearSearch() noexcept;
+    void CancelEditing() noexcept;
 
     // 모델과 거르기에 행을 맞춘다.
     void Sync() noexcept;
@@ -145,6 +189,10 @@ private:
     // 다른 곳에서 고른 것이 보이게 부모를 펼치고 스크롤한다.
     void HandlePicked() noexcept;
     void RevealPicked() noexcept;
+    // 항목 하나가 보이게 부모를 펼치고 스크롤한다.
+    void RevealItem(uint32 item) noexcept;
+    void OpenParents(uint32 item) noexcept;
+    void ScrollTo(uint32 item) noexcept;
     void HandleTreeSelectionChanged(ui::SelectionCause cause) noexcept;
     // 고른 것 가운데 행이 없는 것을 out에 더한다. 오류: 할당 실패.
     Result<void> AppendHiddenPicks(Array<SkeletonItemRef>& out) const noexcept;
@@ -160,6 +208,9 @@ private:
     HashSet<uint64> collapsed_;
     String searchText_;
     SkeletonBoneFilter boneFilter_ = SkeletonBoneFilter::All;
+    PendingRowRename rename_;
+    // rename_이 여는 소켓이다.
+    SkeletonItemRef renaming_{};
     // 코드가 트리를 고치는 중이다(트리의 알림을 사용자의 것으로 보지 않는다).
     bool syncing_ = false;
     // 트리에서 고른 것을 상태에 넣는 중이다.

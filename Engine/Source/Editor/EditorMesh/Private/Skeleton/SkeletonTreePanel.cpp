@@ -1,6 +1,7 @@
 #include "SkeletonTreePanel.h"
 
 #include "../EditorMeshLog.h"
+#include "SkeletonSocketCommands.h"
 #include "SkeletonState.h"
 #include "SkeletonTree.h"
 #include "SkeletonViewTexts.h"
@@ -8,6 +9,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorMesh/MeshEditorIds.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/SearchBox.h>
@@ -31,6 +33,7 @@ constexpr TextLiteral ShowingOneToolTip = Loc("SkeletonTree.Filter.ShowingOne", 
 constexpr TextLiteral ShowingNoneToolTip = Loc("SkeletonTree.Filter.ShowingNone", "Filters.");
 constexpr TextLiteral OptionsHeading = Loc("SkeletonTree.Filter.Options", "Options");
 constexpr TextLiteral BonesHeading = Loc("SkeletonTree.Filter.Bones", "Bones");
+constexpr TextLiteral CreateHeading = Loc("SkeletonTree.New.Create", "Create");
 constexpr TextLiteral SocketsHeading = Loc("SkeletonTree.Filter.Sockets", "Sockets");
 
 constexpr float SearchGap = 4.0f;
@@ -143,6 +146,10 @@ SkeletonTreePanel::~SkeletonTreePanel() noexcept {
     if (button_) {
         button_->DisconnectMenu();
     }
+
+    if (new_) {
+        new_->DisconnectMenu();
+    }
 }
 
 void SkeletonTreePanel::Disconnect() noexcept {
@@ -156,17 +163,23 @@ Result<void> SkeletonTreePanel::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!args.state || !args.options || !args.shaper) {
+    if (!args.state || !args.options || !args.editing || !args.commands || !args.shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     shaper_ = args.shaper;
     platform_ = args.platform;
-    auto tree = SharedPtr<SkeletonTree>::TryMake(allocator_, allocator_,
-                                                 SkeletonTree::Args{.state = Move(args.state),
-                                                                    .options = Move(args.options),
-                                                                    .shaper = Move(args.shaper),
-                                                                    .platform = args.platform});
+    commands_ = args.commands;
+    auto tree = SharedPtr<SkeletonTree>::TryMake(
+        allocator_, allocator_,
+        SkeletonTree::Args{.state = Move(args.state),
+                           .options = Move(args.options),
+                           .editing = Move(args.editing),
+                           .commands = Move(args.commands),
+                           .shaper = Move(args.shaper),
+                           .platform = args.platform,
+                           .clearSearch =
+                               Delegate<void()>::CreateRaw(this, &SkeletonTreePanel::ClearSearch)});
     auto column =
         SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Vertical);
     auto top =
@@ -178,22 +191,7 @@ Result<void> SkeletonTreePanel::Initialize(Args&& args) noexcept {
     tree_ = Move(tree.Value());
     auto ready = tree_->Initialize();
     if (ready) {
-        ready = BuildSearch();
-    }
-
-    if (ready) {
-        ready = BuildFilterButton();
-    }
-
-    if (ready) {
-        ready = top.Value()->TryAddSlot(search_, {.rule = ui::StackSizeRule::Fill,
-                                                  .before = SearchGap,
-                                                  .after = SearchGap,
-                                                  .alignment = ui::StackAlignment::Center});
-    }
-
-    if (ready) {
-        ready = top.Value()->TryAddSlot(button_, {.alignment = ui::StackAlignment::Center});
+        ready = BuildTop(*top.Value());
     }
 
     if (ready) {
@@ -213,6 +211,60 @@ Result<void> SkeletonTreePanel::Initialize(Args&& args) noexcept {
     }
 
     return ready;
+}
+
+Result<void> SkeletonTreePanel::BuildTop(ui::StackPanel& top) noexcept {
+    auto ready = BuildNewButton();
+    if (ready) {
+        ready = BuildSearch();
+    }
+
+    if (ready) {
+        ready = BuildFilterButton();
+    }
+
+    if (ready) {
+        ready =
+            top.TryAddSlot(new_, {.before = SearchGap, .alignment = ui::StackAlignment::Center});
+    }
+
+    if (ready) {
+        ready = top.TryAddSlot(search_, {.rule = ui::StackSizeRule::Fill,
+                                         .before = SearchGap,
+                                         .after = SearchGap,
+                                         .alignment = ui::StackAlignment::Center});
+    }
+
+    if (ready) {
+        ready = top.TryAddSlot(button_, {.alignment = ui::StackAlignment::Center});
+    }
+
+    return ready;
+}
+
+Result<void> SkeletonTreePanel::BuildNewButton() noexcept {
+    auto button = SharedPtr<ui::ActionButton>::TryMake(allocator_, allocator_, shaper_);
+    if (!button) {
+        return Result<void>::Failure(button.Error());
+    }
+
+    new_ = Move(button.Value());
+    return new_->Initialize({.kind = ui::ActionButtonKind::Positive,
+                             .icon = ui::icons::Plus,
+                             .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
+                                 this, &SkeletonTreePanel::MakeNewMenu)});
+}
+
+void SkeletonTreePanel::ClearSearch() noexcept {
+    auto cleared = search_->SetText({});
+    if (cleared) {
+        cleared = tree_->SetSearchText({});
+    }
+
+    if (!cleared) {
+        Log::Warning(LogEditorMesh, "The skeleton tree search could not be cleared: {Error}",
+                     ErrorCodeName(cleared.Error()));
+    }
 }
 
 Result<void> SkeletonTreePanel::BuildSearch() noexcept {
@@ -250,6 +302,22 @@ Result<void> SkeletonTreePanel::BuildFilterButton() noexcept {
     }
 
     return SyncToolTip();
+}
+
+// ---- 더하기 메뉴 ----
+
+Result<SharedPtr<ui::Element>> SkeletonTreePanel::MakeNewMenu() noexcept {
+    using ElementResult = Result<SharedPtr<ui::Element>>;
+    auto context = ui::MenuContext::ForElement(allocator_, *new_, shaper_, *new_);
+    if (!context) {
+        return ElementResult::Failure(context.Error());
+    }
+
+    ui::MenuBuilder menu(context.Value(), new_.Get());
+    menu.BeginSection(Text(CreateHeading));
+    commands_->AddTo(menu, SkeletalMeshAddSocketCommand);
+    auto panel = menu.MakePanel();
+    return panel ? ElementResult::Success(panel.Value()) : ElementResult::Failure(panel.Error());
 }
 
 // ---- 거르기 메뉴 ----
@@ -360,6 +428,10 @@ ui::SearchBox* SkeletonTreePanel::Search() const noexcept {
 
 ui::ActionButton* SkeletonTreePanel::FilterButton() const noexcept {
     return button_.Get();
+}
+
+ui::ActionButton* SkeletonTreePanel::NewButton() const noexcept {
+    return new_.Get();
 }
 
 Vec2 SkeletonTreePanel::ComputeDesiredSize(float scale) const noexcept {

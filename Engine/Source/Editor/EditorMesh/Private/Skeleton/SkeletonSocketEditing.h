@@ -1,0 +1,152 @@
+#pragma once
+
+#include "SkeletonItemRef.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <Localization/Text.h>
+#include <Object/ObjectHandle.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks {
+
+class EditorPackageSet;
+class NamePool;
+class String;
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+class AssetEditorWindow;
+class EditDocument;
+class SkeletonSocketSheet;
+class SkeletonState;
+
+// 스킨 메시 창의 소켓 편집이다(Docs/Design/MeshEditor 17.7절 — UE FEditableSkeleton·SSkeletonTree).
+// 메시의 소켓과 스켈레톤의 소켓을 함께 다룬다. 명령 하나가 실행 취소 하나이고, 끝나면 고른 것
+// (SkeletonState::Selection)을 맞춘다. 실패하면 두 에셋과 고른 것은 그대로이고 알림과 Warning으로
+// 알린다. 소유 스레드 전용이다.
+//
+// 사용 예:
+//   editing.Start({.document = document, .packages = &packages, .mesh = mesh, .state = state});
+//   if (editing.CanAdd() && editing.Add()) {
+//       BeginRename(state->Selection().Items()[0]);
+//   }
+class SkeletonSocketEditing final {
+public:
+    // 포인터는 Release까지 산다. window는 없어도 된다(알림을 띄우지 않는다). platform의 클립보드
+    // 함수가 없으면 복사와 붙여넣기가 꺼진다.
+    struct StartArgs {
+        EditDocument* document = nullptr;
+        EditorPackageSet* packages = nullptr;
+        ObjectHandle mesh{};
+        SharedPtr<SkeletonState> state{};
+        AssetEditorWindow* window = nullptr;
+        ui::Platform platform{};
+    };
+
+    explicit SkeletonSocketEditing(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    SkeletonSocketEditing(const SkeletonSocketEditing&) = delete;
+    SkeletonSocketEditing& operator=(const SkeletonSocketEditing&) = delete;
+
+    // 오류: document·state가 없거나 mesh가 null InvalidArgument, 두 번 AlreadyExists. packages가
+    // 없으면 시작하지만 아무것도 고칠 수 없다.
+    Result<void> Start(StartArgs&& args) noexcept;
+    // 그 뒤에는 모든 명령이 꺼진다.
+    void Release() noexcept;
+
+    // 편집이 새로 고른 것이 있을 때마다 부른다. 트리가 찾는 글에 걸러진 소켓을 보이게 하는 데 쓴다.
+    // 하나만 듣는다. 비우면 그만 듣는다.
+    void SetOnPicked(Delegate<void()>&& picked) noexcept;
+
+    // 소켓 종류 kind(SkeletonSocket·MeshSocket)의 에셋을 고칠 수 있는지다.
+    bool CanEdit(SkeletonItemKind kind) const noexcept;
+
+    // ---- 고른 것에 대한 명령 ----
+
+    // 고른 본이나 가상 본 하나에 스켈레톤 소켓을 더하고 고른다. 이름은 "{본}Socket"이다.
+    bool CanAdd() const noexcept;
+    Result<void> Add() noexcept;
+    // 고른 소켓을 모두 지운다. 고른 본은 고른 채로 남는다.
+    bool CanDelete() const noexcept;
+    Result<void> DeleteSelected() noexcept;
+    // 스켈레톤 소켓 하나를 메시에 같은 이름으로 복사하고 고른다.
+    bool CanCreateMeshSocket() const noexcept;
+    Result<void> CreateMeshSocket() noexcept;
+    // 스켈레톤 소켓을 덮은 메시 소켓을 지우고 스켈레톤 소켓을 고른다.
+    bool CanRemoveMeshSocket() const noexcept;
+    Result<void> RemoveMeshSocket() noexcept;
+    // 메시에만 있는 소켓을 스켈레톤에 복사한다. 메시 소켓은 남는다.
+    bool CanPromote() const noexcept;
+    Result<void> Promote() noexcept;
+    // 고른 소켓이 하나이고 이름을 바꿀 수 있으면 그 소켓이다.
+    Optional<SkeletonItemRef> RenameTarget() const noexcept;
+
+    // 고른 소켓을 클립보드에 쓴다.
+    bool CanCopy() const noexcept;
+    Result<void> CopySelected() noexcept;
+    // 클립보드의 소켓을 붙이고 고른다. toSelectedBone이면 고른 본 하나에, 아니면 복사한 본에
+    // 붙인다. 붙일 본이 그 에셋에 없으면 뿌리 본이다. 클립보드에 소켓 글이 없으면 아무것도 하지
+    // 않는다. CanPaste는 글의 시작만 본다.
+    bool CanPaste(bool toSelectedBone) const noexcept;
+    Result<void> Paste(bool toSelectedBone) noexcept;
+
+    // ---- 소켓을 정한 명령 ----
+
+    // socket의 이름으로 쓸 수 있는 글인지다. 아니면 error에 까닭을 준다. 같은 에셋의 소켓만 본다.
+    bool ValidateName(const SkeletonItemRef& socket, StringView text, Text& error) const noexcept;
+    // 앞뒤 빈칸을 뗀 text로 바꾸고 고른다. 오류: 쓸 수 없는 이름이나 없는 소켓 InvalidArgument,
+    // 이름 풀·쓰기의 오류.
+    Result<void> Rename(const SkeletonItemRef& socket, StringView text) noexcept;
+
+    // socket을 bone(본이나 가상 본)에 놓을 수 있는지다. 옮기기는 지금 부모에 놓을 수 없고 복제는
+    // 된다.
+    bool CanDrop(const SkeletonItemRef& socket, const SkeletonItemRef& bone,
+                 bool duplicate) const noexcept;
+    // 부모를 바꾼다. keepPlace면 기준 자세에서 제자리에 있게 상대 변환도 바꾼다.
+    Result<void> Reparent(const SkeletonItemRef& socket, const SkeletonItemRef& bone,
+                          bool keepPlace) noexcept;
+    // bone에 복제하고 복제한 것을 고른다.
+    Result<void> DuplicateTo(const SkeletonItemRef& socket, const SkeletonItemRef& bone) noexcept;
+
+private:
+    using SheetEdit = Delegate<Result<void>(SkeletonSocketSheet&, Array<SkeletonItemRef>& select)>;
+
+    // 두 에셋의 소켓을 읽어 apply로 고치고 title로 쓴 뒤 select를 고른다. select가 비면 고른 것을
+    // 그대로 둔다. 실패하면 알린다.
+    Result<void> Edit(StringView title, const SheetEdit& apply) noexcept;
+    Result<void> EditSheet(StringView title, const SheetEdit& apply) noexcept;
+    Result<void> NotifyFailed(StringView action, ErrorCode error) noexcept;
+
+    // 고른 것이 소켓 하나뿐이면 그것이다.
+    Optional<SkeletonItemRef> SingleSocket() const noexcept;
+    // 고른 것이 본이나 가상 본 하나뿐이면 그것이다.
+    Optional<SkeletonItemRef> SingleBone() const noexcept;
+    // 소켓 종류 kind의 에셋에서 bone이 소켓의 부모가 될 수 있는지다.
+    bool CanHold(SkeletonItemKind kind, const SkeletonItemRef& bone) const noexcept;
+    bool CanHold(SkeletonItemKind kind, Name bone) const noexcept;
+    // socket의 부모 본이 kind의 에셋에서도 부모가 될 수 있는지다.
+    bool ParentFits(const SkeletonItemRef& socket, SkeletonItemKind kind) const noexcept;
+    // 두 에셋 어디에도 없는 이름이다. base가 비어 있지 않으면 base부터 본다.
+    Result<Name> FreeName(const SkeletonSocketSheet& sheet, StringView base) const noexcept;
+    Result<Name> FreeName(const SkeletonSocketSheet& sheet, Name base) const noexcept;
+    // kind의 에셋의 뿌리 본이다. 오류: 본이 없음 NotFound.
+    Result<Name> RootBone(SkeletonItemKind kind) const noexcept;
+    Result<void> PasteText(StringView text, Name bone) noexcept;
+    ObjectHandle ObjectOf(SkeletonItemKind kind) const noexcept;
+    NamePool* Names() const noexcept;
+
+    Allocator& allocator_;
+    StartArgs args_{};
+    Delegate<void()> picked_;
+};
+
+} // namespace rocks::editor

@@ -2,226 +2,27 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/MeshSkeletonTools.h"
-#include "../Private/Skeleton/SkeletonTree.h"
-#include "../Private/Skeleton/SkeletonTreePanel.h"
-#include "../Private/Skeleton/SkeletonTreeRow.h"
-#include "MeshClothPaintWindowTestSupport.h"
 #include "MeshPreviewTestSupport.h"
-#include "MeshSkeletonTestSupport.h"
+#include "SkeletonTreeTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Memory/UniquePtr.h>
-#include <Core/Text/String.h>
-#include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Docking/DockManager.h>
-#include <UiCore/ManualClock.h>
-#include <UiFramework/Application/Application.h>
-#include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Frame.h>
-#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
-#include <UiFramework/Lists/TreeView.h>
-#include <UiFramework/Menus/MenuRow.h>
-#include <UiFramework/Popups/MenuAnchor.h>
 
 // Skeleton Tree 탭의 화면 시험이다(Docs/Design/MeshEditor 17.4절): 행의 아이콘·글·도움말, 찾기와
 // 펼침, 고르기, 거르기 메뉴, 보기 옵션, 이름 복사, 창의 탭과 미리보기의 LOD.
 namespace mesh_skeleton_tree_tests_file {
 
-using namespace mesh_skeleton_test;
+using namespace mesh_skeleton_tree_test;
 using editor::MeshEditorKind;
-using editor::MeshSkeletonTools;
 using editor::SkeletonBoneFilter;
 using editor::SkeletonSelection;
-using editor::SkeletonTree;
-using editor::SkeletonTreePanel;
-using editor::SkeletonTreeRow;
 using editor::SkeletonViewFlag;
-using mesh_cloth_paint_window_test::PaintRig;
 using mesh_cloth_paint_window_test::PaintWindow;
-using mesh_cloth_paint_window_test::PaintWindowSettings;
 using mesh_preview_test::PreviewConfig;
 using mesh_preview_test::PreviewWindow;
 using mesh_preview_test::PreviewWorlds;
-
-namespace {
-
-constexpr Vec2 TreeView{400, 900};
-
-bool IsCollapsed(const ui::Element& element) noexcept {
-    return element.GetVisibility() == ui::Visibility::Collapsed;
-}
-
-// 탭의 내용을 창에 붙인 자리다. rig가 있으면 그 설정을 고친다.
-struct TreeBench {
-    explicit TreeBench(PaintRig* rig = nullptr) noexcept
-        : app(assets.scene.allocator), tools(assets.scene.allocator) {
-        Scene& scene = assets.scene;
-        app.SetClock(clock.Function());
-        if (!assets.ready) {
-            return;
-        }
-
-        MeshSkeletonTools::StartArgs args{
-            .document = scene.bodyDoc, .mesh = scene.body, .shaper = scene.shaper};
-        if (rig != nullptr) {
-            auto made = UniquePtr<PaintWindowSettings>::TryMake(scene.allocator, *rig);
-            if (!made) {
-                return;
-            }
-
-            settings = Move(made.Value());
-            args.config = settings->config;
-            args.services = {.settings = &settings->settings,
-                             .inspector = &settings->inspector,
-                             .modules = settings->modules};
-        }
-
-        // 메뉴 층은 Overlay 뿌리에 붙는다(제품의 창과 같다).
-        auto root = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
-        if (!root || !tools.Start(args)) {
-            return;
-        }
-
-        auto content = tools.Tab()->Content();
-        ready = content && root.Value()->TryAddChild(content.Value()).IsOk();
-        if (ready) {
-            app.SetRoot(root.Value());
-            Frames();
-        }
-    }
-
-    ~TreeBench() noexcept {
-        app.SetRoot({});
-        tools.Release();
-        app.Shutdown();
-    }
-
-    void Frames() noexcept {
-        for (uint32 frame = 0; frame < 4; ++frame) {
-            clock.Advance(0.016);
-            app.BeginFrame();
-            CHECK(app.PrepareLayout(ui::Geometry::Root(TreeView, {}), SectionTestDpi));
-        }
-    }
-
-    SkeletonTreePanel& Panel() noexcept {
-        return *tools.Tab()->Panel();
-    }
-
-    SkeletonTree& Tree() noexcept {
-        return *Panel().Tree();
-    }
-
-    SkeletonState& State() noexcept {
-        return *tools.State();
-    }
-
-    SkeletonTreeRow* Row(SkeletonItemKind kind, StringView name) noexcept {
-        const uint32 item = assets.Find(State(), kind, name);
-        return item != NoSkeletonItem ? Tree().FindRow(item) : nullptr;
-    }
-
-    SkeletonTreeRow* Bone(StringView name) noexcept {
-        return Row(SkeletonItemKind::Bone, name);
-    }
-
-    void Click(const ui::Element& element,
-               input::MouseButton button = input::MouseButton::Left) noexcept {
-        const ui::Geometry& geometry = element.GetGeometry();
-        const Vec2 at = geometry.render.Apply(geometry.size * 0.5f);
-        for (const auto type : {ui::PointerEventType::Down, ui::PointerEventType::Up}) {
-            CHECK(app.RoutePointer({.type = type, .position = at, .button = button}));
-        }
-
-        Frames();
-    }
-
-    void ClickHeld(const ui::Element& element, input::Key held) noexcept {
-        CHECK(app.RouteKey(SectionTestUser, input::InputEvent::KeyDown(held)));
-        Click(element);
-        CHECK(app.RouteKey(SectionTestUser, input::InputEvent::KeyUp(held)));
-    }
-
-    // 찾는 칸에 text를 친 것과 같다(늦춘 알림까지 기다린다).
-    void Search(StringView text) noexcept {
-        ui::EditableText& editor = Panel().Search()->Box()->Editor();
-        CHECK(app.SetFocus(SectionTestUser, *Panel().Search()));
-        editor.SelectAllText();
-        if (text.IsEmpty()) {
-            CHECK(app.RouteKey(SectionTestUser, input::InputEvent::KeyDown(input::Key::Backspace)));
-            CHECK(app.RouteKey(SectionTestUser, input::InputEvent::KeyUp(input::Key::Backspace)));
-        }
-
-        for (const char letter : text) {
-            CHECK(app.RouteKey(SectionTestUser,
-                               input::InputEvent::Text(static_cast<uint32>(letter))));
-        }
-
-        clock.Advance(ui::SearchBoxChangeDelaySeconds * 2.0);
-        Frames();
-        CHECK(Tree().SearchText() == text);
-    }
-
-    // 거르기 메뉴의 항목 text를 부른다. 꺼진 항목이면 거짓이다.
-    bool Choose(StringView text) noexcept {
-        auto menu = Panel().MakeFilterMenu();
-        ui::MenuRow* entry = menu ? Entry(menu.Value().Get(), text) : nullptr;
-        const bool enabled = entry != nullptr && entry->IsEnabled();
-        if (enabled) {
-            entry->Invoke();
-            Frames();
-        }
-
-        return enabled;
-    }
-
-    bool IsChecked(StringView text) noexcept {
-        auto menu = Panel().MakeFilterMenu();
-        const ui::MenuRow* entry = menu ? Entry(menu.Value().Get(), text) : nullptr;
-        return entry != nullptr && entry->IsChecked();
-    }
-
-    static ui::MenuRow* Entry(ui::Element* menu, StringView text) noexcept {
-        return FindPart<ui::MenuRow>(
-            menu, [text](const ui::MenuRow& row) noexcept { return row.LabelText() == text; });
-    }
-
-    // 화면의 행 이름을 위에서부터 공백으로 이은 글이다.
-    String Shown() noexcept {
-        String text(assets.scene.allocator);
-        for (usize index = 0; index < Tree().List()->RowCount(); ++index) {
-            const auto* row = ui::ElementCast<SkeletonTreeRow>(Tree().List()->ChildAt(index));
-            const uint32 item =
-                row != nullptr ? Tree().Keys().ItemOf(row->Item().key) : NoSkeletonItem;
-            if (item == NoSkeletonItem) {
-                continue;
-            }
-
-            if (!text.IsEmpty()) {
-                CHECK(text.TryAppend(" "));
-            }
-
-            CHECK(text.TryAppend(State().Model().TextOf(item)));
-        }
-
-        return text;
-    }
-
-    bool Shows(StringView names) noexcept {
-        return Shown().View() == names;
-    }
-
-    SkeletonScene assets;
-    ui::ManualClock clock;
-    ui::Application app;
-    UniquePtr<PaintWindowSettings> settings;
-    MeshSkeletonTools tools;
-    bool ready = false;
-};
-
-} // namespace
 
 // 처음에는 모두 펼쳐져 있다. 종류와 LOD에 따라 아이콘·도움말·꼬리글이 다르다.
 TEST(SkeletonTree_Rows) {
@@ -370,14 +171,17 @@ TEST(SkeletonTree_EditKeepsCollapsedBranches) {
     CHECK(bench.State().Selection().Items().Size() == 1 && bench.Bone("hand") == nullptr);
 }
 
-// 오른쪽 누르기는 고르지 않은 행을 고르고 메뉴를 연다. 복사는 본의 이름만 줄마다 하나씩이다.
-// 소켓에는 메뉴가 없다.
+// 오른쪽 누르기는 고르지 않은 행을 고르고 메뉴를 연다. 본의 이름 복사는 본을 골랐을 때만 있다.
 TEST(SkeletonTree_CopyBoneNames) {
     TreeBench bench;
     REQUIRE(bench.ready);
     ui::MenuAnchor& menu = *bench.Tree().ContextMenu();
     bench.Click(*bench.Row(SkeletonItemKind::MeshSocket, "Grip"), input::MouseButton::Right);
-    CHECK(!menu.IsOpen() && !bench.Tree().CanCopyBoneNames());
+    REQUIRE(menu.IsOpen());
+    CHECK(TreeBench::Entry(menu.MenuContent(), "Copy Bone Names") == nullptr &&
+          !bench.Tree().CanCopyBoneNames());
+    menu.Close();
+    bench.Frames();
 
     bench.Click(*bench.Bone("spine"));
     bench.ClickHeld(*bench.Bone("hand"), input::Key::LeftControl);
@@ -398,36 +202,21 @@ TEST(SkeletonTree_CopyBoneNames) {
 
 // 복사한 글은 고른 차례로 줄마다 이름 하나다. 소켓의 이름은 빠진다.
 TEST(SkeletonTree_CopiedText) {
-    SkeletonScene assets;
-    REQUIRE(assets.ready);
-    Allocator& allocator = assets.scene.allocator;
-    auto state = SharedPtr<SkeletonState>::TryMake(allocator, allocator);
-    auto options = SharedPtr<editor::SkeletonViewOptions>::TryMake(allocator, allocator, nullptr,
-                                                                   editor::MeshSettingsServices{});
-    REQUIRE(state && options);
-    REQUIRE(state.Value()->Start({.document = assets.scene.bodyDoc, .mesh = assets.scene.body}));
-    auto tree = SharedPtr<SkeletonTree>::TryMake(
-        allocator, allocator,
-        SkeletonTree::Args{.state = state.Value(),
-                           .options = options.Value(),
-                           .shaper = assets.scene.shaper,
-                           .platform = {.writeClipboardText = &WriteTestClipboard}});
-    REQUIRE(tree);
-    REQUIRE(tree.Value()->Initialize());
+    TreeBench bench;
+    REQUIRE(bench.ready);
     REQUIRE(TestClipboard().TryAssign("before"));
-    tree.Value()->CopyBoneNames();
+    bench.Tree().CopyBoneNames();
     CHECK(TestClipboard().View() == StringView("before"));
 
-    SkeletonSelection& selection = state.Value()->Selection();
-    for (const SkeletonItemRef& item : {assets.Ref(SkeletonItemKind::VirtualBone, "VB hand"),
-                                        assets.Ref(SkeletonItemKind::MeshSocket, "Grip"),
-                                        assets.Ref(SkeletonItemKind::Bone, "root")}) {
+    SkeletonSelection& selection = bench.State().Selection();
+    for (const SkeletonItemRef& item : {bench.assets.Ref(SkeletonItemKind::VirtualBone, "VB hand"),
+                                        bench.assets.Ref(SkeletonItemKind::MeshSocket, "Grip"),
+                                        bench.assets.Ref(SkeletonItemKind::Bone, "root")}) {
         REQUIRE(selection.Toggle(item));
     }
 
-    tree.Value()->CopyBoneNames();
+    bench.Tree().CopyBoneNames();
     CHECK(TestClipboard().View() == StringView("VB hand\r\nroot"));
-    state.Value()->Release();
 }
 
 // 보기 옵션은 사용자 설정에 저장되고 트리에 바로 보인다. 설정이 없으면 항목이 꺼진다.

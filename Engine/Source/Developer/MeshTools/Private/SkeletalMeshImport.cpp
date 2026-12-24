@@ -529,6 +529,28 @@ Result<void> ResolveSkeleton(AssetImportContext& context, const SkeletalMeshImpo
     return Result<void>::Success();
 }
 
+// skeleton의 가상 본 이름을 out에 더한다.
+Result<void> CollectVirtualBones(AssetImportContext& context, ObjectHandle skeleton,
+                                 Array<Name>& out) noexcept {
+    auto borrowed = context.Registry().Resolve<Skeleton>(context.Access(), skeleton);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    for (const VirtualBone& bone : value.Value()->virtualBones) {
+        if (auto added = out.TryPushBack(bone.name); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 기존 스켈레톤에 모자란 본을 더한다(UE MergeAllBonesToBoneTree — 함께 저장, A2f4). 병합 뒤
 // ValidateSkeleton으로 본다(병합은 본 계층만 보므로 가상 본·소켓과의 겹침은 여기서 잡는다 —
 // 위반이면 InvalidSkeletonData, 이미 열려 있던 스켈레톤이면 고친 값이 메모리에 dirty로 남는다: A2f4
@@ -655,6 +677,14 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
             ResolveSkeleton(context, spec, bones, allocator, skeletonFailure, skeleton, needsMerge);
         !resolved) {
         return resolved;
+    }
+
+    // 남길 소켓의 부모가 될 수 있는 가상 본이다.
+    Array<Name> virtualBones(allocator);
+    if (keepSettings) {
+        if (auto collected = CollectVirtualBones(context, skeleton, virtualBones); !collected) {
+            return context.Fail(AssetDiagnosticCode::None, collected.Error());
+        }
     }
 
     // 3. 원본 → 출력 패키지 bulk.
@@ -841,12 +871,19 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
     }
 
-    // 소켓: 보존이면 새 메시 본에 그 본이 있는 옛 소켓을 두고 명세의 새 이름만 더한다(BoneSocket에
-    // 임포트 표시가 없다 — UE SkeletalMeshImportUtils의 소켓 복원도 본이 남은 소켓만 되살린다).
+    // 소켓: 보존이면 부모가 새 메시의 본이나 스켈레톤의 가상 본인 옛 소켓을 두고 명세의 새 이름만
+    // 더한다(BoneSocket에 임포트 표시가 없다 — UE SkeletalMeshImportUtils의 소켓 복원도 본이 남은
+    // 소켓만 되살린다).
     Array<BoneSocket> sockets(allocator);
     for (usize index = 0; step && keepSettings && index < mesh.sockets.Size(); ++index) {
-        if (FindBoneIndex(bones, mesh.sockets[index].boneName) != NoParentBone) {
-            step = sockets.TryPushBack(mesh.sockets[index]);
+        const BoneSocket& old = mesh.sockets[index];
+        bool holds = FindBoneIndex(bones, old.boneName) != NoParentBone;
+        for (const Name& bone : virtualBones) {
+            holds = holds || bone == old.boneName;
+        }
+
+        if (holds) {
+            step = sockets.TryPushBack(old);
         }
     }
 

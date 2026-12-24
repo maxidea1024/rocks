@@ -149,9 +149,11 @@ UE 근거는 `SK/EditableSkeleton.cpp` 43–133·278–900행, `SK/SSkeletonTree
 5. **클립보드.** `rocksBoneSockets` 판 번호로 시작하는 JSON이다. 소켓마다 어느 에셋의 것인지, 이름, 부모 본, 변환, `forceAlwaysAnimated`를 담는다. 수는 그대로 되돌아온다. 규칙에 맞지 않는 값을 하나라도 보면 아무것도 바꾸지 않는다. 붙인 소켓을 고른다. Paste Sockets는 본을 고르지 않아도 된다(UE는 본 하나를 골라야 켜지지만 그 본을 쓰지 않는다).
 6. **켜짐.** 고칠 에셋이 읽기 전용이면 그 명령이 꺼진다. 붙여넣기만은 클립보드의 글이 소켓 글로 시작하고 고칠 수 있는 에셋이 하나라도 있으면 켜진다. 메뉴를 그릴 때마다 글을 모두 풀지 않기 위해서다. 실행할 때 못 고치는 쪽의 소켓이 있으면 아무것도 바꾸지 않고 알린다. 두 에셋의 소켓을 함께 골랐으면 둘 다 고칠 수 있어야 한다. 스켈레톤이 없으면 Add Socket·Promote가 꺼진다. Add Socket은 소켓 거르기가 Mesh나 None이면 꺼진다(UE와 같다 — 만들어도 보이지 않는다).
 7. **메뉴.** 문맥 메뉴의 묶음 차례는 UE와 같다: "Selected Item Actions"(Delete), "Selected Bone Actions"(Copy Bone Names, Add Socket, Paste Sockets, Paste Sockets To Selected Bone), "Selected Socket Actions"(Copy Selected Sockets, Rename Socket, Remove Mesh Socket이나 Create Mesh Socket이나 Promote Socket To Skeleton). 해당하는 것을 고르지 않은 묶음은 없다. 아무것도 고르지 않았으면 Paste Sockets만 있다. 윗줄의 "+" 단추는 Add Socket을 가진 메뉴를 연다(묶음 "Create").
-   - 키는 트리와 viewport에 초점이 있을 때 듣는다. 명령은 공용 편집 명령(Delete·Copy·Paste·Rename)과 스킨 메시 편집기 명령 셋의 새 명령이다.
-8. **행.** 소켓의 이름은 칸 안에서 고친다(16.5절 2·10과 같은 부품). 고치는 동안 그 소켓이 없어지면 고치던 글을 버린다. 새로 만들거나 이름을 바꾼 소켓이 찾는 글에 걸러지면 찾는 글을 비운다.
-9. **재임포트.** 스킨 메시 재임포트는 부모가 메시의 본이 아닌 메시 소켓을 버린다. 스켈레톤의 가상 본에 붙은 소켓은 남긴다(`MeshTools`). 가상 본의 소켓을 메시에 복사할 수 있게 되므로 함께 고친다.
+   - "Selected Bone Actions"의 Copy Bone Names는 본을 하나라도 골랐을 때, 나머지 셋은 본이나 가상 본 하나만 골랐을 때 켜진다. Rename과 그 아래 명령은 소켓 하나만 골랐을 때 있다(UE와 같다).
+   - 키는 트리와 viewport에 초점이 있을 때 듣는다. 칠하는 동안의 viewport와 이름을 고치는 동안의 트리에서는 듣지 않는다. 명령은 공용 편집 명령(Delete·Copy·Paste·Rename)과 스킨 메시 편집기 명령 셋의 새 명령이다.
+   - 소켓을 더하거나 viewport에서 F2를 눌렀을 때 Skeleton Tree 탭이 닫혀 있거나 뒤에 있으면 열어서 앞에 놓고 이름 칸을 연다. 열지 못하면 "The Skeleton Tree tab could not be opened."를 알린다.
+8. **행.** 소켓의 이름은 칸 안에서 고친다(16.5절 2·10과 같은 부품). 고치는 동안 두 에셋의 본이나 소켓이 바뀌면(실행 취소, 다른 창의 편집) 고치던 글을 버린다. 행이 다른 소켓의 것이 될 수 있어서다. 새로 만들거나 이름을 바꾼 소켓이 찾는 글에 걸러지면 찾는 글을 비운다.
+9. **재임포트.** 스킨 메시 재임포트는 부모가 메시의 본이 아닌 메시 소켓을 버린다. 스켈레톤의 가상 본에 붙은 소켓은 남긴다(`MeshTools`). 가상 본의 소켓을 메시에 복사할 수 있게 되므로 함께 고친다. LOD 파일 더하기는 메시 소켓의 부모 본이 파일에 없으면 막지만(10.14절), 메시의 본이 아닌 부모는 묻지 않는다.
 
 ### 시험
 
@@ -160,7 +162,7 @@ UE 근거는 `SK/EditableSkeleton.cpp` 43–133·278–900행, `SK/SSkeletonTree
 - 부모 바꾸기: 상대 변환 유지, Shift의 기준 자세, 가상 본, 배율이 있는 본, 메시에 없는 본.
 - 클립보드: 글을 거친 같은 값, 깨진 글과 다른 판, 없는 본, 다른 메시에 붙이기.
 - 트리: 이름 바꾸기 들어가기와 거르기 비우기, 끌기의 허용과 거절, 메뉴의 묶음과 켜짐, 키.
-- 재임포트: 가상 본의 메시 소켓.
+- 재임포트와 LOD 파일 더하기: 가상 본의 메시 소켓.
 
 ## 17.8 MX9c2 — 소켓의 Details와 gizmo
 

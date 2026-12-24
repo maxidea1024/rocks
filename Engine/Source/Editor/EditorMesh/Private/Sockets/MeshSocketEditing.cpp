@@ -6,7 +6,7 @@
 
 #include "../EditorMeshLog.h"
 #include "../MeshNotice.h"
-#include "../NoneName.h"
+#include "SocketNames.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -25,15 +25,6 @@ namespace mesh_socket_editing_file {
 
 namespace {
 
-// UE SSocketManager.cpp의 글이다.
-constexpr TextLiteral NameEmptyText =
-    Loc("MeshEditor.Sockets.NameEmpty", "Sockets must have a name!");
-constexpr TextLiteral NameUsedText = Loc("MeshEditor.Sockets.NameUsed", "Socket name in use!");
-constexpr TextLiteral NameNoneText =
-    Loc("MeshEditor.Sockets.NameNone", "\"None\" cannot be used as a name.");
-constexpr TextLiteral EditFailedText =
-    Loc("MeshEditor.Sockets.EditFailed", "The sockets could not be changed.");
-
 constexpr StringView SocketsField = "sockets";
 constexpr StringView NewSocketName = "Socket";
 
@@ -51,30 +42,10 @@ bool IsUsed(Span<const SocketEntry> entries, Name name) noexcept {
     return false;
 }
 
-// base 뒤에 separator와 0부터의 번호를 붙여 비어 있는 첫 이름을 찾는다. tryBase면 base부터 본다.
-Result<Name> FindFreeName(Allocator& allocator, NamePool& names, Span<const SocketEntry> entries,
-                          StringView base, StringView separator, bool tryBase) noexcept {
-    if (tryBase) {
-        auto name = names.TryIntern(base);
-        if (!name || !IsUsed(entries, name.Value())) {
-            return name;
-        }
-    }
-
-    // 쓰는 이름은 소켓 수만큼이므로 그보다 하나 많이 보면 반드시 찾는다.
-    for (usize number = 0; number <= entries.Size(); ++number) {
-        auto text = TryFormat(allocator, "{}{}{}", base, separator, number);
-        if (!text) {
-            return Result<Name>::Failure(text.Error());
-        }
-
-        auto name = names.TryIntern(text.Value().View());
-        if (!name || !IsUsed(entries, name.Value())) {
-            return name;
-        }
-    }
-
-    return Result<Name>::Failure(ErrorCode::AlreadyExists);
+// entries 가운데 이름을 쓰는 소켓이 있는지 보는 함수다. entries는 부르는 동안 산다.
+SocketNameUsed UsedIn(Span<const SocketEntry> entries) noexcept {
+    return SocketNameUsed::CreateLambda(
+        [entries](Name name) noexcept { return IsUsed(entries, name); });
 }
 
 } // namespace
@@ -242,8 +213,8 @@ Result<void> MeshSocketEditing::Create() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    const auto name =
-        FindFreeName(allocator_, *names, state_.Entries(), NewSocketName, StringView{}, true);
+    const auto name = FindFreeSocketName(allocator_, *names, NewSocketName, StringView{}, true,
+                                         state_.Entries().Size(), UsedIn(state_.Entries()));
     if (!name) {
         return NotifyFailed(Title, name.Error());
     }
@@ -301,8 +272,10 @@ Result<void> MeshSocketEditing::DuplicateSelected() noexcept {
         }
 
         if (ready) {
-            const auto name = FindFreeName(allocator_, *names, entries.View(),
-                                           SplitNameText(text.View()).base, "_", false);
+            const Array<SocketEntry>& taken = entries;
+            const auto name =
+                FindFreeSocketName(allocator_, *names, SplitNameText(text.View()).base, "_", false,
+                                   taken.Size(), UsedIn(taken.View()));
             ready = name ? entries.TryPushBack({.name = name.Value()})
                          : Result<void>::Failure(name.Error());
         }
@@ -389,30 +362,17 @@ Result<void> MeshSocketEditing::DeleteSelected() noexcept {
 }
 
 bool MeshSocketEditing::ValidateName(uint32 socket, StringView text, Text& error) const noexcept {
-    const StringView name = text.TrimAscii();
-    if (name.IsEmpty()) {
-        error = Text(NameEmptyText);
-        return false;
-    }
-
-    if (IsNoneName(name)) {
-        error = Text(NameNoneText);
-        return false;
-    }
-
-    // 풀에 없는 글이면 쓰는 소켓도 없다.
-    NamePool* names = Names();
-    const Result<Name> known =
-        names != nullptr ? names->TryFind(name) : Result<Name>::Failure(ErrorCode::NotReady);
     const Span<const SocketEntry> entries = state_.Entries();
-    for (uint32 index = 0; known && index < entries.Size(); ++index) {
-        if (index != socket && entries[index].name == known.Value()) {
-            error = Text(NameUsedText);
-            return false;
+    const auto used = SocketNameUsed::CreateLambda([entries, socket](Name name) noexcept {
+        for (uint32 index = 0; index < entries.Size(); ++index) {
+            if (index != socket && entries[index].name == name) {
+                return true;
+            }
         }
-    }
 
-    return true;
+        return false;
+    });
+    return ValidateSocketName(Names(), text, used, error);
 }
 
 Result<void> MeshSocketEditing::Rename(uint32 socket, StringView name) noexcept {
@@ -577,7 +537,7 @@ Result<void> MeshSocketEditing::NotifyFailed(StringView action, ErrorCode error)
 }
 
 Result<void> MeshSocketEditing::NotifyEditFailed(ErrorCode error) noexcept {
-    ShowMeshNotice(allocator_, window_, Text(EditFailedText));
+    ShowMeshNotice(allocator_, window_, SocketEditFailedText());
     return Result<void>::Failure(error);
 }
 

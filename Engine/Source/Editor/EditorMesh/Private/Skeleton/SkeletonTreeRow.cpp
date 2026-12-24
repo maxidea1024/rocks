@@ -3,6 +3,7 @@
 #include "../EditorMeshLog.h"
 #include "../MeshListRowPaint.h"
 #include "SkeletonModel.h"
+#include "SkeletonSocketEditing.h"
 #include "SkeletonState.h"
 #include "SkeletonTree.h"
 #include "SkeletonTreeFilter.h"
@@ -12,11 +13,14 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <ToolElements/Controls/InlineEditableText.h>
+#include <UiCore/DragEvent.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
+#include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -52,6 +56,10 @@ constexpr TextLiteral SharedMeshSocketToolTip =
     Loc("SkeletonTree.Socket.CustomizedToolTip",
         "This socket is on the current mesh, customizing the socket of the same name on the "
         "skeleton");
+constexpr TextLiteral SocketToolTip =
+    Loc("SkeletonTree.Socket.ToolTip",
+        "{Socket}\n\nHold Alt to duplicate the socket.\nHold Shift to keep the same absolute "
+        "location on the new parent bone.");
 constexpr TextLiteral SharedMeshSocketSuffix = Loc("SkeletonTree.Socket.MeshSuffix", "[Mesh]");
 constexpr TextLiteral MeshOnlySocketSuffix =
     Loc("SkeletonTree.Socket.MeshOnlySuffix", "[Mesh Only]");
@@ -98,9 +106,11 @@ Text ToolTipOf(const SkeletonItem& item) noexcept {
     case SkeletonItemKind::VirtualBone:
         return Text(VirtualBoneToolTip);
     case SkeletonItemKind::SkeletonSocket:
-        return Text(item.shared ? SharedSkeletonSocketToolTip : SkeletonOnlySocketToolTip);
+        return SocketToolTip.Format({{"Socket", Text(item.shared ? SharedSkeletonSocketToolTip
+                                                                 : SkeletonOnlySocketToolTip)}});
     case SkeletonItemKind::MeshSocket:
-        return Text(item.shared ? SharedMeshSocketToolTip : MeshOnlySocketToolTip);
+        return SocketToolTip.Format(
+            {{"Socket", Text(item.shared ? SharedMeshSocketToolTip : MeshOnlySocketToolTip)}});
     case SkeletonItemKind::Bone:
         break;
     }
@@ -139,7 +149,7 @@ Result<void> PlaceCell(ui::Element& child, const ui::Geometry& row, float x, Vec
 using namespace skeleton_tree_row_file;
 
 SkeletonTreeRow::SkeletonTreeRow(Allocator& allocator, SkeletonTree& tree) noexcept
-    : Element(allocator), allocator_(allocator), tree_(tree) {
+    : Element(allocator), allocator_(allocator), tree_(tree), shownName_(allocator) {
 }
 
 SkeletonTreeRow::~SkeletonTreeRow() noexcept = default;
@@ -157,6 +167,11 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    auto editor = MakeEditor();
+    if (!editor) {
+        return Result<void>::Failure(editor.Error());
+    }
+
     auto ready = TryAddChild(expander.Value());
     if (ready) {
         ready = TryAddChild(icon.Value());
@@ -164,6 +179,10 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
 
     if (ready) {
         ready = TryAddChild(name.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(editor.Value());
     }
 
     if (ready) {
@@ -183,10 +202,64 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
     name_->SetVisibility(ui::Visibility::HitTestInvisible);
     // 긴 이름은 칸의 끝에서 자른다.
     name_->SetClipping(ui::ElementClipping::OnDemand);
+    editor_ = Move(editor.Value());
+    editor_->SetVisibility(ui::Visibility::Collapsed);
+    editor_->SetClipping(ui::ElementClipping::OnDemand);
     suffix_ = Move(suffix.Value());
     suffix_->SetVisibility(ui::Visibility::Collapsed);
     suffix_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     return Result<void>::Success();
+}
+
+Result<SharedPtr<ui::InlineEditableText>> SkeletonTreeRow::MakeEditor() noexcept {
+    using EditorResult = Result<SharedPtr<ui::InlineEditableText>>;
+    auto editor = SharedPtr<ui::InlineEditableText>::TryMake(allocator_, allocator_, tree_.Shaper(),
+                                                             tree_.PlatformServices());
+    if (!editor) {
+        return EditorResult::Failure(editor.Error());
+    }
+
+    // 여럿을 골랐을 때 다시 누르는 것은 하나로 좁히는 것이지 이름 바꾸기가 아니다.
+    auto ready = editor.Value()->Initialize(
+        {.fontSize = ui::NormalFontSize,
+         .isSelected = Delegate<bool()>::CreateLambda([this]() noexcept {
+             const Optional<SkeletonItemRef> target = tree_.Editing().RenameTarget();
+             return target.HasValue() && target.Value() == ref_;
+         }),
+         .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
+             [this](StringView text, Text& error) noexcept {
+                 return tree_.Editing().ValidateName(ref_, text, error);
+             }),
+         .onTextCommitted = Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
+             [this](StringView text, ui::TextCommitReason reason) noexcept {
+                 HandleCommitted(text, reason == ui::TextCommitReason::Cleared);
+             })});
+    return ready ? Move(editor) : EditorResult::Failure(ready.Error());
+}
+
+void SkeletonTreeRow::HandleCommitted(StringView text, bool cancelled) noexcept {
+    if (item_.key == 0) {
+        return;
+    }
+
+    // 취소는 원래 글로 온다.
+    if (!cancelled && text != shownName_.View()) {
+        // 실패는 편집이 알린다.
+        const SkeletonItemRef socket = ref_;
+        (void)tree_.Editing().Rename(socket, text);
+    }
+
+    if (!tree_.List()->IsRefreshPending()) {
+        // 거절된 글을 되돌린다. 실패는 Bind가 Warning으로 남긴다.
+        (void)Bind(item_);
+    }
+}
+
+void SkeletonTreeRow::CancelEditing() noexcept {
+    if (editor_) {
+        editor_->CancelPendingEnter();
+        editor_->CancelEditMode();
+    }
 }
 
 Result<void> SkeletonTreeRow::Bind(ui::TableItem item) noexcept {
@@ -195,9 +268,15 @@ Result<void> SkeletonTreeRow::Bind(ui::TableItem item) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    item_ = item;
-    expander_->Bind(item);
     const SkeletonItem& entry = tree_.State().Model().Items()[index];
+    if (ref_ != entry.ref) {
+        CancelEditing();
+        hint_.Reset(*this);
+    }
+
+    item_ = item;
+    ref_ = entry.ref;
+    expander_->Bind(item);
     auto bound =
         icon_->SetStyleBrush(ui::StyleBrush::Svg(IconOf(entry), IconSize, ui::ThemeSlot::White));
     if (bound) {
@@ -224,27 +303,45 @@ Result<void> SkeletonTreeRow::Bind(ui::TableItem item) noexcept {
 Result<void> SkeletonTreeRow::BindName(uint32 item) noexcept {
     const SkeletonModel& model = tree_.State().Model();
     const SkeletonItem& entry = model.Items()[item];
+    const bool socket = entry.ref.IsSocket();
+    editor_->SetVisibility(socket ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    name_->SetVisibility(socket ? ui::Visibility::Collapsed : ui::Visibility::HitTestInvisible);
+    ui::TextLabel& label = *Name();
+    if (tree_.Filter().MatchOf(item) == SkeletonItemMatch::Descendant) {
+        label.SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    } else if (IsSubdued(entry)) {
+        label.SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
+    } else {
+        label.SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+    }
+
+    if (socket) {
+        return BindEditor(model.TextOf(item));
+    }
+
     const bool slanted = entry.ref.kind == SkeletonItemKind::Bone && !entry.required;
     auto bound =
         name_->BindText(Text::FromValue(model.TextOf(item)), tree_.Shaper(),
                         {.typeface = slanted ? ui::Typeface::Italic : ui::Typeface::Regular,
                          .size = ui::NormalFontSize});
-    if (!bound) {
-        return bound;
-    }
-
-    if (tree_.Filter().MatchOf(item) == SkeletonItemMatch::Descendant) {
-        name_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
-    } else if (IsSubdued(entry)) {
-        name_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    } else {
-        name_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
-    }
-
-    return HighlightName(model.TextOf(item));
+    return bound ? HighlightName(*name_, model.TextOf(item)) : Move(bound);
 }
 
-Result<void> SkeletonTreeRow::HighlightName(StringView name) noexcept {
+Result<void> SkeletonTreeRow::BindEditor(StringView name) noexcept {
+    editor_->SetReadOnly(!tree_.Editing().CanEdit(ref_.kind));
+    if (editor_->IsInEditMode()) {
+        return Result<void>::Success();
+    }
+
+    auto bound = shownName_.TryAssign(name);
+    if (bound) {
+        bound = editor_->SetText(name);
+    }
+
+    return bound ? HighlightName(*editor_->Label(), name) : Move(bound);
+}
+
+Result<void> SkeletonTreeRow::HighlightName(ui::TextLabel& label, StringView name) noexcept {
     Array<ui::TextByteRange> found(allocator_);
     const StringView text = tree_.SearchText().TrimAscii();
     for (usize at = 0; !text.IsEmpty() && at < name.ByteCount();) {
@@ -262,8 +359,8 @@ Result<void> SkeletonTreeRow::HighlightName(StringView name) noexcept {
     }
 
     const Array<ui::TextByteRange>& ranges = found;
-    return name_->SetHighlightRanges(ranges.View(),
-                                     ui::ColorRef::FromTheme(ui::ThemeSlot::Highlight));
+    return label.SetHighlightRanges(ranges.View(),
+                                    ui::ColorRef::FromTheme(ui::ThemeSlot::Highlight));
 }
 
 Result<void> SkeletonTreeRow::BindSuffix(const SkeletonItem& entry) noexcept {
@@ -302,7 +399,11 @@ ui::ExpanderArrow* SkeletonTreeRow::Expander() const noexcept {
 }
 
 ui::TextLabel* SkeletonTreeRow::Name() const noexcept {
-    return name_.Get();
+    return ref_.IsSocket() ? editor_->Label() : name_.Get();
+}
+
+ui::InlineEditableText* SkeletonTreeRow::Editor() const noexcept {
+    return ref_.IsSocket() ? editor_.Get() : nullptr;
 }
 
 ui::TextLabel* SkeletonTreeRow::Suffix() const noexcept {
@@ -337,8 +438,16 @@ Result<void> SkeletonTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
     // 꼬리글은 이름 바로 뒤에 붙고, 자리가 모자라면 이름이 먼저 잘린다.
     const float left = math::Max(0.0f, geometry.size.x - CellGap - x);
     const float reserved = hasSuffix ? math::Min(left, CellGap + suffixSize.x) : 0.0f;
-    const float nameWidth = math::Min(name_->GetDesiredSize().x, left - reserved);
-    if (placed) {
+    float nameWidth = left - reserved;
+    if (placed && ref_.IsSocket()) {
+        // 고치는 동안에는 상자가 자리를 다 쓴다.
+        if (!editor_->IsInEditMode()) {
+            nameWidth = math::Min(editor_->GetDesiredSize().x, nameWidth);
+        }
+
+        placed = PlaceCell(*editor_, geometry, x, {nameWidth, geometry.size.y});
+    } else if (placed) {
+        nameWidth = math::Min(name_->GetDesiredSize().x, nameWidth);
         placed = PlaceCell(*name_, geometry, x, {nameWidth, name_->GetDesiredSize().y});
     }
 
@@ -354,6 +463,28 @@ Result<void> SkeletonTreeRow::OnPaint(ui::PaintList& list, int32 layer) const no
         list, GetGeometry(),
         {.selected = selected_, .hovered = hoverCount_ != 0, .alternate = item_.listIndex % 2 != 0},
         layer);
+}
+
+Result<void> SkeletonTreeRow::OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept {
+    return hint_.Paint(list, layer, GetGeometry());
+}
+
+void SkeletonTreeRow::ApplyStyles(const ui::UiHostServices& host) noexcept {
+    hint_.ApplyStyles(host);
+}
+
+ui::DragOverReply SkeletonTreeRow::OnDragOver(const ui::DragEvent& event) noexcept {
+    return hint_.Set(*this, tree_.DragOverRow(item_.key, event));
+}
+
+void SkeletonTreeRow::OnDragLeave(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    tree_.LeaveRow(event);
+}
+
+bool SkeletonTreeRow::OnDrop(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    return tree_.DropOnRow(item_.key, event);
 }
 
 void SkeletonTreeRow::OnMouseEnter(uint32) noexcept {

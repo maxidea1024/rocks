@@ -126,7 +126,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsNewFileCommand) != nullptr);
-    CHECK(skeletalSet->Commands().Size() == 25 &&
+    CHECK(skeletalSet->Commands().Size() == 30 &&
           skeletalSet->Find(editor::SkeletalMeshClothPaintCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr &&
@@ -139,6 +139,11 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           skeletalSet->Find(editor::SkeletalMeshBrushFalloffUpCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshBrushFalloffDownCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshApplyClothGradientCommand) != nullptr);
+    CHECK(skeletalSet->Find(editor::SkeletalMeshAddSocketCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshPasteSocketsToBoneCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshCreateMeshSocketCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshRemoveMeshSocketCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshPromoteSocketCommand) != nullptr);
     CHECK(staticSet->Find(editor::StaticMeshAddSphereCollisionCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshFindSourceCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshShowSocketsCommand) != nullptr &&

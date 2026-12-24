@@ -522,7 +522,11 @@ bool SkeletalMeshViewTool::BlocksPicking() const noexcept {
 
 bool SkeletalMeshViewTool::OnKey(const ui::KeyEvent& key) noexcept {
     // 칠하지 않을 때도 준다. H의 뗌과 수정키를 기억하는 도구다.
-    return args_.paint != nullptr && args_.paint->OnKey(key);
+    if (args_.paint != nullptr && args_.paint->OnKey(key)) {
+        return true;
+    }
+
+    return !IsPainting() && args_.socketCommands && args_.socketCommands->ProcessKey(key);
 }
 
 bool SkeletalMeshViewTool::OnLeftDown(const EditorViewportPointer& pointer) noexcept {

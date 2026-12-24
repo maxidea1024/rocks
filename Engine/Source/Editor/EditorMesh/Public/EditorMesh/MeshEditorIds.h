@@ -108,6 +108,13 @@ inline constexpr Guid SkeletalMeshDrawNoBonesCommand{SkeletalMeshEditorCommandDo
 inline constexpr Guid SkeletalMeshAllLocalAxesCommand{SkeletalMeshEditorCommandDomain, 23};
 inline constexpr Guid SkeletalMeshSelectedLocalAxesCommand{SkeletalMeshEditorCommandDomain, 24};
 inline constexpr Guid SkeletalMeshNoLocalAxesCommand{SkeletalMeshEditorCommandDomain, 25};
+// 스킨 메시 창의 소켓 편집이다(MeshEditor 17.7절). 지우기·복사·붙여넣기·이름 바꾸기는 공용 편집
+// 명령이다.
+inline constexpr Guid SkeletalMeshAddSocketCommand{SkeletalMeshEditorCommandDomain, 26};
+inline constexpr Guid SkeletalMeshPasteSocketsToBoneCommand{SkeletalMeshEditorCommandDomain, 27};
+inline constexpr Guid SkeletalMeshCreateMeshSocketCommand{SkeletalMeshEditorCommandDomain, 28};
+inline constexpr Guid SkeletalMeshRemoveMeshSocketCommand{SkeletalMeshEditorCommandDomain, 29};
+inline constexpr Guid SkeletalMeshPromoteSocketCommand{SkeletalMeshEditorCommandDomain, 30};
 
 // 툴바와 그 Mesh 묶음, 재임포트 펼침 메뉴와 그 묶음이다(UE "Mesh"·"Reimport").
 inline constexpr StringView StaticMeshEditorToolBarName = "AssetEditor.StaticMeshEditor.ToolBar";

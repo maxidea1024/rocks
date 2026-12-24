@@ -531,6 +531,10 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         sockets_->SetDocks(docks_);
     }
 
+    if (skeleton_) {
+        skeleton_->SetDocks(docks_);
+    }
+
     return Result<void>::Success();
 }
 
@@ -584,11 +588,16 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
     }
 
     const AssetEditorArgs& editor = *args.editor;
-    if (auto started = made.Value()->Start({.document = editor.details.document,
-                                            .mesh = editor.details.object,
-                                            .shaper = editor.details.shaper,
-                                            .config = editor.preview.settings,
-                                            .services = args.settingsServices});
+    EditorAssetSession* const assets = editor.details.assets;
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .mesh = editor.details.object,
+                                 .shaper = editor.details.shaper,
+                                 .config = editor.preview.settings,
+                                 .services = args.settingsServices,
+                                 .packages = assets != nullptr ? &assets->Packages() : nullptr,
+                                 .commands = args.commands,
+                                 .window = editor.window});
         !started) {
         return started;
     }
@@ -684,7 +693,8 @@ Result<void> MeshEditorWindow::StartSkeletalView(const MeshEditorWindowArgs& arg
                                  .options = skeleton_->Options(),
                                  .source = UniquePtr<SkeletonPoseSource>(Move(source.Value())),
                                  .preview = &previewState_,
-                                 .paint = paintTool_.Get()});
+                                 .paint = paintTool_.Get(),
+                                 .socketCommands = skeleton_->Commands()});
         !started) {
         return started;
     }

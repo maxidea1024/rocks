@@ -1,11 +1,14 @@
 #pragma once
 
+#include "SkeletonSocketCommands.h"
+#include "SkeletonSocketEditing.h"
 #include "SkeletonState.h"
 #include "SkeletonViewOptions.h"
 
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <UiFramework/Application/Platform.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
@@ -29,7 +32,10 @@ public:
     struct StartArgs {
         SharedPtr<SkeletonState> state{};
         SharedPtr<SkeletonViewOptions> options{};
+        SharedPtr<SkeletonSocketEditing> editing{};
+        SharedPtr<SkeletonSocketCommands> commands{};
         SharedPtr<ui::TextShaper> shaper{};
+        ui::Platform platform{};
     };
 
     explicit SkeletonTreeTab(Allocator& allocator) noexcept;
@@ -40,7 +46,7 @@ public:
 
     // 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists.
     Result<void> Start(StartArgs&& args) noexcept;
-    // 내용이 상태를 그만 듣게 한다. 상태는 준 쪽이 놓는다.
+    // 내용이 상태와 편집을 그만 듣게 한다. 그것들은 준 쪽이 놓는다.
     void Release() noexcept;
 
     // 탭 내용이다. 처음 부를 때 만들고 그 뒤에는 같은 요소다. 실패하면 다음에 다시 만든다. 오류:
