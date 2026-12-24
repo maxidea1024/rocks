@@ -9,6 +9,7 @@
 
 #include <AssetRuntime/PackageWriter.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/ObjectAccessContext.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicsAssetsTypes.h>
 #include <Terrain/Components/TerrainCollisionData.h>
@@ -279,6 +280,27 @@ TEST(TerrainPackageLayers_SharedNamePool) {
     auto name = scene.env.names.TryFind(LayersRockName);
     REQUIRE(name);
     CHECK(blend.layerName == name.Value());
+}
+
+// 엔진 콜백처럼 다른 레지스트리의 문맥 안에서 불러도 읽고, 끝나면 그 문맥이 그대로다.
+TEST(TerrainPackageLayers_ReadsInsideOtherContext) {
+    constexpr ContextId Other{0x7b20, 1};
+    LayersScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(!(scene.set.Access().context == Other));
+    TerrainPackageLayers layers(scene.set, scene.worldNames);
+
+    ObjectAccessScope scope(ObjectAccessContext{Other});
+    TerrainPaintLayerBlend blend;
+    CHECK(layers.Find(OpsGrass, blend));
+    TerrainCollisionLayer collision;
+    CHECK(layers.FindLayer(OpsGrass, collision));
+    BodyMaterial stone;
+    CHECK(layers.FindBodyMaterial(FixedId(LayersStoneId), stone));
+    CHECK(layers.Find(OpsRock));
+    auto current = ObjectAccessScope::Current();
+    REQUIRE(current);
+    CHECK(current.Value().context == Other);
 }
 
 // 실패는 오류 코드로 갈리고 out을 바꾸지 않는다.

@@ -5,6 +5,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Error.h>
 #include <Core/Text/NamePool.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <TerrainTools/World/TerrainLayerReading.h>
 #include <TerrainTools/World/TerrainPackageLayers.h>
@@ -13,6 +14,7 @@ namespace rocks {
 
 Result<void> TerrainPackageLayers::Find(const AssetId& layerInfo,
                                         TerrainPaintLayerBlend& out) noexcept {
+    ObjectAccessScope scope(packages_.Access());
     auto asset = OpenRepresentative(layerInfo);
     if (!asset) {
         return Result<void>::Failure(asset.Error());
@@ -39,6 +41,7 @@ Result<void> TerrainPackageLayers::Find(const AssetId& layerInfo,
 
 Result<void> TerrainPackageLayers::FindLayer(const AssetId& layerInfo,
                                              TerrainCollisionLayer& out) noexcept {
+    ObjectAccessScope scope(packages_.Access());
     auto asset = OpenRepresentative(layerInfo);
     return asset ? TerrainLayerReading::ReadCollision(packages_.Registry(), packages_.Access(),
                                                       asset.Value(), out)
@@ -47,6 +50,7 @@ Result<void> TerrainPackageLayers::FindLayer(const AssetId& layerInfo,
 
 Result<void> TerrainPackageLayers::FindBodyMaterial(const AssetId& physicalMaterial,
                                                     BodyMaterial& out) noexcept {
+    ObjectAccessScope scope(packages_.Access());
     auto asset = OpenRepresentative(physicalMaterial);
     return asset ? TerrainLayerReading::ReadBodyMaterial(packages_.Registry(), packages_.Access(),
                                                          asset.Value(), out)
@@ -54,6 +58,7 @@ Result<void> TerrainPackageLayers::FindBodyMaterial(const AssetId& physicalMater
 }
 
 Result<LinearColor> TerrainPackageLayers::Find(const AssetId& layerInfo) noexcept {
+    ObjectAccessScope scope(packages_.Access());
     auto asset = OpenRepresentative(layerInfo);
     return asset ? TerrainLayerReading::ReadUsageColor(packages_.Registry(), packages_.Access(),
                                                        asset.Value())

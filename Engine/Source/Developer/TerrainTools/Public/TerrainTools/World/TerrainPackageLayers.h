@@ -51,7 +51,8 @@ public:
     // 넷 모두 로그를 남기지 않는다(병합이 layer와 오류를 Error로 남긴다). 오류:
     // EditorPackageSet::Open의 오류(색인에 없음 NotFound 등), 대표 에셋이 없음 NotFound, 다른
     // 클래스와 범위 밖 값 InvalidArgument(TerrainLayerReading), 이름을 names에 넣지 못함. 실패하면
-    // out을 바꾸지 않는다.
+    // out을 바꾸지 않는다. 다른 문맥(ObjectAccessScope — 엔진 콜백 안의 World 등)에서 불러도
+    // 된다: 읽는 동안만 packages의 문맥으로 바꾼다.
     Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override;
     Result<void> FindLayer(const AssetId& layerInfo, TerrainCollisionLayer& out) noexcept override;
     Result<void> FindBodyMaterial(const AssetId& physicalMaterial,
