@@ -164,6 +164,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationComposition::eventTracks",
+      "id": "c7bc58900c674e6bafa7e3f8219c6942",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationComposition::events",
       "id": "974024f7abe04e5b9eb895c69acbd2ae",
       "aliases": [],

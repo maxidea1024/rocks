@@ -62,6 +62,8 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::MaterialFunctionInstance, "MaterialFunctionInstance"},
     {ExchangeClass::MaterialParameterCollection, "MaterialParameterCollection"},
     {ExchangeClass::PhysicalMaterial, "PhysicalMaterial"},
+    {ExchangeClass::CurveFloat, "CurveFloat"},
+    {ExchangeClass::AnimMontage, "AnimMontage"},
 };
 
 constexpr ExchangeBlobLayout ExchangeBlobLayouts[] = {

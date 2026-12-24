@@ -48,6 +48,8 @@ enum class ExchangeClass : uint8 {
     MaterialFunctionInstance,
     MaterialParameterCollection,
     PhysicalMaterial, // 19.1절(개정 41)
+    CurveFloat,       // 21.3절
+    AnimMontage,      // 21.4절
     Unsupported
 };
 

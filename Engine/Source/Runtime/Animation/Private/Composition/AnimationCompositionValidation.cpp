@@ -363,6 +363,9 @@ Result<void> ValidateAnimationComposition(ObjectRegistry& registry,
     rules.length = length;
     rules.tolerance = AnimationCompositionTimeTolerance;
     rules.allowImmediate = true;
+#if ROCKS_WITH_EDITOR_DATA
+    rules.tracks = composition.eventTracks.Size();
+#endif
     ClipDiagnostic clipFailure;
     if (auto checked =
             animation_detail::CheckClipEvents(composition.events.View(), rules, &clipFailure);

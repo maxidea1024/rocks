@@ -65,3 +65,4 @@
 - 개정 63(2026-12-22): 8.7절 6번에 후속 UX11을 적었다(MaterialSystem MS11c 알림 — 옛 루트를 `Material.Output` 고전 핀에 바로 잇고 `UseConstant` 값은 `inputDefaults`에 쓴다). 구현은 뒤에 한다.
 - 개정 65(2026-12-23): UX6b3(8.9절 10번) — `PreviousTags`로 결과 변화 판정, `MaterialResultChanged` detail, 고아 출력은 서비스 몫(결과 2번으로 돌아오면 이어받음), 자식 인스턴스 목록은 하지 않음(Log 경고 문구로 대신). 12-07에 멈춘 설계를 옮겨 마무리함.
 - 개정 66(2026-12-24): AnimationComposition ACM9(21장) — UE montage·`CurveFloat`·스켈레톤 슬롯 그룹을 옮기는 단계 ACM9a–ACM9d. ACM9a 구현: 스켈레톤 설정 표의 `SlotGroups`를 명세로 옮김(6.4절 1번).
+- 개정 67(2026-12-24): ACM9b–ACM9d 구현 — 교환 클래스 `CurveFloat`·`AnimMontage`(2절·10.4절 9번)와 임포터 `unreal_curve_float`·`unreal_anim_montage`, UE 추출기 둘. 구현에서 정한 점: `bIsEventCurve`는 `eventCurve`로 옮김(21.3절), 세그먼트 위치·montage 길이는 적지 않음(UE가 로드할 때 빈틈을 없앤다 — 21.4절), 즉시 이벤트는 `IsBranchingPoint()`, 없는 섹션을 가리키는 연결은 비우고 경고(21.6절).

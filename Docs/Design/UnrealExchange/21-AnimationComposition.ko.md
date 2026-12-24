@@ -23,32 +23,31 @@ UE `UAnimMontage`를 Rocks `AnimationComposition`으로 옮긴다([AnimationComp
 ### 21.3 `CurveFloat`
 
 - 교환 클래스 `CurveFloat`를 더한다. `data`는 `{ "curve": 커브 객체 }`이고 커브 객체는 7.1절 2번의 형식이다. `UCurveFloat::FloatCurve`를 쓴다.
-- 임포트 결과는 `FloatCurveAsset`이다. 설정은 `bIsEventCurve`(참이면 `UnsupportedSetting` 경고)뿐이다.
+- 임포트 결과는 `FloatCurveAsset`이고 임포터는 `unreal_curve_float`다. 설정은 `bIsEventCurve` → `eventCurve`뿐이다. 덤프에 없는 설정은 재임포트에서도 기본값으로 되돌린다.
 - 곡선 하나를 읽는 코드는 애니메이션 클립 임포터와 함께 쓴다.
 
 montage만을 위한 것이 아니다. UE 콘텐츠의 곡선 에셋을 옮기는 첫 단계다.
 
 ### 21.4 montage 추출
 
-`FRocksAnimMontageExtractor`가 쓴다. 파생한 값은 `data`에 두고, `settings`는 UPROPERTY 덤프다. 덤프에서 `SlotAnimTracks`, `CompositeSections`, `Notifies`, 데이터 모델은 뺀다. `data`에 있는 값을 두 곳에 두지 않기 위해서다.
+`FRocksAnimMontageExtractor`가 쓴다. 파생한 값은 `data`에 두고, `settings`는 UPROPERTY 덤프다. 덤프에서 `SlotAnimTracks`, `CompositeSections`, `Notifies`, `AnimNotifyTracks`, `RawCurveData`, 데이터 모델은 뺀다. `data`에 있는 값을 두 곳에 두지 않기 위해서다.
 
 ```json
 {
-  "length": 1.5,
   "slotTracks": [{ "slot": "DefaultSlot", "segments": [
     { "clip": { "objectPath": "/Game/A.A" }, "class": "AnimSequence",
-      "position": 0, "clipStartTime": 0, "clipEndTime": 0.75, "playRate": 1, "loopCount": 2 }] }],
+      "clipStartTime": 0, "clipEndTime": 0.75, "playRate": 1, "loopCount": 2 }] }],
   "sections": [{ "name": "Default", "startTime": 0, "nextSection": null, "metadataCount": 0 }],
   "events": [], "eventTracks": [], "curves": []
 }
 ```
 
-- **트랙과 세그먼트:** `FAnimSegment`의 값이다(`Classes/Animation/AnimCompositeBase.h`). `position`은 UE가 저장한 시작 위치로, 확인용이다. 세그먼트는 UE 배열 순서다.
+- **트랙과 세그먼트:** `FAnimSegment`의 값이다(`Classes/Animation/AnimCompositeBase.h`). 세그먼트는 UE 배열 순서다. UE가 저장한 시작 위치와 montage 길이는 적지 않는다. UE는 montage를 로드할 때 세그먼트를 빈틈없이 다시 붙이고 범위를 클립 길이로 자르므로(`FAnimTrack::ValidateSegmentTimes`) 둘 다 앞 세그먼트들의 길이에서 나온다.
 - **세그먼트의 클립:** UE는 `UAnimSequence`와 `UAnimComposite`를 받는다. `class`에 교환 클래스 이름을 적는다. composite는 범위 밖이라 임포터가 거부한다(21.6절).
 - **배율 0:** UE는 클립 `RateScale`과 `AnimPlayRate`의 곱이 0에 가까우면 배율 1로 재생한다(`GetValidPlayRate`). 추출은 `AnimPlayRate`만 0에 가까우면 `1 ÷ RateScale`을 적고 warning `SegmentPlayRateReplaced`를 단다. 화면에 보이는 속도가 같아진다.
 - **섹션:** 시작 시간은 `GetTime()`이 준 타임라인 기준 초다. 시작 시간 순으로 적는다. UE의 연결 방식(Link Method)은 버린다. Rocks에도 편집기 필드가 생기면(ACM10) 다시 본다.
-- **이벤트:** 클립의 이벤트(7절)와 같은 키에 `immediate`를 더한다. `MontageTickType`이 `BranchingPoint`이면 참이다. 시간은 `GetTriggerTime()`이다.
-- **커브:** 클립의 float 커브(7절)와 같다. montage의 transform 커브는 UE에서도 쓰지 않으므로 개수가 0이 아니면 info로만 알린다.
+- **이벤트:** 클립의 이벤트(7절)와 같은 키에 `immediate`를 더한다. 값은 `FAnimNotifyEvent::IsBranchingPoint()`다. `MontageTickType`이 `BranchingPoint`인 것뿐 아니라 늘 branching point인 notify 클래스도 참이다. 시간은 `GetTriggerTime()`이다.
+- **커브:** 클립의 float 커브(7절)와 같다. montage의 transform 커브는 UE에서도 쓰지 않으므로 개수가 0이 아니면 info `MontageTransformCurves`로만 알린다.
 
 이벤트와 커브를 쓰는 코드는 `FRocksAnimSequenceExtractor`에서 빼내 함께 쓴다. 클립 묶음의 bytes는 바뀌지 않아야 한다.
 
@@ -56,7 +55,7 @@ montage만을 위한 것이 아니다. UE 콘텐츠의 곡선 에셋을 옮기�
 
 ### 21.5 임포트 서비스
 
-`AnimationTools`의 `ImportAnimationComposition(context, output, spec, failure)`이다. `ImportAnimationClip`과 같은 틀이고, 파일 형식을 모른다.
+`AnimationTools`의 `ImportAnimationComposition(context, output, spec, issue)`이다. `ImportAnimationClip`과 같은 틀이고, 파일 형식을 모른다. 이벤트·커브·이름을 만드는 코드는 두 서비스가 함께 쓴다.
 
 ```cpp
 struct AnimationCompositionImportSpec {
@@ -77,16 +76,15 @@ struct AnimationCompositionImportSpec {
 - 같은 클립은 `clips`에 한 번만 넣고 세그먼트는 번호로 가리킨다. 순서는 처음 나온 순서다.
 - 이벤트는 (시간, 트랙), 섹션은 시작 시간 순으로 정렬한다.
 - **재임포트:** 트랙, 세그먼트, 섹션, 커브는 명세 값으로 바꾼다. 이벤트와 블렌드 설정, 배율은 `replaceSettingsOnReimport`가 거짓이면 보존한다. 클립 임포트와 같은 규칙이다.
-- 쓴 뒤 `ValidateAnimationComposition`을 부른다. 위반은 실패가 아니라 경고다. 만들다 만 에셋도 저장할 수 있어야 하고(ACD8), UE에도 클립이 짧아져 어긋난 montage가 있다. 쿠킹과 로드는 그대로 거부한다. 트랙이나 섹션이 하나도 없는 명세처럼 에셋을 만들 수 없는 것만 `InvalidSetting`으로 실패한다.
+- 쓴 뒤 `ValidateAnimationComposition`을 부른다. 위반은 실패가 아니라 그 진단 코드의 경고(detail = 진단 번호)이고, 어긴 규칙의 이름은 로그와 `issue`에 남는다. 만들다 만 에셋도 저장할 수 있어야 하고(ACD8), UE에도 클립이 짧아져 어긋난 montage가 있다. 쿠킹과 로드는 그대로 거부한다. 트랙이나 섹션이 하나도 없는 명세처럼 에셋을 만들 수 없는 것만 `InvalidSetting`으로 실패한다. 스켈레톤이나 클립 id가 빈 명세도 여기에 든다.
 - 슬롯이 스켈레톤에 없으면 그 검증이 알린다. 임포트가 스켈레톤을 고치지 않는다. 스켈레톤을 함께 옮기면 21.2절 때문에 생기지 않는다.
 
-`eventTracks`를 담을 필드가 `AnimationComposition`에 없으므로 ACM9d에서 편집기 전용 필드로 더한다. 편집기(ACM10)가 트랙 이름을 보인다.
+`eventTracks`는 `AnimationComposition`의 편집기 전용 필드다(ACM9d에서 더함). 비어 있지 않으면 이벤트의 트랙 번호는 그 범위 안이어야 한다(클립과 같은 규칙). 편집기(ACM10)가 트랙 이름을 보인다.
 
 ### 21.6 교환 임포터 `unreal_anim_montage`
 
-- **세그먼트:** `class`가 `AnimSequence`가 아니면 `UnsupportedAsset`으로 실패한다. 일부 세그먼트를 빼면 뒤의 시간이 모두 밀리므로 빼고 진행하지 않는다. 클립이 빈 세그먼트도 같은 이유로 `InvalidSource`다.
-- **빈틈:** `position`이 앞 세그먼트들의 길이 합과 0.0001초 넘게 다르면 `UnsupportedSetting` 경고를 낸다. Rocks는 빈틈을 저장하지 않는다. 클립의 `rateScale`이 필요하므로 클립을 열어 계산한다.
-- **섹션:** `nextSection`이 null이면 비운다. `metadataCount`가 0이 아니면 `UnsupportedSetting` 경고를 낸다.
+- **세그먼트:** `class`가 `AnimSequence`가 아니면 `UnsupportedAsset` / `Unsupported`다. 명령은 그 montage를 건너뛴 것으로 센다(10.5절 8번). 일부 세그먼트를 빼면 뒤의 시간이 모두 밀리므로 빼고 진행하지 않는다. 클립이 빈 세그먼트도 같은 이유로 `InvalidSource`다. 진단의 detail은 모든 트랙을 이어 센 세그먼트 번호다.
+- **섹션:** `nextSection`이 null이면 비운다. 없는 섹션을 가리키면 UE는 거기서 끝나므로(이름은 대소문자를 가리지 않는다) 비우고 경고를 낸다. `metadataCount`가 0이 아니어도 경고를 낸다. 둘 다 `UnsupportedSetting`이고 detail은 설정 표의 `CompositeSections` 행 번호다. 그 행은 덤프에 없는 자리 표시다.
 - **설정 표:**
 
 | UE | Rocks | 비고 |
@@ -99,11 +97,12 @@ struct AnimationCompositionImportSpec {
 | `BlendModeIn`, `BlendModeOut` | 없음 | `Standard`가 아니면 경고. ACM11에서 옮긴다 |
 | `BlendProfileIn`, `BlendProfileOut` | 없음 | null이 아니면 경고. ACM11 |
 | `SyncGroup` | 없음 | 비어 있지 않으면 경고. ACM11 |
-| `TimeStretchCurve`, `TimeStretchCurveName` | 없음 | 그 이름의 커브가 `data.curves`에 있을 때만 경고. 커브가 없으면 UE도 쓰지 않는다 |
+| `TimeStretchCurveName` | 없음 | 그 이름의 커브가 `data.curves`에 있을 때만 경고. 커브가 없으면 UE도 쓰지 않는다 |
+| `MetaData`, `ParentAsset`, `AssetMappingTable` | 없음 | 비어 있지 않으면 경고 |
 | `bEnableRootMotionTranslation`, `bEnableRootMotionRotation`, `RootMotionRootLock` | 없음 | UE 4.5에서 없어진 설정. 앞의 둘 가운데 하나라도 켜졌으면 경고. UE가 로드할 때 클립에 옮겨 적는다 |
-| `bLoop`, `SyncSlotIndex`, `MarkerData`, `BranchingPointMarkers`, `BranchingPointStateNotifyIndices`, `PreviewBasePose`, `PreviewPoseAsset` | 버림 | 파생 값이거나 편집기 값, montage가 쓰지 않는 값 |
+| `bLoop`, `SyncSlotIndex`, `MarkerData`, `BranchingPointMarkers`, `BranchingPointStateNotifyIndices`, `TimeStretchCurve`(구운 파생 값), `CommonTargetFrameRate`, `SequenceLength`, `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 파생 값이거나 편집기 값, montage가 쓰지 않는 값 |
 
-- `BlendOption`이 `Custom`인데 `CustomCurve`가 null이면 UE는 말없이 Linear로 재생한다. Rocks는 그런 에셋을 거부하므로 `Linear`로 옮기고 경고를 낸다. 보이는 결과는 같다.
+- `BlendOption`이 `Custom`인데 `CustomCurve`가 null이면 UE는 말없이 Linear로 재생한다. Rocks는 그런 에셋을 거부하므로 `Linear`로 옮기고 경고를 낸다. 보이는 결과는 같다. 곡선을 가리키지만 묶음에서 옮겨지지 않았으면 `Custom`으로 두고 21.5절의 검증이 알린다.
 - 버린 이벤트 속성은 클립과 같이 `EventPropertiesDropped`로 센다.
 
 ### 21.7 시험
@@ -111,4 +110,4 @@ struct AnimationCompositionImportSpec {
 - **ACM9a:** 슬롯 그룹 새 임포트, 재임포트 병합(더하기, 남기기, 그룹이 바뀐 슬롯), 잘못된 형식 거부.
 - **ACM9b:** 키 모드와 외삽 전부의 왕복, 재임포트, 형식 거부.
 - **ACM9c:** 자기 시험이 montage를 만들어 트랙 둘, 반복, 역재생, 즉시 이벤트, 섹션 연결을 담고 두 번 내보낸 bytes를 비교한다. 클립 golden 묶음의 bytes가 그대로인지도 본다.
-- **ACM9d:** 서비스는 명세 값 하나하나와 재임포트의 보존·교체, 임포터는 표의 모든 행과 경고, 거부. golden montage를 옮겨 쿠킹한 뒤 재생 자료를 만들고, UE에서 잰 시간별 위치(`GetAnimationData`)와 세그먼트·클립 시간을 비교한다.
+- **ACM9d:** 서비스는 명세 값 하나하나와 재임포트의 보존·교체, 변환은 표의 모든 행과 경고, 블렌드 곡선 열다섯 가지, 거부. golden montage를 옮겨 쿠킹한 뒤 재생 자료를 만들고, UE에서 잰 시간별 위치(`GetAnimationData`)와 세그먼트·클립 시간을 비교한다.

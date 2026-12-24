@@ -6,7 +6,9 @@
 #include <ReflectionText/TextValue.h>
 #include <UnrealExchange/ExchangeServiceKind.h>
 #include <UnrealExchange/UnrealExchangeFormat.h>
+#include <UnrealExchange/UnrealAnimMontageImporter.h>
 #include <UnrealExchange/UnrealAnimSequenceImporter.h>
+#include <UnrealExchange/UnrealCurveFloatImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
 #include <UnrealExchange/UnrealSkeletonImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionImporter.h>
@@ -190,6 +192,10 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealMaterialFunctionInstanceImporterName;
     case ExchangeClass::MaterialInstanceConstant:
         return UnrealMaterialInstanceImporterName;
+    case ExchangeClass::CurveFloat:
+        return UnrealCurveFloatImporterName;
+    case ExchangeClass::AnimMontage:
+        return UnrealAnimMontageImporterName;
     default:
         break;
     }

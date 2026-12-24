@@ -39,6 +39,7 @@ struct AnimationCompositionBlend {
 | `slotTracks` | `DefaultSlot` 트랙 하나 | 슬롯 트랙. 첫 트랙이 root motion을 낸다 |
 | `sections` | `Default` 섹션 하나, 0초 | 시작 시간 순서 |
 | `events` | 비어 있음 | 컴포지션 자체의 `ClipEvent` 목록 |
+| `eventTracks` | 비어 있음 | 편집기 전용. 이벤트 트랙 이름이다. 비어 있지 않으면 이벤트의 `track`은 이 배열의 번호여야 한다 |
 | `curves` | 비어 있음 | 컴포지션 자체의 `ClipCurve` 목록 |
 | `blendIn`, `blendOut` | 0.25초, Hermite | 블렌드 설정 |
 | `blendOutTriggerTime` | −1초 | 음수면 블렌드 아웃이 컴포지션 끝과 함께 끝난다. 0 이상이면 끝에서 이만큼 앞에서 시작한다 |
