@@ -65,7 +65,7 @@ public:
     void Stop() noexcept;
 
     // 고른 마스크와 도구를 맞춘다. 문서나 고르기가 바뀌었으면 메시를 다시 읽고 진행 중인 획을
-    // 버린다. 천·LOD·도구·정점 수가 바뀌면 고른 Gradient 점도 비운다.
+    // 버린다. 천·LOD·마스크·도구·정점 수가 바뀌면 고른 Gradient 점도 비운다.
     void Sync(ClothPaintTool tool) noexcept;
 
     // 칠할 마스크가 있는가다.
@@ -97,6 +97,7 @@ public:
                             const ClothPaintPointer& pointer) const noexcept;
 
     // 획을 시작하고 한 번 칠한다. 천을 맞히지 못했거나 고칠 수 없으면 거짓이고 아무 일도 없다.
+    // 할당 실패로 곧바로 버린 획도 참이다(그 누름은 칠하기의 것이다 — EndStroke가 거짓을 준다).
     bool BeginStroke(const ClothPaintSettings& settings, const ClothPaintPointer& pointer) noexcept;
     // 획을 이어 칠한다. Fill은 시작할 때만 채운다. 천을 벗어나면 아무 일도 없다.
     void ContinueStroke(const ClothPaintSettings& settings,
@@ -104,6 +105,7 @@ public:
     // 획을 문서에 쓴다. 바뀐 값이 없으면 기록하지 않는다. 그 사이 문서가 바뀌어 획을
     // 버렸거나 쓰지 못했으면 거짓이다(쓰기 실패의 알림은 편집 명령이 낸다). 획이 없으면 참이다.
     bool EndStroke() noexcept;
+    // 획의 값만 버린다. 그 획에서 고른 Gradient 점은 남는다(UE — 고르는 즉시 목록에 든다).
     void CancelStroke() noexcept;
 
     // 정점마다 Gradient가 고른 쪽이다. 고른 점이 하나도 없었으면 비어 있다.
@@ -113,7 +115,8 @@ public:
 
     // Gradient 도구이고 두 쪽 모두 고른 점이 있는가다.
     bool CanApplyGradient() const noexcept;
-    // 마스크 전체에 기울기를 쓴다(실행 취소 하나). 고른 점은 남는다. 쓰지 못했으면 거짓이다.
+    // 마스크 전체에 기울기를 쓴다(실행 취소 하나). 쓴 뒤 고른 점을 비운다(UE). 쓰지
+    // 못했으면 거짓이고 고른 점이 남는다.
     bool ApplyGradient(const ClothPaintSettings& settings) noexcept;
 
 private:
@@ -134,7 +137,7 @@ private:
                        const ClothPaintPointer& pointer) noexcept;
     Result<void> PickGradient(const ClothPaintSettings& settings, const ClothPaintBrush& brush,
                               const ClothPaintPointer& pointer) noexcept;
-    // 칠하기 함수의 실패를 남기고 획을 버린다.
+    // 칠하기 함수의 실패를 남기고 알리고 획을 버린다.
     void DropStroke(ErrorCode error) noexcept;
     void ClearGradient() noexcept;
     uint32 CountGradient(ClothGradientPoint side) const noexcept;
@@ -148,6 +151,8 @@ private:
     Array<ClothGradientPoint> points_;
     bool ready_ = false;
     bool painting_ = false;
+    // 진행 중이던 획을 버렸다(EndStroke가 한 번 거짓을 준다).
+    bool dropped_ = false;
 };
 
 } // namespace rocks::editor

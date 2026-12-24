@@ -9,6 +9,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorMesh/ClothPaintSettings.h>
+#include <TestSupport/NFailAllocator.h>
 
 // 천 칠하기 한 획의 시험이다(Docs/Design/MeshEditor 14.8절 MX6d): 도구마다 획의 값과 실행 취소
 // 하나, 흐름, 기록 없는 획, Gradient 고르기와 적용, 획을 버리는 때, 고칠 수 없는 때.
@@ -151,9 +152,12 @@ struct PainterBench {
 
     // 문서에 있는 mask의 값이다.
     float Stored(uint32 vertex, uint32 mask = 0) noexcept {
-        return scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
-            return mesh.clothing[0].lods[0].weightMaps[mask].values[vertex];
-        });
+        float value = -1.0f;
+        CHECK(scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
+            value = mesh.clothing[0].lods[0].weightMaps[mask].values[vertex];
+            return true;
+        }));
+        return value;
     }
 
     Scene scene;
@@ -193,6 +197,27 @@ TEST(MeshClothPainter_BrushStrokeIsOneRecord) {
     REQUIRE(bench.Undo());
     CHECK(bench.Shown(GridCenter, GridValue) && bench.Shown(8, GridValue));
     CHECK(bench.window.notices == 0u && bench.window.errors == 0u);
+}
+
+// 획 사이에 화면을 그리지 않아도 다음 획은 앞 획이 쓴 값에서 시작한다.
+TEST(MeshClothPainter_StrokesInARowNeedNoSync) {
+    PainterBench bench;
+    REQUIRE(bench.ready);
+    CHECK(bench.Click(PainterBench::At(GridCenter)) && bench.Click(PainterBench::At(GridCenter)));
+    CHECK(bench.Recorded(2) && math::Abs(bench.Stored(GridCenter) - 76.25f) < 1.0e-3f);
+}
+
+// Falloff가 1보다 작으면 반지름 × Falloff까지 온전히, 그 밖은 반지름까지 줄어들며 칠한다.
+TEST(MeshClothPainter_BrushFallsOff) {
+    PainterBench bench;
+    REQUIRE(bench.ready);
+    bench.settings.radius = 20.0f;
+    bench.settings.falloff = 0.6f;
+    REQUIRE(bench.painter.BeginStroke(bench.settings, PainterBench::At(GridCenter)));
+    CHECK(bench.Shown(GridCenter, 52.5f) && bench.Shown(1, 52.5f));
+    // 모서리는 14.142 cm다: 5 + 95 × 0.5 × (20 - 14.142) / 8.
+    CHECK(math::Abs(bench.painter.Values()[0] - 39.781f) < 1.0e-2f);
+    CHECK(bench.painter.EndStroke() && bench.Recorded(1));
 }
 
 // 천을 맞히지 못한 누름은 획이 아니다. 획 중에 벗어나면 그동안만 칠하지 않는다.
@@ -318,7 +343,7 @@ TEST(MeshClothPainter_GradientPicksPoints) {
     CHECK(bench.Recorded(0));
 }
 
-// 적용은 실행 취소 하나이고 고른 점은 남는다. 도구나 LOD를 바꾸면 비운다.
+// 적용은 실행 취소 하나이고 고른 점을 비운다. 도구·마스크·LOD를 바꿔도 비운다.
 TEST(MeshClothPainter_GradientAppliesOnce) {
     PainterBench bench;
     REQUIRE(bench.ready);
@@ -335,14 +360,23 @@ TEST(MeshClothPainter_GradientAppliesOnce) {
     CHECK(math::Abs(bench.Stored(GridCenter) - 50.0f) < 1.0e-3f);
 
     bench.painter.Sync(ClothPaintTool::Gradient);
-    CHECK(bench.Shown(8, 100.0f) && bench.painter.CanApplyGradient());
+    CHECK(bench.Shown(8, 100.0f) && bench.painter.GradientPoints().IsEmpty());
+    CHECK(!bench.painter.ApplyGradient(bench.settings) && bench.Recorded(1));
     REQUIRE(bench.Undo());
-    CHECK(bench.painter.CanApplyGradient() && bench.Shown(8, GridValue));
+    CHECK(bench.Shown(8, GridValue));
 
-    // 마스크만 바꾸면 남고, LOD를 바꾸면 비운다.
-    bench.state.SelectMask(1);
+    // 문서가 바뀌어도 정점 수가 같으면 고른 점이 남는다.
+    REQUIRE(bench.Click(PainterBench::At(0)) && bench.Click(end));
+    REQUIRE(bench.scene.EditBody(ClothFields, [](SkeletalMesh& mesh) noexcept {
+        mesh.clothing[0].lods[0].weightMaps[0].values[2] = 33.0f;
+    }));
     bench.painter.Sync(ClothPaintTool::Gradient);
     CHECK(bench.painter.CanApplyGradient());
+
+    bench.state.SelectMask(1);
+    bench.painter.Sync(ClothPaintTool::Gradient);
+    CHECK(bench.painter.GradientPoints().IsEmpty());
+    REQUIRE(bench.Click(PainterBench::At(0)));
     bench.state.SelectLod(1);
     bench.painter.Sync(ClothPaintTool::Gradient);
     CHECK(bench.painter.GradientPoints().IsEmpty());
@@ -362,13 +396,15 @@ TEST(MeshClothPainter_DropsStrokeWhenSourceChanges) {
     bench.state.SelectMask(1);
     bench.painter.Sync(ClothPaintTool::Brush);
     CHECK(!bench.painter.IsPainting() && bench.Shown(0, 7.0f) && bench.Recorded(0));
+    // 버린 획은 떼는 자리에 한 번 알린다.
+    CHECK(!bench.painter.EndStroke() && bench.painter.EndStroke());
 
     REQUIRE(bench.painter.BeginStroke(bench.settings, PainterBench::At(0)));
     REQUIRE(bench.scene.EditBody(ClothFields, [](SkeletalMesh& mesh) noexcept {
         mesh.clothing[0].lods[0].weightMaps[1].values[2] = 33.0f;
     }));
     bench.painter.Sync(ClothPaintTool::Brush);
-    CHECK(!bench.painter.IsPainting() && bench.painter.EndStroke());
+    CHECK(!bench.painter.IsPainting() && !bench.painter.EndStroke());
     CHECK(bench.Stored(0, 1) == 7.0f && bench.Shown(2, 33.0f) && bench.Recorded(1));
 
     // 같은 상태에서 다시 맞추면 획이 이어진다.
@@ -383,6 +419,131 @@ TEST(MeshClothPainter_DropsStrokeWhenSourceChanges) {
     }));
     CHECK(!bench.painter.EndStroke() && !bench.painter.IsPainting());
     CHECK(bench.Stored(2, 1) == 44.0f && bench.Recorded(3));
+}
+
+// 획 중의 실행 취소와 LOD·천 지우기, 상태 내려놓기는 획을 버린다. 도구를 바꾸면 조용히 그만둔다.
+TEST(MeshClothPainter_DropsStrokeWhenTargetGoes) {
+    PainterBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Click(PainterBench::At(0)));
+    REQUIRE(bench.painter.BeginStroke(bench.settings, PainterBench::At(GridCenter)));
+    REQUIRE(bench.Undo());
+    CHECK(!bench.painter.IsPainting() && !bench.painter.EndStroke() && bench.Recorded(0));
+    CHECK(bench.Stored(0) == GridValue && bench.Stored(GridCenter) == GridValue);
+
+    REQUIRE(bench.painter.BeginStroke(bench.settings, PainterBench::At(0)));
+    bench.painter.Sync(ClothPaintTool::Smooth);
+    CHECK(!bench.painter.IsPainting() && bench.painter.EndStroke() && bench.Recorded(0));
+    bench.painter.Sync(ClothPaintTool::Brush);
+
+    REQUIRE(bench.painter.BeginStroke(bench.settings, PainterBench::At(0)));
+    REQUIRE(bench.state.Editing().DeleteLastLod(0));
+    CHECK(!bench.painter.EndStroke() && bench.painter.IsReady() && bench.Recorded(1));
+
+    REQUIRE(bench.painter.BeginStroke(bench.settings, PainterBench::At(0)));
+    REQUIRE(bench.state.Editing().DeleteCloth(0));
+    CHECK(!bench.painter.EndStroke() && !bench.painter.IsReady() && bench.Recorded(2));
+
+    REQUIRE(bench.Undo());
+    bench.state.SelectCloth(0);
+    REQUIRE(bench.painter.BeginStroke(bench.settings, PainterBench::At(0)));
+    bench.state.Release();
+    CHECK(!bench.painter.EndStroke() && !bench.painter.IsReady());
+    CHECK(!bench.painter.BeginStroke(bench.settings, PainterBench::At(0)));
+    CHECK(bench.Stored(0) == GridValue && bench.window.notices == 0u);
+}
+
+// 읽기 전용 문서는 칠하지 못한다. 획 중에 읽기 전용이 되면 쓰지 못한 것을 한 번 알린다.
+TEST(MeshClothPainter_ReadOnlyDocument) {
+    PainterBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.painter.BeginStroke(bench.settings, PainterBench::At(0)));
+    bench.scene.bodyDoc->SetReadOnly(true);
+    CHECK(!bench.painter.EndStroke() && !bench.painter.IsPainting());
+    CHECK(bench.window.notices == 1u && bench.Recorded(0) && bench.Shown(0, GridValue));
+    CHECK(!bench.painter.BeginStroke(bench.settings, PainterBench::At(0)));
+    CHECK(bench.painter.ValueAt(bench.settings, PainterBench::At(0)).HasValue());
+
+    bench.scene.bodyDoc->SetReadOnly(false);
+    bench.Use(ClothPaintTool::Gradient);
+    ClothPaintPointer end = PainterBench::At(8);
+    end.endPoints = true;
+    REQUIRE(bench.Click(PainterBench::At(0)) && bench.Click(end));
+    REQUIRE(bench.painter.CanApplyGradient());
+    bench.scene.bodyDoc->SetReadOnly(true);
+    CHECK(!bench.painter.CanApplyGradient() && !bench.painter.ApplyGradient(bench.settings));
+    CHECK(bench.Recorded(0) && bench.window.notices == 1u);
+    bench.scene.bodyDoc->SetReadOnly(false);
+    CHECK(bench.painter.CanApplyGradient());
+}
+
+// 할당에 실패한 획은 문서를 두고 한 번 알린다. Gradient 적용이 실패하면 고른 점이 남는다.
+TEST(MeshClothPainter_AllocationFailures) {
+    PainterBench bench;
+    REQUIRE(bench.ready);
+    test::NFailAllocator failing(bench.scene.allocator);
+    ClothPainter painter(failing);
+    painter.Start(bench.state);
+    failing.FailOnAttempt(1);
+    painter.Sync(ClothPaintTool::Brush);
+    CHECK(!painter.IsReady() && painter.Values().IsEmpty());
+
+    // 읽지 못한 값은 문서나 고르기가 바뀔 때 다시 읽는다.
+    failing.DisableFailure();
+    bench.state.SelectMask(1);
+    painter.Sync(ClothPaintTool::Brush);
+    bench.state.SelectMask(0);
+    painter.Sync(ClothPaintTool::Brush);
+    REQUIRE(painter.IsReady());
+
+    failing.FailOnAttempt(1);
+    CHECK(painter.BeginStroke(bench.settings, PainterBench::At(0)) && !painter.IsPainting());
+    CHECK(bench.window.notices == 1u && bench.Recorded(0));
+    CHECK(!painter.EndStroke() && painter.EndStroke());
+    failing.DisableFailure();
+    CHECK(painter.BeginStroke(bench.settings, PainterBench::At(0)) && painter.EndStroke());
+    CHECK(bench.Recorded(1));
+
+    ClothPainter gradient(failing);
+    gradient.Start(bench.state);
+    gradient.Sync(ClothPaintTool::Gradient);
+    REQUIRE(gradient.IsReady());
+    ClothPaintPointer end = PainterBench::At(8);
+    end.endPoints = true;
+    CHECK(gradient.BeginStroke(bench.settings, PainterBench::At(0)) && gradient.EndStroke());
+    CHECK(gradient.BeginStroke(bench.settings, end) && gradient.EndStroke());
+    REQUIRE(gradient.CanApplyGradient());
+    failing.FailFromAttempt(1);
+    CHECK(!gradient.ApplyGradient(bench.settings) && gradient.CanApplyGradient());
+    CHECK(bench.window.notices == 2u && bench.Recorded(1));
+    failing.DisableFailure();
+    CHECK(gradient.ApplyGradient(bench.settings) && bench.Recorded(2));
+    gradient.Stop();
+    painter.Stop();
+}
+
+// 칠할 메시를 옮기다 실패하면 몇 번째 할당이든 앞 내용이 남는다.
+TEST(MeshClothPainter_PaintMeshKeepsOldOnFailure) {
+    PainterBench bench;
+    REQUIRE(bench.ready);
+    test::NFailAllocator failing(bench.scene.allocator);
+    ClothPaintMesh mesh(failing);
+    REQUIRE(bench.state.Editing().ReadPaintMesh(0, 0, 0, mesh));
+    uint32 failures = 0;
+    for (uint64 attempt = 1; attempt < 100; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        const auto read = bench.state.Editing().ReadPaintMesh(0, 0, 1, mesh);
+        failing.DisableFailure();
+        if (read) {
+            break;
+        }
+
+        ++failures;
+        CHECK(read.Error() == ErrorCode::OutOfMemory);
+        CHECK(mesh.VertexCount() == GridVertices && mesh.Values()[0] == GridValue);
+    }
+
+    CHECK(failures >= 4u && mesh.Values()[0] == 7.0f);
 }
 
 // "Cloth Value"의 값이다. 획 중에는 칠하는 값이고, 천 밖이면 없다.
@@ -429,6 +590,10 @@ TEST(MeshClothPainter_EditingFailures) {
     const float few[] = {1.0f, 2.0f};
     CHECK(!bench.state.Editing().SetMaskValues(0, 0, 0, StrokeTitle, few));
     CHECK(bench.window.notices == 1u && bench.Recorded(0) && bench.Stored(0) == GridValue);
+    float infinite[GridVertices] = {};
+    infinite[3] = __builtin_inff();
+    CHECK(!bench.state.Editing().SetMaskValues(0, 0, 0, StrokeTitle, infinite));
+    CHECK(bench.window.notices == 2u && bench.Recorded(0) && bench.Stored(3) == GridValue);
 
     ClothPaintMesh mesh(bench.scene.allocator);
     const auto read = bench.state.Editing().ReadPaintMesh(0, 0, 99, mesh);
@@ -445,6 +610,16 @@ TEST(MeshClothPainter_EditingFailures) {
     CHECK(mesh.VertexCount() == GridVertices && mesh.Values()[0] == GridValue);
     bench.painter.Sync(ClothPaintTool::Brush);
     CHECK(!bench.painter.IsReady());
+
+    // 정점 수와 다른 값은 지금 값과 같아도 실패다.
+    float same[GridVertices + 1] = {};
+    for (uint32 vertex = 0; vertex < GridVertices; ++vertex) {
+        same[vertex] = GridValue;
+    }
+
+    same[GridVertices] = 1.0f;
+    CHECK(!bench.state.Editing().SetMaskValues(0, 0, 0, StrokeTitle, same));
+    CHECK(bench.window.notices == 3u);
 }
 
 } // namespace mesh_cloth_painter_tests_file

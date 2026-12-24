@@ -99,8 +99,11 @@ Result<bool> ChangedIfOk(const Result<void>& result) noexcept {
 // 마스크 값을 values로 바꾼다. 값이 같으면 거짓이다(기록하지 않는다).
 Result<bool> WriteMaskValues(SkeletalMesh& mesh, const ClothEditContext& context, uint32 cloth,
                              uint32 lod, uint32 mask, Span<const float> values) noexcept {
+    // 값 수가 정점 수와 다르면 같은 값이어도 실패다(SetClothMaskValues가 검사한다).
     const ClothWeightMap* map = FindClothMask(mesh, cloth, lod, mask);
-    if (map != nullptr && SameValues(map->values.View(), values)) {
+    if (map != nullptr &&
+        values.Size() == mesh.clothing[cloth].lods[lod].simMesh.positions.Size() &&
+        SameValues(map->values.View(), values)) {
         return Result<bool>::Success(false);
     }
 
@@ -192,6 +195,10 @@ Result<void> ClothEditing::ReadPaintMesh(uint32 cloth, uint32 lod, uint32 mask,
     return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
 }
 
+void ClothEditing::NotifyFailed() noexcept {
+    ShowClothNotice(allocator_, window_, Text(ClothEditFailedText));
+}
+
 bool ClothEditing::Edit(StringView title, bool bindings, const ClothChange& change) noexcept {
     if (document_ == nullptr) {
         return false;
@@ -210,7 +217,7 @@ bool ClothEditing::Edit(StringView title, bool bindings, const ClothChange& chan
                      }));
     // 로그는 MeshEditTarget이 남긴다.
     if (!edited) {
-        ShowClothNotice(allocator_, window_, Text(ClothEditFailedText));
+        NotifyFailed();
     }
 
     return edited.IsOk();

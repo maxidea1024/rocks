@@ -125,14 +125,14 @@ M = `ED/MeshPaint/Private/IMeshPaintMode.cpp`다.
 | MX6d2 | viewport 누름·흐름·단축키·H 키·"Cloth Value" 글을 `ClothPaintViewportTool`이 `ClothPainter`로 잇기 | MX6c1, MX6d1 |
 
 1. **칠하기 누름**(M 199–320행). 원근 view에서 Alt 없이 왼쪽만 누르고 교점이 있으면 도구가 받는다. 교점이 없으면 카메라가 받는다. 직교 view에서는 칠하지 않는다. 오른쪽 단추가 끼거나 capture를 잃으면 획이 끝난다.
-2. **한 획.** 누를 때 마스크 값을 옮겨 두고(`ClothPainter`) 누를 때부터 뗄 때까지 그 사본을 고친다. 화면은 사본을 보인다. 뗄 때 `EditFields` 한 번(`ClothEditing::SetMaskValues` — 제목 "Painting Cloth Property Values")으로 쓴다. 값이 그대로면 기록하지 않는다. 쓰지 못하면 화면이 문서 값으로 돌아가고 실패를 알린다. 획 중에 문서가 바뀌거나(다른 창의 실행 취소 등) 마스크 선택이 바뀌면 그 획을 버린다. 뗄 때도 쓰기 전에 다시 맞춰 보므로 그 사이의 변경을 옛 값으로 덮지 않는다.
+2. **한 획.** 누를 때 마스크 값을 옮겨 두고(`ClothPainter`) 누를 때부터 뗄 때까지 그 사본을 고친다. 화면은 사본을 보인다. 뗄 때 `EditFields` 한 번(`ClothEditing::SetMaskValues` — 제목 "Painting Cloth Property Values")으로 쓴다. 값이 그대로면 기록하지 않는다. 쓰지 못하거나 할당에 실패하면 화면이 문서 값으로 돌아가고 실패를 알린다. 획 중에 문서가 바뀌거나(다른 창의 실행 취소 등) 마스크 선택이 바뀌면 그 획을 버린다. 뗄 때도 쓰기 전에 다시 맞춰 보므로 그 사이의 변경을 옛 값으로 덮지 않는다.
 3. **흐름**(M 352–376행). Enable Brush Flow면 획 중에 장면을 그릴 때마다 지금 포인터 자리에서 한 번 칠한다. 멈춰 있어도 쌓인다. 포인터가 viewport 밖이면 칠하지 않는다. 끄면 누를 때 한 번만 칠한다(UE와 같다 — 끌어도 이어지지 않는다).
 4. **도구.**
    - Brush: 반지름 안 정점에 `PaintClothVertices`. Shift도 같은 칠하기다(14.3절 4).
    - Smooth: 반지름 안 정점에 `SmoothClothVertices`(Smooth의 Strength).
    - Fill: 반지름 20 안의 가장 가까운 정점에서 `FillClothVertices`. 획 중에는 누를 때 한 번만 채운다. UE는 흐름이 켜져 있으면 그릴 때마다 다시 채우고, 끌면 지나는 곳을 모두 채운다. 스펙 3장 MXC9대로 클릭 한 번이 획 하나다.
    - Gradient: 정점을 고를 뿐 값을 쓰지 않는다. 반지름 안 정점(Use Regular Brush) 또는 반지름 2 안의 하나를 지금 쪽 목록에 넣고 다른 쪽에서 뺀다. Shift면 지금 쪽에서 뺀다. Ctrl을 누르는 동안은 끝 정점, 아니면 시작 정점이다. 기록하지 않는다.
-5. **Gradient 적용.** Enter(명령 "Apply gradient" — "Apply the gradient when the clothing paint gradient tool is active.")다. Gradient 도구이고 두 목록이 비지 않았을 때 켜진다. `ApplyClothGradient`를 `EditFields` 한 번으로 쓴다(제목 "Apply gradient"). 도구·천·LOD를 바꾸거나 정점 수가 달라지면 두 목록을 비운다. 적용한 뒤에는 남긴다.
+5. **Gradient 적용.** Enter(명령 "Apply gradient" — "Apply the gradient when the clothing paint gradient tool is active.")다. Gradient 도구이고 두 목록이 비지 않았을 때 켜진다. `ApplyClothGradient`를 `EditFields` 한 번으로 쓴다(제목 "Apply gradient"). 쓴 뒤에는 두 목록을 비우고(UE `ClothPaintTools.cpp` 436–437행), 쓰지 못하면 남긴다. 도구·천·LOD·마스크를 바꾸거나 정점 수가 달라져도 비운다. 획을 버려도 그 획에서 고른 정점은 남는다(고르는 즉시 목록에 든다).
 6. **브러시 단축키**(`MeshPainterCommands`). `[`·`]` 반지름 × (1 ∓ 0.05), Ctrl+`[`·`]` 세기 ∓ 0.02, Ctrl+Shift+`[`·`]` 감쇠 ∓ 0.02다. 누르고 있으면 되풀이한다. 설정 칸의 범위로 자르고 14.6절 5의 세션으로 고친다. 획 중에도 된다. 명령 이름은 UE와 같다("Increase Brush Radius", "Decrease Brush Size" 등).
 7. **키.** H를 누르는 동안은 값 메시와 브러시를 감추고 섹션을 보인다. 천을 움직이는 것은 MX7이다. 그 전에는 H로 원래 모습만 본다. viewport가 초점을 잃으면 놓은 것으로 본다. 획 중의 Ctrl·Shift·다른 단추는 카메라로 가지 않는다. 획 중의 Ctrl+Z·Y는 먹고 아무 일도 하지 않는다.
 8. **"Cloth Value" 글**(P 420–491행). viewport 왼쪽 위 글로 보인다. 포인터 아래 반지름 50 안의 가장 가까운 정점 값을 소수 셋째 자리까지 "Cloth Value: {0}"으로, 없으면 "Cloth Value: N/A"로 쓴다. 칠하기가 켜진 동안만 있다. 글 자리는 Strata의 viewport 글 상자(`ViewportTextBox`)를 쓴다.

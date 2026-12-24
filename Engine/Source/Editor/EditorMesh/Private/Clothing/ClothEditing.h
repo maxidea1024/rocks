@@ -81,6 +81,9 @@ public:
     // 돌아올 때까지만 읽는다. values 길이가 시뮬레이션 정점 수와 다르면 실패다.
     bool SetMaskValues(uint32 cloth, uint32 lod, uint32 mask, StringView title,
                        Span<const float> values) noexcept;
+    // 문서에 쓰기 전에 그만둔 편집(할당 실패로 버린 획)을 같은 글로 알린다. 로그는 부른 쪽이
+    // 남긴다.
+    void NotifyFailed() noexcept;
     bool SetDeformer(uint32 cloth, uint32 lod, const ClothSnapshot::Deformer& deformer) noexcept;
 
 private:

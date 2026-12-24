@@ -61,14 +61,15 @@ void ClothPainter::Sync(ClothPaintTool tool) noexcept {
         Log::Info(LogClothPainter,
                   "The paint stroke was dropped because the mesh or the selected mask changed");
         CancelStroke();
+        dropped_ = true;
     }
 
     ReadMesh(next);
 }
 
 void ClothPainter::ReadMesh(const Source& next) noexcept {
-    const bool sameLod = source_.HasValue() && source_.Value().cloth == next.cloth &&
-                         source_.Value().lod == next.lod;
+    const bool sameMask = source_.HasValue() && source_.Value().cloth == next.cloth &&
+                          source_.Value().lod == next.lod && source_.Value().mask == next.mask;
     const uint32 vertices = mesh_.VertexCount();
     source_ = next;
     ready_ = false;
@@ -87,7 +88,7 @@ void ClothPainter::ReadMesh(const Source& next) noexcept {
         mesh_.Clear();
     }
 
-    if (!sameLod || mesh_.VertexCount() != vertices) {
+    if (!sameMask || mesh_.VertexCount() != vertices) {
         ClearGradient();
     }
 }
@@ -123,7 +124,13 @@ Optional<float> ClothPainter::ValueAt(const ClothPaintSettings& settings,
 
 bool ClothPainter::BeginStroke(const ClothPaintSettings& settings,
                                const ClothPaintPointer& pointer) noexcept {
-    if (painting_ || !ready_ || !state_->CanEdit()) {
+    if (painting_) {
+        return false;
+    }
+
+    // 앞 획이 문서를 바꿨으면 그 값에서 시작한다(그리기 전에 다시 누를 수 있다).
+    Sync(tool_);
+    if (!ready_ || !state_->CanEdit()) {
         return false;
     }
 
@@ -133,14 +140,9 @@ bool ClothPainter::BeginStroke(const ClothPaintSettings& settings,
     }
 
     working_.Clear();
-    auto prepared = working_.TryReserve(mesh_.Values().Size());
-    for (const float value : mesh_.Values()) {
-        if (prepared) {
-            prepared = working_.TryPushBack(value);
-        }
-    }
-
     painting_ = true;
+    dropped_ = false;
+    auto prepared = working_.TryAppend(mesh_.Values());
     if (prepared) {
         prepared = Apply(settings, hit.Value(), pointer);
     }
@@ -241,12 +243,15 @@ Result<void> ClothPainter::PickGradient(const ClothPaintSettings& settings,
 
 bool ClothPainter::EndStroke() noexcept {
     if (!painting_) {
-        return true;
+        const bool dropped = dropped_;
+        dropped_ = false;
+        return !dropped;
     }
 
     // 마지막 Sync 뒤에 문서가 바뀌었으면 그 변경을 옛 값으로 덮지 않고 획을 버린다.
     Sync(tool_);
     if (!painting_) {
+        dropped_ = false;
         return false;
     }
 
@@ -263,6 +268,7 @@ bool ClothPainter::EndStroke() noexcept {
 
 void ClothPainter::CancelStroke() noexcept {
     painting_ = false;
+    dropped_ = false;
     working_.Clear();
 }
 
@@ -270,6 +276,8 @@ void ClothPainter::DropStroke(ErrorCode error) noexcept {
     Log::Warning(LogClothPainter, "The paint stroke failed and was dropped ({Error})",
                  ErrorCodeName(error));
     CancelStroke();
+    dropped_ = true;
+    state_->Editing().NotifyFailed();
 }
 
 void ClothPainter::ClearGradient() noexcept {
@@ -315,13 +323,20 @@ bool ClothPainter::ApplyGradient(const ClothPaintSettings& settings) noexcept {
     }
 
     if (!prepared) {
-        DropStroke(prepared.Error());
+        Log::Warning(LogClothPainter, "The gradient could not be applied ({Error})",
+                     ErrorCodeName(prepared.Error()));
+        state_->Editing().NotifyFailed();
         return false;
     }
 
     const Source source = source_.Value();
-    return state_->Editing().SetMaskValues(source.cloth, source.lod, source.mask,
-                                           ClothGradientTitle, working_.View());
+    if (!state_->Editing().SetMaskValues(source.cloth, source.lod, source.mask, ClothGradientTitle,
+                                         working_.View())) {
+        return false;
+    }
+
+    ClearGradient();
+    return true;
 }
 
 } // namespace rocks::editor

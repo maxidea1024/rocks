@@ -10,25 +10,6 @@
 
 namespace rocks::editor {
 
-namespace {
-
-template <class T>
-Result<void> CopyPaintItems(const Array<T>& from, Array<T>& to) noexcept {
-    if (auto reserved = to.TryReserve(from.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const T& item : from) {
-        if (auto added = to.TryPushBack(item); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-} // namespace
-
 Result<void> ClothPaintMesh::Assign(const ClothingLod& lod, const ClothWeightMap& mask) noexcept {
     if (mask.values.Size() != lod.simMesh.positions.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -39,13 +20,13 @@ Result<void> ClothPaintMesh::Assign(const ClothingLod& lod, const ClothWeightMap
     Array<uint32> indices(allocator);
     Array<float> values(allocator);
     ClothPaintTopology topology(allocator);
-    auto copied = CopyPaintItems(lod.simMesh.positions, positions);
+    auto copied = positions.TryAppend(lod.simMesh.positions.View());
     if (copied) {
-        copied = CopyPaintItems(lod.simMesh.indices, indices);
+        copied = indices.TryAppend(lod.simMesh.indices.View());
     }
 
     if (copied) {
-        copied = CopyPaintItems(mask.values, values);
+        copied = values.TryAppend(mask.values.View());
     }
 
     if (copied) {
