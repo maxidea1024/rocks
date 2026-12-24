@@ -8,6 +8,10 @@
       "source": "Load Level at Startup",
       "context": "rocks::editor::LoadingSavingSettings::loadLevelAtStartup DisplayName"
     },
+    "0294305b-976f-6806-a23a-caa769857895": {
+      "source": "Enable Game Sound",
+      "context": "rocks::editor::TryoutPlaySettings::enableGameSound DisplayName"
+    },
     "02a3482f-38d6-492a-1de3-f2298fe0b501": {
       "source": "None",
       "context": "rocks::editor::LevelLoadAtStartup::None DisplayName"
@@ -32,6 +36,10 @@
       "source": "Save Content",
       "context": "rocks::editor::LoadingSavingSettings::assets DisplayName"
     },
+    "1ecd3d77-0c02-aead-18f4-b406ee773fbc": {
+      "source": "Build",
+      "context": "Category Build"
+    },
     "236d8d6d-c299-2b06-34d3-2faf51e252b1": {
       "source": "Auto Save",
       "context": "Category Auto Save"
@@ -40,9 +48,17 @@
       "source": "The application that opens source files. Visual Studio Code and Visual Studio move to the line; System Default opens the file only.",
       "context": "rocks::editor::SourceCodeAccessSettings::editor Help"
     },
+    "2701a7e3-3ec7-b527-3f77-098dd3119635": {
+      "source": "Whether the level viewport shows how many objects need their lighting rebuilt.",
+      "context": "rocks::editor::LightingBuildUserSettings::showUnbuiltMessage Help"
+    },
     "338d00ae-b152-f15b-7dcd-67d87f4e9884": {
       "source": "Warning in Seconds",
       "context": "rocks::editor::LoadingSavingSettings::warningSeconds DisplayName"
+    },
+    "38031434-551e-43c5-437f-2341dfd464f8": {
+      "source": "How the editor builds lighting.",
+      "context": "rocks::editor::LightingBuildUserSettings Help"
     },
     "3d1da4da-5db8-2c04-a7cc-bd60a25f8fb1": {
       "source": "Level Load at Startup",
@@ -76,6 +92,10 @@
       "source": "Interaction Delay in Seconds",
       "context": "rocks::editor::LoadingSavingSettings::interactionDelaySeconds DisplayName"
     },
+    "5e127471-4693-b721-be1f-82fad56b41d9": {
+      "source": "Lighting Build",
+      "context": "rocks::editor::LightingBuildUserSettings DisplayName"
+    },
     "5ea9e6ad-36f2-5ed5-4cb3-6bf980863a5a": {
       "source": "World Streaming",
       "context": "Category World Streaming"
@@ -91,6 +111,10 @@
     "6a09b1da-0276-5658-6565-9e099c7a9b2f": {
       "source": "Editor Startup",
       "context": "rocks::editor::EditorStartupSettings DisplayName"
+    },
+    "6febaae2-61d4-cce6-a55e-ad41519c7253": {
+      "source": "Whether the game plays sound in Tryout. Changes apply to the next Tryout.",
+      "context": "rocks::editor::TryoutPlaySettings::enableGameSound Help"
     },
     "7caf83bc-1c08-1b74-42a3-87207d04353c": {
       "source": "Editor Culture Options",
@@ -116,6 +140,10 @@
       "source": "Last Opened",
       "context": "rocks::editor::LevelLoadAtStartup::LastOpened DisplayName"
     },
+    "a726e537-8f29-0e99-c3b6-6d6843d5adf6": {
+      "source": "Viewport",
+      "context": "Category Viewport"
+    },
     "ac30e173-c1f3-e05d-9eeb-e4493afd983b": {
       "source": "Whether to automatically save content packages during an autosave.",
       "context": "rocks::editor::LoadingSavingSettings::assets Help"
@@ -128,6 +156,10 @@
       "source": "Source Code",
       "context": "rocks::editor::SourceCodeAccessSettings DisplayName"
     },
+    "b20c26ad-e5ff-d7b5-47d8-14b2697e37ee": {
+      "source": "Game",
+      "context": "Category Game"
+    },
     "b4c88e4b-60ed-c07a-3b4e-3c761dbccec4": {
       "source": "Culture tag the editor UI uses, such as ko or pt-BR. Empty uses the OS UI languages and then the source language. --culture= on the command line wins.",
       "context": "rocks::editor::RegionAndLanguageSettings::editorLanguage Help"
@@ -135,6 +167,10 @@
     "b511c5a3-1f06-0d02-56a7-f2ee76e8e297": {
       "source": "Which level to load when the editor starts.",
       "context": "rocks::editor::LoadingSavingSettings::loadLevelAtStartup Help"
+    },
+    "b8a33b94-fc5f-4046-6bf7-0d251d610dbe": {
+      "source": "The quality of the lighting built in the editor. Higher qualities take longer.",
+      "context": "rocks::editor::LightingBuildUserSettings::quality Help"
     },
     "b8fdc074-fe35-461c-14ee-b46ba3a86789": {
       "source": "How the editor saves and restores work.",
@@ -156,6 +192,10 @@
       "source": "How the editor plays the open level.",
       "context": "rocks::editor::TryoutPlaySettings Help"
     },
+    "c125ad3d-29e6-8f29-b047-d0cccdd47ff2": {
+      "source": "Properties",
+      "context": "rocks::editor::GraphNodeObject::properties DisplayName"
+    },
     "c64d8b0e-9321-2995-b44c-4c3985677371": {
       "source": "Stream Cells",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming DisplayName"
@@ -164,6 +204,10 @@
       "source": "Loading & Saving",
       "context": "rocks::editor::LoadingSavingSettings DisplayName"
     },
+    "d22d91a3-7623-9dd5-2611-0051d5a47518": {
+      "source": "Show Unbuilt Lighting Message",
+      "context": "rocks::editor::LightingBuildUserSettings::showUnbuiltMessage DisplayName"
+    },
     "dc6d7511-6eb0-b24d-510f-d9ca1c56eb1d": {
       "source": "Tryout",
       "context": "rocks::editor::TryoutPlaySettings DisplayName"
@@ -171,6 +215,14 @@
     "dce29e58-4f91-0c57-c06c-d06586a52733": {
       "source": "The number of seconds of warning before an autosave.",
       "context": "rocks::editor::LoadingSavingSettings::warningSeconds Help"
+    },
+    "e2c94a5b-d5d3-8994-25cd-f415a248dc83": {
+      "source": "Description",
+      "context": "rocks::editor::GraphNodeObject::description DisplayName"
+    },
+    "e2d053a4-1e7c-32b9-59d5-0b2aae8d1b99": {
+      "source": "Graph Node Object",
+      "context": "rocks::editor::GraphNodeObject DisplayName"
     },
     "e9c82193-9115-2907-464b-bf4d6f6c1070": {
       "source": "Last Level",
@@ -188,6 +240,10 @@
       "source": "The minimum number of seconds to wait after the last user interaction before an autosave can start.",
       "context": "rocks::editor::LoadingSavingSettings::interactionDelaySeconds Help"
     },
+    "fd5f37d5-87d1-0de2-b8ec-76cf7e44963e": {
+      "source": "A note shown above the node in the graph.",
+      "context": "rocks::editor::GraphNodeObject::description Help"
+    },
     "fe61ecf1-7c0f-96c5-0aa9-1cbd1f1c08fb": {
       "source": "What the editor opened last.",
       "context": "rocks::editor::EditorStartupSettings Help"
@@ -195,6 +251,10 @@
     "feb6d839-0f68-d4e8-732c-5d62df2ca6e3": {
       "source": "Enable AutoSave",
       "context": "rocks::editor::LoadingSavingSettings::enabled DisplayName"
+    },
+    "fff4fb2f-849a-47e0-a03b-b5075964db17": {
+      "source": "Lighting Quality",
+      "context": "rocks::editor::LightingBuildUserSettings::quality DisplayName"
     }
   }
 }

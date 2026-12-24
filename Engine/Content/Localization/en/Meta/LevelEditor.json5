@@ -44,6 +44,10 @@
       "source": "Viewports",
       "context": "rocks::editor::LevelViewportControlSettings DisplayName"
     },
+    "89d38a80-ce38-05fd-bd9e-1ab90129b7ef": {
+      "source": "Fixed Ev 100",
+      "context": "rocks::editor::LevelViewportInstanceSettings::fixedEv100 DisplayName"
+    },
     "8cfecdf8-6c85-e217-4884-ff2d76bed34a": {
       "source": "How the mouse and keyboard move level editor viewport cameras.",
       "context": "rocks::editor::LevelViewportControlSettings Help"
@@ -63,6 +67,10 @@
     "f17597be-8034-50f2-1da5-0efb99678617": {
       "source": "Outliner",
       "context": "rocks::editor::OutlinerUserSettings DisplayName"
+    },
+    "f1a491c6-0741-c681-aa0b-e26f01441c76": {
+      "source": "Fixed Exposure",
+      "context": "rocks::editor::LevelViewportInstanceSettings::fixedExposure DisplayName"
     },
     "fc200876-98dc-1402-d3ee-5ffe1e98ae42": {
       "source": "Recently Placed",

@@ -65,6 +65,12 @@
     "GraphView.Commands.Category": {
       "source": "Graph Editor"
     },
+    "GraphView.Commands.CreateComment": {
+      "source": "Create Comment"
+    },
+    "GraphView.Commands.CreateCommentToolTip": {
+      "source": "Creates a comment box, around the selection when there is one"
+    },
     "GraphView.Commands.DeleteAndReconnect": {
       "source": "Delete and Reconnect"
     },
@@ -273,8 +279,17 @@
     "GraphView.ContextMenu.UnknownPin": {
       "source": "Pin"
     },
+    "GraphView.CreateComment": {
+      "source": "Create Comment"
+    },
     "GraphView.CreatePinLink": {
       "source": "Create Pin Link"
+    },
+    "GraphView.DeleteComment": {
+      "source": "Delete Comment"
+    },
+    "GraphView.DeleteComments": {
+      "source": "Delete Comments"
     },
     "GraphView.DeleteNode": {
       "source": "Delete Node"
@@ -303,6 +318,12 @@
     "GraphView.Gallery.NodeGraph": {
       "source": "Node Graph"
     },
+    "GraphView.MoveComment": {
+      "source": "Move Comment"
+    },
+    "GraphView.MoveComments": {
+      "source": "Move Comments"
+    },
     "GraphView.MoveNode": {
       "source": "Move Node"
     },
@@ -329,6 +350,9 @@
     },
     "GraphView.Node.WarningMark": {
       "source": "WARNING!"
+    },
+    "GraphView.NudgeComment": {
+      "source": "Nudge Comment"
     },
     "GraphView.NudgeNode": {
       "source": "Nudge Node"

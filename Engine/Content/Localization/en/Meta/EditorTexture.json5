@@ -116,10 +116,6 @@
       "source": "Texture View Background",
       "context": "rocks::editor::TextureViewBackground DisplayName"
     },
-    "f043edb6-40c5-9882-5d94-8833f1a88a8b": {
-      "source": "View",
-      "context": "Category View"
-    },
     "f52831b3-b087-bf9a-85d3-499b358829ab": {
       "source": "What is drawn behind the texture.",
       "context": "rocks::editor::TextureEditorSettings::background Help"
