@@ -257,6 +257,7 @@ RuntimeStructFieldOps StructFieldOps(Guid fieldId,
     ops.address = &StructMemberAddress<Owner, MemberPointer>;
     ops.value = CopyableValueOps<Member>();
     ops.container = ContainerOpsOf<Member>();
+    ops.assignReference = ReferenceAssignOf<Member>();
     if constexpr (InstancedStructField<Member>::Supported) {
         ops.instancedContent = &InstancedContentAddress<Member>;
     }

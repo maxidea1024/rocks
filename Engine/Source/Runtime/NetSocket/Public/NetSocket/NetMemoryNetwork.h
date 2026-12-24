@@ -52,6 +52,11 @@ public:
     void SetTime(uint64 nowNs) noexcept;
     void Advance(uint64 elapsedNs) noexcept;
 
+    // 이 주소의 소켓을 고장 낸다. OS가 소켓을 거둬 간 것처럼 받기와 보내기가 IoError로 실패하고,
+    // 다시 열면(TryRebind) 낫는다. 없는 주소면 거짓이다.
+    //   REQUIRE(network.BreakSocket(client.LocalAddress()));
+    bool BreakSocket(const NetAddress& address) noexcept;
+
     struct State;
 
 private:

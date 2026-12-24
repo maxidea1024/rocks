@@ -46,6 +46,11 @@ template <class T>
 Result<void> SetPathMemberReference(PathCursor& cursor, ObjectRef<T>& field,
                                     ObjectHandle target) noexcept;
 
+// 살아 있는 객체의 참조 멤버 쓰기 단일 지점이다(정의는 Object/OwnedReference.h).
+template <class T>
+Result<void> SetOwnedReference(const RuntimeReferenceOwner& owner, ObjectRef<T>& field,
+                               ObjectHandle target) noexcept;
+
 } // namespace detail
 
 // 살아 있는 객체의 선언 subobject 하나다(ObjectRegistry::ReadDeclaredSubobjects의 결과): 펼친
@@ -1133,8 +1138,8 @@ private:
     friend ROCKS_OBJECTRUNTIME_API void detail::ReleaseEncodePin(ObjectRegistry*,
                                                                  ObjectHandle) noexcept;
     template <class T>
-    friend Result<void> detail::SetPathMemberReference(detail::PathCursor&, ObjectRef<T>&,
-                                                       ObjectHandle) noexcept;
+    friend Result<void> detail::SetOwnedReference(const RuntimeReferenceOwner&, ObjectRef<T>&,
+                                                  ObjectHandle) noexcept;
     friend struct detail::ObjectRegistryAccess;
     friend class detail::NetContainerBase;
     friend struct detail::ScriptObjectAccess;
@@ -1529,7 +1534,7 @@ private:
                                            uint64 transaction) noexcept;
 
     // StructRefArray 원소 위치(detail::StructRefArrayAccess::Location)로 고르는 live 원소 참조
-    // 쓰기다. 경로 접근(B6)의 참조 멤버 쓰기 단일 지점 detail::SetPathMemberReference만 friend로
+    // 쓰기다. 형식을 모르는 쓰기의 단일 지점 detail::SetOwnedReference만 friend로
     // 부른다 — 경로 thunk는 원소를 고른 단계의 배열 타입을 모르고 위치만 들고 내려온다. 위조한
     // 위치를 공개 API로 받지 않으려고 private이다. 검사(owner Alive와 Borrow, 컨테이너가 owner
     // 저장소 안, index < Size(), field가 그 원소 블록 안 — 아니면 InvalidArgument), 대상 규칙,
