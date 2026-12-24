@@ -1,8 +1,10 @@
 #pragma once
 
 #include <Object/ClassRef.h>
+#include <Object/SoftObjectRef.h>
 #include <UiFramework/Application/Application.h>
 #include <UiWidget/Core/UserWidget.h>
+#include <UiWidget/Core/WidgetAsset.h>
 #include <UiWorld/WidgetGeometryMode.h>
 #include <UiWorld/WidgetSpace.h>
 #include <UiWorld/WidgetTimingPolicy.h>
@@ -28,6 +30,9 @@ namespace rocks::ui {
 //       return widget.SetWidgetClass(ClassRef<UserWidget>::Of<DoorPanel>());   // 시작할 때 만든다
 //   });
 //
+// 에디터에서 만든 위젯은 widget.SetWidgetAsset(asset)으로 건다. 준비는 World의
+// WorldWidgetSubsystem이 막지 않고 하며, 그동안 GetWidget은 null이다.
+//
 // 그리기: World의 WorldWidgetSubsystem이 등록된 컴포넌트를 모아 그리고 화면에 놓는다(다시 그리는
 // 조건은 그 헤더). 입력은 호출자가 전달한 플레이어의 레이를 사용한다. GPU 장치를 소유하지 않는다.
 // 스레드: World의 게임 lane 전용이다.
@@ -37,14 +42,26 @@ class ROCKS_UIWORLD_API WorldWidgetComponent final : public MeshComponent {
 public:
     explicit WorldWidgetComponent(Allocator& allocator) noexcept;
 
-    // 보일 위젯을 직접 정한다. null이면 비운다. 오류: World 밖(WrongContext), UserWidget이 아닌
-    // handle.
+    // 보일 위젯을 직접 정한다. null이면 비운다. 준비하던 위젯 에셋은 그만둔다. 오류: World
+    // 밖(WrongContext), UserWidget이 아닌 handle.
     Result<void> SetWidget(ObjectHandle widget) noexcept;
     ObjectHandle GetWidget() const noexcept;
-    // 게임 World에서 시작할 때(이미 시작했으면 지금) 위젯이 없으면 만들 클래스다(UE InitWidget).
-    // 이미 있는 위젯은 바꾸지 않는다. 오류: 위젯 만들기 실패(클래스 값은 바뀐 채 남는다).
+    // 게임 World에서 시작할 때 위젯이 없으면 만들 클래스다(UE InitWidget). 시작한 뒤 다른 값으로
+    // 바꾸면 지금 위젯을 버리고 새로 만든다(UE SetWidgetClass). 위젯 에셋이 있으면 쓰지 않는다.
+    // 오류: 위젯 만들기 실패(값은 바뀌고 위젯은 없다).
     Result<void> SetWidgetClass(ClassRef<UserWidget> type) noexcept;
     ClassRef<UserWidget> WidgetClass() const noexcept;
+    // widgetClass와 같되 에디터에서 만든 위젯 에셋이다(53.11.3절 7항). 빈 참조면 widgetClass로
+    // 돌아간다. 읽지 못하면 Error를 남기고 위젯 없이 둔다. 오류: 하위 객체 경로가 있음
+    // InvalidArgument, 할당 실패(값은 그대로), 준비를 시작하지 못함(값은 바뀌고 위젯은 없다 —
+    // World에 WorldWidgetSubsystem이나 AssetManager가 없으면 Unsupported).
+    //
+    // 사용 예:
+    //   SoftObjectRef<WidgetAsset> design(allocator);
+    //   design.asset = healthBarAsset;
+    //   auto shown = widget.SetWidgetAsset(design);
+    Result<void> SetWidgetAsset(const SoftObjectRef<WidgetAsset>& asset) noexcept;
+    const SoftObjectRef<WidgetAsset>& GetWidgetAsset() const noexcept;
 
     Result<void> SetDrawSize(Vec2 pixels) noexcept;
     Vec2 DrawSize() const noexcept;
@@ -135,8 +152,13 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    // widgetClass_의 위젯을 만들어 넣는다. 클래스가 없거나 위젯이 이미 있으면 아무것도 하지 않는다.
+    // 위젯이 없으면 widgetAsset_을 준비하거나 widgetClass_로 만든다. 둘 다 없으면 아무것도 하지
+    // 않는다.
+    Result<void> CreateConfiguredWidget() noexcept;
     Result<void> CreateWidgetFromClass() noexcept;
+    // CreateConfiguredWidget을 부르고 실패를 Error로 남긴다(돌려줄 곳이 없는 엔진 hook).
+    void StartConfiguredWidget() noexcept;
+    void CancelWidgetAsset() noexcept;
     // 지금 크기를 바꾸고, 바뀌었으면 충돌과 bounds를 맞춘다.
     void ApplyDrawSize(Vec2 size) noexcept;
     void RefreshShape() noexcept;
@@ -154,6 +176,10 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "widgetClass", Edit, Category = "User Interface",
                    Help = "Widget class created when the game starts and no widget is set.")
     ClassRef<UserWidget> widgetClass_;
+    ROCKS_PROPERTY(ReadOnly, Name = "widgetAsset", Edit, Category = "User Interface",
+                   Help = "Widget asset created when the game starts and no widget is set. It is "
+                          "used instead of the widget class.")
+    SoftObjectRef<WidgetAsset> widgetAsset_;
     ROCKS_PROPERTY(ReadOnly, Name = "drawSize", Edit, Category = "User Interface", Min = 1)
     Vec2 drawSize_{500, 500};
     ROCKS_PROPERTY(ReadOnly, Name = "drawAtDesiredSize", Edit, Category = "User Interface",

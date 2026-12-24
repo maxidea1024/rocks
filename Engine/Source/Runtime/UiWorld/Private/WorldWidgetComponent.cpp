@@ -46,7 +46,7 @@ Result<void> RegisterUiWorldTypes(ModuleRegistration& registration) noexcept {
 }
 
 WorldWidgetComponent::WorldWidgetComponent(Allocator& allocator) noexcept
-    : MeshComponent(allocator), window_(allocator) {
+    : MeshComponent(allocator), widgetAsset_(allocator), window_(allocator) {
 }
 
 ObjectHandle WorldWidgetComponent::GetWidget() const noexcept {
@@ -79,6 +79,7 @@ Result<void> WorldWidgetComponent::SetWidget(ObjectHandle widget) noexcept {
     }
 
     if (widget == widget_.Handle()) {
+        CancelWidgetAsset();
         return Result<void>::Success();
     }
 
@@ -86,6 +87,7 @@ Result<void> WorldWidgetComponent::SetWidget(ObjectHandle widget) noexcept {
     const ObjectHandle previous = widget_.Handle();
     auto result = objects.SetReference(objects.OwnerAccess(), Handle(), widget_, widget);
     if (result) {
+        CancelWidgetAsset();
         ResetWindow(previous);
     }
 
@@ -241,12 +243,17 @@ Result<void> WorldWidgetComponent::OnRegister() noexcept {
         return Result<void>::Success();
     }
 
-    auto added = widgets->AddComponent(Handle());
-    if (!added) {
+    if (auto added = widgets->AddComponent(Handle()); !added) {
         MeshComponent::OnUnregister();
+        return added;
     }
 
-    return added;
+    // 해제하면 준비하던 에셋도 그만둔다. 시작한 뒤 다시 등록했으면 이어 준비한다.
+    if (started_) {
+        StartConfiguredWidget();
+    }
+
+    return Result<void>::Success();
 }
 
 void WorldWidgetComponent::OnUnregister() noexcept {
@@ -260,7 +267,11 @@ void WorldWidgetComponent::OnUnregister() noexcept {
 void WorldWidgetComponent::OnStart() noexcept {
     MeshComponent::OnStart();
     started_ = true;
-    if (auto created = CreateWidgetFromClass(); !created) {
+    StartConfiguredWidget();
+}
+
+void WorldWidgetComponent::StartConfiguredWidget() noexcept {
+    if (auto created = CreateConfiguredWidget(); !created) {
         Log::Error(LogWorldWidget,
                    "World widget component #{Slot} could not create its widget: {Error}",
                    Handle().slot, ErrorCodeName(created.Error()));
@@ -268,16 +279,77 @@ void WorldWidgetComponent::OnStart() noexcept {
 }
 
 Result<void> WorldWidgetComponent::SetWidgetClass(ClassRef<UserWidget> type) noexcept {
+    if (widgetClass_ == type) {
+        return Result<void>::Success();
+    }
+
     widgetClass_ = type;
-    return started_ ? CreateWidgetFromClass() : Result<void>::Success();
+    // 위젯 에셋이 있으면 클래스는 쓰이지 않는다.
+    if (!started_ || !widgetAsset_.asset.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto cleared = SetWidget({});
+    return cleared ? CreateConfiguredWidget() : Move(cleared);
 }
 
 ClassRef<UserWidget> WorldWidgetComponent::WidgetClass() const noexcept {
     return widgetClass_;
 }
 
+Result<void>
+WorldWidgetComponent::SetWidgetAsset(const SoftObjectRef<WidgetAsset>& asset) noexcept {
+    if (asset.objectPath.ByteCount() != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (widgetAsset_ == asset) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = widgetAsset_.TryAssign(asset); !assigned) {
+        return assigned;
+    }
+
+    if (!started_) {
+        return Result<void>::Success();
+    }
+
+    auto cleared = SetWidget({});
+    return cleared ? CreateConfiguredWidget() : Move(cleared);
+}
+
+const SoftObjectRef<WidgetAsset>& WorldWidgetComponent::GetWidgetAsset() const noexcept {
+    return widgetAsset_;
+}
+
+void WorldWidgetComponent::CancelWidgetAsset() noexcept {
+    if (auto* widgets = GetWorld().GetSubsystem<WorldWidgetSubsystem>()) {
+        widgets->CancelWidget(Handle());
+    }
+}
+
+Result<void> WorldWidgetComponent::CreateConfiguredWidget() noexcept {
+    if (!widget_.Handle().IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (widgetAsset_.asset.IsNull()) {
+        return CreateWidgetFromClass();
+    }
+
+    // 저장된 값은 setter를 거치지 않는다.
+    if (widgetAsset_.objectPath.ByteCount() != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto* widgets = GetWorld().GetSubsystem<WorldWidgetSubsystem>();
+    return widgets != nullptr ? widgets->RequestWidget(Handle(), widgetAsset_.asset)
+                              : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 Result<void> WorldWidgetComponent::CreateWidgetFromClass() noexcept {
-    if (widgetClass_.IsNull() || !widget_.Handle().IsNull()) {
+    if (widgetClass_.IsNull()) {
         return Result<void>::Success();
     }
 
@@ -429,6 +501,7 @@ void WorldWidgetComponent::OnDisable() noexcept {
 void WorldWidgetComponent::OnDestroy(EndPlayReason reason) noexcept {
     ResetWindow(widget_.Handle());
     window_.Shutdown();
+    started_ = false;
     MeshComponent::OnDestroy(reason);
 }
 

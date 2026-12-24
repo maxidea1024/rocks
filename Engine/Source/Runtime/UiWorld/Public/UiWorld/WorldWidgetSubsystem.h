@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <UiWorld/ViewportWorldInput.h>
 #include <UiWorld/WorldWidgetPlayerView.h>
@@ -17,6 +18,8 @@ class GameViewportUi;
 
 namespace rocks::ui {
 
+class WidgetEventCatalog;
+class WidgetTemplate;
 class WorldWidgetComponent;
 
 // World 하나의 월드 위젯(WorldWidgetComponent)을 모아 그리고 놓는다(Docs/Design/UiToolkit
@@ -99,6 +102,27 @@ public:
     void RemoveComponent(ObjectHandle component) noexcept;
     usize ComponentCount() const noexcept;
 
+    // --- 위젯 에셋 준비(53.11.3절 7항) ---
+
+    // 위젯 에셋의 사건 결합이 쓰는 카탈로그다. 게임 메서드를 부르는 결합이 있으면 World를 시작하기
+    // 전에 준다(주지 않으면 WidgetEventCatalog::CreateStandard). 수명: catalog는 이 World보다 오래
+    // 살아야 한다. 오류: 이미 준비를 시작했으면 Busy.
+    Result<void> SetEventCatalog(const WidgetEventCatalog& catalog) noexcept;
+    // component가 보일 위젯 에셋의 준비를 시작한다(WorldWidgetComponent가 부른다). 앞 준비는
+    // 그만둔다. 준비되면 OnTick이 위젯을 만들어 넣고, 실패하면 Error를 남긴다. 읽기는 World의
+    // ComponentAssetLoader가 묶인 AssetManager로 한다. 그 manager가 World보다 오래 살면 World
+    // allocator도 다음 Pump까지 살아야 한다(WidgetTemplateLoad). 오류: 등록되지 않은 컴포넌트
+    // NotFound, manager 없음 Unsupported, 빈 ID InvalidArgument, 할당 실패.
+    Result<void> RequestWidget(ObjectHandle component, AssetId asset) noexcept;
+    // 준비를 그만둔다. 준비 중이 아니면 아무것도 하지 않는다.
+    void CancelWidget(ObjectHandle component) noexcept;
+    // component의 위젯 에셋을 준비하고 있는지다.
+    bool IsPreparingWidget(ObjectHandle component) const noexcept;
+    // 준비된 위젯을 컴포넌트에 넣는다. 멈춘 World에서도 불린다.
+    bool IsTickable() const noexcept override;
+    bool TickWhenPaused() const noexcept override;
+    void OnTick(World& world, const TickContext& context) noexcept override;
+
     // --- ViewportWorldInput(GameViewportUi가 부른다) ---
 
     Result<bool> RoutePointer(uint32 player, uint32 user,
@@ -118,6 +142,7 @@ public:
 
 private:
     struct Entry;
+    struct Designs;
     struct PlayerSlot {
         uint32 playerId = 0;
         WorldWidgetPlayerView view;
@@ -153,6 +178,10 @@ private:
     void StorePointer(const PointerSlot& slot) noexcept;
     // 멈춘 마우스 아래의 위젯이 움직였으면 hover를 고친다.
     void RefreshPointers() noexcept;
+    // 위젯 에셋을 읽는 길과 template 캐시를 처음 쓸 때 만든다. 오류: Unsupported, OutOfMemory.
+    Result<Designs*> EnsureDesigns() noexcept;
+    // 준비된 template으로 위젯을 만들어 컴포넌트에 넣는다. 그 사이 다른 위젯이 들어왔으면 버린다.
+    Result<void> InstallWidget(ObjectHandle component, const WidgetTemplate& design) noexcept;
     // 지금 목록의 handle 사본을 만든다(위젯 코드가 도는 동안 목록이 바뀐다).
     Result<void> Snapshot(Array<ObjectHandle>& handles) const noexcept;
     // 지금 그릴 때가 됐는지다. 화면에 들어온 시각과 시계 바꿈도 여기서 적는다.
@@ -169,6 +198,9 @@ private:
     Allocator& allocator_;
     World* world_ = nullptr;
     UiRenderer* renderer_ = nullptr;
+    const WidgetEventCatalog* events_ = nullptr;
+    // entries_의 준비가 이 캐시를 쓰므로 뒤에 사라져야 한다.
+    UniquePtr<Designs> designs_;
     Array<UniquePtr<Entry>> entries_;
     Array<PlayerSlot> views_;
     GameViewportUi* viewport_ = nullptr;
