@@ -59,7 +59,7 @@ Result<void> Application::RescheduleTimer(UiTimer& timer, double interval) noexc
     }
 
     timer.interval_ = interval;
-    timer.due_ = TimerTime() + interval;
+    timer.due_ = timer.remaining_ ? interval : TimerTime() + interval;
     return Result<void>::Success();
 }
 
@@ -94,8 +94,8 @@ double Application::SecondsUntilNextTimer() const noexcept {
             continue;
         }
 
-        // 프레임 타이머는 매 프레임 돈다(애니메이션).
-        if (timer->frame_.IsBound()) {
+        // 프레임 타이머는 매 프레임 돈다(애니메이션). 옮겨 온 타이머는 다음 프레임에 마감을 정한다.
+        if (timer->frame_.IsBound() || timer->remaining_) {
             return 0;
         }
 
@@ -180,17 +180,17 @@ void UiTimer::Link() noexcept {
 }
 
 void UiTimer::Release() noexcept {
-    due_ = math::Clamp(due_ - app_->TimerTime(), 0.0, interval_);
+    if (!remaining_) {
+        due_ = math::Clamp(due_ - app_->TimerTime(), 0.0, interval_);
+        remaining_ = true;
+    }
+
     app_ = nullptr;
 }
 
 void UiTimer::MoveTo(Application& app) noexcept {
-    if (app_ != nullptr) {
-        Release();
-    }
-
+    Release();
     app_ = &app;
-    due_ += app.TimerTime();
 }
 
 double Application::TimerTime() const noexcept {
@@ -199,6 +199,15 @@ double Application::TimerTime() const noexcept {
 }
 
 void UiTimer::Advance(double now, double delta, const Element& root) noexcept {
+    if (running_) {
+        return;
+    }
+
+    if (remaining_) {
+        due_ += now;
+        remaining_ = false;
+    }
+
     if (frame_) {
         // 자른 프레임 간격 이하만 진행한다(UE active timer에 앱 DeltaTime — 20.3절). 이번 프레임에
         // 건 타이머는 0이다.
@@ -207,7 +216,9 @@ void UiTimer::Advance(double now, double delta, const Element& root) noexcept {
         // 입력이 비활성화된 화면도 페이드아웃을 마칠 수 있다.
         auto owner = owner_.Lock();
         if (owner && owner->IsWithin(root)) {
+            running_ = true;
             frame_.ExecuteIfBound(elapsed);
+            running_ = false;
         }
 
         return;
@@ -220,7 +231,9 @@ void UiTimer::Advance(double now, double delta, const Element& root) noexcept {
     due_ = now + interval_;
     auto owner = owner_.Lock();
     if (owner && owner->IsInputPathActive(root, false)) {
+        running_ = true;
         callback_.ExecuteIfBound();
+        running_ = false;
     }
 }
 

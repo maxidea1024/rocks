@@ -143,9 +143,12 @@ TEST(UiFramework_TimersFollowOwnerToAnotherApplication) {
         CHECK(frames == 1 && first.SecondsUntilNextTimer() == NoTimerDeadline);
         CHECK(!first.RescheduleTimer(*interval, 0.5));
         CHECK(second.SecondsUntilNextTimer() == 0);
+        // 옮긴 뒤 첫 진행은 0이고 그 프레임부터 이어진다.
         total = 0;
         REQUIRE(step(second, secondClock, 0.1));
-        CHECK(frames == 2 && math::Abs(total - 0.1) < 1.0e-9);
+        CHECK(frames == 2 && total == 0);
+        REQUIRE(step(second, secondClock, 0.1));
+        CHECK(frames == 3 && math::Abs(total - 0.1) < 1.0e-9);
 
         // 되돌려 붙인다. 이번에는 붙기 전에 돌리던 창이 사라진다.
         REQUIRE(secondRoot.Value()->RemoveChild(*content.Value()));
@@ -158,10 +161,109 @@ TEST(UiFramework_TimersFollowOwnerToAnotherApplication) {
     // 0.5초 가운데 첫 창에서 0.1초, 둘째 창에서 0.1초가 지났다.
     CHECK(fired == 0);
     frame = {};
-    CHECK(math::Abs(second.SecondsUntilNextTimer() - 0.3) < 1.0e-9);
+    CHECK(second.SecondsUntilNextTimer() == 0);
+    REQUIRE(step(second, secondClock, 0.1));
+    CHECK(fired == 0 && math::Abs(second.SecondsUntilNextTimer() - 0.3) < 1.0e-9);
     REQUIRE(second.RescheduleTimer(*interval, 0.05));
     REQUIRE(step(second, secondClock, 0.1));
     CHECK(fired == 1);
+}
+
+// 떼어 만든 창은 첫 프레임을 열기 전에 내용을 받는다. 그 창의 시계가 얼마든 남은 시간을 지킨다.
+TEST(UiFramework_TimersKeepRemainingTimeInWindowWithoutFrame) {
+    SystemAllocator allocator;
+    ManualClock firstClock;
+    ManualClock secondClock;
+    secondClock.Advance(1000.0);
+    auto content = SharedPtr<Element>::TryMake(allocator, allocator);
+    auto firstRoot = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto secondRoot = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(content && firstRoot && secondRoot);
+    REQUIRE(firstRoot.Value()->TryAddChild(content.Value()));
+    Application first(allocator);
+    Application second(allocator);
+    first.SetClock(firstClock.Function());
+    second.SetClock(secondClock.Function());
+    first.SetRoot(firstRoot.Value());
+    second.SetRoot(secondRoot.Value());
+    first.BeginFrame();
+    int kept = 0;
+    int moved = 0;
+    auto keptTimer = first.StartTimer(
+        content.Value(), 0.5, Delegate<void()>::CreateLambda([&kept]() noexcept { ++kept; }));
+    auto movedTimer = first.StartTimer(
+        content.Value(), 0.5, Delegate<void()>::CreateLambda([&moved]() noexcept { ++moved; }));
+    REQUIRE(keptTimer && movedTimer);
+    REQUIRE(firstRoot.Value()->RemoveChild(*content.Value()));
+    REQUIRE(secondRoot.Value()->TryAddChild(content.Value()));
+    // 첫 프레임 전에 다시 맞춘 간격도 첫 프레임부터 센다.
+    REQUIRE(second.RescheduleTimer(*movedTimer.Value(), 0.25));
+    const auto step = [&second, &secondClock](double seconds) noexcept {
+        secondClock.Advance(seconds);
+        second.BeginFrame();
+        return static_cast<bool>(second.PrepareLayout(Geometry::Root({10, 10}, {}), 1));
+    };
+    REQUIRE(step(0));
+    CHECK(kept == 0 && moved == 0);
+    REQUIRE(step(0.3));
+    CHECK(kept == 0 && moved == 1);
+    REQUIRE(step(0.15));
+    CHECK(kept == 0);
+    REQUIRE(step(0.1));
+    CHECK(kept == 1);
+}
+
+// 콜백이 owner를 다른 창으로 옮기고 그 창의 프레임을 안에서 돌려도 같은 콜백에 겹쳐 들어가지
+// 않는다.
+TEST(UiFramework_TimerCallbackDoesNotReenterAfterMove) {
+    SystemAllocator allocator;
+    ManualClock clock;
+    auto content = SharedPtr<Element>::TryMake(allocator, allocator);
+    auto firstRoot = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto secondRoot = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(content && firstRoot && secondRoot);
+    REQUIRE(firstRoot.Value()->TryAddChild(content.Value()));
+    Application first(allocator);
+    Application second(allocator);
+    first.SetClock(clock.Function());
+    second.SetClock(clock.Function());
+    first.SetRoot(firstRoot.Value());
+    second.SetRoot(secondRoot.Value());
+    first.BeginFrame();
+    struct Bench {
+        Application& second;
+        Element& content;
+        SharedPtr<Element> shared;
+        Overlay& from;
+        Overlay& to;
+        int calls = 0;
+        int depth = 0;
+        int deepest = 0;
+        bool moved = false;
+    } bench{second, *content.Value(), content.Value(), *firstRoot.Value(), *secondRoot.Value()};
+    auto timer = first.StartFrameTimer(
+        content.Value(), Delegate<void(double)>::CreateLambda([&bench](double) noexcept {
+            ++bench.calls;
+            ++bench.depth;
+            bench.deepest = math::Max(bench.deepest, bench.depth);
+            if (!bench.moved) {
+                bench.moved = bench.from.RemoveChild(bench.content) &&
+                              static_cast<bool>(bench.to.TryAddChild(bench.shared));
+                bench.second.BeginFrame();
+                CHECK(bench.second.PrepareLayout(Geometry::Root({10, 10}, {}), 1));
+            }
+
+            --bench.depth;
+        }));
+    REQUIRE(timer);
+    clock.Advance(0.1);
+    first.BeginFrame();
+    REQUIRE(first.PrepareLayout(Geometry::Root({10, 10}, {}), 1));
+    CHECK(bench.moved && bench.calls == 1 && bench.deepest == 1);
+    clock.Advance(0.1);
+    second.BeginFrame();
+    REQUIRE(second.PrepareLayout(Geometry::Root({10, 10}, {}), 1));
+    CHECK(bench.calls == 2);
 }
 
 // 콜백에서 타이머를 걸거나 놓아도 도는 목록이 깨지지 않는다.
