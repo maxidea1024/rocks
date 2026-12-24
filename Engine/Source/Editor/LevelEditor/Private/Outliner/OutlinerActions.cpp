@@ -239,7 +239,8 @@ CommandResult OutlinerActions::Select(const OutlinerEditTarget& target,
 ObjectHandle OutlinerActions::ParentActor(World& world, ObjectHandle actor) noexcept {
     const auto shown = world.With<Actor>(
         actor, [](const Actor& value) noexcept { return value.OutlinerParent(); });
-    return shown && !shown.Value().IsNull() && !world.IsPendingDestroy(shown.Value())
+    // Actor가 준 handle은 이미 없는 Actor의 것일 수 있다.
+    return shown && world.HasActor(shown.Value()) && !world.IsPendingDestroy(shown.Value())
                ? shown.Value()
                : AttachParentActor(world, actor);
 }

@@ -10,7 +10,8 @@ namespace rocks::editor {
 // FLandscapeProxyUIDetails의 덮어쓰기 상자). 상자가 행을 여닫고, 여닫는 뜻과 쓰기는 배치 주인이
 // 정한다. InspectorLayoutBuilder::SetFieldToggle에 넘긴다.
 //
-// state(필수)는 Inspector가 값을 다시 읽을 때마다 묻는다. Unchecked면 행과 자식 행이 꺼진다.
+// state(필수)는 Inspector가 값을 다시 읽을 때마다 묻는다. Unchecked면 행과 자식 행이 꺼지고
+// 쓰기도 거절한다.
 // Indeterminate는 대상마다 다르다는 뜻이고 행은 켜진 모양이다. 여기서 객체를 고치거나 보기를 다시
 // 짓지 않는다.
 // change(필수)는 사용자가 누를 때 켤지를 받는다(섞임에서 누르면 켜기다). 쓰기와 Transaction은

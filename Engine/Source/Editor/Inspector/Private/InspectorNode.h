@@ -116,6 +116,8 @@ struct InspectorNode {
     Text layoutNote{};
     SharedPtr<InspectorFieldToggle> layoutToggle{};
     ui::CheckState layoutState = ui::CheckState::Checked;
+    // 자기나 위 마디의 그 상자가 Unchecked인지다(ReadValues가 채운다).
+    bool toggledOff = false;
     // 인라인 토글 bool이다(29장 ST6c1 세부 5 — 토글 행이면 그 필드, 아니면 null). toggleWhenTrue는
     // 그 bool이 참일 때 EnableIf 값이다(거짓일 때는 반대).
     const FieldSchema* toggle = nullptr;
@@ -183,9 +185,10 @@ inline bool IsReadOnlyNode(const InspectorNode& node) noexcept {
 }
 
 // 행이 쓰기를 거절하는지다: 읽기 전용이거나 필드 경로 행이 꺼졌거나 다시 짓기를 기다린다(29장
-// ST6d7), 일부 대상에만 있는 플랫폼 덮어쓰기다(ST6d8).
+// ST6d7), 일부 대상에만 있는 플랫폼 덮어쓰기다(ST6d8), 배치의 상자가 꺼졌다(ST6d11).
 inline bool RefusesWrite(const InspectorNode& node) noexcept {
-    return IsReadOnlyNode(node) || node.rowOff || node.pathStale || node.platformPartial;
+    return IsReadOnlyNode(node) || node.rowOff || node.pathStale || node.platformPartial ||
+           node.toggledOff;
 }
 
 // FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장

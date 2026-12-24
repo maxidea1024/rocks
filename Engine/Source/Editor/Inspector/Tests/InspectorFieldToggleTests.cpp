@@ -1,8 +1,15 @@
 #include "InspectorTestFixture.h"
 
 #include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
+#include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorEditGate.h>
+#include <Inspector/InspectorValueEditors.h>
+#include <Inspector/InspectorView.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <WorldTestFixtures/CommandFixture.generated.h>
 
 // 필드 행의 잠금과 배치가 여닫는 체크 상자 시험이다(Docs/Design/RocksStrata 29장 ST6d11 — 창
@@ -330,6 +337,183 @@ TEST(InspectorFieldToggle_NotesAndRules) {
     source.ReadValues();
     CHECK(ToggleNote(Describe(source, intensity)) == StringView("From the gate"));
     source.SetEditGate(nullptr);
+}
+
+// 상자가 꺼진 동안 필드와 자식은 쓰기를 거절한다. reset이 없는 상자가 잠긴 행에 있으면 화살표를
+// 보이지 않는다(보통 되돌리기는 거절된다).
+TEST(InspectorFieldToggle_ClosedBoxRefusesWrites) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<CommandProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    CHECK(fixture.world->With<CommandProbeComponent>(
+        probe, [](CommandProbeComponent& value) noexcept { value.count = 5; }));
+
+    ToggleBox box;
+    InspectorClassLayouts layouts(fixture.allocator);
+    REQUIRE(layouts.Register(
+        GeneratedType<CommandProbeComponent>::Id(), ToggleOwner,
+        InspectorClassLayoutCall::CreateLambda([&box](InspectorLayoutBuilder& layout) noexcept {
+            auto set = layout.SetFieldToggle("settings", ToggleMake(box, false));
+            return set ? layout.SetFieldToggle("count", ToggleMake(box, false)) : Move(set);
+        })));
+    InspectorSource source(fixture.allocator);
+    source.SetClassLayouts(&layouts);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)));
+    FieldValue value(fixture.allocator);
+    value.kind = ValueKind::Int32;
+    value.signedInteger = 7;
+    const uint64 fields[] = {ToggleFind(source, "count"), ToggleFind(source, "shown")};
+    for (const uint64 field : fields) {
+        REQUIRE(field != 0);
+        CHECK(!source.Handle(field).IsEditable());
+        CHECK(source.Handle(field).Set(value).Error() == ErrorCode::PermissionDenied);
+    }
+
+    CHECK(!Describe(source, fields[0]).differsFromDefault);
+    source.OnResetToDefault(fields[0]);
+    CHECK(fixture.History().UndoCount() == 0u);
+
+    box.state = ui::CheckState::Checked;
+    source.ReadValues();
+    CHECK(Describe(source, fields[0]).differsFromDefault);
+    for (const uint64 field : fields) {
+        CHECK(source.Handle(field).Set(value).IsOk());
+    }
+
+    CHECK(fixture.History().UndoCount() == 2u);
+
+    // 상자는 켜졌지만 타입이 거부한다.
+    ToggleLock(fixture, probe, true);
+    source.ReadValues();
+    CHECK(!Describe(source, fields[0]).differsFromDefault);
+    CHECK(Describe(source, fields[0]).editConditionWhenReadOnly);
+}
+
+// 배치의 상자나 되돌리기가 배열의 원소 수를 바꾸면 화면의 격자도 새 행을 보인다.
+TEST(InspectorFieldToggle_ViewShowsNewRows) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<CommandProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    const ObjectHandle one[] = {probe};
+    // 배치 주인의 쓰기를 대신하는 다른 원본이다.
+    InspectorSource writer(fixture.allocator);
+    REQUIRE(writer.SetTargets(fixture.Targets(one)));
+
+    ToggleBox box;
+    editor::InspectorValueEditors editors(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultValueEditors(editors));
+    auto shaper = SharedPtr<inspector_test_fixture::InspectorTestShaper>::TryMake(
+        fixture.allocator, fixture.allocator);
+    REQUIRE(shaper);
+    const SharedPtr<ui::TextShaper> text = shaper.Value();
+    auto customize = [&](InspectorLayoutBuilder& layout) noexcept {
+        InspectorFieldToggle toggle = ToggleMake(box, false);
+        toggle.change = Delegate<void(bool)>::CreateLambda([&](bool enabled) noexcept {
+            box.state = ui::ToCheckState(enabled);
+            const uint64 values = ToggleFind(writer, "values");
+            if (enabled) {
+                writer.OnArrayAdd(values);
+                writer.OnArrayAdd(values);
+            } else {
+                writer.OnArrayClear(values);
+            }
+        });
+        return layout.SetFieldToggle("values", Move(toggle));
+    };
+    const editor::InspectorInstanceLayout instances[] = {
+        {.type = GeneratedType<CommandProbeComponent>::Id(),
+         .customize = Delegate<Result<void>(InspectorLayoutBuilder&)>::CreateLambda(
+             [&customize](InspectorLayoutBuilder& layout) noexcept { return customize(layout); })}};
+    auto made = SharedPtr<editor::InspectorView>::TryMake(fixture.allocator, fixture.allocator,
+                                                          text, ui::Platform{});
+    REQUIRE(made);
+    editor::InspectorView& view = *made.Value();
+    REQUIRE(view.Initialize({.editors = &editors, .instanceLayouts = instances}));
+    REQUIRE(view.SetTargets(fixture.Targets(one)));
+    auto overlay = SharedPtr<ui::Overlay>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(overlay && overlay.Value()->TryAddChild(made.Value()));
+    ui::Application app(fixture.allocator);
+    app.SetRoot(overlay.Value());
+    const auto frame = [&]() noexcept {
+        app.BeginFrame();
+        return app.PrepareLayout(ui::Geometry::Root({400, 600}, {}), 1).IsOk();
+    };
+    REQUIRE(frame() && view.Grid() != nullptr);
+    ui::PropertyGrid& grid = *view.Grid();
+    auto& shown = static_cast<InspectorSource&>(grid.Source());
+    const auto rows = [&]() noexcept {
+        const auto* node = grid.FindNode(ToggleFind(shown, "values"));
+        return node != nullptr ? node->sourceChildren.Size() : NumericLimits<usize>::Max();
+    };
+    CHECK(rows() == 0u);
+
+    grid.Source().OnEditConditionChanged(ToggleFind(shown, "values"), true);
+    REQUIRE(frame());
+    CHECK(rows() == 2u);
+
+    // reset이 없는 상자라 화살표는 보통 되돌리기다.
+    grid.Source().OnResetToDefault(ToggleFind(shown, "values"));
+    REQUIRE(frame());
+    CHECK(rows() == 0u);
+    writer.ReadValues();
+    if (writer.StructureChanged()) {
+        REQUIRE(writer.Rebuild());
+    }
+
+    grid.Source().OnEditConditionChanged(ToggleFind(shown, "values"), true);
+    REQUIRE(frame());
+    CHECK(rows() == 2u);
+    grid.Source().OnEditConditionChanged(ToggleFind(shown, "values"), false);
+    REQUIRE(frame());
+    CHECK(rows() == 0u);
+    app.Shutdown();
+}
+
+// 필드 경로 행이 최상위 필드를 가리키면 그 행에도 상자와 안내가 붙는다. 안쪽 멤버의 행에는 없다.
+TEST(InspectorFieldToggle_PathRows) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<CommandProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    ToggleBox box;
+    InspectorClassLayouts layouts(fixture.allocator);
+    REQUIRE(layouts.Register(
+        GeneratedType<CommandProbeComponent>::Id(), ToggleOwner,
+        InspectorClassLayoutCall::CreateLambda([&box](InspectorLayoutBuilder& layout) noexcept {
+            auto set = layout.EditCategory("Paths", editor::InspectorCategoryPriority::Default,
+                                           Text::FromValue("Paths"));
+            const StringView fields[] = {"count", "settings.shown"};
+            for (const StringView field : fields) {
+                editor::InspectorCustomRow row;
+                row.tag = field == "count" ? StringView("Count") : StringView("Shown");
+                row.field = field;
+                if (set) {
+                    set = layout.AddCustomRow("Paths", Move(row));
+                }
+            }
+
+            if (set) {
+                set = layout.SetFieldNote("count", Text::FromValue("Count note"));
+            }
+
+            return set ? layout.SetFieldToggle("count", ToggleMake(box, true)) : Move(set);
+        })));
+    InspectorSource source(fixture.allocator);
+    source.SetClassLayouts(&layouts);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)));
+    const uint64 count = source.FindKey("CommandProbeComponent/Paths/Count");
+    const uint64 inner = source.FindKey("CommandProbeComponent/Paths/Shown");
+    REQUIRE(count != 0 && inner != 0);
+    REQUIRE(Describe(source, count).editConditionToggle.HasValue());
+    CHECK(ToggleNote(Describe(source, count)) == StringView("Count note"));
+    CHECK(!Describe(source, inner).editConditionToggle.HasValue());
+    CHECK(ToggleNote(Describe(source, inner)).IsEmpty());
+    source.OnEditConditionChanged(count, true);
+    CHECK(box.changes == 1u && box.lastChange);
 }
 
 } // namespace inspector_field_toggle_tests_file

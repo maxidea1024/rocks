@@ -1,5 +1,6 @@
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerModel.h"
+#include "../Private/Selection/LevelSelection.h"
 
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -24,6 +25,8 @@ using namespace rocks;
 namespace outliner_model_tests_file {
 
 using editor::ActorAttachCheck;
+using editor::LevelSelection;
+using editor::LevelSelectionKind;
 using editor::OutlinerActions;
 using editor::OutlinerItem;
 using editor::OutlinerModel;
@@ -279,6 +282,48 @@ TEST(OutlinerModel_ActorChoosesParent) {
     CHECK(OutlinerActions::ParentActor(world, part) == other);
     REQUIRE(world.Settle());
     CHECK(OutlinerActions::ParentActor(world, part) == other);
+    REQUIRE(model.Rebuild(world, fixture.Level(), OutlinerTestLevelName));
+    CHECK(model.Item(model.FindByActor(part)).parent == model.FindByActor(other));
+}
+
+// 자식 고르기는 Actor가 정한 부모를 따른다. 그 부모가 다른 레벨이면 뿌리다.
+TEST(OutlinerModel_ChosenParentSelectionAndLevels) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle whole = fixture.Spawn("Whole");
+    const ObjectHandle part = fixture.Spawn<OutlinerPartActor>("Part");
+    const ObjectHandle under = fixture.Spawn("Under");
+    REQUIRE(!whole.IsNull() && !part.IsNull() && !under.IsNull());
+    REQUIRE(fixture.Attach(under, part));
+    const auto choose = [&](ObjectHandle parent) noexcept {
+        return world
+            .With<OutlinerPartActor>(
+                part, [&](OutlinerPartActor& value) noexcept { value.whole = parent; })
+            .IsOk();
+    };
+    REQUIRE(choose(whole));
+    const ObjectHandle chosen[] = {whole};
+    Array<ObjectHandle> out(fixture.allocator);
+    REQUIRE(LevelSelection::Collect(world, {}, LevelSelectionKind::ImmediateChildren, chosen, out));
+    REQUIRE(out.Size() == 2);
+    CHECK(out[0] == whole && out[1] == part);
+    REQUIRE(LevelSelection::Collect(world, {}, LevelSelectionKind::AllDescendants, chosen, out));
+    REQUIRE(out.Size() == 3);
+    CHECK(out[2] == under);
+
+    auto sublevel = world.CreateLevel("ChosenParentLevel");
+    REQUIRE(sublevel);
+    SpawnParams params;
+    params.level = sublevel.Value();
+    auto elsewhere = world.SpawnActor<Actor>(params);
+    REQUIRE(elsewhere && choose(elsewhere.Value()));
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(world, fixture.Level(), OutlinerTestLevelName));
+    const uint32 item = model.FindByActor(part);
+    REQUIRE(item != OutlinerNoItem);
+    CHECK(model.Item(item).parent == OutlinerNoItem);
+    CHECK(model.FindByActor(elsewhere.Value()) == OutlinerNoItem);
 }
 
 TEST(OutlinerModel_SortsByLabelAndType) {

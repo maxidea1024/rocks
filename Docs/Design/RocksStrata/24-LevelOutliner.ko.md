@@ -106,10 +106,10 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - UiDemo 견본 삭제: `Programs/UiDemo/Private/Gallery/Outliner/`·`SampleNames`·`Content/Icons/UiDemo/Outliner/`, 갤러리 탭·접근자·행 불투명도 상수, self-test 190–193·204·255·283(UiToolkit 16.8절·26.11절 기록). Layout 탭의 "Outliner" 자리 표시는 도킹 견본이라 남는다.
 
 13. **Actor가 정하는 부모(개정 11 — UE `AActor::GetSceneOutlinerParent`).** 부착하지 않았지만 다른 Actor의 일부인 Actor가 그 아래에 보이게 한다. 처음 쓰는 곳은 지형의 region이다([Terrain 9.8.5절](../Terrain/09-Regions.ko.md)).
-   - World: `virtual ObjectHandle Actor::OutlinerParent() const noexcept`(에디터 데이터 빌드). 기본은 null이고, null이면 부착 부모를 쓴다. 읽는 쪽은 `OutlinerActions::ParentActor(world, actor)` 하나다.
+   - World: `virtual ObjectHandle Actor::OutlinerParent() const noexcept`(에디터 데이터 빌드). 기본은 null이고, null이면 부착 부모를 쓴다. 읽는 쪽은 `OutlinerActions::ParentActor(world, actor)` 하나다. 준 Actor가 이미 없으면 부착 부모를 쓴다.
    - 쓰는 곳: 모델의 계층, 자식 고르기(Select 메뉴와 Outliner 메뉴 — UE도 트리의 자식을 고른다).
    - 끌기: 그 부모에 놓으면 이미 붙어 있는 것처럼 거절한다(`AlreadyAttached`). 빈 자리에 놓으면 부착이 없으므로 거절하고 까닭은 "{Name} always stays under {Parent}"다. UE는 둘 다 받고 아무 일도 하지 않는다. 다른 Actor에 붙이는 것은 보통 규칙이고, 붙여도 Outliner의 자리는 그대로다(UE).
-   - 두 Actor가 서로를 부모로 두면(지형을 자기 region에 부착) 트리에 뿌리가 없어진다. 그때는 `OutlinerParent`를 준 쪽이 부착 부모로 돌아간다. UE에는 이 처리가 없다.
+   - 두 Actor가 서로를 부모로 두면(지형을 자기 region에 부착) 트리에 뿌리가 없어진다. 그때는 `OutlinerParent`를 준 쪽이 부착 부모로 돌아간다. UE에는 이 처리가 없다. 고리는 모델만 푼다. 자식 고르기와 놓기의 판정은 이 드문 경우에 `OutlinerParent`를 그대로 따른다.
    - 시험: 부모가 트리에 보임, null이면 부착 부모, 부모가 다른 레벨이거나 지워졌으면 뿌리, 고리, 자식 고르기, 놓기의 거절.
 
 ### 24.6 시험

@@ -23,7 +23,7 @@ Result<void> TerrainInformationLabel::Initialize(const SharedPtr<ui::TextShaper>
                                                  float fontSize,
                                                  Delegate<Text()>&& source) noexcept {
     const ui::FontStyle font{.typeface = ui::Typeface::Bold, .size = fontSize};
-    auto label = ui::MakeStyledLabel(allocator_, shaper, source.Execute(), font);
+    auto label = ui::MakeStyledLabel(allocator_, shaper, ui::BlankIfEmpty(source.Execute()), font);
     if (!label) {
         return Result<void>::Failure(label.Error());
     }

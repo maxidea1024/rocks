@@ -191,11 +191,12 @@ void InspectorSource::ReadConditions() noexcept {
             }
         }
 
-        const bool parentOff =
-            node.parent != InspectorNoNode && table_.nodes[node.parent].conditionOff;
-        const bool toggledOff = node.layoutToggle && node.layoutState == ui::CheckState::Unchecked;
-        node.conditionOff =
-            parentOff || node.rowOff || toggledOff || node.condition == EditConditionResult::False;
+        const InspectorNode* parent =
+            node.parent != InspectorNoNode ? &table_.nodes[node.parent] : nullptr;
+        node.toggledOff = (parent != nullptr && parent->toggledOff) ||
+                          (node.layoutToggle && node.layoutState == ui::CheckState::Unchecked);
+        node.conditionOff = (parent != nullptr && parent->conditionOff) || node.rowOff ||
+                            node.toggledOff || node.condition == EditConditionResult::False;
     }
 }
 
@@ -243,15 +244,9 @@ bool InspectorSource::UseLayoutToggle(const InspectorNode& node, Optional<bool> 
         }
     }
 
-    // 배치가 값을 바꿨다. 원소 수나 모양이 바뀌었으면 다시 짓는다.
+    // 배치가 값을 바꿨다. 원소 수나 모양이 바뀌었으면 표와 격자는 보기가 다음 다시 읽기에서 함께
+    // 짓는다(StructureChanged). 여기서 표만 지으면 격자가 사라진 행을 계속 보인다.
     ReadValues();
-    if (structureChanged_) {
-        if (auto rebuilt = Rebuild(); !rebuilt) {
-            Log::Warning(LogInspector, "The Inspector could not rebuild its rows ({Error})",
-                         ErrorCodeName(rebuilt.Error()));
-        }
-    }
-
     return true;
 }
 

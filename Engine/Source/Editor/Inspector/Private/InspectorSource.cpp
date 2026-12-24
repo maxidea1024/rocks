@@ -1454,6 +1454,9 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
         if (node->layoutToggle->reset.IsBound()) {
             out.differsFromDefault = false;
             out.customResetVisible = node->layoutState != ui::CheckState::Unchecked;
+        } else if (RefusesWrite(*node)) {
+            // 상자가 살아 있어도 보통 되돌리기는 거절된다. 화살표를 보이지 않는다.
+            out.differsFromDefault = false;
         }
     } else if (node->toggle != nullptr) {
         out.editConditionToggle =

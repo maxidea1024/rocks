@@ -291,15 +291,9 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
 
     const CommandResult result = commands_->ResetToDefault(
         Header(readRevision_, 0), TargetsOf(*node), table_.FieldPathOf(*node), title.View());
-    // 다시 읽기(AfterCommand)는 표를 다시 짓지 않아 node가 유효하다 — 원소 수·모양이 바뀌었으면
-    // 그 뒤에 짓는다(격자가 hook 뒤 Refresh한다).
+    // 다시 읽기는 표를 다시 짓지 않는다. 원소 수·모양이 바뀌었으면 보기가 다음 다시 읽기에서 표와
+    // 격자를 함께 짓는다(StructureChanged — 격자는 되돌리기 뒤 스스로 Refresh하지 않는다).
     AfterCommand(*node, result, "reset");
-    if (structureChanged_) {
-        if (auto rebuilt = Rebuild(); !rebuilt) {
-            Log::Warning(LogInspector, "The Inspector could not rebuild its rows ({Error})",
-                         ErrorCodeName(rebuilt.Error()));
-        }
-    }
 }
 
 const InspectorNode* InspectorSource::CopyNode(uint64 key) const noexcept {
