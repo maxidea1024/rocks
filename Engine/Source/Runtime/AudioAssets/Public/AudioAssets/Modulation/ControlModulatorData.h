@@ -50,6 +50,8 @@ struct ControlPatchInputValue {
 struct ControlModulatorData {
     // 모듈레이터 객체의 AudioObjectKey다(0이 아니다).
     uint64 key = 0;
+    // 모듈레이터 에셋이다(진단이 에셋을 연다. 실행 중에 만든 것이면 null).
+    AssetId asset;
     // 만든 때의 생성 번호다(NextControlModulationSerial — 같은 키면 큰 쪽이 새 설정, 3.53.5절).
     uint64 serial = 0;
     ControlModulatorKind kind = ControlModulatorKind::Bus;

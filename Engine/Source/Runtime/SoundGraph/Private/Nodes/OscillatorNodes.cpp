@@ -226,8 +226,10 @@ void ExecuteLfo(void* state, const SoundNodeContext& context) noexcept {
 
 const SoundNodeType OscillatorNode{"Sound.Oscillator",  1,
                                    &DescribeOscillator, &OscillatorStateBytes,
-                                   &InitOscillator,     &ExecuteOscillator};
+                                   &InitOscillator,     &ExecuteOscillator,
+                                   &CopySoundNodeState};
 
-const SoundNodeType LfoNode{"Sound.Lfo", 1, &DescribeLfo, &LfoStateBytes, &InitLfo, &ExecuteLfo};
+const SoundNodeType LfoNode{"Sound.Lfo", 1,           &DescribeLfo,       &LfoStateBytes,
+                            &InitLfo,    &ExecuteLfo, &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

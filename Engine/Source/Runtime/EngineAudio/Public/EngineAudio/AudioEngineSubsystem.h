@@ -17,6 +17,7 @@
 #include <AudioAssets/SoundCategory.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Delegate.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Containers/BoundedSpscQueue.h>
@@ -29,10 +30,14 @@
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioEngineHostOptions.h>
+#include <EngineAudio/AudioInspection.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioRunTraits.h>
+#include <EngineAudio/AudioVisualization.h>
+#include <EngineAudio/SignalBusListener.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <SoundGraph/SoundGraphParameterValue.h>
+#include <SoundGraph/SoundGraphProbes.h>
 #include <SoundGraph/SoundGraphProgram.h>
 
 // 엔진에 오디오 장치를 붙이는 Subsystem이다(Docs/Design/AudioSystem 3.8·3.35절, UE FAudioDevice·
@@ -66,6 +71,7 @@ class ConfigContext;
 
 class AssetLease;
 class AssetManager;
+class EngineAssetsSubsystem;
 class AudioChunkCache;
 class AudioDeviceContext;
 class Package;
@@ -125,6 +131,9 @@ public:
     void OnFrameBegin(Engine& engine) noexcept override;
     // 마스터 gain을 붙여 이번 프레임 묶음을 제어 쪽에 보낸다.
     void OnFrameEnd(Engine& engine) noexcept override;
+    // 앱이 뒤로 가면 출력 장치와 마이크를 멈추고 돌아오면 다시 시작한다(3.62.5절). 재생과 박자
+    // 시계는 멈춘 자리에서 이어진다. 그동안 부른 재생 명령은 쌓였다가 돌아온 첫 프레임에 간다.
+    void OnAppLifecycleEvent(Engine& engine, platform::AppLifecycleEvent event) noexcept override;
     // 새 재생을 닫는다(ShuttingDown).
     void BeginShutdown(Engine& engine) noexcept override;
     // 제어 pipe drain → stop-all → 꼬리 대기(상한 ShutdownDrainTimeoutMs) → 장치 Close → 참조 해제.
@@ -279,12 +288,39 @@ public:
     // 동안 옛·새 인스턴스를 교차 페이드한다(같은 voice — 옛 꼬리가 끊기지 않는다, 0이면 바로). 값
     // 파라미터는 같은 이름·타입이 새 그래프에 있으면 다시 적용하고 trigger는 다시 내지 않는다.
     // voice가 없는(가상·시작 전) 재생은 다음 인스턴스부터 새 그래프다. 다른 사운드 값(volume·감쇠
-    // 등)은 그대로다. 끝난 재생은 아무 일도 하지 않는다. 제어 쪽에서 새 인스턴스를 만들지 못하거나
-    // 앞 교체가 끝나지 않았으면 옛 그래프를 두고 Warning·graphReplaceFailures다. 오류: 잘못된
+    // 등)은 그대로다. 끝난 재생은 아무 일도 하지 않는다. 제어 쪽에서 새 인스턴스를 만들지 못하면
+    // 옛 그래프를 두고 Warning·graphReplaceFailures다. 오류: 앞 교체가 끝나지 않음 Busy
+    // (IsReplacingGraph), 잘못된
     // handle· 그래프 재생이 아님·sound가 그래프가 아님·출력 채널이 다름·범위 밖 fade(음수·비유한·
     // MaxGraphReplaceFadeSeconds 초과) InvalidArgument, 할당 실패.
-    Result<void> ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,
-                              float fadeSeconds) noexcept;
+    //
+    // mode가 KeepState면 바뀌지 않은 노드의 상태(재생 위치·위상·딜레이 꼬리)를 새 그래프로 잇고 On
+    // Play를 다시 내지 않는다(3.60b절 — 편집기 미리듣기). 두 그래프 모두 편집용 컴파일이라 노드
+    // 키가 있어야 하고, 없으면 InvalidArgument다. 예:
+    //   audio->ReplaceGraph(handle, edited, 0.02f, soundgraph::SoundGraphReplaceMode::KeepState);
+    Result<void> ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound, float fadeSeconds,
+                              soundgraph::SoundGraphReplaceMode mode =
+                                  soundgraph::SoundGraphReplaceMode::Restart) noexcept;
+
+    // 보낸 ReplaceGraph가 끝나지 않았는지다: 교차 페이드가 끝나거나 실패한 것을 다음 프레임이 알 때
+    // 거짓이 된다. 재생이 일시정지면 페이드도 멈춰 참인 채다. 끝난 재생과 모르는 handle은 거짓이다.
+    // 예(편집기 — 연속 편집은 마지막 것만 보낸다):
+    //   if (!audio->IsReplacingGraph(handle)) { (void)audio->ReplaceGraph(handle, latest, 0.02f); }
+    bool IsReplacingGraph(PlaybackHandle handle) const noexcept;
+
+    // 마지막 ReplaceGraph가 제어 쪽에서 실패해 앞 그래프가 계속 도는지다. IsReplacingGraph가 거짓이
+    // 된 뒤에 보고, 다음 ReplaceGraph를 보내면 거짓이 된다. 모르는 handle이면 거짓이다.
+    bool HasGraphReplaceFailed(PlaybackHandle handle) const noexcept;
+
+    // 재생 중인 그래프의 중간 출력을 본다(3.60b.4절 — 편집기의 핀 툴팁과 연결선 표시). 값은 묶음의
+    // Read로 바로 읽는다(제어 묶음을 거치지 않는다). null이면 끈다. 재생마다 마지막 묶음 하나다.
+    // ReplaceGraph는 묶음을 놓으므로 보낸 뒤에 새 프로그램의 묶음을 다시 건다. 예:
+    //   auto set = soundgraph::SoundGraphProbeSet::TryCreate(allocator, program, probes);
+    //   (void)audio->SetGraphProbes(handle, set.Value());
+    // 끝난 재생은 아무 일도 하지 않는다. 오류: 잘못된 handle·그래프 재생 아님·묶음의 프로그램이
+    // 지금 프로그램이 아님 InvalidArgument, 할당 실패.
+    Result<void> SetGraphProbes(PlaybackHandle handle,
+                                SharedPtr<soundgraph::SoundGraphProbeSet> probes) noexcept;
 
     // SoundGraph 출력 감시다(3.57.44절 f7a1b — UE UMetasoundOutputSubsystem::WatchOutput). name은
     // 그래프 값 출력 이름(Sound.ValueOutput.* 노드)이고 형식은 Float·Int·Bool·Time·Trigger다.
@@ -325,6 +361,17 @@ public:
     bool IsSignalBusActive(const SignalBusTarget& bus) const noexcept;
     Result<void> SetSignalBusSend(PlaybackHandle handle, audio::AudioSignalStage stage,
                                   const SignalBusTarget& bus, float level) noexcept;
+    // 게임 스레드가 버스의 소리를 읽는다(3.60c.6절 — UE AddPatchOutputForAudioBus). 버스는 듣는
+    // 동안 살아 있다. 손잡이를 없애면 그만둔다. capacityFrames는 읽지 않고 쌓아 둘 수 있는
+    // 길이다. 넘으면 새 블록을 버리고 센다(SignalBusListener::DroppedBlocks). 버스 칸이 없으면
+    // HasFailed가 된다. 오류: 잘못된 대상이나 믹서 블록보다 짧은 capacityFrames InvalidArgument,
+    // 출력 장치 없음 NotReady, 할당 실패.
+    Result<SignalBusListener> ListenSignalBus(const SignalBusTarget& bus,
+                                              uint32 capacityFrames) noexcept;
+    // 게임 스레드가 장치로 나가는 소리를 읽는다(3.61.5절). limiter와 자르기 뒤의 표본이고 채널은
+    // 믹서의 출력 채널이다. 나머지는 ListenSignalBus와 같다. patch 칸이 없으면 HasFailed가 된다.
+    // 오류: 믹서 블록보다 짧은 capacityFrames InvalidArgument, 출력 장치 없음 NotReady, 할당 실패.
+    Result<SignalBusListener> ListenOutput(uint32 capacityFrames) noexcept;
 
     // 버스 효과(Docs/Design/AudioSystem 3.47.6절)다. 다음 프레임 끝 묶음에 실린다. 장치가 없거나
     // 제어가 서기 전이면 아무 일도 하지 않는다(Success — 믹스 명령과 같다).
@@ -381,6 +428,8 @@ public:
     // 게임 스레드 전용이고 값은 마지막으로 돌아온 묶음 기준이다(한 프레임 늦다).
     // - Describe*: 줄 단위 텍스트를 out에 붙인다. DescribePlayback은 빈 칸이면 NotFound.
     // - SetBusMetering: 버스 meter를 켠다(기본 꺼짐 — 켜면 RT가 처리 칸마다 한 번 더 훑는다).
+    // - RequestBusMetering: SetBusMetering이 꺼져 있어도 켠다(에디터의 Audio Inspector가 쓴다). 둘
+    //   다 꺼야 멈춘다.
     // - StartOutputCapture: 최종 출력 seconds초를 float WAV로 path(그대로 — 상대 경로는 작업
     //   디렉터리 기준)에 쓴다. 다 차면 게임 스레드가 파일을 쓰고 결과는 로그로 나간다. 오류: 범위
     //   밖 (seconds ∈ (0, MaxCaptureSeconds], byte ≤ MaxCaptureBytes)·빈 경로 InvalidArgument,
@@ -388,7 +437,8 @@ public:
     // - StopOutputCapture: 진행 중 캡처를 일찍 끝내고 그때까지의 출력을 파일로 쓴다(RT가 중단을
     //   받은 다음 묶음에 — 렌더가 돌지 않는 장치에서는 오지 않는다). 다시 부르면 아무 일도 하지
     //   않는다. 오류: 진행 중 캡처 없음 NotFound, 장치 종료 뒤 NotReady, 할당 실패.
-    // - BusMeters: 마지막 묶음의 버스 meter(Master 키 0 먼저 — meter가 꺼져 있으면 빈 목록).
+    // - BusMeters·SignalBusMeters: 마지막 묶음의 믹스 버스 meter(Master 키 0 먼저)와 신호 버스
+    //   meter다. meter가 꺼져 있으면 빈 목록이다.
     // - IsOutputCaptureActive: 시작한 캡처의 파일을 아직 쓰지 않았으면 참이다.
     Result<void> DescribeStats(StringBuilderBase& out) const noexcept;
     // 박자 시계 테이블(시계마다 tempo·박자표·상태·transport — audio.beatclocks, 3.52.5절)이다.
@@ -404,13 +454,118 @@ public:
         busMetering_ = enabled;
     }
 
+    void RequestBusMetering(bool requested) noexcept {
+        busMeteringRequested_ = requested;
+    }
+
+    bool IsBusMetering() const noexcept {
+        return busMetering_ || busMeteringRequested_;
+    }
+
     Result<void> StartOutputCapture(float seconds, StringView path) noexcept;
     Span<const AudioBusMeterSample> BusMeters() const noexcept {
         return busMeters_.View();
     }
 
+    Span<const AudioSignalBusMeterSample> SignalBusMeters() const noexcept {
+        return signalBusMeters_.View();
+    }
+
     Result<void> StopOutputCapture() noexcept;
     bool IsOutputCaptureActive() const noexcept;
+
+    // 들여다보기(3.61.3절 AU8b1): 살아 있는 재생마다의 상태와 값, 듣는 자리, 끝난 재생이다. 게임
+    // 스레드 전용이다. 켠 동안만 비용이 든다(재생마다 값을 싣고 RT가 voice의 크기를 잰다).
+    // - BeginInspection·EndInspection: 부른 수를 센다. 여럿이 함께 켤 수 있고 마지막이 끄면 값을
+    //   비운다. 오류: 할당 실패 OutOfMemory(그때는 켜지지 않는다 — EndInspection을 부르지 않는다).
+    // - PlaybackSnapshots·ListenerSnapshots: 마지막으로 돌아온 묶음의 값이다(한 프레임 늦다). 다음
+    //   프레임까지 유효하다.
+    // - HasPlaybackSnapshots: 켠 뒤 첫 묶음이 돌아왔는지다. 거짓인 동안 빈 스냅숏은 재생이 없다는
+    //   뜻이 아니다.
+    // - PlaybackEnds: 켠 뒤 끝난 재생이다(오래된 것부터, MaxPlaybackEnds까지). 한 프레임 안에서
+    //   시작하고 끝난 재생도 있다. 새것은 serial로 가린다.
+    // - ControlMixSnapshots: 켠 컨트롤 믹스와 전역 버스 값이다. 수명은 PlaybackSnapshots와 같다.
+    // - ModulatorCount·ModulatorAt: 도는 모듈레이터다(버스, 생성기, bypass 아닌 patch). 켜지
+    //   않아도 읽는다. 범위 밖이면 key 0이다.
+    // 예:
+    //   if (audio->BeginInspection()) { ... }
+    //   for (const AudioPlaybackSnapshot& playback : audio->PlaybackSnapshots()) { ... }
+    //   audio->EndInspection();
+    Result<void> BeginInspection() noexcept;
+    void EndInspection() noexcept;
+    bool IsInspecting() const noexcept {
+        return inspections_ != 0;
+    }
+
+    Span<const AudioPlaybackSnapshot> PlaybackSnapshots() const noexcept {
+        return playbackSnapshots_.View();
+    }
+
+    bool HasPlaybackSnapshots() const noexcept {
+        return snapshotsReceived_;
+    }
+
+    Span<const AudioListenerSnapshot> ListenerSnapshots() const noexcept {
+        return listenerSnapshots_.View();
+    }
+
+    Span<const AudioControlMixSnapshot> ControlMixSnapshots() const noexcept {
+        return controlMixSnapshots_.View();
+    }
+
+    uint32 ModulatorCount() const noexcept;
+    AudioModulatorSnapshot ModulatorAt(uint32 index) const noexcept;
+
+    Span<const AudioPlaybackEnd> PlaybackEnds() const noexcept {
+        return playbackEnds_.View();
+    }
+
+    // 소리를 끄거나 그것만 듣는다(UE au.Debug.SoundWaveMute·Solo 대응, 콘솔 audio.mute·solo·
+    // clearmutes). 단위는 사운드 에셋이라 다시 재생해도 그대로다. solo가 하나라도 있으면 나머지를
+    // 끈다. 나가는 크기만 0으로 한다(voice 배정과 상태는 그대로). PreEffect 신호 버스 send는 크기
+    // 앞에서 갈라져 그대로 나간다. 저장하지 않는다.
+    // 오류: null 에셋 InvalidArgument, MaxAuditionSounds를 넘으면 CapacityExceeded, 에디터가 아닌
+    // Release 빌드 Unsupported.
+    Result<void> SetSoundMuted(AssetId sound, bool muted) noexcept;
+    Result<void> SetSoundSolo(AssetId sound, bool solo) noexcept;
+    void ClearMutesAndSolos() noexcept;
+    const SoundAudition& Audition() const noexcept {
+        return audition_;
+    }
+
+    // 월드 표시(3.61.4절 AU8b2 — AudioWorldSubsystem이 그린다).
+    // - ReverbZoneCount·ReverbZoneAt: 등록된 영역이다(모든 scene). 범위 밖이면 id 0이다.
+    // - SetVisualizedPlayback: 감쇠 모양을 이 재생만 그리게 한다. 끝났거나 빈 handle이면 모두
+    // 그린다.
+    // - VisualizationSettings: audio.visualize.* 값이다(설정 문맥이 없거나 디버그 그리기가 빠진
+    //   빌드면 꺼짐).
+    // - RequestVisualization: audio.visualize가 0이어도 이 엔진에서는 그린다(에디터의 Audio
+    //   Inspector). 그동안 SetVisualizedPlayback으로 고른 재생은 감쇠 모양도 그린다.
+    uint32 ReverbZoneCount() const noexcept {
+        return static_cast<uint32>(reverbZones_.Size());
+    }
+
+    AudioReverbZoneSnapshot ReverbZoneAt(uint32 index) const noexcept;
+    void SetVisualizedPlayback(PlaybackHandle handle) noexcept;
+    PlaybackHandle VisualizedPlayback() const noexcept;
+    AudioVisualizationSettings VisualizationSettings() const noexcept;
+    void RequestVisualization(bool requested) noexcept {
+        visualizationRequested_ = requested;
+    }
+
+    // 콘솔이 받은 글자(에셋 id 또는 "/Game/..." 경로)를 에셋으로 바꾼다. 경로는 resolver가 있으면
+    // 그것이, 없으면 엔진의 에셋이 찾는다. 오류: 없는 경로 NotFound, 둘 다 없으면 NotReady.
+    Result<AssetId> ResolveSoundAsset(StringView text) const noexcept;
+
+    // 에셋 서브시스템 없이 도는 엔진(에디터의 미리듣기)에 경로를 찾는 길을 준다. 게임 스레드에서
+    // 부른다. 빈 Delegate면 지운다. resolver가 쓰는 객체는 이 서브시스템보다 오래 살아야 한다.
+    using SoundPathResolver = Delegate<Result<AssetId>(StringView)>;
+    void SetSoundPathResolver(SoundPathResolver resolver) noexcept;
+
+    // audio.* 콘솔 명령을 이 엔진이 받게 한다. 처음 시작할 때 한 번 한다. 설정 문맥 하나를 엔진
+    // 여럿이 나눠 쓰면 마지막에 부른 엔진이 받는다. 그 엔진이 끝나면 명령을 받는 엔진이 없으므로
+    // 남은 엔진에서 다시 부른다. 설정 문맥이 없으면 아무 일도 하지 않는다.
+    void BindConsoleCommands() noexcept;
 
     // 마이크 입력(3.57.45.6절 — UE AudioCapture). 게임 스레드 전용이다.
     // - MicrophonePermission: 지금 권한 상태다(backend가 없으면 Denied가 아니라 NotDetermined —
@@ -631,6 +786,15 @@ public:
     // 켜져 있는지다: Activate에 참, Deactivate에 바로 거짓, duration으로 스스로 꺼지면 제어 쪽
     // 통지로 거짓(UE는 참으로 남는다 — 07장).
     bool IsControlMixActive(uint64 mixKey) const noexcept;
+    // 더 진행하지 않아도 모듈레이션 명령과 믹스가 끝난 상태인지다: 실은 명령이 모두 적용됐고, 값을
+    // 옮기거나 꺼지는 중이거나 끝날 시간이 정해진 믹스가 없다. 필요할 때만 프레임을 도는
+    // host(에디터 미리듣기)가 언제 멈춰도 되는지 정할 때 쓴다. 소리가 안 나도 거짓일 수 있다.
+    // LFO처럼 끝없이 바뀌는 생성기는 보지 않는다.
+    //
+    // 사용 예:
+    //   (void)audio.ActivateControlMix(mix);
+    //   while (!audio.AreControlMixesSettled()) { (void)engine.RunFrame(); }
+    bool AreControlMixesSettled() const noexcept;
     // 지난 묶음의 값이다(버스(bypass 포함)·생성기·bypass 아닌 patch — 참조되지 않으면 비어 있다).
     Optional<float> ControlValue(uint64 modulatorKey) const noexcept;
     // 대상 없이 참조를 하나 더한다(UE ActivateBus·ActivateGenerator·UAudioModulationDestination —
@@ -638,6 +802,22 @@ public:
     // CapacityExceeded.
     Result<void> RetainControlModulator(const ControlModulatorRef& modulator) noexcept;
     Result<void> ReleaseControlModulator(uint64 modulatorKey) noexcept;
+    // 도는 모듈레이터의 설정을 새 스냅숏으로 바꾼다(UE UpdateModulator). 재생, 믹스, 상위
+    // 모듈레이터가 쓰는 같은 키에 닿고 버스 값·LFO 위상·envelope은 잇는다. 쓰는 곳이 없거나 더 옛
+    // 스냅숏이면 아무 일도 없다. 스냅숏에 든 하위 모듈레이터(버스의 생성기, Patch의 버스)도 더
+    // 새것이면 함께 바뀐다(UE는 하위를 따로 갱신한다). 그 뒤의 재생은 에셋으로 새로 만든 스냅숏을
+    // 쓴다. 오류: null·잘못된 값 InvalidArgument, 한 묶음의 명령 상한(128) CapacityExceeded.
+    Result<void> UpdateControlModulator(const ControlModulatorRef& modulator) noexcept;
+    // 이 키를 쓰는 곳이 모두 준 스냅숏을 쓰게 바꿔 둔다(지금 도는 것과 앞으로의 재생 — 재생이
+    // 에셋으로 만든 스냅숏을 가린다). 편집기가 저장하지 않은 값을 Tryout에 들려줄 때 쓴다. 바꿔 둔
+    // 동안 UpdateControlModulator는 이 키에 닿지 않는다. 하위 모듈레이터의 키도 이 엔진이 쓰는
+    // 객체의 키여야 한다(다른 키면 따로 도는 모듈레이터가 된다). 오류: null·잘못된 값
+    // InvalidArgument, 이미 MaxModulatorOverrides(64)개를 바꿔 두었는데 새 키이거나 한 묶음의 명령
+    // 상한(128)이면 CapacityExceeded.
+    Result<void> OverrideControlModulator(const ControlModulatorRef& modulator) noexcept;
+    // 바꿔 둔 것을 푼다. 도는 값은 다음 재생이나 UpdateControlModulator가 새 스냅숏을 줄 때 바뀐다.
+    // 바꿔 두지 않은 키는 성공(아무 일 없음)이다.
+    Result<void> ClearControlModulatorOverride(uint64 modulatorKey) noexcept;
     // 재생 중 모듈레이션 routing이다(UE UAudioComponent::SetModulationRouting·AddModulationRouting·
     // RemoveModulationRouting — 3.53.4절). Set은 그 대상의 모듈레이터와 routing을 바꾸고, Add는
     // 덧붙이고 Union으로, Remove는 빼고 routing은 둔다. 끝난 재생은 성공(아무 일 없음)이다. 오류:
@@ -656,6 +836,19 @@ public:
     // 호스트가 창 포커스 사건에서 부른다(audio.unfocused.volume — 3.35.9절). 기본은 true다.
     void SetApplicationForeground(bool foreground) noexcept {
         foreground_ = foreground;
+    }
+
+    // 이 엔진의 전체 음량에 잠시 곱하는 값이다(UE SetTransientPrimaryVolume). 저장하지 않고
+    // audio.master.volume은 그대로다. 게임이 그 값을 바꿔도 이 배수는 남는다. 다음 프레임 끝부터
+    // 걸리고, 첫 프레임 전에 정하면 소리가 새지 않는다. 기본은 1이다. 유한하지 않거나 0–1 밖이면
+    // InvalidArgument이고 앞 값이 남는다.
+    //
+    // 사용 예(에디터가 게임 소리를 끈다):
+    //   (void)audio->SetTransientMasterVolume(0.0f);
+    Result<void> SetTransientMasterVolume(float volume) noexcept;
+
+    float TransientMasterVolume() const noexcept {
+        return transientMasterVolume_;
     }
 
     // 엔진 디코더 테이블이다(Docs/Design/AudioSystem 3.37.1절). Initialize가 내장 PCM16·ADPCM에
@@ -736,8 +929,8 @@ public:
         return traits_;
     }
 
-    // 장치다(audioOutput이 false면 nullptr). 제어 쪽 면은 부르지 않는다 — Info·계수·Null Pump·
-    // RenderAvailable(Manual 방식 시험)만 쓴다.
+    // 장치다(audioOutput이 false면 nullptr). 제어 쪽 면은 부르지 않는다 — Info·계수·렌더 시간·믹서
+    // Config·Null Pump·RenderAvailable(Manual 방식 시험)만 쓴다.
     audio::AudioOutputDevice* Device() noexcept {
         return device_.Get();
     }
@@ -771,6 +964,10 @@ private:
         // 진단(3.49절): 원본 에셋·revision과 마지막 결과 이벤트다.
         AssetId asset;
         uint64 revision = 0;
+        // 이 엔진에서 몇 번째로 재생했는지다(들여다보기 — 3.61.3절).
+        uint64 order = 0;
+        // 재생을 낸 컴포넌트다(없으면 null).
+        ObjectHandle component;
         bool hasEvent = false;
         PlaybackEventKind lastKind = PlaybackEventKind::Started;
         PlaybackEndReason lastReason = PlaybackEndReason::None;
@@ -782,6 +979,10 @@ private:
         // 냈는지다.
         SharedPtr<const soundgraph::SoundGraphProgram> graph;
         bool graphWarned = false;
+        // 보낸 그래프 교체가 끝나지 않았다(3.60b.3절).
+        bool graphReplacing = false;
+        // 마지막 교체가 실패했다.
+        bool graphReplaceFailed = false;
         // 재생별 일시정지 요청 값이다(3.58.1절 — 같은 값이면 명령을 싣지 않는다).
         bool paused = false;
         // 관찰자에 알릴 자막(3.59.3절 — 없거나 억제했으면 null)과 시작 위치(초)·우선순위 덮어쓰기,
@@ -918,6 +1119,9 @@ private:
     void NotifySubtitlesEnded(PlaybackHandle handle) noexcept;
     void FreeSlot(uint32 slot) noexcept;
     float MasterGainTarget(Engine& engine) const noexcept;
+    // audio.otherapps.interrupt에 맞춰 오디오 포커스를 요청하거나 놓는다(프레임마다).
+    void UpdateAudioFocus(Engine& engine) noexcept;
+    void ReleaseAudioFocus() noexcept;
     void SubmitCurrent() noexcept;
     void ProcessBatch(ControlBatch* batch) noexcept;
     void Drain() noexcept;
@@ -1062,13 +1266,42 @@ private:
     void UpdateDeviceSwap(Engine& engine) noexcept;
     // 마이크 입력: 묶음마다 stream Update(장치 사라짐), 종료 때 Shutdown(3.57.45.6절).
     void UpdateCaptures() noexcept;
+    // 앱이 뒤로 간 동안의 멈춤이다(AudioSuspension.cpp).
+    void SetSuspended(bool suspended) noexcept;
+    // since(ns) 뒤로 소리가 흐른 시간이다: 마지막 멈춤 동안은 뺀다. since가 앞날이면 0이다.
+    uint64 SoundNanosecondsSince(uint64 since) const noexcept;
     void ShutdownCaptures() noexcept;
     // 장치가 멈춰 끝나지 않을 캡처를 버리고 Warning을 남긴다(Drain).
     void DiscardOutputCapture() noexcept;
     // 완료한 캡처에서 파일로 쓸 표본이다(쓴 수를 버퍼·frame 경계로 자른다).
     Span<const float> CapturedSamples(usize count) const noexcept;
+    // 듣기 둘이 함께 쓴다: 링을 만들고 명령을 싣는다.
+    Result<SignalBusListener> Listen(const SignalBusTarget* bus, uint32 channels,
+                                     uint32 capacityFrames) noexcept;
     Array<AudioBusMeterSample> busMeters_;
+    Array<AudioSignalBusMeterSample> signalBusMeters_;
     bool busMetering_ = false;
+    bool busMeteringRequested_ = false;
+    // 들여다보기(3.61.3절 — AudioInspection.cpp): 켠 수, 마지막 값, 끝난 재생, 끄기·solo와 그것을
+    // 아직 제어에 보내지 않았는지다.
+    void PrepareInspection(ControlBatch& batch) noexcept;
+    void CollectInspection(ControlBatch& batch) noexcept;
+    void RecordPlaybackEnd(const GamePlayback& playback, const PlaybackEvent& event) noexcept;
+    uint32 inspections_ = 0;
+    bool snapshotsReceived_ = false;
+    Array<AudioPlaybackSnapshot> playbackSnapshots_;
+    Array<AudioListenerSnapshot> listenerSnapshots_;
+    Array<AudioControlMixSnapshot> controlMixSnapshots_;
+    Array<AudioPlaybackEnd> playbackEnds_;
+    uint64 nextPlaybackEndSerial_ = 1;
+    uint64 nextPlaybackOrder_ = 1;
+    SoundAudition audition_;
+    bool auditionDirty_ = false;
+    PlaybackHandle visualizedPlayback_;
+    bool visualizationRequested_ = false;
+    // 콘솔의 경로 조회에 쓴다(에셋이 없는 실행이면 null). 오디오보다 뒤에 정리된다.
+    EngineAssetsSubsystem* assets_ = nullptr;
+    SoundPathResolver soundPathResolver_;
     // 연 때의 audio.voices.max다(실효 상한의 위 끝 — 3.50.9절).
     uint32 maxVoices_ = 0;
     SharedPtr<AudioCaptureBuffer> capture_;
@@ -1077,6 +1310,8 @@ private:
     uint64 deviceRetryNanoseconds_ = 0;
     // 재시도 간격(ms)이다. Null 재시도가 실패할 때마다 두 배(상한 MaxDeviceRetryMs)다.
     uint32 deviceRetryMs_ = 0;
+    // 다음 프레임에 간격을 기다리지 않고 다시 연다(AudioFocusGained — 3.62.7절).
+    bool retryDeviceNow_ = false;
     String capturePath_;
     uint32 captureChannels_ = 0;
     uint32 captureRate_ = 0;
@@ -1113,6 +1348,16 @@ private:
     // 앞 프레임의 렌더 시간 스냅숏이다(trace 구간 최대 — 3.50.10절).
     audio::AudioTimingHistogram lastRenderTiming_;
     bool foreground_ = true;
+    // 앱이 뒤로 가 출력과 마이크를 멈췄다. 두 시각은 마지막 멈춤의 시작과 끝이다(ns).
+    bool suspended_ = false;
+    uint64 suspendedAtNanoseconds_ = 0;
+    uint64 resumedAtNanoseconds_ = 0;
+    // 오디오 포커스(3.62.6절): 플랫폼 기능, 요청해 두었는지, 다른 앱이 가져가지 않았는지다.
+    // 요청하지 않으면 늘 가진 것으로 본다.
+    audio::AudioFocusApi focus_;
+    bool focusRequested_ = false;
+    bool focusHeld_ = true;
+    float transientMasterVolume_ = 1.0f;
     bool accepting_ = false;
     // 엔진에 설정 문맥이 있었는지다(CVar를 읽을 수 있다).
     bool hasSettings_ = false;

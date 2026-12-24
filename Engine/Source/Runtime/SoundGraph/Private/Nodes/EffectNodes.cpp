@@ -369,19 +369,24 @@ void ExecuteWaveShaper(void*, const SoundNodeContext& context) noexcept {
 
 const SoundNodeType StereoDelayNode{"Sound.StereoDelay",  1,
                                     &DescribeStereoDelay, &StereoDelayStateBytes,
-                                    &InitStereoDelay,     &ExecuteStereoDelay};
+                                    &InitStereoDelay,     &ExecuteStereoDelay,
+                                    &CopySoundNodeState};
 
 const SoundNodeType FlangerNode{
-    "Sound.Flanger", 1, &DescribeFlanger, &FlangerStateBytes, &InitFlanger, &ExecuteFlanger};
+    "Sound.Flanger",    1, &DescribeFlanger, &FlangerStateBytes, &InitFlanger, &ExecuteFlanger,
+    &CopySoundNodeState};
 
 const SoundNodeType BitcrusherNode{"Sound.Bitcrusher",  1,
                                    &DescribeBitcrusher, &BitcrusherStateBytes,
-                                   &InitBitcrusher,     &ExecuteBitcrusher};
+                                   &InitBitcrusher,     &ExecuteBitcrusher,
+                                   &CopySoundNodeState};
 
-const SoundNodeType RingModNode{"Sound.RingMod", 1, &DescribeRingMod, &EffectNoState, &EffectNoInit,
-                                &ExecuteRingMod};
+const SoundNodeType RingModNode{
+    "Sound.RingMod",    1, &DescribeRingMod, &EffectNoState, &EffectNoInit, &ExecuteRingMod,
+    &CopySoundNodeState};
 
 const SoundNodeType WaveShaperNode{
-    "Sound.WaveShaper", 1, &DescribeWaveShaper, &EffectNoState, &EffectNoInit, &ExecuteWaveShaper};
+    "Sound.WaveShaper", 1, &DescribeWaveShaper, &EffectNoState, &EffectNoInit, &ExecuteWaveShaper,
+    &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes
