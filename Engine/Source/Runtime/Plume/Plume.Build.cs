@@ -15,6 +15,7 @@ public sealed class Plume : EngineModuleRules
     // PlumeVm for the execution binding types the particle sets build, AssetRuntime for the Asset base and bulk data, NodeGraph for the
     // editor-only graph document fields of the scripts and emitters (the same as SoundGraph), Localization for the display Text fields
     // (category, description, keywords and change notes), Material for the renderer material references (MaterialBase) and
-    // Texture for the cutout and material texture parameters (10-Renderers/10.12-Pu6SpriteRenderer.ko.md, decision PUD199).
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "PlumeVm", "AssetRuntime", "NodeGraph", "Localization", "Material", "Texture"];
+    // Texture for the cutout and material texture parameters (10-Renderers/10.12-Pu6SpriteRenderer.ko.md, decision PUD199) and Mesh for the
+    // mesh renderer static mesh references (10-Renderers/10.14-Pu7RibbonMeshLight.ko.md, decision PUD216).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "PlumeVm", "AssetRuntime", "NodeGraph", "Localization", "Material", "Texture", "Mesh"];
 }

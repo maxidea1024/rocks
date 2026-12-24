@@ -7,6 +7,8 @@
 #include <Plume/PlumeBindingNames.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <Plume/PlumeModule.h>
+#include <Plume/PlumeRendererBoundsInput.h>
+#include <Plume/PlumeRendererBoundsNames.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeSpriteLayout.h>
 #include <Plume/PlumeSpriteRendererProperties.generated.h>
@@ -233,7 +235,12 @@ TEST(Plume_SpriteRendererUeDefaults) {
     // 경계 서술: 소스 모드 Particles는 Sprite, Emitter는 없음.
     PlumeBoundsCalculator calculator;
     calculator.kind = PlumeBoundsCalculatorKind::Mesh;
-    CHECK(sprite->MakeBoundsCalculator(calculator));
+    PlumeRendererBoundsInput input;
+    input.context = FireContext(true);
+    PlumeRendererBoundsNames boundsNames(scene.env.allocator);
+    auto made = sprite->MakeBoundsCalculator(input, calculator, boundsNames);
+    REQUIRE(made);
+    CHECK(made.Value());
     CHECK(calculator.kind == PlumeBoundsCalculatorKind::Sprite);
     CHECK(sprite->AsSprite() == sprite);
 }
@@ -518,7 +525,12 @@ TEST(Plume_SpriteRendererCollectNames) {
     REQUIRE(sprite->CollectBoundAttributes(FireContext(false), names));
     CHECK(names[1].View() == "Fire.Position");
     PlumeBoundsCalculator calculator;
-    CHECK(!sprite->MakeBoundsCalculator(calculator));
+    PlumeRendererBoundsInput input;
+    input.context = FireContext(false);
+    PlumeRendererBoundsNames boundsNames(scene.env.allocator);
+    auto made = sprite->MakeBoundsCalculator(input, calculator, boundsNames);
+    REQUIRE(made);
+    CHECK(!made.Value());
 }
 
 // layout: 열 번호·half 종류, 없는 열, 허용 타입 경고, 보이기 tag는 int만, 이전 슬롯, mask, 입자가

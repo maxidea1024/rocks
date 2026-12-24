@@ -19,6 +19,7 @@ public sealed class EnginePlume : EngineModuleRules
     protected override string[] PublicDependencies => ["World", "Plume", "EngineAssets"];
 
     // AssetRuntime: the package bulk bytes of the compiled system. ObjectRuntime: resolving the asset objects of a lease. ModuleLoader: the
-    // module start context that finds the World subsystem catalog.
-    protected override string[] PrivateDependencies => ["AssetRuntime", "ObjectRuntime", "ModuleLoader"];
+    // module start context that finds the World subsystem catalog. Mesh: the StaticMesh render data bounds the mesh renderer bounds lookup
+    // reads.
+    protected override string[] PrivateDependencies => ["AssetRuntime", "ObjectRuntime", "ModuleLoader", "Mesh"];
 }

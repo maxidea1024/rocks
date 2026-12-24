@@ -8,6 +8,7 @@
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <EnginePlume/PlumeRegistryMeshBoundsLookup.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/StructRefArray.h>
 #include <Plume/PlumeCompiledFormat.h>
@@ -16,11 +17,16 @@
 #include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
+#include <Plume/PlumeLightRendererProperties.h>
+#include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeParameterArchive.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumeRendererBindingContext.h>
+#include <Plume/PlumeRendererBoundsInput.h>
+#include <Plume/PlumeRendererBoundsNames.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererProperties.h>
+#include <Plume/PlumeRibbonRendererProperties.h>
 #include <Plume/PlumeSpriteRendererProperties.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
@@ -36,7 +42,9 @@ namespace rocks {
 
 PlumeSystemRuntimeData::PlumeSystemRuntimeData(Allocator& allocator) noexcept
     : name(allocator), emitters(allocator), userParameters(allocator), userNames(allocator),
-      userBytes(allocator), boundsCalculators(allocator), spriteRenderers(allocator) {
+      userBytes(allocator), boundsCalculators(allocator), boundsNames(allocator),
+      spriteRenderers(allocator), ribbonRenderers(allocator), meshRenderers(allocator),
+      lightRenderers(allocator) {
 }
 
 PlumeSystemRuntimeData::~PlumeSystemRuntimeData() = default;
@@ -227,14 +235,34 @@ Result<void> CheckSlotRenderers(const PlumeSystemRuntimeInput& input) noexcept {
     return Result<void>::Success();
 }
 
-// 이미터 slot 하나의 렌더러를 푼다(10.12.5절 — UE CacheFromCompiledData·CreateBoundsCalculator).
-// Dynamic 경계면 켜진 렌더러의 경계 서술을 calculators에, 켜진 이미터의 켜진 Sprite 렌더러는
-// layout을 풀어 data.spriteRenderers에 더한다. 오류는 할당 실패다.
-Result<void> RuntimeRenderers(const PlumeSystemRuntimeInput& input, usize slot,
-                              const PlumeEmitterSimSettings& emitter,
-                              const PlumeCompiledEmitterData& compiled,
-                              Array<PlumeBoundsCalculator>& calculators,
-                              PlumeSystemRuntimeData& data) noexcept {
+// 렌더러 하나의 layout을 runtime 원소로 풀어 list에 더한다(종류별 같은 꼴 — 10.12.5·10.14.5절).
+template <class Runtime, class Properties>
+Result<void> RuntimeLayout(const Properties& properties, usize slot, usize index,
+                           const PlumeCompiledEmitterData& compiled,
+                           const PlumeRendererBindingContext& context, StringView label,
+                           Array<Runtime>& list) noexcept {
+    Runtime runtime(list.GetAllocator());
+    runtime.emitter = static_cast<uint32>(slot);
+    runtime.renderer = static_cast<uint32>(index);
+    runtime.sortOrderHint = properties.sortOrderHint;
+    if (auto built = runtime.layout.Build(properties, compiled.particleLayout, context, label);
+        !built) {
+        return built;
+    }
+
+    return list.TryPushBack(Move(runtime));
+}
+
+// 이미터 slot 하나의 렌더러를 푼다(10.12.5·10.14.5·10.14.6절 — UE CacheFromCompiledData·
+// CreateBoundsCalculator). Dynamic 경계면 켜진 렌더러의 경계 서술과 그 이름을 calculators·names에,
+// 켜진 이미터의 켜진 Sprite·Ribbon·Mesh·Light 렌더러는 layout을 풀어 data의 종류별 목록에 더한다.
+// warnedMeshes는 읽기 하나에서 찾지 못한 메시 경고를 한 번만 내려고 모은다.
+// 오류: 경계 서술 오류(InvalidArgument — 메시 경계 찾기 없음), OutOfMemory.
+Result<void>
+RuntimeRenderers(const PlumeSystemRuntimeInput& input, usize slot,
+                 const PlumeEmitterSimSettings& emitter, const PlumeCompiledEmitterData& compiled,
+                 Array<PlumeBoundsCalculator>& calculators, Array<PlumeRendererBoundsNames>& names,
+                 Array<ObjectHandle>& warnedMeshes, PlumeSystemRuntimeData& data) noexcept {
     if (input.emitterRenderers.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -258,31 +286,52 @@ Result<void> RuntimeRenderers(const PlumeSystemRuntimeInput& input, usize slot,
             continue;
         }
 
-        PlumeBoundsCalculator calculator;
-        if (emitter.boundsMode == PlumeBoundsMode::Dynamic &&
-            renderer.MakeBoundsCalculator(calculator)) {
-            if (auto pushed = calculators.TryPushBack(calculator); !pushed) {
-                return pushed;
+        if (emitter.boundsMode == PlumeBoundsMode::Dynamic) {
+            PlumeRendererBoundsInput boundsInput;
+            boundsInput.context = context;
+            boundsInput.localSpace = emitter.localSpace;
+            boundsInput.meshBounds = input.meshBounds;
+            boundsInput.label = label.View();
+            boundsInput.warnedMeshes = &warnedMeshes;
+            PlumeBoundsCalculator calculator;
+            PlumeRendererBoundsNames calculatorNames(names.GetAllocator());
+            auto made = renderer.MakeBoundsCalculator(boundsInput, calculator, calculatorNames);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            if (made.Value()) {
+                if (auto pushed = calculators.TryPushBack(calculator); !pushed) {
+                    return pushed;
+                }
+
+                if (auto pushed = names.TryPushBack(Move(calculatorNames)); !pushed) {
+                    return pushed;
+                }
             }
         }
 
-        const PlumeSpriteRendererProperties* sprite = renderer.AsSprite();
-        if (sprite == nullptr || !compiled.enabled) {
+        if (!compiled.enabled) {
             continue;
         }
 
-        PlumeRuntimeSpriteRenderer runtime(data.spriteRenderers.GetAllocator());
-        runtime.emitter = static_cast<uint32>(slot);
-        runtime.renderer = static_cast<uint32>(index);
-        runtime.sortOrderHint = sprite->sortOrderHint;
-        if (auto built =
-                runtime.layout.Build(*sprite, compiled.particleLayout, context, label.View());
-            !built) {
-            return built;
+        Result<void> built = Result<void>::Success();
+        if (const PlumeSpriteRendererProperties* sprite = renderer.AsSprite()) {
+            built = RuntimeLayout(*sprite, slot, index, compiled, context, label.View(),
+                                  data.spriteRenderers);
+        } else if (const PlumeRibbonRendererProperties* ribbon = renderer.AsRibbon()) {
+            built = RuntimeLayout(*ribbon, slot, index, compiled, context, label.View(),
+                                  data.ribbonRenderers);
+        } else if (const PlumeMeshRendererProperties* mesh = renderer.AsMesh()) {
+            built = RuntimeLayout(*mesh, slot, index, compiled, context, label.View(),
+                                  data.meshRenderers);
+        } else if (const PlumeLightRendererProperties* light = renderer.AsLight()) {
+            built = RuntimeLayout(*light, slot, index, compiled, context, label.View(),
+                                  data.lightRenderers);
         }
 
-        if (auto pushed = data.spriteRenderers.TryPushBack(Move(runtime)); !pushed) {
-            return pushed;
+        if (!built) {
+            return built;
         }
     }
 
@@ -345,6 +394,11 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
         return MakeResult::Failure(reserved.Error());
     }
 
+    if (auto reserved = data.boundsNames.TryReserve(slots); !reserved) {
+        return MakeResult::Failure(reserved.Error());
+    }
+
+    Array<ObjectHandle> warnedMeshes(allocator);
     usize dynamicWithoutCalculators = 0;
     for (usize slot = 0; slot < slots; ++slot) {
         const PlumeEmitterVersion* version = input.emitterVersions[slot];
@@ -362,8 +416,9 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
         }
 
         Array<PlumeBoundsCalculator> calculators(allocator);
+        Array<PlumeRendererBoundsNames> calculatorNames(allocator);
         if (auto rendered = RuntimeRenderers(input, slot, emitter.Value(), consumed.emitters[slot],
-                                             calculators, data);
+                                             calculators, calculatorNames, warnedMeshes, data);
             !rendered) {
             return MakeResult::Failure(rendered.Error());
         }
@@ -373,11 +428,18 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
             emitter.Value().boundsMode == PlumeBoundsMode::Dynamic && calculators.IsEmpty() ? 1 : 0;
         (void)data.emitters.TryPushBack(emitter.Value());
         (void)data.boundsCalculators.TryPushBack(Move(calculators));
+        (void)data.boundsNames.TryPushBack(Move(calculatorNames));
     }
 
-    // 원본 배열이 다 찬 뒤에 가리킨다.
+    // 원본 배열이 다 찬 뒤에 가리킨다(이름 문자열도 옮겨졌으므로 서술의 이름 view를 다시 가리킨다).
     for (usize slot = 0; slot < slots; ++slot) {
-        data.emitters[slot].boundsCalculators = data.boundsCalculators[slot].View();
+        Array<PlumeBoundsCalculator>& calculators = data.boundsCalculators[slot];
+        const Array<PlumeRendererBoundsNames>& names = data.boundsNames[slot];
+        for (usize index = 0; index < calculators.Size(); ++index) {
+            names[index].Apply(calculators[index]);
+        }
+
+        data.emitters[slot].boundsCalculators = calculators.View();
     }
 
     usize objectValues = 0;
@@ -603,8 +665,10 @@ ReadResult ReadPlumeSystemRuntimeData(const ComponentAssetReady& ready) noexcept
             return;
         }
 
+        PlumeRegistryMeshBoundsLookup meshBounds(registry);
         PlumeSystemRuntimeInput input;
         input.name = name.View();
+        input.meshBounds = &meshBounds;
         input.system = system.Value();
         input.emitterVersions = pointers.View();
         input.emitterRenderers = slotRenderers.View();
