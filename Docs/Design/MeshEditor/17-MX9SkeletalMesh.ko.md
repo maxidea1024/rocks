@@ -12,7 +12,8 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 |---|---|---|
 | MX9a | 스켈레톤 모델과 고르기 상태, Skeleton 탭(본·가상 본·소켓 트리, 찾기, 거르기, 표시 옵션) | MX5 |
 | MX9b | viewport의 본·소켓 그리기와 클릭으로 고르기, 본 표시 메뉴, F로 맞추기 | MX9a, MX8e의 도구 |
-| MX9c | 소켓 편집: 더하기·이름 바꾸기·지우기·복사와 붙여넣기·부모 바꾸기·메시 소켓 만들기와 스켈레톤으로 올리기, Details의 소켓 값, gizmo | MX9b, MX8f의 gizmo |
+| MX9c1 | 소켓 편집: 더하기·이름 바꾸기·지우기·복사와 붙여넣기·부모 바꾸기·메시 소켓 만들기와 스켈레톤으로 올리기(17.7절) | MX9b |
+| MX9c2 | 고른 소켓의 Details 탭과 gizmo(17.8절) | MX9c1, MX8f의 gizmo |
 | MX9d | 본 자세 미리보기: Details의 본 변환 값, gizmo로 돌리기·옮기기, Reset Bone Transforms | MX9c, 요청 MXR19(17.6절) |
 | MX9e | 가상 본 더하기·이름 바꾸기·지우기, Translation Retargeting 열 | MX9c |
 | MX9f | Morph Target Previewer | MX5 |
@@ -34,7 +35,7 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 - **MXD36 두 에셋.** 본 계층은 메시와 스켈레톤이 저마다 갖고, 소켓도 둘 다 가질 수 있다. 트리는 메시의 본을 바탕으로 하고, 스켈레톤에만 있는 본도 보인다(UE는 스켈레톤의 본을 모두 보이고 메시에 없는 본을 흐리게 그린다). 메시에 스켈레톤이 없으면 메시의 본과 메시 소켓만 보이고 스켈레톤을 고치는 명령은 꺼진다.
 - **MXD37 두 에셋의 편집.** 소켓과 가상 본, 커브 정보는 편집 필드로 드러난 값이 아니다. 그러므로 `EditRecorded`로 고칠 에셋의 객체만 기록하고 쓴다(11.4절 1과 같은 길). 스켈레톤을 고치면 스켈레톤 패키지가 dirty가 된다. 메시 창의 Save는 메시만 저장한다. UE도 같다. 스켈레톤이 읽기 전용이면 스켈레톤 명령만 꺼진다.
 - **MXD38 고르기.** 본·가상 본·소켓은 번호가 아니라 종류와 이름, 어느 에셋의 것인지로 고른다. 문서가 바뀌면 이름으로 다시 찾는다. 고르기는 실행 취소 대상이 아니다(MX8d와 같다). UE의 selection도 이름으로 되찾는다(`SK/SSkeletonTree.cpp` FScopedSavedSelection).
-- **MXD39 섹션 고르기와의 관계.** viewport의 클릭은 본과 소켓이 먼저, 섹션이 다음이다. 클릭은 앞에 고른 본·소켓과 섹션 강조를 모두 지우고 누른 것 하나만 고른다(UE `HandleClick`이 먼저 모두 지운다). 빈 곳을 누르면 아무것도 고르지 않은 채가 된다. Ctrl로 본·소켓을 더하거나 뺄 때는 아무것도 지우지 않는다. Skeleton 탭에서 고를 때는 섹션 강조가 그대로다.
+- **MXD39 섹션 고르기와의 관계.** viewport의 클릭은 본과 소켓이 먼저, 섹션이 다음이다. 클릭은 앞에 고른 본·소켓과 섹션 강조를 모두 지우고 누른 것 하나만 고른다(UE `HandleClick`이 먼저 모두 지운다). 빈 곳을 누르면 아무것도 고르지 않은 채가 된다. Ctrl로 본·소켓을 더하거나 뺄 때는 아무것도 지우지 않는다. Ctrl을 누르고 본·소켓이 아닌 곳을 누르면 아무 일도 없다. Skeleton 탭에서 고를 때는 섹션 강조가 그대로다.
 - **MXD40 표시 설정의 자리.** 본 그리기 종류, 로컬 축, 여러 색, 트리의 거르기 옵션(펼친 채 거르기·부모 숨기기·본 번호)은 사용자 설정(`SkeletonViewSettings`)에 저장한다. UE의 `UPersonaOptions`에 있는 값이다. 소켓 보기와 본 이름은 창마다 있고 처음은 꺼져 있다. 본 거르기(All 등)와 소켓 거르기도 창을 열 때마다 처음 값이다(UE와 같다). 본 크기는 메시 에셋에 있다(17.5절 5).
 
 ## 17.3 MX9a — 모델과 고르기 상태
@@ -92,9 +93,9 @@ UE 근거는 `Runtime/Engine/Private/SkeletalDebugRendering.cpp`, `PE/AnimationE
    - 뿌리 본은 원점까지 빨간 뿔로 잇는다. Selected Only와 Selected and Children에서는 고른 본에 부모에서 오는 뿔을 (0.85, 0.45, 0.12)로 더한다. 부모를 그리지 않는 보기이기 때문이다.
 4. **그리는 본.** None, Selected Only, Selected and Parents, Selected and Children, Selected and Parents and Children, All Hierarchy다. 처음은 Selected Only다(UE `DefaultBoneDrawSelection` 1). 그 가운데 지금 LOD가 평가하는 본과 가상 본만 그린다. 뿔은 그런 자식에게만 간다.
 5. **본 크기.** 메시 에셋의 에디터 데이터 `SkeletalMesh::boneDrawSize`다(처음 1, 가장 작은 값 0.001 — UE `USkeletalMesh::BoneDrawSize`). 편집 화면에 드러나지 않고 쿠킹에 남지 않는다. 메뉴의 숫자 칸을 끄는 동안에는 화면만 바뀌고, 놓을 때 `EditRecorded`로 한 번 쓴다. UE는 움직일 때마다 메시를 고친다. 고칠 수 없는 메시면 칸이 꺼진다.
-6. **소켓.** 부모 본에서 소켓까지 선을 긋고(부모 본이 없으면 원점에서), 소켓 자리에 크기 2의 선 마름모와 길이 4의 축을 그린다. 스켈레톤 소켓은 흰색, 메시 소켓은 빨강, 고른 소켓은 (1, 0.34, 0)이다. 마름모와 축은 로컬 축 표시가 All이거나 고른 소켓일 때 그리고, 클릭은 마름모만 받는다. Skeleton 탭의 소켓 거르기가 화면에도 적용된다: 탭의 거르기를 지나는 소켓만 그린다. UE와 달리 Active에서는 같은 이름의 메시 소켓이 있는 스켈레톤 소켓을 그리지 않는다. 두 소켓이 한자리에 겹쳐 어느 쪽을 누르는지 알 수 없기 때문이다. 거르기 값은 탭이 아니라 `SkeletonState`가 갖는다. 메시에 없는 부모 본의 소켓은 그리지 않는다. Sockets 보기를 끄면 소켓을 그리지 않는다. 고른 소켓의 이름은 보기를 꺼도 쓴다.
+6. **소켓.** 부모 본에서 소켓까지 선을 긋고(부모 본이 없으면 원점에서), 소켓 자리에 크기 2의 선 마름모와 길이 4의 축을 그린다. 스켈레톤 소켓은 흰색, 메시 소켓은 빨강, 고른 소켓은 (1, 0.34, 0)이다. 마름모와 축은 로컬 축 표시가 All이거나 고른 소켓일 때(표시가 None이어도) 그리고, 클릭은 마름모만 받는다. Skeleton 탭의 소켓 거르기가 화면에도 적용된다: 탭의 거르기를 지나는 소켓만 그린다. UE와 달리 Active에서는 같은 이름의 메시 소켓이 있는 스켈레톤 소켓을 그리지 않는다. 두 소켓이 한자리에 겹쳐 어느 쪽을 누르는지 알 수 없기 때문이다. 거르기 값은 탭이 아니라 `SkeletonState`가 갖는다. 부모 본이 메시에 없거나 지금 LOD가 평가하지 않는 본이면 그 소켓은 그리지 않는다. Sockets 보기를 끄면 소켓을 그리지 않는다. 고른 소켓의 이름은 보기를 꺼도 쓴다.
 7. **클릭.** 본(구와 뿔 어느 쪽이든)이나 소켓 마름모를 누르면 하나를 고른다. 관계는 MXD39다. Ctrl은 더하고 뺀다(UE viewport에는 없다). 오른쪽 클릭은 본이나 소켓을 고르기만 하고 메뉴를 열지 않는다. 답이 오는 사이 메시·LOD·스켈레톤이 바뀌었으면 없던 일이다.
-8. **사각형 고르기.** 원근의 Ctrl+Alt 끌기와 직교의 끌기다. 관절이 상자 안에 있거나, 관절에서 자식까지의 선이 상자를 지나는 본을 모두 고른다(UE `FrustumSelect`). 앞에 고른 본·소켓과 섹션 강조는 지운다. 그리는 본이 None이면 아무 일도 없다. 상자에는 그리지 않은 본도 든다(UE와 같다).
+8. **사각형 고르기.** 원근의 Ctrl+Alt 끌기와 직교의 끌기다. 관절이 상자 안에 있거나, 관절에서 자식까지의 선이 상자를 지나는 본을 모두 고른다(UE `FrustumSelect`). 앞에 고른 본·소켓과 섹션 강조는 지운다. 그리는 본이 None이면 아무 일도 없다. 상자에는 그리지 않은 본도 든다(UE와 같다). 닿은 본이 없으면 고른 것과 강조를 그대로 둔다(UE와 같다). UE와 다른 점: 지금 LOD가 평가하지 않는 본은 자세가 오래된 것이라 빠진다. 관절은 반지름 0.1 × 본 크기의 구가 아니라 점으로 본다. 한쪽 끝이 카메라 뒤인 선은 보지 않는다.
 9. **F.** 강조한 섹션이 먼저다(13.5절). 다음은 고른 본과 소켓이다. 그 자리마다 반지름 30의 상자를 합쳐 맞춘다. UE는 처음 고른 하나만 맞춘다. 없으면 메시 전체다.
 10. **메뉴.** viewport의 Show 메뉴에 "Skeletal Mesh" 묶음을 두고 그 안에 "Bones" 펼침 메뉴(도움말 "Bone Drawing Options")를 넣는다.
     - Show: Sockets, Bone Names, Multi-Color Bones(체크)
@@ -102,7 +103,8 @@ UE 근거는 `Runtime/Engine/Private/SkeletalDebugRendering.cpp`, `PE/AnimationE
     - Hierarchy Local Axes: All, Selected Only, None(하나 — 처음 All)
     - 명령 "Bones"(Shift+B)는 메뉴에 없다. All과 None을 오간다: None이 아니면 None, None이면 All이다.
     - 천 칠하기 중에도 메뉴 값은 바뀌고 끈 뒤에 보인다.
-11. **글.** Bone Names가 켜져 있으면 그리는 본의 이름을 `{번호}: {이름}`으로 쓴다. 번호는 그리는 메시의 번호다. 가상 본도 쓴다(UE는 뺀다 — 그린 본에 이름이 없으면 까닭을 알 수 없다). 고른 본과 소켓의 이름은 Bone Names가 꺼져 있어도 번호 없이 쓴다. 카메라 뒤의 것은 쓰지 않는다. 흰 글에 검은 그림자다. 한 화면에 2,000개까지 쓰고, 넘으면 Bone Names의 글을 모두 빼고 그 까닭을 왼쪽 위에 쓴다. 한 프레임의 선은 40만 개까지이고, 넘게 될 소켓이나 본은 통째로 빼고 같은 자리에 알린다(16.6절과 같다). 이름 글은 정적 메시의 소켓 이름과 같은 `ViewportNameLabels`가 놓는다.
+    - Editor Preferences나 다른 창에서 바꾼 값은 다음에 그릴 때 보인다. Realtime이 꺼져 있으면 viewport가 다시 그려질 때다.
+11. **글.** Bone Names가 켜져 있으면 그리는 본의 이름을 `{번호}: {이름}`으로 쓴다. 번호는 그리는 메시의 번호다. 가상 본도 쓴다(UE는 뺀다 — 그린 본에 이름이 없으면 까닭을 알 수 없다). 고른 본과 소켓의 이름은 Bone Names가 꺼져 있어도 번호 없이 쓴다. 카메라 뒤의 것은 쓰지 않는다. 흰 글에 검은 그림자다. 한 화면에 2,000개까지 쓰고, 넘으면 Bone Names의 글을 모두 빼고 그 까닭을 왼쪽 위에 쓴다. 고른 본과 소켓의 이름도 이 수에 들고, 넘으면 고른 이름을 모두 뺀다. 한 프레임의 선은 40만 개까지이고, 넘게 될 소켓이나 본은 통째로 빼고 같은 자리에 알린다(16.6절과 같다). 이름 글은 정적 메시의 소켓 이름과 같은 `ViewportNameLabels`가 놓는다.
 12. **미룸.** UE는 격리한 섹션이 쓰지 않는 본의 이름을 감춘다. 로드 사본에 섹션마다의 본 목록이 없어 하지 않는다.
 
 ### 시험
@@ -116,3 +118,66 @@ UE 근거는 `Runtime/Engine/Private/SkeletalDebugRendering.cpp`, `PE/AnimationE
 
 - **MXR19 미리보기 자세 덮어쓰기**(MX9d, 컴포넌트 세션): 미리보기 컴포넌트가 본 이름마다 local 변환을 덮어쓴 자세를 쓰게 한다. UE `UAnimPreviewInstance::ModifyBone`에 해당한다. 편집기 전용이고 저장하지 않는다. 덮어쓴 자세로 천과 물리도 움직여야 하므로 `PoseableMeshComponent`로 바꿔 쓰지 않는다.
 - viewport 화면 글: 렌더 쪽 `ViewportTextBox`(Strata)가 오면 본 이름도 그것으로 쓴다.
+
+## 17.7 MX9c1 — 소켓 편집
+
+UE 근거는 `SK/EditableSkeleton.cpp` 43–133·278–900행, `SK/SSkeletonTree.cpp` 490–555·817–1060·1339–1480·2307–2353행, `SK/SkeletonTreeSocketItem.cpp`, `SK/SkeletonTreeBoneItem.cpp` 455–520행(놓기)이다. 편집은 `SkeletonSocketEditing` 하나가 맡고 트리와 viewport가 함께 부른다.
+
+1. **명령.** 명령 하나가 실행 취소 하나다. 실패하면 두 에셋과 고른 것은 그대로이고 "The sockets could not be changed."를 알린다.
+
+   | 명령 | 실행 취소 글 | 하는 일 |
+   |---|---|---|
+   | Add Socket | Add Socket to Skeleton | 고른 본이나 가상 본 하나에 스켈레톤 소켓을 더하고, 고른 뒤 이름 바꾸기로 들어간다. 이름은 `{본}Socket`이다 |
+   | Rename Socket(F2, 두 번 누르기) | Rename Socket | 소켓 하나를 골랐을 때다 |
+   | Delete(Delete) | Delete Sockets | 고른 소켓을 모두 지운다. 본은 고른 채로 남는다 |
+   | Copy Selected Sockets(Ctrl+C) | — | 고른 소켓을 클립보드에 쓴다 |
+   | Paste Sockets(Ctrl+V) | Paste Sockets | 복사한 본에 붙인다. 그 본이 없으면 뿌리 본이다 |
+   | Paste Sockets To Selected Bone(Ctrl+Shift+V) | Paste Sockets | 고른 본 하나에 붙인다 |
+   | 끌어 놓기 | Re-parent Socket | 소켓 행을 본이나 가상 본 행에 놓아 부모를 바꾼다 |
+   | Alt 끌어 놓기 | Copy Socket | 놓은 본에 복제하고 복제한 것을 고른다. 지금 부모에도 놓을 수 있다 |
+   | Create Mesh Socket | Create Mesh Socket | 스켈레톤 소켓을 메시에 같은 이름으로 복사하고 고른다 |
+   | Remove Mesh Socket | Delete Sockets | 스켈레톤 소켓을 덮은 메시 소켓을 지우고 스켈레톤 소켓을 고른다 |
+   | Promote Socket To Skeleton | Promote Socket | 메시에만 있는 소켓을 스켈레톤에 복사한다. 메시 소켓은 남는다(UE와 같다) |
+
+2. **이름.** 앞뒤 빈칸은 뗀다. 빈 이름은 "Sockets must have a name!"으로, "None"은 ""None" cannot be used as a name."으로, 같은 에셋의 다른 소켓이 쓰는 이름은 "Socket name in use!"로 막는다(대소문자 무시). 두 에셋에 같은 이름이 하나씩 있는 것은 된다.
+   - 새로 짓는 이름(더하기·복제·붙여넣기)은 두 에셋 어디에도 없는 이름이다. 겹치면 `_0`, `_1` 순에서 비어 있는 첫 이름이다. UE는 더할 때 스켈레톤만 본다. 그러면 새 소켓이 같은 이름의 메시 소켓에 가려 탭과 화면에 보이지 않는다.
+   - UE의 이름 바꾸기와 부모 바꾸기는 이름으로 메시 소켓을 먼저 찾는다. 그래서 같은 이름이 둘이면 고른 것과 다른 소켓이 바뀐다. Rocks는 고른 소켓을 바꾼다.
+3. **어느 에셋인가.** 복제와 붙여넣기는 원래 소켓과 같은 쪽에 더한다. 메시에 스켈레톤이 없으면 스켈레톤 소켓은 메시에 붙인다. 소켓의 모든 값을 옮긴다(UE는 Create Mesh Socket·Promote·복제에서 `forceAlwaysAnimated`를 빠뜨린다).
+   - 부모는 그 에셋의 본이나 스켈레톤의 가상 본이다. 메시에 없는 본에 메시 소켓을 붙이지 않는다(놓기는 거절하고, 붙여넣기는 뿌리 본에 붙인다).
+4. **부모 바꾸기.** 상대 변환은 그대로다. Shift와 함께 놓으면 기준 자세에서 화면의 자리가 그대로가 되게 상대 변환을 바꾼다. 가상 본의 기준 자세는 타깃 본의 자리다. 기준 자세는 소켓이 있는 에셋의 것이다. 부모가 같으면 아무 일도 없다. 끄는 동안 놓을 수 있는 행이면 강조하고 아니면 금지 표시를 보인다. 소켓 하나씩 끈다(UE와 같다).
+   - 소켓 행의 도움말 끝에 "Hold Alt to duplicate the socket."과 "Hold Shift to keep the same absolute location on the new parent bone."을 붙인다.
+5. **클립보드.** `rocksBoneSockets` 판 번호로 시작하는 JSON이다. 소켓마다 어느 에셋의 것인지, 이름, 부모 본, 변환, `forceAlwaysAnimated`를 담는다. 수는 그대로 되돌아온다. 규칙에 맞지 않는 값을 하나라도 보면 아무것도 바꾸지 않는다. 붙인 소켓을 고른다. Paste Sockets는 본을 고르지 않아도 된다(UE는 본 하나를 골라야 켜지지만 그 본을 쓰지 않는다).
+6. **켜짐.** 고칠 에셋이 읽기 전용이면 그 명령이 꺼진다. 붙여넣기만은 클립보드의 글이 소켓 글로 시작하고 고칠 수 있는 에셋이 하나라도 있으면 켜진다. 메뉴를 그릴 때마다 글을 모두 풀지 않기 위해서다. 실행할 때 못 고치는 쪽의 소켓이 있으면 아무것도 바꾸지 않고 알린다. 두 에셋의 소켓을 함께 골랐으면 둘 다 고칠 수 있어야 한다. 스켈레톤이 없으면 Add Socket·Promote가 꺼진다. Add Socket은 소켓 거르기가 Mesh나 None이면 꺼진다(UE와 같다 — 만들어도 보이지 않는다).
+7. **메뉴.** 문맥 메뉴의 묶음 차례는 UE와 같다: "Selected Item Actions"(Delete), "Selected Bone Actions"(Copy Bone Names, Add Socket, Paste Sockets, Paste Sockets To Selected Bone), "Selected Socket Actions"(Copy Selected Sockets, Rename Socket, Remove Mesh Socket이나 Create Mesh Socket이나 Promote Socket To Skeleton). 해당하는 것을 고르지 않은 묶음은 없다. 아무것도 고르지 않았으면 Paste Sockets만 있다. 윗줄의 "+" 단추는 Add Socket을 가진 메뉴를 연다(묶음 "Create").
+   - 키는 트리와 viewport에 초점이 있을 때 듣는다. 명령은 공용 편집 명령(Delete·Copy·Paste·Rename)과 스킨 메시 편집기 명령 셋의 새 명령이다.
+8. **행.** 소켓의 이름은 칸 안에서 고친다(16.5절 2·10과 같은 부품). 고치는 동안 그 소켓이 없어지면 고치던 글을 버린다. 새로 만들거나 이름을 바꾼 소켓이 찾는 글에 걸러지면 찾는 글을 비운다.
+9. **재임포트.** 스킨 메시 재임포트는 부모가 메시의 본이 아닌 메시 소켓을 버린다. 스켈레톤의 가상 본에 붙은 소켓은 남긴다(`MeshTools`). 가상 본의 소켓을 메시에 복사할 수 있게 되므로 함께 고친다.
+
+### 시험
+
+- 편집: 명령마다 두 에셋의 값, 고른 것, 실행 취소 하나와 되돌리기. 두 에셋에 같은 이름이 있을 때. 읽기 전용 스켈레톤이나 메시. 스켈레톤이 없는 메시. 쓰기 실패.
+- 이름: 겹침과 번호, 빈칸, "None", 대소문자.
+- 부모 바꾸기: 상대 변환 유지, Shift의 기준 자세, 가상 본, 배율이 있는 본, 메시에 없는 본.
+- 클립보드: 글을 거친 같은 값, 깨진 글과 다른 판, 없는 본, 다른 메시에 붙이기.
+- 트리: 이름 바꾸기 들어가기와 거르기 비우기, 끌기의 허용과 거절, 메뉴의 묶음과 켜짐, 키.
+- 재임포트: 가상 본의 메시 소켓.
+
+## 17.8 MX9c2 — 소켓의 Details와 gizmo
+
+UE 근거는 `PE/SkeletalMeshSocketDetails.cpp`, `PE/SkeletonSelectionEditMode.cpp` 89–400·537–690행이다.
+
+1. **탭.** 오른쪽 아래 묶음의 "Details"다(2장 MXD4). 고른 것이 없으면 "Select an object to view details."를 보인다. 본을 고른 때의 내용은 MX9d에서 채운다. 스킨 메시의 배치 판을 하나 올린다.
+2. **칸.** 묶음 "Socket Parameters": Socket Name(글), Bone Name(찾을 수 있는 콤보 — 그 에셋에서 부모가 될 수 있는 본과 가상 본), Relative Location, Relative Rotation, Relative Scale, Force Always Animated다. 이름과 본은 소켓 하나를 골랐을 때만 고친다. 여럿이면 변환과 체크가 16.5절 6의 여럿 규칙을 따른다. 기본값과 다르면 되돌리기 화살표가 있다. 고칠 수 없는 에셋이면 칸이 꺼진다.
+   - 끄는 동안 두 에셋은 그대로이고 화면과 칸만 바뀐다. 놓을 때 한 번 쓴다(17.5절 5와 같은 까닭). UE는 움직일 때마다 에셋을 고친다.
+3. **미리 보기 값.** 끌기와 gizmo는 `SkeletonState`에 소켓의 임시 자리를 둔다. viewport와 Details가 그 자리를 보인다. 끄는 중에 두 에셋이 바뀌면 임시 자리를 버리고 끌기를 끝낸다.
+4. **gizmo.** 고른 것이 소켓이면 마지막에 고른 소켓 하나의 자리에 놓는다(UE도 하나다). 축은 소켓의 회전이고 좌표계는 늘 Local이다(16.7절 1과 같다). 모드는 옮기기·돌리기·크기 셋을 다 쓴다. 메시에 없는 본의 소켓이면 없다.
+   - 옮기기와 돌리기는 본의 공간으로 바꾸어 상대 변환에 적용한다. 본의 배율이 0인 축으로는 움직이지 않는다. 크기는 축마다 비를 곱하고 부호를 지킨다. UE는 끈 양을 더한다. 곱하면 소켓에 붙는 물체가 커지는 비율이 잡은 손잡이와 같다.
+   - 실행 취소 글은 "Translate Socket"·"Rotate Socket"·"Scale Socket"이다. 움직이지 않고 놓으면 기록이 없다. Alt로 옮기기 부위를 잡으면 복제를 옮긴다. 복제와 옮기기는 실행 취소 하나다(16.7절 4).
+   - 고칠 수 없는 에셋이면 보이되 잡히지 않는다. 끄는 중의 키, 초점이나 마우스를 잃을 때는 16.7절 3과 같다.
+   - 툴바의 Transform 묶음과 Q·W·E·R·Space는 16.7절 6의 길이다. 칠하는 동안에는 gizmo가 없고 명령이 꺼진다.
+
+### 시험
+
+- Details: 없음·하나·여럿·섞인 값, 이름과 본을 고칠 때의 거절, 끌기와 확정, 밖에서 바뀐 값, 읽기 전용.
+- gizmo: 세 모드의 값과 실행 취소 하나, 배율과 회전이 있는 본, Alt 복제, 끄는 중의 문서 바뀜, 칠하기 중.
+- self-test 캡처: `SkeletalMeshSocketGizmo.ppm`.

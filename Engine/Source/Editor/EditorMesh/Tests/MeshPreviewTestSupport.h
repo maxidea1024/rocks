@@ -189,11 +189,12 @@ struct InspectorDetails {
 };
 
 // 창 하나다. inspector가 없으면 세부는 빈 요소다. commands가 없으면 viewport 명령도 없다. notices는
-// 알림을 받을 창이다.
+// 알림을 받을 창이다. menus가 없으면 viewport에 툴바가 없다.
 struct PreviewWindow {
     PreviewWindow(Scene& scene, MeshEditorKind kind, editor::PreviewWorldHost* worlds,
                   editor::EditorCommands* commands = nullptr, InspectorDetails* inspector = nullptr,
-                  editor::AssetEditorWindow* notices = nullptr) noexcept
+                  editor::AssetEditorWindow* notices = nullptr,
+                  editor::MenuRegistry* menus = nullptr) noexcept
         : extensions(scene.allocator) {
         auto details = extensions.RegisterAssetDetails(
             inspector != nullptr ? inspector->Extension() : EmptyDetails(scene.allocator));
@@ -213,6 +214,7 @@ struct PreviewWindow {
         args.details.assets = &scene.assets.session;
         args.preview.worlds = worlds;
         args.preview.commands = commands;
+        args.preview.menus = menus;
         args.window = notices;
         if (made.Value()->Build({.kind = kind, .editor = &args, .extensions = &extensions})) {
             window = Move(made.Value());
@@ -234,6 +236,26 @@ struct PreviewWindow {
     SharedPtr<MeshEditorWindow> window;
 };
 
+// 미리보기 world의 스킨 메시 하나에 로드 사본 shared를 넣는다.
+inline bool GiveSkinnedMesh(World& world,
+                            const SharedPtr<const SkinnedMeshShared>& shared) noexcept {
+    uint32 given = 0;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        auto component =
+            world.With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& value) noexcept {
+                return value.SkeletalMeshComponentHandle();
+            });
+        if (component) {
+            CHECK(world.With<SkeletalMeshComponent>(
+                component.Value(), [&](SkeletalMeshComponent& value) noexcept {
+                    return value.ApplyLoadedSkinnedMesh(value.GetSkinnedAsset().asset, shared);
+                }));
+            ++given;
+        }
+    });
+    return given == 1;
+}
+
 // 스킨 메시 미리보기에 LOD가 count개인 로드 사본을 넣는다(본 없음 — LOD 고르기만 본다).
 inline bool GiveSkinnedLods(World& world, Allocator& allocator, uint32 count,
                             int32 minimumLod = 0) noexcept {
@@ -252,22 +274,7 @@ inline bool GiveSkinnedLods(World& world, Allocator& allocator, uint32 count,
         }
     }
 
-    const SharedPtr<const SkinnedMeshShared> shared(Move(made.Value()));
-    uint32 given = 0;
-    world.ForEachActor([&](ObjectHandle actor) noexcept {
-        auto component =
-            world.With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& value) noexcept {
-                return value.SkeletalMeshComponentHandle();
-            });
-        if (component) {
-            CHECK(world.With<SkeletalMeshComponent>(
-                component.Value(), [&](SkeletalMeshComponent& value) noexcept {
-                    return value.ApplyLoadedSkinnedMesh(value.GetSkinnedAsset().asset, shared);
-                }));
-            ++given;
-        }
-    });
-    return given == 1;
+    return GiveSkinnedMesh(world, SharedPtr<const SkinnedMeshShared>(Move(made.Value())));
 }
 
 } // namespace mesh_preview_test

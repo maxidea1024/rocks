@@ -310,8 +310,9 @@ Optional<Transform> SkeletonSocketPose(const SkeletonModel& model, const Skeleto
         return local;
     }
 
+    // 지금 LOD가 자세를 구하지 않는 본은 본도 그리지 않는다.
     const uint32 joint = pose.Find(model.Items()[socket.parent].ref);
-    if (joint == NoSkeletonJoint) {
+    if (joint == NoSkeletonJoint || !pose.Joints()[joint].evaluated) {
         return {};
     }
 
@@ -352,9 +353,7 @@ Result<void> DrawSkeletonSockets(const SkeletonModel& model, const SkeletonPose&
                 ? Vec3d::Zero()
                 : pose.Transforms()[pose.Find(items[socket.parent].ref)].translation;
         Result<void> added = pen.Line(parent, place.Value().translation, color, 0);
-        const bool shows =
-            axes == LocalAxesMode::All || (axes == LocalAxesMode::Selected && selected);
-        if (added && shows) {
+        if (added && (axes == LocalAxesMode::All || selected)) {
             added = pen.Diamond(place.Value(), color, FirstSkeletonSocketElement + item);
             if (added) {
                 added = pen.Axes(place.Value(), SocketAxisLength, SocketAxisColors, 0);

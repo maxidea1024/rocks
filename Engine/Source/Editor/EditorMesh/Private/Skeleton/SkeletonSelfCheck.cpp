@@ -131,15 +131,22 @@ bool CheckSkeletalMeshView(MeshEditorWindow& window,
     tool->SetSocketsShown(false);
     tool->SetBoneNamesShown(false);
 
-    // 고른 본만 그리므로 하나를 고르고 그 구를 누른다. 빈 곳을 누른 것이면 고른 것이 없어진다.
+    // 하나를 고르고 그 구를 누른다. 어느 보기든 고른 본은 그린다. 빈 곳을 누른 것이면 고른 것이
+    // 없어진다. 사용자가 본을 그리지 않는 보기를 저장해 두었으면 누를 것이 없다.
     const SkeletonItemRef bone = tool->Pose().Joints()[0].ref;
     const Transform place = tool->Pose().Transforms()[0];
     const Vec3d edge =
         place.translation + place.rotation.RotateVector(Vec3d::UnitX()) * tool->BoneSize().Value();
-    Expect(selection.SelectOne(bone).IsOk() && DrawViewportScene(context) &&
-               ClickViewportAt(viewport, edge, context) && selection.Items().Size() == 1 &&
-               selection.IsSelected(bone),
-           "a click selects the bone", passed);
+    if (tool->Options().boneDrawMode == BoneDrawMode::None) {
+        Log::Info(LogEditorMesh, "Skeleton self check: the saved settings hide the bones; the "
+                                 "click on a bone is not checked");
+    } else {
+        Expect(selection.SelectOne(bone).IsOk() && DrawViewportScene(context) &&
+                   ClickViewportAt(viewport, edge, context) && selection.Items().Size() == 1 &&
+                   selection.IsSelected(bone),
+               "a click selects the bone", passed);
+    }
+
     selection.Clear();
 
     // 툴바는 viewport 안에 있다.

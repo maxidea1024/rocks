@@ -120,10 +120,11 @@ struct SectionRenderer {
 
 // 창 하나를 화면에 놓고 viewport를 누르는 시험대다.
 struct SectionBench {
-    // details를 주면 진짜 Inspector 세부가 있는 창이다. notices는 알림을 받을 창이다.
+    // details를 주면 진짜 Inspector 세부가 있는 창이다. notices는 알림을 받을 창이다. menus를 주면
+    // viewport에 툴바가 있다.
     SectionBench(Scene& owner, MeshEditorKind kind, PreviewWorlds& worlds,
-                 InspectorDetails* details = nullptr,
-                 editor::AssetEditorWindow* notices = nullptr) noexcept
+                 InspectorDetails* details = nullptr, editor::AssetEditorWindow* notices = nullptr,
+                 editor::MenuRegistry* menus = nullptr) noexcept
         : scene(owner), commands(owner.allocator), set(owner.allocator), app(owner.allocator) {
         auto root = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
         if (!root || !editor::DefineEditorViewportCommands(set)) {
@@ -137,7 +138,7 @@ struct SectionBench {
 
         token = Move(registered.Value());
         auto made = UniquePtr<PreviewWindow>::TryMake(scene.allocator, scene, kind, &worlds,
-                                                      &commands, details, notices);
+                                                      &commands, details, notices, menus);
         if (!made || !made.Value()->window) {
             return;
         }

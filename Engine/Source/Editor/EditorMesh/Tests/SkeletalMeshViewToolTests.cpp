@@ -58,6 +58,10 @@ public:
         ++losses;
     }
 
+    void OnOtherButtonDown(editor::EditorViewportButton) noexcept override {
+        ++others;
+    }
+
     void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
         ++hovers;
     }
@@ -77,6 +81,7 @@ public:
     uint32 drags = 0;
     uint32 ups = 0;
     uint32 losses = 0;
+    uint32 others = 0;
     uint32 hovers = 0;
     uint32 marquees = 0;
     uint32 focusLosses = 0;
@@ -181,6 +186,11 @@ TEST(SkeletalMeshViewTool_ClickSelects) {
     CHECK(bench.Picked(virtualHand) && !preview.HighlightedSection().HasValue());
     CHECK(bench.Viewport().ContextMenu() == nullptr);
 
+    // Ctrl은 빗나가도 아무것도 지우지 않는다.
+    preview.HighlightSection(MeshSectionRef{.lod = 0, .section = 0});
+    REQUIRE(bench.Pick(0, input::MouseButton::Left, true));
+    CHECK(bench.Picked(virtualHand) && preview.HighlightedSection().HasValue());
+
     // 빈 곳은 모두 놓는다.
     REQUIRE(bench.Pick(0));
     CHECK(bench.Picked({}));
@@ -214,6 +224,17 @@ TEST(SkeletalMeshViewTool_LateAnswer) {
     CHECK(bench.Picked(root));
 }
 
+// 누른 뒤 답이 오기 전에 칠하기를 켰으면 고르지 않는다.
+TEST(SkeletalMeshViewTool_PaintBeforeAnswer) {
+    CountingPaint paint;
+    ViewBench bench(nullptr, &paint);
+    REQUIRE(bench.ready && bench.Draw());
+    bench.Click();
+    paint.painting = true;
+    REQUIRE(bench.Answer(SkeletonJointElement(SpineJoint)));
+    CHECK(bench.Picked({}));
+}
+
 // 소켓은 켜야 보인다. 마름모만 클릭을 받고, Skeleton 탭의 거르기를 따른다. 고른 소켓의 이름은
 // 보기를 꺼도 남는다.
 TEST(SkeletalMeshViewTool_Sockets) {
@@ -239,9 +260,17 @@ TEST(SkeletalMeshViewTool_Sockets) {
     CHECK(bench.Draw() && bench.LinesOf(back) == 0u && bench.Names("Back", {}));
     bench.State().SetSocketFilter(SkeletonSocketFilter::None);
     CHECK(bench.Draw() && bench.Tool().Overlay()->Names().IsEmpty());
+
+    // 지금 LOD가 자세를 구하지 않는 본의 소켓도 감춘다.
+    bench.Tool().SetSocketsShown(true);
+    bench.State().SetSocketFilter(SkeletonSocketFilter::All);
+    REQUIRE(bench.Draw() && bench.LinesOf(back) == SocketLines);
+    bench.pose.joints[SpineJoint].evaluated = false;
+    CHECK(bench.Draw() && bench.LinesOf(back) == 0u && bench.LinesOf(meshGrip) == SocketLines);
 }
 
-// 사각형은 닿은 본을 모두 고르고 앞에 고른 것과 섹션 강조를 지운다. 그리지 않은 본도 든다.
+// 사각형은 닿은 본을 모두 고르고 앞에 고른 것과 섹션 강조를 지운다. 그리지 않은 본도 든다. 닿은
+// 본이 없으면 그대로 둔다.
 TEST(SkeletalMeshViewTool_Marquee) {
     ViewBench bench;
     REQUIRE(bench.ready);
@@ -260,8 +289,9 @@ TEST(SkeletalMeshViewTool_Marquee) {
     const SkeletonItemRef expected[] = {bench.Bone("spine"), bench.Bone("hand")};
     CHECK(bench.Picked(expected) && !bench.screen->State().HighlightedSection().HasValue());
 
+    bench.screen->State().HighlightSection(MeshSectionRef{.lod = 0, .section = 0});
     bench.Tool().OnMarquee(around(Vec3d(0.0, 100.0, 0.0), 10));
-    CHECK(bench.Picked({}));
+    CHECK(bench.Picked(expected) && bench.screen->State().HighlightedSection().HasValue());
 }
 
 // F는 고른 본과 소켓을 맞춘다. 맞출 것이 없으면 메시에 맡긴다.
@@ -275,6 +305,16 @@ TEST(SkeletalMeshViewTool_Focus) {
     const Vec3d center = bench.Viewport().View().Navigation().Camera().ortho.location;
     CHECK(math::Abs(center.x - 200.0) < 1.0 && math::Abs(center.y) < 1.0);
 
+    // 여럿이면 모두 담는 상자다. 소켓 "Back"은 spine에 있다.
+    Array<SkeletonItemRef> both(bench.assets.scene.allocator);
+    REQUIRE(both.TryPushBack(bench.Bone("root")) &&
+            both.TryPushBack(bench.assets.Ref(SkeletonItemKind::SkeletonSocket, "Back")));
+    bench.Selection().Select(Move(both));
+    REQUIRE(bench.Tool().Focus());
+    const Vec3d middle = bench.Viewport().View().Navigation().Camera().ortho.location;
+    CHECK(math::Abs(middle.x - 50.0) < 1.0 && math::Abs(middle.y) < 1.0);
+
+    REQUIRE(bench.Selection().SelectOne(bench.Bone("hand")));
     bench.pose.joints[HandJoint].evaluated = false;
     CHECK(!bench.Tool().Focus());
 }
@@ -336,7 +376,20 @@ TEST(SkeletalMeshViewTool_TooMany) {
     CHECK(skips(SkeletalMeshLayer::BoneNames) && bench.Lines() > 0u);
     CHECK(bench.Tool().Overlay()->Names().Size() == 1u && bench.Names("spine", {}));
 
+    // 고른 이름도 같은 수에서 멈춘다.
     bench.Tool().SetBoneNamesShown(false);
+    Array<SkeletonItemRef> all(bench.assets.scene.allocator);
+    for (const JointSpec& joint : bench.pose.joints) {
+        const SkeletonItemKind kind =
+            joint.isVirtual ? SkeletonItemKind::VirtualBone : SkeletonItemKind::Bone;
+        REQUIRE(all.TryPushBack({.kind = kind, .name = joint.name}));
+    }
+
+    bench.Selection().Select(Move(all));
+    CHECK(bench.Draw() && skips(SkeletalMeshLayer::BoneNames) &&
+          bench.Tool().Overlay()->Names().IsEmpty());
+    REQUIRE(bench.Selection().SelectOne(bench.Bone("spine")));
+
     REQUIRE(grow(editor::SkeletalMeshMaxLines / editor::BoneSphereLines) && bench.Draw());
     CHECK(skips(SkeletalMeshLayer::Bones) && bench.Lines() == 0u);
     bench.Tool().SetBoneDrawMode(BoneDrawMode::Selected);
@@ -397,6 +450,15 @@ TEST(SkeletalMeshViewTool_BoneSizeReadOnly) {
     CHECK(!size.CanEdit());
     size.Commit(3.0);
     CHECK(size.Value() == 1.0 && bench.assets.scene.bodyDoc->History().UndoCount() == records);
+
+    // 읽기 전용 문서도 같다.
+    ViewBench locked;
+    REQUIRE(locked.ready);
+    locked.assets.scene.bodyDoc->SetReadOnly(true);
+    CHECK(!locked.Tool().BoneSize().CanEdit());
+    locked.Tool().BoneSize().Commit(3.0);
+    CHECK(locked.Tool().BoneSize().Value() == 1.0);
+    locked.assets.scene.bodyDoc->SetReadOnly(false);
 }
 
 // 칠하는 동안에는 그리기와 입력이 모두 칠하기 도구의 것이다. 키와 포인터의 자리는 늘 준다.
@@ -422,6 +484,10 @@ TEST(SkeletalMeshViewTool_HostsPaint) {
     CHECK(tool.OnKey(key) && tool.OnLeftDown({}));
     tool.OnLeftDrag({});
     tool.OnLeftUp({});
+    tool.OnOtherButtonDown(editor::EditorViewportButton::Right);
+    const uint32 losses = paint.losses;
+    tool.OnLeftLost();
+    CHECK(paint.others == 1u && paint.losses == losses + 1u);
     tool.OnMarquee({.start = {0, 0}, .end = {2000, 2000}, .orthographic = true});
     const uint32 focusLosses = paint.focusLosses;
     tool.OnViewFocusLost();

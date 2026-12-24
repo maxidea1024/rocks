@@ -198,8 +198,13 @@ void StaticMeshOverlay::SetSockets(Span<const ViewportNameLabel> sockets, NamePo
         const Result<void> added =
             made ? TryAddChild(made.Value()) : Result<void>::Failure(made.Error());
         if (!added) {
-            Log::Warning(LogEditorMesh, "The socket names could not be shown ({Error})",
-                         ErrorCodeName(added.Error()));
+            // 그릴 때마다 다시 해 보므로 처음만 알린다.
+            if (!socketsFailed_) {
+                Log::Warning(LogEditorMesh, "The socket names could not be shown ({Error})",
+                             ErrorCodeName(added.Error()));
+            }
+
+            socketsFailed_ = true;
             return;
         }
 

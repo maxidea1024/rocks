@@ -329,6 +329,9 @@ TEST(SkeletonDraw_Sockets) {
     REQUIRE(draw(LocalAxesMode::Selected, SkeletonSocketFilter::Active));
     CHECK(bench.Lines().Size() == 17u &&
           bench.Count(editor::FirstSkeletonSocketElement + meshGrip, orange) == 12u);
+    // 고른 소켓은 로컬 축을 끈 보기에서도 누를 수 있다.
+    REQUIRE(draw(LocalAxesMode::None, SkeletonSocketFilter::Active));
+    CHECK(bench.Lines().Size() == 17u);
     REQUIRE(draw(LocalAxesMode::None, SkeletonSocketFilter::None));
     CHECK(bench.Lines().IsEmpty());
 }

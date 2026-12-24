@@ -8,8 +8,13 @@
 #include "../Private/Viewport/ViewportSelfCheck.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <EditorViewport/EditorViewportToolbar.h>
 #include <TestSupport/Test.h>
+#include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/KeyChord.h>
 #include <UiFramework/Application/Commands.h>
@@ -85,15 +90,61 @@ ui::MenuRow* RowOf(ui::Element* panel, StringView label, usize skip = 0) noexcep
     return nullptr;
 }
 
-// 창의 명령 목록까지 있는 시험대다.
-struct CommandBench : ViewBench {
-    explicit CommandBench(PaintRig* rig = nullptr) noexcept
-        : ViewBench(rig), shortcuts(assets.scene.allocator) {
-        if (!ready) {
+// 미리보기 툴바의 메뉴다: EditorViewport 모듈의 View 묶음과, Show 단추를 찾는 기준인 LOD 콤보다.
+struct PreviewToolBarMenus {
+    PreviewToolBarMenus() noexcept : menus(allocator) {
+        auto made = menus.CreateOwner("Host");
+        if (!made) {
             return;
         }
 
+        owner = Move(made.Value());
+        ready = menus
+                    .RegisterMenu(owner, editor::EditorPreviewToolbarMenuName,
+                                  {.kind = editor::MenuKind::ToolBar})
+                    .IsOk() &&
+                menus
+                    .AddDynamicSection(owner, editor::EditorPreviewToolbarMenuName,
+                                       {.name = editor::EditorPreviewToolbarViewSection},
+                                       {.toolBar = editor::ToolBarDynamicFill::CreateLambda(
+                                            [this](ui::ToolBarBuilder& bar,
+                                                   const editor::MenuFillContext& fill) noexcept {
+                                                return Fill(bar, fill);
+                                            })})
+                    .IsOk();
+    }
+
+    Result<void> Fill(ui::ToolBarBuilder& bar, const editor::MenuFillContext& fill) noexcept {
+        const auto* context = fill.Find<editor::EditorPreviewViewportContext>();
+        if (context == nullptr || context->viewport == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        bar.BeginSection(editor::EditorPreviewToolbarViewSection);
+        auto added = editor::AppendEditorViewportViewCombos(bar, allocator,
+                                                            context->viewport->ToolbarTarget());
+        bar.AddComboButton(Text(Invariant("LOD Auto")), {},
+                           ui::MenuFill::CreateLambda(
+                               [](ui::MenuBuilder&) noexcept { return Result<void>::Success(); }));
+        return added;
+    }
+
+    SystemAllocator allocator;
+    editor::MenuRegistry menus;
+    editor::MenuOwnerToken owner;
+    bool ready = false;
+};
+
+// 창의 명령 목록과 viewport 툴바까지 있는 시험대다.
+struct CommandBench : PreviewToolBarMenus, ViewBench {
+    explicit CommandBench(PaintRig* rig = nullptr) noexcept
+        : ViewBench(rig, nullptr, true, &menus), shortcuts(assets.scene.allocator) {
+        const bool opened = PreviewToolBarMenus::ready && ViewBench::ready;
         ready = false;
+        if (!opened) {
+            return;
+        }
+
         Allocator& allocator = assets.scene.allocator;
         auto made = SharedPtr<ui::CommandSet>::TryMake(allocator, allocator);
         if (!made || !editor::DefineMeshEditorCommands(MeshEditorKind::Skeletal, *made.Value())) {
@@ -128,9 +179,16 @@ struct CommandBench : ViewBench {
         return opened ? bones : nullptr;
     }
 
+    // 연 Bones 메뉴의 본 크기 칸이다.
+    ui::SpinBox* OpenBoneSize() noexcept {
+        const ui::MenuRow* const bones = OpenBones();
+        return bones != nullptr ? FindIn<ui::SpinBox>(bones->MenuContent()) : nullptr;
+    }
+
     ui::BindingManager shortcuts;
     SharedPtr<ui::CommandSet> commands;
     SharedPtr<ui::CommandList> list;
+    bool ready = false;
 };
 
 } // namespace
@@ -240,6 +298,37 @@ TEST(SkeletalMeshViewCommands_BonesMenu) {
     CHECK(bench.Tool().BoneSize().Value() == 1.0);
 }
 
+// 칸에서 확정한 값은 메시에만 남는다. 화면은 실행 취소를 따라가고, 쓰지 못한 값은 칸에도 남지
+// 않는다.
+TEST(SkeletalMeshViewCommands_BoneSizeFollowsUndo) {
+    CommandBench bench;
+    REQUIRE(bench.ready);
+    ui::SpinBox* const spin = bench.OpenBoneSize();
+    REQUIRE(spin != nullptr);
+    const editor::BoneDrawSize& size = bench.Tool().BoneSize();
+    ui::Application& app = bench.screen->app;
+    const auto press = [&](input::Key key) noexcept {
+        return app.RouteKey(SectionTestUser, input::InputEvent::KeyDown(key)).IsOk() &&
+               app.RouteKey(SectionTestUser, input::InputEvent::KeyUp(key)).IsOk();
+    };
+    const SharedPtr<ui::Element> box = spin->Parent()->FindChild(spin);
+    REQUIRE(box && app.SetFocus(SectionTestUser, box, ui::FocusCause::Navigation));
+    // 화살표 한 번이다.
+    REQUIRE(press(input::Key::Up));
+    const double stepped = size.Value();
+    CHECK(stepped > 1.0 && spin->Value() == stepped);
+    REQUIRE(bench.assets.Undo());
+    CHECK(size.Value() == 1.0);
+    REQUIRE(bench.assets.Redo());
+    CHECK(size.Value() == stepped);
+
+    // 고칠 수 없게 된 메시에는 쓰지 못한다.
+    bench.assets.scene.bodyDoc->SetReadOnly(true);
+    REQUIRE(press(input::Key::Up));
+    CHECK(size.Value() == stepped && spin->Value() == stepped);
+    bench.assets.scene.bodyDoc->SetReadOnly(false);
+}
+
 // 메시를 고칠 수 없으면 본 크기 칸이 꺼진다.
 TEST(SkeletalMeshViewCommands_BoneSizeDisabled) {
     CommandBench bench;
@@ -248,9 +337,7 @@ TEST(SkeletalMeshViewCommands_BoneSizeDisabled) {
     auto args = bench.Args();
     args.packages = nullptr;
     REQUIRE(bench.Tool().Start(Move(args)));
-    ui::MenuRow* const bones = bench.OpenBones();
-    REQUIRE(bones != nullptr);
-    const auto* const spin = FindIn<ui::SpinBox>(bones->MenuContent());
+    const ui::SpinBox* const spin = bench.OpenBoneSize();
     REQUIRE(spin != nullptr);
     CHECK(!spin->IsEnabled());
 }

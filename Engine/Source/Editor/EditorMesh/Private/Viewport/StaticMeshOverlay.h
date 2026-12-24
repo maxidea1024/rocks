@@ -142,6 +142,7 @@ private:
     Array<SharedPtr<ui::TextLabel>> lineLabels_;
     // 처음 보일 때 만든다.
     SharedPtr<ViewportNameLabels> sockets_;
+    bool socketsFailed_ = false;
     SharedPtr<StaticMeshUvBox> uvBox_;
     bool uvShown_ = false;
     Vec2 uvOrigin_{};

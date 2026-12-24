@@ -87,10 +87,11 @@ private:
 
 // SkeletonScene의 Body 메시 창에 시험 자세를 읽는 도구를 건 시험대다. 관절은 root (0, 0), spine
 // (100, 0), hand (200, 0), 가상 본 "VB hand" (200, 50)이다. 카메라는 위에서 똑바로 내려다보는
-// 직교이고 한 픽셀이 1 cm다. rig가 있으면 보기 옵션이 그 설정을 고친다.
+// 직교이고 한 픽셀이 1 cm다. rig가 있으면 보기 옵션이 그 설정을 고친다. menus가 있으면 viewport에
+// 툴바가 있다.
 struct ViewBench {
     explicit ViewBench(PaintRig* rig = nullptr, editor::EditorPreviewViewportTool* paint = nullptr,
-                       bool canEditMesh = true) noexcept
+                       bool canEditMesh = true, editor::MenuRegistry* menus = nullptr) noexcept
         : pose(assets.scene.allocator), out(assets.scene.allocator), paint_(paint),
           canEditMesh_(canEditMesh) {
         Scene& scene = assets.scene;
@@ -98,8 +99,8 @@ struct ViewBench {
             return;
         }
 
-        auto made = UniquePtr<SectionBench>::TryMake(scene.allocator, scene,
-                                                     MeshEditorKind::Skeletal, worlds);
+        auto made = UniquePtr<SectionBench>::TryMake(
+            scene.allocator, scene, MeshEditorKind::Skeletal, worlds, nullptr, nullptr, menus);
         if (!made || !made.Value()->ready) {
             return;
         }

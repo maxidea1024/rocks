@@ -327,15 +327,24 @@ Result<void> SkeletalMeshViewTool::CollectNames(const EditorViewportProjection& 
         }
     }
 
+    const usize numberedCount = labels_.Size();
     for (const SkeletonItemRef& ref : args_.state->Selection().Items()) {
         const Optional<Vec3d> place = PlaceOf(ref);
         const uint32 joint = pose_.Find(ref);
         // 위에서 번호와 함께 쓴 본이다.
         const bool written = numbered && joint != NoSkeletonJoint && drawn_[joint];
-        if (place.HasValue() && !written) {
-            if (auto added = add(ref.name, {}, place.Value()); !added) {
-                return added;
-            }
+        if (!place.HasValue() || written) {
+            continue;
+        }
+
+        if (labels_.Size() >= SkeletalMeshMaxBoneNames) {
+            // 일부만 쓰면 무엇이 빠졌는지 알 수 없으므로 고른 이름을 모두 뺀다.
+            skipped |= LayerBit(SkeletalMeshLayer::BoneNames);
+            return labels_.TryRemoveAt(numberedCount, labels_.Size() - numberedCount);
+        }
+
+        if (auto added = add(ref.name, {}, place.Value()); !added) {
+            return added;
         }
     }
 
@@ -395,10 +404,16 @@ bool SkeletalMeshViewTool::OnPick(const EditorPreviewPick& pick) noexcept {
     }
 
     SkeletonSelection& selection = args_.state->Selection();
+    const bool toggles =
+        pick.click.button == EditorViewportButton::Left && pick.click.pointer.modifiers.control;
     const uint32 element = NearestPickedElement(pick.result, pick.point);
     if (element == 0) {
-        selection.Clear();
-        return false;
+        // Ctrl은 더하고 빼기만 하므로 빗나가도 고른 것을 지우지 않는다.
+        if (!toggles) {
+            selection.Clear();
+        }
+
+        return toggles;
     }
 
     const Optional<SkeletonItemRef> item = ItemOf(element);
@@ -406,8 +421,6 @@ bool SkeletalMeshViewTool::OnPick(const EditorPreviewPick& pick) noexcept {
         return true;
     }
 
-    const bool toggles =
-        pick.click.button == EditorViewportButton::Left && pick.click.pointer.modifiers.control;
     if (!toggles) {
         args_.preview->ClearHighlight();
     }
@@ -459,8 +472,11 @@ void SkeletalMeshViewTool::OnMarquee(const EditorViewportMarquee& marquee) noexc
         return;
     }
 
-    args_.preview->ClearHighlight();
-    selection.Select(Move(next));
+    // 닿은 본이 없으면 그대로 둔다(UE FrustumSelect).
+    if (!next.IsEmpty()) {
+        args_.preview->ClearHighlight();
+        selection.Select(Move(next));
+    }
 }
 
 void SkeletalMeshViewTool::WarnPick(ErrorCode error) const noexcept {

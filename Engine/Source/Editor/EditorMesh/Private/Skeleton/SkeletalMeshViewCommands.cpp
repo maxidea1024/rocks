@@ -238,15 +238,27 @@ Result<SharedPtr<ui::SpinBox>> MakeBoneSizeSpin(Allocator& allocator,
         return SpinResult::Failure(ready.Error());
     }
 
-    spin.SetOnChanged(Delegate<void(double)>::CreateLambda([weak](double value) noexcept {
-        if (SkeletalMeshViewTool* const shown = ToolOf(weak)) {
+    // 두 콜백은 칸의 것이라 칸보다 오래 살지 않는다.
+    ui::SpinBox* const box = &spin;
+    spin.SetOnChanged(Delegate<void(double)>::CreateLambda([weak, box](double value) noexcept {
+        // 칸은 확정한 값도 확정 알림 뒤에 다시 알린다. 끄는 동안의 값만 미리 보인다.
+        SkeletalMeshViewTool* const shown = ToolOf(weak);
+        if (shown != nullptr && box->IsDragging()) {
             shown->BoneSize().Preview(value);
         }
     }));
     spin.SetOnCommitted(Delegate<void(double, ui::SpinCommitReason)>::CreateLambda(
-        [weak](double value, ui::SpinCommitReason) noexcept {
-            if (SkeletalMeshViewTool* const shown = ToolOf(weak)) {
-                shown->BoneSize().Commit(value);
+        [weak, box](double value, ui::SpinCommitReason) noexcept {
+            SkeletalMeshViewTool* const shown = ToolOf(weak);
+            if (shown == nullptr) {
+                return;
+            }
+
+            shown->BoneSize().Commit(value);
+            // 쓰지 못했으면 칸도 메시의 값으로 돌아간다(메시의 값은 float다).
+            const double kept = shown->BoneSize().Value();
+            if (static_cast<float>(value) != static_cast<float>(kept)) {
+                (void)box->SetValue(kept);
             }
         }));
     spin.SetEnabled(tool.BoneSize().CanEdit());
@@ -261,7 +273,7 @@ Result<void> FillBonesMenu(ui::MenuBuilder& menu, const ui::CommandList& command
         return Result<void>::Success();
     }
 
-    // 앞 메뉴가 끄는 중에 닫혔으면 그 값이 남아 있다.
+    // 새 칸은 메시의 값에서 시작한다.
     tool->BoneSize().CancelPreview();
     auto size = MakeBoneSizeSpin(window->GetAllocator(), weak, *tool);
     if (!size) {
