@@ -151,10 +151,17 @@ public:
     Result<float> BlendRootMotion(const SkeletalMeshComponent& owner, const SkinnedMeshShared& mesh,
                                   RootMotionAccumulator& motion) noexcept;
 
+    // EvaluateLayers를 준비하고, 재생이 바탕을 모두 가려 바탕을 계산하지 않아도 되는지 돌려준다.
+    // 참이면 EvaluateLayers는 local과 curves의 앞선 내용을 쓰지 않는다. 오류: 할당 실패.
+    //
+    // 계약: mesh는 지금 메시 사본이다.
+    Result<bool> PrepareLayers(const SkeletalMeshComponent& owner,
+                               const SkinnedMeshShared& mesh) noexcept;
     // 진행 중인 재생을 슬롯 레이어 순서로 local과 curves에 덮는다(7.2절). 오류: 할당 실패. 그때
     // local과 curves는 끝난 레이어까지의 결과다.
     //
-    // 계약: mesh는 지금 메시 사본이고 local의 길이는 그 본 수다.
+    // 계약: 바로 앞에서 PrepareLayers가 성공했다. mesh는 지금 메시 사본이고 local의 길이는 그 본
+    // 수다.
     Result<void> EvaluateLayers(const SkeletalMeshComponent& owner, const SkinnedMeshShared& mesh,
                                 const RequiredBones& required, Span<Transform3f> local,
                                 CurveSet& curves) noexcept;

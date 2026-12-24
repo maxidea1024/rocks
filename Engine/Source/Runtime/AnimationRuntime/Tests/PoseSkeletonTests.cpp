@@ -497,6 +497,41 @@ TEST(RequiredBones_BoneChains) {
     CHECK(required.Evaluate().Size() == 8);
 }
 
+// 표시한 본만 남긴다. 용량이 충분하면 할당하지 않고, 표시가 없으면 빈 목록이다.
+TEST(RequiredBones_Filter) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    HumanAssets assets(fixture);
+    REQUIRE(assets.ready);
+    PoseSkeleton bones(fixture.allocator);
+    PoseSkeletonReport report(fixture.allocator);
+    REQUIRE(BuildPoseSkeleton(assets.mesh, assets.skeleton, bones, report));
+    const uint16 all[] = {2, 3, 4};
+    RequiredBones source(fixture.allocator);
+    REQUIRE(BuildBoneChains(bones, all, source));
+    Array<uint8> marks(fixture.allocator);
+    REQUIRE(marks.TryResize(bones.BoneCount()));
+    for (uint8& mark : marks) {
+        mark = 0;
+    }
+
+    // 5번은 source에 없으므로 표시해도 들어가지 않는다.
+    for (const uint16 bone : {0, 1, 2, 5}) {
+        marks[bone] = bone < marks.Size() ? 1 : 0;
+    }
+
+    RequiredBones kept(fixture.allocator);
+    REQUIRE(FilterRequiredBones(source, marks.View(), kept));
+    CHECK(SameList(kept.Evaluate(), {0, 1, 2}) && SameList(kept.Component(), {0, 1, 2}));
+    CHECK(kept.Contains(2) && !kept.Contains(3));
+    for (uint8& mark : marks) {
+        mark = 0;
+    }
+
+    REQUIRE(FilterRequiredBones(source, marks.View(), kept));
+    CHECK(kept.Evaluate().IsEmpty() && kept.Component().IsEmpty());
+}
+
 // 범위 밖 번호는 네 입력 어디서든 InvalidArgument이고 out은 그대로다.
 TEST(RequiredBones_OutOfRange) {
     Fixture fixture;

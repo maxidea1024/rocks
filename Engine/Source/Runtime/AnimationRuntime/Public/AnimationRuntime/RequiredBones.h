@@ -44,6 +44,21 @@ ROCKS_ANIMATIONRUNTIME_API Result<void> BuildBoneChains(const PoseSkeleton& skel
                                                         Span<const uint16> bones,
                                                         RequiredBones& out) noexcept;
 
+// source의 평가 목록에서 marks가 0이 아닌 본만 남긴 목록을 out에 만든다(3.4절). 본 일부만 덮는
+// pose를 계산할 때 쓴다. Evaluate와 Component가 같다. out의 용량이 충분하면 할당하지 않는다.
+//
+// 사용 예:
+//   if (auto kept = FilterRequiredBones(required, armMarks.View(), armBones); !kept) {
+//       return kept;
+//   }
+//
+// 오류: 할당 실패. 그때 out은 그대로다.
+// 계약(ROCKS_ASSERT): marks는 메시 본마다 하나이고 표시한 본의 조상도 표시돼 있다. 가상 본이면 그
+// 대상도 표시돼 있다. source와 out은 다른 객체다.
+ROCKS_ANIMATIONRUNTIME_API Result<void> FilterRequiredBones(const RequiredBones& source,
+                                                            Span<const uint8> marks,
+                                                            RequiredBones& out) noexcept;
+
 // 한 LOD에서 계산할 본 목록 둘이다(Docs/Design/AnimationRuntime 3.4절, UE ComputeRequiredBones의
 // RequiredBones·FillComponentSpaceTransformsRequiredBones). 두 목록 모두 오름차순·중복 없음이고
 // 부모를 포함하므로 부모가 늘 앞이다.
@@ -75,6 +90,9 @@ private:
     friend ROCKS_ANIMATIONRUNTIME_API Result<void> BuildBoneChains(const PoseSkeleton& skeleton,
                                                                    Span<const uint16> bones,
                                                                    RequiredBones& out) noexcept;
+    friend ROCKS_ANIMATIONRUNTIME_API Result<void> FilterRequiredBones(const RequiredBones& source,
+                                                                       Span<const uint8> marks,
+                                                                       RequiredBones& out) noexcept;
 
     Array<uint16> evaluate_;
     Array<uint16> component_;

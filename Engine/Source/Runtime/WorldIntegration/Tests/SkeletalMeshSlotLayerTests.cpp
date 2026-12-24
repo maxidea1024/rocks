@@ -87,6 +87,27 @@ TEST(SkeletalMeshSlotLayer_Order) {
     CHECK(rig.IsPose(4.0f, 12.0f));
 }
 
+// 온몸을 모두 덮는 레이어는 바탕과 앞 레이어를 가린다. 뒤의 가지 레이어는 그 위에 덮이고, 덮던
+// 재생이 블렌드 아웃하면 가려졌던 것이 바로 다시 보인다.
+TEST(SkeletalMeshSlotLayer_CoveredBase) {
+    constexpr float CoverMorph = 0.25f;
+    SlotRig rig;
+    REQUIRE(rig.ready && rig.HoldClip());
+    REQUIRE(rig.Apply(Attack, rig.Pose("Body", "DefaultSlot", 4.0f, 12.0f, CoverMorph)) &&
+            rig.Apply(Wave, rig.Pose("Upper", "UpperBody", 2.0f, 30.0f)));
+    // UpperBody는 앞에서 가려지고, 뒤에서 다시 덮는다.
+    REQUIRE(rig.SetLayers({{"UpperBody", {}}, {"DefaultSlot", {}}, {"UpperBody", "arm"}}));
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(1.0));
+    CHECK(rig.IsPose(4.0f, 12.0f) && rig.IsMorph(CoverMorph));
+    REQUIRE(!rig.Play(Wave).IsNull() && rig.Tick(0.5));
+    CHECK(rig.IsPose(4.0f, 30.0f) && rig.IsMorph(CoverMorph));
+    // 1.875초: Attack의 가중은 절반이라 앞의 UpperBody(온몸, 가중 1)가 절반 보인다.
+    REQUIRE(rig.Tick(0.375));
+    CHECK(rig.IsPose(3.0f, 30.0f));
+    REQUIRE(rig.Tick(0.25));
+    CHECK(rig.IsPose(2.0f, 30.0f));
+}
+
 // 단일 클립의 pose와 커브 위에 덮고, 끝나면 단일 클립으로 돌아간다.
 TEST(SkeletalMeshSlotLayer_OverSingleClip) {
     SlotRig rig;

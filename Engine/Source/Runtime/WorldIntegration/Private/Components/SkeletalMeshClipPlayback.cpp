@@ -349,17 +349,14 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
         return;
     }
 
-    EvaluateBasePose(*mesh, clipRequired_, clipLocal_.View(), component);
-    EvaluateBaseCurves();
-    if (hasCompositions) {
-        if (auto layered = animationCompositions_->EvaluateLayers(*this, *mesh, clipRequired_,
-                                                                  clipLocal_.View(), clipCurves_);
-            !layered) {
-            Log::Warning(LogSkeletalMeshClipPlayback,
-                         "Animation compositions on skinned mesh {Mesh} could not be applied to "
-                         "the pose: {Error}",
-                         GetSkinnedAsset().asset, ErrorCodeName(layered.Error()));
-        }
+    constexpr bool UsesBaseCurves = true;
+    if (auto evaluated = EvaluateLocalPose(*mesh, clipRequired_, clipLocal_.View(), component,
+                                           clipCurves_, UsesBaseCurves);
+        !evaluated) {
+        Log::Warning(LogSkeletalMeshClipPlayback,
+                     "Animation compositions on skinned mesh {Mesh} could not be applied to the "
+                     "pose: {Error}",
+                     GetSkinnedAsset().asset, ErrorCodeName(evaluated.Error()));
     }
 
     // 커브(UE allowAnimCurveEvaluation)는 morph 갈래가 읽는다.
@@ -372,6 +369,43 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     // 새 애니메이션 pose라 섞기 결과는 없어졌다(PhysicsModule 9.5절 PH9d2).
     poseBlended_ = false;
     OnPoseWritten();
+}
+
+Result<void> SkeletalMeshComponent::EvaluateLocalPose(const SkinnedMeshShared& mesh,
+                                                      const RequiredBones& required,
+                                                      Span<Transform3f> local,
+                                                      Span<Transform3f> component, CurveSet& curves,
+                                                      bool usesBaseCurves) noexcept {
+    const auto evaluateBase = [&]() noexcept {
+        EvaluateBasePose(mesh, required, local, component);
+        curves.Clear();
+        if (usesBaseCurves) {
+            EvaluateBaseCurves(curves);
+        }
+    };
+
+    if (!animationCompositions_ || animationCompositions_->IsIdle()) {
+        evaluateBase();
+        return Result<void>::Success();
+    }
+
+    auto covered = animationCompositions_->PrepareLayers(*this, mesh);
+    if (!covered) {
+        evaluateBase();
+        return Result<void>::Failure(covered.Error());
+    }
+
+    // 재생이 온몸을 덮으면 바탕을 계산하지 않는다(UE FAnimNode_Slot::Evaluate_AnyThread).
+    if (!covered.Value()) {
+        evaluateBase();
+    }
+
+    auto layered = animationCompositions_->EvaluateLayers(*this, mesh, required, local, curves);
+    if (!layered && covered.Value()) {
+        evaluateBase();
+    }
+
+    return layered;
 }
 
 void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
@@ -398,8 +432,8 @@ void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
     EvaluateClipPose(mesh.bones, clipBinding_, clip.playback, required, context, local, component);
 }
 
-void SkeletalMeshComponent::EvaluateBaseCurves() noexcept {
-    clipCurves_.Clear();
+void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
+    curves.Clear();
     if (!hasClipBinding_ || !loadedClip_ || !allowAnimCurveEvaluation_) {
         return;
     }
@@ -408,13 +442,12 @@ void SkeletalMeshComponent::EvaluateBaseCurves() noexcept {
     // 이름 순 묶음으로 둔다. 용량은 binding 때 잡았다.
     EvaluateClipCurves(clip.playback, clipTime_, clipCurveValues_.View());
     for (usize curve = 0; curve < clipCurveValues_.Size(); ++curve) {
-        if (auto set =
-                clipCurves_.TrySet(clip.playback.curves[curve].name, clipCurveValues_[curve]);
+        if (auto set = curves.TrySet(clip.playback.curves[curve].name, clipCurveValues_[curve]);
             !set) {
             Log::Warning(LogSkeletalMeshClipPlayback,
                          "Animation {Asset} curves could not be stored: {Error}",
                          currentClip_.asset, ErrorCodeName(set.Error()));
-            clipCurves_.Clear();
+            curves.Clear();
             return;
         }
     }

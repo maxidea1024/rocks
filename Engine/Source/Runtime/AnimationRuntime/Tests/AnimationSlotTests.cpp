@@ -519,13 +519,16 @@ TEST(AnimationSlot_Shares) {
         return playback;
     };
 
-    CHECK(ComputeAnimationSlotWeights({}).source == 1.0f);
+    CHECK(ComputeAnimationSlotWeights({}).source == 1.0f &&
+          !ComputeAnimationSlotWeights({}).CoversSource());
     const AnimationSlotPlayback half[] = {play(filled, 0, 0.5f), play(filled, 1, 1.0f)};
     AnimationSlotWeights weights = ComputeAnimationSlotWeights(half);
     // 세그먼트가 없는 트랙은 슬롯을 쓰지 않는다.
+    CHECK(!weights.CoversSource());
     CHECK(weights.source == 0.5f && weights.Of(half[0]) == 0.5f && weights.Of(half[1]) == 0.0f);
     const AnimationSlotPlayback over[] = {play(filled, 0, 1.0f), play(filled, 0, 0.6f)};
     weights = ComputeAnimationSlotWeights(over);
+    CHECK(weights.CoversSource());
     CHECK(weights.source == 0.0f && Near(weights.Of(over[0]), 1.0f / 1.6f, Tolerance) &&
           Near(weights.Of(over[1]), 0.6f / 1.6f, Tolerance));
     const AnimationSlotPlayback mixed[] = {play(filled, 0, 0.25f), play(additive, 0, 0.5f)};

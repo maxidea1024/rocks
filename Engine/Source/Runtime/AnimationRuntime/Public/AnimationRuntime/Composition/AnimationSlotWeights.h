@@ -19,6 +19,8 @@ struct AnimationSlotWeights {
 
     // playback의 가중이다. 세그먼트가 없는 트랙은 슬롯을 쓰지 않으므로 0이다.
     ROCKS_ANIMATIONRUNTIME_API float Of(const AnimationSlotPlayback& playback) const noexcept;
+    // 재생이 바탕을 모두 덮는지다. 그러면 EvaluateAnimationSlot이 바탕을 읽지 않는다.
+    ROCKS_ANIMATIONRUNTIME_API bool CoversSource() const noexcept;
 };
 
 // playback의 트랙에 세그먼트가 있는지다. 없으면 슬롯을 쓰지 않는 것과 같다(UE

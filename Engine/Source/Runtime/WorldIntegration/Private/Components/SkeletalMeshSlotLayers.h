@@ -5,6 +5,7 @@
 #include <AnimationRuntime/Composition/AnimationSlotScratch.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/PerBoneBlendScratch.h>
+#include <AnimationRuntime/RequiredBones.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
@@ -14,7 +15,6 @@
 namespace rocks {
 
 class AnimationCompositionPlayer;
-class RequiredBones;
 class RootMotionAccumulator;
 struct AnimationSlotLayer;
 struct SkinnedMeshShared;
@@ -46,7 +46,15 @@ public:
     // slot을 덮는 레이어가 있는지다. Prepare가 성공한 뒤에 부른다.
     bool Covers(Name slot) const noexcept;
 
+    // 뒤의 레이어가 온몸을 모두 덮어 보이지 않는 앞 레이어를 찾는다. 다음 Evaluate는 보이는
+    // 레이어부터 평가한다. 바탕까지 모두 가려졌으면 참이고, 그때 Evaluate는 local과 curves의 앞선
+    // 내용을 쓰지 않는다. 오류: 할당 실패.
+    //
+    // 계약(ROCKS_ASSERT): Prepare가 성공했다.
+    Result<bool> SkipCovered(const AnimationCompositionPlayer& player) noexcept;
+
     // player의 재생을 레이어 순서로 local과 curves에 덮는다. required의 평가 목록 칸만 바꾼다.
+    // SkipCovered를 부른 뒤 player를 바꾸지 않고 부른다.
     // locksRoot면 rootMotion.enable을 켠 클립의 root를 고정한다.
     // 오류: 할당 실패. 그때 local과 curves는 끝난 레이어까지의 결과다.
     //
@@ -68,13 +76,17 @@ private:
     struct Layer {
         Name slot;
         bool isWholeBody = true;
-        // isWholeBody가 아니면 masks_에서 시작하는 칸이다. 길이는 메시 본 수다.
+        // isWholeBody가 아니면 masks_와 boneMarks_에서 시작하는 칸이다. 길이는 메시 본 수다.
         usize firstMask = 0;
     };
 
     Result<void> Build(const SkinnedMeshShared& mesh,
                        Span<const AnimationSlotLayer> layers) noexcept;
-    // 마스크를 쓰는 레이어의 pose_와 curves_를 local과 curves에 본별로 블렌드한다.
+    // mask의 가중이 있는 본과 그 조상, 가상 본의 대상을 marks에 표시한다.
+    Result<void> MarkMaskBones(const SkinnedMeshShared& mesh, Span<const BoneMaskWeight> mask,
+                               Span<uint8> marks) noexcept;
+    // 마스크를 쓰는 레이어의 pose_와 curves_를 local과 curves에 본별로 블렌드한다. required는 그
+    // 레이어에 필요한 본이다.
     Result<void> BlendMasked(const SkinnedMeshShared& mesh, const RequiredBones& required,
                              const Layer& layer, Span<Transform3f> local,
                              CurveSet& curves) noexcept;
@@ -83,10 +95,17 @@ private:
     // 마스크를 쓰는 레이어마다 메시 본 수만큼 이어 둔다.
     Array<BoneMaskWeight> masks_;
     Array<BoneMaskWeight> skeletonMask_;
+    // masks_와 같은 칸이다. 가지를 계산할 때 필요한 본이면 1이다.
+    Array<uint8> boneMarks_;
+    // 표시를 만드는 작업 버퍼와, 평가할 본에서 지금 레이어에 필요한 것만 남긴 목록이다.
+    Array<uint16> maskBones_;
+    RequiredBones layerRequired_;
     // 준비한 메시 사본의 번호다. 0이면 준비하지 않았다.
     uint64 meshGeneration_ = 0;
     // 설정이 비어 있어 DefaultSlot 하나를 쓰는지다.
     bool usesDefault_ = false;
+    // Evaluate가 시작할 레이어다(SkipCovered).
+    usize firstVisible_ = 0;
 
     Array<AnimationSlotPlayback> playbacks_;
     // 슬롯 하나의 결과와, 그것을 본별로 블렌드한 결과다.

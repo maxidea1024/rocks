@@ -605,15 +605,21 @@ void SkeletalMeshAnimationCompositions::OnSlotLayersChanged() noexcept {
     missingLayers_.Clear();
 }
 
+Result<bool>
+SkeletalMeshAnimationCompositions::PrepareLayers(const SkeletalMeshComponent& owner,
+                                                 const SkinnedMeshShared& mesh) noexcept {
+    if (auto prepared = slotLayers_.Prepare(mesh, owner.SlotLayers()); !prepared) {
+        return Result<bool>::Failure(prepared.Error());
+    }
+
+    return slotLayers_.SkipCovered(player_);
+}
+
 Result<void> SkeletalMeshAnimationCompositions::EvaluateLayers(const SkeletalMeshComponent& owner,
                                                                const SkinnedMeshShared& mesh,
                                                                const RequiredBones& required,
                                                                Span<Transform3f> local,
                                                                CurveSet& curves) noexcept {
-    if (auto prepared = slotLayers_.Prepare(mesh, owner.SlotLayers()); !prepared) {
-        return prepared;
-    }
-
     // root의 움직임을 Actor에 쓰거나 버리면 pose의 root를 고정한다(8.3절).
     const bool locksRoot = owner.RootMotionMode() != RootMotionMode::None;
     return slotLayers_.Evaluate(mesh, required, player_, locksRoot, local, curves);

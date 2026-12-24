@@ -1809,12 +1809,19 @@ private:
                              const AnimationClipShared& clip) noexcept;
     // 지금 시간의 pose와 커브를 평가한다. 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
     void EvaluateAnimationPose() noexcept;
+    // 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮은 local pose를 required의 평가 목록 칸에 쓴다.
+    // component는 작업 버퍼로 쓴다. curves에는 컴포지션까지 합친 커브를 쓴다. usesBaseCurves가
+    // 거짓이면 단일 클립의 커브는 넣지 않는다. 오류: 할당 실패. 그래도 pose는 정해져 있다
+    // (AnimationComposition 7.2절).
+    Result<void> EvaluateLocalPose(const SkinnedMeshShared& mesh, const RequiredBones& required,
+                                   Span<Transform3f> local, Span<Transform3f> component,
+                                   CurveSet& curves, bool usesBaseCurves) noexcept;
     // 단일 클립의 local pose를 required의 평가 목록 칸에 쓴다. 클립이 없으면 참조 pose다.
     // component는 작업 버퍼로 쓴다.
     void EvaluateBasePose(const SkinnedMeshShared& mesh, const RequiredBones& required,
                           Span<Transform3f> local, Span<Transform3f> component) const noexcept;
-    // 단일 클립의 커브를 clipCurves_에 쓴다. 클립이 없으면 비운다.
-    void EvaluateBaseCurves() noexcept;
+    // 단일 클립의 커브를 curves에 쓴다. 클립이 없으면 비운다.
+    void EvaluateBaseCurves(CurveSet& curves) noexcept;
     // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).

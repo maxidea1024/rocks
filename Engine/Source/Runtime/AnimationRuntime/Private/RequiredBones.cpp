@@ -165,4 +165,29 @@ Result<void> BuildBoneChains(const PoseSkeleton& skeleton, Span<const uint16> bo
     return Result<void>::Success();
 }
 
+Result<void> FilterRequiredBones(const RequiredBones& source, Span<const uint8> marks,
+                                 RequiredBones& out) noexcept {
+    ROCKS_ASSERT(&source != &out);
+    if (auto reserved = out.evaluate_.TryReserve(source.evaluate_.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = out.component_.TryReserve(source.evaluate_.Size()); !reserved) {
+        return reserved;
+    }
+
+    out.evaluate_.Clear();
+    out.component_.Clear();
+    for (const uint16 bone : source.evaluate_) {
+        ROCKS_ASSERT(bone < marks.Size());
+        if (marks[bone] != 0) {
+            // 앞에서 용량을 잡았다.
+            (void)out.evaluate_.TryPushBack(bone);
+            (void)out.component_.TryPushBack(bone);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks

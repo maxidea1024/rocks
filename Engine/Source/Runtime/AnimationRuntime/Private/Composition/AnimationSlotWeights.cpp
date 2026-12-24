@@ -1,9 +1,15 @@
+#include "../PoseMath.h"
+
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationRuntime/Composition/AnimationSlotWeights.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 
 namespace rocks {
+
+bool AnimationSlotWeights::CoversSource() const noexcept {
+    return !animation_runtime_detail::IsRelevantWeight(source);
+}
 
 bool UsesAnimationSlot(const AnimationSlotPlayback& playback) noexcept {
     ROCKS_ASSERT(playback.composition != nullptr);

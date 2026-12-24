@@ -68,6 +68,8 @@ UE `ComputeRequiredBones` 순서를 따른다(`SkeletalMeshComponent.cpp:2198–
 
 본 몇 개의 변환만 필요하면 `BuildBoneChains(skeleton, bones, out)`을 쓴다(Rocks 추가 — [AnimationComposition 8.4절](../AnimationComposition/08-EventsRootMotion.ko.md)). 고른 본과 조상만 담고 소켓 본은 더하지 않으며, 가상 본이면 대상 본과 그 조상도 넣는다. 두 목록은 같다.
 
+이미 고른 목록에서 일부만 남기려면 `FilterRequiredBones(source, marks, out)`을 쓴다(Rocks 추가 — [AnimationComposition 7.2절](../AnimationComposition/07-SlotBlend.ko.md)). `marks`는 메시 본마다 하나이고 조상까지 표시돼 있어야 한다. out의 용량이 충분하면 할당하지 않으므로 프레임마다 부를 수 있다. 두 목록은 같다.
+
 `RequiredBones`는 `Evaluate()`·`Component()`(`Span<const uint16>`)와 `Contains(b)`(평가 목록 이진 탐색)를 낸다.
 
 ## 3.5 pose

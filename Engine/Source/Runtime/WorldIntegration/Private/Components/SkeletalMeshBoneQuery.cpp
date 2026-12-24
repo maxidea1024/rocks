@@ -114,15 +114,12 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
         return Result<void>::Success();
     }
 
-    EvaluateBasePose(*mesh, query.required, query.local.View(), query.component.View());
-    if (hasCompositions) {
-        // 커브는 쓰지 않는다.
-        query.curves.Clear();
-        if (auto layered = animationCompositions_->EvaluateLayers(*this, *mesh, query.required,
-                                                                  query.local.View(), query.curves);
-            !layered) {
-            return layered;
-        }
+    // 단일 클립의 커브는 쓰지 않는다.
+    constexpr bool UsesBaseCurves = false;
+    if (auto evaluated = EvaluateLocalPose(*mesh, query.required, query.local.View(),
+                                           query.component.View(), query.curves, UsesBaseCurves);
+        !evaluated) {
+        return evaluated;
     }
 
     FillComponentSpace(mesh->bones, query.local.View(), query.required.Component(),
