@@ -44,6 +44,10 @@
       "source": "Hash",
       "context": "rocks::LevelComponentData::hash DisplayName"
     },
+    "15f51c4f-d084-d43d-c759-19d426beb751": {
+      "source": "Lighting Codec",
+      "context": "rocks::StreamingCellRecord::lightingCodec DisplayName"
+    },
     "1a453c7b-5308-c4d1-717e-5b27281a7010": {
       "source": "Body",
       "context": "rocks::LevelAsset::body DisplayName"
@@ -60,9 +64,17 @@
       "source": "Actor Count",
       "context": "rocks::LevelAsset::actorCount DisplayName"
     },
+    "21c9bfa4-e056-fee2-e6fc-b91249d99bf3": {
+      "source": "Lighting Raw Bytes",
+      "context": "rocks::LevelAsset::lightingRawBytes DisplayName"
+    },
     "2343c44f-a38a-2e5f-613c-e37c736d3f0d": {
       "source": "Cell Min",
       "context": "rocks::StreamingCellRecord::cellMin DisplayName"
+    },
+    "246f34e2-3ba8-112f-91cf-69ab6ce6703b": {
+      "source": "Lighting Textures",
+      "context": "rocks::LevelAsset::lightingTextures DisplayName"
     },
     "24985529-abb1-2c4b-cfa7-eb2ed3ecc8f4": {
       "source": "The map that will be loaded by default when no other map is loaded (DEDICATED SERVER).",
@@ -264,6 +276,10 @@
       "source": "World Layer Asset",
       "context": "rocks::WorldLayerAsset DisplayName"
     },
+    "80a4fbe2-6f96-34cb-c039-ee86d27ca927": {
+      "source": "Lighting Part",
+      "context": "rocks::StreamingCellRecord::lightingPart DisplayName"
+    },
     "824e7589-c70a-fb1b-9595-a05a36dc1e8f": {
       "source": "Level",
       "context": "rocks::LevelEntityLevel::level DisplayName"
@@ -296,6 +312,10 @@
       "source": "The class to use when instantiating the transient GameInstance class. Type tool name or TypeId.",
       "context": "rocks::MapsSettings::gameInstanceClass Help"
     },
+    "8cb27158-a12f-c967-e780-99a8d048a9ec": {
+      "source": "Lighting Codec",
+      "context": "rocks::LevelAsset::lightingCodec DisplayName"
+    },
     "8e78e6e5-56f0-2efb-0ea4-78074dabae79": {
       "source": "Type",
       "context": "rocks::LevelComponentData::type DisplayName"
@@ -323,6 +343,10 @@
     "9ae79d97-b266-5bf1-24ef-eb512769462b": {
       "source": "Assets",
       "context": "rocks::StreamingCellRecord::assets DisplayName"
+    },
+    "9c646f75-067d-6964-37cd-b08a92960afb": {
+      "source": "Lighting Textures",
+      "context": "rocks::StreamingCellRecord::lightingTextures DisplayName"
     },
     "9f622e37-ec99-7f23-a66d-38eadd30df12": {
       "source": "Navigation Data",
@@ -352,6 +376,10 @@
       "source": "Level Instance Row",
       "context": "rocks::LevelInstanceRow DisplayName"
     },
+    "a66cce72-e995-150c-651c-bca9b61a4e5d": {
+      "source": "Lighting Part",
+      "context": "rocks::LevelAsset::lightingPart DisplayName"
+    },
     "a6c266a4-e825-d058-9345-6d0abfde00f2": {
       "source": "Entity",
       "context": "rocks::LevelEntityLevel::entity DisplayName"
@@ -375,6 +403,10 @@
     "b7d3dcf8-e998-55af-0e15-a0c3c75901f7": {
       "source": "Type",
       "context": "rocks::StreamingActorDescriptor::type DisplayName"
+    },
+    "b80ef313-2418-09f6-bf93-b3375e602802": {
+      "source": "Lighting Bulk",
+      "context": "rocks::LevelAsset::lightingBulk DisplayName"
     },
     "bc00f3a9-20e1-5030-d6a2-69389395cfc1": {
       "source": "Placement Types",
@@ -427,6 +459,10 @@
     "de22fa55-64bf-dacd-7876-2ef9c16b7567": {
       "source": "Streaming",
       "context": "rocks::LevelAsset::streaming DisplayName"
+    },
+    "df170bfe-8d82-7a90-7b52-0d4200a9397e": {
+      "source": "Lighting Raw Bytes",
+      "context": "rocks::StreamingCellRecord::lightingRawBytes DisplayName"
     },
     "df2e89af-ae7b-21e0-01ff-dd204ab48850": {
       "source": "Block on Slow Streaming",

@@ -84,7 +84,8 @@ inline bool LoadBlobs(const ExchangeBundle& bundle, uint32 asset, Array<Array<ui
 }
 
 // 문서 경로 편집 하나다. path는 `.`로 이은 키·배열 번호이고 json은 그 자리에 쓸 JSON 원문이다(비면
-// 그 멤버를 뺀다). path가 `<배열 경로>.+`이면 배열 끝에 덧붙인다.
+// 그 멤버를 뺀다). path가 `<배열 경로>.+`이면 배열 끝에 덧붙인다. 같은 path가 여럿이면 앞의 것을
+// 쓴다.
 struct JsonEdit {
     StringView path;
     StringView json;

@@ -1,4 +1,5 @@
 #include "PlayerScreenCVars.h"
+#include "WorldWidgetCVars.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
@@ -164,7 +165,11 @@ Result<void> RegisterInputIconSettings(config::ConfigContext& context) noexcept 
         return registered;
     }
 
-    return RegisterPlayerScreenCVars(context);
+    if (auto registered = RegisterPlayerScreenCVars(context); !registered) {
+        return registered;
+    }
+
+    return ui::RegisterWorldWidgetCVars(context);
 }
 
 const InputIconSettings* FindInputIconSettings(const config::ConfigContext* context) noexcept {

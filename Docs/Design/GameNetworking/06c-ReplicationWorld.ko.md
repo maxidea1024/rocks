@@ -173,12 +173,12 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 
 ## 6.22 World의 자리(NW6d2)
 
-- **배치된 Actor인지 묻는 함수**(`Actor::IsPlacedInLevel`)를 더한다. 등록과 `HasAuthority()`가 함께 쓴다.
-  - 지금 있는 기록으로는 답할 수 없다. `ActorRecord::spawnedList`는 목록을 가를 뿐이다. 레벨에 배치된 prefab의 instance도 그 목록에 든다. `ActorRecord`에 표시를 새로 둔다.
+- **배치된 Actor인지**는 `World::IsActorFromLevel(actor)`로 안다. 등록과 `HasAuthority()`가 함께 쓴다. World 상태 저장(SV5)이 같은 뜻으로 이미 둔 표시라 새로 만들지 않는다.
+  - `ActorRecord::spawnedList`로는 답할 수 없다. 목록을 가를 뿐이고, 레벨에 배치된 prefab의 instance도 그 목록에 든다.
   - 참이 되는 곳은 레벨 편입(`AdoptLevel`)과, 편입이 배치된 prefab을 펼치는 길 둘이다. 편집 재생성은 앞 Actor의 표시를 옮긴다. 그 밖은 모두 거짓이다.
   - `Pawn::IsPlacedInWorld`와는 다르다. 그것은 `OpenWorld`의 `prepare`에서 코드로 만든 것도 참이다. 클라이언트에는 그 객체가 없으므로 복제에는 쓰지 않는다.
 - **World가 끝나기 전의 알림**은 `GameInstanceSubsystem::OnWorldEnding(GameInstance&, World&)`다. `NetGame`에는 GameInstance Subsystem만 있고, World 쪽 hook으로는 자리가 늦다. `Logout`은 `CleanupPlayers`가 대기에 넣은 PlayerController의 EndPlay에서 돈다.
-  - `GameInstance`가 `CleanupPlayers` 바로 앞에서, 붙은 Subsystem마다 역순으로 부른다. World 전환과 GameInstance 종료 두 곳이다. World의 Actor와 Player가 모두 살아 있을 때다.
+  - `GameInstance`가 `CleanupPlayers` 바로 앞에서, 붙은 Subsystem마다 역순으로 부른다. World 전환, GameInstance 종료, `BeginPlay`가 World를 시작한 뒤 실패해 버릴 때의 세 곳이다. World의 Actor와 Player가 모두 살아 있을 때다.
   - 게임 코드가 `World::EndPlay`나 `Engine::DestroyWorld`를 직접 부르면 오지 않는다. 그래서 `OnWorldClosing`이 이 hook의 일을 되풀이해도 되게 한다(이미 했으면 하지 않는다). 그 길에서는 객체의 `Ending`이 하나씩 파괴 레코드가 되고, 보내기 전에 World가 없어진다.
   - 시작하지 않은 World(`OpenWorld`가 도중에 실패, BeginPlay를 기다리는 클라이언트)는 `EndPlay`가 바로 돌아온다. Actor의 `Ending`이 없을 수 있다. 정리는 `Ending`에 기대지 않고 `OnWorldClosing`이 한다.
 
@@ -187,22 +187,24 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
   - `AiPerceptionSystem`은 관찰자를 하나만 두는 지금 API를 쓴다(이전 관찰자를 넘겨받는 방식). 같은 단계에서 새 API로 바꾼다.
 - `Starting`은 Actor의 `OnStart`와 그 component들의 `OnStart`보다 먼저다. 서버가 여기서 등록하므로 `OnStart`에서 쓴 값과 RPC가 이미 등록된 객체의 것이다.
   - **꺼진 Actor에도 온다.** 꺼진 Actor는 켜질 때까지 시작하지 않는다. 첫 시작 처리에서 미룰 때(`startDeferred`) `Starting`을 보내고, 켜져서 정말 시작할 때는 다시 보내지 않는다. 그러지 않으면 꺼 둔 채 만든 Actor가 까닭 없이 클라이언트에 없다. 켜짐은 `Actor`의 복제 필드이므로(아래) 클라이언트에서도 꺼진 채 생긴다.
-  - 준비되지 않아(`IsReadyToStart`) 기다리는 Actor에는 준비된 뒤에 온다.
+  - 준비되지 않아(`IsReadyToStart`) 기다리는 Actor에는 준비된 뒤에 온다. 꺼진 Actor는 준비를 묻지 않고 바로 온다. 켜질 때 준비를 묻는다.
+  - 관찰자가 없어도 보낸 것으로 적는다. 그래서 늦게 더한 관찰자는 그 Actor의 `Starting`은 못 받고 나머지 알림은 받는다. 늦게 붙는 쪽은 `World::IsActorStartAnnounced`로 이미 알린 Actor를 찾아 등록한다.
+  - 이때 아직 끝내지 않은 component(`AddComponentDeferred`)가 목록에 보일 수 있다. 등록이 끝나면 `ComponentAdded`가 온다. 받는 쪽은 두 번 더하지 않게 한다.
   - `Starting`을 받은 Actor는 시작하지 않았거나 시작에 실패했어도 `Ending`을 받는다.
 - `ComponentAdded`는 component의 등록이 끝난 뒤다. `AddComponentDeferred`면 `FinishComponent`가 성공한 때다. 시작 전인 Actor의 component에는 오지 않는다(`Starting`에서 처음부터 본다).
-- `ComponentRemoving`은 어느 길로 없어져도 온다. World API 밖에서 파괴된 component를 `FlushDestroyRound`가 색인으로 정리하는 길도 같다. 그 길에서는 객체에 접근할 수 없으므로 받는 쪽은 handle만 쓴다.
+- `ComponentRemoving`은 어느 길로 없어져도 온다. World API 밖에서 파괴된 component를 `FlushDestroyRound`가 색인으로 정리하는 길도 같다. 그 길에서는 객체에 접근할 수 없으므로 받는 쪽은 handle만 쓴다. 다만 Actor가 정리될 때는 `Ending` 하나만 오고 component마다 오지 않는다. 등록에 실패해 없어지는 component는 `ComponentAdded` 없이 이것만 온다.
 - 소유가 바뀌는 길이 여럿이다: `SetOwner`, spawn 인자, 레벨 편입, 편집 재생성의 직접 대입. `OwnerChanged`는 모두에서 온다. 시작 전이면 오지 않는다(`Starting`에서 처음부터 본다).
 - **`Actor`의 복제 필드**는 소유자(`owner`), 원인(`instigator`), 켜짐(`enabled`), 숨김(`hidden`)이다. 언리얼의 `AActor`가 `Owner`·`Instigator`·`bHidden`을 복제하는 것과 같고, 켜짐은 언리얼에 없는 상태라 더한다. 넷 다 다른 필드처럼 3단계에서 필드에 바로 쓴다. World 함수를 거치지 않으므로 값을 쓰는 데 실패하는 길이 없다.
   - `owner`·`instigator`는 지금 리플렉션 밖의 handle이다. `WeakObjectRef<Actor>` 필드로 바꾸고 저장하지 않는다(`Transient`). 대상이 이쪽에 없으면 null이고, 오면 채워진다. 새 객체에서도 끝내기 전에 써지므로 `OnAwake`가 소유자를 본다.
   - `SetActorOwner`의 검사(없는 대상, 파괴 대기, 고리)는 권한 쪽이 이미 했다. 받는 쪽은 다시 하지 않는다. 한 frame에서 "A가 B의 소유"가 "B가 A의 소유"로 바뀌면 차례로 쓰는 동안 고리다. 두 값이 다른 frame으로 오면 frame 사이에도 고리다. 한쪽이 범위 밖이거나(`keepWhenOutOfScope`) 복제를 끝내고 남은 객체면 옛 소유자가 그대로이므로 고리가 끝없이 남을 수도 있다. 그래서 **소유 사슬을 걷는 코드는 모두 걸음 수에 상한이 있어야 한다**. `SetActorOwner`는 이미 Actor 수로 막는다. 고리에서 끝까지 못 가면 소유자가 없는 것으로 친다.
-  - `owner`의 `Apply`는 World에 `OwnerChanged`를 알리게 한다(6단계). `Apply`는 생성 setter가 있어야 한다(RMC2904). `SetActorOwner`도 이 setter로 쓴다. 알림을 내는 곳은 `Apply` 하나다. 재생성의 handle 다시 맺기(`RemapRegenerationHandles`)도 새 필드 형식에 맞춘다. 새 객체에는 오지 않는다. `Starting`에서 처음부터 본다.
+  - `owner`의 `Apply`는 World에 `OwnerChanged`를 알리게 한다(6단계). `Apply`는 생성 setter가 있어야 한다(RMC2904). `SetActorOwner`도 이 setter로 쓴다. 알림을 내는 곳은 `Apply` 하나다. `Notify`는 달지 않는다. 달면 통지 도중의 `SetOwner`가 `Busy`로 실패하는 길이 생긴다. 재생성의 handle 다시 맺기(`RemapRegenerationHandles`)도 새 필드 형식에 맞춘다. 새 객체에는 오지 않는다. `Starting`에서 처음부터 본다.
   - `enabled`·`hidden`의 `Apply`는 지금처럼 전환을 미룬다(`DeferEditEffect`). 받는 쪽 `NetGame`이 `NetReceive`의 끝, `ScriptInput` 앞에서 `World::FlushDeferredEditEffects`를 부른다. 부르지 않으면 다음 frame의 Tick 시작까지 늦는다. 그래서 `OnReplicated`에서는 `IsEnabled()`가 새 값이고 `OnEnable`·`OnDisable`은 아직 돌지 않았다. 한 `NetReceive`에서 여러 번 바뀌면 마지막 상태로 한 번 전환한다.
-  - 전환을 미루는 목록에 넣을 메모리가 없으면 지금은 로그만 남기고 효과를 버린다. 꺼졌다고 답하는데 Tick은 도는 Actor가 남는다. 그래서 객체의 비트를 지우지 않고 "모두 다시 살핀다"는 표시를 세운다. 다음 flush가 World의 Actor와 component를 훑어 비트가 선 것을 처리한다.
+  - 전환을 미루는 목록에 넣을 메모리가 없으면 지금은 로그만 남기고 효과를 버린다. 꺼졌다고 답하는데 Tick은 도는 Actor가 남는다. 그래서 객체의 비트를 지우지 않고 "모두 다시 살핀다"는 표시를 세운다. 다음 flush가 World의 Actor와 component를 훑어 비트가 선 것을 처리한다. flush마다 한 번만 훑는다. 훑는 동안 또 넣지 못한 것은 그다음 flush가 찾는다.
   - `hidden`은 World의 장부에 사본이 있고 화면은 그 사본을 읽는다. 사본은 `SpawnActorDeferred`에서 한 번 맞추므로, 그 뒤에 쓴 첫 값은 화면에 나타나지 않는다. `FinishSpawning`이 시작할 때 다시 맞춘다(`SyncActorFlags`). 장부에 사본을 둔 다른 필드도 함께 맞춰진다. `enabled`는 끝낼 때 필드를 바로 읽으므로 그대로다.
   - 권한 쪽에서 setter를 거치지 않고 `enabled_`·`hidden_`·`owner_`·`instigator_`를 쓰는 길(spawn 인자, 레벨 편입, 재생성, `SetActorOwner`)도 변경 표시를 남긴다.
 - **복제 component의 켜짐**(`Component::enabled`)도 복제한다. 언리얼의 `UActorComponent::bIsActive`와 같다. 복제하지 않는 component의 켜짐은 보내지 않는다. 전환 시점은 Actor와 같다.
-- **복제 클래스 표시**는 타입을 등록할 때 정한다. 자기나 base에 복제 필드나 RPC가 있으면 참이다. **`Actor`와 `Component` 자신의 복제 필드는 세지 않는다.** 세면 모든 Actor가 복제 클래스가 되어 클라이언트의 로컬 Actor가 모두 `HasAuthority()`에 거짓을 답하고 경고를 낸다. `Pawn`처럼 그 아래의 엔진 클래스는 센다. 어느 component가 복제 부분인지도 이 표시로 정한다. Sparks가 권한 구역을 빼는 판정(14.7절)도 같은 표시를 쓴다. 핫 리로드로 바뀔 수 있다.
-- `Actor::HasAuthority()`는 World 값, "복제로 받음" bit, 복제 클래스인 부분의 수로 답한다(엔진 런타임 44.9절). 레벨에 배치된 Actor는 복제가 켜져 있으면 복제로 받은 것과 같다. 복제 클래스가 아니어도 그렇다. 상태의 주인이 서버다. 배치된 Actor의 등록과 함께 NW6e에서 더한다. `Component::HasAuthority()`는 루트 Actor의 답이다.
+- **복제 클래스 표시**는 타입 등록이 정한 복제 필드 수로 정한다(`World::IsReplicatedClass`). 자기나 base에 복제 필드나 RPC가 있으면 참이다(RPC는 NW7부터 센다). **`Actor`와 `Component` 자신의 복제 필드는 세지 않는다.** 세면 모든 Actor가 복제 클래스가 되어 클라이언트의 로컬 Actor가 모두 `HasAuthority()`에 거짓을 답하고 경고를 낸다. `Pawn`처럼 그 아래의 엔진 클래스는 센다. 어느 component가 복제 부분인지도 이 표시로 정한다. Sparks가 권한 구역을 빼는 판정(14.7절)도 같은 표시를 쓴다. 핫 리로드로 바뀔 수 있다. 그때 이미 있는 객체의 표시를 다시 정하는 일은 NW15다.
+- `Actor::HasAuthority()`는 World 값과 Actor 레코드의 두 표시("복제로 받음", "묶음에 복제 클래스가 있음")로 답한다(엔진 런타임 44.9절). 받은 Actor는 클라이언트가 만든 직후 `World::MarkActorReceived`로 표시한다. prefab처럼 묶음으로 편입하는 Actor는 편입 인자 `ActorAdoptOptions::received`로 표시한다(NW6e). 편입 한 번에 `OnAwake`까지 돌기 때문이다. 레벨에 배치된 Actor는 복제가 켜져 있으면 복제로 받은 것과 같다. 복제 클래스가 아니어도 그렇다. 상태의 주인이 서버다. 배치된 Actor의 등록과 함께 NW6e에서 더한다. `Component::HasAuthority()`는 루트 Actor의 답이다.
 
 ## 6.23 서버(NW6d3)
 

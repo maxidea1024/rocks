@@ -20,6 +20,11 @@ class ROCKS_UIFRAMEWORK_API ScrollBar final : public Frame {
 
 public:
     AccessibleRole GetAccessibleRole() const noexcept override;
+    // 스크롤한 비율(0–100)이다. 넘치지 않으면 읽기 전용 0이다.
+    Result<void> GetAccessibleValue(AccessibleValue& value) const noexcept override;
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
     struct Args {
         float offset = 0;
         float thumbSize = 1;

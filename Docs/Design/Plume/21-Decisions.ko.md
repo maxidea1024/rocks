@@ -200,3 +200,12 @@
 | PUD219 | Ribbon 잇기·리본 번호 binding 열 타입이 다르면 경고 한 번 뒤 다음 후보 | 차이 | 10.14.5절 — UE accessor는 조용히 무효 | 조용히 다음 후보 |
 | PUD220 | 메시 경계는 찾기 인터페이스(`Found`·`NoRenderData`·`NotFound`)로 얻고, 못 얻은 메시는 경계에서 빼고 읽기마다 메시 자산당 경고 한 번, 찾기 없음은 `InvalidArgument`, 편집기 미리보기는 render data 있는 찾기를 넘김 | 차이 | 10.14.6절 — UE 메시는 늘 render data가 있고 Rocks 편집 패키지는 비어 있음 | 0 상자로 넣음, Mesh 모듈에 원본 LOD 경계 함수 |
 | PUD221 | Mesh 경계에서 음수 `scale` 성분은 그 성분 min·max를 바꿔 합친다 | 차이(UE 결함) | 10.14.6절 — UE는 뒤집힌 상자를 합쳐 다른 메시와 섞이면 extent가 작아짐 | UE 그대로 |
+| PUD222 | 잇기 순서가 같은 입자는 입자 번호 오름차순(안정 정렬), Float NaN은 맨 뒤 | 차이(결정성) | 10.15.5절 — UE `TArray::Sort`는 불안정이고 NaN 순서가 정해지지 않음 | UE처럼 정하지 않음 |
+| PUD223 | 단면 bit 칸(`BitsNeededForShape`·`BitMaskForShape`)을 만들지 않음 | 결정 | 10.15.2절 — 렌더러가 나눔 하나를 인스턴스로 그려(FU13b FUD34) 정점 번호에 bit를 채우지 않음 | UE 값 그대로 둠 |
+| PUD224 | `maxNumRibbons`는 CPU 생성의 상한이 아님 | UE와 같음 | 10.15.4절 — UE도 GPU 버퍼 할당(NIR:495)에만 씀, GPU 초기화는 PU9 | CPU에서 리본을 자름 |
+| PUD225 | 리본 시작·끝 위치는 시뮬레이션 공간 값으로 두고 PU7e가 월드로 바꿈 | 차이(UE 결함) | 10.15.2절 — FU13b는 월드 위치를 받음, UE는 local 공간 위치를 view와 그대로 비교해 local 이미터의 순서 뒤집기가 틀림(NIRH:122–136) | PU7b가 변환(이미터 변환을 입력에 더해야 함) |
+| PUD226 | UE CVar 상수(`MinSegmentLength`)는 상수로 두고 PU12에서 CVar | 순서 | 10.15.2절 — PlumeLimits와 같은 규칙 | 지금 CVar |
+| PUD227 | U 분모가 정확히 0이면 가장자리 비율 0으로, `tilingLength == 0`은 배율 1·offset 0(실행 설정 경고 한 번), 음수 분모는 UE 그대로 | 차이(UE 결함) | 10.15.6절 — UE는 무한·NaN을 넘기고 FU13b가 묶음을 버림 | UE 그대로 |
+| PUD228 | Custom 정점이 512개를 넘으면 Plane 단면과 실행 설정 경고 한 번 | 차이 | 10.15.3절 — UE는 상한이 없고 FU13b는 사각형 512개가 상한이라 묶음 전체를 버림 | FU13b 상한을 올림(정점 번호 `uint16`·고정 index buffer를 바꿔야 함) |
+| PUD229 | `useGpuInit`이어도 PU9 전에는 CPU로 만든다 | 순서 | 10.15.5절 — UE는 GPU 초기화면 CPU 생성을 건너뛰지만(NIR:1053) Rocks에 GPU 초기화가 없음 | 그리지 않음 |
+| PUD230 | 고정 나눔의 `customFactor ≤ 0`은 1 | 차이(UE 결함) | 10.15.9절 — UE는 0을 돌려줘 그리기 자료가 깨짐 | UE 그대로 |
