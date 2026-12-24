@@ -140,7 +140,9 @@ PlumeBounds ToBounds(const Optional<Box<double>>& stored) noexcept {
 
 EffectComponent::EffectComponent(Allocator& allocator) noexcept
     : SceneComponent(allocator), parameterOverrides(allocator), systemFinished(allocator),
-      system_(allocator) {
+      system_(allocator), emitterBounds_(allocator) {
+    // solo 보조 tick이다(8.23절 — 걸기는 solo 활성 때).
+    DeclareTickFunction(EffectSoloTickFunction);
 }
 
 Result<void> EffectComponent::SetSystem(const SoftObjectRef<PlumeSystem>& system,
@@ -277,6 +279,10 @@ void EffectComponent::Activate(bool reset) noexcept {
     active_ = true;
     WarnDeferredFields();
     fullyComplete_ = false;
+    // solo 보조 tick 경고는 활성마다 한 번이다(8.23절).
+    soloTransformWarned_ = false;
+    soloVelocityWarned_ = false;
+    soloTickWarned_ = false;
     // 8) 인스턴스를 더하거나 재설정한다. 활성 호출 안의 알림은 무시하고 돌아온 뒤 완료를 본다
     //    (PUD171 — UE NC 1540–1544).
     const bool useWarmup = UseWarmupOverride();
@@ -306,6 +312,7 @@ void EffectComponent::Activate(bool reset) noexcept {
         PlumeEffectOwner owner;
         owner.component = Handle();
         owner.onComplete = &EffectComponent::OnEffectComplete;
+        owner.phaseOf = &EffectComponent::PhaseOfEffect;
         activating_ = true;
         auto added = subsystem->AddEffect(data_, CalculatePhase(), owner, settings);
         activating_ = false;
@@ -322,8 +329,13 @@ void EffectComponent::Activate(bool reset) noexcept {
         // 더하기가 활성 1이다(PlumeWorldSubsystem::AddEffect).
         activation_ = 1;
         instance = Instance();
-        if (instance != nullptr && fixedBounds.HasValue()) {
+        if (instance != nullptr && fixedBounds_.HasValue()) {
             ApplyInstanceValues(*instance, useWarmup);
+        }
+
+        // 이미터 경계 표는 새 인스턴스에만 넣는다(재설정은 인스턴스 값 그대로 — PUD187).
+        if (instance != nullptr && !emitterBounds_.IsEmpty()) {
+            ApplyEmitterBounds(*instance, true);
         }
     } else {
         auto begun = subsystem->BeginEffectActivation(effect_);
@@ -347,6 +359,9 @@ void EffectComponent::Activate(bool reset) noexcept {
         }
     }
 
+    // 9) solo 모드를 정하고 solo면 보조 tick을 건다(UE ActivateInternal 끝 — 8.23절). 아래에서
+    //    완료하면 완료 처리가 보조 tick을 푼다.
+    UpdateSoloMode();
     instance = Instance();
     if (instance == nullptr || instance->IsComplete()) {
         Complete();
@@ -431,12 +446,16 @@ Result<void> EffectComponent::SetAllowScalability(bool allow) noexcept {
 }
 
 uint32 EffectComponent::CalculatePhase() const noexcept {
+    return ComputePhase(true);
+}
+
+uint32 EffectComponent::ComputePhase(bool warn) const noexcept {
     // 이번 프레임 데이터가 필요 없는 시스템은 맨 앞이다(UE SI 168–171).
     if (data_ && !data_->requireCurrentFrameData) {
         return PlumePrePhysicsPhase;
     }
 
-    switch (tickBehavior) {
+    switch (tickBehavior_) {
     case EffectTickBehavior::ForceFirst:
         return PlumePrePhysicsPhase;
     case EffectTickBehavior::ForceLast:
@@ -466,10 +485,14 @@ uint32 EffectComponent::CalculatePhase() const noexcept {
         return Result<void>::Success();
     });
     if (!read) {
-        Log::Warning(LogEnginePlume,
-                     "Effect phase uses PrePhysics: the attach parent tick settings were not read "
-                     "({Error})",
-                     ErrorCodeName(read.Error()));
+        // 프레임마다 다시 보는 계산은 경고하지 않는다(같은 원인은 활성 때 이미 경고했다 — 8.23절).
+        if (warn) {
+            Log::Warning(LogEnginePlume,
+                         "Effect phase uses PrePhysics: the attach parent tick settings were not "
+                         "read ({Error})",
+                         ErrorCodeName(read.Error()));
+        }
+
         return PlumePrePhysicsPhase;
     }
 
@@ -495,7 +518,15 @@ void EffectComponent::OnStart() noexcept {
 }
 
 void EffectComponent::OnDisable() noexcept {
-    Deactivate();
+    // 꺼진 컴포넌트는 보조 tick이 돌지 않아 solo 인스턴스가 끝나지 않으므로 바로 끝낸다(PUD189).
+    // 묶음 인스턴스는 남은 입자를 돌린 뒤 끝난다.
+    const PlumeWorldSubsystem* subsystem = Subsystem();
+    if (subsystem != nullptr && subsystem->IsEffectSolo(effect_)) {
+        DeactivateImmediate();
+    } else {
+        Deactivate();
+    }
+
     SceneComponent::OnDisable();
 }
 
@@ -550,7 +581,8 @@ void EffectComponent::Complete() noexcept {
         return;
     }
 
-    // UE OnSystemComplete 차례(NC 1827–1886): 플래그 끄기 → 알림 → 자동 파괴.
+    // UE OnSystemComplete 차례(NC 1827–1886): 보조 tick 풀기 → 플래그 끄기 → 알림 → 자동 파괴.
+    UnregisterSoloTick();
     fullyComplete_ = true;
     active_ = false;
     if (!HasWorld()) {
@@ -578,6 +610,8 @@ void EffectComponent::Complete() noexcept {
 
 void EffectComponent::DestroyInstance() noexcept {
     active_ = false;
+    // 이미 완료한 인스턴스도 보조 tick이 남지 않게 푼다(완료 처리는 한 번만 돈다).
+    UnregisterSoloTick();
     if (effect_.IsNull()) {
         return;
     }
@@ -718,7 +752,11 @@ void EffectComponent::ApplyInstanceValues(PlumeSystemInstance& instance, bool us
         (void)instance.SetWarmupOverride(SystemWarmupTickCount, 0.0f);
     }
 
-    if (auto bounds = instance.SetSystemFixedBounds(ToBounds(fixedBounds)); !bounds) {
+    SetInstanceSystemBounds(instance);
+}
+
+void EffectComponent::SetInstanceSystemBounds(PlumeSystemInstance& instance) noexcept {
+    if (auto bounds = instance.SetSystemFixedBounds(ToBounds(fixedBounds_)); !bounds) {
         // 앞 활성의 값이 남지 않게 덮기를 지운다(PUD176).
         Log::Warning(
             LogEnginePlume,
