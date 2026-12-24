@@ -24,7 +24,8 @@ enum class NetFilterKind : uint8 {
 // 것은 Actor::SetReplicated다.
 //
 // 거리·우선순위·간격으로 고르는 일은 NW8에서 만든다. 그 전에는 Spatial과 Custom도 모든 연결에 가고
-// cullDistance·priority·minInterval·keepWhenOutOfScope는 효과가 없다.
+// cullDistance·priority·minInterval은 효과가 없다. replicateTransform은 NW6d5부터 쓴다.
+// keepWhenOutOfScope는 OwnerOnly Actor가 소유자를 바꿀 때도 쓴다.
 //
 // 사용 예:
 //   explicit Door(Allocator& allocator) noexcept : Actor(allocator) {

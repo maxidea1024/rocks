@@ -52,6 +52,8 @@ struct RegenHookLog {
         busyRemapError = ErrorCode::None;
         destroyWorld = nullptr;
         destroyTarget = {};
+        onActorDestroy = nullptr;
+        onActorDestroyUser = nullptr;
     }
 
     void Add(RegenHook hook, ObjectHandle actor) noexcept {
@@ -71,6 +73,9 @@ struct RegenHookLog {
     // 설정하면 RegenScene의 OnDestroy가 destroyTarget Actor에 파괴를 요청한다(대기).
     World* destroyWorld = nullptr;
     ObjectHandle destroyTarget;
+    // 설정하면 RegenActor의 OnDestroy가 부른다.
+    void (*onActorDestroy)(void* user, ObjectHandle actor) noexcept = nullptr;
+    void* onActorDestroyUser = nullptr;
 };
 
 RegenHookLog regenHooks;
@@ -101,6 +106,10 @@ public:
 
     void OnDestroy(EndPlayReason) noexcept override {
         regenHooks.Add(RegenHook::Destroy, Handle());
+        if (regenHooks.onActorDestroy != nullptr) {
+            regenHooks.onActorDestroy(regenHooks.onActorDestroyUser, Handle());
+        }
+
         if (regenHooks.busyWorld != nullptr) {
             const ObjectHandle target = regenHooks.busyTarget;
             auto ended = regenHooks.busyWorld->EndActorsForRegeneration(
@@ -1207,8 +1216,12 @@ struct HandleMoves {
 };
 
 struct RegenSubobjectNotices {
-    static void Hear(void* context, World&, const ActorNotice& notice) noexcept {
+    static void Hear(void* context, World& world, const ActorNotice& notice) noexcept {
         auto& self = *static_cast<RegenSubobjectNotices*>(context);
+        if (notice.kind == ActorNoticeKind::Ending) {
+            self.listedAtEnd += world.ReplicatedSubobjects(notice.actor).Size();
+        }
+
         if (notice.kind == ActorNoticeKind::SubobjectAdded) {
             ++self.added;
             self.lastAdded = notice.object;
@@ -1220,6 +1233,8 @@ struct RegenSubobjectNotices {
 
     uint32 added = 0;
     uint32 removed = 0;
+    // Ending에서 읽은 목록의 길이를 모두 더한 것이다.
+    usize listedAtEnd = 0;
     ObjectHandle lastAdded;
     ObjectHandle lastRemoved;
 };
@@ -1306,6 +1321,88 @@ TEST(ActorRegeneration_KeepsReplicationAndItsSubobjects) {
         held->Reset();
     }
 
+    REQUIRE(world.Shutdown());
+}
+
+// 묶음의 한 Actor를 정리하는 hook이 아직 끝나지 않은 다른 Actor의 복제를 바꾸면, 새 Actor는 바뀐
+// 것을 이어받는다.
+TEST(ActorRegeneration_KeepsReplicationChangedByAnotherActorsEnd) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    regenHooks.Clear();
+    auto first = world.SpawnActor<RegenActor>();
+    auto second = world.SpawnActor<RegenActor>();
+    REQUIRE(first && second);
+    REQUIRE(world.Tick(FrameSeconds));
+    const auto item = [&](StringView name) noexcept {
+        auto made = world.Objects().NewObject<Object>(
+            world.Access(), ObjectTypeIdOf<world_fixture::ReplicatedItem>(), second.Value(), name);
+        CHECK(made);
+        return made ? Move(made.Value()) : RootRef<Object>();
+    };
+    RootRef<Object> dropped = item("Dropped");
+    RootRef<Object> late = item("Late");
+    REQUIRE(world.With<Actor>(second.Value(), [&](Actor& value) noexcept {
+        CHECK(value.SetReplicated(true));
+        return value.AddReplicatedSubobject(dropped.Handle());
+    }));
+    RegenSubobjectNotices heard;
+    REQUIRE(world.AddActorObserver(&RegenSubobjectNotices::Hear, &heard));
+
+    ActorRegenerationRecord records[] = {ActorRegenerationRecord(fixture.allocator),
+                                         ActorRegenerationRecord(fixture.allocator)};
+    REQUIRE(world.CaptureActorRegeneration(first.Value(), records[0]));
+    REQUIRE(world.CaptureActorRegeneration(second.Value(), records[1]));
+    struct Meddler {
+        World& world;
+        ObjectHandle first;
+        ObjectHandle second;
+        ObjectHandle dropped;
+        ObjectHandle late;
+        uint32 runs = 0;
+    } meddler{world, first.Value(), second.Value(), dropped.Handle(), late.Handle()};
+    regenHooks.onActorDestroyUser = &meddler;
+    regenHooks.onActorDestroy = [](void* user, ObjectHandle actor) noexcept {
+        Meddler& self = *static_cast<Meddler*>(user);
+        if (actor != self.first) {
+            return;
+        }
+
+        ++self.runs;
+        CHECK(self.world.With<Actor>(self.second, [&](Actor& value) noexcept {
+            CHECK(value.RemoveReplicatedSubobject(self.dropped));
+            CHECK(value.AddReplicatedSubobject(self.late));
+            return value.StopReplication(true);
+        }));
+    };
+    const ObjectHandle ended[] = {first.Value(), second.Value()};
+    REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 2)));
+    regenHooks.Clear();
+    CHECK(meddler.runs == 1);
+    // Ending에서도 목록을 읽을 수 있다.
+    CHECK((heard.removed == 1 && heard.added == 1 && heard.listedAtEnd == 1));
+
+    auto fresh = world.SpawnActorForRegeneration(records[1].type, records[1]);
+    REQUIRE(fresh);
+    const Span<const ObjectHandle> kept = world.ReplicatedSubobjects(fresh.Value());
+    CHECK((kept.Size() == 1 && kept[0] == late.Handle()));
+    HandleMove move{second.Value(), fresh.Value()};
+    REQUIRE(world.RestoreActorRegeneration(fresh.Value(), records[1], &HandleMove::Map, &move));
+    // 켜져 있지만 게임이 끝낸 상태다.
+    CHECK(!world.WantsActorReplication(fresh.Value()));
+    CHECK(world.With<Actor>(fresh.Value(), [](Actor& value) noexcept {
+        CHECK(value.Replication().enabled);
+        return value.SetReplicated(true);
+    }));
+    CHECK(world.WantsActorReplication(fresh.Value()));
+
+    // 새 Actor를 만들지 않은 자리가 열린 채 World가 끝나도 된다.
+    REQUIRE(world.RemoveActorObserver(&RegenSubobjectNotices::Hear, &heard));
+    dropped.Reset();
+    late.Reset();
     REQUIRE(world.Shutdown());
 }
 

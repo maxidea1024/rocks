@@ -52,7 +52,8 @@ struct ActorNotice {
 };
 
 // context는 등록할 때 넘긴 값이다. 관찰자는 Actor를 읽고 관찰자를 더하거나 뺄 수 있다. World 구조는
-// 바꾸지 않는다(Spawn·Destroy·Component 추가 금지 — 계약).
+// 바꾸지 않는다(Spawn·Destroy·Component 추가 금지 — 계약). 알릴 일도 만들지 않는다(소유자, 복제
+// 설정, 함께 복제할 객체). 만들면 뒤의 관찰자는 그 알림을 지금 알림보다 먼저 받는다.
 using ActorObserver = void (*)(void* context, World& world, const ActorNotice& notice) noexcept;
 
 } // namespace rocks

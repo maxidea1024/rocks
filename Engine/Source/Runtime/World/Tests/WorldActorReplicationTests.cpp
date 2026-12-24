@@ -248,6 +248,37 @@ TEST(WorldActorReplication_StoppingEndsItUntilTurnedOnAgain) {
     CHECK(world.WantsActorReplication(local));
 }
 
+// 켜는 도중 듣는 쪽이 다시 끄면 꺼진 것으로 끝난다. 앞서 끝냈던 표시가 되살아나지 않는다.
+TEST(WorldActorReplication_TurningOffWhileTurningOnIsNotAFailure) {
+    ReplicationWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.Start(true);
+    REQUIRE(fixture.Stop(actor, false));
+    REQUIRE(fixture.Set(actor, false));
+    const ActorObserver turnOff = [](void*, World& heard, const ActorNotice& notice) noexcept {
+        if (notice.kind == ActorNoticeKind::ReplicationChanged) {
+            CHECK(heard.With<Actor>(
+                notice.actor, [](Actor& value) noexcept { return value.SetReplicated(false); }));
+        }
+    };
+    REQUIRE(world.AddActorObserver(turnOff, nullptr));
+    REQUIRE(fixture.Set(actor, true));
+    REQUIRE(world.RemoveActorObserver(turnOff, nullptr));
+    CHECK(!fixture.Enabled(actor));
+
+    // 편집하듯 설정만 켠다. 끝냈다는 표시가 남아 있으면 켜도 복제하지 않는다.
+    auto type = world.Objects().AcquireType(world.Access(), actor);
+    REQUIRE(type);
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(type.Value(), StringView("replication.enabled"), path));
+    FieldValue on(fixture.allocator);
+    on.kind = ValueKind::Bool;
+    on.boolean = true;
+    REQUIRE(PathWrite(world.Objects(), world.Access(), actor, path.View(), on));
+    CHECK(world.WantsActorReplication(actor));
+}
+
 TEST(WorldActorReplication_RefusalLastsUntilTurnedOnAgain) {
     ReplicationWorld fixture;
     REQUIRE(fixture.Ready());
@@ -370,8 +401,14 @@ TEST(WorldActorReplication_AbandonedSubobjectsDoNotPileUp) {
     REQUIRE(world.Objects().Collect(world.Access()));
     CHECK(!world.Objects().GetOuter(world.Access(), abandoned));
     CHECK(world.ReplicatedSubobjects(actor).Size() == 1);
+    fixture.notices.count = 0;
     RootRef<Object> kept = fixture.Item(actor, "Kept");
     REQUIRE(fixture.Add(actor, kept.Handle()));
+    // 빠진 것도 알린다.
+    CHECK((fixture.notices.heard[0].object == abandoned && fixture.notices.listed[0] == 0));
+    CHECK(fixture.notices.heard[1].object == kept.Handle());
+    CHECK(
+        fixture.notices.Are({ActorNoticeKind::SubobjectRemoved, ActorNoticeKind::SubobjectAdded}));
     REQUIRE(world.ReplicatedSubobjects(actor).Size() == 1);
     CHECK(world.ReplicatedSubobjects(actor)[0] == kept.Handle());
 }

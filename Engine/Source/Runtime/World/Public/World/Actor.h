@@ -501,7 +501,8 @@ public:
 
     // 클라이언트에 이 Actor를 만들지 정한다(UE AActor::SetReplicates). 켜면 클라이언트에 생기고
     // 끄면 없어진다. StopReplication으로 끝낸 복제도 다시 켠다. 그때는 새로 만든 Actor로 가므로,
-    // 클라이언트에 남겨 둔 것이 있으면 둘이 된다.
+    // 클라이언트에 남겨 둔 것이 있으면 둘이 된다. 변경을 듣는 쪽을 부르다 실패하면 값은 바뀐 채
+    // 오류를 돌려준다.
     Result<void> SetReplicated(bool replicated) noexcept;
 
     // 복제를 끝낸다(UE AActor::TearOff). keepOnClients가 참이면 클라이언트는 지금 모습의 Actor를

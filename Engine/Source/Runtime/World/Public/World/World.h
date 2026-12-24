@@ -768,7 +768,7 @@ public:
 
     // actor를 클라이언트에 만들어야 하는지다: 복제가 켜져 있고(ActorReplication::enabled), 게임이
     // 끝내지 않았고(Actor::StopReplication), 복제 계층이 포기하지 않았다. 이 World에 없는
-    // handle이면 거짓이다.
+    // handle이면 거짓이다. 서버에서만 뜻이 있고, 파괴 대기는 따로 본다.
     bool WantsActorReplication(ObjectHandle actor) noexcept;
 
     // 복제 계층이 actor를 복제할 수 없어 포기했다고 적는다(다시 해도 될 수 없는 까닭 — 상한, 복제할
@@ -2947,6 +2947,8 @@ private:
         bool netStopped = false;
         // 복제 계층이 복제를 포기했다(MarkActorReplicationRefused).
         bool netRefused = false;
+        // 받은 Actor의 복제를 바꾸려 해서 경고했다. Actor마다 한 번이다.
+        bool netChangeWarned = false;
         // 함께 복제할 객체다(ReplicatedSubobjects). 처음 더할 때 만든다.
         UniquePtr<Array<ObjectHandle>> netSubobjects;
         // 복제 클래스다(IsReplicatedClass).
@@ -3201,6 +3203,9 @@ private:
     // fresh가 채운 열린 자리를 채우지 않음으로 되돌린다(새 Actor 레코드 삭제 — 32.77절 c6a3-D1,
     // 32.78절 c6a4-D2).
     void UnfillRegenerationSlot(ObjectHandle fresh) noexcept;
+    // 레코드를 지우기 직전에, 그 Actor의 열린 재생성 자리에 복제 상태를 맡긴다. 자리를 되돌리기
+    // 전에 부른다.
+    void KeepReplicationForRegeneration(ActorRecord& record) noexcept;
     usize FindOpenRegenerationSlot(Guid entity) const noexcept;
     // level의 지금 자리 position을 테이블의 기준 목록 자리로 바꾼다(테이블의 앞 count 자리 중
     // 채우지 않은 자리가 빠진 Actor다 — 32.76절 c6a2-D3).
@@ -3398,6 +3403,8 @@ private:
     // 복제 설정을 바꿀 수 있는 Actor의 레코드다. 없으면 StaleHandle, 파괴 대기면 Destroyed,
     // 서버에서 받은 것이면 경고를 남기고 InvalidArgument다.
     Result<ActorRecord*> FindReplicationRecord(ObjectHandle actor) noexcept;
+    // 함께 복제할 객체의 목록에서 이미 없어진 것을 빼고 SubobjectRemoved를 알린다.
+    void DropLostSubobjects(ObjectHandle actor) noexcept;
     // Actor의 같은 이름 함수가 부른다.
     Result<void> SetActorReplicated(ObjectHandle actor, bool replicated) noexcept;
     Result<void> StopActorReplication(ObjectHandle actor, bool keepOnClients) noexcept;
@@ -3801,7 +3808,8 @@ private:
         bool netReceived = false;
         bool netStopped = false;
         bool netRefused = false;
-        // 옛 Actor와 함께 복제하던 객체다. 자리를 채운 Actor가 갖고, 채우기를 되돌리면 돌아온다.
+        // 옛 Actor와 함께 복제하던 객체다. 옛 Actor를 정리하는 끝에 받는다. 자리를 채운 Actor가
+        // 갖고, 채우기를 되돌리면 돌아온다.
         UniquePtr<Array<ObjectHandle>> netSubobjects;
         ObjectOrigin origin = ObjectOrigin::Default;
         uint32 ledgerEntry = 0;

@@ -19,11 +19,15 @@ Result<World::ActorRecord*> World::FindReplicationRecord(ObjectHandle actor) noe
     }
 
     if (record->netReceived) {
-        LogContextScope context("World", Name());
-        Log::Warning(LogWorld,
-                     "Replication of actor #{Slot} can only be changed on the server; check "
-                     "HasAuthority first ({Code})",
-                     actor.slot, DiagReplicationChangeOnClient);
+        if (!record->netChangeWarned) {
+            record->netChangeWarned = true;
+            LogContextScope context("World", Name());
+            Log::Warning(LogWorld,
+                         "Replication of actor #{Slot} can only be changed on the server; check "
+                         "HasAuthority first ({Code})",
+                         actor.slot, DiagReplicationChangeOnClient);
+        }
+
         return Result<ActorRecord*>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -55,7 +59,8 @@ Result<void> World::SetActorReplicated(ObjectHandle actor, bool replicated) noex
         written = value.replication_.enabled == replicated;
         return set;
     });
-    if (!written) {
+    // 값을 썼지만 구독자가 통지 안에서 다시 끈 것은 실패가 아니다.
+    if (!assigned && !written) {
         if (ActorRecord* record = FindActorRecord(actor); record != nullptr && revived) {
             record->netStopped = stopped;
             record->netRefused = refused;
@@ -158,6 +163,13 @@ Result<void> World::AddReplicatedSubobject(ObjectHandle actor, ObjectHandle obje
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 게임이 빼지 않고 버린 객체가 쌓이지 않게 한다. 알림을 거치므로 레코드를 다시 찾는다.
+    DropLostSubobjects(actor);
+    found = FindReplicationRecord(actor);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
     ActorRecord& record = *found.Value();
     if (!record.netSubobjects) {
         auto made = UniquePtr<Array<ObjectHandle>>::TryMake(allocator_, allocator_);
@@ -173,19 +185,29 @@ Result<void> World::AddReplicatedSubobject(ObjectHandle actor, ObjectHandle obje
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    // 게임이 빼지 않고 버린 객체가 쌓이지 않게 한다.
-    for (usize index = list.Size(); index > 0; --index) {
-        if (!objects_.GetOuter(Access(), list[index - 1])) {
-            (void)list.TryRemoveAt(index - 1);
-        }
-    }
-
     if (auto pushed = list.TryPushBack(object); !pushed) {
         return pushed;
     }
 
     NoticeAnnouncedActor(ActorNoticeKind::SubobjectAdded, actor, object);
     return Result<void>::Success();
+}
+
+void World::DropLostSubobjects(ObjectHandle actor) noexcept {
+    usize index = ReplicatedSubobjects(actor).Size();
+    while (index > 0) {
+        --index;
+        ActorRecord* record = FindActorRecord(actor);
+        if (record == nullptr || !record->netSubobjects || index >= record->netSubobjects->Size()) {
+            continue;
+        }
+
+        const ObjectHandle object = (*record->netSubobjects)[index];
+        if (!objects_.GetOuter(Access(), object)) {
+            (void)record->netSubobjects->TryRemoveAt(index);
+            NoticeAnnouncedActor(ActorNoticeKind::SubobjectRemoved, actor, object);
+        }
+    }
 }
 
 Result<void> World::RemoveReplicatedSubobject(ObjectHandle actor, ObjectHandle object) noexcept {
