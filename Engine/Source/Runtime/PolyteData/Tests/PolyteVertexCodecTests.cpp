@@ -1,5 +1,5 @@
 #include <Core/Math/MathUtility.h>
-#include <Mesh/StaticMesh/PolyteVertexCodec.h>
+#include <PolyteData/PolyteVertexCodec.h>
 #include <TestSupport/Test.h>
 
 // Polyte 정점 값 인코딩의 시험이다(Docs/Design/Polyte 3.2절).

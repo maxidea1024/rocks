@@ -2,7 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <DeterministicMath/DeterministicMath.h>
-#include <Mesh/StaticMesh/PolyteVertexCodec.h>
+#include <PolyteData/PolyteVertexCodec.h>
 #include <Platform/PlatformMath.h>
 #include <PolyteBuild/PolyteDag.h>
 #include <Shared/PolyteLayout.h>

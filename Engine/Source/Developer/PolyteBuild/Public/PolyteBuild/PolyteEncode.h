@@ -3,7 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
-#include <Mesh/StaticMesh/PolyteTables.h>
+#include <PolyteData/PolyteTables.h>
 #include <PolyteBuild/PolyteDag.h>
 
 // cluster 계층을 GPU가 읽는 page와 계층 노드로 바꾼다(Docs/Design/Polyte 3.2–3.4절, UE

@@ -1,5 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
-#include <Mesh/StaticMesh/PolyteTables.h>
+#include <PolyteData/PolyteTables.h>
 #include <PolyteBuild/PolyteEncode.h>
 #include <RenderBase/LcgFractionStream.h>
 #include <TestSupport/Test.h>

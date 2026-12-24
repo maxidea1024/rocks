@@ -19,13 +19,13 @@ inline constexpr uint32 PolyteMaxTangentBits = 12;
 // 사용 예:
 //   const uint32 code = EncodePolyteUv(uv.x);
 //   const float restored = DecodePolyteUv(code);   // |restored − uv.x| ≤ 1/32768 (0 ≤ uv.x < 1)
-ROCKS_MESH_API uint32 EncodePolyteUv(float value) noexcept;
-ROCKS_MESH_API float DecodePolyteUv(uint32 code) noexcept;
+ROCKS_POLYTEDATA_API uint32 EncodePolyteUv(float value) noexcept;
+ROCKS_POLYTEDATA_API float DecodePolyteUv(uint32 code) noexcept;
 
 // 단위 벡터를 축마다 bits bit인 팔면체 격자로 바꾼다. 둘러싼 네 격자점 가운데 원래 방향에 가장
 // 가까운 것이다. 결과는 x | y << bits다. 길이가 0이거나 유한하지 않으면 +Z다.
-ROCKS_MESH_API uint32 EncodePolyteNormal(const Vec3& normal, uint32 bits) noexcept;
-ROCKS_MESH_API Vec3 DecodePolyteNormal(uint32 code, uint32 bits) noexcept;
+ROCKS_POLYTEDATA_API uint32 EncodePolyteNormal(const Vec3& normal, uint32 bits) noexcept;
+ROCKS_POLYTEDATA_API Vec3 DecodePolyteNormal(uint32 code, uint32 bits) noexcept;
 
 // 법선에 수직인 두 축이다. tangent는 이 축에서 잰 각이다. normal은 DecodePolyteNormal의 결과여야
 // 인코더와 디코더가 같은 축을 쓴다.
@@ -34,9 +34,10 @@ struct PolyteTangentFrame {
     Vec3 y;
 };
 
-ROCKS_MESH_API PolyteTangentFrame PolyteTangentFrameOf(const Vec3& normal) noexcept;
+ROCKS_POLYTEDATA_API PolyteTangentFrame PolyteTangentFrameOf(const Vec3& normal) noexcept;
 
 // 각 번호의 tangent다(단위 길이, normal에 수직). 한 바퀴를 2^bits로 나눈다.
-ROCKS_MESH_API Vec3 DecodePolyteTangent(uint32 angle, const Vec3& normal, uint32 bits) noexcept;
+ROCKS_POLYTEDATA_API Vec3 DecodePolyteTangent(uint32 angle, const Vec3& normal,
+                                              uint32 bits) noexcept;
 
 } // namespace rocks

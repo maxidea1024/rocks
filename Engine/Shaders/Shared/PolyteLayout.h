@@ -1,5 +1,5 @@
 // Polyte page와 계층 노드의 배치다(Docs/Design/Polyte 3.2–3.4절). 채우는 쪽은 PolyteBuild의
-// 인코더, 읽는 쪽은 셰이더와 Mesh의 C++ 디코더다. 모든 자리는 uint(word) 단위이고 실수는 그 bit를
+// 인코더, 읽는 쪽은 셰이더와 PolyteData의 C++ 디코더다. 모든 자리는 uint(word) 단위이고 실수는 그 bit를
 // 적는다. 배치를 바꾸면 PolyteLayoutVersion을 올린다.
 #pragma once
 

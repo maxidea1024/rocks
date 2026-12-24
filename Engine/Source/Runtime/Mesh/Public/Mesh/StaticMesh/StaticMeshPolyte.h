@@ -3,7 +3,7 @@
 #include <AssetRuntime/BulkData.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
-#include <Mesh/StaticMesh/PolyteTables.h>
+#include <PolyteData/PolyteTables.h>
 #include <Meta/Annotations.h>
 
 // 정적 메시의 쿠킹 Polyte 데이터다(Docs/Design/Polyte 3.1절, UE Nanite::FResources).

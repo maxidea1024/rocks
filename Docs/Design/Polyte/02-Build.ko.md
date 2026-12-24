@@ -9,6 +9,7 @@
 | `MeshOptimizer` | `Engine/Source/ThirdParty/MeshOptimizer` | meshoptimizer 1.3(MIT) 소스. 할당은 `meshopt_setAllocator`로 엔진 할당자에 잇는다 |
 | `MeshReduction` | `Engine/Source/Developer/MeshReduction` | 어댑터: 속성 보존 축소, 정점 cache·fetch 순서, cluster 나누기, cluster 묶기. Polyte를 모른다 |
 | `PolyteBuild` | `Engine/Source/Developer/PolyteBuild` | cluster 계층, page 묶기, 인코딩, 대체 메시 |
+| `PolyteData` | `Engine/Source/Runtime/PolyteData` | 쿠킹 데이터 읽기: 표, page, 정점 값 코덱. `Core`만 쓴다. 렌더러가 `Mesh`에 기대지 않고 쓸 수 있게 따로 둔다 |
 | `Mesh` | 기존 | 쿠킹 데이터 타입 `StaticMeshPolyte`와 검증 |
 
 UE는 자체 축소기(`FMeshSimplifier`)와 METIS 그래프 분할을 쓴다. Rocks는 두 일을 모두 meshoptimizer로 한다(PYD1). 이 라이브러리는 계획 13.1절과 MeshAnimationAssets 5.2절 11이 이미 어댑터 후보로 정한 것이다. 같은 어댑터가 정적 메시의 축소 LOD(`MeshReductionSettings`)와 정점 순서 최적화도 맡는다([MeshAnimationAssets 5.7절](../MeshAnimationAssets/05-StaticMesh.ko.md)).

@@ -1,4 +1,4 @@
-#include <Mesh/StaticMesh/PolyteVertexCodec.h>
+#include <PolyteData/PolyteVertexCodec.h>
 
 #include <Core/Math/MathUtility.h>
 #include <Shared/PolyteLayout.h>

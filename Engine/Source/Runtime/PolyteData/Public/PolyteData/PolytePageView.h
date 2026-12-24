@@ -82,25 +82,27 @@ public:
     // words를 검사하고 연다. 오류: 배치에 맞지 않으면 CorruptData다 — 크기나 자리가 page를 벗어남,
     // bit 수가 한도를 넘음, 정점 번호가 정점 수 이상, 창(앞서 쓴 가장 큰 번호에서 32칸)을 벗어난
     // 정점, sectionCount 이상인 섹션, 이어지지 않는 섹션 구간, 유한하지 않은 상자나 구.
-    ROCKS_MESH_API static Result<PolytePageView> Open(Span<const uint32> words,
-                                                      uint32 sectionCount) noexcept;
+    ROCKS_POLYTEDATA_API static Result<PolytePageView> Open(Span<const uint32> words,
+                                                            uint32 sectionCount) noexcept;
 
-    ROCKS_MESH_API uint32 ClusterCount() const noexcept;
+    ROCKS_POLYTEDATA_API uint32 ClusterCount() const noexcept;
 
     // index는 ClusterCount()보다 작아야 한다.
-    ROCKS_MESH_API PolytePageCluster Cluster(uint32 index) const noexcept;
+    ROCKS_POLYTEDATA_API PolytePageCluster Cluster(uint32 index) const noexcept;
 
-    ROCKS_MESH_API PolyteSectionRange SectionRange(uint32 cluster, uint32 range) const noexcept;
+    ROCKS_POLYTEDATA_API PolyteSectionRange SectionRange(uint32 cluster,
+                                                         uint32 range) const noexcept;
 
     // 삼각형의 정점 번호 셋이다. 도는 방향은 원본과 같다.
-    ROCKS_MESH_API void Triangle(const PolytePageCluster& cluster, uint32 triangle,
-                                 uint32 (&vertices)[3]) const noexcept;
+    ROCKS_POLYTEDATA_API void Triangle(const PolytePageCluster& cluster, uint32 triangle,
+                                       uint32 (&vertices)[3]) const noexcept;
 
     // 메시 공간 위치(cm)다. 같은 격자점이면 cluster가 달라도 bit까지 같다.
-    ROCKS_MESH_API Vec3 Position(const PolytePageCluster& cluster, uint32 vertex) const noexcept;
+    ROCKS_POLYTEDATA_API Vec3 Position(const PolytePageCluster& cluster,
+                                       uint32 vertex) const noexcept;
 
-    ROCKS_MESH_API PolytePageVertex Attributes(const PolytePageCluster& cluster,
-                                               uint32 vertex) const noexcept;
+    ROCKS_POLYTEDATA_API PolytePageVertex Attributes(const PolytePageCluster& cluster,
+                                                     uint32 vertex) const noexcept;
 
 private:
     explicit PolytePageView(Span<const uint32> words) noexcept : words_(words) {

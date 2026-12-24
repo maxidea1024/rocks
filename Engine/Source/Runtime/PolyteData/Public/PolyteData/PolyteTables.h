@@ -74,16 +74,16 @@ struct PolyteTableCounts {
 class PolyteTablesView {
 public:
     // 오류: 크기나 내용이 맞지 않으면 CorruptData다.
-    ROCKS_MESH_API static Result<PolyteTablesView> Open(Span<const uint32> words,
-                                                        const PolyteTableCounts& counts) noexcept;
+    ROCKS_POLYTEDATA_API static Result<PolyteTablesView>
+    Open(Span<const uint32> words, const PolyteTableCounts& counts) noexcept;
 
     const PolyteTableCounts& Counts() const noexcept {
         return counts_;
     }
 
-    ROCKS_MESH_API PolytePageRecord Page(uint32 page) const noexcept;
-    ROCKS_MESH_API PolytePartRecord Part(uint32 part) const noexcept;
-    ROCKS_MESH_API PolyteGroupRecord Group(uint32 group) const noexcept;
+    ROCKS_POLYTEDATA_API PolytePageRecord Page(uint32 page) const noexcept;
+    ROCKS_POLYTEDATA_API PolytePartRecord Part(uint32 part) const noexcept;
+    ROCKS_POLYTEDATA_API PolyteGroupRecord Group(uint32 group) const noexcept;
 
     Span<const uint32> Dependencies(const PolytePageRecord& page) const noexcept {
         return dependencies_.Slice(page.firstDependency, page.dependencyCount);

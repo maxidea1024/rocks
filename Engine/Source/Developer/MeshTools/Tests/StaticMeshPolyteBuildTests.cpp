@@ -1,6 +1,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Mesh/StaticMesh/PolytePageView.h>
+#include <PolyteData/PolytePageView.h>
 #include <Platform/PlatformMath.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>

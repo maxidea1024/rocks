@@ -1,8 +1,8 @@
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Mesh/StaticMesh/PolytePageView.h>
-#include <Mesh/StaticMesh/PolyteVertexCodec.h>
+#include <PolyteData/PolytePageView.h>
+#include <PolyteData/PolyteVertexCodec.h>
 #include <MeshReduction/MeshVertexOrder.h>
 #include <Platform/PlatformMath.h>
 #include <Platform/Memory.h>

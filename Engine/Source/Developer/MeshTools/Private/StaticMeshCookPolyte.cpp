@@ -4,7 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
-#include <Mesh/StaticMesh/PolytePageView.h>
+#include <PolyteData/PolytePageView.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Mesh/StaticMesh/StaticMeshPolyteValidation.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>

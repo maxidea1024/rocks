@@ -2,7 +2,7 @@
 
 #include <Core/Assert.h>
 #include <DeterministicMath/DeterministicMath.h>
-#include <Mesh/StaticMesh/PolyteVertexCodec.h>
+#include <PolyteData/PolyteVertexCodec.h>
 #include <mikktspace.h>
 
 // MikkTSpace 어댑터와 Rocks.patch 훅 정의다(Docs/Design/MeshAnimationAssets 5.2절, 결정

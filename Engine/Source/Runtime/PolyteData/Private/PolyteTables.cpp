@@ -1,4 +1,4 @@
-#include <Mesh/StaticMesh/PolyteTables.h>
+#include <PolyteData/PolyteTables.h>
 #include <Shared/PolyteLayout.h>
 
 namespace rocks {

@@ -2,7 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
-#include <Mesh/StaticMesh/PolyteVertexCodec.h>
+#include <PolyteData/PolyteVertexCodec.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Shared/PolyteLayout.h>
 #include <Task/ParallelFor.h>
