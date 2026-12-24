@@ -187,6 +187,8 @@ constexpr PreludeMember Members[] = {
     {SavesName, "Exists", F::Function, "(slot: string): LoadRequest<bool>"},
     {SavesName, "Delete", F::Function, "(slot: string): LoadRequest<void>"},
     {SavesName, "List", F::Function, "(): LoadRequest<Array<string>>"},
+    {SavesName, "CaptureWorld", F::Function, "(data: SaveData): Result<void>"},
+    {SavesName, "RestoreWorld", F::Function, "(data: SaveData): LoadRequest<void>"},
     {"Soft", "Load", F::Method, "(): LoadRequest<T>"},
     {"LoadRequest", "IsDone", F::Property, "bool"},
     {"LoadRequest", "Progress", F::Property, "float"},

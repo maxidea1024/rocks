@@ -9,6 +9,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/Transform.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Time/GameClock.h>
 #include <Core/Traits.h>
@@ -51,6 +52,8 @@ class ObjectSlotHold;
 class WorldCreationPermit;
 class PhysicsScene;
 class NavigationSystem;
+class WorldSaveSource;
+struct SpawnedPrefabInstance;
 class BodyMaterialResolver;
 class ScriptObjectHost;
 class IStreamingSourceProvider;
@@ -233,6 +236,13 @@ struct SpawnParams {
     // root는 등록을 마친 뒤, Actor OnAwake가 만든 root는 OnAwake 뒤에 쓴다. root가 없으면 무시한다.
     Transform transform;
     bool hasTransform = false;
+    // 참이면 root의 클래스 기본 상대 Transform을 곱하지 않고 transform을 그대로 쓴다. 전에 있던
+    // Actor를 그 자리에 다시 만들 때 쓴다(Docs/Design/SaveGame.ko.md 7.1절 SV-D30).
+    bool replacesRootTransform = false;
+    // 참이면 지금이 Play 전이어도 게임 중에 만든 Actor로 다룬다(Runtime 출처,
+    // Level::SpawnedActors). 맵을 여는 동안 저장된 Actor를 되살릴 때 쓴다. 그래야 다음 저장에도
+    // 담긴다. 편집 World에는 게임 중이 없으므로 보지 않는다.
+    bool spawnedDuringPlay = false;
     // 소유 Actor·원인(Actor::SetOwner·SetInstigator와 같은 검사 — 실패하면 Spawn이 실패한다).
     ObjectHandle owner;
     ObjectHandle instigator;
@@ -353,6 +363,14 @@ struct ActorAdoptOptions {
     Span<const ComponentAnchorFrame> rootFrames;
     // 선택 — 주면 들어올 때 None으로 비우고, 실패에 세부 원인이 있으면 적는다.
     ActorAdoptFailure* failureCause = nullptr;
+    // 레벨의 배치를 펼친 Actor다. 저장 상태 접점(WorldSaveSource)이 레벨 본문의 Actor처럼 다룬다.
+    bool fromLevel = false;
+    // 선택 — 게임이 만든 prefab 인스턴스다. World와 함께 저장할 Actor가 있으면 hook을 돌리기 전에
+    // 저장 상태 접점에 알린다. actors의 순서와 수는 편입하는 Actor와 같다.
+    const SpawnedPrefabInstance* spawnedPrefab = nullptr;
+    // entityIds가 이번 spawn에 새로 낸 난수에서 왔다. 실행마다 다른 ID이므로 난수 key로 쓰지 않고
+    // 게임 중 Spawn 순번을 매긴다(World::RandomSeedOf).
+    bool freshIds = false;
 };
 
 // World::AdoptActors 결과다.
@@ -424,6 +442,9 @@ inline constexpr usize MaxLevelPlacementHookTypes = 16;
 struct WorldDesc {
     // 진단용 이름이다. World가 복사해 보관한다.
     StringView name;
+    // World의 난수 seed다(World::Seed). 비우면 OS 난수로 정한다. 같은 결과를 되풀이해야 하는
+    // 실행(replay·시험)은 값을 준다.
+    Optional<uint64> seed;
     // 이 World 객체들의 실행 문맥이다. 살아 있는 World끼리 겹치지 않는 값이어야 한다.
     ContextId context;
     TimeStepPolicy timeStep;
@@ -648,6 +669,65 @@ public:
     // TearingDown에서만 받고 다른 상태는 InvalidArgument, 다른 접점이 꽂혀 있으면 AlreadyExists다.
     // 접점은 뗄 때까지 살아 있어야 한다.
     Result<void> SetNavigationSystem(NavigationSystem* system) noexcept;
+
+    // 이 World의 저장 상태 접점이다(Docs/Design/SaveGame.ko.md 7절). WorldSave 모듈의
+    // WorldSaveSubsystem이 꽂고, 없으면 nullptr이다(레벨은 늘 처음 상태로 올라온다).
+    WorldSaveSource* GetSaveSource() const noexcept {
+        return saveSource_;
+    }
+
+    // 저장 상태 접점을 꽂거나(source) 뗀다(nullptr). 규칙은 SetNavigationSystem과 같다.
+    Result<void> SetSaveSource(WorldSaveSource* source) noexcept;
+
+    // 공개 전 노드에 저장된 값을 쓴다(레벨 본문과 prefab을 만드는 모듈이 Commit 전에 부른다). nodes
+    // 가운데 Actor만 보고 null은 건너뛴다. localEntities는 노드마다 레벨 지역 Entity ID이고, 비면
+    // Actor의 저장 값을 쓴다. 접점이나 저장된 값이 없으면 할 일 없이 성공이다.
+    //
+    // 사용 예:
+    //   auto applied = world.ApplySavedActorValues(transaction, options.levelInstanceGuid, nodes);
+    //   if (!applied) { return applied; }   // transaction을 버린다
+    //
+    // 오류: 두 목록의 길이가 다름 InvalidArgument, 할당 실패, 접점의 오류.
+    Result<void> ApplySavedActorValues(ConstructionContext& transaction,
+                                       const Guid& levelInstanceGuid,
+                                       Span<const ObjectHandle> nodes,
+                                       Span<const Guid> localEntities = {}) noexcept;
+
+    // 공개 전 Actor에 ApplySavedActorValues를 부를지다. fromLevel은 레벨이 준 Actor인지다.
+    bool RestoresSavedValues(bool fromLevel) const noexcept;
+
+    // level 에셋을 주 레벨로 준비하기 시작한다고 저장 상태 접점에 알린다(레벨 본문을 만드는 모듈이
+    // 첫 노드를 만들기 전에 부른다). 접점이 없으면 할 일 없이 성공이다. 오류: 접점의 오류.
+    Result<void> PrepareSavedState(AssetId level) noexcept;
+
+    // level의 본문과 배치를 모두 만들었다고 저장 상태 접점에 알린다. 게임이 만들었던 Actor가 여기서
+    // 다시 생긴다. 레벨 스크립트를 깨우기 전에 부른다.
+    void RestoreSpawnedActors(ObjectHandle level) noexcept;
+
+    // object(Actor나 Component)에 저장된 값을 되돌렸다고 스크립트 host에 알린다. 저장 상태 접점이
+    // OnActorArriving 안에서 부른다. 스크립트가 없는 World면 아무것도 하지 않는다.
+    void NotifySavedValuesRestored(ObjectHandle object) noexcept;
+
+    // EndPlay를 시작했는지다. Shutdown이 끝날 때까지 참이다. 참이면 Actor가 이미 정리됐거나
+    // 정리되는 중이라 World의 상태를 담을 수 없다.
+    bool HasEndedPlay() const noexcept {
+        return endedPlay_ || state_ == WorldState::EndingPlay ||
+               state_ == WorldState::TearingDown || state_ == WorldState::Destroyed;
+    }
+
+    // 게임이 파괴를 요청했지만 스크립트 단계가 끝나지 않아 아직 살아 있는 Actor를 out 뒤에 붙인다
+    // (ERD104). World의 상태를 담는 쪽이 이미 지운 것으로 다룬다. 같은 Actor가 두 번 나올 수 있다.
+    // 오류: 할당 실패.
+    Result<void> CollectRequestedDestroys(Array<ObjectHandle>& out) const noexcept;
+
+    // Spawn 인자의 Transform을 아직 쓰지 않은 Actor의 루트가 놓일 World 위치다. 지연 Spawn 중이거나,
+    // OnRegister나 OnAwake가 루트를 막 만들어 그 hook이 끝나기를 기다리는 때다. 이미 썼거나 루트나
+    // 인자가 없으면 NotFound, 나타낼 수 없는 합성이면 그 오류다.
+    Result<Transform> GetPendingRootWorld(ObjectHandle actor) noexcept;
+
+    // 레벨이 준 Actor인지다. 레벨 본문의 Actor와 배치를 펼친 Actor가 참이고, 게임이 만든 Actor와 이
+    // World에 없는 handle은 거짓이다.
+    bool IsActorFromLevel(ObjectHandle actor) const noexcept;
 
     // --- 스크립트 객체(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D2) ---
 
@@ -1263,6 +1343,30 @@ public:
     // Level의 Actor 배열은 순서를 정하지 않으므로(7.2절) 만든 순서가 필요한 곳(PlayerStart 선택 —
     // Docs/Design/EngineRuntime 19.2절)은 이 번호를 쓴다. 레코드가 없으면 StaleHandle이다.
     Result<uint64> GetSpawnOrder(ObjectHandle actor) const noexcept;
+
+    // 이 World의 난수 seed다(WorldDesc::seed, 없으면 만들 때 OS 난수로 정한 값). 되풀이하려면 이
+    // 값을 남겼다가 다음 World의 WorldCreateDesc::seed로 준다.
+    uint64 Seed() const noexcept {
+        return seed_;
+    }
+
+    // object의 난수 stream seed다. World seed와 객체의 안정 key를 섞은 값이라, 같은 World seed로
+    // 같은 순서로 실행하면 같은 객체가 같은 값을 받는다. 안정 key는 다음과 같다.
+    // - 레벨에 놓인 Actor와 게임이 ID를 정해 Spawn한 Actor: Entity ID. 레벨을 내렸다 올리면
+    // 처음부터
+    //   다시 뽑는다.
+    // - 게임 중 Spawn한 Actor(prefab 포함): 이 World에서 게임 중 Spawn한 순번. 레벨에 놓인 Actor는
+    //   세지 않는다. 스트리밍으로 올라온 Actor가 Spawn한 것은 세므로, 올라오는 시점이 다르면 그
+    //   뒤의 순번이 달라질 수 있다.
+    // - 저장에서 되살린 Actor: 되살린 순번(위의 순번과 따로 센다)
+    // - Actor 아래 객체(Component 등): 그 Actor의 key와 Actor부터의 이름들
+    // - Actor에 속하지 않은 객체: 이 함수를 처음 부른 순번 — 결과를 보관해 쓴다(부를 때마다
+    //   다르다)
+    // null은 World 자체의 stream seed다. 암호용 값이 아니다.
+    //
+    // 사용 예(Actor마다 다르고 되풀이되는 난수):
+    //   RandomStream random(world.RandomSeedOf(actor));
+    uint64 RandomSeedOf(ObjectHandle object) noexcept;
 
     // 레코드가 있는 모든 Actor(Constructed·파괴 대기 포함)의 handle을 visitor(ObjectHandle)로
     // 넘긴다. 순회 중 Spawn·Destroy 요청은 허용하며 새 Actor는 이번 순회에 포함되지 않을 수 있다.
@@ -2681,9 +2785,14 @@ private:
         bool componentsRegistered = false;
         // Spawn 인자의 Transform이다(FinishSpawning이 root에 쓴다).
         bool hasSpawnTransform = false;
+        bool spawnReplacesRoot = false;
         Transform spawnTransform;
         // Spawn 순번이다(GetSpawnOrder — spawnedTotal_로 매긴다).
         uint64 spawnOrder = 0;
+        // 게임 중 Spawn 순번이다(실행마다 다른 Entity ID를 받은 Actor만, 아니면 0 — RandomSeedOf).
+        // respawned면 저장에서 되살린 순번이다.
+        uint64 runtimeSpawn = 0;
+        bool respawned = false;
         // World 안 Entity ID다(entityIndex_의 key — 레벨 인스턴스면 결합 값, WorldEditing 2.3절).
         Guid entityId;
         // 마지막 SetLifeSpan의 번호다(0이면 없음 — 힙의 오래된 항목은 번호가 달라 무시한다).
@@ -2717,6 +2826,8 @@ private:
         uint32 levelPosition = 0;
         // Level의 spawnedActors_ 소속이다(AdoptActors Spawned — Docs/Design/Prefab 12.2절).
         bool spawnedList = false;
+        // 레벨이 준 Actor다(레벨 본문이나 배치 prefab). 게임이 지우면 저장 상태 접점에 알린다.
+        bool fromLevel = false;
         // 외부 장부 칸이다(BindActorLedger — 0이면 없음).
         uint32 ledgerEntry = 0;
         // 외부 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 0이면 없음).
@@ -3271,6 +3382,11 @@ private:
     // 정리 뒤 최종 부모 기준, 알림 없음). 부착 재구성 전에 부른다.
     void ApplyLevelTransformToBatch(detail::ActorBatch& batch,
                                     const Transform& levelTransform) noexcept;
+    // 레벨이 준 Actor를 깨우기 전에 저장 상태 접점에 알리고, 지울 것을 지우고 옮길 것을 옮긴다
+    // (Docs/Design/SaveGame.ko.md 7.1절 SV-D28·D29). 부착 재구성 뒤, 수명 앞에 부른다.
+    void ReceiveSavedActorState(detail::ActorBatch& batch) noexcept;
+    // 부모 없는 root를 World 위치 world에 둔다(등록 전 — 알림 없음).
+    void PlaceSavedRoot(ObjectHandle root, const Transform& world) noexcept;
     uint32 FinishActorBatchLifetimes(detail::ActorBatch& batch,
                                      Span<uint8> groupFailed = {}) noexcept;
     // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
@@ -3376,6 +3492,12 @@ private:
         ObjectHandle actor;
     };
 
+    // 게임 중에 만든 prefab 인스턴스를 저장 상태 접점에 알린다. World와 함께 저장할 Actor가 없으면
+    // 아무것도 하지 않는다.
+    void NotifyPrefabSpawned(const SpawnedPrefabInstance& spawned) noexcept;
+    // 게임이 요청한 파괴다. 레벨이 준 Actor면 저장 상태 접점에 알린다. 만들기에 실패해 되돌리는
+    // 파괴는 DestroyActorFor를 바로 부른다. 그래야 레벨이 다시 올라올 때 새로 만든다.
+    Result<void> DestroyActorByGame(ObjectHandle actor) noexcept;
     // 정리 이유를 주는 DestroyActor다(먼저 정한 이유를 유지).
     Result<void> DestroyActorFor(ObjectHandle actor, EndPlayReason reason) noexcept;
     // --- WorldSettings 내부(WorldSettingsLevels.cpp) ---
@@ -3506,6 +3628,7 @@ private:
         ObjectHandle actor;
         uint32 position = 0;
         bool spawnedList = false;
+        bool fromLevel = false;
         ObjectOrigin origin = ObjectOrigin::Default;
         uint32 ledgerEntry = 0;
         uint32 ledgerInstance = 0;
@@ -3647,6 +3770,8 @@ private:
     PhysicsScene* physicsScene_ = nullptr;
     // 내비게이션 접점이다(빌림 — NavigationWorldSubsystem이 소유).
     NavigationSystem* navigationSystem_ = nullptr;
+    // 저장 상태 접점이다(빌림 — WorldSaveSubsystem이 소유).
+    WorldSaveSource* saveSource_ = nullptr;
     // 스크립트 객체 host다(빌림 — ScriptWorld의 ScriptWorldSubsystem이 소유).
     ScriptObjectHost* scriptObjectHost_ = nullptr;
     // body 물리 재질 해석 접점이다(빌림 — BodyMaterialResolverSubsystem이 소유).
@@ -3693,6 +3818,11 @@ private:
     uint32 componentCount_ = 0;
     uint64 lightRevision_ = 0;
     uint64 spawnedTotal_ = 0;
+    // 난수 seed와 안정 key 순번이다(RandomSeedOf).
+    uint64 seed_ = 0;
+    uint64 runtimeSpawns_ = 0;
+    uint64 respawns_ = 0;
+    uint64 looseRandomSeeds_ = 0;
     uint64 destroyedTotal_ = 0;
     uint64 phaseNanoseconds_[TickPhaseCount] = {};
     uint64 tickNanoseconds_ = 0;

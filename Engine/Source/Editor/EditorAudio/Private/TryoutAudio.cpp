@@ -8,8 +8,8 @@
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
-#include <EditorBackend/Tryout/TryoutPreferences.generated.h>
-#include <EditorBackend/Tryout/TryoutPreferences.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 
@@ -21,9 +21,9 @@ namespace {
 bool GameSoundEnabled(const ShellExtensions& extensions) noexcept {
     const config::ConfigContext* config = extensions.EngineContext().settings;
     const void* found =
-        config != nullptr ? config->FindSettings(GeneratedType<TryoutPreferences>::Id()) : nullptr;
-    return found != nullptr ? static_cast<const TryoutPreferences*>(found)->enableGameSound
-                            : TryoutPreferences{}.enableGameSound;
+        config != nullptr ? config->FindSettings(GeneratedType<TryoutPlaySettings>::Id()) : nullptr;
+    return found != nullptr ? static_cast<const TryoutPlaySettings*>(found)->enableGameSound
+                            : TryoutPlaySettings{}.enableGameSound;
 }
 
 } // namespace

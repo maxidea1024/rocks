@@ -10,6 +10,7 @@
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Platform/Fatal.h>
 #include <SaveGame/SaveGameSubsystem.h>
+#include <WorldSave/WorldSaveEngineSubsystem.h>
 #include "ScriptGameLog.h"
 #include "ScriptGameSettings.h"
 
@@ -26,9 +27,9 @@ constexpr StringView DefaultProgramFromExecutable = "../Sparks/Program.sparkprog
 } // namespace
 
 EngineSubsystemType ScriptGameSubsystem::Type() noexcept {
-    static const SubsystemKey optional[] = {SubsystemKeyOf<EngineAssetsSubsystem>(),
-                                            SubsystemKeyOf<AudioEngineSubsystem>(),
-                                            SubsystemKeyOf<SaveGameSubsystem>()};
+    static const SubsystemKey optional[] = {
+        SubsystemKeyOf<EngineAssetsSubsystem>(), SubsystemKeyOf<AudioEngineSubsystem>(),
+        SubsystemKeyOf<SaveGameSubsystem>(), SubsystemKeyOf<WorldSaveEngineSubsystem>()};
     EngineSubsystemType type;
     type.key = SubsystemKeyOf<ScriptGameSubsystem>();
     type.name = "ScriptGame";
@@ -100,6 +101,7 @@ Result<void> ScriptGameSubsystem::Initialize(Engine& engine) noexcept {
 
     // 없으면 저장 함수는 실패하는 요청을 준다(SaveGame SV-D22).
     bridges.saves = engine.GetSubsystem<SaveGameSubsystem>();
+    bridges.worldSaves = engine.GetSubsystem<WorldSaveEngineSubsystem>();
     bridges.windowActions = true;
     // 프로그램(e-D6): 기본 경로에 목록이 없으면 빈 프로그램이고, 설정한 경로에 없으면 실패다.
     if (auto opened = host_.Open(resolved.Value().View(), bridges,
