@@ -79,6 +79,8 @@ struct TerrainTransferSelection {
     bool flipY = false;
     // 내보낼 때 고른 edit layer만 읽는다.
     bool usesEditLayer = true;
+    // 내보낼 때 region이 있는 지형도 파일 하나로 쓴다.
+    bool exportsSingleFile = false;
     // usesHeightmap이 거짓이면 비어 있다.
     String heightmapFile{TerrainAllocator()};
     Array<Layer> layers{TerrainAllocator()};

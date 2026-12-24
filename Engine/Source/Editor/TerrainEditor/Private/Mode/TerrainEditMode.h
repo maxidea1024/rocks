@@ -95,6 +95,7 @@ struct TerrainExportFiles;
 struct TerrainNewCreateLayer;
 struct TerrainRegionClip;
 struct TerrainRegionExport;
+struct TerrainRegionGrid;
 struct TerrainSplineHandle;
 struct TerrainSplineIconStyle;
 struct TerrainSplineNetwork;
@@ -973,9 +974,12 @@ private:
     void ImportNow(const TerrainTransferSelection& selection) noexcept;
     // 견주지 못하면 Error 로그와 쓸 수 없는 값이다.
     ExportState ReadExport(const TerrainTransferSelection& selection) const noexcept;
-    // selection의 파일마다의 경로와 형식을 files에 담는다. 값은 비어 있다.
+    // selection의 파일마다의 경로와 형식을 files에 담는다. 값은 비어 있다. region마다 나누면 타일의
+    // 자리를 뺀 이름이다.
     Result<void> ListExport(const TerrainTransferSelection& selection,
                             TerrainExportFiles& files) const noexcept;
+    // 내보내는 파일을 나누는 격자다. 파일 하나면 region이 없는 격자다.
+    TerrainRegionGrid ExportGrid(const TerrainTransferSelection& selection) const noexcept;
     Result<void> StartExport(const TerrainTransferSelection& selection) noexcept;
     // 쓰기가 끝났다. 실패는 로그에도 남는다.
     void NoteExported() noexcept;

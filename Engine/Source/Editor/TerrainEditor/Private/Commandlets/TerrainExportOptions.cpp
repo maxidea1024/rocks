@@ -11,6 +11,7 @@ namespace {
 
 constexpr StringView ExportOptionFile("--file");
 constexpr StringView ExportOptionMerged("--merged");
+constexpr StringView ExportOptionFlipY("--flip-y");
 
 } // namespace
 
@@ -22,7 +23,9 @@ TerrainExportOptions::Read(Span<const StringView> args, TerrainExportOptions& ou
                                       {.name = "--weight", .pairs = &out.weights},
                                       {.name = "--terrain", .value = &out.terrain},
                                       {.name = "--layer", .value = &out.layer},
-                                      {.name = ExportOptionMerged, .flag = &out.isMerged}};
+                                      {.name = ExportOptionMerged, .flag = &out.isMerged},
+                                      {.name = "--per-region", .flag = &out.isPerRegion},
+                                      {.name = ExportOptionFlipY, .flag = &out.flipY}};
     auto read = ReadTerrainCommandOptions(args, Span<TerrainCommandOption>(options));
     if (!read || read.Value()) {
         return read;
@@ -31,6 +34,11 @@ TerrainExportOptions::Read(Span<const StringView> args, TerrainExportOptions& ou
     if (out.file.IsEmpty() && out.weights.IsEmpty()) {
         return Read::Success(
             TerrainCommandUsage{.reason = "missing argument", .argument = ExportOptionFile});
+    }
+
+    if (out.flipY && !out.isPerRegion) {
+        return Read::Success(TerrainCommandUsage{.reason = "is only used with --per-region",
+                                                 .argument = ExportOptionFlipY});
     }
 
     return out.isMerged && !out.layer.IsEmpty()

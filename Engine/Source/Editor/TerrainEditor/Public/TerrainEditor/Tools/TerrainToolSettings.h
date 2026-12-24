@@ -169,9 +169,10 @@ public:
                    Help = "The heightmap file to import.")
     String heightmapFile;
 
-    // 가져올 때 세로로 뒤집는지다.
+    // 타일 파일의 세로 번호를 아래에서부터 세는지다. 가져오기와 region마다의 내보내기가 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Import", DisplayName = "Flip Y Axis",
-                   Help = "Whether to flip the Y coordinate of the imported file.")
+                   Help = "Whether to flip the Y coordinate of the tiled files that are imported "
+                          "or exported.")
     bool flipYAxis = false;
 
     // 있는 지형에 크기가 다른 파일을 넣는 방식이다(8.9.8절).
@@ -191,6 +192,13 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Export", DisplayName = "Heightmap Export File",
                    Help = "The file that the heights of the terrain are written to.")
     String heightmapExportFile;
+
+    // region이 있는 지형도 파일 하나로 내보내는지다(9.8.6절). 끄면 region 격자의 칸마다 파일
+    // 하나다. region이 없는 지형은 늘 파일 하나다.
+    ROCKS_PROPERTY(Edit, Category = "Export", DisplayName = "Export Single File",
+                   Help = "When enabled, exports the terrain as a single file. When disabled, "
+                          "exports one file per region of the terrain.")
+    bool exportSingleFile = false;
 
     // 고른 edit layer만 내보내는지다. 끄면 모든 layer를 병합한 높이다.
     ROCKS_PROPERTY(Edit, Category = "Export", DisplayName = "Export Selected Edit Layer",

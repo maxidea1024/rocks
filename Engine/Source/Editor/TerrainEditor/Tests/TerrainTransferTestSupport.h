@@ -9,13 +9,16 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorViewport/Modes/EditorModeCall.h>
+#include <Platform/File.h>
 #include <Terrain/TerrainAllocator.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 #include <TerrainTools/Files/TerrainSampleFile.h>
 #include <TerrainTools/Files/TerrainSampleImage.h>
 #include <TerrainTools/World/TerrainHeightExport.h>
 #include <TerrainTools/World/TerrainImportTransform.generated.h>
 #include <TerrainTools/World/TerrainImportTransform.h>
+#include <TerrainTools/World/TerrainRegionOps.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Controls/NoticeKind.h>
 
@@ -34,9 +37,14 @@ using import_support::ImportTestFolder;
 // 시험 지형의 정점(0–21 × 0–14)이다.
 inline constexpr TerrainFileSize TransferTestExtent{.width = 22, .height = 15};
 inline constexpr TerrainFileSize TransferTestSmall{.width = 8, .height = 8};
+// region 격자 1인 시험 지형의 타일 수다. component마다 파일 하나다.
+inline constexpr usize TransferTestTiles = 6;
 // TerrainToolSettings::importTransform과 exportEditLayer의 id다(TerrainEditor.rocksids.json).
 inline constexpr Guid TransferTestTransformField{0x008d6efc30884e80ull, 0x801bcc1cc11c1c7full};
 inline constexpr Guid TransferTestLayerField{0x6e50ce1e17ed4ab8ull, 0x86e1626e29b07c96ull};
+// flipYAxis와 exportSingleFile의 id다.
+inline constexpr Guid TransferTestFlipField{0xac2fe273d2e64079ull, 0x8f1656faf5baaeaeull};
+inline constexpr Guid TransferTestSingleField{0x1c30c36fa593486dull, 0x8f7c1e704b7d1967ull};
 
 // Base는 패널을 만들 수 있는 지형 모드의 장면이다.
 template <typename Base>
@@ -92,10 +100,36 @@ struct TransferSceneOf : Base {
     }
 
     bool SetExportsLayer(bool exportsLayer) noexcept {
+        return SetFlag(TransferTestLayerField, exportsLayer);
+    }
+
+    bool SetFlag(const Guid& field, bool isOn) noexcept {
         FieldValue value(TerrainAllocator());
         value.kind = ValueKind::Bool;
-        value.boolean = exportsLayer;
-        return SetField(TransferTestLayerField, value);
+        value.boolean = isOn;
+        return SetField(field, value);
+    }
+
+    // 대상 지형을 region 격자로 나눈다. 0이면 region을 없앤다.
+    bool Divide(int32 gridSize) noexcept {
+        {
+            auto scope = Level().BeginUnrecorded();
+            TerrainDiscardChangeSink sink;
+            if (!scope || !ChangeTerrainGridSize(tools.setup.GetWorld(), Mode()->TerrainGuid(),
+                                                 gridSize, sink)) {
+                return false;
+            }
+        }
+
+        modes.RequestUpdate();
+        return Settle();
+    }
+
+    bool HasFile(StringView name) noexcept {
+        const StringView path = folder.Path(name);
+        platform::FileInfo info;
+        return static_cast<bool>(
+            ImportTestFolder::Files().Stat(path.Data(), path.ByteCount(), info));
     }
 
     bool SetField(const Guid& field, const FieldValue& value) noexcept {
@@ -150,11 +184,11 @@ struct TransferSceneOf : Base {
                    .outcome == TerrainFileOutcome::Success;
     }
 
-    bool ReadImage(StringView name, TerrainHeightImage& image) noexcept {
+    bool ReadImage(StringView name, TerrainHeightImage& image, bool flipY = false) noexcept {
         const StringView path = folder.Path(name);
         TerrainHeightFile file;
         if (file.Open(ImportTestFolder::Files(), path,
-                      tools.setup.service.FileFormats().FindHeight(path), false)
+                      tools.setup.service.FileFormats().FindHeight(path), flipY)
                 .IsError()) {
             return false;
         }

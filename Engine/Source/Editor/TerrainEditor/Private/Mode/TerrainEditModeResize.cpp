@@ -15,8 +15,6 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
-#include <Terrain/Actors/Terrain.generated.h>
-#include <Terrain/Actors/Terrain.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainSelection.h>
@@ -42,16 +40,7 @@ bool TerrainEditMode::IsStreamingLevel() const noexcept {
 }
 
 Optional<int32> TerrainEditMode::CurrentGridSize() const noexcept {
-    const TerrainInfo* info = target_->Info();
-    Optional<int32> size;
-    if (info != nullptr) {
-        // 주인이 없으면 비어 있다.
-        (void)target_->GetWorld().With<Terrain>(info->Owner(), [&](const Terrain& owner) noexcept {
-            size = owner.gridSizeInComponents;
-        });
-    }
-
-    return size;
+    return target_->RegionGridSize();
 }
 
 Optional<TerrainSizing> TerrainEditMode::CurrentSizing() const noexcept {

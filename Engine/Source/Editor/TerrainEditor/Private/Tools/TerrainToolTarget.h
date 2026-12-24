@@ -90,6 +90,9 @@ public:
 
     // component 한 변의 quad 수다. 대상이 없으면 0이다.
     int32 ComponentSizeQuads() const noexcept;
+    // 대상의 region 격자다(TerrainRegionGrid의 크기, 0이면 region이 없다). 대상이나 주인이 없으면
+    // 비어 있다.
+    Optional<int32> RegionGridSize() const noexcept;
     // 지형 정점 좌표(높이는 cm)에서 World로 가는 변환이다. 대상이 없으면 비어 있다.
     Optional<Transform> Frame() const noexcept;
     // 높이맵이 담을 수 있는 World Z의 범위다. 대상이 없으면 비어 있다.

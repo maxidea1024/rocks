@@ -19,27 +19,15 @@ namespace rocks {
 namespace {
 
 constexpr TextLiteral FileTileSizeText =
-    Loc("TerrainTools.File.TileSize", "\"{File}\" does not have the same size as the other tiles.");
+    Loc("TerrainTools.File.TileSize",
+        "\"{File}\" does not fit the other tiles. The tiles of a column must have the same width "
+        "and the tiles of a row the same height.");
 
 // 임시 파일에 쓴 파일 하나다.
 struct StagedTerrainFile {
     const TerrainEncodedFile* encoded;
     UniquePtr<AtomicFileReplacement> replacement;
 };
-
-bool HaveSameSizes(Span<const TerrainFileSize> left, Span<const TerrainFileSize> right) noexcept {
-    if (left.Size() != right.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.Size(); ++index) {
-        if (!(left[index] == right[index])) {
-            return false;
-        }
-    }
-
-    return true;
-}
 
 // 이미 있을 때만 쓰는 파일이 없는지다. 있는지 알 수 없으면 있는 것으로 보고 쓴다.
 bool IsTerrainFileSkipped(platform::FileSystem& files, const TerrainEncodedFile& encoded) noexcept {
@@ -74,7 +62,7 @@ TerrainFileReport StageTerrainFile(const TerrainEncodedFile& encoded,
 
 TerrainFileSet::TerrainFileSet() noexcept
     : tiles_(TerrainAllocator()), watched_(TerrainAllocator()), tileSizes_(TerrainAllocator()),
-      sizes_(TerrainAllocator()) {
+      tileStarts_(TerrainAllocator()), sizes_(TerrainAllocator()) {
 }
 
 TerrainFileReport TerrainFileSet::Write(platform::FileSystem& files,
@@ -135,6 +123,7 @@ void TerrainFileSet::Close() noexcept {
     watched_.Clear();
     tileCount_ = {};
     tileSizes_.Clear();
+    tileStarts_.Clear();
     sizes_.Clear();
 }
 
@@ -191,26 +180,23 @@ TerrainFileReport TerrainFileSet::ReadSizes(platform::FileSystem& files, StringV
                                             const TerrainFileFormat& format) noexcept {
     TerrainFileReport report;
     Array<TerrainFileSize> sizes(TerrainAllocator());
+    usize sizeCount = 0;
     for (usize index = 0; index < tiles_.Size(); ++index) {
-        const StringView tilePath = tiles_[index].path.View();
-        Array<TerrainFileSize>& into = index == 0 ? tileSizes_ : sizes;
-        report.Merge(format.ReadSizes(files, tilePath, into));
+        report.Merge(format.ReadSizes(files, tiles_[index].path.View(), sizes));
+        if (!report.IsError()) {
+            sizeCount = index == 0 ? sizes.Size() : sizeCount;
+            report.Merge(PlaceTile(index, sizes.View()));
+        }
+
         if (report.IsError()) {
             return report;
         }
-
-        // 너비와 높이 가운데 하나만 달라도 붙일 수 없다.
-        if (index > 0 && !HaveSameSizes(tileSizes_.View(), sizes.View())) {
-            return TerrainFileReport::Error(
-                ErrorCode::InvalidArgument,
-                FileTileSizeText.Format({{"File", TerrainFileMessages::FileName(tilePath)}}));
-        }
     }
 
-    for (const TerrainFileSize& tile : tileSizes_) {
-        // 두 인자가 모두 MaxSide(2^14) 이하라 곱이 int32에 든다.
-        const TerrainFileSize whole{.width = tile.width * tileCount_.x,
-                                    .height = tile.height * tileCount_.y};
+    // 오른쪽 아래 타일이 전체의 끝이다.
+    for (usize index = tileSizes_.Size() - sizeCount; index < tileSizes_.Size(); ++index) {
+        const TerrainFileSize whole{.width = tileStarts_[index].x + tileSizes_[index].width,
+                                    .height = tileStarts_[index].y + tileSizes_[index].height};
         if (!whole.IsValid()) {
             return TerrainFileMessages::TooLarge(path);
         }
@@ -221,6 +207,43 @@ TerrainFileReport TerrainFileSet::ReadSizes(platform::FileSystem& files, StringV
     }
 
     return report;
+}
+
+TerrainFileReport TerrainFileSet::PlaceTile(usize tile,
+                                            Span<const TerrainFileSize> sizes) noexcept {
+    const TerrainFileTile& placed = tiles_[tile];
+    // 타일은 행 우선으로 빈틈없이 있다. 앞에 온 타일들은 후보의 수가 모두 같다.
+    const usize columns = static_cast<usize>(tileCount_.x);
+    const usize column = static_cast<usize>(placed.position.x);
+    const bool isFirst = tile == 0;
+    const usize count = isFirst ? sizes.Size() : tileSizes_.Size() / tile;
+    bool fits = sizes.Size() == count;
+    for (usize index = 0; fits && index < count; ++index) {
+        const TerrainFileSize& size = sizes[index];
+        IntVec2 start;
+        if (placed.position.y > 0) {
+            const usize above = (tile - columns) * count + index;
+            fits = tileSizes_[above].width == size.width;
+            start.y = tileStarts_[above].y + tileSizes_[above].height;
+        }
+
+        if (column > 0) {
+            const usize left = (tile - 1) * count + index;
+            fits = fits && tileSizes_[left].height == size.height;
+            start.x = tileStarts_[left].x + tileSizes_[left].width;
+        }
+
+        // 타일의 수와 한 변이 모두 2^14 이하라 자리의 합이 int32에 든다.
+        if (!tileSizes_.TryPushBack(size) || !tileStarts_.TryPushBack(start)) {
+            return TerrainFileMessages::OutOfMemory();
+        }
+    }
+
+    return fits ? TerrainFileReport{}
+                : TerrainFileReport::Error(
+                      ErrorCode::InvalidArgument,
+                      FileTileSizeText.Format(
+                          {{"File", TerrainFileMessages::FileName(placed.path.View())}}));
 }
 
 } // namespace rocks

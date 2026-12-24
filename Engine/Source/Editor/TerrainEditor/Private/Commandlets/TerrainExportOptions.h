@@ -16,7 +16,8 @@ namespace rocks {
 struct TerrainExportOptions {
     static constexpr StringView Usage =
         "usage: --run=terrain-export --level=</Game/...> --file=<heightmap> "
-        "[--weight=<paint layer>=<file>]... [--terrain=<label>] [--layer=<name>|--merged]\n";
+        "[--weight=<paint layer>=<file>]... [--terrain=<label>] [--layer=<name>|--merged] "
+        "[--per-region [--flip-y]]\n";
 
     // args를 out에 읽는다. 틀렸으면 까닭을 돌려주고 out은 쓰지 않는다. 오류: 할당 실패 OutOfMemory.
     static Result<Optional<TerrainCommandUsage>> Read(Span<const StringView> args,
@@ -33,6 +34,10 @@ struct TerrainExportOptions {
     StringView layer;
     // 모든 layer를 병합한 값을 쓴다.
     bool isMerged = false;
+    // 지형의 region마다 파일 하나로 나눈다(9.8.6절).
+    bool isPerRegion = false;
+    // 나눈 파일의 세로 번호를 아래에서부터 센다. isPerRegion일 때만 준다.
+    bool flipY = false;
 };
 
 } // namespace rocks

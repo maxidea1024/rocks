@@ -50,6 +50,25 @@ TEST(TerrainTransferPanel_RowsFollowDirection) {
     CHECK(scene.RowKey("flipYAxis") != 0);
 }
 
+// 나누는 줄은 region이 있는 지형에서만 보이고, 세로 뒤집기는 나눌 때만 보인다.
+TEST(TerrainTransferPanel_RegionRows) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    TransferScene scene(env);
+    REQUIRE(scene.StartTransfer(env) && scene.MakePanel());
+    scene.Mode()->SetExporting(true);
+    REQUIRE(scene.Update());
+    CHECK(scene.RowKey("exportSingleFile") == 0 && scene.RowKey("flipYAxis") == 0);
+    REQUIRE(scene.Divide(2) && scene.Update());
+    CHECK(scene.HasRows({{"TransferMode", "HeightmapExportFile", "flipYAxis", "exportSingleFile",
+                          "exportEditLayer", "LayerFiles", "LayerFile0", "TransferAction"}}));
+    REQUIRE(scene.SetFlag(TransferTestSingleField, true) && scene.Update());
+    CHECK(scene.RowKey("exportSingleFile") != 0 && scene.RowKey("flipYAxis") == 0);
+    scene.Mode()->SetExporting(false);
+    REQUIRE(scene.Update());
+    CHECK(scene.RowKey("exportSingleFile") == 0);
+}
+
 TEST(TerrainTransferPanel_ImportButton) {
     AssetEnv env;
     REQUIRE(env.Ready());

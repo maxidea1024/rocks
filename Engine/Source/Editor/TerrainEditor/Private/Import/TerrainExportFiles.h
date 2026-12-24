@@ -26,6 +26,7 @@ struct TerrainSampleExport {
 };
 
 // 한 번에 내보내는 파일들이다(Docs/Design/Terrain 8.10.6절 TN8e2). 높이, weight의 차례로 쓴다.
+// 지형 전체는 StartTerrainExport가 image를 한 장씩 채워 쓰므로 여기서는 비워 둔다.
 //
 // 사용 예:
 //   TerrainExportFiles files;

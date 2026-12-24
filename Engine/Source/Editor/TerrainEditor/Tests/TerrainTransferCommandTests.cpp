@@ -4,10 +4,12 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
+#include <TerrainTools/World/TerrainRegionOps.h>
 #include <TestSupport/Test.h>
 
 #include "../Private/Commandlets/TerrainExportOptions.h"
@@ -71,7 +73,11 @@ TEST(TerrainTransferCommand_Options) {
 
     TerrainExportOptions merged;
     REQUIRE(!ReadOptions(merged, Level, File, StringView("--merged")));
-    CHECK(merged.isMerged);
+    CHECK(merged.isMerged && !merged.isPerRegion && !merged.flipY);
+    TerrainExportOptions split;
+    REQUIRE(!ReadOptions(split, Level, File, StringView("--per-region"), StringView("--flip-y")));
+    CHECK(split.isPerRegion && split.flipY);
+    CHECK(IsWrong<TerrainExportOptions>("--flip-y", Level, File, StringView("--flip-y")));
     CHECK(IsWrong<TerrainExportOptions>("--merged", Level, File, StringView("--merged"),
                                         StringView("--layer=Base")));
 }
@@ -170,6 +176,52 @@ TEST(TerrainTransferCommand_CountsFromCorner) {
     CHECK(scene.Import(CommandLevel, scene.File("Out.r16")) == CommandDone);
     CHECK(scene.capture.out.View().Contains("the level was not saved",
                                             StringComparison::CaseSensitive));
+}
+
+// region마다의 파일이다. 지형의 시작이 region 격자에 맞지 않아도 번호는 0부터이고, 다시 넣으면
+// 같은 값이다.
+TEST(TerrainTransferCommand_ExportsRegions) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandScene scene(env);
+    REQUIRE(scene.StartSavedBeforeOrigin(env));
+    CHECK(scene.Export(CommandLevel, scene.File("Tile.r16"), StringView("--per-region")) ==
+          CommandFailed);
+    CHECK(scene.Said("has no regions"));
+
+    // 칸은 (-1, -1)–(0, 0)이고 격자 2의 region도 넷이다.
+    REQUIRE(scene.OpenLevel());
+    {
+        auto unrecorded = scene.History().BeginUnrecorded();
+        TerrainDiscardChangeSink sink;
+        REQUIRE(unrecorded && ChangeTerrainGridSize(scene.GetWorld(), OpsTerrainGuid(), 2, sink));
+    }
+
+    REQUIRE(scene.SaveAndClose());
+    const TerrainHeightImage before = scene.SavedHeights(OpsBase);
+    for (const bool flipY : {false, true}) {
+        const StringView name = flipY ? StringView("Flip") : StringView("Tile");
+        CHECK((flipY ? scene.Export(CommandLevel, scene.File("Flip.r16"),
+                                    StringView("--per-region"), StringView("--flip-y"))
+                     : scene.Export(CommandLevel, scene.File("Tile.r16"),
+                                    StringView("--per-region"))) == CommandDone);
+        CHECK(scene.capture.out.View().Contains("and 3 more", StringComparison::CaseSensitive));
+        CHECK(scene.capture.out.View().Contains(name, StringComparison::CaseSensitive));
+        CHECK((flipY
+                   ? scene.Import(CommandLevel, scene.File("Flip_x<x>_y<y>.r16"),
+                                  StringView("--flip-y"))
+                   : scene.Import(CommandLevel, scene.File("Tile_x<x>_y<y>.r16"))) == CommandDone);
+        CHECK(scene.capture.out.View().Contains("the level was not saved",
+                                                StringComparison::CaseSensitive));
+    }
+
+    const TerrainHeightImage joined = scene.ReadFile("Tile_x<x>_y<y>.r16");
+    REQUIRE(joined.size == before.size);
+    for (usize index = 0; index < before.values.Size(); ++index) {
+        REQUIRE(joined.values[index] == before.values[index]);
+    }
+
+    CHECK(scene.EditorErrors() == 0);
 }
 
 TEST(TerrainTransferCommand_ChoosesTerrain) {

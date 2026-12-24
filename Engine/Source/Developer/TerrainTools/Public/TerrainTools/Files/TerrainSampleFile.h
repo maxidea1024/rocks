@@ -101,9 +101,9 @@ public:
                            Array<TSample>& values) const noexcept {
         ROCKS_ASSERT(index < Sizes().Size() && format_);
         values.Clear();
-        const TerrainFileSize& tileSize = set_.TileSizes()[index];
         if (!IsTiled()) {
-            return format_->Read(files, set_.Tiles()[0].path.View(), tileSize, values);
+            return format_->Read(files, set_.Tiles()[0].path.View(), set_.TileSize(0, index),
+                                 values);
         }
 
         const TerrainFileSize& whole = Sizes()[index];
@@ -113,18 +113,20 @@ public:
 
         TerrainFileReport report;
         Array<TSample> tileValues(TerrainAllocator());
-        const usize rowCount = static_cast<usize>(tileSize.width);
-        const usize rows = static_cast<usize>(tileSize.height);
         const usize stride = static_cast<usize>(whole.width);
-        for (const TerrainFileTile& tile : set_.Tiles()) {
-            report.Merge(format_->Read(files, tile.path.View(), tileSize, tileValues));
+        const Span<const TerrainFileTile> tiles = set_.Tiles();
+        for (usize tile = 0; tile < tiles.Size(); ++tile) {
+            const TerrainFileSize& tileSize = set_.TileSize(tile, index);
+            report.Merge(format_->Read(files, tiles[tile].path.View(), tileSize, tileValues));
             if (report.IsError()) {
                 values.Clear();
                 return report;
             }
 
-            const usize left = static_cast<usize>(tile.position.x) * rowCount;
-            const usize top = static_cast<usize>(tile.position.y) * rows;
+            const usize rowCount = static_cast<usize>(tileSize.width);
+            const usize rows = static_cast<usize>(tileSize.height);
+            const usize left = static_cast<usize>(set_.TileStart(tile, index).x);
+            const usize top = static_cast<usize>(set_.TileStart(tile, index).y);
             for (usize y = 0; y < rows; ++y) {
                 platform::MemoryCopy(values.Data() + (top + y) * stride + left,
                                      tileValues.Data() + y * rowCount, rowCount * sizeof(TSample));

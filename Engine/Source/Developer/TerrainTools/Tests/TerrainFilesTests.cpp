@@ -328,16 +328,52 @@ TEST(TerrainFiles_RefusesBrokenTiles) {
     CHECK(none.report.error == ErrorCode::NotFound);
 }
 
-TEST(TerrainFiles_RefusesTilesOfOtherSize) {
+// 세로줄마다 너비가, 가로줄마다 높이가 다를 수 있다(region마다의 파일 — 9.8.6절).
+TEST(TerrainFiles_JoinsTilesOfOtherSize) {
     FileTestFolder folder;
     REQUIRE(folder.created);
-    // 너비만 다르다. UE는 둘 다 다를 때만 거부한다.
-    const uint16 values[] = {1, 2, 3, 4};
-    REQUIRE(folder.WritePng("T_x0_y0.png", raster::PixelFormat::G16, 2, 2, values));
-    REQUIRE(folder.WritePng("T_x1_y0.png", raster::PixelFormat::G16, 1, 2, {values, 2}));
+    // 너비는 2, 3이고 높이는 1, 2다.
+    const uint16 first[] = {1, 2};
+    const uint16 second[] = {3, 4, 5};
+    const uint16 third[] = {6, 7, 11, 12};
+    const uint16 fourth[] = {8, 9, 10, 13, 14, 15};
+    constexpr raster::PixelFormat Format = raster::PixelFormat::G16;
+    REQUIRE(folder.WritePng("T_x0_y0.png", Format, 2, 1, first));
+    REQUIRE(folder.WritePng("T_x1_y0.png", Format, 3, 1, second));
+    REQUIRE(folder.WritePng("T_x0_y1.png", Format, 2, 2, third));
+    REQUIRE(folder.WritePng("T_x1_y1.png", Format, 3, 2, fourth));
     OpenedHeights opened(folder.allocator);
     OpenHeights(folder, "T_x<x>_y<y>.png", false, opened);
-    CHECK(opened.report.error == ErrorCode::InvalidArgument);
+    CHECK(opened.report.outcome == TerrainFileOutcome::Success && opened.isTiled);
+    const uint16 expected[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    CHECK(HoldsHeights(opened, 5, 3, expected));
+
+    OpenedHeights flipped(folder.allocator);
+    OpenHeights(folder, "T_x<x>_y<y>.png", true, flipped);
+    const uint16 expectedFlipped[] = {6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 2, 3, 4, 5};
+    CHECK(HoldsHeights(flipped, 5, 3, expectedFlipped));
+}
+
+TEST(TerrainFiles_RefusesTilesOfOtherSize) {
+    const uint16 values[] = {1, 2, 3, 4};
+    constexpr raster::PixelFormat Format = raster::PixelFormat::G16;
+    const auto refuses = [&](uint32 width, uint32 height) noexcept {
+        FileTestFolder folder;
+        CHECK(folder.created);
+        CHECK(folder.WritePng("T_x0_y0.png", Format, 2, 2, values));
+        CHECK(folder.WritePng("T_x1_y0.png", Format, 1, 2, {values, 2}));
+        CHECK(folder.WritePng("T_x0_y1.png", Format, 2, 1, {values, 2}));
+        CHECK(folder.WritePng("T_x1_y1.png", Format, width, height,
+                              {values, static_cast<usize>(width) * height}));
+        OpenedHeights opened(folder.allocator);
+        OpenHeights(folder, "T_x<x>_y<y>.png", false, opened);
+        return opened.report.error == ErrorCode::InvalidArgument;
+    };
+    CHECK(!refuses(1, 1));
+    // 위 타일과 너비가, 왼쪽 타일과 높이가 다르다. UE는 둘 다 다를 때만 거부한다.
+    CHECK(refuses(2, 1));
+    CHECK(refuses(1, 2));
+    CHECK(refuses(2, 2));
 }
 
 TEST(TerrainFiles_KeepsWarningOfTiles) {

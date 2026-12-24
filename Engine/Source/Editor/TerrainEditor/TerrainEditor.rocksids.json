@@ -290,6 +290,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainToolSettings::exportSingleFile",
+      "id": "1c30c36fa593486d8f7c1e704b7d1967",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainToolSettings::flipYAxis",
       "id": "ac2fe273d2e640798f1656faf5baaeae",
       "aliases": [],

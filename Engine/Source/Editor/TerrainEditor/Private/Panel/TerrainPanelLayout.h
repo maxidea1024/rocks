@@ -166,6 +166,10 @@ private:
         // Import/Export 도구가 내보내는 중이다.
         bool isExporting = false;
         bool isTiled = false;
+        // 내보내는 지형에 region이 있다. 파일 하나로 쓸지의 줄이 보인다.
+        bool hasRegions = false;
+        // region마다 파일을 나눈다. 세로 뒤집기가 보인다.
+        bool splitsExport = false;
         // 선택 영역의 줄이 보인다.
         bool showsMask = false;
         // Visibility 도구인데 구멍을 보일 수 없는 component가 있다. 주의 상자가 보인다.

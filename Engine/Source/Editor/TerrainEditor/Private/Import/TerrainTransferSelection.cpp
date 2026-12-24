@@ -46,6 +46,7 @@ Result<void> ReadSelection(const TerrainToolSettings& settings, Span<const Terra
     out.usesHeightmap = settings.usesHeightmapFile;
     out.flipY = settings.flipYAxis;
     out.usesEditLayer = settings.exportEditLayer;
+    out.exportsSingleFile = settings.exportSingleFile;
     if (out.usesHeightmap) {
         const String& heightmap =
             isExporting ? settings.heightmapExportFile : settings.heightmapFile;
@@ -150,6 +151,7 @@ bool operator==(const TerrainTransferSelection& left,
                 const TerrainTransferSelection& right) noexcept {
     if (left.usesHeightmap != right.usesHeightmap || left.flipY != right.flipY ||
         left.usesEditLayer != right.usesEditLayer ||
+        left.exportsSingleFile != right.exportsSingleFile ||
         left.heightmapFile.View() != right.heightmapFile.View() ||
         left.layers.Size() != right.layers.Size()) {
         return false;

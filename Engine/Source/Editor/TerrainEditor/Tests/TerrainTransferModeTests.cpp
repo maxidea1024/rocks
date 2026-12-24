@@ -443,6 +443,77 @@ TEST(TerrainTransferMode_ExportRoundTrip) {
     CHECK(TransferScene::IsSame(written, layer));
 }
 
+// region이 있는 지형은 칸마다 파일 하나다. 다시 붙이면 지형 전체를 읽은 것과 같고, 넣으면 바뀌는
+// 것이 없다. 뒤집어 쓴 파일은 뒤집어 읽는다.
+TEST(TerrainTransferMode_ExportRegions) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    TransferScene scene(env);
+    REQUIRE(scene.StartTransfer(env) && scene.Divide(1));
+    TerrainEditMode& mode = *scene.Mode();
+    // 타일마다 값이 다르게 한다.
+    REQUIRE(scene.WriteImage("Peak.png", TransferScene::Pattern(TransferTestExtent)));
+    REQUIRE(scene.Choose("Peak.png"));
+    scene.Import();
+    const TerrainHeightImage layer = scene.Layer();
+    mode.SetExporting(true);
+    mode.ChooseExportFile(scene.folder.Path("Out"));
+    REQUIRE(mode.CanExportFiles());
+    mode.ExportFiles();
+    scene.FinishImport();
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Info,
+                            TerrainExportedText("Out_x0_y0.png", TransferTestTiles)));
+    CHECK(!scene.HasFile("Out.png") && scene.HasFile("Out_x2_y1.png") &&
+          !scene.HasFile("Out_x3_y0.png") && !scene.HasFile("Out_x0_y2.png"));
+    TerrainHeightImage part;
+    REQUIRE(scene.ReadImage("Out_x0_y0.png", part));
+    CHECK((part.size == TerrainFileSize{7, 7}));
+    REQUIRE(scene.ReadImage("Out_x2_y1.png", part));
+    CHECK((part.size == TerrainFileSize{8, 8}));
+    CHECK(part.values[0] == TransferScene::PatternHeight(IntVec2(14, 7)));
+    TerrainHeightImage joined;
+    REQUIRE(scene.ReadImage("Out_x<x>_y<y>.png", joined));
+    CHECK(TransferScene::IsSame(joined, layer));
+
+    const usize level = scene.Level().UndoCount();
+    mode.SetExporting(false);
+    REQUIRE(scene.Choose("Out_x<x>_y<y>.png"));
+    scene.Import();
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Info, TerrainImportUnchangedText()));
+    CHECK(scene.Level().UndoCount() == level);
+
+    // 쓴 타일을 골라도 그 묶음의 이름이다. 세로 번호만 뒤집힌다.
+    mode.SetExporting(true);
+    mode.ChooseExportFile(scene.folder.Path("Flip_x1_y0.png"));
+    REQUIRE(scene.SetFlag(TransferTestFlipField, true) && mode.CanExportFiles());
+    mode.ExportFiles();
+    scene.FinishImport();
+    CHECK(!scene.HasFile("Flip_x1_y0_x0_y0.png"));
+    REQUIRE(scene.ReadImage("Flip_x2_y0.png", part));
+    CHECK((part.size == TerrainFileSize{8, 8}));
+    REQUIRE(scene.ReadImage("Flip_x<x>_y<y>.png", joined, true));
+    CHECK(TransferScene::IsSame(joined, layer));
+    REQUIRE(scene.ReadImage("Flip_x<x>_y<y>.png", joined));
+    CHECK(!TransferScene::IsSame(joined, layer));
+
+    // 파일 하나로 쓰기와, region이 없는 지형이다.
+    REQUIRE(scene.SetFlag(TransferTestSingleField, true));
+    mode.ChooseExportFile(scene.folder.Path("One.png"));
+    REQUIRE(mode.CanExportFiles());
+    mode.ExportFiles();
+    scene.FinishImport();
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Info, TerrainExportedText("One.png")));
+    REQUIRE(scene.ReadImage("One.png", joined));
+    CHECK(TransferScene::IsSame(joined, layer));
+    REQUIRE(scene.SetFlag(TransferTestSingleField, false) && scene.Divide(0));
+    mode.ChooseExportFile(scene.folder.Path("Plain.png"));
+    REQUIRE(mode.CanExportFiles());
+    mode.ExportFiles();
+    scene.FinishImport();
+    REQUIRE(scene.ReadImage("Plain.png", joined));
+    CHECK(TransferScene::IsSame(joined, layer));
+}
+
 // 쓸 수 없는 파일과 편집할 수 없을 때는 단추가 꺼진다. 쓰지 못한 까닭은 알림이 보인다.
 TEST(TerrainTransferMode_ExportRefusals) {
     AssetEnv env;

@@ -3,19 +3,21 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainExport.h"
 #include "../Import/TerrainExportFiles.h"
 #include "../Import/TerrainExportPath.h"
 #include "../Import/TerrainExportProblem.h"
-#include "../Import/TerrainFileTransfer.h"
+#include "../Import/TerrainExportRequest.h"
 #include "../Import/TerrainFileWriter.h"
 #include "../Mode/TerrainEditText.h"
 #include "TerrainCommandReport.h"
 #include "TerrainCommandTarget.h"
 #include "TerrainExportOptions.h"
 
-#include <Core/Containers/Array.h>
 #include <Core/Error.h>
-#include <Core/Move.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Optional.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -30,7 +32,8 @@
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 #include <TerrainTools/Files/TerrainFileReport.h>
-#include <TerrainTools/Files/TerrainFileSize.h>
+#include <TerrainTools/World/TerrainExportTiles.h>
+#include <TerrainTools/World/TerrainRegionGrid.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -42,10 +45,24 @@ Result<int32> ListExportFiles(const TerrainCommandReport& report,
                               const TerrainExportOptions& options,
                               const TerrainFileFormatRegistry& formats,
                               TerrainExportFiles& files) noexcept {
-    auto listed =
-        options.file.IsEmpty() ? Result<void>::Success() : files.AddHeights(options.file, formats);
+    String base(TerrainAllocator());
+    const auto nameOf = [&](StringView file) noexcept {
+        return options.isPerRegion ? TerrainExportTiles::RemovePosition(file, base)
+                                   : base.TryAssign(file);
+    };
+    auto listed = Result<void>::Success();
+    if (!options.file.IsEmpty()) {
+        listed = nameOf(options.file);
+        if (listed) {
+            listed = files.AddHeights(base.View(), formats);
+        }
+    }
+
     for (usize index = 0; listed && index < options.weights.Size(); ++index) {
-        listed = files.AddWeights(options.weights[index].value, formats);
+        listed = nameOf(options.weights[index].value);
+        if (listed) {
+            listed = files.AddWeights(base.View(), formats);
+        }
     }
 
     const auto problem =
@@ -59,17 +76,21 @@ Result<int32> ListExportFiles(const TerrainCommandReport& report,
                : report.FailedText(TerrainExportProblemText(problem.Value()));
 }
 
-// 고른 지형의 값을 files에 읽는다. files.weights는 options.weights와 차례가 같다.
-Result<int32> ReadExportFiles(const TerrainCommandReport& report,
-                              const TerrainExportOptions& options, TerrainCommandTarget& target,
-                              TerrainExportFiles& files) noexcept {
-    const bool usesLayer = !options.isMerged;
-    const auto fail = [&](ErrorCode error) noexcept {
-        return report.Failed("the values of '{}' could not be read ({})", target.TerrainName(),
-                             ErrorCodeName(error));
-    };
-    // 이름부터 본다. 큰 값을 읽기 전에 끝낸다.
-    Array<AssetId> layers(TerrainAllocator());
+// 고른 지형에서 정해지는 것을 request에 담는다: 칠 layer(options.weights의 차례)와 region 격자.
+Result<int32> ChooseExportValues(const TerrainCommandReport& report,
+                                 const TerrainExportOptions& options, TerrainCommandTarget& target,
+                                 TerrainExportRequest& request) noexcept {
+    request.usesLayer = !options.isMerged;
+    request.flipY = options.flipY;
+    if (options.isPerRegion) {
+        const Optional<int32> size = target.Tool().RegionGridSize();
+        request.grid = TerrainRegionGrid{size ? *size : 0};
+        if (!request.grid.HasRegions()) {
+            return report.Failed("the terrain '{}' has no regions, export it without --per-region",
+                                 target.TerrainName());
+        }
+    }
+
     for (const TerrainCommandPair& weight : options.weights) {
         AssetId layer;
         auto found = target.FindPaintLayer(report, weight.key, layer);
@@ -77,40 +98,26 @@ Result<int32> ReadExportFiles(const TerrainCommandReport& report,
             return found;
         }
 
-        if (auto kept = layers.TryPushBack(layer); !kept) {
+        if (auto kept = request.layers.TryPushBack(layer); !kept) {
             return Result<int32>::Failure(kept.Error());
-        }
-    }
-
-    for (TerrainSampleExport<uint16>& file : files.heights) {
-        if (auto read = ReadTerrainExportHeights(target.Tool(), usesLayer, file.image); !read) {
-            return fail(read.Error());
-        }
-    }
-
-    for (usize index = 0; index < files.weights.Size(); ++index) {
-        if (auto read = ReadTerrainExportWeights(target.Tool(), usesLayer, layers[index],
-                                                 files.weights[index].image);
-            !read) {
-            return fail(read.Error());
         }
     }
 
     return Result<int32>::Success(TerrainCommandReport::Success);
 }
 
-// files를 쓰고 결과를 알린다.
+// request를 쓰고 결과를 알린다.
 Result<int32> WriteExportFiles(const TerrainCommandReport& report,
-                               const TerrainExportOptions& options,
-                               const TerrainCommandTarget& target,
-                               TerrainExportFiles&& files) noexcept {
-    const TerrainFileSize size =
-        files.heights.IsEmpty() ? files.weights[0].image.size : files.heights[0].image.size;
+                               const TerrainExportOptions& options, TerrainCommandTarget& target,
+                               const TerrainExportRequest& request) noexcept {
     TerrainFileWriter writer(platform::PhysicalFileSystem());
-    if (auto started = writer.Start(Move(files)); !started) {
-        return Result<int32>::Failure(started.Error());
+    const auto started = StartTerrainExport(target.Tool(), request, writer);
+    if (!started) {
+        return report.Failed("the values of '{}' could not be read ({})", target.TerrainName(),
+                             ErrorCodeName(started.Error()));
     }
 
+    const IntVec2 size = started.Value();
     (void)writer.Finish();
     const TerrainFileReport& written = writer.Report();
     if (written.outcome != TerrainFileOutcome::Success) {
@@ -140,9 +147,9 @@ Result<int32> WriteExportFiles(const TerrainCommandReport& report,
 
     return options.isMerged
                ? report.Done("wrote the merged values of '{}' ({} x {}) to {}",
-                             target.TerrainName(), size.width, size.height, names.View())
+                             target.TerrainName(), size.x, size.y, names.View())
                : report.Done("wrote the layer '{}' of '{}' ({} x {}) to {}", target.LayerName(),
-                             target.TerrainName(), size.width, size.height, names.View());
+                             target.TerrainName(), size.x, size.y, names.View());
 }
 
 } // namespace
@@ -162,8 +169,8 @@ Result<int32> RunTerrainExportCommand(TerrainEditorWorldService& service,
     }
 
     // 레벨을 여는 것보다 싸다. 쓸 수 없는 파일이면 바로 끝낸다.
-    TerrainExportFiles files;
-    if (auto listed = ListExportFiles(report, options, service.FileFormats(), files);
+    TerrainExportRequest request;
+    if (auto listed = ListExportFiles(report, options, service.FileFormats(), request.files);
         !listed || listed.Value() != TerrainCommandReport::Success) {
         return listed;
     }
@@ -184,12 +191,12 @@ Result<int32> RunTerrainExportCommand(TerrainEditorWorldService& service,
         return chosen;
     }
 
-    if (auto read = ReadExportFiles(report, options, target, files);
-        !read || read.Value() != TerrainCommandReport::Success) {
-        return read;
+    if (auto ready = ChooseExportValues(report, options, target, request);
+        !ready || ready.Value() != TerrainCommandReport::Success) {
+        return ready;
     }
 
-    return WriteExportFiles(report, options, target, Move(files));
+    return WriteExportFiles(report, options, target, request);
 }
 
 } // namespace rocks

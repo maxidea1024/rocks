@@ -327,6 +327,40 @@ TEST(TerrainLayerTransfer_ExportRoundTrip) {
     CHECK(mode.HasLayerFile("Grass"));
 }
 
+// region마다 나누면 칠 layer도 같은 이름 규칙이다. 타일의 이름을 고른 두 줄이 같은 묶음이면 겹친다.
+TEST(TerrainLayerTransfer_ExportRegions) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LayerTransferScene scene(env);
+    REQUIRE(scene.StartLayerTransfer(env));
+    TerrainEditMode& mode = *scene.Mode();
+    const TerrainWeightImage grass = LayerTransferScene::Weights(TransferTestExtent, 3);
+    REQUIRE(scene.WriteWeights("Grass.png", grass));
+    mode.SetUsesHeightmapFile(false);
+    scene.ChooseLayer("Grass", "Grass.png");
+    scene.Import();
+    REQUIRE(scene.Divide(1));
+    mode.SetExporting(true);
+    mode.SetUsesHeightmapFile(true);
+    mode.ChooseExportFile(scene.folder.Path("Out.png"));
+    mode.ChooseLayerFile("Grass", scene.folder.Path("Out_x0_y0.png"));
+    CHECK(!mode.CanExportFiles());
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Warning,
+                            TerrainExportProblemText(TerrainExportProblem::Clash)));
+    mode.ChooseLayerFile("Grass", scene.folder.Path("OutGrass"));
+    REQUIRE(mode.CanExportFiles());
+    mode.ExportFiles();
+    scene.FinishImport();
+    CHECK(scene.ShowsNotice(ui::NoticeKind::Info,
+                            TerrainExportedText("Out_x0_y0.png", 2 * TransferTestTiles)));
+    TerrainHeightImage heights;
+    TerrainWeightImage written;
+    REQUIRE(scene.ReadImage("Out_x<x>_y<y>.png", heights) &&
+            scene.ReadWeights("OutGrass_x<x>_y<y>.png", written));
+    CHECK(LayerTransferScene::IsSame(heights, scene.Layer()));
+    CHECK(LayerTransferScene::IsSameWeights(written, scene.LayerWeights(OpsGrass)));
+}
+
 // 하나를 쓰지 못해도 나머지는 쓰고, 처음 실패를 알린다.
 TEST(TerrainLayerTransfer_ExportReportsFailure) {
     AssetEnv env;

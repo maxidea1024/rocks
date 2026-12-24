@@ -55,6 +55,7 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "importTransform",
                                       "importPosition",
                                       "heightmapExportFile",
+                                      "exportSingleFile",
                                       "exportEditLayer",
                                       "usesHeightmapFile",
                                       "layerFiles",
@@ -553,6 +554,14 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     shape.isExporting = isTransfer && mode_->IsExporting();
     shape.isImporting = isTransfer ? !shape.isExporting : mode_->IsImporting();
     shape.isTiled = shape.isImporting && mode_->HasTiledImport();
+    if (shape.isExporting) {
+        const Optional<int32> gridSize = mode_->CurrentGridSize();
+        shape.hasRegions = gridSize && *gridSize > 0;
+        Read([&](const TerrainToolSettings& settings) noexcept {
+            shape.splitsExport = shape.hasRegions && !settings.exportSingleFile;
+        });
+    }
+
     shape.hasRegionGrid = !isTransfer && mode_->IsStreamingLevel();
     return shape;
 }

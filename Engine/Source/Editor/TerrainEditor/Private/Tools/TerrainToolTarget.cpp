@@ -90,6 +90,19 @@ int32 TerrainToolTarget::ComponentSizeQuads() const noexcept {
     return info != nullptr ? info->ComponentSizeQuads() : 0;
 }
 
+Optional<int32> TerrainToolTarget::RegionGridSize() const noexcept {
+    const TerrainInfo* info = Info();
+    Optional<int32> size;
+    if (info != nullptr) {
+        // 주인이 없으면 비어 있다.
+        (void)world_.With<Terrain>(info->Owner(), [&](const Terrain& owner) noexcept {
+            size = owner.gridSizeInComponents;
+        });
+    }
+
+    return size;
+}
+
 Optional<Transform> TerrainToolTarget::Frame() const noexcept {
     TerrainWorldSubsystem* subsystem = Subsystem();
     return Info() != nullptr ? subsystem->TerrainToWorld(terrainGuid_) : Optional<Transform>();

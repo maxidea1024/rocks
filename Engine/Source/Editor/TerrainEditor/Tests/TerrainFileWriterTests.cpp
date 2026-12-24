@@ -3,8 +3,11 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <Core/FileRead.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/String.h>
 #include <Platform/Thread.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Files/TerrainSampleImage.h>
@@ -192,6 +195,63 @@ TEST(TerrainFileWriter_WritesBatch) {
     CHECK(writer.Report().IsError() && writer.Path() == scene.folder.Path("Bad.hold"));
     CHECK(scene.HasImage("Next.held") && writer.Count() == 2);
     CHECK(scene.format.UseCount() == 1 && weights.Value().UseCount() == 1);
+}
+
+// 하나씩 더한다. 쌓인 그림이 상한을 넘으면 앞의 것을 쓴 뒤에 받고, 상한보다 큰 그림도 혼자면
+// 받는다.
+TEST(TerrainFileWriter_WritesOneByOne) {
+    WriterScene scene;
+    REQUIRE(scene.ready);
+    constexpr usize ImageBytes = WriterTestSize.Count() * sizeof(uint16);
+    constexpr usize FileCount = 9;
+    const auto name = [&](usize index) noexcept {
+        char text[] = "File0.held";
+        text[4] = static_cast<char>('0' + index);
+        String path(scene.allocator);
+        CHECK(path.TryAssign(scene.folder.Path(StringView(text))));
+        return path;
+    };
+    const auto add = [&](TerrainFileWriter& writer, usize index) noexcept {
+        TerrainSampleExport<uint16> file;
+        const String path = name(index);
+        CHECK(file.path.TryAssign(path.View()));
+        file.format = TerrainHeightFormatRef(scene.format);
+        file.image = WriterScene::Image(static_cast<uint16>(index * 100));
+        return writer.Add(Move(file)).IsOk();
+    };
+    for (const usize limit : {usize{0}, ImageBytes * 2, TerrainFileWriter::DefaultMaxHeldBytes}) {
+        TerrainFileWriter writer(ImportTestFolder::Files(), limit);
+        const String first = name(0);
+        CHECK(writer.Begin(0, "None").Error() == ErrorCode::InvalidArgument);
+        REQUIRE(writer.Begin(FileCount, first.View()));
+        CHECK(writer.IsWriting() && writer.Count() == FileCount && !writer.Update());
+        CHECK(writer.Begin(1, "Other").Error() == ErrorCode::Busy);
+        for (usize index = 0; index < FileCount; ++index) {
+            REQUIRE(add(writer, index));
+            CHECK(writer.HeldBytes() >= ImageBytes);
+            CHECK(writer.HeldBytes() <= math::Max(limit, ImageBytes));
+        }
+
+        writer.End();
+        CHECK(writer.Finish() && !writer.IsWriting() && writer.HeldBytes() == 0);
+        CHECK(writer.Report().outcome == TerrainFileOutcome::Success);
+        CHECK(writer.Path() == first.View());
+        for (usize index = 0; index < FileCount; ++index) {
+            char text[] = "File0.held";
+            text[4] = static_cast<char>('0' + index);
+            CHECK(scene.HasImage(StringView(text), static_cast<uint16>(index * 100)));
+        }
+    }
+
+    // 도중에 그만두면 더한 것까지 쓰고 결과는 없다. 다음 묶음을 받는다.
+    TerrainFileWriter writer(ImportTestFolder::Files());
+    REQUIRE(writer.Begin(3, "None") && add(writer, 7));
+    writer.Abandon();
+    CHECK(!writer.IsWriting() && !writer.Update() && writer.Count() == 0);
+    CHECK(writer.Path().IsEmpty() && writer.Report().outcome == TerrainFileOutcome::Success);
+    REQUIRE(scene.Start(writer, "Peak.held"));
+    CHECK(writer.Finish() && scene.HasImage("Peak.held"));
+    CHECK(scene.format.UseCount() == 1);
 }
 
 // 시작한 쓰기는 버리지 않는다.

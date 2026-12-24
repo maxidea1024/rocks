@@ -5,10 +5,11 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Import/TerrainExport.h"
 #include "../Import/TerrainExportFiles.h"
 #include "../Import/TerrainExportPath.h"
 #include "../Import/TerrainExportProblem.h"
-#include "../Import/TerrainFileTransfer.h"
+#include "../Import/TerrainExportRequest.h"
 #include "../Layers/TerrainNewLayer.h"
 #include "../Layers/TerrainNewLayerEditing.h"
 #include "../TerrainEditorLog.h"
@@ -29,7 +30,8 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.generated.h>
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
-#include <TerrainTools/Files/TerrainSampleImage.h>
+#include <TerrainTools/World/TerrainExportTiles.h>
+#include <TerrainTools/World/TerrainRegionGrid.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -294,17 +296,39 @@ TerrainEditMode::ImportWarning(const TerrainTransferSelection& selection) const 
 
 // --- 내보내기
 
+TerrainRegionGrid
+TerrainEditMode::ExportGrid(const TerrainTransferSelection& selection) const noexcept {
+    const Optional<int32> size =
+        selection.exportsSingleFile ? Optional<int32>() : CurrentGridSize();
+    return TerrainRegionGrid{size ? *size : 0};
+}
+
 Result<void> TerrainEditMode::ListExport(const TerrainTransferSelection& selection,
                                          TerrainExportFiles& files) const noexcept {
+    const bool isSplit = ExportGrid(selection).HasRegions();
+    String base(allocator_);
+    const auto nameOf = [&](const String& file) noexcept {
+        return isSplit ? TerrainExportTiles::RemovePosition(file.View(), base)
+                       : base.TryAssign(file.View());
+    };
     if (selection.usesHeightmap) {
-        if (auto added = files.AddHeights(selection.heightmapFile.View(), service_.FileFormats());
-            !added) {
+        auto added = nameOf(selection.heightmapFile);
+        if (added) {
+            added = files.AddHeights(base.View(), service_.FileFormats());
+        }
+
+        if (!added) {
             return added;
         }
     }
 
     for (const TerrainTransferSelection::Layer& layer : selection.layers) {
-        if (auto added = files.AddWeights(layer.file.View(), service_.FileFormats()); !added) {
+        auto added = nameOf(layer.file);
+        if (added) {
+            added = files.AddWeights(base.View(), service_.FileFormats());
+        }
+
+        if (!added) {
             return added;
         }
     }
@@ -366,20 +390,21 @@ void TerrainEditMode::ExportFiles() noexcept {
 }
 
 Result<void> TerrainEditMode::StartExport(const TerrainTransferSelection& selection) noexcept {
-    // 쓰는 동안 지형을 고쳐도 모두 지금의 값이다.
-    TerrainExportFiles files;
-    auto read = ListExport(selection, files);
-    if (read && selection.usesHeightmap) {
-        read = ReadTerrainExportHeights(*target_, selection.usesEditLayer, files.heights[0].image);
+    TerrainExportRequest request;
+    auto listed = ListExport(selection, request.files);
+    for (usize index = 0; listed && index < selection.layers.Size(); ++index) {
+        listed = request.layers.TryPushBack(selection.layers[index].layerInfo);
     }
 
-    for (usize index = 0; read && index < selection.layers.Size(); ++index) {
-        read =
-            ReadTerrainExportWeights(*target_, selection.usesEditLayer,
-                                     selection.layers[index].layerInfo, files.weights[index].image);
+    if (!listed) {
+        return listed;
     }
 
-    return read ? writer_.Start(Move(files)) : Move(read);
+    request.grid = ExportGrid(selection);
+    request.flipY = selection.flipY;
+    request.usesLayer = selection.usesEditLayer;
+    const auto started = StartTerrainExport(*target_, request, writer_);
+    return started ? Result<void>::Success() : Result<void>::Failure(started.Error());
 }
 
 void TerrainEditMode::ChooseExportFile(StringView file) noexcept {

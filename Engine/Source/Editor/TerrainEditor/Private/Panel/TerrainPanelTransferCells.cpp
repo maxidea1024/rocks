@@ -115,6 +115,14 @@ Result<void> TerrainPanelLayout::AddExportFields(editor::InspectorLayoutBuilder&
                          .toolTip = Text(TransferExportFileTip),
                          .make = &TerrainPanelLayout::MakeExportFileCell,
                          .makeName = &TerrainPanelLayout::MakeHeightmapName});
+    if (added && shape_.splitsExport) {
+        added = AddField(layout, category, "flipYAxis");
+    }
+
+    if (added && shape_.hasRegions) {
+        added = AddField(layout, category, "exportSingleFile");
+    }
+
     return added ? AddField(layout, category, "exportEditLayer") : Move(added);
 }
 

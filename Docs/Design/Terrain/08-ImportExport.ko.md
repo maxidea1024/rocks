@@ -17,7 +17,7 @@
 다른 단계로 가는 것:
 
 - 칠 layer 파일의 형식, 가져오기, 내보내기와 그 목록 줄: 8.10.6절(TN8e). UE의 다시 가져올 경로는 읽는 화면이 없어 두지 않는다(같은 절).
-- region마다 파일을 나누는 내보내기(`exportSingleFile`, 내보낼 때의 `flipYAxis`): 9.8.6절의 TN12b4. UE도 region이 없는 지형에서는 두 줄을 감추거나 끈다. 로드하지 않은 region(`importExportMode`)은 두지 않는다(TND24).
+- region마다 파일을 나누는 내보내기(`exportSingleFile`, 내보낼 때의 `flipYAxis`): 9.8.6절(TN12b4)에서 구현했다. UE도 region이 없는 지형에서는 두 줄을 감추거나 끈다. 로드하지 않은 region(`importExportMode`)은 두지 않는다(TND24).
 - spline 옮기기: spline이 생기는 TN10. 식생을 옮기는 것은 이 문서 밖이다.
 
 ### 빈 칸의 값
@@ -153,7 +153,10 @@ RocksStrata <프로젝트> --run=terrain-import --level=/Game/Maps/Alps --file=A
     [--type=original|expand|resample|subregion] [--position=X,Y] [--flip-y]
 RocksStrata <프로젝트> --run=terrain-export --level=/Game/Maps/Alps --file=Alps.png
     [--weight=<칠 layer>=<파일>]... [--terrain=<이름>] [--layer=<이름>|--merged]
+    [--per-region [--flip-y]]
 ```
+
+- `--per-region`은 region의 격자 칸마다 파일을 나눈다(9.8.6절). `Alps.png`는 `Alps_x0_y0.png`부터다. 다시 넣을 때는 `--file=Alps_x<x>_y<y>.png`이고, `--flip-y`로 썼으면 넣을 때도 준다.
 
 - `--weight`의 규칙은 8.10.6절(TN8e4)이다. 하나라도 주면 `--file`을 생략할 수 있다.
 

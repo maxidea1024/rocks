@@ -1,4 +1,4 @@
-// 높이와 weight 파일의 값을 지형과 주고받기(Docs/Design/Terrain 8.9.8절, 8.10.6절).
+// 높이와 weight 파일의 값을 지형에 넣기(Docs/Design/Terrain 8.9.8절, 8.10.6절).
 #include "TerrainFileTransfer.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -12,12 +12,8 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringView.h>
-#include <Terrain/World/TerrainWorldSubsystem.h>
-#include <TerrainEditor/TerrainEditorMerge.h>
-#include <TerrainTools/World/TerrainHeightExport.h>
 #include <TerrainTools/World/TerrainHeightImport.h>
 #include <TerrainTools/World/TerrainImportPlacement.h>
-#include <TerrainTools/World/TerrainWeightExport.h>
 #include <TerrainTools/World/TerrainWeightImport.h>
 
 namespace rocks {
@@ -37,18 +33,6 @@ IntRect TransferUnion(const IntRect& left, const IntRect& right) noexcept {
 
     return IntRect(IntVec2(math::Min(left.min.x, right.min.x), math::Min(left.min.y, right.min.y)),
                    IntVec2(math::Max(left.max.x, right.max.x), math::Max(left.max.y, right.max.y)));
-}
-
-// 병합한 값은 마지막 병합의 결과다. 병합하지 못한 것이 남았으면 낡은 값을 쓰지 않는다.
-Result<void> TransferFinishMerge(TerrainToolTarget& target) noexcept {
-    if (TerrainEditorMerge* merge = target.Merge()) {
-        merge->Tick();
-    }
-
-    const TerrainWorldSubsystem* subsystem = target.Subsystem();
-    return subsystem != nullptr && subsystem->HasMergeRequests(target.TerrainGuid())
-               ? Result<void>::Failure(ErrorCode::NotReady)
-               : Result<void>::Success();
 }
 
 } // namespace
@@ -103,32 +87,6 @@ Result<IntRect> ApplyTerrainImport(TerrainToolTarget& target, const TerrainHeigh
 
     transaction.Close();
     return Result<IntRect>::Success(changed);
-}
-
-Result<void> ReadTerrainExportHeights(TerrainToolTarget& target, bool usesLayer,
-                                      TerrainHeightImage& image) noexcept {
-    if (usesLayer) {
-        return ReadTerrainLayerHeights(target.GetWorld(), target.TerrainGuid(), target.EditLayer(),
-                                       image);
-    }
-
-    auto merged = TransferFinishMerge(target);
-    return merged ? ReadTerrainMergedHeights(target.GetWorld(), target.TerrainGuid(), image)
-                  : Move(merged);
-}
-
-Result<void> ReadTerrainExportWeights(TerrainToolTarget& target, bool usesLayer,
-                                      const AssetId& layerInfo,
-                                      TerrainWeightImage& image) noexcept {
-    if (usesLayer) {
-        return ReadTerrainLayerWeights(target.GetWorld(), target.TerrainGuid(), target.EditLayer(),
-                                       layerInfo, image);
-    }
-
-    auto merged = TransferFinishMerge(target);
-    return merged
-               ? ReadTerrainMergedWeights(target.GetWorld(), target.TerrainGuid(), layerInfo, image)
-               : Move(merged);
 }
 
 } // namespace rocks
