@@ -104,3 +104,36 @@ UE `UpdateOverlapsImpl`(`PrimitiveComponent.cpp:4464–4653`)과 같다. overlap
 | 물리 상태 바뀜 | `OnComponentPhysicsStateChanged`(CR7 — UE `PrimitiveComponent.cpp:971`) | — |
 
 Sparks 바인딩(언어 엔진 통합)은 이 이벤트를 그대로 노출한다(LC 단계 — 별도 문서).
+
+## 5.6 순간 이동(`TeleportTo`)
+
+Actor를 정한 자리로 바로 옮긴다. 그 자리가 막혔으면 가까운 빈자리를 찾아 놓고, 없으면 옮기지 않는다. UE `AActor::TeleportTo`(`E/Private/Actor.cpp:764`)와 `UWorld::FindTeleportSpot`·`EncroachingBlockingGeometry`(`E/Private/LevelActor.cpp:1123`·`1443`)다. 능력의 이동 task([능력 체계](../Abilities/07-TasksTargeting.ko.md) 7.2절)가 처음 쓴다.
+
+```cpp
+const auto moved = actor.TeleportTo(destination, facing);
+if (moved && !moved.Value()) { /* 놓을 자리가 없다. Actor는 그대로다 */ }
+```
+
+| Rocks | 하는 일 |
+|---|---|
+| `Actor::TeleportTo(location, rotation) → Result<bool>` | 자리를 찾아 옮긴다. 거짓이면 옮기지 않았다 |
+| `FindTeleportSpot(world, actor, location, rotation) → Result<Optional<Vec3d>>` | 옮기지 않고 놓을 자리만 찾는다. AI가 갈 수 있는지 묻는 데 쓴다 |
+| `EncroachesBlockingGeometry(world, actor, location, rotation, adjustment) → Result<bool>` | 그 자리에서 막는 것과 겹치는지 본다. `adjustment`를 주면 빠져나갈 방향과 거리도 센다 |
+
+**겹침을 보는 컴포넌트.** 이동 컴포넌트가 있으면 그것이 옮기는 컴포넌트 하나만 본다. 없으면 루트와 그 아래의 모든 컴포넌트를 본다. 질의 충돌이 꺼진 것은 뺀다. 채널과 응답, 이동 무시 목록은 이동 sweep과 같다(5.1절).
+
+- 구·상자·캡슐은 자기 형상을 `EncroachEpsilon`(0.15 cm)만큼 줄여 본다. 벽에 딱 붙은 자리를 막힌 것으로 보지 않게 한다. 다른 컴포넌트는 자기 body로 보고, 빠져나갈 방향은 세지 못한다.
+- 빠져나갈 방향은 겹친 body마다 최소 이동(MTD)을 더한 것이다. 하나라도 셀 수 없으면 방향이 없는 것이다. 일부만으로 밀면 벽 반대쪽으로 나갈 수 있다. 컴포넌트가 여럿이면 앞의 방향과 나란한 몫을 빼고 더한다.
+- 함께 옮겨지는 Actor(루트 아래에 붙은 것)는 보지 않는다. UE는 `ChildActorComponent`의 Actor만 뺀다.
+
+**자리 찾기.** 그 자리가 비었으면 그대로다. 막혔으면 방향의 Z만, XY만, 둘 다를 차례로 해 본다. 아직 시작하지 않은 Actor(`Playing` 전)는 XY의 부호와 축을 바꾼 여덟 가지를 모두 해 본다. 게임 중에는 첫 것만 본다. 벽 반대쪽으로 넘어가지 않게 하려는 것이다. 모두 막혔으면 자리가 없다.
+
+**옮기기.** 루트를 `TeleportMode::TeleportPhysics`로 옮긴다. 속도는 그대로이고 겹침은 끝 위치에서 갱신한다. 루트가 없으면 거짓이다. 루트가 Static이면 `InvalidArgument`다. 루트가 Primitive가 아니어도 그 아래의 컴포넌트로 자리를 찾는다. UE는 찾지 않고 그대로 옮긴다. 이동 컴포넌트에는 따로 알리지 않는다. 캐릭터는 다음 이동 때 밖에서 옮겨진 것을 알아채고 바닥을 다시 찾는다([엔진 런타임](../EngineRuntime/35-CharacterMovement.ko.md) 35장).
+
+UE와 다른 점:
+
+- UE의 `bIsATest`는 이름과 달리 Actor를 실제로 옮긴다. Rocks는 옮기지 않는 `FindTeleportSpot`을 따로 둔다. 검사 없이 옮기는 `bNoCheck`는 `SetWorldLocationAndRotation`이다.
+- UE는 루트의 bounds 중심이 Actor 위치와 다르면 그 차이를 더한 자리에서 겹침을 본다. 형상을 두 번 옮긴 셈이라 엉뚱한 자리를 본다. Rocks는 옮겨질 자리에서 본다.
+- UE는 자기 body로 보는 컴포넌트에서 겹치기만 해도(막지 않아도) 막힌 것으로 본다. Rocks는 막는 것만 본다.
+
+Actor를 만들 때 자리를 고르는 UE의 `ESpawnActorCollisionHandlingMethod`도 같은 함수를 쓴다. Rocks는 아직 두지 않았고, 생기면 `FindTeleportSpot`을 쓴다.
