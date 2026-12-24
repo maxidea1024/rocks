@@ -54,7 +54,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - 머티리얼 래스터(PY8a): Sandbox에서 bin마다 목록에 든 cluster의 집합이 CPU로 센 것과 같고, 고정 래스터가 그 섹션의 삼각형을 그리지 않는다. 목록 용량을 작게 하면 Warning이 나고 몇 프레임 뒤 같아진다.
 - 머티리얼 velocity(PY8b): 장면 PY에서 WPO, pixel depth offset, temporal 반응성, motion vector offset을 보통 메시와 견준다. 멈춘 인스턴스에는 표지가 남는다.
 - 셰이딩 bin(CPU, PY7b): 같은 키는 같은 번호, 섹션이 없어지면 번호를 다시 씀, 플래그만 바뀐 행도 다시 올림, 넘침. Sandbox `RunPolyteShadingChecks`: 타일 목록에 적힌 (타일, bin)의 집합이 머티리얼 깊이를 CPU로 센 것과 정확히 같고 겹친 것이 없다. 스텐실은 받는 bin의 보이는 픽셀에만 선다.
-- 자가 검사 장면 PY {76}(PY7c): 구 둘을 보통 메시와 Polyte로 그려 GBuffer와 장면 색을 픽셀마다 견준다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는 tangent를 UV에서 만들며 음수 배율로 눌린 변환이다. 구마다 위 반구는 `M_PolyteAttributes`, 아래 반구는 엔진 기본 머티리얼이다. 광원은 없고, Polyte는 원래 삼각형을 그대로 고르게 한다. GBuffer 저장과 Layered 저장을 모두 본다. `M_PolyteAttributes`는 UV 둘, 정점 색, tangent 공간 법선, `Ddx`와 `Ddy`를 GBuffer의 다른 자리에 그대로 내보내므로 속성 하나가 틀리면 어느 것인지 바로 드러난다. 기울기는 emissive로 견준다.
+- 자가 검사 장면 PY {76}(PY7c): 구 둘을 보통 메시와 Polyte로 그려 GBuffer와 장면 색을 픽셀마다 견준다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는 tangent를 UV에서 만들며 음수 배율로 눌린 변환이다. 구마다 위 반구는 `M_PolyteAttributes`, 아래 반구는 엔진 기본 머티리얼이다. 광원은 없고, Polyte는 원래 삼각형을 그대로 고르게 한다. GBuffer 저장과 Layered 저장을 모두 본다. `M_PolyteAttributes`는 UV 둘, 정점 색, tangent 공간 법선, `Ddx`와 `Ddy`를 GBuffer의 다른 자리에 그대로 내보내므로 속성 하나가 틀리면 어느 것인지 바로 드러난다. 기울기는 emissive로 견준다. 두 그림은 프레임 번호가 8로 나눠 같은 나머지인 프레임에서 읽는다. Layered 저장이 프레임마다 다른 잡음으로 값을 흩기 때문이다.
 - 쿠킹과 등록(CPU, PY7c): 프로필을 켜면 usage가 더해지고 꺼지면 그대로다. 묶음에 `Polyte` 셰이더가 있는지, 없는 머티리얼을 쓰는 행이 대체 메시로 갔다가 셰이더가 생기면 돌아오는지 본다. `Polyte` 정점 입력으로 GBuffer pass 둘이 컴파일되고 64비트 이미지가 없는 형식에서는 등록되지 않는다.
 - page 상태(CPU, PY4): 표와 가짜 소스로 올리기 차례(종속 page 먼저), 묶음이 갖춰지기 전에는 잎 칸이 비어 있고 부모 bit가 서 있음, 자리 부족, 읽기 실패와 다시 읽기, 읽는 중 메시 해제, GPU 자원 손실 뒤 다시 올리기를 본다. 모든 상태에서 CPU 절단면이 틈 없이 하나로 정해진다.
 - 넘침: 용량을 작게 해 Warning과 다음 프레임 확장을 본다.

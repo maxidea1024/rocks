@@ -148,23 +148,31 @@ Result<void> PolyteSectionTable::AssignBin(uint32 element, const PolyteShadingKe
     return Result<void>::Success();
 }
 
-Result<void> PolyteSectionTable::ReportMissingShaders(RenderMaterialId material) noexcept {
-    for (const RenderMaterialId reported : missingShaders_) {
-        if (reported == material) {
+Result<void> PolyteSectionTable::NoteMissingShaders(RenderMaterialId material) noexcept {
+    for (const RenderMaterialId noted : missingShaders_) {
+        if (noted == material) {
             return Result<void>::Success();
         }
     }
 
-    if (auto pushed = missingShaders_.TryPushBack(material); !pushed) {
-        return pushed;
-    }
+    return missingShaders_.TryPushBack(material);
+}
 
-    Log::Warning(LogRenderer,
-                 "Render material {Index}:{Generation} has no Polyte shaders; meshes that use it "
-                 "are drawn with their fallback meshes (cook with a target profile that enables "
-                 "polyte)",
-                 material.slot.index, material.slot.generation);
-    return Result<void>::Success();
+void PolyteSectionTable::ReportMissingShaders(const RenderMaterialTable& materials) noexcept {
+    for (; reportedShaders_ < missingShaders_.Size(); ++reportedShaders_) {
+        const RenderMaterialId id = missingShaders_[reportedShaders_];
+        // 적은 뒤에 사라졌거나 셰이더를 얻은 머티리얼은 알리지 않는다.
+        const RenderMaterial* const material = materials.Find(id);
+        if (material == nullptr || material->polyteShaders) {
+            continue;
+        }
+
+        Log::Warning(LogRenderer,
+                     "Render material {Index}:{Generation} has no Polyte shaders; meshes that use "
+                     "it are drawn with their fallback meshes (cook with a target profile that "
+                     "enables polyte)",
+                     id.slot.index, id.slot.generation);
+    }
 }
 
 Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
@@ -195,8 +203,8 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
             const RenderMaterial* const material = materials.Find(item.material);
             if (material != nullptr && !material->polyteShaders) {
                 row.drawable = false;
-                if (auto reported = ReportMissingShaders(item.material); !reported) {
-                    return reported;
+                if (auto noted = NoteMissingShaders(item.material); !noted) {
+                    return noted;
                 }
             }
 

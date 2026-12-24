@@ -40,6 +40,10 @@ public:
     Result<void> Update(const RenderScene& scene, const RenderMeshTable& meshes,
                         const RenderMaterialTable& materials) noexcept;
 
+    // Polyte 셰이더가 없어 대체 메시로 그리는 머티리얼을 하나에 한 번 Warning으로 알린다. Polyte를
+    // 쓰는 동안에만 부른다. 쓰지 않는 동안 적어 둔 머티리얼은 다음 호출이 알린다.
+    void ReportMissingShaders(const RenderMaterialTable& materials) noexcept;
+
     // GPU Scene 항목에 적는 값이다. 줄의 시작 + 1이고, 줄이 없으면 0이다. 인스턴스가 사는 동안
     // 바뀌지 않는다.
     uint32 StartOf(uint32 sceneRow) const noexcept;
@@ -89,7 +93,7 @@ private:
     void ReleaseBins(const Row& row) noexcept;
     Result<void> WriteStates(const RenderScene& scene, const RenderMaterialTable& materials,
                              uint32 sceneRow, Row& row) noexcept;
-    Result<void> ReportMissingShaders(RenderMaterialId material) noexcept;
+    Result<void> NoteMissingShaders(RenderMaterialId material) noexcept;
     Result<void> AssignBin(uint32 element, const PolyteShadingKey* key, Row& row) noexcept;
 
     Array<Row> rows_;
@@ -100,8 +104,9 @@ private:
     PolyteShadingBinTable binTable_;
     ElementRangeAllocator ranges_;
     DirtyElementList dirty_;
-    // Polyte 셰이더가 없다고 알린 머티리얼이다(머티리얼마다 한 번).
+    // Polyte 셰이더가 없던 머티리얼이다(머티리얼마다 한 번). 앞의 reportedShaders_개는 이미 보았다.
     Array<RenderMaterialId> missingShaders_;
+    usize reportedShaders_ = 0;
     bool overflowReported_ = false;
     bool binOverflowReported_ = false;
     bool recovered_ = false;

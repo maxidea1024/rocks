@@ -12697,6 +12697,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
 
     const render::ViewDesc view = MakePolyteSceneView();
     constexpr uint32 MaxPolyteSceneFrames = 32;
+    // Layered 저장은 프레임 번호의 8주기 잡음으로 값을 흩는다. 두 그림을 같은 위상에서 읽는다.
+    constexpr uint32 PolyteSceneNoisePeriod = 8;
     bool ok = true;
     bool finished = false;
     for (uint32 step = 0; ok && !finished && step < MaxPolyteSceneFrames; ++step) {
@@ -12735,8 +12737,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                  outputs.Size() == 1;
             Check(ok, "scene PY applies, uploads and adds the scene passes");
             const render::PolyteStreamingStats stats = renderer.Polyte().Streaming().Stats();
-            // 모든 page가 올라온 프레임에 대조한다.
-            finished = ok && (!polyte || stats.rootPages + stats.streamingPages == pageCount);
+            // 모든 page가 올라온 뒤, 잡음 주기의 마지막 프레임에 대조한다.
+            finished = ok && step % PolyteSceneNoisePeriod == PolyteSceneNoisePeriod - 1 &&
+                       (!polyte || stats.rootPages + stats.streamingPages == pageCount);
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::RenderViewResult& drawn = renderer.Views()[0];

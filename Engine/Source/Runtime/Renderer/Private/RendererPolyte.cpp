@@ -96,6 +96,11 @@ Result<void> RendererPolyte::UpdateSections(RenderScene& scene, const RenderMesh
         return updated;
     }
 
+    // 장치나 설정이 Polyte를 쓰지 않으면 셰이더가 없는 것이 정상이다.
+    if (active_) {
+        table->ReportMissingShaders(materials);
+    }
+
     scene.ClearChangedSectionRows();
     return Result<void>::Success();
 }
