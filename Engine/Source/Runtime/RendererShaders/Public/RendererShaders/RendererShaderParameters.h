@@ -835,9 +835,10 @@ struct alignas(16) SimpleElementCompositeConstants {
     // 할지(PC9a Foreground 1, 그 밖 0 — 버림), 예약 0 둘이다(렌더러 개정 485 — UE와 같이 가려진
     // World는 늘 버린다).
     shader::ShaderUint4 flags;
-    // x·y: 장면 깊이의 TAA jitter(render 픽셀 — TAA가 아니면 0), 예약 0 둘이다. 합성 정점은
-    // jitter가 없으므로 장면 깊이를 jitter만큼 옮긴 자리에서 읽는다(UE DepthTextureJitter).
-    shader::ShaderFloat4 depthJitter;
+    // x·y: 장면 깊이의 TAA jitter(render 픽셀 — TAA가 아니면 0)다. 합성 정점은 jitter가 없으므로
+    // 장면 깊이를 jitter만큼 옮긴 자리에서 읽는다(UE DepthTextureJitter). z·w: 그룹 깊이 여유다
+    // (39.5f절 — 조각 깊이 × z + w보다 뒤면 가려진다).
+    shader::ShaderFloat4 depthOffsets;
 };
 
 // morph gather CS의 dispatch별 상수다(32 byte, Renderer 38.5c절 RS12c — 셰이더는

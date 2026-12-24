@@ -72,8 +72,16 @@ const rocks::render::RenderSimpleTriangle GroupTriangles[] = {
                                                rocks::Vec3d(300.0, 0.0, 110.0), SimpleTeal),
     rocks::render::RenderSimpleTriangle::Solid(rocks::Vec3d(340.0, -60.0, 70.0),
                                                rocks::Vec3d(340.0, 60.0, 70.0),
-                                               rocks::Vec3d(340.0, 0.0, 125.0), SimplePurple)};
-const rocks::Vec3d GroupSamplePoint(300.0, 0.0, 80.0);
+                                               rocks::Vec3d(340.0, 0.0, 125.0), SimplePurple),
+    // 얇은 메시처럼 1 mm 떨어진 앞뒤다. 뒤엣것이 나중이라, 가리는 삼각형끼리의 여유가 크면 비친다.
+    rocks::render::RenderSimpleTriangle::Solid(rocks::Vec3d(300.0, 70.0, 65.0),
+                                               rocks::Vec3d(300.0, 130.0, 65.0),
+                                               rocks::Vec3d(300.0, 100.0, 110.0), SimpleTeal),
+    rocks::render::RenderSimpleTriangle::Solid(rocks::Vec3d(300.1, 65.0, 60.0),
+                                               rocks::Vec3d(300.1, 135.0, 60.0),
+                                               rocks::Vec3d(300.1, 100.0, 120.0), SimplePurple)};
+const rocks::Vec3d GroupSamplePoints[] = {rocks::Vec3d(300.0, 0.0, 80.0),
+                                          rocks::Vec3d(300.0, 100.0, 80.0)};
 constexpr double TriangleFrontWeight = 0.85;
 constexpr double TriangleHiddenWeight = 0.2;
 
@@ -509,17 +517,21 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
                                                             orange, DisplayExactTolerance);
         const bool triangleOk = (gameView ? !triangleFront : triangleFront) && triangleHidden;
         // 그룹 가림(39.5f절): 편집 run은 켠 집합이라 앞 색, 디버그 run은 끈 집합이라 나중 색이다.
-        const rocks::IntVec2 groupPixel = PixelOf(view, GroupSamplePoint);
         const rocks::Color groupColor = ColorOf(editor ? SimpleTeal : SimplePurple);
-        const bool groupDrawn =
-            DisplayIs(display, composite.size, groupPixel.x, groupPixel.y, groupColor.r,
-                      groupColor.g, groupColor.b, DisplayExactTolerance);
-        printf("    scene X %s %s group triangles: %s\n", label, names[path],
-               groupDrawn ? "expected color" : "other color");
-        check(gameView ? !groupDrawn : groupDrawn,
-              editor     ? "scene X group occluder keeps the front triangle"
-              : gameView ? "scene X draws no editor foreground triangle in a game view"
-                         : "scene X foreground triangles without an occluder keep the later one");
+        for (const rocks::Vec3d& sample : GroupSamplePoints) {
+            const rocks::IntVec2 groupPixel = PixelOf(view, sample);
+            const bool groupDrawn =
+                DisplayIs(display, composite.size, groupPixel.x, groupPixel.y, groupColor.r,
+                          groupColor.g, groupColor.b, DisplayExactTolerance);
+            printf("    scene X %s %s group triangles at y %.0f: %s\n", label, names[path],
+                   sample.y, groupDrawn ? "expected color" : "other color");
+            check(gameView ? !groupDrawn : groupDrawn,
+                  editor     ? "scene X group occluder keeps the front triangle"
+                  : gameView ? "scene X draws no editor foreground triangle in a game view"
+                             : "scene X foreground triangles without an occluder keep the later "
+                               "one");
+        }
+
         check(triangleOk, gameView ? "scene X draws no editor triangle in a game view"
                                    : "scene X composites the triangle with scene depth occlusion");
         printf("    scene X %s %s: exact %u, tone mapped in normal %u, dithered %u, mismatches %u, "

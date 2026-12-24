@@ -10,6 +10,7 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/VoxelConeTracingGpu.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
@@ -264,6 +265,35 @@ TEST(RenderSectionState_HiddenWorldOffsetLeavesBounds) {
     CHECK(bench.scene.DirtyRows().Size() == 1 && bench.scene.DirtyRows()[0] == 0);
     REQUIRE(bench.Update(Instance(0), {}));
     CHECK(bench.scene.WorldOffsetExtent(0) == 20.0f);
+}
+
+// 섹션 숨김과 머티리얼 배정은 행을 GPU에 다시 올리지 않아도 voxel을 다시 만들게 한다(36.5절).
+// 외곽선 bit와 같은 값은 그대로다. 모두 숨기면 voxel 대상이 아니다.
+TEST(RenderSectionState_HidingChangesVoxelRows) {
+    SectionBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId sections[] = {Material(0), Material(0), Material(0)};
+    REQUIRE(bench.Add(Instance(0), Mesh, sections, {}));
+    const render::VoxelRowState whole = render::MakeVoxelRowState(bench.scene, 0);
+    CHECK(whole.tracked && render::SameVoxelRow(whole, whole));
+    CHECK(!render::MakeVoxelRowState(bench.scene, bench.scene.RowCount()).tracked);
+
+    const uint8 outline[] = {NotOutlined, 0, 0};
+    REQUIRE(bench.Update(Instance(0), outline));
+    CHECK(render::SameVoxelRow(whole, render::MakeVoxelRowState(bench.scene, 0)));
+    const uint64 dirty = bench.scene.DirtyFrame(0);
+    const uint8 hidden[] = {0, Hidden, 0};
+    REQUIRE(bench.Update(Instance(0), hidden));
+    CHECK(bench.scene.DirtyFrame(0) == dirty);
+    const render::VoxelRowState partial = render::MakeVoxelRowState(bench.scene, 0);
+    CHECK(partial.tracked && !render::SameVoxelRow(whole, partial));
+
+    const uint8 allHidden[] = {Hidden, Hidden, Hidden};
+    REQUIRE(bench.Update(Instance(0), allHidden));
+    const render::VoxelRowState none = render::MakeVoxelRowState(bench.scene, 0);
+    CHECK(!none.tracked && !render::SameVoxelRow(partial, none));
+    REQUIRE(bench.Update(Instance(0), {}));
+    CHECK(render::SameVoxelRow(whole, render::MakeVoxelRowState(bench.scene, 0)));
 }
 
 // 메시가 끈 섹션(쿠킹 disabled)은 늘 빠지고 섹션 상태를 지워도 돌아오지 않는다. 행을 다시 쓰면 앞

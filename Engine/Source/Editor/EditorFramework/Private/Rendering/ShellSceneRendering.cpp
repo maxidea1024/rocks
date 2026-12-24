@@ -583,7 +583,7 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
             render::RendererFramePacket& target = rewritten[packetIndex];
             const Sets before = target.simpleElements;
             auto sets = arena.TryNewArray<render::RenderSimpleElementSet>(
-                before.Size() + render::RenderDepthGroupCount + 1);
+                before.Size() + SceneViewElements::MaxSets);
             if (!sets) {
                 return Result<Packets>::Failure(sets.Error());
             }
@@ -593,32 +593,10 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
                 sets.Value()[count++] = set;
             }
 
-            // 그룹마다 집합 하나, 그룹을 가리는 삼각형(렌더러 39.5f절)이 있으면 그 집합 하나를
-            // 더한다.
-            struct Source {
-                render::RenderDepthGroup group = render::RenderDepthGroup::World;
-                bool occluders = false;
-            };
-            const Source sources[] = {{render::RenderDepthGroup::World, false},
-                                      {render::RenderDepthGroup::Foreground, true},
-                                      {render::RenderDepthGroup::Foreground, false}};
-            for (const Source& source : sources) {
-                render::RenderSimpleElementSet set;
-                set.collection = render::RenderSimpleElementCollection::Editor;
-                set.group = source.group;
-                set.view = view.id;
-                set.occludesGroup = source.occluders;
-                set.triangles = source.occluders ? viewElements_.OccluderTriangles()
-                                                 : viewElements_.Triangles(source.group);
-                if (!source.occluders) {
-                    set.lines = viewElements_.Lines(source.group);
-                    set.points = viewElements_.Points(source.group);
-                }
-
-                if (set.lines.IsEmpty() && set.points.IsEmpty() && set.triangles.IsEmpty()) {
-                    continue;
-                }
-
+            render::RenderSimpleElementSet built[SceneViewElements::MaxSets];
+            const usize builtCount = viewElements_.FillSets(view.id, built);
+            for (usize index = 0; index < builtCount; ++index) {
+                render::RenderSimpleElementSet set = built[index];
                 // 목록은 view마다 다시 쓰므로 프레임 arena로 옮긴다.
                 auto lines = CopyToArena(arena, set.lines);
                 auto points = CopyToArena(arena, set.points);

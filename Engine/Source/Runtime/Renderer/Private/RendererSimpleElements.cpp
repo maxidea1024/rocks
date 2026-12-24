@@ -85,6 +85,11 @@ struct SimpleElementCompositeDraw {
 // 그 앞의 나머지)과 sprite run 그리기를 그 위에 더한다.
 constexpr uint32 MaxSimpleElementCompositeUntexturedDraws = RenderDepthGroupCount * 2;
 
+// 그룹 깊이 여유(39.5f절)다: 가리는 삼각형 자신은 조각 깊이의 2^-22(float 몇 단계), 얹는 요소는
+// 보이는 폭의 이 비율이다.
+constexpr float SimpleElementOccluderMargin = 1.0f / 4194304.0f;
+constexpr double SimpleElementOverlayWidthRatio = 1.0 / 500.0;
+
 struct SimpleElementCompositeRecord {
     GraphBuffer vertices;
     GraphTexture sceneDepth;
@@ -347,6 +352,18 @@ bool BindSimpleSprite(GraphPassContext& pass, const SimpleSpriteSlots& slots,
 }
 
 } // namespace
+
+Vec2 SimpleElementGroupMargin(const RenderView& view) noexcept {
+    // 직교는 보이는 폭, 원근은 거리 1 cm마다의 보이는 폭이다.
+    const double width = 2.0 / view.viewToClip.At(0, 0);
+    if (view.projection == ViewProjection::Perspective) {
+        // 거리 d의 장치 깊이는 near / d라, 거리의 r배 뒤는 깊이의 약 r배만큼 작다.
+        return Vec2(static_cast<float>(width * SimpleElementOverlayWidthRatio), 0.0f);
+    }
+
+    return Vec2(0.0f, static_cast<float>(width * SimpleElementOverlayWidthRatio /
+                                         (view.orthoFarPlane - view.nearPlane)));
+}
 
 Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                   const SimpleElementPassInputs& inputs) noexcept {
@@ -731,7 +748,8 @@ AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         const bool depthTest = world || inputs.occludedDither;
         const bool dither = !world && inputs.occludedDither;
         constants.flags = {depthTest ? 1u : 0u, dither ? 1u : 0u, 0u, 0u};
-        constants.depthJitter = {inputs.sceneDepthJitter.x, inputs.sceneDepthJitter.y, 0.0f, 0.0f};
+        constants.depthOffsets = {inputs.sceneDepthJitter.x, inputs.sceneDepthJitter.y,
+                                  inputs.groupMargin.x, inputs.groupMargin.y};
         const SimpleElementBatch& batch = batches[group];
         const auto append = [&](const Array<SimpleElementVertex>& list) noexcept -> uint32 {
             const uint32 first = cursor;
@@ -747,8 +765,9 @@ AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         const bool grouped = groupDepth && !world;
         const SimpleElementCompositeShader& shader = data.shaders[grouped ? 1 : 0][0];
         // 텍스처 없는 구간 하나를 그리기로 더한다(빈 구간은 없음).
-        const auto addDraw = [&](graphics::PrimitiveTopology topology, uint32 first,
-                                 uint32 count) noexcept -> Result<void> {
+        const auto addDraw =
+            [&](graphics::PrimitiveTopology topology, uint32 first, uint32 count,
+                const SimpleElementCompositeConstants& values) noexcept -> Result<void> {
             if (count == 0) {
                 return Result<void>::Success();
             }
@@ -764,23 +783,27 @@ AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
             draw.groupDepth = grouped;
             draw.firstVertex = first;
             draw.vertexCount = count;
-            draw.constants = constants;
+            draw.constants = values;
             return Result<void>::Success();
         };
+        // 가리는 삼각형은 자기 깊이와 견주므로 반올림 몫만 둔다. 더 크면 얇은 메시의 뒷면이 비친다.
+        SimpleElementCompositeConstants occluderConstants = constants;
+        occluderConstants.depthOffsets.z = SimpleElementOccluderMargin;
+        occluderConstants.depthOffsets.w = 0.0f;
         // 가리는 삼각형이 먼저다: 그 위에 얹은 선·점은 깊이가 같아(여유 안) 나중에 그려야 남는다.
         for (usize index = 0; grouped && index < occluders.Size(); ++index) {
             const SimpleElementRange range{triangleFirst + occluders[index].firstVertex,
                                            occluders[index].vertexCount};
             occluderRanges.Value()[index] = range;
             if (auto added = addDraw(graphics::PrimitiveTopology::TriangleList, range.firstVertex,
-                                     range.vertexCount);
+                                     range.vertexCount, occluderConstants);
                 !added) {
                 return ResultType::Failure(added.Error());
             }
         }
 
         if (auto added = addDraw(graphics::PrimitiveTopology::LineList, lineFirst,
-                                 static_cast<uint32>(batch.lines.Size()));
+                                 static_cast<uint32>(batch.lines.Size()), constants);
             !added) {
             return ResultType::Failure(added.Error());
         }
@@ -789,7 +812,7 @@ AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         uint32 drawn = 0;
         for (const SimpleElementRange& range : batch.occluders) {
             if (auto added = addDraw(graphics::PrimitiveTopology::TriangleList,
-                                     triangleFirst + drawn, range.firstVertex - drawn);
+                                     triangleFirst + drawn, range.firstVertex - drawn, constants);
                 !added) {
                 return ResultType::Failure(added.Error());
             }
@@ -798,7 +821,7 @@ AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         }
 
         if (auto added = addDraw(graphics::PrimitiveTopology::TriangleList, triangleFirst + drawn,
-                                 static_cast<uint32>(batch.triangles.Size()) - drawn);
+                                 static_cast<uint32>(batch.triangles.Size()) - drawn, constants);
             !added) {
             return ResultType::Failure(added.Error());
         }

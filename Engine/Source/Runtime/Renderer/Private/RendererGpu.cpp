@@ -15763,6 +15763,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 compositeInputs.sceneDepthJitter =
                     view.view.temporalAA ? view.view.temporalJitter : Vec2(0.0f, 0.0f);
                 compositeInputs.occludedDither = dither;
+                compositeInputs.groupMargin = SimpleElementGroupMargin(view.view);
                 compositeInputs.textures = SimpleElementTextureSource{
                     &device, &handles, &importedTextures, &simpleSpriteFailedReports_};
                 auto added = AddSimpleElementComposite(graph, cache, *shaders_, compositeInputs);

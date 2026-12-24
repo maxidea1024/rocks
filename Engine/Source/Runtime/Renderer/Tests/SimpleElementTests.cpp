@@ -1,4 +1,5 @@
 #include "../../../../Shaders/Shared/EditorPickLayout.h"
+#include "../Private/RendererSimpleElements.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
@@ -387,6 +388,30 @@ TEST(Renderer_SimpleElementGroupOccluders) {
     CHECK(!render::IsValidSimpleElementSet(rejected));
     CHECK(BuildAll(view, Span<const RenderSimpleElementSet>(&rejected, 1), 1u << 10, out) == 0);
     CHECK(out.IsEmpty());
+}
+
+// 얹는 요소의 그룹 깊이 여유는 투영과 무관하게 보이는 폭의 1/500이다(39.5f절).
+TEST(Renderer_SimpleElementGroupMargin) {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.renderSize = IntVec2(200, 100);
+    desc.bufferSize = desc.renderSize;
+    desc.horizontalFov = math::Pi<double> * 0.5;
+    const auto perspectiveView = render::MakeRenderView(desc);
+    REQUIRE(perspectiveView);
+    const Vec2 perspective = render::SimpleElementGroupMargin(perspectiveView.Value());
+    // 화각 90도는 거리 d에서 2d가 보인다.
+    CHECK(math::Abs(perspective.x - 2.0f / 500.0f) < 1.0e-6f && perspective.y == 0.0f);
+
+    desc.projection = render::ViewProjection::Orthographic;
+    desc.orthoWidth = 1000.0;
+    desc.orthoNearPlane = 0.0;
+    desc.orthoFarPlane = 20000.0;
+    const auto orthoView = render::MakeRenderView(desc);
+    REQUIRE(orthoView);
+    const Vec2 ortho = render::SimpleElementGroupMargin(orthoView.Value());
+    // 2 cm ÷ 깊이 범위 20000 cm다.
+    CHECK(ortho.x == 0.0f && math::Abs(ortho.y - 1.0e-4f) < 1.0e-8f);
 }
 
 // sprite(39.5c2절 RS13c2)는 카메라를 보는 사각형(항등 view 반 크기 0.1 → NDC ±0.1)이고 위(+y)가

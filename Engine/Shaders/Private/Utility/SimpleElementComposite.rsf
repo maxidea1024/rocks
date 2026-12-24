@@ -66,9 +66,12 @@ struct SimpleElementCompositeVaryings {
 
 float4 SimpleElementCompositePixel(SimpleElementCompositeVaryings input) : SV_Target0 {
 #if SIMPLE_ELEMENT_GROUP_DEPTH
-    // 그룹 깊이는 출력 사각형의 왼쪽 위가 (0, 0)이다. 정점과 viewport 크기가 같아 자기 자신과의 차는 여유 안이다.
+    // 그룹 깊이는 출력 사각형의 왼쪽 위가 (0, 0)이다. 가리는 삼각형 자신은 정점과 viewport 크기가 같아 깊이가 같으므로
+    // 여유가 반올림 몫뿐이고, 그 위에 얹는 요소는 화면 두 픽셀쯤의 거리다(C++ SimpleElementGroupMargin).
     const int2 groupPixel = int2(input.position.xy) - SimpleElementComposite.outputRect.xy;
-    if (SimpleElementGroupDepth.Load(int3(groupPixel, 0)) - input.position.z > SimpleElementDepthFade) {
+    const float groupMargin =
+        input.position.z * SimpleElementComposite.depthOffsets.z + SimpleElementComposite.depthOffsets.w;
+    if (SimpleElementGroupDepth.Load(int3(groupPixel, 0)) - input.position.z > groupMargin) {
         discard;
     }
 
@@ -91,7 +94,7 @@ float4 SimpleElementCompositePixel(SimpleElementCompositeVaryings input) : SV_Ta
             (input.position.xy - float2(SimpleElementComposite.outputRect.xy)) / float2(SimpleElementComposite.outputRect.zw);
         const float2 scenePosition = float2(SimpleElementComposite.sceneRect.xy) +
                                      outputUv * float2(SimpleElementComposite.sceneRect.zw) +
-                                     SimpleElementComposite.depthJitter.xy;
+                                     SimpleElementComposite.depthOffsets.xy;
         const float sceneDepth = SimpleElementSceneDepthBilinear(scenePosition);
         const float visible = saturate(1.0 - (sceneDepth - input.position.z) / SimpleElementDepthFade);
         if (visible < SimpleElementHiddenThreshold) {

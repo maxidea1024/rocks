@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <RenderData/RenderIds.h>
 #include <RenderData/RenderSimpleElements.h>
 
 namespace rocks::editor {
@@ -108,6 +109,41 @@ public:
         return worldLines_.IsEmpty() && foregroundLines_.IsEmpty() && worldTriangles_.IsEmpty() &&
                foregroundTriangles_.IsEmpty() && occluderTriangles_.IsEmpty() &&
                worldPoints_.IsEmpty() && foregroundPoints_.IsEmpty();
+    }
+
+    // 프레임에 실을 집합의 최대 수다: World, 가리는 삼각형, Foreground.
+    static constexpr usize MaxSets = 3;
+
+    // view에 그릴 Editor 수집 집합을 sets에 쓰고 그 수를 준다(빈 집합은 뺀다). 가리는 삼각형은
+    // occludesGroup을 켠 자기 집합이다 — 보통 삼각형(gizmo)은 가리지 않는다. 집합은 이 목록을
+    // 가리킨다(목록을 바꾸거나 비울 때까지 유효하다).
+    usize FillSets(render::ViewId view, Span<render::RenderSimpleElementSet> sets) const noexcept {
+        struct Source {
+            render::RenderDepthGroup group = render::RenderDepthGroup::World;
+            bool occluders = false;
+        };
+        constexpr Source Sources[MaxSets] = {{render::RenderDepthGroup::World, false},
+                                             {render::RenderDepthGroup::Foreground, true},
+                                             {render::RenderDepthGroup::Foreground, false}};
+        usize count = 0;
+        for (const Source& source : Sources) {
+            render::RenderSimpleElementSet set;
+            set.collection = render::RenderSimpleElementCollection::Editor;
+            set.group = source.group;
+            set.view = view;
+            set.occludesGroup = source.occluders;
+            set.triangles = source.occluders ? OccluderTriangles() : Triangles(source.group);
+            if (!source.occluders) {
+                set.lines = Lines(source.group);
+                set.points = Points(source.group);
+            }
+
+            if (!set.lines.IsEmpty() || !set.points.IsEmpty() || !set.triangles.IsEmpty()) {
+                sets[count++] = set;
+            }
+        }
+
+        return count;
     }
 
     // 목록을 모두 비운다(용량은 남긴다).
