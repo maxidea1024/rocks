@@ -121,7 +121,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - `volumetricFogDistance`: max(시작 + view 거리, 0) — 원평면.
   - `volumetricFogStartDistance`.
   - `volumetricFogNearFadeInDistanceInv`: 근접 fade 거리 > 0이면 1/거리, 아니면 1e8.
-  - `volumetricFogStaticLightingScatteringIntensity`: 데이터만 둔다. Rocks에 정적 GI 볼륨이 없다.
+  - `volumetricFogStaticLightingScatteringIntensity`: 데이터만 둔다. 볼륨 라이트맵을 읽는 것은 RS7e5다(30.6.1절).
   - `overrideLightColorsWithFogInscatteringColors`.
   - 읽기는 `RenderLightReader`(HeightFogSettings)다.
 - **광원 데이터.**

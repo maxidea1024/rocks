@@ -63,14 +63,14 @@ UE `FBasePassMeshProcessor::GetUniformLightMapPolicyType`(`R/BasePassRendering.c
 | 그 밖 | 없음(`LMP_NO_LIGHTMAP`) |
 
 - HQ 허용은 TargetProfile(`highQualityLightmaps`, UE `AllowHighQualityLightmaps` — SM5 이상)이 정한다. GLES 프로파일은 LQ다.
-- 렌더러 퍼뮤테이션 차원은 지금 {없음, 라이트맵, 프로브}다(Renderer 12.1·14.3절). 위 정책 다섯을 담도록 Renderer 개정을 요청한다(14.3절 RQ-IG2): {없음, HQ, HQ + 그림자, LQ(+ 모바일 그림자), 볼륨}.
+- 렌더러 퍼뮤테이션 차원은 지금 {없음, 라이트맵, 프로브}다(Renderer 12.1·14.3절). Renderer 30.6.4절이 {없음, 라이트맵, 볼륨} 셋으로 정했다(RQ-IG2). HQ·LQ와 그림자는 라이트맵 자료의 bit로 가른다.
 - UE의 옛 방식 indirect lighting cache(`LMP_CACHED_*`, `VLM_SparseVolumeLightingSamples`)는 두지 않는다. UE 5.8 기본(`VLM_VolumetricLightmap`)만 한다(IGD16).
 
 ### 11.5 상수와 자원
 
 - **그리기별 `PrecomputedLighting`**(Renderer 15장, UE `FPrecomputedLightingUniformParameters` — `EN/Public/LightmapUniformShaderParameters.h:16–25`): `StaticShadowMapMasks`, `InvUniformPenumbraSizes`, `LightMapCoordinateScaleBias`, `ShadowMapCoordinateScaleBias`, `LightMapScale[2]`, `LightMapAdd[2]`, `LightmapVTPackedPageTableUniform`(없음 — VT 라이트맵은 범위 밖), `LightmapVTPackedUniform`(없음). 자원: 계수 atlas, 그림자 atlas, 하늘 가림 atlas, AO mask(IG11). 값은 인스턴스 표(9.6절) 그대로다.
 - **GPU Scene 칸**: primitive 데이터에 라이트맵 자료 번호(UE `LightmapDataIndex`·`LightmapUVIndex` — `EN/Public/PrimitiveUniformShaderParameters.h:38–40`) 둘을 더하고, 라이트맵 자료 버퍼(UE `FLightmapSceneShaderData`)를 둔다. Renderer GPU Scene 개정 요청(RQ-IG3)이다.
-- **볼륨 라이트맵**: View 상수(UE `VolumetricLightmapWorldToUVScale`·`…Add`·`IndirectionTextureSize`·`BrickSize`·`BrickTexelSize`)와 3D 텍스처 자원(9.5절 층). Level 편입·해제 때 9.5.2절대로 합친다.
+- **볼륨 라이트맵**: GPU Scene의 행 하나(Renderer 30.6.10절 — UE는 View 상수 `VolumetricLightmapWorldToUVScale`·`…Add`·`IndirectionTextureSize`·`BrickSize`·`BrickTexelSize`)와 3D 텍스처 자원(9.5절 층). Level 편입·해제 때 9.5.2절대로 합친다.
 - **Stationary 광원**: 광원 상수에 shadow mask 채널(UE `ShadowMapChannelMask`)을 둔다. Deferred는 GBufferE에 mask를 쓰고(Renderer 7장), Forward+는 base pass에서 직접 표본한다.
 
 ### 11.6 광원 렌더 규칙과 배율(이중 가산 금지)
@@ -80,7 +80,7 @@ UE `FBasePassMeshProcessor::GetUniformLightMapPolicyType`(`R/BasePassRendering.c
 - **Movable 광원**: 굽기에 들어가지 않는다.
 - **Sky light**: Static이면 라이트맵에 들어 있어 실행 중 sky diffuse를 더하지 않는다. Stationary면 HQ 라이트맵에 없고(9.1절) 실행 중 sky light × 하늘 가림(bent normal·가림)으로 더한다. 불투명은 base pass에서 더한다(UE `R/RendererScene.cpp:6868–6884`). Movable sky light는 지금 규칙(RS7a) 그대로다.
 - **배율**: view 상수 `precomputedIndirectLightingColorScale` = `indirectLightingColor` × `indirectLightingIntensity`(후처리 설정), `precomputedIndirectSpecularColorScale`도 같은 값이다. 동적 GI(Radia·VoxelConeTracing·RayTraced)가 diffuse GI를 내는 view는 앞의 값을 0, 동적 반사를 내는 view는 뒤의 값을 0으로 둔다. UE와 같이 Static 광원 직접광도 함께 사라진다(`R/SceneRendering.cpp:2049–2067`). 렌더러가 이미 둔 두 배율(Renderer 12.1절)이 이 값이다.
-- **이동 수신자와 Stationary 광원 그림자**(계획 14.10절 movable receiver 정책, UE와 같다): 라이트맵이 있고 그림자 mask가 없는 primitive는 Stationary 광원 mask를 0(완전 그림자)으로 본다 — 굽기에서 그 광원에 완전히 가려졌다고 판정된 경우다(`SH/LightmapCommon.ush:255–259`). 라이트맵이 없는 primitive(이동 객체·미구움)는 정적 caster 그림자를 동적 그림자로 받는다(Renderer 9장). 그 primitive의 `singleSampleShadowFromStationaryLights`(이미 있음, UE `bSingleSampleShadowFromStationaryLights`)가 참이면 Stationary directional 광원 가림을 볼륨 라이트맵 `DirectionalLightShadowing`에서 한 점 표본한다(`:272–283`, primitive 플래그 `USE_VOLUMETRIC_LM_SHADOW_SL`).
+- **이동 수신자와 Stationary 광원 그림자**(계획 14.10절 movable receiver 정책, UE와 같다): 라이트맵이 있고 그림자 mask가 없는 primitive는 Stationary 광원 mask를 0(완전 그림자)으로 본다 — 굽기에서 그 광원에 완전히 가려졌다고 판정된 경우다(`SH/LightmapCommon.ush:255–259`). 라이트맵이 없는 primitive(이동 객체·미구움)는 정적 caster 그림자를 동적 그림자로 받는다(Renderer 9장). 그 primitive의 `singleSampleShadowFromStationaryLights`(이미 있음, UE `bSingleSampleShadowFromStationaryLights`)가 참이면 Stationary directional 광원 가림을 볼륨 라이트맵 `DirectionalLightShadowing`에서 한 점 표본한다(`:272–283`, primitive 플래그 `USE_VOLUMETRIC_LM_SHADOW_SL`). Rocks는 라이트맵이 없는 정적 물체도 그렇게 한다(Renderer 30.6.10절 RL13).
 - **AO**: `ambientOcclusionStaticFraction`(UE)은 라이트맵 정책일 때 화면 AO를 정적 조명 몫에 곱하는 비율이다. Renderer RS7c 설정 칸에 더한다(RQ-IG2에 포함).
 
 ### 11.7 반사 capture
