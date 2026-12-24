@@ -189,6 +189,11 @@ struct PublishBake {
         return {1, index + 1};
     }
 
+    // 홀수 번째는 배치다.
+    static BakeInstanceOwner OwnerOf(uint32 index) noexcept {
+        return {Guid{3, index + 1}, index % 2 != 0};
+    }
+
     static LightBakeKey LightKey(uint32 index) noexcept {
         return {2, index + 1};
     }
@@ -216,6 +221,7 @@ struct PublishBake {
         CHECK(scene.instances.TryPushBack(instance));
         CHECK(scene.allocations.TryPushBack(allocation));
         CHECK(extracted.instanceLevels.TryPushBack(level));
+        CHECK(extracted.instanceOwners.TryPushBack(OwnerOf(index)));
         CHECK(extracted.instanceFingerprints.TryPushBack(Value(900 + index)));
         BakedLightmapEntry entry;
         entry.atlas = atlas;

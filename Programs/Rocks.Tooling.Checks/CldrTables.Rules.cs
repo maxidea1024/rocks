@@ -28,6 +28,8 @@ public static partial class CldrTables
     private const string PluralRulePrefix = "pluralRule-count-";
     private const string OtherCategory = "other";
     private const string DecimalPatternFraction = ".###";
+    private const char PercentMark = '%';
+    private const char NoBreakSpace = '\u00A0';
     private const string IntegerExamplesKeyword = "integer";
     private const string DecimalExamplesKeyword = "decimal";
     // C++ 시험이 TextNumber::Unsigned로 읽을 수 있는 정수 예시의 최대 자리 수다.
@@ -76,7 +78,7 @@ public static partial class CldrTables
         rules.SkippedOrdinal = BuildPluralTable(tags, ordinal, "ordinal", rules.Ordinal, rules.IdKeys);
 
         SortedSet<string> locales = ModernLocales(coverage, available);
-        CheckVendoredNumbers(sources, locales);
+        CheckVendoredMain(sources, locales, NumbersDirectory, NumbersFileName);
         foreach (string locale in locales)
         {
             // numbers.json에는 판 표기가 없다 — manifest 해시가 같은 release임을 보장한다.
@@ -118,26 +120,50 @@ public static partial class CldrTables
     {
         if (!pattern.EndsWith(DecimalPatternFraction, StringComparison.Ordinal))
         {
-            throw new FormatException($"{LibraryName}: decimal pattern {pattern} does not end with {DecimalPatternFraction}");
+            throw new FormatException($"{LibraryName}: number pattern {pattern} does not end with {DecimalPatternFraction}");
         }
 
-        string integer = pattern[..^DecimalPatternFraction.Length];
+        return ParseGrouping(pattern, pattern[..^DecimalPatternFraction.Length]);
+    }
+
+    /// <summary>
+    /// percentFormats standard 패턴을 숫자 자리의 앞 글자·뒤 글자와 묶음 크기로 나눈다. <c>#,##0%</c>는 ("", "%", 3, 3), <c>% #,##0</c>는
+    /// ("% ", "", 3, 3)다. 기호 <c>%</c>가 앞이나 뒤에 하나만 있고 그 밖에는 비분리 공백(U+00A0)만 받는다. 아니면 <see cref="FormatException"/>이다.
+    /// </summary>
+    public static (string Prefix, string Suffix, int Primary, int Secondary) ParsePercentPattern(string pattern)
+    {
+        int first = pattern.IndexOfAny(['#', '0']);
+        int last = pattern.LastIndexOfAny(['#', '0']);
+        string affixes = first < 0 ? "" : pattern[..first] + pattern[(last + 1)..];
+        if (affixes.Count(character => character == PercentMark) != 1 ||
+            affixes.Any(character => character is not PercentMark and not NoBreakSpace))
+        {
+            throw new FormatException($"{LibraryName}: percent pattern {pattern} needs one percent sign around a plain number");
+        }
+
+        (int primary, int secondary) = ParseGrouping(pattern, pattern[first..(last + 1)]);
+        return (pattern[..first], pattern[(last + 1)..], primary, secondary);
+    }
+
+    // 정수부 패턴(#,##0)의 묶음 크기다. pattern은 오류에 적는 전체 패턴이다.
+    private static (int Primary, int Secondary) ParseGrouping(string pattern, string integer)
+    {
         if (integer.Length == 0 || integer[^1] != '0' || !integer.All(character => character is '#' or '0' or ','))
         {
-            throw new FormatException($"{LibraryName}: decimal pattern {pattern} is not a plain grouped number");
+            throw new FormatException($"{LibraryName}: number pattern {pattern} is not a plain grouped number");
         }
 
         string[] groups = integer.Split(',');
         if (groups.Length < 2 || groups.Any(group => group.Length == 0))
         {
-            throw new FormatException($"{LibraryName}: decimal pattern {pattern} has no grouping");
+            throw new FormatException($"{LibraryName}: number pattern {pattern} has no grouping");
         }
 
         int primary = groups[^1].Length;
         int secondary = groups.Length >= 3 ? groups[^2].Length : primary;
         if (primary > MaxGroupingDigits || secondary > MaxGroupingDigits)
         {
-            throw new FormatException($"{LibraryName}: decimal pattern {pattern} groups more than {MaxGroupingDigits} digits");
+            throw new FormatException($"{LibraryName}: number pattern {pattern} groups more than {MaxGroupingDigits} digits");
         }
 
         return (primary, secondary);
@@ -175,7 +201,8 @@ public static partial class CldrTables
     }
 
     private sealed record NumberProfile(string Digits, int DigitBytes, int Primary, int Secondary, int MinimumGrouping,
-        string Decimal, string Group, string Minus, string NaN, string Infinity);
+        string Decimal, string Group, string Minus, string NaN, string Infinity, string PercentPrefix, string PercentSuffix, int PercentPrimary,
+        int PercentSecondary);
 
     private sealed record Operands(ulong I, ulong ILow, ulong V, ulong W, ulong F, ulong T)
     {
@@ -226,18 +253,18 @@ public static partial class CldrTables
         return locales;
     }
 
-    // manifest의 numbers.json 목록이 고른 locale과 정확히 같아야 한다(빠지거나 남는 파일이 없다).
-    private static void CheckVendoredNumbers(Sources sources, SortedSet<string> locales)
+    // manifest의 locale 파일(directory/<locale>/fileName) 목록이 고른 locale과 정확히 같아야 한다(빠지거나 남는 파일이 없다).
+    private static void CheckVendoredMain(Sources sources, SortedSet<string> locales, string directory, string fileName)
     {
-        var expected = locales.Select(locale => NumbersDirectory + locale + NumbersFileName).ToHashSet(StringComparer.Ordinal);
-        var listed = sources.Manifest.Files.Keys.Where(name => name.StartsWith(NumbersDirectory, StringComparison.Ordinal))
+        var expected = locales.Select(locale => directory + locale + fileName).ToHashSet(StringComparer.Ordinal);
+        var listed = sources.Manifest.Files.Keys.Where(name => name.StartsWith(directory, StringComparison.Ordinal))
             .ToHashSet(StringComparer.Ordinal);
         string[] missing = expected.Except(listed).Order(StringComparer.Ordinal).ToArray();
         string[] extra = listed.Except(expected).Order(StringComparer.Ordinal).ToArray();
         if (missing.Length != 0 || extra.Length != 0)
         {
             throw new FormatException(
-                $"{LibraryName}: vendored numbers.json files differ from the modern locales (missing: {string.Join(", ", missing)}; extra: {string.Join(", ", extra)})");
+                $"{LibraryName}: vendored {fileName[1..]} files differ from the modern locales (missing: {string.Join(", ", missing)}; extra: {string.Join(", ", extra)})");
         }
     }
 
@@ -252,9 +279,10 @@ public static partial class CldrTables
         string digits = Text(entry.GetProperty("_digits"));
         int digitBytes = CheckDigits(system, digits);
         if (!numbers.TryGetProperty("symbols-numberSystem-" + system, out JsonElement symbols) ||
-            !numbers.TryGetProperty("decimalFormats-numberSystem-" + system, out JsonElement formats))
+            !numbers.TryGetProperty("decimalFormats-numberSystem-" + system, out JsonElement formats) ||
+            !numbers.TryGetProperty("percentFormats-numberSystem-" + system, out JsonElement percents))
         {
-            throw new FormatException($"{LibraryName}: {locale} has no symbols or decimal formats for {system}");
+            throw new FormatException($"{LibraryName}: {locale} has no symbols, decimal formats or percent formats for {system}");
         }
 
         (int primary, int secondary) = ParseDecimalPattern(Text(formats.GetProperty("standard")));
@@ -270,8 +298,10 @@ public static partial class CldrTables
             return value.Length != 0 ? value : throw new FormatException($"{LibraryName}: {locale} symbol {name} is empty");
         }
 
+        (string prefix, string suffix, int percentPrimary, int percentSecondary) = ParsePercentPattern(Text(percents.GetProperty("standard")));
+        string Sign(string affix) => affix.Replace(PercentMark.ToString(), Symbol("percentSign"), StringComparison.Ordinal);
         return new NumberProfile(digits, digitBytes, primary, secondary, minimum, Symbol("decimal"), Symbol("group"), Symbol("minusSign"),
-            Symbol("nan"), Symbol("infinity"));
+            Symbol("nan"), Symbol("infinity"), Sign(prefix), Sign(suffix), percentPrimary, percentSecondary);
     }
 
     // 언어(또는 locale) 키마다 규칙 묶음을 읽고, 같은 묶음은 하나로 두며, und는 색인 0(other만)이어야 한다.
@@ -707,23 +737,7 @@ public static partial class CldrTables
         void Line(string value = "") => text.Append(value).Append('\n');
         Line("// Generated file. Do not edit by hand: Rocks.ToolTests cldr-tables --root . --write");
         Line($"// CLDR {sources.CldrVersion}, generator version {GeneratorVersion}. Source SHA-256:");
-        var numbersHash = new StringBuilder();
-        int numberFiles = 0;
-        foreach ((string name, string hash) in sources.Hashes)
-        {
-            if (name.StartsWith(NumbersDirectory, StringComparison.Ordinal))
-            {
-                numbersHash.Append(name).Append(' ').Append(hash).Append('\n');
-                ++numberFiles;
-                continue;
-            }
-
-            Line($"//   {name}");
-            Line($"//     {hash}");
-        }
-
-        Line($"//   {NumbersDirectory}*{NumbersFileName} ({numberFiles} files; SHA-256 of the sorted \"name hash\" lines)");
-        Line($"//     {Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(numbersHash.ToString())))}");
+        EmitSourceHashes(text, sources, NumbersDirectory, NumbersFileName);
         Line($"// Cardinal rule sets {rules.Cardinal.Sets.Count} for {rules.Cardinal.Locales.Count} keys ({rules.SkippedCardinal} languages without likely subtags left out),");
         Line($"// ordinal rule sets {rules.Ordinal.Sets.Count} for {rules.Ordinal.Locales.Count} keys ({rules.SkippedOrdinal} left out),");
         Line($"// number profiles {profiles.Count} for {rules.NumberLocales.Count} keys.");
@@ -772,6 +786,10 @@ public static partial class CldrTables
         Line("    const char* minus;");
         Line("    const char* nan;");
         Line("    const char* infinity;");
+        Line("    const char* percentPrefix;");
+        Line("    const char* percentSuffix;");
+        Line("    uint8 percentPrimaryGrouping;");
+        Line("    uint8 percentSecondaryGrouping;");
         Line("};");
         Line();
         EmitPluralSets(text, "Cardinal", rules.Cardinal.Sets);
@@ -783,7 +801,8 @@ public static partial class CldrTables
         foreach (NumberProfile profile in profiles)
         {
             Line($"    {{{CString(profile.Digits)}, {profile.DigitBytes}, {profile.Primary}, {profile.Secondary}, {profile.MinimumGrouping}, " +
-                 $"{CString(profile.Decimal)}, {CString(profile.Group)}, {CString(profile.Minus)}, {CString(profile.NaN)}, {CString(profile.Infinity)}}},");
+                 $"{CString(profile.Decimal)}, {CString(profile.Group)}, {CString(profile.Minus)}, {CString(profile.NaN)}, {CString(profile.Infinity)}, " +
+                 $"{CString(profile.PercentPrefix)}, {CString(profile.PercentSuffix)}, {profile.PercentPrimary}, {profile.PercentSecondary}}},");
         }
 
         Line("};");

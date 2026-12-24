@@ -2,10 +2,46 @@
 
 #include "../IgnisAllocator.h"
 
+#include <Core/Algorithms.h>
 #include <Ignis/BakeExtractResult.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
 
 namespace rocks::bake_session {
+
+namespace CollectLevelStatistics_cpp {
+
+namespace {
+
+constexpr uint32 LevelShift = 32;
+
+// Level마다 atlas를 가진 셀을 센다. levels는 publishLevels 순서다.
+Result<void> CountStreamingCells(Span<const BakedLightmapAtlas> atlases,
+                                 Span<LightBakeLevelStatistics> levels) noexcept {
+    // (Level, 묶음)이다.
+    Array<uint64> groups(detail::IgnisAllocator());
+    if (auto reserved = groups.TryReserve(atlases.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const BakedLightmapAtlas& atlas : atlases) {
+        if (atlas.size.group != 0) {
+            (void)groups.TryPushBack((uint64{atlas.level} << LevelShift) | atlas.size.group);
+        }
+    }
+
+    algo::Sort(groups.View());
+    for (usize index = 0; index < groups.Size(); ++index) {
+        if (index == 0 || groups[index] != groups[index - 1]) {
+            ++levels[static_cast<usize>(groups[index] >> LevelShift)].streamingCells;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+} // namespace CollectLevelStatistics_cpp
 
 Result<void> CollectLevelStatistics(const BakeExtractResult& extracted,
                                     const ignis::BakeResultFile& result,
@@ -43,6 +79,12 @@ Result<void> CollectLevelStatistics(const BakeExtractResult& extracted,
 
         ++level.atlases;
         level.atlasTexels += texels;
+    }
+
+    if (auto counted = CollectLevelStatistics_cpp::CountStreamingCells(
+            atlases, out.View().Slice(first, extracted.publishLevels.Size()));
+        !counted) {
+        return counted;
     }
 
     for (usize index = 0; index < allocationCount; ++index) {

@@ -210,6 +210,20 @@ TEST(TextSync_WritesSourceFileAndNewEntriesDeterministically) {
     }
 }
 
+// 백분율 자리는 숫자, date·time 자리는 날짜 선언이다(형식 없는 자리는 선언하지 않는다).
+TEST(TextSync_DeclaresPercentAndDateArguments) {
+    SyncScratch scratch;
+    TextSyncRoot root = MakeRoot(scratch, "Loc");
+    TextSyncDomain& tools = AddDomain(root, "ToolElements");
+    AddText(tools, "A.Ratio", "{Ratio, number, percent}");
+    AddText(tools, "A.Saved", "{Name}: {When, date} {When, time, short}");
+    Sync(root);
+    const String written = scratch.Read("Loc/en/ToolElements.json5");
+    CHECK(written.View().Contains("\"args\": {\n        \"Ratio\": \"number\"\n      }"));
+    CHECK(written.View().Contains("\"args\": {\n        \"When\": \"date\"\n      }"));
+    CHECK(Sync(root).changes.IsEmpty());
+}
+
 TEST(TextSync_ChangedSourceNeedsReviewAndKeepsFields) {
     SyncScratch scratch;
     scratch.Write(
