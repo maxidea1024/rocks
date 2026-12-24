@@ -77,3 +77,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [51. 편집 모드 틀(TNR11 상세 설계)](51-EditorModes.ko.md)
 - [52. 에셋 썸네일(ST8b 상세 설계)](52-AssetThumbnails.ko.md)
 - [53. 기능 모듈의 명령(SC1 상세 설계)](53-ShellCommandlets.ko.md)
+- [54. 클래스 고르기 창(CP1 상세 설계)](54-ClassPicker.ko.md)
