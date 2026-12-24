@@ -25,7 +25,7 @@
 - **추적: 결정적 cone 집합.** 확산은 법선 중심 1 + 60° 고리 5(C11 "typically five" — 모두 aperture 60°), 반사는 반사 방향 1(aperture = roughness에서 — CE lobe 지수 exp2(10 × smoothness + 1)를 cone 반각으로 바꾼 값), 단계는 cone 지름에 맞는 단계와 단계 안 trilinear, 전방 누적과 step 보정(C11), 최대 길이 `ConeMaxLength` 1200 cm, 시작 offset은 voxel 1개(자기 차폐 방지). 결과: 확산 radiance, 반사 radiance(모드 2), 가림(AO — 1 − α, 거리 감쇠 1/(1 + λr)), 하늘 가시도(남은 투과율). CE의 회전 kernel + half-res + demosaic·시간 필터는 비용 최적화 단계로 뒤에 둔다(결정적 집합이 CPU 참조 대조를 가능하게 한다).
 - **소비(두 경로 같은 함수 — 계획 14.3절).** 공용 함수 `SampleVoxelConeTracing(P, N, V, roughness)`(world-space 제품 — 12.2절 `SampleDynamicGiCache`)를 Deferred는 조명 뒤 간접광 합성 pass(F12 — 12.2절 screen-space 제품 자리)에서, Forward+·반투명은 base pass에서 부른다. 합성: 확산 = albedo × (확산 GI × `indirectLightingColorScale` + sky 확산 × 하늘 가시도 × `SkyColorMultiplier`), 모드 0은 GI 확산 없이 sky·reflection 확산에 AO만 곱한다, 반사(모드 2) = 반사 GI × EnvBRDF × `SpecularAmplifier`이고 모드 0–1은 반사 capture·sky 반사에 확산 가림을 곱한다(CE 모드 1 "확산 GI 세기로 ambient specular 변조"). 결정 GI가 VoxelConeTracing이면 SSAO·GTAO를 voxel AO로 대체한다(12.2절 AO 규칙, CE `SSAOAmount` 0.7로 섞음).
 - **방식 결정.** RS11a 결정을 계획 14.3절 낮춤 순서(RayTraced → Radia → VoxelConeTracing → None)로 바꾼다 — VoxelConeTracing이 생기면 Radia·RayTraced 요청이 그것으로 내려간다. 요구 능력: compute, 3D storage 텍스처(RGBA8 typed store).
-- **설정(CVar `render.voxel_gi.*`, 단위 cm).** integration_mode(0 — CE 권장), bounces(1), cone_max_length(1200), min_voxel_size(50), levels(4), pages_per_axis(8), brick_pool(128), brick_updates_per_frame(8), injection_multiplier(1), emissive_multiplier(4), sky_color_multiplier(1), specular_amplifier(1), diffuse_bias(0.05), ssao_amount(0.7), translucency_volume(1 — 36.4e절 VC7a).
+- **설정(CVar `render.voxel_gi.*`, 단위 cm).** integration_mode(0 — CE 권장), bounces(1), cone_max_length(1200), min_voxel_size(50), levels(4), pages_per_axis(8), brick_pool(128), brick_updates_per_frame(8), injection_multiplier(1), emissive_multiplier(4), sky_color_multiplier(1), specular_amplifier(1), diffuse_bias(0.05), ssao_amount(0.7), translucency_volume(1 — 36.4e절 VC7a), half_resolution(1 — 36.7.6절).
 
 ### 36.3 나눔
 
@@ -53,7 +53,7 @@
 - **합성.** 화면 AO = V × lerp(1, SSAO, `ssaoAmount`)(CE `SSAOAmount` 0.7 — CE는 SVOTI AO와 SSAO를 곱해 섞는다). view의 SSAO·GTAO가 켜져 있으면 그 결과를 입력으로 받고, 꺼져 있으면 SSAO = 1이다. 결정 GI가 VoxelConeTracing인 view만이고, 정적 간접광 배율(35.2절)은 모드 0에서 None과 같다(확산 GI가 없다).
 - **추적(결정적 — GPU `VoxelConeTrace.rsh`와 CPU `TraceVoxelAmbientOcclusion`이 같은 규칙).**
   - 위치 P(translated world)와 법선 N. cone 여섯: N 하나와 N에서 60° 기운 고리 다섯(방위 2πk/5 — 접선 기저는 Duff 2017 branchless ONB), 모두 aperture 60°(반각 tan 30°), 가중치 cos(기울기) — 중심 1, 고리 0.5.
-  - cone마다 시작 P + N × v₀(v₀ = 최소 voxel — 자기 차폐 방지), t = v₀부터: 지름 d = max(v₀, 2t·tan 30°), 단계 k = clamp(⌊log₂(d / v₀)⌋, 0, L − 1), 표본 위치가 단계 창(반 voxel 줄인 범위) 밖이면 다음 단계, 모두 밖이면 끝. α = 단계 k opacity의 trilinear(꼭짓점 여덟을 페이지 표 → brick → atlas로 각각 읽는다 — brick 경계를 넘는 보간도 정확, brick 없는 페이지는 0), 걸음 s = d / 2, 보정 α' = 1 − (1 − α)^(s / voxel 크기 k)(C11 step 보정), 가림 += (1 − a)·α'·1/(1 + λt)(λ = 1/200 cm — C11 거리 감쇠), a += (1 − a)·α', a ≥ 0.99 또는 t > `coneMaxLength` 또는 64 걸음이면 끝, t += s.
+  - cone마다 시작 P + N × v(v = 표면 voxel 크기 — 36.7.4절, 자기 차폐 방지), t = v부터: 지름 d = max(v, 2t·tan 30°), 단계 k = clamp(⌊log₂(d / v₀)⌋, 0, L − 1), 표본 위치가 단계 창(반 voxel 줄인 범위) 밖이면 다음 단계, 모두 밖이면 끝. α = 단계 k opacity의 trilinear(꼭짓점 여덟을 페이지 표 → brick → atlas로 각각 읽는다 — brick 경계를 넘는 보간도 정확, brick 없는 페이지는 0), 걸음 s = d / 2, 보정 α' = 1 − (1 − α)^(s / voxel 크기 k)(C11 step 보정), 가림 += (1 − a)·α'·1/(1 + λt)(λ = 1/200 cm — C11 거리 감쇠), a += (1 − a)·α', a ≥ 0.99 또는 t > `coneMaxLength` 또는 64 걸음이면 끝, t += s.
   - V = 1 − Σ 가중치 × min(가림, 1) / Σ 가중치.
 - **단계 사이 MIP 없음(VC3).** 단계마다 자기 voxel 크기로 따로 voxel화하므로(VC2) 거친 단계는 겹친 상자 전체를 불투명으로 본다(보수적 — 먼 가림이 조금 진하다). 아래 단계 2³ 평균 MIP은 VC4(주입과 같이)다.
 - **자원·상수.** voxel AO CS(`VoxelAmbientOcclusionCompute`, 8×8 픽셀): View(공유 상수), 깊이, GBuffer A(Deferred — Forward+는 깊이 법선: 30.4절 normalFromDepth와 같은 이웃 규칙), 입력 화면 AO(없으면 흰 1×1), brick atlas(`Texture3D<float4>` — Load만), 페이지 표(`Texture3D<uint>`), 출력 화면 AO(RGBA8 R — 기존 형식). 상수 블록 `VoxelConeTracing`(그래프 상수 버퍼 — 단계마다 창 최소 모서리 translated world·voxel 크기, 창 원점 mod P, P·L·pool, 원뿔 길이·λ·ssaoAmount): 창 위치는 CPU가 double로 view 원점 기준(translated)을 만든 float이다.
@@ -65,7 +65,7 @@
 
 - **재질 voxel화(slice 래스터).** 새 머티리얼 pass 타입 `VoxelMaterialVertex`·`VoxelMaterialPixel`(`/Engine/Private/VoxelConeTracing/VoxelizeMaterial.rsf` — `MeshPassCommon.rsh` 위, 그림자 depth pass와 같은 꼴: VS는 투영만 바꾸고, PS는 `MeshPassClipMask`·`EvaluateMaterialSurface`·`EvaluateMaterialOpacity`)다. 갱신 brick마다 세 축 × 16 slice를 직교 투영(slice 두께 = voxel 하나 — near·far가 slice 면)으로 그린다. slice는 2D 대상의 16 × 16 타일(축마다 한 줄 16 타일 — 그림자 atlas처럼 viewport·scissor로 나눈다, VS의 render target 층 출력이 없는 형식도 같다)이다. 투영은 공유 상수 `VoxelMaterial`(slice마다 상수 블록 — 그림자 view 상수와 같은 방식, `MeshDraw` 루트 상수는 그대로)이고 View 블록은 view 0의 것이다(화면 위치·카메라 벡터를 쓰는 머티리얼은 그림자 pass와 같은 한계 — UE도 voxel 표면 capture에서 같다). 출력 MRT 셋: RGBA16Float(기본색 × 덮음, 덮음), RGBA16Float(법선 × 덮음, 0), RGBA16Float(emissive × 덮음, 0), 블렌드 가산(한 픽셀에 겹친 조각은 평균 — 그리기 순서가 정해져 결정적), 깊이 없음, cull 없음(양면), 마스크는 clip. 항목은 그 행의 BasePass 항목(불투명·마스크 머티리얼, 투명 제외)이다. 머티리얼 묶음 필수 pass가 아니다(없으면 그 머티리얼은 기본 회색 albedo 0.5 — 렌더러마다 Warning 한 번).
 - **모으기 CS `VoxelGatherMaterialCompute`.** brick voxel마다 세 축 타일 값을 더해 덮음으로 나눠 albedo(RGBA8 — rgb)·법선(RGBA8 — xyz × 0.5 + 0.5)·emissive(RGBA16Float)를 쓴다. 덮음 0이고 opacity > 0인 voxel(분리축이 잡았지만 래스터 표본이 비켜감)은 albedo 0.5·법선 0(무방향)·emissive 0이다. 자원: brick atlas 셋 더(albedo RGBA8, 법선 RGBA8, emissive RGBA16Float — 같은 pool 배치, 같은 brick 번호).
-- **직접광 주입 CS `VoxelInjectLightCompute`(개정 307 바로잡음).** 매 프레임 페이지 표의 모든 brick(광원·물체 변화를 따로 추적하지 않는다 — 결정적, 비용 줄이기는 VC7)마다 opacity > 0인 voxel 중심에서 광원(directional·point·spot·rect — rect는 면 뒤 0인 점 근사, 광원 데이터 표 RGBA32Float typed: translated 위치·종류, 방향·1/반경, 색 × diffuseScale·falloff 지수, 원뿔 cos·1/차)의 Lambert 확산 E = 색 × 감쇠 × max(0, N·L)(법선 없는 voxel은 0.5)을 더해 radiance = albedo × E × `injectionMultiplier` × 가시성 + emissive × `emissiveMultiplier`를 radiance atlas(RGBA16Float, a = opacity — 그 프레임 그래프 텍스처, 시험은 export handle)에 쓴다. 감쇠: 점 근사(면적 적분 없음 — CE 주입과 같은 근사) — 역제곱은 (1 − (d²/r²)²)²₊ / (d² + 1), 지수 falloff는 (1 − d²/r²)₊^지수, spot은 ((L·dir − cos바깥) × 1/차)²₊를 곱한다(Rocks 직접광 마스크와 같은 식). 가시성은 그림자 맵이 아니라 voxel 광선이다: voxel 중심에서 광원 쪽으로 1 voxel부터 voxel 하나씩(축 방향은 이웃 voxel 중심을 표본 — 한 겹 가림도 막는다; 1.5 voxel이면 한 겹 voxel 층을 반씩 걸쳐 절반만 가린다)(같은 단계 opacity trilinear — 꼭짓점 규칙 같음, 창 밖이면 끝) 누적 a += (1 − a)·α, directional은 `coneMaxLength`, local은 광원까지, 64 걸음 상한, 가시성 = 1 − a(결정적·CPU 재현 — CE 그림자 맵 주입과 다르다: 그림자 맵은 view마다·프레임마다 바뀌어 brick이 view에 묶인다).
+- **직접광 주입 CS `VoxelInjectLightCompute`(개정 307 바로잡음).** 매 프레임 페이지 표의 모든 brick(광원·물체 변화를 따로 추적하지 않는다 — 결정적, 비용 줄이기는 VC7)마다 opacity > 0인 voxel 중심에서 광원(directional·point·spot·rect — rect는 면 뒤 0인 점 근사, 광원 데이터 표 RGBA32Float typed: translated 위치·종류, 방향·1/반경, 색 × diffuseScale·falloff 지수, 원뿔 cos·1/차)의 Lambert 확산 E = 색 × 감쇠 × max(0, N·L)(법선 없는 voxel은 0.5)을 더해 radiance = albedo × E × `injectionMultiplier` × 가시성 + emissive × `emissiveMultiplier`를 radiance atlas(RGBA16Float, a = opacity — 그 프레임 그래프 텍스처, 시험은 export handle)에 쓴다. 감쇠: 점 근사(면적 적분 없음 — CE 주입과 같은 근사) — 역제곱은 (1 − (d²/r²)²)²₊ / (d² + 1), 지수 falloff는 (1 − d²/r²)₊^지수, spot은 ((L·dir − cos바깥) × 1/차)²₊를 곱한다(Rocks 직접광 마스크와 같은 식). 가시성은 그림자 맵이 아니라 voxel 광선이다: voxel 중심에서 광원 쪽으로 1 voxel부터 voxel 하나씩(축 방향은 이웃 voxel 중심을 표본 — 한 겹 가림도 막는다; 1.5 voxel이면 한 겹 voxel 층을 반씩 걸쳐 절반만 가린다)(같은 단계 opacity trilinear — 꼭짓점 규칙 같음, 창 밖이면 끝) 누적 a += (1 − a)·α, directional은 가장 넓은 단계의 창 끝까지(36.7.5절), local은 광원까지, 64 걸음 상한, 가시성 = 1 − a(결정적·CPU 재현 — CE 그림자 맵 주입과 다르다: 그림자 맵은 view마다·프레임마다 바뀌어 brick이 view에 묶인다).
 - **단계 MIP 없음(개정 307 바로잡음).** 단계마다 자기 voxel 크기로 opacity·재질을 voxel화하므로(VC2·VC4a) 단계 k + 1 radiance도 자기 voxel에 직접 주입한다(아래 단계 2³ 평균을 내려 쓰는 MIP는 두지 않는다 — 단계 사이 결과 차는 voxel 크기 차이뿐이다).
 - **확산 GI 추적(개정 309 세부).** 모드 0 cone 집합(같은 6 cone·걸음)에 radiance 누적을 더한다: 표본마다 radiance trilinear C(같은 꼭짓점 규칙 — 빈 voxel radiance는 0이라 C는 opacity 가중 합)와 opacity trilinear α > 0이면 L += (1 − a)·α'·C/α(불투명 부분 평균 색 — premultiplied 합성), 확산 irradiance = π × Σ 가중치 × L / Σ 가중치(cosine 가중 cone 근사). 같은 voxel AO CS가 모드 ≥ 1이면 화면 irradiance(RGBA16Float, 장면 extent)도 쓴다(radiance atlas가 없으면 0 — 주입 셰이더 없음). CPU 짝 `TraceVoxelIrradiance`.
 - **합성(개정 309 세부).** 화면 AO와 같은 자리로 두 경로가 같은 텍스처를 읽는다: Deferred는 sky·반사 합성 PS(`ReflectionEnvironmentPixel` — 조명 뒤 가산 pass, 34.2절)가 `screenIndirectIrradiance`를, Forward+는 불투명 base pass sky 몫(`ForwardSkyLightSplit`)이 `forwardLight.indirectIrradiance`를 읽어 diffuse color × irradiance × `indirectLightingColorScale`(× preExposure)를 확산에 더한다(Unlit·지원 밖 모델 0 — sky 확산과 같은 조건, 머티리얼 AO는 곱하지 않는다: voxel 가림이 이미 들어 있다). 결정 GI가 VoxelConeTracing이 아니거나 모드 0이면 1×1 검은 텍스처다. 투명·물은 검은 자리(VC7). 엔진 셰이더 include 변경이라 머티리얼 재쿠킹. 정적 간접 확산 배율(35.2절 — 라이트맵 몫)은 Rocks에 라이트맵이 아직 없어 그대로 둔다(정적 간접광이 생기는 단계에서 모드 ≥ 1이면 0 — 이중 가산 금지, UE Lumen 규칙). 반사 capture·sky 반사는 그대로(모드 2가 대신한다).
@@ -74,7 +74,7 @@
 ### 36.4c VC5 세부(개정 311 — bounce 전파)
 
 - **bounce 수.** `bounces` N(0–3)은 화면이 모으는 한 번을 뺀 voxel 사이 전파 횟수 + 1이다: N ≤ 1이면 전파 없음(직접 주입 radiance R₀를 화면이 모은다 — VC4c), N = 2·3이면 전파 pass N − 1번(R₁, R₂). CE `NumberOfBounces`와 같은 뜻(화면 한 번 포함)이다.
-- **전파 CS `VoxelBounceCompute`.** 주입과 같은 brick 목록·같은 파일(`VoxelInjectLight.rsf` — 같은 루트 상수·자원 묶음에 직전 radiance 읽기 `voxelRadianceRead`를 더한다)이다. opacity > 0이고 법선이 있는 voxel마다 Rₖ₊₁ = R₀ + albedo × Eₖ × `injectionMultiplier`, Eₖ = π × 가중 평균 radiance(VC4c cone 집합·걸음 — 화면 irradiance와 같은 함수)이고 cone 원점은 voxel 중심 + 법선 × 그 단계 voxel 크기다(자기 voxel 밖에서 시작 — 화면 표면의 최소 voxel 하나와 같은 역할). 법선 없는 voxel은 Rₖ₊₁ = R₀(방향 없는 표면은 모으지 않는다). 출력 a = opacity. 전파는 매 프레임 직접 주입 뒤 N − 1번 돈다(ping-pong — 결정적).
+- **전파 CS `VoxelBounceCompute`.** 주입과 같은 brick 목록·같은 파일(`VoxelInjectLight.rsf` — 같은 루트 상수·자원 묶음에 직전 radiance 읽기 `voxelRadianceRead`를 더한다)이다. opacity > 0이고 법선이 있는 voxel마다 Rₖ₊₁ = R₀ + albedo × Eₖ × `injectionMultiplier`, Eₖ = π × 가중 평균 radiance(VC4c cone 집합·걸음 — 화면 irradiance와 같은 함수)이고 cone 원점은 voxel 중심 + 법선 × 표면 voxel 크기다(그 단계부터 찾는다 — 36.7.4절). 법선 없는 voxel은 Rₖ₊₁ = R₀(방향 없는 표면은 모으지 않는다). 출력 a = opacity. 전파는 매 프레임 직접 주입 뒤 N − 1번 돈다(ping-pong — 결정적).
 - **CPU 짝** `BounceVoxelRadianceReference`(readback R₀·Rₖ·재질·opacity로 voxel 하나).
 - **시험**: 장면 V bounces 2 — GPU R₁이 CPU 참조와 허용 안(이산 판정 비율 상한), R₁ ≥ R₀(전파는 더하기만), 더해진 voxel이 충분하다. 시험 readback을 위해 직접 주입 radiance(R₀)도 export한다(`VoxelConeTracingInfo::directRadianceAtlas`).
 
@@ -89,7 +89,7 @@
 
 - **VC7a 반투명 GI 볼륨(UE Lumen translucency volume 구조).** 모드 ≥ 1 view마다 froxel 격자(UE `r.Lumen.TranslucencyVolume.*`: 격자 픽셀 32, 깊이 분포 slice(z) = log2(z × 0.01 + 1) × 4 — z는 view 깊이 cm, 끝 거리 8000 cm라 슬라이스 26 = ceil(slice(8000)) 고정, near와 무관)를 둔다. 셀 (x, y, s)의 중심은 화면 픽셀 viewRectMin + (x + ½, y + ½) × 32를 지나는 view 광선 위 깊이 z = (2^((s + ½) / 4) − 1) × 100 cm의 translated world 점이다(device Z 1과 0.5 두 점을 view 깊이로 보간 — 원근·직교 공용). 셀 중심에서 축 cone 여섯(+X, −X, +Y, −Y, +Z, −Z 순, VC4c와 같은 반각·걸음·누적, 시작 걸음 최소 voxel 하나 — 원점 이동 없음)의 radiance 합 × π / 6을 확산 irradiance로 쓴다. 볼륨은 슬라이스를 가로로 붙인 2D RGBA16Float(폭 격자 X × 26, 높이 격자 Y — texel (s × 격자 X + x, y))이고, voxel AO CS의 볼륨 모드(`options.z` = 격자 X, `viewRect` = (0, 0, 폭, 높이) — 같은 pipeline·자원 구조, AO·반사 대상은 1×1 자리)가 같은 프레임 AO 뒤에 쓴다. 반투명 pass(`TranslucentPass.rsf` — Thin은 확산 몫에)가 픽셀의 froxel 좌표(화면 위치, view 깊이 → 슬라이스, 셀 중심 기준 −½)를 clamp하고 정수 Load 여덟로 trilinear해 diffuse color × irradiance × `indirectLightingColorScale`를 더한다. 새 텍스처 칸을 쓰지 않고 `ForwardLightResources::indirectIrradiance`(반투명 pass는 지금 검은 1×1)에 묶는다 — GLES·D3D11 텍스처 16개 한도(7.4절), 폭 / 26 = 0이면(검은 1×1) 0. 켜기는 CVar `render.voxel_gi.translucency_volume`(1 — UE `r.Lumen.TranslucencyVolume.Enable`)이다. UE는 SH L1(방향 있음)을 저장하지만 Rocks는 방향 없는 평균만 저장한다(반투명 법선 방향성 없음 — 주의, 방향 SH는 비용 단계와 같이). 물(SingleLayerWater)은 검은 자리(UE도 물은 반사·굴절 경로가 따로다). 시험: 단위(슬라이스 깊이 왕복·슬라이스 수·격자 크기·축 cone 참조), 장면 V 반투명 판 run(볼륨 켬)의 직접광 프레임 Deferred 볼륨 readback이 CPU 셀 추적(`TraceVoxelTranslucencyIrradiance`)과 허용 안, 같은 장면 볼륨 끔 run과 비교해 바뀐 픽셀이 모두 판이 덮은 픽셀(판 없는 run과 다른 픽셀) 안이고 어두워지지 않는다.
 - **Forward+ 반사(VC6에서 미룸)는 하지 않는다.** UE Lumen은 forward 경로를 지원하지 않는다(12.2절 — `RU:2622`). Rocks Forward+는 확산 GI·AO까지 같은 결과를 내고 반사는 반사 capture·sky·Forward+ SSR(34.2절)로 그린다 — 같은 한계라 주의로 남긴다(모드 2 Forward+ view는 Info 한 번, VC6 그대로).
-- **VC7b 비용(CE 회전 kernel·시간 필터 — 개정 317).** 켜기는 CVar `render.voxel_gi.temporal_filter`(1 — CE e_svoTI_TemporalFilteringBase가 기본으로 켜져 있다), 끄면 VC6까지와 byte 같다. (1) **회전 kernel**: 화면 voxel AO·irradiance의 고리 cone 다섯 방위에 θₙ = n × golden angle(2.39996323 rad) mod 2π를 더한다(n = view voxel 상태가 history를 이어 쓴 프레임 수 — history가 끊기면 0). CPU가 double로 cos θ·sin θ를 구해 `shading.yz`로 넘기고 셰이더는 방위 표 (c, s)를 (c cos θ − s sin θ, s cos θ + c sin θ)로 돌린다. 법선 cone·반사 cone·반투명 볼륨 축 cone·bounce 전파는 돌리지 않는다. (2) **시간 필터**: 같은 CS가 이번 값을 쓰기 전에 history와 섞는다. history는 직전 프레임의 irradiance 대상(rgb = irradiance, **a = 섞은 V** — 이번부터 모든 모드가 V를 a에 쓴다)·반사 대상과 새 R32Float 깊이 대상(`voxelDepthTarget` — 이번 device Z)이고, view voxel 상태가 프레임마다 export해 다음 프레임에 import한다(직전 것은 retire). 이어 쓰는 조건: 설정 켬, 직전 history 있음, 같은 extent·view 사각형·모드, view가 historyReset·cut이 아님. 픽셀마다 (ndc, device Z)를 `clipToPrevClip`(단계 표 버퍼 뒤 float4 넷 — 루트 상수 128 byte 안, 다음 float4는 history 사각형)으로 옮겨 history 픽셀을 floor로 잡고(nearest), 사각형 안이고 저장 device Z > 0이며 |저장 − 재투영 device Z| ≤ 0.05 × 큰 값(원근 reversed-Z에서 선형 깊이 5% — 직교는 근사, 주의)이면 irradiance·V·반사를 lerp(history, 이번, 0.1)로 섞는다(CE `SvoTemporalFilteringBase`와 같은 지수 평균). 하늘(깊이 0)은 섞지 않는다. 반사 history도 표면 재투영이다(UE Lumen 반사처럼 hit 깊이 재투영이 아니다 — 움직임 중 번짐 주의). 반투명 볼륨은 시간 필터가 없다(UE는 볼륨 시간 재투영이 따로 있다 — 후속). half-res는 넣지 않는다(UE·CE 모두 반해상도 + bilateral upsample을 쓰지만 장면 V 대조가 픽셀마다 결정적 참조를 요구해 upsample 대조 규칙을 정한 뒤 — 후속). **시험**: 장면 V 시간 run(모드 2, 필터 켬 — 기존 run은 끔): 첫 프레임(history 없음, θ₀ = 0)의 두 경로 irradiance·반사·깊이를 읽고, 둘째 프레임(카메라를 옆으로 옮김)에서 픽셀마다 CPU가 같은 재투영으로 history 픽셀·유효를 구해 기대 = 유효 ? 0.9 × 첫 프레임 GPU 값 + 0.1 × CPU 추적(θ₁) : CPU 추적(θ₁)과 대조한다(irradiance rgb·V 두 경로, 반사 Deferred). 재투영으로 섞인 픽셀과 화면 밖에서 들어와 섞이지 않은 픽셀이 모두 충분해야 한다.
+- **VC7b 비용(CE 회전 kernel·시간 필터 — 개정 317).** 켜기는 CVar `render.voxel_gi.temporal_filter`(1 — CE e_svoTI_TemporalFilteringBase가 기본으로 켜져 있다), 끄면 VC6까지와 byte 같다. (1) **회전 kernel**: 화면 voxel AO·irradiance의 고리 cone 다섯 방위에 θₙ = n × golden angle(2.39996323 rad) mod 2π를 더한다(n = view voxel 상태가 history를 이어 쓴 프레임 수 — history가 끊기면 0). CPU가 double로 cos θ·sin θ를 구해 `shading.yz`로 넘기고 셰이더는 방위 표 (c, s)를 (c cos θ − s sin θ, s cos θ + c sin θ)로 돌린다. 법선 cone·반사 cone·반투명 볼륨 축 cone·bounce 전파는 돌리지 않는다. (2) **시간 필터**: 같은 CS가 이번 값을 쓰기 전에 history와 섞는다. history는 직전 프레임의 irradiance 대상(rgb = irradiance, **a = 섞은 V** — 이번부터 모든 모드가 V를 a에 쓴다)·반사 대상과 새 R32Float 깊이 대상(`voxelDepthTarget` — 이번 device Z)이고, view voxel 상태가 프레임마다 export해 다음 프레임에 import한다(직전 것은 retire). 이어 쓰는 조건: 설정 켬, 직전 history 있음, 같은 extent·view 사각형·모드, view가 historyReset·cut이 아님. 픽셀마다 (ndc, device Z)를 `clipToPrevClip`(단계 표 버퍼 뒤 float4 넷 — 루트 상수 128 byte 안, 다음 float4는 history 사각형)으로 옮겨 history 픽셀을 floor로 잡고(nearest), 사각형 안이고 저장 device Z > 0이며 |저장 − 재투영 device Z| ≤ 0.05 × 큰 값(원근 reversed-Z에서 선형 깊이 5% — 직교는 근사, 주의)이면 irradiance·V·반사를 lerp(history, 이번, 0.1)로 섞는다(CE `SvoTemporalFilteringBase`와 같은 지수 평균). 하늘(깊이 0)은 섞지 않는다. 반사 history도 표면 재투영이다(UE Lumen 반사처럼 hit 깊이 재투영이 아니다 — 움직임 중 번짐 주의). 반투명 볼륨은 시간 필터가 없다(UE는 볼륨 시간 재투영이 따로 있다 — 후속). 반 해상도 추적은 36.7.6절이다. **시험**: 장면 V 시간 run(모드 2, 필터 켬 — 기존 run은 끔): 첫 프레임(history 없음, θ₀ = 0)의 두 경로 irradiance·반사·깊이를 읽고, 둘째 프레임(카메라를 옆으로 옮김)에서 픽셀마다 CPU가 같은 재투영으로 history 픽셀·유효를 구해 기대 = 유효 ? 0.9 × 첫 프레임 GPU 값 + 0.1 × CPU 추적(θ₁) : CPU 추적(θ₁)과 대조한다(irradiance rgb·V 두 경로, 반사 Deferred). 재투영으로 섞인 픽셀과 화면 밖에서 들어와 섞이지 않은 픽셀이 모두 충분해야 한다.
 
 ### 36.5 구현 기록
 
@@ -233,7 +233,7 @@
 #### 36.6b BW5b 세부(개정 383 — 시간 분할 재조명)
 
 - **설정.** `VoxelConeTracingSettings::relightBudget`(uint32, 기본 0)과 CVar `render.voxel_gi.relight_budget`(0–4096)이다. 0이면 지금처럼 바뀐 단계 전체를 그 프레임에 다시 주입한다. 값이 바뀌면 radiance를 모두 무효화한다(주입 문맥 변경 — BW1 조건에 더한다).
-- **페이지 나이.** clipmap 페이지에 마지막 voxel화 순번(`lastUpdate`)을 두고, `TakeUpdates`가 고를 때마다 하나씩 올린다. 페이지를 놓거나 `Configure`하면 0이다.
+- **페이지 나이.** 갱신 순서는 36.7.3절 VC8c가 정한다(재조명 예산과 무관하게 기다린 시간으로 고른다). 처음 규칙이던 `lastUpdate` 순번은 없앴다.
   - 예산이 0이 아니면 후보 사이에 순번이 다를 때 오래된 쪽을 먼저 고르고, 같으면 지금 순서(가까운 단계·거리·좌표)다. 계속 바뀌는 물체가 같은 페이지만 독점하지 않게 한다.
   - 예산 0은 순서가 지금과 같다.
 - **대기 표 `VoxelRelightQueue`(Renderer/VoxelRelightQueue.h — 순수 CPU).** brick 번호로 색인한 표(brick 수만큼, 항목 = 단계·페이지·brick)와 순환 cursor다.
@@ -248,7 +248,7 @@
   - 이어 쓸 수 없으면(광원 변경, 다중 반사, 첫 프레임) 표를 비우고 지금처럼 단계 전체를 주입한다.
 - **진단.** `RendererGpu::VoxelConeTracingInfo`에 `relightPending`(표 항목 수)과 `injectedBricks`(그 프레임 주입 brick 수)를 둔다.
 - **시험.**
-  - 단위: `VoxelRelightQueue` — 순환, 예산, 죽은 항목 버림, N개를 예산 B로 ⌈N/B⌉ 번에 비움, 덮어 넣기. `TakeUpdates` — 예산 > 0이면 오래된 페이지 먼저, 예산 0이면 지금 순서.
+  - 단위: `VoxelRelightQueue` — 순환, 예산, 죽은 항목 버림, N개를 예산 B로 ⌈N/B⌉ 번에 비움, 덮어 넣기. 페이지 순서는 36.7.3절 시험이 본다.
   - Sandbox 장면 VR(voxel 재조명 — 장면 id 21, 형식 넷):
     - 바닥·상자 둘·directional 하나, 모드 1, bounces 1, 예산 4다.
     - 프레임 0에 모두 주입한다. 프레임 1에 상자 하나를 옮긴다.
@@ -261,10 +261,10 @@
 
 #### 36.6c BW5c 세부(개정 385 — 정적·동적 층)
 
-- **층.** `RenderInstanceMovable` 행은 동적 층, 나머지는 정적 층이다. view 상태가 clipmap 둘(`clipmap` 정적, `moving` 동적)을 갖는다. 창·페이지 좌표는 같고 점유·dirty·brick은 층마다 따로다.
+- **층.** `RenderInstanceMovable` 행은 동적 층, 나머지는 정적 층이다. `VoxelClipmap` 하나가 두 층(`VoxelLayer`)을 갖는다. 창·페이지 좌표는 같고 점유·dirty·brick은 층마다 따로다(36.7.3절 VC8c에서 clipmap 둘을 하나로 합쳤다).
   - 행이 층을 바꾸면(플래그 변경) 옛 층의 옛 상자와 새 층의 새 상자를 dirty로 둔다.
   - 동적 물체가 움직여도 정적 층 페이지는 dirty가 되지 않는다. 지금은 겹친 페이지를 통째로 다시 voxel화한다.
-- **brick 구간.** brick pool의 마지막 ¼(`VoxelDynamicBrickDivisor` 4 — C11 4.2.2 "버퍼 끝")을 동적 층이 쓰고 나머지를 정적 층이 쓴다. `VoxelClipmap::Configure(settings, firstBrick, brickCount)`가 free list 구간을 받는다.
+- **brick 배분.** 두 층이 brick pool 하나를 나눠 쓴다(36.7.3절 VC8c). 처음의 고정 구간(동적 층이 마지막 ¼)은 한 층이 비어도 다른 층이 쓰지 못해 없앴다.
   - 주의: 정적 층 brick이 ¾로 준다. 큰 장면은 brick 부족(BrickOverflow)이 더 일찍 온다.
 - **페이지 표(형식 그대로 R32Uint).** 칸 값 v는 다음과 같다.
   - `VoxelNoBrick`(0xFFFFFFFF)이면 두 층 모두 없다.
@@ -273,12 +273,12 @@
   - `VoxelPageTableEntry`·`VoxelStaticBrickOf`·`VoxelDynamicBrickOf`(CPU)와 셰이더 같은 이름 함수가 풀고 짠다.
 - **표본.** 표본마다 두 층 brick의 opacity와 radiance를 더한다(삼선형 가중 합 — 선형이라 GPU의 brick 안 하드웨어 보간과 CPU의 모서리별 합이 같다). 동적 층 brick을 읽은 표본만 합한 opacity가 1을 넘으면 opacity는 1, radiance는 ÷ 합으로 정규화한다(겹친 칸이 두 배가 되지 않는다). 동적 층이 없으면 지금과 byte가 같다. CPU `SampleVoxelOpacityColor`와 셰이더 `VoxelTraceOpacityColor`가 같은 규칙이다.
   - 주의: "큰 opacity 층" 같은 비선형 선택은 GPU가 brick 안을 하드웨어로 보간한 뒤에 고르므로 CPU 모서리별 선택과 어긋나 쓰지 않는다.
-- **갱신.** 한 프레임 voxel화 예산(`brickUpdatesPerFrame`·재질 한도) 가운데 동적 층이 먼저 max(1, 예산 ÷ 4)까지 가져가고 나머지를 정적 층이 쓴다(동적이 굶지 않게).
+- **갱신.** 한 프레임 voxel화 예산(`brickUpdatesPerFrame`·재질 한도)을 두 층이 함께 쓴다. 순서는 36.7.3절 VC8c의 점수라 어느 층도 굶지 않는다.
   - voxel화 pass는 갱신 페이지의 층 행만 그린다(정적 페이지는 정적 행, 동적 페이지는 동적 행).
   - 무효화·재조명(BW5a·BW5b)은 두 층의 바뀐 단계를 합친다. 동적 물체가 움직이면 정적 brick의 그림자도 바뀌기 때문이다.
 - **주입·전파.** brick 목록은 두 층의 점유 brick이다. 주입 셰이더는 brick 단위라 바뀌지 않는다. 가시성 광선은 합친 표본을 읽는다.
 - **시험.**
-  - 단위: 페이지 표 칸 짜기·풀기(두 층·한 층·없음, 지금 값 호환). `SampleVoxelOpacityColor` 두 층 규칙(합, 동적 층이 있을 때만 1 넘으면 정규화, 정적만이면 지금과 같음). `Configure` brick 구간.
+  - 단위: 페이지 표 칸 짜기·풀기(두 층·한 층·없음, 지금 값 호환). `SampleVoxelOpacityColor` 두 층 규칙(합, 동적 층이 있을 때만 1 넘으면 정규화, 정적만이면 지금과 같음). 두 층이 pool을 나눠 쓰고 서로를 dirty로 만들지 않음.
   - 장면 VR(동적 run — 상자 B Movable):
     - 상자를 옮긴 프레임의 voxel화 갱신이 모두 동적 층이다. 정적 brick의 opacity atlas byte가 옮기기 전과 같다.
     - 대기가 빈 프레임의 radiance가 CPU 주입 참조와 맞는다(두 층 표본).
@@ -375,3 +375,109 @@ C11 9절은 최세밀 단계를 무방향으로 두고, 위 단계는 6 주방�
   - 단위 `RendererShadows_VoxelSunViews`(VCT view만 단계마다, CSM 뒤, 광원 칸 단 넷 그대로, 끄면 없음)가 통과한다.
   - 장면 V 태양 맵 run(모드 1, `sunShadowMap` 켬 — directional이 처음부터 그림자를 드리운다)은 직접광 프레임 그림자 atlas(D16)·VoxelSun 자료를 읽어 CPU 주입과 대조한다(D3D12 5,210 voxel 어긋남 0). 맵을 쓴 voxel 2,401개 가운데 voxel 광선과 다른 값이 1,956개이고, 두 방식 CPU 가시성이 같은 빛 받은 voxel 2,198개는 voxel 광선 run과 radiance가 같다(어긋남 0).
 - **BW5 끝.** BW5a–BW5e를 모두 들였다(36.6절 표).
+
+### 36.7 VC8 갱신 비용 개정(2026-12-25, 개정 728)
+
+공중 항모 데모에서 SVOTI를 켜면 RTX 3070 Ti(3440×1440)가 60 fps에서 10 fps로 떨어졌다. 이 절은 잰 원인과 고치는 방법이다.
+
+**잰 값**(GTX 1060, 1280×720, pass별 중앙값 ms, 모드 1):
+
+| pass | 항모 옆 | 터널 안 |
+|---|---|---|
+| `Renderer.VoxelMaterial` | 112.0 | 3.8 |
+| `Renderer.VoxelAmbientOcclusion` | 2.4(모드 2는 4.3) | 1.2(2.1) |
+| `Renderer.VoxelizeOpacity` | 0.6 | 0.1 미만 |
+| 주입·시간 필터·반투명 볼륨 | 0.3 미만 | 0.3 미만 |
+
+`brick_updates_per_frame`을 1로 줄이면(동적 갱신 2 → 1) `VoxelMaterial`이 56.0 ms로 정확히 반이 된다. 원인은 화면 추적이 아니라 재질 voxel화다.
+
+**원인.**
+
+1. 갱신 brick 하나에 3축 × 16 slice = 48번을 그리는데, 삼각형을 고르지 않고 메시 전체를 그린다. 항모는 1,259,085 삼각형이라 brick 둘에 1억 2천만 삼각형이다.
+2. 항모가 조금씩 흔들려 모든 페이지가 프레임마다 dirty가 된다.
+3. 재조명 예산이 0이면 `TakeUpdates`가 (단계, 거리) 순으로만 고른다. 계속 dirty인 장면에서는 늘 같은 페이지 둘이 이겨 나머지 페이지와 먼 단계는 한 번도 만들어지지 않는다. 비용은 크고 간접광은 거의 없다.
+4. 점유를 메시 상자로 정해 빈 하늘 페이지까지 brick을 받는다. 항모의 상자는 단계 0 페이지 3,248개와 겹치지만 삼각형이 있는 페이지는 약 900개다.
+5. 모드 0은 opacity만 쓰는데도 재질 voxel화와 주입을 한다.
+
+#### 36.7.1 VC8a — 쓰지 않는 일을 하지 않는다
+
+- 모드 0이면 재질 atlas를 만들지 않고 재질 voxel화·주입을 하지 않는다. 모드를 바꾸면 clipmap을 다시 만든다(지금 "재질 집합이 붙거나 떨어짐"과 같은 길이다).
+- skinned 메시 행은 voxel화하지 않는다. opacity CS는 skinning 전 위치를 읽어 bind pose를 voxel로 만들고, 재질 pass는 이미 거른다.
+- `bounces` 0은 1과 같은 결과이므로 주입 결과를 1처럼 이어 쓴다.
+
+#### 36.7.2 VC8b — 삼각형 묶음
+
+메시를 공간으로 모인 128 삼각형 묶음으로 나누고, 페이지와 겹치는 묶음만 voxel화한다.
+
+- **쿠킹.** 정적 메시 쿠킹이 section마다 삼각형을 공간 순서로 다시 놓는다(`OrderStaticMeshClusters`). 삼각형 중심의 가장 긴 축으로 되풀이해 나누고, 나누는 자리는 묶음 크기의 배수다. 같은 입력이면 같은 순서다(같은 값은 원래 순번으로 가른다). 묶음 하나 이하인 section은 원래 순서 그대로다.
+  - 원본 순서로 자르면 안 된다. 항모에서 묶음 상자의 가장 긴 변(p90)이 143 m라 거의 모든 페이지에 걸린다. 공간으로 나누면 7.1 m다.
+  - 삼각형을 그리는 순서가 바뀐다. UE도 정점 cache 최적화로 순서를 바꾸므로 반투명 메시의 안쪽 순서는 약속하지 않는다.
+- **자료.** 묶음마다 local 상자(최소·최대, Float3 둘 = 24 byte)를 LOD 덩어리의 stream `clusters`로 둔다. section 순으로 잇고 section의 묶음 수는 ⌈삼각형 수 ÷ 128⌉이다. `StaticMeshBuildVersion`을 올려 다시 쿠킹한다. 묶음이 없는 메시(skinned, 절차 메시, 에디터 소스)는 section 전체가 묶음 하나다.
+- **렌더 메시.** `RenderMeshDesc::clusters`가 상자를 넘기고 `RenderMeshTable`이 복사한다.
+- **그리기.** CPU가 페이지 상자를 메시 공간으로 옮겨 묶음과 겹침을 본다. 이어진 묶음은 index 구간 하나로 합친다. 묶음 32개씩 합친 상자를 먼저 보아 검사 수를 줄인다. opacity CS는 그 구간만 dispatch하고, 재질 slice는 slice 두께와 겹치는 구간만 그린다. 빈 slice는 그리지 않는다.
+  - 결과는 지금과 같다. 빼는 삼각형은 그 slice에서 잘려 나가던 것이다.
+  - 수를 CPU가 알므로 GPU 압축과 간접 그리기는 쓰지 않는다. D3D11·OpenGL ES도 같은 길이다.
+  - 인스턴스를 묶어 그리던 것은 묶음 하나인 메시에만 남긴다. 행마다 겹치는 구간이 다르다.
+  - 위치를 바꾸는 머티리얼(WPO)의 section은 묶음을 고르지 않고 전체를 그린다.
+
+#### 36.7.3 VC8c — 갱신할 페이지 고르기
+
+- **움직임 문턱.** 행은 단계마다 마지막으로 dirty로 둔 자세를 기억한다. 상자 꼭짓점이 그 자세에서 그 단계 voxel의 ¼ 넘게 움직였을 때만 그 단계의 옛·새 상자를 dirty로 둔다. 메시·재질·층이 바뀌면 바로 dirty다.
+- **순서.** 페이지가 dirty가 된 순번(`dirtySince`)을 기억한다. 이미 dirty인 페이지를 다시 dirty로 두어도 바뀌지 않는다.
+  1. 아직 만들지 않은 페이지가 예산의 절반까지 먼저다. 먼 단계부터, 같은 단계는 카메라와 가까운 순이다.
+  2. 나머지는 점수 `(지금 − dirtySince + 1) × 2^(단계 수 − 단계) ÷ (1 + 거리)`가 큰 순이다. 같으면 단계, 거리, z, y, x 순이다.
+  3. 한쪽이 남긴 예산은 다른 쪽이 쓴다.
+  - 가까운 페이지가 더 자주 갱신되고, 점수는 기다릴수록 계속 커지므로 어떤 페이지도 굶지 않는다. 재조명 예산에 따라 순서가 달라지던 규칙(36.6b절)은 없앤다.
+- **비용.** 페이지마다 재질 slice에 그릴 삼각형 수(겹친 묶음 × 걸친 slice 수 × 128)를 재고, 한 프레임 합이 상한(2²⁰)을 넘기 전까지만 고른다. 첫 페이지는 상한보다 커도 고른다.
+- **빈 페이지.** 고른 페이지와 겹치는 묶음이 없으면 brick을 주지 않고 "비어 있음"으로 적는다. 다시 dirty가 될 때까지 검사하지 않으며 예산도 쓰지 않는다. 한 프레임의 검사 수에는 상한이 있다.
+- **brick이 모자랄 때.** 우선순위(먼 단계 먼저, 같은 단계는 가까운 페이지 먼저)가 더 낮은 페이지의 brick을 빼앗는다. 그런 페이지가 없으면 그 후보만 건너뛰고 다음 후보를 본다.
+- **층.** 두 층이 brick pool 하나와 갱신 예산 하나를 함께 쓴다. 한 층에 행이 없으면 다른 층이 모두 쓴다.
+- **아직 만들지 않은 페이지의 표본.** 페이지 표가 "비어 있음"과 "아직 만들지 않음"을 가른다(두 층 모두 칸의 16비트 값 0xFFFE). 표본이 아직 만들지 않은 페이지에 걸리면 한 단계 넓은 표본을 쓴다. 가장 넓은 단계면 비어 있는 것으로 본다. CPU 참조도 같은 규칙이다.
+
+#### 36.7.4 표면에서 cone을 시작하는 거리
+
+처음 규칙은 표면에서 최소 voxel(50 cm)만 떨어져 시작했다. 카메라에서 먼 표면은 2–4 m voxel로만 남아 있어 cone이 자기 표면에 바로 막혔다. 항모 바닥이 검게 나온 원인이다.
+
+- 표면 voxel 크기 v = 표면 위치를 담은 가장 가는 단계의 voxel 크기다. 창 가장자리에서 4 voxel 넘게 안쪽이고 그 페이지가 만들어진 단계만 센다. 그런 단계가 없으면 가장 넓은 단계다.
+- cone은 P + N × v에서 시작하고 t는 v부터다. 지름은 max(v, 2t·tan)이다.
+- bounce는 brick의 단계부터 같은 규칙으로 찾는다.
+- 반투명 볼륨은 표면이 없으므로 최소 voxel에서 시작한다.
+- 카메라 가까이(단계 0)는 처음 규칙과 같은 값이다.
+
+#### 36.7.5 directional 광선의 거리
+
+처음 규칙은 directional 가시성 광선을 `coneMaxLength`(12 m)에서 끝냈다. 폭 34 m 터널의 안쪽 벽은 반대쪽 벽에 닿기 전에 광선이 끝나 햇빛을 받는 것으로 계산됐다.
+
+- directional 광선은 가장 넓은 단계의 창 끝까지 걷는다. 16걸음마다 한 단계 넓은 voxel로 옮긴다. 걸음 상한은 192라 창 끝에 먼저 닿는다. 64였을 때는 25 cm voxel에서 60 m만 보아 긴 터널에 햇빛이 샜다.
+- point·spot·rect는 처음처럼 광원까지 그 단계로 걷는다.
+
+#### 36.7.6 VC8d — 반 해상도 추적
+
+VC8a–c 뒤에는 화면 추적이 가장 큰 비용이다(GTX 1060, 1280×720에서 3.9–7.3 ms, 다른 작업이 GPU를 함께 쓰던 값). 결과는 voxel 크기만큼 부드러우므로 가로·세로 반으로 추적하고 키운다.
+
+- **설정.** `render.voxel_gi.half_resolution`(기본 1 — CE `e_svoTI_ResScaleBase` 2). 0이면 화면 해상도로 추적한다.
+- **추적.** ⌈크기 / 2⌉ 격자의 texel마다 2×2 픽셀 가운데 하나를 추적한다. 시간 필터를 켜면 그 자리를 프레임마다 (0,0)·(1,1)·(1,0)·(0,1)로 옮긴다. history도 반 크기로 둔다. 화면 사각형은 (0, 0)부터 담는다.
+- **키우기.** `VoxelAmbientOcclusionUpsampleCompute`가 픽셀마다 둘레 texel 넷을 bilinear × 접평면 거리 × 법선 가중으로 섞는다.
+  - 접평면 거리 가중은 1 − |(P_texel − P)·N| ÷ (0.02 × 카메라 거리)다. 법선 가중은 (N·N_texel)⁴이고 GBuffer가 있을 때만 쓴다.
+  - 맞는 texel이 없으면 접평면에 가장 가까운 texel을 쓴다. 넷 모두 하늘이면 V = 1, 빛은 0이다.
+  - 화면 AO와 섞는 일은 이 pass가 화면 해상도로 한다.
+- 키우는 CS가 없는 옛 쿠킹은 화면 해상도로 추적한다.
+- **시험.** 시간 필터를 끄면 texel 값은 화면 해상도 추적의 짝수 픽셀 값과 같다. 장면 V가 그 값을 CPU로 키운 기대와 두 경로를 대조한다. 나머지 장면 V run은 화면 해상도다.
+
+#### 36.7.7 광원이 바뀌었을 때 다시 주입하는 범위
+
+처음에는 광원 하나만 바뀌어도 모든 brick을 다시 주입했다. 엔진 불꽃처럼 움직이는 광원이 있으면 프레임마다 전부였다(GTX 1060 터널에서 4.7 ms). 재조명 예산도 이 경우에는 쓰이지 않았다.
+
+- 지난 주입의 광원 목록과 이번 목록을 광원 표의 행 번호로 짝짓는다(`VoxelLightChanges`).
+- 바뀐 local 광원은 옛 반경과 새 반경이 닿는 페이지의 brick만 그 프레임에 다시 주입한다. 반경 밖에서는 감쇠가 0이므로 결과는 전부 다시 주입한 것과 같다.
+- directional이나 반경이 없는 광원이 바뀌면 전부 다시 주입한다. 색이 0인 광원은 세지 않는다.
+- bounce가 2 이상이면 전파가 멀리 미치므로 처음처럼 전부 다시 주입한다.
+- 공중 항모 데모는 `relight_budget`을 64로 둔다. 페이지가 바뀐 단계는 예산만큼 나눠 다시 주입한다.
+
+#### 36.7.8 완료 기준
+
+- 항모 옆과 터널 안에서 `VoxelMaterial` + `VoxelizeOpacity`가 GTX 1060에서 2 ms 안이다.
+- 항모가 흔들리는 장면에서 모든 점유 페이지가 정해진 프레임 안에 만들어진다.
+- 묶음을 골라 만든 brick이 메시 전체로 만든 brick과 같다(장면 V의 CPU 참조 voxel화 비교가 그대로 통과한다).
+- 단위 시험: 묶음 순서의 결정성·section 경계·상자가 모든 삼각형을 담음, 문턱 앞뒤, 굶지 않음(계속 dirty인 페이지가 많아도 모두 한 번 이상 뽑힘), 만들지 않은 페이지의 단계 넘김, brick 빼앗기, 빈 페이지가 예산을 쓰지 않음.
+- 데모 터널과 갑판에서 SVOTI 켬·끔 화면을 비교하고, 3440×1440에서 pass 시간을 다시 잰다.

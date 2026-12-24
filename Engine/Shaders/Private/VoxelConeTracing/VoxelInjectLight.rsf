@@ -109,9 +109,12 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
         const float4 cone = voxelLights.Load(int(index * VoxelInjectLightFloat4s + 3u));
         const uint kind = uint(placement.w);
         float3 toLight = axis.xyz;
-        float distance = VoxelInjectPass.trace.y;
+        const bool directional = kind == VoxelInjectKindDirectional;
+        // directional은 가장 넓은 단계 창 끝까지 본다(36.7.5절).
+        float distance =
+            VoxelTraceLoadLevel(VOXEL_TRACE_LEVELS - 1u).pageSize * float(VOXEL_TRACE_PAGES);
         float mask = 1.0;
-        if (kind != VoxelInjectKindDirectional) {
+        if (!directional) {
             const float3 offset = placement.xyz - position;
             const float distSqr = dot(offset, offset);
             distance = sqrt(distSqr);
@@ -136,13 +139,13 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
         const float lambert = directed ? max(dot(normal, toLight), 0.0) : VoxelInjectUndirectedLambert;
         if (mask * lambert > 0.0) {
             float visibility = -1.0;
-            if (sunLevel && index == sunIndex && kind == VoxelInjectKindDirectional && directed &&
+            if (sunLevel && index == sunIndex && directional && directed &&
                 surfaceAxis != VoxelInjectSurfaceAxisNone) {
                 visibility = VoxelSunVisibility(level, position, normal, surfaceAxis, material.a, voxel);
             }
 
             if (visibility < 0.0) {
-                visibility = VoxelLightVisibility(level, position, toLight, distance);
+                visibility = VoxelLightVisibility(level, position, toLight, distance, directional);
             }
 
             irradiance += color.rgb * (mask * lambert * visibility);
@@ -155,8 +158,8 @@ void VoxelInjectLightCompute(uint3 id : SV_DispatchThreadID) {
 }
 
 // bounce 전파 CS다(36.4c절 VC5 — CPU 짝 BounceVoxelRadianceReference): Rₖ₊₁ = R₀ + albedo × Eₖ × injectionMultiplier, Eₖ는
-// 직전 radiance(voxelRadianceRead)의 cone 모으기(화면 irradiance와 같은 함수 — 원점은 voxel 중심 + 법선 × 그 단계 voxel
-// 크기)다. 법선 없는 voxel은 R₀다.
+// 직전 radiance(voxelRadianceRead)의 cone 모으기(화면 irradiance와 같은 함수 — 원점은 voxel 중심 + 법선 × 표면
+// voxel 크기(그 단계부터 찾는다 — 36.7.4절))다. 법선 없는 voxel은 R₀다.
 [numthreads(4, 4, 4)]
 void VoxelBounceCompute(uint3 id : SV_DispatchThreadID) {
     if (id.x >= VoxelTraceBrickSize || id.y >= VoxelTraceBrickSize || id.z >= VoxelTraceBrickSize) {
@@ -183,11 +186,10 @@ void VoxelBounceCompute(uint3 id : SV_DispatchThreadID) {
     float3 normal = encoded.xyz * 2.0 - 1.0;
     const float normalLengthSquared = dot(normal, normal);
     normal = normalLengthSquared > 0.0 ? normal * rsqrt(normalLengthSquared) : float3(0.0, 0.0, 1.0);
-    // 모으기 함수는 최소 voxel만큼 더 옮긴다 — 원점이 중심 + 법선 × 그 단계 voxel 크기가 되게 뺀다.
-    const float3 position = center + normal * (voxel - VOXEL_TRACE_MIN_VOXEL);
     float3 irradiance = float3(0.0, 0.0, 0.0);
     // 반환값(가시도)은 쓰지 않는다 — radiance 누적이 이미 가림을 담는다.
-    VoxelTraceAmbientOcclusionLight(position, normal, irradiance);
+    VoxelTraceAmbientOcclusionLight(center, normal, float2(1.0, 0.0), VoxelTraceSurfaceVoxel(center, level),
+                                    irradiance);
     const float3 albedo = voxelAlbedoRead.Load(int4(texel, 0)).rgb;
     voxelRadianceAtlas[texel] = float4(direct + albedo * irradiance * VoxelInjectPass.trace.z, opacity);
 }

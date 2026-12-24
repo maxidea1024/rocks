@@ -4,6 +4,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
+#include "VoxelPageMath.h"
+
 // VoxelConeTracing 설정과 sparse brick clipmap이다(Docs/Design/Renderer 36.2절 VC1).
 namespace rocks::render {
 
@@ -15,20 +17,6 @@ constexpr uint32 VoxelMaxIntegrationMode = 2;
 constexpr uint32 VoxelMaxBounces = 3;
 constexpr uint32 VoxelSmallBrickPool = 128;
 constexpr uint32 VoxelLargeBrickPool = 256;
-
-int32 VoxelFloorDiv(double value, double size) noexcept {
-    return static_cast<int32>(platform::PlatformMath::Floor(value / size));
-}
-
-// 음수도 [0, n)으로 가는 나머지다.
-int32 VoxelWrap(int32 value, int32 n) noexcept {
-    const int32 r = value % n;
-    return r < 0 ? r + n : r;
-}
-
-int32 VoxelChebyshev(const IntVec3& a, const IntVec3& b) noexcept {
-    return math::Max(math::Abs(a.x - b.x), math::Max(math::Abs(a.y - b.y), math::Abs(a.z - b.z)));
-}
 
 bool VoxelFinitePositive(float value) noexcept {
     return math::IsFinite(value) && value > 0.0f;
@@ -66,11 +54,6 @@ const char* ValidateVoxelConeTracingSettings(const VoxelConeTracingSettings& set
 uint32 VoxelBrickCapacity(const VoxelConeTracingSettings& settings) noexcept {
     const uint32 perAxis = settings.brickPoolResolution / VoxelBrickSize;
     return perAxis * perAxis * perAxis;
-}
-
-uint32 VoxelDynamicFirstBrick(const VoxelConeTracingSettings& settings) noexcept {
-    const uint32 capacity = VoxelBrickCapacity(settings);
-    return capacity - capacity / VoxelDynamicBrickDivisor;
 }
 
 double VoxelSizeOfLevel(const VoxelConeTracingSettings& settings, uint32 level) noexcept {
@@ -353,8 +336,15 @@ double SampleVoxelOpacityColor(const VoxelOpacitySource& source, Span<const uint
             return -1.0;
         }
 
-        // 두 층(정적·동적 — 36.6c절 BW5c)을 더한다.
         const uint32 entry = source.pageTable[texel];
+        // 아직 만들지 않은 페이지에 걸리면 한 단계 넓은 표본을 쓴다(36.7.3절 VC8c). 가장 넓은
+        // 단계에서는 비어 있는 것으로 본다.
+        if (VoxelEntryUnbuilt(entry) && level + 1 < settings.levels) {
+            color = Vec3d(0.0, 0.0, 0.0);
+            return -1.0;
+        }
+
+        // 두 층(정적·동적 — 36.6c절 BW5c)을 더한다.
         const uint32 layerBricks[2] = {VoxelStaticBrickOf(entry), VoxelDynamicBrickOf(entry)};
         for (uint32 layer = 0; layer < 2; ++layer) {
             const uint32 brick = layerBricks[layer];
@@ -394,10 +384,12 @@ double SampleVoxelOpacityColor(const VoxelOpacitySource& source, Span<const uint
 namespace {
 
 // 단계 level의 world voxel 칸(정수)의 무방향 opacity·radiance다(두 층 합 — 동적 층이 있고 1을
-// 넘으면 정규화, 표본과 같은 규칙). 창 밖이면 0이다.
+// 넘으면 정규화, 표본과 같은 규칙). 창 밖이면 0이다. unbuilt는 아직 만들지 않은 페이지인가다.
 double VoxelTexelOpacityColor(const VoxelOpacitySource& source, Span<const uint8> radiance,
-                              uint32 level, const IntVec3& voxel, Vec3d& color) noexcept {
+                              uint32 level, const IntVec3& voxel, Vec3d& color,
+                              bool& unbuilt) noexcept {
     color = Vec3d(0.0, 0.0, 0.0);
+    unbuilt = false;
     const VoxelConeTracingSettings& settings = source.settings;
     const int32 brickSize = static_cast<int32>(VoxelBrickSize);
     const int32 pages = static_cast<int32>(settings.pagesPerAxis);
@@ -423,6 +415,7 @@ double VoxelTexelOpacityColor(const VoxelOpacitySource& source, Span<const uint8
     }
 
     const uint32 entry = source.pageTable[slot];
+    unbuilt = VoxelEntryUnbuilt(entry);
     const uint32 layerBricks[2] = {VoxelStaticBrickOf(entry), VoxelDynamicBrickOf(entry)};
     const usize resolution = settings.brickPoolResolution;
     double opacity = 0.0;
@@ -535,8 +528,22 @@ bool BuildVoxelDirectionalReference(const VoxelOpacitySource& source, Span<const
                                     c[along] = Vec3d(out[at], out[at + 1], out[at + 2]);
                                     a[along] = out[at + 3];
                                 } else {
+                                    bool unbuilt = false;
                                     a[along] = VoxelTexelOpacityColor(source, radiance, level - 1,
-                                                                      child, c[along]);
+                                                                      child, c[along], unbuilt);
+                                    if (unbuilt) {
+                                        // 자식 페이지를 아직 만들지 않았으면 이 단계 voxel의 무방향
+                                        // 값을 앞 자식에 두고 뒤는 비운다(합성이 그 값이 된다).
+                                        bool parentUnbuilt = false;
+                                        a[along] = 0.0;
+                                        c[along] = Vec3d(0.0, 0.0, 0.0);
+                                        if (along == 0) {
+                                            a[along] = VoxelTexelOpacityColor(
+                                                source, radiance, level,
+                                                IntVec3(origin.x + x, origin.y + y, origin.z + z),
+                                                c[along], parentUnbuilt);
+                                        }
+                                    }
                                 }
                             }
 
@@ -626,6 +633,43 @@ double SampleVoxelDirectionalColor(const VoxelOpacitySource& source, uint32 leve
     return opacity;
 }
 
+double VoxelSurfaceVoxelSize(const VoxelOpacitySource& source, const Vec3d& position,
+                             uint32 minLevel) noexcept {
+    const VoxelConeTracingSettings& settings = source.settings;
+    const int32 pages = static_cast<int32>(settings.pagesPerAxis);
+    const double margin = VoxelSurfaceWindowMargin;
+    const double extent = static_cast<double>(settings.pagesPerAxis * VoxelBrickSize) - margin;
+    for (uint32 level = minLevel; level < settings.levels && level < source.windowOrigins.Size();
+         ++level) {
+        const double voxel = VoxelSizeOfLevel(settings, level);
+        const double pageSize = VoxelPageSizeOfLevel(settings, level);
+        const IntVec3& origin = source.windowOrigins[level];
+        const double v[3] = {(position.x - origin.x * pageSize) / voxel,
+                             (position.y - origin.y * pageSize) / voxel,
+                             (position.z - origin.z * pageSize) / voxel};
+        if (!(v[0] >= margin && v[1] >= margin && v[2] >= margin && v[0] <= extent &&
+              v[1] <= extent && v[2] <= extent)) {
+            continue;
+        }
+
+        const int32 originAxes[3] = {origin.x, origin.y, origin.z};
+        int32 slot[3];
+        for (int32 axis = 0; axis < 3; ++axis) {
+            const int32 page = static_cast<int32>(
+                platform::PlatformMath::Floor(v[axis] / static_cast<double>(VoxelBrickSize)));
+            slot[axis] = (VoxelWrap(originAxes[axis], pages) + page) % pages;
+        }
+
+        const usize texel =
+            ((static_cast<usize>(level) * pages + slot[2]) * pages + slot[1]) * pages + slot[0];
+        if (texel < source.pageTable.Size() && !VoxelEntryUnbuilt(source.pageTable[texel])) {
+            return voxel;
+        }
+    }
+
+    return VoxelSizeOfLevel(settings, settings.levels - 1);
+}
+
 double TraceVoxelCone(const VoxelOpacitySource& source, const Vec3d& origin,
                       const Vec3d& direction) noexcept {
     Vec3d light;
@@ -654,22 +698,24 @@ double TraceVoxelSpecular(const VoxelOpacitySource& source, Span<const uint8> ra
     const double length = toView.Length();
     const Vec3d view = length > 0.0 ? toView * (1.0 / length) : normal;
     const Vec3d reflected = normal * (2.0 * Dot(view, normal)) - view;
+    const double surface = VoxelSurfaceVoxelSize(source, position);
     double coneAlpha = 0.0;
-    (void)TraceVoxelConeApertureLight(
-        source, radiance, position + normal * static_cast<double>(source.settings.minVoxelSize),
-        reflected, VoxelSpecularHalfAngleTan(roughness), light, coneAlpha);
+    (void)TraceVoxelConeApertureLight(source, radiance, position + normal * surface, reflected,
+                                      VoxelSpecularHalfAngleTan(roughness), light, coneAlpha,
+                                      surface);
     light = light * static_cast<double>(source.settings.specularAmplifier);
     return coneAlpha;
 }
 
 double TraceVoxelConeApertureLight(const VoxelOpacitySource& source, Span<const uint8> radiance,
                                    const Vec3d& origin, const Vec3d& direction, double halfAngleTan,
-                                   Vec3d& light, double& coneAlpha) noexcept {
+                                   Vec3d& light, double& coneAlpha, double startVoxel) noexcept {
     light = Vec3d(0.0, 0.0, 0.0);
     coneAlpha = 0.0;
     const VoxelConeTracingSettings& settings = source.settings;
     const double v0 = settings.minVoxelSize;
-    double t = v0;
+    const double start = math::Max(v0, startVoxel);
+    double t = start;
     double alpha = 0.0;
     double occlusion = 0.0;
     for (uint32 step = 0; step < VoxelConeMaxSteps; ++step) {
@@ -677,7 +723,7 @@ double TraceVoxelConeApertureLight(const VoxelOpacitySource& source, Span<const 
             break;
         }
 
-        const double diameter = math::Max(v0, 2.0 * t * halfAngleTan);
+        const double diameter = math::Max(start, 2.0 * t * halfAngleTan);
         uint32 level = static_cast<uint32>(math::Max(
             0.0, platform::PlatformMath::Floor(platform::PlatformMath::Log2(diameter / v0))));
         level = math::Min(level, settings.levels - 1);
@@ -735,6 +781,17 @@ double VoxelTemporalRotation(uint32 frame) noexcept {
     return angle - platform::PlatformMath::Floor(angle / turn) * turn;
 }
 
+IntVec2 VoxelHalfTraceSize(const IntVec2& size) noexcept {
+    return IntVec2(math::Max(size.x + 1, 0) / 2, math::Max(size.y + 1, 0) / 2);
+}
+
+IntVec2 VoxelHalfTraceJitter(uint32 frame) noexcept {
+    // 대각선끼리 이어 두 프레임이면 행·열이 모두 바뀐다.
+    constexpr int32 X[4] = {0, 1, 1, 0};
+    constexpr int32 Y[4] = {0, 1, 0, 1};
+    return IntVec2(X[frame % 4], Y[frame % 4]);
+}
+
 double VoxelTranslucencySliceOf(double viewDepth) noexcept {
     return platform::PlatformMath::Log2(math::Max(viewDepth, 0.0) * VoxelTranslucencyDepthScale +
                                         1.0) *
@@ -770,18 +827,21 @@ Vec3d TraceVoxelTranslucencyIrradiance(const VoxelOpacitySource& source, Span<co
 
 double TraceVoxelIrradiance(const VoxelOpacitySource& source, Span<const uint8> radiance,
                             const Vec3d& position, const Vec3d& normal, Vec3d& irradiance,
-                            double rotation) noexcept {
+                            double rotation, uint32 minLevel) noexcept {
     Vec3d directions[VoxelConeCount];
     double weights[VoxelConeCount];
     VoxelConeDirections(normal, directions, weights, rotation);
-    const Vec3d origin = position + normal * static_cast<double>(source.settings.minVoxelSize);
+    const double surface = VoxelSurfaceVoxelSize(source, position, minLevel);
+    const Vec3d origin = position + normal * surface;
     double occluded = 0.0;
     double total = 0.0;
     Vec3d gathered(0.0, 0.0, 0.0);
     for (uint32 cone = 0; cone < VoxelConeCount; ++cone) {
         Vec3d light;
-        occluded +=
-            weights[cone] * TraceVoxelConeLight(source, radiance, origin, directions[cone], light);
+        double coneAlpha = 0.0;
+        occluded += weights[cone] *
+                    TraceVoxelConeApertureLight(source, radiance, origin, directions[cone],
+                                                VoxelConeHalfAngleTan, light, coneAlpha, surface);
         gathered = gathered + light * weights[cone];
         total += weights[cone];
     }
@@ -807,15 +867,26 @@ VoxelInjectLight VoxelInjectLightFrom(const RenderLightDesc& desc,
     return light;
 }
 
+double VoxelDirectionalVisibilityDistance(const VoxelConeTracingSettings& settings) noexcept {
+    return VoxelPageSizeOfLevel(settings, settings.levels - 1) * settings.pagesPerAxis;
+}
+
 double VoxelLightVisibility(const VoxelOpacitySource& source, uint32 level, const Vec3d& position,
-                            const Vec3d& direction, double distance) noexcept {
+                            const Vec3d& direction, double distance, bool coarsen) noexcept {
     constexpr double StartVoxels = 1.0;
     double voxel = VoxelSizeOfLevel(source.settings, level);
     double t = StartVoxels * voxel;
     double alpha = 0.0;
-    for (uint32 step = 0; step < VoxelConeMaxSteps; ++step) {
+    const uint32 maxSteps = coarsen ? VoxelDirectionalMaxSteps : VoxelConeMaxSteps;
+    for (uint32 step = 0; step < maxSteps; ++step) {
         if (t > distance) {
             break;
+        }
+
+        if (coarsen && step > 0 && step % VoxelVisibilityCoarsenSteps == 0 &&
+            level + 1 < source.settings.levels) {
+            ++level;
+            voxel = VoxelSizeOfLevel(source.settings, level);
         }
 
         // 창을 벗어나면 더 넓은 단계에서 같은 점부터 이어 걷는다(36.6a절 BW5a).
@@ -953,9 +1024,10 @@ Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
     for (usize lightIndex = 0; lightIndex < lights.Size(); ++lightIndex) {
         const VoxelInjectLight& light = lights[lightIndex];
         Vec3d toLight = light.direction;
-        double distance = settings.coneMaxLength;
+        const bool directional = light.kind == VoxelInjectKindDirectional;
+        double distance = VoxelDirectionalVisibilityDistance(settings);
         double mask = 1.0;
-        if (light.kind != VoxelInjectKindDirectional) {
+        if (!directional) {
             const Vec3d offset = light.position - position;
             const double distSqr = offset.LengthSquared();
             distance = platform::PlatformMath::Sqrt(distSqr);
@@ -988,15 +1060,15 @@ Vec3d InjectVoxelRadianceReference(const VoxelOpacitySource& source,
         if (mask * lambert > 0.0) {
             // 태양 그림자 맵(36.6e절 BW5e)이 맡지 못하면(−1) voxel 광선이다.
             double visibility = -1.0;
-            if (sun != nullptr && lightIndex == sun->lightIndex &&
-                light.kind == VoxelInjectKindDirectional && directed &&
+            if (sun != nullptr && lightIndex == sun->lightIndex && directional && directed &&
                 surfaceAxis != VoxelSurfaceAxisNone) {
                 visibility = VoxelSunVisibilityReference(*sun, level, position, normal, surfaceAxis,
                                                          surfaceDepth, voxelSize);
             }
 
             if (visibility < 0.0) {
-                visibility = VoxelLightVisibility(source, level, position, toLight, distance);
+                visibility =
+                    VoxelLightVisibility(source, level, position, toLight, distance, directional);
             }
 
             irradiance = irradiance + light.color * (mask * lambert * visibility);
@@ -1042,313 +1114,12 @@ Vec3d BounceVoxelRadianceReference(const VoxelOpacitySource& source,
     const Vec3d center(page.x * pageSize + (voxel.x + 0.5) * voxelSize,
                        page.y * pageSize + (voxel.y + 0.5) * voxelSize,
                        page.z * pageSize + (voxel.z + 0.5) * voxelSize);
-    const Vec3d position =
-        center + normal * (voxelSize - static_cast<double>(settings.minVoxelSize));
     Vec3d irradiance;
-    (void)TraceVoxelIrradiance(source, previous, position, normal, irradiance);
+    (void)TraceVoxelIrradiance(source, previous, center, normal, irradiance, 0.0, level);
     const uint8* albedoBytes = material.albedo.Data() + texel * 4;
     const Vec3d albedo(albedoBytes[0] / 255.0, albedoBytes[1] / 255.0, albedoBytes[2] / 255.0);
     return r0 + Vec3d(albedo.x * irradiance.x, albedo.y * irradiance.y, albedo.z * irradiance.z) *
                     static_cast<double>(settings.injectionMultiplier);
-}
-
-VoxelClipmap::VoxelClipmap(Allocator& allocator) noexcept
-    : pages_(allocator), origins_(allocator), freeBricks_(allocator), occupiedScratch_(allocator) {
-}
-
-Result<void> VoxelClipmap::Configure(const VoxelConeTracingSettings& settings) noexcept {
-    return Configure(settings, 0, VoxelBrickCapacity(settings));
-}
-
-Result<void> VoxelClipmap::Configure(const VoxelConeTracingSettings& settings, uint32 firstBrick,
-                                     uint32 brickCount) noexcept {
-    if (ValidateVoxelConeTracingSettings(settings) != nullptr ||
-        firstBrick > VoxelBrickCapacity(settings) ||
-        brickCount > VoxelBrickCapacity(settings) - firstBrick) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const usize perLevel =
-        static_cast<usize>(settings.pagesPerAxis) * settings.pagesPerAxis * settings.pagesPerAxis;
-    const usize total = perLevel * settings.levels;
-    const uint32 capacity = brickCount;
-    if (!pages_.TryResize(total) || !occupiedScratch_.TryResize(total) ||
-        !origins_.TryResize(settings.levels) || !freeBricks_.TryResize(capacity)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    for (Page& page : pages_) {
-        page = Page{};
-    }
-
-    for (IntVec3& origin : origins_) {
-        origin = IntVec3(0, 0, 0);
-    }
-
-    // 뒤에서 꺼내므로 낮은 번호가 먼저 나간다.
-    for (uint32 index = 0; index < capacity; ++index) {
-        freeBricks_[index] = firstBrick + capacity - 1 - index;
-    }
-
-    settings_ = settings;
-    configured_ = true;
-    brickOverflow_ = 0;
-    updateSerial_ = 0;
-    return Result<void>::Success();
-}
-
-usize VoxelClipmap::SlotOf(uint32 level, const IntVec3& page) const noexcept {
-    const int32 n = static_cast<int32>(settings_.pagesPerAxis);
-    const usize x = static_cast<usize>(VoxelWrap(page.x, n));
-    const usize y = static_cast<usize>(VoxelWrap(page.y, n));
-    const usize z = static_cast<usize>(VoxelWrap(page.z, n));
-    const usize p = settings_.pagesPerAxis;
-    return static_cast<usize>(level) * p * p * p + (z * p + y) * p + x;
-}
-
-bool VoxelClipmap::InWindow(uint32 level, const IntVec3& page) const noexcept {
-    const IntVec3& origin = origins_[level];
-    const int32 n = static_cast<int32>(settings_.pagesPerAxis);
-    return page.x >= origin.x && page.x < origin.x + n && page.y >= origin.y &&
-           page.y < origin.y + n && page.z >= origin.z && page.z < origin.z + n;
-}
-
-void VoxelClipmap::ReleasePage(Page& page) noexcept {
-    page.lastUpdate = 0;
-    if (page.brick != VoxelNoBrick) {
-        (void)freeBricks_.TryPushBack(page.brick);
-        page.brick = VoxelNoBrick;
-    }
-}
-
-void VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelBounds> occupied) noexcept {
-    changedLevels_ = 0;
-    if (!configured_) {
-        return;
-    }
-
-    camera_ = camera;
-    const int32 n = static_cast<int32>(settings_.pagesPerAxis);
-    for (uint8& value : occupiedScratch_) {
-        value = 0;
-    }
-
-    for (uint32 level = 0; level < settings_.levels; ++level) {
-        const IntVec3 center = VoxelPageOf(settings_, level, camera);
-        const IntVec3 nextOrigin(center.x - n / 2, center.y - n / 2, center.z - n / 2);
-        if (origins_[level] != nextOrigin) {
-            changedLevels_ |= 1u << level;
-            origins_[level] = nextOrigin;
-        }
-        const double size = VoxelPageSizeOfLevel(settings_, level);
-        const IntVec3& origin = origins_[level];
-        for (const VoxelBounds& bounds : occupied) {
-            const int32 x0 = math::Max(VoxelFloorDiv(bounds.min.x, size), origin.x);
-            const int32 y0 = math::Max(VoxelFloorDiv(bounds.min.y, size), origin.y);
-            const int32 z0 = math::Max(VoxelFloorDiv(bounds.min.z, size), origin.z);
-            const int32 x1 = math::Min(VoxelFloorDiv(bounds.max.x, size), origin.x + n - 1);
-            const int32 y1 = math::Min(VoxelFloorDiv(bounds.max.y, size), origin.y + n - 1);
-            const int32 z1 = math::Min(VoxelFloorDiv(bounds.max.z, size), origin.z + n - 1);
-            for (int32 z = z0; z <= z1; ++z) {
-                for (int32 y = y0; y <= y1; ++y) {
-                    for (int32 x = x0; x <= x1; ++x) {
-                        occupiedScratch_[SlotOf(level, IntVec3(x, y, z))] = 1;
-                    }
-                }
-            }
-        }
-
-        for (int32 sz = 0; sz < n; ++sz) {
-            for (int32 sy = 0; sy < n; ++sy) {
-                for (int32 sx = 0; sx < n; ++sx) {
-                    // 슬롯이 가리키는 창 안 world 페이지다(toroidal).
-                    const IntVec3 world(origin.x + VoxelWrap(sx - origin.x, n),
-                                        origin.y + VoxelWrap(sy - origin.y, n),
-                                        origin.z + VoxelWrap(sz - origin.z, n));
-                    const usize slot = SlotOf(level, world);
-                    Page& page = pages_[slot];
-                    const bool occupiedNow = occupiedScratch_[slot] != 0;
-                    if (!page.live || !(page.page == world)) {
-                        // 창을 떠난 페이지는 brick을 돌려주고 새 페이지가 자리를 받는다.
-                        ReleasePage(page);
-                        page.live = true;
-                        page.page = world;
-                        page.occupied = occupiedNow;
-                        page.dirty = occupiedNow;
-                        continue;
-                    }
-
-                    if (occupiedNow && !page.occupied) {
-                        page.occupied = true;
-                        page.dirty = true;
-                    } else if (!occupiedNow && page.occupied) {
-                        changedLevels_ |= 1u << level;
-                        ReleasePage(page);
-                        page.occupied = false;
-                        page.dirty = false;
-                    }
-                }
-            }
-        }
-    }
-}
-
-void VoxelClipmap::MarkDirty(const Vec3d& min, const Vec3d& max) noexcept {
-    if (!configured_) {
-        return;
-    }
-
-    const int32 n = static_cast<int32>(settings_.pagesPerAxis);
-    for (uint32 level = 0; level < settings_.levels; ++level) {
-        const double size = VoxelPageSizeOfLevel(settings_, level);
-        const IntVec3& origin = origins_[level];
-        const int32 x0 = math::Max(VoxelFloorDiv(min.x, size), origin.x);
-        const int32 y0 = math::Max(VoxelFloorDiv(min.y, size), origin.y);
-        const int32 z0 = math::Max(VoxelFloorDiv(min.z, size), origin.z);
-        const int32 x1 = math::Min(VoxelFloorDiv(max.x, size), origin.x + n - 1);
-        const int32 y1 = math::Min(VoxelFloorDiv(max.y, size), origin.y + n - 1);
-        const int32 z1 = math::Min(VoxelFloorDiv(max.z, size), origin.z + n - 1);
-        for (int32 z = z0; z <= z1; ++z) {
-            for (int32 y = y0; y <= y1; ++y) {
-                for (int32 x = x0; x <= x1; ++x) {
-                    Page& page = pages_[SlotOf(level, IntVec3(x, y, z))];
-                    if (page.live && page.occupied) {
-                        page.dirty = true;
-                    }
-                }
-            }
-        }
-    }
-}
-
-void VoxelClipmap::TakeUpdates(uint32 budget, Array<VoxelPageUpdate>& out) noexcept {
-    out.Clear();
-    if (!configured_) {
-        return;
-    }
-
-    // 후보를 (단계, 체비셰프 거리, z, y, x) 순으로 예산만큼 고른다(선택 정렬 — 페이지 수가 작다).
-    const usize perLevel = static_cast<usize>(settings_.pagesPerAxis) * settings_.pagesPerAxis *
-                           settings_.pagesPerAxis;
-    while (out.Size() < budget) {
-        Page* best = nullptr;
-        uint32 bestLevel = 0;
-        int32 bestDistance = 0;
-        for (usize slot = 0; slot < pages_.Size(); ++slot) {
-            Page& page = pages_[slot];
-            if (!page.live || !page.occupied || !page.dirty) {
-                continue;
-            }
-
-            const uint32 level = static_cast<uint32>(slot / perLevel);
-            const int32 distance =
-                VoxelChebyshev(page.page, VoxelPageOf(settings_, level, camera_));
-            // 시간 분할 재조명이면 오래 voxel화하지 않은 페이지가 먼저다(36.6b절 BW5b).
-            const bool byAge = settings_.relightBudget != 0 && best != nullptr &&
-                               page.lastUpdate != best->lastUpdate;
-            const bool better =
-                byAge ? page.lastUpdate < best->lastUpdate
-                      : best == nullptr || level < bestLevel ||
-                            (level == bestLevel &&
-                             (distance < bestDistance ||
-                              (distance == bestDistance &&
-                               (page.page.z < best->page.z ||
-                                (page.page.z == best->page.z &&
-                                 (page.page.y < best->page.y ||
-                                  (page.page.y == best->page.y && page.page.x < best->page.x)))))));
-            if (better) {
-                best = &page;
-                bestLevel = level;
-                bestDistance = distance;
-            }
-        }
-
-        if (best == nullptr) {
-            return;
-        }
-
-        if (best->brick == VoxelNoBrick) {
-            if (freeBricks_.IsEmpty()) {
-                // brick이 모자라면 이번 프레임은 멈춘다(dirty는 남는다 — 다른 페이지가 brick을
-                // 돌려주면 다음 프레임에 그린다).
-                ++brickOverflow_;
-                return;
-            }
-
-            best->brick = freeBricks_.TryPopBack().Value();
-        }
-
-        best->dirty = false;
-        if (!out.TryPushBack(VoxelPageUpdate{bestLevel, best->page, best->brick})) {
-            best->dirty = true;
-            return;
-        }
-
-        best->lastUpdate = ++updateSerial_;
-    }
-}
-
-IntVec3 VoxelClipmap::WindowOrigin(uint32 level) const noexcept {
-    return level < origins_.Size() ? origins_[level] : IntVec3(0, 0, 0);
-}
-
-uint32 VoxelClipmap::BrickOf(uint32 level, const IntVec3& page) const noexcept {
-    if (!configured_ || level >= settings_.levels || !InWindow(level, page)) {
-        return VoxelNoBrick;
-    }
-
-    const Page& entry = pages_[SlotOf(level, page)];
-    return entry.live && entry.page == page ? entry.brick : VoxelNoBrick;
-}
-
-bool VoxelClipmap::IsOccupied(uint32 level, const IntVec3& page) const noexcept {
-    if (!configured_ || level >= settings_.levels || !InWindow(level, page)) {
-        return false;
-    }
-
-    const Page& entry = pages_[SlotOf(level, page)];
-    return entry.live && entry.page == page && entry.occupied;
-}
-
-bool VoxelClipmap::IsDirty(uint32 level, const IntVec3& page) const noexcept {
-    if (!configured_ || level >= settings_.levels || !InWindow(level, page)) {
-        return false;
-    }
-
-    const Page& entry = pages_[SlotOf(level, page)];
-    return entry.live && entry.page == page && entry.dirty;
-}
-
-uint32 VoxelClipmap::FreeBrickCount() const noexcept {
-    return static_cast<uint32>(freeBricks_.Size());
-}
-
-void VoxelClipmap::MarkPageDirty(uint32 level, const IntVec3& page) noexcept {
-    if (!configured_ || level >= settings_.levels || !InWindow(level, page)) {
-        return;
-    }
-
-    Page& entry = pages_[SlotOf(level, page)];
-    if (entry.live && entry.page == page && entry.occupied) {
-        entry.dirty = true;
-    }
-}
-
-usize VoxelClipmap::PageTableTexelCount() const noexcept {
-    return configured_ ? pages_.Size() : 0;
-}
-
-bool VoxelClipmap::FillPageTable(Span<uint32> out) const noexcept {
-    if (!configured_ || out.Size() != pages_.Size()) {
-        return false;
-    }
-
-    for (usize slot = 0; slot < pages_.Size(); ++slot) {
-        const Page& page = pages_[slot];
-        out[slot] = page.live && page.occupied ? page.brick : VoxelNoBrick;
-    }
-
-    return true;
 }
 
 } // namespace rocks::render

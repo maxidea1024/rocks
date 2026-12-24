@@ -19,8 +19,11 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/VoxelClipmap.h>
+#include <Renderer/VoxelClusters.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <Renderer/VoxelRelightQueue.h>
+#include <Renderer/VoxelRowTracker.h>
 
 namespace rocks::graphics {
 class Device;
@@ -81,34 +84,19 @@ struct VoxelizeSection {
     IntVec3 brickOrigin;
 };
 
-// 장면 행 하나를 마지막으로 voxel화 대상에 넣은 값이다(36.5절 VC2b — 이동·삭제·재질 변경 때 옛
-// 상자를 dirty로 둔다). 행의 DirtyFrame이 올라도 이 값이 같으면(직전 이동의 이전 변환 맞춤 등) 다시
-// 만들지 않는다.
-struct VoxelRowState {
-    VoxelBounds bounds;
-    Mat4d localToWorld;
-    RenderMeshId mesh;
-    // voxel화 section 번호의 해시(FNV-1a)다.
-    uint64 sectionKey = 0;
-    bool tracked = false;
-    // 동적 층 행인가(RenderInstanceMovable — 36.6c절 BW5c)다.
-    bool movable = false;
-};
-
 // VoxelConeTracing을 요청한 view 하나의 렌더러 상태다(36.5절 VC2b — RendererGpu가 장면마다 둔다).
 // atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).
 struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
-        : clipmap(allocator), moving(allocator), rows(allocator), updates(allocator),
-          movingUpdates(allocator), occupied(allocator), movingOccupied(allocator),
-          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator) {
+        : clipmap(allocator), rows(allocator), updates(allocator), occupants(allocator),
+          pageRows(allocator), clusterHits(allocator), sections(allocator), origins(allocator),
+          injectedLights(allocator), injectedLightRows(allocator), relight(allocator) {
     }
 
     ViewId view;
     VoxelConeTracingSettings settings;
-    // 정적 층 clipmap(brick pool 앞 ¾)과 동적 층 clipmap(뒤 ¼ — 36.6c절 BW5c)이다. 창은 같다.
+    // 정적·동적 두 층의 페이지 상태와 갱신 순서(36.7.3절 VC8c)다.
     VoxelClipmap clipmap;
-    VoxelClipmap moving;
     RenderHandle atlas;
     RenderHandle pageTable;
     // 재질 atlas 셋(36.4b절 VC4a — 머티리얼 집합과 모으기 셰이더가 있을 때만, 아니면 null)이다.
@@ -129,17 +117,19 @@ struct VoxelConeTracingViewState {
     IntVec2 historyRectMin;
     IntVec2 historyRectSize;
     uint32 historyMode = 0;
+    // history가 반 해상도 추적 결과인가다(36.7.6절 VC8d).
+    bool historyHalf = false;
     uint32 temporalFrame = 0;
     // history를 쓴 장면 적용 프레임(seenSceneFrame — 바로 다음 프레임만 이어 쓴다, 그 사이 voxel
     // AO를 건너뛴 프레임이 있으면 끊는다)이다.
     uint64 historyFrame = 0;
-    Array<VoxelRowState> rows;
+    // 행의 지난 자세다(움직임 문턱 — 36.7.3절 VC8c).
+    VoxelRowTracker rows;
     // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
     uint64 seenSceneFrame = 0;
-    // 이번 프레임에 voxel화한 페이지와 voxel화 section 수(페이지 × section)다.
+    // 이번 프레임에 voxel화한 페이지와 opacity voxel화 구간 수(페이지마다 겹친 삼각형 묶음 구간 —
+    // 36.7.2절 VC8b)다.
     Array<VoxelPageUpdate> updates;
-    // 이번 프레임 동적 층 갱신(updates 뒤에 붙인다 — brick 번호로 층을 안다)이다.
-    Array<VoxelPageUpdate> movingUpdates;
     uint64 sectionCount = 0;
     // 이번 그래프의 atlas·페이지 표다(voxel AO가 읽는다 — atlas는 점유가 없으면 null, 다른 그래프의
     // 값은 프레임 시작에 지운다).
@@ -148,13 +138,16 @@ struct VoxelConeTracingViewState {
     GraphTexture frameMaterial[VoxelMaterialAtlasCount];
     GraphTexture frameRadiance;
     // 프레임마다 다시 쓰는 작업 목록이다.
-    Array<VoxelBounds> occupied;
-    Array<VoxelBounds> movingOccupied;
+    Array<VoxelOccupant> occupants;
+    Array<uint32> pageRows;
+    Array<VoxelClusterHit> clusterHits;
     Array<VoxelizeSection> sections;
     Array<IntVec3> origins;
     // 직접 주입을 이어 쓰는 상태다(43.5a절 BW1 — 반사 1회): 마지막 주입의 광원 목록, radiance
     // atlas가 맞는 단계 비트, 마지막 프레임에 다시 주입한 단계 비트(시험·진단)다.
     Array<VoxelInjectLight> injectedLights;
+    // injectedLights의 광원 표 행 번호다(바뀐 광원만 다시 주입하려고 짝짓는다 — 36.7.7절).
+    Array<uint32> injectedLightRows;
     uint32 validRadianceLevels = 0;
     uint32 injectedLevels = 0;
     // 시간 분할 재조명(36.6b절 BW5b): 대기 표, 대기 표에 아직 넣지 않은 바뀐 단계 비트, 마지막
@@ -258,6 +251,10 @@ struct VoxelAmbientOcclusionShaders {
     uint32 entry = NoShaderSetEntry;
     SharedConstantSlotMap slotMap;
     UniquePtr<ShaderResourceMap> resources;
+    // 반 해상도 결과를 키우는 CS(36.7.6절 VC8d)다. 없으면(옛 쿠킹) 화면 해상도로 추적한다.
+    uint32 upsampleEntry = NoShaderSetEntry;
+    SharedConstantSlotMap upsampleSlotMap;
+    UniquePtr<ShaderResourceMap> upsampleResources;
 };
 
 // voxel AO pass 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
@@ -290,6 +287,10 @@ struct VoxelAmbientOcclusionInputs {
     GraphTexture historyDepth;
     IntVec2 historyRectMin;
     IntVec2 historyRectSize;
+    // 반 해상도 추적(36.7.6절 VC8d)과 texel이 대표로 추적하는 픽셀의 2×2 안 자리다. 켜면 history도
+    // 반 크기다(historyRect*는 화면 크기 그대로 넘긴다).
+    bool halfResolution = false;
+    IntVec2 traceJitter;
     // 6방향 표본(36.6d절 BW5d — 켬이면 홀짝 방향 텍스처를 읽는다)이다.
     bool directional = false;
     GraphTexture directionalOdd;
@@ -368,8 +369,11 @@ struct VoxelAmbientOcclusionOutputs {
     // 반투명 GI 볼륨(RGBA16Float 2D — 폭 격자 X × 26, 높이 격자 Y, 36.4e절 VC7a)이다. 만들지 않으면
     // null이다.
     GraphTexture translucencyVolume;
-    // 이번 device Z(R32Float, 장면 extent — 36.4e절 VC7b 다음 프레임 history)다. irradiance a는
-    // V다.
+    // 다음 프레임 history(36.4e절 VC7b)다: 추적한 irradiance(rgb, a = V)·반사·device Z(R32Float).
+    // 화면 해상도로 추적하면 앞의 둘은 irradiance·specular와 같은 텍스처이고, 반 해상도면 반
+    // 크기다.
+    GraphTexture historyLighting;
+    GraphTexture historySpecular;
     GraphTexture depth;
 };
 

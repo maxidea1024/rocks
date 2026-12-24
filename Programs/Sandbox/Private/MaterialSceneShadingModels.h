@@ -882,6 +882,13 @@ void CheckVoxelIndirectComposite(const char* label, const ShadingModelSceneReadb
 void CheckVoxelTemporalScene(const char* label, const ShadingModelSceneReadback& run,
                              ShadingModelSceneCheck check) noexcept;
 
+// 장면 V 반 해상도 추적(36.7.6절 VC8d)을 본다: 화면 해상도 run(full — 같은 설정)의 짝수 픽셀 값이
+// 반 해상도 추적 결과와 같으므로, 그 값을 깊이·법선으로 키운 CPU 기대와 두 경로 irradiance(rgb, a =
+// V)가 허용 안이다. 화면 해상도 값과 다른 픽셀이 있어야 한다(실제로 반 해상도로 추적했다).
+void CheckVoxelHalfResolutionScene(const char* label, const ShadingModelSceneReadback& half,
+                                   const ShadingModelSceneReadback& full,
+                                   ShadingModelSceneCheck check) noexcept;
+
 // voxel radiance를 CPU 주입 참조와 대조한다(장면 V와 같은 허용 — 장면 VR 36.6b절 BW5b도 쓴다).
 // minLit는 빛을 받아야 하는 voxel 하한이다.
 void CheckVoxelRelightRadiance(const char* label,

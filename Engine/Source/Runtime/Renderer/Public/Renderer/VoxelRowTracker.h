@@ -1,0 +1,89 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/RenderMeshDesc.h>
+#include <Renderer/VoxelClipmap.h>
+
+// voxel화하는 행의 움직임을 보고 다시 만들 페이지를 dirty로 둔다(Docs/Design/Renderer 36.7.3절
+// VC8c). 움직임은 단계마다 마지막으로 dirty로 둔 자세에서 잰다: local 상자의 어느 점도 그 단계
+// voxel의 1/4 넘게 옮겨지지 않았으면 그 단계는 그대로 둔다(조금씩 흔들리는 물체가 모든 페이지를
+// 프레임마다 다시 만들지 않는다). 메시·section·층이 바뀌거나 행이 생기고 사라지면 바로 dirty다.
+//
+// 사용 예(프레임마다, VoxelClipmap::Update 뒤):
+//   for (행 row : 마지막 프레임까지 본 모든 행) {
+//       tracker.Track(row, 지금 voxel화하면 &pose, 아니면 nullptr, clipmap);
+//   }
+namespace rocks::render {
+
+// 이만큼(그 단계 voxel에 대한 비) 넘게 움직이면 다시 만든다.
+inline constexpr double VoxelRowMoveThreshold = 0.25;
+
+// voxel화하는 행 하나의 지금 상태다.
+struct VoxelRowPose {
+    Mat4d localToWorld;
+    // world 상자와 메시 local 상자다.
+    VoxelBounds bounds;
+    RenderLocalBounds local;
+    RenderMeshId mesh;
+    // voxel화 section 번호의 해시다.
+    uint64 sectionKey = 0;
+    VoxelLayer layer = VoxelLayer::Static;
+};
+
+class ROCKS_RENDERER_API VoxelRowTracker {
+public:
+    explicit VoxelRowTracker(Allocator& allocator) noexcept;
+
+    // 본 행을 모두 잊는다(clipmap을 다시 설정했을 때 — 그 뒤 페이지는 모두 새로 만든다).
+    void Reset() noexcept;
+
+    // 본 행 수(가장 큰 행 번호 + 1)다.
+    uint32 RowCount() const noexcept {
+        return static_cast<uint32>(rows_.Size());
+    }
+
+    // row를 지난번에 보았는가다(voxel화하던 행).
+    bool IsTracked(uint32 row) const noexcept {
+        return row < rows_.Size() && rows_[row].tracked;
+    }
+
+    // 행의 지금 상태를 지난 상태와 비교해 바뀐 만큼 clipmap 페이지를 dirty로 둔다. pose가 null이면
+    // 이제 voxel화하지 않는 행이다. 오류: 할당 실패(행 상태는 그대로다 — 다음 프레임에 다시 본다).
+    Result<void> Track(uint32 row, const VoxelRowPose* pose, VoxelClipmap& clipmap) noexcept;
+
+private:
+    static constexpr uint32 NoAnchors = 0xFFFF'FFFFu;
+
+    // 한 단계가 마지막으로 반영한 자세다.
+    struct Anchor {
+        Mat4d localToWorld;
+        VoxelBounds bounds;
+    };
+
+    // 움직인 적 있는 행만 갖는 단계별 자세다.
+    struct Anchors {
+        Anchor levels[VoxelMaxLevels];
+    };
+
+    struct Row {
+        VoxelRowPose pose;
+        bool tracked = false;
+        // anchors_ 안 번호다. 없으면 모든 단계가 pose를 반영했다.
+        uint32 anchors = NoAnchors;
+    };
+
+    void MarkAll(const Row& row, VoxelClipmap& clipmap) const noexcept;
+    Result<void> EnsureAnchors(Row& row) noexcept;
+    void ReleaseAnchors(Row& row) noexcept;
+
+    Array<Row> rows_;
+    Array<Anchors> anchors_;
+    Array<uint32> freeAnchors_;
+};
+
+} // namespace rocks::render

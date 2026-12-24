@@ -915,17 +915,21 @@ constexpr shader::ShaderParameterLayout VoxelAmbientOcclusionLayouts[] = {
     shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionConstants>(),
     shader::ShaderParameterLayoutOf<VoxelAmbientOcclusionParameters>()};
 
-constexpr shader::ShaderTypeDesc MakeVoxelAmbientOcclusionCompute() noexcept {
+constexpr shader::ShaderTypeDesc MakeVoxelAmbientOcclusionCompute(shader::ShaderTypeName name,
+                                                                  StringView entry) noexcept {
     shader::ShaderTypeDesc desc =
-        shader::MakeShaderTypeDesc(VoxelAmbientOcclusionComputeType, VoxelAmbientOcclusionSource,
-                                   "VoxelAmbientOcclusionCompute", shader::ShaderStageCompute,
-                                   shader::ShaderTypeOwner::Engine);
+        shader::MakeShaderTypeDesc(name, VoxelAmbientOcclusionSource, entry,
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = VoxelAmbientOcclusionLayouts;
     return desc;
 }
 
 constexpr shader::ShaderTypeDesc VoxelAmbientOcclusionComputeDesc =
-    MakeVoxelAmbientOcclusionCompute();
+    MakeVoxelAmbientOcclusionCompute(VoxelAmbientOcclusionComputeType,
+                                     "VoxelAmbientOcclusionCompute");
+constexpr shader::ShaderTypeDesc VoxelAmbientOcclusionUpsampleComputeDesc =
+    MakeVoxelAmbientOcclusionCompute(VoxelAmbientOcclusionUpsampleComputeType,
+                                     "VoxelAmbientOcclusionUpsampleCompute");
 
 // 재질 모으기 CS(36.4b절 VC4a — 퍼뮤테이션 없음, 모든 형식)다.
 constexpr shader::ShaderParameterLayout VoxelGatherMaterialLayouts[] = {
@@ -2964,6 +2968,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &VoxelClearBrickComputeDesc,
     &VoxelizeOpacityComputeDesc,
     &VoxelAmbientOcclusionComputeDesc,
+    &VoxelAmbientOcclusionUpsampleComputeDesc,
     &VoxelGatherMaterialComputeDesc,
     &VoxelInjectLightComputeDesc,
     &VoxelBounceComputeDesc,

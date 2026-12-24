@@ -15,19 +15,27 @@
 static const uint VoxelTraceBrickSize = 16u;
 static const uint VoxelTraceNoBrick = 0xFFFFFFFFu;
 // 정적·동적 층 페이지 표 칸(36.6c절 BW5c — CPU VoxelPageTableEntry): 하위 16비트 정적 brick(0xFFFF 없음), 상위 16비트
-// 동적 brick + 1(0 없음)이다.
+// 동적 brick + 1(0 없음)이다. 두 자리 모두 0xFFFE는 아직 만들지 않음이다(36.7.3절 VC8c).
 static const uint VoxelTraceLayerNoBrick = 0xFFFFu;
+static const uint VoxelTraceLayerUnbuilt = 0xFFFEu;
 static const uint VoxelTraceLayerShift = 16u;
 
 uint VoxelTraceStaticBrick(uint entry) {
     const uint low = entry & VoxelTraceLayerNoBrick;
-    return entry == VoxelTraceNoBrick || low == VoxelTraceLayerNoBrick ? VoxelTraceNoBrick : low;
+    return low == VoxelTraceLayerNoBrick || low == VoxelTraceLayerUnbuilt ? VoxelTraceNoBrick : low;
 }
 
 uint VoxelTraceDynamicBrick(uint entry) {
     const uint high = entry >> VoxelTraceLayerShift;
-    return entry == VoxelTraceNoBrick || high == 0u ? VoxelTraceNoBrick : high - 1u;
+    return entry == VoxelTraceNoBrick || high == 0u || high == VoxelTraceLayerUnbuilt ? VoxelTraceNoBrick : high - 1u;
 }
+
+// 칸의 어느 층이든 아직 만들지 않았는가다.
+bool VoxelTraceUnbuilt(uint entry) {
+    return entry != VoxelTraceNoBrick && ((entry & VoxelTraceLayerNoBrick) == VoxelTraceLayerUnbuilt ||
+                                          (entry >> VoxelTraceLayerShift) == VoxelTraceLayerUnbuilt);
+}
+
 static const uint VoxelTraceConeCount = 6u;
 static const float VoxelTraceHalfAngleTan = 0.57735026918962576;
 static const float VoxelTraceRingCos = 0.5;
@@ -58,7 +66,8 @@ VoxelTraceLevel VoxelTraceLoadLevel(uint level) {
     return result;
 }
 
-// 단계 level의 opacity trilinear다(꼭짓점마다 페이지 표 → brick → atlas). 반 voxel 줄인 창 밖이면 −1이다.
+// 단계 level의 opacity trilinear다(꼭짓점마다 페이지 표 → brick → atlas). 반 voxel 줄인 창 밖이면 −1이다. 읽는
+// 페이지 가운데 아직 만들지 않은 것이 있어도 −1이라 부르는 쪽이 한 단계 넓은 표본을 쓴다(가장 넓은 단계에서는 비어 있는 것으로 본다).
 // VOXEL_TRACE_RADIANCE면 같은 꼭짓점의 radiance(voxelRadianceRead) 가중 합을 color에 둔다(36.4b절 VC4c).
 float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
     color = float3(0.0, 0.0, 0.0);
@@ -86,6 +95,7 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
     const uint axisMask = (1u << axisBits) - 1u;
     float result = 0.0;
     bool layered = false;
+    bool unbuilt = false;
     // mask의 부분집합만 순회한다. 경계가 없으면 표 조회와 필터링은 한 번이다.
     [loop] for (uint corner = mask; ; corner = (corner - 1u) & mask) {
         const uint3 bits = uint3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
@@ -100,6 +110,7 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
             const uint3 slot = min(page, page - pages);
             // 두 층(정적·동적 — 36.6c절 BW5c)을 더한다.
             const uint entry = voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0));
+            unbuilt = unbuilt || VoxelTraceUnbuilt(entry);
             [unroll] for (uint layer = 0u; layer < 2u; ++layer) {
                 const uint brick = layer == 0u ? VoxelTraceStaticBrick(entry) : VoxelTraceDynamicBrick(entry);
                 if (brick != VoxelTraceNoBrick) {
@@ -129,7 +140,7 @@ float VoxelTraceOpacityColor(uint level, float3 position, out float3 color) {
         result = 1.0;
     }
 
-    return result;
+    return unbuilt && level + 1u < VOXEL_TRACE_LEVELS ? -1.0 : result;
 }
 
 #ifndef VOXEL_TRACE_DIRECTIONAL
@@ -192,17 +203,40 @@ float VoxelTraceOpacity(uint level, float3 position) {
     return VoxelTraceOpacityColor(level, position, color);
 }
 
-// cone 하나의 가림(0–1)이다. origin은 법선 쪽으로 최소 voxel 하나 옮긴 시작점이다. light는 radiance 누적(L += (1 − a)·
-// α'·C/α — VOXEL_TRACE_RADIANCE일 때, 36.4b절 VC4c)이다.
-float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAngleTan, out float3 light,
-                                  out float coneAlpha) {
+// 표면에서 cone을 시작할 voxel 크기다(36.7.4절 — CPU VoxelSurfaceVoxelSize와 같은 규칙). 단계 minLevel부터 위치가 창
+// 가장자리에서 네 voxel 넘게 안쪽이고 그 페이지가 만들어진 첫 단계의 voxel 크기다. 없으면 가장 넓은 단계다.
+static const float VoxelTraceSurfaceMargin = 4.0;
+
+float VoxelTraceSurfaceVoxel(float3 position, uint minLevel) {
+    const uint pages = VOXEL_TRACE_PAGES;
+    const float extent = float(pages * VoxelTraceBrickSize) - VoxelTraceSurfaceMargin;
+    [loop] for (uint level = minLevel; level < VOXEL_TRACE_LEVELS; ++level) {
+        const VoxelTraceLevel info = VoxelTraceLoadLevel(level);
+        const float3 v = (position - info.windowMin) / info.voxelSize;
+        if (all(v >= VoxelTraceSurfaceMargin) && all(v <= extent)) {
+            const uint3 page = info.originMod + uint3(v) / VoxelTraceBrickSize;
+            const uint3 slot = min(page, page - pages);
+            if (!VoxelTraceUnbuilt(voxelPageTable.Load(int4(slot.x, slot.y, slot.z + level * pages, 0)))) {
+                return info.voxelSize;
+            }
+        }
+    }
+
+    return VoxelTraceLoadLevel(VOXEL_TRACE_LEVELS - 1u).voxelSize;
+}
+
+// cone 하나의 가림(0–1)이다. origin은 법선 쪽으로 startVoxel 하나 옮긴 시작점이고, startVoxel은 첫 걸음 거리와 가장 작은
+// 지름이다(표면이면 VoxelTraceSurfaceVoxel). light는 radiance 누적(L += (1 − a)·α'·C/α — VOXEL_TRACE_RADIANCE일 때,
+// 36.4b절 VC4c)이다.
+float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAngleTan, float startVoxel,
+                                  out float3 light, out float coneAlpha) {
     light = float3(0.0, 0.0, 0.0);
     coneAlpha = 0.0;
     const uint levels = VOXEL_TRACE_LEVELS;
     const float v0 = VOXEL_TRACE_MIN_VOXEL;
     const float coneMaxLength = VOXEL_TRACE_CONE_MAX;
     const float falloff = VOXEL_TRACE_FALLOFF;
-    float t = v0;
+    float t = startVoxel;
     float alpha = 0.0;
     float occlusion = 0.0;
     [loop] for (uint step = 0u; step < VoxelTraceMaxSteps; ++step) {
@@ -210,7 +244,7 @@ float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAng
             break;
         }
 
-        const float diameter = max(v0, 2.0 * t * halfAngleTan);
+        const float diameter = max(startVoxel, 2.0 * t * halfAngleTan);
         uint level = min(uint(max(0.0, floor(log2(diameter / v0)))), levels - 1u);
         const float3 position = origin + direction * t;
         float sampled = -1.0;
@@ -258,9 +292,9 @@ float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAng
     return min(occlusion, 1.0);
 }
 
-float VoxelTraceConeLight(float3 origin, float3 direction, out float3 light) {
+float VoxelTraceConeLight(float3 origin, float3 direction, float startVoxel, out float3 light) {
     float coneAlpha;
-    return VoxelTraceConeApertureLight(origin, direction, VoxelTraceHalfAngleTan, light, coneAlpha);
+    return VoxelTraceConeApertureLight(origin, direction, VoxelTraceHalfAngleTan, startVoxel, light, coneAlpha);
 }
 
 // 반사 cone 반각 tan이다(36.4d절 VC6 — CE lobe 지수 n = 2^(10 × (1 − roughness) + 1)의 반값 각 acos(0.5^(1/n))).
@@ -269,22 +303,19 @@ float VoxelSpecularHalfAngleTan(float roughness) {
     return tan(acos(pow(0.5, 1.0 / exponent)));
 }
 
-float VoxelTraceCone(float3 origin, float3 direction) {
-    float3 light;
-    return VoxelTraceConeLight(origin, direction, light);
-}
-
 // 표면의 voxel 가시도 V(0 가림 – 1 열림)와 확산 irradiance(π × 가중 평균 radiance — VOXEL_TRACE_RADIANCE)다. normal은
-// 단위 벡터다(Duff 2017 branchless ONB 접선 기저). rotation은 고리 방위 회전(cos θ, sin θ — 36.4e절 VC7b, (1, 0)이면 그대로)이다.
-float VoxelTraceAmbientOcclusionLightRotated(float3 position, float3 normal, float2 rotation, out float3 irradiance) {
+// 단위 벡터다(Duff 2017 branchless ONB 접선 기저). rotation은 고리 방위 회전(cos θ, sin θ — 36.4e절 VC7b, (1, 0)이면
+// 그대로), startVoxel은 표면 voxel 크기(VoxelTraceSurfaceVoxel)다.
+float VoxelTraceAmbientOcclusionLight(float3 position, float3 normal, float2 rotation, float startVoxel,
+                                      out float3 irradiance) {
     const float sign = normal.z >= 0.0 ? 1.0 : -1.0;
     const float a = -1.0 / (sign + normal.z);
     const float b = normal.x * normal.y * a;
     const float3 tangent = float3(1.0 + sign * normal.x * normal.x * a, sign * b, -sign * normal.x);
     const float3 bitangent = float3(b, sign + normal.y * normal.y * a, -normal.y);
-    const float3 origin = position + normal * VOXEL_TRACE_MIN_VOXEL;
+    const float3 origin = position + normal * startVoxel;
     float3 light = float3(0.0, 0.0, 0.0);
-    float occluded = VoxelTraceConeLight(origin, normal, light);
+    float occluded = VoxelTraceConeLight(origin, normal, startVoxel, light);
     float3 gathered = light;
     float total = 1.0;
     [unroll] for (uint ring = 0u; ring < VoxelTraceConeCount - 1u; ++ring) {
@@ -293,26 +324,13 @@ float VoxelTraceAmbientOcclusionLightRotated(float3 position, float3 normal, flo
         const float3 around =
             tangent * (c * rotation.x - s * rotation.y) + bitangent * (s * rotation.x + c * rotation.y);
         const float3 direction = normal * VoxelTraceRingCos + around * VoxelTraceRingSin;
-        occluded += VoxelTraceRingCos * VoxelTraceConeLight(origin, direction, light);
+        occluded += VoxelTraceRingCos * VoxelTraceConeLight(origin, direction, startVoxel, light);
         gathered += VoxelTraceRingCos * light;
         total += VoxelTraceRingCos;
     }
 
     irradiance = gathered * (Pi / total);
     return 1.0 - occluded / total;
-}
-
-float VoxelTraceAmbientOcclusionLight(float3 position, float3 normal, out float3 irradiance) {
-    return VoxelTraceAmbientOcclusionLightRotated(position, normal, float2(1.0, 0.0), irradiance);
-}
-
-float VoxelTraceAmbientOcclusionRotated(float3 position, float3 normal, float2 rotation) {
-    float3 irradiance;
-    return VoxelTraceAmbientOcclusionLightRotated(position, normal, rotation, irradiance);
-}
-
-float VoxelTraceAmbientOcclusion(float3 position, float3 normal) {
-    return VoxelTraceAmbientOcclusionRotated(position, normal, float2(1.0, 0.0));
 }
 
 // 반투명 볼륨 셀의 확산 irradiance다(36.4e절 VC7a — CPU TraceVoxelTranslucencyIrradiance): 축 cone 여섯(+X, −X, +Y,
@@ -325,7 +343,7 @@ float3 VoxelTraceTranslucencyIrradiance(float3 position) {
         const float3 direction =
             float3(component == 0u ? sign : 0.0, component == 1u ? sign : 0.0, component == 2u ? sign : 0.0);
         float3 light = float3(0.0, 0.0, 0.0);
-        VoxelTraceConeLight(position, direction, light);
+        VoxelTraceConeLight(position, direction, VOXEL_TRACE_MIN_VOXEL, light);
         gathered += light;
     }
 
@@ -335,16 +353,25 @@ float3 VoxelTraceTranslucencyIrradiance(float3 position) {
 // voxel 광선 가시성이다(36.4b절 VC4b — CPU VoxelLightVisibility와 같은 규칙): position(voxel 중심)에서 방향 direction(광원
 // 쪽 단위 벡터)으로 1 voxel부터(축 방향은 voxel 중심을 표본 — 한 겹 가림도 막힌다) voxel 하나씩 opacity를 누적한다. 그 단계 창을
 // 벗어나면 더 넓은 단계에서 같은 점부터 그 단계 voxel 크기로 이어 걷는다(36.6a절 BW5a). distance를 넘거나 가장 넓은 단계의 창
-// 밖이거나 불투명(0.99)이면 끝난다(64 걸음 상한). 1 − 누적 α다.
+// 밖이거나 불투명(0.99)이면 끝난다(64 걸음 상한). coarsen이면 16 걸음마다 한 단계 넓혀 창 끝까지 걷는다(directional — 36.7.5절, 192 걸음 상한).
+// 1 − 누적 α다.
 static const float VoxelVisibilityStartVoxels = 1.0;
+static const uint VoxelVisibilityCoarsenSteps = 16u;
+static const uint VoxelDirectionalMaxSteps = 192u;
 
-float VoxelLightVisibility(uint level, float3 position, float3 direction, float distance) {
+float VoxelLightVisibility(uint level, float3 position, float3 direction, float distance, bool coarsen) {
     float voxel = VoxelTraceLoadLevel(level).voxelSize;
     float t = VoxelVisibilityStartVoxels * voxel;
     float alpha = 0.0;
-    [loop] for (uint step = 0u; step < VoxelTraceMaxSteps; ++step) {
+    const uint maxSteps = coarsen ? VoxelDirectionalMaxSteps : VoxelTraceMaxSteps;
+    [loop] for (uint step = 0u; step < maxSteps; ++step) {
         if (t > distance) {
             break;
+        }
+
+        if (coarsen && step > 0u && step % VoxelVisibilityCoarsenSteps == 0u && level + 1u < VOXEL_TRACE_LEVELS) {
+            ++level;
+            voxel = VoxelTraceLoadLevel(level).voxelSize;
         }
 
         const float3 samplePosition = position + direction * t;

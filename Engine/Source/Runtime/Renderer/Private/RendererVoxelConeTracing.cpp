@@ -2,6 +2,8 @@
 
 #include "RendererMaterialDraw.h"
 
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -14,7 +16,9 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/VoxelClusters.h>
 #include <Renderer/VoxelConeTracingGpu.h>
+#include <Renderer/VoxelLightChanges.h>
 
 // VoxelConeTracing voxel 자원의 렌더러 쪽이다(Docs/Design/Renderer 36.5절 VC2b): view마다 clipmap
 // 갱신 페이지를 brick atlas에 voxel화하고 페이지 표를 올린다.
@@ -29,14 +33,10 @@ bool RequestsVoxelConeTracing(const RenderViewResult& view,
            DynamicGiMethod::VoxelConeTracing;
 }
 
-// 동적 층 행(RenderInstanceMovable — 36.6c절 BW5c)인가다.
-bool VoxelRowMovable(const RenderScene& scene, uint32 row) noexcept {
-    return (scene.Flags(row) & RenderInstanceMovable) != 0;
-}
-
-// 갱신 brick이 동적 층인가(brick pool 뒤 ¼)다.
-bool VoxelBrickDynamic(const VoxelConeTracingSettings& settings, uint32 brick) noexcept {
-    return brick >= VoxelDynamicFirstBrick(settings);
+// 행의 층(RenderInstanceMovable이면 동적 — 36.6c절 BW5c)이다.
+VoxelLayer VoxelRowLayer(const RenderScene& scene, uint32 row) noexcept {
+    return (scene.Flags(row) & RenderInstanceMovable) != 0 ? VoxelLayer::Dynamic
+                                                           : VoxelLayer::Static;
 }
 
 // voxel화하는 depth pass 항목(불투명·마스크 section)인가다.
@@ -44,9 +44,11 @@ bool IsVoxelizedItem(const DrawItemKey& item) noexcept {
     return item.pass == MeshPass::PositionDepth || item.pass == MeshPass::MaterialDepth;
 }
 
-// voxel화하는 행인가(살아 있고 보이며 depth pass 항목이 있다)다.
+// voxel화하는 행인가(살아 있고 보이는 정적 메시이며 depth pass 항목이 있다)다. skinned 메시는
+// opacity CS가 skinning 전 위치를 읽고 재질 pass가 거르므로 넣지 않는다(36.7.1절 VC8a).
 bool IsVoxelizedRow(const RenderScene& scene, uint32 row) noexcept {
-    if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceVisible) == 0) {
+    if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceVisible) == 0 ||
+        scene.Kind(row) != RenderInstanceKind::StaticMesh) {
         return false;
     }
 
@@ -80,18 +82,98 @@ VoxelBounds VoxelRowBounds(const RenderScene& scene, uint32 row) noexcept {
     return VoxelBounds{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent};
 }
 
-// 경계를 포함한 상자 겹침이다(닿은 삼각형도 그 페이지의 경계 voxel에 든다).
-bool VoxelBoundsOverlap(const VoxelBounds& a, const VoxelBounds& b) noexcept {
-    return a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y &&
-           a.min.z <= b.max.z && b.min.z <= a.max.z;
+// 묶음을 고를 수 없는 메시가 slice 타일마다 그려지는 횟수(축 셋 × slice 16)다.
+constexpr uint64 VoxelWholeMeshSlices = VoxelMaterialAxisCount * VoxelBrickSize;
+
+// VoxelClipmap::TakeUpdates가 페이지 비용을 잴 때 읽는 장면이다.
+struct VoxelMeasureContext {
+    const RenderScene& scene;
+    const RenderMeshTable& meshes;
+    const VoxelConeTracingSettings& settings;
+    const VoxelClipmap& clipmap;
+    Array<VoxelClusterHit>& hits;
+};
+
+// 페이지를 만드는 비용(재질 slice에 그리는 삼각형 수)이다. 겹치는 묶음이 없으면 0이다.
+uint64 MeasureVoxelPage(void* user, const VoxelPageUpdate& page) noexcept {
+    VoxelMeasureContext& context = *static_cast<VoxelMeasureContext*>(user);
+    uint64 cost = 0;
+    context.clipmap.EachRow(page, [&](uint32 row) noexcept {
+        const RenderMesh* mesh = context.meshes.Find(context.scene.Mesh(row));
+        if (mesh == nullptr) {
+            return;
+        }
+
+        const VoxelLocalToVoxel localToVoxel = ComputeVoxelLocalToVoxel(
+            context.settings, page.level, page.page, context.scene.LocalToWorld(row));
+        uint32 lastSection = NumericLimits<uint32>::Max();
+        for (const DrawItemKey& item : context.scene.DrawItems(row)) {
+            if (!IsVoxelizedItem(item) || item.section == lastSection ||
+                item.section >= mesh->sections.Size()) {
+                continue;
+            }
+
+            lastSection = item.section;
+            const uint64 triangles = mesh->sections[item.section].indexCount / 3;
+            // 위치를 바꾸는 행은 묶음 상자가 맞지 않는다. 목록을 할당하지 못하면 전체로 본다.
+            if (mesh->clusters.IsEmpty() || context.scene.WorldOffsetActive(row) ||
+                !FindVoxelClusters(*mesh, item.section, localToVoxel, context.hits)) {
+                cost += triangles * VoxelWholeMeshSlices;
+                continue;
+            }
+
+            for (const VoxelClusterHit& hit : context.hits) {
+                uint64 slices = 0;
+                for (uint32 axis = 0; axis < VoxelMaterialAxisCount; ++axis) {
+                    slices += hit.slices.last[axis] - hit.slices.first[axis] + 1u;
+                }
+
+                cost += slices * RenderMeshClusterTriangles;
+            }
+        }
+    });
+    return cost;
 }
 
-VoxelBounds VoxelPageBounds(const VoxelConeTracingSettings& settings, uint32 level,
-                            const IntVec3& page) noexcept {
-    const double size = VoxelPageSizeOfLevel(settings, level);
-    const Vec3d min(static_cast<double>(page.x) * size, static_cast<double>(page.y) * size,
-                    static_cast<double>(page.z) * size);
-    return VoxelBounds{min, min + Vec3d(size, size, size)};
+// opacity CS로 한 번에 넘기는 구간 사이의 빈 묶음 수 상한이다. CS가 겹치지 않는 삼각형을 바로
+// 버리므로 짧은 틈은 dispatch를 나누지 않고 함께 넘긴다.
+constexpr uint32 VoxelizeRunGap = 3;
+
+// section의 페이지와 겹치는 묶음을 이어진 구간마다 하나씩 out에 붙인다(36.7.2절 VC8b). 묶음이 없는
+// 메시는 section 전체다.
+Result<void> AppendVoxelizeRuns(const RenderMesh& mesh, uint32 sectionIndex,
+                                const RenderMeshSection& range, VoxelizeSection section,
+                                Array<VoxelClusterHit>& hits,
+                                Array<VoxelizeSection>& out) noexcept {
+    const uint32 triangles = range.indexCount / 3;
+    if (mesh.clusters.IsEmpty()) {
+        section.firstIndex = range.firstIndex;
+        section.triangleCount = triangles;
+        return out.TryPushBack(section);
+    }
+
+    if (auto found = FindVoxelClusters(mesh, sectionIndex, section.localToVoxel, hits); !found) {
+        return found;
+    }
+
+    for (usize index = 0; index < hits.Size();) {
+        const uint32 first = hits[index].cluster;
+        uint32 last = first;
+        for (++index; index < hits.Size() && hits[index].cluster <= last + 1 + VoxelizeRunGap;
+             ++index) {
+            last = hits[index].cluster;
+        }
+
+        const uint32 begin = first * RenderMeshClusterTriangles;
+        section.firstIndex = range.firstIndex + begin * 3;
+        section.triangleCount =
+            math::Min((last + 1) * RenderMeshClusterTriangles, triangles) - begin;
+        if (auto pushed = out.TryPushBack(section); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void RetireVoxelHandle(RenderHandle& handle, Array<RenderHandle>& retired) noexcept {
@@ -249,10 +331,11 @@ Result<void> RendererGpu::AddVoxelConeTracingPasses(graphics::Device& device,
             }
         }
 
-        // 재질 voxel화(36.4b절 VC4a)는 머티리얼 집합과 모으기 셰이더가 있을 때다. 한 프레임 갱신
-        // 수는 slice 대상 높이(갱신마다 타일 행 셋 × 16)가 장치 2D 한도 안이어야 한다.
+        // 재질 voxel화(36.4b절 VC4a)는 머티리얼 집합과 모으기 셰이더가 있고 radiance를 쓰는 모드일
+        // 때다(모드 0은 opacity만 읽는다 — 36.7.1절 VC8a). 한 프레임 갱신 수는 slice 대상
+        // 높이(갱신마다 타일 행 셋 × 16)가 장치 2D 한도 안이어야 한다.
         const uint32 materialUpdateLimit =
-            voxelGatherOpen_ && project_ != nullptr
+            voxelGatherOpen_ && project_ != nullptr && settings.integrationMode != 0
                 ? device.Caps().limits.textureSize2D / (VoxelBrickSize * VoxelSliceRowsPerUpdate)
                 : 0u;
         if (auto added = AddVoxelViewPasses(handles, graph, cache, scene, view.view.cameraLocation,
@@ -297,21 +380,14 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     }
 
     if (rebuild) {
-        // 정적 층은 brick pool 앞 ¾, 동적 층은 뒤 ¼이다(36.6c절 BW5c).
-        const uint32 dynamicFirst = VoxelDynamicFirstBrick(settings);
-        if (auto configured = state.clipmap.Configure(settings, 0, dynamicFirst); !configured) {
-            return configured;
-        }
-
-        if (auto configured = state.moving.Configure(settings, dynamicFirst,
-                                                     VoxelBrickCapacity(settings) - dynamicFirst);
-            !configured) {
+        if (auto configured = state.clipmap.Configure(settings); !configured) {
             return configured;
         }
     }
 
-    // 주입 결과를 이어 쓸 수 있는가(43.5a절 BW1 — 반사 1회만, 주입 셰이더가 읽는 설정이 같을 때)다.
-    if (rebuild || settings.bounces != 1 || state.settings.bounces != 1 ||
+    // 주입 결과를 이어 쓸 수 있는가(43.5a절 BW1 — 반사 1회 이하, 주입 셰이더가 읽는 설정이 같을
+    // 때)다.
+    if (rebuild || settings.bounces > 1 || state.settings.bounces > 1 ||
         platform::AtomicLoad(&voxelInjectBindFailures_) != 0 ||
         settings.injectionMultiplier != state.settings.injectionMultiplier ||
         settings.emissiveMultiplier != state.settings.emissiveMultiplier ||
@@ -327,86 +403,75 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
 
     state.settings = settings;
     if (rebuild) {
-        state.rows.Clear();
+        state.rows.Reset();
     }
 
-    // 행 경계를 모아 점유를 정한다.
+    // 행 경계를 모아 점유와 페이지마다의 행 목록을 정한다.
     const uint32 rowCount = scene.RowCount();
-    const usize trackedCount = math::Max(static_cast<usize>(rowCount), state.rows.Size());
-    if (auto sized = state.rows.TryResize(trackedCount); !sized) {
-        return sized;
-    }
-
-    state.occupied.Clear();
-    state.movingOccupied.Clear();
+    state.occupants.Clear();
     for (uint32 row = 0; row < rowCount; ++row) {
         if (IsVoxelizedRow(scene, row)) {
-            Array<VoxelBounds>& layer =
-                VoxelRowMovable(scene, row) ? state.movingOccupied : state.occupied;
-            if (auto pushed = layer.TryPushBack(VoxelRowBounds(scene, row)); !pushed) {
+            if (auto pushed = state.occupants.TryPushBack(
+                    VoxelOccupant{VoxelRowBounds(scene, row), row, VoxelRowLayer(scene, row)});
+                !pushed) {
                 return pushed;
             }
         }
     }
 
-    state.clipmap.Update(camera, state.occupied.View());
-    state.moving.Update(camera, state.movingOccupied.View());
-    // 바뀐 행(추가·이동·삭제·재질로 voxel화 section이 바뀜)의 옛·새 상자를 dirty로 둔다. 다시 만든
-    // clipmap은 점유 페이지가 이미 모두 dirty다.
-    for (usize row = 0; row < trackedCount; ++row) {
-        const uint32 index = static_cast<uint32>(row);
-        VoxelRowState& remembered = state.rows[row];
-        const bool now = row < rowCount && IsVoxelizedRow(scene, index);
-        VoxelRowState current;
-        if (now) {
-            current.bounds = VoxelRowBounds(scene, index);
-            current.localToWorld = scene.LocalToWorld(index);
-            current.mesh = scene.Mesh(index);
-            current.sectionKey = VoxelSectionKey(scene, index);
-            current.tracked = true;
-            current.movable = VoxelRowMovable(scene, index);
-        }
+    if (auto updated = state.clipmap.Update(camera, state.occupants.View()); !updated) {
+        return updated;
+    }
 
-        const bool same =
-            remembered.tracked == now && remembered.movable == current.movable &&
-            (!now || (row < rowCount && scene.DirtyFrame(index) <= state.seenSceneFrame) ||
-             (remembered.localToWorld == current.localToWorld && remembered.mesh == current.mesh &&
-              remembered.sectionKey == current.sectionKey));
-        if (!same) {
-            // 옛 상자는 옛 층에서, 새 상자는 새 층에서 다시 만든다(36.6c절 BW5c).
-            if (remembered.tracked) {
-                (remembered.movable ? state.moving : state.clipmap)
-                    .MarkDirty(remembered.bounds.min, remembered.bounds.max);
+    // 바뀐 행(추가·이동·삭제·재질로 voxel화 section이 바뀜)의 옛·새 상자를 dirty로 둔다. 움직임은
+    // 단계마다 문턱을 넘을 때만이다(36.7.3절 VC8c).
+    const uint32 trackedCount = math::Max(rowCount, state.rows.RowCount());
+    usize occupant = 0;
+    const RenderMeshTable& meshes = renderer_->Meshes();
+    for (uint32 row = 0; row < trackedCount; ++row) {
+        const bool now = occupant < state.occupants.Size() && state.occupants[occupant].row == row;
+        if (!now) {
+            if (auto tracked = state.rows.Track(row, nullptr, state.clipmap); !tracked) {
+                return tracked;
             }
 
-            if (now) {
-                (current.movable ? state.moving : state.clipmap)
-                    .MarkDirty(current.bounds.min, current.bounds.max);
-            }
+            continue;
         }
 
-        remembered = current;
+        const VoxelOccupant& entry = state.occupants[occupant++];
+        if (state.rows.IsTracked(row) && scene.DirtyFrame(row) <= state.seenSceneFrame) {
+            continue;
+        }
+
+        VoxelRowPose pose;
+        pose.localToWorld = scene.LocalToWorld(row);
+        pose.bounds = entry.bounds;
+        pose.mesh = scene.Mesh(row);
+        pose.sectionKey = VoxelSectionKey(scene, row);
+        pose.layer = entry.layer;
+        if (const RenderMesh* mesh = meshes.Find(pose.mesh); mesh != nullptr) {
+            pose.local = mesh->bounds;
+        }
+
+        if (auto tracked = state.rows.Track(row, &pose, state.clipmap); !tracked) {
+            return tracked;
+        }
     }
 
     state.seenSceneFrame = scene.LastFrame();
-    // 동적 층이 먼저 max(1, 예산 ÷ 4)까지 가져가고 나머지를 정적 층이 쓴다(36.6c절 BW5c — 동적이
-    // 굶지 않게). 동적 갱신은 정적 갱신 뒤에 붙인다.
-    const uint32 updateBudget = materialVoxels
-                                    ? math::Min(settings.brickUpdatesPerFrame, materialUpdateLimit)
-                                    : settings.brickUpdatesPerFrame;
-    const uint32 movingBudget =
-        math::Min(updateBudget, math::Max(1u, updateBudget / VoxelDynamicBrickDivisor));
-    state.moving.TakeUpdates(movingBudget, state.movingUpdates);
-    state.clipmap.TakeUpdates(updateBudget - static_cast<uint32>(state.movingUpdates.Size()),
-                              state.updates);
-    if (auto appended = state.updates.TryAppend(state.movingUpdates.View()); !appended) {
-        return appended;
+    VoxelUpdateBudget budget;
+    budget.pages = materialVoxels ? math::Min(settings.brickUpdatesPerFrame, materialUpdateLimit)
+                                  : settings.brickUpdatesPerFrame;
+    VoxelMeasureContext measure{scene, meshes, settings, state.clipmap, state.clusterHits};
+    if (auto taken = state.clipmap.TakeUpdates(budget, &MeasureVoxelPage, &measure, state.updates);
+        !taken) {
+        return taken;
     }
 
     // 직접광의 가시성 광선은 창을 벗어나면 더 넓은 단계를 읽는다(36.6a절 BW5a). 다른 페이지의
     // 그림자까지 바뀔 수 있어 갱신한 단계와 그보다 세밀한 단계 전체를 무효화한다. 다중 반사는
     // 단계 사이를 추적한다.
-    uint32 changedLevels = state.clipmap.ChangedLevels() | state.moving.ChangedLevels();
+    uint32 changedLevels = state.clipmap.ChangedLevels();
     for (const VoxelPageUpdate& update : state.updates) {
         changedLevels |= 1u << update.level;
     }
@@ -473,23 +538,24 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     // 갱신 페이지마다 brick clear와 겹친 행의 voxel화 section이다.
     state.sections.Clear();
     state.origins.Clear();
-    const RenderMeshTable& meshes = renderer_->Meshes();
     for (const VoxelPageUpdate& update : state.updates) {
         const IntVec3 origin = VoxelBrickOrigin(settings, update.brick);
         if (auto pushed = state.origins.TryPushBack(origin); !pushed) {
             return pushed;
         }
 
-        const VoxelBounds page = VoxelPageBounds(settings, update.level, update.page);
-        // 갱신 페이지의 층 행만 그린다(36.6c절 BW5c).
-        const bool dynamicLayer = VoxelBrickDynamic(settings, update.brick);
-        bool pending = false;
-        for (uint32 row = 0; row < rowCount; ++row) {
-            if (!state.rows[row].tracked || state.rows[row].movable != dynamicLayer ||
-                !VoxelBoundsOverlap(state.rows[row].bounds, page)) {
-                continue;
-            }
+        // 갱신 페이지와 겹친 그 층의 행만 그린다(36.6c절 BW5c).
+        state.pageRows.Clear();
+        bool listed = true;
+        state.clipmap.EachRow(update, [&](uint32 row) noexcept {
+            listed = listed && state.pageRows.TryPushBack(row).IsOk();
+        });
+        if (!listed) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
 
+        bool pending = false;
+        for (const uint32 row : state.pageRows) {
             const RenderMesh* mesh = meshes.Find(scene.Mesh(row));
             const RenderVertexStreamDesc* position = nullptr;
             if (mesh != nullptr) {
@@ -549,18 +615,18 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
                 section.indexOffset = mesh->indices.offset;
                 section.indexBytes =
                     mesh->indices.format == graphics::IndexFormat::UInt32 ? 4u : 2u;
-                section.firstIndex = range.firstIndex;
-                section.triangleCount = range.indexCount / 3;
                 section.localToVoxel = localToVoxel;
                 section.brickOrigin = origin;
-                if (auto pushed = state.sections.TryPushBack(section); !pushed) {
-                    return pushed;
+                if (auto appended = AppendVoxelizeRuns(*mesh, item.section, range, section,
+                                                       state.clusterHits, state.sections);
+                    !appended) {
+                    return appended;
                 }
             }
         }
 
         if (pending) {
-            (dynamicLayer ? state.moving : state.clipmap).MarkPageDirty(update.level, update.page);
+            state.clipmap.MarkPageDirty(update);
         }
     }
 
@@ -593,19 +659,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         return Result<void>::Failure(table.Error());
     }
 
-    // 두 층을 한 칸에 짠다(36.6c절 BW5c — 동적 층이 없으면 정적 brick 그대로).
-    auto movingTable = graph.Arena().TryNewArray<uint32>(texels);
-    if (!movingTable) {
-        return Result<void>::Failure(movingTable.Error());
-    }
-
     (void)state.clipmap.FillPageTable(table.Value());
-    (void)state.moving.FillPageTable(movingTable.Value());
-    for (usize texel = 0; texel < texels; ++texel) {
-        table.Value()[texel] =
-            VoxelPageTableEntry(table.Value()[texel], movingTable.Value()[texel]);
-    }
-
     auto pageTable = graph.CreateTexture(VoxelPageTableDesc(settings), "VoxelPageTable");
     if (!pageTable) {
         return Result<void>::Failure(pageTable.Error());
@@ -725,15 +779,19 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     // 시간 필터(36.4e절 VC7b): 직전 view 프레임의 같은 extent·사각형·모드 history만 이어
     // 쓴다(historyReset이면 끊는다). 이어 쓴 프레임 수가 회전 kernel의 n이다.
     const bool temporalOn = state->settings.temporalFilter;
+    inputs.halfResolution =
+        state->settings.halfResolution && voxelAmbientOcclusion_.upsampleEntry != NoShaderSetEntry;
     const bool continues = temporalOn && !state->historyLighting.IsNull() &&
                            !state->historySpecular.IsNull() && !state->historyDepth.IsNull() &&
                            !view.historyReset && state->historyFrame + 1 == state->seenSceneFrame &&
                            state->historyExtent == view.view.bufferSize &&
                            state->historyRectMin == view.view.viewRectMin &&
                            state->historyRectSize == view.view.renderSize &&
-                           state->historyMode == state->settings.integrationMode;
+                           state->historyMode == state->settings.integrationMode &&
+                           state->historyHalf == inputs.halfResolution;
     const uint32 temporalFrame = continues ? state->temporalFrame + 1 : 0u;
     inputs.rotation = temporalOn ? VoxelTemporalRotation(temporalFrame) : 0.0;
+    inputs.traceJitter = VoxelHalfTraceJitter(temporalOn ? temporalFrame : 0u);
     inputs.temporal = continues;
     if (continues) {
         auto lighting = graph.ImportTexture(state->historyLighting, "VoxelHistoryLighting");
@@ -794,8 +852,8 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
     RetireVoxelHandle(state->historySpecular, retired);
     RetireVoxelHandle(state->historyDepth, retired);
     if (temporalOn) {
-        auto lighting = graph.ExportTexture(output.Value().irradiance);
-        auto historySpecular = graph.ExportTexture(output.Value().specular);
+        auto lighting = graph.ExportTexture(output.Value().historyLighting);
+        auto historySpecular = graph.ExportTexture(output.Value().historySpecular);
         auto historyDepth = graph.ExportTexture(output.Value().depth);
         state->historyLighting = lighting ? lighting.Value() : RenderHandle{};
         state->historySpecular = historySpecular ? historySpecular.Value() : RenderHandle{};
@@ -813,6 +871,7 @@ Result<void> RendererGpu::AddVoxelAmbientOcclusion(
         state->historyRectMin = view.view.viewRectMin;
         state->historyRectSize = view.view.renderSize;
         state->historyMode = state->settings.integrationMode;
+        state->historyHalf = inputs.halfResolution;
         state->historyFrame = state->seenSceneFrame;
         state->temporalFrame = temporalFrame;
     }
@@ -853,6 +912,7 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     bool sunFound = false;
     uint32 sunLightIndex = 0;
     Array<VoxelInjectLight> lights(*allocator_);
+    Array<uint32> lightRows(*allocator_);
     const RenderLightTable& table = scene.Lights();
     for (uint32 row = 0; row < table.RowCount(); ++row) {
         if (!table.IsRowAlive(row)) {
@@ -865,18 +925,28 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         }
 
         const auto light = VoxelInjectLightFrom(table.Desc(row), table.LightingColor(row));
-        if (lights.Size() >= state.injectedLights.Size() ||
-            state.injectedLights[lights.Size()] != light) {
-            state.validRadianceLevels = 0;
+        if (auto pushed = lights.TryPushBack(light); !pushed) {
+            return pushed;
         }
 
-        if (auto pushed = lights.TryPushBack(light); !pushed) {
+        if (auto pushed = lightRows.TryPushBack(row); !pushed) {
             return pushed;
         }
     }
 
-    if (lights.Size() != state.injectedLights.Size()) {
-        state.validRadianceLevels = 0;
+    // 바뀐 광원이 닿는 brick만 다시 주입한다(36.7.7절). directional이 바뀌면 전부다.
+    VoxelLightChanges lightChanges(*allocator_);
+    if (state.validRadianceLevels != 0) {
+        if (auto collected =
+                lightChanges.Collect(state.injectedLights.View(), state.injectedLightRows.View(),
+                                     lights.View(), lightRows.View());
+            !collected) {
+            return collected;
+        }
+
+        if (lightChanges.Everywhere()) {
+            state.validRadianceLevels = 0;
+        }
     }
 
     const uint32 allLevels = (1u << settings.levels) - 1u;
@@ -917,7 +987,9 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
 
         state.frameRadiance = previous.Value();
         if (state.validRadianceLevels == allLevels && state.relightLevels == 0 &&
-            state.relight.Pending() == 0) {
+            state.relight.Pending() == 0 && lightChanges.IsEmpty()) {
+            state.injectedLights = Move(lights);
+            state.injectedLightRows = Move(lightRows);
             return Result<void>::Success();
         }
     }
@@ -936,30 +1008,41 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
 
     Array<VoxelInjectBrick> bricks(*allocator_);
     const int32 pages = static_cast<int32>(settings.pagesPerAxis);
+    const auto lightChanged = [&](uint32 level, const IntVec3& page) noexcept {
+        const double pageSize = VoxelPageSizeOfLevel(settings, level);
+        const Vec3d min(page.x * pageSize, page.y * pageSize, page.z * pageSize);
+        return lightChanges.Touches(min, min + Vec3d(pageSize, pageSize, pageSize));
+    };
     for (uint32 level = 0; level < settings.levels; ++level) {
         const bool valid = (state.validRadianceLevels & (1u << level)) != 0;
         const bool relight = incremental && (state.relightLevels & (1u << level)) != 0;
-        if (valid && !relight) {
+        if (valid && !relight && lightChanges.IsEmpty()) {
             continue;
         }
 
         const IntVec3 origin = state.clipmap.WindowOrigin(level);
-        const VoxelClipmap* const layers[2] = {&state.clipmap, &state.moving};
         for (int32 z = 0; z < pages; ++z) {
             for (int32 y = 0; y < pages; ++y) {
                 for (int32 x = 0; x < pages; ++x) {
                     const IntVec3 page(origin.x + x, origin.y + y, origin.z + z);
+                    const bool now = !valid || lightChanged(level, page);
+                    if (!now && !relight) {
+                        continue;
+                    }
+
                     // 두 층의 점유 brick이다(36.6c절 BW5c).
-                    for (const VoxelClipmap* layer : layers) {
-                        const uint32 brick = layer->BrickOf(level, page);
-                        if (brick == VoxelNoBrick || !layer->IsOccupied(level, page)) {
+                    for (const VoxelLayer layer : {VoxelLayer::Static, VoxelLayer::Dynamic}) {
+                        const uint32 brick = state.clipmap.BrickOf(layer, level, page);
+                        if (brick == VoxelNoBrick) {
                             continue;
                         }
 
-                        if (valid && relight) {
-                            (void)state.relight.Enqueue(VoxelPageUpdate{level, page, brick});
+                        if (!now) {
+                            (void)state.relight.Enqueue(VoxelPageUpdate{level, page, brick, layer});
                             continue;
                         }
+
+                        state.relight.Remove(brick);
 
                         if (auto pushed = bricks.TryPushBack(VoxelInjectBrick{level, page, brick});
                             !pushed) {
@@ -976,6 +1059,12 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         // 이번 프레임에 voxel화한 brick은 옛 빛을 읽지 않게 그 프레임에 주입한다.
         for (const VoxelPageUpdate& update : state.updates) {
             state.relight.Remove(update.brick);
+            // 단계 전체를 주입하거나 바뀐 광원이 닿는 페이지는 위에서 이미 넣었다.
+            if ((state.validRadianceLevels & (1u << update.level)) == 0 ||
+                lightChanged(update.level, update.page)) {
+                continue;
+            }
+
             if (auto pushed =
                     bricks.TryPushBack(VoxelInjectBrick{update.level, update.page, update.brick});
                 !pushed) {
@@ -986,14 +1075,10 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         // 나머지는 순환 cursor로 예산만큼 다시 주입한다(아직 그 페이지의 점유 brick인 것만).
         Array<VoxelPageUpdate> taken(*allocator_);
         const auto live = [](const void* user, const VoxelPageUpdate& entry) noexcept {
-            const VoxelConeTracingViewState& view =
-                *static_cast<const VoxelConeTracingViewState*>(user);
-            const VoxelClipmap& map =
-                VoxelBrickDynamic(view.settings, entry.brick) ? view.moving : view.clipmap;
-            return map.BrickOf(entry.level, entry.page) == entry.brick &&
-                   map.IsOccupied(entry.level, entry.page);
+            const VoxelClipmap& clipmap = *static_cast<const VoxelClipmap*>(user);
+            return clipmap.BrickOf(entry.layer, entry.level, entry.page) == entry.brick;
         };
-        auto relit = state.relight.Take(settings.relightBudget, live, &state, taken);
+        auto relit = state.relight.Take(settings.relightBudget, live, &state.clipmap, taken);
         if (!relit) {
             return Result<void>::Failure(relit.Error());
         }
@@ -1013,6 +1098,8 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
         // 비어 있는 단계에는 읽을 brick이 없다. 새 할당은 TakeUpdates에서 무효화한다.
         if (!state.frameRadiance.IsNull()) {
             state.validRadianceLevels = allLevels;
+            state.injectedLights = Move(lights);
+            state.injectedLightRows = Move(lightRows);
         }
 
         return Result<void>::Success();
@@ -1050,6 +1137,8 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
 
     if (!inputs.destination.IsNull()) {
         state.validRadianceLevels = allLevels;
+        state.injectedLights = Move(lights);
+        state.injectedLightRows = Move(lightRows);
         return Result<void>::Success();
     }
 
@@ -1092,8 +1181,9 @@ Result<void> RendererGpu::AddVoxelInjection(RenderGraph& graph, PipelineCache& c
     }
 
     state.frameRadiance = latest;
-    if (settings.bounces == 1) {
+    if (settings.bounces <= 1) {
         state.injectedLights = Move(lights);
+        state.injectedLightRows = Move(lightRows);
         state.validRadianceLevels = allLevels;
     }
 
@@ -1127,7 +1217,7 @@ Result<void> RendererGpu::AddVoxelDirectional(RenderGraph& graph, PipelineCache&
         windowsSame = state.directionalWindows[level] == state.clipmap.WindowOrigin(level);
     }
 
-    if (windowsSame && state.injectedBricks == 0) {
+    if (windowsSame && state.injectedBricks == 0 && state.clipmap.ChangedLevels() == 0) {
         auto odd = graph.ImportTexture(state.directionalOdd, "VoxelDirectionalOdd");
         auto even = graph.ImportTexture(state.directionalEven, "VoxelDirectionalEven");
         if (!odd || !even) {
@@ -1184,28 +1274,30 @@ Result<void> RendererGpu::AddVoxelDirectional(RenderGraph& graph, PipelineCache&
 
 Result<void> RendererGpu::BuildVoxelMaterialBatches(
     const RenderScene& scene, const GpuScene& gpuScene, const VoxelConeTracingViewState& state,
-    Array<uint32>& indices, Array<InstanceBatch>& batches, Array<uint32>& ranges) noexcept {
+    Array<uint32>& indices, Array<uint32>& batchRows, Array<InstanceBatch>& batches,
+    Array<uint32>& ranges) noexcept {
     Array<uint32> rows(*allocator_);
-    const uint32 rowCount = scene.RowCount();
     for (const VoxelPageUpdate& update : state.updates) {
         rows.Clear();
-        const VoxelBounds page = VoxelPageBounds(state.settings, update.level, update.page);
-        const bool dynamicLayer = VoxelBrickDynamic(state.settings, update.brick);
-        for (uint32 row = 0; row < rowCount && row < state.rows.Size(); ++row) {
-            if (state.rows[row].tracked && state.rows[row].movable == dynamicLayer &&
-                VoxelBoundsOverlap(state.rows[row].bounds, page)) {
-                if (auto pushed = rows.TryPushBack(row); !pushed) {
-                    return pushed;
-                }
-            }
+        bool listed = true;
+        state.clipmap.EachRow(
+            update, [&](uint32 row) noexcept { listed = listed && rows.TryPushBack(row).IsOk(); });
+        if (!listed) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
         const uint32 begin = static_cast<uint32>(batches.Size());
-        auto appended =
-            AppendInstanceBatches(scene, gpuScene, rows.View(), MeshPass::BasePass,
-                                  DefaultMaxInstanceIndices, *allocator_, indices, batches);
+        const usize firstInstance = batchRows.Size();
+        auto appended = AppendInstanceBatches(scene, gpuScene, rows.View(), MeshPass::BasePass,
+                                              DefaultMaxInstanceIndices, *allocator_, indices,
+                                              batches, false, &batchRows);
         if (!appended) {
             return Result<void>::Failure(appended.Error());
+        }
+
+        // 후보 번호를 장면 행으로 바꾼다.
+        for (usize instance = firstInstance; instance < batchRows.Size(); ++instance) {
+            batchRows[instance] = rows[batchRows[instance] & InstanceCandidateIndexMask];
         }
 
         if (appended.Value() != 0 && !voxelBatchLimitReported_) {

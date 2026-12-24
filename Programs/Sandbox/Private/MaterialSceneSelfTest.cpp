@@ -18140,6 +18140,7 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
     settings.integrationMode = 1;
     settings.bounces = 1;
     settings.temporalFilter = false;
+    settings.halfResolution = false;
     settings.translucencyVolume = false;
     settings.relightBudget = VoxelRelightSceneBudget;
     render::GraphResourcePool pool(allocator, device);
@@ -18284,8 +18285,7 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
         if (ok && step == VoxelRelightSceneMoveFrame) {
             out.movedUpdates = static_cast<uint32>(info.updates.Size());
             for (const render::VoxelPageUpdate& update : info.updates) {
-                out.movedDynamicUpdates +=
-                    update.brick >= render::VoxelDynamicFirstBrick(settings) ? 1u : 0u;
+                out.movedDynamicUpdates += update.layer == render::VoxelLayer::Dynamic ? 1u : 0u;
             }
         }
 
@@ -26017,6 +26017,8 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
     run->voxelSettings.bounces = 2;
     // 시간 필터(36.4e절 VC7b)는 따로 run이 본다(아래 run들은 한 프레임 참조와 대조한다).
     run->voxelSettings.temporalFilter = false;
+    // 반 해상도 추적(36.7.6절 VC8d)도 따로 run이 본다.
+    run->voxelSettings.halfResolution = false;
     RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
                          cube,
                          Span<const SceneInstance>(ContactShadowTranslucentInstances,
@@ -26121,6 +26123,17 @@ RunVoxelConeTracingScene(const char* name, graphics::Device& device, Allocator& 
                                                    ContactShadowTranslucentBackgroundCount),
                          false, false, removals, *temporal);
     CheckVoxelTemporalScene(name, *temporal, &Check);
+    // 반 해상도 추적(36.7.6절 VC8d): 화면 해상도 run의 값에서 만든 기대와 대조한다.
+    UniquePtr<ShadingModelSceneReadback> half = NewSceneReadback(allocator);
+    half->kind = ShadingModelSceneKind::VoxelConeTracing;
+    half->voxelSettings = run->voxelSettings;
+    half->voxelSettings.halfResolution = true;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube,
+                         Span<const SceneInstance>(ContactShadowTranslucentInstances,
+                                                   ContactShadowTranslucentBackgroundCount),
+                         false, false, removals, *half);
+    CheckVoxelHalfResolutionScene(name, *half, *run, &Check);
 }
 
 // 장면 G holdout 판(46.5절 HO2)을 그려 대조한다: DefaultLit 큐브에 holdout 플래그를 달고 (a) 지원

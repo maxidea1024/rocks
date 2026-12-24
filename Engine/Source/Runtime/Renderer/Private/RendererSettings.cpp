@@ -1843,6 +1843,13 @@ constinit CVar<int32> VoxelGiTemporalFilterVar =
               "the reprojected history (CRYENGINE e_svoTI_TemporalFilteringBase).")
         .Range(0, 1);
 
+// 반 해상도 화면 추적(Renderer 36.7.6절 VC8d)이다.
+constinit CVar<int32> VoxelGiHalfResolutionVar =
+    cvar::Var("render.voxel_gi.half_resolution", 1)
+        .Help("Trace the screen voxel lighting at half width and height and upsample it with depth "
+              "and normals (CRYENGINE e_svoTI_ResScaleBase 2); 0 traces every pixel.")
+        .Range(0, 1);
+
 // 시간 분할 재조명(Renderer 36.6b절 BW5b)이다. 0이면 바뀐 단계 전체를 그 프레임에 다시 주입한다.
 constinit CVar<int32> VoxelGiRelightBudgetVar =
     cvar::Var("render.voxel_gi.relight_budget", 0)
@@ -2021,6 +2028,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VoxelGiSsaoAmountVar,
         renderer_settings_detail::VoxelGiTranslucencyVolumeVar,
         renderer_settings_detail::VoxelGiTemporalFilterVar,
+        renderer_settings_detail::VoxelGiHalfResolutionVar,
         renderer_settings_detail::VoxelGiRelightBudgetVar,
         renderer_settings_detail::VoxelGiDirectionalVar,
         renderer_settings_detail::VoxelGiSunShadowMapVar,
@@ -2520,6 +2528,7 @@ VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() noexcept {
     settings.ssaoAmount = VoxelGiSsaoAmountVar.Get();
     settings.translucencyVolume = VoxelGiTranslucencyVolumeVar.Get() != 0;
     settings.temporalFilter = VoxelGiTemporalFilterVar.Get() != 0;
+    settings.halfResolution = VoxelGiHalfResolutionVar.Get() != 0;
     settings.relightBudget = static_cast<uint32>(VoxelGiRelightBudgetVar.Get());
     settings.directional = VoxelGiDirectionalVar.Get() != 0;
     settings.sunShadowMap = VoxelGiSunShadowMapVar.Get() != 0;

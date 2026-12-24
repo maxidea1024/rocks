@@ -8231,10 +8231,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         Array<uint32> voxelIndices(*allocator_);
+        Array<uint32> voxelRows(*allocator_);
         Array<InstanceBatch> voxelBatches(*allocator_);
         Array<uint32> voxelRanges(*allocator_);
-        if (auto built = BuildVoxelMaterialBatches(*renderScene, *gpuScene, voxelState,
-                                                   voxelIndices, voxelBatches, voxelRanges);
+        if (auto built =
+                BuildVoxelMaterialBatches(*renderScene, *gpuScene, voxelState, voxelIndices,
+                                          voxelRows, voxelBatches, voxelRanges);
             !built) {
             return built;
         }
@@ -8262,6 +8264,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         MeshPassParameters* voxelParameters = parameters;
         Array<DrawBatch> sliceDraws(*allocator_);
+        VoxelSlicePlan slicePlan(*allocator_);
+        Array<const DrawBatch*> batchDraws(*allocator_);
         if (!voxelIndices.IsEmpty()) {
             // R32Uint 읽기 view(InstanceIndices와 같은 형식)다.
             auto voxelIndexRead =
@@ -8295,9 +8299,54 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(updateDraws.Error());
                 }
 
+                // 겹치는 삼각형 묶음만 slice마다 고른다(36.7.2절 VC8b).
                 const VoxelPageUpdate& page = voxelState.updates[update];
+                const Span<const InstanceBatch> updateBatches =
+                    voxelBatches.View().Slice(begin, end - begin);
+                if (auto planned =
+                        BuildVoxelSlicePlan(*renderScene, renderer_->Meshes(), voxelState.settings,
+                                            page, updateBatches, voxelRows.View(), slicePlan);
+                    !planned) {
+                    return planned;
+                }
+
+                auto sliceRanges =
+                    graph.Arena().TryNewArray<RenderMeshSection>(slicePlan.ranges.Size());
+                if (!sliceRanges) {
+                    return Result<void>::Failure(sliceRanges.Error());
+                }
+
+                for (usize range = 0; range < slicePlan.ranges.Size(); ++range) {
+                    sliceRanges.Value()[range] = slicePlan.ranges[range];
+                }
+
+                // 그릴 수 없는 묶음은 updateDraws에 없다. 둘은 같은 순서이고 인스턴스 자리로 짝을
+                // 찾는다.
+                batchDraws.Clear();
+                usize nextDraw = 0;
+                for (const InstanceBatch& batch : updateBatches) {
+                    const bool drawn = nextDraw < updateDraws.Value().Size() &&
+                                       updateDraws.Value()[nextDraw].instanceOffset == batch.offset;
+                    if (auto pushed = batchDraws.TryPushBack(drawn ? &updateDraws.Value()[nextDraw]
+                                                                   : nullptr);
+                        !pushed) {
+                        return pushed;
+                    }
+
+                    nextDraw += drawn ? 1u : 0u;
+                }
+
                 for (uint32 axis = 0; axis < VoxelMaterialAxisCount; ++axis) {
                     for (uint32 slice = 0; slice < VoxelBrickSize; ++slice) {
+                        bool drawsTile = false;
+                        for (const VoxelSliceDraw& draw : slicePlan.Tile(axis, slice)) {
+                            drawsTile = drawsTile || batchDraws[draw.batch] != nullptr;
+                        }
+
+                        if (!drawsTile) {
+                            continue;
+                        }
+
                         auto block = VoxelMaterialConstantBlock(buffers, voxelBlockIndex++);
                         auto tileBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
                         const int32 tileX = static_cast<int32>(slice * VoxelBrickSize);
@@ -8336,7 +8385,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             return Result<void>::Failure(ErrorCode::InvalidArgument);
                         }
 
-                        for (DrawBatch draw : updateDraws.Value()) {
+                        for (const VoxelSliceDraw& planned : slicePlan.Tile(axis, slice)) {
+                            if (batchDraws[planned.batch] == nullptr) {
+                                continue;
+                            }
+
+                            DrawBatch draw = *batchDraws[planned.batch];
+                            draw.instanceOffset += planned.instance;
+                            draw.instanceCount = planned.instanceCount;
+                            draw.sections = sliceRanges.Value().Data() + planned.firstRange;
+                            draw.sectionCount = planned.rangeCount;
                             draw.viewport = tileViewport.Value();
                             draw.scissor = tileScissor.Value();
                             draw.bindings = tileBindings.Value();
