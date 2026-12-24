@@ -230,7 +230,7 @@ VolumetricCloudReconstructNear VolumetricCloudReconstructGatherNear(uint2 pixel,
 // min/max 판(44.5g절 VC8c — UE :395–493 CLOUD_MIN_AND_MAX_DEPTH): (휘도, 투과율), closest (휘도, 투과율), 깊이
 // (앞, 장면 = furthest, closest, furthest) km다. 새·history 깊이 가운데 하나라도 끄는 거리(cloudReconstructHistory.z)
 // 아래면 disocclusion을 보고, history를 쓴 픽셀은 closest 깊이 차가 1 km를 넘으면 새 표본이다. 그 거리 안에 물체나
-// 구름(앞 깊이)이 있으면 이웃 아홉의 요약을 쓴다(VC8c 10 — UE와 다르다): 이번에 추적한 자리가 아닌 새 표본은 평균이고,
+// 구름(이번이나 history의 앞 깊이)이 있으면 이웃 아홉의 요약을 쓴다(VC8c 10 — UE와 다르다): 이번에 추적한 자리가 아닌 새 표본은 평균이고,
 // history는 평균 ± 표준편차로 자른다. 구름 속에서는 카메라·물체가 움직이면 밝기가 프레임마다 바뀌어 네 프레임에 걸쳐 갈리는
 // history가 늦고, 새 표본만 쓰는 물체 둘레와 어긋난다. 그 밖에는 상자 제약이 없다(UE와 같다).
 void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColor, out float4 outSecondary,
@@ -282,7 +282,10 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
         gathered.lowClosest = newSecondary;
         gathered.high = newColor;
         gathered.highClosest = newSecondary;
-        const bool gather = (applyDisocclusion || newDepth.x < disableKm) && !traced;
+        // 이번 표본은 하늘인데 history에 가까운 구름이 남은 픽셀도 자른다(44.5g절 VC8c 12). 하늘의 깊이로 재투영하면
+        // 옆으로 지나간 구름이 옛 자리에 남고, 장면 깊이는 둘 다 하늘이라 위 비교로는 드러나지 않는다.
+        const bool nearCloud = newDepth.x < disableKm || historyDepthValue.x < disableKm;
+        const bool gather = (applyDisocclusion || nearCloud) && !traced;
         [branch] if (gather) {
             gathered = VolumetricCloudReconstructGatherNear(pixel, tracePixel, newDepth, newColor, newSecondary);
         }

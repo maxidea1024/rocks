@@ -8518,7 +8518,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // run마다 고른다.
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
     desc.volumetricCloud.applyFogOnAllPixel = mode == VolumetricCloudSceneMode::CloudFogAllPixel;
-    if (mode == VolumetricCloudSceneMode::CloudFogLateNoDisable) {
+    if (mode == VolumetricCloudSceneMode::CloudFogLateNoDisable ||
+        mode == VolumetricCloudSceneMode::CloudTemporalNoDisable) {
         desc.volumetricCloud.minDistanceKmToDisableDisocclusion = 0.0f;
     }
 
@@ -8856,6 +8857,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (frameIndex > 0) {
             framePacket.changes =
                 skyCapture && frameIndex == 1 ? cloudChanges : render::SceneChangeList{};
+            if (last && mode == VolumetricCloudSceneMode::CloudTemporalGone) {
+                framePacket.changes.volumetricCloudChanged = true;
+                framePacket.changes.volumetricCloud = packet.changes.volumetricCloud;
+                framePacket.changes.volumetricCloud.layerBottomAltitudeKm =
+                    VolumetricCloudSceneGoneBottomKm;
+            }
         }
 
         render::RenderGraphDesc graphDesc;
@@ -9003,7 +9010,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 out.present &&
                 ReadExported(device, handles, exported[1], texels * 8, out.cloudColor) &&
                 ReadExported(device, handles, exported[2], texels * depthBytes, out.cloudDepth) &&
-                (!out.minMax || RepackCloudDepthMinMax(out.cloudDepth, nullptr));
+                (!out.minMax || RepackCloudDepthMinMax(out.cloudDepth, &out.cloudDepthMinMax));
         }
 
         // 시간 run: 렌더러가 history로 export한 마지막 재구성 결과를 읽는다(렌더러 소유 handle).
@@ -23396,7 +23403,7 @@ RunVolumetricCloudRealTimeCaptureScenes(const VolumetricCloudSceneTarget& target
 }
 
 // 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3)과 장면 CS(구름 그림자 — 44.5d절 VC4)를 그려
-// 대조한다: 구름 run 넷, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 반투명 안개 run 셋, 대기 run
+// 대조한다: 구름 run 여섯, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 반투명 안개 run 셋, 대기 run
 // 셋이다.
 // readback(view·대기 값을 담아 크다) 배열은 이 함수 frame에만 있다(부르는 쪽 frame에 남지 않게
 // ROCKS_NOINLINE).
@@ -23411,10 +23418,13 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
         device, allocator, handles, engineShaders, projectShaders, slots, content, cube, removals};
     VolumetricCloudSceneReadback cloudRuns[] = {
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
     const VolumetricCloudSceneMode cloudModes[] = {
         VolumetricCloudSceneMode::NoCloud, VolumetricCloudSceneMode::Cloud,
-        VolumetricCloudSceneMode::CloudTilted, VolumetricCloudSceneMode::CloudTemporal};
+        VolumetricCloudSceneMode::CloudTilted, VolumetricCloudSceneMode::CloudTemporal,
+        VolumetricCloudSceneMode::CloudTemporalNoDisable,
+        VolumetricCloudSceneMode::CloudTemporalGone};
     static_assert(sizeof(cloudModes) / sizeof(cloudModes[0]) == VolumetricCloudSceneRunCount);
     RunVolumetricCloudSceneModes(target, cloudModes, cloudRuns);
 

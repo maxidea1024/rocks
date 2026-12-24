@@ -22,7 +22,10 @@
 // 추적)이고, 시간 run(44.5c절 VC3)은 Mode 0으로 정지 카메라 프레임 다섯을 그린다.
 namespace sandbox {
 
-inline constexpr rocks::uint32 VolumetricCloudSceneRunCount = 4;
+inline constexpr rocks::uint32 VolumetricCloudSceneRunCount = 6;
+// CloudTemporalGone run이 마지막 프레임에 구름 층을 옮기는 고도(km)다: 추적 시작 최대 거리(350 km)
+// 너머라 추적한 텍셀에 구름이 없다.
+inline constexpr float VolumetricCloudSceneGoneBottomKm = 2000.0f;
 // 시간 run의 프레임 수(첫 프레임은 cut — 2 × 2 오프셋 넷을 한 바퀴 돌고 하나 더)다.
 inline constexpr rocks::uint32 VolumetricCloudSceneTemporalFrames = 5;
 
@@ -33,6 +36,12 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     Cloud,
     CloudTilted,
     CloudTemporal,
+    // 시간 run에 disocclusion을 끄는 거리 0이다(44.5g절 VC8c 10 — 가까운 구름의 history를 자르지
+    // 않아 재구성 텍셀이 추적 값 그대로다).
+    CloudTemporalNoDisable,
+    // 시간 run의 마지막 프레임에 구름을 없앤다(44.5g절 VC8c 12 — 가까운 구름이 지나간 하늘에 history가
+    // 남지 않는다).
+    CloudTemporalGone,
     // 장면 CS(구름 그림자 맵 — 44.5d절 VC4a): 위를 보는 카메라에 해가 그림자 맵을 만든다. 기운 해
     // (전체 해상도 추적), 바로 위 해(1/2 추적 — 시간 필터 가중 0.5, 프레임 넷), 기운 해와 반공간
     // 머티리얼(M_VolumeHalfSpace — world X ≥ 0만 매질), 그리고 맵을 만들지 않는 두 run(바로 위 해가
@@ -472,14 +481,14 @@ VolumetricCloudSceneOrthoReference(VolumetricCloudSceneMode mode, const rocks::V
 struct VolumetricCloudSceneReadback {
     explicit VolumetricCloudSceneReadback(rocks::Allocator& allocator) noexcept
         : color(allocator), cloudColor(allocator), cloudDepth(allocator),
-          reconstructColor(allocator), reconstructDepth(allocator), reconstructSecondary(allocator),
-          reconstructDepthMinMax(allocator), cloudOnTranslucentColor(allocator),
-          shadowTraced(allocator), shadowMap(allocator), skyViewLut(allocator),
-          skyAerialPerspective(allocator), skyCaptureClear(allocator), skyCaptureClouded(allocator),
-          skyAoTraced(allocator), skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator),
-          localFogVolumes(allocator), captureFaces(allocator), captureViews(allocator),
-          captureAerialPerspective(allocator), captureCloudColor(allocator),
-          captureCloudDepth(allocator) {
+          cloudDepthMinMax(allocator), reconstructColor(allocator), reconstructDepth(allocator),
+          reconstructSecondary(allocator), reconstructDepthMinMax(allocator),
+          cloudOnTranslucentColor(allocator), shadowTraced(allocator), shadowMap(allocator),
+          skyViewLut(allocator), skyAerialPerspective(allocator), skyCaptureClear(allocator),
+          skyCaptureClouded(allocator), skyAoTraced(allocator), skyAoMap(allocator),
+          skyAerialPerspectiveSeparated(allocator), localFogVolumes(allocator),
+          captureFaces(allocator), captureViews(allocator), captureAerialPerspective(allocator),
+          captureCloudColor(allocator), captureCloudDepth(allocator) {
     }
 
     bool present = false;
@@ -494,6 +503,8 @@ struct VolumetricCloudSceneReadback {
     rocks::Array<rocks::uint8> color;
     rocks::Array<rocks::uint8> cloudColor;
     rocks::Array<rocks::uint8> cloudDepth;
+    // 추적 깊이 넷 그대로다(min/max 갈래만 — 순서는 reconstructDepthMinMax와 같다).
+    rocks::Array<rocks::uint8> cloudDepthMinMax;
     rocks::Array<rocks::uint8> reconstructColor;
     rocks::Array<rocks::uint8> reconstructDepth;
     // min/max 갈래(44.5g절 VC8c)인가(렌더러 history 표지)와 기대하는가(재구성 run ∧ OpenGL 아닌
@@ -645,10 +656,11 @@ CompareVolumetricCloudSceneOpaqueGrid(const VolumetricCloudSceneReadback& run, b
 // 참조(EvaluateVolumetricCloudLayerReference)와 같다, (2) 하늘 픽셀의 합성 결과가 추적 휘도와
 // 같다(배경 0), (3) 상자 픽셀은 구름 없는 run과 같다(깊이 시험), (4) 구름 없는 run의 하늘은 0이다,
 // (5) 상자 경계 띠에서 상자 픽셀은 그대로이고 하늘 픽셀은 이웃 하늘 텍셀 휘도다(깊이 가중 업샘플),
-// (6) 기운 run의 격자 텍셀이 회전 기저·FOV로 따로 만든 광선의 CPU 참조와 같다, (7) 시간 run의
-// 마지막 재구성 텍셀이 그 자리를 마지막으로 추적한 프레임의 광선·파란 잡음 jitter로 계산한 CPU
-// 참조와 같고 합성 하늘이 재구성 휘도다. 모든 추적 대조는 셰이더와 같은 파란 잡음 jitter(CPU
-// 테이블)를 쓴다.
+// (6) 기운 run의 격자 텍셀이 회전 기저·FOV로 따로 만든 광선의 CPU 참조와 같다, (7) 끄는 거리 0인
+// 시간 run의 마지막 재구성 텍셀이 그 자리를 마지막으로 추적한 프레임의 광선·파란 잡음 jitter로
+// 계산한 CPU 참조와 같다, (8) 기본 시간 run은 그 값을 이웃 추적 텍셀의 평균 ± 표준편차(CPU
+// 복제)로 자른 값이고 합성 하늘이 재구성 휘도다. 모든 추적 대조는 셰이더와 같은 파란 잡음
+// jitter(CPU 테이블)를 쓴다.
 void CheckVolumetricCloudScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
