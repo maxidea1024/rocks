@@ -1,6 +1,7 @@
 #include "../AbilityInstance.h"
 #include "AbilityObjectRecord.h"
 #include "AbilityScriptValues.h"
+#include "FindAbilityWorldSystem.h"
 
 #include <Abilities/Script/AbilityEffectSpecObject.generated.h>
 #include <Abilities/Script/AbilityScriptObject.generated.h>
@@ -9,7 +10,6 @@
 #include <Abilities/Script/AbilityWorldSystem.h>
 #include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
-#include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <Tags/TagValues.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/World.h>
@@ -84,10 +84,7 @@ AbilityScriptValues::Make(World& world, AbilityEffectSpec&& spec,
 Result<void> AbilityScriptValues::Keep(const SharedPtr<AbilityObjectRecord>& record,
                                        ObjectHandle owner) noexcept {
     World& world = record->world;
-    ScriptWorldSubsystem* const scripts = world.GetSubsystem<ScriptWorldSubsystem>();
-    const ObjectHandle system = scripts != nullptr
-                                    ? scripts->FindOrCreateSystem(TypeIdOf<AbilityWorldSystem>())
-                                    : ObjectHandle{};
+    const ObjectHandle system = FindAbilityWorldSystem(world);
     if (system.IsNull()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }

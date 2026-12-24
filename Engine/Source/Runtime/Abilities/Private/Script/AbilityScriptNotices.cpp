@@ -123,7 +123,12 @@ void AbilityScriptNotices::Send(AbilitySystemComponent& component,
         return;
     }
 
-    AbilityEffectNotice notice(component.GetWorld().Objects().ObjectAllocator());
+    target.Broadcast(NoticeContext(component), Make(component.GetWorld(), event));
+}
+
+AbilityEffectNotice AbilityScriptNotices::Make(World& world,
+                                               const AbilityEffectEvent& event) noexcept {
+    AbilityEffectNotice notice(world.Objects().ObjectAllocator());
     notice.kind = event.kind;
     notice.effect = event.effect;
     notice.effectAsset.asset = event.data.asset;
@@ -135,7 +140,40 @@ void AbilityScriptNotices::Send(AbilitySystemComponent& component,
     notice.stacks = event.stacks;
     notice.inhibited = event.inhibited;
     notice.removal = event.removal;
-    target.Broadcast(NoticeContext(component), notice);
+    return notice;
+}
+
+AbilityUse AbilityScriptNotices::Make(World& world, const AbilityEvent& event) noexcept {
+    AbilityUse use(world.Objects().ObjectAllocator());
+    use.ability = event.ability;
+    use.definition.asset = event.definition;
+    use.cancelled = event.cancelled;
+    return use;
+}
+
+AbilityEffectNotice AbilityScriptNotices::Copy(World& world,
+                                               const AbilityEffectNotice& notice) noexcept {
+    AbilityEffectNotice copy(world.Objects().ObjectAllocator());
+    copy.kind = notice.kind;
+    copy.effect = notice.effect;
+    copy.effectAsset.asset = notice.effectAsset.asset;
+    copy.target = notice.target;
+    copy.instigator = notice.instigator;
+    copy.causer = notice.causer;
+    copy.level = notice.level;
+    copy.oldStacks = notice.oldStacks;
+    copy.stacks = notice.stacks;
+    copy.inhibited = notice.inhibited;
+    copy.removal = notice.removal;
+    return copy;
+}
+
+AbilityUse AbilityScriptNotices::Copy(World& world, const AbilityUse& use) noexcept {
+    AbilityUse copy(world.Objects().ObjectAllocator());
+    copy.ability = use.ability;
+    copy.definition.asset = use.definition.asset;
+    copy.cancelled = use.cancelled;
+    return copy;
 }
 
 } // namespace rocks::detail

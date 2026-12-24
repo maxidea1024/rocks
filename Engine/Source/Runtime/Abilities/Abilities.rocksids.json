@@ -983,6 +983,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityUse::ability",
+      "id": "d76e639e68994f66b20ef8de57e7460c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityUse::cancelled",
+      "id": "0c8a0ef387b84521884d0a77f32d5f80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityUse::definition",
+      "id": "75366e66910a4c1d8d37331a93261d63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityWait::finished",
+      "id": "ec90ec3147834e49ab1217ce0bbd2bd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityWait::next",
+      "id": "2d228154243c4452a8f5eeabf445029c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeChange::now",
+      "id": "898decd4de1848de96d2c6072b4b5b8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeChange::old",
+      "id": "ddf728b314f54391ac3cd12275d6aa4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AttributeInitial::attribute",
       "id": "a999f832066a49bea7f806422ea87810",
       "aliases": [],
@@ -1592,6 +1641,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MovementModeChange::now",
+      "id": "2ea908c5b4d54ffc8f172abf5793e6d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MovementModeChange::nowCustom",
+      "id": "c1cb14249ab34f508686b8cd6ae82b70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MovementModeChange::previous",
+      "id": "b5b5ab53685c4862b6fdd8b14792c751",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MovementModeChange::previousCustom",
+      "id": "47bb50c94218442888791ebdc5977d37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RepeatStep::index",
+      "id": "86efd21818504dd38d3fba66dfea20b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RepeatStep::isLast",
+      "id": "b246a233f56d4b5e94e8a75d3156c51f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StartingAbility::ability",
       "id": "9b7cc56d72e745acb817766353e36480",
       "aliases": [],
@@ -2040,8 +2131,22 @@
     },
     {
       "kind": "function",
+      "name": "rocks::Ability::ScriptMoveToLocation",
+      "id": "7c80469a1ad14efa90f68b344a917f68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::Ability::ScriptOwnerActor",
       "id": "295623464e3d452da6634ee67b43d1ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptRepeat",
+      "id": "3f800bf5c2cb4fbbb670c12638efd7b8",
       "aliases": [],
       "retired": false
     },
@@ -2070,6 +2175,251 @@
       "kind": "function",
       "name": "rocks::Ability::ScriptSpawnActor",
       "id": "48dcf444940e4a3bba48a162003ec1d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptStartState",
+      "id": "a4c0db78a5cc492f852a528da91fef93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitAbilityCommitted",
+      "id": "3a427fdd779e47268288326a78ee7a9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitAbilityEnded",
+      "id": "74a6c01e51834696bf3218d7ece3c1cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitAbilityStarted",
+      "id": "efaa3dcbff4c44099197179f359d4124",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitAttribute",
+      "id": "961e74fa413b44f88a382da4653f49df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitAttributeChange",
+      "id": "f6a7c6387ab44069933cbd00d354bc8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitAttributeRatio",
+      "id": "a9102ef9bac142ecb7407a610e568fd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitCancel",
+      "id": "65edfffb6ec142158479561fcac4552b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitConfirm",
+      "id": "a6451cde4d94446c9395fbb8d58660fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitDelay",
+      "id": "ff1ebe8e785f40bda620601151d4ded7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitEffectBlocked",
+      "id": "0e855721b1514c6fad1689bb544ddc25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitEffectGiven",
+      "id": "cb1ef63c3a4545b3af15d4dcd5364518",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitEffectReceived",
+      "id": "ed4c98860be448d08cfb8bec1dcf467b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitEffectRemoved",
+      "id": "9b213f3eeb814951ae62c336e9ec95f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitEffectStacks",
+      "id": "5bff50e83f4c4a00809d8baae9727650",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitEvent",
+      "id": "cfd14a5b8aa14e72b4e8658b5f5984bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitHit",
+      "id": "93b4801ad91a4c19a0a1f56171c3f52a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitInputHeld",
+      "id": "ce05160442f34f84968bf3f24b40e9e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitInputPress",
+      "id": "2838eea4cf214380b9c7ca0f48347554",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitInputRelease",
+      "id": "60f4216a074e4e4f95b75a07eaa3c6b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitMovementMode",
+      "id": "ebc7f8129dc0422f8bfcfb0b86620a82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitMovementModeChange",
+      "id": "6e42e2223781421ea645c6b73898b282",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitOverlapBegin",
+      "id": "795e59c1aedb42b3bdb678ec132d8e53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitOverlapEnd",
+      "id": "bde7c2bdc9334241bd1ae1571678ab7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitTagAdded",
+      "id": "c96258af795e4fd9b7981d5d0df6cad9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitTagCount",
+      "id": "bc35153279c4499cac8b6b7eed04bbdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitTagRemoved",
+      "id": "0d2cf409416a4b30940262a6388d4894",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitTagsFail",
+      "id": "83d79ceb1d5e4f0897fe4d308488675c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitTagsMatch",
+      "id": "c7d556f0d31347da97a5c7f5886e475d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitVelocity",
+      "id": "d567b0c92e8645b09818aed26c347da3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityAttributeWait::Now",
+      "id": "4cfb0d23e84045039e9649ec2084fd89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityAttributeWait::Old",
+      "id": "938f1297ebd84f599ec699739ce3f5ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityAttributeWait::TakeChanges",
+      "id": "99d4732d7a5848be80ee6042e9ff39e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityConfirmWait::Answer",
+      "id": "033374629ec846ed9820fb02b8362774",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityEffectRemovedWait::Removal",
+      "id": "c0322fe2532943e3950c7d068458f455",
       "aliases": [],
       "retired": false
     },
@@ -2236,6 +2586,62 @@
     },
     {
       "kind": "function",
+      "name": "rocks::AbilityEffectWait::Notice",
+      "id": "10a2dbbaf3da4eb49a4645e719f7cc81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityEffectWait::TakeNotices",
+      "id": "307248d66c404027a0298fad14e637bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityEventWait::LastEvent",
+      "id": "b69af57a3071404892e2f4e063f03426",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityEventWait::TakeEvents",
+      "id": "113f524f478a456495b6f5ece3fe70ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityInputWait::Seconds",
+      "id": "aeceb94fcf324d5e9f047e7a86e2ebfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityMoveWait::HasArrived",
+      "id": "9a262ee8f92d47598f0feca40df34161",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityMovementWait::Change",
+      "id": "b74eede470bb42b38e8b534c37bf9735",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityMovementWait::TakeChanges",
+      "id": "4eb30c49692d4984a6c4748817378267",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::AbilityPreload::IsFinished",
       "id": "35736143e04449a5807e84bd95204c9c",
       "aliases": [],
@@ -2257,6 +2663,27 @@
     },
     {
       "kind": "function",
+      "name": "rocks::AbilityRepeatWait::Index",
+      "id": "8964f7cc4969427b91bc242cd32d3043",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityRepeatWait::IsLast",
+      "id": "a1e9edb8a6cf4902b01fd70cc29b821d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityRepeatWait::TakeSteps",
+      "id": "7b8fb40dc12b49d2b28e92f932a491b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::AbilityScriptObject::IsUsable",
       "id": "429dab680f5746759ab768545b49bbae",
       "aliases": [],
@@ -2266,6 +2693,13 @@
       "kind": "function",
       "name": "rocks::AbilityScriptObject::KeepWith",
       "id": "22751b1327d0481398723254a8844bf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityStateWait::Reason",
+      "id": "02199a29d142470e8ee6fa753cabd83c",
       "aliases": [],
       "retired": false
     },
@@ -2887,6 +3321,20 @@
     },
     {
       "kind": "function",
+      "name": "rocks::AbilityTagCountWait::Count",
+      "id": "4b9ca8181daf47ceb462c500a8d925d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityTagCountWait::TakeCounts",
+      "id": "1ee86d3d1870470eb092e431e0f36422",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::AbilityTargets::ActorsAt",
       "id": "26772d941a1241cf87ce26369bcf5e26",
       "aliases": [],
@@ -2959,6 +3407,62 @@
       "kind": "function",
       "name": "rocks::AbilityTargets::OriginAt",
       "id": "7204b6429b6148c080620a40531b0991",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityTouchWait::Hit",
+      "id": "eaf9b88bc74e462fb1748a5d422dee31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityTouchWait::TakeHits",
+      "id": "41497d835fe94aad99461a6fda71ec73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityUseWait::TakeUses",
+      "id": "b227195607e44194b42619dc99867ca7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityUseWait::Use",
+      "id": "31f76c6dcf2142558e2e342ab2643361",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityWait::Cancel",
+      "id": "bf72861f905b42858bd7fffbb30b7a15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityWait::IsFinished",
+      "id": "ad89ae68854943d49df84f1133a30204",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityWait::TakeCount",
+      "id": "cd78230c2e7947138b8045437e69c0ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityWait::WasCancelled",
+      "id": "8381460b24c7435180d9b67a6e7540d7",
       "aliases": [],
       "retired": false
     },
@@ -3104,6 +3608,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AbilityAttributeWait",
+      "id": "7c97eaa0d9764e0391f5b05ab8954abc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityConfirmWait",
+      "id": "b509e9fd42b24339948acf362dddd731",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AbilityCooldownTime",
       "id": "1e12273da5d94f07bcb94036157a76be",
       "aliases": [],
@@ -3188,8 +3706,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AbilityEffectRemovedWait",
+      "id": "5578450a792546758fbe754a1a1007bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AbilityEffectSpecObject",
       "id": "44ea5bca89884befabee199069bcfb60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityEffectWait",
+      "id": "6c4753c656b944eb9faeaf8f010fc794",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityEventWait",
+      "id": "9cb3f350591146ca9d6d1ca9ceb3e896",
       "aliases": [],
       "retired": false
     },
@@ -3237,6 +3776,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AbilityInputWait",
+      "id": "45c2e90c2096423daa73931bbbe80b81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AbilityInstancing",
       "id": "54b85cd98cca48498ebcd968b5141e3b",
       "aliases": [],
@@ -3244,8 +3790,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AbilityMoveWait",
+      "id": "6e69044d2b894ac08f8e88408518af88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityMovementWait",
+      "id": "8d494c48f5834aec96edea3323298b99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AbilityPreload",
       "id": "415a95c4761a443789b832ebe2e0737e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityRepeatWait",
+      "id": "25b0463efcb648ccb6d801a589a4e21e",
       "aliases": [],
       "retired": false
     },
@@ -3286,8 +3853,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AbilityStateEnd",
+      "id": "b556459582b84307be77122153487857",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityStateWait",
+      "id": "1965a3a2b10c4741b9ec296a66222260",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AbilitySystemComponent",
       "id": "7068fda902a0455a97f44dfecfad9277",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTagCountWait",
+      "id": "9ad6f45bece448058cc81830b66566a9",
       "aliases": [],
       "retired": false
     },
@@ -3342,6 +3930,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AbilityTouchWait",
+      "id": "e8ee1b7d7342436c9e10e126c43c78ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AbilityTrigger",
       "id": "e5c8c58540a44a1286673976917a6c88",
       "aliases": [],
@@ -3351,6 +3946,27 @@
       "kind": "type",
       "name": "rocks::AbilityTriggerKind",
       "id": "b30f99b7f6194469ae779669d50778d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityUse",
+      "id": "bdd4f107de77420c86388788670723b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityUseWait",
+      "id": "419c6873210b48bd88f0f58e2f3adcc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityWait",
+      "id": "6304fc3cf25145eebe447fbda1772580",
       "aliases": [],
       "retired": false
     },
@@ -3372,6 +3988,20 @@
       "kind": "type",
       "name": "rocks::AttributeCaptureValue",
       "id": "f2cc65a1a6854c94b637b6f3e98f0024",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeChange",
+      "id": "73933d65903d4f90914fcb917cfdcf31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeComparison",
+      "id": "0fc0b97cb521419d9d5eaf95add57ece",
       "aliases": [],
       "retired": false
     },
@@ -3442,6 +4072,13 @@
       "kind": "type",
       "name": "rocks::CallerMagnitude",
       "id": "5226f55c9a714e50b06c5f653eadd627",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConfirmAnswer",
+      "id": "d6611cc8a587463faa968aaf61d04c2c",
       "aliases": [],
       "retired": false
     },
@@ -3687,6 +4324,20 @@
       "kind": "type",
       "name": "rocks::MagnitudeCalculation",
       "id": "117aae141ba34359a8e300b488d2652e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MovementModeChange",
+      "id": "18d6e11a3d414dbca446dfbe8d2d4699",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RepeatStep",
+      "id": "fad3c1b0b7d74736ac7103ccfb63be5e",
       "aliases": [],
       "retired": false
     },

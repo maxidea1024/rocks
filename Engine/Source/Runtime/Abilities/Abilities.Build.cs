@@ -13,14 +13,15 @@ public sealed class Abilities : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // AssetRuntime, Curves, CurveAssets: effects are assets and their numbers can follow a curve table row (section 3.2).
+    // Gameplay: the movement modes an ability waits for (section 7.2). The module also uses the player state that owns the ability
+    // system of a pawn (section 2.7) and the input component the abilities listen to (section 6.7).
     // GameplayTasks: the component runs ability tasks (UE UAbilitySystemComponent derives from UGameplayTasksComponent).
     // InputActions: AbilityInputMap pairs input actions with ability input tags (section 6.7).
     // ScriptWorld: the base of the World object that Sparks calls and the hit struct it uses (section 9.3).
-    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Curves", "CurveAssets", "Tags", "World", "GameplayTasks", "InputActions", "ScriptWorld"];
+    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Curves", "CurveAssets", "Tags", "World", "Gameplay", "GameplayTasks", "InputActions", "ScriptWorld"];
 
     // EngineAssets: the asset manager the effects are read with (section 3.4).
-    // Gameplay: the player state that owns the ability system of a pawn (section 2.7) and the input component the abilities listen to (section 6.7).
     // PropertyBinding: writes the parameters of an ability definition into the ability object (section 6.1).
     // WorldIntegration: the mesh components a placement preview copies (section 7.4).
-    protected override string[] PrivateDependencies => ["EngineAssets", "Gameplay", "PropertyBinding", "WorldIntegration"];
+    protected override string[] PrivateDependencies => ["EngineAssets", "PropertyBinding", "WorldIntegration"];
 }

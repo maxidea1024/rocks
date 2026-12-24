@@ -24,6 +24,7 @@ namespace rocks::detail {
 class AbilityList;
 struct AbilityGrant;
 struct AbilityObjectRecord;
+struct AbilityWaitRecord;
 
 // 능력 객체 하나의 상태다. AbilityGrant가 쥐고, 객체는 약하게 가리킨다.
 struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
@@ -40,7 +41,7 @@ struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
     AbilityInstance(Allocator& allocator, AbilityList& owner, AbilityGrant& given,
                     ObjectHandle ability) noexcept
         : list(owner), grant(&given), object(ability), tasks(allocator), signals(allocator),
-          scriptObjects(allocator) {
+          scriptObjects(allocator), scriptWaits(allocator) {
     }
 
     bool IsActive() const noexcept {
@@ -85,6 +86,8 @@ struct AbilityInstance : EnableSharedFromThis<AbilityInstance> {
     AbilityActivationReasons* reasons = nullptr;
     // 이번 시작이 스크립트에 만들어 준 값이다. commits가 참인 동안만 있다.
     Array<SharedPtr<AbilityObjectRecord>> scriptObjects;
+    // 스크립트가 기다리는, 아직 끝나지 않은 것이다. tasks의 것보다 오래 남지 않는다.
+    Array<SharedPtr<AbilityWaitRecord>> scriptWaits;
     // ReceivePrepareCost와 ReceivePrepareCooldown에 빌려 주는 객체다. 처음 부를 때 만든다.
     RootRef<AbilityEffectSpecObject> priceObject;
 };

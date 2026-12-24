@@ -6,8 +6,6 @@
 #include <Abilities/AbilitySystemComponent.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
-#include <Tags/TagQueryBuilder.h>
-#include <Tags/TagRequirements.h>
 
 namespace rocks {
 
@@ -17,75 +15,6 @@ using EffectValues = detail::AbilityScriptValues;
 
 constexpr detail::AbilityScriptCall EffectCall(StringView function) noexcept {
     return detail::AbilitySystemScript::Call(function);
-}
-
-// chosen 가운데 하나라도 가졌으면 맞는 조건이다. 비면 out은 그대로다.
-Result<void> ReadAnyTags(const tags::TagSet& chosen, Allocator& allocator,
-                         tags::ResolvedTagRequirements& out) noexcept {
-    if (chosen.tags.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    tags::TagRequirements requirements(allocator);
-    if (auto made = tags::TryMakeTagQuery(tags::TagQueryExpressionType::AnyTagsMatch,
-                                          chosen.tags.View(), requirements.query);
-        !made) {
-        return made;
-    }
-
-    const auto unknown = out.Read(requirements);
-    if (!unknown) {
-        return Result<void>::Failure(unknown.Error());
-    }
-
-    return unknown.Value() == 0 ? Result<void>::Success()
-                                : Result<void>::Failure(ErrorCode::InvalidArgument);
-}
-
-Result<AbilityEffectQuery> ReadEffectQuery(const AbilitySystemComponent& component,
-                                           const AbilityScriptEffectQuery& query) noexcept {
-    using Read = Result<AbilityEffectQuery>;
-    auto made = component.MakeEffectQuery();
-    if (!made) {
-        return made;
-    }
-
-    // 패키지 안의 하위 객체는 효과가 아니다.
-    if (!query.effectAsset.objectPath.IsEmpty()) {
-        return Read::Failure(ErrorCode::InvalidArgument);
-    }
-
-    World& world = component.GetWorld();
-    Allocator& allocator = world.Objects().ObjectAllocator();
-    AbilityEffectQuery& read = made.Value();
-    struct TagSlot {
-        const tags::TagSet& from;
-        tags::ResolvedTagRequirements& to;
-    };
-
-    const TagSlot slots[] = {{query.owningTags, read.owningTags},
-                             {query.assetTags, read.assetTags},
-                             {query.sourceTags, read.sourceTags}};
-    for (const TagSlot& slot : slots) {
-        if (auto copied = ReadAnyTags(slot.from, allocator, slot.to); !copied) {
-            return Read::Failure(copied.Error());
-        }
-    }
-
-    if (!query.attribute.IsNull()) {
-        const auto key = detail::AbilitySystemScript::Key(world, query.attribute);
-        if (!key) {
-            return Read::Failure(key.Error());
-        }
-
-        read.attribute = key.Value();
-    }
-
-    read.effect = query.effectAsset.asset;
-    read.instigator = query.instigator.Handle();
-    read.sourceObject = query.sourceObject.Handle();
-    read.all = query.matchAll;
-    return made;
 }
 
 AbilityCueParameters ReadCue(const AbilityScriptCue& cue) noexcept {
@@ -137,7 +66,7 @@ bool AbilitySystemComponent::ScriptRemoveEffectStacks(const AbilityEffectHandle&
 }
 
 int32 AbilitySystemComponent::ScriptRemoveEffects(const AbilityScriptEffectQuery& query) noexcept {
-    const auto read = ReadEffectQuery(*this, query);
+    const auto read = detail::AbilitySystemScript::EffectQuery(*this, query);
     return EffectCall("RemoveEffects")
         .Count(read ? RemoveEffects(read.Value()) : Result<uint32>::Failure(read.Error()));
 }
@@ -159,7 +88,7 @@ Array<AbilityEffectHandle> AbilitySystemComponent::ScriptActiveEffects() const n
 Array<AbilityEffectHandle> AbilitySystemComponent::ScriptActiveEffectsMatching(
     const AbilityScriptEffectQuery& query) const noexcept {
     Array<AbilityEffectHandle> found(*allocator_);
-    const auto read = ReadEffectQuery(*this, query);
+    const auto read = detail::AbilitySystemScript::EffectQuery(*this, query);
     (void)EffectCall("ActiveEffectsMatching")
         .Check(read ? ActiveEffects(read.Value(), found) : Result<void>::Failure(read.Error()));
     return found;

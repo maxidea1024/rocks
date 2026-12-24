@@ -13,7 +13,11 @@
 #include <World/World.h>
 
 // Sparks로 만든 능력을 시험하는 환경이다(Docs/Design/Abilities 9장, 11.4절).
-namespace rocks::ability_test {
+namespace rocks {
+
+class AssetManager;
+
+namespace ability_test {
 
 using test::script_runtime::NamedProgram;
 
@@ -28,7 +32,7 @@ struct AbilityScripts {
     AbilityScripts(const AbilityScripts&) = delete;
     AbilityScripts& operator=(const AbilityScripts&) = delete;
 
-    // World가 바깥 계층에서 session을 찾는 길이다.
+    // World가 바깥 계층에서 session과 assetManager를 찾는 길이다.
     OuterSubsystemLookup Outer() const noexcept;
 
     // 스크립트를 쓰는 World가 더 만들 Subsystem이다.
@@ -65,6 +69,8 @@ struct AbilityScripts {
     ScriptSession session;
     // 에디터처럼 정의를 검사하고 사본을 만들 때 스크립트 클래스를 찾는 곳이다.
     ScriptSession assetSession;
+    // 스크립트가 에셋을 찾을 곳이다. World보다 오래 산다. null이면 없다.
+    AssetManager* assetManager = nullptr;
     // 프로그램을 붙인 곳과 붙인 모듈이다. 모듈은 compiled가 갖는다.
     AbilityScene* attached = nullptr;
     const sparks::BytecodeModule* loaded = nullptr;
@@ -116,4 +122,5 @@ private:
     bool Attach() noexcept;
 };
 
-} // namespace rocks::ability_test
+} // namespace ability_test
+} // namespace rocks

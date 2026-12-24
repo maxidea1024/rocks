@@ -268,6 +268,69 @@ StringView AbilityScriptSchema() noexcept {
   { "name": "IsSameEffect", "id": @{AbilityWorldSystem:IsSameEffect}, "parameters": [ { "name": "left", "type": "AbilityEffectHandle" }, { "name": "right", "type": "AbilityEffectHandle" } ], "returns": "bool", "pure": true },
   { "name": "IsAbilitySet", "id": @{AbilityWorldSystem:IsAbilitySet}, "parameters": [ { "name": "ability", "type": "AbilityHandle" } ], "returns": "bool", "pure": true },
   { "name": "IsEffectSet", "id": @{AbilityWorldSystem:IsEffectSet}, "parameters": [ { "name": "effect", "type": "AbilityEffectHandle" } ], "returns": "bool", "pure": true } ] },
+{ "name": "MovementMode", "id": @{MovementMode}, "kind": "enum", "cases": [ "None", "Walking", "NavWalking", "Falling", "Swimming", "Flying", "Custom" ] },
+{ "name": "ConfirmAnswer", "id": @{ConfirmAnswer}, "kind": "enum", "cases": [ "Confirmed", "Cancelled" ] },
+{ "name": "AbilityStateEnd", "id": @{AbilityStateEnd}, "kind": "enum", "cases": [ "Ended", "Interrupted" ] },
+{ "name": "AttributeComparison", "id": @{AttributeComparison}, "kind": "enum", "cases": [ "Less", "LessOrEqual", "Greater", "GreaterOrEqual", "Equal", "NotEqual" ] },
+{ "name": "RepeatStep", "id": @{RepeatStep}, "kind": "struct", "constructible": false, "fields": [
+  { "name": "Index", "id": @{RepeatStep.index}, "type": "uint32", "access": "read" },
+  { "name": "IsLast", "id": @{RepeatStep.isLast}, "type": "bool", "access": "read" } ] },
+{ "name": "AttributeChange", "id": @{AttributeChange}, "kind": "struct", "constructible": false, "fields": [
+  { "name": "Old", "id": @{AttributeChange.old}, "type": "float32", "access": "read" },
+  { "name": "Now", "id": @{AttributeChange.now}, "type": "float32", "access": "read" } ] },
+{ "name": "MovementModeChange", "id": @{MovementModeChange}, "kind": "struct", "constructible": false, "fields": [
+  { "name": "Previous", "id": @{MovementModeChange.previous}, "type": "MovementMode", "access": "read" },
+  { "name": "Now", "id": @{MovementModeChange.now}, "type": "MovementMode", "access": "read" },
+  { "name": "PreviousCustom", "id": @{MovementModeChange.previousCustom}, "type": "uint8", "access": "read" },
+  { "name": "NowCustom", "id": @{MovementModeChange.nowCustom}, "type": "uint8", "access": "read" } ] },
+{ "name": "AbilityUse", "id": @{AbilityUse}, "kind": "struct", "constructible": false, "fields": [
+  { "name": "Ability", "id": @{AbilityUse.ability}, "type": "AbilityHandle", "access": "read" },
+  { "name": "Definition", "id": @{AbilityUse.definition}, "type": "Soft<AbilityDefinition>?", "access": "read" },
+  { "name": "Cancelled", "id": @{AbilityUse.cancelled}, "type": "bool", "access": "read" } ] },
+{ "name": "CurveAsset", "id": @{CurveAsset}, "kind": "asset" },
+{ "name": "AbilityWait", "id": @{AbilityWait}, "kind": "object", "functions": [
+  { "name": "IsFinished", "id": @{AbilityWait:IsFinished}, "returns": "bool", "pure": true },
+  { "name": "WasCancelled", "id": @{AbilityWait:WasCancelled}, "returns": "bool", "pure": true },
+  { "name": "Cancel", "id": @{AbilityWait:Cancel} },
+  { "name": "TakeCount", "id": @{AbilityWait:TakeCount}, "returns": "int32" } ], "events": [
+  { "name": "Next", "id": @{AbilityWait.next} },
+  { "name": "Finished", "id": @{AbilityWait.finished} } ] },
+{ "name": "AbilityRepeatWait", "id": @{AbilityRepeatWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Index", "id": @{AbilityRepeatWait:Index}, "returns": "int32", "pure": true },
+  { "name": "IsLast", "id": @{AbilityRepeatWait:IsLast}, "returns": "bool", "pure": true },
+  { "name": "TakeSteps", "id": @{AbilityRepeatWait:TakeSteps}, "returns": "Array<RepeatStep>" } ] },
+{ "name": "AbilityEventWait", "id": @{AbilityEventWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Event", "id": @{AbilityEventWait:LastEvent}, "returns": "AbilityScriptEvent" },
+  { "name": "TakeEvents", "id": @{AbilityEventWait:TakeEvents}, "returns": "Array<AbilityScriptEvent>" } ] },
+{ "name": "AbilityTagCountWait", "id": @{AbilityTagCountWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Count", "id": @{AbilityTagCountWait:Count}, "returns": "int32", "pure": true },
+  { "name": "TakeCounts", "id": @{AbilityTagCountWait:TakeCounts}, "returns": "Array<int32>" } ] },
+{ "name": "AbilityAttributeWait", "id": @{AbilityAttributeWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Old", "id": @{AbilityAttributeWait:Old}, "returns": "float32", "pure": true },
+  { "name": "Now", "id": @{AbilityAttributeWait:Now}, "returns": "float32", "pure": true },
+  { "name": "TakeChanges", "id": @{AbilityAttributeWait:TakeChanges}, "returns": "Array<AttributeChange>" } ] },
+{ "name": "AbilityEffectWait", "id": @{AbilityEffectWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Notice", "id": @{AbilityEffectWait:Notice}, "returns": "AbilityEffectNotice", "pure": true },
+  { "name": "TakeNotices", "id": @{AbilityEffectWait:TakeNotices}, "returns": "Array<AbilityEffectNotice>" } ] },
+{ "name": "AbilityEffectRemovedWait", "id": @{AbilityEffectRemovedWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Removal", "id": @{AbilityEffectRemovedWait:Removal}, "returns": "AbilityEffectRemoval", "pure": true } ] },
+{ "name": "AbilityUseWait", "id": @{AbilityUseWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Use", "id": @{AbilityUseWait:Use}, "returns": "AbilityUse", "pure": true },
+  { "name": "TakeUses", "id": @{AbilityUseWait:TakeUses}, "returns": "Array<AbilityUse>" } ] },
+{ "name": "AbilityInputWait", "id": @{AbilityInputWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Seconds", "id": @{AbilityInputWait:Seconds}, "returns": "float64", "pure": true } ] },
+{ "name": "AbilityConfirmWait", "id": @{AbilityConfirmWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Answer", "id": @{AbilityConfirmWait:Answer}, "returns": "ConfirmAnswer", "pure": true } ] },
+{ "name": "AbilityStateWait", "id": @{AbilityStateWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Reason", "id": @{AbilityStateWait:Reason}, "returns": "AbilityStateEnd", "pure": true } ] },
+{ "name": "AbilityTouchWait", "id": @{AbilityTouchWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Hit", "id": @{AbilityTouchWait:Hit}, "returns": "TraceHit?", "pure": true },
+  { "name": "TakeHits", "id": @{AbilityTouchWait:TakeHits}, "returns": "Array<TraceHit>" } ] },
+{ "name": "AbilityMovementWait", "id": @{AbilityMovementWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Change", "id": @{AbilityMovementWait:Change}, "returns": "MovementModeChange", "pure": true },
+  { "name": "TakeChanges", "id": @{AbilityMovementWait:TakeChanges}, "returns": "Array<MovementModeChange>" } ] },
+{ "name": "AbilityMoveWait", "id": @{AbilityMoveWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "HasArrived", "id": @{AbilityMoveWait:HasArrived}, "returns": "bool", "pure": true } ] },
 { "name": "Ability", "id": @{Ability}, "kind": "object", "scriptExtensible": true, "worldAccess": true, "functions": [
   { "name": "IsActive", "id": @{Ability:IsActive}, "returns": "bool", "pure": true },
   { "name": "IsInputHeld", "id": @{Ability:IsInputHeld}, "returns": "bool", "pure": true },
@@ -308,7 +371,39 @@ StringView AbilityScriptSchema() noexcept {
   { "name": "AbilitySystem", "id": @{Ability:ScriptAbilitySystem}, "returns": "AbilitySystemComponent?", "pure": true },
   { "name": "OwnerActor", "id": @{Ability:ScriptOwnerActor}, "returns": "Actor?", "pure": true },
   { "name": "AvatarActor", "id": @{Ability:ScriptAvatarActor}, "returns": "Actor?", "pure": true },
-  { "name": "SourceObject", "id": @{Ability:ScriptSourceObject}, "returns": "Object?", "pure": true } ] }
+  { "name": "SourceObject", "id": @{Ability:ScriptSourceObject}, "returns": "Object?", "pure": true },
+  { "name": "WaitDelay", "id": @{Ability:ScriptWaitDelay}, "parameters": [ { "name": "seconds", "type": "float64" } ], "returns": "AbilityWait" },
+  { "name": "Repeat", "id": @{Ability:ScriptRepeat}, "parameters": [ { "name": "interval", "type": "float64" }, { "name": "count", "type": "int32" } ], "returns": "AbilityRepeatWait" },
+  { "name": "WaitEvent", "id": @{Ability:ScriptWaitEvent}, "parameters": [ { "name": "tag", "type": "Tag?" }, { "name": "exact", "type": "bool" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityEventWait" },
+  { "name": "WaitTagAdded", "id": @{Ability:ScriptWaitTagAdded}, "parameters": [ { "name": "tag", "type": "Tag?" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityWait" },
+  { "name": "WaitTagRemoved", "id": @{Ability:ScriptWaitTagRemoved}, "parameters": [ { "name": "tag", "type": "Tag?" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityWait" },
+  { "name": "WaitTagCount", "id": @{Ability:ScriptWaitTagCount}, "parameters": [ { "name": "tag", "type": "Tag?" }, { "name": "target", "type": "Object?" } ], "returns": "AbilityTagCountWait" },
+  { "name": "WaitTagsMatch", "id": @{Ability:ScriptWaitTagsMatch}, "parameters": [ { "name": "required", "type": "TagSet" }, { "name": "ignored", "type": "TagSet" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityWait" },
+  { "name": "WaitTagsFail", "id": @{Ability:ScriptWaitTagsFail}, "parameters": [ { "name": "required", "type": "TagSet" }, { "name": "ignored", "type": "TagSet" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityWait" },
+  { "name": "WaitAttributeChange", "id": @{Ability:ScriptWaitAttributeChange}, "parameters": [ { "name": "attribute", "type": "AttributeRef" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityAttributeWait" },
+  { "name": "WaitAttribute", "id": @{Ability:ScriptWaitAttribute}, "parameters": [ { "name": "attribute", "type": "AttributeRef" }, { "name": "until", "type": "AttributeComparison" }, { "name": "value", "type": "float32" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityWait" },
+  { "name": "WaitAttributeRatio", "id": @{Ability:ScriptWaitAttributeRatio}, "parameters": [ { "name": "numerator", "type": "AttributeRef" }, { "name": "denominator", "type": "AttributeRef" }, { "name": "until", "type": "AttributeComparison" }, { "name": "ratio", "type": "float32" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityWait" },
+  { "name": "WaitEffectReceived", "id": @{Ability:ScriptWaitEffectReceived}, "parameters": [ { "name": "query", "type": "AbilityScriptEffectQuery" }, { "name": "periodic", "type": "bool" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityEffectWait" },
+  { "name": "WaitEffectGiven", "id": @{Ability:ScriptWaitEffectGiven}, "parameters": [ { "name": "query", "type": "AbilityScriptEffectQuery" }, { "name": "periodic", "type": "bool" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityEffectWait" },
+  { "name": "WaitEffectBlocked", "id": @{Ability:ScriptWaitEffectBlocked}, "parameters": [ { "name": "query", "type": "AbilityScriptEffectQuery" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityEffectWait" },
+  { "name": "WaitEffectStacks", "id": @{Ability:ScriptWaitEffectStacks}, "parameters": [ { "name": "effect", "type": "AbilityEffectHandle" } ], "returns": "AbilityEffectWait" },
+  { "name": "WaitEffectRemoved", "id": @{Ability:ScriptWaitEffectRemoved}, "parameters": [ { "name": "effect", "type": "AbilityEffectHandle" } ], "returns": "AbilityEffectRemovedWait" },
+  { "name": "WaitAbilityStarted", "id": @{Ability:ScriptWaitAbilityStarted}, "parameters": [ { "name": "with", "type": "Tag?" }, { "name": "without", "type": "Tag?" }, { "name": "includeTriggered", "type": "bool" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityUseWait" },
+  { "name": "WaitAbilityCommitted", "id": @{Ability:ScriptWaitAbilityCommitted}, "parameters": [ { "name": "with", "type": "Tag?" }, { "name": "without", "type": "Tag?" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityUseWait" },
+  { "name": "WaitAbilityEnded", "id": @{Ability:ScriptWaitAbilityEnded}, "parameters": [ { "name": "with", "type": "Tag?" }, { "name": "without", "type": "Tag?" }, { "name": "target", "type": "Object?" }, { "name": "once", "type": "bool" } ], "returns": "AbilityUseWait" },
+  { "name": "WaitInputPress", "id": @{Ability:ScriptWaitInputPress}, "returns": "AbilityInputWait" },
+  { "name": "WaitInputHeld", "id": @{Ability:ScriptWaitInputHeld}, "returns": "AbilityInputWait" },
+  { "name": "WaitInputRelease", "id": @{Ability:ScriptWaitInputRelease}, "returns": "AbilityInputWait" },
+  { "name": "WaitConfirm", "id": @{Ability:ScriptWaitConfirm}, "returns": "AbilityConfirmWait" },
+  { "name": "WaitCancel", "id": @{Ability:ScriptWaitCancel}, "returns": "AbilityConfirmWait" },
+  { "name": "StartState", "id": @{Ability:ScriptStartState}, "parameters": [ { "name": "state", "type": "string" }, { "name": "endCurrent", "type": "bool" } ], "returns": "AbilityStateWait" },
+  { "name": "WaitOverlapBegin", "id": @{Ability:ScriptWaitOverlapBegin}, "parameters": [ { "name": "component", "type": "PrimitiveComponent?" }, { "name": "filter", "type": "AbilityTargetFilter" }, { "name": "once", "type": "bool" } ], "returns": "AbilityTouchWait" },
+  { "name": "WaitOverlapEnd", "id": @{Ability:ScriptWaitOverlapEnd}, "parameters": [ { "name": "component", "type": "PrimitiveComponent?" }, { "name": "filter", "type": "AbilityTargetFilter" }, { "name": "once", "type": "bool" } ], "returns": "AbilityTouchWait" },
+  { "name": "WaitHit", "id": @{Ability:ScriptWaitHit}, "parameters": [ { "name": "component", "type": "PrimitiveComponent?" }, { "name": "filter", "type": "AbilityTargetFilter" }, { "name": "once", "type": "bool" } ], "returns": "AbilityTouchWait" },
+  { "name": "WaitMovementMode", "id": @{Ability:ScriptWaitMovementMode}, "parameters": [ { "name": "mode", "type": "MovementMode" }, { "name": "once", "type": "bool" } ], "returns": "AbilityMovementWait" },
+  { "name": "WaitMovementModeChange", "id": @{Ability:ScriptWaitMovementModeChange}, "parameters": [ { "name": "once", "type": "bool" } ], "returns": "AbilityMovementWait" },
+  { "name": "WaitVelocity", "id": @{Ability:ScriptWaitVelocity}, "parameters": [ { "name": "direction", "type": "vec3" }, { "name": "minimumSpeed", "type": "float64" }, { "name": "once", "type": "bool" } ], "returns": "AbilityWait" },
+  { "name": "MoveToLocation", "id": @{Ability:ScriptMoveToLocation}, "parameters": [ { "name": "location", "type": "vec3" }, { "name": "seconds", "type": "float64" }, { "name": "curve", "type": "Soft<CurveAsset>?" } ], "returns": "AbilityMoveWait" } ] }
 ] })";
 }
 

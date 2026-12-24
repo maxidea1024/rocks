@@ -8,38 +8,62 @@
 #include <Abilities/AbilityFailure.h>
 #include <Abilities/AbilityHandle.h>
 #include <Abilities/AbilityTargetData.h>
+#include <Abilities/AttributeComparison.h>
+#include <Abilities/AttributeRef.h>
 #include <Base/InitializerList.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Transform.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 #include <Core/Traits.h>
+#include <CurveAssets/CurveAsset.h>
+#include <Gameplay/Components/MovementMode.h>
 #include <GameplayTasks/IGameplayTaskOwner.h>
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
 #include <Object/Object.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
 #include <Tags/Tag.h>
 
 namespace rocks {
 
+class AbilityAttributeWait;
+class AbilityConfirmWait;
+class AbilityEffectRemovedWait;
 class AbilityEffectSpecObject;
+class AbilityEffectWait;
+class AbilityEventWait;
+class AbilityInputWait;
+class AbilityMoveWait;
+class AbilityMovementWait;
+class AbilityRepeatWait;
+class AbilityStateWait;
 class AbilitySystemComponent;
+class AbilityTagCountWait;
 class AbilityTargets;
 class AbilityTask;
+class AbilityTouchWait;
+class AbilityUseWait;
+class AbilityWait;
 class Actor;
+class PrimitiveComponent;
+class World;
 struct AbilityDefinitionTemplate;
+struct AbilityScriptEffectQuery;
 struct AbilityScriptEvent;
 struct AbilityTargetFilter;
 
 namespace detail {
 class AbilityList;
 struct AbilityInstance;
+struct AbilityScriptWaits;
 } // namespace detail
 
 // 능력의 행동이다(UE UGameplayAbility — Docs/Design/Abilities 6.2절). 값은 AbilityDefinition에 있고
@@ -402,8 +426,164 @@ public:
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "SourceObject")
     WeakObjectRef<Object> ScriptSourceObject() const noexcept;
 
+    // --- Sparks가 기다리는 함수(9.5절) ---
+    //
+    // Abilities/Tasks의 task를 시작하고 그것을 듣는 객체를 준다. target이 null이면 능력을 가진
+    // 쪽이고, once가 거짓이면 능력이 끝나거나 Cancel할 때까지 듣는다. 하지 못하면 Warning을 남기고
+    // 취소로 끝난 객체다. C++는 task를 바로 쓴다.
+    //
+    // 사용 예(Sparks):
+    //   override fn ReceiveActivate() { Launch(Charge()); }
+    //
+    //   async fn Charge() {
+    //       await WaitDelay(0.5).Finished;
+    //       Fire();
+    //       End();
+    //   }
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitDelay")
+    WeakObjectRef<AbilityWait> ScriptWaitDelay(double seconds) noexcept;
+    // 첫 번은 바로다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "Repeat")
+    WeakObjectRef<AbilityRepeatWait> ScriptRepeat(double interval, int32 count) noexcept;
+    // exact가 거짓이면 하위 태그의 이벤트도 듣는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitEvent")
+    WeakObjectRef<AbilityEventWait> ScriptWaitEvent(const tags::Tag& tag, bool exact,
+                                                    WeakObjectRef<Object> target,
+                                                    bool once) noexcept;
+
+    // 이미 그러면 바로 이루어진다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTagAdded")
+    WeakObjectRef<AbilityWait> ScriptWaitTagAdded(const tags::Tag& tag,
+                                                  WeakObjectRef<Object> target, bool once) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTagRemoved")
+    WeakObjectRef<AbilityWait>
+    ScriptWaitTagRemoved(const tags::Tag& tag, WeakObjectRef<Object> target, bool once) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTagCount")
+    WeakObjectRef<AbilityTagCountWait> ScriptWaitTagCount(const tags::Tag& tag,
+                                                          WeakObjectRef<Object> target) noexcept;
+    // required를 모두 가졌고 ignored를 하나도 갖지 않은 것이 맞는 것이다. 한쪽은 비어도 된다. 이미
+    // 그러면 바로 이루어진다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTagsMatch")
+    WeakObjectRef<AbilityWait> ScriptWaitTagsMatch(const tags::TagSet& required,
+                                                   const tags::TagSet& ignored,
+                                                   WeakObjectRef<Object> target,
+                                                   bool once) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTagsFail")
+    WeakObjectRef<AbilityWait> ScriptWaitTagsFail(const tags::TagSet& required,
+                                                  const tags::TagSet& ignored,
+                                                  WeakObjectRef<Object> target, bool once) noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitAttributeChange")
+    WeakObjectRef<AbilityAttributeWait> ScriptWaitAttributeChange(const AttributeRef& attribute,
+                                                                  WeakObjectRef<Object> target,
+                                                                  bool once) noexcept;
+    // 이미 그러면 바로 이루어진다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitAttribute")
+    WeakObjectRef<AbilityWait> ScriptWaitAttribute(const AttributeRef& attribute,
+                                                   AttributeComparison until, float value,
+                                                   WeakObjectRef<Object> target,
+                                                   bool once) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitAttributeRatio")
+    WeakObjectRef<AbilityWait> ScriptWaitAttributeRatio(const AttributeRef& numerator,
+                                                        const AttributeRef& denominator,
+                                                        AttributeComparison until, float ratio,
+                                                        WeakObjectRef<Object> target,
+                                                        bool once) noexcept;
+
+    // target이 받은 효과다. periodic이면 주기마다 실행되는 것도 듣는다. 모든
+    // 효과를 들으려면 query의 MatchAll을 켠다. 빈 질의는 잘못이다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitEffectReceived")
+    WeakObjectRef<AbilityEffectWait> ScriptWaitEffectReceived(const AbilityScriptEffectQuery& query,
+                                                              bool periodic,
+                                                              WeakObjectRef<Object> target,
+                                                              bool once) noexcept;
+    // target이 건 효과다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitEffectGiven")
+    WeakObjectRef<AbilityEffectWait> ScriptWaitEffectGiven(const AbilityScriptEffectQuery& query,
+                                                           bool periodic,
+                                                           WeakObjectRef<Object> target,
+                                                           bool once) noexcept;
+    // target의 면역이 막은 효과다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitEffectBlocked")
+    WeakObjectRef<AbilityEffectWait> ScriptWaitEffectBlocked(const AbilityScriptEffectQuery& query,
+                                                             WeakObjectRef<Object> target,
+                                                             bool once) noexcept;
+    // 쌓인 수가 바뀔 때마다 듣는다. 효과가 사라지면 끝난다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitEffectStacks")
+    WeakObjectRef<AbilityEffectWait>
+    ScriptWaitEffectStacks(const AbilityEffectHandle& effect) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitEffectRemoved")
+    WeakObjectRef<AbilityEffectRemovedWait>
+    ScriptWaitEffectRemoved(const AbilityEffectHandle& effect) noexcept;
+
+    // with를 가졌고 without을 갖지 않은 능력이다. 빈 태그는 묻지 않는다. includeTriggered면
+    // 이벤트나 태그로 시작한 능력도 듣는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitAbilityStarted")
+    WeakObjectRef<AbilityUseWait>
+    ScriptWaitAbilityStarted(const tags::Tag& with, const tags::Tag& without, bool includeTriggered,
+                             WeakObjectRef<Object> target, bool once) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitAbilityCommitted")
+    WeakObjectRef<AbilityUseWait> ScriptWaitAbilityCommitted(const tags::Tag& with,
+                                                             const tags::Tag& without,
+                                                             WeakObjectRef<Object> target,
+                                                             bool once) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitAbilityEnded")
+    WeakObjectRef<AbilityUseWait> ScriptWaitAbilityEnded(const tags::Tag& with,
+                                                         const tags::Tag& without,
+                                                         WeakObjectRef<Object> target,
+                                                         bool once) noexcept;
+
+    // 능력 자신의 입력이다. Press는 새로 누르기를, Held와 Release는 그런 상태를 기다린다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitInputPress")
+    WeakObjectRef<AbilityInputWait> ScriptWaitInputPress() noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitInputHeld")
+    WeakObjectRef<AbilityInputWait> ScriptWaitInputHeld() noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitInputRelease")
+    WeakObjectRef<AbilityInputWait> ScriptWaitInputRelease() noexcept;
+    // 플레이어의 확인이나 취소다. WaitCancel은 취소만 듣는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitConfirm")
+    WeakObjectRef<AbilityConfirmWait> ScriptWaitConfirm() noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitCancel")
+    WeakObjectRef<AbilityConfirmWait> ScriptWaitCancel() noexcept;
+    // 이름 붙은 상태를 시작한다. EndState나 능력의 끝이 끝낸다. endCurrent면 앞의 상태를 모두
+    // 끝내고 시작한다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "StartState")
+    WeakObjectRef<AbilityStateWait> ScriptStartState(StringView state, bool endCurrent) noexcept;
+
+    // component가 null이면 몸 Actor의 몸통이다. filter에 맞는 상대만 듣는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitOverlapBegin")
+    WeakObjectRef<AbilityTouchWait>
+    ScriptWaitOverlapBegin(WeakObjectRef<PrimitiveComponent> component,
+                           const AbilityTargetFilter& filter, bool once) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitOverlapEnd")
+    WeakObjectRef<AbilityTouchWait>
+    ScriptWaitOverlapEnd(WeakObjectRef<PrimitiveComponent> component,
+                         const AbilityTargetFilter& filter, bool once) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitHit")
+    WeakObjectRef<AbilityTouchWait> ScriptWaitHit(WeakObjectRef<PrimitiveComponent> component,
+                                                  const AbilityTargetFilter& filter,
+                                                  bool once) noexcept;
+    // 이동 모드가 mode가 된 것을 듣는다. 이미 그래도 다시 그렇게 될 때까지 기다린다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitMovementMode")
+    WeakObjectRef<AbilityMovementWait> ScriptWaitMovementMode(MovementMode mode,
+                                                              bool once) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitMovementModeChange")
+    WeakObjectRef<AbilityMovementWait> ScriptWaitMovementModeChange(bool once) noexcept;
+    // direction 쪽 속도가 minimumSpeed(cm/s)를 넘기를 기다린다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitVelocity")
+    WeakObjectRef<AbilityWait> ScriptWaitVelocity(const Vec3d& direction, double minimumSpeed,
+                                                  bool once) noexcept;
+    // 몸 Actor를 옮긴다. curve는 시간의 비를 옮긴 비로 바꾼다. 실수 커브면 세 축에 같이, 벡터
+    // 커브면 축마다 쓰고, null이면 고르게 옮긴다. 읽어 둔 커브여야 한다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "MoveToLocation")
+    WeakObjectRef<AbilityMoveWait>
+    ScriptMoveToLocation(const Vec3d& location, double seconds,
+                         const SoftObjectRef<CurveAsset>& curve) noexcept;
+
 private:
     friend class detail::AbilityList;
+    friend struct detail::AbilityScriptWaits;
     friend class AbilityTask;
 
     using PrepareActor = Result<void> (*)(void* target, ObjectHandle actor) noexcept;
@@ -416,6 +596,8 @@ private:
 
     // 컴포넌트가 이 객체를 갖는 동안만 있다.
     ROCKS_NATIVE() detail::AbilityInstance* instance_ = nullptr;
+    // 컴포넌트가 이 객체를 놓은 뒤에도 남는다.
+    ROCKS_NATIVE() World* world_ = nullptr;
 };
 
 } // namespace rocks

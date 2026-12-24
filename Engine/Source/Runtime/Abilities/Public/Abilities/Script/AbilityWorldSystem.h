@@ -26,6 +26,7 @@ class AttributeSet;
 
 namespace detail {
 class AbilityObjectKeeper;
+class AbilityWaitBoard;
 struct AbilityObjectRecord;
 } // namespace detail
 
@@ -110,6 +111,11 @@ public:
     Result<void> Keep(const SharedPtr<detail::AbilityObjectRecord>& record,
                       ObjectHandle owner) const noexcept;
 
+    // 이 World의 기다리기를 스크립트에 알리는 곳이다(9.5절). World를 놓았으면 null이다.
+    const SharedPtr<detail::AbilityWaitBoard>& WaitBoard() const noexcept {
+        return waits_;
+    }
+
 protected:
     Result<void> OnBound() noexcept override;
     void OnReleased() noexcept override;
@@ -121,6 +127,7 @@ private:
     ROCKS_NATIVE() Allocator* allocator_;
     // World에 묶인 동안만 있다.
     ROCKS_NATIVE() UniquePtr<detail::AbilityObjectKeeper> keeper_;
+    ROCKS_NATIVE() SharedPtr<detail::AbilityWaitBoard> waits_;
 };
 
 } // namespace rocks

@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 수치를 값과 견주는 법이다(UE EWaitAttributeChangeComparison). 수치가 왼쪽이다.
+ROCKS_ENUM(ScriptType)
 enum class AttributeComparison : uint8 {
     Less,
     LessOrEqual,

@@ -7,9 +7,14 @@
 #include <Abilities/AbilityEffectRefusal.generated.h>
 #include <Abilities/AbilityEffectRemoval.generated.h>
 #include <Abilities/AbilityFailure.generated.h>
+#include <Abilities/AbilityStateEnd.generated.h>
 #include <Abilities/AbilityTargetSelf.generated.h>
+#include <Abilities/AttributeComparison.generated.h>
 #include <Abilities/AttributeOp.generated.h>
+#include <Abilities/ConfirmAnswer.generated.h>
+#include <AssetRuntime/AssetManager.h>
 #include <Core/Text/StringBuilder.h>
+#include <Gameplay/Components/MovementMode.generated.h>
 #include <Platform/Fatal.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 
@@ -23,8 +28,13 @@ using test::script_runtime::NamedTypeId;
 
 constexpr usize ReasonBytes = 256;
 
-void* FindAbilitySession(const void* context, SubsystemKey key) noexcept {
-    return key == SubsystemKeyOf<ScriptSession>() ? const_cast<void*>(context) : nullptr;
+void* FindForScripts(const void* context, SubsystemKey key) noexcept {
+    const AbilityScripts& scripts = *static_cast<const AbilityScripts*>(context);
+    if (key == SubsystemKeyOf<ScriptSession>()) {
+        return const_cast<ScriptSession*>(&scripts.session);
+    }
+
+    return key == SubsystemKeyOf<AssetManager>() ? scripts.assetManager : nullptr;
 }
 
 const WorldSubsystemType AbilityScriptSubsystems[] = {ScriptWorldSubsystem::Type()};
@@ -43,8 +53,12 @@ const sparks::BytecodeModule* CompileAbilities(TypeRegistry& types, Allocator& a
                                  {"AbilityEffectRefusal", TypeIdOf<AbilityEffectRefusal>()},
                                  {"AbilityEffectRemoval", TypeIdOf<AbilityEffectRemoval>()},
                                  {"AbilityFailure", TypeIdOf<AbilityFailure>()},
+                                 {"AbilityStateEnd", TypeIdOf<AbilityStateEnd>()},
                                  {"AbilityTargetSelf", TypeIdOf<AbilityTargetSelf>()},
-                                 {"AttributeOp", TypeIdOf<AttributeOp>()}};
+                                 {"AttributeComparison", TypeIdOf<AttributeComparison>()},
+                                 {"AttributeOp", TypeIdOf<AttributeOp>()},
+                                 {"ConfirmAnswer", TypeIdOf<ConfirmAnswer>()},
+                                 {"MovementMode", TypeIdOf<MovementMode>()}};
     return test::script_runtime::CompileProgram(types, allocator, compiled, program,
                                                 AbilityScriptSchema(), named);
 }
@@ -52,7 +66,7 @@ const sparks::BytecodeModule* CompileAbilities(TypeRegistry& types, Allocator& a
 } // namespace
 
 OuterSubsystemLookup AbilityScripts::Outer() const noexcept {
-    return {&FindAbilitySession, &session};
+    return {&FindForScripts, this};
 }
 
 Span<const WorldSubsystemType> AbilityScripts::Subsystems() noexcept {

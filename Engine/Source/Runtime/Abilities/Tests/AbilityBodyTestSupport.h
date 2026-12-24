@@ -17,16 +17,17 @@
 // 몸이 있는 능력 시험의 환경이다(Docs/Design/Abilities 7.2절).
 namespace rocks::ability_test {
 
-// 충돌과 겹침이 있는 World에서 몸을 정할 수 있는 능력이다.
-struct AbilityBodyScene : AbilityTaskScene {
+// 능력 장면에 충돌하는 몸을 놓는 도우미다. used는 충돌과 겹침이 있는 World를 써야 한다.
+class AbilityBodies {
+public:
     static constexpr double BoxHalf = 10.0;
     static constexpr double PlaceTolerance = 1.0e-3; // cm
 
-    AbilityBodyScene() noexcept : AbilityTaskScene(true) {
+    explicit AbilityBodies(AbilityListScene& used) noexcept : scene_(used) {
     }
 
     World& TheWorld() noexcept {
-        return *world.world;
+        return *scene_.world.world;
     }
 
     // 모든 것과 response로 만나는 상자를 가진 Actor다. 상자를 돌려준다.
@@ -40,10 +41,10 @@ struct AbilityBodyScene : AbilityTaskScene {
             platform::Fatal("Test box could not be added");
         }
 
-        BoxComponent& shape = world.Get<BoxComponent>(box.Value());
+        BoxComponent& shape = scene_.world.Get<BoxComponent>(box.Value());
         if (!shape.SetBoxExtent(halfExtent) || !shape.SetRelativeLocation(location) ||
             !shape.SetCollisionResponseToAllChannels(response) ||
-            !world.Get<Actor>(actor.Value()).SetRootComponent(box.Value()) ||
+            !scene_.world.Get<Actor>(actor.Value()).SetRootComponent(box.Value()) ||
             !target.FinishSpawning(actor.Value())) {
             platform::Fatal("Test box could not be placed");
         }
@@ -52,12 +53,12 @@ struct AbilityBodyScene : AbilityTaskScene {
     }
 
     ObjectHandle OwnerOf(ObjectHandle component) noexcept {
-        return world.Get<Component>(component).GetOwner();
+        return scene_.world.Get<Component>(component).GetOwner();
     }
 
     // actor가 능력의 몸이다.
     void Embody(ObjectHandle actor) noexcept {
-        if (!Abilities().SetActors({}, actor)) {
+        if (!scene_.Abilities().SetActors({}, actor)) {
             platform::Fatal("Test avatar could not be set");
         }
     }
@@ -82,21 +83,31 @@ struct AbilityBodyScene : AbilityTaskScene {
     }
 
     CharacterMovementComponent& Movement(ObjectHandle character) noexcept {
-        return world.Get<CharacterMovementComponent>(
-            world.Get<Character>(character).CharacterMovementHandle());
+        return scene_.world.Get<CharacterMovementComponent>(
+            scene_.world.Get<Character>(character).CharacterMovementHandle());
     }
 
     // component를 delta만큼 옮긴다. sweep이면 막는 것에 부딪쳐 멈춘다.
     void Shift(ObjectHandle component, const Vec3d& delta, bool sweep = false) noexcept {
-        PrimitiveComponent& shape = world.Get<PrimitiveComponent>(component);
+        PrimitiveComponent& shape = scene_.world.Get<PrimitiveComponent>(component);
         if (!shape.MoveComponent(delta, shape.WorldQuaternion(), sweep, nullptr, {})) {
             platform::Fatal("Test shape could not be moved");
         }
     }
 
     bool IsAt(ObjectHandle actor, const Vec3d& expected) noexcept {
-        const Vec3d offset = world.Get<Actor>(actor).ActorLocation() - expected;
+        const Vec3d offset = scene_.world.Get<Actor>(actor).ActorLocation() - expected;
         return offset.Length() <= PlaceTolerance;
+    }
+
+private:
+    AbilityListScene& scene_;
+};
+
+// 충돌과 겹침이 있는 World에서 몸을 정할 수 있는 능력이다.
+struct AbilityBodyScene : AbilityTaskScene, AbilityBodies {
+    AbilityBodyScene() noexcept
+        : AbilityTaskScene(true), AbilityBodies(static_cast<AbilityListScene&>(*this)) {
     }
 };
 

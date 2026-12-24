@@ -8,7 +8,8 @@ AB7의 범위다. C++에서 되는 것은 대부분 Sparks에서도 된다. 안 
 |---|---|---|
 | AB7a | Sparks로 만드는 능력, 적용 값과 대상 목록 객체, `AbilityWorldSystem` | 9.1–9.3 |
 | AB7b | 컴포넌트를 부르는 쪽과 event, 수치와 태그 감시 객체 | 9.4 |
-| AB7c | 기다리기 | 9.5 |
+| AB7c1 | 기다리기 | 9.5 |
+| AB7c2 | 조준 기다리기와 조준 Actor의 필드 | 9.5 |
 | AB7d | Sparks로 만드는 수치 묶음 | 9.6 |
 | AB7e | 조건과 계산 | 9.7 |
 | AB7f | Sparks로 만드는 `AbilityCueActor` | 9.7 |
@@ -216,7 +217,7 @@ class DashButton : Component {
 
 ## 9.5 기다리기
 
-AB7c다. 7.2절의 task마다 `Ability`의 함수가 있고 `AbilityWait`나 그 파생을 준다. `Receive` 함수에서는 기다릴 수 없으므로 `Launch`로 시작한 `async fn`에서 쓴다.
+AB7c다. 조준(`WaitTargets`, `WaitTargetsWith`와 조준 Actor의 필드)은 AB7c2이고 나머지는 AB7c1이다. 7.2절의 task마다 `Ability`의 함수가 있고 `AbilityWait`나 그 파생을 준다. `Receive` 함수에서는 기다릴 수 없으므로 `Launch`로 시작한 `async fn`에서 쓴다.
 
 ```
 class ChargedShot : Ability {
@@ -248,7 +249,7 @@ class Thorns : Ability {
 
 **공통 규칙.**
 
-- `Finished`는 언제나 한 번 온다. 기다리던 것이 이루어졌거나, 그만두었거나(`Cancel()`), 능력이 끝났거나, 시작하지 못한 것이다. 뒤의 셋은 `WasCancelled()`가 참이다. 능력 자신이 기다리던 실행은 능력과 함께 취소되므로 보지 못하고, 다른 객체는 볼 수 있다.
+- `Finished`는 언제나 한 번 온다. 기다리던 것이 이루어졌거나, 그만두었거나(`Cancel()`), 능력이 끝났거나, 시작하지 못한 것이다. 뒤의 셋은 `WasCancelled()`가 참이다. 자세한 것은 아래에 있다. 능력 자신이 기다리던 실행은 능력과 함께 취소되므로 보지 못하고, 다른 객체는 볼 수 있다.
 - `Next`는 새 결과가 있거나 끝난 프레임에 한 번 온다. 계속 듣는 기다리기의 것이다. 결과가 한 프레임에 여럿이면 `Take…`가 모두 준다. 한 번 듣는 것도 `Next` 뒤에 `Finished`가 온다.
 - 둘 다 다음 스크립트 단계에 보낸다. 이미 이루어진 것도 그렇다. 그래서 만들자마자 `await`하면 놓치지 않는다. 다른 것을 먼저 기다렸으면 `IsFinished()`를 본다. World가 멈춘 동안에는 보내지 않는다.
 - 만드는 함수는 null이 아닌 객체를 준다(`ScriptNonNull`). 부르는 쪽이 `?? return`으로 빠져나가며 능력을 끝내지 않는 실수를 만들지 않는다. 시작하지 못했으면 Warning을 남기고 취소로 끝난 객체를 준다. 도는 능력이 아닌 때, 없는 대상, 잘못된 값이 그렇다. 객체를 만들 메모리도 없으면 스크립트의 실행 오류다.
@@ -256,6 +257,10 @@ class Thorns : Ability {
 - 결과를 읽는 함수는 두 가지다. `Event()`처럼 하나를 주는 것은 아직 꺼내지 않은 결과 가운데 마지막 것이다. 없으면 빈 값이다. `TakeEvents()`처럼 목록을 주는 것은 지난번에 꺼낸 뒤의 모든 결과이고, 꺼내면 비운다. 꺼내지 않고 `AbilityWait::MaxResults`(256)개를 넘기면 오래된 것부터 버리고 기다리기마다 한 번 Warning을 남긴다.
 - 값이 없는 기다리기는 `TakeCount()`가 지난번 뒤에 이루어진 수를 준다. 모든 기다리기에 있다.
 - 이벤트의 대상 목록은 읽을 때 만든다. 한 번 듣는 기다리기의 것은 능력의 이번 시작이 끝날 때까지, 계속 듣는 것은 다음 스크립트 단계까지 산다. 더 오래 쓰려면 `KeepWith`를 부른다.
+- `WasCancelled()`는 기다리던 것을 얻지 못했다는 뜻이다.
+  - 한 번 듣는 것은 결과를 하나도 얻지 못하고 끝났으면 참이다. 능력이 끝나며 함께 끝난 `StartState`는 끝난 까닭을 얻었으므로 거짓이고, `Reason()`이 `Interrupted`일 수 있다. `MoveToLocation`이 갈 곳에 놓지 못하고 끝난 것도 거짓이고, `HasArrived()`로 안다.
+  - 계속 듣는 것은 스스로 끝나지 않고 `Cancel()`이나 능력의 끝이 끝냈으면 참이다. 그때까지 얻은 결과는 그대로 꺼낸다. `Repeat`가 수를 채웠거나 `WaitEffectStacks`의 효과가 사라진 것은 거짓이다.
+- 크기 계산과 `ReceiveCanActivate` 안에서는 `Cancel()`이 듣지 않고 Warning을 남긴다. 이 함수들은 게임의 상태를 바꾸지 않는다(9.1절).
 - `target`이 null이면 능력을 가진 쪽이다. `once`가 거짓이면 능력이 끝나거나 `Cancel()`할 때까지 듣는다.
 
 | 함수(`Ability`) | 객체와 결과 |
@@ -281,6 +286,7 @@ class Thorns : Ability {
 | `MoveToLocation(location, seconds, curve)` | `AbilityMoveWait`: `HasArrived()` |
 | `WaitTargets(type, confirm, seconds, once)`, `WaitTargetsWith(actor, confirm, seconds, once)` | `AbilityTargetsWait`: `Answer(): TargetAnswer`, `Targets(): AbilityTargets?`, `TakeTargets(): Array<AbilityTargetChoice>`, `TargetActor()` |
 
+- `WaitEffect…`의 `query`가 비었으면 `InvalidArgument`로 취소된다. 모든 효과를 들으려면 `MatchAll`을 켠다. `RemoveEffects`와 같은 규칙이다(9.4절).
 - `MoveToLocation`의 `curve`는 `Soft<CurveAsset>?`다. 실수 커브면 세 축에 같이, 벡터 커브면 축마다 쓴다. 미리 읽어 두어야 한다. 읽지 않았으면 `NotReady`로 취소된다. null이면 고르게 옮긴다.
 - 조준 Actor 넷(`TargetTraceActor`, `TargetGroundActor`, `TargetRadiusActor`, `TargetPlacementActor`)과 그 필드를 스크립트에 연다. 값을 채우는 길은 둘이다. Sparks 파생 클래스가 필드를 정하고 `WaitTargets`에 넘기거나, `SpawnActor`로 만든 Actor에 값을 쓰고 `WaitTargetsWith`에 넘긴다. 뒤의 것은 능력이 없앤다.
 - `AbilityWait`의 다른 함수: `IsFinished()`, `WasCancelled()`, `Cancel()`.

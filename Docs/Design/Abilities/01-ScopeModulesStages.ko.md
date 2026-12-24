@@ -114,7 +114,8 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | AB7 | 스크립트. 아래의 여섯으로 나눈다 | 9 | AB4, AB5a |
 | AB7a | Sparks로 만드는 능력, 적용 값과 대상 목록 객체, `AbilityWorldSystem` | 9.1–9.3 | AB4, AB5a |
 | AB7b | 컴포넌트를 부르는 쪽과 event, 수치와 태그 감시 객체 | 9.4 | AB7a |
-| AB7c | 기다리기 | 9.5 | AB7a |
+| AB7c1 | 기다리기 | 9.5 | AB7a |
+| AB7c2 | 조준 기다리기와 조준 Actor의 필드 | 9.5 | AB7c1 |
 | AB7d | Sparks로 만드는 수치 묶음 | 9.6 | AB7b |
 | AB7e | 조건과 계산 | 9.7 | AB7b |
 | AB7f | Sparks로 만드는 `AbilityCueActor` | 9.7 | AB6e, AB7a |
@@ -203,3 +204,4 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 - 개정 53(2026-12-25): AB7b의 세부를 정했다(9.4절). 컴포넌트의 함수와 event, 감시 객체 넷, 스크립트용 struct 넷을 정했다. `AttributeWithTags`, `EffectDuration`, `EffectMagnitude`를 C++에도 더한다. 감시 객체의 event는 `ValueChanged`와 `CountChanged`다.
 - 개정 54(2026-12-25): AB7b를 구현했다(9.4절). `AbilityEffectNotice`의 에셋은 `EffectAsset`, 모두 고르는 질의는 `MatchAll`이다. `BindPlayerInput`은 Actor를 받는다. `AttributeValue`는 스크립트가 읽기만 한다.
 - 개정 55(2026-12-25): AB7c의 세부를 정했다(9.5절). task마다 `Ability`의 함수가 있고, 기다리기 객체는 `Finished`와 `Next`를 다음 스크립트 단계에 보낸다. 만드는 함수는 null을 주지 않는다. 계속 듣는 것은 결과를 모아 두고 `Take…`로 꺼낸다.
+- 개정 56(2026-12-25): AB7c를 둘로 나누고 AB7c1을 구현했다(9.5절). `WasCancelled()`가 참인 경우를 기다리기의 종류마다 정했다. `WaitEffect…`의 빈 질의는 잘못이고, 모두 들으려면 `MatchAll`을 켠다.

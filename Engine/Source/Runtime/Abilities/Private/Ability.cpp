@@ -3,6 +3,7 @@
 #include "AbilityList.h"
 #include "AbilitySystemState.h"
 #include "Script/AbilityScript.h"
+#include "Script/AbilityScriptWaits.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/Ability.h>
@@ -333,6 +334,7 @@ void Ability::OnGameplayTaskDeactivated(GameplayTask& task) noexcept {
     // 멈춘 것은 다시 이어질 수 있다.
     if (instance_ != nullptr && task.IsFinished()) {
         detail::AbilityList::RemoveTask(*instance_, task);
+        detail::AbilityScriptWaits::OnTaskEnded(*instance_, task);
     }
 }
 

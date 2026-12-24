@@ -2,6 +2,8 @@
 #include "AbilityScriptLog.h"
 #include "AbilityScriptValues.h"
 #include "AbilitySystemScript.h"
+#include "AbilityWaitBoard.h"
+#include "AbilityWaitRecord.h"
 
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AttributeSet.generated.h>
@@ -26,20 +28,37 @@ Result<void> AbilityWorldSystem::OnBound() noexcept {
         return Result<void>::Failure(keeper.Error());
     }
 
+    auto waits = SharedPtr<detail::AbilityWaitBoard>::TryMake(*allocator_, *allocator_);
+    if (!waits) {
+        return Result<void>::Failure(waits.Error());
+    }
+
     keeper_ = Move(keeper.Value());
+    waits_ = Move(waits.Value());
     return Result<void>::Success();
 }
 
 void AbilityWorldSystem::OnReleased() noexcept {
+    // 끝나지 않은 기다리기도 쥐고 있다.
+    if (waits_) {
+        waits_->Close();
+        waits_.Reset();
+    }
+
     keeper_.Reset();
 }
 
 void AbilityWorldSystem::OnFrame() const noexcept {
     World& world = *BoundWorld();
     // 멈춘 동안에는 스크립트의 단계도 나아가지 않는다.
-    if (keeper_ && !world.IsPaused()) {
-        keeper_->Step(world);
+    if (!keeper_ || world.IsPaused()) {
+        return;
     }
+
+    keeper_->Step(world);
+    // 듣는 C++가 World를 끝낼 수 있다.
+    const SharedPtr<detail::AbilityWaitBoard> waits = waits_;
+    waits->Send();
 }
 
 Result<void> AbilityWorldSystem::Keep(const SharedPtr<detail::AbilityObjectRecord>& record,

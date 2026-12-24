@@ -552,7 +552,10 @@ Result<SharedPtr<AbilityInstance>> AbilityList::MakeInstance(AbilityGrant& grant
     }
 
     AbilityInstance& made = *instance.Value();
-    if (!Call(made, [&](Ability& ability) noexcept { ability.instance_ = &made; })) {
+    if (!Call(made, [&](Ability& ability) noexcept {
+            ability.instance_ = &made;
+            ability.world_ = &world;
+        })) {
         ReleaseInstance(made);
         return Made::Failure(ErrorCode::Destroyed);
     }
