@@ -12,7 +12,13 @@
 #include <Plume/PlumeEmitter.generated.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeModule.h>
+#include <Plume/PlumeLightRendererProperties.generated.h>
+#include <Plume/PlumeLightRendererProperties.h>
+#include <Plume/PlumeMeshRendererProperties.generated.h>
+#include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeRendererProperties.generated.h>
+#include <Plume/PlumeRibbonRendererProperties.generated.h>
+#include <Plume/PlumeRibbonRendererProperties.h>
 #include <Plume/PlumeScript.generated.h>
 #include <Plume/PlumeBindingNames.h>
 #include <Plume/PlumeSpriteRendererProperties.generated.h>
@@ -776,6 +782,111 @@ TEST(PlumeCompiler_SystemAssetRequestRendererKey) {
     REQUIRE(PlumeSetBindingName(sprite->colorBinding, "Particles.OtherColor",
                                 PlumeRendererSourceMode::Particles, SystemEmitterA));
     CHECK(AssetRequestRendererKey(scene, env, handles, true, false) != cooked);
+}
+
+namespace {
+
+// type 렌더러를 버전에 더한다(PU7a 렌더러 종류 — Sprite와 같은 꼴).
+template <class T>
+T* AssetRequestAddRenderer(AssetRequestScene& scene, ObjectHandle version, StringView name) {
+    const ObjectHandle renderer = scene.NewInner<T>(version, name);
+    Need(!renderer.IsNull() && scene.AddRef(version, &PlumeEmitterVersion::renderers, renderer),
+         "renderer failed");
+    return scene.At<T>(renderer);
+}
+
+} // namespace
+
+TEST(PlumeCompiler_SystemAssetRequestRibbonMeshLight) {
+    // PU7a 렌더러도 같은 경로로 이름을 낸다(10.14.3절). rendererAttributes: 켜진 Ribbon의 너비·
+    // UniqueID(linkOrderUseUniqueId), 켜진 Light의 반경, 꺼진 Mesh와 Emitter 소스 모드 Mesh의 암시
+    // binding은 없음, Emitter 소스 모드의 명시 입자 binding은 있음. rendererPreviousAttributes:
+    // Ribbon 넷(정밀일 때), 꺼진 Precise Mesh 다섯(늘), Emitter 소스 모드 Mesh 없음, Light 없음.
+    ScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDefaultChains(emitterDoc);
+    SystemDoc systemDoc(env);
+    AssetRequestScene scene;
+    REQUIRE(scene.ready);
+    const AssetRequestHandles handles = AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
+    const StringView emitter = SystemEmitterA;
+    using Mode = PlumeRendererSourceMode;
+    REQUIRE(AssetRequestAddRenderer<PlumeRibbonRendererProperties>(scene, handles.exposed,
+                                                                   "Ribbon") != nullptr);
+    PlumeMeshRendererProperties* off =
+        AssetRequestAddRenderer<PlumeMeshRendererProperties>(scene, handles.exposed, "Off");
+    REQUIRE(off != nullptr);
+    off->enabled = false;
+    off->motionVectorSetting = PlumeRendererMotionVectorSetting::Precise;
+    PlumeMeshRendererProperties* source =
+        AssetRequestAddRenderer<PlumeMeshRendererProperties>(scene, handles.exposed, "Source");
+    REQUIRE(source != nullptr);
+    source->sourceMode = Mode::Emitter;
+    source->motionVectorSetting = PlumeRendererMotionVectorSetting::Precise;
+    REQUIRE(PlumeSetBindingName(source->velocityBinding, "Particles.EmitterVel", Mode::Emitter,
+                                emitter));
+    REQUIRE(AssetRequestAddRenderer<PlumeLightRendererProperties>(scene, handles.exposed,
+                                                                  "Light") != nullptr);
+
+    for (const bool precise : {true, false}) {
+        PlumeSystemCompileInputs inputs(env.registry);
+        inputs.renderDefaults.preciseMotionVectors = precise;
+        REQUIRE(static_cast<bool>(
+            BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, false, inputs)));
+        REQUIRE(inputs.emitters.Size() == 1);
+        const Span<const Name> bound = inputs.emitters[0].rendererAttributes;
+        CHECK(AssetRequestNameCount(env, bound, "Particles.RibbonWidth") == 1);
+        CHECK(AssetRequestNameCount(env, bound, "Particles.UniqueID") == 1);
+        CHECK(AssetRequestNameCount(env, bound, "Particles.LightRadius") == 1);
+        CHECK(AssetRequestNameCount(env, bound, "Particles.EmitterVel") == 1);
+        CHECK(AssetRequestNameCount(env, bound, "Particles.Scale") == 0);
+        CHECK(AssetRequestNameCount(env, bound, "Particles.MeshOrientation") == 0);
+
+        const Span<const Name> previous = inputs.emitters[0].rendererPreviousAttributes;
+        CHECK(previous.Size() == (precise ? 8u : 5u));
+        CHECK(AssetRequestNameCount(env, previous, "Particles.Previous.Scale") == 1);
+        CHECK(AssetRequestNameCount(env, previous, "Particles.Previous.MeshOrientation") == 1);
+        CHECK(AssetRequestNameCount(env, previous, "Particles.Previous.CameraOffset") == 1);
+        CHECK(AssetRequestNameCount(env, previous, "Particles.Previous.Velocity") == 1);
+        CHECK(AssetRequestNameCount(env, previous, "Particles.Previous.Position") == 1);
+        CHECK(AssetRequestNameCount(env, previous, "Particles.Previous.RibbonWidth") ==
+              (precise ? 1u : 0u));
+        CHECK(AssetRequestNameCount(env, previous, "Particles.Previous.RibbonFacing") ==
+              (precise ? 1u : 0u));
+        CHECK(AssetRequestNameCount(env, previous, "Particles.Previous.RibbonTwist") ==
+              (precise ? 1u : 0u));
+        CHECK(AssetRequestNameCount(env, previous, "Particles.Previous.EmitterVel") == 0);
+        CHECK(AssetRequestNameCount(env, previous, "Particles.Previous.LightRadius") == 0);
+        for (usize index = 1; index < previous.Size(); ++index) {
+            CHECK(StringView::CompareBytes(
+                      env.registry.Names().Acquire(previous[index - 1]).Value().View(),
+                      env.registry.Names().Acquire(previous[index]).Value().View()) < 0);
+        }
+
+        auto compiled = CompilePlumeSystem(inputs.Request());
+        REQUIRE(static_cast<bool>(compiled));
+        CHECK(compiled.Value().succeeded);
+    }
+}
+
+TEST(PlumeCompiler_SystemAssetRequestRibbonLinkOrderKey) {
+    // 다듬기를 켠 쿠킹 요청에서 Ribbon linkOrderUseUniqueId는 UniqueID 이름을 더하고 빼므로 키를
+    // 바꾼다. 이름에 영향 없는 필드(그리기 방향)는 키를 바꾸지 않는다.
+    ScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDefaultChains(emitterDoc);
+    SystemDoc systemDoc(env);
+    AssetRequestScene scene;
+    REQUIRE(scene.ready);
+    const AssetRequestHandles handles = AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
+    PlumeRibbonRendererProperties* ribbon =
+        AssetRequestAddRenderer<PlumeRibbonRendererProperties>(scene, handles.exposed, "Ribbon");
+    REQUIRE(ribbon != nullptr);
+    const ContentHash withId = AssetRequestRendererKey(scene, env, handles, true, false);
+    ribbon->drawDirection = PlumeRibbonDrawDirection::BackToFront;
+    CHECK(AssetRequestRendererKey(scene, env, handles, true, false) == withId);
+    ribbon->linkOrderUseUniqueId = false;
+    CHECK(AssetRequestRendererKey(scene, env, handles, true, false) != withId);
 }
 
 } // namespace rocks::plume_compiler_test

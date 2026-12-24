@@ -137,7 +137,7 @@ RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transf
 
 시간만 진행하면 섹션, 이벤트, root motion, 통지가 모두 나온다. 전용 서버는 화면을 그리지 않으므로 pose를 계산하지 않고 이 방식으로 돌 수 있다.
 
-**전용 서버인지 아는 방법.** `World::IsDedicatedServer()`다. `GameInstance`가 World를 열 때 `NetMode`에 맞춰 `World::SetDedicatedServer`로 정한다(스트리밍 방식을 정하는 자리와 같다). 기본은 거짓이다. 에디터와 미리 보기 World는 정하지 않는다.
+**전용 서버인지 아는 방법.** `World::IsDedicatedServer()`다. `GameInstance`가 World를 만들 때 `NetMode`에 맞춰 `WorldCreateDesc::isDedicatedServer`로 넘긴다(권한과 스트리밍 방식을 넘기는 자리와 같다). 그래서 `WorldSubsystem`의 `Initialize`도 안다. 기본은 거짓이다. 에디터와 미리 보기 World는 정하지 않는다.
 
 **보이는지.** 전용 서버의 메시는 항상 "보이지 않음"이다. 그 밖의 World는 최근에 그렸는지를 렌더러(RS12)가 아직 알려 주지 않으므로 항상 "보임"으로 본다. 렌더러가 알려 주게 되면 `SkinnedMeshComponent::IsPoseVisible()` 한 곳만 바꾼다.
 

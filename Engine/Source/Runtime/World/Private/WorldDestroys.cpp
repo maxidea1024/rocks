@@ -44,6 +44,7 @@ void World::ClearComponentFields(ObjectHandle actor, Actor& owner,
 void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                                 bool ownerDestroyed) noexcept {
     if (!ownerDestroyed) {
+        NoticeAnnouncedActor(ActorNoticeKind::ComponentRemoving, actor, component);
         EnableComponent(component, false);
         // 외부 통로 Destroy(파생) → C++ OnDestroy(기반) 순이다(EI3b1a).
         RunComponentDestroyHooks(component);
@@ -95,6 +96,7 @@ void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
             if (at != Array<ObjectHandle>::NotFound) {
                 auto removed = record->components.TryRemoveAt(at);
                 (void)removed;
+                RefreshNetBundle(*record);
             }
         }
     }
@@ -121,13 +123,11 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     }
 
     const EndPlayReason reason = record->endReason;
-    // Actor 관찰자에 끝을 알린다(Docs/Design/AiRuntime 9.5절 — UE AActor::OnEndPlay).
-    if (record->playObserved) {
-        record->playObserved = false;
-        if (actorPlayObserver_ != nullptr) {
-            actorPlayObserver_(actorPlayObserverContext_, actor, ActorPlayChange::Ending);
-        }
-
+    // Actor 관찰자에 끝을 알린다(44.13절). 표지를 먼저 내려 그 뒤의 정리(Component 하나하나)는 따로
+    // 알리지 않는다.
+    if (record->startAnnounced) {
+        record->startAnnounced = false;
+        NotifyActorObservers(ActorNotice{ActorNoticeKind::Ending, actor, ObjectHandle{}});
         record = FindActorRecord(actor);
         if (record == nullptr) {
             return;
@@ -327,6 +327,7 @@ void World::FlushDestroyRound() noexcept {
             continue;
         }
 
+        NoticeAnnouncedActor(ActorNoticeKind::ComponentRemoving, actor, component);
         ForgetComponent(component);
         // 대표였다면 함께 비운다(우회 파괴된 객체를 root가 붙잡아 좀비로 남지 않게).
         auto detached = With<Actor>(actor, [&](Actor& value) noexcept {
@@ -342,6 +343,7 @@ void World::FlushDestroyRound() noexcept {
             if (at != Array<ObjectHandle>::NotFound) {
                 auto removed = owner->components.TryRemoveAt(at);
                 (void)removed;
+                RefreshNetBundle(*owner);
             }
         }
     }
@@ -448,15 +450,16 @@ Result<void> World::Settle() noexcept {
 
     Log::Error(LogWorld,
                "World could not settle for save within {Passes} passes ({Effects} deferred edit "
-               "effects, {Actors} actor and {Components} component destroys, {Changes} deferred "
+               "effects (rescan: {Rescan}), {Actors} actor and {Components} component destroys, "
+               "{Changes} deferred "
                "changes still pending); a hook keeps queuing work",
-               MaxSettlePasses, pendingEditEffects_.Size(), destroyActors_.Size(),
-               destroyComponents_.Size(), deferredChanges_.Size());
+               MaxSettlePasses, pendingEditEffects_.Size(), rescanEditEffects_,
+               destroyActors_.Size(), destroyComponents_.Size(), deferredChanges_.Size());
     return Result<void>::Failure(ErrorCode::Busy);
 }
 
 bool World::IsSettled() const noexcept {
-    if (inTick_ || hookDepth_ != 0 || scriptEntryDepth_ != 0 || pendingEditEffects_.Size() != 0 ||
+    if (inTick_ || hookDepth_ != 0 || scriptEntryDepth_ != 0 || HasDeferredEditEffects() ||
         destroyActors_.Size() != 0 || destroyComponents_.Size() != 0 ||
         deferredChanges_.Size() != 0) {
         return false;
