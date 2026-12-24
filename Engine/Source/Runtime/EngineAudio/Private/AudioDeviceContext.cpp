@@ -84,7 +84,8 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
       busEntries_(allocator), voiceBusRefs_(allocator), busModifiers_(allocator),
       loggedBusFallbacks_(allocator), busLinks_(allocator), chainOverrides_(allocator),
       presetUpdates_(allocator), releasingEffects_(allocator), keyWalk_(allocator),
-      keyVisited_(allocator), convolutionCache_(allocator), reverbZones_(allocator) {
+      keyVisited_(allocator), convolutionCache_(allocator), reverbZones_(allocator),
+      sceneReverbDefaults_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept {
@@ -104,6 +105,7 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
         !groups_.TryResize(MaxActiveConcurrencyGroups) || !groupScratch_.TryReserve(MaxPlaybacks) ||
         !deferred_.TryReserve(MaxPlaybacks) || !awaitingStart_.TryReserve(MaxPlaybacks) ||
         !terminalScratch_.TryResize(TerminalBatch) || !scenes_.TryResize(MaxAudioScenes) ||
+        !sceneReverbDefaults_.TryReserve(MaxAudioScenes) ||
         !emitters_.TryResize(MaxAudioEmitters) || !mixes_.TryReserve(MaxActiveMixes) ||
         !overrides_.TryReserve(MaxMixOverrides) ||
         !adjustments_.TryReserve(MaxActiveMixes * MaxMixAdjusters + MaxMixOverrides) ||

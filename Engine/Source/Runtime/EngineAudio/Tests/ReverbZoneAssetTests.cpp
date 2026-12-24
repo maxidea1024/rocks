@@ -89,7 +89,7 @@ struct ZoneScene : engine_audio_test::CookedAudioScene {
     bool MuteDefaultReverb() noexcept {
         ReverbSettingsValue none;
         none.fadeSeconds = 0.0f;
-        return audio.audio->SetDefaultReverb(none).IsOk();
+        return world->GetSubsystem<AudioWorldSubsystem>()->SetDefaultReverb(none).IsOk();
     }
 
     // 원점의 상자에 붙은 영역이다.

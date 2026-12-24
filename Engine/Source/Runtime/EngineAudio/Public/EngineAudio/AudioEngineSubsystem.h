@@ -439,9 +439,17 @@ public:
     void UpdateReverbZoneShape(uint64 zone, const VolumeShape& shape) noexcept;
     Result<void> UpdateReverbZone(uint64 zone, const ReverbZoneValue& value) noexcept;
     void UnregisterReverbZone(uint64 zone) noexcept;
-    // 영역 밖의 안팎 설정이다(UE World DefaultAmbientZoneSettings — 장치 하나, 3.48.5절 AU7h2b).
-    // 오류: 범위 밖 InvalidArgument.
+    // 영역 밖의 안팎 설정이다(3.48.5절 AU7h2b). 자기 값을 받지 않은 scene이 쓴다. 오류: 범위 밖
+    // InvalidArgument.
     Result<void> SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept;
+    // 이 scene의 기본 리버브와 영역 밖 안팎 설정이다(UE World DefaultReverbSettings·
+    // DefaultAmbientZoneSettings — 3.63.11절 AU11e). 이 scene의 리스너가 영역 밖에 있을 때
+    // SetDefaultReverb·SetDefaultInteriorSettings의 값 대신 쓰이고, scene이 끝나면 사라진다.
+    // AudioWorldSubsystem이 World 설정으로 부른다. 오류: 죽은 scene·범위 밖 InvalidArgument.
+    Result<void> SetSceneDefaultReverb(AudioSceneId scene,
+                                       const ReverbSettingsValue& settings) noexcept;
+    Result<void> SetSceneDefaultInterior(AudioSceneId scene,
+                                         const ZoneInteriorSettings& settings) noexcept;
 
     // 진단(3.49절 AU8a — 콘솔 명령 audio.stats·playbacks·playback·buses·capture도 이것을 쓴다).
     // 게임 스레드 전용이고 값은 마지막으로 돌아온 묶음 기준이다(한 프레임 늦다).
@@ -940,6 +948,7 @@ public:
     Result<ReverbPresetValue> MakeLoadedReverbPreset(AssetManager& assets,
                                                      const AssetLease& lease) noexcept;
     Result<MixBusRef> MakeLoadedBus(AssetManager& assets, const AssetLease& lease) noexcept;
+    Result<MixSnapshotRef> MakeLoadedMix(AssetManager& assets, const AssetLease& lease) noexcept;
     Result<SharedPtr<const BusEffectValue>> MakeLoadedBusEffect(AssetManager& assets,
                                                                 const AssetLease& lease) noexcept;
     // MakeLoadedBusEffect 값들을 차례로 이은 체인이다(빈 칸은 건너뛴다). 오류: 효과가
@@ -1062,6 +1071,9 @@ private:
         bool listenerSet = false;
         AudioOcclusionQuery* occlusionQuery = nullptr;
         SubtitleObserver* subtitleObserver = nullptr;
+        // 이 scene의 기본 리버브와 영역 밖 설정이다(3.63.11절 — 없으면 엔진 기본값).
+        Optional<ReverbSettingsValue> defaultReverb;
+        Optional<ZoneInteriorSettings> defaultInterior;
         // 일시정지(3.44.1절): World 값·코드 값과 제어 쪽에 보낸 실효값이다.
         bool worldPaused = false;
         bool codePaused = false;

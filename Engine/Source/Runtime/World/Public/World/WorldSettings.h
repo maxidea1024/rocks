@@ -6,7 +6,10 @@
 #include <World/Actor.h>
 #include <World/Streaming/WorldStreamingSettings.h>
 #include <World/WorldSettingsValues.h>
+#include <Object/SoftObjectRef.h>
 #include <StaticLightingTypes/LightBakeWorldSettings.h>
+#include <WorldAudioTypes/WorldReverbSettings.h>
+#include <WorldAudioTypes/ZoneInteriorSettings.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Object/EditChange.h>
@@ -38,7 +41,9 @@ class ROCKS_WORLD_API WorldSettings : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit WorldSettings(Allocator& allocator) noexcept : Actor(allocator), streaming(allocator) {
+    explicit WorldSettings(Allocator& allocator) noexcept
+        : Actor(allocator), defaultReverb(allocator), defaultBaseSoundMix(allocator),
+          streaming(allocator) {
         SetDefaultSpatiallyLoaded(false);
     }
 
@@ -119,6 +124,25 @@ public:
                    DisplayName = "Force Volumetric Lightmaps Only",
                    Help = "All meshes receive the volumetric lightmap instead of lightmaps.")
     bool forceVolumeLightmapsOnly = false;
+
+    // --- 소리(Docs/Design/AudioSystem 3.63.11절 AU11e — 읽는 쪽은 AudioWorldSubsystem이다) ---
+
+    // 리스너가 리버브 존 밖에 있을 때의 리버브다(UE DefaultReverbSettings).
+    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "Audio",
+                   Help = "Reverb used while the listener is outside every reverb zone.")
+    WorldReverbSettings defaultReverb;
+    // 리버브 존 밖의 안팎 설정이다(UE DefaultAmbientZoneSettings). 분류의 applyAmbientVolumes가
+    // 켜진 소리만 받는다.
+    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "Audio",
+                   Help = "Interior settings used outside every reverb zone, for sounds whose "
+                          "category applies ambient volumes.")
+    ZoneInteriorSettings defaultAmbientZone;
+    // 이 맵의 base 믹스다(MixSnapshot 에셋 — UE DefaultBaseSoundMix). 비었으면 엔진 기본 믹스다.
+    // 게임과 Tryout에서만 건다.
+    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "Audio",
+                   Help = "Mix snapshot asset active while the map is played. Empty uses the "
+                          "engine default mix.")
+    SoftObjectRef<Object> defaultBaseSoundMix;
 
     // --- 월드 스트리밍(Docs/Design/WorldStreaming 2.1절 — UE AWorldSettings의 UWorldPartition) ---
 

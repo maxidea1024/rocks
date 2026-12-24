@@ -306,6 +306,14 @@ struct SceneUpdate {
     bool listenerSet = false;
 };
 
+// scene의 기본 리버브와 영역 밖 안팎 설정이다(3.63.11절 AU11e — 빈 값이면 엔진 기본값을 쓴다).
+struct SceneReverbDefaults {
+    uint32 scene = 0;
+    uint32 sceneEpoch = 0;
+    Optional<ReverbSettingsValue> reverb;
+    Optional<ZoneInteriorSettings> interior;
+};
+
 // 버스 실행 배수(3.45.8절 — 선형, UE SetSubmixOutputVolume·WetLevel·DryLevel)다. 바뀐 버스만
 // 싣는다.
 struct BusModifierUpdate {
@@ -361,12 +369,13 @@ struct GraphReplaceRecord {
 struct ControlBatch {
     explicit ControlBatch(Allocator& allocator) noexcept
         : scenes(allocator), emitters(allocator), commands(allocator), busModifiers(allocator),
-          zoneUpdates(allocator), busMeters(allocator), signalBusMeters(allocator),
-          events(allocator), subtitleStarts(allocator), occlusionRequests(allocator),
-          beatCommands(allocator), beatEvents(allocator), modulationCommands(allocator),
-          modulationValues(allocator), modulationNames(allocator), modulationMixEnded(allocator),
-          graphWatches(allocator), graphReplaced(allocator), playbackSnapshots(allocator),
-          listenerSnapshots(allocator), controlMixSnapshots(allocator) {
+          sceneReverbDefaults(allocator), zoneUpdates(allocator), busMeters(allocator),
+          signalBusMeters(allocator), events(allocator), subtitleStarts(allocator),
+          occlusionRequests(allocator), beatCommands(allocator), beatEvents(allocator),
+          modulationCommands(allocator), modulationValues(allocator), modulationNames(allocator),
+          modulationMixEnded(allocator), graphWatches(allocator), graphReplaced(allocator),
+          playbackSnapshots(allocator), listenerSnapshots(allocator),
+          controlMixSnapshots(allocator) {
     }
 
     // 게임 → 제어. 스냅숏(scenes·emitters)을 명령보다 먼저 적용한다(같은 프레임에 등록하고 재생한
@@ -398,6 +407,8 @@ struct ControlBatch {
     float reverbActivatedPriority = 0.0f;
     ReverbSettingsValue reverbDefault;
     ZoneInteriorSettings interiorDefault;
+    // scene마다의 기본값이다(reverbChanged면 가진 scene 전체).
+    Array<SceneReverbDefaults> sceneReverbDefaults;
     bool zonesReset = false;
     Array<ReverbZoneUpdate> zoneUpdates;
     bool reverbMultichannel = true;
@@ -452,6 +463,7 @@ struct ControlBatch {
         busModifiers.Clear();
         busSettingsChanged = false;
         reverbChanged = false;
+        sceneReverbDefaults.Clear();
         zonesReset = false;
         zoneUpdates.Clear();
         busMeters.Clear();

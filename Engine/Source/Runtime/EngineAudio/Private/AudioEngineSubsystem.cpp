@@ -868,6 +868,9 @@ void AudioEngineSubsystem::UnregisterScene(AudioSceneId scene) noexcept {
     ReleaseReadyTickets(&scene);
     // 그 scene의 박자 시계를 지운다(콜백은 이 자리에서 끊는다 — 3.52.3절).
     RemoveBeatClocksOf(scene);
+    // 제어 쪽이 가진 기본값도 놓게 한다.
+    reverbDirty_ =
+        reverbDirty_ || scenes_[scene.index].defaultReverb || scenes_[scene.index].defaultInterior;
     scenes_[scene.index] = GameScene{};
     // 콜백을 이 자리에서 끊는다. 슬롯은 제어 쪽 Ended(또는 Ignored 끝)가 온 뒤 놓는다.
     for (GamePlayback& playback : playbacks_) {

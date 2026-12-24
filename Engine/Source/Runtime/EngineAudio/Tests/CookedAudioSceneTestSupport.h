@@ -51,6 +51,8 @@ struct CookedAudioScene {
         subsystems[1] = AudioWorldSubsystem::Type();
         WorldCreateDesc desc;
         desc.name = name;
+        desc.kind = kind;
+        desc.beginPlay = kind != WorldKind::Editor;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, 2);
         auto created = audio.engine.CreateWorld(desc);
         world = created ? created.Value() : nullptr;
@@ -153,6 +155,8 @@ struct CookedAudioScene {
     Array<RootRef<Package>> packages;
     Array<float> chunk;
     WorldSubsystemType subsystems[2];
+    // StartWorld 전에 바꾼다.
+    WorldKind kind = WorldKind::Game;
     World* world = nullptr;
 };
 

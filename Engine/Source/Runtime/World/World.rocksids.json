@@ -6954,6 +6954,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldSettings::defaultAmbientZone",
+      "id": "e47829e7ce2c465eb9b4c5850dc26f80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::defaultBaseSoundMix",
+      "id": "f47c2a30cbbb4709a01c091543a6dfd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::defaultReverb",
+      "id": "563d571c0e6a4f59af90ea3d087d7a0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldSettings::directorOverride",
       "id": "2e82d290ab294a5db6e726b3e71f5da4",
       "aliases": [],

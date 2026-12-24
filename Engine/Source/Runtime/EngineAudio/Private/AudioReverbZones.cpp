@@ -5,7 +5,6 @@
 #include <AudioAssets/AudioObjectKey.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
-#include <EngineAudio/ReverbZone.generated.h>
 
 // 리버브 존이다(Docs/Design/AudioSystem 3.48.5절 AU7h2a, UE GetAudioVolumeSettings·
 // UpdateAudioVolumeEffects). 영역 표 원본은 게임 쪽이 들고 제어 첫 묶음에 전체, 그 뒤로 증분을
@@ -285,6 +284,38 @@ AudioEngineSubsystem::SetDefaultInteriorSettings(const ZoneInteriorSettings& set
     return Result<void>::Success();
 }
 
+Result<void>
+AudioEngineSubsystem::SetSceneDefaultReverb(AudioSceneId scene,
+                                            const ReverbSettingsValue& settings) noexcept {
+    if (auto valid = ValidateReverbSettingsValue(settings); !valid) {
+        return valid;
+    }
+
+    if (!IsLiveScene(scene)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    scenes_[scene.index].defaultReverb = settings;
+    reverbDirty_ = true;
+    return Result<void>::Success();
+}
+
+Result<void>
+AudioEngineSubsystem::SetSceneDefaultInterior(AudioSceneId scene,
+                                              const ZoneInteriorSettings& settings) noexcept {
+    if (auto valid = ValidateZoneInteriorSettings(settings); !valid) {
+        return valid;
+    }
+
+    if (!IsLiveScene(scene)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    scenes_[scene.index].defaultInterior = settings;
+    reverbDirty_ = true;
+    return Result<void>::Success();
+}
+
 void AudioEngineSubsystem::FillReverbBatch(ControlBatch& batch) noexcept {
     // 리버브 입력(켠 리버브 최상위·기본 리버브)과 영역 표(첫 묶음은 전체)다(3.48.5절).
     if (reverbDirty_) {
@@ -302,6 +333,23 @@ void AudioEngineSubsystem::FillReverbBatch(ControlBatch& batch) noexcept {
         batch.reverbDefault = defaultReverb_;
         batch.interiorDefault = defaultInterior_;
         reverbDirty_ = false;
+        batch.sceneReverbDefaults.Clear();
+        for (uint32 index = 0; index < scenes_.Size(); ++index) {
+            const GameScene& scene = scenes_[index];
+            if (scene.epoch == 0 || (!scene.defaultReverb && !scene.defaultInterior)) {
+                continue;
+            }
+
+            SceneReverbDefaults defaults;
+            defaults.scene = index;
+            defaults.sceneEpoch = scene.epoch;
+            defaults.reverb = scene.defaultReverb;
+            defaults.interior = scene.defaultInterior;
+            // 넣지 못하면 다음 묶음에 전체를 다시 보낸다.
+            if (!batch.sceneReverbDefaults.TryPushBack(Move(defaults))) {
+                reverbDirty_ = true;
+            }
+        }
     }
 
     if (zonesFullSync_) {
@@ -366,6 +414,14 @@ void AudioDeviceContext::ApplyReverbZoneUpdates(const ControlBatch& batch) noexc
         reverbActivatedPriority_ = batch.reverbActivatedPriority;
         reverbDefault_ = batch.reverbDefault;
         defaultInterior_ = batch.interiorDefault;
+        // 용량은 Initialize가 잡았다(scene 수).
+        sceneReverbDefaults_.Clear();
+        for (const SceneReverbDefaults& defaults : batch.sceneReverbDefaults) {
+            (void)sceneReverbDefaults_.TryPushBack(defaults);
+        }
+
+        // 존 밖에 가만히 있는 소리도 새 영역 밖 설정을 받는다.
+        zonesMoved_ = true;
     }
 
     // 추가·형상·빼기는 재생 영역을 다시 질의하게 한다(값만 바뀐 갱신은 아니다 — UE와 같음).
@@ -465,15 +521,6 @@ void AudioDeviceContext::SetZoneChainOverride(uint64 busKey, const BusEffectChai
 
 namespace {
 
-bool SameInterior(const ZoneInteriorSettings& a, const ZoneInteriorSettings& b) noexcept {
-    return a.exteriorVolume == b.exteriorVolume && a.exteriorTime == b.exteriorTime &&
-           a.exteriorLowPassFrequency == b.exteriorLowPassFrequency &&
-           a.exteriorLowPassTime == b.exteriorLowPassTime && a.interiorVolume == b.interiorVolume &&
-           a.interiorTime == b.interiorTime &&
-           a.interiorLowPassFrequency == b.interiorLowPassFrequency &&
-           a.interiorLowPassTime == b.interiorLowPassTime;
-}
-
 float InteriorProgress(uint64 now, uint64 start, uint64 end) noexcept {
     // UE FListener::Interpolate(3315): 시작 전 0, 끝 이후 1, 사이는 선형이다(mix frame).
     if (now < start) {
@@ -494,13 +541,34 @@ float LerpTo(float from, float to, float t) noexcept {
 
 } // namespace
 
+const SceneReverbDefaults* AudioDeviceContext::FindSceneDefaults(uint32 scene) const noexcept {
+    for (const SceneReverbDefaults& defaults : sceneReverbDefaults_) {
+        if (defaults.scene == scene && defaults.sceneEpoch == scenes_[scene].epoch) {
+            return &defaults;
+        }
+    }
+
+    return nullptr;
+}
+
+const ReverbSettingsValue& AudioDeviceContext::DefaultReverbOf(uint32 scene) const noexcept {
+    const SceneReverbDefaults* defaults = FindSceneDefaults(scene);
+    return defaults != nullptr && defaults->reverb ? defaults->reverb.Value() : reverbDefault_;
+}
+
+const ZoneInteriorSettings& AudioDeviceContext::DefaultInteriorOf(uint32 scene) const noexcept {
+    const SceneReverbDefaults* defaults = FindSceneDefaults(scene);
+    return defaults != nullptr && defaults->interior ? defaults->interior.Value()
+                                                     : defaultInterior_;
+}
+
 void AudioDeviceContext::ApplyListenerInterior(ControlScene& scene,
                                                const ZoneInteriorSettings& settings,
                                                uint64 now) noexcept {
     // UE FListener::ApplyInteriorSettings(3350): 영역이나 설정이 바뀌면 지금부터 각 시간으로 다시
     // 보간한다(늘 새 설정의 시간 — bIsWorldSettings는 UE 5.8에서 늘 거짓).
     if (!scene.interiorStarted || scene.interiorZone != scene.reverbZone ||
-        !SameInterior(scene.interiorSettings, settings)) {
+        !(scene.interiorSettings == settings)) {
         scene.interiorStarted = true;
         scene.interiorZone = scene.reverbZone;
         scene.interiorSettings = settings;
@@ -551,7 +619,8 @@ void AudioDeviceContext::UpdateInterior(uint64 now) noexcept {
             record.interiorPosition = record.position;
             record.interiorZone = QueryReverbZone(record.scene, record.position, 0);
             const ControlReverbZone* zone = FindReverbZone(record.interiorZone);
-            record.interiorSettings = zone != nullptr ? zone->value->interior : defaultInterior_;
+            record.interiorSettings =
+                zone != nullptr ? zone->value->interior : DefaultInteriorOf(record.scene);
             // 첫 질의와 재생 영역이 바뀐 때는 영역 send 목록이 바뀌므로 라우팅을 다시 낸다.
             if (first || previousZone != record.interiorZone) {
                 record.routeDirty = record.routeDirty || record.state == RecordState::Submitted;
@@ -619,8 +688,8 @@ void AudioDeviceContext::UpdateReverbZones(uint64 now) noexcept {
 
         state.reverbZone = QueryReverbZone(scene, state.listenerPosition, state.reverbZone);
         const ControlReverbZone* zone = FindReverbZone(state.reverbZone);
-        ApplyListenerInterior(state, zone != nullptr ? zone->value->interior : defaultInterior_,
-                              now);
+        ApplyListenerInterior(
+            state, zone != nullptr ? zone->value->interior : DefaultInteriorOf(scene), now);
         if (has && (zone == nullptr || (!usingDefault && zone->value->priority <= bestPriority))) {
             continue;
         }
@@ -635,7 +704,7 @@ void AudioDeviceContext::UpdateReverbZones(uint64 now) noexcept {
             reverb.fadeSeconds = zone->value->reverbFadeSeconds;
             usingDefault = false;
         } else {
-            reverb = reverbDefault_;
+            reverb = DefaultReverbOf(scene);
         }
     }
 

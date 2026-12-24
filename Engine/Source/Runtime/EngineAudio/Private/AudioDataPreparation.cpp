@@ -13,6 +13,8 @@
 #include <AudioAssets/ImpulseResponse.h>
 #include <AudioAssets/MixBus.generated.h>
 #include <AudioAssets/MixBus.h>
+#include <AudioAssets/MixSnapshot.generated.h>
+#include <AudioAssets/MixSnapshot.h>
 #include <AudioAssets/ReverbPreset.generated.h>
 #include <AudioAssets/ReverbPreset.h>
 #include <AudioAssets/SoundCategory.generated.h>
@@ -300,6 +302,16 @@ Result<MixBusRef> AudioEngineSubsystem::MakeLoadedBus(AssetManager& assets,
         assets, lease,
         [this](MixBus& bus, ObjectRegistry& registry, const ObjectAccessContext& access) noexcept {
             return bus.MakeRef(allocator_, registry, access);
+        });
+}
+
+Result<MixSnapshotRef> AudioEngineSubsystem::MakeLoadedMix(AssetManager& assets,
+                                                           const AssetLease& lease) noexcept {
+    return MakeLoadedValue<MixSnapshot, MixSnapshotRef>(
+        assets, lease,
+        [this](MixSnapshot& mix, ObjectRegistry& registry,
+               const ObjectAccessContext& access) noexcept {
+            return mix.MakeRef(allocator_, registry, access);
         });
 }
 

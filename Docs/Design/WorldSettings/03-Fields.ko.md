@@ -64,9 +64,9 @@ UE `PackedLightAndShadowMapTextureSize`(645 — 최상위, 비EditorOnly)는 Ign
 
 | Rocks 필드 | UE | 형 | 기본 | 소비자 | 단계 | 스크립트 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `defaultReverb`(Audio) | `DefaultReverbSettings` 694 | 오디오 문서가 정하는 struct(적용 여부·`ReverbPreset` 참조·volume·전환 시간 — UE `FReverbSettings` `Sound/ReverbSettings.h:48–96`) | 적용 참·프리셋 없음·0.5·2초(UE 생성자) | 오디오 World 기본 리버브(3.15절) | AU 단계(오디오 문서) | R |
-| `defaultAmbientZone`(Audio) | `DefaultAmbientZoneSettings` 698 | `ZoneInteriorSettings`(오디오 3.15절) | UE 기본 | 같음 | 같음 | R |
-| `defaultBaseSoundMix`(Audio) | `DefaultBaseSoundMix` 702 | `SoftObjectRef<Asset>`(거름: 오디오 믹스 에셋 형) | null | 오디오 기본 믹스(3.43절) | 같음 | R |
+| `defaultReverb`(Audio) | `DefaultReverbSettings` 694 | `WorldReverbSettings`(적용 여부·`ReverbPreset` 소프트 참조·volume·전환 시간 — UE `FReverbSettings` `Sound/ReverbSettings.h:48–96`) | 적용 참·프리셋 없음·0.5·2초(UE 생성자) | AudioWorldSubsystem(AudioSystem 3.63.11절) | AU11e | R |
+| `defaultAmbientZone`(Audio) | `DefaultAmbientZoneSettings` 698 | `ZoneInteriorSettings` | UE 기본 | 같음 | 같음 | R |
+| `defaultBaseSoundMix`(Audio) | `DefaultBaseSoundMix` 702 | `SoftObjectRef<Object>`(`MixSnapshot` 에셋) | null | 같음 | 같음 | R |
 
 **AI·내비게이션**
 

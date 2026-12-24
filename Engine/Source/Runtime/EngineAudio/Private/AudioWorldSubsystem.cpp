@@ -42,7 +42,7 @@ Result<void> AudioWorldSubsystem::Initialize(World& world) noexcept {
 }
 
 void AudioWorldSubsystem::OnWorldEndPlay(World& world) noexcept {
-    (void)world;
+    ReleaseWorldSettingsAssets(world);
     ReleaseScene();
 }
 
@@ -57,9 +57,16 @@ void AudioWorldSubsystem::OnTick(World& world, const TickContext& context) noexc
     // context.paused는 IsPaused && !singleStep이다(디버그 단일 스텝 frame은 흐른다 — 3.44.1절).
     if (engine_ != nullptr && scene_.IsValid()) {
         engine_->SetSceneWorldPaused(scene_, context.paused);
+        UpdateWorldSettings(world);
     }
 
     Visualize(world);
+}
+
+void AudioWorldSubsystem::SyncWorldSettings() noexcept {
+    if (engine_ != nullptr && world_ != nullptr && scene_.IsValid()) {
+        UpdateWorldSettings(*world_);
+    }
 }
 
 Result<void> AudioWorldSubsystem::SetPaused(bool paused) noexcept {
@@ -343,7 +350,15 @@ void AudioWorldSubsystem::UpdateEmitter(AudioEmitterId emitter, const Vec3d& pos
 }
 
 Result<void> AudioWorldSubsystem::SetDefaultReverb(const ReverbSettingsValue& settings) noexcept {
-    return engine_ != nullptr ? engine_->SetDefaultReverb(settings) : Result<void>::Success();
+    if (engine_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 먼저 지금 World 설정을 걸어야 다음 프레임의 첫 읽기가 이 값을 덮지 않는다.
+    SyncWorldSettings();
+    auto set = engine_->SetSceneDefaultReverb(scene_, settings);
+    codeReverb_ = codeReverb_ || set.IsOk();
+    return set;
 }
 
 Result<uint64> AudioWorldSubsystem::RegisterReverbZone(const VolumeShape& shape,
@@ -365,7 +380,8 @@ Result<void> AudioWorldSubsystem::UpdateReverbZone(uint64 zone,
 
 Result<void>
 AudioWorldSubsystem::SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept {
-    return engine_ != nullptr ? engine_->SetDefaultInteriorSettings(settings)
+    SyncWorldSettings();
+    return engine_ != nullptr ? engine_->SetSceneDefaultInterior(scene_, settings)
                               : Result<void>::Success();
 }
 
@@ -380,8 +396,10 @@ Result<void> AudioWorldSubsystem::SetBaseMix(const MixSnapshotRef& mix) noexcept
         return Result<void>::Success();
     }
 
+    SyncWorldSettings();
     auto set = engine_->SetBaseMix(mix);
     changedBaseMix_ = changedBaseMix_ || (set && mix);
+    codeMix_ = codeMix_ || set.IsOk();
     return set;
 }
 

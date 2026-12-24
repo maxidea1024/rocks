@@ -19,16 +19,18 @@ namespace rocks::engine_audio_detail {
 // 이 World에서 소리가 날 수 있는가다(엔진 오디오가 있고 출력하는 실행 — 아니면 로드하지 않는다).
 bool CanHearSound(World& world) noexcept;
 
-// component의 slot에 에셋을 요청한다. 빈 참조와 소리를 내지 않는 실행이면 할 일이 없다. 요청하지
-// 못하면 Warning을 남긴다.
-void RequestAudioAsset(Component& component, uint32 slot, const AssetId& asset, StringView path,
-                       TypeId type, ComponentAssetReadyFn ready) noexcept;
+// owner(컴포넌트, 또는 World 설정이면 WorldSettings Actor)의 slot에 에셋을 요청한다. 빈 참조와
+// 소리를 내지 않는 실행이면 할 일이 없다. 요청하지 못하면 Warning을 남긴다.
+void RequestAudioAsset(World& world, ObjectHandle owner, uint32 slot, const AssetId& asset,
+                       StringView path, TypeId type, ComponentAssetReadyFn ready) noexcept;
 
 template <class T>
 void RequestAudioAsset(Component& component, uint32 slot, const SoftObjectRef<T>& asset,
                        ComponentAssetReadyFn ready) noexcept {
-    RequestAudioAsset(component, slot, asset.asset, asset.objectPath.View(), GeneratedType<T>::Id(),
-                      ready);
+    if (component.HasWorld()) {
+        RequestAudioAsset(component.GetWorld(), component.Handle(), slot, asset.asset,
+                          asset.objectPath.View(), GeneratedType<T>::Id(), ready);
+    }
 }
 
 void ReleaseAudioAsset(Component& component, uint32 slot) noexcept;

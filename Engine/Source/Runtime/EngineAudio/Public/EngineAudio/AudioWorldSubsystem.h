@@ -7,6 +7,7 @@
 #include <EngineAudio/AudioPlayback.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <World/World.h>
+#include <WorldAudioTypes/ZoneInteriorSettings.h>
 
 // World 하나의 오디오 scene이다(Docs/Design/AudioSystem 3.8·3.35.7절, UE UWorld의 AudioDevice 연결·
 // UGameplayStatics::PlaySoundAtLocation 대응). 엔진 쪽 AudioEngineSubsystem에 scene을 잡아 두고, 그
@@ -25,6 +26,7 @@
 namespace rocks {
 
 class AudioEngineSubsystem;
+struct ComponentAssetReady;
 
 class ROCKS_ENGINEAUDIO_API AudioWorldSubsystem final : public WorldSubsystem {
 public:
@@ -138,14 +140,18 @@ public:
     // World 해제(scene 해제)가 놓는다.
     void SetOcclusionQuery(AudioOcclusionQuery* query) noexcept;
 
+    // World 설정(WorldSettings의 defaultReverb·defaultAmbientZone·defaultBaseSoundMix — 3.63.11절
+    // AU11e)은 프레임마다 스스로 읽어 바뀐 것만 건다. 아래 세 함수로 건 값은 그 설정이 다시 바뀔
+    // 때까지 남는다.
+
     // 이 World의 base 믹스다(UE WorldSettings::DefaultBaseSoundMix — 3.43.5절). 지금 base로 걸고,
     // World가 끝나면 엔진 기본 base 믹스로 돌아간다. 오류는 AudioEngineSubsystem::SetBaseMix와
     // 같다.
     Result<void> SetBaseMix(const MixSnapshotRef& mix) noexcept;
 
     // 이 World의 기본 리버브다(UE WorldSettings::DefaultReverbSettings — 3.48.3절). 켠 리버브가
-    // 없을 때 쓰인다(AU7h2부터 리스너가 영역 밖일 때). 오류는
-    // AudioEngineSubsystem::SetDefaultReverb와 같다.
+    // 없을 때 쓰인다(AU7h2부터 리스너가 영역 밖일 때). 다른 World에는 닿지 않는다. 오류는
+    // AudioEngineSubsystem::SetSceneDefaultReverb와 같다.
     Result<void> SetDefaultReverb(const ReverbSettingsValue& settings) noexcept;
 
     // 이 World scene의 리버브 영역이다(AudioEngineSubsystem::RegisterReverbZone 등과 같다 —
@@ -155,7 +161,7 @@ public:
     void UpdateReverbZoneShape(uint64 zone, const VolumeShape& shape) noexcept;
     Result<void> UpdateReverbZone(uint64 zone, const ReverbZoneValue& value) noexcept;
     void UnregisterReverbZone(uint64 zone) noexcept;
-    // 이 World의 영역 밖 안팎 설정이다(UE WorldSettings::DefaultAmbientZoneSettings — 장치 하나).
+    // 이 World의 영역 밖 안팎 설정이다(UE WorldSettings::DefaultAmbientZoneSettings).
     Result<void> SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept;
 
     // 이 World scene의 코드 일시정지다(AudioEngineSubsystem::SetScenePaused와 같다 — World pause와
@@ -181,6 +187,14 @@ public:
 
 private:
     void ReleaseScene() noexcept;
+    // World 설정을 거는 부분이다(AudioWorldSettings.cpp — 3.63.11절).
+    void UpdateWorldSettings(World& world) noexcept;
+    void SyncWorldSettings() noexcept;
+    void ReleaseWorldSettingsAssets(World& world) noexcept;
+    void ApplyWorldReverb() noexcept;
+    void ApplyWorldMix(World& world) noexcept;
+    static void OnWorldReverbReady(const ComponentAssetReady& ready) noexcept;
+    static void OnWorldMixReady(const ComponentAssetReady& ready) noexcept;
     // 월드 표시다(AudioVisualization.cpp — 3.61.4절). audio.visualize가 켜진 동안 들여다보기를 쥐고
     // 프레임마다 이 scene의 것만 그린다.
     void Visualize(World& world) noexcept;
@@ -193,6 +207,30 @@ private:
     bool changedBaseMix_ = false;
     bool visualizing_ = false;
     AudioSceneId scene_;
+
+    // 마지막으로 읽은 World 설정이다.
+    struct WorldAudioValues {
+        bool applyReverb = false;
+        float reverbVolume = 0.0f;
+        float reverbFadeTime = 0.0f;
+        AssetId reverbPreset;
+        AssetId baseMix;
+        ZoneInteriorSettings ambientZone;
+
+        bool operator==(const WorldAudioValues&) const noexcept = default;
+    };
+
+    // 값을 읽은 WorldSettings Actor다(null이면 아직 읽지 않았다). 에셋 요청의 키다.
+    ObjectHandle settingsActor_;
+    WorldAudioValues settings_;
+    // 준비된 에셋의 값과, 읽는 중인지다.
+    Optional<ReverbPresetValue> settingsPreset_;
+    MixSnapshotRef settingsMix_;
+    bool settingsPresetLoading_ = false;
+    bool settingsMixLoading_ = false;
+    // 코드가 건 값이 설정보다 새것인지다. 늦게 끝난 로드가 덮지 않는다.
+    bool codeReverb_ = false;
+    bool codeMix_ = false;
 };
 
 } // namespace rocks

@@ -12,13 +12,13 @@ bool CanHearSound(World& world) noexcept {
     return engine != nullptr && engine->RunTraits().audioOutput;
 }
 
-void RequestAudioAsset(Component& component, uint32 slot, const AssetId& asset, StringView path,
-                       TypeId type, ComponentAssetReadyFn ready) noexcept {
-    if (asset.IsNull() || !component.HasWorld() || !CanHearSound(component.GetWorld())) {
+void RequestAudioAsset(World& world, ObjectHandle owner, uint32 slot, const AssetId& asset,
+                       StringView path, TypeId type, ComponentAssetReadyFn ready) noexcept {
+    if (asset.IsNull() || !CanHearSound(world)) {
         return;
     }
 
-    auto* loader = component.GetWorld().GetSubsystem<ComponentAssetLoader>();
+    auto* loader = world.GetSubsystem<ComponentAssetLoader>();
     if (loader == nullptr || loader->Manager() == nullptr) {
         // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(EngineRuntime 33.4절).
         static uint32 reported = 0;
@@ -39,8 +39,7 @@ void RequestAudioAsset(Component& component, uint32 slot, const AssetId& asset, 
         return;
     }
 
-    if (auto requested = loader->Request(component.Handle(), slot, asset, type, ready);
-        !requested) {
+    if (auto requested = loader->Request(owner, slot, asset, type, ready); !requested) {
         Log::Warning(LogEngineAudio, "Audio asset {Asset} could not be requested ({Error})", asset,
                      ErrorCodeName(requested.Error()));
     }
@@ -64,8 +63,8 @@ bool IsAudioAssetLoading(const Component& component, uint32 slot) noexcept {
 }
 
 void WarnAudioAssetFailed(const ComponentAssetReady& ready, ErrorCode error) noexcept {
-    Log::Warning(LogEngineAudio, "Audio asset {Asset} of a component failed to load ({Error})",
-                 ready.asset, ErrorCodeName(error));
+    Log::Warning(LogEngineAudio, "Audio asset {Asset} failed to load ({Error})", ready.asset,
+                 ErrorCodeName(error));
 }
 
 void WarnAudioAssetNotShared(const ComponentAssetReady& ready, ErrorCode error) noexcept {

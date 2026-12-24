@@ -1255,6 +1255,10 @@ private:
     void ApplyListenerInterior(ControlScene& scene, const ZoneInteriorSettings& settings,
                                uint64 now) noexcept;
     void UpdateInterior(uint64 now) noexcept;
+    // scene의 기본값이다(3.63.11절 AU11e). 받지 않은 scene이면 엔진 기본값이다.
+    const SceneReverbDefaults* FindSceneDefaults(uint32 scene) const noexcept;
+    const ReverbSettingsValue& DefaultReverbOf(uint32 scene) const noexcept;
+    const ZoneInteriorSettings& DefaultInteriorOf(uint32 scene) const noexcept;
     void UpdateReverb(uint64 now) noexcept;
     // distanceDependent는 거리 방법이라 묶음마다 다시 볼지다(양이 0이어도).
     float ReverbSendLevelFor(const Record& record, bool& distanceDependent) const noexcept;
@@ -1589,6 +1593,7 @@ private:
     uint64 deviceZone_ = 0;
     ReverbZoneRef deviceZoneValue_;
     ZoneInteriorSettings defaultInterior_;
+    Array<SceneReverbDefaults> sceneReverbDefaults_;
     bool zonesMoved_ = false;
     // 진행 중 출력 캡처 버퍼다(다 차거나, 중단을 RT가 채택하거나, 장치가 멈춘 뒤에만 놓는다 —
     // 3.49.4절). 중단 대기 중이면 captureStopping_이고 돌려줄 표본 수를 둔다.

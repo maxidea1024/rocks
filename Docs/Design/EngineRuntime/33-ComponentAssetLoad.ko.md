@@ -82,6 +82,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | 80 + i (i < 64) | `ComponentBodyOverrideSlotFirst`·`ComponentBodyOverrideSlotCount` | SkeletalMeshComponent physics asset body override 물리 재질 i(서로 다른 에셋 순 — PhysicsModule 9.9.12절 PH9e13b). 64개를 넘는 에셋은 Warning 뒤 그 override 없이 둔다 |
 | 144 + i (i < 8) | `ComponentSoundConcurrencyAssetSlotFirst`·`ComponentSoundConcurrencyAssetSlotCount` | AudioComponent 동시 발음 그룹 에셋 i(AudioSystem 3.63.5절 AU11b) |
 | 152 + i (i < 89) | `ComponentReverbZoneAssetSlotFirst`·`ComponentReverbZoneAssetSlotCount` | ReverbZoneComponent 에셋(AudioSystem 3.63.9절 AU11d): 프리셋 1, 효과 교체의 버스 8과 효과 64, 버스 send의 버스 8과 곡선 8 |
+| 241, 242 | `WorldDefaultReverbAssetSlot`, `WorldDefaultMixAssetSlot` | World 오디오 설정(AudioSystem 3.63.11절 AU11e). 키의 객체는 유효 WorldSettings Actor다 |
 
 메시 슬롯 기본 머티리얼(`MeshMaterialSlot::material`)은 hard 참조라 메시와 함께 상주한다(따로 요청하지 않는다 — 메시 통지에서 읽는다). 렌더 RS0b의 메시 컴포넌트(렌더 세션 2026-11-28): 메시 slot 하나 + override 머티리얼 범위. 시작 준비는 모든 slot을 기다리고, 머티리얼 하나가 실패하면 그 섹션은 메시 슬롯 머티리얼로 그린다(Warning).
 

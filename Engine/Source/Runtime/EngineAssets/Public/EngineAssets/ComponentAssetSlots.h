@@ -50,6 +50,12 @@ inline constexpr uint32 ComponentReverbZoneAssetSlotFirst =
     ComponentSoundConcurrencyAssetSlotFirst + ComponentSoundConcurrencyAssetSlotCount;
 inline constexpr uint32 ComponentReverbZoneAssetSlotCount = 89;
 
+// World 오디오 설정의 에셋 slot이다(AudioWorldSubsystem — AudioSystem 3.63.11절 AU11e). 키의 객체가
+// 컴포넌트가 아니라 유효 WorldSettings Actor다: 기본 리버브 프리셋과 기본 base 믹스.
+inline constexpr uint32 WorldDefaultReverbAssetSlot =
+    ComponentReverbZoneAssetSlotFirst + ComponentReverbZoneAssetSlotCount;
+inline constexpr uint32 WorldDefaultMixAssetSlot = WorldDefaultReverbAssetSlot + 1;
+
 static_assert(ComponentMaterialSlotFirst > ComponentSoundCategoryAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
