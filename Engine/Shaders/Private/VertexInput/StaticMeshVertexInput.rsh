@@ -19,6 +19,7 @@
 //   void VertexInputSetPreviousPosition(inout VertexInputVaryings, float3)와
 //   float3 VertexInputGetPreviousPosition(VertexInputVaryings)  (VERTEX_INPUT_PREVIOUS_POSITION 1만)
 //   MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings, bool isFrontFace)
+//   uint VertexInputGetInstanceIndex(VertexInputVaryings)
 //   float2 VertexInputGetLightmapUv(VertexInputVaryings)  (STATIC_LIGHTING_POLICY가 라이트맵인 base pass만 —
 //                              Renderer 30.6.3절 RS7e1, 이 정점 입력에만 있다)
 //   void VertexInputFinishMaterialInputs(inout MaterialInputs)  (EvaluateMaterialNormal → 반사 벡터)
@@ -308,10 +309,15 @@ float3 VertexInputGetPreviousPosition(VertexInputVaryings varyings) {
 }
 #endif
 
+// 이 화소가 속한 인스턴스의 GPU Scene 번호다.
+uint VertexInputGetInstanceIndex(VertexInputVaryings varyings) {
+    return varyings.instanceIndex;
+}
+
 // 픽셀 문맥 구조체를 채우고 공급 상태(인스턴스·CustomizedUv)를 둔다(21.6.1절). pixelNormal·
 // reflectionVector는 pass가 EvaluateMaterialNormal 뒤에 채운다(21.9절 호출 계약).
 MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool isFrontFace) {
-    MaterialPassInstance = LoadGpuSceneInstance(varyings.instanceIndex);
+    MaterialPassInstance = LoadGpuSceneInstance(VertexInputGetInstanceIndex(varyings));
     [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
         MaterialPassTexCoords[channel] = float2(0.0, 0.0);
     }

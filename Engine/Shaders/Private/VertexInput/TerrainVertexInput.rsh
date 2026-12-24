@@ -237,11 +237,16 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
     return varyings;
 }
 
+// 이 화소가 속한 인스턴스의 GPU Scene 번호다.
+uint VertexInputGetInstanceIndex(VertexInputVaryings varyings) {
+    return varyings.instanceIndex;
+}
+
 // 픽셀 문맥 구조체를 채우고 공급 상태(인스턴스·UV)를 둔다(21.6.1절). 픽셀 tangent 기저는 heightmap을
 // bilinear로 다시 읽어 만들고 정점 법선·tangent 값도 그 기저다(UE VertexFactoryGetPerPixelTangentBasis —
 // :392–403, VertexNormal = TangentToWorld[2]). 양면 부호·UnMirrored는 1이다(UE :515–524).
 MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool isFrontFace) {
-    MaterialPassInstance = LoadGpuSceneInstance(varyings.instanceIndex);
+    MaterialPassInstance = LoadGpuSceneInstance(VertexInputGetInstanceIndex(varyings));
     [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
         MaterialPassTexCoords[channel] = float2(0.0, 0.0);
     }
