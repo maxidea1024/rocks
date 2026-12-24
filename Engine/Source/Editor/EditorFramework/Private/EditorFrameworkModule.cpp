@@ -87,8 +87,6 @@
 #include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.generated.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.h>
-#include <EditorBackend/Tryout/TryoutPreferences.generated.h>
-#include <EditorBackend/Tryout/TryoutPreferences.h>
 #include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorFramework/SourceCode/SourceCodeAccess.h>
 #include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
@@ -1826,12 +1824,7 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
     }
 
     // 지역·언어(에디터 UI 언어·게임 미리보기 언어 — Localization 8.4절 LZ3f3·LZ5e2·LZ5e5a2)다.
-    if (auto registered = RegisterPreviewCultureSetting(context); !registered) {
-        return registered;
-    }
-
-    // Tryout 사용자 설정(Docs/Design/AudioSystem 3.60c.3절)이다.
-    return context.RegisterSettings<TryoutPreferences>();
+    return RegisterPreviewCultureSetting(context);
 }
 
 Result<void> EditorFrameworkModule::Startup(ModuleStartContext&) noexcept {

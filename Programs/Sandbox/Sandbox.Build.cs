@@ -96,7 +96,7 @@ public sealed class SandboxProgram : ModuleRules
                 $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
                 $"SANDBOX_TOOL_FONTS={(toolFonts ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
-            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "UiInventorySample", "UiConversationSample", "InputActions", "RendererShaders", "Renderer", "D3D12Graphics",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "UiInventorySample", "UiConversationSample", "InputActions", "RendererShaders", "Renderer", "D3D12Graphics",
                 "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),

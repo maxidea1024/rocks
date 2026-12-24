@@ -10,8 +10,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/EditorBackend.module.generated.h>
-#include <EditorBackend/Tryout/TryoutPreferences.generated.h>
-#include <EditorBackend/Tryout/TryoutPreferences.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Object/ModuleRegistration.h>
@@ -31,7 +31,7 @@ using editor::TryoutAudio;
 
 constexpr ContextId PreferencesContext{0x5452594f5554ull, 1};
 
-// TryoutPreferences를 등록한 설정 문맥이다. 소멸 순서: 문맥 → Registry → 등록 → pool → 형식.
+// TryoutPlaySettings를 등록한 설정 문맥이다. 소멸 순서: 문맥 → Registry → 등록 → pool → 형식.
 struct PreferencesConfig {
     explicit PreferencesConfig(Allocator& allocator) noexcept
         : types(allocator), registration(types, allocator), names(allocator),
@@ -43,7 +43,8 @@ struct PreferencesConfig {
         REQUIRE(made);
         config = Move(made.Value());
         REQUIRE(config->Initialize());
-        REQUIRE(config->RegisterSettings<editor::TryoutPreferences>());
+        REQUIRE(config->RegisterConsoleRegion(editor::TryoutSettingRegion));
+        REQUIRE(config->RegisterSettings<editor::TryoutPlaySettings>());
         REQUIRE(config->Sync());
     }
 

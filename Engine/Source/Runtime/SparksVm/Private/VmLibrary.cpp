@@ -399,7 +399,8 @@ bool VmLibrary::Deferred(StringView name) noexcept {
         "InputAction.Value", "InputAction.Find",     "Text.Find",        "CVars.Find",
         "CVarRef.Value",     "Settings.Get",         "Soft.Load",        "Saves.New",
         "Saves.Load",        "Saves.LoadOrNew",      "Saves.Save",       "Saves.SaveAndForget",
-        "Saves.Exists",      "Saves.Delete",         "Saves.List"};
+        "Saves.Exists",      "Saves.Delete",         "Saves.List",       "Saves.CaptureWorld",
+        "Saves.RestoreWorld"};
     usize end = name.ByteCount();
     for (usize index = 0; index < name.ByteCount() && end == name.ByteCount(); ++index) {
         end = name.Data()[index] == '<' ? index : end;
@@ -457,7 +458,8 @@ void VmLibrary::FreeShell(VmLibraryContext& context, VmBuffer* buffer) noexcept 
 }
 
 RandomStream& VmLibrary::Random(VmLibraryContext& context) noexcept {
-    return context.execution->random_;
+    VmExecution& execution = *context.execution;
+    return execution.session_ != nullptr ? execution.session_->CurrentRandom() : execution.random_;
 }
 
 bool VmLibrary::Alive(VmLibraryContext& context, uint64 handle) noexcept {

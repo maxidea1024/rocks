@@ -176,9 +176,10 @@ Result<void> RegisterSandboxEngineHostTypes(TypeRegistry& types) noexcept {
     return RegisterSandboxMenuScreens(types);
 }
 
-// 자체 시험이 띄우는 자식의 프레임 수와 대기 상한이다(상한은 멈춘 자식을 끊는 장치일 뿐이다).
+// 자체 시험이 띄우는 자식의 프레임 수와 대기 상한이다(상한은 멈춘 자식을 끊는 장치일 뿐이다. 다른
+// 빌드가 함께 도는 기계에서는 멀쩡한 자식도 1분을 넘기므로 넉넉히 둔다).
 constexpr uint64 SelfTestFrames = 3;
-constexpr uint32 SelfTestTimeoutMilliseconds = 60000;
+constexpr uint32 SelfTestTimeoutMilliseconds = 300000;
 
 // 자식 stderr를 모으는 버퍼 크기다.
 constexpr usize SelfTestOutputBytes = 64 * 1024;
@@ -1838,6 +1839,12 @@ ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorTe
     run.timeoutMilliseconds = SelfTestTimeoutMilliseconds;
     const platform::ProcessRunResult result = platform::RunProcess(info, run);
     child.unsupported = result.status.code == platform::FileCode::Unsupported;
+    // 시간이 다한 것은 자식의 로그에 남지 않으므로 여기서 알린다.
+    if (result.timedOut) {
+        printf("  [engine host] the child process was stopped after %u ms\n",
+               SelfTestTimeoutMilliseconds);
+    }
+
     child.exited =
         result.status && !result.timedOut && result.exit.kind == platform::ProcessExitKind::Exited;
     child.code = result.exit.code;
@@ -4181,7 +4188,38 @@ constexpr ConversationCheck ConversationChecks[] = {
      "[Info][ConversationSample] Subtitle 5 is visible", Span<const char* const>(), "270",
      "/../../SandboxSubtitlesFlow.png", "/../../SandboxSubtitles.png"}};
 
-// 대화 견본 하나를 흐름 실행과 캡처 실행으로 본다. 실패 수(0·1)나 NOT RUN(2)이다.
+// 견본이 떠 있는 캡처와 닫힌 뒤 캡처가 이만큼은 달라야 견본이 화면에 그려진 것이다. 장면은 고정
+// 시간으로 돌아 두 캡처의 배경이 같다(채널 차이 4 이하).
+constexpr int32 ConversationPixelTolerance = 32;
+constexpr uint64 ConversationMinimumPixels = 500;
+
+// 크기와 형식이 같은 두 그림에서 채널 차이가 tolerance를 넘는 화소 수다. 크기나 형식이 다르면
+// 0이다.
+uint64 CountDifferentPixels(const raster::RasterImage& a, const raster::RasterImage& b,
+                            int32 tolerance) noexcept {
+    if (a.width != b.width || a.height != b.height || a.format != raster::PixelFormat::RGBA8 ||
+        b.format != raster::PixelFormat::RGBA8) {
+        return 0;
+    }
+
+    uint64 different = 0;
+    const usize pixels = usize{a.width} * a.height;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        for (usize channel = 0; channel < 3; ++channel) {
+            const int32 delta = static_cast<int32>(a.pixels[pixel * 4 + channel]) -
+                                static_cast<int32>(b.pixels[pixel * 4 + channel]);
+            if (delta > tolerance || delta < -tolerance) {
+                ++different;
+                break;
+            }
+        }
+    }
+
+    return different;
+}
+
+// 대화 견본 하나를 흐름 실행과 캡처 실행으로 본다. 로그만으로는 그려졌는지 알 수 없으므로(자막은
+// 자막 목록만 있어도 순서 로그가 나온다) 두 캡처의 그림도 견준다. 실패 수(0·1)나 NOT RUN(2)이다.
 uint32 CheckConversation(StringView root, const ConversationCheck& check) noexcept {
     SystemAllocator allocator;
     String flowCapture(allocator);
@@ -4221,12 +4259,19 @@ uint32 CheckConversation(StringView root, const ConversationCheck& check) noexce
         RunPauseMenuChild(root, shotCapture.View(), check.shotInjections, check.shotCaptureAfter,
                           errorText, sizeof(errorText), check.argument, ConversationFrames);
     raster::DecodeResult decoded(allocator);
-    const bool captured =
-        shot.exited && shot.code == 0 && LoadPng(allocator, shotCapture.CStr(), decoded);
+    raster::DecodeResult closed(allocator);
+    const bool captured = shot.exited && shot.code == 0 &&
+                          LoadPng(allocator, shotCapture.CStr(), decoded) &&
+                          LoadPng(allocator, flowCapture.CStr(), closed);
     const bool shotClean =
         !shot.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
-    const bool shotPassed = captured && shotClean;
-    printf("  [%s] engine host: sandbox conversation capture (%s)\n", shotPassed ? "PASS" : "FAIL",
+    const uint64 drawnPixels =
+        captured ? CountDifferentPixels(decoded.image, closed.image, ConversationPixelTolerance)
+                 : 0;
+    const bool shotPassed = captured && shotClean && drawnPixels >= ConversationMinimumPixels;
+    printf("  [%s] engine host: sandbox conversation capture shows the sample (%llu pixels differ "
+           "from the closed sample, %s)\n",
+           shotPassed ? "PASS" : "FAIL", static_cast<unsigned long long>(drawnPixels),
            shotCapture.CStr());
     if (!shotPassed) {
         printf("    exit %u, captured %d, no error lines %d, stderr:\n%.*s\n", shot.code,
