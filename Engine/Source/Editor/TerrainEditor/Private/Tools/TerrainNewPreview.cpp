@@ -107,7 +107,7 @@ Transform TerrainNewPreview::Frame(const TerrainNewPlacement& placement) noexcep
 }
 
 Result<void> TerrainNewPreview::Append(const TerrainNewPlacement& placement,
-                                       const TerrainSizing& sizing,
+                                       const TerrainSizing& sizing, int32 gridSize,
                                        const editor::EditorViewportProjection& projection,
                                        editor::SceneViewElements& elements) noexcept {
     const int32 sections = sizing.numSubsections;
@@ -127,7 +127,8 @@ Result<void> TerrainNewPreview::Append(const TerrainNewPlacement& placement,
     lines.AddGrid({.min = Vec2d(-halfX, -halfY),
                    .max = Vec2d(halfX, halfY),
                    .sectionQuads = quads,
-                   .sections = sections});
+                   .sections = sections,
+                   .regionComponents = gridSize});
     return lines.TakeStatus();
 }
 

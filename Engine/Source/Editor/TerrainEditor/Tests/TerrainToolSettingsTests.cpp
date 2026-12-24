@@ -757,6 +757,27 @@ TEST(TerrainToolSettings_PreferencesKeepResizeMode) {
     CHECK(scene.Warnings() == 0 && scene.Errors() == 0);
 }
 
+// 새 지형의 region 격자는 저장하고, 범위 밖 값은 자른다. Resize의 새 격자는 저장하지 않는다.
+TEST(TerrainToolSettings_PreferencesKeepRegionGrid) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ToolPreferencesScene scene(env);
+    REQUIRE(scene.ready);
+    TerrainToolPreferences preferences = scene.Preferences();
+    TerrainToolPreferences::Values values = preferences.Load();
+    CHECK(values.newRegionGridSize == TerrainRegionGrid::DefaultSize);
+    values.newRegionGridSize = 8;
+    REQUIRE(preferences.Save(values));
+    CHECK(!scene.UserFile().View().Contains("resizeGridSize"));
+    TerrainToolPreferences reloaded = scene.Preferences();
+    CHECK((reloaded.Load() == values));
+
+    REQUIRE(scene.Assign("Editor.TerrainEditor.newRegionGridSize", "0"));
+    CHECK(scene.Preferences().Load().newRegionGridSize == 1);
+    REQUIRE(scene.Assign("Editor.TerrainEditor.newRegionGridSize", "9999"));
+    CHECK(scene.Preferences().Load().newRegionGridSize == TerrainRegionGrid::MaxSize);
+}
+
 TEST(TerrainToolSettings_PreferencesKeepImportTransform) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -919,7 +940,7 @@ TEST(TerrainToolSettings_ResizeSections) {
                         : IntVec2();
     };
     CHECK(sections() == IntVec2(63, 1));
-    REQUIRE(document.PlaceResizeSections(7, 2));
+    REQUIRE(document.PlaceResize(7, 2, 4));
     CHECK(sections() == IntVec2(7, 2) && document.History().UndoCount() == 0);
 
     REQUIRE(document.SetResizeSections(31, 1, "Test"));
@@ -927,7 +948,7 @@ TEST(TerrainToolSettings_ResizeSections) {
     CHECK(sections() == IntVec2(31, 1) && document.History().UndoCount() == 1);
     CHECK(document.SetResizeSections(32, 1, "Test").Error() == ErrorCode::InvalidArgument);
     CHECK(document.SetResizeSections(31, 3, "Test").Error() == ErrorCode::InvalidArgument);
-    CHECK(document.PlaceResizeSections(0, 0).Error() == ErrorCode::InvalidArgument);
+    CHECK(document.PlaceResize(0, 0, 0).Error() == ErrorCode::InvalidArgument);
     CHECK(sections() == IntVec2(31, 1) && document.History().UndoCount() == 1);
     REQUIRE(document.History().Undo());
     CHECK(sections() == IntVec2(7, 2));

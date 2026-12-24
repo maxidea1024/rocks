@@ -38,8 +38,8 @@ public:
     void Add(bool isAlongX, double across, double from, double to, uint32 color,
              render::RenderDepthGroup group = render::RenderDepthGroup::Foreground) noexcept;
 
-    // 사각형의 변과 모서리, 그 안의 component와 section 경계를 긋는다. 칸의 크기가 양수가 아니면
-    // 긋지 않는다.
+    // 사각형의 변과 모서리, 그 안의 region과 component와 section 경계를 긋는다. 칸의 크기가 양수가
+    // 아니면 긋지 않는다.
     void AddGrid(const TerrainPreviewGrid& grid) noexcept;
 
     // 처음 난 오류다(할당 실패 OutOfMemory).

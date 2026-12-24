@@ -31,6 +31,8 @@ Text TerrainNewLayerFileNoInfoText() noexcept;
 Text TerrainResizeRefusalText(TerrainResizeRefusal refusal) noexcept;
 // 바꾸다 실패했다는 글이다.
 Text TerrainResizeFailedText() noexcept;
+// 월드 스트리밍을 켠 레벨의 지형에 region이 없을 때의 글이다.
+Text TerrainNoRegionsText() noexcept;
 
 // 지형에 spline layer가 없어 spline이 지형을 바꾸지 않는다(8.12.6절).
 Text TerrainSplinesNoLayerText() noexcept;

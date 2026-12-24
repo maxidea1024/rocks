@@ -123,9 +123,12 @@ public:
     // 메뉴에 보이는 이름이다. 오류: TerrainSizing이 허용하지 않는 값은 InvalidArgument(바꾸지
     // 않는다), 편집 명령의 거부와 실패(Warning).
     Result<void> SetResizeSections(int32 quads, int32 sections, StringView title) noexcept;
-    // 같은 값을 undo에 남기지 않고 바꾼다. 편집 모드가 지금 지형의 값으로 되돌릴 때만 쓴다. 규칙과
-    // 오류는 PlaceMirrorPoint와 같다.
-    Result<void> PlaceResizeSections(int32 quads, int32 sections) noexcept;
+    // Resize 도구가 만들 region 격자의 크기를 바꾼다(undo 하나, TerrainRegionGrid). 규칙과 오류는
+    // SetResizeSections와 같다. 0–256 밖은 InvalidArgument다.
+    Result<void> SetResizeGrid(int32 gridSize, StringView title) noexcept;
+    // Resize 도구의 새 값을 undo에 남기지 않고 바꾼다. 편집 모드가 지금 지형의 값으로 되돌릴 때만
+    // 쓴다. 규칙과 오류는 PlaceMirrorPoint와 같다.
+    Result<void> PlaceResize(int32 quads, int32 sections, int32 gridSize) noexcept;
     // 새 지형의 자리와 component 수를 한 번에 바꾼다(undo 하나). component 수는 지금 section 크기의
     // 상한으로 자른다. 오류: 유한하지 않은 값이나 0 scale은 InvalidArgument(바꾸지 않는다), 편집
     // 명령의 거부와 실패(Warning).

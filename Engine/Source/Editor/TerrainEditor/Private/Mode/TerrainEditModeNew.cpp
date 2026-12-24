@@ -348,6 +348,8 @@ Result<void> TerrainEditMode::ReadCreatePlan(TerrainNewCreatePlan& out) const no
         }
 
         out.params = TerrainNewCreate::MakeParams(*settings.Value());
+        out.params.gridSizeInComponents =
+            IsStreamingLevel() ? settings.Value()->newRegionGridSize : 0;
         out.alphamapType = settings.Value()->alphamapType;
     }
 

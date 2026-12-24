@@ -44,8 +44,12 @@ void TerrainPreviewLines::AddBorders(bool isAlongX, const TerrainPreviewGrid& gr
         }
 
         const bool isComponent = index % grid.sections == 0;
+        const bool isRegion = isComponent && grid.regionComponents > 0 &&
+                              index / grid.sections % grid.regionComponents == 0;
         Add(isAlongX, across, from, to,
-            isComponent ? TerrainPreviewColors::Component : TerrainPreviewColors::Section);
+            isRegion      ? TerrainPreviewColors::Edge
+            : isComponent ? TerrainPreviewColors::Component
+                          : TerrainPreviewColors::Section);
     }
 
     // component보다 작은 사각형에서는 두 모서리가 가운데에서 만난다.

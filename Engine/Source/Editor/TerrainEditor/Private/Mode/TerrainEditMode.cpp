@@ -130,6 +130,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
         settings.paint = stored.paint;
         settings.mirror = stored.mirror;
         settings.region = stored.region;
+        settings.newRegionGridSize = stored.newRegionGridSize;
         settings.resizeMode = stored.resizeMode;
         settings.importTransform = stored.importTransform;
         settings.alphamapType = stored.alphamapType;
@@ -615,6 +616,7 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         .paint = value.paint,
         .mirror = value.mirror,
         .region = value.region,
+        .newRegionGridSize = value.newRegionGridSize,
         .resizeMode = value.resizeMode,
         .importTransform = value.importTransform,
         .alphamapType = value.alphamapType,

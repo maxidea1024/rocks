@@ -12,6 +12,7 @@
 #include <TerrainEditor/Tools/TerrainToolSettings.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -45,6 +46,12 @@ constexpr TextLiteral ResizeSectionCountText =
     Loc("TerrainEditor.Panel.Resize.SectionCount", "Sections Per Component");
 constexpr TextLiteral ResizeSectionCountTip = Loc("TerrainEditor.Panel.Resize.SectionCount.ToolTip",
                                                   "Number of sections per terrain component.");
+constexpr TextLiteral ResizeGridText = Loc("TerrainEditor.Panel.Resize.Grid", "Region Grid Size");
+constexpr TextLiteral ResizeGridTip =
+    Loc("TerrainEditor.Panel.Resize.Grid.ToolTip",
+        "Number of components per terrain region along each side. World streaming loads and "
+        "unloads a region as a whole. 0 keeps the whole terrain in one actor.");
+constexpr TextLiteral ResizeNoGridText = Loc("TerrainEditor.Panel.Resize.NoGrid", "None");
 constexpr TextLiteral ResizeCountText =
     Loc("TerrainEditor.Panel.Resize.Count", "Number of Components");
 constexpr TextLiteral ResizeCountTip =
@@ -68,6 +75,7 @@ constexpr TextLiteral ResizeApplyTip =
 // 도구 설정의 undo 메뉴에 보이는 이름이다.
 constexpr StringView ResizeSectionSizeTitle("Change Resize Section Size");
 constexpr StringView ResizeSectionCountTitle("Change Resize Sections Per Component");
+constexpr StringView ResizeGridTitle("Change Resize Region Grid Size");
 
 // --- 크기 하나의 글
 
@@ -95,7 +103,8 @@ Text ResizeTotalOf(const TerrainSizing& sizing) noexcept {
 
 } // namespace
 
-// 차례는 UE FLandscapeEditorDetailCustomization_ResizeLandscape와 같다.
+// 차례는 UE FLandscapeEditorDetailCustomization_ResizeLandscape와 같다. region 격자의 줄은 UE에
+// 없다(9.8.5절).
 Result<void> TerrainPanelLayout::AddResizeRows(editor::InspectorLayoutBuilder& layout) noexcept {
     auto added = layout.EditCategory(ResizeCategory, editor::InspectorCategoryPriority::Default,
                                      Text(ResizeCategoryText));
@@ -113,6 +122,10 @@ Result<void> TerrainPanelLayout::AddResizeRows(editor::InspectorLayoutBuilder& l
          .name = Text(ResizeSectionCountText),
          .toolTip = Text(ResizeSectionCountTip),
          .make = &TerrainPanelLayout::MakeResizeSectionCountCell},
+        {.tag = "ResizeRegionGridSize",
+         .name = Text(ResizeGridText),
+         .toolTip = Text(ResizeGridTip),
+         .make = &TerrainPanelLayout::MakeResizeGridCell},
         {.tag = "resizeMode", .name = {}, .toolTip = {}},
         {.tag = "ResizeNumberOfComponents",
          .name = Text(ResizeCountText),
@@ -225,6 +238,56 @@ TerrainPanelLayout::MakeResizeSectionCountCell(Allocator& allocator) noexcept {
                                          .apply = &TerrainPanelLayout::ApplyResizeSectionCount};
     return MakeHalves(allocator, MakeResizeText(allocator, false, &ResizeSectionCountOf),
                       MakeSizingCombo(allocator, Choice));
+}
+
+TerrainPanelLayout::ElementResult
+TerrainPanelLayout::MakeResizeGridCell(Allocator& allocator) noexcept {
+    auto label = ui::MakePlainLabel(allocator, rowUi_.shaper, Text(), rowUi_.fontSize);
+    auto box = SharedPtr<ui::NumericEntryBox>::TryMake(allocator, allocator, rowUi_.shaper,
+                                                       rowUi_.platform);
+    if (!label || !box) {
+        return ElementResult::Failure(!label ? label.Error() : box.Error());
+    }
+
+    ui::NumericEntryBox& entry = *box.Value();
+    auto made = entry.Initialize(rowUi_.fontSize, true);
+    if (made) {
+        made = entry.SetNumericKind(ui::NumericKind::Int32);
+    }
+
+    if (made) {
+        made = entry.SetValueRange(0.0, static_cast<double>(TerrainRegionGrid::MaxSize));
+    }
+
+    if (made) {
+        made = entry.SetSliderRange(0.0, static_cast<double>(TerrainRegionGrid::MaxSize));
+    }
+
+    if (!made) {
+        return ElementResult::Failure(made.Error());
+    }
+
+    HookNumber(box.Value(), ResizeGridTitle, [](TerrainPanelLayout& self, double value) noexcept {
+        // 실패는 문서가 로그로 남긴다.
+        (void)self.mode_->Settings().SetResizeGrid(static_cast<int32>(value), ResizeGridTitle);
+    });
+    return MakeHalves(
+        allocator,
+        Keep(label.Value(),
+             Delegate<void(const TerrainToolSettings&)>::CreateLambda(
+                 [this, target = label.Value().Get()](const TerrainToolSettings&) noexcept {
+                     const Optional<int32> size = mode_->CurrentGridSize();
+                     LogSync(ui::BindPlainLabel(*target, rowUi_.shaper,
+                                                !size        ? Text()
+                                                : *size == 0 ? Text(ResizeNoGridText)
+                                                             : Text::Integer(*size),
+                                                rowUi_.fontSize));
+                 })),
+        Keep(box.Value(),
+             Delegate<void(const TerrainToolSettings&)>::CreateLambda(
+                 [target = box.Value().Get()](const TerrainToolSettings& settings) noexcept {
+                     LogSync(ShowNumber(*target, settings.resizeGridSize));
+                 })));
 }
 
 TerrainPanelLayout::ElementResult

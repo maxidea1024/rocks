@@ -342,7 +342,7 @@ TEST(TerrainNewTool_PreviewLines) {
 
     // 한 quad가 한 픽셀이면 quad 선이 없다: 바깥 변과 component 경계만이라 수가 적다.
     editor::SceneViewElements far(env.allocator);
-    REQUIRE(scene.tool.AppendElements(*scene.projection, far));
+    REQUIRE(scene.tool.AppendElements(*scene.projection, false, far));
     const usize farLines = far.Lines(render::RenderDepthGroup::World).Size() +
                            far.Lines(render::RenderDepthGroup::Foreground).Size();
     CHECK(farLines > 0 && farLines < 100);
@@ -354,7 +354,7 @@ TEST(TerrainNewTool_PreviewLines) {
     const auto close = EditorViewportProjection::Make(camera, NewTestPixels);
     REQUIRE(close);
     editor::SceneViewElements near(env.allocator);
-    REQUIRE(scene.tool.AppendElements(*close, near));
+    REQUIRE(scene.tool.AppendElements(*close, false, near));
     // quad 선만 장면에 가려진다.
     CHECK(far.Lines(render::RenderDepthGroup::World).IsEmpty());
     CHECK(!near.Lines(render::RenderDepthGroup::World).IsEmpty());

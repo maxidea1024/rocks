@@ -14,6 +14,8 @@ struct TerrainPreviewGrid {
     int32 sectionQuads = 0;
     // component 한 변의 section 수다.
     int32 sections = 0;
+    // region 한 변의 component 수다. 0이면 region의 선이 따로 없다.
+    int32 regionComponents = 0;
 };
 
 } // namespace rocks

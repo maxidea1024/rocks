@@ -80,6 +80,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::newRegionGridSize",
+      "id": "af015d5944de4542b38e6253217b2434",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::paint",
       "id": "67c04dc03fd84249862b5258de9c7bd5",
       "aliases": [],
@@ -367,6 +374,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainToolSettings::newRegionGridSize",
+      "id": "a19fef7cf3ff448fa83bac0b416918a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainToolSettings::paint",
       "id": "8322d0bc70bb4a8dabd5072faddaa07d",
       "aliases": [],
@@ -432,6 +446,13 @@
       "kind": "field",
       "name": "rocks::TerrainToolSettings::regionSize",
       "id": "ca8e49c907d94411bbea68aae2667057",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::resizeGridSize",
+      "id": "0ebbd5adab3f49b885663fd3717a7e40",
       "aliases": [],
       "retired": false
     },

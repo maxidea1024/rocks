@@ -177,6 +177,8 @@ private:
         bool isWorldPattern = false;
         // Edit Layers 묶음이 보인다.
         bool showsEditLayers = false;
+        // New 도구이고 레벨이 월드 스트리밍을 켰다. region 격자의 줄이 보인다.
+        bool hasRegionGrid = false;
         // Splines 도구인데 지형에 spline layer가 없다. 만드는 단추가 보인다.
         bool lacksSplineLayer = false;
 
@@ -351,6 +353,7 @@ private:
     ElementResult MakeResizeHeader(Allocator& allocator) noexcept;
     ElementResult MakeResizeSectionSizeCell(Allocator& allocator) noexcept;
     ElementResult MakeResizeSectionCountCell(Allocator& allocator) noexcept;
+    ElementResult MakeResizeGridCell(Allocator& allocator) noexcept;
     ElementResult MakeResizeCountCell(Allocator& allocator) noexcept;
     ElementResult MakeResizeResolutionCell(Allocator& allocator) noexcept;
     ElementResult MakeResizeTotalCell(Allocator& allocator) noexcept;

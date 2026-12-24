@@ -9,6 +9,7 @@ namespace rocks {
 // LandscapeEdModeComponentTools.cpp:2047과 2536의 색(선형)을 sRGB 8비트로 바꾼 값이다.
 struct TerrainPreviewColors {
     static constexpr uint32 Corner = render::RenderSimpleColor(255, 188, 0);
+    // region의 경계도 이 색이다(UE LandscapeEdModeComponentTools.cpp:2084).
     static constexpr uint32 Edge = render::RenderSimpleColor(255, 255, 0);
     static constexpr uint32 Component = render::RenderSimpleColor(0, 237, 0);
     static constexpr uint32 Section = render::RenderSimpleColor(0, 170, 0);

@@ -19,10 +19,11 @@ bool PlanIsSameSizing(const TerrainSizing& left, const TerrainSizing& right) noe
 bool operator==(const TerrainNewCreatePlan& left, const TerrainNewCreatePlan& right) noexcept {
     const TerrainCreateParams& before = left.params;
     const TerrainCreateParams& after = right.params;
-    if (!PlanIsSameSizing(before.sizing, after.sizing) || !(before.location == after.location) ||
-        !(before.rotation == after.rotation) || !(before.scale == after.scale) ||
-        !(before.material == after.material) || left.alphamapType != right.alphamapType ||
-        left.rows.Size() != right.rows.Size()) {
+    if (!PlanIsSameSizing(before.sizing, after.sizing) ||
+        before.gridSizeInComponents != after.gridSizeInComponents ||
+        !(before.location == after.location) || !(before.rotation == after.rotation) ||
+        !(before.scale == after.scale) || !(before.material == after.material) ||
+        left.alphamapType != right.alphamapType || left.rows.Size() != right.rows.Size()) {
         return false;
     }
 

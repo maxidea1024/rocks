@@ -479,7 +479,7 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
     }
 
     if (kind_ == TerrainToolKind::New) {
-        return new_->AppendElements(*projection, elements);
+        return new_->AppendElements(*projection, IsStreamingLevel(), elements);
     }
 
     if (kind_ == TerrainToolKind::Flatten) {

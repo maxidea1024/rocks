@@ -101,7 +101,13 @@ bool StoreResizeSections(int32 quads, int32 sections, TerrainToolSettings& setti
     return isChanged;
 }
 
-// 바뀌었는지를 돌려준다.
+// 아래 둘은 바뀌었는지를 돌려준다.
+bool StoreResizeGrid(int32 gridSize, TerrainToolSettings& settings) noexcept {
+    const bool isChanged = settings.resizeGridSize != gridSize;
+    settings.resizeGridSize = gridSize;
+    return isChanged;
+}
+
 bool StoreImportPosition(const IntVec2& position, TerrainToolSettings& settings) noexcept {
     constexpr int32 Max = TerrainToolSettings::MaxImportOffset;
     const IntVec2 kept(math::Clamp(position.x, -Max, Max), math::Clamp(position.y, -Max, Max));
@@ -532,14 +538,29 @@ Result<void> TerrainToolDocument::SetResizeSections(int32 quads, int32 sections,
                       }));
 }
 
-Result<void> TerrainToolDocument::PlaceResizeSections(int32 quads, int32 sections) noexcept {
-    if (!AreValidSections(quads, sections)) {
+Result<void> TerrainToolDocument::SetResizeGrid(int32 gridSize, StringView title) noexcept {
+    if (!TerrainRegionGrid::IsValidSize(gridSize)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView names[] = {"resizeGridSize"};
+    return Change(names, title,
+                  Delegate<bool(TerrainToolSettings&)>::CreateLambda(
+                      [gridSize](TerrainToolSettings& settings) noexcept {
+                          return StoreResizeGrid(gridSize, settings);
+                      }));
+}
+
+Result<void> TerrainToolDocument::PlaceResize(int32 quads, int32 sections,
+                                              int32 gridSize) noexcept {
+    if (!AreValidSections(quads, sections) || !TerrainRegionGrid::IsValidSize(gridSize)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return Place(Delegate<bool(TerrainToolSettings&)>::CreateLambda(
-        [quads, sections](TerrainToolSettings& settings) noexcept {
-            return StoreResizeSections(quads, sections, settings);
+        [quads, sections, gridSize](TerrainToolSettings& settings) noexcept {
+            const bool isChanged = StoreResizeSections(quads, sections, settings);
+            return StoreResizeGrid(gridSize, settings) || isChanged;
         }));
 }
 

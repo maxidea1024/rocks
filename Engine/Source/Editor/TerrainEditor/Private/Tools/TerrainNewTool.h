@@ -76,7 +76,7 @@ public:
     }
 
     // 미리보기를 그린다. 오류: 할당 실패 OutOfMemory.
-    Result<void> AppendElements(const editor::EditorViewportProjection& projection,
+    Result<void> AppendElements(const editor::EditorViewportProjection& projection, bool hasRegions,
                                 editor::SceneViewElements& elements) const noexcept;
 
     Optional<editor::EditorViewportGizmoFrame>

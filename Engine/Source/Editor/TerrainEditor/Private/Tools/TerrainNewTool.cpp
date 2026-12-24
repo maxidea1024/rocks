@@ -191,6 +191,7 @@ void TerrainNewTool::Release() noexcept {
 }
 
 Result<void> TerrainNewTool::AppendElements(const editor::EditorViewportProjection& projection,
+                                            bool hasRegions,
                                             editor::SceneViewElements& elements) const noexcept {
     auto borrow = document_.Read();
     if (!borrow) {
@@ -207,7 +208,8 @@ Result<void> TerrainNewTool::AppendElements(const editor::EditorViewportProjecti
                                       .location = values.location,
                                       .rotation = values.rotation,
                                       .scale = values.scale},
-                                     values.Sizing(), projection, elements);
+                                     values.Sizing(), hasRegions ? values.newRegionGridSize : 0,
+                                     projection, elements);
 }
 
 Optional<editor::EditorViewportGizmoFrame>

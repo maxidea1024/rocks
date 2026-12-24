@@ -206,8 +206,8 @@ TEST(TerrainResizeMode_PanelRows) {
     REQUIRE(scene.StartResize(env) && scene.MakePanel() && scene.Update());
     CHECK(scene.CategoryName(0) == "Change Component Size");
     CHECK(scene.HasRows({{"ResizeHeader", "ResizeSectionSize", "ResizeSectionsPerComponent",
-                          "resizeMode", "ResizeNumberOfComponents", "ResizeOverallResolution",
-                          "ResizeTotalComponents", "ResizeApply"}}));
+                          "ResizeRegionGridSize", "resizeMode", "ResizeNumberOfComponents",
+                          "ResizeOverallResolution", "ResizeTotalComponents", "ResizeApply"}}));
 
     const SharedPtr<ui::Element> header = scene.MakeCell("ResizeHeader");
     const SharedPtr<ui::Element> sizeCell = scene.MakeCell("ResizeSectionSize");

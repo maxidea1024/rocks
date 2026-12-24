@@ -51,6 +51,7 @@ constexpr StringView ToolPreferencesSculpt = "sculpt";
 constexpr StringView ToolPreferencesPaint = "paint";
 constexpr StringView ToolPreferencesMirror = "mirror";
 constexpr StringView ToolPreferencesRegion = "region";
+constexpr StringView ToolPreferencesRegionGrid = "newRegionGridSize";
 constexpr StringView ToolPreferencesResizeMode = "resizeMode";
 constexpr StringView ToolPreferencesImportTransform = "importTransform";
 constexpr StringView ToolPreferencesAlphamapType = "alphamapType";
@@ -153,6 +154,8 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
     next(ToolPreferencesWriteStruct(objects_, writer, values.mirror));
     next(writer.Key(ToolPreferencesRegion));
     next(ToolPreferencesWriteStruct(objects_, writer, values.region));
+    next(writer.Key(ToolPreferencesRegionGrid));
+    next(writer.Int64(values.newRegionGridSize));
     next(writer.Key(ToolPreferencesResizeMode));
     next(writer.String(ToolPreferencesResizeModes[static_cast<usize>(values.resizeMode)]));
     next(writer.Key(ToolPreferencesImportTransform));
@@ -214,6 +217,9 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
         loaded_.paint = ToolPreferencesCheck(user->paint, "paint");
         loaded_.mirror = ToolPreferencesCheck(user->mirror, "mirror");
         loaded_.region = ToolPreferencesCheck(user->region, "copy and paste");
+        // 0은 region이 없다는 뜻이라 새 지형의 값이 아니다.
+        loaded_.newRegionGridSize =
+            math::Clamp(user->newRegionGridSize, 1, TerrainRegionGrid::MaxSize);
         loaded_.resizeMode = user->resizeMode <= TerrainResizeMode::Resample
                                  ? user->resizeMode
                                  : TerrainResizeMode::Expand;

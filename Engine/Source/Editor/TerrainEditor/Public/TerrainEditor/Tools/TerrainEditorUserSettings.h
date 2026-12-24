@@ -10,6 +10,7 @@
 #include <TerrainTools/World/TerrainImportTransform.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainPaintValues.h>
+#include <TerrainTools/World/TerrainRegionGrid.h>
 #include <TerrainTools/World/TerrainResizeMode.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 
@@ -63,6 +64,9 @@ struct TerrainEditorUserSettings {
 
     // Copy/Paste 도구의 값이다(모르는 값은 읽을 때 기본값이 된다). 상자의 자리는 저장하지 않는다.
     ROCKS_PROPERTY(UserConfig) TerrainRegionToolValues region;
+
+    // 새 지형의 region 한 변의 component 수다(범위 밖 값은 읽을 때 자른다).
+    ROCKS_PROPERTY(UserConfig) int32 newRegionGridSize = TerrainRegionGrid::DefaultSize;
 
     // Resize 도구가 새 component 크기를 지형에 맞추는 방식이다(모르는 값은 읽을 때 Expand가 된다).
     ROCKS_PROPERTY(UserConfig) TerrainResizeMode resizeMode = TerrainResizeMode::Expand;

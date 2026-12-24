@@ -482,17 +482,27 @@ public:
     // 읽은 파일에 맞는 새 지형 크기를 다시 고른다(undo 하나). 읽은 파일이 없으면 아무 일도 없다.
     void FitToImport() noexcept;
 
+    // --- region 격자(9.8.5절)
+
+    // 편집하는 레벨이 월드 스트리밍을 켰는지다. 새 지형은 이때만 region을 갖는다.
+    bool IsStreamingLevel() const noexcept;
+    // 대상 지형의 지금 region 격자다(TerrainRegionGrid, 0이면 region이 없다). 대상이 없으면 비어
+    // 있다.
+    Optional<int32> CurrentGridSize() const noexcept;
+
     // --- Resize(8.9.8절)
 
     // 대상 지형의 지금 크기다. component가 없으면 component 수가 0이고, 대상이 없으면 비어 있다.
     Optional<TerrainSizing> CurrentSizing() const noexcept;
-    // 도구 설정의 새 크기로 바꿀 수 없는 까닭이다. 대상이나 설정을 읽지 못하면 Empty다.
+    // 도구 설정의 새 크기와 region 격자로 바꿀 수 없는 까닭이다. 둘 다 지금과 같으면 SameSize고,
+    // 대상이나 설정을 읽지 못하면 Empty다.
     TerrainResizeRefusal ResizeRefusal() const noexcept;
     // ApplyResize가 지금 일을 할 수 있는지다(단추가 켜지는 때).
     bool CanApplyResize() const noexcept;
     // 도구 설정의 크기로 새 지형을 만들고 옛 지형을 지운다. 레벨의 undo 하나다. 새 지형이 골라지고
-    // 대상이 되며 도구는 그대로다. 실패하면 모두 되돌리고 HasResizeFailed가 참이 된다.
-    // CanApplyResize가 거짓이면 아무 일도 없다.
+    // 대상이 되며 도구는 그대로다. region 격자만 다르면 지형을 새로 만들지 않고 component를 새
+    // region으로 옮긴다. component 선택은 undo와 redo에서도 따라온다. 실패하면 모두 되돌리고
+    // HasResizeFailed가 참이 된다. CanApplyResize가 거짓이면 아무 일도 없다.
     void ApplyResize() noexcept;
     // 마지막 ApplyResize가 실패했는지다. 다시 적용하거나, 도구나 대상을 바꾸면 거짓이 된다.
     bool HasResizeFailed() const noexcept {
@@ -881,6 +891,8 @@ private:
     // 선을 대상 지형의 처음 자리에 놓는다. undo에 남지 않는다.
     void PlaceMirrorPoint() noexcept;
 
+    // component 크기는 그대로 두고 대상 지형의 region 격자만 gridSize로 바꾼다.
+    Result<void> RunGridChange(TerrainToolTransaction& transaction, int32 gridSize) noexcept;
     // Resize의 새 값을 대상 지형의 지금 값으로 되돌린다. undo에 남지 않는다.
     void PlaceResize() noexcept;
     // 도구 설정의 새 크기다. 읽지 못하면 Error 로그와 빈 값이다.

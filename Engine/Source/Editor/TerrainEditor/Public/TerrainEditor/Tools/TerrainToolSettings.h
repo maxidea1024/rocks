@@ -22,6 +22,7 @@
 #include <TerrainTools/World/TerrainImportTransform.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainPaintValues.h>
+#include <TerrainTools/World/TerrainRegionGrid.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeMode.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
@@ -97,7 +98,8 @@ public:
     TerrainResize Resize() const noexcept {
         return TerrainResize{.subsectionSizeQuads = resizeQuadsPerSection,
                              .numSubsections = resizeSectionsPerComponent,
-                             .mode = resizeMode};
+                             .mode = resizeMode,
+                             .gridSizeInComponents = resizeGridSize};
     }
 
     // 영역 상자를 놓았는지다. 크기 0이 놓지 않음이다.
@@ -122,6 +124,14 @@ public:
                           "overall size of the terrain.")
     IntVec2 componentCount =
         IntVec2(TerrainSizing::DefaultComponentCount, TerrainSizing::DefaultComponentCount);
+
+    // 새 지형의 region 한 변의 component 수다(9.8.5절 — UE WorldPartitionGridSize). 월드 스트리밍을
+    // 켠 레벨에서만 쓰고 보인다. 다른 레벨의 새 지형에는 region이 없다.
+    ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Region Grid Size", Min = 1,
+                   Max = 256,
+                   Help = "Number of components per terrain region along each side. World "
+                          "streaming loads and unloads a region as a whole.")
+    int32 newRegionGridSize = TerrainRegionGrid::DefaultSize;
 
     // 새 지형 가운데의 월드 위치다.
     ROCKS_PROPERTY(Edit, Category = "New Terrain", DisplayName = "Location", Units = "Centimeters",
@@ -289,6 +299,13 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Change Component Size", DisplayName = "Sections Per Component",
                    Min = 1, Max = 2, Help = "Number of sections per terrain component.")
     int32 resizeSectionsPerComponent = TerrainSizing::DefaultNumSubsections;
+
+    // Resize 도구가 만들 region 한 변의 component 수다(9.8.5절). 0이면 region이 없다.
+    ROCKS_PROPERTY(Edit, Category = "Change Component Size", DisplayName = "Region Grid Size",
+                   Min = 0, Max = 256,
+                   Help = "Number of components per terrain region along each side. 0 keeps the "
+                          "whole terrain in one actor.")
+    int32 resizeGridSize = 0;
 
     // 새 component 크기를 지형에 맞추는 방식이다.
     ROCKS_PROPERTY(Edit, Category = "Change Component Size", DisplayName = "Resize Mode",

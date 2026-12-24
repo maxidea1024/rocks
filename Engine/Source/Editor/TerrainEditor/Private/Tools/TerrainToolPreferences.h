@@ -19,6 +19,7 @@
 #include <TerrainTools/World/TerrainImportTransform.h>
 #include <TerrainTools/World/TerrainMirrorValues.h>
 #include <TerrainTools/World/TerrainPaintValues.h>
+#include <TerrainTools/World/TerrainRegionGrid.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
 
 namespace rocks {
@@ -65,6 +66,7 @@ public:
         TerrainPaintValues paint{};
         TerrainMirrorValues mirror{};
         TerrainRegionToolValues region{};
+        int32 newRegionGridSize = TerrainRegionGrid::DefaultSize;
         TerrainResizeMode resizeMode = TerrainResizeMode::Expand;
         TerrainImportTransform importTransform = TerrainImportTransform::Expand;
         TerrainAlphamapType alphamapType = TerrainAlphamapType::Additive;

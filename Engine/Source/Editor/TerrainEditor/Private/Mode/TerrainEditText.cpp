@@ -84,9 +84,14 @@ constexpr TextLiteral ResizeNoticeNothing =
     Loc("TerrainEditor.Resize.NothingLeft",
         "No component of this terrain would be left after clipping it. Choose another resize "
         "mode.");
+constexpr TextLiteral ResizeNoticeNoRegions =
+    Loc("TerrainEditor.Resize.NoRegions",
+        "This level uses world streaming, but the terrain has no regions, so all of it stays "
+        "loaded.");
 constexpr TextLiteral ResizeNoticeFailed =
     Loc("TerrainEditor.Resize.Failed",
-        "The component size could not be changed. The Output Log has the details.");
+        "The new component size or region grid could not be applied. The Output Log has the "
+        "details.");
 constexpr TextLiteral SplineNoticeNoLayer =
     Loc("TerrainEditor.Splines.NoLayer",
         "This terrain has no Splines edit layer, so splines do not change it.");
@@ -422,6 +427,10 @@ Text TerrainResizeRefusalText(TerrainResizeRefusal refusal) noexcept {
 
 Text TerrainResizeFailedText() noexcept {
     return Text(ResizeNoticeFailed);
+}
+
+Text TerrainNoRegionsText() noexcept {
+    return Text(ResizeNoticeNoRegions);
 }
 
 StringView TerrainFileDisplayName(StringView path) noexcept {

@@ -19,13 +19,14 @@ namespace rocks {
 // 사용 예:
 //   if (!(now == pressed)) { ... 알리고 멈춘다 ... }
 struct TerrainNewCreatePlan {
-    // TerrainNewCreate::MakeParams가 채운다. 표시 이름과 레벨, 칠 layer는 비어 있다.
+    // TerrainNewCreate::MakeParams와, region 격자는 편집 모드가 채운다. 표시 이름과 레벨, 칠
+    // layer는 비어 있다.
     TerrainCreateParams params;
     TerrainAlphamapType alphamapType = TerrainAlphamapType::Additive;
     // 머티리얼의 칠 layer마다 하나다. 파일을 정하지 않은 것도 있다.
     Array<TerrainNewLayer> rows{TerrainAllocator()};
 
-    // params에서는 MakeParams가 채우는 것만 견준다.
+    // params에서는 위의 채운 것만 견준다.
     friend bool operator==(const TerrainNewCreatePlan& left,
                            const TerrainNewCreatePlan& right) noexcept;
 };

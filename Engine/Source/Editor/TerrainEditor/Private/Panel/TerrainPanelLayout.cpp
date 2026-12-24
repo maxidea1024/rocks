@@ -44,6 +44,7 @@ constexpr TextLiteral PanelBrushCategoryText =
 // 도구 설정의 모든 필드다. 보통 줄은 숨기고 배치가 차례를 정한다.
 constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "sectionsPerComponent",
+                                      "newRegionGridSize",
                                       "componentCount",
                                       "location",
                                       "rotation",
@@ -74,6 +75,7 @@ constexpr StringView PanelFields[] = {"quadsPerSection",
                                       "regionLayerFiles",
                                       "resizeQuadsPerSection",
                                       "resizeSectionsPerComponent",
+                                      "resizeGridSize",
                                       "resizeMode",
                                       "applyWithoutMovingSculpt",
                                       "applyWithoutMovingPaint",
@@ -456,6 +458,7 @@ Result<void> TerrainPanelLayout::AddSizeRows(editor::InspectorLayoutBuilder& lay
                  constexpr int32 Default = TerrainSizing::DefaultComponentCount;
                  return settings.componentCount == IntVec2(Default, Default);
              }},
+        {.tag = "newRegionGridSize", .name = {}, .toolTip = {}},
         {.tag = "OverallResolution",
          .name = Text(PanelResolutionText),
          .toolTip = Text(shape_.isImporting ? PanelResolutionImportTip : PanelResolutionTip),
@@ -466,7 +469,15 @@ Result<void> TerrainPanelLayout::AddSizeRows(editor::InspectorLayoutBuilder& lay
          .make = &TerrainPanelLayout::MakeTotalCell},
     };
     for (Row& row : rows) {
-        if (auto added = AddRow(layout, PanelNewCategory, Move(row)); !added) {
+        // null인 make는 region 격자 필드의 보통 줄이다.
+        const bool isField = row.make == nullptr;
+        if (isField && !shape_.hasRegionGrid) {
+            continue;
+        }
+
+        if (auto added = isField ? AddField(layout, PanelNewCategory, row.tag)
+                                 : AddRow(layout, PanelNewCategory, Move(row));
+            !added) {
             return added;
         }
     }
@@ -542,6 +553,7 @@ TerrainPanelLayout::Shape TerrainPanelLayout::CurrentShape() const noexcept {
     shape.isExporting = isTransfer && mode_->IsExporting();
     shape.isImporting = isTransfer ? !shape.isExporting : mode_->IsImporting();
     shape.isTiled = shape.isImporting && mode_->HasTiledImport();
+    shape.hasRegionGrid = !isTransfer && mode_->IsStreamingLevel();
     return shape;
 }
 
@@ -564,10 +576,15 @@ Optional<TerrainEditNotice> TerrainPanelLayout::CurrentNotice() const noexcept {
             return Notice{.kind = ui::NoticeKind::Error, .message = TerrainResizeFailedText()};
         }
 
-        Text refusal = TerrainResizeRefusalText(mode_->ResizeRefusal());
-        return refusal.IsEmpty() ? Optional<Notice>()
-                                 : Optional<Notice>(Notice{.kind = ui::NoticeKind::Warning,
-                                                           .message = Move(refusal)});
+        if (Text refusal = TerrainResizeRefusalText(mode_->ResizeRefusal()); !refusal.IsEmpty()) {
+            return Notice{.kind = ui::NoticeKind::Warning, .message = Move(refusal)};
+        }
+
+        const Optional<int32> gridSize = mode_->CurrentGridSize();
+        return gridSize && *gridSize == 0 && mode_->IsStreamingLevel()
+                   ? Optional<Notice>(
+                         Notice{.kind = ui::NoticeKind::Info, .message = TerrainNoRegionsText()})
+                   : Optional<Notice>();
     }
 
     if (Optional<Notice> notice = mode_->NewNotice()) {
