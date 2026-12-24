@@ -94,6 +94,10 @@ constexpr StringView GoldenPhysicalFrictionCombine = "Max";
 constexpr StringView GoldenPhysicalRestitutionCombine = "Min";
 constexpr float GoldenPhysicalStaticFriction = 0.65f;
 constexpr float GoldenPhysicalDensity = 2.5f;
+// 천 golden 묶음(Tests/Bundles/GoldenCloth.rxbundle — 12.3절·20.1절 5번)의 기대 값이다: 스킨
+// 메시와 스켈레톤, 스킨 메시 기록 둘(LOD 0 원본·생성 LOD 1 baked).
+constexpr usize GoldenClothAssets = 2;
+constexpr usize GoldenClothSkeletalRecords = 2;
 // Substrate golden 묶음(Tests/Bundles/GoldenSubstrate.rxbundle — 8.8절 6번)의 기대 값이다: 머티리얼
 // 3개 (Substrate 개별 핀·Substrate 속성 집합·FrontMaterial 없는 옛 핀), 의존 없음.
 constexpr usize GoldenSubstrateAssets = 3;
@@ -1443,6 +1447,23 @@ StringView LinkedNodeClass(const ExchangeAsset& asset, JsonValue pin) noexcept {
     }
 
     return StringView();
+}
+
+// 천 golden 묶음(20.1절)의 판정이다. 추출이 버리거나 잇지 못한 바인딩이 없다(천 내용은
+// ExchangeClothGoldenTests가 본다).
+TEST(UnrealExchange_GoldenClothBundle) {
+    SystemAllocator allocator;
+    StringBuilder<512> directory(allocator);
+    REQUIRE(FixtureSourcePath("GoldenCloth.rxbundle", directory));
+    ExchangeBundle bundle(allocator);
+    const BundleTotals totals = CheckBundle(directory.View(), allocator, bundle);
+    CHECK(totals.assets == GoldenClothAssets && totals.redirects == 0);
+    CHECK(totals.skeletalRecords == GoldenClothSkeletalRecords);
+    CHECK(totals.referenceAssets == GoldenClothAssets);
+    for (const ExchangeAsset& asset : bundle.Assets()) {
+        CHECK(!HasExporterDiagnostic(asset, "ClothBindingDropped") &&
+              !HasExporterDiagnostic(asset, "ClothSectionUnmapped"));
+    }
 }
 
 // Substrate 프로젝트에서 내보낸 golden 묶음(UX5a — 8.8절 6번)을 늘 읽어 외부 묶음 판정을 돌리고,

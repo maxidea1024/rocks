@@ -1,6 +1,7 @@
 #include "RocksSkeletalMeshExtractor.h"
 
 #include "Animation/MorphTarget.h"
+#include "ClothingAsset.h"
 #include "Engine/SkeletalMesh.h"
 #include "MeshDescription.h"
 #include "Rendering/SkeletalMeshLODModel.h"
@@ -11,12 +12,191 @@
 #include "RocksMeshDescriptionWriter.h"
 #include "RocksPropertyDumper.h"
 #include "RocksSkeletonExtractor.h"
+#include "SkeletalMeshAttributes.h"
 
 namespace RocksSkeletalMeshExtractorPrivate
 {
-	// 생성 LOD의 LOD 모델(6.2절 baked)을 쓴다. 없으면 진단과 null이다.
-	static bool WriteBaked(USkeletalMesh& Mesh, int32 Lod, FRocksBundleWriter& Bundle, FRocksJsonWriter& Writer, FRocksAssetBody& Body, FString& OutError)
+	// 섹션 번호가 가리키는 LOD 기록이다(20.1절 3번 — Rocks가 그 LOD를 빌드하는 기록).
+	enum class ELodRecord : uint8
 	{
+		None,
+		Source,
+		Baked,
+	};
+
+	// 원본 다각형 묶음 하나다. Index는 기록의 묶음 번호(Compact 뒤 번호 = 앞 번호 순위), Id는 메시 설명의 원래 묶음 번호다.
+	struct FSourceGroup
+	{
+		int32 Index = 0;
+		int32 Id = 0;
+		FName Slot;
+	};
+
+	// 원본 다각형 묶음 목록이다. Compact 전의 메시 설명을 준다(UE 빌드는 원래 번호를 쓴다).
+	static TArray<FSourceGroup> SourceGroups(const FMeshDescription& Source)
+	{
+		const FSkeletalMeshConstAttributes Attributes(Source);
+		const TPolygonGroupAttributesConstRef<FName> Slots = Attributes.GetPolygonGroupMaterialSlotNames();
+		TArray<FSourceGroup> Groups;
+		for (const FPolygonGroupID Group : Source.PolygonGroups().GetElementIDs())
+		{
+			Groups.Add({Groups.Num(), Group.GetValue(), Slots.IsValid() ? Slots[Group] : FName(NAME_None)});
+		}
+
+		return Groups;
+	}
+
+	// 묶음마다 UE 빌드가 섹션에 주는 머티리얼 번호다. UE FLODUtilities::AdjustImportDataFaceMaterialIndex
+	// (LODUtilities.cpp)와 같은 규칙이다: LOD 0이고 슬롯이나 묶음이 둘 이상이면 이름으로 메시 슬롯 번호를 찾고, 그 밖의
+	// LOD는 묶음 번호 그대로다(메시 슬롯은 LODMaterialMap이 따로 고른다).
+	static TArray<int32> GroupMaterialIndices(const USkeletalMesh& Mesh, int32 Lod, const TArray<FSourceGroup>& Groups)
+	{
+		TArray<int32> Identity;
+		for (const FSourceGroup& Group : Groups)
+		{
+			Identity.Add(Group.Id);
+		}
+
+		const TArray<FSkeletalMaterial>& Materials = Mesh.GetMaterials();
+		if (Lod != 0 || (Materials.Num() <= 1 && Groups.Num() <= 1))
+		{
+			return Identity;
+		}
+
+		TArray<int32> Remap;
+		bool bFound = false;
+		for (const FSourceGroup& Group : Groups)
+		{
+			const int32 Slot = Materials.IndexOfByPredicate([&Group](const FSkeletalMaterial& Material) { return Material.ImportedMaterialSlotName == Group.Slot; });
+			bFound |= Slot != INDEX_NONE;
+			// UE는 슬롯을 하나도 찾기 전에 슬롯 없는 묶음을 만나면 번호를 바꾸지 않는다.
+			if (!bFound)
+			{
+				return Identity;
+			}
+
+			Remap.Add(Slot != INDEX_NONE ? Slot : Group.Index);
+		}
+
+		TArray<int32> Result;
+		for (const FSourceGroup& Group : Groups)
+		{
+			// UE는 원래 번호로 표를 읽고, 표 밖 번호가 있으면 아무것도 바꾸지 않는다.
+			if (!Remap.IsValidIndex(Group.Id))
+			{
+				return Identity;
+			}
+
+			Result.Add(Remap[Group.Id]);
+		}
+
+		return Result;
+	}
+
+	// 섹션 바인딩 하나다(data.lods[i].clothBindings 원소).
+	struct FClothBinding
+	{
+		int32 Section = 0;
+		FGuid AssetGuid;
+		int32 AssetLod = 0;
+	};
+
+	// 천 바인딩(20.1절 2·3번)을 모은다. 정본은 UserSectionsData(원본 섹션 번호가 키)이고 지금 LOD 모델에 있는 부모
+	// 섹션만 본다 — 재임포트·축소로 없어진 섹션의 옛 값과 본 수 때문에 나뉜 자식 섹션은 UE도 천을 그리지 않는다.
+	static TArray<FClothBinding> CollectClothBindings(const USkeletalMesh& Mesh, int32 Lod, ELodRecord Kind, const TArray<FSourceGroup>& Groups, FRocksAssetBody& Body)
+	{
+		TArray<FClothBinding> Bindings;
+		const FSkeletalMeshModel* Model = Mesh.GetImportedModel();
+		if (Kind == ELodRecord::None || Model == nullptr || !Model->LODModels.IsValidIndex(Lod))
+		{
+			return Bindings;
+		}
+
+		const FSkeletalMeshLODModel& LodModel = Model->LODModels[Lod];
+		const TArray<int32> GroupMaterials = Kind == ELodRecord::Source ? GroupMaterialIndices(Mesh, Lod, Groups) : TArray<int32>();
+		for (int32 Index = 0; Index < LodModel.Sections.Num(); ++Index)
+		{
+			const FSkelMeshSection& Section = LodModel.Sections[Index];
+			const FSkelMeshSourceSectionUserData* UserData = LodModel.UserSectionsData.Find(Section.OriginalDataSectionIndex);
+			if (Section.ChunkedParentSectionIndex != INDEX_NONE || UserData == nullptr || !UserData->HasClothingData())
+			{
+				continue;
+			}
+
+			// UE가 그리지 않는 바인딩: 메시에 없는 천, 천의 LodMap과 어긋난 LOD. 버리고 알린다.
+			const FClothingSectionData& Clothing = UserData->ClothingData;
+			const UClothingAssetCommon* Cloth = Cast<UClothingAssetCommon>(Mesh.GetClothingAsset(Clothing.AssetGuid));
+			if (Cloth == nullptr || !Cloth->LodMap.IsValidIndex(Lod) || Cloth->LodMap[Lod] != Clothing.AssetLodIndex || !Cloth->LodData.IsValidIndex(Clothing.AssetLodIndex))
+			{
+				Body.Diagnostics.Add({TEXT("ClothBindingDropped"), RocksExport::SeverityWarning,
+					FString::Printf(TEXT("LOD %d section %d refers to clothing data that this mesh does not have at that LOD"), Lod, Index)});
+				continue;
+			}
+
+			int32 Target = Index;
+			if (Kind == ELodRecord::Source)
+			{
+				Target = INDEX_NONE;
+				int32 Matches = 0;
+				for (int32 Group = 0; Group < Groups.Num(); ++Group)
+				{
+					if (GroupMaterials[Group] == Section.MaterialIndex)
+					{
+						Target = Groups[Group].Index;
+						++Matches;
+					}
+				}
+
+				// 같은 머티리얼의 묶음이 여럿이거나 없음, 두 섹션이 한 묶음을 가리킴: 천이 놓일 곳이 정해지지 않는다.
+				const bool bTaken = Bindings.ContainsByPredicate([Target](const FClothBinding& Binding) { return Binding.Section == Target; });
+				if (Matches != 1 || bTaken)
+				{
+					Body.Diagnostics.Add({TEXT("ClothSectionUnmapped"), RocksExport::SeverityError,
+						FString::Printf(TEXT("LOD %d section %d has clothing but its material %d matches %d polygon groups%s"), Lod, Index, Section.MaterialIndex, Matches,
+							bTaken ? TEXT(" (another clothing section uses the same group)") : TEXT(""))});
+					continue;
+				}
+			}
+
+			Bindings.Add({Target, Clothing.AssetGuid, Clothing.AssetLodIndex});
+		}
+
+		Bindings.Sort([](const FClothBinding& Left, const FClothBinding& Right) { return Left.Section < Right.Section; });
+		return Bindings;
+	}
+
+	static void WriteClothBindings(const TArray<FClothBinding>& Bindings, FRocksJsonWriter& Writer)
+	{
+		Writer.BeginArray();
+		for (const FClothBinding& Binding : Bindings)
+		{
+			Writer.BeginObject();
+			Writer.Key(TEXT("section"));
+			Writer.Int(Binding.Section);
+			// 천 덤프의 AssetGuid와 같은 모양이다(FGuid 칸은 int32 — 상위 비트가 켜지면 음수).
+			Writer.Key(TEXT("assetGuid"));
+			Writer.BeginObject();
+			Writer.Key(TEXT("A"));
+			Writer.Int(int32(Binding.AssetGuid.A));
+			Writer.Key(TEXT("B"));
+			Writer.Int(int32(Binding.AssetGuid.B));
+			Writer.Key(TEXT("C"));
+			Writer.Int(int32(Binding.AssetGuid.C));
+			Writer.Key(TEXT("D"));
+			Writer.Int(int32(Binding.AssetGuid.D));
+			Writer.EndObject();
+			Writer.Key(TEXT("assetLod"));
+			Writer.Int(Binding.AssetLod);
+			Writer.EndObject();
+		}
+
+		Writer.EndArray();
+	}
+
+	// 생성 LOD의 LOD 모델(6.2절 baked)을 쓴다. 없으면 진단과 null이고 bOutWritten이 거짓이다.
+	static bool WriteBaked(USkeletalMesh& Mesh, int32 Lod, FRocksBundleWriter& Bundle, FRocksJsonWriter& Writer, FRocksAssetBody& Body, bool& bOutWritten, FString& OutError)
+	{
+		bOutWritten = false;
 		const FSkeletalMeshModel* Model = Mesh.GetImportedModel();
 		if (Model == nullptr || !Model->LODModels.IsValidIndex(Lod))
 		{
@@ -49,6 +229,7 @@ namespace RocksSkeletalMeshExtractorPrivate
 			return true;
 		}
 
+		bOutWritten = true;
 		return FRocksMeshDescriptionWriter::Write(Record, Bundle, Writer, OutError);
 	}
 
@@ -60,8 +241,11 @@ namespace RocksSkeletalMeshExtractorPrivate
 		Writer.Bool(bHasSource);
 		Writer.Key(TEXT("source"));
 		FMeshDescription Source;
+		TArray<FSourceGroup> Groups;
+		ELodRecord Kind = ELodRecord::None;
 		if (bHasSource && Mesh.CloneMeshDescription(Lod, Source))
 		{
+			Groups = SourceGroups(Source);
 			FRocksMeshDescriptionWriter::Compact(Source);
 			FRocksMeshSourceRecord Record;
 			FString Problem;
@@ -73,6 +257,10 @@ namespace RocksSkeletalMeshExtractorPrivate
 			else if (!FRocksMeshDescriptionWriter::Write(Record, Bundle, Writer, OutError))
 			{
 				return false;
+			}
+			else
+			{
+				Kind = ELodRecord::Source;
 			}
 		}
 		else
@@ -93,15 +281,20 @@ namespace RocksSkeletalMeshExtractorPrivate
 		Writer.Key(TEXT("generated"));
 		Writer.Bool(bGenerated);
 		Writer.Key(TEXT("baked"));
+		bool bBaked = false;
 		if (!bGenerated)
 		{
 			Writer.Null();
 		}
-		else if (!WriteBaked(Mesh, Lod, Bundle, Writer, Body, OutError))
+		else if (!WriteBaked(Mesh, Lod, Bundle, Writer, Body, bBaked, OutError))
 		{
 			return false;
 		}
 
+		// Rocks는 baked가 있으면 그것을, 없으면 source를 빌드하므로 섹션 번호도 그 기록의 묶음 번호다.
+		Kind = bBaked ? ELodRecord::Baked : Kind;
+		Writer.Key(TEXT("clothBindings"));
+		WriteClothBindings(CollectClothBindings(Mesh, Lod, Kind, Groups, Body), Writer);
 		Writer.EndObject();
 		return true;
 	}

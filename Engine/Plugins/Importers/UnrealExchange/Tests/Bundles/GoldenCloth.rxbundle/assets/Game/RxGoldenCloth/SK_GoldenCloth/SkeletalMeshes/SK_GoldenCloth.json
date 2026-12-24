@@ -1,0 +1,5015 @@
+{
+  "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth.SK_GoldenCloth",
+  "class": "SkeletalMesh",
+  "ueClass": "/Script/Engine.SkeletalMesh",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/Materials/Body.Body",
+      "class": "MaterialInstanceConstant",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/Materials/Cape.Cape",
+      "class": "MaterialInstanceConstant",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/Materials/Skirt.Skirt",
+      "class": "MaterialInstanceConstant",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_PhysicsAsset.SK_GoldenCloth_PhysicsAsset",
+      "class": "PhysicsAsset",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_Skeleton.SK_GoldenCloth_Skeleton",
+      "class": "Skeleton",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "BakedColorQuantized",
+      "severity": "info",
+      "message": "baked vertex colors come from 8-bit sRGB render data"
+    }
+  ],
+  "settings": {
+    "SourceModels": [
+      {
+        "TriangleCount": 92,
+        "VertexCount": 86,
+        "Bounds": {
+          "Origin": {
+            "X": 0,
+            "Y": 0,
+            "Z": 80
+          },
+          "BoxExtent": {
+            "X": 50,
+            "Y": 50,
+            "Z": 80
+          },
+          "SphereRadius": 84.852813742385706
+        },
+        "CachedSkinWeightProfileNames": [],
+        "CachedMorphTargetNames": [],
+        "CachedHasVertexColors": true,
+        "CachedVertexColorGuid": {
+          "A": 1979749438,
+          "B": 1979749438,
+          "C": 1979749438,
+          "D": 1979749438
+        },
+        "MeshDescriptionBulkData": {
+          "subobject": "SkeletalMeshDescriptionBulkData_0",
+          "class": "/Script/Engine.SkeletalMeshDescriptionBulkData",
+          "properties": {}
+        },
+        "ScreenSize": {
+          "Default": 1,
+          "PerPlatform": []
+        },
+        "LODHysteresis": 0.0199999996,
+        "LODMaterialMap": [],
+        "BuildSettings": {
+          "bRecomputeNormals": false,
+          "bRecomputeTangents": true,
+          "bUseMikkTSpace": true,
+          "bComputeWeightedNormals": false,
+          "bRemoveDegenerates": false,
+          "bUseHighPrecisionTangentBasis": false,
+          "bUseHighPrecisionSkinWeights": false,
+          "bUseFullPrecisionUVs": false,
+          "bUseBackwardsCompatibleF16TruncUVs": false,
+          "bOptimizeForInstancing": false,
+          "ThresholdPosition": 1.99999995e-05,
+          "ThresholdTangentNormal": 1.99999995e-05,
+          "ThresholdUV": 0.0009765625,
+          "MorphThresholdPosition": 0.0149999997,
+          "BoneInfluenceLimit": 0
+        },
+        "ReductionSettings": {
+          "TerminationCriterion": "SMTC_NumOfTriangles",
+          "NumOfTrianglesPercentage": 1,
+          "NumOfVertPercentage": 1,
+          "MaxNumOfTriangles": 4,
+          "MaxNumOfVerts": 6,
+          "MaxNumOfTrianglesPercentage": 4294967295,
+          "MaxNumOfVertsPercentage": 4294967295,
+          "MaxDeviationPercentage": 0,
+          "ReductionMethod": "SMOT_NumOfTriangles",
+          "SilhouetteImportance": "SMOI_Normal",
+          "TextureImportance": "SMOI_Normal",
+          "ShadingImportance": "SMOI_Normal",
+          "SkinningImportance": "SMOI_Normal",
+          "bRemapMorphTargets": false,
+          "bRecalcNormals": true,
+          "WeldingThreshold": 0.100000001,
+          "NormalsThreshold": 60,
+          "MaxBonesPerVertex": 4,
+          "bEnforceBoneBoundaries": false,
+          "bMergeCoincidentVertBones": true,
+          "VolumeImportance": 1,
+          "bLockEdges": false,
+          "bLockColorBounaries": false,
+          "bImproveTrianglesForCloth": true,
+          "BaseLOD": 0
+        },
+        "BonesToRemove": [],
+        "BonesToPrioritize": [],
+        "SectionsToPrioritize": [],
+        "WeightOfPrioritization": 1,
+        "BakePose": null,
+        "BakePoseOverride": null,
+        "SourceImportFilename": "",
+        "SkinCacheUsage": "Auto",
+        "MorphTargetPositionErrorTolerance": 20,
+        "ImportedMorphTargetSourceFilename": [],
+        "VertexAttributes": [],
+        "bHasBeenSimplified": false,
+        "bHasPerLODVertexColors": false,
+        "bAllowCPUAccess": false,
+        "bBuildHalfEdgeBuffers": false,
+        "bAllowMeshDeformer": true,
+        "bSupportUniformlyDistributedSampling": false,
+        "bImportWithBaseMesh": true
+      },
+      {
+        "TriangleCount": 0,
+        "VertexCount": 0,
+        "Bounds": {
+          "Origin": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "BoxExtent": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "SphereRadius": 0
+        },
+        "CachedSkinWeightProfileNames": [
+          "None"
+        ],
+        "CachedMorphTargetNames": [
+          "None"
+        ],
+        "CachedHasVertexColors": null,
+        "CachedVertexColorGuid": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        },
+        "MeshDescriptionBulkData": {
+          "subobject": "SkeletalMeshDescriptionBulkData_1",
+          "class": "/Script/Engine.SkeletalMeshDescriptionBulkData",
+          "properties": {}
+        },
+        "ScreenSize": {
+          "Default": 0.5,
+          "PerPlatform": []
+        },
+        "LODHysteresis": 0.0199999996,
+        "LODMaterialMap": [],
+        "BuildSettings": {
+          "bRecomputeNormals": true,
+          "bRecomputeTangents": true,
+          "bUseMikkTSpace": true,
+          "bComputeWeightedNormals": false,
+          "bRemoveDegenerates": true,
+          "bUseHighPrecisionTangentBasis": false,
+          "bUseHighPrecisionSkinWeights": false,
+          "bUseFullPrecisionUVs": false,
+          "bUseBackwardsCompatibleF16TruncUVs": false,
+          "bOptimizeForInstancing": false,
+          "ThresholdPosition": 1.99999995e-05,
+          "ThresholdTangentNormal": 1.99999995e-05,
+          "ThresholdUV": 0.0009765625,
+          "MorphThresholdPosition": 0.0149999997,
+          "BoneInfluenceLimit": 0
+        },
+        "ReductionSettings": {
+          "TerminationCriterion": "SMTC_NumOfTriangles",
+          "NumOfTrianglesPercentage": 0.25,
+          "NumOfVertPercentage": 0.5,
+          "MaxNumOfTriangles": 4,
+          "MaxNumOfVerts": 6,
+          "MaxNumOfTrianglesPercentage": 4294967295,
+          "MaxNumOfVertsPercentage": 4294967295,
+          "MaxDeviationPercentage": 0.5,
+          "ReductionMethod": "SMOT_NumOfTriangles",
+          "SilhouetteImportance": "SMOI_Normal",
+          "TextureImportance": "SMOI_Normal",
+          "ShadingImportance": "SMOI_Normal",
+          "SkinningImportance": "SMOI_Normal",
+          "bRemapMorphTargets": false,
+          "bRecalcNormals": true,
+          "WeldingThreshold": 0.100000001,
+          "NormalsThreshold": 60,
+          "MaxBonesPerVertex": 4,
+          "bEnforceBoneBoundaries": false,
+          "bMergeCoincidentVertBones": true,
+          "VolumeImportance": 1,
+          "bLockEdges": false,
+          "bLockColorBounaries": false,
+          "bImproveTrianglesForCloth": true,
+          "BaseLOD": 0
+        },
+        "BonesToRemove": [],
+        "BonesToPrioritize": [],
+        "SectionsToPrioritize": [],
+        "WeightOfPrioritization": 1,
+        "BakePose": null,
+        "BakePoseOverride": null,
+        "SourceImportFilename": "",
+        "SkinCacheUsage": "Auto",
+        "MorphTargetPositionErrorTolerance": 20,
+        "ImportedMorphTargetSourceFilename": [],
+        "VertexAttributes": [],
+        "bHasBeenSimplified": true,
+        "bHasPerLODVertexColors": false,
+        "bAllowCPUAccess": false,
+        "bBuildHalfEdgeBuffers": false,
+        "bAllowMeshDeformer": true,
+        "bSupportUniformlyDistributedSampling": false,
+        "bImportWithBaseMesh": false
+      }
+    ],
+    "Skeleton": {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_Skeleton.SK_GoldenCloth_Skeleton"
+    },
+    "PositiveBoundsExtension": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "NegativeBoundsExtension": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "SkelMirrorTable": [],
+    "NaniteSettings": {
+      "bEnabled": false,
+      "bExplicitTangents": false,
+      "bLerpUVs": true,
+      "bSeparable": false,
+      "bVoxelNDF": true,
+      "bVoxelOpacity": false,
+      "ShapePreservation": "None",
+      "PositionPrecision": -2147483648,
+      "NormalPrecision": -1,
+      "TangentPrecision": -1,
+      "BoneWeightPrecision": -1,
+      "TargetMinimumResidencyInKB": 0,
+      "KeepPercentTriangles": 1,
+      "TrimRelativeError": 0,
+      "GenerateFallback": "PlatformDefault",
+      "FallbackTarget": "Auto",
+      "FallbackPercentTriangles": 1,
+      "FallbackRelativeError": 1,
+      "MaxEdgeLengthFactor": 0,
+      "NumRays": 64,
+      "VoxelLevel": 0,
+      "RayBackUp": 0,
+      "DisplacementUVChannel": 0,
+      "DisplacementMaps": [],
+      "NaniteAssemblyData": {
+        "Parts": [],
+        "Nodes": []
+      }
+    },
+    "MinQualityLevelLOD": {
+      "Default": 0,
+      "PerQuality": []
+    },
+    "MinLod": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "DisableBelowMinLodStripping": {
+      "Default": false,
+      "PerPlatform": []
+    },
+    "bOverrideLODStreamingSettings": false,
+    "bSupportLODStreaming": {
+      "Default": false,
+      "PerPlatform": []
+    },
+    "MaxNumStreamedLODs": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "MaxNumOptionalLODs": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "LODSettings": null,
+    "DefaultAnimatingRig": null,
+    "SkelMirrorAxis": "None",
+    "SkelMirrorFlipAxis": "None",
+    "bHasVertexColors": true,
+    "bEnablePerPolyCollision": false,
+    "VertexColorGuid": {
+      "A": 671293158,
+      "B": 671293158,
+      "C": 671293158,
+      "D": 671293158
+    },
+    "PhysicsAsset": {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_PhysicsAsset.SK_GoldenCloth_PhysicsAsset"
+    },
+    "ShadowPhysicsAsset": null,
+    "NodeMappingData": [],
+    "AssetImportData": {
+      "subobject": "InterchangeAssetImportData_0",
+      "class": "/Script/InterchangeEngine.InterchangeAssetImportData",
+      "properties": {
+        "SceneImportAsset": null,
+        "NodeUniqueID": "Factory_\\\\Scene\\SK_GoldenCloth_scene_0\\SK_GoldenCloth_node_2Factory_\\Scene\\SK_GoldenCloth_scene_0\\SK_GoldenCloth_joint_0",
+        "SourceData": {}
+      }
+    },
+    "ThumbnailInfo": null,
+    "bHasCustomDefaultEditorCamera": false,
+    "DefaultEditorCameraLocation": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "DefaultEditorCameraRotation": {
+      "Pitch": 0,
+      "Yaw": 0,
+      "Roll": 0
+    },
+    "DefaultEditorCameraLookAt": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "DefaultEditorCameraOrthoZoom": 0,
+    "PreviewAttachedAssetContainer": {
+      "AttachedObjects": []
+    },
+    "bSupportRayTracing": true,
+    "RayTracingMinLOD": 0,
+    "ClothLODBiasMode": "MappingsToSameLOD",
+    "MorphTargets": [],
+    "FloorOffset": 0,
+    "BoneDrawSize": 1,
+    "PostProcessAnimBlueprint": null,
+    "PostProcessAnimBPLODThreshold": -1,
+    "MeshClothingAssets": [
+      {
+        "subobject": "Cape",
+        "class": "/Script/ClothingSystemRuntimeCommon.ClothingAssetCommon",
+        "properties": {
+          "PhysicsAsset": null,
+          "ClothConfigs": [
+            {
+              "key": "ChaosClothConfig",
+              "value": {
+                "subobject": "Cape.ChaosClothConfig",
+                "class": "/Script/ChaosCloth.ChaosClothConfig",
+                "properties": {
+                  "MassMode": "UniformMass",
+                  "UniformMass": 0.25,
+                  "TotalMass": 0.5,
+                  "Density": 0.349999994,
+                  "MinPerParticleMass": 9.99999975e-05,
+                  "EdgeStiffnessWeighted": {
+                    "Low": 0.5,
+                    "High": 0.75
+                  },
+                  "BendingStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "bUseBendingElements": false,
+                  "BucklingRatio": 0,
+                  "BucklingStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "FlatnessRatio": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "AreaStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "VolumeStiffness": 0,
+                  "TetherStiffness": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "TetherScale": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "bUseGeodesicDistance": true,
+                  "ShapeTargetStiffness": 0,
+                  "CollisionThickness": 1,
+                  "FrictionCoefficient": 0.800000012,
+                  "bUseCCD": false,
+                  "bUseSelfCollisions": false,
+                  "SelfCollisionThickness": 2,
+                  "SelfCollisionFriction": 0,
+                  "bUseSelfIntersections": false,
+                  "bUseSelfCollisionSpheres": false,
+                  "SelfCollisionSphereRadius": 0.5,
+                  "SelfCollisionSphereStiffness": 1,
+                  "SelfCollisionSphereRadiusCullMultiplier": 1,
+                  "bUseLegacyBackstop": false,
+                  "DampingCoefficient": 0.00999999978,
+                  "LocalDampingCoefficient": 0,
+                  "bUsePointBasedWindModel": false,
+                  "Drag": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "bEnableOuterDrag": false,
+                  "OuterDrag": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "Lift": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "bEnableOuterLift": false,
+                  "OuterLift": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "bUseGravityOverride": false,
+                  "GravityScale": 0.5,
+                  "Gravity": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": -980.66497802734375
+                  },
+                  "Pressure": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "AnimDriveStiffness": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "AnimDriveDamping": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "VelocityScaleSpace": "ReferenceBoneSpace",
+                  "LinearVelocityScale": {
+                    "X": 0.75,
+                    "Y": 0.75,
+                    "Z": 0.75
+                  },
+                  "bEnableLinearVelocityClamping": false,
+                  "MaxLinearVelocity": {
+                    "X": 1000,
+                    "Y": 1000,
+                    "Z": 1000
+                  },
+                  "bEnableLinearAccelerationClamping": false,
+                  "MaxLinearAcceleration": {
+                    "X": 60000,
+                    "Y": 60000,
+                    "Z": 60000
+                  },
+                  "AngularVelocityScale": 0.75,
+                  "bEnableAngularVelocityClamping": false,
+                  "MaxAngularVelocity": 200,
+                  "bEnableAngularAccelerationClamping": false,
+                  "MaxAngularAcceleration": 12000,
+                  "FictitiousForcesModel": "FullScale",
+                  "FictitiousAngularScale": 1,
+                  "bUseTetrahedralConstraints": false,
+                  "bUseThinShellVolumeConstraints": false,
+                  "bUseContinuousCollisionDetection": false
+                }
+              }
+            },
+            {
+              "key": "ChaosClothSharedSimConfig",
+              "value": {
+                "subobject": "ChaosClothSharedSimConfig",
+                "class": "/Script/ChaosCloth.ChaosClothSharedSimConfig",
+                "properties": {
+                  "IterationCount": 3,
+                  "MaxIterationCount": 10,
+                  "SubdivisionCount": 2,
+                  "bUseLocalSpaceSimulation": true,
+                  "bUseXPBDConstraints": false
+                }
+              }
+            }
+          ],
+          "LodData": [
+            {
+              "PhysicalMeshData": {
+                "Vertices": [
+                  {
+                    "X": -30.0000019,
+                    "Y": -25,
+                    "Z": 50
+                  },
+                  {
+                    "X": -15.000001,
+                    "Y": -25,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": -30.0000019,
+                    "Y": -25,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": -15.000001,
+                    "Y": -25,
+                    "Z": 50
+                  },
+                  {
+                    "X": -30.0000019,
+                    "Y": -25,
+                    "Z": 70
+                  },
+                  {
+                    "X": 0,
+                    "Y": -25,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": -15.000001,
+                    "Y": -25,
+                    "Z": 70
+                  },
+                  {
+                    "X": -30.0000019,
+                    "Y": -25,
+                    "Z": 90
+                  },
+                  {
+                    "X": 0,
+                    "Y": -25,
+                    "Z": 50
+                  },
+                  {
+                    "X": 15.000001,
+                    "Y": -25,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": -15.000001,
+                    "Y": -25,
+                    "Z": 90
+                  },
+                  {
+                    "X": -30.0000019,
+                    "Y": -25,
+                    "Z": 110
+                  },
+                  {
+                    "X": 0,
+                    "Y": -25,
+                    "Z": 70
+                  },
+                  {
+                    "X": 15.000001,
+                    "Y": -25,
+                    "Z": 50
+                  },
+                  {
+                    "X": 30.0000019,
+                    "Y": -25,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": 30.0000019,
+                    "Y": -25,
+                    "Z": 50
+                  },
+                  {
+                    "X": 15.000001,
+                    "Y": -25,
+                    "Z": 70
+                  },
+                  {
+                    "X": 30.0000019,
+                    "Y": -25,
+                    "Z": 70
+                  },
+                  {
+                    "X": 0,
+                    "Y": -25,
+                    "Z": 90
+                  },
+                  {
+                    "X": 15.000001,
+                    "Y": -25,
+                    "Z": 90
+                  },
+                  {
+                    "X": 30.0000019,
+                    "Y": -25,
+                    "Z": 90
+                  },
+                  {
+                    "X": -15.000001,
+                    "Y": -25,
+                    "Z": 110
+                  },
+                  {
+                    "X": -30.0000019,
+                    "Y": -25,
+                    "Z": 130
+                  },
+                  {
+                    "X": 0,
+                    "Y": -25,
+                    "Z": 110
+                  },
+                  {
+                    "X": 15.000001,
+                    "Y": -25,
+                    "Z": 110
+                  },
+                  {
+                    "X": 30.0000019,
+                    "Y": -25,
+                    "Z": 110
+                  },
+                  {
+                    "X": -15.000001,
+                    "Y": -25,
+                    "Z": 130
+                  },
+                  {
+                    "X": -30.0000019,
+                    "Y": -25,
+                    "Z": 150
+                  },
+                  {
+                    "X": -15.000001,
+                    "Y": -25,
+                    "Z": 150
+                  },
+                  {
+                    "X": 0,
+                    "Y": -25,
+                    "Z": 130
+                  },
+                  {
+                    "X": 0,
+                    "Y": -25,
+                    "Z": 150
+                  },
+                  {
+                    "X": 15.000001,
+                    "Y": -25,
+                    "Z": 130
+                  },
+                  {
+                    "X": 15.000001,
+                    "Y": -25,
+                    "Z": 150
+                  },
+                  {
+                    "X": 30.0000019,
+                    "Y": -25,
+                    "Z": 130
+                  },
+                  {
+                    "X": 30.0000019,
+                    "Y": -25,
+                    "Z": 150
+                  }
+                ],
+                "Normals": [
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": -1,
+                    "Z": 0
+                  }
+                ],
+                "VertexColors": [
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  }
+                ],
+                "Indices": [
+                  0,
+                  1,
+                  2,
+                  0,
+                  3,
+                  1,
+                  4,
+                  3,
+                  0,
+                  3,
+                  5,
+                  1,
+                  4,
+                  6,
+                  3,
+                  7,
+                  6,
+                  4,
+                  3,
+                  8,
+                  5,
+                  6,
+                  8,
+                  3,
+                  8,
+                  9,
+                  5,
+                  7,
+                  10,
+                  6,
+                  11,
+                  10,
+                  7,
+                  6,
+                  12,
+                  8,
+                  10,
+                  12,
+                  6,
+                  8,
+                  13,
+                  9,
+                  12,
+                  13,
+                  8,
+                  13,
+                  14,
+                  9,
+                  13,
+                  15,
+                  14,
+                  16,
+                  15,
+                  13,
+                  12,
+                  16,
+                  13,
+                  16,
+                  17,
+                  15,
+                  10,
+                  18,
+                  12,
+                  18,
+                  16,
+                  12,
+                  19,
+                  17,
+                  16,
+                  18,
+                  19,
+                  16,
+                  19,
+                  20,
+                  17,
+                  21,
+                  18,
+                  10,
+                  11,
+                  21,
+                  10,
+                  22,
+                  21,
+                  11,
+                  23,
+                  19,
+                  18,
+                  21,
+                  23,
+                  18,
+                  24,
+                  20,
+                  19,
+                  23,
+                  24,
+                  19,
+                  24,
+                  25,
+                  20,
+                  22,
+                  26,
+                  21,
+                  26,
+                  23,
+                  21,
+                  27,
+                  26,
+                  22,
+                  27,
+                  28,
+                  26,
+                  26,
+                  29,
+                  23,
+                  28,
+                  29,
+                  26,
+                  29,
+                  24,
+                  23,
+                  28,
+                  30,
+                  29,
+                  29,
+                  31,
+                  24,
+                  30,
+                  31,
+                  29,
+                  31,
+                  25,
+                  24,
+                  30,
+                  32,
+                  31,
+                  31,
+                  33,
+                  25,
+                  32,
+                  33,
+                  31,
+                  32,
+                  34,
+                  33
+                ],
+                "WeightMaps": [
+                  {
+                    "key": 1,
+                    "value": {
+                      "Values": [
+                        33.3333321,
+                        40,
+                        40,
+                        33.3333321,
+                        26.666666,
+                        40,
+                        26.666666,
+                        20,
+                        33.3333321,
+                        40,
+                        20,
+                        13.333333,
+                        26.666666,
+                        33.3333321,
+                        40,
+                        33.3333321,
+                        26.666666,
+                        26.666666,
+                        20,
+                        20,
+                        20,
+                        13.333333,
+                        6.66666651,
+                        13.333333,
+                        13.333333,
+                        13.333333,
+                        6.66666651,
+                        0,
+                        0,
+                        6.66666651,
+                        0,
+                        6.66666651,
+                        0,
+                        6.66666651,
+                        0
+                      ],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  },
+                  {
+                    "key": 2,
+                    "value": {
+                      "Values": [],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  },
+                  {
+                    "key": 3,
+                    "value": {
+                      "Values": [],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  },
+                  {
+                    "key": 4,
+                    "value": {
+                      "Values": [],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  }
+                ],
+                "InverseMasses": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "BoneData": [
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  }
+                ],
+                "SelfCollisionVertexSet": [],
+                "EuclideanTethers": {},
+                "GeodesicTethers": {},
+                "MaxBoneWeights": 1,
+                "NumFixedVerts": 0,
+                "SelfCollisionIndices": []
+              },
+              "bUseMultipleInfluences": false,
+              "SkinningKernelRadius": 100,
+              "bSmoothTransition": false,
+              "PointWeightMaps": [
+                {
+                  "Values": [
+                    33.3333321,
+                    40,
+                    40,
+                    33.3333321,
+                    26.666666,
+                    40,
+                    26.666666,
+                    20,
+                    33.3333321,
+                    40,
+                    20,
+                    13.333333,
+                    26.666666,
+                    33.3333321,
+                    40,
+                    33.3333321,
+                    26.666666,
+                    26.666666,
+                    20,
+                    20,
+                    20,
+                    13.333333,
+                    6.66666651,
+                    13.333333,
+                    13.333333,
+                    13.333333,
+                    6.66666651,
+                    0,
+                    0,
+                    6.66666651,
+                    0,
+                    6.66666651,
+                    0,
+                    6.66666651,
+                    0
+                  ],
+                  "Name": "Drop",
+                  "CurrentTarget": 1,
+                  "bEnabled": true
+                }
+              ]
+            }
+          ],
+          "LodMap": [
+            0
+          ],
+          "UsedBoneNames": [
+            "Chest"
+          ],
+          "UsedBoneIndices": [
+            1
+          ],
+          "ReferenceBoneIndex": 1,
+          "AssetGuid": {
+            "A": 509099886,
+            "B": 1200292073,
+            "C": 2040836789,
+            "D": 319789385
+          }
+        }
+      },
+      {
+        "subobject": "Skirt",
+        "class": "/Script/ClothingSystemRuntimeCommon.ClothingAssetCommon",
+        "properties": {
+          "PhysicsAsset": null,
+          "ClothConfigs": [
+            {
+              "key": "ChaosClothConfig",
+              "value": {
+                "subobject": "Skirt.ChaosClothConfig",
+                "class": "/Script/ChaosCloth.ChaosClothConfig",
+                "properties": {
+                  "MassMode": "Density",
+                  "UniformMass": 0.000150000007,
+                  "TotalMass": 0.5,
+                  "Density": 0.349999994,
+                  "MinPerParticleMass": 9.99999975e-05,
+                  "EdgeStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "BendingStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "bUseBendingElements": false,
+                  "BucklingRatio": 0,
+                  "BucklingStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "FlatnessRatio": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "AreaStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "VolumeStiffness": 0,
+                  "TetherStiffness": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "TetherScale": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "bUseGeodesicDistance": true,
+                  "ShapeTargetStiffness": 0,
+                  "CollisionThickness": 1,
+                  "FrictionCoefficient": 0.400000006,
+                  "bUseCCD": false,
+                  "bUseSelfCollisions": false,
+                  "SelfCollisionThickness": 2,
+                  "SelfCollisionFriction": 0,
+                  "bUseSelfIntersections": false,
+                  "bUseSelfCollisionSpheres": false,
+                  "SelfCollisionSphereRadius": 0.5,
+                  "SelfCollisionSphereStiffness": 1,
+                  "SelfCollisionSphereRadiusCullMultiplier": 1,
+                  "bUseLegacyBackstop": false,
+                  "DampingCoefficient": 0.00999999978,
+                  "LocalDampingCoefficient": 0,
+                  "bUsePointBasedWindModel": false,
+                  "Drag": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "bEnableOuterDrag": false,
+                  "OuterDrag": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "Lift": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "bEnableOuterLift": false,
+                  "OuterLift": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "bUseGravityOverride": false,
+                  "GravityScale": 1,
+                  "Gravity": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": -980.66497802734375
+                  },
+                  "Pressure": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "AnimDriveStiffness": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "AnimDriveDamping": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "VelocityScaleSpace": "ReferenceBoneSpace",
+                  "LinearVelocityScale": {
+                    "X": 0.75,
+                    "Y": 0.75,
+                    "Z": 0.75
+                  },
+                  "bEnableLinearVelocityClamping": false,
+                  "MaxLinearVelocity": {
+                    "X": 1000,
+                    "Y": 1000,
+                    "Z": 1000
+                  },
+                  "bEnableLinearAccelerationClamping": false,
+                  "MaxLinearAcceleration": {
+                    "X": 60000,
+                    "Y": 60000,
+                    "Z": 60000
+                  },
+                  "AngularVelocityScale": 0.75,
+                  "bEnableAngularVelocityClamping": false,
+                  "MaxAngularVelocity": 200,
+                  "bEnableAngularAccelerationClamping": false,
+                  "MaxAngularAcceleration": 12000,
+                  "FictitiousForcesModel": "FullScale",
+                  "FictitiousAngularScale": 1,
+                  "bUseTetrahedralConstraints": false,
+                  "bUseThinShellVolumeConstraints": false,
+                  "bUseContinuousCollisionDetection": false
+                }
+              }
+            },
+            {
+              "key": "ChaosClothSharedSimConfig",
+              "value": {
+                "subobject": "ChaosClothSharedSimConfig"
+              }
+            }
+          ],
+          "LodData": [
+            {
+              "PhysicalMeshData": {
+                "Vertices": [
+                  {
+                    "X": 21.2132034,
+                    "Y": -21.2132034,
+                    "Z": 90
+                  },
+                  {
+                    "X": 30.0000019,
+                    "Y": -7.34788122e-15,
+                    "Z": 90
+                  },
+                  {
+                    "X": 40,
+                    "Y": -9.7971744e-15,
+                    "Z": 60.0000038
+                  },
+                  {
+                    "X": 28.2842731,
+                    "Y": -28.2842731,
+                    "Z": 60.0000038
+                  },
+                  {
+                    "X": 50,
+                    "Y": -1.22464684e-14,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": -5.5109107e-15,
+                    "Y": -30.0000019,
+                    "Z": 90
+                  },
+                  {
+                    "X": 35.3553391,
+                    "Y": -35.3553391,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": -7.34788122e-15,
+                    "Y": -40,
+                    "Z": 60.0000038
+                  },
+                  {
+                    "X": -21.2132034,
+                    "Y": -21.2132034,
+                    "Z": 90
+                  },
+                  {
+                    "X": -9.18485089e-15,
+                    "Y": -50,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": -28.2842731,
+                    "Y": -28.2842731,
+                    "Z": 60.0000038
+                  },
+                  {
+                    "X": -30.0000019,
+                    "Y": 3.67394061e-15,
+                    "Z": 90
+                  },
+                  {
+                    "X": -35.3553391,
+                    "Y": -35.3553391,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": -40,
+                    "Y": 4.8985872e-15,
+                    "Z": 60.0000038
+                  },
+                  {
+                    "X": -21.2132034,
+                    "Y": 21.2132034,
+                    "Z": 90
+                  },
+                  {
+                    "X": -50,
+                    "Y": 6.12323421e-15,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": -28.2842731,
+                    "Y": 28.2842731,
+                    "Z": 60.0000038
+                  },
+                  {
+                    "X": 1.83697031e-15,
+                    "Y": 30.0000019,
+                    "Z": 90
+                  },
+                  {
+                    "X": -35.3553391,
+                    "Y": 35.3553391,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": 2.4492936e-15,
+                    "Y": 40,
+                    "Z": 60.0000038
+                  },
+                  {
+                    "X": 21.2132034,
+                    "Y": 21.2132034,
+                    "Z": 90
+                  },
+                  {
+                    "X": 3.0616171e-15,
+                    "Y": 50,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": 28.2842731,
+                    "Y": 28.2842731,
+                    "Z": 60.0000038
+                  },
+                  {
+                    "X": 35.3553391,
+                    "Y": 35.3553391,
+                    "Z": 30.0000019
+                  }
+                ],
+                "Normals": [
+                  {
+                    "X": 0.707106829,
+                    "Y": -0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": 1,
+                    "Y": -2.44929371e-16,
+                    "Z": 0
+                  },
+                  {
+                    "X": 1,
+                    "Y": -2.44929371e-16,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0.707106829,
+                    "Y": -0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": 1,
+                    "Y": -2.44929371e-16,
+                    "Z": 0
+                  },
+                  {
+                    "X": -1.83697015e-16,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0.707106829,
+                    "Y": -0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": -1.83697015e-16,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": -0.707106829,
+                    "Y": -0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": -1.83697015e-16,
+                    "Y": -1,
+                    "Z": 0
+                  },
+                  {
+                    "X": -0.707106829,
+                    "Y": -0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": -1,
+                    "Y": 1.22464685e-16,
+                    "Z": 0
+                  },
+                  {
+                    "X": -0.707106829,
+                    "Y": -0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": -1,
+                    "Y": 1.22464685e-16,
+                    "Z": 0
+                  },
+                  {
+                    "X": -0.707106829,
+                    "Y": 0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": -1,
+                    "Y": 1.22464685e-16,
+                    "Z": 0
+                  },
+                  {
+                    "X": -0.707106829,
+                    "Y": 0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": 6.12323426e-17,
+                    "Y": 1,
+                    "Z": 0
+                  },
+                  {
+                    "X": -0.707106829,
+                    "Y": 0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": 6.12323426e-17,
+                    "Y": 1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0.707106829,
+                    "Y": 0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": 6.12323426e-17,
+                    "Y": 1,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0.707106829,
+                    "Y": 0.707106829,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0.707106829,
+                    "Y": 0.707106829,
+                    "Z": 0
+                  }
+                ],
+                "VertexColors": [
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  }
+                ],
+                "Indices": [
+                  0,
+                  1,
+                  2,
+                  0,
+                  2,
+                  3,
+                  3,
+                  2,
+                  4,
+                  5,
+                  0,
+                  3,
+                  3,
+                  4,
+                  6,
+                  5,
+                  3,
+                  7,
+                  7,
+                  3,
+                  6,
+                  8,
+                  5,
+                  7,
+                  7,
+                  6,
+                  9,
+                  8,
+                  7,
+                  10,
+                  10,
+                  7,
+                  9,
+                  11,
+                  8,
+                  10,
+                  10,
+                  9,
+                  12,
+                  11,
+                  10,
+                  13,
+                  13,
+                  10,
+                  12,
+                  14,
+                  11,
+                  13,
+                  13,
+                  12,
+                  15,
+                  14,
+                  13,
+                  16,
+                  16,
+                  13,
+                  15,
+                  17,
+                  14,
+                  16,
+                  16,
+                  15,
+                  18,
+                  17,
+                  16,
+                  19,
+                  19,
+                  16,
+                  18,
+                  20,
+                  17,
+                  19,
+                  19,
+                  18,
+                  21,
+                  20,
+                  19,
+                  22,
+                  22,
+                  19,
+                  21,
+                  1,
+                  20,
+                  22,
+                  22,
+                  21,
+                  23,
+                  1,
+                  22,
+                  2,
+                  2,
+                  22,
+                  23,
+                  2,
+                  23,
+                  4
+                ],
+                "WeightMaps": [
+                  {
+                    "key": 1,
+                    "value": {
+                      "Values": [
+                        0,
+                        0,
+                        7.49999905,
+                        7.49999905,
+                        15,
+                        0,
+                        15,
+                        7.49999905,
+                        0,
+                        15,
+                        7.49999905,
+                        0,
+                        15,
+                        7.49999905,
+                        0,
+                        15,
+                        7.49999905,
+                        0,
+                        15,
+                        7.49999905,
+                        0,
+                        15,
+                        7.49999905,
+                        15
+                      ],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  },
+                  {
+                    "key": 2,
+                    "value": {
+                      "Values": [],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  },
+                  {
+                    "key": 3,
+                    "value": {
+                      "Values": [],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  },
+                  {
+                    "key": 4,
+                    "value": {
+                      "Values": [],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  }
+                ],
+                "InverseMasses": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "BoneData": [
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 2,
+                    "BoneIndices": [
+                      0,
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      0.500007629,
+                      0.499992371,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  }
+                ],
+                "SelfCollisionVertexSet": [],
+                "EuclideanTethers": {},
+                "GeodesicTethers": {},
+                "MaxBoneWeights": 2,
+                "NumFixedVerts": 0,
+                "SelfCollisionIndices": []
+              },
+              "bUseMultipleInfluences": false,
+              "SkinningKernelRadius": 100,
+              "bSmoothTransition": false,
+              "PointWeightMaps": [
+                {
+                  "Values": [
+                    0,
+                    0,
+                    7.49999905,
+                    7.49999905,
+                    15,
+                    0,
+                    15,
+                    7.49999905,
+                    0,
+                    15,
+                    7.49999905,
+                    0,
+                    15,
+                    7.49999905,
+                    0,
+                    15,
+                    7.49999905,
+                    0,
+                    15,
+                    7.49999905,
+                    0,
+                    15,
+                    7.49999905,
+                    15
+                  ],
+                  "Name": "Drop",
+                  "CurrentTarget": 1,
+                  "bEnabled": true
+                }
+              ]
+            }
+          ],
+          "LodMap": [
+            0
+          ],
+          "UsedBoneNames": [
+            "Chest",
+            "Root"
+          ],
+          "UsedBoneIndices": [
+            1,
+            0
+          ],
+          "ReferenceBoneIndex": 0,
+          "AssetGuid": {
+            "A": -1070769622,
+            "B": 1313869287,
+            "C": 503127719,
+            "D": -1335370140
+          }
+        }
+      },
+      {
+        "subobject": "CapeLow",
+        "class": "/Script/ClothingSystemRuntimeCommon.ClothingAssetCommon",
+        "properties": {
+          "PhysicsAsset": null,
+          "ClothConfigs": [
+            {
+              "key": "ChaosClothConfig",
+              "value": {
+                "subobject": "CapeLow.ChaosClothConfig",
+                "class": "/Script/ChaosCloth.ChaosClothConfig",
+                "properties": {
+                  "MassMode": "Density",
+                  "UniformMass": 0.000150000007,
+                  "TotalMass": 0.5,
+                  "Density": 0.200000003,
+                  "MinPerParticleMass": 9.99999975e-05,
+                  "EdgeStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "BendingStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "bUseBendingElements": false,
+                  "BucklingRatio": 0,
+                  "BucklingStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "FlatnessRatio": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "AreaStiffnessWeighted": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "VolumeStiffness": 0,
+                  "TetherStiffness": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "TetherScale": {
+                    "Low": 1,
+                    "High": 1
+                  },
+                  "bUseGeodesicDistance": true,
+                  "ShapeTargetStiffness": 0,
+                  "CollisionThickness": 1,
+                  "FrictionCoefficient": 0.800000012,
+                  "bUseCCD": false,
+                  "bUseSelfCollisions": false,
+                  "SelfCollisionThickness": 2,
+                  "SelfCollisionFriction": 0,
+                  "bUseSelfIntersections": false,
+                  "bUseSelfCollisionSpheres": false,
+                  "SelfCollisionSphereRadius": 0.5,
+                  "SelfCollisionSphereStiffness": 1,
+                  "SelfCollisionSphereRadiusCullMultiplier": 1,
+                  "bUseLegacyBackstop": false,
+                  "DampingCoefficient": 0.00999999978,
+                  "LocalDampingCoefficient": 0,
+                  "bUsePointBasedWindModel": false,
+                  "Drag": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "bEnableOuterDrag": false,
+                  "OuterDrag": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "Lift": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "bEnableOuterLift": false,
+                  "OuterLift": {
+                    "Low": 0.0350000001,
+                    "High": 1
+                  },
+                  "bUseGravityOverride": false,
+                  "GravityScale": 1,
+                  "Gravity": {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": -980.66497802734375
+                  },
+                  "Pressure": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "AnimDriveStiffness": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "AnimDriveDamping": {
+                    "Low": 0,
+                    "High": 1
+                  },
+                  "VelocityScaleSpace": "ReferenceBoneSpace",
+                  "LinearVelocityScale": {
+                    "X": 0.75,
+                    "Y": 0.75,
+                    "Z": 0.75
+                  },
+                  "bEnableLinearVelocityClamping": false,
+                  "MaxLinearVelocity": {
+                    "X": 1000,
+                    "Y": 1000,
+                    "Z": 1000
+                  },
+                  "bEnableLinearAccelerationClamping": false,
+                  "MaxLinearAcceleration": {
+                    "X": 60000,
+                    "Y": 60000,
+                    "Z": 60000
+                  },
+                  "AngularVelocityScale": 0.75,
+                  "bEnableAngularVelocityClamping": false,
+                  "MaxAngularVelocity": 200,
+                  "bEnableAngularAccelerationClamping": false,
+                  "MaxAngularAcceleration": 12000,
+                  "FictitiousForcesModel": "FullScale",
+                  "FictitiousAngularScale": 1,
+                  "bUseTetrahedralConstraints": false,
+                  "bUseThinShellVolumeConstraints": false,
+                  "bUseContinuousCollisionDetection": false
+                }
+              }
+            },
+            {
+              "key": "ChaosClothSharedSimConfig",
+              "value": {
+                "subobject": "ChaosClothSharedSimConfig"
+              }
+            }
+          ],
+          "LodData": [
+            {
+              "PhysicalMeshData": {
+                "Vertices": [
+                  {
+                    "X": -30.0000019,
+                    "Y": -25,
+                    "Z": 150
+                  },
+                  {
+                    "X": 30.0000019,
+                    "Y": -25,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": -30.0000019,
+                    "Y": -25,
+                    "Z": 30.0000019
+                  },
+                  {
+                    "X": 30.0000019,
+                    "Y": -25,
+                    "Z": 150
+                  }
+                ],
+                "Normals": [
+                  {
+                    "X": -0,
+                    "Y": -1,
+                    "Z": -0
+                  },
+                  {
+                    "X": -0,
+                    "Y": -1,
+                    "Z": -0
+                  },
+                  {
+                    "X": -0,
+                    "Y": -1,
+                    "Z": -0
+                  },
+                  {
+                    "X": -0,
+                    "Y": -1,
+                    "Z": -0
+                  }
+                ],
+                "VertexColors": [
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  },
+                  {
+                    "B": 255,
+                    "G": 255,
+                    "R": 255,
+                    "A": 255
+                  }
+                ],
+                "Indices": [
+                  0,
+                  1,
+                  2,
+                  0,
+                  3,
+                  1
+                ],
+                "WeightMaps": [
+                  {
+                    "key": 1,
+                    "value": {
+                      "Values": [
+                        0,
+                        40,
+                        40,
+                        0
+                      ],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  },
+                  {
+                    "key": 2,
+                    "value": {
+                      "Values": [],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  },
+                  {
+                    "key": 3,
+                    "value": {
+                      "Values": [],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  },
+                  {
+                    "key": 4,
+                    "value": {
+                      "Values": [],
+                      "Name": "None",
+                      "CurrentTarget": 0,
+                      "bEnabled": false
+                    }
+                  }
+                ],
+                "InverseMasses": [
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "BoneData": [
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  },
+                  {
+                    "NumInfluences": 1,
+                    "BoneIndices": [
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ],
+                    "BoneWeights": [
+                      1,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0,
+                      0
+                    ]
+                  }
+                ],
+                "SelfCollisionVertexSet": [],
+                "EuclideanTethers": {},
+                "GeodesicTethers": {},
+                "MaxBoneWeights": 1,
+                "NumFixedVerts": 0,
+                "SelfCollisionIndices": []
+              },
+              "bUseMultipleInfluences": false,
+              "SkinningKernelRadius": 100,
+              "bSmoothTransition": false,
+              "PointWeightMaps": [
+                {
+                  "Values": [
+                    0,
+                    40,
+                    40,
+                    0
+                  ],
+                  "Name": "Drop",
+                  "CurrentTarget": 1,
+                  "bEnabled": true
+                }
+              ]
+            }
+          ],
+          "LodMap": [
+            -1,
+            0
+          ],
+          "UsedBoneNames": [
+            "Chest"
+          ],
+          "UsedBoneIndices": [
+            1
+          ],
+          "ReferenceBoneIndex": 1,
+          "AssetGuid": {
+            "A": 898129995,
+            "B": 1201739900,
+            "C": 701185710,
+            "D": -1202831241
+          }
+        }
+      }
+    ],
+    "SamplingInfo": {
+      "Regions": [],
+      "BuiltData": {
+        "WholeMeshBuiltData": [
+          {},
+          {}
+        ],
+        "RegionBuiltData": []
+      }
+    },
+    "AssetUserData": [],
+    "AssetUserDataEditorOnly": [],
+    "Sockets": [],
+    "SkinWeightProfiles": [],
+    "DefaultMeshDeformer": null,
+    "TargetMeshDeformers": null,
+    "OverlayMaterial": null,
+    "OverlayMaterialMaxDrawDistance": 0,
+    "ForwardAxis": "Y",
+    "NumCinematicMipLevels": 0,
+    "NoRefStreamingLODBias": {
+      "Default": -1,
+      "PerQuality": []
+    },
+    "NeverStream": false,
+    "bGlobalForceMipLevelsToBeResident": false
+  },
+  "data": {
+    "bones": [
+      {
+        "name": "Root",
+        "exportName": "Root",
+        "parent": -1,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "Chest",
+        "exportName": "Chest",
+        "parent": 0,
+        "pose": {
+          "translation": [
+            0,
+            0,
+            100
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    ],
+    "lods": [
+      {
+        "hasSource": true,
+        "source": {
+          "counts": {
+            "vertices": 86,
+            "corners": 276,
+            "edges": 170,
+            "polygons": 92,
+            "triangles": 92,
+            "polygonGroups": 3
+          },
+          "topology": [
+            {
+              "blob": "08521ef8162d1e40d0140d35cf37e4fa6213dbc8009d7a2562031f5fd37ce6ca",
+              "bytes": 1104,
+              "layout": "u32",
+              "components": 1,
+              "count": 276
+            },
+            {
+              "blob": "0b00fae0100298f67b0408a316ffe9cd14ec671134afe2db9c6d69bbea0d4dab",
+              "bytes": 1360,
+              "layout": "u32",
+              "components": 2,
+              "count": 170
+            },
+            {
+              "blob": "faa526eefd64d27b127b816d04b832a7a6518402c75c367170fb977c720746f7",
+              "bytes": 372,
+              "layout": "u32",
+              "components": 1,
+              "count": 93
+            },
+            {
+              "blob": "9e6dd91ffffb5a2e0808792979d9650b92aae77bf6fa89a90daefa1496735563",
+              "bytes": 1104,
+              "layout": "u32",
+              "components": 1,
+              "count": 276
+            },
+            {
+              "blob": "5fbe0379e8f8cd364fe30aa819c3c20fb1ad8e1417a8341760e735c750b1569e",
+              "bytes": 368,
+              "layout": "u32",
+              "components": 1,
+              "count": 92
+            },
+            {
+              "blob": "9e6dd91ffffb5a2e0808792979d9650b92aae77bf6fa89a90daefa1496735563",
+              "bytes": 1104,
+              "layout": "u32",
+              "components": 3,
+              "count": 92
+            },
+            {
+              "blob": "a9bbd3e019b8dabeba37ebb7a0357cfca72ffe0797852713ee0f02082c245b8b",
+              "bytes": 368,
+              "layout": "u32",
+              "components": 1,
+              "count": 92
+            }
+          ],
+          "attributes": [
+            {
+              "element": "Vertex",
+              "name": "Position",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "aaa5a27a1b5353ee8bff98bfd3cfcc9833ef9d74f483830a9151fec4d4f30472",
+                "bytes": 1032,
+                "layout": "f32",
+                "components": 3,
+                "count": 86
+              }
+            },
+            {
+              "element": "Vertex",
+              "name": "SkinWeights",
+              "type": "BoneInfluences",
+              "channels": 1,
+              "data": {
+                "blob": "1a1f44ddab7d66d52f98b592824630f19144a8f423cddecb1b64d0735e4da182",
+                "bytes": 800,
+                "layout": "boneInfluences",
+                "components": 1,
+                "count": 86
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "BinormalSign",
+              "type": "Float",
+              "channels": 1,
+              "data": {
+                "blob": "12f2b7865300f5ae16e11aec17180c959f3632d73776659b710e24031fe41914",
+                "bytes": 1104,
+                "layout": "f32",
+                "components": 1,
+                "count": 276
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Color",
+              "type": "Vec4",
+              "channels": 1,
+              "data": {
+                "blob": "2e4b0481c15a15d5f476aaf7337ed689cef9fea9d595b9bdbab837109c7ce4cc",
+                "bytes": 4416,
+                "layout": "f32",
+                "components": 4,
+                "count": 276
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Normal",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "cddc5d24c98414225583c44fb0661f624f0a0922d2a3705c61a6be337dfbe447",
+                "bytes": 3312,
+                "layout": "f32",
+                "components": 3,
+                "count": 276
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Tangent",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "d5851d15dc4e01e03f36f63ab36653ba7559c345f84bcbe3fbbf41835b2d2a29",
+                "bytes": 3312,
+                "layout": "f32",
+                "components": 3,
+                "count": 276
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "TexCoord",
+              "type": "Vec2",
+              "channels": 1,
+              "data": {
+                "blob": "4d3881f0bd3144efc4c24217f13be0647557b991f0c1ddb0fe1cf2bde34a391d",
+                "bytes": 2208,
+                "layout": "f32",
+                "components": 2,
+                "count": 276
+              }
+            },
+            {
+              "element": "Edge",
+              "name": "IsHard",
+              "type": "Bool",
+              "channels": 1,
+              "data": {
+                "blob": "20e91622b93df15738bf6e8f6d285718de24bffd986536545dd7c3bb6d31b49b",
+                "bytes": 170,
+                "layout": "u8",
+                "components": 1,
+                "count": 170
+              }
+            },
+            {
+              "element": "Polygon",
+              "name": "PartName",
+              "type": "Name",
+              "channels": 1,
+              "data": {
+                "blob": "c66a7960098604f5298bdf4e96a3013d6cbc0c0ccd7312c768ab1bc972ab1c7b",
+                "bytes": 1656,
+                "layout": "names",
+                "components": 1,
+                "count": 92
+              }
+            },
+            {
+              "element": "PolygonGroup",
+              "name": "MaterialSlotName",
+              "type": "Name",
+              "channels": 1,
+              "data": {
+                "blob": "0ebc82eef8aa030a73784566058de05bbf8c1da73b736809c8ee6e6a9f3bbc00",
+                "bytes": 25,
+                "layout": "names",
+                "components": 1,
+                "count": 3
+              }
+            }
+          ]
+        },
+        "generated": false,
+        "baked": null,
+        "clothBindings": [
+          {
+            "section": 1,
+            "assetGuid": {
+              "A": 509099886,
+              "B": 1200292073,
+              "C": 2040836789,
+              "D": 319789385
+            },
+            "assetLod": 0
+          },
+          {
+            "section": 2,
+            "assetGuid": {
+              "A": -1070769622,
+              "B": 1313869287,
+              "C": 503127719,
+              "D": -1335370140
+            },
+            "assetLod": 0
+          }
+        ]
+      },
+      {
+        "hasSource": false,
+        "source": null,
+        "generated": true,
+        "baked": {
+          "counts": {
+            "vertices": 38,
+            "corners": 38,
+            "edges": 52,
+            "polygons": 22,
+            "triangles": 22,
+            "polygonGroups": 3
+          },
+          "topology": [
+            {
+              "blob": "71b7dd87f3811a2794f89ec8e11138c8e469373303843c977a77249f328a1e79",
+              "bytes": 152,
+              "layout": "u32",
+              "components": 1,
+              "count": 38
+            },
+            {
+              "blob": "409f0c7558fb5068fc1061c9c1084a9841325c1e2d11bd70e11a68344ddd3a1d",
+              "bytes": 416,
+              "layout": "u32",
+              "components": 2,
+              "count": 52
+            },
+            {
+              "blob": "a14b3499ecc939d976c405e9a1343b7d73394595a445efe50787d0b2ce308622",
+              "bytes": 92,
+              "layout": "u32",
+              "components": 1,
+              "count": 23
+            },
+            {
+              "blob": "cda3304cb56c5f1a32d1057414316fcef8bb100898a7936cf41ed14868a925f7",
+              "bytes": 264,
+              "layout": "u32",
+              "components": 1,
+              "count": 66
+            },
+            {
+              "blob": "0d22103bcf386a008c323968502dabeeb82496a27865d628c70ee5ea0831117b",
+              "bytes": 88,
+              "layout": "u32",
+              "components": 1,
+              "count": 22
+            },
+            {
+              "blob": "cda3304cb56c5f1a32d1057414316fcef8bb100898a7936cf41ed14868a925f7",
+              "bytes": 264,
+              "layout": "u32",
+              "components": 3,
+              "count": 22
+            },
+            {
+              "blob": "729ae71b9efe67e7b3997cbabc4e99d86fb326c2c0c95021699303104573210e",
+              "bytes": 88,
+              "layout": "u32",
+              "components": 1,
+              "count": 22
+            }
+          ],
+          "attributes": [
+            {
+              "element": "Vertex",
+              "name": "Position",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "556030f6dd3ef4f4d8234d5d097d01868d06f3be2f5fbe1cd5293d519ced8d3e",
+                "bytes": 456,
+                "layout": "f32",
+                "components": 3,
+                "count": 38
+              }
+            },
+            {
+              "element": "Vertex",
+              "name": "SkinWeights",
+              "type": "BoneInfluences",
+              "channels": 1,
+              "data": {
+                "blob": "61ae3ff7a1871be4baa3ec82a3e3fbf6ea39a07272dd2bfa2feb60bff4ff8fd4",
+                "bytes": 348,
+                "layout": "boneInfluences",
+                "components": 1,
+                "count": 38
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "BinormalSign",
+              "type": "Float",
+              "channels": 1,
+              "data": {
+                "blob": "f1872d5c213d5ae29a9cd3d013f1752eee0c109f183359bd46ecb39cb4e3a0bd",
+                "bytes": 152,
+                "layout": "f32",
+                "components": 1,
+                "count": 38
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Color",
+              "type": "Vec4",
+              "channels": 1,
+              "data": {
+                "blob": "f4e1401bf17f7795ae1d658d385847d7dab6ee3c4d109500114a164ae9806f53",
+                "bytes": 608,
+                "layout": "f32",
+                "components": 4,
+                "count": 38
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Normal",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "8ea583f5dde330a9eab3eec0efc632962fd341c9cbb18db2d49742473a17622b",
+                "bytes": 456,
+                "layout": "f32",
+                "components": 3,
+                "count": 38
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Tangent",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "50276a50d6c237e7c6feedeb2930450c1acaf73d135e5023bb4082a1667b9a59",
+                "bytes": 456,
+                "layout": "f32",
+                "components": 3,
+                "count": 38
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "TexCoord",
+              "type": "Vec2",
+              "channels": 1,
+              "data": {
+                "blob": "edd504a8cb5d763a7c0274162cc7bf6e01525f3b390399b6be30019a1f2a19ac",
+                "bytes": 304,
+                "layout": "f32",
+                "components": 2,
+                "count": 38
+              }
+            },
+            {
+              "element": "PolygonGroup",
+              "name": "MaterialSlotName",
+              "type": "Name",
+              "channels": 1,
+              "data": {
+                "blob": "9d428197fabbccf0f2e48191998ed58752690376b7f33c6481c878e685e04e18",
+                "bytes": 25,
+                "layout": "names",
+                "components": 1,
+                "count": 3
+              }
+            }
+          ]
+        },
+        "clothBindings": [
+          {
+            "section": 1,
+            "assetGuid": {
+              "A": 898129995,
+              "B": 1201739900,
+              "C": 701185710,
+              "D": -1202831241
+            },
+            "assetLod": 0
+          }
+        ]
+      }
+    ],
+    "materials": [
+      {
+        "MaterialInterface": {
+          "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/Materials/Skirt.Skirt"
+        },
+        "MaterialSlotName": "Skirt",
+        "ImportedMaterialSlotName": "Skirt",
+        "UVChannelData": {
+          "bInitialized": true,
+          "bOverrideDensities": false,
+          "LocalUVDensities": [
+            125.520126,
+            0,
+            0,
+            0
+          ]
+        },
+        "OverlayMaterialInterface": null
+      },
+      {
+        "MaterialInterface": {
+          "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/Materials/Cape.Cape"
+        },
+        "MaterialSlotName": "Cape",
+        "ImportedMaterialSlotName": "Cape",
+        "UVChannelData": {
+          "bInitialized": true,
+          "bOverrideDensities": false,
+          "LocalUVDensities": [
+            84.8562317,
+            0,
+            0,
+            0
+          ]
+        },
+        "OverlayMaterialInterface": null
+      },
+      {
+        "MaterialInterface": {
+          "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/Materials/Body.Body"
+        },
+        "MaterialSlotName": "Body",
+        "ImportedMaterialSlotName": "Body",
+        "UVChannelData": {
+          "bInitialized": true,
+          "bOverrideDensities": false,
+          "LocalUVDensities": [
+            72.9411774,
+            0,
+            0,
+            0
+          ]
+        },
+        "OverlayMaterialInterface": null
+      }
+    ]
+  }
+}
