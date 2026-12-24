@@ -246,7 +246,7 @@ Result<void> GraphFindResults::Collect(Optional<Span<const Guid>> nodes) noexcep
         const nodegraph::GraphReadView view = read.Value().View();
         const GraphFindTextResolver resolve =
             GraphFindTextResolver::CreateLambda([this](const Text& text, String& out) noexcept {
-                return ResolveDisplayText(text, out);
+                return ResolveShownText(text, out);
             });
         const GraphFindInput input{.view = view,
                                    .layout = read.Value().Layout(),
@@ -263,6 +263,15 @@ Result<void> GraphFindResults::Collect(Optional<Span<const Guid>> nodes) noexcep
     }
 
     return Show(Move(items), true);
+}
+
+Result<void> GraphFindResults::ResolveShownText(const Text& text, String& out) const noexcept {
+    if (text.IsEmpty()) {
+        out.Clear();
+        return Result<void>::Success();
+    }
+
+    return ResolveDisplayText(text, out);
 }
 
 Result<void> GraphFindResults::Show(Array<GraphFindItem>&& items, bool searched) noexcept {
@@ -428,7 +437,7 @@ void GraphFindResults::Prune() noexcept {
 
     const nodegraph::GraphReadView view = read.Value().View();
     const GraphFindTextResolver resolve = GraphFindTextResolver::CreateLambda(
-        [this](const Text& text, String& out) noexcept { return ResolveDisplayText(text, out); });
+        [this](const Text& text, String& out) noexcept { return ResolveShownText(text, out); });
     auto pruned = PruneGraphFindItems(allocator_,
                                       {.view = view,
                                        .layout = read.Value().Layout(),

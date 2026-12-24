@@ -65,7 +65,8 @@ struct GraphFindItem {
     Array<GraphFindPin> pins;
 };
 
-// Text를 보이는 언어의 글로 바꾼다(ui::Element::ResolveDisplayText).
+// Text를 보이는 언어의 글로 바꾼다(ui::Element::ResolveDisplayText). 빈 Text(말풍선 없음, 이름 없는
+// 핀)는 빈 글로 성공해야 한다.
 using GraphFindTextResolver = Delegate<Result<void>(const Text& text, String& out)>;
 
 // 찾을 문서와 노드 모양이다. 참조는 호출 동안만 쓴다.

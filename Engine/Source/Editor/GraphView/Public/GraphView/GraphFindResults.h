@@ -102,6 +102,8 @@ private:
     void Reveal(uint64 key) noexcept;
     // 지금 검색어로(nodes가 있으면 그 노드로) 결과를 만들어 보인다.
     Result<void> Collect(Optional<Span<const Guid>> nodes) noexcept;
+    // text를 이 창의 언어로 푼다. 비어 있으면(말풍선 없음, 이름 없는 핀) 빈 글이다.
+    Result<void> ResolveShownText(const Text& text, String& out) const noexcept;
     // 결과를 바꿔 모두 펼쳐 보인다.
     Result<void> Show(Array<GraphFindItem>&& items, bool searched) noexcept;
     // 문서에서 사라진 줄을 뺀다(실패는 Warning을 남긴다).
