@@ -29,28 +29,6 @@ constexpr AssetId ProfileQ{Guid{0x5253524600000000ull, 5}};
 constexpr uint32 NewCollectionCount = 7;
 constexpr const char* TestFormat = "D3D12_SM6";
 
-// 기본 머티리얼을 실은 첫 프레임을 받아들인다.
-bool Prime(SceneRig& rig) noexcept {
-    RenderSceneFrame frame;
-    if (!rig.Frame(frame)) {
-        return false;
-    }
-
-    rig.connection->Commit(true);
-    return true;
-}
-
-// 받아들인 뒤 lane 표지를 기다려 놓을 것을 놓는다.
-bool Accept(SceneRig& rig) noexcept {
-    rig.connection->Commit(true);
-    if (!rig.Settle()) {
-        return false;
-    }
-
-    rig.connection->Update();
-    return true;
-}
-
 // MaterialAsset을 쓰는 메시 하나를 렌더러에 보낸 장면이다.
 struct RefreshRig : SceneRig {
     RefreshRig() noexcept {
@@ -157,7 +135,9 @@ TEST(WorldIntegration_RenderSceneRefreshTextureResendsMaterial) {
     // 텍스처만 바뀐 머티리얼이 쥔 profile 값은 옛 것일 수 있으므로 보내지 않는다.
     entry.profileSettings[0].meanFreePathDistance = 5.0f;
     const render::RenderTextureRef textures[] = {{SlotHandle{9, 1}}};
+    const render::RenderTextureExtent extents[] = {{64, 32, 1}};
     rig.newDesc.textures = textures;
+    rig.newDesc.textureExtents = extents;
     entry.desc = &rig.newDesc;
     rig.resources.listedTextures[0] = FlatAsset;
     rig.resources.refilledMaterials[0] = MaterialAsset;
@@ -170,6 +150,8 @@ TEST(WorldIntegration_RenderSceneRefreshTextureResendsMaterial) {
     const render::RenderMaterialDesc& sent = frame.packets[0].changes.materialReplaces[0].desc;
     REQUIRE(sent.textures.Size() == 1);
     CHECK(sent.textures.Data() != textures && sent.textures[0] == textures[0]);
+    REQUIRE(sent.textureExtents.Size() == 1);
+    CHECK(sent.textureExtents.Data() != extents && sent.textureExtents[0].x == 64);
     rig.connection->Commit(false);
     REQUIRE(rig.Settle());
     rig.connection->Update();

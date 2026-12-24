@@ -52,10 +52,11 @@ using RenderSceneViewSource = uint32 (*)(void* user, World& world,
                                          Span<render::ViewDesc> out) noexcept;
 
 // 게임 lane과 렌더러 사이의 장면 연결이다(Docs/Design/Renderer 23.7절 RS0b4b). 렌더러 전역 메시·
-// 머티리얼·subsurface profile id 테이블(모든 월드의 사용자 수)를 갖고, 월드마다
+// 머티리얼·profile(subsurface·toon) id 테이블(모든 월드의 사용자 수)를 갖고, 월드마다
 // RenderSceneSubsystem의 변경을 모아 프레임 packet을 만든다.
 //
-// - subsurface profile(Renderer 32.6.12절)의 사용자는 머티리얼이다. 머티리얼 추가를 처음 실을 때
+// - subsurface·toon profile(Renderer 32.6.12절, ToonShading 5절)의 사용자는 머티리얼이다. 머티리얼
+// 추가를 처음 실을 때
 //   그 머티리얼의 profile 칸마다·override에 하나씩 사용자를 잡고 그 목록을 기록하며, 머티리얼
 //   사용자가 0이 될 때 기록한 목록으로 놓는다. profile 추가는 머티리얼 추가와 같은 packet(렌더러는
 //   profile 추가를 먼저 적용한다)이고, 제거는 그 profile의 마지막 사용자 머티리얼 제거와 같은
@@ -242,11 +243,16 @@ public:
     }
 
     uint32 LiveSubsurfaceProfiles() const noexcept {
-        return static_cast<uint32>(profiles_.Count());
+        return static_cast<uint32>(subsurfaceProfiles_.Count());
+    }
+
+    uint32 LiveToonProfiles() const noexcept {
+        return static_cast<uint32>(toonProfiles_.Count());
     }
 
     // profile 사용자 수다(머티리얼 칸·override 수의 합 — 없으면 0).
     uint32 SubsurfaceProfileUsers(AssetId profile) const noexcept;
+    uint32 ToonProfileUsers(AssetId profile) const noexcept;
 
     // 바꿀 새 판이 있는가다. 월드가 없어도 참이면 프레임을 만들어야 새 판이 보인다(텍스처
     // 편집기처럼 장면 없이 보는 창).
@@ -292,24 +298,40 @@ private:
     };
 
     // profile 하나다(값은 첫 사용자 머티리얼의 것 — 추가 때 arena로 복사한다).
+    template <class Value>
     struct ProfileShared {
         Shared shared;
-        material::SubsurfaceProfileSettings settings;
+        Value value{};
         // 새 판 머티리얼이 새 값을 가져왔다(added일 때만 — 받아들여지면 지운다).
         bool updateNeeded = false;
         // 이번 BuildFrame에 갱신을 실었다.
         bool updateInFlight = false;
     };
 
-    // 머티리얼이 사용자를 잡은 profile이다(잡을 때 기록 — 놓을 때 캐시 항목을 다시 읽지 않는다).
-    struct MaterialProfiles {
-        explicit MaterialProfiles(Allocator& allocator) noexcept : slots(allocator) {
+    template <class Value>
+    using ProfileTable = HashMap<AssetId, ProfileShared<Value>, AssetIdHash>;
+    using SubsurfaceProfileTable = ProfileTable<material::SubsurfaceProfileSettings>;
+    using ToonProfileTable = ProfileTable<SharedPtr<ToonProfileRenderData>>;
+
+    // 머티리얼이 사용자를 잡은 한 종류의 profile이다(잡을 때 기록 — 놓을 때 캐시 항목을 다시 읽지
+    // 않는다).
+    struct ProfileUse {
+        explicit ProfileUse(Allocator& allocator) noexcept : slots(allocator) {
         }
 
         // artifact 주인 번호 공간 순 칸이다.
         Array<AssetId> slots;
         // null이면 override 없음이다.
         AssetId override;
+    };
+
+    struct MaterialProfiles {
+        explicit MaterialProfiles(Allocator& allocator) noexcept
+            : subsurface(allocator), toon(allocator) {
+        }
+
+        ProfileUse subsurface;
+        ProfileUse toon;
     };
 
     enum class RetiringKind : uint8 {
@@ -319,6 +341,7 @@ private:
         Texture,
         // 놓을 자원 없음 — 렌더러 제거와 id index 재사용만이다.
         SubsurfaceProfile,
+        ToonProfile,
         // 메시와 같다(렌더러 제거 → 표지 → 자원 Release).
         SparseVolumeTexture,
         // 새 판이 새 id를 받은 SVT의 옛 id다. 렌더러 제거와 id index 재사용만이다(자원은
@@ -379,14 +402,34 @@ private:
     // 새것을 잡은 다음 옛것을 놓고 profile 값도 새것으로 바꾼다. 원자적이다(실패하면 이번에 잡은
     // 것을 되돌린다 — 옛 기록은 그대로). 오류: id 한도, 할당 실패.
     Result<void> UseProfiles(AssetId material, const MaterialRenderInfo& info) noexcept;
-    // refresh면 이미 있는 profile의 값을 settings로 바꾼다.
-    Result<void> UseProfile(AssetId profile, const material::SubsurfaceProfileSettings& settings,
-                            bool refresh) noexcept;
+    // 한 종류의 profile 칸과 override를 잡아 record에 적는다. refresh면 이미 있는 profile의 값을 새
+    // 값으로 바꾼다. 실패하면 record에 적힌 것까지만 잡혀 있다.
+    template <class Value>
+    Result<void> UseProfileSet(ProfileTable<Value>& table, SlotPool& pool,
+                               Span<const AssetId> assets, Span<const Value> values,
+                               AssetId override, const Value* overrideValue, bool refresh,
+                               ProfileUse& record) noexcept;
+    template <class Value>
+    Result<void> UseProfile(ProfileTable<Value>& table, SlotPool& pool, AssetId profile,
+                            const Value& value, bool refresh) noexcept;
     // 기록한 목록으로 사용자를 놓고 기록을 지운다(기록이 없으면 아무것도 하지 않는다).
     void UnuseProfiles(AssetId material) noexcept;
-    void UnuseProfile(AssetId profile) noexcept;
+    void UnuseProfileRecord(const MaterialProfiles& record) noexcept;
+    template <class Value>
+    void UnuseProfileSet(ProfileTable<Value>& table, RetiringKind kind,
+                         const ProfileUse& record) noexcept;
+    template <class Value>
+    void UnuseProfile(ProfileTable<Value>& table, RetiringKind kind, AssetId profile) noexcept;
+    // 텍스처의 새 판을 받은 material의 toon 패턴을 그 profile의 보내는 값에 옮긴다(나머지 값은
+    // 그대로 — 다른 머티리얼이 먼저 가져온 새 값을 옛 값으로 덮지 않는다).
+    void RefreshToonPatterns(AssetId material) noexcept;
     // 머티리얼 추가 desc 복사본의 텍스처 표를 arena로 옮긴다.
     static Result<void> CopyTextures(FrameArena& arena, render::RenderMaterialDesc& desc) noexcept;
+    // 기록한 profile의 연결 id 표(arena)와 override id다(기록이 null이면 비어 있다).
+    template <class Id, class Value>
+    Result<void> FillProfileSetIds(FrameArena& arena, const ProfileTable<Value>& table,
+                                   const ProfileUse* record, Span<const Id>& ids, uint32& count,
+                                   Id& override) const noexcept;
     // 머티리얼 추가 desc 복사본에 기록한 profile의 연결 id를 채운다(arena).
     Result<void> FillProfileIds(FrameArena& arena, AssetId material,
                                 render::RenderMaterialDesc& desc) const noexcept;
@@ -428,7 +471,8 @@ private:
     HashMap<AssetId, Shared, AssetIdHash> materials_;
     // 텍스처 사용자 수다(Shared::users만 쓴다).
     HashMap<AssetId, Shared, AssetIdHash> textures_;
-    HashMap<AssetId, ProfileShared, AssetIdHash> profiles_;
+    SubsurfaceProfileTable subsurfaceProfiles_;
+    ToonProfileTable toonProfiles_;
     HashMap<AssetId, Shared, AssetIdHash> sparseVolumeTextures_;
     // 머티리얼 에셋 → 사용자를 잡은 profile 목록이다.
     HashMap<AssetId, MaterialProfiles, AssetIdHash> materialProfiles_;
@@ -436,7 +480,8 @@ private:
     HashMap<AssetId, Array<AssetId>, AssetIdHash> materialSparseVolumes_;
     SlotPool meshSlots_;
     SlotPool materialSlots_;
-    SlotPool profileSlots_;
+    SlotPool subsurfaceProfileSlots_;
+    SlotPool toonProfileSlots_;
     SlotPool sparseVolumeTextureSlots_;
     Array<Retiring> releases_;
     Array<render::RenderSceneId> removedScenes_;

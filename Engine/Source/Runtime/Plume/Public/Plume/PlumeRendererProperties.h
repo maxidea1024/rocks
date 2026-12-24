@@ -16,12 +16,17 @@
 
 namespace rocks {
 
+class PlumeLightRendererProperties;
+struct PlumeRendererBoundsInput;
+struct PlumeRendererBoundsNames;
+class PlumeMeshRendererProperties;
+class PlumeRibbonRendererProperties;
 class PlumeSpriteRendererProperties;
 
 // 이미터 렌더러 설정의 추상 기반이다(Docs/Design/Plume/10-Renderers.ko.md 10.2절, 10-Renderers/
-// 10.12-Pu6SpriteRenderer.ko.md 10.12.2절, UE UNiagaraRendererProperties). 이미터 버전의 하위
-// 객체로 산다. 구체 렌더러는 sprite(PU6)·ribbon·mesh·light(PU7)·나머지(PU15)이고 platforms는
-// PU12다.
+// 10.12-Pu6SpriteRenderer.ko.md 10.12.2절, 10.14-Pu7RibbonMeshLight.ko.md 10.14.2절, UE
+// UNiagaraRendererProperties). 이미터 버전의 하위 객체로 산다. 구체 렌더러는 sprite(PU6)·ribbon·
+// mesh·light(PU7)·나머지(PU15)이고 platforms는 PU12다.
 //
 // 가상 함수는 컴파일 요청(binding 이름 — 10.12.4절)과 실행 설정(경계 서술 — 10.12.5절)이 부른다.
 //
@@ -46,9 +51,14 @@ public:
     // 렌더러가 무엇을 그리는가다(UE GetCurrentSourceMode). 기반은 Particles다.
     virtual PlumeRendererSourceMode SourceMode() const noexcept;
 
-    // 경계 계산 서술을 out에 쓴다. 서술이 없으면 거짓이다(UE CreateBoundsCalculator가 null).
-    // 기반은 거짓이다. enabled는 보지 않는다(부르는 쪽이 켜진 렌더러만 부른다).
-    virtual bool MakeBoundsCalculator(PlumeBoundsCalculator& out) const noexcept;
+    // 경계 계산 서술을 out에 쓴다. 값은 서술을 냈는가다(거짓이면 UE CreateBoundsCalculator가 null
+    // — 10.14.6절). 열 이름이 필요한 서술(Light)은 이름을 names에 두고 out이 그것을
+    // 가리킨다(names를 옮기면 PlumeRendererBoundsNames::Apply로 다시 가리킨다). 기반은 거짓이다.
+    // enabled는 보지 않는다(부르는 쪽이 켜진 렌더러만 부른다). 오류: InvalidArgument(Mesh — 메시
+    // 원소가 있는데 input.meshBounds가 null), OutOfMemory.
+    virtual Result<bool> MakeBoundsCalculator(const PlumeRendererBoundsInput& input,
+                                              PlumeBoundsCalculator& out,
+                                              PlumeRendererBoundsNames& names) const noexcept;
 
     // 묶은 이름을 out 끝에 더한다(UE GetBoundAttributes — 풀린 완전한 이름, 겹침은 부르는 쪽이
     // 거른다). 기반은 enabledBinding만 본다. 오류: OutOfMemory.
@@ -63,6 +73,10 @@ public:
     // Sprite 렌더러면 그 객체다(RTTI 없는 UE Cast 대응 — 실행 설정이 렌더러 종류별 layout을 만들 때
     // 쓴다). 기반은 nullptr이다.
     virtual const PlumeSpriteRendererProperties* AsSprite() const noexcept;
+    // Ribbon·Mesh·Light 렌더러면 그 객체다(AsSprite와 같다). 기반은 nullptr이다.
+    virtual const PlumeRibbonRendererProperties* AsRibbon() const noexcept;
+    virtual const PlumeMeshRendererProperties* AsMesh() const noexcept;
+    virtual const PlumeLightRendererProperties* AsLight() const noexcept;
 
     // 정밀 motion vector가 필요한가(UE NeedsPreciseMotionVectors — AutoDetect는 프로젝트 기본값).
     bool NeedsPreciseMotionVectors(const PlumeRendererBindingContext& context) const noexcept;

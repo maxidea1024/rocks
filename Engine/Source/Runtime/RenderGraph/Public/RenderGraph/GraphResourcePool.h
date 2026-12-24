@@ -32,6 +32,9 @@ struct GraphResourcePoolConfig {
     // 필요하다).
     uint32 transientHeapRetainFrames = DefaultTransientHeapRetainFrames;
     uint32 placedRetainFrames = DefaultPlacedRetainFrames;
+    // MakeRenderGraphDesc가 만드는 그래프의 transient aliasing이다(RenderGraphDesc::
+    // transientAliasing). 실행 중에는 SetTransientAliasing으로 바꾼다.
+    bool transientAliasing = true;
 };
 
 struct GraphPoolStats {
@@ -157,6 +160,12 @@ public:
 
     const GraphResourcePoolConfig& Config() const noexcept {
         return config_;
+    }
+
+    // 다음에 만드는 그래프부터 transient aliasing을 켜거나 끈다. 끄면 쓰지 않는 heap은 보관 프레임
+    // 수가 지난 뒤 놓는다.
+    void SetTransientAliasing(bool enabled) noexcept {
+        config_.transientAliasing = enabled;
     }
 
     // --- transient heap 캐시(RenderBase 8절 GX12·RG5) ---

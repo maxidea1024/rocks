@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/RenderLane.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <Renderer/SceneLaneRenderer.h>
 #include <Task/WorkerScheduler.h>
 #include <UiRender/UiLaneRenderer.h>
@@ -20,7 +21,8 @@ namespace rocks::editor {
 //
 // 사용 예(셸 RunShell):
 //   auto* shaders = modules.Services().Find<render::EngineShaderHost>();
-//   EditorLaneProcessor processor(allocator, shaders->SharedConstantSlots());
+//   EditorLaneProcessor processor(allocator, shaders->SharedConstantSlots(),
+//                                 render::RendererStartupSettingsFromCVars());
 //   config.processor = &processor;
 //   config.pump = EditorLaneProcessor::Pump();
 //   lane.Start(config);
@@ -31,8 +33,10 @@ namespace rocks::editor {
 // 부른 뒤 부순다.
 class EditorLaneProcessor final : public render::RenderLaneProcessor {
 public:
-    EditorLaneProcessor(Allocator& allocator,
-                        const render::SharedConstantSlotTable& slots) noexcept;
+    // startup은 렌더러를 만들 때 한 번 정하는 설정이다(Renderer 53.1절 FU1 — 셸이 설정이 묶인
+    // 스레드에서 읽어 준다).
+    EditorLaneProcessor(Allocator& allocator, const render::SharedConstantSlotTable& slots,
+                        const render::RendererStartupSettings& startup) noexcept;
 
     EditorLaneProcessor(const EditorLaneProcessor&) = delete;
     EditorLaneProcessor& operator=(const EditorLaneProcessor&) = delete;

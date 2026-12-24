@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/AtmosphereTransmittance.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/PostExposure.h>
@@ -367,6 +368,8 @@ struct TranslucencyVolumeInjectLightData {
     // 광원 함수 정보 칸(칸 7.w — 0이면 없음)과 HV 그림자 기록(칸 10.y — 음수면 없음)이다.
     double lightFunctionRow = 0.0;
     double heterogeneousRecord = ForwardLightNoHeterogeneousVolumeShadow;
+    // directional의 화소별 대기 투과율 기록 위치(칸 8.y — 0이면 없음, 53.6절)다.
+    double atmosphereRecord = 0.0;
 };
 
 TranslucencyVolumeInjectLightData
@@ -388,6 +391,7 @@ TranslucencyVolumeDecodeLight(Span<const shader::ShaderFloat4> lightData, uint32
     light.barnLength = d[7].y;
     light.lightFunctionRow = d[7].w;
     light.heterogeneousRecord = d[10].y;
+    light.atmosphereRecord = d[AtmosphereTransmittanceRecordCell].y;
     return light;
 }
 
@@ -996,8 +1000,15 @@ TranslucencyVolumeInjectSample TranslucencyLightingVolumeInjectVoxel(
                 shadow = 1.0 + (shadow - 1.0) * border;
             }
 
+            // 화소별 대기 투과율(53.6절)을 켠 대기 광원은 조명 위치의 색을 쓴다.
+            const Vec3d color =
+                light.atmosphereRecord > 0.0
+                    ? EvaluateAtmosphereTransmittanceRecord(
+                          lightData.Data() + static_cast<usize>(light.atmosphereRecord + 0.5),
+                          lightingPosition, L)
+                    : light.color;
             TranslucencyVolumeInjectSample cascadeSample;
-            TranslucencyVolumeAccumulateSH(L, light.color * (shadow / math::Pi<double>), shadow,
+            TranslucencyVolumeAccumulateSH(L, color * (shadow / math::Pi<double>), shadow,
                                            cascadeSample);
             sample.ambient = sample.ambient + cascadeSample.ambient * masking;
             sample.directional = sample.directional + cascadeSample.directional * masking;

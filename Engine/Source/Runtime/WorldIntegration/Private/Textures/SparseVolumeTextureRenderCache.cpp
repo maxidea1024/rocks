@@ -333,6 +333,10 @@ Result<void> SparseVolumeTextureRenderCache::Fill(
         return reserved;
     }
 
+    if (auto reserved = storage.placements.TryReserve(frameCount); !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = storage.mips.TryReserve(mipTotal); !reserved) {
         return reserved;
     }
@@ -387,6 +391,14 @@ Result<void> SparseVolumeTextureRenderCache::Fill(
         desc.rootData = root.Value();
         desc.streamableBytes = frame.streamableBytes;
         if (auto pushed = storage.frames.TryPushBack(desc); !pushed) {
+            return pushed;
+        }
+
+        SparseVolumeTextureFramePlacement placement;
+        placement.volumeResolution = frame.header.virtualResolution;
+        placement.transform =
+            Transform(frame.transform.rotation, frame.transform.translation, frame.transform.scale);
+        if (auto pushed = storage.placements.TryPushBack(placement); !pushed) {
             return pushed;
         }
 
@@ -468,6 +480,7 @@ void SparseVolumeTextureRenderCache::Build(AssetId svt, const Entry& entry,
     version.info.state = SparseVolumeTextureRenderState::Ready;
     version.info.error = ErrorCode::None;
     version.info.desc = &version.storage->desc;
+    version.info.placements = version.storage->placements.View();
 }
 
 bool SparseVolumeTextureRenderCache::Find(AssetId svt,

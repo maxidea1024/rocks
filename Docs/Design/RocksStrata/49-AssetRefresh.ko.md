@@ -54,12 +54,13 @@
 1. 월드마다 `ComponentAssetLoader::RequestChangedAssets()`를 부른 다음, 텍스처 → SVT → 머티리얼 순으로 `PublishNext()`를 부른다.
 2. 머티리얼은 셰이더 묶음 판정(`JudgeMaterialShaderReadiness` — 첫 판과 같은 규칙, 대상만 그 desc)이 `Ready`나 `NotSource`일 때만 바꾼다. 실패 갈래면 그 `Next`를 버리고 STD312를 따른다.
 3. 바뀐 머티리얼이 렌더러에 있으면(`added`) `replaceNeeded`를 세운다. 없으면 보통 추가가 새 desc를 싣는다.
-   - profile·SVT 사용자는 새 desc로 새로 잡고, 옛 것은 새 것을 잡은 다음 놓는다. 같은 profile이 0이 되는 순간이 없다. 이미 있는 profile은 새 값을 `subsurfaceProfileUpdates`로 보낸다.
+   - profile·SVT 사용자는 새 desc로 새로 잡고, 옛 것은 새 것을 잡은 다음 놓는다. 같은 profile이 0이 되는 순간이 없다. 이미 있는 profile은 새 값을 `subsurfaceProfileUpdates`·`toonProfileUpdates`로 보낸다.
    - SVT의 새 판은 렌더러 id도 새로 받는다. 옛 id의 제거를 놓기 줄에 넣고, 쓰는 머티리얼을 다시 싣는다. 아직 추가하지 않은 SVT면 id를 그대로 쓴다.
    - `replaceNeeded`인 머티리얼은 packet의 `materialReplaces`에 싣는다. 수락되면 지우고, 거부되면 다음 packet에 다시 싣는다. desc의 텍스처 표는 packet arena에 복사한다. 캐시가 다음 프레임에 그 표를 제자리에서 고친다.
+   - 텍스처 칸만 다시 채운 머티리얼은 profile 목록을 새로 잡지 않는다. 그 머티리얼이 쥔 옛 profile 값이 다른 머티리얼의 새 값을 덮지 않게 하기 위해서다. toon profile의 패턴 텍스처만 새 handle로 옮겨 `toonProfileUpdates`로 보낸다.
 4. 준비에 실패해 기본 머티리얼로 그리던 section·지형의 머티리얼이 새 판을 얻으면 다시 그린다(49.5절).
 5. 바뀐 텍스처를 쓰는 광원에 `valuesDirty`를 세운다. sky는 장면 sky도 다시 보낸다.
-6. 이번에 나온 옛 자원은 `Retiring` 항목 하나(`Superseded`)로 묶어, 마커가 도달하면 `ReleaseRetired`를 부른다. 마커는 옛 자원을 가리키는 것이 남지 않은 다음에 단다: 싣지 못한 머티리얼 replace가 없고, 값을 다시 보내야 하는 광원이 남은 월드가 없을 때다. profile·SVT 제거도 replace가 남아 있으면 미룬다(렌더러가 `Busy`로 거부한다). 옛 메시 id의 제거는 기존 `Unuse` 길이 싣는다.
+6. 이번에 나온 옛 자원은 `Retiring` 항목 하나(`Superseded`)로 묶어, 마커가 도달하면 `ReleaseRetired`를 부른다. 마커는 옛 자원을 가리키는 것이 남지 않은 다음에 단다: 싣지 못한 머티리얼 replace와 toon profile 갱신이 없고, 값을 다시 보내야 하는 광원이 남은 월드가 없을 때다. profile·SVT 제거도 replace가 남아 있으면 미룬다(렌더러가 `Busy`로 거부한다). 옛 메시 id의 제거는 기존 `Unuse` 길이 싣는다.
 7. 월드가 하나도 없어도(텍스처 편집기 창만 떠 있을 때) `HasReadyRefresh()`가 참이면 셸이 연결의 프레임을 만든다. replace가 있으면 살림 packet에 싣고, 텍스처만 바뀌었으면 packet 없이 다음 마커에서 놓는다.
 8. 머티리얼 replace는 packet 하나에만 실리지만 그 머티리얼을 쓰는 모든 장면의 모습이 바뀐다. 셸은 `render::HasSharedContentChanges`가 참인 packet이 받아들여지면 모든 장면의 viewport를 다시 그린다.
 

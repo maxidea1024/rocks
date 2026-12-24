@@ -579,8 +579,9 @@ MaterialEditorRegistration::ReadTarget(ShellHostProfile* host) noexcept {
 
     TargetProfile profile(allocator_);
     Array<shader::ShaderFormatFacts> formats(allocator_);
-    // 실패의 까닭은 Read가 남긴다.
-    if (!host->Read(profile, formats)) {
+    uint32 renderPaths = 0;
+    // 실패의 까닭은 읽는 쪽이 남긴다.
+    if (!host->Read(profile, formats) || !host->ReadRenderPaths(renderPaths)) {
         return {};
     }
 
@@ -591,7 +592,8 @@ MaterialEditorRegistration::ReadTarget(ShellHostProfile* host) noexcept {
         return {};
     }
 
-    return MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, *format, profile);
+    return MakeMaterialCookTarget(material::MaterialQualityLevel::None, *format,
+                                  profile.shaderSettings, renderPaths);
 }
 
 Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArgs& args) noexcept {

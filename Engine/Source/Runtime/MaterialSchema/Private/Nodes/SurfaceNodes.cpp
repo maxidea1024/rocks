@@ -35,6 +35,8 @@ namespace {
 // 속성 에셋 참조 선언이다(Docs/Design/MaterialSystem 19.4.3절 "참조 선언", Renderer 32.6.5절).
 constexpr MaterialAssetReferenceField SubsurfaceProfileReference[] = {
     {"subsurfaceProfile", MaterialAssetReferenceRole::SubsurfaceProfile}};
+constexpr MaterialAssetReferenceField ToonProfileReference[] = {
+    {"toonProfile", MaterialAssetReferenceRole::ToonProfile}};
 
 constexpr MaterialPinDefinition SurfaceSlabPins[] = {
     MaterialInput("DiffuseAlbedo", MaterialPinType::Float3, "Diffuse Albedo", {},
@@ -477,7 +479,7 @@ constexpr MaterialNodeDefinition SurfaceDefinitions[] = {
         .Pins(SurfaceToonPins)
         .Menu("Surface Toon", "Surface", "SubstrateToonBSDF", "Surface Toon.")
         .Flags(MaterialNodeFlags::Experimental)
-        .Missing(MaterialPrerequisite::ToonShading),
+        .AssetReferences(ToonProfileReference),
     MaterialNode("Material.HairAttributes")
         .Properties(&GeneratedType<HairAttributesProperties>::Schema)
         .Pins(HairAttributesPins)

@@ -809,7 +809,7 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
         CHECK(HasEdge(env, converted, convertedDecal, "Result",
                       FindType(env, converted, "Material.Output"), "Surface"));
 
-        // Toon BSDF(머티리얼 쪽 TODO)가 출력에 닿으면 번역 못 한 노드로 실패한다(결과 3번).
+        // Toon BSDF는 Material.SurfaceToon이 된다(ToonShading 스펙).
         const JsonEdit toon[] = {
             {"data.nodes.+",
              R"({"name": "T0", "class": "MaterialExpressionSubstrateToonBSDF", "position": [0, 0],)"
@@ -817,8 +817,10 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
             {"data.outputs.28.from", R"({"node": "T0", "output": 0})"}};
         Attempt toonRun(allocator);
         Run(env, allocator, substrate.Assets()[slab], toon, toonRun, DefaultTargets, true);
-        CHECK(Rejected(toonRun, AssetDiagnosticCode::UntranslatedMaterialNode,
-                       ErrorCode::Unsupported, 1));
+        REQUIRE(toonRun.error == ErrorCode::None);
+        CHECK(CountType(env, toonRun, "Material.SurfaceToon") == 1);
+        CHECK(HasEdge(env, toonRun, FindType(env, toonRun, "Material.SurfaceToon"), "Result",
+                      FindType(env, toonRun, "Material.Output"), "Surface"));
 
         // bUseSSSDiffusion(8.8절 9번 3): Substrate 프로젝트는 버리고, 꺼진 프로젝트의 참은 경고다.
         CHECK(CountWarningKey(front, AssetDiagnosticCode::UnsupportedSetting, "bUseSSSDiffusion") ==

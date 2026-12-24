@@ -11,8 +11,11 @@
 namespace rocks {
 
 // 원천 설정의 렌더 경로다(머티리얼 기본 완결 검사 MDS3이 두 경로를 다 본다 — 순서는
-// CookSettings::renderPaths 주석의 한 순서).
+// CookSettings::renderPaths 주석의 한 순서). DeferredLayered는 프로젝트 설정이 쓸 때만 더한다 —
+// 다층 표면 base pass의 컴파일은 쓰지 않는 프로젝트에 낭비다.
 inline constexpr StringView EditorSourceRenderPaths[] = {"ForwardPlus", "Deferred"};
+inline constexpr StringView EditorSourceLayeredRenderPaths[] = {"ForwardPlus", "Deferred",
+                                                                "DeferredLayered"};
 
 // host·settings를 복사해 원천 프로필·설정을 만든다. 실패하면 out 둘은 그대로다.
 // - 장치 backend가 host graphicsBackends에 있으면 graphicsBackends = [장치],
@@ -20,7 +23,8 @@ inline constexpr StringView EditorSourceRenderPaths[] = {"ForwardPlus", "Deferre
 // - previewGraphicsBackends에만 있으면 graphicsBackends와 그 형식은 그대로 두고
 //   previewGraphicsBackends = [장치], shaderFormats[장치] = deviceShaderFormats이다(빠진 미리보기
 //   backend의 형식 칸은 지운다).
-// - outSettings.renderPaths는 EditorSourceRenderPaths이고 나머지 칸은 settings 그대로다.
+// - outSettings.renderPaths는 EditorSourceRenderPaths(settings에 DeferredLayered가 있으면
+//   EditorSourceLayeredRenderPaths)이고 나머지 칸은 settings 그대로다.
 // - 프로필 id는 host id 그대로다(원천 루트 `EditorCooked/<host id>`).
 //
 // 예:

@@ -1,0 +1,503 @@
+#include "RendererSystemCVars.h"
+
+#include <Config/CVar.h>
+#include <Renderer/LightFunctionAtlas.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/RendererSettings.h>
+#include <Renderer/RendererSystemSettings.h>
+
+// 렌더러 시스템 설정이다(Docs/Design/Renderer 53.1절 FU1). 기본값은 UE와 같다(ShadowRendering.cpp·
+// ShadowSetup.cpp·ConsoleManager.cpp·SceneVisibility.cpp·ScreenSpaceRayTracing.cpp·MobileSSR.cpp·
+// RectLightTextureManager.cpp·IESTextureManager.cpp·LightFunctionAtlas.cpp). 범위 밖 대입은
+// 거부한다.
+namespace rocks::render {
+
+namespace renderer_system_cvars_detail {
+
+constinit CVar<int32> OcclusionVar =
+    cvar::Var("render.occlusion", 1)
+        .Help("Skip instances hidden behind the previous frame depth pyramid (UE "
+              "r.HZBOcclusion).")
+        .Range(0, 1);
+
+constinit CVar<float> LightMinScreenRadiusVar =
+    cvar::Var("render.light.min_screen_radius", 0.03f)
+        .Help("Local lights smaller than this on screen fade out and are skipped (UE "
+              "r.MinScreenRadiusForLights).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> LightMaxDrawDistanceScaleVar =
+    cvar::Var("render.light.max_draw_distance_scale", 1.0f)
+        .Help("Scale of the maximum draw distance and fade range of local lights (UE "
+              "r.LightMaxDrawDistanceScale).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> ViewDistanceScaleVar =
+    cvar::Var("render.view_distance_scale", 1.0f)
+        .Help("Scale of the minimum and maximum draw distance of meshes and terrain and of the "
+              "world position offset disable distance (UE r.ViewDistanceScale).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<int32> TransientAliasingVar =
+    cvar::Var("render.graph.transient_aliasing", 1)
+        .Help("Let render graph resources whose lifetimes do not overlap share memory on devices "
+              "that support it (UE r.RDG.TransientAllocator).")
+        .Range(0, 1);
+
+constinit CVar<int32> ShadowQualityVar =
+    cvar::Var("render.shadow.quality", 5)
+        .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
+              "PCF, 4 and 5 5x5 PCF (UE r.ShadowQuality).")
+        .Range(0, 5);
+
+constinit CVar<int32> PerObjectVar =
+    cvar::Var("render.shadow.per_object", 1)
+        .Help("Render the separate shadows of objects that cast inset or self shadows from the "
+              "directional light (UE r.Shadow.PerObject).")
+        .Range(0, 1);
+
+constinit CVar<float> ObjectDepthBiasVar =
+    cvar::Var("render.shadow.object.depth_bias", 10.0f)
+        .Help("Constant depth bias of per-object directional shadows (UE "
+              "r.Shadow.PerObjectDirectionalDepthBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> ObjectSlopeScaleDepthBiasVar =
+    cvar::Var("render.shadow.object.slope_scale_depth_bias", 3.0f)
+        .Help("Slope scaled depth bias of per-object directional shadows (UE "
+              "r.Shadow.PerObjectDirectionalSlopeDepthBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> ObjectTransitionScaleVar =
+    cvar::Var("render.shadow.object.transition_scale", 60.0f)
+        .Help("Sharpness of the depth transition of per-object shadows; larger values make a "
+              "smaller region (UE r.Shadow.TransitionScale).")
+        .Range(0.001f, 10000.0f);
+
+constinit CVar<float> ObjectCastDistanceScaleVar =
+    cvar::Var("render.shadow.object.cast_distance_scale", 8.0f)
+        .Help("Distance a per-object shadow reaches, as a multiple of the bounds radius (UE "
+              "r.Shadow.PerObjectCastDistanceRadiusScale).")
+        .Range(0.0f, 10000.0f);
+
+constinit CVar<float> ObjectCastDistanceMinVar =
+    cvar::Var("render.shadow.object.cast_distance_min", 32768.0f)
+        .Help("Smallest distance in centimeters a per-object shadow reaches (UE "
+              "r.Shadow.PerObjectCastDistanceMin).")
+        .Range(0.0f, 1048576.0f);
+
+constinit CVar<int32> ObjectMaxCountVar =
+    cvar::Var("render.shadow.object.max_count", 64)
+        .Help("Largest number of per-object shadows in a frame; the largest on screen are kept.")
+        .Range(0, 1024);
+
+constinit CVar<int32> CsmMaxCascadesVar =
+    cvar::Var("render.shadow.csm.max_cascades", static_cast<int32>(MaxShadowCascades))
+        .Help("Largest number of cascades of a directional light shadow (UE "
+              "r.Shadow.CSM.MaxCascades).")
+        .Range(1, static_cast<int32>(MaxShadowCascades));
+
+constinit CVar<int32> CsmMaxResolutionVar =
+    cvar::Var("render.shadow.csm.max_resolution", 2048)
+        .Help("Largest side in texels of a shadow cascade (UE r.Shadow.MaxCSMResolution).")
+        .Range(4, 16384);
+
+constinit CVar<int32> MaxResolutionVar =
+    cvar::Var("render.shadow.max_resolution", 2048)
+        .Help("Largest side in texels of a point or spot light shadow (UE "
+              "r.Shadow.MaxResolution).")
+        .Range(4, 16384);
+
+constinit CVar<int32> MinResolutionVar =
+    cvar::Var("render.shadow.min_resolution", 32)
+        .Help("Smallest side in texels of a point or spot light shadow (UE "
+              "r.Shadow.MinResolution).")
+        .Range(1, 16384);
+
+constinit CVar<int32> FadeResolutionVar =
+    cvar::Var("render.shadow.fade_resolution", 64)
+        .Help("Side in texels below which point and spot light shadows fade out (UE "
+              "r.Shadow.FadeResolution).")
+        .Range(1, 16384);
+
+constinit CVar<float> FadeExponentVar =
+    cvar::Var("render.shadow.fade_exponent", 0.25f)
+        .Help("Rate at which small point and spot light shadows fade out (UE "
+              "r.Shadow.FadeExponent).")
+        .Range(0.0f, 16.0f);
+
+constinit CVar<float> DistanceScaleVar =
+    cvar::Var("render.shadow.distance_scale", 1.0f)
+        .Help("Scale of the directional light shadow distance (UE r.Shadow.DistanceScale).")
+        .Range(0.0f, 2.0f);
+
+constinit CVar<float> CsmTransitionScaleVar =
+    cvar::Var("render.shadow.csm.transition_scale", 1.0f)
+        .Help("Scale of the blend region between shadow cascades (UE "
+              "r.Shadow.CSM.TransitionScale).")
+        .Range(0.0f, 2.0f);
+
+constinit CVar<float> TexelsPerPixelVar =
+    cvar::Var("render.shadow.texels_per_pixel", 1.27324f)
+        .Help("Shadow texels per screen pixel of per-object shadows (UE "
+              "r.Shadow.TexelsPerPixel).")
+        .Range(0.001f, 16.0f);
+
+constinit CVar<float> TexelsPerPixelPointVar =
+    cvar::Var("render.shadow.texels_per_pixel.point", 1.27324f)
+        .Help("Shadow texels per screen pixel of point light shadows (UE "
+              "r.Shadow.TexelsPerPixelPointlight).")
+        .Range(0.001f, 16.0f);
+
+constinit CVar<float> TexelsPerPixelSpotVar =
+    cvar::Var("render.shadow.texels_per_pixel.spot", 2.0f * 1.27324f)
+        .Help("Shadow texels per screen pixel of spot light shadows (UE "
+              "r.Shadow.TexelsPerPixelSpotlight).")
+        .Range(0.001f, 16.0f);
+
+constinit CVar<float> CsmDepthBiasVar =
+    cvar::Var("render.shadow.csm.depth_bias", 10.0f)
+        .Help("Constant depth bias of shadow cascades (UE r.Shadow.CSMDepthBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> CsmSlopeScaleDepthBiasVar =
+    cvar::Var("render.shadow.csm.slope_scale_depth_bias", 3.0f)
+        .Help("Slope scaled depth bias of shadow cascades (UE "
+              "r.Shadow.CSMSlopeScaleDepthBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> CsmReceiverBiasVar =
+    cvar::Var("render.shadow.csm.receiver_bias", 0.9f)
+        .Help("Receiver bias of shadow cascades (UE r.Shadow.CSMReceiverBias).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> SpotDepthBiasVar =
+    cvar::Var("render.shadow.spot.depth_bias", 3.0f)
+        .Help("Constant depth bias of spot light shadows (UE r.Shadow.SpotLightDepthBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> SpotSlopeScaleDepthBiasVar =
+    cvar::Var("render.shadow.spot.slope_scale_depth_bias", 3.0f)
+        .Help("Slope scaled depth bias of spot light shadows (UE "
+              "r.Shadow.SpotLightSlopeDepthBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> SpotReceiverBiasVar =
+    cvar::Var("render.shadow.spot.receiver_bias", 0.5f)
+        .Help("Receiver bias of spot light shadows (UE r.Shadow.SpotLightReceiverBias).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> SpotTransitionScaleVar =
+    cvar::Var("render.shadow.spot.transition_scale", 60.0f)
+        .Help("Sharpness of the depth transition of point and spot light shadows; larger "
+              "values make a smaller region (UE r.Shadow.SpotLightTransitionScale).")
+        .Range(0.001f, 10000.0f);
+
+constinit CVar<float> PointDepthBiasVar =
+    cvar::Var("render.shadow.point.depth_bias", 0.02f)
+        .Help("Depth bias of point light shadows in device depth (UE "
+              "r.Shadow.PointLightDepthBias).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> PointSlopeScaleDepthBiasVar =
+    cvar::Var("render.shadow.point.slope_scale_depth_bias", 3.0f)
+        .Help("Slope scaled depth bias of point light shadows (UE "
+              "r.Shadow.PointLightSlopeScaleDepthBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<float> MaxSlopeScaleDepthBiasVar =
+    cvar::Var("render.shadow.max_slope_scale_depth_bias", 1.0f)
+        .Help("Largest slope that scales the shadow depth bias (UE "
+              "r.Shadow.ShadowMaxSlopeScaleDepthBias).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<int32> MaxLocalLightsVar =
+    cvar::Var("render.shadow.max_local_lights", 64)
+        .Help("Largest number of point and spot lights with shadows in a frame.")
+        .Range(0, 1024);
+
+constinit CVar<int32> AtlasMaxSizeVar =
+    cvar::Var("render.shadow.atlas_max_size", 8192)
+        .Help("Largest side in texels of the shadow atlas; the device limit can lower it.")
+        .Range(256, 16384);
+
+constinit cvar::BootCVar<int32> ReflectionCaptureMaxCountVar =
+    cvar::Boot("render.reflection_capture.max_count",
+               static_cast<int32>(DefaultMaxReflectionCaptures))
+        .Help("Largest number of reflection captures a scene can use.")
+        .Range(1, 341);
+
+constinit cvar::BootCVar<int32> ReflectionCaptureResolutionVar =
+    cvar::Boot("render.reflection_capture.resolution",
+               static_cast<int32>(DefaultReflectionCaptureResolution))
+        .Help("Side in texels of a reflection capture cubemap, rounded up to a power of two "
+              "(UE r.ReflectionCaptureResolution).")
+        .Range(16, 1024);
+
+constinit CVar<int32> ReflectionCapturesPerFrameVar =
+    cvar::Var("render.reflection_capture.captures_per_frame",
+              static_cast<int32>(DefaultReflectionCapturesPerFrame))
+        .Help("Reflection captures rendered per frame after the scene has loaded; 0 renders "
+              "all of them at once.")
+        .Range(0, 341);
+
+constinit CVar<int32> ReflectionCaptureRuntimeModeVar =
+    cvar::Var("render.reflection_capture.runtime_mode", 1)
+        .Help("How captures marked as runtime captures update after the first capture; 0 renders "
+              "them again all the time, oldest first, 1 only when they change or are refreshed "
+              "(UE r.ReflectionCapture.Runtime.Mode).")
+        .Range(0, 1);
+
+constinit CVar<float> ReflectionCaptureFadeInTimeVar =
+    cvar::Var("render.reflection_capture.fade_in_time", DefaultReflectionCaptureFadeInTime)
+        .Help("Seconds over which a reflection capture rendered after the scene has loaded fades "
+              "in; 0 shows it at once (UE r.ReflectionCapture.Runtime.FadeInTime).")
+        .Range(0.0f, 60.0f);
+
+constinit CVar<float> ReflectionCaptureSmoothBlendTimeVar =
+    cvar::Var("render.reflection_capture.smooth_blend_time",
+              DefaultReflectionCaptureSmoothBlendTime)
+        .Help("Seconds over which a smooth refresh blends from the old reflection to the new one; "
+              "0 switches at once (UE r.ReflectionCapture.Runtime.SmoothBlendTime).")
+        .Range(0.0f, 60.0f);
+
+constinit CVar<int32> RefractionBlurVar =
+    cvar::Var("render.refraction.blur", 0)
+        .Help("Blur what is seen through rough refractive materials by their roughness and the "
+              "distance behind them (UE r.Refraction.Blur).")
+        .Range(0, 1);
+
+constinit CVar<float> RefractionBlurMaxScreenPercentVar =
+    cvar::Var("render.refraction.blur_max_screen_percent",
+              RoughRefractionSettings{}.maxScreenPercent)
+        .Help("Largest standard deviation of the refraction blur, in percent of the view width "
+              "(UE r.Refraction.Blur.MaxStandardDeviationInScreenRatio).")
+        .Range(0.0f, 100.0f);
+
+constinit CVar<int32> RefractionBlurTemporalVar =
+    cvar::Var("render.refraction.blur_temporal_aa", 1)
+        .Help("Filter the background of blurred refraction over time before it is blurred (UE "
+              "r.Refraction.Blur.TemporalAA).")
+        .Range(0, 1);
+
+constinit CVar<float> RefractionBlurMaxLuminanceVar =
+    cvar::Var("render.refraction.blur_max_luminance", RoughRefractionSettings{}.maxLuminance)
+        .Help("Largest exposed color that goes into the refraction blur; lower values stop small "
+              "bright spots from flickering (UE r.Refraction.Blur.MaxExposedLuminance).")
+        .Range(0.001f, 65504.0f);
+
+constinit CVar<float> RefractionBlurDitheringVar =
+    cvar::Var("render.refraction.blur_dithering", RoughRefractionSettings{}.dithering)
+        .Help("Noise added to the refraction lookup, as a factor of the blur width, to hide the "
+              "texels of the blurred background (UE r.Refraction.Blur.DitheringScaleFactor).")
+        .Range(0.0f, 4.0f);
+
+constinit CVar<int32> SsrQualityVar =
+    cvar::Var("render.ssr.quality", static_cast<int32>(DefaultScreenSpaceReflectionQuality))
+        .Help("Highest screen space reflection quality, 0 turns it off (UE r.SSR.Quality).")
+        .Range(0, 4);
+
+constinit CVar<int32> SsrTemporalVar =
+    cvar::Var("render.ssr.temporal", 0)
+        .Help("Filter screen space reflections over time even in views with temporal "
+              "anti-aliasing (UE r.SSR.Temporal).")
+        .Range(0, 1);
+
+constinit CVar<float> SsrForwardIntensityVar =
+    cvar::Var("render.ssr.forward_intensity", -1.0f)
+        .Help("Scale of screen space reflections in Forward+ views; 0 turns them off and a "
+              "negative value keeps the post process intensity (UE "
+              "r.Mobile.ScreenSpaceReflections.Intensity).")
+        .Range(-1.0f, 1.0f);
+
+constinit CVar<int32> RectLightAtlasMaxResolutionVar =
+    cvar::Var("render.rect_light_atlas.max_resolution",
+              static_cast<int32>(RectLightAtlasMaxResolution))
+        .Help("Largest side in texels of the rect light source texture atlas (UE "
+              "r.RectLightAtlas.MaxResolution).")
+        .Range(128, static_cast<int32>(RectLightAtlasMaxResolution));
+
+constinit CVar<int32> IesAtlasResolutionVar =
+    cvar::Var("render.ies_atlas.resolution", static_cast<int32>(LightProfileAtlasResolution))
+        .Help("Side in texels of an IES light profile (UE r.IESAtlas.Resolution).")
+        .Range(static_cast<int32>(LightFunctionAtlasSlotResolution), 1024);
+
+constinit CVar<int32> IesAtlasMaxProfileCountVar =
+    cvar::Var("render.ies_atlas.max_profile_count",
+              static_cast<int32>(LightProfileAtlasMaxProfiles))
+        .Help("Largest number of IES light profiles in use (UE r.IESAtlas.MaxProfileCount).")
+        .Range(0, 255);
+
+constinit CVar<int32> LightFunctionAtlasVar =
+    cvar::Var("render.light_function_atlas", 1)
+        .Help("Draw light functions; 0 draws those lights without them (UE "
+              "r.LightFunctionAtlas).")
+        .Range(0, 1);
+
+constinit CVar<int32> LightFunctionMaxLightCountVar =
+    cvar::Var("render.light_function_atlas.max_light_count", -1)
+        .Help("Largest number of lights that use a light function; -1 has no limit (UE "
+              "r.LightFunctionAtlas.MaxLightCount).")
+        .Range(-1, 65536);
+
+} // namespace renderer_system_cvars_detail
+
+namespace {
+
+ShadowSettings ShadowSettingsFromCVars() noexcept {
+    namespace cvars = renderer_system_cvars_detail;
+    ShadowSettings settings;
+    settings.quality = static_cast<uint32>(cvars::ShadowQualityVar.Get());
+    settings.perObject = cvars::PerObjectVar.Get() != 0;
+    settings.objectDepthBias = cvars::ObjectDepthBiasVar.Get();
+    settings.objectSlopeScaleDepthBias = cvars::ObjectSlopeScaleDepthBiasVar.Get();
+    settings.objectTransitionScale = cvars::ObjectTransitionScaleVar.Get();
+    settings.objectCastDistanceScale = cvars::ObjectCastDistanceScaleVar.Get();
+    settings.objectCastDistanceMin = cvars::ObjectCastDistanceMinVar.Get();
+    settings.maxObjects = static_cast<uint32>(cvars::ObjectMaxCountVar.Get());
+    settings.csmMaxCascades = static_cast<uint32>(cvars::CsmMaxCascadesVar.Get());
+    settings.csmResolution = static_cast<uint32>(cvars::CsmMaxResolutionVar.Get());
+    settings.maxResolution = static_cast<uint32>(cvars::MaxResolutionVar.Get());
+    settings.minResolution = static_cast<uint32>(cvars::MinResolutionVar.Get());
+    settings.fadeResolution = static_cast<uint32>(cvars::FadeResolutionVar.Get());
+    settings.fadeExponent = cvars::FadeExponentVar.Get();
+    settings.distanceScale = cvars::DistanceScaleVar.Get();
+    settings.csmTransitionScale = cvars::CsmTransitionScaleVar.Get();
+    settings.texelsPerPixel = cvars::TexelsPerPixelVar.Get();
+    settings.texelsPerPixelPoint = cvars::TexelsPerPixelPointVar.Get();
+    settings.texelsPerPixelSpot = cvars::TexelsPerPixelSpotVar.Get();
+    settings.csmDepthBias = cvars::CsmDepthBiasVar.Get();
+    settings.csmSlopeScaleDepthBias = cvars::CsmSlopeScaleDepthBiasVar.Get();
+    settings.csmReceiverBias = cvars::CsmReceiverBiasVar.Get();
+    settings.spotDepthBias = cvars::SpotDepthBiasVar.Get();
+    settings.spotSlopeScaleDepthBias = cvars::SpotSlopeScaleDepthBiasVar.Get();
+    settings.spotReceiverBias = cvars::SpotReceiverBiasVar.Get();
+    settings.transitionScale = cvars::SpotTransitionScaleVar.Get();
+    settings.pointDepthBias = cvars::PointDepthBiasVar.Get();
+    settings.pointSlopeScaleDepthBias = cvars::PointSlopeScaleDepthBiasVar.Get();
+    settings.maxSlopeScaleDepthBias = cvars::MaxSlopeScaleDepthBiasVar.Get();
+    settings.maxLocalLights = static_cast<uint32>(cvars::MaxLocalLightsVar.Get());
+    settings.atlasMaxSize = static_cast<uint32>(cvars::AtlasMaxSizeVar.Get());
+    settings.cache = ShadowCacheSettingsFromCVars();
+    settings.atmosphereSampleLightShadowmap = SkyAtmosphereSampleLightShadowmapSetting();
+    return settings;
+}
+
+LocalLightAtlasSettings LocalLightAtlasSettingsFromCVars() noexcept {
+    namespace cvars = renderer_system_cvars_detail;
+    LocalLightAtlasSettings settings;
+    settings.rectLightMaxResolution =
+        static_cast<uint32>(cvars::RectLightAtlasMaxResolutionVar.Get());
+    settings.profileResolution = static_cast<uint32>(cvars::IesAtlasResolutionVar.Get());
+    settings.maxProfiles = static_cast<uint32>(cvars::IesAtlasMaxProfileCountVar.Get());
+    settings.lightFunctions = cvars::LightFunctionAtlasVar.Get() != 0;
+    settings.maxLightFunctionLights = cvars::LightFunctionMaxLightCountVar.Get();
+    return settings;
+}
+
+} // namespace
+
+Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcept {
+    namespace cvars = renderer_system_cvars_detail;
+    return context.Register(
+        cvars::OcclusionVar, cvars::ShadowQualityVar, cvars::PerObjectVar,
+        cvars::ObjectDepthBiasVar, cvars::ObjectSlopeScaleDepthBiasVar,
+        cvars::ObjectTransitionScaleVar, cvars::ObjectCastDistanceScaleVar,
+        cvars::ObjectCastDistanceMinVar, cvars::ObjectMaxCountVar, cvars::CsmMaxCascadesVar,
+        cvars::CsmMaxResolutionVar, cvars::MaxResolutionVar, cvars::MinResolutionVar,
+        cvars::FadeResolutionVar, cvars::FadeExponentVar, cvars::DistanceScaleVar,
+        cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar, cvars::TexelsPerPixelPointVar,
+        cvars::TexelsPerPixelSpotVar, cvars::CsmDepthBiasVar, cvars::CsmSlopeScaleDepthBiasVar,
+        cvars::CsmReceiverBiasVar, cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar,
+        cvars::SpotReceiverBiasVar, cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar,
+        cvars::PointSlopeScaleDepthBiasVar, cvars::MaxSlopeScaleDepthBiasVar,
+        cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar, cvars::ReflectionCaptureMaxCountVar,
+        cvars::ReflectionCaptureResolutionVar, cvars::ReflectionCapturesPerFrameVar,
+        cvars::ReflectionCaptureRuntimeModeVar, cvars::ReflectionCaptureFadeInTimeVar,
+        cvars::ReflectionCaptureSmoothBlendTimeVar, cvars::RefractionBlurVar,
+        cvars::RefractionBlurMaxScreenPercentVar, cvars::RefractionBlurTemporalVar,
+        cvars::RefractionBlurMaxLuminanceVar, cvars::RefractionBlurDitheringVar,
+        cvars::SsrQualityVar, cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar,
+        cvars::RectLightAtlasMaxResolutionVar, cvars::IesAtlasResolutionVar,
+        cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
+        cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
+        cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar,
+        cvars::TransientAliasingVar);
+}
+
+RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
+    namespace cvars = renderer_system_cvars_detail;
+    RendererSystemSettings settings;
+    settings.shadows = ShadowSettingsFromCVars();
+    settings.occlusion = cvars::OcclusionVar.Get() != 0;
+    settings.contactShadows = LightGridSettingsFromCVars().contactShadows;
+    settings.volumetricFog = VolumetricFogSettingsFromCVars();
+    settings.localFogVolume = LocalFogVolumeSettingsFromCVars();
+    settings.lightShaft = LightShaftSettingsFromCVars();
+    settings.roughRefraction.blur = cvars::RefractionBlurVar.Get() != 0;
+    settings.roughRefraction.maxScreenPercent = cvars::RefractionBlurMaxScreenPercentVar.Get();
+    settings.roughRefraction.temporalAntiAliasing = cvars::RefractionBlurTemporalVar.Get() != 0;
+    settings.roughRefraction.maxLuminance = cvars::RefractionBlurMaxLuminanceVar.Get();
+    settings.roughRefraction.dithering = cvars::RefractionBlurDitheringVar.Get();
+    settings.heterogeneousVolume = HeterogeneousVolumeSettingsFromCVars();
+    settings.translucencyLightingVolume = TranslucencyLightingVolumeSettingsFromCVars();
+    settings.debugPrint = DebugPrintSettingsFromCVars();
+    settings.skyLightTimeSlice = SkyLightTimeSliceSettingsFromCVars();
+    settings.voxelConeTracing = VoxelConeTracingSettingsFromCVars();
+    settings.reflectionCapturesPerFrame =
+        static_cast<uint32>(cvars::ReflectionCapturesPerFrameVar.Get());
+    settings.reflectionCaptureUpdate.continuous = cvars::ReflectionCaptureRuntimeModeVar.Get() == 0;
+    settings.reflectionCaptureUpdate.fadeInTime = cvars::ReflectionCaptureFadeInTimeVar.Get();
+    settings.reflectionCaptureUpdate.smoothBlendTime =
+        cvars::ReflectionCaptureSmoothBlendTimeVar.Get();
+    settings.screenSpaceReflectionQuality = static_cast<uint32>(cvars::SsrQualityVar.Get());
+    settings.screenSpaceReflectionTemporal = cvars::SsrTemporalVar.Get() != 0;
+    settings.forwardScreenSpaceReflectionIntensity = cvars::SsrForwardIntensityVar.Get();
+    settings.lightAtlases = LocalLightAtlasSettingsFromCVars();
+    settings.lightDistance.minScreenRadius = cvars::LightMinScreenRadiusVar.Get();
+    settings.lightDistance.maxDrawDistanceScale = cvars::LightMaxDrawDistanceScaleVar.Get();
+    settings.viewDistanceScale = cvars::ViewDistanceScaleVar.Get();
+    settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
+    return settings;
+}
+
+RendererStartupSettings RendererStartupSettingsFromCVars() noexcept {
+    namespace cvars = renderer_system_cvars_detail;
+    RendererStartupSettings settings;
+    settings.gpuSceneCapacity = GpuSceneMaxInstancesSetting();
+    settings.lightGrid = LightGridSettingsFromCVars();
+    settings.supportPrimitiveAlphaHoldout = SupportPrimitiveAlphaHoldoutSetting();
+    settings.maxReflectionCaptures = static_cast<uint32>(cvars::ReflectionCaptureMaxCountVar.Get());
+    settings.reflectionCaptureResolution =
+        static_cast<uint32>(cvars::ReflectionCaptureResolutionVar.Get());
+    settings.depthPrepass = DepthPrepassSetting();
+    settings.dbufferDecals = DBufferDecalsSetting();
+    settings.layeredSurfaceStorage = LayeredSurfaceStorageSetting();
+    settings.toonProfileResolution = ToonProfileResolutionSetting();
+    settings.toonUnifiedDiffuse = ToonUnifiedDiffuseSetting();
+    settings.toonReflectionQuantization = ToonReflectionQuantizationSetting();
+    settings.msaaSampleCount = MsaaCountSetting();
+    return settings;
+}
+
+void ApplyRendererStartupSettings(const RendererStartupSettings& settings, RendererDesc& desc,
+                                  RendererGpuDesc& gpuDesc) noexcept {
+    desc.gpuSceneCapacity = settings.gpuSceneCapacity;
+    desc.lightGrid = settings.lightGrid;
+    desc.supportPrimitiveAlphaHoldout = settings.supportPrimitiveAlphaHoldout;
+    desc.maxReflectionCaptures = settings.maxReflectionCaptures;
+    desc.reflectionCaptureResolution = settings.reflectionCaptureResolution;
+    gpuDesc.depthPrepass = settings.depthPrepass;
+    gpuDesc.dbufferDecals = settings.dbufferDecals;
+    gpuDesc.layeredSurfaceStorage = settings.layeredSurfaceStorage;
+    gpuDesc.toonProfileResolution = settings.toonProfileResolution;
+    gpuDesc.toonUnifiedDiffuse = settings.toonUnifiedDiffuse;
+    gpuDesc.toonReflectionQuantization = settings.toonReflectionQuantization;
+    gpuDesc.msaaSampleCount = settings.msaaSampleCount;
+    gpuDesc.clearCoatBottomNormal = settings.project.clearCoatBottomNormal;
+    gpuDesc.irisNormal = settings.project.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = settings.project.forwardScreenSpaceReflections;
+}
+
+} // namespace rocks::render

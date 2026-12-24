@@ -16,7 +16,6 @@ Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene)
     uint32 avsmTooLarge = 0;
     uint32 cameraSetupFailures = 0;
     uint32 cameraTooLarge = 0;
-    const Span<const ShadowViewSetup> shadowViews = shadows_.views.View();
     const auto volumesWanted = [this](const RenderViewResult& result) noexcept {
         return HeterogeneousVolumesWanted(heterogeneousVolume_, result.view,
                                           result.reflectionCapture) &&
@@ -57,8 +56,9 @@ Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene)
         const bool wanted = volumesWanted(result);
         if (auto built = BuildHeterogeneousVolumeShadowView(
                 scene.HeterogeneousVolumes(), scene.Lights(), result.lights, result.lightGrid,
-                shadowViews, static_cast<uint32>(viewIndex), heterogeneousVolume_, result.view,
-                wanted, result.heterogeneousVolumeShadows, voxelGrid);
+                shadows_.GroupViews(result.shadowGroup), static_cast<uint32>(viewIndex),
+                heterogeneousVolume_, result.view, wanted, result.heterogeneousVolumeShadows,
+                voxelGrid);
             !built) {
             return built;
         }

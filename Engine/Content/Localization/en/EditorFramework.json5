@@ -119,6 +119,9 @@
     "AssetKind.TerrainLayerInfo": {
       "source": "Terrain Layer Info"
     },
+    "AssetKind.ToonProfile": {
+      "source": "Toon Profile"
+    },
     "AssetKind.VectorCurveAsset": {
       "source": "Vector Curve"
     },

@@ -540,7 +540,8 @@ Result<void> ShaderLibraryReloader::Build(StringView formatId, ShaderLibraryCook
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    format.snapshot.definition.renderPaths = state.desc.renderPaths;
+    format.snapshot.definition.renderPaths =
+        ShaderRenderPathsForFormat(state.desc.renderPaths, format.snapshot.definition.features);
 
     const ShaderFormatSnapshot* snapshot = &format.snapshot;
     const ShaderLibraryCookDesc cook = state.CookDesc(snapshot, control);

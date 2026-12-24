@@ -591,6 +591,167 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::affectsTranslucency",
+      "id": "f0b0abdafa3843e787d2a9d5f389936d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::allowMegaLights",
+      "id": "d09fd3bf72334423af7c519a86901a42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::alphaScalesBrightness",
+      "id": "b8ef5c02c817457985e63a7515dfb676",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::colorAdd",
+      "id": "2aa663d48f3d48c38c279e281bb72f10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::colorBinding",
+      "id": "34be876285e24bcf85a4688bcab4728a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::defaultExponent",
+      "id": "9db7a367c9ef48c2b158b5898f794523",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::diffuseScale",
+      "id": "6ed90fb4fb094a36907e3eab1f428c02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::diffuseScaleBinding",
+      "id": "5655543fb07949538ba99e004f6665a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::inverseExposureBlend",
+      "id": "add6f1c75e714478b0e09fdd9f78efa8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::lightExponentBinding",
+      "id": "8d962a65db034add911cbbc73353d9c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::lightRenderingEnabledBinding",
+      "id": "ec4d8452ecb44703866a5d5df9dba706",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::megaLightsCastShadows",
+      "id": "d13b527257d5425fb09dd012e6ef3146",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::overrideInverseExposureBlend",
+      "id": "fc508a7ac1f04764be65e09bff5c0511",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::positionBinding",
+      "id": "013efc4028f240a49883fd67a92b71eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::radiusBinding",
+      "id": "38e6927fd1fa4bd18129814e5a4684f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::radiusScale",
+      "id": "0156e787aa3e432692fbd81a9b25aa26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::rendererVisibility",
+      "id": "bc1f439c367f40568782de9415d873a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::rendererVisibilityTagBinding",
+      "id": "a46ae668675049c0a0299913fb695437",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::sourceMode",
+      "id": "b76b78fceac8444da78d6dec11f412e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::specularScale",
+      "id": "f15cb690ed944149b60b108ed084f9ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::specularScaleBinding",
+      "id": "df8fab3d7e3a4b5eabd8ce5cd2f1b0dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::useInverseSquaredFalloff",
+      "id": "b6553b78083c464f88944f215f40feec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeLightRendererProperties::volumetricScatteringBinding",
+      "id": "00bcf55fa12446e9960ea96b93e7a987",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeMaterialAttributeBinding::childVariableName",
       "id": "5c6b6b5361f64e889ca1c87d30a514a4",
       "aliases": [],
@@ -682,6 +843,433 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeMeshMaterialOverride::explicitMaterial",
+      "id": "1530ab5cf7c44dc1ba959730c7ff215e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshMaterialOverride::userParamBinding",
+      "id": "47846a3fcc794528b9cd6fd10d5194bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::lodBias",
+      "id": "3b64de0a9ca642338ffb2b299fe34bb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::lodBiasBinding",
+      "id": "fae86d6998ce4ae496e2121673aca51a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::lodDistanceFactor",
+      "id": "95b8adb02fdc4ee49f69dddeba490efb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::lodLevel",
+      "id": "319b9767b931427e827568948525c165",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::lodLevelBinding",
+      "id": "e456c177c80d479480e06e37fbb789e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::lodMode",
+      "id": "99cc6be707e4487696f0eaa16f7f844c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::lodRange",
+      "id": "e4a1b72ee8eb47869c7cf5e3c8b4333c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::mesh",
+      "id": "e8bbfff7385f4b32b8c0ae92a0ec6ee8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::meshParameterBinding",
+      "id": "dfddebc0bd2b4784b160cae4c924865d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::pivotOffset",
+      "id": "1a140b98b2d0408ba1f40b76a1e9f14b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::pivotOffsetSpace",
+      "id": "1c35984c1c1143e0aff7d47ea66acdac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::rotation",
+      "id": "e98a3b23dc0842f6bacefddd8c5af6c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::scale",
+      "id": "ea89398c9e36441ca5a9168f35504d1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererMesh::useLodRange",
+      "id": "3774b24166b94cd7bca42be9001e8ff8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::cameraOffsetBinding",
+      "id": "16282b683ec14d4792a26e4c61575363",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::castShadows",
+      "id": "73939501ce25435d8ceaf31c51f5d618",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::colorBinding",
+      "id": "18342ebdbc1e431a9a747e2b5f3e7cff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::customSortingBinding",
+      "id": "5483b8b6cbaa482ca6bf961901185916",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::dynamicMaterial1Binding",
+      "id": "cd20cfe39fb84ce3b8ae6d5ace0aa2fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::dynamicMaterial2Binding",
+      "id": "a8fdbd492336494781a854fa43cdffcd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::dynamicMaterial3Binding",
+      "id": "82abe4d5e9424ca991b11b834d0333b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::dynamicMaterialBinding",
+      "id": "1951497643664a8a853c5f9cc4373648",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::enableCameraDistanceCulling",
+      "id": "824c61c1081841469ab6875f3e093566",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::enableFrustumCulling",
+      "id": "df0549c8b1c142ef879d202920676a93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::enableMaterialOverrides",
+      "id": "8ebbbf7198c645e790c8527b9b3c33f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::enableMeshFlipbook",
+      "id": "18066401f30542ca8b250f17ec35034a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::facingMode",
+      "id": "7c64d7d9dbe44b0f9e0db6b5927b6560",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::firstFlipbookFrame",
+      "id": "a873f3dc1ec94098938d725e1d407e0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::flipbookSuffixFormat",
+      "id": "9a2b75e8329b44f49867f000cc117d76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::flipbookSuffixNumDigits",
+      "id": "582a5d30ea354a139469a103f2800b59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::gpuTranslucentLatency",
+      "id": "fb5f1629b34e4050bec416350cedf914",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::includeInHitProxy",
+      "id": "942f5c8463fe4b45a2cc76588dd96a43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::lockedAxis",
+      "id": "29366a38d615480b9043247bcf0b477c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::lockedAxisEnable",
+      "id": "5eea4f9382164c28b08f90125495e748",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::lockedAxisSpace",
+      "id": "fbea113c5bbc47b4a3ea4d4c827cb50c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::materialParameters",
+      "id": "16e7080d7bb4406bbf6715144bb27286",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::materialRandomBinding",
+      "id": "3e322d480e9b432085432b77898c896e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::maxCameraDistance",
+      "id": "6ae8ac52e9bd42bb8d78a7669b42f0a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::meshBoundsScale",
+      "id": "547c7ff16ec6484b98953a78852c7836",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::meshIndexBinding",
+      "id": "46cf4518795343869a0b43927f959e06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::meshOrientationBinding",
+      "id": "45604cd18e9548cdbbc2258ebe415407",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::meshes",
+      "id": "e72901bfe3a34560b3a2174ae9846a12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::meshesBinding",
+      "id": "52125db4e92147b88a783aded27cd539",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::minCameraDistance",
+      "id": "7c3c5a936abe4a83a7f342207bbc3e64",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::normalizedAgeBinding",
+      "id": "1f376465045946d9b054c5f75c1db80f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::numFlipbookFrames",
+      "id": "71faa983a9ad46659d53df3d498a47cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::overrideMaterials",
+      "id": "dfef69d479114b1b9df12009900b20fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::positionBinding",
+      "id": "6b9b9696e2424ed6a2d1c2e0175263a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::rendererVisibility",
+      "id": "7012f15698f84b47b0689602ca76e32a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::rendererVisibilityTagBinding",
+      "id": "37216d88216d4b639cc24bb10208ec0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::scaleBinding",
+      "id": "ba292b5dd8dd483f8fb4f71a602d706d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::sortMode",
+      "id": "ac9a95a11b8846e781deeae9cef876cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::sortOnlyWhenTranslucent",
+      "id": "34435810ffb04ef8b9e6dc87fccf5c29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::sortPrecision",
+      "id": "5551fc0f30314f9ca551cac1cb1d7a24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::sourceMode",
+      "id": "07f0f6499c5a40e080404046335689af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::subImageBlend",
+      "id": "e57a3a9463df4bb489debc5131fe09fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::subImageIndexBinding",
+      "id": "5884fd13b78d40c492b70c5d242084c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::subImageSize",
+      "id": "4169d7691cce4ef890254d766a15c810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::velocityBinding",
+      "id": "b46c34ca33b0453cbacf6fa2d3b3168d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeModuleDependency::description",
       "id": "bc0b309e74ea48eaab2453055803abef",
       "aliases": [],
@@ -719,6 +1307,34 @@
       "kind": "field",
       "name": "rocks::PlumeModuleDependency::type",
       "id": "38735e8878644f73b9942131f2dbced3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterBinding::name",
+      "id": "709399ea1188463a951822ea3957c17f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterBinding::type",
+      "id": "a9f282ca260343bf8862ab8c82e952c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterBindingWithValue::binding",
+      "id": "e861eb2b24e545f7b4bb5ac012df5b0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeParameterBindingWithValue::value",
+      "id": "2b455640dfd542e5be82adc26a603dfc",
       "aliases": [],
       "retired": false
     },
@@ -971,6 +1587,398 @@
       "kind": "field",
       "name": "rocks::PlumeRendererProperties::sortOrderHint",
       "id": "4baab54705914130827c75a5c3ee51b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::castShadows",
+      "id": "9165a8dba51a412a81189efb6a6edae0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::colorBinding",
+      "id": "8ed6bd056f9d4ff3a08144e053d37e14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::curveTension",
+      "id": "76d919115f8e40d09cc354bc37114c64",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::customVertices",
+      "id": "6731828cdc274e57b7fcab4b55c44e74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::drawDirection",
+      "id": "2a249d6266db41f5bf27046f057c348a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::dynamicMaterial1Binding",
+      "id": "1ad641d4630643a5902126f178020e73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::dynamicMaterial2Binding",
+      "id": "31a2e240eab14965a0dcb52c0429b000",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::dynamicMaterial3Binding",
+      "id": "4c5640adb5274a59bbf8a70dc5afbb0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::dynamicMaterialBinding",
+      "id": "98102d3f71454f65827d4594ec758441",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::enableAccurateGeometry",
+      "id": "7d586d02c3874e7590ee1791597c7e6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::facingMode",
+      "id": "bd974879b8f04095ab7004896297d072",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::includeInHitProxy",
+      "id": "49a20f6e51564fae99b1d2fecc27be4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::linkOrderUseUniqueId",
+      "id": "016a3ab86d9c485aa37d09ce1f26245b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::material",
+      "id": "6d6d9afbe5014b0ebe1256c5216b5b9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::materialParameters",
+      "id": "5e8205a55150413da246cb0307337d85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::materialRandomBinding",
+      "id": "bf58a68e5a3e46faaeae5f32da526a6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::materialUserParamBinding",
+      "id": "a923809b2011470cac7271ad795939b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::maxNumRibbons",
+      "id": "eddb1c19a3c24c488669ca16474082a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::multiPlaneCount",
+      "id": "72cea35cadba477dab5c37d297acfd08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::normalizedAgeBinding",
+      "id": "ce5e1aa4168e495092cbc9cc1d463f03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::positionBinding",
+      "id": "82b7a0d82f8d4dccb2fb954f6e7563a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::ribbonFacingBinding",
+      "id": "8a58ceb7db964014b51f93d7f5ff916b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::ribbonIdBinding",
+      "id": "8cb420a5c3934e23a63ea8b1a67e4f95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::ribbonLinkOrderBinding",
+      "id": "feeb247262f640129320b173b735ee24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::ribbonTwistBinding",
+      "id": "b0ea23d4955043cc912789e368588fc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::ribbonUvDistanceBinding",
+      "id": "334bfc0239e94bbba19a7907a8d6e3a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::ribbonWidthBinding",
+      "id": "831b8a5030cf4b84a26ceb66a8108403",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::screenSpaceTessellation",
+      "id": "8d32349188854e26b7f941632b47f9a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::shape",
+      "id": "9dad04c399c34e01943b93c760459ffd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::tessellationAngle",
+      "id": "7f2bde6cbe574e0e8143cf59db1bce8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::tessellationFactor",
+      "id": "90de7bca69c34ef5905e30849ea412cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::tessellationMode",
+      "id": "39a016429ad340a88412a9aa5f3d245e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::tubeSubdivisions",
+      "id": "f0a812ba96a24375805548a90b8eb838",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::u0OverrideBinding",
+      "id": "3bbf290e9edb4ffe9e5c21b14db40cb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::u1OverrideBinding",
+      "id": "827358c14f9a4d3885c40a50ea1c5567",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::useConstantFactor",
+      "id": "b9d9c62fcdbf486093987b11cf7665e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::useGeometryNormals",
+      "id": "f02436f8cbcf421297b0c7bf74729104",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::useGpuInit",
+      "id": "0b21145e45cc45ad8dfaaef1937a0611",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::useMaterialBackfaceCulling",
+      "id": "544a8e0a21f7482caec9802aa01a59f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::uv0Settings",
+      "id": "67c3c8a7452e442fb968aaf46a8cd573",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::uv1Settings",
+      "id": "e5edc5cf954646c7ba2c09645829d65a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::v0RangeOverrideBinding",
+      "id": "665332f2c84742e0ae70acd8a2125b75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::v1RangeOverrideBinding",
+      "id": "66654158f50843c49feceb70f2eb4fdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::velocityBinding",
+      "id": "e35bababf74449f394cc36dd882b78ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonRendererProperties::widthSegmentationCount",
+      "id": "2b54f36dfc9146b288c71f2bc23db3f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonShapeCustomVertex::normal",
+      "id": "3902efb961c4436bafee8ca09473a4e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonShapeCustomVertex::position",
+      "id": "496efb9ffb6240b9bc834ea8c6a482c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonShapeCustomVertex::textureV",
+      "id": "0c967b60df4a4df4a2d4d8a507c3d826",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonUvSettings::distributionMode",
+      "id": "c6219edaac744ce2b979dba8b8eefac3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonUvSettings::enablePerParticleUOverride",
+      "id": "bf6eadb026d644868eb44e94942f6c81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonUvSettings::enablePerParticleVRangeOverride",
+      "id": "256ee50434194f16bab433b3f58dfcc3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonUvSettings::leadingEdgeMode",
+      "id": "a280f71375574360bd6b829327095c40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonUvSettings::offset",
+      "id": "1bf916e0662a468cbc450ccaf3129bd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonUvSettings::scale",
+      "id": "509654746df0434cb228b54b45d22a78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonUvSettings::tilingLength",
+      "id": "8af7116962cc44feac9f0161ac9af5bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeRibbonUvSettings::trailingEdgeMode",
+      "id": "1e7285cd09c44dee9fac97462236faa9",
       "aliases": [],
       "retired": false
     },
@@ -1963,6 +2971,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeLightRendererProperties",
+      "id": "bdb022291ad743c4baa6befcf99da9e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeLwcTileUpdateMode",
       "id": "79340c48a9ea496c979eeafacb0f4ff4",
       "aliases": [],
@@ -2005,6 +3020,55 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeMeshFacingMode",
+      "id": "667b8e3756d84a97ba4d7c91f7c8de13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMeshLockedAxisSpace",
+      "id": "17c4c93a53f146ebaa3c2e070e4e1422",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMeshLodMode",
+      "id": "a99408f314b14539a7fa976b7c41260b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMeshMaterialOverride",
+      "id": "e2403d74d8044c46bec75fe0d921f51d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMeshPivotOffsetSpace",
+      "id": "93f6ed259a164bc393e5d7f4898a5a00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMeshRendererMesh",
+      "id": "51322127fb5c45e0a78abb3f5cfa0698",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMeshRendererProperties",
+      "id": "a3a1916c17b24f17b5f19ce9f9925d4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeModuleDependency",
       "id": "e08010a5d0974ccba0637bc69732dbdd",
       "aliases": [],
@@ -2035,6 +3099,20 @@
       "kind": "type",
       "name": "rocks::PlumeNumericOutputTypeSelection",
       "id": "1cecf82d62c4450c80d099a42ce00f25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeParameterBinding",
+      "id": "67204ca378f24564be10b05b23246ad0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeParameterBindingWithValue",
+      "id": "25a6d95a263e4cf99f72d256d924af2c",
       "aliases": [],
       "retired": false
     },
@@ -2112,6 +3190,69 @@
       "kind": "type",
       "name": "rocks::PlumeRendererSourceMode",
       "id": "f2aaf0a9e55d47d79af26afe940ae31b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRibbonDrawDirection",
+      "id": "fa61e3f417e546c7834901c885b56178",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRibbonFacingMode",
+      "id": "7d32e5bde07f42949cb628c64d1c60c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRibbonRendererProperties",
+      "id": "34e2ab403237468484f08548e04a3e70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRibbonShapeCustomVertex",
+      "id": "ffc8c64aef3d4119abff84cf770285c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRibbonShapeMode",
+      "id": "61e9c315955f47afb3825ff42fb1854b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRibbonTessellationMode",
+      "id": "3a30bf41502e4f44a02f4e037872ea17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRibbonUvDistributionMode",
+      "id": "203535097fec4c49aeeeaecc3fe0cf56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRibbonUvEdgeMode",
+      "id": "869fe3d652aa4d3e9b35ffd6f64f58bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeRibbonUvSettings",
+      "id": "575b1bc15e434f11bda412fedc6655fd",
       "aliases": [],
       "retired": false
     },

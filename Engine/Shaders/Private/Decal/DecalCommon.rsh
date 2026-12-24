@@ -20,6 +20,7 @@
 #define MATERIAL_SUPPLY_VERTEX 1
 #define MATERIAL_SUPPLY_PRIMITIVE 1
 #define MATERIAL_SUPPLY_DECAL 1
+#define MATERIAL_SUPPLY_SCENE 1
 #define MATERIAL_PASS_DECAL 1
 
 #include "/Engine/Shared/DecalDefinitions.h"
@@ -36,6 +37,9 @@ float3 DecalTransformTangentNormalToWorld(float3 tangentNormal) {
 
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
 #include "/Engine/Private/Common/DeviceDepth.rsh"
+#include "/Engine/Private/Decal/DecalSceneDepth.rsh"
+// 장면 텍스처 공급이다(53.7절 — SceneDepth·CustomDepth·CustomStencil·WorldNormal).
+#include "/Engine/Private/BasePass/MaterialPassSceneSupply.rsh"
 
 // decal 노드 공급이다(UE MaterialTemplate.ush:1340–1415·1482–1497).
 static float2 DecalPassUv;
@@ -170,10 +174,7 @@ DecalPixelOutput DecalPixelMain(float4 svPosition) {
     clip(local + 1.0);
     clip(1.0 - local);
 
-    const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
-    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
-    const float4 worldHomogeneous = mul(float4(ndc, svPosition.z, 1.0), clipToTranslatedWorld);
-    const float3 translated = worldHomogeneous.xyz / worldHomogeneous.w;
+    const float3 translated = DecalTranslatedWorldAt(svPosition.xy, svPosition.z);
     // 투영 방향에 수직인 두 축이 UV, 투영 방향 거리가 z다(DD:150–157).
     const float3 swizzle = (local * 0.5 + 0.5).zyx;
     DecalPassUv = swizzle.xy;

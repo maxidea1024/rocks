@@ -11,6 +11,7 @@
 #define ROCKS_SKY_LIGHTING_RSH
 
 #include "/Engine/Generated/RendererShaders/SkyLightConstants.rsh"
+#include "/Engine/Private/Lighting/SkyLightingCube.rsh"
 #include "/Engine/Private/Lighting/SkyLightingSh.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
 #include "/Engine/Private/Math/ScalarMath.rsh"
@@ -20,26 +21,9 @@
 #include "/Engine/Private/Shading/HairShading.rsh"
 #include "/Engine/Private/Lighting/ReflectionCaptures.rsh"
 
-// mip ↔ roughness 휴리스틱(UE REFLECTION_CAPTURE_ROUGHEST_MIP 1·ROUGHNESS_MIP_SCALE 1.2)이다.
-static const float SkyLightingRoughestMip = 1.0;
-static const float SkyLightingRoughnessMipScale = 1.2;
-static const float SkyLightingMinRoughness = 0.001;
-
-bool SkyLightingPresent() {
-    return skyLightColor.w > 0.0;
-}
-
-// UE ComputeReflectionCaptureMipFromRoughness다(cubeMaxMip = skyLightParameters.x — log₂N).
-float SkyLightingMipFromRoughness(float roughness, float cubeMaxMip) {
-    const float levelFrom1x1 =
-        SkyLightingRoughestMip - SkyLightingRoughnessMipScale * log2(max(roughness, SkyLightingMinRoughness));
-    return cubeMaxMip - 1.0 - levelFrom1x1;
-}
-
 // UE GetSkyLightReflection(× SkyLightColor)다.
 float3 SkyLightingReflection(float3 reflection, float roughness) {
-    const float mip = SkyLightingMipFromRoughness(roughness, skyLightParameters.x);
-    return SKY_LIGHTING_CUBE.SampleLevel(SKY_LIGHTING_CUBE_SAMPLER, reflection, mip).rgb * skyLightColor.rgb;
+    return SkyLightingCubeReflection(SKY_LIGHTING_CUBE, SKY_LIGHTING_CUBE_SAMPLER, reflection, roughness);
 }
 
 // UE EnvBRDFApprox다(Lazarov 근사 — 공용 Shading/EnvironmentBrdf.rsh, F90 = saturate(50 F0.g)).
@@ -138,6 +122,12 @@ float3 SkyLightingIndirectDiffuseColor(ShadingParameters shading, float3 diffuse
         return diffuseColor + shading.subsurfaceColor * shading.customData0;
     }
 
+#if TOON_SHADING
+    if (shading.shadingModel == ShadingModelToon) {
+        return diffuseColor * shading.toon.diffuseIndirectScale;
+    }
+#endif
+
     return diffuseColor;
 }
 
@@ -150,6 +140,24 @@ float3 SkyLightingBackfaceDiffuse(ShadingParameters shading, float3 normal) {
     }
 
     return SkyLightingShDiffuse(-normal) * skyLightColor.rgb * shading.subsurfaceColor;
+}
+
+// Toon 간접 확산 배율이다(Docs/Design/ToonShading 6.3절 — 다른 모델은 1). sky 확산과 화면 공간 GI 확산 색에 곱한다.
+float SkyLightingDiffuseScale(ShadingParameters shading) {
+    float scale = 1.0;
+#if TOON_SHADING
+    scale = shading.shadingModel == ShadingModelToon ? shading.toon.diffuseIndirectScale : 1.0;
+#endif
+    return scale;
+}
+
+// Toon 간접 반사 배율이다(다른 모델은 1).
+float SkyLightingSpecularScale(ShadingParameters shading) {
+    float scale = 1.0;
+#if TOON_SHADING
+    scale = shading.shadingModel == ShadingModelToon ? shading.toon.specularIndirectScale : 1.0;
+#endif
+    return scale;
 }
 
 // Forward(불투명·투명 — UE forward base pass) 간접광의 확산·반사 몫이다: sky diffuse + (반사 capture 합성 + 남은 알파 × sky
@@ -202,7 +210,7 @@ LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal
                                               viewDepth) *
                        occlusion;
     } else {
-        specular = bottom * SkyLightingEnvBrdfApprox(colors.specular, roughness, noV);
+        specular = bottom * SkyLightingEnvBrdfApprox(colors.specular, roughness, noV) * SkyLightingSpecularScale(shading);
     }
 
     return MakeLightingSplit(diffuse, specular);
@@ -283,9 +291,9 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
     // UE CompositeReflections — ClearCoat는 바닥층 SSR을 coat 비율로 (0, 1)에 섞는다.
     const float bottomCoat = clearCoatLayers ? shading.customData0 : 0.0;
     const float bottomStart = lerp(1.0 - ssr.a, 1.0, bottomCoat) * occlusion;
-    const float3 bottom = ssrColor * (1.0 - bottomCoat) +
-                          ReflectionCaptureComposite(P, reflection, roughness, bottomStart, skyReflection, svPosition,
-                                                     viewDepth);
+    const float3 environment =
+        ReflectionCaptureComposite(P, reflection, roughness, bottomStart, skyReflection, svPosition, viewDepth);
+    const float3 bottom = ssrColor * (1.0 - bottomCoat) + environment;
     float3 specular;
     if (clearCoatLayers) {
         const float clearCoat = shading.customData0;
@@ -305,7 +313,19 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
                    ReflectionCaptureComposite(P, mirror, clearCoatRoughness, fresnel * (1.0 - ssr.a) * occlusion,
                                               topReflection, svPosition, viewDepth);
     } else {
+#if TOON_SHADING
+        // Toon은 근사 식과 profile 배율이다(UE SubstrateEvaluation.ush Toon 환경광).
+        const float3 toonBrdf =
+            SkyLightingEnvBrdfApprox(colors.specular, roughness, noV) * SkyLightingSpecularScale(shading);
+#if TOON_REFLECTION_QUANTIZATION
+        // SSR은 계단으로 나눈 뒤에 더한다(UE).
+        specular = ToonQuantizeReflection(shading.toon, environment * toonBrdf) + ssrColor * toonBrdf;
+#else
+        specular = bottom * toonBrdf;
+#endif
+#else
         specular = bottom * SkyLightingEnvBrdf(colors.specular, roughness, noV);
+#endif
     }
 
     return MakeLightingSplit(diffuse, specular);

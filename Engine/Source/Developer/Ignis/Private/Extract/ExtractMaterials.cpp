@@ -113,14 +113,16 @@ Result<void> CollectMaterials(ExtractState& state) noexcept {
     return Result<void>::Success();
 }
 
-// 굽기 번역 대상이다: 품질 None, 프로젝트 셰이더 설정은 쿠킹과 같이 프로필에서. lightBake는
+// 굽기 번역 대상이다: 품질 None, 프로젝트 셰이더 설정은 쿠킹과 같이 프로필에서. 표면 값만 읽으므로
+// 다층 표면을 화소에 담는 방식(렌더 경로 DeferredLayered)은 쓰지 않는다. lightBake는
 // 표면만 참이다. 구름과 하늘에 찍는 sky 재질은 보이는 그대로 찍으므로 보통 셰이더의 갈래를
 // 쓴다(14.13.3·14.14.4절).
 material::MaterialTranslationTarget BakeTarget(const ExtractState& state,
                                                const shader::ShaderFormatFacts& facts,
                                                BakeMaterialUse use) noexcept {
     material::MaterialTranslationTarget target =
-        MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts, state.profile);
+        MakeMaterialCookTarget(material::MaterialQualityLevel::None, facts,
+                               state.profile.shaderSettings, shader::ShaderRenderPathForwardPlus);
     target.lightBake = use == BakeMaterialUse::Surface;
     return target;
 }
@@ -505,7 +507,7 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
         return initialized;
     }
 
-    state.bakeView.deferred = (facts->renderPaths & shader::ShaderRenderPathDeferred) != 0;
+    state.bakeView.deferred = (facts->renderPaths & shader::DeferredShaderRenderPaths) != 0;
     state.bakeView.capabilityTier = facts->capabilityTier;
     uint64 opens = 0;
     EditorDependencyOpener opener(state.packages, opens);

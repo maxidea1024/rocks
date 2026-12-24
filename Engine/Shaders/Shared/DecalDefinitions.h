@@ -22,3 +22,6 @@
 // MeshDraw.drawFlags bit(C++ MeshDrawFlagCastContactShadow — 34.2절 RS10e1): 이 base pass 묶음의
 // 인스턴스가 contact shadow를 드리운다(GBuffer pass가 per-object 값에 싣는다).
 #define MESH_DRAW_FLAG_CAST_CONTACT_SHADOW 2
+// MeshDraw.drawFlags bit(C++ MeshDrawFlagSelfShadowOnly — 53.3절): 이 base pass 묶음의 인스턴스가 자기
+// 전용 물체별 그림자를 받는다(UE bSelfShadowOnly). 4·8은 AlphaHoldoutDefinitions.h다.
+#define MESH_DRAW_FLAG_SELF_SHADOW_ONLY 16

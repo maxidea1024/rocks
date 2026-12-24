@@ -484,6 +484,7 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
     REQUIRE(ResolveMaterialReferenceTables(source, access, root, rootTables));
     REQUIRE(rootTables.subsurfaceProfiles.Size() == 1);
     CHECK(rootTables.subsurfaceProfiles[0] == rootProfile);
+    CHECK(rootTables.toonProfiles.IsEmpty());
 
     // 변형 표의 텍스처 번호도 번호 공간 범위 안이어야 하고, 표는 정렬·유일이어야 한다.
     REQUIRE(fillPermutation(variant, 3, true));

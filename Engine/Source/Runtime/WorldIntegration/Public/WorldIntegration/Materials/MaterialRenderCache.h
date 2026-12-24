@@ -38,12 +38,14 @@ class ObjectRegistry;
 // - subsurface profile 표(artifact 주인 번호 공간)와 override를 풀어 칸마다 에셋 id와 값을 복사한다
 //   (profile은 머티리얼의 Hard 참조라 lease와 함께 로드되어 있다 — Renderer 32.6.12절). 칸이
 //   null이거나 풀리지 않으면 Failed다(렌더러는 살아 있는 profile만 받는다).
+// - toon profile도 같고, 그 패턴 텍스처마다 TextureRenderCache 사용자를 더 잡는다(ToonShading 5절).
 // - PostProcess 영역이면 후처리 속성과 사용자 장면 텍스처 이름 바꾸기를 사슬로 풀어 desc에 싣고
 //   (ResolveMaterialPostProcess), 섞기에 쓸 기반 값을 정보에 둔다(Renderer 51.9.7절).
 // - sparse volume texture 표(BuildMaterialSparseVolumeTextureTable — 번호 공간이 따로다)를 풀어
 //   칸마다 에셋 id를 준다. SVT 사용자와 렌더러 id는 장면 연결이 잡는다(MaterialSystem 6.14절 8항).
 //   그래서 Ready는 SVT를 기다리지 않는다.
-// - 참조 텍스처마다 TextureRenderCache 사용자를 잡고, 모든 텍스처가 handle을 갖거나 끝난
+// - 참조 텍스처와 toon 패턴마다 TextureRenderCache 사용자를 잡고, 모든 텍스처가 handle을 갖거나
+// 끝난
 //   상태(Failed·CpuPlaceholder — handle 없으면 null 참조)가 되면 Ready다.
 //
 // 사용 예(게임 lane):
@@ -137,8 +139,8 @@ private:
     struct Storage {
         explicit Storage(Allocator& allocator) noexcept
             : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
-              textures(allocator), textureShapes(allocator), profiles(allocator),
-              userSceneTextures(allocator), baseValues(allocator),
+              textures(allocator), textureExtents(allocator), textureShapes(allocator),
+              profiles(allocator), userSceneTextures(allocator), baseValues(allocator),
               sparseVolumeTextureAssets(allocator) {
         }
 
@@ -149,8 +151,10 @@ private:
         // 칸마다 텍스처 요청 오류다(MaterialRenderInfo::textureErrors).
         Array<ErrorCode> textureErrors;
         Array<render::RenderTextureRef> textures;
+        // textures와 같은 순서의 쿠킹 mip 0 크기다(Renderer 53.4절).
+        Array<render::RenderTextureExtent> textureExtents;
         Array<TextureShape> textureShapes;
-        // subsurface profile 칸·override다(MaterialRenderInfo::subsurfaceProfileAssets).
+        // subsurface·toon profile 칸과 override다(MaterialRenderInfo::subsurfaceProfileAssets).
         MaterialProfileTable profiles;
         // PostProcess 영역의 속성, 이름 바꾸기, 기반 값이다(그 밖의 영역은 hasPostProcess가 거짓).
         material::MaterialPostProcessTraits postProcess;
@@ -161,6 +165,8 @@ private:
         bool isInstance = false;
         // SVT 표 칸마다 에셋이다(MaterialRenderInfo::sparseVolumeTextureAssets).
         Array<AssetId> sparseVolumeTextureAssets;
+        // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).
+        AssetId firstSparseVolumeTexture;
         render::RenderMaterialDesc desc;
     };
 
@@ -207,10 +213,20 @@ private:
                                     Storage& storage) noexcept;
     // 텍스처가 모두 정해졌으면 desc에 handle을 채우고 참이다. next는 이 판이 새 판인지다(새 판은
     // 텍스처의 새 판까지 기다린다).
-    bool TexturesSettled(Version& version, bool next) noexcept;
-    // changedTextures를 쓰는 칸의 handle을 새로 채운다. 하나라도 채웠으면 참이다.
+    bool TexturesSettled(AssetId material, Version& version, bool next) noexcept;
+    // changedTextures를 쓰는 칸과 toon 패턴의 handle을 새로 채운다. 하나라도 채웠으면 참이다.
     bool RefillTextures(AssetId material, Version& version,
                         Span<const AssetId> changedTextures) noexcept;
+    // storage의 toon profile 값마다 visit(ToonProfileRenderData&)를 부른다(칸 순, override는 끝).
+    template <class Visitor>
+    static void ForEachToonProfile(Storage& storage, Visitor visit) noexcept;
+    // toon 패턴 텍스처의 사용자를 잡는다(실패한 패턴은 없는 것으로 둔다).
+    void AcquireToonPatterns(AssetId material, Storage& storage) noexcept;
+    // 패턴 텍스처가 모두 정해졌으면 렌더 텍스처를 채우고 참이다.
+    bool ToonPatternsSettled(AssetId material, Storage& storage) noexcept;
+    // 패턴 텍스처 하나의 지금 렌더 텍스처다(없거나 2D가 아니면 빈 값 — 그 패턴 없이 그린다).
+    render::RenderToonProfileTexture ToonPatternTexture(AssetId material,
+                                                        AssetId texture) const noexcept;
     // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
     void Fail(AssetId material, const Entry& entry, Version& version, ErrorCode error) noexcept;
     void ReleaseTextures(Version& version) noexcept;

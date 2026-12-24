@@ -203,4 +203,18 @@ Result<void> PlumeMakePreviousBinding(const PlumeAttributeBinding& source,
     return PlumeSetBindingName(out, previous.View(), sourceMode, emitterName);
 }
 
+Result<void> PlumeResolveEmitterAlias(StringView name, StringView emitterName,
+                                      String& out) noexcept {
+    if (!BindingInNamespace(name, BindingEmitterNamespace)) {
+        return out.TryAssign(name);
+    }
+
+    if (!out.TryAssign(emitterName) || !out.TryAppend(BindingSeparator) ||
+        !out.TryAppend(BindingWithoutNamespace(name, BindingEmitterNamespace))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks

@@ -1,6 +1,9 @@
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 
+#include "ResolvedAssetId.h"
+
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
@@ -11,7 +14,9 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialPostProcessResolution.h>
+#include <Material/MaterialWorldOffsetResolution.h>
 #include <Material/MaterialReferenceTables.h>
+#include <Material/MaterialSparseVolumeTextureParameter.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/SparseVolumeTexture.generated.h>
@@ -27,25 +32,18 @@ namespace {
 
 inline constexpr LogCategory LogMaterialRenderCache{"WorldIntegration.Materials"};
 
-// T(Texture·SparseVolumeTexture) 객체의 에셋 id다(null handle이면 null id).
-template <class T>
-Result<AssetId> AssetIdOf(ObjectRegistry& registry, const ObjectAccessContext& access,
-                          ObjectHandle object) noexcept {
-    if (object.IsNull()) {
-        return Result<AssetId>::Success(AssetId{});
+// 머티리얼 상수가 읽는 텍스처 크기다(쿠킹 mip 0 — Renderer 53.4절). handle이 없으면 0이다.
+render::RenderTextureExtent TextureExtentOf(const TextureRenderInfo& info) noexcept {
+    if (info.handle.IsNull()) {
+        return render::RenderTextureExtent{};
     }
 
-    auto resolved = registry.Resolve<T>(access, object);
-    if (!resolved) {
-        return Result<AssetId>::Failure(resolved.Error());
-    }
-
-    auto value = resolved.Value().Get();
-    if (!value) {
-        return Result<AssetId>::Failure(value.Error());
-    }
-
-    return Result<AssetId>::Success(value.Value()->Id());
+    const bool volume = info.dimension == graphics::TextureDimension::Texture3D;
+    const bool array = info.dimension == graphics::TextureDimension::Texture2DArray;
+    return render::RenderTextureExtent{info.width, info.height,
+                                       volume  ? info.depth
+                                       : array ? info.slices
+                                               : 1u};
 }
 
 } // namespace
@@ -263,7 +261,7 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
     }
 
     if (info.state == MaterialRenderState::WaitingTextures &&
-        TexturesSettled(version, &version == entry.next.Get())) {
+        TexturesSettled(material, version, &version == entry.next.Get())) {
         const Storage& storage = *version.storage;
         const MaterialProfileTable& profiles = storage.profiles;
         info.state = MaterialRenderState::Ready;
@@ -275,7 +273,13 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.subsurfaceProfileOverride = profiles.overrideProfile;
         info.subsurfaceProfileOverrideSettings =
             profiles.overrideProfile.IsNull() ? nullptr : &profiles.overrideSettings;
+        info.toonProfileAssets = profiles.toonAssets.View();
+        info.toonProfiles = profiles.toonProfiles.View();
+        info.toonProfileOverride = profiles.toonOverride;
+        info.toonProfileOverrideData =
+            profiles.toonOverride.IsNull() ? nullptr : &profiles.toonOverrideProfile;
         info.sparseVolumeTextureAssets = storage.sparseVolumeTextureAssets.View();
+        info.firstSparseVolumeTexture = storage.firstSparseVolumeTexture;
         if (storage.hasPostProcess) {
             info.rootMaterial = storage.rootMaterial;
             info.isInstance = storage.isInstance;
@@ -449,7 +453,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         }
 
         for (usize index = 0; index < table.Size(); ++index) {
-            auto asset = AssetIdOf<Texture>(registry, access, table[index]);
+            auto asset = detail::ResolvedAssetId<Texture>(registry, access, table[index]);
             if (!asset) {
                 error = asset.Error();
                 return;
@@ -475,7 +479,8 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         }
 
         for (usize index = 0; index < volumes.Size(); ++index) {
-            auto asset = AssetIdOf<SparseVolumeTexture>(registry, access, volumes[index]);
+            auto asset =
+                detail::ResolvedAssetId<SparseVolumeTexture>(registry, access, volumes[index]);
             if (!asset) {
                 error = asset.Error();
                 return;
@@ -484,10 +489,32 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             storage.sparseVolumeTextureAssets[index] = asset.Value();
         }
 
-        // subsurface profile 칸과 override다(Renderer 32.6.12절 — 칸 수 = 쿠킹 데이터 검증의
+        // 이종 볼륨이 쓰는 첫 SVT 파라미터다(Renderer 47.5g절 6). SVT를 쓰지 않는 머티리얼은 찾지
+        // 않는다.
+        if (!volumes.IsEmpty()) {
+            auto first = FindFirstSparseVolumeTextureParameter(registry, access, object);
+            if (!first) {
+                error = first.Error();
+                return;
+            }
+
+            if (!first.Value().IsNull()) {
+                auto asset =
+                    detail::ResolvedAssetId<SparseVolumeTexture>(registry, access, first.Value());
+                if (!asset) {
+                    error = asset.Error();
+                    return;
+                }
+
+                storage.firstSparseVolumeTexture = asset.Value();
+            }
+        }
+
+        // subsurface·toon profile 칸과 override다(Renderer 32.6.12절 — 칸 수 = 쿠킹 데이터 검증의
         // profile 표 크기).
-        if (auto profiles = BuildMaterialProfileTable(
-                registry, access, owner.subsurfaceProfiles.View(), object, storage.profiles);
+        if (auto profiles =
+                BuildMaterialProfileTable(registry, access, owner.subsurfaceProfiles.View(),
+                                          owner.toonProfiles.View(), object, storage.profiles);
             !profiles) {
             error = profiles.Error();
             return;
@@ -501,8 +528,16 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             return;
         }
 
+        auto worldOffset = ResolveMaterialMaxWorldPositionOffset(registry, access, object);
+        if (!worldOffset) {
+            error = worldOffset.Error();
+            return;
+        }
+
+        desc.maxWorldPositionOffset = worldOffset.Value();
         desc.parameters = storage.parameters.View();
         desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());
+        desc.toonProfileCount = static_cast<uint32>(storage.profiles.toonAssets.Size());
         desc.referencedTextureCount = static_cast<uint32>(storage.textureAssets.Size());
         desc.parameterCollectionCount = static_cast<uint32>(owner.collections.Size());
         desc.referencedSparseVolumeTextureCount =
@@ -517,6 +552,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         storage.textureErrors.Clear();
         storage.profiles.Clear();
         storage.sparseVolumeTextureAssets.Clear();
+        storage.firstSparseVolumeTexture = AssetId{};
         Fail(material, entry, version, error);
         return;
     }
@@ -537,6 +573,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         }
     }
 
+    AcquireToonPatterns(material, storage);
     version.info.state = MaterialRenderState::WaitingTextures;
 }
 
@@ -594,9 +631,86 @@ Result<void> MaterialRenderCache::ResolvePostProcess(
     return Result<void>::Success();
 }
 
-bool MaterialRenderCache::TexturesSettled(Version& version, bool next) noexcept {
+template <class Visitor>
+void MaterialRenderCache::ForEachToonProfile(Storage& storage, Visitor visit) noexcept {
+    for (const SharedPtr<ToonProfileRenderData>& profile : storage.profiles.toonProfiles) {
+        visit(*profile);
+    }
+
+    if (storage.profiles.toonOverrideProfile) {
+        visit(*storage.profiles.toonOverrideProfile);
+    }
+}
+
+void MaterialRenderCache::AcquireToonPatterns(AssetId material, Storage& storage) noexcept {
+    ForEachToonProfile(storage, [this, &material](ToonProfileRenderData& profile) noexcept {
+        for (AssetId& texture : profile.patternAssets) {
+            if (texture.IsNull()) {
+                continue;
+            }
+
+            if (auto acquired = textures_.Acquire(texture); !acquired) {
+                Log::Warning(LogMaterialRenderCache,
+                             "Material {Asset} toon pattern texture {Texture} could not be "
+                             "requested: {Error}; it is drawn without that pattern",
+                             material, texture, ErrorCodeName(acquired.Error()));
+                texture = AssetId{};
+            }
+        }
+    });
+}
+
+render::RenderToonProfileTexture
+MaterialRenderCache::ToonPatternTexture(AssetId material, AssetId texture) const noexcept {
+    render::RenderToonProfileTexture out;
+    TextureRenderInfo info;
+    if (texture.IsNull() || !textures_.Find(texture, info) || info.handle.IsNull()) {
+        return out;
+    }
+
+    if (info.dimension != graphics::TextureDimension::Texture2D) {
+        Log::Warning(LogMaterialRenderCache,
+                     "Material {Asset} toon pattern texture {Texture} is not a 2D texture; it is "
+                     "drawn without that pattern",
+                     material, texture);
+        return out;
+    }
+
+    // GPU 텍스처의 크기와 mip 수다(건너뛴 선택 mip을 뺀다).
+    out.texture = render::RenderTextureRef{info.handle.slot};
+    out.width = math::Max(info.width >> info.baseMip, 1u);
+    out.height = math::Max(info.height >> info.baseMip, 1u);
+    out.mips = info.mips > info.baseMip ? info.mips - info.baseMip : 1u;
+    return out;
+}
+
+bool MaterialRenderCache::ToonPatternsSettled(AssetId material, Storage& storage) noexcept {
+    bool settled = true;
+    ForEachToonProfile(storage, [this, &settled](ToonProfileRenderData& profile) noexcept {
+        for (const AssetId texture : profile.patternAssets) {
+            TextureRenderInfo info;
+            settled = settled && (texture.IsNull() || !textures_.Find(texture, info) ||
+                                  info.state != TextureRenderState::Loading);
+        }
+    });
+    if (!settled) {
+        return false;
+    }
+
+    // 패턴은 늘 2D라 텍스처의 새 판을 기다리지 않는다(새 판이 오면 RefillTextures가 바꾼다).
+    ForEachToonProfile(storage, [this, &material](ToonProfileRenderData& profile) noexcept {
+        for (uint32 pattern = 0; pattern < ToonProfileRenderData::PatternCount; ++pattern) {
+            profile.patterns[pattern] =
+                ToonPatternTexture(material, profile.patternAssets[pattern]);
+        }
+    });
+    return true;
+}
+
+bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bool next) noexcept {
     Storage& storage = *version.storage;
     if (!storage.textures.TryResize(storage.textureAssets.Size()) ||
+        !storage.textureExtents.TryResize(storage.textureAssets.Size()) ||
         !storage.textureShapes.TryResize(storage.textureAssets.Size())) {
         return false;
     }
@@ -604,6 +718,7 @@ bool MaterialRenderCache::TexturesSettled(Version& version, bool next) noexcept 
     for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
         const AssetId texture = storage.textureAssets[index];
         storage.textures[index] = render::RenderTextureRef{};
+        storage.textureExtents[index] = render::RenderTextureExtent{};
         storage.textureShapes[index] = TextureShape{};
         if (texture.IsNull()) {
             continue;
@@ -633,11 +748,13 @@ bool MaterialRenderCache::TexturesSettled(Version& version, bool next) noexcept 
         // Uploading·Ready·Failed(장치 생성 실패)는 handle이 있다. CpuPlaceholder·로드 실패는
         // null이다.
         storage.textures[index] = render::RenderTextureRef{info.handle.slot};
+        storage.textureExtents[index] = TextureExtentOf(info);
         storage.textureShapes[index] = TextureShape{!info.handle.IsNull(), false, info.dimension};
     }
 
     storage.desc.textures = storage.textures.View();
-    return true;
+    storage.desc.textureExtents = storage.textureExtents.View();
+    return ToonPatternsSettled(material, storage);
 }
 
 bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
@@ -649,12 +766,27 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
 
     Storage& storage = *version.storage;
     bool refilled = false;
+    const auto isChanged = [changedTextures](AssetId texture) noexcept {
+        for (const AssetId changed : changedTextures) {
+            if (changed == texture) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    ForEachToonProfile(storage, [&](ToonProfileRenderData& profile) noexcept {
+        for (uint32 pattern = 0; pattern < ToonProfileRenderData::PatternCount; ++pattern) {
+            const AssetId texture = profile.patternAssets[pattern];
+            if (!texture.IsNull() && isChanged(texture)) {
+                profile.patterns[pattern] = ToonPatternTexture(material, texture);
+                refilled = true;
+            }
+        }
+    });
     for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
         const AssetId texture = storage.textureAssets[index];
-        bool listed = false;
-        for (const AssetId changed : changedTextures) {
-            listed = listed || changed == texture;
-        }
+        const bool listed = isChanged(texture);
 
         TextureRenderInfo info;
         TextureShape& shape = storage.textureShapes[index];
@@ -676,10 +808,12 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
                          "it until the material is refreshed",
                          texture, material);
             storage.textures[index] = render::RenderTextureRef{};
+            storage.textureExtents[index] = render::RenderTextureExtent{};
             continue;
         }
 
         storage.textures[index] = render::RenderTextureRef{info.handle.slot};
+        storage.textureExtents[index] = TextureExtentOf(info);
         if (!info.handle.IsNull()) {
             shape = TextureShape{true, false, info.dimension};
         }
@@ -718,8 +852,17 @@ void MaterialRenderCache::ReleaseTextures(Version& version) noexcept {
         }
     }
 
+    ForEachToonProfile(*version.storage, [this](const ToonProfileRenderData& profile) noexcept {
+        for (const AssetId texture : profile.patternAssets) {
+            if (!texture.IsNull()) {
+                (void)textures_.Release(texture);
+            }
+        }
+    });
+
     version.storage->textureAssets.Clear();
     version.storage->textureErrors.Clear();
+    version.storage->profiles.Clear();
 }
 
 bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const noexcept {
