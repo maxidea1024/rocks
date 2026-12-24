@@ -45,6 +45,8 @@ int32 PreviousAuthoredLod(const StaticMesh& mesh, usize lod) noexcept {
 
 } // namespace
 
+// 정적 메시 축소기는 있다(ReduceStaticMeshLod). 편집기의 축소 묶음과 LOD 수 칸(MX2c4)이 그것을
+// 적용할 수 있게 되면 참으로 바꾼다.
 bool IsMeshReductionAvailable() noexcept {
     return false;
 }

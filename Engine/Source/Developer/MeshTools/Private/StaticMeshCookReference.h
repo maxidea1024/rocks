@@ -28,8 +28,12 @@ struct ReferencedMeshInput {
     ObjectHandle mesh{};
     AssetId asset{};
     PackageBulkSource* bulk = nullptr;
-    LodInput input;
-    // 대상 입력의 키 조각이다(asset id·원본 정체성·유효 빌드 설정·섹션 키·충돌 LOD 번호).
+    // 만들 LOD까지의 입력이다. 마지막이 만들 LOD이고, 앞의 것은 그 LOD가 차례로 줄이는
+    // 기준이다(reduceFrom은 chain 안의 번호다).
+    LodInput chain[StaticMeshMaxLods];
+    uint32 chainCount = 0;
+    // 대상 입력의 키 조각이다(asset id, chain마다 원본 정체성·유효 빌드 설정·섹션 키·축소 설정,
+    // 충돌 LOD 번호).
     ContentHash key{};
 };
 

@@ -138,7 +138,7 @@
 
 ### 9.9 축소기 뒤에 할 일(MX2c4)
 
-축소기를 만드는 단계는 이 문서가 아니라 MeshAnimationAssets가 정한다. 담당은 아직 없다.
+정적 메시 축소기는 생겼고 쿠킹이 이미 쓴다([MeshAnimationAssets 5.7절](../MeshAnimationAssets/05-StaticMesh.ko.md), 렌더 세션). 스킨 메시 축소기는 뒤 단계다. 아래를 만드는 단계가 `IsMeshReductionAvailable()`을 참으로 바꾼다.
 
 1. **정적 축소 묶음**(S 1385–1740행): Termination, Percent Triangles, Max Triangles Count, Percent Vertices, Max Vertices Count, Welding Threshold, Base LOD, Apply Changes. 비율은 0–100으로 보인다. Base LOD 상한은 원본이 있으면 그 LOD 번호, 없으면 하나 앞이다.
 2. **LOD 더하기**(SM 5946행 `SetNumSourceModels`): 새 LOD의 `baseLod`는 바로 앞의 직접 만든 LOD이고, 삼각형 비율은 `0.5^(번호 − baseLod)`다. 줄이면 9.8절 3처럼 섹션 정보를 지운다.

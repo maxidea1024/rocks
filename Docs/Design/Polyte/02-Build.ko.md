@@ -11,17 +11,16 @@
 | `PolyteBuild` | `Engine/Source/Developer/PolyteBuild` | cluster 계층, page 묶기, 인코딩, 대체 메시 |
 | `Mesh` | 기존 | 쿠킹 데이터 타입 `StaticMeshPolyte`와 검증 |
 
-UE는 자체 축소기(`FMeshSimplifier`)와 METIS 그래프 분할을 쓴다. Rocks는 두 일을 모두 meshoptimizer로 한다(PYD1). 이 라이브러리는 계획 13.1절과 MeshAnimationAssets 5.2절 11이 이미 어댑터 후보로 정한 것이다. 같은 어댑터로 그동안 보존만 하던 두 기능도 채울 수 있다: 축소 LOD(`MeshReductionSettings`)와 정점 순서 최적화. 두 기능은 PY1에 넣는다.
+UE는 자체 축소기(`FMeshSimplifier`)와 METIS 그래프 분할을 쓴다. Rocks는 두 일을 모두 meshoptimizer로 한다(PYD1). 이 라이브러리는 계획 13.1절과 MeshAnimationAssets 5.2절 11이 이미 어댑터 후보로 정한 것이다. 같은 어댑터가 정적 메시의 축소 LOD(`MeshReductionSettings`)와 정점 순서 최적화도 맡는다([MeshAnimationAssets 5.7절](../MeshAnimationAssets/05-StaticMesh.ko.md)).
 
 ## 2.2 축소기 규칙
 
-`SimplifyMesh(input, options)`는 위치와 속성을 새 값으로 옮기는 축소다(`meshopt_simplifyWithUpdate`).
+`SimplifyMesh(input)`은 위치와 속성을 새 값으로 옮기는 축소다(`meshopt_simplifyWithUpdate`). 속성 가중치는 값 1의 차이를 몇 cm로 볼지이고, 오차도 cm다. 라이브러리는 둘 다 메시의 가장 긴 변에 대한 비율로 받으므로 어댑터가 바꾼다. 그래서 메시 크기가 달라도 같은 가중치가 같은 뜻이다.
 
-- 속성 가중치는 UE 값을 따른다(`NB/Cluster.cpp:963–1017`): 법선 1, tangent 1/16, 색 1/16, UV는 `1 / (128 · sqrt(UV 면적 / 삼각형 수))`. `lerpUvs`가 거짓이면 UV 가중치는 0이고 축소 뒤 가장 가까운 원래 정점의 UV를 쓴다.
-- meshoptimizer의 가중치는 오차 제곱 안에서의 비중이 UE와 정의가 다르다. 그래서 위 값은 **상대 비율**로 쓰고, 전체 배율 하나를 시험(7.2절 PY1)에서 맞춘다.
+- Polyte의 가중치는 UE 값을 따른다(`NB/Cluster.cpp:963–1017`): 법선 1, tangent 1/16, 색 1/16, UV는 `1 / (128 · sqrt(UV 면적 / 삼각형 수))`. UE는 삼각형 평균 넓이가 1/16이 되게 메시 크기를 바꾼 뒤 이 값을 쓴다. Rocks는 크기를 바꾸지 않고 그 배율(`4 · sqrt(넓이 / 삼각형 수)` cm)을 가중치에 곱한다. `lerpUvs`가 거짓이면 UV 가중치는 0이고 축소 뒤 가장 가까운 원래 정점의 UV를 쓴다.
 - UV 거울 경계, 머티리얼 경계, 색 seam은 접지 않는다. 섹션이 다른 정점은 합치지 않으므로 머티리얼 경계는 seam이다.
 - 잠근 정점은 위치와 속성이 bit까지 그대로다.
-- 오차는 절대 길이(cm)다. UE처럼 축소 전에 삼각형 평균 크기가 1/4 근처가 되도록 2의 거듭제곱 배율을 곱하고 결과에서 되돌린다.
+- 평면만 줄여도 오차가 정확히 0은 아니다. 삼각형 모양을 고르게 하는 항 때문에 옮긴 거리의 0.0003배쯤이 든다.
 
 ## 2.3 cluster
 

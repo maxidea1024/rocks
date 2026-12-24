@@ -12,6 +12,8 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
+#include <MeshTools/StaticMeshReduction.h>
+#include <MeshTools/StaticMeshVertexOrder.h>
 #include <Object/ObjectRegistry.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
@@ -23,6 +25,7 @@
 #include "StaticMeshCookCards.h"
 #include "StaticMeshCookDistanceField.h"
 #include "StaticMeshCookReference.h"
+#include "StaticMeshLodBuild.h"
 #include "StaticMeshLodInputs.h"
 
 // 정적 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 5.5.2절 — MA2b2).
@@ -64,6 +67,7 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
     writer.WriteU32(MeshMikkTSpacePatchVersion);
     writer.WriteU32(MeshBuildThresholdVersion);
     writer.WriteU32(MeshLightmapUvLayoutVersion);
+    writer.WriteU32(StaticMeshVertexOrderVersion);
     writer.WriteU32(static_cast<uint32>(color));
     writer.WriteBool(device);
     writer.WriteList(slots.Size());
@@ -85,8 +89,9 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
             return Result<ContentHash>::Failure(written.Error());
         }
 
-        mesh_cook::WriteSectionKey(writer, mesh.sectionInfo.View(), input.sourceLod,
+        mesh_cook::WriteSectionKey(writer, mesh.sectionInfo.View(), input.sectionLod,
                                    data.polygonGroupCount);
+        mesh_cook::WriteReductionKey(writer, input);
     }
 
     const CookedShapeFormat format =
@@ -134,6 +139,8 @@ struct CookedLod {
 
     StaticMeshRenderLod lod;
     Array<uint8> bytes;
+    // 축소가 만든 오차(cm)다(자동 화면 크기 — 5.5.2절 8).
+    float maxDeviation = 0.0f;
 };
 
 // 쿠킹 결과 전체다.
@@ -241,6 +248,20 @@ Result<void> ShapeOf(const CookedMesh& cooked, StaticMeshRenderData& out) noexce
     return Result<void>::Success();
 }
 
+// 머리에 쓸 LOD마다의 축소 오차다.
+Result<void> DeviationsOf(const CookedMesh& cooked, Array<float>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(cooked.lods.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const CookedLod& lod : cooked.lods) {
+        (void)out.TryPushBack(lod.maxDeviation);
+    }
+
+    return Result<void>::Success();
+}
+
 // 장치 없는 프로파일: stream·data를 비운다(섹션·정점 수·bounds는 남는다 — 5.5.2절 3).
 void StripStreams(StaticMeshRenderLod& lod) noexcept {
     lod.data = BulkDataRef{};
@@ -262,10 +283,11 @@ Result<bool> AcceptHit(const NuggetCacheGetResult& got, usize lodCount, bool dev
     }
 
     StaticMeshRenderData shape(allocator);
+    Array<float> deviations(allocator);
     Array<MeshCookWarning> warnings(allocator);
     StaticMeshNuggetPhysics physics(allocator);
-    if (auto read =
-            ReadStaticMeshNuggetHeader(got.values[0].bytes.View(), shape, warnings, physics);
+    if (auto read = ReadStaticMeshNuggetHeader(got.values[0].bytes.View(), shape, deviations,
+                                               warnings, physics);
         !read) {
         return read.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(read.Error())
                                                       : Result<bool>::Success(false);
@@ -360,6 +382,7 @@ Result<bool> AcceptHit(const NuggetCacheGetResult& got, usize lodCount, bool dev
     for (usize index = 0; index < lodCount; ++index) {
         CookedLod lod(allocator);
         lod.lod = Move(shape.lods[index]);
+        lod.maxDeviation = deviations[index];
         if (device) {
             if (auto copied = lod.bytes.TryAppend(got.values[index + 1].bytes.View()); !copied) {
                 return Result<bool>::Failure(copied.Error());
@@ -455,11 +478,13 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
 } // namespace
 
 Result<void> WriteStaticMeshNuggetHeader(const StaticMeshRenderData& renderData,
+                                         Span<const float> maxDeviations,
                                          Span<const MeshCookWarning> warnings,
                                          const StaticMeshNuggetPhysics& physics,
                                          Array<uint8>& out) noexcept {
     out.Clear();
     if (renderData.lods.Size() > StaticMeshMaxLods ||
+        maxDeviations.Size() != renderData.lods.Size() ||
         warnings.Size() > mesh_cook::HeaderMaxWarnings ||
         physics.convexBytes.Size() > CollisionMaxElements) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -470,6 +495,10 @@ Result<void> WriteStaticMeshNuggetHeader(const StaticMeshRenderData& renderData,
     writer.WriteU32LE(static_cast<uint32>(renderData.lods.Size()));
     mesh_cook::PutHeaderBounds(writer, renderData.box, renderData.sphereRadius);
     mesh_cook::PutHeaderWarnings(writer, warnings);
+    for (const float deviation : maxDeviations) {
+        writer.WriteF32LE(deviation);
+    }
+
     for (const StaticMeshRenderLod& lod : renderData.lods) {
         if (!mesh_cook::FitsHeaderLod(lod)) {
             out.Clear();
@@ -496,9 +525,11 @@ Result<void> WriteStaticMeshNuggetHeader(const StaticMeshRenderData& renderData,
 }
 
 Result<void> ReadStaticMeshNuggetHeader(Span<const uint8> bytes, StaticMeshRenderData& out,
+                                        Array<float>& maxDeviations,
                                         Array<MeshCookWarning>& warnings,
                                         StaticMeshNuggetPhysics& physics) noexcept {
     out.lods.Clear();
+    maxDeviations.Clear();
     warnings.Clear();
     physics.convexBytes.Clear();
     physics.triangleBytes = 0;
@@ -521,6 +552,19 @@ Result<void> ReadStaticMeshNuggetHeader(Span<const uint8> bytes, StaticMeshRende
 
     if (auto reserved = out.lods.TryReserve(lodCount); !reserved) {
         return reserved;
+    }
+
+    if (auto reserved = maxDeviations.TryReserve(lodCount); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 index = 0; index < lodCount; ++index) {
+        const float deviation = reader.ReadF32LE();
+        if (!math::IsFinite(deviation) || deviation < 0.0f) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        (void)maxDeviations.TryPushBack(deviation);
     }
 
     for (uint32 index = 0; index < lodCount; ++index) {
@@ -587,19 +631,6 @@ MeshColorFormat StaticMeshColorFormat(const TargetProfile& profile) noexcept {
 
 bool StaticMeshProfileHasDevice(const TargetProfile& profile) noexcept {
     return !profile.graphicsBackends.IsEmpty();
-}
-
-void StaticMeshAutoScreenSizes(Span<float> out) noexcept {
-    float power = 1.0f;
-    for (usize index = 0; index < out.Size(); ++index) {
-        if (index == 0) {
-            out[index] = StaticMeshLod0ScreenSize;
-            continue;
-        }
-
-        power *= StaticMeshAutoLodPowerBase;
-        out[index] = power > out[index - 1] ? out[index - 1] / 2.0f : power;
-    }
 }
 
 Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept {
@@ -740,7 +771,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         for (const LodInput& input : inputs) {
             Array<MeshBuildSectionInfo> build(allocator);
             Array<MeshSectionInfo> pack(allocator);
-            if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sourceLod,
+            if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sectionLod,
                                                         InputData(mesh, input).polygonGroupCount,
                                                         build, pack);
                 !chosen) {
@@ -800,9 +831,12 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             for (const LodInput& input : inputs) {
                 MeshSource source(allocator);
                 MeshDiagnostic failure;
-                if (auto loaded =
-                        source.Load(InputData(mesh, input), *context.bulkSource, *names, &failure);
-                    !loaded) {
+                // 앞 LOD를 줄이는 LOD는 원본을 읽지 않는다.
+                auto loaded = input.reduceFrom != MeshNoIndex
+                                  ? Result<void>::Success()
+                                  : source.Load(InputData(mesh, input), *context.bulkSource, *names,
+                                                &failure);
+                if (!loaded) {
                     return CookFail(context, AssetDiagnosticCode::InvalidSource, loaded.Error(),
                                     input.sourceLod);
                 }
@@ -825,10 +859,19 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
         }
 
+        // 뒤 LOD가 줄일 빌드 결과다(그 밖은 빈 결과). 정점 순서를 바꾸기 전 것이라 굽기 LOD와
+        // 같은 결과가 나온다.
+        Array<StaticMeshBuildResult> bases(allocator);
+        if (auto reserved = bases.TryReserve(inputs.Size()); !reserved) {
+            return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
+        }
+
         for (usize index = 0; index < inputs.Size(); ++index) {
-            StaticMeshBuildInput build;
+            const uint32 reduceFrom = inputs[index].reduceFrom;
+            mesh_cook::LodBuildArgs build;
+            build.input = &inputs[index];
             build.source = &sources[index];
-            build.settings = inputs[index].build;
+            build.base = reduceFrom != MeshNoIndex ? &bases[reduceFrom] : nullptr;
             build.slotNames = slots.View();
             build.sectionInfo = buildSections[index].View();
             build.scratch = &allocator;
@@ -841,7 +884,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             StaticMeshBuildResult built(allocator);
             MeshDiagnostic failure;
             ++builds_;
-            if (auto done = BuildStaticMeshLod(build, built, &failure); !done) {
+            if (auto done = mesh_cook::BuildLodInput(build, built, &failure); !done) {
                 return CookFail(context, failure.code, done.Error(), index);
             }
 
@@ -853,7 +896,21 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
                 }
             }
 
+            StaticMeshBuildResult base(allocator);
+            if (mesh_cook::IsReductionBase(inputs.View(), index)) {
+                if (auto copied = ReduceStaticMeshLod(built, MeshReductionSettings{}, base);
+                    !copied) {
+                    return CookFail(context, AssetDiagnosticCode::None, copied.Error());
+                }
+            }
+
+            (void)bases.TryPushBack(Move(base));
+            if (auto ordered = OptimizeStaticMeshOrder(built, allocator); !ordered) {
+                return CookFail(context, AssetDiagnosticCode::None, ordered.Error());
+            }
+
             CookedLod lod(allocator);
+            lod.maxDeviation = built.maxDeviation;
             if (auto packed =
                     PackStaticMeshLod(built, inputs[index].build, packSections[index].View(), color,
                                       lod.bytes, lod.lod);
@@ -954,8 +1011,13 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             return CookFail(context, AssetDiagnosticCode::None, sized.Error());
         }
 
-        if (auto written = WriteStaticMeshNuggetHeader(shape, builtMesh.warnings.View(),
-                                                       physicsSizes, builtHeader);
+        Array<float> deviations(allocator);
+        if (auto listed = DeviationsOf(builtMesh, deviations); !listed) {
+            return CookFail(context, AssetDiagnosticCode::None, listed.Error());
+        }
+
+        if (auto written = WriteStaticMeshNuggetHeader(
+                shape, deviations.View(), builtMesh.warnings.View(), physicsSizes, builtHeader);
             !written) {
             return CookFail(context, AssetDiagnosticCode::None, written.Error());
         }
@@ -1037,7 +1099,14 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     float screenSizes[StaticMeshMaxLods] = {};
     const Span<float> screens(screenSizes, cooked.lods.Size());
     if (autoScreen) {
-        StaticMeshAutoScreenSizes(screens);
+        StaticMeshLodScreenError errors[StaticMeshMaxLods] = {};
+        for (usize index = 0; index < cooked.lods.Size(); ++index) {
+            errors[index].maxDeviation = cooked.lods[index].maxDeviation;
+            errors[index].pixelError = inputs[index].reduction.pixelError;
+        }
+
+        StaticMeshAutoScreenSizes(Span<const StaticMeshLodScreenError>(errors, cooked.lods.Size()),
+                                  cooked.sphereRadius, screens);
     } else {
         for (usize index = 0; index < cooked.lods.Size(); ++index) {
             screens[index] = inputs[index].screenSize;

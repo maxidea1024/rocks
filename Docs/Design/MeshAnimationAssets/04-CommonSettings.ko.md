@@ -20,9 +20,11 @@ UE `DistanceFieldReplacementMesh`(:3024)는 객체 참조라 빌드 설정 struc
 
 ### 4.2 축소 설정 `MeshReductionSettings`
 
-필드는 UE `FMeshReductionSettings`(MeshReductionSettings.h:40-110)와 같은 이름 집합을 갖는다: `percentTriangles`, `maxTriangles`, `percentVertices`, `maxVertices`, `maxDeviation`, `pixelError`, `weldingThreshold`, `hardAngleThreshold`, `baseLod`, 중요도 넷(`silhouetteImportance`·`textureImportance`·`shadingImportance`·`vertexColorImportance`), `recalculateNormals`, `generateUniqueLightmapUVs`, `keepSymmetry`, `visibilityAided`, `cullOccluded`, `terminationCriterion`, `visibilityAggressiveness`. 전부 **보존**이다. 축소기는 후속 단계다.
+필드는 UE `FMeshReductionSettings`(MeshReductionSettings.h:40-110)와 같은 이름 집합을 갖는다: `percentTriangles`, `maxTriangles`, `percentVertices`, `maxVertices`, `maxDeviation`, `pixelError`, `weldingThreshold`, `hardAngleThreshold`, `baseLod`, 중요도 넷(`silhouetteImportance`·`textureImportance`·`shadingImportance`·`vertexColorImportance`), `recalculateNormals`, `generateUniqueLightmapUVs`, `keepSymmetry`, `visibilityAided`, `cullOccluded`, `terminationCriterion`, `visibilityAggressiveness`.
 
-생성 LOD 판정: UE는 `!IsMeshDescriptionValid(i) || IsReductionActive(i)`다(E/Private/StaticMesh.cpp:9772-9773). UE의 "축소 활성"은 축소 모듈이 있어야 하고, LOD 그룹이 덮어쓴 설정과 캐시된 정점·삼각형 수로 판정한다(StaticMesh.cpp:3532-3550). Rocks는 UE 기본 축소기의 판정식을 그대로 쓴다(5.5.1절 5·6 — LOD 그룹 덮어쓰기는 메시 LOD 그룹 표가 생길 때). 축소기가 없는 동안 생성 LOD는 임포터가 준 결과 메시(`bakedSource`, 5.1절)가 있으면 그것을, 없고 원본이 있으면 원본을 축소 없이 빌드하고 `UnsupportedSetting` 경고를 낸다. 둘 다 없으면 그 LOD를 뺀다(5.5.2절 5).
+정적 메시 쿠킹은 이 가운데 UE 기본 축소기가 읽는 것을 쓴다(5.7절): `percentTriangles`·`maxTriangles`·`percentVertices`·`maxVertices`·`terminationCriterion`·`weldingThreshold`·`baseLod`, 그리고 자동 화면 크기의 `pixelError`. 나머지는 UE에서도 Simplygon 같은 다른 축소기만 읽으므로 **보존**만 한다. 스킨 메시는 아직 모두 보존이다.
+
+생성 LOD 판정: UE는 `!IsMeshDescriptionValid(i) || IsReductionActive(i)`다(E/Private/StaticMesh.cpp:9772-9773). UE의 "축소 활성"은 축소 모듈이 있어야 하고, LOD 그룹이 덮어쓴 설정과 캐시된 정점·삼각형 수로 판정한다(StaticMesh.cpp:3532-3550). Rocks는 UE 기본 축소기의 판정식을 그대로 쓴다(5.5.1절 5·6 — LOD 그룹 덮어쓰기는 메시 LOD 그룹 표가 생길 때). 생성 LOD는 임포터가 준 결과 메시(`bakedSource`, 5.1절)가 있으면 그것을 쓴다. 없으면 정적 메시는 기준 LOD를 줄여 만든다(5.7절). 스킨 메시는 축소기가 생길 때까지 원본을 축소 없이 빌드하고 `UnsupportedSetting` 경고를 내며, 원본도 없으면 그 LOD를 뺀다(6.7절).
 
 ### 4.3 머티리얼 슬롯 `MeshMaterialSlot`
 

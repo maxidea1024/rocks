@@ -6,6 +6,7 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/StaticMeshNuggetHeader.h>
 #include <MeshTools/StaticMeshPacking.h>
+#include <MeshTools/StaticMeshScreenSizes.h>
 #include <Physics/PhysicsSettings.h>
 
 namespace rocks::config {
@@ -15,8 +16,9 @@ class ConfigContext;
 } // namespace rocks::config
 
 // 정적 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 5.5.2절 — MA2b2). StaticMesh의 쿠킹
-// 패키지를 만든다: LOD 입력 고르기(생성 LOD·baked 원본) → 너겟 조회(bucket mesh, SCC Record) →
-// 미적중이면 원본 로드·빌드(BuildStaticMeshLod)·패킹(PackStaticMeshLod)·물리 쿠킹 형상(convex·충돌
+// 패키지를 만든다: LOD 입력 고르기(생성 LOD·baked 원본·축소) → 너겟 조회(bucket mesh, SCC Record) →
+// 미적중이면 원본 로드·빌드(BuildStaticMeshLod)·축소(ReduceStaticMeshLod)·정점 순서
+// (OptimizeStaticMeshOrder)·패킹(PackStaticMeshLod)·물리 쿠킹 형상(convex·충돌
 // LOD 삼각형 — PhysicsModule 7.1.30절 PH6e3b)·Put → 거리장(bucket meshfield, 프로파일이나 메시가 켤
 // 때 — Docs/Design/Renderer 37.5a절)과 카드(bucket meshcards — 37.5e절) → renderData·
 // cookedCollision·distanceField·cards와 대상 프로파일 값 채우기 → 기본 처리기처럼 쿠킹 패키지
@@ -46,31 +48,27 @@ inline constexpr uint32 StaticMeshDistanceFieldSectionWarningSetting =
     NumericLimits<uint32>::Max() - 1;
 
 // 패킹·LOD 입력 규칙의 버전이다(텍스처 TextureBuildVersion과 같은 역할 — 바뀌면 올린다. 너겟 키에
-// 들어간다).
-inline constexpr uint32 StaticMeshBuildVersion = 1;
+// 들어간다). 2: LOD 축소와 정점 순서(Docs/Design/MeshAnimationAssets 5.7절).
+inline constexpr uint32 StaticMeshBuildVersion = 2;
 
 // 쿠킹 패키지 bulk 정렬의 하한이다(LOD 덩어리 시작 4 KiB — 텍스처 스트리밍 덩어리와 같은 렌더 요구,
 // TextureStreaming 4.9절). 프로파일 정렬이 더 크면 그것을 쓴다.
 inline constexpr uint32 StaticMeshStreamingBulkAlignment = 4096;
 
-// 자동 화면 크기의 LOD 0 값과 거듭제곱 밑이다(UE UE::StaticMesh::Private::Constants
-// LOD0ScreenSize·AutoComputeLODPowerBase — StaticMesh.cpp).
-inline constexpr float StaticMeshLod0ScreenSize = 2.0f;
-inline constexpr float StaticMeshAutoLodPowerBase = 0.75f;
-
 // 처리기 정체성이다(출력 배치 — 머리·renderData 채우기 — 가 바뀌면 버전 Guid를 바꾼다). 5: 섹션
 // disabled(Docs/Design/MeshEditor 5.6절). 6: 섹션 접선 다시 구하기(MeshEditor 8.6절). 7: 거리장
-// (Docs/Design/Renderer 37.5a절). 8: 카드(37.5e절).
+// (Docs/Design/Renderer 37.5a절). 8: 카드(37.5e절). 9: LOD 축소·정점 순서·축소 오차로 정한 화면
+// 크기(Docs/Design/MeshAnimationAssets 5.7절).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x0000000000000008ull}};
+    Guid{0x524f434b4d455356ull, 0x0000000000000009ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다). 5: 머리
 // 버전 5(섹션 disabled — Docs/Design/MeshEditor 5.6절). 6: 머리 버전 6(섹션 접선 다시 구하기 —
-// MeshEditor 8.6절).
+// MeshEditor 8.6절). 7: 머리 버전 7(축소 오차 — Docs/Design/MeshAnimationAssets 5.7절).
 inline constexpr NuggetProcessorId StaticMeshNuggetProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d45534eull, 0x0000000000000006ull}};
+    Guid{0x524f434b4d45534eull, 0x0000000000000007ull}};
 
 // 거리장 너겟 키 머리의 정체성이다(값의 뜻이 바뀌면 버전을 올린다).
 inline constexpr NuggetProcessorId StaticMeshDistanceFieldNuggetProcessorId{
@@ -95,14 +93,6 @@ ROCKS_MESHTOOLS_API MeshColorFormat StaticMeshColorFormat(const TargetProfile& p
 // 사용 예:
 //   if (!StaticMeshProfileHasDevice(profile)) { /* 서버 쿠킹 */ }
 ROCKS_MESHTOOLS_API bool StaticMeshProfileHasDevice(const TargetProfile& profile) noexcept;
-
-// 자동 LOD 화면 크기를 out에 채운다(UE ResolveSectionInfo — 축소기가 없어 MaxDeviation 0: LOD 0은
-// StaticMeshLod0ScreenSize, i는 0.75^i, 앞 LOD보다 크면 앞 값의 절반).
-//
-// 사용 예:
-//   float sizes[StaticMeshMaxLods] = {};
-//   StaticMeshAutoScreenSizes(Span<float>(sizes, lodCount));
-ROCKS_MESHTOOLS_API void StaticMeshAutoScreenSizes(Span<float> out) noexcept;
 
 // 정적 메시 쿠킹 처리기다(TypeIdOf<StaticMesh>()에 등록). 한 스레드에서 쓴다(쿠킹 실행기와 같다).
 // Cook 오류: StaticMesh가 아님 TypeMismatch, 원본 LOD 수가 StaticMeshMaxLods를 넘음 InvalidSetting

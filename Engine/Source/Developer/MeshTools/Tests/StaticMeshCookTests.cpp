@@ -33,9 +33,10 @@
 
 // 정적 메시 쿠킹 처리기 시험이다(Docs/Design/MeshAnimationAssets 5.5.2절): 쿠킹 패키지(EditorOnly
 // 없음·renderData 검증 통과·LOD 덩어리 bulk의 index·자동 화면 크기·대상 프로파일 값), 서버 프로파일
-// (stream 없음, 섹션·bounds 남음), GL 색 형식, LOD 입력(원본 없는 LOD 빼기·경고·번호 당기기, 축소
-// 활성 원본 빌드·경고, baked 원본), 실패(LOD 없음·LOD 수 초과·타입)와 에디터 객체 되돌리기, 너겟
-// (미적중 → Put → 적중·verify·손상 적중 미적중), 너겟 머리 왕복·손상, 자동 화면 크기, 처리기 등록.
+// (stream 없음, 섹션·bounds 남음), GL 색 형식, LOD 입력(원본 없는 LOD는 기준 LOD에서 만들기, 만들
+// 수 없는 LOD 빼기·경고·번호 당기기, baked 원본), 실패(LOD 없음·LOD 수 초과·타입)와 에디터 객체
+// 되돌리기, 너겟 (미적중 → Put → 적중·verify·손상 적중 미적중), 너겟 머리 왕복·손상, 자동 화면
+// 크기, 처리기 등록.
 using namespace rocks;
 namespace static_mesh_cook_tests_file {
 
@@ -254,13 +255,34 @@ TEST(StaticMeshCook_LodInputs) {
     Loaded loaded;
     const StaticMesh* mesh = CookAndLoad(scene, processor, out, loaded);
     REQUIRE(mesh != nullptr);
-    CHECK(mesh->renderData.lods.Size() == 2 && processor.Builds() == 2);
-    CHECK(CountWarnings(out, AssetDiagnosticCode::UnsupportedSetting) == 2);
-    // 원본 LOD 2 → 쿠킹 LOD 1, 범위 밖 5 → 마지막.
-    CHECK(mesh->minLod.defaultValue == 1 && mesh->lodForCollision == 1);
-    // 자동 화면 크기: 2.0, 0.75.
-    CHECK(mesh->renderData.lods[1].screenSize == 0.75f);
+    // LOD 1은 LOD 0의 사본이고, LOD 2는 LOD 0을 줄이려 하지만 삼각형 둘이 최소 수보다 적어
+    // 사본이다.
+    CHECK(mesh->renderData.lods.Size() == 3 && processor.Builds() == 3);
+    CHECK(CountWarnings(out, AssetDiagnosticCode::UnsupportedSetting) == 0);
+    CHECK(mesh->renderData.lods[1].vertexCount == 4 && mesh->renderData.lods[2].vertexCount == 4);
+    // 범위 밖 5 → 마지막.
+    CHECK(mesh->minLod.defaultValue == 2 && mesh->lodForCollision == 2);
+    // 자동 화면 크기: 2.0, 0.75, 0.5625.
+    CHECK(mesh->renderData.lods[1].screenSize == 0.75f &&
+          mesh->renderData.lods[2].screenSize == 0.5625f);
     CHECK(scene.EditorUntouched(2, 5));
+
+    // LOD 0에 원본이 없으면 LOD 0과 그것을 줄일 LOD 1을 뺀다. 원본 LOD 2가 쿠킹 LOD 0이다.
+    CookScene dropped;
+    REQUIRE(dropped.ready);
+    REQUIRE(dropped.Make(7, 3));
+    REQUIRE(dropped.Edit([](StaticMesh& value) noexcept {
+        value.sourceLods[0].hasSource = false;
+        value.sourceLods[1].hasSource = false;
+        value.minLod.defaultValue = 2;
+        return true;
+    }));
+    CookOut droppedOut(dropped.allocator);
+    Loaded droppedLoaded;
+    const StaticMesh* droppedMesh = CookAndLoad(dropped, processor, droppedOut, droppedLoaded);
+    REQUIRE(droppedMesh != nullptr);
+    CHECK(droppedMesh->renderData.lods.Size() == 1 && droppedMesh->minLod.defaultValue == 0);
+    CHECK(CountWarnings(droppedOut, AssetDiagnosticCode::UnsupportedSetting) == 2);
 
     // baked: 생성 LOD에 baked가 있으면 그것을 쓴다(크기 1 — 원본 buildScale을 무시).
     CookScene baked;
@@ -355,6 +377,10 @@ constexpr uint16 HeaderSlotB = 7;
 constexpr usize HeaderSlotTailBytes = 4 + 2 * 2;
 constexpr usize HeaderPhysicsTailBytes = 4 + 2 * 8 + 8 + 1 + HeaderSlotTailBytes;
 constexpr usize HeaderConvexCountHighByte = 3;
+// LOD 하나의 축소 오차와 그 부호 bit가 있는 byte 자리다(고정부 — 버전·LOD 수·bounds 7 double·경고
+// 수 — 와 경고 하나 뒤).
+constexpr float HeaderDeviation = 1.5f;
+constexpr usize HeaderDeviationSignByte = 4 + 4 + 7 * 8 + 4 + 8 + 3;
 // 슬롯 수 칸을 상한(StaticMeshNuggetMaxTriangleSlots) 너머로 바꾸는 값이다.
 constexpr uint8 HeaderSlotCountBeyond = StaticMeshNuggetMaxTriangleSlots + 1;
 
@@ -384,13 +410,24 @@ TEST(StaticMeshCook_NuggetHeader) {
     REQUIRE(physics.triangleSlots.TryPushBack(HeaderSlotA));
     REQUIRE(physics.triangleSlots.TryPushBack(HeaderSlotB));
     Array<uint8> header(allocator);
-    REQUIRE(
-        WriteStaticMeshNuggetHeader(data, Span<const MeshCookWarning>(warnings), physics, header));
+    const float deviations[1] = {HeaderDeviation};
+    REQUIRE(WriteStaticMeshNuggetHeader(data, Span<const float>(deviations),
+                                        Span<const MeshCookWarning>(warnings), physics, header));
+    // 오차 수는 LOD 수와 같아야 한다.
+    CHECK(WriteStaticMeshNuggetHeader(data, {}, Span<const MeshCookWarning>(warnings), physics,
+                                      header)
+              .Error() == ErrorCode::InvalidArgument);
+    REQUIRE(WriteStaticMeshNuggetHeader(data, Span<const float>(deviations),
+                                        Span<const MeshCookWarning>(warnings), physics, header));
     StaticMeshRenderData read(allocator);
+    Array<float> readDeviations(allocator);
     Array<MeshCookWarning> readWarnings(allocator);
     StaticMeshNuggetPhysics readPhysics(allocator);
-    REQUIRE(ReadStaticMeshNuggetHeader(header.View(), read, readWarnings, readPhysics));
+    REQUIRE(
+        ReadStaticMeshNuggetHeader(header.View(), read, readDeviations, readWarnings, readPhysics));
     REQUIRE(read.lods.Size() == 1 && readWarnings.Size() == 1);
+    REQUIRE(readDeviations.Size() == 1);
+    CHECK(readDeviations[0] == HeaderDeviation);
     REQUIRE(readPhysics.convexBytes.Size() == 2);
     CHECK(readPhysics.convexBytes[0] == HeaderConvexBytes && readPhysics.convexBytes[1] == 0 &&
           readPhysics.triangleBytes == HeaderTriangleBytes && readPhysics.trianglesExpected);
@@ -417,13 +454,15 @@ TEST(StaticMeshCook_NuggetHeader) {
         edited.recomputeTangent = tangent.recompute;
         edited.recomputeTangentsVertexMaskChannel = tangent.channel;
         Array<uint8> bytes(allocator);
-        REQUIRE(WriteStaticMeshNuggetHeader(data, Span<const MeshCookWarning>(warnings), physics,
-                                            bytes));
+        REQUIRE(WriteStaticMeshNuggetHeader(data, Span<const float>(deviations),
+                                            Span<const MeshCookWarning>(warnings), physics, bytes));
         CHECK(bytes.Size() == header.Size());
         StaticMeshRenderData out(allocator);
+        Array<float> outDeviations(allocator);
         Array<MeshCookWarning> outWarnings(allocator);
         StaticMeshNuggetPhysics outPhysics(allocator);
-        REQUIRE(ReadStaticMeshNuggetHeader(bytes.View(), out, outWarnings, outPhysics));
+        REQUIRE(
+            ReadStaticMeshNuggetHeader(bytes.View(), out, outDeviations, outWarnings, outPhysics));
         const MeshRenderSection& back = out.lods[0].sections[0];
         CHECK(back.recomputeTangent == tangent.recompute &&
               back.recomputeTangentsVertexMaskChannel == tangent.channel);
@@ -436,14 +475,18 @@ TEST(StaticMeshCook_NuggetHeader) {
         CHECK(broken.TryAppend(header.View()));
         mutate(broken);
         StaticMeshRenderData out(allocator);
+        Array<float> outDeviations(allocator);
         Array<MeshCookWarning> outWarnings(allocator);
         StaticMeshNuggetPhysics outPhysics(allocator);
-        return ReadStaticMeshNuggetHeader(broken.View(), out, outWarnings, outPhysics).Error() ==
-               ErrorCode::CorruptData;
+        return ReadStaticMeshNuggetHeader(broken.View(), out, outDeviations, outWarnings,
+                                          outPhysics)
+                   .Error() == ErrorCode::CorruptData;
     };
     CHECK(rejects([](Array<uint8>& b) noexcept { b[0] = 9; }));
     CHECK(rejects([](Array<uint8>& b) noexcept { b[0] = 1; }));
     CHECK(rejects([](Array<uint8>& b) noexcept { b[4] = 9; }));
+    // 축소 오차가 음수다.
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[HeaderDeviationSignByte] |= 0x80; }));
     CHECK(rejects([](Array<uint8>& b) noexcept { (void)b.TryPushBack(0); }));
     CHECK(rejects([](Array<uint8>& b) noexcept { (void)b.TryPopBack(); }));
     CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderPhysicsTailBytes - 1] = 5; }));
@@ -462,6 +505,14 @@ TEST(StaticMeshCook_HelpersAndRegistration) {
     float sizes[4] = {};
     StaticMeshAutoScreenSizes(Span<float>(sizes, 4));
     CHECK(sizes[0] == 2.0f && sizes[1] == 0.75f && sizes[2] == 0.5625f && sizes[3] == 0.421875f);
+    // 줄인 LOD: 오차 1cm를 8픽셀까지 허용하면 120cm 앞이고, 반지름만큼 더 물러난다.
+    const StaticMeshLodScreenError errors[] = {{}, {1.0f, 8.0f}, {4.0f, 8.0f}, {0.0f, 8.0f}};
+    StaticMeshAutoScreenSizes(Span<const StaticMeshLodScreenError>(errors), 60.0,
+                              Span<float>(sizes, 4));
+    CHECK(sizes[0] == 2.0f && math::Abs(sizes[1] - 0.5925926f) < 1.0e-5f &&
+          math::Abs(sizes[2] - 0.1975309f) < 1.0e-5f);
+    // 앞 LOD보다 크면 앞 값의 절반이다.
+    CHECK(sizes[3] == sizes[2] / 2.0f);
     CookScene scene;
     REQUIRE(scene.ready);
     CHECK(StaticMeshProfileHasDevice(scene.profile) &&
@@ -693,7 +744,8 @@ TEST(StaticMeshCook_PhysicsShapes) {
     head.id = NuggetSccValueId(0, 0);
     StaticMeshRenderData shape(scene.allocator);
     StaticMeshNuggetPhysics none(scene.allocator);
-    REQUIRE(WriteStaticMeshNuggetHeader(shape, Span<const MeshCookWarning>(), none, head.bytes));
+    REQUIRE(
+        WriteStaticMeshNuggetHeader(shape, {}, Span<const MeshCookWarning>(), none, head.bytes));
     head.bytes[0] = 1;
     REQUIRE(old.TryPushBack(Move(head)));
     REQUIRE(nuggets.Replace(key, scene.asset, old));

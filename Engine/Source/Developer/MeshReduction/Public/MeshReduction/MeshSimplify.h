@@ -50,6 +50,10 @@ struct MeshSimplifyInput {
     MeshSimplifyMode mode = MeshSimplifyMode::KeepSeams;
     // 열린 경계(삼각형 하나만 쓰는 모서리)의 정점을 모두 잠근다.
     bool lockBorders = false;
+    // 목표에 못 미치면 떨어져 있는 작은 조각(잎사귀 카드 따위)을 통째로 없앤다. 조각이 작을수록
+    // 먼저 없어진다. 거짓이면 모서리를 접어서만 줄이므로 정점이 잠겼거나 경계로만 된 조각은 남는다.
+    // IgnoreTopology는 이 값을 보지 않는다.
+    bool removeSmallParts = false;
 };
 
 struct MeshSimplifyResult {

@@ -336,4 +336,45 @@ TEST(MeshSimplify_RejectsBadInput) {
     CHECK(rejected(good));
 }
 
+// 떨어진 사각형 카드 100개다. 경계를 잠그면 접을 모서리가 없어 모두 남는다. removeSmallParts가
+// 참이면 작은 카드부터 통째로 없어진다.
+TEST(MeshSimplify_RemovesSmallParts) {
+    constexpr uint32 Parts = 100;
+    constexpr uint32 Target = 80;
+    constexpr uint32 Corners[6] = {0, 1, 2, 2, 1, 3};
+    Vec3 positions[Parts * 4];
+    uint32 indices[Parts * 6] = {};
+    const auto run = [&](bool removes) noexcept {
+        for (uint32 part = 0; part < Parts; ++part) {
+            const float at = static_cast<float>(part) * 200.0f;
+            const float size = 1.0f + static_cast<float>(part);
+            const uint32 first = part * 4;
+            positions[first] = Vec3(at, 0.0f, 0.0f);
+            positions[first + 1] = Vec3(at + size, 0.0f, 0.0f);
+            positions[first + 2] = Vec3(at, size, 0.0f);
+            positions[first + 3] = Vec3(at + size, size, 0.0f);
+            for (uint32 corner = 0; corner < 6; ++corner) {
+                indices[part * 6 + corner] = first + Corners[corner];
+            }
+        }
+
+        MeshSimplifyInput input;
+        input.positions = Span<Vec3>(positions, Parts * 4);
+        input.indices = Span<uint32>(indices, Parts * 6);
+        input.targetTriangles = Target;
+        input.lockBorders = true;
+        input.removeSmallParts = removes;
+        auto reduced = SimplifyMesh(input);
+        CHECK(reduced);
+        return reduced ? reduced.Value().triangleCount : 0u;
+    };
+    CHECK(run(false) == Parts * 2);
+    const uint32 kept = run(true);
+    CHECK(kept <= Target && kept > 0 && kept % 2 == 0);
+    // 남은 것은 가장 큰 카드들이다.
+    for (uint32 index = 0; index < kept * 3; ++index) {
+        CHECK(indices[index] / 4 >= Parts - kept / 2);
+    }
+}
+
 } // namespace mesh_simplify_tests_file

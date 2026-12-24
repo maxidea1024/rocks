@@ -114,6 +114,7 @@ void RunSimplify(void* context) noexcept {
         unsigned int options = meshopt_SimplifyErrorAbsolute;
         options |= input.lockBorders ? meshopt_SimplifyLockBorder : 0u;
         options |= input.mode == MeshSimplifyMode::CrossSeams ? meshopt_SimplifyPermissive : 0u;
+        options |= input.removeSmallParts ? meshopt_SimplifyPrune : 0u;
         count = meshopt_simplifyWithUpdate(input.indices.Data(), input.indices.Size(), positions,
                                            input.positions.Size(), sizeof(Vec3),
                                            attributeCount != 0 ? input.attributes.Data() : nullptr,
