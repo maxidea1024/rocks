@@ -218,6 +218,45 @@ TEST(AbilityCueCook_RefusesATagTwoCuesShare) {
     CHECK(rig.Cook(&rig.index) && rig.Wrote() && logs.Took(0));
 }
 
+// 에디터에서 실행할 때는 겹쳐도 쿠킹한다. 그 결과를 겹침을 막는 쿠킹이 다시 쓰지 않는다.
+TEST(AbilityCueCook_AnEditorRunAllowsASharedTag) {
+    CueScene scene;
+    AbilityLogs logs;
+    const ObjectHandle cues[] = {scene.Cue("Team"), scene.Cue("Team")};
+    CueCookRig rig(scene);
+    REQUIRE(rig.ready && rig.Index(cues));
+    const ContentHash strict = rig.Key(0);
+    rig.processor.SetAllowsSharedTags(true);
+    CHECK(rig.Key(0) != strict);
+    CHECK(rig.Cook(&rig.index) && rig.Wrote() && logs.Took(0));
+    CHECK(rig.failure.code == AssetDiagnosticCode::None);
+
+    // 겹친 것이 없으면 두 쿠킹의 키가 같다.
+    scene.EditCue(cues[1]).tag = scene.Tag("Ability.Dash");
+    REQUIRE(rig.Index(cues));
+    const ContentHash alone = rig.Key(0);
+    rig.processor.SetAllowsSharedTags(false);
+    CHECK(rig.Key(0) == alone);
+}
+
+// 색인이 아는 태그가 에셋의 것과 다르면 겹침을 볼 수 없으므로 멈춘다.
+TEST(AbilityCueCook_NeedsTheTagInTheIndex) {
+    CueScene scene;
+    AbilityLogs logs;
+    const ObjectHandle cues[] = {scene.Cue({})};
+    CueCookRig rig(scene);
+    REQUIRE(rig.ready && rig.Index(cues));
+    scene.EditCue(cues[0]).tag = scene.Tag("Team");
+    CHECK(rig.Cook(&rig.index).Error() == ErrorCode::CorruptData && !rig.Wrote());
+    CHECK(rig.failure.error == ErrorCode::CorruptData &&
+          logs.Took(1, 0, "/Game/Cues/First: the asset index does not know its tag Team"));
+    REQUIRE(rig.Index(cues));
+    scene.EditCue(cues[0]).tag = scene.Tag("Ability.Dash");
+    CHECK(rig.Cook(&rig.index).Error() == ErrorCode::CorruptData && logs.Took(1));
+    REQUIRE(rig.Index(cues));
+    CHECK(rig.Cook(&rig.index) && rig.Wrote() && logs.Took(0));
+}
+
 TEST(AbilityCueCook_NeedsATagDictionaryAndACue) {
     CueScene scene;
     AbilityLogs logs;

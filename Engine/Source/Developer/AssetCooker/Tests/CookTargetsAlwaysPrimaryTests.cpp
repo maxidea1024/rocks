@@ -119,11 +119,12 @@ TEST(CookPrimaryAssetJudge_AlwaysPrimaryTypes) {
     CHECK(judge.Initialize(scene.layout, env.types, scene.settings, nullptr, &profile).Error() ==
           ErrorCode::InvalidArgument);
     REQUIRE(judge.Initialize(scene.layout, env.types, scene.settings, &table, &profile));
-    const uint64 all[] = {CueId, HeavyCueId, SoundId, LooseId};
+    // 판정기는 neverCook을 보지 않는다. 쿠킹하지 않는 연출도 에디터에서는 보인다.
+    const uint64 all[] = {CueId, HeavyCueId, SoundId, LooseId, HiddenCueId};
     for (const uint64 id : all) {
         auto entry = scene.index.FindById(FixedId(id));
         REQUIRE(entry);
-        const bool isCue = id == CueId || id == HeavyCueId;
+        const bool isCue = id != SoundId && id != LooseId;
         auto judged = judge.Judge(*entry.Value());
         CHECK(judged && judged.Value() == isCue);
         auto once = IsCookPrimaryAsset(env.allocator, scene.layout, env.types, scene.settings,

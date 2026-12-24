@@ -433,7 +433,7 @@ enum class AssetDiagnosticCode : uint16 {
     // 낼 수 없는 연출이다(이유는 로그). 게임도 그 연출을 읽지 않는다.
     InvalidAbilityCue,
     // 같은 태그를 맡은 연출 에셋이 또 있다(Docs/Design/Abilities 8.5절 — 오류). related는 그
-    // 에셋이다. 둘 다 이 진단을 받는다.
+    // 에셋이다. 쿠킹하는 쪽마다 이 진단을 받는다.
     DuplicateAbilityCueTag
 };
 

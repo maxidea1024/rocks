@@ -433,6 +433,9 @@ Result<void> HostRegisterProcessors(EditorAssetSourceHost::Impl& impl) noexcept 
 
     impl.product = Move(made.Value());
     impl.product->settings = impl.desc.settings;
+    // 에디터에서 실행할 때는 태그가 겹친 연출도 읽힌다. 게임이 겹친 것을 알린다
+    // (Docs/Design/Abilities 8.5절).
+    impl.product->abilityCue.SetAllowsSharedTags(true);
     if (auto registered = RegisterProductCookProcessors(impl.product.Get(), impl.processors);
         !registered) {
         return registered;

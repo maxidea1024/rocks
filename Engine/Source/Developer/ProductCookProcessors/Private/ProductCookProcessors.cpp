@@ -117,8 +117,8 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
-    // 배치가 없는 호스트에서는 능력, 능력 효과, 태그 효과 테이블, 능력 입력 표를 쿠킹하려 할 때
-    // 처리기가 이유를 남긴다.
+    // 배치가 없는 호스트에서는 능력, 능력 효과, 태그 효과 테이블, 능력 입력 표, 연출을 쿠킹하려 할
+    // 때 처리기가 이유를 남긴다.
     if (processors.layout != nullptr) {
         auto built = BuildCookTagDictionary(processors.formats.GetAllocator(), *processors.layout,
                                             processors.tags);

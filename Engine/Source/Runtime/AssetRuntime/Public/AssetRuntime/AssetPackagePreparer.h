@@ -101,8 +101,9 @@ public:
     // 색인에 없으면 NotFound, 할당 실패.
     virtual Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept = 0;
 
-    // 대표 타입이 type이거나 그 등록된 파생인 PrimaryAsset을 out에 AssetId 순으로 붙인다. 실패하면
-    // out은 그대로다. 오류: type이 0이면 InvalidArgument, 할당 실패, 타입 조회의 오류.
+    // 대표 타입이 type이거나 그 등록된 파생인 PrimaryAsset을 out에 AssetId 순으로 붙인다. 색인에
+    // 있는 것을 모두 보므로 쿠킹에서 빼는 에셋(neverCook 폴더, 대상에서 꺼진 플러그인)도 들 수
+    // 있다. 실패하면 out은 그대로다. 오류: type이 0이면 InvalidArgument, 할당 실패, 타입 조회의 오류.
     virtual Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept = 0;
 
 protected:

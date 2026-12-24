@@ -511,7 +511,8 @@ public:
 
     // 대표 타입이 type이거나 그 등록된 파생인 PrimaryAsset을 모두 out에 AssetId 순으로 붙인다(UE
     // UAssetManager::GetPrimaryAssetIdList). 로드하지 않는다. 쿠킹한 게임은 매니페스트를, 준비자가
-    // 있으면 색인을 본다. 언어별 판도 PrimaryAsset이면 따로 나온다(SourceAssetOf로 가른다).
+    // 있으면 색인을 본다. 색인에는 쿠킹에서 빼는 에셋(neverCook 폴더 등)도 있어 에디터의 목록이 더
+    // 클 수 있다. 언어별 판도 PrimaryAsset이면 따로 나온다(SourceAssetOf로 가른다).
     // 실패하면 out은 그대로다.
     //
     // 예:

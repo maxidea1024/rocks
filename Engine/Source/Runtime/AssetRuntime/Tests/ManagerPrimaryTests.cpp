@@ -1,5 +1,6 @@
 #include "ManagerTestSupport.h"
 
+#include <AssetRuntime/Package.generated.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Localization/CultureTag.h>
 #include <TestSupport/NFailAllocator.h>
@@ -197,6 +198,11 @@ TEST(AssetManager_ListPrimaryAssets) {
     REQUIRE(rig.manager->ListPrimaryAssets(TypeId{Guid{0x404, 0x404}}, found));
     CHECK(SameAssets(found, expected));
     CHECK(rig.manager->ListPrimaryAssets(TypeId{}, found).Error() == ErrorCode::InvalidArgument);
+    // 기반 타입으로 물으면 파생도 준다.
+    Array<AssetId> derived(env.allocator);
+    REQUIRE(rig.manager->ListPrimaryAssets(TypeIdOf<Asset>(), derived));
+    const uint64 both[] = {1, 3};
+    CHECK(SameAssets(derived, both));
     CHECK(!rig.IsLoaded(1));
 
     test::NFailAllocator failing(env.allocator);

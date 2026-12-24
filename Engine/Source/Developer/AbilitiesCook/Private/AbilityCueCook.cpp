@@ -29,6 +29,12 @@ StringView CueTagOf(const AssetIndexEntry& entry) noexcept {
     return {};
 }
 
+// 색인이 아는 태그가 tag인지다.
+bool HasCueTag(const AssetIndexEntry& entry, const Guid& tag) noexcept {
+    const auto written = AssetId::TryParse(CueTagOf(entry));
+    return written && written.Value().value == tag;
+}
+
 // entry와 같은 태그를 맡은 다른 연출 에셋을 AssetId 순으로 out에 붙인다. 오류: 할당 실패.
 Result<void> FindSameCueTag(const AssetIndexEntry& entry, const AssetIndex& index,
                             Array<const AssetIndexEntry*>& out) noexcept {
@@ -92,6 +98,10 @@ Result<bool> AbilityCueCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
         writer.WriteGuid(other->id.value);
     }
 
+    if (!others.IsEmpty()) {
+        writer.WriteBool(allowsSharedTags_);
+    }
+
     return Result<bool>::Success(true);
 }
 
@@ -129,12 +139,21 @@ Result<void> AbilityCueCookProcessor::Cook(CookContext& context) const noexcept 
 
     // 색인이 없는 호스트에서는 다른 에셋을 볼 수 없다.
     if (context.index != nullptr) {
+        const Guid tag = dictionary_->IdOf(made.Value()->tag);
+        if (!HasCueTag(*context.entry, tag)) {
+            Log::Error(LogAbilitiesCook,
+                       "{Path}: the asset index does not know its tag {Tag}, so cues that share it "
+                       "cannot be found. Save the asset again",
+                       AbilityCookPath(context), dictionary_->Name(made.Value()->tag));
+            return AbilityCookFail(context, AssetDiagnosticCode::None, ErrorCode::CorruptData);
+        }
+
         Array<const AssetIndexEntry*> others(*context.allocator);
         if (auto found = FindSameCueTag(*context.entry, *context.index, others); !found) {
             return AbilityCookFail(context, AssetDiagnosticCode::None, found.Error());
         }
 
-        if (!others.IsEmpty()) {
+        if (!others.IsEmpty() && !allowsSharedTags_) {
             for (const AssetIndexEntry* const other : others) {
                 Log::Error(LogAbilitiesCook,
                            "{Path}: {Other} answers to the same tag {Tag}; only one cue can",
