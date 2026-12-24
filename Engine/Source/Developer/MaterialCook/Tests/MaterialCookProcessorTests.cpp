@@ -400,6 +400,57 @@ TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
     }
 }
 
+// Polyte를 켠 대상만 정적 메시 머티리얼의 Record에 Polyte 입력이 들어간다(Polyte 6.2.3절).
+TEST(MaterialCook_PolyteProfileAddsTheVertexInput) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const uint64 polyte = shader::ShaderTypeNameHash(material::PolyteVertexInputName);
+    const auto cooked = [&](bool& hasPolyte, usize& inputs) noexcept {
+        // 같은 키로 두 번 넣지 않게 표를 따로 둔다.
+        MaterialShaderBundleTable table(scene.env.allocator);
+        CookOut out(scene.env.allocator);
+        if (!scene.Cook(out, nullptr, false, &table)) {
+            return false;
+        }
+
+        const MaterialShaderBundleRecord* record = table.Find(
+            asset_test::FixedId(MaterialIdValue), ContentHasher::Hash(Span<const uint8>()));
+        if (record == nullptr) {
+            return false;
+        }
+
+        hasPolyte = false;
+        inputs = record->vertexInputTypes.Size();
+        for (const uint64 id : record->vertexInputTypes) {
+            hasPolyte = hasPolyte || id == polyte;
+        }
+
+        return true;
+    };
+    bool hasPolyte = false;
+    usize inputs = 0;
+
+    // 정적 메시에 쓰지 않는 머티리얼에는 켜도 더하지 않는다.
+    scene.profile.polyte = true;
+    REQUIRE(cooked(hasPolyte, inputs));
+    CHECK(!hasPolyte);
+    const usize declared = inputs;
+
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            auto name = scene.env.source->Names()->TryIntern(material::StaticMeshVertexInputName);
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
+    REQUIRE(cooked(hasPolyte, inputs));
+    CHECK(hasPolyte);
+    CHECK(inputs == declared + 2);
+
+    scene.profile.polyte = false;
+    REQUIRE(cooked(hasPolyte, inputs));
+    CHECK(!hasPolyte);
+    CHECK(inputs == declared + 1);
+}
+
 // static 변형 인스턴스는 루트 그래프를 자기 static 값으로 번역해 staticPermutation·자기 Record를
 // 쓴다(12.9절 MS6b2). 변형이 아닌 자식은 빈 Record, 루트 기본값으로 되돌린 자식·루트 그래프에 없는
 // static 키·StaticEnum만인 변형은 자기 집합이 루트와 같은 집합 id다. trait·사용 대상 변형은

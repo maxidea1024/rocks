@@ -1,20 +1,11 @@
-// 보이는 cluster와 그 인스턴스를 읽는 함수다(Docs/Design/Polyte 5.4.2절과 6.3절). polyteScene, polyteSections,
+// 보이는 cluster의 인스턴스를 읽는 함수다(Docs/Design/Polyte 5.4.2절과 6.3절). polyteScene, polyteSections,
 // polyteVisibleRead를 선언하는 파라미터 묶음을 먼저 include한다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Polyte/PolyteDrawCluster.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
-#include "/Engine/Shared/PolyteCullLayout.h"
 #include "/Engine/Shared/PolyteVisibilityLayout.h"
-
-// 보이는 cluster 하나다.
-struct PolyteDrawCluster {
-    // GPU Scene 행, culling 후보의 플래그, view 번호다.
-    uint row;
-    uint flags;
-    uint view;
-    uint place;
-};
 
 // local → translated world → clip이다. 큰 좌표는 상위끼리 먼저 뺀다(GpuSceneRead.rsh와 같은 식).
 struct PolyteTransform {
@@ -25,17 +16,6 @@ struct PolyteTransform {
     float4 column2;
     float4x4 toClip;
 };
-
-// place는 목록의 자리(0부터)다.
-PolyteDrawCluster LoadPolyteDrawCluster(uint place) {
-    const uint3 words = polyteVisibleRead.Load3(place * (PolyteItemWords * 4u));
-    PolyteDrawCluster result;
-    result.row = words.x & PolyteRowMask;
-    result.flags = words.x & ~PolyteRowMask;
-    result.place = words.y;
-    result.view = words.z & PolyteItemViewMask;
-    return result;
-}
 
 // position과 columns는 GPU Scene 항목 안에서 변환이 있는 자리다. 현재 변환이면
 // GpuSceneCurrentPositionFloat4·GpuSceneCurrentMatrixFloat4, 이전 변환이면 GpuScenePrevious...다.

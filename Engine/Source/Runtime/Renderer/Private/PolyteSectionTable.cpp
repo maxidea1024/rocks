@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/PolytePageStreaming.h>
+#include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererLog.h>
@@ -38,11 +39,11 @@ using namespace polyte_section_table_file;
 PolyteSectionTable::PolyteSectionTable(Allocator& allocator, uint32 capacity) noexcept
     : rows_(allocator), states_(allocator), bins_(allocator), scratch_(allocator),
       binTable_(allocator), ranges_(allocator, math::Min(capacity, PolyteSectionCapacity)),
-      dirty_(allocator) {
+      dirty_(allocator), missingShaders_(allocator) {
 }
 
-Result<void> PolyteSectionTable::Update(const RenderScene& scene,
-                                        const RenderMeshTable& meshes) noexcept {
+Result<void> PolyteSectionTable::Update(const RenderScene& scene, const RenderMeshTable& meshes,
+                                        const RenderMaterialTable& materials) noexcept {
     if (rows_.Size() < scene.RowCount()) {
         if (auto resized = rows_.TryResize(scene.RowCount()); !resized) {
             return resized;
@@ -59,7 +60,7 @@ Result<void> PolyteSectionTable::Update(const RenderScene& scene,
         }
 
         if (row.count != 0) {
-            if (auto written = WriteStates(scene, sceneRow, row); !written) {
+            if (auto written = WriteStates(scene, materials, sceneRow, row); !written) {
                 return written;
             }
         }
@@ -147,7 +148,27 @@ Result<void> PolyteSectionTable::AssignBin(uint32 element, const PolyteShadingKe
     return Result<void>::Success();
 }
 
-Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene, uint32 sceneRow,
+Result<void> PolyteSectionTable::ReportMissingShaders(RenderMaterialId material) noexcept {
+    for (const RenderMaterialId reported : missingShaders_) {
+        if (reported == material) {
+            return Result<void>::Success();
+        }
+    }
+
+    if (auto pushed = missingShaders_.TryPushBack(material); !pushed) {
+        return pushed;
+    }
+
+    Log::Warning(LogRenderer,
+                 "Render material {Index}:{Generation} has no Polyte shaders; meshes that use it "
+                 "are drawn with their fallback meshes (cook with a target profile that enables "
+                 "polyte)",
+                 material.slot.index, material.slot.generation);
+    return Result<void>::Success();
+}
+
+Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
+                                             const RenderMaterialTable& materials, uint32 sceneRow,
                                              Row& row) noexcept {
     scratch_.Clear();
     if (auto resized = scratch_.TryResize(row.count); !resized) {
@@ -169,6 +190,14 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene, uint32 sc
             const PolyteShadingKey key{item.material, drawState};
             if (auto assigned = AssignBin(row.first + shaded, &key, row); !assigned) {
                 return assigned;
+            }
+
+            const RenderMaterial* const material = materials.Find(item.material);
+            if (material != nullptr && !material->polyteShaders) {
+                row.drawable = false;
+                if (auto reported = ReportMissingShaders(item.material); !reported) {
+                    return reported;
+                }
             }
 
             ++shaded;

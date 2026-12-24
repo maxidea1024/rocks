@@ -8,16 +8,7 @@
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteShadingConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteShadingParameters.rsh"
-#include "/Engine/Shared/PolyteShadingLayout.h"
-
-// 머티리얼 깊이는 bin 번호의 정확한 배수라 반올림이 값을 바꾸지 않는다.
-uint PolyteBinFromMaterialDepth(float depth) {
-    return (uint)(depth * float(PolyteShadingBinLimit) + 0.5);
-}
-
-float PolyteMaterialDepthOf(uint bin) {
-    return float(bin) / float(PolyteShadingBinLimit);
-}
+#include "/Engine/Private/Polyte/PolyteMaterialBin.rsh"
 
 // view 사각형 안의 픽셀이 셰이딩할 bin이다. 0이면 셰이딩하지 않는다.
 uint LoadPolyteShadingBin(uint2 place) {

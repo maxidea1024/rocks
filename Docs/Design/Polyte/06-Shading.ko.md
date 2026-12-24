@@ -54,6 +54,8 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 - 자리 나누기는 bin끼리 순서가 섞여도 되므로 atomic 더하기 하나다. 앞에서부터 합을 구하는 pass가 필요 없다.
 - 간접 그리기의 `firstInstance`는 쓰지 않는다. D3D12에서 `SV_InstanceID`에 더해지지 않기 때문이다. 정점 셰이더가 bin 번호(그리기 상수)로 목록 시작을 읽는다.
 - 색 대상 하나라도 clear가 필요하면(보통 base pass가 아무것도 그리지 않는 view) 보통 base pass가 먼저 지운다. 이 pass는 늘 Load다.
+- GBuffer D와 Layered 저장 버퍼를 쓸지 정할 때 Polyte bin의 머티리얼도 센다. 화면에 Layered 표면이 Polyte로만 있어도 저장 버퍼가 생긴다. Layered resolve는 이 pass 뒤에 한 번 돈다.
+- bin의 머티리얼을 GPU에 준비하지 못하면 그 bin의 픽셀은 셰이딩하지 않고 Error를 낸다. pass 자체를 넣지 못하면 `RendererPolyte::MarkUnavailable`로 다음 프레임부터 대체 메시를 그린다(PYD24).
 
 ### 6.2.3 정점 입력 `Polyte`
 
@@ -64,6 +66,10 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 3. 5.6.1절의 무게중심 좌표와 그 화면 기울기로 모든 보간 값을 세 자리에서 구한다. 이 픽셀 `c`, 오른쪽 이웃 `cx`, 아래 이웃 `cy`다. 이웃의 무게중심 좌표는 `b + ∂b/∂x`처럼 **이 픽셀에서 편 1차식**이다. 그래서 늘 같은 삼각형 위의 점이고, 삼각형이 지평선을 넘는 자리에서도 값이 튀지 않는다.
 4. `svPosition`은 타일 사각형의 z가 아니라 표면의 깊이로 바꿔 둔다.
 5. 앞면 판정은 visibility buffer를 그릴 때와 같은 식(삼각형의 화면 넓이 부호와 변환의 행렬식)이다. `SV_IsFrontFace`는 타일의 것이라 읽지 않는다.
+
+셰이딩 pass가 하지 않는 일이 둘 있다. Masked의 버림은 래스터가 이미 했으므로 다시 버리지 않는다. pixel depth offset도 래스터가 옮긴 깊이를 남겼으므로 `SV_Depth`를 내지 않는다. 이 pass의 깊이 대상은 머티리얼 깊이라 내면 bin 시험이 깨진다.
+
+**자원.** visibility buffer와 page는 메시 pass의 공용 파라미터가 아니라 `PolyteSurfaceParameters`로 따로 바인딩한다(PYD29). 이름 있는 버퍼 자리 가운데 정적 메시가 쓰지 않는 넷(skin, morph, cloth, 지형)을 page, 보이는 cluster 목록, bin 상태, 타일 목록이 다시 쓴다. Vulkan의 raw 버퍼 상한(셰이더마다 넷) 안에서 픽셀 셰이더와 정점 셰이더가 둘씩 쓴다. GPU 머티리얼은 보통 pass와 Polyte pass의 자원 표를 하나씩 가진다.
 
 이웃 픽셀의 법선과 반사 벡터는 노멀맵을 다시 읽지 않는다. 정점 법선의 변화를 이 픽셀의 최종 법선에 더해 편다. 이 값은 텍스처 좌표가 반사 벡터나 픽셀 법선에서 나온 때(예: 반사 벡터로 cube 읽기)의 mip을 정하는 데만 쓰인다.
 
@@ -78,6 +84,9 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 - `Polyte`는 사용자가 고르는 usage가 아니다. 프로필의 `polyte`가 켜져 있고 최종 usage에 `StaticMesh`가 있으면 쿠커가 더한다. 그래서 프로필을 켜지 않은 프로젝트의 셰이더 수는 그대로다.
 - `Polyte` 정점 입력은 GBuffer pass의 셰이더만 컴파일한다. 64비트 저장 이미지를 지원하는 형식(D3D12, Vulkan)의 불투명과 Masked 표면이다.
 - 머티리얼에 이 셰이더가 없으면(프로필을 켜기 전에 쿠킹한 에셋 등) 그 행은 대체 메시로 그린다. 틀린 그림보다 보통 메시가 낫다는 PYD23과 같은 규칙이고 Warning을 머티리얼마다 한 번 낸다.
+- 엔진 기본 머티리얼은 프로필과 상관없이 이 형식들에서 늘 `Polyte` 셰이더를 가진다. 머티리얼이 없는 섹션도 셰이딩할 수 있어야 한다.
+- 프로젝트의 셰이더 라이브러리에 Deferred 경로가 없으면 장치가 지원해도 Polyte를 쓰지 않고 page도 올리지 않는다(PYD30).
+- Masked, WPO, pixel depth offset 머티리얼도 셰이더는 지금 컴파일한다. PY8에서 래스터가 생기면 다시 쿠킹하지 않고 쓴다.
 
 UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileClear를 쓴다. 픽셀 셰이더로 그리면 필요 없다.
 

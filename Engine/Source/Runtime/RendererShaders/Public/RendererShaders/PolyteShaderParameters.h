@@ -123,6 +123,18 @@ struct alignas(16) PolyteShadingConstants {
     shader::ShaderUint4 polyteShadingBins;
 };
 
+// 머티리얼 셰이더가 표면을 되찾아 셰이딩하는 자원이다(정점 입력 Polyte — 6.2.3절). 메시 pass의
+// 파라미터와 따로 묶는다. 64 bit 텍스처를 선언할 수 없는 형식의 메시 pass에 끼지 않게 한다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteSurfaceResources")
+struct alignas(16) PolyteSurfaceParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    // bin마다의 상태와 타일 목록이다(VS가 읽는다).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteTileListRead;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
+};
+
 // visibility buffer를 색으로 보이는 PS의 자원이다(6.5절).
 ROCKS_SHADER_PARAMETERS(Name = "PolyteVisualizeResources")
 struct alignas(16) PolyteVisualizeParameters {

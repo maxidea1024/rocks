@@ -140,6 +140,7 @@ class RenderHandleTable;
 class RenderLane;
 struct ImportedTexture;
 struct ImportedBuffer;
+struct MaterialDraw;
 struct MorphFrameData;
 struct RenderMesh;
 class RenderScene;
@@ -775,6 +776,9 @@ public:
 
     Result<void> InstallMaterialContext(RenderHandleTable& handles,
                                         const RendererGpuMaterialHooks& hooks = {}) noexcept;
+
+    // Project 집합에 Deferred 경로의 셰이더가 있는가다(집합이 없으면 참 — 아직 모른다).
+    bool HasDeferredShaders() const noexcept;
 
     // depth prepass를 그리는가(desc)다.
     bool DepthPrepass() const noexcept {
@@ -2107,6 +2111,8 @@ private:
         uint32 pixelRenderTargetMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
+        // Polyte 정점 입력 pass의 PolyteSurfaceParameters 지도다(다른 pass는 null).
+        UniquePtr<ShaderResourceMap> polyteMap;
         uint32 constantSlots[2] = {};
         uint32 sharedWrapSlots[2] = {};
         uint32 sharedClampSlots[2] = {};
@@ -2365,7 +2371,25 @@ private:
         // skinned와 같은 규칙).
         UniquePtr<MaterialGpu> particles[ParticleShapeCount];
         bool particleFallbackReported[ParticleShapeCount] = {};
+        // Polyte 정점 입력의 GBuffer pass다(Docs/Design/Polyte 6.2.3절).
+        // RenderMaterial::polyteShaders가 거짓이면 null이다.
+        UniquePtr<MaterialGpu> polyte;
     };
+
+    // Polyte 정점 입력의 GBuffer pass를 target에 연다. 실패 원인 또는 nullptr이다.
+    const char* PreparePolytePasses(graphics::Device& device, const RenderMaterial& found,
+                                    uint32 textureCount, uint32 renderPaths,
+                                    MaterialGpu& target) noexcept;
+
+    // 그리기 하나의 머티리얼 상수·텍스처 묶기를 그래프 arena에 만들고 텍스처 접근을 선언한다(SVT는
+    // 프레임 0). declared는 accesses에 이미 선언한 머티리얼 텍스처다. 오류: 할당·import 실패.
+    Result<const MaterialDraw*> RecordMaterialDraw(graphics::Device& device,
+                                                   const RenderHandleTable& handles,
+                                                   RenderGraph& graph, const MaterialGpu& material,
+                                                   const MaterialPassShaders& shaders,
+                                                   GraphPassAccesses& accesses,
+                                                   Array<ImportedTexture>& importedTextures,
+                                                   Array<GraphTexture>& declared) noexcept;
 
     // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
     // frame)의 page table·tile A·B를 textures에(단계마다 자리가 있는 것만), packed 두 값의 그래프
@@ -2461,8 +2485,8 @@ private:
                                                  uint32 sampleCount,
                                                  const CustomDepthStencil& customStencil) noexcept;
     Result<void> OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
-                                  uint32 pixelEntry, uint32 textureCount,
-                                  MaterialPassShaders& out) noexcept;
+                                  uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
+                                  bool polyte = false) noexcept;
     // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
     // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 표다(쓰기 텍스처는
     // 구조체 멤버가 아니라 이 표로 자리를 정한다).
@@ -2710,6 +2734,29 @@ private:
     // layered면 다층 저장 view라 GBuffer 거부 규칙이 없다.
     uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
                                 bool layered) noexcept;
+    // Polyte 픽셀을 머티리얼로 칠하는 pass의 입력이다(Docs/Design/Polyte 6.2.3절).
+    struct PolyteBasePassInputs {
+        const PolyteViewInputs* view = nullptr;
+        const PolyteViewOutput* drawn = nullptr;
+        Span<const PolyteShadingBin> bins;
+        IntVec2 bufferSize;
+        // 보통 메시의 base pass가 쓴 색 대상이다(Load).
+        Span<const GraphColorTarget> targets;
+        // 다층 저장 view의 저장 이미지다(아니면 null).
+        GraphTextureView layeredStorage;
+        bool gbufferD = false;
+        const SharedConstantBindings* bindings = nullptr;
+        const MeshPassParameters* parameters = nullptr;
+        graphics::Viewport viewport;
+        graphics::ScissorRect scissor;
+    };
+
+    // 보통 메시의 base pass 바로 뒤에 부른다. accesses에는 부르는 쪽이 parameters가 읽는 자원을
+    // 미리 선언한다. 갖추지 못한 머티리얼의 픽셀은 칠하지 않는다(그 이유는 로그에 한 번). 오류:
+    // 타일 목록·그래프 기록 실패.
+    Result<void> AddPolyteBasePass(const SceneGpuFrame& frame, const PolyteBasePassInputs& inputs,
+                                   GraphPassAccesses& accesses,
+                                   Array<ImportedTexture>& importedTextures) noexcept;
     // 다층 저장 view가 그리는 머티리얼의 저장을 합친 값이다(단어 수는 최댓값).
     LayeredMaterialUse ViewLayeredUse(graphics::Device& device,
                                       Span<const InstanceBatch> batches) noexcept;

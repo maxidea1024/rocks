@@ -142,7 +142,9 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         // 거리장 능력과 atlas 크기 상한도 이 장치의 것이다(37.5b절 RDD16).
         renderer_.SetDistanceFieldCaps(gpu_.DistanceFieldCapsFor(device));
         // Polyte 능력과 page 버퍼 상한도 이 장치의 것이다(Docs/Design/Polyte 1.3절).
-        renderer_.SetPolyteCaps(PolyteCapsOf(device));
+        PolyteCaps polyteCaps = PolyteCapsOf(device);
+        polyteCaps.deferredShaders = gpu_.HasDeferredShaders();
+        renderer_.SetPolyteCaps(polyteCaps);
         // Wireframe 보기 모드 능력도 이 장치의 것이다(42.5c절 RN6c).
         renderer_.SetWireframeFill(device.Caps().features.wireframeFill);
         // 노출 readback 회수는 BuildViews(ApplyFrame) 앞이다(51.4.1절 — UE 지연 2프레임).

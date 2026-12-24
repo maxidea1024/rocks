@@ -42,6 +42,13 @@
 #define VERTEX_INPUT_MATERIAL_PASS 1
 #include "/Engine/Generated/VertexInput.rsh"
 
+// PS가 깊이를 내는가다. Polyte는 래스터가 이미 옮긴 깊이를 남겼고 이 pass의 깊이 대상은 머티리얼 깊이라 내지 않는다.
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET && !defined(MESH_PASS_POLYTE)
+#define MESH_PASS_WRITES_DEPTH 1
+#else
+#define MESH_PASS_WRITES_DEPTH 0
+#endif
+
 #if MATERIAL_USES_WPO
 // 인스턴스의 WPO 끄기와 최대 변위를 적용한 오프셋이다(Renderer 53.5절 FU5 — UE GetMaterialWorldPositionOffset).
 float3 MeshPassLimitWorldOffset(GpuSceneInstance instance, float3 offset) {
@@ -122,9 +129,10 @@ MaterialInputs MeshPassMaterialPixelInputs(VertexInputVaryings varyings, bool is
 }
 
 // 마스크 머티리얼의 버림이다(UE clip(OpacityMask − ClipValue) — DepthOnlyPixelShader.usf·
-// BasePassPixelShader.usf). 마스크가 아니면 아무것도 하지 않는다.
+// BasePassPixelShader.usf). 마스크가 아니면 아무것도 하지 않는다. Polyte의 보이는 픽셀은 래스터가 이미 버리고 남긴
+// 것이라 다시 버리지 않는다.
 void MeshPassClipMask(MaterialInputs inputs) {
-#if MATERIAL_USES_OPACITY_MASK
+#if MATERIAL_USES_OPACITY_MASK && !defined(MESH_PASS_POLYTE)
     clip(EvaluateMaterialOpacityMask(inputs) - MATERIAL_OPACITY_MASK_CLIP);
 #endif
 }
@@ -208,3 +216,20 @@ float MeshPassApplyPixelDepthOffset(inout MaterialInputs inputs) {
 bool MeshPassPrimitiveAlphaHoldout() {
     return (MeshDraw.drawFlags & MESH_DRAW_FLAG_ALPHA_HOLDOUT) != 0u && ViewPrimitiveAlphaHoldout();
 }
+
+// ---- 단계의 입출력(base pass 진입 함수가 쓴다) ----
+// 정점 입력이 스스로 정하는 VS 입력, VS → PS 값과 그 함수다. Polyte만 다르다.
+#if defined(MESH_PASS_POLYTE)
+#include "/Engine/Private/BasePass/MeshPassPolyte.rsh"
+#else
+typedef VertexInputAttributes MeshPassVertexInput;
+typedef VertexInputVaryings MeshPassPixelInput;
+
+MeshPassPixelInput MeshPassStageVertex(MeshPassVertexInput input, uint instanceId) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+MaterialInputs MeshPassStagePixelInputs(MeshPassPixelInput varyings, bool isFrontFace) {
+    return MeshPassMaterialPixelInputs(varyings, isFrontFace);
+}
+#endif

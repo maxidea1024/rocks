@@ -11,6 +11,7 @@
 
 namespace rocks::render {
 
+class RenderMaterialTable;
 class RenderMeshTable;
 class RenderScene;
 
@@ -23,7 +24,7 @@ inline constexpr uint32 PolyteSectionCapacity = (1u << 24) - 1u;
 // 셰이딩 bin이다(6.2.1절).
 //
 // 사용 예(Renderer::ApplyFrame, GPU Scene 갱신 앞):
-//   if (sections.Update(scene, meshes)) {
+//   if (sections.Update(scene, meshes, materials)) {
 //       scene.ClearChangedSectionRows();
 //   }
 //   if (sections.IsDrawable(row)) { ... Polyte로 그린다 ... }
@@ -36,14 +37,16 @@ public:
 
     // scene.ChangedSectionRows()의 줄을 다시 만든다. 용량을 넘은 행은 줄이 없고 IsDrawable이
     // 거짓이다(Warning 한 번). 오류: 할당 실패. 그때는 목록을 비우지 말고 다음에 다시 부른다.
-    Result<void> Update(const RenderScene& scene, const RenderMeshTable& meshes) noexcept;
+    Result<void> Update(const RenderScene& scene, const RenderMeshTable& meshes,
+                        const RenderMaterialTable& materials) noexcept;
 
     // GPU Scene 항목에 적는 값이다. 줄의 시작 + 1이고, 줄이 없으면 0이다. 인스턴스가 사는 동안
     // 바뀌지 않는다.
     uint32 StartOf(uint32 sceneRow) const noexcept;
 
     // 줄이 있고 모든 섹션을 고정 기능으로 그릴 수 있는가다. 머티리얼 셰이더가 깊이나 velocity를
-    // 정하는 섹션이나 셰이딩 bin을 얻지 못한 섹션이 있으면 거짓이다.
+    // 정하는 섹션, 셰이딩 bin을 얻지 못한 섹션, 머티리얼에 Polyte 셰이더가 없는 섹션이 있으면
+    // 거짓이다.
     bool IsDrawable(uint32 sceneRow) const noexcept;
 
     // 행의 섹션마다 셰이딩 bin이다(줄이 없으면 비었다). 0은 base pass에 그리지 않는 섹션이다.
@@ -84,7 +87,9 @@ private:
 
     Result<void> Resize(Row& row, uint32 count) noexcept;
     void ReleaseBins(const Row& row) noexcept;
-    Result<void> WriteStates(const RenderScene& scene, uint32 sceneRow, Row& row) noexcept;
+    Result<void> WriteStates(const RenderScene& scene, const RenderMaterialTable& materials,
+                             uint32 sceneRow, Row& row) noexcept;
+    Result<void> ReportMissingShaders(RenderMaterialId material) noexcept;
     Result<void> AssignBin(uint32 element, const PolyteShadingKey* key, Row& row) noexcept;
 
     Array<Row> rows_;
@@ -95,6 +100,8 @@ private:
     PolyteShadingBinTable binTable_;
     ElementRangeAllocator ranges_;
     DirtyElementList dirty_;
+    // Polyte 셰이더가 없다고 알린 머티리얼이다(머티리얼마다 한 번).
+    Array<RenderMaterialId> missingShaders_;
     bool overflowReported_ = false;
     bool binOverflowReported_ = false;
     bool recovered_ = false;

@@ -23,6 +23,7 @@
 //
 // STATIC_MESH_PARTICLE이 1이면 mesh 입자다(PlumeMesh — Renderer 53.13c절 FU13c). instance 번호는 입자이고, 메시 →
 // 월드 변환은 입자마다 만든 값(MaterialPassParticle.transform)이다. 물체는 레코드가 정한 GPU Scene 행 하나다.
+// STATIC_MESH_POLYTE가 1이면 픽셀 셰이더가 정점 셋을 이 함수들로 계산해 스스로 보간한다(PolyteVertexInput.rsh).
 // 첫 include(VERTEX_INPUT_DECLARE_SUPPLY)는 공급 기능만 정한다 — 이 정점 입력은 더하는 기능이 없다(53.13절 4.2).
 #if !defined(VERTEX_INPUT_DECLARE_SUPPLY)
 #pragma once
@@ -37,6 +38,10 @@
 
 #ifndef STATIC_MESH_PARTICLE
 #define STATIC_MESH_PARTICLE 0
+#endif
+
+#ifndef STATIC_MESH_POLYTE
+#define STATIC_MESH_POLYTE 0
 #endif
 
 #define STATIC_MESH_POSITION_ONLY VERTEX_INPUT_POSITION_ONLY
@@ -338,6 +343,55 @@ float3 VertexInputGetPreviousPosition(VertexInputVaryings varyings) {
 }
 #endif
 
+#if STATIC_MESH_POLYTE
+// 정점 셋의 값을 무게(합 1)로 보간한다. position은 호출자가 채운다.
+VertexInputVaryings VertexInputInterpolate(VertexInputVaryings vertices[3], float3 weights) {
+    VertexInputVaryings varyings = vertices[0];
+#define STATIC_MESH_INTERPOLATE(member)                                                                                \
+    varyings.member =                                                                                                  \
+        vertices[0].member * weights.x + vertices[1].member * weights.y + vertices[2].member * weights.z
+    STATIC_MESH_INTERPOLATE(translatedWorldPosition);
+    STATIC_MESH_INTERPOLATE(tangentToWorld0);
+    STATIC_MESH_INTERPOLATE(tangentToWorld2);
+    STATIC_MESH_INTERPOLATE(vertexColor);
+#if MATERIAL_USES_WPO
+    STATIC_MESH_INTERPOLATE(translatedWorldPositionNoOffsets);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 0
+    STATIC_MESH_INTERPOLATE(texCoords0);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 1
+    STATIC_MESH_INTERPOLATE(texCoords1);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 2
+    STATIC_MESH_INTERPOLATE(texCoords2);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 3
+    STATIC_MESH_INTERPOLATE(texCoords3);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 0
+    STATIC_MESH_INTERPOLATE(interpolant0);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 1
+    STATIC_MESH_INTERPOLATE(interpolant1);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 2
+    STATIC_MESH_INTERPOLATE(interpolant2);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 3
+    STATIC_MESH_INTERPOLATE(interpolant3);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 4
+    STATIC_MESH_INTERPOLATE(interpolant4);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 5
+    STATIC_MESH_INTERPOLATE(interpolant5);
+#endif
+#undef STATIC_MESH_INTERPOLATE
+    return varyings;
+}
+#endif
+
 // 그리는 물체의 GPU Scene 행이다(pass가 varyings.instanceIndex 대신 부른다).
 uint VertexInputGetInstanceIndex(VertexInputVaryings varyings) {
 #if STATIC_MESH_PARTICLE
@@ -460,8 +514,12 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     return inputs;
 }
 
-// 픽셀 노멀과 반사 벡터를 채운다(21.9절 호출 계약 — 노멀 먼저, UE CalcPixelMaterialInputs 순서와
-// ReflectionAboutCustomWorldNormal — MaterialTemplate.ush:4383).
+// 픽셀 노멀에 비친 시선이다(UE ReflectionAboutCustomWorldNormal — MaterialTemplate.ush:4383).
+float3 VertexInputReflectionVector(MaterialInputs inputs) {
+    return -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
+}
+
+// 픽셀 노멀과 반사 벡터를 채운다(21.9절 호출 계약 — 노멀 먼저, UE CalcPixelMaterialInputs 순서).
 void VertexInputFinishMaterialInputs(inout MaterialInputs inputs) {
     inputs.pixelNormal = EvaluateMaterialNormal(inputs);
     // Lighting Only·Reflections 보기 모드는 머티리얼 법선 대신 정점 법선이다(42.5b절 RN6b — UE 법선 재정의
@@ -470,8 +528,7 @@ void VertexInputFinishMaterialInputs(inout MaterialInputs inputs) {
         inputs.pixelNormal = normalize(inputs.tangentToWorld[2]) * inputs.twoSidedSign;
     }
 
-    inputs.reflectionVector =
-        -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
+    inputs.reflectionVector = VertexInputReflectionVector(inputs);
 }
 
 #endif

@@ -338,7 +338,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     }
 
     // 섹션 상태 표의 자리를 GPU Scene 항목이 갖는다.
-    if (auto updated = polyte_.UpdateSections(scene, meshes_); !updated) {
+    if (auto updated = polyte_.UpdateSections(scene, meshes_, materials_); !updated) {
         gpuScene.RequestResync();
         return updated;
     }

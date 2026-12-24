@@ -49,14 +49,16 @@ void RendererPolyte::ApplyCapacity() noexcept {
 Result<void> RendererPolyte::Update(uint64 frame) noexcept {
     streaming_.CollectReleased();
     const bool requested = settings_.enabled && streaming_.HasMeshes();
-    if (requested && !caps_.supported && !unsupportedReported_) {
+    const bool usable = caps_.supported && caps_.deferredShaders;
+    if (requested && !usable && !unsupportedReported_) {
         unsupportedReported_ = true;
-        Log::Info(LogRenderer,
-                  "Polyte needs a device with 64-bit image atomics (D3D12 or Vulkan); Polyte "
-                  "meshes are drawn with their fallback meshes (reported once)");
+        Log::Info(LogRenderer, "Polyte {Reason}; its fallback meshes are drawn (reported once)",
+                  caps_.supported ? "is drawn by Deferred views, and the project has no Deferred "
+                                    "shaders"
+                                  : "needs a device with 64-bit image atomics (D3D12 or Vulkan)");
     }
 
-    if (!requested || !caps_.supported || unavailable_) {
+    if (!requested || !usable || unavailable_) {
         if (active_) {
             active_ = false;
             updatedFrame_ = NumericLimits<uint64>::Max();
@@ -75,8 +77,8 @@ Result<void> RendererPolyte::Update(uint64 frame) noexcept {
     return streaming_.Update();
 }
 
-Result<void> RendererPolyte::UpdateSections(RenderScene& scene,
-                                            const RenderMeshTable& meshes) noexcept {
+Result<void> RendererPolyte::UpdateSections(RenderScene& scene, const RenderMeshTable& meshes,
+                                            const RenderMaterialTable& materials) noexcept {
     PolyteSectionTable* table = FindSections(scene.Id());
     if (table == nullptr) {
         auto created = UniquePtr<SceneSections>::TryMake(*allocator_, *allocator_, scene.Id());
@@ -90,7 +92,7 @@ Result<void> RendererPolyte::UpdateSections(RenderScene& scene,
         }
     }
 
-    if (auto updated = table->Update(scene, meshes); !updated) {
+    if (auto updated = table->Update(scene, meshes, materials); !updated) {
         return updated;
     }
 

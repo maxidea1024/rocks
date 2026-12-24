@@ -249,6 +249,10 @@ struct TestMaterialContext {
         context.bundleProvision = [](void* user, uint64) noexcept {
             return static_cast<TestMaterialContext*>(user)->provision;
         };
+        context.polyteShaders = [](void* user, uint64,
+                                   const material::MaterialShaderTraitsFixed&) noexcept {
+            return static_cast<TestMaterialContext*>(user)->polyteShaders;
+        };
         context.textureState = [](void* user, render::RenderTextureRef) noexcept {
             return static_cast<TestMaterialContext*>(user)->texture;
         };
@@ -264,6 +268,8 @@ struct TestMaterialContext {
     // 묶음 불완전일 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — 기본 Unknown).
     render::MaterialBundleProvision provision = render::MaterialBundleProvision::Unknown;
     render::RenderResourceState texture = render::RenderResourceState::Ready;
+    // 묶음에 Polyte 셰이더가 있는가다.
+    bool polyteShaders = true;
 };
 
 // 시험이 쓰는 Draw 머티리얼 id와 section 한 개짜리 목록이다(ReadyMaterials가 넣는다).

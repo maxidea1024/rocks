@@ -58,6 +58,8 @@
 #include <Renderer/SubsurfaceSeparable.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/TranslucencyComposition.h>
+#include <RendererShaders/PolyteShaderParameters.h>
+#include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/RadiaShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
@@ -2078,6 +2080,11 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
         return MaterialBundlePasses(*self->project_, bundleId, StaticMeshVertexInputName.hash,
                                     traits);
     };
+    context_.polyteShaders = [](void* user, uint64 bundleId,
+                                const material::MaterialShaderTraitsFixed& traits) noexcept {
+        const RendererGpu* self = static_cast<const RendererGpu*>(user);
+        return MaterialHasPolytePasses(*self->project_, bundleId, traits);
+    };
     // 묶음 공급 상태(MaterialSystem 11.6절 MDS-3 세부): 지금 Project 집합에 있는 묶음은 지금
     // 규칙(Unknown), 없는 묶음만 공급자에 묻는다.
     context_.bundleProvision = [](void* user, uint64 bundleId) noexcept {
@@ -2099,6 +2106,11 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
     renderer_->SetMaterialContext(&context_);
     contextInstalled_ = true;
     return Result<void>::Success();
+}
+
+bool RendererGpu::HasDeferredShaders() const noexcept {
+    return project_ == nullptr ||
+           (project_->Library().Facts().renderPaths & shader::DeferredShaderRenderPaths) != 0;
 }
 
 Result<void> RendererGpu::ReplaceProjectShaders(PipelineCache& cache,
@@ -4579,7 +4591,8 @@ RendererGpu::MeshState* RendererGpu::MeshStateOf(RenderMeshId mesh) noexcept {
 
 Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry,
                                            ShaderSet& pixelSet, uint32 pixelEntry,
-                                           uint32 textureCount, MaterialPassShaders& out) noexcept {
+                                           uint32 textureCount, MaterialPassShaders& out,
+                                           bool polyte) noexcept {
     const shader::ShaderBindingLayout* stages[] = {vertexSet.BindingLayout(vertexEntry),
                                                    pixelSet.BindingLayout(pixelEntry)};
     if (stages[0] == nullptr || stages[1] == nullptr) {
@@ -4598,11 +4611,32 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     // 이름으로 자리를 찾는다(23.5절).
     auto resourceMap = ShaderResourceMap::Build(
         *allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(), stages,
-        MeshPassBindingNames(), &reason, &IsMeshPassExternalResource);
+        polyte ? PolyteMeshPassBindingNames() : MeshPassBindingNames(), &reason,
+        polyte ? &IsPolyteMeshPassExternalResource : &IsMeshPassExternalResource);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer material resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
         return Result<void>::Failure(resourceMap.Error());
+    }
+
+    if (polyte) {
+        // 위 지도의 자원은 모두 이 지도의 바깥이다.
+        auto polyteMap = ShaderResourceMap::Build(
+            *allocator_, shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>(), stages,
+            PolyteMeshPassBindingNames(), &reason,
+            [](const shader::ShaderBindingResource&) noexcept { return true; });
+        if (!polyteMap) {
+            Log::Error(LogRenderer, "Renderer material Polyte resource map failed: {Reason}",
+                       reason != nullptr ? reason : "no reason");
+            return Result<void>::Failure(polyteMap.Error());
+        }
+
+        auto kept = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(polyteMap.Value()));
+        if (!kept) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        out.polyteMap = Move(kept.Value());
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
@@ -5338,6 +5372,25 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
 
         entry->particles[shape] = Move(particle.Value());
+    }
+
+    // Polyte용 pass(Docs/Design/Polyte 6.2.3절): 섹션 표가 Polyte로 그릴 수 있다고 본 머티리얼만
+    // 연다.
+    if (!meshless && found->polyteShaders) {
+        auto polyte = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+        if (!polyte) {
+            return fail("out of memory");
+        }
+
+        polyte.Value()->id = id;
+        polyte.Value()->revision = found->revision;
+        polyte.Value()->shadingModels = found->traits.shadingModels;
+        if (const char* reason =
+                PreparePolytePasses(device, *found, textureCount, renderPaths, *polyte.Value())) {
+            return fail(reason);
+        }
+
+        entry->polyte = Move(polyte.Value());
     }
 
     if (!entry->textures.TryResize(textureCount) ||
@@ -11054,15 +11107,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 하늘 메시(53.2절 FU2)는 같은 pass의 마지막 그리기다.
         const auto addBasePass = [&]() noexcept -> Result<void> {
             GraphPassAccesses baseAccesses(graph);
-            // 대상·저장 크기를 정할 때는 하늘 묶음도 base 묶음으로 센다.
-            const usize surfaceBatchCount = view.baseBatches.Size() + view.skyBatches.Size();
+            // 대상·저장 크기를 정할 때는 하늘 묶음과 Polyte의 셰이딩 bin도 base 묶음으로 센다.
+            const usize meshBatchCount = view.baseBatches.Size() + view.skyBatches.Size();
+            const Span<const PolyteShadingBin> polyteBins =
+                polyteDrawn.IsEmpty() ? Span<const PolyteShadingBin>() : view.polyte.bins.View();
+            const usize surfaceBatchCount = meshBatchCount + polyteBins.Size();
             auto surfaceBatchArray = graph.Arena().TryNewArray<InstanceBatch>(
                 surfaceBatchCount > 0 ? surfaceBatchCount : 1u);
             if (!surfaceBatchArray) {
                 return Result<void>::Failure(surfaceBatchArray.Error());
             }
 
-            for (usize index = 0; index < surfaceBatchCount; ++index) {
+            for (usize index = 0; index < polyteBins.Size(); ++index) {
+                surfaceBatchArray.Value()[meshBatchCount + index].material =
+                    polyteBins[index].key.material;
+            }
+
+            for (usize index = 0; index < meshBatchCount; ++index) {
                 surfaceBatchArray.Value()[index] =
                     index < view.baseBatches.Size()
                         ? view.baseBatches[index]
@@ -11145,10 +11206,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(sceneColor.Error());
             }
 
+            // 이어서 그리는 Polyte base pass도 같은 대상을 쓴다.
+            GraphColorTarget baseTargets[graphics::MaxColorTargets];
+            uint32 baseTargetCount = 0;
+            const auto addBaseTarget = [&](const GraphColorTarget& target) noexcept {
+                baseAccesses.ColorTarget(target);
+                baseTargets[baseTargetCount] = target;
+                baseTargets[baseTargetCount].load = GraphLoadAction::Load;
+                ++baseTargetCount;
+            };
+
             GraphColorTarget colorTarget;
             colorTarget.texture = sceneColor.Value();
             colorTarget.clear = RendererSceneColorClear;
-            baseAccesses.ColorTarget(colorTarget);
+            addBaseTarget(colorTarget);
             LayeredSurfaceTargets layeredTargets;
             GraphTexture layeredDepthCopy{};
             if (layeredView) {
@@ -11173,13 +11244,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     target.slice = word;
                     target.load = word == 0 ? GraphLoadAction::Clear : GraphLoadAction::DontCare;
                     target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
-                    baseAccesses.ColorTarget(target);
+                    addBaseTarget(target);
                 }
 
                 GraphColorTarget topTarget;
                 topTarget.texture = layeredTargets.topLayer;
                 topTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
-                baseAccesses.ColorTarget(topTarget);
+                addBaseTarget(topTarget);
                 baseAccesses.TextureView(layeredTargets.storage,
                                          graphics::ResourceAccess::UavGraphics);
                 // PDO 머티리얼은 깊이 시험을 앞당길 수 없어 prepass 깊이 사본과 직접 비교한다.
@@ -11194,7 +11265,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     }
 
                     layeredDepthCopy = copied.Value();
-                    baseAccesses.Texture(layeredDepthCopy, graphics::ResourceAccess::SrvGraphics);
                 }
             }
 
@@ -11222,7 +11292,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     GraphColorTarget target;
                     target.texture = texture.Value();
                     target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
-                    baseAccesses.ColorTarget(target);
+                    addBaseTarget(target);
                 }
             }
 
@@ -11262,33 +11332,56 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(SkyLightCubeSampler());
             baseParameters->forwardLight.indirectOcclusion.texture = forwardIndirectOcclusion;
             baseParameters->forwardLight.indirectIrradiance.texture = viewIrradiance;
-            baseAccesses.Texture(viewIrradiance, graphics::ResourceAccess::SrvGraphics);
             baseParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             baseParameters->forwardLight.toonProfileAtlas.texture = toonProfileAtlas;
-            bindSkyValues(*baseParameters, baseAccesses);
             baseParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
             baseParameters->forwardLight.lightProfileAtlas.sampler =
                 SamplerOverride::Of(LightProfileAtlasSampler());
             baseParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
             baseParameters->forwardLight.rectLightAtlas.sampler =
                 SamplerOverride::Of(RectLightAtlasSampler());
-            baseAccesses.Texture(sky.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
-                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
-                .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
-                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(toonProfileAtlas, graphics::ResourceAccess::SrvGraphics);
             if (dbufferView) {
                 // DBuffer(30.5절 RS7d3 — decal에 응답하거나 조회하는 머티리얼만 읽는다)다.
                 baseParameters->dbufferA.texture = dbuffer[0];
                 baseParameters->dbufferB.texture = dbuffer[1];
                 baseParameters->dbufferC.texture = dbuffer[2];
-                for (const GraphTexture& texture : dbuffer) {
-                    baseAccesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
-                }
             }
+
+            // baseParameters가 가리키는 자원을 읽는다고 선언한다(Polyte base pass도 같은 것을
+            // 읽는다).
+            const auto declareBaseReads = [&](GraphPassAccesses& accesses) noexcept {
+                bindSkyValues(*baseParameters, accesses);
+                accesses.Texture(viewIrradiance, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(sky.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(toonProfileAtlas, graphics::ResourceAccess::SrvGraphics)
+                    .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(lightGridOutput.lightDataView,
+                                graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics);
+                if (dbufferView) {
+                    for (const GraphTexture& texture : dbuffer) {
+                        accesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
+                    }
+                }
+
+                if (!layeredDepthCopy.IsNull()) {
+                    accesses.Texture(layeredDepthCopy, graphics::ResourceAccess::SrvGraphics);
+                }
+            };
+            declareBaseReads(baseAccesses);
 
             if (!deferred) {
                 // 물체별 반투명 그림자 받기(52.12절 TLV6c4 — D3D11·OpenGL ES 형식의 셰이더는
@@ -11313,17 +11406,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            baseAccesses.DepthTarget(depthTarget)
-                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics);
+            baseAccesses.DepthTarget(depthTarget);
             if (!baseArgs.Value().IsNull()) {
                 baseAccesses.Buffer(baseArgs.Value(), graphics::ResourceAccess::IndirectArgs);
             }
@@ -11350,6 +11433,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                            });
                 !added) {
                 return Result<void>::Failure(added.Error());
+            }
+
+            if (!polyteBins.IsEmpty()) {
+                PolyteBasePassInputs polyteBase;
+                polyteBase.view = &polyteInputs;
+                polyteBase.drawn = &polyteDrawn;
+                polyteBase.bins = polyteBins;
+                polyteBase.bufferSize = view.view.bufferSize;
+                polyteBase.targets = Span<const GraphColorTarget>(baseTargets, baseTargetCount);
+                polyteBase.layeredStorage = layeredTargets.storage;
+                polyteBase.gbufferD = gbufferD;
+                polyteBase.bindings = &baseRecord.bindings;
+                polyteBase.parameters = baseParameters;
+                polyteBase.viewport = baseRecord.viewport;
+                polyteBase.scissor = baseRecord.scissor;
+                GraphPassAccesses polyteAccesses(graph);
+                declareSystemTextures(polyteAccesses);
+                declareBaseReads(polyteAccesses);
+                // 칠하지 못한 픽셀은 이 프레임에 검고, 다음 프레임부터 대체 메시로 그린다(PYD24).
+                if (auto shaded =
+                        AddPolyteBasePass(sceneFrame, polyteBase, polyteAccesses, importedTextures);
+                    !shaded) {
+                    renderer_->Polyte().MarkUnavailable(ErrorCodeName(shaded.Error()));
+                }
             }
 
             if (layeredView) {

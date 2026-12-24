@@ -13,6 +13,7 @@
 
 namespace rocks::render {
 
+class RenderMaterialTable;
 class RenderMeshTable;
 class RenderScene;
 
@@ -22,7 +23,7 @@ class RenderScene;
 // 사용 예(Renderer::ApplyFrame):
 //   polyte.TrackMesh(index, *desc.polyte);      // 메시 추가
 //   polyte.Update(frame);                       // GPU Scene 갱신 앞
-//   polyte.UpdateSections(scene, meshes);
+//   polyte.UpdateSections(scene, meshes, materials);
 //   polyte.UntrackMesh(index);                  // 메시 제거
 //
 // 스레드: 렌더 lane 전용이다.
@@ -59,7 +60,8 @@ public:
 
     // 장면의 섹션 상태 표를 만들거나 갱신하고, 성공하면 장면의 바뀐 행 목록을 비운다. 켜져 있지
     // 않아도 부른다. 오류: 할당 실패(목록은 남는다).
-    Result<void> UpdateSections(RenderScene& scene, const RenderMeshTable& meshes) noexcept;
+    Result<void> UpdateSections(RenderScene& scene, const RenderMeshTable& meshes,
+                                const RenderMaterialTable& materials) noexcept;
 
     // 장면의 표다(UpdateSections를 부른 적이 없으면 nullptr).
     PolyteSectionTable* FindSections(RenderSceneId scene) noexcept;

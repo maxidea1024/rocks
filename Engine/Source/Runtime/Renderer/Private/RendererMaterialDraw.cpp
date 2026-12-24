@@ -4,6 +4,8 @@
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <RenderBase/ShaderSet.h>
 #include <Renderer/RendererSettings.h>
+#include <RendererShaders/PolyteShaderParameters.h>
+#include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
 // 머티리얼 메시 pass의 그리기 묶기 도구다(RendererMaterialDraw.h).
@@ -28,6 +30,15 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
 }
 
 // 머티리얼 pass에서 따로 묶는 자원인가(ShaderResourceMap 밖 — 23.5절 개정 33).
+graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
+    graphics::PipelineBindingNames names = MeshPassBindingNames();
+    names.bufferViews[PolytePagesSlot] = "polytePages";
+    names.bufferViews[PolyteVisibleSlot] = "polyteVisibleRead";
+    names.bufferViews[PolyteBinStateSlot] = "polyteBinStateRead";
+    names.bufferViews[PolyteTileListSlot] = "polyteTileListRead";
+    return names;
+}
+
 bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept {
     const StringView name = resource.name;
     const StringView prefix = material::MaterialTexturePrefix;
@@ -44,6 +55,11 @@ bool IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) n
 
 bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
     return IsMaterialResource(resource) || IsTerrainHeightmapResource(resource);
+}
+
+bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {
+    return IsMeshPassExternalResource(resource) ||
+           resource.structId == shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>().structId;
 }
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept {

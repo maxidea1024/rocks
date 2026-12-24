@@ -29,10 +29,14 @@ inline constexpr shader::ShaderParameterLayout VisualizeLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteVisualizeConstants>()};
 
 // 64 bit 이미지 원자 연산이 있는 backend만이다(PolyteCapsOf).
-inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
-                          const shader::ShaderFormatFacts& format) noexcept {
+inline bool FormatHasPolyte(const shader::ShaderFormatFacts& format) noexcept {
     return format.backend == shader::ShaderBackend::D3D12 ||
            format.backend == shader::ShaderBackend::Vulkan;
+}
+
+inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
+                          const shader::ShaderFormatFacts& format) noexcept {
+    return FormatHasPolyte(format);
 }
 
 constexpr shader::ShaderTypeDesc MakeRasterType(const shader::ShaderTypeName& type,

@@ -1258,6 +1258,10 @@ ROCKS_SHADER_TYPE_NAME(PlumeRibbonVertexInputName, "PlumeRibbon");
 // 입자 mesh 정점 입력 타입이다(53.13c절 FU13c — 사용 대상 "PlumeMesh", UE
 // FNiagaraMeshVertexFactory). pass 규칙은 PlumeSprite와 같다.
 ROCKS_SHADER_TYPE_NAME(PlumeMeshVertexInputName, "PlumeMesh");
+// Polyte 정점 입력 타입이다(Docs/Design/Polyte 6.2.3절 — 사용 대상 "Polyte", UE
+// FNaniteVertexFactory). GBuffer base pass만 있고 D3D12·Vulkan만 컴파일한다. 메시를 그리지 않고
+// visibility buffer에서 표면을 되찾는다.
+ROCKS_SHADER_TYPE_NAME(PolyteVertexInputName, "Polyte");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -1455,11 +1459,19 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
     const ShaderSet& set, uint64 bundleId, shader::VertexInputTypeId vertexInputType,
     const material::MaterialShaderTraitsFixed& traits) noexcept;
 
+// 묶음이 Polyte로 셰이딩할 셰이더를 다 가졌는가다(Docs/Design/Polyte 6.2.3절): 집합의 Deferred
+// 경로마다 그 base pass 둘의 Polyte 판이 있어야 한다. Deferred 경로나 Polyte 형식이 없으면
+// 거짓이다. 거짓인 머티리얼을 쓰는 인스턴스는 대체 메시로 그린다. 쿠킹 profile이 Polyte를 켜지 않은
+// 묶음이 그렇다.
+ROCKS_RENDERERSHADERS_API bool
+MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
+                        const material::MaterialShaderTraitsFixed& traits) noexcept;
+
 // 등록할 셰이더 타입 desc 목록이다(정적 수명).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
 
-// 등록할 정점 입력 타입 목록이다(정적 수명 —
-// StaticMesh·SkinnedMesh·SkinnedMeshMorph·SkinnedMeshCloth).
+// 등록할 정점 입력 타입 목록이다(정적 수명). 차례는 StaticMesh·SkinnedMesh·SkinnedMeshMorph·
+// SkinnedMeshCloth·Terrain·PlumeSprite·PlumeRibbon·PlumeMesh·Polyte다.
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
 

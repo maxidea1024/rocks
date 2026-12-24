@@ -140,7 +140,7 @@ TEST(PolyteSectionTable_FullTableFallsBack) {
     SceneChangeList changes;
     changes.adds = adds;
     REQUIRE(scene.ApplyInstanceChanges(changes, bench.meshes, bench.materials, 1));
-    REQUIRE(small.Update(scene, bench.meshes));
+    REQUIRE(small.Update(scene, bench.meshes, bench.materials));
     CHECK((small.StartOf(0) != 0) != (small.StartOf(1) != 0));
     CHECK(!small.TakeRecovered());
 
@@ -154,17 +154,41 @@ TEST(PolyteSectionTable_FullTableFallsBack) {
     swap.removes = removes;
     swap.materialAssignments = repaint;
     REQUIRE(scene.ApplyInstanceChanges(swap, bench.meshes, bench.materials, 2));
-    REQUIRE(small.Update(scene, bench.meshes));
+    REQUIRE(small.Update(scene, bench.meshes, bench.materials));
     if (small.StartOf(1u - dropped) == 0) {
         // 지운 행보다 먼저 보았으면 다음 갱신에서 얻는다.
-        REQUIRE(small.Update(scene, bench.meshes));
+        REQUIRE(small.Update(scene, bench.meshes, bench.materials));
     }
 
     CHECK(small.StartOf(1u - dropped) != 0 && small.StartOf(dropped) == 0);
     CHECK(small.TakeRecovered() && !small.TakeRecovered());
     scene.Clear(bench.meshes, bench.materials);
-    REQUIRE(small.Update(scene, bench.meshes));
+    REQUIRE(small.Update(scene, bench.meshes, bench.materials));
     CHECK(small.StartOf(0) == 0 && small.StartOf(1) == 0);
+}
+
+// Polyte 셰이더를 쿠킹하지 않은 머티리얼을 쓰는 행은 대체 메시로 그리고, 셰이더가 생기면 돌아온다.
+TEST(PolyteSectionTable_MissingShadersFallBack) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
+    const PolyteSectionTable& sections = *bench.Sections();
+    const uint32 start = sections.StartOf(0);
+    REQUIRE(sections.IsDrawable(0));
+    const auto setShaders = [&bench](bool present) {
+        renderer_test::TestMaterialContext& context = bench.materials.context;
+        render::RenderMaterialTable& table = bench.materials.table;
+        context.polyteShaders = present;
+        table.SetContext(&context.context);
+        bench.scene.RebuildRowsUsing(table.Changed(), table, true);
+        table.ClearChanged();
+        return bench.Apply();
+    };
+    REQUIRE(setShaders(false));
+    CHECK(!sections.IsDrawable(0) && sections.StartOf(0) == start);
+    REQUIRE(bench.Add(1, DrawMaterialId));
+    CHECK(!sections.IsDrawable(1));
+    REQUIRE(setShaders(true));
+    CHECK(sections.IsDrawable(0) && sections.IsDrawable(1) && sections.StartOf(0) == start);
 }
 
 // 같은 그리기 상태의 섹션은 bin 하나를 나눠 쓰고, bin은 상태 word의 위 16 bit다.

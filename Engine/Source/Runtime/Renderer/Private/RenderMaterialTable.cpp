@@ -741,6 +741,7 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     const RenderMaterialVerdict oldVerdict = material.verdict;
     const RenderMaterialReason oldReason = material.reason;
     const material::MaterialRenderState oldState = material.state;
+    const bool oldPolyteShaders = material.polyteShaders;
     const RenderMaterialId id{SlotHandle{row, generations_[row]}};
     // 상수가 바뀌었는지 보려고 옛 값을 잠시 둔다(작은 블록 — float4 몇 개).
     Array<float> oldConstants(*allocator_);
@@ -749,7 +750,7 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     const auto finish = [&]() noexcept {
         const bool changed = texturesChanged || material.verdict != oldVerdict ||
                              material.reason != oldReason || !SameState(material.state, oldState) ||
-                             !keptOld ||
+                             material.polyteShaders != oldPolyteShaders || !keptOld ||
                              !SameFloats(material.constants.View(), oldConstants.View());
         if (!changed) {
             return;
@@ -773,6 +774,7 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
 
     material.artifact = nullptr;
     material.constants.Clear();
+    material.polyteShaders = false;
     if (!hasContext_) {
         SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::NoContext);
         finish();
@@ -909,6 +911,9 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
         SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::PendingTexture);
     } else {
         SetVerdict(row, RenderMaterialVerdict::Draw, RenderMaterialReason::None);
+        material.polyteShaders =
+            context_.polyteShaders == nullptr ||
+            context_.polyteShaders(context_.user, material.bundleId, material.traits);
     }
 
     finish();

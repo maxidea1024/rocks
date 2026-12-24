@@ -1,0 +1,19 @@
+// Polyte 정점 입력 타입의 소스다(Docs/Design/Polyte 6.2.3절, UE NaniteVertexFactory.ush). 정점 버퍼가 없다. 정점
+// 단계는 셰이딩 bin의 타일 사각형을 내고, 픽셀 단계가 visibility buffer의 삼각형을 page에서 풀어 정적 메시의 정점
+// 함수로 계산한 뒤 보간한다. 그래서 정적 메시의 정점 입력과 같은 식을 쓴다. 단계의 입출력과 진입 함수는
+// BasePass/MeshPassPolyte.rsh에 있다.
+//
+// 같은 삼각형 위의 오른쪽·아래 픽셀도 함께 계산하므로 텍스처의 기울기는 생성 소스가 구한다(MaterialSystem 7.9절).
+#if defined(VERTEX_INPUT_DECLARE_SUPPLY)
+#define MATERIAL_ANALYTIC_DERIVATIVES 1
+#define MESH_PASS_POLYTE 1
+#else
+#pragma once
+
+#if !VERTEX_INPUT_MATERIAL_PASS
+#error "the Polyte vertex input only supports material passes"
+#endif
+
+#define STATIC_MESH_POLYTE 1
+#include "/Engine/Private/VertexInput/StaticMeshVertexInput.rsh"
+#endif

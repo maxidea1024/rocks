@@ -88,7 +88,7 @@ struct PolyteSceneBench {
     bool Apply(const render::SceneChangeList& changes = {}) noexcept {
         ++frame;
         if (!scene.ApplyInstanceChanges(changes, meshes, materials, frame) ||
-            !polyte.Update(frame) || !polyte.UpdateSections(scene, meshes) ||
+            !polyte.Update(frame) || !polyte.UpdateSections(scene, meshes, materials) ||
             !gpu.Update(scene, meshes, frame, Sections())) {
             return false;
         }

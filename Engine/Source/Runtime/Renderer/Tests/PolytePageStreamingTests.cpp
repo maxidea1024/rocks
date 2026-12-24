@@ -542,6 +542,16 @@ TEST(RendererPolyte_ActiveOnlyWhileUsable) {
     REQUIRE(polyte.Update(5));
     CHECK(polyte.IsActive() && streaming.Stats().rootPages != 0);
 
+    // Deferred 셰이더가 없는 프로젝트는 장치가 할 수 있어도 올리지 않는다.
+    caps.deferredShaders = false;
+    polyte.SetCaps(caps);
+    REQUIRE(polyte.Update(5));
+    CHECK(!polyte.IsActive() && streaming.Stats().rootPages == 0);
+    caps.deferredShaders = true;
+    polyte.SetCaps(caps);
+    REQUIRE(polyte.Update(5));
+    CHECK(polyte.IsActive());
+
     polyte.UntrackMesh(0);
     REQUIRE(polyte.Update(6));
     CHECK(!polyte.IsActive());

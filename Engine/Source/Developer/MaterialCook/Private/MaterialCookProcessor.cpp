@@ -416,7 +416,29 @@ private:
             }
         }
 
-        return AddImpliedStaticMeshInput();
+        if (auto added = AddImpliedStaticMeshInput(); !added) {
+            return added;
+        }
+
+        return AddImpliedPolyteInput();
+    }
+
+    // Polyte를 켠 대상은 정적 메시에 쓰는 머티리얼마다 Polyte 판을
+    // 더한다(Docs/Design/Polyte 6.2.3절). 어느 메시가 Polyte인지는 메시 설정이라, 머티리얼은 메시를
+    // 묻지 않고 늘 준비한다.
+    Result<void> AddImpliedPolyteInput() noexcept {
+        if (context_.profile == nullptr || !context_.profile->polyte) {
+            return Result<void>::Success();
+        }
+
+        const uint64 staticMesh = shader::ShaderTypeNameHash(material::StaticMeshVertexInputName);
+        for (const uint64 id : bundles.vertexInputTypes) {
+            if (id == staticMesh) {
+                return AddVertexInput(shader::ShaderTypeNameHash(material::PolyteVertexInputName));
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // 스킨이나 입자 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126·167 — UE

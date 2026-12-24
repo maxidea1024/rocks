@@ -181,8 +181,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(preshadedCache->parameterLayouts.Size() == 6);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)·Terrain(45.2.8절 TNR1b2)·PlumeSprite(53.13절
-    // FU13)·PlumeRibbon(53.13b절 FU13b)·PlumeMesh(53.13c절 FU13c)이다.
-    REQUIRE(inputs.Size() == 8);
+    // FU13)·PlumeRibbon(53.13b절 FU13b)·PlumeMesh(53.13c절 FU13c)·Polyte(Polyte 6.2.3절)다.
+    REQUIRE(inputs.Size() == 9);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 테이블이 없다).
     CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
@@ -196,10 +196,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[4].id == shader::ShaderTypeNameHash(material::TerrainVertexInputName));
     CHECK(inputs[4].id == render::TerrainVertexInputName.hash);
     CHECK(inputs[4].sourcePath == StringView("/Engine/Private/VertexInput/TerrainVertexInput.rsh"));
-    CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials &&
-          inputs[2].usedWithMaterials && inputs[3].usedWithMaterials &&
-          inputs[4].usedWithMaterials && inputs[5].usedWithMaterials &&
-          inputs[6].usedWithMaterials && inputs[7].usedWithMaterials);
+    CHECK(
+        inputs[0].usedWithMaterials && inputs[1].usedWithMaterials && inputs[2].usedWithMaterials &&
+        inputs[3].usedWithMaterials && inputs[4].usedWithMaterials && inputs[5].usedWithMaterials &&
+        inputs[6].usedWithMaterials && inputs[7].usedWithMaterials && inputs[8].usedWithMaterials);
     CHECK(inputs[5].id == shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName));
     CHECK(inputs[5].id == render::PlumeSpriteVertexInputName.hash);
     CHECK(inputs[5].sourcePath ==
@@ -212,6 +212,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[7].id == render::PlumeMeshVertexInputName.hash);
     CHECK(inputs[7].sourcePath ==
           StringView("/Engine/Private/VertexInput/PlumeMeshVertexInput.rsh"));
+    CHECK(inputs[8].id == shader::ShaderTypeNameHash(material::PolyteVertexInputName));
+    CHECK(inputs[8].id == render::PolyteVertexInputName.hash);
+    CHECK(inputs[8].sourcePath == StringView("/Engine/Private/VertexInput/PolyteVertexInput.rsh"));
     // morph gather CS는 퍼뮤테이션 없는 엔진 compute 타입이다.
     const shader::ShaderTypeDesc* morphGather = FindType("MorphGatherCompute");
     REQUIRE(morphGather != nullptr);
@@ -581,8 +584,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(type->materialShouldCompile != nullptr);
         CHECK(type->shouldCompile == nullptr);
         // View·Scene·MeshPass·MeshDraw·SkyLight·SkyAtmosphere·ForwardScreenSpaceReflections(34.2절
-        // RS10d)다.
-        CHECK(type->parameterLayouts.Size() == 7);
+        // RS10d)다. GBuffer 타입은 Polyte 표면 자원도 있다(Polyte 6.2.3절).
+        const bool surface =
+            name == StringView("GBufferVertex") || name == StringView("GBufferPixel");
+        CHECK(type->parameterLayouts.Size() == (surface ? 8u : 7u));
     }
 
     for (const StringView name : engineTypes) {
@@ -1051,7 +1056,31 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
         CHECK((input.shouldCompile != nullptr &&
                !input.shouldCompile(*velocity, 0, FormatFacts("D3D12_SM6"))) ==
-              (input.name == StringView("Terrain")));
+              (input.name == StringView("Terrain") || input.name == StringView("Polyte")));
+    }
+}
+
+// Polyte 정점 입력은 base pass 넷만, 64 bit 이미지가 있는 형식에서만 컴파일한다(Polyte 6.2.3절).
+TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
+    const shader::ShaderVertexInputType& polyte = render::RendererVertexInputTypes()[8];
+    REQUIRE(polyte.id == render::PolyteVertexInputName.hash && polyte.shouldCompile != nullptr);
+    for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
+                                    StringView("D3D11_SM5"), StringView("METAL_SM5")}) {
+        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        const bool supported =
+            format == StringView("D3D12_SM6") || format == StringView("VULKAN_SM5");
+        usize compiled = 0;
+        for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
+            if ((type->flags & shader::ShaderTypeVertexInputAxis) != 0 &&
+                polyte.shouldCompile(*type, 0, facts)) {
+                ++compiled;
+                // 표면을 되찾는 자원을 선언해야 리플렉션 대조가 그 멤버를 찾는다.
+                REQUIRE(type->parameterLayouts.Size() == 8);
+                CHECK(type->parameterLayouts[7].name == StringView("PolyteSurfaceResources"));
+            }
+        }
+
+        CHECK(compiled == (supported ? 4u : 0u));
     }
 }
 
@@ -1384,36 +1413,42 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         const char* unlitTypes[8];
         usize unlitCount;
         usize defaultCount;
+        usize polyteCount;
     } cases[] = {
         {shader::ShaderRenderPathForwardPlus,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         19},
+         19,
+         0},
         // Deferred는 voxel 표지 pass VS·PS(52.11절 TLV5b2)와 볼륨 조명 투명 pass VS·PS(52.12절
         // TLV6a)를 더한다(둘 다 Deferred만). 경로와 무관한 반투명 그림자 깊이 VS·PS(52.12절
         // TLV6c2)는 셋 모두에 더해진다.
         {shader::ShaderRenderPathDeferred,
          {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         25},
+         25,
+         2},
         // 앞층 반사의 표면 VS·PS(37.5r절)도 Deferred만이다.
         // DeferredLayered(LayeredSurface 8.4절)는 GBuffer 둘을 다층 표면 둘로 바꾼다.
         {shader::ShaderRenderPathDeferredLayered,
          {"LayeredGBufferVertex", "LayeredGBufferPixel", "VoxelMaterialVertex",
           "VoxelMaterialPixel"},
          4,
-         25},
+         25,
+         2},
         {shader::ShaderRenderPathForwardPlus | shader::ShaderRenderPathDeferred,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "VoxelMaterialVertex", "VoxelMaterialPixel"},
          6,
-         27},
+         27,
+         2},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "LayeredGBufferVertex", "LayeredGBufferPixel", "VoxelMaterialVertex",
           "VoxelMaterialPixel"},
          8,
-         29}};
+         29,
+         4}};
     // 메시 정점 입력마다 같은 조합이고, 카드 캡처 VS·PS(37.5g절)는 StaticMesh에만 있다.
     const auto countOf = [](Span<const shader::ShaderLibraryCombination> plans,
                             shader::VertexInputTypeId input) noexcept {
@@ -1439,6 +1474,7 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
                 expected.unlitCount + CardCaptureTypes);
         REQUIRE(countOf(plans.View(), render::SkinnedMeshVertexInputName.hash) ==
                 expected.unlitCount);
+        CHECK(countOf(plans.View(), render::PolyteVertexInputName.hash) == expected.polyteCount);
         for (usize index = 0; index < expected.unlitCount; ++index) {
             bool found = false;
             for (const shader::ShaderLibraryCombination& plan : plans) {
@@ -1464,6 +1500,7 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
               expected.defaultCount + DefaultVelocityTypes);
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
               expected.defaultCount);
+        CHECK(countOf(defaults.View(), render::PolyteVertexInputName.hash) == expected.polyteCount);
         for (const shader::ShaderLibraryCombination& plan : defaults) {
             CHECK(shader::ShaderTypeAvailableInFormat(*plan.type, facts));
         }

@@ -41,6 +41,9 @@ inline constexpr StringView PlumeRibbonVertexInputName = "PlumeRibbon";
 // 입자 mesh 정점 입력 타입 이름이다(UE bUsedWithNiagaraMeshParticles·bUsedWithMeshParticles — mesh
 // 입자 정점 팩토리, Docs/Design/Renderer 53.13c절 FU13c).
 inline constexpr StringView PlumeMeshVertexInputName = "PlumeMesh";
+// Polyte 정점 입력 타입 이름이다(UE bUsedWithNanite, Docs/Design/Polyte 6.2.3절). 사람이 고르지
+// 않는다: 대상 profile이 Polyte를 켜면 쿠커가 StaticMesh를 쓰는 머티리얼에 더한다.
+inline constexpr StringView PolyteVertexInputName = "Polyte";
 // 지형 component가 쓰는 머티리얼마다 레벨 패키지가 내는 태그 키다(값 = 그 머티리얼·instance의
 // AssetId 36자 소문자 텍스트 — 한 패키지에 여럿). VertexInputType과 달리 참조자 전체가 아니라 값이
 // 가리키는 머티리얼 하나만 Terrain을 얻는다(12.8절 TNR4a — 레벨 패키지는 지형 밖 머티리얼도

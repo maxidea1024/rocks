@@ -120,6 +120,10 @@ struct RendererMaterialContext {
     // 묶음 완결이 아닐 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — RendererGpu는 Project
     // 집합에 있는 묶음이면 Unknown, 없으면 공급자의 BundleProvision). null이면 Unknown이다.
     MaterialBundleProvision (*bundleProvision)(void* user, uint64 bundleId) = nullptr;
+    // 묶음에 Polyte로 셰이딩할 셰이더가 있는가다(Project 집합의 MaterialHasPolytePasses,
+    // Docs/Design/Polyte 6.2.3절). null이면 있다고 본다.
+    bool (*polyteShaders)(void* user, uint64 bundleId,
+                          const material::MaterialShaderTraitsFixed& traits) = nullptr;
     // 텍스처 자원 상태다. null이면 Ready다.
     RenderResourceState (*textureState)(void* user, RenderTextureRef texture) = nullptr;
 };
@@ -174,6 +178,8 @@ struct RenderMaterial {
     Array<float> constants;
     RenderMaterialVerdict verdict = RenderMaterialVerdict::Wait;
     RenderMaterialReason reason = RenderMaterialReason::NoContext;
+    // Draw 판정의 머티리얼이 Polyte 셰이더도 갖는가다. 거짓이면 쓰는 인스턴스를 대체 메시로 그린다.
+    bool polyteShaders = false;
     // 판정·렌더 상태·상수·텍스처가 바뀔 때마다 오른다(렌더러 GPU 자원이 이 값으로 다시 만든다).
     uint64 revision = 0;
 };

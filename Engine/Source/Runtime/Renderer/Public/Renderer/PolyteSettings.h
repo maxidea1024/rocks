@@ -29,6 +29,9 @@ struct PolyteSettings {
 // 장치가 Polyte를 그릴 수 있는가와, page 버퍼 하나의 최대 byte다(PolyteCapsOf).
 struct PolyteCaps {
     bool supported = false;
+    // 쿠킹한 셰이더에 Deferred 경로가 있는가다. Polyte는 Deferred view만 그리므로(1.3절), 없으면
+    // page도 올리지 않는다. 장치가 아니라 부르는 쪽이 채운다.
+    bool deferredShaders = true;
     uint64 maxBufferBytes = 0;
 
     bool operator==(const PolyteCaps&) const noexcept = default;

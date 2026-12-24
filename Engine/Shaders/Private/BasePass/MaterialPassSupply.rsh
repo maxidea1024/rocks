@@ -44,6 +44,10 @@ static GpuSceneInstance MaterialPassInstanceSpace;
 #define MaterialPassInstanceSpace MaterialPassInstance
 #endif
 static float2 MaterialPassTexCoords[MATERIAL_MAX_TEXCOORDS];
+#if MATERIAL_ANALYTIC_DERIVATIVES
+// 이 픽셀, 오른쪽, 아래의 UV다(MaterialSystem 7.9절). MaterialInputs::derivativeCorner로 고른다.
+static float2 MaterialPassCornerTexCoords[MATERIAL_MAX_TEXCOORDS * 3];
+#endif
 
 // ---- 공통 보조 ----
 
@@ -195,7 +199,11 @@ float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
 #define MATERIAL_PASS_SHADOW_DEPTH 0
 #endif
 #define MaterialPassLightBakePass(c) (false)
+#if defined(MESH_PASS_POLYTE)
+#define MaterialPassVirtualizedGeometryPass(c) (true)
+#else
 #define MaterialPassVirtualizedGeometryPass(c) (false)
+#endif
 #define MaterialPassReflectionCapturePass(c) (reflectionCaptureParameters.x != 0u)
 #define MaterialPassShadowPass(c) (MATERIAL_PASS_SHADOW_DEPTH != 0)
 #define MaterialPassGlobalIlluminationPass(c) (false)
@@ -213,7 +221,27 @@ float MaterialPassDepthOfFieldFunctionOf(float depth, uint mode) {
 
 // ---- VERTEX ----
 
+#if MATERIAL_ANALYTIC_DERIVATIVES
+// 픽셀 문맥의 UV를 채운 뒤 그 자리의 것으로 옮겨 둔다.
+void MaterialPassStoreTexCoords(uint corner) {
+    [unroll]
+    for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
+        MaterialPassCornerTexCoords[corner * MATERIAL_MAX_TEXCOORDS + channel] = MaterialPassTexCoords[channel];
+    }
+}
+
+float2 MaterialPassTexCoordOf(MaterialVertexInputs c, uint channel) {
+    return MaterialPassTexCoords[channel];
+}
+
+float2 MaterialPassTexCoordOf(MaterialInputs c, uint channel) {
+    return MaterialPassCornerTexCoords[c.derivativeCorner * MATERIAL_MAX_TEXCOORDS + channel];
+}
+
+#define MaterialPassTexCoord(c, a0) MaterialPassTexCoordOf((c), (uint)(a0))
+#else
 #define MaterialPassTexCoord(c, a0) MaterialPassTexCoords[(uint)(a0)]
+#endif
 #define MaterialPassTransformTangentVectorToWorld(c, a0) mul((a0), (c).tangentToWorld)
 // 표면 노멀·tangent 입력이다(UE TransformTangentNormalToWorld — 정규화, decal pass는 decal 법선 변환).
 #if MATERIAL_PASS_DECAL

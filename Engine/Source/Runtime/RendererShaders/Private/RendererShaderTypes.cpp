@@ -286,6 +286,7 @@ constexpr char PlumeRibbonVertexInputSource[] =
     "/Engine/Private/VertexInput/PlumeRibbonVertexInput.rsh";
 constexpr char PlumeMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/PlumeMeshVertexInput.rsh";
+constexpr char PolyteVertexInputSource[] = "/Engine/Private/VertexInput/PolyteVertexInput.rsh";
 constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
@@ -333,9 +334,11 @@ bool IsParticleVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
            vertexInputType == PlumeMeshVertexInputName.hash;
 }
 
-// 머티리얼 pass의 정점 입력(그리는 정점 입력 다섯과 입자)인가다.
+// 머티리얼 pass의 정점 입력(그리는 정점 입력 다섯, 입자, Polyte)인가다. Polyte가 어느 pass를
+// 갖는지는 그 정점 입력의 거르기가 정한다.
 bool IsMaterialPassVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
-    return IsDrawnVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType);
+    return IsDrawnVertexInput(vertexInputType) || IsParticleVertexInput(vertexInputType) ||
+           vertexInputType == PolyteVertexInputName.hash;
 }
 
 // 머티리얼 pass 타입의 공통 거르기: 메시 정점 입력·지원 머티리얼, 그리고 pass 조건. 렌더 경로
@@ -458,12 +461,30 @@ constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeMaterialPass(
     &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
 // GBuffer 거르기는 ForwardOpaque에 형식 조건을 더한 것이다(지원 머티리얼 — 모든 shading model이 두
 // 경로를 가진다, 14.2절. 다만 GBuffer D 모델은 MRT 5가 되는 형식만 — 32.3절 RS9a1).
+// 메시 pass 자원에 Polyte 정점 입력이 표면을 되찾는 자원을 더한 것이다(Docs/Design/Polyte 6.2.3절).
+constexpr shader::ShaderParameterLayout GBufferPassLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeGBufferPass(shader::ShaderTypeName name, StringView entry,
+                                                 uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, GBufferSource, entry, stage, &GBufferPassShouldCompile,
+                         shader::ShaderRenderPathDeferred);
+    desc.parameterLayouts = GBufferPassLayouts;
+    return desc;
+}
+
 constexpr shader::ShaderTypeDesc GBufferVertexDesc =
-    MakeMaterialPass(GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
-                     &GBufferPassShouldCompile, shader::ShaderRenderPathDeferred);
+    MakeGBufferPass(GBufferVertexType, "GBufferVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc GBufferPixelDesc =
-    MakeMaterialPass(GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
-                     &GBufferPassShouldCompile, shader::ShaderRenderPathDeferred);
+    MakeGBufferPass(GBufferPixelType, "GBufferPixel", shader::ShaderStagePixel);
 
 // 다층 표면 base pass(LayeredSurface 8.6절 LS2c — DeferredLayered만, 기능 adaptiveSurface). 저장
 // 이미지는 머티리얼에 따라 쓰지만 요구 기능은 타입 단위이므로 PS에 늘 적는다.
@@ -474,6 +495,7 @@ constexpr shader::ShaderTypeDesc MakeLayeredGBufferPass(shader::ShaderTypeName n
                                                    &MaterialPassShouldCompile<&OpaquePassNeeded>,
                                                    shader::ShaderRenderPathDeferredLayered);
     desc.requiredFeatures = requiredFeatures;
+    desc.parameterLayouts = GBufferPassLayouts;
     return desc;
 }
 
@@ -3622,6 +3644,16 @@ bool TerrainVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
            type.nameHash != VelocityMaterialPixelType.hash;
 }
 
+// Polyte는 visibility buffer를 GBuffer로 옮기는 base pass만 있다(Docs/Design/Polyte 6.2.3절).
+bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
+                                    const shader::ShaderFormatFacts& format) noexcept {
+    const bool pass = type.nameHash == GBufferVertexType.hash ||
+                      type.nameHash == GBufferPixelType.hash ||
+                      type.nameHash == LayeredGBufferVertexType.hash ||
+                      type.nameHash == LayeredGBufferPixelType.hash;
+    return pass && polyte::FormatHasPolyte(format);
+}
+
 constexpr shader::ShaderVertexInputType VertexInputs[] = {
     shader::MakeMaterialVertexInputType(StaticMeshVertexInputName, StaticMeshVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
@@ -3641,7 +3673,10 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
     shader::MakeMaterialVertexInputType(PlumeRibbonVertexInputName, PlumeRibbonVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
     shader::MakeMaterialVertexInputType(PlumeMeshVertexInputName, PlumeMeshVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine)};
+                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(PolyteVertexInputName, PolyteVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine,
+                                        &PolyteVertexInputShouldCompile)};
 
 } // namespace
 
@@ -3951,6 +3986,25 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(HitProxyMaterialPixelDesc, HitProxyMaterialNeeded(traits)) &&
         present(EditorSelectionMaterialPixelDesc, HitProxyMaterialNeeded(traits));
     return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+}
+
+bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
+                             const material::MaterialShaderTraitsFixed& traits) noexcept {
+    const shader::ShaderFormatFacts& facts = set.Library().Facts();
+    if (!polyte::FormatHasPolyte(facts) || traits.domain != MaterialDomain::Surface ||
+        !OpaquePassNeeded(traits)) {
+        return false;
+    }
+
+    const auto found = [&](const shader::ShaderTypeDesc& type) noexcept {
+        return set.FindMaterialEntry(bundleId, type.nameHash, PolyteVertexInputName.hash).IsOk();
+    };
+    const bool gbuffer = shader::ShaderTypeAvailableInFormat(GBufferPixelDesc, facts) &&
+                         GBufferPassFitsFormat(traits, facts);
+    const bool layered = shader::ShaderTypeAvailableInFormat(LayeredGBufferPixelDesc, facts);
+    return (gbuffer || layered) &&
+           (!gbuffer || (found(GBufferVertexDesc) && found(GBufferPixelDesc))) &&
+           (!layered || (found(LayeredGBufferVertexDesc) && found(LayeredGBufferPixelDesc)));
 }
 
 Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept {

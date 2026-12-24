@@ -31,9 +31,11 @@ constexpr uint8 Code[] = {1, 2, 3, 4};
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
 // renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features).
 struct BundleSet {
-    explicit BundleSet(Span<const shader::ShaderTypeName> types,
-                       uint32 renderPaths = shader::ShaderRenderPathForwardPlus,
-                       uint32 renderTargets = 0, uint32 features = 0) noexcept
+    explicit BundleSet(
+        Span<const shader::ShaderTypeName> types,
+        uint32 renderPaths = shader::ShaderRenderPathForwardPlus, uint32 renderTargets = 0,
+        uint32 features = 0,
+        shader::VertexInputTypeId vertexInput = render::StaticMeshVertexInputName.hash) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -71,8 +73,7 @@ struct BundleSet {
             // 영역 전용 타입(후처리)은 정점 입력 축이 없다.
             const bool meshPass = type.hash != render::PostMaterialPixelType.hash;
             entry.key = shader::ShaderLibraryKey{
-                Bundle, type.hash,
-                meshPass ? render::StaticMeshVertexInputName.hash : shader::NoVertexInputType, 0};
+                Bundle, type.hash, meshPass ? vertexInput : shader::NoVertexInputType, 0};
             entry.typeName = type.name;
             entry.stage = stage;
             entry.layoutSignature =
@@ -221,6 +222,33 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     BundleSet broken(noPixel);
     REQUIRE(broken.ready);
     CHECK(Judge(broken, traits) == render::MaterialBundleState::Incomplete);
+}
+
+// Polyte 판은 집합의 Deferred 경로마다 base pass 둘이 모두 있어야 있는 것으로 본다(Polyte 6.2.3절).
+TEST(RendererShaders_MaterialBundlePolytePasses) {
+    const shader::ShaderTypeName both[] = {render::GBufferVertexType, render::GBufferPixelType};
+    const shader::VertexInputTypeId polyte = render::PolyteVertexInputName.hash;
+    const uint32 deferred = shader::ShaderRenderPathDeferred;
+    BundleSet full(both, deferred, 5, 0, polyte);
+    BundleSet pixelMissing(Span<const shader::ShaderTypeName>(both, 1), deferred, 5, 0, polyte);
+    BundleSet meshOnly(both, deferred, 5);
+    BundleSet forward(both, shader::ShaderRenderPathForwardPlus, 5, 0, polyte);
+    BundleSet layeredMissing(
+        both, deferred | shader::ShaderRenderPathDeferredLayered, 5,
+        shader::ShaderFeatureAdaptiveSurface | shader::ShaderFeaturePixelStorage, polyte);
+    REQUIRE(full.ready && pixelMissing.ready && meshOnly.ready && forward.ready &&
+            layeredMissing.ready);
+    const material::MaterialShaderTraitsFixed opaque = UnlitTraits();
+    CHECK(render::MaterialHasPolytePasses(*full.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle + 1, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*pixelMissing.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*meshOnly.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*forward.set, Bundle, opaque));
+    CHECK(!render::MaterialHasPolytePasses(*layeredMissing.set, Bundle, opaque));
+
+    material::MaterialShaderTraitsFixed translucent = UnlitTraits();
+    translucent.blendMode = BlendMode::Translucent;
+    CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, translucent));
 }
 
 // 후처리 영역은 전체 화면 PS 하나가 있어야 한다(51.9.6절 PP6c). 메시 pass 타입으로는 불완전이다.
