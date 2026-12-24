@@ -17,7 +17,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 | 시작 | `triggers`(6.6절), `input`(6.7절), `retrigger`(돌고 있을 때 다시 시작하면 끝내고 새로) |
 | 방식 | `instancing`(`PerActor` 기본, `PerExecution`), `network`(10장), `passive`(받자마자 시작하고 끝나지 않는 능력), `extraCues`(코드로 보내는 연출 태그 — 8.4절) |
 
-칸은 듣는 단계에서 넣는다. AB4a는 `ability`, `parameters`, 태그 넷, `activation`, `instancing`, `retrigger`, `passive`다. AB4b는 `effects`, `cost`, `cooldown`, `cooldownTags`, AB4c는 `source`, `target`, `triggers`, AB4d는 `input`이다. `network`는 AB9, `extraCues`는 AB6이다.
+칸은 듣는 단계에서 넣는다. AB4a는 `ability`, `parameters`, 태그 넷, `activation`, `instancing`, `retrigger`, `passive`다. AB4b는 `effects`, `cost`, `cooldown`, `cooldownTags`, AB4c1은 `source`, `target`, `triggers`, AB4d는 `input`이다. `network`는 AB9, `extraCues`는 AB6이다.
 
 **실행 사본.** 효과와 같은 저장소(3.4절)가 `AbilityTemplateSet` 하나로 만들고 나눈다. 능력의 값은 `Ability()`에, 가리키는 효과는 `Effects()`에 있다. 도는 능력은 자기가 시작한 사본을 끝까지 쓴다.
 
@@ -118,15 +118,32 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 
 ## 6.6 스스로 시작 — `triggers`
 
-항목은 `{AbilityTriggerKind kind, 태그}`다.
+항목은 `{AbilityTriggerKind kind, 태그}`다. 하나라도 맞으면 시작을 해 본다. 6.4절의 조건을 그대로 보고, 막히면 `Failed`를 알린다.
 
 | 종류 | 하는 일 |
 |---|---|
-| `Event` | `SendEvent(target, tag, data)`가 오면 시작한다. 태그의 조상으로 적은 능력도 시작한다 |
-| `TagAdded` | 소유자가 태그를 얻으면 시작한다 |
+| `Event` | 컴포넌트가 그 태그나 하위 태그의 이벤트를 받으면 시작한다 |
+| `TagAdded` | 소유자가 없던 태그를 얻으면 시작한다 |
 | `TagPresent` | 얻으면 시작하고, 잃으면 취소한다 |
 
-`AbilityEventData`는 `{tag, magnitude, instigator, target, object, object2, context, instigatorTags, targetTags, targetData}`다. 도는 능력은 7장의 `WaitEvent`로 같은 이벤트를 기다린다.
+**이벤트.** `AbilityEventData`는 `{tag, magnitude, instigator, target, object, object2, context, instigatorTags, targetTags, targetData}`다.
+
+- `SendEvent(event) → Result<uint32>`는 이 컴포넌트에 보낸다. 반환은 시작한 능력의 수다. Actor에 보내려면 `SendAbilityEvent(world, actor, event)`를 쓴다. 능력 체계가 없는 Actor면 `NotFound`다. 태그가 없으면 `InvalidArgument`, 계산과 `CanActivate` 안이면 `Busy`다.
+- 받는 능력을 먼저 고른 뒤 받은 순서로 시작한다. 맞는 항목이 여럿이어도 한 번이다. UE는 태그마다 찾아 이벤트 하나에 같은 능력을 두 번 시작시키기도 한다.
+- 이벤트는 부르는 동안만 유효하다. 능력은 `AbilityActivationContext::event`로 `CanActivate`와 `OnActivate`에서 읽는다. 뒤에 쓰려면 `TryClone`으로 베낀다. 미룬 시작(6.8절)은 엔진이 베껴 둔다. 문맥의 `custom`을 베낄 수 없으면 시작이 그 오류로 실패한다.
+- 코드가 고른 능력 하나를 이벤트로 시작하려면 `TryActivate(handle, event)`를 부른다. `triggers`와 상관없다.
+- 도는 능력은 7장의 `WaitEvent`로 같은 이벤트를 기다린다.
+
+**양쪽의 태그.** 정의의 `source`와 `target`은 이벤트로 시작할 때만 본다. `instigatorTags`를 주면 그것을, 주지 않으면 `instigator`의 지금 태그를 본다(2.7절의 길). `targetTags`도 같고, `target`이 비었으면 받는 컴포넌트의 태그를 본다. `instigator`가 비었으면 태그가 없는 것이다. UE는 보내는 쪽이 채우지 않으면 빈 태그로 본다. 그러면 채우는 것을 잊은 이벤트가 조용히 막히거나 통과한다. 막힌 까닭은 소유자의 조건과 같은 `TagsBlocked`와 `TagsMissing`이다.
+
+**태그.** 소유자의 태그가 생기고 사라질 때만 본다. 수가 바뀌는 것은 상관없다. 효과의 태그 조건을 정리한 뒤, 태그의 감시자보다 먼저 처리한다. 그래서 감시자는 능력이 시작한 뒤의 상태를 본다.
+
+- 이벤트로 시작한 것과 같은 값을 받는다. `tag`는 항목의 태그, `magnitude`는 태그의 수, `instigator`와 `target`은 소유 Actor다.
+- `TagPresent`인 능력은 받을 때 태그가 이미 있으면 바로 시작한다. 스스로 시작하는 능력(`passive`)과 같은 때다. UE는 시작하지 않아, 태그와 능력 가운데 무엇이 먼저 왔는지로 결과가 갈린다. `TagAdded`는 바뀌는 순간을 듣는 것이라 시작하지 않는다.
+- 잃을 때의 취소는 `SetCancelable(false)`인 능력에는 듣지 않는다. 막혀서 시작하지 못했거나 스스로 끝난 능력은 태그를 다시 얻을 때까지 시작하지 않는다.
+- 같은 처리 안에서 생겼다 사라진 태그는 알리지 않으므로(2.5절) 시작하지도 않는다.
+
+**데이터 오류.** 항목의 태그가 비었거나 사전에 없다. 같은 태그를 두 번 적었다(`TagAdded`와 `TagPresent`에 같은 태그를 적은 것도 그렇다). `TagPresent`의 태그나 그 하위 태그가 자신의 `ownedTags`에 있다. 도는 동안 스스로 태그를 쥐고 있어 끝나지 않기 때문이다.
 
 ## 6.7 입력
 

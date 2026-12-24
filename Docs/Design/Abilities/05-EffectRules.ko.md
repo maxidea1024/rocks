@@ -145,3 +145,20 @@ UE `UGameplayTagReponseTable`이다. 에셋의 항목은 하위 객체 `TagEffec
 - 붙이다 할당에 실패해 되돌린 효과는 떨어질 때의 효과를 걸지 않는다. 붙은 적이 없는 것이다.
 - 이어지는 효과가 거절되는 것은 흔한 일이라 알리지 않는다. 오류면 Error를 남기고 나머지를 이어 간다. 이 효과의 적용은 성공이다.
 - 데이터 오류: 즉시 효과의 `onCompleteAlways`·`onExpired`·`onRemovedEarly`와 `EffectImmunity`(`InstantRule`), `endWithOwner`인데 이 효과나 이어지는 효과가 즉시(`InstantLink`), `onApplied`가 자기 자신(`LinkIntoItself`. 태그 조건을 적어도 같다. 거는 동안 원본의 태그는 거의 바뀌지 않아 고리가 끊기지 않는다), 주기 효과의 `EffectRemoveOther`(`PeriodicRemoveOther` — UE도 막는다. 태그 조건 `ongoing`을 쓴다).
+
+## 5.9 능력을 다루는 규칙
+
+**`EffectGrantAbilities`.** 붙어 있고 억제되지 않은 동안 대상에게 능력을 준다. `grants`의 항목 `EffectAbilityGrant`는 하위 객체이고 `{ability, level, removal}`이다. 입력 태그는 AB4d에서 더한다.
+
+- 정의는 효과 에셋이 직접 가리키고, 실행 사본은 효과의 `AbilityTemplateSet`에 함께 든다. 효과가 붙을 때 능력을 읽느라 기다리지 않는다. 효과와 능력이 서로를 가리켜도 된다. 번호를 먼저 주기 때문이다(3.4절).
+- 준 물건(`SourceObject`)은 효과 문맥의 원본 객체다. 레벨은 줄 때의 효과 레벨로 셈한다. 이미 준 능력의 레벨은 효과의 레벨이나 쌓인 수가 바뀌어도 그대로다. UE와 같다. 레벨이 유한하지 않으면 Error를 남기고 그 능력만 주지 않는다.
+- 쌓여도 다시 주지 않는다. 쌓기가 사본을 바꿔도(에셋을 고쳐 다시 읽은 경우) 준 능력은 그대로다.
+- `removal`은 효과가 떨어지거나 억제될 때 할 일이다. `Cancel`은 취소하고 바로 뺀다. `WhenEnded`는 도는 것이 끝난 뒤에 뺀다. `Keep`은 그대로 둔다. 억제가 풀리면 다시 주되, `Keep`으로 남아 있는 것은 다시 주지 않는다. `WhenEnded`로 끝나기를 기다리는 것은 곧 빠지므로 새로 준다. UE는 이때 새로 주지 않아 능력이 사라진다.
+- 능력을 주다 실패하면(할당 실패 등) Error를 남기고 효과는 붙는다. 능력이 받을 때 게임 코드를 부르므로 되돌릴 수 없다.
+- 컴포넌트가 떠날 때는 능력이 먼저 모두 빠진다(6.8절).
+
+**`EffectBlockAbilities`.** 붙어 있고 억제되지 않은 동안 `tags`의 능력이 시작하지 못한다. 도는 능력은 그대로다. 게임이 부르는 `BlockAbilities`와 따로 세므로 `UnblockAbilities`로 풀리지 않는다. 태그와 함께 주고 거둔다. 하나라도 실패하면 효과가 붙지 않는다.
+
+**`EffectCancelAbilities`.** 태그가 `with` 가운데 하나에 맞고 `without`에는 하나도 맞지 않는 도는 능력을 취소한다. `when`이 `Applied`면 적용할 때마다(쌓을 때도), `Executed`면 즉시 효과나 주기 효과가 실행할 때마다다. 억제된 채 붙어도 `Applied`는 듣는다. 효과를 적용한 능력 자신도 맞으면 취소한다. 셋 모두 UE와 같다. `SetCancelable(false)`인 능력은 취소되지 않는다.
+
+**데이터 오류.** 즉시 효과의 `EffectGrantAbilities`와 `EffectBlockAbilities`(5.2절). 항목의 정의가 비었거나 읽지 못하거나 대표 에셋이 아니다. 한 규칙에 같은 정의가 둘이다. `EffectCancelAbilities`의 `with`와 `without`이 모두 비었다. UE는 이때 모든 능력을 취소하는데, 칸을 채우지 않은 실수와 가릴 수 없다. 모두 취소하려면 능력 태그의 뿌리를 `with`에 적는다. 주기도 없고 즉시도 아닌 효과에 `Executed`를 골랐다.

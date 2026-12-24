@@ -46,8 +46,11 @@ task의 자식 task(`GameplayTask` 7장이 CR45로 미룬 것)를 여기서 더�
 | `TargetHit` | `HitResult` 하나 |
 | `TargetLocation` | 시작 위치와 목표 위치 |
 
-- `ApplyEffectToTargets(spec, data)`: 대상마다 적용 값을 복사해 맞은 자리와 시작점을 문맥에 쓰고 적용한다. 같은 Actor가 두 번 있으면 두 번 적용한다. 샷건의 탄환이 그렇다. 한 번만 적용하려면 `FilterTargets`의 `unique`를 켠다.
-- `FilterTargets(data, filter)`: 자기 자신을 빼거나 자기만, 필요한 클래스, 뒤집기, 직접 짠 필터(`TargetFilter` 하위 객체).
+- `ApplyEffectToTargets(spec, data) → Result<uint32>`: 대상마다 적용 값을 복사해 맞은 자리와 시작점을 문맥에 쓰고 적용한다. 반환은 적용된 수다. 받지 않은 대상, 사라진 Actor, 능력 체계가 없는 Actor는 세지 않고 넘어간다. 하나가 오류여도 나머지에 적용하고, 처음 오류를 돌려준다. 같은 Actor가 두 번 있으면 두 번 적용한다. 샷건의 탄환이 그렇다. 한 번만 적용하려면 `FilterTargets`의 `unique`를 켠다.
+- 능력은 이름으로 쓰는 `ApplyEffectToTargets(data, name)`을 부른다. 크기는 대상마다 다시 셈하고, 원본의 snapshot은 하나를 나눠 쓴다.
+- 대상은 적용하기 전에 모두 고른다. 적용이 Actor를 없애거나 만들어도 목록은 그대로다.
+- `TargetLocation`은 위치만 있어 효과를 적용할 대상이 아니다. 게임이 만든 항목도 엔진은 대상을 모르므로 건너뛴다. 게임은 `Find<T>(index)`로 자기 항목을 읽는다.
+- `FilterTargets(data, filter)`: `AbilityTargetFilter{self, requiredClass, reversed, unique}`로 거른다. `self`는 `Any`, `OnlySelf`, `ExceptSelf`이고 자신은 능력의 몸 Actor다. `reversed`는 앞의 둘의 결과를 뒤집는다. `unique`는 그 뒤에 되풀이된 Actor를 뺀다. 사라진 Actor는 늘 뺀다. Actor가 없는 `TargetHit`은 `unique`에 걸리지 않고, `self`와 `requiredClass`를 정했으면 맞지 않는 것이다. `TargetLocation`과 게임의 항목은 그대로 둔다. 비게 된 `TargetActors`는 항목째 뺀다. 직접 짠 필터(`TargetFilter` 하위 객체)는 조준과 함께 AB5a에서 넣는다.
 
 ## 7.4 조준 — `AbilityTargetActor`
 
