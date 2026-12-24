@@ -18,6 +18,7 @@
 #include <MeshTools/PhysicsAssetCook.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <PlumeCook/PlumeSystemCook.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
@@ -51,9 +52,9 @@ class ProjectLayout;
 struct ProductCookProcessors {
     // project는 layout이다. 아직 모르면 null을 주고 등록하기 전에 넣는다.
     ProductCookProcessors(Allocator& allocator, const ProjectLayout* project) noexcept
-        : layout(project), soundGraph(allocator), level(allocator), prefab(allocator),
-          tags(allocator), abilityEffect(allocator), material(allocator, {}, nullptr),
-          formats(allocator), bundles(allocator) {
+        : layout(project), soundGraph(allocator), plumeSystem(allocator), level(allocator),
+          prefab(allocator), tags(allocator), abilityEffect(allocator),
+          material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -74,6 +75,9 @@ struct ProductCookProcessors {
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 표로 굽는다).
     WaveTableBankCookProcessor waveTableBank;
     CurveTableCookProcessor curveTable;
+    // PlumeSystem(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md PU5h3b2 —
+    // 시스템 컴파일 결과를 쿠킹 패키지에 싣는다).
+    PlumeSystemCookProcessor plumeSystem;
     // WidgetAsset(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 컴파일 검증 뒤
     // 기본 쓰기).
     WidgetAssetCookProcessor widgetAsset;

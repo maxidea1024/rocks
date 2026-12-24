@@ -406,6 +406,15 @@ void MeshComponent::MarkRenderPrimitiveTransformDirty() noexcept {
     }
 }
 
+void MeshComponent::MarkRenderPrimitiveLodDirty() noexcept {
+    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
+        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
+            scene->MarkLodDirty(
+                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
+        }
+    }
+}
+
 Result<void> MeshComponent::SizeMaterialSlots(usize count) noexcept {
     // 세 배열의 길이가 어긋나지 않게 자리를 먼저 모두 잡는다.
     if (count <= overrideSlotStates_.Size()) {

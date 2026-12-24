@@ -50,6 +50,7 @@ struct StaticMeshLoadInfo {
         bodyMaterial = BodyMaterial{};
         slotMaterials.Clear();
         renderSlotMaterials.Clear();
+        renderLodCount = 0;
         clothEnvironment.Reset();
     }
 
@@ -90,6 +91,10 @@ struct StaticMeshLoadInfo {
     // 메시 슬롯마다 슬롯 머티리얼 에셋 id다(비면 null — 엔진 기본 머티리얼). 길이는
     // materialSlotCount다.
     Array<AssetId> renderSlotMaterials;
+    // 렌더 LOD 수다(StaticMeshComponent::RenderLod가 고정 LOD를 이 수로 자른다 — MeshEditor 13.3절
+    // MXR17).
+    uint32 renderLodCount = 0;
+
     // ---- 천 몫(Docs/Design/ClothSimulation 13.4.7절 CXD43) ----
     // 천 환경 충돌 입력이다(단순 충돌 사본·convex 캐시). 컴포넌트는 포인터를 나눈다(할당기가
     // 다르면 깊게 복사한다 — 삼각형 원천과 같은 규칙).

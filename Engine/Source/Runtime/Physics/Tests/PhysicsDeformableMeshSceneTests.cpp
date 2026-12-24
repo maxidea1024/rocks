@@ -96,16 +96,19 @@ class DeformWarnings final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
         if (event.level == LogLevel::Warning) {
-            ++count;
-            if (StringView(event.message)
-                    .Contains("Triangle mesh collision", StringComparison::CaseSensitive)) {
+            const StringView message(event.message);
+            if (message.Contains("Triangle mesh collision", StringComparison::CaseSensitive)) {
+                ++count;
                 ++triangleMesh;
+            } else if (message.Contains("Collision element", StringComparison::CaseSensitive)) {
+                ++count;
             }
         }
 
         return Result<void>::Success();
     }
 
+    // 충돌 원소의 Warning이다(장면 만들기나 앞 시험이 남긴 다른 Warning은 세지 않는다).
     uint32 count = 0;
     // 삼각형 메시 만들기의 Warning(거부·나눔·버린 삼각형)이다.
     uint32 triangleMesh = 0;

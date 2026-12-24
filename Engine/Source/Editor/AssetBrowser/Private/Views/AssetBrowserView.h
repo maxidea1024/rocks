@@ -54,7 +54,7 @@ class AssetBrowserAssetSource;
 class AssetBrowserDialogPrompter;
 class AssetBrowserFolderRow;
 class AssetBrowserFolderSource;
-class AssetBrowserImportDialog;
+class ImportFileDialog;
 class AssetBrowserScrollPanel;
 class AssetKindRegistry;
 struct AssetPreview;
@@ -575,8 +575,7 @@ private:
     // path가 쓸 수 있는 콘텐츠의 에셋이고 색인 요약상 소유 기록인지다.
     bool IsImportOwned(StringView path) const noexcept;
     void RequestFileDialog(AssetBrowserFileDialogPurpose purpose, StringView target) noexcept;
-    void OnFilesPicked(AssetBrowserFileDialogPurpose purpose, StringView target,
-                       const Result<bool>& chosen, Span<const String> files) noexcept;
+    void OnFilesPicked(const Result<bool>& chosen, Span<const String> files) noexcept;
     void ShowDialogFailure(AssetBrowserFileDialogPurpose purpose, ErrorCode error) noexcept;
     Result<void> BuildSources() noexcept;
     Result<void> BuildAssetPanel() noexcept;
@@ -656,7 +655,7 @@ private:
     SharedPtr<AssetBrowserDialogPrompter> prompter_;
     SharedPtr<AssetBrowserActions> actions_;
     // 파일 열기 대화상자다(시스템 모달 task가 약하게 잡는다).
-    SharedPtr<AssetBrowserImportDialog> importDialog_;
+    SharedPtr<ImportFileDialog> importDialog_;
     // 문맥 메뉴를 연 항목 키(빈 자리 0)와 사용자다.
     uint64 menuKey_ = 0;
     uint32 menuUser_ = 0;
@@ -718,6 +717,9 @@ private:
     String query_;
     // 켜진 형식 이름이다(OR).
     Array<String> typeFilter_;
+    // 파일 열기 대화상자를 연 까닭과 대상(폴더 또는 에셋 논리 경로)이다.
+    AssetBrowserFileDialogPurpose dialogPurpose_ = AssetBrowserFileDialogPurpose::Import;
+    String dialogTarget_;
     AssetBrowserViewMode mode_ = AssetBrowserViewMode::Tiles;
     AssetBrowserSortColumn sortColumn_ = AssetBrowserSortColumn::Name;
     bool sortAscending_ = true;

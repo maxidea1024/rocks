@@ -110,7 +110,7 @@
 | MX2d2d | 세션 진입점과 실행 취소 단계, 원본이 없는지 판정(MXD15), 함께 저장 알림, 저장 물음 창의 함께 켜기 | MX2d2c |
 | MX2d3 | 툴바 `Mesh` 묶음과 명령(정적·스킨), 진행 창, 원본이 없을 때 파일 물음(MXD15). "With Dialog" 단추는 임포터에 옵션 struct가 있을 때만 보인다. glTF·USD에는 아직 없다 | MX2d1·MX2d2d |
 | MX2d4 | LOD 임포트(MXD18): `MeshFileReader`, LOD Import 행, Source Import Filename 행, 스킨 메시 LOD 단추, "+ LODs" | MX2d1·MX2d3 |
-| MX2d5 | 스킨 메시 "Reimport Content"(Geometry·Skinning And Weights). 임포터가 형상과 스킨을 나눠 쓰고 원본을 내용마다 기록하는 설계를 먼저 쓴다 | MX2d3 |
+| MX2d5 | 스킨 메시 "Reimport Content"(Geometry·Skinning And Weights). 세부는 11장 | MX2d3 |
 
 "Reimport Mesh + LODs" 두 항목은 MX2d4에서 더한다. 그 전에는 메뉴에 두지 않는다. 스킨 메시의 "+ LODs With New File"은 도움말대로 LOD에는 새 파일을 묻지 않는다.
 
@@ -122,6 +122,8 @@
 4. **비동기가 아니다.** UE Interchange는 비동기로 읽는다. Rocks 임포트 worker process는 AssetSystem의 후속이고, 그때까지 셸 진행 창을 띄운다(RocksStrata 23.9절).
 5. **재임포트가 이미 있는 머티리얼의 그래프를 다시 만들지 않는다**(MXD19). UE는 `UMaterial`의 노드를 지우고 다시 만든다. 열린 머티리얼 창의 저장하지 않은 편집이 메시 재임포트로 사라지지 않게 한 것이다. 원본의 머티리얼을 다시 받으려면 그 머티리얼을 지우고 재임포트한다. 같은 까닭으로, 파일에 새로 생긴 텍스처는 임포트되지만 이미 있는 머티리얼이 저절로 쓰지는 않는다. 사용자가 지운 텍스처도 새 id로 다시 생기므로 머티리얼에서 다시 골라야 한다.
 6. **스킨 메시 "+ LODs With New File"은 LOD에 새 파일을 묻지 않는다**(UE는 도움말과 다르게 묻는다).
+7. **LOD 임포트가 스킨 LOD의 빌드 설정을 지킨다.** UE는 임포트 옵션에서 온 값으로 덮어 사용자가 고친 값이 사라진다. 정적 메시는 UE도 지킨다.
+8. **LOD 임포트가 안 쓰게 된 머티리얼 슬롯을 지우지 않는다.** UE 정적 메시는 `RemoveUnusedMaterialSlots`를 부르는데, 사용자가 손으로 더한 슬롯과 컴포넌트가 번호로 덮어쓴 머티리얼까지 어긋난다. 안 쓰는 슬롯은 Details에서 지운다(8.5절).
 
 ### 10.7 코드로 확인한 것
 
@@ -258,11 +260,12 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
 
 1. **`AssetWindowReimport`**(EditorFramework 공개, `EditorFramework/Shell/AssetWindowReimport.h`). 에셋 창 하나의 재임포트 흐름이다. host가 창마다 하나 만들고 `AssetEditorArgs::reimport`로 넘긴다. 창 내용의 release까지 산다.
    - `CanReimport()`: 임포트할 수 있는 세션이고, 이 에셋이 소유 임포트 기록을 가졌고, 패키지가 읽기 전용이 아니고, 이 흐름이 이미 돌고 있지 않다. 툴바가 자주 묻기 때문에 기록은 패키지 세대가 바뀔 때만 다시 읽는다.
+   - `IsBusy()`: 재임포트가 돌거나 파일을 묻는 중인지다. 같은 창의 다른 임포트가 그동안 꺼진다(11.4절 3).
    - `Request(AssetReimportMode)`: `Recorded`(기록된 원본)나 `NewFile`(새 파일)로 시작한다. 이미 돌고 있으면 Busy다.
    - 끌기나 열린 Transaction이 있으면 `ReimportOpen`이 Busy로 거부한다. 이것은 아래 5의 실패 창으로 알린다.
 2. **차례.**
    1. `Recorded`면 `ReimportStatus`로 고정 역할 원본이 있는지 본다. 있으면 바로 4로 간다. 없으면 2로 간다(MXD15). UE처럼 먼저 묻는 창 없이 파일 고르기 창을 띄운다. 제목이 까닭을 알린다.
-   2. 파일 고르기 창은 창 호스트의 시스템 모달 작업으로 연다(Asset Browser와 같다 — RocksStrata STD59). 이 에셋의 주 출력 타입을 만드는 임포터의 확장자만 보인다. 처음 폴더는 기록된 원본의 폴더이고, 그 폴더가 없으면 마지막에 고른 폴더다.
+   2. 파일 고르기 창은 창 호스트의 시스템 모달 작업으로 연다(Asset Browser와 같다 — RocksStrata STD59). 이 에셋의 주 출력 타입을 만드는 임포터의 확장자만 보인다. 처음 폴더는 기록된 원본의 폴더이고, 그 폴더가 없거나 원본 루트를 풀지 못하면 마지막에 고른 폴더다.
    3. 취소하면 아무 일도 없다. 고르는 동안 창이 닫혔으면 결과를 버린다.
    4. 진행 창(최상위 Blocking 작업, 취소 불가)을 띄우고 `EditorAssetSession::ReimportOpen`을 부른다. 글은 Asset Browser와 같다: "Reimporting..."과 "Reimporting \"{Name}\"...".
 3. **파일 고르기 창 글.** 새 파일을 고르는 명령이면 "Reimport '{Name}'", 원본이 없어 묻는 것이면 "Reimport '{Name}': '{File}' was not found"다.
@@ -279,7 +282,7 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
    | 툴바 `Mesh` 묶음(CommonActions 바로 뒤) | "Reimport Mesh" 단추, 옆의 펼침 |
    | 펼침 메뉴 `AssetEditor.<편집기>.ToolBar.Reimport`의 `Reimport` 묶음 | Reimport Mesh, Reimport Mesh With New File |
 
-   - 펼침은 앞 단추에 붙은 좁은 콤보다(UE `bSimpleComboBox`). 메뉴 등록부의 SubMenu 항목은 글이 있어야 하므로, 화면에 보이지 않는 접근 이름 "Reimport Options"를 준다. 이 이름은 넘침 메뉴에서만 보인다.
+   - 펼침은 앞 단추에 맞닿은 세로 말줄임이다(UE `bSimpleComboBox`). 메뉴 등록부의 `MenuEntryDesc::settingsCombo`로 만든다(RocksStrata 44.4.1 1). 메뉴 등록부의 SubMenu 항목은 글이 있어야 하므로, 화면에 보이지 않는 접근 이름 "Reimport Options"를 준다. 이 이름은 넘침 메뉴에서만 보인다.
    - 아이콘은 `Common/Import`가 아니라 재임포트 전용 SVG(`MeshEditor/Reimport`)다. UE `ContentBrowser.AssetActions.ReimportAsset`에 대응한다.
    - "+ LODs" 두 항목은 MX2d4에서, 스킨 메시 "Reimport Content"는 MX2d5에서 더한다. "With Dialog" 단추와 펼침은 임포터에 옵션 struct가 있을 때만 보이는데 glTF·USD에는 없으므로 아직 만들지 않는다.
 8. **창의 다시 읽기.** 재임포트는 `StepRecorded` 통지 한 번으로 끝나므로 Details는 지금의 통지 경로로 다시 읽는다. 고른 LOD는 LOD 수 안에 있으면 유지하고, 넘으면 LOD Auto로 돌아간다(지금의 `MeshDetailsLayout::DropMissingLod`와 같다). 적용하지 않은 빌드 설정은 9장의 규칙(LOD 수가 바뀌면 버림)을 따른다.
@@ -288,6 +291,76 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
    - 비동기가 아니다(10.6절 4).
 10. **시험.**
     - EditorFramework: 원본이 있을 때 바로 임포트, 없을 때 파일 물음, 취소하면 그대로, 고르는 동안 창이 닫힘, 새 파일, 끌기 중 실패 창, 돌고 있을 때 Busy, 켜짐 조건(기록 없음·읽기 전용·`/Engine`·임포터 없는 세션), 알림 글(원본 하나·여럿·경고 있음), 할당 실패. 파일 고르기 창과 진행 작업은 시험용 대역을 끼운다.
-    - EditorMesh: 명령과 툴바 항목이 정적·스킨 모두에 있음, 재임포트 뒤 Details의 새 값과 고른 LOD, 실행 취소.
+    - 셸 host: 등록 편집기가 재임포트를 받고, 내용의 release까지 산다.
+    - EditorMesh: 명령과 툴바 항목이 정적·스킨 모두에 있음. 재임포트 뒤 Details의 새 값, 고른 LOD, 실행 취소는 바깥 변경과 같은 통지 경로이므로 `MeshDetailsApply_OutsideChanges`·`MeshDetailsLods_SelectedLodRemoved`와 세션 재임포트 시험이 맡는다.
     - Asset Browser: 옮긴 뒤에도 지금 시험이 그대로 통과.
     - self-test: 정적 메시 창의 툴바와 펼친 메뉴를 `StaticMeshReimport.ppm`에 쓴다. 캡처는 직접 본다.
+
+### 10.14 MX2d4 세부 — LOD 임포트
+
+MXD17·MXD18의 구현 규칙이다. 나누어 만든다: a) 메시 파일 읽기와 LOD 쓰기(화면 없음), b) Details 행과 단추, c) "+ LODs".
+
+1. **파일 읽기.** 메시 파일을 임포트 문맥 없이 읽는다.
+   - `MeshFileReaderRegistry`(MeshTools의 호스트 서비스)에 플러그인이 `{이름, 확장자, 읽는 함수}`를 올린다. 읽는 함수는 지금의 `mesh_import::MeshReader`(`ReadGltf`·`ReadUsd`)다. 두 함수는 문맥이 없으면 머티리얼과 텍스처를 만들지 않으므로 그대로 쓴다. 올리고 내리는 때는 `AssetImporterSetRegistry`와 같다(10.12절 2).
+   - 10.4절 6의 "셸 시작 인자"는 쓰지 않는다. 등록 방식은 10.12절에서 이미 플러그인 등록부로 바뀌었다.
+   - 외부 버퍼는 임포트와 같은 규칙으로 찾는다. `AssetService::ReadImportFile(path, out)`이 주 파일을 `Inspect`하고 문서 옆 파일을 읽어 `AssetImportSource` 목록과 원본 루트 기준 위치(`AssetSourceLocation`)를 준다. 없어도 되는 파일(`required`가 거짓 — 그림)은 읽지 않는다. LOD 임포트는 머티리얼을 만들지 않기 때문이다. 없는 버퍼는 실패다.
+   - 확장자를 읽는 등록이 없으면 Unsupported다. UnrealExchange는 등록하지 않는다.
+2. **정적 메시에 쓰기.** `ImportStaticMeshLod(mesh, lod, read, …)`. UE `UStaticMesh::SetCustomLOD`와 같다.
+   - `lod`는 1 이상, LOD 수 이하다. 같으면 끝에 새로 더한다. 최대 수를 넘으면 CapacityExceeded다.
+   - 새 LOD: 빌드 설정은 없는 법선·접선만 다시 계산하고, 라이트맵 UV는 메시의 `lightMapCoordinateIndex` 채널에 만든다(모든 LOD가 그 번호를 함께 쓴다). 축소 설정은 기본값(줄이지 않음)이고 `baseLod`는 자기 번호다. 화면 크기를 손으로 정하는 메시면 앞 LOD의 절반이다. UE는 0으로 두어 값을 넣기 전까지 그 LOD가 골라지지 않는다.
+   - 있는 LOD: 빌드 설정과 화면 크기를 지킨다. 원본이 없던 생성 LOD였으면 축소 설정을 기본값으로 되돌리고 `baseLod`를 자기 번호로 한다. 되돌리지 않으면 임포트한 원본이 다시 축소된다. 원본이 있던 LOD의 축소 설정은 그대로 둔다.
+   - `hasSource`를 켜고 `bakedSource`를 비운다. `importedWithBase`는 거짓, `importFile`은 고른 파일이다.
+   - **슬롯**은 가져온 슬롯 이름(`importedSlotName`)으로 맞춘다. 없는 이름은 끝에 빈 머티리얼 슬롯으로 더한다. UE는 기본 머티리얼을 넣지만, Rocks의 빈 슬롯은 그릴 때 기본 머티리얼을 쓴다.
+   - **섹션 정보**는 이름이 같은 묶음의 옛 항목(슬롯·충돌·그림자 등)을 새 섹션 번호로 옮긴다. 새 이름의 묶음에는 그 이름의 슬롯을 가리키는 기본 항목을 만든다. 남은 옛 항목은 지운다. 이 LOD가 아닌 항목은 바꾸지 않는다.
+3. **스킨 메시에 쓰기.** `ImportSkeletalMeshLod(mesh, lod, read, …)`. UE `FLODUtilities::SetCustomLOD`와 같다. 정적 메시 규칙에 다음을 더한다.
+   - 쓰기 전에 모두 검사하고, 어긋나면 본 이름을 로그에 적고 실패한다: 뿌리 본의 이름이 다름, 파일의 본이 메시에 없음, 부모가 다름, 메시 소켓이 쓰는 본이 파일에 없음. MXD18의 "묶인 정점이 있으면 실패"보다 넓다(UE와 같게 고친다).
+   - 정점 영향의 본 번호를 이름으로 메시 번호로 바꾼다(`SkeletalMeshKeptLods`의 본 맞추기를 함께 쓴다). 파일의 기준 자세는 쓰지 않는다. UE는 뿌리 본의 자세 차이를 빌드된 정점에만 곱하는데, 뒤이은 다시 빌드가 원본에서 정점을 새로 만들어 결과에 남지 않는다.
+   - **축소 설정**은 새 LOD든 있는 LOD든 늘 "줄이지 않음"(비율 1, 상한 없음, 편차 0)으로 쓴다(UE와 같다). 스킨 메시의 축소 기본값은 절반이라 기본값으로 되돌리면 임포트한 원본이 생성 LOD로 판정된다.
+   - LOD마다의 화면 크기·hysteresis·뺄 본 목록은 지킨다. `lodMaterialMap`은 섹션과 같은 규칙으로 옮긴다.
+   - **천**은 떼었다가 섹션 이름이 같으면 다시 붙인다. UE는 옛 섹션 번호에 붙이는데, 파일에서 섹션 차례가 바뀌면 다른 섹션에 붙는다. 다시 붙일 수 없으면 그 바인딩을 빼고 Warning을 낸다. 천 에셋은 지우지 않는다.
+   - **가중치 프로필**(`skinWeightProfiles`에 있는 이름)은 그 LOD의 정점 수가 옛 원본과 같을 때만 옮긴다. 이때는 파일에 같은 이름이 있어도 옛 것이 남는다(UE와 같다). 정점 수가 다르면 파일의 것을 쓰고, 파일에도 없으면 빠졌다고 Warning을 낸다.
+   - **모프**는 파일의 것만 쓴다. UE는 따로 넣은 모프를 옮기지만 Rocks에는 모프만 따로 넣는 기능과 그 표시가 아직 없다. 그 기능을 만들 때 함께 넣는다.
+   - 새 스킨 LOD의 기본 화면 크기는 앞 LOD의 절반이다. UE는 `USkeletalMeshLODSettings` 기본 에셋에서 읽는데 Rocks에는 아직 없다.
+4. **편집 하나로 쓴다.** 창은 `EditFields` 한 번으로 `sourceLods`·`materialSlots`·`sectionInfo`(스킨은 `clothing`의 `lodMap`까지)를 쓴다. 실행 취소 기록은 "Import LOD {번호}" 하나다. 원본 bulk는 패키지 집합의 메모리 저장소에 먼저 넣는다(AssetSystem 23장). 읽기와 검사는 편집을 열기 전에 끝내므로, 실패하면 메시도 실행 취소 기록도 그대로다.
+5. **흐름.** 창 하나의 `MeshLodImport`가 맡는다. 파일 물음·진행 창·실패 글은 10.13절의 공용 부품이다.
+   1. 있는 LOD이고 기록된 파일이 있으면 묻지 않고 읽는다. 기록이 없거나 파일이 없거나 새 파일을 청했으면 묻는다. 제목은 "Choose a file to import a custom LOD for LOD{번호}"(UE)다.
+   2. 묻는 동안 메시가 바뀌었으면(문서 revision) 번호가 아직 맞는지 다시 본다. LOD 수가 달라졌으면 하지 않고 까닭을 알린다.
+   3. 성공하면 "Mesh for LOD {번호} imported successfully!"를 5초 알린다(UE). 실패하면 "Failed to import LOD{번호}: {까닭}." 창이다. 기록할 파일을 고르다 실패하면 "Failed to set the source file of LOD{번호}: {까닭}." 창이다. UE는 까닭을 로그에만 둔다.
+   4. 고르지 않으면 아무 일도 없다.
+   5. 쓰기가 도중에 실패하면 연 Transaction을 취소해 메시를 처음으로 돌리고, 넣어 둔 bulk를 뗀다. `EditFields`는 실패해도 고친 일부를 기록에 남기므로(MXR7) 창이 바깥 Transaction을 열어 취소한다.
+   6. 메시에 묶인 천이나 옛 가중치 프로필이 빠지면 이름을 Warning으로 남기고, 성공 알림에 경고 수를 적는다.
+   7. 다른 편집이나 Transaction이 열려 있으면 하지 않고 창으로 알린다. 그 안에서 쓰면 기록이 바깥 것에 섞이고, 실패했을 때 바깥 편집까지 취소된다.
+   - `SkeletalMesh::clothing`은 UE처럼 편집 필드(`Edit`, `FixedSize`)로 바꾼다. 편집 필드가 아니면 `EditFields`가 거절한다. Details에는 천 화면(MX4)이 올 때까지 숨긴다.
+   - 창 host의 `AssetEditorWindow`에 `ShowError(제목, 글)`과 `Notify(알림, showLog)`를 더한다. 창은 대화상자와 알림 목록을 직접 알지 않는다.
+   - 적용하지 않은 빌드 설정은 9장의 규칙을 따른다: 새 LOD가 생겨 LOD 수가 바뀌면 버리고, 있는 LOD를 바꾸면 그 LOD의 것은 남긴다(빌드 설정을 지키므로 뜻이 같다). `DropStaleBuilds`가 이대로인지 시험으로 고정한다.
+6. **Details.**
+
+   | 자리 | 글 | 켜짐 |
+   |---|---|---|
+   | LOD Settings 범주, LOD Group 바로 아래 | "LOD Import" 콤보: "LOD 0"(스킨 "Base LOD"), "Reimport LOD Level {n}"…, "Import LOD Level {n}" | 쓸 수 있는 메시. 메시 읽기 등록이 하나도 없으면 꺼진다 |
+   | 정적 메시 LOD 1부터, 원본이 있는 LOD | "Source Import Filename" 칸과 "…" 단추(도움말 "Choose a source import file") | 쓸 수 있는 메시 |
+   | 스킨 메시 LOD 범주의 단추 줄 | "Reimport" | 기록된 파일이 있을 때. 도움말 "Re-import LOD {0} using the current source file ({1})", 없으면 "No source file available for reimport" |
+   | 〃 | "Reimport (New File)"(도움말 "Choose a new file to reimport over LOD {0}") | 쓸 수 있는 메시 |
+
+   - "쓸 수 있는 메시"는 임포트를 시작할 수 있는 때다: 문서가 읽기 전용이 아니고, 메시 읽기 등록이 있고, 앞 임포트가 끝났다. 파일 이름 칸도 같은 조건을 쓴다. 읽을 형식이 없으면 기록을 바꿔도 쓸 곳이 없기 때문이다.
+   - 콤보는 고른 뒤 늘 첫 항목으로 돌아간다. 첫 항목을 고르면 아무 일도 없다.
+   - "Source Import Filename"은 기록만 바꾼다. 다시 읽지 않는다. 비우면 기록을 지운다. 원본 루트 밖이면 절대 경로로 적고 Info 로그를 남긴다. 실행 취소할 수 있다. 칸을 고친 채 바로 "…"를 누르면 먼저 칸이 확정되며 행을 다시 짓기 때문에, 단추를 한 번 더 눌러야 할 수 있다.
+   - 스킨 메시 "Reimport"는 디스크를 보지 않는다. 기록이 있으면 켜지고, 누를 때 파일이 없으면 툴바의 재임포트처럼 새 파일을 묻는다. UE는 1초마다 디스크를 보고 파일이 없으면 단추를 끈다.
+   - LOD가 하나도 없는 메시와 LOD 수가 상한인 메시에는 "Import LOD Level {n}"이 없다. LOD Group이 있는 메시에 넣을 때 UE가 묻는 것(그룹 지우기)은 없다. Rocks의 그룹에는 만들 LOD 수가 없기 때문이다.
+   - 파일 이름 칸의 "…"은 LOD 임포트와 같은 파일 물음을 쓴다(제목 "Source import file picker...").
+   - 파일 물음은 읽을 수 있는 확장자만 "All model files" 하나로 보인다. 임포터 표의 필터는 LOD로 읽지 못하는 형식(UnrealExchange)까지 보이므로 쓰지 않는다.
+   - 스킨 LOD 0의 두 단추는 두지 않는다. 기본 메시는 툴바의 재임포트가 맡는다. UE는 LOD 0에도 단추를 두지만 기본 메시의 본과 머티리얼은 갱신하지 않아 결과가 재임포트와 다르다.
+7. **"+ LODs".** 툴바 펼침에 10.2절 1의 두 항목을 더한다.
+   - 기본 메시를 재임포트하고, 성공하면 LOD 1부터 차례로 다시 읽는다. 건너뛰는 것: `importedWithBase`가 참, 생성 LOD(`IsStaticMeshLodGenerated`·`IsSkeletalMeshLodGenerated`).
+   - 두 항목은 재임포트할 수 있고(10.13절) LOD 임포트도 시작할 수 있을 때 켜진다. 따로 넣은 LOD가 없어도 켜진다. 이때는 기본 메시만 재임포트한다(UE와 같다).
+   - 기록된 파일이 없는 LOD는 하나씩 묻는다. 취소한 LOD만 건너뛰고 계속한다. 묻는 동안 LOD 수가 바뀌었거나 메시를 쓸 수 없게 되었으면 멈추고 까닭을 한 번 알린다(취소했을 때도 같다). 남은 번호가 다른 LOD를 가리킬 수 있기 때문이다. LOD 단계를 시작하지 못했을 때도 창으로 알린다. 기본 메시는 이미 바뀐 뒤이기 때문이다. "With New File"의 새 파일은 기본 메시에만 쓴다(10.6절 6).
+   - 기본 메시 재임포트로 LOD 번호가 당겨질 수 있으므로, 대상은 기본 메시 뒤에 다시 센다.
+   - 실행 취소 기록은 재임포트 하나와 LOD마다 하나다. LOD의 알림은 끝에 하나로 모은다. 하나만 성공했으면 5항의 글이고, 여럿이면 "Meshes for {수} LODs imported successfully!"다. 실패한 LOD는 창 하나에 한 줄씩 적는다. UE는 LOD마다 알림을 띄운다.
+   - host의 `AssetWindowReimport`에 끝났음을 알리는 연결점(`Request(mode, done)`)을 더한다. 파일을 물으면 끝나는 때가 늦기 때문이다. `done(reimported)`는 알림이나 실패 창 다음에 한 번 부르고, 실패하거나 파일을 고르지 않았으면 거짓이다. 끝나기 전에 창 내용을 놓으면 부르지 않는다.
+   - LOD 쪽은 `MeshLodImport::ImportCustomLods()`다. 도는 동안(파일을 묻는 동안 포함) 다른 LOD 임포트는 Busy다.
+   - 스킨 메시의 생성 LOD는 쿠킹 때 기준 LOD에서 다시 만들어지므로 따로 할 일이 없다(UE는 에디터에서 다시 축소한다).
+8. **시험.**
+   - MeshTools(EngineTests): 새 LOD와 있는 LOD, 생성 LOD를 원본으로 바꿈, 슬롯 이름 맞추기와 새 슬롯, 섹션 정보 옮기기, 다른 LOD가 그대로임, 본 검사 넷, 본 번호 바꾸기, 천 다시 붙이기와 빼기, 프로필 옮기기와 빼기, LOD 수 상한, 스킨 LOD가 생성 LOD로 판정되지 않음.
+   - AssetDatabase: `.gltf`와 외부 버퍼, 없는 버퍼, 등록 없는 확장자, 루트 밖 파일.
+   - EditorMesh: 원본 bulk 두기와 떼기, 할당 실패마다 메시와 실행 취소 기록이 그대로(되돌리기는 창이 연 Transaction의 취소가 맡는다), 콤보 글(정적·스킨)과 첫 항목, 기록이 있을 때 묻지 않음, 파일이 없을 때 물음, 취소, 묻는 동안 LOD가 지워짐, 실행 취소와 다시 하기, 파일 이름 칸, 스킨 단추의 켜짐과 도움말, "+ LODs"의 건너뛰기·일부 실패·취소.
+   - self-test: LOD Import 콤보를 펼친 캡처(`StaticMeshLodImportMenu.ppm`)와, 만든 glTF로 LOD를 하나 넣은 뒤의 LOD 1 범주 캡처(`StaticMeshLodImported.ppm`).
