@@ -19,7 +19,7 @@ constexpr usize NoIndex = NumericLimits<usize>::Max();
 enum class FoldSlotKind : uint8 {
     // UE 노드다(composite 하위 그래프, NoIndex면 주 그래프).
     Node,
-    // 임포터 노드(mask·상수·출력·domain 변환)다 — 출력이 이어진 받는 끝의 그래프로 간다.
+    // 임포터 노드(mask·상수·출력)다 — 출력이 이어진 받는 끝의 그래프로 간다.
     Helper,
     // 입력 쪽 핀 reroute다(노드를 없애고 간선 끝을 Graph.Collapsed·Graph.Input의 key로 바꾼다).
     InputPin,

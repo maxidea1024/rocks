@@ -23,6 +23,11 @@ struct alignas(NetStateAlignment) NetStateBlock {
     }
 };
 
+// 게임 값에서 이 필드가 있는 자리다. value는 원본 필드의 주소다.
+inline const void* MemberOf(const NetSchemaField& field, const void* value) noexcept {
+    return field.memberAddress != nullptr ? field.memberAddress(const_cast<void*>(value)) : value;
+}
+
 // 노드 나무를 따라가며 게임 값, 상태 칸, bit를 오가는 한 번의 작업이다. cell은 언제나 그 노드의
 // 칸이다.
 //
@@ -60,6 +65,23 @@ public:
     // 실패하면 cell은 그대로다.
     Result<bool> ReadKeyed(const NetValueNode& node, NetBitReader& reader, uint8* cell,
                            NetAudience audience) noexcept;
+
+    // node를 양자화할 때 키 순서의 원소마다 순회한 순서를 order에 남긴다. 두 순서가 같으면 비워
+    // 둔다. node 안의 다른 컨테이너는 남기지 않는다.
+    void KeepOrder(const NetValueNode& node, Array<uint32>& order) noexcept {
+        orderedNode_ = &node;
+        order_ = &order;
+    }
+
+    // 양자화한 원소 단위 컨테이너와 KeepOrder가 남긴 순서다.
+    struct OrderedCell {
+        const uint8* cell;
+        Span<const uint32> order;
+    };
+
+    // 두 값에서 다른 원소를 순회한 순서로 더한다. out에는 자리를 잡아 두었어야 한다.
+    void DiffKeyed(const NetValueNode& node, const OrderedCell& before, const OrderedCell& after,
+                   NetElementDiff& out) noexcept;
 
     // 이제 없는 대상을 가리키는 객체 참조를 null로 바꾼다. 결과는 바꾼 것이 있는지다.
     bool DropObjects(const NetValueNode& node, uint8* cell) noexcept;
@@ -124,6 +146,8 @@ private:
     // StructRefArray의 원소를 쓰는 동안 element가 그 원소다.
     RuntimeReferenceOwner owner_;
     bool clamped_ = false;
+    const NetValueNode* orderedNode_ = nullptr;
+    Array<uint32>* order_ = nullptr;
 };
 
 // 상태 칸의 SoftObject다.

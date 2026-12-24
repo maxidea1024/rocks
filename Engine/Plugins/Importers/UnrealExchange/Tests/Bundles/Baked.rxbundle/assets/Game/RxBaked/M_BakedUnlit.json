@@ -357,10 +357,7 @@
     "outputs": [
       {
         "name": "BaseColor",
-        "from": {
-          "node": "V0",
-          "output": 0
-        },
+        "from": null,
         "mask": null,
         "constant": null
       },
@@ -405,7 +402,10 @@
       },
       {
         "name": "EmissiveColor",
-        "from": null,
+        "from": {
+          "node": "V0",
+          "output": 0
+        },
         "mask": null,
         "constant": null
       },

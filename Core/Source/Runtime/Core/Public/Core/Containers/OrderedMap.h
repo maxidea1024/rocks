@@ -186,6 +186,27 @@ public:
         return position == IndexNone ? nullptr : table_.At(position).Key();
     }
 
+    // 항목을 표의 자리 번호로 읽는다. 번호는 0부터 EntryLimit() 앞까지이고 삽입 순서로 커진다.
+    // 지운 항목의 자리는 비어 있을 수 있으므로 번호가 이어지지 않는다. 자리가 비었거나 범위 밖이면
+    // nullptr다. 번호는 포인터와 같은 때에 무효가 된다(머리 주석 — 압축이 항목을 당긴다). 항목을
+    // 해시 없이 다시 찾을 때 쓴다.
+    //
+    // 사용 예:
+    //   for (usize position = 0; position < map.EntryLimit(); ++position) {
+    //       if (const K* key = map.KeyAt(position)) { Remember(*key, position); }
+    //   }
+    usize EntryLimit() const noexcept {
+        return table_.Used();
+    }
+
+    const K* KeyAt(usize position) const noexcept {
+        return HasEntryAt(position) ? table_.At(position).Key() : nullptr;
+    }
+
+    const V* ValueAt(usize position) const noexcept {
+        return HasEntryAt(position) ? table_.At(position).Value() : nullptr;
+    }
+
     // 새 키를 끝에 붙인다. KeyArg는 정확히 K여야 한다(이종 키는 조회 전용). 같은 키가
     // 있으면 값도 순서도 바꾸지 않고 AlreadyPresent다. 실패(OutOfMemory·Overflow·Busy·
     // InvalidArgument)나 중복이면 입력을 이동하지 않고 Map도 그대로다.
@@ -811,6 +832,10 @@ private:
         }
 
         ++iterationDepth_;
+    }
+
+    bool HasEntryAt(usize position) const noexcept {
+        return position < table_.Used() && table_.At(position).alive;
     }
 
     Hasher hasher_;
