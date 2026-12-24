@@ -408,7 +408,7 @@ TEST(NetReplication_StoppedObjectsStayOnClients) {
     REQUIRE(server.replication.SetGroupMember(allies, connections[0], true));
     auto root = server.Make<ReplicatedModel>();
     auto part = server.Make<ReplicatedWriter>();
-    const ObjectHandle subobjects[] = {part.Handle()};
+    const NetBasePart subobjects[] = {{.object = part.Handle()}};
     const NetObjectId id = Register(server, {.root = root.Handle(),
                                              .subobjects = subobjects,
                                              .keepWhenOutOfScope = true,
@@ -681,7 +681,7 @@ TEST(NetReplication_SubobjectsComeAndGo) {
         auto root = server.Make<ReplicatedInventory>();
         auto base = server.Make<ReplicatedWriter>();
         auto kept = server.Make<ReplicatedWriter>();
-        const ObjectHandle subobjects[] = {base.Handle(), kept.Handle()};
+        const NetBasePart subobjects[] = {{.object = base.Handle()}, {.object = kept.Handle()}};
         const NetObjectId id = Register(server, {.root = root.Handle(), .subobjects = subobjects});
         server.Pass();
         CHECK(Deliver(server, client, connection) == 1);
@@ -746,6 +746,78 @@ TEST(NetReplication_SubobjectsComeAndGo) {
         CHECK(Deliver(server, client, connection) == 1);
         CHECK((client.replication.Store().Count() == 0));
     }
+}
+
+// 등록하기 전에 없어진 기본 부분도 자리는 남긴다. 그래야 뒤의 것이 받는 쪽과 같은 순서다.
+TEST(NetReplication_EmptyBasePartsKeepTheOrder) {
+    ReplicationTypes types;
+    for (const bool guards : {false, true}) {
+        ServerSide server(types, {.recordGuards = guards});
+        ClientSide client(types, {.recordGuards = guards});
+        const uint32 connection = Connect(server);
+        auto root = server.Make<ReplicatedInventory>();
+        auto kept = server.Make<ReplicatedWriter>();
+        REQUIRE(server.Get(kept).SetSpeed(7));
+        const NetBasePart subobjects[] = {
+            {.type = TypeIdOf<ReplicatedModel>()},
+            {.object = kept.Handle(), .type = TypeIdOf<ReplicatedWriter>()},
+            {.type = TypeIdOf<ReplicatedWriter>()},
+        };
+        const NetObjectId id = Register(server, {.root = root.Handle(), .subobjects = subobjects});
+        const Span<const NetObjectPart> parts = server.replication.Parts(id);
+        REQUIRE(parts.Size() == 4);
+        CHECK((parts[1].object.IsNull() && parts[2].object == kept.Handle() &&
+               parts[3].object.IsNull() && parts[3].schema == parts[2].schema));
+        CHECK(server.replication.FindReference(kept.Handle()).part == 2);
+        server.Pass();
+        CHECK(Deliver(server, client, connection) == 1);
+        // 받는 쪽은 셋을 만들고 둘을 없앴다.
+        CHECK(client.host.subobjectsDestroyed == 2 && client.host.subobjectsMade == 0);
+        CHECK((client.replication.PartCount(id) == 4 &&
+               client.Get<ReplicatedModel>(id, 1) == nullptr &&
+               client.Get<ReplicatedWriter>(id, 2)->speed == 7 &&
+               client.Get<ReplicatedWriter>(id, 3) == nullptr));
+        CHECK(Converged(server, client, connection, id));
+
+        // 없어진 것 대신 만든 것은 더한 것으로 간다.
+        auto remade = server.Make<ReplicatedWriter>();
+        REQUIRE(server.Get(remade).SetSpeed(9));
+        REQUIRE(server.replication.AddSubobject(id, remade.Handle(), server.context));
+        server.Pass();
+        CHECK(Deliver(server, client, connection) == 1);
+        CHECK(client.host.subobjectsMade == 1 && client.Get<ReplicatedWriter>(id, 4)->speed == 9);
+
+        // 마지막 값을 남기고 끝내는 길도 빈 자리를 지난다.
+        server.replication.StopReplication(id, server.context);
+        CHECK(Deliver(server, client, connection) == 1);
+        CHECK(client.host.detached == 1 && client.host.destroyed == 0);
+        CHECK(server.replication.IsSettled(connection) && server.replication.AwaitingReuse() == 0);
+    }
+}
+
+TEST(NetReplication_WrongBasePartsAreRejected) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    auto root = server.Make<ReplicatedInventory>();
+    auto part = server.Make<ReplicatedWriter>();
+    const auto refused = [&](const NetBasePart& last) noexcept {
+        const NetBasePart subobjects[] = {{.object = part.Handle()}, last};
+        auto id = server.replication.Register({.root = root.Handle(), .subobjects = subobjects},
+                                              server.context);
+        // 앞의 것까지 남김없이 되돌린다.
+        CHECK(server.replication.ObjectCount() == 0 && server.replication.Store().Count() == 0);
+        CHECK(server.replication.Find(part.Handle()).IsNull());
+        return id ? ErrorCode::None : id.Error();
+    };
+    auto other = server.Make<ReplicatedModel>();
+    CHECK(refused({}) == ErrorCode::InvalidArgument);
+    CHECK(refused({.type = TypeId{1, 2}}) == ErrorCode::NotFound);
+    CHECK(refused({.object = other.Handle(), .type = TypeIdOf<ReplicatedWriter>()}) ==
+          ErrorCode::InvalidArgument);
+    CHECK(server.replication.Find(other.Handle()).IsNull());
+    CHECK(refused({.object = part.Handle()}) == ErrorCode::AlreadyExists);
+    const NetBasePart good[] = {{.object = part.Handle()}, {.object = other.Handle()}};
+    CHECK(server.replication.Register({.root = root.Handle(), .subobjects = good}, server.context));
 }
 
 TEST(NetReplication_SubobjectsThatCannotBeMadeWaitOrDrop) {
@@ -878,7 +950,7 @@ TEST(NetReplication_RemovedSubobjectsForgetTheirGroups) {
     auto root = server.Make<ReplicatedInventory>();
     auto base = server.Make<ReplicatedModel>();
     auto added = server.Make<ReplicatedModel>();
-    const ObjectHandle subobjects[] = {base.Handle()};
+    const NetBasePart subobjects[] = {{.object = base.Handle()}};
     const NetObjectId id = Register(server, {.root = root.Handle(), .subobjects = subobjects});
     REQUIRE(server.replication.SetFieldGroup(id, "Allies", red));
     REQUIRE(server.replication.AddSubobject(id, added.Handle(), server.context));
@@ -930,7 +1002,7 @@ TEST(NetReplication_ChecksumsFindDifferentStates) {
     const uint32 connection = Connect(server);
     auto root = server.Make<ReplicatedInventory>();
     auto part = server.Make<ReplicatedWriter>();
-    const ObjectHandle subobjects[] = {part.Handle()};
+    const NetBasePart subobjects[] = {{.object = part.Handle()}};
     const NetObjectId id = Register(server, {.root = root.Handle(), .subobjects = subobjects});
     REQUIRE(server.Get(root).order.TryPushBack(4));
     server.Pass();
@@ -1223,7 +1295,7 @@ TEST(NetReplication_BrokenStructuresDoNotBreakTheClient) {
     auto root = server.Make<ReplicatedInventory>();
     auto base = server.Make<ReplicatedWriter>();
     auto added = server.Make<ReplicatedWriter>();
-    const ObjectHandle subobjects[] = {base.Handle()};
+    const NetBasePart subobjects[] = {{.object = base.Handle()}};
     const NetObjectId id = Register(server, {.root = root.Handle(), .subobjects = subobjects});
     server.Pass();
     TestPacket create;

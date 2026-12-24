@@ -21,10 +21,20 @@ enum class NetObjectFilter : uint8 {
     OwnerOnly,
 };
 
+// 받는 쪽이 루트를 만들 때 함께 생기는 subobject 하나다.
+struct NetBasePart {
+    // null이면 빈 자리다. 받는 쪽은 그 부분을 만든 뒤 바로 없앤다.
+    ObjectHandle object{};
+    // 받는 쪽에 생기는 타입이다. 빈 자리면 있어야 한다. object가 있으면 비워 두어도 되고, 채우면 그
+    // 타입과 같아야 한다.
+    TypeId type{};
+};
+
 struct NetObjectDesc {
     ObjectHandle root{};
     // 기본 subobject다. 받는 쪽이 같은 타입의 객체를 만들면 같은 순서로 생기는 것이어야 한다.
-    Span<const ObjectHandle> subobjects{};
+    // 이쪽에서 이미 없어진 것도 빼지 않고 빈 자리로 둔다. 빼면 뒤의 순서가 어긋난다.
+    Span<const NetBasePart> subobjects{};
     NetObjectFilter filter = NetObjectFilter::Always;
     // 다른 객체보다 먼저 보낸다.
     bool required = false;
@@ -40,7 +50,8 @@ struct NetObjectDesc {
 
 // 등록한 객체 하나를 이루는 것이다.
 struct NetObjectPart {
-    // 등록 때의 subobject가 빠졌으면 null이다. 받는 쪽과 순서를 맞추려고 자리는 남긴다.
+    // 등록 때의 subobject가 빠졌거나 빈 자리로 등록했으면 null이다. 받는 쪽과 순서를 맞추려고
+    // 자리는 남긴다.
     ObjectHandle object{};
     uint32 schema = 0; // NetSchemaTable의 번호
     // 실행 중에 더한 것의 번호다. 등록 때부터 있던 것은 0이다.
@@ -141,8 +152,8 @@ public:
 
     // 복제를 시작한다. 다음 BeginPass가 처음 상태를 읽는다. 실패하면 아무것도 바뀌지 않는다. 오류:
     // 이미 등록한 객체가 있으면 AlreadyExists, 타입이 table에 없으면 NotFound, 없는 연결·그룹이나
-    // 너무 많은 subobject면 InvalidArgument, 자리가 없으면 CapacityExceeded,
-    // NetStateCapture::Add의 오류.
+    // 너무 많은 subobject, 타입이 없거나 어긋난 subobject면 InvalidArgument, 자리가 없으면
+    // CapacityExceeded, NetStateCapture::Add의 오류.
     //
     // 등록을 풀지 않은 채 회수된 다른 객체는 여기서 등록이 풀린다. 실패해도 그렇다. AddSubobject와
     // StopReplication도 같다.
@@ -512,6 +523,8 @@ private:
     Slot* SlotOf(NetObjectId id) noexcept;
     Result<void> TryAddPart(uint32 index, ObjectHandle object, uint32 serial,
                             const NetValueContext& context) noexcept;
+    Result<void> TryAddBasePart(uint32 index, const NetBasePart& part,
+                                const NetValueContext& context) noexcept;
     void DropPart(const NetObjectPart& part) noexcept;
     Result<SlotOptions*> OptionsOf(Slot& slot) noexcept;
     Result<void> CopyFieldGroups(Slot& slot, uint32 schema) noexcept;
