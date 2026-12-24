@@ -324,8 +324,12 @@ void StaticMeshViewTool::ToggleCollision() noexcept {
     }
 }
 
+Optional<MeshDrawInfo> StaticMeshViewTool::DrawInfo() const noexcept {
+    return started_ ? args_.source->Info() : Optional<MeshDrawInfo>();
+}
+
 uint32 StaticMeshViewTool::UvChannelCount() const noexcept {
-    const Optional<MeshDrawInfo> info = started_ ? args_.source->Info() : Optional<MeshDrawInfo>();
+    const Optional<MeshDrawInfo> info = DrawInfo();
     return info.HasValue() ? info.Value().uvChannels : 0;
 }
 

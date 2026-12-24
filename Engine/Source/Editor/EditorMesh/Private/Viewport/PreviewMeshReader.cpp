@@ -99,6 +99,7 @@ Optional<MeshDrawInfo> PreviewMeshReader::Info() const noexcept {
             const StaticMeshRenderLod& lod = lods[index];
             const MeshBounds bounds = StaticMeshExtendedBounds(mesh.value);
             info = MeshDrawInfo{.key = {.mesh = mesh.handle, .lod = index},
+                                .lodCount = static_cast<uint32>(lods.Size()),
                                 .vertexCount = lod.vertexCount,
                                 .triangleCount = CountTriangles(lod),
                                 .uvChannels = CountUvChannels(lod),

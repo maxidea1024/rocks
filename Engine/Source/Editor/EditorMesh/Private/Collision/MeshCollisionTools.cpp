@@ -119,12 +119,7 @@ void MeshCollisionTools::Release() noexcept {
     }
 
     started_ = false;
-    // 열린 동안에는 창이 대화상자를 쥐므로 참조만 놓으면 닫히지 않는다.
-    if (const SharedPtr<ui::MessageDialog> dialog = Move(dialog_); dialog && dialog->IsOpen()) {
-        if (auto closed = dialog->Close(); !closed) {
-            WarnCollision("close the open question", closed.Error());
-        }
-    }
+    CloseMeshDialog(dialog_);
 
     decomposition_->Release();
     editing_.Release();
@@ -309,29 +304,14 @@ Result<void> MeshCollisionTools::ShowConfirm(Text&& message, ConfirmReply&& repl
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto dialog =
-        SharedPtr<ui::MessageDialog>::TryMake(allocator_, allocator_, details_.shaper, platform_);
+    auto dialog = OpenMeshDialog(allocator_,
+                                 {.from = *docks,
+                                  .shaper = details_.shaper,
+                                  .platform = platform_,
+                                  .message = Move(message)},
+                                 Move(reply));
     if (!dialog) {
         return Result<void>::Failure(dialog.Error());
-    }
-
-    if (auto ready = dialog.Value()->Initialize(
-            {.type = ui::AppMessageType::YesNo, .message = Move(message)});
-        !ready) {
-        return ready;
-    }
-
-    // Delegate를 품은 람다는 인라인 저장소보다 커서 allocator에 둔다.
-    auto answered = ui::MessageDialog::ResultCallback::TryCreateLambda(
-        allocator_, [reply = Move(reply)](ui::AppReturnType result) mutable noexcept {
-            reply.Execute(result == ui::AppReturnType::Yes);
-        });
-    if (!answered) {
-        return Result<void>::Failure(answered.Error());
-    }
-
-    if (auto shown = dialog.Value()->Show(*docks, Move(answered.Value())); !shown) {
-        return shown;
     }
 
     dialog_ = Move(dialog.Value());

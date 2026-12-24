@@ -177,12 +177,7 @@ void MeshDetailsLayout::Release() noexcept {
     lodCountBox_ = {};
     stagedBuilds_.Clear();
     closeReply_ = {};
-    // 열린 동안에는 창이 대화상자를 쥐므로 참조만 놓으면 닫히지 않는다.
-    if (const SharedPtr<ui::MessageDialog> dialog = Move(dialog_); dialog && dialog->IsOpen()) {
-        if (auto closed = dialog->Close(); !closed) {
-            Warn("close the open question", closed.Error());
-        }
-    }
+    CloseMeshDialog(dialog_);
 
     rowUi_ = InspectorRowUi{};
 }

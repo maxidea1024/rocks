@@ -604,36 +604,24 @@ void MeshDetailsLayout::DeleteSlot(uint32 slot) noexcept {
 
     SharedPtr<ui::Button> from =
         slot < slotWidgets_.Size() ? slotWidgets_[slot].remove.Lock() : SharedPtr<ui::Button>();
-    if (!from || !rowUi_.shaper) {
+    if (!from) {
         Warn("ask before deleting the material slot", ErrorCode::NotReady);
         return;
     }
 
-    auto dialog = SharedPtr<ui::MessageDialog>::TryMake(allocator_, allocator_, rowUi_.shaper,
-                                                        rowUi_.platform);
+    auto dialog = OpenMeshDialog(allocator_,
+                                 {.from = *from,
+                                  .shaper = rowUi_.shaper,
+                                  .platform = rowUi_.platform,
+                                  .type = ui::AppMessageType::OkCancel,
+                                  .message = Text(DeleteWarningText)},
+                                 Move(reply));
     if (!dialog) {
         Warn("ask before deleting the material slot", dialog.Error());
         return;
     }
 
-    auto opened = dialog.Value()->Initialize(
-        {.type = ui::AppMessageType::OkCancel, .message = Text(DeleteWarningText)});
-    if (opened) {
-        // Delegate를 품은 람다는 인라인 저장소보다 커서 allocator에 둔다.
-        auto answered = ui::MessageDialog::ResultCallback::TryCreateLambda(
-            allocator_, [reply = Move(reply)](ui::AppReturnType result) mutable noexcept {
-                reply.Execute(result == ui::AppReturnType::Ok);
-            });
-        opened = answered ? dialog.Value()->Show(*from, Move(answered.Value()))
-                          : Result<void>::Failure(answered.Error());
-    }
-
-    if (!opened) {
-        Warn("ask before deleting the material slot", opened.Error());
-        return;
-    }
-
-    dialog_ = dialog.Value();
+    dialog_ = Move(dialog.Value());
 }
 
 void MeshDetailsLayout::AnswerDelete(uint32 slot, uint64 revision, bool accepted) noexcept {

@@ -5,12 +5,23 @@
 #include <Core/Text/Name.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <MeshTools/MeshCookWarning.h>
 
 // 정적 메시 쿠킹 LOD 입력 선택이다(Docs/Design/MeshAnimationAssets 5.5.2절 5). 쿠킹 처리기와 굽기
 // LOD 빌드(BuildStaticMeshBakeLods — Docs/Design/Ignis 14.8.4절)가 같은 선택을 써서 쿠킹 LOD 번호가
 // 같다.
 namespace rocks::mesh_cook {
+
+// 원본 LOD 하나에서 쿠킹이 읽는 것이다. None인 LOD는 쿠킹에서 빠져 뒤 LOD의 번호가 당겨진다.
+enum class LodSource : uint8 {
+    None,
+    Source,
+    Baked,
+};
+
+// 생성 LOD(축소 설정이 원본을 줄이거나 원본이 없음)는 baked가 있으면 그것을, 아니면 원본을 읽는다.
+LodSource LodSourceOf(const StaticMeshSourceLod& lod) noexcept;
 
 // 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, baked를 쓰는지, 유효 빌드 설정).
 struct LodInput {

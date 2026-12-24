@@ -12,7 +12,8 @@
 | MX8d | Socket Manager 탭과 소켓 명령(16.5절) | MX8c의 고른 것 상태 |
 | MX8e | viewport 그리기와 Show 토글, 클릭으로 고르기, 화면 글, UV 보기(16.6절) | MX8c·MX8d |
 | MX8f | gizmo로 옮기기·돌리기·크기 바꾸기(16.7절) | MX8e |
-| MX8g | Vert Colors·Physical Material Masks 보기(16.6절 1), UV 채널 지우기(16.6절 8) | 렌더러의 보기 두 가지(지우기는 없음) |
+| MX8g | UV 채널 지우기(16.8절) | MX8e |
+| MX8h | Vert Colors·Physical Material Masks 보기(16.6절 1) | 렌더러의 보기 두 가지 |
 
 뒤로 미루는 것은 셋이다. 기반이 없어서다.
 
@@ -162,7 +163,7 @@ UE 근거는 `StaticMeshEditorViewportClient.cpp`(그리기 505–720행, 글 75
    | 구분선 뒤 | Show Pivot(Alt+P), Bounds, Simple Collision, Complex Collision |
 
    Show 메뉴의 맨 위에 이 묶음을 두고, Grid를 비롯한 공용 묶음이 그 뒤에 온다. 명령은 정적 메시 편집기 명령 셋에 있고 글과 도움말은 UE와 같다. Grid의 Shift+Alt+G는 이 편집기만의 키라 두지 않는다(공용 명령이다).
-   - **Vert Colors·Physical Material Masks**는 렌더러의 보기가 먼저 있어야 하므로 여기서 만들지 않는다(MX8g). Nanite Fallback·Distance Field·Ray Tracing Fallback은 대응하는 자료가 생길 때 더한다.
+   - **Vert Colors·Physical Material Masks**는 렌더러의 보기가 먼저 있어야 하므로 여기서 만들지 않는다(MX8h). Nanite Fallback·Distance Field·Ray Tracing Fallback은 대응하는 자료가 생길 때 더한다.
 2. **그릴 메시**(`MeshDrawGeometry`). 미리보기가 그리고 있는 쿠킹 LOD에서 위치, 접선 기저, UV, 삼각형, 섹션을 푼 사본이다. 편집 중인 원본이 아니라 화면에 보이는 것과 같은 정점이다(UE도 렌더 데이터를 쓴다). 화면에 필요한 보기가 켜졌을 때 읽고, 메시 객체나 LOD가 바뀌면 다시 읽는다. 읽지 못하면 Warning을 한 번 남기고 그 보기를 그리지 않는다. 복잡 충돌은 이 사본이 아니라 미리보기 메시의 충돌 LOD에서 따로 읽는다. 삼각형이 40만 개를 넘으면 변을 모으지 않고 바로 "Too many elements to draw"에 넣는다.
 3. **그리기.** 소켓과 단순 충돌은 편집 중인 메시의 값이라 저장하기 전에도 바로 보인다. 나머지는 미리보기 메시의 값이다.
 
@@ -199,7 +200,7 @@ UE 근거는 `StaticMeshEditorViewportClient.cpp`(그리기 505–720행, 글 75
    - 고르면 화면 글 아래에 "Showing UV channel {0} for LOD {1}"과 정사각형 상자를 그린다. 상자는 남는 자리의 짧은 변만큼 크고 바탕은 검정 40%다. UV (0, 0)이 왼쪽 위다.
    - 변은 흰색, 고른 변이 있으면 회색(0.4), 0–1을 벗어난 끝이 있으면 빨강(0.6, 0, 0)이다. 고른 변은 그 위에 노란색 2픽셀이다.
    - 채널이 없는 LOD면 글만 보인다. 상자에 그리는 변은 20만 개까지이고 넘으면 상자 대신 같은 까닭을 글로 보인다. 삼각형이 그만큼 많으면 변을 모으지도 않는다. 고른 변이 바뀌면 고른 변만 다시 만든다.
-   - UE 메뉴의 Remove Selected(고른 UV 채널을 메시에서 지우기)는 원본을 고치는 기능이라 MX8g에서 한다.
+   - 맨 아래의 "Remove Selected"는 16.8절이다.
 9. **viewport 모듈에 더하는 것.** `EditorPreviewViewport::SetOverlay`(그림 위에 놓는, 마우스를 받지 않는 요소)와 `SetShowMenu`(Show 메뉴 앞에 자기 묶음을 채우는 함수)다.
 10. **도구.** 그리기와 입력은 `EditorPreviewViewportTool` 하나(`StaticMeshViewTool`)가 맡는다. 장면이 없는 창(셸 렌더 없음)에서도 명령과 메뉴는 그대로이고 그릴 것만 없다.
 
@@ -250,3 +251,25 @@ UE 근거는 `StaticMeshEditorViewportClient.cpp` 163–483행(위젯)과 1152�
 - Alt 끌기: 복제한 수와 자리, 실행 취소 하나로 처음 상태, 회전 부위의 Alt.
 - 정점 클릭: 위치와 두 축, 여러 소켓, 정점 보기를 끈 때, 고른 소켓이 없을 때.
 - self-test: 소켓을 고른 gizmo 화면을 캡처하고 진짜 끌기로 옮긴 뒤 실행 취소한다.
+
+## 16.8 MX8g — UV 채널 지우기
+
+UE 근거는 `StaticMeshEditor.cpp` 1840–1856행(메뉴)·2977–2983행(켜짐)·3355–3395행(묻기와 거절), `Engine/Private/StaticMesh.cpp` 7045–7095행(지우기와 설정 고침), `StaticMeshOperations.cpp` 2352–2369행이다.
+
+1. **메뉴.** UV 콤보의 맨 아래, 구분선 다음에 "Remove Selected"가 있다. 지금 보고 있는 채널을, 그리고 있는 LOD의 원본에서 지운다.
+2. **켜짐.** 채널을 보고 있고, 문서를 고칠 수 있고, 그 LOD를 쿠킹한 원본에 채널이 둘 이상이고, 보고 있는 채널이 원본에 있어야 켜진다. 쿠킹할 때 만든 라이트맵 채널은 원본에 없다. 원본이 baked인 LOD(MeshAnimationAssets 5.5.2절 5)도 꺼진다. UE에서는 생성 LOD라 원본 메시가 없다.
+   - 화면은 저장된 메시를 보인다(2.1절 MXD7). 원본이 저장된 것과 다르면 보이는 채널과 원본의 채널이 다른 것일 수 있으므로 항목을 끄고, 도움말에 먼저 저장하라고 적는다. 다르다는 것은 LOD의 원본 bulk 가운데 파일에 없는 것이 있거나 LOD 수가 그리는 메시와 다르다는 뜻이다. 소켓이나 충돌만 고쳤으면 켜져 있다. 저장하기 전의 값을 보이게 되면(RocksStrata 48.5절 AP3b) 이 조건을 "보이는 편집본이 문서와 같다"로 바꾼다.
+3. **거절과 묻기.** 그 LOD가 라이트맵 UV를 만들고 채널이 그 소스나 목적지면 까닭만 알린다(OK 하나). 아니면 "Please confirm removal of UV Channel {0} from LOD {1} of {2}?"를 묻는다. UE는 묻고 나서 거절한다. LOD 번호는 원본의 번호다. 묻는 동안 문서가 바뀌었으면 지우지 않고 알린다.
+4. **지우기**(MeshTools `MeshUvEditing.h`). 코너 `TexCoord` 속성의 bulk에서 그 채널만 뺀 새 bulk를 열린 패키지에 두고, 속성의 채널 수와 ref를 바꾼다. 위상과 다른 속성은 건드리지 않는다. 뒤 채널의 번호가 하나씩 준다.
+   - 그 LOD의 Source·Destination Lightmap Index와 메시의 Light Map Coordinate Index가 지운 채널보다 크면 하나씩 줄인다(UE와 같다). 메시의 번호는 모든 LOD가 함께 쓰므로, LOD마다 채널 구성이 다르면 지운 뒤에 확인해야 한다.
+   - 실행 취소 하나다. 제목은 "Remove UV Channel"이다. 실패하면 메시와 bulk를 처음으로 되돌리고 알린다.
+   - 지운 뒤에는 UV 보기를 끈다. 화면의 메시에는 지운 채널이 아직 있기 때문이다. 저장하면 다시 읽는다.
+5. **쿠킹 LOD와 원본 LOD.** 원본 없는 LOD는 쿠킹에서 빠져 번호가 당겨진다. 쿠킹의 입력 고르기와 같은 규칙으로 원본 번호를 찾는다(`FindStaticMeshCookedLod`).
+6. **대화상자.** 메시 편집기가 메시지를 묻고 답을 받는 코드가 세 곳(슬롯 지우기, LOD 지우기, 상자 바꾸기)에 있으므로 `MeshDialog.h`의 함수 하나로 모으고 여기서도 쓴다.
+
+### 시험
+
+- 데이터: 처음·가운데·마지막 채널을 뺀 값이 비트까지 같음, 위상과 다른 속성의 ref가 그대로임, 설정 번호의 줄임(지운 채널보다 작은 것·같은 것·큰 것), 라이트맵이 쓰는 채널·하나뿐인 채널·없는 채널·원본 없는 LOD의 거부, 크기가 맞지 않는 bulk.
+- LOD 번호: 원본 없는 LOD가 사이에 있을 때, baked LOD, 범위 밖.
+- 저장 확인: 저장한 메시, 지운 뒤, 실행 취소 뒤, 저장한 뒤.
+- 화면: 켜짐과 도움말, 묻는 글, 아니요, 예(값·제목·실행 취소·보기 꺼짐), 묻는 동안 바뀐 문서, 라이트맵 거절의 글, 읽기 전용, 쓰기 실패, 창을 놓을 때 열린 물음.

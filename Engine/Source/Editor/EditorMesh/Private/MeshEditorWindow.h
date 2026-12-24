@@ -43,6 +43,7 @@ class MeshSectionMenu;
 class PreviewSceneTab;
 class SkeletalContentImport;
 class ShellExtensions;
+class StaticMeshUvRemoval;
 class StaticMeshViewTool;
 struct PanelSelfCheckContext;
 
@@ -172,6 +173,11 @@ public:
         return viewTool_.Get();
     }
 
+    // 보고 있는 UV 채널을 지우는 동작이다(스킨 메시이거나 Build 전·Release 뒤에는 null).
+    const SharedPtr<StaticMeshUvRemoval>& UvRemoval() const noexcept {
+        return uvRemoval_;
+    }
+
     // viewport의 Show 메뉴에 commands의 보기 명령을 넣는다(정적 메시만). 목록은 Release까지 쥔다.
     void SetViewCommands(const SharedPtr<ui::CommandList>& commands) noexcept;
 
@@ -274,6 +280,8 @@ private:
     UniquePtr<ClothPaintViewportTool> paintTool_;
     // 소켓·충돌 도구와 viewport, 미리보기를 빌린다(Release가 먼저 놓는다).
     UniquePtr<StaticMeshViewTool> viewTool_;
+    // 보기 도구와 Details 상태를 빌린다(Release가 먼저 놓는다).
+    SharedPtr<StaticMeshUvRemoval> uvRemoval_;
     bool released_ = false;
 };
 

@@ -35,6 +35,7 @@
 #include "Viewport/PreviewMeshReader.h"
 #include "Viewport/StaticMeshViewCommands.h"
 #include "Viewport/StaticMeshViewSelfCheck.h"
+#include "Viewport/StaticMeshUvRemoval.h"
 #include "Viewport/StaticMeshViewTool.h"
 
 #include <AssetDatabase/AssetSourceRoots.h>
@@ -627,6 +628,25 @@ Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args)
     }
 
     viewTool_ = Move(made.Value());
+    auto removal = SharedPtr<StaticMeshUvRemoval>::TryMake(allocator_, allocator_);
+    if (!removal) {
+        return Result<void>::Failure(removal.Error());
+    }
+
+    if (auto started = removal.Value()->Start({.document = editor.details.document,
+                                               .commands = editor.details.commands,
+                                               .mesh = editor.details.object,
+                                               .assets = editor.details.assets,
+                                               .window = editor.window,
+                                               .layout = layout_.Get(),
+                                               .view = viewTool_.Get(),
+                                               .shaper = editor.details.shaper,
+                                               .docks = WeakPtr<ui::DockManager>(docks_)});
+        !started) {
+        return started;
+    }
+
+    uvRemoval_ = Move(removal.Value());
     return Result<void>::Success();
 }
 
@@ -1041,6 +1061,11 @@ void MeshEditorWindow::Release() noexcept {
     if (const UniquePtr<MeshSectionMenu> sectionMenu = Move(sectionMenu_)) {
         preview_->SetSectionMenu({});
         sectionMenu->Release();
+    }
+
+    // UV 지우기는 보기 도구를 빌린다.
+    if (const SharedPtr<StaticMeshUvRemoval> removal = Move(uvRemoval_)) {
+        removal->Release();
     }
 
     // 보기 도구는 소켓과 충돌의 고른 것, 미리보기를 빌린다.

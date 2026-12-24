@@ -5,6 +5,7 @@
 #include "StaticMeshViewCommands.h"
 
 #include "../MeshEditorWindow.h"
+#include "StaticMeshUvRemoval.h"
 #include "StaticMeshViewState.h"
 #include "StaticMeshViewTexts.h"
 #include "StaticMeshViewTool.h"
@@ -37,6 +38,14 @@ constexpr TextLiteral UvNoneToolTip =
 constexpr TextLiteral UvChannelText = Loc("StaticMeshEditor.Uv.Channel", "UV Channel {Channel}");
 constexpr TextLiteral UvChannelToolTip =
     Loc("StaticMeshEditor.Uv.ChannelToolTip", "Overlay UV Channel {Channel} on the viewport");
+constexpr TextLiteral UvRemoveText = Loc("StaticMeshEditor.Uv.Remove", "Remove Selected");
+constexpr TextLiteral UvRemoveToolTip =
+    Loc("StaticMeshEditor.Uv.RemoveToolTip",
+        "Remove currently selected UV channel from the static mesh");
+constexpr TextLiteral UvRemoveUnsavedToolTip =
+    Loc("StaticMeshEditor.Uv.RemoveUnsavedToolTip",
+        "Save the static mesh before removing a UV channel. The viewport still shows the saved "
+        "mesh.");
 
 struct Row {
     Guid id;
@@ -115,8 +124,28 @@ void AddUvEntry(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>& weak,
                    .toolTip = Move(toolTip)});
 }
 
+// 보고 있는 채널을 지우는 항목이다.
+void AddUvRemoveEntry(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>& weak,
+                      const StaticMeshUvRemoval& removal) noexcept {
+    const bool unsaved = removal.State() == UvRemovalState::Unsaved;
+    menu.AddEntry(Text(UvRemoveText),
+                  {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
+                       const SharedPtr<MeshEditorWindow> window = weak.Lock();
+                       if (window && window->UvRemoval()) {
+                           window->UvRemoval()->Ask();
+                       }
+                   }),
+                   .canExecute = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                       const SharedPtr<MeshEditorWindow> window = weak.Lock();
+                       return window && window->UvRemoval() &&
+                              window->UvRemoval()->State() == UvRemovalState::Ready;
+                   }),
+                   .toolTip = Text(unsaved ? UvRemoveUnsavedToolTip : UvRemoveToolTip)});
+}
+
 Result<void> FillUvMenu(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>& weak) noexcept {
-    const StaticMeshViewTool* const tool = ToolOf(weak.Lock());
+    const SharedPtr<MeshEditorWindow> window = weak.Lock();
+    const StaticMeshViewTool* const tool = ToolOf(window);
     if (tool == nullptr) {
         return Result<void>::Success();
     }
@@ -126,6 +155,11 @@ Result<void> FillUvMenu(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>& 
     for (uint32 channel = 0; channel < tool->UvChannelCount(); ++channel) {
         AddUvEntry(menu, weak, channel, UvChannelText.Format({{"Channel", channel}}),
                    UvChannelToolTip.Format({{"Channel", channel}}));
+    }
+
+    if (window->UvRemoval()) {
+        menu.AddSeparator();
+        AddUvRemoveEntry(menu, weak, *window->UvRemoval());
     }
 
     return Result<void>::Success();

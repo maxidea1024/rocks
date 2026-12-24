@@ -100,6 +100,8 @@ public:
     bool IsCollisionShown() const noexcept;
     void ToggleCollision() noexcept;
 
+    // 지금 그리는 메시다(그리는 것이 없으면 빈 값).
+    Optional<MeshDrawInfo> DrawInfo() const noexcept;
     // 지금 그리는 LOD의 UV 채널 수다(그리는 메시가 없으면 0).
     uint32 UvChannelCount() const noexcept;
 

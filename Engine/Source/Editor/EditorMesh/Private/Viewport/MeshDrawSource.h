@@ -23,6 +23,8 @@ struct MeshDrawKey {
 // 그리는 LOD의 크기와 메시 경계다.
 struct MeshDrawInfo {
     MeshDrawKey key{};
+    // 그리는 메시의 LOD 수다.
+    uint32 lodCount = 1;
     uint32 vertexCount = 0;
     uint32 triangleCount = 0;
     uint32 uvChannels = 0;

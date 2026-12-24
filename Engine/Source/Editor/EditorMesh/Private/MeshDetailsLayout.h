@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MeshDialog.h"
 #include "MeshEditTarget.h"
 #include "MeshEditorWindow.h"
 #include "Preview/MeshPreviewState.h"
@@ -95,7 +96,7 @@ class MeshDetailsLayout final : public EnableSharedFromThis<MeshDetailsLayout>,
                                 private DocumentListener {
 public:
     // 지우기 경고의 답이다(참이면 지운다).
-    using ConfirmReply = Delegate<void(bool)>;
+    using ConfirmReply = MeshDialogReply;
     // 지우기 경고를 묻는 hook이다(시험 — 비었으면 MessageDialog OkCancel).
     using ConfirmHook = Delegate<void(ConfirmReply&&)>;
     // 닫기 물음의 답이다(참이면 닫아도 된다 — 셸 AssetEditorCloseReply와 같은 모양).

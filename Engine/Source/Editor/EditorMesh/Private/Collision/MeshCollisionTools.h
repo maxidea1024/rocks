@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../MeshDialog.h"
 #include "ConvexDecompositionTab.h"
 #include "MeshCollisionEditing.h"
 
@@ -39,8 +40,7 @@ class CollisionWorker;
 //   tools->Paste();
 class MeshCollisionTools final : public EnableSharedFromThis<MeshCollisionTools> {
 public:
-    // 묻기의 답이다.
-    using ConfirmReply = Delegate<void(bool accepted)>;
+    using ConfirmReply = MeshDialogReply;
 
     explicit MeshCollisionTools(Allocator& allocator) noexcept;
     ~MeshCollisionTools() noexcept;
