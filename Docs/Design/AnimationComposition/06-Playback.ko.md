@@ -295,7 +295,7 @@ Sparks에는 `Name` 타입이 없고 엔진 구조체를 만들 수도 없다([S
 | `ActiveAnimationComposition(slotGroup: string)` | `AnimationCompositionHandle?` |
 
 - 오류와 규칙은 C++ 함수와 같다. 빈 문자열은 빈 이름이다. `startSection`이 비면 첫 섹션이고, `next`가 비면 연결을 끊는다.
-- 문자열은 World의 이름 pool에 넣어 이름으로 바꾼다. `ActiveAnimationComposition`은 찾기만 하고 넣지 않는다. World에 없는 컴포넌트면 `Unsupported`다.
+- 문자열은 World의 이름 pool에 넣어 이름으로 바꾼다. `ActiveAnimationComposition`은 찾기만 하고 넣지 않는다. World에 없는 컴포넌트거나 World에 이름 pool이 없으면 `Unsupported`다. 게임의 World에는 엔진의 pool이 늘 있다.
 - 핸들은 `Id`를 읽을 수 있는 값이다. 스크립트가 필드에 담아 두고 이벤트의 핸들과 `Id`로 비교한다. 리플렉션 타입이어야 하므로 `Animation` 모듈로 옮긴다(`<Animation/Composition/AnimationCompositionHandle.h>`).
 - `AnimationCompositionStatus`는 C++ `AnimationCompositionScriptStatus`다. `Loading`, `Section`(문자열), `Position`, `PlayRate`, `Paused`, `ReachedEnd`, `Weight`, `BlendingOut`이 있다. 문자열을 할당하지 못하면 Warning을 내고 값이 없다.
 - 에셋은 `Soft<AnimationComposition>?`와 `Soft<AnimationClip>?`로 받는다. 두 에셋 타입을 스크립트에 노출한다.
@@ -307,9 +307,12 @@ Sparks에는 `Name` 타입이 없고 엔진 구조체를 만들 수도 없다([S
 | `ClipEvent` | `name: string, type: string, clipEvent: SkeletalMeshClipEvent` |
 | `AllAnimationCompositionsEnded` | `mesh: SkeletalMeshComponent?` |
 
+- **처리기가 도는 때.** Sparks 처리기는 이벤트를 내는 순간에 돌지 않는다. 다음 스크립트 단계에 낸 순서대로 돈다(Sparks 언어 5.4절). 대개 같은 프레임이고 늦으면 다음 프레임이다. 그 사이에 시간이 더 흘렀거나 재생이 끝났을 수 있으므로 조작 함수의 오류를 볼 수 있다.
+- 스크립트가 직접 부른 재생의 `Started`는 그 코드가 끝난 뒤에 온다. 돌려받은 핸들을 필드에 담은 다음에 받게 된다.
+- `Ended`를 받고 하던 일을 정리할 때는 `Id`를 비교한다. C++의 `Ended` 처리기가 새 재생을 시작하면 새 재생의 `Started`가 옛 재생의 `Ended`보다 먼저 온다.
 - 앞의 둘은 이름을 문자열로 넘기는 스크립트용 이벤트다. C++ 이벤트를 낸 바로 뒤에 낸다. 연결된 처리기가 없으면 문자열을 만들지 않는다. C++ 처리기가 컴포넌트를 파괴했으면 6.9절의 규칙을 다시 본다.
 - 문자열을 할당하지 못하면 Warning을 내고 그 이벤트를 스크립트에 내지 않는다. 빈 이름으로 내면 다른 이벤트로 잘못 처리할 수 있다.
-- `ClipEvent`는 단일 클립의 이벤트도 받는다. 이때 `clipEvent.Composition.Id`는 0이다. 이벤트의 시간은 `EventTime`이다(`Time`은 Sparks의 예약 이름이다). 즉시 이벤트의 처리기에서 섹션을 옮기면 C++과 같이 그 프레임의 남은 시간이 새 섹션에서 흐른다.
+- `ClipEvent`는 단일 클립의 이벤트도 받는다. 이때 `clipEvent.Composition.Id`는 0이다. 이벤트의 시간은 `EventTime`이다(`Time`은 Sparks의 예약 이름이다). 즉시 이벤트도 다음 스크립트 단계에 받는다. 그래서 처리기에서 섹션을 바로 옮기면 C++과 달리 그 프레임의 남은 시간은 옛 섹션에서 흐른다. 정확한 자리에서 갈라져야 하면 섹션이 끝나기 전에 `SetNextAnimationCompositionSection`으로 다음 섹션을 정한다. 섹션의 끝은 재생기가 정확히 처리한다. 아래 예가 그렇게 한다.
 
 ```
 class Fighter : Actor {
@@ -320,7 +323,7 @@ class Fighter : Actor {
     on Body.ClipEvent(name: string, _: string, clipEvent: SkeletalMeshClipEvent) {
         if (name == "ComboWindow" && ComboQueued) {
             if (let mesh = Body) {
-                _ = mesh.JumpToAnimationCompositionSection(clipEvent.Composition, "Swing2");
+                _ = mesh.SetNextAnimationCompositionSection(clipEvent.Composition, "Swing1", "Swing2");
             }
         }
     }

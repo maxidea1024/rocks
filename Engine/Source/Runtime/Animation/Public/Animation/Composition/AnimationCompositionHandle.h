@@ -10,7 +10,9 @@ namespace rocks {
 // 저장해서 쓸 수 없다.
 //
 // 사용 예(Sparks - 이벤트가 내 재생의 것인지):
-//   if (event.Composition.Id == Current.Id) { ... }
+//   if (let playing = Current) {
+//       if (clipEvent.Composition.Id == playing.Id) { ... }
+//   }
 ROCKS_STRUCT(ScriptType)
 struct AnimationCompositionHandle {
     ROCKS_GENERATED_BODY()

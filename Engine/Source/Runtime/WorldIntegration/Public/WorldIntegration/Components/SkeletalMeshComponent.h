@@ -927,8 +927,8 @@ public:
     Event<WeakObjectRef<SkeletalMeshComponent>> allAnimationCompositionsEnded;
 
     // Sparks의 ClipEvent와 AnimationCompositionChanged다(6.11절). clipEvent와
-    // animationCompositionChanged를 낸 바로 뒤에 이름을 문자열로 바꿔 낸다. Sparks에 Name 타입이
-    // 없어 따로 둔다. C++ 코드는 원래 이벤트를 쓴다.
+    // animationCompositionChanged를 낸 바로 뒤에 이름을 문자열로 바꿔 낸다. Sparks 처리기는 다음
+    // 스크립트 단계에 돈다. Sparks에 Name 타입이 없어 따로 둔다. C++ 코드는 원래 이벤트를 쓴다.
     ROCKS_PROPERTY(ScriptAssignable, ScriptName = "ClipEvent", Category = "Animation",
                    Params = "name,type,clipEvent")
     Event<const String&, const String&, const SkeletalMeshClipEvent&> scriptClipEvent;
