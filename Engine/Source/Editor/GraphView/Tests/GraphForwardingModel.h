@@ -33,6 +33,10 @@ public:
     }
 
     Result<GraphViewRead> Read() noexcept override {
+        if (failReads) {
+            return Result<GraphViewRead>::Failure(ErrorCode::NotReady);
+        }
+
         return inner_->Read();
     }
 
@@ -108,6 +112,8 @@ public:
         NotifyClosed();
     }
 
+    // 읽기가 실패한다(다시 읽을 수 있을 때 화면이 따라잡는지 보는 시험).
+    bool failReads = false;
     // commit을 거부한다(bracket은 열어 둔다).
     bool refuseCommits = false;
     uint32 commits = 0;

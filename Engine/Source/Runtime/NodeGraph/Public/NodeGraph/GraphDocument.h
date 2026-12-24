@@ -267,12 +267,24 @@ struct CommentBox {
     ROCKS_PROPERTY() Guid id;
     ROCKS_PROPERTY() Vec2 position;
     ROCKS_PROPERTY() Vec2 size;
-    ROCKS_PROPERTY() String text;
-    ROCKS_PROPERTY(Edit, Category = "Comment")
+    ROCKS_PROPERTY(Edit, Category = "Comment", MultiLine)
+    String text;
+    ROCKS_PROPERTY(Edit, Category = "Comment", DisplayName = "Comment Color")
     LinearColor color = LinearColor::White();
     // 제목 글자 크기다([MinCommentFontSize, MaxCommentFontSize]).
     ROCKS_PROPERTY(Edit, Category = "Comment", Min = 1, Max = 1000)
     uint32 fontSize = DefaultCommentFontSize;
+    // 상자를 옮기면 완전히 안에 든 노드와 주석도 함께 옮긴다(UE Group Mode).
+    ROCKS_PROPERTY(Edit, Category = "Comment", DisplayName = "Group Mode")
+    bool moveContents = true;
+    // 축소해서 제목을 읽기 어려울 때 화면 크기 그대로의 말풍선을 띄운다(UE Show Bubble When
+    // Zoomed).
+    ROCKS_PROPERTY(Edit, Category = "Comment", DisplayName = "Show Bubble When Zoomed")
+    bool showBubble = false;
+    // 말풍선을 주석 색으로 칠한다(UE Color Bubble — showBubble이 참일 때만 뜻이 있다).
+    ROCKS_PROPERTY(Edit, Category = "Comment", DisplayName = "Color Bubble",
+                   EnableIf = "showBubble", NoInlineToggle)
+    bool colorBubble = false;
 };
 
 // 번호 북마크다(UE QuickJump: 번호 → 보기 중심·zoom).

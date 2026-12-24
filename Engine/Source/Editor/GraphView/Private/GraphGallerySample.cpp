@@ -47,6 +47,27 @@ constexpr GalleryPlace GalleryPlaces[] = {
     {GalleryLegacy, {240.0f, 260.0f}},    {GalleryFirstStep, {0.0f, 420.0f}},
     {GallerySecondStep, {240.0f, 420.0f}}};
 
+// 주석 상자 표본이다(11.4.12절 NG6b1 — 큰 상자 안의 작은 상자, 어두운 색과 밝은 색).
+struct GalleryComment {
+    Guid id;
+    StringView text;
+    Vec2 position;
+    Vec2 size;
+    LinearColor color;
+};
+
+constexpr GalleryComment GalleryComments[] = {{{GalleryIdHigh, 20},
+                                               "Flow steps",
+                                               {-48.0f, 352.0f},
+                                               {512.0f, 208.0f},
+                                               {0.15f, 0.15f, 0.15f, 0.5f}},
+                                              {{GalleryIdHigh, 21},
+                                               "First step",
+                                               {-24.0f, 392.0f},
+                                               {224.0f, 144.0f},
+                                               {0.9f, 0.55f, 0.1f, 0.5f}}};
+constexpr uint32 GalleryCommentFontSize = 18;
+
 // 말풍선 문구·진단 문구다(도메인 표본 데이터 — 실행 메시지처럼 영어).
 constexpr StringView GalleryBubble = "Sum of the two constants";
 constexpr StringView GalleryErrorMessage = "Scale is out of range";
@@ -396,6 +417,23 @@ Result<void> GraphGallerySample::BuildDocument() noexcept {
         }
     }
 
+    for (const GalleryComment& sample : GalleryComments) {
+        nodegraph::CommentBox comment(allocator_);
+        comment.id = sample.id;
+        comment.position = sample.position;
+        comment.size = sample.size;
+        comment.color = sample.color;
+        comment.fontSize = GalleryCommentFontSize;
+        if (auto copied = comment.text.TryAssign(sample.text); !copied) {
+            return copied;
+        }
+
+        if (auto pushed = entry.comments.TryPushBack(Move(comment)); !pushed) {
+            return pushed;
+        }
+    }
+
+    commentCount_ = entry.comments.Size();
     if (auto pushed = layout_.graphs.TryPushBack(Move(entry)); !pushed) {
         return pushed;
     }

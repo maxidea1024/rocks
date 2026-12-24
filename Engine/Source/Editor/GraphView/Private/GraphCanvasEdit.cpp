@@ -182,6 +182,20 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
         return reconnect;
     }
 
+    if (graphEditor->Find(GraphCreateCommentCommand) == nullptr) {
+        Log::Warning(LogGraphView, "A graph canvas found no graph editor command {Command} to map",
+                     GraphCreateCommentCommand);
+    } else if (auto comment = graphList.Value()->Map(
+                   GraphCreateCommentCommand,
+                   {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { (void)self->CreateComment(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->CanCreateComment(); })});
+               !comment) {
+        commands_ = SharedPtr<ui::CommandList>();
+        return comment;
+    }
+
     // 정리 명령(11.4.9절 GD-V81)이다.
     if (auto arranged = MapArrangeCommands(*graphEditor, *graphList.Value()); !arranged) {
         commands_ = SharedPtr<ui::CommandList>();
@@ -231,7 +245,15 @@ void GraphCanvas::ScanSelection(bool& copyable, bool& cuttable, bool& deletable)
     copyable = false;
     cuttable = false;
     deletable = false;
-    if (model_.Get() == nullptr || selection_.IsEmpty()) {
+    if (model_.Get() == nullptr || (selection_.IsEmpty() && commentSelection_.IsEmpty())) {
+        return;
+    }
+
+    // 주석은 언제나 복사하고 지울 수 있다(GD-V97).
+    if (!commentSelection_.IsEmpty()) {
+        copyable = true;
+        cuttable = true;
+        deletable = true;
         return;
     }
 
@@ -360,10 +382,17 @@ bool GraphCanvas::CanRedoEdit() const noexcept {
 }
 
 bool GraphCanvas::CaptureSelection(nodegraph::GraphFragment& fragment) noexcept {
-    return CaptureNodes(graph_, selection_, fragment);
+    Array<Guid> comments(allocator_);
+    if (auto collected = CollectSelectedComments(comments); !collected) {
+        Log::Warning(LogGraphView, "A graph canvas could not collect comments to copy ({Error})",
+                     ErrorCodeName(collected.Error()));
+        return false;
+    }
+
+    return CaptureNodes(graph_, selection_, comments.View(), fragment);
 }
 
-bool GraphCanvas::CaptureNodes(Guid from, const OrderedSet<Guid>& picked,
+bool GraphCanvas::CaptureNodes(Guid from, const OrderedSet<Guid>& picked, Span<const Guid> comments,
                                nodegraph::GraphFragment& fragment) noexcept {
     Array<Guid> nodes(allocator_);
     auto read = model_->Read();
@@ -394,12 +423,13 @@ bool GraphCanvas::CaptureNodes(Guid from, const OrderedSet<Guid>& picked,
         }
     }
 
-    if (nodes.IsEmpty()) {
+    if (nodes.IsEmpty() && comments.IsEmpty()) {
         return false;
     }
 
-    auto copied = nodegraph::CopyGraphFragment(document, &read.Value().Layout(), registry, from,
-                                               nodes.View(), {}, clipboard_.sourceAsset, fragment);
+    auto copied =
+        nodegraph::CopyGraphFragment(document, &read.Value().Layout(), registry, from, nodes.View(),
+                                     comments, clipboard_.sourceAsset, fragment);
     if (!copied) {
         Log::Warning(LogGraphView, "A graph canvas could not copy {Count} nodes ({Error})",
                      static_cast<uint64>(nodes.Size()), ErrorCodeName(copied.Error()));
@@ -576,19 +606,30 @@ bool GraphCanvas::PasteFragment(const nodegraph::GraphFragment& fragment, Vec2 g
         return true;
     }
 
-    // 붙인 노드만 선택한다(UE).
+    // 붙인 노드와 주석만 선택한다(UE).
     Array<Guid> pasted(allocator_);
-    if (auto reserved = pasted.TryReserve(result.nodes.Size()); !reserved) {
+    Array<Guid> pastedComments(allocator_);
+    Result<void> reserved = pasted.TryReserve(result.nodes.Size());
+    if (reserved) {
+        reserved = pastedComments.TryReserve(result.comments.Size());
+    }
+
+    if (!reserved) {
         Log::Warning(LogGraphView, "A graph canvas could not select the pasted nodes ({Error})",
                      ErrorCodeName(reserved.Error()));
         return true;
     }
 
+    // 예약했으므로 실패하지 않는다.
     for (const nodegraph::GraphIdMapping& mapping : result.nodes) {
-        (void)pasted.TryPushBack(Guid(mapping.to)); // 예약했으므로 실패하지 않는다.
+        (void)pasted.TryPushBack(Guid(mapping.to));
     }
 
-    SetSelection(pasted.View());
+    for (const nodegraph::GraphIdMapping& mapping : result.comments) {
+        (void)pastedComments.TryPushBack(Guid(mapping.to));
+    }
+
+    SetSelection(pasted.View(), pastedComments.View());
     return true;
 }
 
@@ -614,7 +655,7 @@ bool GraphCanvas::CopyNode(Guid graph, Guid node) noexcept {
     }
 
     nodegraph::GraphFragment fragment(allocator_);
-    return CaptureNodes(graph, only, fragment) && WriteFragment(fragment);
+    return CaptureNodes(graph, only, {}, fragment) && WriteFragment(fragment);
 }
 
 void GraphCanvas::SetOnPreparePaste(PreparePasteHandler&& handler) noexcept {
@@ -661,7 +702,14 @@ bool GraphCanvas::CutSelection() noexcept {
         }
     }
 
-    if (doomed.IsEmpty()) {
+    Array<Guid> comments(allocator_);
+    if (auto collected = CollectSelectedComments(comments); !collected) {
+        Log::Warning(LogGraphView, "A graph canvas could not collect comments to cut ({Error})",
+                     ErrorCodeName(collected.Error()));
+        return false;
+    }
+
+    if (doomed.IsEmpty() && comments.IsEmpty()) {
         return false;
     }
 
@@ -672,7 +720,16 @@ bool GraphCanvas::CutSelection() noexcept {
     }
 
     nodegraph::GraphCommandList list(allocator_);
-    if (auto added = list.RemoveNodes(graph_, doomed.View()); !added) {
+    Result<void> added = Result<void>::Success();
+    if (!doomed.IsEmpty()) {
+        added = list.RemoveNodes(graph_, doomed.View());
+    }
+
+    if (added) {
+        added = AppendCommentRemovals(comments.View(), list);
+    }
+
+    if (!added) {
         Log::Warning(LogGraphView, "A graph canvas could not build the cut ({Error})",
                      ErrorCodeName(added.Error()));
         return false;
@@ -713,7 +770,7 @@ bool GraphCanvas::CutSelection() noexcept {
         }
     }
 
-    CommitSelection(Move(remaining));
+    CommitSelection(Move(remaining), OrderedSet<Guid>(allocator_));
     return true;
 }
 
@@ -790,7 +847,7 @@ GraphEditResult GraphCanvas::DeleteSelectionAndReconnect() noexcept {
         return RefusedEdit();
     }
 
-    if (selection_.IsEmpty()) {
+    if (selection_.IsEmpty() && commentSelection_.IsEmpty()) {
         return {};
     }
 
@@ -799,8 +856,14 @@ GraphEditResult GraphCanvas::DeleteSelectionAndReconnect() noexcept {
         return EditFailure(collected.Error());
     }
 
+    Array<Guid> comments(allocator_);
+    if (auto collected = CollectSelectedComments(comments); !collected) {
+        return EditFailure(collected.Error());
+    }
+
+    // 지울 노드가 없으면 이을 것도 없다. 고른 주석만 지운다(GD-V97).
     if (doomed.IsEmpty()) {
-        return {};
+        return DeleteSelection();
     }
 
     // 다시 잇기 계산은 지금 문서 사본으로 시험 실행한다(GD-V74 — 켜짐 질의에서는 하지 않는다).
@@ -821,6 +884,10 @@ GraphEditResult GraphCanvas::DeleteSelectionAndReconnect() noexcept {
                          static_cast<uint64>(doomed.Size()), ErrorCodeName(built.Error()));
             return EditFailure(built.Error());
         }
+    }
+
+    if (auto added = AppendCommentRemovals(comments.View(), result.commands); !added) {
+        return EditFailure(added.Error());
     }
 
     // 실행 중 통지가 모델을 바꿀 수 있어 지역 참조로 쥔다.

@@ -1,3 +1,5 @@
+#include "GraphCommentLayer.h"
+#include "GraphLayoutLookup.h"
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
 #include "GraphViewClipboard.h"
@@ -36,17 +38,6 @@ constexpr usize GraphCanvasMaxDirtyNodes = 256;
 constexpr usize GraphCanvasMaxPendingEdges = 1024;
 // 조회할 노드가 이보다 많으면 id 색인 표를 만든다(적으면 선형 탐색).
 constexpr usize GraphCanvasLinearLookupLimit = 8;
-
-const nodegraph::GraphLayout* FindGraphLayout(const nodegraph::GraphDocumentLayout& layout,
-                                              Guid graph) noexcept {
-    for (const nodegraph::GraphLayout& candidate : layout.graphs) {
-        if (candidate.graph == graph) {
-            return &candidate;
-        }
-    }
-
-    return nullptr;
-}
 
 // 그래프 노드·노드 배치 id 조회다(조회가 많으면 색인 표, 적으면 선형).
 class GraphNodeIndex {
@@ -205,13 +196,29 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), defaultVisuals_(allocator),
       diagnostics_(allocator), nodes_(allocator), dirtyNodes_(allocator), edgeOps_(allocator),
       loggedPinFailures_(allocator), states_(allocator), gridLines_(allocator),
-      selection_(allocator), preview_(allocator), dragNodes_(allocator), connectPins_(allocator),
-      connectChecks_(allocator), connectMessages_(allocator), connectTexts_(allocator),
-      menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
-      contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
-      contextStraightenLabels_(allocator), selectionScratch_(allocator),
-      platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
+      selection_(allocator), preview_(allocator), commentSelection_(allocator),
+      commentPreview_(allocator), dragNodes_(allocator), dragComments_(allocator),
+      connectPins_(allocator), connectChecks_(allocator), connectMessages_(allocator),
+      connectTexts_(allocator), menuPins_(allocator), menuEntries_(allocator),
+      contextLinks_(allocator), contextLinkNodes_(allocator), contextBreakLabels_(allocator),
+      contextJumpLabels_(allocator), contextStraightenLabels_(allocator),
+      selectionScratch_(allocator), platform_(GraphViewClipboard()), loggedPinValues_(allocator) {
     SetClipToBounds(true);
+    // 주석 층이 맨 아래다(GD-V90 — 격자 위, 연결선 아래).
+    auto comments = SharedPtr<GraphCommentLayer>::TryMake(allocator, allocator, shaper_);
+    if (!comments) {
+        Log::Error(LogGraphView, "A graph canvas could not create its comment layer ({Error})",
+                   ErrorCodeName(comments.Error()));
+        return;
+    }
+
+    if (auto added = TryAddChild(comments.Value()); !added) {
+        Log::Error(LogGraphView, "A graph canvas could not attach its comment layer ({Error})",
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    commentLayer_ = comments.Value();
     // 연결선 층이 노드 층보다 먼저(아래)다(GD-V17).
     auto wires = SharedPtr<GraphWireLayer>::TryMake(allocator, allocator);
     if (!wires) {
@@ -516,7 +523,8 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
     // 모은 노드 변경을 반영하고 새·다시 채운 노드를 이 배치 안에서 잰다(측정은 이번 프레임
     // Prepass 뒤라 직접 부른다 — 끝점·상자·전체 보기가 측정 상자를 쓴다).
     SyncNodes();
-    // 사라진 노드를 선택에서 뺀다(GD-V20).
+    SyncComments();
+    // 사라진 노드와 주석을 선택에서 뺀다(GD-V20).
     PruneSelection();
     // 연결 drag 중 바깥 변경이 있었으면 시작 핀·대상·흐림을 다시 본다(NG5d1).
     if (leftGesture_ == LeftGesture::Connect && connectStale_) {
@@ -526,7 +534,16 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         // 이 배치에서 반영한다(배치가 끝나면 무효화 표지가 지워진다).
         if (moving && leftGesture_ != LeftGesture::Connect) {
             SyncNodes();
+            SyncComments();
             PruneSelection();
+        }
+    }
+
+    if (commentLayer_.Get() != nullptr) {
+        const float scale = MeasuredLayoutScale();
+        if (auto measured = commentLayer_->Prepass(scale > 0.0f ? scale : 1.0f); !measured) {
+            Log::Warning(LogGraphView, "A graph canvas could not measure its comments ({Error})",
+                         ErrorCodeName(measured.Error()));
         }
     }
 
@@ -568,6 +585,14 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         Log::Warning(LogGraphView, "A graph canvas could not lay out its grid ({Error})",
                      ErrorCodeName(grid.Error()));
         gridLines_.Clear();
+    }
+
+    if (commentLayer_.Get() != nullptr) {
+        commentLayer_->SetView(view_);
+        if (auto arranged = commentLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
+            !arranged) {
+            return arranged;
+        }
     }
 
     if (nodeLayer_.Get() == nullptr) {
@@ -877,6 +902,12 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
             }
 
             break;
+        case Kind::CommentChanged:
+            if (change.graph == graph_) {
+                RequestCommentSync();
+            }
+
+            break;
         case Kind::NodeLayoutChanged:
             if (change.graph == graph_) {
                 MarkNodeDirty(change.node, GraphNodeDirtyLayout);
@@ -884,7 +915,7 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
 
             break;
         default:
-            // EdgeOrderChanged·주석·책갈피·그래프 더하기·이름 바꾸기는 노드 모양과 무관하다
+            // EdgeOrderChanged·책갈피·그래프 더하기·이름 바꾸기는 노드 모양과 무관하다
             // (GraphBoundaryChanged는 함께 오는 NodePinsChanged로 처리한다).
             break;
         }
@@ -907,9 +938,14 @@ void GraphCanvas::OnModelClosed() noexcept {
 
     // 닫힌 모델은 다시 읽을 수 없다 — 예전 노드를 남기지 않는다.
     ClearNodes();
+    if (commentLayer_.Get() != nullptr) {
+        commentLayer_->ClearComments();
+    }
+
     dirtyNodes_.Clear();
     edgeOps_.Clear();
     nodeRebuildPending_ = false;
+    commentsPending_ = false;
     InvalidateArrangement();
     InvalidatePaint();
 }
@@ -1192,12 +1228,22 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
         return hit;
     }
 
-    // 노드 밖에서만 연결선을 본다(UE SGraphPanel — 노드 위 hover가 앞선다). 가장 가까운 선이다.
-    if (wireLayer_.Get() == nullptr) {
-        return hit;
+    // 노드 밖에서만 주석과 연결선을 본다(UE SGraphPanel — 노드 위 hover가 앞선다).
+    if (!HitTestComments(graphPoint, hit)) {
+        (void)HitTestWires(panelPoint, hit);
     }
 
+    return hit;
+}
+
+bool GraphCanvas::HitTestWires(Vec2 panelPoint, GraphHit& hit) const noexcept {
+    if (wireLayer_.Get() == nullptr) {
+        return false;
+    }
+
+    // 가장 가까운 선이다.
     float best = 0.0f;
+    bool found = false;
     for (usize index = 0; index < wireLayer_->WireCount(); ++index) {
         const GraphWireEntry& wire = wireLayer_->WireAt(index);
         if (!wire.placed || !wire.visible) {
@@ -1207,8 +1253,9 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
         const GraphWireHover hover =
             TestWireHover(ComputeWirePath(wire.start, wire.end, wireLayer_->WireForm()), panelPoint,
                           wire.look.thickness);
-        if (hover.hover && (hit.kind != GraphHitKind::Wire || hover.distanceSquared < best)) {
+        if (hover.hover && (!found || hover.distanceSquared < best)) {
             best = hover.distanceSquared;
+            found = true;
             hit.kind = GraphHitKind::Wire;
             hit.edge = wire.edge;
             // 선의 시작은 출력 핀, 끝은 입력 핀이다(GD-V40 — 가까운 끝).
@@ -1218,7 +1265,7 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
         }
     }
 
-    return hit;
+    return found;
 }
 
 GraphCanvas::PinSlot GraphCanvas::FindPinSlot(const GraphPinRef& pin) const noexcept {
@@ -1451,6 +1498,7 @@ void GraphCanvas::RequestNodeRebuild() noexcept {
     nodeRebuildPending_ = true;
     dirtyNodes_.Clear();
     edgeOps_.Clear();
+    RequestCommentSync();
     InvalidateArrangement();
     InvalidatePaint();
 }

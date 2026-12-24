@@ -533,6 +533,10 @@ Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphAc
         return schema->BuildMenuActionCommands(query, entry.domainAction, ids, out);
     }
 
+    if (entry.kind != GraphActionKind::NodeType) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const RegisteredNodeType* type = registry.FindNodeType(document.domain, entry.nodeType);
     if (type == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);

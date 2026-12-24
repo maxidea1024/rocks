@@ -1056,7 +1056,7 @@ bool GraphCanvas::SelectLinkedNodes(const GraphPinRef& pin) noexcept {
         }
     }
 
-    SetSelection(found.View());
+    SelectNodesKeepingComments(found.View());
     return true;
 }
 

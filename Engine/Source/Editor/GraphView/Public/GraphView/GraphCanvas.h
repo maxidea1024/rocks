@@ -56,6 +56,7 @@ struct GraphFragment;
 namespace rocks::editor {
 
 class GraphActionMenu;
+class GraphCommentLayer;
 struct GraphNodeContent;
 class GraphNodeElement;
 class GraphNodeLayer;
@@ -387,14 +388,30 @@ public:
     //   const Guid found[] = {node};
     //   canvas->SetSelection(found);
     void SetSelection(Span<const Guid> nodes) noexcept;
+    // 노드와 주석을 함께 고른다(SetSelection(nodes)는 주석 선택을 비운다). 규칙은 같다.
+    //
+    // 사용 예(붙여넣은 것을 고르기):
+    //   canvas->SetSelection(pastedNodes.View(), pastedComments.View());
+    void SetSelection(Span<const Guid> nodes, Span<const Guid> comments) noexcept;
+    // 고른 주석이다(11.4.12절 GD-V89). Selection은 노드만 담는다. 바뀌면 같은 처리기
+    // (SetOnSelectionChanged)가 한 번 알린다.
+    const OrderedSet<Guid>& SelectedComments() const noexcept {
+        return commentSelection_;
+    }
+
+    bool IsCommentSelected(Guid comment) const noexcept {
+        return commentSelection_.Contains(comment);
+    }
+
     // 선택을 비운다(바뀔 때만 알린다). SetModel·SetGraph도 부른다.
     void ClearSelection() noexcept;
-    // 지금 화면의 그래프 노드 전부를 그래프 순서로 선택한다(UE SelectAllNodes — 바뀔 때만 알린다).
-    // 할당 실패는 Warning 로그와 함께 선택을 그대로 둔다.
+    // 지금 화면의 그래프 노드와 주석 전부를 그래프 순서로 선택한다(UE SelectAllNodes — 바뀔 때만
+    // 알린다). 할당 실패는 Warning 로그와 함께 선택을 그대로 둔다.
     void SelectAll() noexcept;
     // 선택 노드 가운데 지울 수 있는 것(등록 종류는 CanDelete, 자리 노드는 지운다)을 명령 하나로
-    // 지운다(제목 Delete Node·Delete Nodes — undo 하나). 지울 것이 없으면 빈 성공이다. 오류: 모델
-    // 없음 Failed·NotReady, 모델 거부(읽기 전용·Busy 등)는 그 결과다.
+    // 지운다(제목 Delete Node·Delete Nodes — undo 하나). 고른 주석도 함께 지우고 그 안의 노드는
+    // 남긴다(주석만이면 제목 Delete Comment·Delete Comments). 지울 것이 없으면 빈 성공이다. 오류:
+    // 모델 없음 Failed·NotReady, 모델 거부(읽기 전용·Busy 등)는 그 결과다.
     GraphEditResult DeleteSelection() noexcept;
     // DeleteSelection과 같은 노드를 지우고 그 노드를 지나던 연결의 바깥 끝끼리 다시 잇는다(11.4.8절
     // GD-V75 — UE Delete and Reconnect, Shift+Delete). 통과 핀은 schema FindPassThroughPins(재경유·
@@ -405,7 +422,7 @@ public:
     // Rejected(ReadOnly·Busy — 모델과 같은 모양), 다시 잇기 계산 실패는 Failed와 그 오류(Warning),
     // 모델 거부는 그 결과(Warning)다.
     GraphEditResult DeleteSelectionAndReconnect() noexcept;
-    // 선택 노드 측정 상자가 보이게 한다(선택이 없으면 FitAll — UE ZoomToFit(bOnlySelection)).
+    // 고른 노드와 주석이 보이게 한다(선택이 없으면 FitAll — UE ZoomToFit(bOnlySelection)).
     // 상자가 없거나 크기가 0이면 거짓이다.
     bool FitSelection() noexcept;
     // graph로 옮겨 nodes를 고르고 보이게 한다(UE FEditor::JumpToNodes). 하나면 가운데에 두고
@@ -530,6 +547,23 @@ public:
     bool PasteClipboardAt(Vec2 graphPoint) noexcept;
     // Copy(클립보드를 덮는다) 뒤 그 조각을 PastePoint에 붙인다(제목 "Duplicate").
     bool DuplicateSelection() noexcept;
+    // 주석 상자를 만든다(11.4.12절 GD-V92 — UE Create Comment, C). 고른 노드·주석이 있으면 모두
+    // 감싸고, 없으면 graphPoint(CreateComment는 PastePoint)에 기본 크기로 둔다. 명령 하나(제목
+    // "Create Comment")이고 만든 주석만 고른다. 거짓: 읽기 전용·모델 없음(Info), 몸짓 중, 명령
+    // 만들기·실행 실패(Warning).
+    //
+    // 사용 예(도구 막대 단추):
+    //   if (canvas->CanCreateComment()) { (void)canvas->CreateComment(); }
+    bool CreateComment() noexcept;
+    bool CreateCommentAt(Vec2 graphPoint) noexcept;
+    bool CanCreateComment() const noexcept;
+    // 화면의 주석 수와 상자·제목 띠다(그래프 좌표 — 화면에 없으면 비었다, 시험·진단). 제목 띠
+    // 높이는 측정한 뒤의 값이다.
+    usize CommentElementCount() const noexcept;
+    Optional<Box2<float>> CommentBounds(Guid comment) const noexcept;
+    Optional<Box2<float>> CommentTitleBounds(Guid comment) const noexcept;
+    // 화면의 주석이 고른 테두리로 보이는지다(marquee 중에는 미리보기 — 시험·진단).
+    bool CommentShownSelected(Guid comment) const noexcept;
     // 모델 Undo·Redo다(몸짓·bracket 중이면 할 것 없음, 읽기 전용이면 Info와 false).
     bool UndoEdit() noexcept;
     bool RedoEdit() noexcept;
@@ -724,9 +758,9 @@ private:
     // 왼쪽 버튼 몸짓이다.
     enum class LeftGesture : uint8 {
         None,
-        // 노드를 눌렀다(문턱 안 — 떼면 클릭, 넘으면 drag).
+        // 노드나 주석 제목(pressIsComment_)을 눌렀다(문턱 안 — 떼면 클릭, 넘으면 drag).
         NodePress,
-        // 노드 drag bracket이 열렸다.
+        // 노드·주석 drag bracket이 열렸다.
         NodeDrag,
         // 빈 곳·연결선을 눌렀다(문턱 안 — 떼면 선택 비움, 넘으면 marquee).
         Marquee,
@@ -738,7 +772,7 @@ private:
         Ended
     };
 
-    // drag하는 노드와 시작 자리(그래프 좌표)다.
+    // drag하는 노드(또는 주석)와 시작 자리(그래프 좌표)다.
     struct DragNode {
         Guid node;
         Vec2 start;
@@ -786,6 +820,9 @@ private:
     ui::PointerReply BeginLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept;
     ui::PointerReply MoveLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept;
     ui::PointerReply EndLeftGesture(const ui::PointerEvent& event) noexcept;
+    // 누른 노드나 주석으로 선택을 바꾼다(drag면 끌기 시작 규칙, 아니면 클릭 규칙). 노드와 주석은
+    // 한 선택처럼 군다: 하나만 고르면 다른 쪽 선택도 비운다. 오류: 할당 실패(선택은 그대로).
+    Result<void> SelectPressed(bool drag, const GraphPointerModifiers& modifiers) noexcept;
     // 문턱을 넘은 첫 이동에서 선택을 정하고 노드 drag bracket을 연다(실패면 Ended).
     void StartNodeDrag(const GraphPointerModifiers& modifiers) noexcept;
     // 노드 drag bracket을 닫는다(commit 실패면 되돌린다 — 열린 채 두지 않는다).
@@ -854,14 +891,45 @@ private:
     Result<void> AppendMoves(const GraphViewRead& read, Span<const DragNode> nodes, Vec2 delta,
                              nodegraph::GraphCommandList& list) noexcept;
     // 선택을 바꾸고(같으면 그대로) 노드 선택 그림을 맞추고 알린다.
-    void CommitSelection(OrderedSet<Guid>&& next) noexcept;
+    void CommitSelection(OrderedSet<Guid>&& next, OrderedSet<Guid>&& nextComments) noexcept;
+    // 노드 선택만 바꾸고 고른 주석은 둔다(상하류 선택 등).
+    void SelectNodesKeepingComments(Span<const Guid> nodes) noexcept;
     // 화면에 없는 노드를 선택에서 뺀다(배치에서).
     void PruneSelection() noexcept;
     // 노드 선택 그림을 선택(marquee 중이면 미리보기)으로 맞춘다.
     void ApplySelectionLook() noexcept;
     bool ShownSelected(Guid node) const noexcept;
-    // 선택 노드의 시작 자리를 모은다(시작 자리는 문서 배치 — 없으면 노드 Element 자리).
-    Result<void> CollectSelectedPlaces(Array<DragNode>& out) noexcept;
+    // nodes의 시작 자리를 모은다(시작 자리는 문서 배치 — 없으면 노드 Element 자리).
+    Result<void> CollectNodePlaces(const GraphViewRead& read, const OrderedSet<Guid>& nodes,
+                                   Array<DragNode>& out) noexcept;
+
+    // 주석 상자다(GraphCanvasComments.cpp — 11.4.12절 NG6b1).
+    //
+    // 주석을 다음 배치에서 문서에 맞춘다.
+    void RequestCommentSync() noexcept;
+    // 모은 주석 변경을 주석 층에 반영한다(배치에서 — 읽기 한 번).
+    void SyncComments() noexcept;
+    // 주석 테두리를 선택(marquee 중에는 미리보기)에 맞춘다.
+    void ApplyCommentSelectionLook() noexcept;
+    // 점 아래 주석의 제목이나 가장자리를 hit에 채운다(없으면 거짓이고 hit은 그대로다).
+    bool HitTestComments(Vec2 graphPoint, GraphHit& hit) const noexcept;
+    // 점 아래 가장 가까운 연결선을 hit에 채운다(없으면 거짓이고 hit은 그대로다).
+    bool HitTestWires(Vec2 panelPoint, GraphHit& hit) const noexcept;
+    // 고른 주석을 문서 순서로 out에 더한다(모델이 있어야 한다).
+    Result<void> CollectSelectedComments(Array<Guid>& out) const noexcept;
+    // 고른 노드·주석의 화면 상자를 out에 더한다(재지 않은 노드는 뺀다).
+    Result<void> CollectSelectionBoxes(Array<Box2<float>>& out) const noexcept;
+    // comments 안에 완전히 든 노드와 주석을 두 집합에 더한다(GD-V93).
+    Result<void> AppendCommentContents(const GraphViewRead& read, OrderedSet<Guid>& nodes,
+                                       OrderedSet<Guid>& comments) noexcept;
+    // 옮길 노드와 주석의 시작 자리를 모은다. withContents면 고른 주석 안에 든 것도 담는다.
+    Result<void> CollectMovedPlaces(bool withContents, Array<DragNode>& outNodes,
+                                    Array<DragNode>& outComments) noexcept;
+    // 주석 이동·지우기 명령을 list에 더한다.
+    Result<void> AppendCommentMoves(const GraphViewRead& read, Span<const DragNode> comments,
+                                    Vec2 delta, nodegraph::GraphCommandList& list) noexcept;
+    Result<void> AppendCommentRemovals(Span<const Guid> comments,
+                                       nodegraph::GraphCommandList& list) noexcept;
 
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
@@ -896,6 +964,8 @@ private:
                           GraphNodeTypeMenu&& host, uint32 user) noexcept;
     // 모은 항목에서 보이지 않을 것을 뺀다.
     void FilterMenuEntries() noexcept;
+    // 주석 만들기 항목을 더한다(핀에서 연 메뉴와 호스트 메뉴는 빼고 — GD-V92).
+    Result<void> AppendCommentAction() noexcept;
     // 문맥 메뉴를 연다(상태를 두고 anchor를 연다 — 선택 규칙은 부른 쪽).
     Result<void> OpenContextMenuAt(GraphContextMenuKind kind, Guid node, const GraphPinRef& pin,
                                    Vec2 graphPoint, uint32 user) noexcept;
@@ -997,8 +1067,8 @@ private:
     void AddStraightenPinEntries(ui::MenuBuilder& menu) noexcept;
     // 선택을 조각으로 담는다(담을 노드가 없으면 false·로그 없음, 실패는 Warning과 false).
     bool CaptureSelection(nodegraph::GraphFragment& fragment) noexcept;
-    // graph의 노드 가운데 복제할 수 있는 nodes를 조각으로 만든다(없으면 거짓).
-    bool CaptureNodes(Guid graph, const OrderedSet<Guid>& nodes,
+    // graph의 노드 가운데 복제할 수 있는 nodes와 주석 comments를 조각으로 만든다(없으면 거짓).
+    bool CaptureNodes(Guid graph, const OrderedSet<Guid>& nodes, Span<const Guid> comments,
                       nodegraph::GraphFragment& fragment) noexcept;
     // 놓을 자리다. 받을 수 없으면(노드 몸통·읽기 전용·모델 없음) 없다.
     Optional<GraphDropSpot> DropSpotAt(const ui::DragEvent& event) const noexcept;
@@ -1072,6 +1142,7 @@ private:
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
+    SharedPtr<GraphCommentLayer> commentLayer_;
     SharedPtr<GraphWireLayer> wireLayer_;
     SharedPtr<GraphNodeLayer> nodeLayer_;
     SharedPtr<GraphOverlayLayer> overlayLayer_;
@@ -1094,6 +1165,9 @@ private:
     // 노드 Element를 만들 때 모델이 읽기 전용이었는지다.
     bool nodesReadOnly_ = false;
     uint64 nodeRebuildCount_ = 0;
+    // 다음 배치에서 주석을 문서에 맞춘다. commentsGraph_는 마지막에 맞춘 그래프다.
+    bool commentsPending_ = false;
+    Guid commentsGraph_;
     Optional<GraphPinRef> hoveredPin_;
     SharedPtr<GraphPinPresenter> pinPresenter_;
     // 다음 배치에서 처리기에 상태를 다시 묻는다.
@@ -1137,6 +1211,9 @@ private:
     // 선택(NG5c)이다: 선택 집합, marquee 미리보기(previewActive_일 때 그린다), 알림.
     OrderedSet<Guid> selection_;
     OrderedSet<Guid> preview_;
+    // 같은 규칙의 주석 선택과 미리보기다(GD-V89).
+    OrderedSet<Guid> commentSelection_;
+    OrderedSet<Guid> commentPreview_;
     bool previewActive_ = false;
     SelectionChangedHandler onSelectionChanged_;
     NodeDoubleClickedHandler onNodeDoubleClicked_;
@@ -1151,13 +1228,16 @@ private:
     uint32 pressPointer_ = 0;
     // 이 몸짓에서 이동 실패 Warning을 이미 남겼다.
     bool dragWarned_ = false;
+    // 누른 노드다. pressIsComment_면 주석이다.
     Guid pressNode_;
+    bool pressIsComment_ = false;
     Vec2 grabOffset_{};
     float leftTravel_ = 0;
     Vec2 leftLastWindow_{};
     Vec2 marqueeStart_{};
     Vec2 marqueeEnd_{};
     Array<DragNode> dragNodes_;
+    Array<DragNode> dragComments_;
     Vec2 dragAnchorStart_{};
     Vec2 dragDelta_{};
     // 연결 drag(NG5d1)다: 시작 핀, 커서(패널 좌표), 대상 핀과 그 판정(시작 핀 순서 — 시작 핀

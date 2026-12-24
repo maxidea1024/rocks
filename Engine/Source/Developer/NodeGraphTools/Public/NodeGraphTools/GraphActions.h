@@ -31,7 +31,10 @@ enum class GraphActionKind : uint8 {
     // 등록 노드 종류 하나를 더한다(공통 층이 명령을 만든다).
     NodeType,
     // 도메인 항목이다(schema BuildMenuActionCommands가 명령을 만든다).
-    Domain
+    Domain,
+    // 화면이 스스로 더하는 주석 만들기 항목이다. CollectGraphActions는 담지 않고
+    // BuildGraphActionCommands는 InvalidArgument로 거부한다(상자 크기를 화면이 안다).
+    Comment
 };
 
 // 메뉴 항목 하나다(UE FEdGraphSchemaAction).

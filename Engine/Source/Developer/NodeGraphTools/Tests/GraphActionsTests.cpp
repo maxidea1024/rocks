@@ -739,6 +739,14 @@ TEST(GraphActions_BuildPlacement) {
                                      menu.env.allocator, list));
     CHECK(list.View()[0].layout.position.x == 32.0f);
 
+    // 주석 항목은 화면이 만든다(상자 크기를 화면이 안다 — 11.4.12절 GD-V92).
+    GraphActionEntry comment;
+    comment.kind = GraphActionKind::Comment;
+    GraphCommandList refused(menu.env.allocator);
+    CHECK(
+        BuildGraphActionCommands(doc.Query({0.0f, 0.0f}), comment, ids, menu.env.allocator, refused)
+            .Error() == ErrorCode::InvalidArgument);
+
     // 배치가 없으면 밀지 않는다.
     GraphMenuQuery noLayout = doc.Query({259.0f, 0.0f}, fromInput);
     noLayout.layout = nullptr;

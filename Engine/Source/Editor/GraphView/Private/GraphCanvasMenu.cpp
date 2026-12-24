@@ -16,6 +16,15 @@ namespace rocks::editor {
 
 namespace {
 
+// 노드 메뉴의 주석 항목이다(UE FMaterialGraphSchemaAction_NewComment). 메뉴 항목 글
+// (GraphActionEntry)은 StringView라 번역 문구를 담지 못한다. 등록 노드 이름과 같은 원문이다.
+constexpr StringView NewCommentAction = "New Comment";
+constexpr StringView SelectionCommentAction = "Create Comment from Selection";
+constexpr StringView NewCommentActionKeywords = "comment box group";
+constexpr StringView NewCommentActionToolTip = "Creates a comment box.";
+constexpr StringView SelectionCommentActionToolTip =
+    "Creates a comment box around the selected nodes.";
+
 Result<void> ToGraphMenuPins(Span<const GraphPinRef> pins,
                              Array<nodegraph::GraphMenuPin>& out) noexcept {
     out.Clear();
@@ -90,6 +99,7 @@ Result<void> GraphCanvas::OpenMenu(Vec2 graphPoint, Span<const GraphPinRef> from
 
     if (collected) {
         FilterMenuEntries();
+        collected = AppendCommentAction();
     }
 
     if (!collected) {
@@ -111,6 +121,22 @@ Result<void> GraphCanvas::OpenMenu(Vec2 graphPoint, Span<const GraphPinRef> from
     }
 
     return opened;
+}
+
+Result<void> GraphCanvas::AppendCommentAction() noexcept {
+    // 핀에서 연 메뉴와 호스트 메뉴는 노드만 고른다.
+    if (!menuPins_.IsEmpty() || hostMenu_.chosen.IsBound()) {
+        return Result<void>::Success();
+    }
+
+    const bool wraps = !selection_.IsEmpty() || !commentSelection_.IsEmpty();
+    nodegraph::GraphActionEntry entry;
+    entry.kind = nodegraph::GraphActionKind::Comment;
+    entry.displayName = wraps ? SelectionCommentAction : NewCommentAction;
+    entry.keywords = NewCommentActionKeywords;
+    entry.tooltip = wraps ? SelectionCommentActionToolTip : NewCommentActionToolTip;
+    entry.order = static_cast<uint32>(menuEntries_.Size());
+    return menuEntries_.TryPushBack(Move(entry));
 }
 
 void GraphCanvas::FilterMenuEntries() noexcept {
@@ -197,6 +223,7 @@ void GraphCanvas::ChooseAction(const nodegraph::GraphActionEntry& entry) noexcep
     hostMenu_ = {};
     // 메뉴를 닫으면 항목이 없어질 수 있다.
     const Name nodeType = entry.nodeType;
+    const bool comment = entry.kind == nodegraph::GraphActionKind::Comment;
     CloseActionMenu();
     const SharedPtr<GraphViewModel> model = model_;
     if (model.Get() == nullptr || model->IsReadOnly()) {
@@ -207,6 +234,11 @@ void GraphCanvas::ChooseAction(const nodegraph::GraphActionEntry& entry) noexcep
 
     if (host.chosen.IsBound()) {
         host.chosen.Execute(nodeType, graph_, menuGraphPoint_);
+        return;
+    }
+
+    if (comment) {
+        (void)CreateCommentAt(menuGraphPoint_);
         return;
     }
 

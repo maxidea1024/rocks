@@ -655,7 +655,7 @@ bool GraphCanvas::SelectConnectedNodes(nodegraph::PinDirection direction) noexce
         }
     }
 
-    SetSelection(found.View());
+    SelectNodesKeepingComments(found.View());
     return true;
 }
 

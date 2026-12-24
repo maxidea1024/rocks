@@ -528,6 +528,47 @@ TEST(GraphView_EditCopyText) {
     CHECK(!canvas.CopySelection());
 }
 
+// 주석: 노드 없이도 복사·잘라내기가 켜지고, 붙인 주석이 붙인 노드와 함께 선택된다(NG6b1 GD-V97).
+TEST(GraphView_EditComments) {
+    EditBench edit;
+    REQUIRE(edit.ok);
+    GraphCanvas& canvas = edit.Canvas();
+    const auto comments = [&edit]() noexcept -> usize {
+        auto read = edit.model->Read();
+        return read ? read.Value().Layout().graphs[0].comments.Size() : 0;
+    };
+    const Guid nodes[] = {SampleParamA};
+    const Guid boxes[] = {SampleComment};
+    canvas.SetSelection(nodes, boxes);
+    CHECK(edit.Key(input::Key::C, true));
+    const usize nodeCount = edit.NodeCount();
+    REQUIRE(edit.MoveTo({500, 400}));
+    CHECK(edit.Key(input::Key::V, true));
+    CHECK(edit.NodeCount() == nodeCount + 1 && comments() == 2);
+    CHECK(canvas.Selection().Count() == 1 && !canvas.IsSelected(SampleParamA));
+    CHECK(canvas.SelectedComments().Count() == 1 && !canvas.IsCommentSelected(SampleComment));
+    // 붙인 상자는 고른 테두리로 보인다.
+    for (const Guid& pasted : canvas.SelectedComments()) {
+        CHECK(canvas.CommentShownSelected(pasted));
+    }
+
+    REQUIRE(edit.model->Undo().IsSuccess() && edit.bench.Paint());
+    CHECK(comments() == 1 && !edit.model->CanUndo());
+
+    // 주석만: 잘라내면 안의 노드는 남고, 복제하면 새 주석만 고른다.
+    canvas.SetSelection({}, boxes);
+    CHECK(canvas.CanCopySelection());
+    CHECK(edit.Key(input::Key::D, true));
+    CHECK(comments() == 2 && canvas.Selection().IsEmpty());
+    CHECK(canvas.SelectedComments().Count() == 1 && !canvas.IsCommentSelected(SampleComment));
+    REQUIRE(edit.model->Undo().IsSuccess() && edit.bench.Paint());
+    canvas.SetSelection({}, boxes);
+    CHECK(edit.Key(input::Key::X, true));
+    CHECK(comments() == 0 && edit.NodeCount() == nodeCount && canvas.SelectedComments().IsEmpty());
+    REQUIRE(edit.model->Undo().IsSuccess() && edit.bench.Paint());
+    CHECK(comments() == 1 && !edit.model->CanUndo());
+}
+
 // Paste: 평균 자리가 붙이는 점에 오게 옮기고 옮김 양을 격자에 맞춘다. 붙인 노드만 선택하고 조각
 // 간선을 잇고 제목 "Paste" undo 하나다. 바깥 간선은 schema가 허락할 때만 잇는다.
 TEST(GraphView_EditPaste) {

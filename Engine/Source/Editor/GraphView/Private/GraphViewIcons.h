@@ -13,6 +13,10 @@ inline constexpr ui::VectorImageKey ConnectConversion =
 // 놓으면 새 노드를 고른다(노드 상자와 더하기 — UE Graph.ConnectorFeedback.NewNode).
 inline constexpr ui::VectorImageKey PlaceNode = ui::VectorImageKey::FromPath("GraphView/PlaceNode");
 
+// 주석 상자의 오른쪽 아래 크기 조절 손잡이다(빗금 셋 — UE Graph.Node.Comment.Handle).
+inline constexpr ui::VectorImageKey CommentHandle =
+    ui::VectorImageKey::FromPath("GraphView/CommentHandle");
+
 // 핀 그림이다(흰색, 핀 색을 칠한다 — Docs/Design/NodeGraph 11.4.10절 ME0b). 상자 크기는
 // GraphNodeStyle dataPinIconSize(11×11)·flowPinIconSize(9×12)다.
 // 데이터 핀 고리(바깥 지름이 상자와 같다)와 연결되면 가운데 점이 있는 고리.

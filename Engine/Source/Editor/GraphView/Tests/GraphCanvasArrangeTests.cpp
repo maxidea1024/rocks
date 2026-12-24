@@ -333,14 +333,15 @@ bool ArrangeOverlap(const Box2<float>& a, const Box2<float>& b) noexcept {
     return a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y;
 }
 
-// 모듈 정의: 정리 명령 14개가 id 2–15이고 범주 Graph Editor, 단축키는 UE 그대로(정렬 여섯·
-// Straighten·Auto Arrange만), 나머지는 없음이다. 자동 배치 격자는 캔버스 snap 격자와 같다.
+// 모듈 정의: 정리 명령 14개가 id 2–15, 주석 만들기가 16이고 범주 Graph Editor, 단축키는 UE
+// 그대로(정렬 여섯·Straighten·Auto Arrange·Create Comment만), 나머지는 없음이다. 자동 배치 격자는
+// 캔버스 snap 격자와 같다.
 TEST(GraphView_ArrangeCommandDefinition) {
     CHECK(nodegraph::AutoLayoutSnap == editor::GraphSnapGridSize);
     SystemAllocator allocator;
     ui::CommandSet set(allocator);
     REQUIRE(editor::DefineGraphEditorCommands(set));
-    CHECK(set.Commands().Size() == 15);
+    CHECK(set.Commands().Size() == 16);
     struct Expected {
         Guid id;
         uint64 low;
@@ -372,6 +373,7 @@ TEST(GraphView_ArrangeCommandDefinition) {
          15,
          "Auto Arrange",
          {.key = input::Key::Q, .shift = true}},
+        {editor::GraphCreateCommentCommand, 16, "Create Comment", {.key = input::Key::C}},
     };
     for (const Expected& row : expected) {
         CHECK(row.id.high == editor::GraphDeleteAndReconnectCommand.high);
@@ -389,7 +391,7 @@ TEST(GraphView_ArrangeCommandDefinition) {
     REQUIRE(partial.Add(editor::GraphAutoArrangeCommand, Text::FromValue("Mine"),
                         Text::FromValue("Mine"), {}));
     REQUIRE(editor::DefineGraphEditorCommands(partial));
-    CHECK(partial.Commands().Size() == 15);
+    CHECK(partial.Commands().Size() == 16);
     CHECK(partial.Find(editor::GraphAutoArrangeCommand)->label.SourcePattern() == "Mine");
 }
 

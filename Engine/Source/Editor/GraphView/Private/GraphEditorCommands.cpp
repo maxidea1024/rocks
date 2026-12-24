@@ -16,6 +16,11 @@ constexpr TextLiteral GraphDeleteAndReconnectText =
 constexpr TextLiteral GraphDeleteAndReconnectToolTip =
     Loc("GraphView.Commands.DeleteAndReconnectToolTip",
         "Deletes the selected nodes and reconnects the links that ran through them");
+constexpr TextLiteral GraphCreateCommentText =
+    Loc("GraphView.Commands.CreateComment", "Create Comment");
+constexpr TextLiteral GraphCreateCommentToolTip =
+    Loc("GraphView.Commands.CreateCommentToolTip",
+        "Creates a comment box, around the selection when there is one");
 
 } // namespace
 
@@ -26,6 +31,15 @@ Result<void> DefineGraphEditorCommands(ui::CommandSet& set) noexcept {
                                  {.primary = {.key = input::Key::Delete, .shift = true},
                                   .secondary = {.key = input::Key::Backspace, .shift = true}},
                                  GraphEditorCommandCategory);
+            !added) {
+            return added;
+        }
+    }
+
+    if (set.Find(GraphCreateCommentCommand) == nullptr) {
+        if (auto added = set.Add(
+                GraphCreateCommentCommand, GraphCreateCommentText, GraphCreateCommentToolTip,
+                {.primary = {.key = input::Key::C}, .secondary = {}}, GraphEditorCommandCategory);
             !added) {
             return added;
         }

@@ -1,29 +1,11 @@
 #include "GraphNodeLayer.h"
 
+#include "GraphLayerElements.h"
+
 #include <Core/Math/MathUtility.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::editor {
-
-namespace {
-
-// 두 목록이 같은 요소를 같은 순서로 담는지다.
-bool SameElements(const Array<SharedPtr<ui::Element>>& left,
-                  const Array<SharedPtr<ui::Element>>& right) noexcept {
-    if (left.Size() != right.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.Size(); ++index) {
-        if (left[index].Get() != right[index].Get()) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-} // namespace
 
 GraphNodeLayer::GraphNodeLayer(Allocator& allocator) noexcept
     : Element(allocator), visible_(allocator), nextVisible_(allocator) {
@@ -169,11 +151,7 @@ Result<void> GraphNodeLayer::Arrange(const ui::Geometry& geometry) noexcept {
         }
     }
 
-    if (!SameElements(visible_, nextVisible_)) {
-        Array<SharedPtr<ui::Element>> previous =
-            static_cast<Array<SharedPtr<ui::Element>>&&>(visible_);
-        visible_ = static_cast<Array<SharedPtr<ui::Element>>&&>(nextVisible_);
-        nextVisible_ = static_cast<Array<SharedPtr<ui::Element>>&&>(previous);
+    if (TakeVisibleElements(visible_, nextVisible_)) {
         InvalidatePaintPlan();
     }
 

@@ -42,5 +42,7 @@ inline constexpr Guid GraphSelectDownstreamCommand{GraphEditorCommandDomain, 13}
 inline constexpr Guid GraphSelectUpstreamCommand{GraphEditorCommandDomain, 14};
 // 자동 배치다(UE에 없음 — Shift+Q).
 inline constexpr Guid GraphAutoArrangeCommand{GraphEditorCommandDomain, 15};
+// 주석 상자를 만든다(UE CreateComment — C, 11.4.12절 GD-V92).
+inline constexpr Guid GraphCreateCommentCommand{GraphEditorCommandDomain, 16};
 
 } // namespace rocks::editor
