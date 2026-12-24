@@ -106,3 +106,4 @@
 - 개정 44(2026-12-24): 핀 모양 처리기 `GraphPinPresenter`(11.4.2절). MaterialEditor 8장에서 나옴 — 사용자 지적: 머티리얼 결과 노드가 핀 30개를 늘 모두 보였다. UE처럼 설정에 따라 핀을 숨기고 흐리게 하고 이름과 툴팁을 바꾼다.
 - 개정 45(2026-12-24): NG6b 주석 상자 설계(11.4.12절 — NG6b1–NG6b3). 결정 GD-V88–GD-V101.
 - 개정 46(2026-12-24): NG6b1 구현 — 주석 상자 보이기·만들기(C)·끌기·선택(11.4.12절). `CommentBox`에 `moveContents`·`showBubble`·`colorBubble`을 더했다. 리뷰 반영: 모델을 읽지 못하면 쌓인 변경을 남겨 다음 때 다시 맞추고, 바깥으로 맞추는 격자 규칙과 제목 띠 글자색을 본문에 적었다. 크기·이름 바꾸기·말풍선은 NG6b2, 정렬·Details는 NG6b3이다.
+- 개정 47(2026-12-24): NG6b2 구현 — 주석 상자 크기 조절·이름 고치기·말풍선·주석 메뉴·커서(11.4.12절). 이름 칸의 최소 글자 크기와 도중에 끊길 때의 규칙을 본문에 적었다. 만들기가 이름 칸을 연다. 공개 API `CreateCommentAt`·`RenameComment`·`RenameSelectedComment`·`OpenCommentContextMenu`, 메뉴 문맥 `GraphContextMenuKind::Comment`.
