@@ -40,7 +40,7 @@ struct DebugTextEntry {
     explicit DebugTextEntry(Allocator& allocator) noexcept : text(allocator) {
     }
 
-    // 이 World에서 겹치지 않는 번호다. 그리는 쪽이 앞 프레임의 글자를 다시 찾는 열쇠다.
+    // 이 World에서 겹치지 않는 번호다. 같은 글을 다시 넣으면 새 번호가 된다.
     uint64 id = 0;
     String text;
     // 월드 자리다.

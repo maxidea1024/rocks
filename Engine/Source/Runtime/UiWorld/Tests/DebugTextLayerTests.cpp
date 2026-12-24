@@ -207,12 +207,24 @@ TEST(DebugTextLayer_ScalesInPixels) {
     CHECK(bench.PositionOf(1) == Vec2(50.0f, 90.0f));
     CHECK(bench.layer.Items()[0].label->LineHeight() == NormalLineHeight);
 
-    // UI 배율 2에서는 좌표도 글꼴 크기도 반이다. 화면에서는 같은 픽셀이다.
+    // UI 배율 2에서는 좌표가 반이다. 화면에서는 같은 픽셀이라 다시 셰이핑하지 않는다.
+    const uint32 calls = bench.shaper->calls;
     bench.view.uiScale = 2.0f;
     REQUIRE(bench.Show());
     CHECK(bench.PositionOf(0) == Vec2(70.0f, 35.0f));
     CHECK(bench.PositionOf(1) == Vec2(25.0f, 45.0f));
-    CHECK(bench.layer.Items()[0].label->LineHeight() == NormalFontSize * 0.5f + LineSpacing);
+    CHECK(bench.layer.Items()[0].label->LineHeight() == NormalLineHeight);
+    CHECK(bench.shaper->calls == calls);
+
+    // 창 배율 2까지 거치면 글리프가 배율 1일 때와 같은 창 픽셀에 같은 크기로 놓인다.
+    REQUIRE(bench.layer.Arrange(Geometry::Root(Vec2(ViewWidth, ViewHeight), {2, 0, 0, 2, 0, 0})));
+    PaintList list(bench.system);
+    REQUIRE(bench.layer.OnPaint(list, 0));
+    REQUIRE(!list.Boxes().IsEmpty());
+    const PaintBox& first = list.Boxes()[0];
+    CHECK(first.geometry.render.Apply(Vec2{}) == Vec2(140.0f, 70.0f));
+    CHECK(first.geometry.render.Apply(first.geometry.size) ==
+          Vec2(140.0f + NormalFontSize * 0.5f, 70.0f + NormalFontSize));
 
     // 글자 배율은 글자와 줄의 자리를 키우고 월드 자리는 그대로 둔다.
     bench.view.uiScale = 1.0f;
@@ -296,6 +308,40 @@ TEST(DebugTextLayer_DropsSpareLabels) {
     REQUIRE(bench.Show());
     CHECK(bench.layer.LabelCount() == DebugTextLayer::SpareLabels + 1);
     CHECK(bench.Shows({"same"}) && bench.shaper->calls == Many);
+    bench.layer.Clear();
+    CHECK(bench.layer.LabelCount() == DebugTextLayer::SpareLabels);
+}
+
+// 배치를 끝낸 뒤 자리나 차례가 바뀌면 다음 배치에서 새 자리에 놓인다. 화면 자리로 자른다.
+TEST(DebugTextLayer_RearrangesMovedText) {
+    const Geometry root = Geometry::Root(Vec2(ViewWidth, ViewHeight), {});
+    LayerBench bench;
+    bench.Add(At(0.0, 0.0), "a");
+    bench.Add(At(0.0, 20.0), "b");
+    const auto paintedAt = [&bench, &root](usize index) noexcept {
+        PaintList list(bench.system);
+        const bool painted = bench.layer.ArrangeIfNeeded(root) && bench.layer.OnPaint(list, 0);
+        return painted && list.Boxes().Size() == 2
+                   ? list.Boxes()[index].geometry.render.Apply(Vec2{})
+                   : Vec2(-1.0f, -1.0f);
+    };
+    REQUIRE(bench.Show());
+    CHECK(paintedAt(0) == Vec2(100.0f, 50.0f) && paintedAt(1) == Vec2(100.0f, 30.0f));
+    bench.texts[0].location = At(30.0, 0.0);
+    REQUIRE(bench.Show());
+    CHECK(paintedAt(0) == Vec2(130.0f, 50.0f) && paintedAt(1) == Vec2(100.0f, 30.0f));
+    REQUIRE(bench.texts[0].text.TryAssign("b"));
+    REQUIRE(bench.texts[1].text.TryAssign("a"));
+    REQUIRE(bench.Show());
+    CHECK(paintedAt(0) == Vec2(130.0f, 50.0f) && paintedAt(1) == Vec2(100.0f, 30.0f));
+
+    // 화면이 Element의 왼쪽 반이면 그 자리로 자른다.
+    bench.view.rectSize.x = ViewWidth * 0.5f;
+    REQUIRE(bench.Show());
+    REQUIRE(bench.layer.ArrangeIfNeeded(root));
+    PaintList list(bench.system);
+    REQUIRE(bench.layer.OnPaint(list, 0));
+    REQUIRE(!list.ClipZones().IsEmpty());
 }
 
 // 그대로인 화면은 다시 그리지 않는다. 자리, 색, 글, 글꼴 언어 가운데 하나만 바뀌어도 다시 그린다.
@@ -366,6 +412,24 @@ TEST(DebugTextLayer_StacksLines) {
     CHECK(bench.layer.LabelCount() <= Fitting + DebugTextLayer::SpareLabels);
 }
 
+// 화면을 넘치는 여러 줄짜리 줄도 그대로면 다시 셰이핑하지도 그리지도 않는다.
+TEST(DebugTextLayer_OverflowingLinesSettle) {
+    LayerBench bench;
+    bench.view.rectSize.y = 2160.0f;
+    for (usize index = 0; index < DebugTextBatchMaxItems; ++index) {
+        bench.batch.AddLine("two\nrows");
+    }
+
+    REQUIRE(bench.Show());
+    const uint32 calls = bench.shaper->calls;
+    const uint64 painted = bench.layer.SubtreePaintRevision();
+    const usize shown = bench.layer.Items().Size();
+    REQUIRE(bench.Show());
+    CHECK(bench.shaper->calls == calls && bench.layer.SubtreePaintRevision() == painted);
+    // 미리 센 줄만 셰이핑한다(줄 높이를 재는 한 번 포함).
+    CHECK(shown > 0 && calls == shown + 1);
+}
+
 // 월드 글자는 목록, 공급자 순이고 줄이 맨 뒤다. 공급자 목록을 비워도 이미 옮긴 글은 남는다.
 TEST(DebugTextLayer_CopiesTheBatch) {
     LayerBench bench;
@@ -427,15 +491,26 @@ TEST(DebugTextLayer_KeepsOtherTextWhenOneFails) {
     REQUIRE(bench.Show());
     CHECK(bench.Shows({"first", "refused", "last", "refused", "line"}));
 
-    // 빈 줄 높이를 재지 못하면(공백 하나를 셰이핑한다) 글꼴 크기만큼 띄운다.
+    // 줄 높이를 재지 못하면(공백 하나를 셰이핑한다) 글꼴 크기의 픽셀 수만큼 띄운다. 앞에서 잰
+    // 높이는 글꼴 세대가 바뀌면 버린다.
     bench.shaper->refused = " ";
+    ++bench.shaper->generation;
     bench.texts.Clear();
     bench.batch.Clear();
     bench.batch.AddLine("");
     bench.batch.AddLine("line");
     CHECK(bench.Show().Error() == ErrorCode::Unsupported);
     REQUIRE(bench.Shows({"line"}));
-    CHECK(bench.PositionOf(0) == Vec2(10.0f, 70.0f + NormalFontSize));
+    CHECK(bench.PositionOf(0) == Vec2(10.0f, 70.0f + NormalFontSize * (96.0f / 72.0f)));
+    bench.shaper->refused = "";
+    REQUIRE(bench.Show());
+    CHECK(bench.PositionOf(0) == Vec2(10.0f, 70.0f + NormalLineHeight));
+
+    // 지나치게 큰 글자도 그 글자만 빠진다.
+    constexpr float HugeScale = 1.0e30f;
+    bench.Add(At(0.0, 0.0), "huge").fontScale = HugeScale;
+    CHECK(bench.Show().Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.Shows({"line"}));
 }
 
 // 어느 할당이 실패해도 글자가 반만 남지 않고, 다음 Show에서 모두 보인다.
@@ -462,6 +537,42 @@ TEST(DebugTextLayer_RecoversFromAllocationFailure) {
         }
 
         CHECK(bench.Shows({"a", "b", "line"}));
+    }
+
+    CHECK(failures > 0 && finished);
+}
+
+// 이미 보이던 글자를 바꾸다가 할당이 실패해도 마찬가지다.
+TEST(DebugTextLayer_RecoversFromAllocationFailureWhileChanging) {
+    SystemAllocator system;
+    constexpr uint64 MaxAttempts = 256;
+    uint64 failures = 0;
+    bool finished = false;
+    for (uint64 attempt = 1; attempt <= MaxAttempts && !finished; ++attempt) {
+        test::NFailAllocator failing(system);
+        LayerBench bench(failing);
+        bench.Add(At(0.0, 0.0), "a");
+        bench.Add(At(1.0, 0.0), "b");
+        REQUIRE(bench.Show());
+        bench.texts.Clear();
+        bench.Add(At(2.0, 0.0), "b");
+        bench.Add(At(3.0, 0.0), "changed text");
+        bench.Add(At(4.0, 0.0), "added");
+        bench.batch.AddLine("line");
+        failing.FailOnAttempt(attempt);
+        const auto shown = bench.Show();
+        failing.DisableFailure();
+        finished = static_cast<bool>(shown);
+        if (!finished) {
+            ++failures;
+            CHECK(shown.Error() == ErrorCode::OutOfMemory);
+            REQUIRE(bench.layer.Arrange(Geometry::Root(Vec2(ViewWidth, ViewHeight), {})));
+            PaintList list(system);
+            CHECK(bench.layer.OnPaint(list, 0));
+            REQUIRE(bench.Show());
+        }
+
+        CHECK(bench.Shows({"b", "changed text", "added", "line"}));
     }
 
     CHECK(failures > 0 && finished);

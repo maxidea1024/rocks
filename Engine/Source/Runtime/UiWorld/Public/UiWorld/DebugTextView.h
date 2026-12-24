@@ -18,7 +18,8 @@ struct ROCKS_UIWORLD_API DebugTextView {
     // 장면이 차지하는 자리다. Element 왼쪽 위에서 잰 픽셀이다.
     Vec2 rectMin{};
     Vec2 rectSize{};
-    // Element 좌표 1의 픽셀 수다(GameViewportUi::Scale). 글자 크기는 이 값과 상관없이 픽셀로 같다.
+    // Element 좌표 1의 픽셀 수다(GameViewportUi::Scale). 글자는 이 값과 상관없이 같은 픽셀로
+    // 보인다.
     float uiScale = 1.0f;
     // 글자 크기에 곱하는 값이다. 모니터 배율을 따라야 하는 편집 화면이 쓴다.
     float textScale = 1.0f;

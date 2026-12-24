@@ -51,7 +51,7 @@ void DebugTextLayer::SetTextShaper(SharedPtr<TextShaper> shaper) noexcept {
 
     Clear();
     slots_.Clear();
-    blankFontSize_ = 0.0f;
+    lineFontSize_ = 0.0f;
     shaper_ = Move(shaper);
 }
 
@@ -67,15 +67,15 @@ Result<void> DebugTextLayer::Show(const DebugTextView& view, Span<const DebugTex
     const uint64 generation = shaper_->ShapingGeneration();
     const bool stale = generation != generation_;
     generation_ = generation;
-    blankFontSize_ = stale ? 0.0f : blankFontSize_;
+    lineFontSize_ = stale ? 0.0f : lineFontSize_;
     for (Slot& slot : slots_) {
         slot.used = false;
+        slot.reshaped = false;
         slot.fontSize = stale ? 0.0f : slot.fontSize;
     }
 
-    reshaped_ = false;
     ErrorCode failure = ErrorCode::None;
-    auto shown = Gather(view, texts, batch);
+    auto shown = Gather(view, texts, batch, failure);
     if (shown) {
         shown = MatchLabels();
     }
@@ -85,8 +85,8 @@ Result<void> DebugTextLayer::Show(const DebugTextView& view, Span<const DebugTex
     }
 
     if (shown) {
-        StackLines(view, failure);
-        shown = Commit();
+        StackLines(view);
+        shown = Commit(view);
     }
 
     // 글은 이 호출 동안만 유효하다.
@@ -105,12 +105,12 @@ void DebugTextLayer::Clear() noexcept {
         slot.used = false;
     }
 
-    if (items_.IsEmpty()) {
-        return;
+    if (!items_.IsEmpty()) {
+        items_.Clear();
+        InvalidatePaint();
     }
 
-    items_.Clear();
-    InvalidatePaint();
+    TrimSlots();
 }
 
 uint64 DebugTextLayer::KeyOf(StringView text, float fontSize, float shadowOffset) noexcept {
@@ -119,17 +119,17 @@ uint64 DebugTextLayer::KeyOf(StringView text, float fontSize, float shadowOffset
 }
 
 Result<void> DebugTextLayer::Gather(const DebugTextView& view, Span<const DebugTextEntry> texts,
-                                    const DebugTextBatch& batch) noexcept {
+                                    const DebugTextBatch& batch, ErrorCode& failure) noexcept {
     requests_.Clear();
-    // 글자 픽셀 하나의 Element 좌표다.
-    const float unit = view.textScale / view.uiScale;
-    const float fontSize = NormalFontSize * unit;
+    // 픽셀 크기로 셰이핑한다. 셰이퍼는 글꼴 크기를 정수 픽셀로 맞추므로, UI 배율로 나눈 크기로
+    // 셰이핑하면 글자 폭과 줄 높이가 화면의 픽셀과 어긋난다. UI 배율은 놓을 때 푼다.
+    const float fontSize = NormalFontSize * view.textScale;
     for (const DebugTextEntry& entry : texts) {
         Request request;
         request.text = entry.text.View();
         request.color = LinearColor::FromSRGB(entry.color);
         request.fontSize = fontSize * entry.fontScale;
-        request.shadowOffset = entry.drawShadow ? DebugShadowPixels * unit : 0.0f;
+        request.shadowOffset = entry.drawShadow ? DebugShadowPixels * view.textScale : 0.0f;
         if (auto added = GatherLabel(view, entry.location, Move(request)); !added) {
             return added;
         }
@@ -145,20 +145,28 @@ Result<void> DebugTextLayer::Gather(const DebugTextView& view, Span<const DebugT
         }
     }
 
-    // 줄 높이는 글꼴 크기보다 작지 않다. 화면에 들어갈 수 없는 줄은 셰이핑하지 않는다.
-    const float bottom = view.rectSize.y / view.uiScale;
-    float top = DebugLineOrigin.y * unit;
+    if (batch.Lines().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 화면 아래로 넘칠 줄은 셰이핑하지 않는다. 높이를 잰 값으로 미리 센다.
+    const float lineHeight = LineHeightOf(fontSize, failure);
+    float top = DebugLineOrigin.y * view.textScale;
     for (const DebugTextLine& line : batch.Lines()) {
-        if (top >= bottom) {
+        if (top >= view.rectSize.y) {
             break;
         }
 
-        top += fontSize;
         Request request;
         request.text = batch.TextOf(line);
         request.color = LinearColor::FromSRGB(line.color);
         request.fontSize = fontSize;
         request.line = true;
+        top += lineHeight;
+        for (const char letter : request.text) {
+            top += letter == '\n' ? lineHeight : 0.0f;
+        }
+
         if (auto added = requests_.TryPushBack(Move(request)); !added) {
             return Result<void>::Failure(added.Error());
         }
@@ -177,7 +185,7 @@ Result<void> DebugTextLayer::GatherLabel(const DebugTextView& view, const Vec3d&
     const double x = view.rectMin.x + (clip.x / clip.w + 1.0) * 0.5 * view.rectSize.x;
     const double y = view.rectMin.y + (1.0 - clip.y / clip.w) * 0.5 * view.rectSize.y;
     const double reach = static_cast<double>(request.text.ByteCount() + 1) * MaxEmsPerByte *
-                         PixelsPerPoint * request.fontSize * view.uiScale;
+                         PixelsPerPoint * request.fontSize;
     // 비교를 뒤집어 쓰면 NaN이 통과한다.
     const bool visible = x > view.rectMin.x - reach && x < view.rectMin.x + view.rectSize.x &&
                          y > view.rectMin.y - reach && y < view.rectMin.y + view.rectSize.y;
@@ -186,8 +194,7 @@ Result<void> DebugTextLayer::GatherLabel(const DebugTextView& view, const Vec3d&
     }
 
     // double의 끝자리 오차로 한 픽셀 밀리지 않게 float로 줄인 뒤 올린다(UE CeilToFloat).
-    request.position =
-        Vec2(math::Ceil(static_cast<float>(x)), math::Ceil(static_cast<float>(y))) / view.uiScale;
+    request.position = Vec2(math::Ceil(static_cast<float>(x)), math::Ceil(static_cast<float>(y)));
     if (auto added = requests_.TryPushBack(Move(request)); !added) {
         return Result<void>::Failure(added.Error());
     }
@@ -262,8 +269,8 @@ Result<void> DebugTextLayer::FillLabels(ErrorCode& failure) noexcept {
         }
 
         slot.used = true;
+        slot.reshaped = true;
         request.slot = spare;
-        reshaped_ = true;
     }
 
     return Result<void>::Success();
@@ -272,7 +279,8 @@ Result<void> DebugTextLayer::FillLabels(ErrorCode& failure) noexcept {
 Result<void> DebugTextLayer::ShapeSlot(Slot& slot, const Request& request) noexcept {
     // 셰이핑하다 실패한 레이블은 다음에 짝을 찾지 않게 한다.
     slot.fontSize = 0.0f;
-    if (request.text.ByteCount() > MaxTextSourceBytes || !request.text.ValidateUtf8()) {
+    if (request.text.ByteCount() > MaxTextSourceBytes || !request.text.IsValidUtf8() ||
+        request.fontSize > MaxFontSize) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -291,23 +299,16 @@ Result<void> DebugTextLayer::ShapeSlot(Slot& slot, const Request& request) noexc
     return Result<void>::Success();
 }
 
-void DebugTextLayer::StackLines(const DebugTextView& view, ErrorCode& failure) noexcept {
-    const float unit = view.textScale / view.uiScale;
-    const Vec2 origin = view.rectMin / view.uiScale;
-    const float bottom = origin.y + view.rectSize.y / view.uiScale;
-    Vec2 at = origin + DebugLineOrigin * unit;
+void DebugTextLayer::StackLines(const DebugTextView& view) noexcept {
+    const float bottom = view.rectMin.y + view.rectSize.y;
+    Vec2 at = view.rectMin + DebugLineOrigin * view.textScale;
     for (Request& request : requests_) {
         if (!request.line) {
             continue;
         }
 
         if (request.text.IsEmpty()) {
-            const auto height = BlankLineHeight(request.fontSize);
-            if (!height && failure == ErrorCode::None) {
-                failure = height.Error();
-            }
-
-            at.y += height ? height.Value() : request.fontSize;
+            at.y += lineHeight_;
             continue;
         }
 
@@ -315,6 +316,7 @@ void DebugTextLayer::StackLines(const DebugTextView& view, ErrorCode& failure) n
             continue;
         }
 
+        // 대체 글꼴이 섞여 미리 센 것보다 높은 줄이 있으면 여기서 넘친다.
         Slot& slot = slots_[request.slot];
         if (at.y >= bottom) {
             slot.used = false;
@@ -327,38 +329,50 @@ void DebugTextLayer::StackLines(const DebugTextView& view, ErrorCode& failure) n
     }
 }
 
-Result<float> DebugTextLayer::BlankLineHeight(float fontSize) noexcept {
-    if (blankFontSize_ != fontSize) {
-        auto measured = shaper_->MeasureLineHeight(allocator_, fontSize);
-        if (!measured) {
-            return measured;
-        }
-
-        blankFontSize_ = fontSize;
-        blankHeight_ = measured.Value();
+float DebugTextLayer::LineHeightOf(float fontSize, ErrorCode& failure) noexcept {
+    if (lineFontSize_ == fontSize) {
+        return lineHeight_;
     }
 
-    return Result<float>::Success(blankHeight_);
+    auto measured = shaper_->MeasureLineHeight(allocator_, fontSize);
+    if (measured) {
+        lineFontSize_ = fontSize;
+        lineHeight_ = measured.Value();
+        return lineHeight_;
+    }
+
+    // 다음 Show에서 다시 잰다.
+    failure = failure == ErrorCode::None ? measured.Error() : failure;
+    lineFontSize_ = 0.0f;
+    lineHeight_ = fontSize * PixelsPerPoint;
+    return lineHeight_;
 }
 
-Result<void> DebugTextLayer::Commit() noexcept {
+Result<void> DebugTextLayer::Commit(const DebugTextView& view) noexcept {
     next_.Clear();
+    bool changed = false;
     for (const Request& request : requests_) {
         if (request.slot == NoSlot) {
             continue;
         }
 
         Slot& slot = slots_[request.slot];
-        if (auto added = next_.TryPushBack(Item{slot.label.Get(), request.position, request.color});
+        const Vec2 position = request.position / view.uiScale;
+        if (auto added = next_.TryPushBack(Item{slot.label.Get(), position, request.color});
             !added) {
             return Result<void>::Failure(added.Error());
         }
 
-        slot.position = request.position;
+        slot.position = position;
         slot.label->SetColor(request.color);
+        changed = changed || slot.reshaped;
     }
 
-    bool changed = reshaped_ || next_.Size() != items_.Size();
+    const Box2<float> clip{view.rectMin / view.uiScale,
+                           (view.rectMin + view.rectSize) / view.uiScale};
+    const float pixelSize = 1.0f / view.uiScale;
+    changed = changed || next_.Size() != items_.Size() || !(clip.min == clip_.min) ||
+              !(clip.max == clip_.max) || pixelSize != pixelSize_;
     for (usize index = 0; !changed && index < next_.Size(); ++index) {
         changed = !(next_[index] == items_[index]);
     }
@@ -368,6 +382,8 @@ Result<void> DebugTextLayer::Commit() noexcept {
         Array<Item> previous = Move(items_);
         items_ = Move(next_);
         next_ = Move(previous);
+        clip_ = clip;
+        pixelSize_ = pixelSize;
         InvalidateArrangement();
         InvalidatePaint();
     }
@@ -407,9 +423,9 @@ Result<void> DebugTextLayer::Arrange(const Geometry& geometry) noexcept {
             continue;
         }
 
-        const Geometry place =
-            geometry.MakeChild(slot.label->ComputeDesiredSize(1.0f),
-                               {1, 0, 0, 1, slot.position.x, slot.position.y}, {}, {});
+        const Geometry place = geometry.MakeChild(
+            slot.label->ComputeDesiredSize(1.0f),
+            {pixelSize_, 0, 0, pixelSize_, slot.position.x, slot.position.y}, {}, {});
         if (auto arranged = slot.label->Arrange(place); !arranged) {
             return arranged;
         }
@@ -419,13 +435,28 @@ Result<void> DebugTextLayer::Arrange(const Geometry& geometry) noexcept {
 }
 
 Result<void> DebugTextLayer::OnPaint(PaintList& list, int32 layer) const noexcept {
+    if (items_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 화면이 Element보다 작으면(분할 화면) 옆 화면으로 넘치지 않게 자른다.
+    const Vec2 size = clip_.max - clip_.min;
+    if (auto clipped = list.PushClip(
+            GetGeometry().MakeChild(size, {1, 0, 0, 1, clip_.min.x, clip_.min.y}, {}, {}));
+        !clipped) {
+        return clipped;
+    }
+
+    Result<void> painted = Result<void>::Success();
     for (const Item& item : items_) {
-        if (auto painted = item.label->OnPaint(list, layer); !painted) {
-            return painted;
+        painted = item.label->OnPaint(list, layer);
+        if (!painted) {
+            break;
         }
     }
 
-    return Result<void>::Success();
+    list.PopClip();
+    return painted;
 }
 
 } // namespace rocks::ui
