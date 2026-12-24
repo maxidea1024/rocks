@@ -161,10 +161,9 @@ Result<void> AttributeTable::AttachFields(AttributeSetRecord& set) noexcept {
         attribute.rule = AttributeStackRule::All;
     }
 
-    AbilitySystemComponent* const component = &component_;
     const bool prepared = CallSet(set, [&](AttributeSet& object) noexcept {
         object.members_ = Move(members);
-        object.component_ = component;
+        object.table_ = this;
     });
     if (!prepared) {
         return Result<void>::Failure(ErrorCode::Destroyed);
@@ -331,7 +330,7 @@ void AttributeTable::DetachFields(const AttributeSetRecord& set) noexcept {
 
     (void)CallSet(set, [](AttributeSet& object) noexcept {
         object.members_.Empty();
-        object.component_ = nullptr;
+        object.table_ = nullptr;
     });
 }
 

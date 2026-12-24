@@ -1,3 +1,5 @@
+#include "AttributeTable.h"
+
 #include <Abilities/AttributeSet.h>
 
 namespace rocks {
@@ -6,6 +8,10 @@ AttributeSet::AttributeSet(Allocator& allocator) noexcept : members_(allocator) 
 }
 
 AttributeSet::~AttributeSet() noexcept = default;
+
+AbilitySystemComponent* AttributeSet::AbilitySystem() const noexcept {
+    return table_ != nullptr ? &table_->Component() : nullptr;
+}
 
 AttributeKey AttributeSet::KeyOf(const AttributeValue& member) const noexcept {
     for (const Member& known : members_) {
