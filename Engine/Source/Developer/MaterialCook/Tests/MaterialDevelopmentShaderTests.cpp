@@ -386,6 +386,16 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     CHECK(HasErrorAt(broken->diagnostics.View(), BrokenLine(bundles)));
     CHECK(failures.failures->Find(DevelopmentFormatId, bundles.goodId) == nullptr);
 
+    // 실패한 묶음이 있으면 원문을 고칠 때마다 다시 만든다. 라이브러리에 없는 묶음이 읽는 파일인지는
+    // 알 수 없다.
+    const StringView changedPath = "/Engine/Custom/CreatedLater.rsh";
+    REQUIRE(provider.NotifySourcesChanged(Span<const StringView>(&changedPath, 1), false));
+    // 통지 하나는 다시 읽기의 것이고, 그다음이 다시 만들기의 것이다.
+    REQUIRE(
+        provider.WaitForReload(notice.sequence + 1, MaterialRebuildWaitLimitMilliseconds, notice));
+    CHECK(table.FailuresRevision() == 2);
+    CHECK(table.Failures().failures->Find(DevelopmentFormatId, bundles.brokenId) != nullptr);
+
     auto good = SharedPtr<shader::DevelopmentMaterialBundleSnapshot>::TryMake(allocator, allocator);
     REQUIRE(good);
     REQUIRE(good.Value()->AddShared(bundles.good.Bundles()[0]));
@@ -399,7 +409,7 @@ TEST(MaterialCook_DevelopmentProviderCompilesPublishedBundles) {
     CHECK(provider.BundleProvision(DevelopmentFormatId, bundles.brokenId) ==
           render::MaterialBundleProvision::Unknown);
     // 고친 뒤의 다시 만들기는 빈 목록을 올린다. 공급자가 멈추면 목록을 놓는다.
-    CHECK(table.FailuresRevision() == 2);
+    CHECK(table.FailuresRevision() == 3);
     CHECK(table.Failures().failures && table.Failures().failures->Items().IsEmpty());
     provider.Shutdown();
     CHECK(!table.Failures().failures);

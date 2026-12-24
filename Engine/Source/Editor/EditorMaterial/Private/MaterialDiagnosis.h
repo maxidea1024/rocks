@@ -13,6 +13,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <MaterialCompiler/MaterialExpandedSite.h>
 #include <MaterialCompiler/MaterialSourceLocation.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <NodeGraph/GraphDiagnostic.h>
@@ -103,7 +104,7 @@ public:
     // 자신은 보지 않는다(쓰는 쪽이 문서 revision을 본다).
     bool HasDependencyChanges() const noexcept;
 
-    // 마지막으로 본 뒤 셰이더 컴파일이 또 끝났는지다.
+    // 마지막으로 본 뒤 셰이더 컴파일이 또 끝났는지다. 마지막 Update가 실패했으면 거짓이다.
     bool HasShaderChanges() const noexcept;
 
     // 셰이더 오류만 다시 고른다. 번역하지 않는다(MES17). 오류: 할당 실패, 머티리얼을 읽지 못함(앞
@@ -147,7 +148,8 @@ private:
     // 한 번 진단한 결과다.
     struct Findings {
         explicit Findings(Allocator& allocator) noexcept
-            : diagnostics(allocator), titles(allocator), source(allocator), locations(allocator) {
+            : diagnostics(allocator), titles(allocator), source(allocator), locations(allocator),
+              expandedSites(allocator) {
         }
 
         nodegraph::GraphDiagnosticList diagnostics;
@@ -157,6 +159,8 @@ private:
         // 번역 결과만 쓴다: 셰이더 원문과 그 줄의 노드다.
         String source;
         Array<material::MaterialSourceLocation> locations;
+        // locations의 노드 가운데 함수 안의 것이다.
+        Array<material::MaterialExpandedSite> expandedSites;
     };
 
     Result<void> Examine(Findings& out, bool& unchanged) noexcept;
@@ -166,6 +170,7 @@ private:
     // from의 severity 진단을 노드 제목과 함께 out에 더한다.
     Result<void> Collect(const nodegraph::GraphDocument& document,
                          const nodegraph::GraphDiagnosticList& from,
+                         Span<const material::MaterialExpandedSite> sites,
                          nodegraph::GraphDiagnosticSeverity severity, Findings& out) const noexcept;
     // 셰이더 오류와 번역 결과를 합쳐 found_를 바꾼다.
     Result<MaterialDiagnosisChange> Present() noexcept;
@@ -188,6 +193,8 @@ private:
     // 마지막에 알린 오류와 그것이 셰이더 오류인지다.
     Array<MaterialErrorLine> reported_;
     bool reportedShaders_ = false;
+    // 마지막 Update가 성공했는지다. 실패한 뒤 셰이더 결과만 다시 보면 오류 없음이 된다.
+    bool examined_ = false;
     // 마지막으로 본 셰이더 실패 목록의 순번이다.
     uint64 shaderRevision_ = 0;
     // 지난번 번역 입력의 키와 노드 속성의 해시다(결과 노드가 없었거나 실패했으면 비었다). 키는

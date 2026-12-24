@@ -390,9 +390,14 @@ TEST(GraphView_CanvasNodeDiagnostics) {
     REQUIRE(diagnostics.TryPushBack(make(SampleParamA, GraphDiagnosticSeverity::Warning, "Odd")));
     REQUIRE(diagnostics.TryPushBack(make(SampleParamB, GraphDiagnosticSeverity::Info, "Fine")));
     REQUIRE(diagnostics.TryPushBack(make(Guid{}, GraphDiagnosticSeverity::Error, "Graph")));
+    REQUIRE(bench.Paint());
+    FillSnapshot fills(allocator);
+    REQUIRE(fills.Take(bench));
     REQUIRE(canvas.SetDiagnostics(diagnostics.View()));
     REQUIRE(bench.Paint());
-    CHECK(canvas.NodeRebuildCount() == 2);
+    CHECK(canvas.NodeRebuildCount() == 1);
+    CHECK(fills.Grown(bench, SampleAdd) == 1 && fills.Grown(bench, SampleParamA) == 1);
+    CHECK(fills.Grown(bench, SampleParamB) == 0);
 
     const GraphNodeElement* add = canvas.FindNodeElement(SampleAdd);
     const GraphNodeElement* paramA = canvas.FindNodeElement(SampleParamA);
@@ -404,6 +409,21 @@ TEST(GraphView_CanvasNodeDiagnostics) {
     CHECK(add->Layout().hasError);
     CHECK(paramA->Content().markSeverity == GraphDiagnosticSeverity::Warning);
     CHECK(!paramB->Content().marked && !paramB->Layout().hasError);
+
+    // 바뀐 노드만 다시 채운다. 진단에서 빠진 노드는 표지를 뗀다.
+    REQUIRE(fills.Take(bench));
+    const GraphDiagnostic left[] = {make(SampleAdd, GraphDiagnosticSeverity::Error, "Broken")};
+    REQUIRE(canvas.SetDiagnostics(left));
+    REQUIRE(bench.Paint());
+    CHECK(canvas.NodeRebuildCount() == 1);
+    CHECK(fills.Grown(bench, SampleAdd) == 1 && fills.Grown(bench, SampleParamA) == 1);
+    CHECK(fills.Grown(bench, SampleParamB) == 0);
+    CHECK(add->Content().marked && add->Content().markMessage.SourcePattern() == "Broken");
+    CHECK(!paramA->Content().marked && !paramA->Layout().hasError);
+    REQUIRE(fills.Take(bench));
+    REQUIRE(canvas.SetDiagnostics(left));
+    REQUIRE(bench.Paint());
+    CHECK(fills.Grown(bench, SampleAdd) == 0);
 }
 
 // 한 명령에서 노드를 지우고 더해도 그리기 순서는 그래프 노드 순서(id 순)다.

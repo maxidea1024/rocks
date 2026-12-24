@@ -343,13 +343,14 @@ bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& co
             Update();
         }
 
+        // 표지는 그릴 때 노드에 붙는다. 마지막 Update가 오류를 찾았으면 아직 그리지 않았다.
+        const bool drawn = context.drawFrames.Execute();
         const GraphNodeElement* element = canvas_->FindNodeElement(node);
-        expect(diagnosis_->ErrorCount() != 0 && !diagnosis_->Statistics() && element != nullptr &&
-                   element->Content().marked,
+        expect(drawn && diagnosis_->ErrorCount() != 0 && !diagnosis_->Statistics() &&
+                   element != nullptr && element->Content().marked,
                "a shader compile error is an error in the list and on the Custom node");
-        expect(context.drawFrames.Execute() &&
-                   (!context.capture.IsBound() ||
-                    context.capture.Execute(MaterialStatsShaderErrorCapture)),
+        expect(!context.capture.IsBound() ||
+                   context.capture.Execute(MaterialStatsShaderErrorCapture),
                "the shader error can be captured");
         expect(canvas_->UndoEdit(), "the Custom code change is one undo step");
     }

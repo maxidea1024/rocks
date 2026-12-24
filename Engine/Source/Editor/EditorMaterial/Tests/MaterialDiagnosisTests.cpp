@@ -159,6 +159,29 @@ struct DiagnosisBench {
                     nodes.Intern(EmissivePin));
     }
 
+    // 함수 asset 안에 HLSL이 code인 Custom 노드를 두고 출력 to에 잇는다.
+    bool AddFunctionCustom(uint64 asset, StringView code, Guid to) noexcept {
+        constexpr StringView Type = "Material.CustomHlsl";
+        const material::MaterialNodeDefinition* definition =
+            nodes.catalog.Catalog().Find(nodes.Intern(Type));
+        NodePropertyWriter writer(nodes.env.allocator, definition->propertiesSchema());
+        auto bytes = writer.WriteText("code", code)
+                         ? writer.Finish()
+                         : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
+        return bytes &&
+               WithBorrow<MaterialFunction>(
+                   nodes.set->Registry(), RepresentativeOf(*nodes.set, asset),
+                   [&](MaterialFunction& function) noexcept {
+                       GraphNode node(nodes.set->Registry().ObjectAllocator());
+                       node.id = DiagnosedCustom;
+                       node.type = nodes.Intern(Type);
+                       node.typeSchemaVersion = 1;
+                       return node.properties.bytes.TryAppend(bytes.Value().View()) &&
+                              function.graph.graphs[0].nodes.TryPushBack(Move(node)).IsOk();
+                   }) &&
+               WireFunction(asset, DiagnosedCustom, to);
+    }
+
     // Constant → 함수 입력 둘, 함수 출력 첫째 → Emissive다.
     bool AddCall(uint64 function, const NodeAssetsBench::PinPair& inputs, Guid output) noexcept {
         const Name result = nodes.Intern("Result");
@@ -313,6 +336,37 @@ TEST(MaterialDiagnosis_FunctionErrorsFollowTheFunction) {
     // 쓰지 않는 함수의 변경은 보지 않는다.
     REQUIRE(bench.WireFunction(SecondFunctionId, SecondA, SecondExtra));
     CHECK(!bench.diagnosis->HasDependencyChanges());
+}
+
+// 함수 안 Custom 노드의 셰이더 오류는 함수를 부른 노드에 호출 경로와 함께 나온다.
+TEST(MaterialDiagnosis_ShaderErrorsInFunctions) {
+    DiagnosisBench bench;
+    REQUIRE(bench.ok);
+    REQUIRE(bench.AddFunctionCustom(FirstFunctionId, BrokenCode, FirstResult));
+    REQUIRE(bench.AddCall(FirstFunctionId, {{FirstA, "A"}, {FirstB, "B"}}, FirstResult));
+    REQUIRE(bench.diagnosis->Update());
+    REQUIRE(bench.diagnosis->ErrorCount() == 0);
+    REQUIRE(bench.shaders.Compile(bench.diagnosis->ShaderSource(), BrokenCode));
+    REQUIRE(bench.diagnosis->UpdateShaderErrors());
+    REQUIRE(bench.diagnosis->ErrorCount() == 1);
+    const GraphDiagnostic& error = bench.diagnosis->Diagnostics().items[0];
+    CHECK(error.node == DiagnosedCall && error.graph == NodeAssetsGraph);
+    CHECK(error.message.View().StartsWith("(Function "));
+    CHECK(error.message.View().EndsWith(") (Node CustomHlsl) line 1: broken"));
+    CHECK(!bench.diagnosis->NodeTitle(0).IsEmpty());
+}
+
+// 검사하지 못한 뒤에는 셰이더 결과가 와도 오류 없음으로 바뀌지 않는다.
+TEST(MaterialDiagnosis_FailedCheckWaitsForTheNextOne) {
+    DiagnosisBench bench;
+    REQUIRE(bench.ok);
+    MaterialDiagnosis missing(bench.nodes.env.allocator, {.packages = *bench.nodes.set,
+                                                          .catalog = bench.nodes.catalog,
+                                                          .material = ObjectHandle{},
+                                                          .shaders = &bench.shaders.table});
+    REQUIRE(!missing.Update());
+    REQUIRE(bench.shaders.Compile("float4 unused;", {}));
+    CHECK(!missing.HasShaderChanges());
 }
 
 // 노드 하나에 오류가 여럿이면 모두 남는다.

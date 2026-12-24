@@ -49,21 +49,11 @@ ShaderDroppedBundle* FindDrop(Array<ShaderDroppedBundle>& drops, uint64 bundleId
     return nullptr;
 }
 
-bool HasDrop(const Array<ShaderDroppedBundle>& drops, uint64 bundleId) noexcept {
-    for (const ShaderDroppedBundle& drop : drops) {
-        if (drop.bundleId == bundleId) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // from의 뺀 묶음을 into 끝으로 옮긴다(이미 있는 묶음은 버린다).
 Result<void> MoveDrops(Array<ShaderDroppedBundle>& from,
                        Array<ShaderDroppedBundle>& into) noexcept {
     for (ShaderDroppedBundle& drop : from) {
-        if (HasDrop(into, drop.bundleId)) {
+        if (FindDrop(into, drop.bundleId) != nullptr) {
             continue;
         }
 
@@ -112,7 +102,7 @@ Result<void> DecideDrops(const Result<void>& compiled, const ShaderLibraryCookRe
     if (bundleFailed) {
         for (const ShaderLibraryBundleProblem& problem : report.bundleProblems) {
             if (problem.bundleId == EngineShaderBundleId ||
-                HasDrop(decision.drops, problem.bundleId)) {
+                FindDrop(decision.drops, problem.bundleId) != nullptr) {
                 continue;
             }
 
@@ -275,7 +265,8 @@ struct ShaderLibraryReloader::State {
 
             Array<MaterialShaderBundle> kept(allocator);
             for (const MaterialShaderBundle& bundle : out.accepted) {
-                if (!HasDrop(decision.drops, MaterialShaderBundleId(bundle.shaderSetId)) &&
+                if (FindDrop(decision.drops, MaterialShaderBundleId(bundle.shaderSetId)) ==
+                        nullptr &&
                     !kept.TryPushBack(bundle)) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
@@ -323,7 +314,7 @@ struct ShaderLibraryReloader::State {
             drop.bundleId = id;
             drop.asset = bundle.asset;
             drop.reason = ShaderBundleDropReason::NoShaders;
-            if (!HasDrop(out.dropped, id) && !out.dropped.TryPushBack(Move(drop))) {
+            if (FindDrop(out.dropped, id) == nullptr && !out.dropped.TryPushBack(Move(drop))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }

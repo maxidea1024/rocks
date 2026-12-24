@@ -75,7 +75,7 @@ TEST(MaterialShaderReport_LinesBecomeNodes) {
     CHECK(errors[0].node == SecondNode && errors[0].message.View() == "line 1: unknown value");
     CHECK(errors[1].node == FirstNode && errors[1].message.View() == "unknown value");
     CHECK(errors[2].node == Guid{} &&
-          errors[2].message.View() == "/Engine/Generated/Material.rsh(1): unknown value");
+          errors[2].message.View() == "/Engine/Generated/Material.rsh: unknown value");
     CHECK(errors[3].node == Guid{} &&
           errors[3].message.View() == "/Engine/Lighting.rsh(7): bad call");
 }

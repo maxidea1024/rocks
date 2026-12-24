@@ -353,6 +353,12 @@ struct DevelopmentShaderProvider::State {
         // 불렀으면 기다리기만 한다). 그 뒤 감시 스레드를 멈추고 관리자를 멈춘다.
         pendingWork.Shutdown();
         StopMaterialRebuild();
+        if (failuresPublished) {
+            // 표는 이 공급자의 allocator보다 오래 살 수 있다. 다른 공급자의 목록은 건드리지 않는다.
+            bundleTable->ResetFailures();
+            failuresPublished = false;
+        }
+
         StopWatch();
         for (usize kind = 0; kind < LibraryKindCount; ++kind) {
             platform::AtomicStore<platform::MemoryOrder::Release>(
@@ -805,6 +811,8 @@ struct DevelopmentShaderProvider::State {
 
         Array<MaterialShaderBundle> views(allocator);
         bool cancelled = false;
+        // 모든 형식의 결과와 실패를 빠짐없이 알았는지다.
+        bool complete = failed.IsOk();
         uint64 dropped = 0;
         for (const String& format : formatIds) {
             views.Clear();
@@ -813,6 +821,7 @@ struct DevelopmentShaderProvider::State {
                            "Material shaders for {Format} were not rebuilt (out of memory)",
                            format.View());
                 notice.succeeded = false;
+                complete = false;
                 continue;
             }
 
@@ -821,6 +830,7 @@ struct DevelopmentShaderProvider::State {
                 project->Rebuild(format.View(), views.View(), report, progress.Control());
             if (!rebuilt) {
                 notice.succeeded = false;
+                complete = false;
                 if (rebuilt.Error() == ErrorCode::Cancelled) {
                     cancelled = true;
                     Log::Info(LogDevelopmentShaderProvider,
@@ -853,7 +863,9 @@ struct DevelopmentShaderProvider::State {
             }
 
             if (report.outcome == ShaderReloadOutcome::Failed) {
+                // 엔진 셰이더가 실패하면 어느 머티리얼이 틀렸는지 알 수 없다.
                 notice.succeeded = false;
+                complete = false;
                 Log::Error(LogDevelopmentShaderProvider,
                            "Material shader rebuild for {Format} failed: {Jobs} job(s) failed "
                            "(first {Type}) and an engine shader is among them; the previous "
@@ -881,6 +893,7 @@ struct DevelopmentShaderProvider::State {
 
                 if (failed && !failed.Value()->Add(format.View(), drop.bundleId, drop.reason,
                                                    Move(drop.diagnostics))) {
+                    complete = false;
                     Log::Error(LogDevelopmentShaderProvider,
                                "The failed shaders of material {Asset} could not be recorded (out "
                                "of memory)",
@@ -891,18 +904,23 @@ struct DevelopmentShaderProvider::State {
 
         {
             platform::LockGuard material(materialGate);
-            failedMaterials = failed ? SharedPtr<const DevelopmentMaterialFailures>(failed.Value())
-                                     : SharedPtr<const DevelopmentMaterialFailures>();
+            if (complete) {
+                failedMaterials = SharedPtr<const DevelopmentMaterialFailures>(failed.Value());
+            }
+
             processedGeneration = current.generation;
             // 렌더러 다시 판정 세대(ShaderProvider::BundleProvisionGeneration)다 — 표 세대가
             // 그대로인 다시 만들기(새 Project 형식)에서 빠진 묶음도 렌더러가 보게 늘 올린다.
             ++provisionGeneration;
         }
 
-        // 취소하면 앞 목록이 남는다(편집기가 앞 오류를 계속 보인다).
-        if (!cancelled && failed) {
+        // 취소했거나 다 알지 못했으면 앞 목록을 남긴다. 빠진 것을 컴파일된 것으로 알리면 틀린
+        // 오류 없음이 된다. 묶음 id는 내용 해시라 앞 목록이 바뀐 머티리얼에 붙지 않는다.
+        materialRebuildOwed = !complete;
+        if (complete) {
             (void)bundleTable->PublishFailures(
                 SharedPtr<const DevelopmentMaterialFailures>(failed.Value()), current.generation);
+            failuresPublished = true;
         }
 
         notice.elapsedMilliseconds =
@@ -994,10 +1012,11 @@ struct DevelopmentShaderProvider::State {
             notice.failedJobs += report.failedJobs;
             rebuilt = rebuilt || report.outcome != ShaderReloadOutcome::NoShaderAffected;
             if (static_cast<ShaderLibraryKind>(kind) == ShaderLibraryKind::Project &&
-                report.outcome != ShaderReloadOutcome::NoShaderAffected &&
-                (!report.dropped.IsEmpty() || HasFailedMaterials())) {
+                report.outcome != ShaderReloadOutcome::Failed &&
+                (!report.dropped.IsEmpty() || materialRebuildOwed || HasFailedMaterials())) {
                 // 엔진 원문이 바뀌면 빠진 머티리얼이 늘거나 되살아날 수 있다. 묶음 표로 다시 만들어
-                // 실패 목록을 맞춘다(너겟이 있어 바뀐 것만 컴파일한다).
+                // 실패 목록을 맞춘다(너겟이 있어 바뀐 것만 컴파일한다). 라이브러리는 받아들인
+                // 묶음만 알므로 실패한 묶음이 읽는 파일이 바뀐 것은 NoShaderAffected로 온다.
                 platform::AtomicStore<platform::MemoryOrder::Release>(&materialRebuildRequested,
                                                                       1u);
             }
@@ -1086,6 +1105,11 @@ struct DevelopmentShaderProvider::State {
     platform::Thread materialRebuildThread;
     platform::ManualResetEvent stopMaterialRebuild;
     bool materialRebuildStarted = false;
+    // 마지막 다시 만들기가 모든 묶음의 결과를 알지 못했다. 다음에 원문을 고쳐 다시 읽으면 또
+    // 만든다(reloadGate).
+    bool materialRebuildOwed = false;
+    // 표에 이 공급자의 실패 목록을 올렸다(다시 만들기 스레드가 쓰고, 멈춘 뒤에 읽는다).
+    bool failuresPublished = false;
     // 새 Project 형식이 생겨 snapshot을 다시 넣어야 한다(0·1 — 원자 교환).
     uint32 materialRebuildRequested = 0;
     char worker[ProviderPathBytes] = {};
@@ -1280,8 +1304,6 @@ void DevelopmentShaderProvider::Shutdown() noexcept {
     state_->pendingWork.Shutdown();
     state_->StopMaterialRebuild();
     state_->StopWatch();
-    // 다시 만들기 스레드가 멈췄다. 표는 프로세스 수명이라 이 공급자의 allocator를 쥐면 안 된다.
-    state_->bundleTable->ResetFailures();
     platform::LockGuard lock(state_->gate);
     state_->Shutdown();
 }

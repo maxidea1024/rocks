@@ -49,6 +49,22 @@ FoundGraphNode FindGraphNode(const nodegraph::GraphDocument& document, Guid id) 
     return {};
 }
 
+// 펼친 사본이면 부른 노드와 호출 경로다. 아니면 node 자신이고 경로는 비었다.
+struct FoundSite {
+    Guid node{};
+    StringView path;
+};
+
+FoundSite FindSite(Span<const material::MaterialExpandedSite> sites, Guid node) noexcept {
+    for (const material::MaterialExpandedSite& expanded : sites) {
+        if (expanded.site == node) {
+            return {expanded.node, expanded.path.View()};
+        }
+    }
+
+    return {node, StringView()};
+}
+
 // 그래프 구조는 번역 키가 보므로 노드 속성만 더한다.
 void HashNodeProperties(const nodegraph::GraphDocument& document, ContentHasher& hasher) noexcept {
     for (const nodegraph::Graph& graph : document.graphs) {
@@ -86,6 +102,7 @@ Result<MaterialDiagnosisChange> MaterialDiagnosis::Update() noexcept {
     using ChangeResult = Result<MaterialDiagnosisChange>;
     Findings next(allocator_);
     bool unchanged = false;
+    examined_ = false;
     if (auto examined = Examine(next, unchanged); !examined) {
         // 틀린 앞 결과를 남기지 않는다. 다음에 부르면 다시 번역한다.
         translated_ = Findings(allocator_);
@@ -98,11 +115,13 @@ Result<MaterialDiagnosisChange> MaterialDiagnosis::Update() noexcept {
         translated_ = Move(next);
     }
 
+    examined_ = true;
     return Present();
 }
 
 bool MaterialDiagnosis::HasShaderChanges() const noexcept {
-    return sources_.shaders != nullptr && sources_.shaders->FailuresRevision() != shaderRevision_;
+    return examined_ && sources_.shaders != nullptr &&
+           sources_.shaders->FailuresRevision() != shaderRevision_;
 }
 
 Result<MaterialDiagnosisChange> MaterialDiagnosis::UpdateShaderErrors() noexcept {
@@ -184,13 +203,18 @@ Result<void> MaterialDiagnosis::AddShaderErrors(Span<const MaterialErrorLine> er
 
     const nodegraph::GraphDocument& document = material.Value()->graph;
     for (const MaterialErrorLine& error : errors) {
-        const FoundGraphNode place = FindGraphNode(document, error.node);
+        const FoundSite site = FindSite(translated_.expandedSites.View(), error.node);
+        const FoundGraphNode place = FindGraphNode(document, site.node);
         nodegraph::GraphDiagnostic diagnostic(allocator_);
         diagnostic.asset = asset_.value;
         diagnostic.graph = place.graph != nullptr ? place.graph->id : document.mainGraph;
         // 그 사이 지운 노드로는 갈 수 없다.
         diagnostic.node = place.node != nullptr ? place.node->id : Guid{};
-        if (auto copied = diagnostic.message.TryAssign(error.message.View()); !copied) {
+        if (auto copied = diagnostic.message.TryAssign(site.path); !copied) {
+            return copied;
+        }
+
+        if (auto copied = diagnostic.message.TryAppend(error.message.View()); !copied) {
             return copied;
         }
 
@@ -348,7 +372,9 @@ Result<void> MaterialDiagnosis::Translate(const MaterialTranslationPrepared& pre
                                                  GraphDiagnosticSeverity::Warning};
     for (const GraphDiagnosticSeverity severity : Order) {
         for (const nodegraph::GraphDiagnosticList* list : lists) {
-            if (auto collected = Collect(document, *list, severity, out); !collected) {
+            if (auto collected =
+                    Collect(document, *list, translation.expandedSites.View(), severity, out);
+                !collected) {
                 return collected;
             }
         }
@@ -364,6 +390,7 @@ Result<void> MaterialDiagnosis::Translate(const MaterialTranslationPrepared& pre
 
     out.source = Move(source.text);
     out.locations = Move(source.locations);
+    out.expandedSites = Move(translation.expandedSites);
     return ReadStatistics(translation, out);
 }
 
@@ -386,6 +413,7 @@ Result<void> MaterialDiagnosis::ReadStatistics(const material::MaterialTranslati
 
 Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document,
                                         const nodegraph::GraphDiagnosticList& from,
+                                        Span<const material::MaterialExpandedSite> sites,
                                         nodegraph::GraphDiagnosticSeverity severity,
                                         Findings& out) const noexcept {
     for (const nodegraph::GraphDiagnostic& diagnostic : from.items) {
@@ -393,8 +421,9 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
             continue;
         }
 
+        const FoundSite site = FindSite(sites, diagnostic.node);
         String title(allocator_);
-        if (const nodegraph::GraphNode* node = FindGraphNode(document, diagnostic.node).node) {
+        if (const nodegraph::GraphNode* node = FindGraphNode(document, site.node).node) {
             if (auto read = nodegraph::ReadGraphNodeTitle(
                     sources_.catalog.Registry(), document.domain, *node, allocator_, title);
                 !read) {
@@ -402,7 +431,30 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
             }
         }
 
-        if (auto added = AddFinding(diagnostic, Move(title), out); !added) {
+        if (site.node == diagnostic.node) {
+            if (auto added = AddFinding(diagnostic, Move(title), out); !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        // 원문 쓰기의 진단은 펼친 사본을 가리킬 수 있다.
+        nodegraph::GraphDiagnostic outer(allocator_);
+        outer.severity = diagnostic.severity;
+        outer.code = diagnostic.code;
+        outer.asset = diagnostic.asset;
+        outer.graph = diagnostic.graph;
+        outer.node = site.node;
+        if (auto copied = outer.message.TryAssign(site.path); !copied) {
+            return copied;
+        }
+
+        if (auto copied = outer.message.TryAppend(diagnostic.message.View()); !copied) {
+            return copied;
+        }
+
+        if (auto added = AddFinding(outer, Move(title), out); !added) {
             return added;
         }
     }

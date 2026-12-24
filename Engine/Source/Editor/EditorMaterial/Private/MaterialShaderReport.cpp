@@ -49,8 +49,10 @@ Result<void> DescribeShaderError(const shader::ShaderDiagnostic& diagnostic,
         return text.TryAppend(message);
     }
 
-    return diagnostic.line != 0 ? text.TryAppendFormat("{}({}): {}", path, diagnostic.line, message)
-                                : text.TryAppendFormat("{}: {}", path, message);
+    // 생성 원문의 줄 번호는 다른 노드를 고쳐도 바뀌어 같은 오류가 새 오류로 보인다(MES16).
+    return diagnostic.line != 0 && path != shader::MaterialGeneratedIncludePath
+               ? text.TryAppendFormat("{}({}): {}", path, diagnostic.line, message)
+               : text.TryAppendFormat("{}: {}", path, message);
 }
 
 // 정점 입력과 순열마다 되풀이되는 같은 오류는 하나만 남긴다.
