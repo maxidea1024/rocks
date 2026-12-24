@@ -3,7 +3,7 @@
 #include <AssetRuntime/AssetManager.h>
 #include <Object/ObjectHandle.h>
 #include <StaticLighting/Lightmap/LightmapInstanceEntry.h>
-#include <StaticLightingWorld/Found/LightingAtlasTextures.h>
+#include <StaticLighting/Lightmap/LightingAtlasTextures.h>
 
 namespace rocks {
 
