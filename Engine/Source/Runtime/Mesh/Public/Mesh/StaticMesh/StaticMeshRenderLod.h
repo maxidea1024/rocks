@@ -11,14 +11,17 @@
 // 잇는다.
 namespace rocks {
 
-// 배치(data 안 순서): positions → tangentBasis → texCoords(채널 쌍마다) → colors → indices, 시작은
-// MeshRenderStreamAlignment 정렬이다.
+// 배치(data 안 순서): positions → tangentBasis → texCoords(채널 쌍마다) → colors → indices →
+// clusters, 시작은 MeshRenderStreamAlignment 정렬이다.
 // - positions: Float3, 정점마다 하나.
 // - tangentBasis: Byte4Snorm 또는 Short4Snorm, 정점마다 원소 둘 — (tangent xyz, 1), (법선 xyz,
 //   쌍법선 부호)(UE TangentX·TangentZ 순서).
 // - texCoords: UV 채널 두 개를 원소 하나에(Half4·Float4), 홀수 채널의 마지막은 Half2·Float2.
 // - colors: Bgra8Unorm 또는 UByte4Unorm(8비트 sRGB), 없으면 vertexFormat MeshRenderStreamNone.
 // - indices: indexFormat(GraphicsTypes IndexFormat 번호)의 index, 수는 byteSize / 폭(3의 배수).
+// - clusters: 섹션 순으로 이은 삼각형 묶음의 local 상자(최소 xyz, 최대 xyz — float 여섯). 섹션의
+// 묶음
+//   수는 MeshClusterCount(triangleCount)다. 비어 있으면 묶음이 없다(섹션 전체를 묶음 하나로 본다).
 //
 // 스레드: 값 타입이다(동기화 없음).
 ROCKS_STRUCT()
@@ -40,6 +43,7 @@ struct StaticMeshRenderLod {
     ROCKS_PROPERTY() MeshRenderStream colors;
     ROCKS_PROPERTY() uint32 indexFormat = 0;
     ROCKS_PROPERTY() MeshRenderStream indices;
+    ROCKS_PROPERTY() MeshRenderStream clusters;
     ROCKS_PROPERTY() Array<MeshRenderSection> sections;
 };
 

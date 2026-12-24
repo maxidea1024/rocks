@@ -1,6 +1,8 @@
+#include <Base/Endian.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <GraphicsTypes/IndexFormat.h>
 #include <GraphicsTypes/VertexFormat.h>
+#include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Meshes/StaticMeshRenderDesc.h>
 
@@ -147,6 +149,41 @@ TEST(WorldIntegration_StaticMeshRenderDescRejectsContractViolations) {
     CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.indices.offset = 155; }));
     CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.sections.Clear(); }));
     CHECK(rejects([](StaticMeshRenderLod& lod) noexcept { lod.sections[1].firstIndex = 4; }));
+}
+
+// 삼각형 묶음 상자(Renderer 36.7.2절 VC8b)는 덩어리의 stream에서 읽어 desc에 둔다. stream이 없으면
+// 비우고, 덩어리 밖이거나 상자 배수가 아니면 InvalidArgument다.
+TEST(WorldIntegration_StaticMeshRenderDescReadsClusters) {
+    constexpr usize ClusterOffset = 160;
+    constexpr usize BlockBytes = ClusterOffset + 48;
+    SystemAllocator allocator;
+    LodFixture fixture(allocator);
+    StaticMeshRenderStreams out(allocator);
+    uint8 bytes[BlockBytes] = {};
+    for (uint32 value = 0; value < 12; ++value) {
+        StoreLittleEndian<uint32>(bytes + ClusterOffset + value * sizeof(uint32),
+                                  platform::BitCast<uint32>(static_cast<float>(value) - 2.5f));
+    }
+
+    const Span<const uint8> block(bytes, BlockBytes);
+    fixture.lod.data.rawBytes = BlockBytes;
+    REQUIRE(MakeStaticMeshRenderDesc(fixture.lod, Bulk, fixture.bounds, out));
+    REQUIRE(MakeStaticMeshRenderClusters(fixture.lod, block, out));
+    CHECK(out.desc.clusters.IsEmpty());
+
+    fixture.lod.clusters = Stream(MeshRenderStreamNone, ClusterOffset, 48);
+    REQUIRE(MakeStaticMeshRenderClusters(fixture.lod, block, out));
+    REQUIRE(out.desc.clusters.Size() == 2);
+    CHECK(out.desc.clusters[0].min == Vec3(-2.5f, -1.5f, -0.5f));
+    CHECK(out.desc.clusters[0].max == Vec3(0.5f, 1.5f, 2.5f));
+    CHECK(out.desc.clusters[1].max == Vec3(6.5f, 7.5f, 8.5f));
+
+    CHECK(MakeStaticMeshRenderClusters(fixture.lod, block.Slice(0, BlockBytes - 1), out).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(out.desc.clusters.IsEmpty());
+    fixture.lod.clusters.byteSize = 47;
+    CHECK(MakeStaticMeshRenderClusters(fixture.lod, block, out).Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 } // namespace static_mesh_render_desc_tests_file

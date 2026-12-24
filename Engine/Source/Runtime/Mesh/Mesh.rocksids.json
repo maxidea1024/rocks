@@ -2299,6 +2299,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::clusters",
+      "id": "6edf5ed603dd43a3a5852095de33c5d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMeshRenderLod::colors",
       "id": "811f69fcaf1d44efa36a21afb10b6177",
       "aliases": [],

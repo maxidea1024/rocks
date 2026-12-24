@@ -12,7 +12,8 @@ namespace rocks {
 
 // 너겟 값 머리(part 0)의 형식 버전이다(배치가 바뀌면 올린다 — 너겟 정체성 버전도 바꾼다). 5: 섹션
 // disabled flag(Docs/Design/MeshEditor 5.6절). 6: 섹션 접선 다시 구하기 부호(MeshEditor 8.6절).
-inline constexpr uint32 StaticMeshNuggetHeaderVersion = 6;
+// 7: LOD마다 삼각형 묶음 구간(Docs/Design/Renderer 36.7.2절).
+inline constexpr uint32 StaticMeshNuggetHeaderVersion = 7;
 // 머리의 쿠킹 삼각형 슬롯 표 상한이다(Jolt 메시 재질 한도 — PhysicsModule 7.1.32절 PH7b2b).
 inline constexpr uint32 StaticMeshNuggetMaxTriangleSlots = 32;
 
@@ -40,7 +41,8 @@ struct StaticMeshNuggetPhysics {
 //
 // 너겟 머리(part 0)를 out에 쓴다(out을 비우고 채운다 — little-endian 고정 배치: 버전, LOD 수,
 // bounds 상자 6 double·반지름, 경고 수와 (code, lod), LOD마다 정점 수·data byte 수·stream
-// 구간(위치·tangent 기저·UV 수와 각 UV·색·index 형식·index)·섹션 수와 섹션 다섯 정수·다섯 bool,
+// 구간(위치·tangent 기저·UV 수와 각 UV·색·index 형식·index)·섹션 수와 섹션 다섯 정수·다섯 bool·
+// 묶음 구간,
 // 물리 convex 수와 convex마다 byte 수·삼각형 byte 수·삼각형 기대 bool·삼각형 슬롯 수와 슬롯 —
 // 판 4). renderData의 data·
 // screenSize는 쓰지 않는다. 오류: LOD 수가 StaticMeshMaxLods·convex 수가 CollisionMaxElements를

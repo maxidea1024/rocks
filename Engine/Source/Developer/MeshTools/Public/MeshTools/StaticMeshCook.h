@@ -40,7 +40,7 @@ inline constexpr uint32 StaticMeshCookedTriangleWarningSetting = NumericLimits<u
 
 // 패킹·LOD 입력 규칙의 버전이다(텍스처 TextureBuildVersion과 같은 역할 — 바뀌면 올린다. 너겟 키에
 // 들어간다).
-inline constexpr uint32 StaticMeshBuildVersion = 1;
+inline constexpr uint32 StaticMeshBuildVersion = 2;
 
 // 쿠킹 패키지 bulk 정렬의 하한이다(LOD 덩어리 시작 4 KiB — 텍스처 스트리밍 덩어리와 같은 렌더 요구,
 // TextureStreaming 4.9절). 프로파일 정렬이 더 크면 그것을 쓴다.
@@ -53,16 +53,17 @@ inline constexpr float StaticMeshAutoLodPowerBase = 0.75f;
 
 // 처리기 정체성이다(출력 배치 — 머리·renderData 채우기 — 가 바뀌면 버전 Guid를 바꾼다). 5: 섹션
 // disabled(Docs/Design/MeshEditor 5.6절). 6: 섹션 접선 다시 구하기(MeshEditor 8.6절).
+// 7: 삼각형 묶음(Docs/Design/Renderer 36.7.2절).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x0000000000000006ull}};
+    Guid{0x524f434b4d455356ull, 0x0000000000000007ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다). 5: 머리
 // 버전 5(섹션 disabled — Docs/Design/MeshEditor 5.6절). 6: 머리 버전 6(섹션 접선 다시 구하기 —
-// MeshEditor 8.6절).
+// MeshEditor 8.6절). 7: 머리 버전 7(삼각형 묶음 — Docs/Design/Renderer 36.7.2절).
 inline constexpr NuggetProcessorId StaticMeshNuggetProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d45534eull, 0x0000000000000006ull}};
+    Guid{0x524f434b4d45534eull, 0x0000000000000007ull}};
 
 // 대상 프로파일의 쿠킹 정점 색 형식이다(graphicsBackends에 OpenGL이 있으면 UByte4Unorm — 5.5.2절
 // 2).

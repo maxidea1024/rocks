@@ -276,6 +276,12 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
                 return;
             }
 
+            if (auto made = MakeStaticMeshRenderClusters(lod, bytes.Value(), *entry.staticStreams);
+                !made) {
+                error = made.Error();
+                return;
+            }
+
             upload(bytes.Value(), lod.data.rawBytes, [](uint8*) noexcept {});
             if (error == ErrorCode::None) {
                 entry.info.desc = &entry.staticStreams->desc;
