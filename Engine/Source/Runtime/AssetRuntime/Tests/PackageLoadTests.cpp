@@ -462,5 +462,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::SoundGraphReferencesOutOfSync));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeSystemCompileFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeSystemCompileWarning));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutUnsupportedFormat));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
 }
 } // namespace package_load_tests_file

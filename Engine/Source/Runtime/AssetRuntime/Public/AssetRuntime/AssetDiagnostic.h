@@ -415,6 +415,13 @@ enum class AssetDiagnosticCode : uint16 {
     // 쿠킹 진단 setting = 메시지 code 번호).
     PlumeSystemCompileFailed,
     PlumeSystemCompileWarning,
+    // Plume cutout 굽기(Docs/Design/Plume/10-Renderers/10.13-Pu6bCutoutBake.ko.md 10.13.4절 PU6b —
+    // 둘 다 경고, related = cutout 텍스처 에셋): 텍스처 원본 형식을 굽지 못해 기본 사각형을 썼다
+    // (PlumeCutoutUnsupportedFormat — setting = TextureSourceFormat 값), 볼록 껍질을 만들지 못한
+    // 프레임이 있어 그 프레임은 기본 사각형을 썼다(PlumeCutoutDegenerateHull — setting = 그런
+    // 프레임 수).
+    PlumeCutoutUnsupportedFormat,
+    PlumeCutoutDegenerateHull,
     // 애니메이션 컴포지션(Docs/Design/AnimationComposition 4.3절): 쿠킹과 로드의 규칙 위반
     // (InvalidAnimationComposition — 오류), 규칙을 어긴 컴포지션을 임포트함
     // (AnimationCompositionNotPlayable — 경고, detail = 어긴 항목의 번호, 규칙 이름은 로그).

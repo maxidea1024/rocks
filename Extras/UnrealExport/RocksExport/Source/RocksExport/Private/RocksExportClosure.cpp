@@ -24,6 +24,7 @@ namespace RocksExportClosurePrivate
 		TEXT("MaterialFunctionInstance"),
 		TEXT("MaterialParameterCollection"),
 		TEXT("PhysicalMaterial"),
+		TEXT("PhysicsAsset"),
 		TEXT("CurveFloat"),
 		TEXT("AnimMontage"),
 	};

@@ -49,6 +49,7 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     // 자식이 물려받는 전경색은 스타일 글자색이다(바탕과 대비되는 색 — UE SBorder ForegroundColor).
     ColorRef GetForegroundColor() const noexcept override;
+    AccessibleRole GetAccessibleRole() const noexcept override;
 
 protected:
     // 스타일을 정하지 않은 툴팁은 활성 "ToolTip"을 다시 넣는다.
@@ -69,6 +70,8 @@ private:
     SharedPtr<TextLabel> description_;
     SharedPtr<TextLabel> shortcutText_;
     SharedPtr<ToolTip> shortcut_;
+    // 짠 툴팁 안의 단축키 표지다(따로 뜬 툴팁으로 읽히지 않는다).
+    bool chip_ = false;
     Allocator& allocator_;
 };
 

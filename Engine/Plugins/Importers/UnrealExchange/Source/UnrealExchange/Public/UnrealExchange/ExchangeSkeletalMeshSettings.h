@@ -24,6 +24,8 @@ enum class ExchangeSkeletalMeshSettingRow : uint32 {
     NaniteSettings = 5,
     Sockets = 6,
     SkinWeightProfiles = 7,
+    // 물리 에셋 참조다(22.3절 — 명세로 옮김).
+    PhysicsAsset = 34,
     // 천(20.2절 — 테이블 밖 코드가 읽는다. 천 설정 경고의 detail).
     MeshClothingAssets = 42
 };

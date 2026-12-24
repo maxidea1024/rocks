@@ -49,6 +49,35 @@ bool Same(const Array<ObjectHandle>& found, std::initializer_list<uint32> slots)
 
 } // namespace
 
+// 요소가 바뀔 때만 판이 오른다.
+TEST(NavIndex_RevisionFollowsChanges) {
+    NavElementIndex index;
+    uint64 last = index.Revision();
+    const auto advanced = [&]() noexcept {
+        const bool changed = index.Revision() > last;
+        last = index.Revision();
+        return changed;
+    };
+    CHECK(!SetBox(index, Handle(1), At(0.0), NavElementKind::Geometry) && !advanced());
+    REQUIRE(index.Activate());
+    CHECK(advanced());
+    REQUIRE(SetBox(index, Handle(1), At(0.0), NavElementKind::Geometry));
+    CHECK(advanced());
+    // 같은 값이라도 다시 넣으면 형상이 바뀌었을 수 있다.
+    REQUIRE(SetBox(index, Handle(1), At(0.0), NavElementKind::Geometry));
+    CHECK(advanced());
+    CHECK(!SetBox(index, Handle(2), At(0.0), NavElementKind::None) && !advanced());
+    CHECK(!index.Remove(Handle(2)) && !advanced());
+    SystemAllocator allocator;
+    Array<ObjectHandle> found(allocator);
+    REQUIRE(index.Query(At(0.0), found));
+    index.Maintain();
+    CHECK(!advanced());
+    CHECK(index.Remove(Handle(1)) && advanced());
+    index.Deactivate();
+    CHECK(advanced());
+}
+
 TEST(NavIndex_RejectsBeforeActivate) {
     NavElementIndex index;
     CHECK(!index.IsActive());

@@ -18,12 +18,14 @@
 #include "RocksExportCommon.h"
 #include "RocksJsonWriter.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 #include "RocksAnimMontageExtractor.h"
 #include "RocksAnimSequenceExtractor.h"
 #include "RocksCurveFloatExtractor.h"
 #include "RocksMaterialBaker.h"
 #include "RocksMaterialExtractor.h"
 #include "RocksPhysicalMaterialExtractor.h"
+#include "RocksPhysicsAssetExtractor.h"
 #include "RocksSkeletalMeshExtractor.h"
 #include "RocksSkeletonExtractor.h"
 #include "RocksStaticMeshExtractor.h"
@@ -119,7 +121,7 @@ namespace RocksExporterPrivate
 		}
 	}
 
-	// 범위 안 종류의 본문을 만든다(UX2a 텍스처, UX3a 정적 메시, UX7a 스켈레톤·스킨 메시, UX8a 애니메이션, UX4a 머티리얼 계열, UX9a 물리 재질, ACM9b 커브, ACM9c montage). 로드 실패는 에셋 수준
+	// 범위 안 종류의 본문을 만든다(UX2a 텍스처, UX3a 정적 메시, UX7a 스켈레톤·스킨 메시, UX8a 애니메이션, UX4a 머티리얼 계열, UX9a 물리 재질, UX12a 물리 에셋, ACM9b 커브, ACM9c montage). 로드 실패는 에셋 수준
 	// error 진단이다. blob 쓰기 실패만 false다.
 	static bool ExtractBody(FRocksExportAsset& Asset, const TArray<FRocksExportRedirect>& Redirects, int32 BakeSize, FRocksBundleWriter& Bundle,
 		FRocksAssetBody& OutBody, FString& OutError)
@@ -127,7 +129,7 @@ namespace RocksExporterPrivate
 		const bool bTexture = FRocksTextureExtractor::IsTextureClass(Asset.ClassName);
 		const bool bKnown = bTexture || Asset.ClassName == TEXT("StaticMesh") || Asset.ClassName == TEXT("Skeleton") || Asset.ClassName == TEXT("SkeletalMesh")
 			|| Asset.ClassName == TEXT("AnimSequence") || FRocksMaterialExtractor::IsMaterialClass(Asset.ClassName) || Asset.ClassName == TEXT("PhysicalMaterial")
-			|| Asset.ClassName == TEXT("CurveFloat") || Asset.ClassName == MontageClass;
+			|| Asset.ClassName == TEXT("PhysicsAsset") || Asset.ClassName == TEXT("CurveFloat") || Asset.ClassName == MontageClass;
 		if (!Asset.bInScope || !bKnown)
 		{
 			return true;
@@ -162,6 +164,10 @@ namespace RocksExporterPrivate
 		else if (UPhysicalMaterial* PhysicalMaterial = Cast<UPhysicalMaterial>(Object))
 		{
 			FRocksPhysicalMaterialExtractor::Extract(*PhysicalMaterial, OutBody);
+		}
+		else if (UPhysicsAsset* PhysicsAsset = Cast<UPhysicsAsset>(Object))
+		{
+			FRocksPhysicsAssetExtractor::Extract(*PhysicsAsset, OutBody);
 		}
 		else if (UCurveFloat* Curve = Cast<UCurveFloat>(Object))
 		{

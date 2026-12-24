@@ -168,7 +168,8 @@ constexpr ExchangeSettingRow SkeletalMeshRows[] = {
     UnsupportedRow("LODSettings", "null"),
     UnsupportedRow("DefaultAnimatingRig", "null"),
     UnsupportedRow("bEnablePerPolyCollision", "false"),
-    UnsupportedRow("PhysicsAsset", "null"),
+    // 물리 에셋은 명세로 옮긴다(22.3절).
+    Row("PhysicsAsset", Kind::Reference),
     UnsupportedRow("ShadowPhysicsAsset", "null"),
     UnsupportedRow("NodeMappingData", "[]"),
     UnsupportedRow("bSupportRayTracing", "true"),

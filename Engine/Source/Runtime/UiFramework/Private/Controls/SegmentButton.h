@@ -14,6 +14,12 @@ public:
     SegmentButton(Allocator& allocator, bool radio) noexcept;
 
     AccessibleRole GetAccessibleRole() const noexcept override;
+    // 라디오면 selected도 채운다.
+    AccessibleState GetAccessibleState() const noexcept override;
+    // 라디오면 Select, 아니면 Toggle이다. 이미 고른 라디오의 Select는 아무 일 없이 참이다.
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
 
 private:
     bool radio_;

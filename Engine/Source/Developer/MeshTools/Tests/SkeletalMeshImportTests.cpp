@@ -1242,4 +1242,58 @@ TEST(SkeletalMeshImport_ClothBoneRemap) {
     CHECK(ValidateSkeletalMeshClothing(*mesh));
 }
 
+// 메시 물리 에셋(6.7.3절 5): 새 임포트는 명세 값, 보존 재임포트는 옛 참조, 교체 재임포트는 명세
+// 값(null이면 비움)이다. PhysicsAsset이 아니면 TypeMismatch(detail = 슬롯 수 × 2 + 1)이고, 못 여는
+// id는 문맥의 오류다. 보존 재임포트는 명세의 물리 에셋을 열지 않는다.
+TEST(SkeletalMeshImport_PhysicsAsset) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    SkeletalMeshImportLod lod;
+    lod.source = &scene.source;
+    struct ImportRun {
+        bool ok = false;
+        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        uint64 detail = 0;
+    };
+
+    usize slots = 0;
+    const auto import = [&](AssetId physics, bool reimport, bool replace) noexcept {
+        SkeletalMeshImportSpec spec = Basic(lod, list);
+        spec.physicsAsset = physics;
+        spec.replaceSettingsOnReimport = replace;
+        slots = spec.slots.Size();
+        FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator,
+                            reimport);
+        scene.AddReferences(context);
+        ImportRun run;
+        run.ok = ImportSkeletalMesh(context, scene.mesh, spec).IsOk();
+        run.code = context.failCode;
+        run.detail = context.failDetail;
+        return run;
+    };
+    const auto linked = [&]() noexcept {
+        const SkeletalMesh* mesh = scene.Mesh();
+        return mesh != nullptr ? mesh->physicsAsset.Handle() : ObjectHandle{};
+    };
+
+    const ImportRun wrong = import(MaterialAsset, false, false);
+    CHECK(!wrong.ok && wrong.code == AssetDiagnosticCode::TypeMismatch &&
+          wrong.detail == slots * 2 + 1);
+    const ImportRun missing = import(MissingPhysicsAsset, false, false);
+    CHECK(!missing.ok && missing.code == AssetDiagnosticCode::MissingDependency);
+    CHECK(linked().IsNull());
+
+    REQUIRE(import(PhysicsAssetId, false, false).ok);
+    CHECK(linked() == scene.physics);
+    REQUIRE(import({}, true, false).ok);
+    CHECK(linked() == scene.physics);
+    REQUIRE(import(MissingPhysicsAsset, true, false).ok);
+    CHECK(linked() == scene.physics);
+    REQUIRE(import({}, true, true).ok);
+    CHECK(linked().IsNull());
+    REQUIRE(import(PhysicsAssetId, true, true).ok);
+    CHECK(linked() == scene.physics);
+}
+
 } // namespace skeletal_mesh_import_tests_file

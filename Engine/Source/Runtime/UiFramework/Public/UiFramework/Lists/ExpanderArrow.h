@@ -20,7 +20,8 @@ inline constexpr float ExpanderLeafWireInset = 10;
 // 기본 깊이) × 들여쓰기 양, 자식이 없으면 화살표를 그리지 않되 자리는 둔다(UE Hidden). 누르면(왼쪽
 // 버튼 Down — UE ClickMethod MouseDown) 위로 올라가 찾은 TreeView에서 그 키를 펼치거나 접고,
 // Shift면 그 마디와 모든 자손을 토글한다(UE STableRow 960–974행 — SetExpandedRecursive(!expanded)).
-// 초점은 받지 않는다. 선(drawWires)은 계층을 보이는 세로·가로선이다.
+// 초점은 받지 않는다. 펼침 상태와 동작은 TreeView가 행의 것으로 알리므로 화살표는 접근성 트리에
+// 나오지 않는다(53.14.3절). 선(drawWires)은 계층을 보이는 세로·가로선이다.
 //
 // 사용 예(행 팩토리):
 //   auto arrow = SharedPtr<ExpanderArrow>::TryMake(allocator, allocator);
@@ -49,8 +50,6 @@ public:
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
     void OnMouseEnter(uint32 user) noexcept override;
     void OnMouseLeave(uint32 user) noexcept override;
-    AccessibleRole GetAccessibleRole() const noexcept override;
-    AccessibleState GetAccessibleState() const noexcept override;
 
 protected:
     void ApplyStyles(const UiHostServices& host) noexcept override;

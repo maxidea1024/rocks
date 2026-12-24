@@ -102,6 +102,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterPlumeEmitterCookProcessor(&processors.plumeEmitter, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterLevelCookProcessor(&processors.level, table); !registered) {
         return registered;
     }

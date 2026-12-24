@@ -32,6 +32,6 @@ public sealed class UnrealExchange : PluginModuleRules
     // MaterialCook: the material importer's node registry and reference sync, the same as the material file importer (section 8.7 item 14);
     // CurveAtlas because the generated module registration includes the reflected modules MaterialCook links privately; Physics for the
     // same reason through MeshTools (static mesh physics cooking — PhysicsModule section 7.1.30 PH6e3b). PhysicsAssets: the physical
-    // material importer's output type (section 19.2, stage UX9b). CurveAssets: the float curve importer's output type (section 21.3).
+    // material importer's output type (section 19.2, stage UX9b). CurveAssets: the float curve importer's output type (section 21.3). Physics, PhysicsAssets: the physics asset importer (section 22.2, stage UX12b).
     protected override string[] PrivateDependencies => ["ContentHashing", "ImageCodec", "ObjectSerialization", "MaterialCook", "AssetCooker", "CurveAssets", "CurveAtlas", "Physics", "PhysicsAssets"];
 }

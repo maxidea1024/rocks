@@ -69,5 +69,8 @@
 - 개정 68(2026-12-24): ACM9 리뷰 반영 — `CurveFloat`는 비워 둘 수 있는 대상(9.3절), `AnimMontage`를 가리키는 의존은 순서와 누락 판정에서 뺌(9.3절·10.4절 14번 — notify 속성이 만드는 순환), 이름이 `None`인 슬롯 그룹·슬롯은 빼고 경고(21.2절), 커브 형식 위반은 모두 `CorruptBundle`(21.3절), 클립 배율 0은 `SegmentClipRateZero`(21.4절), 명령과 순서 시험(21.7절).
 - 개정 69(2026-12-24): AnimationComposition ACM11a3(21.8절) — 스켈레톤 `BlendProfiles`와 montage의 `BlendModeIn`·`BlendModeOut`·`BlendProfileIn`·`BlendProfileOut`을 옮김. `BlendMask`와 다른 스켈레톤의 프로필은 경고.
 - 개정 70(2026-12-24): ACM11a3 리뷰 반영(21.8절) — 겹친 본은 마지막 `BlendScale`, 음의 무한대는 0, 뺀 프로필과 고친 프로필을 로그에 이름으로 남긴다.
+- 개정 71(2026-12-24): UX11 — 옛 핀 모드의 출력 칸을 모두 `Material.Output`의 같은 핀에 바로 잇는다(8.7절 6번 다시 씀). 표면·domain 변환·상수 노드를 만들지 않고 `UseConstant` 값은 `inputDefaults`에 쓴다. 상수는 연결이 아니다(UE와 같음 — decal이 쓰는 속성 판정이 바뀐다). 읽지 않는 핀은 교환이 버리지 않고 스키마 V5 경고에 맡긴다. 머티리얼 세션과 맞췄다.
+- 개정 72(2026-12-24): UX10a 구현(20.1절) — 바인딩은 지금 LOD 모델의 부모 섹션만 보고, 원본 묶음 대응은 UE 머티리얼 번호 다시 매기기 규칙을 그대로 따르며, 번호의 기준은 Rocks가 빌드하는 기록(`baked` 우선)이다. UE가 그리지 않는 바인딩은 `ClothBindingDropped`로 버린다. golden은 `Golden.rxbundle`을 다시 만들지 않고 `GoldenCloth.rxbundle`을 따로 둔다(12.3절). UX10b의 golden 대조·임포트·쿠킹 시험을 채웠고, 거기서 드러난 결함(천이 둘 이상이면 공유 설정 참조를 읽지 못해 메시를 거부함)을 고쳤다. 리뷰 반영 — `baked`가 있는 inline 축소 LOD의 생성 판정(MeshAnimationAssets 개정 43), 빈 묶음, 머티리얼 번호를 함께 쓰는 섹션.
 - 개정 73(2026-12-24): AnimationComposition ACM11b — montage의 `TimeStretchCurveName`을 `timeStretchCurve`로 옮긴다(21.5절, 21.6절).
 - 개정 74(2026-12-24): 규칙을 어긴 컴포지션의 임포트 경고를 새 코드 `AnimationCompositionNotPlayable`로 바꾼다(21.5절). 묶음에 없는 블렌드 커브를 가리키는 montage의 임포트가 실패하던 것을 고친다.
+- 개정 80(2026-12-24): 물리 에셋(22장 — UX12a·b·c). `PhysicsAsset`이 범위 안이 된다. 덤프에 없는 충돌 끔 쌍과 constraint 기본 프로필을 `data`에 싣고, 형상 읽기를 정적 메시와 함께 쓰며, 스킨 메시·천의 참조를 잇는다. 묶음에 없는 물리 에셋은 비워 두고 경고만 낸다. golden은 `GoldenCloth`를 다시 만들고 `Golden`에서는 물리 에셋 파일 하나만 바꾼다.

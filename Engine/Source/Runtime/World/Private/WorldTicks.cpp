@@ -554,11 +554,12 @@ Result<void> World::UpdateEditorFrame(double realDeltaSeconds) noexcept {
 
     lastStep_ = plan.Value();
     ObjectAccessScope scope(Access());
-    // Tick과 같은 순서다: 편집 효과(Tick 시작) → 넘긴 지연 변경(7.4절 ERD104 고정 지점) → 시스템
-    // 상태 다시 보내기(PreRender 끝 — UE SendAllEndOfFrameUpdates). 처리 중 hook이 남긴 표시는 다음
-    // 프레임 몫이다(Tick과 같다).
+    // Tick과 같은 순서다: 편집 효과(Tick 시작) → 넘긴 지연 변경(7.4절 ERD104 고정 지점) → 편집
+    // World에서 도는 Subsystem(16장 ERD202) → 시스템 상태 다시 보내기(PreRender 끝 — UE
+    // SendAllEndOfFrameUpdates). 처리 중 hook이 남긴 표시는 다음 프레임 몫이다(Tick과 같다).
     FlushDeferredEditEffects();
     ApplyDeferredChangesAtBoundary();
+    RunEditorTickableSubsystems();
     FlushSystemStateUpdates();
     return Result<void>::Success();
 }
