@@ -33,13 +33,14 @@
 // Fatal이다.
 namespace rocks::ability_test {
 
-// 효과 에셋과 커브 테이블을 만드는 에셋 Registry 하나다. 태그는 AbilityScene과 같다.
+// 효과 에셋과 커브 테이블을 만드는 에셋 Registry 하나다. 태그는 AbilityScene과 같다. shared를 주면
+// 그 사전을 빌려 쓴다. World의 컴포넌트에 적용할 사본은 World와 같은 사전으로 만들어야 한다.
 struct EffectScene {
     // 만든 순서대로 1부터 붙는 패키지 번호의 바탕이다.
     static constexpr uint64 FirstPackage = 0x41420000;
     static constexpr usize ObjectNameBytes = 24;
 
-    EffectScene() noexcept;
+    explicit EffectScene(const tags::TagDictionary* shared = nullptr) noexcept;
 
     // 새 패키지의 대표 에셋인 빈 효과(Instant)다.
     ObjectHandle Effect() noexcept {
@@ -142,7 +143,9 @@ struct EffectScene {
     asset_test::AssetEnv env;
     // 실행 사본이 쓰는 allocator다.
     test::NFailAllocator memory;
-    tags::TagDictionary dictionary;
+    // 빌린 사전이 없을 때의 사전이다.
+    tags::TagDictionary ownDictionary;
+    const tags::TagDictionary& dictionary;
     ObjectRegistry& assets;
     ObjectAccessContext access;
     // 만든 패키지들이다.

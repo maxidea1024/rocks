@@ -170,7 +170,7 @@ Result<void> AttributeTable::AttachFields(AttributeSetRecord& set) noexcept {
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
 
-    for (const UniquePtr<AttributeNode>& node : nodes_) {
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
         if (node->set == &set) {
             (void)CallSet(set, [&](AttributeSet& object) noexcept {
                 node->rule = object.StackRule(node->key);
@@ -217,7 +217,7 @@ void AttributeTable::ApplyInitial(const AttributeSetRecord& set,
 }
 
 Result<void> AttributeTable::WriteInitial(const AttributeSetRecord& set) noexcept {
-    for (const UniquePtr<AttributeNode>& node : nodes_) {
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
         if (node->set != &set) {
             continue;
         }
@@ -233,14 +233,14 @@ Result<void> AttributeTable::WriteInitial(const AttributeSetRecord& set) noexcep
 
 Result<void> AttributeTable::EvaluateSet(const AttributeSetRecord& set) noexcept {
     usize count = 0;
-    for (const UniquePtr<AttributeNode>& node : nodes_) {
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
         count += node->set == &set ? 1u : 0u;
     }
 
     // 수치마다 앞의 하나를 읽는 사슬이면 수치의 수만큼 돌아야 끝난다.
     bool changed = true;
     for (usize pass = 0; changed && pass <= count; ++pass) {
-        for (const UniquePtr<AttributeNode>& node : nodes_) {
+        for (const SharedPtr<AttributeNode>& node : nodes_) {
             if (node->set == &set) {
                 node->dirty = true;
                 node->attachValue = node->value.currentValue;
@@ -258,7 +258,7 @@ Result<void> AttributeTable::EvaluateSet(const AttributeSetRecord& set) noexcept
         }
 
         changed = false;
-        for (const UniquePtr<AttributeNode>& node : nodes_) {
+        for (const SharedPtr<AttributeNode>& node : nodes_) {
             if (node->set != &set) {
                 continue;
             }
@@ -277,7 +277,7 @@ Result<void> AttributeTable::EvaluateSet(const AttributeSetRecord& set) noexcept
 
 bool AttributeTable::ClampInitial(const AttributeSetRecord& set) noexcept {
     bool changed = false;
-    for (const UniquePtr<AttributeNode>& node : nodes_) {
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
         if (node->set != &set) {
             continue;
         }
@@ -311,7 +311,7 @@ Result<void> AttributeTable::SettleInitial(const AttributeSetRecord& set) noexce
     }
 
     // 묶음이 생긴 것은 값이 바뀐 것이 아니다.
-    for (const UniquePtr<AttributeNode>& node : nodes_) {
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
         if (node->set == &set) {
             node->reported = node->value.currentValue;
         }
@@ -321,7 +321,7 @@ Result<void> AttributeTable::SettleInitial(const AttributeSetRecord& set) noexce
 }
 
 void AttributeTable::DetachFields(const AttributeSetRecord& set) noexcept {
-    for (const UniquePtr<AttributeNode>& node : nodes_) {
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
         if (node->set == &set) {
             node->set = nullptr;
             node->name = {};
@@ -384,6 +384,10 @@ void AttributeTable::Close() noexcept {
     lastPending_ = nullptr;
     dirty_.Clear();
     index_.Clear();
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
+        node->table = nullptr;
+    }
+
     nodes_.Clear();
     sets_.Clear();
 }
@@ -395,13 +399,24 @@ const AttributeNode* AttributeTable::Find(const AttributeKey& key) const noexcep
     return found != nullptr && (*found)->HasValue() ? *found : nullptr;
 }
 
+SharedPtr<AttributeNode> AttributeTable::Share(const AttributeKey& key) const noexcept {
+    const AttributeNode* const found = Find(key);
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
+        if (node.Get() == found) {
+            return node;
+        }
+    }
+
+    return {};
+}
+
 Result<AttributeNode*> AttributeTable::FindOrAdd(const AttributeKey& key) noexcept {
     using Found = Result<AttributeNode*>;
     if (AttributeNode* const* const found = index_.Find(key)) {
         return Found::Success(*found);
     }
 
-    auto node = UniquePtr<AttributeNode>::TryMake(*allocator_, *this, key, *allocator_);
+    auto node = SharedPtr<AttributeNode>::TryMake(*allocator_, *this, key, *allocator_);
     if (!node) {
         return Found::Failure(node.Error());
     }
@@ -501,7 +516,7 @@ Result<void> AttributeTable::SolveDirty(Array<SharedPtr<AbilitySystemState>>& ot
     }
 
     dirty_.Clear();
-    for (const UniquePtr<AttributeNode>& node : nodes_) {
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
         if (node->dirty) {
             (void)dirty_.TryPushBack(node.Get());
         }

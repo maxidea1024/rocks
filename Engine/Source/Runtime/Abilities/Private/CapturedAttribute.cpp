@@ -1,0 +1,64 @@
+#include "CapturedAttribute.h"
+
+#include <Core/Move.h>
+#include <Platform/Fatal.h>
+
+namespace rocks::detail {
+
+Result<void> CapturedAttribute::Take(const SharedPtr<AttributeNode>& node, bool snapshot,
+                                     Allocator& allocator) noexcept {
+    live_.Reset();
+    frozen_.Reset();
+    if (!snapshot) {
+        live_ = node;
+        return Result<void>::Success();
+    }
+
+    Frozen frozen(allocator);
+    frozen.base = node->value.baseValue;
+    frozen.rule = node->rule;
+    if (auto copied = frozen.aggregate.TryCopyFrom(node->aggregate); !copied) {
+        return copied;
+    }
+
+    frozen_.Emplace(Move(frozen));
+    return Result<void>::Success();
+}
+
+float CapturedAttribute::Read(AttributeCaptureValue value,
+                              const AttributeQuery& query) const noexcept {
+    if (IsMissing()) {
+        platform::Fatal("A captured attribute that does not exist was read");
+    }
+
+    const float base = live_ ? live_->value.baseValue : frozen_.Value().base;
+    if (value == AttributeCaptureValue::Base) {
+        return base;
+    }
+
+    const AttributeAggregate& aggregate = live_ ? live_->aggregate : frozen_.Value().aggregate;
+    const AttributeStackRule rule = live_ ? live_->rule : frozen_.Value().rule;
+    // 나눔이 0인 단계는 그 수치를 셀 때 알린다.
+    const float evaluated = aggregate.Evaluate(base, rule, query).value;
+    return value == AttributeCaptureValue::Bonus ? evaluated - base : evaluated;
+}
+
+Result<CapturedAttribute> CapturedAttribute::TryClone(Allocator& allocator) const noexcept {
+    CapturedAttribute copy;
+    copy.live_ = live_;
+    if (frozen_.HasValue()) {
+        const Frozen& source = frozen_.Value();
+        Frozen frozen(allocator);
+        frozen.base = source.base;
+        frozen.rule = source.rule;
+        if (auto copied = frozen.aggregate.TryCopyFrom(source.aggregate); !copied) {
+            return Result<CapturedAttribute>::Failure(copied.Error());
+        }
+
+        copy.frozen_.Emplace(Move(frozen));
+    }
+
+    return Result<CapturedAttribute>::Success(Move(copy));
+}
+
+} // namespace rocks::detail

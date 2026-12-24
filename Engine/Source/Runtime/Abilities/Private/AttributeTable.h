@@ -53,6 +53,9 @@ public:
 
     // 값이 있는 수치다. 묶음이 없으면 null이다.
     const AttributeNode* Find(const AttributeKey& key) const noexcept;
+    // 값이 있는 수치를 함께 갖는다. 컴포넌트가 떠난 뒤에도 마지막 값을 읽을 수 있다. 묶음이 없으면
+    // null이다.
+    SharedPtr<AttributeNode> Share(const AttributeKey& key) const noexcept;
     // 값이 없어도 변경과 의존을 붙일 수 있는 자리다. 오류: 할당 실패.
     Result<AttributeNode*> FindOrAdd(const AttributeKey& key) noexcept;
     Result<void> SetBase(const AttributeKey& key, float value) noexcept;
@@ -122,7 +125,7 @@ private:
     AbilitySystemComponent& component_;
     Allocator* allocator_;
     Array<UniquePtr<AttributeSetRecord>> sets_;
-    Array<UniquePtr<AttributeNode>> nodes_;
+    Array<SharedPtr<AttributeNode>> nodes_;
     HashMap<AttributeKey, AttributeNode*> index_;
     AttributeSolver solver_;
     // 다시 셀 첫 수치들이다. 자리는 수치를 더할 때 잡아 둔다.

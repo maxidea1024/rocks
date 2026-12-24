@@ -29,7 +29,8 @@ public:
     // 뿌리 효과의 번호다.
     static constexpr uint32 Root = 0;
 
-    explicit AbilityTemplateSet(Allocator& allocator) noexcept : effects_(allocator) {
+    AbilityTemplateSet(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
+        : dictionary_(&dictionary), effects_(allocator) {
     }
 
     AbilityTemplateSet(const AbilityTemplateSet&) = delete;
@@ -44,9 +45,15 @@ public:
         return effects_[index];
     }
 
+    // 태그 번호의 사전이다. 다른 사전을 쓰는 컴포넌트에는 적용할 수 없다.
+    const tags::TagDictionary& Dictionary() const noexcept {
+        return *dictionary_;
+    }
+
 private:
     friend class AbilityTemplateBuilder;
 
+    const tags::TagDictionary* dictionary_;
     Array<AbilityEffectTemplate> effects_;
 };
 

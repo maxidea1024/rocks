@@ -1,10 +1,18 @@
 #pragma once
 
+#include "AttributeQuery.h"
+#include "EffectContributionSource.h"
+
 #include <Abilities/AttributeOp.h>
 #include <Abilities/AttributeStackRule.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+
+namespace rocks {
+struct EffectModifierTemplate;
+}
 
 namespace rocks::detail {
 
@@ -28,9 +36,13 @@ public:
         AttributeOp op = AttributeOp::Add;
         // 앞 단계의 결과가 다음 단계의 바탕값이다. ChannelCount보다 작다.
         uint8 channel = 0;
-        // 태그 조건이 맞아 지금 듣는지다.
+        // 태그 조건이 맞아 지금 듣는지다. 수치의 지금 값을 셀 때 본다.
         bool active = true;
         float magnitude = 0.0f;
+        // 태그 조건이 있는 변경의 데이터다. source의 effects 안을 가리킨다. 없으면 조건도 없다.
+        const EffectModifierTemplate* modifier = nullptr;
+        // 변경을 준 효과다. 효과가 준 것이 아니면 null이다.
+        SharedPtr<const EffectContributionSource> source{};
     };
 
     struct Evaluation {
@@ -49,6 +61,9 @@ public:
     // 뗐으면 참이다. 남은 것의 순서는 그대로다.
     bool Remove(uint64 id) noexcept;
 
+    // other의 변경으로 바꾼다. 번호도 같다. 오류: 할당 실패. 그때는 그대로다.
+    Result<void> TryCopyFrom(const AttributeAggregate& other) noexcept;
+
     // 크기와 듣는지를 바꾼다. 셈에 쓰는 값이 달라졌으면 참이다. 크기는 유한해야 한다.
     bool Update(uint64 id, float magnitude, bool active) noexcept;
 
@@ -59,6 +74,10 @@ public:
     // base에 듣는 변경을 모두 더한 값이다. 유한하지 않을 수 있다.
     Evaluation Evaluate(float base, AttributeStackRule rule) const noexcept;
 
+    // 다른 효과가 잡은 수치로 읽는 값이다. active 대신 query로 변경의 태그 조건과 태그 필터를 본다.
+    Evaluation Evaluate(float base, AttributeStackRule rule,
+                        const AttributeQuery& query) const noexcept;
+
 private:
     struct Entry {
         uint64 id = 0;
@@ -66,10 +85,14 @@ private:
     };
 
     usize IndexOf(uint64 id) const noexcept;
-    // rule이 세지 않는 변경인지다. kept는 남길 감소의 자리다.
-    static bool IsSkipped(const Contribution& contribution, usize index, usize kept,
-                          AttributeStackRule rule, float base) noexcept;
-    usize MostNegative(float base) const noexcept;
+    // counts(변경)가 참인 것만 lastChannel까지 센다.
+    template <class Counts>
+    Evaluation EvaluateWhere(float base, AttributeStackRule rule, uint8 lastChannel,
+                             const Counts& counts) const noexcept;
+    // 가장 많이 줄이는 변경의 자리다. 줄이는 것이 없으면 IndexNone이다.
+    template <class Counts>
+    usize MostNegative(float base, const Counts& counts) const noexcept;
+    static bool Qualifies(const Contribution& contribution, const AttributeQuery& query) noexcept;
 
     // 붙은 순서다.
     Array<Entry> entries_;

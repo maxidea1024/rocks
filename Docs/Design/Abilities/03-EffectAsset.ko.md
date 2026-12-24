@@ -43,6 +43,8 @@ AB2의 앞 절반이다. UE 원본은 `GA/Public/GameplayEffect.h`와 `GA/Privat
 | `CallerMagnitude` | `SetByCaller` | 적용하는 쪽이 태그나 이름으로 넣은 값 |
 
 - `AttributeMagnitude`와 `CalculatedMagnitude`는 무엇을 잡을지(`AttributeCapture{attribute, side, snapshot}`) 미리 말한다. 사본을 만들 때 효과 전체의 목록을 모아 두고, 적용할 때 한 번씩만 잡는다.
+- 잡은 수치를 읽을 때는 묶음의 `ClampCurrent`를 거치지 않은 값이다. 태그 조건에 따라 달라지는 값이라 수치의 지금 값과 다를 수 있기 때문이다. UE와 같다.
+- 수치에 붙은 변경의 태그 조건은 읽는 효과의 원본·대상 태그로 본다. 그래서 "언데드를 때릴 때만 공격력 +10"이 된다. 이때는 수치 자신의 지금 값에서 듣는지(2.4절)를 보지 않는다. 태그 필터는 그 변경을 준 효과의 원본·대상 태그로 본다. 효과가 주지 않은 변경은 태그가 없으므로 필터가 있으면 빠진다.
 - `CallerMagnitude`의 값을 넣지 않았으면 적용을 거절하고 Error다(ABD8). `optional`을 켜면 `fallback`을 쓴다. 넣지 않는 것이 정상인 효과가 있어 데이터로 고르게 한다.
 - `CalculatedMagnitude`가 효과 밖의 무엇(게임 규칙 객체 등)에 기대면 `DependsOn(world, source)`로 바뀜을 알린다. UE `GetExternalModifierDependencyMulticast`다. 전용 서버가 아닌 곳에서도 부른다. 클라이언트는 예측 스텝에서만 센다.
 
@@ -75,14 +77,17 @@ World 객체는 에셋을 강하게 가리킬 수 없다(ERD60). 컴포넌트의
 |---|---|
 | `effect` | 사본 묶음과 그 안의 번호 |
 | `level` | 실수 |
-| `context` | 누가(`instigator`), 무엇으로(`causer`), 원본 컴포넌트, 능력 정의와 레벨, 원본 객체, 맞은 자리(`HitResult`), 시작점, 게임이 더하는 값(`InstancedStruct`) |
+| `context` | 누가(`instigator`), 무엇으로(`causer`), 원본 컴포넌트, 원본 객체, 맞은 자리(`HitResult`), 시작점, 게임이 더하는 값(`InstancedStruct`). 능력 정의와 레벨은 AB4에서 더한다. 기본값은 능력을 가진 Actor와 몸 Actor다 |
 | `callerValues` | 태그나 이름마다 실수 하나 |
 | `grantedTags`·`assetTags` | 이번만 더하는 태그 |
 | `sourceTags` | 만들 때 잡은 원본의 태그 |
 | `captured` | 잡아 둔 수치 |
 | `modifierValues`·`duration`·`period`·`stackCount` | 계산한 값 |
 
-- 만들기: `MakeEffectSpec(effect, level, context) → Result<AbilityEffectSpec>`. 원본 쪽 태그와 `snapshot`인 수치를 이때 잡는다.
+- 만들기: `MakeEffectSpec(effect, level, context) → Result<AbilityEffectSpec>`. 원본 쪽 태그와 `snapshot`인 수치를 이때 잡는다. `snapshot`이 아닌 원본 수치는 자리만 함께 갖는다. 원본이 사라진 뒤에도 마지막 값을 읽는다.
+- 사본 묶음과 그 안의 번호로 만드는 함수가 바탕이고(AB2b), 에셋으로 만드는 함수는 사본을 읽는 길과 함께 넣는다(AB2d). World와 다른 태그 사전으로 만든 사본은 `InvalidArgument`다.
+- 원본에 없는 수치를 잡으려 했으면 만들 때는 넘어가고, 그 크기를 셈할 때 실패한다. 크기를 쓰지 않게 되는 변경(ABD14)도 있기 때문이다.
+- `SetDuration(seconds)`로 정한 기간은 그대로 쓴다. 최대 기간과 기간 수치 둘(4.3절)을 보지 않는다. UE `SetDuration`에 잠금을 켠 것과 같다.
 - 복사는 `TryClone`으로만 한다. 화살 하나가 여럿을 맞히면 대상마다 하나씩 복사한다.
 - `context`의 게임 값은 `InstancedStruct`라 게임이 자기 구조체를 만들면 된다. UE처럼 전역 설정에서 문맥 클래스를 바꾸지 않는다.
 

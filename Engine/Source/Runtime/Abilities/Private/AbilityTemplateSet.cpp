@@ -30,7 +30,7 @@ public:
 
     Result<SharedPtr<const AbilityTemplateSet>> Run(ObjectHandle root) noexcept {
         using Built = Result<SharedPtr<const AbilityTemplateSet>>;
-        auto made = SharedPtr<AbilityTemplateSet>::TryMake(allocator_, allocator_);
+        auto made = SharedPtr<AbilityTemplateSet>::TryMake(allocator_, dictionary_, allocator_);
         if (!made) {
             return Built::Failure(made.Error());
         }

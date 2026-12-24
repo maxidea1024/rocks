@@ -23,12 +23,12 @@ enum class AttributeVisit : uint8 {
 };
 
 // 컴포넌트 하나의 수치 하나다. 변경과 의존은 묶음이 떨어져도 남는다. 그래서 묶음을 다시 붙이면
-// 살아 있는 효과가 그대로 듣는다(Docs/Design/Abilities 2.2절). 주소는 컴포넌트가 World를 떠날
-// 때까지 바뀌지 않는다.
+// 살아 있는 효과가 그대로 듣는다(Docs/Design/Abilities 2.2절). 주소는 바뀌지 않고,
+// 이 수치를 잡은 다른 컴포넌트의 효과가 함께 갖는다.
 struct AttributeNode {
     AttributeNode(AttributeTable& owner, const AttributeKey& attribute,
                   Allocator& allocator) noexcept
-        : table(owner), key(attribute), aggregate(allocator), dependents(allocator) {
+        : table(&owner), key(attribute), aggregate(allocator), dependents(allocator) {
     }
 
     // 묶음이 붙어 있어 값이 있는지다.
@@ -36,7 +36,8 @@ struct AttributeNode {
         return set != nullptr;
     }
 
-    AttributeTable& table;
+    // 컴포넌트가 World를 떠나면 null이다. 그 뒤에는 이 수치를 잡아 둔 효과만 마지막 값을 읽는다.
+    AttributeTable* table;
     AttributeKey key;
     // 이 수치를 바꾸는 살아 있는 변경이다.
     AttributeAggregate aggregate;

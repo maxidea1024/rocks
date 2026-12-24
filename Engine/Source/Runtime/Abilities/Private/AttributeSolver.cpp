@@ -101,7 +101,7 @@ Result<void> AttributeSolver::Push(const Vertex& vertex) noexcept {
 void AttributeSolver::Describe(const Vertex& vertex, StringBuilderBase& out) const noexcept {
     // 이름이 잘려도 Error는 남긴다.
     if (vertex.node != nullptr) {
-        (void)vertex.node->table.DescribeAttribute(*vertex.node, out);
+        (void)vertex.node->table->DescribeAttribute(*vertex.node, out);
     } else {
         (void)vertex.dependent->Describe(out);
     }
@@ -185,11 +185,11 @@ Result<void>
 AttributeSolver::CollectOthers(const AbilitySystemState& home,
                                Array<SharedPtr<AbilitySystemState>>& others) const noexcept {
     for (const Vertex& vertex : finished_) {
-        if (vertex.node == nullptr || &vertex.node->table.Owner() == &home) {
+        if (vertex.node == nullptr || &vertex.node->table->Owner() == &home) {
             continue;
         }
 
-        AbilitySystemState& other = vertex.node->table.Owner();
+        AbilitySystemState& other = vertex.node->table->Owner();
         bool known = false;
         for (const SharedPtr<AbilitySystemState>& found : others) {
             known = known || found.Get() == &other;
@@ -253,7 +253,7 @@ Result<void> AttributeSolver::Solve(const AbilitySystemState& home,
                 continue;
             }
 
-            vertex.node->table.Evaluate(*vertex.node);
+            vertex.node->table->Evaluate(*vertex.node);
             // 묶음이 없는 동안에는 읽는 쪽이 마지막 값을 그대로 쓴다.
             if (!vertex.node->HasValue()) {
                 continue;

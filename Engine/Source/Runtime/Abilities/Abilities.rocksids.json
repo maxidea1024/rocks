@@ -339,6 +339,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EffectDurationSet::incoming",
+      "id": "cb5a242dcf224e0aa858180f44085b71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectDurationSet::outgoing",
+      "id": "35b59ece9cf345cfb2ede50e7d28b065",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EffectModifier::attribute",
       "id": "fe60dcd4ff634904b07228f97c569632",
       "aliases": [],
@@ -502,6 +516,13 @@
       "kind": "type",
       "name": "rocks::EffectDurationPolicy",
       "id": "be660b8ab25f4308a53326d045f62951",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectDurationSet",
+      "id": "41650badb94a4d929f2644c22e1cfe13",
       "aliases": [],
       "retired": false
     },

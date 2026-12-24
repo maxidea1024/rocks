@@ -21,12 +21,14 @@ constexpr StringView EffectTagText =
 
 } // namespace
 
-EffectScene::EffectScene() noexcept
-    : memory(env.allocator), dictionary(env.allocator), assets(*env.source),
+EffectScene::EffectScene(const tags::TagDictionary* shared) noexcept
+    : memory(env.allocator), ownDictionary(env.allocator),
+      dictionary(shared != nullptr ? *shared : ownDictionary), assets(*env.source),
       access(assets.OwnerAccess()), packages(env.allocator) {
     StringBuilder<EffectReportBytes> report(env.allocator);
     if (!env.Ready() || !generated::AbilitiesTestFixtures::RegisterModuleTypes(env.modules) ||
-        !tags::tagstest::TryBuildFromText(env.allocator, EffectTagText, dictionary, report)) {
+        (shared == nullptr &&
+         !tags::tagstest::TryBuildFromText(env.allocator, EffectTagText, ownDictionary, report))) {
         platform::Fatal("The effect test scene could not be prepared");
     }
 }

@@ -1,6 +1,8 @@
 #include "AttributeAggregate.h"
 
+#include <Abilities/EffectModifierTemplate.h>
 #include <Core/Assert.h>
+#include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks::detail {
@@ -58,6 +60,17 @@ bool AttributeAggregate::Remove(uint64 id) noexcept {
     return index != IndexNone && entries_.TryRemoveAt(index).IsOk();
 }
 
+Result<void> AttributeAggregate::TryCopyFrom(const AttributeAggregate& other) noexcept {
+    Array<Entry> entries(entries_.GetAllocator());
+    if (auto copied = entries.TryAppend(other.entries_.View()); !copied) {
+        return copied;
+    }
+
+    entries_ = Move(entries);
+    nextId_ = other.nextId_;
+    return Result<void>::Success();
+}
+
 bool AttributeAggregate::Update(uint64 id, float magnitude, bool active) noexcept {
     ROCKS_ASSERT(platform::PlatformMath::IsFinite(magnitude));
     const usize index = IndexOf(id);
@@ -73,12 +86,13 @@ bool AttributeAggregate::Update(uint64 id, float magnitude, bool active) noexcep
     return changed;
 }
 
-usize AttributeAggregate::MostNegative(float base) const noexcept {
+template <class Counts>
+usize AttributeAggregate::MostNegative(float base, const Counts& counts) const noexcept {
     usize found = IndexNone;
     float lowest = 0.0f;
     for (usize index = 0; index < entries_.Size(); ++index) {
         const Contribution& contribution = entries_[index].contribution;
-        if (!contribution.active) {
+        if (!counts(contribution)) {
             continue;
         }
 
@@ -93,29 +107,55 @@ usize AttributeAggregate::MostNegative(float base) const noexcept {
     return found;
 }
 
-bool AttributeAggregate::IsSkipped(const Contribution& contribution, usize index, usize kept,
-                                   AttributeStackRule rule, float base) noexcept {
-    if (!contribution.active) {
-        return true;
+bool AttributeAggregate::Qualifies(const Contribution& contribution,
+                                   const AttributeQuery& query) noexcept {
+    if (contribution.modifier != nullptr &&
+        !(contribution.modifier->sourceTags.Matches(query.sourceTags) &&
+          contribution.modifier->targetTags.Matches(query.targetTags))) {
+        return false;
     }
 
-    return rule == AttributeStackRule::MostNegativeAndAllPositive && index != kept &&
-           ApplyAttributeOp(contribution.op, base, contribution.magnitude) < base;
+    // 효과가 주지 않은 변경은 태그가 없으므로 필터에 맞지 않는다.
+    const auto passes = [&](const tags::TagIdSet* filter,
+                            tags::TagIdSet EffectContributionSource::* owned) noexcept {
+        return filter == nullptr || filter->IsEmpty() ||
+               (contribution.source && ((*contribution.source).*owned).HasAll(*filter));
+    };
+    return passes(query.sourceFilter, &EffectContributionSource::sourceTags) &&
+           passes(query.targetFilter, &EffectContributionSource::targetTags);
 }
 
 AttributeAggregate::Evaluation
 AttributeAggregate::Evaluate(float base, AttributeStackRule rule) const noexcept {
+    return EvaluateWhere(
+        base, rule, ChannelCount - 1,
+        [](const Contribution& contribution) noexcept { return contribution.active; });
+}
+
+AttributeAggregate::Evaluation
+AttributeAggregate::Evaluate(float base, AttributeStackRule rule,
+                             const AttributeQuery& query) const noexcept {
+    return EvaluateWhere(base, rule, query.lastChannel,
+                         [&query](const Contribution& contribution) noexcept {
+                             return Qualifies(contribution, query);
+                         });
+}
+
+template <class Counts>
+AttributeAggregate::Evaluation
+AttributeAggregate::EvaluateWhere(float base, AttributeStackRule rule, uint8 lastChannel,
+                                  const Counts& counts) const noexcept {
     Evaluation result;
     uint32 used = 0;
     for (const Entry& entry : entries_) {
-        used |= entry.contribution.active ? 1u << entry.contribution.channel : 0u;
+        used |= 1u << entry.contribution.channel;
     }
 
-    const usize kept =
-        rule == AttributeStackRule::MostNegativeAndAllPositive ? MostNegative(base) : IndexNone;
+    const bool keepsOne = rule == AttributeStackRule::MostNegativeAndAllPositive;
+    const usize kept = keepsOne ? MostNegative(base, counts) : IndexNone;
     // 변경이 많아도 작은 몫을 잃지 않게 배정도로 모은다.
     double value = base;
-    for (uint8 channel = 0; channel < ChannelCount; ++channel) {
+    for (uint8 channel = 0; channel < ChannelCount && channel <= lastChannel; ++channel) {
         if ((used & (1u << channel)) == 0) {
             continue;
         }
@@ -128,8 +168,13 @@ AttributeAggregate::Evaluate(float base, AttributeStackRule rule) const noexcept
         const Contribution* replacement = nullptr;
         for (usize index = 0; index < entries_.Size(); ++index) {
             const Contribution& contribution = entries_[index].contribution;
-            if (contribution.channel != channel ||
-                IsSkipped(contribution, index, kept, rule, base)) {
+            if (contribution.channel != channel || !counts(contribution)) {
+                continue;
+            }
+
+            const bool lowers =
+                keepsOne && ApplyAttributeOp(contribution.op, base, contribution.magnitude) < base;
+            if (lowers && index != kept) {
                 continue;
             }
 

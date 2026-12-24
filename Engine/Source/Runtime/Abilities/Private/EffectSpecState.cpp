@@ -1,0 +1,374 @@
+#include "EffectSpecState.h"
+
+#include "AbilitySystemState.h"
+#include "AttributeTable.h"
+
+#include <Abilities/AbilitiesLog.h>
+#include <Abilities/AbilityEffectIssue.h>
+#include <Abilities/EffectDurationSet.generated.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <Platform/PlatformMath.h>
+
+namespace rocks::detail {
+
+namespace {
+
+// state에 있는 수치 key를 out에 잡는다. 없으면 잡지 못한 채로 둔다.
+Result<void> CaptureAttribute(AbilitySystemState& state, const AttributeKey& key, bool snapshot,
+                              CapturedAttribute& out, Allocator& allocator) noexcept {
+    const SharedPtr<AttributeNode> node = state.Attributes().Share(key);
+    return node ? out.Take(node, snapshot, allocator) : Result<void>::Success();
+}
+
+const AttributeKey& OutgoingDurationKey() noexcept {
+    static const AttributeKey key = AttributeKey::Of<EffectDurationSet>("outgoing");
+    return key;
+}
+
+const AttributeKey& IncomingDurationKey() noexcept {
+    static const AttributeKey key = AttributeKey::Of<EffectDurationSet>("incoming");
+    return key;
+}
+
+} // namespace
+
+EffectSpecState::EffectSpecState(SharedPtr<const AbilityTemplateSet> effects, uint32 index,
+                                 float newLevel, AbilityEffectContext&& newContext,
+                                 Allocator& allocator) noexcept
+    : level(newLevel), context(Move(newContext)), grantedTags(effects->Dictionary(), allocator),
+      allocator_(&allocator), effects_(Move(effects)), index_(index),
+      sourceTags_(effects_->Dictionary(), allocator),
+      targetTags_(effects_->Dictionary(), allocator), captured_(allocator),
+      callerValues_(allocator), modifiers_(allocator) {
+}
+
+Result<UniquePtr<EffectSpecState>> EffectSpecState::TryClone(Allocator& allocator) const noexcept {
+    using Cloned = Result<UniquePtr<EffectSpecState>>;
+    auto newContext = context.TryClone(allocator);
+    if (!newContext) {
+        return Cloned::Failure(newContext.Error());
+    }
+
+    auto made = UniquePtr<EffectSpecState>::TryMake(allocator, effects_, index_, level,
+                                                    Move(newContext.Value()), allocator);
+    if (!made) {
+        return made;
+    }
+
+    EffectSpecState& copy = *made.Value();
+    copy.stackCount = stackCount;
+    copy.fixedDuration = fixedDuration;
+    if (auto copied = copy.grantedTags.TryCopyFrom(grantedTags); !copied) {
+        return Cloned::Failure(copied.Error());
+    }
+
+    if (auto copied = copy.sourceTags_.TryCopyFrom(sourceTags_); !copied) {
+        return Cloned::Failure(copied.Error());
+    }
+
+    if (auto copied = copy.targetTags_.TryCopyFrom(targetTags_); !copied) {
+        return Cloned::Failure(copied.Error());
+    }
+
+    if (auto reserved = copy.captured_.TryReserve(captured_.Size()); !reserved) {
+        return Cloned::Failure(reserved.Error());
+    }
+
+    for (const CapturedAttribute& attribute : captured_) {
+        auto cloned = attribute.TryClone(allocator);
+        if (!cloned) {
+            return Cloned::Failure(cloned.Error());
+        }
+
+        (void)copy.captured_.TryPushBack(Move(cloned.Value()));
+    }
+
+    // 기간 수치는 늘 살아 있는 채로 잡으므로 베낄 변경이 없다.
+    auto outgoing = outgoingDuration_.TryClone(allocator);
+    auto incoming = incomingDuration_.TryClone(allocator);
+    if (!outgoing || !incoming) {
+        return Cloned::Failure(!outgoing ? outgoing.Error() : incoming.Error());
+    }
+
+    copy.outgoingDuration_ = Move(outgoing.Value());
+    copy.incomingDuration_ = Move(incoming.Value());
+    if (auto copied = copy.callerValues_.TryAppend(callerValues_.View()); !copied) {
+        return Cloned::Failure(copied.Error());
+    }
+
+    if (auto copied = copy.modifiers_.TryAppend(modifiers_.View()); !copied) {
+        return Cloned::Failure(copied.Error());
+    }
+
+    return made;
+}
+
+// --- 잡기 ---
+
+Result<void> EffectSpecState::CaptureSide(AbilitySystemState& state,
+                                          AttributeCaptureSide side) noexcept {
+    const Array<AttributeCapture>& captures = Effect().captures;
+    if (auto resized = captured_.TryResize(captures.Size()); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < captures.Size(); ++index) {
+        const AttributeCapture& capture = captures[index];
+        if (capture.side != side) {
+            continue;
+        }
+
+        if (auto captured = CaptureAttribute(state, capture.attribute, capture.snapshot,
+                                             captured_[index], *allocator_);
+            !captured) {
+            return captured;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EffectSpecState::CaptureSource(AbilitySystemState& source) noexcept {
+    if (const TagCountMap* const tags = source.Tags(); tags != nullptr) {
+        if (auto copied = sourceTags_.TryCopyFrom(tags->Owned()); !copied) {
+            return copied;
+        }
+    }
+
+    if (auto captured =
+            CaptureAttribute(source, OutgoingDurationKey(), false, outgoingDuration_, *allocator_);
+        !captured) {
+        return captured;
+    }
+
+    return CaptureSide(source, AttributeCaptureSide::Source);
+}
+
+Result<void> EffectSpecState::CaptureTargetTags(const AbilitySystemState& target) noexcept {
+    const TagCountMap* const tags = target.Tags();
+    if (tags == nullptr) {
+        targetTags_.Clear();
+        return Result<void>::Success();
+    }
+
+    return targetTags_.TryCopyFrom(tags->Owned());
+}
+
+Result<void> EffectSpecState::CaptureTarget(AbilitySystemState& target) noexcept {
+    if (auto captured = CaptureTargetTags(target); !captured) {
+        return captured;
+    }
+
+    if (auto captured =
+            CaptureAttribute(target, IncomingDurationKey(), false, incomingDuration_, *allocator_);
+        !captured) {
+        return captured;
+    }
+
+    return CaptureSide(target, AttributeCaptureSide::Target);
+}
+
+// --- 셈 ---
+
+const char* EffectSpecState::DescribeProblem(MagnitudeProblem problem) noexcept {
+    switch (problem) {
+    case MagnitudeProblem::None:
+        return "no problem";
+    case MagnitudeProblem::MissingAttribute:
+        return "the attribute it reads does not exist";
+    case MagnitudeProblem::MissingCallerValue:
+        return "the caller did not set its value";
+    case MagnitudeProblem::NotFinite:
+        return "the result is not finite";
+    }
+
+    return "unknown problem";
+}
+
+EffectSpecState::MagnitudeProblem
+EffectSpecState::EvaluateAttribute(const AttributeMagnitudeTemplate& magnitude,
+                                   float& out) const noexcept {
+    if (magnitude.capture >= captured_.Size() || captured_[magnitude.capture].IsMissing()) {
+        return MagnitudeProblem::MissingAttribute;
+    }
+
+    AttributeQuery query{sourceTags_, targetTags_, &magnitude.sourceTags, &magnitude.targetTags};
+    if (magnitude.value == AttributeCaptureValue::UpToChannel) {
+        query.lastChannel = magnitude.channel;
+    }
+
+    float value = captured_[magnitude.capture].Read(magnitude.value, query);
+    if (magnitude.curve) {
+        value = magnitude.curve->Evaluate(value);
+    }
+
+    out = magnitude.coefficient.At(level) * (value + magnitude.preAdd.At(level)) +
+          magnitude.postAdd.At(level);
+    return MagnitudeProblem::None;
+}
+
+EffectSpecState::MagnitudeProblem
+EffectSpecState::EvaluateCaller(const CallerMagnitudeTemplate& magnitude,
+                                float& out) const noexcept {
+    if (const float* const given = FindCallerValue(magnitude.tag, magnitude.name)) {
+        out = *given;
+        return MagnitudeProblem::None;
+    }
+
+    out = magnitude.fallback;
+    return magnitude.optional ? MagnitudeProblem::None : MagnitudeProblem::MissingCallerValue;
+}
+
+EffectSpecState::MagnitudeProblem
+EffectSpecState::Evaluate(const EffectMagnitudeTemplate& magnitude, float& out) const noexcept {
+    MagnitudeProblem problem = MagnitudeProblem::None;
+    if (const auto* const leveled = magnitude.TryGet<LeveledMagnitudeTemplate>()) {
+        out = leveled->magnitude.At(level);
+    } else if (const auto* const attribute = magnitude.TryGet<AttributeMagnitudeTemplate>()) {
+        problem = EvaluateAttribute(*attribute, out);
+    } else {
+        problem = EvaluateCaller(magnitude.Get<CallerMagnitudeTemplate>(), out);
+    }
+
+    const bool usable = problem != MagnitudeProblem::None || math::IsFinite(out);
+    return usable ? problem : MagnitudeProblem::NotFinite;
+}
+
+Result<void> EffectSpecState::CalculateModifiers(const AbilitySystemState& target) noexcept {
+    const Array<EffectModifierTemplate>& modifiers = Effect().modifiers;
+    Array<ModifierValue> values(*allocator_);
+    if (auto resized = values.TryResize(modifiers.Size()); !resized) {
+        return resized;
+    }
+
+    bool failed = false;
+    for (usize index = 0; index < modifiers.Size(); ++index) {
+        ModifierValue& value = values[index];
+        value.hasAttribute = target.Attributes().Find(modifiers[index].attribute) != nullptr;
+        const MagnitudeProblem problem = Evaluate(modifiers[index].magnitude, value.magnitude);
+        value.known = problem == MagnitudeProblem::None;
+        if (value.known) {
+            continue;
+        }
+
+        value.magnitude = 0.0f;
+        if (value.hasAttribute) {
+            failed = true;
+            Log::Error(LogAbilities,
+                       "Ability Effect ({Asset}) has no magnitude for modifier {Item}: {Problem}",
+                       Effect().name, index, DescribeProblem(problem));
+        }
+    }
+
+    if (failed) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    modifiers_ = Move(values);
+    return Result<void>::Success();
+}
+
+float EffectSpecState::DurationScale(const CapturedAttribute& attribute) const noexcept {
+    return attribute.IsMissing() ? 1.0f : attribute.Read(AttributeCaptureValue::Current, Query());
+}
+
+Result<float> EffectSpecState::CheckSeconds(const char* part, float seconds) const noexcept {
+    // NaN도 여기서 걸린다.
+    if (seconds >= AbilityMinimumSeconds && math::IsFinite(seconds)) {
+        return Result<float>::Success(seconds);
+    }
+
+    Log::Error(LogAbilities,
+               "Ability Effect ({Asset}) has a {Part} of {Seconds} s. It must be at least one "
+               "millisecond",
+               Effect().name, part, seconds);
+    return Result<float>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<float> EffectSpecState::CalculateDuration() const noexcept {
+    if (fixedDuration.HasValue()) {
+        return CheckSeconds("duration", fixedDuration.Value());
+    }
+
+    const AbilityEffectTemplate& effect = Effect();
+    float seconds = 0.0f;
+    MagnitudeProblem problem = Evaluate(effect.duration.Value(), seconds);
+    float limit = seconds;
+    if (problem == MagnitudeProblem::None && effect.maxDuration.HasValue()) {
+        problem = Evaluate(effect.maxDuration.Value(), limit);
+    }
+
+    if (problem != MagnitudeProblem::None) {
+        Log::Error(LogAbilities, "Ability Effect ({Asset}) has no duration: {Problem}", effect.name,
+                   DescribeProblem(problem));
+        return Result<float>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    seconds *= DurationScale(outgoingDuration_) * DurationScale(incomingDuration_);
+    if (effect.maxDuration.HasValue() && seconds > limit) {
+        seconds = limit;
+    }
+
+    return CheckSeconds("duration", seconds);
+}
+
+Result<float> EffectSpecState::CalculatePeriod() const noexcept {
+    return Effect().HasPeriod() ? CheckSeconds("period", Effect().period.At(level))
+                                : Result<float>::Success(0.0f);
+}
+
+float EffectSpecState::StackedMagnitude(usize modifier, uint32 stacks) const noexcept {
+    const float magnitude = modifiers_[modifier].magnitude;
+    if (!Effect().scaleByStacks) {
+        return magnitude;
+    }
+
+    const float count = static_cast<float>(stacks);
+    switch (Effect().modifiers[modifier].op) {
+    case AttributeOp::Add:
+    case AttributeOp::AddFinal:
+        return magnitude * count;
+    case AttributeOp::Multiply:
+    case AttributeOp::Divide:
+        // 늘어난 몫에만 곱한다. 1.1을 세 번 쌓으면 1.3이다.
+        return 1.0f + (magnitude - 1.0f) * count;
+    case AttributeOp::MultiplyCompound:
+        return platform::PlatformMath::Pow(magnitude, count);
+    case AttributeOp::Override:
+        return magnitude;
+    }
+
+    return magnitude;
+}
+
+// --- 칸 ---
+
+const float* EffectSpecState::FindCallerValue(tags::TagId tag, Name name) const noexcept {
+    for (const CallerValue& value : callerValues_) {
+        if (tag.IsValid() ? value.tag == tag : !value.tag.IsValid() && value.name == name) {
+            return &value.value;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> EffectSpecState::SetCallerValue(tags::TagId tag, Name name, float value) noexcept {
+    for (CallerValue& known : callerValues_) {
+        if (known.tag == tag && known.name == name) {
+            known.value = value;
+            return Result<void>::Success();
+        }
+    }
+
+    return callerValues_.TryPushBack(CallerValue{tag, name, value});
+}
+
+Result<void> EffectSpecState::AddAssetTag(tags::TagId tag) noexcept {
+    auto added = sourceTags_.TryAdd(tag);
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+} // namespace rocks::detail

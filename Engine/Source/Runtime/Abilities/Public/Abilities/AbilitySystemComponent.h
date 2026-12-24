@@ -1,5 +1,8 @@
 #pragma once
 
+#include <Abilities/AbilityEffectContext.h>
+#include <Abilities/AbilityEffectSpec.h>
+#include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/AbilityWatchHandle.h>
 #include <Abilities/AttributeChange.h>
 #include <Abilities/AttributeKey.h>
@@ -152,6 +155,29 @@ public:
     // 없으면 Unsupported, 할당 실패.
     Result<AbilityWatchHandle> WatchTag(tags::TagId tag, TagWatchKind kind,
                                         TagWatcher&& function) noexcept;
+
+    // --- 효과 ---
+
+    // 이 컴포넌트가 효과를 쓸 때의 문맥이다(UE MakeEffectContext). instigator는 능력을 가진
+    // Actor, causer는 몸 Actor다.
+    AbilityEffectContext MakeEffectContext() const noexcept;
+
+    // effects의 effect번째 효과를 쓸 값을 만든다(UE MakeOutgoingSpec). 이 컴포넌트의 태그와
+    // snapshot인 수치를 지금 잡는다. 오류: 등록되기 전이면 NotReady, effects가 null이거나 없는
+    // 번호이거나 유한하지 않은 레벨이거나 World와 다른 태그 사전으로 만든 사본이면
+    // InvalidArgument, 할당 실패.
+    //
+    // 사용 예:
+    //   auto spec = abilities.MakeEffectSpec(burn, AbilityTemplateSet::Root, 3.0f);
+    Result<AbilityEffectSpec> MakeEffectSpec(const SharedPtr<const AbilityTemplateSet>& effects,
+                                             uint32 effect, float level) noexcept {
+        return MakeEffectSpec(effects, effect, level, MakeEffectContext());
+    }
+
+    // 문맥을 고쳐 넘긴다. 예: causer를 화살로 바꾼다.
+    Result<AbilityEffectSpec> MakeEffectSpec(const SharedPtr<const AbilityTemplateSet>& effects,
+                                             uint32 effect, float level,
+                                             AbilityEffectContext&& context) noexcept;
 
     // --- IAbilitySystemOwner ---
 

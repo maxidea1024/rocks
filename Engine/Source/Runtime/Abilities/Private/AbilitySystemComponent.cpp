@@ -1,10 +1,13 @@
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
+#include "EffectSpecAccess.h"
+#include "EffectSpecState.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilitySystemComponent.generated.h>
 #include <Abilities/AttributeSet.generated.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -220,6 +223,48 @@ Result<AbilityWatchHandle> AbilitySystemComponent::WatchTag(tags::TagId tag, Tag
     }
 
     return state_->TagWatches().Add(detail::TagWatchKey{tag, kind}, Move(function));
+}
+
+// --- 효과 ---
+
+AbilityEffectContext AbilitySystemComponent::MakeEffectContext() const noexcept {
+    AbilityEffectContext context;
+    context.instigator = OwnerActor();
+    context.causer = AvatarActor();
+    context.sourceComponent = Handle();
+    return context;
+}
+
+Result<AbilityEffectSpec>
+AbilitySystemComponent::MakeEffectSpec(const SharedPtr<const AbilityTemplateSet>& effects,
+                                       uint32 effect, float level,
+                                       AbilityEffectContext&& context) noexcept {
+    using Made = Result<AbilityEffectSpec>;
+    if (!state_) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    if (!effects || effect >= effects->Effects().Size() || !math::IsFinite(level)) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 태그의 번호는 사전마다 다르다.
+    const detail::TagCountMap* const tags = state_->Tags();
+    if (tags != nullptr && &tags->Dictionary() != &effects->Dictionary()) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto spec = UniquePtr<detail::EffectSpecState>::TryMake(*allocator_, effects, effect, level,
+                                                            Move(context), *allocator_);
+    if (!spec) {
+        return Made::Failure(spec.Error());
+    }
+
+    if (auto captured = spec.Value()->CaptureSource(*state_); !captured) {
+        return Made::Failure(captured.Error());
+    }
+
+    return Made::Success(detail::EffectSpecAccess::Make(Move(spec.Value()), *allocator_));
 }
 
 } // namespace rocks

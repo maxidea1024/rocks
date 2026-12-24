@@ -59,7 +59,7 @@ AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
 붙이는 순서는 이렇다.
 
 1. 대상 태그와 수치를 잡고 크기를 셈한다. 실패하면 거절이다. 붙은 것이 없다.
-2. 기간을 셈한다. 대상의 `IncomingDuration`과 원본의 `OutgoingDuration` 수치가 있으면 곱한다. 두 수치는 `EffectDurationSet`에 있다. UE는 컴포넌트 자신에 숨은 수치 둘을 둔다. 묶음으로 두면 필요한 게임만 붙이고 화면과 저장도 다른 수치와 같다. 0 이하면 거절이다(ABD9).
+2. 기간을 셈한다. 대상의 `IncomingDuration`과 원본의 `OutgoingDuration` 수치가 있으면 곱한다. 두 수치는 `EffectDurationSet`에 있다. UE는 컴포넌트 자신에 숨은 수치 둘을 둔다. 묶음으로 두면 필요한 게임만 붙이고 화면과 저장도 다른 수치와 같다. 두 수치도 효과가 잡은 수치처럼 읽으므로 변경의 태그 조건이 듣는다. "기절의 기간만 30% 준다"가 된다. 그 뒤에 최대 기간으로 자른다. 1ms보다 짧으면 거절이다(ABD9).
 3. 칸에 넣고 억제된 상태로 시작한다. `serial`을 준다.
 4. `ongoing` 태그 조건이 맞으면 억제를 푼다. 그때 변경을 합산에 넣고(주기 효과의 변경은 넣지 않는다 — 실행 때 바탕값을 바꾼다), 태그와 능력 막기를 걸고, 연출 신호를 켠다.
 
