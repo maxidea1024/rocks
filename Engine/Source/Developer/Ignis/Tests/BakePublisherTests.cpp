@@ -156,10 +156,22 @@ void CheckMain(AssetService& service, AssetId id, const PublishBake& bake) noexc
     }
 
     CheckHeader(*data, bake, MainIndex);
-    CHECK(data->instances.Size() == 3);
+    CHECK(data->instances.Size() == 4);
     CheckInstance(*data, bake, 0, 0, 0b0101);
     CheckInstance(*data, bake, 1, 1, 0);
     CheckInstance(*data, bake, 2, NoLightmapAtlas, 0);
+    // 가리기만 한 물체는 정체와 지문만 남는다.
+    const LightmapInstanceEntry* occluder =
+        data->FindInstance(PublishBake::InstanceKey(PublishBake::OccluderIndex), 0);
+    CHECK(occluder != nullptr);
+    if (occluder != nullptr) {
+        CHECK(occluder->atlas == NoLightmapAtlas && occluder->shadowChannelMask == 0);
+        CHECK(occluder->inputFingerprint == bake.Value(900 + PublishBake::OccluderIndex));
+        CHECK((BakeInstanceOwner{occluder->owner, occluder->ownerIsPlacement} ==
+               PublishBake::OwnerOf(PublishBake::OccluderIndex)));
+        CHECK(occluder->relevantStaticLights.IsEmpty() && occluder->irrelevantLights.IsEmpty());
+    }
+
     CHECK(data->lights.Size() == 2);
     const LightBakeLightEntry* fixed = data->FindLight(PublishBake::LightKey(0));
     const LightBakeLightEntry* stationary = data->FindLight(PublishBake::LightKey(1));

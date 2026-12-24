@@ -65,9 +65,9 @@ public:
     // 마지막 Prepare가 몫을 쓰기 시작한 스트리밍 셀인가다.
     bool IsReadyCell(ObjectHandle level) const noexcept;
 
-    // component의 라이트맵이다. 유효한 결과가 없거나 준비 전이면 atlas가 null이다. lod는 읽을
-    // 라이트맵의 LOD 번호(MeshRenderInfo::lightmapLod)이고, texCoordIndex는 메시의 라이트맵 UV
-    // 채널이다.
+    // component의 구운 조명이다. 유효한 결과가 없거나 준비 전이면 빈 값이다. 라이트맵 없이 빛을
+    // 가리기만 한 물체는 isBaked만 참이고 atlas가 null이다. lod는 읽을 라이트맵의 LOD
+    // 번호(MeshRenderInfo::lightmapLod)이고, texCoordIndex는 메시의 라이트맵 UV 채널이다.
     RenderSceneInstanceLighting FindInstance(World& world, ObjectHandle component, uint32 lod,
                                              uint32 texCoordIndex) const noexcept;
 

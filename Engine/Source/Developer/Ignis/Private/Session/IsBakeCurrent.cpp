@@ -2,6 +2,7 @@
 
 #include "../Fingerprint/BakeFingerprints.h"
 #include "../IgnisAllocator.h"
+#include "../Lightmap/FindPublishLevel.h"
 #include "../OpenPackages.h"
 #include "../Publish/PublishTarget.h"
 
@@ -42,7 +43,30 @@ bool HasSameOwners(const LevelLightingData& data, const BakeExtractResult& extra
     return true;
 }
 
-bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extracted,
+// 게시할 항목이 모두 있는지다. 라이트맵 없는 가림 물체의 항목(9.6절)을 쓰기 전에 구운 자료에는
+// 그 항목이 없고, 지문으로는 알 수 없다. 두 표 모두 (key, lod) 순이다.
+bool HasEveryInstance(const LevelLightingData& data, const BakeExtractResult& extracted,
+                      uint32 level) noexcept {
+    const Array<BakeInstance>& instances = extracted.scene.instances;
+    usize at = 0;
+    for (usize number = 0; number < instances.Size(); ++number) {
+        if (extracted.instanceFingerprints[number] == 0 ||
+            bake_publish::FindPublishLevel(extracted, extracted.instanceLevels[number]) != level) {
+            continue;
+        }
+
+        if (at == data.instances.Size() || !(data.instances[at].key == instances[number].key) ||
+            data.instances[at].lod != instances[number].lod) {
+            return false;
+        }
+
+        ++at;
+    }
+
+    return at == data.instances.Size();
+}
+
+bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extracted, uint32 level,
                    StringView workerVersion, bool isStreaming) noexcept {
     if (!data.Validate()) {
         return false;
@@ -57,6 +81,7 @@ bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extra
            data.bakeFingerprint == extracted.bakeFingerprint &&
            data.backendVersion.View() == workerVersion &&
            data.bakedSettings == LightBakeWorldSettingsFrom(extracted.scene.settings) &&
+           HasEveryInstance(data, extracted, level) &&
            (!isStreaming || HasSameOwners(data, extracted));
 }
 
@@ -106,7 +131,7 @@ Result<bool> IsLevelCurrent(EditorPackageSet& packages, const BakeExtractResult&
     }
 
     return TestData(packages, target.data, false, [&](const LevelLightingData& data) noexcept {
-        return IsDataCurrent(data, extracted, workerVersion, isStreaming);
+        return IsDataCurrent(data, extracted, level, workerVersion, isStreaming);
     });
 }
 

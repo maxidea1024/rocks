@@ -156,6 +156,18 @@ void LocalBias(const RenderLightDesc& light, const ShadowSettings& settings,
     out.maxSlopeBias = settings.maxSlopeScaleDepthBias;
 }
 
+// 물체별 그림자를 누가 받는가다(셰이더 ObjectShadowWeight — 0 모두, 1 자기만, 2 구운 mask가 없는
+// 화소만).
+float ObjectReceiverCode(const ShadowViewSetup& setup) noexcept {
+    constexpr float SelfOnly = 1.0f;
+    constexpr float Preshadow = 2.0f;
+    if (setup.casters == ShadowCasterSet::Baked) {
+        return Preshadow;
+    }
+
+    return setup.selfShadowOnly ? SelfOnly : 0.0f;
+}
+
 } // namespace
 
 double CsmSplitDistance(double nearPlane, double distance, double exponent, uint32 cascadeCount,
@@ -448,7 +460,8 @@ LocalShadowResolution ComputeLocalShadowResolution(double unclampedResolution,
 }
 
 LocalShadowResolution ComputeObjectShadowResolution(double screenRadius, float resolutionScale,
-                                                    const ShadowSettings& settings) noexcept {
+                                                    const ShadowSettings& settings,
+                                                    float factor) noexcept {
     const double unclamped = screenRadius * settings.texelsPerPixel;
     // fade와 안쪽 0 판정은 local 그림자와 같은 식이다.
     LocalShadowResolution result =
@@ -463,7 +476,8 @@ LocalShadowResolution ComputeObjectShadowResolution(double screenRadius, float r
     const double clamped = ClampShadowResolution(unclamped, resolutionScale, maxInner);
     const uint32 desired =
         MaxU(static_cast<uint32>(clamped), MinU(settings.minResolution, maxInner));
-    const uint32 log = CeilLogTwo(MaxU(desired, 1u));
+    const uint32 scaled = static_cast<uint32>(static_cast<double>(desired) * factor);
+    const uint32 log = CeilLogTwo(MaxU(scaled, 1u));
     result.innerResolution = MinU(log > 0 ? (1u << (log - 1)) : 1u, maxInner);
     return result;
 }
@@ -488,6 +502,14 @@ ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light, uint32 lightRow, 
     setup.fadeAlpha = resolution.fadeAlpha;
     ObjectBias(light, settings, setup);
     return setup;
+}
+
+bool NeedsPreshadow(const RenderView& view, const ShadowDistanceFade& fade, const Vec3d& center,
+                    double radius) noexcept {
+    // UE는 CSM이 사라지기 시작하는 거리보다 이만큼 안쪽부터 만든다(ShadowSetup.cpp:3605–3612).
+    constexpr double Margin = 200.0;
+    const double fadeStart = fade.scale > 0.0 ? -fade.offset / fade.scale : 0.0;
+    return (center - view.cameraLocation).Length() > fadeStart - Margin - radius;
 }
 
 ObjectShadowFade ComputeObjectShadowFade(double radius, const ShadowSettings& settings) noexcept {
@@ -741,7 +763,7 @@ void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& lig
         const ObjectShadowFade fade = ComputeObjectShadowFade(setup.halfWidth, settings);
         out[7] = shader::ShaderFloat4{static_cast<float>(fade.start),
                                       static_cast<float>(fade.inverseLength),
-                                      setup.selfShadowOnly ? 1.0f : 0.0f, setup.fadeAlpha};
+                                      ObjectReceiverCode(setup), setup.fadeAlpha};
     } else if (!cascade) {
         const bool point = setup.kind == ShadowViewKind::PointFace;
         out[7] = shader::ShaderFloat4{
@@ -947,14 +969,18 @@ ShadowCacheMode ChooseShadowCacheMode(const ShadowCacheQuery& query) noexcept {
     return query.withinBudget ? ShadowCacheMode::Refresh : ShadowCacheMode::Uncached;
 }
 
-bool SameShadowCacheProjection(const ShadowViewSetup& a, const ShadowViewSetup& b) noexcept {
+bool SameShadowCacheKey(const ShadowViewSetup& a, const ShadowViewSetup& b) noexcept {
     return a.kind == b.kind && a.lightRow == b.lightRow && a.viewIndex == b.viewIndex &&
-           a.index == b.index && a.origin == b.origin && a.axisX == b.axisX && a.axisY == b.axisY &&
-           a.axisZ == b.axisZ && a.cotHalfFov == b.cotHalfFov && a.nearZ == b.nearZ &&
-           a.farZ == b.farZ && a.halfWidth == b.halfWidth && a.depthRange == b.depthRange &&
-           a.innerResolution == b.innerResolution && a.tileResolution == b.tileResolution &&
-           a.depthBias == b.depthBias && a.slopeBias == b.slopeBias &&
-           a.maxSlopeBias == b.maxSlopeBias;
+           a.index == b.index && a.casters == b.casters;
+}
+
+bool SameShadowCacheProjection(const ShadowViewSetup& a, const ShadowViewSetup& b) noexcept {
+    return SameShadowCacheKey(a, b) && a.origin == b.origin && a.axisX == b.axisX &&
+           a.axisY == b.axisY && a.axisZ == b.axisZ && a.cotHalfFov == b.cotHalfFov &&
+           a.nearZ == b.nearZ && a.farZ == b.farZ && a.halfWidth == b.halfWidth &&
+           a.depthRange == b.depthRange && a.innerResolution == b.innerResolution &&
+           a.tileResolution == b.tileResolution && a.depthBias == b.depthBias &&
+           a.slopeBias == b.slopeBias && a.maxSlopeBias == b.maxSlopeBias;
 }
 
 bool ShadowCacheProjectionCompatible(const ShadowViewSetup& cached,
@@ -964,10 +990,9 @@ bool ShadowCacheProjectionCompatible(const ShadowViewSetup& cached,
     }
 
     // UE bIsValidCachedViewDependentWholeSceneShadow(ShadowSetup.cpp:4004–4008).
-    return cached.kind == current.kind && cached.lightRow == current.lightRow &&
-           cached.viewIndex == current.viewIndex && cached.index == current.index &&
-           cached.axisX == current.axisX && cached.axisY == current.axisY &&
-           cached.axisZ == current.axisZ && cached.halfWidth == current.halfWidth;
+    return SameShadowCacheKey(cached, current) && cached.axisX == current.axisX &&
+           cached.axisY == current.axisY && cached.axisZ == current.axisZ &&
+           cached.halfWidth == current.halfWidth;
 }
 
 } // namespace rocks::render

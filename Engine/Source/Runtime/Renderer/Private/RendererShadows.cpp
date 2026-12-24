@@ -1,3 +1,6 @@
+#include "ShadowCandidate.h"
+
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/Renderer.h>
@@ -43,25 +46,13 @@ bool HasDynamicShadow(const RenderLightDesc& light, const ShadowSettings& settin
     return false;
 }
 
-// 화면 반지름으로 고르는 그림자 후보(local 광원 행 또는 물체 행)다.
-struct ShadowCandidate {
-    uint32 row = 0;
-    double screenRadius = 0.0;
+// 그림자 후보인 local 광원이다.
+struct LocalShadowCandidate {
+    ShadowCandidate candidate;
+    // 구운 mask를 읽는 view와 읽지 않는 view가 쓰는가다.
+    bool hasMaskedView = false;
+    bool hasPlainView = false;
 };
-
-// 화면 반지름 큰 것부터, 같으면 행 순으로 놓는다.
-void SortShadowCandidates(Array<ShadowCandidate>& candidates) noexcept {
-    candidates.Sort([](const ShadowCandidate& left, const ShadowCandidate& right) noexcept {
-        return left.screenRadius != right.screenRadius ? left.screenRadius > right.screenRadius
-                                                       : left.row < right.row;
-    });
-}
-
-// 물체별 그림자를 드리우는 인스턴스인가다(53.3절 — UE bCastInsetShadow·bSelfShadowOnly).
-bool CastsObjectShadow(uint32 flags) noexcept {
-    return (flags & RenderInstanceCastShadow) != 0 &&
-           (flags & (RenderInstanceCastInsetShadow | RenderInstanceSelfShadowOnly)) != 0;
-}
 
 // 이 종류의 그림자 view가 받지 않는 시전 인스턴스 플래그다(53.3절). cascade는 물체별 그림자를
 // 드리우는 물체를, 나머지 장면 그림자는 자기 전용만 뺀다.
@@ -95,6 +86,44 @@ bool ShadowCasterInDrawDistance(const Vec3d& origin, const DrawDistanceRange& ra
     return false;
 }
 
+Result<void> Renderer::PushShadowView(ShadowViewSetup setup, usize firstView) noexcept {
+    // 묶음은 다 만든 뒤에 목록에 넣으므로 지금 수가 만들고 있는 묶음의 번호다.
+    setup.group = static_cast<uint32>(shadows_.groups.Size());
+    const bool ownView =
+        setup.kind == ShadowViewKind::Cascade || setup.kind == ShadowViewKind::VoxelSun;
+    setup.contextView = ownView ? setup.viewIndex : static_cast<uint32>(firstView);
+    return shadows_.views.TryPushBack(setup);
+}
+
+Result<void> Renderer::AddLocalShadow(const RenderLightDesc& light, uint32 lightRow,
+                                      const LocalShadowResolution& resolution, usize firstView,
+                                      bool isSplit, bool needsBaked) noexcept {
+    const bool isSpot = light.kind == RenderLightKind::Spot;
+    const uint32 faces = isSpot ? 1u : ShadowPointFaceCount;
+    const UnbuiltCasterRule unbuilt =
+        ResolveLightShadowRule(light, shadowSettings_.unbuilt, true).unbuiltCasters;
+    const uint32 passes = isSplit && needsBaked ? 2u : 1u;
+    for (uint32 pass = 0; pass < passes; ++pass) {
+        for (uint32 face = 0; face < faces; ++face) {
+            ShadowViewSetup setup =
+                isSpot ? MakeSpotShadow(light, lightRow, resolution.innerResolution,
+                                        resolution.fadeAlpha, shadowSettings_)
+                       : MakePointFaceShadow(light, lightRow, face, resolution.innerResolution,
+                                             resolution.fadeAlpha, shadowSettings_);
+            setup.unbuiltCasters = unbuilt;
+            if (isSplit) {
+                setup.casters = pass == 0 ? ShadowCasterSet::Unbaked : ShadowCasterSet::Baked;
+            }
+
+            if (auto pushed = PushShadowView(setup, firstView); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView, usize viewCount,
                                       const uint32* directionalRow) noexcept {
     const RenderLightTable& lights = scene.Lights();
@@ -105,145 +134,108 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
     group.firstView = static_cast<uint32>(firstView);
     group.viewCount = static_cast<uint32>(viewCount);
     group.firstShadow = static_cast<uint32>(shadows_.views.Size());
-    const auto push = [&](ShadowViewSetup setup) noexcept -> Result<void> {
-        setup.group = groupIndex;
-        const bool ownView =
-            setup.kind == ShadowViewKind::Cascade || setup.kind == ShadowViewKind::VoxelSun;
-        setup.contextView = ownView ? setup.viewIndex : static_cast<uint32>(firstView);
-        return shadows_.views.TryPushBack(setup);
-    };
-
     // view별 CSM(26.3절 — view 순서, 가까운 단 먼저).
     for (usize viewIndex = firstView; directionalRow != nullptr && viewIndex < endView;
          ++viewIndex) {
-        const RenderLightDesc sun =
-            ShadowedLight(lights.Desc(*directionalRow), shadowSettings_, views[viewIndex]);
+        const RenderLightDesc& light = lights.Desc(*directionalRow);
+        const LightShadowRule rule = ResolveLightShadowRule(light, shadowSettings_.unbuilt,
+                                                            views[viewIndex].readsStaticShadows);
+        if (!rule.isDynamic) {
+            continue;
+        }
+
+        const RenderLightDesc sun = ApplyLightShadowRule(light, rule);
         CsmCascade cascades[MaxShadowCascades];
         const uint32 count =
             ComputeCsmCascades(views[viewIndex].view, sun, shadowSettings_, cascades);
         for (uint32 cascade = 0; cascade < count; ++cascade) {
-            if (auto pushed =
-                    push(MakeCascadeShadow(sun, *directionalRow, static_cast<uint32>(viewIndex),
-                                           cascade, cascades[cascade], shadowSettings_));
-                !pushed) {
+            ShadowViewSetup setup =
+                MakeCascadeShadow(sun, *directionalRow, static_cast<uint32>(viewIndex), cascade,
+                                  cascades[cascade], shadowSettings_);
+            setup.unbuiltCasters = rule.unbuiltCasters;
+            setup.forMaskedViews = rule.usesMask;
+            if (auto pushed = PushShadowView(setup, firstView); !pushed) {
                 return pushed;
             }
         }
     }
 
-    // directional 물체별 그림자(53.3절 — inset·자기 전용): 화면에서 큰 것부터 상한까지다.
     if (directionalRow != nullptr && shadowSettings_.perObject && viewCount > 0) {
-        const RenderLightDesc& sun = lights.Desc(*directionalRow);
-        Array<ShadowCandidate> objects(*allocator_);
-        for (uint32 row = 0; row < scene.RowCount(); ++row) {
-            if (!scene.IsRowAlive(row) || !CastsObjectShadow(scene.Flags(row))) {
-                continue;
-            }
-
-            const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
-            if (!ShadowCasterInDrawDistance(bounds.origin, scene.DrawDistance(row),
-                                            views.Slice(firstView, viewCount))) {
-                continue;
-            }
-
-            double radius = 0.0;
-            for (usize viewIndex = firstView; viewIndex < endView; ++viewIndex) {
-                radius = math::Max(radius, TranslucentShadowScreenRadius(views[viewIndex].view,
-                                                                         bounds.origin,
-                                                                         bounds.sphereRadius));
-            }
-
-            if (auto pushed = objects.TryPushBack(ShadowCandidate{row, radius}); !pushed) {
-                return pushed;
-            }
-        }
-
-        SortShadowCandidates(objects);
-        uint32 made = 0;
-        for (const ShadowCandidate& object : objects) {
-            const LocalShadowResolution resolution = ComputeObjectShadowResolution(
-                object.screenRadius, sun.shadowResolutionScale, shadowSettings_);
-            if (resolution.innerResolution == 0) {
-                continue;
-            }
-
-            if (made >= shadowSettings_.maxObjects) {
-                shadows_.droppedObjects += groupIndex == 0 ? 1u : 0u;
-                continue;
-            }
-
-            const BoxSphereBounds<double>& bounds = scene.WorldBounds(object.row);
-            const bool selfOnly = (scene.Flags(object.row) & RenderInstanceSelfShadowOnly) != 0;
-            if (auto pushed = push(MakeObjectShadow(sun, *directionalRow, made++, object.row,
-                                                    bounds.origin, bounds.sphereRadius, resolution,
-                                                    selfOnly, shadowSettings_));
-                !pushed) {
-                return pushed;
-            }
+        if (auto added = AddObjectShadows(scene, firstView, viewCount, *directionalRow); !added) {
+            return added;
         }
     }
 
     // local은 묶음의 view들 가운데 가장 큰 화면 반지름이다(UE ShadowSetup.cpp:4300–4344). view
     // light grid에 실린 local(localCount까지)만 후보다 — 잘린 광원은 그림자 데이터를 읽지
     // 않는다(26.7절).
-    Array<ShadowCandidate> locals(*allocator_);
+    Array<LocalShadowCandidate> locals(*allocator_);
     for (usize viewIndex = firstView; viewIndex < endView; ++viewIndex) {
         const RenderViewResult& view = views[viewIndex];
         for (uint32 index = 0; index < view.lightGrid.localCount; ++index) {
             const uint32 row = view.lights.local[index];
             const RenderLightDesc& desc = lights.Desc(row);
-            if (!ResolveLightShadowRule(desc, shadowSettings_.unbuilt, view.readsStaticShadows)
-                     .isDynamic) {
+            const LightShadowRule rule =
+                ResolveLightShadowRule(desc, shadowSettings_.unbuilt, view.readsStaticShadows);
+            if (!rule.isDynamic) {
                 continue;
             }
 
             const double radius = LocalLightScreenRadius(view.view, desc);
-            bool found = false;
-            for (ShadowCandidate& candidate : locals) {
-                if (candidate.row == row) {
-                    candidate.screenRadius = math::Max(candidate.screenRadius, radius);
-                    found = true;
+            LocalShadowCandidate* found = nullptr;
+            for (LocalShadowCandidate& local : locals) {
+                if (local.candidate.row == row) {
+                    found = &local;
                 }
             }
 
-            if (!found) {
-                if (auto pushed = locals.TryPushBack(ShadowCandidate{row, radius}); !pushed) {
-                    return pushed;
+            if (found == nullptr) {
+                auto pushed =
+                    locals.TryEmplaceBack(LocalShadowCandidate{ShadowCandidate{row, radius}});
+                if (!pushed) {
+                    return Result<void>::Failure(pushed.Error());
                 }
+
+                found = pushed.Value();
             }
+
+            found->candidate.screenRadius = math::Max(found->candidate.screenRadius, radius);
+            found->hasMaskedView = found->hasMaskedView || rule.usesMask;
+            found->hasPlainView = found->hasPlainView || !rule.usesMask;
         }
     }
 
     // local 상한(26.2절 — 화면 반지름 큰 것부터, 같으면 행).
-    SortShadowCandidates(locals);
+    locals.Sort([](const LocalShadowCandidate& left, const LocalShadowCandidate& right) noexcept {
+        return IsLargerShadowCandidate(left.candidate, right.candidate);
+    });
     for (usize index = 0; index < locals.Size(); ++index) {
         if (index >= shadowSettings_.maxLocalLights) {
             shadows_.droppedLocal += groupIndex == 0 ? 1u : 0u;
             continue;
         }
 
-        const uint32 row = locals[index].row;
+        const LocalShadowCandidate& local = locals[index];
+        const uint32 row = local.candidate.row;
         const RenderLightDesc& desc = lights.Desc(row);
         const bool spot = desc.kind == RenderLightKind::Spot;
         const double texelsPerPixel =
             spot ? shadowSettings_.texelsPerPixelSpot : shadowSettings_.texelsPerPixelPoint;
         const LocalShadowResolution resolution =
-            ComputeLocalShadowResolution(locals[index].screenRadius * texelsPerPixel,
+            ComputeLocalShadowResolution(local.candidate.screenRadius * texelsPerPixel,
                                          desc.shadowResolutionScale, shadowSettings_);
         if (resolution.innerResolution == 0) {
             continue;
         }
 
-        const uint32 faces = spot ? 1u : ShadowPointFaceCount;
-        for (uint32 face = 0; face < faces; ++face) {
-            if (auto pushed =
-                    push(spot ? MakeSpotShadow(desc, row, resolution.innerResolution,
-                                               resolution.fadeAlpha, shadowSettings_)
-                              : MakePointFaceShadow(desc, row, face, resolution.innerResolution,
-                                                    resolution.fadeAlpha, shadowSettings_));
-                !pushed) {
-                return pushed;
-            }
+        const bool needsBaked =
+            local.hasMaskedView &&
+            (local.hasPlainView ||
+             HasUnmaskedReceiver(scene, desc, views.Slice(firstView, viewCount)));
+        if (auto added =
+                AddLocalShadow(desc, row, resolution, firstView, local.hasMaskedView, needsBaked);
+            !added) {
+            return added;
         }
     }
 
@@ -260,10 +252,13 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
         }
 
         for (uint32 level = 0; level < voxelConeTracing_.levels; ++level) {
-            if (auto pushed = push(MakeVoxelSunShadow(
-                    lights.Desc(*directionalRow), *directionalRow, static_cast<uint32>(viewIndex),
-                    level, voxelConeTracing_, views[viewIndex].view.cameraLocation));
-                !pushed) {
+            const RenderLightDesc& sun = lights.Desc(*directionalRow);
+            ShadowViewSetup setup =
+                MakeVoxelSunShadow(sun, *directionalRow, static_cast<uint32>(viewIndex), level,
+                                   voxelConeTracing_, views[viewIndex].view.cameraLocation);
+            setup.unbuiltCasters =
+                ResolveLightShadowRule(sun, shadowSettings_.unbuilt, true).unbuiltCasters;
+            if (auto pushed = PushShadowView(setup, firstView); !pushed) {
                 return pushed;
             }
         }
@@ -360,6 +355,30 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     Array<uint32> pointCandidates(*allocator_);
     Array<uint32> casters(*allocator_);
     Array<uint32> movingCasters(*allocator_);
+    // 이 묶음에서 구운 mask를 읽는 view에만 보이는 물체별 그림자를 받은 행이다(오름차순). 그 view의
+    // cascade에서 뺀다(UE ShadowSetup.cpp:5205–5220).
+    Array<uint32> projectedRows(*allocator_);
+    uint32 projectedGroup = 0;
+    const auto collectProjected = [&](uint32 group) noexcept -> Result<void> {
+        projectedGroup = group;
+        projectedRows.Clear();
+        for (const ShadowViewSetup& setup : shadows_.GroupViews(group)) {
+            if (setup.kind == ShadowViewKind::Object && setup.placed && setup.forMaskedViews &&
+                setup.casters != ShadowCasterSet::Baked) {
+                if (auto pushed = projectedRows.TryPushBack(setup.casterRow); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        algo::Sort(projectedRows.View(),
+                   [](uint32 left, uint32 right) noexcept { return left < right; });
+        return Result<void>::Success();
+    };
+    if (auto collected = collectProjected(projectedGroup); !collected) {
+        return collected;
+    }
+
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
         const uint32 flags = scene.Flags(row);
         if (scene.IsRowAlive(row) && (flags & RenderInstanceCastShadow) != 0) {
@@ -384,6 +403,13 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             continue;
         }
 
+        if (setup.group != projectedGroup) {
+            if (auto collected = collectProjected(setup.group); !collected) {
+                return collected;
+            }
+        }
+
+        const bool skipsProjected = setup.kind == ShadowViewKind::Cascade && setup.forMaskedViews;
         const uint32 excluded = ExcludedShadowCasterFlags(setup.kind);
         // 그리기 거리를 보는 view다(53.5절): cascade는 자기 view, local은 묶음의 view 전부,
         // VoxelSun은 없다(voxel 주입은 view와 무관하다).
@@ -426,8 +452,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         casters.Clear();
         movingCasters.Clear();
         range.staticCasterOffset = static_cast<uint32>(shadows_.staticCasters.Size());
-        // 물체별 그림자는 그 물체만 그린다(53.3절).
-        if (setup.kind == ShadowViewKind::Object) {
+        // 물체별 그림자는 그 물체만 그린다(53.3절). 물체가 받는 정적 그림자는 구운 물체들을 그린다.
+        if (setup.kind == ShadowViewKind::Object && setup.casters != ShadowCasterSet::Baked) {
             if (auto pushed = casters.TryPushBack(setup.casterRow); !pushed) {
                 return pushed;
             }
@@ -436,7 +462,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
 
         for (const uint32 row : source != nullptr ? source->View() : Span<const uint32>()) {
-            if ((scene.Flags(row) & excluded) != 0) {
+            const uint32 flags = scene.Flags(row);
+            if ((flags & excluded) != 0 ||
+                !CanCastShadow(flags, setup.casters, setup.unbuiltCasters) ||
+                (skipsProjected && algo::BinarySearch(projectedRows.View(), row))) {
                 continue;
             }
 
@@ -568,12 +597,20 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             uint32 count = 0;
             // directional의 물체별 그림자 수다(53.3절 — 칸 8.x. cascade 뒤에 이어진다).
             uint32 objectCount = 0;
+            // 구운 물체만 그린 local view 수다(30.6.6절 — 동적 view 뒤에 이어진다).
+            uint32 bakedCount = 0;
             float fade = 1.0f;
+            const LightShadowRule rule =
+                ResolveLightShadowRule(desc, shadowSettings_.unbuilt, result.readsStaticShadows);
             for (const ShadowViewSetup& setup : groupShadows) {
                 // VoxelSun은 voxel 주입만 읽는다(36.6e절 BW5e — 화면 조명 칸에 넣지 않는다).
+                // 다른 view만 쓰는 그림자도 넣지 않는다.
                 const bool mine =
-                    setup.lightRow == row && setup.kind != ShadowViewKind::VoxelSun &&
-                    (setup.kind != ShadowViewKind::Cascade || setup.viewIndex == viewIndex);
+                    rule.isDynamic && setup.lightRow == row &&
+                    setup.kind != ShadowViewKind::VoxelSun &&
+                    (setup.kind != ShadowViewKind::Cascade || setup.viewIndex == viewIndex) &&
+                    (setup.kind != ShadowViewKind::Object || !setup.forMaskedViews ||
+                     rule.usesMask);
                 if (!mine) {
                     continue;
                 }
@@ -586,6 +623,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
                     count = 0;
                     objectCount = 0;
+                    bakedCount = 0;
                     ++overLimit;
                     farCascadeFound = farCascadeFound && row != chosen;
                     captureFound = row == chosen ? nullptr : captureFound;
@@ -617,9 +655,16 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
                 if (setup.kind == ShadowViewKind::Object) {
                     ++objectCount;
+                } else if (setup.casters == ShadowCasterSet::Baked) {
+                    ++bakedCount;
                 } else {
                     ++count;
                 }
+            }
+
+            if (bakedCount > 0) {
+                grid.forwardLightData[slot * ForwardLightFloat4Count + 5].z +=
+                    static_cast<float>(ForwardLightFlagStaticCasters);
             }
 
             if (desc.kind == RenderLightKind::Directional) {
@@ -627,10 +672,9 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     static_cast<float>(objectCount);
                 // 구운 그림자 mask를 쓰면 CSM이 끝나는 거리에서 구운 값으로 넘어간다(30.6.6절
                 // RS7e2b).
-                const RenderLightDesc shadowed = ShadowedLight(desc, shadowSettings_, result);
-                if (count > 0 && shadowed.shadowMapChannel >= 0) {
-                    const ShadowDistanceFade distanceFade =
-                        ComputeShadowDistanceFade(shadowed, shadowSettings_);
+                if (count > 0 && rule.usesMask) {
+                    const ShadowDistanceFade distanceFade = ComputeShadowDistanceFade(
+                        ApplyLightShadowRule(desc, rule), shadowSettings_);
                     shader::ShaderFloat4& cell =
                         grid.forwardLightData[slot * ForwardLightFloat4Count + 7];
                     cell.x = static_cast<float>(distanceFade.scale);
@@ -740,8 +784,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     if (shadows_.droppedObjects != lastShadowDroppedObjects_) {
         if (shadows_.droppedObjects > 0) {
             Log::Warning(LogRenderer,
-                         "{Count} objects over the limit of {Limit} are drawn without their inset "
-                         "or self shadows",
+                         "{Count} objects over the limit of {Limit} are drawn without a shadow of "
+                         "their own",
                          shadows_.droppedObjects, shadowSettings_.maxObjects);
         }
 

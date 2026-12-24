@@ -26,8 +26,9 @@ namespace rocks {
 //   채운다. 게시할 때 빈 자료를 만드는 데 쓴다.
 // - surfaceStats: 머티리얼 표면을 몇 개 평가하고 몇 개를 캐시에서 읽었는지다.
 // - instanceFingerprints·lightFingerprints: scene의 인스턴스·광원과 같은 순서의 항목 지문이다
-//   (14.9.10절 — 게시가 결과 항목의 inputFingerprint에 넣는다). 라이트맵 할당이 없는 인스턴스는
-//   0이다. status가 Ok가 아니면 지문 배열이 모두 빈다.
+//   (14.9.10절 — 게시가 결과 항목의 inputFingerprint에 넣는다). 게시할 항목이 없는 인스턴스는
+//   0이다: ISM의 인스턴스, 하늘 capture 전용, 라이트맵 할당도 정적 그림자도 없는 인스턴스. status가
+//   Ok가 아니면 지문 배열이 모두 빈다.
 // - levelFingerprints: Level 인스턴스가 아닌 Level마다의 레벨 지문이다(에셋 id 순).
 // - bakedObjects·allocationObjects: 라이트맵을 굽는 컴포넌트의 참조와, scene.allocations마다 그
 //   안의 번호다. worker의 진단을 객체로 바꾸는 데 쓴다(MergeBakeRunDiagnostics).

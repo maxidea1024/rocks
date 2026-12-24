@@ -121,13 +121,14 @@ float TranslucencyVolumeShadow2D(uint base, float3 P) {
 }
 
 // point·rect cube 그림자의 가시도다(UE CubemapHardwarePCF SHADOW_QUALITY 2 — 2×2 bilinear 비교, 수신 쪽 bias
-// 0.03 × 512 ÷ 해상도를 Rocks point 식 w′ = w × C ÷ (C + B)로 건다 — ShadowViewPcfVisibility point 갈래).
-float TranslucencyVolumeShadowCube(ForwardLight light, float3 P) {
+// 0.03 × 512 ÷ 해상도를 Rocks point 식 w′ = w × C ÷ (C + B)로 건다 — ShadowViewPcfVisibility point 갈래). firstView는
+// 읽을 면 여섯의 첫 데이터 위치다.
+float TranslucencyVolumeShadowCube(uint firstView, ForwardLight light, float3 P) {
     float shadow = 1.0;
     const float3 fromLight = P - light.position;
     if (length(fromLight) * light.invRadius < 1.0) {
         const uint face = PointShadowFace(fromLight);
-        const uint base = light.shadowFirst + face * ShadowViewFloat4Count;
+        const uint base = firstView + face * ShadowViewFloat4Count;
         const float4 parameters =
             face < light.shadowCount ? DIRECT_LIGHTING_LIGHT_DATA[base + 6u] : float4(0.0, 0.0, 0.0, 0.0);
         if (parameters.w > 0.0) {
@@ -291,9 +292,14 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
             contributes = attenuation > 0.0;
             if (contributes && shadowSelect != 0u) {
                 // spot은 2D 경로, point·rect(근사 rect 포함 — 이름 있는 차이)는 cube 경로다(52.7절).
-                shadow = light.kind == ForwardLightKindSpot
-                             ? TranslucencyVolumeShadow2D(light.shadowFirst, lightingPosition)
-                             : TranslucencyVolumeShadowCube(light, lightingPosition);
+                // 구운 물체의 그림자는 뒤에 따로 있다(30.6.6절 RS7e2c).
+                const uint parts = light.hasStaticCasterViews ? 2u : 1u;
+                [loop] for (uint part = 0u; part < parts; ++part) {
+                    const uint firstView = light.shadowFirst + part * light.shadowCount * ShadowViewFloat4Count;
+                    shadow *= light.kind == ForwardLightKindSpot
+                                  ? TranslucencyVolumeShadow2D(firstView, lightingPosition)
+                                  : TranslucencyVolumeShadowCube(firstView, light, lightingPosition);
+                }
             }
         }
     }

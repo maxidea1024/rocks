@@ -86,7 +86,14 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceCastInsetShadow = 1u << 13,
     // 자기 그림자만 드리운다(UE bSelfShadowOnly). 장면 전체 그림자에서 모두 빠지고, 물체별 그림자를
     // 이 인스턴스만 받는다.
-    RenderInstanceSelfShadowOnly = 1u << 14
+    RenderInstanceSelfShadowOnly = 1u << 14,
+    // 정적 조명을 쓰고 정적 그림자를 드리운다(UE HasStaticLighting ∧ CastsStaticShadow — 움직이지
+    // 않는 정적 메시의 castShadow ∧ castStaticShadow, Renderer 30.6.6절 RS7e2c). 굽지 않은 그림자의
+    // 미리 보기를 끈 게임이 본다.
+    RenderInstanceCastsStaticShadow = 1u << 15,
+    // 그림자가 구운 결과에 있다(RenderInstanceCastsStaticShadow이고, 쓰는 구운 결과에 유효한 항목이
+    // 있다). Stationary 광원이 정적 caster로 본다.
+    RenderInstanceBakedOccluder = 1u << 16
 };
 
 struct RenderInstanceDesc {

@@ -1040,6 +1040,21 @@ private:
     // 오류: 할당 실패.
     Result<void> AddShadowGroup(const RenderScene& scene, usize firstView, usize viewCount,
                                 const uint32* directionalRow) noexcept;
+    // 만들고 있는 묶음에 그림자 view 하나를 더한다. firstView는 그 묶음의 첫 view다.
+    Result<void> PushShadowView(ShadowViewSetup setup, usize firstView) noexcept;
+    // directional의 물체별 그림자(53.3·30.6.6절 — RendererObjectShadows.cpp)를 만들고 있는 묶음에
+    // 더한다: 물체 자신의 그림자와, 구운 mask가 없는 물체가 받는 정적 그림자다. 오류: 할당 실패.
+    Result<void> AddObjectShadows(const RenderScene& scene, usize firstView, usize viewCount,
+                                  uint32 lightRow) noexcept;
+    // local 광원의 그림자 view를 더한다. isSplit이면 구운 물체를 뺀 view들이고, 구운 mask가 없는
+    // 화소가 있으면(needsBaked) 구운 물체만 그린 view들이 같은 수만큼 뒤에 온다.
+    Result<void> AddLocalShadow(const RenderLightDesc& light, uint32 lightRow,
+                                const LocalShadowResolution& resolution, usize firstView,
+                                bool isSplit, bool needsBaked) noexcept;
+    // 구운 mask를 읽지 않는 화소가 light의 범위 안에 있을 수 있는가다(움직이는 물체, 라이트맵 없는
+    // 물체, 투명, 물, 지형, 볼륨).
+    bool HasUnmaskedReceiver(const RenderScene& scene, const RenderLightDesc& light,
+                             Span<const RenderViewResult> views) const noexcept;
     // 물체별 반투명 그림자 목록·atlas 배치를 만든다(52.12절 TLV6c1 —
     // RendererTranslucentShadows.cpp, BuildShadows 뒤).
     Result<void> BuildTranslucentShadows(const RenderScene& scene,

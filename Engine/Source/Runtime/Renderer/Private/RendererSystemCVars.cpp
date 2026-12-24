@@ -53,8 +53,9 @@ constinit CVar<int32> ShadowQualityVar =
 
 constinit CVar<int32> PerObjectVar =
     cvar::Var("render.shadow.per_object", 1)
-        .Help("Render the separate shadows of objects that cast inset or self shadows from the "
-              "directional light (UE r.Shadow.PerObject).")
+        .Help("Render the separate shadows of single objects from the directional light: inset "
+              "shadows, self shadows, and objects without baked shadows under a stationary light "
+              "(UE r.Shadow.PerObject).")
         .Range(0, 1);
 
 constinit CVar<float> ObjectDepthBiasVar =
@@ -91,6 +92,19 @@ constinit CVar<int32> ObjectMaxCountVar =
     cvar::Var("render.shadow.object.max_count", 64)
         .Help("Largest number of per-object shadows in a frame; the largest on screen are kept.")
         .Range(0, 1024);
+
+constinit CVar<float> ObjectMaxStationaryDistanceVar =
+    cvar::Var("render.shadow.object.max_stationary_distance", 8000.0f)
+        .Help("Largest cascaded shadow distance in centimeters at which a stationary directional "
+              "light still gives each object without baked shadows its own shadow (UE "
+              "r.MaxCSMRadiusToAllowPerObjectShadows).")
+        .Range(0.0f, 10000000.0f);
+
+constinit CVar<float> ObjectPreshadowResolutionFactorVar =
+    cvar::Var("render.shadow.object.preshadow_resolution_factor", 0.5f)
+        .Help("Resolution of the static shadows an object receives, as a multiple of the "
+              "resolution of its own shadow (UE r.Shadow.PreShadowResolutionFactor).")
+        .Range(0.0f, 8.0f);
 
 constinit CVar<float> UnbuiltDistanceVar =
     cvar::Var("render.shadow.unbuilt_distance", 200000.0f)
@@ -374,6 +388,8 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.objectCastDistanceScale = cvars::ObjectCastDistanceScaleVar.Get();
     settings.objectCastDistanceMin = cvars::ObjectCastDistanceMinVar.Get();
     settings.maxObjects = static_cast<uint32>(cvars::ObjectMaxCountVar.Get());
+    settings.objectMaxStationaryDistance = cvars::ObjectMaxStationaryDistanceVar.Get();
+    settings.objectPreshadowResolutionFactor = cvars::ObjectPreshadowResolutionFactorVar.Get();
     settings.csmMaxCascades = static_cast<uint32>(cvars::CsmMaxCascadesVar.Get());
     settings.csmResolution = static_cast<uint32>(cvars::CsmMaxResolutionVar.Get());
     settings.maxResolution = static_cast<uint32>(cvars::MaxResolutionVar.Get());

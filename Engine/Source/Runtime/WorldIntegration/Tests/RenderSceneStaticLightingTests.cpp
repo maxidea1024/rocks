@@ -221,7 +221,7 @@ TEST(WorldIntegration_StaticLightingWaitsForEveryAtlasTexture) {
     CHECK((change.answers && change.usedLevels));
     CHECK(lighting.PendingAtlases() == 0u);
     const RenderSceneInstanceLighting found = lighting.FindInstance(world, component, 0, 1);
-    CHECK((found.serial != 0u && !found.desc.atlas.IsNull()));
+    CHECK((found.serial != 0u && !found.desc.atlas.IsNull() && found.isBaked));
     CHECK(found.desc.texCoordIndex == 1u);
     CHECK((found.desc.coordinateScaleBias == Vec4(0.5f, 0.5f, 0.25f, 0.0f)));
     CHECK(found.desc.shadowChannelMask == 1u);
@@ -478,8 +478,32 @@ TEST(WorldIntegration_StationaryLightGetsShadowChannel) {
     REQUIRE(rig.subsystem->AttachConnection(nullptr));
 }
 
+// 라이트맵 없이 빛을 가리기만 한 물체는 라이트맵이 없고, 구운 결과에 있다는 답만 있다.
+TEST(WorldIntegration_StaticLightingFindsOccluders) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    LitRenderRig rig(env);
+    REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+    const AuthoredLevel source = rig.scene.Author(true);
+    LitSpec spec = SpecOf(LitAId, 1);
+    spec.instanceKey = rig.scene.AuthoredKey(source);
+    spec.occluderOnly = true;
+    REQUIRE(rig.scene.Cook(Span<const LitSpec>(&spec, 1)));
+    MakeTexturesReady(rig.resources);
+    REQUIRE(rig.scene.MakeWorld(true));
+    REQUIRE(!rig.scene.Adopt(source, LitAId, {}, true).IsNull());
+    REQUIRE(rig.scene.rig.Settle());
+    RenderSceneStaticLighting lighting(rig.allocator);
+    (void)lighting.Prepare(*rig.scene.world, *rig.connection);
+    const RenderSceneInstanceLighting found =
+        lighting.FindInstance(*rig.scene.world, rig.scene.FindComponent(spec.instanceKey), 0, 0);
+    CHECK((found.isBaked && found.serial != 0u && found.desc.atlas.IsNull()));
+    CHECK(!found.IsSame(RenderSceneInstanceLighting{}));
+    lighting.Clear(*rig.connection);
+}
+
 // 정적 메시 인스턴스는 자료가 준비되면 새 id로 다시 놓이고, 자료가 내려가면 라이트맵 없이 다시
-// 놓인다. 메시에 라이트맵 UV 채널이 없으면 처음 놓인 채 굽지 않은 것으로 남는다.
+// 놓인다. 메시에 라이트맵 UV 채널이 없으면 라이트맵 없이 놓이고 그림자를 구웠다는 표지만 받는다.
 TEST(WorldIntegration_LightmappedInstanceIsReplaced) {
     constexpr uint32 LightmapChannel = 1;
     for (const uint32 texCoordCount : {LightmapChannel + 1, LightmapChannel}) {
@@ -505,23 +529,22 @@ TEST(WorldIntegration_LightmappedInstanceIsReplaced) {
         REQUIRE(rig.Frame(frame));
         REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
         const render::RenderInstanceId first = frame.packets[0].changes.adds[0].id;
+        constexpr uint32 StaticFlags =
+            render::RenderInstanceCastsStaticShadow | render::RenderInstanceBakedOccluder;
         CHECK(frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+        CHECK((frame.packets[0].changes.adds[0].desc.flags & StaticFlags) ==
+              render::RenderInstanceCastsStaticShadow);
 
         MakeTexturesReady(rig.resources);
         REQUIRE(rig.Frame(frame));
         const render::SceneChangeList& lit = frame.packets[0].changes;
-        REQUIRE(lit.adds.Size() == (hasChannel ? 1u : 0u));
-        CHECK(lit.removes.Size() == lit.adds.Size());
-        if (!hasChannel) {
-            REQUIRE(rig.subsystem->AttachConnection(nullptr));
-            continue;
-        }
-
+        REQUIRE((lit.adds.Size() == 1u && lit.removes.Size() == 1u));
         CHECK(lit.removes[0] == first);
         const render::RenderInstanceId second = lit.adds[0].id;
         CHECK(!(second == first));
-        CHECK(!lit.adds[0].desc.staticLighting.atlas.IsNull());
-        CHECK(lit.adds[0].desc.staticLighting.texCoordIndex == LightmapChannel);
+        CHECK(lit.adds[0].desc.staticLighting.atlas.IsNull() == !hasChannel);
+        CHECK(lit.adds[0].desc.staticLighting.texCoordIndex == (hasChannel ? LightmapChannel : 0));
+        CHECK((lit.adds[0].desc.flags & StaticFlags) == StaticFlags);
 
         REQUIRE(rig.Frame(frame));
         CHECK(frame.packets[0].changes.adds.IsEmpty());
@@ -531,6 +554,7 @@ TEST(WorldIntegration_LightmappedInstanceIsReplaced) {
         REQUIRE((unlit.adds.Size() == 1u && unlit.removes.Size() == 1u));
         CHECK(unlit.removes[0] == second);
         CHECK(unlit.adds[0].desc.staticLighting.atlas.IsNull());
+        CHECK((unlit.adds[0].desc.flags & StaticFlags) == render::RenderInstanceCastsStaticShadow);
         REQUIRE(rig.subsystem->AttachConnection(nullptr));
     }
 }

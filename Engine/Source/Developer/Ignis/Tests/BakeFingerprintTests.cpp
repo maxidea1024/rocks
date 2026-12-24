@@ -88,6 +88,10 @@ usize ChangedInstances(const BakeExtractResult& left, const BakeExtractResult& r
     return changed;
 }
 
+bool CastsShadow(const BakeInstance& instance) noexcept {
+    return (instance.flags & BakeInstanceFlagBit(BakeInstanceFlags::CastShadow)) != 0;
+}
+
 // 표면을 평가하지 않는 추출이다(지문만 본다).
 bool ExtractPrints(Fixture& fixture, TestWorld& target, BakeExtractResult& out) noexcept {
     BakeExtractOptions options = fixture.Options();
@@ -150,10 +154,13 @@ TEST(BakeFingerprint_SameWithoutSurfaces) {
     CHECK(full.surfaceStats.batches > 0);
     REQUIRE(full.instanceFingerprints.Size() == full.scene.instances.Size());
     REQUIRE(full.lightFingerprints.Size() == full.scene.lights.Size());
+    const LightBakeKey ismKey = fixture.KeyOf(ism);
     for (usize index = 0; index < full.scene.instances.Size(); ++index) {
-        // 라이트맵 할당이 없는 인스턴스(ISM)만 0이다.
-        const bool allocated = full.scene.instances[index].allocation != BakeNoAllocation;
-        CHECK((full.instanceFingerprints[index] != 0) == allocated);
+        // ISM의 인스턴스와, 할당도 정적 그림자도 없는 인스턴스만 0이다.
+        const BakeInstance& instance = full.scene.instances[index];
+        const bool isIsm = instance.key == ismKey;
+        const bool isPublished = instance.allocation != BakeNoAllocation || CastsShadow(instance);
+        CHECK((full.instanceFingerprints[index] != 0) == (!isIsm && isPublished));
     }
 
     for (const uint64 fingerprint : full.lightFingerprints) {
@@ -330,15 +337,18 @@ TEST(BakeFingerprint_MeshAndWorldValues) {
         });
     });
 
-    // 볼륨만 굽는 설정이면 라이트맵을 받는 인스턴스가 없다(항목 지문 0). 광원은 그대로다.
+    // 볼륨만 굽는 설정이면 라이트맵을 받는 인스턴스가 없다. 빛을 가리는 것만 항목 지문이 남고
+    // 광원은 그대로다.
     const uint64 levelBefore = chain.last.levelFingerprints[0].fingerprint;
     const uint64 lightBefore = chain.last.lightFingerprints[0];
     REQUIRE(fixture.EditSettings(
         [](WorldSettings& settings) noexcept { settings.forceVolumeLightmapsOnly = true; }));
     BakeExtractResult volumesOnly;
     REQUIRE(ExtractPrints(fixture, fixture.scene, volumesOnly));
-    for (const uint64 fingerprint : volumesOnly.instanceFingerprints) {
-        CHECK(fingerprint == 0);
+    CHECK(volumesOnly.scene.allocations.IsEmpty());
+    for (usize index = 0; index < volumesOnly.scene.instances.Size(); ++index) {
+        CHECK((volumesOnly.instanceFingerprints[index] != 0) ==
+              CastsShadow(volumesOnly.scene.instances[index]));
     }
 
     REQUIRE(volumesOnly.lightFingerprints.Size() == 1);

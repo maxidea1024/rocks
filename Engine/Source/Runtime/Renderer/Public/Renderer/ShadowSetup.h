@@ -10,6 +10,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/LightShadowRule.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/ShadowCasterRules.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -118,6 +119,11 @@ struct ShadowSettings {
     float objectCastDistanceScale = 8.0f;
     float objectCastDistanceMin = 32768.0f;
     uint32 maxObjects = 64;
+    // 구운 그림자를 쓰는 directional의 물체별 그림자(30.6.6절 RS7e2c)다: CSM 거리(cm)가 이 값
+    // 이상이면 만들지 않고(UE r.MaxCSMRadiusToAllowPerObjectShadows), 물체가 받는 정적 그림자의
+    // 해상도 배율이다(UE r.Shadow.PreShadowResolutionFactor).
+    float objectMaxStationaryDistance = 8000.0f;
+    float objectPreshadowResolutionFactor = 0.5f;
     // 그림자 local 광원 상한과 atlas 한 변 상한(26.2·26.4절).
     uint32 maxLocalLights = 64;
     uint32 atlasMaxSize = 8192;
@@ -185,6 +191,12 @@ struct ShadowViewSetup {
     // Object의 시전 인스턴스 행과 자기 전용(그 물체만 받는다) 여부다.
     uint32 casterRow = NoShadowCasterRow;
     bool selfShadowOnly = false;
+    // 이 view에 그리는 물체다(30.6.6절 RS7e2c). Object에서 Baked면 그 물체가 받는 정적
+    // 그림자(preshadow)라 그 물체가 아니라 구운 물체들을 그린다.
+    ShadowCasterSet casters = ShadowCasterSet::All;
+    UnbuiltCasterRule unbuiltCasters = UnbuiltCasterRule::Draw;
+    // 구운 그림자 mask를 읽는 view만 쓰는가다. Cascade면 그 view가 mask를 읽는가다.
+    bool forMaskedViews = false;
     // world 공간 투영 원점과 광원 기저(axisZ = 빛이 나아가는 방향)다.
     Vec3d origin;
     Vec3d axisX{1.0, 0.0, 0.0};
@@ -256,6 +268,10 @@ struct ShadowCacheQuery {
 // Refresh), 항목이 있고 서명 셋이 같고 텍스처가 Ready면 Reuse, 아니면 예산 안이면 Refresh(항목을
 // 만들거나 다시 그림), 넘으면 Uncached다.
 ROCKS_RENDERER_API ShadowCacheMode ChooseShadowCacheMode(const ShadowCacheQuery& query) noexcept;
+
+// 두 그림자 view가 같은 캐시 항목을 쓰는가다(종류, 광원 행, view, 단·면, 그리는 물체).
+ROCKS_RENDERER_API bool SameShadowCacheKey(const ShadowViewSetup& a,
+                                           const ShadowViewSetup& b) noexcept;
 
 // 두 그림자 view의 캐시 투영 서명이 같은가다(키·origin·축 셋·cotHalfFov·near·far·반폭·깊이
 // 범위·안쪽·타일 해상도·깊이 bias 셋 — 저장 깊이를 정하는 값). 광원 이동·회전·반경, 해상도 변경,
@@ -350,8 +366,15 @@ ROCKS_RENDERER_API LocalShadowResolution ComputeLocalShadowResolution(
 // directional 물체별 그림자의 해상도와 fade alpha다(53.3절 — UE CreatePerObjectProjectedShadow).
 // screenRadius는 view들 가운데 가장 큰 화면 반지름(픽셀)이다. 원하는 해상도 d(배율·상한·하한)에서
 // 안쪽 = min(2^(⌈log2 d⌉ − 1), 상한)이다. fade alpha가 ShadowMinFadeAlpha보다 작으면 안쪽 0이다.
-ROCKS_RENDERER_API LocalShadowResolution ComputeObjectShadowResolution(
-    double screenRadius, float resolutionScale, const ShadowSettings& settings) noexcept;
+// factor는 배율·상한·하한을 적용한 d에 곱한다(preshadow — UE PreShadowResolutionFactor).
+ROCKS_RENDERER_API LocalShadowResolution
+ComputeObjectShadowResolution(double screenRadius, float resolutionScale,
+                              const ShadowSettings& settings, float factor = 1.0f) noexcept;
+
+// 물체가 view에서 CSM이 다 그리는 거리 밖에 있어 정적 그림자를 따로 받아야 하는가다(30.6.6절
+// RS7e2c — UE ShadowSetup.cpp의 preshadow 조건). fade는 그 view의 ComputeShadowDistanceFade이다.
+ROCKS_RENDERER_API bool NeedsPreshadow(const RenderView& view, const ShadowDistanceFade& fade,
+                                       const Vec3d& center, double radius) noexcept;
 
 // directional 물체별 그림자 view다(53.3절). 물체의 world bounds 구(center, radius)를 덮는 정사각
 // 직교 투영이고 깊이는 [−radius, radius]다(radius는 1 cm 이상으로 올린다). index는 묶음 안 물체
@@ -416,8 +439,8 @@ ROCKS_RENDERER_API bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const
 // fadePlane, fadeLength — cascade만, 배치되지 않아도 채운다 — 배치된 local view는 (1/안쪽 해상도 —
 // point 투과 표본 반경, Renderer 32.7절, point 면이면 수신 쪽 depth bias·slope bias(장치 깊이
 // 단위)· point 표지 1, spot은 0 셋 — 32.7.6절), 배치된 Object는 (fade 시작, 1/fade 길이, 자기 전용
-// 1·아니면 0, fade alpha — 53.3절)), 8 (atlas 한 변, 역수, Deferred 수신자 bias lerp
-// 하한 z, 저장 깊이 bias w — point 면은 저장 깊이에 bias가 없어 SSS 수신 깊이에만 쓴다).
+// 1·preshadow 2·아니면 0, fade alpha — 53.3·30.6.6절)), 8 (atlas 한 변, 역수, Deferred 수신자 bias
+// lerp 하한 z, 저장 깊이 bias w — point 면은 저장 깊이에 bias가 없어 SSS 수신 깊이에만 쓴다).
 inline constexpr uint32 ShadowViewFloat4Count = 9;
 
 // Deferred 수신자 bias의 lerp 하한(UE GetShaderReceiverDepthBias — 1 − clamp(bias, 0,

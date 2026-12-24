@@ -822,6 +822,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::useInsetShadowsForMovableObjects_",
+      "id": "5d170fe099bc4b7e99cba8cfdb340105",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::HeightFogComponent::settings_",
       "id": "08eac522db7341fa80bd42869c4e8759",
       "aliases": [],

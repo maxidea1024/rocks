@@ -737,14 +737,19 @@ RenderSceneSubsystem::FindLighting(const Primitive& primitive) const noexcept {
             movable = component.Mobility() == ComponentMobility::Movable;
         });
     MeshRenderInfo info;
-    // 라이트맵 UV 채널이 없는 메시는 렌더러가 인스턴스를 거부하므로 굽지 않은 것으로 그린다.
-    if (movable || !connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr ||
-        info.lightmapTexCoordIndex >= info.desc->texCoordCount) {
+    if (movable || !connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr) {
         return RenderSceneInstanceLighting{};
     }
 
-    return staticLighting_.FindInstance(*world_, primitive.component, info.lightmapLod,
-                                        info.lightmapTexCoordIndex);
+    RenderSceneInstanceLighting lighting = staticLighting_.FindInstance(
+        *world_, primitive.component, info.lightmapLod, info.lightmapTexCoordIndex);
+    // 라이트맵 UV 채널이 없는 메시는 렌더러가 라이트맵을 가진 인스턴스를 거부한다. 굽기에서 빛을
+    // 가린 것은 그대로 남는다.
+    if (info.lightmapTexCoordIndex >= info.desc->texCoordCount) {
+        lighting.desc = render::RenderStaticLightingDesc{};
+    }
+
+    return lighting;
 }
 
 void RenderSceneSubsystem::UpdateLighting(Primitive& primitive) noexcept {
@@ -913,8 +918,19 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceCastShadow;
                 }
 
-                if (component.Mobility() == ComponentMobility::Movable) {
+                const bool movable = component.Mobility() == ComponentMobility::Movable;
+                if (movable) {
                     flags |= render::RenderInstanceMovable;
+                }
+
+                // 정적 그림자(Renderer 30.6.6절 RS7e2c)다. 구운 결과가 바뀌면 인스턴스를 다시
+                // 만든다.
+                if (primitive.kind == RenderMeshKind::Static && !movable &&
+                    component.CastsShadow() && component.CastsStaticShadow()) {
+                    flags |= render::RenderInstanceCastsStaticShadow;
+                    if (primitive.lighting.isBaked) {
+                        flags |= render::RenderInstanceBakedOccluder;
+                    }
                 }
 
                 // decal 수신(Renderer 30.5절 RS7d0 — UE bReceivesDecals, 기본 받음)이다.

@@ -69,47 +69,53 @@ Result<void> AppendLightKeys(const BakeScene& scene, Span<const uint32> lights,
     return Result<void>::Success();
 }
 
+Result<void> FillBakedEntry(const LevelLightingInput& input, const BakedLightmapEntry& baked,
+                            LightmapInstanceEntry& entry) noexcept {
+    if (baked.atlas != ignis::BakeNoIndex) {
+        entry.atlas = static_cast<int32>(input.desc.atlases[baked.atlas].indexInLevel);
+        entry.lightmapCoordinateScaleBias = baked.coordinateScaleBias;
+        entry.shadowmapCoordinateScaleBias = baked.coordinateScaleBias;
+        entry.shadowChannelMask = static_cast<uint8>((baked.layers & ignis::BakedShadowLayers) >>
+                                                     ignis::BakedShadowLayerShift);
+        entry.invUniformPenumbraSize = baked.invUniformPenumbraSize;
+        for (usize row = 0; row < LightmapCoefficientCount; ++row) {
+            entry.scaleVectors[row] = baked.quantization.scaleVectors[row];
+            entry.addVectors[row] = baked.quantization.addVectors[row];
+        }
+    }
+
+    const BakeScene& scene = input.desc.extracted->scene;
+    if (auto listed = AppendLightKeys(scene, baked.irrelevantLights.View(), entry.irrelevantLights);
+        !listed) {
+        return listed;
+    }
+
+    return AppendLightKeys(scene, baked.relevantStaticLights.View(), entry.relevantStaticLights);
+}
+
+// 라이트맵을 구운 인스턴스와, 라이트맵 없이 직접광만 가린 인스턴스의 항목이다(9.6절). 뒤의 것은
+// atlas가 없고 광원 목록이 빈다. 인스턴스는 (key, lod) 순서이고 할당은 인스턴스 번호 순서다.
 Result<void> FillInstances(const LevelLightingInput& input, LevelLightingValues& out) noexcept {
     const BakeExtractResult& extracted = *input.desc.extracted;
     const BakeScene& scene = extracted.scene;
-    // 할당은 인스턴스 번호 순서이고 인스턴스는 (key, lod) 순서다.
-    for (usize index = 0; index < input.desc.entries.Size(); ++index) {
-        const BakedLightmapEntry& baked = input.desc.entries[index];
-        if (baked.level != input.level) {
+    for (usize number = 0; number < scene.instances.Size(); ++number) {
+        const BakeInstance& instance = scene.instances[number];
+        if (extracted.instanceFingerprints[number] == 0 ||
+            FindPublishLevel(extracted, extracted.instanceLevels[number]) != input.level) {
             continue;
         }
 
-        const uint32 number = scene.allocations[index].instance;
-        const BakeInstance& instance = scene.instances[number];
         LightmapInstanceEntry entry(out.instances.GetAllocator());
         entry.key = instance.key;
         entry.lod = instance.lod;
         entry.inputFingerprint = extracted.instanceFingerprints[number];
         entry.owner = extracted.instanceOwners[number].id;
         entry.ownerIsPlacement = extracted.instanceOwners[number].isPlacement;
-        if (baked.atlas != ignis::BakeNoIndex) {
-            entry.atlas = static_cast<int32>(input.desc.atlases[baked.atlas].indexInLevel);
-            entry.lightmapCoordinateScaleBias = baked.coordinateScaleBias;
-            entry.shadowmapCoordinateScaleBias = baked.coordinateScaleBias;
-            entry.shadowChannelMask = static_cast<uint8>(
-                (baked.layers & ignis::BakedShadowLayers) >> ignis::BakedShadowLayerShift);
-            entry.invUniformPenumbraSize = baked.invUniformPenumbraSize;
-            for (usize row = 0; row < LightmapCoefficientCount; ++row) {
-                entry.scaleVectors[row] = baked.quantization.scaleVectors[row];
-                entry.addVectors[row] = baked.quantization.addVectors[row];
+        if (instance.allocation != BakeNoAllocation) {
+            const BakedLightmapEntry& baked = input.desc.entries[instance.allocation];
+            if (auto filled = FillBakedEntry(input, baked, entry); !filled) {
+                return filled;
             }
-        }
-
-        if (auto listed =
-                AppendLightKeys(scene, baked.irrelevantLights.View(), entry.irrelevantLights);
-            !listed) {
-            return listed;
-        }
-
-        if (auto listed = AppendLightKeys(scene, baked.relevantStaticLights.View(),
-                                          entry.relevantStaticLights);
-            !listed) {
-            return listed;
         }
 
         if (auto pushed = out.instances.TryPushBack(Move(entry)); !pushed) {

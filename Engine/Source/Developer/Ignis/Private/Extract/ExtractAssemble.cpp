@@ -315,8 +315,13 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }
         }
 
+        // 라이트맵이 없어도 직접광을 가린 물체는 자료에 남는다(9.6절). 런타임이 그 물체의 그림자가
+        // 구운 mask에 이미 있는지를 묻는다.
+        constexpr uint32 ShadowBit = BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
+        const bool isBakedOccluder =
+            !component.instanced && !component.skyOnly && (record.flags & ShadowBit) != 0;
         uint64 fingerprint = 0;
-        if (record.resolution > 0) {
+        if (record.resolution > 0 || isBakedOccluder) {
             const InstanceFingerprintInput input{record.lod, component.world,
                                                  component.overridesResolution,
                                                  component.overriddenResolution, mesh.shapeKey};
@@ -326,6 +331,9 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
             }
 
             fingerprint = made.Value();
+        }
+
+        if (record.resolution > 0) {
             instance.allocation = static_cast<uint32>(scene.allocations.Size());
             const BakeAllocation allocation{static_cast<uint32>(scene.instances.Size()),
                                             record.resolution, mesh.lightmapChannel};

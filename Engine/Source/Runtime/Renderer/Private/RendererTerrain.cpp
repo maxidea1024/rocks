@@ -62,9 +62,10 @@ Result<void> Renderer::AddShadowTerrain(const RenderScene& scene, const ShadowVi
     range.terrainOffset = static_cast<uint32>(shadows_.terrainDraws.Size());
     range.terrainCount = 0;
     // VoxelSun은 VoxelConeTracing 몫이다(TNR1d).
-    // 물체별 그림자에는 그 물체만 있다(53.3절).
+    // 물체별 그림자에는 그 물체만 있다(53.3절). 지형은 아직 굽지 않은 정적 물체다(30.6.6절 RS7e2c).
     if (!terrainSettings_.allowShadows || setup.kind == ShadowViewKind::VoxelSun ||
-        setup.kind == ShadowViewKind::Object || viewCount_ == 0) {
+        setup.kind == ShadowViewKind::Object || setup.casters == ShadowCasterSet::Baked ||
+        setup.unbuiltCasters != UnbuiltCasterRule::Draw || viewCount_ == 0) {
         return Result<void>::Success();
     }
 

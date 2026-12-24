@@ -11988,8 +11988,9 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
                                          : ShadowQualityWallFlags(ShadowQualityFrame::Quality0);
     }
 
-    const render::RenderLightAdd lightAdds[] = {
-        {render::RenderLightId{SlotHandle{0, 1}}, ShadowQualitySun()}};
+    const render::RenderLightAdd lightAdds[] = {{render::RenderLightId{SlotHandle{0, 1}},
+                                                 ShadowQualityLight(ShadowQualityFrame::Quality0)}};
+    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
     const render::ViewDesc view = MakeShadowQualityView(path);
     Array<Array<uint8>> images(allocator);
     for (uint32 index = 0; index < ShadowQualityFrameCount; ++index) {
@@ -12007,6 +12008,7 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
         const render::RenderInstanceFlagsUpdate flags[] = {
             {instances[0].id, ShadowQualityBoxFlags(kind)},
             {instances[1].id, ShadowQualityWallFlags(kind)}};
+        const render::RenderLightUpdate lightUpdate{lightAdds[0].id, ShadowQualityLight(kind)};
         renderer.SetSystemSettings(ShadowQualitySettings(kind));
         render::RendererFramePacket packet;
         packet.scene = ShadowQualitySceneId;
@@ -12021,6 +12023,7 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightAdds = lightAdds;
         } else {
             packet.changes.flagUpdates = flags;
+            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&lightUpdate, 1);
         }
 
         render::RenderGraphDesc graphDesc;

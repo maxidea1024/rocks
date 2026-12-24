@@ -98,6 +98,8 @@ struct LitSpec {
     bool instanceVolume = false;
     // 참이면 인스턴스 항목이 없는 atlas를 가리킨다(Validate 실패).
     bool corrupt = false;
+    // 인스턴스 항목이 라이트맵 없이 빛을 가리기만 한 것이다.
+    bool occluderOnly = false;
     // 고품질 계수가 없는 atlas를 만든다(고품질을 굽지 않았거나 쿠킹이 뺀 자료).
     bool lowQualityOnly = false;
     // 광원 항목의 값이다. 기본은 Static 광원이다.
@@ -424,7 +426,9 @@ struct RegistryScene {
 
                 LightmapInstanceEntry& entry = *instance.Value();
                 entry.key = spec.instanceKey;
-                entry.atlas = spec.corrupt ? LitCorruptAtlas : 0;
+                entry.atlas = spec.corrupt        ? LitCorruptAtlas
+                              : spec.occluderOnly ? NoLightmapAtlas
+                                                  : 0;
                 entry.lightmapCoordinateScaleBias = Vec4(0.5f, 0.5f, 0.25f, 0.0f);
                 entry.scaleVectors[2] = Vec4(LitNegativeScale, 1.0f, 1.0f, 1.0f);
                 entry.addVectors[2] = Vec4(LitTinyAdd, 0.5f, 0.5f, 0.0f);

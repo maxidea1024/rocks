@@ -173,6 +173,9 @@ struct RenderLightDesc {
     // CSM 거리 fade 비율(UE ShadowDistanceFadeoutFraction — [0, 1])이다. 구름 불투명 그림자의 거리
     // fade가 쓴다(Renderer 44.5d절 VC4b2).
     float shadowDistanceFadeoutFraction = RenderLightDefaultShadowDistanceFadeoutFraction;
+    // Stationary directional이 구운 그림자가 없는 물체마다 그림자를 따로 만드는가다(UE
+    // bUseInsetShadowsForMovableObjects — Renderer 30.6.6절 RS7e2c).
+    bool insetShadowsForMovableObjects = true;
     // 대기 태양 번호(UE AtmosphereSunLightIndex — directional만, 0·1, 대기 태양이 아니면 −1)와
     // 원반 색 배율(UE AtmosphereSunDiskColorScale)이다(Renderer 28.5절 RS5d).
     int32 atmosphereSunLightIndex = RenderNoAtmosphereSunLight;

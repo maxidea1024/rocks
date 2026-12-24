@@ -404,7 +404,17 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetMobility(ComponentMobility::Static);
     }));
     REQUIRE(addedFlags(flags));
+    constexpr uint32 StaticCaster = render::RenderInstanceVisible |
+                                    render::RenderInstanceCastShadow |
+                                    render::RenderInstanceCastsStaticShadow;
+    CHECK(flags == StaticCaster);
+
+    // 정적 그림자(Renderer 30.6.6절 RS7e2c — castShadow ∧ castStaticShadow)를 끈다.
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastStaticShadow(false); }));
+    REQUIRE(addedFlags(flags));
     CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastStaticShadow(true); }));
+    REQUIRE(addedFlags(flags));
 
     // 주 pass·capture 표시 셋(Renderer 53.2절 FU2)은 끌 때만 플래그가 켜진다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
@@ -413,9 +423,9 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetVisibleInRealTimeSkyCaptures(false);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceNoMainPass | render::RenderInstanceNoReflectionCapture |
-                    render::RenderInstanceNoRealTimeSkyCapture));
+    CHECK(flags ==
+          (StaticCaster | render::RenderInstanceNoMainPass |
+           render::RenderInstanceNoReflectionCapture | render::RenderInstanceNoRealTimeSkyCapture));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetRenderInMainPass(true);
         value.SetVisibleInReflectionCaptures(true);
@@ -430,8 +440,7 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
         value.SetSelfShadowOnly(true);
     }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
-                    render::RenderInstanceCastShadowTwoSided |
+    CHECK(flags == (StaticCaster | render::RenderInstanceCastShadowTwoSided |
                     render::RenderInstanceCastInsetShadow | render::RenderInstanceSelfShadowOnly));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept {
         value.SetCastShadowAsTwoSided(false);
@@ -447,7 +456,7 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     rig.connection->Commit(true);
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastHiddenShadow(true); }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == render::RenderInstanceCastShadow);
+    CHECK(flags == (render::RenderInstanceCastShadow | render::RenderInstanceCastsStaticShadow));
     // 숨은 caster도 그림자를 끄면 장면에서 빠진다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastShadow(false); }));
     REQUIRE(rig.Frame(frame));
@@ -948,6 +957,7 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetCloudShadowMapResolutionScale(2.0f);
             (void)value.SetCloudShadowRaySampleCountScale(0.5f);
             (void)value.SetCastShadowsOnClouds(true);
+            (void)value.SetUseInsetShadowsForMovableObjects(false);
             (void)value.SetCastShadowsOnAtmosphere(true);
             (void)value.SetPerPixelAtmosphereTransmittance(true);
             (void)value.SetShadowDistanceFadeoutFraction(0.3f);
@@ -1013,6 +1023,7 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     CHECK(sunDesc->shadowDistanceFadeoutFraction == 0.3f &&
           spotDesc->shadowDistanceFadeoutFraction ==
               render::RenderLightDefaultShadowDistanceFadeoutFraction);
+    CHECK(!sunDesc->insetShadowsForMovableObjects && spotDesc->insetShadowsForMovableObjects);
     CHECK(!spotDesc->castCloudShadows && spotDesc->cloudShadowExtent == 150.0f);
     CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
     // 반투명 조명 볼륨 주입(Renderer 52.6절 TLV2)은 값 그대로다(기본 참).

@@ -13,6 +13,7 @@ using render::RenderLightDesc;
 using render::RenderLightKind;
 using render::RenderLightMobility;
 using render::ResolveLightShadowRule;
+using render::UnbuiltCasterRule;
 using render::UnbuiltShadowSettings;
 
 namespace {
@@ -90,16 +91,35 @@ TEST(LightShadowRule_PreviewCanBeOffInGame) {
     settings.previewInGame = false;
     RenderLightDesc light = MakeLight(RenderLightKind::Spot, RenderLightMobility::Static);
     CHECK(ResolveLightShadowRule(light, settings, true).isDynamic);
+    CHECK(ResolveLightShadowRule(light, settings, true).unbuiltCasters == UnbuiltCasterRule::Draw);
+    // 게임에서 끄면 local은 움직이는 물체의 그림자만 남긴다(UE SceneCore.cpp:205–234).
     light.inGameScene = true;
-    CHECK(!ResolveLightShadowRule(light, settings, true).CastsShadows());
-    // Stationary directional도 끈다.
+    LightShadowRule rule = ResolveLightShadowRule(light, settings, true);
+    CHECK(rule.isDynamic && !rule.usesMask);
+    CHECK(rule.unbuiltCasters == UnbuiltCasterRule::SkipStatic);
+    // 구운 뒤에 더한 정적 물체만 뺀다.
+    light.mobility = RenderLightMobility::Stationary;
+    light.precomputedValid = true;
+    light.shadowMapChannel = 2;
+    rule = ResolveLightShadowRule(light, settings, true);
+    CHECK(rule.isDynamic && rule.usesMask);
+    CHECK(rule.unbuiltCasters == UnbuiltCasterRule::SkipUnbaked);
+    light.precomputedValid = false;
+    // directional은 단이 없다.
     RenderLightDesc sun = MakeLight(RenderLightKind::Directional, RenderLightMobility::Stationary);
     CHECK(ResolveLightShadowRule(sun, settings, true).isDynamic);
     sun.inGameScene = true;
     CHECK(!ResolveLightShadowRule(sun, settings, true).CastsShadows());
     settings.previewInGame = true;
     CHECK(ResolveLightShadowRule(light, settings, true).isDynamic);
+    CHECK(ResolveLightShadowRule(light, settings, true).unbuiltCasters == UnbuiltCasterRule::Draw);
     CHECK(ResolveLightShadowRule(sun, settings, true).isDynamic);
+
+    // Movable 광원은 이 설정과 관계없이 모두 그린다.
+    settings.previewInGame = false;
+    light.mobility = RenderLightMobility::Movable;
+    rule = ResolveLightShadowRule(light, settings, true);
+    CHECK(rule.isDynamic && rule.unbuiltCasters == UnbuiltCasterRule::Draw);
 }
 
 TEST(LightShadowRule_BakedStaticHasNone) {

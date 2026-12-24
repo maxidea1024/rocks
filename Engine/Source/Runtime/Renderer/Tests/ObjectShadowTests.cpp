@@ -7,11 +7,14 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
+#include <Renderer/LightGrid.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererSystemSettings.h>
+#include <Renderer/ShadowCasterRules.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/ShadowViewConstants.h>
+#include <Renderer/StaticShadowCaps.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -34,6 +37,7 @@ using render::ShadowViewSetup;
 constexpr render::RenderSceneId Scene{23, 1, 0};
 constexpr render::RenderMeshId Mesh{SlotHandle{0, 1}};
 constexpr RenderMaterialId Surface{SlotHandle{0, 1}};
+constexpr render::RenderLightmapAtlasId Atlas{SlotHandle{0, 1}};
 // 상자(반변 50)의 대각선보다 짧아야 world bounds가 이 구를 그대로 쓴다.
 constexpr double MeshRadius = 86.0;
 
@@ -89,6 +93,7 @@ struct ShadowBench {
         mesh.streams = Span<const render::RenderVertexStreamDesc>(&stream, 1);
         mesh.indices.buffer = render::RenderBufferRef{SlotHandle{1, 1}};
         mesh.sections = Span<const render::RenderMeshSection>(&section, 1);
+        mesh.texCoordCount = 2;
         mesh.bounds.extent = Vec3d(50.0, 50.0, 50.0);
         mesh.bounds.sphereRadius = MeshRadius;
         view.id = render::ViewId{SlotHandle{0, 1}};
@@ -106,14 +111,26 @@ struct ShadowBench {
         for (uint32 index = 0; index < 3; ++index) {
             render::RenderInstanceDesc desc;
             desc.mesh = Mesh;
-            desc.localToWorld = Mat4d::Translation(Vec3d(1000.0, index * 300.0 - 300.0, 0.0));
+            desc.localToWorld = Mat4d::Translation(positions[index]);
             desc.sectionMaterials = Span<const RenderMaterialId>(&Surface, 1);
             desc.flags |= render::RenderInstanceCastShadow | extraFlags[index];
+            if (isLightmapped) {
+                desc.staticLighting.atlas = Atlas;
+                desc.staticLighting.texCoordIndex = 1;
+            }
+
             adds[index] = {Instance(index), desc};
         }
 
-        const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, Sun()},
-                                                 {render::RenderLightId{SlotHandle{1, 1}}, Spot()}};
+        render::RenderLightmapAtlasAdd atlas;
+        atlas.id = Atlas;
+        atlas.desc.coefficients = render::RenderTextureRef{SlotHandle{7, 1}};
+        if (isLightmapped) {
+            changes.lightmapAtlasAdds = Span<const render::RenderLightmapAtlasAdd>(&atlas, 1);
+        }
+
+        const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun},
+                                                 {render::RenderLightId{SlotHandle{1, 1}}, spot}};
         changes.materialAdds = materialAdds;
         changes.meshAdds = meshAdds;
         changes.adds = adds;
@@ -125,8 +142,37 @@ struct ShadowBench {
         render::RendererFramePacket packet;
         packet.scene = Scene;
         packet.changes = changes;
-        packet.views = Span<const render::ViewDesc>(&view, 1);
+        render::ViewDesc views[] = {view, view};
+        views[1].id = render::ViewId{SlotHandle{1, 1}};
+        views[1].renderPath = render::RenderPath::Deferred;
+        packet.views = Span<const render::ViewDesc>(views, hasDeferredView ? 2 : 1);
         return renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
+    }
+
+    // 이 종류와 시전 집합의 그림자 view 수다.
+    uint32
+    ViewCount(ShadowViewKind kind,
+              render::ShadowCasterSet casters = render::ShadowCasterSet::All) const noexcept {
+        uint32 count = 0;
+        for (const ShadowViewSetup& setup : renderer.Shadows().views) {
+            count += setup.kind == kind && setup.casters == casters ? 1u : 0u;
+        }
+
+        return count;
+    }
+
+    // 한 view의 cascade들이 그리는 인스턴스 수의 합이다.
+    uint32 CascadeCasters(uint32 viewIndex) const noexcept {
+        const render::ShadowFrame& frame = renderer.Shadows();
+        uint32 count = 0;
+        for (usize index = 0; index < frame.views.Size(); ++index) {
+            const ShadowViewSetup& setup = frame.views[index];
+            if (setup.kind == ShadowViewKind::Cascade && setup.viewIndex == viewIndex) {
+                count += CasterCount(index);
+            }
+        }
+
+        return count;
     }
 
     // 그림자 view 하나가 그리는 인스턴스 수다.
@@ -151,7 +197,26 @@ struct ShadowBench {
     render::RenderMeshSection section;
     render::RenderMeshDesc mesh;
     render::ViewDesc view;
+    RenderLightDesc sun = Sun();
+    RenderLightDesc spot = Spot();
+    Vec3d positions[3] = {Vec3d(1000.0, -300.0, 0.0), Vec3d(1000.0, 0.0, 0.0),
+                          Vec3d(1000.0, 300.0, 0.0)};
+    // 모든 인스턴스가 라이트맵을 갖는가다.
+    bool isLightmapped = false;
+    // 같은 자리의 Deferred view를 하나 더 두는가다.
+    bool hasDeferredView = false;
 };
+
+// 구운 그림자 mask를 채널 0에 가진 Stationary 광원으로 바꾼다.
+void MakeStationary(RenderLightDesc& light) noexcept {
+    light.mobility = render::RenderLightMobility::Stationary;
+    light.castStaticShadows = true;
+    light.precomputedValid = true;
+    light.shadowMapChannel = 0;
+}
+
+constexpr uint32 UnbakedStatic = render::RenderInstanceCastsStaticShadow;
+constexpr uint32 BakedStatic = UnbakedStatic | render::RenderInstanceBakedOccluder;
 
 // 품질 1–5는 필터 0·1·2·3·3이다. 물체별 그림자는 512보다 작은 해상도의 두 배마다 한 등급
 // 내려가고 3×3이 하한이며, 처음부터 낮은 품질은 그대로다.
@@ -205,6 +270,9 @@ TEST(ObjectShadow_Resolution) {
         render::ComputeObjectShadowResolution(1.0, 1.0f, settings);
     CHECK(tiny.innerResolution == 0 && tiny.fadeAlpha == 0.0f);
     CHECK(render::ComputeObjectShadowResolution(400.0, 1.0f, settings).fadeAlpha == 1.0f);
+    // 물체가 받는 정적 그림자는 배율을 상한 뒤에 곱한다(30.6.6절 RS7e2c).
+    CHECK(render::ComputeObjectShadowResolution(1.0e6, 1.0f, settings, 0.5f).innerResolution ==
+          512);
 }
 
 // 물체 구를 덮는 정사각 직교 투영이다: 구의 양 끝이 테두리를 뺀 tile의 끝, 깊이 0..1. bias와 셰이더
@@ -246,6 +314,13 @@ TEST(ObjectShadow_SetupAndShaderData) {
     // 받는 거리 32768: (32768 − 200) / 200에서 물체 길이만큼 사라진다.
     CHECK(Near(data[7].x, 162.84, 1.0e-5) && Near(data[7].y, 1.0));
     CHECK(data[7].z == 1.0f && data[7].w == 0.5f);
+    // 받는 쪽 표지: 0 모두, 1 자기만, 2 구운 mask가 없는 화소만이다.
+    setup.selfShadowOnly = false;
+    render::PackShadowViewData(setup, sun, settings, Vec3d(0.0, 0.0, 0.0), 1024, data);
+    CHECK(data[7].z == 0.0f);
+    setup.casters = render::ShadowCasterSet::Baked;
+    render::PackShadowViewData(setup, sun, settings, Vec3d(0.0, 0.0, 0.0), 1024, data);
+    CHECK(data[7].z == 2.0f);
 
     // local은 −d다.
     settings.quality = 1;
@@ -334,6 +409,186 @@ TEST(ObjectShadow_CasterSelection) {
     REQUIRE(bench.Frame(render::SceneChangeList{}));
     CHECK(shadows.views.IsEmpty() && shadows.batches.IsEmpty());
     CHECK(bench.SunCell(0, 6).y == 0.0f && bench.SunCell(0, 8).x == 0.0f);
+}
+
+// 구운 mask를 읽는 Stationary 태양은 구운 그림자가 없는 물체마다 그림자를 만들고 CSM에서
+// 뺀다(30.6.6절 RS7e2c). 거리 상한 이상이거나 속성을 끄면 만들지 않는다.
+TEST(ObjectShadow_StationarySunShadowsUnbakedObjects) {
+    constexpr double SunDistance = 6000.0;
+    constexpr double FarSunDistance = 8000.0;
+    struct Case {
+        double distance;
+        bool isInset;
+        bool isShadowed;
+    };
+
+    for (const Case& test : {Case{SunDistance, true, true}, Case{SunDistance, false, false},
+                             Case{FarSunDistance, true, false}}) {
+        ShadowBench bench;
+        REQUIRE(bench.surface.ready);
+        bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+        MakeStationary(bench.sun);
+        bench.sun.dynamicShadowDistance = test.distance;
+        bench.sun.insetShadowsForMovableObjects = test.isInset;
+        REQUIRE(bench.Start({0, BakedStatic, 0}));
+        const uint32 expected = test.isShadowed ? 2u : 0u;
+        CHECK(bench.ViewCount(ShadowViewKind::Object) == expected);
+        // 물체가 CSM 안에 있어 받는 정적 그림자는 만들지 않는다.
+        CHECK(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) == 0);
+        CHECK(bench.SunCell(0, 8).x == static_cast<float>(expected));
+        const render::ShadowFrame& shadows = bench.renderer.Shadows();
+        uint32 cascades = 0;
+        for (usize index = 0; index < shadows.views.Size(); ++index) {
+            const ShadowViewSetup& setup = shadows.views[index];
+            if (setup.kind == ShadowViewKind::Cascade) {
+                ++cascades;
+                CHECK(setup.forMaskedViews && (!test.isShadowed || bench.CasterCount(index) <= 1));
+            } else if (setup.kind == ShadowViewKind::Object) {
+                CHECK(setup.forMaskedViews && setup.placed && !setup.selfShadowOnly);
+                CHECK(setup.casterRow != 1 && bench.CasterCount(index) == 1);
+            }
+        }
+
+        CHECK(cascades > 0 && bench.CascadeCasters(0) > 0);
+    }
+}
+
+// 물체가 CSM 밖에 있으면 구운 물체들이 그 물체에 드리우는 그림자를 따로 그린다.
+TEST(ObjectShadow_PreshadowBeyondCascades) {
+    constexpr double SunDistance = 500.0;
+    ShadowBench bench;
+    REQUIRE(bench.surface.ready);
+    bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+    MakeStationary(bench.sun);
+    bench.sun.dynamicShadowDistance = SunDistance;
+    // 구운 물체는 행 0 위에 있다. 행 2 위에는 아무것도 없다.
+    bench.positions[1] = Vec3d(1000.0, -300.0, 300.0);
+    REQUIRE(bench.Start({0, BakedStatic, 0}));
+    CHECK(bench.ViewCount(ShadowViewKind::Object) == 2);
+    REQUIRE(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) == 2);
+    CHECK(bench.SunCell(0, 8).x == 4.0f);
+    const render::ShadowFrame& shadows = bench.renderer.Shadows();
+    const usize base = static_cast<usize>(bench.SunCell(0, 6).x);
+    usize packed = 0;
+    for (usize index = 0; index < shadows.views.Size(); ++index) {
+        const ShadowViewSetup& setup = shadows.views[index];
+        if (setup.kind != ShadowViewKind::Cascade && setup.kind != ShadowViewKind::Object) {
+            continue;
+        }
+
+        const usize at = base + packed++ * render::ShadowViewFloat4Count;
+        if (setup.kind != ShadowViewKind::Object) {
+            continue;
+        }
+
+        const bool isPreshadow = setup.casters == render::ShadowCasterSet::Baked;
+        CHECK(setup.forMaskedViews && setup.placed);
+        CHECK(bench.SunCell(0, at + 7).z == (isPreshadow ? 2.0f : 0.0f));
+        if (isPreshadow) {
+            CHECK(bench.CasterCount(index) == (setup.casterRow == 0 ? 1u : 0u));
+        }
+    }
+
+    // 상한은 물체를 센다. 두 view를 함께 넣거나 함께 뺀다.
+    render::RendererSystemSettings settings;
+    settings.shadows.maxObjects = 1;
+    bench.renderer.SetSystemSettings(settings);
+    REQUIRE(bench.Frame(render::SceneChangeList{}));
+    CHECK(bench.SunCell(0, 8).x == 2.0f && shadows.droppedObjects == 1);
+}
+
+// mask를 읽지 않는 view는 물체별 그림자를 받지 않고 그 물체를 자기 CSM에 그린다.
+TEST(ObjectShadow_StationaryObjectsArePerView) {
+    ShadowBench bench;
+    REQUIRE(bench.surface.ready);
+    bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+    bench.hasDeferredView = true;
+    MakeStationary(bench.sun);
+    bench.sun.dynamicShadowDistance = 6000.0;
+    bench.positions[1] = Vec3d(-50000.0, 0.0, 0.0);
+    REQUIRE(bench.Start({0, BakedStatic, 0}));
+    REQUIRE(bench.renderer.Views().Size() == 2);
+    CHECK(bench.ViewCount(ShadowViewKind::Object) == 2);
+    CHECK(bench.SunCell(0, 8).x == 2.0f && bench.SunCell(1, 8).x == 0.0f);
+    // 구운 물체는 카메라 뒤에 있다. 움직이는 두 물체는 Deferred view의 CSM에만 있다.
+    CHECK(bench.CascadeCasters(0) == 0 && bench.CascadeCasters(1) > 0);
+}
+
+// 구운 mask를 읽는 local 광원은 구운 물체를 다른 타일에 그린다. mask 없이 받는 물체가 없으면 그
+// 타일을 만들지 않는다.
+TEST(ObjectShadow_LocalSplitsBakedCasters) {
+    constexpr usize SpotData = render::ForwardLightFloat4Count;
+    constexpr uint32 StaticCasters = render::ForwardLightFlagStaticCasters;
+    const auto hasStaticCasters = [](const ShadowBench& bench, usize viewIndex) noexcept {
+        return (static_cast<uint32>(bench.SunCell(viewIndex, SpotData + 5).z) & StaticCasters) != 0;
+    };
+    for (const bool isLightmapped : {false, true}) {
+        ShadowBench bench;
+        REQUIRE(bench.surface.ready);
+        bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+        bench.isLightmapped = isLightmapped;
+        MakeStationary(bench.spot);
+        REQUIRE(bench.Start({0, BakedStatic, UnbakedStatic}));
+        CHECK(bench.ViewCount(ShadowViewKind::Spot) == 0);
+        REQUIRE(bench.ViewCount(ShadowViewKind::Spot, render::ShadowCasterSet::Unbaked) == 1);
+        CHECK(bench.ViewCount(ShadowViewKind::Spot, render::ShadowCasterSet::Baked) ==
+              (isLightmapped ? 0u : 1u));
+        const render::ShadowFrame& shadows = bench.renderer.Shadows();
+        for (usize index = 0; index < shadows.views.Size(); ++index) {
+            const ShadowViewSetup& setup = shadows.views[index];
+            if (setup.kind == ShadowViewKind::Spot) {
+                CHECK(setup.placed);
+                CHECK(bench.CasterCount(index) ==
+                      (setup.casters == render::ShadowCasterSet::Baked ? 1u : 2u));
+            }
+        }
+
+        // 수는 앞 타일만 센다.
+        CHECK(bench.SunCell(0, SpotData + 6).y == 1.0f);
+        CHECK(hasStaticCasters(bench, 0) == !isLightmapped);
+    }
+
+    // mask를 읽지 않는 view가 함께 있으면 두 타일이 모두 있어야 한다.
+    ShadowBench both;
+    REQUIRE(both.surface.ready);
+    both.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+    both.isLightmapped = true;
+    both.hasDeferredView = true;
+    MakeStationary(both.spot);
+    REQUIRE(both.Start({0, BakedStatic, 0}));
+    CHECK(both.ViewCount(ShadowViewKind::Spot, render::ShadowCasterSet::Baked) == 1);
+    CHECK(hasStaticCasters(both, 0) && hasStaticCasters(both, 1));
+
+    // mask를 읽는 view가 없으면 나누지 않는다.
+    ShadowBench whole;
+    REQUIRE(whole.surface.ready);
+    whole.renderer.SetStaticShadowCaps(render::StaticShadowCaps{false, false});
+    MakeStationary(whole.spot);
+    REQUIRE(whole.Start({0, BakedStatic, 0}));
+    CHECK(whole.ViewCount(ShadowViewKind::Spot) == 1 && !hasStaticCasters(whole, 0));
+}
+
+// 게임에서 굽지 않은 그림자의 미리 보기를 끄면 정적 물체의 그림자가 빠진다.
+TEST(ObjectShadow_UnbuiltPreviewOffSkipsStaticCasters) {
+    for (const bool isBuilt : {false, true}) {
+        ShadowBench bench;
+        REQUIRE(bench.surface.ready);
+        bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{false, false});
+        render::RendererSystemSettings settings;
+        settings.shadows.unbuilt.previewInGame = false;
+        bench.renderer.SetSystemSettings(settings);
+        MakeStationary(bench.spot);
+        bench.spot.precomputedValid = isBuilt;
+        bench.spot.inGameScene = true;
+        REQUIRE(bench.Start({0, BakedStatic, UnbakedStatic}));
+        const render::ShadowFrame& shadows = bench.renderer.Shadows();
+        REQUIRE(bench.ViewCount(ShadowViewKind::Spot) == 1);
+        for (usize index = 0; index < shadows.views.Size(); ++index) {
+            if (shadows.views[index].kind == ShadowViewKind::Spot) {
+                CHECK(bench.CasterCount(index) == (isBuilt ? 2u : 1u));
+            }
+        }
+    }
 }
 
 // 양면 시전은 그림자 묶음의 cull만 끈다.

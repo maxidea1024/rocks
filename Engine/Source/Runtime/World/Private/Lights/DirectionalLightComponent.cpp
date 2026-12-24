@@ -235,6 +235,11 @@ Result<void> DirectionalLightComponent::SetCloudShadowRaySampleCountScale(float 
                            "cloudShadowRaySampleCountScale");
 }
 
+Result<void> DirectionalLightComponent::SetUseInsetShadowsForMovableObjects(bool use) noexcept {
+    return ChangeLightData(useInsetShadowsForMovableObjects_, use,
+                           "useInsetShadowsForMovableObjects");
+}
+
 Result<void> DirectionalLightComponent::SetCastShadowsOnClouds(bool cast) noexcept {
     return ChangeLightData(castShadowsOnClouds_, cast, "castShadowsOnClouds");
 }

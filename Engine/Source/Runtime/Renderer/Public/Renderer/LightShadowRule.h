@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/ShadowCasterRules.h>
 
 // 광원이 만드는 그림자의 규칙이다(Docs/Design/Renderer 30.6.6절 표). 굽기 결과가 있는지, 그림자
 // 채널을 받았는지, 무엇이 그림자를 드리우는지로 mask와 동적 그림자를 정한다. 그림자 view 만들기와
@@ -22,7 +23,8 @@ struct UnbuiltShadowSettings {
     // r.Shadow.UnbuiltNumWholeSceneDynamicShadowCascades)다. 광원의 값 대신 쓴다.
     float distance = 200000.0f;
     uint32 cascades = 4;
-    // 에디터가 아닌 장면에서도 만드는가다(UE r.Shadow.UnbuiltPreviewInGame).
+    // 에디터가 아닌 장면에서도 만드는가다(UE r.Shadow.UnbuiltPreviewInGame). 끄면 게임에서 굽지
+    // 않은 정적 물체의 그림자가 빠지고, 굽지 않은 directional은 그림자를 만들지 않는다.
     bool previewInGame = true;
 };
 
@@ -34,6 +36,8 @@ struct LightShadowRule {
     // directional CSM의 거리(cm)와 단 수다.
     double distance = 0.0;
     uint32 cascades = 0;
+    // 동적 그림자가 빼는 물체다.
+    UnbuiltCasterRule unbuiltCasters = UnbuiltCasterRule::Draw;
 
     // 그림자가 하나라도 있는가다(광원 데이터의 그림자 표지).
     bool CastsShadows() const noexcept {

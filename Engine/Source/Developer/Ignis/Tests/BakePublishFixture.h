@@ -140,7 +140,9 @@ struct PublishScene {
 //
 // - Main: 인스턴스 0(atlas 0 — 텍스처 넷), 1(atlas 1 — 계수 둘), 2(라이트맵 없음, Level 인스턴스
 //   안), 광원 0(Static), 1(Stationary, 깊이 맵)
-// - Sub: 인스턴스 3(atlas 0 — HQ 계수와 채널 하나짜리 그림자), 광원 2(Static)
+//   인스턴스 4는 라이트맵 없이 가리기만 했다
+// - Sub: 인스턴스 5는 자료에 남지 않는 것(지문 0 — ISM), 3(atlas 0 — HQ 계수와 채널 하나짜리
+// 그림자), 광원 2(Static)
 struct PublishBake {
     PublishBake(Allocator& allocator, uint32 version) noexcept
         : version(version), result(allocator), atlases(allocator), entries(allocator),
@@ -169,6 +171,8 @@ struct PublishBake {
         AddInstance({FixedId(MainLevelId), Guid{}}, 2, ColorLayers);
         AddInstance({FixedId(MainLevelId), Placement}, ignis::BakeNoIndex, 0);
         AddInstance({FixedId(SubLevelId), Guid{}}, 1, SubLayers);
+        AddOccluder({FixedId(MainLevelId), Guid{}}, Value(900 + OccluderIndex));
+        AddOccluder({FixedId(SubLevelId), Guid{}}, 0);
         ignis::BakeDepthMapUnitData map(allocator);
         map.unit.kind = ignis::BakeWorkUnitKind::ShadowDepthMap;
         map.unit.light = 1;
@@ -238,6 +242,17 @@ struct PublishBake {
         CHECK(entry.irrelevantLights.TryPushBack(1));
         CHECK(entry.irrelevantLights.TryPushBack(2));
         CHECK(entries.TryPushBack(Move(entry)));
+    }
+
+    // 할당이 없는 인스턴스다. 지문이 0이면 항목을 게시하지 않는다.
+    void AddOccluder(const BakeTargetLevel& level, uint64 fingerprint) noexcept {
+        const auto index = static_cast<uint32>(extracted.scene.instances.Size());
+        BakeInstance instance;
+        instance.key = InstanceKey(index);
+        CHECK(extracted.scene.instances.TryPushBack(instance));
+        CHECK(extracted.instanceLevels.TryPushBack(level));
+        CHECK(extracted.instanceOwners.TryPushBack(OwnerOf(index)));
+        CHECK(extracted.instanceFingerprints.TryPushBack(fingerprint));
     }
 
     float Number(uint32 base) const noexcept {
@@ -337,6 +352,7 @@ struct PublishBake {
     static constexpr uint32 AllLayers = ColorLayers | ignis::BakedSkyOcclusionLayer |
                                         ignis::BakedShadowLayer(0) | ignis::BakedShadowLayer(2);
     static constexpr uint32 SubLayers = ignis::BakedHighQualityLayer | ignis::BakedShadowLayer(0);
+    static constexpr uint32 OccluderIndex = 4;
     static constexpr uint32 DepthWidth = 4;
     static constexpr uint32 DepthHeight = 3;
 

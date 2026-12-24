@@ -11,10 +11,13 @@ struct RenderSceneInstanceLighting {
     // 값이 나온 조명 자료의 판이다(LightmapInstanceFound::serial, 없으면 0).
     uint64 serial = 0;
     render::RenderStaticLightingDesc desc;
+    // 쓰는 구운 결과에 이 컴포넌트의 유효한 항목이 있다. 라이트맵이 없어도(desc.atlas가 null)
+    // 굽기에서 빛을 가렸으면 참이다(30.6.6절 RS7e2c).
+    bool isBaked = false;
 
     // 인스턴스를 다시 만들지 않아도 되는가다. 판과 atlas가 같으면 같은 컴포넌트의 나머지 값도 같다.
     bool IsSame(const RenderSceneInstanceLighting& other) const noexcept {
-        return serial == other.serial && desc.atlas == other.desc.atlas;
+        return serial == other.serial && desc.atlas == other.desc.atlas && isBaked == other.isBaked;
     }
 };
 

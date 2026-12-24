@@ -269,20 +269,21 @@ RenderSceneStaticLighting::FindInstance(World& world, ObjectHandle component, ui
     }
 
     const LightmapInstanceFound found = registry->FindValidInstance(component, lod);
-    if (!found.IsFound() || found.atlas == nullptr) {
+    const Data* data = found.IsFound() ? FindUsed(found.serial) : nullptr;
+    if (data == nullptr) {
         return lighting;
     }
 
-    const Data* data = FindUsed(found.serial);
-    const usize atlas = static_cast<usize>(found.entry->atlas);
-    if (data == nullptr || atlas >= data->atlases.Size()) {
-        return lighting;
-    }
-
+    lighting.serial = found.serial;
+    lighting.isBaked = true;
     const LightmapInstanceEntry& entry = *found.entry;
+    const usize atlas = static_cast<usize>(entry.atlas);
+    if (found.atlas == nullptr || atlas >= data->atlases.Size()) {
+        return lighting;
+    }
+
     const uint32 first =
         data->highQuality ? HighQualityFirstCoefficient : LowQualityFirstCoefficient;
-    lighting.serial = found.serial;
     lighting.desc.atlas = data->atlases[atlas].id;
     lighting.desc.texCoordIndex = texCoordIndex;
     lighting.desc.coordinateScaleBias = entry.lightmapCoordinateScaleBias;
