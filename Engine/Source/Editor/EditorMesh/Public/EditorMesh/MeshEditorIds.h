@@ -31,6 +31,8 @@ inline constexpr StringView SkeletalMeshEditorPreviewSceneTab = "SkeletalMeshEdi
 // 연다.
 inline constexpr StringView StaticMeshEditorConvexDecompositionTab =
     "StaticMeshEditor.ConvexDecomposition";
+// 소켓 목록과 고른 소켓의 Details 탭이다(16.5절). Details와 같은 묶음에 열려 있다.
+inline constexpr StringView StaticMeshEditorSocketManagerTab = "StaticMeshEditor.SocketManager";
 
 // 메시 편집기 명령 셋이다(6.6절 — UE FStaticMeshEditorCommands·FSkeletalMeshEditorCommands). 사용자
 // 단축키 파일이 id로 가리키므로 바꾸지 않는다.
@@ -98,5 +100,9 @@ inline constexpr StringView MeshEditorCollisionEntry = "Collision";
 inline constexpr StringView MeshEditorToolBarCommandSection = "Command";
 inline constexpr StringView MeshEditorCollisionEditSection = "CollisionEdit";
 inline constexpr StringView MeshEditorCollisionToolsSection = "CollisionTools";
+// 정적 메시의 Edit 메뉴와 소켓 묶음이다(16.5절 8).
+inline constexpr StringView StaticMeshEditorEditMenuName =
+    "AssetEditor.StaticMeshEditor.MainMenu.Edit";
+inline constexpr StringView MeshEditorSocketsSection = "Sockets";
 
 } // namespace rocks::editor

@@ -1,5 +1,7 @@
 #include "ClothDataList.h"
 
+#include "../NoneName.h"
+
 #include <Core/Move.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Menus/MenuBuilder.h>

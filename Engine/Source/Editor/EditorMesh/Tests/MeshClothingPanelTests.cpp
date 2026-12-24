@@ -13,11 +13,10 @@
 #include "../Private/Clothing/ClothingState.h"
 #include "../Private/Clothing/ClothingTab.h"
 #include "../Private/MeshEditorWindow.h"
+#include "GenericCommandsTestSupport.h"
 #include "MeshClothTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <EditorFramework/Commands/EditorCommands.h>
-#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
@@ -52,6 +51,7 @@ using editor::ClothListRow;
 using editor::ClothMaskList;
 using editor::ClothVertexColorPanel;
 using editor::MeshEditorWindow;
+using mesh_editor_window_test::GenericCommands;
 
 namespace {
 
@@ -64,28 +64,6 @@ constexpr uint32 Loose = 2;
 // 어느 에셋의 것도 아닌 번호다.
 constexpr uint64 MissingMeshId = 7399;
 constexpr StringView VertexColorLabel = "Copy From Vertex Color";
-
-// 셸 Generic 셋(F2·Delete)이 등록된 명령이다.
-struct GenericCommands {
-    explicit GenericCommands(Allocator& allocator) noexcept : commands(allocator), set(allocator) {
-        ready = set.Add(editor::GenericRenameCommand, Invariant("Rename"), Invariant("Rename"),
-                        {.primary = {.key = input::Key::F2}, .secondary = {}})
-                    .IsOk() &&
-                set.Add(editor::GenericDeleteCommand, Invariant("Delete"), Invariant("Delete"),
-                        {.primary = {.key = input::Key::Delete}, .secondary = {}})
-                    .IsOk();
-        auto registered = commands.RegisterSet(editor::GenericCommandSetName, set);
-        ready = ready && registered.IsOk();
-        if (registered) {
-            token = Move(registered.Value());
-        }
-    }
-
-    editor::EditorCommands commands;
-    ui::CommandSet set;
-    editor::CommandSetToken token;
-    bool ready = false;
-};
 
 // 천 둘과 마스크가 있는 Body의 패널을 창에 붙인 자리다.
 struct PanelBench {

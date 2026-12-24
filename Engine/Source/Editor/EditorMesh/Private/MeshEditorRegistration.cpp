@@ -6,6 +6,7 @@
 
 #include "EditorMeshLog.h"
 #include "MeshEditorCommands.h"
+#include "Sockets/MeshSocketTools.h"
 
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -41,11 +42,13 @@ constexpr TextLiteral StaticMeshEditorDisplayText =
     Loc("StaticMeshEditor.Name", "StaticMesh Editor");
 constexpr TextLiteral SkeletalMeshEditorDisplayText =
     Loc("SkeletalMeshEditor.Name", "SkeletalMeshEditor");
-// 첫 창 크기와 배치 판이다(6.5절 — UE FallbackWindowSize 1000×600). 판 2부터 스킨 메시 기본 배치에
-// Preview Scene Settings 탭이 있다.
+// 첫 창 크기다(6.5절 — UE FallbackWindowSize 1000×600).
 constexpr uint32 MeshEditorWindowWidth = 1000;
 constexpr uint32 MeshEditorWindowHeight = 600;
-constexpr uint32 MeshEditorLayoutVersion = 2;
+// 기본 배치의 판이다. 바뀐 종류만 올린다(저장한 배치를 버린다). 스킨 메시는 판 2부터 Preview Scene
+// Settings 탭이, 정적 메시는 판 3부터 Socket Manager 탭이 있다(16.5절 2).
+constexpr uint32 StaticMeshLayoutVersion = 3;
+constexpr uint32 SkeletalMeshLayoutVersion = 2;
 
 // 종류별 등록 값이다.
 struct MeshEditorKindRow {
@@ -219,7 +222,8 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
              [self, kind](const AssetEditorArgs& args) noexcept { return self->Make(kind, args); }),
          .windowWidth = MeshEditorWindowWidth,
          .windowHeight = MeshEditorWindowHeight,
-         .layoutVersion = MeshEditorLayoutVersion,
+         .layoutVersion =
+             kind == MeshEditorKind::Static ? StaticMeshLayoutVersion : SkeletalMeshLayoutVersion,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [self, kind](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
                  return self->SelfCheck(kind, content, context);
@@ -293,9 +297,11 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
     }
 
     const SharedPtr<ui::DockManager>& docks = window.Value()->Docks();
+    const MeshSocketTools* sockets = window.Value()->Sockets();
     AssetEditorContent content{.element = SharedPtr<ui::Element>(docks),
                                .commands = Move(commands),
-                               .elementCommands = {},
+                               .elementCommands =
+                                   sockets != nullptr ? sockets->Commands() : nullptr,
                                .docks = docks.Get(),
                                .release = Move(release.Value())};
     // 적용하지 않은 빌드 설정은 닫기 전에 묻는다(9.7절). 스킨 메시는 모으는 값이 없다.

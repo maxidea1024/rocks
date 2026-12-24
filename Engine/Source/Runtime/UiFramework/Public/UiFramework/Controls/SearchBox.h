@@ -65,7 +65,7 @@ public:
     Result<void> Initialize(Args&& args) noexcept;
     EditableTextBox* Box() const noexcept;
     StringView GetText() const noexcept;
-    // 글자를 바꾼다(알리지 않는다 — 앱이 넣는 값).
+    // 글자를 바꾼다(알리지 않는다 — 앱이 넣는 값). 앞서 친 글의 늦춘 알림은 버린다.
     Result<void> SetText(StringView text) noexcept;
     // X 버튼과 같다: 비우고 바뀜을 바로 알린 뒤 user의 초점을 상자로 돌린다(확정은 아니다 — UE
     // OnClearSearch). X 버튼은 누른 사용자다(Button::ActivatingUser). 초점을 옮기지 못하면 경고

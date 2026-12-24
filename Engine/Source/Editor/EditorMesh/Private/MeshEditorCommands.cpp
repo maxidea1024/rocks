@@ -6,6 +6,7 @@
 
 #include "Clothing/Paint/ClothPaintCommands.h"
 #include "Collision/MeshCollisionCommands.h"
+#include "Sockets/MeshSocketMenus.h"
 #include "EditorMeshLog.h"
 #include "MeshEditorRegistration.h"
 #include "MeshReimportMenu.h"
@@ -288,6 +289,10 @@ Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const Mod
 
     if (added) {
         added = RegisterMeshCollisionMenus(menus, owner.Value(), windows);
+    }
+
+    if (added) {
+        added = RegisterMeshSocketMenus(menus, owner.Value());
     }
 
     if (added) {

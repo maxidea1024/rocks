@@ -1,6 +1,7 @@
 #include "ClothMaskList.h"
 
 #include "../EditorMeshLog.h"
+#include "../NoneName.h"
 #include "ClothVertexColorPanel.h"
 
 #include <Core/Diagnostics/Log.h>

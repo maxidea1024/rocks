@@ -32,6 +32,7 @@ class ClothPaintViewportTool;
 class EditDocument;
 class EditorCommands;
 class MeshCollisionTools;
+class MeshSocketTools;
 class MeshDetailsLayout;
 class MeshLodImport;
 class EditorViewportModuleApi;
@@ -159,6 +160,11 @@ public:
         return released_ ? nullptr : collision_.Get();
     }
 
+    // 소켓 도구다(스킨 메시이거나 Build 전·Release 뒤에는 null).
+    MeshSocketTools* Sockets() const noexcept {
+        return released_ ? nullptr : sockets_.Get();
+    }
+
     // Details 상태다(Build 전·Release 뒤에는 null — 시험·self-test).
     MeshDetailsLayout* DetailsLayout() const noexcept {
         return layout_.Get();
@@ -222,6 +228,8 @@ private:
     // 정적 메시의 충돌 도구를 만들고 Convex Decomposition 탭을 등록한다(열지는 않는다).
     Result<void> RegisterCollision(const MeshEditorWindowArgs& args,
                                    ui::DockManager& area) noexcept;
+    // 정적 메시의 소켓 도구를 만들고 Socket Manager 탭을 등록한다(충돌 도구 뒤, 열지는 않는다).
+    Result<void> RegisterSockets(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
 
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
@@ -237,6 +245,7 @@ private:
     SharedPtr<ClothingTab> clothing_;
     SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<MeshCollisionTools> collision_;
+    SharedPtr<MeshSocketTools> sockets_;
     AssetDetailsContent details_{};
     // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
     // 약하게 잡는다.

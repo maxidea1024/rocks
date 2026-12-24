@@ -212,6 +212,12 @@ Result<void> SearchBox::SetText(StringView text) noexcept {
     }
 
     auto set = box_->Editor().SetText(text);
+    if (set) {
+        // 앱이 넣은 글이 이긴다. 앞서 친 글의 늦춘 알림이 뒤늦게 가지 않게 버린다.
+        hasPending_ = false;
+        timer_.Reset();
+    }
+
     RefreshIcons();
     return set;
 }

@@ -247,6 +247,9 @@ Result<void> MeshDetailsLayout::Customize(InspectorLayoutBuilder& layout) noexce
                 return hidden;
             }
         }
+    } else if (auto hidden = layout.HideField("sockets"); !hidden) {
+        // 소켓은 Socket Manager 탭이 보인다(16.5절 6 — UE도 이 필드를 내지 않는다).
+        return hidden;
     }
 
     // 범주 순서(8.4절): 스킨 메시는 UE SortCategories 순서, 정적 메시는 우선순위만.

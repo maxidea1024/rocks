@@ -577,7 +577,15 @@ void NumericEntryBox::HandleTextCommitted(StringView text, TextCommitReason reas
         return;
     }
 
-    auto parsed = ParseNumberWithUnit(text, value_ ? value_.Value() : 0.0, kind_, units_);
+    // 보이는 글은 줄인 수일 수 있다. 손대지 않은 글은 다시 읽지 않고 지금 값을 확정한다(초점만
+    // 지나가도 자릿수가 깎이지 않게).
+    String current(allocator_);
+    const bool untouched = value_ &&
+                           FormatNumberWithUnit(value_.Value(), FormatOptions(), units_, current) &&
+                           text == current.View();
+    auto parsed = untouched
+                      ? Result<double>::Success(value_.Value())
+                      : ParseNumberWithUnit(text, value_ ? value_.Value() : 0.0, kind_, units_);
     if (parsed) {
         // 값이 생기면 스핀으로 돌아간다(SetValue가 자르고 보인다).
         (void)SetValue(parsed.Value());

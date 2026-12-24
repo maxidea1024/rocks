@@ -28,6 +28,9 @@
 #include "Preview/MeshSectionMenu.h"
 #include "Preview/MeshSectionSelfCheck.h"
 #include "Preview/PreviewSceneTab.h"
+#include "Sockets/MeshSocketTools.h"
+#include "Sockets/SocketManagerTab.h"
+#include "Sockets/SocketSelfCheck.h"
 
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <Core/Delegate.h>
@@ -100,6 +103,8 @@ constexpr TextLiteral SkeletalMeshEditorClothingText =
     Loc("SkeletalMeshEditor.Tab.Clothing", "Clothing");
 constexpr TextLiteral StaticMeshEditorConvexDecompositionText =
     Loc("StaticMeshEditor.Tab.ConvexDecomposition", "Convex Decomposition");
+constexpr TextLiteral StaticMeshEditorSocketManagerText =
+    Loc("StaticMeshEditor.Tab.SocketManager", "Socket Manager");
 constexpr TextLiteral MeshEditorPreviewSceneText =
     Loc("MeshEditor.Tab.PreviewScene", "Preview Scene Settings");
 
@@ -217,6 +222,25 @@ bool WriteSelfCheckFile(StringView path, StringView text) noexcept {
     const bool written = static_cast<bool>(
         file.WriteAll(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()).status);
     return static_cast<bool>(file.Close()) && written;
+}
+
+// tab의 내용을 처음 열 때 만드는 탭 생성기다. 생성기가 tab을 함께 쥔다.
+template <class Tab>
+Result<ui::DockTabSpawner>
+MakeLazyTabSpawner(Allocator& allocator, const SharedPtr<ui::TextShaper>& shaper, TextLiteral title,
+                   const SharedPtr<Tab>& tab) noexcept {
+    return ui::DockTabSpawner::TryCreateLambda(
+        allocator, [tab, shaper, title](Allocator& views) noexcept -> Result<ui::DockTabViews> {
+            auto header = ui::MakeStyledLabel(views, shaper, Text(title), ui::FontStyle{});
+            auto content = tab->Content();
+            if (!header || !content) {
+                return Result<ui::DockTabViews>::Failure(!header ? header.Error()
+                                                                 : content.Error());
+            }
+
+            return Result<ui::DockTabViews>::Success(
+                {.header = SharedPtr<ui::Element>(header.Value()), .content = content.Value()});
+        });
 }
 
 } // namespace
@@ -409,6 +433,10 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         ready = RegisterCollision(args, area);
     }
 
+    if (ready && args.kind == MeshEditorKind::Static) {
+        ready = RegisterSockets(args, area);
+    }
+
     if (ready && args.viewports != nullptr) {
         ready = RegisterPreviewScene(args, area);
     }
@@ -443,6 +471,14 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
             area.SetClosedPlace(SkeletalMeshEditorClothingTab, tabs.details, ui::DockSide::Center);
     }
 
+    // Socket Manager는 세부의 뒤쪽 탭으로 열려 있다(16.5절 2).
+    if (ready && sockets_) {
+        ready = area.Dock(StaticMeshEditorSocketManagerTab, tabs.details, ui::DockSide::Center);
+        if (ready) {
+            ready = area.ActivateTab(tabs.details);
+        }
+    }
+
     // Convex Decomposition 탭은 세부 아래에 열린다(16.4절 12 — UE도 세부 밑의 따로 된 묶음이다).
     if (ready && collision_) {
         constexpr float DecompositionShare = 0.3f;
@@ -457,6 +493,10 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
     docks_ = Move(docks.Value());
     if (collision_) {
         collision_->SetDocks(docks_);
+    }
+
+    if (sockets_) {
+        sockets_->SetDocks(docks_);
     }
 
     return Result<void>::Success();
@@ -608,21 +648,9 @@ Result<void> MeshEditorWindow::RegisterCollision(const MeshEditorWindowArgs& arg
     }
 
     collision_ = Move(made.Value());
-    auto spawner = ui::DockTabSpawner::TryCreateLambda(
-        allocator_,
-        [tab = collision_->Decomposition(), shaper = args.editor->details.shaper](
-            Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(
-                allocator, shaper, Text(StaticMeshEditorConvexDecompositionText), ui::FontStyle{});
-            auto content = tab->Content();
-            if (!header || !content) {
-                return Result<ui::DockTabViews>::Failure(!header ? header.Error()
-                                                                 : content.Error());
-            }
-
-            return Result<ui::DockTabViews>::Success(
-                {.header = SharedPtr<ui::Element>(header.Value()), .content = content.Value()});
-        });
+    auto spawner =
+        MakeLazyTabSpawner(allocator_, args.editor->details.shaper,
+                           StaticMeshEditorConvexDecompositionText, collision_->Decomposition());
     if (!spawner) {
         return Result<void>::Failure(spawner.Error());
     }
@@ -630,6 +658,33 @@ Result<void> MeshEditorWindow::RegisterCollision(const MeshEditorWindowArgs& arg
     return area.RegisterSpawner(StaticMeshEditorConvexDecompositionTab,
                                 Text(StaticMeshEditorConvexDecompositionText), {},
                                 ui::DockRole::Panel, true, true, Move(spawner.Value()));
+}
+
+Result<void> MeshEditorWindow::RegisterSockets(const MeshEditorWindowArgs& args,
+                                               ui::DockManager& area) noexcept {
+    auto made = SharedPtr<MeshSocketTools>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto started = made.Value()->Start({.editor = args.editor,
+                                            .extensions = args.extensions,
+                                            .commands = args.commands,
+                                            .collision = collision_});
+        !started) {
+        return started;
+    }
+
+    sockets_ = Move(made.Value());
+    auto spawner = MakeLazyTabSpawner(allocator_, args.editor->details.shaper,
+                                      StaticMeshEditorSocketManagerText, sockets_->Tab());
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    return area.RegisterSpawner(StaticMeshEditorSocketManagerTab,
+                                Text(StaticMeshEditorSocketManagerText), {}, ui::DockRole::Panel,
+                                true, true, Move(spawner.Value()));
 }
 
 bool MeshEditorWindow::IsClothPaintActive() const noexcept {
@@ -715,6 +770,8 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         passed = SelfCheckBuildSettings(context) && passed;
         MeshEditorSelfExpect(collision_ && CheckMeshCollision(*docks_, *collision_, context),
                              "the collision menu and the decomposition tab open", passed);
+        MeshEditorSelfExpect(sockets_ && CheckMeshSockets(*docks_, *sockets_, context),
+                             "the socket manager edits the mesh", passed);
     } else if (context.scratchProject) {
         MeshEditorSelfExpect(clothing_ && document_ != nullptr && assets_ != nullptr &&
                                  CheckClothingTab({.docks = *docks_,
@@ -926,6 +983,11 @@ void MeshEditorWindow::Release() noexcept {
     if (const UniquePtr<MeshSectionMenu> sectionMenu = Move(sectionMenu_)) {
         preview_->SetSectionMenu({});
         sectionMenu->Release();
+    }
+
+    // 소켓 도구는 충돌 도구를 빌린다.
+    if (const SharedPtr<MeshSocketTools> sockets = Move(sockets_)) {
+        sockets->Release();
     }
 
     // 도는 나누기와 열린 물음은 문서보다 먼저 끝낸다.

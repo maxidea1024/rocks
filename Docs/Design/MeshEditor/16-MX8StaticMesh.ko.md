@@ -94,7 +94,8 @@ UE 근거는 `StaticMeshEditor.cpp` 640–760행(메뉴)·1172–1757행(고른 
     - **도는 동안** Apply는 Cancel로 바뀐다(UE는 멈출 길이 없다). 탭을 닫아도 계속 돌고, 창을 닫으면 취소한다.
     - **끝나면** 단순 충돌을 결과로 한 번에 바꾼다(실행 취소 "Create Convex Collision"). 도는 동안 사용자가 충돌을 고쳤어도 바꾸고, 실행 취소로 돌아간다. 문서가 읽기 전용이 되었거나 만들 것이 없으면 알리고 그대로 둔다.
     - worker는 모듈에 하나다. 처음 쓸 때 만들고 모듈을 내릴 때 취소하며 닫는다.
-13. **Secondary Toolbar 탭**은 두지 않는다. UE의 이 탭은 확장이 항목을 더해야 보이고 기본은 비어 있다. 쓸 항목이 생기면 더한다.
+13. **Details의 "Primitives".** Collision 범주에 형상의 값이 보이고 고칠 수 있다. 형상을 더하고 빼는 단추와 되돌리기 화살표는 없다(UE와 같다). 필드의 표시는 [EditorMetadata 5.18절](../EditorMetadata/05-Migration/5.18-PhysicsAssets.ko.md)이다.
+14. **Secondary Toolbar 탭**은 두지 않는다. UE의 이 탭은 확장이 항목을 더해야 보이고 기본은 비어 있다. 쓸 항목이 생기면 더한다.
 
 ### 시험
 
@@ -112,7 +113,7 @@ UE 근거는 `UnrealEd/Private/SSocketManager.cpp`, `StaticMeshEditor.cpp` 173�
 1. **고른 것**(`SocketViewState`). 창이 하나를 갖는다. 소켓 목록의 사본(이름, 임포트한 것인지)과 고른 번호들(끝이 마지막에 고른 것)이다. 소켓은 값이고 정체성이 없으므로(MeshAnimationAssets MA-D6) 문서가 바뀔 때 번호와 이름으로 다시 찾는다.
    - 같은 번호의 이름이 같으면 그대로다. 아니면 그 이름을 가진 다른 번호를 찾는다.
    - 못 찾았고 소켓 수가 그대로면 번호를 유지한다(이름 바꾸기와 그 실행 취소). 수가 다르면 뺀다.
-2. **배치.** 탭 "Socket Manager"는 Details와 같은 묶음의 뒤쪽 탭으로 열려 있다. 세로로 나눈 칸의 위 0.3이 목록, 아래 0.7이 Details다. 기본 배치가 바뀌므로 배치 판이 3이 된다.
+2. **배치.** 탭 "Socket Manager"는 Details와 같은 묶음의 뒤쪽 탭으로 열려 있다. 세로로 나눈 칸의 위 0.3이 목록, 아래 0.7이 Details다. 기본 배치가 바뀌므로 정적 메시의 배치 판이 3이 된다(스킨 메시는 2 그대로).
    - **위:** 검색 칸, 머리 줄("SOCKETS"와 Create Socket 단추 — 읽기 전용이면 없다), 구분선, 여러 개를 고를 수 있는 목록, "{0} sockets"(거르지 않은 수)다.
    - **행:** 이름 칸(누른 채 다시 누르면 고친다)과, 임포트한 소켓이면 오른쪽 아이콘이다. 아이콘의 도움말은 "Socket was imported from the source mesh."다.
    - **아래:** 고른 소켓의 Details다. 없으면 가운데에 "Select a Socket"이다.
@@ -128,15 +129,15 @@ UE 근거는 `UnrealEd/Private/SSocketManager.cpp`, `StaticMeshEditor.cpp` 173�
    | Rename | Set Socket Name | 하나를 골랐을 때만이다 |
 
    UE는 복제한 소켓의 임포트 표시를 그대로 둔다. 그러면 다음 재임포트가 복제본을 지운다. Rocks는 사용자가 만든 것으로 본다.
-6. **Details.** 메시의 필드를 모두 숨기고 고른 소켓의 필드만 "Static Mesh Socket" 범주로 보인다. 하나면 Inspector의 필드 경로 행(`sockets[i].…`)이라 되돌리기·복사·끌기가 그대로 된다. 여럿이면 필드마다 칸을 직접 만든다(필드 경로 행은 객체마다 경로 하나다).
-   - 성분마다 값이 같으면 그 값, 다르면 "Multiple Values"다. 성분 하나를 확정하면 고른 소켓 모두의 그 성분만 바꾼다. 끌기는 없다(UE도 여럿이면 없다). 바꾼 필드가 하나라도 기본값과 다르면 되돌리기 화살표가 있다.
-7. **명령.** 창이 Generic 셋 위에 명령 목록 하나를 갖는다(`MeshSocketCommands`). 소켓 목록이 초점을 가졌을 때 키를 이 목록으로 처리하고, Edit 메뉴도 이 목록에서 찾는다.
-   - **Delete·Duplicate:** 고른 소켓, 그다음 고른 충돌 형상이다(UE `DeleteSelected`·`DuplicateSelected` — 저마다 실행 취소 하나). 둘 다 없거나 읽기 전용이면 꺼진다.
+6. **Details.** 창의 Details에는 소켓이 없다(UE와 같다). 이 탭의 Details는 메시의 필드를 모두 숨기고 고른 소켓의 필드만 "Static Mesh Socket" 범주로 보인다. 하나면 Inspector의 필드 경로 행(`sockets[i].…`)이라 되돌리기·복사·끌기가 그대로 된다. 여럿이면 필드마다 칸을 직접 만든다(필드 경로 행은 객체마다 경로 하나다).
+   - 성분마다 값이 같으면 그 값, 다르면 "Multiple Values"다. 성분 하나를 확정하면 고른 소켓 모두의 그 성분만 바꾼다. 손대지 않은 칸을 지나가면 줄여 보인 수가 아니라 원래 값이 남는다. 끌기는 없다(UE도 여럿이면 없다). 바꾼 필드가 하나라도 기본값과 다르면 되돌리기 화살표가 있다.
+7. **명령.** 창이 Generic 셋 위에 명령 목록 하나를 갖는다(`MeshSocketTools`). 소켓 목록이 초점을 가졌을 때 키를 이 목록으로 처리하고, Edit 메뉴도 이 목록에서 찾는다.
+   - **Delete·Duplicate:** 고른 소켓과 고른 충돌 형상이다(UE `DeleteSelected`·`DuplicateSelected` — 저마다 실행 취소 하나). 지우기는 소켓이 먼저이고 복제는 형상이 먼저다. 새 소켓을 고르면 고른 형상이 비워지기 때문이다(9). 둘 다 없거나 읽기 전용이면 꺼진다.
    - **Copy·Paste:** 충돌 형상이다(16.4절 9). **Rename:** 소켓 하나를 골랐을 때다. 탭이 닫혀 있으면 연다.
    - viewport에 초점이 있을 때의 키는 고르기가 생기는 MX8e에서 잇는다.
 8. **메뉴.** 정적 메시 편집기의 Edit 메뉴에 "Sockets" 묶음을 두고 Delete Socket·Duplicate Socket을 넣는다. 목록 문맥 메뉴는 Delete·Duplicate·Rename이고, 고른 소켓이 있을 때 연다.
 9. **충돌 형상과의 관계.** 소켓을 고르면 고른 충돌 형상을 비운다(UE `OnSocketSelectionChanged`). 반대쪽은 MX8e의 클릭이 맡는다.
-10. **이름 바꾸기를 여는 일**(행이 놓이기를 기다렸다가 칸을 연다)은 천 목록과 같으므로 `PendingRowRename`으로 떼어 함께 쓴다. 소켓 목록은 스크롤하므로 먼저 그 행으로 스크롤한다.
+10. **이름 바꾸기를 여는 일**(행이 놓이기를 기다렸다가 칸을 연다)은 천 목록과 같으므로 `PendingRowRename`으로 떼어 함께 쓴다. 소켓 목록은 스크롤하므로 먼저 그 행으로 스크롤한다. 고치는 동안 그 번호의 소켓이 다른 이름이 되면(재임포트, 실행 취소) 고치던 글을 버린다.
 
 ### 시험
 

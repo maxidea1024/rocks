@@ -781,10 +781,18 @@ inline void Press(ui::Element& element) noexcept {
     }
 }
 
-// 숫자 칸에 text를 쳐서 초점을 잃으며 확정한다.
+// 숫자 칸에 text를 쳐서 초점을 잃으며 확정한다. 끌기 없는 칸(값이 섞인 칸도)은 글 칸에 친다.
 inline bool TypeNumber(ui::NumericEntryBox& box, StringView text) noexcept {
     ui::SpinBox* spin = box.Spin();
-    if (spin == nullptr || spin->Editor() == nullptr) {
+    if (spin == nullptr) {
+        ui::EditableText& editor = box.TextBox()->Editor();
+        editor.OnFocusReceived(SectionTestUser);
+        const bool typed = editor.SetText(text).IsOk();
+        editor.OnFocusLost(SectionTestUser);
+        return typed;
+    }
+
+    if (spin->Editor() == nullptr) {
         return false;
     }
 

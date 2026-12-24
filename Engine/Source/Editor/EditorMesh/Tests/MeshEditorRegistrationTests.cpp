@@ -99,7 +99,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(shell.extensions.AssetEditorDisplayName(skeletalMesh) != nullptr);
     CHECK(shell.extensions.AssetEditorDisplayName(skeletalMesh)->SourcePattern() ==
           "SkeletalMeshEditor");
-    // 첫 창 크기는 UE FallbackWindowSize, 배치 판은 2다(6.5절 1).
+    // 첫 창 크기는 UE FallbackWindowSize, 배치 판은 정적 메시 3·스킨 메시 2다(6.5절
+    // 1·16.5절 2).
     const TypeId meshTypes[] = {staticMesh, skeletalMesh};
     for (const TypeId type : meshTypes) {
         uint32 width = 0;
@@ -107,7 +108,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         CHECK(shell.extensions.AssetEditorWindowSize(type, width, height));
         CHECK(width == 1000);
         CHECK(height == 600);
-        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 2);
+        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == (type == staticMesh ? 3u : 2u));
     }
 
     // 명령 셋 둘에는 재임포트 넷씩이 있고 부모가 없다(6.6절·10.13절·10.14절 7). 정적 메시에는 충돌
@@ -202,6 +203,16 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           collision[1].kind == editor::MenuOutlineKind::DynamicFill &&
           collision[2].name == editor::MeshEditorCollisionToolsSection &&
           collision[3].kind == editor::MenuOutlineKind::DynamicFill);
+
+    // Edit 메뉴는 셸이 창마다 등록하고, 여기에는 소켓 묶음을 더한다(16.5절 8).
+    CHECK(!shell.menus.IsRegistered(editor::StaticMeshEditorEditMenuName));
+    REQUIRE(shell.menus.RegisterMenu(host.Value(), editor::StaticMeshEditorEditMenuName));
+    Array<editor::MenuOutlineItem> edit(allocator);
+    REQUIRE(shell.menus.Outline(editor::StaticMeshEditorEditMenuName, edit));
+    REQUIRE(edit.Size() == 3);
+    CHECK(edit[0].name == editor::MeshEditorSocketsSection &&
+          edit[1].name == StringView("DeleteSocket") &&
+          edit[2].name == StringView("DuplicateSocket"));
 
     // 두 번이면 AlreadyExists, 다른 등록도 같은 셋 이름·종류를 올리지 못한다.
     CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
