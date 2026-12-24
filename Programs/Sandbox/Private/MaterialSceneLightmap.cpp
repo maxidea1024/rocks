@@ -240,6 +240,10 @@ render::RenderReflectionCaptureDesc LightmapSceneCapture(uint32 side,
     return desc;
 }
 
+Vec3 LightmapSceneCaptureColor(uint32 side) noexcept {
+    return side == 0 ? Vec3(2.0f, 4.0f, 1.0f) : Vec3(3.0f, 0.5f, 1.0f);
+}
+
 Mat4d LightmapSceneShelf() noexcept {
     return Mat4d::Scale((ShelfHigh - ShelfLow) / MeshSide) *
            Mat4d::Translation((ShelfLow + ShelfHigh) * 0.5);
@@ -399,7 +403,7 @@ void CheckLightmapSceneMixing(const Array<Array<uint8>>& frames, bool deferred,
     };
     const double tolerance = deferred ? DeferredMixTolerance : ForwardMixTolerance;
     for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
-        const Vec3 color = SpecifiedCaptureColor(side);
+        const Vec3 color = LightmapSceneCaptureColor(side);
         const double captureAverage =
             static_cast<double>(color.x + color.y + color.z) * ChannelAverage;
         const double irradiance = ExpectedIrradiance(side);

@@ -79,6 +79,8 @@ rocks::render::ViewDesc MakeLightmapSceneView(rocks::render::RenderPath path,
 // 벽 하나를 비추는 지정 cube capture다. cubemap은 호출자가 채운다.
 rocks::render::RenderReflectionCaptureDesc LightmapSceneCapture(rocks::uint32 side,
                                                                 LightmapSceneFrame frame) noexcept;
+// 원본 cube의 색이다. 두 벽의 반사 배율이 모두 1에서 멀어지는 밝기다.
+rocks::Vec3 LightmapSceneCaptureColor(rocks::uint32 side) noexcept;
 // 왼쪽 벽에서 카메라 쪽으로 나온 얇은 선반(cube 메시)이다.
 rocks::Mat4d LightmapSceneShelf() noexcept;
 // 하늘 프레임이 아니면 sky light가 없다.

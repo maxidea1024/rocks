@@ -13060,6 +13060,8 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
+    // 두 capture를 한 프레임에 다시 찍는다. 빈 자리 프레임이 둘 다 비워야 한다.
+    desc.reflectionCapturesPerFrame = 0;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
@@ -13131,7 +13133,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         cubes[side] = reserved ? reserved.Value() : render::RenderHandle{};
         complete = complete && !cubes[side].IsNull() &&
                    BindSpecifiedCaptureCube(device, allocator, handles, cubes[side],
-                                            SpecifiedCaptureColor(side));
+                                            LightmapSceneCaptureColor(side));
     }
 
     Check(complete, "scene LM creates its reflection cubemaps");
