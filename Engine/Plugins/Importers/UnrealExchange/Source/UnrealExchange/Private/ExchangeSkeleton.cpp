@@ -104,6 +104,8 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
             return Corrupt(Detail);
         }
 
+        // UE는 이름이 None인 슬롯도 등록한다(21.2절). 그런 항목은 빼고 한 번 알린다.
+        bool unnamed = false;
         for (usize index = 0; index < groups.Size(); ++index) {
             const JsonValue item = groups.At(index);
             const JsonValue slots = Member(item, "SlotNames");
@@ -112,13 +114,16 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
                 return Corrupt(Detail);
             }
 
-            ExchangeSkeleton::NameRange range;
-            range.start = skeleton.slots_.Size();
-            range.count = slots.Size();
+            const usize firstSlot = skeleton.slots_.Size();
             for (usize slot = 0; slot < slots.Size(); ++slot) {
                 StringView name;
                 if (!ReadString(slots.At(slot), name)) {
                     return Corrupt(Detail);
+                }
+
+                if (WithoutNone(name).IsEmpty()) {
+                    unnamed = true;
+                    continue;
                 }
 
                 if (auto pushed = skeleton.slots_.TryPushBack(name); !pushed) {
@@ -126,6 +131,18 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
                 }
             }
 
+            if (WithoutNone(group.name).IsEmpty()) {
+                unnamed = true;
+                if (auto dropped = skeleton.slots_.TryResize(firstSlot); !dropped) {
+                    return dropped;
+                }
+
+                continue;
+            }
+
+            ExchangeSkeleton::NameRange range;
+            range.start = firstSlot;
+            range.count = skeleton.slots_.Size() - firstSlot;
             if (auto pushed = skeleton.slotGroups_.TryPushBack(group); !pushed) {
                 return pushed;
             }
@@ -135,7 +152,8 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
             }
         }
 
-        return Result<void>::Success();
+        return unnamed ? Warn(AssetDiagnosticCode::UnsupportedSetting, Detail, "SlotGroups")
+                       : Result<void>::Success();
     }
 
     // 커브 메타데이터가 아닌 AssetUserData가 있으면 경고 하나다(6.4절 1번).

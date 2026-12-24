@@ -1228,7 +1228,11 @@ bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept {
            type == ExchangeClass::MaterialFunction ||
            type == ExchangeClass::MaterialFunctionInstance ||
            type == ExchangeClass::MaterialParameterCollection ||
-           type == ExchangeClass::PhysicalMaterial;
+           type == ExchangeClass::PhysicalMaterial || type == ExchangeClass::CurveFloat;
+}
+
+bool IsExchangeReferenceTarget(ExchangeClass type) noexcept {
+    return type != ExchangeClass::Unsupported && type != ExchangeClass::AnimMontage;
 }
 
 ExchangeBundle::ExchangeBundle(Allocator& allocator) noexcept

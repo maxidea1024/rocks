@@ -68,9 +68,13 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeMaterialFamily(ExchangeClass type) noexc
 
 // 묶음·기존 에셋에 없는 Hard 대상을 엔진 기본값으로 비워 둘 수 있는 클래스(텍스처 5종·머티리얼
 // 계열 — Material·MaterialInstanceConstant·MaterialFunction·MaterialFunctionInstance·
-// MaterialParameterCollection, 물리 재질 — 19.1절 5번)면 참이다(9.3절·10.5절 8번 — 그 밖의
-// 대상은 MissingDependency).
+// MaterialParameterCollection, 물리 재질 — 19.1절 5번, CurveFloat — 21.3절)면 참이다(9.3절·10.5절
+// 8번 — 그 밖의 대상은 MissingDependency).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept;
+
+// 임포터가 참조로 옮기는 대상 클래스면 참이다. 거짓인 대상(Unsupported, AnimMontage — notify 속성만
+// 가리키고 그 속성은 버린다)을 가리키는 의존은 임포트 순서와 누락 판정에 쓰지 않는다(9.3절).
+ROCKS_UNREALEXCHANGE_API bool IsExchangeReferenceTarget(ExchangeClass type) noexcept;
 
 // blob 배치다(3.3절). 앞 7개는 고정 크기 원소, 뒤 3개는 가변 길이 배치(MeshAnimationAssets
 // 3.4.1절)다.

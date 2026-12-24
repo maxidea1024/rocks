@@ -1,3 +1,4 @@
+#include "ExchangeImportTestSupport.h"
 #include "ExchangeMeshTestSupport.h"
 
 #include <Core/Memory/SystemAllocator.h>
@@ -6,7 +7,7 @@
 #include <stdio.h>
 
 // 교환 montage 변환 시험이다(Docs/Design/UnrealExchange 21.6절): 모든 칸의 대응, 설정 표의 행마다의
-// 경고, 섹션 연결과 블렌드의 UE식 처리, 거부.
+// 경고, 섹션 연결과 블렌드의 UE식 처리, 거부, 명령의 새 임포트와 재임포트.
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_anim_montage_tests_file {
@@ -122,6 +123,83 @@ struct Attempt {
     ErrorCode error = ErrorCode::InvalidArgument;
     bool ready = false;
 };
+
+// 명령 시험의 경로다. 클립과 스켈레톤은 golden 묶음의 것을 먼저 임포트해 둔다(길이 1초).
+constexpr StringView ClipPath =
+    "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim";
+constexpr StringView SkeletonPath =
+    "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton";
+constexpr StringView MiniBundle = "Montage.rxbundle";
+constexpr StringView ComboAsset = "/Game/Unreal/Game/A/Combo";
+
+// montage 둘(서로를 Hard로 가리킨다)의 묶음을 scene 아래에 쓰고 그 절대 경로를 path에 둔다.
+// segmentClass는 Combo의 세그먼트 클래스, blendCurve가 참이면 Combo의 블렌드가 묶음에 없는
+// 커브를 가리킨다.
+bool WriteMontages(Scene& scene, StringView segmentClass, bool blendCurve,
+                   StringBuilderBase& path) noexcept {
+    constexpr StringView Names[] = {"Combo", "Other"};
+    for (usize index = 0; index < sizeof(Names) / sizeof(Names[0]); ++index) {
+        const bool curve = blendCurve && index == 0;
+        StringBuilder<4096> asset(scene.allocator);
+        StringBuilder<256> file(scene.allocator);
+        // 의존은 objectPath 순이다: /Game/A < /Game/Ext < /Game/RxGolden.
+        const bool written =
+            asset.TryAppendFormat(
+                "{{\"objectPath\": \"/Game/A/{}.{}\", \"class\": \"AnimMontage\", \"ueClass\": "
+                "\"/Script/Engine.AnimMontage\", \"dependencies\": [{{\"objectPath\": "
+                "\"/Game/A/{}.{}\", \"class\": \"AnimMontage\", \"kind\": \"hard\"}}, ",
+                Names[index], Names[index], Names[1 - index], Names[1 - index]) &&
+            (!curve || asset.TryAppend("{\"objectPath\": \"/Game/Ext/Curve.Curve\", \"class\": "
+                                       "\"CurveFloat\", \"kind\": \"hard\"}, ")) &&
+            asset.TryAppendFormat(
+                "{{\"objectPath\": \"{}\", \"class\": \"AnimSequence\", \"kind\": \"hard\"}}, "
+                "{{\"objectPath\": \"{}\", \"class\": \"Skeleton\", \"kind\": \"hard\"}}], "
+                "\"diagnostics\": [], \"settings\": {{\"Skeleton\": {{\"objectPath\": \"{}\"}}, "
+                "\"RateScale\": 1.5, \"BlendIn\": {{\"CustomCurve\": {}, \"BlendTime\": 0.125, "
+                "\"BlendOption\": \"{}\"}}}}, ",
+                ClipPath, SkeletonPath, SkeletonPath,
+                curve ? StringView("{\"objectPath\": \"/Game/Ext/Curve.Curve\"}")
+                      : StringView("null"),
+                curve ? StringView("Custom") : StringView("Linear")) &&
+            asset.TryAppendFormat(
+                "\"data\": {{\"slotTracks\": [{{\"slot\": \"DefaultSlot\", \"segments\": ["
+                "{{\"clip\": {{\"objectPath\": \"{}\"}}, \"class\": \"{}\", \"clipStartTime\": "
+                "0, \"clipEndTime\": 0.5, \"playRate\": 1, \"loopCount\": 2}}]}}], ",
+                ClipPath, index == 0 ? segmentClass : StringView("AnimSequence")) &&
+            asset.TryAppend(
+                "\"sections\": [{\"name\": \"Opening\", \"startTime\": 0, \"nextSection\": null, "
+                "\"metadataCount\": 0}], \"events\": [], \"eventTracks\": [], \"curves\": "
+                "[]}}\n") &&
+            file.TryAppendFormat("{}/assets/Game/A/{}.json", MiniBundle, Names[index]) &&
+            scene.WriteText(file.View(), asset.View());
+        if (!written) {
+            return false;
+        }
+    }
+
+    StringBuilder<256> manifest(scene.allocator);
+    return manifest.TryAppendFormat("{}/bundle.json", MiniBundle) &&
+           scene.WriteText(
+               manifest.View(),
+               "{\"formatVersion\": 2, \"exporter\": {\"plugin\": \"RocksExport\", "
+               "\"pluginVersion\": \"1.0.0\", \"engineVersion\": \"5.8.4\", \"engineCommit\": "
+               "\"0\"}, \"projectSettings\": {\"substrate\": false, \"retainJpegFormat\": true}, "
+               "\"assets\": [{\"objectPath\": \"/Game/A/Combo.Combo\", \"class\": "
+               "\"AnimMontage\", \"file\": \"assets/Game/A/Combo.json\"}, {\"objectPath\": "
+               "\"/Game/A/Other.Other\", \"class\": \"AnimMontage\", \"file\": "
+               "\"assets/Game/A/Other.json\"}], \"redirects\": []}\n") &&
+           path.TryAppendFormat("{}/{}", scene.root.Root(), MiniBundle);
+}
+
+// 명령이 0을 돌려주고 출력에 expected가 있는지 본다. 아니면 출력을 남긴다.
+bool Ran(const Tool& tool, int32 code, StringView expected) noexcept {
+    if (code == 0 && tool.Out(expected)) {
+        return true;
+    }
+
+    tool.Print("montage import");
+    return false;
+}
 
 uint64 RowOf(StringView key) noexcept {
     const Span<const ExchangeSettingRow> rows = ExchangeAnimMontageSettingRows();
@@ -358,6 +436,62 @@ TEST(UnrealExchangeAnimMontage_Rejects) {
         // 옮긴 클립이 하나도 없으면 첫 세그먼트에서 멈춘다.
         Attempt absent(allocator, env, {}, false);
         CHECK(absent.Failed(AssetDiagnosticCode::MissingDependency, ErrorCode::NotFound, 0));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// asset-import-unreal: 서로 가리키는 montage 둘을 만들고, 고친 값은 재임포트가 되돌린다. 묶음에
+// 없는 블렌드 커브는 경고이고, composite를 쓰는 montage는 건너뛴다.
+TEST(UnrealExchangeAnimMontage_ImportCommand) {
+    SystemAllocator allocator;
+    {
+        REQUIRE(StartExchangeModule());
+        Scene scene(allocator, "acm9d-command");
+        REQUIRE(scene.ready);
+        Tool tool(allocator);
+        StringBuilder<256> only(allocator);
+        REQUIRE(only.TryAppendFormat("--only={}", ClipPath));
+        const StringView clip[] = {scene.bundle.View(), only.View(), scene.project.View()};
+        REQUIRE(Ran(tool, tool.Unreal(clip), "2 created, 0 reimported, 0 failed"));
+
+        StringBuilder<512> bundle(allocator);
+        REQUIRE(WriteMontages(scene, "AnimSequence", false, bundle));
+        const StringView run[] = {bundle.View(), scene.project.View()};
+        CHECK(Ran(tool, tool.Unreal(run),
+                  "asset-import-unreal: 2 created, 0 reimported, 0 failed, 0 skipped"));
+        CHECK(!tool.Error("warning"));
+        const StringView info[] = {ComboAsset, scene.project.View()};
+        CHECK(Ran(tool, tool.Info(info), "SK_Column_Anim"));
+        CHECK(tool.Out("SK_Column_Skeleton") && tool.Out("DefaultSlot") && tool.Out("Opening") &&
+              tool.Out("rateScale=1.5"));
+        const StringView importInfo[] = {ComboAsset, "--import", scene.project.View()};
+        CHECK(Ran(tool, tool.Info(importInfo), "import.importer=unreal_anim_montage 1 current"));
+
+        CHECK(tool.Info(info) == 0);
+        String before(allocator);
+        REQUIRE(Keep(tool, before));
+        const StringView edit[] = {ComboAsset, "rateScale=3", scene.project.View()};
+        CHECK(Ran(tool, tool.Set(edit), ""));
+        CHECK(Ran(tool, tool.Unreal(run),
+                  "asset-import-unreal: 0 created, 2 reimported, 0 failed, 0 skipped"));
+        CHECK(tool.Info(info) == 0);
+        CHECK(StringView(tool.captured.out.View()) == before.View());
+
+        // 묶음에 없는 커브: 임포트하고, 의존과 비어 있는 커브 참조를 경고로 알린다.
+        bundle.Clear();
+        REQUIRE(WriteMontages(scene, "AnimSequence", true, bundle));
+        CHECK(Ran(tool, tool.Unreal(run),
+                  "asset-import-unreal: 0 created, 2 reimported, 0 failed, 0 skipped"));
+        CHECK(tool.Error("MissingUnrealDependency") && tool.Error("/Game/Ext/Curve.Curve"));
+        CHECK(Ran(tool, tool.Info(info), "easing=Custom"));
+
+        // composite를 쓰는 montage는 건너뛰고, 그것을 가리키는 montage는 임포트한다.
+        bundle.Clear();
+        REQUIRE(WriteMontages(scene, "AnimComposite", false, bundle));
+        CHECK(Ran(tool, tool.Unreal(run),
+                  "asset-import-unreal: 0 created, 1 reimported, 0 failed, 1 skipped"));
+        CHECK(tool.Error("UnsupportedAsset"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

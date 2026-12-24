@@ -391,6 +391,21 @@ TEST(UnrealExchange_SkeletonEdits) {
                             ExchangeUnknownSettingDetail) == 1);
         PrintWarnings(attempt.skeleton);
 
+        // 이름이 None인 그룹과 슬롯은 빼고 경고 하나를 낸다. 뒤의 그룹은 제 슬롯을 가리킨다.
+        const JsonEdit unnamed[] = {{"settings.SlotGroups",
+                                     R"([{"GroupName": "None", "SlotNames": ["Lost"]}, )"
+                                     R"({"GroupName": "Body", "SlotNames": ["None", "Arms"]}, )"
+                                     R"({"GroupName": "Face", "SlotNames": ["Eyes"]}])"}};
+        SkeletonAttempt named(allocator);
+        RunSkeleton(env, allocator, golden, golden.columnSkeleton, unnamed, named);
+        REQUIRE(named.error == ErrorCode::None);
+        const Span<const SkeletonImportSlotGroup> groups = named.skeleton.Spec().slotGroups;
+        REQUIRE(groups.Size() == 2 && groups[0].slots.Size() == 1 && groups[1].slots.Size() == 1);
+        CHECK(groups[0].name == "Body" && groups[0].slots[0] == "Arms" &&
+              groups[1].name == "Face" && groups[1].slots[0] == "Eyes");
+        CHECK(CountWarnings(named.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("SlotGroups"), "SlotGroups") == 1);
+
         const struct {
             JsonEdit edit;
             uint64 detail;

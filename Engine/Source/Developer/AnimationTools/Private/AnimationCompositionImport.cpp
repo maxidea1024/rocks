@@ -277,11 +277,14 @@ Result<void> WarnIssue(AssetImportContext& context, ObjectHandle output,
     }
 
     const uint64 detail = found.index == AnimationCompositionNoIndex ? 0 : found.index;
-    Log::Warning(LogCompositionImport,
-                 "The imported animation composition breaks the {Issue} rule at index {Index} "
-                 "(clip rule {ClipIssue}); cooking and playback reject it until it is fixed",
-                 AnimationCompositionIssueName(found.issue), detail,
-                 ClipIssueName(found.clipIssue));
+    Log::Warning(
+        LogCompositionImport,
+        "The imported animation composition breaks the {Issue} rule at index {Index}, item "
+        "{Related} (clip rule {ClipIssue}); cooking and playback reject it until it is "
+        "fixed",
+        AnimationCompositionIssueName(found.issue), detail,
+        found.related == AnimationCompositionNoIndex ? 0 : found.related,
+        ClipIssueName(found.clipIssue));
     return context.Warn(found.code, detail);
 }
 

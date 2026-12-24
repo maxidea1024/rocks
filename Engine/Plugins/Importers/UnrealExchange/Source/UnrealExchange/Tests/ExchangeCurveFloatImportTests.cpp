@@ -4,7 +4,7 @@
 #include <UnrealExchange/UnrealCurveFloatImporter.h>
 
 // 교환 스칼라 커브 임포트 시험이다(Docs/Design/UnrealExchange 21.3절): 키 모드·외삽·기본값의 대응,
-// 명령 임포트와 재임포트, 덤프 내용 오류.
+// 명령 임포트와 재임포트, 커브 형식 위반.
 using namespace rocks;
 using namespace rocks::asset_database_test;
 using namespace rocks::exchange_test;
@@ -161,8 +161,8 @@ TEST(UnrealExchangeCurveFloat_Reimport) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 덤프 내용 오류는 InvalidSource이고 에셋을 만들지 않는다.
-TEST(UnrealExchangeCurveFloat_InvalidDumps) {
+// 커브 객체의 형식 위반은 CorruptBundle이고 에셋을 만들지 않는다.
+TEST(UnrealExchangeCurveFloat_CorruptCurves) {
     SystemAllocator allocator;
     {
         REQUIRE(StartExchangeModule());
@@ -184,7 +184,7 @@ TEST(UnrealExchangeCurveFloat_InvalidDumps) {
             const StringView run[] = {bundle.View(), scene.project.View()};
             CHECK(tool.Unreal(run) == 1);
             CHECK(tool.Out("asset-import-unreal: 0 created, 0 reimported, 1 failed, 0 skipped"));
-            CHECK(tool.Error("InvalidSource"));
+            CHECK(tool.Error("CorruptBundle"));
         }
     }
 

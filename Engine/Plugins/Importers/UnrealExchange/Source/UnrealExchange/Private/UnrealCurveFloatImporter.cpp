@@ -62,11 +62,11 @@ Result<void> UnrealCurveFloatImporter::Import(AssetImportContext& context) noexc
         return collected;
     }
 
-    // 커브는 출력을 만들기 전에 읽는다(덤프 내용 오류면 출력이 없다).
+    // 커브는 출력을 만들기 전에 읽는다(형식 위반이면 출력이 없다).
     TangentCurve curve(allocator);
     if (auto read = exchange_detail::ReadExchangeCurve(asset.data.Find(CurveKey), allocator, curve);
         !read) {
-        return exchange_detail::FailImport(context, AssetDiagnosticCode::InvalidSource,
+        return exchange_detail::FailImport(context, AssetDiagnosticCode::CorruptBundle,
                                            read.Error());
     }
 
