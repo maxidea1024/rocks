@@ -40,9 +40,9 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | 모듈 | 하는 일 | 의존 |
 |---|---|---|
 | `Abilities`(`Engine/Source/Runtime/`) | 이 문서의 실행 부분 전부 | GameplayTasks, Gameplay, World, Tags, CurveAssets, EngineAssets, InputActions, PropertyBinding, ScriptRuntime |
-| `AbilityCues`(`Engine/Source/Runtime/`) | 연출 에셋과 재생(8장). 소리·Plume에 기댄다 | Abilities, EnginePlume, EngineAudio |
+| `AbilityCues`(`Engine/Source/Runtime/`) | 연출 에셋과 재생(8장). 소리·Plume에 기댄다 | Abilities, EnginePlume, EngineAudio, Gameplay, InputActions |
 | `AbilityFeatures`(`Engine/Source/Runtime/`) | Game Feature action 둘(11.2절) | Abilities, GameFeatures |
-| `AbilitiesCook`(`Engine/Source/Developer/`) | 효과·능력 에셋의 쿠킹 검사(3.6절) | Abilities, AssetCooker, Tags |
+| `AbilitiesCook`(`Engine/Source/Developer/`) | 효과·능력·연출 에셋의 쿠킹 검사(3.6·8.5절) | Abilities, AbilityCues, AssetCooker, Tags |
 
 연출을 나누는 까닭은 전용 서버가 소리와 이펙트 없이 `Abilities`만 쓰기 때문이다. `Abilities`는 신호를 보내는 곳(`IAbilityCueSink`)만 안다.
 
@@ -104,7 +104,13 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | AB5a4b | 가늠쇠, 바닥을 고르고 놓을 물체를 미리 보는 Actor | 7.4 | AB5a4a |
 | AB5a4c | 확인과 취소의 입력 액션 | 7.4 | AB4d, AB5a4a |
 | AB5b | 컴포지션 재생 task, root motion task, 연출의 애니메이션 notify | 7.5 | AnimationComposition 재생, CharacterMovement root motion |
-| AB6 | `AbilityCues` 모듈: 연출 에셋과 재생 | 8 | AB3 |
+| AB6 | `AbilityCues` 모듈: 연출 에셋과 재생. 아래의 여섯으로 나눈다 | 8 | AB3 |
+| AB6a | `AbilityCue` 에셋, 조건·자리·항목의 바탕, 쿠킹 검사와 늘 PrimaryAsset인 타입, `ListPrimaryAssets` | 8.4–8.5 | AB3 |
+| AB6b | `AbilityCueSubsystem`: 태그 테이블, 줄, 읽기와 늦은 신호, `loop`, `IAbilityCueReceiver` | 8.5–8.6 | AB6a |
+| AB6c | Plume과 소리 항목 | 8.4 | AB6b |
+| AB6d | 카메라 흔들림, 진동, 데칼 항목 | 8.4 | AB6b |
+| AB6e | `AbilityCueActor`와 다시 쓰기 | 8.7 | AB6b |
+| AB6f | `extraCues`와 미리 읽기, 제품에 잇기 | 8.5 | AB6c |
 | AB7 | Sparks 능력·수치·계산, 기다리기 | 9 | AB4, AB5a |
 | AB8 | 상태 저장과 복구 | 10.1–10.3 | AB4 |
 | AB9 | 네트워크 복제와 예측 | 10.4– | NW6, NW7, NW11(필드 밖 예측 상태의 되돌리기 포함 — 10.6절) |
@@ -175,3 +181,4 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 - 개정 39(2026-12-24): AB5a4(조준)를 셋으로 나누고 AB5a4a의 세부를 정해 구현했다(7.4절). 직접 짠 필터를 따로 객체로 두지 않고 조준 Actor의 `AcceptsTarget`으로 두었다. 막은 것이 걸러지면 그 너머를 고르지 않는다. task의 `Prepare`가 게임 코드를 불러도 된다(7.1절). AB5a3 리뷰의 결과로 쓸고 가지 않은 닿음의 자리, 몸이 사라지며 끝난 겹침, 이동 모드를 돌려놓는 때, 떠나는 소유자를 정했다(7.2절).
 - 개정 40(2026-12-24): AB5a4b의 세부를 정했다. 가늠쇠 `TargetReticle`, 바닥을 고르는 `TargetGroundActor`, 놓을 물체를 미리 보는 `TargetPlacementActor`(7.4절). 미리보기는 놓을 클래스를 시작시키지 않고 메시만 본뜬다. 조준 Actor의 값은 `CheckSettings`에서 검사한다. AB5a4a 리뷰의 결과로 기본 추적이 Pawn도 맞게 하고, 겹친 채 시작한 것, 잘못된 값, 떠나는 몸, 계산 안에서 고르는 것을 정했다.
 - 개정 41(2026-12-24): AB5a4c의 세부를 정했다. 능력 입력 표의 확인과 취소 액션, 듣는 조준이 있는 누름은 능력에 가지 않는 것, 한 액션의 항목은 표의 순서로 누르는 것(6.7절). AB5a4b와 AB5a4c 리뷰의 결과로 구가 처음부터 닿아 있는 것과 카메라 앞의 것을 고르는 규칙(7.4절), 답으로 쓴 누름의 뗌(6.7절)을 정했다.
+- 개정 42(2026-12-24): AB6(연출)을 여섯으로 나누고 세부를 정했다. 신호 종류에 맞춘 목록 넷, 하위 객체인 항목과 실행 객체, 조건과 자리(8.4절), 규칙 없이도 쿠킹되는 연출 에셋과 태그 테이블, 늦게 읽힌 신호(8.5절), 재생하는 자리와 `loop`의 수명(8.6절).

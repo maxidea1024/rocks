@@ -15,7 +15,7 @@ AB4의 범위다. UE 원본은 `GA/Public/Abilities/GameplayAbility.h`, `GA/Priv
 | 시작 조건 | `activation`(소유자의 `TagRequirements`), `source`·`target`(이벤트로 시작할 때 양쪽) |
 | 값 | `cost`·`cooldown`(효과 에셋), `cooldownTags`(대기 효과에 이번만 더하는 태그 — 대기 효과 하나를 여러 능력이 나눠 쓴다. 능력마다 다른 기간은 `PrepareCooldown`이 넣는다) |
 | 시작 | `triggers`(6.6절), `inputStart`(6.7절), `retrigger`(돌고 있을 때 다시 시작하면 끝내고 새로) |
-| 방식 | `instancing`(`PerActor` 기본, `PerExecution`), `network`(10장), `passive`(받자마자 시작하고 끝나지 않는 능력), `extraCues`(코드로 보내는 연출 태그 — 8.4절) |
+| 방식 | `instancing`(`PerActor` 기본, `PerExecution`), `network`(10장), `passive`(받자마자 시작하고 끝나지 않는 능력), `extraCues`(코드로 보내는 연출 태그 — 8.5절) |
 
 칸은 듣는 단계에서 넣는다. AB4a는 `ability`, `parameters`, 태그 넷, `activation`, `instancing`, `retrigger`, `passive`다. AB4b는 `effects`, `cost`, `cooldown`, `cooldownTags`, AB4c1은 `source`, `target`, `triggers`, AB4d는 `inputStart`다. `network`는 AB9, `extraCues`는 AB6이다.
 

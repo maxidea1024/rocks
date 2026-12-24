@@ -73,7 +73,7 @@ Result<void> TargetGroundActor::FindAim() noexcept {
     }
 
     HitResult seen;
-    if (const auto traced = Trace(source, end.Value(), radius, seen); !traced) {
+    if (const auto traced = TraceLine(source, end.Value(), radius, seen); !traced) {
         return Result<void>::Failure(traced.Error());
     }
 
