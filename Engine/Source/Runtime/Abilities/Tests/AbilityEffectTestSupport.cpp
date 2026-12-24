@@ -109,6 +109,27 @@ Array<AbilityDefinitionIssue> EffectScene::DefinitionIssues(ObjectHandle definit
     return issues;
 }
 
+void EffectScene::AddEffect(ObjectHandle definition, StringView name,
+                            ObjectHandle effect) noexcept {
+    const bool added = asset_test::WithBorrow<AbilityDefinition>(
+        assets, definition, [&](AbilityDefinition& data) noexcept {
+            const auto index = assets.AddElement(access, definition, data.effects);
+            if (!index) {
+                return false;
+            }
+
+            AbilityEffectEntry& entry = data.effects[index.Value()];
+            entry.name = name.IsEmpty() ? Name{} : Text(name);
+            return assets
+                .SetElementReference(access, definition, data.effects, index.Value(), entry.effect,
+                                     effect)
+                .IsOk();
+        });
+    if (!added) {
+        platform::Fatal("Test ability effect could not be added");
+    }
+}
+
 TagEffectEntry& EffectScene::AddTagEntry(ObjectHandle table, StringView tag, ObjectHandle effect,
                                          StringView opposingTag,
                                          ObjectHandle opposingEffect) noexcept {

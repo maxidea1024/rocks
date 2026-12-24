@@ -7,23 +7,38 @@
 
 #include <Abilities/AbilityActivation.h>
 #include <Abilities/AbilityActivationContext.h>
+#include <Abilities/AbilityActivationReasons.h>
+#include <Abilities/AbilityCooldownTime.h>
+#include <Abilities/AbilityEffectHandle.h>
+#include <Abilities/AbilityEffectSpec.h>
 #include <Abilities/AbilityEvent.h>
+#include <Abilities/AbilityEventData.h>
 #include <Abilities/AbilityGrantOptions.h>
 #include <Abilities/AbilityHandle.h>
 #include <Abilities/AbilityRemoval.h>
+#include <Abilities/AbilityStartCause.h>
 #include <Abilities/AbilityTemplateLease.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Object/AssetId.h>
 #include <Tags/TagIdSet.h>
 #include <World/WorldTypes.h>
 
-namespace rocks::detail {
+namespace rocks {
+
+class Ability;
+struct TagCountChange;
+
+namespace detail {
 
 class AbilitySystemState;
+struct AttachedAbilities;
+class EffectSpecState;
 
 // 컴포넌트가 받은 능력들과 도는 능력이다(Docs/Design/Abilities 6장).
 //
@@ -33,6 +48,13 @@ class AbilityList {
 public:
     // 잠금 하나가 풀릴 때 하는 미룬 일의 한도다. 넘으면 능력들이 서로를 끝없이 주는 것이다.
     static constexpr uint32 MaxChanges = 1024;
+
+    // Commit이 낼 것이다.
+    enum class Payment : uint8 {
+        CostAndCooldown,
+        Cost,
+        Cooldown,
+    };
 
     // dictionary나 world가 null이면 능력을 받지 못한다.
     AbilityList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
@@ -54,14 +76,30 @@ public:
     // 오류: NotReady, 없는 번호면 NotFound, 계산 안이면 Busy, CapacityExceeded, 할당 실패.
     Result<void> Remove(uint64 serial, AbilityRemoval how) noexcept;
 
-    // 컴포넌트가 시작했다. 이때부터 스스로 시작하는 능력을 시작시킨다.
+    // --- 효과가 주는 능력(5.9절) ---
+
+    // spec이 붙은 effect번 효과의 abilities를 준다. 이미 주어 남아 있는 것은 다시 주지 않는다. 주지
+    // 못한 것은 Error를 남기고 넘어간다. 게임 규칙을 정하는 쪽이 아니면 주지 않는다. 게임 코드를
+    // 부르므로 그 뒤에는 spec이 바뀌었을 수 있다.
+    void GiveFrom(const EffectSpecState& spec, uint64 effect,
+                  AttachedAbilities& abilities) noexcept;
+
+    // 준 것을 항목의 removal대로 거둔다. 실패하지 않는다. 거둔 것이 없으면 아무 일도 하지 않는다.
+    void TakeFrom(AttachedAbilities& abilities) noexcept;
+
+    // 컴포넌트가 시작했다. 이때부터 스스로 시작하는 능력과 태그를 듣는 능력을 시작시킨다.
     void Begin() noexcept;
 
     // --- 시작과 끝 ---
 
     // 오류: NotReady, 없거나 빼기로 한 번호면 NotFound, 계산 안이면 Busy, 능력 객체를 만들거나
     // 태그를 걸지 못하면 그 오류.
-    Result<AbilityActivation> Activate(uint64 serial) noexcept;
+    Result<AbilityActivation> Activate(uint64 serial) noexcept {
+        return Activate(serial, StartRequest{});
+    }
+
+    // 이벤트로 시작한다. 오류: 태그가 비었거나 사전이 다르면 InvalidArgument, 나머지는 위와 같다.
+    Result<AbilityActivation> Activate(uint64 serial, const AbilityEventData& event) noexcept;
     // asset으로 받은 것 가운데 첫째다.
     Result<AbilityActivation> ActivateDefinition(AssetId asset) noexcept;
     // tags를 모두 가진 능력을 받은 순서로 시작한다. tags가 비었으면 아무것도 고르지 않는다. 반환:
@@ -69,10 +107,29 @@ public:
     // Error로 남긴다.
     Result<uint32> ActivateByTags(const tags::TagIdSet& tags) noexcept;
 
+    // 이 이벤트를 듣는 능력을 받은 순서로 시작한다. 반환: 시작한 수. 오류: NotReady, Busy, 태그가
+    // 비었거나 사전이 다르면 InvalidArgument. 하나가 오류여도 나머지는 시작한다.
+    Result<uint32> SendEvent(const AbilityEventData& event) noexcept;
+
+    // 소유자의 태그가 바뀌었다. 그 태그를 듣는 능력을 시작하거나 취소한다.
+    void OnTagChanged(const TagCountChange& change) noexcept;
+
+    // OnTagChanged를 부르지 않고 버린 변화다. 태그를 가진 동안 도는 능력만 적어 둔다.
+    void OnTagDropped(const TagCountChange& change) noexcept;
+    // 적어 둔 능력을 지금 태그에 맞춘다. 반환: 적어 둔 것이 있었는지다.
+    bool ReviewDroppedTags() noexcept;
+    // 적어 두고 아직 맞추지 않은 것을 잊는다. 반환: 있었는지다.
+    bool ForgetDroppedTags() noexcept;
+
+    // 지금 시작하면 될지를 본다. 시작하지도 알리지도 않는다. 반환: 막는 까닭이다. 오류는
+    // Activate와 같다.
+    Result<AbilityFailure> CanActivate(uint64 serial) noexcept;
+
     // 도는 것을 취소한다. 반환: 취소한 수. 오류: NotReady, NotFound, Busy, 할당 실패.
     Result<uint32> Cancel(uint64 serial) noexcept;
     // with 가운데 하나를 가졌고 without은 하나도 없는 능력을 취소한다. null이면 보지 않는다.
-    // ignored번 능력은 그대로 둔다. 모두 고른 뒤에 취소한다.
+    // ignored번 능력은 그대로 둔다. 모두 고른 뒤에 취소한다. 받기를 기다리는 능력이면 받아도 스스로
+    // 시작하지 않는다.
     Result<uint32> CancelMatching(const tags::TagIdSet* with, const tags::TagIdSet* without,
                                   uint64 ignored) noexcept;
 
@@ -80,6 +137,19 @@ public:
     Result<void> End(AbilityInstance& instance, bool cancelled) noexcept;
     Result<void> SetCancelable(AbilityInstance& instance, bool cancelable) noexcept;
     Result<void> SetBlocking(AbilityInstance& instance, bool blocking) noexcept;
+
+    // --- 비용과 재사용 대기 ---
+
+    // 비용을 내고 대기를 건다. 둘 다 되거나 둘 다 안 된다. OnActivate부터 OnEnd까지만 듣는다.
+    // 반환: 내지 못한 까닭이다. 다 냈으면 None이고, 오류면 Error를 남기고 Rejected다.
+    AbilityFailure Commit(AbilityInstance& instance, Payment payment) noexcept;
+
+    // 능력이 이름으로 부르는 효과의 적용 값이다. 뺀 능력의 instance에는 부르지 않는다. 오류: 없는
+    // 이름이면 NotFound, 할당 실패.
+    Result<AbilityEffectSpec> MakeSpec(const AbilityInstance& instance, Name effect) noexcept;
+
+    // 대기 중이 아니거나 아직 읽고 있으면 비었다.
+    Optional<AbilityCooldownTime> CooldownRemaining(const AbilityGrant& grant) const noexcept;
 
     // --- 막기 ---
 
@@ -95,6 +165,15 @@ public:
     Result<void> Block(const tags::TagIdSet& tags) noexcept;
     // 반환: 막은 적이 없어 풀지 못한 태그의 수다.
     Result<uint32> Unblock(const tags::TagIdSet& tags) noexcept;
+
+    // 효과가 태그를 막고 푼다(5.9절). 모두 막거나 하나도 막지 않는다. 오류: 태그 사전이 없으면
+    // Unsupported, Overflow, 할당 실패.
+    Result<void> BlockFromEffect(const tags::TagIdSet& tags) noexcept;
+    // BlockFromEffect로 막은 것만 넘긴다.
+    void UnblockFromEffect(const tags::TagIdSet& tags) noexcept;
+
+    // 이 쪽이 게임 규칙을 정하는지다. 아니면 능력을 받지 못한다.
+    bool HasAuthority() const noexcept;
 
     // tags 가운데 하나라도 막혔는지다.
     bool IsBlocked(const tags::TagIdSet& tags) const noexcept;
@@ -123,6 +202,13 @@ public:
 
 private:
     using Phase = AbilityInstance::Phase;
+    using Trigger = AbilityDefinitionTemplate::Trigger;
+
+    struct StartRequest {
+        AbilityStartCause cause = AbilityStartCause::Code;
+        // 이벤트나 태그로 시작한 것이 아니면 null이다. 부르는 동안만 유효하다.
+        const AbilityEventData* event = nullptr;
+    };
 
     struct Change {
         enum class Kind : uint8 {
@@ -134,6 +220,10 @@ private:
         Kind kind = Kind::Give;
         AbilityRemoval how = AbilityRemoval::Cancel;
         SharedPtr<AbilityGrant> grant{};
+        // Start만 쓴다. StartRequest의 것을 베낀 것이다. TagPresent면 할 때의 태그로 새로 만들므로
+        // event는 비었다.
+        AbilityStartCause cause = AbilityStartCause::Code;
+        UniquePtr<AbilityEventData> event{};
     };
 
     // 목록을 잠근다. 가장 바깥의 것이 사라질 때 미룬 일을 한다.
@@ -151,9 +241,20 @@ private:
     void Notify(AbilityEvent event, const AbilityGrant& grant) noexcept;
     void ReportGrant(const AbilityGrant& grant, const char* problem) const noexcept;
 
+    // 받을 능력을 만든다. 사본은 부른 쪽이 넣는다. 오류는 Give와 같다.
+    Result<SharedPtr<AbilityGrant>> MakeGrant(AssetId asset, float level,
+                                              const AbilityGrantOptions& options) noexcept;
+    // 번호를 주고 목록에 넣는다. 반환: 번호. 오류: CapacityExceeded, 할당 실패.
+    Result<uint64> QueueGrant(SharedPtr<AbilityGrant>&& grant) noexcept;
+    // 효과가 준 serial번 능력이 아직 있고 남을 것인지다. 효과가 거두어 끝나기를 기다리는 것이면
+    // 남긴다.
+    bool KeepGiven(uint64 serial) noexcept;
+
     Result<void> Queue(Change&& change) noexcept;
     void RunChanges() noexcept;
     void RunChange(const Change& change) noexcept;
+    // grant의 미룬 시작이다. 없으면 null이다. 목록이 바뀔 때까지 쓴다.
+    Change* FindWaitingStart(const AbilityGrant& grant) noexcept;
     void RemoveEnded() noexcept;
 
     void StartReading(const SharedPtr<AbilityGrant>& grant) noexcept;
@@ -171,23 +272,51 @@ private:
     template <class Function>
     bool Call(AbilityInstance& instance, Function&& function) noexcept;
 
-    Result<AbilityActivation> Start(const SharedPtr<AbilityGrant>& grant) noexcept;
-    // 시작시키고, 오류면 Error로 남긴다.
-    void StartAndReport(const SharedPtr<AbilityGrant>& grant) noexcept;
-    // 스스로 시작하는 능력이면 시작시킨다.
-    void StartPassive(const SharedPtr<AbilityGrant>& grant) noexcept;
+    Result<AbilityActivation> Activate(uint64 serial, const StartRequest& request) noexcept;
+    Result<AbilityActivation> Start(const SharedPtr<AbilityGrant>& grant,
+                                    const StartRequest& request) noexcept;
+    // 지금 부르는 함수가 끝난 뒤에 시작한다. 이미 기다리는 시작이 있으면 그것으로 한다. 다만
+    // TagPresent의 시작은 태그를 잃으면 하지 않으므로, 다른 까닭의 시작이 오면 그것으로 바꾼다.
+    Result<void> StartLater(const SharedPtr<AbilityGrant>& grant,
+                            const StartRequest& request) noexcept;
+    // 시작시키고, 오류면 Error로 남긴다. 반환: 시작했는지다.
+    bool StartAndReport(const SharedPtr<AbilityGrant>& grant, const StartRequest& request) noexcept;
+    // passive거나, TagPresent의 태그를 소유자가 이미 가진 능력이면 시작시킨다.
+    void StartSelf(const SharedPtr<AbilityGrant>& grant) noexcept;
+    void StartByTag(const SharedPtr<AbilityGrant>& grant, const Trigger& trigger) noexcept;
+    // TagPresent의 태그 가운데 소유자가 가졌다고 알린 첫째다. 없으면 비었다.
+    tags::TagId PresentTag(const AbilityGrant& grant) const noexcept;
+    // 도는 것을 취소한다. SetCancelable(false)면 그대로다.
+    void CancelGrant(AbilityGrant& grant) noexcept;
+    Result<void> CheckEvent(const AbilityEventData& event) const noexcept;
     AbilityFailure CheckState(const AbilityGrant& grant) const noexcept;
     // 이 시작을 지금 부르는 함수가 끝난 뒤로 미뤄야 하는지다.
     bool MustWait(const AbilityGrant& grant) const noexcept;
-    AbilityFailure CheckTags(const AbilityGrant& grant) const noexcept;
-    // CanActivate에 묻는다. 반환: 시작해도 되면 비었고, 아니면 알린 거절이다.
-    Result<Optional<AbilityActivation>> Ask(const SharedPtr<AbilityGrant>& grant) noexcept;
+    static AbilityFailure CheckRequirements(const tags::ResolvedTagRequirements& requirements,
+                                            const tags::TagIdSet& tags) noexcept;
+    AbilityFailure CheckTags(const AbilityGrant& grant, const StartRequest& request) const noexcept;
+    // 이벤트의 양쪽 태그가 정의의 source와 target에 맞는지다.
+    AbilityFailure CheckEventTags(const AbilityDefinitionTemplate& data,
+                                  const AbilityEventData& event) const noexcept;
+    // actor가 지금 가진 태그가 맞는지다. 태그를 가질 수 없는 것이면 태그가 없는 것이다.
+    AbilityFailure CheckActorTags(const tags::ResolvedTagRequirements& requirements,
+                                  ObjectHandle actor) const noexcept;
+    // CheckState 뒤의 조건을 차례로 본다: 재사용 대기, 비용, 태그, CanActivate. 능력이 거절했으면
+    // reasons에 까닭의 태그를 모두 적는다. report면 비용을 셈하지 못한 까닭을 로그에 남긴다. 오류:
+    // 능력이 빠졌으면 NotFound, 할당 실패.
+    Result<AbilityFailure> CheckConditions(const AbilityGrant& grant, const StartRequest& request,
+                                           AbilityActivationReasons& reasons, bool report) noexcept;
+    // CanActivate에 묻는다.
+    Result<AbilityFailure> Ask(const AbilityGrant& grant, const AbilityEventData* event,
+                               AbilityActivationReasons& reasons) noexcept;
     Result<SharedPtr<AbilityInstance>> InstanceToRun(const SharedPtr<AbilityGrant>& grant) noexcept;
     Result<AbilityActivation> Run(const SharedPtr<AbilityGrant>& grant,
-                                  const SharedPtr<AbilityInstance>& instance) noexcept;
-    AbilityActivation Refuse(const AbilityGrant& grant, AbilityFailure failure) noexcept;
-    AbilityActivation Refuse(const AbilityGrant& grant, AbilityFailure failure,
-                             Span<const tags::TagId> reasons) noexcept;
+                                  const SharedPtr<AbilityInstance>& instance,
+                                  const StartRequest& request) noexcept;
+    AbilityActivation Refuse(const AbilityGrant& grant, AbilityStartCause cause,
+                             AbilityFailure failure) noexcept;
+    AbilityActivation Refuse(const AbilityGrant& grant, AbilityStartCause cause,
+                             AbilityFailure failure, Span<const tags::TagId> reasons) noexcept;
     // 도는 능력을 SetCancelable과 상관없이 끝낸다. 돌고 있지 않으면 아무 일도 하지 않는다.
     void EndNow(const SharedPtr<AbilityInstance>& instance, bool cancelled) noexcept;
     // OnEnd를 부른 뒤의 정리다. 이미 했으면 아무 일도 하지 않는다.
@@ -201,6 +330,8 @@ private:
     Result<void> CollectRunning(const AbilityGrant& grant, Array<Running>& out) const noexcept;
     Result<void> CollectRunning(const tags::TagIdSet* with, const tags::TagIdSet* without,
                                 uint64 ignored, Array<Running>& out) const noexcept;
+    // CollectRunning이 고를 능력 가운데 받기를 기다리는 것이 받자마자 스스로 시작하지 않게 한다.
+    void CancelWaitingGrants(const tags::TagIdSet* with, const tags::TagIdSet* without) noexcept;
     // 고른 것 가운데 아직 그 시작으로 도는 것을 취소한다.
     uint32 CancelAll(const Array<Running>& running) noexcept;
 
@@ -210,6 +341,38 @@ private:
                             const AbilityDefinitionTemplate& data) noexcept;
     void ReleaseBlocks(AbilityInstance& instance, const AbilityDefinitionTemplate& data) noexcept;
     void ReleaseHolds(AbilityInstance& instance) noexcept;
+
+    using PreparePrice = Result<void> (Ability::*)(AbilityEffectSpec&) const noexcept;
+
+    // grant의 문맥과 태그를 담은 적용 값이다. effect는 그 사본 안의 번호다.
+    Result<AbilityEffectSpec> MakeSpec(const AbilityGrant& grant, uint32 effect) noexcept;
+    // 비용이나 대기의 적용 값을 만들고 instance의 객체가 고치게 한다. 오류: prepare의 오류,
+    // 컴포넌트가 떠났으면 NotReady, 객체를 놓았으면 Destroyed, 할당 실패.
+    Result<AbilityEffectSpec> MakePrice(const AbilityGrant& grant, AbilityInstance& instance,
+                                        uint32 effect, PreparePrice prepare) noexcept;
+    bool IsCoolingDown(const AbilityGrant& grant) const noexcept;
+    // 크기를 셈한 비용을 지금 값에서 낼 수 있는지다. 비용의 수치가 없으면 거짓이다.
+    bool Covers(const EffectSpecState& cost) const noexcept;
+    // 크기를 셈하고 Covers를 본다. 셈하지 못하면 거짓이고, report면 까닭을 로그에 남긴다. 오류:
+    // 컴포넌트가 떠났으면 NotReady, 할당 실패.
+    Result<bool> CanPay(EffectSpecState& cost, bool report) noexcept;
+    // 효과로 적을 수 없는 비용을 낼 수 있는지 객체에 묻는다. 오류는 MakePrice와 같다.
+    Result<bool> CanPayExtra(AbilityInstance& instance) noexcept;
+    // 시작하기 전에 대기와 비용을 본다.
+    Result<AbilityFailure> CheckPrices(const AbilityGrant& grant, bool report) noexcept;
+    Result<AbilityFailure> Pay(const AbilityGrant& grant, AbilityInstance& instance,
+                               Payment payment) noexcept;
+    // 지금 적용하면 받을 적용 값을 out에 만든다. 반환: 받을 것인지다. 거짓이면 out은 쓰지 않는다.
+    Result<bool> AskCooldown(const AbilityGrant& grant, AbilityInstance& instance,
+                             Optional<AbilityEffectSpec>& out) noexcept;
+    Result<bool> AskCost(const AbilityGrant& grant, AbilityInstance& instance,
+                         Optional<AbilityEffectSpec>& out) noexcept;
+    Result<bool> Rehearse(AbilityEffectSpec&& spec, Optional<AbilityEffectSpec>& out) noexcept;
+    // 다시 셈해 낼 수 있으면 낸다. cost는 효과로 적은 비용이다. 반환: 냈는지다. 오류: 객체를
+    // 놓았으면 Destroyed, 바탕값에 쓰지 못했으면 DependencyFailed, 나머지는 CanPay와 같다.
+    Result<bool> PayCost(AbilityInstance& instance, Optional<AbilityEffectSpec>& cost) noexcept;
+    void TakeBackCooldown(const AbilityGrant& grant, const AbilityEffectHandle& cooldown,
+                          uint32 stacks) noexcept;
 
     AbilitySystemState& owner_;
     SharedPtr<AbilityWorldState> world_;
@@ -233,4 +396,6 @@ private:
     bool closed_ = false;
 };
 
-} // namespace rocks::detail
+} // namespace detail
+
+} // namespace rocks

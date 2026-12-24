@@ -22,6 +22,10 @@ public:
 
     bool CanActivate(const AbilityActivationContext& context,
                      AbilityActivationReasons& reasons) const noexcept override;
+    Result<void> PrepareCost(AbilityEffectSpec& cost) const noexcept override;
+    Result<void> PrepareCooldown(AbilityEffectSpec& cooldown) const noexcept override;
+    bool CanPayExtraCost() const noexcept override;
+    void PayExtraCost() noexcept override;
     void OnActivate(const AbilityActivationContext& context) noexcept override;
     void OnEnd(bool cancelled) noexcept override;
     void OnGranted() noexcept override;

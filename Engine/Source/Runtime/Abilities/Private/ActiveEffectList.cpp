@@ -232,7 +232,8 @@ uint32 ActiveEffectList::RemapHandles(ActorRegenerationRemap remap, void* user) 
         changed += RemapRegenerationHandle(context.instigator, remap, user) +
                    RemapRegenerationHandle(context.causer, remap, user) +
                    RemapRegenerationHandle(context.sourceComponent, remap, user) +
-                   RemapRegenerationHandle(context.sourceObject, remap, user);
+                   RemapRegenerationHandle(context.sourceObject, remap, user) +
+                   RemapRegenerationHandle(context.ability.component, remap, user);
     }
 
     return changed;
@@ -274,35 +275,98 @@ Applied ActiveEffectList::ApplyOwned(const SharedPtr<EffectSpecState>& spec) noe
     return applied;
 }
 
-Applied ActiveEffectList::ApplyChecked(const SharedPtr<EffectSpecState>& spec) noexcept {
+Result<AbilityEffectRefusal>
+ActiveEffectList::CheckApplication(const SharedPtr<EffectSpecState>& spec, bool tells) noexcept {
+    using Checked = Result<AbilityEffectRefusal>;
     if (auto captured = spec->CaptureTargetTags(owner_); !captured) {
-        return Applied::Failure(captured.Error());
+        return Checked::Failure(captured.Error());
     }
 
     const auto immune = FindImmunity(*spec);
     if (!immune) {
-        return Applied::Failure(immune.Error());
+        return Checked::Failure(immune.Error());
     }
 
     if (immune.Value() != nullptr) {
-        AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Blocked, *spec, nullptr);
-        event.effect = HandleOf(*immune.Value());
-        owner_.NotifyEffect(event);
-        return closing_ ? Applied::Failure(ErrorCode::NotReady)
-                        : Refuse(AbilityEffectRefusal::Immune);
+        if (tells) {
+            AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Blocked, *spec, nullptr);
+            event.effect = HandleOf(*immune.Value());
+            owner_.NotifyEffect(event);
+        }
+
+        return closing_ ? Checked::Failure(ErrorCode::NotReady)
+                        : Checked::Success(AbilityEffectRefusal::Immune);
     }
 
     const bool allowed = AllowsApplication(spec);
     // 규칙이 부른 게임 코드가 컴포넌트를 World에서 뺐을 수 있다.
     if (closing_) {
-        return Applied::Failure(ErrorCode::NotReady);
+        return Checked::Failure(ErrorCode::NotReady);
     }
 
-    if (!allowed) {
-        return Refuse(AbilityEffectRefusal::Rule);
+    return Checked::Success(allowed ? AbilityEffectRefusal::None : AbilityEffectRefusal::Rule);
+}
+
+Applied ActiveEffectList::ApplyChecked(const SharedPtr<EffectSpecState>& spec) noexcept {
+    const auto refusal = CheckApplication(spec, true);
+    if (!refusal) {
+        return Applied::Failure(refusal.Error());
+    }
+
+    if (refusal.Value() != AbilityEffectRefusal::None) {
+        return Refuse(refusal.Value());
     }
 
     return spec->Effect().IsInstant() ? ApplyInstant(spec) : Attach(spec);
+}
+
+Result<AbilityEffectRefusal>
+ActiveEffectList::Rehearse(const SharedPtr<EffectSpecState>& spec) noexcept {
+    using Checked = Result<AbilityEffectRefusal>;
+    if (closing_ || !world_) {
+        return Checked::Failure(ErrorCode::NotReady);
+    }
+
+    if (AttributeSolver::IsSolving()) {
+        return Checked::Failure(ErrorCode::Busy);
+    }
+
+    const Lock lock(*this);
+    auto refusal = CheckApplication(spec, false);
+    if (!refusal || refusal.Value() != AbilityEffectRefusal::None) {
+        return refusal;
+    }
+
+    const auto refuseOrFail = [](ErrorCode error, AbilityEffectRefusal cause) noexcept {
+        return error == ErrorCode::InvalidArgument ? Checked::Success(cause)
+                                                   : Checked::Failure(error);
+    };
+    if (auto captured = spec->CaptureTarget(owner_); !captured) {
+        return Checked::Failure(captured.Error());
+    }
+
+    if (auto calculated = spec->CalculateModifiers(owner_); !calculated) {
+        return refuseOrFail(calculated.Error(), AbilityEffectRefusal::InvalidMagnitude);
+    }
+
+    const AbilityEffectTemplate& data = spec->Effect();
+    if (data.IsInstant()) {
+        return refusal;
+    }
+
+    const ActiveEffect* const found = FindStack(*spec);
+    const uint64 stacks = found != nullptr ? found->Spec().stackCount : 0u;
+    const bool overflows = data.stacking != EffectStacking::None && data.stackLimit != 0 &&
+                           stacks + spec->stackCount > data.stackLimit;
+    if (overflows && data.denyOverflow && (data.clearOnOverflow || stacks >= data.stackLimit)) {
+        return Checked::Success(AbilityEffectRefusal::StackOverflow);
+    }
+
+    if (const auto timing = CalculateTiming(*spec, found); !timing) {
+        return refuseOrFail(timing.Error(), AbilityEffectRefusal::InvalidDuration);
+    }
+
+    return refusal;
 }
 
 Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) noexcept {
@@ -318,11 +382,15 @@ Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) n
     applied.outcome = AbilityEffectOutcome::Executed;
     applied.skippedModifiers = CountMissing(*spec);
     const EffectRuleCalls rules{owner_, spec, {}, {}};
-    if (auto executed = Execute(rules); !executed) {
+    const auto executed = Execute(rules);
+    if (!executed) {
         return Applied::Failure(executed.Error());
     }
 
+    applied.failedModifiers = executed.Value();
+
     RemoveOthers(*spec);
+    CancelAbilities(*spec, EffectCancelWhen::Applied);
     rules.ForEach([this](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
         if (!closing_) {
             rule.OnApplied(context);
@@ -343,7 +411,10 @@ void ActiveEffectList::ApplyOverflow(const EffectSpecState& spec) noexcept {
 
 Applied ActiveEffectList::Attach(const SharedPtr<EffectSpecState>& spec) noexcept {
     const AbilityEffectTemplate& data = spec->Effect();
-    if (owner_.Tags() == nullptr && !(data.grantedTags.IsEmpty() && spec->grantedTags.IsEmpty())) {
+    const bool needsDictionary = !data.grantedTags.IsEmpty() || !spec->grantedTags.IsEmpty() ||
+                                 !data.grantedAbilities.IsEmpty() ||
+                                 !data.blockedAbilities.IsEmpty();
+    if (owner_.Tags() == nullptr && needsDictionary) {
         return Applied::Failure(ErrorCode::Unsupported);
     }
 
@@ -451,6 +522,11 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
             return Applied::Failure(rules.Error());
         }
 
+        auto abilities = AttachedAbilities::TryMake(spec->Effects(), spec->Index(), *allocator_);
+        if (!abilities) {
+            return Applied::Failure(abilities.Error());
+        }
+
         auto made = UniquePtr<ActiveEffect>::TryMake(*allocator_, *allocator_);
         if (!made) {
             return Applied::Failure(made.Error());
@@ -463,6 +539,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
         created = Move(made.Value());
         created->serial = nextSerial_;
         created->rules = Move(rules.Value());
+        created->abilities = Move(abilities.Value());
         created->inhibitedBy = created->InhibitedByWith(
             Inhibition::Conditions, !data.ongoingTags.Matches(spec->TargetTags()));
         created->inhibitedBy =
@@ -489,6 +566,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
         }
     }
 
+    const uint32 stacksBefore = isNew ? 0u : effect.Spec().stackCount;
     // 여기부터는 실패하지 않는다.
     ++stackRevision_;
     const SharedPtr<EffectSpecState> before =
@@ -508,6 +586,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     AbilityEffectApplied applied;
     applied.outcome = AbilityEffectOutcome::Attached;
     applied.skippedModifiers = CountMissing(*spec);
+    applied.addedStacks = spec->stackCount > stacksBefore ? spec->stackCount - stacksBefore : 0u;
     applied.effect = HandleOf(effect);
     if (!effect.IsInhibited()) {
         // 신호는 게임 코드를 부르기 전에 보낸다. 그래서 켜고 끄는 차례가 뒤집히지 않는다.
@@ -521,6 +600,8 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     // 아래에서 부르는 게임 코드가 이 효과를 지우거나 또 쌓을 수 있다. Lock이 있어 자리는 남는다.
     Settle();
     if (isNew) {
+        // 게임 규칙이 있으면 규칙을 시작한 뒤에 준다.
+        SyncAbilities(effect);
         if (auto started = StartRules(effect); !started) {
             return Applied::Failure(started.Error());
         }
@@ -528,6 +609,10 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
 
     if (!effect.removed) {
         RemoveOthers(*spec);
+    }
+
+    if (!effect.removed) {
+        CancelAbilities(*spec, EffectCancelWhen::Applied);
     }
 
     const EffectRuleCalls rules{owner_, spec, effect.rules, applied.effect};
@@ -785,6 +870,7 @@ void ActiveEffectList::Detach(ActiveEffect& effect, AbilityEffectRemoval reason)
     }
 
     Settle();
+    SyncAbilities(effect);
     RulesOf(effect).ForEach(
         [reason](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
             rule.OnRemoved(context, reason);

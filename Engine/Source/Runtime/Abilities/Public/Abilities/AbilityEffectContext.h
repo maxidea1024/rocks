@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Abilities/AbilityHandle.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Object/AssetId.h>
 #include <Object/InstancedStruct.h>
 #include <Object/ObjectHandle.h>
 #include <World/Physics/HitResult.h>
@@ -33,6 +35,11 @@ struct ROCKS_ABILITIES_API AbilityEffectContext {
     Optional<HitResult> hit{};
     // 효과가 시작된 곳이다(cm). 폭발의 가운데처럼 맞은 자리와 다를 때 쓴다.
     Optional<Vec3d> origin{};
+    // 능력이 만든 효과면 그 능력과 에셋, 그때의 레벨이다(6.5절). 능력을 뺀 뒤에도 남는다. 아니면
+    // 비었다.
+    AbilityHandle ability{};
+    AssetId abilityDefinition{};
+    float abilityLevel = 0.0f;
     // 게임이 더하는 값이다.
     InstancedStruct<> custom{};
 };

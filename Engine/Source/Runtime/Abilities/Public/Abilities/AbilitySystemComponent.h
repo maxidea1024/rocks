@@ -2,6 +2,7 @@
 
 #include <Abilities/Ability.h>
 #include <Abilities/AbilityActivation.h>
+#include <Abilities/AbilityCooldownTime.h>
 #include <Abilities/AbilityCueHandle.h>
 #include <Abilities/AbilityCueParameters.h>
 #include <Abilities/AbilityDefinition.h>
@@ -16,6 +17,7 @@
 #include <Abilities/AbilityGrantOptions.h>
 #include <Abilities/AbilityHandle.h>
 #include <Abilities/AbilityRemoval.h>
+#include <Abilities/AbilityTargetData.h>
 #include <Abilities/AbilityTemplateLease.h>
 #include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/AbilityWatchHandle.h>
@@ -44,6 +46,8 @@
 #include <Tags/ITagOwner.h>
 
 namespace rocks {
+
+struct AbilityEventData;
 
 namespace detail {
 class AbilityList;
@@ -259,8 +263,8 @@ public:
     // Docs/Design/Abilities 4.1절). spec은 바뀌지 않으므로 여러 대상에 다시 써도 된다. 대상의
     // 사정으로 적용하지 않은 것은 오류가 아니라 Refused다. 오류(이 효과가 한 일이 없다): 등록되기
     // 전이거나 World에 AbilityWorldSubsystem이 없으면 NotReady(편집 World가 그렇다), 묶음의
-    // ClampCurrent 안이면 Busy, 태그 사전이 다르면 InvalidArgument, 태그 사전이 없는 World에 태그를
-    // 주면 Unsupported, 태그의 수가 넘치면 Overflow, 할당 실패.
+    // ClampCurrent 안이면 Busy, 태그 사전이 다르면 InvalidArgument, 태그 사전이 없는 World에 태그나
+    // 능력을 주거나 능력을 막으면 Unsupported, 태그의 수가 넘치면 Overflow, 할당 실패.
     //
     // 사용 예:
     //   auto applied = abilities.ApplyEffect(spec.Value());
@@ -274,6 +278,21 @@ public:
     // 나머지는 target에 ApplyEffect를 부른 것과 같다.
     Result<AbilityEffectApplied> ApplyEffectTo(ObjectHandle target,
                                                const AbilityEffectSpec& spec) noexcept;
+
+    // data의 대상마다 spec을 적용한다(UE FGameplayAbilityTargetData::ApplyGameplayEffectSpec —
+    // Docs/Design/Abilities 7.3절). 반환은 적용된 수다. 받지 않은 대상, 사라진 Actor, 능력 체계가
+    // 없는 Actor는 세지 않고 넘어간다. 같은 Actor가 두 번 있으면 두 번 적용한다. spec의 문맥에 맞은
+    // 자리나 시작점이 없으면 대상의 것을 적는다. attached를 주면 붙은 효과를 뒤에 더한다. 한 효과에
+    // 쌓였으면 같은 것이 되풀이된다. 대상 하나에 적용한 뒤마다 적으므로, 적용이 부른 게임
+    // 코드(능력의 OnEnd 등)가 attached를 돌거나 비워도 된다. 배열을 없애면 안 된다.
+    //
+    // 오류: 이 컴포넌트가 World에 없거나 World에 AbilityWorldSubsystem이 없으면 NotReady,
+    // ClampCurrent나 계산 안이면 Busy, 할당 실패. 이 셋은 아무에게도 적용하기 전에 본다. 적용하다
+    // 난 오류(ApplyEffect의 것)는 나머지 대상에 적용한 뒤 처음 것을 돌려준다. 그때 적용된 수는 알
+    // 수 없지만 attached에는 붙은 것이 있다.
+    Result<uint32> ApplyEffectToTargets(const AbilityTargetData& data,
+                                        const AbilityEffectSpec& spec,
+                                        Array<AbilityEffectHandle>* attached = nullptr) noexcept;
 
     // 붙은 효과에서 stacks개를 뺀다. 남은 것이 없으면 지운다. 일부만 빼면 시간은 그대로다. 오류:
     // NotReady, 없는 효과면 NotFound, stacks가 0이면 InvalidArgument, ClampCurrent 안이면 Busy,
@@ -419,6 +438,10 @@ public:
     // 받은 레벨이다. 없는 능력이면 비었다.
     Optional<float> AbilityLevel(const AbilityHandle& ability) const noexcept;
 
+    // 이 능력을 준 효과다(EffectGrantAbilities — 5.9절). 효과가 떨어진 뒤에도 남은 능력이면 그
+    // 효과의 handle이 그대로다. 없는 능력이거나 효과가 준 것이 아니면 비었다.
+    AbilityEffectHandle AbilityGrantingEffect(const AbilityHandle& ability) const noexcept;
+
     // 능력의 실행 사본이다. 없거나 아직 읽고 있는 능력이면 null이다. 능력을 뺄 때까지 읽는다.
     const AbilityDefinitionTemplate* AbilityData(const AbilityHandle& ability) const noexcept;
 
@@ -438,7 +461,33 @@ public:
     //   if (activated && activated.Value().IsStarted()) { ... }
     Result<AbilityActivation> TryActivate(const AbilityHandle& ability) noexcept;
 
-    // definition으로 받은 능력 가운데 먼저 받은 것을 시작시킨다. 오류는 위와 같다.
+    // 코드가 고른 능력을 이벤트로 시작시킨다(UE TriggerAbilityFromGameplayEvent). 정의의 triggers와
+    // 상관없다. 이벤트는 부르는 동안만 쓴다. 미룬 시작은 베껴 둔다. 오류는 위의 것과, 태그가
+    // 비었거나 World의 태그 사전 것이 아니면 InvalidArgument, 미뤄야 하는데 베낄 수 없으면
+    // Unsupported.
+    Result<AbilityActivation> TryActivate(const AbilityHandle& ability,
+                                          const AbilityEventData& event) noexcept;
+
+    // 이벤트를 받는다(UE HandleGameplayEvent — Docs/Design/Abilities 6.6절). triggers에 이 태그나
+    // 상위 태그의 Event가 있는 능력을 받은 순서로 시작시킨다. 아직 읽고 있는 능력은 듣지 않는다.
+    // 반환: 시작한 수다. 막힌 것은 Failed로 알린다. 하나가 오류여도 나머지는 시작시키고 Error를
+    // 남긴다. 오류: NotReady, Busy, 태그가 비었거나 World의 태그 사전 것이 아니면 InvalidArgument.
+    // Actor에 보내려면 SendAbilityEvent를 쓴다.
+    Result<uint32> SendEvent(const AbilityEventData& event) noexcept;
+
+    // 지금 시작하면 될지를 묻는다(UE CanActivateAbility). 시작하지도 알리지도 않는다. 반환: 막는
+    // 까닭이다. 시작할 수 있으면 None이다. 화면의 버튼과 AI가 쓴다. 오류는 위와 같다.
+    //
+    // 사용 예:
+    //   const auto blocked = abilities.CanActivate(dash_);
+    //   button->SetEnabled(blocked && blocked.Value() == AbilityFailure::None);
+    Result<AbilityFailure> CanActivate(const AbilityHandle& ability) noexcept;
+
+    // 능력의 남은 재사용 대기다(UE GetCooldownTimeRemainingAndDuration — 6.5절). 대기 중이
+    // 아니거나 없거나 아직 읽고 있는 능력이면 비었다.
+    Optional<AbilityCooldownTime> CooldownRemaining(const AbilityHandle& ability) const noexcept;
+
+    // definition으로 받은 능력 가운데 먼저 받은 것을 시작시킨다. 오류는 TryActivate와 같다.
     Result<AbilityActivation>
     TryActivateDefinition(const SoftObjectRef<AbilityDefinition>& definition) noexcept;
 
@@ -476,12 +525,13 @@ public:
     bool AreAbilitiesBlocked(const tags::TagIdSet& tags) const noexcept;
 
     // 모든 능력의 새 시작을 막거나 푼다(UE SetUserAbilityActivationInhibited). 컷신이나 메뉴에서
-    // 쓴다. 도는 능력은 그대로다. 오류: 등록되기 전이면 NotReady, 계산이나 CanActivate 안이면 Busy.
+    // 쓴다. 도는 능력은 그대로다. 막힌 동안 스스로 시작하려던 passive와 TagPresent의 능력은 풀 때
+    // 다시 시작해 본다. 오류: 등록되기 전이면 NotReady, 계산이나 CanActivate 안이면 Busy.
     Result<void> SetActivationInhibited(bool inhibited) noexcept;
     bool IsActivationInhibited() const noexcept;
 
-    // 이 컴포넌트의 능력이 받아지고, 빠지고, 시작하고, 실패하고, 끝난 것을 알릴 함수를 건다. 오류:
-    // NotReady, 빈 함수면 InvalidArgument, 할당 실패.
+    // 이 컴포넌트의 능력이 받아지고, 빠지고, 시작하고, 비용을 내고, 실패하고, 끝난 것을 알릴 함수를
+    // 건다. 오류: NotReady, 빈 함수면 InvalidArgument, 할당 실패.
     //
     // 사용 예:
     //   auto function = AbilitySystemComponent::AbilityWatcher::TryCreate(

@@ -23,15 +23,71 @@ using Built = Result<SharedPtr<const AbilityTemplateSet>>;
 // 에셋 id의 글자가 넉넉히 들어가는 크기다.
 constexpr usize AssetIdTextBytes = 64;
 
+// 처음 만난 순서대로 에셋에 번호를 준다.
+class AssetNumbers {
+public:
+    explicit AssetNumbers(Allocator& allocator) noexcept : found_(allocator), numbers_(allocator) {
+    }
+
+    usize Count() const noexcept {
+        return found_.Size();
+    }
+
+    ObjectHandle Asset(usize number) const noexcept {
+        return found_[number];
+    }
+
+    // asset의 번호다. 처음이면 새로 준다. 오류: 할당 실패.
+    Result<uint32> NumberOf(ObjectHandle asset) noexcept {
+        if (const uint32* const known = numbers_.Find(asset); known != nullptr) {
+            return Result<uint32>::Success(*known);
+        }
+
+        const uint32 number = static_cast<uint32>(found_.Size());
+        if (auto added = found_.TryPushBack(asset); !added) {
+            return Result<uint32>::Failure(added.Error());
+        }
+
+        if (auto added = numbers_.Insert(asset, number); !added) {
+            return Result<uint32>::Failure(added.Error());
+        }
+
+        return Result<uint32>::Success(number);
+    }
+
+    // linked마다 번호를 out 끝에 더한다. 오류: 할당 실패.
+    Result<void> NumberAll(Span<const ObjectHandle> linked, Array<uint32>& out) noexcept {
+        if (auto reserved = out.TryReserve(linked.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const ObjectHandle asset : linked) {
+            auto number = NumberOf(asset);
+            if (!number) {
+                return Result<void>::Failure(number.Error());
+            }
+
+            (void)out.TryPushBack(number.Value());
+        }
+
+        return Result<void>::Success();
+    }
+
+private:
+    // 번호 순서다.
+    Array<ObjectHandle> found_;
+    HashMap<ObjectHandle, uint32> numbers_;
+};
+
 } // namespace
 
-// 뿌리에서 닿는 효과를 차례로 읽는다. 처음 만날 때 번호를 주므로 효과끼리 서로를 가리켜도 끝난다.
+// 뿌리에서 닿는 효과와 능력을 차례로 읽는다. 처음 만날 때 번호를 주므로 서로를 가리켜도 끝난다.
 class AbilityTemplateBuilder {
 public:
     AbilityTemplateBuilder(ObjectRegistry& assets, const ObjectAccessContext& access,
                            const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
         : assets_(assets), access_(access), dictionary_(dictionary), allocator_(allocator),
-          found_(allocator), numbers_(allocator) {
+          effects_(allocator), abilities_(allocator) {
     }
 
     // 뿌리 효과가 effect인 사본이다.
@@ -41,8 +97,8 @@ public:
             return Built::Failure(made.Error());
         }
 
-        auto number = NumberOf(effect);
-        return number ? ReadEffects(Move(made.Value())) : Built::Failure(number.Error());
+        auto number = effects_.NumberOf(effect);
+        return number ? ReadAll(Move(made.Value())) : Built::Failure(number.Error());
     }
 
     // 태그 효과 테이블 table의 사본이다.
@@ -53,7 +109,7 @@ public:
         }
 
         auto read = ReadTable(table, made.Value()->tagEffects_);
-        return read ? ReadEffects(Move(made.Value())) : Built::Failure(read.Error());
+        return read ? ReadAll(Move(made.Value())) : Built::Failure(read.Error());
     }
 
     // 능력 정의 definition의 사본이다.
@@ -63,22 +119,20 @@ public:
             return Built::Failure(made.Error());
         }
 
-        AbilityDefinitionTemplate& out = made.Value()->ability_.Emplace(dictionary_, allocator_);
-        auto read = ReadDefinition(definition, out);
-        return read ? ReadEffects(Move(made.Value())) : Built::Failure(read.Error());
+        made.Value()->rootsAbility_ = true;
+        auto number = abilities_.NumberOf(definition);
+        return number ? ReadAll(Move(made.Value())) : Built::Failure(number.Error());
     }
 
 private:
-    // 번호를 준 효과와 거기서 닿는 효과를 모두 읽는다.
-    Built ReadEffects(SharedPtr<AbilityTemplateSet> made) noexcept {
+    // 번호를 준 것과 거기서 닿는 것을 모두 읽는다.
+    Built ReadAll(SharedPtr<AbilityTemplateSet> made) noexcept {
         Array<AbilityEffectTemplate>& effects = made->effects_;
-        for (usize index = 0; index < found_.Size(); ++index) {
-            auto effect = effects.TryEmplaceBack(dictionary_, allocator_);
-            if (!effect) {
-                return Built::Failure(effect.Error());
-            }
-
-            if (auto read = ReadEffect(found_[index], *effect.Value()); !read) {
+        Array<AbilityDefinitionTemplate>& abilities = made->abilities_;
+        while (effects.Size() < effects_.Count() || abilities.Size() < abilities_.Count()) {
+            const bool readsEffect = effects.Size() < effects_.Count();
+            auto read = readsEffect ? ReadNextEffect(effects) : ReadNextAbility(abilities);
+            if (!read) {
                 return Built::Failure(read.Error());
             }
         }
@@ -88,6 +142,19 @@ private:
         }
 
         return Built::Success(SharedPtr<const AbilityTemplateSet>(Move(made)));
+    }
+
+    Result<void> ReadNextEffect(Array<AbilityEffectTemplate>& out) noexcept {
+        const ObjectHandle effect = effects_.Asset(out.Size());
+        auto added = out.TryEmplaceBack(dictionary_, allocator_);
+        return added ? ReadEffect(effect, *added.Value()) : Result<void>::Failure(added.Error());
+    }
+
+    Result<void> ReadNextAbility(Array<AbilityDefinitionTemplate>& out) noexcept {
+        const ObjectHandle ability = abilities_.Asset(out.Size());
+        auto added = out.TryEmplaceBack(dictionary_, allocator_);
+        return added ? ReadDefinition(ability, *added.Value())
+                     : Result<void>::Failure(added.Error());
     }
 
     Result<void> ReadTable(ObjectHandle table, Array<TagEffectTemplate>& out) noexcept {
@@ -111,7 +178,7 @@ private:
         }
 
         Array<uint32> numbers(allocator_);
-        if (auto numbered = NumberAll(reader.Linked(), numbers); !numbered) {
+        if (auto numbered = effects_.NumberAll(reader.Linked(), numbers); !numbered) {
             return numbered;
         }
 
@@ -144,24 +211,23 @@ private:
                        AbilityDefinitionPartName(issue.part), issue.item);
         }
 
+        // 읽는 쪽이 적은 자리를 이 묶음의 번호로 바꾼다.
+        Array<uint32> numbers(allocator_);
+        if (auto numbered = effects_.NumberAll(reader.Linked(), numbers); !numbered) {
+            return numbered;
+        }
+
+        for (AbilityDefinitionTemplate::NamedEffect& entry : out.effects) {
+            entry.effect = numbers[entry.effect];
+        }
+
+        for (Optional<uint32>* const effect : {&out.cost, &out.cooldown}) {
+            if (effect->HasValue()) {
+                *effect = numbers[effect->Value()];
+            }
+        }
+
         return Result<void>::Success();
-    }
-
-    Result<uint32> NumberOf(ObjectHandle effect) noexcept {
-        if (const uint32* const known = numbers_.Find(effect); known != nullptr) {
-            return Result<uint32>::Success(*known);
-        }
-
-        const uint32 number = static_cast<uint32>(found_.Size());
-        if (auto added = found_.TryPushBack(effect); !added) {
-            return Result<uint32>::Failure(added.Error());
-        }
-
-        if (auto added = numbers_.Insert(effect, number); !added) {
-            return Result<uint32>::Failure(added.Error());
-        }
-
-        return Result<uint32>::Success(number);
     }
 
     Result<void> ReadEffect(ObjectHandle handle, AbilityEffectTemplate& out) noexcept {
@@ -182,22 +248,17 @@ private:
                        AbilityEffectPartName(issue.part), issue.item);
         }
 
-        return NumberLinks(reader.Linked(), out);
-    }
-
-    // linked의 효과마다 이 묶음의 번호를 out 끝에 더한다.
-    Result<void> NumberAll(Span<const ObjectHandle> linked, Array<uint32>& out) noexcept {
-        if (auto reserved = out.TryReserve(linked.Size()); !reserved) {
-            return reserved;
+        if (auto numbered = NumberLinks(reader.Linked(), out); !numbered) {
+            return numbered;
         }
 
-        for (const ObjectHandle effect : linked) {
-            auto number = NumberOf(effect);
-            if (!number) {
-                return Result<void>::Failure(number.Error());
-            }
+        Array<uint32> abilities(allocator_);
+        if (auto numbered = abilities_.NumberAll(reader.LinkedAbilities(), abilities); !numbered) {
+            return numbered;
+        }
 
-            (void)out.TryPushBack(number.Value());
+        for (EffectAbilityGrantTemplate& grant : out.grantedAbilities) {
+            grant.ability = abilities[grant.ability];
         }
 
         return Result<void>::Success();
@@ -206,7 +267,7 @@ private:
     // linked 안의 자리로 적힌 효과를 이 묶음의 번호로 바꾼다.
     Result<void> NumberLinks(Span<const ObjectHandle> linked, AbilityEffectTemplate& out) noexcept {
         Array<uint32> numbers(allocator_);
-        if (auto numbered = NumberAll(linked, numbers); !numbered) {
+        if (auto numbered = effects_.NumberAll(linked, numbers); !numbered) {
             return numbered;
         }
 
@@ -253,9 +314,8 @@ private:
     const ObjectAccessContext& access_;
     const tags::TagDictionary& dictionary_;
     Allocator& allocator_;
-    // 번호 순서의 효과다.
-    Array<ObjectHandle> found_;
-    HashMap<ObjectHandle, uint32> numbers_;
+    AssetNumbers effects_;
+    AssetNumbers abilities_;
     bool broken_ = false;
 };
 

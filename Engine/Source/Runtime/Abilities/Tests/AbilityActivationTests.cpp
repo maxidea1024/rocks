@@ -146,8 +146,9 @@ TEST(AbilityActivation_EveryFailureHasATag) {
     AbilityListScene scene;
     for (const AbilityFailure failure :
          {AbilityFailure::NotReady, AbilityFailure::NoAvatar, AbilityFailure::Inhibited,
-          AbilityFailure::AlreadyActive, AbilityFailure::TagsBlocked, AbilityFailure::TagsMissing,
-          AbilityFailure::Rejected, AbilityFailure::Cancelled}) {
+          AbilityFailure::AlreadyActive, AbilityFailure::Cooldown, AbilityFailure::Cost,
+          AbilityFailure::TagsBlocked, AbilityFailure::TagsMissing, AbilityFailure::Rejected,
+          AbilityFailure::Cancelled}) {
         const tags::TagId tag = AbilityFailureTag(scene.world.dictionary, failure);
         REQUIRE(tag.IsValid());
         CHECK(scene.world.dictionary.Name(tag).EndsWith(AbilityFailureName(failure),

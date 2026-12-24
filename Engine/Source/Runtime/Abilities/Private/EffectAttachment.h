@@ -17,8 +17,8 @@ namespace rocks::detail {
 class AbilitySystemState;
 
 // 붙은 효과의 적용 값 하나가 대상에 준 것이다(Docs/Design/Abilities 4.3절): 살아 있는 변경, 태그,
-// 켜 둔 연출 신호, 그리고 크기가 읽는 수치와 효과 밖의 것에 건 끈. 효과가 쌓이면 적용 값이 바뀌므로
-// 새로 만들어 넣고 앞의 것을 뺀다.
+// 능력 막기, 켜 둔 연출 신호, 그리고 크기가 읽는 수치와 효과 밖의 것에 건 끈. 효과가 쌓이면 적용
+// 값이 바뀌므로 새로 만들어 넣고 앞의 것을 뺀다.
 //
 // 사용 예:
 //   if (auto given = next->Give(previous); !given) { return given; }   // 실패하면 그대로다
@@ -40,9 +40,9 @@ public:
         return spec_;
     }
 
-    // 태그를 주고 변경을 붙인다. 주기 효과의 변경은 실행할 때 바탕값을 바꾸므로 붙이지 않는다.
-    // before가 있으면 그것의 변경과 같은 자리에 넣어 Override의 순서를 지킨다. 오류: 할당 실패,
-    // 태그의 수가 넘치면 Overflow. 실패하면 준 것이 없다.
+    // 태그를 주고, 능력을 막고, 변경을 붙인다. 주기 효과의 변경은 실행할 때 바탕값을 바꾸므로
+    // 붙이지 않는다. before가 있으면 그것의 변경과 같은 자리에 넣어 Override의 순서를 지킨다. 오류:
+    // 할당 실패, 태그의 수가 넘치면 Overflow. 실패하면 준 것이 없다.
     Result<void> Give(const EffectAttachment* before) noexcept;
 
     // 준 것을 모두 뺀다. 할당하지 않는다.
@@ -89,6 +89,7 @@ private:
     tags::TagId GrantedTag(usize index) const noexcept;
     usize GrantedCount() const noexcept;
     Result<void> GiveTags() noexcept;
+    Result<void> GiveBlocks() noexcept;
     Result<void> GiveCues() noexcept;
     // 켠 신호를 모두 끈다. Give가 가운데서 실패했으면 켠 만큼이다.
     void TakeCues() noexcept;
@@ -110,6 +111,8 @@ private:
     Array<Given> given_;
     // 준 태그의 수다. Give가 가운데서 실패하면 준 만큼만 되돌린다.
     usize givenTags_ = 0;
+    // 효과의 blockedAbilities로 능력을 막고 있다.
+    bool givenBlocks_ = false;
     // 켠 신호 태그의 수다. 신호 목록의 차례대로 센다.
     usize givenCues_ = 0;
     // 끈을 건 수치다. spec_이 잡아 두어 이 객체보다 오래 산다.

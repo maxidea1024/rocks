@@ -52,6 +52,8 @@ struct ActiveEffectList::Execution {
     Array<uint32> links;
     // 이 실행으로 수치가 바뀐 다른 컴포넌트다.
     Array<SharedPtr<AbilitySystemState>> others;
+    // 쓰지 못한 변경의 수다. 막은 것은 세지 않는다.
+    uint32 failed = 0;
     // 바탕값을 하나라도 바꿨다.
     bool changed = false;
     bool handlesCues = false;
@@ -82,17 +84,18 @@ void ActiveEffectList::ExecutePeriodic(ActiveEffect& effect) noexcept {
     }
 }
 
-Result<void> ActiveEffectList::Execute(const EffectRuleCalls& calls) noexcept {
+Result<uint32> ActiveEffectList::Execute(const EffectRuleCalls& calls) noexcept {
+    using Executed = Result<uint32>;
     const SharedPtr<EffectSpecState>& spec = calls.spec;
     const AbilityEffectHandle effect = calls.effect;
     const AbilityEffectTemplate& data = spec->Effect();
     Execution execution(*spec, effect, *allocator_);
     if (auto sized = execution.cueMagnitudes.TryResize(data.cues.Size()); !sized) {
-        return sized;
+        return Executed::Failure(sized.Error());
     }
 
     if (auto reserved = execution.links.TryReserve(data.executions.Size()); !reserved) {
-        return reserved;
+        return Executed::Failure(reserved.Error());
     }
 
     // 즉시 효과의 원본은 AppliedToTarget을 받는다.
@@ -129,6 +132,7 @@ Result<void> ActiveEffectList::Execute(const EffectRuleCalls& calls) noexcept {
         }
     }
 
+    CancelAbilities(*spec, EffectCancelWhen::Executed);
     calls.ForEach([&](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
         // 떨어진 효과의 규칙은 이미 OnRemoved를 받았다.
         const bool lives = !closing_ && (effect.IsNull() || Find(effect.serial) != nullptr);
@@ -146,7 +150,7 @@ Result<void> ActiveEffectList::Execute(const EffectRuleCalls& calls) noexcept {
         source->NotifyEffect(event);
     }
 
-    return Result<void>::Success();
+    return Executed::Success(execution.failed);
 }
 
 void ActiveEffectList::ChangeBase(Execution& execution, const AttributeKey& attribute,
@@ -164,7 +168,13 @@ void ActiveEffectList::ChangeBase(Execution& execution, const AttributeKey& attr
                               .stacks = spec.stackCount};
     const AttributeCause cause{data.asset, execution.effect, context.instigator, context.causer,
                                context.sourceComponent};
-    if (!owner_.Attributes().Execute(change, cause, execution.others)) {
+    const auto executed = owner_.Attributes().Execute(change, cause, execution.others);
+    if (!executed) {
+        ++execution.failed;
+        return;
+    }
+
+    if (!executed.Value()) {
         return;
     }
 

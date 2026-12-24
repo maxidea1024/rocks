@@ -12,8 +12,11 @@ namespace rocks::detail {
 
 namespace {
 
-// 고리를 이미 알린 효과의 ActiveEffect::flips다.
-constexpr uint32 LoopReported = NumericLimits<uint32>::Max();
+// 이번 보기에서는 더 풀지 않을 효과의 ActiveEffect::flips다. 까닭은 이미 알렸다.
+constexpr uint32 StaysInhibited = NumericLimits<uint32>::Max();
+
+// 받은 능력의 번호는 1부터다.
+constexpr uint64 NoAbility = 0;
 
 void ReportNotGivenBack(const ActiveEffect& effect, ErrorCode error) noexcept {
     Log::Error(LogAbilities, "Ability Effect ({Asset}) stays inhibited: {Error}",
@@ -157,6 +160,7 @@ Result<void> ActiveEffectList::ChangeInhibition(ActiveEffect& effect, Inhibition
     }
 
     Settle();
+    SyncAbilities(effect);
     TellInhibition(effect);
     if (executes && !effect.removed && !effect.IsInhibited()) {
         ExecutePeriodic(effect);
@@ -181,6 +185,41 @@ void ActiveEffectList::TellInhibition(ActiveEffect& effect) noexcept {
     if (effect.announced && effect.reportedInhibited != effect.IsInhibited()) {
         effect.reportedInhibited = effect.IsInhibited();
         Raise(AbilityEffectEventKind::InhibitionChanged, effect);
+    }
+}
+
+// --- 능력 ---
+
+void ActiveEffectList::SyncAbilities(ActiveEffect& effect) noexcept {
+    if (!effect.abilities) {
+        return;
+    }
+
+    if (effect.removed || effect.IsInhibited()) {
+        owner_.Abilities().TakeFrom(*effect.abilities);
+    } else {
+        owner_.Abilities().GiveFrom(effect.Spec(), effect.serial, *effect.abilities);
+    }
+}
+
+void ActiveEffectList::CancelAbilities(const EffectSpecState& spec,
+                                       EffectCancelWhen when) noexcept {
+    const AbilityEffectTemplate& data = spec.Effect();
+    const auto filterOf = [](const tags::TagIdSet& tags) noexcept {
+        return tags.IsEmpty() ? nullptr : &tags;
+    };
+    const tags::TagIdSet* const with = filterOf(data.cancelWith);
+    const tags::TagIdSet* const without = filterOf(data.cancelWithout);
+    if (data.cancelWhen != when || (with == nullptr && without == nullptr)) {
+        return;
+    }
+
+    const auto cancelled = owner_.Abilities().CancelMatching(with, without, NoAbility);
+    // 능력을 받을 수 없는 컴포넌트에는 취소할 것도 없다.
+    if (!cancelled && cancelled.Error() != ErrorCode::NotReady &&
+        cancelled.Error() != ErrorCode::Unsupported) {
+        Log::Error(LogAbilities, "Ability Effect ({Asset}) could not cancel abilities: {Error}",
+                   data.name, ErrorCodeName(cancelled.Error()));
     }
 }
 
@@ -235,12 +274,12 @@ void ActiveEffectList::ReviewEffect(ActiveEffect& effect) noexcept {
 
     if (effect.flips >= MaxFlips && !inhibited) {
         // 풀지 않고 두면 억제된 채라, 이번 보기에서는 더 바뀌지 않는다.
-        if (effect.flips != LoopReported) {
+        if (effect.flips != StaysInhibited) {
             Log::Error(LogAbilities,
                        "Ability Effect ({Asset}) stays inhibited: its tag conditions changed more "
                        "than {Limit} times in a row",
                        data.name, MaxFlips);
-            effect.flips = LoopReported;
+            effect.flips = StaysInhibited;
         }
 
         return;
@@ -249,6 +288,8 @@ void ActiveEffectList::ReviewEffect(ActiveEffect& effect) noexcept {
     ++effect.flips;
     if (auto changed = ChangeInhibition(effect, Inhibition::Conditions, inhibited); !changed) {
         ReportNotGivenBack(effect, changed.Error());
+        // 준 것을 되돌리며 태그가 바뀌었으므로 바로 다시 보게 된다. 그때 또 풀지 않는다.
+        effect.flips = StaysInhibited;
     }
 }
 

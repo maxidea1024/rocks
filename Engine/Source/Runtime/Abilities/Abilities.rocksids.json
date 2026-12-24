@@ -38,6 +38,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityDefinition::cooldown",
+      "id": "b4c38389d9874bef983ca681edab2a16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::cooldownTags",
+      "id": "5567ed059e8a4d9d992919b4e9777b92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::cost",
+      "id": "7b183b5171a34cc7907e0da3c1e9ff99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::effects",
+      "id": "cad5a366bdb5465e9e72004e9f565cc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityDefinition::instancing",
       "id": "5597c1374ffd4ebe9cc5a64dbf04670b",
       "aliases": [],
@@ -68,6 +96,27 @@
       "kind": "field",
       "name": "rocks::AbilityDefinition::retrigger",
       "id": "94e724e8cafc4c6aa4ad1c3e39f4e520",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::source",
+      "id": "597aa789398f4b36890b08b2009db053",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::target",
+      "id": "2f9ff134c2e64c5fb08c5ec6ca0c4f22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityDefinition::triggers",
+      "id": "3f67877e5cbb4c9ea45cf686bf3f0f21",
       "aliases": [],
       "retired": false
     },
@@ -220,6 +269,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityEffectEntry::effect",
+      "id": "b26e880546514081b2e65c9bbb5ce807",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffectEntry::name",
+      "id": "74572541f5b840f781e33919e4b118f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilitySystemComponent::abilityObjects_",
       "id": "5b9b4b8eb658441aa3553ba6c5b74361",
       "aliases": [],
@@ -257,6 +320,76 @@
       "kind": "field",
       "name": "rocks::AbilitySystemComponent::tagEffects_",
       "id": "4cc270280b2b4d4a92f87b6c665b3e35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetActors::actors",
+      "id": "80f222a6b9d74a3e917d32af458ecb77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetActors::origin",
+      "id": "252be8b5f0ad40fa935dc1626d7b201f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetFilter::requiredClass",
+      "id": "1c6eec3896d94713bfbce7adb65115b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetFilter::reversed",
+      "id": "a341a18c8d0540ae96859cb6355dc47b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetFilter::self",
+      "id": "e4ad2d69d5f94e70ab1fb628a9ad83d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetFilter::unique",
+      "id": "9e870c9c3d2a4aa6a773f89ad1b3afef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetLocation::location",
+      "id": "90bd5c14baa24bd39c287dfaa4ce28c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetLocation::origin",
+      "id": "464a758545fa4f98b8e2d115ae28b710",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTrigger::kind",
+      "id": "a673bb8eb999497ab855a8bae9e707e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTrigger::tag",
+      "id": "5ed60b429c1e4ccaa617d2952fd03ae4",
       "aliases": [],
       "retired": false
     },
@@ -458,6 +591,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EffectAbilityGrant::ability",
+      "id": "2efec0dd8c894bfa97cc33dddc3c8c3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectAbilityGrant::level",
+      "id": "c8486001177148d99583369af72a3b7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectAbilityGrant::removal",
+      "id": "0e81304bf5744b09bf6fbde4bfce7b91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EffectAdditional::copyCallerData",
       "id": "0dddbbef643e406b83255d8978b29705",
       "aliases": [],
@@ -495,6 +649,34 @@
       "kind": "field",
       "name": "rocks::EffectAssetTags::tags",
       "id": "e3bf6041621f49afac17906d725cc0c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectBlockAbilities::tags",
+      "id": "d96323b53dd94c18a3edb35f82b9950c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectCancelAbilities::when",
+      "id": "03484661949047ceade16ec0907e580e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectCancelAbilities::with",
+      "id": "94fd5134f16d4662b963ad7707941a39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectCancelAbilities::without",
+      "id": "0bf00d6a011a4a5bb41ee4817b3c3868",
       "aliases": [],
       "retired": false
     },
@@ -621,6 +803,13 @@
       "kind": "field",
       "name": "rocks::EffectExecutionEntry::links",
       "id": "4e2765eb930d49e2a6bfefb233c525ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectGrantAbilities::grants",
+      "id": "66a88ddd2bfc4e2790684479629785d4",
       "aliases": [],
       "retired": false
     },
@@ -899,6 +1088,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AbilityEffectEntry",
+      "id": "ba3ac2e5e46d4df595a4b91c87655fd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AbilityInstancing",
       "id": "54b85cd98cca48498ebcd968b5141e3b",
       "aliases": [],
@@ -908,6 +1104,48 @@
       "kind": "type",
       "name": "rocks::AbilitySystemComponent",
       "id": "7068fda902a0455a97f44dfecfad9277",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTargetActors",
+      "id": "5012a2cbeac14dbe95911bc388a3437a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTargetFilter",
+      "id": "274af84892614be8b24b04f46ffeb7e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTargetLocation",
+      "id": "d92c5a56550c4898a80cb0865c4578a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTargetSelf",
+      "id": "4012b52b9240438ab1488b394fd72772",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTrigger",
+      "id": "e5c8c58540a44a1286673976917a6c88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTriggerKind",
+      "id": "b30f99b7f6194469ae779669d50778d5",
       "aliases": [],
       "retired": false
     },
@@ -990,6 +1228,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EffectAbilityGrant",
+      "id": "76bfffc8194a4ebeabc3e0c77dedcd05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectAbilityRemoval",
+      "id": "19570daaf9a947f6b86f1f9a4b994562",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EffectAdditional",
       "id": "b934b05ad8734f61bf4976896d47f4a6",
       "aliases": [],
@@ -999,6 +1251,27 @@
       "kind": "type",
       "name": "rocks::EffectAssetTags",
       "id": "237feca151f54c57b5ebd5469b7f6e0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectBlockAbilities",
+      "id": "5e98822279f742859bfa1eaedb7c84e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectCancelAbilities",
+      "id": "eb83960bffef41308bb40ea29b737d63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectCancelWhen",
+      "id": "e8fba4152e7f44e3b04367afcd6cefb8",
       "aliases": [],
       "retired": false
     },
@@ -1062,6 +1335,13 @@
       "kind": "type",
       "name": "rocks::EffectExecutionEntry",
       "id": "d29add4211654ec397257010599c0ab3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectGrantAbilities",
+      "id": "21d328e0cbca4f79af9f3c4eb8d677fd",
       "aliases": [],
       "retired": false
     },

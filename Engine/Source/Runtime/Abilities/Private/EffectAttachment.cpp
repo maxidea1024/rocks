@@ -63,6 +63,17 @@ Result<void> EffectAttachment::GiveTags() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> EffectAttachment::GiveBlocks() noexcept {
+    const tags::TagIdSet& blocked = spec_->Effect().blockedAbilities;
+    if (blocked.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto added = target_.Abilities().BlockFromEffect(blocked);
+    givenBlocks_ = added.IsOk();
+    return added;
+}
+
 Result<void> EffectAttachment::GiveCues() noexcept {
     for (const EffectCueTemplate& cue : spec_->Effect().cues) {
         for (const tags::TagId tag : cue.tags.Tags()) {
@@ -181,6 +192,10 @@ Result<void> EffectAttachment::GiveModifiers(const EffectAttachment* before) noe
 Result<void> EffectAttachment::Give(const EffectAttachment* before) noexcept {
     auto given = GiveTags();
     if (given) {
+        given = GiveBlocks();
+    }
+
+    if (given) {
         given = GiveCues();
     }
 
@@ -223,6 +238,11 @@ void EffectAttachment::Take() noexcept {
     while (givenTags_ > 0) {
         --givenTags_;
         (void)target_.Tags()->Remove(GrantedTag(givenTags_), TagGrant::Effect);
+    }
+
+    if (givenBlocks_) {
+        givenBlocks_ = false;
+        target_.Abilities().UnblockFromEffect(spec_->Effect().blockedAbilities);
     }
 
     TakeCues();

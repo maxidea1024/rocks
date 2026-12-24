@@ -2,7 +2,15 @@
 
 #include <AbilitiesTestFixtures/TestAbilityCall.h>
 #include <Core/Function.h>
+#include <Core/Result.h>
 #include <Tags/TagId.h>
+
+namespace rocks {
+
+class AbilityEffectSpec;
+struct AbilityActivationContext;
+
+} // namespace rocks
 
 namespace rocks::abilities_fixture {
 
@@ -29,8 +37,17 @@ public:
     bool allows = true;
     // 거절할 때 더하는 까닭이다. 비면 더하지 않는다.
     tags::TagId reason{};
+    // CanActivate와 OnActivate가 받은 문맥이다. 다른 함수보다 먼저 부른다.
+    Function<void(TestAbilityCall, const AbilityActivationContext&)> onContext;
     // CanActivate 안에서 부른다.
     Function<void(const TestAbility&)> whileAsked;
+    // PrepareCost와 PrepareCooldown이 부르고 그 답을 돌려준다.
+    Function<Result<void>(const TestAbility&, AbilityEffectSpec&)> prepareCost;
+    Function<Result<void>(const TestAbility&, AbilityEffectSpec&)> prepareCooldown;
+    // CanPayExtraCost의 답이다. 비었으면 낼 수 있다.
+    Function<bool(const TestAbility&)> affordsExtra;
+    // PayExtraCost가 부른다.
+    Function<void(TestAbility&)> payExtra;
 };
 
 } // namespace rocks::abilities_fixture

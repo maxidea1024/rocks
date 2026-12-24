@@ -11,12 +11,14 @@
 #include <Abilities/AbilitySystemComponent.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <World/World.h>
 
-// 능력의 부여, 회수, 객체의 수명이다. 시작과 끝은 AbilityListRun.cpp에 있다.
+// 능력의 부여, 회수, 객체의 수명이다. 시작과 끝은 AbilityListRun.cpp에, 비용과 재사용 대기는
+// AbilityListCosts.cpp에, 효과가 주는 능력은 AbilityListEffects.cpp에 있다.
 namespace rocks::detail {
 
 AbilityList::AbilityList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
@@ -58,6 +60,12 @@ void AbilityList::ReportGrant(const AbilityGrant& grant, const char* problem) co
                component.GetWorld().GetEntityId(component.GetOwner()), grant.asset, problem);
 }
 
+bool AbilityList::HasAuthority() const noexcept {
+    const auto* const gameplay =
+        owner_.Component().GetWorld().GetSubsystem<GameplayWorldSubsystem>();
+    return gameplay == nullptr || gameplay->HasAuthority();
+}
+
 const AbilityGrant* AbilityList::Find(uint64 serial) const noexcept {
     return FindShared(serial, false).Get();
 }
@@ -85,25 +93,37 @@ SharedPtr<AbilityGrant> AbilityList::FindShared(uint64 serial, bool includeWaiti
 Result<uint64> AbilityList::Give(AssetId asset, AbilityTemplateLease&& lease,
                                  const SharedPtr<const AbilityTemplateSet>& templates, float level,
                                  const AbilityGrantOptions& options) noexcept {
-    using Given = Result<uint64>;
+    auto made = MakeGrant(asset, level, options);
+    if (!made) {
+        return Result<uint64>::Failure(made.Error());
+    }
+
+    made.Value()->lease = Move(lease);
+    made.Value()->templates = templates;
+    return QueueGrant(Move(made.Value()));
+}
+
+Result<SharedPtr<AbilityGrant>>
+AbilityList::MakeGrant(AssetId asset, float level, const AbilityGrantOptions& options) noexcept {
+    using Made = Result<SharedPtr<AbilityGrant>>;
     if (auto usable = CheckUse(); !usable) {
-        return Given::Failure(usable.Error());
+        return Made::Failure(usable.Error());
     }
 
     const tags::TagDictionary& dictionary = blocks_.Value().Dictionary();
     auto made = SharedPtr<AbilityGrant>::TryMake(*allocator_, dictionary, *allocator_);
     if (!made) {
-        return Given::Failure(made.Error());
+        return made;
     }
 
     AbilityGrant& grant = *made.Value();
     for (const tags::TagId tag : options.dynamicTags) {
         if (!dictionary.Contains(tag)) {
-            return Given::Failure(ErrorCode::InvalidArgument);
+            return Made::Failure(ErrorCode::InvalidArgument);
         }
 
         if (auto added = grant.tags.TryAdd(tag); !added) {
-            return Given::Failure(added.Error());
+            return Made::Failure(added.Error());
         }
     }
 
@@ -111,18 +131,21 @@ Result<uint64> AbilityList::Give(AssetId asset, AbilityTemplateLease&& lease,
     grant.level = level;
     grant.sourceObject = options.sourceObject;
     grant.removeAfterActivation = options.removeAfterActivation;
-    grant.lease = Move(lease);
-    grant.templates = templates;
+    return made;
+}
+
+Result<uint64> AbilityList::QueueGrant(SharedPtr<AbilityGrant>&& grant) noexcept {
+    using Given = Result<uint64>;
     // 미룬 부여를 할 때는 실패하지 않게 자리를 미리 잡는다.
     if (auto reserved = grants_.TryReserve(grants_.Size() + changes_.Size() + 1); !reserved) {
         return Given::Failure(reserved.Error());
     }
 
     const Lock lock(*this);
-    grant.serial = lastSerial_ + 1;
+    grant->serial = lastSerial_ + 1;
     Change change;
     change.kind = Change::Kind::Give;
-    change.grant = Move(made.Value());
+    change.grant = Move(grant);
     if (auto queued = Queue(Move(change)); !queued) {
         return Given::Failure(queued.Error());
     }
@@ -179,26 +202,51 @@ void AbilityList::RunChange(const Change& change) noexcept {
     const SharedPtr<AbilityGrant>& grant = change.grant;
     switch (change.kind) {
     case Change::Kind::Give:
+        if (grant->IsLeaving()) {
+            // 준 효과가 그 사이에 거두었다.
+            grant->gone = true;
+            Notify({.kind = AbilityEventKind::Removed}, *grant);
+            return;
+        }
+
         // 자리는 Give가 잡았다.
         (void)grants_.TryPushBack(grant);
         StartReading(grant);
         return;
     case Change::Kind::Remove:
         if (change.how == AbilityRemoval::WhenEnded && grant->IsActive()) {
-            grant->removeWhenEnded = true;
+            grant->Leave(AbilityGrant::Leaving::WhenEnded);
         } else {
             Retire(grant);
         }
 
         return;
-    case Change::Kind::Start:
+    case Change::Kind::Start: {
         grant->startWaiting = false;
-        if (!grant->gone && !grant->removeWhenEnded) {
-            StartAndReport(grant);
+        if (grant->gone || grant->IsLeaving()) {
+            return;
+        }
+
+        if (change.cause == AbilityStartCause::TagPresent) {
+            // 기다리는 사이에 태그를 모두 잃었거나 이미 돌고 있으면 시작할 까닭이 없다.
+            StartSelf(grant);
+        } else {
+            (void)StartAndReport(grant, {change.cause, change.event.Get()});
         }
 
         return;
     }
+    }
+}
+
+AbilityList::Change* AbilityList::FindWaitingStart(const AbilityGrant& grant) noexcept {
+    for (Change& change : changes_) {
+        if (change.kind == Change::Kind::Start && change.grant.Get() == &grant) {
+            return &change;
+        }
+    }
+
+    return nullptr;
 }
 
 void AbilityList::RemoveEnded() noexcept {
@@ -206,7 +254,8 @@ void AbilityList::RemoveEnded() noexcept {
     usize index = 0;
     while (index < grants_.Size()) {
         const SharedPtr<AbilityGrant> grant = grants_[index];
-        if (grant->removeWhenEnded && !grant->IsActive()) {
+        if (grant->IsLeaving() &&
+            (grant->leaving == AbilityGrant::Leaving::Now || !grant->IsActive())) {
             Retire(grant);
         } else {
             ++index;
@@ -221,7 +270,7 @@ void AbilityList::Retire(const SharedPtr<AbilityGrant>& grant) noexcept {
 
     // 아래의 부르기마다 컴포넌트가 World를 떠나 Close가 이 함수를 다시 부를 수 있다. 그때는 안쪽이
     // 남은 일을 마저 하고, 바깥은 gone을 보고 그만둔다.
-    grant->removeWhenEnded = true;
+    grant->Leave(AbilityGrant::Leaving::Now);
     if (const SharedPtr<AbilityInstance> primary = grant->primary) {
         EndNow(primary, true);
         FinishEnd(primary);
@@ -327,7 +376,11 @@ void AbilityList::Prepare(const SharedPtr<AbilityGrant>& grant) noexcept {
     if (!grant->gone) {
         grant->granted = true;
         Notify({.kind = AbilityEventKind::Granted}, *grant);
-        StartPassive(grant);
+        if (!grant->startCancelled) {
+            StartSelf(grant);
+        }
+
+        grant->startCancelled = false;
     }
 }
 
@@ -444,7 +497,7 @@ void AbilityList::Begin() noexcept {
     for (usize index = 0; index < grants_.Size(); ++index) {
         const SharedPtr<AbilityGrant> grant = grants_[index];
         if (grant->prepared) {
-            StartPassive(grant);
+            StartSelf(grant);
         }
     }
 }
@@ -474,7 +527,7 @@ void AbilityList::OnAvatarSet() noexcept {
         }
 
         if (!grant->gone) {
-            StartPassive(grant);
+            StartSelf(grant);
         }
     }
 }

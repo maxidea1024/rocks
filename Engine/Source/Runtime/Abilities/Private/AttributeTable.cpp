@@ -599,14 +599,19 @@ bool AttributeTable::CheckHookDepth(const AttributeNode& node) const noexcept {
     return false;
 }
 
-bool AttributeTable::Execute(AttributeExecution& execution, const AttributeCause& cause,
-                             Array<SharedPtr<AbilitySystemState>>& others) noexcept {
+Result<bool> AttributeTable::Execute(AttributeExecution& execution, const AttributeCause& cause,
+                                     Array<SharedPtr<AbilitySystemState>>& others) noexcept {
+    using Executed = Result<bool>;
     // hook이 고칠 수 있는 것은 크기뿐이다.
     const AttributeKey key = execution.attribute;
     const AttributeOp op = execution.op;
     auto* const node = const_cast<AttributeNode*>(Find(key));
-    if (node == nullptr || !CheckHookDepth(*node)) {
-        return false;
+    if (node == nullptr) {
+        return Executed::Success(false);
+    }
+
+    if (!CheckHookDepth(*node)) {
+        return Executed::Failure(ErrorCode::CapacityExceeded);
     }
 
     // 묶음을 붙이고 떼는 일은 hook 안에서 Busy라 이 함수가 도는 동안 묶음이 그대로다.
@@ -615,7 +620,7 @@ bool AttributeTable::Execute(AttributeExecution& execution, const AttributeCause
     (void)CallSet(set,
                   [&](AttributeSet& object) noexcept { allowed = object.CanExecute(execution); });
     if (!allowed) {
-        return false;
+        return Executed::Success(false);
     }
 
     execution.attribute = key;
@@ -628,19 +633,19 @@ bool AttributeTable::Execute(AttributeExecution& execution, const AttributeCause
                    "Ability Effect ({Asset}) would make {Set}.{Attribute} a number that is not "
                    "finite; the modifier is skipped",
                    execution.data.name, set.type.Name(), node->name);
-        return false;
+        return Executed::Failure(ErrorCode::InvalidArgument);
     }
 
     if (auto written = WriteBase(*node, value, &cause, others); !written) {
         Log::Error(
             LogAbilities, "Ability Effect ({Asset}) could not change {Set}.{Attribute}: {Error}",
             execution.data.name, set.type.Name(), node->name, ErrorCodeName(written.Error()));
-        return false;
+        return Executed::Failure(written.Error());
     }
 
     execution.now = node->value.baseValue;
     (void)CallSet(set, [&](AttributeSet& object) noexcept { object.OnEffectExecuted(execution); });
-    return true;
+    return Executed::Success(true);
 }
 
 Result<void> AttributeTable::WriteBase(AttributeNode& node, float value,

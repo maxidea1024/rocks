@@ -638,8 +638,7 @@ Result<void> AbilitySystemComponent::CheckGive(float level) const noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    const auto* const gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
-    if (gameplay != nullptr && !gameplay->HasAuthority()) {
+    if (!state_->Abilities().HasAuthority()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -719,6 +718,14 @@ Optional<float> AbilitySystemComponent::AbilityLevel(const AbilityHandle& abilit
     return grant != nullptr ? Optional<float>(grant->level) : Optional<float>{};
 }
 
+AbilityEffectHandle
+AbilitySystemComponent::AbilityGrantingEffect(const AbilityHandle& ability) const noexcept {
+    const detail::AbilityGrant* const grant = FindGrant(ability);
+    return grant != nullptr && grant->effectSerial != 0
+               ? AbilityEffectHandle{Handle(), grant->effectSerial}
+               : AbilityEffectHandle{};
+}
+
 const AbilityDefinitionTemplate*
 AbilitySystemComponent::AbilityData(const AbilityHandle& ability) const noexcept {
     const detail::AbilityGrant* const grant = FindGrant(ability);
@@ -756,6 +763,40 @@ AbilitySystemComponent::TryActivate(const AbilityHandle& ability) noexcept {
 
     return ability.component == Handle() ? state_->Abilities().Activate(ability.serial)
                                          : Activated::Failure(ErrorCode::NotFound);
+}
+
+Result<AbilityActivation>
+AbilitySystemComponent::TryActivate(const AbilityHandle& ability,
+                                    const AbilityEventData& event) noexcept {
+    using Activated = Result<AbilityActivation>;
+    if (!state_) {
+        return Activated::Failure(ErrorCode::NotReady);
+    }
+
+    return ability.component == Handle() ? state_->Abilities().Activate(ability.serial, event)
+                                         : Activated::Failure(ErrorCode::NotFound);
+}
+
+Result<uint32> AbilitySystemComponent::SendEvent(const AbilityEventData& event) noexcept {
+    return state_ ? state_->Abilities().SendEvent(event)
+                  : Result<uint32>::Failure(ErrorCode::NotReady);
+}
+
+Result<AbilityFailure> AbilitySystemComponent::CanActivate(const AbilityHandle& ability) noexcept {
+    using Checked = Result<AbilityFailure>;
+    if (!state_) {
+        return Checked::Failure(ErrorCode::NotReady);
+    }
+
+    return ability.component == Handle() ? state_->Abilities().CanActivate(ability.serial)
+                                         : Checked::Failure(ErrorCode::NotFound);
+}
+
+Optional<AbilityCooldownTime>
+AbilitySystemComponent::CooldownRemaining(const AbilityHandle& ability) const noexcept {
+    const detail::AbilityGrant* const grant = FindGrant(ability);
+    return grant != nullptr ? state_->Abilities().CooldownRemaining(*grant)
+                            : Optional<AbilityCooldownTime>{};
 }
 
 Result<AbilityActivation> AbilitySystemComponent::TryActivateDefinition(

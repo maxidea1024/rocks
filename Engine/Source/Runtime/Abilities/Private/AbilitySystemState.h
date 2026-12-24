@@ -35,6 +35,10 @@ public:
     // 넘으면 지운 효과와 새 효과가 서로를 끝없이 부르는 것이다.
     static constexpr uint32 MaxReviews = 1024;
 
+    // 알림을 버린 뒤 태그를 가진 동안 도는 능력을 지금 태그에 맞추는 횟수의 한도다. 그 능력들이
+    // 서로의 태그를 걸고 풀면 끝나지 않는다.
+    static constexpr uint32 MaxDropReviews = 16;
+
     // 어떤 효과의 알림이든 받는 등록의 번호다.
     static constexpr uint64 AnyEffect = 0;
     static constexpr uint64 AnyAbility = 0;
@@ -135,9 +139,9 @@ public:
 
     // 모인 알림을 차례로 보낸다. 태그가 바뀌었으면 태그 조건이 있는 효과를 먼저 다시 보고
     // (ActiveEffectList::ReviewConditions), 태그가 거는 효과를 맞추고(TagEffectResponder::Review),
-    // 태그 조건이 있는 변경을 다시 센다. 보내는
-    // 가운데나 묶음의 hook 안에서 부르면 바깥의 것이 이어서 보낸다. 수치를 다시 세는 가운데면 끝난
-    // 뒤에 보낸다.
+    // 태그 조건이 있는 변경을 다시 센다. 태그의 알림은 그 태그로 스스로 시작하는 능력이 먼저
+    // 받는다(AbilityList::OnTagChanged). 보내는 가운데나 묶음의 hook 안에서 부르면 바깥의 것이
+    // 이어서 보낸다. 수치를 다시 세는 가운데면 끝난 뒤에 보낸다.
     void Flush() noexcept;
 
     // 컴포넌트가 World를 떠난다. 능력은 부르는 쪽이 먼저 닫는다(AbilityList::Close).
@@ -153,7 +157,10 @@ private:
     bool RefreshConditions() noexcept;
     // 태그 조건으로 달라진 수치를 다시 센다. 실패하면 Error를 남기고 다음에 다시 센다.
     void SettleConditions() noexcept;
-    bool NotifyTag() noexcept;
+    // 다음 태그의 변화를 능력과 감시자에 알린다. 능력이 태그를 바꿨으면 감시자를 부르기 전에
+    // review를 부른다. 반환: 알릴 것이 있었는지다.
+    template <class Review>
+    bool NotifyTag(const Review& review) noexcept;
     bool NotifyAttribute() noexcept;
     // 남은 알림을 버린다. 반환: 버린 것이 있었는지다.
     bool DropNotifications() noexcept;

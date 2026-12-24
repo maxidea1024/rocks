@@ -43,6 +43,9 @@ public:
     // tag와 그 하위 태그를 받은 수다.
     uint32 Count(tags::TagId tag) const noexcept;
 
+    // 마지막으로 PopChange가 알린 Count다.
+    uint32 ReportedCount(tags::TagId tag) const noexcept;
+
     // 그 쪽이 바로 tag에 준 수다. 하위 태그는 세지 않는다.
     uint32 GrantedCount(tags::TagId tag, TagGrant grant) const noexcept;
 

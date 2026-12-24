@@ -2,6 +2,7 @@
 
 #include <Abilities/AbilityFailure.h>
 #include <Abilities/AbilityHandle.h>
+#include <Abilities/AbilityStartCause.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Object/AssetId.h>
@@ -16,6 +17,9 @@ enum class AbilityEventKind : uint8 {
     Removed,
     // 시작한다. 능력의 OnActivate를 부르기 직전이다.
     Activated,
+    // Ability::Commit으로 비용을 내고 재사용 대기를 걸었다. 비용이나 대기를 들은 쪽이 능력을
+    // 끝냈으면 Ended보다 뒤에 온다.
+    Committed,
     // 시작하지 못했다.
     Failed,
     // 끝났다. Activated마다 한 번 온다.
@@ -28,6 +32,8 @@ struct AbilityEvent {
     AbilityHandle ability{};
     // 능력의 에셋이다.
     AssetId definition{};
+    // 시작시킨 것이다. Activated와 Failed일 때만 정해진다.
+    AbilityStartCause cause = AbilityStartCause::Code;
     // Failed일 때만 정해진다.
     AbilityFailure failure = AbilityFailure::None;
     // Failed일 때만 있다. 엔진의 까닭 태그가 먼저이고 능력이 더한 것이 뒤다.

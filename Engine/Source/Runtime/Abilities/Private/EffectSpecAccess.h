@@ -15,6 +15,10 @@ struct EffectSpecAccess {
         return AbilityEffectSpec(Move(state), allocator);
     }
 
+    static const SharedPtr<EffectSpecState>& Shared(const AbilityEffectSpec& spec) noexcept {
+        return spec.state_;
+    }
+
     static EffectSpecState& State(AbilityEffectSpec& spec) noexcept {
         return *spec.state_;
     }

@@ -93,6 +93,9 @@ TEST(AbilityGrantPreload_WaitsForTheAsset) {
     CHECK(abilities.AbilityLevel(ability).ValueOr(0.0f) == 2.0f);
     const auto early = abilities.TryActivate(ability);
     CHECK(early && early.Value().failure == AbilityFailure::NotReady);
+    const auto asked = abilities.CanActivate(ability);
+    CHECK(asked && asked.Value() == AbilityFailure::NotReady);
+    CHECK(!abilities.CooldownRemaining(ability).HasValue());
     CHECK(abilities.CancelAbility(ability).Value() == 0);
     CHECK(scene.journal.Took("Failed1NotReady"));
     scene.Settle();
@@ -170,6 +173,8 @@ TEST(AbilityGrantPreload_WorldMayEndWhileReading) {
     REQUIRE(scene.world.Abilities(component).GiveAbility(scene.Ability(PreloadScene::Id(1))));
     scene.BeginReading();
     scene.EndWorld();
+    // 늦게 온 답은 버린다.
+    scene.Settle();
     CHECK(scene.journal.Took("Removed1") && logs.Took(0));
 }
 

@@ -1,7 +1,10 @@
 #include "AbilityEffectReader.h"
 
 #include "AttributeAggregate.h"
+#include "BrokenAssetReference.h"
 
+#include <Abilities/AbilityDefinition.generated.h>
+#include <Abilities/AbilityDefinition.h>
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityEffect.h>
 #include <Abilities/AttributeMagnitude.generated.h>
@@ -11,10 +14,16 @@
 #include <Abilities/CalculatedMagnitude.h>
 #include <Abilities/CallerMagnitude.generated.h>
 #include <Abilities/CallerMagnitude.h>
+#include <Abilities/EffectAbilityGrant.generated.h>
+#include <Abilities/EffectAbilityGrant.h>
 #include <Abilities/EffectAdditional.generated.h>
 #include <Abilities/EffectAdditional.h>
 #include <Abilities/EffectAssetTags.generated.h>
 #include <Abilities/EffectAssetTags.h>
+#include <Abilities/EffectBlockAbilities.generated.h>
+#include <Abilities/EffectBlockAbilities.h>
+#include <Abilities/EffectCancelAbilities.generated.h>
+#include <Abilities/EffectCancelAbilities.h>
 #include <Abilities/EffectCaptureModifier.generated.h>
 #include <Abilities/EffectCaptureModifier.h>
 #include <Abilities/EffectChance.generated.h>
@@ -27,6 +36,8 @@
 #include <Abilities/EffectExecution.generated.h>
 #include <Abilities/EffectExecutionEntry.generated.h>
 #include <Abilities/EffectExecutionEntry.h>
+#include <Abilities/EffectGrantAbilities.generated.h>
+#include <Abilities/EffectGrantAbilities.h>
 #include <Abilities/EffectGrantedTags.generated.h>
 #include <Abilities/EffectGrantedTags.h>
 #include <Abilities/EffectImmunity.generated.h>
@@ -106,8 +117,7 @@ Result<void> AbilityEffectReader::ReadPart(ObjectHandle handle, Fn&& fn) noexcep
     auto borrowed = assets_.Resolve<T>(access_, handle);
     if (!borrowed) {
         const ErrorCode code = borrowed.Error();
-        const bool broken = code == ErrorCode::Destroyed || code == ErrorCode::StaleHandle ||
-                            code == ErrorCode::TypeMismatch;
+        const bool broken = detail::IsBrokenReference(code);
         return broken ? Add(Kind::Unreadable) : Result<void>::Failure(code);
     }
 
@@ -609,6 +619,27 @@ Result<void> AbilityEffectReader::ReadRule(ObjectHandle handle, TypeId type,
         });
     }
 
+    if (type == ObjectTypeIdOf<EffectGrantAbilities>()) {
+        return ReadPart<EffectGrantAbilities>(handle,
+                                              [&](const EffectGrantAbilities& source) noexcept {
+                                                  return ReadGrantAbilities(source, out);
+                                              });
+    }
+
+    if (type == ObjectTypeIdOf<EffectBlockAbilities>()) {
+        return ReadPart<EffectBlockAbilities>(handle,
+                                              [&](const EffectBlockAbilities& source) noexcept {
+                                                  return ReadBlockAbilities(source, out);
+                                              });
+    }
+
+    if (type == ObjectTypeIdOf<EffectCancelAbilities>()) {
+        return ReadPart<EffectCancelAbilities>(handle,
+                                               [&](const EffectCancelAbilities& source) noexcept {
+                                                   return ReadCancelAbilities(source, out);
+                                               });
+    }
+
     return ReadPart<EffectRule>(
         handle, [&](const EffectRule& source) noexcept { return ReadGameRule(source, out); });
 }
@@ -681,6 +712,86 @@ Result<void> AbilityEffectReader::ReadAdditional(const EffectAdditional& source,
     }
 
     return ReadLinkedList(source.onRemovedEarly, out.onRemovedEarly);
+}
+
+Result<void> AbilityEffectReader::ReadGrantAbilities(const EffectGrantAbilities& source,
+                                                     AbilityEffectTemplate& out) noexcept {
+    const Span<const ObjectHandle> grants = source.grants.View();
+    if (out.IsInstant() && !grants.IsEmpty()) {
+        if (auto added = Add(Kind::InstantRule); !added) {
+            return added;
+        }
+    }
+
+    for (const ObjectHandle grant : grants) {
+        if (auto read = ReadPart<EffectAbilityGrant>(grant,
+                                                     [&](const EffectAbilityGrant& entry) noexcept {
+                                                         return ReadGrantedAbility(entry, out);
+                                                     });
+            !read) {
+            return read;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AbilityEffectReader::ReadGrantedAbility(const EffectAbilityGrant& source,
+                                                     AbilityEffectTemplate& out) noexcept {
+    EffectAbilityGrantTemplate grant;
+    grant.removal = source.removal;
+    if (auto read = ReadLeveled(source.level, grant.level); !read) {
+        return read;
+    }
+
+    const ObjectHandle ability = source.ability.Handle();
+    return ReadPart<AbilityDefinition>(ability, [&](const AbilityDefinition& definition) noexcept {
+        if (definition.Id() == AssetId{}) {
+            return Add(Kind::NotMainAsset);
+        }
+
+        if (linkedAbilities_.Contains(ability)) {
+            return Add(Kind::DuplicateAbility);
+        }
+
+        grant.ability = static_cast<uint32>(linkedAbilities_.Size());
+        if (auto added = linkedAbilities_.TryPushBack(ability); !added) {
+            return added;
+        }
+
+        return out.grantedAbilities.TryPushBack(Move(grant));
+    });
+}
+
+Result<void> AbilityEffectReader::ReadBlockAbilities(const EffectBlockAbilities& source,
+                                                     AbilityEffectTemplate& out) noexcept {
+    if (out.IsInstant() && !source.tags.tags.IsEmpty()) {
+        if (auto added = Add(Kind::InstantRule); !added) {
+            return added;
+        }
+    }
+
+    return ReadTags(source.tags, out.blockedAbilities);
+}
+
+Result<void> AbilityEffectReader::ReadCancelAbilities(const EffectCancelAbilities& source,
+                                                      AbilityEffectTemplate& out) noexcept {
+    out.cancelWhen = source.when;
+    if (source.with.tags.IsEmpty() && source.without.tags.IsEmpty()) {
+        return Add(Kind::EmptyCancel);
+    }
+
+    if (source.when == EffectCancelWhen::Executed && !out.IsInstant() && !out.HasPeriod()) {
+        if (auto added = Add(Kind::CancelNeverRuns); !added) {
+            return added;
+        }
+    }
+
+    if (auto read = ReadTags(source.with, out.cancelWith); !read) {
+        return read;
+    }
+
+    return ReadTags(source.without, out.cancelWithout);
 }
 
 Result<void> AbilityEffectReader::ReadLink(ObjectHandle handle, bool always,

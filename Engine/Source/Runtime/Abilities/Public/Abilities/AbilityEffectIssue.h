@@ -94,6 +94,12 @@ struct AbilityEffectIssue {
         MissingCueTag,
         // 연출 신호의 maxLevel이 minLevel보다 작다.
         InvalidCueLevels,
+        // 한 규칙이 같은 능력을 두 번 준다.
+        DuplicateAbility,
+        // 취소할 능력의 태그가 하나도 없다. 그대로 두면 모든 능력을 취소한다.
+        EmptyCancel,
+        // 실행할 때 취소하라는데 실행하지 않는 효과다.
+        CancelNeverRuns,
     };
 
     friend constexpr bool operator==(const AbilityEffectIssue&,

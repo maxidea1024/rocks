@@ -38,6 +38,8 @@ const char* AbilityEventName(AbilityEventKind kind) noexcept {
         return "Removed";
     case AbilityEventKind::Activated:
         return "Activated";
+    case AbilityEventKind::Committed:
+        return "Committed";
     case AbilityEventKind::Failed:
         return "Failed";
     case AbilityEventKind::Ended:
@@ -104,6 +106,11 @@ AbilityListScene::AbilityListScene(WorldKind kind) noexcept
 AbilityListScene::~AbilityListScene() {
     // 능력이 assets의 메모리로 만든 사본을 쥐고, 끝나면서 probe를 부른다.
     probe.hook.Reset();
+    probe.prepareCost.Reset();
+    probe.prepareCooldown.Reset();
+    probe.affordsExtra.Reset();
+    probe.payExtra.Reset();
+    probe.onContext.Reset();
     recording.Reset();
     world.End();
 }

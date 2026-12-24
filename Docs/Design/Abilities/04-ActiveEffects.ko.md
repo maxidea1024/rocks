@@ -12,7 +12,7 @@ spec.Value().SetCallerValue(tags::DamageAmount, 25.0f);
 Result<AbilityEffectApplied> applied = source.ApplyEffectTo(target, spec.Value());
 ```
 
-돌려주는 것은 `Result<AbilityEffectApplied>`이고, `AbilityEffectApplied{outcome, refusal, skippedModifiers, effect}`다. `outcome`은 `Executed`(즉시)·`Attached`(시간 효과)·`Refused`다. UE는 즉시 효과가 성공했는지 handle로 알 수 없다.
+돌려주는 것은 `Result<AbilityEffectApplied>`이고, `AbilityEffectApplied{outcome, refusal, skippedModifiers, failedModifiers, addedStacks, effect}`다. `outcome`은 `Executed`(즉시)·`Attached`(시간 효과)·`Refused`다. UE는 즉시 효과가 성공했는지 handle로 알 수 없다.
 
 효과의 원본은 `ApplyEffectTo`를 부른 컴포넌트가 아니라 적용 값을 만든 컴포넌트다(`context.sourceComponent`). 적용은 적용 값을 베껴 쓰므로 하나로 여러 대상에 적용해도 된다.
 
@@ -28,11 +28,13 @@ Result<AbilityEffectApplied> applied = source.ApplyEffectTo(target, spec.Value()
 
 **대상에 없는 수치.** 변경의 수치가 대상에 없으면 그 변경만 건너뛴다(ABD14). 나머지 변경, 태그, 규칙, 연출은 그대로다. `skippedModifiers`가 몇 개인지 말하고, 이름은 Verbose 로그와 진단(11장)에 있다. 붙어 있는 동안 그 수치의 묶음이 생기면 그때부터 듣는다(2.2절). 변경이 모두 건너뛰어도 효과는 붙는다. 태그만 주는 효과와 같다.
 
+**쓰지 못한 변경.** 즉시 효과의 변경을 바탕값에 쓰지 못했으면(할당 실패, 유한하지 않은 값) Error를 남기고 나머지를 이어 한다. `failedModifiers`가 몇 개인지 말한다. 직접 짠 계산이 낸 변경도 센다. 묶음의 `CanExecute`가 막은 것은 게임이 정한 일이라 세지 않는다.
+
 적용 중 또 적용하는 깊이는 16까지다. 컴포넌트를 건너가며 불러도 이어 센다. 넘으면 Error 뒤 거절한다. 붙은 효과를 고치는 함수(4.4절)도 함께 센다. 알림을 받을 때마다 값을 또 바꾸는 게임 코드가 끝없이 돌지 않게 한다. 이때는 Error 뒤 `CapacityExceeded`다.
 
 거절은 흔한 일이라 오류가 아니다. `refusal`은 `NotReady`·`Immune`·`Rule`·`StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`NoAuthority`·`TooDeep`이다. `Invalid…`와 `TooDeep`만 Error, `NotReady`만 Warning 로그가 있다. 이유는 그것을 만드는 단계에서 더한다. AB2c에는 `StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`TooDeep`이 있고, `Rule`은 AB3a, `Immune`은 AB3b에서 더한다.
 
-잘못 부른 것과 할당 실패는 거절이 아니라 오류다: 등록되기 전이거나 `AbilityWorldSubsystem`이 없는 World(편집 World)면 `NotReady`, `ClampCurrent` 안이면 `Busy`, 태그 사전이 다르면 `InvalidArgument`, 태그 사전이 없는 World에 태그를 주면 `Unsupported`. 그때는 이 효과가 한 일이 없다. 쌓으려다 실패해도 앞의 것이 그대로다. 단 넘침 효과는 이미 적용되었을 수 있다.
+잘못 부른 것과 할당 실패는 거절이 아니라 오류다: 등록되기 전이거나 `AbilityWorldSubsystem`이 없는 World(편집 World)면 `NotReady`, `ClampCurrent` 안이면 `Busy`, 태그 사전이 다르면 `InvalidArgument`, 태그 사전이 없는 World에 태그나 능력을 주거나 능력을 막으면 `Unsupported`. 그때는 이 효과가 한 일이 없다. 쌓으려다 실패해도 앞의 것이 그대로다. 단 넘침 효과는 이미 적용되었을 수 있다.
 
 ## 4.2 실행
 
@@ -125,7 +127,7 @@ World의 일정(`AbilityWorldSubsystem`)이 `(시각, 종류, 넣은 순서, 컴
 
 ## 4.7 조회와 알림
 
-- `ActiveEffects(out)`, `ActiveEffects(query, out)`, `EffectData(handle)`(실행 사본), `EffectContext(handle)`, `EffectLevel(handle)`, `IsEffectInhibited(handle)`, `EffectStackCount(handle)`, `EffectRemaining(handle) → Optional<float>`(무기한이면 비었다), `EffectStart(handle) → Optional<double>`, `CooldownRemaining(tags) → {남은 시간, 전체}`(AB4).
+- `ActiveEffects(out)`, `ActiveEffects(query, out)`, `EffectData(handle)`(실행 사본), `EffectContext(handle)`, `EffectLevel(handle)`, `IsEffectInhibited(handle)`, `EffectStackCount(handle)`, `EffectRemaining(handle) → Optional<float>`(무기한이면 비었다), `EffectStart(handle) → Optional<double>`.
 - 알림은 `AbilityEffectEvent{kind, effect, target, data, context, level, oldStacks, stacks, inhibited, removal}` 하나다. `kind`는 `Applied`·`AppliedToTarget`·`Executed`·`ExecutedOnTarget`·`StacksChanged`·`TimeChanged`·`DurationEnded`·`InhibitionChanged`·`Blocked`·`Removed`다. `Blocked`는 붙어 있는 효과의 면역이 적용 하나를 막았다는 뜻이다(5.2절). `effect`는 막은 효과의 handle이고, 나머지 칸은 막힌 적용의 값이다. 그래서 `WatchEffects`만 듣는다. UE의 면역 알림도 컴포넌트에만 있다. 그 효과가 바꾼 수치와 태그의 알림이 간 뒤에 보낸다. `InhibitionChanged`는 `Applied` 뒤부터, 마지막으로 알린 억제와 다를 때만 간다. 억제된 채 붙은 효과는 `Applied`의 `inhibited`가 참이다. 다른 알림이나 hook 안에서 적용했으면 바깥의 알림이 끝날 때까지 수치와 태그의 알림이 밀리므로 효과의 알림이 먼저다. 참조는 부르는 동안만 유효하다. `stacks`는 부르는 때의 수다. 알림 안에서 또 쌓으면 안쪽의 알림이 먼저 가고, 바깥의 알림도 마지막 수를 말한다.
 - UE와 다른 점: `StacksChanged`는 수가 바뀌었을 때만, `TimeChanged`는 기간을 다시 세었거나 고쳤을 때만 간다. UE는 쌓을 때마다 둘 다 부른다. `stackDuration`이 `Keep`이면 끝나는 때가 그대로다(UE의 `NeverRefresh`는 끝을 옮기지 않으면서 적용 값의 기간은 새 것으로 바꾼다).
 - 효과마다: `WatchEffect(handle, function)`. `Blocked`를 뺀 그 효과의 알림만 받고, `Removed`를 마지막으로 스스로 풀린다. UE는 구조체에 대리자 넷이다.

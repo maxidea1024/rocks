@@ -112,6 +112,12 @@ uint32 TagCountMap::Count(tags::TagId tag) const noexcept {
     return entry != nullptr ? entry->total : 0;
 }
 
+uint32 TagCountMap::ReportedCount(tags::TagId tag) const noexcept {
+    CheckTag(tag);
+    const Entry* const entry = entries_.Find(tag.value);
+    return entry != nullptr ? entry->reported : 0;
+}
+
 uint32 TagCountMap::GrantedCount(tags::TagId tag, TagGrant grant) const noexcept {
     CheckTag(tag);
     const Entry* const entry = entries_.Find(tag.value);
