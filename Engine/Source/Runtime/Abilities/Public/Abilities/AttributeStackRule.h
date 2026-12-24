@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 수치 하나에 붙은 변경 가운데 무엇을 셀지다(Docs/Design/Abilities 2.4절).
 // AttributeSet::StackRule이 정한다.
+ROCKS_ENUM(ScriptType)
 enum class AttributeStackRule : uint8 {
     // 모두 센다.
     All,

@@ -2,6 +2,7 @@
 
 #include "EffectSchedule.h"
 #include "Script/AbilityScriptFunctions.h"
+#include "Script/AttributeScriptFunctions.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -50,6 +51,8 @@ struct AbilityWorldState {
 
     // 첫 Sparks 능력의 객체를 만들 때 찾는다.
     Optional<AbilityScriptFunctions> scriptFunctions;
+    // 첫 Sparks 수치 묶음을 만들 때 찾는다(9.6절).
+    Optional<AttributeScriptFunctions> attributeFunctions;
     // 도는 스크립트가 돌아오기를 기다리는 능력 객체다.
     Array<WeakPtr<AbilityInstance>> scriptWaiters;
     // 스크립트가 돌아오면 부르도록 World에 부탁했다.

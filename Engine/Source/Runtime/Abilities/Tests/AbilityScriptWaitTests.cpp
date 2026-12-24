@@ -271,7 +271,7 @@ TEST(AbilityScriptWait_HearsAttributes) {
     scene.SetObject(object, "Numbers.Bare", scene.world.Spawn());
     AbilityLogs logs;
     scene.Begin();
-    CHECK(scene.Has(0, 220000) && logs.Took(0, 2, "Ability.WaitAttribute"));
+    CHECK(scene.Has(0, 220000) && logs.Took(0, 3, "Ability.WaitAttribute"));
     scene.Set(scene.keys.mana, 40.0f);
     scene.Frame();
     CHECK(scene.Has(101, 220000) && scene.Checked(3));

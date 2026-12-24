@@ -309,10 +309,17 @@ Ability::ScriptMoveToLocation(const Vec3d& location, double seconds,
 
 // --- 조준 ---
 
-WeakObjectRef<AbilityTargetsWait> Ability::ScriptWaitTargets(TargetConfirm confirm,
-                                                             ClassRef<AbilityTargetActor> type,
-                                                             double seconds, bool once) noexcept {
+WeakObjectRef<AbilityTargetsWait> Ability::ScriptWaitTargets(ClassRef<AbilityTargetActor> type,
+                                                             TargetConfirm confirm, double seconds,
+                                                             bool once) noexcept {
     return WaitChoice(*this, "WaitTargets",
+                      {.type = type, .confirm = confirm, .seconds = seconds, .once = once});
+}
+
+WeakObjectRef<AbilityTargetsWait> Ability::ScriptWaitTargetsOf(TargetConfirm confirm,
+                                                               ClassRef<AbilityTargetActor> type,
+                                                               double seconds, bool once) noexcept {
+    return WaitChoice(*this, "WaitTargetsOf",
                       {.type = type, .confirm = confirm, .seconds = seconds, .once = once});
 }
 

@@ -66,13 +66,13 @@ class Points : AbilityTargetActor {
     var Aimed: int32 = 0;
     var Quits: bool = false;
 
-    fn Say(answer: int32): Result<bool> {
-        if (answer == 2) {
+    fn Say(how: int32): Result<bool> {
+        if (how == 2) {
             return Error.Failed;
         }
 
-        Assert(answer != 3, "the aim is broken");
-        return answer == 0;
+        Assert(how != 3, "the aim is broken");
+        return how == 0;
     }
 
     override fn ReceiveAim(): Actor? {
@@ -85,11 +85,13 @@ class Points : AbilityTargetActor {
     }
 
     override fn ReceiveAcceptsTarget(_: Actor?): Result<bool> {
-        return Say(Accepts);
+        let said = try Say(Accepts);
+        return said;
     }
 
     override fn ReceiveCanConfirm(): Result<bool> {
-        return Say(Confirms);
+        let said = try Say(Confirms);
+        return said;
     }
 }
 
@@ -128,7 +130,7 @@ class Marked : TargetTraceActor {
     on Awake() {
         MaxRange = 1000.0;
         NeedsHit = true;
-        ReticleClass = Marker;
+        UseReticleClass<Marker>();
         ReticleScale = vec3(2.0, 2.0, 2.0);
     }
 }
@@ -141,7 +143,7 @@ class Placed : TargetPlacementActor {
         CollisionRadius = 5.0;
         CollisionHeight = 10.0;
         MaxSlope = 40.0;
-        PlacedClass = Statue;
+        UsePlacedClass<Statue>();
         DebugDraw = false;
     }
 }
@@ -157,20 +159,20 @@ class Snipes : Aims {
     }
 
     async fn Snipe() {
-        let aim = WaitTargets(TargetConfirm.Ask, FarAim, 0.0, true);
+        let aim = WaitTargets<FarAim>(TargetConfirm.Ask, 0.0, true);
         Expect(!aim.IsFinished() && aim.Answer() == TargetAnswer.Cancelled && aim.Targets() == null && aim.TakeTargets().Count == 0);
         let actor = aim.TargetActor() as? FarAim ?? return;
         Expect(actor.IsTargeting() && Math.NearlyEqual(actor.MaxRange, 1000.0, 0.001) && actor.Reticle() == null);
         Expect(actor.Avatar() == AvatarActor() && actor.TargetingAbility() == this && actor.TargetingSystem() == AbilitySystem());
         Expect(actor.HasHit() && actor.Aim().HitActor == Enemy);
         await aim.Finished;
-        let heard = aim ?? return;
-        Expect(heard.Answer() == TargetAnswer.Chosen && !heard.WasCancelled() && heard.TargetActor() == null);
-        let targets = heard.Targets() ?? return;
-        Expect(targets.HasActor(Enemy) && heard.Targets() != targets);
-        let taken = heard.TakeTargets();
-        Expect(taken.Count == 1 && taken[0].Answer == TargetAnswer.Chosen && (taken[0].Targets?.HasActor(Enemy) ?? false));
-        Expect(heard.Answer() == TargetAnswer.Cancelled && heard.Targets() == null);
+        let still = aim ?? return;
+        Expect(still.Answer() == TargetAnswer.Chosen && !still.WasCancelled() && still.TargetActor() == null);
+        let targets = still.Targets() ?? return;
+        Expect(targets.HasActor(Enemy) && still.Targets() != targets);
+        let taken = still.TakeTargets();
+        Expect(taken.Count == 1 && taken[0]?.Answer == TargetAnswer.Chosen && (taken[0]?.Targets?.HasActor(Enemy) ?? false));
+        Expect(still.Answer() == TargetAnswer.Cancelled && still.Targets() == null);
         await NextTick();
         await NextTick();
         await NextTick();
@@ -211,7 +213,7 @@ class Follows : Aims {
         if (Pointer != null) {
             Launch(Follow(WaitTargetsWith(Pointer, Confirm(), seconds, !Repeats)));
         } else {
-            Launch(Follow(WaitTargets(Confirm(), Kind, seconds, !Repeats)));
+            Launch(Follow(WaitTargetsOf(Confirm(), Kind, seconds, !Repeats)));
         }
     }
 
@@ -230,8 +232,8 @@ class Follows : Aims {
     }
 
     fn Tally(wait: AbilityTargetsWait?) {
-        let heard = wait ?? return;
-        for (choice in heard.TakeTargets()) {
+        let still = wait ?? return;
+        for (choice in still.TakeTargets()) {
             if (choice.Answer == TargetAnswer.Chosen) {
                 Heard = Heard + 1;
                 Items = Items + (choice.Targets?.Count() ?? -1000);
@@ -253,14 +255,14 @@ class Follows : Aims {
 
 class Wrong : Aims {
     override fn ReceiveActivate() {
-        let none = WaitTargets(TargetConfirm.Ask, null, 0.0, true);
+        let none = WaitTargetsOf(TargetConfirm.Ask, null, 0.0, true);
         Expect(none.IsFinished() && none.WasCancelled() && none.TargetActor() == null);
         let gone = WaitTargetsWith(null, TargetConfirm.Ask, 0.0, true);
         Expect(gone.IsFinished() && gone.WasCancelled() && gone.Answer() == TargetAnswer.Cancelled);
         // 바로 고르는 것은 되풀이하지 못한다.
-        let repeated = WaitTargets(TargetConfirm.Instant, FarAim, 0.0, false);
+        let repeated = WaitTargets<FarAim>(TargetConfirm.Instant, 0.0, false);
         Expect(repeated.IsFinished() && repeated.WasCancelled());
-        let past = WaitTargets(TargetConfirm.Ask, FarAim, -1.0, true);
+        let past = WaitTargets<FarAim>(TargetConfirm.Ask, -1.0, true);
         Expect(past.IsFinished() && past.WasCancelled());
     }
 }
@@ -271,9 +273,9 @@ class Places : Aims {
     }
 
     async fn Place() {
-        let aim = WaitTargets(TargetConfirm.Ask, Placed, 0.0, true);
+        let aim = WaitTargets<Placed>(TargetConfirm.Ask, 0.0, true);
         let actor = aim.TargetActor() as? Placed ?? return;
-        Expect(actor.HasHit() && actor.Preview() != null && actor.PlacedClass == Statue);
+        Expect(actor.HasHit() && actor.Preview() != null && actor.PlacedClass != null);
         await aim.Finished;
         let targets = aim?.Targets() ?? return;
         Expect(targets.Count() == 1 && targets.LocationAt(0) != null);
@@ -289,7 +291,7 @@ class Sources : Aims {
     }
 
     async fn Try() {
-        let aim = WaitTargets(TargetConfirm.Ask, FarAim, 0.0, true);
+        let aim = WaitTargets<FarAim>(TargetConfirm.Ask, 0.0, true);
         let actor = aim.TargetActor() as? FarAim ?? return;
         Expect(actor.HasHit());
         actor.SetSource(Spot, "", vec3(0.0, 0.0, 0.0));

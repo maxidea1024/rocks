@@ -29,6 +29,17 @@ void CheckAbilityEnd(StringView function, const Result<void>& result) noexcept {
     }
 }
 
+WeakObjectRef<Actor> SpawnFor(Ability& ability, StringView function, ClassRef<Actor> type,
+                              const Transform& at) noexcept {
+    const auto actor = ability.SpawnActor(type, at);
+    if (!actor) {
+        AbilityCall(function).Warn(actor.Error());
+        return {};
+    }
+
+    return WeakObjectRef<Actor>(actor.Value());
+}
+
 } // namespace
 
 Name Ability::FindScriptName(StringView text) const noexcept {
@@ -160,14 +171,13 @@ Ability::ScriptFilterTargets(WeakObjectRef<AbilityTargets> targets,
     return AbilityCall("FilterTargets").Object(filtered);
 }
 
-WeakObjectRef<Actor> Ability::ScriptSpawnActor(const Transform& at, ClassRef<Actor> type) noexcept {
-    const auto actor = SpawnActor(type, at);
-    if (!actor) {
-        AbilityCall("SpawnActor").Warn(actor.Error());
-        return {};
-    }
+WeakObjectRef<Actor> Ability::ScriptSpawnActor(ClassRef<Actor> type, const Transform& at) noexcept {
+    return SpawnFor(*this, "SpawnActor", type, at);
+}
 
-    return WeakObjectRef<Actor>(actor.Value());
+WeakObjectRef<Actor> Ability::ScriptSpawnActorOf(const Transform& at,
+                                                 ClassRef<Actor> type) noexcept {
+    return SpawnFor(*this, "SpawnActorOf", type, at);
 }
 
 int32 Ability::ScriptEndState(StringView state) noexcept {

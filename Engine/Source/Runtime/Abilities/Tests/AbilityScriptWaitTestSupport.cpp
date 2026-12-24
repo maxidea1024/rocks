@@ -65,13 +65,13 @@ class Bursts : Checker {
         // 첫 번은 바로다.
         Expect(!shots.IsFinished() && shots.Index() == 0 && !shots.IsLast());
         await shots.Finished;
-        let heard = shots ?? return;
-        Expect(heard.IsFinished() && !heard.WasCancelled() && heard.IsLast() && heard.Index() == 2);
-        Expect(heard.TakeCount() == 3 && heard.TakeCount() == 0);
-        let steps = heard.TakeSteps();
-        Expect(steps.Count == 3 && steps[0].Index == 0 && !steps[1].IsLast && steps[2].Index == 2 && steps[2].IsLast);
+        let still = shots ?? return;
+        Expect(still.IsFinished() && !still.WasCancelled() && still.IsLast() && still.Index() == 2);
+        Expect(still.TakeCount() == 3 && still.TakeCount() == 0);
+        let steps = still.TakeSteps();
+        Expect(steps.Count == 3 && steps[0]?.Index == 0 && steps[1]?.IsLast == false && steps[2]?.Index == 2 && steps[2]?.IsLast == true);
         // 꺼낸 뒤에는 비었다.
-        Expect(heard.TakeSteps().Count == 0 && heard.Index() == 0 && !heard.IsLast());
+        Expect(still.TakeSteps().Count == 0 && still.Index() == 0 && !still.IsLast());
     }
 
     async fn Pause() {
@@ -100,7 +100,7 @@ class Instants : Checker {
         while (true) {
             let wait = shots ?? return;
             for (step in wait.TakeSteps()) {
-                Heard = Heard + (step.Index + 1) * place;
+                Heard = Heard + int32(step.Index + 1) * place;
             }
 
             if (wait.IsFinished()) {
@@ -132,13 +132,13 @@ class Hears : Checker {
         let hit = WaitEvent(Tag("Event.Hit.Critical"), false, null, true);
         Expect(hit.Event().EventTag == null && hit.Event().Targets == null);
         await hit.Finished;
-        let heard = hit ?? return;
-        let eventData = heard.Event();
+        let still = hit ?? return;
+        let eventData = still.Event();
         Expect(eventData.EventTag == Tag("Event.Hit.Critical") && Near(eventData.Magnitude, 4.5) && eventData.Instigator == Victim);
         let targets = eventData.Targets ?? return;
         // 대상 목록은 부를 때마다 새것이다.
-        Expect(targets.HasActor(Victim) && heard.Event().Targets != targets);
-        Expect(heard.TakeEvents().Count == 1 && heard.Event().EventTag == null);
+        Expect(targets.HasActor(Victim) && still.Event().Targets != targets);
+        Expect(still.TakeEvents().Count == 1 && still.Event().EventTag == null);
         await NextTick();
         await NextTick();
         await NextTick();
@@ -149,10 +149,10 @@ class Hears : Checker {
     async fn Collect() {
         let hits = WaitEvent(Tag("Event.Hit"), true, null, false);
         await hits.Next;
-        let heard = hits ?? return;
-        let events = heard.TakeEvents();
-        Expect(events.Count == 2 && Near(events[0].Magnitude, 1.0) && Near(events[1].Magnitude, 2.0));
-        Expect(!heard.IsFinished() && heard.TakeEvents().Count == 0);
+        let still = hits ?? return;
+        let events = still.TakeEvents();
+        Expect(events.Count == 2 && Near(events[0]?.Magnitude, 1.0) && Near(events[1]?.Magnitude, 2.0));
+        Expect(!still.IsFinished() && still.TakeEvents().Count == 0);
     }
 }
 
@@ -165,9 +165,9 @@ class Samples : Checker {
     async fn Read() {
         let hits = WaitEvent(Tag("Event.Hit"), false, null, false);
         await hits.Next;
-        let heard = hits ?? return;
-        let loose = heard.Event().Targets ?? return;
-        let held = heard.Event().Targets ?? return;
+        let still = hits ?? return;
+        let loose = still.Event().Targets ?? return;
+        let held = still.Event().Targets ?? return;
         held.KeepWith(this);
         Expect(loose.IsUsable() && held.IsUsable());
         await NextTick();
@@ -193,10 +193,10 @@ class Hoards : Checker {
     async fn Collect() {
         let counts = WaitTagCount(Tag("Team"), null);
         await counts.Next;
-        let heard = counts ?? return;
+        let still = counts ?? return;
         // 결과는 마지막 256개이고 센 수는 그대로다.
-        Expect(heard.TakeCount() == 300 && heard.Count() == 300);
-        let taken = heard.TakeCounts();
+        Expect(still.TakeCount() == 300 && still.Count() == 300);
+        let taken = still.TakeCounts();
         Expect(taken.Count == 256 && taken[0] == 45 && taken[255] == 300);
     }
 }
@@ -225,10 +225,10 @@ class Tagged : Checker {
     async fn Collect() {
         let counts = WaitTagCount(Tag("State"), null);
         await counts.Next;
-        let heard = counts ?? return;
-        Expect(heard.Count() == 2 && heard.TakeCount() == 3);
-        let taken = heard.TakeCounts();
-        Expect(taken.Count == 3 && taken[0] == 0 && taken[1] == 1 && taken[2] == 2 && heard.Count() == 0);
+        let still = counts ?? return;
+        Expect(still.Count() == 2 && still.TakeCount() == 3);
+        let taken = still.TakeCounts();
+        Expect(taken.Count == 3 && taken[0] == 0 && taken[1] == 1 && taken[2] == 2 && still.Count() == 0);
     }
 }
 
@@ -247,7 +247,7 @@ class Numbers : Checker {
         Launch(Follow(WaitAttribute(mana, less, 20.0, null, true), 10));
         Launch(Follow(WaitAttribute(mana, AttributeComparison.GreaterOrEqual, 50.0, null, false), 100));
         Launch(Follow(WaitAttributeRatio(health, maxHealth, AttributeComparison.LessOrEqual, 0.5, null, true), 1000));
-        Launch(Follow(WaitAttributeChange(AttributeRef(), null, true), 10000));
+        Launch(Follow(WaitAttributeChange(abilities.MakeAttribute<TestVitalsSet>("nobody"), null, true), 10000));
         // 능력 체계가 없는 대상이다.
         Launch(Follow(WaitAttribute(mana, less, 1.0, Bare, true), 100000));
         Launch(Read());
@@ -257,10 +257,10 @@ class Numbers : Checker {
         let change = WaitAttributeChange(World.System<AbilityWorldSystem>().MakeAttribute<TestVitalsSet>("mana"), null, true);
         Expect(Near(change.Old(), 0.0) && Near(change.Now(), 0.0));
         await change.Finished;
-        let heard = change ?? return;
-        Expect(Near(heard.Old(), 50.0) && Near(heard.Now(), 40.0));
-        let changes = heard.TakeChanges();
-        Expect(changes.Count == 1 && Near(changes[0].Old, 50.0) && Near(changes[0].Now, 40.0) && Near(heard.Now(), 0.0));
+        let still = change ?? return;
+        Expect(Near(still.Old(), 50.0) && Near(still.Now(), 40.0));
+        let changes = still.TakeChanges();
+        Expect(changes.Count == 1 && Near(changes[0]?.Old, 50.0) && Near(changes[0]?.Now, 40.0) && Near(still.Now(), 0.0));
     }
 }
 
@@ -290,8 +290,8 @@ class Affected : Checker {
     async fn Read() {
         let got = WaitEffectReceived(Everything(), false, null, true);
         await got.Finished;
-        let heard = got ?? return;
-        let notice = heard.Notice();
+        let still = got ?? return;
+        let notice = still.Notice();
         Expect(notice.Kind == AbilityEffectEventKind.Applied && notice.Target == AbilitySystem());
         Expect(notice.Instigator == OwnerActor() && notice.Stacks == 1);
         Expect(AbilitySystem()?.HasEffect(notice.Effect) ?? false);
@@ -310,8 +310,8 @@ class Carries : Checker {
         let gone = WaitEffectRemoved(effect);
         Expect(!gone.IsFinished() && gone.Removal() == AbilityEffectRemoval.None);
         await gone.Finished;
-        let heard = gone ?? return;
-        Expect(heard.Removal() == AbilityEffectRemoval.Expired && !heard.WasCancelled());
+        let still = gone ?? return;
+        Expect(still.Removal() == AbilityEffectRemoval.Expired && !still.WasCancelled());
         // 이미 없는 효과다.
         let late = WaitEffectRemoved(effect);
         Expect(late.IsFinished() && !late.WasCancelled() && late.Removal() == AbilityEffectRemoval.None);
@@ -325,12 +325,12 @@ class Carries : Checker {
         _ = ApplyEffect("Mark");
         Expect(stacks.Notice().OldStacks == 2 && stacks.Notice().Stacks == 3);
         await stacks.Next;
-        let heard = stacks ?? return;
-        let notices = heard.TakeNotices();
-        Expect(notices.Count == 2 && notices[0].Kind == AbilityEffectEventKind.StacksChanged && notices[0].Stacks == 2);
-        Expect(!heard.IsFinished() && (AbilitySystem()?.RemoveEffect(effect) ?? false));
+        let still = stacks ?? return;
+        let notices = still.TakeNotices();
+        Expect(notices.Count == 2 && notices[0]?.Kind == AbilityEffectEventKind.StacksChanged && notices[0]?.Stacks == 2);
+        Expect(!still.IsFinished() && (AbilitySystem()?.RemoveEffect(effect) ?? false));
         // 효과가 사라지면 이룬 것으로 끝난다.
-        Expect(heard.IsFinished() && !heard.WasCancelled() && heard.TakeNotices().Count == 0);
+        Expect(still.IsFinished() && !still.WasCancelled() && still.TakeNotices().Count == 0);
     }
 }
 
@@ -349,10 +349,10 @@ class Uses : Checker {
     async fn Read() {
         let dash = WaitAbilityEnded(Tag("Ability.Dash"), null, null, true);
         await dash.Finished;
-        let heard = dash ?? return;
-        let use = heard.Use();
+        let still = dash ?? return;
+        let use = still.Use();
         Expect(use.Cancelled && (AbilitySystem()?.HasAbility(use.Ability) ?? false));
-        Expect(heard.TakeUses().Count == 1 && !heard.Use().Cancelled);
+        Expect(still.TakeUses().Count == 1 && !still.Use().Cancelled);
     }
 }
 
@@ -454,6 +454,11 @@ class Listener : Actor {
         }
     }
 
+    fn Take(waiting: AbilityWait, aiming: AbilityStateWait) {
+        Wait = waiting;
+        State = aiming;
+    }
+
     on Wait.Finished() {
         Ends = Ends + 1;
         if (Wait?.WasCancelled() ?? false) {
@@ -477,8 +482,7 @@ class Shares : Checker {
 
     override fn ReceiveActivate() {
         if (let listener = Other) {
-            listener.Wait = WaitTagAdded(Tag("Team"), null, false);
-            listener.State = StartState("Aim", true);
+            listener.Take(WaitTagAdded(Tag("Team"), null, false), StartState("Aim", true));
         }
     }
 }
@@ -512,10 +516,10 @@ class Touches : Checker {
     async fn Read(touch: AbilityTouchWait) {
         Expect(touch.Hit() == null);
         await touch.Finished;
-        let heard = touch ?? return;
-        let struck = heard.Hit() ?? return;
+        let still = touch ?? return;
+        let struck = still.Hit() ?? return;
         Expect(struck.HitActor == Enemy && struck.HitComponent != null);
-        Expect(heard.TakeHits().Count == 1 && heard.Hit() == null);
+        Expect(still.TakeHits().Count == 1 && still.Hit() == null);
     }
 }
 
@@ -530,10 +534,10 @@ class Moves : Checker {
         let change = WaitMovementModeChange(true);
         Expect(change.Change().Previous == MovementMode.None && change.Change().Now == MovementMode.None);
         await change.Finished;
-        let heard = change ?? return;
-        let mode = heard.Change();
+        let still = change ?? return;
+        let mode = still.Change();
         Expect(mode.Previous == MovementMode.Flying && mode.Now == MovementMode.Custom && mode.NowCustom == 3);
-        Expect(heard.TakeChanges().Count == 1 && heard.Change().Now == MovementMode.None);
+        Expect(still.TakeChanges().Count == 1 && still.Change().Now == MovementMode.None);
     }
 }
 

@@ -100,6 +100,14 @@ public:
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetSource")
     void ScriptSetSource(WeakObjectRef<Object> object, StringView socket,
                          const Vec3d& offset) noexcept;
+    // reticleClass를 정한다. Sparks에서는 클래스를 타입 인자로 준다.
+    //
+    // 사용 예(Sparks): UseReticleClass<Marker>();
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "UseReticleClass")
+    void ScriptUseReticleClass(ClassRef<TargetReticle> type) noexcept {
+        reticleClass = type;
+    }
+
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "TargetingAbility")
     WeakObjectRef<Ability> ScriptTargetingAbility() const noexcept;
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "TargetingSystem")

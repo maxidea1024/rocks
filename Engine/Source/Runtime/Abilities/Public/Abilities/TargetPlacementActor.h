@@ -52,6 +52,14 @@ public:
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "Preview")
     WeakObjectRef<Actor> ScriptPreview() const noexcept;
 
+    // placedClass를 정한다. Sparks에서는 클래스를 타입 인자로 준다.
+    //
+    // 사용 예(Sparks): UsePlacedClass<Turret>();
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "UsePlacedClass")
+    void ScriptUsePlacedClass(ClassRef<Actor> type) noexcept {
+        placedClass = type;
+    }
+
     // 놓을 물체다. 정해야 한다.
     ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Placement") ClassRef<Actor> placedClass;
     // 미리보기의 방향(도)이다. 조준하는 동안 바꿀 수 있다. 고른 자리에는 방향이 없으므로 능력이 이

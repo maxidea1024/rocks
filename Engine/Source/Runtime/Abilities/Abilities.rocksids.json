@@ -1151,6 +1151,90 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AttributeScriptExecution::attribute",
+      "id": "3c80bf5aeb374fdabb656ef80d03a252",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::causer",
+      "id": "54de9ce6da3b493b9df07af3f8019019",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::effect",
+      "id": "a724d8259340462abc0dfce12b745d88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::effectAsset",
+      "id": "b6ac49aff86d46779844e9404f818b32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::instigator",
+      "id": "3a16df304d0241f0a9749596feea9797",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::level",
+      "id": "caa68ebf43004d759d64e7e71129f31c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::magnitude",
+      "id": "93f5c26889454bfdb60e98b1929badb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::now",
+      "id": "d0f3607ca93140c583ea3ba0ef6dc88e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::old",
+      "id": "8dd1f9c67c824b35b43f2aba4dafae9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::op",
+      "id": "188cede9a4c74561b2831a9e76563463",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::sourceObject",
+      "id": "cc2a6967ed114a71a5ea759ca74cf9d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeScriptExecution::stacks",
+      "id": "80f88356896e456aa26982a15dcd6aa3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AttributeSetEntry::initial",
       "id": "48dfa22011774f50abdf42f62e8c8536",
       "aliases": [],
@@ -2194,6 +2278,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::Ability::ScriptSpawnActorOf",
+      "id": "6608e3ea62c74e9c9400cfbd246c26c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::Ability::ScriptStartState",
       "id": "a4c0db78a5cc492f852a528da91fef93",
       "aliases": [],
@@ -2399,6 +2490,13 @@
       "kind": "function",
       "name": "rocks::Ability::ScriptWaitTargets",
       "id": "7c0766db430545fd93007a4b487d2639",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Ability::ScriptWaitTargetsOf",
+      "id": "3926d562ac6d4f7fbec8bec16de29dd7",
       "aliases": [],
       "retired": false
     },
@@ -3433,6 +3531,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::AbilityTargetActor::ScriptUseReticleClass",
+      "id": "fe97159e2ebb4d099acf3d6384909181",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::AbilityTargetActor::SubmitTargets",
       "id": "4934798638e3483798d0891f02c6b46f",
       "aliases": [],
@@ -3678,6 +3783,83 @@
     },
     {
       "kind": "function",
+      "name": "rocks::AttributeSet::ReceiveBaseChanged",
+      "id": "8efbf81ec9a64b0b93dabd1797e6553a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AttributeSet::ReceiveCanExecute",
+      "id": "36979f77356b4adaa54ebbbcba8e86e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AttributeSet::ReceiveClampBase",
+      "id": "f9d97e2fc83941daa113556ae971c141",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AttributeSet::ReceiveClampCurrent",
+      "id": "fd31d018e41d41dfae749ff836c3f9a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AttributeSet::ReceiveCurrentChanged",
+      "id": "03bf381eb4104ee38576d8882be7cde4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AttributeSet::ReceiveEffectExecuted",
+      "id": "386d394218854ba7b82bf34cbb1552e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AttributeSet::ReceiveExecutionMagnitude",
+      "id": "7bb3550ce1bb4dedb679ec3adaf5616c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AttributeSet::ReceiveStackRule",
+      "id": "679e36898ab94c4ab77b1ac0bdb28cde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AttributeSet::ScriptAbilitySystem",
+      "id": "5e4454443f764cb9a2af6b8f2946f6b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AttributeSet::ScriptAttribute",
+      "id": "82fef350426449ba90c4cf5bc2a11b53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AttributeSet::ScriptIsAttribute",
+      "id": "b9c19367f54745bcafcd10798c21f6ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::AttributeWatch::BaseValue",
       "id": "c9ee247a8fa34350bbd41ed0c8e45e8b",
       "aliases": [],
@@ -3715,6 +3897,13 @@
       "kind": "function",
       "name": "rocks::TargetPlacementActor::ScriptPreview",
       "id": "9c4b6d81db054e4a9139c61157f82ec9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TargetPlacementActor::ScriptUsePlacedClass",
+      "id": "9261237bdd86468eabe6ed0e1774c7d2",
       "aliases": [],
       "retired": false
     },
@@ -4231,6 +4420,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AttributeScriptExecution",
+      "id": "93939ef0456648dd9f41dde246b577e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AttributeSet",
       "id": "8f313dcb37174525ac4e15734194a516",
       "aliases": [],
@@ -4240,6 +4436,13 @@
       "kind": "type",
       "name": "rocks::AttributeSetEntry",
       "id": "d3fe19d4089144918804fe923d989c39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeStackRule",
+      "id": "8efb9d60a9b04f7182ac039651de7087",
       "aliases": [],
       "retired": false
     },

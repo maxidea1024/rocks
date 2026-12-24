@@ -8,6 +8,7 @@
 #include <Abilities/AttributeValue.h>
 #include <Core/Containers/Array.h>
 #include <Core/Optional.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::detail {
@@ -50,6 +51,8 @@ struct AttributeNode {
     AttributeSetRecord* set = nullptr;
     // 필드 이름이다. 묶음 클래스의 lease가 살아 있는 동안 유효하다.
     StringView name;
+    // Sparks에 주는 AttributeRef의 이름이다. 이름 pool이 없는 World면 비었다.
+    Name scriptName;
     // 묶음의 필드에도 적은 값이다.
     AttributeValue value{};
     // 다음에 셀 때 쓸 바탕값이다. 세고 나면 value.baseValue와 같다.

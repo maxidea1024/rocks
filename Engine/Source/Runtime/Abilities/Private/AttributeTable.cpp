@@ -1,6 +1,7 @@
 #include "AttributeTable.h"
 
 #include "AbilitySystemState.h"
+#include "AbilityWorldState.h"
 #include "AttributeFields.h"
 
 #include <Abilities/AbilitiesLog.h>
@@ -13,6 +14,7 @@
 #include <Object/ObjectFieldView.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Platform/PlatformMath.h>
+#include <World/ScriptObjectHost.h>
 #include <World/World.h>
 
 namespace rocks::detail {
@@ -75,14 +77,9 @@ Result<ObjectHandle> AttributeTable::AddSet(TypeId type,
         return Added::Failure(checked.Error());
     }
 
-    auto made = registry.NewObject<AttributeSet>(world.Access(), type);
-    if (!made) {
-        return Added::Failure(made.Error());
-    }
-
-    const ObjectHandle object = made.Value().Handle();
+    const bool isScript = lease.Value().Ops().externalInstance.lifecycle != nullptr;
     auto record = UniquePtr<AttributeSetRecord>::TryMake(
-        *allocator_, AttributeSetRecord{Move(lease.Value()), object});
+        *allocator_, AttributeSetRecord{Move(lease.Value()), ObjectHandle{}, this, isScript});
     if (!record) {
         return Added::Failure(record.Error());
     }
@@ -92,16 +89,68 @@ Result<ObjectHandle> AttributeTable::AddSet(TypeId type,
     }
 
     AttributeSetRecord& set = *record.Value();
+    auto made = MakeObject(set);
+    auto attached =
+        made ? HoldObject(set, made.Value().Handle()) : Result<void>::Failure(made.Error());
+    if (attached) {
+        attached = AttachSet(Move(record.Value()), initial);
+    }
+
+    // 붙이지 못했어도 스크립트가 바꾼 것이 있을 수 있다.
+    Array<SharedPtr<AbilitySystemState>> others(*allocator_);
+    FlushWith(others);
+    return attached ? Added::Success(made.Value().Handle()) : Added::Failure(attached.Error());
+}
+
+Result<RootRef<Object>> AttributeTable::MakeObject(const AttributeSetRecord& set) noexcept {
+    using Made = Result<RootRef<Object>>;
+    World& world = component_.GetWorld();
+    if (!set.isScript) {
+        return world.Objects().NewObject<Object>(world.Access(), set.type.Id());
+    }
+
+    const SharedPtr<AbilityWorldState>& state = owner_.WorldState();
+    if (!state) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    // 스크립트에 수치를 이름으로 준다.
+    if (world.Objects().Names() == nullptr) {
+        return Made::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!state->attributeFunctions.HasValue()) {
+        auto found = AttributeScriptFunctions::Find(world.Objects().Types());
+        if (!found) {
+            return Made::Failure(found.Error());
+        }
+
+        state->attributeFunctions.Emplace(found.Value());
+    }
+
+    return world.CreateScriptObject(set.type.Id(), ObjectHandle{}, ScriptObjectPrepare{});
+}
+
+Result<void> AttributeTable::HoldObject(AttributeSetRecord& set, ObjectHandle object) noexcept {
+    World& world = component_.GetWorld();
     // 참조 배열은 그 주인을 쥔 동안에만 바꿀 수 있다.
     auto held = world.With<AbilitySystemComponent>(
         component_.Handle(), [&](AbilitySystemComponent& owner) noexcept {
-            return registry.AddReference(world.Access(), owner.Handle(), owner.attributeSetObjects_,
-                                         object);
+            return world.Objects().AddReference(world.Access(), owner.Handle(),
+                                                owner.attributeSetObjects_, object);
         });
-    if (!held) {
-        return Added::Failure(held.Error());
+    if (held) {
+        set.object = object;
+    } else if (set.isScript) {
+        world.DestroyScriptObject(object);
     }
 
+    return held;
+}
+
+Result<void> AttributeTable::AttachSet(UniquePtr<AttributeSetRecord> record,
+                                       Span<const AttributeInitial> initial) noexcept {
+    AttributeSetRecord& set = *record;
     auto attached = AttachFields(set);
     if (attached) {
         ApplyInitial(set, initial);
@@ -109,7 +158,7 @@ Result<ObjectHandle> AttributeTable::AddSet(TypeId type,
     }
 
     // 자리는 위에서 잡았다. hook이 묶음을 찾을 수 있게 세기 전에 넣는다.
-    (void)sets_.TryPushBack(Move(record.Value()));
+    (void)sets_.TryPushBack(Move(record));
     if (attached) {
         attached = SettleInitial(set);
     }
@@ -121,9 +170,7 @@ Result<ObjectHandle> AttributeTable::AddSet(TypeId type,
         (void)sets_.TryPopBack();
     }
 
-    Array<SharedPtr<AbilitySystemState>> others(*allocator_);
-    FlushWith(others);
-    return attached ? Added::Success(object) : Added::Failure(attached.Error());
+    return attached;
 }
 
 Result<void> AttributeTable::AttachFields(AttributeSetRecord& set) noexcept {
@@ -135,6 +182,17 @@ Result<void> AttributeTable::AttachFields(AttributeSetRecord& set) noexcept {
         const FieldSchema& field = schema.fields[index];
         if (!IsAttributeField(field)) {
             continue;
+        }
+
+        const StringView name = AttributeFieldName(field);
+        const RuntimeFieldOps* const ops = set.type.FieldOps(index);
+        if (HasFlag(field.flags, FieldFlags::ReadOnly) &&
+            (ops == nullptr || ops->setter == nullptr)) {
+            Log::Error(LogAbilities,
+                       "Attribute {Set}.{Attribute} is read-only, so the set cannot be attached; "
+                       "declare it with 'var' in Sparks and without ReadOnly in C++",
+                       set.type.Name(), name);
+            return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
         const AttributeKey key{field.id};
@@ -151,7 +209,6 @@ Result<void> AttributeTable::AttachFields(AttributeSetRecord& set) noexcept {
 
         const auto* const value = static_cast<const AttributeValue*>(view.Value());
         // 값의 자리가 객체 안에 있는 C++ 필드만 주소로 찾을 수 있다.
-        const RuntimeFieldOps* const ops = set.type.FieldOps(index);
         if (!set.type.IsExternalField(index) && (ops == nullptr || ops->getter == nullptr)) {
             if (auto pushed = members.TryPushBack(AttributeSet::Member{key, value}); !pushed) {
                 return pushed;
@@ -160,15 +217,23 @@ Result<void> AttributeTable::AttachFields(AttributeSetRecord& set) noexcept {
 
         AttributeNode& attribute = *node.Value();
         attribute.set = &set;
-        attribute.name = AttributeFieldName(field);
+        attribute.name = name;
         attribute.value = *value;
         attribute.base = value->baseValue;
         attribute.rule = AttributeStackRule::All;
+        if (NamePool* const names = registry.Names()) {
+            const auto interned = names->TryIntern(name);
+            if (!interned) {
+                return Result<void>::Failure(interned.Error());
+            }
+
+            attribute.scriptName = interned.Value();
+        }
     }
 
     const bool prepared = CallSet(set, [&](AttributeSet& object) noexcept {
         object.members_ = Move(members);
-        object.table_ = this;
+        object.record_ = &set;
     });
     if (!prepared) {
         return Result<void>::Failure(ErrorCode::Destroyed);
@@ -215,8 +280,6 @@ void AttributeTable::ApplyInitial(const AttributeSetRecord& set,
         }
 
         node->base = entry.value;
-        node->value.baseValue = entry.value;
-        node->value.currentValue = entry.value;
     }
 }
 
@@ -226,10 +289,12 @@ Result<void> AttributeTable::WriteInitial(const AttributeSetRecord& set) noexcep
             continue;
         }
 
-        node->value.currentValue = node->base;
-        if (auto written = WriteField(*node, node->value); !written) {
+        const AttributeValue first{node->base, node->base};
+        if (auto written = WriteField(*node, first); !written) {
             return written;
         }
+
+        node->value = first;
     }
 
     return Result<void>::Success();
@@ -342,7 +407,7 @@ void AttributeTable::DetachFields(const AttributeSetRecord& set) noexcept {
 
     (void)CallSet(set, [](AttributeSet& object) noexcept {
         object.members_.Empty();
-        object.table_ = nullptr;
+        object.record_ = nullptr;
     });
 }
 
@@ -356,6 +421,11 @@ void AttributeTable::ReleaseObject(const AttributeSetRecord& set) noexcept {
     if (!released) {
         Log::Warning(LogAbilities, "Could not release attribute set {Set}: {Error}",
                      set.type.Name(), ErrorCodeName(released.Error()));
+    }
+
+    if (set.isScript) {
+        // 기다리던 실행을 취소하고, 스크립트 안이면 그것이 돌아온 뒤에 없앤다.
+        world.DestroyScriptObject(set.object);
     }
 }
 
@@ -469,7 +539,15 @@ Result<void> AttributeTable::WriteField(const AttributeNode& node,
         return opened;
     }
 
-    *static_cast<AttributeValue*>(edit.Value()) = value;
+    auto& field = *static_cast<AttributeValue*>(edit.Value());
+    if (field.baseValue != node.value.baseValue || field.currentValue != node.value.currentValue) {
+        Log::Error(LogAbilities,
+                   "The field of {Set}.{Attribute} was written directly; that value is replaced. "
+                   "Change attributes with the AbilitySystemComponent functions",
+                   node.set->type.Name(), node.name);
+    }
+
+    field = value;
     return edit.Commit();
 }
 

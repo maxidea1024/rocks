@@ -101,27 +101,29 @@ class Gate : Ability {
     var Asked: int32 = 0;
     var EventAsked: int32 = 0;
 
-    fn Say(answer: int32): Result<bool> {
-        if (answer == 2) {
+    fn Say(how: int32): Result<bool> {
+        if (how == 2) {
             return Error.Failed;
         }
 
-        Assert(answer != 3, "the gate is broken");
-        if (answer == 0) {
+        Assert(how != 3, "the gate is broken");
+        if (how == 0) {
             _ = AddFailureReason(Tag("State.Rooted"));
         }
 
-        return answer == 1;
+        return how == 1;
     }
 
     override fn ReceiveCanActivate(): Result<bool> {
         Asked = Asked + 1;
-        return Say(Answer);
+        let said = try Say(Answer);
+        return said;
     }
 
     override fn ReceiveCanActivateFromEvent(_: AbilityScriptEvent): Result<bool> {
         EventAsked = EventAsked + 1;
-        return Say(EventAnswer);
+        let said = try Say(EventAnswer);
+        return said;
     }
 
     override fn ReceiveActivate() {
@@ -275,7 +277,7 @@ class Priced : Ability {
 
         _ = spec?.SetCallerValueByName("Cost", Price);
         Kept = spec;
-        return Ok();
+        return;
     }
 
     override fn ReceivePrepareCooldown(spec: AbilityEffectSpecObject?): Result<void> {
@@ -292,7 +294,7 @@ class Priced : Ability {
             }
         }
 
-        return Ok();
+        return;
     }
 
     override fn ReceiveCanPayExtraCost(): Result<bool> {
@@ -312,9 +314,9 @@ class Priced : Ability {
             Committed = Committed + 1;
         }
 
-        if (let kept = Kept) {
+        if (let spec = Kept) {
             // 돌려준 것이다.
-            if (!kept.IsUsable()) {
+            if (!spec.IsUsable()) {
                 Misused = Misused + 10;
             }
         }
@@ -334,7 +336,7 @@ class SplitPrice : Ability {
 
     override fn ReceivePrepareCost(spec: AbilityEffectSpecObject?): Result<void> {
         _ = spec?.SetCallerValueByName("Cost", -5.0);
-        return Ok();
+        return;
     }
 
     override fn ReceiveActivate() {
@@ -436,7 +438,11 @@ class Leaver : Ability {
         }
 
         if (!IsActive()) {
-            to.Note(OwnerActor() != null ? 7 : 9);
+            if (OwnerActor() != null) {
+                to.Note(7);
+            } else {
+                to.Note(9);
+            }
         }
 
         End();
@@ -479,8 +485,8 @@ class Spawner : Ability {
     var Made: int32 = 0;
 
     override fn ReceiveActivate() {
-        let made = SpawnActor(Transform(Location: vec3(10.0, 20.0, 30.0)), Kind);
-        if (let recorder = made as? Recorder) {
+        let actor = SpawnActorOf(Transform(Location: vec3(10.0, 20.0, 30.0)), Kind);
+        if (let recorder = actor as? Recorder) {
             recorder.Note(1);
             Made = Made + 1;
         }

@@ -33,7 +33,7 @@ using ability_test::TestVitalsSet;
 
 constexpr StringView Text =
     R"spark(open class Checker : Actor {
-    var System: AbilitySystemComponent? = null;
+    var Subject: AbilitySystemComponent? = null;
     var Checks: int32 = 0;
     // 처음 틀린 확인의 번호다. 0이면 모두 맞았다.
     var Failed: int32 = 0;
@@ -61,7 +61,7 @@ class Numbers : Checker {
 
     override fn Run() {
         let abilities = World.System<AbilityWorldSystem>();
-        let system = System ?? return;
+        let system = Subject ?? return;
         // 이름은 대소문자를 가리지 않고, 필드에 적힌 대로 돌려준다.
         let health = abilities.MakeAttribute<TestVitalsSet>("HEALTH");
         let mana = abilities.MakeAttribute<TestVitalsSet>("mana");
@@ -92,14 +92,14 @@ class Numbers : Checker {
         Expect(system.AddAttributeSet<TestPowerSet>() == null);
         Expect(system.RemoveAttributeSet<TestPowerSet>() && system.Attribute(strength) == null);
         Expect(!system.RemoveAttributeSet<TestPowerSet>());
-        Expect(system.OwnerActor() == system.Owner && system.AvatarActor() == system.Owner);
+        Expect(system.OwnerActor() != null && system.AvatarActor() == system.OwnerActor());
         Expect(system.SetActors(null, this) && system.AvatarActor() == this);
     }
 }
 
 class Tagging : Checker {
     override fn Run() {
-        let system = System ?? return;
+        let system = Subject ?? return;
         let team = Tag("Team");
         Expect(!system.HasTag(team) && system.TagCount(team) == 0);
         Expect(system.AddLooseTag(team) && system.AddLooseTag(team) && system.TagCount(team) == 2);
@@ -132,10 +132,10 @@ class Watches : Checker {
 
     override fn Run() {
         let abilities = World.System<AbilityWorldSystem>();
-        let system = System ?? return;
-        let health = abilities.MakeAttribute<TestVitalsSet>("health");
-        Health = system.WatchAttribute(health);
-        Expect(Health != null && system.WatchAttribute(health) == Health);
+        let system = Subject ?? return;
+        let vital = abilities.MakeAttribute<TestVitalsSet>("health");
+        Health = system.WatchAttribute(vital);
+        Expect(Health != null && system.WatchAttribute(vital) == Health);
         Expect(Near(Health?.Value(), 100.0) && Near(Health?.BaseValue(), 100.0));
         // 아직 없는 수치도 듣는다.
         Strength = system.WatchAttribute(abilities.MakeAttribute<TestPowerSet>("strength"));
@@ -151,9 +151,9 @@ class Watches : Checker {
 
     on Health.ValueChanged(old: float32, now: float32) {
         Changes = Changes + 1;
-        HealthOld = int32(old);
-        HealthNow = int32(now);
-        HealthRead = int32(Health?.Value() ?? 0.0);
+        HealthOld = int32(Math.RoundToInt(float(old)));
+        HealthNow = int32(Math.RoundToInt(float(now)));
+        HealthRead = int32(Math.RoundToInt(float(Health?.Value() ?? 0.0)));
     }
 
     on State.CountChanged(old: int32, now: int32) {
@@ -162,7 +162,7 @@ class Watches : Checker {
 
     on Hits.Received(eventData: AbilityScriptEvent) {
         Heard = Heard + 1;
-        Magnitude = int32(eventData.Magnitude);
+        Magnitude = int32(Math.RoundToInt(float(eventData.Magnitude)));
     }
 
     on ExactHits.Received(_: AbilityScriptEvent) {
@@ -207,7 +207,8 @@ class Effects : Checker {
         Expect(system.ActiveEffectsMatching(query).Count == 1);
         query.EffectAsset = Burn;
         Expect(system.ActiveEffectsMatching(query).Count == 0);
-        Expect(abilities.IsEffectSet(effect) && abilities.IsSameEffect(effect, system.ActiveEffectsMatching(Tagged(Tag("Ability.Dash")))[0]));
+        let match = system.ActiveEffectsMatching(Tagged(Tag("Ability.Dash")))[0] ?? return;
+        Expect(abilities.IsEffectSet(effect) && abilities.IsSameEffect(effect, match));
         Expect(system.ActiveEffectsMatching(Tagged(Tag("Team"))).Count == 0);
         var source = AbilityScriptEffectQuery();
         source.SourceTags.Add(Tag("Team"));
@@ -250,7 +251,7 @@ class Effects : Checker {
     }
 
     override fn Run() {
-        let system = System ?? return;
+        let system = Subject ?? return;
         Look(system);
         Change(system);
         var rooted = TagSet();
@@ -258,8 +259,8 @@ class Effects : Checker {
         Expect(system.HasTag(Tag("State.Rooted")) && system.RemoveEffectsWithTags(rooted) == 1);
         _ = system.ApplyEffect(Boost, 1.0);
         Expect(system.RemoveEffects(Tagged(Tag("Ability"))) == 1);
-        let hurt = system.ApplyEffect(Hurt, 1.0) ?? return;
-        Expect(hurt.Outcome == AbilityEffectOutcome.Executed && system.ActiveEffects().Count == 0);
+        let harm = system.ApplyEffect(Hurt, 1.0) ?? return;
+        Expect(harm.Outcome == AbilityEffectOutcome.Executed && system.ActiveEffects().Count == 0);
         Expect(system.ApplyEffect(null, 1.0) == null && system.MakeEffectSpec(null, 1.0) == null);
     }
 }
@@ -271,7 +272,7 @@ class Loads : Checker {
     var Applied: int32 = 0;
 
     override fn Run() {
-        let system = System ?? return;
+        let system = Subject ?? return;
         Lease = system.Preload(Boost);
         Expect(Lease != null && system.Preload(Boost) == Lease);
         Expect(!(Lease?.IsFinished() ?? true) && !(Lease?.IsReady() ?? true));
@@ -281,12 +282,12 @@ class Loads : Checker {
 
     on Lease.Finished() {
         Finishes = Finishes + 1;
-        if (System?.ApplyEffect(Boost, 1.0) != null && (Lease?.IsReady() ?? false)) {
+        if (Subject?.ApplyEffect(Boost, 1.0) != null && (Lease?.IsReady() ?? false)) {
             Applied = Applied + 1;
         }
 
         Lease?.Release();
-        Expect(!(Lease?.IsReady() ?? true) && System?.Preload(Boost) != Lease);
+        Expect(!(Lease?.IsReady() ?? true) && Subject?.Preload(Boost) != Lease);
     }
 }
 
@@ -297,7 +298,7 @@ class Retries : Checker {
     var Reads: int32 = 0;
 
     override fn Run() {
-        Lease = System?.Preload(Boost);
+        Lease = Subject?.Preload(Boost);
     }
 
     on Lease.Finished() {
@@ -305,7 +306,7 @@ class Retries : Checker {
         if (Lease?.IsReady() ?? false) {
             Reads = Reads + 1;
         } else {
-            Expect(System?.Preload(Boost) == Lease && !(Lease?.IsFinished() ?? true));
+            Expect(Subject?.Preload(Boost) == Lease && !(Lease?.IsFinished() ?? true));
         }
     }
 }
@@ -314,11 +315,11 @@ class Wrecker : Checker {
     var Teams: TagWatch? = null;
 
     override fn Run() {
-        Teams = System?.WatchTag(Tag("Team"));
+        Teams = Subject?.WatchTag(Tag("Team"));
     }
 
     on Teams.CountChanged(_: int32, now: int32) {
-        System?.Owner?.RequestDestroy();
+        Subject?.OwnerActor()?.RequestDestroy();
         Expect(now == 1 && (Teams?.IsPresent() ?? false));
     }
 }
@@ -329,19 +330,19 @@ class Abilities : Checker {
 
     fn Give(system: AbilitySystemComponent) {
         let abilities = World.System<AbilityWorldSystem>();
-        let dash = system.GiveAbility(Dash, 2.0) ?? return;
-        Expect(system.HasAbility(dash) && Near(system.AbilityLevel(dash), 2.0) && system.AbilityAsset(dash) == Dash);
-        Expect(system.AbilityTags(dash).Has(Tag("Ability.Dash")) && system.FindAbility(Slash) == null);
+        let first = system.GiveAbility(Dash, 2.0) ?? return;
+        Expect(system.HasAbility(first) && Near(system.AbilityLevel(first), 2.0) && system.AbilityAsset(first) == Dash);
+        Expect(system.AbilityTags(first).Has(Tag("Ability.Dash")) && system.FindAbility(Slash) == null);
         let found = system.FindAbility(Dash) ?? return;
-        Expect(abilities.IsSameAbility(found, dash));
+        Expect(abilities.IsSameAbility(found, first));
 
         var grant = AbilityScriptGrant();
         grant.SourceObject = this;
         grant.DynamicTags.Add(Tag("Team"));
         grant.InputTag = Tag("Input.Dash");
-        let slash = system.GiveAbilityWith(Slash, 1.0, grant) ?? return;
-        Expect(system.AbilityInputTag(slash) == Tag("Input.Dash") && system.AbilityInputTag(dash) == null);
-        Expect(system.AbilityObject(slash)?.SourceObject() == this);
+        let second = system.GiveAbilityWith(Slash, 1.0, grant) ?? return;
+        Expect(system.AbilityInputTag(second) == Tag("Input.Dash") && system.AbilityInputTag(first) == null);
+        Expect(system.AbilityObject(second)?.SourceObject() == this);
         var team = TagSet();
         team.Add(Tag("Team"));
         Expect(system.AbilitiesWithTags(team).Count == 1 && system.AbilitiesWithTags(TagSet()).Count == 0);
@@ -349,14 +350,14 @@ class Abilities : Checker {
         Expect(system.GiveAbility(null, 1.0) == null);
     }
 
-    fn Use(system: AbilitySystemComponent, dash: AbilityHandle) {
+    fn Use(system: AbilitySystemComponent, first: AbilityHandle) {
         var dashing = TagSet();
         dashing.Add(Tag("Ability.Dash"));
-        Expect(system.CanActivate(dash) == AbilityFailure.None && system.CooldownRemaining(dash) == null);
-        Expect(system.ActivateAbility(dash) == AbilityActivationOutcome.Started && system.IsAbilityActive(dash));
-        Expect(system.ActivateAbility(dash) == AbilityActivationOutcome.Refused);
-        Expect(system.CanActivate(dash) == AbilityFailure.AlreadyActive);
-        Expect(system.CancelAbility(dash) == 1 && system.CancelAbility(dash) == 0);
+        Expect(system.CanActivate(first) == AbilityFailure.None && system.CooldownRemaining(first) == null);
+        Expect(system.ActivateAbility(first) == AbilityActivationOutcome.Started && system.IsAbilityActive(first));
+        Expect(system.ActivateAbility(first) == AbilityActivationOutcome.Refused);
+        Expect(system.CanActivate(first) == AbilityFailure.AlreadyActive);
+        Expect(system.CancelAbility(first) == 1 && system.CancelAbility(first) == 0);
         Expect(system.ActivateAbilityByDefinition(Dash) == AbilityActivationOutcome.Started);
         Expect(system.ActivateAbilityByDefinition(null) == AbilityActivationOutcome.Refused);
         // with의 태그가 없거나 without의 태그가 있으면 그대로다.
@@ -366,30 +367,30 @@ class Abilities : Checker {
         // 두 집합이 모두 비면 도는 것을 모두 취소한다.
         Expect(system.CancelAbilities(TagSet(), TagSet()) == 1);
         Expect(system.SetActivationInhibited(true) && system.IsActivationInhibited());
-        Expect(system.CanActivate(dash) == AbilityFailure.Inhibited && system.SetActivationInhibited(false));
+        Expect(system.CanActivate(first) == AbilityFailure.Inhibited && system.SetActivationInhibited(false));
 
         var eventData = AbilityScriptEvent();
-        Expect(system.ActivateAbilityFromEvent(dash, eventData) == AbilityActivationOutcome.Refused && system.SendEvent(eventData) == 0);
+        Expect(system.ActivateAbilityFromEvent(first, eventData) == AbilityActivationOutcome.Refused && system.SendEvent(eventData) == 0);
         eventData.EventTag = Tag("Event.Hit");
         Expect(system.SendEvent(eventData) == 0);
-        Expect(system.ActivateAbilityFromEvent(dash, eventData) == AbilityActivationOutcome.Started);
+        Expect(system.ActivateAbilityFromEvent(first, eventData) == AbilityActivationOutcome.Started);
         // 도는 동안은 남는다.
-        Expect(system.RemoveAbilityWhenEnded(dash) && system.HasAbility(dash) && system.FindAbility(Dash) == null);
-        Expect(system.CancelAbility(dash) == 1 && !system.HasAbility(dash));
-        Expect(system.ActivateAbility(dash) == AbilityActivationOutcome.Refused && system.CanActivate(dash) == AbilityFailure.Rejected);
+        Expect(system.RemoveAbilityWhenEnded(first) && system.HasAbility(first) && system.FindAbility(Dash) == null);
+        Expect(system.CancelAbility(first) == 1 && !system.HasAbility(first));
+        Expect(system.ActivateAbility(first) == AbilityActivationOutcome.Refused && system.CanActivate(first) == AbilityFailure.Rejected);
     }
 
-    fn Press(system: AbilitySystemComponent, slash: AbilityHandle) {
-        let input = Tag("Input.Dash");
-        Expect(system.PressInput(input) && system.IsAbilityActive(slash) && system.ReleaseInput(input));
-        Expect(system.CancelAbility(slash) == 1 && system.BlockInput(Tag("Input")) && system.IsInputBlocked(input));
-        Expect(system.PressInput(input) && !system.IsAbilityActive(slash) && system.ReleaseInput(input));
-        Expect(system.UnblockInput(Tag("Input")) && !system.IsInputBlocked(input));
-        Expect(system.SetAbilityInputTag(slash, null) && system.AbilityInputTag(slash) == null);
-        Expect(system.PressInput(input) && !system.IsAbilityActive(slash) && system.ReleaseInput(input));
+    fn Press(system: AbilitySystemComponent, second: AbilityHandle) {
+        let key = Tag("Input.Dash");
+        Expect(system.PressInput(key) && system.IsAbilityActive(second) && system.ReleaseInput(key));
+        Expect(system.CancelAbility(second) == 1 && system.BlockInput(Tag("Input")) && system.IsInputBlocked(key));
+        Expect(system.PressInput(key) && !system.IsAbilityActive(second) && system.ReleaseInput(key));
+        Expect(system.UnblockInput(Tag("Input")) && !system.IsInputBlocked(key));
+        Expect(system.SetAbilityInputTag(second, null) && system.AbilityInputTag(second) == null);
+        Expect(system.PressInput(key) && !system.IsAbilityActive(second) && system.ReleaseInput(key));
         Expect(system.Confirm() == 0 && system.CancelTargeting() == 0 && system.UnbindInput());
         Expect(!system.PressInput(null) && !system.IsInputBlocked(null) && !system.BindPlayerInput(this));
-        Expect(system.RemoveAbility(slash) && !system.RemoveAbility(slash));
+        Expect(system.RemoveAbility(second) && !system.RemoveAbility(second));
 
         var once = AbilityScriptGrant();
         once.RemoveAfterActivation = true;
@@ -399,18 +400,18 @@ class Abilities : Checker {
     }
 
     override fn Run() {
-        let system = System ?? return;
+        let system = Subject ?? return;
         Give(system);
-        let dash = system.FindAbility(Dash) ?? return;
-        let slash = system.FindAbility(Slash) ?? return;
-        Use(system, dash);
-        Press(system, slash);
+        let first = system.FindAbility(Dash) ?? return;
+        let second = system.FindAbility(Slash) ?? return;
+        Use(system, first);
+        Press(system, second);
     }
 }
 
 class Cues : Checker {
     override fn Run() {
-        let system = System ?? return;
+        let system = Subject ?? return;
         let burst = Tag("State.Rooted");
         Expect(system.ExecuteCue(burst));
         var cue = system.MakeCue();
@@ -447,43 +448,43 @@ class Listener : Checker {
         }
     }
 
-    on System.AbilityGranted(ability: AbilityHandle, definition: Soft<AbilityDefinition>?) { Note(1, ability, definition); }
-    on System.AbilityActivated(ability: AbilityHandle, definition: Soft<AbilityDefinition>?) { Note(2, ability, definition); }
-    on System.AbilityCommitted(ability: AbilityHandle, definition: Soft<AbilityDefinition>?) { Note(3, ability, definition); }
-    on System.AbilityFailed(ability: AbilityHandle, definition: Soft<AbilityDefinition>?, failure: AbilityFailure, reasons: TagSet) {
+    on Subject.AbilityGranted(ability: AbilityHandle, definition: Soft<AbilityDefinition>?) { Note(1, ability, definition); }
+    on Subject.AbilityActivated(ability: AbilityHandle, definition: Soft<AbilityDefinition>?) { Note(2, ability, definition); }
+    on Subject.AbilityCommitted(ability: AbilityHandle, definition: Soft<AbilityDefinition>?) { Note(3, ability, definition); }
+    on Subject.AbilityFailed(ability: AbilityHandle, definition: Soft<AbilityDefinition>?, failure: AbilityFailure, reasons: TagSet) {
         Note(4, ability, definition);
         Expect(failure == AbilityFailure.AlreadyActive && reasons.Has(Tag("Ability.ActivateFail.AlreadyActive")));
     }
-    on System.AbilityEnded(ability: AbilityHandle, definition: Soft<AbilityDefinition>?, cancelled: bool) {
+    on Subject.AbilityEnded(ability: AbilityHandle, definition: Soft<AbilityDefinition>?, cancelled: bool) {
         Note(5, ability, definition);
         Expect(cancelled);
     }
-    on System.AbilityRemoved(ability: AbilityHandle, definition: Soft<AbilityDefinition>?) { Note(6, ability, definition); }
+    on Subject.AbilityRemoved(ability: AbilityHandle, definition: Soft<AbilityDefinition>?) { Note(6, ability, definition); }
 
-    on System.EffectApplied(notice: AbilityEffectNotice) {
+    on Subject.EffectApplied(notice: AbilityEffectNotice) {
         EffectTrace = EffectTrace * 10 + 1;
-        Expect(notice.Kind == AbilityEffectEventKind.Applied && notice.Target == System && Near(notice.Level, 2.0));
+        Expect(notice.Kind == AbilityEffectEventKind.Applied && notice.Target == Subject && Near(notice.Level, 2.0));
         Expect(notice.EffectAsset == Boost || notice.EffectAsset == Hurt);
-        Expect(notice.Instigator == System?.OwnerActor() && notice.Causer == System?.AvatarActor());
+        Expect(notice.Instigator == Subject?.OwnerActor() && notice.Causer == Subject?.AvatarActor());
     }
-    on System.EffectAppliedToTarget(notice: AbilityEffectNotice) {
+    on Subject.EffectAppliedToTarget(notice: AbilityEffectNotice) {
         EffectTrace = EffectTrace * 10 + 2;
         Expect(notice.Kind == AbilityEffectEventKind.AppliedToTarget);
     }
-    on System.EffectUpdated(notice: AbilityEffectNotice) {
+    on Subject.EffectUpdated(notice: AbilityEffectNotice) {
         EffectTrace = EffectTrace * 10 + 3;
         Expect(notice.Kind == AbilityEffectEventKind.Executed && notice.EffectAsset == Hurt);
     }
-    on System.EffectRemoved(notice: AbilityEffectNotice) {
+    on Subject.EffectRemoved(notice: AbilityEffectNotice) {
         EffectTrace = EffectTrace * 10 + 4;
         // 이미 떨어졌지만 무엇이었는지는 안다.
-        Expect(notice.EffectAsset == Boost && notice.Removal == AbilityEffectRemoval.Removed && !(System?.HasEffect(notice.Effect) ?? true));
+        Expect(notice.EffectAsset == Boost && notice.Removal == AbilityEffectRemoval.Removed && !(Subject?.HasEffect(notice.Effect) ?? true));
     }
 }
 )spark";
 
 constexpr StringView Names[] = {"Checker",
-                                "Checker.System",
+                                "Checker.Subject",
                                 "Checker.Checks",
                                 "Checker.Failed",
                                 "Numbers",

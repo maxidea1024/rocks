@@ -64,11 +64,11 @@ struct ScriptSystemScene : AbilityScripts, GrantPreloadScene {
         Settle();
     }
 
-    // className(Checker 파생)의 Actor다. 다음 Frame에 Run을 부른다. 필드 Checker.System이
+    // className(Checker 파생)의 Actor다. 다음 Frame에 Run을 부른다. 필드 Checker.Subject이
     // component다.
     ObjectHandle SpawnChecker(StringView className) noexcept {
         const ObjectHandle made = SpawnScript(className);
-        SetObject(made, "Checker.System", component);
+        SetObject(made, "Checker.Subject", component);
         return made;
     }
 

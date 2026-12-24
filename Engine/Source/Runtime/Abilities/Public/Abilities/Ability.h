@@ -359,7 +359,7 @@ public:
     // 사용 예(Sparks):
     //   override fn ReceivePrepareCooldown(spec: AbilityEffectSpecObject?): Result<void> {
     //       _ = spec?.SetCallerValue(Tag("Data.Cooldown"), Seconds);
-    //       return Ok();
+    //       return;
     //   }
     ROCKS_FUNCTION(ScriptOverridable)
     virtual Result<void> ReceivePrepareCost(WeakObjectRef<AbilityEffectSpecObject> spec) noexcept;
@@ -412,8 +412,14 @@ public:
     WeakObjectRef<AbilityTargets> ScriptFilterTargets(WeakObjectRef<AbilityTargets> targets,
                                                       const AbilityTargetFilter& filter) noexcept;
 
+    // Sparks에서는 클래스를 타입 인자로 준다. 필드나 parameters에 담은 클래스는 SpawnActorOf로
+    // 준다.
+    //
+    // 사용 예(Sparks): let arrow = SpawnActor<Arrow>(at) ?? return;
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "SpawnActor")
-    WeakObjectRef<Actor> ScriptSpawnActor(const Transform& at, ClassRef<Actor> type) noexcept;
+    WeakObjectRef<Actor> ScriptSpawnActor(ClassRef<Actor> type, const Transform& at) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SpawnActorOf")
+    WeakObjectRef<Actor> ScriptSpawnActorOf(const Transform& at, ClassRef<Actor> type) noexcept;
 
     // 끝낸 수다.
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "EndState")
@@ -584,13 +590,19 @@ public:
     ScriptMoveToLocation(const Vec3d& location, double seconds,
                          const SoftObjectRef<CurveAsset>& curve) noexcept;
 
-    // type의 조준 Actor를 만들어 대상을 고르게 한다. 끝나면 그 Actor를 없앤다. 필드에 담은 클래스도
-    // 받도록 type이 첫 인자가 아니다(첫 인자면 Sparks의 타입 인자가 된다). seconds는 조준할 수
-    // 있는 시간(초)이고 0이면 정하지 않는다. once가 거짓이면 고를 때마다 듣는다.
+    // type의 조준 Actor를 만들어 대상을 고르게 한다. 끝나면 그 Actor를 없앤다. seconds는 조준할 수
+    // 있는 시간(초)이고 0이면 정하지 않는다. once가 거짓이면 고를 때마다 듣는다. Sparks에서는
+    // 클래스를 타입 인자로 준다. 필드나 parameters에 담은 클래스는 WaitTargetsOf로 준다.
+    //
+    // 사용 예(Sparks): let aim = WaitTargets<FarAim>(TargetConfirm.Ask, 5.0, true);
     ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTargets")
-    WeakObjectRef<AbilityTargetsWait> ScriptWaitTargets(TargetConfirm confirm,
-                                                        ClassRef<AbilityTargetActor> type,
-                                                        double seconds, bool once) noexcept;
+    WeakObjectRef<AbilityTargetsWait> ScriptWaitTargets(ClassRef<AbilityTargetActor> type,
+                                                        TargetConfirm confirm, double seconds,
+                                                        bool once) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTargetsOf")
+    WeakObjectRef<AbilityTargetsWait> ScriptWaitTargetsOf(TargetConfirm confirm,
+                                                          ClassRef<AbilityTargetActor> type,
+                                                          double seconds, bool once) noexcept;
     // 이미 있는 조준 Actor로 고르게 한다. 끝나도 없애지 않는다.
     ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTargetsWith")
     WeakObjectRef<AbilityTargetsWait> ScriptWaitTargetsWith(WeakObjectRef<AbilityTargetActor> actor,

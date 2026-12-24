@@ -16,6 +16,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
+#include <Object/Object.h>
+#include <Object/ObjectRefs.h>
 
 namespace rocks {
 
@@ -117,6 +119,14 @@ private:
     template <class Function>
     bool CallSet(const AttributeSetRecord& set, Function&& function) noexcept;
     Result<void> CheckAttachable(const TypeLease& type) const noexcept;
+    // set의 클래스로 객체를 만든다. 오류: 스크립트를 쓰지 못하는 World의 Sparks 클래스면
+    // Unsupported나 NotReady, 스크립트의 오류, 할당 실패.
+    Result<RootRef<Object>> MakeObject(const AttributeSetRecord& set) noexcept;
+    // 컴포넌트가 object를 갖고 set에 적는다. 갖지 못하면 없앤다. 오류: 할당 실패.
+    Result<void> HoldObject(AttributeSetRecord& set, ObjectHandle object) noexcept;
+    // 객체를 가진 record의 수치를 잇고 센다. 실패하면 객체까지 놓는다.
+    Result<void> AttachSet(UniquePtr<AttributeSetRecord> record,
+                           Span<const AttributeInitial> initial) noexcept;
     Result<void> AttachFields(AttributeSetRecord& set) noexcept;
     void ApplyInitial(const AttributeSetRecord& set, Span<const AttributeInitial> initial) noexcept;
     // 처음 값을 묶음의 필드에 모두 적는다. 자르는 hook이 다른 수치를 읽으므로 자르기 전에 부른다.
