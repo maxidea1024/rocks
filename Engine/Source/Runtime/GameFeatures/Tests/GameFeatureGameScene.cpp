@@ -336,7 +336,7 @@ bool FeatureGame::AddInputContexts(StringView name, Span<const InputEntry> entri
 
             return true;
         });
-    return filled && Bundle(name, "Client", ids.View()) && Link(*definition, action);
+    return filled && NameBundle(*definition, "Client", ids.View()) && Link(*definition, action);
 }
 
 bool FeatureGame::AddScripts(StringView name, Span<const GameFeatureScriptEntry> entries) noexcept {
@@ -376,16 +376,33 @@ void FeatureGame::OmitData(StringView name) noexcept {
 }
 
 bool FeatureGame::Bundle(StringView name, StringView bundle, Span<const uint64> ids) noexcept {
-    for (Definition& definition : definitions_) {
-        if (definition.name.View() != name) {
-            continue;
-        }
-
-        auto added = definition.bundles.TryEmplaceBack(disk.env.allocator);
-        return added && added.Value()->name.TryAssign(bundle) && added.Value()->ids.TryAppend(ids);
+    Definition* const definition = FindDefinition(name);
+    if (definition == nullptr) {
+        return false;
     }
 
-    return false;
+    // 로더는 매니페스트의 의존이 패키지의 것과 같은지 보므로, 데이터가 실제로 가리켜야 한다.
+    const bool referenced = asset_test::WithBorrow<GameFeatureData>(
+        *disk.env.target, definition->data, [&](GameFeatureData& value) noexcept {
+            Array<SoftObjectRef<Asset>>& preload =
+                bundle == "Client" ? value.clientPreload : value.serverPreload;
+            for (const uint64 id : ids) {
+                SoftObjectRef<Asset> asset(disk.env.allocator);
+                if (!asset.TryAssign(asset_test::FixedId(id), "") ||
+                    !preload.TryPushBack(Move(asset))) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+    return referenced && NameBundle(*definition, bundle, ids);
+}
+
+bool FeatureGame::NameBundle(Definition& definition, StringView bundle,
+                             Span<const uint64> ids) noexcept {
+    auto added = definition.bundles.TryEmplaceBack(disk.env.allocator);
+    return added && added.Value()->name.TryAssign(bundle) && added.Value()->ids.TryAppend(ids);
 }
 
 game_feature_fixture::TestFeatureAction* FeatureGame::Action(GameFeatureData& data,
@@ -453,32 +470,6 @@ bool FeatureGame::WriteProject() noexcept {
     return project.TryAppend("] }") && tree_.Write("Shop/Shop.rocksproject", project.View());
 }
 
-bool FeatureGame::DependOnBundles(const Definition& definition,
-                                  CookedManifestEntry& entry) noexcept {
-    for (const Definition::BundleOf& bundle : definition.bundles) {
-        for (const uint64 id : bundle.ids) {
-            const AssetId asset = asset_test::FixedId(id);
-            // 의존은 AssetId 오름차순이다.
-            usize at = 0;
-            while (at < entry.dependencies.Size() &&
-                   entry.dependencies[at].asset.value.low < asset.value.low) {
-                ++at;
-            }
-
-            if (at < entry.dependencies.Size() && entry.dependencies[at].asset == asset) {
-                continue;
-            }
-
-            if (!entry.dependencies.TryInsert(
-                    CookedManifestDependency{asset, PackageDependencyKind::Soft}, at)) {
-                return false;
-            }
-        }
-    }
-
-    return true;
-}
-
 bool FeatureGame::WriteAssets() noexcept {
     Allocator& allocator = disk.env.allocator;
     for (Definition& definition : definitions_) {
@@ -527,10 +518,6 @@ bool FeatureGame::WriteAssets() noexcept {
             if (!entry.pathHint.TryAppend(part)) {
                 return false;
             }
-        }
-
-        if (!DependOnBundles(definition, entry)) {
-            return false;
         }
 
         for (const Definition::BundleOf& bundle : definition.bundles) {

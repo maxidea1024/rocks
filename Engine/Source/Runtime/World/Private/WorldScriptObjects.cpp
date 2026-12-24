@@ -3,6 +3,7 @@
 #include <World/WorldLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
+#include <Object/ObjectAccessContext.h>
 
 namespace rocks {
 
@@ -23,10 +24,13 @@ Result<RootRef<Object>> World::CreateScriptObject(TypeId type, ObjectHandle oute
         return Result<RootRef<Object>>::Failure(ErrorCode::Unsupported);
     }
 
+    // 부르는 쪽이 다른 Registry의 문맥(엔진 프레임, 에셋 객체)에 있을 수 있다.
+    ObjectAccessScope scope(Access());
     return scriptObjectHost_->CreateScriptObject(type, outer, prepare);
 }
 
 void World::DestroyScriptObject(ObjectHandle object) noexcept {
+    ObjectAccessScope scope(Access());
     if (scriptObjectHost_ != nullptr) {
         scriptObjectHost_->DestroyScriptObject(object);
         return;
@@ -59,6 +63,7 @@ void World::DestroyScriptObject(ObjectHandle object) noexcept {
 
 void World::CancelPendingScriptCalls(ObjectHandle object) noexcept {
     if (scriptObjectHost_ != nullptr) {
+        ObjectAccessScope scope(Access());
         scriptObjectHost_->CancelPendingScriptCalls(object);
     }
 }

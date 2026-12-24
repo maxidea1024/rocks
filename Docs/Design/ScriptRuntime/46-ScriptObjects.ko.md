@@ -34,6 +34,7 @@ Ai 모듈의 스크립트 노드(AI7 — BT `BtScriptTask` 등, StateTree SR7도
     - `DestroyScriptObject` → Registry `RequestDestroy`만(StaleHandle·Destroyed는 성공, 그 밖은 Warning). host가 없는 World의 스크립트 객체는 session 끝(so-D6)이 이미 instance를 뗐다. Actor·Component handle(World 레코드가 있음)은 Warning 뒤 무시한다 — World 자기 파괴 경로가 끝내야 레코드가 남지 않는다.
     - `CancelPendingScriptCalls` → 할 일 없음.
   - 반환은 `Result<RootRef<Object>>`다(요청 권장안은 `Result<ObjectHandle>`). 호출자가 강한 참조를 넣을 때까지 GC가 회수하지 않게 생성 루트를 넘긴다. 루트는 World `Shutdown` 전에 놓아야 한다(Registry Shutdown은 밖의 루트가 남으면 Busy다 — 다른 생성 루트와 같은 계약).
+  - 문맥(개정 419): 세 함수는 World 자신의 `ObjectAccessScope`를 연다. 부르는 쪽이 다른 Registry의 문맥(엔진 프레임, 에셋 객체를 다루는 코드)에 있어도 된다. 첫 소비자는 프레임 시작에 스크립트를 만드는 GameFeatures다.
   - 스레드: World 게임 스레드 전용.
 - **so-D3 `ScriptWorldSubsystem`이 host다.**
   - `WorldSubsystem`과 `ScriptObjectHost`를 함께 상속한다(따로 할당하지 않는다). 구현은 새 파일 `ScriptWorldObjects.cpp`.
