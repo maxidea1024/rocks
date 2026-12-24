@@ -2,6 +2,7 @@
 // 규칙, link 모양, 상한, CVar와 agent 고르기, 스트리밍 셀, 접점이 없는 World.
 #include "../Private/NavDebugDraw.h"
 #include "../Private/NavDebugDrawOptions.h"
+#include "../Private/NavMeshState.h"
 #include "NavLevelAttachFixture.h"
 #include "NavStreamedLevelFixture.h"
 #include "NavTestGeometry.h"
@@ -41,6 +42,7 @@ constexpr Color TriangleEdgeColor(255, 255, 255);
 constexpr Color TileBoundsColor(255, 255, 64);
 constexpr Color UnloadedTileColor(128, 128, 128);
 constexpr Color FailedLinkColor(64, 64, 64);
+constexpr Color ForbiddenColor(0, 0, 0);
 // Obstacle area 색 (127, 51, 0)의 3/4이다.
 constexpr Color LinkColor(94, 37, 0);
 
@@ -542,6 +544,9 @@ TEST(NavDebugDraw_FollowsStreamedCells) {
         return false;
     };
     CHECK(!hasInnerBoundary());
+    // 레벨이 가져온 tile에는 지은 시간이 없다.
+    const NavMesh::State& state = *NavMeshInternal::StateOf(fixture.Navigation().AgentNavMesh(0));
+    CHECK(state.tileBuildNanoseconds.Count() == 0);
     const double whole = boundaryLength();
     const usize wholeTriangles = Drawn(fixture).Triangles().Size();
     CHECK(whole > 0.0 && CountLines(Drawn(fixture), UnloadedTileColor) == 0);
@@ -556,7 +561,7 @@ TEST(NavDebugDraw_FollowsStreamedCells) {
     CHECK(hasInnerBoundary());
 }
 
-// 칠하기로 닫힌 smart link는 Null area 색으로 보인다.
+// 칠하기로 닫힌 smart link는 Null area 색으로, 금지를 보이면 검게 보인다.
 TEST(NavDebugDraw_ClosedLinkUsesItsArea) {
     constexpr Color ClosedColor(28, 28, 28, 64);
     AttachFixture fixture(DebugDrawWorld{});
@@ -565,6 +570,10 @@ TEST(NavDebugDraw_ClosedLinkUsesItsArea) {
     REQUIRE(!link.IsNull() && fixture.world->BeginPlay() && fixture.Tick());
     REQUIRE(Run(fixture, "navigation.draw true"));
     CHECK(CountLines(Drawn(fixture), ClosedColor) == LinkArcLines + ArrowLines * 2);
+    REQUIRE(Run(fixture, "navigation.draw_forbidden true"));
+    CHECK(CountLines(Drawn(fixture), ForbiddenColor) == LinkArcLines + ArrowLines * 2);
+    CHECK(CountLines(Drawn(fixture), ClosedColor) == 0);
+    REQUIRE(Run(fixture, "navigation.draw_forbidden false"));
 
     REQUIRE(fixture.world->With<NavLinkCustomComponent>(
         link, [](NavLinkCustomComponent& value) noexcept { value.SetEnabled(true); }));

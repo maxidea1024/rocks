@@ -532,6 +532,13 @@ Result<navigation::NavIndexedElement> CollectElement(World& world, const NavArea
         MakeElement(primitive, kind, geometry, range));
 }
 
+// 채우다 만 색인을 끈다. 고정 범위가 아직 옮기지 않은 형상을 가리키지 않게 함께 비운다.
+void DropIndex(navigation::NavDynamicState& state) noexcept {
+    state.index.Deactivate();
+    state.frozenIndex.Deactivate();
+    state.frozenRanges.Clear();
+}
+
 // 색인을 비우고 전체 빌드의 수집 범위(ranges — 수집 순)로 다시 채운다. 표지도 다시 맞춘다
 // (navigation system을 늦게 꽂아 어긋난 표지 — 4.10절 NV4a1). 영역·대기를 비운다.
 // DynamicModifiersOnly의 형상은 고정 색인·범위로 간다(geometry는 부른 쪽이 빌드 뒤 frozenGeometry로
@@ -613,9 +620,7 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
                 placed = PlaceElement(state.index, range.handle, element);
             });
         if (!placed) {
-            state.index.Deactivate();
-            state.frozenIndex.Deactivate();
-            state.frozenRanges.Clear();
+            DropIndex(state);
             return placed;
         }
     }
@@ -2368,6 +2373,10 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
 
     // link 표의 link를 handle 순으로 더한다(tile 다시 짓기와 같은 차례 — 증분 = 전체 byte).
     if (auto linked = navigation::AppendTableLinks(*links_, nullptr, nullptr, geometry); !linked) {
+        if (dynamic_) {
+            DropIndex(*dynamic_);
+        }
+
         return linked;
     }
 

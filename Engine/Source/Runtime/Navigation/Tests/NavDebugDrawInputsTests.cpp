@@ -503,7 +503,8 @@ TEST(NavDebugDraw_GeometryOfOtherGenerations) {
     CHECK(Drawn(frozen).Triangles().Size() == BoxTriangles);
     REQUIRE(Run(frozen, "navigation.draw_geometry false") &&
             Run(frozen, "navigation.draw_elements true"));
-    CHECK(Drawn(frozen).Lines().Size() >= BoxLines);
+    // 고정 색인의 바닥과 실행 중 색인의 경계 볼륨이다.
+    CHECK(Drawn(frozen).Lines().Size() == BoxLines * 2);
 
     AttachFixture fixedMesh(DebugDrawWorld{
         .layer = StringView(R"({ "Navigation": { "runtimeGeneration": "Static" } })")});
@@ -519,7 +520,8 @@ TEST(NavDebugDraw_ElementBoxes) {
             fixture.Tick());
     REQUIRE(DrawOnlyInputs(fixture) && Run(fixture, "navigation.draw_elements true"));
     const usize before = Drawn(fixture).Lines().Size();
-    CHECK(before >= BoxLines && before % BoxLines == 0);
+    // 바닥과 경계 볼륨이다.
+    CHECK(before == BoxLines * 2);
     CHECK(Drawn(fixture).Triangles().IsEmpty());
     for (const BatchedLine& line : Drawn(fixture).Lines()) {
         CHECK(line.color == ElementColor && line.thickness == 0.0f &&

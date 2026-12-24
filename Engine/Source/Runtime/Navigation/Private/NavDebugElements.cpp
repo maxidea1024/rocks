@@ -19,16 +19,12 @@ namespace {
 constexpr Color CollectedGeometryColor(255, 255, 255, 40);
 constexpr Color ElementColor(255, 255, 255);
 
-constexpr float ThinLine = 0.0f;
-constexpr float NoLifeTime = 0.0f;
+constexpr float ElementLineThickness = 0.0f;
+constexpr float InputLifeTime = 0.0f;
 // 모을 때 면 거리에 더하는 여유의 비율이다. view가 이만큼 움직일 때까지 다시 모으지 않는다.
 constexpr double CollectionMarginRatio = 0.25;
 // 거리 제한이 없을 때 색인을 찾는 반 폭(cm)이다. World가 다룰 수 있는 좌표보다 크다.
 constexpr double UnlimitedReach = 1.0e10;
-
-double Squared(double value) noexcept {
-    return value * value;
-}
 
 // point 둘레의 상자다. 거리는 수평으로만 보므로 높이는 제한하지 않는다. reach 0은 모두다.
 Box<double> BoxAround(const Vec3d& point, double reach) noexcept {
@@ -38,14 +34,14 @@ Box<double> BoxAround(const Vec3d& point, double reach) noexcept {
 }
 
 double HorizontalDistanceSquared(const Vec3d& a, const Vec3d& b) noexcept {
-    return Squared(a.x - b.x) + Squared(a.y - b.y);
+    return math::Square(a.x - b.x) + math::Square(a.y - b.y);
 }
 
 // point에서 상자까지 수평 거리의 제곱이다. 상자 위나 아래면 0이다.
 double HorizontalDistanceSquared(const Box<double>& box, const Vec3d& point) noexcept {
     const double dx = math::Max(math::Max(box.min.x - point.x, point.x - box.max.x), 0.0);
     const double dy = math::Max(math::Max(box.min.y - point.y, point.y - box.max.y), 0.0);
-    return Squared(dx) + Squared(dy);
+    return math::Square(dx) + math::Square(dy);
 }
 
 Box<double> TriangleBounds(const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept {
@@ -62,7 +58,7 @@ bool IsCurrent(const NavDebugCollection& collection, const NavDynamicState& stat
            collection.indexRevision == state.index.Revision() &&
            collection.frozenRevision == state.frozenIndex.Revision() &&
            (fillDistance == 0.0 || HorizontalDistanceSquared(collection.center, viewer) <=
-                                       Squared(fillDistance * CollectionMarginRatio));
+                                       math::Square(fillDistance * CollectionMarginRatio));
 }
 
 } // namespace
@@ -110,8 +106,8 @@ void DrawDebugCollection(const NavDebugCollection& collection, const Vec3d& view
         const Vec3d& c = vertices[indices[i + 2]];
         if (collection.fillDistance == 0.0 ||
             HorizontalDistanceSquared(TriangleBounds(a, b, c), viewer) <=
-                Squared(collection.fillDistance)) {
-            out.DrawTriangle(a, b, c, CollectedGeometryColor, DebugDepthGroup::World, NoLifeTime,
+                math::Square(collection.fillDistance)) {
+            out.DrawTriangle(a, b, c, CollectedGeometryColor, DebugDepthGroup::World, InputLifeTime,
                              LineBatcherNoBatchId);
         }
     }
@@ -131,10 +127,10 @@ Result<void> DrawNavElements(const NavElementIndex& index, const NavDebugDrawOpt
     for (const ObjectHandle handle : handles) {
         const Box<double>& bounds = index.Find(handle)->bounds;
         // 색인은 네모난 범위로 찾으므로 모서리의 먼 요소를 거른다.
-        if (HorizontalDistanceSquared(bounds, viewer) <= Squared(options.distance)) {
+        if (HorizontalDistanceSquared(bounds, viewer) <= math::Square(options.distance)) {
             const Vec3d center = (bounds.min + bounds.max) * 0.5;
-            out.DrawBox(center, bounds.max - center, ElementColor, NoLifeTime,
-                        DebugDepthGroup::World, ThinLine, LineBatcherNoBatchId);
+            out.DrawBox(center, bounds.max - center, ElementColor, InputLifeTime,
+                        DebugDepthGroup::World, ElementLineThickness, LineBatcherNoBatchId);
         }
     }
 

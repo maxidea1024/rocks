@@ -65,10 +65,6 @@ Color ThreeQuarters(Color color) noexcept {
     return Color(scaled(color.r), scaled(color.g), scaled(color.b), color.a);
 }
 
-double Squared(double value) noexcept {
-    return value * value;
-}
-
 // navmesh 하나를 그린다.
 class NavMeshPainter {
 public:
@@ -162,8 +158,8 @@ private:
     }
 
     bool IsNear(const Vec3d& point) const noexcept {
-        return Squared(point.x - viewer_.x) + Squared(point.y - viewer_.y) <
-               Squared(options_.distance);
+        return math::Square(point.x - viewer_.x) + math::Square(point.y - viewer_.y) <
+               math::Square(options_.distance);
     }
 
     Color AreaColor(uint8 area) const noexcept {
@@ -179,14 +175,14 @@ private:
 
     Result<void> DrawTile(NavTileCoord tile) noexcept {
         const double distanceSquared = DistanceSquaredTo(tile);
-        const bool drawsLines = distanceSquared <= Squared(options_.distance);
-        const bool drawsLinks = distanceSquared <= Squared(LinkReach());
+        const bool drawsLines = distanceSquared <= math::Square(options_.distance);
+        const bool drawsLinks = distanceSquared <= math::Square(LinkReach());
         const bool isRebuilding = rebuilding_.Contains(tile);
         const uint64* buildTime =
             options_.buildTimes ? state_.tileBuildNanoseconds.Find(TileKeyOf(tile)) : nullptr;
-        const bool fills =
-            (options_.polygons || isRebuilding || buildTime != nullptr) &&
-            (options_.fillDistance == 0.0 || distanceSquared <= Squared(options_.fillDistance));
+        const bool fills = (options_.polygons || isRebuilding || buildTime != nullptr) &&
+                           (options_.fillDistance == 0.0 ||
+                            distanceSquared <= math::Square(options_.fillDistance));
         NavDebugGeometryOptions parts;
         parts.triangles = fills || (drawsLines && options_.triangleEdges);
         parts.polyEdges = drawsLines && options_.polygonEdges;
@@ -290,7 +286,7 @@ private:
 
         for (const uint64 key : state_.unloadedTiles) {
             const NavTileCoord tile = TileOfKey(key);
-            if (DistanceSquaredTo(tile) <= Squared(options_.distance)) {
+            if (DistanceSquaredTo(tile) <= math::Square(options_.distance)) {
                 OutlineTile(tile, (lowest + highest) / 2.0, UnloadedTileColor);
             }
         }
@@ -336,7 +332,7 @@ private:
         for (int i = 1; i <= LinkArcSegments; ++i) {
             const double along = static_cast<double>(i) / LinkArcSegments;
             Vec3d point = start + span * along;
-            point.z += height * (1.0 - Squared(along * 2.0 - 1.0));
+            point.z += height * (1.0 - math::Square(along * 2.0 - 1.0));
             point.z += i < LinkArcSegments ? shift : 0.0;
             Line(previous, point, color, LinkThickness);
             previous = point;

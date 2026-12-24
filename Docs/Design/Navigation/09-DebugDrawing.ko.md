@@ -24,9 +24,9 @@ NV8이다. 지은 navmesh와 링크를 World에 겹쳐 그린다. 선행이던 �
 | ND75 | 그릴 자료 | 매 프레임 거리 안의 tile에서 바로 꺼낸다. 캐시하지 않는다 | 이웃 tile이 붙거나 떨어지면 자기 tile이 그대로여도 경계 변과 링크 상태가 바뀐다. 거리로 걸러 양이 적고, 꺼져 있으면 비용이 없다 |
 | ND76 | 면의 거리 | 면도 거리로 거른다. `navigation.draw_fill_distance` 기본 20,000 cm, 0이면 모두 | 디버그 삼각형은 batcher 하나에 262,144개까지다. 2 km 바닥은 tile이 43,264개라 모두 그리면 넘을 수 있다 |
 | ND77 | 그릴 agent | `navigation.draw_agent`다. 기본 0번, −1이면 모두 | UE `bEnableDrawing`도 navmesh마다 고른다. 겹친 면은 읽기 어렵다 |
+| ND78 | 글자 | NV8c로 나눈다 | World 글자 `DrawDebugString`([엔진 런타임 45장](../EngineRuntime/45-DebugText.ko.md))이 먼저다. 임시 표시를 만들지 않는다 |
 | ND79 | 다시 짓는 tile | 기다리는 tile, 짓는 tile, 막 붙은 tile을 모두 붉게 | UE는 막 붙은 tile만 0.2초 표시하고 에디터 빌드에만 있다. 밀린 양과 자리도 보여야 갱신이 늦는 까닭을 안다 |
 | ND80 | 입력 형상의 캐시 | 모은 형상을 색인이 바뀔 때까지 쥔다(ND75의 예외) | 모으기는 충돌 형상을 삼각형으로 푸는 일이라 tile에서 꺼내기보다 비싸다. 바뀜은 색인의 판 하나로 안다 |
-| ND78 | 글자 | NV8c로 나눈다 | World 글자 `DrawDebugString`이 아직 없다(렌더러 39.5d절). 임시 표시를 만들지 않는다 |
 
 ## 9.3 World 접점(NV8a)
 
@@ -111,7 +111,7 @@ public:
 
 **면의 색.** 다시 짓는 tile, 금지된 다각형, 지은 시간, area의 차례로 먼저 맞는 색을 쓴다(UE `GetTilesDebugGeometry`와 같다). 다시 짓는 tile과 지은 시간은 `draw_polygons`가 꺼져 있어도 그린다. 금지된 다각형은 `draw_polygons`를 따른다.
 
-**다시 짓는 tile(ND79).** 대기열에 있거나, worker가 짓고 있거나, 붙은 지 `draw_rebuilt_time_ms`가 지나지 않은 좌표다. 시간은 Tick의 배율 없는 시간으로 잰다. 표시가 켜져 있을 때만 적는다. 전체 빌드는 적지 않고, 적어 둔 것을 비운다. 아직 다각형이 없는 좌표는 그릴 면이 없다.
+**다시 짓는 tile(ND79).** 대기열에 있거나, worker가 짓고 있거나, 붙은 지 `draw_rebuilt_time_ms`가 지나지 않은 좌표다. 시간은 Tick의 배율 없는 시간으로 잰다. World가 멈추면 이 시간도 멈춘다. 표시가 켜져 있을 때만 적는다. 전체 빌드는 적지 않고, 적어 둔 것을 비운다. 아직 다각형이 없는 좌표는 그릴 면이 없다.
 
 **금지.** 꺼낸 삼각형과 링크에 `passable`을 더한다. 기본 filter의 규칙 그대로다(flag의 include·exclude, 이동·진입 비용). 닫힌 smart link는 Null area라 검게 나온다.
 
@@ -161,3 +161,5 @@ public:
 70. 금지된 다각형은 exclude flag만이 아니라 기본 filter 전체로 가린다. 비용으로 막힌 area도 검게 나온다.
 71. 색인은 요소 상자를 그린다. UE는 octree node 상자를 그리고 요소 상자는 따로 켠다.
 72. `navigation.draw_polygon_edges`만 켜면 이어진 변만 나온다. UE `GetTilePolyEdges`는 그때 경계 변도 같은 색으로 내고, tile 안의 변을 두 번 낸다.
+73. World가 멈추면 막 붙은 tile이 다시 움직일 때까지 붉다. UE는 실제 시간으로 잰다.
+74. 입력 형상은 색인이 바뀔 때마다 다시 모은다. 움직이는 장애물이 있으면 매 프레임이다(ND80).

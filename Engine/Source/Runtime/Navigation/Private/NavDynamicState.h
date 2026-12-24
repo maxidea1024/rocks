@@ -158,7 +158,7 @@ struct NavDynamicState {
     // NextInvokersUpdateTime).
     double worldTime = 0.0;
     double nextInvokerUpdate = 0.0;
-    // 멈춤과 시간 배율을 따르지 않는 시간이다(디버그 표시).
+    // 시간 배율을 따르지 않는 시간이다(디버그 표시). World가 멈추면 Tick이 없어 함께 멈춘다.
     double displayTime = 0.0;
     // 디버그 표시가 모아 둔 입력 형상이다(9.6절 ND80).
     NavDebugCollection debugCollection;
