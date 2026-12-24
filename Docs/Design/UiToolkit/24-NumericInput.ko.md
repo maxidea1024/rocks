@@ -77,7 +77,7 @@
 - **값**은 Optional이다. 있고 스핀이면 스핀이 보이고 상자는 접힌다. 없거나 스핀이 아니면 상자가 보인다. 미정이면 상자 글자는 미정 문자열(기본 "---", UE `DefaultUndeterminedString`)이다(UE `Tick`·`OnGetValueForTextBox`). 상자가 초점을 가진 동안에는 글자를 바꾸지 않는다(치는 중).
 - **상자 경로**(UE `OnTextChanged`·`OnTextCommitted`·`SendChangesFromText`): 글자가 바뀌면 읽히는 값으로 `OnValueChanged`, 확정이면 `OnValueCommitted`(Enter·FocusLost). 미정이고 `OnUndeterminedValueCommitted`가 있으면 그것을 부른다(글자 그대로). 그 delegate는 처리했는지를 돌려주고, 거짓이면 읽어 값으로 확정한다(Widget 층은 구독이 없을 때 거짓 — 24.8절). 치는 동안은 따로인 `OnUndeterminedValueChanged`(글자 그대로, 처리했는지를 돌려줌)로 판단한다 — 묶이지 않았거나 거짓이면 미정이어도 `OnValueChanged`를 낸다(UE `OnTextChanged`는 확정용이 아니라 변경용 delegate로 판단한다). 읽기는 24.4절 `ParseNumberWithUnit`이고 값 범위로 자른다. 상자는 "NormalEditableTextBox" 스타일 편집 텍스트 상자다(UE는 `SEditableText` + 상자 스타일 `SBorder` — Rocks `EditableTextBox`가 같다).
 - **스핀 경로**: 범위·슬라이더 범위·Delta·자릿수·형식·단위·배수·감도·지수·휠·키마다 알림·최소 폭은 스핀으로 넘기고, 스핀 사건(`OnValueChanged`·`OnValueCommitted`·끌기 시작·끝)을 그대로 내보낸다. 스타일은 "NumericEntrySpinBox"다.
-- **레이블**: 호출자가 만든 요소를 바깥(기본 — 칸 왼쪽 별도 칸) 또는 안쪽(칸 위 왼쪽에 겹침, 세로 채움 — UE `LabelVAlign` 기본 Fill)에 둔다. 여백 기본 (3, 0)(UE `LabelPadding`). 만들기 도우미:
+- **레이블**: 호출자가 만든 요소를 바깥(기본 — 칸 왼쪽 별도 칸, 세로 가운데 — UE 기본은 Fill이라 글자가 위로 붙는다) 또는 안쪽(칸 위 왼쪽에 겹침, 세로 채움 — UE `LabelVAlign` 기본 Fill)에 둔다. 여백 기본 (3, 0)(UE `LabelPadding`). 만들기 도우미:
   - `MakeLabel(글자, 전경, 바탕)`: 둥근 바탕(RB(바탕, 3) — UE 꾸밈 `Common/TextBoxLabelBorder` png 대신 Rocks가 그린다) 위 글자, 여백 (1, 0, 6, 0), hit 투명(UE `BuildLabel`).
   - `MakeNarrowColorLabel(색)`: 폭 2 세로 막대(RB(색, 1), 칸 높이 — UE `NarrowDecorator` 2×16 SVG를 칸 높이로 늘린 것과 같다), hit 투명(UE `BuildNarrowColorLabel`).
 - **토글**(`DisplayToggle` — 체크 상자, 여백 (1, 0, 1, 0)): 끄면 스핀·상자를 비활성으로 만들고 `OnToggleChanged`를 부른다(UE `HandleToggleCheckBoxChanged`).

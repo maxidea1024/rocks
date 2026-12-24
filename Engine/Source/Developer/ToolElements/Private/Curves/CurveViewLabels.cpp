@@ -1,3 +1,4 @@
+#include "../Charts/PowerOfTen.h"
 #include "../Editing/LabelPool.h"
 #include "../Time/TimeTickLayout.h"
 #include "CurveCommandBinding.h"
@@ -22,7 +23,7 @@ namespace {
 constexpr double CurveValueGridDivisions = 5;
 // 축 글자와 선·가장자리 사이다.
 constexpr float CurveLabelGap = 3;
-// 칸의 값 글자 자릿수를 정하는 간격(값 범위의 비율)이다.
+// 칸의 값 글자 자릿수를 정하는 간격(값 범위의 비율 이하인 10의 거듭제곱)이다.
 constexpr double CurveLaneValueStep = 0.1;
 
 } // namespace
@@ -54,7 +55,7 @@ Result<void> CurveView::BuildLaneLabels() noexcept {
         auto shaped = AddLabel(scratch_.View(), ColorRef::Specified(track->source->Color()),
                                {CurveLabelGap, lane.min.y + CurveLabelGap}, {0, 0});
         const Optional<Interval<double>> values = track->source->ValueRange();
-        const double step = track->range.Size() * CurveLaneValueStep;
+        const double step = PowerOfTenAtMost(track->range.Size() * CurveLaneValueStep);
         if (shaped && values && values->Size() > CurveFlatRange) {
             shaped =
                 AddValueLabel(track->range.max, step, {right, lane.min.y + CurveLabelGap}, {1, 0});
@@ -86,10 +87,13 @@ Result<void> CurveView::RebuildLabels() noexcept {
     } else {
         auto step = BuildCurveGridLines(space_.Value(), static_cast<double>(size.y),
                                         size.y / CurveValueGridDivisions, valueLines_);
-        shaped = step ? Result<void>::Success() : Result<void>::Failure(step.Error());
+        shaped = step ? probe_->ShapeValue(*shaper_, "0", fontSize_)
+                      : Result<void>::Failure(step.Error());
+        // 글자는 선 위에 놓인다. 위쪽 끝에서 잘릴 글자는 내지 않는다.
+        const float height = shaped ? probe_->ComputeDesiredSize(1).y : 0;
         for (const CurveGridLine& line : valueLines_) {
-            if (shaped && line.major) {
-                const auto y = static_cast<float>(space_.ValueToPixel(line.value));
+            const auto y = static_cast<float>(space_.ValueToPixel(line.value));
+            if (shaped && line.major && y >= height) {
                 shaped = AddValueLabel(line.value, step.Value(), {CurveLabelGap, y}, {0, 1});
             }
         }

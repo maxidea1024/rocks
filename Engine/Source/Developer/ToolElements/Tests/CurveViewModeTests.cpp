@@ -9,6 +9,36 @@ namespace curve_view_mode_tests_file {
 
 using namespace curve_test_support;
 
+// 셰이핑한 글자를 "|"로 감싸 이어 적는다. 화면에 낸 눈금 글자를 본다.
+class LabelRecorder final : public TextShaper {
+public:
+    explicit LabelRecorder(Allocator& allocator) noexcept : texts(allocator), inner_(allocator) {
+    }
+
+    Result<void> ShapeStyled(TextLabel& label, StringView resolved,
+                             const FontStyle& style) noexcept override {
+        return inner_.ShapeStyled(label, resolved, style);
+    }
+
+    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        if (auto got = text.TryGetPersistentForm(view); !got) {
+            return got;
+        }
+
+        if (!texts.TryAppend("|") || !texts.TryAppend(view.source) || !texts.TryAppend("|")) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return inner_.Shape(label, text, size);
+    }
+
+    String texts;
+
+private:
+    RichTestShaper inner_;
+};
+
 TEST(ToolElements_CurveViewNormalizesEachCurve) {
     Bench bench;
     REQUIRE(bench.Make());
@@ -69,6 +99,33 @@ TEST(ToolElements_CurveViewStacksCurvesInLanes) {
     REQUIRE(bench.Paint());
     CHECK(
         Near(static_cast<double>(bench.view->CurveSpaceOf(bench.b).ToPixel(2, -0.5).y), 100, 1e-3));
+}
+
+TEST(ToolElements_CurveViewValueLabelsStayShortAndWhole) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    EditLog log;
+    TangentCurve curve(allocator);
+    LoggedSource source(allocator, curve, log);
+    REQUIRE(Bench::AddKey(source, 2, 0) && Bench::AddKey(source, 5, 1.0034051));
+    auto shaper = SharedPtr<LabelRecorder>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto view = SharedPtr<CurveView>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(view && view.Value()->Initialize({.fontSize = 8, .listener = &log}));
+    REQUIRE(view.Value()->AddCurve(source) && view.Value()->SetView({0, 10}, {-1, 1}));
+    app.SetRoot(view.Value());
+
+    // 값 1의 선은 맨 위(y 0)라 글자가 들어갈 자리가 없다. 0.5의 선은 y 50이다.
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(CurveViewport, {}), 1));
+    CHECK(shaper.Value()->texts.View().Contains("|0.500|"));
+    CHECK(!shaper.Value()->texts.View().Contains("|1.00|"));
+
+    // 칸의 값 범위는 범위에 맞는 자릿수까지만 낸다.
+    shaper.Value()->texts.Clear();
+    view.Value()->SetMode(CurveViewMode::Stacked);
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(CurveViewport, {}), 1));
+    CHECK(shaper.Value()->texts.View().Contains("|1.00|"));
+    CHECK(!shaper.Value()->texts.View().Contains("1.0034"));
 }
 
 TEST(ToolElements_CurveViewModeKeepsTheAbsoluteRange) {
