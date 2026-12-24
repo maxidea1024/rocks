@@ -37,6 +37,8 @@ namespace {
 constexpr Vec2 PaletteViewport{300, 500};
 // 긴 이름이 줄어드는 폭이다.
 constexpr Vec2 PaletteNarrow{90, 500};
+// 가장 짧은 이름도 줄어드는 폭이다.
+constexpr Vec2 PaletteTiny{50, 500};
 // 노드와 연결선이 없는 캔버스 점이다.
 constexpr Vec2 PaletteEmptyPoint{704, 496};
 
@@ -299,8 +301,8 @@ TEST(GraphView_PaletteClicks) {
     CHECK(bench.SelectedIs("Multiply"));
 }
 
-// 폭이 모자라 이름을 줄이면 설명이 없는 항목도 툴팁이 생기고, 넓어지면 없어진다. 툴팁의 첫 줄은
-// 온 이름이다.
+// 폭이 모자라 이름을 줄이면 설명이 없는 항목도 툴팁이 생기고, 넓어지면 없어진다. 줄어든 이름의
+// 툴팁은 첫 줄이 온 이름이다.
 TEST(GraphView_PaletteShortenedNameToolTip) {
     PaletteBench bench;
     REQUIRE(bench.ok);
@@ -313,12 +315,19 @@ TEST(GraphView_PaletteShortenedNameToolTip) {
     CHECK(!hasToolTip("Constant Clamp") && hasToolTip("Clamp"));
     REQUIRE(bench.Paint(PaletteNarrow));
     CHECK(hasToolTip("Constant Clamp") && hasToolTip("Clamp"));
-    const Optional<usize> narrow = bench.RowOf("Clamp");
-    REQUIRE(narrow);
-    auto tip = bench.palette->Tree()->ChildAt(*narrow)->MakeToolTip();
-    CHECK(tip && ShowsLabel(*tip.Value(), "Clamp\nLimits In to at most Max."));
-    auto plain = bench.palette->Tree()->ChildAt(*bench.RowOf("Constant Clamp"))->MakeToolTip();
-    CHECK(plain && ShowsLabel(*plain.Value(), "Constant Clamp"));
+    const auto shows = [&bench](StringView label, StringView text) noexcept {
+        const Optional<usize> row = bench.RowOf(label);
+        if (!row) {
+            return false;
+        }
+
+        auto tip = bench.palette->Tree()->ChildAt(*row)->MakeToolTip();
+        return tip && ShowsLabel(*tip.Value(), text);
+    };
+    CHECK(shows("Clamp", "Limits In to at most Max."));
+    CHECK(shows("Constant Clamp", "Constant Clamp"));
+    REQUIRE(bench.Paint(PaletteTiny));
+    CHECK(shows("Clamp", "Clamp\nLimits In to at most Max."));
     REQUIRE(bench.Paint());
     CHECK(!hasToolTip("Constant Clamp") && hasToolTip("Clamp"));
 }
@@ -540,14 +549,24 @@ TEST(GraphView_PaletteDropOnWire) {
     const Optional<Vec2> end =
         canvas.PinEndpoint(GraphPinRef{SampleAdd, env.pinA, PinDirection::Input});
     REQUIRE(start && end);
-    const Vec2 middle = editor::EvaluateWireCurve(editor::ComputeWireCurve(*start, *end), 0.5f);
-    REQUIRE(canvas.HitTestGraph(middle).kind == editor::GraphHitKind::Wire);
+    // 노드에 가리지 않은 연결선 위의 점이다.
+    constexpr int32 Samples = 32;
+    Optional<Vec2> onWire;
+    for (int32 step = 1; step < Samples && !onWire; ++step) {
+        const Vec2 at = editor::EvaluateWireCurve(editor::ComputeWireCurve(*start, *end),
+                                                  static_cast<float>(step) / Samples);
+        if (canvas.HitTestGraph(at).kind == editor::GraphHitKind::Wire) {
+            onWire = at;
+        }
+    }
+
+    REQUIRE(onWire);
     const auto drag = drop.Drag(TypedEntry("Add", env.typeAdd));
     REQUIRE(drag);
     const usize nodes = drop.NodeCount();
     const usize edges = drop.EdgeCount();
-    CHECK(canvas.OnDragOver(DropAt(middle, drag)) == ui::DragOverReply::Accept);
-    REQUIRE(canvas.OnDrop(DropAt(middle, drag)));
+    CHECK(canvas.OnDragOver(DropAt(*onWire, drag)) == ui::DragOverReply::Accept);
+    REQUIRE(canvas.OnDrop(DropAt(*onWire, drag)));
     CHECK(drop.NodeCount() == nodes + 1 && drop.EdgeCount() == edges);
     CHECK(drop.bench.app.GetFocus(0).Get() == &canvas);
 }
@@ -566,6 +585,12 @@ TEST(GraphView_CanvasMenuEntrySource) {
         uint32 asked = 0;
     } host;
     host.type = bench.env.typeParam;
+    // 호스트는 속성이 있는 종류만 채운다.
+    Array<uint8> first(bench.env.allocator);
+    REQUIRE(FillRecord(first, TestParamStruct,
+                                        TestParamVersion, 7));
+    bench.env.schema.newNodeStruct = TestParamStruct;
+    bench.env.schema.newNodeProperties = first.View();
     canvas.SetMenuEntrySource(GraphCanvas::MenuEntrySource::CreateLambda(
         [&host](const GraphMenuQuery& query, Array<GraphActionEntry>& entries) noexcept {
             ++host.asked;

@@ -318,8 +318,9 @@ TEST(GraphView_ReconnectCommandSets) {
         REQUIRE(empty.SetParent(&commands.generic));
         REQUIRE(commands.bindings.Register(empty));
         REQUIRE(canvas.SetCommands(&commands.generic, &empty, &commands.bindings));
-        // 빈 셋이면 명령 16개 모두 Warning이다.
-        CHECK(logs.Count(LogLevel::Warning, ReconnectMissingLog) == 16);
+        // 빈 셋이면 명령마다 Warning이다.
+        CHECK(logs.Count(LogLevel::Warning, ReconnectMissingLog) ==
+              editor::test::GraphEditorCommandCount);
         CHECK(canvas.GraphEditorCommands() != nullptr);
         CHECK(!edit.Key(input::Key::Delete, true));
         CHECK(edit.RerouteIntact());

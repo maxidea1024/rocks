@@ -18,6 +18,7 @@
 #include <Material/MaterialModule.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialSchema/MaterialPinType.h>
+#include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionsNodeEnums.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <TestSupport/Test.h>
@@ -129,7 +130,7 @@ struct LibraryBench {
         NodePropertyWriter writer(env.allocator, definition->propertiesSchema());
         const bool written =
             writer.WriteGuid("id", id) &&
-            (input == nullptr || writer.WriteInteger("inputType", static_cast<int64>(*input)));
+            (input == nullptr || writer.WriteEnum("inputType", *input));
         auto bytes = writer.Finish();
         GraphNode node(set->Registry().ObjectAllocator());
         node.id = id;
