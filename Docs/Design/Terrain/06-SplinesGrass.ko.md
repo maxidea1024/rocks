@@ -16,17 +16,19 @@
 
 ### 6.2 spline — Rocks 구조
 
-- **소유자.** UE 4·5와 같이 둘이다: region 없는 지형(한 레벨)은 `Terrain`·`TerrainRegion`의 splines component, World Partition 지형(CR22 뒤)은 `TerrainSplineActor`(대상 지형 GUID). 둘 다 같은 접근 interface `TerrainSplineOwner`(UE `ILandscapeSplineInterface`)로 다룬다. 셀 단위 메시 Actor `TerrainSplineMeshesActor`는 CR22·CM6 뒤 TN12b다.
-- `TerrainSplinesComponent`(`PrimitiveComponent` — 편집 표시만, 게임 렌더 없음): `points: ObjectRefArray<TerrainSplinePoint>`, `segments: ObjectRefArray<TerrainSplineSegment>`(하위 객체), 만든 메시 component 목록, 외부 메시 테이블.
-- `TerrainSplinePoint`·`TerrainSplineSegment`: UE 1·2의 필드 그대로(이름은 Rocks 규칙의 lower camel). 곡선 계산은 UE `FInterpCurveVector`에 대응하는 Core `InterpCurve<Vec3d>`(`Core/Math/InterpCurve.h` — `SplineComponent`가 쓰는 것과 같은 형 — `World/Spline/SplineComponent.h:112`)를 쓰고 따로 구현하지 않는다. 접선은 UE처럼 양끝 `tangentLen`과 제어점 회전에서 만든다(UE `ULandscapeSplineSegment::UpdateSplinePoints`).
-- **메시.** 제어점 메시는 `ControlPointMeshComponent`(정적 메시 하위), segment 메시는 `SplineMeshComponent`(카탈로그 CM6 — 아직 없음)다. CM6가 없는 동안 TN10은 래스터만 하고 메시 생성은 CM6 뒤 TN10b다.
-- **래스터.** `TerrainSplineRaster`(`TerrainTools`)가 UE 4의 식 그대로 spline layer 데이터(높이·alpha·마커·칠 weight)를 쓴다. 삼각형 래스터는 지형 격자 정점 중심 규칙(UE `FTriangleRasterizer` 픽셀 중심 규칙과 같게 — TN10 시험에서 UE 식과 표본 대조). uint16 변환은 UE처럼 잘라낸다.
-- **갱신.** 제어점·segment 변경 Transaction이 끝나면 영향 영역(옛 bounds ∪ 새 bounds)의 spline layer를 지우고 다시 그린 뒤 병합을 예약한다(UE `RequestSplineLayerUpdate` — `LandscapeEditLayers.cpp:6715`).
-- **텍스트 복사·붙이기·`EditorApplySpline`.** UE 7과 같다: 고른 점·segment를 텍스트로 클립보드에 두고 붙인다(TN10). `TerrainProxy::EditorApplySpline(splineComponent, …)`은 UE와 같은 인자로 `SplineComponent` 곡선을 spline layer가 아니라 고른 edit layer에 래스터한다(TN10).
+세부는 [8.12절](08-SplineTools.ko.md)이다. 여기는 뼈대만 적는다.
+
+- **소유자.** UE 4·5와 같이 둘이다: region 없는 지형(한 레벨)은 `Terrain`의 splines component, World Partition 지형은 `TerrainSplineActor`(대상 지형 GUID — TN12b). 셀 단위 메시 Actor `TerrainSplineMeshesActor`도 TN12b다.
+- **데이터.** `TerrainSplinesComponent`가 제어점(`TerrainSplinePoint`)과 segment(`TerrainSplineSegment`)를 하위 객체로 갖는다. 에디터에만 있다. 게임은 병합한 결과를 쓴다.
+- **곡선.** Core `InterpCurve<Vec3d>`를 쓴다(`SplineComponent`와 같은 타입). 접선은 UE처럼 양끝의 길이와 제어점의 회전에서 만든다.
+- **메시.** 점의 메시는 `ControlPointMeshComponent`, segment의 메시는 `SplineMeshComponent`(카탈로그 CM6)다. CM6 뒤 TN10b다.
+- **래스터.** `TerrainTools`가 6.1절 4의 식 그대로 spline layer의 데이터(높이, alpha, 마커, 칠 weight)를 쓴다.
+- **갱신.** spline을 고치면 에디터의 병합 처리기가 spline layer를 다시 계산하고, 달라진 component의 병합을 예약한다(UE `RequestSplineLayerUpdate` — `LandscapeEditLayers.cpp:6715`).
+- **텍스트 복사, 붙이기, `EditorApplySpline`.** 6.1절 7과 같다.
 
 ### 6.3 spline — 에디터
 
-8.6절(Splines 도구).
+[8.12절](08-SplineTools.ko.md)(Splines 도구).
 
 ### 6.4 칠 layer 감쇠 변조
 

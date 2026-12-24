@@ -97,15 +97,7 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 
 ### 8.6 Splines 도구
 
-`LE/Private/LandscapeEdModeSplineTools.cpp`의 조작을 그대로 옮긴다:
-
-- Ctrl+왼쪽 누름: 빈 곳이면 제어점 더하기(고른 점이 있으면 segment로 잇기), segment 위면 split, 다른 제어점 위면 잇기(:1181–1340).
-- 누르기·Shift 누르기: 점·segment 고르기·더하기(:1035–1063). Ctrl+A: 이어진 것 모두 고르기(:1167).
-- 키: F4 속성 창(:1077), R 자동 회전(:1086), F segment 뒤집기(:1111), T 접선 자동 뒤집기(:1121), End 땅에 붙이기(:1146), Delete 지우기, Alt+끌기 복제(:1676–1683).
-- Copy·Paste: 고른 점·segment를 텍스트로 복사·붙이기(UE `LE/Private/LandscapeSplineImportExport.cpp` — 6.2절).
-- 접선 끌기 핸들, gizmo로 점 옮기기(ST9c gizmo 필요).
-- Transaction 문구는 UE 문구에서 "Landscape"를 "Terrain"으로(예 "Add Terrain Spline Control Point").
-- 메뉴: 고른 spline을 다른 지형으로 옮기기, spline 메시를 Actor로 바꾸기(UE "Convert to Spline Mesh Actors" — CM6 뒤).
+지형 위에 곡선으로 길과 둑을 놓는다. 데이터, 래스터, 도구의 동작, 화면은 [8.12절](08-SplineTools.ko.md)이다. 고른 spline을 다른 레벨의 지형으로 옮기는 것은 TN12b, spline 메시와 그것을 Actor로 바꾸는 것은 TN10b다.
 
 ### 8.7 Region gizmo
 
