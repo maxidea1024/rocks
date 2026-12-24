@@ -103,7 +103,8 @@ TEST(GraphView_WireEditInsertRerouteRefused) {
 
 // 주석 상자 안을 지나는 연결선도 두 번 눌러 나누고 자를 수 있다. 주석 몸통은 빈 곳이다.
 TEST(GraphView_WireEditInsideComment) {
-    WireEditBench wire(Box2<float>({230, 8}, {430, 560}));
+    const Box2<float> comment({230, 8}, {430, 560});
+    WireEditBench wire(comment);
     REQUIRE(wire.ok);
     GraphCanvas& canvas = wire.Canvas();
     const usize nodes = wire.NodeCount();
@@ -114,7 +115,8 @@ TEST(GraphView_WireEditInsideComment) {
     REQUIRE(wire.UndoesToStart());
 
     const Vec2 below = wire.BelowData();
-    REQUIRE(canvas.HitTestGraph(below).kind == GraphHitKind::Comment);
+    REQUIRE(comment.ContainsStrictly(canvas.View().PanelToGraph(below)));
+    REQUIRE(canvas.HitTestGraph(below).kind == GraphHitKind::None);
     REQUIRE(wire.Key(input::Key::LeftAlt, true));
     REQUIRE(wire.Press(below));
     REQUIRE(wire.MoveTo({below.x, wire.WirePoint(wire.Flow(), 0.5f).y + 20}));

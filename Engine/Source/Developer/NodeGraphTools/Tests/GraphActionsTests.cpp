@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
+#include <NodeGraph/GraphConnectCheck.h>
 #include <NodeGraph/GraphValidation.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
@@ -146,7 +147,8 @@ public:
 
     // replaceFlowOutputs: 이미 이은 흐름 출력은 출력 쪽을 바꾼다(K2 exec식 — 끈 출력 핀 끼우기
     // 시험). convertAll: 모든 연결을 변환 노드 판정으로 낸다(자동 잇기가 받지 않는다). makeAll: 찬
-    // 입력 핀에도 바꾸기 없는 잇기를 낸다(간선 수 한도에 걸린다).
+    // 입력 핀에도 바꾸기 없는 잇기를 낸다(간선 수 한도에 걸린다). convertVectors: Vector 출력을
+    // 다른 타입의 입력에 Add 변환 노드로 잇는다.
     ConnectVerdict CanConnect(const GraphReadView& view,
                               const ConnectQuery& query) const noexcept override {
         if (convertAll) {
@@ -159,6 +161,14 @@ public:
         if (makeAll) {
             ConnectVerdict verdict;
             verdict.action = ConnectAction::Make;
+            return verdict;
+        }
+
+        if (convertVectors && query.fromPin != nullptr && query.toPin != nullptr &&
+            query.fromPin->type == TestVectorType && query.toPin->type == TestFloatType) {
+            ConnectVerdict verdict;
+            verdict.action = ConnectAction::MakeWithConversion;
+            verdict.conversionNodeType = addType;
             return verdict;
         }
 
@@ -186,6 +196,7 @@ public:
     bool replaceFlowOutputs = false;
     bool convertAll = false;
     bool makeAll = false;
+    bool convertVectors = false;
     PinTypeTable table{Span<const PinTypeInfo>(TestPinTypeInfos, TestPinTypeCount)};
 };
 
@@ -1101,6 +1112,24 @@ TEST(GraphActions_BuildInsertOnWire) {
     REQUIRE(front.Size() == 2u);
     CHECK(IsConnect(front.View()[1], ConstantA, menu.pinValue, front.View()[0].nodeData.id,
                     menu.pinX));
+
+    // 변환 노드로만 이어지는 출력도 맞지 않는 출력이다. 입력 핀이 차 있어도 같다.
+    menu.schema.convertVectors = true;
+    {
+        const ConnectEnd vector{PinRef{Id(50), menu.pinV}, PinDirection::Output};
+        const GraphNode pack = MakeNode(menu.env, Id(50), types.pack);
+        auto check = CheckConnection(doc.view, MainGraph, vector,
+                                     ConnectEnd{PinRef{AddNode, menu.pinA}, PinDirection::Input},
+                                     menu.env.allocator, &pack);
+        REQUIRE(check);
+        CHECK(check.Value().block == ConnectBlock::EdgeLimit);
+        CHECK(check.Value().verdict.action == ConnectAction::MakeWithConversion);
+    }
+
+    GraphCommandList converted(menu.env.allocator);
+    REQUIRE(BuildGraphActionCommands(doc.Query({0.0f, 0.0f}, ends), entry, ids, menu.env.allocator,
+                                     converted));
+    CHECK(converted.Size() == 2u);
 }
 
 // 여러 간선을 받는 입력 핀은 원래 간선을 먼저 끊고 잇는다. 찬 핀에 바꾸기 없는 잇기를 내는
@@ -1135,6 +1164,13 @@ TEST(GraphActions_BuildInsertOnWireDisconnects) {
                IsConnect(commands.View()[2], ConstantA, menu.pinValue, added, menu.pinA) &&
                IsConnect(commands.View()[3], added, menu.pinResult, target, pin);
     };
+    CHECK(disconnects(ManyNode, menu.pinIn));
+
+    // 핀이 가득 차 바꾸는 잇기가 되어도 다른 간선은 남는다.
+    REQUIRE(AddWireNode(menu, doc, Id(21), menu.constant,
+                        {MakeEdge(Id(21), menu.pinValue, ManyNode, menu.pinIn)}));
+    REQUIRE(AddWireNode(menu, doc, Id(22), menu.constant,
+                        {MakeEdge(Id(22), menu.pinValue, ManyNode, menu.pinIn)}));
     CHECK(disconnects(ManyNode, menu.pinIn));
     menu.schema.makeAll = true;
     CHECK(disconnects(AddNode, menu.pinA));

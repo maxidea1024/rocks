@@ -687,11 +687,16 @@ void GraphCanvas::DiscardConnect() noexcept {
     const bool had = !connectPins_.IsEmpty() || connectTarget_ || !connectMessages_.IsEmpty();
     connectPins_.Clear();
     connectTarget_.Reset();
-    markTarget_.Reset();
     connectChecks_.Clear();
     connectMessages_.Clear();
     connectTexts_.Clear();
     connectStale_ = false;
+    if (markTarget_) {
+        // 핀 표시의 판정 상자도 함께 사라지므로 핀 툴팁을 되돌린다.
+        markTarget_.Reset();
+        UpdatePinToolTip();
+    }
+
     if (!had) {
         return;
     }

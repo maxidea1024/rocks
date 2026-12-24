@@ -70,6 +70,9 @@ TEST(GraphView_PinMarkConnects) {
     CHECK(mark.HasEdge(made) && mark.EdgeCount() == 5);
     CHECK(mark.model->lastTitle.View() == "Create Pin Link");
     CHECK(mark.Unmarked(SampleParamA));
+    // 판정 상자가 사라졌으니 핀 툴팁이 돌아온다.
+    CHECK(mark.Canvas().ConnectFeedbackCount() == 0);
+    CHECK(mark.Canvas().HasToolTip());
     CHECK(mark.UndoesToStart());
 
     REQUIRE(mark.ShiftClick(target));
@@ -190,6 +193,10 @@ TEST(GraphView_PinMarkReadOnly) {
     mark.model->readOnly = true;
     REQUIRE(mark.ShiftClick(mark.In(SampleDefaults, mark.bench.env.pinB)));
     CHECK(mark.EdgeCount() == 4);
+    // 읽기 전용이 된 것을 호스트가 알리면 다음 배치에서 표시를 지운다.
+    mark.Canvas().SyncReadOnly();
+    REQUIRE(mark.bench.Paint());
+    CHECK(mark.Unmarked(SampleParamA));
 }
 
 // 표시한 핀에 닿은 연결선은 기다림 없이 강조된다. 마우스가 빈 곳에 있어도 남는다. 마우스를 올린
@@ -204,6 +211,9 @@ TEST(GraphView_PinMarkLook) {
     REQUIRE(plain > 0.0f);
     REQUIRE(mark.ShiftClick(mark.Out(SampleParamA, env.pinValue)));
     REQUIRE(mark.MoveTo(WireEmptyPoint));
+    // 지연(0.75초)보다 짧은 fade 시간만 흘러도 강조가 다 찬다.
+    mark.bench.clock.Advance(editor::GraphWireHoverFadePeriod);
+    REQUIRE(mark.bench.Paint());
     CHECK(mark.Thickness(mark.AToAdd()) > plain);
     CHECK(mark.Thickness(mark.BToDefaults()) <= other);
     REQUIRE(mark.Escape());

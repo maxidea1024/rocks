@@ -263,7 +263,6 @@ Result<ConnectCheck> CheckConnection(const GraphReadView& view, Guid graphId,
                              action == ConnectAction::MakeWithConversion;
     if (keepsInputs && toPin->maxEdges != UnlimitedEdges && toEdgeCount >= toPin->maxEdges) {
         check.block = ConnectBlock::EdgeLimit;
-        check.verdict = ConnectVerdict{};
     }
 
     return Result<ConnectCheck>::Success(check);

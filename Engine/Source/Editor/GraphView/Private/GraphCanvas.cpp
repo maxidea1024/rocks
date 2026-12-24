@@ -755,8 +755,14 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
         return MovePan(event);
     }
     case ui::PointerEventType::Up:
-        if (!panning_ || event.button != input::MouseButton::Right) {
+        if (!panning_) {
             break;
+        }
+
+        if (event.button != input::MouseButton::Right) {
+            // 확대에 쓴 버튼을 떼면 다시 보기 옮기기다. 왼쪽 몸짓에서 넘어왔으면 capture가 왼쪽
+            // 버튼의 것이라, 다시 청하지 않으면 여기서 풀린다.
+            return {.handled = true, .capture = true};
         }
 
         return EndPan(event);

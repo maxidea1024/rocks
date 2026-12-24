@@ -125,10 +125,35 @@ TEST(GraphView_DragZoomFromMarquee) {
     CHECK(zoom.OnlySelected() == SampleParamA);
     REQUIRE(zoom.MoveTo(to - Vec2{TwoSteps, 0}));
     CHECK(LevelsFromDefault(canvas) == -2);
-    REQUIRE(zoom.Release(to, MouseButton::Left));
-    REQUIRE(zoom.Release(to, MouseButton::Right));
+    // 왼쪽 버튼을 먼저 떼도 오른쪽 버튼으로 계속 보기를 옮긴다.
+    REQUIRE(zoom.Release(to - Vec2{TwoSteps, 0}, MouseButton::Left));
+    CHECK(canvas.Panning());
+    const Vec2 held = canvas.View().PanelToGraph({200, 200});
+    REQUIRE(zoom.MoveTo(to - Vec2{TwoSteps, 30}));
+    CHECK(LevelsFromDefault(canvas) == -2);
+    CHECK(Near(canvas.View().GraphToPanel(held), {200, 170}));
+    REQUIRE(zoom.Release(to - Vec2{TwoSteps, 30}, MouseButton::Right));
     CHECK(!canvas.Panning() && zoom.bench.menus == 0);
     CHECK(zoom.OnlySelected() == SampleParamA);
+}
+
+// 취소한 몸짓의 왼쪽 버튼을 아직 누르고 있어도 오른쪽 버튼으로 확대한다.
+TEST(GraphView_DragZoomAfterCancel) {
+    WireEditBench zoom;
+    REQUIRE(zoom.ok);
+    GraphCanvas& canvas = zoom.Canvas();
+    const Vec2 to{300, 200};
+    REQUIRE(zoom.Press({20, 20}));
+    REQUIRE(zoom.MoveTo(to));
+    REQUIRE(canvas.CancelInteraction());
+    REQUIRE(zoom.Press(to, MouseButton::Right));
+    CHECK(canvas.Panning());
+    REQUIRE(zoom.MoveTo(to - Vec2{TwoSteps, 0}));
+    CHECK(LevelsFromDefault(canvas) == -2);
+    REQUIRE(zoom.Release(to - Vec2{TwoSteps, 0}, MouseButton::Right));
+    REQUIRE(zoom.Release(to - Vec2{TwoSteps, 0}, MouseButton::Left));
+    CHECK(!canvas.Panning() && zoom.bench.menus == 0);
+    CHECK(canvas.Selection().IsEmpty());
 }
 
 // 노드를 끄는 중이면 옮기기를 확정하고(undo 하나) 넘어간다.

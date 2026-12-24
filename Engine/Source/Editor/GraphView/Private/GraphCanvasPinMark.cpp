@@ -40,8 +40,8 @@ void GraphCanvas::StartPinCopy(Vec2 local) noexcept {
 }
 
 void GraphCanvas::ClickMarkPin(const GraphPinRef& pin, Vec2 local) noexcept {
-    // 누른 동안 읽기 전용이 되었을 수 있다.
-    if (!WiresEditable()) {
+    // 누른 동안 읽기 전용이 되었거나 핀이 사라졌을 수 있다.
+    if (!WiresEditable() || FindPinSlot(pin).node == nullptr) {
         return;
     }
 

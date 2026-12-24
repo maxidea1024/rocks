@@ -449,7 +449,8 @@ bool ReplacesInputEdge(ConnectAction action) noexcept {
 }
 
 // 연결선의 한쪽 끝 end와 이을 새 노드 핀의 판정이다(핀 차례로 처음 맞는 것 — 없으면 비었다). 입력
-// 끝은 끼울 간선이 자리를 비우므로 간선 수 한도를 보지 않는다.
+// 끝은 끼울 간선이 자리를 비우므로 간선 수 한도를 보지 않는다. 변환 노드가 있어야 이어지는 핀은
+// 맞지 않는 핀이다.
 Result<Optional<ConnectCheck>> FindWireEndCheck(const GraphReadView& view, const Graph& graph,
                                                 const ConnectEnd& end, const GraphNode& node,
                                                 const PinList& pins, Allocator& scratch) noexcept {
@@ -465,9 +466,10 @@ Result<Optional<ConnectCheck>> FindWireEndCheck(const GraphReadView& view, const
             return Result<Optional<ConnectCheck>>::Failure(check.Error());
         }
 
-        const bool full =
-            end.direction == PinDirection::Input && check.Value().block == ConnectBlock::EdgeLimit;
-        if (full || GraphAutowireAccepts(end.direction, check.Value())) {
+        const bool freed = end.direction == PinDirection::Input &&
+                           check.Value().block == ConnectBlock::EdgeLimit &&
+                           check.Value().verdict.action != ConnectAction::MakeWithConversion;
+        if (freed || GraphAutowireAccepts(end.direction, check.Value())) {
             return Result<Optional<ConnectCheck>>::Success(check.Value());
         }
     }
@@ -567,9 +569,15 @@ Result<GraphWireInsert> InsertOnWire(const GraphReadView& view, const Graph& gra
     }
 
     // 입력 핀의 간선을 바꾸는 판정이면 잇기가 원래 간선을 뺀다. 간선에 따라 핀이 달라지는 노드가
-    // 끊긴 순간의 핀으로 판정받지 않는다.
+    // 끊긴 순간의 핀으로 판정받지 않는다. 바꾸는 잇기는 핀의 간선을 모두 빼므로, 다른 간선이 있으면
+    // 끼울 간선만 먼저 끊는다.
+    usize entering = 0;
+    for (const GraphEdge& edge : view.EdgesInto(graph, wire.toNode)) {
+        entering += edge.toPin == wire.toPin ? 1 : 0;
+    }
+
     Result<void> built = Result<void>::Success();
-    if (!ReplacesInputEdge(back.Value()->verdict.action)) {
+    if (entering != 1 || !ReplacesInputEdge(back.Value()->verdict.action)) {
         built = out.Disconnect(graph.id, wire);
     }
 

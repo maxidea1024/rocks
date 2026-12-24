@@ -1190,7 +1190,8 @@ bool GraphCanvas::YieldLeftGesture() noexcept {
         break;
     case LeftGesture::NodePress:
     case LeftGesture::CommentEdgePress:
-        // 아직 아무 일도 하지 않았다.
+    case LeftGesture::Ended:
+        // 아직 아무 일도 하지 않았거나 이미 끝났다.
         break;
     default:
         return false;
