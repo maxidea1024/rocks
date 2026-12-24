@@ -388,6 +388,39 @@ TEST(UiCore_DrawBufferKeepsScenePacketsContiguousPerPass) {
     renderer.ReleaseTexture(target);
 }
 
+// 먼저 쌓은 pass를 남기고 뒤에 쌓은 것만 버린다. 장면 packet도 버린 pass의 것만 부서진다.
+TEST(UiCore_DrawBufferDiscardsOnlyLaterPasses) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    UiDrawBuffer buffer(allocator);
+    const UiTextureId target = renderer.CreateRenderTarget(8, 8, UiTextureSampling::Image).Value();
+    DrawBatch content(allocator);
+    scenePacketsDestroyed = 0;
+    const auto addScene = [&]() noexcept {
+        auto pass = buffer.AddScenePass(target, 8, 8, {0, 0, 0, 1});
+        return pass && pass.Value().Post(ScenePacket{1}, &RecordScene);
+    };
+    // 창 하나를 닫아 두면 남길 수는 닫지 않은 pass부터 센다.
+    REQUIRE(addScene());
+    REQUIRE(buffer.AddWindow({.handle = {.index = 1, .generation = 1}}, 8, 8, {}, content));
+    REQUIRE(addScene());
+    REQUIRE(addScene());
+    REQUIRE(buffer.AddRetainedPass(target, 8, 8, {0, 0, 0, 0}, content));
+    REQUIRE(buffer.PendingPassCount() == 3);
+    buffer.DiscardPending(3);
+    CHECK(buffer.PendingPassCount() == 3);
+    buffer.DiscardPending(1);
+    CHECK(buffer.PendingPassCount() == 1);
+    CHECK(buffer.Passes().Size() == 2);
+    CHECK(buffer.Packets().Size() == 2);
+    CHECK(scenePacketsDestroyed == 1);
+    buffer.DiscardPending();
+    CHECK(buffer.Passes().Size() == 1);
+    CHECK(buffer.Packets().Size() == 1);
+    CHECK(scenePacketsDestroyed == 2);
+    renderer.ReleaseTexture(target);
+}
+
 TEST(UiCore_ScenePacketMovesAndDestroysOnce) {
     SystemAllocator allocator;
     scenePacketsDestroyed = 0;

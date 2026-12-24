@@ -25,6 +25,7 @@
 #include <StaticLightingCook/LevelLightingDataCook.h>
 #include <Tags/TagDictionary.h>
 #include <TextureTools/TextureCook.h>
+#include <UiAssetTools/RichTextStyleSheetCook.h>
 #include <UiAssetTools/WidgetAssetCook.h>
 
 // 제품 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1, RocksStrata 39장
@@ -82,6 +83,8 @@ struct ProductCookProcessors {
     // WidgetAsset(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 컴파일 검증 뒤
     // 기본 쓰기).
     WidgetAssetCookProcessor widgetAsset;
+    // 서식 텍스트 스타일 시트(UiToolkit 53.9.2절 7항 — 항목 검사 뒤 기본 쓰기).
+    RichTextStyleSheetCookProcessor richTextStyleSheet;
     // 레벨(LevelPackage 4.1절 — 등록이 처리기 표의 TypeRegistry를 건다).
     LevelCookProcessor level;
     // 프리팹(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37절 — 쿠킹 평탄화, 등록이 처리기 표의
