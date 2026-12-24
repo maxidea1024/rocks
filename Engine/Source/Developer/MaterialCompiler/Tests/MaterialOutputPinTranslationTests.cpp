@@ -63,6 +63,12 @@ bool IsVertexNormal(const MaterialTranslation& out) noexcept {
            ValueOf(out, normal->value).immediate[0] == ContextIndex("VertexNormal");
 }
 
+bool IsVertexTangent(const MaterialTranslation& out) noexcept {
+    const IrResult* tangent = FindEntry(out, IrEntry::Surface, "Tangent");
+    return tangent != nullptr && ValueOf(out, tangent->value).op == IrOp::Extern &&
+           ValueOf(out, tangent->value).immediate[0] == ContextIndex("VertexTangent");
+}
+
 uint32 ModelBit(rocks::ShadingModel model) noexcept {
     return 1u << static_cast<uint32>(model);
 }
@@ -430,6 +436,25 @@ TEST(MaterialOutputPins_NormalRules) {
     MaterialTranslation tangentOut(env.allocator);
     REQUIRE(TranslateOk(plain, Traits(), tangentOut));
     CHECK(!IsVertexNormal(tangentOut));
+}
+
+// Tangent: 연결이 없으면 world 공간에서도 핀 값 (1, 0, 0)이다. Normal과 달리 정점 기저 예외가
+// 없다(UE CompilePropertyEx — Material.cpp:7237·7245). tangent 공간이면 같은 값이 정점 tangent다.
+TEST(MaterialOutputPins_TangentRules) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTraitsDesc world = Traits();
+    world.tangentSpaceNormal = false;
+    GraphFixture fixture(env);
+    fixture.Connect(AddVarying(fixture, 0.5f), "Result", OutputNodeId, "Anisotropy");
+    MaterialTranslation worldOut(env.allocator);
+    REQUIRE(TranslateOk(fixture, world, worldOut));
+    CHECK(IsVertexNormal(worldOut));
+    REQUIRE(FindEntry(worldOut, IrEntry::Surface, "Tangent") != nullptr);
+    CHECK(!IsVertexTangent(worldOut));
+    MaterialTranslation tangentOut(env.allocator);
+    REQUIRE(TranslateOk(fixture, Traits(), tangentOut));
+    CHECK(IsVertexTangent(tangentOut));
 }
 
 // 인스턴스 덮어쓰기 traits(블렌드 모드)가 활성을 정한다: 부모 Opaque면 Opacity는 V5, 덮어쓴
