@@ -218,10 +218,11 @@ Result<void> AttributeTable::AttachFields(AttributeSetRecord& set) noexcept {
         AttributeNode& attribute = *node.Value();
         attribute.set = &set;
         attribute.name = name;
+        attribute.shape = ObjectFieldShape::Of(set.type, index);
         attribute.value = *value;
         attribute.base = value->baseValue;
         attribute.rule = AttributeStackRule::All;
-        if (NamePool* const names = registry.Names()) {
+        if (NamePool* const names = registry.Names(); names != nullptr && set.isScript) {
             const auto interned = names->TryIntern(name);
             if (!interned) {
                 return Result<void>::Failure(interned.Error());
@@ -248,6 +249,58 @@ Result<void> AttributeTable::AttachFields(AttributeSetRecord& set) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void AttributeTable::Refresh(AttributeSetRecord& set) noexcept {
+    if (!set.isScript) {
+        return;
+    }
+
+    ObjectRegistry& registry = component_.GetWorld().Objects();
+    auto type = registry.Types().Acquire(set.type.Id());
+    if (!type || type.Value().Revision() == set.type.Revision()) {
+        return;
+    }
+
+    const auto fieldOf = [](const TypeLease& owner, const Guid& id) noexcept {
+        const FieldSchema* found = nullptr;
+        for (const FieldSchema& field : owner.Schema().fields) {
+            found = field.id == id ? &field : found;
+        }
+
+        return found;
+    };
+    // 이름을 모두 넣은 뒤에 바꾼다. 넣지 못하면 다음에 다시 한다. 이름 pool은 묶음을 만들 때
+    // 보았다.
+    NamePool& names = *registry.Names();
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
+        const FieldSchema* const field =
+            node->set == &set ? fieldOf(type.Value(), node->key.field) : nullptr;
+        if (field != nullptr && !names.TryIntern(AttributeFieldName(*field))) {
+            return;
+        }
+    }
+
+    if (!set.attached.IsValid()) {
+        set.attached = Move(set.type);
+    }
+
+    set.type = Move(type.Value());
+    set.reportedScripts = 0;
+    set.reportedUnattached = false;
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
+        if (node->set != &set) {
+            continue;
+        }
+
+        if (const FieldSchema* const field = fieldOf(set.type, node->key.field)) {
+            node->name = AttributeFieldName(*field);
+            node->scriptName = names.TryIntern(node->name).Value();
+        } else {
+            // 없어진 수치도 로그에는 이름이 나온다. 붙어 있는 수치는 모두 이 클래스에 있었다.
+            node->name = AttributeFieldName(*fieldOf(set.attached, node->key.field));
+        }
+    }
 }
 
 void AttributeTable::ApplyInitial(const AttributeSetRecord& set,
@@ -533,8 +586,9 @@ Result<void> AttributeTable::WriteField(const AttributeNode& node,
     World& world = component_.GetWorld();
     ObjectRegistry& registry = world.Objects();
     ObjectFieldEdit edit(registry.ObjectAllocator());
+    // 다시 읽은 스크립트에서 필드가 다른 형식이 되었으면 쓰지 않는다.
     if (auto opened = edit.Open(registry, world.Access(), node.set->object, node.set->type.Id(),
-                                node.key.field);
+                                node.key.field, &node.shape);
         !opened) {
         return opened;
     }

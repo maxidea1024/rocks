@@ -6,7 +6,7 @@ namespace rocks {
 
 // 수치 하나의 값이다(UE FGameplayAttributeData — Docs/Design/Abilities 2.1절). AttributeSet의
 // 필드로 둔다. 읽기만 한다. 바꾸는 것은 AbilitySystemComponent다. 필드는 그 사본이라 거기에 쓴 것은
-// 다음에 셀 때 Error 뒤 사라진다.
+// 그 수치가 다음에 바뀔 때 Error 뒤 사라진다. 그때까지는 틀린 값이 보인다.
 //
 // 사용 예:
 //   ROCKS_PROPERTY(Edit, Category = "Health") AttributeValue health{100.0f, 100.0f};

@@ -253,6 +253,54 @@ class LateSet : AttributeSet {
         Launch(Tell());
     }
 }
+
+// 엔진 함수로 묶음을 붙이고 뗀다.
+class Giver : Actor {
+    var To: AbilitySystemComponent? = null;
+    var Steps: int32 = 0;
+
+    on Start() {
+        let abilities = To ?? return;
+        if (abilities.AddAttributeSet<WarriorSet>() != null) {
+            Steps = Steps + 1;
+        }
+
+        if (abilities.RemoveAttributeSet<WarriorSet>()) {
+            Steps = Steps + 10;
+        }
+
+        if (abilities.AddAttributeSet<QuietSet>() != null) {
+            Steps = Steps + 100;
+        }
+    }
+}
+
+// 바뀌면 다음 단계에 스스로를 뗀다.
+class LeavingSet : AttributeSet {
+    var Last: AttributeValue = AttributeValue(BaseValue: 1.0);
+    var To: Counter? = null;
+
+    async fn Leave() {
+        await NextTick();
+        let abilities = AbilitySystem() ?? return;
+        if (abilities.RemoveAttributeSet<LeavingSet>()) {
+            To?.Add();
+        }
+    }
+
+    override fn ReceiveCurrentChanged(_: AttributeRef, _: float32, _: float32) {
+        Launch(Leave());
+    }
+}
+
+class RulelessSet : AttributeSet {
+    var Speed: AttributeValue = AttributeValue(BaseValue: 100.0);
+
+    override fn ReceiveStackRule(_: AttributeRef): AttributeStackRule {
+        Assert(Speed.BaseValue < 0.0, "there is no rule");
+        return AttributeStackRule.MostNegativeAndAllPositive;
+    }
+}
 )spark";
 
 constexpr StringView Names[] = {"WarriorSet",
@@ -290,7 +338,15 @@ constexpr StringView Names[] = {"WarriorSet",
                                 "Counter.Count",
                                 "LateSet",
                                 "LateSet.Late",
-                                "LateSet.To"};
+                                "LateSet.To",
+                                "Giver",
+                                "Giver.To",
+                                "Giver.Steps",
+                                "LeavingSet",
+                                "LeavingSet.Last",
+                                "LeavingSet.To",
+                                "RulelessSet",
+                                "RulelessSet.Speed"};
 
 constexpr NamedProgram Program{Text, Names};
 
@@ -587,6 +643,32 @@ TEST(AttributeSetScript_AnUnansweredExecutionIsRefused) {
     }
 }
 
+// 함수마다 한 번 알린다.
+TEST(AttributeSetScript_ReportsEveryFunction) {
+    ScriptSetScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle set = scene.Add("BrokenSet");
+    AbilityLogs logs;
+    scene.SetInt(set, "BrokenSet.BaseFault", Error);
+    scene.SetInt(set, "BrokenSet.CurrentFault", Error);
+    REQUIRE(scene.SetBase("BrokenSet.Base", 20.0f));
+    CHECK(scene.Is("BrokenSet.Base", 20.0f) && logs.Took(0, 2, "'ReceiveClampCurrent'"));
+    REQUIRE(scene.SetBase("BrokenSet.Base", 30.0f));
+    CHECK(logs.Took(0));
+}
+
+// 규칙을 정하지 못하면 모두 센다.
+TEST(AttributeSetScript_AnUnansweredRuleCountsEverything) {
+    ScriptSetScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    (void)scene.Add("RulelessSet");
+    CHECK(logs.Took(1, 1, "every modifier counts"));
+    scene.Contribute("RulelessSet.Speed", -10.0f);
+    scene.Contribute("RulelessSet.Speed", -20.0f);
+    CHECK(scene.world.Current(scene.component, scene.Key("RulelessSet.Speed")) == 70.0f);
+}
+
 // --- hook 안에서 부르기 ---
 
 TEST(AttributeSetScript_ChangesOthersInsideAHook) {
@@ -644,6 +726,32 @@ TEST(AttributeSetScript_WrittenFieldsAreReplaced) {
 }
 
 // --- 수명 ---
+
+// 스크립트가 부른 엔진 함수가 Sparks 묶음을 만들고 없앤다.
+TEST(AttributeSetScript_ScriptsAddAndRemoveSets) {
+    ScriptSetScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    const ObjectHandle giver = scene.SpawnScript("Giver");
+    scene.SetObject(giver, "Giver.To", scene.component);
+    REQUIRE(scene.world.Frame() && scene.world.Frame());
+    CHECK(scene.IntIs(giver, "Giver.Steps", 111) && scene.Is("QuietSet.Calm", 7.0f));
+    CHECK(scene.Abilities().FindAttributeSet(scene.program.ClassId("WarriorSet")).IsNull());
+    CHECK(logs.Took(0));
+}
+
+TEST(AttributeSetScript_MayRemoveItself) {
+    ScriptSetScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    const ObjectHandle counter = scene.SpawnScript("Counter");
+    const ObjectHandle set = scene.Add("LeavingSet");
+    scene.SetObject(set, "LeavingSet.To", counter);
+    REQUIRE(scene.SetBase("LeavingSet.Last", 2.0f));
+    REQUIRE(scene.world.Frame() && scene.world.Frame());
+    CHECK(scene.Abilities().FindAttributeSet(scene.program.ClassId("LeavingSet")).IsNull());
+    CHECK(!scene.world.world->Resolve<AttributeSet>(set).IsOk() && logs.Took(0));
+}
 
 // 떼면 기다리던 실행이 취소된다.
 TEST(AttributeSetScript_RemovingCancelsWhatWaits) {
@@ -717,6 +825,75 @@ TEST(AttributeSetScript_SurvivesAReload) {
     (void)scene.Add("GrowingSet");
     CHECK(scene.world.Current(scene.component, fresh) == 3.0f);
     CHECK(!scene.Abilities().Attribute(scene.Key("GrowingSet.Gone")).HasValue());
+}
+
+// 이름만 바뀐 수치는 새 이름으로 찾는다. 더한 수치는 붙이기 전이라고 한 번 알린다.
+TEST(AttributeSetScript_FollowsARenameAcrossAReload) {
+    static constexpr StringView Before =
+        R"spark(class RenamedSet : AttributeSet {
+    var Rage: AttributeValue = AttributeValue(BaseValue: 1.0);
+}
+)spark";
+    static constexpr StringView After =
+        R"spark(class RenamedSet : AttributeSet {
+    var Fury: AttributeValue = AttributeValue(BaseValue: 1.0);
+    var Fresh: AttributeValue = AttributeValue(BaseValue: 3.0);
+
+    override fn ReceiveClampBase(attribute: AttributeRef, value: float32): Result<float32> {
+        if (IsAttribute(attribute, "Fresh")) {
+            return 0.0;
+        }
+
+        if (IsAttribute(attribute, "Fury")) {
+            return Math.Clamp(value, 0.0, 10.0);
+        }
+
+        return value;
+    }
+}
+)spark";
+    // 같은 자리의 이름이 같은 필드다.
+    static constexpr StringView BeforeNames[] = {"RenamedSet", "RenamedSet.Rage"};
+    static constexpr StringView AfterNames[] = {"RenamedSet", "RenamedSet.Fury",
+                                                "RenamedSet.Fresh"};
+    ScriptSetScene scene(NamedProgram{Before, BeforeNames});
+    REQUIRE(scene.ready);
+    (void)scene.Add("RenamedSet");
+    REQUIRE(scene.SetBase("RenamedSet.Rage", 40.0f));
+    REQUIRE(scene.Reload(NamedProgram{After, AfterNames}) && scene.world.Frame());
+    AbilityLogs logs;
+    REQUIRE(scene.SetBase("RenamedSet.Rage", 50.0f));
+    CHECK(scene.Is("RenamedSet.Rage", 10.0f));
+    CHECK(logs.Took(0, 1, "RenamedSet.Fresh was added while the set was attached"));
+    REQUIRE(scene.SetBase("RenamedSet.Rage", 5.0f));
+    CHECK(scene.Is("RenamedSet.Rage", 5.0f) && logs.Took(0));
+}
+
+// 수치였던 필드가 다른 형식이 되면 그 자리에 쓰지 않는다.
+TEST(AttributeSetScript_KeepsOffAFieldOfAnotherType) {
+    static constexpr StringView Before =
+        R"spark(class ShiftingSet : AttributeSet {
+    var Kept: AttributeValue = AttributeValue(BaseValue: 1.0);
+    var Moved: AttributeValue = AttributeValue(BaseValue: 2.0);
+}
+)spark";
+    static constexpr StringView After =
+        R"spark(class ShiftingSet : AttributeSet {
+    var Kept: AttributeValue = AttributeValue(BaseValue: 1.0);
+    var Moved: int32 = 5;
+}
+)spark";
+    static constexpr StringView ShiftingNames[] = {"ShiftingSet", "ShiftingSet.Kept",
+                                                   "ShiftingSet.Moved"};
+    ScriptSetScene scene(NamedProgram{Before, ShiftingNames});
+    REQUIRE(scene.ready);
+    const ObjectHandle set = scene.Add("ShiftingSet");
+    REQUIRE(scene.Reload(NamedProgram{After, ShiftingNames}) && scene.world.Frame());
+    AbilityLogs logs;
+    CHECK(!scene.SetBase("ShiftingSet.Moved", 9.0f) && logs.Took(1, 0, "Could not write"));
+    CHECK(scene.Is("ShiftingSet.Moved", 2.0f) && scene.IntIs(set, "ShiftingSet.Moved", 5));
+    REQUIRE(scene.SetBase("ShiftingSet.Kept", 4.0f));
+    CHECK(scene.Is("ShiftingSet.Kept", 4.0f) && logs.Took(0));
 }
 
 // 메모리가 모자라면 붙은 것이 없다.

@@ -50,33 +50,40 @@ AttributeScriptExecution ExecutionOf(const AttributeSetRecord& record,
 
 } // namespace
 
-bool AttributeScript::Overrides(const AttributeSet& set, const AttributeSetRecord* record,
+bool AttributeScript::Overrides(const AttributeSet& set, AttributeSetRecord* record,
                                 AttributeScriptFunction function) noexcept {
     // Sparks 클래스의 묶음을 만들 때 함수를 모두 찾아 두었다.
-    return record != nullptr && record->isScript &&
-           QueryScriptOverride(
-               set, record->table->Owner().WorldState()->attributeFunctions.Value().Id(function)) ==
-               ScriptOverrideCheck::Overridden;
+    const bool overrides =
+        record != nullptr && record->isScript &&
+        QueryScriptOverride(set, record->table->Owner().WorldState()->attributeFunctions.Value().Id(
+                                     function)) == ScriptOverrideCheck::Overridden;
+    if (overrides) {
+        record->table->Refresh(*record);
+    }
+
+    return overrides;
 }
 
 // --- 묻기 ---
 
-void AttributeScript::ReportAnswer(AttributeSetRecord& record, StringView function, ErrorCode error,
-                                   StringView consequence) noexcept {
-    if (record.reportedScript) {
+void AttributeScript::ReportAnswer(AttributeSetRecord& record, AttributeScriptFunction function,
+                                   ErrorCode error, StringView consequence) noexcept {
+    const uint32 bit = 1u << static_cast<uint32>(function);
+    if ((record.reportedScripts & bit) != 0) {
         return;
     }
 
-    record.reportedScript = true;
+    record.reportedScripts |= bit;
     Log::Warning(LogAbilities,
                  "'{Function}' of attribute set {Set} did not answer ({Error}); {Consequence}. "
-                 "More failures of this set are not reported",
-                 function, record.type.Name(), ErrorCodeName(error), consequence);
+                 "More failures of it are not reported",
+                 AttributeScriptFunctions::Name(function), record.type.Name(), ErrorCodeName(error),
+                 consequence);
 }
 
 template <class T>
-Optional<T> AttributeScript::ReadAnswer(AttributeSetRecord& record, StringView function,
-                                        StringView consequence,
+Optional<T> AttributeScript::ReadAnswer(AttributeSetRecord& record,
+                                        AttributeScriptFunction function, StringView consequence,
                                         const ScriptCallOutcome<Result<T>>& outcome) noexcept {
     const ErrorCode error = outcome.called ? outcome.value.Value().Error() : outcome.reason;
     if (error != ErrorCode::None) {
@@ -98,9 +105,9 @@ float AttributeScript::Clamp(const AttributeSet& set, AttributeSetRecord* record
     const AttributeRef ref = RefOf(*record, attribute);
     const Optional<float> clamped =
         function == Receiver::ClampBase
-            ? ReadAnswer(*record, "ReceiveClampBase", Consequence,
+            ? ReadAnswer(*record, function, Consequence,
                          GeneratedSet::RocksScriptCall_ReceiveClampBase(set, ref, value))
-            : ReadAnswer(*record, "ReceiveClampCurrent", Consequence,
+            : ReadAnswer(*record, function, Consequence,
                          GeneratedSet::RocksScriptCall_ReceiveClampCurrent(set, ref, value));
     return clamped.ValueOr(value);
 }
@@ -115,7 +122,7 @@ bool AttributeScript::CanExecute(AttributeSet& set, AttributeSetRecord* record,
 
     constexpr StringView Consequence("the change is refused");
     const AttributeScriptExecution shown = ExecutionOf(*record, execution);
-    if (asks && !ReadAnswer(*record, "ReceiveCanExecute", Consequence,
+    if (asks && !ReadAnswer(*record, Receiver::CanExecute, Consequence,
                             GeneratedSet::RocksScriptCall_ReceiveCanExecute(set, shown))
                      .ValueOr(false)) {
         return false;
@@ -126,7 +133,7 @@ bool AttributeScript::CanExecute(AttributeSet& set, AttributeSetRecord* record,
     }
 
     const Optional<float> magnitude =
-        ReadAnswer(*record, "ReceiveExecutionMagnitude", Consequence,
+        ReadAnswer(*record, Receiver::ExecutionMagnitude, Consequence,
                    GeneratedSet::RocksScriptCall_ReceiveExecutionMagnitude(set, shown));
     if (magnitude.HasValue()) {
         execution.magnitude = magnitude.Value();
@@ -144,7 +151,7 @@ AttributeStackRule AttributeScript::StackRule(const AttributeSet& set, Attribute
     const auto outcome =
         GeneratedSet::RocksScriptCall_ReceiveStackRule(set, RefOf(*record, attribute));
     if (!outcome.called) {
-        ReportAnswer(*record, "ReceiveStackRule", outcome.reason, "every modifier counts");
+        ReportAnswer(*record, Receiver::StackRule, outcome.reason, "every modifier counts");
         return AttributeStackRule::All;
     }
 
@@ -179,14 +186,25 @@ void AttributeScript::TellExecuted(AttributeSet& set, AttributeSetRecord* record
 
 // --- 이름 ---
 
-const AttributeNode* AttributeScript::Find(const AttributeSetRecord* record, StringView function,
+const AttributeNode* AttributeScript::Find(AttributeSetRecord* record, StringView function,
                                            StringView name) noexcept {
-    const AttributeNode* const node =
-        record != nullptr ? record->table->Find(AttributeKey::Find(record->type.Schema(), name))
-                          : nullptr;
-    if (node == nullptr) {
-        AbilityScriptCall{"AttributeSet", function}.Warn(record != nullptr ? ErrorCode::NotFound
-                                                                           : ErrorCode::NotReady);
+    constexpr StringView Type("AttributeSet");
+    if (record == nullptr) {
+        AbilityScriptCall{Type, function}.Warn(ErrorCode::NotReady);
+        return nullptr;
+    }
+
+    record->table->Refresh(*record);
+    const AttributeKey key = AttributeKey::Find(record->type.Schema(), name);
+    const AttributeNode* const node = record->table->Find(key);
+    if (node == nullptr && !key.IsValid()) {
+        AbilityScriptCall{Type, function}.Warn(ErrorCode::NotFound);
+    } else if (node == nullptr && !record->reportedUnattached) {
+        record->reportedUnattached = true;
+        Log::Warning(LogAbilities,
+                     "Attribute {Set}.{Attribute} was added while the set was attached; it has no "
+                     "value until the set is attached again",
+                     record->type.Name(), name);
     }
 
     return node;

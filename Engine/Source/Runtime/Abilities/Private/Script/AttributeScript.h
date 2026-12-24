@@ -45,19 +45,20 @@ struct AttributeScript {
                                         const AttributeKey& attribute) noexcept;
 
     // 스크립트의 function이 이름으로 가리킨 묶음의 수치다. 없으면 Warning을 남기고 null이다.
-    static const AttributeNode* Find(const AttributeSetRecord* record, StringView function,
+    static const AttributeNode* Find(AttributeSetRecord* record, StringView function,
                                      StringView name) noexcept;
     static AttributeRef RefTo(const AttributeNode& node) noexcept;
 
 private:
-    static bool Overrides(const AttributeSet& set, const AttributeSetRecord* record,
+    // 곧 부를 것이면 다시 읽은 클래스에 record를 맞춘다.
+    static bool Overrides(const AttributeSet& set, AttributeSetRecord* record,
                           AttributeScriptFunction function) noexcept;
-    // 답하지 못한 까닭과 그래서 어떻게 되는지를 묶음마다 한 번 남긴다.
-    static void ReportAnswer(AttributeSetRecord& record, StringView function, ErrorCode error,
-                             StringView consequence) noexcept;
+    // 답하지 못한 까닭과 그래서 어떻게 되는지를 묶음의 함수마다 한 번 남긴다.
+    static void ReportAnswer(AttributeSetRecord& record, AttributeScriptFunction function,
+                             ErrorCode error, StringView consequence) noexcept;
     // 부른 결과에서 답을 꺼낸다. 답이 없으면 알리고 비었다.
     template <class T>
-    static Optional<T> ReadAnswer(AttributeSetRecord& record, StringView function,
+    static Optional<T> ReadAnswer(AttributeSetRecord& record, AttributeScriptFunction function,
                                   StringView consequence,
                                   const ScriptCallOutcome<Result<T>>& outcome) noexcept;
 };

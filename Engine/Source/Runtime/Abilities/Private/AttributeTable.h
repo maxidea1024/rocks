@@ -58,6 +58,10 @@ public:
     // 컴포넌트가 World를 떠난다. 묶음과 수치를 모두 놓는다.
     void Close() noexcept;
 
+    // 스크립트를 다시 읽어 set의 클래스가 바뀌었으면 이름을 새 클래스에서 다시 읽는다. 같은 필드의
+    // 이름만 바뀐 수치는 새 이름으로 찾는다. 바뀐 것이 없으면 아무 일도 하지 않는다.
+    void Refresh(AttributeSetRecord& set) noexcept;
+
     // --- 값 ---
 
     // 값이 있는 수치다. 묶음이 없으면 null이다.

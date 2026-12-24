@@ -10,6 +10,7 @@
 #include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <Object/ObjectFieldShape.h>
 
 namespace rocks::detail {
 
@@ -53,6 +54,8 @@ struct AttributeNode {
     StringView name;
     // Sparks에 주는 AttributeRef의 이름이다. 이름 pool이 없는 World면 비었다.
     Name scriptName;
+    // 붙일 때의 필드 형식이다. 스크립트를 다시 읽으면 같은 필드의 형식이 바뀔 수 있다.
+    ObjectFieldShape shape{};
     // 묶음의 필드에도 적은 값이다.
     AttributeValue value{};
     // 다음에 셀 때 쓸 바탕값이다. 세고 나면 value.baseValue와 같다.
