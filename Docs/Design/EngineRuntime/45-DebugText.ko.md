@@ -14,7 +14,7 @@ UE 근거: `DrawDebugHelpers.cpp:743–778`(함수), `HUD.cpp:683–905`(목록�
 |---|---|---|
 | DT1 | 글자 목록(`DebugTextSubsystem`), `DrawDebugString`·`FlushDebugStrings`, 상한 CVar | World |
 | DT2a | 목록을 화면에 그리는 Element(`DebugTextLayer`) | UiWorld |
-| DT2b | 게임 화면 연결 | UiWorld |
+| DT2b | 게임 화면 연결(`ShowDebugTexts`), Sandbox 호스트 | UiWorld |
 | DT3 | 그릴 때마다 채우는 공급자와 화면 줄 | World |
 
 World는 글자와 자리만 안다. 글꼴, 투영, 화면은 UiWorld가 맡는다. 렌더러는 바뀌지 않는다. 편집 화면은 같은 Element를 Strata가 자기 viewport 위에 올려 쓴다.
@@ -67,7 +67,19 @@ DT2b는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT
 - 화면이 여러 개면 화면마다 Element를 하나 둔다. 시점(행렬과 화면 크기)은 Element마다 따로 넣는다.
 - 호스트는 화면마다 `DrawSources(view)`를 부르고 곧바로 그 화면의 Element에 목록, `SourceBatch()`, 시점을 넣는다. 다음 화면의 `DrawSources`가 `SourceBatch()`를 비우므로 Element는 받은 자리에서 자기 레이블로 옮기고 참조를 남기지 않는다. 모든 화면에 넣은 뒤 `NoteShown()`을 한 번 부른다.
 - 게임 화면의 연결은 UiWorld가 하고, 레벨 viewport의 연결은 Strata가 한다.
-- 호스트에 글꼴 서비스가 없으면 Warning을 한 번 남기고 그리지 않는다.
+
+#### 게임 화면의 연결(DT2b)
+
+`ui::ShowDebugTexts(world, viewport, shaper)` 함수 하나다. 게임 화면을 가진 호스트가 프레임마다 World Tick 뒤, `GameViewportUi::Record` 전에 한 번 부른다.
+
+- 시점은 `WorldWidgetSubsystem::SetPlayerView`로 정한 것을 그대로 쓴다. 호스트가 시점을 두 번 주지 않는다. 시점이 없는 플레이어의 화면은 비운다.
+- 플레이어마다 Element 하나를 `GameViewportUi`가 가진다(`EnsureDebugTextLayer`). 보일 글자가 처음 생길 때 만들고 플레이어 layer와 함께 지운다. 쌓는 차례는 −200으로, 월드 위젯 canvas(−100)보다 아래다.
+- 앞 절의 차례대로 플레이어마다 `DrawSources`를 부르고 바로 보인 뒤, 끝에 `NoteShown()`을 한 번 부른다.
+- 한 플레이어가 실패해도 나머지는 보이고 첫 오류를 돌려준다. 호스트는 실패가 이어지는 동안 Warning을 한 번 남긴다.
+- 글꼴 서비스가 없으면 보일 글자가 있을 때만 `NotReady`다. 글자는 보이지 않은 것으로 남는다.
+- World가 없거나 그 World에 두 Subsystem 가운데 하나가 없으면 화면을 비운다. World를 바꾸면 다음 호출이 앞 World의 글자를 바꾼다.
+- 공급자가 불리는 동안 플레이어를 빼면 번호가 바뀐다. 그 프레임에는 그 번호를 건너뛴다.
+- World Subsystem으로 만들지 않는다. 남길 상태가 없고, 화면은 호스트가 이미 쥐고 있다.
 
 ### 45.4 공급자(DT3)
 
@@ -127,3 +139,12 @@ DT2b는 UI의 UH6(플레이어 시점 `WorldWidgetPlayerView`) 뒤에 한다. DT
 - 등록한 차례로 부름, 두 번 더하기, 빼기, 부르는 동안의 더하기와 빼기, 멈춘 World.
 - view마다 새로 채움, view 없이 부르면 비우기만.
 - 글자와 줄의 값, 빈 줄, 유한하지 않은 자리는 빠짐, 합친 상한, 목록(DT1)과 섞이지 않음.
+
+### 45.10 시험(DT2b)
+
+- 플레이어마다 자기 시점과 화면 자리, 공급자에 주는 카메라, UI 배율.
+- 한 프레임짜리 글자가 모든 화면에 보인 뒤에 빠짐.
+- 쌓는 차례, 포인터를 받지 않음, 글자가 없으면 Element를 만들지 않음.
+- 시점이 없는 플레이어, World 없음, 글자가 없어진 화면은 비움.
+- 글꼴 서비스 없음, 셰이핑 실패, 어느 할당이 실패해도 다음에 되살아남.
+- 플레이어 빼기(부르는 동안에도).

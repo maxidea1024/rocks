@@ -3,93 +3,21 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Localization/Text.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Text/TextLabel.h>
-#include <UiFramework/Text/TextShaper.h>
 #include <UiWorld/DebugTextLayer.h>
 
-// 디버그 글자 Element 시험이다(Docs/Design/EngineRuntime 45.8절). 화면은 200×100 픽셀이고, 깊이
-// ViewDepth에서 월드 1 cm가 1 픽셀이 되는 투영을 쓴다. 그래서 (x, y, ViewDepth)는 화면의
-// (100 + x, 50 − y) 픽셀이다.
+#include "DebugTextTestSupport.h"
+
+// 디버그 글자 Element 시험이다(Docs/Design/EngineRuntime 45.8절).
 
 namespace rocks::ui::debug_text_layer_tests {
 
 namespace {
-
-constexpr float ViewWidth = 200.0f;
-constexpr float ViewHeight = 100.0f;
-constexpr double ViewDepth = 100.0;
-constexpr float LineSpacing = 4.0f;
-constexpr uint32 GlyphResource = 7;
-constexpr float NormalLineHeight = NormalFontSize + LineSpacing;
-
-// byte마다 글꼴 크기의 절반 폭인 시험 글꼴이다. 부른 수를 세고, 정한 글에서 실패한다.
-class LayerShaper final : public TextShaper {
-public:
-    explicit LayerShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> Shape(TextLabel& label, const Text& words, float size) noexcept override {
-        ++calls;
-        TextPersistentView view;
-        if (auto got = words.TryGetPersistentForm(view); !got) {
-            return got;
-        }
-
-        if (view.source == refused) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
-        const float advance = size * 0.5f;
-        Array<text::TextCluster> clusters(allocator_);
-        Array<LabelGlyph> glyphs(allocator_);
-        for (usize index = 0; index < view.source.ByteCount(); ++index) {
-            if (auto added = clusters.TryPushBack({.byteEnd = index + 1, .advance = advance});
-                !added) {
-                return Result<void>::Failure(added.Error());
-            }
-
-            const LabelGlyph glyph{index, {{}, {advance, size}, {GlyphResource, 1}, {{}, {1, 1}}}};
-            if (auto added = glyphs.TryPushBack(glyph); !added) {
-                return Result<void>::Failure(added.Error());
-            }
-        }
-
-        return label.SetShapedText(view.source, clusters.View(), glyphs.View(), size + LineSpacing,
-                                   false);
-    }
-
-    uint64 ShapingGeneration() const noexcept override {
-        return generation;
-    }
-
-    uint32 calls = 0;
-    uint64 generation = 0;
-    StringView refused = "refused";
-
-private:
-    Allocator& allocator_;
-};
-
-Vec3d At(double x, double y) noexcept {
-    return Vec3d(x, y, ViewDepth);
-}
-
-DebugTextView LayerView() noexcept {
-    DebugTextView view;
-    view.viewProjection = Mat4d::Zero();
-    view.viewProjection.At(0, 0) = 1.0;
-    view.viewProjection.At(1, 1) = static_cast<double>(ViewWidth) / ViewHeight;
-    view.viewProjection.At(2, 3) = 1.0;
-    view.viewProjection.At(3, 2) = 1.0;
-    view.rectSize = Vec2(ViewWidth, ViewHeight);
-    return view;
-}
 
 // 글자 목록과 그것을 그리는 Element다. 목록과 레이블은 서로 다른 allocator를 쓴다.
 struct LayerBench {
