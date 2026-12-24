@@ -36,12 +36,21 @@ struct TeleportWorld {
 
     ObjectHandle Box(const Vec3d& location, const Vec3d& halfExtent,
                      ComponentMobility mobility = ComponentMobility::Movable) noexcept {
-        return fixture.SpawnShape<BoxComponent>([&](BoxComponent& box) noexcept {
-            box.SetMobility(mobility);
-            (void)box.SetBoxExtent(halfExtent);
-            (void)box.SetRelativeLocation(location);
-            (void)box.SetCollisionResponseToAllChannels(CollisionResponse::Block);
+        const ObjectHandle box = fixture.SpawnShape<BoxComponent>([&](BoxComponent& made) noexcept {
+            made.SetMobility(mobility);
+            (void)made.SetBoxExtent(halfExtent);
+            (void)made.SetRelativeLocation(location);
+            (void)made.SetCollisionResponseToAllChannels(CollisionResponse::Block);
         });
+        MakeRoot(box);
+        return box;
+    }
+
+    // component를 그 Actor의 루트로 삼는다. TeleportTo는 루트를 옮긴다.
+    void MakeRoot(ObjectHandle component) noexcept {
+        CHECK(Get().With<Actor>(OwnerOf(component), [&](Actor& actor) noexcept {
+            return actor.SetRootComponent(component);
+        }));
     }
 
     // x가 WallFace인 앞면을 가진 높은 벽이다.
@@ -122,6 +131,7 @@ TEST(PhysicsTeleport_CarriesBodiesUnderAPlainRoot) {
     REQUIRE(root && box);
     REQUIRE(world.Get().With<BoxComponent>(
         box.Value(), [&](BoxComponent& value) noexcept { return value.AttachTo(root.Value()); }));
+    world.MakeRoot(root.Value());
     const Vec3d spot(0.0, 100.0, 30.0);
     const auto moved = world.Teleport(root.Value(), spot);
     REQUIRE(moved);
@@ -225,6 +235,7 @@ TEST(PhysicsTeleport_LooksAtTheChildren) {
             blocks(box);
             (void)box.SetRelativeLocation(Vec3d(Reach, 0.0, 0.0));
         })));
+    world.MakeRoot(parent);
     // 루트는 비었고 앞으로 뻗은 자식만 벽 안이다.
     const Vec3d spot(WallFace - BoxHalf - Reach + 5.0, 0.0, 0.0);
     const ObjectHandle actor = world.OwnerOf(parent);
