@@ -41,7 +41,8 @@
           {
             "id": "00000000-0000-06e2-0001-000000000004",
             "type": "Material.TextureCoordinate",
-            "typeVersion": 1
+            "typeVersion": 1,
+            "properties": {"type": "TextureCoordinateProperties", "value": {}}
           },
           {
             "id": "00000000-0000-06e2-0001-000000000005",
