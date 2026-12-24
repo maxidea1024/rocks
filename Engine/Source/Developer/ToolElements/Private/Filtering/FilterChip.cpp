@@ -100,6 +100,10 @@ AccessibleRole FilterChip::GetAccessibleRole() const noexcept {
     return AccessibleRole::CheckBox;
 }
 
+AccessibleActions FilterChip::GetAccessibleActions() const noexcept {
+    return AccessibleActions(AccessibleAction::Toggle);
+}
+
 AccessibleState FilterChip::GetAccessibleState() const noexcept {
     AccessibleState state;
     state.checked = enabled_ ? AccessibleCheck::Checked : AccessibleCheck::Unchecked;

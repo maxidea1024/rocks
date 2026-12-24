@@ -278,8 +278,14 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
             return read;
         }
 
-        return TranslatedReference(Member(root, "Skeleton"), spec.skeleton,
-                                   static_cast<uint64>(SettingRow::Skeleton));
+        if (auto read = TranslatedReference(Member(root, "Skeleton"), spec.skeleton,
+                                            static_cast<uint64>(SettingRow::Skeleton));
+            !read) {
+            return read;
+        }
+
+        return TranslatedReference(Member(root, "PhysicsAsset"), spec.physicsAsset,
+                                   static_cast<uint64>(SettingRow::PhysicsAsset));
     }
 
     void Finish() noexcept {

@@ -106,7 +106,7 @@ Result<void> TextLabel::SetFullTextToolTip(bool enabled) noexcept {
         return Result<void>::Success();
     }
 
-    auto set = SetToolTipFactory(
+    auto set = SetOwnToolTipFactory(
         enabled ? ToolTipFactory::CreateLambda([this]() noexcept { return MakeFullTextToolTip(); })
                 : ToolTipFactory{});
     if (set) {

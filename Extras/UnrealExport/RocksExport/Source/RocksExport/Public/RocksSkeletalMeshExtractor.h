@@ -12,7 +12,9 @@ struct FRocksAssetBody;
 //   객체 등).
 // - data.bones: 메시 자체 원본 계층(FRocksSkeletonExtractor::WriteBones와 같은 형식, retargetMode 없음).
 // - data.lods[i]: hasSource(HasMeshDescription)·source(메시 설명 사본 — 스킨 가중치·morph 포함)·generated(원본 없음)·
-//   baked(생성 LOD의 GetImportedModel LOD 모델, 6.2절). 스킨 메시에는 UE 준비 원본이 없다(6.2절).
+//   baked(생성 LOD의 GetImportedModel LOD 모델, 6.2절)·clothBindings(천이 붙은 섹션 — 20.1절 2·3번, 섹션 번호는 Rocks가
+//   그 LOD를 빌드하는 기록의 다각형 묶음 번호). 스킨 메시에는 UE 준비 원본이 없다(6.2절).
+// - 천 에셋 본문은 settings.MeshClothingAssets에 있다(20.1절 1번).
 //
 // 게임 스레드에서 부른다.
 class ROCKSEXPORT_API FRocksSkeletalMeshExtractor

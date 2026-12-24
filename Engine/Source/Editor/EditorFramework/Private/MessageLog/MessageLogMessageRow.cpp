@@ -102,7 +102,6 @@ Result<void> MessageLogMessageRow::Initialize(OpenHandler&& onOpen) noexcept {
     }
 
     code_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
-    text_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
     location_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Primary));
     onOpen_ = Move(onOpen);
     initialized_ = true;

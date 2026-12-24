@@ -29,12 +29,13 @@ namespace rocks {
 // (EmptyMeshHierarchy), 메시 본 계층 위반 InvalidSkeletonData(detail = 본), 원본 검증 실패는
 // ValidateMeshSource의 코드(detail = LOD — meshFailure가 null이 아니면 세부도 채운다), 머티리얼
 // 참조 TypeMismatch(detail = 슬롯 i의 material 2i·overlay 2i+1)·스켈레톤 참조 TypeMismatch(detail =
-// 슬롯 수 × 2), 참조 열기·EditAsset 실패는 문맥의 오류, 스켈레톤 병합 실패 SkeletonMismatch·
-// InvalidSkeletonData(detail = 메시 본, 기존 스켈레톤 계층 자체의 위반이면 role Skeleton·스켈레톤
-// 본), 병합 뒤 ValidateSkeleton 위반은 그 진단(skeletonFailure가 null이 아니면 세부도 채운다), 묶음
-// 구성원 스켈레톤에 본이 모자람 SkeletonMismatch(MissingSkeletonBones, detail = 첫 모자란 메시 본),
-// 보조 스켈레톤 출력은 ImportSkeleton의 오류, 할당 실패. 실패하면 output은 부분적으로 바뀔 수
-// 있다(서비스가 출력을 버린다 — AssetImporter 계약).
+// 슬롯 수 × 2)·물리 에셋 참조 TypeMismatch(detail = 슬롯 수 × 2 + 1), 참조 열기·EditAsset 실패는
+// 문맥의 오류, 스켈레톤 병합 실패 SkeletonMismatch·InvalidSkeletonData(detail = 메시 본, 기존
+// 스켈레톤 계층 자체의 위반이면 role Skeleton·스켈레톤 본), 병합 뒤 ValidateSkeleton 위반은 그
+// 진단(skeletonFailure가 null이 아니면 세부도 채운다), 묶음 구성원 스켈레톤에 본이 모자람
+// SkeletonMismatch(MissingSkeletonBones, detail = 첫 모자란 메시 본), 보조 스켈레톤 출력은
+// ImportSkeleton의 오류, 할당 실패. 실패하면 output은 부분적으로 바뀔 수 있다(서비스가 출력을
+// 버린다 — AssetImporter 계약).
 ROCKS_MESHTOOLS_API Result<void>
 ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output,
                    const SkeletalMeshImportSpec& spec, MeshDiagnostic* meshFailure = nullptr,

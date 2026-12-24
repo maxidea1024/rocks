@@ -39,7 +39,6 @@ Result<void> MessageLogCategoryRow::Initialize() noexcept {
 
     label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
     label.Value()->SetClipToBounds(true);
-    label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
     if (auto added = TryAddChild(label.Value()); !added) {
         return added;
     }

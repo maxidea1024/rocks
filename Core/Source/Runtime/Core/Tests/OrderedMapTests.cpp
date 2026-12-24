@@ -279,6 +279,48 @@ TEST(OrderedMap_EraseCompactsInPlaceAndKeepsOrder) {
     CHECK(backing.Stats().liveAllocations == 0);
 }
 
+// 자리 번호로 읽은 것이 순회와 같고, 지운 자리와 범위 밖은 비어 있다.
+TEST(OrderedMap_EntriesAreReadableByPosition) {
+    SystemAllocator allocator;
+    OrderedMap<int32, int32> map(allocator);
+    CHECK(map.EntryLimit() == 0 && map.KeyAt(0) == nullptr && map.ValueAt(0) == nullptr);
+    for (int32 key = 0; key != 8; ++key) {
+        REQUIRE(map.Insert(key, key * 10));
+    }
+
+    // 하나만 지우면 압축하지 않으므로 그 자리가 빈 채로 남는다.
+    CHECK(map.Erase(3));
+    CHECK(map.EntryLimit() == 8 && map.KeyAt(3) == nullptr && map.ValueAt(3) == nullptr);
+    CHECK(map.KeyAt(8) == nullptr && map.ValueAt(IndexNone) == nullptr);
+    const auto matches = [&]() noexcept {
+        usize position = 0;
+        bool same = true;
+        map.ForEach([&](const int32& key, const int32& value) noexcept {
+            while (position < map.EntryLimit() && map.KeyAt(position) == nullptr) {
+                same = same && map.ValueAt(position) == nullptr;
+                ++position;
+            }
+
+            same = same && map.KeyAt(position) == &key && map.ValueAt(position) == &value;
+            ++position;
+        });
+        return same && position == map.EntryLimit();
+    };
+    CHECK(matches());
+
+    // 뺐다가 다시 넣은 키는 끝 자리로 간다.
+    REQUIRE(map.Insert(3, 33));
+    REQUIRE(map.KeyAt(map.EntryLimit() - 1) != nullptr);
+    CHECK(*map.KeyAt(map.EntryLimit() - 1) == 3 && *map.ValueAt(map.EntryLimit() - 1) == 33);
+    CHECK(matches());
+
+    // 압축하면 빈 자리가 없어진다.
+    REQUIRE(map.Compact());
+    CHECK(map.EntryLimit() == map.Count() && matches());
+    map.Clear();
+    CHECK(map.EntryLimit() == 0 && map.KeyAt(0) == nullptr);
+}
+
 TEST(OrderedMap_ReserveKeepsPointersStableUntilCount) {
     SystemAllocator backing;
     test::NFailAllocator allocator(backing);
