@@ -52,10 +52,10 @@ class Fireball : Ability {
 | Sparks | C++ | 재정의하지 않았을 때 |
 |---|---|---|
 | `ReceiveActivate()` | `OnActivate` | 아래 |
-| `ReceiveActivateFromEvent(event: AbilityScriptEvent)` | `OnActivate`(이벤트로 시작) | `ReceiveActivate` |
+| `ReceiveActivateFromEvent(eventData: AbilityScriptEvent)` | `OnActivate`(이벤트로 시작) | `ReceiveActivate` |
 | `ReceiveEnd(cancelled: bool)` | `OnEnd` | 없음 |
 | `ReceiveCanActivate(): Result<bool>` | `CanActivate` | 참 |
-| `ReceiveCanActivateFromEvent(event): Result<bool>` | `CanActivate`(이벤트로 시작) | 참 |
+| `ReceiveCanActivateFromEvent(eventData): Result<bool>` | `CanActivate`(이벤트로 시작) | 참 |
 | `ReceiveGranted()`·`ReceiveRemoved()` | `OnGranted`·`OnRemoved` | 없음 |
 | `ReceiveAvatarSet()` | `OnAvatarSet` | 없음 |
 | `ReceiveInputPressed()`·`ReceiveInputReleased()` | 같은 이름의 `On` 함수 | 없음 |
@@ -75,7 +75,8 @@ class Fireball : Ability {
 **끝낸 뒤.** 6.8절의 규칙을 이렇게 지킨다.
 
 - `OnEnd`를 부르기 앞과 뒤에 그 객체를 `this`로 기다리던 실행을 모두 취소한다. `ReceiveEnd`가 시작한 것도 남지 않는다. `ReceiveGranted`에서 시작한 오래 도는 실행도 첫 끝에 취소된다. 그런 일은 몸 Actor나 컴포넌트에서 한다.
-- 스크립트 안에서 끝났으면 그 스크립트 진입이 끝날 때 한 번 더 취소한다. 그때까지 같은 객체는 새로 시작하지 않고 `Deferred`다. 스크립트 안에서 `retrigger`로 다시 시작시킬 때도 그렇다. 자기 조각이 부른 것인지 가리지 않으므로 다른 객체의 스크립트가 시켜도 `Deferred`이고, 진입이 끝나면 바로 시작한다.
+- 스크립트 안에서 끝났으면 그 스크립트 진입이 끝날 때 한 번 더 취소한다. 그때까지 같은 객체는 새로 시작하지 않고 `Deferred`다. 스크립트 안에서 `retrigger`로 다시 시작시킬 때도 그렇다. 자기 조각이 부른 것인지 가리지 않으므로 다른 객체의 스크립트가 시켜도 `Deferred`이고, 진입이 끝나면 바로 시작한다. 기다리는 시작 뒤에 온 `RemoveAbilityWhenEnded`는 그 시작을 앞지르지 않는다.
+- 스크립트가 돌아올 때마다 다시 시작하는 능력은 한 프레임에 256번까지다. 넘으면 능력을 말하는 Error를 남기고 그 시작을 버린다. 6.3절의 한도는 스크립트가 돌아올 때마다 새로 세므로 이것을 막지 못한다.
 - World에 `RunAfterScriptCall(run, context) → Result<bool>`과 `CancelAfterScriptCall(context)`를 더한다. 스크립트가 도는 중이면 가장 바깥 진입이 끝난 뒤 한 번 부르기로 하고 참이다. 돌고 있지 않으면 거짓이고 부르지 않는다.
 - 끝난 뒤 남은 줄이 부르는 것은 C++와 같다. `PerActor`는 객체가 컴포넌트에 남아 있으므로 `ApplyEffect`가 듣는다. `PerExecution`은 객체를 놓은 뒤라 Warning 뒤 빈 값이다. `Commit()`은 둘 다 거짓이다. `End()`와 `Cancel()`은 조용하다.
 - `ReceiveCanActivate`에서 기다리기를 시작하지 않는다. 답에 쓰이지 못하고, 시작을 거절해도 남아 있다가 그 객체가 다음에 끝날 때 취소된다.
@@ -95,7 +96,7 @@ class Fireball : Ability {
 
 적용 값과 대상 목록은 크고, 복사에 규칙이 있거나 어떤 struct든 담는다. 그래서 스크립트에는 객체로 준다(ABD17). 둘 다 추상 클래스 `AbilityScriptObject`의 파생이다.
 
-- **수명.** 스크립트의 참조는 객체를 붙잡지 않는다. 능력이 도는 동안 그 능력의 함수가 만든 것은 그 시작이 끝날 때까지 산다. 그 밖의 것은 다음 프레임의 스크립트 단계까지 산다. World가 멈춘 동안에는 나이를 먹지 않는다. `Copy()`로 만든 것도 원본을 만든 능력을 따른다. 놓은 객체는 비어 있다. 비어 있는 객체의 함수는 Warning을 남기고 거짓이나 빈 값을 준다. 비었는지는 `IsUsable()`로 본다. 더 오래 쓰려면 `KeepWith(owner)`를 부른다. `owner`가 World에 있는 동안 산다. 투사체가 맞을 때 쓸 피해를 들고 가는 경우다: `spec.KeepWith(bolt)`. 여러 번 부르면 부른 것마다 붙잡는다.
+- **수명.** 스크립트의 참조는 객체를 붙잡지 않는다. 능력이 도는 동안 그 능력의 함수가 만든 것은 그 시작이 끝날 때까지 산다. 그 밖의 것은 다음 프레임의 스크립트 단계까지 산다. World가 멈춘 동안에는 나이를 먹지 않는다. `Copy()`로 만든 것도 원본을 만든 능력을 따른다. 놓은 객체는 비어 있다. 비어 있는 객체의 함수는 Warning을 남기고 거짓이나 빈 값을 준다. 비었는지는 `IsUsable()`로 본다. 더 오래 쓰려면 `KeepWith(owner)`를 부른다. `owner`가 World에 있는 동안 산다. 투사체가 맞을 때 쓸 피해를 들고 가는 경우다: `spec.KeepWith(bolt)`. 여러 번 부르면 부른 것마다 붙잡는다. 같은 `owner`면 한 번이다. 자신에게는 맡기지 못한다.
 - 붙잡는 곳은 `AbilityWorldSystem`이다. 프레임마다 사라진 `owner`의 것을 놓는다. World를 놓으면 모두 놓는다.
 
 **`AbilityEffectSpecObject`.** `AbilityEffectSpec`(3.5절) 하나를 쥔다.
@@ -120,7 +121,7 @@ class Fireball : Ability {
 | 함수 | 내용 |
 |---|---|
 | `Find(object: Object?): AbilitySystemComponent?` | Actor나 컴포넌트에서 능력 컴포넌트를 찾는다(2.7절) |
-| `SendEvent(target: Object?, event: AbilityScriptEvent): int32` | `SendAbilityEvent`. 시작한 능력의 수 |
+| `SendEvent(target: Object?, eventData: AbilityScriptEvent): int32` | `SendAbilityEvent`. 시작한 능력의 수 |
 | `MakeTargets(): AbilityTargets?` | 빈 대상 목록 |
 | `IsSameAbility(a, b)`·`IsSameEffect(a, b)` | handle 비교 |
 | `IsAbilitySet(ability)`·`IsEffectSet(effect)` | 정해진 handle인지 |
@@ -168,7 +169,7 @@ class DashButton : Component {
 | 효과를 고치기 | `SetEffectDuration(effect, seconds)`, `AddEffectDuration(effect, seconds)`, `SetEffectLevel(effect, level)`, `SetEffectCallerValue(effect, tag, value)`, `SetEffectCallerValueByName(effect, name, value)`: `bool` |
 | 능력을 주고 빼기 | `GiveAbility(definition, level): AbilityHandle?`, `GiveAbilityWith(definition, level, grant): AbilityHandle?`, `RemoveAbility(ability): bool`, `RemoveAbilityWhenEnded(ability): bool` |
 | 능력을 보기 | `GivenAbilities()`, `AbilitiesWithTags(tags)`: `Array<AbilityHandle>`, `FindAbility(definition): AbilityHandle?`, `HasAbility(ability)`, `IsAbilityActive(ability)`, `AbilityLevel(ability)`, `AbilityAsset(ability)`, `AbilityTags(ability)`, `AbilityObject(ability): Ability?`, `CooldownRemaining(ability): AbilityCooldownTime?` |
-| 능력을 시작하기 | `TryActivate(ability)`, `TryActivateFromEvent(ability, event)`, `TryActivateDefinition(definition)`: `AbilityActivationOutcome`, `TryActivateByTags(tags): int32`, `SendEvent(event): int32`, `CanActivate(ability): AbilityFailure` |
+| 능력을 시작하기 | `TryActivate(ability)`, `TryActivateFromEvent(ability, eventData)`, `TryActivateDefinition(definition)`: `AbilityActivationOutcome`, `TryActivateByTags(tags): int32`, `SendEvent(eventData): int32`, `CanActivate(ability): AbilityFailure` |
 | 능력을 막고 취소하기 | `CancelAbility(ability): int32`, `CancelAbilities(with, without): int32`, `BlockAbilities(tags)`, `UnblockAbilities(tags)`, `AreAbilitiesBlocked(tags)`, `SetActivationInhibited(inhibited)`, `IsActivationInhibited()`: `bool` |
 | 입력과 확인 | `PressInput(tag)`, `ReleaseInput(tag)`, `BlockInput(tag)`, `UnblockInput(tag)`, `IsInputBlocked(tag)`, `SetAbilityInputTag(ability, tag)`, `BindPlayerInput(pawn)`, `UnbindInput()`: `bool`, `AbilityInputTag(ability): Tag?`, `Confirm(): int32`, `CancelTargeting(): int32` |
 | 연출 | `MakeCue(): AbilityScriptCue`, `ExecuteCue(tag): bool`, `ExecuteCueWith(tag, cue): bool`, `AddCue(tag): AbilityCueHandle?`, `AddCueWith(tag, cue): AbilityCueHandle?`, `RemoveCue(cue): bool` |
@@ -202,7 +203,7 @@ class DashButton : Component {
 |---|---|---|---|
 | `WatchAttribute(attribute)` | `AttributeWatch` | `ValueChanged(old, now)` | `Value()`, `BaseValue()`, `HasAttribute()` |
 | `WatchTag(tag)` | `TagWatch` | `CountChanged(old, now)` | `Count()`, `IsPresent()` |
-| `WatchEvent(tag, exact)` | `AbilityEventWatch` | `Received(event)` | |
+| `WatchEvent(tag, exact)` | `AbilityEventWatch` | `Received(eventData)` | |
 | `Preload(effect)` | `AbilityPreload` | `Finished()` | `IsFinished()`, `IsReady()`, `Release()` |
 
 - event 이름 `Changed`는 Sparks가 필드의 변화에 쓰는 이름이라 쓰지 못한다.

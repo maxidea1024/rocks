@@ -46,7 +46,8 @@ public:
     // target의 능력 체계에 이벤트를 보낸다. 시작한 능력의 수다. 능력 체계가 없는 대상이면 로그 없이
     // 0이고, 이벤트가 잘못됐으면 Warning을 남기고 0이다.
     ROCKS_FUNCTION(ScriptCallable)
-    int32 SendEvent(WeakObjectRef<Object> target, const AbilityScriptEvent& event) const noexcept;
+    int32 SendEvent(WeakObjectRef<Object> target,
+                    const AbilityScriptEvent& eventData) const noexcept;
 
     // 빈 대상 목록이다. 다음 프레임의 스크립트 단계까지 산다. 만들지 못하면 Warning을 남기고
     // null이다.

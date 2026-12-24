@@ -164,8 +164,9 @@ void AbilityScript::Activate(Ability& ability, AbilityInstance* instance,
     const SharedPtr<AbilityInstance> held = instance->SharedFromThis();
     const uint64 run = instance->run;
     const AssetId asset = instance->grant->asset;
+    bool found = true;
     bool called = false;
-    ErrorCode problem = ErrorCode::NotFound;
+    ErrorCode problem = ErrorCode::None;
     if (context.event != nullptr && Overrides(ability, instance, Function::ActivateFromEvent)) {
         World& world = ScriptWorldOf(*instance);
         AbilityScriptEvent event(world.Objects().ObjectAllocator());
@@ -181,13 +182,15 @@ void AbilityScript::Activate(Ability& ability, AbilityInstance* instance,
         const auto outcome = Generated::RocksScriptCall_ReceiveActivate(ability);
         called = outcome.called;
         problem = outcome.reason;
+    } else {
+        found = false;
     }
 
     if (called) {
         return;
     }
 
-    if (problem == ErrorCode::NotFound) {
+    if (!found) {
         Log::Warning(LogAbilities,
                      "Ability {Asset} started but has no function for it; it is cancelled. "
                      "Override ReceiveActivate, or ReceiveActivateFromEvent when only events "

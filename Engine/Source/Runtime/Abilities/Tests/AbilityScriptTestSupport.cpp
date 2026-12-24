@@ -107,7 +107,7 @@ constexpr StringView AbilityScriptSchema =
   { "name": "Append", "id": @{AbilityTargets:Append}, "parameters": [ { "name": "targets", "type": "AbilityTargets?" } ], "returns": "bool" } ] },
 { "name": "AbilityWorldSystem", "id": @{AbilityWorldSystem}, "kind": "object", "base": "ScriptWorldSystem", "functions": [
   { "name": "Find", "id": @{AbilityWorldSystem:Find}, "parameters": [ { "name": "target", "type": "Object?" } ], "returns": "AbilitySystemComponent?", "pure": true },
-  { "name": "SendEvent", "id": @{AbilityWorldSystem:SendEvent}, "parameters": [ { "name": "target", "type": "Object?" }, { "name": "event", "type": "AbilityScriptEvent" } ], "returns": "int32" },
+  { "name": "SendEvent", "id": @{AbilityWorldSystem:SendEvent}, "parameters": [ { "name": "target", "type": "Object?" }, { "name": "eventData", "type": "AbilityScriptEvent" } ], "returns": "int32" },
   { "name": "MakeTargets", "id": @{AbilityWorldSystem:MakeTargets}, "returns": "AbilityTargets?" },
   { "name": "IsSameAbility", "id": @{AbilityWorldSystem:IsSameAbility}, "parameters": [ { "name": "left", "type": "AbilityHandle" }, { "name": "right", "type": "AbilityHandle" } ], "returns": "bool", "pure": true },
   { "name": "IsSameEffect", "id": @{AbilityWorldSystem:IsSameEffect}, "parameters": [ { "name": "left", "type": "AbilityEffectHandle" }, { "name": "right", "type": "AbilityEffectHandle" } ], "returns": "bool", "pure": true },
@@ -120,9 +120,9 @@ constexpr StringView AbilityScriptSchema =
   { "name": "Level", "id": @{Ability:Level}, "returns": "float32", "pure": true },
   { "name": "CooldownRemaining", "id": @{Ability:CooldownRemaining}, "returns": "AbilityCooldownTime?", "pure": true },
   { "name": "ReceiveCanActivate", "id": @{Ability:ReceiveCanActivate}, "overridable": true, "returns": "Result<bool>" },
-  { "name": "ReceiveCanActivateFromEvent", "id": @{Ability:ReceiveCanActivateFromEvent}, "overridable": true, "parameters": [ { "name": "event", "type": "AbilityScriptEvent" } ], "returns": "Result<bool>" },
+  { "name": "ReceiveCanActivateFromEvent", "id": @{Ability:ReceiveCanActivateFromEvent}, "overridable": true, "parameters": [ { "name": "eventData", "type": "AbilityScriptEvent" } ], "returns": "Result<bool>" },
   { "name": "ReceiveActivate", "id": @{Ability:ReceiveActivate}, "overridable": true },
-  { "name": "ReceiveActivateFromEvent", "id": @{Ability:ReceiveActivateFromEvent}, "overridable": true, "parameters": [ { "name": "event", "type": "AbilityScriptEvent" } ] },
+  { "name": "ReceiveActivateFromEvent", "id": @{Ability:ReceiveActivateFromEvent}, "overridable": true, "parameters": [ { "name": "eventData", "type": "AbilityScriptEvent" } ] },
   { "name": "ReceiveEnd", "id": @{Ability:ReceiveEnd}, "overridable": true, "parameters": [ { "name": "cancelled", "type": "bool" } ] },
   { "name": "ReceiveGranted", "id": @{Ability:ReceiveGranted}, "overridable": true },
   { "name": "ReceiveRemoved", "id": @{Ability:ReceiveRemoved}, "overridable": true },
@@ -247,6 +247,13 @@ void ScriptAbilityScene::SetInt(ObjectHandle object, StringView name, int32 numb
     FieldValue value(allocator);
     value.kind = ValueKind::Int32;
     value.signedInteger = number;
+    Set(object, name, value);
+}
+
+void ScriptAbilityScene::SetBool(ObjectHandle object, StringView name, bool state) noexcept {
+    FieldValue value(allocator);
+    value.kind = ValueKind::Bool;
+    value.boolean = state;
     Set(object, name, value);
 }
 

@@ -87,8 +87,8 @@ class Silent : Ability {
 class OnlyByEvent : Ability {
     var Heard: int32 = 0;
 
-    override fn ReceiveActivateFromEvent(event: AbilityScriptEvent) {
-        if (event.EventTag == Tag("Event.Hit") && event.Magnitude > 2.0) {
+    override fn ReceiveActivateFromEvent(eventData: AbilityScriptEvent) {
+        if (eventData.EventTag == Tag("Event.Hit") && eventData.Magnitude > 2.0) {
             Heard = Heard + 1;
         }
     }
@@ -207,10 +207,11 @@ class Restarter : Ability {
     var Ends: int32 = 0;
     var Started: int32 = 0;
     var EndsFirst: bool = false;
+    var Forever: bool = false;
 
     override fn ReceiveActivate() {
         Runs = Runs + 1;
-        if (Runs == 3) {
+        if (Runs == 3 && !Forever) {
             return;
         }
 
@@ -434,6 +435,7 @@ constexpr StringView Names[] = {"Recorder",
                                 "Restarter.Ends",
                                 "Restarter.Started",
                                 "Restarter.EndsFirst",
+                                "Restarter.Forever",
                                 "Loaded",
                                 "Loaded.Power",
                                 "Loaded.Seen",
@@ -498,6 +500,14 @@ struct AbilityFlowScene : ScriptAbilityScene {
         if (!Edit(definition).triggers.TryPushBack(trigger)) {
             platform::Fatal("Test trigger could not be added");
         }
+    }
+
+    // 스스로를 다시 시작시키는 능력을 준다.
+    AbilityHandle GiveRestarter() noexcept {
+        const ObjectHandle definition = ScriptDefinition("Restarter");
+        TriggerByEvent(definition);
+        Edit(definition).retrigger = true;
+        return Give(definition);
     }
 
     // 시작한 능력의 수다. 오류면 Fatal이다.
@@ -734,16 +744,8 @@ TEST(AbilityScript_RestartsAfterTheScriptReturns) {
         AbilityFlowScene scene;
         REQUIRE(scene.ready);
         AbilityLogs logs;
-        const ObjectHandle definition = scene.ScriptDefinition("Restarter");
-        scene.TriggerByEvent(definition);
-        scene.Edit(definition).retrigger = true;
-        const AbilityHandle ability = scene.Give(definition);
-        FieldValue value(scene.allocator);
-        value.kind = ValueKind::Bool;
-        value.boolean = endsFirst;
-        REQUIRE(test::script_runtime::SetFieldValue(
-            scene.world.world->Objects(), scene.world.world->Access(),
-            scene.Abilities().AbilityObject(ability), Program.IdOf("Restarter.EndsFirst"), value));
+        const AbilityHandle ability = scene.GiveRestarter();
+        scene.SetBool(scene.Abilities().AbilityObject(ability), "Restarter.EndsFirst", endsFirst);
         scene.journal.Clear();
         CHECK(scene.Started(ability));
         CHECK(scene.IntIs(ability, "Restarter.Runs", 3) &&
@@ -752,6 +754,32 @@ TEST(AbilityScript_RestartsAfterTheScriptReturns) {
         CHECK(scene.IntIs(ability, "Restarter.Started", 0));
         CHECK(scene.journal.Took("Activated1 Ended1 Activated1 Ended1 Activated1"));
         CHECK(scene.Abilities().IsAbilityActive(ability) && logs.Took(0));
+    }
+}
+
+// 스크립트가 돌아올 때마다 자기를 다시 시작시키면 능력의 이름을 말하고 멈춘다.
+TEST(AbilityScript_StopsRestartingForever) {
+    // AbilityList::MaxScriptRestarts다.
+    constexpr int64 Limit = 256;
+    for (const bool endsFirst : {false, true}) {
+        AbilityFlowScene scene;
+        REQUIRE(scene.ready);
+        const AbilityHandle ability = scene.GiveRestarter();
+        const ObjectHandle object = scene.Abilities().AbilityObject(ability);
+        scene.SetBool(object, "Restarter.EndsFirst", endsFirst);
+        scene.SetBool(object, "Restarter.Forever", true);
+        AbilityLogs logs;
+        CHECK(scene.Started(ability) && scene.IntIs(ability, "Restarter.Runs", Limit + 1));
+        CHECK(logs.Took(1, 0, "restarts itself"));
+        CHECK(scene.Abilities().IsAbilityActive(ability) != endsFirst);
+
+        // 다음 프레임에 스스로 이어지지 않고, 게임이 시키면 다시 한다.
+        scene.Frames(2);
+        CHECK(scene.IntIs(ability, "Restarter.Runs", Limit + 1) && logs.Took(0));
+        scene.SetBool(object, "Restarter.Forever", false);
+        scene.SetInt(object, "Restarter.Runs", 0);
+        CHECK(scene.Started(ability) && scene.IntIs(ability, "Restarter.Runs", 3));
+        CHECK(logs.Took(0));
     }
 }
 

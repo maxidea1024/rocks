@@ -75,6 +75,9 @@ void AbilityList::OnScriptsReturned(void* context) noexcept {
             continue;
         }
 
+        AbilityGrant& grant = *instance->grant;
+        grant.scriptReturns = grant.scriptReturnFrame == state.frame ? grant.scriptReturns + 1 : 1;
+        grant.scriptReturnFrame = state.frame;
         AbilityList& list = instance->list;
         if (!instance->IsActive()) {
             list.CancelScriptWaits(*instance);

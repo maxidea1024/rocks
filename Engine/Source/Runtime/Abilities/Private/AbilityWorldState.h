@@ -29,6 +29,8 @@ struct AbilityWorldState {
     }
 
     World& world;
+    // 능력 체계가 센 프레임이다.
+    uint64 frame = 0;
 
     EffectSchedule schedule;
     // 일정의 일을 하는 동안 그 일의 시각이다. 그동안 능력 체계의 지금은 이것이다(4.4절).

@@ -312,13 +312,13 @@ public:
     // 능력이 끝날 때까지 남는다.
     ROCKS_FUNCTION(ScriptOverridable) virtual Result<bool> ReceiveCanActivate() noexcept;
     ROCKS_FUNCTION(ScriptOverridable)
-    virtual Result<bool> ReceiveCanActivateFromEvent(const AbilityScriptEvent& event) noexcept;
+    virtual Result<bool> ReceiveCanActivateFromEvent(const AbilityScriptEvent& eventData) noexcept;
 
     // OnActivate다. 이벤트로 시작했고 ReceiveActivateFromEvent를 재정의했으면 그것만 부른다. 오류로
     // 끝나면 SetCancelable과 상관없이 능력을 취소한다.
     ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveActivate() noexcept;
     ROCKS_FUNCTION(ScriptOverridable)
-    virtual void ReceiveActivateFromEvent(const AbilityScriptEvent& event) noexcept;
+    virtual void ReceiveActivateFromEvent(const AbilityScriptEvent& eventData) noexcept;
 
     ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveEnd(bool cancelled) noexcept;
     ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveGranted() noexcept;

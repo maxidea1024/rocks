@@ -86,6 +86,11 @@ class SpecContext : Checker {
         Expect(Math.NearlyEqual(spec.Origin() ?? vec3(0.0, 0.0, 0.0), vec3(1.0, 2.0, 3.0), 0.001));
         _ = spec.SetCallerValueByName("Damage", -10.0);
         _ = spec.ApplyTo(Victim);
+        let burn = MakeEffectSpec("Burn") ?? return;
+        Expect(burn.SetCauser(Victim) && burn.SetSourceObject(Victim) && burn.SetOrigin(vec3(1.0, 2.0, 3.0)));
+        Expect(burn.ApplyTo(Victim) != null);
+        // 자신을 붙잡지는 못한다.
+        spec.KeepWith(spec);
     }
 }
 
@@ -98,8 +103,9 @@ class Applies : Checker {
         let hurt = MakeEffectSpec("Hurt") ?? return;
         _ = hurt.SetCallerValueByName("Damage", -10.0);
         // 같은 값을 여러 번 쓴다. 컴포넌트도 받는다.
-        for (target in [Victim, Victim]) {
-            if (let applied = hurt.ApplyTo(target)) {
+        for (level in [1.0, 2.0]) {
+            _ = hurt.SetLevel(float32(level));
+            if (let applied = hurt.ApplyTo(Victim)) {
                 Expect(applied.Outcome == AbilityEffectOutcome.Executed && applied.Refusal == AbilityEffectRefusal.None);
                 Expect(!abilities.IsEffectSet(applied.Effect));
             }
@@ -134,12 +140,12 @@ class Aims : Checker {
 
     override fn ReceiveActivate() {
         let targets = MakeTargets() ?? return;
-        Expect(targets.IsUsable() && targets.Count() == 0 && targets.AllActors().Count == 0);
+        Expect(targets.IsUsable() && targets.Count() == 0 && targets.AllActors().AliveCount() == 0);
         Expect(targets.AddActor(Victim) && targets.AddActor(Victim) && targets.AddActor(OwnerActor()) && targets.AddActor(Bare));
         Expect(targets.AddLocation(vec3(1.0, 0.0, 0.0), vec3(0.0, 5.0, 0.0)));
-        Expect(targets.Count() == 5 && targets.AllActors().Count == 3);
-        Expect(targets.ActorsAt(0).Count == 1 && targets.ActorsAt(0)[0] == Victim && targets.ActorsAt(3)[0] == Bare);
-        Expect(targets.ActorsAt(4).Count == 0 && targets.ActorsAt(5).Count == 0 && targets.ActorsAt(-1).Count == 0);
+        Expect(targets.Count() == 5 && targets.AllActors().AliveCount() == 3);
+        Expect(targets.ActorsAt(0).AliveCount() == 1 && targets.ActorsAt(0)[0] == Victim && targets.ActorsAt(3)[0] == Bare);
+        Expect(targets.ActorsAt(4).AliveCount() == 0 && targets.ActorsAt(5).AliveCount() == 0 && targets.ActorsAt(-1).AliveCount() == 0);
         Expect(targets.HasActor(Victim) && targets.HasActor(Bare) && !targets.HasActor(null));
         Expect(Math.NearlyEqual(targets.LocationAt(4) ?? vec3(0.0, 0.0, 0.0), vec3(0.0, 5.0, 0.0), 0.001));
         Expect(Math.NearlyEqual(targets.OriginAt(4) ?? vec3(0.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0), 0.001));
@@ -151,15 +157,15 @@ class Aims : Checker {
         filter.Self = AbilityTargetSelf.ExceptSelf;
         filter.Unique = true;
         let others = FilterTargets(targets, filter) ?? return;
-        Expect(others.AllActors().Count == 2 && !others.HasActor(OwnerActor()) && targets.AllActors().Count == 3);
+        Expect(others.AllActors().AliveCount() == 2 && !others.HasActor(OwnerActor()) && targets.AllActors().AliveCount() == 3);
         filter = AbilityTargetFilter();
         filter.Self = AbilityTargetSelf.OnlySelf;
         let me = FilterTargets(targets, filter) ?? return;
-        Expect(me.AllActors().Count == 1 && me.HasActor(OwnerActor()));
+        Expect(me.AllActors().AliveCount() == 1 && me.HasActor(OwnerActor()));
         Expect(FilterTargets(null, filter) == null);
 
         // 자신도 붙일 수 있다.
-        Expect(targets.Append(targets) && targets.Count() == 10 && targets.AllActors().Count == 3);
+        Expect(targets.Append(targets) && targets.Count() == 10 && targets.AllActors().AliveCount() == 3);
 
         // 능력 체계가 있는 것만 센다.
         let hurt = MakeEffectSpec("Hurt") ?? return;
@@ -174,14 +180,14 @@ class Aims : Checker {
 class Hears : Checker {
     var Victim: Actor? = null;
 
-    override fn ReceiveActivateFromEvent(event: AbilityScriptEvent) {
-        Expect(event.EventTag == Tag("Event.Hit.Critical") && Near(event.Magnitude, 4.5));
-        Expect(event.Instigator == Victim && event.Target == OwnerActor());
-        Expect(event.OptionalObject == Victim && event.OptionalObject2 == null);
-        Expect(event.InstigatorTags.Has(Tag("State.Rooted")) && !event.InstigatorTags.Has(Tag("Team")));
-        Expect(!event.TargetTags.Has(Tag("State.Rooted")));
-        let targets = event.Targets ?? return;
-        Expect(targets.Count() == 2 && targets.ActorsAt(0).Count == 1 && targets.HasActor(Victim));
+    override fn ReceiveActivateFromEvent(eventData: AbilityScriptEvent) {
+        Expect(eventData.EventTag == Tag("Event.Hit.Critical") && Near(eventData.Magnitude, 4.5));
+        Expect(eventData.Instigator == Victim && eventData.Target == OwnerActor());
+        Expect(eventData.OptionalObject == Victim && eventData.OptionalObject2 == null);
+        Expect(eventData.InstigatorTags.Has(Tag("State.Rooted")) && !eventData.InstigatorTags.Has(Tag("Team")));
+        Expect(!eventData.TargetTags.Has(Tag("State.Rooted")));
+        let targets = eventData.Targets ?? return;
+        Expect(targets.Count() == 2 && targets.ActorsAt(0).AliveCount() == 1 && targets.HasActor(Victim));
         let struck = targets.HitAt(0) ?? return;
         Expect(struck.HitActor == Victim && Near(float32(struck.Hit.Distance), 12.0));
         Expect(Math.NearlyEqual(targets.LocationAt(0) ?? vec3(0.0, 0.0, 0.0), vec3(7.0, 8.0, 9.0), 0.001));
@@ -203,21 +209,21 @@ class Sends : Checker {
 
     override fn ReceiveActivate() {
         let abilities = World.System<AbilityWorldSystem>();
-        var event = AbilityScriptEvent();
-        event.EventTag = Tag("Event.Hit");
-        event.Magnitude = 2.5;
-        event.Instigator = OwnerActor();
-        event.Target = Victim;
-        event.OptionalObject = Bare;
-        event.InstigatorTags.Add(Tag("Team"));
+        var eventData = AbilityScriptEvent();
+        eventData.EventTag = Tag("Event.Hit");
+        eventData.Magnitude = 2.5;
+        eventData.Instigator = OwnerActor();
+        eventData.Target = Victim;
+        eventData.OptionalObject = Bare;
+        eventData.InstigatorTags.Add(Tag("Team"));
         let targets = MakeTargets();
         _ = targets?.AddActor(Bare);
-        event.Targets = targets;
+        eventData.Targets = targets;
         // 듣고 시작하는 능력은 없다.
-        Expect(abilities.SendEvent(Victim, event) == 0);
-        Expect(abilities.SendEvent(Bare, event) == 0 && abilities.SendEvent(null, event) == 0);
-        event.EventTag = null;
-        Expect(abilities.SendEvent(Victim, event) == 0);
+        Expect(abilities.SendEvent(Victim, eventData) == 0);
+        Expect(abilities.SendEvent(Bare, eventData) == 0 && abilities.SendEvent(null, eventData) == 0);
+        eventData.EventTag = null;
+        Expect(abilities.SendEvent(Victim, eventData) == 0);
     }
 }
 
@@ -240,6 +246,8 @@ class Holds : Ability {
         Spec = MakeEffectSpec("Hurt");
         Loose = World.System<AbilityWorldSystem>().MakeTargets();
         Kept = MakeTargets();
+        // 같은 주인에게 여러 번 맡겨도 한 번이다.
+        Kept?.KeepWith(Keeper);
         Kept?.KeepWith(Keeper);
     }
 }
@@ -335,8 +343,17 @@ TEST(AbilityScriptValue_SpecKnowsWhereItCameFrom) {
     AbilityLogs logs;
     const AbilityHandle ability = scene.GiveUser("SpecContext");
     scene.SetObject(scene.ObjectOf(ability), "SpecContext.Victim", scene.victim);
-    CHECK(scene.Passes(ability, 7) && scene.Health(scene.victimAbilities) == 90.0f);
-    CHECK(logs.Took(0));
+    CHECK(scene.Passes(ability, 9) && scene.Health(scene.victimAbilities) == 90.0f);
+    CHECK(logs.Took(0, 1, "AbilityScriptObject.KeepWith"));
+
+    AbilitySystemComponent& victim = scene.world.Abilities(scene.victimAbilities);
+    Array<AbilityEffectHandle> effects(scene.allocator);
+    REQUIRE(victim.ActiveEffects(effects) && effects.Size() == 1);
+    const AbilityEffectContext* const context = victim.EffectContext(effects[0]);
+    REQUIRE(context != nullptr);
+    CHECK(context->instigator == scene.Abilities().GetOwner() && context->causer == scene.victim);
+    CHECK(context->sourceObject == scene.victim && context->sourceComponent == scene.component);
+    CHECK(context->origin.HasValue() && context->origin.Value() == Vec3d(1.0, 2.0, 3.0));
 }
 
 TEST(AbilityScriptValue_AppliesEffects) {
@@ -458,8 +475,9 @@ TEST(AbilityScriptValue_LivesAsLongAsItsMaker) {
     CHECK(scene.world.Frame() && scene.world.Frame() && !scene.IsUsable(object, "Holds.Kept"));
     CHECK(logs.Took(0));
 
-    // 빈 것을 쓰면 경고만 남긴다. 사라진 주인에게는 맡기지 못한다.
-    CHECK(scene.Started(ability) && logs.Took(0, 1, "AbilityScriptObject.KeepWith"));
+    // 사라진 주인에게는 맡기지 못한다. 지난 것이 언제 회수되는지에 기대지 않게 비워 둔다.
+    scene.SetObject(object, "Holds.Spec", {});
+    CHECK(scene.Started(ability) && logs.Took(0, 2, "AbilityScriptObject.KeepWith"));
 }
 
 // 지난 시작의 것이 객체로는 아직 남았으면 비어 있다고 알린다.

@@ -54,6 +54,10 @@ class AbilityList {
 public:
     // 잠금 하나가 풀릴 때 하는 미룬 일의 한도다. 넘으면 능력들이 서로를 끝없이 주는 것이다.
     static constexpr uint32 MaxChanges = 1024;
+    // 능력 하나를 한 프레임에 스크립트가 돌아온 뒤 다시 시작하는 한도다. 스크립트가 돌아올 때마다
+    // MaxChanges를 새로 세므로 따로 둔다. World::MaxAfterScriptCalls보다 작아야 어느 능력인지
+    // 알린다.
+    static constexpr uint32 MaxScriptRestarts = 256;
 
     // Commit이 낼 것이다.
     enum class Payment : uint8 {
@@ -328,7 +332,9 @@ private:
     void RunChange(const Change& change) noexcept;
     // grant의 미룬 시작이다. 없으면 null이다. 목록이 바뀔 때까지 쓴다.
     Change* FindWaitingStart(const AbilityGrant& grant) noexcept;
-    // 지금 할 수 있는 첫 미룬 일의 번호다. 스크립트가 돌아오기를 기다리는 시작은 건너뛴다. 없으면
+    // 미룬 일 하나가 스크립트가 돌아오기를 기다리는지다.
+    bool ChangeWaits(usize index) const noexcept;
+    // 지금 할 수 있는 첫 미룬 일의 번호다. 스크립트가 돌아오기를 기다리는 것은 건너뛴다. 없으면
     // 미룬 일의 수다.
     usize FindNextChange() const noexcept;
     void RemoveEnded() noexcept;

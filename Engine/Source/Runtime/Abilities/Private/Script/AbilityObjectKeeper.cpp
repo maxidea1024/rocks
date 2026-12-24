@@ -16,9 +16,22 @@ Result<void> AbilityObjectKeeper::Keep(const SharedPtr<AbilityObjectRecord>& rec
         return fresh_.TryPushBack(SharedPtr<AbilityObjectRecord>(record));
     }
 
-    return AbilityScriptValues::IsHere(record->world, owner)
-               ? owned_.TryPushBack(Kept{record, owner})
-               : Result<void>::Failure(ErrorCode::Destroyed);
+    // 자신을 붙잡으면 World가 끝날 때까지 놓이지 않는다.
+    if (owner == record->object.Handle()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!AbilityScriptValues::IsHere(record->world, owner)) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    for (const Kept& kept : owned_) {
+        if (kept.record.Get() == record.Get() && kept.owner == owner) {
+            return Result<void>::Success();
+        }
+    }
+
+    return owned_.TryPushBack(Kept{record, owner});
 }
 
 void AbilityObjectKeeper::Step(World& world) noexcept {

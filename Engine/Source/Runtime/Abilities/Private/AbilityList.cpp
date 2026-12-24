@@ -241,6 +241,12 @@ void AbilityList::RunChange(const Change& change) noexcept {
             return;
         }
 
+        if (grant->scriptReturns > MaxScriptRestarts && grant->scriptReturnFrame == world_->frame) {
+            ReportGrant(*grant, "it restarts itself every time its script returns; it is not "
+                                "started again in this frame");
+            return;
+        }
+
         if (change.cause == AbilityStartCause::Input && !grant->inputPressed &&
             StartsWhileHeld(*grant)) {
             // 기다리는 사이에 뗐다.
@@ -259,11 +265,35 @@ void AbilityList::RunChange(const Change& change) noexcept {
     }
 }
 
+bool AbilityList::ChangeWaits(usize index) const noexcept {
+    const Change& change = changes_[index];
+    const AbilityGrant& grant = *change.grant;
+    if (grant.gone || !grant.primary || !grant.primary->waitsForScripts) {
+        return false;
+    }
+
+    if (change.kind == Change::Kind::Start) {
+        return true;
+    }
+
+    // 끝난 뒤에 빼라는 것은 앞서 기다리는 시작을 앞지르지 않는다.
+    if (change.kind != Change::Kind::Remove || change.how != AbilityRemoval::WhenEnded) {
+        return false;
+    }
+
+    for (usize earlier = 0; earlier < index; ++earlier) {
+        if (changes_[earlier].kind == Change::Kind::Start &&
+            changes_[earlier].grant.Get() == &grant) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 usize AbilityList::FindNextChange() const noexcept {
     for (usize index = 0; index < changes_.Size(); ++index) {
-        const Change& change = changes_[index];
-        const SharedPtr<AbilityInstance>& primary = change.grant->primary;
-        if (change.kind != Change::Kind::Start || !primary || !primary->waitsForScripts) {
+        if (!ChangeWaits(index)) {
             return index;
         }
     }

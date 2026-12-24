@@ -118,6 +118,9 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
     bool inputChanged = false;
     // 마지막 시작이 오류로 끝났고 그것을 이미 남겼다.
     bool startFailed = false;
+    // scriptReturnFrame에 스크립트가 돌아오기를 기다렸다가 이어 간 횟수다(9.1절).
+    uint32 scriptReturns = 0;
+    uint64 scriptReturnFrame = 0;
     // 목록에서 빠졌다.
     bool gone = false;
 };

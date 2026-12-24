@@ -166,6 +166,7 @@ void AbilityWorldSubsystem::ClearCueSink(const IAbilityCueSink& sink) noexcept {
 }
 
 void AbilityWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
+    ++state_->frame;
     state_->wasPaused = context.paused;
     if (context.paused) {
         TickAbilityInputs(*state_, true);

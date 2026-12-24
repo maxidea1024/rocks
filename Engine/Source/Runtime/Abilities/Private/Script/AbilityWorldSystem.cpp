@@ -56,7 +56,7 @@ AbilityWorldSystem::Find(WeakObjectRef<Object> target) const noexcept {
 }
 
 int32 AbilityWorldSystem::SendEvent(WeakObjectRef<Object> target,
-                                    const AbilityScriptEvent& event) const noexcept {
+                                    const AbilityScriptEvent& eventData) const noexcept {
     constexpr StringView Function("SendEvent");
     World* const world = BoundWorld();
     if (world == nullptr) {
@@ -64,7 +64,7 @@ int32 AbilityWorldSystem::SendEvent(WeakObjectRef<Object> target,
         return 0;
     }
 
-    const auto data = detail::AbilityScriptValues::ToEvent(*world, event);
+    const auto data = detail::AbilityScriptValues::ToEvent(*world, eventData);
     const auto started = data ? SendAbilityEvent(*world, target.Handle(), data.Value())
                               : Result<uint32>::Failure(data.Error());
     if (!started) {

@@ -77,6 +77,7 @@ struct ScriptAbilityScene : AbilityScripts, AbilityListScene {
 
     // 필드에 쓴다. 실패하면 Fatal이다.
     void SetInt(ObjectHandle object, StringView name, int32 value) noexcept;
+    void SetBool(ObjectHandle object, StringView name, bool value) noexcept;
     void SetObject(ObjectHandle object, StringView name, ObjectHandle value) noexcept;
     void SetClass(ObjectHandle object, StringView name, TypeId value) noexcept;
 
