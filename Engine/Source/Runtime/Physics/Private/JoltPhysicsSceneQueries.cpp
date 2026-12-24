@@ -3,6 +3,7 @@
 #include "JoltBodyBuild.h"
 #include "JoltConversions.h"
 #include "JoltPhysicsScene.h"
+#include "JoltStartContact.h"
 
 #include <Base/NumericLimits.h>
 #include <Base/TypeTraits.h>
@@ -373,14 +374,10 @@ public:
         }
 
         const float fraction = CastFraction(result);
-        // fraction 0이어도 Jolt 허용 오차 안의 분리일 수 있다(깊이는 부호가 없다). 부호 있는 깊이
-        // (shape 1 점 − shape 2 점)·축이 음수면 시작 겹침이 아니라 time 0의 일반 hit다(UE도 거리가
-        // 양수면 일반 hit다 — HadInitialOverlap).
-        const JPH::Vec3 separation = result.mContactPointOn1 - result.mContactPointOn2;
-        const float axisLength = result.mPenetrationAxis.Length();
-        const bool separated =
-            axisLength > 0.0f && separation.Dot(result.mPenetrationAxis) / axisLength < 0.0f;
-        const bool initial = fraction <= 0.0f && !separated;
+        // fraction 0이어도 Jolt 허용 오차 안의 분리일 수 있다(깊이는 부호가 없다). 그러면 시작
+        // 겹침이 아니라 time 0의 일반 hit다(UE도 거리가 양수면 일반 hit다 — HadInitialOverlap).
+        const StartContact contact = StartContactOf(result);
+        const bool initial = fraction <= 0.0f && contact != StartContact::Separated;
         // 시작 겹침을 버린다(UE bDiscardInitialOverlaps — CollisionQueryFilterCallback.cpp:208).
         if (initial && !params_.findInitialOverlaps) {
             return;
@@ -400,6 +397,11 @@ public:
         record.contact = baseOffset_ + result.mContactPointOn2;
         record.axis = result.mPenetrationAxis;
         record.depth = result.mPenetrationDepth;
+        if (initial && contact == StartContact::OverlappingWithoutPush) {
+            record.axis = JPH::Vec3::sZero();
+            record.depth = 0.0f;
+        }
+
         switch (mode_) {
         case TraceMode::Test:
             found = true;
