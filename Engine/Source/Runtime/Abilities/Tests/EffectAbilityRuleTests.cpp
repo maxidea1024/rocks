@@ -23,6 +23,7 @@
 #include <AbilitiesTestFixtures/TestEffectRule.h>
 #include <AbilitiesTestFixtures/TestRuleCall.h>
 #include <AbilitiesTestFixtures/TestRuleProbe.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Function.h>
 #include <Gameplay/GameplayTypes.h>

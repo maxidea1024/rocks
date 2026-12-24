@@ -13,6 +13,7 @@
 #include <Abilities/SendAbilityEvent.h>
 #include <Abilities/TagCountChange.h>
 #include <Abilities/TagWatchKind.h>
+#include <Base/InitializerList.h>
 #include <Core/Optional.h>
 #include <Core/Text/StringBuilder.h>
 #include <Tags/TagDictionary.h>
