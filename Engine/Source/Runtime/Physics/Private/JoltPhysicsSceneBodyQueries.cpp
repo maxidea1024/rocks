@@ -4,6 +4,7 @@
 #include "JoltBodyBuild.h"
 #include "JoltConversions.h"
 #include "JoltPhysicsScene.h"
+#include "JoltStartContact.h"
 #include <Base/NumericLimits.h>
 #include <Base/TypeTraits.h>
 #include <Core/Math/MathUtility.h>
@@ -250,20 +251,22 @@ public:
             fraction = result.mFraction;
         }
 
-        // 부호 있는 깊이가 음수면 시작 겹침이 아니라 time 0의 일반 hit다(ShapeHitCollector와 같다).
-        const JPH::Vec3 separation = result.mContactPointOn1 - result.mContactPointOn2;
-        const float axisLength = result.mPenetrationAxis.Length();
-        const bool separated =
-            axisLength > 0.0f && separation.Dot(result.mPenetrationAxis) / axisLength < 0.0f;
+        // 허용 오차 안의 분리는 시작 겹침이 아니라 time 0의 일반 hit다(ShapeHitCollector와 같다).
+        const StartContact contact = StartContactOf(result);
         TargetHit hit;
         hit.fraction = fraction > 0.0f ? fraction : 0.0f;
         hit.order = result.GetEarlyOutFraction();
         hit.element = tag.index;
         hit.subShape = result.mSubShapeID2;
-        hit.initial = fraction <= 0.0f && !separated;
+        hit.initial = fraction <= 0.0f && contact != StartContact::Separated;
         hit.contact = baseOffset_ + result.mContactPointOn2;
         hit.axis = result.mPenetrationAxis;
         hit.depth = result.mPenetrationDepth;
+        if (hit.initial && contact == StartContact::OverlappingWithoutPush) {
+            hit.axis = JPH::Vec3::sZero();
+            hit.depth = 0.0f;
+        }
+
         if (found && !TargetHitBefore(hit, best)) {
             return;
         }

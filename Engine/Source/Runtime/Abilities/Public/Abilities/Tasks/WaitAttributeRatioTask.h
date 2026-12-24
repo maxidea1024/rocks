@@ -60,7 +60,7 @@ private:
     Result<AbilityWatchHandle> Watch(const AttributeKey& attribute) noexcept;
     void OnChange() noexcept;
     // 두 수치가 든 묶음을 적어 둔다. 전에 적은 것과 같으면 참이다.
-    bool FindSets() noexcept;
+    bool FindSets(World& world) noexcept;
 
     Options options_;
     // 두 수치를 가진 컴포넌트다.

@@ -102,6 +102,10 @@ protected:
     }
 
 private:
+    // Gather의 추적 한 번이다. skipped를 빼고 hits를 새로 채운다.
+    Result<void> TraceOnce(const Vec3d& start, const Vec3d& end, const CollisionShape& shape,
+                           Span<const ObjectHandle> skipped, Array<HitResult>& hits) const noexcept;
+
     // 무엇에서 쏘는지다. 카메라면 시작할 때 이미 겹친 것을 모두 뺀다.
     enum class Origin : uint8 {
         Source,

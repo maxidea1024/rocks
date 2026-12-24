@@ -117,7 +117,7 @@ Result<void> WaitTargetsTask::SpawnActor(World& world, const Preparation& prepar
     SpawnParams params = SpawnParams::At(
         Transform(Quatd::Identity(), place ? place.Value() : Vec3d::Zero(), Vec3d::One()));
     // 떠나는 Actor는 소유자가 되지 못한다.
-    const ObjectHandle owner = OwnerActor();
+    const ObjectHandle owner = AbilitySystem()->OwnerActor();
     params.owner = world.IsPendingDestroy(owner) ? ObjectHandle{} : owner;
     params.instigator = avatar_;
     const auto actor = world.SpawnActorDeferred(options_.type.Id(), params);

@@ -46,14 +46,13 @@ Result<void> WaitAttributeRatioTask::Prepare() noexcept {
 
     numeratorWatch_ = Move(numerator.Value());
     denominatorWatch_ = Move(denominator.Value());
-    (void)FindSets();
+    (void)FindSets(AbilitySystem()->GetWorld());
     return Result<void>::Success();
 }
 
-bool WaitAttributeRatioTask::FindSets() noexcept {
-    const ObjectHandle numerator = detail::AttachedSetOf(GetWorld(), system_, options_.numerator);
-    const ObjectHandle denominator =
-        detail::AttachedSetOf(GetWorld(), system_, options_.denominator);
+bool WaitAttributeRatioTask::FindSets(World& world) noexcept {
+    const ObjectHandle numerator = detail::AttachedSetOf(world, system_, options_.numerator);
+    const ObjectHandle denominator = detail::AttachedSetOf(world, system_, options_.denominator);
     const bool same = numerator == numeratorSet_ && denominator == denominatorSet_;
     numeratorSet_ = numerator;
     denominatorSet_ = denominator;
@@ -62,7 +61,7 @@ bool WaitAttributeRatioTask::FindSets() noexcept {
 
 void WaitAttributeRatioTask::OnChange() noexcept {
     // 묶음이 떨어져 있는 동안은 맞지 않은 것이다.
-    if (!FindSets()) {
+    if (!FindSets(GetWorld())) {
         NoteMiss();
     }
 

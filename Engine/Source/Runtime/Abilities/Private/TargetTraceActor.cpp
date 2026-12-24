@@ -289,20 +289,48 @@ Result<void> TargetTraceActor::Gather(const Vec3d& start, const Vec3d& end,
                                       const CollisionShape& shape, Array<HitResult>& hits,
                                       Span<const ObjectHandle> ignored) const noexcept {
     World& world = GetWorld();
-    Allocator& allocator = world.Objects().ObjectAllocator();
     const ObjectHandle own[] = {Avatar(), SourceActor(), Handle()};
-    Array<ObjectHandle> ignoredActors(allocator);
-    if (auto added = ignoredActors.TryAppend(Span<const ObjectHandle>(own)); !added) {
+    Array<ObjectHandle> skipped(world.Objects().ObjectAllocator());
+    if (auto added = skipped.TryAppend(Span<const ObjectHandle>(own)); !added) {
         return added;
     }
 
-    if (auto added = ignoredActors.TryAppend(ignored); !added) {
+    if (auto added = skipped.TryAppend(ignored); !added) {
         return added;
     }
 
+    // 없애기로 한 Actor는 프레임의 끝까지 body가 남는다. 이미 없는 것이므로 빼고 다시 본다.
+    for (;;) {
+        if (auto traced = TraceOnce(start, end, shape, skipped.View(), hits); !traced) {
+            return traced;
+        }
+
+        const usize before = skipped.Size();
+        for (const HitResult& hit : hits) {
+            if (!world.IsDestroyRequested(hit.actor) || skipped.Contains(hit.actor)) {
+                continue;
+            }
+
+            if (auto added = skipped.TryPushBack(hit.actor); !added) {
+                return added;
+            }
+        }
+
+        if (skipped.Size() == before) {
+            return Result<void>::Success();
+        }
+    }
+}
+
+Result<void> TargetTraceActor::TraceOnce(const Vec3d& start, const Vec3d& end,
+                                         const CollisionShape& shape,
+                                         Span<const ObjectHandle> skipped,
+                                         Array<HitResult>& hits) const noexcept {
+    World& world = GetWorld();
+    hits.Clear();
     QueryParams params;
     params.returnPhysicalMaterial = true;
-    params.ignoreActors = ignoredActors.View();
+    params.ignoreActors = skipped;
     const auto query = [&](const QueryFilter& filter, Array<HitResult>& out) noexcept {
         return shape.kind == CollisionShapeKind::Line
                    ? LineTraceAll(world, start, end, filter, params, out)
@@ -321,7 +349,7 @@ Result<void> TargetTraceActor::Gather(const Vec3d& start, const Vec3d& end,
         return traced ? Result<void>::Success() : Result<void>::Failure(traced.Error());
     }
 
-    Array<HitResult> seen(allocator);
+    Array<HitResult> seen(world.Objects().ObjectAllocator());
     if (const auto traced = query(QueryFilter::ByChannel(CollisionChannel::Visibility), seen);
         !traced) {
         return Result<void>::Failure(traced.Error());
