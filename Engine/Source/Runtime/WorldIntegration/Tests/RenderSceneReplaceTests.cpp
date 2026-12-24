@@ -57,8 +57,17 @@ struct ReplaceRig : SceneRig {
             world->With<StaticMeshComponent>(component, [&](StaticMeshComponent& mesh) noexcept {
                 StaticMeshLoadInfo info(allocator);
                 info.materialSlotCount = 1;
+                info.renderLodCount = MeshLodCount;
                 return info.renderSlotMaterials.TryPushBack(material).IsOk() &&
                        mesh.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
+            }));
+    }
+
+    // 정적 메시를 lod로 고정한다.
+    bool ForceLod(int32 lod) noexcept {
+        return IsTrue(
+            world->With<StaticMeshComponent>(component, [lod](StaticMeshComponent& mesh) noexcept {
+                return mesh.SetForcedLodModel(lod + 1).IsOk();
             }));
     }
 
@@ -208,6 +217,95 @@ TEST(WorldIntegration_RenderSceneReplaceAgainWhileWaiting) {
     CHECK(Changes(frame).removes[0] == rig.instance);
     rig.connection->Commit(true);
     CHECK(rig.scene->LivePrimitives() == 1);
+}
+
+// 새 LOD를 기다리다 앞 LOD로 되돌아가면 그리던 인스턴스가 그대로 남고, 그 뒤에도 컴포넌트의
+// 것이다.
+TEST(WorldIntegration_RenderSceneLodRevertRestoresInstance) {
+    ReplaceRig rig;
+    REQUIRE(rig.Show());
+    rig.resources.waitingLod = 1;
+    RenderSceneFrame frame;
+    for (int32 round = 0; round < 3; ++round) {
+        for (const int32 lod : {1, 0}) {
+            REQUIRE(rig.ForceLod(lod));
+            REQUIRE(rig.Frame(frame));
+            CHECK(KeepsInstances(frame));
+            CHECK(rig.Draws(rig.instance));
+            CHECK(rig.scene->PendingPrimitives() == static_cast<uint32>(lod));
+            rig.connection->Commit(true);
+        }
+    }
+
+    CHECK(rig.scene->LivePrimitives() == 1);
+    REQUIRE(rig.Reload(MaterialAsset));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Changes(frame).removes.Size() == 1 && Changes(frame).adds.Size() == 1);
+    CHECK(Changes(frame).removes[0] == rig.instance);
+    rig.connection->Commit(true);
+}
+
+// 새 LOD를 기다리는 동안 머티리얼이 바뀌었으면 앞 LOD로 되돌아가도 새로 보낸다.
+TEST(WorldIntegration_RenderSceneLodRevertAfterReload) {
+    ReplaceRig rig;
+    REQUIRE(rig.Show());
+    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
+    rig.resources.waitingLod = 1;
+    REQUIRE(rig.ForceLod(1));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(KeepsInstances(frame));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Reload(ReplacementMaterial));
+    REQUIRE(rig.ForceLod(0));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Changes(frame).removes.Size() == 1 && Changes(frame).adds.Size() == 1);
+    CHECK(Changes(frame).removes[0] == rig.instance);
+    rig.connection->Commit(true);
+}
+
+// 다시 만든 인스턴스가 거부된 채 LOD가 오가도 바꾸기 전 머티리얼의 옛 인스턴스를 되살리지 않는다.
+TEST(WorldIntegration_RenderSceneLodRevertAfterRejectedAdd) {
+    ReplaceRig rig;
+    REQUIRE(rig.Show());
+    rig.resources.Ensure(ReplacementMaterial).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Reload(ReplacementMaterial));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Changes(frame).adds.Size() == 1);
+    rig.connection->Commit(false);
+    rig.resources.waitingLod = 1;
+    REQUIRE(rig.ForceLod(1));
+    REQUIRE(rig.Frame(frame));
+    CHECK(KeepsInstances(frame));
+    CHECK(rig.Draws(rig.instance));
+    rig.connection->Commit(true);
+    REQUIRE(rig.ForceLod(0));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Changes(frame).removes.Size() == 1 && Changes(frame).adds.Size() == 1);
+    CHECK(Changes(frame).removes[0] == rig.instance);
+    rig.connection->Commit(true);
+}
+
+// 실패한 머티리얼을 기본 머티리얼로 그리던 인스턴스는 되살리지 않는다(기다리는 동안 살아난
+// 머티리얼을 놓치지 않는다).
+TEST(WorldIntegration_RenderSceneLodRevertAfterFailedMaterial) {
+    ReplaceRig rig;
+    REQUIRE(rig.Show(MaterialRenderState::Failed));
+    rig.resources.waitingLod = 1;
+    REQUIRE(rig.ForceLod(1));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(KeepsInstances(frame));
+    rig.connection->Commit(true);
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.ForceLod(0));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Changes(frame).removes.Size() == 1 && Changes(frame).adds.Size() == 1);
+    CHECK(Changes(frame).removes[0] == rig.instance);
+    REQUIRE(Changes(frame).adds[0].desc.sectionMaterials.Size() == 1);
+    CHECK(!Changes(frame).adds[0].desc.sectionMaterials[0].IsNull());
+    rig.connection->Commit(true);
 }
 
 // 새 추가가 거부된 뒤 다시 만들면 옛 인스턴스를 이어받는다(거부된 새 인스턴스의 제거는 없다).
