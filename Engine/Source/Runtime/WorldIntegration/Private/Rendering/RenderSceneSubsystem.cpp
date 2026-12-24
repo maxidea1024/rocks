@@ -75,9 +75,10 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
       heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
       visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
-      visualizerPickFrames_(allocator), visualizerBuiltComponents_(allocator),
-      editorSelections_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
-      terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator) {
+      visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
+      visualizerBuiltComponents_(allocator), editorSelections_(allocator),
+      terrainTextures_(allocator), terrainTextureRetires_(allocator), terrains_(allocator),
+      freeTerrains_(allocator), terrainRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
