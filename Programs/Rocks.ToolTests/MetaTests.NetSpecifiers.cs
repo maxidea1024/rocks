@@ -84,6 +84,37 @@ internal static partial class MetaTests
             Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
         });
 
+        // 강한 참조는 Registry를 거쳐 쓴다. 복제 필드만 쓰기 함수를 단다.
+        suite.Add("Meta.NetStrongReferences", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(NetPreamble +
+                "ROCKS_CLASS()\nclass Value : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n" +
+                "ROCKS_PROPERTY(Replicated) rocks::ObjectRef<rocks::Object> target;\n" +
+                "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnTold\") rocks::ObjectRef<rocks::Object> strong;\n" +
+                "ROCKS_PROPERTY() rocks::ObjectRef<rocks::Object> local;\n" +
+                "ROCKS_PROPERTY(Replicated) rocks::WeakObjectRef<rocks::Object> link;\n" +
+                "void OnTold() noexcept {}\n};\n}\n");
+
+            string generated = Compact(probe.GeneratedText());
+            foreach (string expected in new[]
+            {
+                ",nullptr,nullptr,nullptr,nullptr,nullptr,detail::ReferenceAssignOf<decltype(::probe::Value::target)>()",
+                ",nullptr,nullptr,nullptr,nullptr,GeneratedType<::probe::Value>::templateOnReplicatedOf<&::probe::Value::strong>(),detail::ReferenceAssignOf<decltype(::probe::Value::strong)>()"
+            })
+            {
+                Verify.That(generated.Contains(expected, StringComparison.Ordinal), "generated code missing " + expected + "\n" + generated);
+            }
+
+            foreach (string name in new[] { "local", "link" })
+            {
+                Verify.That(!generated.Contains("ReferenceAssignOf<decltype(::probe::Value::" + name + ")>", StringComparison.Ordinal), name + " has no reference writer");
+            }
+
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+
         // 자기 방식이 있는 수학 타입의 지정자다. 미러와 필드를 한 모듈에 둔다.
         const string Vec3Field = " rocks::Vec3 aim;\n};\n}\n";
         const string Vec3Class = "ROCKS_CLASS()\nclass Value : public rocks::Object {\nROCKS_GENERATED_BODY()\npublic:\n";

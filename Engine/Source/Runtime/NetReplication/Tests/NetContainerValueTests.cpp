@@ -4,6 +4,8 @@
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/ClassRef.h>
+#include <Object/NetContainers.h>
 #include <TestSupport/NFailAllocator.h>
 
 namespace rocks::net::test {
@@ -19,6 +21,16 @@ struct Item {
     String label;
     float weight = 0.0F;
 };
+
+enum class Grade : uint8 {
+    Low,
+    High
+};
+
+constexpr EnumeratorSchema GradeValues[] = {{.name = "Low", .value = 0},
+                                            {.name = "High", .value = 1}};
+constexpr EnumSchema GradeSchema{
+    .id = {40, 9}, .name = "Grade", .underlying = ValueKind::UInt8, .values = GradeValues};
 
 const FieldNetMeta WeightMeta{.precision = 0.5};
 const FieldNetMeta LabelMeta{.maxCount = 16};
@@ -201,6 +213,21 @@ TEST(NetContainerValue_SetsOfStringsAndNames) {
         CHECK(tags.Send(&values, &received) && received.Count() == 3);
         // 글자 순서로 늘어놓는다.
         CHECK(*received.begin() == names.TryIntern("Ash").Value());
+
+        // 이름 표는 비교할 때마다가 아니라 이름마다 한 번 본다. 이미 순서대로인지 보는 데에는
+        // 이웃한 둘씩 본다.
+        values.Clear();
+        constexpr uint32 Names = 60;
+        for (uint32 index = 0; index < Names; ++index) {
+            char text[] = "N00";
+            text[1] = static_cast<char>('a' + index * 7 % Names / 10);
+            text[2] = static_cast<char>('a' + index * 7 % Names % 10);
+            CHECK(values.Add(names.TryIntern(text).Value()));
+        }
+
+        tags.references.textReads = 0;
+        CHECK(tags.schema->Quantize(0, &values, tags.Server(), tags.context));
+        CHECK(tags.references.textReads <= Names * 3);
     }
 
     CHECK(names.Shutdown());
@@ -211,25 +238,24 @@ TEST(NetContainerValue_MergedEntriesReleaseTheirStrings) {
     SystemAllocator system;
     NFailAllocator failing(system);
     ScopedNetAllocatorOverride scope(failing);
-    const NetValueShape bag[] = {{.kind = ValueKind::AssetId}, ItemShape};
+    const NetValueShape bag[] = {{.kind = ValueKind::Enum, .enumeration = &GradeSchema}, ItemShape};
     const FieldNetMeta six{.maxCount = 6};
-    FieldRig items(ContainerShape<OrderedMap<AssetId, Item>>(ValueKind::Map, bag, &six));
-    CHECK(items.schema);
-    items.slackBits = 1024;
-    items.references.missingAssets = true;
-    OrderedMap<AssetId, Item> values(system);
+    FieldRig items(ContainerShape<OrderedMap<Grade, Item>>(ValueKind::Map, bag, &six));
+    REQUIRE(items.schema);
+    OrderedMap<Grade, Item> values(system);
     for (uint64 key = 5; key > 0; --key) {
         Item item(system);
         FillItem(item, static_cast<int32>(key), "label", 1.0F);
-        CHECK(values.Insert(AssetId{{key, 0}}, Move(item)));
+        // 선언하지 않은 값은 모두 같은 열거자가 된다.
+        CHECK(values.Insert(static_cast<Grade>(10 + key), Move(item)));
     }
 
-    OrderedMap<AssetId, Item> received(system);
+    OrderedMap<Grade, Item> received(system);
     CHECK(items.Send(&values, &received) && received.Count() == 1);
 
     Item extra(system);
     FillItem(extra, 9, "extra", 1.0F);
-    CHECK(values.Insert(AssetId{{0, 9}}, Move(extra)));
+    CHECK(values.Insert(received.Contains(Grade::Low) ? Grade::High : Grade::Low, Move(extra)));
     uint64 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         alignas(NetStateAlignment) uint8 before[64] = {};
@@ -272,8 +298,6 @@ TEST(NetContainerValue_ShortInputCannotAskForManyElements) {
 
 TEST(NetContainerValue_ClampedKeysKeepTheFirst) {
     SystemAllocator system;
-    using Labels = OrderedMap<AssetId, String>;
-    const FieldNetMeta meta{.maxCount = 1};
     const NetValueShape element{.kind = ValueKind::UInt8};
     const FieldNetMeta range{.hasRange = true, .integerSpan = 3, .maxCount = 8};
     FieldRig rig(ContainerShape<OrderedSet<uint8>>(ValueKind::Set,
@@ -287,35 +311,137 @@ TEST(NetContainerValue_ClampedKeysKeepTheFirst) {
     CHECK(rig.Send(&values, &received) && received.Count() == 2);
     CHECK(received.Contains(uint8{1}) && received.Contains(uint8{3}));
     CHECK(rig.schema->ClampedCount(0) == 1);
-
-    // 받는 쪽에 없는 에셋 키는 null 하나로 모인다. 위반이 아니다.
-    const NetValueShape parts[] = {{.kind = ValueKind::AssetId}, {.kind = ValueKind::Utf8String}};
-    FieldRig assets(ContainerShape<Labels>(ValueKind::Map, parts, &meta));
-    CHECK(assets.schema);
-    assets.slackBits = 256;
-    assets.references.missingAssets = true;
-    Labels labels(system);
-    String label(system);
-    CHECK(label.TryAssign("rock"));
-    CHECK(labels.Insert(AssetId{{3, 0}}, Move(label)));
-    Labels receivedLabels(system);
-    CHECK(assets.Send(&labels, &receivedLabels) && receivedLabels.Count() == 1);
-    CHECK(receivedLabels.Find(AssetId{}) != nullptr);
 }
 
-TEST(NetContainerValue_MissingReferenceKeysAreMerged) {
+TEST(NetContainerValue_ReferenceKeysMustBeInOrder) {
     SystemAllocator system;
     const FieldNetMeta meta{.maxCount = 4};
     const NetValueShape element{.kind = ValueKind::AssetId};
     FieldRig rig(ContainerShape<OrderedSet<AssetId>>(
         ValueKind::Set, Span<const NetValueShape>(&element, 1), &meta));
+    REQUIRE(rig.schema);
     rig.slackBits = 512;
-    rig.references.missingAssets = true;
+    const AssetId low{{1, 0}};
+    const AssetId high{{3, 0}};
     OrderedSet<AssetId> values(system);
-    CHECK(values.Add(AssetId{{3, 0}}) && values.Add(AssetId{{1, 0}}) &&
-          values.Add(AssetId{{2, 0}}));
+    CHECK((values.Add(high) && values.Add(low) && values.Add(AssetId{})));
     OrderedSet<AssetId> received(system);
-    CHECK(rig.Send(&values, &received) && received.Count() == 1);
+    CHECK((rig.Send(&values, &received) && received.Count() == 3 && received.Contains(high)));
+
+    const AssetId wrong[][2] = {{high, low}, {low, low}, {low, AssetId{}}};
+    for (const auto& pair : wrong) {
+        uint8 wire[64] = {};
+        NetBitWriter writer(wire);
+        writer.WriteBounded(2, 4);
+        rig.references.WriteAsset(writer, pair[0]);
+        rig.references.WriteAsset(writer, pair[1]);
+        NetBitReader reader(writer.View());
+        auto read = rig.schema->Read(0, reader, rig.Client(), NetAudience::Observer, rig.context);
+        CHECK((!read && read.Error() == ErrorCode::CorruptData));
+    }
+}
+
+using ClassKey = ClassRef<Object>;
+constexpr uint64 UnknownClasses = 77;
+
+template <class Container>
+concept HoldsValues = requires(Container& container) { container.Insert(ClassKey(), 0); };
+
+template <class Container>
+void AddKey(Container& container, TypeId key, int32 value) noexcept {
+    if constexpr (HoldsValues<Container>) {
+        CHECK(container.Insert(ClassKey(key), value));
+    } else {
+        (void)value;
+        CHECK(container.Add(ClassKey(key)));
+    }
+}
+
+template <class Container>
+bool HasKey(const Container& container, TypeId key, int32 value) noexcept {
+    if constexpr (HoldsValues<Container>) {
+        const int32* found = container.Find(ClassKey(key));
+        return found != nullptr && *found == value;
+    } else {
+        (void)value;
+        return container.Contains(ClassKey(key));
+    }
+}
+
+// 앞에서부터 아는 클래스와 모르는 클래스를 mask대로 섞는다. withNull이면 null 키도 있다.
+template <class Container>
+void CheckRejectedKeys(ValueKind kind, bool map) noexcept {
+    SystemAllocator system;
+    const NetValueShape parts[] = {{.name = "key", .kind = ValueKind::ClassReference},
+                                   {.name = "value", .kind = ValueKind::Int32}};
+    const auto shape =
+        ContainerShape<Container>(kind, Span<const NetValueShape>(parts, map ? 2 : 1));
+    constexpr uint32 Entries = 4;
+    for (uint32 mask = 0; mask < (1U << Entries); ++mask) {
+        for (const bool withNull : {false, true}) {
+            FieldRig rig(shape);
+            REQUIRE(rig.schema);
+            rig.references.unknownClasses = UnknownClasses;
+            Container sent(system);
+            Container received(system);
+            AddKey(received, Guid{1, 100}, -1);
+            usize kept = withNull ? 1 : 0;
+            const auto keyOf = [&](uint32 entry) noexcept {
+                // 순서는 ID로 정해지므로 모르는 것이 처음, 가운데, 끝에 모두 온다.
+                return ((mask >> entry) & 1) != 0 ? Guid{UnknownClasses, entry + 1}
+                                                  : Guid{UnknownClasses + entry % 2 * 2 - 1, entry};
+            };
+            for (uint32 entry = 0; entry < Entries; ++entry) {
+                AddKey(sent, keyOf(entry), static_cast<int32>(entry));
+                kept += ((mask >> entry) & 1) == 0;
+            }
+
+            if (withNull) {
+                AddKey(sent, TypeId{}, 50);
+            }
+
+            CHECK((rig.Send(&sent, &received) && received.Count() == kept));
+            CHECK(HasKey(received, TypeId{}, 50) == withNull);
+            for (uint32 entry = 0; entry < Entries; ++entry) {
+                CHECK(HasKey(received, keyOf(entry), static_cast<int32>(entry)) ==
+                      (((mask >> entry) & 1) == 0));
+            }
+        }
+    }
+
+    // 검사를 지금 할 수 없거나 메모리가 모자라면 아무것도 바꾸지 않는다.
+    FieldRig rig(shape);
+    REQUIRE(rig.schema);
+    rig.references.unknownClasses = UnknownClasses;
+    Container sent(system);
+    Container received(system);
+    AddKey(sent, Guid{UnknownClasses, 1}, 1);
+    AddKey(sent, Guid{1, 1}, 2);
+    AddKey(received, Guid{1, 100}, -1);
+    rig.references.classError = ErrorCode::Busy;
+    CHECK(!rig.Send(&sent, &received));
+    CHECK((received.Count() == 1 && HasKey(received, Guid{1, 100}, -1)));
+    rig.references.classError = ErrorCode::None;
+    NFailAllocator failing(system);
+    {
+        ScopedNetAllocatorOverride scope(failing);
+        failing.FailFromAttempt(1);
+        CHECK(rig.schema->Dequantize(0, rig.Client(), &received, rig.context).Error() ==
+              ErrorCode::OutOfMemory);
+        failing.DisableFailure();
+    }
+
+    CHECK((received.Count() == 1 && HasKey(received, Guid{1, 100}, -1)));
+    CHECK(rig.schema->Dequantize(0, rig.Client(), &received, rig.context));
+    CHECK((received.Count() == 1 && HasKey(received, Guid{1, 1}, 2)));
+}
+
+// 이쪽이 받을 수 없는 클래스가 키면 그 원소만 빠진다. null로 바꾸면 키가 겹친다.
+TEST(NetContainerValue_RejectedClassKeysLeaveTheRest) {
+    CheckRejectedKeys<OrderedSet<ClassKey>>(ValueKind::Set, false);
+    CheckRejectedKeys<OrderedMap<ClassKey, int32>>(ValueKind::Map, true);
+    CheckRejectedKeys<NetSet<ClassKey>>(ValueKind::Set, false);
+    CheckRejectedKeys<NetMap<ClassKey, int32>>(ValueKind::Map, true);
 }
 
 TEST(NetContainerValue_OptionalAndFixedArray) {

@@ -1,6 +1,7 @@
 #include "NetScalarCell.h"
 #include "NetValueOps.h"
 
+#include <NetReplication/NetReplicationStats.h>
 #include <Platform/Fatal.h>
 
 namespace rocks::net {
@@ -236,7 +237,8 @@ Result<NetStateBlock*> NetValueOps::MakeHistory(const NetValueNode& node, uint8*
             PushReserved(revisions, same ? old.RevisionAt(oldIndex) : context_.revision);
         } else if (before.at != nullptr) {
             PushReserved(tombstones, Tombstone{before.at, context_.revision});
-        } else {
+        } else if (old.TombstoneRevision(tombstoneIndex) > old.Floor()) {
+            // 바닥 이하의 묘비는 쓰이지 않는다. 남기면 아래의 정리가 바닥을 도로 내린다.
             PushReserved(tombstones, Tombstone{removed.at, old.TombstoneRevision(tombstoneIndex)});
         }
 
@@ -305,6 +307,19 @@ void NetValueOps::ReleaseHistory(const NetValueNode& node, uint8* cell) noexcept
 
     FreeBlock(block);
     Store<NetStateBlock*>(cell + HistoryCell, nullptr);
+}
+
+void NetValueOps::RaiseFloor(uint8* cell, uint32 revision) noexcept {
+    auto* block = Load<NetStateBlock*>(cell + HistoryCell);
+    if (block == nullptr) {
+        // 비어 있는 컨테이너다. 언제나 전체를 싣는다.
+        ROCKS_ASSERT(Load<NetStateBlock*>(cell) == nullptr);
+        return;
+    }
+
+    if (Load<uint32>(block->Data()) < revision) {
+        Store(block->Data(), revision);
+    }
 }
 
 void NetValueOps::WriteKeyed(const NetValueNode& node, const uint8* cell, uint32 since,
@@ -406,8 +421,8 @@ Result<bool> NetValueOps::MergeDelta(const NetValueNode& node, uint8* cell, uint
     usize added = 0;
     while (NextKey(key, Span<KeyCursor>(cursors))) {
         if (after.at != nullptr) {
-            // 바뀌면서 지워진 키는 없다. 다만 이쪽에 없는 참조는 모두 null이 되어 겹칠 수 있다.
-            if (gone.at != nullptr && !IsReferenceForm(key.form)) {
+            // 바뀌면서 지워진 키는 없다.
+            if (gone.at != nullptr) {
                 reader.MarkFailed();
                 return Result<bool>::Success(false);
             }
@@ -441,6 +456,9 @@ Result<bool> NetValueOps::MergeDelta(const NetValueNode& node, uint8* cell, uint
         }
 
         added = accepted;
+        if (context_.stats != nullptr) {
+            context_.stats->Add(StatReplEntriesSkipped, static_cast<uint32>(excess));
+        }
     }
 
     if (!differs && added == 0) {
