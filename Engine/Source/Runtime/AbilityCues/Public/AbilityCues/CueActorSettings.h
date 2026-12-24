@@ -28,12 +28,15 @@ struct CueActorSettings {
     ROCKS_PROPERTY(Edit, Category = "Actor") bool repeatsStarted = true;
     ROCKS_PROPERTY(Edit, Category = "Actor") bool repeatsActive = true;
 
+    // Executed만으로도 Actor를 만든다. 끄면 Executed는 이미 켜진 Actor만 받는다.
+    ROCKS_PROPERTY(Edit, Category = "Actor") bool createsOnExecuted = true;
+
     // 켜면 아래의 시간으로 끝내지 않는다. Actor가 FinishCue를 부를 때 끝난다.
     ROCKS_PROPERTY(Edit, Category = "Lifetime") bool finishesItself = false;
     // Removed 뒤 끝날 때까지의 시간(ms)이다.
     ROCKS_PROPERTY(Edit, Category = "Lifetime", Min = 0, Max = 60000, Units = "Milliseconds")
     float finishDelayMs = 0.0f;
-    // Executed만 받은 Actor가 끝날 때까지의 시간(ms)이다.
+    // Executed만 받은 Actor가 끝날 때까지의 시간(ms)이다. 0이면 그 프레임에 끝나 보이지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Lifetime", Min = 0, Max = 60000, Units = "Milliseconds")
     float executedLifeMs = DefaultExecutedLifeMs;
     // 미리 만들어 둘 수다. 처음 쓸 때 만드느라 끊기지 않게 한다.

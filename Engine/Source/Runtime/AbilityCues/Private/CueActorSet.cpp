@@ -1,5 +1,6 @@
 #include "CueActorSet.h"
 
+#include "CueTime.h"
 #include "KeepCuePlace.h"
 #include "LiveCueObject.h"
 #include "QueuedAbilityCue.h"
@@ -22,8 +23,6 @@
 namespace rocks::detail {
 
 namespace {
-
-constexpr double CueSecondsPerMillisecond = 0.001;
 
 // 스스로 끝내는 Actor는 시간으로 끝나지 않는다.
 double CueSeconds(const CueActorSettings& settings, float milliseconds) noexcept {
@@ -68,7 +67,7 @@ CueActorState CueActorStateOf(const Actor& actor) noexcept {
     return {actor.IsEnabled(), actor.IsHidden(), actor.GetActorEnableCollision()};
 }
 
-// 켜는 것이 마지막이고 끄는 것도 숨긴 뒤다. OnEnable과 OnDisable이 다 놓인 Actor를 본다.
+// 켜고 끄는 것이 마지막이다. OnEnable과 OnDisable이 제자리에 놓인 Actor를 본다.
 Result<void> SetCueActorState(Actor& actor, const CueActorState& state) noexcept {
     if (auto set = actor.SetActorEnableCollision(state.collides); !set) {
         return set;
@@ -89,6 +88,45 @@ Result<void> SetCueActorOwners(Actor& actor, ObjectHandle owner, ObjectHandle in
 // 모아 둔 동안의 상태다.
 constexpr CueActorState Resting{.enabled = false, .hidden = true, .collides = false};
 
+// 새 Actor를 끈 채 깨우고 클래스가 정한 상태를 적는다. 자리를 잡은 뒤에 켜려는 것이다. 깨우는 동안
+// FinishCue를 부를 수 있으므로 actor를 먼저 적는다. 실패해도 actor가 남아 있을 수 있다.
+Result<void> SpawnCueActor(World& world, TypeId type, const SpawnParams& params,
+                           ObjectHandle& actor, CueActorState& state) noexcept {
+    const auto spawned = world.SpawnActorDeferred(type, params);
+    if (!spawned) {
+        return Result<void>::Failure(spawned.Error());
+    }
+
+    actor = spawned.Value();
+    bool startsEnabled = false;
+    auto made = world.With<Actor>(spawned.Value(), [&](Actor& value) noexcept {
+        startsEnabled = value.IsEnabled();
+        return value.SetEnabled(false);
+    });
+    if (made) {
+        made = world.FinishSpawning(spawned.Value());
+    }
+
+    if (!made) {
+        return made;
+    }
+
+    return world.With<Actor>(spawned.Value(), [&](const Actor& value) noexcept {
+        state = CueActorStateOf(value);
+        state.enabled = state.enabled || startsEnabled;
+    });
+}
+
+// 있던 자리에 두고 뗀다. 월드 값으로 나타낼 수 없으면 상대 값을 둔다.
+Result<void> DetachCueActor(SceneComponent& root) noexcept {
+    return root.Detach(AttachmentRule::KeepWorld) ? Result<void>::Success() : root.Detach();
+}
+
+ObjectHandle LiveInstigator(World& world, const QueuedAbilityCue& cue) noexcept {
+    const ObjectHandle instigator = cue.parameters.instigator;
+    return IsLiveCueObject(world, instigator) ? instigator : ObjectHandle{};
+}
+
 } // namespace
 
 CueActorSet::CueActorSet(Allocator& allocator) noexcept
@@ -101,16 +139,23 @@ bool CueActorSet::Deliver(World& world, usize asset, const CueActorSettings& set
                           const QueuedAbilityCue& cue) noexcept {
     const AbilityCueParameters& parameters = cue.parameters;
     for (usize index = 0; index < used_.Size(); ++index) {
-        const UsedActor& used = used_[index];
+        UsedActor& used = used_[index];
         const bool isSame =
             used.asset == asset && used.tag == cue.tag && used.component == cue.component &&
             used.target == cue.target &&
             (!settings.perInstigator || used.instigator == parameters.instigator) &&
             (!settings.perSourceObject || used.sourceObject == parameters.sourceObject);
-        if (isSame && !used.ending && !used.finished && IsLiveCueObject(world, used.actor)) {
-            Call(world, index, settings, cue);
-            return true;
+        if (!isSame || used.ending || used.finished || !IsLiveCueObject(world, used.actor)) {
+            continue;
         }
+
+        used.instigator = parameters.instigator;
+        used.sourceObject = parameters.sourceObject;
+        (void)world.With<Actor>(used.actor, [&](Actor& actor) noexcept {
+            return actor.SetInstigator(LiveInstigator(world, cue));
+        });
+        Call(world, index, settings, cue);
+        return true;
     }
 
     return false;
@@ -149,53 +194,39 @@ Result<void> CueActorSet::Make(World& world, usize asset, const CueActorSettings
         return obtained;
     }
 
-    if (!used_[index].finished) {
+    // 만들거나 켜는 동안 스스로 끝냈거나 없앴으면 다음 Sweep이 거둔다.
+    if (!used_[index].finished && IsLiveCueObject(world, used_[index].actor)) {
         Call(world, index, settings, cue);
     }
 
     return Result<void>::Success();
 }
 
-// 모아 둔 Actor나 새 Actor를 used_[index]에 채우고 place에 놓는다.
+// 모아 둔 Actor나 새 Actor를 used_[index]에 채우고 place에 놓은 뒤 켠다.
 Result<void> CueActorSet::Obtain(World& world, usize index, const QueuedAbilityCue& cue,
                                  const CuePlace& place) noexcept {
-    const ObjectHandle instigator = IsLiveCueObject(world, cue.parameters.instigator)
-                                        ? cue.parameters.instigator
-                                        : ObjectHandle{};
+    // 만드는 동안에는 used_가 옮겨지지 않는다.
+    UsedActor& used = used_[index];
     SpareActor spare;
-    if (TakeSpare(world, used_[index].type, spare)) {
-        used_[index].actor = spare.actor;
-        used_[index].state = spare.state;
-        auto ready = PlaceCueActor(world, spare.actor, place);
-        if (!ready) {
-            return ready;
+    if (TakeSpare(world, used.type, spare)) {
+        used.actor = spare.actor;
+        used.state = spare.state;
+    } else {
+        SpawnParams params = SpawnParams::At(place.transform);
+        params.replacesRootTransform = true;
+        if (auto made = SpawnCueActor(world, used.type, params, used.actor, used.state); !made) {
+            return made;
         }
-
-        return world.With<Actor>(spare.actor, [&](Actor& actor) noexcept -> Result<void> {
-            auto owned = SetCueActorOwners(actor, cue.target, instigator);
-            return owned ? SetCueActorState(actor, spare.state)
-                         : Result<void>::Failure(owned.Error());
-        });
     }
 
-    SpawnParams params = SpawnParams::At(place.transform);
-    params.replacesRootTransform = true;
-    params.owner = cue.target;
-    params.instigator = instigator;
-    const auto spawned = world.SpawnActorDeferred(used_[index].type, params);
-    if (!spawned) {
-        return Result<void>::Failure(spawned.Error());
+    if (auto placed = PlaceCueActor(world, used.actor, place); !placed) {
+        return placed;
     }
 
-    used_[index].actor = spawned.Value();
-    (void)world.With<Actor>(spawned.Value(), [&](const Actor& actor) noexcept {
-        used_[index].state = CueActorStateOf(actor);
+    return world.With<Actor>(used.actor, [&](Actor& actor) noexcept {
+        auto owned = SetCueActorOwners(actor, cue.target, LiveInstigator(world, cue));
+        return owned ? SetCueActorState(actor, used.state) : Result<void>::Failure(owned.Error());
     });
-    if (auto finished = world.FinishSpawning(spawned.Value()); !finished) {
-        return finished;
-    }
-
-    return PlaceCueActor(world, spawned.Value(), place);
 }
 
 // 쓸 수 있는 것이 없으면 거짓이다. 모아 둔 동안 사라진 것은 버린다.
@@ -248,7 +279,7 @@ void CueActorSet::Call(World& world, usize index, const CueActorSettings& settin
     });
 }
 
-void CueActorSet::Remove(World& world, const QueuedAbilityCue& cue, ObjectHandle target) noexcept {
+void CueActorSet::Remove(World& world, const QueuedAbilityCue& cue) noexcept {
     const AbilityCueParameters nothing;
     for (UsedActor& used : used_) {
         if (!used.held || used.component != cue.component || used.tag != cue.tag ||
@@ -259,8 +290,11 @@ void CueActorSet::Remove(World& world, const QueuedAbilityCue& cue, ObjectHandle
         used.held = false;
         used.ending = true;
         used.finishAt = world.Clock().GameTimeSeconds() + used.finishDelay;
+        // 켜진 뒤 컴포넌트의 몸 Actor가 바뀌었을 수 있다. 연출이 붙은 것은 켤 때의 몸이다.
+        const bool hasTarget = !cue.stopsOnly && IsLiveCueObject(world, used.target);
+        const ObjectHandle target = hasTarget ? used.target : ObjectHandle{};
         (void)world.With<AbilityCueActor>(used.actor, [&](AbilityCueActor& actor) noexcept {
-            actor.OnCueRemoved(target, target.IsNull() ? nothing : cue.parameters);
+            actor.OnCueRemoved(target, hasTarget ? cue.parameters : nothing);
         });
     }
 }
@@ -309,9 +343,9 @@ void CueActorSet::Recycle(World& world, const UsedActor& used) noexcept {
         return;
     }
 
-    // 수명이 있는 것을 모으면 다시 쓰는 도중에 사라진다.
+    // 수명이 있는 것을 모으면 다시 쓰는 도중에 사라진다. OnRecycle은 그런 것에도 부른다.
     const auto keeps = world.With<AbilityCueActor>(used.actor, [](AbilityCueActor& actor) noexcept {
-        return actor.InitialLifeSpan() <= 0.0 && actor.OnRecycle();
+        return actor.OnRecycle() && actor.InitialLifeSpan() <= 0.0;
     });
     if (!keeps || !keeps.Value() || !Rest(world, used.actor) ||
         !Store({used.actor, used.type, used.state})) {
@@ -319,17 +353,17 @@ void CueActorSet::Recycle(World& world, const UsedActor& used) noexcept {
     }
 }
 
-// 쓰던 Actor를 떼고 끈다. 끄는 동안 사라졌으면 실패다.
+// 쓰던 Actor를 끄고 뗀다. OnDisable은 아직 붙은 채 본다. 충돌을 먼저 꺼서 떼며 부딪치지 않는다.
+// 끄는 동안 사라졌으면 실패다.
 bool CueActorSet::Rest(World& world, ObjectHandle actor) noexcept {
     const auto rested = world.With<Actor>(actor, [&](Actor& value) noexcept -> Result<void> {
-        auto detached = world.With<SceneComponent>(
-            value.RootComponent(), [](SceneComponent& scene) noexcept { return scene.Detach(); });
-        if (!detached) {
-            return detached;
+        if (auto set = SetCueActorState(value, Resting); !set) {
+            return set;
         }
 
-        auto owned = SetCueActorOwners(value, {}, {});
-        return owned ? SetCueActorState(value, Resting) : Result<void>::Failure(owned.Error());
+        auto detached = world.With<SceneComponent>(value.RootComponent(), &DetachCueActor);
+        return detached ? SetCueActorOwners(value, {}, {})
+                        : Result<void>::Failure(detached.Error());
     });
     return rested && IsLiveCueObject(world, actor);
 }
@@ -384,27 +418,19 @@ void CueActorSet::MakeSpare(World& world) noexcept {
 }
 
 Result<void> CueActorSet::SpawnSpare(World& world, TypeId type) noexcept {
-    const auto spawned = world.SpawnActorDeferred(type);
-    if (!spawned) {
-        return Result<void>::Failure(spawned.Error());
-    }
-
-    const ObjectHandle actor = spawned.Value();
-    CueActorState state;
-    auto made = world.With<Actor>(actor, [&](Actor& value) noexcept {
-        state = CueActorStateOf(value);
-        return SetCueActorState(value, Resting);
-    });
+    SpareActor spare{.type = type};
+    auto made = SpawnCueActor(world, type, {}, spare.actor, spare.state);
     if (made) {
-        made = world.FinishSpawning(actor);
+        made = world.With<Actor>(
+            spare.actor, [](Actor& actor) noexcept { return SetCueActorState(actor, Resting); });
     }
 
-    if (made && !Store({actor, type, state})) {
+    if (made && !Store(spare)) {
         made = Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    if (!made) {
-        (void)world.DestroyActor(actor);
+    if (!made && !spare.actor.IsNull()) {
+        (void)world.DestroyActor(spare.actor);
     }
 
     return made;

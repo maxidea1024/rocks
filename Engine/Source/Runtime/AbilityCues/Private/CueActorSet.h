@@ -1,5 +1,7 @@
 #pragma once
 
+#include "CueActorState.h"
+
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -20,13 +22,6 @@ namespace detail {
 
 struct QueuedAbilityCue;
 
-// 연출 Actor가 켜졌고 보이고 부딪치는지다. 클래스가 정한 것을 적어 두고 다시 쓸 때 되돌린다.
-struct CueActorState {
-    bool enabled = true;
-    bool hidden = false;
-    bool collides = true;
-};
-
 // World 하나의 연출 Actor를 만들고, 신호를 건네고, 끝난 것을 모아 다시 쓴다(Docs/Design/Abilities
 // 8.7절). 연출을 내는 자리에서만 부른다. World의 게임 스레드 전용이다.
 class CueActorSet {
@@ -46,8 +41,9 @@ public:
     Result<void> Make(World& world, usize asset, const CueActorSettings& settings,
                       const QueuedAbilityCue& cue, const CuePlace& place) noexcept;
 
-    // cue가 켠 Actor를 모두 끈다. cue는 Removed다. target이 null이면 대상 없이 끈다.
-    void Remove(World& world, const QueuedAbilityCue& cue, ObjectHandle target) noexcept;
+    // cue가 켠 Actor를 모두 끈다. cue는 Removed다. 켤 때의 대상을 주고, 그것이 사라졌거나
+    // cue.stopsOnly면 대상 없이 끈다.
+    void Remove(World& world, const QueuedAbilityCue& cue) noexcept;
 
     // Removed를 잃은 신호의 Actor를 다음 Sweep에서 끝낸다.
     void Lose(ObjectHandle component, tags::TagId tag) noexcept;

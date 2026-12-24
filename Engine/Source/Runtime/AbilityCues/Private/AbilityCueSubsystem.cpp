@@ -1,8 +1,10 @@
 #include "AbilityCueLibrary.h"
 #include "AbilityCuePlayer.h"
 
+#include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <AbilityCues/AbilityCueSubsystem.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EngineAssets/FindAssetManager.h>
 #include <Object/ObjectAccessContext.h>
@@ -121,9 +123,18 @@ void AbilityCueSubsystem::HandleCue(World& world, const AbilityCueNotice& notice
 }
 
 void AbilityCueSubsystem::PreloadCues(const tags::TagIdSet& tags) noexcept {
-    if (!closed_ && library_) {
-        library_->Preload(tags.Tags());
+    if (closed_ || !library_ || dictionary_ == nullptr) {
+        return;
     }
+
+    // 태그의 번호는 사전마다 다르다.
+    if (&tags.Dictionary() != dictionary_) {
+        Log::Error(LogAbilities,
+                   "Ability cues were not read ahead: the tags are from another dictionary");
+        return;
+    }
+
+    library_->Preload(tags.Tags());
 }
 
 void AbilityCueSubsystem::FinishActor(ObjectHandle actor) noexcept {

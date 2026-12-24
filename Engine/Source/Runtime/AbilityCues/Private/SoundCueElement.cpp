@@ -1,3 +1,4 @@
+#include "CueTime.h"
 #include "RejectCueElement.h"
 #include "SoundCueRuntime.h"
 
@@ -9,8 +10,6 @@
 namespace rocks {
 
 namespace {
-
-constexpr double SecondsPerMillisecond = 0.001;
 
 bool IsWithin(float value, float least, float most) noexcept {
     return math::IsFinite(value) && value >= least && value <= most;
@@ -51,8 +50,8 @@ SoundCueElement::CreateRuntimeElement(CueDataReader& reader) const noexcept {
     }
 
     return reader.MakeElement<detail::SoundCueRuntime>(
-        sound.asset, volume, pitch, static_cast<double>(fadeOutMs) * SecondsPerMillisecond,
-        reader.GetAllocator());
+        sound.asset, volume, pitch,
+        static_cast<double>(fadeOutMs) * detail::CueSecondsPerMillisecond, reader.GetAllocator());
 }
 
 } // namespace rocks

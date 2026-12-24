@@ -15,6 +15,8 @@
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Gameplay/GameplayTypes.h>
+#include <Tags/TagDictionary.h>
+#include <Tags/TagIdSet.h>
 
 // 태그의 수에 따라 거는 효과다(Docs/Design/Abilities 5.7절).
 namespace rocks::test {
@@ -196,6 +198,27 @@ TEST(AbilityTagEffect_AppliesEveryEffectOfTheEntry) {
     CHECK(scene.Level(2) == 2.0f && scene.Level(3) == 2.0f && scene.Level(4) == 3.0f);
     scene.Remove(Haste, 2);
     CHECK(scene.Level(2) == 0.0f && scene.Level(3) == 0.0f && scene.Level(4) == 1.0f);
+}
+
+// 항목이 거는 효과의 신호를 모두 미리 읽는다.
+TEST(AbilityTagEffect_CollectsTheCues) {
+    TagEffectScene scene;
+    const ObjectHandle haste = scene.Buff();
+    const ObjectHandle slow = scene.Buff();
+    const auto sends = [&](ObjectHandle effect, StringView tag) noexcept {
+        const ObjectHandle signal = scene.assets.Sub<EffectCue>(effect);
+        scene.assets.AddTag(scene.assets.Get<EffectCue>(signal).tags, tag);
+        scene.assets.Append<AbilityEffect>(effect, scene.assets.Edit(effect).cues, signal);
+    };
+    sends(haste, Other);
+    sends(slow, Slow);
+    (void)scene.assets.AddTagEntry(scene.table, Haste, haste, Slow, slow);
+    const auto built = scene.assets.BuildTable(scene.table);
+    REQUIRE(built);
+    const tags::TagIdSet& cues = built.Value()->CueTags();
+    const tags::TagDictionary& dictionary = scene.assets.dictionary;
+    CHECK(cues.Count() == 2 && cues.HasExact(dictionary.Find(Other)) &&
+          cues.HasExact(dictionary.Find(Slow)));
 }
 
 // 하위 태그도 세고, 한도보다 많이 세지 않는다.

@@ -177,16 +177,18 @@ World마다 `AbilityCueSubsystem`이 시작할 때 목록의 에셋을 비동기
 - 태그에 맞는 에셋이 없으면 조상 태그의 에셋을 쓴다. `AbilityCue.Burn.Heavy`가 없으면 `AbilityCue.Burn`이다. 조상에도 없으면 태그마다 한 번 Debug 로그를 남긴다. 연출이 없는 신호는 흔해서 Warning이 아니다.
 - 에셋 하나를 읽지 못하거나 잘못이 있으면 Error를 남기고 그것 없이 이어 간다.
 - 엔진의 World는 엔진의 AssetManager를 쓰고, 에디터처럼 바깥이 준 World는 그것을 쓴다(`FindAssetManager`). 둘 다 없으면 `BindManager`로 정한다. 정하지 않은 World는 첫 신호에 Warning을 한 번 남긴다.
-- `IsLoadingCues()`가 거짓이 될 때까지 불러오는 화면을 두면 첫 연출이 늦지 않는다. 연출 에셋과, 그때까지 부탁받은 이펙트와 소리를 모두 읽었다는 뜻이다. 능력을 미리 읽는 것은 따로 기다린다(`AbilityTemplateLease`).
+- `IsLoadingCues()`가 거짓이 될 때까지 불러오는 화면을 두면 첫 연출이 늦지 않는다. 연출 에셋과, 그때까지 부탁받은 이펙트와 소리를 모두 읽었다는 뜻이다. `BindManager`로 읽을 곳을 정하는 World에서는 정한 뒤에만 뜻이 있다. 그 전에는 늘 거짓이다. 능력을 미리 읽는 것은 따로 기다린다(`AbilityTemplateLease`).
 
 ### 늦게 읽힌 것
 
 Plume 시스템과 소리는 `Cue` bundle로 처음 쓸 때 읽고, World가 끝날 때까지 쥔다. 처음 쓸 때 읽으면 늦으므로 미리 읽는 길이 있다.
 
 - 능력과 효과의 실행 사본은 거기서 닿는 모든 효과와 능력이 보낼 신호 태그의 목록을 갖는다(`AbilityTemplateSet::CueTags`). 효과의 `cues`와 능력 정의의 `extraCues`를 모은 것이다. `extraCues`에는 능력의 코드가 보내는 태그를 적는다.
-- World가 사본을 만들 때마다 `IAbilityCueSink::PreloadCues(tags)`를 부르고, `AbilityCueSubsystem`이 그 신호로 낼 이펙트와 소리를 읽기 시작한다. 태그에 맞는 에셋과, `callParent`로 함께 낼 에셋의 것이다. 사본은 컴포넌트가 능력이나 효과를 받을 때와 `Preload`를 부를 때 만든다. 그래서 능력을 미리 읽으면 연출도 함께 읽는다.
+- World가 사본을 만들 때마다 `IAbilityCueSink::PreloadCues(tags)`를 부르고, `AbilityCueSubsystem`이 그 신호로 낼 이펙트와 소리를 읽기 시작한다. 태그에 맞는 에셋과, `callParent`로 함께 낼 에셋의 것이다. 사본은 능력을 받을 때, 컴포넌트가 시작 능력과 시작 효과, 태그 효과 테이블, 입력 묶음을 읽을 때, `Preload`를 부를 때 만든다. 그래서 능력이나 효과를 미리 읽으면 연출도 함께 읽는다.
 - 태그 테이블을 아직 만드는 중이면 태그를 적어 두었다가 만든 뒤에 읽는다. 받는 곳을 늦게 정하면 이미 살아 있는 사본의 태그를 그때 알린다.
-- 능력 밖의 코드가 보내는 신호는 `AbilityCueSubsystem::PreloadCues(tags)`로 미리 읽는다.
+- 능력 밖의 코드가 보내는 신호는 `AbilityCueSubsystem::PreloadCues(tags)`로 미리 읽는다. 코드가 `Build*TemplateSet`으로 스스로 만든 사본도 World가 모르므로 `CueTags()`를 거기에 준다.
+- 미리 읽기를 시작하지 못하면(할당 실패) Error를 남기고, 처음 쓸 때 다시 읽는다. 읽다가 실패한 것은 다시 읽지 않는다.
+- 권한이 없는 쪽(클라이언트)은 시작 능력을 읽지 않으므로 그 연출을 미리 읽지 못한다. AB9에서 고친다(10.6절).
 - 적지 않은 신호도 난다. 처음 한 번 늦을 뿐이다. UE의 패키징한 게임은 늘 읽어 두는 라이브러리의 연출 클래스를 시작할 때 모두 읽는다. Rocks는 쓸 능력이 정해질 때 그 몫만 읽는다.
 - 그래도 아직 읽지 못했으면 읽은 뒤에 낸다. 신호를 받은 때부터 `game.abilities.cue_max_delay_ms`(기본 500)가 넘었으면 `Started`, `Executed`, `Removed`의 한 번짜리는 버린다. `Active`의 `loop`는 늦어도 켠다. 그 사이에 `Removed`가 왔으면 켜지 않는다. `callParent`로 함께 낼 에셋이 있으면 모두 읽은 뒤에 한꺼번에 낸다.
 - 태그 테이블을 아직 만드는 중에 온 신호도 같은 규칙으로 기다린다.
@@ -200,6 +202,7 @@ Plume 시스템과 소리는 `Cue` bundle로 처음 쓸 때 읽고, World가 끝
 
 - 켜진 `loop`는 (컴포넌트, 태그)마다 하나다. 조상 태그의 에셋이 켠 것도 함께 끈다. 이미 켜져 있을 때 온 `Active`는 `loop`를 다시 켜지 않는다. `Started`의 항목은 올 때마다 낸다.
 - `Removed`는 `loop`를 먼저 끄고 `removed`를 낸다. 끄는 것은 에셋을 기다리지 않는다.
+- 같은 (컴포넌트, 태그)의 신호는 앞선 것이 에셋을 기다리면 뒤의 것도 기다린다. `Active`가 `Started`를 앞지르지 않는다. 낼 것이 없는 신호는 기다리지 않는다.
 - 대상 컴포넌트나 몸 Actor가 사라지면 `loop`를 끄고 `removed`는 내지 않는다. 몸이 없으면 `loop`를 켜지도 않는다. 신호에 위치가 있어도 그렇다. UE와 같다. 죽어서 사라질 때의 연출은 게임이 신호로 따로 보낸다.
 - World가 끝나면 모두 끈다. 줄에 남은 신호는 버린다.
 - 몸 Actor가 `IAbilityCueReceiver`를 구현하면 재생하는 자리에서 먼저 묻는다. `Handled`라고 답하면 에셋을 찾지 않는다. 컴포넌트가 아니라 몸 Actor에만 묻는 것은 UE와 같다. 신호마다 한 번만 묻고, 에셋을 기다리는 동안 다시 묻지 않는다. 효과의 문맥과 태그는 모아 두지 않으므로 주지 않는다. `Removed`에 `Handled`라고 답해도 에셋이 켠 `loop`는 끈다.
@@ -225,7 +228,7 @@ protected:
 | `OnCueStarted` | `Started` |
 | `OnCueActive` | `Active` |
 | `OnCueExecuted` | `Executed` |
-| `OnCueRemoved` | `Removed`. 대상이 사라졌거나 켜진 채 `FinishCue()`로 끝나면 `target`이 null이고 값이 비었다 |
+| `OnCueRemoved` | `Removed`. `target`은 켤 때의 몸 Actor다. 그것이 사라졌거나 켜진 채 `FinishCue()`로 끝나면 null이고 값이 비었다. `Executed`만 받은 Actor와, World가 끝날 때는 오지 않는다 |
 | `OnRecycle` | 다 써서 모아 두기 직전. 거짓을 돌려주면 모으지 않고 없앤다 |
 
 에셋의 `actor` 칸은 `CueActorSettings`다. UE는 이 값을 클래스에 두지만 Rocks는 에셋에 둔다. 만들기 전에 알아야 하는 값이고, 에셋에 있으면 쿠킹이 검사하고 디자이너가 코드 없이 고친다.
@@ -235,26 +238,29 @@ protected:
 | `type` | 빔 | `ClassRef<AbilityCueActor>`. 비면 Actor를 쓰지 않는다 |
 | `perInstigator`, `perSourceObject` | 끔 | 일으킨 Actor나 원본 객체가 다르면 Actor도 따로 쓴다 |
 | `repeatsStarted`, `repeatsActive` | 켬 | 이미 받은 Actor에도 `Started`나 `Active`가 올 때마다 다시 부른다 |
+| `createsOnExecuted` | 켬 | `Executed`만으로도 Actor를 만든다. 끄면 `Executed`는 이미 켜진 Actor만 받는다. UE의 `HandlesEvent`로 거르는 것에 맞는다 |
 | `finishesItself` | 끔 | 켜면 시간으로 끝내지 않는다. Actor가 `FinishCue()`를 부를 때 끝난다 |
 | `finishDelayMs` | 0 | `Removed` 뒤 끝날 때까지의 시간. 사라지는 연출을 마칠 시간이다 |
-| `executedLifeMs` | 5000 | `Executed`만 받은 Actor가 끝날 때까지의 시간 |
+| `executedLifeMs` | 5000 | `Executed`만 받은 Actor가 끝날 때까지의 시간. 0이면 그 프레임에 끝나 보이지 않는다 |
 | `preallocated` | 0 | 미리 만들어 둘 수. 64까지다 |
 
 - 자리와 조건은 에셋의 `placement`와 `condition`을 항목과 똑같이 쓴다. 조건은 신호마다 한 번 정해 항목과 나눠 쓴다. `Removed`에는 조건을 보지 않는다. UE는 붙이기를 따로 정하고 늘 대상의 자리에 둔다.
 - 한 신호에서 항목을 먼저 내고 Actor를 부른다. `Removed`만은 Actor를 먼저 부른다. 끄는 것은 에셋을 기다리지 않기 때문이다.
-- Actor는 (컴포넌트, 몸 Actor, 신호 태그, 에셋)마다 하나다. 같은 것에 온 신호는 그 Actor가 다시 받고, 자리는 옮기지 않는다. 옮길 연출은 `parameters`를 보고 스스로 옮긴다.
-- 끝나 가는 Actor는 새 신호를 받지 않는다. `Removed`를 받은 뒤나 `Executed`만 받은 Actor다. 새 신호에는 새 Actor를 쓴다. 그래서 폭발이 겹쳐도 앞의 것이 끊기지 않는다. UE와 같다.
+- Actor는 (컴포넌트, 몸 Actor, 신호 태그, 에셋)마다 하나다. 같은 것에 온 신호는 그 Actor가 다시 받고, 자리는 옮기지 않는다. 옮길 연출은 `parameters`를 보고 스스로 옮긴다. `Instigator()`는 마지막에 받은 신호의 것으로 바꾼다.
+- 끝나 가는 Actor는 새 신호를 받지 않는다. `Removed`를 받은 뒤나 `Executed`만 받은 Actor다. 새 신호에는 새 Actor를 쓴다. 그래서 폭발이 겹쳐도 앞의 것이 끊기지 않는다. UE는 `Executed`를 받은 Actor를 `bAutoDestroyOnRemove`일 때만, 그것도 `Removed`까지 불러 끝낸다. 아니면 다음 신호가 같은 Actor를 다시 쓴다.
+- 에셋을 기다리는 동안 `Removed`가 지나간 `Started`는 Actor를 켜지 않는다. 그것을 끝낼 신호가 다시 오지 않기 때문이다. 항목은 낸다.
 - `Executed`는 켜진 Actor가 있으면 그것이 받는다. 주기 효과의 불꽃이 틱마다 번쩍이는 것이다.
 - `Removed`는 그 신호의 켜진 Actor에게 모두 간다. `perInstigator`로 나눈 것도 신호가 완전히 꺼질 때 함께 끝난다. 효과 하나가 끝날 때마다 `Removed`가 오지는 않기 때문이다(8.2절). 켜진 Actor가 없으면 새로 만들지 않는다.
-- 컴포넌트나 몸 Actor가 사라지면 그 프레임의 재생하는 자리에서 끝낸다. 켜져 있었으면 `OnCueRemoved`를 빈 대상으로 먼저 부른다. 몸 Actor가 없으면 새로 만들지 않는다. UE와 같다.
+- 컴포넌트나 몸 Actor가 사라지면 그 프레임의 재생하는 자리에서 끝낸다. 켜져 있었으면 `OnCueRemoved`를 빈 대상으로 먼저 부른다. 몸 Actor가 없으면 새로 만들지 않는다. UE와 같다. UE의 `EndGameplayCuesFor`처럼 한 대상의 연출만 골라 끝내는 함수는 없다. 그 컴포넌트의 효과와 신호를 지우면 함께 끝난다.
 - `FinishCue()`는 어디서나 불러도 된다. 재생하는 자리에서 끝낸다. 켜진 채 끝내면 `OnCueRemoved`가 먼저 온다. 신호가 아직 켜져 있어도 다음 신호가 올 때까지 새로 만들지 않는다.
 - 소유자는 몸 Actor, `Instigator()`는 일으킨 Actor다. 저장되지 않는다.
 
 다 쓴 Actor는 World마다 클래스별로 모아 두고 다시 쓴다.
 
-- 모을 때 `OnRecycle`을 부르고, 떼고, 숨기고, 끄고(`SetEnabled(false)`), 충돌을 끈다. 소유자도 비운다. 다시 쓸 때 자리를 잡은 뒤 되돌린다. 그래서 `OnEnable`과 `OnDisable`은 쓸 때마다 온다. `OnAwake`와 `OnStart`는 한 번만 온다.
-- 새로 만든 Actor는 `OnStart`보다 `OnCueStarted`가 먼저 온다. 준비는 `OnAwake`에서 한다.
-- 수명(`initialLifeSpan`)이 있는 Actor는 모으지 않고 없앤다. 다시 쓰는 도중에 사라지기 때문이다.
+- 모을 때 `OnRecycle`을 부르고, 충돌을 끄고, 숨기고, 끄고(`SetEnabled(false)`), 있던 자리에 둔 채 떼고, 소유자를 비운다. 다시 쓸 때는 자리를 잡아 붙이고 소유자를 정한 뒤 되돌린다. 그래서 `OnEnable`과 `OnDisable`은 쓸 때마다 오고, 둘 다 붙어 있는 Actor를 본다. `OnAwake`와 `OnStart`는 한 번만 온다.
+- 새 Actor도 끈 채 깨우고 자리를 잡은 뒤 켠다. `OnAwake`까지 정한 숨김과 충돌을 적어 두고 쓸 때마다 되돌린다. 새로 만든 것과 미리 만든 것이 같다.
+- 새로 만든 Actor는 `OnStart`보다 `OnCueStarted`가 먼저 온다. 준비는 `OnAwake`에서 한다. 그때는 대상도 자리도 모른다.
+- 수명(`initialLifeSpan`)이 있는 Actor는 `OnRecycle`까지만 부르고 없앤다. 다시 쓰는 도중에 사라지기 때문이다.
 - 게임이 Actor를 직접 없애도 된다. 끝난 것으로 본다. UE는 오류로 남긴다.
 - `preallocated`는 연출 에셋을 모두 읽은 뒤 프레임마다 하나씩 만든다. 같은 클래스를 여러 에셋이 쓰면 가장 큰 수다. 만들지 못하면 Error를 남기고 그 클래스는 미리 만들지 않는다.
 - 뿌리 `base`의 자리는 엔진이 정한다. 파생은 보일 것을 그 아래에 붙인다.

@@ -79,7 +79,8 @@ private:
         friend bool operator==(const ReportedFault&, const ReportedFault&) = default;
     };
 
-    void DropQueued(ObjectHandle component, tags::TagId tag) noexcept;
+    void EndQueued(ObjectHandle component, tags::TagId tag, usize count) noexcept;
+    bool IsBehind(usize index) const noexcept;
     bool EndsLater(usize index) const noexcept;
     bool PlayQueued(World& world, AbilityCueLibrary& library, usize index) noexcept;
     bool Begin(World& world, usize index) noexcept;
@@ -108,6 +109,8 @@ private:
     RandomStream random_;
     // 온 순서다.
     Array<QueuedAbilityCue> queue_;
+    // 이번 Tick에 다음 프레임으로 넘긴 신호가 있는지다.
+    bool isAnyWaiting_ = false;
     Array<Loop> loops_;
     CueActorSet actors_;
     // 미리 만들 연출 Actor를 정했는지다.

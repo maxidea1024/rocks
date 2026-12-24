@@ -26,6 +26,9 @@ struct QueuedAbilityCue {
     bool waited = false;
     // 끄기만 한다. 다시 만들어진 컴포넌트가 보낸 Removed다.
     bool stopsOnly = false;
+    // 기다리는 동안 그것을 끄는 Removed가 지나갔다. 연출 Actor에 건네지 않는다. 끝낼 신호가 다시
+    // 오지 않는다.
+    bool ended = false;
     // 끝났다. 줄을 정리할 때 뺀다.
     bool done = false;
 };

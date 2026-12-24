@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Object/SoftObjectRef.h>
+#include <Tags/TagDictionary.h>
 #include <Tags/TagIdSet.h>
 #include <World/Subsystem.h>
 
@@ -328,8 +329,19 @@ TEST(AbilityCuePlay_TellsWhenItCannotReadAhead) {
     CHECK(logs.Took(1, 0, "could not be read ahead: OutOfMemory"));
     // 처음 쓸 때 읽는다.
     scene.Open();
+    // 읽기를 시작하지 못해도 그렇다.
+    scene.world.memory.FailOnAttempt(1);
+    scene.PreloadCue(Heavy);
+    scene.world.memory.DisableFailure();
+    CHECK(logs.Took(1, 0, "could not be read ahead: OutOfMemory"));
+    CHECK(!scene.Cues().IsLoadingCues());
     scene.Execute(scene.component, Heavy);
-    CHECK(scene.FrameTook({}) && scene.LoadedFrameTook({3}));
+    CHECK(scene.FrameTook({}) && scene.LoadedFrameTook({3}) && logs.Took(0));
+
+    // 번호가 뜻이 다른 태그는 읽지 않는다.
+    tags::TagDictionary others(scene.system);
+    scene.Cues().PreloadCues(tags::TagIdSet(others, scene.system));
+    CHECK(logs.Took(1, 0, "from another dictionary"));
 }
 
 // 너무 늦은 한 번짜리는 버리고, 켜 두는 것은 늦어도 켠다.
@@ -410,6 +422,23 @@ TEST(AbilityCuePlay_PlaysWithoutAssetsThatCannotBeLoaded) {
     scene.Execute(scene.component, Heavy);
     CHECK(scene.FrameTook({}));
     CHECK(scene.LoadedFrameTook({3}) && logs.Took(1, 0, "The assets of ability cue"));
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameTook({3}) && logs.Took(0));
+    CHECK(!scene.Cues().IsLoadingCues());
+}
+
+// 미리 읽다가 실패해도 불러오는 화면이 끝난다.
+TEST(AbilityCuePlay_StopsReadingWhatIsBroken) {
+    HeavyAssetScene scene;
+    for (auto& file : scene.cooked.io.files) {
+        file.completeError = ErrorCode::NotFound;
+    }
+
+    AbilityLogs logs;
+    scene.PreloadCue(Heavy);
+    CHECK(scene.Cues().IsLoadingCues());
+    scene.Settle();
+    CHECK(!scene.Cues().IsLoadingCues() && logs.Took(1, 0, "The assets of ability cue"));
     scene.Execute(scene.component, Heavy);
     CHECK(scene.FrameTook({3}) && logs.Took(0));
 }

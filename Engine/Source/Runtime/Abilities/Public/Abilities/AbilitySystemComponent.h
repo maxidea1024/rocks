@@ -248,7 +248,8 @@ public:
     // effects의 effect번째 효과를 쓸 값을 만든다(UE MakeOutgoingSpec). 이 컴포넌트의 태그와
     // snapshot인 수치를 지금 잡는다. 오류: 등록되기 전이면 NotReady, effects가 null이거나 없는
     // 번호이거나 유한하지 않은 레벨이거나 World와 다른 태그 사전으로 만든 사본이면
-    // InvalidArgument, 할당 실패.
+    // InvalidArgument, 할당 실패. 코드가 스스로 만든 사본의 연출은 저절로 미리 읽지 않는다.
+    // 필요하면 AbilityCueSubsystem::PreloadCues에 effects->CueTags()를 준다.
     //
     // 사용 예:
     //   auto spec = abilities.MakeEffectSpec(burn, AbilityTemplateSet::Root, 3.0f);
@@ -423,7 +424,8 @@ public:
                                       const AbilityGrantOptions& options = {}) noexcept;
 
     // 이미 만든 사본으로 받는다. definition은 BuildAbilityDefinitionTemplateSet으로 만든 것이어야
-    // 한다. 아니거나 World와 다른 태그 사전이면 InvalidArgument다. 나머지는 위와 같다.
+    // 한다. 아니거나 World와 다른 태그 사전이면 InvalidArgument다. 연출은 저절로 미리 읽지
+    // 않는다(MakeEffectSpec과 같다). 나머지는 위와 같다.
     Result<AbilityHandle> GiveAbility(const SharedPtr<const AbilityTemplateSet>& definition,
                                       float level = 1.0f,
                                       const AbilityGrantOptions& options = {}) noexcept;

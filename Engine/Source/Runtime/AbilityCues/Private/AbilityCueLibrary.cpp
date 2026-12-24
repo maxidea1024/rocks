@@ -222,19 +222,28 @@ usize AbilityCueLibrary::ParentOf(usize cue) const noexcept {
 
 // --- 이펙트와 소리 ---
 
+// 아직 읽지 않았으면 읽기 시작한다. 실패하면 읽지 않은 채다.
+Result<void> AbilityCueLibrary::StartAssets(usize cue) noexcept {
+    if (entries_[cue].assets != AssetsState::NotAsked) {
+        return Result<void>::Success();
+    }
+
+    const auto asked = RequestAssets(cue);
+    if (!asked) {
+        return Result<void>::Failure(asked.Error());
+    }
+
+    entries_[cue].assets = asked.Value() ? AssetsState::Loading : AssetsState::Settled;
+    loadingAssets_ += asked.Value() ? 1 : 0;
+    return Result<void>::Success();
+}
+
 bool AbilityCueLibrary::PrepareAssets(usize cue) noexcept {
     Entry& entry = entries_[cue];
-    if (entry.assets == AssetsState::NotAsked) {
-        const auto asked = RequestAssets(cue);
-        if (!asked) {
-            Log::Error(LogAbilities,
-                       "The assets of ability cue {Asset} could not be loaded: {Error}",
-                       entry.asset, ErrorCodeName(asked.Error()));
-        }
-
-        const bool isLoading = asked && asked.Value();
-        entry.assets = isLoading ? AssetsState::Loading : AssetsState::Settled;
-        loadingAssets_ += isLoading ? 1 : 0;
+    if (const auto started = StartAssets(cue); !started) {
+        Log::Error(LogAbilities, "The assets of ability cue {Asset} could not be loaded: {Error}",
+                   entry.asset, ErrorCodeName(started.Error()));
+        entry.assets = AssetsState::Settled;
     }
 
     return entry.assets == AssetsState::Settled;
@@ -257,7 +266,12 @@ void AbilityCueLibrary::Preload(Span<const tags::TagId> tags) noexcept {
 
 void AbilityCueLibrary::PreloadTag(tags::TagId tag) noexcept {
     for (usize cue = FindNearest(tag); cue != IndexNone; cue = ParentOf(cue)) {
-        (void)PrepareAssets(cue);
+        // 다시 해 볼 때가 남았으므로 포기한 것으로 적지 않는다.
+        if (const auto started = StartAssets(cue); !started) {
+            Log::Error(LogAbilities,
+                       "The assets of ability cue {Asset} could not be read ahead: {Error}",
+                       entries_[cue].asset, ErrorCodeName(started.Error()));
+        }
     }
 }
 

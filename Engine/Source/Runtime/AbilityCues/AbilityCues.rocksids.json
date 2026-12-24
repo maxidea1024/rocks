@@ -115,6 +115,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CueActorSettings::createsOnExecuted",
+      "id": "da45bdeb11734c5da5a31207f862da35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CueActorSettings::executedLifeMs",
       "id": "4cd912d2bb8e4d8084fdfa22df5bbb1f",
       "aliases": [],

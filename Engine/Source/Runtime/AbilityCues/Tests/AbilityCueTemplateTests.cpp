@@ -237,6 +237,8 @@ TEST(AbilityCueTemplate_ChecksTheActor) {
     actor.type = fixture;
     CHECK(Make(scene, cue).Only(Kind::TooManyPreallocated));
     actor.preallocated = CueActorSettings::MaxPreallocated;
+    CHECK(actor.createsOnExecuted);
+    actor.createsOnExecuted = false;
     actor.perInstigator = true;
     actor.repeatsActive = false;
     actor.finishDelayMs = CueActorSettings::MaxTimeMs;
@@ -245,7 +247,8 @@ TEST(AbilityCueTemplate_ChecksTheActor) {
     REQUIRE(made.cue);
     const CueActorSettings& read = made.cue->actor;
     CHECK(read.type == fixture && read.perInstigator && !read.perSourceObject &&
-          read.repeatsStarted && !read.repeatsActive && !read.finishesItself);
+          read.repeatsStarted && !read.repeatsActive && !read.finishesItself &&
+          !read.createsOnExecuted);
     CHECK(read.finishDelayMs == CueActorSettings::MaxTimeMs && read.executedLifeMs == 0.0f &&
           read.preallocated == CueActorSettings::MaxPreallocated);
 

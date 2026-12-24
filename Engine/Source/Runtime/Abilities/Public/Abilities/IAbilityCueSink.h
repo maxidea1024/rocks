@@ -24,7 +24,8 @@ public:
 
     // 곧 올 수 있는 신호의 태그다. 보여 줄 것을 미리 읽어 둔다(8.5절). 능력이나 효과를 읽을 때마다
     // 부르고, SetCueSink로 정할 때는 이미 읽은 것의 몫을 부른다. 같은 태그가 다시 올 수 있다.
-    // 계약: 게임 상태를 바꾸지 않는다. tags는 World의 태그 사전을 쓰고 부르는 동안만 유효하다.
+    // 계약: 게임 상태를 바꾸지 않고 AbilityWorldSubsystem을 다시 부르지 않는다. tags는 World의 태그
+    // 사전을 쓰고 부르는 동안만 유효하다.
     virtual void PreloadCues(const tags::TagIdSet& tags) noexcept = 0;
 
 protected:

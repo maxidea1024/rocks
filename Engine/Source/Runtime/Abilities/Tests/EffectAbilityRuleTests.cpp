@@ -177,7 +177,11 @@ TEST(EffectAbilities_CopiesFollowGrantedAbilities) {
     const ObjectHandle other = scene.Granting(ability);
     scene.assets.AddEffect(ability, "Again", effect);
     scene.assets.AddEffect(ability, "Other", other);
+    scene.assets.AddTag(scene.assets.EditDefinition(ability).extraCues, "Team");
     const auto fromEffect = scene.assets.Built(effect);
+    // 받은 능력의 코드가 보낼 신호도 미리 읽는다.
+    CHECK(fromEffect->CueTags().Count() == 1 &&
+          fromEffect->CueTags().HasExact(scene.assets.dictionary.Find("Team")));
     CHECK(fromEffect->Ability() == nullptr);
     REQUIRE(fromEffect->Abilities().Size() == 1 && fromEffect->Effects().Size() == 2);
     const AbilityEffectTemplate& root = fromEffect->Effect(AbilityTemplateSet::Root);

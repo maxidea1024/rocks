@@ -2,10 +2,14 @@
 
 #include <AbilitiesTestFixtures/TestCueActor.generated.h>
 #include <AbilitiesTestFixtures/TestCueActor.h>
+#include <AbilitiesTestFixtures/TestCueReceiverActor.generated.h>
+#include <AbilitiesTestFixtures/TestCueReceiverActor.h>
 #include <AbilityCues/AbilityCueActor.generated.h>
 #include <AbilityCues/AbilityCueActor.h>
 #include <AbilityCues/CueActorSettings.h>
 #include <Base/InitializerList.h>
+#include <Core/Function.h>
+#include <Core/Move.h>
 #include <Core/Text/StringView.h>
 #include <Object/ClassRef.h>
 
@@ -69,12 +73,24 @@ struct CueHandlePair {
 struct CueActorScene : CuePlayScene {
     static constexpr usize TextBytes = 128;
 
-    CueActorScene() noexcept {
+    // waits가 참이면 연출이 읽어야 할 에셋을 가진 Started 항목(번호 1)을 둔다. Settle 뒤에 낸다.
+    explicit CueActorScene(bool waits = false) noexcept {
         Connect(probe.onActor, [this](TestCueActor& actor, Call call, ObjectHandle target,
                                       const AbilityCueParameters& parameters) noexcept {
             Hear(actor, call, target, parameters);
         });
-        cue = MakeCue(Heavy);
+        if (!waits) {
+            cue = MakeCue(Heavy);
+            return;
+        }
+
+        (void)assets.Effect();
+        const uint64 needed[] = {LastPackage()};
+        cue = MakeCue(Heavy, Span<const uint64>(needed));
+        if (!Add(cue, List::Started, 1)
+                 .asset.TryAssign(asset_test::FixedId(needed[0]), StringView())) {
+            platform::Fatal("Test cue could not refer to its asset");
+        }
     }
 
     // World가 끝나며 없애는 Actor는 듣지 않는다.
@@ -82,8 +98,8 @@ struct CueActorScene : CuePlayScene {
         probe.onActor = {};
     }
 
-    ObjectHandle MakeCue(StringView tag) noexcept {
-        const ObjectHandle made = Cue(tag);
+    ObjectHandle MakeCue(StringView tag, Span<const uint64> members = {}) noexcept {
+        const ObjectHandle made = Cue(tag, members);
         assets.EditCue(made).actor.type = ClassRef<AbilityCueActor>::Of<TestCueActor>();
         return made;
     }
@@ -114,10 +130,27 @@ struct CueActorScene : CuePlayScene {
             last = actor.Handle();
             lastTarget = target;
             lastMagnitude = parameters.rawMagnitude;
-            if (call == finishAt) {
+        }
+
+        if (react) {
+            react(actor, call);
+        }
+    }
+
+    // 연출 Actor가 불릴 때마다 할 일을 정한다. callable이 쓰는 것은 다음 React나 시험의 끝까지
+    // 산다.
+    template <class Callable>
+    void React(Callable callable) noexcept {
+        Connect(react, Move(callable));
+    }
+
+    // call을 받은 Actor가 스스로 끝낸다.
+    void FinishAt(Call at) noexcept {
+        React([at](TestCueActor& actor, Call call) noexcept {
+            if (call == at) {
                 actor.FinishCue();
             }
-        }
+        });
     }
 
     // 지난 확인 뒤 적힌 것이 정확히 expected인지다. 본 것은 비운다.
@@ -167,8 +200,7 @@ struct CueActorScene : CuePlayScene {
     ObjectHandle last;
     ObjectHandle lastTarget;
     float lastMagnitude = 0.0f;
-    // 이 신호를 받으면 스스로 끝낸다. Awake면 끝내지 않는다.
-    Call finishAt = Call::Awake;
+    Function<void(TestCueActor&, Call)> react;
     // 0보다 크면 만들 때 수명(초)을 준다.
     double livesFor = 0.0;
 };
@@ -261,13 +293,13 @@ TEST(AbilityCueActor_CanFinishItself) {
     CHECK(scene.FrameHeard(""));
 
     // 켜진 채 끝내면 대상 없이 끈다. 신호가 꺼질 때는 받을 Actor가 없다.
-    scene.finishAt = Call::Active;
+    scene.FinishAt(Call::Active);
     const AbilityCueHandle cue = scene.Start(scene.component, Heavy);
     CHECK(scene.FrameHeard("eSARrd") && scene.lastTarget.IsNull());
     scene.Remove(scene.component, cue);
     CHECK(scene.FrameHeard(""));
 
-    scene.finishAt = Call::Removed;
+    scene.FinishAt(Call::Removed);
     scene.Remove(scene.component, scene.Start(scene.component, Heavy));
     CHECK(scene.FrameHeard("eSRrd") && scene.lastTarget == scene.body);
 }
@@ -475,6 +507,291 @@ TEST(AbilityCueActor_EndsWithoutMemory) {
     scene.world.memory.DisableFailure();
     CHECK(logs.Took(2, 0, "An ability cue was dropped"));
     CHECK(scene.FrameHeard("Rrd") && scene.lastTarget.IsNull());
+}
+
+// 에셋을 기다리는 동안 꺼진 신호는 늦게 읽혀도 Actor를 켜지 않는다. 끝낼 신호가 다시 오지 않는다.
+TEST(AbilityCueActor_IsNotMadeWhenItEndedWhileLoading) {
+    CueActorScene scene(true);
+    scene.Begin();
+    const AbilityCueHandle first = scene.Start(scene.component, Heavy);
+    CHECK(scene.FrameHeard(""));
+    scene.Remove(scene.component, first);
+    CHECK(scene.FrameHeard("") && scene.Took({}));
+    scene.Settle();
+    CHECK(scene.FrameHeard("") && scene.Took({1}));
+    // 다음 신호는 켠다.
+    const AbilityCueHandle second = scene.Start(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weSA") && scene.Took({1}));
+    scene.Remove(scene.component, second);
+    CHECK(scene.FrameHeard("Rrd"));
+}
+
+TEST(AbilityCueActor_IsNotMadeWhenTheEndIsLost) {
+    CueActorScene scene(true);
+    scene.Begin();
+    const AbilityCueHandle cue = scene.Start(scene.component, Heavy);
+    CHECK(scene.FrameHeard(""));
+    AbilityLogs logs;
+    scene.world.memory.FailOnAttempt(1);
+    while (scene.world.memory.Attempts() == 0) {
+        scene.Execute(scene.component, Light);
+    }
+
+    scene.world.memory.FailOnAttempt(1);
+    scene.Remove(scene.component, cue);
+    scene.world.memory.DisableFailure();
+    CHECK(logs.Took(2, 0, "An ability cue was dropped"));
+    scene.Settle();
+    CHECK(scene.FrameHeard("") && scene.Took({1}));
+}
+
+// Started만 에셋을 기다려도 Active가 앞지르지 않는다.
+TEST(AbilityCueActor_HearsSignalsInOrder) {
+    CueActorScene scene(true);
+    scene.Begin();
+    const AbilityCueHandle cue = scene.Start(scene.component, Heavy);
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("") && scene.FrameHeard(""));
+    scene.Settle();
+    CHECK(scene.FrameHeard("weSAX") && scene.Took({1}));
+    scene.Remove(scene.component, cue);
+    CHECK(scene.FrameHeard("Rrd"));
+}
+
+// 클래스가 OnAwake에서 정한 숨김과 충돌은 새로 만든 것, 미리 만든 것, 다시 쓰는 것이 모두 같다.
+TEST(AbilityCueActor_KeepsWhatItDecidedWhenMade) {
+    CueActorScene scene;
+    scene.Settings().preallocated = 1;
+    scene.React([](TestCueActor& actor, Call call) noexcept {
+        if (call == Call::Awake) {
+            CHECK(!actor.IsEnabled());
+            CHECK(actor.SetActorHiddenInGame(true));
+            CHECK(actor.SetActorEnableCollision(false));
+        }
+    });
+    const auto isGhost = [&](ObjectHandle actor) noexcept {
+        const Actor& value = scene.ActorOf(actor);
+        return value.IsEnabled() && value.IsHidden() && !value.GetActorEnableCollision();
+    };
+    scene.Begin();
+    CHECK(scene.FrameHeard("w"));
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("eX") && isGhost(scene.last));
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weX") && isGhost(scene.last));
+    CHECK(scene.FrameHeard("rdrd", 6.0) && scene.IsResting(scene.last));
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("eX") && isGhost(scene.last));
+}
+
+// 자리를 잡고 붙은 뒤에 켜고, 끈 뒤에 있던 자리에서 뗀다.
+TEST(AbilityCueActor_MovesOnlyWhileItIsOff) {
+    CueActorScene scene;
+    scene.assets.EditCue(scene.cue).placement.attach = CueAttach::Target;
+    scene.Begin();
+    ObjectHandle target = scene.body;
+    Vec3d expected = Here;
+    uint32 switched = 0;
+    scene.React([&](TestCueActor& actor, Call call) noexcept {
+        if (call != Call::Enable && call != Call::Disable) {
+            return;
+        }
+
+        const SceneComponent& root = scene.RootOf(actor.Handle());
+        CHECK((root.WorldLocation() - expected).Length() < CuePlayScene::Tolerance);
+        CHECK(root.Parent() == scene.ActorOf(target).RootComponent());
+        CHECK(actor.Owner() == target);
+        ++switched;
+    });
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weX") && scene.FrameHeard("rd", 6.0) && switched == 2);
+    const ObjectHandle actor = scene.last;
+    CHECK(scene.IsResting(actor));
+    CHECK((scene.RootOf(actor).WorldLocation() - Here).Length() < CuePlayScene::Tolerance);
+
+    target = scene.SpawnAt(There);
+    expected = There;
+    scene.Execute(scene.world.Give(target), Heavy);
+    CHECK(scene.FrameHeard("eX") && scene.last == actor);
+    CHECK(scene.FrameHeard("rd", 6.0) && switched == 4);
+}
+
+// 켜진 동안 컴포넌트의 몸이 바뀌어도 끌 때는 연출이 있던 몸을 준다.
+TEST(AbilityCueActor_LeavesTheBodyItWasOn) {
+    CueActorScene scene;
+    scene.Begin();
+    const AbilityCueHandle cue = scene.Start(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weSA"));
+    const ObjectHandle other = scene.SpawnAt(There);
+    REQUIRE(scene.world.Abilities(scene.component).SetActors(other, other));
+    CHECK(scene.FrameHeard(""));
+    scene.Remove(scene.component, cue);
+    CHECK(scene.FrameHeard("Rrd") && scene.lastTarget == scene.body);
+}
+
+TEST(AbilityCueActor_MayEndTheCueItself) {
+    CueActorScene scene;
+    scene.Begin();
+    AbilityCueHandle cue = scene.Start(scene.component, Heavy);
+    scene.React([&](TestCueActor&, Call call) noexcept {
+        if (call == Call::Started) {
+            scene.Remove(scene.component, cue);
+            scene.Execute(scene.component, Light);
+        }
+    });
+    // 부른 자리에서 온 신호는 다음 프레임에 낸다. 곧 꺼질 Active는 건네지 않는다.
+    CHECK(scene.FrameHeard("weS") && scene.FrameHeard("Rrd"));
+
+    // 만들거나 켜는 동안 끝내면 신호를 받지 않는다.
+    scene.FinishAt(Call::Enable);
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("erd"));
+    scene.React([](TestCueActor& actor, Call call) noexcept {
+        if (call == Call::Enable) {
+            CHECK(actor.GetWorld().DestroyActor(actor.Handle()));
+        }
+    });
+    scene.last = {};
+    scene.Execute(scene.component, Heavy);
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.last.IsNull());
+}
+
+TEST(AbilityCueActor_CanFinishWhileItIsMade) {
+    CueActorScene scene;
+    scene.Begin();
+    scene.FinishAt(Call::Awake);
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("werd"));
+}
+
+// 신호를 받는 함수가 대상이나 자신을 없앤다.
+TEST(AbilityCueActor_MayDestroyThings) {
+    CueActorScene scene;
+    scene.Begin();
+    scene.React([&](TestCueActor&, Call call) noexcept {
+        if (call == Call::Started) {
+            CHECK(scene.world.world->DestroyActor(scene.body));
+        }
+    });
+    (void)scene.Start(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weSRrd") && scene.lastTarget.IsNull());
+    const ObjectHandle kept = scene.last;
+
+    scene.React([&](TestCueActor& actor, Call call) noexcept {
+        if (call == Call::Started) {
+            CHECK(scene.world.world->DestroyActor(actor.Handle()));
+        }
+    });
+    scene.body = scene.SpawnAt(There);
+    (void)scene.Start(scene.world.Give(scene.body), Heavy);
+    REQUIRE(scene.world.Frame());
+    // Active는 새 Actor가 받는다.
+    CHECK(scene.last != kept && scene.IsInUse(scene.last));
+    CHECK(!scene.world.world->GetActorState(kept));
+}
+
+// 모아 둔 것을 게임이 없애거나 스크립트가 다시 만들어도 된다.
+TEST(AbilityCueActor_SparesMayChange) {
+    CueActorScene scene;
+    scene.Settings().executedLifeMs = 0.0f;
+    AbilityLogs logs;
+    scene.Begin();
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weXrd"));
+    REQUIRE(scene.world.world->DestroyActor(scene.last));
+    REQUIRE(scene.world.Frame());
+    scene.length = 0;
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weXrd"));
+
+    const auto remade = scene.world.world->SpawnActor<TestCueActor>();
+    REQUIRE(remade);
+    CueHandlePair moved{scene.last, remade.Value()};
+    REQUIRE(scene.world.world->RemapRegeneratedHandles(&CueHandlePair::Find, &moved));
+    REQUIRE(scene.world.world->DestroyActor(moved.from));
+    scene.Execute(scene.component, Heavy);
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.last == remade.Value() && scene.IsResting(scene.last) && logs.Took(0));
+}
+
+// 다시 만들어진 컴포넌트가 끈 것은 게임이 끝낸 것이 아니다. 대상 없이 끈다.
+TEST(AbilityCueActor_OnlyStopsForARemadeComponent) {
+    CueActorScene scene;
+    scene.Begin();
+    const AbilityCueHandle cue = scene.Start(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weSA"));
+    scene.Remove(scene.component, cue);
+    CueHandlePair moved{scene.component, scene.world.Give(scene.SpawnAt(There))};
+    REQUIRE(scene.world.world->RemapRegeneratedHandles(&CueHandlePair::Find, &moved));
+    CHECK(scene.FrameHeard("Rrd") && scene.lastTarget.IsNull());
+}
+
+TEST(AbilityCueActor_StopsWithTheWorld) {
+    CueActorScene scene;
+    scene.Settings().preallocated = 2;
+    AbilityLogs logs;
+    scene.Begin();
+    CHECK(scene.FrameHeard("w") && scene.FrameHeard("w"));
+    (void)scene.Start(scene.component, Heavy);
+    CHECK(scene.FrameHeard("eSA"));
+    // 하나는 켜져 있고 하나는 모아 둔 채 끝난다.
+    scene.world.End();
+    CHECK(logs.Took(0));
+}
+
+TEST(AbilityCueActor_WaitsWhilePaused) {
+    CueActorScene scene;
+    scene.Begin();
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weX"));
+    scene.world.world->SetPaused(true);
+    CHECK(scene.FrameHeard("", 20.0));
+    scene.world.world->SetPaused(false);
+    CHECK(scene.FrameHeard("") && scene.FrameHeard("rd", 6.0));
+}
+
+// 몸이 신호를 스스로 다뤄도 이미 켠 것은 끈다.
+TEST(AbilityCueActor_EndsEvenWhenTheBodyHandlesIt) {
+    using abilities_fixture::TestCueReceiverActor;
+    CueActorScene scene;
+    scene.Begin();
+    const auto spawned = scene.world.world->SpawnActor<TestCueReceiverActor>();
+    REQUIRE(spawned);
+    scene.body = spawned.Value();
+    (void)scene.PlaceAt(scene.body, There);
+    scene.component = scene.world.Give(scene.body);
+    CueReceiverAnswer answer = CueReceiverAnswer::PassOn;
+    TestCueReceiverActor& receiver = scene.world.Get<TestCueReceiverActor>(scene.body);
+    scene.Connect(receiver.onReceive, [&](const AbilityCueNotice&) noexcept { return answer; });
+    const AbilityCueHandle cue = scene.Start(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weSA"));
+    answer = CueReceiverAnswer::Handled;
+    scene.Remove(scene.component, cue);
+    CHECK(scene.FrameHeard("Rrd") && scene.lastTarget == scene.body);
+    receiver.onReceive.Reset();
+}
+
+// createsOnExecuted를 끄면 Executed는 켜진 Actor만 받는다. 항목은 낸다.
+TEST(AbilityCueActor_CanIgnoreLoneExecutions) {
+    CueActorScene scene;
+    scene.Settings().createsOnExecuted = false;
+    (void)scene.Add(scene.cue, List::Executed, 3);
+    scene.Begin();
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("") && scene.Took({3}));
+    const AbilityCueHandle cue = scene.Start(scene.component, Heavy);
+    CHECK(scene.FrameHeard("weSA"));
+    // Instigator()는 마지막에 받은 신호의 것이다.
+    AbilityCueParameters parameters;
+    parameters.instigator = scene.SpawnAt(There);
+    scene.Execute(scene.component, Heavy, parameters);
+    CHECK(scene.FrameHeard("X") && scene.Took({3}));
+    CHECK(scene.ActorOf(scene.last).Instigator() == parameters.instigator);
+    scene.Remove(scene.component, cue);
+    CHECK(scene.FrameHeard("Rrd"));
+    scene.Execute(scene.component, Heavy);
+    CHECK(scene.FrameHeard("") && scene.Took({3}));
 }
 
 } // namespace ability_cue_actor_tests_file

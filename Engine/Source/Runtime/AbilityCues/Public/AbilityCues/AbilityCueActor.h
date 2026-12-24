@@ -19,7 +19,9 @@ class CueActorSet;
 // 두었다가 다시 쓴다. 그래서 OnRecycle이나 OnDisable에서 처음 모습으로 돌려놓아야 한다. 이
 // 컴퓨터에만 있고 저장하지 않는다. 게임 상태를 바꾸지 않는다.
 //
-// 만들 때는 OnCueStarted가 OnStart보다 먼저 온다. 준비는 OnAwake에서 한다.
+// 만들 때는 OnCueStarted가 OnStart보다 먼저 온다. 준비는 OnAwake에서 한다. 그때는 꺼져 있고 대상도
+// 자리도 모른다. OnAwake까지 정한 숨김과 충돌은 다시 쓸 때마다 되돌린다. OnEnable은 자리를 잡고
+// 붙은 뒤에, OnDisable은 떼기 전에 온다.
 //
 // 사용 예(대상을 도는 방패):
 //   ROCKS_CLASS()
@@ -66,8 +68,9 @@ protected:
     virtual void OnCueExecuted(ObjectHandle target,
                                const AbilityCueParameters& parameters) noexcept;
 
-    // 떨어졌다. OnCueStarted나 OnCueActive가 왔으면 반드시 한 번 온다. 이 Actor가 먼저 없어진 때만
-    // 빠진다. 대상이 사라졌거나 FinishCue로 끝나면 target이 null이고 parameters가 비었다.
+    // 떨어졌다. OnCueStarted나 OnCueActive가 왔으면 반드시 한 번 온다. 이 Actor가 먼저 없어졌거나
+    // World가 끝날 때만 빠진다. OnCueExecuted만 온 Actor에는 오지 않는다. target은 켤 때의 몸
+    // Actor다. 그것이 사라졌거나 FinishCue로 끝나면 target이 null이고 parameters가 비었다.
     virtual void OnCueRemoved(ObjectHandle target, const AbilityCueParameters& parameters) noexcept;
 
     // 모아 두기 직전이다. 다음에 다시 쓸 수 있게 되돌린다. 거짓을 돌려주면 모으지 않고 없앤다.

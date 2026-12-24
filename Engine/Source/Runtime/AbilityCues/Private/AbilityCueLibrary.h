@@ -24,7 +24,8 @@ namespace detail {
 
 // World 하나가 쓰는 모든 연출 에셋이다(Docs/Design/Abilities 8.5절). 열면 목록의 에셋을 비동기로
 // 읽어 실행 사본을 만들고, 모두 끝나면 태그로 찾는 테이블을 만든다. 사본을 만들면 에셋은 놓는다.
-// 에셋이 가리키는 이펙트와 소리(Cue bundle)는 처음 쓸 때 읽고 닫을 때까지 쥔다.
+// 에셋이 가리키는 이펙트와 소리(Cue bundle)는 Preload로 미리 읽거나 처음 쓸 때 읽고, 닫을 때까지
+// 쥔다.
 //
 // 사용 예:
 //   if (library.IsReady()) {
@@ -55,7 +56,7 @@ public:
         return IsOpen() && left_ == 0;
     }
 
-    // 연출 에셋이나 그것이 쓰는 이펙트와 소리를 읽는 중인지다.
+    // 연출 에셋이나 그것이 쓰는 이펙트와 소리를 읽는 중인지다. 열기 전에는 거짓이다.
     bool IsLoading() const noexcept {
         return left_ > 0 || loadingAssets_ > 0;
     }
@@ -82,7 +83,7 @@ public:
     bool PrepareAssets(usize cue) noexcept;
 
     // tags의 신호로 낼 이펙트와 소리를 읽기 시작한다. 아직 테이블이 없으면 적어 두었다가 만든 뒤에
-    // 읽는다. 적지 못하면 Error를 남긴다. 그때는 처음 쓸 때 읽는다.
+    // 읽는다. 적지 못하거나 읽기를 시작하지 못하면 Error를 남긴다. 그때는 처음 쓸 때 읽는다.
     void Preload(Span<const tags::TagId> tags) noexcept;
 
     // PrepareAssets가 읽은 cue의 에셋이다. 언어별 판으로 읽었으면 그 판이다. 오류: 읽지 못했거나
@@ -126,6 +127,7 @@ private:
     Result<void> Build(Entry& entry, const AssetLease& lease) noexcept;
     void BuildTable() noexcept;
 
+    Result<void> StartAssets(usize cue) noexcept;
     Result<bool> RequestAssets(usize index) noexcept;
     void OnAssetsLoaded(usize index, Result<PrimaryAssetLease> lease) noexcept;
 

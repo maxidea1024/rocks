@@ -3,6 +3,7 @@
 #include "AbilityCueLibrary.h"
 #include "AbilityCueSettings.h"
 #include "CueConditionCheck.h"
+#include "CueTime.h"
 #include "FindCuePlace.h"
 #include "LiveCueObject.h"
 
@@ -22,8 +23,6 @@
 namespace rocks::detail {
 
 namespace {
-
-constexpr double SecondsPerMillisecond = 0.001;
 
 // World의 다른 난수와 겹치지 않는 stream이다("ROCKSCUE").
 constexpr uint64 CueRandomStream = 0x524f434b53435545ull;
@@ -109,7 +108,7 @@ void AbilityCuePlayer::Add(World& world, const AbilityCueNotice& notice) noexcep
     Log::Error(LogAbilities, "An ability cue was dropped: {Error}", ErrorCodeName(added.Error()));
     if (notice.event == AbilityCueEvent::Removed) {
         // 끄는 신호를 잃으면 켜 둔 것이 남는다. 자리를 잡지 않고 표시만 한다.
-        DropQueued(notice.component, notice.tag);
+        EndQueued(notice.component, notice.tag, queue_.Size());
         if (Loop* const loop = FindLoop(notice.component, notice.tag)) {
             loop->ended = true;
         }
@@ -118,13 +117,31 @@ void AbilityCuePlayer::Add(World& world, const AbilityCueNotice& notice) noexcep
     }
 }
 
-// 줄에 있는 같은 신호의 Active를 버린다.
-void AbilityCuePlayer::DropQueued(ObjectHandle component, tags::TagId tag) noexcept {
-    for (QueuedAbilityCue& cue : queue_) {
-        if (cue.event == AbilityCueEvent::Active && cue.component == component && cue.tag == tag) {
-            cue.done = true;
+// 줄의 앞 count개에서 같은 신호의 Active를 버리고, Started는 연출 Actor를 켜지 않게 한다.
+void AbilityCuePlayer::EndQueued(ObjectHandle component, tags::TagId tag, usize count) noexcept {
+    for (usize index = 0; index < count; ++index) {
+        QueuedAbilityCue& cue = queue_[index];
+        if (cue.component == component && cue.tag == tag) {
+            cue.done = cue.done || cue.event == AbilityCueEvent::Active;
+            cue.ended = cue.ended || cue.event == AbilityCueEvent::Started;
         }
     }
+}
+
+// 같은 신호의 앞선 것이 아직 에셋을 기다리는지다. 앞지르면 Active가 Started보다 먼저 온다.
+bool AbilityCuePlayer::IsBehind(usize index) const noexcept {
+    if (!isAnyWaiting_) {
+        return false;
+    }
+
+    for (usize earlier = 0; earlier < index; ++earlier) {
+        const QueuedAbilityCue& cue = queue_[earlier];
+        if (!cue.done && cue.component == queue_[index].component && cue.tag == queue_[index].tag) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 줄의 index 뒤에 그 신호를 끄는 Removed가 있는지다.
@@ -147,10 +164,18 @@ void AbilityCuePlayer::Tick(World& world, AbilityCueLibrary& library) noexcept {
     actors_.Sweep(world);
     PrepareActors(library);
 
+    isAnyWaiting_ = false;
     const usize count = queue_.Size();
     for (usize index = 0; index < count; ++index) {
-        if (!queue_[index].done && PlayQueued(world, library, index)) {
+        if (queue_[index].done) {
+            continue;
+        }
+
+        if (PlayQueued(world, library, index)) {
             queue_[index].done = true;
+        } else {
+            queue_[index].waited = true;
+            isAnyWaiting_ = true;
         }
     }
 
@@ -212,7 +237,6 @@ bool AbilityCuePlayer::PlayQueued(World& world, AbilityCueLibrary& library, usiz
     }
 
     if (!library.IsReady()) {
-        queue_[index].waited = true;
         if (!library.IsOpen() && !reportedNoAssets_) {
             reportedNoAssets_ = true;
             Log::Warning(LogAbilities, "Ability cues cannot be played: this world has no assets");
@@ -246,15 +270,15 @@ bool AbilityCuePlayer::PlayQueued(World& world, AbilityCueLibrary& library, usiz
         hasWork = hasWork || (!data.actor.type.IsNull() && cue.event != AbilityCueEvent::Removed);
     }
 
-    if (!isReady) {
-        queue_[index].waited = true;
+    if (!hasWork) {
+        return true;
+    }
+
+    if (!isReady || IsBehind(index)) {
         return false;
     }
 
-    if (hasWork) {
-        PlayChain(world, library, first, cue);
-    }
-
+    PlayChain(world, library, first, cue);
     return true;
 }
 
@@ -268,8 +292,8 @@ bool AbilityCuePlayer::Begin(World& world, usize index) noexcept {
             StopLoop(world, static_cast<usize>(loop - loops_.Data()));
         }
 
-        const bool hasTarget = !cue.stopsOnly && IsLiveCueObject(world, cue.target);
-        actors_.Remove(world, cue, hasTarget ? cue.target : ObjectHandle{});
+        EndQueued(cue.component, cue.tag, index);
+        actors_.Remove(world, cue);
     }
 
     return !cue.stopsOnly && AskCueReceiver(world, cue) == CueReceiverAnswer::PassOn;
@@ -290,7 +314,7 @@ bool AbilityCuePlayer::CanPlay(World& world, usize index) const noexcept {
 
 bool AbilityCuePlayer::IsTooLate(World& world, const AbilityCueLibrary& library,
                                  const QueuedAbilityCue& cue) noexcept {
-    const double limit = AbilityCueMaxDelayMilliseconds() * SecondsPerMillisecond;
+    const double limit = AbilityCueMaxDelayMilliseconds() * CueSecondsPerMillisecond;
     const double waited = world.Clock().GameTimeSeconds() - cue.time;
     if (waited <= limit) {
         return false;
@@ -395,14 +419,15 @@ void AbilityCuePlayer::PlayList(World& world, const AbilityCueLibrary& library, 
     }
 }
 
-// 연출 Actor에 건넨다. 대상이 살아 있을 때만 새로 만든다.
+// 연출 Actor에 건넨다. 켜 두거나 새로 만들 까닭이 없으면 아무 일도 없다.
 void AbilityCuePlayer::PlayActor(World& world, const AbilityCueLibrary& library, usize entry,
                                  const QueuedAbilityCue& cue,
                                  Optional<bool>& meetsShared) noexcept {
     const AbilityCueTemplate& data = *library.Cue(entry);
-    if (data.actor.type.IsNull() || !IsLiveCueObject(world, cue.component) ||
+    if (data.actor.type.IsNull() || cue.ended || !IsLiveCueObject(world, cue.component) ||
         !IsLiveCueObject(world, cue.target) || !MeetsShared(world, data, cue, meetsShared) ||
-        actors_.Deliver(world, entry, data.actor, cue)) {
+        actors_.Deliver(world, entry, data.actor, cue) ||
+        (cue.event == AbilityCueEvent::Executed && !data.actor.createsOnExecuted)) {
         return;
     }
 

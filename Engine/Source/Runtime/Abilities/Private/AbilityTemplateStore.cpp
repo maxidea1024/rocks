@@ -231,6 +231,8 @@ AbilityTemplateStore::Build(TypeId type, const AssetLease& lease) noexcept {
 }
 
 void AbilityTemplateStore::OnLoaded(AbilityTemplateLoad& load, Result<AssetLease> lease) noexcept {
+    // 아래에서 부르는 함수가 World를 끝내면 이 객체가 사라진다.
+    const SharedPtr<Inbox> inbox = inbox_;
     auto built = lease ? Build(load.type, lease.Value())
                        : Result<SharedPtr<const AbilityTemplateSet>>::Failure(lease.Error());
     if (built) {
@@ -249,7 +251,6 @@ void AbilityTemplateStore::OnLoaded(AbilityTemplateLoad& load, Result<AssetLease
                    TemplateAssetKindOf(load.type).name, load.asset, ErrorCodeName(load.error));
     }
 
-    const SharedPtr<Inbox> inbox = inbox_;
     Finish(load, inbox);
 }
 
