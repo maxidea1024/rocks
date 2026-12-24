@@ -84,6 +84,7 @@
 #include <EditorBackend/Documents/EditorStartupSettings.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
+#include <EditorBackend/ProjectBuild/SparksProgramFile.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.generated.h>
@@ -1339,7 +1340,22 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 에디터 에셋 소스를 시작한다(39.3절 4 ES4a — 알림 서비스가 붙은 뒤, 루프 전. Tryout Play는
     // 루프 안에서만 일어나 소스가 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
-    assetSource.Start(args.settings, args.graphicsBackend);
+    // Sparks 클래스가 든 레벨과 prefab은 Tryout과 같은 프로그램으로 쿠킹한다(ScriptRuntime 54.6절).
+    StringBuilder<TryoutProgramFileBytes> sourceProgram(allocator);
+    if (!tryoutScripts.projectDirectory.IsEmpty()) {
+        if (auto named =
+                SparksProgramFile(tryoutScripts.projectDirectory, tryoutScripts.projectName,
+                                  tryoutScripts.configuration, sourceProgram);
+            !named) {
+            Log::Error(LogEditorFramework,
+                       "The Sparks program path for the editor asset source could not be made "
+                       "({Error}); assets with Sparks classes do not cook in the editor",
+                       ErrorCodeName(named.Error()));
+            sourceProgram.Clear();
+        }
+    }
+
+    assetSource.Start(args.settings, args.graphicsBackend, sourceProgram.View());
     // viewport 장면 재료는 소스 바로 뒤, 레벨이 열리기 전에 선다(37.13절 1 — 시작·복구 레벨은
     // 루프 안에서 열린다).
     sceneConnection.Start(assetSource, levels.Session());

@@ -65,6 +65,15 @@ public:
         return *session_;
     }
 
+    // 이름의 변수 번호와 링크 때 칸 종류다(CVar 리터럴 — settings는 이 session의 LinkSettings).
+    // 합류 session은 답을 빌려 준 session의 기록에서 찾고, 아니면 settings에 묻고 기록한다. 오류:
+    // 모르는 이름 NotFound, 할당 실패.
+    Result<cvar::Index> LinkVariable(const config::ConfigContext& settings, StringView name,
+                                     ValueKind& kind) noexcept;
+
+    // 링크 때 푼 변수의 칸 종류다(없으면 Opaque).
+    ValueKind LinkedKind(const config::ConfigContext& settings, cvar::Index index) const noexcept;
+
     // 살아 있는 `CVars.Changed` 묶음 수다(구독 instance마다 하나 — 시험·진단).
     usize ChangedBindingCount() const noexcept {
         return bindings_.Size();
@@ -111,6 +120,20 @@ private:
         String name;
     };
 
+    // 링크한 CVar 리터럴 하나다(이름은 소스의 글자 그대로).
+    struct LinkedVariable {
+        explicit LinkedVariable(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        String name;
+        cvar::Index index;
+        ValueKind kind = ValueKind::Opaque;
+    };
+
+    // 답을 빌려 준 session의 CVar 지원이다(ScriptSession::UseLinkAnswers). 그 session에 runtime이
+    // 없거나 설정 문맥이 다르면 null이다.
+    const ScriptCVarSupport* LinkAnswers() const noexcept;
+
     usize FindBinding(uint64 subscriber) const noexcept;
     void OnSynced(const config::SyncChanges& changes) noexcept;
     // settings에 module의 cvars 항목 entry를 등록하고 번호를 out에 둔다(이미 있으면 그 번호).
@@ -130,6 +153,8 @@ private:
     Array<MirroredService> services_;
     // 지금 runtime이 `Settings.Get<T>`로 묶은 설정 struct다(같은 TypeId는 한 번).
     Array<SettingsType> settingsTypes_;
+    // 지금 runtime이 푼 CVar 리터럴이다(합류 session이 LinkAnswers로 읽는다).
+    Array<LinkedVariable> variables_;
     // 관찰하는 설정 문맥·World 범위·기준 snapshot이다(관찰하지 않으면 null).
     config::ConfigContext* watched_ = nullptr;
     cvar::CVarScopeId scope_{};

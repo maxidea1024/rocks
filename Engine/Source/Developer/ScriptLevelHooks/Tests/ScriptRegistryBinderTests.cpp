@@ -166,8 +166,8 @@ TEST(ScriptRegistryBinder_StuckJoinBlocksSetHost) {
     CHECK(binder.Host() == nullptr);
 }
 
-// 만든 스레드가 아닌 곳의 Bind는 Error와 WrongContext다(묶지 않은 성공으로 숨기지 않는다).
-// 다른 스레드는 Join으로 끝을 기다린다.
+// 묶는 스레드(기본은 만든 스레드)가 아닌 곳의 Bind는 Error와 WrongContext다(묶지 않은 성공으로
+// 숨기지 않는다). 다른 스레드는 Join으로 끝을 기다린다.
 TEST(ScriptRegistryBinder_OtherThread) {
     Logs logs;
     HookTypes types;
@@ -186,7 +186,7 @@ TEST(ScriptRegistryBinder_OtherThread) {
     REQUIRE(thread.Join() == platform::ThreadStatus::Success);
     CHECK(foreign.error == ErrorCode::WrongContext);
     CHECK(binder.BoundCount() == 0);
-    CHECK(logs.Contains("off the thread that made it"));
+    CHECK(logs.Contains("off its bind thread"));
 
     // 다른 스레드의 Release도 거절이고 묶임은 그대로다(만든 스레드의 Release가 푼다).
     REQUIRE(binder.Bind(registry));

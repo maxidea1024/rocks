@@ -2,7 +2,10 @@
 #include "ScriptLevelHooksTestSupport.h"
 
 #include <Object/TypeRegistry.h>
+#include <Platform/Clock.h>
 #include <Platform/File.h>
+#include <Platform/Sync.h>
+#include <Platform/Thread.h>
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptLevelHooks/ScriptCookScripts.h>
 
@@ -41,6 +44,34 @@ struct CookScene {
 
     AssetIndexScene assets;
     ScriptCookScripts scripts;
+};
+
+// 쿠킹 스레드 노릇이다: 자기 번호를 알리고 release를 기다린 뒤 임시 Registry를 묶어 Probe를
+// 만들고 푼다.
+struct CookThread {
+    static void Run(void* context) noexcept {
+        auto& cook = *static_cast<CookThread*>(context);
+        cook.id = platform::CurrentThreadId();
+        cook.entered.Signal();
+        static_cast<void>(cook.release.Wait());
+        Allocator& allocator = cook.types->env.allocator;
+        ObjectRegistry registry(allocator, cook.types->env.types, {HookContextHigh, 301});
+        cook.bound = cook.binder->Bind(registry).IsOk();
+        cook.scored = cook.bound && NewProbeScores(registry, 2, allocator);
+        cook.closed = registry.Shutdown(registry.OwnerAccess()).IsOk();
+        if (cook.bound) {
+            cook.binder->Release(registry);
+        }
+    }
+
+    HookTypes* types = nullptr;
+    const ScriptRegistryBinder* binder = nullptr;
+    platform::ManualResetEvent entered{};
+    platform::ManualResetEvent release{};
+    uint64 id = 0;
+    bool bound = false;
+    bool scored = false;
+    bool closed = false;
 };
 
 } // namespace
@@ -188,6 +219,137 @@ TEST(ScriptCookScripts_AssetLiterals) {
     CHECK(scene.scripts.Host() == nullptr);
     CHECK(logs.Contains("the asset at path '/Game/P1' is not of the literal's type"));
     CHECK(ErrorsAre(logs, 1));
+}
+
+// 묶는 스레드(54-EI11.ko.md 54.6절 11b-D5): 쿠킹 스레드를 정하면 그 스레드의 Bind만 받고, 만든
+// 스레드의 Bind는 거절한다. Start 전에는 정할 수 없고, 묶인 Registry가 있으면 바꿀 수 없다.
+TEST(ScriptCookScripts_BindThread) {
+    Logs logs;
+    HookTypes types;
+    REQUIRE(types.prepared);
+    HookProgram program(types, "bind-thread", ProbeProgram, ProbeManifest);
+    REQUIRE(program.written);
+    CookScene scene(types);
+    CHECK(scene.scripts.SetBindThread(platform::CurrentThreadId()).Error() ==
+          ErrorCode::WrongContext);
+    REQUIRE(scene.Start(types, program.ListPath()));
+    REQUIRE(scene.scripts.Binder() != nullptr);
+
+    CookThread cook{&types, scene.scripts.Binder()};
+    platform::Thread thread;
+    REQUIRE(thread.Start(&CookThread::Run, &cook) == platform::ThreadStatus::Success);
+    const bool entered = cook.entered.Wait() == platform::WaitResult::Signaled;
+    const auto moved = scene.scripts.SetBindThread(cook.id);
+    ObjectRegistry registry(types.env.allocator, types.env.types, {HookContextHigh, 300});
+    const auto refused = scene.scripts.Binder()->Bind(registry);
+    cook.release.Signal();
+    REQUIRE(thread.Join() == platform::ThreadStatus::Success);
+    CHECK(entered);
+    CHECK(moved.IsOk());
+    CHECK(refused.Error() == ErrorCode::WrongContext);
+    CHECK(logs.Contains("off its bind thread"));
+    CHECK(cook.bound);
+    CHECK(cook.scored);
+    CHECK(cook.closed);
+    CHECK(scene.scripts.Binder()->BoundCount() == 0);
+
+    // 다시 만든 스레드로 돌린다.
+    REQUIRE(scene.scripts.SetBindThread(platform::CurrentThreadId()));
+    REQUIRE(scene.scripts.Binder()->Bind(registry));
+    CHECK(scene.scripts.SetBindThread(cook.id).Error() == ErrorCode::InvalidArgument);
+    CHECK(NewProbeScores(registry, 2, types.env.allocator));
+    REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+    scene.scripts.Binder()->Release(registry);
+}
+
+// 에셋 답 비교(54.6절 11b-D3): 리터럴이 가리키는 에셋의 id나 타입이 시작할 때와 다르면 참이다.
+// 링크가 거부된 프로그램도 답하므로 에셋이 생기면 다시 시작해 링크된다. 리터럴이 쓰지 않는 에셋은
+// 답을 바꾸지 않는다.
+TEST(ScriptCookScripts_AssetAnswers) {
+    constexpr uint64 PackAsset = 6221;
+    constexpr uint64 UnusedAsset = 6222;
+    constexpr uint64 OtherPack = 6223;
+    Logs logs;
+    HookTypes types;
+    REQUIRE(types.prepared);
+    HookProgram program(types, "asset-answers", AssetProgram, AssetManifest);
+    REQUIRE(program.written);
+    AssetIndexScene assets(types.env.allocator);
+    REQUIRE(assets.Rebuild());
+    auto start = [&](ScriptCookScripts& scripts) noexcept {
+        return scripts.Start(program.ListPath(), NoEngineDirectory, StringView(), assets.Index(),
+                             types.env.types, nullptr);
+    };
+    auto changed = [](const ScriptCookScripts& scripts) noexcept {
+        const auto answered = scripts.AssetAnswersChanged();
+        return answered && answered.Value();
+    };
+    {
+        ScriptCookScripts scripts(types.env.allocator);
+        CHECK(!changed(scripts));
+        REQUIRE(start(scripts));
+        CHECK(scripts.Host() == nullptr);
+        CHECK(!changed(scripts));
+        REQUIRE(assets.Add<asset_fixture::ScriptPack>(types.env, "Unused.rasset", UnusedAsset));
+        REQUIRE(assets.Rebuild());
+        CHECK(!changed(scripts));
+        REQUIRE(assets.Add<asset_fixture::ScriptPack>(types.env, "P1.rasset", PackAsset));
+        REQUIRE(assets.Rebuild());
+        CHECK(changed(scripts));
+    }
+
+    CHECK(ErrorsAre(logs, 1));
+    {
+        ScriptCookScripts scripts(types.env.allocator);
+        REQUIRE(start(scripts));
+        CHECK(scripts.Host() != nullptr);
+        CHECK(!changed(scripts));
+        assets.project.files.Remove("P1.rasset");
+        REQUIRE(assets.Rebuild());
+        CHECK(changed(scripts));
+        REQUIRE(assets.Add<asset_fixture::ScriptPack>(types.env, "P1.rasset", OtherPack));
+        REQUIRE(assets.Rebuild());
+        CHECK(changed(scripts));
+    }
+
+    CHECK(ErrorsAre(logs, 1));
+}
+
+// 닫기(54.6절 11b-D6): 묶인 임시 Registry가 있으면 Busy이고 아무것도 바꾸지 않는다. 풀고 다시
+// 부르면 등록과 binder가 없어진다. 두 번 닫아도 된다.
+TEST(ScriptCookScripts_CloseWhileBound) {
+    Logs logs;
+    HookTypes types;
+    REQUIRE(types.prepared);
+    HookProgram program(types, "close-bound", ProbeProgram, ProbeManifest);
+    REQUIRE(program.written);
+    const uint32 before = types.env.types.Stats().registeredTypes;
+    CookScene scene(types);
+    REQUIRE(scene.Start(types, program.ListPath()));
+    const ScriptRegistryBinder* const binder = scene.scripts.Binder();
+    REQUIRE(binder != nullptr);
+    ObjectRegistry registry(types.env.allocator, types.env.types, {HookContextHigh, 310});
+    REQUIRE(binder->Bind(registry));
+    CHECK(scene.scripts.Close().Error() == ErrorCode::Busy);
+    CHECK(logs.Contains("1 temporary registries are still bound"));
+    CHECK(scene.scripts.Binder() == binder);
+    CHECK(scene.scripts.Host() != nullptr);
+    CHECK(scene.scripts.KeySource() != nullptr);
+    CHECK(types.env.types.GetTemporaryRegistryBinder() == binder);
+    CHECK(NewProbeScores(registry, 2, types.env.allocator));
+    REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+    binder->Release(registry);
+
+    REQUIRE(scene.scripts.Close());
+    CHECK(scene.scripts.Binder() == nullptr);
+    CHECK(scene.scripts.Host() == nullptr);
+    CHECK(scene.scripts.KeySource() == nullptr);
+    CHECK(types.env.types.GetTemporaryRegistryBinder() == nullptr);
+    CHECK(types.env.types.Stats().registeredTypes == before);
+    CHECK(scene.scripts.Close().IsOk());
+    // 닫은 객체는 다시 시작하지 않는다.
+    CHECK(scene.Start(types, program.ListPath()).Error() == ErrorCode::WrongContext);
+    CHECK(ErrorsAre(logs, 2));
 }
 
 // 실을 프로그램의 에셋(Docs/Design/SparksRelease.ko.md 4.1절): 모든 프로그램의 리터럴(Soft 포함)이

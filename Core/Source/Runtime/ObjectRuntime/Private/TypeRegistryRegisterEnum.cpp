@@ -82,8 +82,9 @@ TypeRegistry::RegisterEnumRecord(const EnumSchema& schema, RuntimeEnumOps ops,
     if (schema.id == Guid{} || schema.name.Size() == 0 ||
         !StringView(schema.name.Data(), schema.name.Size()).ValidateUtf8() ||
         !EnumUnderlyingRange(schema.underlying, minimum, maximum) ||
-        (schema.flags & ~static_cast<uint32>(EnumFlags::Flags)) != 0 || schema.values.Size() == 0 ||
-        schema.values.Size() > MaxEnumerators ||
+        (schema.flags &
+         ~(static_cast<uint32>(EnumFlags::Flags) | static_cast<uint32>(EnumFlags::Script))) != 0 ||
+        schema.values.Size() == 0 || schema.values.Size() > MaxEnumerators ||
         (schema.toolPrefix.Size() != 0 && !IsEnumToolName(schema.toolPrefix)) ||
         ops.nativeType == nullptr) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);

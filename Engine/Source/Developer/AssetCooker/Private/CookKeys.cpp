@@ -593,9 +593,20 @@ Result<ContentHash> HashTypeTable(Allocator& allocator, const TypeRegistry& type
         return Result<ContentHash>::Failure(listed.Error());
     }
 
-    NuggetKeyWriter writer;
-    writer.WriteList(list.Size());
+    // 스크립트 타입은 넣지 않는다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절 11b-D7 — 클래스
+    // 하나를 더할 때마다 모든 에셋의 키가 바뀐다).
+    usize counted = 0;
     for (const TypeVersionEntry& entry : list) {
+        counted += entry.script ? 0 : 1;
+    }
+
+    NuggetKeyWriter writer;
+    writer.WriteList(counted);
+    for (const TypeVersionEntry& entry : list) {
+        if (entry.script) {
+            continue;
+        }
+
         writer.WriteGuid(entry.type);
         writer.WriteU32(static_cast<uint32>(entry.kind));
         writer.WriteU32(entry.version);

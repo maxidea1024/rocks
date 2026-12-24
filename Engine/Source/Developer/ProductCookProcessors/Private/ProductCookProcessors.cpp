@@ -121,6 +121,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     return RegisterMaterialInstanceCookProcessor(&processors.materialInstance, table);
 }
 
+void SetProductScriptClassCookSource(ProductCookProcessors& processors,
+                                     const ScriptClassCookSource* source) noexcept {
+    processors.level.SetScriptClassCookSource(source);
+    processors.prefab.SetScriptClassCookSource(source);
+}
+
 } // namespace rocks
 
 // ProductCookProcessors 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).

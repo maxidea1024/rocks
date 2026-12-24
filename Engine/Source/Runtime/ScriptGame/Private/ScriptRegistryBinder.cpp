@@ -20,14 +20,14 @@ constexpr usize RegistryBinderReasonBytes = 256;
 } // namespace
 
 ScriptRegistryBinder::ScriptRegistryBinder(Allocator& allocator, TypeRegistry& types) noexcept
-    : allocator_(allocator), types_(types), fromWorld_(true), owner_(platform::CurrentThreadId()),
-      bindings_(allocator) {
+    : allocator_(allocator), types_(types), fromWorld_(true),
+      bindThread_(platform::CurrentThreadId()), bindings_(allocator) {
 }
 
 ScriptRegistryBinder::ScriptRegistryBinder(Allocator& allocator, TypeRegistry& types,
                                            const ScriptRegistryContext& context) noexcept
-    : allocator_(allocator), types_(types), context_(context), owner_(platform::CurrentThreadId()),
-      bindings_(allocator) {
+    : allocator_(allocator), types_(types), context_(context),
+      bindThread_(platform::CurrentThreadId()), bindings_(allocator) {
     if (context.world != nullptr) {
         Log::Error(LogScriptGame,
                    "ScriptRegistryBinder got a World in its registry context; give the tags and "
@@ -78,6 +78,21 @@ Result<void> ScriptRegistryBinder::SetHost(ScriptProgramHost* host) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> ScriptRegistryBinder::SetBindThread(uint64 thread) noexcept {
+    if (thread == bindThread_) {
+        return Result<void>::Success();
+    }
+
+    if (!bindings_.IsEmpty()) {
+        Log::Error(LogScriptGame, "ScriptRegistryBinder could not change its bind thread: a "
+                                  "temporary registry is still bound");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    bindThread_ = thread;
+    return Result<void>::Success();
+}
+
 usize ScriptRegistryBinder::Find(const ObjectRegistry& registry) const noexcept {
     usize at = 0;
     while (at < bindings_.Size() && bindings_[at].registry != &registry) {
@@ -88,9 +103,9 @@ usize ScriptRegistryBinder::Find(const ObjectRegistry& registry) const noexcept 
 }
 
 Result<void> ScriptRegistryBinder::Bind(ObjectRegistry& registry) const noexcept {
-    if (platform::CurrentThreadId() != owner_) {
+    if (platform::CurrentThreadId() != bindThread_) {
         Log::Error(LogScriptGame,
-                   "ScriptRegistryBinder::Bind was called off the thread that made it; Sparks "
+                   "ScriptRegistryBinder::Bind was called off its bind thread; Sparks "
                    "classes cannot be bound there");
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
@@ -178,7 +193,7 @@ Result<void> ScriptRegistryBinder::Bind(ObjectRegistry& registry) const noexcept
 }
 
 void ScriptRegistryBinder::Release(ObjectRegistry& registry) const noexcept {
-    const bool owner = platform::CurrentThreadId() == owner_;
+    const bool owner = platform::CurrentThreadId() == bindThread_;
     const usize at = owner ? Find(registry) : 0;
     if (!owner || at == bindings_.Size()) {
         Log::Error(LogScriptGame,

@@ -5,8 +5,10 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <ScriptGame/ScriptAssetUses.h>
 #include <ScriptGame/ScriptProgramHost.h>
@@ -54,7 +56,9 @@ class TagDictionary;
 //   prefabProcessor.SetScriptClassCookSource(nullptr);
 //   // scripts 소멸: binder → 키 → anchor Shutdown → 묶음 해제 → host Close
 //
-// 수명: index·types·settings는 이 객체보다 오래 산다. 만든 스레드(쿠킹 주 스레드) 전용이다.
+// 수명: index·types·settings는 이 객체보다 오래 산다. 만든 스레드 전용이다. 다만 쿠킹이 다른
+// 스레드에서 돌면(에디터 에셋 원천의 준비 스레드) 그 스레드를 SetBindThread로 정하고, 쿠킹하는 동안
+// 만든 스레드는 이 객체를 만지지 않는다.
 class ROCKS_SCRIPTLEVELHOOKS_API ScriptCookScripts final {
 public:
     explicit ScriptCookScripts(Allocator& allocator) noexcept;
@@ -72,6 +76,32 @@ public:
     Result<void> Start(StringView programFile, StringView engineDirectory,
                        StringView projectConfigDirectory, const AssetIndex& index,
                        TypeRegistry& types, config::ConfigContext* settings) noexcept;
+
+    // 이미 읽은 program으로 시작한다(에디터 에셋 원천 — 54.6절 11b-D3: 새 프로그램을 읽을 수 있는지
+    // 먼저 보고 옛 것을 닫는다). programFile은 로그에 적는 경로다. 그 밖은 Start와 같다.
+    Result<void> StartLoaded(UniquePtr<ScriptProgram> program, StringView programFile,
+                             StringView engineDirectory, StringView projectConfigDirectory,
+                             const AssetIndex& index, TypeRegistry& types,
+                             config::ConfigContext* settings) noexcept;
+
+    // 임시 Registry를 묶을 스레드를 정한다(ScriptRegistryBinder::SetBindThread). 오류: Start 전
+    // WrongContext, 묶인 Registry가 있으면 InvalidArgument.
+    Result<void> SetBindThread(uint64 thread) noexcept;
+
+    // 프로그램의 에셋 리터럴이 가리키는 에셋(id·타입)이 시작할 때와 달라졌는지다. 참이면 닫고 새로
+    // 시작해야 새 답으로 링크된다. 링크가 거부된 프로그램도 답한다(에셋이 생기면 참이다). 열지
+    // 못했으면 거짓이다. index를 읽는다. 오류: 할당 실패.
+    Result<bool> AssetAnswersChanged() const noexcept;
+
+    // 만든 것을 놓는다(소멸도 부른다). 먼저 KeySource를 처리기에서 뗀다. 성공한 뒤에는 다시
+    // 시작하지 않는다. 오류: 묶인 임시 Registry가 있으면 Busy이고 아무것도 바꾸지 않는다. 등록
+    // 해제 실패(Busy — 타입을 누가 쥐고 있다)는 binder와 키만 없어진 채 남으므로 다시 부른다. 닫지
+    // 못한 채 소멸하면 Fatal이다.
+    //
+    // 사용 예:
+    //   prefabProcessor.SetScriptClassCookSource(nullptr);
+    //   if (auto closed = scripts.Close(); !closed) { /* 다음 일에서 다시 */ }
+    Result<void> Close() noexcept;
 
     // 쿠킹 결과에 실을 프로그램들(뺀 코드마다 하나 — ScriptCookPrograms)이 쓰는 에셋을 모은다.
     // 성공한 Start 뒤 한 번 부른다. 레벨의 상주 에셋은 모든 프로그램을 합친 것이고(서버만 쓰는
@@ -108,11 +138,29 @@ private:
     // 사전 둘을 빌드한다(실패는 Error 뒤 그 사전 없음). 오류: 할당 실패.
     Result<void> BuildDictionaries(StringView engineDirectory,
                                    StringView projectConfigDirectory) noexcept;
+    // 두 시작의 본문이다(program이 비면 programFile을 읽는다).
+    Result<void> Begin(UniquePtr<ScriptProgram> program, bool loaded, StringView programFile,
+                       StringView engineDirectory, StringView projectConfigDirectory,
+                       const AssetIndex& index, TypeRegistry& types,
+                       config::ConfigContext* settings) noexcept;
     // host를 열고 anchor에 묶는다(실패는 Error 뒤 host 없음). 오류: 할당 실패.
-    Result<void> OpenProgram(StringView programFile, TypeRegistry& types,
-                             config::ConfigContext* settings) noexcept;
-    // 만든 것을 소멸 순서로 놓는다.
-    void Stop() noexcept;
+    Result<void> OpenProgram(UniquePtr<ScriptProgram> program, bool loaded, StringView programFile,
+                             TypeRegistry& types, config::ConfigContext* settings) noexcept;
+
+    // 에셋 리터럴 경로 하나의 답이다(찾지 못했으면 빈 id·타입).
+    struct AssetAnswer {
+        explicit AssetAnswer(Allocator& allocator) noexcept : path(allocator) {
+        }
+
+        String path;
+        AssetId asset{};
+        TypeId type{};
+    };
+
+    // path의 지금 답을 구한다. 오류: 할당 실패.
+    Result<void> Ask(StringView path, AssetId& asset, TypeId& type) const noexcept;
+    // program의 에셋 리터럴 경로와 지금 답을 모은다. 오류: 할당 실패.
+    Result<void> CollectAnswers(const ScriptProgram& program) noexcept;
 
     Allocator& allocator_;
     bool started_ = false;
@@ -130,6 +178,8 @@ private:
     // 실을 프로그램마다의 쓰임이다(keys_가 가리킨다).
     Array<UniquePtr<ScriptAssetUses>> programUses_;
     Array<AssetId> programAssets_;
+    // 연 프로그램의 에셋 리터럴 답이다(AssetAnswersChanged).
+    Array<AssetAnswer> answers_;
 };
 
 } // namespace rocks

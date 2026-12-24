@@ -39,6 +39,8 @@ struct TypeVersionEntry {
     TypeId type{};
     TypeKind kind = TypeKind::Class;
     uint32 version = 0;
+    // 스크립트 프로그램이 등록한 타입인지다(TypeFlags::Script·EnumFlags::Script).
+    bool script = false;
 };
 
 // 등록·해제·Shutdown은 생성 스레드 전용이다. Acquire/Stats/lease 계수는 잠금으로 보호한다.

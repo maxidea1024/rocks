@@ -40,6 +40,7 @@ class ModuleLoader;
 class NamePool;
 class ObjectRegistry;
 class ProjectLayout;
+class ScriptClassCookSource;
 class TypeRegistry;
 
 namespace config {
@@ -76,11 +77,14 @@ struct EditorSourceMaterialParts {
 // RegisterProductCookProcessors로 등록하고 머티리얼 재료도 그 묶음의 것이다. 시험은 fixture 등록과
 // state(호출자 소유 — 호스트보다 오래 산다)를 준다. materialParts는 state를 받아 원천 전용 머티리얼
 // 처리기의 재료를 돌려준다(registerProcessors 뒤에 부른다). shaderTypes가 있는데 fixture 등록에
-// materialParts가 없으면 Start가 InvalidArgument다.
+// materialParts가 없으면 Start가 InvalidArgument다. scriptClasses는 Sparks 클래스 쿠킹 공급을
+// 처리기에 걸고(null이면) 떼는 함수다. scriptProgram이 있는데 fixture 등록에 없으면
+// InvalidArgument다.
 struct EditorAssetSourceProcessorSetup {
     Result<void> (*registerProcessors)(void* state, CookProcessorTable& table) noexcept = nullptr;
     void* state = nullptr;
     EditorSourceMaterialParts (*materialParts)(void* state) noexcept = nullptr;
+    void (*scriptClasses)(void* state, const ScriptClassCookSource* source) noexcept = nullptr;
 };
 
 // 원천 패키지 집합의 Registry 문맥이다("EDSOURCE" — 셸 EditorAssetContext·명령
@@ -95,7 +99,9 @@ struct EditorAssetSourceHostDesc {
     ModuleLoader* modules = nullptr;
     // 호스트 에셋 세션의 TypeRegistry·이름 pool이다(필수 — 셸 ShellAssets, Sandbox
     // EditorAssetSourceProject). 쿠커 설정 struct 타입이 들어가려면 그 세션의 타입 등록기가
-    // modules에 붙어 있어야 한다.
+    // modules에 붙어 있어야 한다. 설정 파일을 읽을 때만 쓴다. 쿠킹은 호스트가 소유하는 원천 전용
+    // TypeRegistry(시작한 모듈의 타입 + scriptProgram의 Sparks 타입)로 한다(ScriptRuntime 54.6절
+    // 11b-D1).
     TypeRegistry* types = nullptr;
     NamePool* names = nullptr;
     // 원천이 읽고 쓰는 파일 시스템이다(null이면 PhysicalFileSystem — 시험은 메모리 파일 시스템).
@@ -111,8 +117,13 @@ struct EditorAssetSourceHostDesc {
     // (시험은 메모리 파일 시스템 배치 루트 아래 절대 경로 "<root>/Engine/Config"). 프로젝트 설정
     // 디렉터리는 늘 layout.ConfigDirectory()다.
     StringView engineConfigDirectory{};
-    // 처리기가 읽는 설정 문맥이다(필수 — 물리·navigation 설정).
+    // 처리기가 읽는 설정 문맥이다(필수 — 물리·navigation 설정). Sparks 프로그램도 이것으로
+    // 링크한다.
     config::ConfigContext* settings = nullptr;
+    // 원천이 쓸 Sparks 프로그램의 목록 파일이다(`Program.sparkprogram.json`의 경로, 비면 스크립트
+    // 없음). 파일이 없어도 된다. 쿠킹 일을 넘길 때마다 다시 읽으므로 저장한 스크립트가 다음 쿠킹에
+    // 바로 든다(ScriptRuntime 54.6절 11b-D3). 셸은 Editor 타깃 프로그램(SparksProgramFile)을 준다.
+    StringView scriptProgram{};
     // 장치 backend 이름과 그 엔진 셰이더 형식(RenderBase EngineShaderFormat 값)이다(필수).
     StringView deviceBackend{};
     StringView deviceShaderFormat{};

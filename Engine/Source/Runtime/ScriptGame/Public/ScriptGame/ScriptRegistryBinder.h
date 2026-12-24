@@ -31,13 +31,14 @@ class TypeRegistry;
 //   ScriptRegistryContext context{nullptr, &tags, settings};
 //   ScriptRegistryBinder binder(allocator, types, context);
 //
-// 실패 규칙(Bind): 만든 스레드가 아님 WrongContext, 이미 묶은 Registry InvalidArgument, 다른
+// 실패 규칙(Bind): 묶는 스레드가 아님 WrongContext, 이미 묶은 Registry InvalidArgument, 다른
 // TypeRegistry의 Registry InvalidArgument(모두 Error 로그), 할당 실패 OutOfMemory. host가 없거나
 // 프로그램 링크가 거부되면 묶지 않은 채 성공이다(Sparks 객체를 만들 때 실패한다. 링크 거부 원인은
 // host 세대마다 Error 한 번).
 //
 // 수명: types·host·context의 사전·설정은 이 객체보다 오래 산다. 묶인 Registry가 남은 채 소멸하면
-// Fatal이다. 만든 스레드 전용이다(types의 소유 스레드에서 만든다).
+// Fatal이다. 만든 스레드(types의 소유 스레드) 전용이고, Bind와 Release만 SetBindThread로 정한
+// 스레드에서 부른다. 두 스레드가 동시에 쓰지 않는다.
 class ROCKS_SCRIPTGAME_API ScriptRegistryBinder final : public TemporaryRegistryBinder {
 public:
     // 링크 문맥은 Bind할 때 host session이 묶인 World다(태그·설정·창 액션 사전을 그 World에서
@@ -60,6 +61,11 @@ public:
     // host Open → SetHost(새 host) 순이다. 묶인 Registry가 있으면 Error 로그와
     // InvalidArgument다(옛 host를 닫으면 안 된다).
     Result<void> SetHost(ScriptProgramHost* host) noexcept;
+
+    // Bind와 Release를 부를 스레드를 정한다(기본은 만든 스레드 — 에디터 에셋 원천은 준비 스레드,
+    // 54.6절 11b-D5). 번호는 platform::CurrentThreadId의 것이다. 만든 스레드에서, 그 스레드가 쉬는
+    // 동안 부른다. 묶인 Registry가 있으면 Error 로그와 InvalidArgument다.
+    Result<void> SetBindThread(uint64 thread) noexcept;
 
     ScriptProgramHost* Host() const noexcept {
         return host_;
@@ -95,7 +101,8 @@ private:
     // context에 World를 줬는지다(모든 Bind 거절).
     bool contextRefused_ = false;
     bool installed_ = false;
-    uint64 owner_ = 0;
+    // Bind와 Release를 부를 수 있는 스레드다(SetBindThread).
+    uint64 bindThread_ = 0;
     // 상태는 interface가 const라 mutable이다(TypeRegistry에는 const로 걸린다).
     mutable Array<Binding> bindings_;
     // 원인을 남긴 host 세대다(reportedAny_가 거짓이면 아직 없음).

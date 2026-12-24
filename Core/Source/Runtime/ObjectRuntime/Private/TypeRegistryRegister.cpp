@@ -37,7 +37,7 @@ using detail::ValidateFieldList;
 constexpr uint32 KnownClassFlags =
     static_cast<uint32>(TypeFlags::Abstract) | static_cast<uint32>(TypeFlags::WorldOnly) |
     static_cast<uint32>(TypeFlags::Transient) | static_cast<uint32>(TypeFlags::Deprecated) |
-    static_cast<uint32>(TypeFlags::EditorOnly);
+    static_cast<uint32>(TypeFlags::EditorOnly) | static_cast<uint32>(TypeFlags::Script);
 
 constexpr uint32 KnownFieldFlags =
     static_cast<uint32>(FieldFlags::Transient) | static_cast<uint32>(FieldFlags::ReadOnly) |

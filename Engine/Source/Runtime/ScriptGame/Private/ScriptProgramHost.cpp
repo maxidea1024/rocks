@@ -206,6 +206,9 @@ Result<void> ScriptProgramHost::OpenJoined(ScriptProgramHost& parent) noexcept {
     parent.SettlePending();
     opened_ = true;
     bridges_ = parent.bridges_;
+    // 설정(CVar) 답은 parent가 링크할 때 기록한 것을 쓴다(54.6절 — 쿠킹은 설정 문맥의 스레드 밖에서
+    // 합류한다).
+    session_.UseLinkAnswers(parent.session_);
     if (auto installed = InstallBridges(bridges_); !installed) {
         return installed;
     }

@@ -109,7 +109,7 @@ void CheckAssetSourceOff(AssetEnv& env, SessionScene& scene, config::ConfigConte
     EditorNotifications notifications;
     ShellAssetSource source(env.allocator, modules, scene.session, env.types, env.names,
                             notifications);
-    source.Start(settings, graphics::Backend::D3D12);
+    source.Start(settings, graphics::Backend::D3D12, StringView());
     CHECK(!source.IsRunning());
     CHECK(!source.HasPendingWork());
     source.Tick();
@@ -198,7 +198,7 @@ TEST(ShellAssetSource_StartFailureNotifies) {
     EditorNotifications notifications;
     ShellAssetSource source(env.allocator, modules, scene.session, env.types, env.names,
                             notifications);
-    source.Start(settings.config.Get(), graphics::Backend::D3D12);
+    source.Start(settings.config.Get(), graphics::Backend::D3D12, StringView());
     CHECK(!source.IsRunning());
     CHECK(!source.HasPendingWork());
     (void)logs.logs.Pump();

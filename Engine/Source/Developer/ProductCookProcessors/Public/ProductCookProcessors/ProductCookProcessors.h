@@ -40,6 +40,8 @@
 // 수명: 묶음은 그것을 등록한 표보다 오래 산다. 등록한 표를 쓰는 동안 옮기거나 파괴하지 않는다.
 namespace rocks {
 
+class ScriptClassCookSource;
+
 // 제품 쿠킹 처리기다. 머티리얼 처리기는 등록 때 형식 정의 사실을 읽고 실행 안 셰이더 묶음 표를
 // 건다(MaterialSystem 12.8절 MS3d4).
 struct ProductCookProcessors {
@@ -94,5 +96,16 @@ struct ProductCookProcessors {
 // InvalidArgument다 — 형식 표를 다시 읽으면 앞 등록에 건 형식 view·전역 binding이 낡는다.
 ROCKS_PRODUCTCOOKPROCESSORS_API Result<void>
 RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
+
+// Sparks 클래스를 담는 처리기(레벨·프리팹)에 클래스 쿠킹 공급을 건다. null이면 뗀다(공급이 없어지기
+// 전에 뗀다). 쿠킹이 도는 동안에는 부르지 않는다. 공급은 다음 호출까지 산다.
+//
+// 사용 예:
+//   SetProductScriptClassCookSource(cook, scripts.KeySource());
+//   ... 쿠킹 ...
+//   SetProductScriptClassCookSource(cook, nullptr);
+ROCKS_PRODUCTCOOKPROCESSORS_API void
+SetProductScriptClassCookSource(ProductCookProcessors& processors,
+                                const ScriptClassCookSource* source) noexcept;
 
 } // namespace rocks

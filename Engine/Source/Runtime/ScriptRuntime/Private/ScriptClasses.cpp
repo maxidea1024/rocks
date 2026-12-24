@@ -5038,6 +5038,7 @@ struct ScriptClassOps {
             schema.id = record.id;
             schema.name = Span<const char>(record.toolName.Data(), record.toolName.ByteCount());
             schema.underlying = ValueKind::Int64;
+            schema.flags = static_cast<uint32>(EnumFlags::Script);
             schema.values = values.View();
             if (runtime.joining_) {
                 // 합류(16장 20.3절 g2-D4): 등록 runtime이 등록한 enum을 쓴다.
@@ -5891,6 +5892,7 @@ struct ScriptClassOps {
         TypeSchema schema;
         schema.id = record.id;
         schema.version = 1;
+        schema.flags = static_cast<uint32>(TypeFlags::Script);
         schema.fields = record.fields.View();
         schema.name = Span<const char>(name.Data(), name.ByteCount());
         schema.toolName =
@@ -6830,7 +6832,8 @@ struct ScriptClassOps {
         schema.fields = record.fields.View();
         schema.name = Span<const char>(record.name.View().Data(), record.name.View().ByteCount());
         schema.baseType = GuidOf(entry.baseId);
-        schema.flags = baseSchema.flags & ~static_cast<uint32>(TypeFlags::Abstract);
+        schema.flags = (baseSchema.flags & ~static_cast<uint32>(TypeFlags::Abstract)) |
+                       static_cast<uint32>(TypeFlags::Script);
         schema.toolName =
             Span<const char>(record.toolName.View().Data(), record.toolName.View().ByteCount());
         schema.withinType = baseSchema.withinType;

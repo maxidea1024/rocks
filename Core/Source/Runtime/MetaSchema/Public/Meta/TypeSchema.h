@@ -53,7 +53,11 @@ enum class TypeFlags : uint32 {
     // struct만: 매개변수 묶음 배치 테이블이 등록한 묶음 struct다(Docs/Design/StateTree/
     // 02-PropertyBag.ko.md 2.5절 SRD13). 숨김 — 타입 도구 이름이 없어야 하고(색인에 넣지 않는다)
     // AcquireValueType·ListTypeVersions가 보지 않는다. 배치 테이블만 연다.
-    PropertyBag = 128
+    PropertyBag = 128,
+    // 클래스·struct만: 스크립트 프로그램(Sparks)이 등록한 타입이다. native 코드와 함께 바뀌지 않아
+    // 쿠킹 키의 타입 표 지문에서 빠진다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절 11b-D7).
+    // enum은 EnumFlags::Script다.
+    Script = 256
 };
 
 // 저장 불가 클래스 비트(Transient·Deprecated — 리플렉션 B9h2)다.
@@ -1079,9 +1083,11 @@ constexpr bool IsTypeToolName(Span<const char> name) noexcept {
 // EnumFlags:
 //   Flags — 비트 플래그 enum이다(ROCKS_ENUM(Flags)). 값은 선언 값들의 OR(0 포함)이면 유효하다.
 //           열거자 값은 음수일 수 없다(uint64 Flags enum은 비트 0–62 — 값이 int64이기 때문이다).
+//   Script — 스크립트 프로그램(Sparks)이 등록한 enum이다(TypeFlags::Script와 같은 뜻).
 enum class EnumFlags : uint32 {
     None = 0,
-    Flags = 1
+    Flags = 1,
+    Script = 2
 };
 
 // EnumeratorFlags:

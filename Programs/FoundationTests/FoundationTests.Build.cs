@@ -182,10 +182,14 @@ public abstract class TestsModule : ModuleRules
         ["AssetCooker"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         // The two-AssetManager tests (Docs/Design/AssetSystem section 22.4.1 AS5e3) build each AssetManager with CreateEngineAssetManager, the
         // rule the editor shell viewport shares with EngineAssets.
-        ["EditorAssetSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves", "EngineAssets"],
+        // The type update tests (Docs/Design/ScriptRuntime/54-EI11.ko.md section 54.7) add and remove the types of a second fixture module.
+        ["EditorAssetSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves", "EngineAssets", "ReflectionTestFixtures"],
         // The source host tests (Docs/Design/RocksStrata section 39.4 ES2) reuse the editor asset source scene and open a project on disk with the
-        // command scene support; the context test compares with the command asset context.
-        ["EditorAssetSourceHost"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves"],
+        // command scene support; the context test compares with the command asset context. The script tests (Docs/Design/ScriptRuntime/
+        // 54-EI11.ko.md section 54.7) compile a Sparks program with the script level hook test support and cook with it on the prepare thread.
+        ["EditorAssetSourceHost"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "ContentHashing", "LevelAssets",
+            "ObjectSerialization", "ReflectionTestFixtures", "ScriptGame", "ScriptLevelHooks", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
+            "SparksTestHost", "SparksVm", "World", "WorldBody", "WorldTestFixtures"],
         ["AssetDatabase"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves"],
         ["AssetNugget"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ObjectSerialization"],
         // The package event binding tests put the reflection fixture's event publisher and call target in a package (Docs/Design/EventReflection EV3a2).
@@ -548,7 +552,7 @@ public abstract class TestsModule : ModuleRules
         ["Ai"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
-        ["EditorAssetSourceHost"] = ["AssetRuntime"],
+        ["EditorAssetSourceHost"] = ["AssetRuntime", "EditorAssetSource"],
         ["AssetDatabase"] = ["AssetRuntime"],
         ["LevelAssetsEditor"] = ["AssetRuntime"],
         // SavedWorldFormat.h: the prefab streaming tests read the saved world state (Docs/Design/SaveGame.ko.md section 7).

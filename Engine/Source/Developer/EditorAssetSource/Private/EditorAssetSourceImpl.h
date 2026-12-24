@@ -15,6 +15,7 @@
 #include <EditorAssetSource/EditorAssetSource.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <EditorAssetSource/EditorAssetSourceListener.h>
+#include <EditorAssetSource/EditorSourceTypeUpdater.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 
@@ -146,6 +147,8 @@ struct EditorAssetSource::Impl {
     // 기록 항목마다 이번 세션에 확인했는지다(비면 모두 아님 — AS5d2b가 채운다).
     Array<uint8> verified;
     CookClassDefaultsTable classDefaults;
+    // 타입이 바뀌어 classDefaults를 다시 만들어야 하는지다(다시 만들기가 실패하면 남는다).
+    bool classDefaultsStale = false;
     // PrimaryAsset 판정기다(원천 설정 — 폐포·PrimaryInfo).
     CookPrimaryAssetJudge judge;
     // handle 표·빈 칸 목록(용량은 칸 수만큼 미리 잡는다 — Release는 할당하지 않는다)이다.

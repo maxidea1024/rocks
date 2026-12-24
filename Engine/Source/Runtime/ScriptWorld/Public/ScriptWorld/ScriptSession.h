@@ -305,6 +305,18 @@ public:
     // context의 settings다(없으면 nullptr — CVar 리터럴 링크가 거부된다).
     config::ConfigContext* LinkSettings() const noexcept;
 
+    // 같은 모듈 객체를 이미 링크한 linked의 답으로 링크하게 한다(Docs/Design/ScriptRuntime/
+    // 54-EI11.ko.md 54.6절). 설정 문맥은 만든 스레드에서만 부를 수 있으므로, 합류 session은 CVar와
+    // 설정 struct를 문맥에 다시 묻지 않고 linked가 기록한 번호를 쓴다. 두 session의
+    // LinkSettings가 같은 문맥일 때만 쓴다(다르면 자기 문맥에 묻는다). linked는 이 session보다 오래
+    // 살고, 이 session이 링크하는 동안 바뀌지 않는다. BindRegistry 앞에 부른다.
+    //
+    // 사용 예(ScriptProgramHost::OpenJoined):
+    //   session_.UseLinkAnswers(parent.session_);
+    void UseLinkAnswers(const ScriptSession& linked) noexcept {
+        linkAnswers_ = &linked;
+    }
+
     // 클래스 등록 공유 객체다(32.129절 b2-D1 — 합류 session이 쓴다): 생성자에 준 객체, 없으면
     // runtime의 객체, runtime도 없으면 nullptr이다.
     ScriptTypeShare* TypeShare() noexcept {
@@ -468,6 +480,9 @@ private:
     World* world_ = nullptr;
     // 진입 경계 콜백이 알리는 World다(SetWorldCallbacks가 둔다 — 풀면 nullptr).
     World* entryWorld_ = nullptr;
+    friend class detail::ScriptCVarSupport;
+    // 링크 답을 빌려 줄 session이다(UseLinkAnswers — 없으면 null).
+    const ScriptSession* linkAnswers_ = nullptr;
     // 묶기가 끝났다고 확장에 알린다.
     void NotifyBound(World& world) noexcept;
 

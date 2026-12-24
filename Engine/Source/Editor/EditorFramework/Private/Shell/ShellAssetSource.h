@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Text/StringView.h>
 #include <EditorAssetSourceHost/EditorAssetSourceHost.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 
@@ -30,7 +31,7 @@ class EditorNotifications;
 // 사용 예:
 //   ShellAssetSource source(allocator, modules, assets.Session(), assets.Types(), assets.Names(),
 //                           notifications);
-//   source.Start(args.settings, args.graphicsBackend);   // 실패해도 셸은 계속 뜬다
+//   source.Start(args.settings, args.graphicsBackend, program.View());   // 실패해도 셸은 계속 뜬다
 //   ... 프레임 갱신마다 source.Tick() ...
 //
 // 수명: 생성자 인자와 Start에 준 설정 문맥은 이 객체보다 오래 산다. 스레드: UI 스레드 전용이다.
@@ -48,7 +49,10 @@ public:
     // 전에 Freeze됨 — 머티리얼 묶음 구독자가 붙는다, STD214·37.13절 2). 실패하면 호스트가 단계와
     // 오류를 Error로 남기고 이 객체가 알림(오류 이름은 부가 글)을 띄운다(STD215 — 셸은 계속 뜨고
     // Tryout은 에셋 없이 돈다).
-    void Start(config::ConfigContext* settings, graphics::Backend backend) noexcept;
+    // scriptProgram은 쿠킹에 쓸 Sparks 프로그램 목록이다(Tryout과 같은 Editor 타깃 출력 —
+    // SparksProgramFile, 비면 스크립트 없음). 원천이 넘길 때마다 다시 읽는다(ScriptRuntime 54.6절).
+    void Start(config::ConfigContext* settings, graphics::Backend backend,
+               StringView scriptProgram) noexcept;
 
     // 원천 준비를 거둔다(실행 중이 아니면 무동작 — 셸 프레임 갱신, Tryout 프레임 앞).
     void Tick() noexcept;
