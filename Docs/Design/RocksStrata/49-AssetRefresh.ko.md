@@ -1,6 +1,6 @@
 # Rocks Strata — 49. 고친 에셋을 화면에 다시 보이기(AP3a 상세 설계)
 
-개정 6(2026-12-24 — self-test의 멎음 판정). [48장](48-AssetPreview.ko.md) 48.5절 1항의 상세 설계다. AssetManager가 새 판을 로드하는 계약은 [AssetSystem 22.9절](../AssetSystem/22-EditorPackageSource/22.9-RefreshAssets.ko.md)이다. 이 장은 렌더 캐시·장면 연결·컴포넌트가 새 판으로 옮기는 규칙과 셸이 부르는 때를 정한다. 머티리얼 교체는 [MaterialSystem 11.5절](../MaterialSystem/11-CompilePreviewReload.ko.md)의 교체 규칙(프레임 경계에서 한 묶음, 옛 것은 GPU가 끝난 뒤 회수)을 따른다.
+개정 7(2026-12-24 — LOD가 바뀔 때의 규칙). 개정 6(2026-12-24 — self-test의 멎음 판정). [48장](48-AssetPreview.ko.md) 48.5절 1항의 상세 설계다. AssetManager가 새 판을 로드하는 계약은 [AssetSystem 22.9절](../AssetSystem/22-EditorPackageSource/22.9-RefreshAssets.ko.md)이다. 이 장은 렌더 캐시·장면 연결·컴포넌트가 새 판으로 옮기는 규칙과 셸이 부르는 때를 정한다. 머티리얼 교체는 [MaterialSystem 11.5절](../MaterialSystem/11-CompilePreviewReload.ko.md)의 교체 규칙(프레임 경계에서 한 묶음, 옛 것은 GPU가 끝난 뒤 회수)을 따른다.
 
 ## 49. 고친 에셋을 화면에 다시 보이기
 
@@ -93,7 +93,9 @@
 
 같은 길을 쓰는 다른 두 곳:
 
-- **skinned LOD가 바뀔 때.** 지금까지는 새 LOD가 올라올 때까지 비었다. 이제 옛 LOD를 그린다.
+- **그릴 LOD가 바뀔 때**([MeshEditor 13.3절](../MeshEditor/13-MX5SkeletalPreview.ko.md) MXR17). 새 LOD의 메시와 머티리얼이 준비될 때까지 옛 LOD를 그린다. skinned는 프레임마다 LOD를 보고, 정적 메시는 `MarkLodDirty`로 알린 것만 본다.
+  - 기다리는 중에 앞 LOD로 되돌아가면 그리던 인스턴스를 그대로 되살린다. 제거와 추가를 보내지 않는다. 그 사이 컴포넌트가 렌더 상태를 다시 만들었거나 머티리얼이 살아났으면 되살리지 않고 새로 보낸다.
+  - 같은 판의 새 LOD가 실패하면 옛 LOD를 뺀다. 앞 LOD로 가리지 않는다. 더 올 것이 없으므로 적재 중(`PendingPrimitives`)으로 세지 않는다. 새 판의 올리기가 실패한 것은 STD312대로 옛 그림을 둔다.
 - **실패한 머티리얼이 살아날 때.** 준비에 실패한 머티리얼은 사용자를 쥔 채 렌더 id만 비운다. 그 머티리얼이 새 판을 얻으면(`swap.materials`) 인스턴스를 다시 만든다. 지형은 인스턴스를 다시 만들지 않고 값 교체로 보낸다.
 
 에디터 프레임에서 컴포넌트 사본(경계)이 먼저 바뀌고 그림이 몇 프레임 뒤에 바뀔 수 있다. 고르기는 GPU 그림 기준이라 어긋나지 않는다.
@@ -144,6 +146,7 @@ AP3a2는 렌더러 파일을 고치므로 push 뒤 렌더 세션에 알린다.
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 7 | 2026-12-24 | 물리 세션의 정적 메시 고정 LOD(MXR17)와 병합: `MarkLodDirty`, 앞 LOD로 되돌아갈 때 되살리기, 실패한 LOD는 가리지 않음 |
 | 6 | 2026-12-24 | self-test가 윤곽선 TAA의 떨림을 "멎지 않음"으로 보지 않게 하고, 멎은 뒤의 떨림을 기록(49.7절) |
 | 5 | 2026-12-23 | AP3a4 리뷰 반영: self-test 머티리얼을 기본 머티리얼과 구별되는 단색 둘로, 프레임마다 찍기, self-test가 보지 않는 경우와 그 자리(49.7절) |
 | 4 | 2026-12-23 | AP3a3 리뷰 반영: `stalled`, 로드 실패와 올리기 실패의 갈래, 사용자를 한꺼번에 놓기, `KeepCurrentVersion`, 기다리는 동안 보내는 값의 범위. AP3a4: 저장·재임포트·바깥 변경을 색인 지문 비교 하나로 |
