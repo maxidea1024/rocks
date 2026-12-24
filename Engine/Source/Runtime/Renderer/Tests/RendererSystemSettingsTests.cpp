@@ -46,6 +46,7 @@ bool SameShadows(const render::ShadowSettings& left, const render::ShadowSetting
            left.transitionScale == right.transitionScale &&
            left.maxLocalLights == right.maxLocalLights && left.atlasMaxSize == right.atlasMaxSize &&
            left.translucentAtlasSize == right.translucentAtlasSize &&
+           left.polyteLodBias == right.polyteLodBias &&
            left.cache.cacheWholeScene == right.cache.cacheWholeScene &&
            left.cache.wholeSceneCacheMb == right.cache.wholeSceneCacheMb &&
            left.cache.csmCaching == right.cache.csmCaching &&

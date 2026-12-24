@@ -21,6 +21,11 @@ ROCKS_SHADER_TYPE_NAME(PolyteMaterialClusterListComputeType, "PolyteMaterialClus
 // 머티리얼이 깊이를 정하는 섹션을 그리는 머티리얼 셰이더 타입이다(정점 입력 Polyte만 — 5.7절).
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterVertexType, "PolyteMaterialRasterVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialRasterPixelType, "PolyteMaterialRasterPixel");
+// 그림자의 고정 기능 칸과 머티리얼 칸이다(5.8.2절). 뒤의 둘은 정점 입력 Polyte의 머티리얼 셰이더다.
+ROCKS_SHADER_TYPE_NAME(PolyteShadowDepthVertexType, "PolyteShadowDepthVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteShadowDepthPixelType, "PolyteShadowDepthPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialVertexType, "PolyteShadowMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialPixelType, "PolyteShadowMaterialPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteDepthExportPixelType, "PolyteDepthExportPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteVelocityExportPixelType, "PolyteVelocityExportPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialDepthPixelType, "PolyteMaterialDepthPixel");
@@ -51,7 +56,9 @@ inline constexpr char PolyteRasterArgumentsName[] = "polyteRasterArguments";
 inline constexpr char PolyteVisibilityName[] = "polyteVisibility";
 inline constexpr char PolyteExportCameraName[] = "polyteExportCamera";
 inline constexpr char PolyteBinFlagsName[] = "polyteBinFlags";
+inline constexpr char PolyteBinRemapName[] = "polyteBinRemap";
 inline constexpr char PolyteBinStateName[] = "polyteBinState";
+inline constexpr char PolyteBinStateReadName[] = "polyteBinStateRead";
 inline constexpr char PolyteBinArgumentsName[] = "polyteBinArguments";
 inline constexpr char PolyteTileListName[] = "polyteTileList";
 

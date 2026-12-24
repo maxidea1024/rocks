@@ -1330,6 +1330,10 @@ MotionVectorOffsetPassNeeded(const material::MaterialShaderTraitsFixed& traits) 
 // 조건에 들지만 마스크뿐이면 아니다(래스터가 이미 버렸다).
 ROCKS_RENDERERSHADERS_API bool
 PolyteMaterialVelocityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// Polyte 그림자를 머티리얼 셰이더로 그리는가다(Docs/Design/Polyte 5.8.2절): WPO나 마스크를 쓴다.
+// 그림자는 PDO를 쓰지 않는다.
+ROCKS_RENDERERSHADERS_API bool
+PolyteMaterialShadowNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 반투명 velocity pass(깊이와 velocity를 함께 쓴다 — 54.6절 TS5a)에 그리는가다: 투명 블렌드이고
 // 머티리얼이 켰다(writesVelocity).
 ROCKS_RENDERERSHADERS_API bool

@@ -15,6 +15,8 @@ struct PolyteCullCapacity {
     uint32 clusters = 4u << 20;
     uint32 visible = 2u << 20;
     uint32 material = 2u << 20;
+
+    bool operator==(const PolyteCullCapacity&) const noexcept = default;
 };
 
 // 한 프레임의 값이다. nodes·clusters·visible·materialClusters는 넣으려 한 수라 용량을 넘을 수 있다.

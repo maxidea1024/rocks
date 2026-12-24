@@ -7,6 +7,7 @@
 #include <GraphicsTypes/PixelFormat.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/PolyteRasterArgsGpu.h>
 #include <Renderer/PostShaderPass.h>
 
 namespace rocks::render {
@@ -75,13 +76,13 @@ public:
 private:
     struct Shaders {
         PostShaderPass clear;
-        PostShaderPass arguments;
         PostShaderPass software;
         PostShaderPass hardware;
         uint32 hardwareVertex = NoShaderSetEntry;
     };
 
     Allocator* allocator_;
+    PolyteRasterArgsGpu arguments_;
     Shaders shaders_;
 };
 

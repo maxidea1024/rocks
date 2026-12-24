@@ -69,6 +69,7 @@ struct PolytePageStreaming::Mesh {
     // 다음에 읽을 page와, 진행 중인 읽기 수다.
     uint32 nextPage = 0;
     uint32 reads = 0;
+    uint64 revision = 0;
     RenderStreamSource* source = nullptr;
     bool tracked = true;
     bool ready = false;
@@ -298,6 +299,10 @@ bool PolytePageStreaming::IsReady(uint32 row) const noexcept {
     return row < meshes_.Size() && meshes_[row] != nullptr && meshes_[row]->ready;
 }
 
+uint64 PolytePageStreaming::RevisionOf(uint32 row) const noexcept {
+    return IsReady(row) ? meshes_[row]->revision : 0;
+}
+
 uint32 PolytePageStreaming::MaxHierarchyDepth() const noexcept {
     uint32 depth = 0;
     for (const UniquePtr<Mesh>& mesh : meshes_) {
@@ -425,7 +430,8 @@ void PolytePageStreaming::WriteLeafSlot(const Mesh& mesh, uint32 slot, uint32 pl
     (void)dirtyNodes_.Mark(node);
 }
 
-void PolytePageStreaming::LinkGroups(const Mesh& mesh, uint32 page) noexcept {
+void PolytePageStreaming::LinkGroups(Mesh& mesh, uint32 page) noexcept {
+    mesh.revision = ++revision_;
     const PolytePageRecord record = mesh.tables.Page(page);
     for (uint32 index = 0; index < record.partCount; ++index) {
         const uint32 number = mesh.tables.Part(record.firstPart + index).group;

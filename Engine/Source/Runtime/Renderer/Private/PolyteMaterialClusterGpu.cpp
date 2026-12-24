@@ -1,8 +1,10 @@
 #include <Renderer/PolyteMaterialClusterGpu.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/PolyteCullGpu.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/SceneGpuFrame.h>
@@ -34,10 +36,24 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[2] = PolyteSectionsName;
     names.bufferViews[3] = PolyteStateReadName;
     names.bufferViews[4] = PolyteVisibleReadName;
+    names.bufferViews[5] = PolyteBinRemapName;
     names.writableBuffers[0] = PolyteBinStateName;
     names.writableBuffers[1] = PolyteBinArgumentsName;
     names.writableBuffers[2] = PolyteStateName;
     return names;
+}
+
+uint64 RowCountOf(const PolyteMaterialClusterInputs& inputs) noexcept {
+    return inputs.columns != 0 ? uint64{inputs.viewCount} * inputs.columns : inputs.binLimit;
+}
+
+// 메인 view의 셰이더도 이름을 묶으므로 빈 표를 준다.
+Result<GraphBufferView> RemapOf(RenderGraph& graph,
+                                const PolyteMaterialClusterInputs& inputs) noexcept {
+    constexpr uint32 NoColumn = 0;
+    return inputs.columns != 0
+               ? Result<GraphBufferView>::Success(inputs.binRemap)
+               : UploadUintBuffer(graph, Span<const uint32>(&NoColumn, 1), "PolyteNoBinRemap");
 }
 
 } // namespace polyte_material_cluster
@@ -81,26 +97,36 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
     }
 
     const PolyteCullOutput& culled = *inputs.culled;
-    if (culled.IsEmpty() || inputs.binLimit == 0) {
+    const uint64 rowCount = polyte_material_cluster::RowCountOf(inputs);
+    if (culled.IsEmpty() || rowCount == 0) {
         return Out::Success(PolyteMaterialClusterOutput{});
     }
 
-    if (inputs.meshes == nullptr || inputs.sections.IsNull() || inputs.rasterArguments.IsNull()) {
+    if (inputs.meshes == nullptr || inputs.sections.IsNull() || inputs.rasterArguments.IsNull() ||
+        (inputs.columns != 0 && inputs.binRemap.IsNull()) ||
+        rowCount >= NumericLimits<uint32>::Max() / polyte_layout::PolyteBinArgumentWords) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
     RenderGraph& graph = frame.graph;
-    const uint64 stateWords = uint64{inputs.binLimit} * polyte_layout::PolyteBinStateWords;
-    auto bins = radia_lighting::CreateRawBuffer(graph, stateWords + culled.capacity.material,
-                                                "PolyteMaterialClusters");
-    auto arguments = radia_lighting::CreateRawBuffer(
-        graph, uint64{inputs.binLimit} * polyte_layout::PolyteBinArgumentWords,
-        "PolyteMaterialClusterArguments", true);
+    const uint32 rows = static_cast<uint32>(rowCount);
+    // 줄 하나를 더 두어 목록의 끝을 센다.
+    const uint64 stateWords = (rowCount + 1) * polyte_layout::PolyteBinStateWords;
+    // 깊이만 그리는 view는 고정 기능 cluster도 넣는다. material은 그 밖의 여분이다.
+    const uint32 listCapacity =
+        culled.capacity.material + (inputs.columns != 0 ? culled.capacity.visible : 0u);
+    auto bins =
+        radia_lighting::CreateRawBuffer(graph, stateWords + listCapacity, "PolyteMaterialClusters");
+    auto arguments =
+        radia_lighting::CreateRawBuffer(graph, rowCount * polyte_layout::PolyteBinArgumentWords,
+                                        "PolyteMaterialClusterArguments", true);
+    const auto remap = polyte_material_cluster::RemapOf(graph, inputs);
     auto* read = graph.AllocateParameters<PolyteMaterialClusterParameters>();
     auto* write = graph.AllocateParameters<PolyteMaterialClusterParameters>();
-    if (!bins || !arguments || read == nullptr || write == nullptr) {
+    if (!bins || !arguments || !remap || read == nullptr || write == nullptr) {
         return Out::Failure(!bins        ? bins.Error()
                             : !arguments ? arguments.Error()
+                            : !remap     ? remap.Error()
                                          : ErrorCode::OutOfMemory);
     }
 
@@ -108,6 +134,7 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
     read->polyteScene.view = culled.scene;
     read->polytePages.view = inputs.meshes->pages;
     read->polyteSections.view = inputs.sections;
+    read->polyteBinRemap.view = remap.Value();
     read->polyteStateRead.view = views.Read(culled.state);
     read->polyteVisibleRead.view = views.Read(culled.visible);
     read->polyteBinState.view = views.Write(bins.Value());
@@ -119,7 +146,7 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
         return Out::Failure(made.Error());
     }
 
-    // 목록은 쓴 자리만 읽으므로 앞쪽의 bin 상태만 지운다.
+    // 목록은 쓴 자리만 읽으므로 앞쪽의 줄 상태만 지운다.
     graphics::BufferViewDesc stateRange;
     stateRange.kind = graphics::BufferViewKind::Raw;
     stateRange.access = graphics::ViewAccess::ReadWrite;
@@ -131,7 +158,7 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
 
     PolyteMaterialClusterConstants constants{};
     constants.polyteMaterialClusterSizes =
-        shader::ShaderUint4{inputs.binLimit, culled.capacity.material, culled.capacity.visible, 0u};
+        shader::ShaderUint4{rows, listCapacity, culled.capacity.visible, inputs.columns};
     const auto dispatch = [&](const PostShaderPass& pass,
                               const PolyteMaterialClusterParameters* parameters,
                               ComputeGroupCount groups, TraceScopeName& name,
@@ -152,10 +179,10 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
     }
 
     if (status) {
-        status = dispatch(
-            shaders_.arguments, write,
-            WrapGroupCount(GroupsFor(inputs.binLimit, polyte_layout::PolyteBinArgsGroupSize)),
-            polyte_material_cluster::ArgumentsPassName, engine_compute::IndirectGroups{});
+        status =
+            dispatch(shaders_.arguments, write,
+                     WrapGroupCount(GroupsFor(rows, polyte_layout::PolyteBinArgsGroupSize)),
+                     polyte_material_cluster::ArgumentsPassName, engine_compute::IndirectGroups{});
     }
 
     if (status) {

@@ -1,0 +1,66 @@
+// Polyte 그림자의 고정 기능 칸이다(엔진 셰이더 타입 PolyteShadowDepthVertex·PolyteShadowDepthPixel —
+// Docs/Design/Polyte 5.8.2절). 그리기 하나가 목록 하나이고 instance 하나가 목록의 cluster 하나다. 깊이는 보통 메시의
+// 그림자(ShadowDepthPositionOnly.rsf)와 같은 식이다.
+//
+// 머티리얼이 깊이를 정하는 섹션은 PolyteShadowMaterialPass.rsf가 그린다. 다만 그림자에 필요 없는 까닭(pixel depth
+// offset)뿐이면 polyteBinRemap이 0이고 여기서 그린다.
+//
+// root 상수 PolyteListDraw: polyteListDrawControl.x = 목록의 줄 번호다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawParameters.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Polyte/PolyteCullSide.rsh"
+#include "/Engine/Private/Polyte/PolyteInstance.rsh"
+#include "/Engine/Private/Polyte/PolytePage.rsh"
+#include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
+#include "/Engine/Shared/PolyteShadingLayout.h"
+
+struct PolyteShadowVaryings {
+    precise float4 position : SV_Position;
+    float3 translatedWorldPosition : TEXCOORD0;
+    nointerpolation uint side : TEXCOORD1;
+};
+
+bool IsPolyteListSection(uint state) {
+    const bool material = (state & PolyteSectionMaterialRaster) != 0u;
+    const bool fixedColumn = !material || polyteBinRemap[state >> PolyteSectionBinShift] == 0u;
+    return (state & PolyteSectionHidden) == 0u && fixedColumn;
+}
+
+PolyteShadowVaryings PolyteShadowDepthVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const uint list = PolyteListDraw.polyteListDrawControl.x;
+    const uint first = polyteBinStateRead.Load((list * PolyteBinStateWords + PolyteBinStateStart) * 4u);
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(polyteBinStateRead.Load((first + instanceId) * 4u));
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+    const uint index = vertexId / 3u;
+    // NaN 위치의 삼각형은 버려진다.
+    PolyteShadowVaryings varyings = (PolyteShadowVaryings)0;
+    varyings.position = asfloat(0x7FC00000u).xxxx;
+    if (index < cluster.triangleCount) {
+        const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
+        if (IsPolyteListSection(state)) {
+            const uint corner = LoadPolyteTriangle(polytePages, cluster, index)[vertexId % 3u];
+            const PolyteTransform transform =
+                MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
+                                    cameraPositionHigh, cameraPositionLow, (float4x4)0);
+            const float3 translated =
+                PolyteTranslatedPosition(transform, LoadPolytePosition(polytePages, cluster, corner));
+            varyings.position = ShadowDepthClipPosition(translated);
+            varyings.translatedWorldPosition = translated;
+            varyings.side = PolyteCullSideOf(state, draw.flags, PolyteIsFlipped(draw.row));
+        }
+    }
+
+    return varyings;
+}
+
+float PolyteShadowDepthPixel(PolyteShadowVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Depth {
+    // 버리기 전에 구한다: 면 법선은 이웃 화소의 위치를 쓴다.
+    const float depth = ShadowDepthValue(varyings.translatedWorldPosition);
+    if (PolyteIsCulledSide(varyings.side, isFrontFace)) {
+        discard;
+    }
+
+    return depth;
+}

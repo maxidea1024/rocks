@@ -279,7 +279,20 @@ struct ShadowViewBatches {
     uint32 terrainOffset = 0;
     uint32 terrainCount = 0;
     uint32 terrainLodView = 0;
+    // Polyte로 그리는 물체(ShadowFrame::polyteCasters 안의 범위)와 그것들이 쓰는 셰이딩 bin
+    // (ShadowFrame::polyteBins 안의 범위)이다(Docs/Design/Polyte 5.8.2절). polyteStaticCount는
+    // depthStaticCount와 같은 앞 몫이다.
+    uint32 polyteOffset = 0;
+    uint32 polyteCount = 0;
+    uint32 polyteStaticCount = 0;
+    uint32 polyteBinOffset = 0;
+    uint32 polyteBinCount = 0;
 };
+
+// 그림자 묶음 하나에서 Polyte를 쓰는 그림자 view 수의 상한이다. 그 뒤의 view는 대체 메시로 그린다.
+// 캐시를 다시 그리는 view가 culling의 view 둘을 쓰고, culling 한 번은 PolyteMaxCullViews개까지
+// 받는다.
+inline constexpr uint32 MaxPolyteShadowViews = 2048;
 
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
 // 후보 아님). RenderInstanceMovable, skinned 인스턴스, 켜진 WPO 머티리얼 section이 있는 행
@@ -303,7 +316,8 @@ struct ShadowViewGroup {
 struct ShadowFrame {
     explicit ShadowFrame(Allocator& allocator) noexcept
         : views(allocator), groups(allocator), batches(allocator), ranges(allocator),
-          staticCasters(allocator), terrainDraws(allocator) {
+          staticCasters(allocator), terrainDraws(allocator), polyteCasters(allocator),
+          polyteBins(allocator) {
     }
 
     // group 묶음의 그림자 view들이다. 묶음이 없으면(아직 만들지 않은 프레임) 비었다.
@@ -325,6 +339,10 @@ struct ShadowFrame {
     Array<ShadowStaticCaster> staticCasters;
     // 그림자 view들의 지형 caster(범위는 ShadowViewBatches::terrain*)다.
     Array<TerrainDrawItem> terrainDraws;
+    // 그림자 view들의 Polyte 물체(GPU Scene 행 | PolyteCullLayout.h의 후보 플래그)와 셰이딩 bin
+    // (view마다 번호 오름차순)이다(범위는 ShadowViewBatches::polyte*).
+    Array<uint32> polyteCasters;
+    Array<PolyteShadingBin> polyteBins;
     // 묶음 0의 atlas다.
     ShadowAtlasStats atlas;
     // 그림자를 켠 directional 가운데 고르지 않은 수, 묶음 0에서 local·물체 상한으로 뺀 수다.

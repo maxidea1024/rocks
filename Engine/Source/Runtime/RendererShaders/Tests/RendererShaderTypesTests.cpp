@@ -163,7 +163,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Radia 간접광 볼륨 CS 다섯(37.5p절 RD9a)이 더해졌다.
     // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)과 래스터 타입 다섯(5.5절 PY6a)이 더해졌다.
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)이 더해졌다.
-    REQUIRE(types.Size() == 429);
+    REQUIRE(types.Size() == 433);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1063,8 +1063,8 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     }
 }
 
-// Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘만, 64 bit 이미지가 있는
-// 형식에서만 컴파일한다(Polyte 6.2.3절).
+// Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘, 머티리얼 그림자 둘만,
+// 64 bit 이미지가 있는 형식에서만 컴파일한다(Polyte 6.2.3절).
 TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
     const shader::ShaderVertexInputType& polyte = render::RendererVertexInputTypes()[8];
     REQUIRE(polyte.id == render::PolyteVertexInputName.hash && polyte.shouldCompile != nullptr);
@@ -1081,14 +1081,18 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
                 // 표면을 되찾는 자원을 선언해야 리플렉션 대조가 그 멤버를 찾는다.
                 const bool raster = type->nameHash == render::PolyteMaterialRasterVertexType.hash ||
                                     type->nameHash == render::PolyteMaterialRasterPixelType.hash;
-                REQUIRE(type->parameterLayouts.Size() == 8);
-                CHECK(type->parameterLayouts[7].name ==
-                      (raster ? StringView("PolyteMaterialRasterResources")
-                              : StringView("PolyteSurfaceResources")));
+                const bool shadow = type->nameHash == render::PolyteShadowMaterialVertexType.hash ||
+                                    type->nameHash == render::PolyteShadowMaterialPixelType.hash;
+                const usize count = type->parameterLayouts.Size();
+                REQUIRE(count == (shadow ? 6u : 8u));
+                CHECK(type->parameterLayouts[count - 1].name ==
+                      (raster   ? StringView("PolyteMaterialRasterResources")
+                       : shadow ? StringView("PolyteClusterListResources")
+                                : StringView("PolyteSurfaceResources")));
             }
         }
 
-        CHECK(compiled == (supported ? 8u : 0u));
+        CHECK(compiled == (supported ? 10u : 0u));
     }
 }
 
@@ -1102,12 +1106,13 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
         bool motionOffset = false;
         usize raster = 0;
         usize velocity = 0;
+        usize shadow = 0;
     };
 
     const Case cases[] = {{},
-                          {.wpo = true, .raster = 2, .velocity = 2},
+                          {.wpo = true, .raster = 2, .velocity = 2, .shadow = 2},
                           {.pdo = true, .raster = 2, .velocity = 2},
-                          {.mask = true, .raster = 2},
+                          {.mask = true, .raster = 2, .shadow = 2},
                           {.responsive = true, .velocity = 2},
                           {.motionOffset = true, .velocity = 2}};
     for (const bool engineDefault : {false, true}) {
@@ -1132,6 +1137,7 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
                     bytes.View(), 7, false, plans));
                 usize raster = 0;
                 usize velocity = 0;
+                usize shadow = 0;
                 for (const shader::ShaderLibraryCombination& plan : plans) {
                     if (plan.vertexInputType != render::PolyteVertexInputName.hash) {
                         continue;
@@ -1146,11 +1152,16 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
                                         type == render::VelocityMaterialPixelType.hash
                                     ? 1u
                                     : 0u;
+                    shadow += type == render::PolyteShadowMaterialVertexType.hash ||
+                                      type == render::PolyteShadowMaterialPixelType.hash
+                                  ? 1u
+                                  : 0u;
                 }
 
                 const bool deferred = paths == shader::ShaderRenderPathDeferred;
                 CHECK(raster == (deferred ? value.raster : 0u));
                 CHECK(velocity == (deferred ? value.velocity : 0u));
+                CHECK(shadow == (deferred ? value.shadow : 0u));
             }
         }
     }

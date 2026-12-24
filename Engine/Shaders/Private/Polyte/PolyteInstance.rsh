@@ -32,12 +32,17 @@ PolyteTransform MakePolyteTransform(uint row, uint position, uint columns, float
     return transform;
 }
 
-float4 PolyteClipPosition(PolyteTransform transform, float3 local) {
+float3 PolyteTranslatedPosition(PolyteTransform transform, float3 local) {
     precise const float4 homogeneous = float4(local, 1.0);
     precise const float3 relative =
         float3(dot(homogeneous, transform.column0), dot(homogeneous, transform.column1),
                dot(homogeneous, transform.column2));
     precise const float3 translated = transform.offsetHigh + (relative - transform.cameraLow);
+    return translated;
+}
+
+float4 PolyteClipPosition(PolyteTransform transform, float3 local) {
+    precise const float3 translated = PolyteTranslatedPosition(transform, local);
     precise const float4 clip = mul(float4(translated, 1.0), transform.toClip);
     return clip;
 }

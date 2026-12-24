@@ -6,16 +6,20 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderLightDesc.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RendererSystemSettings.h>
 
 // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절과 6.1.2절)다. 같은 구 둘을 보통 메시와
 // Polyte로 그려 GBuffer, 장면 색, velocity를 대조한다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는
-// tangent를 UV에서 만들며 뒤집힌 변환이다. 광원은 없다.
+// tangent를 UV에서 만들며 뒤집힌 변환이다. 그림자를 보는 그림에만 광원이 있다(5.8.2절).
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId PolyteSceneId{76, 1, 0};
 inline constexpr rocks::uint32 PolyteSceneObjects = 2;
+// 그림자를 보는 그림은 그림자를 받을 벽(왼쪽 구를 누른 것)을 더 놓는다.
+inline constexpr rocks::uint32 PolyteSceneMaxInstances = PolyteSceneObjects + 1;
+inline constexpr rocks::uint32 PolyteSceneLights = 3;
 inline constexpr rocks::IntVec2 PolyteSceneSize{512, 256};
 // 움직임이 되풀이되는 프레임 수다. 다층 저장이 값을 흩는 잡음의 주기(프레임 번호의 8주기)와 같다.
 inline constexpr rocks::uint32 PolyteScenePhases = 8;
@@ -26,7 +30,10 @@ enum class PolyteSceneCase : rocks::uint8 {
     Still,
     // 왼쪽 구는 움직이고(마스크, motion vector offset과 temporal 반응성), 오른쪽 구는 서서
     // 머티리얼만 움직인다(WPO와 PDO, M_PolyteAttributes).
-    Moving
+    Moving,
+    // 서 있는 두 구가 방향광, spot, point의 그림자를 벽과 서로에게 드리운다. 왼쪽 구는 마스크와
+    // 양면 그림자, 오른쪽 구는 WPO와 PDO다.
+    Shadowed
 };
 
 struct PolyteSceneRun {
@@ -41,8 +48,15 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Still, true, true, "still, layered storage"},
     {PolyteSceneCase::Moving, false, true, "moving, GBuffer storage"},
     {PolyteSceneCase::Moving, false, false, "moving, GBuffer storage without a depth prepass"},
-    {PolyteSceneCase::Moving, true, true, "moving, layered storage"}};
+    {PolyteSceneCase::Moving, true, true, "moving, layered storage"},
+    {PolyteSceneCase::Shadowed, false, true, "with shadows"}};
 
+constexpr rocks::uint32 PolyteSceneInstanceCount(PolyteSceneCase scene) noexcept {
+    return scene == PolyteSceneCase::Shadowed ? PolyteSceneMaxInstances : PolyteSceneObjects;
+}
+
+// 그림자를 보는 그림의 광원이다(방향광, spot, point).
+rocks::render::RenderLightDesc PolyteSceneLight(rocks::uint32 index, bool shadows) noexcept;
 // phase는 PolyteScenePhases보다 작다.
 rocks::Mat4d PolyteSceneTransform(PolyteSceneCase scene, rocks::uint32 object,
                                   rocks::uint32 phase) noexcept;
@@ -68,5 +82,8 @@ using PolyteSceneCheck = void (*)(bool, const char*) noexcept;
 
 void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
                       const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
+// 그림자가 화면에서 뚜렷한지 본다. 그렇지 않으면 위의 대조가 그림자를 보지 않는다.
+void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,
+                             PolyteSceneCheck check) noexcept;
 
 } // namespace sandbox

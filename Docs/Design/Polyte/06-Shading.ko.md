@@ -125,10 +125,10 @@ PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 �
 
 | 기능 | 연결 |
 |---|---|
-| 그림자 | cascade·spot·cube 면을 view 배열로 한 번에 culling하고 `R32Uint` 임시 atlas에 그린 뒤 그림자 atlas 깊이로 옮긴다(UE `NaniteEmitShadow.usf`). 보통 메시와 같은 atlas를 쓴다. 그림자용 허용 오차는 메인과 같은 1픽셀이다 |
+| 그림자 | cascade·spot·cube 면을 view 배열로 한 번에 culling하고 보통 메시와 같은 그림자 atlas에 하드웨어로 그린다(5.8.2절) |
 | GBuffer decal·DBuffer | 장면 깊이와 GBuffer에 이미 들어 있으므로 그대로 받는다. DBuffer는 셰이딩 픽셀 셰이더가 보통 메시와 똑같이 읽는다 |
-| custom depth·stencil | 표시된 인스턴스만 view 하나로 다시 그려 옮긴다 |
-| 선택·집기 | visibility buffer의 cluster → 인스턴스 → 프리미티브로 푼다. 외곽선은 custom depth와 같은 방식 |
+| custom depth·stencil | 표시된 인스턴스만 view 하나로 골라 5.8절의 목록으로 custom depth에 그린다(PY9b) |
+| 선택·집기 | 5.8절의 목록으로 보통 메시와 같은 대상에 그린다(PY9b) |
 | Radia 카드 캡처 | 카드마다 view 하나. 셰이딩은 캡처용 출력(albedo·법선·emissive) 변형. 카드 나눠 쓰기(RDD39)는 이때 넣는다 |
 | 거리장·물리·Ignis·내비게이션 | 모두 원래 LOD 0에서 만든다(3.5절). Ignis도 원래 LOD 0을 가림으로 넣는다(PYD12) |
 | 정적 조명 | 보통 base pass가 lightmap을 읽게 되면(Ignis RS7e) 같은 픽셀 셰이더이므로 함께 된다. lightmap UV는 이미 정점 속성이다 |

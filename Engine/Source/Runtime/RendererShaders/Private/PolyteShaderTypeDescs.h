@@ -3,6 +3,8 @@
 #include <RendererShaders/PolyteShaderParameters.h>
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/PolyteShaderTypes.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <ShaderCore/ShaderType.h>
@@ -20,6 +22,12 @@ inline constexpr shader::ShaderParameterLayout RasterLayouts[] = {
 inline constexpr shader::ShaderParameterLayout MaterialClusterLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteMaterialClusterParameters>(),
     shader::ShaderParameterLayoutOf<PolyteMaterialClusterConstants>()};
+// 상수는 보통 메시의 그림자 pass와 같은 공유 slot에서 읽는다.
+inline constexpr shader::ShaderParameterLayout ShadowDepthLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteListDrawParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteListDrawConstants>()};
 inline constexpr shader::ShaderParameterLayout ExportLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteExportParameters>(),
     shader::ShaderParameterLayoutOf<PolyteExportConstants>()};
@@ -68,6 +76,16 @@ constexpr shader::ShaderTypeDesc MakeCullType(const shader::ShaderTypeName& type
     return MakeComputeType(type, path, CullLayouts);
 }
 
+constexpr shader::ShaderTypeDesc MakeShadowDepthType(const shader::ShaderTypeName& type,
+                                                     uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, "/Engine/Private/Polyte/PolyteShadowDepth.rsf", type.name,
+                                   stage, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = ShadowDepthLayouts;
+    desc.shouldCompile = &ShouldCompile;
+    return desc;
+}
+
 // visibility buffer를 읽는 PS다.
 constexpr shader::ShaderTypeDesc
 MakeSurfaceType(const shader::ShaderTypeName& type, const char* path,
@@ -113,6 +131,10 @@ inline constexpr shader::ShaderTypeDesc MaterialClusterArgsComputeDesc =
 inline constexpr shader::ShaderTypeDesc MaterialClusterListComputeDesc =
     MakeComputeType(PolyteMaterialClusterListComputeType,
                     "/Engine/Private/Polyte/PolyteMaterialClusters.rsf", MaterialClusterLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowDepthVertexDesc =
+    MakeShadowDepthType(PolyteShadowDepthVertexType, shader::ShaderStageVertex);
+inline constexpr shader::ShaderTypeDesc ShadowDepthPixelDesc =
+    MakeShadowDepthType(PolyteShadowDepthPixelType, shader::ShaderStagePixel);
 inline constexpr shader::ShaderTypeDesc DepthExportPixelDesc = MakeSurfaceType(
     PolyteDepthExportPixelType, "/Engine/Private/Polyte/PolyteExport.rsf", ExportLayouts);
 inline constexpr shader::ShaderTypeDesc VelocityExportPixelDesc = MakeSurfaceType(

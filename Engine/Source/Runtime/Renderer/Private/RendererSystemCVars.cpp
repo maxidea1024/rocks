@@ -321,6 +321,12 @@ constinit CVar<float> CsmReceiverBiasVar =
         .Help("Receiver bias of shadow cascades (UE r.Shadow.CSMReceiverBias).")
         .Range(0.0f, 1.0f);
 
+constinit CVar<float> ShadowPolyteLodBiasVar =
+    cvar::Var("render.shadow.polyte_lod_bias", 1.0f)
+        .Help("Detail of Polyte meshes in shadows: each step doubles the allowed error in shadow "
+              "map texels, 0 matches the main view (UE r.Shadow.NaniteLODBias).")
+        .Range(-4.0f, 8.0f);
+
 constinit CVar<float> SpotDepthBiasVar =
     cvar::Var("render.shadow.spot.depth_bias", 3.0f)
         .Help("Constant depth bias of spot light shadows (UE r.Shadow.SpotLightDepthBias).")
@@ -528,6 +534,7 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.maxSlopeScaleDepthBias = cvars::MaxSlopeScaleDepthBiasVar.Get();
     settings.maxLocalLights = static_cast<uint32>(cvars::MaxLocalLightsVar.Get());
     settings.atlasMaxSize = static_cast<uint32>(cvars::AtlasMaxSizeVar.Get());
+    settings.polyteLodBias = cvars::ShadowPolyteLodBiasVar.Get();
     settings.cache = ShadowCacheSettingsFromCVars();
     settings.atmosphereSampleLightShadowmap = SkyAtmosphereSampleLightShadowmapSetting();
     return settings;
@@ -570,28 +577,28 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::FadeResolutionVar, cvars::FadeExponentVar, cvars::DistanceScaleVar,
         cvars::CsmTransitionScaleVar, cvars::TexelsPerPixelVar, cvars::TexelsPerPixelPointVar,
         cvars::TexelsPerPixelSpotVar, cvars::CsmDepthBiasVar, cvars::CsmSlopeScaleDepthBiasVar,
-        cvars::CsmReceiverBiasVar, cvars::SpotDepthBiasVar, cvars::SpotSlopeScaleDepthBiasVar,
-        cvars::SpotReceiverBiasVar, cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar,
-        cvars::PointSlopeScaleDepthBiasVar, cvars::MaxSlopeScaleDepthBiasVar,
-        cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar, cvars::ReflectionCaptureMaxCountVar,
-        cvars::ReflectionCaptureResolutionVar, cvars::ReflectionCapturesPerFrameVar,
-        cvars::ReflectionCaptureRuntimeModeVar, cvars::ReflectionCaptureFadeInTimeVar,
-        cvars::ReflectionCaptureSmoothBlendTimeVar, cvars::RefractionBlurVar,
-        cvars::RefractionBlurMaxScreenPercentVar, cvars::RefractionBlurTemporalVar,
-        cvars::RefractionBlurMaxLuminanceVar, cvars::RefractionBlurDitheringVar,
-        cvars::SsrQualityVar, cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar,
-        cvars::RectLightAtlasMaxResolutionVar, cvars::IesAtlasResolutionVar,
-        cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
-        cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
-        cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar,
-        cvars::ParticlesMaxValuesVar, cvars::ParticlesRadixSortThresholdVar,
-        cvars::ParticlesRibbonTessellationVar, cvars::ParticlesRibbonMaxTessellationVar,
-        cvars::ParticlesRibbonMinAngleVar, cvars::ParticlesRibbonMaxScreenErrorVar,
-        cvars::ParticlesRibbonMinErrorVar, cvars::DistanceFieldsEnabledVar,
-        cvars::DistanceFieldsKeepSceneVar, cvars::DistanceFieldsAtlasMaxDepthVar,
-        cvars::DistanceFieldsUploadLimitVar, cvars::DistanceFieldsForceMipsVar,
-        cvars::DistanceFieldsSurfaceExpandVar, cvars::DistanceFieldsVisualizeMonochromeVar,
-        cvars::TransientAliasingVar);
+        cvars::CsmReceiverBiasVar, cvars::ShadowPolyteLodBiasVar, cvars::SpotDepthBiasVar,
+        cvars::SpotSlopeScaleDepthBiasVar, cvars::SpotReceiverBiasVar,
+        cvars::SpotTransitionScaleVar, cvars::PointDepthBiasVar, cvars::PointSlopeScaleDepthBiasVar,
+        cvars::MaxSlopeScaleDepthBiasVar, cvars::MaxLocalLightsVar, cvars::AtlasMaxSizeVar,
+        cvars::ReflectionCaptureMaxCountVar, cvars::ReflectionCaptureResolutionVar,
+        cvars::ReflectionCapturesPerFrameVar, cvars::ReflectionCaptureRuntimeModeVar,
+        cvars::ReflectionCaptureFadeInTimeVar, cvars::ReflectionCaptureSmoothBlendTimeVar,
+        cvars::RefractionBlurVar, cvars::RefractionBlurMaxScreenPercentVar,
+        cvars::RefractionBlurTemporalVar, cvars::RefractionBlurMaxLuminanceVar,
+        cvars::RefractionBlurDitheringVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
+        cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
+        cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
+        cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
+        cvars::LightMinScreenRadiusVar, cvars::LightMaxDrawDistanceScaleVar,
+        cvars::ViewDistanceScaleVar, cvars::ParticlesMaxValuesVar,
+        cvars::ParticlesRadixSortThresholdVar, cvars::ParticlesRibbonTessellationVar,
+        cvars::ParticlesRibbonMaxTessellationVar, cvars::ParticlesRibbonMinAngleVar,
+        cvars::ParticlesRibbonMaxScreenErrorVar, cvars::ParticlesRibbonMinErrorVar,
+        cvars::DistanceFieldsEnabledVar, cvars::DistanceFieldsKeepSceneVar,
+        cvars::DistanceFieldsAtlasMaxDepthVar, cvars::DistanceFieldsUploadLimitVar,
+        cvars::DistanceFieldsForceMipsVar, cvars::DistanceFieldsSurfaceExpandVar,
+        cvars::DistanceFieldsVisualizeMonochromeVar, cvars::TransientAliasingVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {

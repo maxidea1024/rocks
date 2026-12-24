@@ -155,7 +155,7 @@ bool IsTerrainHeightmapResource(const shader::ShaderBindingResource& resource) n
 // 머티리얼 자원과 지형 heightmap.
 bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
 
-// 같은 판정에 PolyteSurfaceParameters와 PolyteMaterialRasterParameters의 자원을 더한 것이다(자기
+// 같은 판정에 Polyte 자원(표면, 머티리얼 래스터, cluster 목록)을 더한 것이다(자기
 // 지도로 따로 묶는다).
 bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
 

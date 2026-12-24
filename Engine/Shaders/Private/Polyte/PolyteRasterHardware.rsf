@@ -2,11 +2,7 @@
 // 5.5.3절, UE NaniteRasterizer.usf HWRasterizeVS·HWRasterizePS). 인스턴스 하나가 목록 뒤쪽의 cluster 하나이고, 정점은
 // page에서 읽는다. PS는 색 없이 visibility buffer에 가장 가까운 값을 남긴다.
 #include "/Engine/Private/Polyte/PolyteRaster.rsh"
-
-// 삼각형이 어느 쪽을 버리는가다: 0이면 양면, 1이면 뒷면, 2면 앞면(음수 배율)이다.
-static const uint PolyteCullNone = 0u;
-static const uint PolyteCullBack = 1u;
-static const uint PolyteCullFront = 2u;
+#include "/Engine/Private/Polyte/PolyteCullSide.rsh"
 
 void PolyteRasterHardwareVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID,
                                 out float4 position : SV_Position, out nointerpolation uint2 surface : TEXCOORD0) {
@@ -23,9 +19,8 @@ void PolyteRasterHardwareVertex(uint vertexId : SV_VertexID, uint instanceId : S
         if (IsPolyteSectionFixedRaster(state)) {
             const uint corner = LoadPolyteTriangle(polytePages, cluster, index)[vertexId % 3u];
             position = PolyteClipPosition(LoadPolyteTransform(draw), LoadPolytePosition(polytePages, cluster, corner));
-            surface = uint2(PolyteSurfaceCode(visible, index), (state & PolyteSectionTwoSided) != 0u ? PolyteCullNone
-                                                               : PolyteIsFlipped(draw.row)           ? PolyteCullFront
-                                                                                                     : PolyteCullBack);
+            surface = uint2(PolyteSurfaceCode(visible, index),
+                            PolyteCullSideOf(state, draw.flags, PolyteIsFlipped(draw.row)));
         }
     }
 }
@@ -33,7 +28,7 @@ void PolyteRasterHardwareVertex(uint vertexId : SV_VertexID, uint instanceId : S
 [earlydepthstencil]
 void PolyteRasterHardwarePixel(float4 position : SV_Position, nointerpolation uint2 surface : TEXCOORD0,
                                bool isFrontFace : SV_IsFrontFace) {
-    if (surface.y != (isFrontFace ? PolyteCullFront : PolyteCullBack)) {
+    if (!PolyteIsCulledSide(surface.y, isFrontFace)) {
         // visibility buffer는 view 사각형만 갖는다.
         const uint origin = PolyteRaster.polyteRasterSize.w;
         const uint2 pixel = uint2(position.xy) - uint2(origin & 0xFFFFu, origin >> 16u);

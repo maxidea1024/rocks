@@ -66,7 +66,9 @@ bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resou
            resource.structId ==
                shader::ShaderParameterLayoutOf<PolyteSurfaceParameters>().structId ||
            resource.structId ==
-               shader::ShaderParameterLayoutOf<PolyteMaterialRasterParameters>().structId;
+               shader::ShaderParameterLayoutOf<PolyteMaterialRasterParameters>().structId ||
+           resource.structId ==
+               shader::ShaderParameterLayoutOf<PolyteClusterListParameters>().structId;
 }
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept {

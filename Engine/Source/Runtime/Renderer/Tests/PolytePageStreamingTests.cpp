@@ -340,23 +340,31 @@ TEST(PolyteStreaming_LoadsAgainAfterReset) {
     streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
     REQUIRE(streaming.Track(0, mesh.Desc(&source)));
     const uint32 row = streaming.RowOf(0);
+    CHECK(streaming.RevisionOf(row) == 0);
+    uint64 revision = 0;
     {
         GpuMirror gpu(allocator);
         REQUIRE(streaming.Update());
         gpu.Upload(streaming);
+        revision = streaming.RevisionOf(row);
+        CHECK(revision != 0);
         source.Complete(0);
         REQUIRE(streaming.Update());
         gpu.Upload(streaming);
+        CHECK(streaming.RevisionOf(row) > revision);
+        revision = streaming.RevisionOf(row);
     }
 
     // 장치를 잃었다. 옛 읽기는 버리고 새 버퍼에 처음부터 올린다.
     streaming.Reset();
     CHECK(!streaming.IsReady(row) && streaming.SlotCount() == 0);
+    CHECK(streaming.RevisionOf(row) == 0);
     CHECK(source.cancels == source.pending.Size());
     const usize old = source.pending.Size();
     GpuMirror gpu(allocator);
     REQUIRE(streaming.Update());
     CHECK(streaming.IsReady(row));
+    CHECK(streaming.RevisionOf(row) > revision);
     gpu.Upload(streaming, true);
     CHECK(CheckClosed(gpu, row, mesh) < mesh.finestTriangles);
     for (usize index = 0; index < old; ++index) {

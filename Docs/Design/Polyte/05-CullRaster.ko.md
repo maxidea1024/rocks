@@ -22,7 +22,7 @@ Polyte 인스턴스는 이 순서에서 보통 메시의 1차 depth prepass와 �
 - 행: 1.3절의 플래그와 머티리얼 조건, 메인 pass에 그림, 섹션 상태 표의 자리가 있음, 머티리얼 래스터가 필요 없음(PYD23)
 - GPU Scene 행이 있고 24비트 안이다
 
-후보는 depth prepass, velocity, base pass의 항목을 만들지 않고 인스턴스 가림 후보에도 들어가지 않는다. 그림자, custom depth, 선택 외곽선, 카드 캡처, 거리장은 PY9까지 대체 메시의 항목을 그대로 쓴다.
+후보는 depth prepass, velocity, base pass의 항목을 만들지 않고 인스턴스 가림 후보에도 들어가지 않는다. 그림자는 PY9a부터 5.8절로 그린다. custom depth, 선택 외곽선, 카드 캡처는 PY9b와 PY9c까지 대체 메시의 항목을 그대로 쓴다.
 
 GPU가 그리지 못하는 일이 생기면(셰이더 없음, page와 표 버퍼를 포함한 할당 실패, 용량 상한) 그 프레임의 후보는 비고, `RendererPolyte`가 Error를 한 번 내고 자기를 끈다. 다음 프레임부터 모두 대체 메시다(PYD24). 엔진 셰이더를 다시 열면(장치 자원 재생성, 셰이더 다시 읽기) 다시 켠다. Polyte의 GPU 자원 오류는 장면의 다른 pass를 멈추지 않는다.
 
@@ -134,7 +134,7 @@ PS는 색 대상 없이 visibility buffer에 `InterlockedMax`한다. 장면 깊�
 | 3 | `PolyteRasterSoftwareCompute` | 목록 앞쪽 cluster마다 group 하나 |
 | 4 | `PolyteRasterHardwareVertex`·`Pixel` | 목록 뒤쪽 cluster마다 인스턴스 하나 |
 
-Group 수가 65535를 넘을 수 있으므로 인자는 `ComputeDispatch.rsh`의 접기 규칙을 쓴다. 한 번의 래스터는 view 하나다. 그림자처럼 view가 여럿인 경우는 PY9에서 목록의 view 번호로 넓힌다. culling 객체는 한 프레임에 여러 view가 차례로 쓰고, 카운터는 프레임마다 view 하나씩 돌아가며 읽는다.
+Group 수가 65535를 넘을 수 있으므로 인자는 `ComputeDispatch.rsh`의 접기 규칙을 쓴다. 한 번의 래스터는 view 하나다. 그림자처럼 view가 여럿인 경우는 5.8절이다. culling 객체는 한 프레임에 여러 view가 차례로 쓰고, 카운터는 프레임마다 view 하나씩 돌아가며 읽는다.
 
 visibility buffer는 view의 렌더 크기이고 원점은 view 사각형의 왼쪽 위다. 하드웨어 래스터가 붙이는 장면 깊이는 여러 view가 나눠 쓰는 대상일 수 있으므로 viewport를 view 사각형으로 두고, 픽셀 셰이더가 사각형의 시작을 빼서 적는다. 내보내기 pass도 같은 viewport를 쓰고 같은 값을 빼서 읽는다.
 
@@ -150,7 +150,7 @@ visibility buffer는 view의 렌더 크기이고 원점은 view 사각형의 왼
 
 배치와 부호화는 `Shared/PolyteVisibilityLayout.h`와 `Polyte/PolyteVisibility.rsh`가 정한다. 읽는 pass는 `Texture2D<uint64_t>`로 읽는다. 픽셀에서 표면을 되찾는 순서는 cluster 번호 → 목록 항목(GPU Scene 행, cluster 자리, view) → page의 삼각형 → 정점 셋이다.
 
-그림자와 깊이만 필요한 view는 같은 경로를 32비트 깊이 이미지(`R32Uint`)로 그린다.
+깊이만 필요한 view는 visibility buffer를 쓰지 않는다(5.8절).
 
 ### 5.6.1 무게중심 좌표
 
@@ -193,3 +193,53 @@ view의 bin 가운데 머티리얼 래스터가 필요한 것이 있을 때만, 
 WPO가 켜진 인스턴스의 상자는 컴포넌트가 정한 최대 변위만큼 넓혀 시험한다. 최대 변위가 없으면 "늘 보임"이라 화면 밖과 가림을 시험하지 않는다. 보통 메시의 가림(Renderer 53.5절)과 같은 규칙이고 GPU Scene의 같은 값을 읽는다.
 
 멀리 있어 WPO가 꺼진 인스턴스와 먼 Masked는 고정 기능으로 바꿔 그리면 빠르다(UE `WorldPositionOffsetDisableDistance`, `NanitePixelProgrammableDistance`). 그림이 같은 것은 WPO 쪽뿐이고 둘 다 최적화라 나중에 한다.
+
+## 5.8 깊이만 그리는 view
+
+그림자, custom depth, 선택과 집기는 픽셀마다 어느 삼각형인지 되찾을 필요가 없다. 그래서 visibility buffer 없이, 고른 cluster를 **하드웨어로 대상에 바로** 그린다(PYD35). 보통 메시와 같은 대상, 같은 깊이 식, 같은 bias를 쓴다.
+
+UE는 그림자를 compute로 `R32Uint` 임시 atlas에 그린 뒤 그림자 atlas로 옮긴다(`NaniteEmitShadow.usf`). 작은 삼각형에서 빠르지만 atlas 크기의 텍스처가 하나 더 들고, 면의 방향을 잃어 상수 bias만 더할 수 있다. 소프트웨어 래스터는 나중 최적화다.
+
+### 5.8.1 목록
+
+culling은 view 여럿을 한 번에 받는다(5.2절). HZB가 없으므로 단계는 `PolyteCullAll` 하나다. 그 결과를 **view마다, 칸마다** 나눈다. 칸 0은 고정 기능으로 그리는 섹션이고, 1부터는 머티리얼 셰이더로 그리는 bin이다.
+
+5.7.2절의 CS 셋을 그대로 쓴다. 표의 줄 번호만 다르다. culling과 이 목록을 함께 만드는 클래스가 `PolyteListGpu`다.
+
+| | 메인 view(5.7절) | 깊이만 그리는 view |
+|---|---|---|
+| 줄 번호 | 셰이딩 bin 번호 | `view 번호 · 칸 수 + 칸` |
+| 고정 기능 섹션 | 목록에 없다 | 칸 0 |
+| 머티리얼 섹션 | 그 bin | `polyteBinRemap[bin]`의 칸 |
+| 목록 용량 | `max_material_clusters` | 보이는 목록의 용량 + `max_material_clusters` |
+
+`polyteBinRemap`은 bin 번호를 칸으로 바꾸는 표다. 이 pass에서 머티리얼 셰이더가 필요 없는 bin은 칸 0으로 간다. 예를 들어 그림자는 pixel depth offset을 쓰지 않으므로, 그것만 쓰는 머티리얼은 고정 기능으로 그린다. 칸은 이 호출의 view들이 실제로 쓰고 이 pass의 머티리얼 셰이더가 필요한 bin에만 준다. 그래서 표의 크기가 장면의 머티리얼 수가 아니라 그 수에 비례한다.
+
+목록의 끝을 세는 word는 표 뒤에 줄 하나를 더 두고 거기에 둔다. 칸 0도 목록을 갖기 때문이다.
+
+### 5.8.2 그림자(PY9a)
+
+**후보.** `Renderer::BuildShadows`가 그림자 view마다 고른 시전 물체를 둘로 나눈다. Polyte로 그릴 수 있는 행은 GPU Scene 행을 `ShadowFrame::polyteCasters`에 모으고, 나머지는 지금처럼 묶음을 만든다. 정적 몫과 움직임 몫의 차례도 같다. 화면에 보이지 않고 그림자만 드리우는 물체도 Polyte로 그린다.
+
+그림자는 그것을 보는 view 가운데 Polyte를 그리는 것(Deferred)이 있을 때만 Polyte를 쓴다(PYD37). 방향광의 단과 voxel 태양 그림자는 자기 view 하나를 보고, spot과 point와 물체별 그림자는 묶음의 모든 view를 본다. Forward+ view만 있으면 표면이 대체 메시이므로 그림자도 대체 메시여야 한다.
+
+`RenderInstanceCastShadowTwoSided`인 물체는 후보에 `PolyteDrawsTwoSided`를 붙인다. 그러면 섹션이 단면이어도 PS가 뒷면을 버리지 않는다.
+
+묶음 하나에서 Polyte를 쓰는 그림자 view는 2048개(`MaxPolyteShadowViews`)까지다. 캐시를 새로 그리는 view가 culling의 view 번호를 둘 쓰기 때문이다. 그 뒤의 view는 대체 메시로 그린다.
+
+**view.** 광원의 위치(직교면 투영 원점)를 카메라로 보는 view 하나다. 그림자 투영은 가까운 쪽이 0이고 culling은 reversed-Z를 받으므로, culling에 주는 행렬은 깊이를 `w − z`로 뒤집은 것이다. 그리기는 원래 그림자 행렬을 쓴다. 직교 view는 가까운 평면으로 자르지 않는다: 그 앞의 시전 물체도 가까운 평면에 눌러 그린다. view 크기는 타일의 한 변이다.
+
+허용 오차는 `render.shadow.polyte_lod_bias`(기본 1)만큼 성기게 한다. `maxPixelsPerEdge`에 `2^bias`를 곱한다(UE `r.Shadow.NaniteLODBias`, PYD36).
+
+**캐시.** 정적 몫을 캐시하는 view는 정적 몫과 움직임 몫이 view 번호 둘을 쓴다. 캐시를 새로 그리는 프레임에만 정적 몫을 후보에 넣는다. 캐시의 서명에는 그 메시의 page가 마지막으로 바뀐 번호를 더한다(PYD38). 그러지 않으면 page가 올라오기 전의 성긴 그림자가 캐시에 남는다. 목록의 용량이 늘거나 허용 오차 설정이 바뀌어도(`PolyteListGpu::Revision`) 다시 그린다: 앞의 것은 넘쳐서 빠진 cluster가, 뒤의 것은 다른 자세함이 캐시에 남기 때문이다.
+
+**그리기.** culling과 목록은 묶음마다 한 번 돌고, 그리기는 보통 메시의 그림자 pass 바로 뒤에 같은 대상에 이어서(Load) 한다.
+
+| 칸 | 셰이더 |
+|---|---|
+| 0 | `PolyteShadowDepthVertex`·`PolyteShadowDepthPixel`. 정점은 page에서 읽고, 깊이는 `ShadowDepthCommon.rsh`의 식이다 |
+| 1부터 | `PolyteShadowMaterialVertex`·`PolyteShadowMaterialPixel`. 정점 입력 `Polyte`의 머티리얼 셰이더이고 Masked나 WPO를 쓰는 머티리얼만 컴파일한다 |
+
+view와 칸마다 간접 그리기 하나다. viewport와 상수(`View`, `ShadowDepth`)는 보통 메시의 그 그림자 view와 같은 것이다. 뒷면은 5.5.3절처럼 PS가 섹션마다 버린다. 보통 메시의 그림자 항목도 base pass와 같은 cull을 쓰므로 섹션 상태의 양면 bit 하나로 같아진다.
+
+목록과 카운터는 메인 view와 따로 갖는다(`PolyteListGpu` 하나를 그림자만 쓴다). 그림자의 cluster 수에 메인 view의 용량이 끌려가지 않게 한다. 상한 CVar는 같다.

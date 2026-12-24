@@ -21,6 +21,10 @@
 | PY8a | 섹션 상태 bit, cluster를 bin으로 나누기, 머티리얼 래스터 셰이더와 pass | PY7 |
 | PY8b | 타일로 그리는 머티리얼 velocity와 motion vector offset, 타일 목록 한 번만 만들기, 장면 PY 넓히기 | PY8a |
 | PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM. 끝나면 Windows 프로필의 `polyte`를 켠다(PYD25) | PY8 |
+| PY9a | 깊이만 그리는 view의 목록, 그림자(5.8절) | PY8 |
+| PY9b | custom depth, 선택과 집기 | PY9a |
+| PY9c | Radia 카드 캡처 | PY9a |
+| PY9d | 인스턴스 메시 입구, Windows 프로필 켜기 | PY9a–c |
 | PY10 | page 스트리밍(4.2–4.5절), 화질 배율, 나머지 시각화·통계, 에디터(메시 편집기 Polyte 설정 적용·통계, view 메뉴), 품질 묶음 | PY9 |
 | PY11+ | 스킨, tessellation, voxel, assembly, 반투명 | 따로 설계 |
 
@@ -54,6 +58,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - 머티리얼 래스터(PY8a): Sandbox `RunPolyteMaterialClusterChecks`는 섹션이 둘인 구에서 bin마다 목록에 든 cluster의 집합이 CPU로 센 것과 같은지 본다. 두 섹션이 bin 하나를 쓰는 cluster는 한 번만 들고, Main과 Post가 나눠 고른 프레임은 단계마다 자기 것만 든다. 목록이 짧으면 들어간 만큼만 그리고 필요한 수가 카운터에 남는다. 용량이 그 수로 자라는 것은 단위 시험 `PolyteCullCounters_*`가 본다. `RunPolyteRasterChecks`에는 고정 래스터가 건너뛰는 머티리얼 래스터 섹션이 들어 있다. 픽셀의 그림은 PY8b의 장면 PY가 본다.
 - 머티리얼 velocity(PY8b): 장면 PY의 움직이는 판이 velocity(이동, 깊이 비, 화소 표시)를 보통 메시와 픽셀마다 견준다. 왼쪽 구는 변환이 움직이고 위 반구는 Masked, 아래 반구는 motion vector offset과 temporal 반응성이다. 오른쪽 구는 서 있고 위 반구만 WPO(시간)와 pixel depth offset으로 움직이며 아래 반구는 `M_PolyteAttributes`다. GBuffer 저장은 prepass가 있을 때와 없을 때를 모두 봐서 타일을 만드는 두 자리를 지난다. 움직임은 8프레임마다 되풀이해 page가 다 올라오는 프레임이 달라도 같은 자리를 견준다. 멈춘 판에서는 velocity 전체에 표지가 남는다. 첫 프레임은 이전 프레임이 없는 view라 velocity pass 없이 지난다.
 - 어느 pass를 컴파일하는지(CPU, PY8): 머티리얼의 WPO, pixel depth offset, Masked, 반응성, offset마다 머티리얼 래스터와 velocity의 `Polyte` 판이 있어야 할 때만 있는지 보고, 묶음에 하나가 빠지면 대체 메시로 가는지 본다.
+- 그림자(PY9a): CPU 시험은 시전 물체를 나누는 규칙(그림자만 드리우는 물체, 묶음의 view 조건, 정적 몫과 움직임 몫), 뒤집은 투영, page가 올라올 때 달라지는 서명을 본다. 목록은 `RunPolyteMaterialClusterChecks`에 view가 둘인 경우를 더해 (view, 칸)마다 CPU로 센 집합과 견준다. 장면 PY에는 그림자 있는 방향광과 spot, point를 하나씩 켠 판을 더해 벽에 드리운 그림자를 보통 메시와 견준다. 캐시를 켜고 한 프레임 더 그린 것도 같아야 한다.
 - 셰이딩 bin(CPU, PY7b): 같은 키는 같은 번호, 섹션이 없어지면 번호를 다시 씀, 플래그만 바뀐 행도 다시 올림, 넘침. Sandbox `RunPolyteShadingChecks`: 타일 목록에 적힌 (타일, bin)의 집합이 머티리얼 깊이를 CPU로 센 것과 정확히 같고 겹친 것이 없다. 스텐실은 받는 bin의 보이는 픽셀에만 선다.
 - 자가 검사 장면 PY {76}(PY7c): 구 둘을 보통 메시와 Polyte로 그려 GBuffer와 장면 색을 픽셀마다 견준다. 왼쪽 구는 tangent를 담았고, 오른쪽 구는 tangent를 UV에서 만들며 음수 배율로 눌린 변환이다. 구마다 위 반구는 `M_PolyteAttributes`, 아래 반구는 엔진 기본 머티리얼이다. 광원은 없고, Polyte는 원래 삼각형을 그대로 고르게 한다. GBuffer 저장과 Layered 저장을 모두 본다. `M_PolyteAttributes`는 UV 둘, 정점 색, tangent 공간 법선, `Ddx`와 `Ddy`를 GBuffer의 다른 자리에 그대로 내보내므로 속성 하나가 틀리면 어느 것인지 바로 드러난다. 기울기는 emissive로 견준다. 두 그림은 프레임 번호가 8로 나눠 같은 나머지인 프레임에서 읽는다. Layered 저장이 프레임마다 다른 잡음으로 값을 흩기 때문이다.
 - 쿠킹과 등록(CPU, PY7c): 프로필을 켜면 usage가 더해지고 꺼지면 그대로다. 묶음에 `Polyte` 셰이더가 있는지, 없는 머티리얼을 쓰는 행이 대체 메시로 갔다가 셰이더가 생기면 돌아오는지 본다. `Polyte` 정점 입력으로 GBuffer pass 둘이 컴파일되고 64비트 이미지가 없는 형식에서는 등록되지 않는다.
@@ -99,6 +104,10 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD32 | 래스터 bin은 셰이딩 bin의 번호다 | 번호 표와 넘침 규칙이 하나로 남는다. 상태 word에 자리도 더 필요 없다 |
 | PYD33 | 머티리얼 velocity는 셰이딩 타일로 그린다 | 삼각형을 다시 래스터하면 가까운 깊이와 정확히 같은 픽셀을 다시 찾아야 한다. visibility buffer에서 읽으면 보이는 픽셀만 한 번씩 계산한다. UE는 base pass 셰이딩에서 함께 쓰지만 Rocks의 velocity는 base pass 앞이다 |
 | PYD34 | 머티리얼 래스터는 전용 머티리얼 셰이더 타입 둘이다 | depth pass의 타입을 다시 쓰면 필요한 장치 기능(픽셀 셰이더의 저장 이미지)과 자원 배치를 정점 입력마다 다르게 적어야 하는데, 셰이더 타입은 그것을 타입마다 하나만 가진다. 보통 메시의 depth pass가 그 기능을 요구하게 되면 안 된다 |
+| PYD35 | 깊이만 필요한 view는 하드웨어로 대상 깊이에 바로 그린다 | 5.8절. 임시 atlas와 옮기는 pass가 없고 slope bias까지 보통 메시와 같다. compute 래스터는 나중 최적화다. UE와 다른 이름 있는 차이다 |
+| PYD36 | 그림자의 허용 오차는 메인의 두 배(`render.shadow.polyte_lod_bias` 1)다 | UE 기본값과 같다. 그림자 texel은 대개 화면 픽셀보다 크게 보이지 않고, 남는 어긋남은 bias가 가린다 |
+| PYD37 | 그림자 묶음은 Polyte를 그리는 view가 있을 때만 Polyte를 쓴다 | 표면과 그림자가 같은 모양이어야 한다 |
+| PYD38 | 그림자 캐시의 서명에 메시의 page 번호를 넣는다 | page가 올라오면 모양이 자세해진다. 캐시가 이를 모르면 성긴 그림자가 남는다 |
 
 ## 7.4 선행 요구
 

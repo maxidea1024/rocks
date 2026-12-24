@@ -64,6 +64,17 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
         target.hasDepth = true;
     }
 
+    // 5.8.2절
+    if (PolyteMaterialShadowNeeded(found.traits)) {
+        if (const char* reason = open(
+                PolyteShadowMaterialVertexType, PolyteShadowMaterialPixelType,
+                shader::ShaderParameterLayoutOf<PolyteClusterListParameters>(), target.shadow)) {
+            return reason;
+        }
+
+        target.hasShadow = true;
+    }
+
     // 6.1.2절
     if (PolyteMaterialVelocityNeeded(found.traits)) {
         if (const char* reason = open(VelocityMaterialVertexType, VelocityMaterialPixelType,
@@ -136,7 +147,7 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
     out.pipeline = pipeline.Value();
     out.material = bound.Value();
     out.polyteMap = shaders.polyteMap.Get();
-    out.argumentOffset = PolyteShadingGpu::ArgumentOffset(bin.number);
+    polyte_bins::UseListRow(out, bin.number);
     return true;
 }
 

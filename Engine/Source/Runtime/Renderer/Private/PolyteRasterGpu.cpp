@@ -30,7 +30,6 @@ namespace polyte_raster {
 namespace layout = polyte_layout;
 
 TraceScopeName ClearPassName("Renderer.PolyteClear");
-TraceScopeName ArgsPassName("Renderer.PolyteRasterArgs");
 TraceScopeName SoftwarePassName("Renderer.PolyteRasterSoftware");
 TraceScopeName HardwarePassName("Renderer.PolyteRasterHardware");
 
@@ -51,9 +50,7 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[3] = PolyteSectionsName;
     names.bufferViews[4] = PolyteStateReadName;
     names.bufferViews[5] = PolyteVisibleReadName;
-    // 쓰기 텍스처와 쓰기 버퍼는 slot 번호를 같이 쓴다.
     names.writableTextures[0] = PolyteVisibilityName;
-    names.writableBuffers[1] = PolyteRasterArgumentsName;
     return names;
 }
 
@@ -178,6 +175,10 @@ Result<void> PolyteRasterGpu::Open(ShaderSet& shaders) noexcept {
         return Result<void>::Failure(vertex.Error());
     }
 
+    if (auto opened = arguments_.Open(*allocator_, shaders); !opened) {
+        return opened;
+    }
+
     Shaders opened;
     opened.hardwareVertex = vertex.Value();
     struct Request {
@@ -188,7 +189,6 @@ Result<void> PolyteRasterGpu::Open(ShaderSet& shaders) noexcept {
 
     const Request requests[] = {
         {&PolyteClearComputeType, &opened.clear},
-        {&PolyteRasterArgsComputeType, &opened.arguments},
         {&PolyteRasterSoftwareComputeType, &opened.software},
         {&PolyteRasterHardwarePixelType, &opened.hardware, opened.hardwareVertex}};
     for (const Request& request : requests) {
@@ -268,22 +268,18 @@ Result<GraphBuffer> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
         sections = none.Value();
     }
 
-    auto arguments = radia_lighting::CreateRawBuffer(
-        graph, polyte_layout::PolyteRasterArgumentWords, "PolyteRasterArguments", true);
-    auto* count = graph.AllocateParameters<PolyteRasterParameters>();
+    const auto arguments = arguments_.AddArguments(frame, culled);
     auto* draw = graph.AllocateParameters<PolyteRasterParameters>();
-    if (!arguments || count == nullptr || draw == nullptr) {
+    if (!arguments || draw == nullptr) {
         return Out::Failure(!arguments ? arguments.Error() : ErrorCode::OutOfMemory);
     }
 
     radia_lighting::GraphViews views(graph);
-    count->polyteStateRead.view = views.Read(culled.state);
-    count->polyteRasterArguments.view = views.Write(arguments.Value());
     draw->polyteScene.view = culled.scene;
     draw->polyteViews.view = culled.views;
     draw->polytePages.view = inputs.meshes->pages;
     draw->polyteSections.view = sections;
-    draw->polyteStateRead.view = count->polyteStateRead.view;
+    draw->polyteStateRead.view = views.Read(culled.state);
     draw->polyteVisibleRead.view = views.Read(culled.visible);
     draw->polyteVisibility.view = target.write;
     if (auto made = views.Status(); !made) {
@@ -295,18 +291,11 @@ Result<GraphBuffer> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
         shader::ShaderUint4{static_cast<uint32>(target.size.x), static_cast<uint32>(target.size.y),
                             culled.capacity.visible, polyte_raster::PackOrigin(inputs.depthOrigin)};
     auto added = engine_compute::AddDispatch(
-        graph, frame.cache, frame.shaders, shaders_.arguments.entry, *shaders_.arguments.map,
-        polyte_raster::BindingNames(), count, constants, GraphTextureView{},
-        ComputeGroupCount{1, 1, 1}, polyte_raster::ArgsPassName);
-    if (added) {
-        added = engine_compute::AddDispatch(
-            graph, frame.cache, frame.shaders, shaders_.software.entry, *shaders_.software.map,
-            polyte_raster::BindingNames(), draw, constants, GraphTextureView{}, ComputeGroupCount{},
-            polyte_raster::SoftwarePassName,
-            engine_compute::IndirectGroups{arguments.Value(),
-                                           polyte_layout::PolyteRasterDispatchOffset});
-    }
-
+        graph, frame.cache, frame.shaders, shaders_.software.entry, *shaders_.software.map,
+        polyte_raster::BindingNames(), draw, constants, GraphTextureView{}, ComputeGroupCount{},
+        polyte_raster::SoftwarePassName,
+        engine_compute::IndirectGroups{arguments.Value(),
+                                       polyte_layout::PolyteRasterDispatchOffset});
     if (!added) {
         return Out::Failure(added.Error());
     }

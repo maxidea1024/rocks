@@ -60,6 +60,12 @@ constexpr ValueRule ValueRules[PolyteSceneValueCount] = {
      VelocityOutlierRatio},
     {"scene PY Polyte writes the velocity flags of the ordinary mesh", 0.5, 0.001}};
 
+// 광원이 있는 그림에서 자체발광 대신 보는 값이다. 그림자의 경계에서만 크게 다를 수 있다.
+constexpr ValueRule ShadowedColorRule = {"scene PY Polyte casts the shadows of the ordinary mesh",
+                                         0.15, 0.02, 0.03};
+// 그림자가 이보다 많은 픽셀을 어둡게 해야 한다.
+constexpr double MinShadowRatio = 0.05;
+
 struct ValueSum {
     double total = 0.0;
     double largest = 0.0;
@@ -128,6 +134,17 @@ bool IsCovered(const PolyteSceneImages& images, usize pixel) noexcept {
     return images.gbufferB[pixel * 4 + 3] != 0;
 }
 
+const ValueRule& RuleOf(PolyteSceneCase scene, uint32 value) noexcept {
+    return scene == PolyteSceneCase::Shadowed &&
+                   value == static_cast<uint32>(PolyteSceneValue::Emissive)
+               ? ShadowedColorRule
+               : ValueRules[value];
+}
+
+Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
+    return (position - target).TryNormalize().Value();
+}
+
 bool HasSize(const PolyteSceneImages& images, usize pixels) noexcept {
     return images.gbufferA.Size() == pixels * 4 && images.gbufferB.Size() == pixels * 4 &&
            images.gbufferC.Size() == pixels * 4 && images.sceneColor.Size() == pixels * 8 &&
@@ -137,12 +154,52 @@ bool HasSize(const PolyteSceneImages& images, usize pixels) noexcept {
 } // namespace
 
 Mat4d PolyteSceneTransform(PolyteSceneCase scene, uint32 object, uint32 phase) noexcept {
+    if (object >= PolyteSceneObjects) {
+        return Mat4d::Scale(Vec3d(0.05, 7.0, 4.0)) * Mat4d::Translation(Vec3d(520.0, 0.0, 0.0));
+    }
+
     const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.6, 0.8), object == 0 ? 0.7 : -1.1);
     const Vec3d scale = object == 0 ? Vec3d(1.0, 1.0, 1.0) : Vec3d(-1.0, 1.2, 0.8);
     const double moved =
         scene == PolyteSceneCase::Moving && object == 0 ? SceneMoveStep * phase : 0.0;
     const Vec3d place(320.0, object == 0 ? moved - 140.0 : 140.0, moved * 0.5);
     return Mat4d::Scale(scale) * MakeRotation(turn) * Mat4d::Translation(place);
+}
+
+render::RenderLightDesc PolyteSceneLight(uint32 index, bool shadows) noexcept {
+    const Vec3d target(420.0, 0.0, 0.0);
+    render::RenderLightDesc light;
+    light.castShadows = shadows;
+    switch (index) {
+    case 0:
+        light.kind = render::RenderLightKind::Directional;
+        light.direction = DirectionToLight(Vec3d(-0.8, 0.4, 0.35), Vec3d());
+        light.color = Vec3d(2.0, 1.8, 1.6);
+        light.dynamicShadowDistance = 2000.0;
+        break;
+    case 1:
+        light.kind = render::RenderLightKind::Spot;
+        light.position = Vec3d(60.0, 320.0, 160.0);
+        light.direction = DirectionToLight(light.position, target);
+        light.attenuationRadius = 1200.0;
+        light.cosOuterCone = 0.76f;
+        light.invCosConeDifference = 10.0f;
+        light.color = Vec3d(300000.0, 360000.0, 300000.0);
+        break;
+    default:
+        light.kind = render::RenderLightKind::Point;
+        light.position = Vec3d(180.0, 0.0, 60.0);
+        light.attenuationRadius = 900.0;
+        light.color = Vec3d(120000.0, 120000.0, 160000.0);
+        break;
+    }
+
+    if (light.kind != render::RenderLightKind::Point) {
+        const Vec3d up(0.0, 0.0, 1.0);
+        light.tangent = (up - light.direction * Dot(up, light.direction)).TryNormalize().Value();
+    }
+
+    return light;
 }
 
 render::ViewDesc MakePolyteSceneView(uint32 phase) noexcept {
@@ -205,7 +262,7 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
             const double difference = LargestValueDifference(ValueOf(polyte, value, pixel),
                                                              ValueOf(meshes, value, pixel));
             ValueSum& sum = sums[index];
-            const bool outlier = difference > ValueRules[index].outlier;
+            const bool outlier = difference > RuleOf(run.scene, index).outlier;
             sum.total += outlier ? 0.0 : difference;
             sum.largest = math::Max(sum.largest, difference);
             sum.outliers += outlier ? 1u : 0u;
@@ -216,17 +273,48 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
            covered, edges, moving);
     check(covered > pixels / 8 && edges <= covered * MaxEdgeRatio,
           "scene PY Polyte covers the pixels of the ordinary mesh");
-    check(moving == (run.scene == PolyteSceneCase::Moving ? covered : 0u),
+    // 그림자를 보는 그림에서는 WPO 머티리얼만 velocity를 쓴다.
+    check(run.scene == PolyteSceneCase::Shadowed
+              ? moving != 0 && moving < covered
+              : moving == (run.scene == PolyteSceneCase::Moving ? covered : 0u),
           "scene PY only the moving surfaces have a velocity");
     const double count = static_cast<double>(math::Max(covered, 1u));
     for (uint32 index = 0; index < PolyteSceneValueCount; ++index) {
         const ValueSum& sum = sums[index];
+        const ValueRule& rule = RuleOf(run.scene, index);
         printf("    scene PY %s value %u: mean %.5f, largest %.4f, outliers %u\n", run.name, index,
                sum.total / count, sum.largest, sum.outliers);
-        check(sum.total / count <= ValueRules[index].mean &&
-                  sum.outliers <= count * ValueRules[index].outlierRatio,
-              ValueRules[index].what);
+        check(sum.total / count <= rule.mean && sum.outliers <= count * rule.outlierRatio,
+              rule.what);
     }
+}
+
+void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,
+                             PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    if (!HasSize(shadowed, pixels) || !HasSize(unshadowed, pixels)) {
+        check(false, "scene PY images have the view size");
+        return;
+    }
+
+    uint32 covered = 0;
+    uint32 darker = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        if (!IsCovered(shadowed, pixel) || !IsCovered(unshadowed, pixel)) {
+            continue;
+        }
+
+        ++covered;
+        const Vec3d lost =
+            HalfColor(unshadowed.sceneColor, pixel) - HalfColor(shadowed.sceneColor, pixel);
+        darker += lost.y > ShadowedColorRule.outlier ? 1u : 0u;
+    }
+
+    printf("    scene PY with shadows: %u of %u pixels are darker than without shadows\n", darker,
+           covered);
+    check(covered != 0 && darker >= covered * MinShadowRatio,
+          "scene PY the shadows cover a visible part of the image");
 }
 
 } // namespace sandbox

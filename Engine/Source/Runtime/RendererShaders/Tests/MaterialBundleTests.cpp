@@ -55,6 +55,7 @@ struct BundleSet {
                                type.hash == render::GBufferPixelType.hash ||
                                type.hash == render::LayeredGBufferPixelType.hash ||
                                type.hash == render::PolyteMaterialRasterPixelType.hash ||
+                               type.hash == render::PolyteShadowMaterialPixelType.hash ||
                                type.hash == render::ShadowDepthPixelType.hash ||
                                type.hash == render::VelocityMaterialPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash;
@@ -252,20 +253,27 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     translucent.blendMode = BlendMode::Translucent;
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, translucent));
 
-    // 깊이를 정하는 머티리얼은 머티리얼 래스터 둘도, velocity를 바꾸는 머티리얼은 velocity 둘도
-    // 있어야 한다(Polyte 5.7절과 6.1.2절).
-    const shader::ShaderTypeName withRaster[] = {
-        render::GBufferVertexType, render::GBufferPixelType, render::PolyteMaterialRasterVertexType,
-        render::PolyteMaterialRasterPixelType};
+    // 깊이를 정하는 머티리얼은 머티리얼 래스터 둘도, 그림자까지 정하면 그림자 둘도, velocity를
+    // 바꾸는 머티리얼은 velocity 둘도 있어야 한다(Polyte 5.7절, 5.8.2절, 6.1.2절).
+    const shader::ShaderTypeName withRaster[] = {render::GBufferVertexType,
+                                                 render::GBufferPixelType,
+                                                 render::PolyteMaterialRasterVertexType,
+                                                 render::PolyteMaterialRasterPixelType,
+                                                 render::PolyteShadowMaterialVertexType,
+                                                 render::PolyteShadowMaterialPixelType};
     const shader::ShaderTypeName withVelocity[] = {render::GBufferVertexType,
                                                    render::GBufferPixelType,
                                                    render::VelocityMaterialVertexType,
                                                    render::VelocityMaterialPixelType,
                                                    render::PolyteMaterialRasterVertexType,
-                                                   render::PolyteMaterialRasterPixelType};
+                                                   render::PolyteMaterialRasterPixelType,
+                                                   render::PolyteShadowMaterialVertexType,
+                                                   render::PolyteShadowMaterialPixelType};
     BundleSet raster(withRaster, deferred, 5, shader::ShaderFeaturePixelStorage, polyte);
+    BundleSet shadowMissing(Span<const shader::ShaderTypeName>(withRaster, 5), deferred, 5,
+                            shader::ShaderFeaturePixelStorage, polyte);
     BundleSet velocity(withVelocity, deferred, 5, shader::ShaderFeaturePixelStorage, polyte);
-    REQUIRE(raster.ready && velocity.ready);
+    REQUIRE(raster.ready && velocity.ready && shadowMissing.ready);
     material::MaterialShaderTraitsFixed masked = UnlitTraits();
     masked.usesOpacityMask = true;
     material::MaterialShaderTraitsFixed offset = UnlitTraits();
@@ -275,6 +283,8 @@ TEST(RendererShaders_MaterialBundlePolytePasses) {
     CHECK(render::MaterialHasPolytePasses(*raster.set, Bundle, masked));
     CHECK(render::MaterialHasPolytePasses(*raster.set, Bundle, opaque));
     CHECK(!render::MaterialHasPolytePasses(*full.set, Bundle, masked));
+    CHECK(!render::MaterialHasPolytePasses(*shadowMissing.set, Bundle, masked));
+    CHECK(render::MaterialHasPolytePasses(*shadowMissing.set, Bundle, opaque));
     CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, offset));
     CHECK(render::MaterialHasPolytePasses(*velocity.set, Bundle, responsive));
     CHECK(!render::MaterialHasPolytePasses(*raster.set, Bundle, offset));

@@ -88,6 +88,10 @@ public:
     // 루트 page가 올라와 그릴 수 있는가다. 마지막 Update의 결과다.
     bool IsReady(uint32 row) const noexcept;
 
+    // 행의 그릴 수 있는 cluster가 마지막으로 바뀐 번호다. 메시와 갱신을 통틀어 커지기만 하므로,
+    // 같으면 같은 모양이 그려진다. 준비되지 않은 행은 0이다.
+    uint64 RevisionOf(uint32 row) const noexcept;
+
     // 행이 하나라도 있는가다.
     bool HasMeshes() const noexcept {
         return liveMeshes_ != 0;
@@ -169,7 +173,7 @@ private:
     Result<void> ReserveInstall(const Mesh& mesh, uint32 page) noexcept;
     Result<void> GrowLeaves() noexcept;
     void PlacePage(Mesh& mesh, uint32 page, uint32 unit, Span<const uint8> bytes) noexcept;
-    void LinkGroups(const Mesh& mesh, uint32 page) noexcept;
+    void LinkGroups(Mesh& mesh, uint32 page) noexcept;
     void WriteLeafSlot(const Mesh& mesh, uint32 slot, uint32 place) noexcept;
     Result<void> InstallRoots(uint32 row, Mesh& mesh) noexcept;
     Result<void> FinishReads() noexcept;
@@ -199,6 +203,8 @@ private:
     uint32 liveMeshes_ = 0;
     // 놓았지만 읽기가 남은 행 수다.
     uint32 releasing_ = 0;
+    // 마지막으로 준 RevisionOf의 번호다.
+    uint64 revision_ = 0;
     bool noRootSpaceReported_ = false;
     bool poolFullReported_ = false;
     bool uploaded_ = false;

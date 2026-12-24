@@ -1,0 +1,64 @@
+// Polyte 그림자의 머티리얼 칸이다(머티리얼 셰이더 타입 PolyteShadowMaterialVertex·PolyteShadowMaterialPixel —
+// Docs/Design/Polyte 5.8.2절). WPO나 마스크를 쓰는 머티리얼만 컴파일된다. 깊이는 ShadowDepthMaterial.rsf와 같고 PDO는
+// 쓰지 않는다. 그리기 하나가 목록 하나다(MeshPassPolyteCorner.rsh).
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#define MATERIAL_PASS_SHADOW_DEPTH 1
+// 정점 입력 Polyte가 타일 대신 삼각형을 그린다.
+#define MESH_PASS_POLYTE_RASTER 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteClusterListParameters.rsh"
+#include "/Engine/Private/BasePass/MeshPassPolyteCorner.rsh"
+#include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
+
+// TEXCOORD15는 이 pass에서 비어 있다(StaticMeshVertexInput.rsh의 배치).
+struct PolyteShadowMaterialVaryings {
+#if MATERIAL_USES_OPACITY_MASK
+    VertexInputVaryings vertex;
+#else
+    precise float4 position : SV_Position;
+    float3 translatedWorldPosition : TEXCOORD0;
+#endif
+    nointerpolation uint side : TEXCOORD15;
+};
+
+PolyteShadowMaterialVaryings PolyteShadowMaterialVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const MeshPassPolyteCorner corner = LoadMeshPassPolyteCorner(vertexId, instanceId);
+    PolyteShadowMaterialVaryings varyings = (PolyteShadowMaterialVaryings)0;
+#if MATERIAL_USES_OPACITY_MASK
+    varyings.vertex.position = MeshPassPolyteNoPosition();
+#else
+    varyings.position = MeshPassPolyteNoPosition();
+#endif
+    if (corner.visible) {
+        const VertexInputIntermediates intermediates = VertexInputGetIntermediates(corner.input, corner.row);
+        MaterialVertexResult result;
+        const float3 translated = MeshPassMaterialTranslatedPosition(corner.input, intermediates, result);
+        const float4 clip = ShadowDepthClipPosition(translated);
+#if MATERIAL_USES_OPACITY_MASK
+        varyings.vertex = VertexInputGetVaryings(corner.input, intermediates, result, translated, clip);
+#else
+        varyings.position = clip;
+        varyings.translatedWorldPosition = translated;
+#endif
+        varyings.side = corner.surface.y;
+    }
+
+    return varyings;
+}
+
+float PolyteShadowMaterialPixel(PolyteShadowMaterialVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Depth {
+#if MATERIAL_USES_OPACITY_MASK
+    const float depth = ShadowDepthValue(varyings.vertex.translatedWorldPosition.xyz);
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings.vertex, isFrontFace);
+    MeshPassClipMask(inputs);
+#else
+    const float depth = ShadowDepthValue(varyings.translatedWorldPosition);
+#endif
+    if (PolyteIsCulledSide(varyings.side, isFrontFace)) {
+        discard;
+    }
+
+    return depth;
+}

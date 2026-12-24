@@ -12,6 +12,11 @@
 
 namespace rocks::render::polyte_bins {
 
+void UseListRow(Draw& draw, uint32 row) noexcept {
+    draw.constants.instanceListOffset = row;
+    draw.argumentOffset = PolyteShadingGpu::ArgumentOffset(row);
+}
+
 graphics::PipelineDesc TilePassState() noexcept {
     graphics::PipelineDesc state;
     state.depthFormat = PolyteMaterialDepthFormat;

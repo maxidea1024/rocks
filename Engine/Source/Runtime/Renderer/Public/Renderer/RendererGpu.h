@@ -41,6 +41,7 @@
 #include <Renderer/DistanceFieldVisualizeGpu.h>
 #include <Renderer/GlobalDistanceFieldGpu.h>
 #include <Renderer/PolyteGpu.h>
+#include <Renderer/PolyteListGpu.h>
 #include <Renderer/PolyteViewGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
@@ -1473,6 +1474,8 @@ private:
         ShadowViewSetup projection;
         Array<ShadowStaticCaster> casters;
         uint64 materialRevision = 0;
+        // Polyte로 그린 몫이 있으면 그때의 PolyteListGpu::Revision이다(없으면 0).
+        uint64 polyteRevision = 0;
         double lastUsedSeconds = 0.0;
         // 텍스처 byte 수(예산 계산)다.
         uint64 bytes = 0;
@@ -2770,6 +2773,70 @@ private:
                                          const PolyteMaterialClusterOutput& clusters,
                                          GraphPassAccesses& accesses,
                                          Array<ImportedTexture>& importedTextures) noexcept;
+    // 그림자 묶음 하나의 Polyte cluster 목록이다(Docs/Design/Polyte 5.8.2절).
+    static constexpr uint32 NoPolyteListView = ~0u;
+    struct PolyteShadowPlan {
+        explicit PolyteShadowPlan(Allocator& allocator) noexcept
+            : atlasViews(allocator), cacheViews(allocator), binColumns(allocator) {
+        }
+
+        // 물체가 없거나 실패하면 비었다.
+        PolyteListOutput lists;
+        // 묶음 안의 그림자 view마다, atlas와 캐시 텍스처에 그릴 목록의 view 번호다(없으면
+        // NoPolyteListView).
+        Array<uint32> atlasViews;
+        Array<uint32> cacheViews;
+        // 셰이딩 bin 번호마다의 칸(0은 고정 기능)과 view 하나의 칸 수다.
+        Array<uint32> binColumns;
+        uint32 columns = 1;
+    };
+
+    // 그림자 view 하나를 그릴 자리다. 포인터는 그래프 arena의 것이다.
+    struct PolyteShadowTile {
+        // ShadowFrame::views의 번호와 목록의 view 번호다.
+        uint32 shadow = 0;
+        uint32 listView = 0;
+        const SharedConstantBindings* bindings = nullptr;
+        const graphics::Viewport* viewport = nullptr;
+        const graphics::ScissorRect* scissor = nullptr;
+    };
+
+    struct PolyteShadowPassInputs {
+        const ShadowFrame* shadows = nullptr;
+        const PolyteShadowPlan* plan = nullptr;
+        Span<const PolyteShadowTile> tiles;
+        GraphTexture target;
+        const MeshPassParameters* parameters = nullptr;
+        // 섹션 상태 표(R32Uint)다.
+        GraphBufferView sections;
+    };
+
+    // 엔진 셰이더에서 그림자의 고정 기능 칸과 목록 셰이더를 연다. 오류: 집합에 없으면 NotFound,
+    // 할당 실패.
+    Result<void> OpenPolyteShadows(ShaderSet& shaders,
+                                   const SharedConstantSlotTable& slots) noexcept;
+    // bin마다 칸을 준다. 그림자에 머티리얼 셰이더가 필요 없는 bin은 0으로 남는다.
+    Result<void> AssignPolyteShadowColumns(graphics::Device& device,
+                                           Span<const PolyteShadingBin> bins,
+                                           PolyteShadowPlan& plan) noexcept;
+    // 그림자 묶음의 Polyte cluster를 고른다. modes는 그림자 view마다의 캐시 방식이다(캐시를 쓰지
+    // 않는 묶음은 비었다). 실패하면 plan.lists가 비어 있다. 오류: 할당·그래프·파이프라인 오류.
+    Result<void> PreparePolyteShadows(const SceneGpuFrame& frame, const ShadowFrame& shadows,
+                                      uint32 groupIndex, Span<const ShadowCacheMode> modes,
+                                      GraphBufferView scene, GraphBufferView sections,
+                                      PolyteShadowPlan& plan) noexcept;
+    Result<void> RecordPolyteShadowBins(const SceneGpuFrame& frame,
+                                        const PolyteShadowPassInputs& inputs,
+                                        const PolyteShadowTile& tile, GraphPassAccesses& accesses,
+                                        Array<ImportedTexture>& importedTextures,
+                                        Array<GraphTexture>& declared,
+                                        Span<const polyte_bins::Draw>& out) noexcept;
+    // 이미 그린 그림자 깊이에 Polyte를 잇는다. accesses의 규칙은 AddPolyteBasePass와 같다. 오류:
+    // 할당·그래프·파이프라인 오류.
+    Result<void> AddPolyteShadowDepth(const SceneGpuFrame& frame,
+                                      const PolyteShadowPassInputs& inputs,
+                                      GraphPassAccesses& accesses,
+                                      Array<ImportedTexture>& importedTextures) noexcept;
     // Polyte 픽셀을 머티리얼로 칠하는 pass가 쓰는 대상이다(Docs/Design/Polyte 6.2.3절).
     struct PolyteBasePassInputs {
         // 보통 메시의 base pass가 쓴 색 대상이다(Load).
@@ -3489,6 +3556,10 @@ private:
     // Polyte page 버퍼와 표다(Docs/Design/Polyte 4.1절).
     PolyteGpu polyte_;
     PolyteViewGpu polyteViews_;
+    // 그림자의 cluster 목록과 고정 기능 칸의 셰이더다(5.8.2절).
+    PolyteListGpu polyteShadowLists_;
+    FullscreenPixelShader polyteShadowDepth_;
+    uint32 polyteShadowVertex_ = NoShaderSetEntry;
     bool polyteVisualizeReported_ = false;
     // 장면마다의 Radia 표다(37.5f절 4.1).
     RadiaSceneGpu radiaScenes_;

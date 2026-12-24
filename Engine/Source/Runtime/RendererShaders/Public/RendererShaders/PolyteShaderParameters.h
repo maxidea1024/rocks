@@ -77,8 +77,8 @@ struct alignas(16) PolyteRasterConstants {
     shader::ShaderUint4 polyteRasterSize;
 };
 
-// 머티리얼로 래스터할 cluster를 bin마다의 목록으로 나누는 셰이더들의 자원이다(5.7.2절). 셰이더마다
-// 저마다 일부만 쓴다.
+// 고른 cluster를 그릴 셰이더마다의 목록으로 나누는 셰이더들의 자원이다(5.7.2절과 5.8.1절).
+// 셰이더마다 저마다 일부만 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "PolyteMaterialClusterResources")
 struct alignas(16) PolyteMaterialClusterParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
@@ -86,7 +86,9 @@ struct alignas(16) PolyteMaterialClusterParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteStateRead;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
-    // bin마다의 상태와 그 뒤의 목록, bin마다의 간접 인자, culling의 카운터다.
+    // 셰이딩 bin 번호를 칸 번호로 바꾸는 표다. 깊이만 그리는 view가 읽는다(5.8.1절).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
+    // 줄마다의 상태와 그 뒤의 목록, 줄마다의 간접 인자, culling의 카운터다.
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteBinState;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteBinArguments;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteState;
@@ -109,6 +111,34 @@ struct alignas(16) PolyteMaterialRasterParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<uint64, shader::ShaderImageR64ui>>
         polyteVisibility;
+};
+
+// 머티리얼 셰이더가 목록의 cluster를 대상에 바로 그리는 자원이다(깊이만 그리는 view — 5.8절).
+// 메시 pass의 파라미터와 따로 묶는 까닭은 PolyteSurfaceParameters와 같다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteClusterListResources")
+struct alignas(16) PolyteClusterListParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    // 줄마다의 상태와 cluster 목록이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+};
+
+// 엔진 셰이더가 같은 목록을 그리는 자원이다(고정 기능 칸 — 5.8절).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteListDrawResources")
+struct alignas(16) PolyteListDrawParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
+};
+
+// 그 상수다(16 byte — 뜻은 Polyte/PolyteShadowDepth.rsf).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteListDraw", RootConstants)
+struct alignas(16) PolyteListDrawConstants {
+    shader::ShaderUint4 polyteListDrawControl;
 };
 
 // visibility buffer를 읽어 장면 깊이와 velocity를 쓰는 PS들의 자원이다(6.1절). 깊이는

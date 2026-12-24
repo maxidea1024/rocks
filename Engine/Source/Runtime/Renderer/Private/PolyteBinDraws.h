@@ -36,6 +36,9 @@ struct Draw {
     uint64 argumentOffset = 0;
 };
 
+// 그리기가 읽는 cluster 목록의 줄을 정한다. 메인 view는 줄 번호가 bin 번호다.
+void UseListRow(Draw& draw, uint32 row) noexcept;
+
 // Parameters는 pass의 Polyte 자원 구조체다.
 template <typename Parameters>
 struct PassRecord {

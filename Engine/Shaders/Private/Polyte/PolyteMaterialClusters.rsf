@@ -1,10 +1,15 @@
-// 머티리얼 셰이더로 그릴 cluster를 bin마다의 목록으로 나눈다(엔진 셰이더 타입 PolyteMaterialClusterCountCompute·
-// PolyteMaterialClusterArgsCompute·PolyteMaterialClusterListCompute — Docs/Design/Polyte 5.7.2절, UE
-// NaniteRasterBinning.usf). bin의 번호는 셰이딩 bin과 같고, cluster 하나가 여러 bin에 들 수 있다.
+// 고른 cluster를 그릴 셰이더마다의 목록으로 나눈다(엔진 셰이더 타입 PolyteMaterialClusterCountCompute·
+// PolyteMaterialClusterArgsCompute·PolyteMaterialClusterListCompute — Docs/Design/Polyte 5.7.2절과 5.8.1절, UE
+// NaniteRasterBinning.usf). cluster 하나가 여러 목록에 들 수 있다.
 //
-// polyteBinState의 앞쪽은 bin 상태(PolyteShadingLayout.h), 뒤쪽은 목록이다. 목록의 원소는 보이는 cluster의 자리다.
+// 메인 view는 머티리얼이 깊이를 정하는 섹션만 나누고 줄 번호가 셰이딩 bin 번호다. 깊이만 그리는 view는 모든 섹션을
+// view마다, 칸마다 나눈다: 칸 0은 고정 기능이고 나머지는 polyteBinRemap이 정한다.
 //
-// root 상수 PolyteMaterialClusters: polyteMaterialClusterSizes = (bin 번호의 끝, 목록의 용량, 보이는 목록의 용량)이다.
+// polyteBinState의 앞쪽은 줄마다의 상태(PolyteShadingLayout.h)와 목록의 끝을 세는 줄 하나, 뒤쪽은 목록이다. 목록의
+// 원소는 보이는 cluster의 자리다.
+//
+// root 상수 PolyteMaterialClusters: polyteMaterialClusterSizes = (줄 수, 목록의 용량, 보이는 목록의 용량, view 하나의 칸
+// 수)다. 메인 view는 칸 수가 0이다.
 #include "/Engine/Generated/RendererShaders/PolyteMaterialClusterConstants.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteMaterialClusterParameters.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
@@ -18,17 +23,24 @@ struct PolyteAddedCluster {
     // 보이는 목록의 자리다.
     uint visible;
     uint row;
+    uint view;
     PolyteCluster cluster;
 };
 
-uint PolyteMaterialBinOffset(uint bin, uint field) {
-    return (bin * PolyteBinStateWords + field) * 4u;
+// 어느 목록에도 들지 않는다.
+static const uint PolyteNoList = ~0u;
+
+uint PolyteMaterialListOffset(uint list, uint field) {
+    return (list * PolyteBinStateWords + field) * 4u;
 }
 
-// 목록의 끝이다(word). 앞쪽의 bin 상태를 더한 값이다.
+// 목록이 시작하는 word다.
+uint PolyteMaterialListBegin() {
+    return (PolyteMaterialClusters.polyteMaterialClusterSizes.x + 1u) * PolyteBinStateWords;
+}
+
 uint PolyteMaterialListEnd() {
-    const uint4 sizes = PolyteMaterialClusters.polyteMaterialClusterSizes;
-    return sizes.x * PolyteBinStateWords + sizes.y;
+    return PolyteMaterialListBegin() + PolyteMaterialClusters.polyteMaterialClusterSizes.y;
 }
 
 PolyteAddedCluster LoadPolyteAddedCluster(uint index) {
@@ -42,27 +54,39 @@ PolyteAddedCluster LoadPolyteAddedCluster(uint index) {
     added.visible = added.used ? place : 0u;
     const PolyteDrawCluster draw = LoadPolyteDrawCluster(added.visible);
     added.row = draw.row;
+    added.view = draw.view;
     added.cluster = LoadPolyteCluster(polytePages, draw.place);
     return added;
 }
 
-// 섹션 구간이 머티리얼 래스터로 그리는 bin이다. 고정 기능으로 그리거나 숨긴 구간이면 0이다.
-uint PolyteRangeBin(PolyteAddedCluster added, uint range) {
+// 섹션 구간이 드는 목록이다.
+uint PolyteRangeList(PolyteAddedCluster added, uint range) {
     const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
-    const uint shown = state & (PolyteSectionMaterialRaster | PolyteSectionHidden);
-    return shown == PolyteSectionMaterialRaster ? state >> PolyteSectionBinShift : 0u;
+    const uint columns = PolyteMaterialClusters.polyteMaterialClusterSizes.w;
+    const bool shown = (state & PolyteSectionHidden) == 0u;
+    const bool material = (state & PolyteSectionMaterialRaster) != 0u;
+    const uint bin = state >> PolyteSectionBinShift;
+    uint list = PolyteNoList;
+    if (columns != 0u) {
+        const uint column = material ? polyteBinRemap[bin] : 0u;
+        list = shown ? added.view * columns + column : PolyteNoList;
+    } else if (shown && material && bin != 0u) {
+        list = bin;
+    }
+
+    return list;
 }
 
-// 앞 구간에 없던 bin만 준다. 그래서 cluster는 bin마다 한 번만 든다.
-uint TakePolyteRangeBin(PolyteAddedCluster added, uint range) {
-    uint bin = PolyteRangeBin(added, range);
-    for (uint earlier = 0u; earlier < range && bin != 0u; ++earlier) {
-        if (PolyteRangeBin(added, earlier) == bin) {
-            bin = 0u;
+// 앞 구간에 없던 목록만 준다. 그래서 cluster는 목록마다 한 번만 든다.
+uint TakePolyteRangeList(PolyteAddedCluster added, uint range) {
+    uint list = PolyteRangeList(added, range);
+    for (uint earlier = 0u; earlier < range && list != PolyteNoList; ++earlier) {
+        if (PolyteRangeList(added, earlier) == list) {
+            list = PolyteNoList;
         }
     }
 
-    return bin;
+    return list;
 }
 
 [numthreads(PolyteMaterialClusterGroupSize, 1, 1)]
@@ -71,33 +95,36 @@ void PolyteMaterialClusterCountCompute(uint3 groupId : SV_GroupID, uint groupInd
         LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteMaterialClusterGroupSize));
     const uint ranges = added.used ? PolyteSectionRangeCount(added.cluster) : 0u;
     for (uint range = 0u; range < ranges; ++range) {
-        const uint bin = TakePolyteRangeBin(added, range);
-        if (bin != 0u) {
-            polyteBinState.InterlockedAdd(PolyteMaterialBinOffset(bin, PolyteBinStateCount), 1u);
+        const uint list = TakePolyteRangeList(added, range);
+        if (list != PolyteNoList) {
+            polyteBinState.InterlockedAdd(PolyteMaterialListOffset(list, PolyteBinStateCount), 1u);
         }
     }
 }
 
 [numthreads(PolyteBinArgsGroupSize, 1, 1)]
 void PolyteMaterialClusterArgsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
-    const uint bin = UnwrapDispatchThreadId(groupId, groupIndex, PolyteBinArgsGroupSize);
+    const uint list = UnwrapDispatchThreadId(groupId, groupIndex, PolyteBinArgsGroupSize);
     const uint4 sizes = PolyteMaterialClusters.polyteMaterialClusterSizes;
-    if (bin >= sizes.x) {
+    if (list >= sizes.x) {
         return;
     }
 
-    const uint wanted = bin != 0u ? polyteBinState.Load(PolyteMaterialBinOffset(bin, PolyteBinStateCount)) : 0u;
+    const uint wanted = polyteBinState.Load(PolyteMaterialListOffset(list, PolyteBinStateCount));
     uint fitting = 0u;
     if (wanted != 0u) {
         uint start = 0u;
-        polyteBinState.InterlockedAdd(PolyteMaterialBinOffset(0u, PolyteBinStateStart), wanted, start);
-        polyteBinState.Store(PolyteMaterialBinOffset(bin, PolyteBinStateStart), sizes.x * PolyteBinStateWords + start);
-        // 합계는 용량을 넘을 수 있고, CPU가 읽어 다음 프레임의 용량을 늘린다.
-        polyteState.InterlockedMax(PolyteStateMaterialClusters * 4u, start + wanted);
+        polyteBinState.InterlockedAdd(PolyteMaterialListOffset(sizes.x, PolyteBinStateStart), wanted, start);
+        polyteBinState.Store(PolyteMaterialListOffset(list, PolyteBinStateStart), PolyteMaterialListBegin() + start);
+        // 합계는 용량을 넘을 수 있고, CPU가 읽어 다음 프레임의 용량을 늘린다. 깊이만 그리는 view의 목록에는 보이는
+        // 목록만큼의 자리가 따로 있다.
+        const uint total = start + wanted;
+        polyteState.InterlockedMax(PolyteStateMaterialClusters * 4u,
+                                   total - (sizes.w != 0u ? min(total, sizes.z) : 0u));
         fitting = min(wanted, sizes.y - min(start, sizes.y));
     }
 
-    polyteBinArguments.Store4(bin * PolyteBinArgumentWords * 4u, uint4(PolyteClusterDrawVertices, fitting, 0u, 0u));
+    polyteBinArguments.Store4(list * PolyteBinArgumentWords * 4u, uint4(PolyteClusterDrawVertices, fitting, 0u, 0u));
 }
 
 [numthreads(PolyteMaterialClusterGroupSize, 1, 1)]
@@ -106,11 +133,11 @@ void PolyteMaterialClusterListCompute(uint3 groupId : SV_GroupID, uint groupInde
         LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteMaterialClusterGroupSize));
     const uint ranges = added.used ? PolyteSectionRangeCount(added.cluster) : 0u;
     for (uint range = 0u; range < ranges; ++range) {
-        const uint bin = TakePolyteRangeBin(added, range);
-        if (bin != 0u) {
+        const uint list = TakePolyteRangeList(added, range);
+        if (list != PolyteNoList) {
             uint written = 0u;
-            polyteBinState.InterlockedAdd(PolyteMaterialBinOffset(bin, PolyteBinStateWritten), 1u, written);
-            const uint place = polyteBinState.Load(PolyteMaterialBinOffset(bin, PolyteBinStateStart)) + written;
+            polyteBinState.InterlockedAdd(PolyteMaterialListOffset(list, PolyteBinStateWritten), 1u, written);
+            const uint place = polyteBinState.Load(PolyteMaterialListOffset(list, PolyteBinStateStart)) + written;
             if (place < PolyteMaterialListEnd()) {
                 polyteBinState.Store(place * 4u, added.visible);
             }

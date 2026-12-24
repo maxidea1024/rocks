@@ -42,6 +42,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/PolyteShadowView.h>
 #include <Renderer/PostDepthOfField.h>
 #include <Renderer/PostLocalExposure.h>
 #include <Renderer/PostVisualizeColorGrading.h>
@@ -652,9 +653,9 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
-      polyteViews_(allocator), radiaScenes_(allocator), radiaSurfaces_(allocator),
-      radiaLighting_(allocator), radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
-      radiaPlacementCards_(allocator) {
+      polyteViews_(allocator), polyteShadowLists_(allocator), radiaScenes_(allocator),
+      radiaSurfaces_(allocator), radiaLighting_(allocator), radiaWorldProbes_(allocator),
+      radiaTranslucencyProbes_(allocator), radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1762,6 +1763,12 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     if (auto opened = polyteViews_.Open(shaders);
         !opened && opened.Error() != ErrorCode::NotFound) {
         Log::Error(LogRenderer, "Polyte shaders could not be opened: {Error}",
+                   ErrorCodeName(opened.Error()));
+    }
+
+    if (auto opened = OpenPolyteShadows(shaders, slots);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        Log::Error(LogRenderer, "Polyte shadow shaders could not be opened: {Error}",
                    ErrorCodeName(opened.Error()));
     }
 
@@ -3110,6 +3117,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     globalDistanceFields_.Release(retired);
     polyte_.Release(retired);
     polyteViews_.Release(device, retired);
+    polyteShadowLists_.Release(device, retired);
     radiaScenes_.Release(retired);
     radiaSurfaces_.Release(retired);
     radiaLighting_.Release(retired);
@@ -6310,6 +6318,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     RequestLightGridFeedback(device, handles, buffers, retired);
     RequestRadiaFeedback(device, handles, buffers, retired);
     polyteViews_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
+    polyteShadowLists_.BeginFrame(sceneFrame, PolyteShadowSettingsOf(renderer_->Polyte().Settings(),
+                                                                     renderer_->ShadowConfig()));
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {
@@ -8390,6 +8400,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            // Polyte로 그리는 물체다(Docs/Design/Polyte 5.8.2절). 보통 메시를 그린 대상에 잇는다.
+            // 그리지 못하면 이 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
+            PolyteShadowPlan polytePlan(*allocator_);
+            if (auto planned = PreparePolyteShadows(
+                    sceneFrame, shadowFrame, groupIndex, cachePlan.modes.View(),
+                    instanceDataView.Value(), polyteSections, polytePlan);
+                !planned) {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(planned.Error()));
+            }
+
+            const auto addPolyteShadows = [&](GraphTexture target,
+                                              Span<const PolyteShadowTile> tiles) noexcept {
+                GraphPassAccesses accesses(graph);
+                declareSystemTextures(accesses);
+                accesses.BufferView(instanceDataView.Value(),
+                                    graphics::ResourceAccess::SrvGraphics);
+                PolyteShadowPassInputs inputs;
+                inputs.shadows = &shadowFrame;
+                inputs.plan = &polytePlan;
+                inputs.tiles = tiles;
+                inputs.target = target;
+                inputs.parameters = parameters;
+                inputs.sections = polyteSections;
+                if (auto added =
+                        AddPolyteShadowDepth(sceneFrame, inputs, accesses, importedTextures);
+                    !added) {
+                    renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+                }
+            };
+            Array<PolyteShadowTile> polyteTiles(*allocator_);
             Array<ShadowCacheCopyDraw> cacheCopies(*allocator_);
             // 장면 그림자를 render pass 하나로 그린다(UE atlas 렌더 — 한 번 열고 그림자마다
             // viewport만 바꾼다). 그리기마다 타일 viewport·scissor와 그 그림자 view의 상수 묶음을
@@ -8544,6 +8584,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         return Result<void>::Failure(added.Error());
                     }
 
+                    const uint32 staticList =
+                        polytePlan.lists.IsEmpty()
+                            ? NoPolyteListView
+                            : polytePlan.cacheViews[index - group.firstShadow];
+                    if (staticList != NoPolyteListView) {
+                        const PolyteShadowTile tile{static_cast<uint32>(index), staticList,
+                                                    tileBindings.Value(), cacheViewport.Value(),
+                                                    cacheScissor.Value()};
+                        addPolyteShadows(cachePlan.textures[index],
+                                         Span<const PolyteShadowTile>(&tile, 1));
+                    }
+
                     if (auto exported =
                             ExportShadowCacheEntry(graph, buffers, shadowFrame, cachePlan, index);
                         !exported) {
@@ -8555,6 +8607,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     if (auto pushed = cacheCopies.TryPushBack(
                             ShadowCacheCopyDraw{setup.atlasX, setup.atlasY, setup.tileResolution,
                                                 cachePlan.textures[index]});
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+
+                const uint32 polyteList = polytePlan.lists.IsEmpty()
+                                              ? NoPolyteListView
+                                              : polytePlan.atlasViews[index - group.firstShadow];
+                if (polyteList != NoPolyteListView) {
+                    if (auto pushed = polyteTiles.TryPushBack(PolyteShadowTile{
+                            static_cast<uint32>(index), polyteList, tileBindings.Value(),
+                            tileViewport.Value(), tileScissor.Value()});
                         !pushed) {
                         return pushed;
                     }
@@ -8645,6 +8709,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !added) {
                 return Result<void>::Failure(added.Error());
             }
+
+            addPolyteShadows(shadowAtlas, polyteTiles.View());
 
             // 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — UE RenderTranslucencyShadowDepths):
             // atlas마다 RGBA16F 두 장을 0으로 지우고 그림자마다 그 인스턴스의 반투명 section을 타일

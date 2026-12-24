@@ -12634,6 +12634,18 @@ render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
 // 장면 PY의 구 object가 섹션마다 쓰는 머티리얼이다.
 render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, uint32 object,
                                              uint32 section) noexcept {
+    if (object >= PolyteSceneObjects) {
+        return EngineDefaultMaterialId;
+    }
+
+    if (scene == PolyteSceneCase::Shadowed) {
+        constexpr TestMaterial Upper[PolyteSceneObjects] = {TestMaterial::PolyteMasked,
+                                                            TestMaterial::PolyteOffset};
+        const render::RenderMaterialId lower =
+            object == 0 ? EngineDefaultMaterialId : MaterialIdOf(TestMaterial::PolyteAttributes);
+        return section == 0 ? MaterialIdOf(Upper[object]) : lower;
+    }
+
     if (scene == PolyteSceneCase::Still) {
         return section == 0 ? MaterialIdOf(TestMaterial::PolyteAttributes)
                             : EngineDefaultMaterialId;
@@ -12645,15 +12657,27 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, uint32 objec
     return MaterialIdOf(Materials[object][section]);
 }
 
-// 장면 PY(MaterialScenePolyte.h)를 한 가지 방식과 한 가지 메시로 그려 읽는다. 장치가 그 조합을
-// 쓰지 못하면 skipped가 참이다.
+// 그림자 view마다 시전 물체를 모두 polyte 쪽(또는 모두 보통 메시 쪽)에서 그리는가다.
+bool PolyteSceneShadowsFollow(const render::ShadowFrame& shadows, bool polyte) noexcept {
+    uint32 meshes = 0;
+    uint32 casters = 0;
+    for (const render::ShadowViewBatches& range : shadows.ranges) {
+        meshes += range.depthCount + range.materialCount;
+        casters += range.polyteCount;
+    }
+
+    return polyte ? meshes == 0 && casters != 0 : meshes != 0 && casters == 0;
+}
+
+// 장면 PY(MaterialScenePolyte.h)를 한 가지 방식과 한 가지 메시로 그려 읽는다. castShadows는
+// Shadowed 그림의 광원에만 쓴다. 장치가 그 조합을 쓰지 못하면 skipped가 참이다.
 bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                      render::ShaderSet& projectShaders,
                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
                      PolyteSceneMesh (&meshes)[PolyteSceneObjects], const PolyteSceneRun& run,
-                     bool polyte, Array<render::RenderHandle>& removals, PolyteSceneImages& images,
-                     bool& skipped) noexcept {
+                     bool polyte, bool castShadows, Array<render::RenderHandle>& removals,
+                     PolyteSceneImages& images, bool& skipped) noexcept {
     const bool layered = run.layered;
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
@@ -12703,18 +12727,35 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     render::RenderMeshPolyteDesc polyteDescs[PolyteSceneObjects];
     render::RenderMeshAdd meshAdds[PolyteSceneObjects];
-    render::RenderInstanceAdd instances[PolyteSceneObjects];
+    render::RenderInstanceAdd instances[PolyteSceneMaxInstances];
     render::RenderInstanceTransform transforms[PolyteSceneObjects];
-    render::RenderMaterialId sectionMaterials[PolyteSceneObjects][PolyteTestShape::SectionCount];
+    render::RenderMaterialId sectionMaterials[PolyteSceneMaxInstances]
+                                             [PolyteTestShape::SectionCount];
+    const uint32 instanceCount = PolyteSceneInstanceCount(run.scene);
+    const bool lit = run.scene == PolyteSceneCase::Shadowed;
+    render::RenderLightAdd lightAdds[PolyteSceneLights];
+    for (uint32 index = 0; index < PolyteSceneLights; ++index) {
+        lightAdds[index].id = render::RenderLightId{SlotHandle{index, 1}};
+        lightAdds[index].desc = PolyteSceneLight(index, castShadows);
+    }
+
     uint32 pageCount = 0;
     for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
         polyteDescs[index] = meshes[index].polyte.Desc();
         pageCount += meshes[index].polyte.PageCount();
         meshAdds[index].id = render::RenderMeshId{SlotHandle{index, 1}};
         meshAdds[index].desc = PolyteSceneMeshDescOf(meshes[index], polyteDescs[index]);
+    }
+
+    for (uint32 index = 0; index < instanceCount; ++index) {
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
-        instance.desc.mesh = meshAdds[index].id;
+        instance.desc.mesh = meshAdds[index % PolyteSceneObjects].id;
+        if (lit) {
+            instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                                  (index == 0 ? render::RenderInstanceCastShadowTwoSided : 0u);
+        }
+
         instance.desc.localToWorld = PolyteSceneTransform(run.scene, index, 0);
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
@@ -12746,7 +12787,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds =
                 Span<const render::RenderMeshAdd>(meshAdds, PolyteSceneObjects);
-            packet.changes.adds = instances;
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
+            packet.changes.lightAdds =
+                Span<const render::RenderLightAdd>(lightAdds, lit ? PolyteSceneLights : 0u);
         } else if (run.scene == PolyteSceneCase::Moving) {
             for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
                 render::RenderInstanceTransform& transform = transforms[index];
@@ -12786,9 +12829,11 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::RenderViewResult& drawn = renderer.Views()[0];
                 const uint32 materialCount = run.scene == PolyteSceneCase::Still ? 2 : 4;
-                Check(drawn.polyte.candidates.Size() == (polyte ? PolyteSceneObjects : 0u) &&
+                Check(drawn.polyte.candidates.Size() == (polyte ? instanceCount : 0u) &&
                           drawn.polyte.bins.Size() == (polyte ? materialCount : 0u),
-                      "scene PY draws both spheres the requested way");
+                      "scene PY draws the objects the requested way");
+                Check(!lit || !castShadows || PolyteSceneShadowsFollow(renderer.Shadows(), polyte),
+                      "scene PY draws the shadows the requested way");
                 const render::GraphTexture textures[ExportCount] = {
                     outputs[0].gbufferA, outputs[0].gbufferB, outputs[0].gbufferC,
                     outputs[0].sceneColor, outputs[0].velocity};
@@ -12864,14 +12909,24 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
         bool skipped = false;
         const bool drawn =
             DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                            content, meshes, run, false, removals, ordinary, skipped) &&
+                            content, meshes, run, false, true, removals, ordinary, skipped) &&
             (skipped ||
              DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                             content, meshes, run, true, removals, polyte, skipped));
+                             content, meshes, run, true, true, removals, polyte, skipped));
         if (skipped) {
             printf("    scene PY: skipped %s, the device cannot draw it\n", run.name);
         } else if (drawn) {
             CheckPolyteScene(polyte, ordinary, run, &Check);
+        }
+
+        if (!drawn || skipped || run.scene != PolyteSceneCase::Shadowed) {
+            continue;
+        }
+
+        PolyteSceneImages unshadowed(allocator);
+        if (DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                            content, meshes, run, true, false, removals, unshadowed, skipped)) {
+            CheckPolyteSceneShadows(polyte, unshadowed, &Check);
         }
     }
 
