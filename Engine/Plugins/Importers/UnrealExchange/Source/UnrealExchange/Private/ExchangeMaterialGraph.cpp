@@ -52,7 +52,6 @@ constexpr StringView AttributeSetTypesKey = "attributeSetTypes";
 constexpr StringView FrontAttributeName = "FrontMaterial";
 constexpr StringView AttributePinPrefix = "A_";
 constexpr StringView ShadingOverrideKey = "shadingModelOverride";
-constexpr StringView EmissiveOnlyProperties = "{\"emissiveOnly\": true}";
 constexpr StringView AssetIdKey = "assetId";
 // 결정적 id의 종류 문자열이다(2).
 constexpr StringView NodeRole = "node:";
@@ -103,7 +102,6 @@ constexpr BakedWire BakedWires[ExchangeBakedPropertyCount] = {
 };
 
 constexpr StringView SurfaceRole = "surface";
-constexpr StringView DomainRole = "domain";
 constexpr StringView FrontAttributesRole = "attrs:front";
 constexpr StringView MaskRole = "mask:";
 constexpr StringView ConstRole = "const:";
@@ -121,13 +119,14 @@ constexpr usize FirstDuplicateSuffix = 2;
 constexpr usize PinNumberBase = 1;
 // mask 성분 수다(ComponentMask 속성 r·g·b·a).
 constexpr usize MaskComponents = 4;
+// 색 핀의 성분 수다(A를 버린 RGB).
+constexpr usize ColorComponents = 3;
 // 상수 값 성분 이름이다(UE FVector `{X,Y,Z}`, FLinearColor `{R,G,B,A}`).
 constexpr StringView VectorKeys[MaskComponents] = {"X", "Y", "Z", "W"};
 constexpr StringView ColorKeys[MaskComponents] = {"R", "G", "B", "A"};
-// 임포터 노드의 layout 자리다(출력 노드 왼쪽 — 표면, domain, 상수 열).
+// 임포터 노드의 layout 자리다(출력 노드 왼쪽 — 표면·속성 설정, 상수 열).
 constexpr float GeneratedNodeSpacing = 200.0f;
 constexpr float SurfaceColumn = -2.0f * GeneratedNodeSpacing;
-constexpr float DomainColumn = -1.0f * GeneratedNodeSpacing;
 constexpr float ConstantColumn = -3.0f * GeneratedNodeSpacing;
 constexpr float ConstantNodeSpacing = 60.0f;
 // 결과 2번 텍스처 열과 세로 간격이다(UX6b2 3).
@@ -138,68 +137,6 @@ constexpr usize PositionComponents = 2;
 // 내용 해시에서 Guid로 쓰는 바이트 수와 한 칸의 비트 수다.
 constexpr usize GuidHalfBytes = 8;
 constexpr uint32 ByteBits = 8;
-
-// domain 변환(6 — UE Material.cpp:4026-4134)이다.
-struct DomainConversion {
-    MaterialDomain domain;
-    StringView type;
-    // SurfaceFromShadingModel 결과를 받는 핀(비면 표면 노드를 만들지 않는다).
-    StringView surfacePin;
-    // DomainInput 순(None 제외)으로 바로 받는 핀이다.
-    StringView emissivePin;
-    StringView opacityPin;
-    StringView baseColorPin;
-    StringView subsurfacePin;
-    StringView occlusionPin;
-};
-
-constexpr DomainConversion DomainConversions[] = {
-    {MaterialDomain::DeferredDecal, "Material.SurfaceToDecal", "DecalMaterial", {}, {}, {}, {}, {}},
-    {MaterialDomain::LightFunction, "Material.SurfaceLightFunction", {}, "Color", {}, {}, {}, {}},
-    {MaterialDomain::PostProcess,
-     "Material.SurfacePostProcess",
-     {},
-     "Color",
-     "Opacity",
-     {},
-     {},
-     {}},
-    {MaterialDomain::UserInterface,
-     "Material.SurfaceUserInterface",
-     {},
-     "Color",
-     "Opacity",
-     {},
-     {},
-     {}},
-    {MaterialDomain::Volume,
-     "Material.SurfaceVolumetricFogCloud",
-     {},
-     "EmissiveColor",
-     {},
-     "Albedo",
-     "Extinction",
-     "AmbientOcclusion"},
-};
-
-StringView DomainPin(const DomainConversion& conversion, DomainInput input) noexcept {
-    switch (input) {
-    case DomainInput::Emissive:
-        return conversion.emissivePin;
-    case DomainInput::Opacity:
-        return conversion.opacityPin;
-    case DomainInput::BaseColor:
-        return conversion.baseColorPin;
-    case DomainInput::Subsurface:
-        return conversion.subsurfacePin;
-    case DomainInput::Occlusion:
-        return conversion.occlusionPin;
-    case DomainInput::None:
-        break;
-    }
-
-    return StringView();
-}
 
 // 내보낸 노드 하나다.
 struct SourceNode {
@@ -2800,83 +2737,13 @@ struct ExchangeMaterialGraphBuilder {
     Result<void> BuildOutputs(JsonValue outputs,
                               const Array<exchange_material_graph::NodePins>& pins) noexcept {
         using namespace exchange_material_graph;
-        const MaterialDomain domain = input.traits->domain;
         const bool attributes = input.traits->useMaterialAttributes;
-        const DomainConversion* conversion = nullptr;
-        for (const DomainConversion& entry : DomainConversions) {
-            if (entry.domain == domain) {
-                conversion = &entry;
-            }
-        }
-
         auto output = AddGeneratedNode(OutputRole, OutputType, Vec2(), StringView());
         if (!output) {
             return Result<void>::Failure(output.Error());
         }
 
         const Guid outputId = output.Value();
-        // UE는 Decal을 DefaultLit으로 강제한다(Material.cpp:4085-4100).
-        // shading model은 설정 번역의 traits 값이다(8.7절 7번 — 개정 38).
-        const material::ShadingModelPreset effectiveShading =
-            domain == MaterialDomain::DeferredDecal ? material::ShadingModelPreset::DefaultLit
-                                                    : input.traits->shadingModel;
-        // Substrate 모드는 표면·domain 변환 노드를 만들지 않는다(8.8절 8번 3).
-        const bool surface = !substrateMode && !attributes &&
-                             (conversion == nullptr || !conversion->surfacePin.IsEmpty());
-        Guid surfaceId;
-        Guid domainId;
-        if (surface) {
-            StringBuilder<128> properties(allocator);
-            if (effectiveShading != material::ShadingModelPreset::FromMaterialExpression) {
-                const StringView name = ShadingPresetName(effectiveShading);
-                if (name.IsEmpty()) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
-                }
-
-                JsonWriter writer(properties);
-                if (auto written = WriteSingle(writer, ShadingOverrideKey, name); !written) {
-                    return written;
-                }
-            }
-
-            auto added = AddGeneratedNode(SurfaceRole, SurfaceType, Vec2(SurfaceColumn, 0.0f),
-                                          properties.View());
-            if (!added) {
-                return Result<void>::Failure(added.Error());
-            }
-
-            surfaceId = added.Value();
-        }
-
-        if (conversion != nullptr && !attributes && !substrateMode) {
-            const StringView properties =
-                domain == MaterialDomain::Volume &&
-                        effectiveShading == material::ShadingModelPreset::Unlit
-                    ? EmissiveOnlyProperties
-                    : StringView();
-            auto added = AddGeneratedNode(DomainRole, conversion->type, Vec2(DomainColumn, 0.0f),
-                                          properties);
-            if (!added) {
-                return Result<void>::Failure(added.Error());
-            }
-
-            domainId = added.Value();
-            if (auto linked = Connect(domainId, ResultPin, outputId, OutputSurfacePin); !linked) {
-                return linked;
-            }
-
-            if (surface) {
-                if (auto linked = Connect(surfaceId, ResultPin, domainId, conversion->surfacePin);
-                    !linked) {
-                    return linked;
-                }
-            }
-        } else if (surface) {
-            if (auto linked = Connect(surfaceId, ResultPin, outputId, OutputSurfacePin); !linked) {
-                return linked;
-            }
-        }
-
         // 속성 집합 + Substrate 모드: FrontMaterial 칸을 SetAttributes로 집합에 넣는다(8.8절 9번
         // 1).
         Guid frontAttributesId;
@@ -2927,60 +2794,39 @@ struct ExchangeMaterialGraphBuilder {
             }
 
             // ShadingModel 핀은 설정이 FromMaterialExpression일 때만 쓴다(UE
-            // Material.cpp:3984-4000).
+            // Material.cpp:3984-4000). UE는 Decal을 DefaultLit으로 강제한다(4085-4100).
             if (slot->ueName == ShadingModelSlot &&
-                effectiveShading != material::ShadingModelPreset::FromMaterialExpression) {
+                (input.traits->shadingModel !=
+                     material::ShadingModelPreset::FromMaterialExpression ||
+                 input.traits->domain == MaterialDomain::DeferredDecal)) {
                 continue;
             }
 
-            Guid targets[2];
-            StringView targetPins[2];
-            Name targetKeys[2];
-            usize count = 0;
-            auto add = [&](Guid id, StringView pin, Name key = Name()) noexcept {
-                if (id != Guid{} && (!pin.IsEmpty() || !key.IsNone())) {
-                    targets[count] = id;
-                    targetPins[count] = pin;
-                    targetKeys[count] = key;
-                    ++count;
-                }
-            };
-
-            // Substrate 모드: FrontMaterial → Output.Surface, 나머지는 Output 같은 핀(8.8절 8번 3).
-            const bool front = slot->target == OutputTarget::Front;
-            const bool toSurface = !substrateMode && (slot->target == OutputTarget::Surface ||
-                                                      slot->target == OutputTarget::Both);
-            const bool toOutput = substrateMode ? !front
-                                                : slot->target == OutputTarget::Output ||
-                                                      slot->target == OutputTarget::Both;
-            const StringView domainPin = conversion != nullptr && !attributes && !substrateMode
-                                             ? DomainPin(*conversion, slot->domainInput)
-                                             : StringView();
-            if (front && frontAttributesId != Guid{}) {
-                add(frontAttributesId, StringView(), frontAttributePin);
-            } else if (front) {
-                add(outputId, OutputSurfacePin);
-            }
-
-            if (toSurface && surface) {
-                add(surfaceId, slot->pin);
-            } else if (!domainPin.IsEmpty()) {
-                add(domainId, domainPin);
-            }
-
+            Guid target = outputId;
+            StringView targetPin = slot->pin;
+            Name targetKey;
+            const bool front = slot->ueName == FrontSlot;
             const bool attributeSlot = slot->ueName == AttributesSlot;
-            if (attributeSlot && frontAttributesId != Guid{}) {
-                add(frontAttributesId, SetAttributesInputPin);
-            } else if (toOutput && attributes == attributeSlot &&
-                       !(slot->domainInput == DomainInput::Occlusion && !domainPin.IsEmpty())) {
-                add(outputId, slot->pin);
-            }
-
-            if (count == 0) {
+            if (frontAttributesId != Guid{} && (front || attributeSlot)) {
+                // 속성 집합 + Substrate 모드는 둘 다 SetAttributes로 간다(8.8절 9번 1).
+                target = frontAttributesId;
+                targetPin = SetAttributesInputPin;
+                targetKey = front ? frontAttributePin : Name();
+            } else if (!front && attributes != attributeSlot) {
+                // UE는 속성 집합과 개별 핀 가운데 하나만 읽는다.
                 if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting,
                                        ExchangeMaterialGraphOutputDetail, slot->ueName);
                     !warned) {
                     return warned;
+                }
+
+                continue;
+            }
+
+            // 옛 핀 모드의 상수는 연결이 아니라 핀 값이다(UX11).
+            if (useConstant && !substrateMode) {
+                if (auto stored = StoreOutputConstant(outputId, *slot, constant); !stored) {
+                    return stored;
                 }
 
                 continue;
@@ -3026,21 +2872,76 @@ struct ExchangeMaterialGraphBuilder {
                 }
             }
 
-            for (usize at = 0; at < count; ++at) {
-                auto made = !targetKeys[at].IsNone()
-                                ? Connect(sourceNode, sourcePin, targets[at], targetKeys[at])
-                                : Connect(sourceNode, sourcePin, targets[at], targetPins[at]);
-                if (!made) {
-                    return made;
-                }
+            auto made = !targetKey.IsNone() ? Connect(sourceNode, sourcePin, target, targetKey)
+                                            : Connect(sourceNode, sourcePin, target, targetPin);
+            if (!made) {
+                return made;
             }
         }
 
         return Result<void>::Success();
     }
 
-    // 출력 칸 상수 노드(1성분 → Constant, 2 → Constant2, 3·4 → Constant3 — 색 `{R,G,B,A}`, 벡터
-    // `{X,Y,Z}`)를 만들어 id를 돌려준다. 받지 못하는 모양은 경고 뒤 0 id다.
+    // 출력 칸 상수를 Output 노드의 핀 값으로 둔다(정의 기본값과 같으면 쓰지 않는다 — GD3). 핀 폭과
+    // 맞지 않는 모양은 경고 뒤 버린다. 세 성분 핀의 수 하나(Refraction)는 성분 하나로 두어 연결된
+    // scalar와 같은 넓히기를 거친다.
+    Result<void> StoreOutputConstant(Guid outputId, const exchange_material_graph::OutputSlot& slot,
+                                     JsonValue constant) noexcept {
+        using namespace exchange_material_graph;
+        auto type = Intern(OutputType);
+        auto key = Intern(slot.pin);
+        if (!type || !key) {
+            return Result<void>::Failure(!type ? type.Error() : key.Error());
+        }
+
+        const material::MaterialNodeDefinition* definition = input.catalog->Find(type.Value());
+        const material::MaterialPinDefinition* pin = nullptr;
+        for (usize at = 0; definition != nullptr && at < definition->pins.Size(); ++at) {
+            if (definition->pins[at].key == slot.pin) {
+                pin = &definition->pins[at];
+            }
+        }
+
+        nodegraph::GraphNode* node = nullptr;
+        for (nodegraph::GraphNode& candidate : Main().nodes) {
+            if (candidate.id == outputId) {
+                node = &candidate;
+            }
+        }
+
+        if (pin == nullptr || node == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        // 값을 받는 핀의 기본값 성분 수가 핀의 폭이다. 색의 A는 버린다.
+        const usize width = pin->defaultValue.componentCount;
+        float values[MaskComponents] = {};
+        const usize read = ReadComponents(constant, values);
+        const usize count = read == MaskComponents && width == ColorComponents ? width : read;
+        if (count != 1 && count != width) {
+            return Warn(AssetDiagnosticCode::UnsupportedSetting, ExchangeMaterialGraphOutputDetail,
+                        slot.ueName);
+        }
+
+        bool same = count == width;
+        for (usize at = 0; at < count; ++at) {
+            same = same && values[at] == pin->defaultValue.values[at];
+        }
+
+        if (same) {
+            return Result<void>::Success();
+        }
+
+        material::MaterialPinValue value;
+        value.x = values[0];
+        value.y = count > 1 ? values[1] : 0.0f;
+        value.z = count > 2 ? values[2] : 0.0f;
+        value.componentCount = static_cast<uint8>(count);
+        return StorePinValue(*node, key.Value(), value);
+    }
+
+    // Substrate 모드의 출력 칸 상수 노드(1성분 → Constant, 2 → Constant2, 3·4 → Constant3 — 색
+    // `{R,G,B,A}`, 벡터 `{X,Y,Z}`)를 만들어 id를 돌려준다. 받지 못하는 모양은 경고 뒤 0 id다.
     Result<Guid> MakeConstant(JsonValue constant, StringView slot, usize order) noexcept {
         using namespace exchange_material_graph;
         float values[MaskComponents] = {};
