@@ -374,13 +374,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::AbilityTargetActor::base",
-      "id": "d06b8be5338d4b9baff26e1349b7e821",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::AbilityTargetActor::debugDraw",
       "id": "e7b9a1c8293b4dbb83a00b760e745cbd",
       "aliases": [],
@@ -1249,13 +1242,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::TargetReticle::base",
-      "id": "423848961d4444deac08fc812d10484a",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::TargetReticle::facing",
       "id": "e77049833d784dc1b0714448217db4cf",
       "aliases": [],
@@ -1300,6 +1286,20 @@
       "kind": "field",
       "name": "rocks::TargetTraceActor::traceAffectsAimPitch",
       "id": "324cd93051de48be84f547f61fcb3ba3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::AbilityTargetActor::base",
+      "id": "d06b8be5338d4b9baff26e1349b7e821",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::TargetReticle::base",
+      "id": "423848961d4444deac08fc812d10484a",
       "aliases": [],
       "retired": false
     },
