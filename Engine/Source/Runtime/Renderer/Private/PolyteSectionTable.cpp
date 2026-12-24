@@ -71,6 +71,7 @@ Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
         ranges_.Free(row.first, row.count);
     }
 
+    const bool overflowed = row.overflowed;
     row = {};
     if (count == 0) {
         return Result<void>::Success();
@@ -82,6 +83,7 @@ Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
             return Result<void>::Failure(first.Error());
         }
 
+        row.overflowed = true;
         if (!overflowReported_) {
             overflowReported_ = true;
             Log::Warning(LogRenderer,
@@ -101,6 +103,7 @@ Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
 
     row.first = first.Value();
     row.count = count;
+    recovered_ = recovered_ || overflowed;
     return Result<void>::Success();
 }
 

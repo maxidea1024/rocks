@@ -27,8 +27,11 @@ void RendererPolyte::SetSettings(const PolyteSettings& settings) noexcept {
 }
 
 void RendererPolyte::SetCaps(const PolyteCaps& caps) noexcept {
+    if (caps_ == caps) {
+        return;
+    }
+
     caps_ = caps;
-    unavailable_ = false;
     ApplyCapacity();
 }
 
@@ -129,7 +132,7 @@ void RendererPolyte::MarkUnavailable(const char* reason) noexcept {
         unavailable_ = true;
         Log::Error(LogRenderer,
                    "Polyte cannot draw ({Reason}); Polyte meshes are drawn with their fallback "
-                   "meshes until the device resources are created again",
+                   "meshes until the engine shaders are opened again",
                    reason);
     }
 }

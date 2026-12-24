@@ -57,11 +57,20 @@ public:
         dirty_.Clear();
     }
 
+    // 용량이 모자라 줄이 없던 행이 줄을 얻었으면 참을 주고 지운다. 그 행의 GPU Scene 항목은 줄이
+    // 없는 값(0)이므로 다시 올려야 한다(GpuScene::RequestResync).
+    bool TakeRecovered() noexcept {
+        const bool recovered = recovered_;
+        recovered_ = false;
+        return recovered;
+    }
+
 private:
     struct Row {
         uint32 first = 0;
         uint32 count = 0;
         bool drawable = false;
+        bool overflowed = false;
     };
 
     Result<void> Resize(Row& row, uint32 count) noexcept;
@@ -73,6 +82,7 @@ private:
     ElementRangeAllocator ranges_;
     DirtyElementList dirty_;
     bool overflowReported_ = false;
+    bool recovered_ = false;
 };
 
 } // namespace rocks::render

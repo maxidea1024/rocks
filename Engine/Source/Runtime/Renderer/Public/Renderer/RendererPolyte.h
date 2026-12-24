@@ -33,6 +33,7 @@ public:
     RendererPolyte& operator=(const RendererPolyte&) = delete;
 
     void SetSettings(const PolyteSettings& settings) noexcept;
+    // 프레임마다 불러도 된다. 값이 바뀌었을 때만 page 칸 수를 다시 정한다.
     void SetCaps(const PolyteCaps& caps) noexcept;
 
     const PolyteSettings& Settings() const noexcept {
@@ -66,9 +67,14 @@ public:
 
     void RemoveScene(RenderSceneId scene) noexcept;
 
-    // GPU 쪽이 후보를 그리지 못했다. Error를 한 번 내고, 다음 Update부터 SetCaps까지 꺼 둔다(대체
-    // 메시로 그린다 — PYD24).
+    // GPU 쪽이 후보를 그리지 못했다. Error를 한 번 내고, 다음 Update부터 MarkAvailable까지 꺼 둔다
+    // (대체 메시로 그린다 — PYD24).
     void MarkUnavailable(const char* reason) noexcept;
+
+    // GPU 쪽이 셰이더와 파이프라인을 다시 열었다. 다음 Update부터 다시 켤 수 있다.
+    void MarkAvailable() noexcept {
+        unavailable_ = false;
+    }
 
     // page 버퍼가 가질 수 있는 칸 수다(장치 상한).
     uint32 PageSlotLimit() const noexcept;

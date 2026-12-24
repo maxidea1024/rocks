@@ -80,6 +80,7 @@ Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
     }
 
     open_ = true;
+    opened_ = true;
     return Result<void>::Success();
 }
 

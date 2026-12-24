@@ -88,6 +88,13 @@ public:
         return open_;
     }
 
+    // 지난 호출 뒤에 Open이 성공했으면 참을 주고 지운다(RendererPolyte::MarkAvailable을 부를 때).
+    bool TakeOpened() noexcept {
+        const bool opened = opened_;
+        opened_ = false;
+        return opened;
+    }
+
     // 다 온 카운터를 읽고 다음 것을 요청한다. 렌더러 프레임의 첫 호출만 일한다. 그래프를 실행하는
     // 중이 아닐 때 부른다.
     void BeginFrame(const SceneGpuFrame& frame, const PolyteSettings& settings) noexcept;
@@ -133,6 +140,7 @@ private:
     uint32 views_ = 0;
     uint32 countedView_ = 0;
     bool open_ = false;
+    bool opened_ = false;
 };
 
 } // namespace rocks::render

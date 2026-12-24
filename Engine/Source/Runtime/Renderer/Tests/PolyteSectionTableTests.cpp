@@ -131,6 +131,26 @@ TEST(PolyteSectionTable_FullTableFallsBack) {
     REQUIRE(scene.ApplyInstanceChanges(changes, bench.meshes, bench.materials, 1));
     REQUIRE(small.Update(scene, bench.meshes));
     CHECK((small.StartOf(0) != 0) != (small.StartOf(1) != 0));
+    CHECK(!small.TakeRecovered());
+
+    // 줄을 가진 인스턴스를 지우고 남은 행을 다시 만들면 그 행이 줄을 얻고 한 번 알린다.
+    const uint32 dropped = small.StartOf(0) != 0 ? 0u : 1u;
+    const RenderInstanceId removes[] = {renderer_test::InstanceId(dropped)};
+    const RenderMaterialAssignment repaint[] = {
+        {renderer_test::InstanceId(1u - dropped), 0, PolyteSceneBench::TwoSidedId}};
+    REQUIRE(bench.Add(2, PolyteSceneBench::TwoSidedId));
+    SceneChangeList swap;
+    swap.removes = removes;
+    swap.materialAssignments = repaint;
+    REQUIRE(scene.ApplyInstanceChanges(swap, bench.meshes, bench.materials, 2));
+    REQUIRE(small.Update(scene, bench.meshes));
+    if (small.StartOf(1u - dropped) == 0) {
+        // 지운 행보다 먼저 보았으면 다음 갱신에서 얻는다.
+        REQUIRE(small.Update(scene, bench.meshes));
+    }
+
+    CHECK(small.StartOf(1u - dropped) != 0 && small.StartOf(dropped) == 0);
+    CHECK(small.TakeRecovered() && !small.TakeRecovered());
     scene.Clear(bench.meshes, bench.materials);
     REQUIRE(small.Update(scene, bench.meshes));
     CHECK(small.StartOf(0) == 0 && small.StartOf(1) == 0);
@@ -155,14 +175,19 @@ TEST(PolyteViewRows_SplitsByTheConditions) {
           out.meshRows[3] == 4);
     CHECK(!out.writesVelocity);
 
-    // GPU가 그리지 못하면 다음 프레임부터 모두 보통 메시다.
+    // GPU가 그리지 못하면 다음 프레임부터 모두 보통 메시다. 렌더 lane은 능력을 프레임마다 다시
+    // 넣는다.
     bench.polyte.MarkUnavailable("test");
-    REQUIRE(bench.Apply() && Split(bench, rows, out));
-    CHECK(out.candidates.IsEmpty() && out.meshRows.Size() == 6);
     PolyteCaps caps;
     caps.supported = true;
     caps.maxBufferBytes = 64ull * 1024ull * 1024ull;
-    bench.polyte.SetCaps(caps);
+    for (uint32 frame = 0; frame < 2; ++frame) {
+        bench.polyte.SetCaps(caps);
+        REQUIRE(bench.Apply() && Split(bench, rows, out));
+        CHECK(out.candidates.IsEmpty() && out.meshRows.Size() == 6);
+    }
+
+    bench.polyte.MarkAvailable();
     REQUIRE(bench.Apply() && Split(bench, rows, out));
     CHECK(out.candidates.Size() == 2);
 }

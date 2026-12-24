@@ -30,6 +30,8 @@ struct PolyteSettings {
 struct PolyteCaps {
     bool supported = false;
     uint64 maxBufferBytes = 0;
+
+    bool operator==(const PolyteCaps&) const noexcept = default;
 };
 
 } // namespace rocks::render

@@ -6138,8 +6138,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     // Polyte page와 표다(Docs/Design/Polyte 4.1절 — UE FStreamingManager::BeginAsyncUpdate 자리).
-    if (auto prepared = polyte_.Prepare(sceneFrame, renderer_->Polyte()); stopsScene(prepared)) {
-        return prepared;
+    // 어떤 오류든 장면을 멈추지 않고 다음 프레임부터 대체 메시로 그린다(PYD24).
+    if (polyteViews_.TakeOpened()) {
+        renderer_->Polyte().MarkAvailable();
+    }
+
+    if (auto prepared = polyte_.Prepare(sceneFrame, renderer_->Polyte()); !prepared) {
+        renderer_->Polyte().MarkUnavailable(ErrorCodeName(prepared.Error()));
     }
 
     // Radia 표다(37.5f절 4.1 — UE UpdateLumenScene의 업로드 자리).

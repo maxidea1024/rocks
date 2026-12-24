@@ -108,7 +108,12 @@
 //                                  (Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md
 //                                  UG3c4c — --hud·--capture·--frames가 있어야 하고 다른 캡처
 //                                  프레임 인자와 같이 줄 수 없다. --frames는 상한이고 그 전에
-//                                  준비되지 않으면 종료 1). --hud는 사용자가 주지 않았으면
+//                                  준비되지 않으면 종료 1).
+//                                  --capture-after-scene-ready K는 장면 내용이 처음 다 준비된
+//                                  프레임 R의 K 프레임 뒤에 찍고 R + K + 1에서 끝낸다. World
+//                                  시간·카메라 경로·view의 프레임 번호를 R부터 센다
+//                                  (Docs/Design/Renderer 29.9절 — --window·--capture·--frames가
+//                                  있어야 하고 --frames는 상한이다). --hud는 사용자가 주지 않았으면
 //                                  --set=Game.InputIcons.iconSets=에 견본 아이콘 자료 둘을 넣는다
 //   Sandbox --hud-self-test
 //                                  게임 HUD 화면 시험만 돈다(UiToolkit 51.5·51.6절, 51.7절 UG3c4c
@@ -163,7 +168,7 @@ int Usage() noexcept {
             "[--preview-mesh <asset-id>] "
             "[--preview-placement x y z pitch yaw roll scale] "
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
-            "--capture-after-hud-ready K]] "
+            "--capture-after-hud-ready K | --capture-after-scene-ready K]] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
@@ -420,15 +425,19 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                 if (++index >= arguments.Size()) {
                     return Usage();
                 }
+
                 auto parsed = rocks::TryParseDouble(arguments[index]);
                 if (!parsed || !rocks::math::IsFinite(parsed.Value())) {
                     return Usage();
                 }
+
                 value = parsed.Value();
             }
+
             if (values[6] <= 0) {
                 return Usage();
             }
+
             options.previewPlacement.translation = {values[0], values[1], values[2]};
             options.previewPlacement.rotation =
                 rocks::Rotator<double>(values[3], values[4], values[5]).ToQuaternion();
@@ -462,6 +471,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             ++index;
         } else if (Is(argument, "--capture-after-hud-ready") && hasValue &&
                    ParseFrames(arguments[index + 1], options.captureAfterHudReady)) {
+            ++index;
+        } else if (Is(argument, "--capture-after-scene-ready") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.captureAfterSceneReady)) {
             ++index;
         } else if (Is(argument, "--config") && hasValue) {
             options.configPath = arguments[++index].Data();
@@ -561,6 +573,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     if (options.captureAfterHudReady != 0 &&
         (!options.hud || options.capturePath == nullptr || options.captureFrame != 0 ||
          options.captureAfterSupply != 0 || !framesGiven)) {
+        return Usage();
+    }
+
+    // 장면 준비 캡처는 장면이 있는 창 캡처에서만 쓰고 프레임 상한이 있어야 하며 다른 캡처 프레임과
+    // 같이 줄 수 없다(Docs/Design/Renderer 29.9절).
+    if (options.captureAfterSceneReady != 0 &&
+        (!options.window || !options.render || options.hudOnly || options.capturePath == nullptr ||
+         options.captureFrame != 0 || options.captureAfterSupply != 0 ||
+         options.captureAfterHudReady != 0 || !framesGiven)) {
         return Usage();
     }
 
