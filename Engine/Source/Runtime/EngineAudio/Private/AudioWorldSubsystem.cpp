@@ -54,11 +54,12 @@ void AudioWorldSubsystem::Deinitialize(World& world) noexcept {
 }
 
 void AudioWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
-    (void)world;
     // context.paused는 IsPaused && !singleStep이다(디버그 단일 스텝 frame은 흐른다 — 3.44.1절).
     if (engine_ != nullptr && scene_.IsValid()) {
         engine_->SetSceneWorldPaused(scene_, context.paused);
     }
+
+    Visualize(world);
 }
 
 Result<void> AudioWorldSubsystem::SetPaused(bool paused) noexcept {
@@ -70,6 +71,7 @@ Result<void> AudioWorldSubsystem::SetPaused(bool paused) noexcept {
 }
 
 void AudioWorldSubsystem::ReleaseScene() noexcept {
+    StopVisualizing();
     if (engine_ != nullptr && scene_.IsValid()) {
         engine_->UnregisterScene(scene_);
     }

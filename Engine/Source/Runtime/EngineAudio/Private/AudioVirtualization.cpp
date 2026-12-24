@@ -70,6 +70,7 @@ void AudioDeviceContext::EnterVirtual(uint32 slot, uint64 now) noexcept {
     // 가상 사본은 소리 낸 시간을 0부터 센다(UE CreateVirtualCopy — PlaybackTimeNonVirtualized = 0,
     // AS 217).
     record.voicedTime = 0.0;
+    record.virtualStartFrame = RecordNow(record, now);
     record.virtualInterval = VirtualCheckDelay(record);
     record.virtualCheckFrame = now + record.virtualInterval;
     ++stats_.virtualizations;

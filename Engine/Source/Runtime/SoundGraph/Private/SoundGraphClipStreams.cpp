@@ -155,6 +155,18 @@ SoundGraphClipStream* SoundGraphClipStreams::Find(const SoundGraphClip* clip,
     return nullptr;
 }
 
+bool SoundGraphClipStreams::Contains(const SoundGraphClipStream* stream) const noexcept {
+    for (const SoundGraphClipStream* entry =
+             platform::AtomicLoad<platform::MemoryOrder::Acquire>(&head_);
+         entry != nullptr; entry = entry->next) {
+        if (entry == stream) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void SoundGraphClipStreams::ReleaseChunks() noexcept {
     for (SoundGraphClipStream* entry = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&head_);
          entry != nullptr; entry = entry->next) {
