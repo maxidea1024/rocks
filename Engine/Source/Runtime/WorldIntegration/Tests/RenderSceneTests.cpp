@@ -145,6 +145,44 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     CHECK(rig.resources.Find(MaterialAsset)->releases == 1);
 }
 
+// packet을 만든 뒤 받아들여지기 전에 옮긴 것은 그 packet이 추가를 실었든 이동을 실었든 다음
+// packet에 실린다(미리보기 바닥처럼 view를 채우면서 옮기는 경우).
+TEST(WorldIntegration_RenderSceneKeepsMovesMadeBeforeCommit) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const auto move = [&](double x) noexcept {
+        return IsTrue(rig.world->With<StaticMeshComponent>(
+            component, [x](StaticMeshComponent& value) noexcept {
+                return value.SetRelativeLocation(Vec3d(x, 0.0, 0.0)).IsOk();
+            }));
+    };
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1);
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1);
+    REQUIRE(move(10.0));
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.transforms.Size() == 1);
+    CHECK(frame.packets[0].changes.transforms[0].localToWorld.GetTranslation().x == 10.0);
+    REQUIRE(move(20.0));
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.transforms.Size() == 1);
+    CHECK(frame.packets[0].changes.transforms[0].localToWorld.GetTranslation().x == 20.0);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.transforms.IsEmpty());
+    rig.connection->Commit(true);
+}
+
 // 정적 메시의 고정 LOD다(MeshEditor 13.3절 MXR17): 메시를 기다리는 동안 바꿔도, 그린 뒤 바꿔도 그
 // 번호의 메시를 요청하고 옛 인스턴스를 뺀다. LOD 수보다 큰 번호는 마지막 LOD다.
 TEST(WorldIntegration_RenderSceneStaticForcedLod) {

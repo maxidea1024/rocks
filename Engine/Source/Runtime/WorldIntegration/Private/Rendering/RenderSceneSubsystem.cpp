@@ -1159,6 +1159,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.customDepth = customDepth;
             entry.desc.sectionMaterials = materials.Value();
             primitive.addInFlight = true;
+            primitive.transformDirty = false;
         } else {
             if (needsMove) {
                 render::RenderInstanceTransform& entry = moves.Value()[move++];
@@ -1166,6 +1167,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 entry.localToWorld = matrix;
                 entry.actorWorldPosition = location;
                 primitive.transformInFlight = true;
+                primitive.transformDirty = false;
             }
 
             if (needsFlags) {
@@ -1344,7 +1346,6 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
     for (Primitive& primitive : primitives_) {
         if (accepted && primitive.addInFlight) {
             primitive.addSent = true;
-            primitive.transformDirty = false;
             primitive.predecessor = NoPrimitive;
         }
 
@@ -1355,8 +1356,10 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
 
         primitive.removeInFlight = false;
 
-        if (accepted && primitive.transformInFlight) {
-            primitive.transformDirty = false;
+        // 거부되면 실은 이동을 되돌린다(추가는 addSent가 거짓이라 다음 packet이 지금 자리로
+        // 싣는다). 받아들여져도 BuildChanges 뒤에 생긴 이동은 남아 다음 packet에 실린다.
+        if (!accepted && primitive.transformInFlight) {
+            primitive.transformDirty = true;
         }
 
         if (accepted && primitive.poseInFlight) {
