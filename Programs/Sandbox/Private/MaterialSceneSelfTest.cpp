@@ -13696,6 +13696,18 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
         instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
     }
 
+    // 반투명 상자다. Radia의 장면에 들어가지 않고, 넣을 때마다 세대를 올린다.
+    const render::RenderMaterialId translucent = MaterialIdOf(TestMaterial::TranslucentContactOff);
+    render::RenderInstanceAdd translucentBox = instances[0];
+    translucentBox.id =
+        render::RenderInstanceId{SlotHandle{radia_test::RadiaSceneTranslucentBox, 0}};
+    translucentBox.desc.localToWorld =
+        radia_test::RadiaSceneTransform(radia_test::RadiaSceneTranslucentBox);
+    translucentBox.desc.actorWorldPosition = translucentBox.desc.localToWorld.GetTranslation();
+    translucentBox.desc.sectionMaterials = Span<const render::RenderMaterialId>(&translucent, 1);
+    translucentBox.desc.flags = render::RenderInstanceVisible |
+                                render::RenderInstanceNoDistanceField |
+                                render::RenderInstanceNoDynamicIndirect;
     const render::RenderLightAdd lightAdds[] = {
         {render::RenderLightId{SlotHandle{0, 1}}, radia_test::RadiaSceneSun()}};
     auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
@@ -13750,6 +13762,23 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
         if (step.mirrorFloor != last.mirrorFloor) {
             packet.changes.materialAssignments =
                 Span<const render::RenderMaterialAssignment>(&floor, 1);
+        }
+
+        const bool hasBox = RadiaTranslucencyHasBox(step.translucency);
+        if (hasBox != RadiaTranslucencyHasBox(last.translucency)) {
+            if (hasBox) {
+                ++translucentBox.id.slot.generation;
+                packet.changes.adds = Span<const render::RenderInstanceAdd>(&translucentBox, 1);
+            } else {
+                packet.changes.removes =
+                    Span<const render::RenderInstanceId>(&translucentBox.id, 1);
+            }
+        }
+
+        const bool hasFog = RadiaTranslucencyHasFog(step.translucency);
+        if (hasFog != RadiaTranslucencyHasFog(last.translucency)) {
+            packet.changes.fogChanged = true;
+            packet.changes.fog = hasFog ? RadiaTranslucencyFog() : render::RenderHeightFogDesc{};
         }
 
         last = step;
@@ -13823,6 +13852,21 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                      ReadExported(device, handles, history.frames, bytes / 4,
                                   images.reflectionFrames);
                 Check(ok, "scene RG the reflection and its history read back");
+            }
+
+            images.volume.Clear();
+            const render::RendererGpu::RadiaTranslucencyHistoryInfo volume =
+                gpu.LatestRadiaTranslucency(RadiaGatherSceneId, view.id);
+            images.volumeLayout = volume.layout;
+            const bool hasVolume = RadiaTranslucencyHasVolume(step.translucency);
+            Check(volume.volume.IsNull() != hasVolume,
+                  "scene RG makes the translucency volume only when it is on");
+            if (ok && hasVolume && !volume.volume.IsNull()) {
+                const IntVec2 size = volume.layout.TextureSize();
+                ok = ReadExported(device, handles, volume.volume,
+                                  static_cast<usize>(size.x) * static_cast<usize>(size.y) * 8,
+                                  images.volume);
+                Check(ok, "scene RG the translucency volume reads back");
             }
         }
 

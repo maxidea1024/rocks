@@ -21,6 +21,8 @@ namespace sandbox::radia_test {
 
 inline constexpr rocks::uint32 RadiaSceneObjects = 3;
 inline constexpr rocks::uint32 RadiaSceneFloor = 0;
+// 방에 세우는 반투명 상자다. 거리장과 카드에 없어 TraceObjects는 지나간다.
+inline constexpr rocks::uint32 RadiaSceneTranslucentBox = RadiaSceneObjects;
 // M_LitConstant의 자체발광이다.
 inline constexpr double RadiaSceneEmissive = 0.01;
 // M_LitConstant의 거칠기다.
@@ -55,6 +57,13 @@ struct RadiaSurfaceHit {
 
 RadiaSurfaceHit TraceObjects(const rocks::Vec3d& start, const rocks::Vec3d& direction) noexcept;
 
+// 물체 하나만 본다. RadiaSceneTranslucentBox도 된다.
+RadiaSurfaceHit TraceObject(rocks::uint32 object, const rocks::Vec3d& start,
+                            const rocks::Vec3d& direction) noexcept;
+
+// 모든 물체에서 margin(cm)보다 먼 자리인가다.
+bool IsOpenPlace(const rocks::Vec3d& position, double margin) noexcept;
+
 // 면의 안쪽이고 다른 물체에서 멀어서, 거리장의 둥근 모서리가 결과를 바꾸지 않는 자리인가다.
 bool IsClearHit(const RadiaSurfaceHit& hit, const rocks::Vec3d& start,
                 const rocks::Vec3d& direction) noexcept;
@@ -84,6 +93,17 @@ struct RadiaSceneLight {
 rocks::Vec3d DirectIrradiance(const RadiaSurfaceHit& hit, const RadiaSceneLight& light) noexcept;
 rocks::Vec3d IndirectIrradiance(const RadiaSurfaceHit& hit, rocks::uint32 seed,
                                 const RadiaSceneLight& light) noexcept;
+
+// 표면이 없는 자리에 사방에서 오는 빛이다. 해의 직접광은 없다.
+struct RadiaSphereLight {
+    // 모든 방향의 밝기의 평균이다.
+    rocks::Vec3d average = rocks::Vec3d::Zero();
+    // 밝기(휘도) × 방향의 평균이다.
+    rocks::Vec3d moment = rocks::Vec3d::Zero();
+};
+
+RadiaSphereLight SphereLight(const rocks::Vec3d& position, rocks::uint32 seed,
+                             const RadiaSceneLight& light) noexcept;
 
 // toCamera에서 볼 때 보이는 GGX 미세면이 비추는 밝기의 평균이다(Fresnel과 가림은 곱하지 않는다).
 // 셰이더처럼 분포의 꼬리 10%는 뺀다. 표면 뒤로 가는 방향은 0으로 센다.

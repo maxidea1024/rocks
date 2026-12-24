@@ -10,11 +10,12 @@ namespace sandbox::radia_test {
 
 namespace {
 
-// 물체마다의 가운데와 반 크기(cm)다: 바닥(윗면 z = 0), 벽(+Y 면이 장면을 본다), 상자.
-const Vec3d ObjectCenters[RadiaSceneObjects] = {Vec3d(0.0, 0.0, -20.0), Vec3d(0.0, -420.0, 130.0),
-                                                Vec3d(110.0, -60.0, 120.0)};
-const Vec3d ObjectHalves[RadiaSceneObjects] = {Vec3d(400.0, 400.0, 20.0), Vec3d(400.0, 20.0, 150.0),
-                                               Vec3d(70.0, 70.0, 120.0)};
+// 물체마다의 가운데와 반 크기(cm)다: 바닥(윗면 z = 0), 벽(+Y 면이 장면을 본다), 상자, 반투명 상자.
+constexpr uint32 ObjectCount = RadiaSceneObjects + 1;
+const Vec3d ObjectCenters[ObjectCount] = {Vec3d(0.0, 0.0, -20.0), Vec3d(0.0, -420.0, 130.0),
+                                          Vec3d(110.0, -60.0, 120.0), Vec3d(-110.0, 130.0, 110.0)};
+const Vec3d ObjectHalves[ObjectCount] = {Vec3d(400.0, 400.0, 20.0), Vec3d(400.0, 20.0, 150.0),
+                                         Vec3d(70.0, 70.0, 120.0), Vec3d(60.0, 60.0, 60.0)};
 constexpr double CubeHalf = 50.0;
 
 const Vec3d RadiaCamera(-330.0, 260.0, 380.0);
@@ -207,24 +208,49 @@ uint32 RadiaGatherImageOcclusionRow(render::RenderPath path) noexcept {
                                                 : RadiaGatherImageRoughRow;
 }
 
-RadiaSurfaceHit TraceObjects(const Vec3d& start, const Vec3d& direction) noexcept {
+RadiaSurfaceHit TraceObject(uint32 object, const Vec3d& start, const Vec3d& direction) noexcept {
     RadiaSurfaceHit hit;
+    double enter = 0.0;
+    uint32 axis = 3;
+    if (CrossesObject(object, start, direction, 0.0, enter, axis) && axis < 3) {
+        hit.found = true;
+        hit.object = object;
+        hit.distance = enter;
+        hit.position = start + direction * enter;
+        const double side = direction[axis] > 0.0 ? -1.0 : 1.0;
+        hit.normal = Vec3d(axis == 0 ? side : 0.0, axis == 1 ? side : 0.0, axis == 2 ? side : 0.0);
+    }
+
+    return hit;
+}
+
+RadiaSurfaceHit TraceObjects(const Vec3d& start, const Vec3d& direction) noexcept {
+    RadiaSurfaceHit nearest;
     for (uint32 object = 0; object < RadiaSceneObjects; ++object) {
-        double enter = 0.0;
-        uint32 axis = 3;
-        if (CrossesObject(object, start, direction, 0.0, enter, axis) && axis < 3 &&
-            (!hit.found || enter < hit.distance)) {
-            hit.found = true;
-            hit.object = object;
-            hit.distance = enter;
-            const double side = direction[axis] > 0.0 ? -1.0 : 1.0;
-            hit.normal =
-                Vec3d(axis == 0 ? side : 0.0, axis == 1 ? side : 0.0, axis == 2 ? side : 0.0);
+        const RadiaSurfaceHit hit = TraceObject(object, start, direction);
+        if (hit.found && (!nearest.found || hit.distance < nearest.distance)) {
+            nearest = hit;
         }
     }
 
-    hit.position = start + direction * hit.distance;
-    return hit;
+    return nearest;
+}
+
+bool IsOpenPlace(const Vec3d& position, double margin) noexcept {
+    for (uint32 object = 0; object < RadiaSceneObjects; ++object) {
+        // 가장 먼 축에서 물체의 면까지의 거리다. 모서리 쪽은 조금 더 멀지만 넉넉하게 뺀다.
+        double apart = -1.0e9;
+        for (uint32 axis = 0; axis < 3; ++axis) {
+            apart = math::Max(apart, math::Abs(position[axis] - ObjectCenters[object][axis]) -
+                                         ObjectHalves[object][axis]);
+        }
+
+        if (apart < margin) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool IsClearSurface(const RadiaSurfaceHit& hit) noexcept {
@@ -326,6 +352,27 @@ Vec3d IndirectIrradiance(const RadiaSurfaceHit& surface, uint32 seed,
     return sum * (1.0 / PathCount);
 }
 
+RadiaSphereLight SphereLight(const Vec3d& position, uint32 seed,
+                             const RadiaSceneLight& light) noexcept {
+    using platform::PlatformMath;
+    RadiaSphereLight sum;
+    uint32 state = seed;
+    for (uint32 path = 0; path < PathCount; ++path) {
+        const double height = PathNumber(state) * 2.0 - 1.0;
+        const double angle = PathNumber(state) * 2.0 * math::Pi<double>;
+        const double radius = math::Sqrt(math::Max(1.0 - height * height, 0.0));
+        const Vec3d direction(radius * PlatformMath::Cos(angle), radius * PlatformMath::Sin(angle),
+                              height);
+        const Vec3d radiance = PathLight(position, direction, state, light);
+        const double luminance = radiance.x * 0.2126 + radiance.y * 0.7152 + radiance.z * 0.0722;
+        sum.average = sum.average + radiance;
+        sum.moment = sum.moment + direction * luminance;
+    }
+
+    const double scale = 1.0 / (PathCount * math::Pi<double>);
+    return RadiaSphereLight{sum.average * scale, sum.moment * scale};
+}
+
 Vec3d ReflectedRadiance(const RadiaSurfaceHit& surface, const Vec3d& toCamera, double roughness,
                         uint32 seed, const RadiaSceneLight& light) noexcept {
     Vec3d sum = Vec3d::Zero();
@@ -373,8 +420,8 @@ Vec3d RadiaFaceSum::AverageExpected() const noexcept {
 }
 
 const char* RadiaObjectName(uint32 object) noexcept {
-    const char* const names[RadiaSceneObjects] = {"floor", "wall", "box"};
-    return object < RadiaSceneObjects ? names[object] : "unknown";
+    const char* const names[ObjectCount] = {"floor", "wall", "box", "translucent box"};
+    return object < ObjectCount ? names[object] : "unknown";
 }
 
 } // namespace sandbox::radia_test

@@ -9,6 +9,7 @@
 #include <Renderer/RendererSystemSettings.h>
 
 #include "MaterialSceneRadiaCommon.h"
+#include "MaterialSceneRadiaTranslucency.h"
 
 // 장면 RG(화면 probe의 확산 간접광과 거친 반사, 추적하는 반사 — Docs/Design/Renderer 37.5m절
 // 8·37.5o절)이다.
@@ -33,6 +34,8 @@ enum class RadiaGatherCheck : rocks::uint8 {
     Reflection,
     // 2 × 2픽셀에 광선 하나로 같은 그림을 그린다.
     ReflectionHalf,
+    // 반투명 상자나 안개를 그린다(37.5p절). 무엇을 그리는지는 translucency가 정한다.
+    Translucency,
     // 바닥이 거울이다.
     MirrorFloor,
     // 카메라를 옮긴 바로 다음 프레임이다. 이력이 이어지고 새로 드러난 곳만 처음부터 센다.
@@ -57,6 +60,8 @@ struct RadiaGatherSceneStep {
     // 반사 광선 하나의 픽셀 수다. 0이면 반사를 추적하지 않는다.
     rocks::uint32 reflection = 0;
     bool mirrorFloor = false;
+    // None이 아니면 간접광 볼륨을 보는 프레임이다.
+    RadiaTranslucencyCase translucency = RadiaTranslucencyCase::None;
 };
 
 rocks::uint32 RadiaGatherSceneFrames() noexcept;
@@ -75,10 +80,13 @@ rocks::uint32 RadiaGatherSceneRows(const RadiaGatherSceneStep& step,
 
 // 앞 프레임의 결과와 견주는 값이다.
 struct RadiaGatherSceneState {
-    explicit RadiaGatherSceneState(rocks::Allocator& allocator) noexcept : bounce(allocator) {
+    explicit RadiaGatherSceneState(rocks::Allocator& allocator) noexcept
+        : bounce(allocator), translucent(allocator) {
     }
 
     rocks::Array<rocks::uint8> bounce;
+    // 바로 앞의 Translucency 프레임의 장면 색이다.
+    rocks::Array<rocks::uint8> translucent;
 };
 
 using RadiaGatherSceneCheckFn = void (*)(bool, const char*) noexcept;
@@ -91,15 +99,19 @@ using RadiaGatherSceneCheckFn = void (*)(bool, const char*) noexcept;
 // - reflection, reflectionFrames: 추적한 반사의 층(RGBA16Float)과 센 프레임 수(R16Float)다.
 // Deferred
 //   view가 반사를 추적할 때만 있다.
+// - volume: 누적한 간접광 볼륨(RGBA16Float)과 그 배치다. 볼륨을 켠 Translucency 프레임에만 있다.
 struct RadiaGatherSceneImages {
     explicit RadiaGatherSceneImages(rocks::Allocator& allocator) noexcept
-        : gather(allocator), color(allocator), reflection(allocator), reflectionFrames(allocator) {
+        : gather(allocator), color(allocator), reflection(allocator), reflectionFrames(allocator),
+          volume(allocator) {
     }
 
     rocks::Array<rocks::uint8> gather;
     rocks::Array<rocks::uint8> color;
     rocks::Array<rocks::uint8> reflection;
     rocks::Array<rocks::uint8> reflectionFrames;
+    rocks::Array<rocks::uint8> volume;
+    rocks::render::RadiaTranslucencyLayout volumeLayout;
 };
 
 // 이 프레임이 반사를 추적하는가다.

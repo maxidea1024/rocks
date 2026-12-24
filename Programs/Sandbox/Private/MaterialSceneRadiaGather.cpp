@@ -1,6 +1,7 @@
 #include "MaterialSceneRadiaGather.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 #include <stdio.h>
 
 #include "MaterialSceneRadiaLighting.h"
@@ -48,6 +49,22 @@ constexpr GatherPhase GatherPhases[] = {
     {GatherSettleFrames, {RadiaGatherCheck::Reflection, true, false, false, true, true, false, 1}},
     {GatherSettleFrames,
      {RadiaGatherCheck::ReflectionHalf, true, false, false, true, true, false, 2}},
+    // 장면 색의 차이를 견주므로 표면의 빛이 화면을 따라 바뀌지 않게 화면 추적을 끈다.
+    {GatherSettleFrames,
+     {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::BoxOff}},
+    {GatherWarmupFrames,
+     {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::BoxOn}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::BoxReflection}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::FogOff}},
+    {GatherWarmupFrames,
+     {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::FogOn}},
     // 바닥의 카드를 다시 담고 빛이 다시 튕기기를 기다린다.
     {GatherWarmupFrames,
      {RadiaGatherCheck::MirrorFloor, true, false, false, true, true, false, 1, true}},
@@ -55,6 +72,13 @@ constexpr GatherPhase GatherPhases[] = {
     {GatherWarmupFrames, {RadiaGatherCheck::None, true, false, false, true, true, false, 1}},
     {0, {RadiaGatherCheck::Moved, true, true, false, true, true, false, 1}},
     {GatherWarmupFrames, {RadiaGatherCheck::Sky, true, true, true, true}},
+    // 하늘만 남은 방이다. 볼륨이 가려진 하늘을 안다.
+    {GatherDarkFrames,
+     {RadiaGatherCheck::Translucency, false, true, true, false, true, false, 0, false,
+      RadiaTranslucencyCase::BoxOff}},
+    {GatherWarmupFrames,
+     {RadiaGatherCheck::Translucency, false, true, true, false, true, false, 0, false,
+      RadiaTranslucencyCase::BoxOn}},
     {GatherDarkFrames, {RadiaGatherCheck::Dark, true, true, false, false}}};
 
 constexpr uint32 GatherPixelStep = 6;
@@ -93,6 +117,8 @@ const char* CheckName(RadiaGatherCheck check) noexcept {
         return "traced reflections";
     case RadiaGatherCheck::ReflectionHalf:
         return "traced reflections, a ray for four pixels";
+    case RadiaGatherCheck::Translucency:
+        return "translucency volume";
     case RadiaGatherCheck::MirrorFloor:
         return "mirror floor";
     case RadiaGatherCheck::Moved:
@@ -291,6 +317,15 @@ void CheckDarkness(const RadiaGatherSceneState& state, const Array<uint8>& gathe
           "scene RG the indirect light fades after the lights go out");
 }
 
+bool CopyImage(const Array<uint8>& source, Array<uint8>& target) noexcept {
+    if (!target.TryResize(source.Size())) {
+        return false;
+    }
+
+    platform::MemoryCopy(target.Data(), source.Data(), source.Size());
+    return true;
+}
+
 bool IsBackfaceEmpty(const Array<uint8>& gather) noexcept {
     for (usize index = 0; index < PixelCount(); ++index) {
         if (PixelColor(gather, PixelCount() + index).LengthSquared() != 0.0) {
@@ -368,6 +403,7 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     settings.radia.worldProbe.probeResolution = 16;
     settings.radia.occlusion.enabled = step.occlusion;
     settings.radia.reflection.downsample = math::Max(step.reflection, 1u);
+    SetRadiaTranslucencySettings(step.translucency, settings.radia.translucency);
     return settings;
 }
 
@@ -408,6 +444,15 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
         return;
     }
 
+    if (step.check == RadiaGatherCheck::Translucency) {
+        CheckRadiaTranslucency(step.translucency, view,
+                               RadiaTranslucencyImages{images.color, state.translucent,
+                                                       images.volume, images.volumeLayout},
+                               LightOf(step), check);
+        check(CopyImage(images.color, state.translucent), "scene RG keeps the image before");
+        return;
+    }
+
     if (step.check == RadiaGatherCheck::Occlusion) {
         CheckRadiaOcclusion(view, RadiaGatherSceneSettings(step).radia, gather, check);
         CheckComposition(view, images, true, check);
@@ -443,12 +488,7 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
 
     if (step.check == RadiaGatherCheck::Bounce) {
         CheckComposition(view, images, false, check);
-        bool copied = state.bounce.TryResize(gather.Size()).IsOk();
-        for (usize index = 0; copied && index < gather.Size(); ++index) {
-            state.bounce[index] = gather[index];
-        }
-
-        check(copied, "scene RG keeps the first image");
+        check(CopyImage(gather, state.bounce), "scene RG keeps the first image");
     } else if (step.check == RadiaGatherCheck::NoScreenTraces) {
         CheckSameBrightness(state.bounce, gather, "screen traces", check);
     } else if (step.check == RadiaGatherCheck::NoWorldProbes) {
