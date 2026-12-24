@@ -186,6 +186,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EffectActor",
+      "id": "0f9ea7b205f949e8a7ae9673133f43ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectAttachLocation",
+      "id": "baff7792c9574388957444cc75fb47cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EffectComponent",
       "id": "b8238b966cc844a0a25fd28a668ab6d6",
       "aliases": [],
@@ -195,6 +209,13 @@
       "kind": "type",
       "name": "rocks::EffectOcclusionQueryMode",
       "id": "3bad5ea7b089488aa4d74801489008f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectPoolMethod",
+      "id": "8b71c088efa344bea2738d0212efdf0c",
       "aliases": [],
       "retired": false
     },

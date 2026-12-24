@@ -28,7 +28,8 @@
 #include "EnginePlumeEffectSoloToggler.h"
 #include "EnginePlumeTestSupport.h"
 
-// PU5h3c 시험(EnginePlumeEffectTimeTests.cpp·EnginePlumeEffectSoloTests.cpp)이 같이 쓰는 World
+// PU5h3c·PU5h4 시험(EnginePlumeEffectTimeTests.cpp·EnginePlumeEffectSoloTests.cpp·
+// EnginePlumeEffectSpawnTests.cpp)이 같이 쓰는 World
 // 틀이다(Docs/Design/Plume/08-Simulation/08.23-Pu5h3cPhaseSoloTime.ko.md). PlumeWorldSubsystem과
 // 이름 pool을 가진 World, 효과 Actor·부착 부모·프레임 중간 solo 전환 컴포넌트를 둔다.
 namespace rocks::engine_plume_test {
@@ -42,10 +43,11 @@ inline constexpr double EffectFixtureMaxDeltaSeconds = 0.25;
 inline constexpr uint32 EffectFixtureMaxSteps = 8;
 
 // EnginePlumeEffectComponentTests.cpp의 Fixture와 같은 수명 순서다. beginPlay가 거짓이면 World를
-// 초기화만 한다(시작 전 활성 시험 — 시험이 BeginPlay를 부른다).
+// 초기화만 한다(시작 전 활성 시험 — 시험이 BeginPlay를 부른다). withPlume이 거짓이면
+// PlumeWorldSubsystem 없는 World다(전용 서버처럼 그릴 수 없는 환경 — plume은 null).
 struct EffectFixture {
-    explicit EffectFixture(const HandOptions& options = HandOptions(),
-                           bool beginPlay = true) noexcept
+    explicit EffectFixture(const HandOptions& options = HandOptions(), bool beginPlay = true,
+                           bool withPlume = true) noexcept
         : types(allocator), modules(types, allocator), names(allocator), source(options) {
         registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
                      RegisterEnginePlumeTypes(modules).IsOk();
@@ -64,7 +66,8 @@ struct EffectFixture {
         desc.context = {EffectFixtureContextHigh, EffectFixtureContextLow};
         desc.timeStep = {EffectFixtureFrameSeconds, EffectFixtureMaxDeltaSeconds,
                          EffectFixtureMaxSteps};
-        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes);
+        desc.subsystems = withPlume ? Span<const WorldSubsystemType>(subsystemTypes)
+                                    : Span<const WorldSubsystemType>();
         desc.objects.names = &names;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
