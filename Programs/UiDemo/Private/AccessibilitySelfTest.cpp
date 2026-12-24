@@ -25,6 +25,8 @@ constexpr StringView BoxName = "This is an editable text box";
 constexpr StringView TypedText = "hello reader";
 constexpr StringView CommittedLabel = "Committed (focus lost): hello reader";
 constexpr StringView PressedButton = "Clear Cache";
+// 메뉴 항목의 이름은 단축키 글자까지 이어진다(53.14.3절).
+constexpr StringView MenuEntry = "Exit Alt+F4";
 // 요소가 나타나기를 기다리는 창 루프 횟수다. 시간이 아니라 진행으로 재므로 느린 기계에서도 같다.
 constexpr uint32 PatientFrames = 5000;
 
@@ -103,7 +105,7 @@ bool Operate(AccessibilityClient& client, const AccessibilityRun& run) noexcept 
 
     return Check(client.Perform("File", AccessibilityAction::Expand) &&
                      WaitFor(client, Event::ExpansionChanged, "File") &&
-                     WaitFor(client, run, "Exit", true) &&
+                     WaitFor(client, run, MenuEntry, true) &&
                      client.Perform("File", AccessibilityAction::Collapse) &&
                      WaitFor(client, Event::ExpansionChanged, "File"),
                  "opening and closing a menu");
