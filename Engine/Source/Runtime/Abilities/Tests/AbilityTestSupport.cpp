@@ -29,6 +29,7 @@ constexpr StringView TagText =
         { name: "Ability.Attack.Heavy" }, { name: "Ability.Attack.Light" }, { name: "Ability.Dash" },
         { name: "Event.Hit.Critical" }, { name: "Ability.ActivateFail.NotReady" }, { name: "Ability.ActivateFail.NoAvatar" },
         { name: "Ability.ActivateFail.Inhibited" }, { name: "Ability.ActivateFail.AlreadyActive" },
+        { name: "Ability.ActivateFail.Cooldown" }, { name: "Ability.ActivateFail.Cost" },
         { name: "Ability.ActivateFail.TagsBlocked" }, { name: "Ability.ActivateFail.TagsMissing" },
         { name: "Ability.ActivateFail.Rejected" }, { name: "Ability.ActivateFail.Cancelled" } ] })";
 

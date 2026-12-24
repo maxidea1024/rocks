@@ -18,6 +18,7 @@
 #include <Abilities/EffectRuleContext.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
+#include <AbilitiesTestFixtures/AbilitiesTestFixtures.module.generated.h>
 #include <AbilitiesTestFixtures/TestEffectRule.generated.h>
 #include <AbilitiesTestFixtures/TestEffectRule.h>
 #include <AbilitiesTestFixtures/TestRuleCall.h>
@@ -53,6 +54,10 @@ constexpr StringView StunnedTag = "State.Stunned";
 constexpr StringView AttackTag = "Ability.Attack";
 constexpr StringView HeavyTag = "Ability.Attack.Heavy";
 constexpr StringView DashTag = "Ability.Dash";
+
+Result<void> RegisterAbilityFixtures(ModuleRegistration& modules) noexcept {
+    return generated::AbilitiesTestFixtures::RegisterModuleTypes(modules);
+}
 
 struct GrantScene : AbilityListScene {
     // 붙은 규칙의 상태가 rules를 쓴다.
@@ -427,7 +432,8 @@ TEST(EffectAbilities_RemovingTheEffectLeavesNoAbility) {
 TEST(EffectAbilities_EffectsAppliedInsideAnAbilityGiveAfterIt) {
     GrantScene scene;
     const AbilityHandle outer = scene.Give(scene.Definition());
-    const ObjectHandle effect = scene.Granting(scene.Definition());
+    // 능력의 함수 안에서는 에셋의 객체를 읽지 못한다.
+    const AbilityEffectSpec effect = scene.SpecOf(scene.Granting(scene.Definition()));
     AbilityEffectHandle attached;
     scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
         if (call == TestAbilityCall::Activate) {
@@ -570,6 +576,7 @@ TEST(EffectAbilities_OnlyTheAuthorityGives) {
         cooked.Publish();
         ai_cooked::AiAssetWorld game(&cooked.assets.env.allocator);
         game.game.netMode = mode;
+        game.config.registerModuleTypes = &RegisterAbilityFixtures;
         game.subsystems[1] = AbilityWorldSubsystem::Type();
         REQUIRE(game.Start(*cooked.cooked.manager));
         World& world = game.Current();
@@ -855,10 +862,11 @@ TEST(EffectAbilities_GivesBeforeCancelling) {
 
     // 다른 능력 안에서 적용하면 그 능력의 함수가 끝난 뒤에 받지만, 취소된 것이라 돌지 않는다.
     const AbilityHandle outer = scene.Give(scene.Definition());
+    const AbilityEffectSpec again = scene.SpecOf(effect);
     scene.journal.Clear();
     scene.OnCall([&](TestAbilityCall call, TestAbility& ability) noexcept {
         if (call == TestAbilityCall::Activate && ability.GrantHandle() == outer) {
-            (void)scene.Apply(effect);
+            (void)scene.Apply(again);
         }
     });
     CHECK(scene.Started(outer));

@@ -567,7 +567,8 @@ TEST(AbilityTargets_TakeBackOnlyTheAddedStacks) {
     const AbilityEffectHandle first = attached[0];
     auto watcher = AbilitySystemComponent::EffectWatcher::TryCreate(
         scene.world.system, [&](const AbilityEffectEvent& event) noexcept {
-            if (event.kind == AbilityEffectEventKind::Applied) {
+            if (event.kind == AbilityEffectEventKind::Applied &&
+                scene.Abilities().IsAbilityActive(ability)) {
                 CHECK(scene.Object(ability).End());
             }
         });

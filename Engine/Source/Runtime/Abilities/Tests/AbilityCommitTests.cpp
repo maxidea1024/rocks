@@ -666,7 +666,11 @@ TEST(AbilityCommit_LoopsEnd) {
     const AbilityWatchHandle watch = scene.Watch([&](const AbilityEvent& event) noexcept {
         if (event.kind == AbilityEventKind::Committed) {
             ++committed;
-            (void)object.Commit(last == AbilityFailure::None ? &last : nullptr);
+            // 가장 안쪽의 것만 거절된다. 바깥의 것들은 성공해 돌아온다.
+            AbilityFailure failure = AbilityFailure::None;
+            if (!object.Commit(&failure)) {
+                last = failure;
+            }
         }
     });
     CHECK(object.Commit() && committed > 1 && last == AbilityFailure::Rejected);

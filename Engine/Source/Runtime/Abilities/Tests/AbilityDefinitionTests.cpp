@@ -92,7 +92,7 @@ TEST(AbilityDefinition_ReadsEveryField) {
     scene.AddTag(data.activation.ignored, "State.Stunned");
     scene.AddTag(data.source.required, "Ability");
     scene.AddTag(data.target.ignored, "Team");
-    AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State.Stunned"));
+    AddTrigger(data, AbilityTriggerKind::TagAdded, scene.Tag("Event.Hit"));
     AddTrigger(data, AbilityTriggerKind::Event, scene.Tag("Team"));
     REQUIRE(scene.AddParameter(definition, "power", PropertyBagPropertyType::Int32)
                 .SetInt64("power", 7));
@@ -116,8 +116,8 @@ TEST(AbilityDefinition_ReadsEveryField) {
     CHECK(only(made.activation.Ignored(), "State.Stunned"));
     CHECK(only(made.source.Required(), "Ability") && only(made.target.Ignored(), "Team"));
     REQUIRE(made.triggers.Size() == 2);
-    CHECK(made.triggers[0].kind == AbilityTriggerKind::TagPresent);
-    CHECK(made.triggers[0].tag == scene.dictionary.Find("State.Stunned"));
+    CHECK(made.triggers[0].kind == AbilityTriggerKind::TagAdded);
+    CHECK(made.triggers[0].tag == scene.dictionary.Find("Event.Hit"));
     CHECK(made.triggers[1].kind == AbilityTriggerKind::Event);
     CHECK(made.triggers[1].tag == scene.dictionary.Find("Team"));
     const auto power = made.parameters.GetInt64("power");
