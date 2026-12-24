@@ -58,6 +58,10 @@ constexpr int32 AssetRefreshChannelTolerance = 24;
 // 물체가 바뀌었다고 볼 최소 픽셀 수다(큐브가 화면에서 차지하는 넓이보다 훨씬 작고 글 한 줄보다
 // 크다).
 constexpr uint32 AssetRefreshChangedPixels = 4000;
+// 멎은 화면에서도 이어진 두 프레임이 이보다 적게는 다를 수 있다(윤곽선 TAA — 큐브 윤곽선 길이쯤).
+constexpr uint32 AssetRefreshOutlinePixels = 1000;
+// 멎은 뒤 윤곽선이 계속 떨리는지 재는 프레임 수다(기록만 한다).
+constexpr usize AssetRefreshRestFrames = 32;
 // 바뀌는 동안의 화면 하나에서 옛 색과 새 색 사이를 벗어나도 되는 픽셀의 몫이다(윤곽선 TAA).
 constexpr uint32 AssetRefreshStrayDivisor = 20;
 // 검사하려고 남기는 서로 다른 중간 화면 수의 상한이다. 바뀜은 한두 프레임에 끝나므로 이만큼
@@ -146,6 +150,32 @@ bool CaptureSettled(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow
     return false;
 }
 
+// 멎은 뒤에도 윤곽선이 떨리는지 이어진 프레임끼리 다른 픽셀 수로 재어 남긴다.
+bool LogRestingChange(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& window,
+                      const ShellImage& settled) noexcept {
+    ShellImage last(allocator);
+    uint32 highest = 0;
+    uint32 changedFrames = 0;
+    uint32 latest = 0;
+    for (usize i = 0; i < AssetRefreshRestFrames; ++i) {
+        ShellImage next(allocator);
+        if (!CaptureNextFrame(windows, window, next)) {
+            return false;
+        }
+
+        latest = ChangedPixels(i == 0 ? settled : last, next);
+        highest = latest > highest ? latest : highest;
+        changedFrames += latest != 0 ? 1 : 0;
+        last = Move(next);
+    }
+
+    Log::Info(LogEditorFramework,
+              "The settled preview changed in {Changed} of {Count} frames (at most {Highest} "
+              "pixels, {Latest} in the last one)",
+              changedFrames, static_cast<uint64>(AssetRefreshRestFrames), highest, latest);
+    return true;
+}
+
 // before와 물체의 색이 달라진 첫 화면부터 멎은 화면까지를 frames에 둔다(이어서 같은 화면은 하나만,
 // 마지막이 멎은 화면이다). 바뀌지 않거나 멎지 않거나 찍지 못하면 거짓이다.
 bool CaptureChange(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& window,
@@ -162,9 +192,11 @@ bool CaptureChange(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
             if (ChangedPixels(before, next) < AssetRefreshChangedPixels) {
                 continue;
             }
-        } else if (ChangedPixels(frames[frames.Size() - 1], next) == 0) {
+        } else if (const uint32 changed = ChangedPixels(frames[frames.Size() - 1], next);
+                   changed < AssetRefreshOutlinePixels) {
             if (!scenes.IsContentLoading()) {
-                return true;
+                frames[frames.Size() - 1] = Move(next);
+                return LogRestingChange(allocator, windows, window, frames[frames.Size() - 1]);
             }
 
             continue;

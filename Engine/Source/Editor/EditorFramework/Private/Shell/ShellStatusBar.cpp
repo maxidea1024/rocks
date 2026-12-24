@@ -120,8 +120,9 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
     // 부품마다 구획으로 두른다: 왼쪽 서랍 단추 줄(칸마다 자기 구획 — UE 상태 표시줄 Content Drawer·
     // Output Log), 상태 글, 도구 막대, 오른쪽 진행 영역이다.
     const auto makeSection =
-        [&](const SharedPtr<ui::Element>& content, Vec4 padding,
-            float minVisibleContentWidth) noexcept -> Result<SharedPtr<ui::Element>> {
+        [&](const SharedPtr<ui::Element>& content, Vec4 padding, float minVisibleContentWidth,
+            ui::StackAlignment verticalAlignment =
+                ui::StackAlignment::Center) noexcept -> Result<SharedPtr<ui::Element>> {
         auto section = SharedPtr<ui::BarSection>::TryMake(allocator, allocator);
         if (!section) {
             return Result<SharedPtr<ui::Element>>::Failure(section.Error());
@@ -132,7 +133,7 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
                                              .background = sectionBrush.Value(),
                                              .margin = sectionMargin.Value(),
                                              .padding = padding,
-                                             .verticalAlignment = ui::StackAlignment::Center,
+                                             .verticalAlignment = verticalAlignment,
                                              .minVisibleContentWidth = minVisibleContentWidth});
             !ready) {
             return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
@@ -145,7 +146,9 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
     auto statusSection =
         makeSection(statusLabel.Value(), sectionPadding.Value(), StatusBarTextMinWidth);
     auto toolBarSection = makeSection(toolBar.Value(), {}, height.Value());
-    auto progressSection = makeSection(progress.Value()->Root(), sectionPadding.Value(), 0.0f);
+    // 진행 영역은 줄 높이를 채운다(펼침 목록이 상태 표시줄 위에서 열리게).
+    auto progressSection = makeSection(progress.Value()->Root(), sectionPadding.Value(), 0.0f,
+                                       ui::StackAlignment::Fill);
     if (!statusSection || !toolBarSection || !progressSection) {
         return Result<ShellStatusBar>::Failure(!statusSection    ? statusSection.Error()
                                                : !toolBarSection ? toolBarSection.Error()

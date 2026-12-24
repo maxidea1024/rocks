@@ -249,7 +249,14 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(added.Error());
     }
 
-    // 알림 목록은 맨 위에 겹친다(27장 STD92 — 목록 자신은 입력을 받지 않는다).
+    // 알림 목록은 맨 위에 겹친다(27장 STD92 — 목록도 여백 틀도 입력을 받지 않는다). 알림이 상태
+    // 표시줄을 덮지 않게 그 높이만큼 올린다(UE FRegionalNotificationList::Arrange —
+    // StatusBar.Height).
+    auto statusHeight = FindShellStyle<float>(resources, StrataStyleKeys::StatusBarHeight);
+    if (!statusHeight) {
+        return Result<ShellContent>::Failure(statusHeight.Error());
+    }
+
     const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
                                  .writeClipboardText = &platform::WriteClipboardText};
     auto notifications =
@@ -260,9 +267,16 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
                                                             : overlay.Error());
     }
 
+    auto notificationArea = MakeFrame(allocator, notifications.Value(), NoBrush(),
+                                      Vec4{0.0f, 0.0f, 0.0f, statusHeight.Value()});
+    if (!notificationArea) {
+        return Result<ShellContent>::Failure(notificationArea.Error());
+    }
+
+    notificationArea.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
     added = overlay.Value()->TryAddSlot(stack.Value(), ShellContentLayer);
     if (added) {
-        added = overlay.Value()->TryAddSlot(notifications.Value(), ShellNotificationLayer);
+        added = overlay.Value()->TryAddSlot(notificationArea.Value(), ShellNotificationLayer);
     }
 
     if (!added) {

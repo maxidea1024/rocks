@@ -1496,6 +1496,13 @@ void FinishEnginePendingWork(ModuleLoader& modules, ShellProgress& progress,
            "no progress task is live before the progress checks");
 }
 
+// 요소가 상태 표시줄을 덮지 않고 그 위에 있는지다.
+bool IsAboveStatusBar(const ui::Element& element, const ShellContent& content) noexcept {
+    const auto bounds = element.GetGeometry().WindowBounds();
+    const auto bar = content.statusBar->GetGeometry().WindowBounds();
+    return bounds && bar && bounds.Value().max.y <= bar.Value().min.y;
+}
+
 // 진행 표시 검사다(28장 28.6절 ST5f1). 진짜 hub에 Background 작업을 열어 Pull이 그 작업을 보고
 // (시작 직후라 지연 전 — 영역은 접힌 채, 시간 의존 없음), Finish(Failed) 뒤 Pull이 Fail 알림을 하나
 // 더하는지 본다. 영역 글·막대는 지연이 지난 요약을 직접 주어 본다. 끝에 알림을 닫고 영역을 접는다.
@@ -1558,6 +1565,9 @@ void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect),
                "the status bar progress area is drawn");
+        const ui::NotificationItem* lowest = list.Item(list.Count() - 1);
+        expect(lowest != nullptr && IsAboveStatusBar(*lowest, content),
+               "the notifications stay above the status bar");
         expect(WriteShellCapture(allocator, image, StatusBarProgressFileName),
                "the status bar progress capture is written");
     } else {
@@ -1632,6 +1642,8 @@ void CheckProgressList(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
         expect(HasMarksOnOwnBackground(image.View(), rect), "the progress list is drawn");
+        expect(IsAboveStatusBar(*opened->Root(), content),
+               "the progress list opens above the status bar");
         expect(WriteShellCapture(allocator, image, StatusBarProgressListFileName),
                "the progress list capture is written");
     } else {
