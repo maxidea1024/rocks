@@ -223,10 +223,13 @@ Result<void> MeshPreview::SpawnSkeletal(World& world, AssetId mesh) noexcept {
         return assigned;
     }
 
-    return world.With<SkeletalMeshComponent>(component_,
-                                             [&reference](SkeletalMeshComponent& value) noexcept {
-                                                 return value.SetSkinnedAsset(reference);
-                                             });
+    return world.With<SkeletalMeshComponent>(
+        component_, [&reference](SkeletalMeshComponent& value) noexcept {
+            // 렌더러가 메시를 보았는지와 상관없이 자세와 천을 진행한다(UE Persona와 같다).
+            value.SetVisibilityBasedPoseTick(
+                VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones);
+            return value.SetSkinnedAsset(reference);
+        });
 }
 
 void MeshPreview::Release() noexcept {
@@ -276,6 +279,10 @@ void MeshPreview::UpdateFrame(double) noexcept {
     World& world = scene_->GetWorld();
     Result<void> updated = kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model)
                                                              : UpdateStatic(world, model);
+    if (updated && kind_ == MeshEditorKind::Skeletal) {
+        updated = UpdateCloth(world);
+    }
+
     if (updated) {
         updated = UpdateSections(world);
     }
@@ -290,6 +297,10 @@ void MeshPreview::UpdateFrame(double) noexcept {
 
 void MeshPreview::SetHiddenSections(HiddenSections&& hidden) noexcept {
     hidden_ = Move(hidden);
+}
+
+void MeshPreview::SetClothStopped(ClothStopped&& stopped) noexcept {
+    clothStopped_ = Move(stopped);
 }
 
 void MeshPreview::SetSectionBounds(SectionBounds&& bounds) noexcept {
@@ -446,11 +457,12 @@ Result<void> MeshPreview::UpdateStatic(World& world, int32 forcedLodModel) noexc
 }
 
 Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noexcept {
-    // 컴포넌트가 Tick하지 않으므로 Tick이 하던 LOD 고르기와 skinning을 여기서 한다(기준 자세라
-    // LOD나 메시가 바뀔 때만 다시 구한다).
+    // World가 멈춘 동안에도 LOD와 메시를 따르게, Tick이 하던 LOD 고르기와 skinning을 여기서도
+    // 한다(기준 자세라 LOD나 메시가 바뀔 때만 다시 구한다).
+    const uint64 frame = world.LastStep().frameIndex;
     Optional<uint32> minimumLod;
     Result<void> updated = world.With<SkeletalMeshComponent>(
-        component_, [this, forcedLodModel, &minimumLod](SkeletalMeshComponent& value) noexcept {
+        component_, [forcedLodModel, frame, &minimumLod](SkeletalMeshComponent& value) noexcept {
             if (auto forced = value.SetForcedLodModel(forcedLodModel); !forced) {
                 return forced;
             }
@@ -468,7 +480,7 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
                 return Result<void>::Success();
             }
 
-            return value.RefreshSkinning(++skinningFrame_);
+            return value.RefreshSkinning(frame);
         });
     if (minimumLod.HasValue()) {
         // 듣는 쪽이 World를 읽을 수 있게 컴포넌트를 놓은 뒤에 알린다.
@@ -476,6 +488,29 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
     }
 
     return updated;
+}
+
+Result<void> MeshPreview::UpdateCloth(World& world) noexcept {
+    // 다음 프레임부터 돌거나 멈춘다(장면은 이 갱신보다 먼저 진행했다).
+    const bool ticking = viewport_->IsOnScreen() && viewport_->View().IsRealtime();
+    if (ticking != scene_->IsTicking()) {
+        if (auto changed = scene_->SetTicking(ticking); !changed) {
+            return changed;
+        }
+    }
+
+    const bool stopped = clothStopped_.IsBound() && clothStopped_.Execute();
+    return world.With<SkeletalMeshComponent>(
+        component_, [stopped](SkeletalMeshComponent& value) noexcept -> Result<void> {
+            if (value.DisablesClothSimulation() == stopped) {
+                return Result<void>::Success();
+            }
+
+            // 다시 돌 때는 멈추기 전 자세가 아니라 기준 자세에서 시작한다(UE는 컴포넌트를 다시
+            // 등록한다).
+            value.SetDisableClothSimulation(stopped);
+            return stopped ? Result<void>::Success() : value.RecreateClothingActors();
+        });
 }
 
 Result<MeshPreview::Target> MeshPreview::ReadTarget() const noexcept {

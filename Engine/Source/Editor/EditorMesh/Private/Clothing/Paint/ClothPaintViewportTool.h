@@ -72,6 +72,10 @@ public:
     // 천에 묶인 섹션이다(H를 누르는 동안은 없다). 오류는 메시 읽기·할당의 오류다.
     Result<void> AppendHiddenSections(uint32 meshLod, Array<uint32>& out) noexcept;
 
+    // 미리보기가 천을 멈출지다(15.5절 3): 값 색 메시를 그리는 동안 참이다. H를 누르는 동안은
+    // 거짓이다.
+    bool StopsCloth() noexcept;
+
     // 칠하는 천이다(시험·self-test).
     const ClothPainter& Painter() const noexcept {
         return painter_;
@@ -126,7 +130,7 @@ private:
     const ClothingState* state_ = nullptr;
     Optional<EditorViewportPointer> pointer_{};
     double strokeStart_ = 0.0;
-    // H를 누르고 있다: 값 색 메시와 브러시를 감추고 칠하지 않는다.
+    // H를 누르고 있다: 값 색 메시와 브러시를 감추고 칠하지 않는다. 그동안 천이 움직인다.
     bool hidden_ = false;
     Array<uint32> found_;
 };

@@ -34,10 +34,10 @@ struct PanelSelfCheckContext;
 
 // 메시 편집기의 미리보기다(Docs/Design/MeshEditor 13.4절, RocksStrata 48.8절 AP4 — UE
 // SStaticMeshEditorViewport·SAnimationEditorViewport + FAdvancedPreviewScene). 미리보기 장면에 메시
-// 컴포넌트 하나를 놓고, 메시가 로드되면 바닥과 카메라를 맞춘다. 스킨 메시는 기준 자세다. 메시를
-// 보일 수 없으면 까닭을 글로 보인다. 창 상태(MeshPreviewState)의 LOD로 그리고, 그 강조·격리를
-// 보인다. 스킨 메시는 섹션을 클릭으로 강조하고, F가 강조한 섹션을 맞추고(13.5절), 오른쪽 클릭이
-// 섹션 메뉴를 연다(13.6절).
+// 컴포넌트 하나를 놓고, 메시가 로드되면 바닥과 카메라를 맞춘다. 스킨 메시는 기준 자세이고,
+// viewport가 보이고 Realtime인 동안 천이 움직인다(15.5절). 메시를 보일 수 없으면 까닭을 글로
+// 보인다. 창 상태(MeshPreviewState)의 LOD로 그리고, 그 강조·격리를 보인다. 스킨 메시는 섹션을
+// 클릭으로 강조하고, F가 강조한 섹션을 맞추고(13.5절), 오른쪽 클릭이 섹션 메뉴를 연다(13.6절).
 //
 // 사용 예(창 내용 짓기):
 //   auto preview = UniquePtr<MeshPreview>::TryMake(allocator, allocator);
@@ -72,6 +72,12 @@ public:
     // 보인다. 스킨 메시만 쓴다(칠하는 천에 묶인 섹션 — 14.7절 7). 묻는 대상이 부서지기 전에 비운다.
     using HiddenSections = Delegate<Result<void>(uint32 meshLod, Array<uint32>& out)>;
     void SetHiddenSections(HiddenSections&& hidden) noexcept;
+
+    // 프레임마다 천을 멈출지 묻는 함수다. 참이면 천을 기준 자세로 그린다. 참이던 답이 거짓이 되면
+    // 기준 자세에서 다시 움직인다(15.5절 3). 비우면 멈추지 않는다. 스킨 메시만 쓴다. 묻는 대상이
+    // 부서지기 전에 비운다.
+    using ClothStopped = Delegate<bool()>;
+    void SetClothStopped(ClothStopped&& stopped) noexcept;
 
     // F가 강조한 섹션을 맞출 때 그 경계(메시 공간 cm)를 묻는 함수다. 빈 값이면 카메라를 그대로
     // 둔다. 묻는 대상이 부서지기 전에 비운다.
@@ -109,7 +115,7 @@ private:
         ComponentBounds bounds{};
     };
 
-    // --- PreviewWorldFrameClient --- (창 상태의 LOD를 컴포넌트에 주고 스킨 자세를 맞춘다)
+    // --- PreviewWorldFrameClient --- (창 상태의 LOD를 컴포넌트에 주고 스킨 자세와 천을 맞춘다)
     void UpdateFrame(double seconds) noexcept override;
 
     Result<void> BuildScene(const AssetEditorArgs& editor, AssetId mesh) noexcept;
@@ -117,6 +123,8 @@ private:
     Result<void> SpawnSkeletal(World& world, AssetId mesh) noexcept;
     Result<void> UpdateStatic(World& world, int32 forcedLodModel) noexcept;
     Result<void> UpdateSkeletal(World& world, int32 forcedLodModel) noexcept;
+    // World를 돌릴지와 천을 멈출지를 지금 viewport와 칠하기에 맞춘다(스킨 메시).
+    Result<void> UpdateCloth(World& world) noexcept;
     // 창 상태의 강조·격리와 숨길 섹션을 모아, 바뀌었으면 렌더 장면에 준다.
     Result<void> UpdateSections(World& world) noexcept;
     // view에 창 상태의 강조·격리를 넣는다(섹션 값은 lod의 것만).
@@ -142,12 +150,11 @@ private:
     ShellSceneRendering* scenes_ = nullptr;
     ObjectHandle component_{};
     HiddenSections hidden_{};
+    ClothStopped clothStopped_{};
     SectionBounds sectionBounds_{};
     SectionMenu sectionMenu_{};
     // 숨길 섹션을 물을 때 쓰는 임시 배열이다.
     Array<uint32> nextHidden_;
-    // 미리보기 World는 Tick하지 않으므로 skinning 갱신 번호를 스스로 센다.
-    uint64 skinningFrame_ = 0;
     bool failureShown_ = false;
     bool updateFailureReported_ = false;
 };

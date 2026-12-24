@@ -440,9 +440,13 @@ bool EditorPreviewViewport::TryFrame() noexcept {
     return true;
 }
 
+bool EditorPreviewViewport::IsOnScreen() const noexcept {
+    return ui::Application::Find(*this) != nullptr;
+}
+
 bool EditorPreviewViewport::FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept {
-    // 가린 탭은 트리에서 빠져 있다 — 그리지 않는다(STD308).
-    if (scene_ == nullptr || ui::Application::Find(*this) == nullptr) {
+    // 가린 탭은 그리지 않는다(STD308).
+    if (scene_ == nullptr || !IsOnScreen()) {
         return false;
     }
 

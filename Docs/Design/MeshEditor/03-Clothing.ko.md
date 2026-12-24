@@ -112,7 +112,7 @@
   - 와이어프레임 겹쳐 그리기, 앞 깊이 그룹(장면 깊이 무시), 뒷면 처리 고르기(Cull Backface·Flip Normal).
   - 미리보기 World에 `LineBatchSubsystem`을 둔다.
   - 미리보기 `SkeletalMeshComponent`의 섹션 숨기기(UE `ShowMaterialSection` 계열)도 같은 요청에 넣는다(MXC7).
-- **MXC12 시뮬레이션 미리보기.** 선택 모드이고 Realtime이면 미리보기 World가 물리·천을 돌려 미리보기 `SkeletalMeshComponent`의 천을 시뮬레이션한다(UE Persona와 같음 — 미리보기 World의 Physics World subsystem과 천 시뮬레이션). 천 설정·마스크를 고치면 그 천의 시뮬레이션 자료를 다시 만든다(UE `ClothConfigUpdated`·컴포넌트 다시 등록 — 천 시뮬레이션 15.3절 "실행 중 천 갱신"이 범위 밖으로 둔 일을 여기서 정한다). MX7이다.
+- **MXC12 시뮬레이션 미리보기.** 선택 모드이고 Realtime이면 미리보기 World가 물리·천을 돌려 미리보기 `SkeletalMeshComponent`의 천을 시뮬레이션한다(UE Persona와 같음 — 미리보기 World의 Physics World subsystem과 천 시뮬레이션). 천 설정·마스크를 고치면 그 천의 시뮬레이션 자료를 다시 만든다(UE `ClothConfigUpdated`·컴포넌트 다시 등록 — 천 시뮬레이션 15.3절 "실행 중 천 갱신"이 범위 밖으로 둔 일을 여기서 정한다). 강체 step은 하지 않는다(PMD16). 세부는 [15.5절](15-MX7ClothPreview.ko.md)이다.
 - **MXC13 CX9b 퍼뜨리기와의 관계.** 천 설정 칸 고치기는 `SkeletalMesh::AfterEdit`의 공유 설정 퍼뜨리기를 그대로 탄다(편집 명령 경로 — MXD10). Clothing 탭의 천 Details는 고른 천 하나를 보이지만 공유 설정 칸을 고치면 모든 천에 퍼진다(UE와 같음).
 - **MXC14 검증.** 연산 뒤 메시는 천 검증(`ValidateSkeletalMeshClothing`)을 통과해야 한다. 함수 시험이 연산마다 확인한다. UI는 검증 실패를 만들 수 없게 막는다(흐림·알림).
 - **MXC15 섹션 그리기 빼기(`disabled`).** UE 섹션 사용자 자료 `bDisabled`의 Rocks 자리다.

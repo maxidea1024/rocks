@@ -141,6 +141,10 @@ public:
         return scene_;
     }
 
+    // 창의 요소 트리에 있는가다. 가린 탭은 트리에서 빠지므로 거짓이고, 그동안 장면을 그리지
+    // 않는다(STD308).
+    bool IsOnScreen() const noexcept;
+
     void SetTargetBounds(TargetBounds&& bounds) noexcept;
     // F(EditorViewportFrameSelectedCommand)가 대상 맞추기 전에 묻는다. 참이면 대상을 맞추지 않는다.
     // 비우면 늘 대상을 맞춘다. 장면이 없으면 묻지 않는다.

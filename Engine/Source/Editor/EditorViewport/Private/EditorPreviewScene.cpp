@@ -437,8 +437,20 @@ Result<void> EditorPreviewScene::PlaceFloor(double top, double diameter) noexcep
         });
 }
 
+Result<void> EditorPreviewScene::SetTicking(bool ticking) noexcept {
+    // Tick은 시작한 Actor와 컴포넌트만 부른다.
+    if (ticking && world_->State() == WorldState::Initialized) {
+        if (auto begun = world_->BeginPlay(); !begun) {
+            return begun;
+        }
+    }
+
+    ticking_ = ticking;
+    return Result<void>::Success();
+}
+
 void EditorPreviewScene::UpdateFrame(double seconds) noexcept {
-    auto updated = world_->UpdateEditorFrame(seconds);
+    auto updated = ticking_ ? world_->Tick(seconds) : world_->UpdateEditorFrame(seconds);
     const ErrorCode error = updated ? ErrorCode::None : updated.Error();
     if (error != ErrorCode::None && error != reportedFrameError_) {
         Log::Error(LogEditorViewport,

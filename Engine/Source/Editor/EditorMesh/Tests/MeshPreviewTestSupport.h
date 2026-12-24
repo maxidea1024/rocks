@@ -16,6 +16,7 @@
 #include <Core/Text/NamePool.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
@@ -58,8 +59,9 @@ struct PreviewWorlds final : editor::PreviewWorldHost {
         desc.name = name;
         desc.kind = WorldKind::Preview;
         desc.context = {0x4D45534850524556ull, ++made};
-        const WorldSubsystemType subsystems[] = {RenderSceneSubsystem::Type()};
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        const WorldSubsystemType subsystems[] = {RenderSceneSubsystem::Type(),
+                                                 PhysicsWorldSubsystem::Type()};
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, physics ? 2 : 1);
         auto world = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (world) {
             if (auto initialized = world.Value()->Initialize(); !initialized) {
@@ -86,9 +88,9 @@ struct PreviewWorlds final : editor::PreviewWorldHost {
         }
     }
 
-    void Frame() noexcept {
+    void Frame(double seconds = 0.1) noexcept {
         for (editor::PreviewWorldFrameClient* client : clients) {
-            client->UpdateFrame(0.1);
+            client->UpdateFrame(seconds);
         }
     }
 
@@ -102,6 +104,8 @@ struct PreviewWorlds final : editor::PreviewWorldHost {
     usize clientLimit = 8;
     bool registered = false;
     bool ready = true;
+    // World에 물리 장면을 둔다(천을 돌리는 시험).
+    bool physics = false;
 };
 
 // 스킨 메시가 LOD를 고를 때 읽는 CVar의 설정 문맥이다.

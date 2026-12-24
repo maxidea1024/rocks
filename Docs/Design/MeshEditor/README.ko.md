@@ -48,6 +48,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 57 | 2026-12-24 | MX7d 구현(15.5절): 스킨 메시 미리보기 World를 Tick해 천을 돌림(`EditorPreviewScene::SetTicking`), 칠할 마스크가 있으면 멈춤, H를 누르는 동안 새로 만들어 돌림. 저장 전 값은 Strata AP3b를 기다림. MX7c 리뷰 반영: 정점 예산은 UE처럼 설정 파일에만 있는 값(설정 화면에서 고칠 수 없는 칸으로 보이던 것을 뺌) |
 | 56 | 2026-12-24 | MX7c 구현(15.4절): 다른 메시의 천 복사 `CopyClothFrom`과 Clothing Data 머리의 Add Clothing, 프로젝트 설정 `ClothEditSettings::lodVertexBudget`과 예산 경고, 진단 `ClothEditBone`. MX7b 리뷰 반영: 정점 색을 옮긴 값이 마스크와 같으면 시뮬레이션 map도 건드리지 않음, 메시 쪽 까닭이 없는 실패는 두 번 로그하지 않음 |
 | 55 | 2026-12-24 | MX7b 구현(15.3절): `ClothSimMesh::colors`, `CopyClothMaskFromVertexColor`, 마스크 메뉴의 Copy From Vertex Color, 교환 천의 정점 색(UnrealExchange 개정 81). MX7a 리뷰 반영: 값 수가 정점 수와 다른 원본 마스크를 거부, Rebuild 실패의 까닭을 로그에 남김, 마스크가 줄었을 때 고르는 규칙의 글을 고침(15.2절) |
 | 54 | 2026-12-24 | MX7을 네 단계로 나눔(15장). MX7a 구현: 마스크 옮기기 함수(`ClothMaskRemap`), 천 LOD 만들기의 Remap Parameters, 천 목록의 Rebuild Asset Parameter Masks, 진단 `ClothEditRemap`. `CreateClothLodFromSection`의 인자를 `ClothLodFromSectionSettings`로 묶음(5장) |

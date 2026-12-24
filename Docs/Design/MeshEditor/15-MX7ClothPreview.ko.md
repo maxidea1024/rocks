@@ -11,7 +11,7 @@
 | MX7c | Add Clothing(`CopyClothFrom`), 정점 예산 설정 | 없음 |
 | MX7d | 시뮬레이션 미리보기(MXC12)와 칠하는 동안의 H 키 | MX5a |
 
-MX7a·MX7b·MX7c는 구현했다. MX7d의 세부는 그 단계 시작 때 이 장에 더한다.
+네 단계 모두 구현했다.
 
 ## 15.2 MX7a — 마스크 옮기기
 
@@ -84,7 +84,7 @@ UE 근거는 `SClothAssetSelector.cpp` 921–933·1294–1400행, `ClothingAsset
    - 하나를 고르면 그 에셋을 열어 천을 복사하고 메뉴를 닫는다. 한 번 연 메뉴는 한 번만 복사한다.
    - 실행 취소 하나이고 제목은 "Creating clothing asset from another asset."다. 고른 천은 그대로다.
    - 원본에 천이 없으면 기록하지 않고 알림으로 말한다(UE는 아무 말이 없다). 열 수 없거나 복사가 실패하면 로그와 실패 알림이다. 없는 본은 Warning 로그다.
-3. **정점 예산.** 설정 struct `ClothEditSettings`(Editor branch, 절 "ClothEditing", 화면 이름 "Cloth Editing")의 `lodVertexBudget`이다. 기본 0은 끔이다. 프로젝트가 함께 쓰는 값이라 프로젝트 층에 저장한다(UE `GEditorIni`의 `[ClothSettings] LODVertexBudget`).
+3. **정점 예산.** 설정 struct `ClothEditSettings`(Editor branch, 절 "ClothEditing")의 `lodVertexBudget`이다. 기본 0은 끔이다. 프로젝트가 함께 쓰는 값이라 프로젝트의 `Config/Editor.json5`에 직접 적는다. UE도 `GEditorIni`의 `[ClothSettings] LODVertexBudget`에만 있고 설정 화면에는 없다.
    - 섹션에서 천·천 LOD를 만들 때 읽는다. 정점 수가 예산보다 많으면 Warning 로그와 5초 알림을 낸다. 글은 UE와 같다. 만들기는 그대로 끝난다.
    - Add Clothing은 검사하지 않는다(UE와 같다).
 
@@ -93,3 +93,27 @@ UE 근거는 `SClothAssetSelector.cpp` 921–933·1294–1400행, `ClothingAsset
 - 함수: 천 둘 복사(값·마스크·색·physics asset), 이름 겹침, 본 다시 찾기와 없는 본 경고, 공유 설정 두 경우, 원본에 천이 없음, 같은 메시, 본 없는 메시, 할당 실패마다 메시 그대로.
 - 편집: 실행 취소 하나와 되돌리기, 천이 없는 원본은 기록 없음과 알림, 예산을 넘으면 알림과 만들기 성공, 예산 안이거나 0이면 알림 없음.
 - 화면: 단추 자리와 켜짐, 선택기 설정(타입·거르기·한 개·목록), 고르면 복사와 메뉴 닫힘, 두 번째 고름은 무시, 선택기가 없으면 꺼짐.
+
+## 15.5 MX7d — 시뮬레이션 미리보기와 H 키
+
+UE 근거는 `AnimationEditorPreviewScene.cpp` 1320–1350행, `ClothPainter.cpp` 299–321·507·580–620행, `ClothingPaintEditMode.cpp` 91–127행이다.
+
+1. **World 돌리기.** `EditorPreviewScene::SetTicking(true)`이면 프레임 갱신이 `World::UpdateEditorFrame` 대신 `World::Tick`을 부른다. 처음 켤 때 World를 한 번 `BeginPlay`한다. Rocks에서는 시작한 컴포넌트만 Tick하기 때문이다(UE는 미리보기 World를 시작하지 않고 `bTickInEditor`로 돌린다). 끄면 다시 `UpdateEditorFrame`이고, 멈춘 동안의 시간은 시뮬레이션에 들어가지 않는다.
+   - 스킨 메시 미리보기만 켠다. 정적 메시와 머티리얼 미리보기는 지금 그대로다(48장 STD304).
+   - 강체는 움직이지 않는다. Preview World의 물리 장면은 질의 전용이다(PhysicsModule PMD16). 천은 그 장면에서 가장 긴 진행 시간과 주변 충돌만 읽는다.
+2. **돌리는 때.** viewport가 화면에 있고 Realtime이 켜져 있을 때다. 가린 탭에서는 돌지 않는다(UE도 viewport가 보일 때만 미리보기 장면을 돌린다). Realtime을 끄면 천은 마지막 모습으로 멈춘다.
+   - 미리보기 컴포넌트의 `visibilityBasedPoseTick`은 `AlwaysTickPoseAndRefreshBones`다(UE와 같다).
+   - 첫 카메라 맞추기는 기준 자세의 경계로 한다. 그 뒤 F는 움직인 천을 포함한 경계로 맞춘다.
+3. **칠하는 동안.** 칠할 마스크가 있으면(값 색 메시를 그리는 동안) 천을 멈추고 스킨 자세로 그린다. 고른 마스크가 없으면 천은 계속 돈다(UE와 같다).
+   - H를 누르는 동안과 칠하기를 끈 뒤에는 천을 기준 자세에서 새로 만들어 다시 돌린다(UE는 H를 누를 때와 뗄 때 컴포넌트를 다시 등록한다). 숨긴 섹션도 함께 돌아온다(14.7절 7).
+   - 멈춤은 메시의 천 모두에 걸린다(UE `bDisableClothSimulation`).
+4. **고친 값.** 천 설정이나 마스크를 고친 결과는 쿠킹한 메시로 온다. 메시가 바뀌면 컴포넌트가 천을 새 자료로 다시 만든다(천 시뮬레이션 13.3.11절). 미리보기가 따로 할 일은 없다.
+   - 저장하기 전의 값은 Strata 48장 AP3b(편집본 쿠킹)가 보낸다. 그때까지는 저장한 값으로 움직인다. H를 눌러도 방금 칠한 값이 아니라 저장한 값이 보인다.
+   - UE와 다른 점: UE는 설정만 바뀌면 천의 자세를 두고 설정만 다시 읽는다. Rocks는 메시가 통째로 바뀌므로 기준 자세에서 다시 시작한다.
+
+### 시험
+
+- 장면: 켜기 전에는 World가 시작하지 않음, 켜면 한 번만 시작하고 Tick함, 끄면 시계만 감, 다시 켜기.
+- 미리보기: 천이 있는 메시가 프레임마다 움직임, 정적 메시는 돌지 않음, Realtime 끔과 가린 탭에서 멈춤, 마스크를 고르면 멈춤, 칠하기를 끄면 기준 자세에서 다시 시작, 천이 없는 메시도 LOD를 따름.
+- 도구: 마스크가 없으면 멈추지 않음, H를 누르는 동안은 멈추지 않음, 뗌과 초점 잃음으로 다시 멈춤.
+- self-test의 천은 저장하지 않은 천이라 미리보기에서 움직이지 않는다. 움직임을 보는 캡처는 AP3b 뒤에 더한다.

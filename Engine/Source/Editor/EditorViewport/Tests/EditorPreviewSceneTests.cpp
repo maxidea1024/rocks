@@ -20,6 +20,9 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/Component.generated.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/SkyLightComponent.generated.h>
@@ -33,8 +36,8 @@
 
 // 에셋 미리보기 장면·viewport 시험이다(Docs/Design/RocksStrata 48.7절 — 셸 렌더 없이): 재료가
 // 없으면 NotReady, 구성요소 다섯과 프로필 값, 하늘·빛 회전 감기와 자르기, 바닥 자리·크기, 잘못된
-// 값 거절, 프레임 갱신 등록과 해제, 고른 프로필, 안내 글, 대상 준비 뒤 한 번 맞추기, 가린 탭은
-// view를 내지 않음, 바닥·배경 명령, K·L 끌기, 클릭 고르기 요청의 수명, F 처리기.
+// 값 거절, 프레임 갱신 등록과 해제, World 돌리기, 고른 프로필, 안내 글, 대상 준비 뒤 한 번 맞추기,
+// 가린 탭은 view를 내지 않음, 바닥·배경 명령, K·L 끌기, 클릭 고르기 요청의 수명, F 처리기.
 
 using namespace rocks;
 
@@ -56,6 +59,7 @@ constexpr Vec2 PreviewViewCenter{160.0f, 120.0f};
 // 조명 끌기 시험이 움직이는 픽셀이다.
 constexpr double PreviewSkyStart = 90.0;
 constexpr float PreviewDragPixels = 50.0f;
+constexpr double PreviewFrameSeconds = 1.0 / 60.0;
 
 bool Near(double a, double b) noexcept {
     return math::Abs(a - b) <= PreviewTolerance;
@@ -90,6 +94,23 @@ bool UsesAssets(World& world, ObjectHandle component, AssetId mesh, AssetId mate
         });
     return read && read.Value();
 }
+
+// Tick 횟수를 세는 Actor다.
+class TickCounter final : public Actor {
+    ROCKS_NATIVE_TYPE(TickCounter, Actor, 0x5d0c7a41b93e4f26ull, 0x9e62d17f380b4ac5ull)
+
+public:
+    explicit TickCounter(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryTick().tick = true;
+    }
+
+    static inline uint32 ticks = 0;
+
+protected:
+    void OnTick(const TickContext&) noexcept override {
+        ++ticks;
+    }
+};
 
 // 불린 횟수를 세는 도구다.
 class RecordingTool final : public editor::EditorPreviewViewportTool {
@@ -302,6 +323,47 @@ TEST(EditorPreviewScene_FailsWithoutMaterials) {
     broken.skyRotation = platform::PlatformMath::QuietNaN<float>();
     CHECK(EditorPreviewScene::Create(host.allocator, host, "Preview", broken).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+// 켜기 전에는 World가 시작하지 않고 시계만 간다. 켜면 한 번 시작해 Actor가 Tick하고, 끄면 다시
+// 시계만 간다.
+TEST(EditorPreviewScene_TicksWhenAsked) {
+    PreviewHost host;
+    REQUIRE(host.registered);
+    auto token = RegisterNativeClass<TickCounter>(host.types);
+    REQUIRE(token);
+    TickCounter::ticks = 0;
+    {
+        const AssetPreviewProfile profile(host.allocator);
+        auto made = EditorPreviewScene::Create(host.allocator, host, "Preview", profile);
+        REQUIRE(made);
+        EditorPreviewScene& scene = *made.Value();
+        World& world = scene.GetWorld();
+        REQUIRE(world.SpawnActor<TickCounter>(SpawnParams{}));
+        const uint64 first = world.LastStep().frameIndex;
+        CHECK(scene.SetTicking(false) && !scene.IsTicking());
+        scene.UpdateFrame(PreviewFrameSeconds);
+        scene.UpdateFrame(PreviewFrameSeconds);
+        CHECK(world.State() == WorldState::Initialized && TickCounter::ticks == 0);
+        CHECK(world.LastStep().frameIndex > first);
+
+        CHECK(scene.SetTicking(true) && scene.SetTicking(true) && scene.IsTicking());
+        CHECK(world.State() == WorldState::Playing && TickCounter::ticks == 0);
+        scene.UpdateFrame(PreviewFrameSeconds);
+        scene.UpdateFrame(PreviewFrameSeconds);
+        CHECK(TickCounter::ticks == 2);
+
+        CHECK(scene.SetTicking(false) && world.State() == WorldState::Playing);
+        const uint64 paused = world.LastStep().frameIndex;
+        scene.UpdateFrame(PreviewFrameSeconds);
+        CHECK(TickCounter::ticks == 2 && world.LastStep().frameIndex == paused + 1);
+
+        CHECK(scene.SetTicking(true));
+        scene.UpdateFrame(PreviewFrameSeconds);
+        CHECK(TickCounter::ticks == 3);
+    }
+
+    CHECK(host.types.Unregister(token.Value()));
 }
 
 TEST(EditorPreviewScene_BuildsRigFromProfile) {

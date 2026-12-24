@@ -43,7 +43,7 @@
 
 - **STD302 자리와 소유.** 미리보기 장면 `EditorPreviewScene`과 그 viewport 패널 `EditorPreviewViewport`는 `EditorViewport` 모듈에 둔다(MeshEditor MXR4). 창마다 장면 하나를 갖는다. 편집 레벨의 World와 섞지 않는다.
 - **STD303 World 재료는 셸이 준다.** 셸이 `PreviewWorldHost`를 host 서비스로 내준다. 편집기는 형 등록부·이름 pool·태그·바깥 subsystem 표를 모르고 `host.MakeWorld(name)`만 부른다. 렌더 재료가 서지 않았으면 만들지 않고 `NotReady`이며, viewport는 막힌 까닭을 글로 보인다.
-- **STD304 World 종류와 시간.** `WorldKind::Preview`, `BeginPlay`를 부르지 않는다. 프레임마다 `UpdateEditorFrame`으로 시간과 렌더 상태만 진행한다. 움직임을 틀어야 하는 편집기(스킨 메시·Plume)는 자기 컴포넌트를 직접 진행한다.
+- **STD304 World 종류와 시간.** `WorldKind::Preview`, `BeginPlay`를 부르지 않는다. 프레임마다 `UpdateEditorFrame`으로 시간과 렌더 상태만 진행한다. 움직임을 틀어야 하는 편집기는 자기 컴포넌트를 직접 진행하거나, 컴포넌트의 Tick 순서가 필요하면(스킨 메시의 천) `EditorPreviewScene::SetTicking`으로 World를 시작해 Tick한다([MeshEditor 15.5절](../MeshEditor/15-MX7ClothPreview.ko.md)).
 - **STD305 하늘·바닥은 우리 콘텐츠다.** 하늘은 스튜디오 조명 그림을 스크립트로 만든다(HDR, 위·아래로 부드럽게 바뀌는 회색 바탕과 큰 면광원 셋). 사진 HDRI보다 물체 색을 물들이지 않고 반사에 면광원이 또렷하다. 외부 자료를 쓰지 않으므로 라이선스가 걸리지 않는다. 바닥은 격자 텍스처다. 셰이더로 선을 긋지 않고 mip이 있는 텍스처를 써서 멀리서 어른거리지 않는다.
 - **STD306 빛 값.** 48.1절 기본 프로필 값을 그대로 쓴다. 하늘 그림이 다르므로 sky light 세기만 화면으로 맞춰 AP1에서 확정한다. 회색 18% 구의 밝기가 레벨 viewport 기본 조명과 비슷한 것을 기준으로 삼는다.
 - **STD307 저장 전 변경도 보인다.** UE처럼 고친 값이 저장 전에 미리보기와 레벨 viewport에 함께 보인다. 에셋마다 미리보기용 객체를 따로 만들지 않고, 에셋 원천이 저장된 파일 대신 편집본을 쿠킹하게 한다(48.5절). 메시·텍스처·머티리얼·스킨 메시가 한 길을 쓴다. MeshEditor MXR3의 답이다.
@@ -133,7 +133,7 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
 
 1. 하늘 그림이 다르다(STD305). 빛의 방향·색·노출은 같다. 하늘 회전 기본값은 0°다. UE의 109.389°는 UE 그림에 맞춘 값이고, 우리 그림은 0°에서 주 조명(key)이 directional이 오는 쪽(yaw 112.5°)에 있다. 109.389°를 쓰면 주 조명이 기본 카메라 정면(yaw 202.5°)에 와서 화면을 하얗게 덮고 그림자 방향과도 어긋난다.
 2. 저장 전 변경이 메모리 객체 공유가 아니라 편집본 쿠킹으로 보인다. 쿠킹 시간만큼 늦고, 그동안 옛 모습을 보인다.
-3. 미리보기 World는 `BeginPlay`하지 않는다(UE도 편집 미리보기는 같다). 움직임은 편집기가 진행한다.
+3. 미리보기 World는 `BeginPlay`하지 않는다(UE도 편집 미리보기는 같다). 움직임은 편집기가 진행한다. 예외는 천을 돌리는 스킨 메시 미리보기다(STD304).
 
 4. 프로필의 Sky Light Intensity는 빛에만 적용되고 배경 그림의 밝기는 0.88에 머문다. UE는 둘을 함께 바꾼다. 컴포넌트마다 머티리얼 파라미터를 바꾸는 길이 생기면 맞춘다.
 
@@ -141,6 +141,7 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 6 | 2026-12-24 | STD304: 천을 돌리는 스킨 메시 미리보기는 World를 시작해 Tick한다(`EditorPreviewScene::SetTicking` — MeshEditor MX7d) |
 | 5 | 2026-12-23 | `AssetEditorPreviewArgs::renderer`: 편집기가 자기 갱신 텍스처를 만들 때 쓰는 `UiRenderer`다. 받은 편집기는 창을 닫을 때 텍스처를 놓는다(SoundGraph 창의 Spectrogram, AudioSystem 3.60c.6절) |
 | 4 | 2026-12-23 | 화면 확인 반영: 하늘 회전 기본값 109.389° → 0°(배경 그림의 주 조명 자리에 맞춤). self-test 캡처는 머티리얼 셰이더 컴파일까지 기다린다(37장 STD321) |
 | 3 | 2026-12-23 | 정정: 미리보기 에셋을 `requiredAssets`에 넣지 않는다(에디터의 에셋 원천이 시작하지 못했다). 시험은 에셋 파일의 id를 본다 |

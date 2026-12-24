@@ -230,6 +230,10 @@ Result<void> ClothPaintViewportTool::AppendHiddenSections(uint32 meshLod,
     return state.Editing().AppendBoundSections(state.ClothIndex(), meshLod, out);
 }
 
+bool ClothPaintViewportTool::StopsCloth() noexcept {
+    return !hidden_ && Prepare();
+}
+
 bool ClothPaintViewportTool::BlocksPicking() const noexcept {
     return args_.viewport != nullptr && args_.isActive.Execute();
 }

@@ -521,6 +521,8 @@ Result<void> MeshEditorWindow::StartClothPaint(const MeshEditorWindowArgs& args)
         [tool = paintTool_.Get()](uint32 lod, Array<uint32>& out) noexcept {
             return tool->AppendHiddenSections(lod, out);
         }));
+    preview_->SetClothStopped(MeshPreview::ClothStopped::CreateLambda(
+        [tool = paintTool_.Get()]() noexcept { return tool->StopsCloth(); }));
     return paintTool_->Start({.clothing = clothing_.Get(),
                               .viewport = preview_->Viewport().Get(),
                               .settings = args.editor->preview.settings,
@@ -857,6 +859,7 @@ void MeshEditorWindow::Release() noexcept {
     // 도구는 천 상태와 viewport를 빌린다.
     if (const UniquePtr<ClothPaintViewportTool> paintTool = Move(paintTool_)) {
         preview_->SetHiddenSections({});
+        preview_->SetClothStopped({});
         paintTool->Release();
     }
 
