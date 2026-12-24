@@ -320,7 +320,7 @@ TEST(Terrain_GrassWaitsForTheTypeAsset) {
     GrassRig grass(nullptr, WorldKind::Editor, &loaderType);
     REQUIRE(grass.Start(OneBase));
 
-    // 네 배로 빽빽한 종류를 쿠킹한다.
+    // 네 배로 성긴 종류를 쿠킹한다(칸 100 cm).
     ObjectRegistry& source = *grass.env.source;
     Array<uint8> bytes(grass.env.allocator);
     {
@@ -333,7 +333,7 @@ TEST(Terrain_GrassWaitsForTheTypeAsset) {
         REQUIRE(stored != nullptr);
         TerrainGrassVariety variety(grass.env.allocator);
         REQUIRE(variety.grassMesh.TryAssign(GrassMeshId, StringView()));
-        variety.grassDensity.defaultValue = GrassDensity * 4.0f;
+        variety.grassDensity.defaultValue = GrassDensity * 0.25f;
         variety.endCullDistance.defaultValue = GrassCull;
         variety.placementJitter = 0.0f;
         REQUIRE(stored->varieties.TryPushBack(Move(variety)));
@@ -368,7 +368,7 @@ TEST(Terrain_GrassWaitsForTheTypeAsset) {
     manager.io.hold = false;
     REQUIRE(manager.Settle());
     REQUIRE(grass.Tick(4));
-    CHECK(grass.VisibleInstances() == 4 * GrassInstances);
+    CHECK(grass.VisibleInstances() == GrassInstances / 4);
     CHECK(grass.rig.logs.Warnings() == 0);
 
     REQUIRE(grass.SetTypes(grass.components[0], asset_test::FixedId(MissingType)));

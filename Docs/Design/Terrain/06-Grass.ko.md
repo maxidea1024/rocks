@@ -126,7 +126,7 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 | TN11d | TNR10 연결, `TerrainGrassBuilder`, 저장 전 완성 | TNR10, `render-fu13` |
 | TN11e | 쿠킹, 빼기, `terrain-grass` 명령, 에디터 화면 | TN11d |
 
-TN11f는 `ULandscapeGrassType` 교환이다: UE 추출(교환 클래스 `LandscapeGrassType`)과 Rocks 임포터(선행 TN11a, [UnrealExchange 19장](../UnrealExchange/19-PhysicalMaterial.ko.md)과 같은 모양).
+TN11f는 `ULandscapeGrassType` 교환이다(2026-12-25 구현, 미빌드): UE 추출과 Rocks 임포터이고 선행은 TN11a다. 설계는 [UnrealExchange 23장](../UnrealExchange/23-GrassType.ko.md)이다.
 
 TN11a–TN11c는 렌더러를 기다리지 않는다. 시험은 손으로 만든 grass map을 쓴다. 화면에 나오는 것은 RSI2 뒤다.
 

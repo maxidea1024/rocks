@@ -45,7 +45,7 @@ inline constexpr StringView ShellProductTitle = "Rocks Strata";
 // 부서진다). UI 스레드 전용이다.
 //
 // 편집 World는 subsystemCatalog(호스트 서비스 — 없으면 subsystem 없이)의 모듈 subsystem과 셸
-// 설정 문맥 settings(없으면 설정 기본값), 바깥 subsystem 창 outerSubsystems(셸 표
+// 설정 문맥 settings(없으면 설정 기본값), 바깥 subsystem 창 outerSubsystems(셸 테이블
 // ShellOuterSubsystems — 40.10절, 비면 바깥 조회 없음)로 열고, 편집 World를 놓을 때마다
 // worldEnded(40.10절 5 — 비면 부르지 않음)를 부르고, 열고 놓을 때 셸 편집 World 서비스 목록
 // worldServices(40.16절 4 — 비면 서비스 없음)를 시작·끝낸다(Docs/Design/RocksStrata 40장

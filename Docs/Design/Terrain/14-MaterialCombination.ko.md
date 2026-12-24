@@ -430,7 +430,7 @@ UE와 다른 점은 저장 위치(TND-M1–M3)와 렌더 값 모양(TND-M5)뿐�
 - `Layers`·`GrassTypes`·`Inputs` 배열은 원소의 일반 칸만 옮긴다. 원소 안의 입력(`LayerInput`, `HeightInput`, `Input`)은 덤프에 없고 연결 목록이 따로 옮긴다. 원소 `id`는 에셋 경로, 노드 이름, 원소 번호의 해시다. 다시 가져와도 같다.
 - 입력은 번호로 맞춘다. 두 쪽의 순서가 같고 이름은 겹칠 수 있다. 수가 다르면 손상된 묶음이다. 자세한 규칙은 UnrealExchange 8.7절 15번에 있다.
 - 구멍 layer의 UE 이름은 `__LANDSCAPE_VISIBILITY__`이고 Rocks는 `Hole`이다. VisibilityMask는 이름 속성이 없어 저절로 맞는다. 다른 노드의 layer 이름이 `__LANDSCAPE_VISIBILITY__`면 `Hole`로 바꾼다.
-- `GrassType`은 `grassType` 참조로 옮긴다(TN11a). 대상 에셋이 이번 임포트에 없으면 물리 재질과 같은 UnsupportedSetting 경고다.
+- `GrassType`은 `grassType` 참조로 옮긴다(TN11a). 에셋은 TN11f의 임포터가 함께 옮긴다([UnrealExchange 23장](../UnrealExchange/23-GrassType.ko.md)). 대상 에셋이 이번 임포트에 없으면 물리 재질과 같은 UnsupportedSetting 경고다.
 
 **나누기.** TN5c1 모듈, 노드, 이름, 올리는 자리, 에디터 표시 → TN5c2 Unreal 교환. 리뷰는 둘 다 끝나고 한 번이다.
 

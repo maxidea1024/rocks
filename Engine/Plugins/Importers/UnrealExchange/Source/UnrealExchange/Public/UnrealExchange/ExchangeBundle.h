@@ -47,8 +47,9 @@ enum class ExchangeClass : uint8 {
     MaterialFunction,
     MaterialFunctionInstance,
     MaterialParameterCollection,
-    PhysicalMaterial, // 19.1절(개정 41)
-    PhysicsAsset,     // 22.1절
+    PhysicalMaterial,   // 19.1절(개정 41)
+    PhysicsAsset,       // 22.1절
+    LandscapeGrassType, // 23.1절(개정 81)
     Unsupported
 };
 
@@ -67,9 +68,15 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeMaterialFamily(ExchangeClass type) noexc
 
 // 묶음·기존 에셋에 없는 Hard 대상을 엔진 기본값으로 비워 둘 수 있는 클래스(텍스처 5종·머티리얼
 // 계열 — Material·MaterialInstanceConstant·MaterialFunction·MaterialFunctionInstance·
-// MaterialParameterCollection, 물리 재질 — 19.1절 5번)면 참이다(9.3절·10.5절 8번 — 그 밖의
-// 대상은 MissingDependency).
+// MaterialParameterCollection, 물리 재질 — 19.1절 5번, 지형 grass 종류 — 23.3절)면
+// 참이다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass type) noexcept;
+
+// owner의 Hard 의존 target이 없을 때 그 참조를 비우고 임포트를 계속할 수 있으면 참이다. 대상이
+// 바꿀 수 있는 클래스이거나, 지형 grass 종류의 메시다(메시 없는 variety는 그리지 않을 뿐이다 —
+// 23.3절).
+ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableDependency(ExchangeClass owner,
+                                                              ExchangeClass target) noexcept;
 
 // blob 배치다(3.3절). 앞 7개는 고정 크기 원소, 뒤 3개는 가변 길이 배치(MeshAnimationAssets
 // 3.4.1절)다.

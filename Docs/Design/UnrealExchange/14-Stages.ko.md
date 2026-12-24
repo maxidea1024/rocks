@@ -43,3 +43,5 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | UX12a | UE | **구현(2026-12-24, 개정 80)** 물리 에셋 추출(22.1절 — 충돌 끔 쌍·constraint 기본 프로필을 `data`에, golden 천 묶음에 물리 에셋) | UX10a |
 | UX12b | Rocks | **구현(2026-12-24, 개정 80)** 물리 에셋 임포트(22.2절 — `unreal_physics_asset`, 정적 메시와 형상 코드 공유) | UX12a, 물리 PH9b |
 | UX12c | Rocks | **구현(2026-12-24, 개정 80)** 스킨 메시·천의 물리 에셋 참조(22.3절) | UX12b, MeshAnimationAssets 개정 43 |
+| UX13a | UE | 지형 grass 종류 추출(23.1절 — `data.usesQualityLevels`, 자기 시험 `RocksExport.GrassTypeExtraction`, golden `GoldenGrass.rxbundle`) | UX9a |
+| UX13b | Rocks | 지형 grass 종류 임포트(23.2절 — `unreal_grass_type`, 값 종류 `PerQualityFloat`·`ReferenceSlots`, Soft 참조, 메시가 없는 grass 종류) | UX13a, 지형 TN11a |

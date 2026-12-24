@@ -163,6 +163,7 @@ constexpr StringView BakedLinearKey = "linear";
 constexpr StringView BakedSourceKey = "source";
 
 // 설정의 참조 텍스트(UE objectPath)를 옵션 references의 AssetId로 열어 Hard로 건다(10.6절 8번).
+// 필드가 Soft면 AssetId만 적는다(23.2절 4번). 대상의 타입은 두 쪽 모두 열어서 본다.
 class ReferenceResolver final : public reflection_text::TextReferenceResolver {
 public:
     ReferenceResolver(AssetImportContext& context, const OrderedMap<String, AssetId>& references,
@@ -172,7 +173,8 @@ public:
 
     Result<void> Resolve(StringView text, TypeId expected, reflection_text::TextReferenceKind kind,
                          FieldValue& out) noexcept override {
-        if (kind != reflection_text::TextReferenceKind::Hard) {
+        const bool isSoft = kind == reflection_text::TextReferenceKind::Soft;
+        if (kind != reflection_text::TextReferenceKind::Hard && !isSoft) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
@@ -182,8 +184,14 @@ public:
             target = local.path == text ? local.object : target;
         }
 
+        // 자기 출력을 Soft로 가리키는 교환 클래스는 없다. 있으면 id를 정하지 못하므로 거부한다.
+        if (isSoft && !target.IsNull()) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        const AssetId* id = nullptr;
         if (target.IsNull()) {
-            const AssetId* id = references_.Find(text);
+            id = references_.Find(text);
             if (id == nullptr) {
                 return Result<void>::Failure(ErrorCode::NotFound);
             }
@@ -205,6 +213,12 @@ public:
             if (!lease.Value().IsA(expected)) {
                 return Result<void>::Failure(ErrorCode::TypeMismatch);
             }
+        }
+
+        if (isSoft) {
+            out.guid = id->value;
+            out.string.Clear();
+            return Result<void>::Success();
         }
 
         out.reference = target;
