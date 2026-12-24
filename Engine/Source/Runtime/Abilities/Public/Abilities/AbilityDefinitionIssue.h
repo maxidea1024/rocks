@@ -54,11 +54,17 @@ struct AbilityDefinitionIssue {
         UncertainEffect,
         // triggers 항목의 태그가 비었다.
         MissingTriggerTag,
-        // 앞의 triggers 항목과 태그가 같다.
+        // 앞의 triggers 항목과 태그가 같다. 둘 다 소유자의 태그를 들으면 한쪽이 다른 쪽의 상위
+        // 태그인 것도 그렇다. 태그 하나를 얻고 두 번 시작한다.
         RepeatedTrigger,
-        // TagPresent의 태그나 그 하위 태그가 ownedTags에 있다. 도는 동안 스스로 태그를 쥐고 있어
-        // 끝나지 않는다.
+        // TagAdded나 TagPresent의 태그나 그 하위 태그가 ownedTags에 있다. 스스로 태그를 쥐어 끝나지
+        // 않거나 시작이 또 시작을 부른다.
         TriggerHoldsItself,
+        // TagAdded나 TagPresent의 태그나 그 상위 태그가 activation.ignored에 있다. 태그를 얻은 순간
+        // 스스로 막힌다.
+        TriggerBlocksItself,
+        // passive인데 TagPresent가 있다. 태그가 없을 때 돌아야 하는지가 어긋난다.
+        PassiveWhilePresent,
     };
 
     enum class Part : uint8 {

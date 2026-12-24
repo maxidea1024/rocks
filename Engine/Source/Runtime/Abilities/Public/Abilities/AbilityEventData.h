@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Abilities/AbilityEffectContext.h>
+#include <Abilities/AbilityTargetData.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -17,8 +18,8 @@ namespace rocks {
 //   AbilityEventData dodged{.tag = DodgeTag.Id(), .instigator = attacker, .target = self};
 //   (void)SendAbilityEvent(world, self, dodged);
 struct ROCKS_ABILITIES_API AbilityEventData {
-    // 받은 이벤트를 뒤에 쓰려면 베낀다. 오류: context.custom이 베낄 수 없는 구조체면 Unsupported,
-    // 할당 실패.
+    // 받은 이벤트를 뒤에 쓰려면 베낀다. 오류: context.custom이나 targetData에 베낄 수 없는 구조체가
+    // 있으면 Unsupported, 할당 실패.
     Result<AbilityEventData> TryClone(Allocator& allocator) const noexcept;
 
     // 이벤트의 이름이다. 비울 수 없다.
@@ -33,9 +34,12 @@ struct ROCKS_ABILITIES_API AbilityEventData {
     ObjectHandle object2{};
     AbilityEffectContext context{};
     // 정의의 source와 target 조건이 보는 태그다. 비면 instigator와 target이 지금 가진 태그를 본다.
+    // 이때 instigator가 비었으면 태그가 없는 것이고, target이 비었으면 이벤트를 받은 쪽의 태그다.
     // 이벤트가 일어난 때의 태그로 보게 하려면 준다. World의 태그 사전으로 만든다.
     Optional<tags::TagIdSet> instigatorTags{};
     Optional<tags::TagIdSet> targetTags{};
+    // 조준한 쪽이 고른 대상이다.
+    Optional<AbilityTargetData> targetData{};
 };
 
 } // namespace rocks

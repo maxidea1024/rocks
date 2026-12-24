@@ -60,7 +60,7 @@ Result<void> AbilityList::CheckEvent(const AbilityEventData& event) const noexce
 Result<AbilityActivation> AbilityList::Activate(uint64 serial,
                                                 const AbilityEventData& event) noexcept {
     auto usable = CheckEvent(event);
-    return usable ? Activate(serial, StartCause{&event})
+    return usable ? Activate(serial, StartRequest{AbilityStartCause::Code, &event})
                   : Result<AbilityActivation>::Failure(usable.Error());
 }
 
@@ -79,7 +79,7 @@ Result<uint32> AbilityList::SendEvent(const AbilityEventData& event) noexcept {
                                return trigger.kind == AbilityTriggerKind::Event &&
                                       dictionary.Matches(event.tag, trigger.tag);
                            }) != nullptr;
-        if (hears && StartAndReport(grant, {&event})) {
+        if (hears && StartAndReport(grant, {AbilityStartCause::Event, &event})) {
             ++started;
         }
     }
@@ -162,6 +162,46 @@ void AbilityList::OnTagChanged(const TagCountChange& change) noexcept {
     }
 }
 
+void AbilityList::OnTagDropped(const TagCountChange& change) noexcept {
+    if (!change.ChangesPresence()) {
+        return;
+    }
+
+    for (const SharedPtr<AbilityGrant>& grant : grants_) {
+        const bool hears =
+            grant->prepared && FindTrigger(*grant, [&](const Trigger& trigger) noexcept {
+                                   return trigger.kind == AbilityTriggerKind::TagPresent &&
+                                          trigger.tag == change.tag;
+                               }) != nullptr;
+        grant->missedTags = grant->missedTags || hears;
+    }
+}
+
+bool AbilityList::ReviewDroppedTags() noexcept {
+    if (!CheckUse()) {
+        return false;
+    }
+
+    bool reviewed = false;
+    const Lock lock(*this);
+    for (usize index = 0; index < grants_.Size(); ++index) {
+        const SharedPtr<AbilityGrant> grant = grants_[index];
+        if (!grant->missedTags) {
+            continue;
+        }
+
+        grant->missedTags = false;
+        reviewed = true;
+        if (PresentTag(*grant).IsValid()) {
+            StartSelf(grant);
+        } else {
+            CancelGrant(*grant);
+        }
+    }
+
+    return reviewed;
+}
+
 void AbilityList::StartSelf(const SharedPtr<AbilityGrant>& grant) noexcept {
     // 떠나는 동안에는 시작하지 않는다. 스스로 시작시킨 것이 기다리면 그것으로 된다.
     const bool canStart = begun_ && CheckUse() && !grant->removeWhenEnded && !grant->startWaiting &&
@@ -171,7 +211,7 @@ void AbilityList::StartSelf(const SharedPtr<AbilityGrant>& grant) noexcept {
     }
 
     if (grant->Definition().passive) {
-        (void)StartAndReport(grant, {});
+        (void)StartAndReport(grant, {AbilityStartCause::Passive});
         return;
     }
 
@@ -188,7 +228,10 @@ void AbilityList::StartByTag(const SharedPtr<AbilityGrant>& grant,
     event.magnitude = static_cast<float>(owner_.Tags()->ReportedCount(trigger.tag));
     event.instigator = owner;
     event.target = owner;
-    (void)StartAndReport(grant, {&event, trigger.kind == AbilityTriggerKind::TagPresent});
+    const bool whilePresent = trigger.kind == AbilityTriggerKind::TagPresent;
+    (void)StartAndReport(
+        grant,
+        {whilePresent ? AbilityStartCause::TagPresent : AbilityStartCause::TagAdded, &event});
 }
 
 tags::TagId AbilityList::PresentTag(const AbilityGrant& grant) const noexcept {

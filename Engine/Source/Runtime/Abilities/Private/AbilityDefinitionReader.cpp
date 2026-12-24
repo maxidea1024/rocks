@@ -387,9 +387,13 @@ Result<void> AbilityDefinitionReader::ReadTriggers(const AbilityDefinition& sour
             continue;
         }
 
+        const bool hearsOwner = entry.kind != AbilityTriggerKind::Event;
         bool repeated = false;
         for (const AbilityDefinitionTemplate::Trigger& earlier : out.triggers) {
-            repeated = repeated || earlier.tag == tag;
+            const bool related =
+                dictionary_.Matches(earlier.tag, tag) || dictionary_.Matches(tag, earlier.tag);
+            const bool bothHearOwner = hearsOwner && earlier.kind != AbilityTriggerKind::Event;
+            repeated = repeated || earlier.tag == tag || (related && bothHearOwner);
         }
 
         if (repeated) {
@@ -403,8 +407,25 @@ Result<void> AbilityDefinitionReader::ReadTriggers(const AbilityDefinition& sour
             holds = holds || dictionary_.Matches(owned, tag);
         }
 
-        if (holds && entry.kind == AbilityTriggerKind::TagPresent) {
+        if (holds && hearsOwner) {
             if (auto added = Add(Kind::TriggerHoldsItself, Part::Triggers, item); !added) {
+                return added;
+            }
+        }
+
+        bool blocks = false;
+        for (const tags::TagId ignored : out.activation.Ignored().Tags()) {
+            blocks = blocks || dictionary_.Matches(tag, ignored);
+        }
+
+        if (blocks && hearsOwner) {
+            if (auto added = Add(Kind::TriggerBlocksItself, Part::Triggers, item); !added) {
+                return added;
+            }
+        }
+
+        if (source.passive && entry.kind == AbilityTriggerKind::TagPresent) {
+            if (auto added = Add(Kind::PassiveWhilePresent, Part::Triggers, item); !added) {
                 return added;
             }
         }

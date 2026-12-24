@@ -73,7 +73,8 @@ Result<void> AbilitySystemState::Settle() noexcept {
     return attributes_.Settle();
 }
 
-bool AbilitySystemState::NotifyTag() noexcept {
+template <class Review>
+bool AbilitySystemState::NotifyTag(const Review& review) noexcept {
     if (!tags_.HasValue()) {
         return false;
     }
@@ -84,7 +85,12 @@ bool AbilitySystemState::NotifyTag() noexcept {
     }
 
     const TagCountChange& changed = change.Value();
+    const uint64 before = tags_.Value().CountRevision();
     abilities_.OnTagChanged(changed);
+    if (tags_.Value().CountRevision() != before) {
+        review();
+    }
+
     tagWatches_.Notify(
         [&](const TagWatchKey& key) noexcept {
             return key.tag == changed.tag &&
@@ -108,7 +114,14 @@ bool AbilitySystemState::NotifyAttribute() noexcept {
 }
 
 bool AbilitySystemState::DropNotifications() noexcept {
-    bool dropped = tags_.HasValue() && tags_.Value().DropChanges();
+    bool dropped = false;
+    if (tags_.HasValue()) {
+        while (const Optional<TagCountChange> change = tags_.Value().PopChange()) {
+            dropped = true;
+            abilities_.OnTagDropped(change.Value());
+        }
+    }
+
     AttributeChange change;
     while (attributes_.PopChanged(change) != nullptr) {
         dropped = true;
@@ -160,7 +173,7 @@ void AbilitySystemState::Flush() noexcept {
         SettleConditions();
     };
     review();
-    while (sent < MaxNotifications && (NotifyTag() || NotifyAttribute())) {
+    while (sent < MaxNotifications && (NotifyTag(review) || NotifyAttribute())) {
         ++sent;
         // 감시자가 바꾼 것은 효과끼리의 고리가 아니다. 감시자의 고리는 MaxNotifications가 끊는다.
         if (reviews != 0) {
@@ -182,6 +195,11 @@ void AbilitySystemState::Flush() noexcept {
                    "The watchers of actor {Owner} changed attributes or tags more "
                    "than {Limit} times in a row; the remaining notifications are dropped",
                    owner, MaxNotifications);
+        // 태그를 가진 동안 도는 능력은 알림을 버려도 태그와 어긋나지 않는다.
+        for (uint32 round = 0; round < MaxDropReviews && abilities_.ReviewDroppedTags(); ++round) {
+            review();
+            (void)DropNotifications();
+        }
     }
 
     flushing_ = false;

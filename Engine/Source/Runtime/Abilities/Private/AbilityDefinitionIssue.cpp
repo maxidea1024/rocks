@@ -53,10 +53,15 @@ const char* DescribeAbilityDefinitionIssue(AbilityDefinitionIssue::Kind kind) no
     case Kind::MissingTriggerTag:
         return "the trigger has no tag";
     case Kind::RepeatedTrigger:
-        return "another trigger has the same tag";
+        return "another trigger already hears this tag, a parent of it or a child of it";
     case Kind::TriggerHoldsItself:
-        return "ownedTags would keep the tag that this trigger waits to lose, so the ability would "
+        return "ownedTags has the tag of this trigger, so the ability would start itself again or "
                "never end";
+    case Kind::TriggerBlocksItself:
+        return "activation.ignored has the tag of this trigger, so the trigger could never start "
+               "the ability";
+    case Kind::PassiveWhilePresent:
+        return "a passive ability can't also run only while its owner has a tag";
     }
 
     return "unknown problem";

@@ -325,6 +325,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityTargetActors::actors",
+      "id": "80f222a6b9d74a3e917d32af458ecb77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetActors::origin",
+      "id": "252be8b5f0ad40fa935dc1626d7b201f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetFilter::requiredClass",
+      "id": "1c6eec3896d94713bfbce7adb65115b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetFilter::reversed",
+      "id": "a341a18c8d0540ae96859cb6355dc47b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetFilter::self",
+      "id": "e4ad2d69d5f94e70ab1fb628a9ad83d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetFilter::unique",
+      "id": "9e870c9c3d2a4aa6a773f89ad1b3afef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetLocation::location",
+      "id": "90bd5c14baa24bd39c287dfaa4ce28c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetLocation::origin",
+      "id": "464a758545fa4f98b8e2d115ae28b710",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityTrigger::kind",
       "id": "a673bb8eb999497ab855a8bae9e707e4",
       "aliases": [],
@@ -992,6 +1048,34 @@
       "kind": "type",
       "name": "rocks::AbilitySystemComponent",
       "id": "7068fda902a0455a97f44dfecfad9277",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTargetActors",
+      "id": "5012a2cbeac14dbe95911bc388a3437a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTargetFilter",
+      "id": "274af84892614be8b24b04f46ffeb7e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTargetLocation",
+      "id": "d92c5a56550c4898a80cb0865c4578a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTargetSelf",
+      "id": "4012b52b9240438ab1488b394fd72772",
       "aliases": [],
       "retired": false
     },

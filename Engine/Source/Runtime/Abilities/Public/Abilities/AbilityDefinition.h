@@ -76,17 +76,18 @@ public:
 
     // 소유자의 태그가 맞아야 시작한다.
     ROCKS_PROPERTY(Edit, Category = "Activation") tags::TagRequirements activation;
-    // 이벤트나 태그로 시작할 때, 일으킨 쪽과 당한 쪽의 태그도 맞아야 한다(AbilityEventData). 코드가
-    // 이벤트 없이 시작하면 보지 않는다.
+    // 이벤트를 받아 시작할 때, 일으킨 쪽과 당한 쪽의 태그도 맞아야 한다(AbilityEventData). 태그로
+    // 시작하거나 코드가 이벤트 없이 시작하면 보지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Activation") tags::TagRequirements source;
     ROCKS_PROPERTY(Edit, Category = "Activation") tags::TagRequirements target;
-    // 스스로 시작하는 까닭이다. 하나라도 맞으면 시작을 해 본다. 태그는 겹치지 않아야 한다.
+    // 스스로 시작하는 까닭이다. 하나라도 맞으면 시작을 해 본다. 같은 태그는 한 번만 적고,
+    // TagAdded와 TagPresent에는 한 태그와 그 상위 태그를 함께 적지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Activation") Array<AbilityTrigger> triggers;
     // 돌고 있을 때 다시 시작하면 끝내고 새로 시작한다. 꺼져 있으면 시작하지 않는다. PerActor에만
     // 쓴다. 조건은 앞의 것이 도는 채로 본다. 자신의 태그를 blockAbilities로 막는 능력은
     // Ability::SetBlocking(false)를 부른 뒤에만 다시 시작한다.
     ROCKS_PROPERTY(Edit, Category = "Activation") bool retrigger = false;
-    // 받자마자 스스로 시작한다. 끝나도 저절로 다시 시작하지 않는다.
+    // 받자마자 스스로 시작한다. 끝나도 저절로 다시 시작하지 않는다. TagPresent와 함께 쓰지 못한다.
     ROCKS_PROPERTY(Edit, Category = "Activation") bool passive = false;
 };
 

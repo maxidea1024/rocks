@@ -187,20 +187,55 @@ TEST(AbilityDefinition_ChecksTheTriggers) {
     AddTrigger(data, AbilityTriggerKind::Event, {});
     AddTrigger(data, AbilityTriggerKind::Event, MissingTag);
     AddTrigger(data, AbilityTriggerKind::TagAdded, scene.Tag("State.Stunned"));
-    // 종류가 달라도 같은 태그다. 상위 태그는 다른 태그다.
+    // 종류가 달라도 같은 태그다. 이벤트는 상위 태그와 겹쳐도 한 번만 시작한다.
     AddTrigger(data, AbilityTriggerKind::Event, scene.Tag("State.Stunned"));
-    AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State"));
+    AddTrigger(data, AbilityTriggerKind::Event, scene.Tag("State"));
     CHECK(HasIssues(scene, definition,
                     {{Kind::MissingTriggerTag, Part::Triggers, 0},
                      {Kind::UnknownTag, Part::Triggers, 1},
                      {Kind::RepeatedTrigger, Part::Triggers, 3}}));
+    // 소유자의 태그를 듣는 것은 상위와 하위가 겹쳐도 두 번 시작한다.
     data.triggers.Clear();
-    // 하위 태그를 쥐고 있어도 상위 태그를 가진 것이다. 얻을 때만 듣는 능력은 괜찮다.
+    AddTrigger(data, AbilityTriggerKind::TagAdded, scene.Tag("State.Stunned"));
+    AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State.Stunned.Long"));
+    AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State"));
+    AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("Team"));
+    CHECK(HasIssues(
+        scene, definition,
+        {{Kind::RepeatedTrigger, Part::Triggers, 1}, {Kind::RepeatedTrigger, Part::Triggers, 2}}));
+}
+
+// 자기 자신과 어긋나는 항목이다. 이벤트는 소유자의 태그와 상관없다.
+TEST(AbilityDefinition_TriggersMustNotFightTheirAbility) {
+    EffectScene scene;
+    const ObjectHandle definition = scene.Definition();
+    AbilityDefinition& data = scene.EditDefinition(definition);
+    // 하위 태그를 쥐고 있어도 상위 태그를 가진 것이다.
     scene.AddTag(data.ownedTags, "State.Stunned.Long");
     AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State.Stunned"));
-    AddTrigger(data, AbilityTriggerKind::TagAdded, scene.Tag("State.Stunned.Long"));
     AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State.Rooted"));
     CHECK(HasIssues(scene, definition, {{Kind::TriggerHoldsItself, Part::Triggers, 0}}));
+    data.triggers.Clear();
+    AddTrigger(data, AbilityTriggerKind::TagAdded, scene.Tag("State.Stunned.Long"));
+    AddTrigger(data, AbilityTriggerKind::Event, scene.Tag("State"));
+    CHECK(HasIssues(scene, definition, {{Kind::TriggerHoldsItself, Part::Triggers, 0}}));
+
+    data.ownedTags.tags.Clear();
+    data.triggers.Clear();
+    scene.AddTag(data.activation.ignored, "State.Stunned");
+    AddTrigger(data, AbilityTriggerKind::TagAdded, scene.Tag("State.Stunned.Long"));
+    AddTrigger(data, AbilityTriggerKind::Event, scene.Tag("State.Stunned"));
+    CHECK(HasIssues(scene, definition, {{Kind::TriggerBlocksItself, Part::Triggers, 0}}));
+    // 하위 태그를 막는 것은 괜찮다. 다른 하위 태그로 얻을 수 있다.
+    data.triggers.Clear();
+    AddTrigger(data, AbilityTriggerKind::TagPresent, scene.Tag("State"));
+    CHECK(HasIssues(scene, definition, {}));
+
+    data.passive = true;
+    CHECK(HasIssues(scene, definition, {{Kind::PassiveWhilePresent, Part::Triggers, 0}}));
+    data.triggers.Clear();
+    AddTrigger(data, AbilityTriggerKind::TagAdded, scene.Tag("Team"));
+    CHECK(HasIssues(scene, definition, {}));
 }
 
 TEST(AbilityDefinition_ChecksTheActivation) {

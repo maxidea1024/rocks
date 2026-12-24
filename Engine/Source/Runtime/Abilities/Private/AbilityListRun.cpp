@@ -48,7 +48,8 @@ uint32 RemoveAllTags(TagCountMap& counts, const tags::TagIdSet& tags, TagGrant g
 
 // --- 시작 ---
 
-Result<AbilityActivation> AbilityList::Activate(uint64 serial, const StartCause& cause) noexcept {
+Result<AbilityActivation> AbilityList::Activate(uint64 serial,
+                                                const StartRequest& request) noexcept {
     using Activated = Result<AbilityActivation>;
     if (auto usable = CheckUse(); !usable) {
         return Activated::Failure(usable.Error());
@@ -60,7 +61,7 @@ Result<AbilityActivation> AbilityList::Activate(uint64 serial, const StartCause&
     }
 
     const Lock lock(*this);
-    return Start(grant, cause);
+    return Start(grant, request);
 }
 
 Result<AbilityActivation> AbilityList::ActivateDefinition(AssetId asset) noexcept {
@@ -113,8 +114,8 @@ Result<uint32> AbilityList::ActivateByTags(const tags::TagIdSet& tags) noexcept 
 }
 
 bool AbilityList::StartAndReport(const SharedPtr<AbilityGrant>& grant,
-                                 const StartCause& cause) noexcept {
-    const auto activated = Start(grant, cause);
+                                 const StartRequest& request) noexcept {
+    const auto activated = Start(grant, request);
     if (!activated && !grant->gone) {
         ReportGrant(*grant, ErrorCodeName(activated.Error()));
     }
@@ -123,17 +124,22 @@ bool AbilityList::StartAndReport(const SharedPtr<AbilityGrant>& grant,
 }
 
 Result<void> AbilityList::StartLater(const SharedPtr<AbilityGrant>& grant,
-                                     const StartCause& cause) noexcept {
-    if (grant->startWaiting) {
+                                     const StartRequest& request) noexcept {
+    const bool whilePresent = request.cause == AbilityStartCause::TagPresent;
+    // 다시 시작시키려고 앞의 시작을 끝내는 동안에는 기다리는 것이 목록에 없다(InstanceToRun).
+    Change* const waiting = grant->startWaiting ? FindWaitingStart(*grant) : nullptr;
+    const bool replaces =
+        waiting != nullptr && waiting->cause == AbilityStartCause::TagPresent && !whilePresent;
+    if (grant->startWaiting && !replaces) {
         return Result<void>::Success();
     }
 
     Change change;
     change.kind = Change::Kind::Start;
     change.grant = grant;
-    change.whilePresent = cause.whilePresent;
-    if (cause.event != nullptr) {
-        auto copied = cause.event->TryClone(*allocator_);
+    change.cause = request.cause;
+    if (request.event != nullptr && !whilePresent) {
+        auto copied = request.event->TryClone(*allocator_);
         if (!copied) {
             return Result<void>::Failure(copied.Error());
         }
@@ -146,6 +152,12 @@ Result<void> AbilityList::StartLater(const SharedPtr<AbilityGrant>& grant,
         change.event = Move(made.Value());
     }
 
+    if (replaces) {
+        waiting->cause = change.cause;
+        waiting->event = Move(change.event);
+        return Result<void>::Success();
+    }
+
     if (auto queued = Queue(Move(change)); !queued) {
         return queued;
     }
@@ -154,16 +166,20 @@ Result<void> AbilityList::StartLater(const SharedPtr<AbilityGrant>& grant,
     return Result<void>::Success();
 }
 
-AbilityActivation AbilityList::Refuse(const AbilityGrant& grant, AbilityFailure failure) noexcept {
+AbilityActivation AbilityList::Refuse(const AbilityGrant& grant, AbilityStartCause cause,
+                                      AbilityFailure failure) noexcept {
     const tags::TagId tag = AbilityFailureTag(blocks_.Value().Dictionary(), failure);
-    return Refuse(grant, failure, Span<const tags::TagId>(&tag, tag.IsValid() ? 1u : 0u));
+    return Refuse(grant, cause, failure, Span<const tags::TagId>(&tag, tag.IsValid() ? 1u : 0u));
 }
 
-AbilityActivation AbilityList::Refuse(const AbilityGrant& grant, AbilityFailure failure,
+AbilityActivation AbilityList::Refuse(const AbilityGrant& grant, AbilityStartCause cause,
+                                      AbilityFailure failure,
                                       Span<const tags::TagId> reasons) noexcept {
     Log::Debug(LogAbilities, "Ability {Asset} did not start: {Failure}", grant.asset,
                AbilityFailureName(failure));
-    Notify({.kind = AbilityEventKind::Failed, .failure = failure, .reasons = reasons}, grant);
+    Notify(
+        {.kind = AbilityEventKind::Failed, .cause = cause, .failure = failure, .reasons = reasons},
+        grant);
     return {.outcome = AbilityActivationOutcome::Refused, .failure = failure};
 }
 
@@ -202,7 +218,7 @@ AbilityFailure AbilityList::CheckRequirements(const tags::ResolvedTagRequirement
 }
 
 AbilityFailure AbilityList::CheckTags(const AbilityGrant& grant,
-                                      const AbilityEventData* event) const noexcept {
+                                      const StartRequest& request) const noexcept {
     if (IsBlocked(grant.tags)) {
         return AbilityFailure::TagsBlocked;
     }
@@ -210,8 +226,12 @@ AbilityFailure AbilityList::CheckTags(const AbilityGrant& grant,
     // 사전이 있는 World라 태그의 수도 있다.
     const AbilityDefinitionTemplate& data = grant.Definition();
     const AbilityFailure failure = CheckRequirements(data.activation, owner_.Tags()->Owned());
-    return failure == AbilityFailure::None && event != nullptr ? CheckEventTags(data, *event)
-                                                               : failure;
+    // 태그로 시작할 때는 상대가 없다.
+    const bool hasSides = request.event != nullptr &&
+                          request.cause != AbilityStartCause::TagAdded &&
+                          request.cause != AbilityStartCause::TagPresent;
+    return failure == AbilityFailure::None && hasSides ? CheckEventTags(data, *request.event)
+                                                       : failure;
 }
 
 Result<AbilityFailure> AbilityList::Ask(const AbilityGrant& grant, const AbilityEventData* event,
@@ -242,7 +262,7 @@ Result<AbilityFailure> AbilityList::Ask(const AbilityGrant& grant, const Ability
 }
 
 Result<AbilityFailure> AbilityList::CheckConditions(const AbilityGrant& grant,
-                                                    const AbilityEventData* event,
+                                                    const StartRequest& request,
                                                     AbilityActivationReasons& reasons,
                                                     bool report) noexcept {
     using Checked = Result<AbilityFailure>;
@@ -251,11 +271,11 @@ Result<AbilityFailure> AbilityList::CheckConditions(const AbilityGrant& grant,
         return priced;
     }
 
-    if (const AbilityFailure failure = CheckTags(grant, event); failure != AbilityFailure::None) {
+    if (const AbilityFailure failure = CheckTags(grant, request); failure != AbilityFailure::None) {
         return Checked::Success(failure);
     }
 
-    auto asked = Ask(grant, event, reasons);
+    auto asked = Ask(grant, request.event, reasons);
     // 묻는 동안 미룬 알림이 능력을 뺄 수 있다.
     return asked && grant.gone ? Checked::Failure(ErrorCode::NotFound) : Move(asked);
 }
@@ -279,11 +299,11 @@ Result<AbilityFailure> AbilityList::CanActivate(uint64 serial) noexcept {
     const Using use(grant->primary);
     AbilityActivationReasons reasons(*allocator_);
     // 화면은 프레임마다 묻는다. 데이터의 잘못은 시작할 때 알린다.
-    return CheckConditions(*grant, nullptr, reasons, false);
+    return CheckConditions(*grant, {}, reasons, false);
 }
 
 Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& grant,
-                                             const StartCause& cause) noexcept {
+                                             const StartRequest& request) noexcept {
     using Activated = Result<AbilityActivation>;
     const Nesting nesting(*world_);
     if (nesting.IsTooDeep()) {
@@ -294,11 +314,17 @@ Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& gran
     }
 
     if (const AbilityFailure failure = CheckState(*grant); failure != AbilityFailure::None) {
-        return Activated::Success(Refuse(*grant, failure));
+        const bool byItself = request.cause == AbilityStartCause::Passive ||
+                              request.cause == AbilityStartCause::TagPresent;
+        if (failure == AbilityFailure::Inhibited && byItself) {
+            grant->heldBack = true;
+        }
+
+        return Activated::Success(Refuse(*grant, request.cause, failure));
     }
 
     if (MustWait(*grant)) {
-        auto waiting = StartLater(grant, cause);
+        auto waiting = StartLater(grant, request);
         return waiting ? Activated::Success({.outcome = AbilityActivationOutcome::Deferred})
                        : Activated::Failure(waiting.Error());
     }
@@ -306,20 +332,20 @@ Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& gran
     // 이 함수가 끝날 때까지 같은 객체를 다시 시작하지 않는다.
     const Using use(grant->primary);
     AbilityActivationReasons reasons(*allocator_);
-    const auto checked = CheckConditions(*grant, cause.event, reasons, true);
+    const auto checked = CheckConditions(*grant, request, reasons, true);
     if (!checked) {
         return Activated::Failure(checked.Error());
     }
 
     if (checked.Value() != AbilityFailure::None) {
-        return Activated::Success(checked.Value() == AbilityFailure::Rejected
-                                      ? Refuse(*grant, checked.Value(), reasons.Tags())
-                                      : Refuse(*grant, checked.Value()));
+        return Activated::Success(
+            checked.Value() == AbilityFailure::Rejected
+                ? Refuse(*grant, request.cause, checked.Value(), reasons.Tags())
+                : Refuse(*grant, request.cause, checked.Value()));
     }
 
     auto instance = InstanceToRun(grant);
-    return instance ? Run(grant, instance.Value(), cause.event)
-                    : Activated::Failure(instance.Error());
+    return instance ? Run(grant, instance.Value(), request) : Activated::Failure(instance.Error());
 }
 
 Result<SharedPtr<AbilityInstance>>
@@ -345,7 +371,7 @@ AbilityList::InstanceToRun(const SharedPtr<AbilityGrant>& grant) noexcept {
 
 Result<AbilityActivation> AbilityList::Run(const SharedPtr<AbilityGrant>& grant,
                                            const SharedPtr<AbilityInstance>& instance,
-                                           const AbilityEventData* event) noexcept {
+                                           const StartRequest& request) noexcept {
     using Activated = Result<AbilityActivation>;
     const Using use(instance);
     const AbilityDefinitionTemplate& data = grant->Definition();
@@ -381,11 +407,11 @@ Result<AbilityActivation> AbilityList::Run(const SharedPtr<AbilityGrant>& grant,
     (void)CancelAll(cancelled);
     owner_.Flush();
     if (instance->phase != Phase::Starting) {
-        return Activated::Success(Refuse(*grant, AbilityFailure::Cancelled));
+        return Activated::Success(Refuse(*grant, request.cause, AbilityFailure::Cancelled));
     }
 
     instance->announced = true;
-    Notify({.kind = AbilityEventKind::Activated}, *grant);
+    Notify({.kind = AbilityEventKind::Activated, .cause = request.cause}, *grant);
     if (instance->phase != Phase::Starting) {
         return Activated::Success(
             {.outcome = AbilityActivationOutcome::Refused, .failure = AbilityFailure::Cancelled});
@@ -393,7 +419,7 @@ Result<AbilityActivation> AbilityList::Run(const SharedPtr<AbilityGrant>& grant,
 
     instance->phase = Phase::Running;
     instance->commits = true;
-    const AbilityActivationContext context{HandleOf(*grant), event};
+    const AbilityActivationContext context{HandleOf(*grant), request.event};
     if (!Call(*instance, [&](Ability& ability) noexcept { ability.OnActivate(context); })) {
         EndNow(instance, true);
         return Activated::Failure(ErrorCode::Destroyed);
@@ -608,7 +634,22 @@ Result<void> AbilityList::SetInhibited(bool inhibited) noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
+    const bool released = inhibited_ && !inhibited;
     inhibited_ = inhibited;
+    if (!released || closed_) {
+        return Result<void>::Success();
+    }
+
+    // 막힌 동안 스스로 시작하려던 것들이다. 시작한 능력이 다시 막으면 남은 것은 또 적힌다.
+    const Lock lock(*this);
+    for (usize index = 0; index < grants_.Size(); ++index) {
+        const SharedPtr<AbilityGrant> grant = grants_[index];
+        if (grant->heldBack) {
+            grant->heldBack = false;
+            StartSelf(grant);
+        }
+    }
+
     return Result<void>::Success();
 }
 

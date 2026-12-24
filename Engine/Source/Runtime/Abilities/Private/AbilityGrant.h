@@ -68,6 +68,10 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
     bool removeWhenEnded = false;
     // 스스로 다시 시작시킨 것이 기다린다. 그동안 또 시작시켜도 한 번이다.
     bool startWaiting = false;
+    // 스스로 시작하려다 SetInhibited에 막혔다. 풀릴 때 다시 해 본다.
+    bool heldBack = false;
+    // TagPresent의 태그가 생기거나 사라진 알림을 버렸다. 지금 태그에 맞춰야 한다.
+    bool missedTags = false;
     // 목록에서 빠졌다.
     bool gone = false;
 };

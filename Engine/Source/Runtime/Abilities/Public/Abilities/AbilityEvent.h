@@ -2,6 +2,7 @@
 
 #include <Abilities/AbilityFailure.h>
 #include <Abilities/AbilityHandle.h>
+#include <Abilities/AbilityStartCause.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Object/AssetId.h>
@@ -31,6 +32,8 @@ struct AbilityEvent {
     AbilityHandle ability{};
     // 능력의 에셋이다.
     AssetId definition{};
+    // 시작시킨 것이다. Activated와 Failed일 때만 정해진다.
+    AbilityStartCause cause = AbilityStartCause::Code;
     // Failed일 때만 정해진다.
     AbilityFailure failure = AbilityFailure::None;
     // Failed일 때만 있다. 엔진의 까닭 태그가 먼저이고 능력이 더한 것이 뒤다.

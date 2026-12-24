@@ -7,6 +7,8 @@
 #include <Abilities/AttributeInitial.h>
 #include <Abilities/EffectGrantedTags.generated.h>
 #include <Abilities/EffectGrantedTags.h>
+#include <Abilities/EffectTagConditions.generated.h>
+#include <Abilities/EffectTagConditions.h>
 #include <Abilities/SendAbilityEvent.h>
 #include <Abilities/TagCountChange.h>
 #include <Abilities/TagWatchKind.h>
@@ -576,19 +578,294 @@ TEST(AbilityTagTrigger_LostWhileWaiting) {
     }
 }
 
-// 스스로 시작하는 능력은 읽기를 마치면 태그를 본다. 빼기로 한 능력은 다시 시작하지 않는다.
+// 빼기로 한 능력은 태그로도 이벤트로도 다시 시작하지 않는다.
 TEST(AbilityTagTrigger_RemovedAbilitiesDoNotStart) {
     TriggerScene scene;
-    const AbilityHandle ability =
-        scene.Give(scene.Triggered(AbilityTriggerKind::TagAdded, StunnedTag));
+    const ObjectHandle definition = scene.Triggered(AbilityTriggerKind::TagAdded, StunnedTag);
+    AddTrigger(scene.assets, definition, AbilityTriggerKind::Event, HitTag);
+    const AbilityHandle ability = scene.Give(definition);
     CHECK(scene.Started(ability));
     REQUIRE(scene.Abilities().RemoveAbility(ability, AbilityRemoval::WhenEnded));
     scene.journal.Clear();
     scene.AddOwned(StunnedTag);
+    CHECK(scene.Send(HitTag) == 0);
     CHECK(scene.journal.Took(""));
-    CHECK(scene.Send(StunnedTag) == 0);
     REQUIRE(scene.Object(ability).End());
     CHECK(scene.journal.Took("end1 Ended1 removed1 Removed1"));
+}
+
+// 알림이 무엇이 시작시켰는지 말한다.
+TEST(AbilityTrigger_EventsTellTheCause) {
+    TriggerScene scene;
+    Array<AbilityStartCause> causes(scene.world.system);
+    const AbilityWatchHandle watch = scene.Watch([&](const AbilityEvent& event) noexcept {
+        if (event.kind == AbilityEventKind::Activated || event.kind == AbilityEventKind::Failed) {
+            CHECK(causes.TryPushBack(event.cause));
+        }
+    });
+    const auto took = [&](AbilityStartCause started, AbilityStartCause failed) noexcept {
+        const bool matched = causes.Size() == 2 && causes[0] == started && causes[1] == failed;
+        causes.Clear();
+        return matched;
+    };
+    const AbilityHandle hit = scene.Give(scene.Triggered(AbilityTriggerKind::Event, HitTag));
+    CHECK(scene.Send(HitTag) == 1 && scene.Send(HitTag) == 0);
+    CHECK(took(AbilityStartCause::Event, AbilityStartCause::Event));
+    REQUIRE(scene.Object(hit).End());
+    // 코드가 이벤트를 넘겨도 코드가 시작시킨 것이다.
+    CHECK(scene.Abilities().TryActivate(hit, scene.Event(HitTag)) && !scene.Started(hit));
+    CHECK(took(AbilityStartCause::Code, AbilityStartCause::Code));
+    (void)scene.Give(scene.Triggered(AbilityTriggerKind::TagAdded, StunnedTag));
+    scene.AddOwned(StunnedTag);
+    scene.RemoveOwned(StunnedTag);
+    scene.AddOwned(StunnedTag);
+    CHECK(took(AbilityStartCause::TagAdded, AbilityStartCause::TagAdded));
+
+    const ObjectHandle passive = scene.Definition();
+    scene.Edit(passive).passive = true;
+    (void)scene.Give(passive);
+    scene.probe.allows = false;
+    (void)scene.Give(scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag));
+    CHECK(took(AbilityStartCause::Passive, AbilityStartCause::TagPresent));
+}
+
+// 태그로 시작할 때는 상대가 없으므로 source와 target을 보지 않는다.
+TEST(AbilityTagTrigger_HasNoOtherSide) {
+    TriggerScene scene;
+    const ObjectHandle definition = scene.Triggered(AbilityTriggerKind::TagAdded, StunnedTag);
+    AddTrigger(scene.assets, definition, AbilityTriggerKind::Event, HitTag);
+    scene.assets.AddTag(scene.Edit(definition).source.required, "Team");
+    scene.assets.AddTag(scene.Edit(definition).target.required, "Team");
+    const AbilityHandle ability = scene.Give(definition);
+    CHECK(scene.Send(HitTag) == 0 && !scene.IsActive(ability));
+    scene.AddOwned(StunnedTag);
+    CHECK(scene.IsActive(ability));
+}
+
+// 미룬 시작은 할 때의 태그를 본다. 처음 얻은 태그를 잃어도 다른 태그가 있으면 시작한다.
+TEST(AbilityTagTrigger_AnotherTagKeepsTheWaitingStart) {
+    TriggerScene scene;
+    const ObjectHandle definition = scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag);
+    AddTrigger(scene.assets, definition, AbilityTriggerKind::TagPresent, "State.Rooted");
+    const AbilityHandle ability = scene.Give(definition);
+    scene.AddOwned(StunnedTag);
+    bool ended = false;
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::End && !ended) {
+            ended = true;
+            scene.RemoveOwned(StunnedTag);
+            scene.AddOwned(StunnedTag);
+            scene.AddOwned("State.Rooted");
+            scene.RemoveOwned(StunnedTag);
+        }
+    });
+    REQUIRE(scene.Object(ability).End());
+    CHECK(ended && scene.IsActive(ability) && scene.lastTag == scene.world.Tag("State.Rooted"));
+    scene.RemoveOwned("State.Rooted");
+    CHECK(!scene.IsActive(ability));
+}
+
+// 태그를 기다리는 시작에 코드의 시작이 겹치면, 태그를 잃어도 코드의 시작은 한다.
+TEST(AbilityTagTrigger_RequestedStartsAreNotLost) {
+    for (const bool sendsEvent : {false, true}) {
+        TriggerScene scene;
+        const AbilityHandle ability =
+            scene.Give(scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag));
+        scene.AddOwned(StunnedTag);
+        bool ended = false;
+        scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+            if (call != TestAbilityCall::End || ended) {
+                return;
+            }
+
+            ended = true;
+            scene.RemoveOwned(StunnedTag);
+            scene.AddOwned(StunnedTag);
+            const auto asked =
+                sendsEvent ? scene.Abilities().TryActivate(ability, scene.Event(HitTag, 4.0f))
+                           : scene.Abilities().TryActivate(ability);
+            CHECK(asked && asked.Value().outcome == AbilityActivationOutcome::Deferred);
+            scene.RemoveOwned(StunnedTag);
+        });
+        scene.journal.Clear();
+        REQUIRE(scene.Object(ability).End());
+        CHECK(ended && scene.IsActive(ability));
+        CHECK(scene.journal.Took("end1 Ended1 can1 Activated1 activate1"));
+        CHECK((scene.last != nullptr) == sendsEvent);
+        CHECK(!sendsEvent || scene.lastMagnitude == 4.0f);
+    }
+}
+
+// 기다리는 사이에 다른 길로 시작했으면 그대로 둔다. 다시 시작하지도, 실패를 알리지도 않는다.
+TEST(AbilityTagTrigger_WaitingStartFindsItRunning) {
+    for (const bool retrigger : {false, true}) {
+        TriggerScene scene;
+        const ObjectHandle definition = scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag);
+        scene.Edit(definition).retrigger = retrigger;
+        const AbilityHandle ability = scene.Give(definition);
+        const AbilityHandle other = scene.Give(scene.Definition());
+        scene.AddOwned(StunnedTag);
+        bool ended = false;
+        scene.OnCall([&](TestAbilityCall call, TestAbility& object) noexcept {
+            if (call == TestAbilityCall::End && object.GrantHandle() == ability && !ended) {
+                ended = true;
+                scene.RemoveOwned(StunnedTag);
+                scene.AddOwned(StunnedTag);
+            } else if (call == TestAbilityCall::Activate && object.GrantHandle() == other) {
+                CHECK(scene.Object(ability).End());
+                CHECK(scene.Started(ability));
+                scene.journal.Clear();
+            }
+        });
+        CHECK(scene.Started(other) && ended && scene.IsActive(ability));
+        CHECK(scene.journal.Took(""));
+    }
+}
+
+// 막힌 동안 얻은 태그의 능력과 스스로 시작하는 능력은 풀 때 시작한다. 잃은 태그의 것은 아니다.
+TEST(AbilityTagTrigger_StartsWhenActivationIsReleased) {
+    TriggerScene scene;
+    const AbilityHandle stunned =
+        scene.Give(scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag));
+    const AbilityHandle rooted =
+        scene.Give(scene.Triggered(AbilityTriggerKind::TagPresent, "State.Rooted"));
+    const AbilityHandle added =
+        scene.Give(scene.Triggered(AbilityTriggerKind::TagAdded, StunnedTag));
+    REQUIRE(scene.Abilities().SetActivationInhibited(true));
+    const ObjectHandle definition = scene.Definition();
+    scene.Edit(definition).passive = true;
+    const AbilityHandle passive = scene.Give(definition);
+    scene.AddOwned(StunnedTag);
+    scene.AddOwned("State.Rooted");
+    scene.RemoveOwned("State.Rooted");
+    CHECK(!scene.IsActive(stunned) && !scene.IsActive(passive));
+    REQUIRE(scene.Abilities().SetActivationInhibited(false));
+    CHECK(scene.IsActive(stunned) && scene.IsActive(passive));
+    CHECK(!scene.IsActive(rooted) && !scene.IsActive(added));
+    // 스스로 끝난 것은 다시 막았다 풀어도 시작하지 않는다.
+    REQUIRE(scene.Object(passive).End());
+    REQUIRE(scene.Object(stunned).End());
+    REQUIRE(scene.Abilities().SetActivationInhibited(true));
+    REQUIRE(scene.Abilities().SetActivationInhibited(false));
+    CHECK(!scene.IsActive(stunned) && !scene.IsActive(passive));
+}
+
+// 능력이 시작하며 건 태그로도 효과가 정리된 뒤에 감시자가 태그를 받는다.
+TEST(AbilityTagTrigger_WatchersSeeSettledEffects) {
+    TriggerScene scene;
+    const ObjectHandle definition = scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag);
+    scene.assets.AddTag(scene.Edit(definition).ownedTags, "State.Rooted");
+    const AbilityHandle ability = scene.Give(definition);
+    const ObjectHandle effect = scene.assets.Effect();
+    scene.assets.SetDuration(effect, 10.0f);
+    scene.assets.Modifier(effect, "maxHealth", AttributeOp::Add,
+                          scene.assets.Leveled(effect, 50.0f));
+    scene.assets.AddTag(scene.assets.AddRule<EffectTagConditions>(effect).ongoing.ignored,
+                        "State.Rooted");
+    const auto spec = scene.Abilities().MakeEffectSpec(scene.assets.Built(effect),
+                                                       AbilityTemplateSet::Root, 1.0f);
+    REQUIRE(spec);
+    const AttributeKey maxHealth = AttributeKey::Of<TestVitalsSet>("maxHealth");
+    const float plain = scene.world.Current(scene.component, maxHealth);
+    REQUIRE(scene.Abilities().ApplyEffect(spec.Value()));
+    CHECK(scene.world.Current(scene.component, maxHealth) == plain + 50.0f);
+    uint32 heard = 0;
+    const AbilityWatchHandle watch =
+        scene.OnTag(StunnedTag, [&](const TagCountChange& change) noexcept {
+            ++heard;
+            const bool present = change.now != 0;
+            CHECK(scene.IsActive(ability) == present);
+            CHECK(scene.world.Current(scene.component, maxHealth) ==
+                  (present ? plain : plain + 50.0f));
+        });
+    scene.AddOwned(StunnedTag);
+    scene.RemoveOwned(StunnedTag);
+    CHECK(heard == 2);
+}
+
+// 감시자들의 고리로 알림을 버려도 태그를 가진 동안 도는 능력은 태그와 맞는다.
+TEST(AbilityTagTrigger_FollowsDroppedNotifications) {
+    for (const bool gains : {true, false}) {
+        TriggerScene scene;
+        AbilityLogs logs;
+        const AbilityHandle ability =
+            scene.Give(scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag));
+        if (!gains) {
+            scene.AddOwned(StunnedTag);
+        }
+
+        CHECK(scene.IsActive(ability) != gains);
+        // Team과 Ability의 감시자가 서로의 태그를 끝없이 바꾼다. 기절은 마지막 알림 안에서 바꾸므로
+        // 그 알림은 버려진다.
+        uint32 heard = 0;
+        const auto toggle = [&](StringView other) noexcept {
+            ++heard;
+            const tags::TagId tag = scene.world.Tag(other);
+            const bool isLast = heard == detail::AbilitySystemState::MaxNotifications;
+            if (isLast && gains) {
+                scene.AddOwned(StunnedTag);
+            } else if (isLast) {
+                scene.RemoveOwned(StunnedTag);
+            }
+
+            if (scene.Abilities().TagCount(tag) == 0) {
+                scene.AddOwned(other);
+            } else {
+                scene.RemoveOwned(other);
+            }
+        };
+        const AbilityWatchHandle first =
+            scene.OnTag("Team", [&](const TagCountChange&) noexcept { toggle("Ability"); });
+        const AbilityWatchHandle second =
+            scene.OnTag("Ability", [&](const TagCountChange&) noexcept { toggle("Team"); });
+        scene.AddOwned("Team");
+        CHECK(heard == detail::AbilitySystemState::MaxNotifications);
+        CHECK(scene.IsActive(ability) == gains);
+        CHECK(logs.Took(1, 0, "the remaining notifications are dropped"));
+    }
+}
+
+// 시작마다 객체가 다른 능력도 태그를 잃으면 도는 것이 모두 취소된다.
+TEST(AbilityTagTrigger_CancelsEveryExecution) {
+    TriggerScene scene;
+    const ObjectHandle definition = scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag);
+    scene.Edit(definition).instancing = AbilityInstancing::PerExecution;
+    const AbilityHandle ability = scene.Give(definition);
+    scene.AddOwned(StunnedTag);
+    CHECK(scene.Started(ability) && scene.IsActive(ability));
+    scene.journal.Clear();
+    scene.RemoveOwned(StunnedTag);
+    CHECK(!scene.IsActive(ability) && scene.journal.Took("end1! Ended1! end1! Ended1!"));
+}
+
+// 태그로 시작하거나 취소되는 능력이 컴포넌트를 World에서 빼도 된다.
+TEST(AbilityTagTrigger_ComponentMayLeave) {
+    for (const TestAbilityCall when : {TestAbilityCall::Activate, TestAbilityCall::End}) {
+        TriggerScene scene;
+        AbilityLogs logs;
+        (void)scene.Give(scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag));
+        (void)scene.Give(scene.Triggered(AbilityTriggerKind::TagPresent, StunnedTag));
+        if (when == TestAbilityCall::End) {
+            scene.AddOwned(StunnedTag);
+        }
+
+        bool left = false;
+        scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+            if (call == when && !left) {
+                left = true;
+                scene.LeaveNow();
+            }
+        });
+        AbilitySystemComponent& abilities = scene.Abilities();
+        const tags::TagId tag = scene.world.Tag(StunnedTag);
+        if (when == TestAbilityCall::Activate) {
+            (void)abilities.AddLooseTag(tag);
+        } else {
+            (void)abilities.RemoveLooseTag(tag);
+        }
+
+        CHECK(left && logs.Took(0));
+    }
 }
 
 } // namespace ability_trigger_tests_file

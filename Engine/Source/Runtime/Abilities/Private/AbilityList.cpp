@@ -194,16 +194,30 @@ void AbilityList::RunChange(const Change& change) noexcept {
         return;
     case Change::Kind::Start: {
         grant->startWaiting = false;
-        // 기다리는 사이에 태그를 잃었으면 시작할 까닭이 없다.
-        const bool lost =
-            change.whilePresent && !closed_ && owner_.Tags()->ReportedCount(change.event->tag) == 0;
-        if (!grant->gone && !grant->removeWhenEnded && !lost) {
-            (void)StartAndReport(grant, {change.event.Get(), change.whilePresent});
+        if (grant->gone || grant->removeWhenEnded) {
+            return;
+        }
+
+        if (change.cause == AbilityStartCause::TagPresent) {
+            // 기다리는 사이에 태그를 모두 잃었거나 이미 돌고 있으면 시작할 까닭이 없다.
+            StartSelf(grant);
+        } else {
+            (void)StartAndReport(grant, {change.cause, change.event.Get()});
         }
 
         return;
     }
     }
+}
+
+AbilityList::Change* AbilityList::FindWaitingStart(const AbilityGrant& grant) noexcept {
+    for (Change& change : changes_) {
+        if (change.kind == Change::Kind::Start && change.grant.Get() == &grant) {
+            return &change;
+        }
+    }
+
+    return nullptr;
 }
 
 void AbilityList::RemoveEnded() noexcept {

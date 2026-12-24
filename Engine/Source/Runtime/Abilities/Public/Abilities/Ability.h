@@ -7,6 +7,8 @@
 #include <Abilities/AbilityEffectSpec.h>
 #include <Abilities/AbilityFailure.h>
 #include <Abilities/AbilityHandle.h>
+#include <Abilities/AbilityTargetData.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -19,6 +21,7 @@ namespace rocks {
 
 class AbilitySystemComponent;
 struct AbilityDefinitionTemplate;
+struct AbilityTargetFilter;
 
 namespace detail {
 class AbilityList;
@@ -157,6 +160,21 @@ public:
     // 사용 예:
     //   (void)ApplyEffectTo(hit.actor, burnName);
     Result<AbilityEffectApplied> ApplyEffectTo(ObjectHandle target, Name effect) noexcept;
+
+    // data의 대상마다 적용한다. 반환과 attached는 AbilitySystemComponent::ApplyEffectToTargets의
+    // 것이고, 오류는 그것과 MakeEffectSpec의 것이다.
+    //
+    // 사용 예(이벤트에 실려 온 대상에 적용하고 끝날 때 떼려고 적어 둔다):
+    //   if (context.event != nullptr && context.event->targetData.HasValue()) {
+    //       (void)ApplyEffectToTargets(context.event->targetData.Value(), slowName, &slowed_);
+    //   }
+    Result<uint32> ApplyEffectToTargets(const AbilityTargetData& data, Name effect,
+                                        Array<AbilityEffectHandle>* attached = nullptr) noexcept;
+
+    // data에서 filter에 맞는 것만 담은 새 목록이다. 자신은 몸 Actor다. 오류: 뺀 능력이면 NotReady,
+    // 나머지는 FilterAbilityTargets의 것이다.
+    Result<AbilityTargetData> FilterTargets(const AbilityTargetData& data,
+                                            const AbilityTargetFilter& filter) const noexcept;
 
     // --- 조회 ---
 

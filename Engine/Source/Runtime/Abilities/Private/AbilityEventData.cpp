@@ -39,6 +39,15 @@ Result<AbilityEventData> AbilityEventData::TryClone(Allocator& allocator) const 
         return Cloned::Failure(done.Error());
     }
 
+    if (targetData.HasValue()) {
+        auto targets = targetData.Value().TryClone();
+        if (!targets) {
+            return Cloned::Failure(targets.Error());
+        }
+
+        copy.targetData = Move(targets.Value());
+    }
+
     return Cloned::Success(Move(copy));
 }
 
