@@ -26,6 +26,7 @@
 #include <Plume/PlumeRendererBoundsNames.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererProperties.h>
+#include <Plume/PlumeRibbonGeneration.h>
 #include <Plume/PlumeRibbonRendererProperties.h>
 #include <Plume/PlumeSpriteRendererProperties.h>
 #include <Plume/PlumeSystem.generated.h>
@@ -55,6 +56,9 @@ using MakeResult = Result<SharedPtr<PlumeSystemRuntimeData>>;
 
 // 렌더러 경고 이름(시스템.이미터)의 구분자다.
 constexpr StringView RuntimeLabelSeparator = ".";
+// Ribbon UV 채널 번호다(경고 문구의 UV0·UV1).
+constexpr uint32 FirstUvChannel = 0;
+constexpr uint32 SecondUvChannel = 1;
 
 // 자산 경계(Optional<Box<double>>)를 설정 경계로 바꾼다(값이 없으면 무효 경계). 값이 있으면
 // IsWellFormed여야 한다 — 아니면 InvalidArgument(로그는 부르는 쪽이 낸다).
@@ -253,6 +257,60 @@ Result<void> RuntimeLayout(const Properties& properties, usize slot, usize index
     return list.TryPushBack(Move(runtime));
 }
 
+// UV 채널이 tiling 길이를 쓰는 분포인가(10.15.6절 — 두 Tiled 모드).
+bool RuntimeUvTiles(const PlumeRibbonUvSettings& uv) noexcept {
+    return uv.distributionMode == PlumeRibbonUvDistributionMode::TiledOverRibbonLength ||
+           uv.distributionMode == PlumeRibbonUvDistributionMode::TiledFromStartOverRibbonLength;
+}
+
+// tiling 길이가 0인 채널을 경고한다(PUD227 — 덮어쓰기 열이 있으면 U를 계산하지 않아 경고 없음).
+void RuntimeWarnUvTiling(const PlumeRibbonUvSettings& uv, bool custom, uint32 channel,
+                         StringView label) noexcept {
+    if (!custom && RuntimeUvTiles(uv) && uv.tilingLength == 0.0f) {
+        Log::Warning(LogEnginePlume,
+                     "Plume ribbon renderer {Renderer} UV{Channel} tiling length is 0; the channel "
+                     "uses a U scale of 1",
+                     label, channel);
+    }
+}
+
+// Ribbon 렌더러 하나를 푼다(10.15.8절): layout 다음 단면·나눔 설정·정점 자료 설정·UV 설정 복사다.
+// Custom 정점이 많아 Plane으로 그리거나 tiling 길이가 0인 채널은 경고한다.
+// 오류: layout 오류(RuntimeLayout과 같음), OutOfMemory(단면·목록).
+Result<void> RuntimeRibbon(const PlumeRibbonRendererProperties& ribbon, usize slot, usize index,
+                           const PlumeCompiledEmitterData& compiled,
+                           const PlumeRendererBindingContext& context, StringView label,
+                           Array<PlumeRuntimeRibbonRenderer>& list) noexcept {
+    PlumeRuntimeRibbonRenderer runtime(list.GetAllocator());
+    runtime.emitter = static_cast<uint32>(slot);
+    runtime.renderer = static_cast<uint32>(index);
+    runtime.sortOrderHint = ribbon.sortOrderHint;
+    if (auto built = runtime.layout.Build(ribbon, compiled.particleLayout, context, label);
+        !built) {
+        return built;
+    }
+
+    auto shaped = PlumeBuildRibbonShape(ribbon, runtime.shape);
+    if (!shaped) {
+        return Result<void>::Failure(shaped.Error());
+    }
+
+    if (shaped.Value()) {
+        Log::Warning(LogEnginePlume,
+                     "Plume ribbon renderer {Renderer} has {Count} custom vertices, more than "
+                     "{Max}; the renderer draws a plane",
+                     label, ribbon.customVertices.Size(), PlumeRibbonMaxSlicePairs);
+    }
+
+    runtime.tessellation = PlumeMakeRibbonTessellationSettings(ribbon);
+    runtime.generation = PlumeMakeRibbonGenerationConfig(ribbon, runtime.layout);
+    runtime.uv0 = ribbon.uv0Settings;
+    runtime.uv1 = ribbon.uv1Settings;
+    RuntimeWarnUvTiling(runtime.uv0, runtime.generation.hasCustomU0, FirstUvChannel, label);
+    RuntimeWarnUvTiling(runtime.uv1, runtime.generation.hasCustomU1, SecondUvChannel, label);
+    return list.TryPushBack(Move(runtime));
+}
+
 // 이미터 slot 하나의 렌더러를 푼다(10.12.5·10.14.5·10.14.6절 — UE CacheFromCompiledData·
 // CreateBoundsCalculator). Dynamic 경계면 켜진 렌더러의 경계 서술과 그 이름을 calculators·names에,
 // 켜진 이미터의 켜진 Sprite·Ribbon·Mesh·Light 렌더러는 layout을 풀어 data의 종류별 목록에 더한다.
@@ -320,7 +378,7 @@ RuntimeRenderers(const PlumeSystemRuntimeInput& input, usize slot,
             built = RuntimeLayout(*sprite, slot, index, compiled, context, label.View(),
                                   data.spriteRenderers);
         } else if (const PlumeRibbonRendererProperties* ribbon = renderer.AsRibbon()) {
-            built = RuntimeLayout(*ribbon, slot, index, compiled, context, label.View(),
+            built = RuntimeRibbon(*ribbon, slot, index, compiled, context, label.View(),
                                   data.ribbonRenderers);
         } else if (const PlumeMeshRendererProperties* mesh = renderer.AsMesh()) {
             built = RuntimeLayout(*mesh, slot, index, compiled, context, label.View(),
