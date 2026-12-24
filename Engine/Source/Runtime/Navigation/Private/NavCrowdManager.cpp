@@ -476,40 +476,7 @@ void NavCrowdManager::ReadSettings() noexcept {
     }
 }
 
-bool NavCrowdManager::TryRebind() noexcept {
-    if (crowd_ == nullptr || recreateRequested_ || ended_) {
-        return false;
-    }
-
-    const NavMesh::State* state = CurrentState();
-    if (state == nullptr || state->mesh == nullptr || state->detourMeshSerial == crowdMeshSerial_ ||
-        state->buildSerial != crowdBuildSerial_) {
-        return false;
-    }
-
-    if (!crowd_->rebindNavMesh(state->mesh)) {
-        Log::Warning(LogNavigation, "Crowd rebind to the grown navmesh tile pool failed; the "
-                                    "crowd is recreated on the next tick");
-        recreateRequested_ = true;
-        return false;
-    }
-
-    crowdMeshSerial_ = state->detourMeshSerial;
-    Log::Debug(LogNavigation, "Crowd rebound to the grown navmesh tile pool");
-    return true;
-}
-
-dtCrowd* NavCrowdManager::LiveCrowd() noexcept {
-    if (!ticking_ && queryDepth_ == 0) {
-        (void)TryRebind();
-    }
-
-    return UsableCrowd();
-}
-
 void NavCrowdManager::EnsureCrowd() noexcept {
-    // 자리 키우기는 다시 만들지 않고 다시 묶는다(통로·대기열 요청 유지 — 7.6절 NV7b2b2).
-    (void)TryRebind();
     const NavMesh::State* state = CurrentState();
     const bool hasMesh = state != nullptr && state->mesh != nullptr;
     const bool stale =
@@ -635,7 +602,6 @@ Result<void> NavCrowdManager::CreateCrowd(const NavMesh::State& state) noexcept 
     generationHeuristicScale_ = state.generation.heuristicScale;
     origin_ = state.origin;
     crowdMeshSerial_ = state.detourMeshSerial;
-    crowdBuildSerial_ = state.buildSerial;
     return Result<void>::Success();
 }
 
@@ -646,7 +612,6 @@ void NavCrowdManager::DestroyCrowd() noexcept {
     }
 
     crowdMeshSerial_ = 0;
-    crowdBuildSerial_ = 0;
 }
 
 Result<void> NavCrowdManager::ApplyAvoidance(uint32 index) noexcept {
@@ -988,9 +953,7 @@ void NavCrowdManager::FlushPending() noexcept {
 
     Array<Record> pending = Move(pendingRecords_);
     pendingRecords_ = Array<Record>(NavigationAllocator());
-    // Tick 콜백 안 자리 키우기 뒤 같은 Tick 등록도 여기서 다시 묶어 넣는다(다음 Tick EnsureCrowd는
-    // 다시 묶은 crowd를 낡지 않았다고 보고 넣지 않는다 — 7.6절 NV7b2b2a).
-    dtCrowd* crowd = ended_ ? nullptr : LiveCrowd();
+    dtCrowd* crowd = ended_ ? nullptr : UsableCrowd();
     for (const Record& source : pending) {
         if (!records_.TryPushBack(source)) {
             Log::Warning(LogNavigation, "Crowd agent {Id} registration is dropped: out of memory",
@@ -1052,7 +1015,7 @@ NavCrowdAgentId NavCrowdManager::RegisterAgent(INavCrowdAgent& agent) noexcept {
     }
 
     if (!ticking_ && !ended_) {
-        if (LiveCrowd() != nullptr && !Insert(records_.Last())) {
+        if (UsableCrowd() != nullptr && !Insert(records_.Last())) {
             QueueNotice(record.id, NoticeKind::Rejected);
         }
     }
@@ -1097,7 +1060,7 @@ bool NavCrowdManager::UpdateAgentParams(NavCrowdAgentId id) noexcept {
     }
 
     Record* record = FindInCrowd(id);
-    dtCrowd* crowd = LiveCrowd();
+    dtCrowd* crowd = UsableCrowd();
     if (record == nullptr || crowd == nullptr) {
         return false;
     }
@@ -1132,7 +1095,7 @@ bool NavCrowdManager::UpdateAgentState(NavCrowdAgentId id) noexcept {
     }
 
     Record* record = FindInCrowd(id);
-    dtCrowd* crowd = LiveCrowd();
+    dtCrowd* crowd = UsableCrowd();
     if (record == nullptr || crowd == nullptr) {
         return false;
     }
@@ -1147,7 +1110,7 @@ NavCrowdManager::Record* NavCrowdManager::RequestTarget(NavCrowdAgentId id, cons
     }
 
     Record* record = FindInCrowd(id);
-    crowd = LiveCrowd();
+    crowd = UsableCrowd();
     if (record == nullptr || crowd == nullptr || !record->simulated) {
         return nullptr;
     }
