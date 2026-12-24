@@ -16,7 +16,12 @@ float3 TraceRadiaTranslucencyRay(float3 start, float3 direction, RadiaWorldProbe
         start, direction, 0.0, coverage.covered ? min(furthest, coverage.shortDistance) : furthest);
     // 시작이 표면에 있지 않으므로 자기를 맞는 것을 지우지 않는다.
     ray.expandsByRayDistance = false;
-    const GlobalDistanceFieldHit field = TraceGlobalDistanceField(ray);
+    // 가장 먼 거리가 0이면 추적하지 않는 설정이다(37.5q절).
+    GlobalDistanceFieldHit field = (GlobalDistanceFieldHit)0;
+    if (furthest > 0.0) {
+        field = TraceGlobalDistanceField(ray);
+    }
+
     const float3 leak = RadiaTranslucencyRoot.translucencyLeak.rgb;
     const float leakDistance = RadiaTranslucencyRoot.translucencyLeak.w;
     float3 radiance = float3(0.0, 0.0, 0.0);

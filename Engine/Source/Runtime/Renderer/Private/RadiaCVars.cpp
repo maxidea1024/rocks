@@ -18,6 +18,11 @@ namespace radia_cvars_detail {
 
 constexpr RadiaSettings Defaults;
 
+constinit CVar<bool> EnabledVar =
+    cvar::Var("render.radia.enabled", Defaults.enabled)
+        .Help("Let views use Radia. Off leaves views that ask for it without dynamic global "
+              "illumination (UE r.Lumen.DiffuseIndirect.Allow).");
+
 constinit CVar<bool> KeepSceneVar =
     cvar::Var("render.radia.keep_scene", Defaults.keepScene)
         .Help("Keep the Radia scene and its surface cache even when no view uses Radia.");
@@ -370,13 +375,13 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
     }
 
     return context.Register(
-        cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar, cvars::AtlasSizeVar,
-        cvars::CapturesPerFrameVar, cvars::CaptureFactorVar, cvars::CaptureMarginVar,
-        cvars::RemovesPerFrameVar, cvars::RefreshFractionVar, cvars::InvalidationVar,
-        cvars::TexelDensityScaleVar, cvars::MaxTexelDensityVar, cvars::MinResolutionVar,
-        cvars::OrthographicMinResolutionVar, cvars::MaxResolutionVar, cvars::FixedResolutionVar,
-        cvars::KeepUnusedFramesVar, cvars::RecaptureEveryFrameVar, cvars::FreezeVar,
-        cvars::DilationVar, cvars::CachedExposureVar, cvars::DirectLightingVar,
+        cvars::EnabledVar, cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar,
+        cvars::AtlasSizeVar, cvars::CapturesPerFrameVar, cvars::CaptureFactorVar,
+        cvars::CaptureMarginVar, cvars::RemovesPerFrameVar, cvars::RefreshFractionVar,
+        cvars::InvalidationVar, cvars::TexelDensityScaleVar, cvars::MaxTexelDensityVar,
+        cvars::MinResolutionVar, cvars::OrthographicMinResolutionVar, cvars::MaxResolutionVar,
+        cvars::FixedResolutionVar, cvars::KeepUnusedFramesVar, cvars::RecaptureEveryFrameVar,
+        cvars::FreezeVar, cvars::DilationVar, cvars::CachedExposureVar, cvars::DirectLightingVar,
         cvars::DirectUpdateFactorVar, cvars::ShadowBiasVar, cvars::MeshDistanceFieldsVar,
         cvars::MeshShadowBiasVar, cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar,
         cvars::LightingFrustumDistanceVar, cvars::LightingUpdateAllVar,
@@ -395,6 +400,7 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
 RadiaSettings RadiaSettingsFromCVars() noexcept {
     namespace cvars = radia_cvars_detail;
     RadiaSettings settings;
+    settings.enabled = cvars::EnabledVar.Get();
     settings.keepScene = cvars::KeepSceneVar.Get();
     settings.fastCamera = cvars::FastCameraVar.Get();
     settings.minCardSize = cvars::MinSizeVar.Get();

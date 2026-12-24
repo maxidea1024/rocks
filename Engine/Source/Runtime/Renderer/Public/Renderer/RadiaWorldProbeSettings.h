@@ -22,7 +22,7 @@ struct RadiaWorldProbeSettings {
     uint32 probeResolution = 32;
     // 한 프레임에 다시 추적하는 probe의 수다. 절반 해상도로 추적하는 probe는 넷을 하나로 센다
     // (NumProbesToTraceBudget).
-    uint32 traceBudget = 100;
+    uint32 traceBudget = 150;
     // 쓰지 않는 probe를 이만큼의 갱신 동안 둔다(NumFramesToKeepCachedProbes).
     uint32 keepFrames = 8;
     // 먼 빛이 있다고 보는 구의 반지름이다(칸의 대각선 대비 — ReprojectionRadiusScale).

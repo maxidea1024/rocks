@@ -20,8 +20,11 @@ IndirectLightingLowering RadiaLowering(const IndirectLightingCaps& caps) noexcep
         return IndirectLightingLowering::NoDeviceSupport;
     }
 
-    return caps.meshDistanceFields ? IndirectLightingLowering::None
-                                   : IndirectLightingLowering::NoMeshDistanceFields;
+    if (!caps.meshDistanceFields) {
+        return IndirectLightingLowering::NoMeshDistanceFields;
+    }
+
+    return caps.radiaEnabled ? IndirectLightingLowering::None : IndirectLightingLowering::TurnedOff;
 }
 
 // 방식을 쓸 수 없는 사유다(쓸 수 있으면 None). VoxelConeTracing은
@@ -110,15 +113,21 @@ ResolveIndirectLightingMethods(const PostSettings& post, RenderPath path,
     out.giLowering = IndirectGiLowering(out.requestedGi, caps);
     out.gi = out.requestedGi;
     if (out.giLowering != IndirectLightingLowering::None) {
-        // 요청 다음 순서에서 쓸 수 있는 첫 방식이다(None은 늘 쓸 수 있다).
+        // 요청 다음 순서에서 쓸 수 있는 첫 방식이다(None은 늘 쓸 수 있다). 설정으로 끈 방식에서
+        // 멈춘다.
+        out.gi = DynamicGiMethod::None;
         bool after = false;
         for (const DynamicGiMethod method : IndirectGiOrder) {
-            if (after && IndirectGiLowering(method, caps) == IndirectLightingLowering::None) {
+            after = after || method == out.requestedGi;
+            const IndirectLightingLowering lowering = IndirectGiLowering(method, caps);
+            if (after && lowering == IndirectLightingLowering::None) {
                 out.gi = method;
                 break;
             }
 
-            after = after || method == out.requestedGi;
+            if (after && lowering == IndirectLightingLowering::TurnedOff) {
+                break;
+            }
         }
     }
 
@@ -161,7 +170,8 @@ const char* IndirectLightingLoweringText(IndirectLightingLowering reason) noexce
     case IndirectLightingLowering::NeedsDeferredPath:
         return "the view uses the Forward+ render path";
     case IndirectLightingLowering::TurnedOff:
-        return "render.radia.reflection.enabled is off";
+        return "render.radia.enabled or render.radia.reflection.enabled is off, see "
+               "quality.global_illumination and quality.reflections";
     }
 
     return "unknown";

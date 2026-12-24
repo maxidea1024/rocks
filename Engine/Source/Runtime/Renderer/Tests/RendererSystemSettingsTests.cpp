@@ -203,6 +203,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.distance_fields.global.not_covered_min_step_scale", "3"));
     REQUIRE(Assign(context, "render.distance_fields.global.dithered_step_threshold", "0.25"));
     REQUIRE(Assign(context, "render.distance_fields.global.dithered_trace_threshold", "0.75"));
+    REQUIRE(Assign(context, "render.radia.enabled", "0"));
     REQUIRE(Assign(context, "render.radia.keep_scene", "1"));
     REQUIRE(Assign(context, "render.radia.fast_camera", "1"));
     REQUIRE(Assign(context, "render.radia.mesh_cards.min_size", "20"));
@@ -323,6 +324,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.translucency.reflections", "0"));
     REQUIRE(Assign(context, "render.radia.translucency.grid_pixel_size", "16"));
     REQUIRE(Assign(context, "render.radia.translucency.end_distance", "4000"));
+    REQUIRE(Assign(context, "render.radia.translucency.trace", "0"));
     REQUIRE(Assign(context, "render.radia.translucency.rays", "2"));
     REQUIRE(Assign(context, "render.radia.translucency.ray_directions", "4"));
     REQUIRE(Assign(context, "render.radia.translucency.max_ray_intensity", "10"));
@@ -407,6 +409,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     globalField.ditheredTraceThreshold = 0.75f;
     CHECK(system.distanceFields.global == globalField);
     render::RadiaSettings radia;
+    radia.enabled = false;
     radia.keepScene = true;
     radia.fastCamera = true;
     radia.minCardSize = 20.0f;
@@ -446,8 +449,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
         false,   2,     0.3f, 0.2f, 0.2f,  0.3f, 20.0f, false, 30,    0.01f, 0.02f, false, false,
         1000.0f, false, 6,    4.0f, false, 8,    2.0f,  0.05f, false, 6.0f,  7,     false};
     radia.translucency = render::RadiaTranslucencySettings{
-        false, false, 16,   4000.0f, 2,       4,    10.0f, -1.0f, 2.0f, false, 2,   3.0f,
-        false, false, 0.5f, false,   1500.0f, 1.5f, 32,    16,    64,   50,    5.0f};
+        false, false, 16,    4000.0f, false, 2,       4,    10.0f, -1.0f, 2.0f, false, 2,
+        3.0f,  false, false, 0.5f,    false, 1500.0f, 1.5f, 32,    16,    64,   50,    5.0f};
     CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 
@@ -462,6 +465,210 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(desc.reflectionCaptureResolution == 256);
     CHECK(!gpuDesc.depthPrepass && gpuDesc.clearCoatBottomNormal && !gpuDesc.irisNormal);
     CHECK(gpuDesc.meshDistanceFieldsCooked);
+}
+
+namespace {
+
+// 품질 등급이 정하는 값이다(37.5q절 — UE BaseScalability.ini의 r.Lumen·r.LumenScene 값). 등급이
+// 정하지 않는 값은 기본값이다.
+void ApplyGlobalIlluminationLevel(int32 level, render::RadiaSettings& out) noexcept {
+    switch (level) {
+    case 0:
+        out.enabled = false;
+        break;
+    case 1:
+        out.enabled = true;
+        out.atlasSize = 2048;
+        out.texelDensityScale = 50.0f;
+        out.minResolution = 2;
+        out.maxResolution = 256;
+        out.lighting.directUpdateFactor = 128.0f;
+        out.lighting.meshDistanceFields = false;
+        out.radiosity.updateFactor = 128.0f;
+        out.radiosity.probeSpacing = 4;
+        out.radiosity.probeResolution = 3;
+        out.probe.downsample = 32;
+        out.probe.traceResolution = 8;
+        out.probe.meshTraceDistance = 0.0f;
+        out.worldProbe.probeResolution = 16;
+        out.worldProbe.traceBudget = 100;
+        out.occlusion.downsample = 1;
+        out.occlusion.slices = 1;
+        out.occlusion.foregroundPower = 1.5f;
+        out.translucency.gridPixelSize = 128;
+        out.translucency.trace = false;
+        out.translucency.rays = 3;
+        out.translucency.spatialFilter = false;
+        out.translucency.probeGridResolution = 12;
+        out.translucency.probeResolution = 8;
+        out.translucency.probeTraceBudget = 30;
+        break;
+    case 2:
+        out.enabled = true;
+        out.atlasSize = 3584;
+        out.texelDensityScale = 100.0f;
+        out.minResolution = 4;
+        out.maxResolution = 512;
+        out.lighting.directUpdateFactor = 64.0f;
+        out.lighting.meshDistanceFields = false;
+        out.radiosity.updateFactor = 128.0f;
+        out.radiosity.probeSpacing = 8;
+        out.radiosity.probeResolution = 3;
+        out.probe.downsample = 32;
+        out.probe.traceResolution = 8;
+        out.probe.meshTraceDistance = 0.0f;
+        out.worldProbe.probeResolution = 16;
+        out.worldProbe.traceBudget = 100;
+        out.occlusion.downsample = 2;
+        out.occlusion.slices = 2;
+        out.occlusion.foregroundPower = 1.5f;
+        out.translucency.gridPixelSize = 64;
+        out.translucency.trace = false;
+        out.translucency.rays = 3;
+        out.translucency.spatialFilter = true;
+        out.translucency.probeGridResolution = 24;
+        out.translucency.probeResolution = 8;
+        out.translucency.probeTraceBudget = 70;
+        break;
+    case 3:
+        out.enabled = true;
+        out.atlasSize = 4096;
+        out.texelDensityScale = 100.0f;
+        out.minResolution = 2;
+        out.maxResolution = 512;
+        out.lighting.directUpdateFactor = 32.0f;
+        out.lighting.meshDistanceFields = true;
+        out.radiosity.updateFactor = 64.0f;
+        out.radiosity.probeSpacing = 4;
+        out.radiosity.probeResolution = 4;
+        out.probe.downsample = 16;
+        out.probe.traceResolution = 8;
+        out.probe.meshTraceDistance = 180.0f;
+        out.worldProbe.probeResolution = 32;
+        out.worldProbe.traceBudget = 150;
+        out.occlusion.downsample = 1;
+        out.occlusion.slices = 2;
+        out.occlusion.foregroundPower = 1.0f;
+        out.translucency.gridPixelSize = 32;
+        out.translucency.trace = true;
+        out.translucency.rays = 3;
+        out.translucency.spatialFilter = true;
+        out.translucency.probeGridResolution = 24;
+        out.translucency.probeResolution = 8;
+        out.translucency.probeTraceBudget = 100;
+        break;
+    case 4:
+        out.enabled = true;
+        out.atlasSize = 4096;
+        out.texelDensityScale = 100.0f;
+        out.minResolution = 2;
+        out.maxResolution = 512;
+        out.lighting.directUpdateFactor = 32.0f;
+        out.lighting.meshDistanceFields = true;
+        out.radiosity.updateFactor = 64.0f;
+        out.radiosity.probeSpacing = 4;
+        out.radiosity.probeResolution = 4;
+        out.probe.downsample = 8;
+        out.probe.traceResolution = 16;
+        out.probe.meshTraceDistance = 180.0f;
+        out.worldProbe.probeResolution = 32;
+        out.worldProbe.traceBudget = 350;
+        out.occlusion.downsample = 1;
+        out.occlusion.slices = 2;
+        out.occlusion.foregroundPower = 1.0f;
+        out.translucency.gridPixelSize = 32;
+        out.translucency.trace = true;
+        out.translucency.rays = 4;
+        out.translucency.spatialFilter = true;
+        out.translucency.probeGridResolution = 24;
+        out.translucency.probeResolution = 16;
+        out.translucency.probeTraceBudget = 350;
+        break;
+    default:
+        break;
+    }
+}
+
+void ApplyReflectionLevel(int32 level, render::RadiaSettings& out) noexcept {
+    switch (level) {
+    case 0:
+        out.reflection.enabled = false;
+        break;
+    case 1:
+        out.reflection.enabled = false;
+        break;
+    case 2:
+        out.reflection.enabled = true;
+        out.reflection.downsample = 2;
+        out.reflection.foliageMaxRoughness = 0.2f;
+        out.reflection.reconstructionSamples = 3;
+        break;
+    case 3:
+        out.reflection.enabled = true;
+        out.reflection.downsample = 1;
+        out.reflection.foliageMaxRoughness = 0.4f;
+        out.reflection.reconstructionSamples = 5;
+        break;
+    case 4:
+        out.reflection.enabled = true;
+        out.reflection.downsample = 1;
+        out.reflection.foliageMaxRoughness = 0.4f;
+        out.reflection.reconstructionSamples = 5;
+        break;
+    default:
+        break;
+    }
+}
+
+} // namespace
+
+// 두 품질 묶음은 서로 다른 값을 정한다. 기본 등급은 설정의 기본값과 같다.
+TEST(RendererSystemSettings_IndirectQualityGroups) {
+    const uint32 screenSpaceQuality[render::IndirectQualityLevels] = {0, 2, 2, 3, 4};
+    for (int32 level = 0; level < render::IndirectQualityLevels; ++level) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        // 두 묶음에 다른 등급을 준다.
+        const int32 reflections = render::IndirectQualityLevels - 1 - level;
+        const char gi[2] = {static_cast<char>('0' + level), '\0'};
+        const char reflection[2] = {static_cast<char>('0' + reflections), '\0'};
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "quality.global_illumination", gi));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "quality.reflections",
+                                      reflection));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::RadiaSettings expected;
+        ApplyGlobalIlluminationLevel(level, expected);
+        ApplyReflectionLevel(reflections, expected);
+        const render::RendererSystemSettings system = render::RendererSystemSettingsFromCVars();
+        CHECK(system.radia == expected);
+        CHECK(system.screenSpaceReflectionQuality == screenSpaceQuality[reflections]);
+    }
+
+    render::RadiaSettings epic;
+    ApplyGlobalIlluminationLevel(render::DefaultIndirectQualityLevel, epic);
+    ApplyReflectionLevel(render::DefaultIndirectQualityLevel, epic);
+    CHECK(epic == render::RadiaSettings{});
+}
+
+// 직접 준 값이 묶음보다 강하고, 없는 등급은 거부한다.
+TEST(RendererSystemSettings_IndirectQualityYieldsToValues) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "quality.global_illumination", "5"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "quality.global_illumination", "1"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.radia.surface_cache.atlas_size", "1024"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const render::RendererSystemSettings system = render::RendererSystemSettingsFromCVars();
+    CHECK(system.radia.atlasSize == 1024);
+    CHECK(system.radia.maxResolution == 256);
 }
 
 // 프레임 설정이 렌더러에 닿는다. 장치 atlas 상한은 설정을 바꿔도 남고, 코드가 만든 범위 밖 값은

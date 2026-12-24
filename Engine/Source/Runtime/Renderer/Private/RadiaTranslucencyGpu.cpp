@@ -106,8 +106,9 @@ MakeRadiaTranslucencyConstants(const RadiaTranslucencyInputs& inputs) noexcept {
     constants.translucencyJitter =
         shader::ShaderFloat4{jitter.x, jitter.y, jitter.z, settings.depthOffset};
     constants.translucencyTrace = shader::ShaderFloat4{
-        RadiaMaxTraceDistanceOf(trace.settings, trace.quality), settings.maxRayIntensity,
-        settings.depthOffsetThreshold, math::Clamp(settings.historyWeight, 0.0f, 1.0f)};
+        settings.trace ? RadiaMaxTraceDistanceOf(trace.settings, trace.quality) : 0.0f,
+        settings.maxRayIntensity, settings.depthOffsetThreshold,
+        math::Clamp(settings.historyWeight, 0.0f, 1.0f)};
     const radia_trace::SkyLeak leak = radia_trace::SkyLeakOf(trace);
     constants.translucencyLeak =
         shader::ShaderFloat4{leak.amount.x, leak.amount.y, leak.amount.z, leak.fullDistance};

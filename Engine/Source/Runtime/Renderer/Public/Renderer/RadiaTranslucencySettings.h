@@ -15,6 +15,9 @@ struct RadiaTranslucencySettings {
     uint32 gridPixelSize = 32;
     // 볼륨이 끝나는 view 깊이(cm)다. 광선이 가는 거리에 비례해 는다(EndDistanceFromCamera).
     float endDistance = 8000.0f;
+    // 광선이 world probe의 구까지 전역 거리장을 추적한다. 끄면 world probe(없으면 하늘)를 바로
+    // 읽어서, 가까운 것이 볼륨을 가리지 않는다(TraceFromVolume).
+    bool trace = true;
     // 칸마다 쏘는 광선의 한 변(1–8)이다(TracingOctahedronResolution).
     uint32 rays = 3;
     // 광선의 방향이 되풀이하는 프레임 수다(Temporal.MaxRayDirections).

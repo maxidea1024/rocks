@@ -118,8 +118,10 @@ struct RadiaRadiositySettings {
 };
 
 // Radia 장면과 surface cache의 렌더러 설정이다(Docs/Design/Renderer 37.5f절 3.5 — CVar
-// render.radia.*, 괄호는 UE 이름).
+// render.radia.*, 괄호는 UE 이름). 기본값은 품질 묶음의 기본 등급(Epic — 37.5q절)과 같다.
 struct RadiaSettings {
+    // 끄면 Radia를 고른 view에 동적 간접광이 없다(r.Lumen.DiffuseIndirect.Allow).
+    bool enabled = true;
     // 쓰는 view가 없어도 장면을 유지한다.
     bool keepScene = false;
     // 빠른 카메라에 맞춰 해상도를 낮추고 한 프레임에 더 찍는다(r.LumenScene.FastCameraMode).
@@ -148,7 +150,7 @@ struct RadiaSettings {
     // 이보다 낮은 해상도의 카드는 숨긴다(…SurfaceCache.CardMinResolution). 직교 view가 있으면
     // orthographicMinResolution을 쓰고, 그 값이 0이면 바꾸지 않는다
     // (r.Lumen.Ortho.LumenSceneMinCardResolution).
-    uint32 minResolution = 4;
+    uint32 minResolution = 2;
     uint32 orthographicMinResolution = 1;
     // 카드 해상도의 상한이다(…SurfaceCache.CardMaxResolution).
     uint32 maxResolution = 512;

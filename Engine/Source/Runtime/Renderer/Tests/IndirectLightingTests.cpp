@@ -202,6 +202,37 @@ TEST(IndirectLighting_RadiaReflectionNeedsRadiaAndDeferred) {
     CHECK(resolved.reflectionLowering == IndirectLightingLowering::NoMeshDistanceFields);
 }
 
+// 설정으로 끈 Radia는 voxel cone tracing으로 바꾸지 않는다(37.5q절 RDD145). 없는 광선 추적에서 낮출
+// 때도 같다.
+TEST(IndirectLighting_TurnedOffRadiaIsNotReplaced) {
+    using render::DynamicGiMethod;
+    using render::IndirectLightingLowering;
+    render::IndirectLightingCaps caps;
+    caps.radiaImplemented = caps.radiaDevice = caps.meshDistanceFields = true;
+    caps.voxelConeTracingImplemented = caps.voxelConeTracingDevice = true;
+    caps.radiaReflectionsImplemented = true;
+    caps.radiaEnabled = false;
+    render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
+        PostWith(DynamicGiMethod::Radia, render::ReflectionMethod::Radia),
+        render::RenderPath::Deferred, caps);
+    CHECK(resolved.gi == DynamicGiMethod::None);
+    CHECK(resolved.giLowering == IndirectLightingLowering::TurnedOff);
+    CHECK(resolved.reflection == render::ReflectionMethod::ScreenSpace);
+    CHECK(resolved.reflectionLowering == IndirectLightingLowering::TurnedOff);
+
+    resolved = render::ResolveIndirectLightingMethods(
+        PostWith(DynamicGiMethod::RayTraced, render::ReflectionMethod::ScreenSpace),
+        render::RenderPath::Deferred, caps);
+    CHECK(resolved.gi == DynamicGiMethod::None);
+    CHECK(resolved.giLowering == IndirectLightingLowering::NoRayScene);
+
+    // 다른 방식을 고른 view는 그대로다.
+    resolved = render::ResolveIndirectLightingMethods(
+        PostWith(DynamicGiMethod::VoxelConeTracing, render::ReflectionMethod::ScreenSpace),
+        render::RenderPath::Deferred, caps);
+    CHECK(resolved.gi == DynamicGiMethod::VoxelConeTracing);
+}
+
 // 배율 셋은 색 × 세기(음수 세기는 0)다. 결정된 GI가 Radia면 정적 diffuse만 0이고, 정적 반사는
 // 방식과 상관없이 그대로다(37.5o절 RDD134).
 TEST(IndirectLighting_ScalesFollowColorIntensityAndRadia) {

@@ -9,6 +9,7 @@
 #include <Renderer/RendererSystemSettings.h>
 
 #include "GlobalDistanceFieldCVars.h"
+#include "IndirectQualityCVars.h"
 #include "RadiaCVars.h"
 
 // 렌더러 시스템 설정이다(Docs/Design/Renderer 53.1절 FU1). 기본값은 UE와 같다(ShadowRendering.cpp·
@@ -487,6 +488,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
     }
 
     if (auto registered = RegisterRadiaCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterIndirectQualityCVars(context); !registered) {
         return registered;
     }
 

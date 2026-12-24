@@ -36,6 +36,12 @@ constinit CVar<float> EndDistanceVar =
               "r.Lumen.TranslucencyVolume.EndDistanceFromCamera).")
         .Range(1.0f, 100000.0f);
 
+constinit CVar<bool> TraceVar =
+    cvar::Var("render.radia.translucency.trace", Defaults.trace)
+        .Help("Trace the global distance field from each cell up to where the world space probes "
+              "take over. Off reads the probes, or the sky, right away (UE "
+              "r.Lumen.TranslucencyVolume.TraceFromVolume).");
+
 constinit CVar<int32> RaysVar =
     cvar::Var("render.radia.translucency.rays", static_cast<int32>(Defaults.rays))
         .Help("Rays along each side of the sphere of directions of one cell (UE "
@@ -162,12 +168,12 @@ Result<void> RegisterRadiaTranslucencyCVars(config::ConfigContext& context) noex
     namespace cvars = radia_translucency_cvars_detail;
     return context.Register(
         cvars::EnabledVar, cvars::ReflectionsVar, cvars::GridPixelSizeVar, cvars::EndDistanceVar,
-        cvars::RaysVar, cvars::RayDirectionsVar, cvars::MaxRayIntensityVar, cvars::DepthOffsetVar,
-        cvars::DepthOffsetThresholdVar, cvars::SpatialFilterVar, cvars::SpatialFilterSamplesVar,
-        cvars::SpatialFilterDeviationVar, cvars::TemporalVar, cvars::JitterVar,
-        cvars::HistoryWeightVar, cvars::WorldProbeVar, cvars::ProbeClipmapExtentVar,
-        cvars::ProbeClipmapScaleVar, cvars::ProbeGridResolutionVar, cvars::ProbeResolutionVar,
-        cvars::ProbeAtlasResolutionVar, cvars::ProbeTraceBudgetVar,
+        cvars::TraceVar, cvars::RaysVar, cvars::RayDirectionsVar, cvars::MaxRayIntensityVar,
+        cvars::DepthOffsetVar, cvars::DepthOffsetThresholdVar, cvars::SpatialFilterVar,
+        cvars::SpatialFilterSamplesVar, cvars::SpatialFilterDeviationVar, cvars::TemporalVar,
+        cvars::JitterVar, cvars::HistoryWeightVar, cvars::WorldProbeVar,
+        cvars::ProbeClipmapExtentVar, cvars::ProbeClipmapScaleVar, cvars::ProbeGridResolutionVar,
+        cvars::ProbeResolutionVar, cvars::ProbeAtlasResolutionVar, cvars::ProbeTraceBudgetVar,
         cvars::ProbeReprojectionRadiusVar);
 }
 
@@ -178,6 +184,7 @@ RadiaTranslucencySettings RadiaTranslucencySettingsFromCVars() noexcept {
     settings.reflections = cvars::ReflectionsVar.Get();
     settings.gridPixelSize = static_cast<uint32>(cvars::GridPixelSizeVar.Get());
     settings.endDistance = cvars::EndDistanceVar.Get();
+    settings.trace = cvars::TraceVar.Get();
     settings.rays = static_cast<uint32>(cvars::RaysVar.Get());
     settings.rayDirections = static_cast<uint32>(cvars::RayDirectionsVar.Get());
     settings.maxRayIntensity = cvars::MaxRayIntensityVar.Get();

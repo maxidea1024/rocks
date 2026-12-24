@@ -1309,6 +1309,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
             // 낮춘 방식은 (축, 요청)마다 한 번 알린다(35.2절 RS11a — 조용한 대체 금지).
             IndirectLightingCaps caps = indirectLightingCaps_;
+            caps.radiaEnabled = radia_.Settings().enabled;
             caps.radiaReflectionsEnabled = radia_.Settings().reflection.enabled;
             const IndirectLightingResolution resolved =
                 ResolveIndirectLightingMethods(made.Value().post, made.Value().renderPath, caps);

@@ -11,7 +11,7 @@ struct RadiaOcclusionSettings {
     // 끄면 화면 probe의 간격보다 작은 틈이 밝게 남는다(ShortRangeAO).
     bool enabled = true;
     // texel 하나의 픽셀 수(1–2)다. 시간 누적을 끄면 1이다(DownsampleFactor).
-    uint32 downsample = 2;
+    uint32 downsample = 1;
     // 픽셀마다 보는 방향의 수와, 방향마다 양쪽으로 살피는 걸음 수다(SliceCount·StepsPerSlice).
     uint32 slices = 2;
     uint32 steps = 3;

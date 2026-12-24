@@ -36,7 +36,7 @@ enum class IndirectLightingLowering : uint8 {
     NeedsRadiaGlobalIllumination = 5,
     // GBuffer가 없는 렌더 경로다(Forward+의 Radia 반사 — 37.5o절 RDD120).
     NeedsDeferredPath = 6,
-    // 설정이 꺼져 있다(render.radia.reflection.enabled).
+    // 설정이 꺼져 있다(render.radia.enabled, render.radia.reflection.enabled).
     TurnedOff = 7
 };
 
@@ -54,7 +54,8 @@ struct IndirectLightingCaps {
     bool radiaDevice = false;
     bool meshDistanceFields = false;
     bool radiaReflectionsImplemented = false;
-    // render.radia.reflection.enabled다.
+    // render.radia.enabled와 render.radia.reflection.enabled다.
+    bool radiaEnabled = true;
     bool radiaReflectionsEnabled = true;
 };
 
@@ -70,7 +71,9 @@ struct IndirectLightingResolution {
 
 // 요청을 정한다: GI는 계획 14.3절 순서(RayTraced → Radia → VoxelConeTracing → None)에서 요청 다음의
 // 쓸 수 있는 첫 방식으로, 반사는 요청 → ScreenSpace로 낮춘다(None 요청은 그대로). 낮춘 사유는 요청
-// 방식의 사유다. Radia 반사는 결정된 GI가 Radia이고 path가 Deferred일 때만 쓴다.
+// 방식의 사유다. 설정으로 끈 방식(TurnedOff)을 만나면 GI는 None이다 — 품질을 낮춘 것이라 다른
+// 방식으로 바꾸지 않는다(37.5q절 RDD145). Radia 반사는 결정된 GI가 Radia이고 path가 Deferred일 때만
+// 쓴다.
 ROCKS_RENDERER_API IndirectLightingResolution ResolveIndirectLightingMethods(
     const PostSettings& post, RenderPath path, const IndirectLightingCaps& caps) noexcept;
 
