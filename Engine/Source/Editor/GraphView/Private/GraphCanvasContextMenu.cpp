@@ -510,11 +510,8 @@ Result<void> GraphCanvas::BuildCommentContextMenu(ui::MenuBuilder& menu) noexcep
     // 주석은 언제나 지울 수 있다.
     AddSelectionEntries(menu, true);
     ExtendContextMenu(menu, GraphContextMenuSections::General);
-    if (!selection_.IsEmpty()) {
-        menu.BeginSection(Text(ContextOrganizationHeading));
-        AddArrangeEntries(menu);
-    }
-
+    menu.BeginSection(Text(ContextOrganizationHeading));
+    AddArrangeEntries(menu);
     ExtendContextMenu(menu, GraphContextMenuSections::Organization);
     return Result<void>::Success();
 }

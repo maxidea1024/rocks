@@ -274,12 +274,13 @@ TEST(GraphView_CommentContextMenu) {
     GraphCanvas& canvas = comment.Canvas();
     const Guid nodes[] = {SampleAdd};
     canvas.SetSelection(nodes);
-    // 고르지 않은 주석이면 그것 하나로 고른다. 노드가 없으면 정렬 항목도 없다.
+    // 고르지 않은 주석이면 그것 하나로 고른다. 정리 항목은 안의 노드를 다룬다.
     REQUIRE(comment.RightClick(comment.Title(OuterComment)));
     REQUIRE(canvas.ContextMenuOpen());
     CHECK(comment.SelectionIs({}, {OuterComment}));
     CHECK(CommentMenuRow(canvas, "Delete") != nullptr);
-    CHECK(CommentMenuRow(canvas, "Alignment") == nullptr);
+    CHECK(CommentMenuRow(canvas, "Alignment") != nullptr);
+    CHECK(CommentMenuRow(canvas, "Auto Arrange") != nullptr);
     CHECK(CommentMenuRow(canvas, "Break Node Link(s)") == nullptr);
     ui::MenuRow* rename = CommentMenuRow(canvas, "Rename");
     REQUIRE(rename != nullptr);

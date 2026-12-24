@@ -58,6 +58,7 @@ namespace rocks::editor {
 
 class GraphActionMenu;
 class GraphCommentLayer;
+struct GraphBoxItem;
 struct GraphNodeContent;
 class GraphNodeElement;
 class GraphNodeLayer;
@@ -966,6 +967,10 @@ private:
     Result<void> CollectSelectedComments(Array<Guid>& out) const noexcept;
     // 고른 노드·주석의 화면 상자를 out에 더한다(재지 않은 노드는 뺀다).
     Result<void> CollectSelectionBoxes(Array<Box2<float>>& out) const noexcept;
+    // 그래프의 모든 노드와 주석 상자다. 자리는 문서 배치, 노드 크기는 측정이다(재지 않은 노드는
+    // 담지 않는다 — 크기를 몰라 안에 들었는지 정할 수 없다).
+    Result<void> CollectGraphBoxes(const GraphViewRead& read, Array<GraphBoxItem>& outNodes,
+                                   Array<GraphBoxItem>& outComments) const noexcept;
     // comments 안에 완전히 든 노드와 주석을 두 집합에 더한다(GD-V93).
     Result<void> AppendCommentContents(const GraphViewRead& read, OrderedSet<Guid>& nodes,
                                        OrderedSet<Guid>& comments) noexcept;
@@ -1113,10 +1118,19 @@ private:
     // 마우스 아래 핀 대체 연결이다(재경유 핀 제외, 연결이 정확히 하나 — 없으면 비었다).
     Optional<nodegraph::GraphEdge>
     HoveredStraightenEdge(const GraphViewRead& read, const nodegraph::Graph& graph) const noexcept;
-    // 계산한 위치를 배치 명령 하나로 실행한다(빈 목록은 빈 성공).
-    GraphEditResult ApplyArranged(Span<const nodegraph::ArrangedPosition> moved, const Text& title,
+    // 노드 자리와 주석 상자를 명령 목록 하나로 실행한다(둘 다 비었으면 빈 성공).
+    GraphEditResult ApplyArranged(Span<const nodegraph::ArrangedPosition> nodes,
+                                  Span<const GraphBoxItem> comments, const Text& title,
                                   StringView action) noexcept;
-    // 선택 노드 정렬·분배·쌓기 공통 실행이다.
+    // 주석의 자리와 크기를 바꾸는 명령을 list에 더한다.
+    Result<void> AppendCommentBoxes(const GraphViewRead& read, Span<const GraphBoxItem> comments,
+                                    nodegraph::GraphCommandList& list) noexcept;
+    // 자동 배치할 노드다(그래프 순서): 고른 노드와 고른 주석 안의 노드, 고른 것이 없으면 모두다.
+    Result<void> CollectAutoArrangeNodes(const GraphViewRead& read, const nodegraph::Graph& graph,
+                                         Array<Guid>& out) noexcept;
+    // 고른 노드와 주석의 수다.
+    usize SelectedItemCount() const noexcept;
+    // 선택한 노드·주석의 정렬·분배·쌓기 공통 실행이다(주석은 안의 것을 데리고 간다 — GD-V99).
     GraphEditResult ArrangeSelected(StringView action, usize minimum, const Text& title,
                                     nodegraph::GraphAlignment alignment, Optional<Guid> cardinal,
                                     Optional<nodegraph::GraphAxis> distribute,
