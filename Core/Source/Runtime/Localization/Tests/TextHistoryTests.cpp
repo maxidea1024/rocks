@@ -2,11 +2,13 @@
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Time/DateTime.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/CodeTextRegistry.h>
 #include <Localization/Loc.h>
 #include <Localization/TextAllocatorOverride.h>
 #include <Localization/TextHistory.h>
+#include <Localization/TextWallClock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include "TextContextTestSupport.h"
@@ -174,6 +176,54 @@ TEST(TextHistory_BytesMatchGolden) {
     CHECK(read.Value().IsIdentical(all));
 }
 
+// 날짜·시각 인자(표지 9 UTC·10 벽시계)는 DateTime tick(i64)이다.
+TEST(TextHistory_TimeArgumentsMatchGolden) {
+    SystemAllocator allocator;
+    auto time = DateTime::TryFromTicks(0x0102030405060708);
+    REQUIRE(time);
+    const Text all = Text::Format(Text::FromValue("{U}{W}"),
+                                  {{"U", time.Value()}, {"W", TextWallClock{time.Value()}}});
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteTextHistory(all, bytes));
+    const uint8 golden[] = {4, 1,   6,   0, 0, 0, '{', 'U', '}', '{', 'W', '}',
+                            2, 1,   'U', 9, 8, 7, 6,   5,   4,   3,   2,   1, //
+                            1, 'W', 10,  8, 7, 6, 5,   4,   3,   2,   1};
+    CHECK(SameBytes(bytes.View(), golden));
+    CheckRoundTrip(allocator, all);
+
+    // 끝값도 왕복하고, UTC와 벽시계는 같은 tick이어도 다른 이력이다.
+    const Text one = Text::FromValue("{T}");
+    const Text first = Text::Format(one, {{"T", DateTime::MinValue()}});
+    const Text last = Text::Format(one, {{"T", DateTime::MaxValue()}});
+    CheckRoundTrip(allocator, first);
+    CheckRoundTrip(allocator, last);
+    CHECK(!first.IsIdentical(last));
+    CHECK(!first.IsIdentical(Text::Format(one, {{"T", TextWallClock{DateTime::MinValue()}}})));
+    CHECK(!first.IsIdentical(Text::Format(one, {{"T", int64{0}}})));
+
+    // 범위 밖 tick은 손상이다(음수, 마지막 tick 다음).
+    uint8 outside[] = {4, 1, 0, 0, 0, 0, 1, 1, 'T', 9, 0, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(CheckError(outside) == ErrorCode::None && ReadError(outside) == ErrorCode::None);
+    outside[17] = 0x80;
+    CHECK(Rejects(outside, ErrorCode::CorruptData));
+    outside[9] = 10;
+    CHECK(Rejects(outside, ErrorCode::CorruptData));
+    const uint64 past = static_cast<uint64>(DateTime::MaxValue().Ticks()) + 1;
+    for (usize index = 0; index < sizeof(past); ++index) {
+        outside[10 + index] = static_cast<uint8>(past >> (index * 8));
+    }
+
+    CHECK(Rejects(outside, ErrorCode::CorruptData));
+    // 잘린 tick, 뿌리·pattern 자리의 시각.
+    CHECK(Rejects(Span<const uint8>(outside, 17), ErrorCode::CorruptData));
+    const uint8 utcRoot[] = {9, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 wallRoot[] = {10, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 timePattern[] = {4, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(Rejects(utcRoot, ErrorCode::CorruptData));
+    CHECK(Rejects(wallRoot, ErrorCode::CorruptData));
+    CHECK(Rejects(timePattern, ErrorCode::CorruptData));
+}
+
 TEST(TextHistory_RoundTripsEveryShape) {
     SystemAllocator allocator;
     CheckRoundTrip(allocator, Text::Integer(0));
@@ -299,7 +349,7 @@ TEST(TextHistory_RejectsMalformedBytes) {
     // 뿌리 자리의 잎·숫자 인자, 없는 표지, 남는 byte.
     const uint8 leafRoot[] = {1, 0, 0, 0, 0};
     const uint8 numberRoot[] = {6, 0, 0, 0, 0, 0, 0, 0, 0};
-    const uint8 unknownTag[] = {9, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 unknownTag[] = {11, 0, 0, 0, 0, 0, 0, 0, 0};
     const uint8 zeroTag[] = {0};
     const uint8 trailing[] = {5, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     CHECK(Rejects(leafRoot, ErrorCode::CorruptData));

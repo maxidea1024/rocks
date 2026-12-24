@@ -18,7 +18,8 @@
 // byte 문법(little-endian): 노드 = 표지 u8 + 내용. 1 Invariant(원문), 2 Localized(id high·low u64,
 // revision u64, 원문), 3 CodeLiteral(키 길이 u8 + 키, 저장 당시 원문), 4 Format(pattern 노드, 인자
 // 수 u8, 인자마다 이름 길이 u8 + 이름 + 값 노드), 5 Integer(i64), 6·7·8 숫자 인자(i64·u64·double
-// 비트). 원문은 길이 u32 + UTF-8이다. 뿌리는 4·5, pattern은 1·2·3만이고 6·7·8은 인자 자리에만 온다.
+// 비트), 9·10 UTC·벽시계 시각 인자(i64 tick). 원문은 길이 u32 + UTF-8이다. 뿌리는 4·5, pattern은
+// 1·2·3만이고 6–10은 인자 자리에만 온다.
 namespace rocks {
 
 // 이력의 최대 깊이다(뿌리 = 1, pattern과 인자는 한 단계 아래 — ResolveText가 받는 최대 깊이와
