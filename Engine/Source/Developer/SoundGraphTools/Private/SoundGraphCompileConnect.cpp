@@ -1,7 +1,45 @@
 #include "SoundGraphCompilation.h"
 
+#include <ContentHashing/DeriveGuid.h>
+
 // SoundGraph 컴파일 — 빌더 노드·값 출처·연결(Docs/Design/AudioSystem 3.57.17절).
 namespace rocks::soundgraph::compile {
+
+namespace {
+
+// 노드 키의 DeriveGuid 도메인이다(3.60b절).
+constexpr StringView NodeKeyDomain = "Rocks.SoundGraph.NodeKey.v1";
+// 변수가 만든 노드(store·delayed) 키의 도메인이다.
+constexpr StringView VariableKeyDomain = "Rocks.SoundGraph.VariableKey.v1";
+
+Span<const uint8> TextBytes(StringView text) noexcept {
+    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
+}
+
+// 노드 키다: 문서 노드 id(Patch 사본의 id는 호출 사슬을 담는다), 그 노드가 만든 런타임 노드 순번,
+// 문서 종류, 속성 byte. 속성을 접으므로 가리키는 버스·주소·시계가 바뀌면 키도 바뀌고, 다른 노드를
+// 더해 프로그램 테이블 번호만 밀리면 그대로다. 변환·변수 노드는 문서 속성에 없는 값 타입을 설정에
+// 두므로 설정도 접는다(테이블 번호가 없다).
+Guid NodeKeyOf(const CompileNode& node, StringView runtimeId, const SoundNodeSettings& settings,
+               uint32 ordinal) noexcept {
+    const GuidByteArray id = GuidBytes(node.node->id);
+    const GuidByteArray position = GuidBytes(Guid{0, ordinal});
+
+    const bool generated = node.document->runtimeId != runtimeId;
+    const Span<const uint8> types =
+        generated ? Span<const uint8>(reinterpret_cast<const uint8*>(settings.ints),
+                                      sizeof(settings.ints))
+                  : Span<const uint8>();
+    const Span<const uint8> parts[] = {id.View(),
+                                       position.View(),
+                                       TextBytes(node.document->type),
+                                       TextBytes(runtimeId),
+                                       node.node->properties.bytes.View(),
+                                       types};
+    return DeriveGuid(NodeKeyDomain, parts);
+}
+
+} // namespace
 
 Result<void> SoundGraphCompilation::AddGraphInput(uint32 index) noexcept {
     CompileNode& node = nodes_[index];
@@ -59,7 +97,7 @@ Result<void> SoundGraphCompilation::AddGraphInput(uint32 index) noexcept {
 
 Result<uint32> SoundGraphCompilation::AddBuilderNode(StringView runtimeId,
                                                      const SoundNodeSettings& settings,
-                                                     uint32 origin) noexcept {
+                                                     uint32 origin, const Guid* key) noexcept {
     auto added = builder_.AddNode(runtimeId, settings);
     if (!added) {
         if (added.Error() == ErrorCode::OutOfMemory) {
@@ -73,6 +111,19 @@ Result<uint32> SoundGraphCompilation::AddBuilderNode(StringView runtimeId,
 
     if (!builderOrigins_.TryPushBack(origin)) {
         return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (input_.keepNodeKeys && origin < nodes_.Size()) {
+        if (builderOrdinals_.IsEmpty() && !builderOrdinals_.TryResize(nodes_.Size())) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        const Guid nodeKey = key != nullptr ? *key
+                                            : NodeKeyOf(nodes_[origin], runtimeId, settings,
+                                                        builderOrdinals_[origin]++);
+        if (auto keyed = builder_.SetNodeKey(added.Value(), nodeKey); !keyed) {
+            return Result<uint32>::Failure(keyed.Error());
+        }
     }
 
     return added;
@@ -449,6 +500,32 @@ Result<void> SoundGraphCompilation::ConnectPin(uint32 index, const nodegraph::Gr
     return ConnectResolved(index, edge.toPin, source, toNode, toPin, toType);
 }
 
+// 변수가 만드는 노드다. 키는 변수(범위·이름·타입)에서 만든다 — 같은 변수의 Get Delayed를 하나
+// 지우거나 순서를 바꿔도 직전 블록 값이 이어진다.
+Result<uint32> SoundGraphCompilation::AddVariableNode(StringView runtimeId,
+                                                      const CompileVariable& variable,
+                                                      uint32 origin) noexcept {
+    SoundNodeSettings settings;
+    settings.ints[0] = static_cast<int32>(variable.type);
+    if (!input_.keepNodeKeys) {
+        return AddBuilderNode(runtimeId, settings, origin);
+    }
+
+    auto name = input_.names.Acquire(variable.name);
+    if (!name) {
+        return Result<uint32>::Failure(name.Error());
+    }
+
+    // Patch 사본의 변수는 호출마다 다르다(호출 노드의 id는 호출 사슬을 담는다).
+    const Guid scope = variable.scope != NoCompileNode ? calls_[variable.scope].id : Guid{};
+    const GuidByteArray scopeBytes = GuidBytes(scope);
+    const Span<const uint8> parts[] = {
+        scopeBytes.View(), TextBytes(name.Value().View()), TextBytes(runtimeId),
+        Span<const uint8>(reinterpret_cast<const uint8*>(settings.ints), sizeof(settings.ints))};
+    const Guid key = DeriveGuid(VariableKeyDomain, parts);
+    return AddBuilderNode(runtimeId, settings, origin, &key);
+}
+
 // Get Delayed가 쓰는 변수의 store·delayed 짝을 만든다(변수마다 한 번 — 같은 변수의 Get Delayed는
 // 한 delayed 노드를 함께 쓴다).
 Result<void> SoundGraphCompilation::AddVariableDelayed(uint32 index) noexcept {
@@ -459,14 +536,12 @@ Result<void> SoundGraphCompilation::AddVariableDelayed(uint32 index) noexcept {
 
     CompileVariable& variable = variables_[node.variable];
     if (variable.delayedNode == NoSoundSlot) {
-        SoundNodeSettings settings;
-        settings.ints[0] = static_cast<int32>(variable.type);
-        auto store = AddBuilderNode(SoundVariableStoreRuntimeId, settings, index);
+        auto store = AddVariableNode(SoundVariableStoreRuntimeId, variable, index);
         if (!store) {
             return Result<void>::Failure(store.Error());
         }
 
-        auto delayed = AddBuilderNode(SoundVariableDelayedRuntimeId, settings, index);
+        auto delayed = AddVariableNode(SoundVariableDelayedRuntimeId, variable, index);
         if (!delayed) {
             return Result<void>::Failure(delayed.Error());
         }

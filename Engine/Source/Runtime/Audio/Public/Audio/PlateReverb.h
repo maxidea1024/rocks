@@ -42,6 +42,10 @@ public:
     void Process(const float* left, const float* right, uint32 frames, float* outLeft,
                  float* outRight) noexcept;
 
+    // other의 설정과 잔향 꼬리를 옮긴다(할당 없음 — 3.60b절, 재생 중 그래프 교체). rate와 한계가
+    // 같아야 한다(메모리 크기가 다르면 assert). 뒤이은 같은 입력에 두 처리기의 출력이 같다.
+    void CopyStateFrom(const PlateReverb& other) noexcept;
+
     // 모든 상태를 지운다(UE FlushAudio).
     void Flush() noexcept;
 
@@ -159,6 +163,9 @@ private:
 
         void Step(float input, float feedback, float delay) noexcept;
     };
+
+    // 복사한 지연선의 주소를 fromMemory 기준에서 이 처리기의 메모리로 옮긴다.
+    void RebaseLines(const float* fromMemory) noexcept;
 
     void ApplySettings() noexcept;
     void FlushEarly() noexcept;

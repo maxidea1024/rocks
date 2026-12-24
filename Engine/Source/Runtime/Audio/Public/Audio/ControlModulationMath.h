@@ -153,6 +153,8 @@ struct ControlLfoSettings {
     float offset = 0.0f;
     float phase = 0.0f;
     bool looping = true;
+
+    bool operator==(const ControlLfoSettings&) const noexcept = default;
 };
 
 // LFO 상한이다(UE ClampMax 20 Hz).
@@ -187,6 +189,8 @@ struct ControlAdSettings {
     float attackCurve = 1.0f;
     float decayCurve = 1.0f;
     bool looping = true;
+
+    bool operator==(const ControlAdSettings&) const noexcept = default;
 };
 
 // AD 엔벨로프 상태다. 첫 값은 1이다.

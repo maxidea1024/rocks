@@ -57,6 +57,13 @@ struct PinSource {
     Name pin;
 };
 
+// 이어지지 않은 접은 그래프 경계 핀의 기본값이다(value가 null이면 없다).
+struct BoundaryDefault {
+    const nodegraph::PinValueEntry* value = nullptr;
+    // 경계 핀의 타입 이름이다.
+    Name type;
+};
+
 // 가지치기용 노드 사이 연결이다(출처 → 받는 노드).
 struct CompileLink {
     uint32 from = 0;
@@ -305,6 +312,8 @@ inline StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
         return "The sound graph uses too many wave table banks";
     case SoundGraphBuildCode::SharedKeyMismatch:
         return "Nodes that share state have different types or settings";
+    case SoundGraphBuildCode::DuplicateNodeKey:
+        return "Two nodes have the same id";
     default:
         return "The runtime node rejected its settings or connection";
     }
@@ -319,13 +328,14 @@ public:
         : input_(input), allocator_(allocator), diagnostics_(diagnostics), flat_(allocator),
           owners_(allocator), nodes_(allocator), order_(allocator), incoming_(allocator),
           links_(allocator), variables_(allocator), builder_(allocator), builderOrigins_(allocator),
-          valueOutputs_(allocator), copies_(allocator), copyScopes_(allocator),
-          copyOrigins_(allocator), patchDocuments_(allocator), calls_(allocator),
-          boundaries_(allocator), copyDiagnostics_(allocator), reportedPins_(allocator),
-          patchMode_(patchMode) {
+          builderOrdinals_(allocator), valueOutputs_(allocator), copies_(allocator),
+          copyScopes_(allocator), copyOrigins_(allocator), patchDocuments_(allocator),
+          calls_(allocator), boundaries_(allocator), copyDiagnostics_(allocator),
+          reportedPins_(allocator), patchMode_(patchMode) {
     }
 
-    Result<SharedPtr<const SoundGraphProgram>> Run() noexcept;
+    // probes가 있으면 성공했을 때 출력 핀의 출처를 채운다(3.60b.4절).
+    Result<SharedPtr<const SoundGraphProgram>> Run(SoundGraphProbeTable* probes = nullptr) noexcept;
 
 private:
     using Compiled = Result<SharedPtr<const SoundGraphProgram>>;
@@ -361,6 +371,10 @@ private:
     Result<void> ConnectPatchOutputs() noexcept;
     Result<bool> ReadPinDefaultAs(uint32 index, Name key, SoundPinType type, SoundValue& out,
                                   SoundGraphDiagnosticCode code, StringView message) noexcept;
+    // 기본값 하나를 type으로 읽는다. 진단의 자리는 노드 index다(NoCompileNode면 문서).
+    Result<bool> ReadPinValue(const nodegraph::PinValueEntry& entry, SoundPinType type,
+                              uint32 index, SoundValue& out, SoundGraphDiagnosticCode code,
+                              StringView message) noexcept;
     Result<bool> Prepare() noexcept;
     Result<void> IndexNodes() noexcept;
     uint32 IndexOf(Guid id) const noexcept;
@@ -392,6 +406,16 @@ private:
     Result<bool> Diagnosed(Result<void> reported) noexcept;
     const nodegraph::GraphEdge* FindIncoming(uint32 node, Name pin) const noexcept;
     PinSource Trace(const nodegraph::GraphEdge& edge) const noexcept;
+    PinSource TraceSource(PinSource source) const noexcept;
+    // --- 출력 핀의 출처(SoundGraphCompileProbes.cpp) ---
+    PinSource FindDocumentSource(Guid node, Name pin, BoundaryDefault& unlinked) const noexcept;
+    Result<void> AddBoundaryDefault(Guid node, Name pin, const BoundaryDefault& unlinked,
+                                    SoundGraphProbeTable& table) noexcept;
+    uint32 FindSharedInput(const nodegraph::GraphNode& node) const noexcept;
+    Result<void> AddPinOrigin(Guid node, Name pin, Span<const uint32> executions,
+                              SoundGraphProbeTable& table) noexcept;
+    Result<void> CollectPinOrigins(const SoundGraphProgram& program,
+                                   SoundGraphProbeTable& table) noexcept;
     Result<void> Prune() noexcept;
     Result<void> MarkKept(bool strip) noexcept;
     Result<void> AddGraphInput(uint32 index) noexcept;
@@ -409,8 +433,11 @@ private:
     Result<void> ApplyDefault(uint32 index, uint32 pin, Name key, SoundPinType type) noexcept;
     Result<bool> ReadClip(uint32 index, Name pin, Guid asset, SoundValue& out) noexcept;
     Result<bool> ReadWaveTableBank(uint32 index, Name pin, Guid asset, SoundValue& out) noexcept;
+    // key가 있으면 노드 키로 쓰고, 없으면 origin 노드에서 만든다(3.60b절).
     Result<uint32> AddBuilderNode(StringView runtimeId, const SoundNodeSettings& settings,
-                                  uint32 origin) noexcept;
+                                  uint32 origin, const Guid* key = nullptr) noexcept;
+    Result<uint32> AddVariableNode(StringView runtimeId, const CompileVariable& variable,
+                                   uint32 origin) noexcept;
     Result<bool> FindOutputPin(uint32 index, Name pin, uint32& outPin,
                                SoundPinType& outType) const noexcept;
     Result<void> ReportBuilderError(uint32 fallbackNode) noexcept;
@@ -433,6 +460,8 @@ private:
     SoundGraphBuilder builder_;
     // 빌더 노드 번호 → 문서 노드 색인(변환 노드는 받는 노드)이다.
     Array<uint32> builderOrigins_;
+    // 컴파일 노드마다 지금까지 만든 빌더 노드 수다(노드 키의 순번 — keepNodeKeys일 때만 채운다).
+    Array<uint32> builderOrdinals_;
     // 값 출력 노드(문서 순서 — 3.57.44절 f7a1)다.
     Array<uint32> valueOutputs_;
     uint32 outputNode_ = NoCompileNode;

@@ -10,6 +10,8 @@ class AbstractSave : public SaveData {
     ROCKS_GENERATED_BODY()
 
 public:
+    using SaveData::SaveData;
+
     ROCKS_PROPERTY() uint32 score = 0;
 };
 

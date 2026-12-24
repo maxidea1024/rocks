@@ -235,6 +235,9 @@ struct EditorWindowSelfTestRow {
     StringView fileName;
     // 내용 검사가 적용하지 않은 값을 남기는지다(닫기 물음 검사 — MeshEditor 9.7절).
     bool asksToClose;
+    // 내용이 독 영역인지다. 아니면 속성 창이다(컨트롤 믹스와 생성기 —
+    // AudioSystem 3.60c.4·3.60c.5절).
+    bool docks = true;
 };
 constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
 constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
@@ -245,6 +248,12 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
     {"SoundGraph", "/Game/SelfTest/SG_SelfTest", "SoundGraphEditor", "SoundGraphWindow.ppm", false},
     {"SoundGraphPatch", "/Game/SelfTest/SGP_SelfTest", "SoundGraphPatchEditor",
      "SoundGraphPatchWindow.ppm", false},
+    {"ControlMix", "/Game/SelfTest/CM_SelfTest", "ControlMixEditor", "ControlMixWindow.ppm", false,
+     false},
+    {"ControlLfo", "/Game/SelfTest/LFO_SelfTest", "ControlLfoEditor", "ControlLfoWindow.ppm", false,
+     false},
+    {"ControlAdEnvelope", "/Game/SelfTest/ADE_SelfTest", "ControlAdEnvelopeEditor",
+     "ControlAdEnvelopeWindow.ppm", false, false},
 };
 // 정적 메시 미리보기 검사가 여는 엔진 메시다(48장 AP4).
 constexpr StringView StaticMeshPreviewSelfTestPath = "/Engine/BasicShapes/Cube";
@@ -2543,7 +2552,7 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
         ui::Element* content = assetEditors->FindContent(id);
         expect(opened && window != nullptr && content != nullptr &&
                    assetEditors->FindEditorName(id) == row.editorName &&
-                   ui::ElementCast<ui::DockManager>(content) != nullptr,
+                   (ui::ElementCast<ui::DockManager>(content) != nullptr) == row.docks,
                "the asset opens in its own editor window");
         if (!opened || window == nullptr || content == nullptr || !DrawShellFrames(windows)) {
             expect(false, "the asset editor window is shown");
@@ -4032,9 +4041,9 @@ int32 RunShellSelfTest(
         expect(static_cast<bool>(pickDirector), "the Sparks Director pick is prepared");
         const TryoutDirectorPick noPick;
         const TryoutDirectorPick& pick = pickDirector ? pickDirector.Value() : noPick;
-        expect(
-            RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, settings, pick),
-            "the Tryout checks pass");
+        expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, extensions,
+                                 settings, pick),
+               "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
                             settings, assets.Names(), expect);
         // 레벨 viewport 검사 뒤라 장면 연결이 에셋을 읽을 준비가 되어 있다.

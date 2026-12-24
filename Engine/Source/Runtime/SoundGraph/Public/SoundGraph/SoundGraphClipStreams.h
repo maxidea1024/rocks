@@ -98,6 +98,9 @@ public:
     // (clip, node)의 디코더다(AudioRT — 없으면 null).
     SoundGraphClipStream* Find(const SoundGraphClip* clip, uint32 node) const noexcept;
 
+    // 이 테이블의 디코더인가(AudioRT).
+    bool Contains(const SoundGraphClipStream* stream) const noexcept;
+
     // 모든 디코더의 청크를 놓는다(AudioRT — 노드 상태를 지우기 전에).
     void ReleaseChunks() noexcept;
 

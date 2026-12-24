@@ -348,8 +348,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                  .configuration = args.buildConfiguration};
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
-                       {args.bootTryoutSettings, args.bootTryoutState}, tryoutScripts,
+                       {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
+    // 기능 모듈이 도는 세션에 닿는 길이다. 확장을 놓으면 이것으로 세션을 먼저 끝낸다.
+    extensions.AttachTryout(&tryout);
+    ROCKS_ON_SCOPE_EXIT {
+        extensions.AttachTryout(nullptr);
+    };
     if (auto initialized = tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
         !initialized) {
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",
@@ -556,6 +561,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                    commands.Bindings(), shaper.Value(), &assetBrowsing, headless,
                                    {.worlds = &previewWorlds,
                                     .scenes = &scenes,
+                                    .renderer = &renderer,
                                     .commands = &commands,
                                     .menus = &menus,
                                     .settings = args.settings});

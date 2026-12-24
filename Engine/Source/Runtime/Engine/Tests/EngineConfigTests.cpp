@@ -93,8 +93,8 @@ public:
 namespace engine_config_tests_file {
 
 // World는 엔진 설정 문맥에 자기 CVar 범위를 만들고(Initialize — Global의 자식) Shutdown이 파괴한다
-// (Docs/Design/CVarSystem/README.ko.md 14.2절). World 범위의 값은 그 World에서만 보이고, 플레이어 같은
-// 자식 범위는 World 범위의 값을 물려받는다. World가 끝나면 범위 값은 버려진다(Global 값).
+// (Docs/Design/CVarSystem/README.ko.md 14.2절). World 범위의 값은 그 World에서만 보이고, 플레이어
+// 같은 자식 범위는 World 범위의 값을 물려받는다. World가 끝나면 범위 값은 버려진다(Global 값).
 TEST(Engine_WorldOwnsCVarScope) {
     using engine_config_test::WorldViewDistance;
     ConfigFixture fixture;
@@ -132,6 +132,44 @@ TEST(Engine_WorldOwnsCVarScope) {
     REQUIRE(engine.Shutdown());
     REQUIRE(settings.Sync());
     CHECK(WorldViewDistance.Get(secondScope) == 100);
+}
+
+// World 난수 seed의 우선순위다(SL 6.3절): WorldCreateDesc::seed, 없으면 EngineConfig::worldSeed,
+// 그것도 없으면 World마다 OS 난수다.
+TEST(Engine_WorldSeedPriority) {
+    SystemAllocator allocator;
+    EngineConfig config;
+    config.modules = &test::ProcessModules();
+    config.fixedFrameDeltaSeconds = 1.0 / 60.0;
+    config.worldSeed = uint64{21};
+    {
+        Engine engine(allocator);
+        REQUIRE(engine.Initialize(config));
+        WorldCreateDesc desc;
+        desc.name = "Given";
+        desc.seed = uint64{0};
+        auto given = engine.CreateWorld(desc);
+        desc.name = "Inherited";
+        desc.seed.Reset();
+        auto inherited = engine.CreateWorld(desc);
+        REQUIRE(given && inherited);
+        // 0도 준 값이다.
+        CHECK(given.Value()->Seed() == 0);
+        CHECK(inherited.Value()->Seed() == 21);
+        REQUIRE(engine.Shutdown());
+    }
+
+    config.worldSeed.Reset();
+    Engine engine(allocator);
+    REQUIRE(engine.Initialize(config));
+    WorldCreateDesc desc;
+    desc.name = "First";
+    auto first = engine.CreateWorld(desc);
+    desc.name = "Second";
+    auto second = engine.CreateWorld(desc);
+    REQUIRE(first && second);
+    CHECK(first.Value()->Seed() != second.Value()->Seed());
+    REQUIRE(engine.Shutdown());
 }
 
 // World Initialize가 실패하면(Subsystem 초기화 실패) 만든 CVar 범위를 돌려준다(CVarSystem 14.2절).

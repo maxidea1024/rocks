@@ -8,6 +8,7 @@
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -262,11 +263,114 @@ void CheckTryoutSettings(Allocator& allocator, ShellTryout& tryout, TryoutSessio
            "the shell-only preview culture is removed");
 }
 
+// Tryout 확장 검사다(Docs/Design/AudioSystem 3.60c.3절): 등록된 확장의 EngineSubsystem이 모두 세션
+// Engine에 있고, 셸 프레임 밖에서 세션에 닿는다.
+void CheckTryoutExtensions(const ShellExtensions& extensions, const Engine& engine,
+                           const auto& expect) noexcept {
+    for (usize at = 0; at < extensions.TryoutExtensionCount(); ++at) {
+        const SharedPtr<const TryoutExtension> extension =
+            extensions.FindTryoutExtension(extensions.TryoutExtensionHandleAt(at));
+        expect(extension->subsystem.key == nullptr ||
+                   engine.FindSubsystem(extension->subsystem.key) != nullptr,
+               "the Tryout engine has the engine subsystem of every Tryout extension");
+    }
+
+    ShellTryoutHost* host = extensions.Tryout();
+    if (!expect(host != nullptr, "the shell gives its Tryout to feature modules")) {
+        return;
+    }
+
+    Engine* reached = nullptr;
+    ErrorCode nested = ErrorCode::None;
+    const auto run =
+        Delegate<void(Engine&)>::CreateLambda([&reached, &nested, host](Engine& found) noexcept {
+            reached = &found;
+            nested =
+                host->RunInSession(Delegate<void(Engine&)>::CreateLambda([](Engine&) noexcept {}))
+                    .Error();
+        });
+    expect(host->RunInSession(run).IsOk() && reached == &engine && nested == ErrorCode::Busy,
+           "feature modules reach the running Tryout engine, but not from inside such a call");
+}
+
+// 세션마다 받은 알림을 세는 Tryout 확장이다.
+struct TryoutNotices {
+    Result<ShellExtensionToken> Register(ShellExtensions& extensions) noexcept {
+        TryoutNotices* self = this;
+        ShellExtensions* registry = &extensions;
+        return extensions.RegisterTryoutExtension(
+            {.owner = "SelfTest",
+             .started = Delegate<void(Engine&)>::CreateLambda([self](Engine& engine) noexcept {
+                 ++self->started;
+                 self->running = &engine;
+             }),
+             .ending = Delegate<void(Engine&)>::CreateLambda([self,
+                                                              registry](Engine& engine) noexcept {
+                 ++self->ended;
+                 self->matched = self->matched && self->running == &engine;
+                 self->running = nullptr;
+                 // 끝 처리 안에서는 세션에 다시 닿지 않는다.
+                 ShellTryoutHost* host = registry->Tryout();
+                 self->matched =
+                     self->matched && host != nullptr &&
+                     host->RunInSession(Delegate<void(Engine&)>::CreateLambda([](Engine&) noexcept {
+                         })).Error() == ErrorCode::Busy;
+             })});
+    }
+
+    // sessions번째 세션까지 시작과 끝이 한 번씩 왔는지다.
+    bool Ended(uint32 sessions) const noexcept {
+        return started == sessions && ended == sessions && matched;
+    }
+
+    uint32 started = 0;
+    uint32 ended = 0;
+    Engine* running = nullptr;
+    // 끝 알림이 시작한 그 Engine과 왔고 그 안의 RunInSession이 Busy였다.
+    bool matched = true;
+};
+
+// 세션이 끝나는 길마다 확장이 끝 알림을 한 번 받는지 본다(Stop은 앞에서 봤다). 재시작, 게임의
+// 끝내기 요청, 확장을 놓기 차례다. 끝나면 세션이 없다.
+void CheckTryoutEndings(ui::UiWindowSet& windows, ShellTryout& tryout, ShellExtensions& extensions,
+                        TryoutNotices& notices, ShellExtensionToken& token,
+                        const auto& expect) noexcept {
+    tryout.RequestPlay();
+    const bool replayed = StepTryoutFrames(windows);
+    expect(replayed && tryout.CanStop() && notices.started == 2 && notices.ended == 1,
+           "a Tryout extension hears about the second session");
+    tryout.RequestRestart();
+    const bool restarted = StepTryoutFrames(windows);
+    expect(restarted && tryout.CanStop() && notices.started == 3 && notices.ended == 2,
+           "a restart ends one Tryout session and starts another for the extension");
+
+    if (TryoutSession* session = tryout.Session(); session != nullptr) {
+        session->GetEngine()->RequestExit();
+    }
+
+    const bool exited = StepTryoutFrames(windows);
+    expect(exited && tryout.Session() == nullptr && notices.Ended(3),
+           "the extension hears once that the game asked to exit");
+
+    // 기능 모듈이 내려갈 때처럼 등록을 놓으면 다음 프레임을 기다리지 않고 끝난다.
+    tryout.RequestPlay();
+    const bool again = StepTryoutFrames(windows);
+    expect(again && tryout.CanStop(), "Tryout runs before the extension is released");
+    token.Reset();
+    expect(tryout.Session() == nullptr && notices.Ended(4),
+           "releasing a Tryout extension ends its session at once");
+    ShellTryoutHost* host = extensions.Tryout();
+    expect(host != nullptr &&
+               host->RunInSession(Delegate<void(Engine&)>::CreateLambda([](Engine&) noexcept {
+                   })).Error() == ErrorCode::NotReady,
+           "feature modules cannot reach a Tryout session that ended");
+}
+
 } // namespace
 
 bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        ShellAssets& assets, ShellLevels& levels, ShellTryout& tryout,
-                       config::ConfigContext* settings,
+                       ShellExtensions& extensions, config::ConfigContext* settings,
                        const TryoutDirectorPick& pickDirector) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
@@ -312,6 +416,13 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     // Sparks 콤보로 World override Director를 고른다(41장 41.6절 1 — 빈 TypeId면 건너뜀).
     const TypeId director = pickDirector.IsBound() ? pickDirector.Execute() : TypeId{};
 
+    TryoutNotices notices;
+    ShellExtensionToken noticesToken;
+    if (auto registered = notices.Register(extensions);
+        expect(registered.IsOk(), "the Tryout self-test extension registers")) {
+        noticesToken = Move(registered.Value());
+    }
+
     // Play(Alt+P)는 표시만 하고 다음 셸 프레임이 시작한다(STD179).
     expect(tryout.CanPlay() && PressTryoutKey(app, PlayWorldPlayChord.key, true) &&
                tryout.Session() == nullptr && !tryout.CanPlay(),
@@ -345,6 +456,7 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
         }
 
         CheckTryoutSettings(allocator, tryout, *session, settings, expect);
+        CheckTryoutExtensions(extensions, *session->GetEngine(), expect);
         CheckTryoutPause(windows, app, *commands, tryout, expect);
     }
 
@@ -354,12 +466,20 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     expect(stopped && tryout.Session() == nullptr && tryout.CanPlay() && !tryout.CanStop() &&
                !tryout.IsTryoutInProgress(),
            "the Tryout session ends after Stop and Play is enabled again");
+    expect(notices.Ended(1), "a Tryout extension hears the start and the end of a session once");
     // 고른 것은 undo 하나로 되돌아간다(Transaction "Set Override Director Class" 하나).
     if (director != TypeId{}) {
         UndoTryoutDirector(level, expect);
     }
 
+    CheckTryoutEndings(windows, tryout, extensions, notices, noticesToken, expect);
+
     // 레벨을 닫으면 세션이 끝난다(35.5절 6).
+    if (auto registered = notices.Register(extensions);
+        expect(registered.IsOk(), "the Tryout self-test extension registers again")) {
+        noticesToken = Move(registered.Value());
+    }
+
     tryout.RequestPlay();
     const bool replayed = StepTryoutFrames(windows);
     expect(replayed && tryout.Session() != nullptr && tryout.CanStop(),
@@ -368,6 +488,7 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     const bool closed = StepTryoutFrames(windows);
     expect(closed && tryout.Session() == nullptr && !tryout.CanPlay() && !tryout.CanStop(),
            "closing the level ends the Tryout session");
+    expect(notices.Ended(5), "the extension hears once that the level closed");
     tryout.SetFixedFrameDelta(0.0);
     return passed;
 }
