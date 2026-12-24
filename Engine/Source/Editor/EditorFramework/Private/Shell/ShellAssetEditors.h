@@ -57,6 +57,7 @@ class PanelRegistry;
 class ShellAssetBrowsing;
 class ShellAssetEditing;
 class ShellAssetEvents;
+class ShellHostProfile;
 class ShellConsole;
 class ShellExtensions;
 class ShellProgress;
@@ -135,6 +136,12 @@ public:
     // 창 내용이 구독할 에셋 색인 알림이다(이 객체보다 오래 산다). 창을 열기 전에 준다.
     void SetAssetEvents(ShellAssetEvents* events) noexcept {
         assetEvents_ = events;
+    }
+
+    // 창 내용이 번역 대상을 고를 때 읽는 호스트 프로필이다(이 객체보다 오래 산다). 창을 열기 전에
+    // 준다.
+    void SetHostProfile(ShellHostProfile* profile) noexcept {
+        hostProfile_ = profile;
     }
 
     // OS 창 공장을 바꾼다(Attach 전 — 비우면 platform::Window::Create).
@@ -426,6 +433,7 @@ private:
     ShellAssetBrowsing* browsing_ = nullptr;
     AssetThumbnailService* thumbnails_ = nullptr;
     ShellAssetEvents* assetEvents_ = nullptr;
+    ShellHostProfile* hostProfile_ = nullptr;
     AssetEditorPreviewArgs preview_{};
     WindowMaker makeWindow_;
     // 공통 메뉴 소유자다(RegisterMenus).

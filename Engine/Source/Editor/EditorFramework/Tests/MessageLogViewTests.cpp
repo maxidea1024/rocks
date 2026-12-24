@@ -1,6 +1,7 @@
 #include "../Private/MessageLog/MessageLogMessageRow.h"
 #include "../Private/MessageLog/MessageLogView.h"
 
+#include <EditorFramework/MessageLog/MessageLogListSource.h>
 #include <EditorFramework/MessageLog/MessageLogListView.h>
 #include <EditorFramework/MessageLog/MessageLogListing.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
@@ -47,6 +48,8 @@ constexpr StringView MessageLogTestPath = "C:/Game/Scripts/Main.spark";
 constexpr StringView MessageLogTestOtherPath = "C:/Game/Scripts/Other.spark";
 constexpr StringView MessageLogTestLocation = "C:/Game/Scripts/Main.spark:12:5";
 constexpr StringView MessageLogTestStatus = "Compiling...";
+constexpr StringView MessageLogTestStatusToolTip = "What the status means";
+constexpr StringView MessageLogTestEmpty = "Nothing to show";
 
 // Ctrl+C가 쓴 클립보드 글이다(시험 전역 — 실제 클립보드를 건드리지 않는다).
 String* gMessageLogClipboard = nullptr;
@@ -130,6 +133,10 @@ public:
         return status ? Text::FromValue(MessageLogTestStatus) : Text();
     }
 
+    Text StatusToolTip() const noexcept override {
+        return statusToolTip ? Text::FromValue(MessageLogTestStatusToolTip) : Text();
+    }
+
     // 메시지를 더하고 Version을 올린다.
     void Add(MessageLogMessageView message) noexcept {
         REQUIRE(messages.TryPushBack(message));
@@ -145,6 +152,25 @@ public:
     Array<MessageLogMessageView> messages;
     uint64 version = 1;
     bool status = false;
+    bool statusToolTip = false;
+};
+
+// listing 하나만 보이는 화면의 출처다.
+class SingleListingSource final : public MessageLogListSource {
+public:
+    explicit SingleListingSource(TestListing& listing) noexcept : listing_(listing) {
+    }
+
+    MessageLogListing* Listing() const noexcept override {
+        return &listing_;
+    }
+
+    uint64 Version() const noexcept override {
+        return 1;
+    }
+
+private:
+    TestListing& listing_;
 };
 
 // 오류·경고·정보 세 메시지다(위치: 줄 있음 · 파일만 · 없음).
@@ -422,6 +448,52 @@ TEST(MessageLogView_RowText) {
     // 위치 글은 메시지 글 오른쪽에 있다.
     CHECK(first->LocationLabel()->GetGeometry().render.Apply({}).x >
           first->TextLabelCell()->GetGeometry().render.Apply({}).x);
+}
+
+// 거르기 없이 listing 하나만 보이는 목록이다(머티리얼 편집기의 Stats). 비면 안내 글이 보이고, 상태
+// 글의 툴팁은 listing이 정한다.
+TEST(MessageLogView_SingleListingWithoutFilter) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<MessageLogTestShaper>::TryMake(allocator, allocator);
+    auto root = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    auto made = SharedPtr<MessageLogListView>::TryMake(allocator, allocator);
+    REQUIRE(shaper && root && made);
+    MessageLogListView& view = *made.Value();
+    REQUIRE(view.Initialize({.shaper = SharedPtr<ui::TextShaper>(shaper.Value()),
+                             .hasFilter = false,
+                             .emptyText = Text::FromValue(MessageLogTestEmpty)}));
+    REQUIRE(root.Value()->TryAddChild(made.Value()));
+    ui::ManualClock clock;
+    ui::Application app(allocator);
+    app.SetClock(clock.Function());
+    app.SetRoot(root.Value());
+    TestListing listing(allocator);
+    listing.status = true;
+    SingleListingSource source(listing);
+    view.SetSource(&source);
+    REQUIRE(app.UpdatePaintCache(ui::Geometry::Root(MessageLogTestViewport, {}), 1));
+    CHECK(view.ShowMenu() == nullptr);
+    REQUIRE(view.EmptyLabel() != nullptr);
+    CHECK(view.EmptyLabel()->GetText() == MessageLogTestEmpty);
+    CHECK(view.EmptyLabel()->GetVisibility() == ui::Visibility::HitTestInvisible);
+    CHECK(view.StatusLabel()->GetText() == MessageLogTestStatus);
+    CHECK(!view.StatusLabel()->HasToolTip());
+
+    listing.statusToolTip = true;
+    AddThreeMessages(listing);
+    view.Refresh();
+    REQUIRE(app.UpdatePaintCache(ui::Geometry::Root(MessageLogTestViewport, {}), 1));
+    CHECK(view.VisibleCount() == 3);
+    CHECK(view.EmptyLabel()->GetVisibility() == ui::Visibility::Collapsed);
+    CHECK(view.StatusLabel()->HasToolTip());
+
+    listing.statusToolTip = false;
+    listing.Clear();
+    view.Refresh();
+    CHECK(view.EmptyLabel()->GetVisibility() == ui::Visibility::HitTestInvisible);
+    CHECK(!view.StatusLabel()->HasToolTip());
+    view.SetSource(nullptr);
+    app.SetRoot({});
 }
 
 // 고른 행은 파란 바탕이라 글과 위치 글이 흰색이다. 풀면 돌아온다.

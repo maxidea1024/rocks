@@ -45,6 +45,30 @@ ui::CommandAction MaterialSearchAction(const MaterialEditorCommandTargets& targe
             })};
 }
 
+// Stats 탭 토글이다. 다른 탭 뒤에 있어도 열린 탭이므로 닫는다(UE).
+ui::CommandAction MaterialStatsAction(const WeakPtr<ui::DockManager>& docks) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([docks]() noexcept {
+                const SharedPtr<ui::DockManager> area = docks.Lock();
+                if (!area) {
+                    return;
+                }
+
+                const bool open = area->IsOpen(MaterialEditorStatsTab);
+                const Result<void> toggled = open ? area->CloseTab(MaterialEditorStatsTab)
+                                                  : area->OpenTab(MaterialEditorStatsTab);
+                if (!toggled) {
+                    Log::Error(LogEditorMaterial, "The Stats tab could not be {Action} ({Error})",
+                               open ? "closed" : "opened", ErrorCodeName(toggled.Error()));
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [docks]() noexcept { return static_cast<bool>(docks.Lock()); }),
+            .isChecked = Delegate<bool()>::CreateLambda([docks]() noexcept {
+                const SharedPtr<ui::DockManager> area = docks.Lock();
+                return area && area->IsOpen(MaterialEditorStatsTab);
+            })};
+}
+
 } // namespace
 
 Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
@@ -85,6 +109,10 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
 
     if (mapped) {
         mapped = list.Map(MaterialEditorSearchCommand, MaterialSearchAction(targets));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorStatsCommand, MaterialStatsAction(targets.docks));
     }
 
     if (!mapped) {

@@ -85,4 +85,25 @@ Result<void> AppendViolationDiagnostics(const GraphViolationList& violations, Gu
     return Result<void>::Success();
 }
 
+bool SameGraphDiagnostic(const GraphDiagnostic& left, const GraphDiagnostic& right) noexcept {
+    return left.graph == right.graph && left.node == right.node && left.pin == right.pin &&
+           left.severity == right.severity && left.code == right.code &&
+           left.message.View() == right.message.View();
+}
+
+bool SameGraphDiagnostics(const GraphDiagnosticList& left,
+                          const GraphDiagnosticList& right) noexcept {
+    if (left.items.Size() != right.items.Size()) {
+        return false;
+    }
+
+    for (usize at = 0; at < left.items.Size(); ++at) {
+        if (!SameGraphDiagnostic(left.items[at], right.items[at])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace rocks::nodegraph

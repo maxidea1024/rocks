@@ -73,6 +73,7 @@
 #include <EditorFramework/Rendering/ShellTexturePreview.h>
 #include <EditorFramework/Shell/LevelViewportKeys.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <EditorFramework/Shell/ShellHostProfile.h>
 #include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
@@ -371,8 +372,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellLightingPreferences lightingPreferences(
         allocator, args.settings, headless ? nullptr : &platform::PhysicalFileSystem());
     ShellLightingResults lightingResults(allocator, levels.Session(), assets.Session(), kinds);
-    ShellLightBake lightBake(allocator, {.modules = args.modules,
-                                         .types = &assets.Types(),
+    ShellHostProfile hostProfile(allocator, *args.modules, assets.Types(), assets.Session());
+    ShellLightBake lightBake(allocator, {.hostProfile = &hostProfile,
                                          .assets = &assets.Session(),
                                          .levels = &levels.Session(),
                                          .tryout = &tryout,
@@ -611,6 +612,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                     .settings = args.settings});
     assetEditors.SetThumbnails(&thumbnails.Service());
     assetEditors.SetAssetEvents(&assets.Events());
+    assetEditors.SetHostProfile(&hostProfile);
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);

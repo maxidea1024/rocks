@@ -36,6 +36,7 @@ class GraphEditing;
 class MenuRegistry;
 class PreviewWorldHost;
 class ShellAssetEvents;
+class ShellHostProfile;
 class ShellSceneRendering;
 class ShellTexturePreview;
 
@@ -99,6 +100,7 @@ inline constexpr StringView AssetEditorTabsSection = "AssetEditorTabs";
 // 명령 목록을 만들 바인딩 관리자다. mainMenu·toolBar는 이 편집기 메뉴 이름, window는 창 서비스,
 // reimport는 이 에셋의 재임포트다(Docs/Design/MeshEditor 10.13절). assetEvents는 에셋 색인이
 // 바뀌었다는 셸 알림이다(없으면 null) — 내용이 구독하면 release에서 푼다.
+// hostProfile은 쿠킹과 같은 셰이더 형식을 고를 때 읽는 호스트 프로필이다(없으면 null — 시험).
 // preview는 미리보기 viewport 재료다. 모두 내용의 release까지 산다.
 struct AssetEditorArgs {
     AssetDetailsArgs details{};
@@ -110,6 +112,7 @@ struct AssetEditorArgs {
     AssetEditorWindow* window = nullptr;
     AssetWindowReimport* reimport = nullptr;
     ShellAssetEvents* assetEvents = nullptr;
+    ShellHostProfile* hostProfile = nullptr;
     AssetEditorPreviewArgs preview{};
 };
 

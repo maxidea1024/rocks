@@ -18,11 +18,13 @@
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuSectionDesc.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellHostProfile.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <EditorViewport/EditorPreviewAssets.h>
 #include <EditorViewport/EditorPreviewViewport.h>
@@ -44,12 +46,16 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialCookFormats.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 #include <Platform/File.h>
+#include <ShaderCore/ShaderFormatFacts.h>
+#include <TargetProfiles/TargetProfile.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/KeyChord.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -72,7 +78,7 @@ constexpr TextLiteral MaterialCreateFailedText =
 // 편집기 표시 이름이다(UE FMaterialEditor::GetBaseToolkitName "Material Editor").
 constexpr TextLiteral MaterialEditorDisplayText = Loc("MaterialEditor.Name", "Material Editor");
 // 배치 판이다(5.8절 Startup 2).
-constexpr uint32 MaterialEditorLayoutVersion = 2;
+constexpr uint32 MaterialEditorLayoutVersion = 3;
 // 머티리얼 썸네일(구)의 카메라 방향(도 — UE 궤도 −35·−180)과 그리는 법의 판이다(그림이 달라지게
 // 고치면 올린다).
 constexpr double MaterialThumbnailPitch = -35.0;
@@ -100,6 +106,11 @@ constexpr TextLiteral MaterialEditorLineWiresToolTip =
     Loc("MaterialEditor.Commands.LineWiresToolTip",
         "Draws wires as straight lines with rounded corners.");
 
+constexpr TextLiteral MaterialEditorStatsText = Loc("MaterialEditor.Commands.Stats", "Stats");
+constexpr TextLiteral MaterialEditorStatsToolTip =
+    Loc("MaterialEditor.Commands.StatsToolTip",
+        "Shows or hides the errors and statistics of the current Material");
+
 // 명령 정의 한 줄이다(단축키는 UE와 같이 Search에만 있다).
 struct MaterialEditorCommandRow {
     Guid id;
@@ -117,6 +128,7 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
      MaterialEditorSearchText,
      MaterialEditorSearchToolTip,
      {.primary = {.key = input::Key::F, .control = true}, .secondary = {}}},
+    {MaterialEditorStatsCommand, MaterialEditorStatsText, MaterialEditorStatsToolTip},
 };
 
 // 메뉴 소유자 이름은 모듈 이름이다(다른 편집기 모듈과 같은 관례 — AssetBrowser·Inspector).
@@ -125,6 +137,7 @@ constexpr StringView MaterialEditorMenuOwnerName = "EditorMaterial";
 constexpr StringView MaterialEditorSearchEntry = "Search";
 constexpr StringView MaterialEditorHomeEntry = "Home";
 constexpr StringView MaterialEditorAutoArrangeEntry = "AutoArrange";
+constexpr StringView MaterialEditorStatsEntry = "Stats";
 constexpr StringView MaterialEditorWiresEntry = "Wires";
 constexpr StringView MaterialEditorCurveWiresEntry = "CurveWires";
 constexpr StringView MaterialEditorLineWiresEntry = "LineWires";
@@ -240,7 +253,22 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
         return Result<void>::Failure(thumbnail.Error());
     }
 
+    auto frame = shell.extensions.RegisterFrameExtension(
+        {.owner = MaterialEditorMenuOwnerName,
+         .update = Delegate<void()>::CreateRaw(this, &MaterialEditorRegistration::Tick),
+         .needsFrames = Delegate<bool()>::CreateRaw(this, &MaterialEditorRegistration::NeedsFrames),
+         .detach = {},
+         .lease = lease});
+    if (!frame) {
+        Log::Error(LogEditorMaterial,
+                   "The material editor frame update could not be registered ({Error})",
+                   ErrorCodeName(frame.Error()));
+        unwind();
+        return Result<void>::Failure(frame.Error());
+    }
+
     kind_ = Move(kind.Value());
+    frame_ = Move(frame.Value());
     thumbnail_ = Move(thumbnail.Value());
     editor_ = Move(editor.Value());
     preSave_ = Move(preSave.Value());
@@ -250,7 +278,27 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     return Result<void>::Success();
 }
 
+void MaterialEditorRegistration::Tick() noexcept {
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        if (const SharedPtr<MaterialEditorWindow> window = weak.Lock()) {
+            window->Update();
+        }
+    }
+}
+
+bool MaterialEditorRegistration::NeedsFrames() const noexcept {
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        const SharedPtr<MaterialEditorWindow> window = weak.Lock();
+        if (window && window->NeedsDiagnosis()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void MaterialEditorRegistration::Release() noexcept {
+    frame_.Reset();
     thumbnail_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 그 창 내용을 놓는다 — 내용은 catalog 등록부를 가리킨다).
     editor_.Reset();
@@ -400,6 +448,11 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
     }
 
     if (added) {
+        added = menus.AddSection(token, MaterialEditorToolBarName,
+                                 {.name = MaterialEditorStatsSection});
+    }
+
+    if (added) {
         added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorToolsSection,
                                MaterialEditorCommandEntry(MaterialEditorSearchEntry,
                                                           MaterialEditorSearchCommand,
@@ -419,6 +472,13 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
                                MaterialEditorCommandEntry(MaterialEditorAutoArrangeEntry,
                                                           GraphAutoArrangeCommand,
                                                           GraphAutoArrangeIcon));
+    }
+
+    if (added) {
+        added = menus.AddEntry(
+            token, MaterialEditorToolBarName, MaterialEditorStatsSection,
+            MaterialEditorCommandEntry(MaterialEditorStatsEntry, MaterialEditorStatsCommand,
+                                       panel_icons::Stats, ui::MenuCheckKind::Check));
     }
 
     if (added) {
@@ -508,6 +568,31 @@ Result<void> MaterialEditorRegistration::SyncReferences(const AssetPreSaveArgs& 
     return SyncMaterialReferences(gather, args.object, changed);
 }
 
+Optional<material::MaterialTranslationTarget>
+MaterialEditorRegistration::ReadTarget(ShellHostProfile* host) noexcept {
+    if (host == nullptr) {
+        Log::Error(LogEditorMaterial,
+                   "The material editor has no target profile; materials are not checked");
+        return {};
+    }
+
+    TargetProfile profile(allocator_);
+    Array<shader::ShaderFormatFacts> formats(allocator_);
+    // 실패의 까닭은 Read가 남긴다.
+    if (!host->Read(profile, formats)) {
+        return {};
+    }
+
+    const shader::ShaderFormatFacts* format = FindHostMaterialFormat(profile, formats.View());
+    if (format == nullptr) {
+        Log::Error(LogEditorMaterial, "The target profile has no known shader format; materials "
+                                      "are not checked");
+        return {};
+    }
+
+    return MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, *format, profile);
+}
+
 Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
     // 그래프 세션 Open은 결합 등록부와 에셋 Registry의 Name pool이 같기를 요구한다.
     NamePool* names = args.details.assets != nullptr
@@ -534,6 +619,8 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .extensions = extensions_,
         .registry = &catalog_->MutableRegistry(),
         .nodes = &catalog_->Catalog(),
+        .catalog = catalog_.Get(),
+        .target = ReadTarget(args.hostProfile),
         .visuals = visuals_,
         .generic = commands_ != nullptr ? commands_->FindSet(GenericCommandSetName) : nullptr,
         .graphEditor =

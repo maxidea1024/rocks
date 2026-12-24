@@ -1,0 +1,58 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+
+namespace rocks {
+
+class ModuleLoader;
+struct TargetProfile;
+class TypeRegistry;
+
+namespace shader {
+
+struct ShaderFormatFacts;
+
+} // namespace shader
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+class EditorAssetSession;
+
+// 이 에디터가 쓰는 호스트 프로필과 셰이더 형식을 읽는 셸 서비스다. 조명 굽기와 에셋 편집기의 번역이
+// 쿠킹과 같은 대상을 고르게 한다. 부를 때마다 설정 파일을 다시 읽으므로 고친 설정이 바로 반영된다.
+// 프레임마다 부르지 않는다.
+//
+// 사용 예(머티리얼 편집기 창):
+//   TargetProfile profile(allocator);
+//   Array<shader::ShaderFormatFacts> formats(allocator);
+//   if (auto read = args.hostProfile->Read(profile, formats); !read) { ... }
+//   const shader::ShaderFormatFacts* format = FindHostMaterialFormat(profile, formats.View());
+//
+// 수명: 넘긴 모듈 로더, 종류 등록부, 에셋 세션은 이 객체보다 오래 산다. UI 스레드 전용이다.
+class ROCKS_EDITORFRAMEWORK_API ShellHostProfile {
+public:
+    ShellHostProfile(Allocator& allocator, ModuleLoader& modules, TypeRegistry& types,
+                     EditorAssetSession& assets) noexcept;
+    ShellHostProfile(const ShellHostProfile&) = delete;
+    ShellHostProfile& operator=(const ShellHostProfile&) = delete;
+
+    // 프로필과 알려진 셰이더 형식 전부를 읽는다. 실패하면 까닭을 Error 로그에 남긴다. 오류: 쿠커
+    // 모듈을 올리지 못함, 프로필이나 형식을 읽지 못함, 할당 실패.
+    Result<void> Read(TargetProfile& profile, Array<shader::ShaderFormatFacts>& formats) noexcept;
+
+    EditorAssetSession& Assets() const noexcept {
+        return assets_;
+    }
+
+private:
+    Allocator& allocator_;
+    ModuleLoader& modules_;
+    TypeRegistry& types_;
+    EditorAssetSession& assets_;
+};
+
+} // namespace rocks::editor

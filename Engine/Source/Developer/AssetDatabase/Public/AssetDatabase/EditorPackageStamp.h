@@ -8,10 +8,6 @@ namespace rocks {
 
 class EditorPackageSet;
 
-} // namespace rocks
-
-namespace rocks::editor {
-
 // 패키지 하나를 읽었을 때의 상태다. 나중 상태와 견주어 다시 읽어야 하는지 정한다. 끄는 중인 값은
 // 편집 세대를 올리지 않으므로 그 편집이 끝난 뒤에 달라진다.
 //
@@ -30,10 +26,12 @@ struct EditorPackageStamp {
     bool edited = false;
 };
 
-EditorPackageStamp StampEditorPackage(const EditorPackageSet& packages, AssetId id) noexcept;
+// id 패키지의 지금 상태다. packages의 소유 스레드에서 부른다.
+ROCKS_ASSETDATABASE_API EditorPackageStamp StampEditorPackage(const EditorPackageSet& packages,
+                                                              AssetId id) noexcept;
 
 // 두 때의 내용이 같은지다. 저장하지 않은 편집이 없으면 여닫기는 내용을 바꾸지 않는다.
-bool SameEditorPackageContent(const EditorPackageStamp& left,
-                              const EditorPackageStamp& right) noexcept;
+ROCKS_ASSETDATABASE_API bool SameEditorPackageContent(const EditorPackageStamp& left,
+                                                      const EditorPackageStamp& right) noexcept;
 
-} // namespace rocks::editor
+} // namespace rocks

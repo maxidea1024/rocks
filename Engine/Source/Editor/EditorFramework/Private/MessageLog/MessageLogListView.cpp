@@ -506,10 +506,14 @@ Result<SharedPtr<ui::Element>> MessageLogListView::MakeRowMenu() noexcept {
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
 }
 
-void MessageLogListView::ShowStatus(const Text& status) noexcept {
+void MessageLogListView::ShowStatus(const Text& status, const Text& toolTip) noexcept {
     if (status.IsValid() && !status.IsEmpty()) {
-        if (auto bound = ui::BindPlainLabel(*status_, shaper_, status, ui::NormalFontSize);
-            !bound) {
+        auto bound = ui::BindPlainLabel(*status_, shaper_, status, ui::NormalFontSize);
+        if (bound) {
+            bound = ui::SetTextToolTip(*status_, allocator_, shaper_, toolTip);
+        }
+
+        if (!bound) {
             Log::Warning(LogEditorFramework, "The Message Log status could not be shown ({Error})",
                          ErrorCodeName(bound.Error()));
         }
@@ -548,7 +552,8 @@ void MessageLogListView::Rebuild() noexcept {
     messages_->ClearSelection();
     messages_->Refresh();
     // 상태 글은 listing이 줄 때만 보인다.
-    ShowStatus(listing != nullptr ? listing->StatusText() : Text());
+    ShowStatus(listing != nullptr ? listing->StatusText() : Text(),
+               listing != nullptr ? listing->StatusToolTip() : Text());
     const bool empty = empty_ && visible_.IsEmpty();
     if (empty_) {
         empty_->SetVisibility(empty ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);

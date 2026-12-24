@@ -2127,6 +2127,7 @@ Result<void> Translator::Run() noexcept {
     out_.cloudFogging = false;
     out_.translucencyLightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
     out_.dependencies.Clear();
+    out_.samplers = 0;
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
     auto domain = input_.names.TryFind(MaterialDomainName);
@@ -2473,6 +2474,7 @@ Result<void> Translator::Run() noexcept {
         return Result<void>::Success();
     }
 
+    out_.samplers = samplerCount_;
     out_.succeeded = true;
     return Result<void>::Success();
 }

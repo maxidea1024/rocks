@@ -2,6 +2,7 @@
 #include <Core/Text/NamePool.h>
 #include <GraphView/GraphNodeContentBuilder.h>
 #include <NodeGraph/GraphNameOrder.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphSchema.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
@@ -329,20 +330,12 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     }
 
     String title(allocator);
-    if (const nodegraph::GraphSchema* titles = registry.FindSchema(domain);
-        registered != nullptr && titles != nullptr) {
-        if (auto described = titles->DescribeNodeTitle(node, allocator, title); !described) {
-            return described;
-        }
+    if (auto described = nodegraph::ReadGraphNodeTitle(registry, domain, node, allocator, title);
+        !described) {
+        return described;
     }
 
-    if (!title.IsEmpty()) {
-        out.title = Text::FromValue(title.View());
-    } else if (registered != nullptr && !registered->descriptor.menu.displayName.IsEmpty()) {
-        out.title = Text::FromValue(registered->descriptor.menu.displayName);
-    } else {
-        out.title = typeText.Value().Clone();
-    }
+    out.title = Text::FromValue(title.View());
 
     if (out.issue != GraphNodeIssue::None) {
         // 자리 노드·핀 목록 실패: 간선 끝·retainedPins로 핀 줄을 만든다.

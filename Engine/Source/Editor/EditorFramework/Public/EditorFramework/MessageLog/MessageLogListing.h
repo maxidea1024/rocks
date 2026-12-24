@@ -89,6 +89,11 @@ public:
         return Text();
     }
 
+    // 상태 글의 툴팁이다. 무효 Text면 줄여 보일 때만 전체 글을 툴팁으로 보인다.
+    virtual Text StatusToolTip() const noexcept {
+        return Text();
+    }
+
     // index 메시지의 위치를 listing이 여는지다(물체·에셋처럼 파일이 아닌 위치 — Docs/Design/Ignis
     // 14.16.7절). 참이면 위치 글 누르기와 행 메뉴가 Open을 부르고, 거짓이면 location의 파일을 소스
     // 편집기로 연다.

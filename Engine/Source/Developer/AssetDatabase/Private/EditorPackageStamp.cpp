@@ -1,12 +1,7 @@
-#include <Base/Compiler.h>
-
-#if ROCKS_WITH_EDITOR_DATA
-
-#include "EditorPackageStamp.h"
-
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/EditorPackageStamp.h>
 
-namespace rocks::editor {
+namespace rocks {
 
 EditorPackageStamp StampEditorPackage(const EditorPackageSet& packages, AssetId id) noexcept {
     EditorPackageStamp stamp{.id = id};
@@ -30,6 +25,4 @@ bool SameEditorPackageContent(const EditorPackageStamp& left,
            (!left.edited || left.generation == right.generation);
 }
 
-} // namespace rocks::editor
-
-#endif // ROCKS_WITH_EDITOR_DATA
+} // namespace rocks

@@ -13,8 +13,10 @@
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHook.h>
+#include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <Object/AssetId.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -31,6 +33,7 @@ class GraphVisualRegistry;
 class MaterialEditorWindow;
 class MenuFillContext;
 class ShellExtensions;
+class ShellHostProfile;
 struct PanelSelfCheckContext;
 
 // 편집기 catalog의 deleter다(allocator에 직접 할당한다 — 그래프 세션을 닫지 못하면 Release로
@@ -109,6 +112,11 @@ private:
     bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
     // 명령 셋을 정의하고 셸에 올린다(ME1c2 세부 2 — 부모 GraphEditor 셋, 노드 키 셋은 부모 없음).
     Result<void> RegisterCommands(const Shell& shell, const ModuleLease& lease) noexcept;
+    // 셸 프레임마다 열린 창을 갱신한다(Docs/Design/MaterialEditor 11.2절 MES2).
+    void Tick() noexcept;
+    bool NeedsFrames() const noexcept;
+    // 진단이 쓸 번역 대상을 읽는다(11.2절 MES1). 읽지 못하면 비었다(Error 로그).
+    Optional<material::MaterialTranslationTarget> ReadTarget(ShellHostProfile* host) noexcept;
     // 셋 등록을 놓고 부모를 끊는다(Release·등록 실패 되감기 — 셋 정의는 남는다).
     void ReleaseCommands() noexcept;
     // 편집기 툴바 묶음 둘과 연결선 하위 메뉴를 더한다(ME1c2 세부 7).
@@ -147,6 +155,7 @@ private:
     ShellExtensionToken editor_;
     ShellExtensionToken preSave_;
     ShellExtensionToken thumbnail_;
+    ShellExtensionToken frame_;
     CommandSetToken commandsToken_;
     CommandSetToken nodeCommandsToken_;
     MenuOwnerToken menuOwner_;

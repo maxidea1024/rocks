@@ -1024,12 +1024,8 @@ GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) 
             continue;
         }
 
-        // 노드마다 가장 높은 심각도의 첫 문구를 쥔다(오류가 경고보다 앞 — UE ErrorMsg).
+        // 띠는 가장 심한 것이고 툴팁은 받은 순서의 글 전부다.
         DiagnosticMark* mark = diagnostics_.Find(diagnostic.node);
-        if (mark != nullptr && mark->severity >= diagnostic.severity) {
-            continue;
-        }
-
         if (mark == nullptr) {
             auto added = diagnostics_.FindOrAdd(Guid(diagnostic.node), DiagnosticMark(allocator_));
             if (!added) {
@@ -1040,10 +1036,19 @@ GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) 
             mark = added.Value().value;
         }
 
-        mark->severity = diagnostic.severity;
-        if (auto copied = mark->message.TryAssign(diagnostic.message.View()); !copied) {
+        if (diagnostic.severity > mark->severity) {
+            mark->severity = diagnostic.severity;
+        }
+
+        Result<void> joined =
+            mark->message.IsEmpty() ? Result<void>::Success() : mark->message.TryAppend("\n");
+        if (joined) {
+            joined = mark->message.TryAppend(diagnostic.message.View());
+        }
+
+        if (!joined) {
             diagnostics_.Clear();
-            return copied;
+            return joined;
         }
     }
 

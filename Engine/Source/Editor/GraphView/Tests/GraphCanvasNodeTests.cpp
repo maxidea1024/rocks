@@ -400,6 +400,7 @@ TEST(GraphView_CanvasNodeDiagnostics) {
     REQUIRE(add != nullptr && paramA != nullptr && paramB != nullptr);
     CHECK(add->Content().marked);
     CHECK(add->Content().markSeverity == GraphDiagnosticSeverity::Error);
+    CHECK(add->Content().markMessage.SourcePattern() == "Slow\nBroken");
     CHECK(add->Layout().hasError);
     CHECK(paramA->Content().markSeverity == GraphDiagnosticSeverity::Warning);
     CHECK(!paramB->Content().marked && !paramB->Layout().hasError);

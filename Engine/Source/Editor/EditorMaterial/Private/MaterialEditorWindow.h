@@ -12,7 +12,14 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <GraphView/GraphHit.h>
+#include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <Object/AssetId.h>
+
+namespace rocks {
+
+class MaterialCookCatalog;
+
+} // namespace rocks
 
 namespace rocks::nodegraph {
 
@@ -45,6 +52,7 @@ class GraphFindResults;
 class GraphNodeEditing;
 class GraphSessionModel;
 class GraphVisualRegistry;
+class MaterialDiagnosis;
 class MaterialEditorPreferences;
 class MaterialFindWords;
 class MaterialNodeAssets;
@@ -52,6 +60,8 @@ class MaterialPalette;
 class MaterialPaletteFeed;
 class MaterialPinPresenter;
 class MaterialPreview;
+class MaterialStatsListing;
+class MessageLogListView;
 class ShellExtensions;
 struct PanelSelfCheckContext;
 
@@ -67,6 +77,10 @@ struct MaterialEditorWindowArgs {
     nodegraph::NodeTypeRegistry* registry = nullptr;
     // registry와 같은 catalog의 노드 정의다(없으면 Build InvalidArgument).
     const material::MaterialNodeCatalog* nodes = nullptr;
+    // registry를 가진 catalog와 진단이 쓸 번역 대상이다(11.2절 MES1). 하나라도 없으면 Stats 탭이
+    // 진단하지 못한다고 알린다.
+    const MaterialCookCatalog* catalog = nullptr;
+    Optional<material::MaterialTranslationTarget> target{};
     // 캔버스 그래프 색 테이블이다(ME1c2b 세부 5 — 없으면 Build InvalidArgument).
     SharedPtr<const GraphVisualRegistry> visuals;
     const ui::CommandSet* generic = nullptr;
@@ -80,11 +94,11 @@ struct MaterialEditorWindowArgs {
 
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
 // 탭). 독 영역 하나에 Viewport(미리보기 — 6장)·Details(Inspector 세부 공장 — 머티리얼 객체)·
-// Graph(그래프 세션 캔버스)·Palette(9장)·Find Results(10장) 탭을 등록하고 기본 배치(왼쪽 기둥
-// 0.25 — 위 Viewport·아래 Details 1:1, 가운데 Graph, 오른쪽 옆줄에 접은 Palette, Viewport·Graph 탭
-// 줄 숨김)로 연다. Find Results는 닫혀 있고, 열면 Graph 아래다.
-// Release는 캔버스 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent
-// 계약). 소유 스레드 전용이다.
+// Graph(그래프 세션 캔버스)·Palette(9장)·Find Results(10장)·Stats(11장) 탭을 등록하고 기본
+// 배치(왼쪽 기둥 0.25 — 위 Viewport·아래 Details 1:1, 가운데 Graph, 오른쪽 옆줄에 접은 Palette,
+// Viewport·Graph 탭 줄 숨김, Graph 아래 Stats)로 연다. Find Results는 닫혀 있고, 열면 Stats와 같은
+// 자리다. Release는 캔버스 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 —
+// AssetEditorContent 계약). 소유 스레드 전용이다.
 //
 // 클립보드(5.8절 ME1c2b 세부 6): 창이 조각 JSON 문맥(에셋 Registry의 Name pool·Registry·접근
 // 문맥)을 쥐고 캔버스에 OS 클립보드로 단다(출처는 그래프 세션의 에셋 id). 결과 노드는 정의에
@@ -161,6 +175,20 @@ public:
         return find_.Get();
     }
 
+    // Stats 탭의 목록과 그 진단이다(시험·self-test — 번역 대상이 없으면 진단은 null이다).
+    MessageLogListView* Stats() const noexcept {
+        return statsView_.Get();
+    }
+
+    const MaterialDiagnosis* Diagnosis() const noexcept {
+        return diagnosis_.Get();
+    }
+
+    // 셸 프레임마다 부른다. 읽기 전용 여부를 캔버스에 맞추고, 필요하면 그래프를 다시 진단한다.
+    void Update() noexcept;
+    // 다음 Update가 진단할지다. 끄는 동안에는 거짓이고, 그 끝이 프레임을 부른다.
+    bool NeedsDiagnosis() const noexcept;
+
     // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line·Search, 5.8절 ME1c2 세부 3).
     const SharedPtr<ui::CommandList>& Commands() const noexcept {
         return commands_;
@@ -185,6 +213,13 @@ private:
     Result<void> BuildFind(const MaterialEditorWindowArgs& args) noexcept;
     // 찾기 화면에서 검색 글과 캔버스를 뗀다.
     void ReleaseFind() noexcept;
+    // Stats 탭의 목록과 진단을 짓는다(MaterialEditorWindowStats.cpp).
+    Result<void> BuildStats(const MaterialEditorWindowArgs& args) noexcept;
+    // Stats 목록에서 진단을 뗀다.
+    void ReleaseStats() noexcept;
+    // 그래프를 진단해 목록과 노드 표지를 바꾼다. 새 오류가 있으면 Stats 탭을 앞에 세운다.
+    void Diagnose() noexcept;
+    void RevealStats() noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
     // 고른 노드를 Details에 잇는다(MaterialEditorWindowDetails.cpp — 결과 노드 종류를 정한 뒤).
@@ -225,6 +260,10 @@ private:
     // 핀에서 그 노드로 가며, 맞는 것이 없으면 그렇게 알린다. 끝나면 탭을 닫는다. 프레임을 그릴 수
     // 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckFind(const PanelSelfCheckContext& context) noexcept;
+    // Stats self-check다(MaterialEditor 11.5절): 정상 그래프의 자원 수가 보이고, 입력이 빠진 노드를
+    // 이으면 오류 줄과 노드 표지가 생기며 줄을 열면 그 노드로 간다. undo 하나로 사라진다. 프레임을
+    // 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckStats(const PanelSelfCheckContext& context) noexcept;
     // 노드 속성 self-check다(MaterialEditor 7.5절 ME2b·ME2d): 새 Constant3을 고르면 Details가 그
     // 속성이고, 색 바꾸기와 기준값 되돌리기가 undo 하나씩이며, 끄는 동안 노드가 따라 바뀌고
     // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께
@@ -265,6 +304,12 @@ private:
     // 찾기 화면이 쓰는 머티리얼 검색 글이다(nodeAssets_를 쓴다 — Release가 화면에서 뗀 뒤 부순다).
     UniquePtr<MaterialFindWords> findWords_;
     SharedPtr<GraphFindResults> find_;
+    // Stats 탭이다. 목록은 진단의 글을 빌리므로 진단보다 먼저 부순다.
+    UniquePtr<MaterialDiagnosis> diagnosis_;
+    UniquePtr<MaterialStatsListing> stats_;
+    SharedPtr<MessageLogListView> statsView_;
+    // 마지막으로 진단한 문서 revision이다(0은 아직 하지 않았다).
+    uint64 diagnosedRevision_ = 0;
     SharedPtr<MaterialPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
     // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).

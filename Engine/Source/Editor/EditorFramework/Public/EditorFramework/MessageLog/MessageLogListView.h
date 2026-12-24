@@ -156,7 +156,7 @@ private:
     Result<SharedPtr<ui::Element>> MakeShowMenu() noexcept;
     Result<SharedPtr<ui::Element>> MakeRowMenu() noexcept;
     void Rebuild() noexcept;
-    void ShowStatus(const Text& status) noexcept;
+    void ShowStatus(const Text& status, const Text& toolTip) noexcept;
     uint64 MessageKeyAt(Vec2 window) const noexcept;
 
     Allocator& allocator_;

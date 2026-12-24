@@ -392,9 +392,10 @@ public:
     // 마지막 배치에서 화면 안에 있는 연결선을 edges 끝에 더한다. 오류: 할당 실패.
     Result<void> CollectVisibleWires(Array<nodegraph::GraphEdge>& edges) const noexcept;
 
-    // 도메인 진단 표지를 바꾼다(GD-V19 — 노드별 가장 높은 심각도와 그 첫 문구를 복사해 쥔다, 노드
-    // 없는 진단은 버린다, Info는 표지가 없다). 노드를 전부 다시 만든다. 오류: 할당 실패(표지는 비운
-    // 채다).
+    // 도메인 진단 표지를 바꾼다(GD-V19). 띠는 그 노드의 가장 심한 진단을 따르고, 툴팁은 글을 받은
+    // 순서로 한 줄씩 모두 적는다(심한 것을 앞에 주면 먼저 보인다). 노드가 없는 진단과 Info는
+    // 버린다. 노드를 전부 다시 만드므로 진단이 바뀐 때만 부른다(SameGraphDiagnostics). 오류: 할당
+    // 실패(표지는 비운 채다).
     //
     // 사용 예:
     //   (void)canvas->SetDiagnostics(validator.Diagnostics().View());
@@ -940,7 +941,7 @@ private:
         uint32 dimEpoch = 0;
     };
 
-    // 노드 하나의 진단 표지다(가장 높은 심각도와 그 첫 문구).
+    // 노드 하나의 진단 표지다(가장 높은 심각도와 줄로 나눈 글 전부).
     struct DiagnosticMark {
         explicit DiagnosticMark(Allocator& allocator) noexcept : message(allocator) {
         }
