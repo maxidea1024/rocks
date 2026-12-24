@@ -4,6 +4,8 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../EditLayers/TerrainEditLayerEditing.h"
+#include "../Tools/Spline/TerrainSplineDrag.h"
+#include "../Tools/Spline/TerrainSplineEditing.h"
 
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
@@ -59,6 +61,10 @@ bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
     if (PressFlattenPick(view, pointer)) {
         view.RequestRedraw();
         return true;
+    }
+
+    if (kind_ == TerrainToolKind::Splines) {
+        return PressSpline(view, pointer);
     }
 
     const Optional<editor::EditorViewportProjection> projection = TerrainModeProjection(view);
@@ -164,6 +170,8 @@ void TerrainEditMode::OnDrag(editor::EditorViewportView& view,
     } else if (press_ == Press::Ramp) {
         ramp_->Drag(*projection, pointer.pixel);
         modes_.RequestUpdate();
+    } else if (press_ == Press::Spline) {
+        splineDrag_->DragTangent(pointer.pixel);
     } else {
         RefreshBrush();
     }
@@ -177,7 +185,7 @@ void TerrainEditMode::OnRelease(editor::EditorViewportView& view,
     // 때만 준다.
     const bool hasMoved = !hoverPixel_ || !(*hoverPixel_ == pointer.pixel);
     if (press_ == Press::Stroke || press_ == Press::Border || press_ == Press::Ramp ||
-        (press_ == Press::Brush && hasMoved)) {
+        press_ == Press::Spline || (press_ == Press::Brush && hasMoved)) {
         OnDrag(view, pointer);
     }
 
@@ -229,7 +237,7 @@ void TerrainEditMode::FinishPress() noexcept {
         stroke_->End();
         // Delete가 지운 것은 다음 RefreshStale이 본다.
         if (kind_ == TerrainToolKind::Select) {
-            ShowSelectedComponents(true);
+            ShowPicked(true);
         }
     } else if (ending == Press::Brush) {
         UpdateBrushValues();
@@ -240,6 +248,8 @@ void TerrainEditMode::FinishPress() noexcept {
         new_->Release();
     } else if (ending == Press::Ramp) {
         ramp_->Release();
+    } else if (ending == Press::Spline) {
+        isStopped ? splineDrag_->Cancel() : splineDrag_->End();
     }
 }
 
@@ -256,6 +266,8 @@ void TerrainEditMode::CancelPress() noexcept {
         new_->Cancel();
     } else if (ending == Press::Ramp) {
         ramp_->Cancel();
+    } else if (ending == Press::Spline) {
+        splineDrag_->Cancel();
     }
 }
 
@@ -284,6 +296,8 @@ bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
         } else if (isRamp && key.key == input::Key::End) {
             isTaken = SnapRampPoint();
         }
+    } else if (kind_ == TerrainToolKind::Splines && modes_.CanEdit()) {
+        isTaken = KeySpline(view, key);
     }
 
     if (isTaken) {
@@ -296,6 +310,8 @@ bool TerrainEditMode::OnKey(editor::EditorViewportView& view,
 bool TerrainEditMode::CancelCurrent() noexcept {
     if (IsDraggingLayerAlpha()) {
         editLayers_->CancelAlpha();
+    } else if (press_ != Press::Spline && IsDraggingSpline()) {
+        splineDrag_->Cancel(); // gizmo로 끄는 중이다
     } else if (IsChanging() || press_ == Press::Blocked) {
         CancelPress();
     } else if (pickedFlatten_) {
@@ -368,8 +384,9 @@ void TerrainEditMode::RefreshStale() noexcept {
 
     isStale_ = false;
     RefreshTarget();
-    // undo와 redo, 지운 component를 Inspector가 따른다.
-    ShowSelectedComponents(false);
+    RefreshSplines();
+    // undo와 redo, 지운 것을 Inspector가 따른다.
+    ShowPicked(false);
     RefreshImport();
     // 패널이 바뀐 대상과 고른 수를 다시 읽는다.
     modes_.RequestUpdate();
@@ -380,7 +397,7 @@ bool TerrainEditMode::NeedsTick() const noexcept {
         return true;
     }
 
-    if (HasChangedPackages()) {
+    if (HasChangedPackages() || stopsSplineDrag_) {
         return true;
     }
 
@@ -402,6 +419,11 @@ bool TerrainEditMode::NeedsTick() const noexcept {
 void TerrainEditMode::Tick(editor::EditorViewportView& view, double seconds) noexcept {
     if (pickedFlatten_ && !CanPickFlattenHeight()) {
         EndFlattenPick(false);
+    }
+
+    if (stopsSplineDrag_) {
+        stopsSplineDrag_ = false;
+        splineDrag_->Cancel();
     }
 
     if (IsPressStopped()) {
@@ -472,6 +494,10 @@ Result<void> TerrainEditMode::AppendElements(const editor::EditorViewportView& v
         return mirror_->AppendElements(elements);
     }
 
+    if (kind_ == TerrainToolKind::Splines) {
+        return AppendSplines(view, *projection, elements);
+    }
+
     if (kind_ == TerrainToolKind::CopyPaste) {
         return region_->AppendElements(clip_.Get(), elements);
     }
@@ -505,15 +531,22 @@ TerrainEditMode::Cursor(const editor::EditorViewportView& view,
         return RampCursor(view, pointer.pixel);
     }
 
-    if (kind_ != TerrainToolKind::New) {
+    const bool isSplines = kind_ == TerrainToolKind::Splines;
+    if (kind_ != TerrainToolKind::New && !isSplines) {
         return {};
     }
 
-    if (press_ == Press::Border) {
+    if (press_ == Press::Border || press_ == Press::Spline) {
         return input::MouseCursor::Hand;
     }
 
     const Optional<editor::EditorViewportProjection> projection = TerrainModeProjection(view);
+    if (isSplines) {
+        return projection && FindSplineHandle(view, *projection, pointer.pixel)
+                   ? Optional<input::MouseCursor>(input::MouseCursor::Hand)
+                   : Optional<input::MouseCursor>();
+    }
+
     if (!projection || new_->FindGrab(*projection, pointer.pixel).IsNone()) {
         return {};
     }
@@ -553,14 +586,18 @@ editor::EditorViewportGizmoTarget* TerrainEditMode::GizmoTarget() noexcept {
         return region_.Get();
     case TerrainToolKind::ImportExport:
         return isExporting_ ? nullptr : importGizmo_.Get();
+    case TerrainToolKind::Splines:
+        return Block() == TerrainEditBlock::None ? splineDrag_.Get() : nullptr;
     default:
         return nullptr;
     }
 }
 
 bool TerrainEditMode::AllowsSelection(ObjectHandle actor) const noexcept {
-    // Mirror의 누름은 아무것도 고르지 않는다(UE IsSelectionAllowed).
-    return kind_ != TerrainToolKind::Mirror && !(TerrainGuidOf(actor) == Guid{});
+    // Mirror의 누름은 아무것도 고르지 않고, Splines의 누름은 spline을 고른다(UE
+    // IsSelectionAllowed).
+    return kind_ != TerrainToolKind::Mirror && kind_ != TerrainToolKind::Splines &&
+           !(TerrainGuidOf(actor) == Guid{});
 }
 
 SharedPtr<const ui::CommandList> TerrainEditMode::Commands() const noexcept {

@@ -69,6 +69,8 @@ constexpr ui::VectorImageKey PanelToolIcon(TerrainToolKind kind) noexcept {
         return ui::VectorImageKey::FromPath("Terrain/Delete");
     case TerrainToolKind::Resize:
         return ui::VectorImageKey::FromPath("Terrain/Resize");
+    case TerrainToolKind::Splines:
+        return ui::VectorImageKey::FromPath("Terrain/Splines");
     case TerrainToolKind::Sculpt:
         return ui::VectorImageKey::FromPath("Terrain/Sculpt");
     case TerrainToolKind::Erase:

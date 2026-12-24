@@ -423,6 +423,8 @@ TerrainEditMode::EditCommandState(editor::EditorModeEdit edit) const noexcept {
         return UsesRegionCommands() ? editor::EditorModeEditState::Process
                                     : editor::EditorModeEditState::Skip;
     case editor::EditorModeEdit::Delete:
+        return HasSelectedSplines() ? editor::EditorModeEditState::Process
+                                    : editor::EditorModeEditState::Skip;
     case editor::EditorModeEdit::Duplicate:
         break;
     }
@@ -436,6 +438,8 @@ void TerrainEditMode::RunEditCommand(editor::EditorModeEdit edit,
         CopyRegion(true);
     } else if (edit == editor::EditorModeEdit::Paste) {
         PasteRegion(from);
+    } else if (edit == editor::EditorModeEdit::Delete) {
+        DeleteSplines(from);
     }
 }
 

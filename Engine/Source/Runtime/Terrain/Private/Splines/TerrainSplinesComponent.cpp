@@ -99,6 +99,27 @@ struct SplineEdge {
     Vec3d falloff;
 };
 
+// marks를 count개의 거짓으로 채우고 chosen의 자리만 참으로 한다. 범위 밖은 건너뛴다.
+Result<void> MarkSplineIndices(Array<bool>& marks, usize count,
+                               Span<const uint32> chosen) noexcept {
+    marks.Clear();
+    if (auto sized = marks.TryResize(count); !sized) {
+        return sized;
+    }
+
+    for (bool& mark : marks) {
+        mark = false;
+    }
+
+    for (const uint32 index : chosen) {
+        if (index < count) {
+            marks[index] = true;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 목록에 남은 객체가 없어진 오류다. 빈 자리와 같게 다룬다.
 bool IsGoneSplineObject(ErrorCode error) noexcept {
     return error == ErrorCode::Destroyed || error == ErrorCode::StaleHandle;
@@ -107,7 +128,8 @@ bool IsGoneSplineObject(ErrorCode error) noexcept {
 } // namespace
 
 TerrainSplinesComponent::TerrainSplinesComponent(Allocator& allocator) noexcept
-    : PrimitiveComponent(allocator), points(allocator), segments(allocator), selected_(allocator) {
+    : PrimitiveComponent(allocator), points(allocator), segments(allocator), selected_(allocator),
+      previewPoints_(allocator), previewSegments_(allocator) {
     SetMobility(ComponentMobility::Static);
     InitializeHiddenInGame(true);
     generateOverlapEvents_ = false;
@@ -224,6 +246,49 @@ Result<void> TerrainSplinesComponent::ShowForTool(Span<const ObjectHandle> selec
 void TerrainSplinesComponent::HideForTool() noexcept {
     isShownForTool_ = false;
     selected_.Reset();
+    EndToolPreview();
+}
+
+Result<void> TerrainSplinesComponent::PreviewForTool(const TerrainSplineNetwork& network,
+                                                     Span<const uint32> selectedPoints,
+                                                     Span<const uint32> selectedSegments) noexcept {
+    auto made = previewShape_.Build(network);
+    if (made) {
+        made = MarkSplineIndices(previewPoints_, network.points.Size(), selectedPoints);
+    }
+
+    if (made) {
+        made = MarkSplineIndices(previewSegments_, network.segments.Size(), selectedSegments);
+    }
+
+    if (!made) {
+        EndToolPreview();
+        return made;
+    }
+
+    hasPreview_ = true;
+    InvalidateBounds();
+    return made;
+}
+
+void TerrainSplinesComponent::EndToolPreview() noexcept {
+    previewShape_.Clear();
+    previewPoints_.Clear();
+    previewSegments_.Clear();
+    if (hasPreview_) {
+        hasPreview_ = false;
+        InvalidateBounds();
+    }
+}
+
+bool TerrainSplinesComponent::IsPointHighlighted(usize point) const noexcept {
+    return hasPreview_ ? isShownForTool_ && previewPoints_[point]
+                       : IsSelectedForTool(points[point]);
+}
+
+bool TerrainSplinesComponent::IsSegmentHighlighted(usize segment) const noexcept {
+    return hasPreview_ ? isShownForTool_ && previewSegments_[segment]
+                       : IsSelectedForTool(segments[segment]);
 }
 
 bool TerrainSplinesComponent::IsSelectedForTool(ObjectHandle object) const noexcept {
@@ -237,7 +302,7 @@ AssetId TerrainSplinesComponent::VisualizerSprite() const noexcept {
 
 Result<void>
 TerrainSplinesComponent::CollectVisualizerLines(RenderVisualizerLines& out) const noexcept {
-    auto built = Shape();
+    auto built = hasPreview_ ? Result<const TerrainSplineShape*>::Success(&previewShape_) : Shape();
     if (!built) {
         return Result<void>::Failure(built.Error());
     }
@@ -251,7 +316,7 @@ TerrainSplinesComponent::CollectVisualizerLines(RenderVisualizerLines& out) cons
             continue;
         }
 
-        const bool isSelected = IsSelectedForTool(points[index]);
+        const bool isSelected = IsPointHighlighted(index);
         const Color color = isSelected ? out.SelectionColor() : TerrainSplineLineColor;
         const Vec3d center = toWorld.TransformPoint(point->center);
         if (auto added = out.AddPoint(center, color, TerrainSplinePointPixels); !added) {
@@ -287,7 +352,7 @@ TerrainSplinesComponent::CollectVisualizerLines(RenderVisualizerLines& out) cons
     for (usize segment = 0; segment < shape.SegmentCount(); ++segment) {
         const Span<const TerrainSplineCurvePoint> line = shape.SegmentPoints(segment);
         const Color color =
-            IsSelectedForTool(segments[segment]) ? out.SelectionColor() : TerrainSplineLineColor;
+            IsSegmentHighlighted(segment) ? out.SelectionColor() : TerrainSplineLineColor;
         for (usize index = 1; index < line.Size(); ++index) {
             const TerrainSplineCurvePoint& from = line[index - 1];
             const TerrainSplineCurvePoint& to = line[index];
@@ -357,7 +422,7 @@ void TerrainSplinesComponent::RequestLayerUpdate() noexcept {
 bool TerrainSplinesComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     local = ComponentBounds{};
     // 모양을 만들 수 없으면(할당 실패) 원점이다. 그리기가 같은 오류를 알린다.
-    auto built = Shape();
+    auto built = hasPreview_ ? Result<const TerrainSplineShape*>::Success(&previewShape_) : Shape();
     if (built && !built.Value()->Bounds().IsEmpty()) {
         const Box<double>& box = built.Value()->Bounds();
         local.origin = (box.min + box.max) * 0.5;

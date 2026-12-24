@@ -59,6 +59,8 @@ constexpr StringView ToolPreferencesPaintWithoutMoving = "applyWithoutMovingPain
 constexpr StringView ToolPreferencesUsesFolder = "usesLayerInfoFolder";
 constexpr StringView ToolPreferencesFolder = "layerInfoFolder";
 constexpr StringView ToolPreferencesShowsUnused = "showsUnusedLayers";
+constexpr StringView ToolPreferencesSplineRotates = "splineAutoRotates";
+constexpr StringView ToolPreferencesSplineForward = "splineRotatesForward";
 // TerrainResizeMode의 값 차례로 적은 이름이다.
 constexpr StringView ToolPreferencesResizeModes[] = {"Expand", "Clip", "Resample"};
 // TerrainImportTransform의 값 차례로 적은 이름이다.
@@ -164,6 +166,10 @@ Result<void> TerrainToolPreferences::Write(StringBuilderBase& out, StringView ma
     next(writer.Bool(values.applyWithoutMovingPaint));
     next(writer.Key(ToolPreferencesShowsUnused));
     next(writer.Bool(values.showsUnusedLayers));
+    next(writer.Key(ToolPreferencesSplineRotates));
+    next(writer.Bool(values.splines.autoRotates));
+    next(writer.Key(ToolPreferencesSplineForward));
+    next(writer.Bool(values.splines.rotatesForward));
     next(writer.Key(ToolPreferencesUsesFolder));
     next(writer.Bool(folder.isUsed));
     next(writer.Key(ToolPreferencesFolder));
@@ -194,6 +200,8 @@ TerrainToolPreferences::Values TerrainToolPreferences::Load() noexcept {
         loaded_.applyWithoutMovingSculpt = user->applyWithoutMovingSculpt;
         loaded_.applyWithoutMovingPaint = user->applyWithoutMovingPaint;
         loaded_.showsUnusedLayers = user->showsUnusedLayers;
+        loaded_.splines = {.autoRotates = user->splineAutoRotates,
+                           .rotatesForward = user->splineRotatesForward};
         folder_.isUsed = user->usesLayerInfoFolder;
         if (auto copied = folder_.path.TryAssign(user->layerInfoFolder.View()); !copied) {
             Log::Warning(LogTerrainEditor, "The saved layer info folder could not be read: {Error}",

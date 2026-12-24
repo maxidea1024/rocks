@@ -6,8 +6,9 @@ namespace rocks {
 namespace {
 
 constexpr TerrainToolKind ToolTableManage[] = {
-    TerrainToolKind::New, TerrainToolKind::ImportExport, TerrainToolKind::Select,
-    TerrainToolKind::Add, TerrainToolKind::Delete,       TerrainToolKind::Resize};
+    TerrainToolKind::New,    TerrainToolKind::ImportExport, TerrainToolKind::Select,
+    TerrainToolKind::Add,    TerrainToolKind::Delete,       TerrainToolKind::Resize,
+    TerrainToolKind::Splines};
 constexpr TerrainToolKind ToolTableSculpt[] = {
     TerrainToolKind::Sculpt,       TerrainToolKind::Erase,     TerrainToolKind::Smooth,
     TerrainToolKind::Flatten,      TerrainToolKind::Ramp,      TerrainToolKind::Erosion,
@@ -82,6 +83,7 @@ Optional<TerrainSculptTool> TerrainSculptToolOf(TerrainToolKind kind) noexcept {
     case TerrainToolKind::Add:
     case TerrainToolKind::Delete:
     case TerrainToolKind::Resize:
+    case TerrainToolKind::Splines:
         break;
     }
 
@@ -155,6 +157,7 @@ Span<const TerrainBrushKind> TerrainBrushesOf(TerrainToolKind kind) noexcept {
     case TerrainToolKind::Add:
     case TerrainToolKind::Delete:
     case TerrainToolKind::Resize:
+    case TerrainToolKind::Splines:
         break;
     }
 

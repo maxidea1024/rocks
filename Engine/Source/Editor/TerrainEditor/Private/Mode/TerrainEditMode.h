@@ -13,6 +13,7 @@
 #include "../Import/TerrainTransferSelection.h"
 #include "../Import/TerrainWeightReader.h"
 #include "../Layers/TerrainLayerAction.h"
+#include "../Tools/Spline/TerrainSplineJoinAnswer.h"
 #include "../Tools/TerrainAddTool.h"
 #include "../Tools/TerrainBrushEffect.h"
 #include "../Tools/TerrainBrushModifiers.h"
@@ -84,12 +85,16 @@ class TerrainLayerList;
 class TerrainNewLayerEditing;
 class TerrainPaintLayerEditing;
 class TerrainPasteEffect;
+class TerrainSplineDrag;
+class TerrainSplineEditing;
 class TerrainWorldDisplay;
 class TypeRegistry;
 struct TerrainExportFiles;
 struct TerrainNewCreateLayer;
 struct TerrainRegionClip;
 struct TerrainRegionExport;
+struct TerrainSplineHandle;
+struct TerrainSplineIconStyle;
 
 namespace editor {
 
@@ -526,6 +531,8 @@ public:
     void OnPressLost(editor::EditorViewportView& view) noexcept override;
     void OnHover(editor::EditorViewportView& view,
                  const Optional<editor::EditorViewportPointer>& pointer) noexcept override;
+    bool OnClick(editor::EditorViewportView& view,
+                 const editor::EditorViewportClick& click) noexcept override;
     bool NeedsTick() const noexcept override;
     void Tick(editor::EditorViewportView& view, double seconds) noexcept override;
     Optional<input::MouseCursor>
@@ -559,6 +566,8 @@ private:
         Border,
         // 경사로의 점을 끈다.
         Ramp,
+        // spline의 접선 손잡이를 끈다.
+        Spline,
         // 쓸 수 없는 도구다. 놓을 때 까닭을 보인다.
         Blocked,
         // 자리가 없었거나 취소했다. 뗄 때까지 버린다.
@@ -723,20 +732,26 @@ private:
     Guid TakeNewTerrain() noexcept;
     void ChangeTool(TerrainToolKind kind) noexcept;
 
-    // 고른 component를 Inspector에 보인다(Strata 51.7절). 앞에 보인 것과 같으면 다시 보내지 않는다.
+    // 고른 것을 Inspector에 보인다(Strata 51.7절). 고른 component고, Splines 도구에서는 고른 점과
+    // segment다. 앞에 보인 것과 같으면 다시 보내지 않는다.
     // isPicked는 사용자가 방금 고른 때다. 그때는 같아도 보낸다(그 사이 Inspector가 레벨 선택으로
     // 돌아갔을 수 있다).
-    void ShowSelectedComponents(bool isPicked) noexcept;
-    // 지금 고른 component를 적기만 한다.
-    void NoteSelectedComponents() noexcept;
-    // 대상 지형에서 고른 component를 out에 담는다(먼저 비운다). 실패하면 Warning을 남기고 거짓이다.
-    bool ReadSelectedComponents(Array<ObjectHandle>& out) const noexcept;
+    void ShowPicked(bool isPicked) noexcept;
+    // 지금 고른 것을 적기만 한다.
+    void NotePicked() noexcept;
+    // 지금 고른 것을 적고, 앞에 보이던 것을 거둔다. 대상이나 고르는 것의 종류가 바뀐 때다.
+    void ResetPicked() noexcept;
+    // 대상 지형에서 고른 것을 out에 담는다(먼저 비운다). 실패하면 Warning을 남기고 거짓이다.
+    bool ReadPicked(Array<ObjectHandle>& out) const noexcept;
 
     // 누름이나 패널의 끌기가 값을 바꾸는 중인지다. 이 동안 대상과 붓을 다시 맞추지 않는다.
     bool IsChanging() const noexcept {
         return press_ == Press::Stroke || press_ == Press::Brush || press_ == Press::Sizing ||
-               press_ == Press::Border || press_ == Press::Ramp || IsDraggingLayerAlpha();
+               press_ == Press::Border || press_ == Press::Ramp || IsDraggingLayerAlpha() ||
+               IsDraggingSpline();
     }
+    // gizmo나 접선 손잡이로 spline을 끄는 중인지다.
+    bool IsDraggingSpline() const noexcept;
     // 패널에서 edit layer의 알파를 끄는 중인지다.
     bool IsDraggingLayerAlpha() const noexcept;
     // 누르는 동안 도구를 쓸 수 없게 되었는지다.
@@ -762,6 +777,50 @@ private:
     bool SnapRampPoint() noexcept;
     void StepRampWidth(const TerrainToolPreferences::Values& now, int32 step) noexcept;
     Result<void> AppendRamp(editor::SceneViewElements& elements) noexcept;
+
+    // --- Splines(8.12.5절). 본문은 TerrainEditModeSpline.cpp다.
+    struct SplineQuestion;
+
+    // 도구를 만든다. 오류: 할당 실패.
+    Result<void> MakeSplines(const TerrainSplineOptions& options) noexcept;
+    TerrainSplineOptions SplineOptions() const noexcept;
+    // 도구에 들어가고 나온다. 나오면 끌던 것과 묻던 것을 버리고 고른 것을 놓는다.
+    void EnterSplines() noexcept;
+    void LeaveSplines() noexcept;
+    // 대상이 terrainGuid로 바뀌기 전에 부른다. 다른 지형의 것을 놓는다.
+    void ForgetOtherSplines(const Guid& terrainGuid) noexcept;
+    // 없어진 것을 놓고, 고른 것의 지형을 대상으로 하고, 그림을 맞춘다. 다른 도구면 아무 일도 없다.
+    void RefreshSplines() noexcept;
+    // 레벨의 모든 지형의 spline에 도구의 그림을 보이거나 거둔다.
+    void ShowSplines() noexcept;
+    void HideSplines() noexcept;
+    TerrainSplineIconStyle SplineIcon() const noexcept;
+    // 도구가 켜져 있고 고른 것이 있는지다.
+    bool HasSelectedSplines() const noexcept;
+    // 명령 하나가 끝났다. 레벨과 화면, 패널을 맞춘다.
+    void FinishSplineCommand() noexcept;
+    // Ctrl + 왼쪽: 잇거나 나누거나 점을 더한다. 접선 손잡이면 끌기 시작한다. 나머지는 거짓이다.
+    bool PressSpline(editor::EditorViewportView& view,
+                     const editor::EditorViewportPointer& pointer) noexcept;
+    void AddSpline(const editor::EditorViewportProjection& projection, const Vec2d& pixel) noexcept;
+    bool KeySpline(editor::EditorViewportView& view, const editor::EditorViewportKey& key) noexcept;
+    // 고른 것을 지운다. 이을 수 있는 점마다 from이 붙은 창 위에 묻는다.
+    void DeleteSplines(const ui::Element& from) noexcept;
+    void ContinueSplineDeletion() noexcept;
+    void AnswerSplineDeletion(TerrainSplineJoinAnswer answer) noexcept;
+    // 지금 화면에 보일 접선 손잡이를 out에 담는다. 손잡이가 없는 화면이면 비어 있다.
+    Result<void> ReadSplineHandles(const editor::EditorViewportView& view,
+                                   const editor::EditorViewportProjection& projection,
+                                   Array<TerrainSplineHandle>& out) const noexcept;
+    // pixel에 있는 접선 손잡이다.
+    Optional<TerrainSplineHandle>
+    FindSplineHandle(const editor::EditorViewportView& view,
+                     const editor::EditorViewportProjection& projection,
+                     const Vec2d& pixel) const noexcept;
+    Result<void> AppendSplines(const editor::EditorViewportView& view,
+                               const editor::EditorViewportProjection& projection,
+                               editor::SceneViewElements& elements) const noexcept;
+
     // Mirror를 적용할 수 없는 까닭이다.
     TerrainEditBlock MirrorBlock() const noexcept;
     // 도구 설정의 선 자리다. 읽지 못하면 Error 로그와 빈 값이다.
@@ -957,6 +1016,13 @@ private:
     UniquePtr<TerrainMirrorTool> mirror_;
     UniquePtr<TerrainRegionGizmo> region_;
     UniquePtr<TerrainImportGizmo> importGizmo_;
+    UniquePtr<TerrainSplineEditing> splines_;
+    // splines_를 빌린다.
+    UniquePtr<TerrainSplineDrag> splineDrag_;
+    // 지우며 묻는 중이면 있다.
+    SharedPtr<SplineQuestion> splineQuestion_;
+    // spline을 끄는 동안 undo나 redo가 레벨을 바꿨다. 다음 Tick이 끌기를 취소한다.
+    bool stopsSplineDrag_ = false;
     UniquePtr<TerrainEditLayerEditing> editLayers_;
     UniquePtr<TerrainEditLayerList> editLayerList_;
     UniquePtr<TerrainPaintLayerEditing> layers_;
@@ -1008,7 +1074,7 @@ private:
     // 마지막으로 본 지형들이다(New에서 새 지형을 알아본다).
     Array<Guid> known_{TerrainAllocator()};
 
-    // 마지막으로 본 대상 지형의 고른 component와 그 지형이다. 이것과 달라지면 Inspector에 보낸다.
+    // 마지막으로 본 고른 것(ReadPicked)과 그 지형이다. 이것과 달라지면 Inspector에 보낸다.
     Array<ObjectHandle> noted_{TerrainAllocator()};
     Guid notedTerrain_{};
     // 마지막으로 Inspector에 보낸 목록이 비어 있지 않다. 그 목록은 늘 지금 대상의 것이다.

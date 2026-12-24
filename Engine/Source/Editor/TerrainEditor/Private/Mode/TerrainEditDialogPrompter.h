@@ -30,6 +30,9 @@ public:
     bool AskEditLayerPlace(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                            Span<const TerrainEditLayerEntry> layers, const Guid& layer,
                            Delegate<void(const Guid&)>&& placed) noexcept override;
+    bool
+    AskJoinSplineNeighbors(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                           Delegate<void(TerrainSplineJoinAnswer)>&& answered) noexcept override;
     void ShowRefusal(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                      Text&& message) noexcept override;
     void AskAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
@@ -43,6 +46,10 @@ private:
     void OpenAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                       StringView folder, bool isNewTerrain,
                       Delegate<void(const TerrainAutoFillOptions&)>&& accept) noexcept;
+    // 창을 열고, 닫히면 closed를 한 번 부른다.
+    Result<void> Open(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                      ui::AppMessageType type, Text&& message, Text&& title,
+                      Delegate<void(ui::AppReturnType)>&& closed) noexcept;
     // 창을 열고, answer 단추를 누르면 accept를 부른다.
     Result<void> Ask(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                      ui::AppMessageType type, Text&& message, Text&& title,

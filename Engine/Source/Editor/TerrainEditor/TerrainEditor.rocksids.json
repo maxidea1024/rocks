@@ -115,6 +115,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::splineAutoRotates",
+      "id": "43337fadd7684011a075305b37ab5360",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::splineRotatesForward",
+      "id": "6ff764395fff430f8ed0271435288a84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainEditorUserSettings::terrainEditorControlType",
       "id": "101ebfcc2a84466880ae8d86facd69ea",
       "aliases": [],

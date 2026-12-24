@@ -233,6 +233,61 @@ TEST(Terrain_SplinesComponentShowsForTool) {
     CHECK(again.lines.Size() == off.lines.Size() && again.triangles.IsEmpty());
 }
 
+// 끄는 동안은 저장하는 값 대신 받은 묶음을 그린다. 모양과 값은 그대로다.
+TEST(Terrain_SplinesComponentPreviewsForTool) {
+    TerrainTestWorld owner;
+    REQUIRE(owner.Ready());
+    SplineScene scene(owner);
+    REQUIRE(scene.Ready());
+    REQUIRE(scene.With([&](TerrainSplinesComponent& value) noexcept {
+        return value.ShowForTool(Span<const ObjectHandle>(&scene.start, 1), {});
+    }));
+    TerrainSplineNetwork moved;
+    REQUIRE(scene.With(
+        [&](TerrainSplinesComponent& value) noexcept { return value.CopyNetwork(moved); }));
+    moved.points[1].location = Vec3d(1024.0, 0.0, 700.0);
+    TerrainSplinePointValues extra;
+    extra.location = Vec3d(-500.0, 0.0, 0.0);
+    REQUIRE(moved.points.TryPushBack(extra));
+    const uint32 chosen[] = {2};
+    const auto shape = [&]() noexcept {
+        return scene
+            .With([](TerrainSplinesComponent& value) noexcept { return value.ShapeRevision(); })
+            .Value();
+    };
+    const uint64 revision = shape();
+    REQUIRE(scene.With([&](TerrainSplinesComponent& value) noexcept {
+        auto shown = value.PreviewForTool(moved, chosen, {});
+        CHECK(value.HasToolPreview());
+        return shown;
+    }));
+    SplineLineSink preview(owner.allocator);
+    REQUIRE(scene.Draw(preview));
+    REQUIRE(preview.points.Size() == 3);
+    CHECK(preview.points[1].position == Vec3d(1024.0, 0.0, 700.0));
+    // 고른 것도 받은 번호를 따른다.
+    CHECK(!(preview.points[0].color == SplineLineSink::Selection));
+    CHECK(preview.points[2].color == SplineLineSink::Selection);
+    CHECK(shape() == revision);
+    TerrainSplineNetwork kept;
+    REQUIRE(scene.With(
+        [&](TerrainSplinesComponent& value) noexcept { return value.CopyNetwork(kept); }));
+    CHECK(kept.points.Size() == 2 && kept.points[1].location == Vec3d(1024.0, 0.0, 0.0));
+
+    // 끝내면 앞의 그림이다. 도구를 꺼도 끝난다.
+    REQUIRE(scene.With([](TerrainSplinesComponent& value) noexcept { value.EndToolPreview(); }));
+    SplineLineSink after(owner.allocator);
+    REQUIRE(scene.Draw(after));
+    REQUIRE(after.points.Size() == 2);
+    CHECK(after.points[0].color == SplineLineSink::Selection);
+    REQUIRE(scene.With([&](TerrainSplinesComponent& value) noexcept {
+        auto shown = value.PreviewForTool(moved, {}, {});
+        value.HideForTool();
+        CHECK(!value.HasToolPreview() && !value.IsShownForTool());
+        return shown;
+    }));
+}
+
 TEST(Terrain_SplinesComponentRebuildsChangedShape) {
     TerrainTestWorld owner;
     REQUIRE(owner.Ready());

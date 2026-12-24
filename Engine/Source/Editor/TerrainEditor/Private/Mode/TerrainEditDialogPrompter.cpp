@@ -33,6 +33,9 @@ constexpr TextLiteral RemoveLayerTitle =
     Loc("TerrainEditor.Layers.Remove.Title", "Delete Target Layer");
 constexpr TextLiteral RemoveLayerMessage =
     Loc("TerrainEditor.Layers.Remove.Message", "Are you sure you want to delete this layer?");
+constexpr TextLiteral JoinSplinesMessage =
+    Loc("TerrainEditor.Splines.JoinNeighbors",
+        "Control point has two segments attached, do you want to join them?");
 
 } // namespace
 
@@ -140,23 +143,10 @@ Result<void> TerrainEditDialogPrompter::Ask(const ui::Element& from,
                                             ui::AppMessageType type, Text&& message, Text&& title,
                                             ui::AppReturnType answer,
                                             Delegate<void()>&& accept) noexcept {
-    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
-                                 .writeClipboardText = &platform::WriteClipboardText};
-    auto dialog = SharedPtr<ui::MessageDialog>::TryMake(allocator_, allocator_, shaper, clipboard);
-    if (!dialog) {
-        return Result<void>::Failure(dialog.Error());
-    }
-
     // 창은 이 객체보다 오래 남을 수 있다.
     auto kept = SharedPtr<Delegate<void()>>::TryMake(allocator_, Move(accept));
     if (!kept) {
         return Result<void>::Failure(kept.Error());
-    }
-
-    auto made =
-        dialog.Value()->Initialize({.type = type, .message = Move(message), .title = Move(title)});
-    if (!made) {
-        return made;
     }
 
     const auto answered = [call = Move(kept.Value()), answer](ui::AppReturnType pressed) noexcept {
@@ -164,7 +154,50 @@ Result<void> TerrainEditDialogPrompter::Ask(const ui::Element& from,
             call->ExecuteIfBound();
         }
     };
-    return dialog.Value()->Show(from, ui::MessageDialog::ResultCallback::CreateLambda(answered));
+    return Open(from, shaper, type, Move(message), Move(title),
+                ui::MessageDialog::ResultCallback::CreateLambda(answered));
+}
+
+Result<void> TerrainEditDialogPrompter::Open(const ui::Element& from,
+                                             const SharedPtr<ui::TextShaper>& shaper,
+                                             ui::AppMessageType type, Text&& message, Text&& title,
+                                             Delegate<void(ui::AppReturnType)>&& closed) noexcept {
+    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                 .writeClipboardText = &platform::WriteClipboardText};
+    auto dialog = SharedPtr<ui::MessageDialog>::TryMake(allocator_, allocator_, shaper, clipboard);
+    if (!dialog) {
+        return Result<void>::Failure(dialog.Error());
+    }
+
+    auto made =
+        dialog.Value()->Initialize({.type = type, .message = Move(message), .title = Move(title)});
+    return made ? dialog.Value()->Show(from, Move(closed)) : Move(made);
+}
+
+bool TerrainEditDialogPrompter::AskJoinSplineNeighbors(
+    const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+    Delegate<void(TerrainSplineJoinAnswer)>&& answered) noexcept {
+    using Answer = TerrainSplineJoinAnswer;
+    auto kept = SharedPtr<Delegate<void(Answer)>>::TryMake(allocator_, Move(answered));
+    Result<void> shown = kept ? Result<void>::Success() : Result<void>::Failure(kept.Error());
+    if (kept) {
+        const auto closed = [call = Move(kept.Value())](ui::AppReturnType pressed) noexcept {
+            call->ExecuteIfBound(pressed == ui::AppReturnType::Yes  ? Answer::Join
+                                 : pressed == ui::AppReturnType::No ? Answer::Delete
+                                                                    : Answer::Keep);
+        };
+        shown =
+            Open(from, shaper, ui::AppMessageType::YesNoCancel, Text(JoinSplinesMessage),
+                 Text(EditBlockedTitle), ui::MessageDialog::ResultCallback::CreateLambda(closed));
+    }
+
+    if (!shown) {
+        Log::Warning(LogTerrainEditor,
+                     "The question about joining terrain splines could not be shown: {Error}",
+                     ErrorCodeName(shown.Error()));
+    }
+
+    return shown.IsOk();
 }
 
 void TerrainEditDialogPrompter::AskAutoFill(

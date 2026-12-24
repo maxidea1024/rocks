@@ -561,6 +561,131 @@ uint32 TerrainSplineEdit::FirstSegment(uint32 point) const noexcept {
     return NoIndex;
 }
 
+Result<void> TerrainSplineEdit::CopyPart(Span<const uint32> points, Span<const uint32> segments,
+                                         TerrainSplineNetwork& out) const noexcept {
+    out.points.Clear();
+    out.segments.Clear();
+    // 점과 segment가 out의 몇째인지다. 없으면 NoIndex다.
+    Array<uint32> copiedPoints(TerrainAllocator());
+    Array<bool> isCopied(TerrainAllocator());
+    if (auto sized = copiedPoints.TryResize(network_.points.Size()); !sized) {
+        return sized;
+    }
+
+    if (auto sized = isCopied.TryResize(network_.segments.Size()); !sized) {
+        return sized;
+    }
+
+    for (uint32& copied : copiedPoints) {
+        copied = NoIndex;
+    }
+
+    for (bool& copied : isCopied) {
+        copied = false;
+    }
+
+    const auto copyPoint = [&](uint32 point) noexcept -> Result<void> {
+        if (!HasPoint(point) || copiedPoints[point] != NoIndex) {
+            return Result<void>::Success();
+        }
+
+        copiedPoints[point] = static_cast<uint32>(out.points.Size());
+        return out.points.TryPushBack(network_.points[point]);
+    };
+    for (const uint32 point : points) {
+        if (auto copied = copyPoint(point); !copied) {
+            return copied;
+        }
+    }
+
+    for (const uint32 segment : segments) {
+        if (!HasSegment(segment) || isCopied[segment]) {
+            continue;
+        }
+
+        TerrainSplineSegmentValues values = network_.segments[segment];
+        if (!HasPoint(values.startPoint) || !HasPoint(values.endPoint)) {
+            continue;
+        }
+
+        isCopied[segment] = true;
+        auto copied = copyPoint(values.startPoint);
+        if (copied) {
+            copied = copyPoint(values.endPoint);
+        }
+
+        if (copied) {
+            values.startPoint = copiedPoints[values.startPoint];
+            values.endPoint = copiedPoints[values.endPoint];
+            copied = out.segments.TryPushBack(values);
+        }
+
+        if (!copied) {
+            return copied;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainSplineEdit::AddNetwork(const TerrainSplineNetwork& network) noexcept {
+    for (const TerrainSplinePointValues& point : network.points) {
+        if (!TerrainSplinePoint::IsValid(point)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    for (const TerrainSplineSegmentValues& segment : network.segments) {
+        if (segment.startPoint >= network.points.Size() ||
+            segment.endPoint >= network.points.Size() || segment.startPoint == segment.endPoint ||
+            !math::IsFinite(segment.startTangentLength) ||
+            !math::IsFinite(segment.endTangentLength)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 자리를 먼저 모두 잡아 일부만 더한 채 끝나지 않는다.
+    const usize pointCount = network_.points.Size() + network.points.Size();
+    const usize segmentCount = network_.segments.Size() + network.segments.Size();
+    auto reserved = network_.points.TryEnsureCapacity(pointCount);
+    if (reserved) {
+        reserved = points_.TryEnsureCapacity(pointCount);
+    }
+
+    if (reserved) {
+        reserved = network_.segments.TryEnsureCapacity(segmentCount);
+    }
+
+    if (reserved) {
+        reserved = segments_.TryEnsureCapacity(segmentCount);
+    }
+
+    if (reserved) {
+        reserved = segmentOrigins_.TryEnsureCapacity(segmentCount);
+    }
+
+    if (!reserved) {
+        return reserved;
+    }
+
+    const uint32 firstPoint = static_cast<uint32>(network_.points.Size());
+    for (const TerrainSplinePointValues& point : network.points) {
+        (void)network_.points.TryPushBack(point);
+        (void)points_.TryPushBack(ObjectHandle{});
+    }
+
+    for (const TerrainSplineSegmentValues& segment : network.segments) {
+        TerrainSplineSegmentValues values = segment;
+        values.startPoint += firstPoint;
+        values.endPoint += firstPoint;
+        (void)network_.segments.TryPushBack(values);
+        (void)segments_.TryPushBack(ObjectHandle{});
+        (void)segmentOrigins_.TryPushBack(NoIndex);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<bool> TerrainSplineEdit::Apply(TerrainChangeSink& sink) noexcept {
     TerrainSplineEditWriter writer(*this, sink);
     return writer.Run();

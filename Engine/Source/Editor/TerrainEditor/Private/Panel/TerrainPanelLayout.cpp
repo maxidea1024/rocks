@@ -250,6 +250,7 @@ Result<void> TerrainPanelLayout::Customize(editor::InspectorLayoutBuilder& layou
 
     auto added = shape_.tool == TerrainToolKind::ImportExport ? AddTransferRows(layout)
                  : shape_.tool == TerrainToolKind::Resize     ? AddResizeRows(layout)
+                 : shape_.tool == TerrainToolKind::Splines    ? Result<void>::Success()
                                                               : AddBrushRows(layout);
     return added ? AddEditLayerRows(layout) : Move(added);
 }

@@ -76,8 +76,27 @@ public:
     Result<void> ShowForTool(Span<const ObjectHandle> selected,
                              const TerrainSplineIconStyle& icon) noexcept;
 
-    // 도구가 꺼졌다. 선과 점의 자리만 그린다.
+    // 도구가 꺼졌다. 선과 점의 자리만 그린다. 미리보기도 끝난다.
     void HideForTool() noexcept;
+
+    // 도구가 끄는 동안의 값이다. 끝낼 때까지 지금 값 대신 이것을 그린다. World의 값과 Shape()는
+    // 그대로라 지형도 바뀌지 않는다. selectedPoints와 selectedSegments는 선택색으로 그릴 network의
+    // 번호다(ShowForTool의 목록 대신 쓴다. 범위 밖은 건너뛴다). 다시 부르면 바꾼다. 오류: 할당
+    // 실패(미리보기가 끝난다).
+    //
+    // 사용 예:
+    //   component.PreviewForTool(edit.Network(), points, segments);   // 움직일 때마다
+    //   component.EndToolPreview();                                   // 놓거나 취소할 때
+    Result<void> PreviewForTool(const TerrainSplineNetwork& network,
+                                Span<const uint32> selectedPoints,
+                                Span<const uint32> selectedSegments) noexcept;
+
+    // 미리보기를 끝낸다. 없으면 할 일이 없다.
+    void EndToolPreview() noexcept;
+
+    bool HasToolPreview() const noexcept {
+        return hasPreview_;
+    }
 
     bool IsShownForTool() const noexcept {
         return isShownForTool_;
@@ -107,6 +126,10 @@ protected:
     void DestroySystemState(SystemStateKind kind) noexcept override;
 
 private:
+    // 그릴 모양의 번호가 고른 점이나 segment인지다. 미리보기면 그 목록을 본다.
+    bool IsPointHighlighted(usize point) const noexcept;
+    bool IsSegmentHighlighted(usize segment) const noexcept;
+
     // 주인의 지형에 spline layer 갱신을 표시한다. 지형이 색인에 없으면 할 일이 없다.
     void RequestLayerUpdate() noexcept;
 
@@ -123,6 +146,11 @@ private:
     ROCKS_NATIVE() TerrainSplineIconStyle icon_;
     // 고른 점과 segment다(ObjectHandleLess 순).
     ROCKS_NATIVE() Array<ObjectHandle> selected_;
+    // 도구가 끄는 동안의 모양과, 번호마다 고른 것인지다.
+    ROCKS_NATIVE() TerrainSplineShape previewShape_;
+    ROCKS_NATIVE() Array<bool> previewPoints_;
+    ROCKS_NATIVE() Array<bool> previewSegments_;
+    ROCKS_NATIVE() bool hasPreview_ = false;
 };
 
 } // namespace rocks

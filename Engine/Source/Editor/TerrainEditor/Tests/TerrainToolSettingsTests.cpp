@@ -576,6 +576,8 @@ TEST(TerrainToolSettings_PreferencesKeepSculptValues) {
     values.applyWithoutMovingPaint = false;
     CHECK(values.showsUnusedLayers);
     values.showsUnusedLayers = false;
+    CHECK(values.splines.autoRotates && !values.splines.rotatesForward);
+    values.splines = {.autoRotates = false, .rotatesForward = true};
     REQUIRE(preferences.Save(values));
     const String saved = scene.UserFile();
 

@@ -6,6 +6,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
@@ -69,6 +70,9 @@ public:
     // 지우지 않은 segment인지다. 한쪽 점이 없는 손상된 segment도 참이다.
     bool HasSegment(uint32 segment) const noexcept;
 
+    // point의 첫 연결이다: 이어진 segment 가운데 목록의 첫째다. 없으면 NoIndex다.
+    uint32 FirstSegment(uint32 point) const noexcept;
+
     // 점을 더하고 번호를 준다. 오류: InvalidArgument(TerrainSplinePoint::IsValid가 아닌 값), 할당
     // 실패.
     Result<uint32> AddPoint(const TerrainSplinePointValues& values) noexcept;
@@ -115,6 +119,23 @@ public:
     // 이웃의 반대로 나가는 접선 길이의 부호를 바꾼다. 없는 segment면 아무것도 하지 않는다.
     void AutoFlipTangents(uint32 segment) noexcept;
 
+    // --- 통째로 복사하고 더하기
+
+    // points와 segments를 out에 복사한다(먼저 비운다). segment의 두 끝 점도 함께 든다. 번호는 out의
+    // 것으로 바뀐다: 점은 points의 순서대로고, 끝 점은 그 뒤다. 없는 번호와 되풀이, 두 끝이 모두
+    // 있지 않은 segment는 건너뛴다. 오류: 할당 실패.
+    //
+    // 사용 예(다른 지형에 옮긴다):
+    //   TerrainSplineNetwork copied;
+    //   if (from.CopyPart(points, segments, copied)) { (void)to.AddNetwork(copied); }
+    Result<void> CopyPart(Span<const uint32> points, Span<const uint32> segments,
+                          TerrainSplineNetwork& out) const noexcept;
+
+    // network의 점과 segment를 목록 뒤에 더한다. 새 번호는 부르기 전 Network()의 점 수와 segment
+    // 수부터다. 오류(아무것도 더하지 않는다): InvalidArgument(없는 점, 범위 밖이거나 유한하지 않은
+    // 값, 두 끝이 network의 서로 다른 점이 아닌 segment), 할당 실패.
+    Result<void> AddNetwork(const TerrainSplineNetwork& network) noexcept;
+
     // 연 뒤로 달라진 것을 World에 쓰고, 무엇인가 바꿨는지 준다. 만들기와 지우기는 sink의 구조
     // 함수로, 값은 EditObjects(출처 Tool)로 하므로 에디터 sink와 열린 Transaction이면 모두
     // 기록된다. 끝나면 PointAt과 SegmentAt이 새 객체를 준다. 두 번 쓰지 않는다: 다시 고치려면 다시
@@ -138,9 +159,6 @@ private:
     Result<void> RemoveSegment(uint32 segment, bool deletesLooseEnds, uint32 keptPoint) noexcept;
 
     Result<void> RemovePoint(uint32 point) noexcept;
-
-    // point에 이어진 segment 하나다(목록의 첫째). 없으면 NoIndex다.
-    uint32 FirstSegment(uint32 point) const noexcept;
 
     World* world_;
     ObjectHandle terrain_;

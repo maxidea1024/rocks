@@ -90,6 +90,12 @@ struct TerrainEditorUserSettings {
 
     // 지형에 칠하지 않은 layer도 목록에 보인다.
     ROCKS_PROPERTY(UserConfig) bool showsUnusedLayers = true;
+
+    // Splines 도구가 잇거나 복제한 점을 이웃을 따라 돌린다.
+    ROCKS_PROPERTY(UserConfig) bool splineAutoRotates = true;
+
+    // Splines 도구의 자동 회전이 늘 앞쪽을 따른다.
+    ROCKS_PROPERTY(UserConfig) bool splineRotatesForward = false;
 };
 
 } // namespace rocks

@@ -1,7 +1,8 @@
 // 지형 편집 모드의 켜고 끄기, 도구와 대상(Docs/Design/Terrain 7.9.4절). 입력은
 // TerrainEditModeInput.cpp, 붓은 TerrainEditModeBrush.cpp, 경사로는 TerrainEditModeRamp.cpp,
-// Mirror는 TerrainEditModeMirror.cpp, 영역 복사는 TerrainEditModeRegion.cpp, 새 지형과 파일 읽기는
-// TerrainEditModeNew.cpp, Import/Export는 TerrainEditModeTransfer.cpp다.
+// Mirror는 TerrainEditModeMirror.cpp, 영역 복사는 TerrainEditModeRegion.cpp, spline은
+// TerrainEditModeSpline.cpp, 새 지형과 파일 읽기는 TerrainEditModeNew.cpp, Import/Export는
+// TerrainEditModeTransfer.cpp다.
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -13,6 +14,8 @@
 #include "../Layers/TerrainPaintLayerEditing.h"
 #include "../TerrainEditorLog.h"
 #include "../Panel/TerrainEditorPanel.h"
+#include "../Tools/Spline/TerrainSplineDrag.h"
+#include "../Tools/Spline/TerrainSplineEditing.h"
 #include "../Tools/TerrainRegionStep.h"
 #include "TerrainEditCommands.h"
 #include "TerrainEditDialogPrompter.h"
@@ -194,6 +197,10 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     importGizmo_ = Move(importGizmo.Value());
+    if (auto made = MakeSplines(stored.splines); !made) {
+        return made;
+    }
+
     if (auto made = MakePaintLayers(services); !made) {
         return made;
     }
@@ -242,7 +249,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     ResetDistantRegion();
     ChangeTool(kind_);
     // 켤 때는 보내지 않는다. Inspector는 레벨 선택인 지형 Actor를 보인다.
-    NoteSelectedComponents();
+    NotePicked();
     if (TerrainEditorWorldService::FollowsViewMode(world)) {
         view_.Enter();
     }
@@ -325,6 +332,10 @@ void TerrainEditMode::Stop() noexcept {
     service_.BrushImages().SetOnDropped({});
     service_.BrushImages().Clear();
     service_.HoleMasks().SetOnDropped({});
+    if (splineDrag_) {
+        LeaveSplines();
+    }
+
     if (target_) {
         target_->ReleaseEditLayers(keptEditLayers_);
         ClearBrush();
@@ -367,6 +378,8 @@ void TerrainEditMode::Stop() noexcept {
     layers_.Reset();
     editLayerList_.Reset();
     editLayers_.Reset();
+    splineDrag_.Reset();
+    splines_.Reset();
     importGizmo_.Reset();
     region_.Reset();
     mirror_.Reset();
@@ -397,6 +410,7 @@ void TerrainEditMode::Stop() noexcept {
     noted_.Clear();
     notedTerrain_ = Guid{};
     isInspecting_ = false;
+    stopsSplineDrag_ = false;
     brushKeys_.Clear();
     brushComponents_.Clear();
     isStale_ = false;
@@ -471,6 +485,7 @@ TerrainTool* TerrainEditMode::ActiveTool() noexcept {
     case TerrainToolKind::New:
     case TerrainToolKind::ImportExport:
     case TerrainToolKind::Resize:
+    case TerrainToolKind::Splines:
     case TerrainToolKind::Sculpt:
     case TerrainToolKind::Erase:
     case TerrainToolKind::Smooth:
@@ -533,8 +548,21 @@ void TerrainEditMode::ChangeTool(TerrainToolKind kind) noexcept {
     region_->End();
     EndTransfer();
     regionFile_.Forget();
+    const bool wasSplines = kind_ == TerrainToolKind::Splines;
+    if (wasSplines) {
+        LeaveSplines();
+    }
+
     kind_ = kind;
     remembered_[static_cast<usize>(ToolMode())] = kind;
+    if (kind == TerrainToolKind::Splines) {
+        EnterSplines();
+    }
+
+    if (wasSplines != (kind == TerrainToolKind::Splines)) {
+        ResetPicked(); // Inspector가 보이는 것의 종류가 바뀌었다
+    }
+
     if (const Optional<TerrainToolTargetType> type = TerrainTargetTypeOf(kind); type) {
         layerTarget_ = *type;
     }
@@ -588,7 +616,8 @@ Optional<TerrainToolPreferences::Values> TerrainEditMode::ReadValues() const noe
         .alphamapType = value.alphamapType,
         .applyWithoutMovingSculpt = value.applyWithoutMovingSculpt,
         .applyWithoutMovingPaint = value.applyWithoutMovingPaint,
-        .showsUnusedLayers = value.showsUnusedLayers};
+        .showsUnusedLayers = value.showsUnusedLayers,
+        .splines = SplineOptions()};
 }
 
 TerrainEditBlock TerrainEditMode::ModeBlock() const noexcept {
@@ -628,6 +657,10 @@ TerrainEditBlock TerrainEditMode::Block() const noexcept {
 
     if (!target_->HasOwner()) {
         return TerrainEditBlock::NoOwner;
+    }
+
+    if (kind_ == TerrainToolKind::Splines) {
+        return TerrainSplineLayerBlock(*target_);
     }
 
     if (!UsesBrush()) {
@@ -674,7 +707,7 @@ bool TerrainEditMode::SetTerrain(const Guid& terrainGuid) noexcept {
     FinishPress();
     ClearBrush();
     ChangeTarget(terrainGuid);
-    ShowSelectedComponents(false);
+    ShowPicked(false);
     RefreshBrush();
     modes_.RequestUpdate();
     return true;
@@ -737,48 +770,54 @@ void TerrainEditMode::ClearComponentSelection() noexcept {
                      ErrorCodeName(cleared.Error()));
     }
 
-    ShowSelectedComponents(false);
+    ShowPicked(false);
     // 기록이 없던 실패에도 패널이 지금 수를 보인다.
     modes_.RequestUpdate();
 }
 
-bool TerrainEditMode::ReadSelectedComponents(Array<ObjectHandle>& out) const noexcept {
+bool TerrainEditMode::ReadPicked(Array<ObjectHandle>& out) const noexcept {
     out.Clear();
     const TerrainSelection* selection = target_->Selection();
-    if (selection == nullptr) {
+    const bool isSplines = kind_ == TerrainToolKind::Splines;
+    if (!isSplines && selection == nullptr) {
         return true;
     }
 
-    auto read = selection->SelectedComponents(out);
+    auto read =
+        isSplines ? splines_->Selection().CollectObjects(out) : selection->SelectedComponents(out);
     if (!read) {
         Log::Warning(LogTerrainEditor,
-                     "The selected terrain components could not be shown in the Inspector: {Error}",
+                     "The selected parts of the terrain could not be shown in the Inspector: "
+                     "{Error}",
                      ErrorCodeName(read.Error()));
     }
 
     return read.IsOk();
 }
 
-void TerrainEditMode::NoteSelectedComponents() noexcept {
+void TerrainEditMode::NotePicked() noexcept {
     // 읽지 못하면 빈 목록이다. 다음에 바뀐 것으로 보고 보낸다.
-    (void)ReadSelectedComponents(noted_);
+    (void)ReadPicked(noted_);
     notedTerrain_ = target_->TerrainGuid();
 }
 
-void TerrainEditMode::ShowSelectedComponents(bool isPicked) noexcept {
+void TerrainEditMode::ResetPicked() noexcept {
+    NotePicked();
+    if (isInspecting_) {
+        isInspecting_ = false;
+        services_->levels->RequestInspect({});
+    }
+}
+
+void TerrainEditMode::ShowPicked(bool isPicked) noexcept {
     // 다른 지형으로 옮긴 것은 고른 것이 아니다. 앞 지형의 것을 거두기만 한다.
     if (!isPicked && !(notedTerrain_ == target_->TerrainGuid())) {
-        NoteSelectedComponents();
-        if (isInspecting_) {
-            isInspecting_ = false;
-            services_->levels->RequestInspect({});
-        }
-
+        ResetPicked();
         return;
     }
 
     Array<ObjectHandle> selected(TerrainAllocator());
-    if (!ReadSelectedComponents(selected)) {
+    if (!ReadPicked(selected)) {
         return;
     }
 
@@ -869,6 +908,7 @@ void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
         region_->End();
         EndTransfer();
         regionFile_.Forget();
+        ForgetOtherSplines(terrainGuid);
     }
 
     target_->SetTerrain(terrainGuid);
@@ -882,6 +922,10 @@ void TerrainEditMode::ChangeTarget(const Guid& terrainGuid) noexcept {
 
         if (kind_ == TerrainToolKind::Resize) {
             PlaceResize();
+        }
+
+        if (kind_ == TerrainToolKind::Splines) {
+            ShowSplines();
         }
 
         // 칠 layer가 다른 지형이면 여는 파일도 다르다.
@@ -943,6 +987,8 @@ void TerrainEditMode::OnTransactionEvent(const editor::TransactionEvent& event) 
     if (event.kind == editor::TransactionEventKind::UndoApplied ||
         event.kind == editor::TransactionEventKind::RedoApplied) {
         transferNotice_ = {};
+        // 끌던 사본이 낡았다. 놓아도 쓸 수 없다.
+        stopsSplineDrag_ = IsDraggingSpline();
     }
 
     OnHistoryEvent(event.kind);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Tools/Spline/TerrainSplineJoinAnswer.h"
 #include "TerrainEditBlock.h"
 
 #include <Base/Guid.h>
@@ -62,6 +63,13 @@ public:
     virtual bool AskEditLayerPlace(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                                    Span<const TerrainEditLayerEntry> layers, const Guid& layer,
                                    Delegate<void(const Guid&)>&& placed) noexcept = 0;
+
+    // spline 점을 지우며 두 이웃을 이을지 묻는다(8.12.5절). 창이 닫히면 answered를 한 번 부른다:
+    // 예면 잇고, 아니오면 지우기만 하고, 취소하면 점을 남긴다. 창을 열지 못하면 거짓이고 answered를
+    // 부르지 않는다.
+    virtual bool
+    AskJoinSplineNeighbors(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                           Delegate<void(TerrainSplineJoinAnswer)>&& answered) noexcept = 0;
 
     // 명령을 하지 못한 까닭 message를 보인다(8.11.3절).
     virtual void ShowRefusal(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,

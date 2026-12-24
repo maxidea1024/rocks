@@ -268,3 +268,10 @@
   - 목록에 거듭 든 객체는 첫째만 쓴다. 있던 segment와 목록을 쓰기 시작한 뒤의 실패는 만든 객체를 없애지 않는다.
   - 이미 낡은 변조 텍스처의 알림도 갱신을 다시 요청한다(앞의 갱신이 실패했을 수 있다).
   - 시험 `Terrain_SplineEdit{IgnoresRepeats,KeepsUnlistedPoint,DropsGoneObjects}`, `TerrainEditor_SplineEdit{UndoesEach,CancelsFailedWrite}`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 204(2026-12-24): TN10a4 구현 — Splines 도구(8.12.5절).
+  - Manage 탭의 Splines 도구: 고르기, 점 더하기, 잇기, 나누기, 키, 지우기와 물음, gizmo로 옮기기와 돌리기, Alt 복제, 접선 손잡이. 고른 것은 레벨 undo에 남고 Inspector에 보인다.
+  - 끄는 동안은 화면의 spline만 바꾸고 놓을 때 한 번 쓴다(`TerrainSplinesComponent::PreviewForTool`). Inspector의 값과 지형은 놓을 때 바뀐다.
+  - 바탕: gizmo 방식을 모드가 빌리는 길(RocksStrata 51장 개정 11), 보이는 선의 면과 그림(Renderer 39.5절 개정 658), sprite `S_TerrainSplinePoint`.
+  - UE와 다른 것: Shift로 빈 곳을 누르면 고른 것을 그대로 둔다. 한 번에 한 지형의 것만 고른다. 도구를 떠나면 gizmo 방식을 되돌린다. 이을 수 없으면 묻지 않는다.
+  - 앞뒤로 옮기는 "차례"는 단추가 있는 TN10a5에서 한다.
+  - 시험 `TerrainSplineMode_*`, `TerrainSplineDrag_*`, `Terrain_SplinesComponentPreviewsForTool`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

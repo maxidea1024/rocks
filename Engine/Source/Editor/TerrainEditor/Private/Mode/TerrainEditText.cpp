@@ -209,6 +209,12 @@ constexpr TextLiteral ImportExportToolTipText =
 constexpr TextLiteral ResizeToolNameText = Loc("TerrainEditor.Tool.Resize", "Resize");
 constexpr TextLiteral ResizeToolTipText =
     Loc("TerrainEditor.Tool.Resize.Description", "Change the component size of the terrain.");
+constexpr TextLiteral SplinesToolNameText = Loc("TerrainEditor.Tool.Splines", "Splines");
+constexpr TextLiteral SplinesToolTipText =
+    Loc("TerrainEditor.Tool.Splines.Description",
+        "Create a Terrain Spline to carve your terrain, modify blendmasks and deform meshes into "
+        "roads and other linear features. The settings of the selected points and segments are in "
+        "the Inspector.");
 constexpr TextLiteral SculptToolNameText = Loc("TerrainEditor.Tool.Sculpt", "Sculpt");
 constexpr TextLiteral SculptToolTipText =
     Loc("TerrainEditor.Tool.Sculpt.Description",
@@ -555,6 +561,8 @@ Text TerrainToolName(TerrainToolKind kind) noexcept {
         return Text(DeleteToolNameText);
     case TerrainToolKind::Resize:
         return Text(ResizeToolNameText);
+    case TerrainToolKind::Splines:
+        return Text(SplinesToolNameText);
     case TerrainToolKind::Sculpt:
         return Text(SculptToolNameText);
     case TerrainToolKind::Erase:
@@ -608,6 +616,8 @@ Text TerrainToolDescription(TerrainToolKind kind) noexcept {
         return Text(DeleteToolTipText);
     case TerrainToolKind::Resize:
         return Text(ResizeToolTipText);
+    case TerrainToolKind::Splines:
+        return Text(SplinesToolTipText);
     case TerrainToolKind::Sculpt:
         return Text(SculptToolTipText);
     case TerrainToolKind::Erase:

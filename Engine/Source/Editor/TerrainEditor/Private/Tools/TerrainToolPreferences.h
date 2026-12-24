@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "Spline/TerrainSplineOptions.h"
 #include "TerrainLayerInfoFolder.h"
 
 #include <Base/Types.h>
@@ -72,6 +73,7 @@ public:
         bool applyWithoutMovingPaint = true;
         // 칠하지 않은 layer도 목록에 보인다.
         bool showsUnusedLayers = true;
+        TerrainSplineOptions splines{};
 
         friend bool operator==(const Values&, const Values&) noexcept = default;
     };

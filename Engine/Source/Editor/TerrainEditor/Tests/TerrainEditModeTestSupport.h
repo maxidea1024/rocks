@@ -91,12 +91,22 @@ struct EditLayerQuestion {
     bool opensPlace = true;
 };
 
+// spline 점을 지우며 두 이웃을 이을지 물은 것이다. answered를 부르면 사용자가 답한 것이다. opens가
+// 거짓이면 창을 열지 못한 것처럼 답한다.
+struct SplineJoinQuestion {
+    int32 count = 0;
+    bool opens = true;
+    Delegate<void(TerrainSplineJoinAnswer)> answered;
+};
+
 // 창 대신 부른 까닭과 물음을 적는다.
 class CountingPrompter final : public TerrainEditPrompter {
 public:
     CountingPrompter(Array<TerrainEditBlock>& blocks, ImportSizeQuestion& question,
-                     LayerQuestion& layers, EditLayerQuestion& editLayers) noexcept
-        : blocks_(blocks), question_(question), layers_(layers), editLayers_(editLayers) {
+                     LayerQuestion& layers, EditLayerQuestion& editLayers,
+                     SplineJoinQuestion& splines) noexcept
+        : blocks_(blocks), question_(question), layers_(layers), editLayers_(editLayers),
+          splines_(splines) {
     }
 
     void ShowBlocked(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
@@ -160,6 +170,19 @@ public:
         return editLayers_.opensPlace;
     }
 
+    bool
+    AskJoinSplineNeighbors(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                           Delegate<void(TerrainSplineJoinAnswer)>&& answered) noexcept override {
+        (void)from;
+        (void)shaper;
+        ++splines_.count;
+        if (splines_.opens) {
+            splines_.answered = Move(answered);
+        }
+
+        return splines_.opens;
+    }
+
     void ShowRefusal(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                      Text&& message) noexcept override {
         (void)from;
@@ -194,6 +217,7 @@ private:
     ImportSizeQuestion& question_;
     LayerQuestion& layers_;
     EditLayerQuestion& editLayers_;
+    SplineJoinQuestion& splines_;
 };
 
 // 시험이 쓰는 클립보드다. 진짜 클립보드는 건드리지 않는다. 비어 있으면 글자가 없는 것이다.
@@ -341,8 +365,8 @@ struct ModeScene {
         const auto make =
             [this](Allocator& allocator) noexcept -> Result<UniquePtr<editor::EditorMode>> {
             using Made = Result<UniquePtr<editor::EditorMode>>;
-            auto prompter = UniquePtr<CountingPrompter>::TryMake(allocator, blocks, question,
-                                                                 layerQuestion, editLayerQuestion);
+            auto prompter = UniquePtr<CountingPrompter>::TryMake(
+                allocator, blocks, question, layerQuestion, editLayerQuestion, splineQuestion);
             if (!prompter) {
                 return Made::Failure(prompter.Error());
             }
@@ -455,6 +479,7 @@ struct ModeScene {
     ImportSizeQuestion question;
     LayerQuestion layerQuestion;
     EditLayerQuestion editLayerQuestion;
+    SplineJoinQuestion splineQuestion;
     EditorModeToken modeToken;
 };
 
