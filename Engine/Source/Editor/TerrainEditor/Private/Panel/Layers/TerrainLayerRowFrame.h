@@ -95,6 +95,8 @@ private:
     // 이 줄에서 누른 단추다.
     Optional<input::MouseButton> pressed_;
     Optional<bool> dropsBelow_;
+    // 위에 있는 끌기를 받겠다고 했는지다.
+    bool acceptsDrag_ = false;
     uint32 hoverCount_ = 0;
 };
 

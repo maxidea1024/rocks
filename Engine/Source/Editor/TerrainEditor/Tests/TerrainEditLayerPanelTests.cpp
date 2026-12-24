@@ -109,6 +109,14 @@ struct EditLayerPanelScene : LayerRowsScene {
         return *entry;
     }
 
+    // cell에 올리면 보이는 툴팁이 text인지다.
+    static bool Tips(ui::Element& cell, StringView text) noexcept {
+        auto tip = cell.MakeToolTip();
+        usize skip = 0;
+        const auto* label = tip ? FindPart<ui::TextLabel>(tip.Value().Get(), skip) : nullptr;
+        return label != nullptr && label->GetText() == text;
+    }
+
     // notice 상자가 text를 보이는지다. text가 비면 접혀 있어야 한다.
     bool Notices(EditLayerNotice notice, StringView text) noexcept {
         auto* box = Part<ui::NoticeBox>(list, static_cast<usize>(notice));
@@ -248,10 +256,16 @@ TEST(TerrainEditLayerPanel_TogglesState) {
     CHECK(!row->EyeButton()->IsEnabled() && !row->DeleteButton()->IsEnabled());
     CHECK(!row->AlphaCell()->IsEnabled() && row->NameText()->IsReadOnly());
     CHECK(row->LockButton()->IsEnabled() && row->InspectButton()->IsEnabled());
+    CHECK(scene.Tips(*row->NameText(), "Cannot rename a locked edit layer"));
+    // 숫자 칸에 올려도 값이 아니라 까닭이다.
+    CHECK(!row->AlphaBox()->IsEnabled());
+    CHECK(scene.Tips(*row->AlphaBox(), "Cannot change the alpha of a locked edit layer"));
     PressElement(*row->LockButton());
     REQUIRE(scene.Show());
     CHECK(!scene.Entry(*row).isLocked && row->EyeButton()->IsEnabled());
     CHECK(row->AlphaCell()->IsEnabled() && !row->NameText()->IsReadOnly());
+    CHECK(scene.Tips(*row->NameText(), "Rename the edit layer"));
+    CHECK(scene.Tips(*row->AlphaBox(), "Set the edit layer's alpha"));
     CHECK(scene.HasNoLogs());
 }
 
@@ -361,7 +375,12 @@ TEST(TerrainEditLayerPanel_EditsAlpha) {
     REQUIRE(scene.Level().Undo() && scene.Show());
     CHECK(alpha.Value() == Optional<double>(0.5));
 
-    // 끄는 도중 화면이 새로 지어져 칸이 사라지면 끌기를 끝낸다.
+    // 그대로 확정하면 명령이 아니다.
+    const usize committed = scene.Undos();
+    REQUIRE(TypeNumber(alpha, "0.5") && scene.Show());
+    CHECK(scene.Undos() == committed);
+
+    // 끄는 도중 모드가 끝나면 그 값으로 끝낸다. 늦게 온 놓기는 아무 일도 아니다.
     (void)alpha.Spin()->OnPointerEvent(
         {.type = ui::PointerEventType::Down, .position = {0.0f, 4.0f}});
     (void)alpha.Spin()->OnPointerEvent(
@@ -372,6 +391,34 @@ TEST(TerrainEditLayerPanel_EditsAlpha) {
     (void)alpha.Spin()->OnPointerEvent(
         {.type = ui::PointerEventType::Up, .position = {EditPanelDragStep, 4.0f}});
     CHECK(scene.HasNoLogs());
+}
+
+// 알파를 끄는 도중 도구가 바뀌면 줄이 새로 지어진다. 끌기는 그 값에서 끝나고, 새 줄의 칸은 바로
+// 쓸 수 있다.
+TEST(TerrainEditLayerPanel_ToolChangeEndsAlphaDrag) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditLayerPanelScene scene(env);
+    REQUIRE(scene.StartPanel(env));
+    const usize undo = scene.Undos();
+    {
+        ui::SpinBox& spin = *scene.Row("Layer")->AlphaBox()->Spin();
+        (void)spin.OnPointerEvent({.type = ui::PointerEventType::Down, .position = {0.0f, 4.0f}});
+        for (int32 step = 1; step <= EditPanelDragSteps; ++step) {
+            (void)spin.OnPointerEvent(
+                {.type = ui::PointerEventType::Move,
+                 .position = {-EditPanelDragStep * static_cast<float>(step), 4.0f}});
+        }
+    }
+
+    REQUIRE(scene.Edit().IsDraggingAlpha());
+    REQUIRE(scene.Mode()->SetToolMode(TerrainToolMode::Sculpt));
+    CHECK(!scene.Level().IsOpen() && scene.Undos() == undo + 1);
+    REQUIRE(scene.Update() && scene.ShowRows());
+    const SharedPtr<TerrainEditLayerRow> row = scene.Row("Layer");
+    REQUIRE(row && TypeNumber(*row->AlphaBox(), "0.5") && scene.Show());
+    CHECK(scene.Entry(*row).alpha == Optional<float>(0.5f));
+    CHECK(scene.Undos() == undo + 2 && scene.HasNoLogs());
 }
 
 // 메뉴는 고르지 않은 줄에도 그 줄의 일을 하고, 고른 layer는 그대로다.

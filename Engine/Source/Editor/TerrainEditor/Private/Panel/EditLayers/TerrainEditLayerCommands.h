@@ -77,6 +77,8 @@ public:
     // 그대로 두어 보이던 툴팁이 닫히지 않는다.
     Result<void> SyncAction(ui::Element& cell, Text& shown, TerrainEditLayerAction action,
                             const Guid& layer) noexcept;
+    // cell의 툴팁만 SyncAction처럼 맞춘다.
+    Result<void> SyncToolTip(ui::Element& cell, Text& shown, Text&& toolTip) noexcept;
     // 종류의 그림과 설명이다. 읽지 못하면 기본 그림과 빈 글이다.
     ui::VectorImageKey KindIcon(TypeId kind) noexcept;
     Text KindHelp(TypeId kind) const noexcept;

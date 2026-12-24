@@ -124,6 +124,7 @@ UE의 Paint 도구는 칠 layer가 없으면 대상이 Invalid다. Rocks의 대�
 
 - 줄을 누르면 그 layer를 고른다. 고른 줄의 표시는 Target Layers의 줄과 같다. 두 번 눌러 Splines 도구로 가는 것은 TN10이다.
 - 줄은 layer의 GUID로 다시 쓴다. 값만 바뀐 때 새로 만들지 않는다(고치던 이름과 끌던 알파가 사라지지 않는다).
+- 이름과 알파 숫자 칸의 툴팁은 할 수 없을 때 까닭, 할 수 있을 때 무엇을 하는 칸인지다.
 - 이름을 고치는 동안이나 알파를 끄는 동안 목록이 다시 읽혀도 그 칸은 덮지 않는다.
 - 보기 단추는 `EditorLevelSession::RequestInspect`다. UE는 지형 패널 안에 따로 보인다. Rocks는 있는 Inspector를 쓴다. layer를 지우면 Inspector가 스스로 비운다.
 
@@ -173,11 +174,15 @@ UE의 Paint 도구는 칠 layer가 없으면 대상이 Invalid다. Rocks의 대�
 
 spline처럼 자기 layer가 있어야 하는 도구가 부른다(TN10, TN15).
 
-- `TerrainEditMode::FindOrCreateEditLayer(name, kind, from, done)`(UE `GetOrCreateEditLayer`). 이름이 같은 layer가 있으면 그것이다. 없으면 만들고, 설정 `showDialogForAutomaticLayerCreation`이 켜져 있으면 넣을 자리를 묻는 창을 연다. `done`은 layer의 GUID를 받는다. 창이 닫힌 뒤에 온다.
-- 이름이 같은데 종류가 다르면 만들지 않고 까닭을 알린다. UE는 종류를 보지 않는다. 그러면 spline 도구가 표준 layer에 쓴다.
+- `TerrainEditMode::FindOrCreateEditLayer(name, kind, from, done)`(UE `GetOrCreateEditLayer`). 이름이 같은 layer가 있으면 그것이다. 없으면 만들고, 설정 `showDialogForAutomaticLayerCreation`이 켜져 있으면 넣을 자리를 묻는 창을 연다. `done`은 layer의 GUID를 받는다. 쓸 수 없거나 만들지 못했으면 null이다. 창을 열었으면 닫힌 뒤, 아니면 함수 안에서 온다.
+- `done`은 한 번 온다. 창이 열린 동안 모드가 끝나면 오지 않는다(layer는 남는다. undo로 지운다). 창이 열린 동안 다시 부르면 앞의 물음은 자리를 바꾸지 않은 것으로 끝난다. 그동안 layer가 없어졌으면(undo) null이다.
+- 이름이 같은데 종류가 다르면 만들지 않고 까닭을 창으로 알린다(`ShowRefusal`). 만들지 못했을 때도 그렇다. UE는 종류를 보지 않는다. 그러면 spline 도구가 표준 layer에 쓴다.
 - 창의 제목은 "Insert New Terrain Edit Layer", 글은 `Drag/drop the "{Layer}" layer in the list to choose where in the edit layer stack it should be inserted.`, 목록과 "Complete" 단추 하나다. 새 layer의 줄만 끌 수 있고 나머지는 흐리다. 창을 닫는 단추와 Esc는 Complete와 같다: layer는 이미 있다.
+- 목록은 위 layer부터다. 손잡이는 끌 수 있는 줄에 포인터를 올렸을 때 보인다. 다른 줄에 놓으면 그 줄의 자리로 간다(8.11.3절의 끌기와 같다). 목록의 높이는 125까지고 넘으면 스크롤한다. 끄는 동안에도 휠로 스크롤한다.
+- 창은 창 안의 차례만 바꾼다. layer는 닫을 때 한 번 옮긴다(UE도 창이 닫힌 뒤 한 번 옮긴다).
+- 창을 열지 못하면 로그를 남기고 맨 위에 둔다. `TerrainEditPrompter::AskEditLayerPlace`가 거짓을 준다.
 - 만들기와 옮기기는 undo 둘이다(UE. 창이 열린 동안 Transaction을 열어 두지 않는다).
-- 고르는 것은 부르는 쪽이 정한다.
+- 도구가 쓸 layer로 고르는 것은 부르는 쪽이 정한다. 이 함수는 고른 layer를 바꾸지 않는다.
 
 #### 8.11.5 시험
 
@@ -185,4 +190,4 @@ spline처럼 자기 layer가 있어야 하는 도구가 부른다(TN10, TN15).
 | --- | --- |
 | TN9a | 명령마다 결과, undo 수와 이름, undo와 redo, 고른 layer. 까닭 전부(5.5절 테이블의 행마다)와 할 수 있을 때의 글. 이름: 같은 이름, 대소문자만, 빈 글, 쓸 수 없는 글자. 알파: 끌기 하나가 undo 하나, 그대로면 undo 없음, 범위 밖과 NaN, 끄는 중 도구 바꾸기와 모드 끝내기와 다른 명령, 잠긴 layer. 대상 테이블의 도구 23개. 고른 layer에 Sculpt와 Paint가 쓰이는지. Tryout과 주인 없는 지형 |
 | TN9b | 묶음이 보이는 도구, 헤더의 수와 더하기, 줄의 차례와 칸, 눈과 잠금과 이름과 알파와 보기와 지우기를 실제 입력으로, 메뉴 항목과 꺼짐, 묻는 창에서 아니오, 끌기(위, 아래, 잠긴 줄, 다른 지형, 고치지 않는 도구), 안내 상자. `ClassPickerDialog`: 후보, 검색, 거르기, 키보드, 취소 |
-| TN9c | 있는 이름, 다른 종류, 설정 끔, 창에서 옮기기, 그대로 Complete, 창이 열린 동안 모드가 끝남 |
+| TN9c | 있는 이름, 다른 종류, 만들지 못함, 설정 끔, 창에서 옮기기, 그대로 Complete, 창이 열린 동안 모드가 끝남, 다시 부름, layer가 없어짐. 창: 줄과 차례, 실제 포인터로 끌기, Esc |

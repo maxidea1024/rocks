@@ -2,6 +2,8 @@
 
 #include "TerrainEditBlock.h"
 
+#include <Base/Guid.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
@@ -20,6 +22,7 @@ class TextShaper;
 
 class TypeRegistry;
 struct TerrainAutoFillOptions;
+struct TerrainEditLayerEntry;
 
 // 도구를 쓰지 못한 까닭을 창으로 알리고, 하기 전에 묻는다(Docs/Design/Terrain 7.9.4절). 편집기는
 // TerrainEditDialogPrompter를, 시험은 부른 수를 세는 것을 쓴다.
@@ -52,6 +55,13 @@ public:
     virtual void AskEditLayerKind(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                                   TypeRegistry& types,
                                   Delegate<void(TypeId)>&& accept) noexcept = 0;
+
+    // 도구가 만든 edit layer를 layers(위 layer부터)의 어디에 둘지 고르게 한다(8.11.4절). 창이
+    // 닫히면 placed를 한 번 부른다: layer를 그 layer의 자리로 옮긴다(그대로면 null). 창을 열지
+    // 못하면 거짓이고 placed를 부르지 않는다. layers는 여는 동안만 읽는다.
+    virtual bool AskEditLayerPlace(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                                   Span<const TerrainEditLayerEntry> layers, const Guid& layer,
+                                   Delegate<void(const Guid&)>&& placed) noexcept = 0;
 
     // 명령을 하지 못한 까닭 message를 보인다(8.11.3절).
     virtual void ShowRefusal(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,

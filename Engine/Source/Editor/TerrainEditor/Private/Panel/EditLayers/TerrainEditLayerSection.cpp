@@ -107,6 +107,8 @@ editor::InspectorRowFactory TerrainEditLayerSection::MakeFactory(
 
 Result<void> TerrainEditLayerSection::AddRows(editor::InspectorLayoutBuilder& layout,
                                               StringView category) noexcept {
+    // 줄을 새로 지으면 끌던 알파 칸은 사라지고, 놓는 알림이 오지 않는다.
+    commands_->EndAlpha();
     commands_->SetRowUi(layout.RowUi());
     ReadLayers();
     editor::InspectorCustomRow header;

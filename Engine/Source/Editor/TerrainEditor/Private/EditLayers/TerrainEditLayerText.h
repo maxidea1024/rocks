@@ -34,6 +34,9 @@ Text TerrainEditLayerRefusalText(TerrainEditLayerAction action, TerrainEditLayer
 // 하나만 둘 수 있는 종류의 layer가 이미 count개 있다.
 Text TerrainEditLayerKindExistsText(Text&& kind, usize count) noexcept;
 
+// 도구가 쓸 이름의 layer가 이미 있지만 종류가 다르다. wanted는 도구가 쓰는 종류의 이름이다.
+Text TerrainEditLayerOtherKindText(const TerrainEditLayerEntry& layer, const Text& wanted) noexcept;
+
 // 이름으로 쓸 수 없는 까닭이다.
 Text TerrainEditLayerNameEmptyText() noexcept;
 Text TerrainEditLayerNameInvalidText() noexcept;

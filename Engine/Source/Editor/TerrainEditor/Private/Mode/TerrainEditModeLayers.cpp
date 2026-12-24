@@ -1,19 +1,31 @@
-// 지형 편집 모드의 edit layer(Docs/Design/Terrain 8.11.2절): 고른 layer, 목록의 명령.
+// 지형 편집 모드의 edit layer(Docs/Design/Terrain 8.11.2절, 8.11.4절): 고른 layer, 목록의 명령,
+// 도구가 쓸 layer를 찾거나 만들기.
 #include "TerrainEditMode.h"
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../EditLayers/TerrainEditLayerEditing.h"
 #include "../EditLayers/TerrainEditLayerList.h"
+#include "../EditLayers/TerrainEditLayerText.h"
+#include "../TerrainEditorLog.h"
 #include "../Tools/TerrainToolTable.h"
 
 #include <Core/Containers/Span.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
 #include <Core/Move.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
+#include <Object/EditorDisplayText.h>
 
 namespace rocks {
+
+// 자리를 묻는 동안의 layer와 기다리는 쪽이다. 놓으면 답을 듣지 않는다.
+struct TerrainEditMode::PlaceQuestion {
+    Guid layer{};
+    EditLayerCallback done;
+};
 
 Guid TerrainEditMode::EditLayer() const noexcept {
     return target_->EditLayer();
@@ -68,6 +80,102 @@ void TerrainEditMode::InspectEditLayer(const Guid& layer) noexcept {
         isInspecting_ = true;
         services_->levels->RequestInspect(Span<const ObjectHandle>(&entry->object, 1));
     }
+}
+
+// --- 도구가 쓰는 layer
+
+void TerrainEditMode::FindOrCreateEditLayer(Name name, TypeId kind, const ui::Element& from,
+                                            EditLayerCallback&& done) noexcept {
+    // 앞에 물은 것이 남아 있으면 그대로 둔 것으로 끝낸다.
+    AnswerEditLayerPlace(Guid{});
+    TerrainEditLayerList now(*target_);
+    // 읽지 못한 까닭은 로그에 있다.
+    const bool isRead = now.Refresh(LayerTargetType()).IsOk();
+    for (const TerrainEditLayerEntry& entry : now.Entries()) {
+        if (!(entry.name == name)) {
+            continue;
+        }
+
+        World& world = target_->GetWorld();
+        auto type = world.Objects().AcquireType(world.Access(), entry.object);
+        const bool isUsable = type && type.Value().IsA(kind);
+        if (!isUsable) {
+            auto wanted = Types().Acquire(kind);
+            auto wantedName = wanted ? TypeDisplayName(wanted.Value().Schema())
+                                     : Result<Text>::Failure(wanted.Error());
+            const Text wantedText = wantedName ? Move(wantedName.Value()) : Text();
+            prompter_->ShowRefusal(from, services_->shaper,
+                                   TerrainEditLayerOtherKindText(entry, wantedText));
+        }
+
+        done.ExecuteIfBound(isUsable ? entry.layer : Guid{});
+        return;
+    }
+
+    const Guid made = isRead ? editLayers_->CreateNamed(kind, name) : Guid{};
+    if (made == Guid{}) {
+        const Optional<TerrainEditNotice>& notice = editLayers_->Notice();
+        Text message = isRead && notice ? notice->message.Clone() : TerrainEditLayerFailedText();
+        editLayers_->ForgetNotice();
+        prompter_->ShowRefusal(from, services_->shaper, Move(message));
+        done.ExecuteIfBound(Guid{});
+        return;
+    }
+
+    if (editLayers_->Settings().showDialogForAutomaticLayerCreation) {
+        AskEditLayerPlace(made, from, Move(done));
+    } else {
+        done.ExecuteIfBound(made);
+    }
+}
+
+void TerrainEditMode::AskEditLayerPlace(const Guid& made, const ui::Element& from,
+                                        EditLayerCallback&& done) noexcept {
+    TerrainEditLayerList now(*target_);
+    const Result<void> read = now.Refresh(LayerTargetType());
+    auto question = read ? SharedPtr<PlaceQuestion>::TryMake(allocator_)
+                         : Result<SharedPtr<PlaceQuestion>>::Failure(read.Error());
+    if (!question) {
+        Log::Error(LogTerrainEditor,
+                   "The place of a new edit layer could not be asked; the layer stays on top: "
+                   "{Error}",
+                   ErrorCodeName(question.Error()));
+        done.ExecuteIfBound(made);
+        return;
+    }
+
+    placeQuestion_ = Move(question.Value());
+    placeQuestion_->layer = made;
+    placeQuestion_->done = Move(done);
+    const WeakPtr<PlaceQuestion> weak = placeQuestion_;
+    const auto placed = [this, weak](const Guid& target) noexcept {
+        // 모드가 끝났거나 다른 물음이 이었으면 이 답은 쓰지 않는다.
+        if (weak.Lock()) {
+            AnswerEditLayerPlace(target);
+        }
+    };
+    if (!prompter_->AskEditLayerPlace(from, services_->shaper, now.Entries(), made,
+                                      Delegate<void(const Guid&)>::CreateLambda(placed))) {
+        AnswerEditLayerPlace(Guid{});
+    }
+}
+
+void TerrainEditMode::AnswerEditLayerPlace(const Guid& target) noexcept {
+    // done이 다시 묻거나 모드를 끝낼 수 있다. 먼저 옮기고, 부른 뒤에는 이 객체를 쓰지 않는다.
+    const SharedPtr<PlaceQuestion> asked = Move(placeQuestion_);
+    placeQuestion_ = {};
+    if (!asked) {
+        return;
+    }
+
+    TerrainEditLayerList now(*target_);
+    const bool isHere = now.Refresh(LayerTargetType()) && now.Find(asked->layer) != nullptr;
+    if (isHere && !(target == Guid{})) {
+        // 옮기지 못한 까닭은 목록 아래에 남는다. layer는 만든 자리에 있다.
+        (void)editLayers_->Place(asked->layer, target);
+    }
+
+    asked->done.ExecuteIfBound(isHere ? asked->layer : Guid{});
 }
 
 TypeRegistry& TerrainEditMode::Types() const noexcept {

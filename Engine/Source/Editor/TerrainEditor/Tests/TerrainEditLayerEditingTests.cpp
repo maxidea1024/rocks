@@ -979,8 +979,8 @@ TEST(TerrainEditLayers_NothingWithoutOwner) {
 
     REQUIRE(scene.Settle() && scene.Mode()->SetTerrain(OpsTerrainGuid()));
     CHECK(scene.Selected() == Guid{});
-    scene.ChecksRefuse(OpsBase, TerrainEditBlockText(TerrainEditBlock::NoOwner));
-    scene.CommandsRefuse(OpsBase, TerrainEditBlockText(TerrainEditBlock::NoOwner));
+    scene.ChecksRefuse(OpsLayerGuid(OpsBase), TerrainEditBlockText(TerrainEditBlock::NoOwner));
+    scene.CommandsRefuse(OpsLayerGuid(OpsBase), TerrainEditBlockText(TerrainEditBlock::NoOwner));
     CHECK(scene.Undos() == 0);
     CHECK(scene.HasNoLogs());
 }

@@ -48,6 +48,10 @@ constexpr TextLiteral EditLayerMaxText =
     Loc("TerrainEditor.EditLayers.MaxReached",
         "Currently disabled as the max number of layers has been reached. This can be adjusted in "
         "the terrain settings : maxNumberOfLayers");
+constexpr TextLiteral EditLayerOtherKindText =
+    Loc("TerrainEditor.EditLayers.OtherKind",
+        "The edit layer '{Layer}' is of type {Type}, but this tool needs one of type {Wanted}. "
+        "Rename or delete it, then try again.");
 constexpr TextLiteral EditLayerKindOneText =
     Loc("TerrainEditor.EditLayers.KindExists",
         "Cannot create layer of type {Type} : {Count} layer of this type already exists and only 1 "
@@ -255,6 +259,13 @@ Text TerrainEditLayerRefusalText(TerrainEditLayerAction action, TerrainEditLayer
 Text TerrainEditLayerKindExistsText(Text&& kind, usize count) noexcept {
     return (count == 1 ? EditLayerKindOneText : EditLayerKindManyText)
         .Format({{"Type", kind}, {"Count", static_cast<uint64>(count)}});
+}
+
+Text TerrainEditLayerOtherKindText(const TerrainEditLayerEntry& layer,
+                                   const Text& wanted) noexcept {
+    return EditLayerOtherKindText.Format({{"Layer", Text::FromValue(layer.nameText.View())},
+                                          {"Type", layer.kindName},
+                                          {"Wanted", wanted}});
 }
 
 Text TerrainEditLayerNameEmptyText() noexcept {

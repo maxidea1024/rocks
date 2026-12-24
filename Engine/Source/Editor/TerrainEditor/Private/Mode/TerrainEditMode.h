@@ -196,6 +196,27 @@ public:
     TerrainEditLayerList& EditLayerList() noexcept {
         return *editLayerList_;
     }
+    // 찾거나 만든 edit layer다. 쓸 수 없으면 null이다.
+    using EditLayerCallback = Delegate<void(const Guid& layer)>;
+
+    // 자기 layer가 있어야 하는 도구가 쓸 edit layer를 찾거나 만든다(8.11.4절 — UE
+    // GetOrCreateEditLayer).
+    //
+    // - name은 비어 있지 않다. 이름이 name인 layer가 있으면 그것이다. 종류가 kind가 아니면 까닭을
+    // 창으로 알리고 null이다.
+    // - 없으면 맨 위에 만든다. 프로젝트 설정 showDialogForAutomaticLayerCreation이 켜져 있으면 넣을
+    //   자리를 from의 창 위에서 묻는다. 만들지 못하면 까닭을 창으로 알리고 null이다.
+    // - done은 한 번 부른다. 묻는 창이 열리면 닫힌 뒤, 아니면 이 함수 안이다. 창이 열린 동안 모드가
+    //   끝나면 부르지 않는다. 고른 edit layer는 바꾸지 않는다: 부르는 쪽이 정한다.
+    //
+    // 사용 예(spline 도구):
+    //   mode.FindOrCreateEditLayer(splines, ObjectTypeIdOf<TerrainSplineLayer>(), panel,
+    //                              EditLayerCallback::CreateLambda([&](const Guid& layer) noexcept
+    //                              {
+    //                                  if (!(layer == Guid{})) { mode.SetEditLayer(layer); }
+    //                              }));
+    void FindOrCreateEditLayer(Name name, TypeId kind, const ui::Element& from,
+                               EditLayerCallback&& done) noexcept;
     // edit layer의 속성을 Inspector에 보인다. 없는 layer면 아무 일도 없다.
     void InspectEditLayer(const Guid& layer) noexcept;
     // 열린 레벨의 타입들이다.
@@ -753,6 +774,14 @@ private:
     Optional<TerrainResize> WantedResize() const noexcept;
 
     struct ImportQuestion;
+    struct PlaceQuestion;
+
+    // made의 자리를 묻는다. 묻지 못하면 맨 위에 둔 채 done을 부른다.
+    void AskEditLayerPlace(const Guid& made, const ui::Element& from,
+                           EditLayerCallback&& done) noexcept;
+    // 묻던 layer를 target의 자리로 옮기고(null이면 그대로) 기다리던 done을 부른다. 묻는 중이
+    // 아니면 아무 일도 없다.
+    void AnswerEditLayerPlace(const Guid& target) noexcept;
 
     // 체크한 것을 내보낼 수 있는지다.
     struct ExportState {
@@ -1014,6 +1043,7 @@ private:
     TerrainFileWriter writer_;
     // 답을 기다리는 물음이다. 놓으면 답을 듣지 않는다.
     SharedPtr<ImportQuestion> importQuestion_;
+    SharedPtr<PlaceQuestion> placeQuestion_;
     // 마지막으로 가져오거나 내보낸 결과다.
     Optional<TerrainEditNotice> transferNotice_;
 

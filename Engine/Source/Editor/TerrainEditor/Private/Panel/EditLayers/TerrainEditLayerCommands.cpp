@@ -95,13 +95,18 @@ Result<void> TerrainEditLayerCommands::SyncAction(ui::Element& cell, Text& shown
                                                   const Guid& layer) noexcept {
     TerrainEditLayerCheck check = Check(action, layer);
     cell.SetEnabled(check.isAllowed);
-    if (shown.IsIdentical(check.toolTip)) {
+    return SyncToolTip(cell, shown, Move(check.toolTip));
+}
+
+Result<void> TerrainEditLayerCommands::SyncToolTip(ui::Element& cell, Text& shown,
+                                                   Text&& toolTip) noexcept {
+    if (shown.IsIdentical(toolTip)) {
         return Result<void>::Success();
     }
 
-    auto set = ui::SetTextToolTip(cell, allocator_, ui_.shaper, check.toolTip);
+    auto set = ui::SetTextToolTip(cell, allocator_, ui_.shaper, toolTip);
     if (set) {
-        shown = Move(check.toolTip);
+        shown = Move(toolTip);
     }
 
     return set;
@@ -321,7 +326,12 @@ void TerrainEditLayerCommands::DragAlpha(double alpha) noexcept {
 void TerrainEditLayerCommands::CommitAlpha(const Guid& layer, double alpha) noexcept {
     if (isDraggingAlpha_) {
         DragAlpha(alpha);
-    } else if (mode_ != nullptr) {
+        return;
+    }
+
+    // 그대로 확정하면 명령이 아니다. 명령은 앞의 안내를 지운다.
+    const TerrainEditLayerEntry* entry = Find(layer);
+    if (entry != nullptr && entry->alpha != Optional<float>(static_cast<float>(alpha))) {
         (void)mode_->EditLayers().SetAlpha(layer, static_cast<float>(alpha));
     }
 }

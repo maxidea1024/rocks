@@ -27,6 +27,9 @@ public:
                       Text&& message, Delegate<void()>&& accept) noexcept override;
     void AskEditLayerKind(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                           TypeRegistry& types, Delegate<void(TypeId)>&& accept) noexcept override;
+    bool AskEditLayerPlace(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                           Span<const TerrainEditLayerEntry> layers, const Guid& layer,
+                           Delegate<void(const Guid&)>&& placed) noexcept override;
     void ShowRefusal(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
                      Text&& message) noexcept override;
     void AskAutoFill(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,

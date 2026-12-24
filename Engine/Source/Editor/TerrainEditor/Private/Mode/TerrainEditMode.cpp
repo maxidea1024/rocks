@@ -385,6 +385,7 @@ void TerrainEditMode::Stop() noexcept {
     isChoosingImport_ = false;
     newNotice_ = {};
     importQuestion_ = {};
+    placeQuestion_ = {};
     transferNotice_ = {};
     resizeFailed_ = false;
     known_.Clear();

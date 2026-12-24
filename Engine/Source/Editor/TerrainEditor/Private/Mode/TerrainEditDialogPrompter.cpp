@@ -3,7 +3,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../EditLayers/TerrainEditLayerEntry.h"
 #include "../Layers/TerrainAutoFillOptions.h"
+#include "../Panel/EditLayers/TerrainEditLayerPlaceDialog.h"
 #include "../TerrainEditorLog.h"
 #include "TerrainAutoFillDialog.h"
 #include "TerrainEditDialogPrompter.h"
@@ -73,6 +75,24 @@ void TerrainEditDialogPrompter::AskEditLayerKind(const ui::Element& from,
                    "The dialog for the kind of a new edit layer could not be opened: {Error}",
                    ErrorCodeName(shown.Error()));
     }
+}
+
+bool TerrainEditDialogPrompter::AskEditLayerPlace(const ui::Element& from,
+                                                  const SharedPtr<ui::TextShaper>& shaper,
+                                                  Span<const TerrainEditLayerEntry> layers,
+                                                  const Guid& layer,
+                                                  Delegate<void(const Guid&)>&& placed) noexcept {
+    auto dialog = SharedPtr<TerrainEditLayerPlaceDialog>::TryMake(allocator_, allocator_, shaper);
+    const Result<void> shown = dialog ? dialog.Value()->Open(from, layers, layer, Move(placed))
+                                      : Result<void>::Failure(dialog.Error());
+    if (!shown) {
+        Log::Warning(LogTerrainEditor,
+                     "The dialog for the place of a new edit layer could not be opened; the layer "
+                     "stays on top: {Error}",
+                     ErrorCodeName(shown.Error()));
+    }
+
+    return shown.IsOk();
 }
 
 void TerrainEditDialogPrompter::AskEditLayer(const ui::Element& from,

@@ -89,6 +89,9 @@ void TerrainEditLayerListView::Sync() noexcept {
 
     if (WaitsForRename()) {
         ScheduleRename();
+    } else {
+        // 기다리던 layer가 사라졌다. undo로 돌아와도 고치기를 시작하지 않는다.
+        commands_->ForgetRename();
     }
 }
 

@@ -100,6 +100,8 @@ private:
     void HookAlpha() noexcept;
     Result<void> MakeEndButtons(ui::HorizontalStack& cells) noexcept;
 
+    // 이름을 고칠 수 있는지와 그 툴팁이다.
+    Result<void> SyncNameState() noexcept;
     Result<void> SyncAlpha(const TerrainEditLayerEntry& entry) noexcept;
 
     Allocator& allocator_;
@@ -115,6 +117,8 @@ private:
     SharedPtr<ui::Button> delete_;
     Text eyeTip_;
     Text alphaTip_;
+    Text alphaBoxTip_;
+    Text nameTip_;
     Text deleteTip_;
 };
 

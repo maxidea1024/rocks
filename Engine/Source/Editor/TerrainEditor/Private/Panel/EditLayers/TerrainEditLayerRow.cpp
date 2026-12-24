@@ -62,7 +62,10 @@ Result<void> TerrainEditLayerRow::Sync(const TerrainEditLayerEntry& entry) noexc
         synced = name_->SetText(entry.nameText.View());
     }
 
-    name_->SetReadOnly(!commands_->Check(TerrainEditLayerAction::Rename, layer_).isAllowed);
+    if (synced) {
+        synced = SyncNameState();
+    }
+
     if (synced) {
         synced = SyncAlpha(entry);
     }
@@ -70,6 +73,13 @@ Result<void> TerrainEditLayerRow::Sync(const TerrainEditLayerEntry& entry) noexc
     return synced
                ? commands_->SyncAction(*delete_, deleteTip_, TerrainEditLayerAction::Delete, layer_)
                : Move(synced);
+}
+
+Result<void> TerrainEditLayerRow::SyncNameState() noexcept {
+    // 끄면 줄을 고르고 끌 수 없으므로 고치기만 막는다.
+    TerrainEditLayerCheck check = commands_->Check(TerrainEditLayerAction::Rename, layer_);
+    name_->SetReadOnly(!check.isAllowed);
+    return commands_->SyncToolTip(*name_, nameTip_, Move(check.toolTip));
 }
 
 Result<void> TerrainEditLayerRow::SyncAlpha(const TerrainEditLayerEntry& entry) noexcept {
@@ -82,6 +92,12 @@ Result<void> TerrainEditLayerRow::SyncAlpha(const TerrainEditLayerEntry& entry) 
 
     auto synced =
         commands_->SyncAction(*alphaCell_, alphaTip_, TerrainEditLayerAction::Alpha, layer_);
+    if (synced) {
+        // 숫자 칸은 자기 툴팁이 있어 바깥 것이 보이지 않는다.
+        synced =
+            commands_->SyncAction(*alpha_, alphaBoxTip_, TerrainEditLayerAction::Alpha, layer_);
+    }
+
     if (alpha_->Spin()->IsDragging() || alpha_->Spin()->IsEditing()) {
         return synced;
     }

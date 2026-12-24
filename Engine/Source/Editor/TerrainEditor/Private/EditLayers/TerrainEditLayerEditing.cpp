@@ -245,6 +245,15 @@ Text TerrainEditLayerEditing::KindExistsText(TypeId kind) const noexcept {
 // --- 명령
 
 Guid TerrainEditLayerEditing::Create(TypeId kind) noexcept {
+    return CreateLayer(kind, NullOpt, true);
+}
+
+Guid TerrainEditLayerEditing::CreateNamed(TypeId kind, Name name) noexcept {
+    return CreateLayer(kind, name, false);
+}
+
+Guid TerrainEditLayerEditing::CreateLayer(TypeId kind, const Optional<Name>& name,
+                                          bool selects) noexcept {
     if (!Begin(EditLayerCreateTitle, TerrainEditLayerAction::Create, {})) {
         return {};
     }
@@ -263,11 +272,13 @@ Guid TerrainEditLayerEditing::Create(TypeId kind) noexcept {
 
     Guid made{};
     const auto create = [&](TerrainChangeSink& sink) noexcept -> Result<bool> {
-        auto created = CreateTerrainEditLayer(world, Owner(), kind, NullOpt, Settings(), sink);
+        auto created = CreateTerrainEditLayer(world, Owner(), kind, name, Settings(), sink);
         made = created ? created.Value() : Guid{};
         return created ? Result<bool>::Success(true) : Result<bool>::Failure(created.Error());
     };
-    return Finish(EditLayerCreateTitle, Operation::CreateLambda(create), &made) ? made : Guid{};
+    return Finish(EditLayerCreateTitle, Operation::CreateLambda(create), selects ? &made : nullptr)
+               ? made
+               : Guid{};
 }
 
 bool TerrainEditLayerEditing::Delete(const Guid& layer) noexcept {
@@ -293,7 +304,8 @@ bool TerrainEditLayerEditing::Delete(const Guid& layer) noexcept {
     return Finish(EditLayerDeleteTitle, Operation::CreateLambda(erase), &next);
 }
 
-bool TerrainEditLayerEditing::MoveTo(const Guid& layer, const Guid& target) noexcept {
+bool TerrainEditLayerEditing::Reorder(const Guid& layer, const Guid& target,
+                                      bool selects) noexcept {
     if (!Begin(EditLayerReorderTitle, TerrainEditLayerAction::Reorder, layer)) {
         return false;
     }
@@ -312,7 +324,7 @@ bool TerrainEditLayerEditing::MoveTo(const Guid& layer, const Guid& target) noex
     const auto move = [&](TerrainChangeSink&) noexcept {
         return ReorderTerrainEditLayer(target_.GetWorld(), Owner(), layer, *index);
     };
-    return Finish(EditLayerReorderTitle, Operation::CreateLambda(move), &layer);
+    return Finish(EditLayerReorderTitle, Operation::CreateLambda(move), selects ? &layer : nullptr);
 }
 
 bool TerrainEditLayerEditing::Rename(const Guid& layer, StringView text) noexcept {

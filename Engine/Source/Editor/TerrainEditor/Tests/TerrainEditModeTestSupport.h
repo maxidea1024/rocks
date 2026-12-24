@@ -3,6 +3,9 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/Guid.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
@@ -21,6 +24,7 @@
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <Localization/Loc.h>
 #include <Platform/Thread.h>
+#include <Terrain/TerrainAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
@@ -28,6 +32,7 @@
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Layout/Overlay.h>
 
+#include "../Private/EditLayers/TerrainEditLayerEntry.h"
 #include "../Private/Mode/TerrainEditCommands.h"
 #include "../Private/Mode/TerrainEditMode.h"
 #include "TerrainToolTestSupport.h"
@@ -78,6 +83,12 @@ struct EditLayerQuestion {
     Delegate<void()> accept;
     // 고른 종류로 부른다.
     Delegate<void(TypeId)> kind;
+    // 자리를 물은 수와 layer, 그때의 목록(위부터)이다. 거짓이면 창을 열지 못한 것처럼 답한다.
+    int32 placeCount = 0;
+    Guid placeLayer{};
+    Array<Guid> placeLayers{TerrainAllocator()};
+    Delegate<void(const Guid&)> placed;
+    bool opensPlace = true;
 };
 
 // 창 대신 부른 까닭과 물음을 적는다.
@@ -128,6 +139,25 @@ public:
         (void)types;
         ++editLayers_.kindCount;
         editLayers_.kind = Move(accept);
+    }
+
+    bool AskEditLayerPlace(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,
+                           Span<const TerrainEditLayerEntry> layers, const Guid& layer,
+                           Delegate<void(const Guid&)>&& placed) noexcept override {
+        (void)from;
+        (void)shaper;
+        ++editLayers_.placeCount;
+        editLayers_.placeLayer = layer;
+        editLayers_.placeLayers.Clear();
+        for (const TerrainEditLayerEntry& entry : layers) {
+            CHECK(editLayers_.placeLayers.TryPushBack(entry.layer));
+        }
+
+        if (editLayers_.opensPlace) {
+            editLayers_.placed = Move(placed);
+        }
+
+        return editLayers_.opensPlace;
     }
 
     void ShowRefusal(const ui::Element& from, const SharedPtr<ui::TextShaper>& shaper,

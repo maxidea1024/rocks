@@ -152,10 +152,13 @@ ui::PointerReply TerrainLayerRowFrame::OnDragDetected(const ui::PointerEvent&) n
 ui::DragOverReply TerrainLayerRowFrame::OnDragOver(const ui::DragEvent& event) noexcept {
     const DropPlace place = event.operation ? FindDropPlace(*event.operation) : DropPlace{};
     if (!place.isAccepted) {
+        // 끄는 동안 받을 수 없게 되었으면 앞의 표시를 지운다.
+        OnDragLeave(event);
         return ui::DragOverReply::Unhandled;
     }
 
     SetDropsBelow(place.isBelow);
+    acceptsDrag_ = true;
     if (auto* drag = ui::DragOperationCast<editor::EditorDragOperation>(event.operation.Get())) {
         drag->SetVerdict(ui::DragOverReply::Accept);
     }
@@ -166,13 +169,16 @@ ui::DragOverReply TerrainLayerRowFrame::OnDragOver(const ui::DragEvent& event) n
 void TerrainLayerRowFrame::OnDragLeave(const ui::DragEvent& event) noexcept {
     SetDropsBelow({});
     auto* drag = ui::DragOperationCast<editor::EditorDragOperation>(event.operation.Get());
-    if (drag != nullptr && FindDropPlace(*drag).isAccepted) {
+    if (drag != nullptr && acceptsDrag_) {
         drag->SetVerdict(ui::DragOverReply::Unhandled);
     }
+
+    acceptsDrag_ = false;
 }
 
 bool TerrainLayerRowFrame::OnDrop(const ui::DragEvent& event) noexcept {
     SetDropsBelow({});
+    acceptsDrag_ = false;
     if (!event.operation || !FindDropPlace(*event.operation).isAccepted) {
         return false;
     }

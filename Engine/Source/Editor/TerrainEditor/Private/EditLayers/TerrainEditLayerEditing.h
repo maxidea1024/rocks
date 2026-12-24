@@ -16,6 +16,7 @@
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
 #include <Meta/TypeSchema.h>
@@ -77,10 +78,18 @@ public:
     // kind(TerrainEditLayer의 하위 클래스)의 layer를 맨 위에 만들고 고른다. 결과는 새 layer다. 하지
     // 못했으면 null이다.
     Guid Create(TypeId kind) noexcept;
+    // 도구가 쓸 layer를 name으로 맨 위에 만든다(8.11.4절). 고른 layer는 그대로다.
+    Guid CreateNamed(TypeId kind, Name name) noexcept;
     // layer를 지운다. 고른 layer였으면 바로 아래 layer를 고른다.
     bool Delete(const Guid& layer) noexcept;
     // layer를 target의 자리로 옮긴다. target은 원래 자리 쪽으로 밀린다.
-    bool MoveTo(const Guid& layer, const Guid& target) noexcept;
+    bool MoveTo(const Guid& layer, const Guid& target) noexcept {
+        return Reorder(layer, target, true);
+    }
+    // MoveTo와 같지만 고른 layer는 그대로다.
+    bool Place(const Guid& layer, const Guid& target) noexcept {
+        return Reorder(layer, target, false);
+    }
     // 앞뒤 빈칸을 뺀 text로 이름을 바꾼다. 지금 이름과 글자까지 같으면 아무 일도 없다.
     bool Rename(const Guid& layer, StringView text) noexcept;
     bool SetVisible(const Guid& layer, bool isVisible) noexcept;
@@ -125,8 +134,14 @@ public:
         runner_.ForgetNotice();
     }
 
+    // 프로젝트 설정이다. 설정 문맥이 없으면 기본값이다.
+    const TerrainSettings& Settings() const noexcept;
+
 private:
     using Operation = Delegate<Result<bool>(TerrainChangeSink&)>;
+
+    Guid CreateLayer(TypeId kind, const Optional<Name>& name, bool selects) noexcept;
+    bool Reorder(const Guid& layer, const Guid& target, bool selects) noexcept;
 
     // 명령의 시작이다. 할 수 없으면 까닭을 남기고 거짓이다. title은 실패한 로그의 이름이다.
     bool Begin(StringView title, TerrainEditLayerAction action, const Guid& layer) noexcept;
@@ -146,8 +161,6 @@ private:
     void Read(TerrainEditLayerList& out) const noexcept;
 
     ObjectHandle Owner() const noexcept;
-    // 프로젝트 설정이다. 설정 문맥이 없으면 기본값이다.
-    const TerrainSettings& Settings() const noexcept;
 
     TerrainToolTarget& target_;
     const TerrainToolPreferences& preferences_;
