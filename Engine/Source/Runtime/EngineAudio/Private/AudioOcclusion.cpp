@@ -131,6 +131,7 @@ void AudioDeviceContext::ApplyOcclusionResult(Record& record, bool occluded, uin
     }
 
     record.occlusionChecked = true;
+    record.occluded = occluded;
     record.paramsDirty = true;
 }
 

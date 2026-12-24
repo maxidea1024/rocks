@@ -19,4 +19,8 @@ bool SendWindowDpiChanged(void*, uint32, int32, int32) noexcept {
     return false;
 }
 
+bool OwnsForegroundWindow() noexcept {
+    return false;
+}
+
 } // namespace rocks::test

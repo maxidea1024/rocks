@@ -541,10 +541,12 @@ void ExecuteBandSplitter(void* state, const SoundNodeContext& context) noexcept 
 
 const SoundNodeType DynamicFilterNode{"Sound.DynamicFilter",  1,
                                       &DescribeDynamicFilter, &DynamicFilterStateBytes,
-                                      &InitDynamicFilter,     &ExecuteDynamicFilter};
+                                      &InitDynamicFilter,     &ExecuteDynamicFilter,
+                                      &CopySoundNodeState};
 
 const SoundNodeType BandSplitterNode{"Sound.BandSplitter",  1,
                                      &DescribeBandSplitter, &BandSplitterStateBytes,
-                                     &InitBandSplitter,     &ExecuteBandSplitter};
+                                     &InitBandSplitter,     &ExecuteBandSplitter,
+                                     &CopySoundNodeState};
 
 } // namespace rocks::soundgraph::nodes

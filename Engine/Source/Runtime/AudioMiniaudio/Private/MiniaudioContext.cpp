@@ -31,6 +31,12 @@ ma_result InitMiniaudioContext(ma_context& context, const ma_context_config& con
     return ma_context_init(chosen, chosenCount, &config, &context);
 }
 
+void LeaveAudioSessionAlone(ma_context_config& config) noexcept {
+    config.coreaudio.sessionCategory = ma_ios_session_category_none;
+    config.coreaudio.noAudioSessionActivate = MA_TRUE;
+    config.coreaudio.noAudioSessionDeactivate = MA_TRUE;
+}
+
 usize EncodeMiniaudioDeviceId(ma_backend backend, const ma_device_id& id, Span<char> out) noexcept {
     switch (backend) {
     case ma_backend_wasapi: {

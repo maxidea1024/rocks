@@ -82,13 +82,25 @@ double AudioDeviceContext::ListenerDistanceSquared(const Record& record) const n
         return 0.0;
     }
 
-    Vec3d position = record.position;
+    return (SourcePositionOf(record) - scenes_[record.scene].listenerPosition).LengthSquared();
+}
+
+Vec3d AudioDeviceContext::SourcePositionOf(const Record& record, Quatd* rotation) const noexcept {
     if (record.placement == PlayPlacement::Emitter && record.emitter.slot < emitters_.Size() &&
         emitters_[record.emitter.slot].generation == record.emitter.generation) {
-        position = emitters_[record.emitter.slot].position;
+        const ControlEmitter& emitter = emitters_[record.emitter.slot];
+        if (rotation != nullptr) {
+            *rotation = emitter.rotation;
+        }
+
+        return emitter.position;
     }
 
-    return (position - scenes_[record.scene].listenerPosition).LengthSquared();
+    if (rotation != nullptr) {
+        *rotation = record.rotation;
+    }
+
+    return record.position;
 }
 
 uint32 AudioDeviceContext::FindConcurrencyGroup(ConcurrencyMode mode, uint64 owner,

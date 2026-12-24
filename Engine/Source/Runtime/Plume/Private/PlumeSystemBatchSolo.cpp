@@ -238,6 +238,10 @@ PlumeSystemBatch::ApplyInstanceSettings(PlumeSystemInstance& instance,
         return set;
     }
 
+    if (auto set = instance.SetOwnerVelocity(settings.ownerVelocity); !set) {
+        return set;
+    }
+
     PlumeParameterStore& users = instance.users_;
     for (const PlumeSimUserParameter& user : settings.userValues) {
         auto index = users.FindIndex(user.name);
