@@ -136,6 +136,28 @@ struct RenderMaterialUpdate {
     float maxWorldPositionOffset = 0.0f;
 };
 
+// id를 desc의 값으로 바꾸는 갱신이다. desc를 다시 채운 쪽은 필드를 손으로 옮기지 말고 이것을 쓴다.
+// RenderMaterialUpdate에 필드를 더하면 여기에도 더한다(빠지면 렌더러가 갱신을 버리거나 값이
+// 초기값으로 돌아간다). desc가 빌린 것은 그대로 빌린다.
+inline RenderMaterialUpdate MakeRenderMaterialUpdate(RenderMaterialId id,
+                                                     const RenderMaterialDesc& desc) noexcept {
+    RenderMaterialUpdate update;
+    update.id = id;
+    update.parameters = desc.parameters;
+    update.textures = desc.textures;
+    update.textureExtents = desc.textureExtents;
+    update.subsurfaceProfiles = desc.subsurfaceProfiles;
+    update.subsurfaceProfileOverride = desc.subsurfaceProfileOverride;
+    update.toonProfiles = desc.toonProfiles;
+    update.toonProfileOverride = desc.toonProfileOverride;
+    update.sparseVolumeTextures = desc.sparseVolumeTextures;
+    update.postProcess = desc.postProcess;
+    update.userSceneTextureOverrides = desc.userSceneTextureOverrides;
+    update.sceneColorTextureName = desc.sceneColorTextureName;
+    update.maxWorldPositionOffset = desc.maxWorldPositionOffset;
+    return update;
+}
+
 // 인스턴스 section의 머티리얼 배정이다(null이면 머티리얼 없음 — section 판정 Skip).
 struct RenderMaterialAssignment {
     RenderInstanceId instance;

@@ -19,6 +19,7 @@ using namespace rocks::test::render_scene_test_support;
 constexpr float FirstSpeed = 120.0f;
 constexpr float SecondSpeed = 240.0f;
 constexpr double ParentSpeed = 5.0;
+constexpr float MaxOffset = 12.5f;
 constexpr Guid SpeedId{0x5253445953504400ull, 1};
 // 표 수가 더 늘지 않는지 보는 프레임 수다.
 constexpr uint32 AnimatedFrames = 12;
@@ -156,6 +157,36 @@ TEST(WorldIntegration_RenderSceneDynamicMaterialOwnValues) {
     CHECK(frame.packets[0].changes.materialUpdates[0].parameters[0].defaults[0] ==
           static_cast<double>(SecondSpeed));
     CHECK(frame.packets[0].changes.adds.IsEmpty());
+    REQUIRE(scene.Accept());
+}
+
+// 갱신은 값만 바뀌어도 텍스처·텍스처 크기·최대 변위를 추가 때와 같게 싣는다. 하나라도 빠지면
+// 렌더러가 갱신을 버리거나(수가 다르다) 값이 초기값으로 돌아간다.
+TEST(WorldIntegration_RenderSceneDynamicMaterialUpdateKeepsDesc) {
+    DynamicRig scene;
+    REQUIRE(scene.ready);
+    const render::RenderTextureRef textures[] = {render::RenderTextureRef{},
+                                                 render::RenderTextureRef{}};
+    const render::RenderTextureExtent extents[] = {{256, 128, 1}, {64, 64, 4}};
+    render::RenderMaterialDesc& parent = scene.rig.resources.materialDesc;
+    parent.referencedTextureCount = 2;
+    parent.textures = textures;
+    parent.textureExtents = extents;
+    parent.maxWorldPositionOffset = MaxOffset;
+    ObjectHandle actor;
+    const ObjectHandle mesh = scene.AddDynamicMesh(actor, FirstSpeed);
+    REQUIRE(!mesh.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(scene.rig.Frame(frame) && scene.Accept());
+
+    REQUIRE(scene.Set(mesh, scene.speed, SecondSpeed));
+    REQUIRE(scene.rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.materialUpdates.Size() == 1);
+    const render::RenderMaterialUpdate& update = frame.packets[0].changes.materialUpdates[0];
+    CHECK(update.textures.Size() == 2);
+    REQUIRE(update.textureExtents.Size() == 2);
+    CHECK(update.textureExtents[0].x == 256 && update.textureExtents[1].z == 4);
+    CHECK(update.maxWorldPositionOffset == MaxOffset);
     REQUIRE(scene.Accept());
 }
 

@@ -182,16 +182,7 @@ RenderSceneConnection::FillDynamicMaterials(FrameArena& arena, Span<render::Rend
             return;
         }
 
-        render::RenderMaterialUpdate& change = updates[update++];
-        change.id = id;
-        change.parameters = desc.parameters;
-        change.textures = desc.textures;
-        change.subsurfaceProfiles = desc.subsurfaceProfiles;
-        change.subsurfaceProfileOverride = desc.subsurfaceProfileOverride;
-        change.sparseVolumeTextures = desc.sparseVolumeTextures;
-        change.postProcess = desc.postProcess;
-        change.userSceneTextureOverrides = desc.userSceneTextureOverrides;
-        change.sceneColorTextureName = desc.sceneColorTextureName;
+        updates[update++] = render::MakeRenderMaterialUpdate(id, desc);
     });
     return filled;
 }

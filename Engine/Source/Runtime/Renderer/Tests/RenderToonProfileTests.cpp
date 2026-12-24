@@ -164,13 +164,11 @@ TEST(RenderToonProfile_MaterialRowsAndOverride) {
     CHECK(material->constants[6] == RowValue(render::DefaultToonProfileRow));
     CHECK(profiles.UserCount(Profile(0)) == 1 && profiles.UserCount(Profile(1)) == 1);
 
-    render::RenderMaterialUpdate update;
-    update.id = Material(0);
-    update.parameters = toon.parameters.View();
-    update.textures = toon.textures.View();
-    update.textureExtents = toon.textureExtents.View();
-    update.toonProfiles = ids;
-    update.toonProfileOverride = Profile(2);
+    // 같은 desc로 만든 갱신은 받아들여지고 profile 사용자 수를 바꾸지 않는다.
+    REQUIRE(materials.Update(render::MakeRenderMaterialUpdate(Material(0), desc)));
+    CHECK(profiles.UserCount(Profile(0)) == 1 && profiles.UserCount(Profile(1)) == 1);
+    desc.toonProfileOverride = Profile(2);
+    const render::RenderMaterialUpdate update = render::MakeRenderMaterialUpdate(Material(0), desc);
     REQUIRE(materials.Update(update));
     CHECK(material->constants[4] == RowValue(3));
     CHECK(material->constants[5] == RowValue(3));
