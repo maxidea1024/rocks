@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Containers/OrderedSet.h>
+#include <Object/NetApplyContext.h>
 #include <Object/NetContainersForward.h>
 #include <Object/ObjectHandle.h>
 #include <Platform/Fatal.h>
@@ -68,6 +70,25 @@ private:
 
 template <class T>
 struct ContainerValueAccess;
+
+template <class List, class E>
+struct NetSequenceCopy;
+
+template <class T>
+inline constexpr bool IsNetContainerV = IsBaseOfV<NetContainerBase, T>;
+
+// 생성 코드가 OnReplicated 함수에 넘길 원소별 변경이다. 자리를 받지 못했으면 전체가 바뀐 것으로
+// 준다.
+template <class C>
+NetElementChanges<C> ElementChangesOf(const C& previous) noexcept {
+    const NetElementIndices* elements = NetApplyContext::Current().elements;
+    if (elements == nullptr) {
+        return NetElementChanges<C>{previous, {}, {}, {}, true};
+    }
+
+    return NetElementChanges<C>{previous, elements->added, elements->changed, elements->removed,
+                                elements->wholeChanged};
+}
 
 // NetArray와 NetList의 공통 부분이다: 원소와 나란한 ID.
 //
@@ -279,10 +300,28 @@ protected:
 private:
     friend struct ContainerValueAccess<NetArray<E>>;
     friend struct ContainerValueAccess<NetList<E>>;
+    friend struct NetSequenceCopy<NetArray<E>, E>;
+    friend struct NetSequenceCopy<NetList<E>, E>;
 
     // 받을 수 있는 가장 큰 ID다. 보내는 쪽의 ID는 LastId에 원소 수를 더한 것을 넘지 않는다. 이보다
     // 크면 뒤에 붙는 원소의 ID가 넘쳐 겹칠 수 있다.
     static constexpr uint32 MaxReceivedId = uint32{3} << 30;
+
+    // source의 원소를 복사한 elements로 바꾸고 ID도 source와 같게 한다. 실패하면 그대로다.
+    Result<void> TryAdoptCopy(Array<E>&& elements, const NetSequence& source,
+                              Allocator& allocator) noexcept {
+        Array<uint32> ids(allocator);
+        if (auto copied = ids.TryAppend(source.ids_.View()); !copied) {
+            return copied;
+        }
+
+        const uint32 next = source.nextId_;
+        Base::operator=(Move(elements));
+        ids_ = Move(ids);
+        nextId_ = next;
+        MarkNetChanged();
+        return Result<void>::Success();
+    }
 
     // 받은 내용으로 바꾼다. ids는 elements와 같은 길이이고 서로 다르며 1–MaxReceivedId다.
     void Adopt(Array<E>&& elements, Array<uint32>&& ids) noexcept {
@@ -388,7 +427,8 @@ public:
     }
 };
 
-// 키마다 바뀐 것만 보내는 Map이다. 클라이언트의 순회 순서는 서버와 다를 수 있다.
+// 키마다 바뀐 것만 보내는 Map이다. 클라이언트의 순회 순서는 서버와 다를 수 있다. 원소별 변경
+// (NetElementChanges)의 자리는 KeyAt·ValueAt에 넘기는 번호다.
 template <class K, class V>
 class NetMap final : public OrderedMap<K, V>, public detail::NetContainerBase {
     using Base = OrderedMap<K, V>;
@@ -509,7 +549,8 @@ private:
     using Base::FindOrAddWith;
 };
 
-// 키마다 바뀐 것만 보내는 Set이다. 클라이언트의 순회 순서는 서버와 다를 수 있다.
+// 키마다 바뀐 것만 보내는 Set이다. 클라이언트의 순회 순서는 서버와 다를 수 있다. 원소별 변경의
+// 자리는 KeyAt에 넘기는 번호다.
 template <class K>
 class NetSet final : public OrderedSet<K>, public detail::NetContainerBase {
     using Base = OrderedSet<K>;

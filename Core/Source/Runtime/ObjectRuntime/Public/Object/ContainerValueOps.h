@@ -83,6 +83,11 @@ struct RuntimeContainerOps {
 
     // 원소가 ObjectRef인 정적 배열의 원소를 쓴다. 그 밖은 null이다.
     RuntimeReferenceAssignFunction assignElement = nullptr;
+
+    // identity가 Key인 컨테이너에서 from부터 첫 원소의 자리 번호다(KeyAt·ValueAt에 넘기는 번호).
+    // 더 없으면 끝 번호다. 자리는 visit가 넘기는 순서로 커진다. 다른 컨테이너는 순서가 곧 자리이고
+    // null이다.
+    usize (*nextPosition)(const void* container, usize from) noexcept = nullptr;
 };
 
 namespace detail {
@@ -636,6 +641,22 @@ constexpr auto ContainerBindFunction() noexcept
 }
 
 template <class T>
+constexpr auto ContainerPositionFunction() noexcept -> usize (*)(const void*, usize) noexcept {
+    if constexpr (ContainerValueAccess<T>::Identity == RuntimeElementIdentity::Key) {
+        return [](const void* container, usize from) noexcept {
+            const T& target = *static_cast<const T*>(container);
+            while (from < target.EntryLimit() && target.KeyAt(from) == nullptr) {
+                ++from;
+            }
+
+            return from;
+        };
+    } else {
+        return nullptr;
+    }
+}
+
+template <class T>
 constexpr auto ContainerReplaceFunction() noexcept
     -> Result<void> (*)(void*, usize, Allocator&, void*,
                         RuntimeContainerOps::FillFunction) noexcept {
@@ -688,7 +709,8 @@ const RuntimeContainerOps* ContainerOpsOf() noexcept {
             Access::Identity,
             ContainerBindFunction<T>(),
             ContainerReplaceOwnedFunction<T>(),
-            Access::AssignElement};
+            Access::AssignElement,
+            ContainerPositionFunction<T>()};
         return &Ops;
     } else {
         return nullptr;

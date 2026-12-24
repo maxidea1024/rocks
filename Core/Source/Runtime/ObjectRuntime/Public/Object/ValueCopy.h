@@ -216,11 +216,27 @@ struct ValueCopy<OrderedSet<K, Hasher, KeyEqual>> {
     }
 };
 
-template <class E>
-struct ValueCopy<NetArray<E>> : ValueCopy<Array<E>> {};
+// 원소의 네트워크 ID와 다음 ID도 옮긴다. 복제가 통지에 주는 이전 값에서 원소를 ID로 찾는다
+// (Docs/Design/GameNetworking 6.20절).
+template <class List, class E>
+struct NetSequenceCopy {
+    static constexpr bool Supported = ValueCopy<E>::Supported;
+
+    static Result<void> Copy(List& destination, const List& source, Allocator& allocator) noexcept {
+        Array<E> elements(allocator);
+        if (auto copied = ValueCopy<Array<E>>::Copy(elements, source, allocator); !copied) {
+            return copied;
+        }
+
+        return destination.TryAdoptCopy(Move(elements), source, allocator);
+    }
+};
 
 template <class E>
-struct ValueCopy<NetList<E>> : ValueCopy<Array<E>> {};
+struct ValueCopy<NetArray<E>> : NetSequenceCopy<NetArray<E>, E> {};
+
+template <class E>
+struct ValueCopy<NetList<E>> : NetSequenceCopy<NetList<E>, E> {};
 
 template <class K, class V>
 struct ValueCopy<NetMap<K, V>> : ValueCopy<OrderedMap<K, V>> {};
