@@ -4,6 +4,7 @@
 
 #include "../Private/Clothing/ClothCreatePanel.h"
 #include "../Private/Clothing/ClothEditing.h"
+#include "MeshClothPaintWindowTestSupport.h"
 #include "MeshClothTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -276,6 +277,90 @@ TEST(MeshClothCreate_ClothLodRemapsMasks) {
                math::Abs(masks[0].values[0] - 5.0f) <= 1.0e-3f &&
                NameIs(bench.scene, masks[1].name, "Spare") && !masks[1].enabled;
     }));
+}
+
+// 다른 메시의 천을 복사하면 끝에 더해지고 실행 취소 하나다. 이름이 겹치면 번호가 붙는다. 원본에
+// 천이 없으면 기록하지 않고 알린다. 같은 메시와 스킨 메시가 아닌 객체는 실패다.
+TEST(MeshClothCreate_CopyFromMesh) {
+    EditBench bench(true, true);
+    REQUIRE(bench.ready);
+    const usize before = bench.UndoCount();
+    const Optional<uint32> none = bench.editing.CopyClothFrom(bench.scene.rig);
+    REQUIRE(none.HasValue());
+    CHECK(none.Value() == 0u && bench.UndoCount() == before && bench.ClothCount() == 2u);
+    CHECK(bench.window.notices == 1u && !bench.window.logLink);
+    CHECK(bench.window.notice.View() == "The selected skeletal mesh has no clothing data.");
+
+    REQUIRE(AddRigCloth(bench.scene, "Cloak") && AddRigCloth(bench.scene, "Hood"));
+    const Optional<uint32> added = bench.editing.CopyClothFrom(bench.scene.rig);
+    REQUIRE(added.HasValue());
+    CHECK(added.Value() == 2u && bench.window.notices == 1u);
+    CHECK(bench.UndoCount() == before + 1);
+    CHECK(bench.scene.bodyDoc->History().NextUndoTitle() ==
+          "Creating clothing asset from another asset.");
+    CHECK(bench.scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
+        if (mesh.clothing.Size() != 4) {
+            return false;
+        }
+
+        const ClothingData& cloth = mesh.clothing[2];
+        return NameIs(bench.scene, cloth.name, "Cloak_1") &&
+               NameIs(bench.scene, mesh.clothing[3].name, "Hood") && cloth.lods.Size() == 1 &&
+               cloth.lodMap.Size() == mesh.sourceLods.Size() &&
+               cloth.lods[0].weightMaps.Size() == 1 &&
+               NameIs(bench.scene, cloth.lods[0].weightMaps[0].name, "Hem") &&
+               cloth.lods[0].weightMaps[0].values[0] == 9.0f;
+    }));
+    REQUIRE(bench.Undo());
+    CHECK(bench.ClothCount() == 2u);
+
+    uint32 notices = bench.window.notices;
+    for (const ObjectHandle refused : {bench.scene.body, bench.scene.box, ObjectHandle{}}) {
+        CHECK(!bench.editing.CopyClothFrom(refused).HasValue());
+        CHECK(bench.window.notices == ++notices);
+        CHECK(bench.window.notice.View() ==
+              "The clothing data could not be copied from the asset.");
+    }
+
+    CHECK(bench.ClothCount() == 2u && bench.UndoCount() == before);
+}
+
+// 정점 수가 프로젝트 예산보다 많으면 만들고 나서 알린다. 예산이 같거나 0이면 알리지 않는다.
+TEST(MeshClothCreate_VertexBudget) {
+    EditBench bench(false);
+    mesh_cloth_paint_window_test::PaintRig rig({});
+    REQUIRE(bench.ready && rig.ready);
+    bench.editing.Set(*bench.scene.bodyDoc, bench.scene.commands, bench.scene.body, &bench.window,
+                      rig.config.Get());
+    const auto budget = [&rig](StringView value) noexcept {
+        return rig.config
+                   ->AddAssignment(config::ConfigLayer::Project, "Test",
+                                   "Editor.ClothEditing.lodVertexBudget", value)
+                   .IsOk() &&
+               rig.config->Sync().IsOk();
+    };
+    REQUIRE(bench.editing.CreateCloth({.lod = 0, .section = 0, .name = "Off"}).HasValue());
+    REQUIRE(budget("3"));
+    REQUIRE(bench.editing.CreateCloth({.lod = 0, .section = 0, .name = "Fits"}).HasValue());
+    CHECK(bench.window.notices == 0u);
+
+    REQUIRE(budget("2"));
+    const StringView expected =
+        "This cloth LOD has 1 more vertices than what is budgeted on this project (current=3, "
+        "budget=2)";
+    REQUIRE(bench.editing.CreateCloth({.lod = 0, .section = 0, .name = "Over"}).HasValue());
+    CHECK(bench.window.notices == 1u && bench.window.logLink);
+    CHECK(bench.window.notice.View() == expected);
+    REQUIRE(bench.editing.CreateClothLod({.lod = 0, .section = 0, .cloth = 0, .clothLod = 1})
+                .HasValue());
+    CHECK(bench.window.notices == 2u);
+    CHECK(bench.window.notice.View() == expected);
+    CHECK(bench.ClothCount() == 3u);
+
+    // 만들지 못하면 실패 알림만 있다.
+    CHECK(!bench.editing.CreateCloth({.lod = 0, .section = 0, .name = ""}).HasValue());
+    CHECK(bench.window.notices == 3u);
+    bench.editing.Reset();
 }
 
 // 새 천 판은 처음 이름을 보이고 Create가 켜져 있다. 누르면 칸의 값이 간다.

@@ -16,6 +16,8 @@
 #include <Core/Text/NamePool.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorMesh/ClothEditSettings.generated.h>
+#include <EditorMesh/ClothEditSettings.h>
 #include <EditorMesh/ClothPaintSettings.generated.h>
 #include <EditorMesh/ClothPaintSettings.h>
 #include <EditorMesh/EditorMesh.module.generated.h>
@@ -97,6 +99,7 @@ struct PaintRig {
 
         config = Move(made.Value());
         if (!config->Initialize() || !config->RegisterSettings<ClothPaintSettings>() ||
+            !config->RegisterSettings<editor::ClothEditSettings>() ||
             !config::LoadConfigFiles(*config, platform::PhysicalFileSystem()) || !config->Sync()) {
             return false;
         }

@@ -11,7 +11,7 @@
 | MX7c | Add Clothing(`CopyClothFrom`), 정점 예산 설정 | 없음 |
 | MX7d | 시뮬레이션 미리보기(MXC12)와 칠하는 동안의 H 키 | MX5a |
 
-MX7a·MX7b는 구현했다. MX7c·MX7d의 세부는 그 단계 시작 때 이 장에 더한다.
+MX7a·MX7b·MX7c는 구현했다. MX7d의 세부는 그 단계 시작 때 이 장에 더한다.
 
 ## 15.2 MX7a — 마스크 옮기기
 
@@ -66,3 +66,30 @@ UE 근거는 `ClothPhysicalMeshData.h` 100행, `ClothingAssetFactory.cpp` 438행
 - 함수: 채널 넷과 배율, 색 없는 LOD, 유한하지 않은 배율, 번호 밖. 새 천을 만들면 메시 원소에 색이 있다.
 - 화면: 처음 값, 채널·배율이 마스크에 닿음, 메뉴가 닫힘, 실행 취소 하나, 색이 없으면 하위 메뉴 꺼짐, 옛 메뉴는 고치지 않음.
 - 교환: 색 읽기, 빈 배열, 수가 다름, 256. golden 천은 모두 흰색.
+
+## 15.4 MX7c — Add Clothing과 정점 예산
+
+UE 근거는 `SClothAssetSelector.cpp` 921–933·1294–1400행, `ClothingAssetFactory.cpp` 518–525행과 `CreateFromExistingCloth`다.
+
+1. **함수.** `CopyClothFrom(mesh, context, source, failure)`가 원본 메시의 천을 모두 순서대로 `mesh.clothing` 끝에 더하고 더한 수를 준다.
+   - 실행 칸·마스크·정점 색을 옮긴다(`CopyClothingDataWithMasks`). physics asset 참조도 그대로 가리킨다.
+   - 이름은 원본 이름이고, 겹치면 이름 규칙대로 번호를 붙인다.
+   - `lodMap`은 이 메시의 원본 LOD 수만큼 `ClothNoLod`다. 섹션은 묶지 않는다.
+   - 쓰는 본은 이름으로 다시 찾는다. 없는 본은 UE처럼 루트(0)로 두고 경고 `ClothEditBone`(index = 새 천 번호, count = 없는 본 수)을 낸다. 기준 본은 0이다. 묶을 때 다시 계산한다.
+   - 공유 설정은 이 메시에 천이 있으면 0번 천의 값이고, 없으면 원본의 값이다.
+   - 본이 없는 메시에는 천을 더할 수 없다(`InvalidBoneHierarchy`). 같은 메시는 원본이 될 수 없다(`ClothEditTarget`).
+   - 하나라도 실패하면 더한 천을 모두 지운다. 메시는 그대로다.
+2. **단추.** Clothing Data 머리의 LOD 콤보 앞에 "Add Clothing"(초록 더하기)을 둔다. 고칠 수 있고 에셋 선택기가 있을 때 켜진다.
+   - 누르면 스킨 메시만 보이는 목록이 300×400으로 열리고 검색 칸에 초점이 있다. 편집 중인 메시는 목록에서 뺀다(UE는 보이되 고르면 아무 일도 하지 않는다).
+   - 하나를 고르면 그 에셋을 열어 천을 복사하고 메뉴를 닫는다. 한 번 연 메뉴는 한 번만 복사한다.
+   - 실행 취소 하나이고 제목은 "Creating clothing asset from another asset."다. 고른 천은 그대로다.
+   - 원본에 천이 없으면 기록하지 않고 알림으로 말한다(UE는 아무 말이 없다). 열 수 없거나 복사가 실패하면 로그와 실패 알림이다. 없는 본은 Warning 로그다.
+3. **정점 예산.** 설정 struct `ClothEditSettings`(Editor branch, 절 "ClothEditing", 화면 이름 "Cloth Editing")의 `lodVertexBudget`이다. 기본 0은 끔이다. 프로젝트가 함께 쓰는 값이라 프로젝트 층에 저장한다(UE `GEditorIni`의 `[ClothSettings] LODVertexBudget`).
+   - 섹션에서 천·천 LOD를 만들 때 읽는다. 정점 수가 예산보다 많으면 Warning 로그와 5초 알림을 낸다. 글은 UE와 같다. 만들기는 그대로 끝난다.
+   - Add Clothing은 검사하지 않는다(UE와 같다).
+
+### 시험
+
+- 함수: 천 둘 복사(값·마스크·색·physics asset), 이름 겹침, 본 다시 찾기와 없는 본 경고, 공유 설정 두 경우, 원본에 천이 없음, 같은 메시, 본 없는 메시, 할당 실패마다 메시 그대로.
+- 편집: 실행 취소 하나와 되돌리기, 천이 없는 원본은 기록 없음과 알림, 예산을 넘으면 알림과 만들기 성공, 예산 안이거나 0이면 알림 없음.
+- 화면: 단추 자리와 켜짐, 선택기 설정(타입·거르기·한 개·목록), 고르면 복사와 메뉴 닫힘, 두 번째 고름은 무시, 선택기가 없으면 꺼짐.

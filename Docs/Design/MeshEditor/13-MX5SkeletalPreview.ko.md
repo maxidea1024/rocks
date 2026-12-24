@@ -99,7 +99,7 @@ Rocks:
    - 만들기는 Clothing 탭과 같은 편집 창구 `ClothEditing`(`CreateCloth`·`CreateClothLod`)에 있다. 원본을 읽을 패키지는 그 쓰기 안에서만 빌린다.
    - 칸은 UE처럼 범주로 묶는다: Target(대상 천·대상 LOD), Basic(Asset Name·Remove from Mesh), Collision(Physics Asset).
    - Remap Parameters 칸은 마스크 옮기기와 함께 MX7a에서 더했다(15.2절 6).
-   - 정점 예산 경고(UE `[ClothSettings] LODVertexBudget`, 기본 꺼짐)는 설정과 함께 MX7에서 잇는다.
+   - 정점 예산 경고(UE `[ClothSettings] LODVertexBudget`, 기본 꺼짐)는 설정과 함께 MX7c에서 더했다(15.4절 3).
 
 ### 13.7 MX5d — Preview Scene Settings 탭
 

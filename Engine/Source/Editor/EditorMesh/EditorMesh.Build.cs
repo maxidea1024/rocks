@@ -34,6 +34,7 @@ public sealed class EditorMesh : EngineModuleRules
     // Cloth paint settings (section 14.6 MX6b): SettingsEditor (edits the user settings through the settings screen session).
     // Cloth paint drawing (section 14.7 MX6c): RenderData (the simple elements and the view of the preview viewport).
     // Clothing creation panel (section 13.6 MX5c): PhysicsAssets (the type of the physics asset box).
+    // Add Clothing (section 15.4 MX7c): EditorBackend (the asset session that opens the source mesh), EditorFramework (the asset picker).
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [

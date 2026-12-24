@@ -23,8 +23,8 @@
 //   부른다.
 // - 실패하면 메시는 그대로다. 실패 진단은 code InvalidSetting·error InvalidArgument(할당 실패는
 //   code None·OutOfMemory·issue None)·issue(MeshSourceTypes.h 천 편집 issue)·index(걸린 번호)다.
-// - 경고(ClothLodVertexBudget)는 context.warnings에 code None·error None·index 정점 수·count
-//   예산으로 더한다(warnings가 없으면 내지 않는다).
+// - 경고는 context.warnings에 code None·error None으로 더한다(warnings가 없으면 내지 않는다):
+//   ClothLodVertexBudget(index 정점 수·count 예산), ClothEditBone(index 천·count 없는 본 수).
 // - 성공 뒤 메시는 ValidateSkeletalMeshClothing을 통과한다(원본 패키지 — lodMap 길이는 원본
 //   LOD 수).
 namespace rocks {
@@ -111,6 +111,26 @@ ROCKS_MESHTOOLS_API Result<uint32>
 CreateClothLodFromSection(SkeletalMesh& mesh, const ClothEditContext& context, uint32 lod,
                           uint32 section, const ClothLodFromSectionSettings& settings,
                           MeshDiagnostic* failure = nullptr) noexcept;
+
+// source 메시의 천을 모두 차례로 mesh.clothing 끝에 더한다(UE CreateFromSourceAsset — Add
+// Clothing). 값·마스크·정점 색·physics asset 참조를 옮긴다. 이름은 원본 이름이고 겹치면 번호를
+// 붙인다. 쓰는 본은 이름으로 다시 찾는다. 없는 본은 루트로 두고 경고 ClothEditBone을 낸다. 공유
+// 설정은 mesh에 천이 있으면 0번 천의 값이다. lodMap은 원본 LOD 수만큼 ClothNoLod이고 섹션은 묶지
+// 않는다.
+//
+// 계약: source는 context.registry의 다른 메시 객체이고 호출자가 읽기 Borrow를 쥔다.
+//
+// 사용 예:
+//   auto added = CopyClothFrom(mesh, context, other, &failure);
+//   if (added && added.Value() == 0) { ... } // 원본에 천이 없다
+//
+// 반환: 더한 천 수다(원본에 천이 없으면 0 — 실패가 아니다).
+// 오류: source가 mesh 자신 ClothEditTarget, mesh에 본이 없음 InvalidBoneHierarchy, 이름
+// ClothEditName, 할당 실패, Registry·Name pool 오류.
+ROCKS_MESHTOOLS_API Result<uint32> CopyClothFrom(SkeletalMesh& mesh,
+                                                 const ClothEditContext& context,
+                                                 const SkeletalMesh& source,
+                                                 MeshDiagnostic* failure = nullptr) noexcept;
 
 // lod번 원본 LOD의 section번 섹션을 dataIndex번 천의 clothLod번 LOD에 묶는다(UE
 // UClothingAssetCommon::BindToSkeletalMesh). lodMap[lod] = clothLod, 바인딩을 섹션 순서 자리에 넣고
@@ -217,12 +237,11 @@ ROCKS_MESHTOOLS_API Result<void> CopyClothMask(SkeletalMesh& mesh, const ClothEd
                                                MeshDiagnostic* failure = nullptr) noexcept;
 
 // 같은 천 LOD의 시뮬레이션 정점 색을 마스크 값으로 옮긴다(UE Copy From Vertex Color). 값 = 채널 /
-// 255 × scale이다.
+// 255 × scale이다. 마스크가 이미 그 값이면 메시를 건드리지 않는다.
 //
 // 사용 예:
-//   CopyClothMaskFromVertexColor(mesh, context, cloth, clothLod, mask, ClothColorChannel::Red,
-//   100.0f,
-//                                &failure);
+//   auto copied = CopyClothMaskFromVertexColor(mesh, context, cloth, clothLod, mask,
+//                                              ClothColorChannel::Red, 100.0f, &failure);
 //
 // 오류: 번호 밖 ClothEditTarget, 천 LOD에 색이 없음 ClothEditVertexCount(index = 색 수), 유한하지
 // 않은 값은 ClothNonFinite(index = 정점 번호), 할당 실패.

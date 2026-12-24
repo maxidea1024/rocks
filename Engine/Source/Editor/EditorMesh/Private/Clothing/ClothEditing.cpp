@@ -10,13 +10,17 @@
 
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorMesh/ClothEditSettings.generated.h>
+#include <EditorMesh/ClothEditSettings.h>
 #include <Localization/Loc.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <MeshTools/Clothing/ClothPaintOps.h>
@@ -33,6 +37,15 @@ constexpr TextLiteral ClothEditFailedText =
 
 constexpr TextLiteral ClothCreateFailedText = Loc(
     "MeshEditor.Cloth.CreateFailed", "The clothing data could not be created from the section.");
+
+constexpr TextLiteral ClothCopyFailedText =
+    Loc("MeshEditor.Cloth.CopyFailed", "The clothing data could not be copied from the asset.");
+constexpr TextLiteral ClothCopyNoneText =
+    Loc("MeshEditor.Cloth.CopyNone", "The selected skeletal mesh has no clothing data.");
+constexpr TextLiteral ClothBudgetText =
+    Loc("MeshEditor.Cloth.LodVertexBudget",
+        "This cloth LOD has {Excess} more vertices than what is budgeted on this project "
+        "(current={Current}, budget={Budget})");
 
 // 고치는 필드다. 천 묶음은 LOD(sourceLods)에도 있다.
 constexpr StringView ClothEditFields[] = {"clothing", "sourceLods"};
@@ -153,20 +166,54 @@ ClothEditing::ClothEditing(Allocator& allocator) noexcept : allocator_(allocator
 }
 
 void ClothEditing::Set(EditDocument& document, EditCommands& commands, ObjectHandle mesh,
-                       AssetEditorWindow* window) noexcept {
+                       AssetEditorWindow* window, const config::ConfigContext* settings) noexcept {
     target_.Set(MeshEditorKind::Skeletal, document, commands, mesh);
     document_ = &document;
     window_ = window;
+    settings_ = settings;
 }
 
 void ClothEditing::Reset() noexcept {
     target_.Reset();
     document_ = nullptr;
     window_ = nullptr;
+    settings_ = nullptr;
 }
 
 bool ClothEditing::CanEdit() const noexcept {
     return target_.IsSet() && target_.CanEdit();
+}
+
+AssetId ClothEditing::Asset() const noexcept {
+    const AssetDocument* asset = document_ != nullptr ? document_->AsAssetDocument() : nullptr;
+    return asset != nullptr ? asset->GetAssetId() : AssetId{};
+}
+
+int32 ClothEditing::VertexBudget() const noexcept {
+    const auto* settings =
+        settings_ != nullptr ? static_cast<const ClothEditSettings*>(
+                                   settings_->FindSettings(GeneratedType<ClothEditSettings>::Id()))
+                             : nullptr;
+    return settings != nullptr ? settings->lodVertexBudget : 0;
+}
+
+void ClothEditing::ReportBudget(Span<const MeshDiagnostic> warnings) noexcept {
+    for (const MeshDiagnostic& warning : warnings) {
+        if (warning.issue != MeshIssue::ClothLodVertexBudget) {
+            continue;
+        }
+
+        const uint32 budget = static_cast<uint32>(warning.count);
+        const uint32 excess = warning.index - budget;
+        Log::Warning(LogEditorMesh,
+                     "The cloth LOD has {Excess} more vertices than the project budget "
+                     "(current {Current}, budget {Budget})",
+                     excess, warning.index, budget);
+        ShowClothInfo(allocator_, window_,
+                      ClothBudgetText.Format(
+                          {{"Excess", excess}, {"Current", warning.index}, {"Budget", budget}}),
+                      true);
+    }
 }
 
 NamePool* ClothEditing::Names() const noexcept {
@@ -236,6 +283,10 @@ void ClothEditing::NotifyFailed() noexcept {
     ShowClothNotice(allocator_, window_, Text(ClothEditFailedText));
 }
 
+void ClothEditing::NotifyCopyFailed() noexcept {
+    ShowClothNotice(allocator_, window_, Text(ClothCopyFailedText));
+}
+
 bool ClothEditing::Edit(StringView title, bool bindings, const ClothChange& change) noexcept {
     return EditWith(title, Span<const StringView>(ClothEditFields, bindings ? 2 : 1),
                     ClothEditFailedText, change);
@@ -269,9 +320,10 @@ Optional<uint32> ClothEditing::CreateFromSection(StringView title, uint32 lod, u
                                                  const ClothMake& make) noexcept {
     uint32 made = 0;
     MeshDiagnostic failure;
+    Array<MeshDiagnostic> warnings(allocator_);
     const bool created = EditWith(
         title, ClothCreateFields, ClothCreateFailedText,
-        ClothChange::CreateLambda([this, &make, &made, &failure](
+        ClothChange::CreateLambda([this, &make, &made, &failure, &warnings](
                                       SkeletalMesh& mesh,
                                       const ClothEditContext& context) noexcept -> Result<bool> {
             const AssetDocument* asset = document_->AsAssetDocument();
@@ -291,6 +343,7 @@ Optional<uint32> ClothEditing::CreateFromSection(StringView title, uint32 lod, u
 
             ClothEditContext source = context;
             source.package = pointer.Value();
+            source.warnings = &warnings;
             auto index = make.Execute(mesh, source, &failure);
             if (!index) {
                 return Result<bool>::Failure(index.Error());
@@ -308,18 +361,21 @@ Optional<uint32> ClothEditing::CreateFromSection(StringView title, uint32 lod, u
         return {};
     }
 
+    ReportBudget(warnings.View());
     return made;
 }
 
 Optional<uint32> ClothEditing::CreateCloth(const NewCloth& settings) noexcept {
     return CreateFromSection(
         "Create Clothing Data from Section", settings.lod, settings.section,
-        ClothMake::CreateLambda([&settings](SkeletalMesh& mesh, const ClothEditContext& context,
-                                            MeshDiagnostic* failure) noexcept {
+        ClothMake::CreateLambda([this, &settings](SkeletalMesh& mesh,
+                                                  const ClothEditContext& context,
+                                                  MeshDiagnostic* failure) noexcept {
             ClothFromSectionSettings source;
             source.name = settings.name;
             source.removeFromMesh = settings.removeFromMesh;
             source.physicsAsset = settings.physicsAsset;
+            source.vertexBudget = VertexBudget();
             return CreateClothFromSection(mesh, context, settings.lod, settings.section, source,
                                           failure);
         }));
@@ -328,16 +384,76 @@ Optional<uint32> ClothEditing::CreateCloth(const NewCloth& settings) noexcept {
 Optional<uint32> ClothEditing::CreateClothLod(const NewClothLod& settings) noexcept {
     return CreateFromSection(
         "Create Clothing LOD from Section", settings.lod, settings.section,
-        ClothMake::CreateLambda([&settings](SkeletalMesh& mesh, const ClothEditContext& context,
-                                            MeshDiagnostic* failure) noexcept {
+        ClothMake::CreateLambda([this, &settings](SkeletalMesh& mesh,
+                                                  const ClothEditContext& context,
+                                                  MeshDiagnostic* failure) noexcept {
             ClothLodFromSectionSettings source;
             source.dataIndex = settings.cloth;
             source.clothLod = settings.clothLod;
             source.remapMasks = settings.remapMasks;
             source.removeFromMesh = settings.removeFromMesh;
+            source.vertexBudget = VertexBudget();
             return CreateClothLodFromSection(mesh, context, settings.lod, settings.section, source,
                                              failure);
         }));
+}
+
+Optional<uint32> ClothEditing::CopyClothFrom(ObjectHandle source) noexcept {
+    uint32 added = 0;
+    MeshDiagnostic failure;
+    Array<MeshDiagnostic> warnings(allocator_);
+    const bool copied = EditWith(
+        "Creating clothing asset from another asset.", Span<const StringView>(ClothEditFields, 1),
+        ClothCopyFailedText,
+        ClothChange::CreateLambda(
+            [source, &added, &failure, &warnings](
+                SkeletalMesh& mesh, const ClothEditContext& context) noexcept -> Result<bool> {
+                if (source == context.mesh) {
+                    return Result<bool>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                auto borrowed = context.registry->Resolve<SkeletalMesh>(*context.access, source);
+                if (!borrowed) {
+                    return Result<bool>::Failure(borrowed.Error());
+                }
+
+                auto pointer = borrowed.Value().Get();
+                if (!pointer) {
+                    return Result<bool>::Failure(pointer.Error());
+                }
+
+                ClothEditContext target = context;
+                target.warnings = &warnings;
+                auto count = rocks::CopyClothFrom(mesh, target, *pointer.Value(), &failure);
+                if (!count) {
+                    return Result<bool>::Failure(count.Error());
+                }
+
+                added = count.Value();
+                return Result<bool>::Success(added > 0);
+            }));
+    if (!copied) {
+        if (failure.issue != MeshIssue::None) {
+            Log::Warning(LogEditorMesh,
+                         "The clothing could not be copied from another mesh: {Issue} ({Index})",
+                         StringView(MeshIssueName(failure.issue)), failure.index);
+        }
+
+        return {};
+    }
+
+    for (const MeshDiagnostic& warning : warnings) {
+        Log::Warning(LogEditorMesh,
+                     "{Count} bones of the copied clothing {Cloth} are not in this mesh; the root "
+                     "bone is used instead",
+                     warning.count, warning.index);
+    }
+
+    if (added == 0) {
+        ShowClothInfo(allocator_, window_, Text(ClothCopyNoneText), false);
+    }
+
+    return added;
 }
 
 bool ClothEditing::DeleteCloth(uint32 cloth) noexcept {
@@ -377,8 +493,8 @@ bool ClothEditing::RebuildMasks(uint32 cloth) noexcept {
                  [cloth, &failure](SkeletalMesh& mesh, const ClothEditContext& context) noexcept {
                      return ChangedIfOk(RebuildClothMasks(mesh, context, cloth, &failure));
                  }));
-    if (!rebuilt) {
-        // 명령의 오류는 MeshEditTarget이 남긴다. 여기서는 메시 쪽 까닭이다.
+    // 명령의 오류는 MeshEditTarget이 남긴다. 여기서는 메시 쪽 까닭이다.
+    if (!rebuilt && failure.issue != MeshIssue::None) {
         Log::Warning(LogEditorMesh,
                      "The masks of clothing {Cloth} could not be rebuilt: {Issue} ({Index})", cloth,
                      StringView(MeshIssueName(failure.issue)), failure.index);
@@ -501,7 +617,7 @@ bool ClothEditing::CopyMaskFromVertexColor(uint32 cloth, uint32 lod, uint32 mask
 
                      return Result<bool>::Success(!SameValues(map->values.View(), before.View()));
                  }));
-    if (!done) {
+    if (!done && failure.issue != MeshIssue::None) {
         Log::Warning(LogEditorMesh,
                      "The vertex colors of clothing {Cloth} LOD {Lod} could not be copied to mask "
                      "{Mask}: {Issue} ({Index})",

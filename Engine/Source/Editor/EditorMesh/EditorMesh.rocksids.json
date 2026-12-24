@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::ClothEditSettings::lodVertexBudget",
+      "id": "3618d83d2b2b446b8d2e9545130a20dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::ClothPaintSettings::autoViewRange",
       "id": "93337a2eecef4cb3bc2f39b8cd4a7620",
       "aliases": [],
@@ -131,6 +138,13 @@
       "kind": "field",
       "name": "rocks::editor::ClothPaintSettings::viewMin",
       "id": "5df22a63c2dc4cb4987c2bebdbe6c8a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::ClothEditSettings",
+      "id": "8a9571726fed43edbce5617c7eb936e3",
       "aliases": [],
       "retired": false
     },

@@ -14,4 +14,11 @@ class AssetEditorWindow;
 //   ShowClothNotice(allocator_, window_, Text(EditFailedText));
 void ShowClothNotice(Allocator& allocator, AssetEditorWindow* window, Text&& text) noexcept;
 
+// 실패가 아닌 사정을 같은 자리에 알린다(표시 아이콘 없음, 5초). showLog면 Output Log 링크를 단다.
+//
+// 사용 예:
+//   ShowClothInfo(allocator_, window_, Text(CopyNoneText), false);
+void ShowClothInfo(Allocator& allocator, AssetEditorWindow* window, Text&& text,
+                   bool showLog) noexcept;
+
 } // namespace rocks::editor

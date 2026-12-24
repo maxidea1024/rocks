@@ -78,7 +78,7 @@ struct ClothFromSectionSettings {
 
 마스크를 바꾸는 함수는 그 천 LOD의 `simMesh.weightMaps`(`PushClothWeightMaps`)와 `fixedVertexCount`(`CountClothFixedVertices`)를 다시 맞춘다(UE `ApplyParameterMasks` — 원본도 쿠킹 결과와 같은 모양을 유지).
 
-`RebuildClothMasks`와 마스크를 옮기며 LOD 만들기는 15.2절, `CopyClothMaskFromVertexColor`는 15.3절이다. `CopyClothFrom`은 MX7의 뒤 단계다.
+`RebuildClothMasks`와 마스크를 옮기며 LOD 만들기는 15.2절, `CopyClothMaskFromVertexColor`는 15.3절, `CopyClothFrom`은 15.4절이다.
 
 ### 5.4 섹션 추출(`ExtractClothSection`)
 
@@ -97,7 +97,7 @@ struct ClothFromSectionSettings {
    - 비거나 "None"(대소문자 무관 — Name None이 된다)이면 실패(`ClothEditName`).
    - 겹치면 이름 전체 뒤에 `_1`, `_2`, …의 가장 작은 빈 것을 붙인다(`Cloth_3`과 겹치면 `Cloth_3_1`). 비교는 `ValidateClothingSet`과 같은 Name 비교다.
 9. 새 천 LOD: 칠한 map `weightMaps` = `{name None, target MaxDistance, enabled 참, values 0}` 하나(UE `PointWeightMap.h` 101–108·Factory 465–467). `simMesh.weightMaps` = `PushClothWeightMaps` 결과, `fixedVertexCount` = `CountClothFixedVertices`(문턱 `ClothFixedVertexThreshold` 1e-8 — 모든 정점). `ClothSimMesh.h`의 "0.1" 주석은 낡아 구현 때 고친다.
-10. 예산: `vertexBudget` > 0이고 정점 수가 넘으면 경고 `ClothLodVertexBudget`(성공 — UE 알림 "This cloth LOD has {0} more vertices than what is budgeted on this project (current={1}, budget={2})"). 값은 UE와 같이 에디터 설정 `[ClothSettings] LODVertexBudget`에서 UI가 읽어 넘긴다(Config 시스템 에디터 층 — 함수 층은 설정을 읽지 않는다).
+10. 예산: `vertexBudget` > 0이고 정점 수가 넘으면 경고 `ClothLodVertexBudget`(성공 — UE 알림 "This cloth LOD has {0} more vertices than what is budgeted on this project (current={1}, budget={2})"). 값은 에디터 설정 `ClothEditSettings::lodVertexBudget`에서 UI가 읽어 넘긴다(15.4절 3 — 함수 층은 설정을 읽지 않는다).
 
 ### 5.5 진단
 
@@ -113,6 +113,7 @@ struct ClothFromSectionSettings {
 | `ClothEditTarget` | 천·마스크 번호 밖, 천 LOD 번호 밖(묶기 밖), LOD 하나뿐인데 마지막 LOD 지우기, 대상 None 마스크 켜기 | 걸린 번호 |
 | `ClothEditName` | 정리 뒤 빈 이름·None | — |
 | `ClothEditRemap` | 마스크를 옮길 수 없음: 원본 천 LOD에 삼각형이 없거나 옮긴 값이 유한하지 않음(15.2절 5) | 원본 천 LOD |
+| `ClothEditBone`(경고) | 복사한 천이 쓰는 본이 메시에 없어 루트로 둠(15.4절 1) | 새 천 번호(count = 본 수) |
 | `ClothNonFinite` | 마스크 값이 유한하지 않음(14.4절) | 정점 번호 |
 | `ClothLodVertexBudget`(경고) | 예산 넘음 | 정점 수(`count`는 예산) |
 

@@ -86,6 +86,23 @@ inline bool AddCloths(Scene& scene, bool masks) noexcept {
     return edited && made;
 }
 
+// Rig 스킨 메시에 LOD 하나와 마스크 "Hem"(Max Distance, 켬, 값 9)이 있는 천을 더한다.
+inline bool AddRigCloth(Scene& scene, StringView name) noexcept {
+    bool made = true;
+    const auto add = [&](SkeletalMesh& mesh) noexcept {
+        made = scene.Registry().AddElement(scene.Access(), scene.rig, mesh.clothing).IsOk();
+        if (!made) {
+            return;
+        }
+
+        ClothingData& data = mesh.clothing[mesh.clothing.Size() - 1];
+        data.name = scene.Intern(name);
+        made = data.lods.TryPushBack(MakeClothLod(scene.allocator, 0)).IsOk() &&
+               PushMask(scene, data.lods[0], "Hem", ClothWeightTarget::MaxDistance, true, 9.0f);
+    };
+    return scene.EditMesh<SkeletalMesh>(scene.rigDoc, scene.rig, ClothFields, add) && made;
+}
+
 // name이 글 text의 이름인지다.
 inline bool NameIs(Scene& scene, Name name, StringView text) noexcept {
     return name == scene.Intern(text);

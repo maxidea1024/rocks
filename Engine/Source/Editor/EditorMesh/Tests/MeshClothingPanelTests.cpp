@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Clothing/ClothAddMenu.h"
 #include "../Private/Clothing/ClothDataList.h"
 #include "../Private/Clothing/ClothDeformerSettings.h"
 #include "../Private/Clothing/ClothDetailsLayout.h"
@@ -19,8 +20,10 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ManualClock.h>
@@ -58,6 +61,8 @@ constexpr uint32 Belt = 1;
 constexpr uint32 Reach = 0;
 constexpr uint32 Spare = 1;
 constexpr uint32 Loose = 2;
+// 어느 에셋의 것도 아닌 번호다.
+constexpr uint64 MissingMeshId = 7399;
 constexpr StringView VertexColorLabel = "Copy From Vertex Color";
 
 // 셸 Generic 셋(F2·Delete)이 등록된 명령이다.
@@ -85,7 +90,8 @@ struct GenericCommands {
 // 천 둘과 마스크가 있는 Body의 패널을 창에 붙인 자리다.
 struct PanelBench {
     PanelBench() noexcept
-        : window(scene.allocator, ""), generic(scene.allocator), app(scene.allocator) {
+        : window(scene.allocator, ""), generic(scene.allocator), browsing(scene.allocator),
+          app(scene.allocator) {
         app.SetClock(clock.Function());
         auto madeState = SharedPtr<ClothingState>::TryMake(scene.allocator, scene.allocator);
         auto madePanel = SharedPtr<ClothingPanel>::TryMake(scene.allocator, scene.allocator);
@@ -113,7 +119,9 @@ struct PanelBench {
                      .shaper = scene.shaper,
                      .commands = &generic.commands,
                      .details = details.Value(),
-                     .onSynced = Delegate<void()>::CreateLambda([this]() noexcept { ++synced; })})
+                     .onSynced = Delegate<void()>::CreateLambda([this]() noexcept { ++synced; }),
+                     .assets = &scene.assets.session,
+                     .browsing = &browsing})
                 .IsOk() &&
             madeRoot.Value()->TryAddChild(panel).IsOk();
         if (ready) {
@@ -285,6 +293,7 @@ struct PanelBench {
     Scene scene;
     RecordingWindow window;
     GenericCommands generic;
+    editor::ShellAssetBrowsing browsing;
     ui::ManualClock clock;
     ui::Application app;
     SharedPtr<ClothingState> state;
@@ -697,6 +706,92 @@ TEST(MeshClothingPanel_Masks) {
     CHECK(bench.UndoTitle() == "Delete clothing parameter mask.");
     CHECK(masks.FindRow(3) == nullptr);
     CHECK(bench.state->MaskIndex() == Loose);
+}
+
+// Add Clothing은 에셋 선택기가 있을 때 켜진다. 스킨 메시 목록에서 편집 중인 메시를 빼고, 하나를
+// 고르면 그 천을 더하고 메뉴를 닫는다. 같은 메뉴의 두 번째 고름은 무시한다. 열 수 없는 에셋은
+// 알리기만 한다. 놓으면 메뉴가 닫힌다.
+TEST(MeshClothingPanel_AddClothing) {
+    PanelBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(AddRigCloth(bench.scene, "Hood"));
+    Allocator& allocator = bench.scene.allocator;
+    ui::ActionButton& button = *bench.panel->AddMenu()->Button();
+    CHECK(!button.IsEnabled() && button.GetText() == "Add Clothing");
+
+    // 설정의 types는 만드는 동안만 산다.
+    struct Seen {
+        editor::AssetPickerConfig config{};
+        uint32 made = 0;
+        bool skeletalOnly = false;
+    };
+
+    Seen seen;
+    editor::ShellExtensions extensions(allocator);
+    Allocator* memory = &allocator;
+    auto picker = extensions.RegisterAssetPicker(
+        {.make = editor::AssetPickerFactory::CreateLambda(
+             [memory, &seen](const editor::AssetPickerArgs&,
+                             editor::AssetPickerConfig&& config) noexcept {
+                 ++seen.made;
+                 seen.skeletalOnly =
+                     config.types.Size() == 1 && config.types[0] == ObjectTypeIdOf<SkeletalMesh>();
+                 seen.config = Move(config);
+                 seen.config.types = {};
+                 auto frame = SharedPtr<ui::Frame>::TryMake(*memory, *memory);
+                 return frame ? Result<SharedPtr<ui::Element>>::Success(
+                                    SharedPtr<ui::Element>(frame.Value()))
+                              : Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+             }),
+         .lease = {}});
+    REQUIRE(picker.IsOk());
+    bench.browsing.SetPickerSource(&extensions, {.allocator = &allocator,
+                                                 .assets = &bench.scene.assets.session,
+                                                 .shaper = bench.scene.shaper});
+    bench.state->SelectCloth(Cloak);
+    bench.Frames();
+    REQUIRE(button.IsEnabled());
+
+    bench.Click(button);
+    REQUIRE(button.IsOpen() && seen.made == 1u);
+    CHECK(seen.skeletalOnly && seen.config.focusSearch &&
+          seen.config.selection == editor::AssetPickerSelectionMode::Single &&
+          seen.config.view == editor::AssetPickerViewMode::List);
+    CHECK(seen.config.filter.Execute(FixedId(RigId)) &&
+          !seen.config.filter.Execute(FixedId(BodyId)));
+    const usize before = bench.UndoCount();
+    const AssetId rig[] = {FixedId(RigId)};
+    seen.config.onSelected.Execute(rig);
+    bench.Frames();
+    CHECK(!button.IsOpen());
+    CHECK(bench.UndoCount() == before + 1 &&
+          bench.UndoTitle() == "Creating clothing asset from another asset.");
+    CHECK(bench.state->Snapshot().cloths.Size() == 3 && bench.state->ClothIndex() == Cloak);
+    CHECK(PanelBench::Shows(bench.Data(), 2, "Hood"));
+    seen.config.onConfirmed.Execute(rig);
+    CHECK(bench.UndoCount() == before + 1);
+
+    // 색인에 없는 에셋이다.
+    bench.Click(button);
+    REQUIRE(button.IsOpen() && seen.made == 2u);
+    const AssetId missing[] = {FixedId(MissingMeshId)};
+    {
+        WarningCapture warnings;
+        seen.config.onSelected.Execute(missing);
+        CHECK(warnings.Take() != 0u);
+    }
+
+    bench.Frames();
+    CHECK(!button.IsOpen() && bench.UndoCount() == before + 1 && bench.window.notices == 1u);
+    CHECK(bench.window.notice.View() == "The clothing data could not be copied from the asset.");
+
+    bench.Click(button);
+    REQUIRE(button.IsOpen());
+    bench.panel->Disconnect();
+    CHECK(!button.IsOpen() && !button.IsEnabled());
+    seen.config.onSelected.Execute(rig);
+    CHECK(bench.UndoCount() == before + 1);
+    bench.browsing.SetPickerSource(nullptr, {});
 }
 
 // 정점 색이 없는 천 LOD면 하위 메뉴가 꺼진다. 판의 채널과 배율이 마스크에 닿고, Copy가 메뉴를 닫고

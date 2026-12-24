@@ -10,9 +10,8 @@ namespace {
 
 constexpr float ClothNoticeSeconds = 5.0f;
 
-} // namespace
-
-void ShowClothNotice(Allocator& allocator, AssetEditorWindow* window, Text&& text) noexcept {
+void ShowClothText(Allocator& allocator, AssetEditorWindow* window, Text&& text,
+                   ui::NotificationCompletionState state, bool showLog) noexcept {
     if (window == nullptr) {
         return;
     }
@@ -20,8 +19,19 @@ void ShowClothNotice(Allocator& allocator, AssetEditorWindow* window, Text&& tex
     ui::NotificationInfo notice(allocator);
     notice.text = Move(text);
     notice.expireDuration = ClothNoticeSeconds;
-    notice.defaultState = ui::NotificationCompletionState::Fail;
-    window->Notify(Move(notice), true);
+    notice.defaultState = state;
+    window->Notify(Move(notice), showLog);
+}
+
+} // namespace
+
+void ShowClothNotice(Allocator& allocator, AssetEditorWindow* window, Text&& text) noexcept {
+    ShowClothText(allocator, window, Move(text), ui::NotificationCompletionState::Fail, true);
+}
+
+void ShowClothInfo(Allocator& allocator, AssetEditorWindow* window, Text&& text,
+                   bool showLog) noexcept {
+    ShowClothText(allocator, window, Move(text), ui::NotificationCompletionState::None, showLog);
 }
 
 } // namespace rocks::editor

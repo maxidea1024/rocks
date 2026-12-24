@@ -10,6 +10,8 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorMesh/ClothEditSettings.generated.h>
+#include <EditorMesh/ClothEditSettings.h>
 #include <EditorMesh/ClothPaintSettings.generated.h>
 #include <EditorMesh/ClothPaintSettings.h>
 #include <EditorShellApi/EditorShell.h>
@@ -34,13 +36,17 @@ public:
     }
 
     // 메시 편집기 CVar(덧씌움 줄 — Docs/Design/MeshEditor 8.3절 5)와 천 칠하기 사용자 설정(14.6절
-    // 3)을 올린다.
+    // 3), 천 편집 프로젝트 설정(15.4절 3)을 올린다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         if (auto registered = RegisterMeshEditorCVars(context); !registered) {
             return registered;
         }
 
-        return context.RegisterSettings<ClothPaintSettings>();
+        if (auto registered = context.RegisterSettings<ClothPaintSettings>(); !registered) {
+            return registered;
+        }
+
+        return context.RegisterSettings<ClothEditSettings>();
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {

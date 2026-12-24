@@ -11,6 +11,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <MeshTools/Clothing/ClothColorChannel.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -21,6 +22,12 @@ class TextLiteral;
 struct MeshDiagnostic;
 
 } // namespace rocks
+
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
 
 namespace rocks::editor {
 
@@ -68,13 +75,16 @@ public:
         bool removeFromMesh = false;
     };
 
-    // 문서·편집 명령·창은 Reset까지 빌린다. window가 null이면 알림을 띄우지 않는다.
+    // 문서·편집 명령·창·설정은 Reset까지 빌린다. window가 null이면 알림을 띄우지 않는다. settings는
+    // 정점 예산(ClothEditSettings)을 읽는 곳이고, null이면 예산을 보지 않는다.
     void Set(EditDocument& document, EditCommands& commands, ObjectHandle mesh,
-             AssetEditorWindow* window) noexcept;
+             AssetEditorWindow* window, const config::ConfigContext* settings = nullptr) noexcept;
     void Reset() noexcept;
 
     // 문서를 고칠 수 있는지다(Set 전이거나 읽기 전용이면 거짓).
     bool CanEdit() const noexcept;
+    // 고치는 에셋이다(Set 전이면 빈 id).
+    AssetId Asset() const noexcept;
     // 메시 이름의 pool이다(Set 전이면 null).
     NamePool* Names() const noexcept;
     // 메시의 천을 out에 옮긴다. 오류: Set 전 NotReady, 메시 빌리기·할당의 오류.
@@ -90,9 +100,14 @@ public:
                                      Array<uint32>& out) const noexcept;
 
     // 섹션에서 천·천 LOD를 만들고 그 번호를 준다(MeshTools CreateClothFromSection·
-    // CreateClothLodFromSection). 섹션을 묶지는 않는다. 실패면 빈 값이다.
+    // CreateClothLodFromSection). 섹션을 묶지는 않는다. 실패면 빈 값이다. 정점 수가 프로젝트
+    // 예산을 넘으면 만들고 나서 알린다.
     Optional<uint32> CreateCloth(const NewCloth& settings) noexcept;
     Optional<uint32> CreateClothLod(const NewClothLod& settings) noexcept;
+    // 다른 스킨 메시의 천을 모두 끝에 더하고 그 수를 준다(MeshTools CopyClothFrom — 15.4절).
+    // source는 문서와 같은 Registry의 객체다. 원본에 천이 없으면 기록하지 않고 알린 뒤 0을 준다.
+    // 실패(source가 이 메시이거나 스킨 메시가 아님 포함)면 빈 값이다.
+    Optional<uint32> CopyClothFrom(ObjectHandle source) noexcept;
 
     // 아래는 모두 성공했는지를 준다(값이 그대로여서 기록하지 않은 것도 성공).
     bool DeleteCloth(uint32 cloth) noexcept;
@@ -123,6 +138,8 @@ public:
     // 문서에 쓰기 전에 그만둔 편집(할당 실패로 버린 획)을 같은 글로 알린다. 로그는 부른 쪽이
     // 남긴다.
     void NotifyFailed() noexcept;
+    // 다른 메시를 열지 못해 천 복사를 그만두었음을 알린다. 로그는 부른 쪽이 남긴다.
+    void NotifyCopyFailed() noexcept;
     bool SetDeformer(uint32 cloth, uint32 lod, const ClothSnapshot::Deformer& deformer) noexcept;
 
 private:
@@ -139,10 +156,16 @@ private:
     Optional<uint32> CreateFromSection(StringView title, uint32 lod, uint32 section,
                                        const ClothMake& make) noexcept;
 
+    // 프로젝트의 천 LOD 정점 예산이다(0이면 끔).
+    int32 VertexBudget() const noexcept;
+    // 예산을 넘었다는 경고를 로그와 알림으로 옮긴다.
+    void ReportBudget(Span<const MeshDiagnostic> warnings) noexcept;
+
     Allocator& allocator_;
     MeshEditTarget target_;
     EditDocument* document_ = nullptr;
     AssetEditorWindow* window_ = nullptr;
+    const config::ConfigContext* settings_ = nullptr;
 };
 
 } // namespace rocks::editor

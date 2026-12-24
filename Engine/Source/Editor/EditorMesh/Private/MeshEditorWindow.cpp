@@ -495,7 +495,8 @@ Result<void> MeshEditorWindow::StartSectionMenu(const MeshEditorWindowArgs& args
                                             .window = editor.window,
                                             .layout = layout_.Get(),
                                             .state = &previewState_,
-                                            .viewport = preview_->Viewport().Get()});
+                                            .viewport = preview_->Viewport().Get(),
+                                            .settings = editor.preview.settings});
         !started) {
         return started;
     }

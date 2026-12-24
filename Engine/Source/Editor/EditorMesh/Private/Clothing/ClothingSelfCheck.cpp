@@ -5,6 +5,7 @@
 #include "ClothingSelfCheck.h"
 
 #include "../EditorMeshLog.h"
+#include "ClothAddMenu.h"
 #include "ClothDataList.h"
 #include "ClothListRow.h"
 #include "ClothMaskList.h"
@@ -28,6 +29,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Object/ObjectRegistry.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Docking/DockManager.h>
 
@@ -176,6 +178,8 @@ bool CheckClothingTab(const ClothingSelfCheckArgs& args,
     ClothingState& state = *args.tab.State();
     ClothingSelfExpect(ShowsRows(*panel.DataList(), 2, SelfCheckClothNames[0]),
                        "the clothing list shows both cloths", passed);
+    ClothingSelfExpect(panel.AddMenu()->Button()->IsEnabled(),
+                       "clothing can be added from another mesh", passed);
     if (context.capture.IsBound()) {
         ClothingSelfExpect(context.capture.Execute(ClothingHintCaptureName),
                            "the capture without a selection is written", passed);
