@@ -1,6 +1,9 @@
 #pragma once
 
+#include <Abilities/AbilityEffectApplied.h>
 #include <Abilities/AbilityEffectContext.h>
+#include <Abilities/AbilityEffectEvent.h>
+#include <Abilities/AbilityEffectHandle.h>
 #include <Abilities/AbilityEffectSpec.h>
 #include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/AbilityWatchHandle.h>
@@ -13,6 +16,7 @@
 #include <Abilities/IAbilitySystemOwner.h>
 #include <Abilities/TagCountChange.h>
 #include <Abilities/TagWatchKind.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Function.h>
 #include <Core/Memory/SharedPtr.h>
@@ -28,6 +32,7 @@ namespace rocks {
 namespace detail {
 class AbilitySystemState;
 struct AbilitySystemAccess;
+struct ActiveEffect;
 } // namespace detail
 
 // Actor의 능력 체계다(UE UAbilitySystemComponent — Docs/Design/Abilities 2장). 수치 묶음과 태그의
@@ -56,6 +61,10 @@ class ROCKS_ABILITIES_API AbilitySystemComponent : public GameplayTasksComponent
 public:
     using AttributeWatcher = Function<void(const AttributeChange&)>;
     using TagWatcher = Function<void(const TagCountChange&)>;
+    using EffectWatcher = Function<void(const AbilityEffectEvent&)>;
+
+    // RemoveEffect가 쌓인 것을 모두 빼는 수다.
+    static constexpr uint32 AllStacks = NumericLimits<uint32>::Max();
 
     explicit AbilitySystemComponent(Allocator& allocator) noexcept;
     ~AbilitySystemComponent() noexcept override;
@@ -179,6 +188,87 @@ public:
                                              uint32 effect, float level,
                                              AbilityEffectContext&& context) noexcept;
 
+    // 효과를 이 컴포넌트에 적용한다(UE ApplyGameplayEffectSpecToSelf —
+    // Docs/Design/Abilities 4.1절). spec은 바뀌지 않으므로 여러 대상에 다시 써도 된다. 대상의
+    // 사정으로 적용하지 않은 것은 오류가 아니라 Refused다. 오류(이 효과가 한 일이 없다): 등록되기
+    // 전이거나 World에 AbilityWorldSubsystem이 없으면 NotReady(편집 World가 그렇다), 묶음의
+    // ClampCurrent 안이면 Busy, 태그 사전이 다르면 InvalidArgument, 태그 사전이 없는 World에 태그를
+    // 주면 Unsupported, 태그의 수가 넘치면 Overflow, 할당 실패.
+    //
+    // 사용 예:
+    //   auto applied = abilities.ApplyEffect(spec.Value());
+    //   if (applied && applied.Value().outcome == AbilityEffectOutcome::Attached) {
+    //       buff_ = applied.Value().effect;
+    //   }
+    Result<AbilityEffectApplied> ApplyEffect(const AbilityEffectSpec& spec) noexcept;
+
+    // 다른 AbilitySystemComponent target에 적용한다(UE ApplyGameplayEffectSpecToTarget). 효과의
+    // 원본은 부른 컴포넌트가 아니라 spec을 만든 컴포넌트다. 오류: target이 사라졌으면 NotFound,
+    // 나머지는 target에 ApplyEffect를 부른 것과 같다.
+    Result<AbilityEffectApplied> ApplyEffectTo(ObjectHandle target,
+                                               const AbilityEffectSpec& spec) noexcept;
+
+    // 붙은 효과에서 stacks개를 뺀다. 남은 것이 없으면 지운다. 일부만 빼면 시간은 그대로다. 오류:
+    // NotReady, 없는 효과면 NotFound, stacks가 0이면 InvalidArgument, ClampCurrent 안이면 Busy.
+    Result<void> RemoveEffect(const AbilityEffectHandle& effect,
+                              uint32 stacks = AllStacks) noexcept;
+
+    // 이 컴포넌트에 붙어 있는 효과인지다.
+    bool HasEffect(const AbilityEffectHandle& effect) const noexcept;
+
+    // 쌓인 수다. 없는 효과면 0이다.
+    uint32 EffectStackCount(const AbilityEffectHandle& effect) const noexcept;
+
+    // 남은 시간(초)이다. 끝이 없거나 없는 효과면 비었다.
+    Optional<float> EffectRemaining(const AbilityEffectHandle& effect) const noexcept;
+
+    // 기간을 세기 시작한 World의 게임 시간(초)이다. 없는 효과면 비었다.
+    Optional<double> EffectStart(const AbilityEffectHandle& effect) const noexcept;
+
+    // 붙어 있는 효과를 붙은 순서로 out 뒤에 더한다. 오류: NotReady, 할당 실패.
+    Result<void> ActiveEffects(Array<AbilityEffectHandle>& out) const noexcept;
+
+    // 시작부터 끝까지의 기간(초)을 정한다. 이미 그만큼 지났으면 다음 처리에서 끝난다. 끝이 그대로면
+    // 알리지 않는다. 쌓기나 끝남이 기간을 다시 셀 때는 효과의 원래 기간을 쓴다. 오류: NotReady,
+    // NotFound, 끝이 없는 효과면 Unsupported, AbilityMinimumSeconds보다 짧거나 유한하지 않으면
+    // InvalidArgument, ClampCurrent 안이면 Busy, 알림을 받는 쪽이 서로를 너무 깊이 부르면
+    // CapacityExceeded.
+    Result<void> SetEffectDuration(const AbilityEffectHandle& effect, float seconds) noexcept;
+
+    // 기간에 seconds를 더한다. 음수면 줄이고, 남은 시간보다 많이 줄이면 다음 처리에서 끝난다. 오류:
+    // 짧은 값을 받는 것만 빼고 위와 같다.
+    Result<void> AddEffectDuration(const AbilityEffectHandle& effect, float seconds) noexcept;
+
+    // 붙은 효과의 레벨을 바꾸고 크기를 다시 센다(UE SetActiveGameplayEffectLevel). 기간과 주기는
+    // 그대로다. 오류(그대로): NotReady, NotFound, 유한하지 않거나 크기를 셈하지 못하면
+    // InvalidArgument, ClampCurrent 안이면 Busy, 알림을 받는 쪽이 서로를 너무 깊이 부르면
+    // CapacityExceeded, 할당 실패.
+    Result<void> SetEffectLevel(const AbilityEffectHandle& effect, float level) noexcept;
+
+    // 붙은 효과에 쓰는 쪽이 넣는 크기를 바꾸고 다시 센다(UE UpdateActiveGameplayEffectSetByCaller).
+    // 오류: 사전에 없는 태그나 빈 이름이면 InvalidArgument, 나머지는 위와 같다.
+    Result<void> SetEffectCallerValue(const AbilityEffectHandle& effect, tags::TagId tag,
+                                      float value) noexcept;
+    Result<void> SetEffectCallerValue(const AbilityEffectHandle& effect, Name name,
+                                      float value) noexcept;
+
+    // 붙은 효과 하나의 일을 알릴 함수를 건다(UE FActiveGameplayEffectEvents). Removed를 마지막으로
+    // 스스로 풀린다. 오류: NotReady, 없는 효과면 NotFound, 빈 함수면 InvalidArgument, 할당 실패.
+    //
+    // 사용 예:
+    //   auto function = AbilitySystemComponent::EffectWatcher::TryCreate(
+    //       allocator, [icon](const AbilityEffectEvent& event) noexcept {
+    //           icon->SetCount(event.kind == AbilityEffectEventKind::Removed ? 0 : event.stacks);
+    //       });
+    //   auto watch = abilities.WatchEffect(buff_, Move(function.Value()));
+    Result<AbilityWatchHandle> WatchEffect(const AbilityEffectHandle& effect,
+                                           EffectWatcher&& function) noexcept;
+
+    // 이 컴포넌트가 받은 모든 효과의 일과, 이 컴포넌트가 원본인 효과가 적용되고 실행된 일
+    // (AppliedToTarget, ExecutedOnTarget)을 알릴 함수를 건다. 오류: NotReady, 빈 함수면
+    // InvalidArgument, 할당 실패.
+    Result<AbilityWatchHandle> WatchEffects(EffectWatcher&& function) noexcept;
+
     // --- IAbilitySystemOwner ---
 
     ObjectHandle AbilitySystemHandle() const noexcept override {
@@ -198,6 +288,10 @@ private:
     // 태그 함수의 공통 검사다.
     Result<void> CheckTagUse(tags::TagId tag) const noexcept;
     ObjectHandle LiveActor(ObjectHandle actor) const noexcept;
+    // 이 컴포넌트에 붙어 있는 효과다. 없으면 null이다.
+    const detail::ActiveEffect* FindEffect(const AbilityEffectHandle& effect) const noexcept;
+    // 붙어 있는 효과의 번호다. 오류: NotReady, NotFound.
+    Result<uint64> EffectSerial(const AbilityEffectHandle& effect) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "attributeSets", Edit, Category = "Abilities",
                    Help = "Attribute sets this component creates when it wakes up.")

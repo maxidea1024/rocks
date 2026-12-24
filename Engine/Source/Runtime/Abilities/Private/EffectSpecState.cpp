@@ -2,6 +2,7 @@
 
 #include "AbilitySystemState.h"
 #include "AttributeTable.h"
+#include "EffectContributionSource.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEffectIssue.h>
@@ -42,17 +43,17 @@ EffectSpecState::EffectSpecState(SharedPtr<const AbilityTemplateSet> effects, ui
       addedAssetTags_(effects_->Dictionary(), allocator),
       sourceTags_(effects_->Dictionary(), allocator),
       targetTags_(effects_->Dictionary(), allocator), captured_(allocator),
-      callerValues_(allocator), modifiers_(allocator) {
+      callerValues_(allocator), modifiers_(allocator), nextModifiers_(allocator) {
 }
 
-Result<UniquePtr<EffectSpecState>> EffectSpecState::TryClone(Allocator& allocator) const noexcept {
-    using Cloned = Result<UniquePtr<EffectSpecState>>;
+Result<SharedPtr<EffectSpecState>> EffectSpecState::TryClone(Allocator& allocator) const noexcept {
+    using Cloned = Result<SharedPtr<EffectSpecState>>;
     auto newContext = context.TryClone(allocator);
     if (!newContext) {
         return Cloned::Failure(newContext.Error());
     }
 
-    auto made = UniquePtr<EffectSpecState>::TryMake(allocator, effects_, index_, level,
+    auto made = SharedPtr<EffectSpecState>::TryMake(allocator, effects_, index_, level,
                                                     Move(newContext.Value()), allocator);
     if (!made) {
         return made;
@@ -108,6 +109,45 @@ Result<UniquePtr<EffectSpecState>> EffectSpecState::TryClone(Allocator& allocato
 
     if (auto copied = copy.modifiers_.TryAppend(modifiers_.View()); !copied) {
         return Cloned::Failure(copied.Error());
+    }
+
+    return made;
+}
+
+Result<SharedPtr<EffectSpecState>> EffectSpecState::TryMakeLinked(const EffectSpecState& original,
+                                                                  uint32 index,
+                                                                  AbilitySystemState* source,
+                                                                  Allocator& allocator) noexcept {
+    using Linked = Result<SharedPtr<EffectSpecState>>;
+    auto newContext = original.context.TryClone(allocator);
+    if (!newContext) {
+        return Linked::Failure(newContext.Error());
+    }
+
+    auto made = SharedPtr<EffectSpecState>::TryMake(
+        allocator, original.effects_, index, original.level, Move(newContext.Value()), allocator);
+    if (!made) {
+        return made;
+    }
+
+    EffectSpecState& linked = *made.Value();
+    if (auto copied = linked.callerValues_.TryAppend(original.callerValues_.View()); !copied) {
+        return Linked::Failure(copied.Error());
+    }
+
+    if (source != nullptr) {
+        if (auto captured = linked.CaptureSource(*source); !captured) {
+            return Linked::Failure(captured.Error());
+        }
+    }
+
+    // 원본의 태그는 처음 쏜 때의 것이다. 그 적용에만 더한 효과의 태그는 잇지 않는다.
+    if (auto copied = linked.sourceActorTags_.TryCopyFrom(original.sourceActorTags_); !copied) {
+        return Linked::Failure(copied.Error());
+    }
+
+    if (auto copied = linked.sourceTags_.TryCopyFrom(original.sourceActorTags_); !copied) {
+        return Linked::Failure(copied.Error());
     }
 
     return made;
@@ -188,6 +228,46 @@ Result<void> EffectSpecState::CaptureTarget(AbilitySystemState& target) noexcept
     return CaptureSide(target, AttributeCaptureSide::Target);
 }
 
+Result<void> EffectSpecState::RecaptureMissing(AbilitySystemState& target) noexcept {
+    const Array<AttributeCapture>& captures = Effect().captures;
+    for (usize index = 0; index < captured_.Size(); ++index) {
+        const AttributeCapture& capture = captures[index];
+        if (capture.side != AttributeCaptureSide::Target || !captured_[index].IsMissing()) {
+            continue;
+        }
+
+        if (auto captured = CaptureAttribute(target, capture.attribute, capture.snapshot,
+                                             captured_[index], *allocator_);
+            !captured) {
+            return captured;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<SharedPtr<const EffectContributionSource>>
+EffectSpecState::MakeContributionSource(Allocator& allocator) const noexcept {
+    using Made = Result<SharedPtr<const EffectContributionSource>>;
+    tags::TagIdSet source(effects_->Dictionary(), allocator);
+    if (auto copied = source.TryCopyFrom(sourceTags_); !copied) {
+        return Made::Failure(copied.Error());
+    }
+
+    tags::TagIdSet target(effects_->Dictionary(), allocator);
+    if (auto copied = target.TryCopyFrom(targetTags_); !copied) {
+        return Made::Failure(copied.Error());
+    }
+
+    auto made = SharedPtr<EffectContributionSource>::TryMake(allocator, effects_, Move(source),
+                                                             Move(target));
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    return Made::Success(SharedPtr<const EffectContributionSource>(Move(made.Value())));
+}
+
 // --- 셈 ---
 
 const char* EffectSpecState::DescribeProblem(MagnitudeProblem problem) noexcept {
@@ -254,26 +334,49 @@ EffectSpecState::Evaluate(const EffectMagnitudeTemplate& magnitude, float& out) 
     return usable ? problem : MagnitudeProblem::NotFinite;
 }
 
-Result<void> EffectSpecState::CalculateModifiers(const AbilitySystemState& target) noexcept {
+EffectSpecState::MagnitudeProblem
+EffectSpecState::CalculateModifier(usize index, ModifierValue& value) const noexcept {
+    MagnitudeProblem problem = Evaluate(Effect().modifiers[index].magnitude, value.magnitude);
+    if (problem == MagnitudeProblem::None) {
+        value.stacked = Effect().scaleByStacks
+                            ? StackMagnitude(index, value.magnitude, static_cast<float>(stackCount))
+                            : value.magnitude;
+        problem =
+            math::IsFinite(value.stacked) ? MagnitudeProblem::None : MagnitudeProblem::NotFinite;
+    }
+
+    value.known = problem == MagnitudeProblem::None;
+    if (!value.known) {
+        value.magnitude = 0.0f;
+        value.stacked = 0.0f;
+    }
+
+    return problem;
+}
+
+Result<void> EffectSpecState::CalculateModifiers(const AbilitySystemState& target,
+                                                 bool report) noexcept {
     const Array<EffectModifierTemplate>& modifiers = Effect().modifiers;
-    Array<ModifierValue> values(*allocator_);
-    if (auto resized = values.TryResize(modifiers.Size()); !resized) {
+    // 둘 다 자리를 잡아 두면 다음부터 할당하지 않는다.
+    if (auto resized = nextModifiers_.TryResize(modifiers.Size()); !resized) {
         return resized;
+    }
+
+    if (auto reserved = modifiers_.TryReserve(modifiers.Size()); !reserved) {
+        return reserved;
     }
 
     bool failed = false;
     for (usize index = 0; index < modifiers.Size(); ++index) {
-        ModifierValue& value = values[index];
+        ModifierValue& value = nextModifiers_[index];
         value.hasAttribute = target.Attributes().Find(modifiers[index].attribute) != nullptr;
-        const MagnitudeProblem problem = Evaluate(modifiers[index].magnitude, value.magnitude);
-        value.known = problem == MagnitudeProblem::None;
-        if (value.known) {
+        const MagnitudeProblem problem = CalculateModifier(index, value);
+        if (value.known || !value.hasAttribute) {
             continue;
         }
 
-        value.magnitude = 0.0f;
-        if (value.hasAttribute) {
-            failed = true;
+        failed = true;
+        if (report) {
             Log::Error(LogAbilities,
                        "Ability Effect ({Asset}) has no magnitude for modifier {Item}: {Problem}",
                        Effect().name, index, DescribeProblem(problem));
@@ -284,7 +387,9 @@ Result<void> EffectSpecState::CalculateModifiers(const AbilitySystemState& targe
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    modifiers_ = Move(values);
+    Array<ModifierValue> previous = Move(modifiers_);
+    modifiers_ = Move(nextModifiers_);
+    nextModifiers_ = Move(previous);
     return Result<void>::Success();
 }
 
@@ -305,9 +410,9 @@ Result<float> EffectSpecState::CheckSeconds(const char* part, float seconds) con
     return Result<float>::Failure(ErrorCode::InvalidArgument);
 }
 
-Result<float> EffectSpecState::CalculateDuration() const noexcept {
+Result<float> EffectSpecState::CalculateDuration(float carried) const noexcept {
     if (fixedDuration.HasValue()) {
-        return CheckSeconds("duration", fixedDuration.Value());
+        return CheckSeconds("duration", fixedDuration.Value() + carried);
     }
 
     const AbilityEffectTemplate& effect = Effect();
@@ -325,6 +430,7 @@ Result<float> EffectSpecState::CalculateDuration() const noexcept {
     }
 
     seconds *= DurationScale(outgoingDuration_) * DurationScale(incomingDuration_);
+    seconds += carried;
     if (effect.maxDuration.HasValue() && seconds > limit) {
         seconds = limit;
     }
@@ -335,17 +441,6 @@ Result<float> EffectSpecState::CalculateDuration() const noexcept {
 Result<float> EffectSpecState::CalculatePeriod() const noexcept {
     return Effect().HasPeriod() ? CheckSeconds("period", Effect().period.At(level))
                                 : Result<float>::Success(0.0f);
-}
-
-Result<float> EffectSpecState::StackedMagnitude(usize modifier, uint32 stacks) const noexcept {
-    const float magnitude = modifiers_[modifier].magnitude;
-    if (!Effect().scaleByStacks) {
-        return Result<float>::Success(magnitude);
-    }
-
-    const float stacked = StackMagnitude(modifier, magnitude, static_cast<float>(stacks));
-    return math::IsFinite(stacked) ? Result<float>::Success(stacked)
-                                   : Result<float>::Failure(ErrorCode::InvalidArgument);
 }
 
 float EffectSpecState::StackMagnitude(usize modifier, float magnitude, float count) const noexcept {
@@ -387,6 +482,15 @@ Result<void> EffectSpecState::SetCallerValue(tags::TagId tag, Name name, float v
     }
 
     return callerValues_.TryPushBack(CallerValue{tag, name, value});
+}
+
+void EffectSpecState::RemoveCallerValue(tags::TagId tag, Name name) noexcept {
+    for (usize index = 0; index < callerValues_.Size(); ++index) {
+        if (callerValues_[index].tag == tag && callerValues_[index].name == name) {
+            (void)callerValues_.TryRemoveAt(index);
+            return;
+        }
+    }
 }
 
 Result<void> EffectSpecState::AddAssetTag(tags::TagId tag) noexcept {

@@ -1,10 +1,12 @@
 #pragma once
 
 #include "AbilityWatchList.h"
+#include "ActiveEffectList.h"
 #include "AttributeTable.h"
 #include "TagCountMap.h"
 #include "TagWatchKey.h"
 
+#include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AttributeChange.h>
 #include <Abilities/TagCountChange.h>
 #include <Core/Memory/SharedPtr.h>
@@ -23,9 +25,16 @@ public:
     // Flush 한 번이 보내는 알림의 한도다. 넘으면 감시자들이 서로를 끝없이 부르는 것이다.
     static constexpr uint32 MaxNotifications = 1024;
 
-    // dictionary가 null이면 태그를 쓰지 않는 World다.
+    // 어떤 효과의 알림이든 받는 등록의 번호다.
+    static constexpr uint64 AnyEffect = 0;
+
+    // dictionary가 null이면 태그를 쓰지 않는 World다. world가 null이면 효과를 적용하지 못한다.
     AbilitySystemState(AbilitySystemComponent& component, const tags::TagDictionary* dictionary,
-                       Allocator& allocator) noexcept;
+                       const SharedPtr<AbilityWorldState>& world, Allocator& allocator) noexcept;
+
+    AbilitySystemComponent& Component() const noexcept {
+        return component_;
+    }
 
     AttributeTable& Attributes() noexcept {
         return attributes_;
@@ -44,6 +53,14 @@ public:
         return tags_.HasValue() ? &tags_.Value() : nullptr;
     }
 
+    ActiveEffectList& Effects() noexcept {
+        return effects_;
+    }
+
+    const ActiveEffectList& Effects() const noexcept {
+        return effects_;
+    }
+
     AbilityWatchList<AttributeKey, AttributeChange>& AttributeWatches() noexcept {
         return attributeWatches_;
     }
@@ -52,8 +69,22 @@ public:
         return tagWatches_;
     }
 
-    // 모인 알림을 차례로 보낸다. 보내는 가운데나 묶음의 hook 안에서 부르면 바깥의 것이 이어서
-    // 보낸다. 수치를 다시 세는 가운데면 끝난 뒤에 보낸다.
+    // 붙은 효과의 번호로 건다. AnyEffect면 이 컴포넌트의 효과 알림을 모두 받는다.
+    AbilityWatchList<uint64, AbilityEffectEvent>& EffectWatches() noexcept {
+        return effectWatches_;
+    }
+
+    void NotifyEffect(const AbilityEffectEvent& event) noexcept;
+    // 끝난 효과에 건 등록을 푼다.
+    void ReleaseEffectWatches(uint64 serial) noexcept;
+
+    // 바뀐 태그의 조건을 다시 보고, 바뀐 수치를 다시 센 뒤 알린다. 오류는 AttributeTable::Settle과
+    // 같다.
+    Result<void> Settle() noexcept;
+
+    // 모인 알림을 차례로 보낸다. 태그가 바뀌었으면 태그 조건이 있는 변경을 먼저 다시 센다. 보내는
+    // 가운데나 묶음의 hook 안에서 부르면 바깥의 것이 이어서 보낸다. 수치를 다시 세는 가운데면 끝난
+    // 뒤에 보낸다.
     void Flush() noexcept;
 
     // 컴포넌트가 World를 떠난다.
@@ -64,6 +95,11 @@ public:
     AbilitySystemState* waitingNext = nullptr;
 
 private:
+    // 미룬 변경을 붙이고, 받은 태그가 바뀌었으면 변경의 태그 조건을 다시 본다. 반환: 한 일이
+    // 있는지다.
+    bool RefreshConditions() noexcept;
+    // 태그 조건으로 달라진 수치를 다시 센다. 실패하면 Error를 남기고 다음에 다시 센다.
+    void SettleConditions() noexcept;
     bool NotifyTag() noexcept;
     bool NotifyAttribute() noexcept;
     // 남은 알림을 버린다. 반환: 버린 것이 있었는지다.
@@ -74,6 +110,10 @@ private:
     Optional<TagCountMap> tags_;
     AbilityWatchList<AttributeKey, AttributeChange> attributeWatches_;
     AbilityWatchList<TagWatchKey, TagCountChange> tagWatches_;
+    AbilityWatchList<uint64, AbilityEffectEvent> effectWatches_;
+    ActiveEffectList effects_;
+    // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
+    uint64 conditionRevision_ = 0;
     bool flushing_ = false;
     bool closed_ = false;
 };

@@ -54,9 +54,10 @@ public:
     explicit AttributeAggregate(Allocator& allocator) noexcept : entries_(allocator) {
     }
 
-    // 변경을 붙인다. 반환: 떼거나 고칠 때 쓰는 번호(0이 아니다). 오류: 단계가 범위 밖이거나 크기가
-    // 유한하지 않으면 InvalidArgument, 할당 실패.
-    Result<uint64> Add(const Contribution& contribution) noexcept;
+    // 변경을 붙인다. before가 붙어 있는 변경의 번호면 그 앞에, 아니면 끝에 넣는다. Override는 먼저
+    // 붙은 것을 쓰므로 순서가 값을 정한다. 반환: 떼거나 고칠 때 쓰는 번호(0이 아니다). 오류: 단계가
+    // 범위 밖이거나 크기가 유한하지 않으면 InvalidArgument, 할당 실패.
+    Result<uint64> Add(const Contribution& contribution, uint64 before = 0) noexcept;
 
     // 뗐으면 참이다. 남은 것의 순서는 그대로다.
     bool Remove(uint64 id) noexcept;
@@ -67,6 +68,9 @@ public:
     // 크기와 듣는지를 바꾼다. 둘 가운데 하나라도 달라졌으면 참이다. 꺼진 변경의 크기도 다른
     // 효과가 읽는 값에 들 수 있다. 크기는 유한해야 한다.
     bool Update(uint64 id, float magnitude, bool active) noexcept;
+
+    // 듣는지만 바꾼다. 달라졌으면 참이다.
+    bool SetActive(uint64 id, bool active) noexcept;
 
     bool IsEmpty() const noexcept {
         return entries_.IsEmpty();

@@ -76,12 +76,14 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/ModularGameplay/Private/ActorExtensionCommands.h",
         // 시험이 설정과 콘솔 명령을 직접 등록한다(ModularGameplay MG6c — EngineModular 링크).
         "Engine/Source/Runtime/GameFeatures/Private/GameFeatureSettings.h",
-        // 시험이 수치의 합산과 다시 세는 순서, 태그의 수, 적용 값의 셈을 직접 돌린다(Abilities AB1·AB2 — EngineModular 링크).
+        // 시험이 수치의 합산과 다시 세는 순서, 태그의 수, 적용 값의 셈, 효과의 일정을 직접 돌린다(Abilities AB1·AB2 — EngineModular 링크).
         "Engine/Source/Runtime/Abilities/Private/AbilitySystemAccess.h",
         "Engine/Source/Runtime/Abilities/Private/AbilitySystemState.h",
+        "Engine/Source/Runtime/Abilities/Private/ActiveEffectList.h",
         "Engine/Source/Runtime/Abilities/Private/AttributeAggregate.h",
         "Engine/Source/Runtime/Abilities/Private/AttributeTable.h",
         "Engine/Source/Runtime/Abilities/Private/CapturedAttribute.h",
+        "Engine/Source/Runtime/Abilities/Private/EffectSchedule.h",
         "Engine/Source/Runtime/Abilities/Private/EffectSpecState.h",
         "Engine/Source/Runtime/Abilities/Private/TagCountMap.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",

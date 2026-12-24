@@ -1,10 +1,13 @@
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
+#include "AbilityWorldState.h"
 #include "EffectSpecAccess.h"
 #include "EffectSpecState.h"
 
 #include <Abilities/AbilitiesLog.h>
+#include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AbilitySystemComponent.generated.h>
+#include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/AttributeSet.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -15,6 +18,14 @@ namespace rocks {
 detail::AbilitySystemState*
 detail::AbilitySystemAccess::State(AbilitySystemComponent& component) noexcept {
     return component.state_.Get();
+}
+
+SharedPtr<detail::AbilitySystemState>
+detail::AbilitySystemAccess::StateOf(World& world, ObjectHandle component) noexcept {
+    // 곧 파괴될 컴포넌트도 떠나기 전까지는 받는다.
+    auto found = world.With<AbilitySystemComponent>(
+        component, [](AbilitySystemComponent& abilities) noexcept { return abilities.state_; });
+    return found ? Move(found.Value()) : SharedPtr<AbilitySystemState>{};
 }
 
 AbilitySystemComponent::AbilitySystemComponent(Allocator& allocator) noexcept
@@ -31,8 +42,12 @@ Result<void> AbilitySystemComponent::OnRegister() noexcept {
         return registered;
     }
 
-    auto state = SharedPtr<detail::AbilitySystemState>::TryMake(*allocator_, *this,
-                                                                GetWorld().Tags(), *allocator_);
+    // 편집 World처럼 Subsystem이 없으면 수치와 태그만 쓴다.
+    const auto* const subsystem = GetWorld().GetSubsystem<AbilityWorldSubsystem>();
+    auto state = SharedPtr<detail::AbilitySystemState>::TryMake(
+        *allocator_, *this, GetWorld().Tags(),
+        subsystem != nullptr ? subsystem->State() : SharedPtr<detail::AbilityWorldState>{},
+        *allocator_);
     if (!state) {
         return Result<void>::Failure(state.Error());
     }
@@ -75,7 +90,8 @@ void AbilitySystemComponent::OnUnregister() noexcept {
 uint32 AbilitySystemComponent::RemapRegenerationHandles(ActorRegenerationRemap remap,
                                                         void* user) noexcept {
     const uint32 changed = RemapRegenerationHandle(ownerActor_, remap, user) +
-                           RemapRegenerationHandle(avatarActor_, remap, user);
+                           RemapRegenerationHandle(avatarActor_, remap, user) +
+                           (state_ ? state_->Effects().RemapHandles(remap, user) : 0);
     return changed + GameplayTasksComponent::RemapRegenerationHandles(remap, user);
 }
 
@@ -254,7 +270,7 @@ AbilitySystemComponent::MakeEffectSpec(const SharedPtr<const AbilityTemplateSet>
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto spec = UniquePtr<detail::EffectSpecState>::TryMake(*allocator_, effects, effect, level,
+    auto spec = SharedPtr<detail::EffectSpecState>::TryMake(*allocator_, effects, effect, level,
                                                             Move(context), *allocator_);
     if (!spec) {
         return Made::Failure(spec.Error());
@@ -265,6 +281,156 @@ AbilitySystemComponent::MakeEffectSpec(const SharedPtr<const AbilityTemplateSet>
     }
 
     return Made::Success(detail::EffectSpecAccess::Make(Move(spec.Value()), *allocator_));
+}
+
+Result<AbilityEffectApplied>
+AbilitySystemComponent::ApplyEffect(const AbilityEffectSpec& spec) noexcept {
+    return state_ ? state_->Effects().Apply(detail::EffectSpecAccess::State(spec))
+                  : Result<AbilityEffectApplied>::Failure(ErrorCode::NotReady);
+}
+
+Result<AbilityEffectApplied>
+AbilitySystemComponent::ApplyEffectTo(ObjectHandle target, const AbilityEffectSpec& spec) noexcept {
+    using Applied = Result<AbilityEffectApplied>;
+    if (!GetWorld().Resolve<AbilitySystemComponent>(target)) {
+        return Applied::Failure(ErrorCode::NotFound);
+    }
+
+    const SharedPtr<detail::AbilitySystemState> state =
+        detail::AbilitySystemAccess::StateOf(GetWorld(), target);
+    return state ? state->Effects().Apply(detail::EffectSpecAccess::State(spec))
+                 : Applied::Failure(ErrorCode::NotReady);
+}
+
+Result<uint64>
+AbilitySystemComponent::EffectSerial(const AbilityEffectHandle& effect) const noexcept {
+    if (!state_) {
+        return Result<uint64>::Failure(ErrorCode::NotReady);
+    }
+
+    return HasEffect(effect) ? Result<uint64>::Success(effect.serial)
+                             : Result<uint64>::Failure(ErrorCode::NotFound);
+}
+
+const detail::ActiveEffect*
+AbilitySystemComponent::FindEffect(const AbilityEffectHandle& effect) const noexcept {
+    return state_ && effect.component == Handle() ? state_->Effects().Find(effect.serial) : nullptr;
+}
+
+Result<void> AbilitySystemComponent::RemoveEffect(const AbilityEffectHandle& effect,
+                                                  uint32 stacks) noexcept {
+    const auto serial = EffectSerial(effect);
+    return serial ? state_->Effects().Remove(serial.Value(), stacks)
+                  : Result<void>::Failure(serial.Error());
+}
+
+bool AbilitySystemComponent::HasEffect(const AbilityEffectHandle& effect) const noexcept {
+    return FindEffect(effect) != nullptr;
+}
+
+uint32 AbilitySystemComponent::EffectStackCount(const AbilityEffectHandle& effect) const noexcept {
+    const detail::ActiveEffect* const found = FindEffect(effect);
+    return found != nullptr ? found->Spec().stackCount : 0;
+}
+
+Optional<float>
+AbilitySystemComponent::EffectRemaining(const AbilityEffectHandle& effect) const noexcept {
+    const detail::ActiveEffect* const found = FindEffect(effect);
+    if (found == nullptr || !found->HasDuration()) {
+        return {};
+    }
+
+    return static_cast<float>(math::Max(found->EndTime() - state_->Effects().Now(), 0.0));
+}
+
+Optional<double>
+AbilitySystemComponent::EffectStart(const AbilityEffectHandle& effect) const noexcept {
+    const detail::ActiveEffect* const found = FindEffect(effect);
+    return found != nullptr ? Optional<double>(found->start) : Optional<double>{};
+}
+
+Result<void> AbilitySystemComponent::ActiveEffects(Array<AbilityEffectHandle>& out) const noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return state_->Effects().ForEach([&](const detail::ActiveEffect& effect) noexcept {
+        return out.TryPushBack(state_->Effects().HandleOf(effect));
+    });
+}
+
+Result<void> AbilitySystemComponent::SetEffectDuration(const AbilityEffectHandle& effect,
+                                                       float seconds) noexcept {
+    // NaN도 여기서 걸린다.
+    if (!(seconds >= AbilityMinimumSeconds) || !math::IsFinite(seconds)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto serial = EffectSerial(effect);
+    return serial ? state_->Effects().SetDuration(serial.Value(), seconds)
+                  : Result<void>::Failure(serial.Error());
+}
+
+Result<void> AbilitySystemComponent::AddEffectDuration(const AbilityEffectHandle& effect,
+                                                       float seconds) noexcept {
+    if (!math::IsFinite(seconds)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto serial = EffectSerial(effect);
+    return serial ? state_->Effects().SetDuration(serial.Value(), FindEffect(effect)->duration +
+                                                                      static_cast<double>(seconds))
+                  : Result<void>::Failure(serial.Error());
+}
+
+Result<void> AbilitySystemComponent::SetEffectLevel(const AbilityEffectHandle& effect,
+                                                    float level) noexcept {
+    if (!math::IsFinite(level)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto serial = EffectSerial(effect);
+    return serial ? state_->Effects().SetLevel(serial.Value(), level)
+                  : Result<void>::Failure(serial.Error());
+}
+
+Result<void> AbilitySystemComponent::SetEffectCallerValue(const AbilityEffectHandle& effect,
+                                                          tags::TagId tag, float value) noexcept {
+    const auto serial = EffectSerial(effect);
+    if (!serial) {
+        return Result<void>::Failure(serial.Error());
+    }
+
+    const tags::TagDictionary& dictionary = FindEffect(effect)->Spec().Effects()->Dictionary();
+    if (!tag.IsValid() || !dictionary.Contains(tag) || !math::IsFinite(value)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return state_->Effects().SetCallerValue(serial.Value(), tag, {}, value);
+}
+
+Result<void> AbilitySystemComponent::SetEffectCallerValue(const AbilityEffectHandle& effect,
+                                                          Name name, float value) noexcept {
+    if (name.IsNone() || !math::IsFinite(value)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto serial = EffectSerial(effect);
+    return serial ? state_->Effects().SetCallerValue(serial.Value(), {}, name, value)
+                  : Result<void>::Failure(serial.Error());
+}
+
+Result<AbilityWatchHandle> AbilitySystemComponent::WatchEffect(const AbilityEffectHandle& effect,
+                                                               EffectWatcher&& function) noexcept {
+    const auto serial = EffectSerial(effect);
+    return serial ? state_->EffectWatches().Add(serial.Value(), Move(function))
+                  : Result<AbilityWatchHandle>::Failure(serial.Error());
+}
+
+Result<AbilityWatchHandle> AbilitySystemComponent::WatchEffects(EffectWatcher&& function) noexcept {
+    return state_
+               ? state_->EffectWatches().Add(detail::AbilitySystemState::AnyEffect, Move(function))
+               : Result<AbilityWatchHandle>::Failure(ErrorCode::NotReady);
 }
 
 } // namespace rocks

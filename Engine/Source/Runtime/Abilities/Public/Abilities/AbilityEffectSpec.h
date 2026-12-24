@@ -3,7 +3,7 @@
 #include <Abilities/AbilityEffectContext.h>
 #include <Abilities/AbilityEffectTemplate.h>
 #include <Base/Types.h>
-#include <Core/Memory/UniquePtr.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
@@ -88,12 +88,12 @@ public:
 private:
     friend struct detail::EffectSpecAccess;
 
-    explicit AbilityEffectSpec(UniquePtr<detail::EffectSpecState>&& state,
+    explicit AbilityEffectSpec(SharedPtr<detail::EffectSpecState>&& state,
                                Allocator& allocator) noexcept;
 
     bool IsKnownTag(tags::TagId tag) const noexcept;
 
-    UniquePtr<detail::EffectSpecState> state_;
+    SharedPtr<detail::EffectSpecState> state_;
     Allocator* allocator_;
 };
 

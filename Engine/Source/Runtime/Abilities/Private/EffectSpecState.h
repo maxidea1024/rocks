@@ -11,7 +11,6 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
-#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
@@ -21,9 +20,11 @@
 namespace rocks::detail {
 
 class AbilitySystemState;
+struct EffectContributionSource;
 
 // 효과를 한 번 쓸 때의 값이다(UE FGameplayEffectSpec — Docs/Design/Abilities 3.5절).
-// AbilityEffectSpec의 안쪽이고, 붙은 효과도 이것을 갖는다.
+// AbilityEffectSpec의 안쪽이고, 붙은 효과도 이것을 갖는다. 실행하는 동안 hook이 그 효과를 지우거나
+// 다른 적용 값으로 바꿀 수 있어 함께 쥔다.
 class ROCKS_ABILITIES_API EffectSpecState {
 public:
     // 쓰는 쪽이 넣은 크기다.
@@ -34,9 +35,12 @@ public:
         float value = 0.0f;
     };
 
-    // 변경 하나의 셈한 크기다. 쌓인 수는 곱하지 않았다.
+    // 변경 하나의 셈한 크기다.
     struct ModifierValue {
+        // 쌓인 수를 곱하기 전이다.
         float magnitude = 0.0f;
+        // stackCount를 곱한 것이다(4.3절). 유한하다.
+        float stacked = 0.0f;
         // 셈했는지다. 대상에 없는 수치의 변경은 셈하지 못해도 된다.
         bool known = false;
         // 대상에 그 수치가 있다.
@@ -50,7 +54,16 @@ public:
     EffectSpecState(const EffectSpecState&) = delete;
     EffectSpecState& operator=(const EffectSpecState&) = delete;
 
-    Result<UniquePtr<EffectSpecState>> TryClone(Allocator& allocator) const noexcept;
+    Result<SharedPtr<EffectSpecState>> TryClone(Allocator& allocator) const noexcept;
+
+    // original이 이어서 부르는 효과의 적용 값이다. 레벨, 문맥, 쓰는 쪽이 넣은 크기, 잡은 원본
+    // Actor의 태그를 잇는다. index는 original의 Effects() 안의 번호다. 원본의 수치는 source에서
+    // 새로 잡는다. source가 null이면 원본이 사라진 것이고 잡지 못한다. 오류: 할당 실패, 문맥을 베낄
+    // 수 없으면 Unsupported.
+    static Result<SharedPtr<EffectSpecState>> TryMakeLinked(const EffectSpecState& original,
+                                                            uint32 index,
+                                                            AbilitySystemState* source,
+                                                            Allocator& allocator) noexcept;
 
     // --- 잡기 ---
 
@@ -64,28 +77,56 @@ public:
     // 대상의 태그와 수치를 잡는다. 앞에 잡은 대상의 것은 버린다. 오류는 위와 같다.
     Result<void> CaptureTarget(AbilitySystemState& target) noexcept;
 
+    // 대상에 없어 잡지 못한 대상의 수치만 다시 잡는다. 붙은 뒤에 묶음이 생겼을 때 부른다. 오류:
+    // 할당 실패.
+    Result<void> RecaptureMissing(AbilitySystemState& target) noexcept;
+
     // --- 셈 ---
 
-    // 변경마다 크기를 셈한다. target은 수치가 있는지를 보는 데 쓴다. 대상에 있는 수치의 크기를
-    // 셈하지 못하면 Error를 남기고 InvalidArgument다. 오류: 위와 할당 실패. 실패하면 앞에 셈한 것이
-    // 그대로다.
-    Result<void> CalculateModifiers(const AbilitySystemState& target) noexcept;
+    // 변경마다 크기를 셈하고 stackCount를 곱한다. target은 수치가 있는지를 보는 데 쓴다. 대상에
+    // 있는 수치의 크기를 셈하지 못하거나 곱한 것이 유한하지 않으면 InvalidArgument고, report면
+    // Error를 남긴다. 오류: 위와 할당 실패. 실패하면 앞에 셈한 것이 그대로다. 한 번 성공한 뒤로는
+    // 할당하지 않는다.
+    Result<void> CalculateModifiers(const AbilitySystemState& target, bool report = true) noexcept;
 
-    // 기간(초)이다. Timed인 효과에만 부른다. 두 기간 수치를 곱하고 최대 기간으로 자른다. 셈하지
-    // 못하거나 AbilityMinimumSeconds보다 짧으면 Error를 남기고 InvalidArgument다.
-    Result<float> CalculateDuration() const noexcept;
+    // 기간(초)이다. Timed인 효과에만 부른다. 두 기간 수치를 곱하고 carried(앞의 적용에서 남은 초)를
+    // 더한 뒤 최대 기간으로 자른다. 셈하지 못하거나 AbilityMinimumSeconds보다 짧으면 Error를 남기고
+    // InvalidArgument다.
+    Result<float> CalculateDuration(float carried = 0.0f) const noexcept;
 
     // 주기(초)다. 주기가 없으면 0이다. 짧으면 CalculateDuration과 같다.
     Result<float> CalculatePeriod() const noexcept;
-
-    // 셈한 크기에 쌓인 수를 곱한 것이다(4.3절). 오류: 유한하지 않으면 InvalidArgument다. 많이
-    // 쌓은 MultiplyCompound가 그렇다. 로그는 남기지 않는다.
-    Result<float> StackedMagnitude(usize modifier, uint32 stacks) const noexcept;
 
     // 이 효과가 수치를 읽는 조건이다. 태그 필터는 비어 있다.
     AttributeQuery Query() const noexcept {
         return AttributeQuery{sourceTags_, targetTags_};
     }
+
+    // 붙은 효과의 크기를 정하는 살아 있는 수치다. 기간만 읽는 수치는 들지 않는다. 대상의 받는
+    // 기간이 바뀌어도 이미 붙은 효과의 기간은 그대로이기 때문이다. 같은 수치를 여러 번 줄 수 있다.
+    // visit(node)의 반환이 실패면 그것을 돌려준다.
+    template <class Visit>
+    Result<void> ForEachModifierInput(const Visit& visit) const noexcept {
+        for (const EffectModifierTemplate& modifier : Effect().modifiers) {
+            const auto* const read = modifier.magnitude.TryGet<AttributeMagnitudeTemplate>();
+            AttributeNode* const node = read != nullptr && read->capture < captured_.Size()
+                                            ? captured_[read->capture].Live()
+                                            : nullptr;
+            if (node == nullptr) {
+                continue;
+            }
+
+            if (auto visited = visit(*node); !visited) {
+                return visited;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 살아 있는 변경에 붙일 이 적용의 태그다. 오류: 할당 실패.
+    Result<SharedPtr<const EffectContributionSource>>
+    MakeContributionSource(Allocator& allocator) const noexcept;
 
     // --- 칸 ---
 
@@ -112,6 +153,8 @@ public:
     // tag가 0이면 name의 값이다. 넣지 않았으면 null이다.
     const float* FindCallerValue(tags::TagId tag, Name name) const noexcept;
     Result<void> SetCallerValue(tags::TagId tag, Name name, float value) noexcept;
+    // 넣은 값을 지운다. 넣지 않았으면 아무 일도 하지 않는다.
+    void RemoveCallerValue(tags::TagId tag, Name name) noexcept;
 
     // 이번 적용에만 효과의 태그를 더한다. 태그 조건에서는 원본의 태그와 함께 본다. 오류: 할당
     // 실패. 그때는 그대로다.
@@ -125,6 +168,16 @@ public:
     // 만들 때 잡은 원본 Actor의 태그다.
     const tags::TagIdSet& SourceActorTags() const noexcept {
         return sourceActorTags_;
+    }
+
+    // 태그 조건이 보는 원본의 태그다. 원본 Actor의 것과 이번 적용에만 더한 효과의 것이다.
+    const tags::TagIdSet& SourceTags() const noexcept {
+        return sourceTags_;
+    }
+
+    // 잡은 대상의 태그다.
+    const tags::TagIdSet& TargetTags() const noexcept {
+        return targetTags_;
     }
 
     float level = 0.0f;
@@ -155,11 +208,13 @@ private:
     // 기간에 곱하는 수치다. 그 수치가 없으면 1이다.
     float DurationScale(const CapturedAttribute& attribute) const noexcept;
     Result<float> CheckSeconds(const char* part, float seconds) const noexcept;
+    // 변경 하나를 셈한다. 셈하지 못하면 value.known이 거짓이다.
+    MagnitudeProblem CalculateModifier(usize index, ModifierValue& value) const noexcept;
+    float StackMagnitude(usize modifier, float magnitude, float count) const noexcept;
 
     Allocator* allocator_;
     SharedPtr<const AbilityTemplateSet> effects_;
     uint32 index_ = 0;
-    float StackMagnitude(usize modifier, float magnitude, float count) const noexcept;
 
     tags::TagIdSet sourceActorTags_;
     tags::TagIdSet addedAssetTags_;
@@ -172,6 +227,8 @@ private:
     CapturedAttribute incomingDuration_;
     Array<CallerValue> callerValues_;
     Array<ModifierValue> modifiers_;
+    // 다음 셈을 적을 자리다. 성공하면 modifiers_와 바꾼다.
+    Array<ModifierValue> nextModifiers_;
 };
 
 } // namespace rocks::detail

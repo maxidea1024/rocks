@@ -303,6 +303,13 @@ Result<void> AttributeTable::SettleInitial(const AttributeSetRecord& set) noexce
         return evaluated;
     }
 
+    // 대상에 이 묶음이 없어 크기를 셈하지 못했던 변경도 자르기 전에 듣게 한다.
+    if (owner_.Effects().OnAttributesAppeared()) {
+        if (auto evaluated = EvaluateSet(set); !evaluated) {
+            return evaluated;
+        }
+    }
+
     if (ClampInitial(set)) {
         if (auto evaluated = EvaluateSet(set); !evaluated) {
             return evaluated;
@@ -561,22 +568,75 @@ Result<void> AttributeTable::SetBase(const AttributeKey& key, float value) noexc
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (hookDepth_ >= MaxHookDepth) {
-        Log::Error(LogAbilities,
-                   "The hooks of {Set}.{Attribute} change attributes more than {Limit} levels "
-                   "deep; the change is refused",
-                   node->set->type.Name(), node->name, MaxHookDepth);
+    if (!CheckHookDepth(*node)) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     Array<SharedPtr<AbilitySystemState>> others(*allocator_);
-    auto written = WriteBase(*node, value, others);
+    auto written = WriteBase(*node, value, nullptr, others);
     // 이 값을 바꾸지 못했어도 hook이 바꾼 것이 있을 수 있다.
     FlushWith(others);
     return written;
 }
 
+bool AttributeTable::CheckHookDepth(const AttributeNode& node) const noexcept {
+    if (hookDepth_ < MaxHookDepth) {
+        return true;
+    }
+
+    Log::Error(LogAbilities,
+               "The hooks of {Set}.{Attribute} change attributes more than {Limit} levels "
+               "deep; the change is refused",
+               node.set->type.Name(), node.name, MaxHookDepth);
+    return false;
+}
+
+bool AttributeTable::Execute(AttributeExecution& execution, const AttributeCause& cause,
+                             Array<SharedPtr<AbilitySystemState>>& others) noexcept {
+    // hook이 고칠 수 있는 것은 크기뿐이다.
+    const AttributeKey key = execution.attribute;
+    const AttributeOp op = execution.op;
+    auto* const node = const_cast<AttributeNode*>(Find(key));
+    if (node == nullptr || !CheckHookDepth(*node)) {
+        return false;
+    }
+
+    // 묶음을 붙이고 떼는 일은 hook 안에서 Busy라 이 함수가 도는 동안 묶음이 그대로다.
+    const AttributeSetRecord& set = *node->set;
+    bool allowed = false;
+    (void)CallSet(set,
+                  [&](AttributeSet& object) noexcept { allowed = object.CanExecute(execution); });
+    if (!allowed) {
+        return false;
+    }
+
+    execution.attribute = key;
+    execution.op = op;
+    execution.old = node->value.baseValue;
+    const float value = ApplyAttributeOp(op, execution.old, execution.magnitude);
+    if (!platform::PlatformMath::IsFinite(execution.magnitude) ||
+        !platform::PlatformMath::IsFinite(value)) {
+        Log::Error(LogAbilities,
+                   "Ability Effect ({Asset}) would make {Set}.{Attribute} a number that is not "
+                   "finite; the modifier is skipped",
+                   execution.data.name, set.type.Name(), node->name);
+        return false;
+    }
+
+    if (auto written = WriteBase(*node, value, &cause, others); !written) {
+        Log::Error(
+            LogAbilities, "Ability Effect ({Asset}) could not change {Set}.{Attribute}: {Error}",
+            execution.data.name, set.type.Name(), node->name, ErrorCodeName(written.Error()));
+        return false;
+    }
+
+    execution.now = node->value.baseValue;
+    (void)CallSet(set, [&](AttributeSet& object) noexcept { object.OnEffectExecuted(execution); });
+    return true;
+}
+
 Result<void> AttributeTable::WriteBase(AttributeNode& node, float value,
+                                       const AttributeCause* cause,
                                        Array<SharedPtr<AbilitySystemState>>& others) noexcept {
     const AttributeSetRecord& set = *node.set;
     float clamped = value;
@@ -608,6 +668,11 @@ Result<void> AttributeTable::WriteBase(AttributeNode& node, float value,
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
+    node.cause.Reset();
+    if (cause != nullptr && node.pending) {
+        node.cause = *cause;
+    }
+
     (void)CallSet(
         set, [&](AttributeSet& object) noexcept { object.OnBaseChanged(node.key, old, clamped); });
     return Result<void>::Success();
@@ -626,10 +691,10 @@ Result<void> AttributeTable::Apply(const AttributeKey& key, AttributeOp op,
 
 // --- 살아 있는 변경 ---
 
-Result<uint64>
-AttributeTable::AddContribution(AttributeNode& node,
-                                const AttributeAggregate::Contribution& contribution) noexcept {
-    auto added = node.aggregate.Add(contribution);
+Result<uint64> AttributeTable::AddContribution(AttributeNode& node,
+                                               const AttributeAggregate::Contribution& contribution,
+                                               uint64 before) noexcept {
+    auto added = node.aggregate.Add(contribution, before);
     node.dirty = node.dirty || added.IsOk();
     return added;
 }
@@ -641,6 +706,10 @@ void AttributeTable::RemoveContribution(AttributeNode& node, uint64 id) noexcept
 void AttributeTable::UpdateContribution(AttributeNode& node, uint64 id, float magnitude,
                                         bool active) noexcept {
     node.dirty = node.aggregate.Update(id, magnitude, active) || node.dirty;
+}
+
+void AttributeTable::SetContributionActive(AttributeNode& node, uint64 id, bool active) noexcept {
+    node.dirty = node.aggregate.SetActive(id, active) || node.dirty;
 }
 
 // --- 알림 ---
@@ -661,7 +730,7 @@ void AttributeTable::MarkPending(AttributeNode& node) noexcept {
     lastPending_ = &node;
 }
 
-AttributeNode* AttributeTable::PopChanged(float& old) noexcept {
+AttributeNode* AttributeTable::PopChanged(AttributeChange& change) noexcept {
     while (firstPending_ != nullptr) {
         AttributeNode& node = *firstPending_;
         firstPending_ = node.nextPending;
@@ -671,9 +740,11 @@ AttributeNode* AttributeTable::PopChanged(float& old) noexcept {
 
         node.pending = false;
         node.nextPending = nullptr;
+        const Optional<AttributeCause> cause = node.cause;
+        node.cause.Reset();
         // 알리기 전에 원래 값으로 돌아왔거나 묶음이 떨어졌다.
         if (node.HasValue() && node.value.currentValue != node.reported) {
-            old = node.reported;
+            change = AttributeChange{node.key, node.reported, node.value.currentValue, cause};
             node.reported = node.value.currentValue;
             return &node;
         }

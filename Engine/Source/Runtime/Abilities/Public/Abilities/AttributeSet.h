@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Abilities/AttributeExecution.h>
 #include <Abilities/AttributeKey.h>
 #include <Abilities/AttributeStackRule.h>
 #include <Abilities/AttributeValue.h>
@@ -73,6 +74,22 @@ public:
 
     // 지금 값이 바뀌었다(UE PostAttributeChange). 함께 바뀐 다른 수치도 모두 새 값이다.
     virtual void OnCurrentChanged(const AttributeKey& attribute, float old, float now) noexcept;
+
+    // 즉시 효과나 주기 효과가 바탕값을 바꾸기 직전이다(UE PreGameplayEffectExecute). 거짓이면 이
+    // 변경만 하지 않는다. magnitude를 고쳐 크기를 바꿔도 된다. 유한하지 않으면 Error 뒤 하지
+    // 않는다. 다른 칸을 고친 것은 보지 않는다.
+    virtual bool CanExecute(AttributeExecution& execution) noexcept;
+
+    // 즉시 효과나 주기 효과가 바탕값을 바꾼 뒤다(UE PostGameplayEffectExecute). 잘려서 값이
+    // 그대로여도 부른다. 받은 피해를 체력으로 옮기는 일을 여기서 한다.
+    //
+    // 사용 예:
+    //   if (Is(execution.attribute, damage)) {
+    //       const float taken = execution.now;
+    //       (void)AbilitySystem()->SetAttributeBase(KeyOf(damage), 0.0f);
+    //       (void)AbilitySystem()->SetAttributeBase(KeyOf(health), health.baseValue - taken);
+    //   }
+    virtual void OnEffectExecuted(const AttributeExecution& execution) noexcept;
 
     // 이 수치에 붙은 변경 가운데 무엇을 셀지다(UE OnAttributeAggregatorCreated). 묶음을 붙일 때
     // 수치마다 한 번 묻는다.

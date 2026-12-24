@@ -317,13 +317,12 @@ TEST(AbilityEffectCapture_ReportsAllocationFailure) {
 
     CHECK(attempt > 2);
 
-    // 다시 셈하다 실패하면 앞에 셈한 크기가 남는다.
+    // 한 번 셈한 뒤에는 할당하지 않는다. 살아 있는 값이 바뀔 때마다 다시 셈하기 때문이다.
     AbilityEffectSpec spec = scene.Spec();
     REQUIRE(scene.Calculate(spec));
     scene.world.memory.FailFromAttempt(1);
     EffectSpecState& state = EffectSpecAccess::State(spec);
-    CHECK(state.CalculateModifiers(scene.world.State(scene.target)).Error() ==
-          ErrorCode::OutOfMemory);
+    CHECK(state.CalculateModifiers(scene.world.State(scene.target)));
     scene.world.memory.DisableFailure();
     REQUIRE(state.Modifiers().Size() == 1);
     CHECK(state.Modifiers()[0].magnitude == 55.0f);

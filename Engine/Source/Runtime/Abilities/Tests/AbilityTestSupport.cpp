@@ -3,6 +3,7 @@
 #include <AbilitiesTestFixtures/AbilitiesTestFixtures.module.generated.h>
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilitiesModule.h>
+#include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/AttributeSetEntry.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ObjectFieldEdit.h>
@@ -99,7 +100,9 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags) noexcept
     WorldDesc desc;
     desc.name = "Abilities";
     desc.context = {AbilityContext, 1};
-    desc.timeStep = {FrameSeconds, 0.25, 8};
+    desc.timeStep = {FrameSeconds, LongestFrame, 8};
+    const WorldSubsystemType subsystems[] = {AbilityWorldSubsystem::Type()};
+    desc.subsystems = subsystems;
     desc.kind = kind;
     desc.objects.names = &names;
     desc.tags = withTags ? &dictionary : nullptr;

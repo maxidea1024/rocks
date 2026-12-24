@@ -2,10 +2,12 @@
 
 #include "AttributeAggregate.h"
 
+#include <Abilities/AttributeCause.h>
 #include <Abilities/AttributeKey.h>
 #include <Abilities/AttributeStackRule.h>
 #include <Abilities/AttributeValue.h>
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::detail {
@@ -64,6 +66,8 @@ struct AttributeNode {
     bool dividedByZero = false;
     // 알림을 기다린다.
     bool pending = false;
+    // 바탕값을 마지막에 바꾼 효과다. 알림을 기다리는 동안만 있다.
+    Optional<AttributeCause> cause{};
     AttributeNode* nextPending = nullptr;
 };
 

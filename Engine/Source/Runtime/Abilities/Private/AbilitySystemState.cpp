@@ -9,12 +9,51 @@ namespace rocks::detail {
 
 AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
                                        const tags::TagDictionary* dictionary,
+                                       const SharedPtr<AbilityWorldState>& world,
                                        Allocator& allocator) noexcept
     : component_(component), attributes_(*this, component, allocator), attributeWatches_(allocator),
-      tagWatches_(allocator) {
+      tagWatches_(allocator), effectWatches_(allocator), effects_(*this, world, allocator) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }
+}
+
+void AbilitySystemState::NotifyEffect(const AbilityEffectEvent& event) noexcept {
+    // 원본이 받는 알림의 효과는 다른 컴포넌트의 것이다. 번호가 우연히 같을 수 있다.
+    const uint64 serial = event.target == component_.Handle() ? event.effect.serial : AnyEffect;
+    effectWatches_.Notify(
+        [serial](uint64 key) noexcept { return key == AnyEffect || key == serial; }, event);
+}
+
+void AbilitySystemState::ReleaseEffectWatches(uint64 serial) noexcept {
+    effectWatches_.Release([serial](uint64 key) noexcept { return key == serial; });
+}
+
+bool AbilitySystemState::RefreshConditions() noexcept {
+    const bool given = effects_.GiveWaiting();
+    if (!tags_.HasValue() || tags_.Value().Revision() == conditionRevision_) {
+        return given;
+    }
+
+    conditionRevision_ = tags_.Value().Revision();
+    effects_.RefreshConditions(tags_.Value().Owned());
+    return true;
+}
+
+void AbilitySystemState::SettleConditions() noexcept {
+    if (!RefreshConditions()) {
+        return;
+    }
+
+    if (auto settled = attributes_.Settle(); !settled) {
+        Log::Error(LogAbilities, "Attributes could not be recalculated for a notification: {Error}",
+                   ErrorCodeName(settled.Error()));
+    }
+}
+
+Result<void> AbilitySystemState::Settle() noexcept {
+    (void)RefreshConditions();
+    return attributes_.Settle();
 }
 
 bool AbilitySystemState::NotifyTag() noexcept {
@@ -38,13 +77,12 @@ bool AbilitySystemState::NotifyTag() noexcept {
 }
 
 bool AbilitySystemState::NotifyAttribute() noexcept {
-    float old = 0.0f;
-    AttributeNode* const node = attributes_.PopChanged(old);
+    AttributeChange change;
+    AttributeNode* const node = attributes_.PopChanged(change);
     if (node == nullptr) {
         return false;
     }
 
-    const AttributeChange change{node->key, old, node->value.currentValue};
     attributes_.NotifyCurrentChanged(*node, change.old, change.now);
     attributeWatches_.Notify(
         [&](const AttributeKey& key) noexcept { return key == change.attribute; }, change);
@@ -53,8 +91,8 @@ bool AbilitySystemState::NotifyAttribute() noexcept {
 
 bool AbilitySystemState::DropNotifications() noexcept {
     bool dropped = tags_.HasValue() && tags_.Value().DropChanges();
-    float old = 0.0f;
-    while (attributes_.PopChanged(old) != nullptr) {
+    AttributeChange change;
+    while (attributes_.PopChanged(change) != nullptr) {
         dropped = true;
     }
 
@@ -62,7 +100,7 @@ bool AbilitySystemState::DropNotifications() noexcept {
 }
 
 void AbilitySystemState::Flush() noexcept {
-    if (flushing_ || closed_) {
+    if (closed_) {
         return;
     }
 
@@ -77,11 +115,18 @@ void AbilitySystemState::Flush() noexcept {
 
     // 감시자가 컴포넌트를 World에서 빼도 이 함수는 끝까지 돈다.
     const SharedPtr<AbilitySystemState> hold = SharedFromThis();
+    // 감시자 안에서 태그를 바꾼 코드도 바로 새 값을 읽는다.
+    SettleConditions();
+    if (flushing_ || closed_) {
+        return;
+    }
+
     const auto owner = component_.GetWorld().GetEntityId(component_.GetOwner());
     flushing_ = true;
     uint32 sent = 0;
     while (sent < MaxNotifications && (NotifyTag() || NotifyAttribute())) {
         ++sent;
+        SettleConditions();
     }
 
     if (sent == MaxNotifications && DropNotifications()) {
@@ -96,6 +141,8 @@ void AbilitySystemState::Flush() noexcept {
 
 void AbilitySystemState::Close() noexcept {
     closed_ = true;
+    effects_.Close();
+    effectWatches_.Clear();
     attributeWatches_.Clear();
     tagWatches_.Clear();
     attributes_.Close();

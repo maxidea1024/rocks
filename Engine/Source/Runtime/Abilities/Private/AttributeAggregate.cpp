@@ -32,7 +32,7 @@ float ApplyAttributeOp(AttributeOp op, float value, float magnitude) noexcept {
     return value;
 }
 
-Result<uint64> AttributeAggregate::Add(const Contribution& contribution) noexcept {
+Result<uint64> AttributeAggregate::Add(const Contribution& contribution, uint64 before) noexcept {
     // 굳힌 값은 효과가 끝난 뒤에도 modifier를 읽는다.
     ROCKS_ASSERT(contribution.modifier == nullptr || contribution.source);
     if (contribution.channel >= ChannelCount ||
@@ -40,8 +40,10 @@ Result<uint64> AttributeAggregate::Add(const Contribution& contribution) noexcep
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto pushed = entries_.TryPushBack(Entry{nextId_, contribution}); !pushed) {
-        return Result<uint64>::Failure(pushed.Error());
+    const usize found = IndexOf(before);
+    const usize index = found != IndexNone ? found : entries_.Size();
+    if (auto inserted = entries_.TryInsert(Entry{nextId_, contribution}, index); !inserted) {
+        return Result<uint64>::Failure(inserted.Error());
     }
 
     return Result<uint64>::Success(nextId_++);
@@ -85,6 +87,11 @@ bool AttributeAggregate::Update(uint64 id, float magnitude, bool active) noexcep
     contribution.magnitude = magnitude;
     contribution.active = active;
     return changed;
+}
+
+bool AttributeAggregate::SetActive(uint64 id, bool active) noexcept {
+    const usize index = IndexOf(id);
+    return index != IndexNone && Update(id, entries_[index].contribution.magnitude, active);
 }
 
 template <class Counts>

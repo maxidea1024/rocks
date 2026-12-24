@@ -72,6 +72,18 @@ public:
         DropReleased();
     }
 
+    // matches(key)가 참인 등록을 푼다. handle은 무효가 된다. 부르는 가운데여도 된다.
+    template <class Matches>
+    void Release(const Matches& matches) noexcept {
+        for (const SharedPtr<Record>& record : records_) {
+            if (matches(record->key)) {
+                record->flag->active = false;
+            }
+        }
+
+        DropReleased();
+    }
+
     // 모든 등록을 푼다. handle은 무효가 된다.
     void Clear() noexcept {
         for (const SharedPtr<Record>& record : records_) {
