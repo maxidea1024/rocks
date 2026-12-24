@@ -222,7 +222,10 @@ TEST(SkeletalMeshVisibility_EndsClipEvents) {
     rig.recorder.Clear();
     REQUIRE(rig.Tick(HalfBlend));
     CHECK(rig.recorder.seen.IsEmpty());
-    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(HalfBlend));
+    // 시간이 흐르지 않은 Tick은 끝내지 않는다.
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(0.0));
+    CHECK(!rig.recorder.Has(Fired({}, Phase::Ended, swing)));
+    REQUIRE(rig.Tick(HalfBlend));
     CHECK(rig.recorder.Has(Fired({}, Phase::Ended, swing)) && rig.IsClipAt(0.6f));
     rig.recorder.Clear();
     REQUIRE(rig.Tick(HalfBlend));
@@ -252,8 +255,8 @@ TEST(SkeletalMeshVisibility_ServerEventFilter) {
     }
 }
 
-// leader를 따르는 컴포넌트는 보이지 않으면 첫째 값일 때만 pose를 복사한다. leader가 사라진 것은
-// 값과 상관없이 안다.
+// leader를 따르는 컴포넌트의 본은 값과 상관없이 leader와 같다. leader가 계산하지 않으면 함께
+// 그대로다.
 TEST(SkeletalMeshVisibility_Follower) {
     TickRig rig;
     REQUIRE(rig.ready && rig.PlayMoving());
@@ -274,16 +277,20 @@ TEST(SkeletalMeshVisibility_Follower) {
         return ticked && rig.Tick(StepSeconds);
     };
     REQUIRE(tickBoth());
-    CHECK(rig.IsReference());
+    CHECK(rig.IsPose(0.0f, ClipArm(0.25f)));
     rig.Use(true, Option::AlwaysTickPoseAndRefreshBones);
+    REQUIRE(tickBoth());
+    CHECK(rig.IsPose(0.0f, ClipArm(0.5f)));
+    rig.component = leader;
+    rig.Use(true, Option::AlwaysTickPose);
     REQUIRE(tickBoth());
     CHECK(rig.IsPose(0.0f, ClipArm(0.5f)));
     // 따르는 컴포넌트는 스스로 계산하지 않는다.
     CHECK(!rig.Query({Arm}, {}) && rig.lastError == ErrorCode::Unsupported);
 
-    rig.Use(true, Option::AlwaysTickPose);
+    // 파괴는 World Tick의 정리 단계에서 끝난다.
     REQUIRE(rig.fixture.world->DestroyComponent(leader));
-    REQUIRE(rig.Tick(StepSeconds));
+    REQUIRE(rig.fixture.world->Tick(0.0));
     CHECK(rig.With(
         [](SkeletalMeshComponent& c) noexcept { return c.LeaderPoseComponent().IsNull(); }));
     CHECK(rig.IsReference());
@@ -316,6 +323,37 @@ TEST(SkeletalMeshBoneQuery_MatchesPose) {
         return true;
     }));
     CHECK(rig.Query({Arm}, {ReferenceArm}));
+}
+
+// 이벤트 처리기 안에서 불러도 된다. 즉시 이벤트면 그 이벤트의 시각에 계산한다.
+TEST(SkeletalMeshBoneQuery_InsideHandler) {
+    TickRig rig;
+    REQUIRE(rig.ready);
+    const MutableComposition data = rig.Pose("Body", "DefaultSlot", PlayedRoot, PlayedArm);
+    // 블렌드 인의 절반과 그 뒤다.
+    REQUIRE(data && rig.AddEvent(data, "combo", static_cast<float>(HalfBlend), 0.0f, true) &&
+            rig.AddEvent(data, "hit", 0.25f, 0.0f, false) && rig.Apply(Attack, data));
+    rig.Use(true, Option::AlwaysTickPose);
+    float immediateArm = 0.0f;
+    float laterArm = 0.0f;
+    SkeletalMeshComponent* target = nullptr;
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        target = &c;
+        return c.clipEvent
+            .TryAddLambda([&](WeakObjectRef<SkeletalMeshComponent>,
+                              const SkeletalMeshClipEvent& event) noexcept {
+                const uint16 bones[] = {Arm};
+                Transform3f transforms[1];
+                if (target->EvaluateAnimationBones(bones, transforms)) {
+                    (event.immediate ? immediateArm : laterArm) = transforms[0].translation.x;
+                }
+            })
+            .IsOk();
+    }));
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(0.5));
+    CHECK(Near(immediateArm, (ReferenceArm + PlayedRoot + PlayedArm) * 0.5f, Tolerance));
+    CHECK(Near(laterArm, PlayedRoot + PlayedArm, Tolerance));
+    CHECK(rig.IsReference());
 }
 
 // 가상 본은 대상 본까지 계산하고, 숨긴 본도 계산한다.

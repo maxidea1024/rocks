@@ -13,14 +13,18 @@ struct SkeletalMeshPoseTickPlan {
     bool endsClipEvents = false;
 };
 
-// 보이는지와 option으로 할 일을 정한다. isPlaying은 Tick을 시작할 때 진행 중인 컴포지션이 있는지다.
+// 보이는지와 option으로 할 일을 정한다. isPlaying은 Tick을 시작할 때 진행 중인 컴포지션이
+// 있는지, isAdvancing은 이번 Tick에 시간이 흐르는지다.
 //
 // 사용 예:
 //   const SkeletalMeshPoseTickPlan plan =
-//       PlanSkeletalMeshPoseTick(IsPoseVisible(), VisibilityBasedPoseTick(), isPlaying);
+//       PlanSkeletalMeshPoseTick(IsPoseVisible(), VisibilityBasedPoseTick(), isPlaying,
+//                                delta > 0.0);
 //   if (plan.evaluatesPose) { EvaluateAnimationPose(); }
-constexpr SkeletalMeshPoseTickPlan
-PlanSkeletalMeshPoseTick(bool isVisible, VisibilityBasedPoseTick option, bool isPlaying) noexcept {
+constexpr SkeletalMeshPoseTickPlan PlanSkeletalMeshPoseTick(bool isVisible,
+                                                            VisibilityBasedPoseTick option,
+                                                            bool isPlaying,
+                                                            bool isAdvancing) noexcept {
     SkeletalMeshPoseTickPlan plan;
     if (isVisible) {
         return plan;
@@ -39,7 +43,7 @@ PlanSkeletalMeshPoseTick(bool isVisible, VisibilityBasedPoseTick option, bool is
     case VisibilityBasedPoseTick::OnlyTickAnimationCompositionsWhenNotRendered:
         plan.advancesClip = false;
         plan.evaluatesPose = false;
-        plan.endsClipEvents = isPlaying;
+        plan.endsClipEvents = isPlaying && isAdvancing;
         break;
     case VisibilityBasedPoseTick::OnlyTickPoseWhenRendered:
         plan.advancesCompositions = false;

@@ -324,24 +324,20 @@ void SkinnedMeshComponent::CopyLeaderPose(const SkinnedMeshComponent& leader) no
     }
 }
 
-bool SkinnedMeshComponent::FollowsLeaderPose() const noexcept {
+bool SkinnedMeshComponent::RefreshesFollowerSkinning() const noexcept {
     return IsPoseVisible() || visibilityBasedPoseTick_ ==
                                   rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones;
 }
 
-void SkinnedMeshComponent::RefreshFollowerPose(bool copiesPose) noexcept {
+void SkinnedMeshComponent::RefreshFollowerPose() noexcept {
     if (leader_.IsNull()) {
         return;
     }
 
     auto copied =
         HasWorld()
-            ? GetWorld().With<SkinnedMeshComponent>(leader_,
-                                                    [&](SkinnedMeshComponent& leader) noexcept {
-                                                        if (copiesPose) {
-                                                            CopyLeaderPose(leader);
-                                                        }
-                                                    })
+            ? GetWorld().With<SkinnedMeshComponent>(
+                  leader_, [&](SkinnedMeshComponent& leader) noexcept { CopyLeaderPose(leader); })
             : Result<void>::Failure(ErrorCode::StaleHandle);
     if (!copied) {
         DetachFromLeader(true);

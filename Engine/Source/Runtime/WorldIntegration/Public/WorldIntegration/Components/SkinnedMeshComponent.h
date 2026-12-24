@@ -795,11 +795,11 @@ private:
     void RebuildLeaderBoneMap(const SkinnedMeshComponent& leader) noexcept;
     // leader의 component 공간·숨김을 본 표로 옮긴다(표 밖 본은 참조 local × 부모 결과).
     void CopyLeaderPose(const SkinnedMeshComponent& leader) noexcept;
-    // leader를 읽어 pose를 옮긴다(copiesPose가 거짓이면 옮기지 않는다). leader가 사라졌으면
-    // 끊는다(Warning).
-    void RefreshFollowerPose(bool copiesPose) noexcept;
-    // 지금 leader의 pose를 따라가는지다(UE ShouldUpdateTransform).
-    bool FollowsLeaderPose() const noexcept;
+    // leader를 읽어 pose를 옮긴다. leader가 사라졌으면 끊는다(Warning).
+    void RefreshFollowerPose() noexcept;
+    // follower가 렌더러에 넘길 skinning을 만드는지다(UE ShouldUpdateTransform). pose는 이 값과
+    // 상관없이 옮긴다.
+    bool RefreshesFollowerSkinning() const noexcept;
     // leader 연결을 끊고 참조 pose·자기 숨김·자기 LOD로 돌아간다(vanished면 Warning).
     void DetachFromLeader(bool vanished) noexcept;
     // 해제 때 양쪽 연결을 모두 놓는다(follower는 참조 pose로).

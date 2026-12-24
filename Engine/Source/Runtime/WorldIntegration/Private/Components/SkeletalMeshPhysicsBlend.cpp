@@ -586,11 +586,12 @@ void SkeletalMeshComponent::RecordBodyReferencePose() noexcept {
 
 void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
     // 지난 섞기 결과가 다음 입력이 되지 않게 애니메이션 pose로 되돌린 뒤 평가한다.
+    const bool wasBlended = poseBlended_;
     RestoreAnimationPose();
     // 보이지 않으면 설정에 따라 일부만 한다(Docs/Design/AnimationComposition 8.4절).
-    const SkeletalMeshPoseTickPlan plan =
-        PlanSkeletalMeshPoseTick(IsPoseVisible(), VisibilityBasedPoseTick(),
-                                 animationCompositions_ && !animationCompositions_->IsIdle());
+    const SkeletalMeshPoseTickPlan plan = PlanSkeletalMeshPoseTick(
+        IsPoseVisible(), VisibilityBasedPoseTick(),
+        animationCompositions_ && !animationCompositions_->IsIdle(), context.deltaSeconds > 0.0);
     if (plan.advancesCompositions) {
         BeginAnimationCompositionTick(context);
     }
@@ -598,6 +599,11 @@ void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
     TickSingleNodePose(context, plan);
     EndAnimationCompositionTick();
     if (!plan.evaluatesPose) {
+        // 되돌린 pose로 kinematic body를 옮긴다. 옮기지 않으면 래그돌을 끈 자리에 남는다.
+        if (wasBlended) {
+            UpdateKinematicBonesToAnim(TeleportMode::None, true);
+        }
+
         return;
     }
 

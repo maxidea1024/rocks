@@ -89,8 +89,11 @@ Transform3f ExtractAnimationCompositionRootMotion(
 - "컴포지션을 재생할 때"는 Tick을 시작할 때 진행 중인 재생이 있는지로 정한다. 그래서 마지막 재생이 끝난 프레임에도 pose를 계산해, 끝난 재생의 pose가 남지 않는다. UE는 진행한 뒤에 다시 보므로 끝나기 직전의 pose가 남는다.
 - 셋째 값에서 단일 클립도 진행하는 것은 UE와 같다. UE의 주석은 그래프를 갱신하지 않는다고 하지만, 코드(`AnimInstance.cpp:709`)는 재생 중이면 그래프까지 갱신한다.
 - 넷째 값에서 컴포지션이 진행하는 동안 단일 클립의 진행 중인 구간 이벤트는 끝난다(UE `ClearQueuedAnimEvents`와 같다). 다시 보이면 새로 시작한다.
-- pose를 그대로 두면 소켓에 붙은 자식과 물리 body도 마지막 pose를 따른다. 컴포넌트를 옮기면 함께 옮겨진다. leader를 따르는 컴포넌트는 첫째 값일 때만 leader의 pose를 복사한다.
-- `SetPosition`처럼 pose를 바로 바꾸는 함수는 값과 상관없이 그 자리에서 계산한다.
+- pose를 그대로 두면 소켓에 붙은 자식과 물리 body도 마지막 pose를 따른다. 컴포넌트를 옮기면 함께 옮겨진다. 물리로 섞은 pose를 애니메이션 pose로 되돌린 Tick에는 pose를 계산하지 않아도 kinematic body를 그 pose로 옮긴다. 그러지 않으면 래그돌을 끈 뒤에 body가 쓰러진 자리에 남는다. UE는 pose를 계산할 때만 옮기므로 남는다(9장).
+- leader를 따르는 컴포넌트는 값과 상관없이 매 Tick leader의 pose를 복사한다. 그래야 본과 소켓을 물었을 때 leader와 같은 값이 나온다(UE는 물을 때 leader를 읽는다). 렌더러에 넘길 skinning은 보이거나 첫째 값일 때만 만든다.
+- `OverrideAnimationData`처럼 pose를 바로 바꾸는 함수는 값과 상관없이 그 자리에서 계산한다. `SetPosition`은 시간만 바꾸므로 pose를 계산하지 않는 컴포넌트에서는 본에 나타나지 않는다. UE도 같다.
+- delta가 0인 Tick은 넷째 값에서도 단일 클립의 구간 이벤트를 끝내지 않는다. 시간이 흐르지 않았기 때문이다.
+- UE는 네트워크로 맞추는 root motion montage를 재생하는 동안에는 `OnlyTickPoseWhenRendered`여도 진행한다. ACM7에서 root motion과 함께 넣는다.
 - `PoseableMeshComponent`는 바뀐 본이 있을 때만 다시 만들므로 이 값을 쓰지 않는다.
 - `SkeletalMeshActor`의 기본값은 `AlwaysTickPose`다(UE와 같다). 그러므로 전용 서버에서는 pose가 갱신되지 않는다. 서버의 판정이 본을 쓰면 첫째 값으로 바꾸거나 아래 함수를 쓴다.
 
@@ -105,7 +108,7 @@ Transform3f transforms[1];
 if (auto done = mesh.EvaluateAnimationBones(bones, transforms); !done) { return done; }
 ```
 
-- 지금 시간의 pose다. 단일 클립 위에 컴포지션을 레이어 순서로 덮은 값이고, 보이는 컴포넌트의 Tick이 계산하는 값과 같다. 물리로 섞은 결과는 넣지 않는다.
+- 지금 시간의 pose다. 단일 클립 위에 컴포지션을 레이어 순서로 덮은 값이고, 보이는 컴포넌트의 Tick이 계산하는 값과 같다. 다만 지금 LOD에서 뺀 본도 계산한다(Tick은 참조 pose로 둔다). 물리로 섞은 결과는 넣지 않는다.
 - 그 본과 조상만 계산한다. 가상 본이면 그 본이 가리키는 본도 계산한다. 숨긴 본도 계산한다.
 - 컴포넌트의 pose, 시간, 이벤트, 커브를 바꾸지 않는다. 이벤트 처리기 안에서 불러도 된다.
 - 같은 본 목록으로 다시 부르면 할당하지 않는다. 목록이나 메시가 바뀌면 계산할 본을 다시 고른다.
