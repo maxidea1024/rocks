@@ -18,6 +18,7 @@
 | 44.8 | 캐릭터 이동의 고정 스텝 경로 | NW12 |
 | 44.9 | 객체 단위 권한(`HasAuthority`) | NW6 |
 | 44.12 | NW4c1에서 만드는 것과 세부 | NW4 |
+| 44.13 | Actor 관찰자 여럿, Actor와 Component의 복제 필드 | NW6 |
 
 ### 44.1 고정 누적 속도(5장)
 
@@ -194,6 +195,9 @@
 | ERD192 | 비활성 PlayerState의 수명은 Actor LifeSpan으로 센다 | UE와 같고 따로 도는 시계가 없다 |
 | ERD193 | GameInstance의 `NetMode`는 `Standalone`과 `Client` 사이에서 바뀔 수 있고 다음 `OpenWorld`부터 듣는다 | 메뉴는 혼자 돌다가 접속하면 클라이언트가 된다. 도는 World의 권한은 바뀌지 않는다 |
 | ERD194 | 월드 이름은 `GameInstanceConfig::resolveMap`이 맵으로 바꾼다. 없으면 기본 맵의 이름만 안다 | 서버가 알린 이름을 그대로 파일 경로로 쓰지 않는다 |
+| ERD203 | Actor 관찰자는 여럿이고 알림은 구조체 하나(`ActorNotice`)다. `Starting`은 `OnStart`보다 먼저이고 꺼진 Actor에도 온다 | 복제와 AI perception이 함께 듣는다. `OnStart`가 쓴 값과 꺼 둔 채 만든 Actor를 놓치지 않는다 |
+| ERD204 | `owner`·`instigator`·`enabled`·`hidden`은 `Actor`의 복제 필드, `enabled`는 `Component`의 복제 필드다. `owner`·`instigator`는 저장하지 않는다 | UE `AActor`와 같다. 켜짐은 UE에 없는 상태라 더한다 |
+| ERD205 | 미룬 편집 효과를 대기열에 넣지 못하면 다음 flush가 World를 모두 훑는다 | 효과를 버리면 꺼졌다고 답하는데 Tick은 도는 Actor가 남는다 |
 
 ### 44.11 시험(완료 조건)
 
@@ -254,3 +258,29 @@ NW4c를 셋으로 나눈다. **c1**은 이 장의 World·Gameplay 부분이고, 
 - 비활성인 것은 GameState가 다시 만들어질 때도 모으지 않는다.
 
 **CleanupPlayers.** `GameplayWorldSubsystem`의 Controller 목록에 있는 PlayerController 전부를 등록 순서로 돈다. Pawn → PlayerController 순서와 `Logout`은 지금과 같다.
+
+### 44.13 Actor 관찰자와 복제 필드(NW6d2)
+
+규칙의 까닭과 네트워크 쪽 쓰임은 [게임 네트워킹 6.22절](../GameNetworking/06c-ReplicationWorld.ko.md)에 있다. 여기에는 World가 지키는 계약을 적는다.
+
+**관찰자.** `World::AddActorObserver(observer, context)`와 `RemoveActorObserver(observer, context)`다. 하나만 두던 `SetActorPlayObserver`를 대신한다. 같은 짝을 두 번 더하면 `AlreadyExists`, 없는 짝을 빼면 `NotFound`다.
+
+| 알림 | 시점 |
+|---|---|
+| `Starting` | Actor와 그 component의 `OnStart` 앞. Actor마다 한 번. 꺼진 Actor는 첫 시작 처리에서 받고 켜질 때 다시 받지 않는다 |
+| `Started` | Actor가 `Playing`이 된 뒤. 앞의 `Started`와 같다 |
+| `Ending` | 정리 hook 앞. `Starting`을 받은 Actor면 시작하지 않았어도 온다 |
+| `OwnerChanged` | `Starting`과 `Ending` 사이에 소유자가 바뀐 뒤 |
+| `ComponentAdded` | `Starting`과 `Ending` 사이에 더한 component의 등록과 `OnAwake`가 끝난 뒤 |
+| `ComponentRemoving` | `Starting`과 `Ending` 사이에 component 하나를 정리하기 앞. World API 밖에서 파괴된 것도 온다. 그때는 객체에 접근할 수 없다 |
+
+- 더한 순서로 부른다. 알림 도중에 더한 관찰자는 다음 알림부터 받고, 뺀 관찰자는 그 뒤로 받지 않는다.
+- 관찰자는 hook 범위 안에서 돈다. World 구조는 바꾸지 않는다(계약). `OwnerChanged`는 그 Actor를 쓰는 중에 온다.
+- 편집 World처럼 Actor가 시작하지 않는 World에서는 오지 않는다.
+- `Ending`의 조건이 "`Started`를 받은 Actor"에서 "`Starting`을 받은 Actor"로 넓어졌다. `Started`에서 만든 것을 `Ending`에서 지우는 쪽은 만든 적 없는 Actor의 `Ending`을 견뎌야 한다.
+
+**복제 필드.** `Actor`의 `owner_`·`instigator_`는 `WeakObjectRef<Actor>` 필드가 됐다(`Replicated, Transient`). `enabled_`·`hidden_`과 `Component::enabled_`에 `Replicated`를 더했다. 공개 함수의 모양은 그대로다.
+
+- `OwnerChanged`는 `owner` setter의 `Apply`가 낸다. `SetActorOwner`, 편집 되돌리기, 재생성의 참조 교체, 복제가 모두 이 길을 지난다. Spawn 인자와 레벨 편입은 시작 전이라 바로 쓴다.
+- 복제로 받은 `owner`는 `SetActorOwner`의 고리 검사를 거치지 않는다. 소유 사슬을 걷는 코드는 걸음 수에 상한을 둔다.
+- `FinishSpawning`은 시작할 때 숨김·충돌·수명의 장부 사본을 필드에 맞춘다. `SpawnActorDeferred` 뒤에 필드로 바로 쓴 값이 화면에 나타나게 하려는 것이다.
