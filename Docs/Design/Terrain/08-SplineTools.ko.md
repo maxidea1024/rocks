@@ -77,8 +77,8 @@
 
 **감쇠 변조**(6.4절, SR:132–221). 칠 layer info에 변조 텍스처가 있고 CVar `terrain.spline_falloff_modulation`이 1이면 α를 바꾼다: v = clamp(u, 0, 1) · clamp(v, 0, 1)이고 코사인을 쓰지 않는다. 텍스처 좌표 x = frac((정점 − 지형의 최소 정점) · tiling / 너비) · 너비, 이웃 네 점을 쌍선형으로 읽고 α = clamp(v + (샘플 − bias) · scale, 0, 1). 이웃은 min(x + 1, 너비 − 1)이고 반대쪽으로 돌지 않는다(SR:156). 샘플은 sRGB를 푼 선형 값이다.
 
-- 텍스처를 읽는 쪽은 인터페이스 `TerrainSplineModulationSource`다. 에디터 구현은 `TerrainEditorSplineModulation`이고, layer info를 열어 channel과 값을 읽는다. 그림의 줄을 푸는 코드(`DecodeTerrainTextureStrips`)는 붓 그림과 함께 쓰지만, 샘플은 0–1로 자르지 않은 float로 읽는다. 여러 layer의 그림을 함께 쥐고, 텍스처 패키지가 바뀌면 버린다. 고른 channel이 텍스처의 형식에 없으면 읽지 못한 것이다(UE도 오류다).
-- tiling이 0에 가까우면 변조 없이 칠하고 Warning이다(UE). 텍스처를 읽지 못하면 그 칠 layer의 weight만 지금 것을 그대로 두고 나머지는 갱신한다. Error를 남기고, 요청이 남고, 패널이 알린다(8.12.6절). UE는 변조를 끄고 칠한다. 그러면 텍스처가 잠시 없을 때 저장된 결과가 조용히 바뀐다.
+- 텍스처를 읽는 쪽은 인터페이스 `TerrainSplineModulationSource`다. 에디터 구현은 `TerrainEditorSplineModulation`이고, layer info를 열어 channel과 값을 읽는다. 그림의 줄을 푸는 코드(`DecodeTerrainTextureStrips`)는 붓 그림과 함께 쓰지만, 샘플은 0–1로 자르지 않은 float로 읽는다. 여러 layer의 그림을 함께 쥐고, 텍스처 패키지가 바뀌면 다음에 다시 읽는다(갱신이 도는 동안 바뀌어도 쥔 값은 그대로다). 고른 channel이 텍스처의 형식에 없으면 읽지 못한 것이다(UE도 오류다).
+- tiling이 0에 가까우면 변조 없이 칠하고 Warning이다(UE). 텍스처를 읽지 못하면(패키지가 없어진 것도 든다: 참조가 null이어도 layer info 패키지에 풀리지 않은 텍스처 import가 있으면 "변조 없음"이 아니다) 그 칠 layer의 weight만 지금 것을 그대로 두고 나머지는 갱신한다. Error를 남기고, 요청이 남고, 패널이 알린다(8.12.6절). UE는 변조를 끄고 칠한다. 그러면 텍스처가 잠시 없을 때 저장된 결과가 조용히 바뀐다.
 
 **갱신**(UE `UpdateAllLandscapeSplines` — `LandscapeEditLayers.cpp:8683`). 함수는 `TerrainSplineLayerUpdate::Process(world, terrainGuid, modulation, out)`이다.
 
@@ -99,7 +99,7 @@
 | 일 | 요청 |
 | --- | --- |
 | 점, segment, spline component의 편집과 취소, undo와 redo | 그 지형. 끄는 동안은 `updateEditLayersDuringInteractiveChanges`가 켜졌을 때만이고, 건너뛴 끌기는 놓을 때 요청한다(5.7절의 규칙 그대로) |
-| spline component가 생기거나 없어짐(undo 포함) | 그 지형 |
+| spline component가 생기거나 없어짐(undo 포함), spline이 있는 지형이 색인에 들어옴(놓기, 삭제의 undo) | 그 지형 |
 | 주인의 `editLayers`가 바뀜(spline layer를 만들거나 되살림) | 그 지형 |
 | 주인의 `targetLayers`가 바뀜(이름이 가리키는 layer info) | 그 지형 |
 | 지형 component의 칸 목록이 바뀜: 더하기, 지우기, 그 undo와 redo(변조의 원점이 지형의 최소 정점이다) | 그 지형 |
@@ -108,12 +108,13 @@
 | 레벨을 연 뒤 첫 처리 지점, Terrain 모드에 들어감 | 모두. 닫힌 동안 바뀐 layer info와 텍스처, 실패한 채 저장한 갱신을 따라잡는다. 결과가 같으면 아무것도 바뀌지 않는다 |
 
 - 요청만 있고 병합 예약이 없는 지형도 처리 목록에 든다. Tick에서 처리한 갱신도 끝나면 바뀐 proxy를 재저장으로 표시한다.
-- Collapse와 Collapse All은 남은 요청을 먼저 처리하고, 실패하면 거부한다. 아래로 합친 뒤에는 옛 데이터를 고칠 길이 없다.
+- 갱신하는 동안 새로 온 요청은 남는다. 유한하지 않은 자리와 높이는 칠하지 않는다.
+- Collapse와 Collapse All은 남은 요청을 먼저 처리하고, 그 지형의 요청이 남으면 거부한다(다른 지형의 실패는 상관없다). 아래로 합친 뒤에는 옛 데이터를 고칠 길이 없다.
 - 실패는 Error로 남기고 요청은 그대로 둔다. 프레임마다 다시 하지 않고 다음 요청, 저장, Collapse가 다시 한다(5.7절의 병합과 같다).
 
 #### 8.12.4 TN10a3 — 조작
 
-`TerrainTools/World/TerrainSplineEdit.h`의 `TerrainSplineEdit` 하나다. 지형의 spline을 값의 사본(`TerrainSplineNetwork`)으로 읽고, 사본에 조작을 하고, `Apply`가 달라진 것을 한꺼번에 World에 쓴다. 도구의 누름 하나가 조작 여럿일 때가 많다(점을 더하고, 고른 점마다 잇고, 회전을 맞춘다). 조작마다 World에 쓰면 중간에 실패했을 때 반쯤 된 spline이 남는다.
+`TerrainTools/Spline/TerrainSplineEdit.h`의 `TerrainSplineEdit` 하나다. 지형의 spline을 값의 사본(`TerrainSplineNetwork`)으로 읽고, 사본에 조작을 하고, `Apply`가 달라진 것을 한꺼번에 World에 쓴다. 도구의 누름 하나가 조작 여럿일 때가 많다(점을 더하고, 고른 점마다 잇고, 회전을 맞춘다). 조작마다 World에 쓰면 중간에 실패했을 때 반쯤 된 spline이 남는다.
 
 ```cpp
 auto edit = TerrainSplineEdit::Open(world, terrain);
@@ -126,7 +127,7 @@ auto applied = edit.Value().Apply(sink); // Transaction은 부르는 쪽이 연�
 | 함수 | 하는 일 |
 | --- | --- |
 | `Open(world, terrain)` | 주인 Actor의 spline을 읽는다. component가 없으면 빈 것이다 |
-| `Network()`, `FindPoint(handle)`, `PointAt(index)`, `FindSegment`, `SegmentAt` | 지금 값과 객체. 지운 것의 번호는 남고 값이 없는 점, 끝이 없는 segment가 된다 |
+| `Network()`, `FindPoint(handle)`, `PointAt(index)`, `HasPoint(index)`, `FindSegment`, `SegmentAt`, `HasSegment` | 지금 값과 객체. 번호는 바뀌지 않고, `Split`만 뒤 segment의 번호를 하나씩 민다. 지운 것의 번호는 남고 값이 없는 점, 끝이 없는 segment가 된다 |
 | `ComponentToWorld()` | spline 좌표 → World. component가 아직 없으면 `Apply`가 만들 자리다 |
 | `AddPoint(values)`, `SetPoint(point, values)`, `SetSegment(segment, values)` | 점을 더한다. 값을 바꾼다(segment의 끝 점은 바꾸지 않는다) |
 | `CheckJoin(start, end)`, `Join(start, end)` | segment를 만든다. 같은 점, 이미 이어진 두 점, 없는 점은 거부한다(까닭 `TerrainSplineJoinRefusal`). 다른 지형의 점은 번호가 없으므로 넣을 수 없다 |
@@ -139,7 +140,8 @@ auto applied = edit.Value().Apply(sink); // Transaction은 부르는 쪽이 연�
 | `Apply(sink)` | World에 쓴다. 결과는 바뀌었는지다 |
 
 - 조작은 World를 건드리지 않으므로 실패하거나 버려도 남는 것이 없다. 땅에 붙이기는 도구가 땅을 찾아 `SetPoint`로 한다(8.12.5절).
-- `Apply`의 차례: 값을 모두 검사한다 → component가 없으면 만든다 → 새 점과 segment를 만들고 값을 넣는다 → 있던 점과 segment의 달라진 필드를 `EditObjects`로 쓴다 → 두 목록을 쓴다 → 지운 객체를 없앤다. 만들기와 없애기는 `TerrainChangeSink`로 한다. 달라진 것이 없으면 아무것도 쓰지 않는다.
+- `Apply`의 차례: 값을 모두 검사한다 → component가 없으면 만든다 → 새 점과 segment를 만들고 값을 넣는다 → 있던 점과 segment의 달라진 최상위 필드를 `EditObjects`(출처 Tool)로 쓴다 → 두 목록을 쓴다 → 지운 객체를 없앤다. 만들기와 없애기는 `TerrainChangeSink`로 한다. 달라진 것이 없으면 아무것도 쓰지 않는다. 새 component는 주인의 root에 붙이고, 1 / root의 scale을 넣어 spline 좌표의 단위를 cm로 지킨다(UE `CreateSplineComponent`).
+- segment의 한 끝은 점의 참조와 접선 길이를 담은 struct다. 접선 길이만 끄는 interactive 편집도 그 필드를 고치므로, `InteractiveEdit`가 강한 참조를 담은 필드의 시작 내용을 보관하고 되돌리게 했다(ChangeNotification 개정 29).
 - 연 뒤에 World의 spline이 바뀌었으면 `Apply`는 `StaleHandle`로 거부한다(목록과 값을 열 때의 사본과 견준다). 두 조작이 서로의 결과를 덮지 않는다.
 - 중간에 실패하면 만든 객체를 없애고 오류를 준다. 이미 쓴 값은 부르는 쪽이 Transaction을 취소해 되돌린다(5.5절의 조작과 같다).
 
@@ -179,7 +181,7 @@ Manage 탭의 도구다. 자리는 UE 도구 막대의 순서를 따른다. 붓�
 
 **키.** R 자동 회전, F segment 뒤집기, T 접선 자동 뒤집기, End 땅에 붙이기, Ctrl+A 이어진 것 모두, F4 속성 창, Delete 지우기. R, T, End는 고른 점과 고른 segment의 두 끝에 한다. R은 "Auto-Rotate Always Forward"를 따른다.
 
-**점 지우기.** 이어진 segment가 정확히 둘이면 묻는다: "Control point has two segments attached, do you want to join them?" — Yes, No, Cancel. 여러 점을 지우면 점마다 묻고, Cancel은 그 점만 남긴다(UE).
+**점 지우기.** 두 이웃을 이을 수 있으면(`CanJoinNeighbors`) 묻는다. UE는 segment가 둘이면 늘 묻지만, 이을 수 없을 때 묻는 것은 뜻이 없다: "Control point has two segments attached, do you want to join them?" — Yes, No, Cancel. 여러 점을 지우면 점마다 묻고, Cancel은 그 점만 남긴다(UE).
 
 **gizmo.** 고른 점이 있으면 첫 점의 자리와 회전에 놓인다. 축은 XYZ 모두고, 크기 방식에서는 gizmo가 없다(UE `GetWidgetAxisToDraw`. 그 자리에 접선 손잡이가 보인다).
 
@@ -256,8 +258,8 @@ Manage 탭의 도구다. 자리는 UE 도구 막대의 순서를 따른다. 붓�
 
 - **계산**: UE 식을 옮긴 참조와 점마다 대조(직선, 굽음, roll, 음수 접선, 한 점에 셋), 끝 감쇠 합이 1을 넘을 때, 곡선 길이 0, 곧게 선 접선, 겹침 고치기의 시작, 끝, 가운데.
 - **래스터**: 삼각형의 정점 집합과 값(겹친 변의 정점이 한 번만), segment 하나의 높이, 남은 alpha, 마커, weight를 손으로 구한 값과, component 경계의 두 값이 같음, 겹친 segment의 순서, 변조의 식과 tiling 0.
-- **갱신**: spline을 고치면 병합 높이가 바뀜, 같은 값이면 아무것도 바뀌지 않음, 지우면 중립으로, layer가 없으면 할 일 없음, 텍스처를 못 읽으면 그 칠 layer만 옛 데이터, 표의 요청 하나하나, 저장하고 다시 열면 겹침 맞춤 오류가 없고 레벨이 바뀐 것으로 표시되지 않음(빈 칸 옆에서 끝나는 spline), 높이보다 칠이 넓은 segment의 칸 경계, Collapse가 남은 요청을 먼저 처리함.
-- **조작**: 하나마다 값과 undo, redo. 거부 까닭. 지형 Actor를 복제하면 segment가 복제한 점을 가리킴.
-- **도구**: 실제 viewport 입력으로 표의 줄 하나하나, 키, gizmo, 접선, Alt 끌기, Esc, 도구를 바꿀 때.
+- **갱신**: spline을 고치면 병합 높이가 바뀜, 같은 값이면 아무것도 바뀌지 않음, 지우면 중립으로, layer가 없으면 할 일 없음, 텍스처를 못 읽으면 그 칠 layer만 옛 데이터, 요청 테이블의 줄 하나하나, 저장하고 다시 열면 겹침 맞춤 오류가 없고 레벨이 바뀐 것으로 표시되지 않음(빈 칸 옆에서 끝나는 spline), 높이보다 칠이 넓은 segment의 칸 경계, Collapse가 남은 요청을 먼저 처리함.
+- **조작**: 하나마다 값과 undo, redo. 거부 까닭, 그사이 바뀐 spline의 거부, 만들다 실패했을 때의 정리, 접선 길이의 끌기와 취소. 지형 Actor를 복제하면 segment가 복제한 점을 가리킴(레벨 편집기에 Actor 복제가 아직 없어 그 기능이 생길 때 시험한다).
+- **도구**: 실제 viewport 입력으로 입력 테이블의 줄 하나하나, 키, gizmo, 접선, Alt 끌기, Esc, 도구를 바꿀 때.
 - **화면**: 패널의 줄, Inspector의 단추, 메뉴와 두 번 누르기, 복사와 붙이기의 왕복, 잘못된 글.
 - **끝 확인**: 실제 에디터에서 새 지형에 길을 놓고 그림을 본다.

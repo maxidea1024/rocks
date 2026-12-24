@@ -23,7 +23,7 @@ class World;
 // 결과만 쓰므로 EditorOnly다: 쿠킹이 빼고 게임과 Tryout World에는 만들어지지 않는다.
 //
 // 에디터 화면에는 늘 가운데, 좌우 선과 점의 자리를 그린다. 만들기와 고치기는 TerrainTools의
-// TerrainSplineOps다.
+// TerrainSplineEdit이다.
 //
 // 사용 예:
 //   const ObjectHandle splines = TerrainSplinesComponent::Find(world, terrain);

@@ -257,3 +257,9 @@
   - 변조 텍스처는 `TerrainEditorSplineModulation`이 읽는다. 줄을 푸는 코드를 붓 그림과 함께 쓰도록 나눴다.
   - Collapse와 Collapse All은 남은 갱신을 먼저 마치고, 못 마치면 까닭을 알리고 합치지 않는다.
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 202(2026-12-24): TN10a3 구현(8.12.4절)과 TN10a2 리뷰 반영(8.12.3절).
+  - `TerrainSplineEdit`(TerrainTools `Spline/`): 지형의 spline을 값으로 읽고, 점과 segment를 더하고 잇고 나누고 지우고 돌린 뒤 `Apply`가 달라진 것을 한 번에 쓴다. 그사이 바뀐 spline은 거부하고, 만들다 실패하면 만든 객체를 없앤다.
+  - 접선 길이의 끌기를 위해 `InteractiveEdit`가 강한 참조를 담은 필드의 시작 내용을 보관한다(ChangeNotification 개정 29).
+  - 리뷰 반영: 변조 텍스처의 패키지가 없어진 것을 "변조 없음"으로 보아 조용히 다시 칠하던 결함(미해결 import의 선언 타입 `PackageUnresolvedImport::type`을 더해 가린다), spline과 함께 놓은 지형의 요청이 빠지던 것, 갱신 중에 온 요청을 지우던 것, 다른 지형의 실패가 Collapse를 막던 것, 유한하지 않은 자리를 정수로 바꾸던 것.
+  - 점을 지울 때 이을 수 있을 때만 묻는다(8.12.5절).
+  - 시험 `Terrain_SplineEdit*`, `TerrainEditor_SplineEditUndoes*`, `TerrainEditor_SplineTangentDrag`, `TerrainEditor_SplineKeepsPaintWithoutTexture`, `TerrainEditor_SplineBrokenTerrainWaits`, `TerrainEditor_SplineFollowsLayerListUndo`, `TerrainTools_SplineRasterSkipsNonFinite`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

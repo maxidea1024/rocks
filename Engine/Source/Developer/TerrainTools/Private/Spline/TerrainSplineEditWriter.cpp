@@ -1,0 +1,708 @@
+// TerrainSplineEdit이 고친 것을 World에 쓴다(Docs/Design/Terrain 8.12.4절).
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../TerrainToolsLog.h"
+#include "TerrainSplineComponentPlacement.h"
+#include "TerrainSplineEditWriter.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Guid.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <Object/EditObjects.h>
+#include <Object/NativeClass.h>
+#include <Object/ObjectRegistry.h>
+#include <Terrain/Actors/Terrain.generated.h>
+#include <Terrain/Actors/Terrain.h>
+#include <Terrain/Splines/TerrainSplinePoint.generated.h>
+#include <Terrain/Splines/TerrainSplinePoint.h>
+#include <Terrain/Splines/TerrainSplineSegment.generated.h>
+#include <Terrain/Splines/TerrainSplineSegment.h>
+#include <Terrain/Splines/TerrainSplinesComponent.generated.h>
+#include <Terrain/Splines/TerrainSplinesComponent.h>
+#include <Terrain/TerrainAllocator.h>
+#include <TerrainTools/Edit/TerrainChangeSink.h>
+#include <TerrainTools/Edit/TerrainComponentPrepare.h>
+#include <TerrainTools/Spline/TerrainSplineEdit.h>
+#include <World/World.h>
+
+namespace rocks {
+
+namespace {
+
+// 한 객체의 편집에 드는 필드 수의 상한이다(점의 필드 수).
+constexpr usize SplineMaxFields = 10;
+
+// 새 객체 이름의 앞부분이다(뒤에 번호).
+constexpr StringView SplinePointName("TerrainSplinePoint");
+constexpr StringView SplineSegmentName("TerrainSplineSegment");
+
+// 점의 필드 하나다: 이름, 같은지, 값을 객체에 넣기.
+struct SplinePointField {
+    StringView name;
+    bool (*isSame)(const TerrainSplinePointValues& a, const TerrainSplinePointValues& b) noexcept;
+    void (*write)(TerrainSplinePoint& point, const TerrainSplinePointValues& values) noexcept;
+};
+
+template <auto Field, auto Value>
+constexpr SplinePointField MakeSplinePointField(StringView name) noexcept {
+    return {name,
+            [](const TerrainSplinePointValues& a, const TerrainSplinePointValues& b) noexcept {
+                return a.*Value == b.*Value;
+            },
+            [](TerrainSplinePoint& point, const TerrainSplinePointValues& values) noexcept {
+                point.*Field = values.*Value;
+            }};
+}
+
+using SplinePoint = TerrainSplinePoint;
+using SplineValues = TerrainSplinePointValues;
+
+const SplinePointField SplinePointFields[] = {
+    MakeSplinePointField<&SplinePoint::location, &SplineValues::location>("location"),
+    MakeSplinePointField<&SplinePoint::rotation, &SplineValues::rotation>("rotation"),
+    MakeSplinePointField<&SplinePoint::width, &SplineValues::width>("width"),
+    MakeSplinePointField<&SplinePoint::layerWidthRatio, &SplineValues::layerWidthRatio>(
+        "layerWidthRatio"),
+    MakeSplinePointField<&SplinePoint::sideFalloff, &SplineValues::sideFalloff>("sideFalloff"),
+    MakeSplinePointField<&SplinePoint::leftSideFalloffFactor, &SplineValues::leftSideFalloffFactor>(
+        "leftSideFalloffFactor"),
+    MakeSplinePointField<&SplinePoint::rightSideFalloffFactor,
+                         &SplineValues::rightSideFalloffFactor>("rightSideFalloffFactor"),
+    MakeSplinePointField<&SplinePoint::leftSideLayerFalloffFactor,
+                         &SplineValues::leftSideLayerFalloffFactor>("leftSideLayerFalloffFactor"),
+    MakeSplinePointField<&SplinePoint::rightSideLayerFalloffFactor,
+                         &SplineValues::rightSideLayerFalloffFactor>("rightSideLayerFalloffFactor"),
+    MakeSplinePointField<&SplinePoint::endFalloff, &SplineValues::endFalloff>("endFalloff"),
+};
+
+static_assert(sizeof(SplinePointFields) / sizeof(SplinePointFields[0]) == SplineMaxFields);
+
+// 유한하지 않은 값(손상된 자료)은 자기 자신과 다르므로 따로 본다. 묶음이 넣는 값은 늘 유한하다.
+bool IsSameSplinePoint(const TerrainSplinePointValues& a,
+                       const TerrainSplinePointValues& b) noexcept {
+    return a == b || (!a.isMissing && !b.isMissing && !a.IsFinite() && !b.IsFinite());
+}
+
+bool IsSameSplineLength(float a, float b) noexcept {
+    return a == b || (!math::IsFinite(a) && !math::IsFinite(b));
+}
+
+bool IsSameSplineSegment(const TerrainSplineSegmentValues& a,
+                         const TerrainSplineSegmentValues& b) noexcept {
+    return a.startPoint == b.startPoint && a.endPoint == b.endPoint &&
+           IsSameSplineLength(a.startTangentLength, b.startTangentLength) &&
+           IsSameSplineLength(a.endTangentLength, b.endTangentLength) &&
+           a.layerName == b.layerName && a.raisesTerrain == b.raisesTerrain &&
+           a.lowersTerrain == b.lowersTerrain;
+}
+
+bool IsSameSplineList(Span<const ObjectHandle> a, Span<const ObjectHandle> b) noexcept {
+    bool isSame = a.Size() == b.Size();
+    for (usize index = 0; isSame && index < a.Size(); ++index) {
+        isSame = a[index] == b[index];
+    }
+
+    return isSame;
+}
+
+// 달라진 최상위 필드들과 그 편집 항목이다.
+template <class T>
+class SplineFieldItems {
+public:
+    // T의 필드 name을 편집 항목에 넣는다. 오류: 생성 스키마에 없음 InvalidArgument.
+    Result<void> Add(StringView name) noexcept {
+        for (const FieldSchema& field : GeneratedType<T>::Schema().fields) {
+            if (StringView(field.name.Data(), field.name.Size()) == name) {
+                steps_[count_] = PathStep{field.id};
+                items_[count_] = EditItem{PropertyPath{Span<const PathStep>(&steps_[count_], 1)},
+                                          EditChangeKind::Committed};
+                ++count_;
+                return Result<void>::Success();
+            }
+        }
+
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 객체 하나를 write로 고친다(출처 Tool).
+    Result<void> Edit(World& world, ObjectHandle object, EditWriteFunction write,
+                      void* user) const noexcept {
+        const EditRequest request{Span<const ObjectHandle>(&object, 1),
+                                  Span<const EditItem>(items_, count_), EditOrigin::Tool};
+        auto edited = EditObjects(world.Objects(), world.Access(), request, write, user);
+        if (!edited) {
+            return Result<void>::Failure(edited.Error());
+        }
+
+        if (edited.Value().written == 1) {
+            return Result<void>::Success();
+        }
+
+        const ErrorCode error = edited.Value().firstError;
+        return Result<void>::Failure(error == ErrorCode::None ? ErrorCode::InvalidArgument : error);
+    }
+
+private:
+    PathStep steps_[SplineMaxFields];
+    EditItem items_[SplineMaxFields];
+    usize count_ = 0;
+};
+
+// With의 결과를 쓰기 결과로 바꾼다.
+EditWrite SplineWritten(const Result<void>& written, EditWriteState failedState) noexcept {
+    return written
+               ? EditWrite{EditWriteState::Written, true, ErrorCode::None}
+               : EditWrite{failedState, failedState != EditWriteState::NotWritten, written.Error()};
+}
+
+// 점 하나의 달라진 필드 쓰기다.
+struct SplinePointWrite {
+    World& world;
+    const TerrainSplinePointValues& before;
+    const TerrainSplinePointValues& after;
+};
+
+EditWrite WriteSplinePoint(void* user, ObjectHandle object, uint32) noexcept {
+    const auto& write = *static_cast<const SplinePointWrite*>(user);
+    return SplineWritten(write.world.With<TerrainSplinePoint>(
+                             object,
+                             [&](TerrainSplinePoint& point) noexcept {
+                                 for (const SplinePointField& field : SplinePointFields) {
+                                     if (!field.isSame(write.before, write.after)) {
+                                         field.write(point, write.after);
+                                     }
+                                 }
+                             }),
+                         EditWriteState::NotWritten);
+}
+
+// segment 하나의 쓰기다.
+struct SplineSegmentWrite {
+    World& world;
+    const TerrainSplineSegmentValues& values;
+    ObjectHandle start;
+    ObjectHandle end;
+};
+
+// 두 끝의 참조와 값을 모두 넣는다. 둘째 참조가 실패하면 첫째는 이미 바뀌었을 수 있다.
+Result<void> FillSplineSegment(const SplineSegmentWrite& write, ObjectHandle object) noexcept {
+    return write.world.With<TerrainSplineSegment>(
+        object, [&](TerrainSplineSegment& segment) noexcept -> Result<void> {
+            ObjectRegistry& objects = write.world.Objects();
+            const ObjectAccessContext access = write.world.Access();
+            if (auto set = objects.SetReference(access, object, segment.start.point, write.start);
+                !set) {
+                return set;
+            }
+
+            if (auto set = objects.SetReference(access, object, segment.end.point, write.end);
+                !set) {
+                return set;
+            }
+
+            segment.start.tangentLength = write.values.startTangentLength;
+            segment.end.tangentLength = write.values.endTangentLength;
+            segment.layerName = write.values.layerName;
+            segment.raisesTerrain = write.values.raisesTerrain;
+            segment.lowersTerrain = write.values.lowersTerrain;
+            return Result<void>::Success();
+        });
+}
+
+EditWrite WriteSplineSegment(void* user, ObjectHandle object, uint32) noexcept {
+    return SplineWritten(FillSplineSegment(*static_cast<const SplineSegmentWrite*>(user), object),
+                         EditWriteState::Partial);
+}
+
+// 두 목록의 쓰기다.
+struct SplineListWrite {
+    World& world;
+    Span<const ObjectHandle> points;
+    Span<const ObjectHandle> segments;
+};
+
+EditWrite WriteSplineLists(void* user, ObjectHandle object, uint32) noexcept {
+    const auto& write = *static_cast<const SplineListWrite*>(user);
+    ObjectRegistry& objects = write.world.Objects();
+    const ObjectAccessContext access = write.world.Access();
+    EditWriteState failedState = EditWriteState::NotWritten;
+    auto written = write.world.With<TerrainSplinesComponent>(
+        object, [&](TerrainSplinesComponent& component) noexcept -> Result<void> {
+            if (auto points =
+                    objects.AssignReferences(access, object, component.points, write.points);
+                !points) {
+                return points;
+            }
+
+            failedState = EditWriteState::Partial;
+            return objects.AssignReferences(access, object, component.segments, write.segments);
+        });
+    return SplineWritten(written, failedState);
+}
+
+// outer 아래 비어 있는 이름을 고르며 하위 객체를 만든다. 번호는 firstNumber부터 하나씩 올라가 많은
+// 객체를 만들어도 이름을 처음부터 다시 찾지 않는다.
+class SplineObjectMaker {
+public:
+    SplineObjectMaker(World& world, TerrainChangeSink& sink, ObjectHandle outer, TypeId type,
+                      StringView name, usize firstNumber) noexcept
+        : world_(world), sink_(sink), outer_(outer), type_(type), name_(name),
+          number_(firstNumber) {
+    }
+
+    Result<ObjectHandle> Make() noexcept {
+        for (;; ++number_) {
+            auto name = TryFormat(TerrainAllocator(), "{}_{}", name_, static_cast<uint64>(number_));
+            if (!name) {
+                return Result<ObjectHandle>::Failure(name.Error());
+            }
+
+            auto taken = world_.Objects().IsNameTaken(world_.Access(), outer_, name.Value().View());
+            if (!taken) {
+                return Result<ObjectHandle>::Failure(taken.Error());
+            }
+
+            if (!taken.Value()) {
+                ++number_;
+                return sink_.CreateSubobject(world_, outer_, type_, name.Value().View());
+            }
+        }
+    }
+
+private:
+    World& world_;
+    TerrainChangeSink& sink_;
+    ObjectHandle outer_;
+    TypeId type_;
+    StringView name_;
+    usize number_;
+};
+
+// 등록 전에 spline component를 root에 붙이고 scale을 상쇄한다.
+class SplineComponentPrepare final : public TerrainComponentPrepare {
+public:
+    explicit SplineComponentPrepare(const TerrainSplineComponentPlacement& placement) noexcept
+        : placement_(placement) {
+    }
+
+    Result<void> Prepare(World& world, ObjectHandle component) noexcept override {
+        return world.With<TerrainSplinesComponent>(
+            component, [this](TerrainSplinesComponent& value) noexcept -> Result<void> {
+                if (auto attached = value.AttachTo(placement_.root); !attached) {
+                    return attached;
+                }
+
+                return value.SetRelativeScale(placement_.relativeScale);
+            });
+    }
+
+private:
+    const TerrainSplineComponentPlacement& placement_;
+};
+
+} // namespace
+
+TerrainSplineEditWriter::TerrainSplineEditWriter(TerrainSplineEdit& edit,
+                                                 TerrainChangeSink& sink) noexcept
+    : edit_(edit), sink_(sink), world_(*edit.world_), made_(TerrainAllocator()) {
+}
+
+Result<bool> TerrainSplineEditWriter::Run() noexcept {
+    if (!HasChanges()) {
+        return Result<bool>::Success(false);
+    }
+
+    auto terrain = world_.With<Terrain>(edit_.terrain_,
+                                        [](Terrain& owner) noexcept { return owner.terrainGuid; });
+    if (terrain) {
+        terrainGuid_ = terrain.Value();
+    }
+
+    if (auto valid = CheckValues(); !valid) {
+        return Result<bool>::Failure(valid.Error());
+    }
+
+    if (auto unchanged = CheckUnchanged(); !unchanged) {
+        return Result<bool>::Failure(unchanged.Error());
+    }
+
+    if (auto entered = world_.Objects().CheckEditEntry(world_.Access()); !entered) {
+        return Result<bool>::Failure(Failed("start the edit", entered.Error()).Error());
+    }
+
+    if (auto written = Write(); !written) {
+        DiscardMade();
+        return Result<bool>::Failure(written.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
+bool TerrainSplineEditWriter::ChangesLists() const noexcept {
+    bool changes = !edit_.removed_.IsEmpty();
+    for (uint32 index = 0; !changes && index < edit_.points_.Size(); ++index) {
+        changes = edit_.points_[index].IsNull() && edit_.HasPoint(index);
+    }
+
+    for (uint32 index = 0; !changes && index < edit_.segments_.Size(); ++index) {
+        changes = edit_.segments_[index].IsNull() && edit_.HasSegment(index);
+    }
+
+    return changes;
+}
+
+bool TerrainSplineEditWriter::HasChanges() const noexcept {
+    bool changes = ChangesLists();
+    for (usize index = 0; !changes && index < edit_.points_.Size(); ++index) {
+        changes = !edit_.points_[index].IsNull() &&
+                  !IsSameSplinePoint(edit_.network_.points[index], edit_.original_.points[index]);
+    }
+
+    for (usize index = 0; !changes && index < edit_.segments_.Size(); ++index) {
+        changes = !edit_.segments_[index].IsNull() &&
+                  !IsSameSplineSegment(edit_.network_.segments[index],
+                                       edit_.original_.segments[edit_.segmentOrigins_[index]]);
+    }
+
+    return changes;
+}
+
+Result<void> TerrainSplineEditWriter::CheckValues() noexcept {
+    const usize originalPoints = edit_.original_.points.Size();
+    for (uint32 index = 0; index < edit_.points_.Size(); ++index) {
+        const TerrainSplinePointValues& values = edit_.network_.points[index];
+        const bool isWritten =
+            edit_.HasPoint(index) &&
+            (index >= originalPoints || !IsSameSplinePoint(values, edit_.original_.points[index]));
+        if (isWritten && !values.IsFinite()) {
+            return Failed("use a control point that is not finite", ErrorCode::InvalidArgument);
+        }
+    }
+
+    for (uint32 index = 0; index < edit_.segments_.Size(); ++index) {
+        const TerrainSplineSegmentValues& values = edit_.network_.segments[index];
+        const uint32 origin = edit_.segmentOrigins_[index];
+        if (!edit_.HasSegment(index) ||
+            (origin != TerrainSplineEdit::NoIndex &&
+             IsSameSplineSegment(values, edit_.original_.segments[origin]))) {
+            continue;
+        }
+
+        if (!math::IsFinite(values.startTangentLength) ||
+            !math::IsFinite(values.endTangentLength)) {
+            return Failed("use a tangent length that is not finite", ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainSplineEditWriter::CheckUnchanged() noexcept {
+    constexpr StringView Changed("write its changes because the splines changed after they were "
+                                 "opened");
+    if (TerrainSplinesComponent::Find(world_, edit_.terrain_) != edit_.component_) {
+        return Failed(Changed, ErrorCode::StaleHandle);
+    }
+
+    if (edit_.component_.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    TerrainSplineNetwork now;
+    bool isSame = false;
+    auto read = world_.With<TerrainSplinesComponent>(
+        edit_.component_, [&](TerrainSplinesComponent& component) noexcept {
+            isSame = IsSameSplineList(component.points.View(), edit_.originalPoints_.View()) &&
+                     IsSameSplineList(component.segments.View(), edit_.originalSegments_.View());
+            return component.CopyNetwork(now);
+        });
+    if (!read) {
+        return Failed("read the splines again", read.Error());
+    }
+
+    for (usize index = 0; isSame && index < now.points.Size(); ++index) {
+        isSame = IsSameSplinePoint(now.points[index], edit_.original_.points[index]);
+    }
+
+    for (usize index = 0; isSame && index < now.segments.Size(); ++index) {
+        isSame = IsSameSplineSegment(now.segments[index], edit_.original_.segments[index]);
+    }
+
+    return isSame ? Result<void>::Success() : Failed(Changed, ErrorCode::StaleHandle);
+}
+
+Result<void> TerrainSplineEditWriter::Write() noexcept {
+    const bool changesLists = ChangesLists();
+    using Step = Result<void> (TerrainSplineEditWriter::*)() noexcept;
+    for (const Step step :
+         {&TerrainSplineEditWriter::MakeComponent, &TerrainSplineEditWriter::MakePoints,
+          &TerrainSplineEditWriter::MakeSegments, &TerrainSplineEditWriter::WritePoints,
+          &TerrainSplineEditWriter::WriteSegments}) {
+        if (auto done = (this->*step)(); !done) {
+            return done;
+        }
+    }
+
+    if (!changesLists) {
+        return Result<void>::Success();
+    }
+
+    if (auto listed = WriteLists(); !listed) {
+        return listed;
+    }
+
+    // 이제 목록이 새 객체를 쥔다. 뒤의 실패는 새 객체를 없앨 까닭이 아니다.
+    made_.Clear();
+    madeComponent_ = false;
+    if (edit_.removed_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (auto destroyed = sink_.DestroySubobjects(world_, edit_.removed_.View()); !destroyed) {
+        return Failed("destroy the removed objects", destroyed.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainSplineEditWriter::MakeComponent() noexcept {
+    if (!edit_.component_.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto placement = TerrainSplineComponentPlacement::Find(world_, edit_.terrain_);
+    if (!placement) {
+        return Failed("place its spline component", placement.Error());
+    }
+
+    SplineComponentPrepare prepare(placement.Value());
+    auto made = sink_.AddComponent(world_, edit_.terrain_,
+                                   ObjectTypeIdOf<TerrainSplinesComponent>(), prepare);
+    if (!made) {
+        return Failed("create its spline component", made.Error());
+    }
+
+    edit_.component_ = made.Value();
+    madeComponent_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> TerrainSplineEditWriter::MakePoints() noexcept {
+    SplineObjectMaker maker(world_, sink_, edit_.component_, ObjectTypeIdOf<TerrainSplinePoint>(),
+                            SplinePointName, edit_.originalPoints_.Size());
+    for (uint32 index = 0; index < edit_.points_.Size(); ++index) {
+        if (!edit_.points_[index].IsNull() || !edit_.HasPoint(index)) {
+            continue;
+        }
+
+        if (auto reserved = made_.TryEnsureCapacity(made_.Size() + 1); !reserved) {
+            return Failed("create a control point", reserved.Error());
+        }
+
+        auto made = maker.Make();
+        if (!made) {
+            return Failed("create a control point", made.Error());
+        }
+
+        (void)made_.TryPushBack(made.Value());
+        edit_.points_[index] = made.Value();
+        // 첫 값은 편집 밖 직접 쓰기다(아직 어디에도 이어지지 않았다).
+        auto filled =
+            world_.With<TerrainSplinePoint>(made.Value(), [&](TerrainSplinePoint& point) noexcept {
+                return point.SetValues(edit_.network_.points[index]);
+            });
+        if (!filled) {
+            return Failed("set up a control point", filled.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainSplineEditWriter::MakeSegments() noexcept {
+    SplineObjectMaker maker(world_, sink_, edit_.component_, ObjectTypeIdOf<TerrainSplineSegment>(),
+                            SplineSegmentName, edit_.originalSegments_.Size());
+    for (uint32 index = 0; index < edit_.segments_.Size(); ++index) {
+        if (!edit_.segments_[index].IsNull() || !edit_.HasSegment(index)) {
+            continue;
+        }
+
+        if (auto reserved = made_.TryEnsureCapacity(made_.Size() + 1); !reserved) {
+            return Failed("create a segment", reserved.Error());
+        }
+
+        auto made = maker.Make();
+        if (!made) {
+            return Failed("create a segment", made.Error());
+        }
+
+        (void)made_.TryPushBack(made.Value());
+        edit_.segments_[index] = made.Value();
+        const TerrainSplineSegmentValues& values = edit_.network_.segments[index];
+        const SplineSegmentWrite write{world_, values, edit_.PointAt(values.startPoint),
+                                       edit_.PointAt(values.endPoint)};
+        if (auto filled = FillSplineSegment(write, made.Value()); !filled) {
+            return Failed("set up a segment", filled.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainSplineEditWriter::WritePoints() noexcept {
+    for (usize index = 0; index < edit_.original_.points.Size(); ++index) {
+        const TerrainSplinePointValues& before = edit_.original_.points[index];
+        const TerrainSplinePointValues& after = edit_.network_.points[index];
+        if (edit_.points_[index].IsNull() || IsSameSplinePoint(before, after)) {
+            continue;
+        }
+
+        SplineFieldItems<TerrainSplinePoint> fields;
+        for (const SplinePointField& field : SplinePointFields) {
+            if (field.isSame(before, after)) {
+                continue;
+            }
+
+            if (auto added = fields.Add(field.name); !added) {
+                return Failed("find a control point field", added.Error());
+            }
+        }
+
+        SplinePointWrite write{world_, before, after};
+        if (auto edited = fields.Edit(world_, edit_.points_[index], &WriteSplinePoint, &write);
+            !edited) {
+            return Failed("change a control point", edited.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainSplineEditWriter::WriteSegments() noexcept {
+    for (usize index = 0; index < edit_.segments_.Size(); ++index) {
+        const uint32 origin = edit_.segmentOrigins_[index];
+        if (origin == TerrainSplineEdit::NoIndex || edit_.segments_[index].IsNull()) {
+            continue;
+        }
+
+        const TerrainSplineSegmentValues& before = edit_.original_.segments[origin];
+        const TerrainSplineSegmentValues& after = edit_.network_.segments[index];
+        if (IsSameSplineSegment(before, after)) {
+            continue;
+        }
+
+        struct Change {
+            StringView name;
+            bool isChanged;
+        };
+        const Change changes[] = {
+            {"start", before.startPoint != after.startPoint ||
+                          !IsSameSplineLength(before.startTangentLength, after.startTangentLength)},
+            {"end", before.endPoint != after.endPoint ||
+                        !IsSameSplineLength(before.endTangentLength, after.endTangentLength)},
+            {"layerName", before.layerName != after.layerName},
+            {"raisesTerrain", before.raisesTerrain != after.raisesTerrain},
+            {"lowersTerrain", before.lowersTerrain != after.lowersTerrain},
+        };
+        SplineFieldItems<TerrainSplineSegment> fields;
+        for (const Change& change : changes) {
+            if (!change.isChanged) {
+                continue;
+            }
+
+            if (auto added = fields.Add(change.name); !added) {
+                return Failed("find a segment field", added.Error());
+            }
+        }
+
+        SplineSegmentWrite write{world_, after, edit_.PointAt(after.startPoint),
+                                 edit_.PointAt(after.endPoint)};
+        if (auto edited = fields.Edit(world_, edit_.segments_[index], &WriteSplineSegment, &write);
+            !edited) {
+            return Failed("change a segment", edited.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainSplineEditWriter::WriteLists() noexcept {
+    // 지운 것과 빈 자리를 뺀 목록이다. 순서는 그대로다.
+    Array<ObjectHandle> points(TerrainAllocator());
+    Array<ObjectHandle> segments(TerrainAllocator());
+    const auto compact = [](Span<const ObjectHandle> from, Array<ObjectHandle>& to) noexcept {
+        for (const ObjectHandle object : from) {
+            if (object.IsNull()) {
+                continue;
+            }
+
+            if (auto added = to.TryPushBack(object); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    auto listed = compact(edit_.points_.View(), points);
+    if (listed) {
+        listed = compact(edit_.segments_.View(), segments);
+    }
+
+    SplineFieldItems<TerrainSplinesComponent> fields;
+    for (const StringView name : {StringView("points"), StringView("segments")}) {
+        if (listed) {
+            listed = fields.Add(name);
+        }
+    }
+
+    if (listed) {
+        SplineListWrite write{world_, points.View(), segments.View()};
+        listed = fields.Edit(world_, edit_.component_, &WriteSplineLists, &write);
+    }
+
+    return listed ? Result<void>::Success() : Failed("change its spline lists", listed.Error());
+}
+
+void TerrainSplineEditWriter::DiscardMade() noexcept {
+    if (!made_.IsEmpty()) {
+        if (auto destroyed = sink_.DestroySubobjects(world_, made_.View()); !destroyed) {
+            (void)Failed("destroy the objects it created", destroyed.Error());
+        }
+
+        for (ObjectHandle& object : edit_.points_) {
+            object = made_.Contains(object) ? ObjectHandle{} : object;
+        }
+
+        for (ObjectHandle& object : edit_.segments_) {
+            object = made_.Contains(object) ? ObjectHandle{} : object;
+        }
+
+        made_.Clear();
+    }
+
+    if (madeComponent_) {
+        const ObjectHandle components[] = {edit_.component_};
+        if (auto destroyed = sink_.DestroyComponents(world_, components); !destroyed) {
+            (void)Failed("destroy the spline component it created", destroyed.Error());
+        }
+
+        edit_.component_ = ObjectHandle{};
+        madeComponent_ = false;
+    }
+}
+
+Result<void> TerrainSplineEditWriter::Failed(StringView what, ErrorCode error) const noexcept {
+    Log::Error(LogTerrainTools, "Terrain {Terrain} spline edit could not {What}: {Error}",
+               terrainGuid_, what, ErrorCodeName(error));
+    return Result<void>::Failure(error);
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

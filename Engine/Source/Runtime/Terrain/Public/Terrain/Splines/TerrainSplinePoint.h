@@ -14,7 +14,7 @@ namespace rocks {
 // 모양대로 spline edit layer가 지형을 깎고 칠한다. 이어진 segment는 여기 두지 않는다: component의
 // segment 목록에서 구한다. 자리와 회전은 component의 좌표다.
 //
-// 만들기, 지우기, 잇기는 TerrainTools의 TerrainSplineOps가 한다. 값은 EditObjects로 바꾼다.
+// 만들기, 지우기, 잇기는 TerrainTools의 TerrainSplineEdit이 한다. 값은 EditObjects로 바꾼다.
 //
 // 사용 예:
 //   world.With<TerrainSplinePoint>(component.points[0], [](TerrainSplinePoint& point) noexcept {
