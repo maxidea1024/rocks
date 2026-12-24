@@ -26,9 +26,6 @@ inline constexpr float GraphCommentPadding = 50.0f;
 inline constexpr Vec2 GraphCommentDefaultSize{400.0f, 100.0f};
 // 크기를 바꿀 때의 최소 크기다(UE 30을 격자에 올린 값 — GD-V94).
 inline constexpr float GraphCommentMinSize = 32.0f;
-// 새 주석의 색이다(UE GraphEditorSettings DefaultCommentNodeTitleColor). 말풍선의 기본 색도 이
-// 색에서 나온다.
-inline constexpr LinearColor GraphCommentDefaultColor{0.15f, 0.15f, 0.15f, 0.5f};
 // 이름을 고칠 때 글자가 화면에서 이보다 작아지지 않는다(px). 축소한 보기에서도 읽고 쓸 수 있다.
 inline constexpr float GraphCommentRenameTextPixels = 12.0f;
 // 이름 고치는 칸의 최소 폭이다(px).

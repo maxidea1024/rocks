@@ -19,10 +19,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 새 주석의 문구다(UE MaterialEditor CreateNewMaterialExpressionComment). 문서에 남는 값이라
-// 번역하지 않는다.
-constexpr StringView NewCommentText = "Comment";
-
 // 지금 그래프의 주석이다(배치가 없으면 빈 목록).
 Span<const nodegraph::CommentBox> CommentsOf(const nodegraph::GraphDocumentLayout& layout,
                                              Guid graph) noexcept {
@@ -414,7 +410,7 @@ bool GraphCanvas::CreateCommentAt(Vec2 graphPoint, uint32 user) noexcept {
     const Box2<float> box = MakeGraphCommentBox(boxes.View(), graphPoint);
     comment.position = box.min;
     comment.size = box.Size();
-    comment.color = GraphCommentDefaultColor;
+    comment.color = nodegraph::NewCommentColor;
     nodegraph::GraphCommandList list(allocator_);
     if (built) {
         auto id = ids->Next();
@@ -423,7 +419,7 @@ bool GraphCanvas::CreateCommentAt(Vec2 graphPoint, uint32 user) noexcept {
     }
 
     if (built) {
-        built = comment.text.TryAssign(NewCommentText);
+        built = comment.text.TryAssign(nodegraph::NewCommentText);
     }
 
     if (built) {

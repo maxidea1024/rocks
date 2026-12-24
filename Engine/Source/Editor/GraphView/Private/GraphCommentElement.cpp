@@ -127,7 +127,7 @@ LinearColor GraphCommentElement::BubbleColor() const noexcept {
         return CommentTitleColor(color_);
     }
 
-    LinearColor color = GraphCommentDefaultColor;
+    LinearColor color = nodegraph::NewCommentColor;
     color.a = 1.0f;
     return color;
 }

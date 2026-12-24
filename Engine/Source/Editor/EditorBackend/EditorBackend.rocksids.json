@@ -17,6 +17,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::GraphNodeObject::hasDescription",
+      "id": "c22bec33f6644240a8569a6ffaa3d142",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::GraphNodeObject::properties",
       "id": "0d669a7fc64a42e6afd303fcb88822ed",
       "aliases": [],

@@ -68,6 +68,11 @@ inline constexpr uint32 MaxGraphEdges = 262144;
 inline constexpr uint32 DefaultCommentFontSize = 18;
 inline constexpr uint32 MinCommentFontSize = 1;
 inline constexpr uint32 MaxCommentFontSize = 1000;
+// 편집기가 새 주석에 넣는 글과 색이다(UE CreateNewMaterialExpressionComment·GraphEditorSettings
+// DefaultCommentNodeTitleColor). 되돌리기 화살표의 기준이기도 하다. 글은 문서에 남는 값이라
+// 번역하지 않는다.
+inline constexpr StringView NewCommentText = "Comment";
+inline constexpr LinearColor NewCommentColor{0.15f, 0.15f, 0.15f, 0.5f};
 
 // 그래프의 역할이다(6.1절).
 ROCKS_ENUM()

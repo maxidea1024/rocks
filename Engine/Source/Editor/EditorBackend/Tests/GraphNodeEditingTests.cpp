@@ -6,6 +6,7 @@
 #include <EditorBackend/GraphEditing/GraphNodeObject.generated.h>
 #include <EditorBackend/GraphEditing/GraphNodeObject.h>
 #include <Meta/TypeSchema.h>
+#include <NodeGraph/GraphDocument.generated.h>
 #include <Object/ModuleRegistration.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <TestSupport/Test.h>
@@ -40,6 +41,7 @@ constexpr int32 OutsideLevel = 20;
 constexpr int32 DefaultLevel = 1;
 constexpr int32 NewNodeLevel = 6;
 constexpr uint32 NewerVersion = 99;
+constexpr uint32 CommentOutsideFont = 30;
 constexpr StringView NodeTitle = "Edit Level";
 constexpr StringView NodeNote = "Base layer";
 
@@ -193,6 +195,23 @@ struct NodeScene {
         }
 
         CHECK(out.node == node);
+        return out;
+    }
+
+    // 문서의 표본 주석이다.
+    CommentBox StoredComment() noexcept {
+        CommentBox out(scene.allocator);
+        auto read = session->Read();
+        CHECK(read);
+        for (const GraphLayout& graph : read.Value().Layout().graphs) {
+            for (const CommentBox& comment : graph.comments) {
+                if (graph.graph == SampleMain && comment.id == SampleComment) {
+                    CHECK(CloneCommentBox(comment, out));
+                }
+            }
+        }
+
+        CHECK(out.id == SampleComment);
         return out;
     }
 
@@ -478,6 +497,71 @@ TEST(GraphNodeEditing_ResetToNewNode) {
                 .IsSuccess());
     scene.document->SetReadOnly(true);
     CHECK(editing.Reset(both, level.View()).Error() == ErrorCode::PermissionDenied);
+}
+
+// 주석 상자도 같은 길로 고친다(NodeGraph 11.4.12절 GD-V100): 값 하나 → undo 하나, 밖에서 바뀌면
+// 다시 읽고, 되돌리기 기준은 새 주석의 값이다. 설명은 없고, 자리는 편집이 바꾸지 않는다.
+TEST(GraphNodeEditing_Comments) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    GraphNodeEditing& editing = *scene.editing;
+    const CommentBox before = scene.StoredComment();
+    const Guid comments[] = {SampleComment, AbsentNode};
+    REQUIRE(editing.ShowComments(SampleMain, comments));
+    REQUIRE(editing.Targets().Size() == 1);
+    scene.WithProxy(0, [&before](GraphNodeObject& proxy) noexcept {
+        const auto* value = proxy.properties.Get<CommentBox>();
+        CHECK(!proxy.hasDescription && value != nullptr &&
+              value->text.View() == before.text.View());
+    });
+
+    const TypeSchema& schema = GeneratedType<CommentBox>::Schema();
+    const NodePath text(schema, "text");
+    const NodePath fontSize(schema, "fontSize");
+    REQUIRE(
+        scene.Set(editing.Targets(), text, TextValue(scene.scene.allocator, "Lights")).IsSuccess());
+    CHECK(scene.StoredComment().text.View() == "Lights");
+    CHECK(scene.StoredComment().position == before.position &&
+          scene.StoredComment().size == before.size);
+    CHECK(scene.scene.History().UndoCount() == 1 && !editing.HasPending());
+
+    // 캔버스가 글자 크기를 바꾸고 상자를 옮긴다.
+    CommentBox outside = scene.StoredComment();
+    outside.fontSize = CommentOutsideFont;
+    outside.position = before.position + Vec2{64, 32};
+    GraphCommandList list(scene.scene.allocator);
+    REQUIRE(list.SetComment(SampleMain, outside));
+    REQUIRE(scene.Execute(list).IsSuccess());
+    CHECK(editing.HasPending());
+    editing.Flush();
+    CHECK(editing.Differs(editing.Targets()[0], fontSize.View()));
+    REQUIRE(editing.Reset(editing.Targets(), fontSize.View()));
+    CHECK(scene.StoredComment().fontSize == DefaultCommentFontSize);
+    CHECK(scene.StoredComment().position == outside.position);
+    CHECK(!editing.Differs(editing.Targets()[0], fontSize.View()));
+    // 새 주석의 글은 "Comment"다.
+    CHECK(editing.Differs(editing.Targets()[0], text.View()));
+    REQUIRE(editing.Reset(editing.Targets(), text.View()));
+    CHECK(scene.StoredComment().text.View() == NewCommentText);
+
+    while (scene.scene.History().UndoCount() > 0) {
+        REQUIRE(scene.scene.commands.Undo(scene.scene.Header(*scene.document)).IsSuccess());
+    }
+
+    editing.Flush();
+    CHECK(scene.StoredComment().text.View() == before.text.View());
+    scene.WithProxy(0, [&before](GraphNodeObject& proxy) noexcept {
+        const auto* value = proxy.properties.Get<CommentBox>();
+        CHECK(value != nullptr && value->text.View() == before.text.View());
+    });
+
+    // 노드로 바꾸면 설명이 다시 보인다.
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(editing.Show(SampleMain, nodes));
+    CHECK(scene.ProxyLevel(0) == StoredLevel);
+    scene.WithProxy(0, [](GraphNodeObject& proxy) noexcept { CHECK(proxy.hasDescription); });
 }
 
 // 노드마다 따로 정하는 필드(파라미터 이름 등)는 새 노드의 값이라는 기준이 없어 다르다고 하지 않고

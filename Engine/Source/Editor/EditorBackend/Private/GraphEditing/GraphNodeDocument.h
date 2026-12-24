@@ -6,6 +6,7 @@
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/GraphEditing/GraphNodeObject.h>
 #include <EditorBackend/RegistryEditing.h>
+#include <NodeGraph/GraphDocument.h>
 #include <Object/InstancedStruct.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
@@ -21,6 +22,8 @@ struct GraphNodeValue {
     TypeId type{};
     Span<const uint8> properties{};
     StringView description{};
+    // 주석 상자다: 속성은 CommentBox Record이고 설명은 없다(node는 주석 id, nodeType은 빈 이름).
+    bool isComment = false;
 };
 
 // 그래프 노드 대리 문서다(Docs/Design/MaterialEditor 7.3절 2). 자기 Registry 위에 있고 노드마다
@@ -112,6 +115,11 @@ public:
     // entry의 path 값만 기준으로 바꾼 속성 바이트를 out에 쓴다(path는 속성 struct의 멤버다 —
     // IsDescription이 거짓인 경로). 오류: 기준 없음 NotReady, 그 밖은 CopyGraphNodeField와 같다.
     Result<void> MakeReset(const Entry& entry, PropertyPath path, Array<uint8>& out) const noexcept;
+
+    // 주석과 그 Record를 서로 바꾼다. out은 자기 allocator를 쓴다. 오류: 형 조회·Record 오류.
+    Result<void> WriteComment(const nodegraph::CommentBox& comment,
+                              Array<uint8>& out) const noexcept;
+    Result<void> ReadComment(Span<const uint8> record, nodegraph::CommentBox& out) const noexcept;
 
     // path가 설명 필드인지다.
     static bool IsDescription(PropertyPath path) noexcept;

@@ -22,7 +22,7 @@
 #include <UiFramework/Application/Application.h>
 
 // 머티리얼 편집기 창의 Details 대상이다(Docs/Design/MaterialEditor 7.3절 6 — ME2b): 그래프에서 고른
-// 노드를 보이고, 고른 것이 없거나 결과 노드면 머티리얼을 보인다.
+// 노드나 주석을 보이고, 고른 것이 없거나 결과 노드면 머티리얼을 보인다.
 namespace rocks::editor {
 
 namespace {
@@ -37,6 +37,9 @@ constexpr float MaterialDetailsSelfCheckValue = 0.75f;
 // 끌기로 지나가는 값이다.
 constexpr float MaterialDetailsSelfCheckDragged = 0.25f;
 constexpr StringView MaterialDetailsSelfCheckCapture = "MaterialNodeDetails.ppm";
+// 주석 색의 빨강과 그 화면이다.
+constexpr StringView MaterialDetailsSelfCheckComment = "properties.color.r";
+constexpr StringView MaterialDetailsSelfCheckCommentCapture = "MaterialCommentDetails.ppm";
 
 } // namespace
 
@@ -159,6 +162,16 @@ Result<void> MaterialEditorWindow::ShowSelection() noexcept {
         }
     }
 
+    // 노드 없이 주석만 골랐으면 주석이다(함께 골랐으면 노드 — NodeGraph 11.4.12절 GD-V100).
+    const bool comments = canvas_->Selection().IsEmpty() && !canvas_->SelectedComments().IsEmpty();
+    if (comments) {
+        for (const Guid comment : canvas_->SelectedComments()) {
+            if (auto added = chosen.TryPushBack(comment); !added) {
+                return added;
+            }
+        }
+    }
+
     if (chosen.IsEmpty()) {
         if (auto shown = ShowMaterial(); !shown) {
             return shown;
@@ -168,7 +181,9 @@ Result<void> MaterialEditorWindow::ShowSelection() noexcept {
         return Result<void>::Success();
     }
 
-    if (auto shown = nodes_->Show(canvas_->Graph(), chosen.View()); !shown) {
+    if (auto shown = comments ? nodes_->ShowComments(canvas_->Graph(), chosen.View())
+                              : nodes_->Show(canvas_->Graph(), chosen.View());
+        !shown) {
         return shown;
     }
 
@@ -376,6 +391,45 @@ bool MaterialEditorWindow::SelfCheckNodeDetails(const PanelSelfCheckContext& con
         }
 
         expect(canvas_->UndoEdit(), "one undo removes the Multiply node of the details check");
+    }
+
+    // 주석만 고르면 주석의 속성이다. 색을 바꾸면 상자가 따라 바뀐다(undo 하나).
+    const Guid framed[] = {first};
+    canvas_->SetSelection(framed);
+    if (expect(canvas_->CreateComment(), "a comment can be created around the selected node")) {
+        // 이름 칸은 초점을 잃으면 닫힌다(글을 바꾸지 않았으므로 undo가 없다).
+        if (ui::Application* app = ui::Application::Find(*docks_); app != nullptr) {
+            (void)app->SetFocus(0, *canvas_);
+        }
+
+        FlushDetails();
+        const Span<const ObjectHandle> comments = nodes_->Targets();
+        PropertyPathBuffer red;
+        if (expect(showingNodes_ && comments.Size() == 1 &&
+                       ParsePropertyPath(objects, objects.OwnerAccess(), comments[0],
+                                         MaterialDetailsSelfCheckComment, red),
+                   "Details shows the selected comment")) {
+            expect(!nodes_->Differs(comments[0], red.View()),
+                   "a new comment has its default colour");
+            FieldValue value(allocator_);
+            value.kind = ValueKind::Float32;
+            value.float32 = MaterialDetailsSelfCheckValue;
+            CommandHeader header;
+            header.document = document.Id();
+            header.expectedRevision = AnyRevision;
+            expect(nodes_->Commands().SetProperty(header, comments, red.View(), value).IsSuccess(),
+                   "the comment colour can be changed in Details");
+            if (context.drawFrames.IsBound() && context.capture.IsBound()) {
+                expect(context.drawFrames.Execute() &&
+                           context.capture.Execute(MaterialDetailsSelfCheckCommentCapture),
+                       "the comment details can be captured");
+            }
+
+            expect(canvas_->UndoEdit(), "the comment colour change is one undo step");
+        }
+
+        expect(canvas_->UndoEdit() && canvas_->SelectedComments().IsEmpty(),
+               "one undo removes the comment of the details check");
     }
 
     expect(canvas_->UndoEdit(), "one undo removes the Constant3 node of the details check");
