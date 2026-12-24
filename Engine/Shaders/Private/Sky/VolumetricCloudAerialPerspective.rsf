@@ -16,6 +16,11 @@
 #define CLOUD_SKY_AO_MAP 1
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #define SKY_CLOUD_SHADOW 1
+// 불투명 그림자(53.6절 — 대기 광원의 배치된 가장 먼 cascade)다.
+#define ATMOSPHERE_OPAQUE_SHADOW_LIGHT_DATA opaqueShadowLightData
+#define ATMOSPHERE_OPAQUE_SHADOW_ATLAS opaqueShadowAtlas
+#include "/Engine/Private/Lighting/AtmosphereOpaqueShadow.rsh"
+#define SKY_OPAQUE_SHADOW 1
 #include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"
 
 // 구름으로 보는 투과율 상한(UE 0.999), reversed-Z 근평면 장치 깊이, cm → km다.

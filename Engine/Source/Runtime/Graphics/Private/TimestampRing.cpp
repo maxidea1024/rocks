@@ -1,3 +1,4 @@
+#include <Core/Math/MathUtility.h>
 #include <Graphics/TimestampRing.h>
 
 namespace rocks::graphics {
@@ -6,8 +7,8 @@ TimestampRing::TimestampRing(Allocator& allocator) noexcept
     : slots_(allocator), samples_(allocator), scratch_(allocator) {
 }
 
-Result<void> TimestampRing::Reset(uint32 slots, uint32 queriesPerSlot) noexcept {
-    if (slots == 0 || queriesPerSlot == 0) {
+Result<void> TimestampRing::Reset(uint32 slots, uint32 queries, uint32 queriesPerSlot) noexcept {
+    if (slots == 0 || queriesPerSlot == 0 || queriesPerSlot > queries) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -24,13 +25,45 @@ Result<void> TimestampRing::Reset(uint32 slots, uint32 queriesPerSlot) noexcept 
         return scratch;
     }
 
+    queries_ = queries;
     perSlot_ = queriesPerSlot;
+    head_ = 0;
     next_ = 0;
     oldest_ = 0;
     inUse_ = 0;
     nextQuery_ = 1;
     dropped_ = 0;
     return Result<void>::Success();
+}
+
+TimestampRange TimestampRing::NextRange() const noexcept {
+    TimestampRange range;
+    if (slots_.IsEmpty() || inUse_ == slots_.Size()) {
+        return range;
+    }
+
+    range.slot = next_;
+    const uint32 toEnd = queries_ - head_;
+    if (inUse_ == 0) {
+        range.first = toEnd >= perSlot_ ? head_ : 0;
+        range.count = perSlot_;
+        return range;
+    }
+
+    // 쓰는 칸은 가장 오래된 slot의 시작부터 head_까지다(감았으면 끝에서 앞으로 이어진다).
+    const uint32 tail = slots_[oldest_].first;
+    if (head_ < tail) {
+        range.first = head_;
+        range.count = math::Min(perSlot_, tail - head_);
+    } else if (head_ > tail) {
+        // 끝이 모자라면 앞이 더 넓을 때만 감는다.
+        const uint32 front = math::Min(perSlot_, tail);
+        const bool wraps = toEnd < perSlot_ && front > toEnd;
+        range.first = wraps ? 0 : head_;
+        range.count = wraps ? front : math::Min(perSlot_, toEnd);
+    }
+
+    return range;
 }
 
 Result<TimestampWrite> TimestampRing::Allocate() noexcept {
@@ -42,31 +75,34 @@ Result<TimestampWrite> TimestampRing::Allocate() noexcept {
     // 열린 slot은 언제나 가장 최근에 연 slot(next_ 바로 앞)이다.
     const uint32 last = (next_ + slotCount - 1) % slotCount;
     Slot* slot = inUse_ != 0 && slots_[last].state == SlotState::Open ? &slots_[last] : nullptr;
-    uint32 position = last;
     if (slot == nullptr) {
-        if (inUse_ == slotCount) {
+        const TimestampRange range = NextRange();
+        if (range.count == 0) {
             return Result<TimestampWrite>::Failure(ErrorCode::Busy);
         }
 
-        position = next_;
-        slot = &slots_[position];
+        slot = &slots_[range.slot];
         slot->state = SlotState::Open;
         slot->valid = true;
+        slot->first = range.first;
         slot->count = 0;
+        slot->limit = range.count;
         slot->fence = 0;
         slot->firstQuery = nextQuery_;
         next_ = (next_ + 1) % slotCount;
         ++inUse_;
     }
 
-    if (slot->count == perSlot_) {
-        return Result<TimestampWrite>::Failure(ErrorCode::CapacityExceeded);
+    if (slot->count == slot->limit) {
+        return Result<TimestampWrite>::Failure(slot->count == perSlot_ ? ErrorCode::CapacityExceeded
+                                                                       : ErrorCode::Busy);
     }
 
     TimestampWrite write;
     write.query = nextQuery_++;
-    write.index = position * perSlot_ + slot->count;
+    write.index = slot->first + slot->count;
     ++slot->count;
+    head_ = slot->first + slot->count;
     return Result<TimestampWrite>::Success(write);
 }
 
@@ -79,7 +115,8 @@ TimestampRange TimestampRing::OpenRange() const noexcept {
     const uint32 slotCount = static_cast<uint32>(slots_.Size());
     const uint32 last = (next_ + slotCount - 1) % slotCount;
     if (slots_[last].state == SlotState::Open) {
-        range.first = last * perSlot_;
+        range.slot = last;
+        range.first = slots_[last].first;
         range.count = slots_[last].count;
     }
 
@@ -112,7 +149,11 @@ void TimestampRing::Harvest(uint64 completed, TimestampSource& source) noexcept 
 
         TimestampReadState state = TimestampReadState::Disjoint;
         if (slot.valid) {
-            state = source.ReadTimestamps(oldest_ * perSlot_, slot.count, scratch_.Data());
+            TimestampRange range;
+            range.slot = oldest_;
+            range.first = slot.first;
+            range.count = slot.count;
+            state = source.ReadTimestamps(range, scratch_.Data());
             if (state == TimestampReadState::NotReady) {
                 return;
             }

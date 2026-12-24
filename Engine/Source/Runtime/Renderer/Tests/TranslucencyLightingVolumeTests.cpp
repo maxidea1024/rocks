@@ -5,6 +5,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/AtmosphereTransmittance.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
@@ -642,6 +643,36 @@ TEST(Renderer_TranslucencyLightingVolumeInjectVoxel) {
         CHECK(VolumeNear(sample.directional.y, luminance(lit * (band1 * L.z)), 1e-5));
         CHECK(VolumeNear(sample.directional.z, luminance(lit * (-band1 * L.x)), 1e-5) &&
               sample.directional.w == 0.0);
+    }
+
+    // 화소별 대기 투과율 기록(칸 8.y — 53.6절)이 있는 directional은 조명 위치의 기록 색을 쓴다.
+    {
+        render::RenderSkyAtmosphereDesc atmosphere;
+        atmosphere.present = true;
+        atmosphere.rayleighScattering = Vec3d(0.01, 0.02, 0.03);
+        atmosphere.rayleighDensityExpScale = 0.0f;
+        atmosphere.planetCenterKm = Vec3d(0.0, 0.0, -6360.0);
+        constexpr uint32 RecordAt = 4 * render::ForwardLightFloat4Count;
+        shader::ShaderFloat4
+            withRecord[RecordAt + render::AtmosphereTransmittanceRecordFloat4Count] = {};
+        for (uint32 index = 0; index < RecordAt; ++index) {
+            withRecord[index] = data[index];
+        }
+
+        const Vec3d outer(8.0, 4.0, 2.0);
+        render::PackAtmosphereTransmittanceRecord(atmosphere, outer, Vec3d(),
+                                                  withRecord + RecordAt);
+        withRecord[render::AtmosphereTransmittanceRecordCell].y = static_cast<float>(RecordAt);
+        const render::TranslucencyVolumeInjectSample sample =
+            render::TranslucencyLightingVolumeInjectVoxel(
+                withRecord, entries, render::TranslucencyLightingVolumeInjectDispatch{1, 0, 1},
+                space, IntVec3(0, 0, 0), Accurate());
+        const Vec3d expected = render::EvaluateAtmosphereTransmittanceRecord(
+            withRecord + RecordAt, Vec3d(), lights[0].direction);
+        CHECK(expected.x > 0.0 && expected.x < 8.0);
+        CHECK(VolumeNear(sample.ambient.x, expected.x / pi * band0, 1e-4) &&
+              VolumeNear(sample.ambient.z, expected.z / pi * band0, 1e-4) &&
+              sample.ambient.w == 1.0);
     }
 
     // 역제곱 point: inner voxel (4, 4, 4) 중심 (25, 25, 25)다.

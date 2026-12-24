@@ -35,6 +35,7 @@ SystemAllocator& CookedAllocator() noexcept {
 constexpr char TestContentProject[] = "Programs/Sandbox/TestContent";
 constexpr char ClearCoatNormalProject[] = "Programs/Sandbox/TestContentClearCoatNormal";
 constexpr char ForwardSsrProject[] = "Programs/Sandbox/TestContentForwardSsr";
+constexpr char LayeredProject[] = "Programs/Sandbox/TestContentLayered";
 constexpr char RepositoryFromEngine[] = "/../";
 constexpr char ProjectCookedFolder[] = "/Saved/Cooked/";
 
@@ -80,6 +81,10 @@ bool FindForwardSsrCook(String& root) noexcept {
     return FindProjectCook(ForwardSsrProject, root);
 }
 
+bool FindLayeredCook(String& root) noexcept {
+    return FindProjectCook(LayeredProject, root);
+}
+
 CookedSelfTestShaders& CookedSelfTestShaders::Get() noexcept {
     static CookedSelfTestShaders shaders(CookedAllocator());
     static bool prepared = false;
@@ -119,6 +124,17 @@ CookedSelfTestShaders& CookedSelfTestShaders::ForwardSsrContent() noexcept {
     if (!prepared) {
         prepared = true;
         shaders.Prepare(ForwardSsrProject);
+    }
+
+    return shaders;
+}
+
+CookedSelfTestShaders& CookedSelfTestShaders::LayeredContent() noexcept {
+    static CookedSelfTestShaders shaders(CookedAllocator());
+    static bool prepared = false;
+    if (!prepared) {
+        prepared = true;
+        shaders.Prepare(LayeredProject);
     }
 
     return shaders;

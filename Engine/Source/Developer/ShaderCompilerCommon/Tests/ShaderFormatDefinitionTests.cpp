@@ -273,6 +273,13 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
         CHECK((format->features & ShaderFeaturePixelStorage) != 0);
     }
 
+    // 다층 표면 화소 데이터는 데스크톱 형식 셋의 플랫폼 결정이다(LayeredSurface 8.4절 LS2c1).
+    CHECK((d3d12->features & ShaderFeatureAdaptiveSurface) != 0);
+    CHECK((d3d11->features & ShaderFeatureAdaptiveSurface) != 0);
+    CHECK((vulkan->features & ShaderFeatureAdaptiveSurface) != 0);
+    CHECK((pc->features & ShaderFeatureAdaptiveSurface) == 0);
+    CHECK((android->features & ShaderFeatureAdaptiveSurface) == 0);
+    CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureAdaptiveSurface));
     CHECK(IsRuntimeCheckedShaderFeature(ShaderFeaturePixelStorage));
     CHECK(IsRuntimeCheckedShaderFeature(ShaderFeatureSampleRateShading));
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureCompute));
@@ -287,6 +294,7 @@ TEST(ShaderFormat_MetalUsesSystemMetalTools) {
     REQUIRE(metal != nullptr);
     CHECK((metal->features & ShaderFeatureVertexViewportLayerOutput) != 0);
     CHECK((metal->features & ShaderFeaturePixelStorage) == 0);
+    CHECK((metal->features & ShaderFeatureAdaptiveSurface) == 0);
     CHECK(metal->hlsl2021);
     CHECK(metal->compiler.mslVersion == (ShaderVersion{2, 4}));
     // 결정 5: metallib은 Windows에서도 Apple Metal Developer Tools가 있으면 만든다.

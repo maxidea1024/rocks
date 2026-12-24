@@ -22,7 +22,8 @@ static_assert(
         SHADINGMODEL_CLOTH == static_cast<uint32>(ShadingModel::Cloth) &&
         SHADINGMODEL_EYE == static_cast<uint32>(ShadingModel::Eye) &&
         SHADINGMODEL_SINGLE_LAYER_WATER == static_cast<uint32>(ShadingModel::SingleLayerWater) &&
-        SHADINGMODEL_THIN_TRANSLUCENT == static_cast<uint32>(ShadingModel::ThinTranslucent),
+        SHADINGMODEL_THIN_TRANSLUCENT == static_cast<uint32>(ShadingModel::ThinTranslucent) &&
+        SHADINGMODEL_TOON == static_cast<uint32>(ShadingModel::Toon),
     "shader shading model numbers must match RenderData ShadingModel");
 static_assert(static_cast<uint32>(SHADINGMODEL_CUSTOM_DATA_MASK) == GBufferCustomDataShadingModels,
               "the shader GBuffer D model set must match GBufferCustomDataShadingModels");
@@ -133,18 +134,49 @@ bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device,
     return false;
 }
 
+bool RendererGpu::LayeredStorageNeedsDepthCopy(graphics::Device& device,
+                                               Span<const InstanceBatch> batches) noexcept {
+    for (const InstanceBatch& batch : batches) {
+        const MaterialGpu* material = PrepareMaterial(device, batch.material);
+        if (material != nullptr && material->layeredDepthCompare) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 uint32 RendererGpu::ViewShadingModelMask(graphics::Device& device,
-                                         Span<const InstanceBatch> batches) noexcept {
+                                         Span<const InstanceBatch> batches, bool layered) noexcept {
     const graphics::DeviceFeatures& features = device.Caps().features;
     uint32 mask = 0;
     for (const InstanceBatch& batch : batches) {
         const MaterialGpu* material = PrepareMaterial(device, batch.material);
-        if (material != nullptr && GBufferDrawFailure(*material, true, features) == 0) {
-            mask |= material->shadingModels;
+        if (material != nullptr &&
+            (layered || GBufferDrawFailure(*material, true, features) == 0)) {
+            mask |= layered ? material->layeredUse.shadingModels : material->shadingModels;
         }
     }
 
     return mask;
+}
+
+LayeredMaterialUse RendererGpu::ViewLayeredUse(graphics::Device& device,
+                                               Span<const InstanceBatch> batches) noexcept {
+    LayeredMaterialUse view;
+    for (const InstanceBatch& batch : batches) {
+        const MaterialGpu* material = PrepareMaterial(device, batch.material);
+        if (material == nullptr) {
+            continue;
+        }
+
+        view.shadingModels |= material->layeredUse.shadingModels;
+        view.words = math::Max(view.words, material->layeredUse.words);
+        view.writesStorage = view.writesStorage || material->layeredUse.writesStorage;
+        view.closures = view.closures || material->layeredUse.closures;
+    }
+
+    return view;
 }
 
 } // namespace rocks::render

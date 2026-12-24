@@ -87,7 +87,7 @@
 - **높이·법선 복원.** heightmap BGRA8: 높이 = R·G 16 bit, 법선 X·Y = 2 × byte / 255 − 1, Z = √(1 − x² − y²)(지형 2.2절 7 — UE `LandscapeDataAccess.h:40–71`와 같은 식). local 높이 = (h − 32768) × `LANDSCAPE_ZSCALE`(1/128 — 지형 2.2절)이다.
 - **머티리얼 값.** local 위치(component 공간), tangent 기저는 UE `CalcTangentBasisFromWorldNormal`(`LandscapeVertexFactory.ush:381–390`): T = normalize(N.z, 0, −N.x), B = cross(N, T), 행 [T, B, N]이고 world로는 scale을 뺀 local → world 3×3을 곱한다(`LocalToWorldNoScaling` — `:515`). 픽셀 단계는 heightmap을 bilinear로 다시 읽어 픽셀마다 법선을 만든다(`VertexFactoryGetPerPixelTangentBasis` — `:392–403`). 정점 색 흰색, UV 0 = 지형 layer 좌표 `LayerTexCoord` = local xy + layer UV 이동(`SubsectionSizeVertsLayerUVPan.zw`) + subsection 번호 × subsection 크기(`:369` — 머티리얼 customized UV 0이 있으면 그 값 `:734`), 머티리얼 weightmap UV(`weightmapScaleBias`·subsection offset — 지형 머티리얼 노드가 읽는다, 노드는 지형 TN5).
 - **이전 위치.** `GetVertexInputPreviousLocalPosition`은 현재 local 위치다(지형은 정적이고 velocity pass에 넣지 않는다 — 45.2.6).
-- **셰이더 타입 거르기.** 머티리얼 pass·엔진 위치 전용 pass(depth·그림자)의 "메시 정점 입력"에 `Terrain`을 더한다. 머티리얼 쪽은 사용 대상에 `Terrain`이 있는 머티리얼만 그 퍼뮤테이션을 갖는다(엔진 기본 머티리얼은 모든 머티리얼 정점 입력 — 21.4절).
+- **셰이더 타입 거르기.** 머티리얼 pass·엔진 위치 전용 pass(depth·그림자)의 "메시 정점 입력"에 `Terrain`을 더한다. 머티리얼 쪽은 사용 대상에 `Terrain`이 있는 머티리얼만 그 퍼뮤테이션을 갖는다(엔진 기본 머티리얼은 모든 머티리얼 정점 입력 — 21.4절). 머티리얼 velocity(53.5절)는 `Terrain` 정점 입력이 스스로 거른다. 정점 입력이 거르는 타입은 엔진 기본 머티리얼의 완결 검사도 세지 않는다.
 
 #### 45.2.5 LOD 계산(렌더 lane)
 

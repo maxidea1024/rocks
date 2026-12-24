@@ -71,7 +71,7 @@ void D3D12Device::InitializeTimestamps() noexcept {
     if (FAILED(queue_->GetTimestampFrequency(&frequency)) || frequency == 0) {
         return;
     }
-    constexpr uint32 Count = TimestampFrameSlots * MaxTimestampsPerFrame;
+    constexpr uint32 Count = TimestampPoolQueries;
     D3D12_QUERY_HEAP_DESC heapDesc = {};
     heapDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
     heapDesc.Count = Count;
@@ -83,7 +83,7 @@ void D3D12Device::InitializeTimestamps() noexcept {
         FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
                                                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                 IID_PPV_ARGS(readback.Out()))) ||
-        !timestamps_.Reset(TimestampFrameSlots, MaxTimestampsPerFrame)) {
+        !timestamps_.Reset(TimestampSubmissions, Count, MaxTimestampsPerSubmission)) {
         return;
     }
     timestampHeap_ = Move(queries);

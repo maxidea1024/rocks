@@ -181,7 +181,7 @@ public:
     Result<void> ApplySparseVolumeTexture(const HeterogeneousVolumeSparseVolumeInfo* info) noexcept;
 
     // 현재 SVT 프레임의 해상도와 voxel 격자 변환을 넣는다(47.5g절 3 — UE tick의 프레임 해상도·
-    // FrameTransform). 다르면 bounds를 무효로 하고 render 상태를 다시 만든다. 오류: SVT 없음
+    // FrameTransform). 다르면 bounds를 무효로 하고 렌더 값을 다시 보낸다. 오류: SVT 없음
     // WrongContext, 해상도 축 < 1·잘못된 변환 InvalidArgument.
     Result<void> ApplySparseVolumeTextureFrame(const IntVec3& resolution,
                                                const Transform& transform) noexcept;
@@ -201,6 +201,9 @@ private:
     Result<void> AssignChecked(float& field, float value, float minimum, bool exclusive) noexcept;
     // Frame을 넣고 정수 프레임이 바뀌었으면 렌더 값을 다시 보낸다(47.5g절 2).
     void AssignFrame(float frame) noexcept;
+    // 렌더 상태를 다시 만들지 않고 desc 값만 다시 보낸다(47.5g절 2·3). 같은 프레임의 정수 프레임과
+    // 해상도·변환이 한 packet에 실린다.
+    void ResendRenderValues() noexcept;
 
     bool HasSparseVolumeTexture() const noexcept {
         return sparseVolumeTextureFrameCount_ != 0;

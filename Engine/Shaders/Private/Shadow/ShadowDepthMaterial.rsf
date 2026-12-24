@@ -4,6 +4,7 @@
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 0
+#define MATERIAL_PASS_SHADOW_DEPTH 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
 

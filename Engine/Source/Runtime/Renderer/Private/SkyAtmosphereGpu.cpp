@@ -43,6 +43,10 @@ constexpr const char* SkyLutTargets[SkyAtmosphereLutCount] = {
 
 // 구름 그림자 표본 값 buffer view 이름 자리다(44.5d절 VC4b5 — sky view LUT·AP 볼륨만).
 constexpr uint32 SkyLutCloudShadowSamplingSlot = 0;
+// 불투명 그림자가 읽는 광원 데이터 buffer view 이름 자리다(53.6절 — view LUT 둘과 하늘 pass).
+constexpr uint32 SkyLutOpaqueLightDataSlot = 1;
+constexpr uint32 SkyPassOpaqueLightDataSlot = 0;
+constexpr const char* SkyOpaqueLightDataName = "opaqueShadowLightData";
 
 // 구름 그림자를 곱하는 LUT인가다(UE SAMPLE_CLOUD_SHADOW 퍼뮤테이션을 켜는 view LUT 둘).
 bool SkyLutSamplesCloudShadow(SkyAtmosphereLut lut) noexcept {
@@ -59,8 +63,16 @@ graphics::PipelineBindingNames SkyLutBindingNames(SkyAtmosphereLut lut) noexcept
 
     if (SkyLutSamplesCloudShadow(lut)) {
         names.bufferViews[SkyLutCloudShadowSamplingSlot] = "cloudShadowSamplingData";
+        names.bufferViews[SkyLutOpaqueLightDataSlot] = SkyOpaqueLightDataName;
     }
 
+    return names;
+}
+
+// 하늘 pass PS의 binding 이름이다(1표본·표본별 판이 같다).
+graphics::PipelineBindingNames SkyPassBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[SkyPassOpaqueLightDataSlot] = SkyOpaqueLightDataName;
     return names;
 }
 
@@ -168,7 +180,18 @@ Result<void> AddSkyLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
                                   accesses);
         AddCloudSkyAoMapAccess(cloudShadow->maps, cloudShadow->skyAo,
                                graphics::ResourceAccess::SrvCompute, accesses);
+        // 불투명 그림자(53.6절)가 읽는 view 광원 데이터와 그림자 atlas다.
+        parameters->opaqueShadowLightData.view = cloudShadow->opaqueLightData;
+        parameters->opaqueShadowAtlas.texture = cloudShadow->opaqueShadowAtlas;
         accesses.BufferView(cloudShadow->sampling, graphics::ResourceAccess::SrvCompute);
+        // 360 볼륨은 표본 값 buffer·구름 맵을 자리로 준다(같은 자원을 두 번 선언하지 않는다).
+        if (cloudShadow->opaqueLightData != cloudShadow->sampling) {
+            accesses.BufferView(cloudShadow->opaqueLightData, graphics::ResourceAccess::SrvCompute);
+        }
+
+        if (cloudShadow->opaqueShadowAtlas != cloudShadow->maps[0]) {
+            accesses.Texture(cloudShadow->opaqueShadowAtlas, graphics::ResourceAccess::SrvCompute);
+        }
     }
 
     SkyAtmosphereRecord record(bindings);
@@ -261,11 +284,12 @@ Result<void> OpenSkyAtmosphere(Allocator& allocator, ShaderSet& shaders,
         return Result<void>::Failure(vertex.Error());
     }
 
-    const FullscreenPixelType single{
-        SkyAtmospherePixelType, shader::ShaderParameterLayoutOf<SkyAtmospherePassParameters>()};
+    const FullscreenPixelType single{SkyAtmospherePixelType,
+                                     shader::ShaderParameterLayoutOf<SkyAtmospherePassParameters>(),
+                                     SkyPassBindingNames()};
     const FullscreenPixelType msaa{
         SkyAtmosphereMsaaPixelType,
-        shader::ShaderParameterLayoutOf<SkyAtmospherePassMsaaParameters>()};
+        shader::ShaderParameterLayoutOf<SkyAtmospherePassMsaaParameters>(), SkyPassBindingNames()};
     if (auto pixels =
             OpenSampledFullscreenPixelShaders(allocator, shaders, slots, vertex.Value(), single,
                                               msaa, "sky atmosphere pass", opened.pass);
@@ -334,10 +358,12 @@ Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
     const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow,
     bool separateMieRayleigh) noexcept {
     if (cloudShadow.maps[0].IsNull() || cloudShadow.maps[1].IsNull() ||
-        cloudShadow.skyAo.IsNull() || cloudShadow.sampling.IsNull()) {
+        cloudShadow.skyAo.IsNull() || cloudShadow.sampling.IsNull() ||
+        cloudShadow.opaqueLightData.IsNull() || cloudShadow.opaqueShadowAtlas.IsNull()) {
         Log::Error(LogRenderer, "Renderer sky atmosphere view LUTs need both cloud shadow maps "
-                                "and the cloud sky AO map (black when absent) and the cloud "
-                                "shadow sampling buffer; the view LUTs are not built");
+                                "and the cloud sky AO map (black when absent), the cloud shadow "
+                                "sampling buffer, the light data and the shadow atlas; the view "
+                                "LUTs are not built");
         return Result<SkyAtmosphereViewLuts>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -406,9 +432,14 @@ Result<GraphTexture> AddSkyAtmosphereAerialPerspective360Pass(
         return Result<GraphTexture>::Failure(!volume ? volume.Error() : unused.Error());
     }
 
+    // capture에는 불투명 그림자가 없다(53.6절 — 표본 값의 skyOpaqueShadow0·1이 끔이라 셰이더가 읽지
+    // 않는다). binding 자리에 이미 묶는 buffer와 맵을 준다.
+    SkyAtmosphereCloudShadow resources = cloudShadow;
+    resources.opaqueLightData = cloudShadow.sampling;
+    resources.opaqueShadowAtlas = cloudShadow.maps[0];
     if (auto added = AddSkyLutPass(
             graph, cache, shaders, opened, SkyAtmosphereLut::AerialPerspective, bindings, sceneLuts,
-            &cloudShadow, volume.Value(), unused.Value(),
+            &resources, volume.Value(), unused.Value(),
             GroupCountFor(SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutSize,
                           SkyAerialPerspectiveLutDepth, SkyAerialPerspectiveGroupSide,
                           SkyAerialPerspectiveGroupSide, SkyAerialPerspectiveGroupSide),
@@ -483,9 +514,11 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
     // 구름 그림자 맵은 대기 밖 카메라의 직접 ray march가 읽는다(44.5d절 VC4b5 — 없는 광원도 검정
     // 1×1).
     if (inputs.cloudShadowMaps[0].IsNull() || inputs.cloudShadowMaps[1].IsNull() ||
-        inputs.cloudSkyAoMap.IsNull()) {
+        inputs.cloudSkyAoMap.IsNull() || inputs.opaqueLightData.IsNull() ||
+        inputs.opaqueShadowAtlas.IsNull()) {
         Log::Error(LogRenderer, "Renderer sky atmosphere pass needs both cloud shadow maps and "
-                                "the cloud sky AO map (black when absent); the sky is not drawn");
+                                "the cloud sky AO map (black when absent), the light data and "
+                                "the shadow atlas; the sky is not drawn");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -508,6 +541,7 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
     pipeline.state.sampleCount = inputs.sampleCount;
+    pipeline.state.bindings = SkyPassBindingNames();
     // UE 하늘 blend(SkyAtmosphereRendering.cpp:2093–2113 — 전파·holdout에 따라 셋, 46.6절
     // HO3)다.
     SetBlend(pipeline.state, EnvironmentAlphaBlendState(inputs.alphaBlend));
@@ -528,6 +562,8 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
             parameters->aerialPerspectiveVolume.texture = inputs.viewLuts.aerialPerspective;
             FillCloudShadowMapResources(inputs.cloudShadowMaps, parameters->cloudShadowMaps);
             FillCloudSkyAoMapResource(inputs.cloudSkyAoMap, parameters->cloudSkyAoMap);
+            parameters->opaqueShadowLightData.view = inputs.opaqueLightData;
+            parameters->opaqueShadowAtlas.texture = inputs.opaqueShadowAtlas;
         }
 
         return static_cast<const void*>(parameters);
@@ -549,7 +585,9 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
         .Texture(inputs.sceneLuts.transmittance, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.sceneLuts.multiScattering, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.viewLuts.skyView, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.viewLuts.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
+        .Texture(inputs.viewLuts.aerialPerspective, graphics::ResourceAccess::SrvGraphics)
+        .BufferView(inputs.opaqueLightData, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.opaqueShadowAtlas, graphics::ResourceAccess::SrvGraphics);
     AddCloudShadowMapAccesses(inputs.cloudShadowMaps, graphics::ResourceAccess::SrvGraphics,
                               accesses);
     AddCloudSkyAoMapAccess(inputs.cloudShadowMaps, inputs.cloudSkyAoMap,

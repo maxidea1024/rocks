@@ -334,6 +334,7 @@ RenderGraphDesc MakeRenderGraphDesc(RenderFrameContext& frame, GraphResourcePool
     desc.trace = trace;
     desc.frame = frame.FrameNumber();
     desc.mode = mode;
+    desc.transientAliasing = pool.Config().transientAliasing;
     return desc;
 }
 
