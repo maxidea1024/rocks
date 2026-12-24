@@ -73,6 +73,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
+#include <AssetRuntime/AssetPrepareService.h>
+#include <AssetRuntime/CookedManifest.h>
 #include <Config/ConfigContext.h>
 #include <Core/Time/DateTime.h>
 #include <EditorBackend/Documents/EditorStartupSettings.generated.h>
@@ -98,7 +100,9 @@
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Window.h>
+#include <RenderBase/ProjectShaderSettings.h>
 #include <RenderBase/RenderLane.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <TextCatalog/TextService.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -1697,7 +1701,13 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
         return ExitCode(ShellExit::LaneFailed);
     }
 
-    EditorLaneProcessor processor(allocator, shaderHost->SharedConstantSlots());
+    // 시작 렌더 설정(render.* 시작 CVar — Renderer 53.1절 FU1)과 연 프로젝트의 셰이더 설정이다.
+    render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
+    if (const auto* source = args.modules->Services().Find<AssetPrepareService>()) {
+        startup.project = render::ProjectShaderSettingsFrom(source->Manifest().shaderSettings);
+    }
+
+    EditorLaneProcessor processor(allocator, shaderHost->SharedConstantSlots(), startup);
     render::RenderLane lane(allocator, device);
     render::RenderLaneConfig config;
     config.mode = render::RenderLaneMode::Thread;

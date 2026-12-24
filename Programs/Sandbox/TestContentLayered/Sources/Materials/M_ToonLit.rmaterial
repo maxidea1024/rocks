@@ -1,0 +1,124 @@
+// Toon TO5 self-test material (Docs/Design/ToonShading section 8): dielectric, base color (0.7, 0.3, 0.15), roughness 0.4, TP_Default.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06d2-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06d2-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06d2-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d2-0001-000000000002",
+            "type": "Material.SurfaceToon",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceToonProperties",
+              "value": {
+                "toonProfile": {
+                  "assetId": "7d0f5a52-3c61-4b7e-9f0d-2a6c51e8b301",
+                  "expectedClass": "ToonProfile"
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d2-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.7,
+                  "g": 0.3,
+                  "b": 0.15,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d2-0001-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d2-0001-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.4
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06d2-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d2-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d2-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d2-0001-000000000002",
+              "Metallic"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d2-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d2-0001-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d2-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d2-0001-000000000001",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

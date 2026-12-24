@@ -34,7 +34,7 @@ enum class RenderLightRole : uint8 {
     VolumetricCloud,
     // 이종 볼륨(Renderer 47.5a절 HV1 — RenderHeterogeneousVolumeDesc로 보낸다).
     HeterogeneousVolume,
-    // 보내지 않는다(rect — RS9, Plane 반사 capture — RS-T18).
+    // 보내지 않는다(Plane 반사 capture — Renderer 53.9절 FUD17).
     Unsupported,
     // 광원 컴포넌트가 아니거나 사라졌다.
     Missing

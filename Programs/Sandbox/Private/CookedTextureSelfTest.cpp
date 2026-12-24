@@ -278,7 +278,8 @@ bool RunMode(const char* name, render::RenderLaneMode mode, graphics::Device& de
 
     config::ConfigContext& settings = host.Context();
     const uint64 validationBefore = device.ValidationErrorCount();
-    screen::ScreenHost screen(allocator, device, shaders::Host());
+    screen::ScreenHost screen(allocator, device, shaders::Host(),
+                              render::RendererStartupSettings{});
     CookedTextureHooks hooks(screen, *window.Value(), queue);
     auto started = screen.Start(*window.Value(), mode, hooks.Pump());
     CookedCheck(started.IsOk(), name, "render lane starts");

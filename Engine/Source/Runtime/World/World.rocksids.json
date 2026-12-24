@@ -640,6 +640,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::castShadowsOnAtmosphere_",
+      "id": "9c0754753f53444abbff01720130af40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DirectionalLightComponent::castShadowsOnClouds_",
       "id": "c40343bbfc754f4d9229da52cfde0648",
       "aliases": [],
@@ -782,6 +789,13 @@
       "kind": "field",
       "name": "rocks::DirectionalLightComponent::occlusionMaskDarkness_",
       "id": "3ebf992d5598407e894c4a02400481fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::perPixelAtmosphereTransmittance_",
+      "id": "2e49f20e661a4bb58268953e462ae375",
       "aliases": [],
       "retired": false
     },

@@ -8,6 +8,9 @@
 // shading model 칸의 bit mask(4 bit — RenderData MaxShadingModelCount)와 B.a의 정수 배율이다.
 static const uint GBufferShadingModelMask = 0xFu;
 static const float GBufferShadingModelScale = 255.0;
+// shading model 칸 위 bit다(Docs/Design/LayeredSurface 8.7절). 켜진 화소의 GBuffer는 closure 여럿의 근사이고, 조명은
+// closure마다 평가하는 pass가 한다. 모델만 읽는 pass는 이 bit를 보지 않는다.
+static const uint GBufferLayeredPixelBit = 0x10u;
 
 // UE EncodeShadingModelIdAndSelectiveOutputMask(선택 출력 mask 0)다.
 float EncodeGBufferShadingModel(uint shadingModel) {
@@ -17,4 +20,13 @@ float EncodeGBufferShadingModel(uint shadingModel) {
 // UE DecodeShadingModelId다.
 uint DecodeGBufferShadingModel(float packed) {
     return ((uint)round(packed * GBufferShadingModelScale)) & GBufferShadingModelMask;
+}
+
+bool IsGBufferLayeredPixel(float packed) {
+    return (((uint)round(packed * GBufferShadingModelScale)) & GBufferLayeredPixelBit) != 0u;
+}
+
+// 부호화한 shading model 칸에 GBufferLayeredPixelBit를 켠다.
+float MarkGBufferLayeredPixel(float packed) {
+    return packed + (float)GBufferLayeredPixelBit / GBufferShadingModelScale;
 }

@@ -1,0 +1,45 @@
+// 다층 표면 화소 데이터 해독 pass PS다(엔진 셰이더 타입 LayeredGBufferResolvePixel — Docs/Design/LayeredSurface 8.7절
+// LS2e). base pass 바로 뒤에 FullscreenTriangleVertex와 짝으로 view 사각형을 그려 단어 배열을 GBuffer A–D로 푼다.
+// 화소 데이터가 없는 화소(하늘·Unlit)는 GBuffer의 Unlit 값이다.
+//
+// 퍼뮤테이션: CLEAR_COAT_BOTTOM_NORMAL·IRIS_NORMAL(조명과 같은 프로젝트 설정), LAYERED_RESOLVE_CUSTOM_DATA(GBuffer D가
+// 있는 view — 없으면 타깃이 셋이다).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LayeredGBufferResolveParameters.rsh"
+#include "/Engine/Private/Layered/LayeredSurfaceTypes.rsh"
+
+uint LayeredResolveWord(uint2 pixel, uint slice) {
+    return layeredSurface.Load(int4(int2(pixel), int(slice), 0));
+}
+
+uint LoadLayeredWord(uint2 pixel, uint index) {
+    return LayeredResolveWord(pixel, LayeredWordSlice(index));
+}
+
+#include "/Engine/Private/Layered/LayeredGBufferFromPixel.rsh"
+
+void LayeredGBufferResolvePixel(float4 svPosition : SV_Position, out float4 gbufferA : SV_Target0,
+                                out float4 gbufferB : SV_Target1, out float4 gbufferC : SV_Target2
+#if LAYERED_RESOLVE_CUSTOM_DATA
+                                ,
+                                out float4 gbufferD : SV_Target3
+#endif
+) {
+    const uint2 pixel = uint2(svPosition.xy);
+    const LayeredTopLayer topLayer = UnpackLayeredTopLayer(layeredTopLayer.Load(int3(int2(pixel), 0)));
+    uint2 scatterWords = uint2(0u, 0u);
+#if LAYERED_RESOLVE_CUSTOM_DATA
+    // 산란 데이터는 Eye만 읽는다. base pass가 쓴 화소에서만 값이 있다.
+    if ((LoadLayeredWord(pixel, 0u) & LayeredKindMask) == LayeredKindEye) {
+        scatterWords.x = LayeredResolveWord(pixel, LayeredScatterSlice);
+        scatterWords.y = LayeredResolveWord(pixel, LayeredScatterSlice + 1u);
+    }
+#endif
+    const GBufferTargets targets = LayeredGBufferFromPixel(pixel, topLayer, scatterWords);
+    gbufferA = targets.a;
+    gbufferB = targets.b;
+    gbufferC = targets.c;
+#if LAYERED_RESOLVE_CUSTOM_DATA
+    gbufferD = targets.d;
+#endif
+}

@@ -2,7 +2,8 @@
 // UE DistortAccumulatePS.usf·DistortionCommon.ush의 Substrate 아닌 경로). 굴절 머티리얼(usesDistortion)만
 // 컴파일하고 두 렌더 경로가 같이 쓴다. 대상은 Distortion(RGBA16Float, 블렌드 One·One)이고 깊이 대상은 없다:
 // 가려진 픽셀은 장면 깊이(sceneDepth)와 비교해 버린다(UE 모바일 ClipOccludedPixel). 출력은 buffer UV offset
-// × 4의 양수부(rg)와 음수부 절댓값(ba)이고, CPU 참조는 Renderer/Distortion.h다.
+// × 4의 양수부(rg)와 음수부 절댓값(ba)이고, CPU 참조는 Renderer/Distortion.h다. 둘째·셋째 출력(투과 lobe 분산·
+// coverage와 표면 거리)은 거친 굴절(53.10절 FU10)을 켠 view만 대상을 묶는다.
 // scene 공급(28.7절 RS5f — UE FDistortionPassUniformParameters의 SceneTextures)은 장면 깊이만 실제
 // 값이고 SceneColor는 0이다(색 복사 자리가 1×1 검정 — UE distortion pass에 SceneColorCopy가 없다).
 
@@ -10,7 +11,9 @@
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Common/StageOutputs.rsh"
 #include "/Engine/Private/Distortion/DistortionCommon.rsh"
+#include "/Engine/Private/Distortion/RoughRefractionCommon.rsh"
 // 이종 볼륨 반투명 합성 카메라 맵(47.5e절 HV6c1 — Fog 상수 heterogeneousVolumeOnTranslucent)이다.
 #include "/Engine/Generated/RendererShaders/HeightFogConstants.rsh"
 #define HETEROGENEOUS_VOLUME_SHADOW_DATA forwardLight_lightData
@@ -31,28 +34,48 @@ float DistortionViewDepth(float2 bufferPosition, float deviceDepth) {
     return view.z / view.w;
 }
 
-float4 DistortionPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+ROCKS_PIXEL_OUTPUT_3(DistortionPixelOutput, float4, float2, float)
+
+// 표면이 배경을 덮는 정도다. ThinTranslucent는 표면 덮개, 그 밖은 opacity다.
+float DistortionSurfaceCoverage(MaterialInputs inputs) {
+#if defined(MATERIAL_SINGLE_SHADING_MODEL)
+#if MATERIAL_SINGLE_SHADING_MODEL == SHADINGMODEL_THIN_TRANSLUCENT
+    float3 transmittanceColor;
+    float surfaceCoverage;
+    EvaluateMaterialThinTranslucent(inputs, transmittanceColor, surfaceCoverage);
+    return saturate(surfaceCoverage);
+#else
+    return saturate(EvaluateMaterialOpacity(inputs));
+#endif
+#else
+    return saturate(EvaluateMaterialOpacity(inputs));
+#endif
+}
+
+DistortionPixelOutput DistortionPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     // 불투명 깊이보다 뒤(reversed-Z — 작은 값)면 버린다.
     const float sceneDeviceDepth = sceneDepth.Load(int3(int2(inputs.svPosition.xy), 0));
     clip(inputs.svPosition.z - sceneDeviceDepth);
+    bool refracts = true;
     // 앞 이종 볼륨 투과율이 문턱보다 작으면 굴절하지 않는다(47.5e절 HV6c1 — UE
     // r.HeterogeneousVolumes.CompositeWithTranslucency.Refraction.UseAVSM·TransmittanceThreshold, 카메라 맵이 있고
     // 문턱이 양수일 때만).
     if (heterogeneousVolumeOnTranslucent.y > 0.0 && heterogeneousVolumeOnTranslucent.w > 0.0 &&
         SampleHeterogeneousVolumeCameraMap(uint(heterogeneousVolumeOnTranslucent.x), inputs.translatedWorldPosition) <
             heterogeneousVolumeOnTranslucent.w) {
-        discard;
+        refracts = false;
     }
     const float3 viewNormal = normalize(mul(float4(inputs.pixelNormal, 0.0), translatedWorldToView).xyz);
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
     float iorFromF0 = 1.0;
 #if MATERIAL_REFRACTION_INDEX_OF_REFRACTION_FROM_F0
     // UE DistortAccumulatePS: DielectricF0RGBToIor(ComputeF0(specular, base color, metallic)).
-    iorFromF0 = DistortionIorFromF0(EvaluateMaterialSurface(inputs));
+    iorFromF0 = DistortionIorFromF0(surface);
 #endif
     float2 offset = DistortionBufferUvOffset(DistortionViewportOffset(inputs, viewNormal, iorFromF0));
     if (all(abs(offset) < invBufferSize)) {
-        discard;
+        refracts = false;
     }
 
     offset = DistortionFovFix(offset);
@@ -66,6 +89,18 @@ float4 DistortionPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFro
                                      : DISTORTION_SKY_VIEW_DEPTH;
     const float pixelViewDepth = DistortionViewDepth(inputs.svPosition.xy, inputs.svPosition.z);
     offset *= DistortionDepthWeight(sceneViewDepth, pixelViewDepth, DistortionDepthBias());
-    offset *= DistortionScaleBias;
-    return float4(max(offset, 0.0), abs(min(offset, 0.0)));
+    offset *= refracts ? DistortionScaleBias : 0.0;
+    DistortionPixelOutput output;
+    output.target0 = float4(max(offset, 0.0), abs(min(offset, 0.0)));
+    const float surfaceCoverage = DistortionSurfaceCoverage(inputs);
+    const float variance =
+        surface.shadingModel == ShadingModelUnlit ? 0.0 : LobeRoughnessToVariance(surface.roughness);
+#if defined(MATERIAL_REFRACTION_COVERAGE_IGNORED)
+    output.target1 = float2(variance * surfaceCoverage, 1.0);
+#else
+    output.target1 = float2(variance * surfaceCoverage, surfaceCoverage);
+#endif
+    output.target2 =
+        min(length(inputs.translatedWorldPosition) * RoughRefractionCentimeterToMeter, RoughRefractionMaximumDistance);
+    return output;
 }

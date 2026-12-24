@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/FullscreenPass.h>
+#include <Renderer/CustomDepthGpu.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/ViewResolution.h>
@@ -28,6 +29,7 @@ struct TemporalDispatch {
     GraphTexture velocity;
     GraphTexture history;
     GraphTexture exposure;
+    GraphTextureView stencil;
     GraphTextureView target;
     PostTemporalAAConstants constants;
     ComputeGroupCount groups;
@@ -48,15 +50,15 @@ void AddTemporalRead(GraphPassAccesses& accesses, GraphTexture* added, uint32& c
 }
 
 bool IsKnownUpscaleMethod(UpscaleMethod method) noexcept {
-    return method == UpscaleMethod::Nearest || method == UpscaleMethod::Bilinear ||
-           method == UpscaleMethod::CatmullRom;
+    return method <= LastUpscaleMethod;
 }
 
 } // namespace
 
 SpatialUpscaler::SpatialUpscaler(const GraphicsPipelineRequest& request, uint32 inputSlot,
-                                 UpscaleMethod method) noexcept
-    : request(request), inputSlot(inputSlot), method(method) {
+                                 UpscaleMethod method, float softness, float sharpening) noexcept
+    : request(request), inputSlot(inputSlot), method(method), softness(softness),
+      sharpening(sharpening) {
 }
 
 UpscalerCaps SpatialUpscaler::QueryCaps(const graphics::DeviceCaps& caps) const noexcept {
@@ -122,6 +124,10 @@ Result<GraphTexture> SpatialUpscaler::AddPasses(RenderGraph& graph, PipelineCach
         static_cast<float>(inputs.outputSize.x), static_cast<float>(inputs.outputSize.y)};
     constants.alpha = {inputs.propagateAlpha ? 1 : 0,
                        inputs.propagateAlpha && inputs.invertAlpha ? 1 : 0, 0, 0};
+    // 키우는 만큼만 Laplacian을 뺀다(크기가 같으면 0).
+    const float areaRatio =
+        (constants.sizes.x * constants.sizes.y) / (constants.sizes.z * constants.sizes.w);
+    constants.resample = {softness * (1.0f - areaRatio), sharpening, 0.0f, 0.0f};
     const graphics::Viewport viewport{static_cast<float>(inputs.outputRectMin.x),
                                       static_cast<float>(inputs.outputRectMin.y),
                                       static_cast<float>(inputs.outputSize.x),
@@ -248,6 +254,17 @@ Result<GraphTexture> TemporalUpscaler::AddPasses(RenderGraph& graph, PipelineCac
     dispatch.velocity = inputs.motion.IsNull() ? inputs.color : inputs.motion;
     dispatch.history = history ? inputs.history : inputs.color;
     dispatch.exposure = inputs.exposure.IsNull() ? inputs.color : inputs.exposure;
+    dispatch.stencil = inputs.stencil;
+    if (dispatch.stencil.IsNull()) {
+        // 정수 텍스처 자리라 장면 색으로 대신할 수 없다.
+        auto empty = CreateEmptyCustomStencil(graph);
+        if (!empty) {
+            return Result<GraphTexture>::Failure(empty.Error());
+        }
+
+        dispatch.stencil = empty.Value();
+    }
+
     dispatch.target = write.Value();
     dispatch.groups =
         GroupCountFor(desc.width, desc.height, PostTemporalAAGroupSide, PostTemporalAAGroupSide);
@@ -255,7 +272,8 @@ Result<GraphTexture> TemporalUpscaler::AddPasses(RenderGraph& graph, PipelineCac
     const uint32 flags = (history ? 0u : temporal_resolve::FlagCut) |
                          (inputs.exposure.IsNull() ? 0u : temporal_resolve::FlagExposure) |
                          (inputs.motion.IsNull() ? temporal_resolve::FlagNoVelocity : 0u) |
-                         (inputs.propagateAlpha ? temporal_resolve::FlagAlpha : 0u);
+                         (inputs.propagateAlpha ? temporal_resolve::FlagAlpha : 0u) |
+                         (inputs.stencil.IsNull() ? 0u : temporal_resolve::FlagResponsive);
     PostTemporalAAConstants& constants = dispatch.constants;
     constants.clipToPrevClip = ToShaderMatrix(history ? inputs.clipToPrevClip : Mat4d::Identity());
     constants.inputRect = {inputs.colorRectMin.x, inputs.colorRectMin.y, inputs.renderSize.x,
@@ -279,7 +297,8 @@ Result<GraphTexture> TemporalUpscaler::AddPasses(RenderGraph& graph, PipelineCac
         AddTemporalRead(accesses, added, count, read);
     }
 
-    accesses.TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
+    accesses.TextureView(dispatch.stencil, graphics::ResourceAccess::SrvCompute)
+        .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
     auto pass = graph.AddPass(
         upsampling ? TemporalUpscalePassName : TemporalMainPassName, GraphPassKind::Compute,
         GraphPassFlags::None, accesses, [dispatch](GraphPassContext& context) noexcept {
@@ -295,6 +314,8 @@ Result<GraphTexture> TemporalUpscaler::AddPasses(RenderGraph& graph, PipelineCac
                                 context.Texture(dispatch.history));
             commands.SetTexture(graphics::ShaderStage::Compute, dispatch.shaders.exposureSlot,
                                 context.Texture(dispatch.exposure));
+            commands.SetTexture(graphics::ShaderStage::Compute, dispatch.shaders.stencilSlot,
+                                context.View(dispatch.stencil));
             commands.SetWritableTexture(0, context.View(dispatch.target));
             if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
                 Log::Error(LogRenderer, "Renderer temporal upscale constants could not be set; "

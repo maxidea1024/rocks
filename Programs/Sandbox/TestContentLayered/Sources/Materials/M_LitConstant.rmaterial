@@ -1,0 +1,147 @@
+// Renderer RS1d self-test material (Docs/Design/Renderer 24.5): DefaultLit, opaque, one-sided, base color (0.8, 0.5, 0.3), metallic 0.25, roughness 0.45, specular default 0.5, emissive (0.01, 0.01, 0.01).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-1d00-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-1d00-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-1d00-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-1d00-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-1d00-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.8,
+                  "g": 0.5,
+                  "b": 0.3,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-1d00-0001-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-1d00-0001-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.45
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-1d00-0001-000000000006",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.01,
+                  "g": 0.01,
+                  "b": 0.01,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-1d00-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-1d00-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-1d00-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-1d00-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-1d00-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-1d00-0001-000000000002",
+              "Metallic"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-1d00-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-1d00-0001-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-1d00-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-1d00-0001-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

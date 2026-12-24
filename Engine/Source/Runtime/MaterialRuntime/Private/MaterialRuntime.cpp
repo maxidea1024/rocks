@@ -469,7 +469,8 @@ bool ValidShape(const MaterialConstantInstruction& instruction) noexcept {
         return instruction.scalar == MaterialConstantScalar::Texture && instruction.components == 0;
     }
 
-    if (instruction.op == MaterialConstantOp::SubsurfaceProfile) {
+    if (instruction.op == MaterialConstantOp::SubsurfaceProfile ||
+        instruction.op == MaterialConstantOp::ToonProfile) {
         return instruction.scalar == MaterialConstantScalar::Float && instruction.components == 1;
     }
 
@@ -568,6 +569,22 @@ Result<void> EvaluateMaterialConstants(const MaterialArtifact& artifact,
             }
 
             result[0] = static_cast<double>(static_cast<float>(row) / SubsurfaceProfileRowDivisor);
+            continue;
+        }
+
+        if (instruction.op == MaterialConstantOp::ToonProfile) {
+            // profile이 없는 노드는 기본 행 0이다(ToonShading 4.2절).
+            const uint64 table = instruction.immediates[MaterialConstantTableImmediate];
+            uint32 row = 0;
+            if (table != DefaultToonProfileReference) {
+                if (table >= inputs.toonProfileRows.Size()) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                row = inputs.toonProfileRows[static_cast<usize>(table)];
+            }
+
+            result[0] = static_cast<double>(static_cast<float>(row) / ToonProfileRowDivisor);
             continue;
         }
 

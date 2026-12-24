@@ -85,6 +85,11 @@ struct SkyAtmosphereCloudShadow {
     GraphTexture maps[VolumetricCloudShadowMaxLights];
     GraphBufferView sampling;
     GraphTexture skyAo;
+    // 대기 광원의 불투명 그림자(53.6절 — 표본 값 buffer의 skyOpaqueShadow0·1)가 읽는 그 view의
+    // 광원 데이터 buffer와 그림자 atlas다. view LUT 둘은 반드시 준다. sky light capture(360 볼륨
+    // 포함)는 불투명 그림자를 드리우지 않아 비워 둔다.
+    GraphBufferView opaqueLightData;
+    GraphTexture opaqueShadowAtlas;
 };
 
 // view 하나의 하늘 pass 입력이다(그래프 자원 — 같은 그래프의 것).
@@ -100,6 +105,9 @@ struct SkyAtmospherePassInputs {
     // slot CloudShadowSampling·CloudSkyAoSampling이다.
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
     GraphTexture cloudSkyAoMap;
+    // 대기 광원의 불투명 그림자(53.6절 — 같은 ray march)가 읽는 view 광원 데이터와 그림자 atlas다.
+    GraphBufferView opaqueLightData;
+    GraphTexture opaqueShadowAtlas;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
@@ -129,7 +137,8 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
 
 // view LUT 둘(sky view, AP 볼륨)을 compute pass로 넣는다. bindings는 그 view의 View·SkyAtmosphere
 // 묶음이고 cloudShadow는 두 LUT가 행성 그림자 항에 곱하는 구름 그림자(44.5d절 VC4b5)와 광원 0 다중
-// 산란에 곱하는 구름 sky AO(44.5e절 VC5b)다. 실패: 맵 하나라도 null이거나 buffer가 없음
+// 산란에 곱하는 구름 sky AO(44.5e절 VC5b)·대기 광원의 불투명 그림자(53.6절)다. 실패: 맵(그림자
+// atlas 포함) 하나라도 null이거나 buffer가 없음
 // InvalidArgument(Log Error), 그래프 arena·파이프라인 오류.
 // separateMieRayleigh면 AP CS가 Mie·Rayleigh 분리 볼륨도 쓴다(44.5f절 VC6a2 — bindings의
 // SkyAtmosphere 상수 분리 표지 SkyAtmosphereFlagSeparatedAerialPerspective도 켜져야 한다).
@@ -141,10 +150,11 @@ ROCKS_RENDERER_API Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
 
 // 360 방식 AP 볼륨 하나를 compute pass로 넣는다(44.5f절 VC6d2 — 실시간 sky light capture 구름, UE
 // RealTimeReflection360Mode): 카메라 AP 볼륨 CS가 위도·경도 셀 방향으로 쓴다. bindings는 capture
-// 위치의 View·SkyAtmosphere 묶음이고 그 SkyAtmosphere 상수에 SkyAtmosphereFlag360AerialPerspective가
-// 켜져 있어야 한다(분리 표지는 꺼져 있어야 한다 — 분리 볼륨 없음). cloudShadow는
-// AddSkyAtmosphereViewLutPasses와 같다(capture 위치 표본 값). 반환은 볼륨(카메라 AP 볼륨과 같은
-// 크기·형식)이다. 실패: 맵·buffer가 빔 InvalidArgument(Log Error), 그래프 arena·파이프라인 오류.
+// 위치의 View·SkyAtmosphere 묶음이고 그 SkyAtmosphere 상수에
+// SkyAtmosphereFlag360AerialPerspective가 켜져 있어야 한다(분리 표지는 꺼져 있어야 한다 — 분리 볼륨
+// 없음). cloudShadow는 AddSkyAtmosphereViewLutPasses와 같되(capture 위치 표본 값) 불투명 그림자
+// 자원은 비워 둔다. 반환은 볼륨(카메라 AP 볼륨과 같은 크기·형식)이다. 실패: 맵·buffer가 빔
+// InvalidArgument(Log Error), 그래프 arena·파이프라인 오류.
 ROCKS_RENDERER_API Result<GraphTexture> AddSkyAtmosphereAerialPerspective360Pass(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
     const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,
@@ -164,8 +174,8 @@ ROCKS_RENDERER_API Result<GraphTexture> CreateSkyAtmosphereBlackLut(RenderGraph&
 
 // view 하나의 하늘 pass를 넣는다(SceneColor Load·섞기, view 사각형 viewport·scissor). 실패: 그
 // 표본 수의 셰이더가 열리지 않음(표본 빈도 shading 없음·1·2·4 밖) Unsupported — Log Error, 구름
-// 그림자 맵 하나라도 null InvalidArgument — Log Error, 그래프 arena·파이프라인 오류(그래프 오류로도
-// 남는다).
+// 그림자 맵·불투명 그림자 자원 하나라도 null InvalidArgument — Log Error, 그래프 arena·파이프라인
+// 오류(그래프 오류로도 남는다).
 ROCKS_RENDERER_API Result<void>
 AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                      const SkyAtmosphereShaders& opened,
