@@ -5,13 +5,13 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Import/TerrainSampleReading.h"
+#include "../Import/TerrainWeightImport.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
-#include <TerrainTools/World/TerrainWeightImport.h>
 
 namespace rocks {
 

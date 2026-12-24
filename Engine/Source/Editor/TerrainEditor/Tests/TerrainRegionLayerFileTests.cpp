@@ -354,10 +354,10 @@ TEST(TerrainRegionLayerFile_AsksInOrder) {
     CHECK(scene.asks[0].layerInfo.IsNull());
     layout.ExportRegion(scene.folder.Path("Canceled.png"));
     REQUIRE(scene.asks.Size() == 2);
-    CHECK(scene.asks[1].layerInfo == OpsGrass && scene.asks[1].name == "Grass");
+    CHECK(scene.asks[1].layerInfo == OpsGrass && scene.asks[1].name.View() == "Grass");
     const auto folder = Path::Directory(scene.folder.Path("Canceled.png"));
     REQUIRE(folder);
-    CHECK(scene.asks[1].folder == folder.Value());
+    CHECK(scene.asks[1].folder.View() == folder.Value());
     CHECK(!mode.NeedsTick());
 
     // 두 번째 창을 취소하고 다시 누르면 높이부터 묻는다.
@@ -423,15 +423,15 @@ TEST(TerrainRegionLayerFile_Names) {
     REQUIRE(scene.ImportGrass());
     TerrainRegionExport wanted;
     REQUIRE(mode.CollectRegionExport(wanted) && wanted.items.Size() == 3);
-    CHECK(wanted.items[1].name == "Grass");
-    CHECK(wanted.items[2].name == TerrainFileLayer::VisibilityName);
+    CHECK(wanted.items[1].name.View() == "Grass");
+    CHECK(wanted.items[2].name.View() == TerrainFileLayer::VisibilityName);
 
     REQUIRE(scene.Layers().Rename(scene.PaintName("Grass"), "Meadow") && scene.Settle());
     REQUIRE(mode.CollectRegionExport(wanted) && wanted.items.Size() == 3);
-    CHECK(wanted.items[1].name == "Meadow");
+    CHECK(wanted.items[1].name.View() == "Meadow");
     REQUIRE(scene.Layers().Remove(scene.PaintName("Meadow")) && scene.Settle());
     REQUIRE(mode.CollectRegionExport(wanted) && wanted.items.Size() == 3);
-    CHECK(wanted.items[1].name == "Grass");
+    CHECK(wanted.items[1].name.View() == "Grass");
 }
 
 // 상자의 줄은 상자의 값을 바꾼다.
