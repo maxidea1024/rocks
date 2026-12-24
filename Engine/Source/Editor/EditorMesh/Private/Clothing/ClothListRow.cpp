@@ -5,6 +5,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <EditorFramework/Style/ListRowColors.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/PaintList.h>
@@ -128,7 +129,7 @@ Result<void> ClothListRow::BuildColumns() noexcept {
 
     check_ = check.Value();
     target_ = target.Value();
-    target_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+    target_->SetColor(ListRowTextColor(selected_));
     return Result<void>::Success();
 }
 
@@ -182,6 +183,10 @@ void ClothListRow::CancelEditing() noexcept {
 void ClothListRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
+        if (target_) {
+            target_->SetColor(ListRowTextColor(selected_));
+        }
+
         InvalidatePaint();
     }
 }

@@ -423,6 +423,33 @@ TEST(MessageLogView_RowText) {
           first->TextLabelCell()->GetGeometry().render.Apply({}).x);
 }
 
+// 고른 행은 파란 바탕이라 글과 위치 글이 흰색이다. 풀면 돌아온다.
+TEST(MessageLogView_SelectedRowText) {
+    SystemAllocator allocator;
+    ViewBench bench(allocator);
+    TestListing listing(allocator);
+    AddThreeMessages(listing);
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    REQUIRE(bench.Make());
+    const MessageLogMessageRow* row = bench.Row(0);
+    REQUIRE(row != nullptr);
+    const ui::ColorRef white = ui::ColorRef::FromTheme(ui::ThemeSlot::White);
+    CHECK(row->TextLabelCell()->GetColor() == ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+    CHECK(row->LocationLabel()->GetColor() == ui::ColorRef::FromTheme(ui::ThemeSlot::Primary));
+
+    REQUIRE(bench.view->Messages()->SelectIndex(0));
+    row = bench.Row(0);
+    REQUIRE(row != nullptr);
+    CHECK(row->TextLabelCell()->GetColor() == white);
+    CHECK(row->LocationLabel()->GetColor() == white);
+
+    REQUIRE(bench.view->Messages()->SelectIndex(1));
+    row = bench.Row(0);
+    REQUIRE(row != nullptr);
+    CHECK(row->TextLabelCell()->GetColor() == ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+    CHECK(row->LocationLabel()->GetColor() == ui::ColorRef::FromTheme(ui::ThemeSlot::Primary));
+}
+
 // Copy는 고른 메시지를 보이는 순서로 줄마다 쓴다(Ctrl+C와 같다). 고른 것이 없으면 쓰지 않는다.
 TEST(MessageLogView_CopyText) {
     SystemAllocator allocator;
