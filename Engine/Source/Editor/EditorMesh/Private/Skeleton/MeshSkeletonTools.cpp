@@ -50,7 +50,8 @@ Result<void> MeshSkeletonTools::Start(const StartArgs& args) noexcept {
     auto editing = SharedPtr<SkeletonSocketEditing>::TryMake(allocator_, allocator_);
     auto commands = SharedPtr<SkeletonSocketCommands>::TryMake(allocator_, allocator_);
     auto tab = SharedPtr<SkeletonTreeTab>::TryMake(allocator_, allocator_);
-    if (!state || !options || !editing || !commands || !tab) {
+    auto detailsTab = SharedPtr<SkeletonDetailsTab>::TryMake(allocator_, allocator_);
+    if (!state || !options || !editing || !commands || !tab || !detailsTab) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -82,6 +83,13 @@ Result<void> MeshSkeletonTools::Start(const StartArgs& args) noexcept {
                                       .platform = args.platform});
     }
 
+    if (started) {
+        started = detailsTab.Value()->Start({.state = state.Value(),
+                                             .editing = editing.Value(),
+                                             .shaper = args.shaper,
+                                             .platform = args.platform});
+    }
+
     if (!started) {
         commands.Value()->Release();
         editing.Value()->Release();
@@ -95,6 +103,7 @@ Result<void> MeshSkeletonTools::Start(const StartArgs& args) noexcept {
     editing_ = Move(editing.Value());
     commands_ = Move(commands.Value());
     tab_ = Move(tab.Value());
+    detailsTab_ = Move(detailsTab.Value());
     window_ = args.window;
     return Result<void>::Success();
 }
@@ -104,6 +113,10 @@ void MeshSkeletonTools::SetDocks(const SharedPtr<ui::DockManager>& docks) noexce
 }
 
 void MeshSkeletonTools::Release() noexcept {
+    if (const SharedPtr<SkeletonDetailsTab> detailsTab = Move(detailsTab_)) {
+        detailsTab->Release();
+    }
+
     if (const SharedPtr<SkeletonTreeTab> tab = Move(tab_)) {
         tab->Release();
     }

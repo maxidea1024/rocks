@@ -19,10 +19,12 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Object/ObjectRegistry.h>
 #include <UiCore/KeyEvent.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::editor {
@@ -64,8 +66,8 @@ Result<void> SkeletalMeshViewTool::Start(StartArgs&& args) noexcept {
     }
 
     if (args.document == nullptr || args.commands == nullptr || args.mesh.IsNull() ||
-        args.viewport == nullptr || !args.shaper || !args.state || !args.options || !args.source ||
-        args.preview == nullptr) {
+        args.viewport == nullptr || !args.shaper || !args.state || !args.editing || !args.options ||
+        !args.source || args.preview == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -78,9 +80,25 @@ Result<void> SkeletalMeshViewTool::Start(StartArgs&& args) noexcept {
         return made;
     }
 
+    auto guide =
+        SharedPtr<EditorViewportGizmoGuideView>::TryMake(allocator_, allocator_, args.shaper);
+    if (!guide) {
+        return Result<void>::Failure(guide.Error());
+    }
+
+    if (auto made = guide.Value()->Initialize(); !made) {
+        return made;
+    }
+
     // 여기서부터 실패하면 Release가 건 것을 푼다.
     args_ = Move(args);
     overlay_ = Move(overlay.Value());
+    guide_ = Move(guide.Value());
+    gizmo_.Start({.editing = args_.editing.Get(),
+                  .state = args_.state.Get(),
+                  .pose = &pose_,
+                  .viewport = args_.viewport,
+                  .guide = guide_.Get()});
     names_ = args_.document->History().Registry().Names();
     Result<void> ready = boneSize_.Start(
         {.document = args_.document,
@@ -99,8 +117,8 @@ Result<void> SkeletalMeshViewTool::Start(StartArgs&& args) noexcept {
     }
 
     if (ready) {
-        auto heard =
-            args_.state->Selection().OnChanged().TryAddRaw(this, &SkeletalMeshViewTool::Redraw);
+        auto heard = args_.state->Selection().OnChanged().TryAddRaw(
+            this, &SkeletalMeshViewTool::OnSelectionChanged);
         if (heard) {
             selectionChanged_ = heard.Value();
         } else {
@@ -109,7 +127,16 @@ Result<void> SkeletalMeshViewTool::Start(StartArgs&& args) noexcept {
     }
 
     if (ready) {
-        ready = args_.viewport->SetOverlay(SharedPtr<ui::Element>(overlay_));
+        auto heard = args_.state->OnPreviewChanged().TryAddRaw(this, &SkeletalMeshViewTool::Redraw);
+        if (heard) {
+            previewChanged_ = heard.Value();
+        } else {
+            ready = Result<void>::Failure(heard.Error());
+        }
+    }
+
+    if (ready) {
+        ready = MountOverlay();
     }
 
     if (!ready) {
@@ -126,12 +153,17 @@ void SkeletalMeshViewTool::Release() noexcept {
         return;
     }
 
+    // 끄는 중이면 지금 값으로 끝난다.
+    gizmo_.Release();
     args_.viewport->SetTool(nullptr);
     (void)args_.viewport->SetOverlay({});
+    (void)args_.state->OnPreviewChanged().Remove(previewChanged_);
     (void)args_.state->Selection().OnChanged().Remove(selectionChanged_);
     (void)args_.state->OnModelChanged().Remove(modelChanged_);
+    previewChanged_ = {};
     selectionChanged_ = {};
     modelChanged_ = {};
+    gizmoHoldsLeft_ = false;
     boneSize_.Release();
     overlay_->ClearAll();
     pose_.Clear();
@@ -144,6 +176,21 @@ void SkeletalMeshViewTool::Release() noexcept {
     args_ = {};
 }
 
+Result<void> SkeletalMeshViewTool::MountOverlay() noexcept {
+    auto layers = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    if (!layers) {
+        return Result<void>::Failure(layers.Error());
+    }
+
+    layers.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    Result<void> added = layers.Value()->TryAddSlot(SharedPtr<ui::Element>(overlay_), 0);
+    if (added) {
+        added = layers.Value()->TryAddSlot(SharedPtr<ui::Element>(guide_), 1);
+    }
+
+    return added ? args_.viewport->SetOverlay(SharedPtr<ui::Element>(layers.Value())) : Move(added);
+}
+
 void SkeletalMeshViewTool::Redraw() noexcept {
     args_.viewport->View().RequestRedraw();
 }
@@ -151,6 +198,12 @@ void SkeletalMeshViewTool::Redraw() noexcept {
 void SkeletalMeshViewTool::OnModelChanged() noexcept {
     // 그린 소켓의 번호가 다른 것을 가리킬 수 있다.
     click_ = {};
+    gizmo_.OnModelChanged();
+    Redraw();
+}
+
+void SkeletalMeshViewTool::OnSelectionChanged() noexcept {
+    gizmo_.OnTargetChanged();
     Redraw();
 }
 
@@ -208,6 +261,11 @@ void SkeletalMeshViewTool::ReadPose() noexcept {
     readFailed_ = !read.IsOk();
 }
 
+void SkeletalMeshViewTool::ClearView() noexcept {
+    overlay_->ClearAll();
+    gizmo_.Hide();
+}
+
 Result<void> SkeletalMeshViewTool::DrawElements(const render::ViewDesc& view,
                                                 SceneViewElements& out) noexcept {
     if (args_.viewport == nullptr) {
@@ -215,20 +273,25 @@ Result<void> SkeletalMeshViewTool::DrawElements(const render::ViewDesc& view,
     }
 
     if (IsPainting()) {
-        overlay_->ClearAll();
+        ClearView();
         return args_.paint->DrawElements(view, out);
     }
 
     ReadPose();
     const Optional<EditorViewportProjection> projection = ProjectionOf(*args_.viewport);
     if (!pose_.Key().HasValue() || !projection.HasValue()) {
-        overlay_->ClearAll();
+        ClearView();
         return Result<void>::Success();
     }
 
     uint32 skipped = 0;
-    if (auto drawn = DrawSkeleton(Options(), skipped, out); !drawn) {
-        overlay_->ClearAll();
+    Result<void> drawn = DrawSkeleton(Options(), skipped, out);
+    if (drawn) {
+        drawn = gizmo_.Append(projection.Value(), out);
+    }
+
+    if (!drawn) {
+        ClearView();
         return drawn;
     }
 
@@ -251,12 +314,10 @@ Result<void> SkeletalMeshViewTool::DrawSkeleton(const SkeletonViewSettings& opti
 
     usize lines = SkeletalMeshMaxLines;
     if (socketsShown_) {
-        const SkeletonModel& model = args_.state->Model();
-        const usize needed = CountSkeletonSocketLines(model);
+        const usize needed = CountSkeletonSocketLines(args_.state->Model());
         if (needed <= lines) {
             lines -= needed;
-            drawn = DrawSkeletonSockets(model, pose_, selection, args_.state->SocketFilter(),
-                                        options.localAxesMode, out);
+            drawn = DrawSockets(options, out);
         } else {
             skipped |= LayerBit(SkeletalMeshLayer::Sockets);
         }
@@ -276,6 +337,21 @@ Result<void> SkeletalMeshViewTool::DrawSkeleton(const SkeletonViewSettings& opti
                                .multiColor = options.multiColorBones,
                                .size = boneSize_.Value()},
                               out);
+}
+
+Result<void> SkeletalMeshViewTool::DrawSockets(const SkeletonViewSettings& options,
+                                               SceneViewElements& out) noexcept {
+    const SkeletonState& state = *args_.state;
+    Result<void> drawn = DrawSkeletonSockets(state.Model(), pose_, state.Selection(),
+                                             state.SocketFilter(), options.localAxesMode, out);
+    const Optional<SkeletonSocketPreview>& preview = state.Preview();
+    if (!drawn || !preview.HasValue() || !preview.Value().duplicate) {
+        return drawn;
+    }
+
+    // 복제본을 옮기는 동안 원래 소켓은 제자리에 있다.
+    return DrawSkeletonSocketAt(state.Model(), pose_, state.Model().Find(preview.Value().socket),
+                                state.PreviewStart(), state.SocketFilter(), out);
 }
 
 void SkeletalMeshViewTool::UpdateNames(const EditorViewportProjection& projection,
@@ -514,7 +590,7 @@ bool SkeletalMeshViewTool::Focus() noexcept {
     return true;
 }
 
-// ---- 칠하기 도구로 넘기는 입력 ----
+// ---- 칠하기 도구와 gizmo로 넘기는 입력 ----
 
 bool SkeletalMeshViewTool::BlocksPicking() const noexcept {
     return IsPainting();
@@ -526,33 +602,68 @@ bool SkeletalMeshViewTool::OnKey(const ui::KeyEvent& key) noexcept {
         return true;
     }
 
+    if (gizmo_.IsDragging() && key.input.type == input::InputEventType::KeyDown) {
+        // Delete나 실행 취소가 끌기에 섞이지 않게 삼킨다.
+        return true;
+    }
+
     return !IsPainting() && args_.socketCommands && args_.socketCommands->ProcessKey(key);
 }
 
+EditorViewportGizmoModes* SkeletalMeshViewTool::GizmoModes() noexcept {
+    return IsPainting() ? nullptr : &gizmo_;
+}
+
 bool SkeletalMeshViewTool::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
+    gizmoHoldsLeft_ = !IsPainting() && gizmo_.OnLeftDown(pointer);
+    if (gizmoHoldsLeft_) {
+        return true;
+    }
+
     return args_.paint != nullptr && args_.paint->OnLeftDown(pointer);
 }
 
 void SkeletalMeshViewTool::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+    if (gizmoHoldsLeft_) {
+        gizmo_.OnLeftDrag(pointer);
+        return;
+    }
+
     args_.paint->OnLeftDrag(pointer);
 }
 
 void SkeletalMeshViewTool::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
+    if (gizmoHoldsLeft_) {
+        gizmoHoldsLeft_ = false;
+        gizmo_.OnLeftUp(pointer);
+        return;
+    }
+
     args_.paint->OnLeftUp(pointer);
 }
 
 void SkeletalMeshViewTool::OnLeftLost() noexcept {
+    if (gizmoHoldsLeft_) {
+        gizmoHoldsLeft_ = false;
+        gizmo_.OnLeftLost();
+        return;
+    }
+
     args_.paint->OnLeftLost();
 }
 
 void SkeletalMeshViewTool::OnOtherButtonDown(EditorViewportButton button) noexcept {
-    args_.paint->OnOtherButtonDown(button);
+    if (!gizmoHoldsLeft_) {
+        args_.paint->OnOtherButtonDown(button);
+    }
 }
 
 void SkeletalMeshViewTool::OnHover(const Optional<EditorViewportPointer>& pointer) noexcept {
     if (args_.paint != nullptr) {
         args_.paint->OnHover(pointer);
     }
+
+    gizmo_.OnHover(IsPainting() ? Optional<EditorViewportPointer>() : pointer);
 }
 
 void SkeletalMeshViewTool::OnViewFocusLost() noexcept {

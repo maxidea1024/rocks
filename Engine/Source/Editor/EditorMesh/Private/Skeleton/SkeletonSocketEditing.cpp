@@ -445,8 +445,8 @@ bool SkeletonSocketEditing::ValidateName(const SkeletonItemRef& socket, StringVi
     return ValidateSocketName(Names(), text, used, error);
 }
 
-Result<void> SkeletonSocketEditing::Rename(const SkeletonItemRef& socket,
-                                           StringView text) noexcept {
+Result<void> SkeletonSocketEditing::Rename(const SkeletonItemRef& socket, StringView text,
+                                           bool pick) noexcept {
     NamePool* const names = Names();
     Text error;
     if (names == nullptr) {
@@ -463,7 +463,7 @@ Result<void> SkeletonSocketEditing::Rename(const SkeletonItemRef& socket,
         return NotifyFailed(Title, renamed.Error());
     }
 
-    return Edit(Title, SheetEdit::CreateLambda([&socket, name = renamed.Value()](
+    return Edit(Title, SheetEdit::CreateLambda([&socket, pick, name = renamed.Value()](
                                                    SkeletonSocketSheet& sheet,
                                                    Array<SkeletonItemRef>& select) noexcept {
                     BoneSocket* const found = sheet.Find(socket);
@@ -477,7 +477,8 @@ Result<void> SkeletonSocketEditing::Rename(const SkeletonItemRef& socket,
                         sheet.Side(socket.kind).changed = true;
                     }
 
-                    return select.TryPushBack({.kind = socket.kind, .name = name});
+                    return pick ? select.TryPushBack({.kind = socket.kind, .name = name})
+                                : Result<void>::Success();
                 }));
 }
 
@@ -554,6 +555,23 @@ Result<void> SkeletonSocketEditing::DuplicateTo(const SkeletonItemRef& socket,
 
             return select.TryPushBack({.kind = socket.kind, .name = copy.name});
         }));
+}
+
+Result<void> SkeletonSocketEditing::AppendParents(SkeletonItemKind kind,
+                                                  Array<SkeletonItemRef>& out) const noexcept {
+    if (!args_.state) {
+        return Result<void>::Success();
+    }
+
+    for (const SkeletonItem& item : args_.state->Model().Items()) {
+        if (CanHold(kind, item.ref)) {
+            if (auto added = out.TryPushBack(item.ref); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // ---- 클립보드 ----

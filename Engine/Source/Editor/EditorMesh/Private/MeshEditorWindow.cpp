@@ -114,6 +114,8 @@ constexpr TextLiteral SkeletalMeshEditorAssetDetailsText =
     Loc("SkeletalMeshEditor.Tab.AssetDetails", "Asset Details");
 constexpr TextLiteral SkeletalMeshEditorClothingText =
     Loc("SkeletalMeshEditor.Tab.Clothing", "Clothing");
+constexpr TextLiteral SkeletalMeshEditorDetailsText =
+    Loc("SkeletalMeshEditor.Tab.Details", "Details");
 constexpr TextLiteral SkeletalMeshEditorSkeletonTreeText =
     Loc("SkeletalMeshEditor.Tab.SkeletonTree", "Skeleton Tree");
 constexpr TextLiteral StaticMeshEditorConvexDecompositionText =
@@ -486,6 +488,14 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
                           SkeletalMeshEditorTreeShare);
     }
 
+    // 고른 본과 소켓의 값은 에셋 세부의 뒤쪽 탭이다(17.8절 1).
+    if (ready && skeleton_) {
+        ready = area.Dock(SkeletalMeshEditorDetailsTab, tabs.details, ui::DockSide::Center);
+        if (ready) {
+            ready = area.ActivateTab(tabs.details);
+        }
+    }
+
     // 미리보기 설정은 세부와 같은 묶음이다. 스킨 메시는 그 뒤쪽 탭으로 열려 있고, 정적 메시는 닫혀
     // 있다(13.7절 1).
     if (ready && previewScene_ && args.kind == MeshEditorKind::Skeletal) {
@@ -613,9 +623,21 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
         return Result<void>::Failure(spawner.Error());
     }
 
-    return area.RegisterSpawner(SkeletalMeshEditorSkeletonTreeTab,
-                                Text(SkeletalMeshEditorSkeletonTreeText), {}, ui::DockRole::Panel,
-                                true, true, Move(spawner.Value()));
+    if (auto registered = area.RegisterSpawner(
+            SkeletalMeshEditorSkeletonTreeTab, Text(SkeletalMeshEditorSkeletonTreeText), {},
+            ui::DockRole::Panel, true, true, Move(spawner.Value()));
+        !registered) {
+        return registered;
+    }
+
+    auto detailsSpawner = MakeLazyTabSpawner(
+        allocator_, editor.details.shaper, SkeletalMeshEditorDetailsText, skeleton_->DetailsTab());
+    if (!detailsSpawner) {
+        return Result<void>::Failure(detailsSpawner.Error());
+    }
+
+    return area.RegisterSpawner(SkeletalMeshEditorDetailsTab, Text(SkeletalMeshEditorDetailsText),
+                                {}, ui::DockRole::Panel, true, true, Move(detailsSpawner.Value()));
 }
 
 Result<void> MeshEditorWindow::StartSectionMenu(const MeshEditorWindowArgs& args) noexcept {
@@ -690,6 +712,7 @@ Result<void> MeshEditorWindow::StartSkeletalView(const MeshEditorWindowArgs& arg
                                  .viewport = preview_->Viewport().Get(),
                                  .shaper = editor.details.shaper,
                                  .state = skeleton_->State(),
+                                 .editing = skeleton_->Editing(),
                                  .options = skeleton_->Options(),
                                  .source = UniquePtr<SkeletonPoseSource>(Move(source.Value())),
                                  .preview = &previewState_,
@@ -963,6 +986,9 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                              passed);
         MeshEditorSelfExpect(CheckSkeletalMeshView(*this, context),
                              "the viewport shows the bones of the mesh", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckSkeletonSocket(*this, document_->History(), context),
+                             "the socket has a gizmo and details", passed);
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {

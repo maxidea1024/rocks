@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../MeshSettingsServices.h"
+#include "SkeletonDetailsTab.h"
 #include "SkeletonItemRef.h"
 #include "SkeletonSocketCommands.h"
 #include "SkeletonSocketEditing.h"
@@ -46,8 +47,9 @@ class AssetEditorWindow;
 class EditDocument;
 class EditorCommands;
 
-// 스킨 메시 창의 스켈레톤 도구 묶음이다(Docs/Design/MeshEditor 17.3·17.4·17.7절): 상태, 보기
-// 옵션, 소켓 편집과 그 명령, Skeleton Tree 탭. 창이 하나를 갖는다. UI 스레드 전용이다.
+// 스킨 메시 창의 스켈레톤 도구 묶음이다(Docs/Design/MeshEditor 17.3·17.4·17.7·17.8절): 상태,
+// 보기 옵션, 소켓 편집과 그 명령, Skeleton Tree 탭, Details 탭. 창이 하나를 갖는다. UI 스레드
+// 전용이다.
 //
 // 사용 예:
 //   auto tools = UniquePtr<MeshSkeletonTools>::TryMake(allocator, allocator);
@@ -115,6 +117,11 @@ public:
         return tab_;
     }
 
+    // 고른 본과 소켓의 값 탭이다.
+    const SharedPtr<SkeletonDetailsTab>& DetailsTab() const noexcept {
+        return detailsTab_;
+    }
+
 private:
     // 소켓의 이름 칸을 연다. 탭이 닫혀 있거나 뒤에 있으면 앞으로 가져온다.
     void BeginRename(const SkeletonItemRef& socket) noexcept;
@@ -131,6 +138,7 @@ private:
     SharedPtr<SkeletonSocketEditing> editing_;
     SharedPtr<SkeletonSocketCommands> commands_;
     SharedPtr<SkeletonTreeTab> tab_;
+    SharedPtr<SkeletonDetailsTab> detailsTab_;
     WeakPtr<ui::DockManager> docks_;
     AssetEditorWindow* window_ = nullptr;
 };

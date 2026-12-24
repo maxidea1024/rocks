@@ -32,6 +32,9 @@ struct SkeletonSocketPlace {
                            const SkeletonSocketPlace&) noexcept = default;
 };
 
+// socket의 자리다.
+SkeletonSocketPlace SocketPlaceOf(const BoneSocket& socket) noexcept;
+
 // 트리의 항목 하나다.
 struct SkeletonItem {
     SkeletonItemRef ref{};
@@ -98,6 +101,11 @@ public:
     // 그리는 LOD의 본 이름들이다. 가중치가 있는 본의 조상도 가중치가 있는 것으로 본다(UE
     // ActiveBoneIndices). 모르는 이름은 무시한다.
     void SetLodBones(Span<const Name> required, Span<const Name> weighted) noexcept;
+
+    // 소켓 항목 item의 자리를 바꾼다. 다른 값은 그대로다.
+    void SetPlace(uint32 item, const SkeletonSocketPlace& place) noexcept {
+        items_[item].place = place;
+    }
 
     // 보이는 값이 모두 같은지다.
     bool IsSame(const SkeletonModel& other) const noexcept;

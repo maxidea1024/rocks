@@ -38,6 +38,41 @@ double DefaultComponent(SocketField field) noexcept {
     return field == SocketField::Scale ? 1.0 : 0.0;
 }
 
+template <class Socket>
+double ReadComponent(const Socket& socket, SocketField field, uint32 component) noexcept {
+    const double* const value = ComponentOf(socket, field, component);
+    return value != nullptr ? *value : 0.0;
+}
+
+template <class Socket>
+bool WriteComponent(Socket& socket, SocketField field, uint32 component, double value) noexcept {
+    double* const target = ComponentOf(socket, field, component);
+    if (target == nullptr || *target == value) {
+        return false;
+    }
+
+    *target = value;
+    return true;
+}
+
+template <class Socket>
+bool HasDefaultComponents(const Socket& socket, SocketField field) noexcept {
+    for (uint32 component = 0; component < SocketComponentCount; ++component) {
+        if (ReadComponent(socket, field, component) != DefaultComponent(field)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+template <class Socket>
+void ResetComponents(Socket& socket, SocketField field) noexcept {
+    for (uint32 component = 0; component < SocketComponentCount; ++component) {
+        (void)WriteComponent(socket, field, component, DefaultComponent(field));
+    }
+}
+
 } // namespace
 
 } // namespace socket_fields_file
@@ -71,44 +106,41 @@ Optional<SocketField> FindSocketField(StringView toolName) noexcept {
 }
 
 double SocketComponent(const MeshSocket& socket, SocketField field, uint32 component) noexcept {
-    const double* value = ComponentOf(socket, field, component);
-    return value != nullptr ? *value : 0.0;
+    return ReadComponent(socket, field, component);
+}
+
+double SocketComponent(const BoneSocket& socket, SocketField field, uint32 component) noexcept {
+    return ReadComponent(socket, field, component);
 }
 
 bool SetSocketComponent(MeshSocket& socket, SocketField field, uint32 component,
                         double value) noexcept {
-    double* target = ComponentOf(socket, field, component);
-    if (target == nullptr || *target == value) {
-        return false;
-    }
+    return WriteComponent(socket, field, component, value);
+}
 
-    *target = value;
-    return true;
+bool SetSocketComponent(BoneSocket& socket, SocketField field, uint32 component,
+                        double value) noexcept {
+    return WriteComponent(socket, field, component, value);
 }
 
 bool IsSocketFieldDefault(const MeshSocket& socket, SocketField field) noexcept {
-    if (field == SocketField::Tag) {
-        return socket.tag.IsEmpty();
-    }
+    return field == SocketField::Tag ? socket.tag.IsEmpty() : HasDefaultComponents(socket, field);
+}
 
-    for (uint32 component = 0; component < SocketComponentCount; ++component) {
-        if (SocketComponent(socket, field, component) != DefaultComponent(field)) {
-            return false;
-        }
-    }
-
-    return true;
+bool IsSocketFieldDefault(const BoneSocket& socket, SocketField field) noexcept {
+    return field == SocketField::Tag || HasDefaultComponents(socket, field);
 }
 
 void ResetSocketField(MeshSocket& socket, SocketField field) noexcept {
     if (field == SocketField::Tag) {
         socket.tag.Clear();
-        return;
+    } else {
+        ResetComponents(socket, field);
     }
+}
 
-    for (uint32 component = 0; component < SocketComponentCount; ++component) {
-        (void)SetSocketComponent(socket, field, component, DefaultComponent(field));
-    }
+void ResetSocketField(BoneSocket& socket, SocketField field) noexcept {
+    ResetComponents(socket, field);
 }
 
 Result<void> CopySocket(const MeshSocket& from, MeshSocket& to) noexcept {

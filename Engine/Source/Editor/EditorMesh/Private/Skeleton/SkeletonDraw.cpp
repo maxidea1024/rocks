@@ -151,6 +151,44 @@ bool CrossesBox(const Vec2d& a, const Vec2d& b, const Vec2d& low, const Vec2d& h
     return from <= to;
 }
 
+// 소켓 item이 place에 있을 때 메시 공간의 자리다(SkeletonSocketPose의 규칙).
+Optional<Transform> PoseSocketAt(const SkeletonModel& model, const SkeletonPose& pose, uint32 item,
+                                 const SkeletonSocketPlace& place,
+                                 SkeletonSocketFilter filter) noexcept {
+    const SkeletonItem& socket = model.Items()[item];
+    if (!socket.ref.IsSocket() || !PassesSocketFilter(socket, filter)) {
+        return {};
+    }
+
+    const Transform local(place.rotation, place.location, place.scale);
+    if (socket.parent == NoSkeletonItem) {
+        return local;
+    }
+
+    // 지금 LOD가 자세를 구하지 않는 본은 본도 그리지 않는다.
+    const uint32 joint = pose.Find(model.Items()[socket.parent].ref);
+    if (joint == NoSkeletonJoint || !pose.Joints()[joint].evaluated) {
+        return {};
+    }
+
+    return Transform3d::MultiplyDiscardShear(local.ToTransform3d(),
+                                             pose.Transforms()[joint].ToTransform3d())
+        .ToTransform();
+}
+
+// 자리를 구한 소켓의 부모 관절의 자리다. 부모가 없으면 원점이다.
+Vec3d ParentPlace(const SkeletonModel& model, const SkeletonPose& pose,
+                  const SkeletonItem& socket) noexcept {
+    return socket.parent == NoSkeletonItem
+               ? Vec3d::Zero()
+               : pose.Transforms()[pose.Find(model.Items()[socket.parent].ref)].translation;
+}
+
+// 고르지 않은 소켓의 색이다.
+uint32 ColorOfSocket(const SkeletonItem& socket) noexcept {
+    return socket.ref.kind == SkeletonItemKind::MeshSocket ? MeshSocketColor : SkeletonSocketColor;
+}
+
 } // namespace
 
 } // namespace skeleton_draw_file
@@ -299,26 +337,7 @@ Result<void> DrawSkeletonJoints(const SkeletonPose& pose, Span<const bool> selec
 
 Optional<Transform> SkeletonSocketPose(const SkeletonModel& model, const SkeletonPose& pose,
                                        uint32 item, SkeletonSocketFilter filter) noexcept {
-    const SkeletonItem& socket = model.Items()[item];
-    if (!socket.ref.IsSocket() || !PassesSocketFilter(socket, filter)) {
-        return {};
-    }
-
-    const SkeletonSocketPlace& place = socket.place;
-    const Transform local(place.rotation, place.location, place.scale);
-    if (socket.parent == NoSkeletonItem) {
-        return local;
-    }
-
-    // 지금 LOD가 자세를 구하지 않는 본은 본도 그리지 않는다.
-    const uint32 joint = pose.Find(model.Items()[socket.parent].ref);
-    if (joint == NoSkeletonJoint || !pose.Joints()[joint].evaluated) {
-        return {};
-    }
-
-    return Transform3d::MultiplyDiscardShear(local.ToTransform3d(),
-                                             pose.Transforms()[joint].ToTransform3d())
-        .ToTransform();
+    return PoseSocketAt(model, pose, item, model.Items()[item].place, filter);
 }
 
 usize CountSkeletonSocketLines(const SkeletonModel& model) noexcept {
@@ -327,8 +346,8 @@ usize CountSkeletonSocketLines(const SkeletonModel& model) noexcept {
         count += item.ref.IsSocket() ? 1 : 0;
     }
 
-    // 부모까지의 선, 마름모, 축이다.
-    return count * (1 + MeshWireSocketLines + AxisCount);
+    // 부모까지의 선, 마름모, 축이다. 하나는 DrawSkeletonSocketAt의 것이다.
+    return (count + 1) * (1 + MeshWireSocketLines + AxisCount);
 }
 
 Result<void> DrawSkeletonSockets(const SkeletonModel& model, const SkeletonPose& pose,
@@ -344,15 +363,9 @@ Result<void> DrawSkeletonSockets(const SkeletonModel& model, const SkeletonPose&
 
         const SkeletonItem& socket = items[item];
         const bool selected = selection.IsSelected(socket.ref);
-        const bool ofMesh = socket.ref.kind == SkeletonItemKind::MeshSocket;
-        const uint32 color = selected ? SimpleColorOf(SelectedSocketColor)
-                             : ofMesh ? MeshSocketColor
-                                      : SkeletonSocketColor;
-        const Vec3d parent =
-            socket.parent == NoSkeletonItem
-                ? Vec3d::Zero()
-                : pose.Transforms()[pose.Find(items[socket.parent].ref)].translation;
-        Result<void> added = pen.Line(parent, place.Value().translation, color, 0);
+        const uint32 color = selected ? SimpleColorOf(SelectedSocketColor) : ColorOfSocket(socket);
+        Result<void> added =
+            pen.Line(ParentPlace(model, pose, socket), place.Value().translation, color, 0);
         if (added && (axes == LocalAxesMode::All || selected)) {
             added = pen.Diamond(place.Value(), color, FirstSkeletonSocketElement + item);
             if (added) {
@@ -366,6 +379,26 @@ Result<void> DrawSkeletonSockets(const SkeletonModel& model, const SkeletonPose&
     }
 
     return Result<void>::Success();
+}
+
+Result<void> DrawSkeletonSocketAt(const SkeletonModel& model, const SkeletonPose& pose, uint32 item,
+                                  const SkeletonSocketPlace& place, SkeletonSocketFilter filter,
+                                  SceneViewElements& out) noexcept {
+    const Optional<Transform> at = PoseSocketAt(model, pose, item, place, filter);
+    if (!at.HasValue()) {
+        return Result<void>::Success();
+    }
+
+    const SkeletonItem& socket = model.Items()[item];
+    const uint32 color = ColorOfSocket(socket);
+    JointPen pen(pose.GetAllocator(), SocketSize, out);
+    Result<void> added =
+        pen.Line(ParentPlace(model, pose, socket), at.Value().translation, color, 0);
+    if (added) {
+        added = pen.Diamond(at.Value(), color, 0);
+    }
+
+    return added ? pen.Axes(at.Value(), SocketAxisLength, SocketAxisColors, 0) : Move(added);
 }
 
 Result<void> FindJointsInBox(const SkeletonPose& pose, Span<const Optional<Vec2d>> pixels,

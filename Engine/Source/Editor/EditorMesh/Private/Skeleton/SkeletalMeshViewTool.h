@@ -7,6 +7,8 @@
 #include "SkeletonPose.h"
 #include "SkeletonPoseSource.h"
 #include "SkeletonSocketCommands.h"
+#include "SkeletonSocketEditing.h"
+#include "SkeletonSocketGizmo.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -40,6 +42,7 @@ namespace rocks::editor {
 class EditCommands;
 class EditDocument;
 class EditorPreviewViewport;
+class EditorViewportGizmoGuideView;
 class EditorViewportProjection;
 class MeshPreviewState;
 class SkeletonState;
@@ -55,13 +58,15 @@ inline constexpr usize SkeletalMeshMaxBoneNames = 2'000;
 
 // 스킨 메시 viewport의 도구다(Docs/Design/MeshEditor 17.5절 — UE FAnimationViewportClient,
 // FSkeletonSelectionEditMode): 본과 소켓을 그리고, 클릭과 사각형으로 고르고, 고른 것에 카메라를
-// 맞추고, 이름을 쓴다. 천 칠하기 도구를 안에 품는다. 칠하는 동안에는 그리기와 입력이 모두 칠하기
-// 도구의 것이다. 스킨 메시 창이 하나를 갖는다. UI 스레드 전용이다.
+// 맞추고, 이름을 쓰고, 고른 소켓을 gizmo로 옮긴다(17.8절 4). 천 칠하기 도구를 안에 품는다. 칠하는
+// 동안에는 그리기와 입력이 모두 칠하기 도구의 것이다. 스킨 메시 창이 하나를 갖는다. UI 스레드
+// 전용이다.
 //
 // 사용 예(스킨 메시 창):
 //   viewTool_->Start({.document = document, .commands = commands, .mesh = mesh,
 //                     .viewport = preview_->Viewport().Get(), .shaper = shaper,
-//                     .state = skeleton_->State(), .options = skeleton_->Options(),
+//                     .state = skeleton_->State(), .editing = skeleton_->Editing(),
+//                     .options = skeleton_->Options(),
 //                     .source = Move(reader), .preview = &previewState_,
 //                     .paint = paintTool_.Get()});
 //   preview_->SetElementPick(...viewTool_->OnPick(pick)...);
@@ -79,6 +84,7 @@ public:
         EditorPreviewViewport* viewport = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         SharedPtr<SkeletonState> state{};
+        SharedPtr<SkeletonSocketEditing> editing{};
         SharedPtr<SkeletonViewOptions> options{};
         UniquePtr<SkeletonPoseSource> source{};
         MeshPreviewState* preview = nullptr;
@@ -147,13 +153,24 @@ public:
         return args_.shaper;
     }
 
+    const SkeletonSocketGizmo& Gizmo() const noexcept {
+        return gizmo_;
+    }
+
+    // gizmo의 안내 글이다(Start 전에는 null).
+    const SharedPtr<EditorViewportGizmoGuideView>& Guide() const noexcept {
+        return guide_;
+    }
+
     // --- EditorPreviewViewportTool ---
     Result<void> DrawElements(const render::ViewDesc& view,
                               SceneViewElements& out) noexcept override;
     bool BlocksPicking() const noexcept override;
     bool OnKey(const ui::KeyEvent& key) noexcept override;
+    // 칠하는 동안에는 없다.
+    EditorViewportGizmoModes* GizmoModes() noexcept override;
 
-    // --- EditorViewportInteraction --- (왼쪽 누름은 칠하기 도구만 받는다)
+    // --- EditorViewportInteraction --- (왼쪽 누름은 칠하기 도구나 gizmo가 받는다)
     bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
@@ -174,13 +191,19 @@ private:
         return args_.paint != nullptr && args_.paint->BlocksPicking();
     }
 
+    // 이름과 gizmo의 안내를 viewport에 겹쳐 놓는다.
+    Result<void> MountOverlay() noexcept;
     void Redraw() noexcept;
     void OnModelChanged() noexcept;
+    void OnSelectionChanged() noexcept;
     // 지금 자세를 읽는다. 읽지 못하면 비우고 Warning을 한 번 남긴다.
     void ReadPose() noexcept;
+    // 아무것도 그리지 않는 프레임이다. 이름과 gizmo를 거둔다.
+    void ClearView() noexcept;
     // 본과 소켓을 그리고 그리지 못한 것들(1 << SkeletalMeshLayer)을 skipped에 적는다.
     Result<void> DrawSkeleton(const SkeletonViewSettings& options, uint32& skipped,
                               SceneViewElements& out) noexcept;
+    Result<void> DrawSockets(const SkeletonViewSettings& options, SceneViewElements& out) noexcept;
     // 화면에 쓸 이름을 다시 모은다.
     void UpdateNames(const EditorViewportProjection& projection, uint32& skipped) noexcept;
     Result<void> CollectNames(const EditorViewportProjection& projection, uint32& skipped) noexcept;
@@ -195,8 +218,13 @@ private:
     NamePool* names_ = nullptr;
     DelegateHandle modelChanged_{};
     DelegateHandle selectionChanged_{};
+    DelegateHandle previewChanged_{};
     BoneDrawSize boneSize_;
     SharedPtr<SkeletalMeshOverlay> overlay_;
+    SkeletonSocketGizmo gizmo_;
+    SharedPtr<EditorViewportGizmoGuideView> guide_;
+    // 지금 누름을 gizmo가 받았다. 끌기가 먼저 끝나도 뗄 때까지 gizmo의 것이다.
+    bool gizmoHoldsLeft_ = false;
     bool socketsShown_ = false;
     bool boneNamesShown_ = false;
 

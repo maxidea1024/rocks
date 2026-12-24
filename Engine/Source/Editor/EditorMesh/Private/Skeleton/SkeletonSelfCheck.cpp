@@ -11,13 +11,17 @@
 #include "BoneDrawSize.h"
 #include "MeshSkeletonTools.h"
 #include "SkeletalMeshViewTool.h"
+#include "SkeletonDetailsPanel.h"
 #include "SkeletonTree.h"
 #include "SkeletonTreePanel.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiFramework/Menus/MenuRow.h>
 
@@ -30,6 +34,7 @@ namespace {
 constexpr StringView SkeletonTreeCaptureName = "SkeletalMeshSkeletonTree.ppm";
 constexpr StringView BonesCaptureName = "SkeletalMeshViewportBones.ppm";
 constexpr StringView BonesMenuCaptureName = "SkeletalMeshViewportBonesMenu.ppm";
+constexpr StringView SocketCaptureName = "SkeletalMeshSocketGizmo.ppm";
 constexpr StringView BonesMenuLabel = "Bones";
 
 bool Expect(bool condition, StringView what, bool& passed) noexcept {
@@ -166,6 +171,52 @@ bool CheckSkeletalMeshView(MeshEditorWindow& window,
 
     return Expect(DrawViewportScene(context) && tool->Overlay()->Names().IsEmpty(),
                   "the viewport draws without a selection", passed) &&
+           passed;
+}
+
+bool CheckSkeletonSocket(MeshEditorWindow& window, TransactionHistory& history,
+                         const PanelSelfCheckContext& context) noexcept {
+    if (!context.drawFrames.IsBound() || !context.capture.IsBound()) {
+        return true;
+    }
+
+    bool passed = true;
+    SkeletalMeshViewTool* const tool = window.SkeletalViewTool();
+    const MeshSkeletonTools* const tools = window.Skeleton();
+    const SharedPtr<ui::DockManager> docks = window.Docks();
+    if (!Expect(tool != nullptr && tools != nullptr && docks && tools->State() &&
+                    !tools->State()->Model().Items().IsEmpty(),
+                "the window has the socket tools", passed)) {
+        return false;
+    }
+
+    SkeletonSelection& selection = tools->State()->Selection();
+    SkeletonSocketEditing& editing = *tools->Editing();
+    const usize records = history.UndoCount();
+    Expect(selection.SelectOne(tools->State()->Model().Items()[0].ref).IsOk(),
+           "the first bone is selected", passed);
+    if (!editing.CanAdd()) {
+        Log::Info(LogEditorMesh, "Skeleton self check: the skeleton is read-only; the socket gizmo "
+                                 "is not checked");
+        selection.Clear();
+        return passed;
+    }
+
+    Expect(editing.Add().IsOk() && docks->ActivateTab(SkeletalMeshEditorDetailsTab).IsOk() &&
+               DrawViewportScene(context) && tool->Gizmo().Frame().HasValue(),
+           "a new socket has a gizmo", passed);
+    const SkeletonDetailsPanel* const details = tools->DetailsTab()->Panel();
+    Expect(details != nullptr && details->IsGridShown(), "the details show the socket", passed);
+    Expect(context.capture.Execute(SocketCaptureName), "the capture of the socket is written",
+           passed);
+
+    // 더한 소켓과 앞으로 가져온 탭을 되돌린다.
+    Expect(history.UndoCount() == records + 1 && history.Undo().IsOk(), "the socket is undone",
+           passed);
+    selection.Clear();
+    return Expect(docks->ActivateTab(SkeletalMeshEditorAssetDetailsTab).IsOk() &&
+                      DrawViewportScene(context) && !tool->Gizmo().Frame().HasValue(),
+                  "the viewport draws without the socket", passed) &&
            passed;
 }
 

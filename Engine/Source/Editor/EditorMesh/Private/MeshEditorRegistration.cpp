@@ -46,10 +46,10 @@ constexpr TextLiteral SkeletalMeshEditorDisplayText =
 constexpr uint32 MeshEditorWindowWidth = 1000;
 constexpr uint32 MeshEditorWindowHeight = 600;
 // 기본 배치의 판이다. 바뀐 종류만 올린다(저장한 배치를 버린다). 스킨 메시는 판 2부터 Preview Scene
-// Settings 탭이, 판 3부터 Skeleton Tree 탭이 있고(17.4절 1), 정적 메시는 판 3부터 Socket Manager
-// 탭이 있다(16.5절 2).
+// Settings 탭이, 판 3부터 Skeleton Tree 탭이(17.4절 1), 판 4부터 고른 것의 Details 탭이 있고(17.8절
+// 1), 정적 메시는 판 3부터 Socket Manager 탭이 있다(16.5절 2).
 constexpr uint32 StaticMeshLayoutVersion = 3;
-constexpr uint32 SkeletalMeshLayoutVersion = 3;
+constexpr uint32 SkeletalMeshLayoutVersion = 4;
 
 // 종류별 등록 값이다.
 struct MeshEditorKindRow {

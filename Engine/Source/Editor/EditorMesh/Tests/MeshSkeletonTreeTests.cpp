@@ -286,6 +286,12 @@ TEST(SkeletonTree_WindowTab) {
     CHECK(docks.CloseTab(editor::SkeletalMeshEditorSkeletonTreeTab));
     CHECK(docks.OpenTab(editor::SkeletalMeshEditorSkeletonTreeTab));
     CHECK(bench.window->Skeleton()->Tab()->Panel() == panel);
+
+    // 고른 것의 Details 탭은 에셋 세부의 뒤쪽에 열려 있고, 앞으로 가져올 때 내용이 생긴다.
+    CHECK(docks.IsOpen(editor::SkeletalMeshEditorDetailsTab) &&
+          docks.ActivateTab(editor::SkeletalMeshEditorDetailsTab));
+    CHECK(bench.window->Skeleton()->DetailsTab()->Content());
+    CHECK(bench.window->Skeleton()->DetailsTab()->Panel() != nullptr);
     bench.window->Release();
     CHECK(bench.window->Skeleton() == nullptr);
 }

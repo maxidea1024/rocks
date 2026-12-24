@@ -2,6 +2,7 @@
 
 #include "SkeletonModel.h"
 #include "SkeletonSelection.h"
+#include "SkeletonSocketPreview.h"
 #include "SkeletonTreeFilter.h"
 #include "SkeletonWatch.h"
 
@@ -9,6 +10,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <EditorBackend/Documents/DocumentListener.h>
@@ -78,7 +80,35 @@ public:
         return modelChanged_;
     }
 
+    // ---- 끄는 동안의 값 ----
+
+    // 두 에셋은 그대로 두고 모델의 소켓 하나를 preview의 자리에 보인다. 앞의 미리 보기는 되돌린다.
+    // 에셋을 다시 읽으면(누가 고치든) 끝난다. 없는 소켓이면 아무것도 바꾸지 않고 거짓이다.
+    //
+    // 사용 예(gizmo):
+    //   state.PreviewSocket({.socket = socket, .value = moved});   // 움직일 때마다
+    //   editing.CommitPreview("Translate Socket");                 // 놓을 때 한 번 쓴다
+    bool PreviewSocket(const SkeletonSocketPreview& preview) noexcept;
+    // 에셋의 자리로 되돌린다. 미리 보는 것이 없으면 아무것도 하지 않는다.
+    void EndPreview() noexcept;
+
+    const Optional<SkeletonSocketPreview>& Preview() const noexcept {
+        return preview_;
+    }
+
+    // 미리 보는 소켓의 에셋 자리다.
+    const SkeletonSocketPlace& PreviewStart() const noexcept {
+        return previewStart_;
+    }
+
+    // 미리 보기가 바뀌거나 끝날 때마다 부른다. 끝나면서 모델도 달라졌으면 OnModelChanged만 부른다.
+    MulticastDelegate<void()>& OnPreviewChanged() noexcept {
+        return previewChanged_;
+    }
+
 private:
+    // 모델의 자리를 되돌리고 미리 보기를 잊는다. 미리 보고 있었으면 참이다.
+    bool DropPreview() noexcept;
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
     // 에셋을 다시 읽고, 달라졌으면 바꾸고 알린다.
     void Refresh() noexcept;
@@ -98,6 +128,9 @@ private:
     // 마지막 읽기가 실패했고 이미 알렸다.
     bool readFailed_ = false;
     MulticastDelegate<void()> modelChanged_;
+    Optional<SkeletonSocketPreview> preview_{};
+    SkeletonSocketPlace previewStart_{};
+    MulticastDelegate<void()> previewChanged_;
 };
 
 } // namespace rocks::editor

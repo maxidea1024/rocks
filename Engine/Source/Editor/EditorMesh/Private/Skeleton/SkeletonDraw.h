@@ -66,7 +66,7 @@ Result<void> DrawSkeletonJoints(const SkeletonPose& pose, Span<const bool> selec
 Optional<Transform> SkeletonSocketPose(const SkeletonModel& model, const SkeletonPose& pose,
                                        uint32 item, SkeletonSocketFilter filter) noexcept;
 
-// DrawSkeletonSockets가 더하는 선 수의 상한이다.
+// DrawSkeletonSockets와 DrawSkeletonSocketAt 한 번이 더하는 선 수의 상한이다.
 usize CountSkeletonSocketLines(const SkeletonModel& model) noexcept;
 
 // 부모에서 소켓까지의 선과, axes에 맞는 소켓의 마름모와 축을 out에 더한다. 마름모만 클릭을 받고 그
@@ -74,6 +74,12 @@ usize CountSkeletonSocketLines(const SkeletonModel& model) noexcept;
 Result<void> DrawSkeletonSockets(const SkeletonModel& model, const SkeletonPose& pose,
                                  const SkeletonSelection& selection, SkeletonSocketFilter filter,
                                  LocalAxesMode axes, SceneViewElements& out) noexcept;
+
+// 소켓 item을 고르지 않은 모양으로 place에 그린다. 클릭을 받지 않는다. 복제해서 옮기는 동안 원래
+// 소켓을 보이는 데 쓴다. 거르기에 걸렸거나 부모 본이 pose에 없으면 그리지 않는다. 오류: 할당 실패.
+Result<void> DrawSkeletonSocketAt(const SkeletonModel& model, const SkeletonPose& pose, uint32 item,
+                                  const SkeletonSocketPlace& place, SkeletonSocketFilter filter,
+                                  SceneViewElements& out) noexcept;
 
 // 사각형(끝 포함)에 든 관절에 표시한다: 관절이 안에 있거나 자식까지의 선이 지나는 것이다(UE
 // FrustumSelect). pixels는 관절마다의 화면 자리이고 카메라 뒤면 빈 값이다. 자세를 구하지 않는

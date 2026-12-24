@@ -168,15 +168,16 @@ UE 근거는 `SK/EditableSkeleton.cpp` 43–133·278–900행, `SK/SSkeletonTree
 
 UE 근거는 `PE/SkeletalMeshSocketDetails.cpp`, `PE/SkeletonSelectionEditMode.cpp` 89–400·537–690행이다.
 
-1. **탭.** 오른쪽 아래 묶음의 "Details"다(2장 MXD4). 고른 것이 없으면 "Select an object to view details."를 보인다. 본을 고른 때의 내용은 MX9d에서 채운다. 스킨 메시의 배치 판을 하나 올린다.
-2. **칸.** 묶음 "Socket Parameters": Socket Name(글), Bone Name(찾을 수 있는 콤보 — 그 에셋에서 부모가 될 수 있는 본과 가상 본), Relative Location, Relative Rotation, Relative Scale, Force Always Animated다. 이름과 본은 소켓 하나를 골랐을 때만 고친다. 여럿이면 변환과 체크가 16.5절 6의 여럿 규칙을 따른다. 기본값과 다르면 되돌리기 화살표가 있다. 고칠 수 없는 에셋이면 칸이 꺼진다.
+1. **탭.** 오른쪽 아래 묶음의 "Details"다(2장 MXD4). 고른 것이 없으면 "Select an object to view details."를 보인다. 에셋 세부(Asset Details)의 뒤쪽 탭으로 열려 있다. 본과 소켓을 함께 고르면 소켓만 보인다. 본의 내용은 MX9d에서 채운다. 스킨 메시의 배치 판을 하나 올린다.
+2. **칸.** 묶음 "Socket Parameters": Socket Name(글), Bone Name(찾을 수 있는 콤보 — 그 에셋에서 부모가 될 수 있는 본과 가상 본), Relative Location, Relative Rotation, Relative Scale, Force Always Animated다. 이름과 본은 소켓 하나를 골랐을 때만 고친다. 여럿이면 변환과 체크가 16.5절 6의 여럿 규칙을 따른다. 변환과 Force Always Animated는 기본값과 다르면 되돌리기 화살표가 있다. 고른 소켓 가운데 고칠 수 없는 에셋의 것이 있으면 칸이 꺼진다. 부모가 그 에셋에 없으면 콤보의 첫 항목에 그 이름을 보인다.
+   - 글을 치다가 다른 소켓을 고르면 확정은 치던 칸이 보이던 소켓의 것이다. 고른 것은 새로 고른 대로 둔다.
    - 끄는 동안 두 에셋은 그대로이고 화면과 칸만 바뀐다. 놓을 때 한 번 쓴다(17.5절 5와 같은 까닭). UE는 움직일 때마다 에셋을 고친다.
-3. **미리 보기 값.** 끌기와 gizmo는 `SkeletonState`에 소켓의 임시 자리를 둔다. viewport와 Details가 그 자리를 보인다. 끄는 중에 두 에셋이 바뀌면 임시 자리를 버리고 끌기를 끝낸다.
-4. **gizmo.** 고른 것이 소켓이면 마지막에 고른 소켓 하나의 자리에 놓는다(UE도 하나다). 축은 소켓의 회전이고 좌표계는 늘 Local이다(16.7절 1과 같다). 모드는 옮기기·돌리기·크기 셋을 다 쓴다. 메시에 없는 본의 소켓이면 없다.
+3. **미리 보기 값.** 끌기와 gizmo는 `SkeletonState`에 소켓의 임시 자리를 둔다. viewport와 Details가 그 자리를 보인다. 끄는 중에 두 에셋 가운데 하나라도 다시 읽으면 임시 자리를 버리고 끌기를 끝낸다.
+4. **gizmo.** 고른 것이 소켓이면 마지막에 고른 소켓 하나의 자리에 놓는다(UE도 하나다). 축은 소켓의 회전이고 좌표계는 늘 Local이다(16.7절 1과 같다). 모드는 옮기기·돌리기·크기 셋을 다 쓰고 처음은 돌리기다(UE Persona viewport와 같다). 메시에 없는 본의 소켓이면 없다. 소켓 보기를 꺼도 있다.
    - 옮기기와 돌리기는 본의 공간으로 바꾸어 상대 변환에 적용한다. 본의 배율이 0인 축으로는 움직이지 않는다. 크기는 축마다 비를 곱하고 부호를 지킨다. UE는 끈 양을 더한다. 곱하면 소켓에 붙는 물체가 커지는 비율이 잡은 손잡이와 같다.
-   - 실행 취소 글은 "Translate Socket"·"Rotate Socket"·"Scale Socket"이다. 움직이지 않고 놓으면 기록이 없다. Alt로 옮기기 부위를 잡으면 복제를 옮긴다. 복제와 옮기기는 실행 취소 하나다(16.7절 4).
+   - 실행 취소 글은 "Translate Socket"·"Rotate Socket"·"Scale Socket"이다. 움직이지 않고 놓으면 기록이 없다. Alt로 옮기기 부위를 잡으면 복제를 옮긴다. 끄는 동안 에셋에는 복제가 없고, 옮기는 자리와 원래 소켓을 함께 그린다. 놓을 때 복제를 더하고 고른다. 실행 취소 하나다(16.7절 4).
    - 고칠 수 없는 에셋이면 보이되 잡히지 않는다. 끄는 중의 키, 초점이나 마우스를 잃을 때는 16.7절 3과 같다.
-   - 툴바의 Transform 묶음과 Q·W·E·R·Space는 16.7절 6의 길이다. 칠하는 동안에는 gizmo가 없고 명령이 꺼진다.
+   - 툴바의 Transform 묶음과 Q·W·E·R·Space는 16.7절 6의 길이다. 칠하는 동안에는 gizmo가 없고 명령이 꺼진다. gizmo가 받은 누름은 뗄 때까지 gizmo의 것이다.
 
 ### 시험
 

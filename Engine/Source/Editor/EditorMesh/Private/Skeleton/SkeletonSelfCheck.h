@@ -3,6 +3,7 @@
 namespace rocks::editor {
 
 class MeshEditorWindow;
+class TransactionHistory;
 struct PanelSelfCheckContext;
 
 // 셸 self-test의 Skeleton Tree 검사다(Docs/Design/MeshEditor 17.4절): 본이 있는 메시의 트리가 본을
@@ -14,5 +15,10 @@ bool CheckSkeletonTree(MeshEditorWindow& window, const PanelSelfCheckContext& co
 // Bones 메뉴를 캡처하고, 그린 본을 진짜 클릭으로 고른다. 고른 것과 보기는 되돌리고, 사용자 설정은
 // 고치지 않는다. 나머지는 CheckSkeletonTree와 같다.
 bool CheckSkeletalMeshView(MeshEditorWindow& window, const PanelSelfCheckContext& context) noexcept;
+
+// 셸 self-test의 소켓 검사다(17.8절): 첫 본에 소켓을 더해 gizmo와 Details 탭을 함께 캡처하고 실행
+// 취소한다. 스켈레톤을 고칠 수 없으면 건너뛰고 Info를 남긴다. 나머지는 CheckSkeletonTree와 같다.
+bool CheckSkeletonSocket(MeshEditorWindow& window, TransactionHistory& history,
+                         const PanelSelfCheckContext& context) noexcept;
 
 } // namespace rocks::editor

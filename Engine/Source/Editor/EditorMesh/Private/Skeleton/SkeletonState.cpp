@@ -36,7 +36,7 @@ using namespace skeleton_state_file;
 
 SkeletonState::SkeletonState(Allocator& allocator) noexcept
     : allocator_(allocator), model_(allocator), selection_(allocator), requiredBones_(allocator),
-      weightedBones_(allocator), modelChanged_(allocator) {
+      weightedBones_(allocator), modelChanged_(allocator), previewChanged_(allocator) {
 }
 
 SkeletonState::~SkeletonState() noexcept {
@@ -113,6 +113,39 @@ void SkeletonState::SetSocketFilter(SkeletonSocketFilter filter) noexcept {
     }
 }
 
+bool SkeletonState::PreviewSocket(const SkeletonSocketPreview& preview) noexcept {
+    const uint32 item = preview.socket.IsSocket() ? model_.Find(preview.socket) : NoSkeletonItem;
+    if (item == NoSkeletonItem) {
+        return false;
+    }
+
+    (void)DropPreview();
+    previewStart_ = model_.Items()[item].place;
+    preview_ = preview;
+    model_.SetPlace(item, SocketPlaceOf(preview.value));
+    previewChanged_.Broadcast();
+    return true;
+}
+
+void SkeletonState::EndPreview() noexcept {
+    if (DropPreview()) {
+        previewChanged_.Broadcast();
+    }
+}
+
+bool SkeletonState::DropPreview() noexcept {
+    if (!preview_.HasValue()) {
+        return false;
+    }
+
+    if (const uint32 item = model_.Find(preview_.Value().socket); item != NoSkeletonItem) {
+        model_.SetPlace(item, previewStart_);
+    }
+
+    preview_ = {};
+    return true;
+}
+
 void SkeletonState::OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept {
     (void)document;
     (void)revision;
@@ -122,7 +155,12 @@ void SkeletonState::OnRevisionChanged(const EditDocument& document, uint64 revis
 void SkeletonState::Refresh() noexcept {
     SkeletonModel next(allocator_);
     ReadInto(next);
+    const bool previewed = DropPreview();
     if (next.IsSame(model_)) {
+        if (previewed) {
+            previewChanged_.Broadcast();
+        }
+
         return;
     }
 

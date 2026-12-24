@@ -27,69 +27,6 @@ constexpr usize AxisLines = 3;
 // 고르기 id가 있는 소켓의 선이다(부모까지의 선과 축은 고를 수 없다).
 constexpr usize SocketLines = editor::MeshWireSocketLines;
 
-// 부른 것을 세는 칠하기 도구 대역이다.
-class CountingPaint final : public editor::EditorPreviewViewportTool {
-public:
-    Result<void> DrawElements(const render::ViewDesc&, SceneViewElements&) noexcept override {
-        ++draws;
-        return Result<void>::Success();
-    }
-
-    bool BlocksPicking() const noexcept override {
-        return painting;
-    }
-
-    bool OnKey(const ui::KeyEvent&) noexcept override {
-        ++keys;
-        return painting;
-    }
-
-    bool OnLeftDown(const editor::EditorViewportPointer&) noexcept override {
-        ++downs;
-        return painting;
-    }
-
-    void OnLeftDrag(const editor::EditorViewportPointer&) noexcept override {
-        ++drags;
-    }
-
-    void OnLeftUp(const editor::EditorViewportPointer&) noexcept override {
-        ++ups;
-    }
-
-    void OnLeftLost() noexcept override {
-        ++losses;
-    }
-
-    void OnOtherButtonDown(editor::EditorViewportButton) noexcept override {
-        ++others;
-    }
-
-    void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
-        ++hovers;
-    }
-
-    void OnMarquee(const editor::EditorViewportMarquee&) noexcept override {
-        ++marquees;
-    }
-
-    void OnViewFocusLost() noexcept override {
-        ++focusLosses;
-    }
-
-    bool painting = false;
-    uint32 draws = 0;
-    uint32 keys = 0;
-    uint32 downs = 0;
-    uint32 drags = 0;
-    uint32 ups = 0;
-    uint32 losses = 0;
-    uint32 others = 0;
-    uint32 hovers = 0;
-    uint32 marquees = 0;
-    uint32 focusLosses = 0;
-};
-
 } // namespace
 
 // 처음에는 고른 본만 그린다. 구와 축, 자식으로 가는 뿔, 부모에서 오는 뿔이고, 이름은 번호 없이

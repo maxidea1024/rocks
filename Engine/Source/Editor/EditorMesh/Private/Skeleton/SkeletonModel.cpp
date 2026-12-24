@@ -236,15 +236,19 @@ Result<void> SkeletonModel::AddVirtualBones(const Input& input) noexcept {
     return Result<void>::Success();
 }
 
+SkeletonSocketPlace SocketPlaceOf(const BoneSocket& socket) noexcept {
+    return {.location = socket.relativeLocation,
+            .rotation = socket.relativeRotation.ToQuaternion(),
+            .scale = socket.relativeScale};
+}
+
 Result<void> SkeletonModel::AddSockets(Span<const BoneSocket> sockets, SkeletonItemKind kind,
                                        NamePool& names) noexcept {
     for (const BoneSocket& socket : sockets) {
         SkeletonItem item{
             .ref = {.kind = kind, .name = socket.name},
             .parent = FindJoint(socket.boneName),
-            .place = {.location = socket.relativeLocation,
-                      .rotation = socket.relativeRotation.ToQuaternion(),
-                      .scale = socket.relativeScale},
+            .place = SocketPlaceOf(socket),
         };
         // 스켈레톤 소켓을 먼저 더하므로 메시 소켓을 더할 때 짝을 안다.
         if (kind == SkeletonItemKind::MeshSocket) {

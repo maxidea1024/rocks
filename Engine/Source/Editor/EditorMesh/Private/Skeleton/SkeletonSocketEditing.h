@@ -1,8 +1,11 @@
 #pragma once
 
+#include "../Sockets/SocketFields.h"
 #include "SkeletonItemRef.h"
 
+#include <Animation/Skeleton.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -103,9 +106,9 @@ public:
 
     // socket의 이름으로 쓸 수 있는 글인지다. 아니면 error에 까닭을 준다. 같은 에셋의 소켓만 본다.
     bool ValidateName(const SkeletonItemRef& socket, StringView text, Text& error) const noexcept;
-    // 앞뒤 빈칸을 뗀 text로 바꾸고 고른다. 오류: 쓸 수 없는 이름이나 없는 소켓 InvalidArgument,
-    // 이름 풀·쓰기의 오류.
-    Result<void> Rename(const SkeletonItemRef& socket, StringView text) noexcept;
+    // 앞뒤 빈칸을 뗀 text로 바꾸고, pick이면 고른다. 오류: 쓸 수 없는 이름이나 없는 소켓
+    // InvalidArgument, 이름 풀·쓰기의 오류.
+    Result<void> Rename(const SkeletonItemRef& socket, StringView text, bool pick = true) noexcept;
 
     // socket을 bone(본이나 가상 본)에 놓을 수 있는지다. 옮기기는 지금 부모에 놓을 수 없고 복제는
     // 된다.
@@ -116,14 +119,46 @@ public:
                           bool keepPlace) noexcept;
     // bone에 복제하고 복제한 것을 고른다.
     Result<void> DuplicateTo(const SkeletonItemRef& socket, const SkeletonItemRef& bone) noexcept;
+    // 소켓 종류 kind의 에셋에서 소켓의 부모가 될 수 있는 본과 가상 본을 모델의 차례로 out에 더한다.
+    // 오류: 할당 실패.
+    Result<void> AppendParents(SkeletonItemKind kind, Array<SkeletonItemRef>& out) const noexcept;
+    // 에셋의 이름 name의 글을 out에 담는다(빈 이름은 "None"). 오류: Start 전 NotReady, 이름
+    // 풀·할당의 오류.
+    Result<void> CopyNameText(Name name, String& out) const noexcept;
+
+    // ---- 값(17.8절) ----
+
+    // 에셋에 있는 소켓의 값이다. 끄는 동안의 값은 보지 않는다. 오류: Start 전 NotReady, 없는 소켓
+    // NotFound, 에셋 읽기의 오류.
+    Result<BoneSocket> ReadSocket(const SkeletonItemRef& socket) const noexcept;
+    // sockets 가운데 있는 것의 값을 out에 채운다. 미리 보는 소켓의 변환은 끄는 동안의 값이다. 오류:
+    // ReadSocket과 같다(없는 소켓은 뺀다).
+    Result<void> ReadSockets(Span<const SkeletonItemRef> sockets,
+                             Array<BoneSocket>& out) const noexcept;
+
+    // sockets의 값을 함께 고친다. 없는 소켓은 건너뛰고, 바뀐 것이 없으면 기록하지 않는다. 실행 취소
+    // 글은 Inspector의 값 행과 같다("Edit {필드}"). 오류: Edit의 오류(두 에셋은 그대로다).
+    Result<void> SetComponent(Span<const SkeletonItemRef> sockets, SocketField field,
+                              uint32 component, double value) noexcept;
+    Result<void> ResetField(Span<const SkeletonItemRef> sockets, SocketField field) noexcept;
+    Result<void> SetAlwaysAnimated(Span<const SkeletonItemRef> sockets, bool animated) noexcept;
+
+    // 끄던 값(SkeletonState::Preview)을 실행 취소 기록 title 하나로 쓰고 미리 보기를 끝낸다.
+    // 복제하던 것이면 새 소켓을 더하고 고른다. 에셋과 같은 자리이거나 미리 보는 것이 없으면
+    // 기록하지 않는다. 오류: Edit의 오류(두 에셋은 그대로다).
+    Result<void> CommitPreview(StringView title) noexcept;
 
 private:
     using SheetEdit = Delegate<Result<void>(SkeletonSocketSheet&, Array<SkeletonItemRef>& select)>;
+    // 소켓 하나를 고치고 바뀌었는지 돌려준다.
+    using ValueEdit = Delegate<bool(BoneSocket&)>;
 
     // 두 에셋의 소켓을 읽어 apply로 고치고 title로 쓴 뒤 select를 고른다. select가 비면 고른 것을
     // 그대로 둔다. 실패하면 알린다.
     Result<void> Edit(StringView title, const SheetEdit& apply) noexcept;
     Result<void> EditSheet(StringView title, const SheetEdit& apply) noexcept;
+    Result<void> EditValues(Span<const SkeletonItemRef> sockets, StringView field,
+                            const ValueEdit& apply) noexcept;
     Result<void> NotifyFailed(StringView action, ErrorCode error) noexcept;
 
     // 고른 것이 소켓 하나뿐이면 그것이다.
