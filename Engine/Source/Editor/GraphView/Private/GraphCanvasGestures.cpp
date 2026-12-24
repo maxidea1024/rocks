@@ -408,6 +408,29 @@ GraphEditResult GraphCanvas::DeleteSelection() noexcept {
                                                   : DeleteNodesTitle(doomed.Size()));
 }
 
+void GraphCanvas::DeletePressedNode(Guid node) noexcept {
+    if (model_.Get() == nullptr || model_->IsReadOnly()) {
+        return;
+    }
+
+    const Guid doomed[] = {node};
+    nodegraph::GraphCommandList list(allocator_);
+    GraphEditResult deleted;
+    if (auto added = list.RemoveNodes(graph_, Span<const Guid>(doomed)); !added) {
+        deleted = GestureFailure(added.Error());
+    } else {
+        // Execute가 캔버스 모델을 바꿀 수 있어 지역으로 쥔다.
+        const SharedPtr<GraphViewModel> model = model_;
+        deleted = model->Execute(list, DeleteNodesTitle(1));
+    }
+
+    if (!deleted.IsSuccess()) {
+        Log::Warning(LogGraphView,
+                     "A graph canvas could not delete the pressed node ({Error}, issue {Issue})",
+                     ErrorCodeName(deleted.error), static_cast<uint32>(deleted.issue));
+    }
+}
+
 bool GraphCanvas::FitSelection() noexcept {
     if (selection_.IsEmpty() && commentSelection_.IsEmpty()) {
         return FitAll();
@@ -626,6 +649,18 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
         }
 
         hit.kind = GraphHitKind::Node;
+    }
+
+    if (hit.kind == GraphHitKind::Pin && RerouteDot(hit.node) != nullptr) {
+        // 재경유 점은 Alt로 지우고, Ctrl은 노드 누름이다(11.4.15절 GD-V125).
+        if (AltDown(event.userId)) {
+            DeletePressedNode(hit.node);
+            return {.handled = true};
+        }
+
+        if (ControlDown(event.userId)) {
+            hit.kind = GraphHitKind::Node;
+        }
     }
 
     if (hit.kind == GraphHitKind::Node && event.clickCount == DoubleClickCount &&

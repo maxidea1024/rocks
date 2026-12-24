@@ -131,11 +131,13 @@ Result<void> GraphNodeLayer::Arrange(const ui::Geometry& geometry) noexcept {
 
         const Vec2 size = node->GetDesiredSize();
         const Vec2 panel = view_.GraphToPanel(node->GraphPosition());
-        const float right = panel.x + size.x * zoom;
-        const float bottom = panel.y + size.y * zoom;
-        // 위로 붙는 말풍선도 패널 안에 걸치면 그린다.
-        const float top = panel.y - node->TopOverhang() * zoom;
-        if (right < -margin || bottom < -margin || panel.x > geometry.size.x + margin ||
+        // 상자 밖에 붙는 말풍선과 재경유 점의 오류 줄도 패널 안에 걸치면 그린다.
+        const GraphMargin overhang = node->PaintOverhang();
+        const float left = panel.x - overhang.left * zoom;
+        const float top = panel.y - overhang.top * zoom;
+        const float right = panel.x + (size.x + overhang.right) * zoom;
+        const float bottom = panel.y + (size.y + overhang.bottom) * zoom;
+        if (right < -margin || bottom < -margin || left > geometry.size.x + margin ||
             top > geometry.size.y + margin) {
             continue;
         }
@@ -170,7 +172,9 @@ Result<void> GraphNodeLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
     shadow.blur = style_.shadowSize;
     shadow.color = style_.shadowColor;
     for (const SharedPtr<ui::Element>& node : visible_) {
-        if (static_cast<const GraphNodeElement&>(*node).Selected()) {
+        // 재경유 점은 본문이 없어 그림자도 없다(GD-V121).
+        const auto& element = static_cast<const GraphNodeElement&>(*node);
+        if (element.Selected() || element.Content().reroute) {
             continue;
         }
 

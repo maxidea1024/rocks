@@ -101,6 +101,19 @@ public:
     void ClearPinDimming() noexcept;
     bool PinDimmed(nodegraph::PinDirection direction, usize index) const noexcept;
 
+    // 재경유 점의 색을 정한다(11.4.15절 GD-V122 — 캔버스가 사슬을 거슬러 정한다). inactive면 쓰이지
+    // 않는 핀 색으로 그린다. 내용을 다시 채우면(SetContent) 출력 핀 색으로 돌아간다. 재경유 점이
+    // 아니면 그리기에 쓰이지 않는다. 같으면 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   element->SetRerouteColor(source.color, source.inactive);
+    void SetRerouteColor(LinearColor color, bool inactive) noexcept;
+
+    // 지금 그리는 재경유 점의 색이다(시험·진단).
+    LinearColor RerouteColor() const noexcept {
+        return rerouteInactive_ ? style_.inactivePinColor : rerouteColor_;
+    }
+
     const GraphNodeContent& Content() const noexcept {
         return content_;
     }
@@ -137,8 +150,9 @@ public:
         return detail_;
     }
 
-    // 노드 상자 위로 그리는 높이다(보이는 말풍선 — 노드 층이 화면 밖 판정에 더한다, 그래프 단위).
-    float TopOverhang() const noexcept;
+    // 노드 상자 밖으로 그리는 폭이다(위는 보이는 말풍선, 옆과 아래는 말풍선·재경유 점의 오류 줄이
+    // 넘치는 만큼 — 노드 층이 화면 밖 판정에 더한다, 그래프 단위).
+    GraphMargin PaintOverhang() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -160,6 +174,15 @@ private:
     Result<void> PaintPin(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
                           const GraphNodePinContent& pin, const GraphPinRowLayout& row,
                           bool dimmed) const noexcept;
+    Result<void> PaintPinIcon(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                              nodegraph::PinKind kind, bool connected, LinearColor base,
+                              const Box2<float>& icon, bool dimmed) const noexcept;
+    // 재경유 점이다. 한쪽 핀이라도 연결이 있으면 채운 그림이고, 두 핀이 다 흐릴 때만 흐리다.
+    Result<void> PaintReroute(ui::PaintList& list, int32 layer,
+                              const ui::Geometry& geometry) const noexcept;
+    // 오류 줄 바탕과 앞 아이콘이다(글자는 자식 레이블이다).
+    Result<void> PaintIssueRow(ui::PaintList& list, int32 layer,
+                               const ui::Geometry& geometry) const noexcept;
     // 흐림 표의 칸 번호다(입력 다음 출력 — 범위 밖이면 비었다).
     Optional<usize> PinDimSlot(nodegraph::PinDirection direction, usize index) const noexcept;
 
@@ -173,6 +196,8 @@ private:
     GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
     // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
     Array<bool> pinDims_;
+    LinearColor rerouteColor_;
+    bool rerouteInactive_ = false;
     uint64 fillRevision_ = 0;
     Vec2 graphPosition_{};
     // 측정 때 정한 배치다(ComputeDesiredSize가 const라 mutable).

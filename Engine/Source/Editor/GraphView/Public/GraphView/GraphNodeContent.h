@@ -57,8 +57,11 @@ struct GraphNodeContent {
 
     Guid node;
     Name type;
+    // 제목이다. 재경유 점은 그리지 않지만 찾기·연결 메뉴가 쓴다.
     Text title;
     LinearColor titleColor;
+    // 점으로 그리는 재경유인지다(11.4.15절 GD-V121 — 입력 하나와 출력 하나를 갖는다).
+    bool reroute = false;
     Array<GraphNodePinContent> inputs;
     Array<GraphNodePinContent> outputs;
     // 연결이 있는데 숨긴 핀이다. 이 핀의 연결선은 그리지 않는다.

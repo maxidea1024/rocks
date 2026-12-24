@@ -53,6 +53,8 @@ constexpr Vec2 FarOrigin{3200, 3200};
 constexpr float FarSpacing = 400;
 // 노드 왼쪽 위에서 잡는 자리다(제목 칸 안).
 constexpr Vec2 GrabInset{12, 6};
+// 재경유 점의 핀 상자를 피해 누르는 자리다.
+constexpr Vec2 RerouteGrabInset{3, 3};
 // 노드·연결선이 없는 패널 점이다.
 constexpr Vec2 EmptyPoint{700, 560};
 // 지울 수 없는 시험 종류의 노드다(CanDelete 없음).
@@ -157,9 +159,10 @@ struct GestureBench {
     // 노드 제목 칸 안의 패널 점이다.
     Vec2 Grab(Guid node) noexcept {
         const GraphNodeElement* element = bench.canvas->FindNodeElement(node);
-        return element != nullptr
-                   ? bench.canvas->View().GraphToPanel(element->GraphPosition() + GrabInset)
-                   : Vec2{-1, -1};
+        return element != nullptr ? bench.canvas->View().GraphToPanel(
+                                        element->GraphPosition() +
+                                        (element->Content().reroute ? RerouteGrabInset : GrabInset))
+                                  : Vec2{-1, -1};
     }
 
     bool Down(Vec2 at) noexcept {

@@ -52,8 +52,18 @@ input::MouseCursor GraphCanvas::QueryMouseCursor(Vec2 position) const noexcept {
     }
 
     GraphHit hit;
-    if (nodeLayer_.Get() == nullptr || HitTestNodes(*local, hit) ||
-        !HitTestComments(view_.PanelToGraph(*local), hit)) {
+    if (nodeLayer_.Get() == nullptr) {
+        return Element::QueryMouseCursor(position);
+    }
+
+    if (HitTestNodes(*local, hit)) {
+        // 재경유 점 둘레는 끌어 옮기는 자리다(11.4.15절 GD-V121 — 본문 그림이 없어 커서로 알린다).
+        return hit.kind == GraphHitKind::Node && RerouteDot(hit.node) != nullptr
+                   ? input::MouseCursor::Move
+                   : Element::QueryMouseCursor(position);
+    }
+
+    if (!HitTestComments(view_.PanelToGraph(*local), hit)) {
         return Element::QueryMouseCursor(position);
     }
 

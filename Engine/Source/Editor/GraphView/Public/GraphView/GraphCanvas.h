@@ -907,6 +907,8 @@ private:
         bool showAdvanced = false;
         bool bubbleVisible = false;
         String bubble;
+        // 거꾸로 흐르는 재경유다(11.4.15절 GD-V123 — 배치마다 PlaceReroutes가 정한다).
+        bool rerouteReversed = false;
     };
 
     // 노드 하나의 진단 표지다(가장 높은 심각도와 그 첫 문구).
@@ -923,6 +925,9 @@ private:
         bool added = false;
         nodegraph::GraphEdge edge;
     };
+
+    // 누른 노드 하나를 지운다(재경유의 Alt 누름 — GD-V125). 읽기 전용이면 아무것도 하지 않는다.
+    void DeletePressedNode(Guid node) noexcept;
 
     // 핀 하나의 노드 Element와 그 방향 핀 줄 번호다(node가 nullptr이면 없음).
     struct PinSlot {
@@ -1345,6 +1350,30 @@ private:
     // hover 노드를 바꾸고 이전·새 노드 Element의 hover 테두리를 맞춘다(없는 노드면 지운다).
     void SetHoverNode(const Optional<Guid>& node) noexcept;
     PinSlot FindPinSlot(const GraphPinRef& pin) const noexcept;
+
+    // 재경유 점이다(11.4.15절 NG6c1 — GraphCanvasReroute.cpp).
+    // 점으로 그리는 재경유면 그 Element, 아니면 null이다.
+    const GraphNodeElement* RerouteDot(Guid node) const noexcept;
+    // 재경유 점의 direction 쪽 핀이다(점이 아니면 비었다).
+    Optional<GraphPinRef> ReroutePin(Guid node, nodegraph::PinDirection direction) const noexcept;
+    // 재경유 사슬을 거슬러 처음 나온 재경유 아닌 출력 핀이다(들어오는 연결이 없으면 비었다).
+    PinSlot ResolveRerouteSource(Guid reroute) const noexcept;
+    // pin과 재경유를 거쳐 이어진 핀을 out에 채운다(연결이 없으면 비운다 — GD-V126). 오류: 할당
+    // 실패.
+    Result<void> CollectEmphasisPins(const GraphPinRef& pin,
+                                     Array<GraphPinRef>& out) const noexcept;
+    // 재경유마다 거꾸로 흐르는지 정한다(핀 자리가 정해진 뒤 — GD-V123).
+    void PlaceReroutes() noexcept;
+    bool RerouteReversed(Guid node) const noexcept;
+    // edges의 건너편 핀(side 방향) 자리의 x 평균이다(자리를 아는 핀이 없으면 비었다).
+    Optional<float> AverageEndpointX(Span<const nodegraph::GraphEdge> edges,
+                                     nodegraph::PinDirection side) const noexcept;
+    // 연결 drag가 재경유 점에서 시작했으면 커서(패널)와 그 아래 적중으로 시작 핀을 다시 고른다
+    // (GD-V124). 바뀌었으면 참이다.
+    bool UpdateRerouteStart(Vec2 local, const GraphHit& hit) noexcept;
+    // 연결 drag의 대상 핀이다. 재경유 점이면 시작 핀과 반대 방향의 핀, 시작한 점 자신이면 시작
+    // 핀이다. 핀이 아니면 비었다.
+    Optional<GraphPinRef> ResolveConnectTarget(const GraphHit& hit) const noexcept;
     // 편집기가 숨긴 연결 있는 핀인지다.
     bool PinHidden(const GraphPinRef& pin) const noexcept;
     // 연결선 모양(색·두께)을 끝 노드 내용으로 다시 정한다(O(E)).
@@ -1481,6 +1510,10 @@ private:
     bool connectMove_ = false;
     // 옮기기를 시작한 누른 핀이다(연결선 옮기기는 비었다 — 그대로 놓으면 되돌림, GD-V41).
     Optional<GraphPinRef> connectMovePin_;
+    // 재경유 점에서 시작한 drag의 노드와 누른 자리(그래프)다(GD-V124 — 끄는 쪽에 따라 시작 핀이
+    // 바뀐다).
+    Optional<Guid> connectReroute_;
+    Vec2 connectOrigin_{};
     // 이 drag에서 판정·모델 읽기 실패 Warning을 이미 남겼다.
     bool connectCheckWarned_ = false;
     // 이 drag에서 피드백 상자 만들기 실패 Warning을 이미 남겼다.

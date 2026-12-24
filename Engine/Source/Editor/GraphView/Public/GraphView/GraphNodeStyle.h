@@ -134,6 +134,8 @@ struct GraphNodeStyle {
     // hover 테두리(MEG6 — 포인터가 노드 위, 선택 테두리가 있으면 그것만): 색(sRGB #5A5A5A)·두께.
     LinearColor hoverOutlineColor{0.1022f, 0.1022f, 0.1022f, 1.0f};
     float hoverOutlineWidth = 1.0f;
+    // 재경유 점 노드의 크기다(11.4.15절 GD-V121 — UE SGraphNodeKnot NodeSpacerSize). 점은 가운데다.
+    Vec2 rerouteSize{42.0f, 24.0f};
 
     // 핀 값 편집기(Docs/Design/NodeGraph 11.4.7절 GD-V53·GD-V54 — UE SGraphPinNum SNumericEntryBox
     // MinDesiredValueWidth 18·원하는 폭 64·최대 400, SGraphPin SWrapBox PreferredSize 150,

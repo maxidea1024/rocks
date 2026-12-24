@@ -1215,6 +1215,20 @@ bool GraphCanvas::HitTestNodes(Vec2 panelPoint, GraphHit& hit) const noexcept {
         }
 
         hit.node = node->Content().node;
+        if (pins && node->Content().reroute) {
+            // 재경유 점이다. 두 핀이 한 자리라 출력으로 본다(11.4.15절 GD-V121). 연결 drag는
+            // 시작 핀과 반대 방향을 다시 고른다.
+            const bool dot =
+                !layout.outputs.IsEmpty() && BoxContains(layout.outputs[0].widget, local);
+            hit.kind = dot ? GraphHitKind::Pin : GraphHitKind::Node;
+            if (dot) {
+                hit.pin = node->Content().outputs[0].key;
+                hit.direction = nodegraph::PinDirection::Output;
+            }
+
+            return true;
+        }
+
         if (pins) {
             // 핀 위젯 상자다(slot 여백은 노드 — UE SGraphPin geometry).
             const GraphNodeContent& content = node->Content();
@@ -1275,8 +1289,9 @@ bool GraphCanvas::HitTestWires(Vec2 panelPoint, GraphHit& hit) const noexcept {
         }
 
         const GraphWireHover hover =
-            TestWireHover(ComputeWirePath(wire.start, wire.end, wireLayer_->WireForm()), panelPoint,
-                          wire.look.thickness);
+            TestWireHover(ComputeWirePath(wire.start, wire.end, wireLayer_->WireForm(),
+                                          wire.startDirection, wire.endDirection),
+                          panelPoint, wire.look.thickness);
         if (hover.hover && (!found || hover.distanceSquared < best)) {
             best = hover.distanceSquared;
             found = true;
@@ -1382,14 +1397,15 @@ void GraphCanvas::SetHover(const Optional<GraphPinRef>& pin,
     }
 
     GraphWireEmphasis emphasis;
+    Array<GraphPinRef> pins(allocator_);
     if (hoveredPin_) {
-        const PinSlot slot = FindPinSlot(*hoveredPin_);
-        const bool input = hoveredPin_->direction == nodegraph::PinDirection::Input;
-        if (slot.node != nullptr &&
-            (input ? slot.node->Content().inputs : slot.node->Content().outputs)[slot.index]
-                .connected) {
-            emphasis.pin = hoveredPin_;
+        if (auto collected = CollectEmphasisPins(*hoveredPin_, pins); !collected) {
+            Log::Warning(LogGraphView, "A graph canvas could not follow its hovered pin ({Error})",
+                         ErrorCodeName(collected.Error()));
+            pins.Clear();
         }
+
+        emphasis.pins = pins.View();
     } else if (hoveredWire_) {
         emphasis.wire = hoveredWire_;
     }
@@ -1403,6 +1419,20 @@ void GraphCanvas::UpdateWireLooks() noexcept {
     }
 
     const GraphVisualRegistry& visuals = Visuals();
+    // 재경유 점은 거슬러 처음 나온 핀의 색이다(GD-V122).
+    nodes_.ForEach([&](const Guid& id, NodeEntry& entry) noexcept {
+        if (entry.element.Get() == nullptr || !entry.element->Content().reroute) {
+            return;
+        }
+
+        const PinSlot source = ResolveRerouteSource(id);
+        const GraphNodePinContent* pin =
+            source.node != nullptr ? &source.node->Content().outputs[source.index] : nullptr;
+        entry.element->SetRerouteColor(pin != nullptr ? pin->color
+                                                      : visuals.DefaultPinColor(nodesDomain_),
+                                       pin != nullptr && pin->inactive);
+    });
+
     for (usize index = 0; index < wireLayer_->WireCount(); ++index) {
         GraphWireEntry& wire = wireLayer_->WireAt(index);
         const PinSlot from = FindPinSlot(
@@ -1424,16 +1454,23 @@ void GraphCanvas::UpdateWireLooks() noexcept {
         // 입력 쪽이면 입력 타입을 모르는 것으로 넘긴다.
         const nodegraph::PinTypeId inputType =
             target.issue != GraphNodeIssue::None ? nodegraph::UnresolvedPinType : input.type;
+        // 재경유에서 나온 선의 색과 두께는 거슬러 처음 나온 핀이 정한다(GD-V122).
+        const PinSlot origin = source.reroute ? ResolveRerouteSource(wire.edge.fromNode) : from;
+        const GraphNodePinContent* originPin =
+            origin.node != nullptr ? &origin.node->Content().outputs[origin.index] : nullptr;
+        const bool known =
+            originPin != nullptr && origin.node->Content().issue == GraphNodeIssue::None;
+        const nodegraph::PinKind kind = originPin != nullptr ? originPin->kind : output.kind;
         const LinearColor base =
-            source.issue != GraphNodeIssue::None
-                ? visuals.DefaultPinColor(nodesDomain_)
-                : visuals.WireColor(nodesDomain_, output.kind, output.type, inputType);
+            known ? visuals.WireColor(nodesDomain_, kind, originPin->type, inputType)
+                  : visuals.DefaultPinColor(nodesDomain_);
+        const bool inactive = originPin != nullptr ? originPin->inactive : output.inactive;
         // 비활성 노드에 닿은 선은 흐리지만 그 노드의 통과 핀에 닿은 선은 그대로다(UE
         // BlueprintConnectionDrawingPolicy).
         const bool disabledEnd =
             (source.disabled && !output.passThrough) || (target.disabled && !input.passThrough);
-        wire.look = ComputeWireLook(base, output.kind, output.orphan || input.orphan, disabledEnd,
-                                    output.inactive || input.inactive);
+        wire.look = ComputeWireLook(base, kind, output.orphan || input.orphan, disabledEnd,
+                                    inactive || input.inactive);
     }
 
     wireLayer_->InvalidatePaint();
@@ -1443,6 +1480,7 @@ void GraphCanvas::PlaceWires(Vec2 size) noexcept {
     // 모양과 배율은 층이 그리기에 쓰고 hover 적중도 같은 값을 읽는다(GD-V36).
     const GraphWireForm form{wireShape_, view_.Zoom()};
     wireLayer_->SetWireForm(form);
+    PlaceReroutes();
     for (usize index = 0; index < wireLayer_->WireCount(); ++index) {
         GraphWireEntry& wire = wireLayer_->WireAt(index);
         const Optional<Vec2> start = PinEndpoint(
@@ -1471,9 +1509,14 @@ void GraphCanvas::PlaceWires(Vec2 size) noexcept {
         wire.loggedMissing = false;
         wire.start = *start;
         wire.end = *end;
+        wire.startDirection = RerouteReversed(wire.edge.fromNode) ? nodegraph::PinDirection::Input
+                                                                  : nodegraph::PinDirection::Output;
+        wire.endDirection = RerouteReversed(wire.edge.toNode) ? nodegraph::PinDirection::Output
+                                                              : nodegraph::PinDirection::Input;
         // 화면 밖 선은 모양 상자(곡선은 4/27 접선 기여, 꺾은선은 네 점)로 거른다. 강조 두께만큼
         // 넓힌다.
-        const Box2<float> bounds = ComputeWireBounds(ComputeWirePath(*start, *end, form));
+        const Box2<float> bounds = ComputeWireBounds(
+            ComputeWirePath(*start, *end, form, wire.startDirection, wire.endDirection));
         const float margin = wire.look.thickness * GraphWireEmphasisThinScale;
         wire.visible = bounds.max.x + margin >= 0.0f && bounds.min.x - margin <= size.x &&
                        bounds.max.y + margin >= 0.0f && bounds.min.y - margin <= size.y;
