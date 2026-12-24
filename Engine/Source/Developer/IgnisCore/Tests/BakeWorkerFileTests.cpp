@@ -180,8 +180,9 @@ TEST(BakeResultFile_RoundTripAndDamage) {
     result.unitCount = 12;
     ContentHash hashes[2];
     hashes[1].bytes[0] = 1;
+    result.volume = hashes[1];
     const Span<const ContentHash> all(hashes, 2);
-    result.checksum = HashBakeResult(all.Slice(0, 1), all.Slice(1, 1));
+    result.checksum = HashBakeResult(all.Slice(0, 1), all.Slice(1, 1), result.volume);
     result.backend = BakeBackendKind::Gpu;
     result.backendVersion = 41;
     REQUIRE(result.denoiser.TryAssign("firefly 1"));
@@ -199,6 +200,7 @@ TEST(BakeResultFile_RoundTripAndDamage) {
     REQUIRE(read.Value().allocations.Size() == 1);
     CHECK(read.Value().allocations[0] == allocation);
     CHECK(read.Value().volumeSamples == result.volumeSamples);
+    CHECK(read.Value().volume == result.volume);
     CHECK(read.Value().backend == BakeBackendKind::Gpu);
     CHECK(read.Value().backendVersion == 41);
     CHECK(read.Value().denoiser.View() == "firefly 1");
@@ -212,10 +214,22 @@ TEST(BakeResultFile_RoundTripAndDamage) {
     // 순서가 바뀌거나 단위와 할당의 경계가 다르면 checksum이 다르다.
     const ContentHash swapped[] = {hashes[1], hashes[0]};
     CHECK(HashBakeResult(Span<const ContentHash>(swapped, 1),
-                         Span<const ContentHash>(swapped + 1, 1)) != result.checksum);
-    CHECK(HashBakeResult(all, {}) != result.checksum);
-    CHECK(HashBakeResult({}, all) != result.checksum);
+                         Span<const ContentHash>(swapped + 1, 1),
+                         result.volume) != result.checksum);
+    CHECK(HashBakeResult(all, {}, result.volume) != result.checksum);
+    CHECK(HashBakeResult({}, all, result.volume) != result.checksum);
+    // 볼륨의 유무와, 할당이 하나 더 있는 것도 구별한다.
+    CHECK(HashBakeResult(all.Slice(0, 1), all.Slice(1, 1), {}) != result.checksum);
+    const ContentHash more[] = {hashes[1], hashes[1]};
+    CHECK(HashBakeResult(all.Slice(0, 1), more, {}) != result.checksum);
     CHECK(HashBakeUnits(Span<const ContentHash>(swapped, 2)) != HashBakeUnits(all));
+
+    // 볼륨이 없어도 왕복한다.
+    result.volume.Reset();
+    REQUIRE(WriteBakeResultFile(result, bytes));
+    read = ReadBakeResultFile(bytes.View(), allocator);
+    REQUIRE(read);
+    CHECK(!read.Value().volume.HasValue());
 
     // 신원이 너무 길면 쓰지 않는다.
     char longName[BakeMaxDenoiserIdentityBytes + 1];
@@ -290,6 +304,7 @@ TEST(BakeWorkerFiles_UnitNames) {
     }
 
     CHECK(IsBakeOutputTemporary("result.rigr.1234.tmp"));
+    CHECK(IsBakeOutputTemporary("volume.rigv.1234.tmp"));
     CHECK(IsBakeOutputTemporary("diagnostics.json.1234.tmp"));
     const StringView kept[] = {"result.rigr", "result.rigr.tmp", "result.rigr2.1.tmp",
                                "my.result.rigr.1.tmp", "notes.tmp"};

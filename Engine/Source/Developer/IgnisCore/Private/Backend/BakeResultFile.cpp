@@ -8,6 +8,8 @@ namespace rocks::ignis {
 
 namespace BakeResultFile_cpp {
 
+// checksum에서 볼륨 해시 앞에 넣는 값이다. 할당이 하나 더 있는 것과 구별한다.
+constexpr uint8 VolumeMarker = 1;
 // 할당 하나가 파일에서 차지하는 크기다.
 constexpr usize AllocationBytes = 3 * sizeof(uint64) + 3 * sizeof(uint32);
 
@@ -28,11 +30,11 @@ BakeSampleTotals ReadTotals(BakeFileReader& reader) noexcept {
 } // namespace BakeResultFile_cpp
 
 ContentHash HashBakeUnits(Span<const ContentHash> units) noexcept {
-    return HashBakeResult(units, {});
+    return HashBakeResult(units, {}, {});
 }
 
-ContentHash HashBakeResult(Span<const ContentHash> units,
-                           Span<const ContentHash> allocations) noexcept {
+ContentHash HashBakeResult(Span<const ContentHash> units, Span<const ContentHash> allocations,
+                           const Optional<ContentHash>& volume) noexcept {
     // 단위와 할당의 경계가 달라도 해시가 달라지게 단위 수를 먼저 넣는다.
     uint8 count[sizeof(uint64)];
     for (usize index = 0; index < sizeof(count); ++index) {
@@ -47,6 +49,11 @@ ContentHash HashBakeResult(Span<const ContentHash> units,
 
     for (const ContentHash& allocation : allocations) {
         hasher.Update(Span<const uint8>(allocation.bytes, ContentHash::Bytes));
+    }
+
+    if (volume.HasValue()) {
+        hasher.Update(Span<const uint8>(&BakeResultFile_cpp::VolumeMarker, 1));
+        hasher.Update(Span<const uint8>(volume.Value().bytes, ContentHash::Bytes));
     }
 
     return hasher.Finish();
@@ -71,6 +78,8 @@ Result<void> WriteBakeResultFile(const BakeResultFile& result, Array<uint8>& out
     writer.Raw(
         Span<const uint8>(reinterpret_cast<const uint8*>(denoiser.Data()), denoiser.ByteCount()));
     BakeResultFile_cpp::WriteTotals(writer, result.volumeSamples);
+    writer.U32(result.volume.HasValue() ? 1 : 0);
+    writer.Hash(result.volume.HasValue() ? result.volume.Value() : ContentHash());
     writer.U32(static_cast<uint32>(result.allocations.Size()));
     for (const BakeAllocationResult& allocation : result.allocations) {
         BakeResultFile_cpp::WriteTotals(writer, allocation.samples);
@@ -122,6 +131,16 @@ Result<BakeResultFile> ReadBakeResultFile(Span<const uint8> bytes, Allocator& al
     }
 
     out.volumeSamples = BakeResultFile_cpp::ReadTotals(reader);
+    const uint32 hasVolume = reader.U32();
+    const ContentHash volume = reader.Hash();
+    if (hasVolume > 1) {
+        return Result<BakeResultFile>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (hasVolume != 0) {
+        out.volume = volume;
+    }
+
     const uint32 count = reader.U32();
     // 손상된 개수로 큰 메모리를 잡지 않게 남은 크기와 먼저 맞춘다.
     if (reader.Failed() || count > bytes.Size() / BakeResultFile_cpp::AllocationBytes) {

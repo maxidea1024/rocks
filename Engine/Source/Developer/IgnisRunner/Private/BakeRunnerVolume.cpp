@@ -1,10 +1,11 @@
-// BakeRunner의 볼륨 라이트맵 부분이다(Docs/Design/Ignis 14.18.6절).
+// BakeRunner의 볼륨 라이트맵 부분이다(Docs/Design/Ignis 14.18.6·14.18.7절).
 #include <Core/Math/MathUtility.h>
 #include <IgnisCore/Backend/BakeVolumeUnitFile.h>
 #include <IgnisCore/Volume/BakeVolumePoint.h>
 #include <IgnisCore/Volume/BakeVolumeSelection.h>
 
 #include "BakeRunner.h"
+#include "BakeVolumeFinisher.h"
 
 namespace rocks::ignis {
 
@@ -183,6 +184,31 @@ ErrorCode BakeRunner::WriteVolumeUnit(const BakeVolumeUnitData& data) noexcept {
     auto hash = WriteBakeVolumeUnitFile(HeaderOf(data.unit), data, bytes);
     return hash ? StoreUnit(data.unit.index, hash.Value(), data.SumSamples(), bytes.View())
                 : hash.Error();
+}
+
+ErrorCode BakeRunner::FinishVolume() noexcept {
+    if (volumeBricks_.IsEmpty()) {
+        const ErrorCode error = store_.RemoveVolume(system_);
+        stage_ = error == ErrorCode::None ? stage_ : BakeWorkerFailure::WriteFailed;
+        return error;
+    }
+
+    BakeVolumeFinisher finisher(BakeVolumeFinisher::Input{.scene = scene_,
+                                                          .sceneRevision = sceneRevision_,
+                                                          .units = units_.View(),
+                                                          .stored = stored_.View(),
+                                                          .tree = volume_,
+                                                          .bricks = volumeBricks_.View(),
+                                                          .store = store_},
+                                *this, allocator_);
+    const ErrorCode error = finisher.Finish();
+    if (error == ErrorCode::CorruptData) {
+        RecordChangedUnit();
+    }
+
+    stage_ = finisher.HasWriteFailed() ? BakeWorkerFailure::WriteFailed : stage_;
+    bakedVolume_ = finisher.Volume();
+    return error;
 }
 
 } // namespace rocks::ignis

@@ -15,11 +15,13 @@
 #include <IgnisCore/Backend/BakeUnitFileField.h>
 #include <IgnisCore/Backend/BakeVolumeUnitFile.h>
 #include <IgnisCore/Estimate/BakeSampleCounts.h>
+#include <IgnisCore/Lightmap/BakePostProcessVersion.h>
 #include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Worker/BakeDiagnosticFile.h>
 #include <IgnisCore/Volume/BakeVolumePoint.h>
 #include <IgnisCore/Volume/BakeVolumeSelection.h>
 #include <IgnisCore/Volume/BakeVolumeTree.h>
+#include <IgnisCore/Volume/BakedVolumeFile.h>
 #include <IgnisCore/Worker/BakeSampleSource.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
@@ -435,9 +437,18 @@ TEST(RunBake_ResultMatchesUnitFiles) {
         allocations[allocation] = hash.Value();
     }
 
+    // 볼륨 파일도 checksum에 든다.
+    REQUIRE(folder.Read("final/volume.rigv", bytes));
+    auto baked = ReadBakedVolumeFile(bytes.View(), NumericLimits<uint32>::Max(), allocator);
+    REQUIRE(baked);
+    CHECK(result.Value().volume == Optional<ContentHash>(baked.Value().hash));
+    CHECK(baked.Value().baked.key.sceneRevision == result.Value().sceneRevision);
+    CHECK(baked.Value().baked.key.postProcessVersion == BakePostProcessVersion);
+    CHECK(baked.Value().baked.key.units ==
+          HashBakeUnits(Span<const ContentHash>(hashes + UnitCount, VolumeUnits)));
     CHECK(HashBakeResult(Span<const ContentHash>(hashes, TotalUnits),
-                         Span<const ContentHash>(allocations, UnitCount)) ==
-          result.Value().checksum);
+                         Span<const ContentHash>(allocations, UnitCount),
+                         result.Value().volume) == result.Value().checksum);
 }
 
 TEST(RunBake_RecomputesDamagedAndForeignUnits) {
@@ -692,10 +703,17 @@ TEST(RunBake_VolumeFollowsTheBuildSet) {
         instance.flags &= ~BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
     }
 
-    BakeRunFolder none(allocator);
-    REQUIRE(none.WriteScene(scene.Scene()));
-    REQUIRE(RunBake(DescOf(none), allocator) == BakeWorkerExit::Success);
-    CHECK(UnitCountOf(none, allocator) == VolumeScene::Plates);
+    // 전에 구운 폴더면 옛 볼륨 파일을 지운다.
+    REQUIRE(whole.Has("final/volume.rigv"));
+    REQUIRE(whole.WriteScene(scene.Scene()));
+    REQUIRE(RunBake(DescOf(whole), allocator) == BakeWorkerExit::Success);
+    CHECK(UnitCountOf(whole, allocator) == VolumeScene::Plates);
+    CHECK(!whole.Has("final/volume.rigv"));
+    Array<uint8> bytes(allocator);
+    REQUIRE(whole.Read(BakeResultFileName, bytes));
+    auto result = ReadBakeResultFile(bytes.View(), allocator);
+    REQUIRE(result);
+    CHECK(!result.Value().volume.HasValue());
 }
 
 // Level 하나만 골라 구우면 그 벽돌과 곁의 벽돌만 굽고, 그 값은 전체를 구운 것과 같다. 값은 벽돌의

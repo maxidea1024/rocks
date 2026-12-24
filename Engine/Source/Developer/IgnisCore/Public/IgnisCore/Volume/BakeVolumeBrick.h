@@ -24,6 +24,15 @@ struct BakeVolumeBrick {
                             index / (BakeVolumeBrickSize * BakeVolumeBrickSize));
         return cell * BakeVolumeBrickSize + local * BakeVolumeBrickCells(step);
     }
+
+    // SampleAt의 반대다. position은 이 벽돌의 표본 자리여야 한다.
+    uint32 PointOf(const IntVec3& position) const noexcept {
+        const IntVec3 offset = position - cell * BakeVolumeBrickSize;
+        const int32 spacing = BakeVolumeBrickCells(step);
+        return static_cast<uint32>((offset.z / spacing * BakeVolumeBrickSize + offset.y / spacing) *
+                                       BakeVolumeBrickSize +
+                                   offset.x / spacing);
+    }
 };
 
 } // namespace rocks::ignis

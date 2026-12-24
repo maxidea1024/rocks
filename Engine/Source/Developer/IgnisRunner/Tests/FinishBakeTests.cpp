@@ -212,9 +212,11 @@ TEST(FinishBake_RemakesOnlyMissingAllocations) {
     const uint8 garbage[] = {1, 2, 3};
     REQUIRE(folder.WriteOut("final/00000100.rigl", Span<const uint8>(garbage)));
     REQUIRE(folder.WriteOut("final/00000004.rigl.1.tmp", Span<const uint8>(garbage)));
+    REQUIRE(folder.WriteOut("final/volume.rigv.1.tmp", Span<const uint8>(garbage)));
     REQUIRE(folder.WriteOut("final/notes.txt", Span<const uint8>(garbage)));
     CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(folder.AllocationFileCount() == PlateCount + 1);
+    CHECK(folder.AllocationFileCount() == PlateCount);
+    CHECK(!folder.Has("final/volume.rigv.1.tmp"));
     CHECK(folder.Has("final/notes.txt"));
 }
 

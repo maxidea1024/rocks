@@ -53,6 +53,13 @@ public:
         }
     }
 
+    // 바로 아래를 비추는 Static directional 광원을 더한다. 방 안에는 닿지 않는다.
+    void AddSun() noexcept {
+        BakeLight& light = builder_.AddLight(BakeLightType::Directional);
+        light.direction = -Vec3::UnitZ();
+        light.brightness = 10.0f;
+    }
+
     // 라이트맵이 있는 판을 더한다. 할당 번호는 더한 순서다.
     void AddPlate(const Vec3& center, float halfSize, uint32 resolution, bool isTwoSided) noexcept {
         const uint32 instance = builder_.AddQuad(center, Vec3::UnitX() * halfSize,

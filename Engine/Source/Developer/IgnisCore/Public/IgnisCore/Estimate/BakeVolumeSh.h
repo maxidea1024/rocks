@@ -5,6 +5,14 @@
 
 namespace rocks::ignis {
 
+// 한 방향의 기저 값 Y₀–Y₈이다. 부호와 순서는 UE SHBasisFunction3과 같다.
+struct BakeVolumeShBasis {
+    float values[VolumeLightmapShCoefficientCount];
+};
+
+// direction은 단위 벡터다.
+ROCKS_IGNISCORE_API BakeVolumeShBasis BakeVolumeShBasisOf(const Vec3& direction) noexcept;
+
 // 공간의 한 점에 들어오는 휘도의 3 band SH다. 계수마다 (R, G, B)이고 부호와 순서는 UE
 // FThreeBandSHVector와 같다(Docs/Design/Ignis 14.18.5절).
 struct BakeVolumeSh {

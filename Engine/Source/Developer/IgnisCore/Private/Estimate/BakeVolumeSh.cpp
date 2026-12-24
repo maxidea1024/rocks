@@ -10,7 +10,7 @@ void BakeVolumeSh::Add(const BakeVolumeSh& other) noexcept {
     }
 }
 
-void BakeVolumeSh::AddRadiance(const Vec3& direction, const Vec3& weightedRadiance) noexcept {
+BakeVolumeShBasis BakeVolumeShBasisOf(const Vec3& direction) noexcept {
     // 띠 0–2의 기저 상수다(UE SHBasisFunction3 — SHCommon.ush).
     constexpr float Band0 = 0.282095f;
     constexpr float Band1 = 0.488603f;
@@ -18,17 +18,15 @@ void BakeVolumeSh::AddRadiance(const Vec3& direction, const Vec3& weightedRadian
     constexpr float Band2Zonal = 0.315392f;
     constexpr float Band2Square = 0.546274f;
     const Vec3& d = direction;
-    const float basis[VolumeLightmapShCoefficientCount] = {Band0,
-                                                           -Band1 * d.y,
-                                                           Band1 * d.z,
-                                                           -Band1 * d.x,
-                                                           Band2 * d.x * d.y,
-                                                           -Band2 * d.y * d.z,
-                                                           Band2Zonal * (3.0f * d.z * d.z - 1.0f),
-                                                           -Band2 * d.x * d.z,
-                                                           Band2Square * (d.x * d.x - d.y * d.y)};
+    return BakeVolumeShBasis{{Band0, -Band1 * d.y, Band1 * d.z, -Band1 * d.x, Band2 * d.x * d.y,
+                              -Band2 * d.y * d.z, Band2Zonal * (3.0f * d.z * d.z - 1.0f),
+                              -Band2 * d.x * d.z, Band2Square * (d.x * d.x - d.y * d.y)}};
+}
+
+void BakeVolumeSh::AddRadiance(const Vec3& direction, const Vec3& weightedRadiance) noexcept {
+    const BakeVolumeShBasis basis = BakeVolumeShBasisOf(direction);
     for (uint32 index = 0; index < VolumeLightmapShCoefficientCount; ++index) {
-        coefficients[index] += weightedRadiance * basis[index];
+        coefficients[index] += weightedRadiance * basis.values[index];
     }
 }
 

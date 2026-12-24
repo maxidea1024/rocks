@@ -3,10 +3,15 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <IgnisCore/Backend/BakeUnitFileHeader.h>
 #include <IgnisCore/Lightmap/BakedAllocationKey.h>
+#include <IgnisCore/Volume/BakedVolumeKey.h>
 #include <IgnisCore/Worker/BakeNumberedFileMatch.h>
 #include <IgnisCore/Worker/BakeRunDiagnostic.h>
 #include <Platform/File.h>
@@ -25,7 +30,8 @@ public:
         : files_(files), directory_(directory) {
     }
 
-    // 폴더를 만들고 옛 result.rigr과 diagnostics.json, 그 둘을 쓰다 만 임시 파일을 지운다.
+    // 폴더를 만들고 옛 result.rigr과 diagnostics.json, 그 둘과 볼륨 파일을 쓰다 만 임시 파일을
+    // 지운다.
     ErrorCode Open(Allocator& scratch) noexcept;
 
     // 장면에 없는 번호의 단위 파일과 할당 파일, 쓰다 만 임시 파일을 지운다. 우리가 만들지 않은
@@ -49,6 +55,14 @@ public:
     ErrorCode WriteAllocation(uint32 allocation, Span<const uint8> bytes,
                               Allocator& scratch) noexcept;
 
+    // 조건이 key와 같고 내용이 온전한 볼륨 파일이 있으면 out에 그 해시를 넣는다. maxBricks는 표본을
+    // 뽑은 벽돌 수다. 메모리가 모자란 때만 실패한다.
+    ErrorCode LoadVolume(const BakedVolumeKey& key, uint32 maxBricks, Optional<ContentHash>& out,
+                         Allocator& scratch) noexcept;
+    ErrorCode WriteVolume(Span<const uint8> bytes, Allocator& scratch) noexcept;
+    // 볼륨이 없는 장면이면 옛 볼륨 파일을 지운다.
+    ErrorCode RemoveVolume(Allocator& scratch) noexcept;
+
     ErrorCode WriteUnit(uint32 unit, Span<const uint8> bytes, Allocator& scratch) noexcept;
     ErrorCode WriteResult(Span<const uint8> bytes, Allocator& scratch) noexcept;
     ErrorCode WriteDiagnostics(Span<const BakeRunDiagnostic> diagnostics,
@@ -63,7 +77,9 @@ private:
     ErrorCode RemoveStaleIn(StringView folder, BakeNumberedFileMatch (*match)(StringView) noexcept,
                             uint32 count, Allocator& scratch) noexcept;
     ErrorCode RemoveNamed(StringView name, Allocator& scratch) noexcept;
-    ErrorCode RemoveTemporaryOutputs(Allocator& scratch) noexcept;
+    // directory 바로 안의 임시 파일(IsBakeOutputTemporary)을 지운다.
+    ErrorCode RemoveTemporaryOutputs(StringView directory, Allocator& scratch) noexcept;
+    Result<String> VolumePath(Allocator& scratch) const noexcept;
 
     platform::FileSystem& files_;
     StringView directory_;

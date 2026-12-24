@@ -101,6 +101,11 @@ private:
     ErrorCode MakeDenoiser() noexcept;
     // 단위 파일을 할당 파일로 바꾼다(Docs/Design/Ignis 14.15.2절).
     ErrorCode FinishAllocations() noexcept;
+    // 볼륨 단위 파일을 볼륨 파일로 바꾼다(Docs/Design/Ignis 14.18.7절). 볼륨이 없으면 옛 파일을
+    // 지운다.
+    ErrorCode FinishVolume() noexcept;
+    // 계산한 뒤에 단위 파일이 바뀌었음을 남긴다(IGN018).
+    void RecordChangedUnit() noexcept;
     ErrorCode WriteResult() noexcept;
 
     ErrorCode StartProgress() noexcept;
@@ -159,6 +164,8 @@ private:
     Array<BakeTileTriangles> tiles_;
     // 할당마다의 후처리 결과다.
     Array<FinishedAllocation> finished_;
+    // 볼륨 파일의 해시다. 볼륨이 없으면 비어 있다.
+    Optional<ContentHash> bakedVolume_;
     ProgressCounter counter_;
     uint32 targetSamples_ = 0;
     uint32 shadowSamples_ = 0;

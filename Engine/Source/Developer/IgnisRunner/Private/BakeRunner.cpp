@@ -20,6 +20,7 @@
 #include <stdlib.h>
 
 #include "BakeFinisher.h"
+#include "BakeVolumeFinisher.h"
 
 namespace rocks::ignis {
 
@@ -149,6 +150,10 @@ ErrorCode BakeRunner::Execute() noexcept {
     }
 
     if (const ErrorCode error = FinishAllocations(); error != ErrorCode::None) {
+        return error;
+    }
+
+    if (const ErrorCode error = FinishVolume(); error != ErrorCode::None) {
         return error;
     }
 
@@ -388,6 +393,7 @@ ErrorCode BakeRunner::StartProgress() noexcept {
         work += WholeBakeAllocation(allocation).TexelCount() * BakeFinishWorkPerTexel;
     }
 
+    work += BakeVolumeFinisher::WorkOf(volumeBricks_.Size());
     auto counter = ProgressCounter::ForTask(*desc_.task, work);
     if (!counter) {
         return counter.Error();
@@ -687,11 +693,7 @@ ErrorCode BakeRunner::FinishAllocations() noexcept {
     while (!finisher.IsDone()) {
         const ErrorCode error = finisher.FinishBatch();
         if (error == ErrorCode::CorruptData) {
-            // 계산한 뒤에 단위 파일이 바뀌었다. 다음 실행이 그 단위를 다시 계산한다.
-            BakeRunDiagnostic out;
-            out.code = IgnisDiagnosticCode::ResultChecksumMismatch;
-            out.severity = IgnisDiagnosticSeverity::Error;
-            isFailureRecorded_ = static_cast<bool>(diagnostics_.TryPushBack(out));
+            RecordChangedUnit();
         }
 
         if (error != ErrorCode::None) {
@@ -705,6 +707,14 @@ ErrorCode BakeRunner::FinishAllocations() noexcept {
     }
 
     return finished_.TryAppend(finisher.Allocations()) ? ErrorCode::None : ErrorCode::OutOfMemory;
+}
+
+void BakeRunner::RecordChangedUnit() noexcept {
+    // 다음 실행이 그 단위를 다시 계산한다.
+    BakeRunDiagnostic out;
+    out.code = IgnisDiagnosticCode::ResultChecksumMismatch;
+    out.severity = IgnisDiagnosticSeverity::Error;
+    isFailureRecorded_ = static_cast<bool>(diagnostics_.TryPushBack(out));
 }
 
 ErrorCode BakeRunner::WriteResult() noexcept {
@@ -742,7 +752,8 @@ ErrorCode BakeRunner::WriteResult() noexcept {
     result.unitCount = static_cast<uint32>(units_.Size());
     result.backend = backendKind_;
     result.backendVersion = backendVersion_;
-    result.checksum = HashBakeResult(hashes.View(), allocationHashes.View());
+    result.volume = bakedVolume_;
+    result.checksum = HashBakeResult(hashes.View(), allocationHashes.View(), result.volume);
     if (const ErrorCode error = RecordSamples(result); error != ErrorCode::None) {
         return error;
     }
