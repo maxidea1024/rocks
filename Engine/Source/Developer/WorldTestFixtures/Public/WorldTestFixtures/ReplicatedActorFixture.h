@@ -48,7 +48,7 @@ public:
     ROCKS_PROPERTY(Replicated) int32 charge = 0;
 
     // 시험이 정리 hook 안에서 부를 것이다.
-    static inline void (*onDestroy)(ReplicatedComponent& component) noexcept = nullptr;
+    ROCKS_NATIVE() void (*onDestroy)(ReplicatedComponent& component) noexcept = nullptr;
 };
 
 // 자기는 복제 클래스가 아니고 처음부터 가진 Component가 복제 클래스다.

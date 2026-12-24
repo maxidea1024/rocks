@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -199,7 +200,7 @@ TEST(WorldAuthority_CleanupHooksSeeTheSameAnswer) {
     static uint32 asked = 0;
     static uint32 owned = 0;
     asked = owned = 0;
-    ReplicatedComponent::onDestroy = [](ReplicatedComponent& component) noexcept {
+    const auto ask = [](ReplicatedComponent& component) noexcept {
         ++asked;
         owned += component.HasAuthority() ? 1 : 0;
         owned += component.GetWorld().HasActorAuthority(component.GetOwner()) ? 1 : 0;
@@ -209,14 +210,18 @@ TEST(WorldAuthority_CleanupHooksSeeTheSameAnswer) {
     auto whole = world.SpawnActor<Actor>();
     auto single = world.SpawnActor<Actor>();
     REQUIRE(whole && single);
-    REQUIRE(world.AddComponent<ReplicatedComponent>(whole.Value()));
-    REQUIRE(world.AddComponent<ReplicatedComponent>(whole.Value()));
+    auto first = world.AddComponent<ReplicatedComponent>(whole.Value());
+    auto second = world.AddComponent<ReplicatedComponent>(whole.Value());
     auto part = world.AddComponent<ReplicatedComponent>(single.Value());
-    REQUIRE(part);
+    REQUIRE(first && second && part);
+    for (const ObjectHandle component : {first.Value(), second.Value(), part.Value()}) {
+        REQUIRE(world.With<ReplicatedComponent>(
+            component, [&](ReplicatedComponent& value) noexcept { value.onDestroy = ask; }));
+    }
+
     REQUIRE(world.DestroyActor(whole.Value()));
     REQUIRE(world.DestroyComponent(part.Value()));
     REQUIRE(world.Tick(AuthorityStep));
-    ReplicatedComponent::onDestroy = nullptr;
     CHECK(asked == 3 && owned == 0);
     CHECK(fixture.ActorAuthority(single.Value()));
 }
