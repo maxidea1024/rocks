@@ -74,7 +74,7 @@ RenderSceneStaticLighting::Prepare(World& world, RenderSceneConnection& connecti
     // 볼륨은 그 자료를 쓰는 동안만 켠다. atlas가 실패해 굽지 않은 것으로 그리는 장면에서 켜면
     // Static 광원의 간접광이 겹친다.
     const bool isVolumeChanged =
-        volumes_.UpdateUsed(FindUsed(volumes_.ReadyBaseSerial()) != nullptr);
+        volumes_.UpdateUsed([this](uint64 serial) noexcept { return FindUsed(serial) != nullptr; });
     change.usedLevels = change.usedLevels || isVolumeChanged;
     change.sky = hadUsedLevels != HasUsedLevels() || usedLowQuality != UsesLowQualityLightmaps();
     return change;

@@ -155,6 +155,14 @@ void ReleaseUnappliedSparseVolumeTextureSources(const RendererFramePacket& packe
     }
 }
 
+void RejectUnappliedVolumeLightmaps(const RendererFramePacket& packet) noexcept {
+    for (const RenderVolumeLightmapAdd& add : packet.changes.volumeLightmapAdds) {
+        if (add.desc.status != nullptr) {
+            add.desc.status->PublishRejected(ErrorCode::DependencyFailed);
+        }
+    }
+}
+
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
     // 넘겨받은 SVT 스트리밍 소스는 추가를 거쳐 관리자가 갖거나 그 자리에서 놓는다. 추가 전에 실패해
     // 돌아가면 남은 추가의 소스를 놓는다(48.9절 1 수명 — 어느 길에서도 정확히 한 번).
@@ -166,6 +174,13 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
             if (adds[add].desc.streamSource != nullptr) {
                 adds[add].desc.streamSource->OnRendererReleased();
             }
+        }
+    };
+    // 볼륨 라이트맵 추가도 적용 전에 실패해 돌아가면 거부로 알린다(30.6.10절).
+    bool areVolumeLightmapsApplied = false;
+    ROCKS_ON_SCOPE_EXIT {
+        if (!areVolumeLightmapsApplied) {
+            RejectUnappliedVolumeLightmaps(packet);
         }
     };
     viewCount_ = 0;
@@ -275,6 +290,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 볼륨 라이트맵(30.6.10절 RS7e4 — 제거 → 추가 → 켜기)이다. 인스턴스와 광원의 구운 결과가 같은
     // packet에서 바뀐다.
     scene.VolumeLightmaps().Apply(packet.changes);
+    areVolumeLightmapsApplied = true;
     scene.SetViewDistanceScale(viewDistanceScale_);
     if (auto applied = scene.ApplyInstanceChanges(packet.changes, meshes_, materials_, frame);
         !applied) {

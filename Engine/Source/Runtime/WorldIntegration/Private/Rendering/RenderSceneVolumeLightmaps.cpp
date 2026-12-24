@@ -327,25 +327,6 @@ bool RenderSceneVolumeLightmaps::IsBaseSettled(uint64 serial) const noexcept {
     return true;
 }
 
-uint64 RenderSceneVolumeLightmaps::ReadyBaseSerial() const noexcept {
-    const Volume* base = FindReadyBase();
-    return base != nullptr ? base->serial : 0;
-}
-
-bool RenderSceneVolumeLightmaps::UpdateUsed(bool isBaseDataReady) noexcept {
-    const Volume* base = FindReadyBase();
-    const bool isBaseUsed = base != nullptr && base->isValid && isBaseDataReady;
-    bool changed = droppedUsed_;
-    droppedUsed_ = false;
-    for (Volume& volume : volumes_) {
-        const bool isUsed = isBaseUsed && volume.isValid && volume.state == VolumeState::Ready;
-        changed = changed || isUsed != volume.isUsed;
-        volume.isUsed = isUsed;
-    }
-
-    return changed;
-}
-
 Result<void> RenderSceneVolumeLightmaps::BuildChanges(FrameArena& arena,
                                                       render::SceneChangeList& out) noexcept {
     using namespace render_scene_volume_lightmaps_cpp;

@@ -154,6 +154,7 @@ void RendererLaneScenes::FinishFrame(RenderLane& lane, bool executed,
     if (!packetsApplied_) {
         for (const RendererFramePacket& packet : packets) {
             ReleaseUnappliedSparseVolumeTextureSources(packet);
+            RejectUnappliedVolumeLightmaps(packet);
         }
     }
 

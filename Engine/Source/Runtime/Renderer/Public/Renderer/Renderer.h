@@ -552,6 +552,11 @@ ROCKS_RENDERER_API bool ShadowCasterInDrawDistance(const Vec3d& origin,
 ROCKS_RENDERER_API void
 ReleaseUnappliedSparseVolumeTextureSources(const RendererFramePacket& packet) noexcept;
 
+// 렌더러에 적용하지 못한 packet(위와 같은 packet)의 볼륨 라이트맵 추가를 거부로 알린다(30.6.10절 —
+// 이유는 DependencyFailed). 알리지 않으면 게임 lane이 "올리는 중"을 끝없이 기다려, 주 Level의 구운
+// 결과를 쓰지 못한다. ApplyFrame을 부른 packet은 ApplyFrame이 알린다.
+ROCKS_RENDERER_API void RejectUnappliedVolumeLightmaps(const RendererFramePacket& packet) noexcept;
+
 class ROCKS_RENDERER_API Renderer {
 public:
     // allocator는 테이블·결과와 가시성 ParallelFor 작업 본문을 할당한다 — 여러 스레드의 할당·해제를

@@ -19,6 +19,9 @@ using VolumeStatus = render::RenderVolumeLightmapStatus;
 
 constexpr double FrameSeconds = 1.0 / 60.0;
 
+// 다른 Level 자료의 인스턴스 키다(광원 키는 하나 큰 값).
+constexpr uint64 OtherLevelKey = 0x200;
+
 // 벽돌이 있는 볼륨과 Static 점광원을 가진 주 Level의 장면이다.
 struct VolumeRig {
     explicit VolumeRig(AssetEnv& sceneEnv) noexcept
@@ -45,6 +48,13 @@ struct VolumeRig {
         spec.lightKey = lampKey;
         LitSpec rebaked = spec;
         rebaked.id = LitBId;
+        if (isOtherLevelPart) {
+            rebaked.instanceKey = LitKey(OtherLevelKey);
+            rebaked.lightKey = LitKey(OtherLevelKey + 1);
+            rebaked.isOwnVolumePart = true;
+            rebaked.lowQualityOnly = true;
+        }
+
         const LitSpec specs[] = {spec, rebaked};
         lit.scene.streamedIo = &io;
         if (areTexturesReady) {
@@ -82,6 +92,9 @@ struct VolumeRig {
     asset_test::GateStreamedIo io;
     LitRenderRig lit;
     LitSpec spec;
+    // LitBId를 주 Level이 아닌 Level의 자료로 만든다. 볼륨은 조각이고, atlas는 주 Level의 자료가
+    // 쓰지 않는 텍스처(LitTextureIds[1])를 기다린다.
+    bool isOtherLevelPart = false;
     AuthoredLevel source;
     AuthoredLevel body;
     LightBakeKey lampKey;
@@ -304,6 +317,44 @@ TEST(WorldIntegration_VolumePartFollowsLevelInstance) {
     REQUIRE(rig.End());
 }
 
+// 다른 Level의 조각은 바탕이 켜져 있어도 그 Level의 자료를 쓰기 시작한 뒤에 켠다. atlas가 실패해
+// 굽지 않은 것으로 그리는 Level의 조각은 켜지 않는다.
+TEST(WorldIntegration_VolumePartFollowsItsOwnData) {
+    for (const bool isAtlasFailed : {false, true}) {
+        AssetEnv env;
+        REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+        VolumeRig rig(env);
+        rig.isOtherLevelPart = true;
+        REQUIRE(rig.Begin(true));
+        const render::RenderVolumeLightmapId base = StartBase(rig);
+        REQUIRE(!base.IsNull());
+        REQUIRE(!rig.lit.scene.Adopt(rig.body, LitBId).IsNull());
+        REQUIRE(rig.lit.scene.rig.Settle());
+        const render::SceneChangeList* changes = rig.Frame();
+        REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+        const render::RenderVolumeLightmapAdd part = changes->volumeLightmapAdds[0];
+        CHECK(!part.desc.IsBase());
+        part.desc.status->PublishReady();
+        changes = rig.Frame();
+        REQUIRE(changes != nullptr);
+        CHECK(HasNoVolumeChanges(*changes));
+
+        SetTextureState(rig.lit.resources, LitTextureIds[1],
+                        isAtlasFailed ? TextureRenderState::Failed : TextureRenderState::Ready);
+        changes = rig.Frame();
+        REQUIRE(changes != nullptr);
+        if (isAtlasFailed) {
+            CHECK(HasNoVolumeChanges(*changes));
+        } else {
+            REQUIRE(changes->volumeLightmapUses.Size() == 1u);
+            CHECK(changes->volumeLightmapUses[0].id == part.id);
+            CHECK(changes->volumeLightmapUses[0].used);
+        }
+
+        REQUIRE(rig.End());
+    }
+}
+
 // 다시 구운 자료로 바꾸면 앞 바탕과 조각을 빼는 packet에 새 바탕을 싣고, 조각은 새 바탕이 준비된 뒤
 // 새 자료에서 다시 읽는다.
 TEST(WorldIntegration_RebakedVolumeReplacesParts) {
@@ -440,7 +491,7 @@ TEST(WorldIntegration_DetachedSceneKeepsVolumeStatus) {
     rig.lit.connection->Update();
     REQUIRE(rig.lit.Settle());
     rig.lit.connection->Update();
-    CHECK(rig.lit.connection->PendingReleases() != 0u);
+    CHECK(rig.lit.connection->PendingVolumeReleases() == 1u);
     status->PublishReady();
     REQUIRE(rig.lit.Frame(rig.frame));
     CHECK(rig.frame.removedScenes.Size() == 1u);

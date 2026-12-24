@@ -36,7 +36,9 @@ struct VolumeLightmapFound;
 // 사용 예(RenderSceneStaticLighting::Prepare):
 //   volumes.Prepare(world, registry, connection);
 //   ... volumes.IsBaseSettled(serial)이 참이면 그 자료를 쓰기 시작한다 ...
-//   if (volumes.UpdateUsed(isBaseDataReady)) { ... capture를 다시 찍는다 ... }
+//   if (volumes.UpdateUsed([this](uint64 serial) noexcept { return IsDataUsed(serial); })) {
+//       ... capture를 다시 찍는다 ...
+//   }
 //   ... BuildFrame 안에서 volumes.BuildChanges(arena, out), 그 뒤 volumes.Commit(accepted, 연결)
 class ROCKS_WORLDINTEGRATION_API RenderSceneVolumeLightmaps {
 public:
@@ -55,12 +57,24 @@ public:
     // 볼륨이 없는 자료는 늘 참이다.
     bool IsBaseSettled(uint64 serial) const noexcept;
 
-    // 준비된 바탕의 자료 등록 번호다(없으면 0).
-    uint64 ReadyBaseSerial() const noexcept;
+    // 켤 볼륨을 다시 고른다. isDataUsed(uint64 serial) -> bool은 그 등록 번호의 자료를 지금
+    // 쓰는가다. 볼륨은 자기 자료를 쓰는 동안만 켠다. 조각은 바탕도 켜져 있어야 한다. 마지막 호출 뒤
+    // 켜진 볼륨이 달라졌으면 참이다(켜진 볼륨을 뺀 것도 센다).
+    template <class Fn>
+    bool UpdateUsed(Fn&& isDataUsed) noexcept {
+        const Volume* base = FindReadyBase();
+        const bool isBaseUsed = base != nullptr && base->isValid && isDataUsed(base->serial);
+        bool isChanged = droppedUsed_;
+        droppedUsed_ = false;
+        for (Volume& volume : volumes_) {
+            const bool isUsed = isBaseUsed && volume.isValid &&
+                                volume.state == VolumeState::Ready && isDataUsed(volume.serial);
+            isChanged = isChanged || isUsed != volume.isUsed;
+            volume.isUsed = isUsed;
+        }
 
-    // 켤 볼륨을 다시 고른다. isBaseDataReady는 ReadyBaseSerial의 자료를 지금 쓰는가다. 마지막 호출
-    // 뒤 켜진 볼륨이 달라졌으면 참이다(켜진 볼륨을 뺀 것도 센다).
-    bool UpdateUsed(bool isBaseDataReady) noexcept;
+        return isChanged;
+    }
 
     // 이번 packet에 싣을 볼륨 제거, 추가, 켜기를 채운다. 오류: arena 할당 실패.
     Result<void> BuildChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;

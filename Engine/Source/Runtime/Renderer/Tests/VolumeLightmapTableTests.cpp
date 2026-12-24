@@ -4,9 +4,15 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
+#include <RenderBase/RenderLane.h>
 #include <Renderer/RenderVolumeLightmapTable.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererLaneScenes.h>
 #include <StaticLighting/Volume/SampleVolumeLightmap.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
+
+#include "../../RenderBase/Tests/RecordingDevice.h"
 
 // 볼륨 라이트맵 테이블 시험이다(Docs/Design/Renderer 30.6.13절 RS7e4 — 테이블). 계획을 CPU atlas에
 // 그대로 적용해 GPU를 흉내 내고, 합친 색인으로 표본한 값을 볼륨마다 따로 표본한 값과 견준다.
@@ -767,6 +773,40 @@ TEST(Renderer_VolumeLightmapRejectsInvalidVolumes) {
     }
 
     CHECK(fixture.table.ContractViolations() == 0 && fixture.table.UsedSlotCount() == 8);
+}
+
+// 렌더러에 닿지 못한 packet의 볼륨은 거부로 알린다. 알리지 않으면 게임 lane이 끝없이 기다린다.
+// ApplyFrame이 장면을 바꾸기 전에 실패한 것과, lane이 열리지 않아 적용하지 않은 것을 본다.
+TEST(Renderer_VolumeLightmapUnappliedPacketIsRejected) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    const render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    Volume volume(allocator);
+    REQUIRE(BuildBase(volume, 1));
+    RenderVolumeLightmapAdd adds[] = {{Id(0), DescOf(volume)}, {Id(1), DescOf(volume)}};
+    adds[1].desc.status = nullptr;
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{1, 1, 0};
+    packet.changes.volumeLightmapAdds = Span<const RenderVolumeLightmapAdd>(adds);
+    {
+        render::Renderer renderer(allocator, desc);
+        // 프레임 번호 0은 받지 않는다.
+        const Result<void> applied = renderer.ApplyFrame(packet, 0);
+        CHECK((!applied && applied.Error() == ErrorCode::InvalidArgument));
+        CHECK(volume.status.State() == RenderVolumeLightmapState::Rejected);
+        CHECK(volume.status.Reason() == ErrorCode::DependencyFailed);
+    }
+
+    Volume waiting(allocator);
+    REQUIRE(BuildBase(waiting, 1));
+    adds[0].desc = DescOf(waiting);
+    render::testing::RecordingDevice device(allocator);
+    render::RenderLane lane(allocator, device);
+    render::RendererLaneScenes scenes(allocator, desc, render::RendererGpuDesc{});
+    Array<render::RenderHandle> retired(allocator);
+    scenes.FinishFrame(lane, false, Span<const render::RendererFramePacket>(&packet, 1), retired);
+    CHECK(waiting.status.State() == RenderVolumeLightmapState::Rejected);
+    CHECK((waiting.status.Reason() == ErrorCode::DependencyFailed && retired.IsEmpty()));
 }
 
 } // namespace volume_lightmap_table_tests_file

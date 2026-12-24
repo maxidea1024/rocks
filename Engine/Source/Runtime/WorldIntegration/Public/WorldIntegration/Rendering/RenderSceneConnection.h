@@ -318,6 +318,11 @@ public:
         return static_cast<uint32>(releases_.Size() + volumeReleases_.Size());
     }
 
+    // PendingReleases 가운데 볼륨 라이트맵의 상태 칸 수다.
+    uint32 PendingVolumeReleases() const noexcept {
+        return static_cast<uint32>(volumeReleases_.Size());
+    }
+
 private:
     struct AssetIdHash {
         uint64 operator()(const AssetId& id) const noexcept {

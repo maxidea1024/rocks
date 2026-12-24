@@ -806,7 +806,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     // 갱신으로 싣는다(상한은 보낸 인스턴스 수).
     const bool selectionScan = selectionSerial_ != selectionSerialSent_;
     // 한 점 그림자 CVar(30.6.10절 RS7e4c)도 바뀌면 보낸 인스턴스의 플래그를 다시 싣는다.
-    const bool forcesSingleSample = shadow_settings::ForceSingleSampleStationaryVar.Get();
+    const bool forcesSingleSample = shadow_settings::ForceSingleSampleStationaryVar.GetOrDefault();
     const bool singleSampleScan = forcesSingleSample != forcesSingleSampleSent_;
     forcesSingleSampleInFlight_ = forcesSingleSample;
     usize flagCapacity = 0;
