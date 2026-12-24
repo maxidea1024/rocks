@@ -5,6 +5,9 @@
 #include "ClothingSystemEditorInterfaceModule.h"
 #include "Engine/SkeletalMesh.h"
 #include "Modules/ModuleManager.h"
+#include "PhysicsEngine/PhysicsAsset.h"
+#include "PhysicsEngine/PhysicsConstraintTemplate.h"
+#include "PhysicsEngine/SkeletalBodySetup.h"
 #include "PointWeightMap.h"
 #include "RocksExportCommon.h"
 #include "SkeletalMeshClothingSystemUtilities.h"
@@ -99,5 +102,53 @@ bool URocksExportGoldenLibrary::SetPropertyText(UObject* Object, FName Property,
 	}
 
 	Object->MarkPackageDirty();
+	return true;
+}
+
+TArray<UObject*> URocksExportGoldenLibrary::GetPhysicsBodies(UPhysicsAsset* Asset)
+{
+	TArray<UObject*> Bodies;
+	if (Asset == nullptr)
+	{
+		UE_LOG(LogRocksExport, Error, TEXT("cannot list physics bodies: no physics asset"));
+		return Bodies;
+	}
+
+	for (USkeletalBodySetup* Body : Asset->SkeletalBodySetups)
+	{
+		Bodies.Add(Body);
+	}
+
+	return Bodies;
+}
+
+TArray<UObject*> URocksExportGoldenLibrary::GetPhysicsConstraints(UPhysicsAsset* Asset)
+{
+	TArray<UObject*> Constraints;
+	if (Asset == nullptr)
+	{
+		UE_LOG(LogRocksExport, Error, TEXT("cannot list physics constraints: no physics asset"));
+		return Constraints;
+	}
+
+	for (UPhysicsConstraintTemplate* Constraint : Asset->ConstraintSetup)
+	{
+		Constraints.Add(Constraint);
+	}
+
+	return Constraints;
+}
+
+bool URocksExportGoldenLibrary::DisablePhysicsCollision(UPhysicsAsset* Asset, int32 First, int32 Second)
+{
+	if (Asset == nullptr || First == Second || !Asset->SkeletalBodySetups.IsValidIndex(First) || !Asset->SkeletalBodySetups.IsValidIndex(Second))
+	{
+		UE_LOG(LogRocksExport, Error, TEXT("cannot disable collision between bodies %d and %d of %s"), First, Second, *GetPathNameSafe(Asset));
+		return false;
+	}
+
+	Asset->Modify();
+	Asset->DisableCollision(First, Second);
+	Asset->MarkPackageDirty();
 	return true;
 }

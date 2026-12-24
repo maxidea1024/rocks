@@ -6,6 +6,7 @@
 #include "RocksExportGoldenLibrary.generated.h"
 
 class UClothingAssetBase;
+class UPhysicsAsset;
 class USkeletalMesh;
 
 // golden 콘텐츠 생성 스크립트(Scripts/Golden/make_golden_content.py)와 자기 시험이 쓰는 도우미다(UnrealExchange 20.1절
@@ -37,4 +38,16 @@ public:
 	// enum(EClothMassMode처럼 BlueprintType이 아닌 것)을 쓰는 속성 때문에 둔다.
 	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
 	static bool SetPropertyText(UObject* Object, FName Property, const FString& Value);
+
+	// 물리 에셋의 body(USkeletalBodySetup) 목록이다(배열 순서). 배열이 Python에 보이지 않아(편집 표시 없는 UPROPERTY) 둔다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static TArray<UObject*> GetPhysicsBodies(UPhysicsAsset* Asset);
+
+	// 물리 에셋의 constraint(UPhysicsConstraintTemplate) 목록이다(배열 순서).
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static TArray<UObject*> GetPhysicsConstraints(UPhysicsAsset* Asset);
+
+	// 물리 에셋의 body 둘 사이 충돌을 끈다(물리 에셋 편집기의 "Disable Collision"). 번호가 body가 아니거나 같으면 실패다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static bool DisablePhysicsCollision(UPhysicsAsset* Asset, int32 First, int32 Second);
 };
