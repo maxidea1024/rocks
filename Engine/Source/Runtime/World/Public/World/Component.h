@@ -349,6 +349,16 @@ protected:
     virtual void OnActorEnableCollisionChanged() noexcept {
     }
 
+    // 편집·undo가 navmesh에 드는 필드를 바꾼 뒤 부른다(Apply = "OnNavigationValueAssigned"인 필드 —
+    // 쓰기가 끝난 뒤 World::FlushDeferredEditEffects에서, 여러 필드를 바꿔도 한 번). 재정의가
+    // navigation에 바뀜을 알린다. 실행 중 setter는 이것을 부르지 않고 스스로 알린다. 기본은
+    // 아무것도 하지 않는다.
+    virtual void OnNavigationValuesEdited() noexcept {
+    }
+
+    // navmesh에 드는 필드의 Apply다(파생 클래스가 필드에 단다). OnNavigationValuesEdited를 미룬다.
+    void OnNavigationValueAssigned() noexcept;
+
     // 미룬 편집 효과(Docs/Design/WorldEditing.ko.md 3.1절 3항)다. DeferEditEffect는 setter Apply가
     // 부른다: World에 붙은 객체이고 비트가 꺼져 있으면 켜고 World 대기열에 넣는다(같은 객체는 한
     // 번만). 실행 중 API는 setter 전에 HoldEditEffect로 비트를 켜 Apply가 대기열에 넣지 않게 하고,

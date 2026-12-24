@@ -354,3 +354,6 @@
   - `TerrainCollisionComponent::BuildNavigationGeometry`가 단순 형상의 샘플 하나를 낸다. 쿠킹한 데이터는 `TerrainCollisionShapes::MakeForSimpleQuery`로 그 형상만 만든다.
   - `TerrainProxy`에 `usedForNavigation`과 `fillCollisionUnderTerrainForNavmesh`를 더했다. 충돌 값(`TerrainSharedCollisionSettings`)과 함께 component에 들어간다.
   - 시험: 구멍을 돌아가는 경로와 tile 다시 짓기, 속성 끄고 켜기, 주인 값 넣기, 쿠킹한 component의 샘플이 편집 지형과 같음. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 219(2026-12-24): TN13 리뷰 반영. 규칙은 [내비게이션 10장](../Navigation/10-Heightfields.ko.md)(개정 108)에 있다.
+  - 지형에 박힌 바위나 벽의 윗면이 걸을 수 있게 되는 일을 막았다(겹친 span의 area).
+  - 시험: `usedForNavigation`을 편집 명령으로 끄고 undo한다. 앞에는 필드를 바꾼 뒤 값을 직접 밀어 넣었다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

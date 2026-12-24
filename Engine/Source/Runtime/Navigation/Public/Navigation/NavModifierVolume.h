@@ -74,17 +74,25 @@ protected:
     // volume 상자에 DataChanged를 알린다(World 장부 밖이거나 상자가 없으면 아무것도 하지 않는다).
     void NotifyVolumeChanged() noexcept;
 
+    // 편집·undo가 아래 필드를 바꾸면 알린다.
+    void OnNavigationValuesEdited() noexcept override {
+        NotifyVolumeChanged();
+    }
+
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<BoxComponent> volumeComponent;
-    ROCKS_PROPERTY(Edit, Category = "Navigation",
+    ROCKS_PROPERTY(Apply = "OnNavigationValueAssigned", Edit, Category = "Navigation",
                    Help = "Navigation area painted inside the volume; empty is Null (a hole).")
     Name area;
-    ROCKS_PROPERTY(Edit, Category = "Navigation",
+    ROCKS_SETTER(AssignArea, area)
+    ROCKS_PROPERTY(Apply = "OnNavigationValueAssigned", Edit, Category = "Navigation",
                    Help = "Only this area is replaced when set; empty paints everything.")
     Name areaToReplace;
-    ROCKS_PROPERTY(Edit, Advanced, Category = "Navigation",
+    ROCKS_SETTER(AssignAreaToReplace, areaToReplace)
+    ROCKS_PROPERTY(Apply = "OnNavigationValueAssigned", Edit, Advanced, Category = "Navigation",
                    Help = "Ignore Fill Collision Underneath For Navigation in the 2D space of the "
                           "volume box.")
     bool maskFillCollisionUnderneath = false;
+    ROCKS_SETTER(AssignMaskFillCollisionUnderneath, maskFillCollisionUnderneath)
 };
 
 } // namespace rocks

@@ -1,7 +1,7 @@
 // 지형 내비게이션 시험이다(Docs/Design/Terrain 4.5절 TN13): 충돌 component 넷의 지형 위 경로가
-// 구멍을 돌아감, 충돌 데이터를 바꾼 뒤 바뀐 tile만 다시 짓기, usedForNavigation을 끄면 navmesh에서
-// 빠짐.
-#include <Base/InitializerList.h>
+// 구멍을 돌아감, 충돌 데이터를 바꾼 뒤 바뀐 tile만 다시 짓기, usedForNavigation을 편집으로 끄면
+// navmesh에서 빠지고 undo하면 돌아옴.
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Transform.h>
@@ -11,6 +11,8 @@
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
 #include <Physics/PhysicsSettings.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/Terrain.h>
@@ -203,23 +205,42 @@ TEST(Terrain_NavigationWalksAroundHoles) {
     CHECK(logs.Errors() == 0 && logs.Warnings() == 0);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
 TEST(Terrain_NavigationProperties) {
-    // usedForNavigation을 끄면 지형이 navmesh에서 빠지고, 켜면 돌아온다.
+    // usedForNavigation을 편집으로 끄면(AfterEdit) 지형이 navmesh에서 빠지고, undo하면(AfterUndo)
+    // 돌아온다.
     NavTerrainScene scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.Navigation().Rebuild());
     CHECK(scene.CrossingY() >= 0.0);
-    for (const bool used : {false, true}) {
-        REQUIRE(
-            scene.fixture.world->With<TerrainProxy>(scene.actor, [&](TerrainProxy& proxy) noexcept {
-                proxy.usedForNavigation = used;
-                return proxy.PushSharedCollisionSettings();
-            }));
-        REQUIRE(scene.SettleTiles());
-        CHECK((scene.CrossingY() >= 0.0) == used);
-    }
+    World& world = *scene.fixture.world;
+    auto type = scene.fixture.types.Acquire(ObjectTypeIdOf<Terrain>());
+    REQUIRE(type);
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(type.Value(), StringView("usedForNavigation"), path));
+    const Guid field = path.View().steps[0].fieldId;
+    DetachedValue before(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), scene.actor, field, before));
+    FieldValue off(scene.fixture.allocator);
+    off.kind = ValueKind::Bool;
+    off.boolean = false;
+    const ObjectHandle targets[] = {scene.actor};
+    auto edited = EditField(world.Objects(), world.Access(), targets, path.View(), off,
+                            EditChangeKind::Committed, EditOrigin::User);
+    REQUIRE(edited);
+    CHECK(edited.Value().written == 1);
+    REQUIRE(scene.SettleTiles());
+    CHECK(scene.CrossingY() < 0.0);
 
+    const Guid fields[] = {field};
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget undo[] = {
+        {scene.actor, Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(undo, 1)));
+    REQUIRE(scene.SettleTiles());
+    CHECK(scene.CrossingY() >= 0.0);
     CHECK(scene.Navigation().BuildCount() == 1u);
 }
+#endif
 
 } // namespace rocks::test::terrain_navigation_tests_file

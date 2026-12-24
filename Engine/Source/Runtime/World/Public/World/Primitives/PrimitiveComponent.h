@@ -478,6 +478,21 @@ public:
         }
     }
 
+    // 표면 아래에 navmesh가 생기지 않게 채울지다(UE bFillCollisionUnderneathForNavmesh —
+    // Docs/Design/Navigation 10.3절). 지형처럼 속이 찬 것으로 볼 표면에 켠다. 기본 거짓. 뚫린
+    // 자리는 NavModifierVolume의 maskFillCollisionUnderneath로 뺀다.
+    bool FillsCollisionUnderneathForNavigation() const noexcept {
+        return fillCollisionUnderneathForNavigation_;
+    }
+
+    // 바뀌면 navigation system에 DataChanged를 알린다.
+    void SetFillCollisionUnderneathForNavigation(bool fill) noexcept {
+        if (fillCollisionUnderneathForNavigation_ != fill) {
+            fillCollisionUnderneathForNavigation_ = fill;
+            NotifyNavigationDataChanged();
+        }
+    }
+
     // navigation system이 이 Primitive에 붙인 표지다(2.5절 NV4 — UE bNavigationRelevant의 등록 뒤
     // 값). 0이면 따라가지 않고, 0이 아니면 이동마다 NavElementChange::Moved를 받는다. 값의 뜻은
     // navigation system이 정한다(Rocks Navigation은 요소 종류 — 해제·값 바뀜 때 이전 종류를 본다).
@@ -592,21 +607,6 @@ public:
     }
 
     // override 재질 요청이 통지를 기다리는지다(World 밖·등록 전·접점 없음이면 거짓).
-    // 표면 아래에 navmesh가 생기지 않게 채울지다(UE bFillCollisionUnderneathForNavmesh —
-    // Docs/Design/Navigation 10.3절). 지형처럼 속이 찬 것으로 볼 표면에 켠다. 기본 거짓. 뚫린
-    // 자리는 NavModifierVolume의 maskFillCollisionUnderneath로 뺀다.
-    bool FillsCollisionUnderneathForNavigation() const noexcept {
-        return fillCollisionUnderneathForNavigation_;
-    }
-
-    // 바뀌면 navigation system에 DataChanged를 알린다.
-    void SetFillCollisionUnderneathForNavigation(bool fill) noexcept {
-        if (fillCollisionUnderneathForNavigation_ != fill) {
-            fillCollisionUnderneathForNavigation_ = fill;
-            NotifyNavigationDataChanged();
-        }
-    }
-
     bool IsBodyMaterialPending() const noexcept;
 
     // override 재질 요청이 대기 중이면 거짓이다(소유 Actor 시작을 미룬다 — 메시 로드와 같다).
@@ -1452,17 +1452,26 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "canCharacterStepUpOn", Edit, Category = "Collision",
                    Help = "Whether characters can step up onto the primitive.")
     rocks::CanBeCharacterBase canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Yes;
-    ROCKS_PROPERTY(ReadOnly, Name = "canEverAffectNavigation", Edit, Advanced,
-                   Category = "Navigation",
+    // 내비 값 둘이다. 편집·경로 쓰기와 undo는 Apply가 바뀜을 미뤄 알린다(실행 중 API는 스스로
+    // 알린다).
+    ROCKS_PROPERTY(ReadOnly, Apply = "OnNavigationValueAssigned", Name = "canEverAffectNavigation",
+                   Edit, Advanced, Category = "Navigation",
                    Help = "Whether the primitive can ever affect navigation mesh generation.")
     bool canEverAffectNavigation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "fillCollisionUnderneathForNavigation", Edit,
-                   Category = "Navigation",
+    ROCKS_SETTER(AssignCanEverAffectNavigation, canEverAffectNavigation_)
+    ROCKS_PROPERTY(ReadOnly, Apply = "OnNavigationValueAssigned",
+                   Name = "fillCollisionUnderneathForNavigation", Edit, Category = "Navigation",
                    Help = "Prevent the navigation mesh from being generated under the surface of "
                           "the primitive.")
     bool fillCollisionUnderneathForNavigation_ = false;
+    ROCKS_SETTER(AssignFillCollisionUnderneathForNavigation, fillCollisionUnderneathForNavigation_)
 
 protected:
+    // 편집한 내비 값을 navigation system에 알린다(DataChanged). 재정의는 이것을 부른다.
+    void OnNavigationValuesEdited() noexcept override {
+        NotifyNavigationDataChanged();
+    }
+
     // SetCollisionProfileName이 성공한 뒤 부른다(파생이 profile에 딸린 자기 상태를 고친다 — UE
     // UStaticMeshComponent::SetCollisionProfileName이 bUseDefaultCollision을 끄는 것, EngineRuntime
     // 30.3절). 기본은 아무것도 하지 않는다.

@@ -1,7 +1,7 @@
 // navmesh heightfield 입력과 아래 채우기 시험이다(Docs/Design/Navigation 10.6절 — World 없음):
 // 삼각형으로 편 형상과 같은 tile byte(회전·거울·고르지 않은 scale·기울임·구멍·worker), tile
-// 하나씩 다시 짓기 = 전체 빌드, tile 밖 칸을 내지 않음, 잘못된 입력 거부, 채우기와 막기.
-#include "../Private/NavTileRaster.h"
+// 하나씩 다시 짓기 = 전체 빌드, 잘못된 입력 거부, 채우기와 막기. 조각의 칸 범위는
+// NavTileRasterTests.cpp가 본다.
 #include "NavHeightfieldTestSupport.h"
 #include "NavTestGeometry.h"
 
@@ -14,8 +14,6 @@
 #include <Task/WorkerScheduler.h>
 #include <World/Physics/BodyShapeElement.h>
 #include <string.h>
-
-#include <Recast.h>
 
 namespace rocks::test::nav_heightfield_tests_file {
 
@@ -102,8 +100,10 @@ bool RejectsField(const SharedPtr<HeightfieldData>& samples, const Transform& to
 
 TEST(NavHeightfield_MatchesTriangles) {
     // 샘플로 넣은 형상의 tile byte가 삼각형으로 편 형상과 같다.
-    const SharedPtr<HeightfieldData> samples = nav_heightfield::MakeHills();
-    REQUIRE(samples);
+    // 완만한 언덕과, 걸을 수 없는 비탈이 바닥과 한 칸에서 겹치는 계단이다(겹친 span의 결과는 넣는
+    // 차례에 달렸다).
+    const SharedPtr<HeightfieldData> surfaces[] = {nav_heightfield::MakeHills(),
+                                                   nav_heightfield::MakeSteps()};
     const Transform cases[] = {
         Transform::Identity(),
         Transform(Rotator<double>(0.0, 33.0, 0.0).ToQuaternion(), Vec3d(120.0, -340.0, 25.0),
@@ -119,8 +119,11 @@ TEST(NavHeightfield_MatchesTriangles) {
     WorkerSchedulerConfig config;
     config.workerCount = WorkerCount;
     REQUIRE(workers.Start(config));
-    for (const Transform& toWorld : cases) {
-        const FieldPair pair(samples, toWorld);
+    constexpr usize CaseCount = sizeof(cases) / sizeof(cases[0]);
+    for (usize index = 0; index < 2 * CaseCount; ++index) {
+        const SharedPtr<HeightfieldData>& samples = surfaces[index / CaseCount];
+        REQUIRE(samples);
+        const FieldPair pair(samples, cases[index % CaseCount]);
         REQUIRE(pair.ready);
         CHECK(pair.field.TriangleCount() == 0u);
         CHECK(pair.field.HasSurface());
@@ -177,40 +180,6 @@ TEST(NavHeightfield_TileRebuildMatchesFull) {
     }
 
     CHECK(SameTiles(full, rebuilt));
-}
-
-TEST(NavHeightfield_SliceKeepsTileCells) {
-    // 월드 [0, 988]² tile 하나의 조각이다. 원소 공간 범위는 [3181, 4207] cm이고 앞뒤 한 칸 여유를
-    // 더해 칸 [30, 44)²이다. 그 안 구멍 칸 [30, 36)²은 뺀다.
-    constexpr float TileWidth = 988.0f;
-    constexpr usize SliceCells = 14;
-    constexpr usize HoleCells = 6;
-    NavGeometry geometry;
-    REQUIRE(
-        geometry.AddHeightfield(nav_heightfield::MakeHills(), Centered(), Transform::Identity()));
-    rcConfig config{};
-    config.cs = 19.0f;
-    config.ch = 10.0f;
-    config.bmin[0] = config.bmin[2] = -TileWidth;
-    config.bmin[1] = -800.0f;
-    config.bmax[1] = 1200.0f;
-    SystemAllocator allocator;
-    Array<float> vertices(allocator);
-    Array<int> triangles(allocator);
-    REQUIRE(navigation::SliceHeightfield(geometry.heightfields[0], Vec3d::Zero(), config, vertices,
-                                         triangles) == ErrorCode::None);
-    CHECK(vertices.Size() == (SliceCells + 1) * (SliceCells + 1) * 3);
-    CHECK(triangles.Size() == (SliceCells * SliceCells - HoleCells * HoleCells) * 6);
-    for (const int vertex : triangles) {
-        CHECK(vertex >= 0 && static_cast<usize>(vertex) < vertices.Size() / 3);
-    }
-
-    // 지형에서 먼 tile은 아무것도 내지 않는다.
-    config.bmin[0] = 20000.0f;
-    config.bmax[0] = 20000.0f + TileWidth;
-    REQUIRE(navigation::SliceHeightfield(geometry.heightfields[0], Vec3d::Zero(), config, vertices,
-                                         triangles) == ErrorCode::None);
-    CHECK(vertices.IsEmpty() && triangles.IsEmpty());
 }
 
 TEST(NavHeightfield_RejectsInvalidInput) {

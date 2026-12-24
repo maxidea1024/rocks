@@ -1,9 +1,10 @@
 // World heightfield 컴포넌트의 navmesh 시험이다(Docs/Design/Navigation 10.6절): 수집이 샘플을
 // 삼각형으로 펴지 않음, 샘플 교체 뒤 그 자리만 다시 짓기 = 전체 빌드, 이동, 아래 채우기 속성과
-// NavModifierVolume 막기의 통지, DynamicModifiersOnly의 고정·거두기.
+// NavModifierVolume 막기의 통지, 편집과 undo의 통지, DynamicModifiersOnly의 고정·거두기.
 #include "NavHeightfieldTestSupport.h"
 #include "NavTestGeometry.h"
 
+#include <Base/Compiler.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
 #include <Collision/CollisionTypes.generated.h>
@@ -23,6 +24,8 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
 #include <World/Actor.generated.h>
@@ -133,22 +136,27 @@ struct FieldWorld {
         return placed && placed.Value() ? added.Value() : ObjectHandle{};
     }
 
-    bool AddGround() noexcept {
+    // 윗면이 z = top인 바닥 상자다.
+    ObjectHandle AddSlab(double top) noexcept {
         auto actor = world->SpawnActor<NavFieldActor>();
         if (!actor) {
-            return false;
+            return {};
         }
 
         auto added = world->AddComponent<BoxComponent>(actor.Value());
         if (!added) {
-            return false;
+            return {};
         }
 
-        auto placed = world->With<BoxComponent>(added.Value(), [](BoxComponent& box) noexcept {
+        auto placed = world->With<BoxComponent>(added.Value(), [top](BoxComponent& box) noexcept {
             return box.SetBoxExtent(GroundHalf).IsOk() &&
-                   box.SetRelativeLocation(Vec3d(0.0, 0.0, -GroundHalf.z)).IsOk();
+                   box.SetRelativeLocation(Vec3d(0.0, 0.0, top - GroundHalf.z)).IsOk();
         });
-        return placed && placed.Value();
+        return placed && placed.Value() ? added.Value() : ObjectHandle{};
+    }
+
+    bool AddGround() noexcept {
+        return !AddSlab(0.0).IsNull();
     }
 
     bool AddBounds() noexcept {
@@ -213,6 +221,69 @@ struct FieldWorld {
     bool registered = false;
     UniquePtr<World> world;
 };
+
+#if ROCKS_WITH_EDITOR_DATA
+// 객체의 필드 하나를 편집 명령처럼 쓰고 되돌린다. 마지막 Set 앞의 값을 기억한다.
+class FieldEdit {
+public:
+    FieldEdit(FieldWorld& fixture, ObjectHandle object, const TypeId& type,
+              const char* field) noexcept
+        : fixture_(fixture), object_(object), before_(fixture.world->Objects().ObjectAllocator()) {
+        auto lease = fixture.types.Acquire(type);
+        ready_ = lease &&
+                 ParsePropertyPath(lease.Value(), StringView(field, strlen(field)), path_).IsOk();
+    }
+
+    bool Set(bool value) noexcept {
+        FieldValue written(fixture_.allocator);
+        written.kind = ValueKind::Bool;
+        written.boolean = value;
+        return Write(written);
+    }
+
+    bool Set(Name value) noexcept {
+        FieldValue written(fixture_.allocator);
+        written.kind = ValueKind::Name;
+        written.name = value;
+        return Write(written);
+    }
+
+    bool Undo() noexcept {
+        World& world = *fixture_.world;
+        const Guid fields[] = {path_.View().steps[0].fieldId};
+        DetachedValue* const boxes[] = {&before_};
+        const UndoTarget targets[] = {
+            {object_, Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
+        return ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(targets, 1))
+            .IsOk();
+    }
+
+private:
+    bool Write(const FieldValue& value) noexcept {
+        if (!ready_) {
+            return false;
+        }
+
+        World& world = *fixture_.world;
+        before_.Reset();
+        if (!CaptureUndoValue(world.Objects(), world.Access(), object_,
+                              path_.View().steps[0].fieldId, before_)) {
+            return false;
+        }
+
+        const ObjectHandle targets[] = {object_};
+        auto edited = EditField(world.Objects(), world.Access(), targets, path_.View(), value,
+                                EditChangeKind::Committed, EditOrigin::User);
+        return edited && edited.Value().written == 1;
+    }
+
+    FieldWorld& fixture_;
+    ObjectHandle object_;
+    PropertyPathBuffer path_;
+    DetachedValue before_;
+    bool ready_ = false;
+};
+#endif
 
 // 한 모퉁이([4, 12)² 샘플)만 올린 언덕이다.
 SharedPtr<HeightfieldData> RaisedCorner() noexcept {
@@ -316,6 +387,77 @@ TEST(NavHeightfieldWorld_FillAndMask) {
     CHECK(fixture.MatchesFullBuild());
     CHECK(fixture.Navigation().BuildCount() == 1u);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+TEST(NavHeightfieldWorld_EditAndUndoNotify) {
+    // 편집 명령과 undo로 바꾼 값도 navmesh에 든다(필드를 바로 쓰는 길이라 실행 중 setter를 지나지
+    // 않는다): 컴포넌트의 채우기와 관여, volume의 막기와 area.
+    FieldWorld fixture(DynamicLayer);
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.world->Initialize());
+    REQUIRE(fixture.AddGround());
+    const ObjectHandle roof = fixture.AddSlab(UpperHeight);
+    REQUIRE(!roof.IsNull());
+    auto cave = fixture.world->SpawnActor<NavModifierVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Center, CaveScale)));
+    REQUIRE(cave);
+    auto area = fixture.settings.names.TryIntern(NavAreaDefaultName);
+    REQUIRE(area);
+    REQUIRE(fixture.Edit<NavModifierVolume>(
+        cave.Value(), [&](NavModifierVolume& volume) noexcept { volume.SetArea(area.Value()); }));
+    REQUIRE(fixture.AddBounds());
+    REQUIRE(fixture.world->BeginPlay());
+    const Vec3d away(2000.0, 2000.0, 0.0);
+    const Vec3d upper(0.0, 0.0, UpperHeight);
+    CHECK(fixture.HasNavAt(Center) && fixture.HasNavAt(away) && fixture.HasNavAt(upper));
+
+    // 채우기: 켜면 아래가 없어지고 undo하면 돌아온다.
+    FieldEdit fill(fixture, roof, ObjectTypeIdOf<BoxComponent>(),
+                   "fillCollisionUnderneathForNavigation");
+    REQUIRE(fill.Set(true));
+    REQUIRE(fixture.SettleTiles());
+    CHECK(!fixture.HasNavAt(Center) && !fixture.HasNavAt(away) && fixture.HasNavAt(upper));
+    CHECK(fixture.MatchesFullBuild());
+    REQUIRE(fill.Undo());
+    REQUIRE(fixture.SettleTiles());
+    CHECK(fixture.HasNavAt(Center) && fixture.HasNavAt(away));
+
+    // 막기: 채운 뒤 volume 자리만 남는다.
+    REQUIRE(fill.Set(true));
+    FieldEdit mask(fixture, cave.Value(), ObjectTypeIdOf<NavModifierVolume>(),
+                   "maskFillCollisionUnderneath");
+    REQUIRE(mask.Set(true));
+    REQUIRE(fixture.SettleTiles());
+    CHECK(fixture.HasNavAt(Center) && !fixture.HasNavAt(away));
+    CHECK(fixture.MatchesFullBuild());
+    REQUIRE(mask.Undo());
+    REQUIRE(fixture.SettleTiles());
+    CHECK(!fixture.HasNavAt(Center));
+
+    // 관여: 끄면 위 층이 빠지고 그 아래 채우기도 없어진다.
+    FieldEdit relevant(fixture, roof, ObjectTypeIdOf<BoxComponent>(), "canEverAffectNavigation");
+    REQUIRE(relevant.Set(false));
+    REQUIRE(fixture.SettleTiles());
+    CHECK(fixture.HasNavAt(Center) && !fixture.HasNavAt(upper));
+    REQUIRE(relevant.Undo());
+    REQUIRE(fixture.SettleTiles());
+    CHECK(!fixture.HasNavAt(Center) && fixture.HasNavAt(upper));
+
+    // area: 비우면(Null) volume 자리에 구멍이 난다.
+    REQUIRE(fill.Set(false));
+    REQUIRE(fixture.SettleTiles());
+    REQUIRE(fixture.HasNavAt(Center));
+    FieldEdit painted(fixture, cave.Value(), ObjectTypeIdOf<NavModifierVolume>(), "area");
+    REQUIRE(painted.Set(Name{}));
+    REQUIRE(fixture.SettleTiles());
+    CHECK(!fixture.HasNavAt(Center) && fixture.HasNavAt(away));
+    REQUIRE(painted.Undo());
+    REQUIRE(fixture.SettleTiles());
+    CHECK(fixture.HasNavAt(Center));
+    CHECK(fixture.MatchesFullBuild());
+    CHECK(fixture.Navigation().BuildCount() == 1u);
+}
+#endif
 
 TEST(NavHeightfieldWorld_ModifiersOnlyFreezes) {
     // DynamicModifiersOnly는 heightfield를 고정한다. 샘플을 바꿔도 그대로이고, 막는 volume을 놓아

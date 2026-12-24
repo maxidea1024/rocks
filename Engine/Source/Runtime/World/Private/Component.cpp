@@ -66,6 +66,10 @@ void Component::DeferEditEffect(EditEffect effect) noexcept {
     }
 }
 
+void Component::OnNavigationValueAssigned() noexcept {
+    DeferEditEffect(EditEffect::Navigation);
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 Result<void> Component::BeforeEdit(const EditChange&) noexcept {
     if (state_ == ComponentState::PendingDestroy) {

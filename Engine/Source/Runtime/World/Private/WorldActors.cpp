@@ -1327,6 +1327,12 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
     if (actor && (bits & EditEffectBit(EditEffect::ActorCollision)) != 0) {
         ApplyActorCollision(object);
     }
+
+    // 값을 모두 고친 뒤의 모습으로 알리도록 마지막에 한다.
+    if ((bits & EditEffectBit(EditEffect::Navigation)) != 0) {
+        auto notify = [](auto& value) noexcept { value.OnNavigationValuesEdited(); };
+        (void)(actor ? With<Actor>(object, notify) : With<Component>(object, notify));
+    }
 }
 
 bool World::IsActorHiddenInGame(ObjectHandle actor) const noexcept {

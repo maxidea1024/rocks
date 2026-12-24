@@ -61,6 +61,15 @@ inline SharedPtr<HeightfieldData> MakeHills() noexcept {
         [](uint32 x, uint32 y) noexcept { return x >= 28 && x < 36 && y >= 28 && y < 36; });
 }
 
+// 여덟 칸마다 300 cm를 오르내리는 계단이다. 비탈 칸은 걸을 수 없는 경사다.
+inline SharedPtr<HeightfieldData> MakeSteps() noexcept {
+    return MakeSamples(
+        [](uint32 x, uint32 y) noexcept {
+            return ((x / 8) % 2 != 0 ? 300.0 : 0.0) + static_cast<double>(y % 5) * 6.0;
+        },
+        [](uint32, uint32) noexcept { return false; });
+}
+
 // 높이가 모두 height(cm)인 구멍 없는 판이다.
 inline SharedPtr<HeightfieldData> MakeFlat(double height = 0.0) noexcept {
     return MakeSamples([height](uint32, uint32) noexcept { return height; },

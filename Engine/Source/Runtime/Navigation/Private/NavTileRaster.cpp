@@ -317,15 +317,15 @@ ErrorCode SliceHeightfield(const NavHeightfield& field, const Vec3d& origin, con
             }
 
             // 대각선은 (x, y)–(x + 1, y + 1)이다. Recast 좌표는 손잡이가 바뀌므로 윗면이 이
-            // 차례다(1.3절). 거울이면 다시 뒤집는다.
+            // 차례다(1.3절). 거울이면 감김만 뒤집는다 — 두 삼각형의 차례와 첫 꼭짓점은
+            // 삼각형으로 펴는 길(AppendBodyElementTriangles)과 같아야 겹친 span의 결과도 같다.
             const int p0 = static_cast<int>((y - range.minY) * columns + (x - range.minX));
-            const int right = p0 + 1;
-            const int below = p0 + static_cast<int>(columns);
-            const int p1 = mirrored ? below : right;
-            const int p2 = mirrored ? right : below;
-            const int p3 = below + 1;
-            const int corners[CellIndices] = {p0, p3, p1, p0, p2, p3};
-            for (const int corner : corners) {
+            const int p1 = p0 + 1;
+            const int p2 = p0 + static_cast<int>(columns);
+            const int p3 = p2 + 1;
+            const int upright[CellIndices] = {p0, p3, p1, p0, p2, p3};
+            const int flipped[CellIndices] = {p0, p1, p3, p0, p3, p2};
+            for (const int corner : mirrored ? flipped : upright) {
                 (void)triangles.TryPushBack(corner);
             }
         }
