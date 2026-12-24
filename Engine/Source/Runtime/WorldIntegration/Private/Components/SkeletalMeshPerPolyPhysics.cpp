@@ -56,9 +56,11 @@ Result<void> SkeletalMeshComponent::CreatePerPolyState() noexcept {
     }
 
     // 원천이 없으면 physics asset으로 바꾸지 않고 body 없이 둔다(no silent fallback — UE는 형상
-    // 없는 body를 만든다, 9.8절 차이). 쿠킹한 빈 메시는 이유가 없다(None) — 알리지 않는다.
+    // 없는 body를 만든다, 9.8절 차이). 쿠킹한 빈 메시는 본도 이유도 없다 — 알리지 않는다.
     if (!mesh->perPolyCollision) {
-        if (mesh->perPolyDeferral != TriangleMeshDeferral::None && !perPolyUnavailableReported_) {
+        const bool empty = mesh->bones.RawBoneCount() == 0 &&
+                           mesh->perPolyDeferral == TriangleMeshDeferral::None;
+        if (!empty && !perPolyUnavailableReported_) {
             perPolyUnavailableReported_ = true;
             LogContextScope context("World", GetWorld().Name());
             Log::Warning(LogSkeletalPerPolyPhysics,
