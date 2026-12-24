@@ -371,7 +371,7 @@ public:
 
 private:
     // 빌려준 상태나 순회 안이라는 표지다. 있는 동안 고치는 함수는 Busy다.
-    class ReadScope {
+    class ROCKS_SMARTOBJECTS_API ReadScope {
     public:
         explicit ReadScope(const SmartObjectSubsystem& owner) noexcept;
         ~ReadScope() noexcept;
