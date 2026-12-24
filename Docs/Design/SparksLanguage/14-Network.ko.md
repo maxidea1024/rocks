@@ -68,11 +68,13 @@ class Weapon : ScriptableComponent {
 
 1. 수신 frame 하나의 모든 객체·필드 값을 쓴다. 조종 객체의 예측 필드만 예외다. 보정 대기에 넣어 두고 `NetReconcile` 단계에서 맞춘다(§14.6). 새로 생긴 객체는 값을 쓴 뒤 spawn을 끝내므로 Awake·Enable이 이때 실행된다. 이 frame을 §5.3의 "엔진이 적용하는 batch 하나"로 본다. 그래서 handler가 도는 때에는 같은 frame에 실린 다른 객체의 값도 이미 들어가 있다.
 2. 필드마다 엔진의 필드 통지를 낸다: 반영 hook → 변경 통지 → C++ `OnReplicated`. Sparks의 `Changed`는 이 가운데 변경 통지를 받는다. Sparks에는 `OnReplicated`에 해당하는 표기를 따로 두지 않는다. `on X.Changed`가 그 일을 한다.
-3. `Changed`를 전달한 뒤 같은 frame에 붙어 온 RPC 본문을 실행한다.
+3. `Changed`를 전달한 뒤 같은 frame에 붙어 온 RPC 본문을 실행한다. 받을 때가 아닌 객체의 RPC는 대기열에서 기다린다(§14.4).
+
+통지의 문맥은 `NetApplyContext`(GN 6.21절)다. 실행부는 여기서 종류, 원소별 변경, 이전 값을 읽는다. 이전 값(`previous`)은 null일 수 있다(복사할 수 없는 타입, 메모리가 없을 때). Sparks의 `Changed`는 이전 값을 주지 않으므로 영향이 없다. 표준 복제 타입의 `ItemAdded`·`ItemChanged`·`ItemRemoved`(§14.5)는 발행 큐에 넣을 때 원소를 복사한다. handler가 도는 때에는 자리가 바뀌었을 수 있다. 원소별 변경을 알 수 없으면(`wholeChanged`) `Changed`만 낸다.
 
 - 2와 3은 **네트워크 수신** 스크립트 단계다(§5.4 표의 0번). 그래서 RPC 본문은 자기보다 먼저 적용된 값과 그 `Changed`의 결과를 본다. 예측 필드만은 보정 전 값이다.
-- 생성과 함께 온 RPC의 본문은 `on Start`보다 먼저 실행될 수 있다. RPC 본문이 기대는 준비는 `on Awake`·`on Enable`에 둔다.
-- **활성화 전 적용**(초기 복제·late join)은 `Changed`를 발행하지 않는다(§5.3). 초기 상태는 `on Enable`에서 반영한다. 생성과 함께 온 첫 적용은 엔진이 변경 통지를 내지 않고 C++ `OnReplicated`만 부른다. 레벨에 배치된 객체가 BeginPlay 전에 받은 값은 변경 통지가 오지만, 통지 문맥의 `beforeBeginPlay`가 참이면 실행부가 `Changed`로 바꾸지 않는다(GN 7.11절).
+- 생성과 함께 온 RPC의 본문은 켜진 객체면 `on Start`를 부른 뒤에 실행된다(GN 6.19절). `on Start`가 `await`로 기다리는 중일 수는 있다. 꺼진 객체는 `on Start`보다 먼저 실행된다(§14.4). 그래서 RPC 본문이 기대는 준비는 `on Awake`에 둔다.
+- **활성화 전 적용**(초기 복제·late join)은 `Changed`를 발행하지 않는다(§5.3). 초기 상태는 `on Enable`에서 반영한다. 생성과 함께 온 첫 적용은 엔진이 변경 통지를 내지 않고 C++ `OnReplicated`만 부른다. 변경 통지가 왔을 때 `Changed`로 바꿀지는 그 instance의 `on Enable`이 끝났는지로 정한다(GN 6.19절). `beforeBeginPlay`나 `Initial`이라는 까닭만으로 버리지 않는다. `on Enable`과 `on Start` 사이에 온 값을 버리면 `on Enable`이 옛 값으로 맞춘 화면이 그대로 남는다. `on Awake`·`on Enable`이 받은 첫 값을 덮으면 엔진이 받은 값으로 되돌리고 통지한다. 이것도 `on Enable` 뒤이므로 `Changed`가 간다.
 - 미해결 객체 참조(대상이 아직 없음)는 null이다. 대상이 생겨 값이 채워지면 필드가 바뀐 것이므로 `Changed`가 간다. 그래서 필드 자체가 `?` 없는 객체 타입이면(`@edit @net var X: Door`) S1002다. 객체 원소 컨테이너는 `Array<Actor>`로 쓴다. 미해결 원소는 파괴된 원소와 같이 번호 읽기가 null이고 순회가 건너뛴다(§4.3). `InputAction`은 저장 가능 값이라 이 규칙의 객체가 아니다. RPC 인자의 `?` 없는 객체가 받는 쪽에 없으면 그 호출을 버리고 위치별로 보고한다(§5.4의 재검증과 같다).
 
 ### 14.4 RPC(full)
@@ -104,7 +106,7 @@ class Weapon : ScriptableComponent {
 - RPC 호출은 부른 본문에 그 함수의 효과를 더하지 않는다(§3.15). 바로 부르면 `on Tick` 안에서 금지된 생성 등이 이 길로 실행된다.
 - 원격일 때도 단독일 때도 "RPC를 부른 다음 문장은 본문보다 먼저 실행된다"가 성립한다. 단독 실행에서만 맞는 순서가 생기지 않는다. 다만 RPC끼리 주고받는 연쇄는 단독 실행에서 한 단계 안에 이어지므로 깊이 상한에 닿을 수 있다.
 
-**실행할 때의 수신 객체.** 원격이든 자기 기기든 본문을 실행하기 직전에 수신 instance를 다시 본다. 이미 끝난 instance(파괴됨, spawn이 실패해 되돌려짐, 격리됨)면 버리고 위치별로 보고한다. 비활성 instance에서는 실행한다. RPC는 이벤트 연결이 아니라 함수 호출이고, 신뢰 RPC가 비활성인 동안 조용히 사라지면 안 되기 때문이다. `on Disable`·`on Destroy`에서는 `emit`처럼 RPC도 부를 수 없다(S0602 — 자기 기기에서 실행할 instance가 곧 없어진다). 파괴와 함께 보낼 RPC는 `RequestDestroy()`를 부르기 전에 부른다. 이때 신뢰 RPC는 파괴보다 먼저 간다(GN 8.3절).
+**실행할 때의 수신 객체.** 원격이든 자기 기기든 본문을 실행하기 직전에 수신 instance를 다시 본다. 이미 끝난 instance(파괴됨, spawn이 실패해 되돌려짐, 격리됨)면 버리고 위치별로 보고한다. 비활성 instance에서는 실행한다. RPC는 이벤트 연결이 아니라 함수 호출이고, 신뢰 RPC가 비활성인 동안 조용히 사라지면 안 되기 때문이다. 아직 시작하지 않은 비활성 instance는 첫 시작 처리가 지난 뒤에 실행한다. 켜질 때까지 기다리면 RPC가 끝없이 쌓이므로 `on Start`보다 먼저다. 켜진 instance는 시작할 때까지 기다린다(GN 6.19절 "RPC의 대기"). `on Disable`·`on Destroy`에서는 `emit`처럼 RPC도 부를 수 없다(S0602 — 자기 기기에서 실행할 instance가 곧 없어진다). 파괴와 함께 보낼 RPC는 `RequestDestroy()`를 부르기 전에 부른다. 이때 신뢰 RPC는 파괴보다 먼저 간다(GN 8.3절).
 
 **문맥 이름.** 서버 RPC 본문에만 있다. `Validate:` 함수에는 없다.
 
@@ -208,7 +210,7 @@ class Dash : ScriptableComponent, NetSteppable {
 - 뺀 본문만 참조하던 함수·상수·에셋 리터럴은 도달 불가로 함께 지운다. 클라이언트 패키지에 서버만 쓰는 에셋이 하드 의존으로 딸려 가지 않는다. 함수는 번호와 시그니처를 남기고 본문만 뺀다(함수 표의 번호와 interface hash가 대상마다 같게).
 - **도달 불가 판정:** 뿌리는 handler, 진입 본문(§3.15), attribute가 있는 함수(`@pure`·`@worker`·`@deterministic`만 있으면 뿌리가 아니다), 아무 데서도 부르지 않는 함수, 본문 밖(필드 초기값·const)에서 부르는 함수(지금은 상수식이라 없다)다. 에셋이나 엔진이 이름으로 부르는 `@pure fn`(UI binding 변환 함수, StateTree 조건 — §6.2·§10)은 아직 없다. 그 연결을 만드는 단계가 그런 함수를 뿌리에 더한다. 호출은 재정의와 interface 구현 모두로 간다. 빼기 전에는 뿌리에서 닿고 뺀 뒤에는 닿지 않는 함수의 본문을 뺀다. 원래부터 닿지 않던 함수(서로만 부르는 묶음)는 건드리지 않고, 그 함수가 부르는 것도 남긴다.
 - **권한 이벤트의 handler:** `@authorityOnly` 이벤트와 schema `publisher: "server"` 이벤트의 handler는 발행자가 복제 클래스일 때만 뺀다. 발행자의 정적 타입이 복제 클래스이거나, 발행자가 자기 묶음(`this`, component의 `Owner`)이고 handler를 담은 클래스가 복제 클래스인 경우다. 그 밖의 발행자는 클라이언트의 로컬 객체일 수 있어(권한이 참이라 발행한다) 남긴다.
-- **권한 구역의 범위:** `@net` 필드나 `@rpc` 함수가 있는 Sparks 클래스 사슬에서만 뺀다(엔진 기반 클래스의 복제 여부는 binding schema에 실리는 EI7b부터 함께 본다. 그때까지는 빼지 않는 쪽이다). `HasAuthority`는 루트 Actor 묶음 단위로 정해진다(GN 6.14절, NWD57): 클라이언트에서는 복제로 받은 것이 아니고 Actor와 그 component·소유 객체 어디에도 복제 클래스가 없는 묶음만 참이다. 그런 묶음의 구역은 클라이언트에서도 돌아야 하므로 복제 클래스가 아닌 곳은 빼지 않는다. 복제 클래스의 instance는 클라이언트에서 언제나 거짓이므로(복제를 끊고 남긴 객체, 클라이언트가 직접 만든 것, 로컬 Actor에 붙인 component도) 빼도 동작이 같다. component가 물은 `Owner.HasAuthority`도 자기와 같은 답이다. 조건식은 권한 시험까지만 남긴다. `&&`에서 권한 시험 뒤의 항은 함께 뺀다(`HasAuthority && Roll < DropRate()`의 판정식이 실리지 않게). 뺀 항도 뺀 자리다: 권한 시험이 참이라 그 항을 평가하게 되면 아래의 fault다. 조기 반환 관용구(§3.15) 뒤의 나머지 블록도 같은 구역이다.
+- **권한 구역의 범위:** `@net` 필드나 `@rpc` 함수가 있는 Sparks 클래스 사슬에서만 뺀다(엔진 기반 클래스의 복제 여부는 binding schema에 실리는 EI7b부터 함께 본다. 그때까지는 빼지 않는 쪽이다). `Actor`와 `Component` 자신의 복제 필드는 세지 않는다. 세면 모든 Actor가 복제 클래스가 된다(GN 6.22절). `Pawn`처럼 그 아래의 엔진 클래스는 센다. `HasAuthority`는 루트 Actor 묶음 단위로 정해진다(GN 6.14절, NWD57): 클라이언트에서는 복제로 받은 것이 아니고 Actor와 그 component·소유 객체 어디에도 복제 클래스가 없는 묶음만 참이다. 그런 묶음의 구역은 클라이언트에서도 돌아야 하므로 복제 클래스가 아닌 곳은 빼지 않는다. 복제 클래스의 instance는 클라이언트에서 언제나 거짓이므로(복제를 끊고 남긴 객체, 클라이언트가 직접 만든 것, 로컬 Actor에 붙인 component도) 빼도 동작이 같다. component가 물은 `Owner.HasAuthority`도 자기와 같은 답이다. 조건식은 권한 시험까지만 남긴다. `&&`에서 권한 시험 뒤의 항은 함께 뺀다(`HasAuthority && Roll < DropRate()`의 판정식이 실리지 않게). 뺀 항도 뺀 자리다: 권한 시험이 참이라 그 항을 평가하게 되면 아래의 fault다. 조기 반환 관용구(§3.15) 뒤의 나머지 블록도 같은 구역이다.
 - **뺀 자리에 도달하면** fault `StrippedCode`(`FAULT 5`)다(SD89). 위 규칙에서는 도달할 수 없으므로 엔진 구현의 오류를 드러내는 안전망이다. 지나가면 뺀 구역의 `return`·대입이 정하던 흐름과 값이 조용히 달라진다. 복제되지 않는 Actor에 복제 component를 붙인 경우도 여기에 오지 않으며, 엔진이 개발 빌드에서 따로 경고한다(`net.repl.local_replicated_class`).
 - **맞지 않는 실행 파일:** 서버 코드를 뺀 프로그램을 서버 코드가 있는 실행 파일(Game·Editor·Server)에서, 클라이언트 코드를 뺀 프로그램을 클라이언트 코드가 있는 실행 파일에서 시작하면 게임 session이 거부한다(`Unsupported`). 빼지 않은 프로그램은 어디서나 돈다. 쿠킹(`asset-cook --sparks-program`)은 실행하지 않으므로 뺀 프로그램도 받는다. 뺀 값이 다른 목록으로 reload하는 것도 거부한다.
 - AOT(§12.5)도 같은 typed IR에서 생성하므로 같은 규칙이다.

@@ -2,6 +2,7 @@
 
 #include "ScriptLevelPackageScene.h"
 
+#include <Core/Text/NamePool.h>
 #include <LevelAssets/LevelAssetsModule.h>
 
 // Sparks 레벨 Tryout 시험들의 공용 장면이다: 편집과 다른 TypeRegistry, Sparks host에 묶인 World.
@@ -25,13 +26,15 @@ struct TryoutTypes {
 struct BoundWorld {
     BoundWorld(Allocator& allocator, TypeRegistry& types, ScriptProgramHost& scripts,
                WorldKind kind, uint64 salt) noexcept
-        : host(scripts) {
+        : host(scripts), names(allocator) {
         subsystems[0] = ScriptWorldSubsystem::Type();
         WorldDesc desc;
         desc.name = kind == WorldKind::Tryout ? "SparksTryout" : "SparksEdit";
         desc.kind = kind;
         desc.context = {0x53505452ull, salt};
         desc.timeStep = SceneTimeStep;
+        // 스트리밍 레벨의 셀 이름이 쓴다(Engine의 이름 pool 자리).
+        desc.objects.names = &names;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
         desc.outerSubsystems = {&FindScripts, &host};
         auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
@@ -59,6 +62,7 @@ struct BoundWorld {
     BoundWorld& operator=(const BoundWorld&) = delete;
 
     ScriptProgramHost& host;
+    NamePool names;
     WorldSubsystemType subsystems[1];
     UniquePtr<World> world;
     bool ready = false;

@@ -199,6 +199,7 @@ TEST(ScriptTeleport_FailedCellKeepsActorInPlace) {
     CHECK(test.Int(OutcomeId) == CodePending);
     CHECK(test.Number(HalfwayId) == 0.5);
 
+    scene.control.cells[2].ready = true;
     scene.control.cells[2].error = ErrorCode::CorruptData;
     REQUIRE(scene.Frames(SettleFrames));
     CHECK(test.Int(OutcomeId) == CodeLoadFailed);

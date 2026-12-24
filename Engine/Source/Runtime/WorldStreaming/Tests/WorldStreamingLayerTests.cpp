@@ -288,6 +288,7 @@ TEST(WorldStreaming_ReadinessCountsCells) {
     CHECK(loading.Value().IsWaiting());
 
     scene.control.cells[1].ready = true;
+    scene.control.cells[2].ready = true;
     scene.control.cells[2].error = ErrorCode::CorruptData;
     REQUIRE(scene.Frames(2));
     auto settled = scene.streaming->QueryStreaming(sources);
