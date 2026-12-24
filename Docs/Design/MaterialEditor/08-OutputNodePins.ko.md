@@ -44,4 +44,4 @@
 
 - GraphView: 숨은 핀(연결 있음·없음), 숨은 핀의 선과 경고 없음, 상대 핀 메뉴의 이름, 끄는 중에 숨은 시작 핀, 흐린 핀의 색·값 상자·선·미리보기 선, 이름 바꾸기, 툴팁, 상태가 같으면 다시 채우지 않음, 상태가 바뀌면 전부 다시 채움.
 - EditorMaterial: 새 머티리얼의 핀 목록, Surface를 잇고 끊기, Use Material Attributes, Blend Mode, 영역, Customized UV 개수, Shading Model 노드, 묶기·풀기 노드의 핀 키가 모두 대응함.
-- self-test: 창의 결과 노드가 규칙이 정한 핀만 보이는지, Surface Slab을 잇거나 Use Material Attributes를 켜면 바뀌고 undo 하나로 돌아오는지 본다(`SelfCheckOutputPins`). 결과 노드 캡처(`MaterialEditor`)를 직접 본다.
+- self-test: 창의 결과 노드가 규칙이 정한 핀만 보이는지, Surface Slab을 잇거나 Use Material Attributes를 켜면 바뀌고 undo 하나로 돌아오는지 본다(`SelfCheckOutputPins`). Surface가 이어진 머티리얼이면 먼저 끊어 새 머티리얼과 같은 핀을 만들고 `MaterialOutputPins`로 캡처한 뒤 되돌린다. 이 검사는 `/Game` 사본 창에서 돈다(엔진 머티리얼은 읽기 전용). 결과 노드 캡처(`MaterialEditor`·`MaterialOutputPins`)를 직접 본다.

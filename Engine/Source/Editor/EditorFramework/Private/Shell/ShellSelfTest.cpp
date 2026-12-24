@@ -2340,8 +2340,19 @@ AssetId CheckMaterialCopy(Allocator& allocator, ui::UiWindowSet& windows, ShellA
     expect(DrawShellFrames(windows), "the material window draws after the asset field menu");
     CheckMaterialGraphEdit(*window, *content, assets, assetEditors, extensions.Graphs(), copy,
                            expect);
-    // 내용 안 동작(Home·연결선 모양·툴바 Auto Arrange)은 편집기 모듈의 검사가 본다(ME1c2 세부 9).
-    expect(extensions.RunAssetEditorSelfCheck(type, *content, {}),
+    // 내용 안 동작(Home·연결선 모양·툴바 Auto Arrange·결과 노드 핀·노드 속성)은 편집기 모듈의
+    // 검사가 본다(ME1c2 세부 9). 핀과 속성 검사는 프레임을 그리고 화면을 남긴다.
+    const auto captureWindow = [&allocator, &windows, window](StringView fileName) noexcept {
+        ShellImage shown(allocator);
+        return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, shown) &&
+               WriteShellCapture(allocator, shown, fileName);
+    };
+    expect(extensions.RunAssetEditorSelfCheck(
+               type, *content,
+               {.scratchProject = true,
+                .capture = PanelSelfCheckCapture::CreateLambda(captureWindow),
+                .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
+                    [&windows]() noexcept { return DrawShellFrames(windows); })}),
            "the material editor checks its window content");
     expect(DrawShellFrames(windows), "the material window draws after its content check");
 

@@ -36,7 +36,7 @@ constexpr StringView MaterialDetailsSelfCheckField = "properties.constant.r";
 constexpr float MaterialDetailsSelfCheckValue = 0.75f;
 // 끌기로 지나가는 값이다.
 constexpr float MaterialDetailsSelfCheckDragged = 0.25f;
-constexpr StringView MaterialDetailsSelfCheckCapture = "MaterialNodeDetails";
+constexpr StringView MaterialDetailsSelfCheckCapture = "MaterialNodeDetails.ppm";
 
 } // namespace
 

@@ -24,6 +24,7 @@ namespace {
 
 constexpr StringView MaterialPinsSelfCheckSlab = "Surface Slab";
 constexpr StringView MaterialPinsSelfCheckAttributes = "traits.useMaterialAttributes";
+constexpr StringView MaterialPinsSelfCheckCapture = "MaterialOutputPins.ppm";
 
 } // namespace
 
@@ -80,11 +81,27 @@ bool MaterialEditorWindow::SelfCheckOutputPins(const PanelSelfCheckContext& cont
     expect(context.drawFrames.Execute() && ResultPinsFollowRules(result),
            "the result node shows only the pins its settings use");
 
-    // Surface를 이으면 재질 핀이 사라지고 undo 하나로 돌아온다.
     const auto shows = [this](MaterialOutputPin pin) noexcept { return pins_->Look(pin).visible; };
+    const GraphPinRef surface[] = {
+        {result, pins_->OutputKey(MaterialOutputPin::Surface), nodegraph::PinDirection::Input}};
+    // Surface가 이어진 채 열렸으면(엔진 기본 머티리얼) 끊어 새 머티리얼과 같은 핀으로 만든다. 그
+    // 모양을 캡처하고, 끝에서 되돌린다.
+    const bool unwired = shows(MaterialOutputPin::Surface) && !shows(MaterialOutputPin::BaseColor);
+    if (unwired) {
+        expect(canvas_->BreakPinLinks(surface[0]) && context.drawFrames.Execute() &&
+                   shows(MaterialOutputPin::BaseColor) && ResultPinsFollowRules(result),
+               "breaking the Surface link shows the material pins on the result node");
+        if (context.capture.IsBound()) {
+            const GraphViewTransform view = canvas_->View();
+            expect(canvas_->FitAll() && context.drawFrames.Execute() &&
+                       context.capture.Execute(MaterialPinsSelfCheckCapture),
+                   "the result node pins can be captured");
+            canvas_->SetView(view);
+        }
+    }
+
+    // Surface를 이으면 재질 핀이 사라지고 undo 하나로 돌아온다.
     if (shows(MaterialOutputPin::Surface) && shows(MaterialOutputPin::BaseColor)) {
-        const GraphPinRef surface[] = {
-            {result, pins_->OutputKey(MaterialOutputPin::Surface), nodegraph::PinDirection::Input}};
         if (expect(AddNodeFromMenu(surface, MaterialPinsSelfCheckSlab),
                    "a Surface Slab node can be wired to the result node")) {
             expect(context.drawFrames.Execute() && !shows(MaterialOutputPin::BaseColor) &&
@@ -127,6 +144,12 @@ bool MaterialEditorWindow::SelfCheckOutputPins(const PanelSelfCheckContext& cont
                        shows(MaterialOutputPin::BaseColor) && ResultPinsFollowRules(result),
                    "one undo brings the material pins back");
         }
+    }
+
+    if (unwired) {
+        expect(canvas_->UndoEdit() && context.drawFrames.Execute() &&
+                   !shows(MaterialOutputPin::BaseColor) && ResultPinsFollowRules(result),
+               "one undo wires the Surface again");
     }
 
     return passed;
