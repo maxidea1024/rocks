@@ -18,6 +18,7 @@
 namespace rocks::ui {
 
 class CommandList;
+class MenuAnchor;
 class Overlay;
 class TextLabel;
 class TextShaper;
@@ -117,6 +118,8 @@ public:
     using FocusHandler = Delegate<bool()>;
     // 클릭의 답을 받는 처리기다.
     using PickHandler = Delegate<void(const EditorPreviewPick&)>;
+    // 문맥 메뉴를 만드는 함수다. 받은 anchor를 메뉴의 root와 owner로 쓴다.
+    using ContextMenuFactory = Delegate<Result<SharedPtr<ui::Element>>(ui::MenuAnchor&)>;
     // 처음 카메라 방향(도)이다(UE USceneThumbnailInfo 기본 — 48.4절 4).
     static constexpr double InitialPitch = -11.25;
     static constexpr double InitialYaw = -157.5;
@@ -157,6 +160,24 @@ public:
     bool IsPickPending() const noexcept {
         return pickState_ != PickState::None;
     }
+
+    // 클릭한 자리에 문맥 메뉴를 연다. 열려 있으면 닫고 다시 연다. makeMenu는 이 호출 안에서만
+    // 부른다. 메뉴가 부르는 대상이 부서지기 전에 CloseContextMenu로 닫는다.
+    //
+    // 고르기의 답은 클릭 몇 프레임 뒤에 오므로, 그 사이 새 누름이 시작됐으면 열지 않는다(카메라
+    // 끌기를 끊지 않는다). 오류: Initialize 전이거나 화면에 없음 NotReady, 누르는 중 Busy,
+    // makeMenu의 오류.
+    //
+    // 사용 예(고르기 처리기 안에서):
+    //   auto opened = viewport->OpenContextMenu(
+    //       pick.click, EditorPreviewViewport::ContextMenuFactory::CreateLambda(
+    //                       [this](ui::MenuAnchor& root) noexcept { return MakeMenu(root); }));
+    Result<void> OpenContextMenu(const EditorViewportClick& click,
+                                 const ContextMenuFactory& makeMenu) noexcept;
+    // 문맥 메뉴를 닫는다(닫혀 있으면 아무것도 하지 않는다).
+    void CloseContextMenu() noexcept;
+    // 열린 문맥 메뉴의 내용이다(닫혀 있으면 null — 시험·self-test).
+    ui::Element* ContextMenu() const noexcept;
 
     // 다음에 경계를 알게 되는 장면 프레임에 바닥과 카메라를 맞춘다.
     void RequestFrame() noexcept;
@@ -265,6 +286,8 @@ private:
     SharedPtr<EditorViewportView> view_{};
     SharedPtr<ui::Overlay> toolBarHost_{};
     SharedPtr<ui::TextLabel> hint_{};
+    // 그림의 왼쪽 위에 놓인 크기 없는 anchor다.
+    SharedPtr<ui::MenuAnchor> contextMenu_{};
     SharedPtr<ui::CommandList> commands_{};
     EditorViewportToolbarTarget toolbarTarget_{};
     EditorPreviewViewportContext toolbarContext_{};

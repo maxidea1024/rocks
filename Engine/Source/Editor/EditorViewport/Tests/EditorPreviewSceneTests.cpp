@@ -680,6 +680,50 @@ TEST(EditorPreviewViewport_ToolSeesKeys) {
     viewport.SetTool(nullptr);
 }
 
+// 문맥 메뉴는 클릭한 자리에 열리고, 새 누름이 시작됐으면 열리지 않는다. 다시 열면 앞 메뉴를 닫는다.
+TEST(EditorPreviewViewport_ContextMenuOpensAtClick) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    viewport.SetScene(bench.scene.Get());
+    REQUIRE(bench.Frame());
+    uint32 made = 0;
+    const auto makeMenu = EditorPreviewViewport::ContextMenuFactory::CreateLambda(
+        [&](ui::MenuAnchor&) noexcept -> Result<SharedPtr<ui::Element>> {
+            ++made;
+            auto content =
+                SharedPtr<ui::Overlay>::TryMake(bench.host.allocator, bench.host.allocator);
+            return content ? Result<SharedPtr<ui::Element>>::Success(content.Value())
+                           : Result<SharedPtr<ui::Element>>::Failure(content.Error());
+        });
+    const Vec2 inside{30.0f, 20.0f};
+    editor::EditorViewportClick click;
+    click.pointer.pixel = Vec2d(inside.x, inside.y);
+    click.button = editor::EditorViewportButton::Right;
+    REQUIRE(viewport.OpenContextMenu(click, makeMenu));
+    REQUIRE(bench.Frame());
+    CHECK(made == 1u);
+    ui::Element* const first = viewport.ContextMenu();
+    REQUIRE(first != nullptr);
+    // 시험 화면은 물리 픽셀과 논리 좌표가 같다.
+    const Vec2 view = viewport.View().GetGeometry().render.Apply({});
+    const Vec2 at = first->GetGeometry().render.Apply({});
+    CHECK(math::Abs(at.x - view.x - inside.x) < 1.0f && math::Abs(at.y - view.y - inside.y) < 1.0f);
+    REQUIRE(viewport.OpenContextMenu(click, makeMenu));
+    CHECK(made == 2u && viewport.ContextMenu() != nullptr);
+    viewport.CloseContextMenu();
+    CHECK(viewport.ContextMenu() == nullptr);
+    viewport.CloseContextMenu();
+
+    // 누르는 동안에는 열지 않는다.
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter, input::MouseButton::Right));
+    CHECK(viewport.OpenContextMenu(click, makeMenu).Error() == ErrorCode::Busy);
+    CHECK(made == 2u && viewport.ContextMenu() == nullptr);
+    CHECK(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter, input::MouseButton::Right));
+    REQUIRE(viewport.OpenContextMenu(click, makeMenu));
+    CHECK(viewport.ContextMenu() != nullptr);
+}
+
 // 클릭은 답이 올 때까지 프레임마다 다시 그리며 기다린다. 받아들여지지 않은 프레임의 요청은 다시
 // 싣고, 새 클릭이 앞 클릭을 대신한다. 거부·잃음·장면 바꿈은 처리기를 부르지 않는다.
 TEST(EditorPreviewViewport_PicksLastClick) {

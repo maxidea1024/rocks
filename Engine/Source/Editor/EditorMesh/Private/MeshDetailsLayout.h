@@ -270,6 +270,15 @@ public:
 
     // ---- 읽기(행·시험) ----
 
+    // 마지막 짓기에서 받은 행 재료다(짓기 전에는 빈 값). 다음 짓기까지 유효하다.
+    const InspectorRowUi& RowUi() const noexcept {
+        return rowUi_;
+    }
+
+    // asset 대표 객체의 에셋 이름(논리 경로 끝)을 out에 쓴다. 오류: 세부를 짓기 전 NotReady, 열린
+    // 패키지의 객체가 아님 NotFound, 할당의 오류.
+    Result<void> AssetNameOf(ObjectHandle asset, String& out) const noexcept;
+
     // 섹션 슬롯을 모르는 값이다(원본을 읽지 못한 LOD의 이름 대응 섹션).
     static constexpr uint32 UnknownSlot = NumericLimits<uint32>::Max();
     // 천에 묶이지 않은 섹션의 천 번호다.
@@ -751,8 +760,6 @@ private:
     bool Edit(Span<const StringView> fields, StringView title, const MeshVisitor& apply) noexcept;
     // 종류별 UE 제목이다.
     StringView Title(StringView skeletal, StringView staticMesh) const noexcept;
-    // asset 대표 객체의 에셋 이름(논리 경로 끝)을 out에 쓴다.
-    Result<void> AssetNameOf(ObjectHandle asset, String& out) const noexcept;
     void AnswerClose(ui::AppReturnType answer) noexcept;
     // 슬롯 하나의 JSON 객체를 쓴다.
     Result<void> WriteSlotJson(JsonWriter& writer, const MeshMaterialSlot& slot) noexcept;

@@ -29,13 +29,15 @@ class EditorPreviewViewport;
 class ShellSceneRendering;
 struct AssetEditorArgs;
 struct EditorPreviewPick;
+struct EditorViewportClick;
 struct PanelSelfCheckContext;
 
 // 메시 편집기의 미리보기다(Docs/Design/MeshEditor 13.4절, RocksStrata 48.8절 AP4 — UE
 // SStaticMeshEditorViewport·SAnimationEditorViewport + FAdvancedPreviewScene). 미리보기 장면에 메시
 // 컴포넌트 하나를 놓고, 메시가 로드되면 바닥과 카메라를 맞춘다. 스킨 메시는 기준 자세다. 메시를
 // 보일 수 없으면 까닭을 글로 보인다. 창 상태(MeshPreviewState)의 LOD로 그리고, 그 강조·격리를
-// 보인다. 스킨 메시는 섹션을 클릭으로 강조하고, F가 강조한 섹션을 맞춘다(13.5절).
+// 보인다. 스킨 메시는 섹션을 클릭으로 강조하고, F가 강조한 섹션을 맞추고(13.5절), 오른쪽 클릭이
+// 섹션 메뉴를 연다(13.6절).
 //
 // 사용 예(창 내용 짓기):
 //   auto preview = UniquePtr<MeshPreview>::TryMake(allocator, allocator);
@@ -76,6 +78,11 @@ public:
     using SectionBounds = Delegate<Optional<Box<double>>(MeshSectionRef)>;
     void SetSectionBounds(SectionBounds&& bounds) noexcept;
 
+    // 섹션을 오른쪽 클릭했을 때 부르는 함수다. 그 섹션은 이미 강조했다. 스킨 메시만 부른다. 부르는
+    // 대상이 부서지기 전에 비운다.
+    using SectionMenu = Delegate<void(MeshSectionRef, const EditorViewportClick&)>;
+    void SetSectionMenu(SectionMenu&& menu) noexcept;
+
     // 미리보기 장면이 있는가다(시험).
     bool HasScene() const noexcept {
         return static_cast<bool>(scene_);
@@ -114,7 +121,8 @@ private:
     Result<void> UpdateSections(World& world) noexcept;
     // view에 창 상태의 강조·격리를 넣는다(섹션 값은 lod의 것만).
     void FillMarks(uint32 lod, EditorSectionView& view) const noexcept;
-    // 클릭한 자리의 섹션을 강조한다. 메시가 없는 자리면 강조를 지운다.
+    // 클릭한 자리의 섹션을 강조한다. 메시가 없는 자리면 강조를 지운다. 오른쪽 클릭이면 섹션 메뉴도
+    // 부른다.
     void OnPick(const EditorPreviewPick& pick) noexcept;
     // 강조한 섹션이 있으면 카메라를 맞추고 참이다.
     bool FocusSection() noexcept;
@@ -135,6 +143,7 @@ private:
     ObjectHandle component_{};
     HiddenSections hidden_{};
     SectionBounds sectionBounds_{};
+    SectionMenu sectionMenu_{};
     // 숨길 섹션을 물을 때 쓰는 임시 배열이다.
     Array<uint32> nextHidden_;
     // 미리보기 World는 Tick하지 않으므로 skinning 갱신 번호를 스스로 센다.

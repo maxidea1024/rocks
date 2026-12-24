@@ -76,7 +76,7 @@
     - Remove Clothing Data: 섹션에 바인딩이 있을 때 켜짐.
     - Create Clothing Data from Section: 섹션에 바인딩이 없을 때 켜짐. 설정 판(Asset Name·Remove From Mesh·Physics Asset 고르기 — 기본값은 UE `SCreateClothingSettingsPanel`·`FSkeletalMeshClothBuildParams` 생성자 값을 MX5 세부에서 코드로 옮긴다)과 Create 버튼.
     - Create Clothing LOD from Section: 섹션에 바인딩이 없고 천이 있을 때 켜짐. 대상 천·대상 LOD·Remap Parameters·Remove From Mesh 칸.
-  - LOD 묶음: "Generate section {k} up to LOD {n}"(MX9 — 축소 LOD 생성이 생길 때. 그 전에는 흐림).
+  - LOD 묶음: "Generate section {k} up to LOD {n}"(늘 켜짐 — Details의 Generate Up To와 같은 값).
 - **MXC6 Clothing 탭**(UE 1.5절 2). 탭 이름 "Clothing", 탭 id `ClothPainting`, 도움말 "Tab for Painting Cloth properties"다. 처음 열면 떠 있는 패널 창이다(MXD4). 위에서 아래로:
   1. 천 선택기 "Clothing Data":
      - 천 목록(이름 칸 안 편집 — `RenameCloth`). 행 문맥 메뉴 Actions: Delete, Delete LOD{n}(천 LOD가 둘 이상일 때만), Rebuild Asset Parameter Masks. 고르면 그 천이 탭의 대상이다.

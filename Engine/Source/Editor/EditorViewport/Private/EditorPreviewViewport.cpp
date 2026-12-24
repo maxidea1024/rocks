@@ -20,6 +20,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -56,6 +57,10 @@ EditorPreviewViewport::~EditorPreviewViewport() noexcept {
     // view 토큰 → 툴바 → 요소(렌더 타깃) 순서로 놓는다(37.12절 5와 같다).
     registration_.Reset();
     toolBar_.Reset();
+    if (contextMenu_) {
+        contextMenu_->DisconnectMenu();
+    }
+
     if (view_) {
         // 요소는 트리가 더 쥘 수 있다 — 이 객체를 가리키는 것을 먼저 푼다.
         view_->SetInteraction(nullptr);
@@ -75,8 +80,9 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     auto view = SharedPtr<EditorViewportView>::TryMake(allocator_, allocator_, args_.scenes,
                                                        EditorViewportType::Perspective);
     auto host = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
-    if (!view || !host) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
+    if (!view || !host || !menu) {
+        return Result<void>::Failure(!menu ? menu.Error() : ErrorCode::OutOfMemory);
     }
 
     auto hint =
@@ -88,6 +94,7 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     view_ = Move(view.Value());
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
+    contextMenu_ = Move(menu.Value());
     hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     hint_->SetVisibility(ui::Visibility::Collapsed);
 
@@ -123,6 +130,10 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
 
     if (built) {
         built = TryAddChild(toolBarHost_);
+    }
+
+    if (built) {
+        built = TryAddChild(contextMenu_);
     }
 
     if (!built) {
@@ -342,6 +353,11 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
     if (arranged) {
         arranged = view_->ArrangeIfNeeded(
             geometry.MakeChild({width, below}, PreviewOffset(0, bar), {}, {}));
+    }
+
+    if (arranged) {
+        arranged =
+            contextMenu_->ArrangeIfNeeded(geometry.MakeChild({}, PreviewOffset(0, bar), {}, {}));
     }
 
     if (arranged && hint_->GetVisibility() != ui::Visibility::Collapsed) {

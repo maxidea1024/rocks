@@ -296,6 +296,10 @@ void MeshPreview::SetSectionBounds(SectionBounds&& bounds) noexcept {
     sectionBounds_ = Move(bounds);
 }
 
+void MeshPreview::SetSectionMenu(SectionMenu&& menu) noexcept {
+    sectionMenu_ = Move(menu);
+}
+
 void MeshPreview::FillMarks(uint32 lod, EditorSectionView& view) const noexcept {
     const auto sectionOf = [lod](const Optional<MeshSectionRef>& mark) noexcept {
         return mark.HasValue() && mark.Value().lod == lod ? static_cast<int32>(mark.Value().section)
@@ -387,11 +391,19 @@ void MeshPreview::OnPick(const EditorPreviewPick& pick) noexcept {
         section = sectionAt(cell);
     }
 
-    if (section.HasValue()) {
-        state_->HighlightSection(
-            {.lod = static_cast<uint32>(shown.Value()), .section = section.Value()});
-    } else if (!otherLod) {
-        state_->ClearHighlight();
+    if (!section.HasValue()) {
+        if (!otherLod) {
+            state_->ClearHighlight();
+        }
+
+        return;
+    }
+
+    const MeshSectionRef picked{.lod = static_cast<uint32>(shown.Value()),
+                                .section = section.Value()};
+    state_->HighlightSection(picked);
+    if (pick.click.button == EditorViewportButton::Right) {
+        sectionMenu_.ExecuteIfBound(picked, pick.click);
     }
 }
 

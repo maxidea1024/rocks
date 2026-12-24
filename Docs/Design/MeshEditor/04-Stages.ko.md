@@ -18,7 +18,7 @@
 | MX6 | 칠하기 모드(MXC7–MXC11 — 툴바 토글, 섹션 숨기기·H·J 키, picking, Brush·Gradient·Smooth·Fill·Smooth Mesh, 보기 설정, 정점 색 디버그 메시, 값 글, 한 획 Transaction). 세부와 나눈 단계 MX6a–MX6d는 [14장](14-MX6ClothPaint.ko.md) | MX5, MXR2 | 칠한 값이 마스크에 들어감, undo 한 번에 한 획, 도구별 결과가 UE 식과 같음(순수 함수 시험), 스냅샷에 값 색 |
 | MX7 | 시뮬레이션 미리보기(MXC12), `CreateClothLodFromSection`의 마스크 옮기기(UE `FVertexParameterMapper`), 정점 색 `colors`와 Copy From Vertex Color(MXC3 — 천 시뮬레이션 2장·UnrealExchange UX10b 개정), Add Clothing(`CopyClothFrom`), Rebuild Asset Parameter Masks(`RebuildClothMasks`) | MX6 | 미리보기에서 천이 흔들림, 설정 고치면 시뮬레이션이 새 값, LOD 만들기에서 마스크가 옮겨짐, 교환 천에 정점 색 |
 | MX8 | 정적 메시 전용: Socket Manager 탭, 충돌 명령(Asset 메뉴 — 1.1절 4)·Collision 탭(Convex Decomposition), Show 토글(1.1절 5)·Collision·UV 툴바 콤보, Secondary Toolbar 탭 | MX5 | 충돌 더하기·지우기·undo, 소켓 더하기·옮기기, 토글별 그리기 |
-| MX9 | 스킨 메시 나머지(공용 부품 — MXD12): Skeleton 트리·Morph Target Previewer·Anim Curves·Details(본·소켓)·Toolbox·Find/Replace·`Persona` 툴바 묶음(에셋 가족 줄)·Mesh Controller Mapping, Reset Bone Transforms, Bake Out Materials, 섹션 메뉴 LOD 묶음 | MX5 | 본 고르기·소켓 편집, morph 미리보기 값, 커브 메타데이터 편집 |
+| MX9 | 스킨 메시 나머지(공용 부품 — MXD12): Skeleton 트리·Morph Target Previewer·Anim Curves·Details(본·소켓)·Toolbox·Find/Replace·`Persona` 툴바 묶음(에셋 가족 줄)·Mesh Controller Mapping, Reset Bone Transforms, Bake Out Materials | MX5 | 본 고르기·소켓 편집, morph 미리보기 값, 커브 메타데이터 편집 |
 
 ### 4.2 선행·막힘
 

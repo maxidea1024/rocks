@@ -8,6 +8,7 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/PreviewSceneSettings.h>
 #include <Inspector/InspectorView.h>
 
@@ -21,6 +22,7 @@
 #include "SkeletalContentImport.h"
 #include "Preview/MeshPreview.h"
 #include "Preview/MeshSectionBounds.h"
+#include "Preview/MeshSectionMenu.h"
 #include "Preview/MeshSectionSelfCheck.h"
 #include "Preview/PreviewSceneTab.h"
 
@@ -301,6 +303,10 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
     }
 
     if (built && args.kind == MeshEditorKind::Skeletal) {
+        built = StartSectionMenu(args);
+    }
+
+    if (built && args.kind == MeshEditorKind::Skeletal) {
         built = StartClothPaint(args);
     }
 
@@ -474,6 +480,33 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
     clothing_ = Move(made.Value());
     return area.RegisterSpawner(SkeletalMeshEditorClothingTab, Text(SkeletalMeshEditorClothingText),
                                 {}, ui::DockRole::Panel, true, true, Move(spawner.Value()));
+}
+
+Result<void> MeshEditorWindow::StartSectionMenu(const MeshEditorWindowArgs& args) noexcept {
+    auto made = UniquePtr<MeshSectionMenu>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    if (auto started = made.Value()->Start({.document = editor.details.document,
+                                            .commands = editor.details.commands,
+                                            .mesh = editor.details.object,
+                                            .window = editor.window,
+                                            .layout = layout_.Get(),
+                                            .state = &previewState_,
+                                            .viewport = preview_->Viewport().Get()});
+        !started) {
+        return started;
+    }
+
+    sectionMenu_ = Move(made.Value());
+    preview_->SetSectionMenu(MeshPreview::SectionMenu::CreateLambda(
+        [menu = sectionMenu_.Get()](MeshSectionRef section,
+                                    const EditorViewportClick& click) noexcept {
+            menu->Open(section, click);
+        }));
+    return Result<void>::Success();
 }
 
 Result<void> MeshEditorWindow::StartClothPaint(const MeshEditorWindowArgs& args) noexcept {
@@ -824,6 +857,11 @@ void MeshEditorWindow::Release() noexcept {
     if (const UniquePtr<ClothPaintViewportTool> paintTool = Move(paintTool_)) {
         preview_->SetHiddenSections({});
         paintTool->Release();
+    }
+
+    if (const UniquePtr<MeshSectionMenu> sectionMenu = Move(sectionMenu_)) {
+        preview_->SetSectionMenu({});
+        sectionMenu->Release();
     }
 
     // 탭 내용은 미리보기 장면을 가리킨다.

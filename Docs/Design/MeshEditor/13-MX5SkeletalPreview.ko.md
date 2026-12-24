@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-상태: MX5a·MX5d 구현(2026-12-23), MX5r·MX5b 구현(2026-12-24). MX5c는 만들기 패널과 편집 창구까지 있고 메뉴는 설계.
+상태: MX5a·MX5d 구현(2026-12-23), MX5r·MX5b·MX5c 구현(2026-12-24).
 
 스킨 메시 창에 미리보기를 넣고, 보이는 섹션을 클릭으로 골라 천을 만들고 묶는다. 바탕(장면·viewport·카메라·툴바)은 Strata [48장](../RocksStrata/48-AssetPreview.ko.md)이 만들었고 정적 메시 창이 이미 쓴다. 이 장은 그 위에 얹는 것만 정한다.
 
@@ -87,7 +87,9 @@ Rocks:
 
 ### 13.6 MX5c — 섹션 메뉴
 
-1. 스킨 메시 창만 있다. 묶음·글·켜짐 조건은 1.4절과 3장 MXC5 그대로다. LOD 묶음은 축소 LOD 생성이 생길 때까지 흐리다.
+1. 스킨 메시 창만 있다. 묶음·글·켜짐 조건은 1.4절과 3장 MXC5 그대로다.
+   - 섹션을 오른쪽 클릭하면 강조한 뒤 누른 자리에 연다. 빈 곳은 열지 않는다. 답을 기다리는 사이 단추를 다시 누르고 있으면 열지 않는다(`EditorPreviewViewport::OpenContextMenu`가 `Busy`).
+   - LOD 묶음의 "Generate section {k} up to LOD {n}"은 Details의 Generate Up To와 같은 편집(`SetGenerateUpTo`)이다. UE처럼 늘 켜져 있다.
 2. 메뉴는 연 순간의 LOD·섹션·문서 revision을 갖는다. 실행할 때 revision이 다르면 Warning 뒤 아무 일도 하지 않는다(12.4절 1과 같은 규칙).
 3. **Apply·Remove**는 Details 콤보와 같은 편집(`SetSectionCloth`)을 부르고 실패 알림도 같다.
 4. **만들기 두 패널**은 하위 메뉴 안의 `ClothCreatePanel` 하나다. 칸은 13.1절 4다. Create는 메뉴를 닫고 MeshTools의 만들기 함수를 `EditFields` 하나로 부른다(실행 취소 하나). 성공하면 네 값을 비우고, 실패하면 알림과 로그를 남기고 메시는 그대로다.
@@ -132,7 +134,7 @@ UE 근거는 `ED/AdvancedPreviewScene/Private/SAdvancedPreviewDetailsTab.cpp`다
 - **MX5a:** 정적 메시 고정 LOD(LOD 수로 자르기, 키의 번호, 기다리던 중 바꾸기, 범위를 벗어난 번호의 실패), 창 상태 규칙(자동·번호·사라진 LOD), 다른 편집기 미리보기에는 LOD 단추가 없음, LOD 콤보 둘이 함께 바뀜, 재료가 없을 때 안내 글, 창을 닫으면 World가 남지 않음. 엔진 콘텐츠에는 스킨 메시가 없다. 그래서 self-test는 버려도 되는 프로젝트에 작은 glTF(뼈 둘, 섹션 둘인 기둥)를 써서 임포트하고, 그 창(`SkeletalMeshPreview.ppm`·`SkeletalMeshPreviewTop.ppm`)과 펼친 LOD 메뉴(`…PreviewLodMenu.ppm`)를 캡처해 그림을 직접 본다.
 - **MX5r:** 섹션 여럿인 정적·skinned 메시에서 칸마다 섹션 번호, 마스크 섹션의 구멍 너머 섹션, 편집 요소 칸, 숨긴 섹션이 어느 pass에도 없음, 외곽선이 고른 섹션만, 프리미티브를 다시 만들어도 이어짐, 옛 형식 거부.
 - **MX5b:** 13.1절 1의 묶임을 갈래마다, 그리는 LOD가 바뀌면 섹션 값이 풀림, 체크와 창 상태가 서로 맞춰짐, 문서를 고치지 않음, 다른 LOD 섹션 체크, 섹션 수가 준 뒤 비우기. 클릭은 다시 싣기, 새 클릭이 앞 답을 버림, 거부, 잃음, 장면 바꿈, 막는 도구, 둘레 칸, 빈 곳, 앞 LOD의 답, 정적 메시 창을 본다. F는 섹션마다 경계와 경계를 모를 때를 본다. self-test는 스킨 메시 창의 viewport 가운데를 실제로 클릭해 강조(`SkeletalMeshSectionHighlight.ppm`), F(`…SectionFocus.ppm`), 격리(`…SectionIsolate.ppm`)를 캡처한다.
-- **MX5c:** 켜짐 조건마다, 메뉴가 열린 동안 문서가 바뀔 때, 만들기·LOD 만들기의 값과 실행 취소 하나, 실패하면 메시 그대로, 대상 천을 바꾸면 대상 LOD를 비움.
+- **MX5c:** 켜짐 조건마다, 메뉴가 열린 동안 문서가 바뀔 때, 만들기·LOD 만들기의 값과 실행 취소 하나, 실패하면 메시 그대로, 대상 천을 바꾸면 대상 LOD를 비움, LOD 항목의 값과 실행 취소 하나, 왼쪽 클릭과 빈 곳은 열지 않음, 창을 놓으면 메뉴도 닫힘. self-test는 viewport 가운데를 오른쪽 클릭하고 만들기 하위 메뉴를 펼쳐 캡처한다(`SkeletalMeshSectionMenu.ppm`).
 - **MX5d:** 고친 값이 열린 미리보기 둘에 적용됨, 끄는 동안에는 자기 창만(탭 둘을 열어도), 행이 선언 순서, 사용자 층에 저장되고 새 세션이 다시 읽음, 더하기·복제·지우기·고르기의 값·이름·실행 취소 하나씩, 묻는 사이 목록이 바뀌면 지우지 않음, 프로필 하나면 Remove가 꺼짐, 목록이 비었을 때 Add만 켜짐, 쓸 층이 없으면 꺼짐, 바깥에서 설정을 바꾸면 콤보와 행이 따라감. self-test는 스킨 메시 창에서 탭을 열어 캡처한다(`PreviewSceneSettings.ppm`).
 
 ### 13.10 UE와 다른 점

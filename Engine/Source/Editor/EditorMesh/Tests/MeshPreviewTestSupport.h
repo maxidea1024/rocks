@@ -139,12 +139,60 @@ struct PreviewConfig {
     bool ready = false;
 };
 
-// 창 하나다(세부는 빈 요소). commands가 없으면 viewport 명령도 없다.
+// 진짜 Inspector 세부를 만드는 공장이다(Inspector 모듈의 공장과 같은 차례). 창보다 오래 산다.
+struct InspectorDetails {
+    explicit InspectorDetails(Allocator& allocator) noexcept : editors(allocator) {
+        ready = editor::RegisterDefaultValueEditors(editors).IsOk();
+    }
+
+    editor::AssetDetailsExtension Extension() noexcept {
+        return {.make = editor::AssetDetailsFactory::CreateLambda(
+                    [this](const editor::AssetDetailsArgs& args) noexcept { return Make(args); }),
+                .lease = {}};
+    }
+
+    Result<editor::AssetDetailsContent> Make(const editor::AssetDetailsArgs& args) noexcept {
+        using ContentResult = Result<editor::AssetDetailsContent>;
+        auto made = SharedPtr<InspectorView>::TryMake(*args.allocator, *args.allocator, args.shaper,
+                                                      ui::Platform{});
+        if (!made) {
+            return ContentResult::Failure(made.Error());
+        }
+
+        const SharedPtr<InspectorView> view = made.Value();
+        const ObjectHandle objects[] = {args.object};
+        auto shown =
+            view->Initialize({.editors = &editors, .instanceLayouts = args.instanceLayouts});
+        if (shown) {
+            view->SetAssetContext({.assets = args.assets});
+            shown = view->SetTargets(
+                {.document = args.document, .commands = args.commands, .objects = objects});
+        }
+
+        if (!shown) {
+            return ContentResult::Failure(shown.Error());
+        }
+
+        editor::AssetDetailsContent content;
+        content.element = SharedPtr<ui::Element>(view);
+        content.release =
+            Delegate<void()>::CreateLambda([view]() noexcept { CHECK(view->SetTargets({})); });
+        return ContentResult::Success(Move(content));
+    }
+
+    InspectorValueEditors editors;
+    bool ready = false;
+};
+
+// 창 하나다. inspector가 없으면 세부는 빈 요소다. commands가 없으면 viewport 명령도 없다. notices는
+// 알림을 받을 창이다.
 struct PreviewWindow {
     PreviewWindow(Scene& scene, MeshEditorKind kind, editor::PreviewWorldHost* worlds,
-                  editor::EditorCommands* commands = nullptr) noexcept
+                  editor::EditorCommands* commands = nullptr, InspectorDetails* inspector = nullptr,
+                  editor::AssetEditorWindow* notices = nullptr) noexcept
         : extensions(scene.allocator) {
-        auto details = extensions.RegisterAssetDetails(EmptyDetails(scene.allocator));
+        auto details = extensions.RegisterAssetDetails(
+            inspector != nullptr ? inspector->Extension() : EmptyDetails(scene.allocator));
         auto made = SharedPtr<MeshEditorWindow>::TryMake(scene.allocator, scene.allocator);
         if (!details || !made) {
             return;
@@ -161,6 +209,7 @@ struct PreviewWindow {
         args.details.assets = &scene.assets.session;
         args.preview.worlds = worlds;
         args.preview.commands = commands;
+        args.window = notices;
         if (made.Value()->Build({.kind = kind, .editor = &args, .extensions = &extensions})) {
             window = Move(made.Value());
         }

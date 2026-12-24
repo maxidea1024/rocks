@@ -35,6 +35,7 @@ class MeshLodImport;
 class EditorViewportModuleApi;
 class MeshPreview;
 class MeshSectionBounds;
+class MeshSectionMenu;
 class PreviewSceneTab;
 class SkeletalContentImport;
 class ShellExtensions;
@@ -202,6 +203,8 @@ private:
     Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
     // 스킨 메시의 Clothing 탭을 등록한다(열지는 않는다).
     Result<void> RegisterClothing(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
+    // 스킨 메시의 섹션 메뉴를 미리보기에 잇는다.
+    Result<void> StartSectionMenu(const MeshEditorWindowArgs& args) noexcept;
     // 천 칠하기 도구를 미리보기 viewport에 얹는다(탭 등록 뒤).
     Result<void> StartClothPaint(const MeshEditorWindowArgs& args) noexcept;
     // Preview Scene Settings 탭을 등록한다(열지는 않는다).
@@ -230,6 +233,8 @@ private:
     // 스킨 메시의 섹션 경계다. 미리보기가 빌린다(Release가 먼저 푼다).
     UniquePtr<MeshSectionBounds> sectionBounds_;
     UniquePtr<MeshPreview> preview_;
+    // Details 상태와 viewport를 빌린다(Release가 먼저 놓는다).
+    UniquePtr<MeshSectionMenu> sectionMenu_;
     SharedPtr<ui::DockManager> docks_;
     // Clothing 탭과 viewport를 빌린다(Release가 먼저 놓는다).
     UniquePtr<ClothPaintViewportTool> paintTool_;
