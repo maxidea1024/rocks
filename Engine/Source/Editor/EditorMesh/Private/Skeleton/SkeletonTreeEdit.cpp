@@ -5,11 +5,13 @@
 #include "SkeletonCommands.h"
 #include "SkeletonEditing.h"
 #include "SkeletonModel.h"
+#include "SkeletonRetargetTexts.h"
 #include "SkeletonSelection.h"
 #include "SkeletonSocketDragOperation.h"
 #include "SkeletonState.h"
 #include "SkeletonTreeRow.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -38,6 +40,8 @@ constexpr TextLiteral ItemActionsHeading =
     Loc("SkeletonTree.ItemActionsHeading", "Selected Item Actions");
 constexpr TextLiteral BoneActionsHeading =
     Loc("SkeletonTree.BoneActionsHeading", "Selected Bone Actions");
+constexpr TextLiteral RetargetHeading =
+    Loc("SkeletonTree.RetargetHeading", "Bone Translation Retargeting");
 constexpr TextLiteral VirtualBoneActionsHeading =
     Loc("SkeletonTree.VirtualBoneActionsHeading", "Selected Virtual Bone Actions");
 constexpr TextLiteral RenameVirtualBoneText =
@@ -124,6 +128,10 @@ Result<SharedPtr<ui::Element>> SkeletonTree::MakeContextMenu() noexcept {
         AddVirtualBoneMenu(menu, contextMenu_);
     }
 
+    if (joints != virtualBones && IsRetargetingShown()) {
+        AddRetargetMenu(menu);
+    }
+
     if (virtualBones == 1) {
         menu.BeginSection(Text(VirtualBoneActionsHeading));
         commands.AddTo(menu, GenericRenameCommand, Text(RenameVirtualBoneText));
@@ -185,6 +193,30 @@ Result<void> SkeletonTree::FillVirtualBoneMenu(ui::MenuBuilder& menu,
     }
 
     return ready;
+}
+
+void SkeletonTree::AddRetargetMenu(ui::MenuBuilder& menu) noexcept {
+    menu.BeginSection(Text(RetargetHeading));
+    // UE의 차례다.
+    for (const BoneTranslationRetarget mode :
+         {BoneTranslationRetarget::Skeleton, BoneTranslationRetarget::Animation,
+          BoneTranslationRetarget::AnimationScaled, BoneTranslationRetarget::AnimationRelative,
+          BoneTranslationRetarget::OrientAndScale}) {
+        menu.AddEntry(Text(RecursiveRetargetText(mode)),
+                      {.execute = Delegate<void()>::CreateLambda([this, mode]() noexcept {
+                           // 편집의 알림이 창을 닫을 수 있어 편집을 쥔다. 실패는 편집이 알린다.
+                           const SharedPtr<SkeletonEditing> editing = args_.editing;
+                           (void)editing->SetRetargetModeRecursive(mode);
+                       }),
+                       .canExecute = Delegate<bool()>::CreateLambda(
+                           [this]() noexcept { return Editing().CanSetRetargetModeRecursive(); }),
+                       .toolTip = Text(RetargetModeToolTip(mode))});
+    }
+}
+
+void SkeletonTree::SetRetargetMode(Name bone, BoneTranslationRetarget mode) noexcept {
+    const SharedPtr<SkeletonEditing> editing = args_.editing;
+    (void)editing->SetRetargetMode(bone, mode);
 }
 
 void SkeletonTree::AddSocketPlaceCommand(ui::MenuBuilder& menu) const noexcept {

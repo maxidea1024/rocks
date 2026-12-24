@@ -31,10 +31,10 @@ class EditDocument;
 class SkeletonSheet;
 class SkeletonState;
 
-// 스킨 메시 창의 소켓과 가상 본 편집이다(Docs/Design/MeshEditor 17.7·17.9절 — UE FEditableSkeleton·
-// SSkeletonTree). 메시의 소켓과 스켈레톤의 소켓을 함께 다룬다. 명령 하나가 실행 취소 하나이고,
-// 끝나면 고른 것 (SkeletonState::Selection)을 맞춘다. 실패하면 두 에셋과 고른 것은 그대로이고
-// 알림과 Warning으로 알린다. 소유 스레드 전용이다.
+// 스킨 메시 창의 소켓·가상 본·translation retargeting 편집이다(Docs/Design/MeshEditor 17.7·17.9절 —
+// UE FEditableSkeleton· SSkeletonTree). 메시의 소켓과 스켈레톤의 소켓을 함께 다룬다. 명령 하나가
+// 실행 취소 하나이고, 끝나면 고른 것 (SkeletonState::Selection)을 맞춘다. 실패하면 두 에셋과 고른
+// 것은 그대로이고 알림과 Warning으로 알린다. 소유 스레드 전용이다.
 //
 // 사용 예:
 //   editing.Start({.document = document, .packages = &packages, .mesh = mesh, .state = state});
@@ -101,6 +101,12 @@ public:
     bool CanAddVirtualBones() const noexcept;
     Result<void> AddVirtualBones(Name target) noexcept;
 
+    // 고른 본과 스켈레톤 계층의 모든 자손의 translation retargeting 방식을 바꾼다. 가상 본과 소켓은
+    // 보지 않는다. 본을 골랐고 고른 본이 모두 스켈레톤에 있어야 켜진다. 이미 그 방식이면 기록하지
+    // 않는다. 오류: 꺼져 있음 InvalidArgument, Edit의 오류.
+    bool CanSetRetargetModeRecursive() const noexcept;
+    Result<void> SetRetargetModeRecursive(BoneTranslationRetarget mode) noexcept;
+
     // 고른 소켓을 클립보드에 쓴다.
     bool CanCopy() const noexcept;
     Result<void> CopySelected() noexcept;
@@ -119,6 +125,10 @@ public:
     // 채로 남는다). 가상 본에 이어진 가상 본과 소켓은 새 이름을 따른다. 오류: 쓸 수 없는 이름이나
     // 없는 항목 InvalidArgument, 이름 풀·쓰기의 오류.
     Result<void> Rename(const SkeletonItemRef& item, StringView text, bool pick = true) noexcept;
+
+    // 스켈레톤의 본 bone의 translation retargeting 방식을 바꾼다. 고른 것은 그대로다. 이미 그
+    // 방식이면 기록하지 않는다. 오류: 스켈레톤에 없는 본 InvalidArgument, Edit의 오류.
+    Result<void> SetRetargetMode(Name bone, BoneTranslationRetarget mode) noexcept;
 
     // socket을 bone(본이나 가상 본)에 놓을 수 있는지다. 옮기기는 지금 부모에 놓을 수 없고 복제는
     // 된다.
@@ -166,7 +176,8 @@ private:
     // 고치는 것이다. 실패했을 때의 알림이 다르다.
     enum class Subject : uint8 {
         Sockets,
-        VirtualBones
+        VirtualBones,
+        RetargetModes
     };
 
     // 두 에셋을 읽어 apply로 고치고 title로 쓴 뒤 select를 고른다. select가 비면 고른 것을 그대로

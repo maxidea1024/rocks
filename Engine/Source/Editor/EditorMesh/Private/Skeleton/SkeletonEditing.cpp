@@ -35,6 +35,8 @@ constexpr StringView NewSocketSuffix = "Socket";
 constexpr StringView NumberSeparator = "_";
 constexpr TextLiteral VirtualBoneEditFailedText =
     Loc("SkeletonTree.VirtualBone.EditFailed", "The virtual bones could not be changed.");
+constexpr TextLiteral RetargetEditFailedText =
+    Loc("SkeletonTree.Retarget.EditFailed", "The retargeting modes could not be changed.");
 
 bool IsBone(const SkeletonItemRef& ref) noexcept {
     return !ref.IsSocket();
@@ -248,9 +250,16 @@ Result<void> SkeletonEditing::EditSheet(StringView title, const SheetEdit& apply
 
 Result<void> SkeletonEditing::NotifyFailed(StringView action, ErrorCode error,
                                            Subject subject) noexcept {
-    return NotifyFailed(action, error,
-                        subject == Subject::VirtualBones ? Text(VirtualBoneEditFailedText)
-                                                         : SocketEditFailedText());
+    switch (subject) {
+    case Subject::Sockets:
+        break;
+    case Subject::VirtualBones:
+        return NotifyFailed(action, error, Text(VirtualBoneEditFailedText));
+    case Subject::RetargetModes:
+        return NotifyFailed(action, error, Text(RetargetEditFailedText));
+    }
+
+    return NotifyFailed(action, error, SocketEditFailedText());
 }
 
 Result<void> SkeletonEditing::NotifyFailed(StringView action, ErrorCode error,

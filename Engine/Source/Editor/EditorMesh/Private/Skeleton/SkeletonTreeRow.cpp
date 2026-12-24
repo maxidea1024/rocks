@@ -5,6 +5,7 @@
 #include "SkeletonEditing.h"
 #include "SkeletonModel.h"
 #include "SkeletonNameHighlight.h"
+#include "SkeletonRetargetCell.h"
 #include "SkeletonState.h"
 #include "SkeletonTree.h"
 #include "SkeletonTreeFilter.h"
@@ -21,6 +22,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
+#include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -138,6 +140,16 @@ bool IsSubdued(const SkeletonItem& item) noexcept {
     return false;
 }
 
+// 이름과 retargeting 방식의 글자 색이다.
+ui::ColorRef TextColorOf(const SkeletonItem& item, SkeletonItemMatch match) noexcept {
+    if (match == SkeletonItemMatch::Descendant) {
+        return ui::ColorRef::FromTheme(ui::ThemeSlot::White25);
+    }
+
+    return IsSubdued(item) ? ui::ColorRef{ui::ColorSource::SubduedForeground}
+                           : ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground);
+}
+
 Result<void> PlaceCell(ui::Element& child, const ui::Geometry& row, float x, Vec2 size) noexcept {
     return child.ArrangeIfNeeded(
         row.MakeChild(size, {1, 0, 0, 1, x, (row.size.y - size.y) * 0.5f}, {}, {}));
@@ -174,7 +186,19 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
         return Result<void>::Failure(editor.Error());
     }
 
-    auto ready = TryAddChild(expander.Value());
+    auto retargeting = SharedPtr<SkeletonRetargetCell>::TryMake(allocator_, allocator_);
+    if (!retargeting) {
+        return Result<void>::Failure(retargeting.Error());
+    }
+
+    auto ready = retargeting.Value()->Initialize(
+        {.shaper = tree_.Shaper(),
+         .onPicked = Delegate<void(rocks::Name, BoneTranslationRetarget)>::CreateRaw(
+             &tree_, &SkeletonTree::SetRetargetMode)});
+    if (ready) {
+        ready = TryAddChild(expander.Value());
+    }
+
     if (ready) {
         ready = TryAddChild(icon.Value());
     }
@@ -193,6 +217,10 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
 
     if (ready) {
         ready = TryAddChild(suffix.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(retargeting.Value());
     }
 
     if (!ready) {
@@ -216,6 +244,8 @@ Result<void> SkeletonTreeRow::Initialize() noexcept {
     suffix_ = Move(suffix.Value());
     suffix_->SetVisibility(ui::Visibility::Collapsed);
     suffix_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
+    retargeting_ = Move(retargeting.Value());
+    retargeting_->SetVisibility(ui::Visibility::Collapsed);
     return Result<void>::Success();
 }
 
@@ -296,6 +326,10 @@ Result<void> SkeletonTreeRow::Bind(ui::TableItem item) noexcept {
     }
 
     if (bound) {
+        bound = BindRetargeting(entry);
+    }
+
+    if (bound) {
         bound = ui::SetTextToolTip(*this, allocator_, tree_.Shaper(), ToolTipOf(entry));
     }
 
@@ -318,13 +352,7 @@ Result<void> SkeletonTreeRow::BindName(uint32 item) noexcept {
                                ? ui::Visibility::HitTestInvisible
                                : ui::Visibility::Collapsed);
     ui::TextLabel& label = *Name();
-    ui::ColorRef color = ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground);
-    if (tree_.Filter().MatchOf(item) == SkeletonItemMatch::Descendant) {
-        color = ui::ColorRef::FromTheme(ui::ThemeSlot::White25);
-    } else if (IsSubdued(entry)) {
-        color = ui::ColorRef{ui::ColorSource::SubduedForeground};
-    }
-
+    const ui::ColorRef color = TextColorOf(entry, tree_.Filter().MatchOf(item));
     label.SetColor(color);
     prefix_->SetColor(color);
     if (renamable) {
@@ -396,6 +424,32 @@ Result<void> SkeletonTreeRow::BindSuffix(const SkeletonItem& entry) noexcept {
     return suffix_->BindText(text, tree_.Shaper(), {.size = ui::NormalFontSize});
 }
 
+Result<void> SkeletonTreeRow::BindRetargeting(const SkeletonItem& entry) noexcept {
+    hasRetargeting_ = entry.retargetMode.HasValue();
+    SyncColumns();
+    if (!hasRetargeting_) {
+        retargeting_->Reset();
+        return Result<void>::Success();
+    }
+
+    const uint32 item = tree_.Keys().ItemOf(item_.key);
+    return retargeting_->Bind({.bone = entry.ref.name,
+                               .mode = entry.retargetMode.Value(),
+                               .color = TextColorOf(entry, tree_.Filter().MatchOf(item)),
+                               .enabled = tree_.Editing().CanEdit(entry.ref.kind)});
+}
+
+void SkeletonTreeRow::SyncColumns() noexcept {
+    if (!retargeting_) {
+        return;
+    }
+
+    retargeting_->SetVisibility(hasRetargeting_ && tree_.IsRetargetingShown()
+                                    ? ui::Visibility::Visible
+                                    : ui::Visibility::Collapsed);
+    InvalidateArrangement();
+}
+
 void SkeletonTreeRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
@@ -427,6 +481,10 @@ ui::Frame* SkeletonTreeRow::Icon() const noexcept {
     return icon_.Get();
 }
 
+SkeletonRetargetCell* SkeletonTreeRow::Retargeting() const noexcept {
+    return retargeting_.Get();
+}
+
 Vec2 SkeletonTreeRow::ComputeDesiredSize(float) const noexcept {
     return {0, SkeletonTreeRowHeight};
 }
@@ -437,7 +495,20 @@ Result<void> SkeletonTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    float x = CellGap;
+    auto placed = ArrangeName(geometry);
+    if (!placed || retargeting_->GetVisibility() == ui::Visibility::Collapsed) {
+        return placed;
+    }
+
+    const ui::HeaderColumnLayout column = tree_.Header()->ColumnLayout(SkeletonRetargetColumn);
+    return PlaceCell(*retargeting_, geometry, column.x + CellGap,
+                     {math::Max(0.0f, column.width - CellGap * 2.0f), geometry.size.y});
+}
+
+Result<void> SkeletonTreeRow::ArrangeName(const ui::Geometry& geometry) noexcept {
+    // 칸은 머리글 줄의 열 자리를 따른다.
+    const ui::HeaderColumnLayout column = tree_.Header()->ColumnLayout(SkeletonNameColumn);
+    float x = column.x + CellGap;
     const float expanderWidth = expander_->ComputeDesiredSize(1).x;
     auto placed = PlaceCell(*expander_, geometry, x, {expanderWidth, geometry.size.y});
     x += expanderWidth + CellGap;
@@ -455,7 +526,7 @@ Result<void> SkeletonTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
     const bool hasSuffix = suffix_->GetVisibility() != ui::Visibility::Collapsed;
     const Vec2 suffixSize = hasSuffix ? suffix_->GetDesiredSize() : Vec2{};
     // 꼬리글은 이름 바로 뒤에 붙고, 자리가 모자라면 이름이 먼저 잘린다.
-    const float left = math::Max(0.0f, geometry.size.x - CellGap - x);
+    const float left = math::Max(0.0f, column.x + column.width - CellGap - x);
     const float reserved = hasSuffix ? math::Min(left, CellGap + suffixSize.x) : 0.0f;
     float nameWidth = left - reserved;
     if (placed && ref_.IsRenamable()) {

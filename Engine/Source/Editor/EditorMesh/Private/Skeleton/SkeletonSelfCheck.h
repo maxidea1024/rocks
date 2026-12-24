@@ -21,4 +21,10 @@ bool CheckSkeletalMeshView(MeshEditorWindow& window, const PanelSelfCheckContext
 bool CheckSkeletonSocket(MeshEditorWindow& window, TransactionHistory& history,
                          const PanelSelfCheckContext& context) noexcept;
 
+// 셸 self-test의 가상 본과 "Translation Retargeting" 열 검사다(17.9절): 첫 본에서 다른 본으로 가는
+// 가상 본을 더하고 열을 켜서 캡처한 뒤, 실행 취소하고 열을 끈다. 스켈레톤을 고칠 수 없으면 건너뛰고
+// Info를 남긴다. 나머지는 CheckSkeletonTree와 같다.
+bool CheckSkeletonRetargeting(MeshEditorWindow& window, TransactionHistory& history,
+                              const PanelSelfCheckContext& context) noexcept;
+
 } // namespace rocks::editor

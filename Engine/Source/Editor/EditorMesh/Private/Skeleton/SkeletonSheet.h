@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SkeletonItemRef.h"
+#include "SkeletonRetargeting.h"
 
 #include <Animation/Skeleton.h>
 #include <Core/Containers/Array.h>
@@ -35,9 +36,9 @@ struct SkeletonSocketSide {
     bool changed = false;
 };
 
-// 메시와 스켈레톤의 소켓, 스켈레톤의 가상 본을 함께 고치는 작업 사본이다(Docs/Design/MeshEditor
-// 17.7·17.9절). 사본에서 다 고친 뒤 한 번에 쓰므로, 도중에 실패해도 두 에셋은 그대로다. 소유
-// 스레드 전용이다.
+// 메시와 스켈레톤의 소켓, 스켈레톤의 가상 본과 retargeting 방식을 함께 고치는 작업
+// 사본이다(Docs/Design/MeshEditor 17.7·17.9절). 사본에서 다 고친 뒤 한 번에 쓰므로, 도중에 실패해도
+// 두 에셋은 그대로다. 소유 스레드 전용이다.
 //
 // 사용 예:
 //   SkeletonSheet sheet(allocator);
@@ -47,7 +48,8 @@ struct SkeletonSocketSide {
 class SkeletonSheet final {
 public:
     explicit SkeletonSheet(Allocator& allocator) noexcept
-        : skeleton_(allocator), mesh_(allocator), virtualBones_(allocator) {
+        : skeleton_(allocator), mesh_(allocator), virtualBones_(allocator),
+          retargeting_(allocator) {
     }
 
     SkeletonSheet(const SkeletonSheet&) = delete;
@@ -87,10 +89,16 @@ public:
     // 뺀 것에 붙어 있던 두 에셋의 소켓은 뺀 것의 타깃 본에 붙는다. 없는 가상 본이면 거짓이다.
     bool RemoveVirtualBone(Name name) noexcept;
 
+    // 스켈레톤의 본마다의 translation retargeting 방식이다. 스켈레톤이 없으면 비어 있다.
+    SkeletonRetargeting& Retargeting() noexcept {
+        return retargeting_;
+    }
+
     // Write가 kind 항목을 가진 에셋을 쓸 것인지다.
     bool IsChanged(SkeletonItemKind kind) const noexcept {
-        return kind == SkeletonItemKind::MeshSocket ? mesh_.changed
-                                                    : skeleton_.changed || virtualBonesChanged_;
+        return kind == SkeletonItemKind::MeshSocket
+                   ? mesh_.changed
+                   : skeleton_.changed || virtualBonesChanged_ || retargeting_.IsChanged();
     }
 
     // 바뀐 에셋을 실행 취소 기록 title 하나로 쓴다. 바뀐 것이 없으면 아무것도 하지 않는다.
@@ -102,11 +110,13 @@ private:
     // from에 붙은 두 에셋의 소켓을 to에 붙인다.
     void MoveSockets(Name from, Name to) noexcept;
     Result<void> StoreAssets(EditDocument& document) noexcept;
+    Result<void> StoreSkeleton(Skeleton& value) noexcept;
 
     SkeletonSocketSide skeleton_;
     SkeletonSocketSide mesh_;
     Array<VirtualBone> virtualBones_;
     bool virtualBonesChanged_ = false;
+    SkeletonRetargeting retargeting_;
 };
 
 // 기준 자세에서 본이나 가상 본 name의 component 공간 자리다. 가상 본은 타깃 본의 자리다(UE와 같다).

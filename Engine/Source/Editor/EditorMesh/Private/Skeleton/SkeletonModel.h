@@ -12,6 +12,7 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
@@ -45,6 +46,9 @@ struct SkeletonItem {
     uint32 number = NoSkeletonItem;
     // 가상 본의 타깃 본이다.
     Name target{};
+    // 스켈레톤에 있는 본의 translation retargeting 방식이다. 방식의 수가 본의 수와 다른 에셋이면
+    // 비어 있다.
+    Optional<BoneTranslationRetarget> retargetMode{};
     // 메시에 있는 본이다.
     bool inMesh = false;
     // 지금 그리는 LOD가 평가하는 본이다.

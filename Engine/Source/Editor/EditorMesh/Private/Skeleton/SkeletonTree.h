@@ -6,12 +6,14 @@
 #include "SkeletonTreeKeys.h"
 #include "SkeletonViewOptions.h"
 
+#include <Animation/Skeleton.h>
 #include <Base/Types.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <UiCore/DragOverReply.h>
@@ -22,6 +24,7 @@
 namespace rocks::ui {
 
 struct DragEvent;
+class HeaderRow;
 class MenuAnchor;
 class MenuBuilder;
 class TextShaper;
@@ -38,10 +41,13 @@ class SkeletonState;
 class SkeletonTreeRow;
 
 inline constexpr float SkeletonTreeRowHeight = 22.0f;
+// 머리글 줄의 열 번호다.
+inline constexpr usize SkeletonNameColumn = 0;
+inline constexpr usize SkeletonRetargetColumn = 1;
 
-// 스킨 메시 창의 본·가상 본·소켓 트리다(Docs/Design/MeshEditor 17.4절). 거르기와 펼침을 갖고, 고른
-// 것은 SkeletonState의 것을 보인다. 소켓과 가상 본의 이름 바꾸기·메뉴·키와 소켓의 끌어 놓기도
-// 받는다(17.7·17.9절). 소유 스레드 전용이다.
+// 스킨 메시 창의 본·가상 본·소켓 트리와 그 머리글 줄이다(Docs/Design/MeshEditor 17.4절). 거르기와
+// 펼침을 갖고, 고른 것은 SkeletonState의 것을 보인다. 소켓과 가상 본의 이름 바꾸기·메뉴·키와 소켓의
+// 끌어 놓기도 받는다(17.7·17.9절). 소유 스레드 전용이다.
 //
 // 펼침: 처음에는 모두 펼친다. 찾는 글이 있는 동안에는 언제나 모두 펼치고, 글을 비우면 사용자가 접어
 // 둔 것이 다시 접힌다.
@@ -84,6 +90,12 @@ public:
     void SetBoneFilter(SkeletonBoneFilter filter) noexcept;
     // 보기 옵션을 뒤집고 트리를 맞춘다. 실패는 옵션이 Warning으로 남긴다.
     void ToggleOption(SkeletonViewFlag flag) noexcept;
+
+    // "Translation Retargeting" 열을 보인다(17.9절 MX9e2). 저장하지 않는다. Initialize 뒤에 부른다.
+    void SetRetargetingShown(bool shown) noexcept;
+    bool IsRetargetingShown() const noexcept;
+    // 본 bone의 방식을 바꾼다. 실패는 편집이 알린다.
+    void SetRetargetMode(Name bone, BoneTranslationRetarget mode) noexcept;
 
     StringView SearchText() const noexcept {
         return searchText_.View();
@@ -141,6 +153,11 @@ public:
         return args_.shaper;
     }
 
+    // 행이 칸의 자리를 읽는 머리글 줄이다(Initialize 전이면 null).
+    ui::HeaderRow* Header() const noexcept {
+        return header_.Get();
+    }
+
     // 시험이 보는 목록과 메뉴다.
     ui::TreeView* List() const noexcept {
         return tree_.Get();
@@ -168,10 +185,15 @@ private:
     Result<void> BindRow(ui::Element& row, ui::TableItem item) noexcept override;
     void SetRowSelected(ui::Element& row, ui::TableItem item, bool selected) noexcept override;
 
+    Result<void> BuildHeader() noexcept;
+    // 열의 폭이나 보이기가 바뀌었다. 보이는 행의 칸을 맞춘다.
+    void HandleColumnsChanged() noexcept;
     Result<void> BuildContextMenu() noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
     Result<void> FillVirtualBoneMenu(ui::MenuBuilder& menu,
                                      const WeakPtr<ui::MenuAnchor>& anchor) noexcept;
+    // 고른 본과 자손의 retargeting 방식을 바꾸는 항목들이다.
+    void AddRetargetMenu(ui::MenuBuilder& menu) noexcept;
     // 고른 소켓 하나를 다른 에셋으로 옮기는 명령이다.
     void AddSocketPlaceCommand(ui::MenuBuilder& menu) const noexcept;
     ui::PointerReply BeginDrag(uint64 key) noexcept;
@@ -207,6 +229,7 @@ private:
 
     Allocator& allocator_;
     Args args_;
+    SharedPtr<ui::HeaderRow> header_;
     SharedPtr<ui::TreeView> tree_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
     SkeletonTreeFilter filter_;

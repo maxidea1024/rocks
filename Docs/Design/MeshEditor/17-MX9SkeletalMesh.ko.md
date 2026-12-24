@@ -216,7 +216,7 @@ UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–96
 ### MX9e2 — Translation Retargeting
 
 1. **열.** 트리에 머리글 줄이 생긴다. "Name" 열은 숨길 수 없다. "Translation Retargeting" 열은 창을 열 때 숨어 있고(폭 비율 0.5와 0.25), 거르기 메뉴의 "Options" 첫 항목 "Show Retargeting Options"(도움말 "Show retargeting options for each bone.")와 머리글 줄의 오른쪽 버튼 메뉴로 켠다. 저장하지 않는다(UE와 같다).
-2. **칸.** 스켈레톤에 있는 본의 행에만 단추가 있다. 단추는 지금 방식의 이름을 보이고, 도움말은 "Set bone translation retargeting mode"다. 누르면 제목 "Bone Translation Retargeting Mode" 아래에 다섯 방식이 있다. 지금 방식에 고른 표시가 있다. 고르면 그 본만 바꾼다. 행을 고른 것은 그대로다. 실행 취소 글은 "Set Bone Translation Retargeting Mode"다. 스켈레톤을 고칠 수 없으면 단추가 꺼진다.
+2. **칸.** 스켈레톤에 있는 본의 행에만 단추가 있다. 단추는 지금 방식의 이름을 보이고, 도움말은 "Set bone translation retargeting mode"다. 누르면 제목 "Bone Translation Retargeting Mode" 아래에 다섯 방식이 있다. 지금 방식에 고른 표시가 있다. 고르면 그 본만 바꾼다. 행을 고른 것은 그대로다. 실행 취소 글은 "Set Bone Translation Retargeting Mode"다. 스켈레톤을 고칠 수 없으면 단추가 꺼진다. 본의 수와 방식의 수가 다른 에셋이면 단추가 없다.
 
    | 방식 | 도움말 |
    |---|---|
@@ -226,7 +226,7 @@ UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–96
    | Animation Relative | Use relative translation from animation similar to an additive animation. |
    | Orient and Scale | Orient And Scale Translation. |
 
-3. **자손까지.** 열이 보이고 본을 골랐으면 문맥 메뉴에 "Bone Translation Retargeting" 묶음이 있다. "Recursively Set Translation Retargeting {Skeleton, Animation, AnimationScaled, AnimationRelative, OrientAndScale}" 다섯(이 차례)은 고른 본과 스켈레톤 계층의 모든 자손을 바꾼다. 실행 취소 글은 "Set Bone Translation Retargeting Mode Recursive"다. 가상 본은 대상이 아니다.
+3. **자손까지.** 열이 보이고 본을 골랐으면 문맥 메뉴에 "Bone Translation Retargeting" 묶음이 있다. "Recursively Set Translation Retargeting {Skeleton, Animation, AnimationScaled, AnimationRelative, OrientAndScale}" 다섯(이 차례)은 고른 본과 스켈레톤 계층의 모든 자손을 바꾼다. 실행 취소 글은 "Set Bone Translation Retargeting Mode Recursive"다. 가상 본은 대상이 아니다. 고른 본 가운데 스켈레톤에 없는 본이 있거나 스켈레톤을 고칠 수 없으면 항목이 꺼진다.
 4. 바뀌는 것이 없으면 기록하지 않는다. 실패하면 "The retargeting modes could not be changed."를 알린다.
 5. 문맥 메뉴의 묶음 차례는 UE와 같다: Selected Item Actions, Selected Bone Actions, Bone Translation Retargeting, Selected Virtual Bone Actions, Selected Socket Actions.
 

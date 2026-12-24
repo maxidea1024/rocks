@@ -99,6 +99,7 @@ Result<void> SkeletonSheet::Read(EditDocument& document, ObjectHandle mesh) noex
 
     virtualBones_.Clear();
     virtualBonesChanged_ = false;
+    retargeting_.Clear();
     return VisitAssets(document, mesh,
                        AssetsVisitor::CreateLambda([this, mesh](const SkeletalMesh& value,
                                                                 const Skeleton* skeleton,
@@ -111,8 +112,11 @@ Result<void> SkeletonSheet::Read(EditDocument& document, ObjectHandle mesh) noex
                            }
 
                            auto copied = skeleton_.sockets.TryAppend(skeleton->sockets.View());
-                           return copied ? virtualBones_.TryAppend(skeleton->virtualBones.View())
-                                         : Move(copied);
+                           if (copied) {
+                               copied = virtualBones_.TryAppend(skeleton->virtualBones.View());
+                           }
+
+                           return copied ? retargeting_.Read(*skeleton) : Move(copied);
                        }));
 }
 
@@ -198,19 +202,28 @@ void SkeletonSheet::MoveSockets(Name from, Name to) noexcept {
     }
 }
 
+Result<void> SkeletonSheet::StoreSkeleton(Skeleton& value) noexcept {
+    if (skeleton_.changed) {
+        if (auto stored = Store(value.sockets, skeleton_.sockets); !stored) {
+            return stored;
+        }
+    }
+
+    if (virtualBonesChanged_) {
+        if (auto stored = Store(value.virtualBones, virtualBones_); !stored) {
+            return stored;
+        }
+    }
+
+    return retargeting_.IsChanged() ? Store(value.retargetModes, retargeting_.Modes())
+                                    : Result<void>::Success();
+}
+
 Result<void> SkeletonSheet::StoreAssets(EditDocument& document) noexcept {
     if (IsChanged(SkeletonItemKind::SkeletonSocket)) {
-        auto stored = StoreInto<Skeleton>(
-            document, skeleton_.object, [this](Skeleton& value) noexcept -> Result<void> {
-                if (skeleton_.changed) {
-                    if (auto sockets = Store(value.sockets, skeleton_.sockets); !sockets) {
-                        return sockets;
-                    }
-                }
-
-                return virtualBonesChanged_ ? Store(value.virtualBones, virtualBones_)
-                                            : Result<void>::Success();
-            });
+        auto stored =
+            StoreInto<Skeleton>(document, skeleton_.object,
+                                [this](Skeleton& value) noexcept { return StoreSkeleton(value); });
         if (!stored) {
             return stored;
         }

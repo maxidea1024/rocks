@@ -196,9 +196,14 @@ Result<void> SkeletonModel::AddMeshBones(const Input& input) noexcept {
 
 Result<void> SkeletonModel::AddSkeletonBones(const Input& input) noexcept {
     const Array<BoneInfo>& bones = input.skeleton->bones.bones;
+    const Array<BoneTranslationRetarget>& modes = input.skeleton->retargetModes;
     for (uint32 bone = 0; bone < bones.Size(); ++bone) {
+        const auto mode = modes.Size() == bones.Size()
+                              ? Optional<BoneTranslationRetarget>(modes[bone])
+                              : Optional<BoneTranslationRetarget>();
         if (const uint32* known = bones_.Find(bones[bone].name)) {
             items_[*known].number = bone;
+            items_[*known].retargetMode = mode;
             continue;
         }
 
@@ -209,6 +214,7 @@ Result<void> SkeletonModel::AddSkeletonBones(const Input& input) noexcept {
             .parent =
                 hasParent ? FindJoint(bones[static_cast<uint32>(parent)].name) : NoSkeletonItem,
             .number = bone,
+            .retargetMode = mode,
         };
         if (auto added = AddItem(item, *input.names); !added) {
             return added;

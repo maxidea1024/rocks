@@ -51,6 +51,7 @@ struct SkeletonScene {
                                      constexpr RigBone bones[] = {
                                          {"root"}, {"tail", 0}, {"spine", 0}, {"hand", 2}};
                                      return Fill(value.bones, bones) &&
+                                            value.retargetModes.TryResize(4).IsOk() &&
                                             AddVirtual(value, "VB hand", "spine", "hand") &&
                                             AddSocket(value.sockets, "Grip", "hand") &&
                                             AddSocket(value.sockets, "Back", "spine");
@@ -78,6 +79,22 @@ struct SkeletonScene {
         }
 
         return true;
+    }
+
+    // 스켈레톤의 본마다의 retargeting 방식이 차례까지 modes와 같은지다.
+    bool HasModes(Span<const BoneTranslationRetarget> modes) noexcept {
+        auto borrowed = scene.Registry().Resolve<Skeleton>(scene.Access(), skeleton);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        bool same = value && value.Value()->retargetModes.Size() == modes.Size();
+        for (usize bone = 0; same && bone < modes.Size(); ++bone) {
+            same = value.Value()->retargetModes[bone] == modes[bone];
+        }
+
+        return same;
     }
 
     bool AddVirtual(Skeleton& value, StringView name, StringView source,

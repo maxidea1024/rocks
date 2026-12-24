@@ -32,6 +32,10 @@ constexpr TextLiteral ShowingBothToolTip =
 constexpr TextLiteral ShowingOneToolTip = Loc("SkeletonTree.Filter.ShowingOne", "Showing: {Items}");
 constexpr TextLiteral ShowingNoneToolTip = Loc("SkeletonTree.Filter.ShowingNone", "Filters.");
 constexpr TextLiteral OptionsHeading = Loc("SkeletonTree.Filter.Options", "Options");
+constexpr TextLiteral RetargetingOptionText =
+    Loc("SkeletonTree.Option.Retargeting", "Show Retargeting Options");
+constexpr TextLiteral RetargetingOptionToolTip =
+    Loc("SkeletonTree.Option.RetargetingToolTip", "Show retargeting options for each bone.");
 constexpr TextLiteral BonesHeading = Loc("SkeletonTree.Filter.Bones", "Bones");
 constexpr TextLiteral CreateHeading = Loc("SkeletonTree.New.Create", "Create");
 constexpr TextLiteral SocketsHeading = Loc("SkeletonTree.Filter.Sockets", "Sockets");
@@ -393,6 +397,14 @@ Result<SharedPtr<ui::Element>> SkeletonTreePanel::MakeFilterMenu() noexcept {
 
     ui::MenuBuilder menu(context.Value(), button_.Get());
     menu.BeginSection(Text(OptionsHeading));
+    menu.AddEntry(Text(RetargetingOptionText),
+                  {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                       tree_->SetRetargetingShown(!tree_->IsRetargetingShown());
+                   }),
+                   .isChecked = Delegate<bool()>::CreateLambda(
+                       [this]() noexcept { return tree_->IsRetargetingShown(); }),
+                   .check = ui::MenuCheckKind::Check,
+                   .toolTip = Text(RetargetingOptionToolTip)});
     for (const SkeletonViewFlag flag :
          {SkeletonViewFlag::FlattenWhenFiltering, SkeletonViewFlag::HideParentsWhenFiltering,
           SkeletonViewFlag::ShowBoneIndex}) {

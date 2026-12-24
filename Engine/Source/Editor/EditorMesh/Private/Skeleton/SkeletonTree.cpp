@@ -8,8 +8,12 @@
 #include "SkeletonTreeRow.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Localization/Loc.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -19,6 +23,13 @@ namespace rocks::editor {
 namespace skeleton_tree_file {
 
 namespace {
+
+constexpr TextLiteral NameColumnText = Loc("SkeletonTree.Column.Name", "Name");
+constexpr TextLiteral RetargetColumnText =
+    Loc("SkeletonTree.Column.Retargeting", "Translation Retargeting");
+// 채움 열의 폭 비율이다(UE CreateTreeColumns).
+constexpr float NameColumnWeight = 0.5f;
+constexpr float RetargetColumnWeight = 0.25f;
 
 void WarnTree(const Result<void>& result, StringView action) noexcept {
     if (!result) {
@@ -51,6 +62,10 @@ SkeletonTree::~SkeletonTree() noexcept {
         tree_->SetOnRowDragDetected({});
     }
 
+    if (header_) {
+        header_->SetOnColumnsChanged({});
+    }
+
     if (contextMenu_) {
         contextMenu_->DisconnectMenu();
     }
@@ -71,7 +86,11 @@ Result<void> SkeletonTree::Initialize() noexcept {
         return Result<void>::Failure(tree.Error());
     }
 
-    auto ready = tree.Value()->SetRowHeight(SkeletonTreeRowHeight);
+    auto ready = BuildHeader();
+    if (ready) {
+        ready = tree.Value()->SetRowHeight(SkeletonTreeRowHeight);
+    }
+
     if (ready) {
         ready = TryAddChild(tree.Value());
     }
@@ -96,6 +115,8 @@ Result<void> SkeletonTree::Initialize() noexcept {
     }
 
     tree_ = Move(tree.Value());
+    // 스크롤 막대의 칸만큼 머리글 줄의 오른쪽을 비운다.
+    tree_->SetHeaderRow(header_);
     tree_->SetSelectionMode(ui::ListSelectionMode::Multi);
     // 고른 바탕은 행이 칠한다.
     tree_->SetSelectionOverlayEnabled(false);
@@ -112,6 +133,46 @@ Result<void> SkeletonTree::Initialize() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> SkeletonTree::BuildHeader() noexcept {
+    auto header = SharedPtr<ui::HeaderRow>::TryMake(allocator_, allocator_, args_.shaper);
+    if (!header) {
+        return Result<void>::Failure(header.Error());
+    }
+
+    ui::HeaderRow& row = *header.Value();
+    auto ready = row.Initialize(ui::NormalFontSize);
+    if (ready) {
+        const auto name = row.AddColumn({.id = "Name",
+                                         .label = Text(NameColumnText),
+                                         .width = NameColumnWeight,
+                                         .sortable = false,
+                                         .hideable = false});
+        ready = name ? Result<void>::Success() : Result<void>::Failure(name.Error());
+    }
+
+    if (ready) {
+        const auto retarget = row.AddColumn({.id = "Retargeting",
+                                             .label = Text(RetargetColumnText),
+                                             .width = RetargetColumnWeight,
+                                             .sortable = false,
+                                             .visible = false});
+        ready = retarget ? Result<void>::Success() : Result<void>::Failure(retarget.Error());
+    }
+
+    if (ready) {
+        ready = TryAddChild(header.Value());
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    row.SetCanSelectColumns(true);
+    row.SetOnColumnsChanged(Delegate<void()>::CreateRaw(this, &SkeletonTree::HandleColumnsChanged));
+    header_ = Move(header.Value());
+    return Result<void>::Success();
+}
+
 void SkeletonTree::Disconnect() noexcept {
     if (args_.state) {
         (void)args_.state->OnModelChanged().RemoveAll(this);
@@ -122,6 +183,25 @@ void SkeletonTree::Disconnect() noexcept {
         args_.editing->SetOnPicked({});
         rename_.Cancel();
         CancelEditing();
+    }
+}
+
+// ---- 열 ----
+
+void SkeletonTree::SetRetargetingShown(bool shown) noexcept {
+    WarnTree(header_->SetColumnVisible(SkeletonRetargetColumn, shown),
+             "show its retargeting column");
+}
+
+bool SkeletonTree::IsRetargetingShown() const noexcept {
+    return header_ && header_->IsColumnVisible(SkeletonRetargetColumn);
+}
+
+void SkeletonTree::HandleColumnsChanged() noexcept {
+    for (usize index = 0; tree_ && index < tree_->RowCount(); ++index) {
+        if (auto* row = ui::ElementCast<SkeletonTreeRow>(tree_->ChildAt(index)); row != nullptr) {
+            row->SyncColumns();
+        }
     }
 }
 
@@ -432,7 +512,16 @@ Result<void> SkeletonTree::Arrange(const ui::Geometry& geometry) noexcept {
         return placed;
     }
 
-    return tree_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+    // 열의 자리는 머리글 줄을 놓은 뒤에 정해지므로 행보다 먼저 놓는다.
+    const float top = math::Min(header_->GetDesiredSize().y, geometry.size.y);
+    if (auto placed = header_->ArrangeIfNeeded(
+            geometry.MakeChild({geometry.size.x, top}, {1, 0, 0, 1, 0, 0}, {}, {}));
+        !placed) {
+        return placed;
+    }
+
+    return tree_->ArrangeIfNeeded(
+        geometry.MakeChild({geometry.size.x, geometry.size.y - top}, {1, 0, 0, 1, 0, top}, {}, {}));
 }
 
 } // namespace rocks::editor

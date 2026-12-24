@@ -989,6 +989,9 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(document_ != nullptr &&
                                  CheckSkeletonSocket(*this, document_->History(), context),
                              "the socket has a gizmo and details", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckSkeletonRetargeting(*this, document_->History(), context),
+                             "the skeleton tree shows the retargeting column", passed);
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {

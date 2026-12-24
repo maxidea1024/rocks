@@ -25,11 +25,13 @@ class TextLabel;
 namespace rocks::editor {
 
 struct SkeletonItem;
+class SkeletonRetargetCell;
 class SkeletonTree;
 
 // Skeleton 트리의 행이다(Docs/Design/MeshEditor 17.4절 6): 펼침 화살표, 종류 아이콘, 이름,
 // 꼬리글(본 번호나 메시 소켓 표시). 소켓과 가상 본의 이름은 칸 안에서 고친다(17.7절 8, 17.9절).
-// 가상 본의 접두사("VB")는 고칠 수 없는 글자로 칸 앞에 보인다. 트리가 행을 다시
+// 가상 본의 접두사("VB")는 고칠 수 없는 글자로 칸 앞에 보인다. "Translation Retargeting" 열이
+// 보이면 스켈레톤에 있는 본에 방식을 고르는 칸이 있다(17.9절 MX9e2). 트리가 행을 다시
 // 쓰므로 Bind가 값을 바꾼다. 소유 스레드 전용이다.
 class SkeletonTreeRow final : public ui::Element {
     ROCKS_UI_ELEMENT(SkeletonTreeRow, ui::Element)
@@ -44,6 +46,8 @@ public:
     // 전이거나 모델에 없는 키 NotReady, 글자의 오류(Warning을 남긴다).
     Result<void> Bind(ui::TableItem item) noexcept;
     void SetSelected(bool selected) noexcept;
+    // 트리의 열이 바뀌었다. 칸의 보이기와 자리를 맞춘다.
+    void SyncColumns() noexcept;
     // 고치던 이름을 확정하지 않고 닫는다.
     void CancelEditing() noexcept;
 
@@ -60,6 +64,8 @@ public:
     ui::InlineEditableText* Editor() const noexcept;
     ui::TextLabel* Suffix() const noexcept;
     ui::Frame* Icon() const noexcept;
+    // retargeting 방식의 칸이다. 열이 숨었거나 방식이 없는 항목이면 접혀 있다.
+    SkeletonRetargetCell* Retargeting() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -79,6 +85,9 @@ private:
     // 이름 name을 접두사와 이름 칸에 보인다.
     Result<void> BindEditor(StringView name) noexcept;
     Result<void> BindSuffix(const SkeletonItem& entry) noexcept;
+    Result<void> BindRetargeting(const SkeletonItem& entry) noexcept;
+    // 이름 열에 드는 칸들을 놓는다.
+    Result<void> ArrangeName(const ui::Geometry& geometry) noexcept;
 
     Allocator& allocator_;
     SkeletonTree& tree_;
@@ -89,6 +98,7 @@ private:
     SharedPtr<ui::TextLabel> prefix_;
     SharedPtr<ui::InlineEditableText> editor_;
     SharedPtr<ui::TextLabel> suffix_;
+    SharedPtr<SkeletonRetargetCell> retargeting_;
     EditorDropHint hint_;
     // editor_에 보인 글이다(바꾸지 않은 확정을 가린다).
     String shownName_;
@@ -96,6 +106,8 @@ private:
     ui::TableItem item_{};
     uint32 hoverCount_ = 0;
     bool selected_ = false;
+    // 보이는 항목에 retargeting 방식이 있다.
+    bool hasRetargeting_ = false;
 };
 
 } // namespace rocks::editor

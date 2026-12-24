@@ -34,6 +34,7 @@ namespace {
 
 constexpr StringView SkeletonTreeCaptureName = "SkeletalMeshSkeletonTree.ppm";
 constexpr StringView BonePickerCaptureName = "SkeletalMeshVirtualBonePicker.ppm";
+constexpr StringView RetargetingCaptureName = "SkeletalMeshRetargeting.ppm";
 constexpr StringView BonesCaptureName = "SkeletalMeshViewportBones.ppm";
 constexpr StringView BonesMenuCaptureName = "SkeletalMeshViewportBonesMenu.ppm";
 constexpr StringView SocketCaptureName = "SkeletalMeshSocketGizmo.ppm";
@@ -245,6 +246,57 @@ bool CheckSkeletonSocket(MeshEditorWindow& window, TransactionHistory& history,
     return Expect(docks->ActivateTab(SkeletalMeshEditorAssetDetailsTab).IsOk() &&
                       DrawViewportScene(context) && !tool->Gizmo().Frame().HasValue(),
                   "the viewport draws without the socket", passed) &&
+           passed;
+}
+
+bool CheckSkeletonRetargeting(MeshEditorWindow& window, TransactionHistory& history,
+                              const PanelSelfCheckContext& context) noexcept {
+    if (!context.drawFrames.IsBound() || !context.capture.IsBound()) {
+        return true;
+    }
+
+    bool passed = true;
+    const MeshSkeletonTools* const tools = window.Skeleton();
+    const SkeletonTreePanel* const panel =
+        tools != nullptr && tools->Tab() ? tools->Tab()->Panel() : nullptr;
+    if (!Expect(panel != nullptr && panel->Tree() != nullptr && tools->State() &&
+                    !tools->State()->Model().Items().IsEmpty(),
+                "the tab has its bones", passed)) {
+        return false;
+    }
+
+    SkeletonState& state = *tools->State();
+    SkeletonTree& tree = *panel->Tree();
+    const Span<const SkeletonItem> items = state.Model().Items();
+    const SkeletonItemRef source = items[0].ref;
+    // 메시의 본이 앞이라 마지막으로 찾은 본이 가장 깊거나 스켈레톤에만 있는 본이다.
+    Name target = source.name;
+    for (const SkeletonItem& item : items) {
+        if (item.retargetMode.HasValue()) {
+            target = item.ref.name;
+        }
+    }
+
+    const usize records = history.UndoCount();
+    Expect(state.Selection().SelectOne(source).IsOk(), "the first bone is selected", passed);
+    if (!tools->Editing()->CanAddVirtualBones()) {
+        Log::Info(LogEditorMesh, "Skeleton self check: the skeleton is read-only; the retargeting "
+                                 "column is not checked");
+        state.Selection().Clear();
+        return passed;
+    }
+
+    tree.SetRetargetingShown(true);
+    Expect(tools->Editing()->AddVirtualBones(target).IsOk() && context.drawFrames.Execute() &&
+               tree.IsRetargetingShown() && context.capture.Execute(RetargetingCaptureName),
+           "the capture of the retargeting column is written", passed);
+
+    Expect(history.UndoCount() == records + 1 && history.Undo().IsOk(),
+           "the virtual bone is undone", passed);
+    tree.SetRetargetingShown(false);
+    state.Selection().Clear();
+    return Expect(context.drawFrames.Execute() && !tree.IsRetargetingShown(),
+                  "the tree draws without the column", passed) &&
            passed;
 }
 
