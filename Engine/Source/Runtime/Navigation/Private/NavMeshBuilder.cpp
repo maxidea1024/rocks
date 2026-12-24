@@ -13,6 +13,7 @@
 #include "RecastLogContext.h"
 #include "RecastRuntime.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/Span.h>
@@ -20,6 +21,7 @@
 #include <Core/Move.h>
 #include <Navigation/NavigationSettings.h>
 #include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Task/ParallelFor.h>
 #include <Task/WorkerScheduler.h>
 #include <string.h>
@@ -112,6 +114,8 @@ struct NavTileTask {
     usize triangleCount = 0;
     unsigned char* data = nullptr;
     int dataSize = 0;
+    // 짓는 데 걸린 시간이다(ROCKS_DEBUG_DRAWING이 0이면 0).
+    uint64 buildNanoseconds = 0;
 };
 
 // 지을 tile 목록((ty, tx) 순서 — NV1 직렬 순서)과 tile별 삼각형 번호다.
@@ -1140,9 +1144,17 @@ Result<void> BuildTileList(const NavGeometry& geometry, const navigation::NavBui
             NavTileTask& task = tiles.tasks[i];
             const Span<const uint32> numbers(tiles.triangles.Data() + task.firstTriangle,
                                              task.triangleCount);
+#if ROCKS_DEBUG_DRAWING
+            const uint64 started = platform::MonotonicNanoseconds();
+#endif
             const ErrorCode error =
                 BuildTile(task, plan, input, numbers, agent, generation.partitioning, marks, areas,
                           context, buffers);
+#if ROCKS_DEBUG_DRAWING
+            // 시계 눈금보다 짧아도 지은 tile이다. 0은 시간이 없다는 뜻이다.
+            task.buildNanoseconds =
+                math::Max(platform::MonotonicNanoseconds() - started, uint64{1});
+#endif
             if (error != ErrorCode::None) {
                 return error;
             }
@@ -1264,6 +1276,7 @@ Result<void> AddBuiltTiles(NavMesh::State& state, NavTileList& tiles) noexcept {
 
         task.data = nullptr;
         ++state.tileCount;
+        navigation::SetTileBuildTime(state, {task.tx, task.ty}, task.buildNanoseconds);
     }
 
     // tile을 모두 더한 뒤에 본다(개정 54).
@@ -1407,9 +1420,11 @@ Result<void> BuildTileWith(const navigation::NavBuildPlan& plan, const Vec3d& or
                            const NavMeshGenerationSettings& generation, const NavAreaTable& areas,
                            Span<const Box<double>> bounds, uint32 agentIndex, NavTileCoord tile,
                            const NavGeometry& geometry, unsigned char*& data, int& size,
-                           Array<NavDroppedLink>& dropped, Array<uint32>& owners) noexcept {
+                           uint64& buildNanoseconds, Array<NavDroppedLink>& dropped,
+                           Array<uint32>& owners) noexcept {
     data = nullptr;
     size = 0;
+    buildNanoseconds = 0;
     if (!CheckTileCoord(plan, tile)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1439,6 +1454,7 @@ Result<void> BuildTileWith(const navigation::NavBuildPlan& plan, const Vec3d& or
     NavTileTask& done = tiles.tasks[0];
     data = done.data;
     size = done.data != nullptr ? done.dataSize : 0;
+    buildNanoseconds = done.buildNanoseconds;
     done.data = nullptr;
     return Result<void>::Success();
 }
@@ -1579,10 +1595,10 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavMesh& navMesh, NavTileCoo
     NavTileData result;
     result.coord_ = tile;
     result.buildSerial_ = state->buildSerial;
-    if (Result<void> built =
-            BuildTileWith(state->plan, state->origin, state->agent, state->generation, state->areas,
-                          state->bounds.View(), state->agentIndex, tile, geometry, result.data_,
-                          result.size_, result.droppedLinks_, result.linkOwners_);
+    if (Result<void> built = BuildTileWith(
+            state->plan, state->origin, state->agent, state->generation, state->areas,
+            state->bounds.View(), state->agentIndex, tile, geometry, result.data_, result.size_,
+            result.buildNanoseconds_, result.droppedLinks_, result.linkOwners_);
         !built) {
         return Result<NavTileData>::Failure(built.Error());
     }
@@ -1601,10 +1617,10 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavTileBuildContext& context
     NavTileData result;
     result.coord_ = tile;
     result.buildSerial_ = state->buildSerial;
-    if (Result<void> built =
-            BuildTileWith(state->plan, state->origin, state->agent, state->generation, state->areas,
-                          state->bounds.View(), state->agentIndex, tile, geometry, result.data_,
-                          result.size_, result.droppedLinks_, result.linkOwners_);
+    if (Result<void> built = BuildTileWith(
+            state->plan, state->origin, state->agent, state->generation, state->areas,
+            state->bounds.View(), state->agentIndex, tile, geometry, result.data_, result.size_,
+            result.buildNanoseconds_, result.droppedLinks_, result.linkOwners_);
         !built) {
         return Result<NavTileData>::Failure(built.Error());
     }
@@ -1760,6 +1776,7 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
             }
 
             --state->tileCount;
+            navigation::SetTileBuildTime(*state, tile.coord_, 0);
             markChanged();
         }
 
@@ -1783,6 +1800,7 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
         tile.data_ = nullptr;
         tile.size_ = 0;
         ++state->tileCount;
+        navigation::SetTileBuildTime(*state, tile.coord_, tile.buildNanoseconds_);
         markChanged();
         // 시작점이 이어지지 않은 연결을 tile 결과에 더한다(보고만 — 할당 실패는 Warning, 개정 54).
         if (Result<void> reported = AppendUnconnectedStarts(
@@ -2226,6 +2244,11 @@ Result<NavTileData> NavMeshBuilder::TakeTile(NavMesh& navMesh, NavTileCoord coor
     memcpy(bytes, existing->data, static_cast<usize>(existing->dataSize));
     tile.data_ = bytes;
     tile.size_ = existing->dataSize;
+    if (const uint64* built = state->tileBuildNanoseconds.Find(navigation::TileKeyOf(coord));
+        built != nullptr) {
+        tile.buildNanoseconds_ = *built;
+    }
+
     if (dtStatusFailed(state->mesh->removeTile(ref, nullptr, nullptr))) {
         Log::Warning(navigation::LogNavigation, "Navmesh tile ({X}, {Y}) could not be removed",
                      coord.x, coord.y);
@@ -2233,6 +2256,7 @@ Result<NavTileData> NavMeshBuilder::TakeTile(NavMesh& navMesh, NavTileCoord coor
     }
 
     --state->tileCount;
+    navigation::SetTileBuildTime(*state, coord, 0);
     ++state->version;
     return Result<NavTileData>::Success(Move(tile));
 }
@@ -2256,6 +2280,7 @@ Result<void> NavMeshBuilder::RemoveTile(NavMesh& navMesh, NavTileCoord coord) no
     }
 
     --state->tileCount;
+    navigation::SetTileBuildTime(*state, coord, 0);
     ++state->version;
     return Result<void>::Success();
 }

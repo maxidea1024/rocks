@@ -184,3 +184,19 @@
 | PUD203 | 입자·이미터로 풀리는 binding의 이전 이름은 이름공간(`Particles.`·`Emitter.`)을 붙인 뒤 첫 마디 뒤에 `Previous`를 넣음(root는 `Previous.`로 시작 — `Particles.Previous.Module.Foo`, Explicit 소스 유지) | 차이 | 10.12.3절 — UE는 이름공간 없는 `RootName` 마디 기준(여러 마디 이름은 `Particles.Module.Previous.Foo` — Plume 컴파일러는 `Particles.` 바로 뒤 `Previous`만 알아봄, PUD78)이고 이전 binding을 `ImplicitFromSource`로 되돌림 | UE대로 rootName 마디 기준·소스 되돌림 |
 | PUD204 | 컴파일 결과 `RendererBindings` 구역은 쓰지 않음(구역 번호는 형식에 남김) — binding은 실행 설정이 layout으로 푼다 | 차이 | 10.12.5절 — PUD197과 짝, UE도 `CacheFromCompiledData`에서 푼다 | 컴파일러가 offset 구역을 씀 |
 | PUD205 | binding 이름과 머티리얼 attribute binding 변수 이름은 `String`, 기본값은 생성자에서 만들고 할당 실패는 Fatal | 차이(저장) | 10.12.2절 — `Name`은 등록표 pool이 필요해 객체 생성자에서 만들 수 없음 | `Name` + init hook |
+| PUD206 | 머티리얼 cutout 텍스처 찾기는 PU17 편집 동작, 편집기 미리보기 cutout은 PU16(저장하지 않는 자리), 렌더러 피드백은 PU17 | 순서 | 10.13.1절 — UE도 찾기는 편집 때만, 쿠킹은 저장된 `CutoutTexture`만 | PU6b에서 머티리얼 사슬 걷기까지 |
+| PUD207 | cutout 다음 프레임 좌표를 가로 수로 나눠 구함 — UE와 같은 결과는 한 행 격자에서만 | 차이 | 10.13.3절 — UE는 프레임 수로 나눠 세로 1 이상 행에서 다른 texel을 합침(버그) | UE 식 그대로 |
+| PUD208 | SubUV 프레임 수 상한 4096, 넘으면 `InvalidArgument`(`cutoutIgnoreSubUv`에도) | 차이 | 10.13.1절 — Plume 쿠킹 비용·되풀이 메모리 상한 | 상한 없음 |
+| PUD209 | 2D 볼록 껍질 반복이 점 수를 넘으면 실패, 굽기는 그 프레임을 기본 프레임으로 하고 처리기 경고 | 차이 | 10.13.2절 — UE는 반대각선 일직선 후보에서 돌아오지 않음 | UE 그대로 |
+| PUD210 | cutout 결과는 너겟 bucket `plume`에 UE DDC 키 성분으로 | 같음 | 10.13.4절 | 매번 굽기 |
+| PUD211 | UE가 그 파일을 굽는 형식으로 읽음(UE 여섯 + `GA8`·`GA16`), `G16`·`R16F`는 기본 프레임 + 처리기 경고, `.hdr`은 굽는다 | 같음(파일 기준) · `.hdr` 차이 | 10.13.3절 | Plume 원본 형식 이름으로만 판정 |
+| PUD212 | cutout 굽기 함수·패키지 cutout 쿠킹은 `PlumeCook`, 이미터·시스템 처리기가 같은 공용 단계를 부름 | 결정 | 10.13.4절 — 렌더러가 든 패키지마다(이미터·시스템 사본) 실림 | `Plume` 런타임 모듈, 이미터 처리기만 |
+| PUD213 | 8 정점 표본은 `RenderBase` `LcgFractionStream`(UE `FRandomStream` 수열) | 같음 | 10.13.3절 | Core `RandomStream`(다른 수열), Core로 옮김 |
+| PUD214 | `cutoutTexture` 패키지를 이미터·시스템 Build 의존으로 | 결정 | 10.13.5절 — EditorOnly 간선은 cookKey에 들어가지 않음 | 너겟 키만 |
+| PUD215 | PU7을 a(자산·binding·layout·경계)·b(Ribbon CPU 정점)·c(Light 모으기)·d(Mesh 준비)·e(렌더 연결·장면)로 나누고 FU13·PUR16 없이 되는 a–d를 앞에 둠 | 순서 | 10.14.1절 | 기다림 |
+| PUD216 | `Plume` → `Mesh` 모듈 의존(`ObjectRef<StaticMesh>`) | 결정 | 10.14.2절 — PUD199와 같음 | `SoftObjectRef<Asset>` |
+| PUD217 | `PlumeParameterBinding`은 화면 이름만 저장하고 쓸 때 `Emitter.`를 푼다 | 차이(저장) | 10.14.4절 — PUD197과 짝 | UE처럼 풀린 이름·화면 이름 둘 다 |
+| PUD218 | 값 있는 binding의 값은 `binding.type`의 byte 표현(`PlumeStoredParameter`와 같은 인코딩), 읽기는 타입 검사 | 결정 | 10.14.2절 — UE도 byte 배열이고 쓰임이 int·float·vec2·vec3(PU14 분석 이미터)로 갈림 | int32 고정(PU14에서 다시 바꿔야 함) |
+| PUD219 | Ribbon 잇기·리본 번호 binding 열 타입이 다르면 경고 한 번 뒤 다음 후보 | 차이 | 10.14.5절 — UE accessor는 조용히 무효 | 조용히 다음 후보 |
+| PUD220 | 메시 경계는 찾기 인터페이스(`Found`·`NoRenderData`·`NotFound`)로 얻고, 못 얻은 메시는 경계에서 빼고 읽기마다 메시 자산당 경고 한 번, 찾기 없음은 `InvalidArgument`, 편집기 미리보기는 render data 있는 찾기를 넘김 | 차이 | 10.14.6절 — UE 메시는 늘 render data가 있고 Rocks 편집 패키지는 비어 있음 | 0 상자로 넣음, Mesh 모듈에 원본 LOD 경계 함수 |
+| PUD221 | Mesh 경계에서 음수 `scale` 성분은 그 성분 min·max를 바꿔 합친다 | 차이(UE 결함) | 10.14.6절 — UE는 뒤집힌 상자를 합쳐 다른 메시와 섞이면 extent가 작아짐 | UE 그대로 |

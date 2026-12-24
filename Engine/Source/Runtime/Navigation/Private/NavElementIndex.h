@@ -69,6 +69,11 @@ public:
         return lookup_.Count();
     }
 
+    // 넣기, 빼기, 켜기, 끄기마다 오르는 번호다. 같으면 요소가 그대로다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
     // 비우고 켠다(처음이면 LooseOctree를 만든다). 오류: LooseOctree::TryCreate 오류(OutOfMemory 등
     // — 꺼진 채).
     Result<void> Activate() noexcept;
@@ -114,6 +119,7 @@ private:
     Array<Slot> slots_;
     Array<uint32> freeSlots_;
     HashMap<ObjectHandle, uint32> lookup_;
+    uint64 revision_ = 0;
     bool active_ = false;
 };
 

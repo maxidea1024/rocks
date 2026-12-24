@@ -2,6 +2,7 @@
 #include <TestSupport/Test.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Time/DateTime.h>
 #include <Localization/CultureRules.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
@@ -95,6 +96,14 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
         (void)Loc("FatalTest.Unused", "{Count}").Format({{"Count", 1}, {"Extra", value}});
     } else if (scenario == "format-code-kind") {
         (void)Loc("FatalTest.Kind", "{Count, plural, other {#}}").Format({{"Count", value}});
+    } else if (scenario == "format-code-date") {
+        (void)Loc("FatalTest.Date", "{When, date}").Format({{"When", 1}});
+    } else if (scenario == "format-code-date-number") {
+        (void)Loc("FatalTest.DateNumber", "{Ratio, number, percent}")
+            .Format({{"Ratio", DateTime::MinValue()}});
+    } else if (scenario == "format-code-date-select") {
+        (void)Loc("FatalTest.DateSelect", "{When, select, other {x}}")
+            .Format({{"When", DateTime::MinValue()}});
     } else if (scenario == "provider-scope-order") {
         // 바깥 범위를 먼저 닫는다(안쪽부터 닫는 규칙 위반).
         SourceTextContextProvider first;
@@ -202,6 +211,9 @@ TEST(TextFormatCodePatternMismatchesAreFatal) {
     CheckFatal("format-code-missing", "Text format arguments do not match the pattern");
     CheckFatal("format-code-unused", "Text format arguments do not match the pattern");
     CheckFatal("format-code-kind", "Text format arguments do not match the pattern");
+    CheckFatal("format-code-date", "Text format arguments do not match the pattern");
+    CheckFatal("format-code-date-number", "Text format arguments do not match the pattern");
+    CheckFatal("format-code-date-select", "Text format arguments do not match the pattern");
     CheckFatal("format-not-source", "Text::Format received a pattern that is not source text");
     CheckFatal("format-metadata-pattern", "Text::Format received a metadata text as its pattern");
 }
