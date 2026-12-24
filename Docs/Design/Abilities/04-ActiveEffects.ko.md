@@ -19,7 +19,7 @@ Result<AbilityEffectApplied> applied = source.ApplyEffectTo(target, spec.Value()
 순서는 UE와 같다.
 
 1. 권한 검사. 서버이거나 예측 스텝이어야 한다(10장).
-2. 면역. 붙어 있는 효과의 `Immunity` 규칙이 막으면 `Immune`이다. 억제된 효과의 면역은 듣지 않는다. 막은 효과와 막힌 효과를 알린다.
+2. 면역. 붙어 있는 효과의 `Immunity` 규칙이 막으면 `Immune`이다. 억제된 효과의 면역은 듣지 않는다. 막은 효과의 handle과 막힌 적용의 값을 `Blocked`로 알린다(4.7절).
 3. 규칙마다 `CanApply`. 확률·태그 조건·직접 짠 조건이다.
 4. 즉시 효과면 4.2절, 아니면 4.3절.
 5. 규칙마다 `OnApplied`. 이어지는 효과와 `RemoveOther`가 여기서 간다.
@@ -56,7 +56,7 @@ hook이 실행 중인 효과의 레벨이나 쓰는 쪽이 넣은 크기를 바�
 
 - 새 수 = 옛 수 + 새 수. 한도를 넘으면 한도까지다.
 - 옛 수와 새 수의 합이 한도를 넘으면 넘침이다. 한도 5에 3개가 있고 4개가 오면 넘친 것이다. 처음 붙을 때부터 한도를 넘어도 같다. 쌓을 때는 UE 5.8의 지금 기본 동작과 같다(옛 동작은 이미 한도에 있을 때만이다). 처음 붙을 때는 다르다. UE는 쌓는 효과가 새로 붙을 때마다 한도를 보지 않고 `OverflowEffects`를 적용하고, 막기와 지우기를 켠 효과는 처음부터 붙지 못한다. Rocks는 한도를 넘었을 때만 한다.
-  - `overflowEffects`를 한 번 적용한다. 레벨, 문맥, 쓰는 쪽이 넣은 크기, 처음 쏜 때의 원본 태그를 잇는다. 원본의 수치는 지금 잡는다. 원본이 사라졌으면 잡지 못한다. 이번만 더한 효과의 태그는 잇지 않는다. 이 효과가 붙어 있던 것을 지우거나 쌓을 수 있으므로 그 뒤의 수로 이어 간다.
+  - `overflowEffects`를 한 번 적용한다. 레벨, 문맥, 쓰는 쪽이 넣은 크기, 처음 쏜 때의 원본 태그를 잇는다. 원본의 수치는 지금 잡는다. 원본이 사라졌으면 잡지 못한다. 이번만 더한 효과의 태그는 이어지는 효과에서 원본의 태그로 친다. 이 효과 자신의 태그(`EffectAssetTags`)는 잇지 않는다. UE와 같다. 이 효과가 붙어 있던 것을 지우거나 쌓을 수 있으므로 그 뒤의 수로 이어 간다.
   - `denyOverflow`가 아니면 한도까지 채우고 기간과 적용 값을 새로 한다.
   - `denyOverflow`이고 이미 한도였으면 거절이다. 기간도 새로 하지 않는다. 한도 아래였으면 한도까지 채운다.
   - `denyOverflow`와 `clearOnOverflow`가 모두 켜져 있으면 붙어 있던 것까지 지우고 거절이다.
@@ -115,16 +115,17 @@ World의 일정(`AbilityWorldSubsystem`)이 `(시각, 종류, 넣은 순서, 컴
 
 ## 4.6 지우기
 
-`RemoveEffect(handle, stacks = 전부)`, `RemoveEffects(query)`, `RemoveEffectsWithTags(tags)`다. 뒤의 둘은 효과의 태그를 읽는 AB3에서 더한다.
+`RemoveEffect(handle, stacks = 전부)`, `RemoveEffects(query, stacks = 전부)`, `RemoveEffectsWithTags(tags)`다. 뒤의 둘은 지우거나 줄인 효과의 수를 돌려준다. `RemoveEffectsWithTags`는 자신의 태그나 주는 태그 가운데 하나라도 `tags`에 들면 지운다. 맞는 효과를 모두 고른 뒤에 지운다. 그래서 고르다가 할당에 실패하면 아무것도 지우지 않고, 지우는 동안 새로 붙은 효과는 남는다.
 
 - 일부만 빼면 수와 크기만 바뀐다. 주기와 기간은 그대로다.
 - 모두 빼면 연출 신호를 끄고, 태그와 막기를 풀고, 변경을 빼고, 일정에서 빼고, 규칙의 `OnRemoved`(이유: `Expired`·`Removed`·`Overflow`·`TagConditions`·`ComponentLeft`)와 알림을 부른다.
+- 떨어질 때의 순서는 규칙의 `OnRemoved`, 끝나면 적용하는 효과(5.2절 `EffectAdditional`), `endWithOwner`로 함께 끝나는 효과, 알림 `Removed`다. UE와 같다.
 - 목록을 도는 가운데면 표시만 하고 실제 칸은 바깥 순회가 끝날 때 비운다(ABD7). 표시한 효과는 어떤 조회에도 나오지 않는다.
 
 ## 4.7 조회와 알림
 
-- `ActiveEffects(out)`(AB3에서 `query`를 더한다), `EffectStackCount(handle)`, `EffectRemaining(handle) → Optional<float>`(무기한이면 비었다), `EffectStart(handle) → Optional<double>`, `CooldownRemaining(tags) → {남은 시간, 전체}`(AB4).
-- 알림은 `AbilityEffectEvent{kind, effect, target, data, context, level, oldStacks, stacks, inhibited, removal}` 하나다. `kind`는 `Applied`·`AppliedToTarget`·`Executed`·`ExecutedOnTarget`·`StacksChanged`·`TimeChanged`·`DurationEnded`·`InhibitionChanged`·`Removed`다. 그 효과가 바꾼 수치와 태그의 알림이 간 뒤에 보낸다. `InhibitionChanged`는 `Applied` 뒤부터, 마지막으로 알린 억제와 다를 때만 간다. 억제된 채 붙은 효과는 `Applied`의 `inhibited`가 참이다. 다른 알림이나 hook 안에서 적용했으면 바깥의 알림이 끝날 때까지 수치와 태그의 알림이 밀리므로 효과의 알림이 먼저다. 참조는 부르는 동안만 유효하다. `stacks`는 부르는 때의 수다. 알림 안에서 또 쌓으면 안쪽의 알림이 먼저 가고, 바깥의 알림도 마지막 수를 말한다.
+- `ActiveEffects(out)`, `ActiveEffects(query, out)`, `EffectData(handle)`(실행 사본), `EffectContext(handle)`, `EffectLevel(handle)`, `IsEffectInhibited(handle)`, `EffectStackCount(handle)`, `EffectRemaining(handle) → Optional<float>`(무기한이면 비었다), `EffectStart(handle) → Optional<double>`, `CooldownRemaining(tags) → {남은 시간, 전체}`(AB4).
+- 알림은 `AbilityEffectEvent{kind, effect, target, data, context, level, oldStacks, stacks, inhibited, removal}` 하나다. `kind`는 `Applied`·`AppliedToTarget`·`Executed`·`ExecutedOnTarget`·`StacksChanged`·`TimeChanged`·`DurationEnded`·`InhibitionChanged`·`Blocked`·`Removed`다. `Blocked`는 붙어 있는 효과의 면역이 적용 하나를 막았다는 뜻이다(5.2절). `effect`는 막은 효과의 handle이고, 나머지 칸은 막힌 적용의 값이다. 그 효과가 바꾼 수치와 태그의 알림이 간 뒤에 보낸다. `InhibitionChanged`는 `Applied` 뒤부터, 마지막으로 알린 억제와 다를 때만 간다. 억제된 채 붙은 효과는 `Applied`의 `inhibited`가 참이다. 다른 알림이나 hook 안에서 적용했으면 바깥의 알림이 끝날 때까지 수치와 태그의 알림이 밀리므로 효과의 알림이 먼저다. 참조는 부르는 동안만 유효하다. `stacks`는 부르는 때의 수다. 알림 안에서 또 쌓으면 안쪽의 알림이 먼저 가고, 바깥의 알림도 마지막 수를 말한다.
 - UE와 다른 점: `StacksChanged`는 수가 바뀌었을 때만, `TimeChanged`는 기간을 다시 세었거나 고쳤을 때만 간다. UE는 쌓을 때마다 둘 다 부른다. `stackDuration`이 `Keep`이면 끝나는 때가 그대로다(UE의 `NeverRefresh`는 끝을 옮기지 않으면서 적용 값의 기간은 새 것으로 바꾼다).
 - 효과마다: `WatchEffect(handle, function)`. 그 효과의 알림만 받고, `Removed`를 마지막으로 스스로 풀린다. UE는 구조체에 대리자 넷이다.
 - 컴포넌트 전체: `WatchEffects(function)`. 받은 효과의 알림 모두와, 자기가 원본인 효과의 `AppliedToTarget`과 `ExecutedOnTarget`(주기 실행마다 — UE `OnPeriodicGameplayEffectExecuteDelegateOnTarget`)이다. Sparks가 `on`으로 받는 event는 AB7에서 더한다.

@@ -36,9 +36,9 @@ AB3의 범위다. AB3a부터 AB3d까지 넷으로 나눈다(1.4절). 능력을 �
 | `EffectTagConditions` | `TargetTagRequirements` | `application`(적용 조건), `ongoing`(맞지 않으면 억제), `removal`(맞으면 지움). 셋 모두 `TagRequirements`다 |
 | `EffectChance` | `ChanceToApply` | `LeveledValue` 확률. 1 이상이면 늘, 0 이하면 결코 |
 | `EffectCustomCondition` | `CustomCanApply` | 직접 짠 `EffectCondition` 하위 객체들. 모두 참이어야 한다 |
-| `EffectImmunity` | `Immunity` | 질의 여럿. 붙어 있고 억제되지 않은 동안 맞는 효과의 적용을 막는다 |
-| `EffectRemoveOther` | `RemoveOther` | 적용할 때 질의에 맞는 다른 효과를 지운다. 같은 에셋의 효과는 지우지 않는다 |
-| `EffectAdditional` | `AdditionalEffects` | `onApplied`, `onCompleteAlways`·`onExpired`·`onRemovedEarly`. `onApplied`의 항목은 하위 객체 `EffectLink{effect, requiredSourceTags, endWithOwner, stacksToRemove}`다. `endWithOwner`면 이 효과가 떨어질 때 함께 떨어진다. `copyCallerData`면 넣은 값과 더한 태그를 이어지는 효과에 넘긴다 |
+| `EffectImmunity` | `Immunity` | `queries`. 붙어 있고 억제되지 않은 동안, 하나라도 맞는 효과의 적용을 막는다 |
+| `EffectRemoveOther` | `RemoveOther` | `queries`. 적용할 때마다 하나라도 맞는 다른 효과를 지운다. 같은 에셋의 효과는 지우지 않는다 |
+| `EffectAdditional` | `AdditionalEffects` | 이어서 대상에 적용할 효과. 적용할 때의 `onApplied`, 떨어질 때의 `onCompleteAlways`·`onExpired`·`onRemovedEarly`, `copyCallerData`(5.8절) |
 | `EffectGrantAbilities` | `Abilities` | 붙어 있는 동안 능력을 준다. 항목은 하위 객체다(정의, 입력 태그, 레벨). 레벨은 `LeveledValue`, 빼는 방법은 `Cancel`·`WhenEnded`·`Keep`이다 |
 | `EffectBlockAbilities` | `BlockAbilityTags` | 붙어 있는 동안 이 태그의 능력을 막는다 |
 | `EffectCancelAbilities` | `CancelAbilityTags` | 맞는 능력을 취소한다. 적용할 때나 실행할 때마다 |
@@ -60,18 +60,24 @@ AB3의 범위다. AB3a부터 AB3d까지 넷으로 나눈다(1.4절). 능력을 �
 
 ## 5.4 질의
 
+에셋에는 구조체 `EffectQuery`로 적는다. 칸은 `owningTags`·`assetTags`·`sourceTags`(모두 `TagRequirements`), `attribute`, `effect`다. 사본을 만들 때 `AbilityEffectQuery`로 푼다. 게임 규칙은 `EffectDataReader::ReadQuery`로 푼다. 코드는 `AbilityEffectQuery`를 바로 만들어 칸을 채운다.
+
 `AbilityEffectQuery`의 칸은 모두 그리고(AND)로 잇는다. 빈 질의는 아무것도 고르지 않는다. 모두를 고르려면 `AbilityEffectQuery::All()`이다. UE의 빈 질의는 부르는 자리마다 뜻이 다르다.
 
 | 칸 | 보는 것 |
 |---|---|
 | `owningTags` | 효과 자신의 태그와 준 태그 |
 | `assetTags` | 효과 자신의 태그 |
-| `sourceTags`·`sourceSpecTags` | 원본의 태그, 적용 값에만 더한 태그 |
-| `attribute` | 이 수치를 바꾸는 효과 |
-| `effect` | 이 에셋 |
+| `sourceTags` | 태그 조건이 보는 원본의 태그(원본 Actor의 태그와 효과 자신의 태그) |
+| `attribute` | 이 수치의 변경이 있는 효과 |
+| `effect` | 이 에셋. 에셋을 읽지 않고 id만 견준다 |
 | `sourceObject`·`instigator` | 문맥의 객체 |
 | `ignored` | 뺄 handle들 |
-| `custom` | C++ 함수(에셋에는 없다) |
+
+- 적용 값에만 더한 태그(`AddAssetTag`·`AddGrantedTag`)도 본다. UE와 같다.
+- UE의 `SourceTagQuery`는 적용 값의 원본 태그만 본다. 그것은 효과 자신의 태그라 `assetTags`로 갈음한다. UE의 `CustomMatchDelegate`에 해당하는 칸은 없다. `ActiveEffects(query, out)`로 고르고 `EffectData`·`EffectContext`로 마저 가른 뒤 `RemoveEffect`를 부른다.
+- 에셋의 빈 질의는 데이터 오류다(`EmptyQuery`). UE는 말없이 넘긴다.
+- 태그 조건이 있는 질의의 사전이 효과의 사전과 다르면 `InvalidArgument`다.
 
 ## 5.5 크기 계산 — `MagnitudeCalculation`
 
@@ -94,3 +100,17 @@ AB3의 범위다. AB3a부터 AB3d까지 넷으로 나눈다(1.4절). 능력을 �
 UE `UGameplayTagReponseTable`이다. 에셋의 항목은 `{태그, 효과 목록, 반대 태그, 효과 목록, 수의 한도}`다. 컴포넌트의 `tagEffects`(Edit, `SoftObjectRef`)로 고른다. UE는 프로젝트 전역 설정 하나다.
 
 - 두 태그의 수를 뺀 값이 양이면 앞의 효과를, 음이면 뒤의 효과를 그 수만큼의 레벨로 붙인다. 0이면 뗀다. "빨라짐 3, 느려짐 2면 빨라짐 1"이 데이터로 된다.
+
+## 5.8 이어지는 효과 — `EffectAdditional`
+
+효과 하나가 다른 효과를 부른다. 모두 같은 대상에 건다.
+
+예: 얼음 화살은 맞을 때 느려짐을 함께 걸고(`onApplied`, `endWithOwner`), 다 녹으면 5초 동안 다시 얼지 않게 하고(`onExpired`), 해제 주문으로 일찍 풀리면 피해를 조금 준다(`onRemovedEarly`).
+
+- `onApplied`의 항목은 하위 객체 `EffectLink{effect, requiredSourceTags, endWithOwner, stacksToRemove}`다. 적용할 때마다(쌓을 때와 즉시 효과도) 적은 순서대로 건다. 원본 Actor의 태그가 `requiredSourceTags`를 모두 가져야 한다. 처음 쏜 때 잡은 태그로 본다.
+- 적용 뒤의 순서는 `EffectRemoveOther`, 게임 규칙의 `OnApplied`, `onApplied`, 주기 효과의 첫 실행, 알림이다. 도중에 이 효과가 떨어지면 남은 것은 걸지 않는다.
+- `copyCallerData`가 켜져 있으면 넣은 값, 처음 쏜 때의 원본 태그, 이번만 더한 효과의 태그(원본의 태그로 친다)를 잇는다. 꺼져 있으면 원본의 태그를 지금 다시 잡고 넣은 값은 없다. 원본이 사라졌으면 처음 잡은 태그를 쓴다. 레벨과 문맥은 늘 잇고, 원본의 수치는 늘 지금 잡는다. UE와 같다.
+- 떨어지면 `onExpired`(기간이 끝남)나 `onRemovedEarly`(그 밖) 다음에 `onCompleteAlways`를 건다. 넣은 값은 늘 잇는다. 쌓인 것이 하나씩 줄거나 기간을 다시 셀 때는 떨어진 것이 아니다. 컴포넌트가 World를 떠날 때는 걸지 않는다.
+- `endWithOwner`인 항목이 붙인 효과는 이 효과가 떨어질 때 `stacksToRemove`개를 뺀다. 0이면 모두 뺀다. 이 효과가 붙인 handle만 본다. UE는 같은 클래스의 효과를 모두 찾아 빼므로, 다른 곳에서 건 같은 효과까지 떨어진다. 여러 번 걸어 한 효과에 쌓였으면 한 번만 뺀다. 이것은 UE와 같다.
+- 이어지는 효과가 거절되는 것은 흔한 일이라 알리지 않는다. 오류면 Error를 남기고 나머지를 이어 간다. 이 효과의 적용은 성공이다.
+- 데이터 오류: 즉시 효과의 `onCompleteAlways`·`onExpired`·`onRemovedEarly`와 `EffectImmunity`(`InstantRule`), `endWithOwner`인데 이 효과나 이어지는 효과가 즉시(`InstantLink`), `requiredSourceTags` 없이 `onApplied`가 자기 자신(`LinkIntoItself`), 주기 효과의 `EffectRemoveOther`(`PeriodicRemoveOther` — UE도 막는다. 태그 조건 `ongoing`을 쓴다).
