@@ -110,7 +110,7 @@ bool AddDesign(input_asset_test::InputAssetScene& scene, uint64 id, StringView l
 struct WidgetAssetBench {
     explicit WidgetAssetBench(bool withLoader = true, bool beginPlay = true) noexcept
         : scene(env), types(allocator), modules(types, allocator), renderer(allocator),
-          buffer(allocator) {
+          buffer(allocator), startsPlay(beginPlay) {
         if (!scene.Ready() || !RegisterScreenTypes(env.modules) || !RegisterUiWorldTypes(modules) ||
             !AddDesign(scene, DesignLow, "healthBar") ||
             !AddDesign(scene, OtherDesignLow, "nameTag") ||
@@ -161,11 +161,12 @@ struct WidgetAssetBench {
         CHECK(!scene.manager || scene.manager->Pump());
     }
 
+    // 게임이 시작했으면 컴포넌트도 시작한 뒤에 돌려준다(시작은 다음 Tick에 한다).
     ObjectHandle AddComponent() noexcept {
         auto actor = world->SpawnActor<Actor>();
         auto added = actor ? world->AddComponent<WorldWidgetComponent>(actor.Value())
                            : Result<ObjectHandle>::Failure(actor.Error());
-        return added ? added.Value() : ObjectHandle{};
+        return added && (!startsPlay || Tick()) ? added.Value() : ObjectHandle{};
     }
 
     template <typename Change>
@@ -258,6 +259,7 @@ struct WidgetAssetBench {
     UniquePtr<World> world;
     WorldWidgetSubsystem* widgets = nullptr;
     uint64 frame = 0;
+    bool startsPlay = false;
     bool ready = false;
 };
 

@@ -59,6 +59,8 @@ struct SchedulerScene {
     }
 
     ~SchedulerScene() noexcept {
+        // 앱이 살아 있을 때 놓아야 해체 통지가 전달된다.
+        screenElement.Reset();
         app.Shutdown();
     }
 
@@ -439,9 +441,10 @@ TEST(UiWidget_AnimationSchedulerFollowsWidgetToAnotherApplication) {
     SystemAllocator allocator;
     ManualClock otherClock(50);
     for (const bool closed : {false, true}) {
+        SchedulerScene scene(allocator, closed ? 1609 : 1608);
+        // 옮겨 온 위젯의 해체 통지를 이 앱이 가지므로 scene의 Registry보다 먼저 사라져야 한다.
         Application other(allocator);
         other.SetClock(otherClock.Function());
-        SchedulerScene scene(allocator, closed ? 1609 : 1608);
         REQUIRE(scene.Build());
         auto from = SharedPtr<Overlay>::TryMake(allocator, allocator);
         auto to = SharedPtr<Overlay>::TryMake(allocator, allocator);
