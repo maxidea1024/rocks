@@ -476,7 +476,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             const uint32 flags = scene.Flags(row);
             if ((flags & excluded) != 0 ||
                 !CanCastShadow(flags, setup.casters, setup.unbuiltCasters) ||
-                (skipsProjected && algo::BinarySearch(projectedRows.View(), row))) {
+                (skipsProjected &&
+                 algo::BinarySearch(projectedRows.View(), row) != algo::NotFound)) {
                 continue;
             }
 
