@@ -26,8 +26,8 @@ public:
     EffectRuntimeExecution& operator=(const EffectRuntimeExecution&) = delete;
     virtual ~EffectRuntimeExecution();
 
-    // 효과가 실행할 때마다 부른다. 결과는 output에 낸다. 오류면 낸 것을 모두 버리고 Error를
-    // 남긴다.
+    // 효과가 실행할 때마다 부른다. 결과는 output에 낸다. 여기서 수치나 효과를 바로 바꾸려 하면
+    // Busy다. 오류면 낸 것을 모두 버리고 Error를 남긴다.
     virtual Result<void> Execute(const EffectExecutionContext& context,
                                  EffectExecutionOutput& output) const noexcept = 0;
 

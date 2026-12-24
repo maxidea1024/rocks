@@ -396,8 +396,13 @@ Result<void> AbilityEffectReader::ReadExecution(const EffectExecutionEntry& sour
         }
     }
 
-    // 계산이 고르는 항목과 주기마다 거는 항목은 자기 자신에 쌓을 수 있다.
-    const bool always = execution.IsNull() && out.IsInstant();
+    // 계산이 고르는 항목은 자기 자신에 이을 수 있다. 계산이 없으면 늘 걸므로, 걸릴 때마다 실행하는
+    // 효과면 끝없이 이어진다.
+    const bool executesWhenStacked =
+        out.stacking == EffectStacking::None || out.stackPeriod == EffectStackPeriod::Restart;
+    const bool executesWhenApplied =
+        out.IsInstant() || (out.HasPeriod() && out.executeOnApply && executesWhenStacked);
+    const bool always = execution.IsNull() && executesWhenApplied;
     for (const ObjectHandle link : source.links.View()) {
         if (auto read = ReadLink(link, always, out, entry.links); !read) {
             return read;

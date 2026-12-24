@@ -372,6 +372,16 @@ TEST(AbilityCue_IdleExecutionShowsNothingWhenAsked) {
     CHECK(scene.cues.Took({Cue::Executed}));
 }
 
+// 효과를 잇기만 하는 항목은 바꿀 수치가 없다. 그래서 늘 보낸다.
+TEST(AbilityCue_LinkOnlyExecutionAlwaysShows) {
+    CueScene scene;
+    (void)scene.AddCue(scene.effect, BurnTag);
+    (void)ability_test::AddEntryLink(
+        scene.assets, ability_test::AddEntry(scene.assets, scene.effect), scene.assets.Effect());
+    (void)scene.Apply();
+    CHECK(scene.cues.Took({Cue::Executed}));
+}
+
 TEST(AbilityCue_PeriodicEffectShowsEveryExecution) {
     CueScene scene;
     (void)scene.Change(scene.effect, "health", AttributeOp::Add, -10.0f);

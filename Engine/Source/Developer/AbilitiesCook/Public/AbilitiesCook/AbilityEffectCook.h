@@ -28,7 +28,7 @@ class TagDictionary;
 // 바꾼다. 바꾸지 않으면 이미 쿠킹한 효과는 새 검사를 거치지 않는다.
 inline constexpr NuggetProcessorId AbilityEffectCookProcessorId{
     Guid{0x524f434b41424643ull, 0x0000000000000001ull},
-    Guid{0x524f434b41424656ull, 0x0000000000000003ull}};
+    Guid{0x524f434b41424656ull, 0x0000000000000004ull}};
 
 // AbilityEffect에 등록한다. Cook 오류(진단은 context.failure): 효과의 잘못 InvalidAbilityEffect
 // (error InvalidArgument — 잘못마다 Log Error 한 줄), 태그 사전이 없음 DependencyFailed(Log Error

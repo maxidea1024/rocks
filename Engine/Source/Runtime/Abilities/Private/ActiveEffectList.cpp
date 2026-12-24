@@ -3,6 +3,7 @@
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
 #include "AbilityWorldState.h"
+#include "AttributeSolver.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEffectIssue.h>
@@ -64,6 +65,10 @@ ActiveEffectList::Lock::Lock(ActiveEffectList& list) noexcept
 ActiveEffectList::Lock::~Lock() {
     --list_.locks_;
     list_.Sweep();
+    if (list_.locks_ == 0) {
+        // 계산이 태그를 바꿨으면 그 알림이 여기서 간다.
+        AttributeSolver::FlushWaiting();
+    }
 }
 
 ActiveEffectList::Nesting::Nesting(ActiveEffectList& list) noexcept : lock_(list), list_(list) {

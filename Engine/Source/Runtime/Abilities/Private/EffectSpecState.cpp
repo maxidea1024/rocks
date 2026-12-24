@@ -1,6 +1,7 @@
 #include "EffectSpecState.h"
 
 #include "AbilitySystemState.h"
+#include "AttributeSolver.h"
 #include "AttributeTable.h"
 #include "EffectContributionSource.h"
 
@@ -293,6 +294,17 @@ Result<void> EffectSpecState::RecaptureMissing(AbilitySystemState& target) noexc
     return Result<void>::Success();
 }
 
+usize EffectSpecState::CountMissingTargets() const noexcept {
+    const Array<AttributeCapture>& captures = Effect().captures;
+    usize count = 0;
+    for (usize index = 0; index < captured_.Size(); ++index) {
+        count +=
+            captures[index].side == AttributeCaptureSide::Target && captured_[index].IsMissing();
+    }
+
+    return count;
+}
+
 Result<SharedPtr<const EffectContributionSource>>
 EffectSpecState::MakeContributionSource(Allocator& allocator) const noexcept {
     using Made = Result<SharedPtr<const EffectContributionSource>>;
@@ -373,7 +385,10 @@ EffectSpecState::Evaluation
 EffectSpecState::EvaluateCalculated(const CalculatedMagnitudeTemplate& magnitude,
                                     const AbilitySystemState& target) const noexcept {
     const EffectCalculationContext context(target, *this, captured_.View());
-    const auto calculated = magnitude.calculation->Calculate(context);
+    const auto calculated = [&]() noexcept {
+        const AttributeSolver::Calculation calculating;
+        return magnitude.calculation->Calculate(context);
+    }();
     if (!calculated) {
         return {.problem = MagnitudeProblem::CalculationFailed, .error = calculated.Error()};
     }

@@ -1,6 +1,7 @@
 #include "EffectAttachment.h"
 
 #include "AbilitySystemState.h"
+#include "AttributeSolver.h"
 #include "EffectContributionSource.h"
 
 #include <Abilities/AbilitiesLog.h>
@@ -113,8 +114,12 @@ Result<void> EffectAttachment::WatchDependencies() noexcept {
     Array<const EffectDependency*> watched(*allocator_);
     for (const EffectModifierTemplate& modifier : spec_->Effect().modifiers) {
         const auto* const made = modifier.magnitude.TryGet<CalculatedMagnitudeTemplate>();
-        EffectDependency* const dependency =
-            made != nullptr ? made->calculation->DependsOn(context) : nullptr;
+        EffectDependency* dependency = nullptr;
+        if (made != nullptr) {
+            const AttributeSolver::Calculation calculating;
+            dependency = made->calculation->DependsOn(context);
+        }
+
         if (dependency == nullptr || watched.Contains(dependency)) {
             continue;
         }
@@ -291,13 +296,21 @@ bool EffectAttachment::GiveKnown() noexcept {
 }
 
 bool EffectAttachment::AddMissing() noexcept {
+    if (given_.IsEmpty()) {
+        // 주기 효과는 실행할 때마다 다시 잡는다.
+        return false;
+    }
+
+    // 게임이 짠 계산은 없는 수치를 다른 값으로 갈음하기도 한다. 그래서 모두 붙어 있어도 본다.
     const usize before = CountUngiven(false);
-    if (before == 0) {
+    const usize missing = spec_->CountMissingTargets();
+    auto added = spec_->RecaptureMissing(target_);
+    const bool captured = spec_->CountMissingTargets() != missing;
+    if (added && before == 0 && !captured) {
         return false;
     }
 
     // 지금 셈하지 못해도 끈은 건다. 읽는 수치가 바뀌면 다시 셈한다.
-    auto added = spec_->RecaptureMissing(target_);
     if (added) {
         added = Watch();
     }
@@ -311,10 +324,11 @@ bool EffectAttachment::AddMissing() noexcept {
     }
 
     if (added) {
+        Push();
         added = GiveModifiers(nullptr);
     }
 
-    return ReportGiven(added, before);
+    return ReportGiven(added, before) || captured;
 }
 
 void EffectAttachment::RefreshConditions(const tags::TagIdSet& owned) noexcept {

@@ -589,17 +589,16 @@ TEST(AbilityTemplate_ReportsAllocationFailure) {
     scene.AddTag(scene.Get<EffectCue>(cue).tags, "Team");
     scene.Append<AbilityEffect>(asset, data.cues, cue);
     AddEveryRule(scene, asset);
-    // 붙는 효과는 주기마다 실행한다.
-    data.period.value = 1.0f;
-    AddCalculations(scene, asset);
+    // 다른 효과를 지우는 효과는 주기를 갖지 못하므로, 즉시 효과인 넘침 효과에 더한다.
+    AddCalculations(scene, other);
 
     bool finished = false;
     for (usize attempt = 1; !finished; ++attempt) {
         scene.memory.FailOnAttempt(attempt);
         const auto made = scene.Build(asset);
         scene.memory.DisableFailure();
-        finished = made.IsOk();
-        CHECK(finished ? attempt > 1 : made.Error() == ErrorCode::OutOfMemory);
+        finished = made.Error() != ErrorCode::OutOfMemory;
+        CHECK(!finished || (made.IsOk() && attempt > 1));
     }
 
     // 메모리가 없는 것은 에셋의 잘못이 아니다.

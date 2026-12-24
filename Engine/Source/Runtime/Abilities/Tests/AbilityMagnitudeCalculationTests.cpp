@@ -4,6 +4,8 @@
 #include <Abilities/AttributeReadOptions.h>
 #include <Abilities/EffectCalculationContext.h>
 #include <Abilities/EffectDependency.h>
+#include <Abilities/EffectDurationSet.generated.h>
+#include <Abilities/EffectDurationSet.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
 #include <Base/InitializerList.h>
@@ -18,6 +20,7 @@ namespace ability_magnitude_calculation_tests_file {
 using ability_test::AbilityLogs;
 using ability_test::ActiveScene;
 using ability_test::TestCalculationProbe;
+using ability_test::TestMagnitudeCalculation;
 using ability_test::TestVitalsSet;
 using Side = AttributeCaptureSide;
 
@@ -212,6 +215,47 @@ TEST(AbilityMagnitudeCalculation_AttachedEffectKeepsItsMagnitude) {
     CHECK(scene.MaxHealth() == 140.0f && logs.Took(0));
 }
 
+// 계산이 없는 수치를 0으로 갈음해 이미 듣고 있어도, 그 수치가 생기면 따라간다.
+TEST(AbilityMagnitudeCalculation_HearsAttributesThatAppearLater) {
+    CalculationScene scene;
+    AbilityLogs logs;
+    const ObjectHandle made = scene.Add("mana", Side::Target);
+    const ObjectHandle inner = scene.assets.Get<CalculatedMagnitude>(made).calculation.Handle();
+    AttributeRef& reads = scene.assets.Get<TestMagnitudeCalculation>(inner).attribute;
+    reads.set = ClassRef<AttributeSet>::Of<EffectDurationSet>();
+    reads.attribute = scene.assets.Text("outgoing");
+    scene.Calculate([](const EffectCalculationContext& context, EffectCaptureIndex read) noexcept {
+        return Result<float>::Success(10.0f * context.Read(read).ValueOr(0.0f));
+    });
+    (void)scene.Apply();
+    CHECK(scene.MaxHealth() == 100.0f);
+    REQUIRE(scene.Target().AddAttributeSet<EffectDurationSet>());
+    CHECK(scene.MaxHealth() == 110.0f);
+    REQUIRE(scene.Target().SetAttributeBase(AttributeKey::Of<EffectDurationSet>("outgoing"), 3.0f));
+    CHECK(scene.MaxHealth() == 130.0f && logs.Took(0));
+}
+
+// 계산이 자기가 기대는 것을 알려도 자기를 다시 부르지 않는다.
+TEST(AbilityMagnitudeCalculation_CannotChangeEffects) {
+    CalculationScene scene;
+    AbilityLogs logs;
+    EffectDependency dependency(scene.world.system);
+    scene.probe.dependency = &dependency;
+    float value = 10.0f;
+    scene.Answer(value);
+    (void)scene.Add();
+    const auto applied = scene.Apply();
+    REQUIRE(applied.outcome == AbilityEffectOutcome::Attached);
+    scene.Calculate([&](const EffectCalculationContext&, EffectCaptureIndex) noexcept {
+        CHECK(scene.Target().RemoveEffect(applied.effect).Error() == ErrorCode::Busy);
+        dependency.Notify();
+        return Result<float>::Success(20.0f);
+    });
+    REQUIRE(scene.Target().SetEffectLevel(applied.effect, 2.0f));
+    CHECK(scene.MaxHealth() == 120.0f);
+    CHECK(logs.Took(1, 0, "EffectDependency::Notify was called too early"));
+}
+
 TEST(AbilityMagnitudeCalculation_DecidesTheDuration) {
     CalculationScene scene;
     AbilityLogs logs;
@@ -324,8 +368,8 @@ TEST(AbilityEffectDependency_InhibitedEffectDoesNotListen) {
     CHECK(scene.MaxHealth() == 120.0f);
 }
 
-// 적용 값이 바뀌면 무엇에 기대는지 다시 묻는다.
-TEST(AbilityEffectDependency_IsAskedAgainWhenTheEffectChanges) {
+// 다시 적용되어 쌓이면 무엇에 기대는지 다시 묻는다. 레벨만 고칠 때는 묻지 않는다.
+TEST(AbilityEffectDependency_IsAskedAgainWhenTheEffectStacks) {
     CalculationScene scene;
     scene.assets.Edit(scene.effect).stacking = EffectStacking::ByTarget;
     EffectDependency first(scene.world.system);
@@ -334,7 +378,7 @@ TEST(AbilityEffectDependency_IsAskedAgainWhenTheEffectChanges) {
     scene.Answer(value);
     scene.probe.dependency = &first;
     (void)scene.Add();
-    (void)scene.Apply();
+    const auto applied = scene.Apply();
     scene.probe.dependency = &second;
     (void)scene.Apply();
     CHECK(scene.MaxHealth() == 120.0f);
@@ -343,6 +387,40 @@ TEST(AbilityEffectDependency_IsAskedAgainWhenTheEffectChanges) {
     CHECK(scene.MaxHealth() == 120.0f);
     second.Notify();
     CHECK(scene.MaxHealth() == 140.0f);
+
+    const uint32 asked = scene.probe.asked;
+    REQUIRE(scene.Target().SetEffectLevel(applied.effect, 2.0f));
+    CHECK(scene.probe.asked == asked);
+}
+
+// 붙이지 못한 효과는 알림을 받지 않는다.
+TEST(AbilityEffectDependency_AllocationFailureLeavesNoWatch) {
+    CalculationScene scene;
+    AbilityLogs logs;
+    EffectDependency dependency(scene.world.system);
+    scene.probe.dependency = &dependency;
+    float value = 10.0f;
+    scene.Answer(value);
+    (void)scene.Add();
+    const AbilityEffectSpec spec = scene.Spec();
+    bool finished = false;
+    for (usize attempt = 1; !finished; ++attempt) {
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto applied = scene.Target().ApplyEffect(spec);
+        finished = scene.world.memory.Attempts() < attempt;
+        scene.world.memory.DisableFailure();
+        if (applied) {
+            CHECK(!finished || scene.MaxHealth() == 110.0f);
+            REQUIRE(scene.Target().RemoveEffect(applied.Value().effect));
+            continue;
+        }
+
+        CHECK(applied.Error() == ErrorCode::OutOfMemory);
+        const uint32 calls = scene.probe.calls;
+        dependency.Notify();
+        CHECK(scene.probe.calls == calls);
+        CHECK(scene.MaxHealth() == 100.0f && scene.Count() == 0);
+    }
 }
 
 TEST(AbilityEffectDependency_TooEarlyWhileAttributesAreCalculated) {

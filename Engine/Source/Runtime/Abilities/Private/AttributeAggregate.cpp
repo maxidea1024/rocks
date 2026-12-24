@@ -33,6 +33,11 @@ float ApplyAttributeOp(AttributeOp op, float value, float magnitude) noexcept {
 }
 
 float StackAttributeMagnitude(AttributeOp op, float magnitude, float count) noexcept {
+    if (count == 1.0f) {
+        // 1을 뺐다 더하면 작은 배수가 사라진다.
+        return magnitude;
+    }
+
     switch (op) {
     case AttributeOp::Add:
     case AttributeOp::AddFinal:

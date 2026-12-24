@@ -27,14 +27,27 @@ public:
     Result<void> Solve(const AbilitySystemState& home, Span<AttributeNode* const> start,
                        Array<SharedPtr<AbilitySystemState>>& others) noexcept;
 
-    // 이 스레드에서 다시 세는 가운데인지다. 세는 순서가 여러 컴포넌트에 걸치므로 컴포넌트마다 두지
-    // 않는다. 이때 묶음의 ClampCurrent가 바탕값을 바꾸려 하면 어느 컴포넌트든 Busy다.
+    // 게임이 짠 계산을 부르는 동안 둔다(5.5·5.6절). 다시 세는 가운데와 같이 다룬다. 부른 쪽이 쥔
+    // 효과나 수치를 계산이 바꾸지 못하게 한다.
+    class [[nodiscard]] Calculation {
+    public:
+        Calculation() noexcept;
+        ~Calculation();
+
+        Calculation(const Calculation&) = delete;
+        Calculation& operator=(const Calculation&) = delete;
+    };
+
+    // 이 스레드에서 다시 세거나 게임이 짠 계산을 부르는 가운데인지다. 세는 순서가 여러 컴포넌트에
+    // 걸치므로 컴포넌트마다 두지 않는다. 이때 게임 코드가 바탕값이나 효과를 바꾸려 하면 어느
+    // 컴포넌트든 Busy다.
     static bool IsSolving() noexcept;
 
     // 다시 세는 동안 바뀐 state의 알림을 세기가 끝난 뒤로 미룬다. 할당하지 않는다.
     static void FlushLater(AbilitySystemState& state) noexcept;
 
-    // 미룬 알림을 보낸다. 다시 센 쪽이 자기 알림을 보낸 뒤에 부른다.
+    // 미룬 알림을 보낸다. 다시 센 쪽이 자기 알림을 보낸 뒤에, 계산을 부른 쪽은 효과를 다 고친 뒤에
+    // 부른다. 아직 세는 가운데면 아무 일도 하지 않는다.
     static void FlushWaiting() noexcept;
 
 private:

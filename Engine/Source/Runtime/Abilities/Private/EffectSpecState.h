@@ -88,6 +88,9 @@ public:
     // 할당 실패.
     Result<void> RecaptureMissing(AbilitySystemState& target) noexcept;
 
+    // 대상에 없어 잡지 못한 대상의 수치의 수다.
+    usize CountMissingTargets() const noexcept;
+
     // --- 셈 ---
 
     // 변경마다 크기를 셈하고 stackCount를 곱한다. target은 수치가 있는지를 보는 데 쓴다. 대상에

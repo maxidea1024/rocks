@@ -832,12 +832,21 @@ TEST(AbilityEffectIssue_ExecutionLinks) {
     const ObjectHandle entry = ability_test::AddEntry(scene, effect);
     EffectLink& link = ability_test::AddEntryLink(scene, entry, effect);
     CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Execution));
-    // 주기마다 쌓는 것과 계산이 고르는 것은 끝이 있다.
+    // 걸리는 순간에도 실행하는 주기 효과는 새로 붙거나 주기를 다시 세면서 끝없이 이어진다.
     AbilityEffect& data = scene.Edit(effect);
     data.durationPolicy = EffectDurationPolicy::Infinite;
     data.period.value = 1.0f;
+    CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Execution));
+    data.stacking = EffectStacking::ByTarget;
+    data.stackPeriod = EffectStackPeriod::Restart;
+    CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Execution));
+    data.executeOnApply = false;
+    CHECK(scene.Issues(effect).IsEmpty());
+    data.executeOnApply = true;
+    data.stackPeriod = EffectStackPeriod::Keep;
     CHECK(scene.Issues(effect).IsEmpty());
 
+    // 계산이 고르는 것은 계산이 끝낸다.
     const ObjectHandle chosen = scene.Effect();
     (void)ability_test::AddEntryLink(
         scene, ability_test::AddExecution(scene, chosen, nullptr, "mana"), chosen);

@@ -4,6 +4,7 @@
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
 #include "ActiveEffectList.h"
+#include "AttributeSolver.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilitySystemComponent.h>
@@ -20,6 +21,17 @@ namespace {
 void ReportSkippedExecution(const EffectSpecState& spec, ErrorCode error) noexcept {
     Log::Error(LogAbilities, "Ability Effect ({Asset}) skips one execution: {Error}",
                spec.Effect().name, ErrorCodeName(error));
+}
+
+// 실행이 수치를 바꿀 수 있는 효과인지다. 효과를 잇기만 하는 항목은 바꾸지 못한다.
+bool CanChangeAttributes(const AbilityEffectTemplate& data) noexcept {
+    for (const EffectExecutionTemplate& entry : data.executions) {
+        if (entry.execution) {
+            return true;
+        }
+    }
+
+    return !data.modifiers.IsEmpty();
 }
 
 } // namespace
@@ -97,15 +109,13 @@ Result<void> ActiveEffectList::Execute(const EffectRuleCalls& calls) noexcept {
         }
     }
 
-    for (uint32 index = 0; index < static_cast<uint32>(data.executions.Size()) && !closing_;
-         ++index) {
+    for (uint32 index = 0; index < static_cast<uint32>(data.executions.Size()); ++index) {
         RunExecution(execution, index);
     }
 
-    // 게임 코드가 컴포넌트를 World에서 뺐으면 보일 몸이 없다.
-    const bool changesNothing = data.modifiers.IsEmpty() && data.executions.IsEmpty();
-    if (!closing_ && !execution.handlesCues &&
-        (execution.changed || changesNothing || !data.cueNeedsModifier)) {
+    // 여기까지 부른 게임 코드는 묶음의 hook과 계산뿐이라 컴포넌트가 World를 떠나지 못한다.
+    if (!execution.handlesCues &&
+        (execution.changed || !data.cueNeedsModifier || !CanChangeAttributes(data))) {
         owner_.Cues().Execute(*spec, execution.cueMagnitudes.View());
     }
 
@@ -207,8 +217,12 @@ Result<void> ActiveEffectList::Calculate(const Execution& execution,
     const EffectExecutionContext context(
         owner_, spec, entry.captureModifiers.IsEmpty() ? spec.Captured() : adjusted.View(),
         execution.effect, owner_.Random());
-    if (auto executed = entry.execution->Execute(context, output); !executed) {
-        return executed;
+    const auto executed = [&]() noexcept {
+        const AttributeSolver::Calculation calculating;
+        return entry.execution->Execute(context, output);
+    }();
+    if (!executed) {
+        return Result<void>::Failure(executed.Error());
     }
 
     return output.Finish(spec.Effect().scaleByStacks ? spec.stackCount : 1);
