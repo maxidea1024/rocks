@@ -22,7 +22,7 @@ class ClothList;
 
 // ClothList의 행이다(Docs/Design/MeshEditor 12.5절 2·3): 이름 칸 하나이거나, 열 머리가 있으면
 // [켜기] [이름] [대상]이다. 칸 자리는 머리의 열을 따른다. 목록이 행을 다시 쓰므로 Bind가 값을
-// 바꾼다. 소유 스레드 전용이다.
+// 바꾼다. 바탕과 글자색은 목록이 맡는다(Docs/Design/UiToolkit 53.16절). 소유 스레드 전용이다.
 class ClothListRow final : public ui::Element {
     ROCKS_UI_ELEMENT(ClothListRow, ui::Element)
 
@@ -50,9 +50,6 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     Result<void> BuildColumns() noexcept;
@@ -65,7 +62,6 @@ private:
     // 이름 칸에 보인 글이다(바꾸지 않은 확정을 가린다).
     String shownName_;
     ui::TableItem item_{};
-    uint32 hoverCount_ = 0;
     bool selected_ = false;
 };
 

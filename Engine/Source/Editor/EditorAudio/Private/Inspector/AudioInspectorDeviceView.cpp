@@ -45,7 +45,10 @@ constexpr TextLiteral NoDeviceText =
     Loc("AudioInspector.Device.None", "The sound engine has no output device.");
 constexpr TextLiteral SilentDeviceText =
     Loc("AudioInspector.Device.Silent", "None (no sound is heard)");
-constexpr TextLiteral OverflowText = Loc("AudioInspector.Device.LoadOverflow", "Over {Value}%");
+constexpr TextLiteral OverflowText =
+    Loc("AudioInspector.Device.LoadOverflow", "Over {Fraction, number, percent}");
+// 정수 백분율을 서식이 받는 비율로 바꾸는 나눗수다.
+constexpr double DevicePercentScale = 100.0;
 
 TextLiteral RowText(Row row) noexcept {
     switch (row) {
@@ -94,8 +97,9 @@ Text ValueText(usize, int64 stamp) noexcept {
     case Row::RenderLoad:
         return value >= static_cast<int64>(audio::TimingOverflowPercent)
                    ? OverflowText.Format(
-                         {{"Value", static_cast<int64>(audio::TimingOverflowPercent) - 1}})
-                   : Loc("AudioInspector.Value.Percent", "{Value}%").Format({{"Value", value}});
+                         {{"Fraction", (audio::TimingOverflowPercent - 1) / DevicePercentScale}})
+                   : Loc("AudioInspector.Value.Percent", "{Fraction, number, percent}")
+                         .Format({{"Fraction", static_cast<double>(value) / DevicePercentScale}});
     default:
         return Text::Integer(value);
     }

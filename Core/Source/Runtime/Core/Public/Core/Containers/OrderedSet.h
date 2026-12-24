@@ -54,6 +54,16 @@ public:
         return map_.FindStoredKey(key);
     }
 
+    // 원소를 표의 자리 번호로 읽는다. 번호의 뜻과 수명은 OrderedMap::KeyAt과 같다. 빈 자리와 범위
+    // 밖은 nullptr다.
+    usize EntryLimit() const noexcept {
+        return map_.EntryLimit();
+    }
+
+    const K* KeyAt(usize position) const noexcept {
+        return map_.KeyAt(position);
+    }
+
     // 있으면 지우고 true다. 남은 원소의 순서는 그대로다. 순회 중 호출은 Fatal이다.
     template <typename Q>
     bool Erase(const Q& key) noexcept {

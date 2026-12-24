@@ -2,6 +2,7 @@
 
 #include <Core/Algorithms.h>
 #include <Object/FunctionCall.h>
+#include <Object/NetApplyContext.h>
 
 // 실행 중 필드 변경 통지다(Docs/Design/ChangeNotification.ko.md 3.1절 — CN1): 객체별 지연 상태
 // (notifyStates_ — 슬롯 index → NotifyState, 슬롯 hot 레코드의 notified bit), 구독·해제, 동기 통지
@@ -476,8 +477,85 @@ Result<void> ObjectRegistry::NotifyChecked(const ObjectAccessContext& access, Ob
     return NotifyUnmarked(access, object, targetId, index);
 }
 
+Result<void> ObjectRegistry::NotifyReplicated(const ObjectAccessContext& access,
+                                              ObjectHandle object, Guid id,
+                                              const NetApplyContext& context) noexcept {
+    if (auto valid = CheckAccess(access); !valid) {
+        return valid;
+    }
+
+    if (notifyGroupDepth_ != 0 || suppression_ != nullptr) {
+        platform::Fatal("NotifyReplicated was called inside a NotifyGroup or a NotifySuppression");
+    }
+
+    auto found = NotifySlot(access, object, false);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    const Slot& slot = *found.Value();
+    const uint32 index = slot.notified ? slot.type.NotifyIndex(id) : NotifyIndexNone;
+    return index == NotifyIndexNone ? Result<void>::Success()
+                                    : NotifyUnmarked(access, object, Guid{}, index, &context);
+}
+
+bool ObjectRegistry::HasSubscribers(const ObjectAccessContext& access, ObjectHandle object,
+                                    Guid id) const noexcept {
+    if (!CheckAccess(access)) {
+        return false;
+    }
+
+    const Slot* slot = FindSlot(object);
+    if (slot == nullptr || !slot->notified || slot->state != SlotState::Alive) {
+        return false;
+    }
+
+    const uint32 index = slot->type.NotifyIndex(id);
+    const UniquePtr<NotifyState>* state = notifyStates_.Find(slot->index);
+    return index != NotifyIndexNone && state != nullptr &&
+           (TestNotifyBit((*state)->bits, index) || (*state)->all.IsBound());
+}
+
+NotifySuppression ObjectRegistry::SuppressNotifications(const ObjectAccessContext& access,
+                                                        ObjectHandle object, Guid id) noexcept {
+    if (!CheckAccess(access)) {
+        platform::Fatal("SuppressNotifications was called outside the registry owner thread or "
+                        "context");
+    }
+
+    return NotifySuppression(*this, object, id);
+}
+
+NotifySuppression::NotifySuppression(ObjectRegistry& registry, ObjectHandle object,
+                                     Guid field) noexcept
+    : registry_(registry), object_(object), field_(field) {
+    if (registry.suppression_ != nullptr) {
+        platform::Fatal("NotifySuppression was nested");
+    }
+
+    registry.suppression_ = this;
+}
+
+NotifySuppression::~NotifySuppression() {
+    registry_.suppression_ = nullptr;
+}
+
+void NotifySuppression::Note(ObjectHandle object, Guid field) noexcept {
+    if (object == object_ && field == field_) {
+        return;
+    }
+
+    if (unexpected_ == 0) {
+        unexpectedObject_ = object;
+        unexpectedField_ = field;
+    }
+
+    ++unexpected_;
+}
+
 Result<void> ObjectRegistry::NotifyUnmarked(const ObjectAccessContext& access, ObjectHandle object,
-                                            Guid targetId, uint32 index) noexcept {
+                                            Guid targetId, uint32 index,
+                                            const NetApplyContext* replicated) noexcept {
     auto found = NotifySlot(access, object, false);
     if (!found) {
         return Result<void>::Failure(found.Error());
@@ -518,6 +596,11 @@ Result<void> ObjectRegistry::NotifyUnmarked(const ObjectAccessContext& access, O
         return Result<void>::Success();
     }
 
+    if (suppression_ != nullptr) {
+        suppression_->Note(object, slot.type.NotifyTarget(index));
+        return Result<void>::Success();
+    }
+
     // 통지 묶음 안이면 모았다가 가장 바깥 묶음을 닫을 때 낸다(CN-D10). 모을 자리를 할당하지 못하면
     // 바로 낸다(중복은 "바뀌었을 수 있음"에 맞다).
     if (notifyGroupDepth_ != 0 && DeferNotify(object, slot.index, index)) {
@@ -542,11 +625,19 @@ Result<void> ObjectRegistry::NotifyUnmarked(const ObjectAccessContext& access, O
     const Guid id = slot.type.NotifyTarget(index);
     ++notifyDepth_;
     ++state.active;
-    if (targeted != nullptr) {
-        targeted->Broadcast(object, id);
+    {
+        // 받은 값의 통지를 듣던 코드가 낸 다른 통지는 받은 값의 것이 아니다.
+        const NetApplyContext none;
+        NetApplyScope scope(replicated != nullptr ? *replicated : none);
+        // 앞의 구독자가 객체 전체를 구독해도 이번 통지는 받지 않는다(CN-D7).
+        const NotifyState::Multicast::Round everything(state.all);
+        if (targeted != nullptr) {
+            targeted->Broadcast(object, id);
+        }
+
+        everything.Broadcast(object, id);
     }
 
-    state.all.Broadcast(object, id);
     --state.active;
     --notifyDepth_;
     TidyNotifyState(slot.index, state);

@@ -14,7 +14,7 @@ namespace rocks::ui {
 // WorldWidgetPlane으로 한다(Resource의 렌더 handle과 Project 결과를 장면 packet에 담는다).
 //
 // 사용 예(게임 lane, 한 프레임):
-//   auto changed = presenter.Prepare(component, frame, buffer);   // 보관 pass를 쌓는다
+//   auto changed = presenter.Prepare(component, frame, time, buffer);   // 보관 pass를 쌓는다
 //   auto plane = presenter.Project(component, viewProjection);     // 장면 packet에 담는다
 //   ... buffer.AddOffscreen·AddWindow로 pass를 닫는다(합성하는 장면 대상) ...
 //
@@ -28,8 +28,10 @@ public:
     WorldWidgetPresenter(const WorldWidgetPresenter&) = delete;
     WorldWidgetPresenter& operator=(const WorldWidgetPresenter&) = delete;
 
-    // 위젯을 배치하고, 바뀌었으면 보관 pass를 buffer에 쌓는다. true면 이번에 다시 그린다.
-    Result<bool> Prepare(WorldWidgetComponent& component, uint64 frame,
+    // 위젯을 배치하고, 바뀌었으면 보관 pass를 buffer에 쌓는다. true면 이번에 다시 그린다. time은
+    // 위젯 창의 시각이다: current는 줄지 않는 값이고 delta는 앞 그리기부터 지난 시간이다(자르지
+    // 않는다 — 드물게 그리는 위젯의 애니메이션도 제 속도로 간다).
+    Result<bool> Prepare(WorldWidgetComponent& component, uint64 frame, const FrameTime& time,
                          UiDrawBuffer& buffer) noexcept;
 
     // 이번 프레임에 Prepare하지 않는 위젯(화면 밖·숨김)이다. UI 통계의 한 일을 0으로 낸다.

@@ -39,7 +39,8 @@ enum class Outer : uint8 {
     ApplyPending,
     Clear,
     Notice,
-    Send, // 권한 쪽의 NetMessageSender
+    Send,  // 권한 쪽의 NetMessageSender
+    Group, // 부른 쪽이 연 Registry의 통지 묶음
 };
 
 struct Probe {
@@ -65,6 +66,11 @@ constexpr Probe Probes[] = {
     {"net-replication-look-in-notice", Outer::Notice, Inner::Look},
     {"net-replication-remove-in-send", Outer::Send, Inner::Clear},
     {"net-replication-look-in-send", Outer::Send, Inner::Look},
+    {"net-replication-read-in-group", Outer::Group, Inner::ReadState},
+    {"net-replication-message-in-group", Outer::Group, Inner::ReadMessage},
+    {"net-replication-apply-in-group", Outer::Group, Inner::ApplyPending},
+    {"net-replication-clear-in-group", Outer::Group, Inner::Clear},
+    {"net-replication-look-in-group", Outer::Group, Inner::Look},
 };
 
 struct Reentry {
@@ -204,6 +210,17 @@ void EnterTwice(const Probe& probe, int& result) noexcept {
         (void)Deliver(server, *reentry.client, connection.Value(), WholePacket);
         break;
     }
+    case Outer::Group: {
+        server.replication.Unregister(id.Value());
+        server.Pass();
+        WritePacket(server, connection.Value(), reentry.packet, WholePacket);
+        REQUIRE(reentry.packet.bytes != 0);
+        auto group = reentry.client->registry.BeginNotifyGroup(host.access);
+        REQUIRE(group);
+        reentry.Enter();
+        group.Value().End();
+        break;
+    }
     case Outer::Send: {
         for (int32 value = 0; value < 900; ++value) {
             REQUIRE(server.Get(big).order.TryPushBack(value));
@@ -277,11 +294,14 @@ TEST(NetReplication_ChangingItFromItsOwnCallsIsFatal) {
         REQUIRE((run.status && !run.timedOut));
         const bool finished =
             run.exit.kind == platform::ProcessExitKind::Exited && run.exit.code == ProbeFinished;
-        const bool reported =
-            strstr(error, probe.outer == Outer::Send
-                              ? "NetServerReplication was changed from a NetMessageSender"
-                              : "NetClientReplication was changed from a function that it "
-                                "called") != nullptr;
+        const char* message = "NetClientReplication was changed from a function that it called";
+        if (probe.outer == Outer::Send) {
+            message = "NetServerReplication was changed from a NetMessageSender";
+        } else if (probe.outer == Outer::Group) {
+            message = "NetClientReplication was changed inside a NotifyGroup";
+        }
+
+        const bool reported = strstr(error, message) != nullptr;
         const bool allowed = probe.inner == Inner::Look;
         CHECK((finished == allowed && reported == !allowed));
     }

@@ -32,11 +32,11 @@ Application::Application(Allocator& allocator) noexcept
       drags_(allocator), allocator_(allocator), cache_(allocator), hitGrid_(allocator),
       timers_(allocator), attachments_(allocator), toolTips_(allocator), hover_(allocator),
       pointerMemory_(allocator), captures_(allocator), pointerButtons_(allocator),
-      focus_(allocator), windowFocus_(allocator), modifiers_(allocator), commandScopes_(allocator),
-      pressObservers_(allocator), pendingPressObservers_(allocator), inputPreprocessors_(allocator),
-      pendingInputPreprocessors_(allocator), windowCommands_(allocator),
-      navigationConfigs_(allocator), appStyleName_(allocator), deferredFocus_(allocator),
-      deferredCaptures_(allocator) {
+      focus_(allocator), focusPaths_(allocator), windowFocus_(allocator), modifiers_(allocator),
+      commandScopes_(allocator), pressObservers_(allocator), pendingPressObservers_(allocator),
+      inputPreprocessors_(allocator), pendingInputPreprocessors_(allocator),
+      windowCommands_(allocator), navigationConfigs_(allocator), appStyleName_(allocator),
+      deferredFocus_(allocator), deferredCaptures_(allocator) {
     cache_.SetTheme(&theme_);
 }
 
@@ -51,6 +51,25 @@ void Application::SetTheme(const ThemeColors& theme) noexcept {
 
 const ThemeColors& Application::Theme() const noexcept {
     return theme_;
+}
+
+Result<void> Application::SetForegroundColor(ColorRef color) noexcept {
+    const bool rooted =
+        color.source == ColorSource::Specified || color.source == ColorSource::Theme;
+    if (!rooted || !color.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (foreground_ != color) {
+        foreground_ = color;
+        ThemeChanged();
+    }
+
+    return Result<void>::Success();
+}
+
+ColorRef Application::GetForegroundColor() const noexcept {
+    return foreground_;
 }
 
 void Application::SetVectorImageResolver(VectorImageResolver* resolver) noexcept {
@@ -144,6 +163,7 @@ Application::~Application() noexcept {
         host_->SetCursorService({});
         host_->SetScreenColorService({});
         host_->SetLinkService({});
+        host_->SetAnnouncementService({});
         host_->SetWindowAttentionService({});
         host_->SetModalWindowService({});
         // 이 Application보다 오래 사는 요소가 catalog를 붙잡지 않게 한다.
@@ -259,13 +279,13 @@ void Application::BeginFrame() noexcept {
     lastClock_ = now;
 }
 
-void Application::BeginFrame(const FrameTime& time) noexcept {
+void Application::BeginFrame(const FrameTime& time, double maximumDelta) noexcept {
     explicitFrames_ = true;
     if (!math::IsFinite(time.current) || !math::IsFinite(time.delta)) {
         return;
     }
 
-    StartFrame(FrameTime{time.current, math::Clamp(time.delta, 0.0, MaxFrameDeltaSeconds)}, true);
+    StartFrame(FrameTime{time.current, math::Clamp(time.delta, 0.0, maximumDelta)}, true);
 }
 
 void Application::StartFrame(const FrameTime& time, bool external) noexcept {
@@ -484,6 +504,16 @@ Result<void> Application::SetLinkService(SharedPtr<LinkService> service) noexcep
     }
 
     host->SetLinkService(Move(service));
+    return Result<void>::Success();
+}
+
+Result<void> Application::SetAnnouncementService(SharedPtr<AnnouncementService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetAnnouncementService(Move(service));
     return Result<void>::Success();
 }
 
@@ -963,6 +993,14 @@ input::MouseCursor Application::QueryMouseCursor(Vec2 position, uint32 userId) c
     return target ? target->ResolveMouseCursor(position) : input::MouseCursor::Arrow;
 }
 
+void Application::PreparePaintList(PaintList& list) const noexcept {
+    list.Clear();
+    list.SetTheme(&theme_, themeRevision_);
+    list.SetVectorImageResolver(vectorImages_);
+    list.SetFrameTime(frameTime_);
+    list.SetRootForeground(foreground_.Resolve(theme_, {}));
+}
+
 Result<void> Application::BuildPaintList(const Geometry& geometry, float layoutScale,
                                          PaintList& list) noexcept {
     auto prepared = PrepareLayout(geometry, layoutScale);
@@ -972,10 +1010,7 @@ Result<void> Application::BuildPaintList(const Geometry& geometry, float layoutS
 
     SyncVectorRevision();
     RepaintMovedDebugHighlight();
-    list.Clear();
-    list.SetTheme(&theme_, themeRevision_);
-    list.SetVectorImageResolver(vectorImages_);
-    list.SetFrameTime(frameTime_);
+    PreparePaintList(list);
     auto painted = root_->Paint(list, 0);
     if (painted) {
         painted = hitGrid_.Update(root_);
@@ -1007,7 +1042,7 @@ Result<const CacheRoot*> Application::UpdateArrangedPaintCache() noexcept {
     SyncVectorRevision();
     RepaintMovedDebugHighlight();
     cache_.SetFrameTime(frameTime_);
-    auto updated = cache_.Update(*root_, 0);
+    auto updated = cache_.Update(*root_, 0, foreground_.Resolve(theme_, {}));
     if (updated) {
         updated = hitGrid_.Update(root_);
     }
@@ -1307,6 +1342,14 @@ Result<void> Application::SetFocus(uint32 userId, const SharedPtr<Element>& requ
         return Result<void>::Success();
     }
 
+    // 아래에서 상태를 바꾸기 전에 경로를 만든다(할당에 실패하면 앞 초점이 그대로다).
+    Array<WeakPtr<Element>> path(allocator_);
+    if (target) {
+        if (auto built = BuildFocusPath(userId, *target, path); !built) {
+            return built;
+        }
+    }
+
     const bool hadOutline = index < focus_.Size() && focus_[index].outline;
     if (target && index == focus_.Size()) {
         auto added = focus_.TryPushBack({userId, WeakPtr<Element>(target), cause, outline});
@@ -1337,6 +1380,7 @@ Result<void> Application::SetFocus(uint32 userId, const SharedPtr<Element>& requ
         target->OnFocusReceived(userId);
     }
 
+    SwitchFocusPath(userId, Move(path));
     focusChanging_ = false;
     DrainDeferredReleases();
     // 툴팁 층을 닫는 일은 트리를 바꾸므로 초점 알림이 모두 끝난 뒤에 한다. 미룬 놓기가 새 초점을
@@ -2388,6 +2432,112 @@ Result<void> Application::BuildPath(Element* target, const SharedPtr<Element>& r
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+bool Application::IsFocusWithin(const Element& target) const noexcept {
+    for (const auto& entry : focus_) {
+        const auto holder = entry.target.Lock();
+        if (holder && holder->IsWithin(target)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> Application::BuildFocusPath(uint32 user, Element& holder,
+                                         Array<WeakPtr<Element>>& path) noexcept {
+    Array<SharedPtr<Element>> nodes(allocator_);
+    if (auto built = BuildPath(&holder, root_, nodes); !built) {
+        return built;
+    }
+
+    if (auto reserved = path.TryReserve(nodes.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const SharedPtr<Element>& node : nodes) {
+        (void)path.TryPushBack(WeakPtr<Element>(node));
+    }
+
+    for (const FocusPath& entry : focusPaths_) {
+        if (entry.user == user) {
+            return Result<void>::Success();
+        }
+    }
+
+    return focusPaths_.TryPushBack(FocusPath{user, Array<WeakPtr<Element>>(allocator_)});
+}
+
+void Application::SwitchFocusPath(uint32 user, Array<WeakPtr<Element>>&& next) noexcept {
+    usize index = 0;
+    while (index < focusPaths_.Size() && focusPaths_[index].user != user) {
+        ++index;
+    }
+
+    // 자리가 없으면 초점을 받은 적이 없는 사용자다(BuildFocusPath가 자리를 잡는다).
+    if (index == focusPaths_.Size()) {
+        return;
+    }
+
+    // 알림 안의 초점 변경은 Busy이거나 미뤄지므로 도는 동안 기록이 바뀌지 않는다.
+    const Array<WeakPtr<Element>> previous = Move(focusPaths_[index].path);
+    focusPaths_[index].path = Move(next);
+    const Array<WeakPtr<Element>>& current = focusPaths_[index].path;
+    usize exits = previous.Size();
+    usize enters = current.Size();
+    while (exits != 0 && enters != 0) {
+        const SharedPtr<Element> shared = previous[exits - 1].Lock();
+        if (!shared || shared != current[enters - 1].Lock()) {
+            break;
+        }
+
+        --exits;
+        --enters;
+    }
+
+    for (usize i = 0; i < exits; ++i) {
+        if (const SharedPtr<Element> node = previous[i].Lock()) {
+            node->OnFocusWithinChanged(user, false);
+        }
+    }
+
+    for (usize i = 0; i < enters; ++i) {
+        if (const SharedPtr<Element> node = current[i].Lock()) {
+            node->OnFocusWithinChanged(user, true);
+        }
+    }
+}
+
+void Application::SyncFocusPath(uint32 user, Element& holder) noexcept {
+    for (const FocusPath& entry : focusPaths_) {
+        if (entry.user != user) {
+            continue;
+        }
+
+        const Element* node = &holder;
+        usize matched = 0;
+        while (node && matched < entry.path.Size() && entry.path[matched].Lock().Get() == node) {
+            ++matched;
+            node = node == root_.Get() ? nullptr : node->Parent();
+        }
+
+        if (!node && matched == entry.path.Size()) {
+            return;
+        }
+
+        break;
+    }
+
+    Array<WeakPtr<Element>> path(allocator_);
+    if (auto built = BuildFocusPath(user, holder, path); !built) {
+        // 기록이 옛 경로로 남아 다음 정리 때 다시 맞춘다.
+        Log::Warning(LogUiApplication, "A focus path could not be rebuilt: {Error}",
+                     ErrorCodeName(built.Error()));
+        return;
+    }
+
+    SwitchFocusPath(user, Move(path));
+}
+
 void Application::ClearAllFocus() noexcept {
     if (focusChanging_) {
         return;
@@ -2408,6 +2558,8 @@ void Application::ClearAllFocus() noexcept {
         if (previous) {
             previous->OnFocusLost(userId);
         }
+
+        SwitchFocusPath(userId, Array<WeakPtr<Element>>(allocator_));
     }
 
     focusChanging_ = false;
@@ -2469,6 +2621,7 @@ void Application::ReleaseInactiveTargets(const Element* releasing) noexcept {
         if (target && !(releasing && target->IsWithin(*releasing)) &&
             IsFocusHeldPath(target.Get())) {
             SyncDisabledHolder(focus_[i], *target);
+            SyncFocusPath(focus_[i].userId, *target);
             ++i;
             continue;
         }
@@ -2484,6 +2637,9 @@ void Application::ReleaseInactiveTargets(const Element* releasing) noexcept {
         if (target) {
             target->OnFocusLost(userId);
         }
+
+        // 보유자가 이미 없어졌어도 남은 조상은 알림을 받는다.
+        SwitchFocusPath(userId, Array<WeakPtr<Element>>(allocator_));
     }
 
     focusChanging_ = false;
@@ -2539,6 +2695,7 @@ void Application::DrainDeferredReleases() noexcept {
                 }
 
                 wanted->OnFocusLost(pending.userId);
+                SwitchFocusPath(pending.userId, Array<WeakPtr<Element>>(allocator_));
                 break;
             }
         }

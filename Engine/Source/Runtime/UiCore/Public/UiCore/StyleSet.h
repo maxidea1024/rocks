@@ -5,6 +5,7 @@
 #include <UiCore/Styles/ButtonStyle.h>
 #include <UiCore/Styles/ChartStyle.h>
 #include <UiCore/Styles/CheckBoxStyle.h>
+#include <UiCore/Styles/CodeEditorStyle.h>
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/HeaderRowStyle.h>
 #include <UiCore/Styles/SplitterStyle.h>
@@ -129,6 +130,9 @@ public:
     const ColorPickerStyle* FindValue(StringView name, const ColorPickerStyle*) const noexcept;
     Result<void> SetValue(StringView name, const ChartStyle& value) noexcept;
     const ChartStyle* FindValue(StringView name, const ChartStyle*) const noexcept;
+    // IsValidCodeEditorStyle이 아니면 InvalidArgument다.
+    Result<void> SetValue(StringView name, const CodeEditorStyle& value) noexcept;
+    const CodeEditorStyle* FindValue(StringView name, const CodeEditorStyle*) const noexcept;
     Result<void> SetValue(StringView name, const GlassStyle& value) noexcept;
     const GlassStyle* FindValue(StringView name, const GlassStyle*) const noexcept;
     const SpinBoxStyle* FindValue(StringView name, const SpinBoxStyle*) const noexcept;
@@ -194,6 +198,7 @@ private:
     Array<Entry<SpinBoxStyle>> spinBoxes_;
     Array<Entry<ColorPickerStyle>> colorPickers_;
     Array<Entry<ChartStyle>> charts_;
+    Array<Entry<CodeEditorStyle>> codeEditors_;
     Array<Entry<GlassStyle>> glasses_;
     Array<Entry<HeaderRowStyle>> headerRows_;
     Array<Entry<SplitterStyle>> splitters_;

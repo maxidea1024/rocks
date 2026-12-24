@@ -609,25 +609,45 @@ Result<void> TranslatedTextChecker::CheckArguments(const TranslatedTextSource& s
         TextArgumentUse expected = original->use;
         if (const TextArgumentDeclaration* declaration = FindDeclaration(source, argument.name);
             declaration != nullptr) {
-            expected = declaration->kind == TextArgumentKind::Number ? TextArgumentUse::Number
-                                                                     : TextArgumentUse::Text;
+            expected = TextArgumentUseOf(declaration->kind);
         }
 
-        if (argument.use == TextArgumentUse::Number && expected == TextArgumentUse::Text) {
-            if (auto added = Add(TranslatedTextIssue::ArgumentKind,
-                                 "uses text argument '{}' as a number (number, plural or "
-                                 "selectordinal)",
-                                 argument.name);
-                !added) {
-                return added;
-            }
-        } else if (argument.use == TextArgumentUse::Text && expected == TextArgumentUse::Number) {
-            if (auto added = Add(TranslatedTextIssue::ArgumentKind,
-                                 "uses number argument '{}' in a select", argument.name);
-                !added) {
-                return added;
-            }
+        if (argument.use == TextArgumentUse::Any || expected == TextArgumentUse::Any ||
+            argument.use == expected) {
+            continue;
         }
+
+        if (auto added = AddArgumentKind(argument, expected); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 번역문이 expected 형식인 인자를 다른 형식의 자리에 썼다(규칙 5).
+Result<void> TranslatedTextChecker::AddArgumentKind(const TextPatternOutline::Argument& argument,
+                                                    TextArgumentUse expected) noexcept {
+    StringView kind = TextArgumentKindName(TextArgumentKind::Text);
+    if (expected == TextArgumentUse::Number) {
+        kind = TextArgumentKindName(TextArgumentKind::Number);
+    } else if (expected == TextArgumentUse::DateTime) {
+        kind = TextArgumentKindName(TextArgumentKind::Date);
+    }
+
+    switch (argument.use) {
+    case TextArgumentUse::Number:
+        return Add(TranslatedTextIssue::ArgumentKind,
+                   "uses {} argument '{}' as a number (number, plural or selectordinal)", kind,
+                   argument.name);
+    case TextArgumentUse::Text:
+        return Add(TranslatedTextIssue::ArgumentKind, "uses {} argument '{}' in a select", kind,
+                   argument.name);
+    case TextArgumentUse::DateTime:
+        return Add(TranslatedTextIssue::ArgumentKind,
+                   "uses {} argument '{}' as a date or time (date or time)", kind, argument.name);
+    case TextArgumentUse::Any:
+        break;
     }
 
     return Result<void>::Success();
@@ -653,10 +673,8 @@ bool TranslatedTextChecker::AreDeclarationsConsistent(
             continue;
         }
 
-        if ((declaration->kind == TextArgumentKind::Text &&
-             argument.use == TextArgumentUse::Number) ||
-            (declaration->kind == TextArgumentKind::Number &&
-             argument.use == TextArgumentUse::Text)) {
+        if (argument.use != TextArgumentUse::Any &&
+            argument.use != TextArgumentUseOf(declaration->kind)) {
             return false;
         }
     }

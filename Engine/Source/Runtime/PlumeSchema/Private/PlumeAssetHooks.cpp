@@ -1,4 +1,6 @@
 #include <Base/Compiler.h>
+
+#include <AssetRuntime/OutermostPackage.h>
 #include <Core/Algorithms.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -8,10 +10,14 @@
 #include <Plume/PlumeEmitter.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
+#include <Plume/PlumeRendererProperties.generated.h>
+#include <Plume/PlumeRendererProperties.h>
 #include <Plume/PlumeScript.generated.h>
 #include <Plume/PlumeScript.h>
 #include <Plume/PlumeScriptVersion.generated.h>
 #include <Plume/PlumeScriptVersion.h>
+#include <Plume/PlumeSpriteRendererProperties.generated.h>
+#include <Plume/PlumeSpriteRendererProperties.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
@@ -19,7 +25,8 @@
 #include <PlumeSchema/PlumeCallNodeProperties.h>
 
 // Plume 에셋 타입 hook이다(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md
-// 8.22.12절 PU5h3b2, PUD181).
+// 8.22.12절 PU5h3b2, PUD181 — cutout 텍스처는 10-Renderers/10.13-Pu6bCutoutBake.ko.md 10.13.5절
+// PUD214).
 namespace rocks {
 
 namespace {
@@ -113,10 +120,153 @@ Result<void> CollectOwnScript(const AssetTypeHookContext& context, Allocator& al
     return CollectScript(context, context.object, allocator, out);
 }
 
-using Collector = Result<void> (*)(const AssetTypeHookContext&, Allocator&, Array<Guid>&) noexcept;
+// emitter 모든 버전의 Sprite 렌더러 cutoutTexture(빈 참조와 빈 렌더러 항목 제외)를 더한다.
+Result<void> CollectEmitterCutouts(const AssetTypeHookContext& context, ObjectHandle emitter,
+                                   Array<ObjectHandle>& out) noexcept {
+    return WithValue<PlumeEmitter>(context, emitter, [&](const PlumeEmitter& value) noexcept {
+        for (usize index = 0; index < value.versions.Size(); ++index) {
+            auto collected = WithValue<PlumeEmitterVersion>(
+                context, value.versions[index], [&](const PlumeEmitterVersion& version) noexcept {
+                    for (usize at = 0; at < version.renderers.Size(); ++at) {
+                        const ObjectHandle renderer = version.renderers[at];
+                        if (renderer.IsNull()) {
+                            continue;
+                        }
 
-// 모은 호출 대상(자기 제외)을 Build 의존으로 더한다.
-template <Collector Collect>
+                        auto pushed = WithValue<PlumeRendererProperties>(
+                            context, renderer,
+                            [&](const PlumeRendererProperties& properties) noexcept {
+                                const PlumeSpriteRendererProperties* sprite = properties.AsSprite();
+                                if (sprite == nullptr || sprite->cutoutTexture.Handle().IsNull()) {
+                                    return Result<void>::Success();
+                                }
+
+                                return out.TryPushBack(sprite->cutoutTexture.Handle());
+                            });
+                        if (!pushed) {
+                            return pushed;
+                        }
+                    }
+
+                    return Result<void>::Success();
+                });
+            if (!collected) {
+                return collected;
+            }
+        }
+
+        return Result<void>::Success();
+    });
+}
+
+Result<void> CollectOwnEmitterCutouts(const AssetTypeHookContext& context,
+                                      Array<ObjectHandle>& out) noexcept {
+    return CollectEmitterCutouts(context, context.object, out);
+}
+
+// 시스템 패키지 안 slot 이미터 사본마다 cutout 텍스처를 더한다(Borrow는 slot 핸들을 모으는
+// 동안만).
+Result<void> CollectSystemCutouts(const AssetTypeHookContext& context,
+                                  Array<ObjectHandle>& out) noexcept {
+    SystemAllocator scratch;
+    Array<ObjectHandle> emitters(scratch);
+    auto gathered =
+        WithValue<PlumeSystem>(context, context.object, [&](const PlumeSystem& value) noexcept {
+            for (usize index = 0; index < value.emitters.Size(); ++index) {
+                const ObjectHandle emitter = value.emitters[index].emitter.Handle();
+                if (emitter.IsNull()) {
+                    continue;
+                }
+
+                if (auto pushed = emitters.TryPushBack(emitter); !pushed) {
+                    return pushed;
+                }
+            }
+
+            return Result<void>::Success();
+        });
+    if (!gathered) {
+        return gathered;
+    }
+
+    // 시스템 패키지 안 사본만 본다 — 시스템 처리기가 굽는 범위와 같다(10.13.4절).
+    auto self = context.registry.GetOutermost(context.access, context.object);
+    if (!self) {
+        return Result<void>::Failure(self.Error());
+    }
+
+    for (const ObjectHandle emitter : emitters) {
+        auto outermost = context.registry.GetOutermost(context.access, emitter);
+        if (!outermost) {
+            return Result<void>::Failure(outermost.Error());
+        }
+
+        if (outermost.Value() != self.Value()) {
+            continue;
+        }
+
+        if (auto collected = CollectEmitterCutouts(context, emitter, out); !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> CollectNoCutouts(const AssetTypeHookContext& context,
+                              Array<ObjectHandle>& out) noexcept {
+    (void)context;
+    (void)out;
+    return Result<void>::Success();
+}
+
+using Collector = Result<void> (*)(const AssetTypeHookContext&, Allocator&, Array<Guid>&) noexcept;
+using CutoutCollector = Result<void> (*)(const AssetTypeHookContext&,
+                                         Array<ObjectHandle>&) noexcept;
+
+// 텍스처 handle들의 패키지 id(자기 패키지 — 바깥 끝 객체로 판정, 패키지 밖 Null id 제외)를 ids에
+// 더한다. 복제는 context.asset이 사본 id이고 object는 원본이라 id 비교로는 원본 패키지가 붙는다
+// (TP4 TextureBuildDependencies와 같다).
+Result<void> AppendCutoutPackages(const AssetTypeHookContext& context,
+                                  Span<const ObjectHandle> textures, Array<Guid>& ids) noexcept {
+    if (textures.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto self = context.registry.GetOutermost(context.access, context.object);
+    if (!self) {
+        return Result<void>::Failure(self.Error());
+    }
+
+    for (const ObjectHandle texture : textures) {
+        auto target = context.registry.GetOutermost(context.access, texture);
+        if (!target) {
+            return Result<void>::Failure(target.Error());
+        }
+
+        if (target.Value() == self.Value()) {
+            continue;
+        }
+
+        auto id = OutermostPackageId(context.registry, context.access, texture);
+        if (!id) {
+            return Result<void>::Failure(id.Error());
+        }
+
+        if (id.Value().IsNull()) {
+            continue;
+        }
+
+        if (auto pushed = ids.TryPushBack(id.Value().value); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 모은 호출 대상과 cutout 텍스처 패키지(자기 제외)를 Build 의존으로 더한다.
+template <Collector Collect, CutoutCollector CollectCutouts>
 Result<void> CallBuildDependencies(const AssetTypeHookContext& context,
                                    AssetDependencySink& sink) noexcept {
     if (auto base = context.CallBaseBuildDependencies(sink); !base) {
@@ -124,18 +274,27 @@ Result<void> CallBuildDependencies(const AssetTypeHookContext& context,
     }
 
     SystemAllocator scratch;
-    Array<Guid> scripts(scratch);
-    if (auto collected = Collect(context, scratch, scripts); !collected) {
+    Array<Guid> ids(scratch);
+    if (auto collected = Collect(context, scratch, ids); !collected) {
         return collected;
     }
 
-    SortUniquePlumeCallScripts(scripts);
-    for (const Guid& script : scripts) {
-        if (script == context.asset.value) {
+    Array<ObjectHandle> textures(scratch);
+    if (auto collected = CollectCutouts(context, textures); !collected) {
+        return collected;
+    }
+
+    if (auto appended = AppendCutoutPackages(context, textures.View(), ids); !appended) {
+        return appended;
+    }
+
+    SortUniquePlumeCallScripts(ids);
+    for (const Guid& id : ids) {
+        if (id == context.asset.value) {
             continue;
         }
 
-        if (auto added = sink.Add(AssetId{script}); !added) {
+        if (auto added = sink.Add(AssetId{id}); !added) {
             return added;
         }
     }
@@ -205,9 +364,12 @@ Result<void> RegisterPlumeAssetHooks(AssetTypeHookTable& table,
     };
 
     const Entry entries[] = {
-        {GeneratedType<PlumeSystem>::Id(), &CallBuildDependencies<&CollectSystem>},
-        {GeneratedType<PlumeEmitter>::Id(), &CallBuildDependencies<&CollectEmitter>},
-        {GeneratedType<PlumeScript>::Id(), &CallBuildDependencies<&CollectOwnScript>},
+        {GeneratedType<PlumeSystem>::Id(),
+         &CallBuildDependencies<&CollectSystem, &CollectSystemCutouts>},
+        {GeneratedType<PlumeEmitter>::Id(),
+         &CallBuildDependencies<&CollectEmitter, &CollectOwnEmitterCutouts>},
+        {GeneratedType<PlumeScript>::Id(),
+         &CallBuildDependencies<&CollectOwnScript, &CollectNoCutouts>},
     };
 
     const usize first = out.Size();

@@ -34,7 +34,10 @@ ROCKS_PLUMESCHEMA_API void SortUniquePlumeCallScripts(Array<Guid>& ids) noexcept
 // table에 PlumeSystem·PlumeEmitter·PlumeScript의 Build 의존 hook을 등록하고 handle을 out 끝에
 // 더한다(EditorOnly 그래프가 없는 조합에서는 아무것도 등록하지 않는다). 보고 범위: 시스템 그래프와
 // 시스템 inlineScripts의 버전 그래프, 이미터 버전마다 그래프와 그 inlineScripts의 버전 그래프,
-// 스크립트 버전 그래프 전부. 자기 참조는 보고하지 않는다(컴파일이 재귀 호출을 진단한다).
+// 스크립트 버전 그래프 전부. 이미터·시스템은 cutout 텍스처 패키지도 보고한다(10-Renderers/
+// 10.13-Pu6bCutoutBake.ko.md 10.13.5절 — 이미터 모든 버전과 시스템 slot 이미터 사본의 Sprite 렌더러
+// cutoutTexture, 빈 참조·자기 패키지·패키지 밖 제외). 자기 참조는 보고하지 않는다(컴파일이 재귀
+// 호출을 진단한다).
 // 오류: 표의 등록 오류(이미 등록 AlreadyExists 등)·할당 실패. 실패하면 이번에 더한 handle은 놓는다.
 ROCKS_PLUMESCHEMA_API Result<void>
 RegisterPlumeAssetHooks(AssetTypeHookTable& table, Array<AssetTypeHookRegistration>& out) noexcept;

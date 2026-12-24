@@ -171,6 +171,62 @@ TEST(ToolElements_FixedDockTabsSelectWithoutDraggingOrTransferring) {
     app.SetRoot({});
 }
 
+namespace {
+
+constexpr Vec2 DockInkSize{5, 5};
+
+// 물려받은 전경색으로 작은 상자를 그리는 탭 내용이다.
+class DockInkBody final : public Element {
+    ROCKS_UI_ELEMENT(DockInkBody, Element)
+
+public:
+    explicit DockInkBody(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override {
+        return list.TryAddBox(
+            {GetGeometry().MakeChild(DockInkSize, {}, {}, {}), list.ForegroundColor(), layer});
+    }
+};
+
+} // namespace
+
+// 창 밖으로 끄는 탭의 그림은 창 안에서 그린 것과 같은 전경색을 쓴다(53.16.2절).
+TEST(ToolElements_DockFloatingPreviewKeepsTheWindowForeground) {
+    SystemAllocator allocator;
+    auto manager = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    auto title = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto body = SharedPtr<DockInkBody>::TryMake(allocator, allocator);
+    REQUIRE(manager && title && body);
+    title.Value()->SetDesiredSize({100, 16});
+    REQUIRE(manager.Value()->RegisterTab({"Ink", title.Value(), body.Value()}));
+    REQUIRE(manager.Value()->OpenTab("Ink"));
+
+    Application app(allocator);
+    REQUIRE(app.SetForegroundColor(ColorRef::FromTheme(ThemeSlot::AccentGreen)));
+    app.SetRoot(manager.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({500, 300}, {}), 1));
+    PaintList list(allocator);
+    app.PreparePaintList(list);
+    CHECK(manager.Value()->PaintFloatingPreview(list).Error() == ErrorCode::NotReady);
+
+    const Geometry& header = manager.Value()->TabHeader("Ink")->GetGeometry();
+    REQUIRE(app.RoutePointer({PointerEventType::Down, header.render.Apply(header.size * 0.5f)}));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {700, 400}}));
+    REQUIRE(manager.Value()->PaintFloatingPreview(list));
+    uint32 inks = 0;
+    for (const PaintBox& box : list.Boxes()) {
+        if (box.geometry.size == DockInkSize) {
+            ++inks;
+            CHECK(box.color == app.Theme().Get(ThemeSlot::AccentGreen));
+        }
+    }
+
+    CHECK(inks == 1);
+    app.ResetInput();
+    app.SetRoot({});
+}
+
 // 닫을 수 없는 탭 머리에는 닫기 버튼이 없다(6.1절).
 TEST(ToolElements_DockTabWithoutCloseHasNoCloseButton) {
     SystemAllocator allocator;

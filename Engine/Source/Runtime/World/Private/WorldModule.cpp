@@ -1,3 +1,4 @@
+#include "Debug/DebugTextSettings.h"
 #include "Navigation/AvoidanceSettingsRegistration.h"
 
 #include <Config/ConfigContext.h>
@@ -11,6 +12,7 @@
 #include <World/Camera/Lens/CinematicCameraSettings.generated.h>
 #include <World/Camera/Lens/CinematicCameraSettings.h>
 #include <World/CheatSystem.h>
+#include <World/Debug/DebugTextSubsystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
 #include <World/Navigation/AvoidanceManager.h>
 #include <World/Navigation/AvoidanceSettings.generated.h>
@@ -48,6 +50,11 @@ public:
             return bounds;
         }
 
+        // 디버그 글자 상한 CVar(Docs/Design/EngineRuntime 45.2절).
+        if (Result<void> texts = RegisterDebugTextSettings(context); !texts) {
+            return texts;
+        }
+
         // RVO 회피 설정·CVar(Docs/Design/AiRuntime 10.7절).
         return RegisterAvoidanceSettings(context);
     }
@@ -71,6 +78,7 @@ public:
         }
 
         static const WorldSubsystemType types[] = {LineBatchSubsystem::Type(),
+                                                   DebugTextSubsystem::Type(),
                                                    AvoidanceManager::Type(), CheatSystem::Type()};
         if (auto offered =
                 offer_.Offer(catalog.Value().Get(), "World", Span<const WorldSubsystemType>(types));

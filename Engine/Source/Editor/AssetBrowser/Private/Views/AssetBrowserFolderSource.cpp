@@ -39,9 +39,4 @@ Result<void> AssetBrowserFolderSource::BindRow(ui::Element& row, ui::TableItem i
     return ui::StaticElementCast<AssetBrowserFolderRow>(row).Bind(item);
 }
 
-void AssetBrowserFolderSource::SetRowSelected(ui::Element& row, ui::TableItem,
-                                              bool selected) noexcept {
-    ui::StaticElementCast<AssetBrowserFolderRow>(row).SetSelected(selected);
-}
-
 } // namespace rocks::editor

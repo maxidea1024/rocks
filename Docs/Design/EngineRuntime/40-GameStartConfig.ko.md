@@ -177,6 +177,7 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 | `ComponentAssetLoader` | EngineAssets | 기본 판정 | 없음 | `EngineAssetsSubsystem`이 없으면 적재 없이 돈다 | 넣음 |
 | `NavigationWorldSubsystem`("Navigation") | Navigation | Game·Tryout·Editor | 없음 | 설정이 없으면 기본값 | 넣음 |
 | `LineBatchSubsystem`("LineBatch") | World | 기본 판정 | 없음 | — | 넣음 |
+| `DebugTextSubsystem`("DebugText") | World | 기본 판정 | 없음 | — | 넣음 |
 | `AiSystem` | Ai | Game·Tryout·Preview | 없음 | — | 넣음 |
 | `AiPerceptionSystem` | Ai | Game·Tryout·Preview | 없음 | 설정이 없으면 기본값 | 넣음 |
 | `LevelLoader` | LevelAssets | 기본 판정 | 없음 | `EngineAssetsSubsystem`이 없으면 에셋 연결 없이 돈다 | 넣음 |

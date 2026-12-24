@@ -12,6 +12,7 @@
 #include <Object/ObjectRefs.h>
 #include <Plume/PlumeEmitter.h>
 #include <Plume/PlumeEmitterVersion.h>
+#include <Plume/PlumeRenderDefaults.h>
 #include <Plume/PlumeScript.h>
 #include <Plume/PlumeSystem.h>
 #include <PlumeCompiler/PlumeSystemCompileRequest.h>
@@ -56,6 +57,10 @@ struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
     Array<String> emitterNames;
     // 이미터마다 처리기 요청이다(emitters[i].eventHandlers가 가리킨다 — 08.21.2절).
     Array<Array<PlumeSystemCompileEventHandler>> eventHandlers;
+    // 이미터마다 렌더러가 묶은 입자 속성·이전 값 속성 이름이다(emitters[i].rendererAttributes·
+    // rendererPreviousAttributes가 가리킨다 — 10.12.4절).
+    Array<Array<Name>> rendererAttributes;
+    Array<Array<Name>> rendererPreviousAttributes;
     Array<PlumeUserParameterDecl> userParameters;
     Array<PlumeStaticValue> staticValues;
     Array<PlumeCompileConstant> rapidIterationValues;
@@ -65,6 +70,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
     bool trimAttributes = false;
     bool compressAttributes = false;
     bool optimize = true;
+    // 프로젝트 렌더 기본값이다(호출자가 Build 앞에 둔다 — 설정 로드는 11.9절, PUD202).
+    PlumeRenderDefaults renderDefaults;
     Borrow<PlumeSystem> system;
     Array<Borrow<PlumeEmitter>> emitterObjects;
     Array<Borrow<PlumeEmitterVersion>> versionObjects;

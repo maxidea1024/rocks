@@ -911,18 +911,27 @@ TEST(TextCatalog_RejectsSourceDeclarationConflicts) {
     REQUIRE(folder.created);
     StringBuilder<1024> entries(allocator);
     AppendAcceptedEntry(entries, "A.Conflict", "{Count}개", "{Count, plural, other {# files}}");
+    AppendAcceptedEntry(entries, "A.When", "{When, date, long} 저장", "Saved {When, date}");
     REQUIRE(WritePair(folder, "Engine", "ko", "Check",
                       "    \"A.Conflict\": { source: \"{Count, plural, other {# files}}\", args: { "
-                      "Count: \"text\" } },\n",
+                      "Count: \"text\" } },\n"
+                      "    \"A.Dated\": { source: \"{When, date}\", args: { When: \"number\" } },\n"
+                      "    \"A.Counted\": { source: \"{N, number}\", args: { N: \"date\" } },\n"
+                      "    \"A.When\": { source: \"Saved {When, date}\", args: { When: \"date\" } "
+                      "},\n",
                       entries.View()));
 
     const String engine = CatalogRootPath(folder, "Engine");
     const StringView roots[] = {engine.View()};
     auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted);
     REQUIRE(read);
-    CHECK(read.Value().catalog.EntryCount() == 0);
+    CHECK(read.Value().catalog.EntryCount() == 1);
     CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
                            "text 'A.Conflict' declares argument 'Count' as \"text\"") == 1);
+    CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
+                           "text 'A.Dated' declares argument 'When' as \"number\"") == 1);
+    CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
+                           "text 'A.Counted' declares argument 'N' as \"date\"") == 1);
     CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
                            "has no usable source entry") == 1);
 }

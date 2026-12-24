@@ -92,17 +92,21 @@ Result<void> AiPerceptionSystem::Initialize(World& world) noexcept {
         return registered;
     }
 
-    if (world.CurrentNoiseHandler() != nullptr || world.CurrentActorPlayObserver() != nullptr) {
-        Log::Error(LogAiPerception,
-                   "Perception system could not take the World {Handler} handler: it is already "
-                   "in use",
-                   world.CurrentNoiseHandler() != nullptr ? StringView("noise")
-                                                          : StringView("actor play"));
+    if (world.CurrentNoiseHandler() != nullptr) {
+        Log::Error(
+            LogAiPerception,
+            "Perception system could not take the World noise handler: it is already in use");
         return Result<void>::Failure(ErrorCode::AlreadyRegistered);
     }
 
+    if (auto observed = world.AddActorObserver(&AiPerceptionSystem::OnActor, this); !observed) {
+        Log::Error(LogAiPerception,
+                   "Perception system could not observe the World actors ({Error})",
+                   ErrorCodeName(observed.Error()));
+        return observed;
+    }
+
     world.SetNoiseHandler(&AiPerceptionSystem::OnNoise, this);
-    world.SetActorPlayObserver(&AiPerceptionSystem::OnActorPlay, this);
     tookNoiseHandler_ = true;
     tookActorObserver_ = true;
     return Result<void>::Success();
@@ -127,7 +131,7 @@ void AiPerceptionSystem::Deinitialize(World& world) noexcept {
     }
 
     if (tookActorObserver_) {
-        world.SetActorPlayObserver(nullptr, nullptr);
+        (void)world.RemoveActorObserver(&AiPerceptionSystem::OnActor, this);
         tookActorObserver_ = false;
     }
 
@@ -563,14 +567,18 @@ void AiPerceptionSystem::OnNewPawn(ObjectHandle pawn) noexcept {
     }
 }
 
-void AiPerceptionSystem::OnActorPlay(void* context, ObjectHandle actor,
-                                     ActorPlayChange change) noexcept {
+void AiPerceptionSystem::OnActor(void* context, World& world, const ActorNotice& notice) noexcept {
     auto& system = *static_cast<AiPerceptionSystem*>(context);
-    if (change == ActorPlayChange::Started) {
-        if (system.handlePawnNotification_ && IsPawn(*system.world_, actor)) {
+    const ObjectHandle actor = notice.actor;
+    if (notice.kind == ActorNoticeKind::Started) {
+        if (system.handlePawnNotification_ && IsPawn(world, actor)) {
             system.OnNewPawn(actor);
         }
 
+        return;
+    }
+
+    if (notice.kind != ActorNoticeKind::Ending) {
         return;
     }
 

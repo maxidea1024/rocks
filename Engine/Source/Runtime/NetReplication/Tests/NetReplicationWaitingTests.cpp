@@ -731,8 +731,8 @@ TEST(NetReplication_HiddenReferencesKeepDetachedTargets) {
     CHECK(client.replication.UnresolvedReferences() == 0);
 }
 
-// 번호를 다시 쓴 객체가 큰 메시지로 와도, 놓는 객체의 통지는 메시지를 다 쓴 뒤에 간다.
-TEST(NetReplication_NoticesOfDetachedObjectsComeAfterTheMessage) {
+// 놓지 못한 번호를 다시 쓴 객체가 큰 메시지로 오면, 앞 객체를 다 알리고 놓은 뒤에 새 객체를 만든다.
+TEST(NetReplication_ReusedNumbersEndTheGroup) {
     ReplicationTypes types;
     ServerSide server(types, {.maxObjects = 3});
     ClientSide client(types);
@@ -766,18 +766,20 @@ TEST(NetReplication_NoticesOfDetachedObjectsComeAfterTheMessage) {
     const NetObjectId bigId = Register(server, {.root = big.Handle()});
     REQUIRE(bigId.Index() == id.Index());
     uint32 notices = 0;
-    bool after = true;
+    bool before = true;
     REQUIRE(client.registry.TrySubscribeAll(
         client.host.access, copy,
         FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
             ++notices;
-            after = after && !client.replication.Find(bigId).IsNull();
+            before = before && client.replication.Find(id) == copy &&
+                     client.replication.Find(bigId).IsNull() && client.host.detached == 0;
         })));
     pin.Value().Reset();
     server.Pass();
     (void)Deliver(server, client, connection, NetMaxBodyBytes);
     CHECK(server.stats.Total(StatReplLargeRecords) == 1);
-    CHECK((notices == 1 && after && client.host.detached == 1));
+    CHECK((notices == 1 && before && client.host.detached == 1));
+    CHECK(!client.replication.Find(bigId).IsNull());
     CHECK(client.stats.Total(StatReplDetachedUnfinished) == 0);
     auto kept = client.registry.Resolve<ReplicatedLinks>(client.host.access, copy);
     REQUIRE(kept);

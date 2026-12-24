@@ -364,20 +364,19 @@ using FieldGetterFunction = Result<void> (*)(const Object& object, void* out,
 
 // 복제 필드의 `OnReplicated` 함수다(Docs/Design/GameNetworking 6.9·6.16절 —
 // RuntimeFieldOps::onReplicated). 클라이언트가 받은 값을 object의 필드에 넣은 뒤 부른다.
-// previous는 옛 값(필드 형식 T의 값 — const T*)이고 takesPrevious가 거짓이면 nullptr이어도 된다
-// (받는 쪽이 옛 값을 남겨 둘지 정한다). 호출 동안만 유효하다. 생성 코드는
+// previous는 옛 값(필드 형식 T의 값 — const T*)이고 호출 동안만 유효하다. previousOps가 null이면
+// 함수가 옛 값을 받지 않으므로 nullptr이어도 된다. 아니면 부르는 쪽이 previousOps로 옛 값의 사본을
+// 만들어 둔다(copy는 null이 아니다). 원소별 변경을 받는 함수는 NetApplyContext::Current()의
+// elements도 읽는다. 생성 코드는
 // GeneratedType<C>::OnReplicatedOf<&C::field>()의 정적 표다.
 //
 // 사용 예(수동 함수표):
 //   static constexpr RuntimeReplicatedHandler Handler{
-//       +[](Object& object, const void* previous) noexcept {
-//           static_cast<Door&>(object).OnOpened(*static_cast<const bool*>(previous));
-//       },
-//       true};
+//       +[](Object& object, const void*) noexcept { static_cast<Door&>(object).OnOpened(); }};
 //   ops.onReplicated = &Handler;
 struct RuntimeReplicatedHandler {
     void (*call)(Object& object, const void* previous) noexcept = nullptr;
-    bool takesPrevious = false;
+    const RuntimeValueOps* previousOps = nullptr;
 };
 
 // ObjectRef 값 하나를 쓰는 thunk다(Docs/Design/GameNetworking 6.17절, Object/OwnedReference.h).

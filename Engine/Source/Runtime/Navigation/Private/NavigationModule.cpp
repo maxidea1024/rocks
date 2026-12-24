@@ -1,5 +1,6 @@
 // Navigation 모듈 수명 객체, 형식 등록, 설정 검사, 모듈 할당기와 작은 값
 // 형식(Docs/Design/Navigation 2.1·2.2·4.2절).
+#include "NavDebugConfig.h"
 #include "NavValidation.h"
 
 #include <Base/NumericLimits.h>
@@ -33,7 +34,11 @@ namespace {
 class NavigationModuleImplementation final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return context.RegisterSettings<NavigationSettings>();
+        if (auto registered = context.RegisterSettings<NavigationSettings>(); !registered) {
+            return registered;
+        }
+
+        return navigation::RegisterNavDebugConfig(context);
     }
 
     // 이 모듈의 World Subsystem을 World catalog에 올린다(Docs/Design/EngineRuntime 40장

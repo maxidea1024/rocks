@@ -24,6 +24,8 @@ namespace rocks {
 
 class ObjectBatchPublish;
 class EditObservers;
+class NotifySuppression;
+struct NetApplyContext;
 class PreparedReferenceArray;
 class PreparedStructElements;
 class StringBuilderBase;
@@ -891,6 +893,38 @@ public:
     //   group.Value().End(); // health 구독자는 한 번 받는다
     Result<NotifyGroup> BeginNotifyGroup(const ObjectAccessContext& access) noexcept;
 
+    // 통지 묶음이 열려 있는지다. 통지의 순서를 스스로 정하는 쪽(복제의 받는 쪽)이 묶음 안에서
+    // 불리지 않았는지 볼 때 쓴다.
+    bool IsInNotifyGroup() const noexcept {
+        return notifyGroupDepth_ != 0;
+    }
+
+    // 받은 값의 변경 통지다(Docs/Design/GameNetworking 6.21절 — 복제의 받는 쪽만 쓴다). 구독자는
+    // 도는 동안 NetApplyContext::Current()로 context를 읽는다. 다른 모든 통지는 문맥을 None으로
+    // 가린다. 복제 표시를 세우지 않는다. id가 통지 대상이 아니거나 구독자가 없으면 아무것도 하지
+    // 않고 Success다. 통지 묶음이나 SuppressNotifications 안이면 Fatal이다(순서가 깨지거나
+    // 사라진다). 그 밖의 오류는 Notify와 같다.
+    Result<void> NotifyReplicated(const ObjectAccessContext& access, ObjectHandle object, Guid id,
+                                  const NetApplyContext& context) noexcept;
+
+    // 이 필드의 통지를 받는 구독이 있는지다(모든 대상을 받는 구독도 센다). 접근이 맞지 않거나 살아
+    // 있지 않은 객체면 거짓이다.
+    bool HasSubscribers(const ObjectAccessContext& access, ObjectHandle object,
+                        Guid id) const noexcept;
+
+    // 돌려준 것이 살아 있는 동안 통지를 내지 않는다(Docs/Design/GameNetworking 6.19절 — 받은 값을
+    // object의 필드 id에 쓰는 호출 하나만 덮는다). 쓴 쪽이 나중에 NotifyReplicated로 알린다. 그동안
+    // 이 필드가 아닌 통지가 나오면(원소의 생성자나 소멸자가 객체를 고친 것이다) 그것도 막고
+    // NotifySuppression이 센다. 구독자가 없는 객체의 것은 세지 못한다. 겹치거나 소유 스레드 밖이면
+    // Fatal이다.
+    //
+    // 사용 예:
+    //   auto quiet = registry.SuppressNotifications(access, object, fieldId);
+    //   WriteReceivedValue();
+    //   if (quiet.Unexpected() != 0) { ... }
+    NotifySuppression SuppressNotifications(const ObjectAccessContext& access, ObjectHandle object,
+                                            Guid id) noexcept;
+
     // 편집 관찰자 목록을 건다(Docs/Design/ChangeNotification.ko.md CN-D18 — Object/EditObjects.h,
     // 에디터 데이터 빌드의 편집 진입점이 쓴다). nullptr이면 뗀다. 목록은 걸린 동안 살아야 한다.
     // 소유 스레드에서 부른다(게임 빌드에도 자리는 있다 — 쓰는 곳이 없을 뿐이다).
@@ -1147,6 +1181,7 @@ private:
     friend class PreparedStructElements;
     friend class FieldWriteOperation;
     friend class NotifyGroup;
+    friend class NotifySuppression;
     friend class ObjectSlotHold;
 
     struct Slot;
@@ -1387,8 +1422,10 @@ private:
     Result<void> NotifyChecked(const ObjectAccessContext& access, ObjectHandle object,
                                Guid targetId, uint32 index) noexcept;
     // 복제 표시를 세우지 않는 NotifyChecked다(이미 세운 호출자용).
+    // replicated가 있으면 받은 값의 통지다. 구독자가 그 문맥을 본다.
     Result<void> NotifyUnmarked(const ObjectAccessContext& access, ObjectHandle object,
-                                Guid targetId, uint32 index) noexcept;
+                                Guid targetId, uint32 index,
+                                const NetApplyContext* replicated = nullptr) noexcept;
     // 복제 필드의 변경 표시다(ObjectRegistryNetDirty.cpp). 켠 객체를 다른 스레드가 쓰면 Fatal이다.
     void MarkNetWritten(ObjectHandle object, Guid field) noexcept;
     // 원소 단위 컨테이너 필드에 자기 자리를 알려 준다.
@@ -1872,6 +1909,8 @@ private:
     };
 
     uint32 notifyGroupDepth_ = 0;
+    // 살아 있는 SuppressNotifications다(소유 스레드만).
+    NotifySuppression* suppression_ = nullptr;
     // 편집 관찰자 목록, 진행 중인 Interactive 편집 수, undo 적용 중 표시다(CN-D18·CN-D27·CN-D28 —
     // 소유 스레드만).
     EditObservers* editObservers_ = nullptr;

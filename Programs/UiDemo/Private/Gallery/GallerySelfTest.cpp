@@ -1,6 +1,9 @@
 #include "GallerySelfTest.h"
 
+#include "GallerySelfTestCode.h"
+#include "GallerySelfTestCurves.h"
 #include "GallerySelfTestDensity.h"
+#include "GallerySelfTestInput.h"
 #include "GalleryCapture.h"
 #include "GalleryMaterials.h"
 
@@ -202,7 +205,12 @@ enum Failure : int {
     DensityFailed = 296,
     TextOutlineFailed = 297,
     // 키 보기(Docs/Design/Localization 7.8절 — Ctrl+Alt+K 툴팁)다.
-    TextKeyViewerFailed = 298
+    TextKeyViewerFailed = 298,
+    // 곡선 탭과 타임라인 탭이다(Docs/Design/UiToolkit 53.12.9절).
+    CurvesFailed = 320,
+    TimelineFailed = 321,
+    // 코드 탭이다(53.13.7절).
+    CodeFailed = 322
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -261,19 +269,6 @@ public:
     String last;
     uint32 calls = 0;
 };
-
-Optional<Vec2> Center(const Element* element) noexcept {
-    if (!element) {
-        return {};
-    }
-
-    auto bounds = element->GetGeometry().WindowBounds();
-    if (!bounds) {
-        return {};
-    }
-
-    return (bounds.Value().min + bounds.Value().max) * 0.5f;
-}
 
 bool Click(Application& app, Vec2 point) noexcept {
     auto down = app.RoutePointer({PointerEventType::Down, point});
@@ -462,22 +457,6 @@ Button* FindButton(Element& root, usize& index) noexcept {
     }
 
     return nullptr;
-}
-
-// target을 감싼 스크롤 영역을 target이 보이게 옮기고 다시 배치한다(행이 많아 창 아래로 밀린 견본을
-// 누르기 전에).
-bool Reveal(Application& app, const Element& target, const Geometry& viewport) noexcept {
-    for (Element* node = target.Parent(); node; node = node->Parent()) {
-        if (auto* scroll = ElementCast<ScrollView>(node)) {
-            if (!scroll->ScrollIntoView(target, ScrollIntoViewAlignment::Nearest)) {
-                return false;
-            }
-
-            break;
-        }
-    }
-
-    return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
 }
 
 // within 안에 outline 색 외곽선을 가진 둥근 상자가 있는지 본다(채움과 무관 — 편집 상자 초점 바탕).
@@ -3288,6 +3267,18 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery, const SharedPtr<
 
     if (int checked = VerifyCharts(app, *area, gallery.Charts(), clock, viewport); checked != 0) {
         return checked;
+    }
+
+    if (!VerifyGalleryCurves(app, *area, gallery.Curves(), viewport)) {
+        return CurvesFailed;
+    }
+
+    if (!VerifyGalleryTimeline(app, *area, gallery.Timeline(), viewport)) {
+        return TimelineFailed;
+    }
+
+    if (!VerifyGalleryCode(app, *area, gallery.Code(), viewport)) {
+        return CodeFailed;
     }
 
     if (int checked = VerifyEditorBasics(app, *area, gallery.WidgetsSamples(), clock, viewport);

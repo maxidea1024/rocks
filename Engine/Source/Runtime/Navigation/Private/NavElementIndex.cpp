@@ -37,6 +37,7 @@ Result<void> NavElementIndex::Activate() noexcept {
     }
 
     active_ = true;
+    ++revision_;
     return Result<void>::Success();
 }
 
@@ -49,6 +50,7 @@ void NavElementIndex::Deactivate() noexcept {
     freeSlots_.Clear();
     lookup_.Clear();
     active_ = false;
+    ++revision_;
 }
 
 const NavIndexedElement* NavElementIndex::Find(ObjectHandle handle) const noexcept {
@@ -74,6 +76,7 @@ Result<void> NavElementIndex::Set(ObjectHandle handle, const NavIndexedElement& 
         }
 
         slot.element = element;
+        ++revision_;
         return Result<void>::Success();
     }
 
@@ -123,6 +126,7 @@ Result<void> NavElementIndex::Set(ObjectHandle handle, const NavIndexedElement& 
     slot.handle = handle;
     slot.element = element;
     slot.proxy = added.Value();
+    ++revision_;
     return Result<void>::Success();
 }
 
@@ -136,6 +140,7 @@ bool NavElementIndex::Remove(ObjectHandle handle) noexcept {
     (void)octree_.Value().TryRemove(slots_[index].proxy);
     (void)lookup_.Erase(handle);
     slots_[index] = Slot{};
+    ++revision_;
     // 빈 자리로 돌려 다시 쓴다(목록 할당 실패면 그 자리는 다시 쓰지 않을 뿐이다).
     (void)freeSlots_.TryPushBack(index);
     return true;

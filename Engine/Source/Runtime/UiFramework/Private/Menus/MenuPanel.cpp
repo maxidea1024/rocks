@@ -558,4 +558,19 @@ Result<void> MenuPanel::OnPaintOverlay(PaintList& list, int32 layer) const noexc
                             LinearColor{1, 1, 1, 1}, layer);
 }
 
+AccessibleRole MenuPanel::GetAccessibleRole() const noexcept {
+    return AccessibleRole::Menu;
+}
+
+bool MenuPanel::RevealDescendant(const SharedPtr<Element>& child) noexcept {
+    for (usize i = 0; child && i < ChildCount(); ++i) {
+        if (child->IsWithin(*ChildAt(i))) {
+            ScrollIntoView(i);
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace rocks::ui

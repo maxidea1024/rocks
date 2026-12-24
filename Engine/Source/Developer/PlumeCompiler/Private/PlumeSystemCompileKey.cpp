@@ -662,7 +662,8 @@ private:
                 !writer.Bool(emitter.persistentIds) ||
                 !writer.U32(static_cast<uint32>(emitter.interpolatedSpawn)) ||
                 !writer.Bool(emitter.localSpace) || !writer.Bool(emitter.determinism) ||
-                !WriteEventHandlers(writer, emitter)) {
+                !WriteEventHandlers(writer, emitter) ||
+                !WriteNames(writer, emitter.rendererPreviousAttributes)) {
                 return false;
             }
 

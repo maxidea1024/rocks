@@ -20,11 +20,11 @@ void WarnTreeKeyFailure(const Result<void>& result, StringView action) noexcept 
 } // namespace
 
 TreeView::TreeView(Allocator& allocator, TableRowSource& source) noexcept
-    : ListView(allocator, source), expanded_(allocator), visible_(allocator) {
+    : ListView(allocator, source), expanded_(allocator), visible_(allocator), places_(allocator) {
 }
 
 TreeView::TreeView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept
-    : ListView(allocator, source), expanded_(allocator), visible_(allocator) {
+    : ListView(allocator, source), expanded_(allocator), visible_(allocator), places_(allocator) {
 }
 
 Result<void> TreeView::SetExpanded(uint64 key, bool expanded) noexcept {
@@ -165,6 +165,7 @@ Result<void> TreeView::RebuildVisible(bool expandAll) noexcept {
     };
     Array<Cursor> stack(allocator_);
     Array<TableItem> ordered(allocator_);
+    Array<SiblingPlace> places(allocator_);
     HashSet<uint64> seen(allocator_);
     // 모두 펼치기가 새로 펼치는 키다(성공하면 expanded_에 더하고 알린다).
     Array<uint64> newlyExpanded(allocator_);
@@ -212,6 +213,11 @@ Result<void> TreeView::RebuildVisible(bool expandAll) noexcept {
         const bool last = stack[stack.Size() - 1].next == stack[stack.Size() - 1].count;
         auto stored = ordered.TryPushBack(
             {key, depth, children != 0, open, last, wires, static_cast<uint32>(ordered.Size())});
+        if (stored) {
+            // cursor는 아래에서 stack이 늘면 무효다.
+            stored = places.TryPushBack({index + 1, cursor.count});
+        }
+
         if (!stored) {
             return stored;
         }
@@ -239,6 +245,7 @@ Result<void> TreeView::RebuildVisible(bool expandAll) noexcept {
     }
 
     visible_ = Move(ordered);
+    places_ = Move(places);
     hierarchyDirty_ = false;
     NotifyExpansion(newlyExpanded.View(), true);
     return Result<void>::Success();
@@ -381,6 +388,49 @@ bool TreeView::ApplyExpansionKey(uint32 user, bool right) noexcept {
     }
 
     return true;
+}
+
+AccessibleRole TreeView::GetAccessibleRole() const noexcept {
+    return AccessibleRole::Tree;
+}
+
+void TreeView::DescribeAccessibleChild(const Element& child, AccessibleItem& item) const noexcept {
+    const Optional<usize> row = FindRow(child);
+    if (!row) {
+        return;
+    }
+
+    if (item.role == AccessibleRole::Group || item.role == AccessibleRole::Button) {
+        item.role = AccessibleRole::TreeItem;
+    }
+
+    ListView::DescribeAccessibleChild(child, item);
+    const TableItem data = ItemAtRow(*row);
+    item.state.level = data.depth + 1;
+    // 다시 채운 뒤 배치 전이면 붙은 행의 번호가 옛 목록 기준이라, 같은 키일 때만 순서를 안다.
+    const bool placed =
+        data.listIndex < visible_.Size() && visible_[data.listIndex].key == data.key;
+    item.state.position = placed ? places_[data.listIndex].position : 0;
+    item.state.setSize = placed ? places_[data.listIndex].count : 0;
+    if (data.hasChildren) {
+        item.state.expanded = IsExpanded(data.key);
+        item.actions.Add(AccessibleAction::Expand);
+        item.actions.Add(AccessibleAction::Collapse);
+    }
+}
+
+bool TreeView::PerformAccessibleChildAction(Element& child, AccessibleAction action,
+                                            const AccessibleArgument& argument) noexcept {
+    if (action != AccessibleAction::Expand && action != AccessibleAction::Collapse) {
+        return ListView::PerformAccessibleChildAction(child, action, argument);
+    }
+
+    const Optional<usize> row = FindRow(child);
+    if (!row || !ItemAtRow(*row).hasChildren) {
+        return false;
+    }
+
+    return static_cast<bool>(SetExpanded(ItemAtRow(*row).key, action == AccessibleAction::Expand));
 }
 
 } // namespace rocks::ui

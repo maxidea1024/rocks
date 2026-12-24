@@ -283,4 +283,12 @@ AccessibleRole ProgressBar::GetAccessibleRole() const noexcept {
     return AccessibleRole::Progress;
 }
 
+Result<void> ProgressBar::GetAccessibleValue(AccessibleValue& value) const noexcept {
+    if (!marquee_) {
+        value.SetNumber(GetValue(), 0, 1, 0, true);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks::ui

@@ -73,11 +73,9 @@ constexpr char ExportPoLanguageSeparator = '_';
 constexpr StringView ExportPoReference = "#: ";
 constexpr StringView ExportPoFuzzy = "#, fuzzy\n";
 constexpr StringView ExportPoPrevious = "#| ";
-constexpr StringView ExportPoNumber = "number";
-constexpr StringView ExportPoText = "text";
 constexpr StringView ExportPoError = "error";
 constexpr StringView ExportPoWarning = "warning";
-// 인자 줄(`#. arg <이름>: number|text`)과 한도 줄이다.
+// 인자 줄(`#. arg <이름>: number|text|date`)과 한도 줄이다.
 constexpr StringView ExportPoArgument = "arg ";
 constexpr StringView ExportPoMaxChars = "MaxChars: ";
 constexpr StringView ExportPoLabelEnd = ": ";
@@ -1048,7 +1046,7 @@ private:
                 .Append(ExportPoArgument)
                 .Append(declared.name)
                 .Append(ExportPoLabelEnd)
-                .Append(declared.kind == TextArgumentKind::Number ? ExportPoNumber : ExportPoText)
+                .Append(TextArgumentKindName(declared.kind))
                 .Append(ExportPoLineEnd);
         }
 
@@ -1206,7 +1204,7 @@ private:
 
             arguments.Append(declared.name)
                 .Append(ExportPoLabelEnd)
-                .Append(declared.kind == TextArgumentKind::Number ? ExportPoNumber : ExportPoText);
+                .Append(TextArgumentKindName(declared.kind));
         }
 
         StringBuilder<ExportLineBytes> maxChars(tool_.TextMemory());
@@ -1365,7 +1363,7 @@ private:
 
             arguments.Append(declared.name)
                 .Append(ExportPoLabelEnd)
-                .Append(declared.kind == TextArgumentKind::Number ? ExportPoNumber : ExportPoText);
+                .Append(TextArgumentKindName(declared.kind));
         }
 
         StringBuilder<ExportLineBytes> assetNote(tool_.TextMemory());

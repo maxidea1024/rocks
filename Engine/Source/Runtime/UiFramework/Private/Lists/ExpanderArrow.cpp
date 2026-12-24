@@ -239,17 +239,4 @@ void ExpanderArrow::OnMouseLeave(uint32 user) noexcept {
     InvalidatePaint();
 }
 
-AccessibleRole ExpanderArrow::GetAccessibleRole() const noexcept {
-    return AccessibleRole::Button;
-}
-
-AccessibleState ExpanderArrow::GetAccessibleState() const noexcept {
-    AccessibleState state;
-    if (item_.hasChildren) {
-        state.expanded = item_.expanded;
-    }
-
-    return state;
-}
-
 } // namespace rocks::ui

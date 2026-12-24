@@ -133,13 +133,6 @@ Result<void> AssetBrowserFolderRow::Bind(ui::TableItem item) noexcept {
     return bound;
 }
 
-void AssetBrowserFolderRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        InvalidatePaint();
-    }
-}
-
 uint64 AssetBrowserFolderRow::Key() const noexcept {
     return item_.key;
 }
@@ -183,16 +176,6 @@ Result<void> AssetBrowserFolderRow::Arrange(const ui::Geometry& geometry) noexce
     }
 
     return arranged;
-}
-
-Result<void> AssetBrowserFolderRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    if (!selected_) {
-        return Result<void>::Success();
-    }
-
-    const ui::StyleBrush brush = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
 }
 
 ui::DragOverReply AssetBrowserFolderRow::OnDragOver(const ui::DragEvent& event) noexcept {

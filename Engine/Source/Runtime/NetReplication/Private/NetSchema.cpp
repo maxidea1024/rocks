@@ -37,10 +37,6 @@ private:
     usize size_;
 };
 
-const void* MemberOf(const NetSchemaField& field, const void* value) noexcept {
-    return field.memberAddress != nullptr ? field.memberAddress(const_cast<void*>(value)) : value;
-}
-
 } // namespace
 
 NetSchema::NetSchema(Allocator& allocator) noexcept

@@ -1,8 +1,9 @@
 // Unreal Engine module rules for the RocksExport editor plugin (Docs/Design/UnrealExchange section 11.1 in the Rocks repository).
 // Dependencies are added in the stage that uses them: UX1b needs the asset registry, the content browser menu and JSON parsing for
 // its self tests; UX2a adds ImageCore (texture source mip images); UX3a adds MeshDescription, StaticMeshDescription and MeshBuilder
-// (static mesh source and the UE prepared copy); UX7a adds SkeletalMeshDescription (skin weights and morph targets); material and
-// baking modules come with later stages.
+// (static mesh source and the UE prepared copy); UX7a adds SkeletalMeshDescription (skin weights and morph targets); UX10a adds the
+// clothing modules and SkeletalMeshEditor (clothing section bindings, and the golden content helper that makes clothing data the
+// way the skeletal mesh editor does).
 
 using UnrealBuildTool;
 
@@ -16,6 +17,9 @@ public class RocksExport : ModuleRules
 			new string[]
 			{
 				"AssetRegistry",
+				"ClothingSystemEditorInterface",
+				"ClothingSystemRuntimeCommon",
+				"ClothingSystemRuntimeInterface",
 				"ContentBrowser",
 				"Core",
 				"CoreUObject",
@@ -30,6 +34,7 @@ public class RocksExport : ModuleRules
 				"Projects",
 				"RHI",
 				"SkeletalMeshDescription",
+				"SkeletalMeshEditor",
 				"Slate",
 				"SlateCore",
 				"StaticMeshDescription",

@@ -14,11 +14,62 @@
 
 namespace rocks {
 
-// 원문 항목 args 선언의 형식이다(Docs/Design/Localization 7.2절 — "number"·"text").
+// 원문 항목 args 선언의 형식이다(Docs/Design/Localization 7.2절 — "number"·"text"·"date").
 enum class TextArgumentKind : uint8 {
     Number,
-    Text
+    Text,
+    // 날짜·시각이다(date·time 자리 — 5.7절).
+    Date
 };
+
+// 선언 글자다(원문 언어 파일의 args 값, 내보낸 파일의 인자 설명).
+//
+// 사용 예:
+//   TextArgumentKindName(TextArgumentKind::Date);  // "date"
+constexpr StringView TextArgumentKindName(TextArgumentKind kind) noexcept {
+    switch (kind) {
+    case TextArgumentKind::Number:
+        return "number";
+    case TextArgumentKind::Date:
+        return "date";
+    case TextArgumentKind::Text:
+        break;
+    }
+
+    return "text";
+}
+
+// 선언 글자(대소문자 구분)의 형식이다. 모르는 글자면 거짓이고 out은 그대로다.
+//
+// 사용 예:
+//   TextArgumentKind kind;
+//   if (!FindTextArgumentKind(value.GetString(), kind)) { ... }
+constexpr bool FindTextArgumentKind(StringView name, TextArgumentKind& out) noexcept {
+    constexpr TextArgumentKind Kinds[] = {TextArgumentKind::Number, TextArgumentKind::Text,
+                                          TextArgumentKind::Date};
+    for (const TextArgumentKind kind : Kinds) {
+        if (name == TextArgumentKindName(kind)) {
+            out = kind;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 그 형식의 값을 받는 서식 자리다(5.3절).
+constexpr TextArgumentUse TextArgumentUseOf(TextArgumentKind kind) noexcept {
+    switch (kind) {
+    case TextArgumentKind::Number:
+        return TextArgumentUse::Number;
+    case TextArgumentKind::Date:
+        return TextArgumentUse::DateTime;
+    case TextArgumentKind::Text:
+        break;
+    }
+
+    return TextArgumentUse::Text;
+}
 
 // args 선언 하나다.
 struct TextArgumentDeclaration {
@@ -156,6 +207,8 @@ private:
     Result<void> CheckArguments(const TranslatedTextSource& source) noexcept;
     static const TextArgumentDeclaration* FindDeclaration(const TranslatedTextSource& source,
                                                           StringView name) noexcept;
+    Result<void> AddArgumentKind(const TextPatternOutline::Argument& argument,
+                                 TextArgumentUse expected) noexcept;
     bool AreDeclarationsConsistent(const TranslatedTextSource& source) const noexcept;
     Result<void> CheckSelectors() noexcept;
     Result<void> CheckFullwidthBraces(StringView source, StringView text) noexcept;

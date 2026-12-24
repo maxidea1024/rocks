@@ -575,4 +575,37 @@ TEST(UiFramework_ToolTipSkipsOpenMenuAnchor) {
     app.SetClock({});
 }
 
+// 부품이 스스로 단 툴팁은 쓰는 쪽이 정한 툴팁이 없을 때만 쓰이고, 그것을 떼면 돌아온다.
+TEST(UiFramework_ToolTipOwnFactoryYieldsToAssigned) {
+    SystemAllocator allocator;
+    auto owner = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto ownTip = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto assignedTip = SharedPtr<Button>::TryMake(allocator, allocator);
+    REQUIRE(owner && ownTip && assignedTip);
+    Element& element = *owner.Value();
+    int32 ownMade = 0;
+    int32 assignedMade = 0;
+    REQUIRE(element.SetOwnToolTipFactory({}));
+    CHECK(!element.HasToolTip() && element.ToolTipRevision() == 0);
+
+    REQUIRE(element.SetOwnToolTipFactory(CountingToolTip(ownTip.Value(), &ownMade)));
+    CHECK(element.HasToolTip());
+    REQUIRE(element.MakeToolTip());
+    CHECK(ownMade == 1);
+
+    REQUIRE(element.SetToolTipFactory(CountingToolTip(assignedTip.Value(), &assignedMade)));
+    REQUIRE(element.MakeToolTip());
+    CHECK(ownMade == 1 && assignedMade == 1);
+
+    // 가려진 툴팁을 다시 달아도 열린 툴팁은 그대로다.
+    const uint64 revision = element.ToolTipRevision();
+    REQUIRE(element.SetOwnToolTipFactory(CountingToolTip(ownTip.Value(), &ownMade)));
+    CHECK(element.ToolTipRevision() == revision);
+
+    REQUIRE(element.SetToolTipFactory({}));
+    CHECK(element.HasToolTip() && element.ToolTipRevision() != revision);
+    REQUIRE(element.MakeToolTip());
+    CHECK(ownMade == 2 && assignedMade == 1);
+}
+
 } // namespace rocks::ui
