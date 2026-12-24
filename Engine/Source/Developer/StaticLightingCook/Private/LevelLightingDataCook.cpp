@@ -9,6 +9,7 @@
 #include <StaticLighting/LevelLightingData.h>
 #include <Texture/Texture.generated.h>
 
+#include "LightingCookFail.h"
 #include "LightingTextureRoles.h"
 
 namespace rocks {
@@ -17,6 +18,7 @@ namespace {
 
 using static_lighting_cook::AtlasSlot;
 using static_lighting_cook::AtlasSlotRole;
+using static_lighting_cook::LightingCookFail;
 using static_lighting_cook::LightingTextureRole;
 using static_lighting_cook::LightmapAtlasSlotCount;
 using static_lighting_cook::LogStaticLightingCook;
@@ -37,19 +39,6 @@ struct LightingSlotTexture {
     uint32 slot = 0;
     ObjectHandle texture{};
 };
-
-Result<void> LightingCookFail(CookContext& context, AssetDiagnosticCode code, ErrorCode error,
-                              AssetId related = {}) noexcept {
-    if (context.failure != nullptr) {
-        *context.failure = AssetDiagnostic{};
-        context.failure->code = error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
-        context.failure->error = error;
-        context.failure->asset = context.entry != nullptr ? context.entry->id : AssetId{};
-        context.failure->related = related;
-    }
-
-    return Result<void>::Failure(error);
-}
 
 // 경고 StaleIndexTags(related = texture)를 넣는다. 같은 텍스처는 한 번만이다. 오류: OutOfMemory.
 Result<void> PushStaleTagWarning(CookContext& context, AssetId texture) noexcept {

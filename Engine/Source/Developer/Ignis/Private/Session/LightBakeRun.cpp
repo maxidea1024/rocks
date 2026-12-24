@@ -5,6 +5,7 @@
 #include "../Publish/PublishTarget.h"
 #include "../Worker/QueryBakeWorkerVersion.h"
 #include "ApplyLightingData.h"
+#include "AssignAtlasGroups.h"
 #include "CheckPublishLevels.h"
 #include "CollectLevelStatistics.h"
 #include "IsBakeCurrent.h"
@@ -214,6 +215,13 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
         return Finish(LightBakeResult::Cancelled);
     }
 
+    if (extracted.status == BakeExtractStatus::Ok) {
+        if (auto grouped = bake_session::AssignAtlasGroups(world, assets->Packages(), extracted);
+            !grouped) {
+            return grouped;
+        }
+    }
+
     cancel = progress.BeginBake(cancelSource.Token());
     return extracted.status == BakeExtractStatus::Disabled ? StartDisabled() : StartBaking(request);
 }
@@ -355,8 +363,17 @@ Result<bool> LightBakeSession::Run::Extract(World& world,
         }
 
         if (extracted.status != BakeExtractStatus::Blocked) {
-            auto current =
-                bake_session::IsBakeCurrent(*options.packages, extracted, workerVersion.View());
+            bool isStreaming = false;
+            if (auto read = world.WithWorldSettings<WorldSettings>(
+                    [&](const WorldSettings& settings) noexcept {
+                        isStreaming = settings.streaming.enabled;
+                    });
+                !read) {
+                return Result<bool>::Failure(read.Error());
+            }
+
+            auto current = bake_session::IsBakeCurrent(*options.packages, extracted,
+                                                       workerVersion.View(), isStreaming);
             if (!current || current.Value()) {
                 return current;
             }

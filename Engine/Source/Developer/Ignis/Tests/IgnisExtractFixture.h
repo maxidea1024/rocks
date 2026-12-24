@@ -141,6 +141,7 @@ struct TestWorld {
         desc.kind = WorldKind::Editor;
         desc.context = {0x49474e5857000000ull | context, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.objects.names = &env.names;
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
         if (!made || !made.Value()->Initialize()) {
             return;

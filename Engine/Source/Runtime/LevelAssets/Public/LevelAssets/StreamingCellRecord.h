@@ -24,7 +24,8 @@ struct StreamingCellRecord {
 
     explicit StreamingCellRecord(Allocator& allocator) noexcept
         : name(allocator), layers(allocator), bodyTypes(allocator), bodySubobjects(allocator),
-          assets(allocator), softReferences(allocator), componentData(allocator) {
+          assets(allocator), softReferences(allocator), componentData(allocator),
+          lightingTextures(allocator) {
     }
 
     // 로그와 디버그 화면이 쓰는 이름이다(StreamingCellPlan::name).
@@ -78,6 +79,14 @@ struct StreamingCellRecord {
     // 저장한 navmesh에 이 셀의 형상과 modifier가 들어 있는지다(Docs/Design/Navigation 8.7절).
     // 거짓이면 셀이 오르내릴 때마다 DynamicModifiersOnly navmesh가 닿는 tile을 다시 짓는다.
     ROCKS_PROPERTY() bool baseNavigation = true;
+    // 셀 Actor와 배치의 구운 조명이다(LightingPart byte — Docs/Design/Ignis 14.17.4절). 비면 셀에
+    // 구운 결과가 없다. 배치와 codec은 셀 본문과 같다.
+    ROCKS_PROPERTY() BulkDataRef lightingPart;
+    ROCKS_PROPERTY() WorldBodyCodec lightingCodec = WorldBodyCodec::None;
+    ROCKS_PROPERTY() uint64 lightingRawBytes = 0;
+    // lightingPart의 atlas가 쓰는 텍스처다(id 순·중복 없음). assets처럼 셀을 읽을 때 상주시킨다.
+    // 여러 셀이 같은 텍스처를 쓸 수 있다.
+    ROCKS_PROPERTY() Array<SoftObjectRef<>> lightingTextures;
 };
 
 } // namespace rocks

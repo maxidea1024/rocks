@@ -4,6 +4,7 @@
 #include <Localization/CodeTextId.h>
 #include <Localization/Loc.h>
 #include <Localization/LocalizationLog.h>
+#include <Localization/TextWallClock.h>
 #include <Platform/Memory.h>
 
 namespace rocks::detail {
@@ -180,6 +181,16 @@ Result<TextNode*> NewRealTextNode(double value) noexcept {
     return created;
 }
 
+Result<TextNode*> NewDateTimeTextNode(int64 ticks, bool wallClock) noexcept {
+    auto created = NewTextNode(TextKind::DateTime);
+    if (created) {
+        created.Value()->signedValue = ticks;
+        created.Value()->wallClock = wallClock;
+    }
+
+    return created;
+}
+
 } // namespace rocks::detail
 
 namespace rocks {
@@ -196,6 +207,14 @@ Result<void> CheckSource(StringView source, TextCreateLimits limits) noexcept {
 }
 
 } // namespace
+
+TextArgumentValue::TextArgumentValue(const DateTime& utc) noexcept
+    : kind_(Kind::UtcTime), signed_(utc.Ticks()) {
+}
+
+TextArgumentValue::TextArgumentValue(const TextWallClock& wall) noexcept
+    : kind_(Kind::WallTime), signed_(wall.time.Ticks()) {
+}
 
 Text::Text(Text&& other) noexcept : node_(other.node_) {
     other.node_ = nullptr;
@@ -417,14 +436,24 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
         }
     }
 
-    // 인자마다 넘긴 값의 종류다(Text·코드 문구는 Text, 정수·실수는 Number).
+    // 인자마다 넘긴 값의 종류다(Text·코드 문구는 Text, 정수·실수는 Number, 시각은 DateTime).
     TextArgumentUse provided[MaxTextArguments];
     for (usize index = 0; index < arguments.Size(); ++index) {
-        const TextArgumentValue::Kind kind = arguments[index].value.kind_;
-        provided[index] =
-            kind == TextArgumentValue::Kind::Text || kind == TextArgumentValue::Kind::Literal
-                ? TextArgumentUse::Text
-                : TextArgumentUse::Number;
+        switch (arguments[index].value.kind_) {
+        case TextArgumentValue::Kind::Text:
+        case TextArgumentValue::Kind::Literal:
+            provided[index] = TextArgumentUse::Text;
+            break;
+        case TextArgumentValue::Kind::SignedInteger:
+        case TextArgumentValue::Kind::UnsignedInteger:
+        case TextArgumentValue::Kind::Real:
+            provided[index] = TextArgumentUse::Number;
+            break;
+        case TextArgumentValue::Kind::UtcTime:
+        case TextArgumentValue::Kind::WallTime:
+            provided[index] = TextArgumentUse::DateTime;
+            break;
+        }
     }
 
     if (!detail::FormatArgumentsMatchPattern(
@@ -473,6 +502,15 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
             }
 
             value = argument.value.text_->node_;
+        } else if (argument.value.kind_ == TextArgumentValue::Kind::UtcTime ||
+                   argument.value.kind_ == TextArgumentValue::Kind::WallTime) {
+            auto made = detail::NewDateTimeTextNode(
+                argument.value.signed_, argument.value.kind_ == TextArgumentValue::Kind::WallTime);
+            if (!made) {
+                return Text();
+            }
+
+            value = made.Value();
         } else {
             auto made =
                 argument.value.kind_ == TextArgumentValue::Kind::SignedInteger
@@ -519,6 +557,7 @@ Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept 
     case detail::TextKind::Format:
     case detail::TextKind::Integer:
     case detail::TextKind::Number:
+    case detail::TextKind::DateTime:
         break;
     }
 
@@ -540,6 +579,7 @@ StringView Text::SourcePattern() const noexcept {
         return node_->pattern != nullptr ? node_->pattern->source.View() : StringView();
     case detail::TextKind::Integer:
     case detail::TextKind::Number:
+    case detail::TextKind::DateTime:
         break;
     }
 
@@ -610,6 +650,11 @@ bool SameNode(const detail::TextNode& left, const detail::TextNode& right, uint3
     }
 
     if (left.kind == detail::TextKind::Number && !SameNumber(left, right)) {
+        return false;
+    }
+
+    if (left.kind == detail::TextKind::DateTime &&
+        (left.signedValue != right.signedValue || left.wallClock != right.wallClock)) {
         return false;
     }
 

@@ -21,6 +21,6 @@ public sealed class StaticLighting : EngineModuleRules
     protected override string[] PublicDependencies =>
         ["Core", "ObjectRuntime", "AssetRuntime", "Texture", "GraphicsTypes", "CoreTypeBindings", "StaticLightingTypes"];
 
-    // ContentHashing: the engine content hash (BLAKE3) of the light bake key.
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    // ContentHashing: the engine content hash (BLAKE3) of the light bake key. Serialization: the byte format of LightingPart.
+    protected override string[] PrivateDependencies => ["ContentHashing", "Serialization"];
 }

@@ -12,6 +12,8 @@ struct LightmapAtlasSize {
     // 담은 할당들의 Baked…Layer bit를 합친 것이다.
     uint32 layers = 0;
     uint32 level = 0;
+    // 담은 할당들의 묶음이다(LightmapAtlasRequest::group).
+    uint32 group = 0;
 };
 
 } // namespace rocks::ignis

@@ -8,7 +8,6 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <UiCore/ColorRef.h>
@@ -243,11 +242,7 @@ ProjectsRow::Content ProjectsView::RowContent(usize index) const noexcept {
         content.name = name.Clone();
     }
 
-    StringBuilder<> time(allocator_);
-    if (AppendShellLocalMinute(time, entry.openedUtc)) {
-        content.opened = Text::FromValue(time.View());
-    }
-
+    content.opened = MakeShellTimeText(entry.openedUtc);
     content.path = Text::FromValue(entry.path.View());
     content.missing = IsMissing(index);
     return content;

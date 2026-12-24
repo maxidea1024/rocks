@@ -89,6 +89,15 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 함께 읽은 조명 결과는 자료 에셋을 대신하고, Level 인스턴스의 결과는 주 Level에
+    // 있다(Docs/Design/Ignis 14.17.6절).
+    if (options.lightingPayload &&
+        (!options.lightingData.IsNull() || options.levelInstanceGuid != Guid{})) {
+        Log::Error(LogWorld, "Level adoption rejected: a lighting payload cannot be combined with "
+                             "a lighting data asset or a level instance");
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
     LevelAdoption report;
     report.level = level;
 
@@ -233,6 +242,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     // 성공이 확정됐다. 살려 둘 것을 Level 레코드로 옮긴다(실패 경로에서는 호출자 소유로 남는다).
     if (LevelRecord* adoptedRecord = FindLevelRecord(level); adoptedRecord != nullptr) {
         adoptedRecord->keepAlive = Move(options.keepAlive);
+        adoptedRecord->lightingPayload = Move(options.lightingPayload);
     }
 
     // 레벨 Transform을 옮긴다(Docs/Design/Prefab 16.42.2절 T2 — 내비게이션·레벨 listener·부착

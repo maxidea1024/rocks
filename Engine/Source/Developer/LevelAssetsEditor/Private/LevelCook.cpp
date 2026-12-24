@@ -18,6 +18,7 @@
 #include "LevelEmbedCook.h"
 #include "LevelEmbeddedLevels.h"
 #include "LevelInstanceBounds.h"
+#include "LevelLightingCook.h"
 #include "LevelNavigationCook.h"
 #include "LevelEntityOrder.h"
 #include "LevelPlacementCook.h"
@@ -42,7 +43,8 @@ constexpr ContextId LevelCookRegistryContext{0x4c45564c434f4f4bull, 1};
 struct LevelCookValues {
     explicit LevelCookValues(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), soft(allocator), entities(allocator),
-          references(allocator), componentData(allocator), cells(allocator), layerTypes(allocator) {
+          references(allocator), componentData(allocator), cells(allocator), layerTypes(allocator),
+          lightingData(allocator), lighting(allocator) {
     }
 
     BulkDataRef body{};
@@ -67,6 +69,10 @@ struct LevelCookValues {
     Array<StreamingCellRecord> cells;
     // 맵 층마다의 종류다.
     Array<WorldLayerType> layerTypes;
+    // 조명 자료 참조다. 스트리밍 레벨이면 비우고 lighting에 나눠 싣는다(Docs/Design/Ignis
+    // 14.17.4절).
+    SoftObjectRef<LevelLightingData> lightingData;
+    level_detail::LevelMainLighting lighting;
 };
 
 template <class T>
@@ -130,6 +136,12 @@ Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessCon
     SwapValue(level.componentData, values.componentData);
     SwapValue(level.streamingCells, values.cells);
     SwapValue(level.streamingLayerTypes, values.layerTypes);
+    SwapValue(level.lightingData, values.lightingData);
+    SwapValue(level.lightingPart, values.lighting.part.data);
+    SwapValue(level.lightingCodec, values.lighting.part.codec);
+    SwapValue(level.lightingRawBytes, values.lighting.part.rawBytes);
+    SwapValue(level.lightingTextures, values.lighting.textures);
+    SwapValue(level.lightingBulk, values.lighting.bulk);
     return Result<void>::Success();
 }
 
@@ -227,9 +239,16 @@ CookDependencyRule LevelCookProcessor::ClassifyCookDependency(
         }
 
         auto id = AssetId::TryParse(tag.value.View());
-        if (id && id.Value() == dependency.asset) {
-            return CookDependencyRule::Follow;
+        if (!id || !(id.Value() == dependency.asset)) {
+            continue;
         }
+
+        // 스트리밍 레벨은 조명 자료를 자기 패키지에 나눠 싣는다. 자료 패키지는 필요 없고 자료가
+        // 쓰는 텍스처만 대상이다(Docs/Design/Ignis 14.17.4절).
+        const bool isLighting = tag.key.View() == LevelLightingDataTagKey;
+        return isLighting && level_detail::IsStreamingLevelEntry(entry)
+                   ? CookDependencyRule::Through
+                   : CookDependencyRule::Follow;
     }
 
     return CookDependencyRule::Default;
@@ -258,6 +277,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     WorldBodyCodec editorCodec = WorldBodyCodec::None;
     uint64 editorRawBytes = 0;
     level_detail::LevelCookBody editorNavigation;
+    AssetId editorLighting;
     usize editorReferences = 0;
     Array<LevelComponentData> editorComponents(allocator);
     level_detail::LevelStreamingCookState streaming(allocator, context);
@@ -295,6 +315,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
 
         streaming.enabled = level.streaming;
+        if (level.streaming) {
+            editorLighting = level.lightingData.asset;
+        } else if (auto copied = values.lightingData.TryAssign(level.lightingData); !copied) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, copied.Error());
+        }
+
 #if ROCKS_WITH_EDITOR_DATA
         if (level.streaming) {
             if (auto copied = CopyStreamingDescriptors(level.streamingDescriptors.View(),
@@ -378,6 +404,13 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     streaming.navigation.SetSource(navigation.Bytes());
+    level_detail::LevelLightingCook lighting(context);
+    if (!editorLighting.IsNull()) {
+        if (auto read = lighting.Read(editorLighting); !read) {
+            return read;
+        }
+    }
+
     auto editorStored = context.bulkSource->ReadBulk(editorBody);
     if (!editorStored) {
         return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorStored.Error());
@@ -521,6 +554,10 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     values.navigation = placedNavigation.data;
     values.navigationCodec = placedNavigation.codec;
     values.navigationRawBytes = placedNavigation.rawBytes;
+    if (auto placed = lighting.Place(streaming, packBulk, bulk, values.lighting, values.cells);
+        !placed) {
+        return placed;
+    }
 
     // 쿠킹 componentData 행은 본문과 같은 배치·codec 규칙이다(07-ComponentData.ko.md 7.4절 순서 5).
     if (auto placed =
@@ -699,6 +736,10 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
         writer.WriteGuid(level.id.value);
         writer.WriteDigest(level.entry != nullptr ? level.entry->fingerprint.digest
                                                   : ContentHash{});
+    }
+
+    if (auto written = level_detail::WriteLevelLightingKey(writer, entry, index); !written) {
+        return Result<bool>::Failure(written.Error());
     }
 
     // Sparks 클래스 입력(03-SaveLoad.ko.md 3.7절 LP8a): 본문 형마다 공급이 쓴 byte의 digest다.

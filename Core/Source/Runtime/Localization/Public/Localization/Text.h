@@ -14,8 +14,10 @@ class TextKeyCollector;
 class TextHistoryCodec;
 } // namespace detail
 
+class DateTime;
 class Text;
 class TextLiteral;
+struct TextWallClock;
 
 // Text 하나가 받을 수 있는 원문 byte의 상한이다. FromValue·Format의 내부 한도이고, Localized는
 // TextCreateLimits로 더 좁힐 수 있다.
@@ -36,9 +38,10 @@ inline constexpr bool IsTextIntegerArgument =
 
 } // namespace detail
 
-// 서식 인자 값 하나다. Text·코드 문구(TextLiteral)·정수·실수를 받는다(Docs/Design/Localization
-// 4.6절). Text·TextLiteral은 Format 호출 동안만 빌리고, Format이 이력 노드로 보존한다. 숫자는 숫자
-// 그대로 넘긴다 — 문자열로 바꿔 넘기면 언어를 바꿀 때 복수형·숫자 표기가 다시 계산되지 않는다.
+// 서식 인자 값 하나다. Text·코드 문구(TextLiteral)·정수·실수·날짜와 시각(DateTime·
+// TextWallClock)을 받는다(Docs/Design/Localization 4.6절·5.7절). Text·TextLiteral은 Format 호출
+// 동안만 빌리고, Format이 이력 노드로 보존한다. 숫자는 숫자 그대로 넘긴다 — 문자열로 바꿔 넘기면
+// 언어를 바꿀 때 복수형·숫자 표기가 다시 계산되지 않는다.
 //
 // 사용 예:
 //   Text message = Text::Format(pattern, {{"Count", selection.Count()}, {"Name", name}});
@@ -69,13 +72,22 @@ public:
     TextArgumentValue(Real value) noexcept : kind_(Kind::Real), real_(static_cast<double>(value)) {
     }
 
+    // UTC 시각이다. 문구를 풀 때 OS 지역 시각으로 바꿔 보인다(UE FText::AsDateTime의 기본).
+    //   Loc("Example.Saved", "Saved {When, date, medium}").Format({{"When", DateTime::UtcNow()}});
+    ROCKS_LOCALIZATION_API TextArgumentValue(const DateTime& utc) noexcept;
+
+    // 바꾸지 않고 그대로 보일 벽시계 시각이다(Localization/TextWallClock.h).
+    ROCKS_LOCALIZATION_API TextArgumentValue(const TextWallClock& wall) noexcept;
+
 private:
     enum class Kind : uint8 {
         Text,
         Literal,
         SignedInteger,
         UnsignedInteger,
-        Real
+        Real,
+        UtcTime,
+        WallTime
     };
 
     Kind kind_ = Kind::Text;
@@ -83,6 +95,7 @@ private:
     // 코드 문구 인자의 키(Invariant이면 데이터가 null)와 원문이다(정적 저장소의 리터럴).
     StringView literalKey_{};
     StringView literalSource_{};
+    // 부호 있는 정수이거나, 날짜·시각의 tick이다.
     int64 signed_ = 0;
     uint64 unsigned_ = 0;
     double real_ = 0.0;
@@ -227,7 +240,8 @@ public:
     // arguments를 넣은 Text다. pattern과 Text 인자는 공유 보존한다(복사 없음). 이름은 PascalCase
     // [A-Z][A-Za-z0-9]*, MaxTextArgumentNameBytes 이하, 중복 금지다. 인자 이름 집합은 pattern
     // 원문의 인자 이름 집합과 같아야 하고, 숫자 자리(number·plural·selectordinal)에는 숫자를,
-    // select에는 Text를 넘긴다(Docs/Design/Localization 4.6절). 언어가 바뀌면 같은 이력을 다시
+    // date·time에는 DateTime(UTC)이나 TextWallClock을, select에는 Text를 넘긴다
+    // (Docs/Design/Localization 4.6절). 언어가 바뀌면 같은 이력을 다시
     // 푼다. pattern은 원문을 가진 Text여야 한다(Loc·Localized는 늘 서식으로, Invariant·FromValue는
     // pattern으로 쓸 때만 서식으로 읽는다).
     // Fatal(계약 위반 — 모든 구성): pattern이 비어 있거나 원문 Text가 아님, 인자 이름 규칙

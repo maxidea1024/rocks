@@ -38,10 +38,11 @@ public sealed class Ignis : EngineModuleRules
     // MaterialRuntime: the constant program evaluation the runtime uses, so parameter expressions bake to the values the screen shows
     // (section 14.9.3, decision IGD56).
     // LevelAssets: the level asset the publish step links to its lighting data (section 14.16.2).
-    // LevelAssetsEditor: the index tag that names the lighting data of a closed level (section 14.16.2).
+    // LevelAssetsEditor: the index tag that names the lighting data of a closed level (section 14.16.2) and the streaming cells the
+    // atlases are grouped by (section 14.17.3). ContentHashing: the owner id of a placement inside a level instance (section 14.17.3).
     protected override string[] PrivateDependencies =>
         ["WorldIntegration", "Renderer", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material", "Texture",
             "TextureTools", "Terrain", "MaterialCook", "MaterialCompiler", "MaterialSchema", "NodeGraph", "ShaderCore", "AssetCooker",
             "DeterministicMath", "RenderBase", "MaterialRuntime", "IgnisCpu", "AssetNugget", "Serialization", "LevelAssets",
-            "LevelAssetsEditor"];
+            "LevelAssetsEditor", "ContentHashing"];
 }

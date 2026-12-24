@@ -67,7 +67,7 @@ inline constexpr char LevelComponentDataNuggetBucket[] = "level_component";
 
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
-    Guid{0x524f434b4c455656ull, 0x0000000000000008ull}};
+    Guid{0x524f434b4c455656ull, 0x0000000000000009ull}};
 
 // GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
 // 바뀐다). 등록이 건 TypeRegistry는 처리기보다 오래 산다. Cook 오류(진단은 context.failure):
@@ -101,6 +101,7 @@ public:
     // 7.4절). 그다음 월드 층 에셋마다의 id와 패키지 지문이다(Docs/Design/WorldStreaming 3.6절
     // 규칙 6). 그다음 스트리밍 레벨이면 셀에 굽는 레벨(태그 Level.EmbeddedLevel의 닫힘)마다의
     // id·패키지 지문·쿠커 입력·층 입력이다(3.8절 7 — 그 레벨들의 본문 타입은 맨 앞 목록에 합친다).
+    // 그다음 스트리밍 레벨이면 조명 자료의 id와 패키지 지문이다(Docs/Design/Ignis 14.17.4절).
     // 언제나 참이다. 오류: 등록 전 InvalidArgument, 굽는 레벨이 색인에 없음 NotFound, 쿠커의 오류,
     // 할당 실패.
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
@@ -116,8 +117,10 @@ public:
 
     // 조명 자료 간선(태그 LevelLightingDataTagKey가 가리키는 Soft 간선)은 Follow다 — 조명 자료를
     // cookSoftReferences와 무관하게 레벨과 늘 함께 쿠킹한다(Docs/Design/Ignis 14.6.9절 IG1c2, UE
-    // ULevel::MapBuildData). 쿠킹 패키지의 참조는 Soft 그대로다(자료 실패가 레벨 실패가 되지
-    // 않는다 — IGD25). 그 밖은 Default다. 할당하지 않고 상태를 보지 않는다.
+    // ULevel::MapBuildData). 스트리밍 레벨은 자료를 자기 패키지에 나눠
+    // 싣으므로 Through다(자료의 텍스처만 대상 — 14.17.4절). 쿠킹 패키지의 참조는 Soft
+    // 그대로다(자료 실패가 레벨 실패가 되지 않는다 — IGD25). 그 밖은 Default다. 할당하지 않고
+    // 상태를 보지 않는다.
     CookDependencyRule
     ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
                            const PackageDependencyEntry& dependency) const noexcept override;

@@ -23,16 +23,6 @@ bool EntryLess(const AssetIndexEntry* left, const AssetIndexEntry* right) noexce
     return level_entity_order::Less(left->id.value, right->id.value);
 }
 
-bool IsStreamingEntry(const AssetIndexEntry& entry) noexcept {
-    for (const PackageTag& tag : entry.tags) {
-        if (tag.key.View() == LevelStreamingTagKey) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // 닫힘을 모으는 상태다.
 struct Closure {
     explicit Closure(Allocator& allocator) noexcept : seen(allocator) {
@@ -135,6 +125,16 @@ Result<void> AddInstanced(const AssetIndex& index, const AssetIndexEntry& entry,
 }
 
 } // namespace embedded_levels
+
+bool IsStreamingLevelEntry(const AssetIndexEntry& entry) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (tag.key.View() == LevelStreamingTagKey) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 bool LevelInstanceRowLess(const LevelInstanceRow& left, const LevelInstanceRow& right) noexcept {
     return level_entity_order::Less(left.entity, right.entity);
@@ -263,7 +263,7 @@ FindUnsavedLevelInstance(ObjectRegistry& registry, const ObjectAccessContext& ac
 Result<void> CollectInstancedLevels(Allocator& allocator, const AssetIndexEntry& entry,
                                     const AssetIndex& index, Array<InstancedLevel>& out) noexcept {
     out.Clear();
-    if (!embedded_levels::IsStreamingEntry(entry)) {
+    if (!IsStreamingLevelEntry(entry)) {
         return Result<void>::Success();
     }
 
@@ -295,7 +295,7 @@ Result<void> CollectEmbeddedLevels(Allocator& allocator, const AssetIndexEntry& 
                                    const AssetIndex& index,
                                    Array<const AssetIndexEntry*>& out) noexcept {
     out.Clear();
-    if (!embedded_levels::IsStreamingEntry(entry)) {
+    if (!IsStreamingLevelEntry(entry)) {
         return Result<void>::Success();
     }
 

@@ -26,7 +26,8 @@
 | `entityLevels` | `Array<LevelEntityLevel>` | 다른 Level을 가리키는 `SoftEntityId` 값의 대상 레벨 표(4.4절) — 안의 `SoftObjectRef`가 Soft 의존 |
 | `objectCount` | `uint32` | 본문 노드 수(로드 전 예산·태그·진단 — NodeTable과 다르면 `CorruptPackage`) |
 | `actorCount` | `uint32` | Level `actors`의 Actor 수(태그·진단 — 본문과 다르면 `CorruptPackage`) |
-| `lightingData` | `SoftObjectRef<LevelLightingData>` | 레벨 조명 자료(Ignis 14.6.7절 IGD25 — UE `ULevel::MapBuildData`). Soft 의존이라 쿠킹 폐포에는 들어가지만 자료가 없거나 손상돼도 레벨 적재는 실패하지 않는다. 굽기 게시(Ignis IG7)만 바꾼다 |
+| `lightingData` | `SoftObjectRef<LevelLightingData>` | 레벨 조명 자료(Ignis 14.6.7절 IGD25 — UE `ULevel::MapBuildData`). Soft 의존이라 쿠킹 폐포에는 들어가지만 자료가 없거나 손상돼도 레벨 적재는 실패하지 않는다. 굽기 게시(Ignis IG7)만 바꾼다. 스트리밍 레벨의 쿠킹 패키지에서는 비어 있다 |
+| `lightingPart`·`lightingCodec`·`lightingRawBytes`·`lightingTextures`·`lightingBulk` | Ignis 14.17.4절 | 스트리밍 레벨의 쿠킹 패키지에만 있다. 늘 읽는 Actor의 구운 조명과 레벨 전체의 광원·볼륨이다. 셀의 몫은 `streamingCells`에 있다 |
 
 ```cpp
 ROCKS_STRUCT()
