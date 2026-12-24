@@ -83,7 +83,7 @@ AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const;
 | `blendIn`, `blendOut` | 0.25초, Hermite | 블렌드 설정 |
 | `playRate` | 1 | 재생 배율 |
 | `loopCount` | 1 | 반복 횟수. 0보다 크고 유한하다. 소수를 쓸 수 있고, 정수 부분과 나머지를 세그먼트 둘로 나눈다 |
-| `blendOutTriggerTime` | −1초 | 4.1절과 같다 |
+| `blendOutTriggerTime` | −1초 | 4.1절과 같다. `startPosition`과 달리 배율로 나눈 실제 재생 시간이다 |
 | `startPosition` | 0초 | 반복까지 펼친 타임라인의 시작 위치. 역재생이면 끝 쪽 위치를 준다 |
 
 ## 6.2 로드

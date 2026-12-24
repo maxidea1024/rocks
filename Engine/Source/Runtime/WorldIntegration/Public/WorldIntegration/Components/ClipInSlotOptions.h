@@ -22,6 +22,7 @@ struct ClipInSlotOptions {
     // (SetNextAnimationCompositionSection).
     float loopCount = 1.0f;
     // 음수면 블렌드 아웃이 재생 끝과 함께 끝나고, 0 이상이면 끝에서 이만큼(초) 앞에서 시작한다.
+    // startPosition과 달리 playRate로 나눈 실제 재생 시간이다.
     float blendOutTriggerTime = -1.0f;
     // 반복까지 펼친 타임라인의 시작 위치(초)다. 0 이상이고 재생 길이를 넘지 않는다.
     float startPosition = 0.0f;

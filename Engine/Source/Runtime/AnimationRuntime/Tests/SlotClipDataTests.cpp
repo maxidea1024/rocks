@@ -117,10 +117,9 @@ TEST(SlotClipData_Read) {
     DataFixture implicit;
     REQUIRE(implicit.ready);
     implicit.scene.SkeletonValue()->slotGroups.Clear();
+    REQUIRE(implicit.Load());
     AnimationSlotClipData bare(implicit.env.allocator);
-    ObjectRegistry& source = *implicit.env.source;
-    // 원래 Registry에는 쿠킹 데이터가 있는 클립이 그대로 있다.
-    REQUIRE(ReadClip(source, implicit.scene.swing.object, bare));
+    REQUIRE(ReadClip(*implicit.env.target, LoadedClip(implicit, Swing), bare));
     REQUIRE(bare.slots.Size() == 1);
     CHECK(bare.slots[0].slot == implicit.scene.N("DefaultSlot") &&
           bare.slots[0].group == implicit.scene.N("DefaultGroup"));
@@ -151,10 +150,11 @@ TEST(SlotClipData_ReadFailures) {
     clip.rateScale = NAN;
     CHECK(issueOf(swing, ErrorCode::InvalidArgument) == Issue::SegmentRate);
     clip.rateScale = 1.0f;
-    const uint32 frames = clip.source.frameCount;
-    clip.source.frameCount = 0;
+    // 표본 하나는 길이가 0이다.
+    const uint32 samples = clip.playback.sampleCount;
+    clip.playback.sampleCount = 1;
     CHECK(issueOf(swing, ErrorCode::InvalidArgument) == Issue::Length);
-    clip.source.frameCount = frames;
+    clip.playback.sampleCount = samples;
 
     // 기준 클립의 스켈레톤이 다르다.
     REQUIRE(fixture.scene.MakeAdditive(fixture.scene.swing, AdditiveBasePose::Scaled,

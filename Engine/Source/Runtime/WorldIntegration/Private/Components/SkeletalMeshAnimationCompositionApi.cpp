@@ -125,7 +125,7 @@ SkeletalMeshComponent::PreloadSlotClip(const SoftObjectRef<AnimationClip>& clip)
 
 Result<void> SkeletalMeshComponent::ApplyLoadedSlotClip(
     AssetId clip, SharedPtr<const AnimationSlotClipShared> shared) noexcept {
-    if (clip.IsNull() || !shared) {
+    if (clip.IsNull() || !shared || shared->clips.IsEmpty() || !shared->clips[0].data) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

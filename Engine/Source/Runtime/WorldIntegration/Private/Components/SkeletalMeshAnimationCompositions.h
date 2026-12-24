@@ -153,10 +153,12 @@ private:
         // 지금 메시와의 연결이다. 처음 시작할 때 만들고 메시가 바뀌면 비운다. 클립만 보고
         // 만들므로 클립 하나를 여러 설정으로 재생해도 같다.
         SharedPtr<const AnimationCompositionBinding> binding;
-        // 레이어가 없는 슬롯을 쓰는지 살펴봤다(Warning은 한 번만 낸다). 클립은 재생마다 슬롯이
-        // 다를 수 있어 마지막으로 살펴본 슬롯을 적는다.
-        bool hasCheckedSlots = false;
-        Name checkedClipSlot;
+    };
+
+    // 레이어가 없다고 이미 알린 에셋과 슬롯이다.
+    struct MissingLayer {
+        AssetId asset;
+        Name slot;
     };
 
     // 새 항목을 넣을 빈 자리와, 가득 찼을 때 대신 놓을 항목이다.
@@ -230,8 +232,11 @@ private:
     Result<void> EnsureBinding(SkeletalMeshComponent& owner, Entry& entry,
                                const AnimationCompositionData& data) noexcept;
     // data가 레이어 없는 슬롯을 쓰면 Warning을 낸다. 메시가 있을 때 부른다.
-    void CheckSlots(SkeletalMeshComponent& owner, Entry& entry,
+    void CheckSlots(SkeletalMeshComponent& owner, const Entry& entry,
                     const AnimationCompositionData& data) noexcept;
+    bool HasReportedMissingLayer(AssetId asset, Name slot) const noexcept;
+    // asset을 놓거나 다시 읽었다. 다음 재생이 다시 알린다.
+    void ForgetMissingLayers(AssetId asset) noexcept;
 
     Result<AnimationCompositionPlayBlend>
     ResolveBlend(SkeletalMeshComponent& owner,
@@ -288,6 +293,7 @@ private:
     Allocator& allocator_;
     Array<Entry> entries_;
     Array<Waiting> waiting_;
+    Array<MissingLayer> missingLayers_;
     AnimationCompositionPlayer player_;
     SkeletalMeshSlotLayers slotLayers_;
     RandomStream random_;

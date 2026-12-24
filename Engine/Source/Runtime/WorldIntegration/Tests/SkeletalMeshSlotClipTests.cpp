@@ -144,10 +144,11 @@ TEST(SkeletalMeshSlotClip_Options) {
     options.blendOutTriggerTime = 0.5f;
     options.blendOut.time = 1.0f;
     const Handle handle = rig.PlayClip(Point, "DefaultSlot", options);
-    REQUIRE(!handle.IsNull() && rig.Tick(1.5));
-    CHECK(rig.IsAt(handle, "Default", 4.0f));
+    REQUIRE(!handle.IsNull() && rig.Tick(1.25));
+    CHECK(rig.IsAt(handle, "Default", 3.5f));
     CHECK(rig.Status(handle)->phase == AnimationCompositionBlendPhase::In);
-    // 재생 길이는 5초이고, 블렌드 아웃은 끝나기 0.5초 앞에서 시작한다.
+    // 5초 길이를 1초부터 2배로 재생하므로 실제로 2초가 걸린다. 블렌드 아웃은 실제 시간으로 끝나기
+    // 0.5초 앞에서 시작한다.
     REQUIRE(rig.Tick(0.75));
     REQUIRE(rig.Status(handle));
     CHECK(rig.Status(handle)->phase == AnimationCompositionBlendPhase::AutoOut &&
@@ -253,6 +254,10 @@ TEST(SkeletalMeshSlotClip_Rejections) {
     REQUIRE(rig.ApplyClip(Nod, other));
     CHECK(rig.ClipError(Nod, "DefaultSlot") == ErrorCode::TypeMismatch);
     CHECK(rig.ApplyClipError(Nod, {}) == ErrorCode::InvalidArgument);
+    const MutableSlotClip empty = rig.Clip(0.0f, 0.0f);
+    REQUIRE(empty);
+    empty->clips.Clear();
+    CHECK(rig.ApplyClipError(Nod, empty) == ErrorCode::InvalidArgument);
 
     REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
         c.SetEnableAnimation(false);
@@ -262,7 +267,7 @@ TEST(SkeletalMeshSlotClip_Rejections) {
     CHECK(rig.recorder.seen.IsEmpty());
 }
 
-// 레이어가 없는 슬롯은 알린다. 같은 슬롯을 이어서 재생하면 다시 알리지 않는다.
+// 레이어가 없는 슬롯은 클립과 슬롯마다 한 번 알린다.
 TEST(SkeletalMeshSlotClip_MissingLayer) {
     Logs logs;
     ClipRig rig;
@@ -273,6 +278,43 @@ TEST(SkeletalMeshSlotClip_MissingLayer) {
     CHECK(logs.Pumped().noLayer == 1);
     REQUIRE(!rig.PlayClip(Point, "UpperBody").IsNull());
     CHECK(logs.Pumped().noLayer == 2);
+    // 번갈아 재생해도 다시 알리지 않는다.
+    REQUIRE(!rig.PlayClip(Point, "Mouth").IsNull() &&
+            !rig.PlayClip(Point, "DefaultSlot").IsNull() &&
+            !rig.PlayClip(Point, "UpperBody").IsNull());
+    CHECK(logs.Pumped().noLayer == 2);
+    // 다른 클립이거나 클립을 다시 넣으면 다시 본다.
+    REQUIRE(rig.ApplyClip(Nod, rig.Clip(0.0f, 0.0f)) && !rig.PlayClip(Nod, "Mouth").IsNull());
+    CHECK(logs.Pumped().noLayer == 3);
+    REQUIRE(rig.ApplyClip(Point, rig.Clip(2.0f, 30.0f)) && !rig.PlayClip(Point, "Mouth").IsNull());
+    CHECK(logs.Pumped().noLayer == 4);
+}
+
+// 가산 클립은 아래 pose에 더한다. 기준 클립이 없으면 pose를 바꾸지 않고 한 번 알린다.
+TEST(SkeletalMeshSlotClip_Additive) {
+    Logs logs;
+    ClipRig rig;
+    REQUIRE(logs.ready && rig.ready);
+    const MutableSlotClip additive = rig.Clip(2.0f, 30.0f);
+    REQUIRE(additive);
+    EditClip(additive->clips[0]).additiveType = AdditiveType::LocalSpace;
+    EditClip(additive->clips[0]).additiveBasePose = AdditiveBasePose::RefPose;
+    REQUIRE(rig.ApplyClip(Point, additive));
+    // 기준 pose와의 차이(root 2, arm 20)를 참조 pose에 더한다.
+    REQUIRE(!rig.PlayClip(Point, "DefaultSlot").IsNull() && rig.Tick(0.125));
+    CHECK(rig.IsPose(1.0f, 20.0f));
+    REQUIRE(rig.Tick(0.25));
+    CHECK(rig.IsPose(2.0f, 30.0f) && logs.Pumped().noBase == 0);
+
+    const MutableSlotClip broken = rig.Clip(2.0f, 30.0f);
+    REQUIRE(broken);
+    EditClip(broken->clips[0]).additiveType = AdditiveType::LocalSpace;
+    EditClip(broken->clips[0]).additiveBasePose = AdditiveBasePose::Scaled;
+    REQUIRE(rig.ApplyClip(Nod, broken));
+    REQUIRE(!rig.PlayClip(Nod, "DefaultSlot").IsNull() && !rig.PlayClip(Nod, "Mouth").IsNull());
+    CHECK(logs.Pumped().noBase == 1);
+    REQUIRE(rig.Tick(0.5));
+    CHECK(rig.IsPose(0.0f, 10.0f));
 }
 
 } // namespace skeletal_mesh_slot_clip_tests_file

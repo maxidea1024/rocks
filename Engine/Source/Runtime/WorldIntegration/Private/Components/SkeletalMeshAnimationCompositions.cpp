@@ -178,8 +178,9 @@ bool StartsActive(const AnimationCompositionPlaySettings& settings) noexcept {
 } // namespace skeletal_mesh_animation_compositions
 
 SkeletalMeshAnimationCompositions::SkeletalMeshAnimationCompositions(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator), waiting_(allocator), player_(allocator),
-      slotLayers_(allocator), random_(SkeletalMeshComponent::ClipEventRandomSeed) {
+    : allocator_(allocator), entries_(allocator), waiting_(allocator), missingLayers_(allocator),
+      player_(allocator), slotLayers_(allocator),
+      random_(SkeletalMeshComponent::ClipEventRandomSeed) {
 }
 
 SkeletalMeshAnimationCompositions::~SkeletalMeshAnimationCompositions() noexcept = default;
@@ -281,6 +282,7 @@ void SkeletalMeshAnimationCompositions::ReleaseEntry(SkeletalMeshComponent& owne
         loader->Release(owner.Handle(), ComponentAnimationCompositionSlotFirst + slot);
     }
 
+    ForgetMissingLayers(entry.asset);
     entry = Entry{};
 }
 
@@ -438,7 +440,7 @@ Result<void> SkeletalMeshAnimationCompositions::Apply(SkeletalMeshComponent& own
     } else {
         entry->loaded = Move(loaded);
         entry->binding.Reset();
-        entry->hasCheckedSlots = false;
+        ForgetMissingLayers(asset);
     }
 
     FillWaiting(*entry);
@@ -554,35 +556,53 @@ SkeletalMeshAnimationCompositions::EnsureBinding(SkeletalMeshComponent& owner, E
     return Result<void>::Success();
 }
 
-void SkeletalMeshAnimationCompositions::CheckSlots(SkeletalMeshComponent& owner, Entry& entry,
+void SkeletalMeshAnimationCompositions::CheckSlots(SkeletalMeshComponent& owner, const Entry& entry,
                                                    const AnimationCompositionData& data) noexcept {
     const SkinnedMeshShared* mesh = owner.LoadedSkinnedMesh();
     ROCKS_ASSERT(mesh != nullptr);
-    const Name clipSlot = entry.kind == AssetKind::SlotClip ? data.tracks[0].slot : Name{};
-    const bool isChecked = entry.hasCheckedSlots && entry.checkedClipSlot == clipSlot;
     // 할당에 실패하면 다음 재생이 다시 본다.
-    if (isChecked || !slotLayers_.Prepare(*mesh, owner.SlotLayers())) {
+    if (!slotLayers_.Prepare(*mesh, owner.SlotLayers())) {
         return;
     }
 
-    entry.hasCheckedSlots = true;
-    entry.checkedClipSlot = clipSlot;
     for (const AnimationCompositionTrack& track : data.tracks) {
-        if (!track.segments.IsEmpty() && !slotLayers_.Covers(track.slot)) {
-            Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
-                         "{Kind} {Asset} uses slot {Slot}, but skinned mesh {Mesh} has no slot "
-                         "layer for it; the pose does not change",
-                         KindName(entry.kind), entry.asset, MeshNameText(*mesh, track.slot).View(),
-                         owner.GetSkinnedAsset().asset);
+        if (track.segments.IsEmpty() || slotLayers_.Covers(track.slot) ||
+            HasReportedMissingLayer(entry.asset, track.slot)) {
+            continue;
+        }
+
+        // 적지 못하면 다음 재생이 한 번 더 알린다.
+        (void)missingLayers_.TryPushBack({entry.asset, track.slot});
+        Log::Warning(skeletal_mesh_animation_compositions::LogSkeletalMeshAnimationCompositions,
+                     "{Kind} {Asset} uses slot {Slot}, but skinned mesh {Mesh} has no slot "
+                     "layer for it; the pose does not change",
+                     KindName(entry.kind), entry.asset, MeshNameText(*mesh, track.slot).View(),
+                     owner.GetSkinnedAsset().asset);
+    }
+}
+
+bool SkeletalMeshAnimationCompositions::HasReportedMissingLayer(AssetId asset,
+                                                                Name slot) const noexcept {
+    for (const MissingLayer& missing : missingLayers_) {
+        if (missing.asset == asset && missing.slot == slot) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void SkeletalMeshAnimationCompositions::ForgetMissingLayers(AssetId asset) noexcept {
+    for (usize index = missingLayers_.Size(); index-- > 0;) {
+        if (missingLayers_[index].asset == asset) {
+            (void)missingLayers_.TryRemoveAtSwap(index);
         }
     }
 }
 
 void SkeletalMeshAnimationCompositions::OnSlotLayersChanged() noexcept {
     slotLayers_.Invalidate();
-    for (Entry& entry : entries_) {
-        entry.hasCheckedSlots = false;
-    }
+    missingLayers_.Clear();
 }
 
 void SkeletalMeshAnimationCompositions::EvaluateLayers(SkeletalMeshComponent& owner,

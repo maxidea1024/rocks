@@ -796,7 +796,8 @@ public:
     //
     // 오류: 등록되지 않았거나 enableAnimation이 꺼졌거나 다른 pose를 따르는 중이거나 World에 에셋
     // loader가 없으면 Unsupported, 메시나 Custom 커브가 없으면 NotReady, 스켈레톤이 다르거나
-    // customCurve가 FloatCurveAsset이 아니면 TypeMismatch, 로드를 기다리는 컴포지션이 너무 많으면
+    // customCurve가 FloatCurveAsset이 아니거나 같은 id를 PlayClipInSlot의 클립으로 쓰고 있으면
+    // TypeMismatch, 로드를 기다리는 컴포지션이 너무 많으면
     // CapacityExceeded, 잘못된 참조·설정이면 InvalidArgument, 없는 섹션이면 NotFound, 로드
     // 요청·읽기·할당의 오류.
     Result<AnimationCompositionHandle>
@@ -810,8 +811,8 @@ public:
     PreloadAnimationComposition(const SoftObjectRef<AnimationComposition>& composition) noexcept;
 
     // 재생 자료를 넣고 그것을 기다리던 재생을 시작한다(시험과 AssetManager 없는 호스트가 부른다).
-    // 오류: null이면 InvalidArgument, 등록되지 않았으면 Unsupported, 자리가 없으면
-    // CapacityExceeded, 할당 실패.
+    // 오류: null이면 InvalidArgument, 등록되지 않았으면 Unsupported, 같은 id를 클립으로 쓰고 있으면
+    // TypeMismatch, 자리가 없으면 CapacityExceeded, 할당 실패.
     Result<void>
     ApplyLoadedAnimationComposition(AssetId composition,
                                     SharedPtr<const AnimationCompositionShared> shared) noexcept;
@@ -826,15 +827,16 @@ public:
     //   auto wave = mesh.PlayClipInSlot(waveClip, upperBodySlot, options);
     //
     // 오류: PlayAnimationComposition과 같다. 스켈레톤에 없는 슬롯이면 NotFound, slot이 비었거나
-    // 설정이 잘못됐으면 InvalidArgument다. 로드한 뒤에야 알게 되면 NotStarted(InvalidOptions)다.
+    // 설정이 잘못됐으면 InvalidArgument, 같은 id를 컴포지션으로 쓰고 있으면 TypeMismatch다. 로드한
+    // 뒤에야 알게 되면 NotStarted(InvalidOptions)다.
     Result<AnimationCompositionHandle>
     PlayClipInSlot(const SoftObjectRef<AnimationClip>& clip, Name slot,
                    const ClipInSlotOptions& options = {}) noexcept;
     // PreloadAnimationComposition처럼 PlayClipInSlot에 쓸 클립을 미리 로드한다. 32개 한도를
-    // 컴포지션과 함께 센다.
+    // 컴포지션과 함께 센다. 같은 id를 컴포지션으로 쓰고 있으면 TypeMismatch다.
     Result<void> PreloadSlotClip(const SoftObjectRef<AnimationClip>& clip) noexcept;
-    // ApplyLoadedAnimationComposition처럼 클립의 자료를 넣는다. 오류도 같고, 같은 id를
-    // 컴포지션으로 쓰고 있으면 TypeMismatch다.
+    // ApplyLoadedAnimationComposition처럼 클립의 자료를 넣는다. 오류도 같고, 자료에 재생할 클립이
+    // 없으면 InvalidArgument, 같은 id를 컴포지션으로 쓰고 있으면 TypeMismatch다.
     Result<void> ApplyLoadedSlotClip(AssetId clip,
                                      SharedPtr<const AnimationSlotClipShared> shared) noexcept;
 

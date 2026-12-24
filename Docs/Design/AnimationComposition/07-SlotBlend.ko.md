@@ -74,7 +74,7 @@ struct AnimationSlotLayer {
 
 **커브의 쓰임.** 컴포지션까지 합친 커브가 morph target을 움직이고, `propagateCurvesToFollowers`로 따르는 컴포넌트에 전해진다. `allowAnimCurveEvaluation`을 끄면 커브를 쓰지 않는다.
 
-**알림.** 다음은 에셋마다 한 번 Warning을 낸다. `slotLayers`를 바꾸거나 에셋을 다시 읽으면 다시 본다.
+**알림.** 다음은 에셋마다 한 번 Warning을 낸다. 레이어가 없는 슬롯은 에셋과 슬롯마다 한 번이다. `slotLayers`를 바꾸거나 에셋을 다시 읽으면 다시 본다.
 
 - 재생한 컴포지션의 슬롯이 어느 레이어에도 없다. 시간, 이벤트, 통지는 정상으로 진행하고 pose만 바뀌지 않는다.
 - 가산 클립의 기준 클립이 비어 있다(7.1절). 이것은 메시와 연결할 때마다 한 번이다.

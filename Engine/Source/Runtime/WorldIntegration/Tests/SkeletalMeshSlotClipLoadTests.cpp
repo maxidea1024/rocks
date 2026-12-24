@@ -1,5 +1,6 @@
 #include "AnimationCompositionLoadTestSupport.h"
 
+#include <AnimationRuntime/Tests/CompositionClipTestSupport.h>
 #include <Core/Move.h>
 
 #include <Base/InitializerList.h>
@@ -9,6 +10,8 @@ namespace rocks::test {
 namespace skeletal_mesh_slot_clip_load_tests_file {
 
 using namespace composition_load_fixture;
+using composition_test::EditClip;
+using composition_test::NewCompositionClip;
 
 // 로드를 기다렸다가 시작한다. 로드한 뒤에는 이 컴포넌트도 다른 컴포넌트도 부른 자리에서 시작한다.
 TEST(SkeletalMeshSlotClipLoad_WaitsThenStarts) {
@@ -151,10 +154,19 @@ TEST(SkeletalMeshSlotClipLoad_CustomBlendCurve) {
 
 // 할당에 실패하면 앞의 재생이 그대로이고 통지도 없다.
 TEST(SkeletalMeshSlotClipLoad_PlayAllocationFailures) {
-    for (const bool resident : {true, false}) {
+    enum class Source : uint8 {
+        // 이 컴포넌트가 미리 로드했다.
+        Preloaded,
+        // Attack이 참조해 이미 메모리에 있다.
+        Resident,
+        // 새로 로드해야 한다.
+        Missing
+    };
+    for (const Source from : {Source::Preloaded, Source::Resident, Source::Missing}) {
+        const uint64 asset = from == Source::Missing ? MovingClip : HeroClip;
         LoadRig rig;
         REQUIRE(rig.ready && rig.SpawnHero() && rig.Preload(Attack) &&
-                (!resident || rig.PreloadClip(HeroClip)) && rig.Settle());
+                (from != Source::Preloaded || rig.PreloadClip(asset)) && rig.Settle());
         const Handle first = rig.Play(Attack);
         REQUIRE(!first.IsNull());
         rig.recorder.Clear();
@@ -164,7 +176,7 @@ TEST(SkeletalMeshSlotClipLoad_PlayAllocationFailures) {
         Handle second;
         for (uint64 attempt = 1; second.IsNull(); ++attempt) {
             rig.failing.FailOnAttempt(attempt);
-            second = rig.PlayClip(HeroClip, "DefaultSlot", options);
+            second = rig.PlayClip(asset, "DefaultSlot", options);
             rig.failing.DisableFailure();
             if (!second.IsNull()) {
                 break;
@@ -177,10 +189,167 @@ TEST(SkeletalMeshSlotClipLoad_PlayAllocationFailures) {
         }
 
         CHECK(failures >= 1);
+        CHECK(rig.IsLoading(second) == (from == Source::Missing));
         REQUIRE(rig.Settle());
         CHECK(rig.recorder.Has(Change(second, Kind::Started)) &&
               rig.recorder.Has(Change(first, Kind::BlendingOut, true)));
     }
+}
+
+// 로드가 끝난 뒤 자료를 만들다가 할당에 실패하면 LoadFailed를 한 번만 낸다. 시작했으면 Started를
+// 한 번만 낸다.
+TEST(SkeletalMeshSlotClipLoad_LateAllocationFailures) {
+    ClipInSlotOptions options;
+    options.loopCount = 1.5f;
+    uint32 failures = 0;
+    bool injected = true;
+    for (uint64 attempt = 1; injected; ++attempt) {
+        LoadRig rig;
+        REQUIRE(rig.ready && rig.SpawnHero());
+        const Handle handle = rig.PlayClip(HeroClip, "DefaultSlot", options);
+        REQUIRE(!handle.IsNull() && rig.IsLoading(handle));
+        rig.failing.FailOnAttempt(attempt);
+        const bool settled = rig.Settle();
+        injected = rig.failing.Attempts() >= attempt;
+        rig.failing.DisableFailure();
+        REQUIRE(settled);
+        const bool started = rig.recorder.Are({Change(handle, Kind::Started)});
+        CHECK(started || rig.recorder.Are({NotStarted(handle, Reason::LoadFailed)}));
+        CHECK(rig.Status(handle).HasValue() == started);
+        failures += started ? 0 : 1;
+        // 실패한 뒤에도 다시 재생할 수 있다.
+        const Handle again = rig.PlayClip(HeroClip, "Mouth", options);
+        REQUIRE(!again.IsNull() && rig.Settle());
+        CHECK(rig.recorder.Has(Change(again, Kind::Started)));
+    }
+
+    CHECK(failures >= 1);
+}
+
+// 한 클립을 기다리던 재생 가운데 하나가 시작하지 못한다고 알릴 때, 처리기가 나머지를 바꾼다.
+TEST(SkeletalMeshSlotClipLoad_ChangesInsideNotStarted) {
+    enum class Action : uint8 {
+        StopAll,
+        Replay,
+        ChangeMesh,
+        Destroy
+    };
+    for (const Action action :
+         {Action::StopAll, Action::Replay, Action::ChangeMesh, Action::Destroy}) {
+        LoadRig rig;
+        REQUIRE(rig.ready && rig.SpawnHero());
+        const Handle unknownSlot = rig.PlayClip(HeroClip, "Tail");
+        const Handle face = rig.PlayClip(HeroClip, "Mouth");
+        REQUIRE(!unknownSlot.IsNull() && !face.IsNull());
+        const auto clip = rig.Soft<AnimationClip>(HeroClip);
+        const auto noMesh = rig.Soft<SkinnedAsset>(0);
+        const Name mouth = rig.N("Mouth");
+        Handle replayed;
+        const auto act = [&](SkeletalMeshComponent& c) noexcept {
+            switch (action) {
+            case Action::StopAll:
+                CHECK(c.StopAllAnimationCompositions().IsOk());
+                break;
+            case Action::Replay: {
+                auto played = c.PlayClipInSlot(clip, mouth);
+                REQUIRE(played);
+                replayed = played.Value();
+                break;
+            }
+            case Action::ChangeMesh:
+                CHECK(c.SetSkinnedAsset(noMesh).IsOk());
+                break;
+            case Action::Destroy:
+                CHECK(rig.world->DestroyComponent(rig.hero).IsOk());
+                break;
+            }
+        };
+        bool acted = false;
+        REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+            return c.animationCompositionChanged
+                .TryAddLambda([&c, &act, &acted,
+                               unknownSlot](WeakObjectRef<SkeletalMeshComponent>,
+                                            const AnimationCompositionChange& change) noexcept {
+                    if (change.handle == unknownSlot && !acted) {
+                        acted = true;
+                        act(c);
+                    }
+                })
+                .IsOk();
+        }));
+        REQUIRE(rig.Settle());
+        CHECK(acted && rig.recorder.Has(NotStarted(unknownSlot, Reason::InvalidOptions)));
+        // 핸들마다 마지막 통지가 한 번이거나, 재생하는 중이다.
+        const usize finished = rig.recorder.Count(Kind::NotStarted) - 1;
+        const usize ended = rig.recorder.Count(Kind::Ended);
+        const usize started = rig.recorder.Count(Kind::Started);
+        switch (action) {
+        case Action::StopAll:
+            CHECK(rig.recorder.Has(NotStarted(face, Reason::Stopped)) && started == 0);
+            break;
+        case Action::Replay:
+            CHECK(rig.recorder.Has(Change(replayed, Kind::Started)) && !rig.IsLoading(replayed));
+            CHECK(rig.Status(replayed) && finished + started == 2);
+            break;
+        case Action::ChangeMesh:
+        case Action::Destroy:
+            CHECK(finished == 1 && started == 0 && ended == 0);
+            break;
+        }
+    }
+}
+
+// 메시를 기다리는 동안 클립을 다시 넣으면 새 자료로 시작한다.
+TEST(SkeletalMeshSlotClipLoad_ReloadWhileWaiting) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero() && rig.PreloadClip(HeroClip) && rig.Settle());
+    REQUIRE(rig.SetMesh(rig.hero, TwinMesh));
+    ClipInSlotOptions options;
+    options.startPosition = 1.5f;
+    const Handle kept = rig.PlayClip(HeroClip, "Mouth");
+    const Handle outside = rig.PlayClip(HeroClip, "DefaultSlot", options);
+    REQUIRE(rig.IsLoading(kept) && rig.IsLoading(outside));
+
+    // 새 자료는 길이가 1초라, 1.5초에서 시작하는 재생은 설정이 잘못된 것이 된다.
+    auto shorter = SharedPtr<AnimationSlotClipShared>::TryMake(rig.allocator, rig.allocator);
+    AnimationCompositionClip clip = NewCompositionClip(rig.allocator);
+    REQUIRE(shorter && clip.data);
+    EditClip(clip).skeleton = FixedId(HeroSkeleton);
+    EditClip(clip).playLength = 1.0f;
+    AnimationSlotClipShared& data = *shorter.Value();
+    data.skeleton = FixedId(HeroSkeleton);
+    data.section = rig.N("Default");
+    REQUIRE(data.clips.TryPushBack(Move(clip)) &&
+            data.slots.TryPushBack({rig.N("DefaultSlot"), rig.N("DefaultGroup")}) &&
+            data.slots.TryPushBack({rig.N("Mouth"), rig.N("Face")}));
+    REQUIRE(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+        return c.ApplyLoadedSlotClip(FixedId(HeroClip), shorter.Value()).IsOk();
+    }));
+    CHECK(rig.recorder.Are({NotStarted(outside, Reason::InvalidOptions)}));
+    REQUIRE(rig.Settle());
+    CHECK(rig.recorder.Has(Change(kept, Kind::Started)));
+    CHECK(rig.PlayClip(HeroClip, "DefaultSlot", options).IsNull() &&
+          rig.lastError == ErrorCode::InvalidArgument);
+}
+
+// 클립과 컴포지션은 항목 32개를 함께 쓰고, 오래전에 쓴 것부터 서로 밀어낸다.
+TEST(SkeletalMeshSlotClipLoad_SharedCapacity) {
+    LoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero() && rig.PreloadClip(MovingClip));
+    for (uint64 index = 0; index + 2 < FillerCount; ++index) {
+        REQUIRE(rig.Preload(FirstFiller + index));
+    }
+
+    // 서른세 번째인 컴포지션이 가장 오래된 클립을 밀어낸다.
+    REQUIRE(rig.Settle() && rig.Preload(FirstFiller + FillerCount - 2) && rig.Settle());
+    // 클립을 다시 재생하면 그다음 오래된 컴포지션을 밀어낸다.
+    const Handle clip = rig.PlayClip(MovingClip, "Mouth");
+    REQUIRE(!clip.IsNull() && rig.IsLoading(clip) && rig.Settle());
+    CHECK(rig.recorder.Has(Change(clip, Kind::Started)));
+    const Handle kept = rig.Play(FirstFiller + 1);
+    CHECK(!kept.IsNull() && !rig.IsLoading(kept));
+    const Handle evicted = rig.Play(FirstFiller);
+    CHECK(!evicted.IsNull() && rig.IsLoading(evicted));
 }
 
 } // namespace skeletal_mesh_slot_clip_load_tests_file

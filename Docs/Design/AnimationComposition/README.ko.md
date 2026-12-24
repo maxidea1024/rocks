@@ -1,6 +1,6 @@
 # 애니메이션 컴포지션
 
-기준일: 2026-12-24, 개정 19(ACM6d 규칙). 단계는 ACM1–ACM11([11장](11-StagesTests.ko.md)), 결정은 ACD1–ACD8([12장](12-Decisions.ko.md))이다.
+기준일: 2026-12-24, 개정 20(ACM6d 규칙). 단계는 ACM1–ACM11([11장](11-StagesTests.ko.md)), 결정은 ACD1–ACD8([12장](12-Decisions.ko.md))이다.
 
 애니메이션 컴포지션(`AnimationComposition`)은 클립 여러 개를 이어 붙이고 이름 있는 섹션으로 나눈 에셋이다. 게임 코드가 이것을 재생하고, 섹션을 옮기고, 정지한다. UE 5.8의 Animation Montage에 대응하며 기능 범위도 같다.
 
@@ -57,3 +57,4 @@ UE 근거는 5.8.4 소스다. 경로는 `Engine/Source/Runtime/Engine/` 아래�
 - 개정 17(2026-12-24): ACM6b 리뷰 반영(7.2절). 본에 연결한 커브와 연결하지 않은 커브의 규칙, 같은 에셋을 다시 넣을 때의 Warning, leader pose를 따르기 시작한 프레임, 단일 노드를 끝낼 때의 평가 조건.
 - 개정 18(2026-12-24): ACM6c 규칙(6.10절). 클립 하나로 만드는 재생 자료, 소수 반복, 오류를 알리는 때, 항목을 컴포지션과 함께 쓰는 방식. `AnimationCompositionClip`이 클립 데이터를 공유 포인터로 갖는다(4.5절). `PreloadSlotClip`을 더한다.
 - 개정 19(2026-12-24): ACM6d 규칙(8.4절). World가 전용 서버인지 아는 방법, `visibilityBasedPoseTick` 다섯 값이 보이지 않을 때 하는 일, 필요한 본만 계산하는 `EvaluateAnimationBones`(이름을 바꿈).
+- 개정 20(2026-12-24): ACM6c 리뷰 반영. 레이어가 없는 슬롯의 Warning은 에셋과 슬롯마다 한 번(7.2절), `blendOutTriggerTime`은 실제 재생 시간(6.1절).
