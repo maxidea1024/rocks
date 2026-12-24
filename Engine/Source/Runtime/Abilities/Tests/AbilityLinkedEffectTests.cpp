@@ -9,6 +9,9 @@
 #include <Abilities/EffectChance.h>
 #include <Abilities/EffectRemoveOther.generated.h>
 #include <Abilities/EffectRemoveOther.h>
+#include <Abilities/EffectTagConditions.generated.h>
+#include <Abilities/EffectTagConditions.h>
+#include <Base/InitializerList.h>
 
 // 효과가 이어서 부르는 효과의 시험이다(Docs/Design/Abilities 5.8절).
 namespace rocks::test {
@@ -348,6 +351,96 @@ TEST(AbilityLinkedEffect_OutlivesItsSource) {
     CHECK(scene.Mana() == 51.0f && logs.Took(0));
 }
 
+// 넘쳐서 지워도, 태그 조건으로 지워도 일찍 떨어진 것이다.
+TEST(AbilityLinkedEffect_OverflowAndTagsEndEarly) {
+    LinkScene scene;
+    AbilityEffect& data = scene.assets.Edit(scene.effect);
+    data.stacking = EffectStacking::ByTarget;
+    data.stackLimit = 1;
+    data.denyOverflow = true;
+    data.clearOnOverflow = true;
+    scene.assets.AddTag(scene.assets.AddRule<EffectTagConditions>(scene.effect).removal.required,
+                        "State.Stunned");
+    scene.Complete(scene.rule.onExpired, scene.Mark(1.0f));
+    scene.Complete(scene.rule.onRemovedEarly, scene.Mark(10.0f));
+    (void)scene.Apply();
+    CHECK(scene.Apply().refusal == AbilityEffectRefusal::StackOverflow);
+    CHECK(scene.Count() == 0 && scene.Mana() == 60.0f);
+    (void)scene.Apply();
+    scene.Tag("State.Stunned");
+    CHECK(scene.Count() == 0 && scene.Mana() == 70.0f);
+}
+
+// 붙이다 실패한 효과는 붙은 적이 없는 것이라 떨어질 때의 효과를 걸지 않는다.
+TEST(AbilityLinkedEffect_FailedAttachAppliesNothing) {
+    LinkScene scene;
+    AbilityLogs logs;
+    (void)scene.Observe();
+    scene.Complete(scene.rule.onRemovedEarly, scene.Mark(10.0f));
+    scene.Complete(scene.rule.onCompleteAlways, scene.Mark(100.0f));
+    const AbilityEffectSpec spec = scene.Spec();
+    uint32 undone = 0;
+    bool finished = false;
+    for (usize attempt = 1; !finished; ++attempt) {
+        const float before = scene.Mana();
+        scene.probe.count = 0;
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto applied = scene.Target().ApplyEffect(spec);
+        finished = scene.world.memory.Attempts() < attempt;
+        scene.world.memory.DisableFailure();
+        (void)logs.Took(0);
+        CHECK(scene.Mana() == before);
+        if (applied) {
+            CHECK(scene.Target().RemoveEffect(applied.Value().effect));
+            CHECK(scene.Mana() == before + 110.0f);
+        } else {
+            CHECK(!finished && applied.Error() == ErrorCode::OutOfMemory && !scene.Works());
+            for (usize index = 0; index < scene.probe.count; ++index) {
+                undone += scene.probe.seen[index].call == TestRuleCall::Removed ? 1u : 0u;
+            }
+        }
+
+        CHECK(scene.Count() == 0);
+    }
+
+    CHECK(undone > 0);
+}
+
+// 이어지는 효과의 알림을 받은 쪽이 컴포넌트를 World에서 빼면 나머지는 걸지 않는다.
+TEST(AbilityLinkedEffect_ComponentMayLeaveWhileLinking) {
+    for (const bool completes : {false, true}) {
+        LinkScene scene;
+        AbilityLogs logs;
+        const ObjectHandle first = scene.Mark(1.0f);
+        const ObjectHandle second = scene.Mark(1.0f);
+        for (const ObjectHandle data : {first, second}) {
+            if (completes) {
+                scene.Complete(scene.rule.onCompleteAlways, data);
+            } else {
+                (void)scene.assets.AddLink(scene.rule, data);
+            }
+        }
+
+        scene.assets.AddLink(scene.rule, scene.Buff(1.0f)).endWithOwner = true;
+        EffectEvents events;
+        const AbilityWatchHandle watch =
+            scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+                events.Add(event);
+                if (event.kind == Kind::Executed) {
+                    scene.LeaveNow();
+                }
+            });
+        AbilitySystemComponent& target = scene.Target();
+        const auto applied = target.ApplyEffect(scene.Spec());
+        CHECK(applied.IsOk() || !completes);
+        if (completes) {
+            (void)target.RemoveEffect(applied.Value().effect);
+        }
+
+        CHECK(events.CountOf(Kind::Executed) == 1 && logs.Took(0));
+    }
+}
+
 // 컴포넌트가 떠날 때는 아무것도 걸지 않는다.
 TEST(AbilityLinkedEffect_NothingFollowsALeavingComponent) {
     LinkScene scene;
@@ -413,6 +506,94 @@ TEST(AbilityLinkedEffect_TakesOnlyItsStacks) {
     // 적힌 수보다 적게 남았으면 떨어진다.
     REQUIRE(scene.Target().RemoveEffect(stacked[0]));
     REQUIRE(scene.Target().RemoveEffect(scene.Apply().effect));
+    CHECK(scene.Count() == 0);
+}
+
+// 같은 효과를 거는 항목이 둘이면 저마다 적힌 수를 뺀다.
+TEST(AbilityLinkedEffect_EachLinkTakesItsStacks) {
+    LinkScene scene;
+    const ObjectHandle slow = scene.Buff(1.0f);
+    scene.assets.Edit(slow).stacking = EffectStacking::ByTarget;
+    EffectLink& first = scene.assets.AddLink(scene.rule, slow);
+    EffectLink& second = scene.assets.AddLink(scene.rule, slow);
+    first.endWithOwner = second.endWithOwner = true;
+    first.stacksToRemove = 1;
+    second.stacksToRemove = 2;
+    AbilityEffectSpec before = scene.SpecOf(slow, scene.source);
+    REQUIRE(before.SetStackCount(5));
+    const AbilityEffectHandle stacked = scene.Apply(before).effect;
+    AbilityEffectHandle applied = scene.Apply().effect;
+    CHECK(scene.Target().EffectStackCount(stacked) == 7);
+    REQUIRE(scene.Target().RemoveEffect(applied));
+    CHECK(scene.Target().EffectStackCount(stacked) == 4);
+    // 하나라도 모두 빼라고 하면 남지 않는다.
+    second.stacksToRemove = 0;
+    applied = scene.Apply().effect;
+    REQUIRE(scene.Target().RemoveEffect(applied));
+    CHECK(scene.Count() == 0);
+}
+
+// 다시 쌓는 동안 부른 효과가 떨어져도 한 번만 뺀다.
+TEST(AbilityLinkedEffect_OwnerMayEndWhileStackingItsLink) {
+    LinkScene scene;
+    scene.assets.Edit(scene.effect).stacking = EffectStacking::ByTarget;
+    const ObjectHandle slow = scene.Buff(1.0f);
+    scene.assets.Edit(slow).stacking = EffectStacking::ByTarget;
+    EffectLink& link = scene.assets.AddLink(scene.rule, slow);
+    link.endWithOwner = true;
+    link.stacksToRemove = 1;
+    AbilityEffectSpec before = scene.SpecOf(slow, scene.source);
+    REQUIRE(before.SetStackCount(5));
+    const AbilityEffectHandle stacked = scene.Apply(before).effect;
+    const AbilityEffectHandle owner = scene.Apply().effect;
+    const AbilityWatchHandle watch =
+        scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == Kind::StacksChanged && event.effect == stacked && event.stacks == 7) {
+                CHECK(scene.Target().RemoveEffect(owner));
+            }
+        });
+    (void)scene.Apply();
+    CHECK(!scene.Target().HasEffect(owner) && scene.Target().EffectStackCount(stacked) == 6);
+}
+
+// 거는 동안 또 쌓이면 안쪽과 바깥에서 붙은 것이 모두 함께 떨어진다.
+TEST(AbilityLinkedEffect_OwnerMayStackWhileLinking) {
+    LinkScene scene;
+    scene.assets.Edit(scene.effect).stacking = EffectStacking::ByTarget;
+    const ObjectHandle slow = scene.Buff(1.0f);
+    scene.assets.AddLink(scene.rule, slow).endWithOwner = true;
+    bool stacked = false;
+    const AbilityWatchHandle watch =
+        scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+            if (!stacked && event.kind == Kind::Applied &&
+                event.data.asset == scene.assets.Edit(slow).Id()) {
+                stacked = true;
+                (void)scene.Apply();
+            }
+        });
+    const AbilityEffectHandle owner = scene.Apply().effect;
+    CHECK(scene.Target().EffectStackCount(owner) == 2 && scene.Attached(slow).Size() == 2);
+    REQUIRE(scene.Target().RemoveEffect(owner));
+    CHECK(scene.Count() == 0);
+}
+
+// 오래 쌓는 효과는 이미 떨어진 것을 기억하지 않는다.
+TEST(AbilityLinkedEffect_ForgetsWhatAlreadyEnded) {
+    LinkScene scene;
+    scene.assets.Edit(scene.effect).stacking = EffectStacking::ByTarget;
+    const ObjectHandle brief = scene.Buff(1.0f);
+    (void)scene.MakeTimed(brief, 1.0f);
+    scene.assets.AddLink(scene.rule, brief).endWithOwner = true;
+    AbilityEffectHandle owner;
+    for (uint32 round = 0; round < 8; ++round) {
+        owner = scene.Apply().effect;
+        const detail::ActiveEffect* const effect = scene.Effects().Find(owner.serial);
+        REQUIRE(effect != nullptr);
+        CHECK(effect->linked.Size() == 1 && scene.Attached(brief).Size() == 1);
+        scene.Advance(1.25);
+    }
+
+    REQUIRE(scene.Target().RemoveEffect(owner));
     CHECK(scene.Count() == 0);
 }
 

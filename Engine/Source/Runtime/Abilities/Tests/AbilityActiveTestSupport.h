@@ -159,6 +159,14 @@ struct ActiveScene : SpecScene {
                      [&events](const AbilityEffectEvent& event) noexcept { events.Add(event); });
     }
 
+    // 대상 컴포넌트를 World에서 바로 뺀다. 알림을 받는 함수 안에서 부른다. 뒤에는 Target을 쓰지
+    // 못한다.
+    void LeaveNow() noexcept {
+        if (!world.world->DestroyComponent(target) || !world.world->Settle()) {
+            platform::Fatal("Test component did not leave the World");
+        }
+    }
+
     // 대상에 붙어 있는 효과의 수다.
     usize Count() noexcept {
         Array<AbilityEffectHandle> found(world.system);

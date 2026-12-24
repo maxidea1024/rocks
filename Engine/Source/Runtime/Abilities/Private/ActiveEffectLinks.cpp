@@ -3,6 +3,7 @@
 
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
+#include "AbilityWorldState.h"
 #include "ActiveEffectList.h"
 #include "EffectQueryMatch.h"
 
@@ -27,6 +28,14 @@ Result<bool> MatchesAny(const Array<AbilityEffectQuery>& queries, const EffectSp
     return Result<bool>::Success(false);
 }
 
+Result<uint32> RefuseDeepRemoval() noexcept {
+    Log::Error(LogAbilities,
+               "Ability Effects are not removed: watchers remove effects from each other more than "
+               "{Limit} levels deep",
+               AbilityWorldState::MaxDepth);
+    return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+}
+
 } // namespace
 
 // --- 고르기 ---
@@ -35,7 +44,7 @@ Result<void> ActiveEffectList::Select(const AbilityEffectQuery& query,
                                       Array<uint64>& out) const noexcept {
     // 붙은 효과가 없어도 틀린 질의는 틀렸다고 답한다.
     const TagCountMap* const tags = owner_.Tags();
-    if (tags != nullptr && ReadsOtherDictionary(query, tags->Dictionary())) {
+    if (ReadsOtherDictionary(query, tags != nullptr ? &tags->Dictionary() : nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -73,12 +82,16 @@ Result<uint32> ActiveEffectList::RemoveMatching(const AbilityEffectQuery& query,
         return Removed::Failure(ErrorCode::InvalidArgument);
     }
 
+    const Nesting nesting(*this);
+    if (nesting.IsTooDeep()) {
+        return RefuseDeepRemoval();
+    }
+
     Array<uint64> serials(*allocator_);
     if (auto selected = Select(query, serials); !selected) {
         return Removed::Failure(selected.Error());
     }
 
-    const Lock lock(*this);
     return Removed::Success(RemoveSelected(serials, stacks));
 }
 
@@ -86,6 +99,11 @@ Result<uint32> ActiveEffectList::RemoveWithTags(const tags::TagIdSet& tags) noex
     using Removed = Result<uint32>;
     if (AttributeSolver::IsSolving()) {
         return Removed::Failure(ErrorCode::Busy);
+    }
+
+    const Nesting nesting(*this);
+    if (nesting.IsTooDeep()) {
+        return RefuseDeepRemoval();
     }
 
     Array<uint64> serials(*allocator_);
@@ -97,7 +115,6 @@ Result<uint32> ActiveEffectList::RemoveWithTags(const tags::TagIdSet& tags) noex
         return Removed::Failure(selected.Error());
     }
 
-    const Lock lock(*this);
     return Removed::Success(RemoveSelected(serials, AllStacks));
 }
 
@@ -187,57 +204,76 @@ void ActiveEffectList::ApplyLinks(const EffectSpecState& spec, ActiveEffect* eff
     using LinkedData = EffectSpecState::LinkedData;
     const AbilityEffectTemplate& data = spec.Effect();
     const LinkedData copied = data.copyCallerData ? LinkedData::Copied : LinkedData::Fresh;
-    for (const EffectLinkTemplate& link : data.onApplied) {
+    for (uint32 index = 0; index < static_cast<uint32>(data.onApplied.Size()); ++index) {
         if (closing_ || (effect != nullptr && effect->removed)) {
             return;
         }
 
+        const EffectLinkTemplate& link = data.onApplied[index];
         if (!spec.SourceActorTags().HasAll(link.requiredSourceTags)) {
             continue;
         }
 
-        const bool tracks = link.endWithOwner && effect != nullptr;
-        if (tracks) {
-            // 건 뒤에는 실패하지 않게 적을 자리를 먼저 잡는다.
-            if (auto reserved = effect->linked.TryReserve(effect->linked.Size() + 1); !reserved) {
-                Log::Error(
-                    LogAbilities,
-                    "Ability Effect ({Owner}) could not apply its linked effect ({Asset}): {Error}",
-                    data.name, spec.Effects()->Effect(link.effect).name,
-                    ErrorCodeName(reserved.Error()));
-                continue;
-            }
-        }
-
-        const AbilityEffectHandle applied = ApplyLinked(spec, link.effect, copied);
-        if (!tracks || applied.IsNull()) {
+        if (!link.endWithOwner || effect == nullptr) {
+            (void)ApplyLinked(spec, link.effect, copied);
             continue;
         }
 
-        if (effect->removed) {
-            // 거는 동안 이 효과가 떨어졌다. 함께 떨어질 효과는 이미 뺐으므로 이것도 뺀다.
-            if (ActiveEffect* const child = FindMutable(applied.serial)) {
-                RemoveStacks(*child, link.stacksToRemove);
-            }
-
-            return;
+        if (auto opened = OpenLink(*effect, index, link.stacksToRemove); !opened) {
+            Log::Error(LogAbilities,
+                       "Ability Effect ({Owner}) could not apply its linked effect ({Asset}): "
+                       "{Error}",
+                       data.name, spec.Effects()->Effect(link.effect).name,
+                       ErrorCodeName(opened.Error()));
+            continue;
         }
 
-        bool known = false;
-        for (const ActiveEffect::LinkedEffect& entry : effect->linked) {
-            known = known || entry.serial == applied.serial;
-        }
+        CloseLink(*effect, index, ApplyLinked(spec, link.effect, copied).serial);
+    }
+}
 
-        if (!known) {
-            // 거는 동안 이 효과에 또 쌓였으면 그쪽이 잡아 둔 자리를 썼을 수 있다.
-            if (auto added = effect->linked.TryPushBack({applied.serial, link.stacksToRemove});
-                !added) {
-                Log::Error(LogAbilities,
-                           "Ability Effect ({Asset}) will outlive the effect that applied it: "
-                           "{Error}",
-                           spec.Effects()->Effect(link.effect).name, ErrorCodeName(added.Error()));
-            }
+Result<void> ActiveEffectList::OpenLink(ActiveEffect& owner, uint32 link,
+                                        uint32 stacksToRemove) noexcept {
+    // 먼저 떨어진 것은 잊는다. 그러지 않으면 오래 쌓는 효과의 목록이 끝없이 길어진다.
+    usize kept = 0;
+    for (usize index = 0; index < owner.linked.Size(); ++index) {
+        const ActiveEffect::LinkedEffect entry = owner.linked[index];
+        if (entry.serial == 0 || Find(entry.serial) != nullptr) {
+            owner.linked[kept] = entry;
+            ++kept;
         }
+    }
+
+    while (owner.linked.Size() > kept) {
+        (void)owner.linked.TryPopBack();
+    }
+
+    return owner.linked.TryPushBack({0, link, stacksToRemove});
+}
+
+void ActiveEffectList::CloseLink(ActiveEffect& owner, uint32 link, uint64 serial) noexcept {
+    // 거는 동안 owner에 또 쌓여 만든 자리는 이미 닫혔다. 그래서 마지막으로 열린 것이 이 자리다.
+    usize opened = owner.linked.Size();
+    bool known = serial == 0;
+    for (usize index = 0; index < owner.linked.Size(); ++index) {
+        const ActiveEffect::LinkedEffect& entry = owner.linked[index];
+        if (entry.link == link) {
+            opened = entry.serial == 0 ? index : opened;
+            known = known || entry.serial == serial;
+        }
+    }
+
+    if (!known && !owner.removed) {
+        owner.linked[opened].serial = serial;
+        return;
+    }
+
+    const uint32 stacksToRemove = owner.linked[opened].stacksToRemove;
+    (void)owner.linked.TryRemoveAt(opened, 1);
+    // owner가 떨어졌다. 이미 적힌 것은 그때 뺐다.
+    ActiveEffect* const child = known ? nullptr : FindMutable(serial);
+    if (child != nullptr) {
+        RemoveStacks(*child, stacksToRemove);
     }
 }
 

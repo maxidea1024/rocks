@@ -68,11 +68,11 @@ bool Modifies(const AbilityEffectTemplate& data, const AttributeKey& attribute) 
 } // namespace
 
 bool ReadsOtherDictionary(const AbilityEffectQuery& query,
-                          const tags::TagDictionary& dictionary) noexcept {
+                          const tags::TagDictionary* dictionary) noexcept {
     const tags::ResolvedTagRequirements* const conditions[] = {&query.owningTags, &query.assetTags,
                                                                &query.sourceTags};
     for (const tags::ResolvedTagRequirements* const condition : conditions) {
-        if (!condition->IsEmpty() && &condition->Required().Dictionary() != &dictionary) {
+        if (!condition->IsEmpty() && &condition->Required().Dictionary() != dictionary) {
             return true;
         }
     }
@@ -93,7 +93,7 @@ Result<bool> MatchesQuery(const AbilityEffectQuery& query, const EffectSpecState
         return Matched::Success(false);
     }
 
-    if (ReadsOtherDictionary(query, spec.Effects()->Dictionary())) {
+    if (ReadsOtherDictionary(query, &spec.Effects()->Dictionary())) {
         return Matched::Failure(ErrorCode::InvalidArgument);
     }
 

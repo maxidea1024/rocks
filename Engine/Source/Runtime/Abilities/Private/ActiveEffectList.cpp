@@ -67,17 +67,24 @@ ActiveEffectList::Lock::~Lock() {
     list_.Sweep();
 }
 
-ActiveEffectList::Change::Change(ActiveEffectList& list, uint64 serial) noexcept
-    : lock_(list), list_(list), serial_(serial) {
+ActiveEffectList::Nesting::Nesting(ActiveEffectList& list) noexcept : lock_(list), list_(list) {
     if (list_.world_) {
         ++list_.world_->depth;
     }
 }
 
-ActiveEffectList::Change::~Change() {
+ActiveEffectList::Nesting::~Nesting() {
     if (list_.world_) {
         --list_.world_->depth;
     }
+}
+
+bool ActiveEffectList::Nesting::IsTooDeep() const noexcept {
+    return list_.world_ && list_.world_->depth > AbilityWorldState::MaxDepth;
+}
+
+ActiveEffectList::Change::Change(ActiveEffectList& list, uint64 serial) noexcept
+    : nesting_(list), list_(list), serial_(serial) {
 }
 
 Result<ActiveEffect*> ActiveEffectList::Change::Effect() const noexcept {
@@ -91,7 +98,7 @@ Result<ActiveEffect*> ActiveEffectList::Change::Effect() const noexcept {
         return Found::Failure(ErrorCode::NotFound);
     }
 
-    if (list_.world_->depth > AbilityWorldState::MaxDepth) {
+    if (nesting_.IsTooDeep()) {
         Log::Error(LogAbilities,
                    "Ability Effect ({Asset}) is not changed: watchers change effects from each "
                    "other more than {Limit} levels deep",
@@ -709,6 +716,17 @@ void ActiveEffectList::ChangeStacks(ActiveEffect& effect, uint32 stacks) noexcep
 }
 
 void ActiveEffectList::RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept {
+    Detach(effect, reason);
+    ApplyCompletion(effect, reason);
+    FinishRemoval(effect, reason);
+}
+
+void ActiveEffectList::Undo(ActiveEffect& effect) noexcept {
+    Detach(effect, AbilityEffectRemoval::Removed);
+    FinishRemoval(effect, AbilityEffectRemoval::Removed);
+}
+
+void ActiveEffectList::Detach(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept {
     // 알림을 받는 쪽이 조회해도 이 효과가 나오지 않게 먼저 표시한다.
     effect.removed = true;
     ReleaseSlots(effect);
@@ -723,7 +741,9 @@ void ActiveEffectList::RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reas
             rule.OnRemoved(context, reason);
             return true;
         });
-    ApplyCompletion(effect, reason);
+}
+
+void ActiveEffectList::FinishRemoval(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept {
     RemoveLinked(effect);
     AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Removed, effect.Spec(), &effect);
     event.removal = reason;
@@ -732,21 +752,17 @@ void ActiveEffectList::RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reas
 }
 
 Result<void> ActiveEffectList::Remove(uint64 serial, uint32 stacks) noexcept {
-    if (AttributeSolver::IsSolving()) {
-        return Result<void>::Failure(ErrorCode::Busy);
-    }
-
     if (stacks == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const Lock lock(*this);
-    ActiveEffect* const effect = FindMutable(serial);
-    if (effect == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+    const Change change(*this, serial);
+    const auto found = change.Effect();
+    if (!found) {
+        return Result<void>::Failure(found.Error());
     }
 
-    RemoveStacks(*effect, stacks);
+    RemoveStacks(*found.Value(), stacks);
     return Result<void>::Success();
 }
 

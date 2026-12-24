@@ -120,8 +120,8 @@ TEST(AbilityImmunity_TellsTheTargetWhatWasBlocked) {
     REQUIRE(spec.SetStackCount(2));
     CHECK(scene.Apply(spec).refusal == AbilityEffectRefusal::Immune);
     CHECK(heard == 1 && sent.Took({}));
-    // 막은 효과만 보는 쪽도 듣는다.
-    CHECK(ofShield.Took({Kind::Blocked}));
+    // 막힌 적용의 값이라 막은 효과만 보는 쪽은 듣지 않는다.
+    CHECK(ofShield.Took({}));
 }
 
 TEST(AbilityImmunity_InhibitedEffectsDoNotBlock) {
@@ -168,6 +168,46 @@ TEST(AbilityImmunity_MayEndWhileItTells) {
     CHECK(scene.ApplyFrom(other).refusal == AbilityEffectRefusal::Immune);
     CHECK(scene.Count() == 0);
     CHECK(scene.ApplyFrom(other).outcome == AbilityEffectOutcome::Attached);
+}
+
+// 막거나 지운 알림을 받은 쪽이 컴포넌트를 World에서 빼도 된다.
+TEST(AbilityImmunity_ComponentMayLeaveWhileItTells) {
+    InteractionScene scene;
+    AbilityLogs logs;
+    (void)scene.Selecting<EffectImmunity>(scene.effect, "Team");
+    (void)scene.Apply();
+    const AbilityWatchHandle watch =
+        scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == Kind::Blocked) {
+                scene.LeaveNow();
+            }
+        });
+    const AbilityEffectSpec spec = scene.SpecOf(scene.Lasting("Team"), scene.source);
+    CHECK(scene.Target().ApplyEffect(spec).Error() == ErrorCode::NotReady && logs.Took(0));
+}
+
+TEST(AbilityRemoveOther_ComponentMayLeaveWhileItTells) {
+    InteractionScene scene;
+    AbilityLogs logs;
+    (void)scene.Selecting<EffectRemoveOther>(scene.effect, "Team");
+    (void)scene.Observe();
+    (void)scene.ApplyFrom(scene.Lasting("Team"));
+    (void)scene.ApplyFrom(scene.Lasting("Team"));
+    EffectEvents events;
+    const AbilityWatchHandle watch =
+        scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+            events.Add(event);
+            if (events.count == 1) {
+                scene.LeaveNow();
+            }
+        });
+    const AbilityEffectSpec spec = scene.Spec();
+    (void)scene.Target().ApplyEffect(spec);
+    CHECK(events.CountOf(Kind::Removed) >= 1 && events.CountOf(Kind::Applied) == 0);
+    CHECK(events.seen[0].removal == AbilityEffectRemoval::Removed && logs.Took(0));
+    for (usize index = 0; index < scene.probe.count; ++index) {
+        CHECK(scene.probe.seen[index].call != TestRuleCall::Applied);
+    }
 }
 
 // 면역인지 모르면 적용하지 않는다.

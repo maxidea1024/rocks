@@ -28,8 +28,11 @@ RandomStream& AbilitySystemState::Random() noexcept {
 }
 
 void AbilitySystemState::NotifyEffect(const AbilityEffectEvent& event) noexcept {
-    // 원본이 받는 알림의 효과는 다른 컴포넌트의 것이다. 번호가 우연히 같을 수 있다.
-    const uint64 serial = event.target == component_.Handle() ? event.effect.serial : AnyEffect;
+    // 원본이 받는 알림의 효과는 다른 컴포넌트의 것이다. 번호가 우연히 같을 수 있다. Blocked의 값은
+    // 막힌 적용의 것이라 막은 효과를 보는 쪽에 보내지 않는다.
+    const bool isOwn =
+        event.target == component_.Handle() && event.kind != AbilityEffectEventKind::Blocked;
+    const uint64 serial = isOwn ? event.effect.serial : AnyEffect;
     effectWatches_.Notify(
         [serial](uint64 key) noexcept { return key == AnyEffect || key == serial; }, event);
 }

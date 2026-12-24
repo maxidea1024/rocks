@@ -58,7 +58,7 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
     case Kind::InstantLink:
         return "an effect can't end together with an instant effect";
     case Kind::LinkIntoItself:
-        return "the effect applies itself without a source tag condition";
+        return "the effect applies itself again each time it is applied";
     case Kind::RuleBreaksItself:
         return "the tags the effect grants break its own tag conditions";
     case Kind::RuleRejected:

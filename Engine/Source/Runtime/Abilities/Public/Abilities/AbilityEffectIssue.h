@@ -73,7 +73,7 @@ struct AbilityEffectIssue {
         PeriodicRemoveOther,
         // 함께 떨어져야 하는 두 효과 가운데 하나가 즉시 효과다.
         InstantLink,
-        // 태그 조건 없이 자기 자신을 이어서 적용한다.
+        // 적용할 때마다 자기 자신을 이어서 적용한다.
         LinkIntoItself,
         // 효과가 주는 태그가 자기 태그 조건을 깬다.
         RuleBreaksItself,

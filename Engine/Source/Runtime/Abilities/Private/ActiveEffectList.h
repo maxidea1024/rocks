@@ -63,6 +63,9 @@ public:
     // 일이 없다.
     Result<AbilityEffectApplied> Apply(const EffectSpecState& original) noexcept;
 
+    // 아래의 셋은 알림을 받는 쪽이 서로를 AbilityWorldState::MaxDepth보다 깊이 부르면 Error를
+    // 남기고 CapacityExceeded다.
+
     // stacks만큼 뺀다. 남은 것이 없으면 지운다. 오류: 없는 효과면 NotFound, 0이면 InvalidArgument,
     // 수치를 세는 가운데면 Busy.
     Result<void> Remove(uint64 serial, uint32 stacks) noexcept;
@@ -179,11 +182,27 @@ private:
         SharedPtr<AbilitySystemState> hold_;
     };
 
+    // 밖에서 부른 일 하나를 하는 동안 있다. 알림을 받는 쪽이 서로를 부르는 깊이를 센다.
+    class [[nodiscard]] Nesting {
+    public:
+        explicit Nesting(ActiveEffectList& list) noexcept;
+        ~Nesting();
+
+        Nesting(const Nesting&) = delete;
+        Nesting& operator=(const Nesting&) = delete;
+
+        // 너무 깊은지다. 그러면 이 일을 하지 않는다.
+        bool IsTooDeep() const noexcept;
+
+    private:
+        Lock lock_;
+        ActiveEffectList& list_;
+    };
+
     // 붙은 효과 하나를 고치는 동안 있다. 서로를 너무 깊이 부르면 막는다.
     class [[nodiscard]] Change {
     public:
         Change(ActiveEffectList& list, uint64 serial) noexcept;
-        ~Change();
 
         Change(const Change&) = delete;
         Change& operator=(const Change&) = delete;
@@ -193,7 +212,7 @@ private:
         Result<ActiveEffect*> Effect() const noexcept;
 
     private:
-        Lock lock_;
+        Nesting nesting_;
         ActiveEffectList& list_;
         uint64 serial_ = 0;
     };
@@ -219,6 +238,12 @@ private:
     void ApplyCompletion(const ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
     // 함께 떨어질 효과를 뺀다.
     void RemoveLinked(const ActiveEffect& effect) noexcept;
+    // 항목 link가 걸 효과를 owner에 적을 자리를 만든다. 그래서 건 뒤에는 실패하지 않는다. 오류:
+    // 할당 실패. 성공하면 CloseLink를 한 번 부른다.
+    Result<void> OpenLink(ActiveEffect& owner, uint32 link, uint32 stacksToRemove) noexcept;
+    // 그 자리에 붙은 효과 serial을 적는다. 0이면 붙지 않은 것이다. 그 사이 owner가 떨어졌으면
+    // serial도 뺀다.
+    void CloseLink(ActiveEffect& owner, uint32 link, uint64 serial) noexcept;
     // spec이 이어서 부르는 효과 하나를 건다. 오류면 Error를 남긴다. 반환: 붙은 효과다. 붙지
     // 않았으면 비었다.
     AbilityEffectHandle ApplyLinked(const EffectSpecState& spec, uint32 index,
@@ -242,7 +267,14 @@ private:
     void ChangeStacks(ActiveEffect& effect, uint32 stacks) noexcept;
     void RestartDuration(ActiveEffect& effect) noexcept;
     void RestartPeriod(ActiveEffect& effect) noexcept;
+    // 떨어질 때의 효과까지 건다.
     void RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+    // 붙이다 실패한 효과를 되돌린다. 붙은 적이 없는 것이라 떨어질 때의 효과를 걸지 않는다.
+    void Undo(ActiveEffect& effect) noexcept;
+    // 준 것을 거두고 규칙에 알린다.
+    void Detach(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+    // 함께 떨어질 효과를 빼고 Removed를 알린다.
+    void FinishRemoval(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
     // stacks만큼 뺀다. 남은 것이 없으면 이유 Removed로 지운다.
     void RemoveStacks(ActiveEffect& effect, uint32 stacks) noexcept;
     // 아직 붙어 있는 효과마다 stacks만큼 뺀다. 반환: 뺀 효과의 수다.

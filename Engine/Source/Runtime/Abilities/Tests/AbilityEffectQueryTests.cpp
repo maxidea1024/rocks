@@ -1,3 +1,4 @@
+#include "../Private/AbilityWorldState.h"
 #include "AbilityActiveTestSupport.h"
 
 #include <Abilities/AbilityEffectQuery.h>
@@ -17,6 +18,7 @@ namespace rocks::test {
 namespace {
 namespace ability_effect_query_tests_file {
 
+using ability_test::AbilityLogs;
 using ability_test::AbilityScene;
 using ability_test::ActiveScene;
 using ability_test::EffectEvents;
@@ -243,6 +245,10 @@ TEST(AbilityEffectQuery_NeedsARegisteredComponent) {
     CHECK(plain.MakeEffectQuery().Error() == ErrorCode::Unsupported);
     CHECK(plain.RemoveEffectsWithTags(tags).Error() == ErrorCode::Unsupported);
     CHECK(plain.RemoveEffects(all).Value() == 0);
+    // 사전이 없는 World에는 어떤 태그 조건도 맞지 않는다.
+    AbilityEffectQuery tagged(scene.world.dictionary, scene.world.system);
+    scene.Require(tagged.assetTags, "Team");
+    CHECK(plain.ActiveEffects(tagged, found).Error() == ErrorCode::InvalidArgument);
 }
 
 // 고르다가 실패하면 아무것도 바뀌지 않는다.
@@ -366,6 +372,50 @@ TEST(AbilityEffectQuery_RemovesByTags) {
     CHECK(scene.Target().RemoveEffectsWithTags(tags).Value() == 4);
     CHECK(scene.Count() == 2 && scene.Target().HasEffect(rooted) &&
           scene.Target().HasEffect(plain));
+}
+
+// 지운 알림에서 다시 걸고 지우기를 끝없이 되풀이하면 멈춘다.
+TEST(AbilityEffectQuery_RemovalThatNeverSettlesIsStopped) {
+    enum class Way : uint8 {
+        Handle,
+        Query,
+        Tags
+    };
+    for (const Way way : {Way::Handle, Way::Query, Way::Tags}) {
+        QueryScene scene;
+        AbilityLogs logs;
+        const AbilityEffectSpec spec = scene.SpecOf(scene.Lasting("Team"), scene.source);
+        const AbilityEffectQuery all =
+            AbilityEffectQuery::All(scene.world.dictionary, scene.world.system);
+        tags::TagIdSet tags(scene.world.dictionary, scene.world.system);
+        REQUIRE(tags.TryAdd(scene.world.Tag("Team")));
+        AbilityEffectHandle effect = scene.Apply(spec).effect;
+        const auto remove = [&]() noexcept {
+            switch (way) {
+            case Way::Handle:
+                return scene.Target().RemoveEffect(effect).Error();
+            case Way::Query:
+                return scene.Target().RemoveEffects(all).Error();
+            case Way::Tags:
+                break;
+            }
+
+            return scene.Target().RemoveEffectsWithTags(tags).Error();
+        };
+        uint32 refused = 0;
+        uint32 rounds = 0;
+        const AbilityWatchHandle watch =
+            scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+                if (event.kind == Kind::Removed) {
+                    ++rounds;
+                    effect = scene.Apply(spec).effect;
+                    refused += remove() == ErrorCode::CapacityExceeded ? 1u : 0u;
+                }
+            });
+        CHECK(remove() == ErrorCode::None);
+        CHECK(refused == 1 && rounds == detail::AbilityWorldState::MaxDepth);
+        CHECK(logs.Took(1, 0, "levels deep") && scene.Count() == 1);
+    }
 }
 
 // --- 읽기 ---

@@ -639,6 +639,9 @@ TEST(AbilityEffectIssue_QueriesAreChecked) {
     CHECK(scene.Issues(effect).IsEmpty());
     // 묶음이나 이름만 적은 것은 빈 칸이 아니다.
     query.attribute.attribute = {};
+    CHECK(Only(scene, effect, Kind::UnknownAttribute, Part::Rule, 1));
+    query.attribute = scene.Vital("health");
+    query.attribute.set = {};
     CHECK(Only(scene, effect, Kind::MissingAttribute, Part::Rule, 1));
     query.attribute = scene.Vital("noSuchAttribute");
     CHECK(Only(scene, effect, Kind::UnknownAttribute, Part::Rule, 1));
@@ -692,15 +695,16 @@ TEST(AbilityEffectIssue_LinksAreChecked) {
     linkTo(scene.Sub<AbilityEffect>(effect));
     CHECK(Only(scene, effect, Kind::NotMainAsset, Part::Rule));
 
-    // 자기 자신은 원본의 태그로 끊을 수 있어야 한다.
+    // 자기 자신은 끝없이 돈다. 원본의 태그로도 끊지 못한다.
     linkTo(effect);
     CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Rule));
     scene.AddTag(link.requiredSourceTags, "Team");
+    CHECK(Only(scene, effect, Kind::LinkIntoItself, Part::Rule));
+    linkTo(lasting);
     CHECK(scene.Issues(effect).IsEmpty());
     REQUIRE(link.requiredSourceTags.tags.TryPushBack(tags::Tag{Guid{3, 4}}));
     CHECK(Only(scene, effect, Kind::UnknownTag, Part::Rule));
     link.requiredSourceTags.tags.Clear();
-    linkTo(lasting);
 
     // 즉시 효과는 떨어질 때가 없다. 함께 떨어지지도 못한다.
     scene.Edit(effect).durationPolicy = EffectDurationPolicy::Instant;

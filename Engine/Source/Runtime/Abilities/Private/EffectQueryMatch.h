@@ -10,9 +10,9 @@ namespace rocks::detail {
 class EffectSpecState;
 
 // query의 태그 조건이 dictionary가 아닌 사전의 것인지다. 태그의 번호는 사전마다 달라 견줄 수
-// 없다. 태그 조건이 없으면 거짓이다.
+// 없다. 태그 조건이 없으면 거짓이다. dictionary가 null이면 어떤 태그 조건도 참이다.
 bool ReadsOtherDictionary(const AbilityEffectQuery& query,
-                          const tags::TagDictionary& dictionary) noexcept;
+                          const tags::TagDictionary* dictionary) noexcept;
 
 // query가 적용 값 spec을 고르는지다(Docs/Design/Abilities 5.4절). effect는 붙은 효과의 handle이고,
 // 아직 붙지 않았으면 비었다. allocator는 적용 값에 태그를 더한 때만 쓴다. 오류: 태그 조건이 있는

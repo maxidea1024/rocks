@@ -32,7 +32,10 @@ struct ActiveEffect {
 
     // 이 효과와 함께 떨어질 효과다(5.8절).
     struct LinkedEffect {
+        // 거는 가운데면 0이다.
         uint64 serial = 0;
+        // 건 항목의 번호다(AbilityEffectTemplate::onApplied).
+        uint32 link = 0;
         uint32 stacksToRemove = 0;
     };
 
@@ -99,7 +102,7 @@ struct ActiveEffect {
 
     // 게임 규칙 없이 붙었으면 null이다.
     SharedPtr<AttachedRules> rules;
-    // 효과마다 하나다.
+    // 항목과 효과의 짝마다 하나다.
     Array<LinkedEffect> linked;
 
     // Inhibition을 모은 것이다. 0이 아니면 준 것을 거두어 두었다. 기간은 흐른다.

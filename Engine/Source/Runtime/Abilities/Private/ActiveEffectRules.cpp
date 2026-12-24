@@ -91,7 +91,7 @@ Result<void> ActiveEffectList::StartRules(ActiveEffect& effect) noexcept {
     effect.inhibitedBy = effect.InhibitedByWith(Inhibition::Rule, !allowed);
     auto released = ChangeInhibition(effect, Inhibition::Attaching, false);
     if (!released) {
-        RemoveAll(effect, AbilityEffectRemoval::Removed);
+        Undo(effect);
     }
 
     return released;

@@ -255,20 +255,23 @@ public:
                                                const AbilityEffectSpec& spec) noexcept;
 
     // 붙은 효과에서 stacks개를 뺀다. 남은 것이 없으면 지운다. 일부만 빼면 시간은 그대로다. 오류:
-    // NotReady, 없는 효과면 NotFound, stacks가 0이면 InvalidArgument, ClampCurrent 안이면 Busy.
+    // NotReady, 없는 효과면 NotFound, stacks가 0이면 InvalidArgument, ClampCurrent 안이면 Busy,
+    // 알림을 받는 쪽이 서로를 너무 깊이 부르면 CapacityExceeded.
     Result<void> RemoveEffect(const AbilityEffectHandle& effect,
                               uint32 stacks = AllStacks) noexcept;
 
     // query에 맞는 효과마다 stacks개를 뺀다(UE RemoveActiveEffects). 모두 고른 뒤에 뺀다. 반환: 뺀
     // 효과의 수다. 오류(그대로): NotReady, stacks가 0이거나 태그 조건이 있는 질의의 사전이 World와
-    // 다르면 InvalidArgument, ClampCurrent 안이면 Busy, 할당 실패.
+    // 다르면 InvalidArgument, ClampCurrent 안이면 Busy, 알림을 받는 쪽이 서로를 너무 깊이 부르면
+    // CapacityExceeded, 할당 실패.
     //
     // 사용 예: AbilityEffectQuery를 본다.
     Result<uint32> RemoveEffects(const AbilityEffectQuery& query,
                                  uint32 stacks = AllStacks) noexcept;
 
     // 효과 자신의 태그나 대상에 주는 태그 가운데 하나라도 tags에 들면 지운다(UE
-    // RemoveActiveEffectsWithTags). 하위 태그도 든 것이다. 태그 사전이 없는 World면 Unsupported,
+    // RemoveActiveEffectsWithAppliedTags). 하위 태그도 든 것이다. 효과 자신의 태그만 보려면(UE
+    // RemoveActiveEffectsWithTags) 질의의 assetTags를 쓴다. 태그 사전이 없는 World면 Unsupported,
     // 나머지는 위와 같다.
     Result<uint32> RemoveEffectsWithTags(const tags::TagIdSet& tags) noexcept;
 
@@ -332,7 +335,8 @@ public:
                                       float value) noexcept;
 
     // 붙은 효과 하나의 일을 알릴 함수를 건다(UE FActiveGameplayEffectEvents). Removed를 마지막으로
-    // 스스로 풀린다. 오류: NotReady, 없는 효과면 NotFound, 빈 함수면 InvalidArgument, 할당 실패.
+    // 스스로 풀린다. 이 효과가 다른 적용을 막은 것(Blocked)은 WatchEffects만 듣는다. 오류:
+    // NotReady, 없는 효과면 NotFound, 빈 함수면 InvalidArgument, 할당 실패.
     //
     // 사용 예:
     //   auto function = AbilitySystemComponent::EffectWatcher::TryCreate(

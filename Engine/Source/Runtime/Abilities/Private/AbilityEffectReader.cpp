@@ -576,7 +576,8 @@ Result<void> AbilityEffectReader::ReadLink(const EffectLink& source,
         return read;
     }
 
-    if (effect == self_ && source.requiredSourceTags.tags.IsEmpty()) {
+    // 거는 동안 원본의 태그는 거의 바뀌지 않는다. 태그 조건이 있어도 고리는 끊기지 않는다.
+    if (effect == self_) {
         if (auto added = Add(Kind::LinkIntoItself); !added) {
             return added;
         }
