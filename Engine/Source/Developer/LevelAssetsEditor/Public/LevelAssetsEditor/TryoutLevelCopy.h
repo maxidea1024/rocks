@@ -41,14 +41,15 @@
 // code None) Release를 부르지 않는다.
 namespace rocks {
 
+class AssetTypeHookTable;
 class LevelScriptRegistryBinder;
 
 // 편집 World에서 쓴 Tryout 복제 본문이다(어느 Registry에도 묶이지 않는다). streaming.hooks만
 // 빌린 것이다.
 struct TryoutLevelBody {
     explicit TryoutLevelBody(Allocator& allocator) noexcept
-        : bytes(allocator), types(allocator), subobjects(allocator), nativeData(allocator),
-          nativeNodes(allocator), streaming(allocator) {
+        : bytes(allocator), types(allocator), subobjects(allocator), classTypes(allocator),
+          nativeData(allocator), nativeNodes(allocator), streaming(allocator) {
     }
 
     // 레벨 패키지 id다(패키지 없는 Level이면 null — 로그와 Tryout Level의 GetLevelAsset).
@@ -67,6 +68,10 @@ struct TryoutLevelBody {
     // 본문 타입 표다(DescribeLevelBody 결과 — 편집 구성 지문).
     Array<WorldBodyType> types;
     Array<WorldBodySubobject> subobjects;
+    // 본문 타입과, 본문·배치의 값이 고른 클래스다(TypeId 순·중복 없음). 이 사본에는 패키지 의존이
+    // 없으므로 Tryout이 이 가운데 Sparks 클래스의 에셋을 상주시킨다(Docs/Design/
+    // SparksRelease.ko.md 4.1.1절).
+    Array<TypeId> classTypes;
     // 본문 Level의 Actor 수다(EditorOnly 포함).
     uint32 actorCount = 0;
     // 편집 World의 주 Level이었는지다(World::MainLevel — Tryout에서도 주 Level로 편입한다,
@@ -102,7 +107,8 @@ struct TryoutLevelAdoption {
 // nativeData에 싣는다(40.8절 4).
 //
 // binder(편집기 hook 표의 binder — 없으면 nullptr)는 native 노드 후보가 있을 때 그 확인 다시
-// 쓰기의 임시 Registry에 쓴다(후보가 없으면 임시 Registry가 없어 부르지 않는다).
+// 쓰기의 임시 Registry에 쓴다(후보가 없으면 임시 Registry가 없어 부르지 않는다). hooks(편집기 hook
+// 표)는 배치 기록의 타입을 classTypes에 담는 데 쓴다(없으면 배치의 것은 담지 않는다).
 //
 // 오류: 편집 World가 아님 InvalidArgument(Error 로그), 미룬 일이 남음 Busy(Warning 로그 —
 // SyncLevelsForTryout이 정리한다), 레벨 저장 검증 위반 InvalidArgument(위반마다 Error 로그),
@@ -111,7 +117,8 @@ struct TryoutLevelAdoption {
 // 그 오류), native 편집 데이터 쓰기 오류(hook 실패 등), 할당 실패. 실패하면 body는 빈다.
 ROCKS_LEVELASSETSEDITOR_API Result<void>
 EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandle level,
-                     const LevelScriptRegistryBinder* binder, TryoutLevelBody& out) noexcept;
+                     const LevelScriptRegistryBinder* binder, TryoutLevelBody& out,
+                     const AssetTypeHookTable* hooks = nullptr) noexcept;
 
 // body를 tryout(WorldKind::Tryout)에 편입한다: tryout 타입 Registry로 임시 Registry에 읽고
 // EditorOnly 객체를 뺀 뒤 Cooked 본문으로 다시 써서 검증하고 편입한다(쿠킹 본문 검사 포함 —

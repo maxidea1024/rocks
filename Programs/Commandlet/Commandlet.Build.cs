@@ -19,6 +19,7 @@ public sealed class CommandletHost : ModuleRules
         // Compression: log decode/view read compressed log files (independent zstd frames per batch).
         // HostConfig: the config-dump command boots the same config context as the engine hosts (engine files, log.*, trace.*).
         // AssetRuntime: the content-sign command (signed cooked manifest envelope, Docs/Design/ContentSigning.ko.md).
+        // ScriptModules: the script-module command and content-sign sign-module/verify-module (Docs/Design/SparksRelease.ko.md section 7).
         // AssetCommandlets (Developer): the asset-* commands (editor package index and AssetService, Docs/Design/AssetSystem
         // section 13 — the command functions live in that module so EngineTests can call them in process).
         // Animation, Texture: the asset type modules the asset commands start (Skeleton, AnimationClip; Texture2D and the other texture
@@ -78,7 +79,7 @@ public sealed class CommandletHost : ModuleRules
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
-            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "Material", "MaterialCook",
+            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "ScriptModules", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "Material", "MaterialCook",
             "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiSampleContent", "UiInventorySampleTools", "UiAssetTools", "NetCommandlets", "IgnisCommandlets"]
     };
 }

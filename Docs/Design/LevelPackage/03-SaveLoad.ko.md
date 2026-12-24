@@ -160,6 +160,8 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
 
 ## 3.7 Sparks 클래스 Actor
 
+본문 코드가 쓰는 에셋(함수의 `Asset(...)` 리터럴)은 레벨에 저장하지 않는다. 쿠킹이 배치한 객체의 클래스에서 모아 레벨 패키지의 하드 의존에 더한다([Sparks 출시](../SparksRelease.ko.md) 4.1절).
+
 LevelScript 파생과 게임 스크립트 Actor는 Sparks 클래스다(LevelScript 253행). Sparks 클래스는 에셋이 아니다. 프로그램(`Program.sparkprogram.json`과 모듈 `.sparkc` — ScriptRuntime 33장 e-D4)을 session이 적재할 때 TypeRegistry에 등록된다(개정 12 — 처음 설계의 "스크립트 에셋 Hard 참조"는 스크립트 에셋 형이 없어 거둔다. Sparks 세션과 맞춤).
 
 - **의존 없음**: 레벨 저장은 Sparks 클래스 때문에 의존을 더하지 않는다. 등록은 레벨을 열기 전에 session이 끝낸다 — 게임은 ScriptGame 초기화(e-D6), 편집기는 셸 session(32장 f3-D2 — 목록이 없어도 빈 프로그램으로 선다).

@@ -2,9 +2,9 @@
 #include <SparksVm/VmDebugger.h>
 #include <SparksVm/VmSession.h>
 
-// VM 디버거다(Docs/Design/SparksDebugger.ko.md 4절): 정지 자리 표, 정지 판정, step의 실행 추적, 멈춘
-// stack 읽기. 실행이 부르는 자리는 VmDispatch.cpp(명령 loop)·Vm.cpp(시작·fault)·VmSessionAsync.cpp
-// (정지·재개)다.
+// VM 디버거다(Docs/Design/SparksDebugger.ko.md 4절): 정지 자리 표, 정지 판정, step의 실행 추적,
+// 멈춘 stack 읽기. 실행이 부르는 자리는 VmDispatch.cpp(명령
+// loop)·Vm.cpp(시작·fault)·VmSessionAsync.cpp (정지·재개)다.
 namespace rocks::sparks {
 
 namespace {
@@ -13,7 +13,6 @@ constexpr uint32 VmStopWordBits = 64;
 // 식 하나가 쓸 수 있는 명령 수와, 멈춘 자리에서 더 들어갈 수 있는 호출 깊이다.
 constexpr uint64 VmProbeInstructions = 1'000'000;
 constexpr uint32 VmProbeCallDepth = 64;
-constexpr StringView VmProbeResult = "$result";
 
 // function의 문장 구간 [first, last)이다(문장은 단어 번호 순이다).
 struct VmStatementRange {
@@ -66,9 +65,9 @@ void VmSetBit(Array<uint64>& bits, uint32 word) noexcept {
     bits[word / VmStopWordBits] |= uint64(1) << (word % VmStopWordBits);
 }
 
-// line을 덮는 함수마다 그 줄의 첫 문장이다(한 줄에 함수 둘이면 둘 다, 한 줄에 문장 둘이면 첫 문장만).
-// 같은 문장이 여러 자리에 놓였으면 자리마다 visit(statement, first)를 부르고 first는 그 문장의 첫
-// 자리에서 참이다.
+// line을 덮는 함수마다 그 줄의 첫 문장이다(한 줄에 함수 둘이면 둘 다, 한 줄에 문장 둘이면 첫
+// 문장만). 같은 문장이 여러 자리에 놓였으면 자리마다 visit(statement, first)를 부르고 first는 그
+// 문장의 첫 자리에서 참이다.
 template <typename Visit>
 void VmForEachBreakpointStatement(const BytecodeModule& module, uint32 line,
                                   Visit&& visit) noexcept {
@@ -121,9 +120,8 @@ uint32 VmBreakpointLine(const BytecodeModule& module, uint32 line) noexcept {
     // 가장 좁은 함수를 고른다: class 본문(`$init`) 안의 메서드면 메서드다.
     const BytecodeFunction* best = nullptr;
     for (const BytecodeFunction& function : module.functions) {
-        if (VmCovers(function, line) &&
-            (best == nullptr ||
-             function.lastLine - function.firstLine < best->lastLine - best->firstLine)) {
+        if (VmCovers(function, line) && (best == nullptr || function.lastLine - function.firstLine <
+                                                                best->lastLine - best->firstLine)) {
             best = &function;
         }
     }
@@ -317,6 +315,19 @@ void VmDebugger::Select(const VmLinkedModule& link) noexcept {
     stops_ = built.Value();
 }
 
+void VmDebugger::ForgetModule(const VmLinkedModule& link) noexcept {
+    for (usize at = modules_.Size(); at > 0; --at) {
+        if (modules_[at - 1].link == &link) {
+            static_cast<void>(modules_.TryRemoveAt(at - 1)); // 줄이기는 실패하지 않는다
+        }
+    }
+
+    // 고른 표의 번호가 밀렸을 수 있다. 다음 명령이 다시 고른다.
+    link_ = nullptr;
+    generation_ = 0;
+    stops_ = NoBytecodeIndex;
+}
+
 void VmDebugger::ForgetModules() noexcept {
     modules_.Clear();
     link_ = nullptr;
@@ -344,9 +355,9 @@ void VmDebugger::Reached(VmExecution& execution, uint32 at) noexcept {
     }
 
     const bool stepped =
-        current_ == stepExecution_ &&
-        (step_ == VmStopAction::StepInto || (step_ == VmStopAction::StepOver && depth <= stepDepth_) ||
-         (step_ == VmStopAction::StepOut && depth < stepDepth_));
+        current_ == stepExecution_ && (step_ == VmStopAction::StepInto ||
+                                       (step_ == VmStopAction::StepOver && depth <= stepDepth_) ||
+                                       (step_ == VmStopAction::StepOut && depth < stepDepth_));
     if (stepped &&
         Stop(execution, VmStopReason::Step, VmFaultKind::None, at) != VmStopAction::Ignore) {
         return;
@@ -509,7 +520,7 @@ Result<void> VmDebugger::Evaluate(uint32 stack, uint32 frame, const VmLinkedModu
     for (const BytecodeLocal& parameter : code.locals) {
         const StringView name = code.String(parameter.name);
         if ((parameter.flags & BytecodeLocalParameter) == 0) {
-            result = name == VmProbeResult ? &parameter : result;
+            result = name == VmResultLocal ? &parameter : result;
             continue;
         }
 
@@ -522,7 +533,7 @@ Result<void> VmDebugger::Evaluate(uint32 stack, uint32 frame, const VmLinkedModu
             }
         }
 
-        const usize size = parameter.bank == BytecodeBank::Buf ? buffers.Size()
+        const usize size = parameter.bank == BytecodeBank::Buf   ? buffers.Size()
                            : parameter.bank == BytecodeBank::Ref ? refs.Size()
                                                                  : scalars.Size();
         if (found == nullptr || !Available(view, index, *found) ||
@@ -554,8 +565,8 @@ Result<void> VmDebugger::Evaluate(uint32 stack, uint32 frame, const VmLinkedModu
     VmExecution& execution = session_->execution_;
     VmLimits limits = *execution.hostLimits_;
     limits.instructions = VmProbeInstructions;
-    limits.callDepth = execution.depthBase_ + static_cast<uint32>(execution.frames_.Size()) +
-                       VmProbeCallDepth;
+    limits.callDepth =
+        execution.depthBase_ + static_cast<uint32>(execution.frames_.Size()) + VmProbeCallDepth;
     const uint64 steps = 0;
     const VmLimits* const gameLimits = execution.hostLimits_;
     const uint64* const gameSteps = execution.runSteps_;
@@ -680,8 +691,7 @@ bool VmDebugger::ViewStack(uint32 stack, uint32 part, StackView& out) const noex
         out.buffers = Span<VmBuffer*>(execution.buffers_.Data(), execution.buffers_.Size());
     } else {
         // 중첩 진입의 바깥 stack이다(안쪽부터).
-        VmExecution::NestedStacks& outer =
-            execution.nestedStacks_[execution.nestedDepth_ - part];
+        VmExecution::NestedStacks& outer = execution.nestedStacks_[execution.nestedDepth_ - part];
         out.frames = outer.frames.View();
         out.scalars = Span<uint64>(outer.scalars.Data(), outer.scalars.Size());
         out.refs = Span<uint64>(outer.refs.Data(), outer.refs.Size());
@@ -803,7 +813,8 @@ Result<void> VmDebugger::Locals(uint32 stack, uint32 frame,
         if (value.available && local.bank == BytecodeBank::Buf) {
             value.buffers = Span<VmBuffer* const>(view.buffers.Data() + first, local.slots);
         } else if (value.available) {
-            const Span<uint64> slots = local.bank == BytecodeBank::Scalar ? view.scalars : view.refs;
+            const Span<uint64> slots =
+                local.bank == BytecodeBank::Scalar ? view.scalars : view.refs;
             value.values = Span<const uint64>(slots.Data() + first, local.slots);
         }
 
@@ -832,7 +843,7 @@ bool VmDebugger::Available(const StackView& view, usize index,
     const uint32 bank = static_cast<uint32>(local.bank);
     const usize first = SlotOf(view.frames[index], local);
     const usize last = first + local.slots;
-    const usize size = bank == static_cast<uint32>(BytecodeBank::Buf) ? view.buffers.Size()
+    const usize size = bank == static_cast<uint32>(BytecodeBank::Buf)   ? view.buffers.Size()
                        : bank == static_cast<uint32>(BytecodeBank::Ref) ? view.refs.Size()
                                                                         : view.scalars.Size();
     // 부른 함수의 창에 든 slot은 그 함수가 바꿨을 수 있다(인자로 옮기며 합친 지역).
@@ -872,8 +883,8 @@ Result<usize> VmDebugger::FindLocal(uint32 stack, uint32 frame, StringView name,
 bool VmDebugger::Held(const StackView& view, usize slot) noexcept {
     for (const VmExecution::Frame& frame : view.frames) {
         const BytecodeFunction& function = frame.link->Module().functions[frame.function];
-        const usize first = usize(frame.base[static_cast<uint32>(BytecodeBank::Ref)]) +
-                            function.heldFirst;
+        const usize first =
+            usize(frame.base[static_cast<uint32>(BytecodeBank::Ref)]) + function.heldFirst;
         if (slot >= first && slot < first + function.heldCount) {
             return true;
         }

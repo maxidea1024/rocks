@@ -405,7 +405,11 @@ enum class AssetDiagnosticCode : uint16 {
     // 부르는 Patch가 쓰는 에셋이 빠져 컴파일하지 못했다(related = 빠진 에셋, detail = 컴파일 진단
     // 코드). Patch를 고친 뒤 그래프를 다시
     // 저장하지 않은 경우다. 그래프를 열어 다시 저장하면 된다.
-    SoundGraphReferencesOutOfSync
+    SoundGraphReferencesOutOfSync,
+    // 쿠킹 게시(Docs/Design/SparksRelease.ko.md 4.2절 — 오류): PrimaryAsset이나 prefab이 Hard
+    // 의존으로 함께 상주시키는 패키지 크기의 합이 프로파일 hardDependencyBudgetKb를 넘었다(asset =
+    // 그 에셋, related = 폐포에서 가장 큰 에셋 — 크기와 목록은 로그).
+    HardDependencyBudgetExceeded
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

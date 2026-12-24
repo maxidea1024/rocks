@@ -3,8 +3,10 @@
 #include <AssetNugget/NuggetKey.h>
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
+#include <Object/AssetId.h>
 
 // 레벨 본문의 Sparks 클래스 Actor를 다루는 연결 칸이다(Docs/Design/LevelPackage/03-SaveLoad.ko.md
 // 3.7절 — LP8a). 레벨 모듈은 ScriptRuntime에 의존하지 않으므로 Sparks 쪽(쿠킹 commandlet·편집기 셸
@@ -15,8 +17,9 @@
 //                                건다.
 //   LevelScriptClassKeySource  — 레벨 cookKey에 Sparks 클래스를 정의한 모듈과 그 import 닫힘의
 //                                (경로, contentHash)를 넣는다(프로그램이 바뀌면 그 클래스를 쓰는
-//                                레벨만 다시 쿠킹). LevelCookProcessor::SetScriptClassKeySource로
-//                                건다.
+//                                레벨만 다시 쿠킹). 클래스가 함수에서 쓰는 하드 에셋도 답한다
+//                                (레벨·셀과 함께 상주한다 — Docs/Design/SparksRelease.ko.md
+//                                4.1절). LevelCookProcessor::SetScriptClassKeySource로 건다.
 //
 // 사용 예(Sparks 쪽 — 쿠킹 commandlet):
 //   class CookScriptBinder final : public LevelScriptRegistryBinder { ... };
@@ -64,6 +67,12 @@ public:
     // false다(writer는 형마다 새것 — 거짓이면 쓴 byte는 버린다).
     // 오류는 키 유도 실패다.
     virtual Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept = 0;
+
+    // type이 Sparks 클래스면 그 클래스가 함수에서 쓰는 하드 에셋(본문의 `Asset("...")`)을 out 끝에
+    // 더한다(순서·중복은 정하지 않는다). 아니면 아무것도 더하지 않는다. 레벨 처리기는 이 에셋을
+    // 레벨의 Hard 의존으로 쿠킹하고, 그 클래스가 든 본문·셀과 함께 상주시킨다. 에디터 원천의 준비
+    // 스레드와 원천 소유 스레드가 동시에 부를 수 있다. 오류: 할당 실패.
+    virtual Result<void> AppendClassAssets(TypeId type, Array<AssetId>& out) const noexcept = 0;
 };
 
 // table에서 LevelAsset 형의 binder 확장을 찾는다(table이 null이거나 없으면 null — 할당하지 않는다).

@@ -203,6 +203,20 @@ struct ProgramFolder : test::script_game::ProgramFolderFiles {
         return WriteProgram(modules, {});
     }
 
+    // main(Main)과 extra(Extra)를 함께 컴파일하고 index번 모듈만 쓴다(둘이 다른 프로그램에 든
+    // 장면).
+    bool WritePairPart(StringView main, StringView extra, usize index) noexcept {
+        Compiled compiled(allocator);
+        if (!made || !registered ||
+            !compiled.BuildPair(schema.View(), "Main.spark", main, "Extra.spark", extra,
+                                PairManifest)) {
+            return FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        const sparks::BytecodeModule* modules[] = {compiled.Module(index)};
+        return WriteProgram(modules, {});
+    }
+
     TypeRegistry types;
     ModuleRegistration modules;
     StringBuilder<1024> schema;
@@ -589,6 +603,129 @@ TEST(ScriptGame_RejectedReloadKeepsTheProgram) {
     REQUIRE(harness.ReadTrace(before));
     REQUIRE(harness.Frames(1));
     CHECK(harness.TraceIs(before + 1));
+}
+
+// 외부 프로그램을 도는 게임에 넣고 뺀다(SparksRelease 7.4절): 게임 쪽 reload는 외부 모듈을 그대로
+// 두고, instance가 남은 모듈 빼기는 거부되어 앞 상태가 남고, instance를 없애면 빠진다.
+TEST(ScriptGame_ExternalProgramJoinsAndLeaves) {
+    Logs logs;
+    ProgramFolder folder("external-game");
+    ProgramFolder outside("external-mod");
+    REQUIRE(folder.WritePairPart(FirstProgram, ExtraProgram, 0));
+    REQUIRE(outside.WritePairPart(FirstProgram, ExtraProgram, 1));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    ScriptProgramHost& host = script.ProgramHost();
+    StringBuilder<256> reason(harness.allocator);
+    auto loaded =
+        ScriptProgram::Load(platform::PhysicalFileSystem(), outside.listPath.View(), reason);
+    REQUIRE(loaded);
+    const sparks::BytecodeModule* const extra = &loaded.Value()->Module(0);
+    {
+        const ScriptProgram* const externals[] = {loaded.Value().Get()};
+        REQUIRE(host.RequestExternal(externals, reason));
+        CHECK(host.RequestedProgram()->ModuleCount() == 2);
+        CHECK(script.CurrentProgram()->ModuleCount() == 1);
+        // 부른 뒤에는 외부 프로그램을 놓아도 된다.
+        loaded.Value().Reset();
+    }
+
+    REQUIRE(harness.Frames(2));
+    REQUIRE(script.CurrentProgram()->ModuleCount() == 2);
+    CHECK(&script.CurrentProgram()->Module(1) == extra);
+    CHECK(script.ProgramGenerationCount() == 1);
+    World* world = harness.Current();
+    REQUIRE(world != nullptr);
+    auto hopper = world->SpawnActor(HopperType);
+    REQUIRE(hopper);
+    REQUIRE(harness.Frames(2));
+    int64 counted = 0;
+    REQUIRE(harness.ReadInt(hopper.Value(), HopperCountId, counted));
+    CHECK(counted > 0);
+
+    // 게임 쪽만 다시 읽어도 외부 모듈은 같은 객체로 남는다.
+    REQUIRE(folder.WritePairPart(SecondProgram, ExtraProgram, 0));
+    REQUIRE(script.ReloadProgram());
+    REQUIRE(harness.Frames(2));
+    REQUIRE(script.CurrentProgram()->ModuleCount() == 2);
+    CHECK(&script.CurrentProgram()->Module(1) == extra);
+    int64 trace = 0;
+    REQUIRE(harness.ReadTrace(trace));
+    REQUIRE(harness.Frames(1));
+    CHECK(harness.TraceIs(trace + 10));
+
+    // instance가 남아 있으면 빼기가 거부되고 외부 모듈이 남는다.
+    const ScriptProgram* const kept = script.CurrentProgram();
+    REQUIRE(host.RequestExternal(Span<const ScriptProgram* const>(), reason));
+    REQUIRE(harness.Frames(2));
+    CHECK(script.Session().LastReload().error != ErrorCode::None);
+    CHECK(script.CurrentProgram() == kept);
+    CHECK(host.RequestedProgram() == kept);
+    // 거부된 뒤의 게임 쪽 reload도 외부 모듈을 잃지 않는다.
+    REQUIRE(folder.WritePairPart(ThirdProgram, ExtraProgram, 0));
+    REQUIRE(script.ReloadProgram());
+    REQUIRE(harness.Frames(2));
+    CHECK(script.CurrentProgram()->ModuleCount() == 2);
+
+    REQUIRE(harness.Current()->DestroyActor(hopper.Value()));
+    REQUIRE(harness.Frames(2));
+    REQUIRE(host.RequestExternal(Span<const ScriptProgram* const>(), reason));
+    REQUIRE(harness.Frames(2));
+    CHECK(script.Session().LastReload().error == ErrorCode::None);
+    CHECK(script.CurrentProgram()->ModuleCount() == 1);
+    CHECK(script.Session().ModuleCount() == 1);
+    CHECK(script.ProgramGenerationCount() == 1);
+}
+
+// 스크립트가 없는 게임도 외부 프로그램을 받고, 마지막 모듈까지 뺄 수 있다. 게임 쪽 reload를 막는
+// 문은 새 게임 프로그램을 보고 거부한다.
+TEST(ScriptGame_ExternalProgramWithoutGameModules) {
+    Logs logs;
+    ProgramFolder folder("external-empty");
+    ProgramFolder outside("external-only");
+    REQUIRE(folder.WriteList("{\"format\": 1, \"modules\": []}\n"));
+    REQUIRE(outside.WritePairPart(FirstProgram, ExtraProgram, 0));
+    GameHarness harness(folder.listPath.View());
+    REQUIRE(harness.configured);
+    harness.game.defaultMap.populate = nullptr;
+    REQUIRE(harness.Start());
+    ScriptGameSubsystem& script = harness.Script();
+    ScriptProgramHost& host = script.ProgramHost();
+    StringBuilder<256> reason(harness.allocator);
+    auto loaded =
+        ScriptProgram::Load(platform::PhysicalFileSystem(), outside.listPath.View(), reason);
+    REQUIRE(loaded);
+    const ScriptProgram* const externals[] = {loaded.Value().Get()};
+    REQUIRE(host.RequestExternal(externals, reason));
+    REQUIRE(harness.Frames(2));
+    CHECK(script.Session().ModuleCount() == 1);
+    // 같은 경로의 모듈을 두 번 넣지 못하고 앞 상태가 남는다.
+    const ScriptProgram* const twice[] = {loaded.Value().Get(), loaded.Value().Get()};
+    CHECK(host.RequestExternal(twice, reason).Error() == ErrorCode::AlreadyExists);
+    CHECK(!script.Session().ReloadPending());
+
+    struct Gate {
+        static Result<void> Refuse(void* context, const ScriptProgram& next,
+                                   StringBuilderBase& reason) noexcept {
+            *static_cast<usize*>(context) = next.ModuleCount();
+            reason.Append("test gate");
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+    };
+    usize asked = 0;
+    host.SetGameReloadGate(&Gate::Refuse, &asked);
+    REQUIRE(folder.WritePairPart(FirstProgram, ExtraProgram, 1));
+    CHECK(script.ReloadProgram().Error() == ErrorCode::Unsupported);
+    CHECK(asked == 1);
+    CHECK(!script.Session().ReloadPending());
+    host.SetGameReloadGate(nullptr, nullptr);
+
+    REQUIRE(host.RequestExternal(Span<const ScriptProgram* const>(), reason));
+    REQUIRE(harness.Frames(2));
+    CHECK(script.Session().LastReload().error == ErrorCode::None);
+    CHECK(script.Session().ModuleCount() == 0);
 }
 
 // host는 뺀 프로그램도 연다(쿠킹 — 실행하지 않는다). 뺀 코드가 다른 목록으로 reload하지 않는다.

@@ -867,11 +867,12 @@ internal sealed class FunctionModel
 
     // 실행 schema의 FunctionFlags 비트다(Static 1, Const 2, Pure 4, EditorOnly 8, ReturnsResult 16, Notify 32 — ChangeNotification CN-D1,
     // Sparks 노출 ScriptCallable 64·ScriptGetter 128·ScriptSetter 256 — ScriptRuntime 10장 g-D1, ScriptOverridable 512·ScriptAbstract 1024 —
-    // ScriptRuntime 40장 a-D2, Cheat 2048·Authority 4096 — CVarSystem 24.2절).
+    // ScriptRuntime 40장 a-D2, Cheat 2048·Authority 4096 — CVarSystem 24.2절, ScriptIo 8192 — SparksRelease 7.3절).
     public uint Flags => (IsStatic ? 1u : 0u) | (IsConst ? 2u : 0u) | (Spec.Pure ? 4u : 0u) | (Spec.EditorOnly ? 8u : 0u) |
         (ReturnsResult ? 16u : 0u) | (Spec.Notify ? 32u : 0u) | (Spec.ScriptCallable ? 64u : 0u) |
         (Spec.ScriptGetter.Length != 0 ? 128u : 0u) | (Spec.ScriptSetter.Length != 0 ? 256u : 0u) |
-        (Spec.ScriptOverridable ? 512u : 0u) | (ScriptAbstract ? 1024u : 0u) | (Spec.Cheat ? 2048u : 0u) | (Spec.Authority ? 4096u : 0u);
+        (Spec.ScriptOverridable ? 512u : 0u) | (ScriptAbstract ? 1024u : 0u) | (Spec.Cheat ? 2048u : 0u) | (Spec.Authority ? 4096u : 0u) |
+        (Spec.HasIoEffect ? 8192u : 0u);
 }
 
 // 리플렉션 클래스가 선언한 마커 없는 멤버 함수 하나다(이름·자리·`override`·`final` — ScriptRuntime 40장 a-D1 RMC2716·2717). 이 모듈 클래스만 채운다.

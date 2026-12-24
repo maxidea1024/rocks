@@ -1062,7 +1062,14 @@ VmFaultKind FakeHost::CallNative(VmHostCall& call) noexcept {
             return VmFaultKind::ContractViolation;
         }
 
-        const uint64 request = StartLoadAll(call.Buffers()[0]);
+        // 원소는 Scalar 2 slot이다. VM은 버퍼의 모양을 보지 않으므로 host가 본다.
+        const VmBuffer* const list = call.Buffers()[0];
+        if (list != nullptr && list->count != 0 &&
+            (list->kind != VmBufferKind::Array || list->valueBank != 0 || list->valueSlots != 2)) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        const uint64 request = StartLoadAll(list);
         if (request == 0) {
             call.Fail(ErrorCode::OutOfMemory);
             return VmFaultKind::None;

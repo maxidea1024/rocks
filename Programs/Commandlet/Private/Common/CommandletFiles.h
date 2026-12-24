@@ -38,4 +38,9 @@ bool WriteCommandFileAndClose(CommandletOutput& output, StringView command, Stri
 Result<int32> WriteNewCommandFile(CommandletOutput& output, StringView command, StringView path,
                                   Span<const uint8> bytes) noexcept;
 
+// bytes를 같은 폴더의 임시 파일에 다 쓰고 저장 매체까지 내보낸 뒤 path로 바꾼다(있던 파일은 한
+// 번에 바뀐다). 실패하면 임시 파일을 지우고 있던 파일은 그대로다. 성공은 0이다.
+Result<int32> ReplaceCommandFile(CommandletOutput& output, StringView command, StringView path,
+                                 Span<const uint8> bytes) noexcept;
+
 } // namespace rocks::commandlet_host

@@ -124,7 +124,7 @@ internal static class SparksCommand
         return await SparksCompileRunner.RunAsync(new(project, output, sdk, SparksCompileRunner.SdkTool(sdk),
             SparksCompileRunner.SdkSchemaFolder(sdk, configuration, variant), EditorSave: true, SparksCompileRunner.IssuesIds(configuration),
             SparksCompileRunner.KeepsLocals(configuration), json,
-            retireIds), cancellationToken);
+            retireIds, Declarations: SparksCompileRunner.KeepsDeclarations(output, configuration)), cancellationToken);
     }
 
     private static ProjectDescriptor ReadDescriptor(string project)

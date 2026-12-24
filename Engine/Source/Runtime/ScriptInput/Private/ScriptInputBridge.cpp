@@ -441,15 +441,16 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
         return registered;
     }
 
-    const ScriptLanguageFunction value{ActionValueName, &bridge, &BindActionValue,
-                                       &CallActionValue};
+    const ScriptLanguageFunction value{ActionValueName, &bridge, &BindActionValue, &CallActionValue,
+                                       ScriptAccess::World};
     if (auto registered = runtime.RegisterLanguageFunction(value); !registered) {
         reason.AppendFormat("the host function '{}' could not be registered ({})", ActionValueName,
                             ErrorCodeName(registered.Error()));
         return registered;
     }
 
-    const ScriptLanguageFunction find{ActionFindName, &bridge, &BindActionFind, &CallActionFind};
+    const ScriptLanguageFunction find{ActionFindName, &bridge, &BindActionFind, &CallActionFind,
+                                      ScriptAccess::World};
     if (auto registered = runtime.RegisterLanguageFunction(find); !registered) {
         reason.AppendFormat("the host function '{}' could not be registered ({})", ActionFindName,
                             ErrorCodeName(registered.Error()));
@@ -457,9 +458,12 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
     }
 
     for (const InputPhaseEvent& phase : InputPhaseEvents) {
-        const ScriptLanguageEvent event{phase.name, &bridge, &BindPhaseEvent,
+        const ScriptLanguageEvent event{phase.name,
+                                        &bridge,
+                                        &BindPhaseEvent,
                                         &ScriptInputBridge::ConnectPhase,
-                                        &ScriptInputBridge::DisconnectPhase};
+                                        &ScriptInputBridge::DisconnectPhase,
+                                        ScriptAccess::World};
         if (auto registered = runtime.RegisterLanguageEvent(event); !registered) {
             reason.AppendFormat("the language event '{}' could not be registered ({})", phase.name,
                                 ErrorCodeName(registered.Error()));
@@ -486,6 +490,7 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
     start.context = &bridge;
     start.bind = &ScriptInputBridge::BindStartContext;
     start.call = &ScriptInputBridge::CallStartContext;
+    start.access = ScriptAccess::World;
     if (auto defined = runtime.DefineHostFunction(start); !defined) {
         reason.AppendFormat("the host function '{}' could not be defined ({})", StartContextName,
                             ErrorCodeName(defined.Error()));

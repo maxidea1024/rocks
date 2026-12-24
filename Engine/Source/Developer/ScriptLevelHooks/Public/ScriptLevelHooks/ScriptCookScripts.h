@@ -1,11 +1,16 @@
 #pragma once
 
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 #include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
+#include <ScriptGame/ScriptAssetUses.h>
 #include <ScriptLevelHooks/ScriptClassKeys.h>
 #include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
 
@@ -15,6 +20,7 @@ namespace rocks {
 
 class AssetIndex;
 class ObjectRegistry;
+class ScriptProgram;
 class TypeRegistry;
 
 namespace config {
@@ -66,6 +72,24 @@ public:
                        TypeRegistry& types, config::ConfigContext* settings,
                        AssetTypeHookTable& hooks) noexcept;
 
+    // 쿠킹 결과에 실을 프로그램들(뺀 코드마다 하나 — ScriptCookPrograms)이 쓰는 에셋을 모은다.
+    // 성공한 Start 뒤 한 번 부른다. 레벨의 상주 에셋은 모든 프로그램을 합친 것이고(서버만 쓰는
+    // 에셋도 서버 레벨에 있어야 한다), ProgramAssets는 모든 에셋 리터럴이다. programs는 이 객체보다
+    // 오래 산다. 오류(명령 실패 — reason에 영어 한 줄): 리터럴의 경로가 색인에 없음 NotFound(모듈과
+    // 경로를 적는다), Start 전이거나 두 번째 WrongContext. 할당 실패(reason 없음).
+    //
+    // 사용 예:
+    //   const ScriptProgram* const shipped[] = {&programs.Program(0)};
+    //   if (auto added = scripts.AddPrograms(shipped, reason); !added) { return added; }
+    //   request.scriptProgramAssets = scripts.ProgramAssets();
+    Result<void> AddPrograms(Span<const ScriptProgram* const> programs,
+                             StringBuilderBase& reason) noexcept;
+
+    // AddPrograms가 모은 에셋(Guid 순, 중복 없음)이다. 이 객체가 소유한다.
+    Span<const AssetId> ProgramAssets() const noexcept {
+        return programAssets_.View();
+    }
+
     // 클래스 키 공급이다(프로그램이 열리지 않았으면 null).
     const LevelScriptClassKeySource* KeySource() const noexcept;
 
@@ -103,6 +127,9 @@ private:
     UniquePtr<ScriptWorldRegistryBinder> binder_;
     AssetTypeHookRegistration token_;
     UniquePtr<ScriptClassKeys> keys_;
+    // 실을 프로그램마다의 쓰임이다(keys_가 가리킨다).
+    Array<UniquePtr<ScriptAssetUses>> programUses_;
+    Array<AssetId> programAssets_;
 };
 
 } // namespace rocks

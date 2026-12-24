@@ -23,6 +23,10 @@ namespace rocks::sparks {
 class VmExecution;
 enum class VmFaultKind : uint8;
 
+// 링크가 host에 묶는 언어 함수인지다(`Time.Delta`·`Saves.Save` 등, 타입 인자는 떼고 본다). 거짓이면
+// VM이 스스로 맡거나 모르는 이름이다.
+ROCKS_SPARKSVM_API bool IsHostLanguageFunction(StringView name) noexcept;
+
 // host 묶기 요청 하나다(참조 테이블 항목 하나 — 6.1절).
 struct VmBindRequest {
     BytecodeRefKind kind = BytecodeRefKind::NativeFunction;

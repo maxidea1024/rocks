@@ -291,6 +291,8 @@ private:
     uint32 placeholders_[PlaceholderCount] = {NoSymbol, NoSymbol, NoSymbol, NoSymbol, NoSymbol};
     uint32 timeType_ = NoSymbol;
     uint32 firstContextSymbol_ = NoSymbol; // ContextNames 순서로 이어진다
+    // 타입 검사부터의 단계인지다(TypeChecker::Run이 세운다 — Report).
+    bool checkingTypes_ = false;
     ErrorCode error_ = ErrorCode::None;
 };
 

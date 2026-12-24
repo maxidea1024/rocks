@@ -487,24 +487,26 @@ Result<void> ScriptCVarSupport::Install(ScriptRuntime& runtime) noexcept {
         return registered;
     }
 
-    const ScriptLanguageFunction value{CVarValueName, this, &BindCVarValue, &CallCVarValue};
+    const ScriptLanguageFunction value{CVarValueName, this, &BindCVarValue, &CallCVarValue,
+                                       ScriptAccess::World};
     if (auto registered = runtime.RegisterLanguageFunction(value); !registered) {
         return registered;
     }
 
-    const ScriptLanguageFunction find{CVarFindName, this, &BindCVarFind, &CallCVarFind};
+    const ScriptLanguageFunction find{CVarFindName, this, &BindCVarFind, &CallCVarFind,
+                                      ScriptAccess::World};
     if (auto registered = runtime.RegisterLanguageFunction(find); !registered) {
         return registered;
     }
 
-    const ScriptLanguageFunction settings{SettingsGetName, this, &BindSettingsGet,
-                                          &CallSettingsGet};
+    const ScriptLanguageFunction settings{SettingsGetName, this, &BindSettingsGet, &CallSettingsGet,
+                                          ScriptAccess::Configuration};
     if (auto registered = runtime.RegisterLanguageFunction(settings); !registered) {
         return registered;
     }
 
-    const ScriptLanguageEvent changed{CVarChangedName, this, &BindCVarChanged, &Connect,
-                                      &Disconnect};
+    const ScriptLanguageEvent changed{CVarChangedName, this,        &BindCVarChanged,
+                                      &Connect,        &Disconnect, ScriptAccess::World};
     if (auto registered = runtime.RegisterLanguageEvent(changed); !registered) {
         return registered;
     }

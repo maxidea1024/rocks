@@ -202,6 +202,10 @@ public:
         return extensionCount_;
     }
 
+    // 모듈 상태를 답하는 쪽을 둔다(ScriptModuleStanding — 기본은 없음). 지금 runtime과 앞으로 만들
+    // runtime이 모두 쓴다.
+    void SetModuleStandingSource(const ScriptModuleStandingSource& source) noexcept;
+
     // world의 Registry로 runtime을 만들고 목록의 모듈을 등록한 뒤 Start 완료 관찰자를
     // World::CompleteExternalStart에 잇는다(World 서비스 Initialize가 부른다). 실패하면 만든 것을
     // 되돌린다. 레벨 편집 World(WorldKind::Editor)면 runtime을 편집 모드로, 아니면 일반 모드로
@@ -326,10 +330,12 @@ public:
     // 산다)로 reload를 요청한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D6·32.26절
     // b6-D6). 요청은 한 칸이고
     // 앞 요청을 덮는다. 묶인 World가 있으면 ScriptWorldSubsystem의 프레임 끝 단계가, 없으면 다음
-    // BindWorld가 묶기 전에 ApplyPendingReload로 적용한다(그 프레임의 Tick은 옛 본문, 다음
-    // 프레임부터 새 본문). 결과는 LastReload와 reload 관찰자로 알린다.
+    // BindWorld가 ApplyPendingReload로 적용한다(첫 묶기는 목록을 바꾼 뒤에 묶고, runtime이 남은
+    // 묶기는 묶은 뒤에 적용한다 — 거부된 reload가 World를 막지 않는다 — 그 프레임의 Tick은 옛 본문,
+    // 다음 프레임부터 새 본문). 결과는 LastReload와 reload 관찰자로 알린다.
     //   (void)session.RequestReload(program, sparks::VmReloadExecutions::Cancel);
-    // 실패: 빈 목록·null 모듈 InvalidArgument, 할당 실패 OutOfMemory(앞 요청은 그대로).
+    // 빈 목록은 모든 모듈을 지운다(마지막 외부 모듈 내리기 — Docs/Design/SparksRelease.ko.md
+    // 7.4절). 실패: null 모듈 InvalidArgument, 할당 실패 OutOfMemory(앞 요청은 그대로).
     Result<void> RequestReload(Span<const sparks::BytecodeModule* const> modules,
                                sparks::VmReloadExecutions executions) noexcept;
 
@@ -465,6 +471,8 @@ private:
     // 묶기가 끝났다고 확장에 알린다.
     void NotifyBound(World& world) noexcept;
 
+    // 모듈 상태를 답하는 쪽이다(만드는 runtime마다 넘긴다).
+    ScriptModuleStandingSource standing_{};
     // 바깥 진입 끝의 일이다(SetEntryEndWork — so-D5).
     EntryEndWork entryEndWork_ = nullptr;
     void* entryEndContext_ = nullptr;

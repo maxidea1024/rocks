@@ -41,6 +41,10 @@ Result<void> ScanSoftValues(Allocator& allocator, uint32 wireType, Span<const ui
     return Result<void>::Success();
 }
 
+Result<void> PushOverrideGuid(const Guid& value, void* user) noexcept {
+    return static_cast<Array<Guid>*>(user)->TryPushBack(value);
+}
+
 // (asset Guid high·low, 경로 byte) 순서다.
 int CompareSoftValues(const SoftObjectRef<>& left, const SoftObjectRef<>& right) noexcept {
     if (left.asset.value.high != right.asset.value.high) {
@@ -178,6 +182,48 @@ Result<void> CollectPrefabOverrideSoftValues(Allocator& allocator, const PrefabO
     }
 
     out = Move(merged);
+    return Result<void>::Success();
+}
+
+Result<void> CollectPrefabOverrideGuids(Allocator& allocator, const PrefabOverrideSet& set,
+                                        Array<Guid>& out) noexcept {
+    auto scan = [&](uint32 wireType, Span<const uint8> payload) noexcept -> Result<void> {
+        auto scanned = ScanWireGuids(allocator, wireType, payload, &PushOverrideGuid, &out);
+        return scanned ? Result<void>::Success() : Result<void>::Failure(scanned.Error());
+    };
+    for (const PrefabValueOverride& value : set.values) {
+        if (auto scanned = scan(value.wireType, value.payload.View()); !scanned) {
+            return scanned;
+        }
+    }
+
+    for (const PrefabKeyOverride& key : set.keys) {
+        // ClassRef 종류 key의 PathKey 정규형 byte는 그 wire payload와 같다(Object/PathKey.h).
+        if (key.keyKind == static_cast<uint32>(ValueKind::ClassReference)) {
+            if (auto scanned = scan(static_cast<uint32>(WireType::Guid), key.key.View());
+                !scanned) {
+                return scanned;
+            }
+        }
+
+        if (key.valueWireType != 0) {
+            if (auto scanned = scan(key.valueWireType, key.value.View()); !scanned) {
+                return scanned;
+            }
+        }
+    }
+
+    for (const PrefabAddedNode& node : set.added) {
+        if (node.record.IsEmpty()) {
+            continue;
+        }
+
+        if (auto scanned = scan(static_cast<uint32>(WireType::Record), node.record.View());
+            !scanned) {
+            return scanned;
+        }
+    }
+
     return Result<void>::Success();
 }
 

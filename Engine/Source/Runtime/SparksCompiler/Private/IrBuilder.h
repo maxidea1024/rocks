@@ -42,7 +42,8 @@ private:
     // Sparks struct 기본값 함수 `<Struct>.$default`(ScriptRuntime 12절 EI2f8e3b — `S()`와 같은
     // 내림).
     bool BuildStructDefault() noexcept;
-    // 디버거 식 `$probe`(SparksDebugger 6.3절): `this`와 식이 읽는 지역 변수를 받아 식의 값을 돌려준다.
+    // 디버거 식 `$probe`(SparksDebugger 6.3절): `this`와 식이 읽는 지역 변수를 받아 식의 값을
+    // 돌려준다.
     bool BuildProbe() noexcept;
     void Fail(ErrorCode error) noexcept;
 
@@ -170,6 +171,8 @@ private:
     void LowerSwitch(uint32 node) noexcept;
     // `return [값]`. node가 NoNode면 본문 끝의 암묵 반환이다.
     void LowerReturn(uint32 valueNode, uint32 node) noexcept;
+    // 실행 중에 보낸 문장의 마지막 식이다(TypeChecker::IsSnippetResult). 그 값을 돌려준다.
+    void LowerSnippetResult(uint32 node) noexcept;
     void LowerEmit(uint32 node) noexcept;
     void LowerJump(bool isBreak, uint32 node) noexcept;
     // 유지 자원 지역 중 held_[mark..)를 선언 역순으로 해제한다(블록·반복을 떠나는 경로).

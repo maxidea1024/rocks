@@ -2,6 +2,7 @@
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Time/DateTime.h>
 #include <Core/Text/Json.h>
+#include <SparksCompiler/ScriptDeclarations.h>
 #include <SparksVm/Bytecode.h>
 #include <SparksVm/BytecodeFile.h>
 #include "SparksToolsTestSupport.h"
@@ -223,6 +224,54 @@ void ProgramCheckList(Allocator& allocator, TempFolder& temp, StringView program
     }
 }
 
+// 목록 폴더(`Out/`)의 목록이 가리키는 선언 묶음을 읽고 목록 기준 경로를 file에 준다. 프로그램의
+// 정체는 목록 순서로 읽은 모듈에서 구한다(게임과 같다).
+bool ProgramReadDeclarations(Allocator& allocator, TempFolder& temp, StringView program,
+                             String& file, ScriptDeclarations& out) noexcept {
+    String text(allocator);
+    JsonDocument document(allocator);
+    if (!ProgramReadText(allocator, program, text) || !document.Parse(text.View()).Succeeded()) {
+        return false;
+    }
+
+    const JsonValue entry = document.Root().Find("declarations");
+    const JsonValue modules = document.Root().Find("modules");
+    Array<BytecodeModule> loaded(allocator);
+    Array<const BytecodeModule*> pointers(allocator);
+    Array<uint8> bytes(allocator);
+    if (!entry.IsObject() || !loaded.TryReserve(modules.Size())) {
+        return false;
+    }
+
+    for (usize at = 0; at < modules.Size(); ++at) {
+        const String path = ProgramOutPath(allocator, temp, ProgramListInOut,
+                                           modules.At(at).Find("file").GetString());
+        BytecodeRejection rejection;
+        BytecodeModule module(allocator);
+        if (!ProgramReadBytes(path.View(), bytes) ||
+            !ReadBytecodeFile(bytes.View(), module, rejection) ||
+            !loaded.TryPushBack(rocks::Move(module)) || !pointers.TryPushBack(&loaded[at])) {
+            return false;
+        }
+    }
+
+    const StringView name = entry.Find("file").GetString();
+    const String path = ProgramOutPath(allocator, temp, ProgramListInOut, name);
+    String hex(allocator);
+    StringBuilder<128> expected(allocator);
+    if (!file.TryAssign(name) || !ProgramReadBytes(path.View(), bytes)) {
+        return false;
+    }
+
+    ProgramHex(ContentHasher::Hash(bytes.View()), hex);
+    CHECK(entry.Find("fileHash").GetString() == hex.View());
+    expected.AppendFormat("Declarations.{}.sparkdecl",
+                          StringView(hex.Data(), ProgramNameHashDigits));
+    CHECK(name == expected.View());
+    StringBuilder<256> reason(allocator);
+    return out.Read(bytes.View(), HashScriptProgram(pointers.View()), reason).IsOk();
+}
+
 int32 ProgramRun(Allocator& allocator, Span<const StringView> arguments,
                  BufferOutput& output) noexcept {
     return RunCommand(allocator, platform::PhysicalFileSystem(), arguments, output);
@@ -392,7 +441,7 @@ TEST(SparksTools_BuildWritesProgramList) {
             CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
             CHECK(output.output.View() ==
                   "0 errors in 5 modules\nwrote 0 of 5 modules\nprogram unchanged\n"
-                  "removed 2 modules that are not in the program\n");
+                  "removed 2 files that are not in the program\n");
             CHECK(!ProgramExists(temp.PathOf("Out/Game/Old.sparkc").View()));
             CHECK(!ProgramExists(temp.PathOf("Out/Gone/Deep/Older.sparkc").View()));
             CHECK(ProgramExists(temp.PathOf("Out/Game/Notes.txt").View()));
@@ -422,7 +471,7 @@ TEST(SparksTools_BuildWritesProgramList) {
             CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
             CHECK(output.output.View() ==
                   "0 errors in 5 modules\nwrote 1 of 5 modules\nprogram changed\n"
-                  "removed 1 modules that are not in the program\n");
+                  "removed 1 files that are not in the program\n");
             CHECK(!ProgramExists(zedFirst.View()));
             CHECK(ProgramExists(zedSecond.View()));
         }
@@ -470,7 +519,7 @@ TEST(SparksTools_BuildWritesProgramList) {
             CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
             CHECK(output.output.View() ==
                   "0 errors in 4 modules\nwrote 0 of 4 modules\nprogram changed\n"
-                  "removed 1 modules that are not in the program\n");
+                  "removed 1 files that are not in the program\n");
             CHECK(!ProgramExists(zedSecond.View()));
             CHECK(ProgramExists(zedThird.View()));
         }
@@ -524,7 +573,7 @@ TEST(SparksTools_BuildRenamesModuleOnImportedConst) {
             CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
             CHECK(output.output.View() ==
                   "0 errors in 2 modules\nwrote 2 of 2 modules\nprogram changed\n"
-                  "removed 2 modules that are not in the program\n");
+                  "removed 2 files that are not in the program\n");
             CHECK(!ProgramExists(useFirst.View()));
             CHECK(ProgramExists(useSecond.View()));
         }
@@ -564,7 +613,7 @@ TEST(SparksTools_BuildPreviousProgramUnreadable) {
             CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
             CHECK(output.error.View().EndsWith(": cannot read the previous program\n"));
             CHECK(output.output.View().EndsWith(
-                "program changed\nremoved 2 modules that are not in the program\n"));
+                "program changed\nremoved 2 files that are not in the program\n"));
             CHECK(!ProgramExists(useBefore.View()));
             const String useAfter = ProgramUseFile(allocator, temp, program.View());
             CHECK(ProgramExists(useAfter.View()));
@@ -609,7 +658,7 @@ TEST(SparksTools_BuildEmptyProgram) {
             CHECK(ProgramRun(allocator, empty, output) == ExitSuccess);
             CHECK(output.output.View() ==
                   "0 errors in 0 modules\nwrote 0 of 0 modules\nprogram unchanged\n"
-                  "removed 2 modules that are not in the program\n");
+                  "removed 2 files that are not in the program\n");
             CHECK(!ProgramExists(use.View()));
             CHECK(!ProgramFolderExists(temp.PathOf("Out/Game").View()));
             CHECK(!ProgramFolderExists(temp.PathOf("Out/Lib").View()));
@@ -783,6 +832,163 @@ TEST(SparksTools_BuildKeepLocalsWhileIssuingIds) {
             CHECK(ProgramRun(allocator, plain, output) == ExitSuccess);
             CHECK(output.output.View() == "0 errors in 1 modules\nwrote 1 of 1 modules\n");
         }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// `--declarations`는 컴파일의 입력을 본문 없이 담은 묶음을 쓰고 목록에 적는다. 빌드한 기계의 폴더는
+// 싣지 않는다. 본문만 고치면 묶음은 그대로다. 앞 세대 묶음은 한 세대 더 남는다.
+TEST(SparksTools_BuildDeclarations) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        const String program = temp.PathOf("Out/Program.sparkprogram.json");
+        const StringView with[] = {"build",        "--out",          out.View(),   "--program",
+                                   program.View(), "--declarations", source.View()};
+        const StringView without[] = {"build",     "--out",        out.View(),
+                                      "--program", program.View(), source.View()};
+        String first(allocator);
+        String second(allocator);
+        String third(allocator);
+        String unused(allocator);
+        {
+            BufferOutput output(allocator);
+            REQUIRE(ProgramRun(allocator, with, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 5 modules\nwrote 5 of 5 modules\nprogram changed\n");
+            ScriptDeclarations read(allocator);
+            REQUIRE(ProgramReadDeclarations(allocator, temp, program.View(), first, read));
+            CHECK(read.PackageCount() == 2);
+            REQUIRE(read.Files().Size() == 7);
+            uint32 manifests = 0;
+            uint32 alone = 0;
+            for (const DeclarationFile& file : read.Files()) {
+                manifests += file.path.View() == "Game/SparksPackage.json5" ||
+                                     file.path.View() == "Lib/SparksPackage.json5"
+                                 ? 1
+                                 : 0;
+                alone +=
+                    file.path.View() == "Zed.spark" && file.text.View() == "fn Alone(): int { }"
+                        ? 1
+                        : 0;
+                CHECK(!file.path.View().Contains(source.View()));
+            }
+
+            CHECK(manifests == 2 && alone == 1);
+        }
+
+        // 같은 입력이면 아무것도 쓰지 않는다.
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, with, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 5 modules\nwrote 0 of 5 modules\nprogram unchanged\n");
+        }
+
+        // 본문만 고치면 선언도, 묶음 파일도 그대로다.
+        REQUIRE(temp.Write("Src/Game/Zed.spark", ProgramZedSecond));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, with, output) == ExitSuccess);
+            ScriptDeclarations read(allocator);
+            REQUIRE(ProgramReadDeclarations(allocator, temp, program.View(), second, read));
+            CHECK(second.View() == first.View());
+        }
+
+        // 선언을 고치면 새 묶음이고, 앞 묶음은 이번까지 남는다.
+        REQUIRE(temp.Write("Src/Game/Zed.spark", "fn Alone(): string {\n    return \"\";\n}\n"));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, with, output) == ExitSuccess);
+            ScriptDeclarations read(allocator);
+            REQUIRE(ProgramReadDeclarations(allocator, temp, program.View(), third, read));
+            CHECK(third.View() != first.View());
+            CHECK(ProgramExists(
+                ProgramOutPath(allocator, temp, ProgramListInOut, first.View()).View()));
+        }
+
+        // 옵션이 없으면 목록에 칸이 없다. 첫 묶음은 지워지고 바로 앞 묶음은 남았다가, 다음에
+        // 지워진다.
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, without, output) == ExitSuccess);
+            ScriptDeclarations read(allocator);
+            CHECK(!ProgramReadDeclarations(allocator, temp, program.View(), unused, read));
+            CHECK(!ProgramExists(
+                ProgramOutPath(allocator, temp, ProgramListInOut, first.View()).View()));
+            CHECK(ProgramExists(
+                ProgramOutPath(allocator, temp, ProgramListInOut, third.View()).View()));
+        }
+
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, without, output) == ExitSuccess);
+            CHECK(!ProgramExists(
+                ProgramOutPath(allocator, temp, ProgramListInOut, third.View()).View()));
+        }
+
+        // `--program` 없이, 다른 명령에, 두 번은 쓸 수 없다.
+        const StringView alone[] = {"build", "--out", out.View(), "--declarations", source.View()};
+        const StringView checking[] = {"check", "--declarations", source.View()};
+        const StringView twice[] = {"build",          "--out",        out.View(),
+                                    "--program",      program.View(), "--declarations",
+                                    "--declarations", source.View()};
+        BufferOutput refusal(allocator);
+        CHECK(ProgramRun(allocator, alone, refusal) == ExitUsage);
+        CHECK(refusal.error.View().Contains("'--declarations' needs --program <file>"));
+        CHECK(ProgramRun(allocator, checking, refusal) == ExitUsage);
+        CHECK(ProgramRun(allocator, twice, refusal) == ExitUsage);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 발급하며 쓴 묶음에는 발급한 뒤의 ID manifest가 든다: 다음 build의 묶음과 같다.
+TEST(SparksTools_BuildDeclarationsWhileIssuingIds) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(temp.Write("Schema/Engine.sparkbind.json",
+                           R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": "5a7e0000000000000000000000000002", "kind": "object", "fields": [ { "name": "Owner", "id": "5a7e0000000000000000000000000201", "type": "Actor" } ] },
+{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true }
+] })"));
+        REQUIRE(temp.Write("Pkg/SparksPackage.json5",
+                           "{ name: \"Game\", sparks: 1, profile: \"full\" }\n"));
+        REQUIRE(temp.Write("Pkg/Door.spark",
+                           "class Door : ScriptableComponent {\n    @save var Open = false;\n}\n"));
+        const String schema = temp.PathOf("Schema");
+        const String folder = temp.PathOf("Pkg");
+        const String out = temp.PathOf("Out");
+        const String program = temp.PathOf("Out/Program.sparkprogram.json");
+        const StringView issuing[] = {"build",       "--schema",   schema.View(),  "--out",
+                                      out.View(),    "--program",  program.View(), "--declarations",
+                                      "--issue-ids", folder.View()};
+        const StringView plain[] = {"build",        "--schema",       schema.View(),
+                                    "--out",        out.View(),       "--program",
+                                    program.View(), "--declarations", folder.View()};
+        BufferOutput output(allocator);
+        REQUIRE(ProgramRun(allocator, issuing, output) == ExitSuccess);
+        String file(allocator);
+        String manifest(allocator);
+        ScriptDeclarations read(allocator);
+        REQUIRE(ProgramReadDeclarations(allocator, temp, program.View(), file, read));
+        REQUIRE(ProgramReadText(allocator, temp.PathOf("Pkg/Game.rocksids.json").View(), manifest));
+        REQUIRE(read.Files().Size() == 4);
+        CHECK(read.Files()[0].kind == DeclarationKind::Schema);
+        CHECK(read.Files()[0].path.View() == "Engine.sparkbind.json");
+        CHECK(read.Files()[2].kind == DeclarationKind::Ids);
+        CHECK(read.Files()[2].path.View() == "Game/Game.rocksids.json");
+        CHECK(read.Files()[2].text.View() == manifest.View());
+        BufferOutput again(allocator);
+        CHECK(ProgramRun(allocator, plain, again) == ExitSuccess);
+        CHECK(again.output.View() ==
+              "0 errors in 1 modules\nwrote 0 of 1 modules\nprogram unchanged\n");
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

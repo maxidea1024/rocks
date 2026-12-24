@@ -23,6 +23,11 @@ bool VmExecution::HostCallsBlocked() const noexcept {
     return session_ != nullptr && session_->capturing_;
 }
 
+bool VmExecution::FillsInitialValues() const noexcept {
+    return HostCallsBlocked() ||
+           (session_ != nullptr && nestedDepth_ == 0 && session_->staging_.module != nullptr);
+}
+
 bool VmExecution::Alive(uint64 handle) noexcept {
     // 0이 아니고 host가 보인다고 답한 handle만 있음이다(SL 4.1절 — 파괴된 객체는 null, 4.3절 —
     // 파괴 적용 뒤 null, 정리 hook의 같은 수명 묶음만 예외 — ScriptRuntime 12장 15절 b2-D7). 캡처의
@@ -152,8 +157,8 @@ VmFaultKind VmExecution::EmitEvent(uint32 word, const Banks& banks, ErrorCode& e
         return VmFaultKind::ContractViolation;
     }
 
-    // 초기값 캡처 중에는 발행하지 않는다(ScriptRuntime 9절).
-    if (HostCallsBlocked()) {
+    // 초기값을 만드는 동안에는 발행하지 않는다(ScriptRuntime 9절).
+    if (FillsInitialValues()) {
         return VmFaultKind::ContractViolation;
     }
 

@@ -122,6 +122,12 @@ public:
     ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
                            const PackageDependencyEntry& dependency) const noexcept override;
 
+    // 본문 형(Level.BodyType 태그)의 Sparks 클래스가 함수에서 쓰는 하드 에셋이다(공급이 없으면
+    // 없다 — Docs/Design/SparksRelease.ko.md 4.1절). 쿠킹은 본문·셀마다 자기 클래스의 것만
+    // 상주 의존에 넣는다.
+    Result<void> AppendCookDependencies(const AssetIndexEntry& entry,
+                                        Array<AssetId>& out) const noexcept override;
+
     // elementType 배치 원소의 쿠커를 건다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B1 —
     // PrefabEditor RegisterPrefabPlacementCooker가 부른다). 쿠커는 처리기보다 오래 산다. 오류: 0
     // 타입 InvalidArgument, 이미 건 타입 AlreadyExists, 할당 실패.
@@ -140,7 +146,8 @@ public:
 
     // 레벨 cookKey의 Sparks 클래스 입력 공급을 건다(쿠킹 commandlet의 Sparks 쪽이 건다, null이면
     // 뗀다 — Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8a). 공급은 처리기보다 오래 산다.
-    // 공급이 없거나 본문에 Sparks 클래스가 없으면 cookKey는 공급이 없을 때와 같다.
+    // 공급이 없거나 본문에 Sparks 클래스가 없으면 cookKey는 공급이 없을 때와 같다. 공급은 클래스가
+    // 쓰는 에셋도 답한다(AppendCookDependencies).
     void SetScriptClassKeySource(const LevelScriptClassKeySource* source) noexcept {
         scriptClassKeys_ = source;
     }

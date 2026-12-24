@@ -128,6 +128,42 @@ internal static class SparksCompileRunnerTests
         // 디버거가 볼 지역 변수를 남기는 구성이다(SparksDebugger 3절).
         Require(SparksCompileRunner.Arguments(output, schemas, true, roots, keepLocals: true).SequenceEqual(
             [.. expected[..9], "--keep-locals", .. expected[9..]]), "a debuggable build keeps local variables");
+        // source eval을 담는 실행 파일의 선언 묶음이다(SparksRelease 8.1절).
+        Require(SparksCompileRunner.Arguments(output, schemas, true, roots, declarations: true).SequenceEqual(
+            [.. expected[..9], "--declarations", .. expected[9..]]), "a build that allows source eval writes the declarations");
+        (ScriptEvalPolicy Policy, NativeConfiguration Configuration, bool Expected)[] table =
+        [
+            (ScriptEvalPolicy.Off, NativeConfiguration.Debug, false), (ScriptEvalPolicy.Off, NativeConfiguration.Development, false),
+            (ScriptEvalPolicy.Off, NativeConfiguration.Release, false), (ScriptEvalPolicy.DevOnly, NativeConfiguration.Debug, true),
+            (ScriptEvalPolicy.DevOnly, NativeConfiguration.Development, true), (ScriptEvalPolicy.DevOnly, NativeConfiguration.Release, false),
+            (ScriptEvalPolicy.On, NativeConfiguration.Debug, true), (ScriptEvalPolicy.On, NativeConfiguration.Development, true),
+            (ScriptEvalPolicy.On, NativeConfiguration.Release, true)
+        ];
+        foreach ((ScriptEvalPolicy policy, NativeConfiguration configuration, bool allowed) in table)
+        {
+            Require(new ScriptPolicies(policy).AllowsEval(configuration) == allowed, $"{policy} in {configuration}");
+        }
+
+        // 편집기 저장은 앞 목록을 따른다. 목록이 없거나 깨졌으면 정책의 기본이다.
+        string saved = Directory.CreateTempSubdirectory("rocks-sparks-list-").FullName;
+        try
+        {
+            Require(SparksCompileRunner.KeepsDeclarations(saved, NativeConfiguration.Development) &&
+                !SparksCompileRunner.KeepsDeclarations(saved, NativeConfiguration.Release), "without a list the default policy decides");
+            string list = SparksCompileRunner.ProgramFile(saved);
+            Directory.CreateDirectory(Path.GetDirectoryName(list)!);
+            File.WriteAllText(list, "{\"format\": 1, \"declarations\": {}, \"modules\": []}");
+            Require(SparksCompileRunner.KeepsDeclarations(saved, NativeConfiguration.Release), "a list with declarations keeps them");
+            File.WriteAllText(list, "{\"format\": 1, \"modules\": []}");
+            Require(!SparksCompileRunner.KeepsDeclarations(saved, NativeConfiguration.Development), "a list without declarations stays without them");
+            File.WriteAllText(list, "{");
+            Require(SparksCompileRunner.KeepsDeclarations(saved, NativeConfiguration.Development), "an unreadable list falls back to the default policy");
+        }
+        finally
+        {
+            Directory.Delete(saved, recursive: true);
+        }
+
         foreach (TargetType kind in (TargetType[])[TargetType.Game, TargetType.Editor, TargetType.Program])
         {
             Require(SparksCompileRunner.StripSide(kind) is null, $"{kind} leaves out nothing");

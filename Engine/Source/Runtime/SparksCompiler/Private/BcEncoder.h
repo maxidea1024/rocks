@@ -3,6 +3,7 @@
 #include <Core/Containers/HashMap.h>
 #include <SparksVm/Bytecode.h>
 
+#include "CompilerVersion.h"
 #include "Ir.h"
 #include "TypeChecker.h"
 
@@ -11,9 +12,6 @@
 // 32비트 명령으로 쓴다. 상수·문자열·참조 표는 모듈 하나에 하나다(중복 제거, 처음 나온 순).
 
 namespace rocks::sparks::detail {
-
-// bytecode 모듈 머리의 compiler version이다(형식·코드 생성이 바뀌면 올린다).
-inline constexpr StringView SparksCompilerVersion = "sparks 0.4.0";
 
 class BytecodeEncoder final {
 public:
@@ -41,8 +39,8 @@ public:
     // struct symbol의 TYPE 항목에 기본값 함수 번호를 싣는다(형식 13 — ScriptRuntime 12절 EI2f8e3b).
     bool SetStructDefault(uint32 symbol, uint32 function) noexcept;
 
-    // type과 그 타입 인자의 Sparks struct·enum을 TYPE 표에 싣는다(디버거 식의 결과 — 값을 펼쳐 볼 때
-    // 쓴다).
+    // type과 그 타입 인자의 Sparks struct·enum을 TYPE 표에 싣는다(디버거 식의 결과 — 값을 펼쳐 볼
+    // 때 쓴다).
     void AddTypes(uint32 type) noexcept;
 
     // 문자열 표에 넣고 번호를 돌려준다(모듈 머리의 이름).
@@ -113,8 +111,8 @@ private:
     uint32 Bx(uint32 index) noexcept;
 
     // ---- 할당 ----
-    // keepLocals면 이름 있는 지역의 생존을 보이는 범위 끝까지 늘린다(SparksDebugger 3절 DB-D6). 자리가
-    // 모자라면 false이고 tooLarge_가 선다.
+    // keepLocals면 이름 있는 지역의 생존을 보이는 범위 끝까지 늘린다(SparksDebugger 3절 DB-D6).
+    // 자리가 모자라면 false이고 tooLarge_가 선다.
     bool Allocate(bool keepLocals) noexcept;
     // 함수 본문 하나를 할당하고 인코딩한다(Encode가 부른다 — keepLocals로 넘치면 Encode가 되돌리고
     // 늘리지 않고 다시 한다).
@@ -184,8 +182,8 @@ private:
     Array<uint32> physFirst_; // 묶음 첫 레지스터 → 실제 레지스터
     Array<uint32> stringOf_;  // 가상 레지스터 → LOADSTR한 문자열 번호(리터럴 생성의 이름)
     Array<uint32> blockAddress_;
-    Array<uint32> addresses_;              // 배치 순서의 명령 → 함수 안 주소(끝에 함수 길이)
-    uint32 statement_ = NoIrStatement;     // 다음 단어가 시작하는 문장의 원문 위치
+    Array<uint32> addresses_;          // 배치 순서의 명령 → 함수 안 주소(끝에 함수 길이)
+    uint32 statement_ = NoIrStatement; // 다음 단어가 시작하는 문장의 원문 위치
     Array<Fixup> fixups_;
     Array<uint32> switchFixups_; // 모듈 switch 표 번호(이 함수의 것)
     uint32 firstWord_ = 0;

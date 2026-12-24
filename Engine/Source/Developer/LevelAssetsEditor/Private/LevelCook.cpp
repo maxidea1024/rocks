@@ -278,6 +278,27 @@ CookDependencyRule LevelCookProcessor::ClassifyCookDependency(
     return CookDependencyRule::Default;
 }
 
+Result<void> LevelCookProcessor::AppendCookDependencies(const AssetIndexEntry& entry,
+                                                        Array<AssetId>& out) const noexcept {
+    if (scriptClassKeys_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 해석하지 못한 태그 값은 여기서 보지 않는다(cookKey가 그 수를 담고 본문 해석이 판정한다).
+    Array<TypeId> bodyTypes(out.GetAllocator());
+    if (auto listed = AppendWorldBodyTagTypes(entry, LevelBodyTypeTagKey, bodyTypes); !listed) {
+        return Result<void>::Failure(listed.Error());
+    }
+
+    for (const TypeId& type : bodyTypes) {
+        if (auto appended = scriptClassKeys_->AppendClassAssets(type, out); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     if (context.allocator == nullptr || context.registry == nullptr || context.entry == nullptr ||
         context.index == nullptr || context.hooks == nullptr || context.dependencies == nullptr ||
@@ -340,6 +361,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
 
         streaming.enabled = level.streaming;
+        streaming.scripts = scriptClassKeys_;
 #if ROCKS_WITH_EDITOR_DATA
         if (level.streaming) {
             if (auto copied = CopyStreamingDescriptors(level.streamingDescriptors.View(),
@@ -433,6 +455,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     // (07-ComponentData.ko.md 7.4절 — 임시 Registry의 실린 노드).
     LevelBodyEncodeResult cooked(allocator);
     Array<Guid> placementEntities(allocator);
+    // 주 본문의 배치가 만들 수 있는 타입이다(Sparks 공급이 있을 때만 모은다).
+    Array<TypeId> placementTypes(allocator);
     // 셀 본문이다(셀 번호 순 — 쿠킹 패키지를 다 쓸 때까지 bulk가 byte를 빌린다).
     Array<level_detail::LevelRecodePart> parts(allocator);
     {
@@ -447,6 +471,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         placements.hooks = context.hooks;
         placements.softValues = &placementSoft;
         placements.entityValues = &placementEntities;
+        placements.classTypes = scriptClassKeys_ != nullptr ? &placementTypes : nullptr;
         level_detail::LevelRecodeComponentData componentData;
         componentData.locate = &level_detail::LocateLevelComponentRows;
         componentData.cook = &level_detail::CookLevelComponentRows;
@@ -496,6 +521,13 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     {
+        // 본문에 들었거나 본문이 고른 Sparks 클래스가 함수에서 쓰는 에셋도 함께 상주한다
+        // (SparksRelease 4.1절·4.1.1절).
+        if (auto added = reader.AddScriptAssets(scriptClassKeys_, placementTypes.View(), cooked);
+            !added) {
+            return added;
+        }
+
         level_detail::LevelCookReferences references(allocator);
         if (auto read = reader.Read(cooked.softUses.View(), references); !read) {
             return read;

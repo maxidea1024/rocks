@@ -1,6 +1,8 @@
 #include <ScriptLevelHooks/ScriptCookScripts.h>
 
+#include <Base/Guid.h>
 #include <Config/ConfigContext.h>
+#include <Core/Algorithms.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -10,7 +12,9 @@
 #include <InputActions/ActionNameDictionary.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <Object/ObjectRegistry.h>
+#include <ScriptGame/ScriptProgram.h>
 #include <SparksDictionaryExport/SparksConfigSources.h>
+#include <SparksVm/Bytecode.h>
 #include <Tags/TagDictionary.h>
 #include "ScriptLevelHooksLog.h"
 
@@ -28,7 +32,8 @@ constexpr usize CookReasonBytes = 256;
 
 } // namespace
 
-ScriptCookScripts::ScriptCookScripts(Allocator& allocator) noexcept : allocator_(allocator) {
+ScriptCookScripts::ScriptCookScripts(Allocator& allocator) noexcept
+    : allocator_(allocator), programUses_(allocator), programAssets_(allocator) {
 }
 
 ScriptCookScripts::~ScriptCookScripts() {
@@ -220,10 +225,71 @@ Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineD
     return Result<void>::Success();
 }
 
+Result<void> ScriptCookScripts::AddPrograms(Span<const ScriptProgram* const> programs,
+                                            StringBuilderBase& reason) noexcept {
+    if (!assets_ || !programUses_.IsEmpty()) {
+        reason.Append("the Sparks programs can be added once, after the cook setup started");
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    for (const ScriptProgram* program : programs) {
+        auto uses = UniquePtr<ScriptAssetUses>::TryMake(allocator_, allocator_);
+        if (!uses) {
+            return Result<void>::Failure(uses.Error());
+        }
+
+        if (auto built = uses.Value()->Build(*program, assets_.Get()); !built) {
+            return built;
+        }
+
+        for (usize module = 0; module < program->ModuleCount(); ++module) {
+            const sparks::BytecodeModule& code = program->Module(module);
+            for (const ScriptAssetLiteral& literal : uses.Value()->Literals(module)) {
+                if (literal.asset.IsNull()) {
+                    // 게임에서는 이 모듈의 링크가 거부된다. 그런 프로그램은 싣지 않는다.
+                    reason.AppendFormat(
+                        "the Sparks module '{}' uses the asset '{}', which is not in the project",
+                        code.String(code.path), code.String(code.refs[literal.ref].detail));
+                    return Result<void>::Failure(ErrorCode::NotFound);
+                }
+
+                if (auto pushed = programAssets_.TryPushBack(literal.asset); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        if (keys_) {
+            if (auto added = keys_->AddUses(*uses.Value()); !added) {
+                return added;
+            }
+        }
+
+        if (auto pushed = programUses_.TryPushBack(Move(uses.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    algo::Sort(programAssets_.View(), [](AssetId left, AssetId right) noexcept {
+        return GuidLess(left.value, right.value);
+    });
+    usize kept = 0;
+    for (usize at = 0; at < programAssets_.Size(); ++at) {
+        if (kept == 0 || programAssets_[kept - 1] != programAssets_[at]) {
+            programAssets_[kept++] = programAssets_[at];
+        }
+    }
+
+    // 줄이기는 실패하지 않는다.
+    return programAssets_.TryResize(kept);
+}
+
 void ScriptCookScripts::Stop() noexcept {
     token_ = AssetTypeHookRegistration();
     binder_.Reset();
     keys_.Reset();
+    programUses_.Clear();
+    programAssets_.Clear();
     if (host_) {
         ObjectRegistry& registry = *anchor_;
         if (auto shut = registry.Shutdown(registry.OwnerAccess()); !shut) {

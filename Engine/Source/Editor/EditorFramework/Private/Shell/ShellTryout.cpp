@@ -513,7 +513,8 @@ void ShellTryout::StartSession() noexcept {
 
     // 편집 쪽 binder는 셸 hook 표의 것이다(LevelPackage 3.7절 LP8b — 걸지 않았으면 nullptr).
     const LevelScriptRegistryBinder* binder = FindLevelScriptRegistryBinder(&levels_.Hooks());
-    if (auto encoded = EncodeLevelForTryout(allocator_, *edit, level.Level(), binder, body);
+    if (auto encoded =
+            EncodeLevelForTryout(allocator_, *edit, level.Level(), binder, body, &levels_.Hooks());
         !encoded) {
         NotifyStartFailed(encoded.Error());
         return;

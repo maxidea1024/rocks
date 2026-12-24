@@ -72,9 +72,11 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // EditorOnly 쓰임만 있는 대상(2.4절) — EditorOnly 의존(쿠킹 폐포에 들어가지 않는다).
     ROCKS_PROPERTY(ReadOnly, EditorOnly) ObjectRefArray<Object> editorAssetReferences;
-    // 배치 기록 원소가 펼칠 때 더하는 노드 타입이다(TypeId 순·중복 없음 — 저장이 배치 원소 타입
-    // hook으로 채운다, Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 색인 태그
-    // Level.BodyType이 bodyTypes에 없는 것을 함께 내 레벨 쿠킹 키가 그 타입 기본값을 본다.
+    // 본문 노드 밖에서 생기는 타입이다: 배치 기록 원소가 펼칠 때 더하는 노드 타입(저장이 배치 원소
+    // 타입 hook으로 채운다, Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5)과 본문·배치의
+    // ClassRef 값이 고른 클래스(Docs/Design/SparksRelease.ko.md 4.1.1절). TypeId 순·중복 없음이다.
+    // 색인 태그 Level.BodyType이 bodyTypes에 없는 것을 함께 내 레벨 쿠킹 키가 그 타입 기본값을
+    // 본다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<Guid> placementTypes;
     // 저장 Actor·배치마다의 스트리밍 기술자다(Docs/Design/WorldStreaming 2.5절 —
     // StreamingDescriptorLess 순·중복 없음). 스트리밍을 켜지 않은 레벨도 적는다(다른 스트리밍

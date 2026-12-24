@@ -1,4 +1,5 @@
 #include "ScriptClasses.h"
+#include "ScriptModuleOrder.h"
 
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Base/Compiler.h>
@@ -3966,6 +3967,16 @@ struct ScriptClassOps {
                              record.name.View());
                 return Result<void>::Failure(ErrorCode::Busy);
             }
+        }
+
+        // 내리는 중인 외부 모듈의 객체는 만들지 않는다(SparksRelease 7.6절).
+        const StringView path = ScriptModuleOrderPath(record.module->Module());
+        if (runtime.ModuleStanding(path) == ScriptModuleStanding::Closing) {
+            Log::Warning(LogScriptClass,
+                         "Sparks object of class {Class} cannot be made because its module "
+                         "{Module} is being unloaded",
+                         record.name.View(), path);
+            return Result<void>::Failure(ErrorCode::ShuttingDown);
         }
 
         auto encoded = runtime.host_.ToVm(handle);

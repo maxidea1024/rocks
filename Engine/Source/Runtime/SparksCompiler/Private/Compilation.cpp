@@ -261,6 +261,15 @@ Result<void> Compilation::SetProbe(uint32 module, uint32 position, ProbeKind kin
     return Result<void>::Success();
 }
 
+Result<void> Compilation::SetSnippet(uint32 module) noexcept {
+    if (checked_ || module >= modules_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    snippetModule_ = module;
+    return Result<void>::Success();
+}
+
 Result<void> Compilation::Check(DiagnosticList& diagnostics) noexcept {
     if (checked_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

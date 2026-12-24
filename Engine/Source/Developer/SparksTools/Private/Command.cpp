@@ -81,9 +81,9 @@ int32 LoadContext(CommandContext& context) noexcept {
 }
 
 Result<void> CompileContext(CommandContext& context, CompilationStage stage) noexcept {
-    if (auto added =
-            context.workspace.AddTo(context.sources, context.compilation, context.diagnostics,
-                                    context.modules, context.packages);
+    if (auto added = context.workspace.AddTo(context.sources, context.compilation,
+                                             context.diagnostics, context.modules, context.packages,
+                                             Span<const Workspace::IdsOverride>(), &context.inputs);
         !added) {
         return added;
     }
@@ -138,6 +138,8 @@ options:
                       Client target) or client (for a Server target)
   --keep-locals       'build' and 'dump' keep local variables until the end of their block, so the
                       debugger can show them after their last use
+  --declarations      'build --program' also writes what the game needs to compile statements sent to
+                      it while it runs (the declarations without function bodies)
   --issue-ids         'build' first issues the pending stable IDs (like 'ids')
   --check             'fmt' writes nothing and fails when a file is not formatted
   --max-frames <N>    'test' lets a waiting test run N frames (1 to 1000000, default 600)
@@ -298,6 +300,17 @@ bool Parse(Span<const StringView> input, CommandArguments& out, StringView& mess
             continue;
         }
 
+        if (argument == "--declarations") {
+            if (out.command != "build" || out.declarations) {
+                message = out.command != "build" ? "'--declarations' is only for 'build'"
+                                                 : "'--declarations' is given twice";
+                return false;
+            }
+
+            out.declarations = true;
+            continue;
+        }
+
         if (argument == "--issue-ids") {
             if (out.command != "build" || out.issueIds) {
                 message = out.command != "build" ? "'--issue-ids' is only for 'build'"
@@ -394,6 +407,11 @@ bool Parse(Span<const StringView> input, CommandArguments& out, StringView& mess
 
     if (out.command == "build" && !out.hasOut) {
         message = "'build' needs --out <folder>";
+        return false;
+    }
+
+    if (out.declarations && !out.hasProgram) {
+        message = "'--declarations' needs --program <file>";
         return false;
     }
 

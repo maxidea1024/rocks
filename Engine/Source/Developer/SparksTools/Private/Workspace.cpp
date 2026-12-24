@@ -560,7 +560,8 @@ uint32 Workspace::IdsFile(uint32 package) const noexcept {
 
 Result<void> Workspace::AddTo(SourceSet& sources, Compilation& compilation,
                               DiagnosticList& diagnostics, Array<uint32>& modules,
-                              Array<uint32>& packages, Span<const IdsOverride> ids) noexcept {
+                              Array<uint32>& packages, Span<const IdsOverride> ids,
+                              Array<WorkspaceInput>* inputs) noexcept {
     if (auto resized = modules.TryResize(files_.Size()); !resized) {
         return resized;
     }
@@ -574,6 +575,12 @@ Result<void> Workspace::AddTo(SourceSet& sources, Compilation& compilation,
         return resized;
     }
 
+    auto record = [&](WorkspaceFileKind kind, uint32 package, uint32 module,
+                      SourceId source) noexcept {
+        return inputs == nullptr
+                   ? Result<void>::Success()
+                   : inputs->TryPushBack(WorkspaceInput{kind, package, module, source});
+    };
     auto idsText = [&](uint32 package) noexcept {
         return ids.IsEmpty() ? StringView() : ids[package].text;
     };
@@ -596,6 +603,12 @@ Result<void> Workspace::AddTo(SourceSet& sources, Compilation& compilation,
 
                 if (auto added = compilation.AddIdManifest(packages[package], id.Value()); !added) {
                     return added;
+                }
+
+                if (auto recorded =
+                        record(WorkspaceFileKind::Ids, packages[package], NoModule, id.Value());
+                    !recorded) {
+                    return recorded;
                 }
             }
         }
@@ -655,6 +668,13 @@ Result<void> Workspace::AddTo(SourceSet& sources, Compilation& compilation,
                 modules[at] = module.Value();
                 break;
             }
+            }
+
+            const bool owned = file.package != NoPackage;
+            if (auto recorded =
+                    record(kind, owned ? packages[file.package] : 0, modules[at], id.Value());
+                !recorded) {
+                return recorded;
             }
         }
     }

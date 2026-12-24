@@ -15,6 +15,7 @@
 #include <LevelAssets/StreamingCellLimits.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>
 #include <LevelAssetsEditor/LevelCook.h>
+#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -284,6 +285,53 @@ TEST(LevelStreamingCook_CellAssetsAreCookTargets) {
     }
 
     CHECK(base);
+}
+
+// 셀에 든 클래스가 함수에서 쓰는 에셋(Docs/Design/SparksRelease.ko.md 4.1절)은 그 셀의 상주
+// 에셋이다. 그 클래스가 없는 셀과 주 본문은 쥐지 않고, 주 본문에 그 클래스가 있으면 주 레벨도
+// Hard로 쥔다.
+TEST(LevelStreamingCook_ScriptClassAssetsStayInTheirCell) {
+    class SaveActorAssets final : public LevelScriptClassKeySource {
+    public:
+        Result<bool> WriteClassKey(NuggetKeyWriter&, TypeId) const noexcept override {
+            return Result<bool>::Success(false);
+        }
+
+        Result<void> AppendClassAssets(TypeId type, Array<AssetId>& out) const noexcept override {
+            return type == GeneratedType<SaveActor>::Id() ? out.TryPushBack(FixedId(BaseId))
+                                                          : Result<void>::Success();
+        }
+    };
+    DescriptorScene scene("level-streaming-cook-script-assets");
+    REQUIRE(scene.ready);
+    REQUIRE(EnableStreaming(scene));
+    REQUIRE(!PointActor<SaveActor>(scene, Vec3d(100.0, 0.0, 0.0)).IsNull());
+    REQUIRE(!PointActor<Actor>(scene, Vec3d(1100.0, 0.0, 0.0)).IsNull());
+    REQUIRE(scene.Save());
+    const SaveActorAssets source;
+    LevelCookProcessor processor(scene.env.allocator);
+    processor.SetScriptClassKeySource(&source);
+    CellCookOptions options;
+    options.processor = &processor;
+    {
+        CellCook cooked(scene.env.allocator);
+        REQUIRE(CookMain(scene, cooked, options));
+        CookedStreamingLevel level(scene, cooked, 26);
+        REQUIRE(level.asset != nullptr && level.asset->assetReferences.IsEmpty());
+        const StreamingCellRecord* scripted = level.Cell(0, true, 0, 0, 0);
+        const StreamingCellRecord* plain = level.Cell(0, true, 1, 0, 0);
+        REQUIRE(scripted != nullptr && plain != nullptr);
+        REQUIRE(scripted->assets.Size() == 1);
+        CHECK(scripted->assets[0].asset == FixedId(BaseId) && plain->assets.IsEmpty());
+    }
+
+    REQUIRE(!scene.Spawn<SaveActor>().IsNull());
+    REQUIRE(scene.Save());
+    CellCook cooked(scene.env.allocator);
+    REQUIRE(CookMain(scene, cooked, options));
+    auto contents = ReadPackage(scene.env.allocator, cooked.sink.Bytes(), {});
+    REQUIRE(contents);
+    CHECK(HasDependency(contents.Value(), BaseId, PackageDependencyKind::Hard));
 }
 
 // 셀 나누기가 읽는 층 에셋이 바뀌거나 지워지면 레벨의 쿠킹 키가 바뀐다. 레벨이 쓰지 않는 층은

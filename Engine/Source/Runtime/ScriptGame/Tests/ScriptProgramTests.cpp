@@ -311,6 +311,54 @@ TEST(ScriptProgram_ReadsStrip) {
     }
 }
 
+// 목록의 `declarations`(선언 묶음)는 byte 그대로 읽는다.
+TEST(ScriptProgram_ReadsDeclarations) {
+    ProgramScene scene;
+    const ProgramModuleSpec specs[] = {{"Ping"}};
+    REQUIRE(scene.Prepare(specs));
+    REQUIRE(scene.Write());
+    auto without = scene.Load();
+    REQUIRE(without);
+    CHECK(without.Value()->Declarations().IsEmpty());
+
+    // 이 모듈은 내용을 보지 않는다. byte와 hash만 맞춘다.
+    const uint8 content[] = {1, 2, 3};
+    REQUIRE(scene.files.Put("Game/Sparks/Modules/D.sparkdecl", content));
+    String hex(scene.allocator);
+    ProgramHex(content, hex);
+    StringBuilder<256> entry(scene.allocator);
+    const auto with = [&](StringView file, StringView hash) noexcept {
+        entry.Clear();
+        entry.AppendFormat("\"declarations\": {{\"file\": \"{}\", \"fileHash\": \"{}\"}}, "
+                           "\"modules\"",
+                           file, hash);
+        return scene.WriteReplaced("\"modules\"", entry.View());
+    };
+    REQUIRE(with("Modules/D.sparkdecl", hex.View()));
+    auto loaded = scene.Load();
+    REQUIRE(loaded);
+    REQUIRE(loaded.Value()->Declarations().Size() == 3);
+    CHECK(loaded.Value()->Declarations()[2] == 3);
+    CHECK(loaded.Value()->ModuleCount() == 1);
+
+    // 없는 파일과 다른 byte는 섞인 읽기다.
+    REQUIRE(with("Modules/None.sparkdecl", hex.View()));
+    CHECK(scene.RefusesWritten(ErrorCode::Busy, "the Sparks declaration file is missing: "));
+    REQUIRE(scene.files.Put("Game/Sparks/Modules/D.sparkdecl", Span<const uint8>(content, 2)));
+    REQUIRE(with("Modules/D.sparkdecl", hex.View()));
+    CHECK(scene.RefusesWritten(ErrorCode::Busy, "changed while it was read"));
+
+    constexpr StringView Shape = "'declarations' does not name a file";
+    REQUIRE(with("../D.sparkdecl", hex.View()));
+    CHECK(scene.RefusesWritten(ErrorCode::CorruptData, Shape));
+    REQUIRE(with("Modules/D.sparkdecl", "00"));
+    CHECK(scene.RefusesWritten(ErrorCode::CorruptData, Shape));
+    REQUIRE(scene.WriteReplaced("\"modules\"", "\"declarations\": 1, \"modules\""));
+    CHECK(scene.RefusesWritten(ErrorCode::CorruptData, Shape));
+    REQUIRE(scene.WriteReplaced("\"modules\"", "\"declarations\": {}, \"modules\""));
+    CHECK(scene.RefusesWritten(ErrorCode::CorruptData, Shape));
+}
+
 // 뺀 코드가 필요한 실행 파일에서는 돌지 않는다. 빼지 않은 프로그램은 어디서나 된다.
 TEST(ScriptProgram_StripRuns) {
     using sparks::CodeStrip;

@@ -201,6 +201,9 @@ internal sealed record FunctionSpec(bool Pure, bool EditorOnly, string ToolName)
     // schema effects(정규 순서 — Specifiers.ScriptEffectNames)·oneShot·perSecond 매개변수 이름(쓴 순서)이다.
     public IReadOnlyList<string> ScriptEffects { get; init; } = [];
 
+    // 실행 schema의 FunctionFlags::ScriptIo다(효과 `io` — SparksRelease 7.3절).
+    public bool HasIoEffect => ScriptEffects.Contains("io");
+
     public bool ScriptOneShot { get; init; }
 
     // 객체 참조 반환을 `?` 없이 싣는다(SparksBinding B14 개정 10 — host가 null을 계약 위반으로 본다, schema 내보내기만 바꾼다).

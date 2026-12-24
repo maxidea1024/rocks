@@ -801,8 +801,8 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
         case Opcode::CallD: {
             // 떼어 낸 실행 요청(ScriptRuntime 50장 dl-D5): 창의 인자를 session 큐에 복사하고 다음
             // 명령으로 간다(결과 없음). 시작은 가장 바깥 진입 끝이다(dl-D2). 큐만 쓰므로 중첩
-            // 진입에서도 된다. 초기값 캡처 중에는 host 호출처럼 막힌다(dl-D1).
-            if (session_ == nullptr || HostCallsBlocked()) {
+            // 진입에서도 된다. 초기값을 만드는 동안에는 막힌다(dl-D1).
+            if (session_ == nullptr || FillsInitialValues()) {
                 return MakeFault(VmFaultKind::ContractViolation, at, steps);
             }
 
@@ -936,7 +936,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
         case Opcode::WaitEv: {
             // 발행자 B의 이벤트 대기 handle을 A에 둔다(SparksRuntime 2.5절).
             const uint32 eventRef = DecodeAx(words[pc++]);
-            if (session_ == nullptr || !Alive(r[bb])) {
+            if (session_ == nullptr || FillsInitialValues() || !Alive(r[bb])) {
                 return MakeFault(VmFaultKind::ContractViolation, at, steps);
             }
 
@@ -957,10 +957,10 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             // Suspended를 돌려준다. 재개는 EXTRA 다음(재개 블록으로의 JMP)부터다.
             const uint32 resultShape = DecodeAx(words[pc++]);
             uint64 wait = r[bb];
-            // 초기값 캡처 중에는 정지하지 않는다(임시 저장소는 캡처가 끝나면 닫힌다 — ScriptRuntime
-            // 9절).
+            // 초기값을 만드는 동안에는 정지하지 않는다(임시 저장소는 그 호출이 끝나면 닫힌다 —
+            // ScriptRuntime 9절).
             // 중첩 진입(spawn 범위의 Awake·Enable — 29.18절 b-D4)은 정지하지 않는다.
-            if (session_ == nullptr || HostCallsBlocked() || nestedDepth_ != 0) {
+            if (session_ == nullptr || FillsInitialValues() || nestedDepth_ != 0) {
                 return MakeFault(VmFaultKind::ContractViolation, at, steps);
             }
 

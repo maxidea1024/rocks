@@ -79,6 +79,12 @@ public:
 
     Result<void> Cook(CookContext& context) const noexcept override;
 
+    // spawn 한 번이 Hard 닫힘 전체를 상주시킨다(닫힘의 개수 경고 PrefabDependencyBudget과 따로,
+    // 크기는 프로파일의 예산이 막는다).
+    bool BudgetsHardDependencies() const noexcept override {
+        return true;
+    }
+
     // prefab은 언어별 에셋 판을 가질 수 없다(Docs/Design/Localization 6.5절 LZ5d2c — 레벨 배치가
     // 원본 prefab id·쿠킹 revision으로 원형을 맞추고 원형 안 base·nested id가 원본이다).
     bool AcceptsLocalizedVariants() const noexcept override {

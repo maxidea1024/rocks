@@ -218,19 +218,22 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         binding_ = nullptr;
     };
 
-    // 묶기 전에 기다리는 reload를 적용한다(28장 32.4절 a-D6 — 실패는 LastReload·로그, 묶기는
-    // 이어진다). 설정 World가 있어 바뀐 모듈의 `@cvar` 변수를 등록할 수 있다(32.29절).
-    static_cast<void>(ApplyPendingReload());
-
-    // travel 뒤 남은 runtime은 다시 묶는다(g1-D4).
+    // travel 뒤 남은 runtime은 다시 묶는다(g1-D4). 기다리는 reload는 묶은 뒤에 적용한다: 더하는
+    // 모듈을 이 World에 바로 등록하므로, 등록할 수 없는 모듈은 프레임 끝의 reload처럼 거부되고
+    // 이전 프로그램으로 World를 연다(Docs/Design/SparksRelease.ko.md 7.4절). 실패는
+    // LastReload·로그다.
     if (runtime_) {
         auto rebound = Rebind(world, reason);
         if (rebound) {
+            static_cast<void>(ApplyPendingReload());
             NotifyBound(world);
         }
 
         return rebound;
     }
+
+    // 첫 묶기 전에는 목록만 바꾼다(28장 32.4절 a-D6). 바꾼 목록 전체를 아래에서 등록한다.
+    static_cast<void>(ApplyPendingReload());
 
     // CVar 변경 관찰은 묶지 못하고 끝나면 푼다(MakeRuntime이 걸었다).
     ROCKS_ON_SCOPE_EXIT {
@@ -258,6 +261,13 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     world_ = &world;
     NotifyBound(world);
     return Result<void>::Success();
+}
+
+void ScriptSession::SetModuleStandingSource(const ScriptModuleStandingSource& source) noexcept {
+    standing_ = source;
+    if (runtime_) {
+        runtime_->SetModuleStandingSource(source);
+    }
 }
 
 void ScriptSession::NotifyBound(World& world) noexcept {
@@ -302,6 +312,7 @@ Result<void> ScriptSession::MakeRuntime(ObjectRegistry& registry, const ObjectAc
     // 레벨 편집 World·임시 Registry면 편집 모드다(35장 32.106절·32.129절 b2-D1 — 묶기가 어디서
     // 실패해 묶인 채 남아도 모드가 맞다).
     runtime_->SetEditMode(editMode);
+    runtime_->SetModuleStandingSource(standing_);
     // 태그 사전(18-EI5a 22절 a-D6)도 링크가 본다 — 모듈 등록 전이라 실패하지 않는다.
     if (auto tagged = runtime_->SetTagDictionary(tags); !tagged) {
         runtime_.Reset();

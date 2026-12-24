@@ -164,6 +164,17 @@ void NameBinder::Report(DiagnosticCode code, SourceId source, SourceSpan span, S
         return;
     }
 
+    // 실행 중에 보낸 문장의 컴파일이다(SetSnippet). 다른 모듈은 본문이 없어 타입 검사부터의 진단은
+    // 뜻이 없다. import는 도구가 넣은 것이라 쓰지 않거나 이름이 겹쳐도 알리지 않는다. 겹친 이름은
+    // 앞의 import의 것이고, 글이 쓰는 이름이면 도구가 고른 모듈이 맨 앞이다(Snippet.cpp).
+    if (const uint32 snippet = compilation_.snippetModule_; snippet != NoModule) {
+        const bool own = compilation_.modules_[snippet].source == source;
+        if ((checkingTypes_ && !own) || code == DiagnosticCode::UnusedImport ||
+            code == DiagnosticCode::ImportConflict) {
+            return;
+        }
+    }
+
     if (auto added = diagnostics_.TryAdd(code, source, span, message, explanation, fix); !added) {
         error_ = added.Error();
     }

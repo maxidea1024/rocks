@@ -115,6 +115,7 @@ Result<void> ScriptAudioBridge::Install(void* context, ScriptSession& session,
         desc.context = &bridge;
         desc.bind = &ScriptAudioBridge::Bind;
         desc.call = &ScriptAudioBridge::Call;
+        desc.access = ScriptAccess::World;
         if (auto defined = runtime.DefineHostFunction(desc); !defined) {
             reason.AppendFormat("the host function '{}' could not be defined ({})", desc.name,
                                 ErrorCodeName(defined.Error()));

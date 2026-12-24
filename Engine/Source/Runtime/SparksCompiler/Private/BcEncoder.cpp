@@ -137,8 +137,8 @@ Opcode Offset(Opcode base, uint32 offset) noexcept {
 
 BytecodeEncoder::BytecodeEncoder(TypeChecker& checker, uint32 module, BytecodeModule& out,
                                  bool probe) noexcept
-    : checker_(checker), c_(checker.compilation_), module_(module), own_(probe ? NoModule : module), out_(out),
-      scalarIndex_(checker.allocator_), stringIndex_(checker.allocator_),
+    : checker_(checker), c_(checker.compilation_), module_(module), own_(probe ? NoModule : module),
+      out_(out), scalarIndex_(checker.allocator_), stringIndex_(checker.allocator_),
       stringNext_(checker.allocator_), refIndex_(checker.allocator_),
       functionIndex_(checker.allocator_), typeIndex_(checker.allocator_),
       fieldIndex_(checker.allocator_), memberRanges_(checker.allocator_),
@@ -810,7 +810,7 @@ uint32 BytecodeEncoder::CallRef(uint32 callee, uint8 sub, uint32 types, Opcode& 
 
         op = Opcode::Call;
         return SymbolRef(entry.module == own_ ? BytecodeRefKind::Function
-                                                 : BytecodeRefKind::ImportedFunction,
+                                              : BytecodeRefKind::ImportedFunction,
                          callee, types);
     }
 
@@ -836,7 +836,7 @@ uint32 BytecodeEncoder::CallRef(uint32 callee, uint8 sub, uint32 types, Opcode& 
     default:
         op = Opcode::Call;
         return SymbolRef(entry.module == own_ ? BytecodeRefKind::Function
-                                                 : BytecodeRefKind::ImportedFunction,
+                                              : BytecodeRefKind::ImportedFunction,
                          callee, types);
     }
 }
@@ -1448,8 +1448,8 @@ void BytecodeEncoder::RecordLocals(uint32 index) noexcept {
             continue; // 값이 놓이지 않았다
         }
 
-        // 값이 있는 배치 위치: 보이는 범위와 레지스터 생존의 겹침이다. 생존 끝(마지막 읽기)의 명령은
-        // 시작할 때까지 값이 있다. 매개변수는 함수 전체에서 자리를 지킨다.
+        // 값이 있는 배치 위치: 보이는 범위와 레지스터 생존의 겹침이다. 생존 끝(마지막 읽기)의
+        // 명령은 시작할 때까지 값이 있다. 매개변수는 함수 전체에서 자리를 지킨다.
         const uint32 aliveFrom = parameter ? 0 : (start_[local.first] + 1) / 2;
         const uint32 aliveTo = parameter ? NumericLimits<uint32>::Max() : end_[local.first] / 2 + 1;
         BytecodeLocal entry;
@@ -1500,16 +1500,15 @@ void BytecodeEncoder::RecordLocals(uint32 index) noexcept {
         }
     }
 
-    algo::Sort(Span<BytecodeLocal>(out_.locals.Data() + firstLocal,
-                                   out_.locals.Size() - firstLocal),
-               [](const BytecodeLocal& left, const BytecodeLocal& right) noexcept {
-                   if (left.firstAddress != right.firstAddress) {
-                       return left.firstAddress < right.firstAddress;
-                   }
+    algo::Sort(
+        Span<BytecodeLocal>(out_.locals.Data() + firstLocal, out_.locals.Size() - firstLocal),
+        [](const BytecodeLocal& left, const BytecodeLocal& right) noexcept {
+            if (left.firstAddress != right.firstAddress) {
+                return left.firstAddress < right.firstAddress;
+            }
 
-                   return left.bank != right.bank ? left.bank < right.bank
-                                                  : left.first < right.first;
-               });
+            return left.bank != right.bank ? left.bank < right.bank : left.first < right.first;
+        });
 }
 
 void BytecodeEncoder::Branch(Opcode op, uint32 a, uint32 block, SourceSpan span) noexcept {
@@ -1678,9 +1677,9 @@ bool BytecodeEncoder::Encode(const IrFunction& function, uint32 index, StringVie
         return EncodeBody(index, false);
     }
 
-    // 지역을 범위 끝까지 살리면 레지스터나 명령이 상한을 넘을 수 있다. 그러면 낸 것을 되돌리고 늘리지
-    // 않은 할당으로 다시 한다 — 컴파일되는 함수가 옵션에 따라 달라지지 않는다. 상수·문자열·참조 표에
-    // 남은 항목은 다시 할 때 같은 것을 쓴다.
+    // 지역을 범위 끝까지 살리면 레지스터나 명령이 상한을 넘을 수 있다. 그러면 낸 것을 되돌리고
+    // 늘리지 않은 할당으로 다시 한다 — 컴파일되는 함수가 옵션에 따라 달라지지 않는다.
+    // 상수·문자열·참조 표에 남은 항목은 다시 할 때 같은 것을 쓴다.
     const usize words = out_.words.Size();
     const usize switches = out_.switches.Size();
     const usize cases = out_.cases.Size();
@@ -1732,13 +1731,13 @@ bool BytecodeEncoder::EncodeBody(uint32 index, bool keepLocals) noexcept {
         const uint32 block = order_[at];
         blockAddress_[block] = static_cast<uint32>(out_.words.Size()) - firstWord_;
         const IrBlock& entryBlock = function.blocks[block];
-        // 문장의 시작은 블록을 넘지 않는다. 다음 블록은 다른 경로로도 온다 — 그 단어에 두면 실행하지
-        // 않은 문장에서 멈춘다.
+        // 문장의 시작은 블록을 넘지 않는다. 다음 블록은 다른 경로로도 온다 — 그 단어에 두면
+        // 실행하지 않은 문장에서 멈춘다.
         statement_ = NoIrStatement;
         for (uint32 instruction = entryBlock.first;
              instruction < entryBlock.first + entryBlock.count; ++instruction) {
-            if (auto pushed = addresses_.TryPushBack(static_cast<uint32>(out_.words.Size()) -
-                                                     firstWord_);
+            if (auto pushed =
+                    addresses_.TryPushBack(static_cast<uint32>(out_.words.Size()) - firstWord_);
                 !pushed) {
                 return Fail(pushed.Error());
             }
@@ -1784,12 +1783,13 @@ bool BytecodeEncoder::EncodeBody(uint32 index, bool keepLocals) noexcept {
 
     BytecodeFunction& result = out_.functions[index];
     // 반환 모양: 함수 반환 타입의 bank와 slot 수(handler·void는 slot 0).
+    // IR 함수에 적힌 반환 타입이 먼저다: struct 기본값 함수(형식 13), 디버거 식, 실행 중에 보낸
+    // 문장의 결과(SparksRelease 8.2절)는 선언의 시그니처와 다르다.
     const uint32 signature =
         function.symbol == NoSymbol ? NoSignature : c_.symbols_[function.symbol].signature;
-    // 심볼 없는 struct 기본값 함수는 IR 함수의 반환 타입이다(형식 13).
-    const uint32 returns = signature == NoSignature
-                               ? (function.returnType != 0 ? function.returnType : NoType)
-                               : c_.signatures_[signature].returnType;
+    const uint32 returns = function.returnType != NoType ? function.returnType
+                           : signature == NoSignature    ? NoType
+                                                         : c_.signatures_[signature].returnType;
     const IrLayout layout = IrBuilder::Layout(checker_, returns);
     result.returnBank = static_cast<uint8>(BankIndex(layout.bank));
     result.returnSlots = static_cast<uint8>(layout.slots);

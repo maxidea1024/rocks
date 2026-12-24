@@ -156,7 +156,7 @@ sparks::VmFaultKind CallTimeFunction(void* context, uint64 value,
 Result<void> InstallTimeSupport(ScriptRuntime& runtime, ScriptSession& session) noexcept {
     for (const TimeFunction& function : TimeFunctions) {
         const ScriptLanguageFunction entry{function.name, &session, &BindTimeFunction,
-                                           &CallTimeFunction};
+                                           &CallTimeFunction, ScriptAccess::World};
         if (auto registered = runtime.RegisterLanguageFunction(entry); !registered) {
             return registered;
         }

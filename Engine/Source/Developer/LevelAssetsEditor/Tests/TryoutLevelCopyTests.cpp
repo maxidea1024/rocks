@@ -511,6 +511,40 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
 // Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 T5a: 레벨 Transform으로 옮긴 편집 Level을
 // 복제하면 본문은 레벨 좌표로 쓰이고 body.levelTransform이 그 Transform을 담아, Tryout에서도 편집
 // World와 같은 자리에 놓인다(편집 World 값은 그대로다).
+// 사본의 클래스 목록은 본문 타입과, 본문에 객체가 없어도 값이 고른 클래스다(TypeId 순·중복 없음).
+TEST(TryoutLevelCopy_ListsClassTypes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    UniquePtr<World> edit = MakeCopyWorld(env.allocator, env.types, WorldKind::Editor, 1);
+    REQUIRE(edit.Get() != nullptr);
+    ObjectHandle level{};
+    Array<Guid> guids(env.allocator);
+    Guid cache{};
+    REQUIRE(BuildEditLevel(*edit, level, guids, cache));
+    const TypeId picked = GeneratedType<Actor>::Id();
+    REQUIRE(edit->With<WorldSettings>(edit->LevelWorldSettings(level),
+                                      [picked](WorldSettings& value) noexcept {
+                                          value.directorOverride = ClassRef<Actor>(picked);
+                                      }));
+    REQUIRE(SyncLevelsForTryout(*edit));
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
+    bool listed = false;
+    for (usize index = 0; index < body.classTypes.Size(); ++index) {
+        listed = listed || body.classTypes[index] == picked;
+        CHECK(index == 0 || GuidLess(body.classTypes[index - 1], body.classTypes[index]));
+    }
+
+    CHECK(listed);
+    CHECK(body.classTypes.Size() == body.types.Size() + 1);
+    for (const WorldBodyType& row : body.types) {
+        CHECK(!(row.type == picked));
+    }
+}
+
 TEST(TryoutLevelCopy_KeepsLevelTransform) {
     AssetEnv env;
     REQUIRE(env.Ready());

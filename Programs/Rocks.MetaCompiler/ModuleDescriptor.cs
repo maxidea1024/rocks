@@ -49,7 +49,8 @@ internal static class ModuleDescriptor
     // 상속 필드를 schema에 다시 실을 때 flag를 잃지 않는다.
     // 24: 필드 net(복제 지정자와 선언 순서 — Docs/Design/GameNetworking 6.16절). 파생 모듈이 상속 필드의 복제 블록을 같은 값으로 낸다(등록이
     // 대조한다). OnReplicated는 싣지 않는다(기반의 함수표에서 물려받는다).
-    internal const int DescriptorSchema = 25;
+    // 26: 함수 flag ScriptIo(효과 `io` — Docs/Design/SparksRelease.ko.md 7.3절). 파생 모듈의 상속 함수가 flag를 잃지 않는다.
+    internal const int DescriptorSchema = 26;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
@@ -463,7 +464,7 @@ internal static class ModuleDescriptor
     private static readonly string[] EventParameterKeys = ["name", "value", "element", "key", "flags", "maxElements"];
 
     // 클래스의 자기 리플렉션 함수 항목이다(상속 함수는 기반 클래스 항목에 있다). flags는 Static → Const → Pure → EditorOnly → ReturnsResult →
-    // ScriptCallable → Notify → ScriptGetter → ScriptSetter → ScriptOverridable → ScriptAbstract → Cheat → Authority 순서다.
+    // ScriptCallable → Notify → ScriptGetter → ScriptSetter → ScriptOverridable → ScriptAbstract → Cheat → Authority → ScriptIo 순서다.
     private static readonly string[] FunctionKeys = ["name", "id", "toolName", "flags", "parameters", "result", "scriptName", "interfaceFunction", "interface", "help"];
 
     // 함수 매개변수 칸(name과 필드와 같은 형식 칸 넷)과 반환 칸(형식 칸 넷)이다.
@@ -837,7 +838,7 @@ internal static class ModuleDescriptor
                 (function.Spec.EditorOnly, "EditorOnly"), (function.ReturnsResult, "ReturnsResult"), (function.Spec.ScriptCallable, "ScriptCallable"),
                 (function.Spec.Notify, "Notify"), (function.Spec.ScriptGetter.Length != 0, "ScriptGetter"), (function.Spec.ScriptSetter.Length != 0, "ScriptSetter"),
                 (function.Spec.ScriptOverridable, "ScriptOverridable"), (function.ScriptAbstract, "ScriptAbstract"), (function.Spec.Cheat, "Cheat"),
-                (function.Spec.Authority, "Authority") })
+                (function.Spec.Authority, "Authority"), (function.Spec.HasIoEffect, "ScriptIo") })
             {
                 if (set)
                 {
@@ -1520,7 +1521,7 @@ internal static class ModuleDescriptor
 
             string[] flags = function.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
             if (flags.Any(flag => flag is not ("Static" or "Const" or "Pure" or "EditorOnly" or "ReturnsResult" or "ScriptCallable" or "Notify" or "ScriptGetter" or
-                    "ScriptSetter" or "ScriptOverridable" or "ScriptAbstract" or "Cheat" or "Authority")) ||
+                    "ScriptSetter" or "ScriptOverridable" or "ScriptAbstract" or "Cheat" or "Authority" or "ScriptIo")) ||
                 flags.Distinct(StringComparer.Ordinal).Count() != flags.Length || (flags.Contains("Static") && flags.Contains("Const")))
             {
                 throw Invalid($"unknown, duplicate or conflicting function flag in {owner}::{name}");
@@ -1560,6 +1561,12 @@ internal static class ModuleDescriptor
                 (setter && (flags.Contains("Pure") || flags.Contains("Const") || flags.Contains("Static"))))
             {
                 throw Invalid($"Sparks exposure of {owner}::{name}");
+            }
+
+            // 효과는 노출한 함수에만 있고 Pure와 함께 쓸 수 없다(원본 RMC2603).
+            if (flags.Contains("ScriptIo") && (flags.Contains("Pure") || !(callable || flags.Contains("ScriptOverridable"))))
+            {
+                throw Invalid($"ScriptIo flag of {owner}::{name}");
             }
 
             // 치트 함수(원본 RMC2707·RMC2708 — CVarSystem 24.2절)는 static·EditorOnly·Pure·Notify·Sparks 노출이 아니고 help(CheatRules.IsHelpText)가
@@ -1615,6 +1622,7 @@ internal static class ModuleDescriptor
                     Notify = notify,
                     ScriptGetter = getter ? scriptName : "",
                     ScriptSetter = setter ? scriptName : "",
+                    ScriptEffects = flags.Contains("ScriptIo") ? ["io"] : [],
                     Cheat = cheat,
                     Authority = flags.Contains("Authority"),
                     Help = help

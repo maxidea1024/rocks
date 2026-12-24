@@ -43,7 +43,14 @@ Result<void> AssignId(String& out, AssetId id) noexcept {
 
 // artifact 종류 이름이다(보고서 kind).
 StringView ArtifactKindName(CookArtifactKind kind) noexcept {
-    return kind == CookArtifactKind::ShaderLibrary ? StringView("ShaderLibrary") : StringView("");
+    switch (kind) {
+    case CookArtifactKind::ShaderLibrary:
+        return "ShaderLibrary";
+    case CookArtifactKind::ScriptProgram:
+        return "ScriptProgram";
+    }
+
+    return "";
 }
 
 // 보고서 artifact·단계 값 줄을 채운다.
@@ -613,6 +620,7 @@ void ResetCookResult(CookProjectResult& result) noexcept {
     result.stageFailure.formatId.Clear();
     result.stageFailure.error = ErrorCode::None;
     result.failedText.Clear();
+    result.failedScriptProgram.Clear();
 }
 
 // 기존 매니페스트를 읽는다(없거나 깨졌으면 hasExisting 거짓 — 깨진 것은 경고 진단).
@@ -742,6 +750,8 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     targetRequest.engineContent = request.engineContent;
     targetRequest.paths = result.partial ? request.paths : Span<const StringView>();
     targetRequest.existing = result.partial ? previous : nullptr;
+    targetRequest.programAssets = request.scriptProgramAssets;
+    targetRequest.keepsScriptPrograms = request.scriptPrograms.IsEmpty();
     // 프로파일별 의존 제외(10.2절 "IG1c1 개정").
     targetRequest.processors = request.processors;
     targetRequest.profile = request.profile;
@@ -808,6 +818,9 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     publishConfig.shaderSettings = CookedManifestShaderSettingsOf(*request.profile);
     publishConfig.cookerVersion = request.cookerVersion;
     publishConfig.cookedBy = request.cookedBy;
+    publishConfig.hardDependencyBudgetBytes =
+        uint64{request.profile->hardDependencyBudgetKb} * 1024;
+    publishConfig.processors = request.processors;
     CookPublisher publisher(allocator, publishConfig);
     if (auto begun = publisher.Begin(*request.cookLock); !begun) {
         return begun;
@@ -895,6 +908,35 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
                 }
 
                 return put;
+            }
+        }
+
+        for (const CookScriptProgramFile& program : request.scriptPrograms) {
+            if (auto put = publisher.PutScriptProgram(program.formatId, program.bytes); !put) {
+                if (auto named = result.failedScriptProgram.TryAssign(program.formatId); !named) {
+                    return named;
+                }
+
+                return put;
+            }
+
+            // 보고서에도 적는다(셰이더 라이브러리와 같은 줄).
+            const CookedManifestArtifact& placed =
+                publisher.Artifacts()[publisher.Artifacts().Size() - 1];
+            CookArtifactRow row(allocator);
+            row.kind = placed.kind;
+            row.bytes = placed.bytes;
+            row.hash = placed.hash;
+            if (auto named = row.name.TryAssign(placed.name.View()); !named) {
+                return named;
+            }
+
+            if (auto named = row.formatId.TryAssign(placed.formatId.View()); !named) {
+                return named;
+            }
+
+            if (auto pushed = result.artifacts.TryPushBack(Move(row)); !pushed) {
+                return pushed;
             }
         }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetCooker/CookScriptProgramFile.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetImportArguments.h>
@@ -117,15 +118,25 @@ struct AssetCookProcessorSetup {
 
 struct EditSession;
 
-// asset-cook의 Sparks 쿠킹 준비다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10):
-// `--sparks-program=<목록>`이 있으면 처리기 등록 뒤·CookProject 전에 begin(state, 세션, 목록 절대
-// 경로, 프로세스 설정 문맥 — null 가능)을 부르고, begin이 성공했으면 명령 끝에 end(state)를
-// 부른다. begin은 세션 hook 표에 레벨 binder를, 레벨 처리기에 클래스 키 공급을 건다(제품 호스트
-// — CommandletHost). begin 실패는 명령 실패이고 begin이 자기 준비를 되돌린다. begin이 없으면
-// 옵션은 사용법 오류다.
+// asset-cook의 Sparks 쿠킹 준비다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10,
+// Docs/Design/SparksRelease.ko.md 4절): `--sparks-program=<목록>`이 하나라도 있으면 처리기 등록
+// 뒤·CookProject 전에 begin(state, 세션, 목록 절대 경로들 — 받은 순서, 프로세스 설정 문맥 — null
+// 가능, programs, reason)을 부르고, begin이 성공했으면 명령 끝에 end(state)를 부른다. begin은 세션
+// hook 표에 레벨 binder를, 레벨 처리기에 클래스 키 공급을 걸고(제품 호스트 — CommandletHost),
+// cooked에 쿠킹 결과에 실을 묶음과 그것이 가리키는 에셋을 준다(end까지 살아 있다). begin 실패는
+// 명령 실패이고 begin이 자기 준비를 되돌린 뒤 reason에 영어 한 줄을 적는다(없으면 빈 글자). begin이
+// 없으면 옵션은 사용법 오류다.
+struct AssetCookScriptOutput {
+    // 구분마다 하나인 프로그램 묶음이다(CookProjectRequest::scriptPrograms).
+    Span<const CookScriptProgramFile> programs{};
+    // 묶음의 에셋 리터럴이다(CookProjectRequest::scriptProgramAssets).
+    Span<const AssetId> assets{};
+};
+
 struct AssetCookScriptSetup {
-    Result<void> (*begin)(void* state, EditSession& session, StringView programFile,
-                          config::ConfigContext* settings) noexcept = nullptr;
+    Result<void> (*begin)(void* state, EditSession& session, Span<const StringView> programFiles,
+                          config::ConfigContext* settings, AssetCookScriptOutput& cooked,
+                          StringBuilderBase& reason) noexcept = nullptr;
     void (*end)(void* state) noexcept = nullptr;
     void* state = nullptr;
 };

@@ -233,6 +233,22 @@ private:
                     return pushed;
                 }
             }
+
+            // 처리기가 더한 Hard 간선이다(노드 번호 = 대상 번호인 앞쪽 노드만 있다).
+            if (kind != PackageDependencyKind::Hard || at >= request_.targets->targets.Size()) {
+                continue;
+            }
+
+            for (const AssetId added : request_.targets->targets[at].added) {
+                const uint32* node = map_.Find(added);
+                if (node == nullptr || *node >= limit) {
+                    continue;
+                }
+
+                if (auto pushed = targets.TryPushBack(*node); !pushed) {
+                    return pushed;
+                }
+            }
         }
 
         first[limit] = static_cast<uint32>(targets.Size());

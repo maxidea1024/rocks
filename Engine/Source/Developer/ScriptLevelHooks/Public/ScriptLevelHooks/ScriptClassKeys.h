@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <Object/AssetId.h>
+#include <ScriptGame/ScriptAssetUses.h>
 
 // 레벨 cookKey의 Sparks 클래스 입력이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D7 —
 // 32.124절 lp8-D4).
@@ -19,6 +20,9 @@ class ScriptProgram;
 //
 // 모듈마다 `Asset("...")` 리터럴이 가리키는 AssetId도 쓴다(51장 ea-D7). contentHash에는 경로 글자만
 // 있어서, 같은 경로에 다른 에셋을 두면 클래스 기본값은 바뀌는데 해시는 그대로이기 때문이다.
+//
+// 클래스가 함수에서 쓰는 하드 에셋도 답한다(ScriptAssetUses — Docs/Design/SparksRelease.ko.md
+// 4.1절). 뺀 코드가 다른 프로그램은 함수 본문이 다르므로 AddUses로 더해 합친다.
 //
 // 사용 예(쿠킹 준비):
 //   ScriptClassKeys keys(allocator);
@@ -42,15 +46,22 @@ public:
     // 쓰고 참, 없으면(Sparks 클래스 아님·Build 전) 거짓이다. 오류: 할당 실패.
     Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept override;
 
+    // 같은 소스에서 다른 코드를 뺀 프로그램의 쓰임을 더한다(Build 뒤 — Build가 비운다). uses는 이
+    // 객체보다 오래 산다. 오류: 할당 실패.
+    Result<void> AddUses(const ScriptAssetUses& uses) noexcept;
+
+    // Build한 프로그램과 더한 프로그램에서 type 클래스가 쓰는 하드 에셋을 out에 더한다.
+    Result<void> AppendClassAssets(TypeId type, Array<AssetId>& out) const noexcept override;
+
 private:
     Allocator& allocator_;
     const ScriptProgram* program_ = nullptr;
     // 모듈 i의 직접 import 번호는 imports_[starts_[i] .. starts_[i + 1])이다.
     Array<usize> starts_;
     Array<usize> imports_;
-    // 모듈 i의 에셋 리터럴 답은 literals_[literalStarts_[i] .. literalStarts_[i + 1])이다.
-    Array<usize> literalStarts_;
-    Array<AssetId> literals_;
+    // 프로그램의 에셋 리터럴 답과 호출 그래프다.
+    ScriptAssetUses uses_;
+    Array<const ScriptAssetUses*> others_;
 };
 
 } // namespace rocks

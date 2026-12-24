@@ -189,13 +189,18 @@ internal static class GamePlanning
         }), .. projectModules];
         // 켠 플러그인의 모듈은 타깃이 직접 참조하지 않아도 빌드하고 주 실행 파일에 링크한다(Docs/Design/BuildTargets 3.9절 BD36, UE와
         // 같다). 메타데이터 생성도 같은 root 집합이다.
-        modules = [.. moduleSet.LinkIntoPrimary(modules, rules.Target.Modules)];
-        string[] targets = [.. rules.Target.Modules.Concat(moduleSet.IncludedPluginModules).Distinct(StringComparer.OrdinalIgnoreCase)];
+        // 정책이 넣은 Sparks 기능의 모듈도 같다(Docs/Design/SparksRelease.ko.md 6절).
+        (IReadOnlyList<NativeModuleInput> linkedModules, IReadOnlyList<string> featureModules) = rules.Target.ScriptPolicies.LinkFeatures(
+            rules.Target.Kind, configuration, moduleSet.LinkIntoPrimary(modules, rules.Target.Modules), rules.Target.Modules);
+        modules = [.. linkedModules];
+        string[] targets = [.. rules.Target.Modules.Concat(moduleSet.IncludedPluginModules).Concat(featureModules)
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
         // type 사이 의존 규칙(BD25)은 타깃과 무관하게 모든 프로젝트 모듈(기술자 type, 거르기 전)과 SDK 모듈로 본다. 도달 검사는 메타 생성보다
         // 먼저 한다(Docs/Design/BuildTargets 3.3절).
         var projectNames = rules.Modules.Select(module => module.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         ModuleTypeRules.ValidateDependencies([.. modules.Where(module => !projectNames.Contains(module.Name)), .. moduleSet.WithDescriptorTypes(rules.Modules)]);
         ModuleTypeRules.ValidateReach(rules.Target.Kind, configuration, modules, targets);
+        rules.Target.ScriptPolicies.ValidateReach(rules.Target.Kind, configuration, modules, targets);
         return new(moduleSet, MetadataLayout.Apply(context, modules, targets, createDirectories), targets, editorLink, variant);
     }
 
@@ -229,6 +234,13 @@ internal static class GamePlanning
         if (!target.Kind.Defines.SequenceEqual(new TargetKind(TargetType.Editor).Defines))
         {
             throw new ArgumentException($"Target {target.Name}: an Editor target must keep the Editor macro combination of the SDK Editor variant.");
+        }
+
+        // 빌드 정보는 SDK Editor 변형의 Core 공유 라이브러리에 있어 게임 Editor 타깃의 정책은 아무것도 바꾸지 못한다. 조용히 버리지 않고 거부한다.
+        if (target.ScriptPolicies != ScriptPolicies.Default)
+        {
+            throw new ArgumentException($"Target {target.Name}: an Editor target uses the ScriptEval and ExternalModules policies of the SDK Editor " +
+                "variant; set them on the Game, Client or Server target instead.");
         }
 
         if (target.LinkType != NativeLinkType.Modular)
@@ -272,14 +284,16 @@ internal static class GamePlanning
     /// <summary>
     /// 게임 타깃의 빌드 요청이다. 빌드 방식(유니티·PCH·작업 파일 분리·시간 측정·계획 모드)은 호출자가 덧붙인다. target은 타깃 규칙의 종류다
     /// (타깃 매크로와 빌드 정보 <c>CurrentTargetType()</c> — Docs/Design/BuildTargets 3.2절). editor가 있으면 SDK Editor 변형에 모듈을 더하는
-    /// Modular 확장 빌드다(<see cref="GameLayout.Editor"/>).
+    /// Modular 확장 빌드다(<see cref="GameLayout.Editor"/>). policies는 타깃 규칙의
+    /// Sparks 정책이다(Docs/Design/SparksRelease.ko.md 6절).
     /// </summary>
     public static NativeBuildRequest Request(NativeToolchain toolchain, NativeConfiguration configuration, string project, string output,
         IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<string> targets, string sdk, EngineVersion engineVersion, int jobs, TargetKind target,
-        GameEditorLink? editor) => new()
+        ScriptPolicies policies, GameEditorLink? editor) => new()
         {
             Toolchain = toolchain,
             Target = target,
+            ScriptPolicies = policies,
             Configuration = configuration,
             OutputDirectory = output,
             // Game 타깃은 정적 링크이므로 실행 파일에는 참조한 모듈만 들어간다.

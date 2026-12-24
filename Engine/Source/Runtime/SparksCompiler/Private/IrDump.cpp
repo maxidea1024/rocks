@@ -573,7 +573,8 @@ void TypeChecker::LowerProgram() noexcept {
             return;
         }
 
-        if (c.nodeBase_[module] != NoNode) {
+        const bool wanted = c.snippetModule_ == NoModule || module == c.snippetModule_;
+        if (wanted && c.nodeBase_[module] != NoNode) {
             LowerModule(module);
         }
     }
@@ -766,6 +767,10 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
             return;
         }
 
+        if (function.returnType != NoType && module == c.snippetModule_) {
+            encoder.AddTypes(function.returnType); // 결과를 보이는 데 쓴다(LowerSnippetResult)
+        }
+
         if (tree.Node(node).kind == SyntaxKind::Struct &&
             !encoder.SetStructDefault(owner, static_cast<uint32>(index))) {
             return;
@@ -889,6 +894,16 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
 } // namespace rocks::sparks::detail
 
 namespace rocks::sparks {
+
+bool Compilation::TakeModuleBytecode(uint32 module, BytecodeModule& out) noexcept {
+    if (ModuleBytecode(module) == nullptr) {
+        return false;
+    }
+
+    out = Move(bytecode_[module]);
+    lowered_[module] = 0;
+    return true;
+}
 
 const BytecodeModule* Compilation::ProbeBytecode() const noexcept {
     return probeBytecode_.IsEmpty() ? nullptr : &probeBytecode_[0];

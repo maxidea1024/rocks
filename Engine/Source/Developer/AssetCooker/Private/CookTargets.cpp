@@ -160,7 +160,7 @@ public:
           source_(request.mode == CookTargetMode::EditorSource), never_(allocator),
           primary_(allocator), primaryList_(allocator), visited_(allocator), excluded_(allocator),
           queue_(allocator), reversed_(allocator), reverseQueue_(allocator), cultures_(allocator),
-          localizedNever_(allocator), links_(allocator) {
+          localizedNever_(allocator), links_(allocator), added_(allocator) {
     }
 
     Result<void> Run() noexcept {
@@ -205,6 +205,10 @@ public:
             if (auto added = AddRequired(required[index], static_cast<uint32>(index)); !added) {
                 return added;
             }
+        }
+
+        for (const AssetId asset : request_.programAssets) {
+            AddProgramAsset(asset);
         }
 
         const bool partial = !request_.paths.IsEmpty();
@@ -628,6 +632,36 @@ private:
         return Result<void>::Success();
     }
 
+    // Sparks 프로그램이 가리키는 에셋 하나를 뿌리로 더한다. 실패는 오류 진단과 영어 Log Error 한
+    // 줄이다(참조한 쪽이 에셋이 아니라서 진단의 asset이 대상 자신이다).
+    void AddProgramAsset(AssetId asset) noexcept {
+        // FindById의 오류는 NotFound·AlreadyExists뿐이다.
+        auto found = request_.index->FindById(asset);
+        if (!found) {
+            const bool missing = found.Error() == ErrorCode::NotFound;
+            Diagnose(missing ? AssetDiagnosticCode::MissingDependency
+                             : AssetDiagnosticCode::DuplicateAssetId,
+                     false, asset);
+            Log::Error(LogCookTargets, "The Sparks program uses asset {Id}, which {Reason}", asset,
+                       missing ? StringView("is not in the asset index")
+                               : StringView("has several package files"));
+            return;
+        }
+
+        const AssetIndexEntry& entry = *found.Value();
+        if (IsNever(entry)) {
+            Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, asset);
+            Log::Error(LogCookTargets,
+                       "The Sparks program uses asset {Path} ({Id}), which is excluded by "
+                       "neverCook, an editor-only class, /Engine/Editor, or the localized version "
+                       "rules",
+                       entry.path.View(), asset);
+            return;
+        }
+
+        Enqueue(entry);
+    }
+
     // text가 가리키는 항목을 뿌리로 더한다. 아무것도 가리키지 않으면 alwaysCook은 경고·인자는
     // 오류 InvalidPath, 에셋 경로가 같은 경로 키 파일 둘 이상이면 오류 DuplicatePath다. 제외 대상
     // 항목은 경고 NeverCookReferenced다 — 다만 항목 자신이 에디터 콘텐츠가 아닌 더 넓은 지정(예:
@@ -879,6 +913,10 @@ private:
             }
         }
 
+        if (classifier != nullptr) {
+            FollowAdded(*classifier, entry);
+        }
+
         if (primary_.Contains(id)) {
             for (const PackageTag& tag : entry.tags) {
                 if (!IsCookBundleTag(tag)) {
@@ -896,6 +934,20 @@ private:
 
         if (!source_) {
             EnqueueLocalizedVariants(id);
+        }
+    }
+
+    // 처리기가 entry에 더하는 Hard 의존을 따라가고 기억한다(Finish가 대상에 나눠 준다).
+    void FollowAdded(const CookProcessor& processor, const AssetIndexEntry& entry) noexcept {
+        Array<AssetId> assets(allocator_);
+        if (auto collected = CollectAddedCookDependencies(processor, entry, assets); !collected) {
+            Keep(collected);
+            return;
+        }
+
+        for (const AssetId asset : assets) {
+            Follow(entry.id, asset, true);
+            Keep(added_.TryPushBack(AddedEdge{entry.id, asset}));
         }
     }
 
@@ -951,6 +1003,20 @@ private:
     // 보았다(Follow).
     void CheckExisting() noexcept {
         const CookedManifest& existing = *request_.existing;
+        bool programs = false;
+        for (const CookedManifestArtifact& artifact : existing.artifacts) {
+            programs = programs || artifact.kind == CookArtifactKind::ScriptProgram;
+        }
+
+        if (programs && request_.keepsScriptPrograms && !out_.removed.IsEmpty()) {
+            Log::Error(LogCookTargets,
+                       "This partial cook would keep the Sparks program of the previous cook, but "
+                       "{Count} assets are gone since then (the first is {Id}). Give the Sparks "
+                       "program again (--sparks-program)",
+                       static_cast<uint64>(out_.removed.Size()), out_.removed[0]);
+            Diagnose(AssetDiagnosticCode::IncompatibleCook, false, out_.removed[0]);
+        }
+
         for (const CookedManifestEntry& entry : existing.entries) {
             if (IsRemoved(entry.asset) || visited_.Contains(entry.asset)) {
                 continue;
@@ -981,9 +1047,21 @@ private:
             return reserved;
         }
 
+        // 더한 간선도 대상과 같은 순서로 둔다(대상마다의 간선이 이어진다).
+        algo::Sort(added_.View(), [](const AddedEdge& left, const AddedEdge& right) noexcept {
+            return left.from == right.from ? AssetIdLess(left.to, right.to)
+                                           : AssetIdLess(left.from, right.from);
+        });
+        usize edge = 0;
         for (const AssetIndexEntry* entry : queue_) {
             CookTarget target(allocator_);
             target.id = entry->id;
+            for (; edge < added_.Size() && added_[edge].from == entry->id; ++edge) {
+                if (auto pushed = target.added.TryPushBack(added_[edge].to); !pushed) {
+                    return pushed;
+                }
+            }
+
             target.primary = primary_.Contains(entry->id);
             if (target.primary) {
                 if (auto collected = CollectCookBundles(allocator_, *entry, target.bundles);
@@ -1030,6 +1108,12 @@ private:
     AssetIdSet localizedNever_;
     // 원본 → 판(LocalizedCookLinkLess 순)이다.
     Array<LocalizedCookLink> links_;
+    // 처리기가 더한 Hard 간선이다.
+    struct AddedEdge {
+        AssetId from{};
+        AssetId to{};
+    };
+    Array<AddedEdge> added_;
     ErrorCode error_ = ErrorCode::None;
 };
 
@@ -1221,7 +1305,8 @@ Result<void> ComputeCookTargets(Allocator& allocator, const CookTargetRequest& r
 
     // 원천은 인자만 뿌리이고 재사용은 PlanCookReuse다(22.4절 3).
     if (request.mode == CookTargetMode::EditorSource &&
-        (request.paths.IsEmpty() || request.existing != nullptr)) {
+        (request.paths.IsEmpty() || request.existing != nullptr ||
+         !request.programAssets.IsEmpty())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1250,6 +1335,33 @@ Result<const CookProcessor*> FindCookDependencyClassifier(const CookProcessorTab
     }
 
     return Result<const CookProcessor*>::Failure(found.Error());
+}
+
+Result<void> CollectAddedCookDependencies(const CookProcessor& processor,
+                                          const AssetIndexEntry& entry,
+                                          Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (auto appended = processor.AppendCookDependencies(entry, out); !appended) {
+        return appended;
+    }
+
+    algo::Sort(out.View(),
+               [](AssetId left, AssetId right) noexcept { return AssetIdLess(left, right); });
+    usize kept = 0;
+    for (usize at = 0; at < out.Size(); ++at) {
+        const AssetId asset = out[at];
+        bool skip = asset.IsNull() || asset == entry.id || (kept > 0 && out[kept - 1] == asset);
+        for (const PackageDependencyEntry& saved : entry.dependencies) {
+            skip = skip || (saved.kind == PackageDependencyKind::Hard && saved.asset == asset);
+        }
+
+        if (!skip) {
+            out[kept++] = asset;
+        }
+    }
+
+    // 줄이기는 실패하지 않는다.
+    return out.TryResize(kept);
 }
 
 bool CookDependencyFollowed(const CookProcessor* classifier, const TargetProfile* profile,

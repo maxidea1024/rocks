@@ -694,6 +694,10 @@ struct ScriptSetupProbe {
     char programText[512] = {};
     usize programBytes = 0;
     bool sessionOpen = false;
+    // 마지막 begin이 받은 목록 수와, begin이 줄 묶음이다.
+    usize programs = 0;
+    Span<const CookScriptProgramFile> offered{};
+    Span<const AssetId> assets{};
 
     StringView Program() const noexcept {
         return StringView(programText, programBytes);
@@ -707,13 +711,22 @@ Result<void> RecordScriptRegistration(void* state, CookProcessorTable& table) no
     return Result<void>::Success();
 }
 
-Result<void> RecordScriptBegin(void* state, EditSession& session, StringView programFile,
-                               config::ConfigContext* settings) noexcept {
+Result<void> RecordScriptBegin(void* state, EditSession& session,
+                               Span<const StringView> programFiles, config::ConfigContext* settings,
+                               AssetCookScriptOutput& cooked, StringBuilderBase& reason) noexcept {
     (void)settings;
     ScriptSetupProbe& probe = *static_cast<ScriptSetupProbe*>(state);
     probe.begunAt = probe.step++;
     ++probe.begins;
     probe.sessionOpen = session.service != nullptr;
+    probe.programs = programFiles.Size();
+    cooked.programs = probe.offered;
+    cooked.assets = probe.assets;
+    if (probe.beginError != ErrorCode::None) {
+        reason.Append("the probe refused");
+    }
+
+    const StringView programFile = programFiles[programFiles.Size() - 1];
     probe.programBytes = programFile.ByteCount() < sizeof(probe.programText)
                              ? programFile.ByteCount()
                              : sizeof(probe.programText);
@@ -1236,6 +1249,8 @@ TEST(AssetCookCommand_SparksProgram) {
 
         CHECK(usage({"--profile=Windows", "--sparks-program="}));
         CHECK(usage({"--profile=Windows", "--sparks-program=A", "--sparks-program=A"}));
+        CHECK(usage({"--profile=Windows", "--sparks-program=A", "--sparks-program=B",
+                     "--sparks-program=C", "--sparks-program=D"}));
         CHECK(usage({"--engine", "--profile=Windows", "--sparks-program=A"}));
         const StringView noHost[] = {"--profile=Windows", "--sparks-program=A"};
         CHECK(run.Cook(noHost) == 2);
@@ -1260,11 +1275,41 @@ TEST(AssetCookCommand_SparksProgram) {
     CHECK(cook.Cook() == 0);
     CHECK(probe.begins == 1 && probe.ends == 1);
 
+    // 여러 목록은 받은 순서로 넘기고, begin이 준 묶음은 쿠킹 결과에 실린다.
+    const uint8 clientPack[] = {1, 2, 3};
+    const uint8 serverPack[] = {4, 5};
+    const CookScriptProgramFile offered[] = {
+        {CookedScriptProgramNoServer, Span<const uint8>(clientPack, 3)},
+        {CookedScriptProgramNoClient, Span<const uint8>(serverPack, 2)}};
+    probe.offered = offered;
+    CHECK(cook.Cook({"--sparks-program=Client.json", "--sparks-program=Server.json", "--json"}) ==
+          0);
+    CHECK(probe.programs == 2);
+    CHECK(probe.Program().EndsWith("Server.json", StringComparison::CaseSensitive));
+    CHECK(cook.run.captured.out.View().Contains("ScriptProgram"));
+    CHECK(cook.run.captured.out.View().Contains("NO_SERVER"));
+    CHECK(cook.run.captured.out.View().Contains("NO_CLIENT"));
+    CHECK(probe.begins == 2 && probe.ends == 2);
+
+    // 묶음이 가리키는 에셋은 뿌리로 넘어간다: 없는 에셋이면 쿠킹이 실패한다.
+    const AssetId absent[] = {asset_test::FixedId(0xFFFFFFFFull)};
+    probe.assets = absent;
+    CHECK(cook.Cook({"--sparks-program=Client.json"}) != 0);
+    CHECK(probe.begins == 3 && probe.ends == 3);
+    probe.assets = {};
+
+    // 쓰지 못한 묶음은 그 구분을 말하고 실패한다.
+    const CookScriptProgramFile empty[] = {{CookedScriptProgramAll, Span<const uint8>()}};
+    probe.offered = empty;
+    CHECK(cook.Cook({"--sparks-program=All.json"}) == 1);
+    CHECK(cook.run.Error("could not write the Sparks program 'ALL'"));
+    CHECK(probe.begins == 4 && probe.ends == 4);
+
     probe.beginError = ErrorCode::InvalidArgument;
     CHECK(cook.Cook({"--sparks-program=Sparks/Program.sparkprogram.json"}) == 1);
     CHECK(cook.run.Error("asset-cook: InvalidArgument: ") &&
-          cook.run.Error("cannot prepare the Sparks program for cooking"));
-    CHECK(probe.begins == 2 && probe.ends == 1);
+          cook.run.Error("cannot prepare the Sparks program for cooking: the probe refused"));
+    CHECK(probe.begins == 5 && probe.ends == 4);
 }
 
 // 출력 실패: 요약·JSON·진단 줄·경고 줄·설정 실패 줄의 쓰기 실패는 명령 오류다.

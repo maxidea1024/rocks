@@ -438,6 +438,10 @@ private:
     bool Alive(uint64 handle) noexcept;
     // 초기값 캡처 중이라 host 호출·캡처 불가 언어 함수가 막혔는지다(ScriptRuntime 9절).
     bool HostCallsBlocked() const noexcept;
+    // 지금 frame이 필드 초기값 함수(`$init`)의 실행인지다. 초기값 캡처와 reload의 새 기본값 만들기
+    // 둘 다다. 초기값은 정지하거나 실행·이벤트를 남기지 못한다. reload가 거부되면 아무것도 남지
+    // 않아야 한다(SparksReload 6절). 초기값이 부른 host가 다시 들어온 실행은 해당하지 않는다.
+    bool FillsInitialValues() const noexcept;
     // CALLV(6.5절)의 대상을 host에 묻는다. native 대상이면 여기서 부르고 target.native가 참이다.
     // Sparks 대상이면 부르는 쪽이 frame을 만든다(target.module·function).
     VmFaultKind ResolveVirtualCall(uint32 ref, const Banks& banks, VmVirtualTarget& target,

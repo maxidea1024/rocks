@@ -287,9 +287,12 @@ Result<void> ScriptAssetBridge::Install(void* context, ScriptSession& session,
     }
 
     const ScriptLanguageFunction functions[] = {
-        {SoftLoadName, &bridge, &ScriptAssetBridge::BindLoad, &ScriptAssetBridge::CallLoad},
-        {LoadAllName, &bridge, &ScriptAssetBridge::BindLoadAll, &ScriptAssetBridge::CallLoadAll},
-        {FindName, &bridge, &ScriptAssetBridge::BindFind, &ScriptAssetBridge::CallFind}};
+        {SoftLoadName, &bridge, &ScriptAssetBridge::BindLoad, &ScriptAssetBridge::CallLoad,
+         ScriptAccess::World},
+        {LoadAllName, &bridge, &ScriptAssetBridge::BindLoadAll, &ScriptAssetBridge::CallLoadAll,
+         ScriptAccess::World},
+        {FindName, &bridge, &ScriptAssetBridge::BindFind, &ScriptAssetBridge::CallFind,
+         ScriptAccess::World}};
     for (const ScriptLanguageFunction& function : functions) {
         if (auto registered = runtime.RegisterLanguageFunction(function); !registered) {
             reason.AppendFormat("the host function '{}' could not be registered ({})",

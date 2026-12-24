@@ -4,6 +4,8 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <Platform/File.h>
+#include <ScriptGame/ScriptProgram.h>
 #include <ScriptLevelHooks/ScriptCookScripts.h>
 
 // asset-cook의 Sparks 재료 시험이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D7·R1·R3·
@@ -197,6 +199,41 @@ TEST(ScriptCookScripts_AssetLiterals) {
     REQUIRE(scene.Start(types, program.ListPath()));
     CHECK(scene.scripts.Host() == nullptr);
     CHECK(logs.Contains("the asset at path '/Game/P1' is not of the literal's type"));
+    CHECK(ErrorsAre(logs, 1));
+}
+
+// 실을 프로그램의 에셋(Docs/Design/SparksRelease.ko.md 4.1절): 모든 프로그램의 리터럴(Soft 포함)이
+// Guid 순으로 중복 없이 모인다. 색인에 없는 경로는 모듈과 경로를 말하는 실패다. Start 전과 두
+// 번째는 WrongContext다.
+TEST(ScriptCookScripts_ProgramAssets) {
+    constexpr uint64 PackAsset = 6211;
+    HookTypes types;
+    REQUIRE(types.prepared);
+    HookProgram program(types, "program-assets", AssetProgram, AssetManifest);
+    REQUIRE(program.written);
+    StringBuilder<256> reason(types.env.allocator);
+    auto loaded = ScriptProgram::Load(platform::PhysicalFileSystem(), program.ListPath(), reason);
+    REQUIRE(loaded);
+    const ScriptProgram* const shipped[] = {loaded.Value().Get(), loaded.Value().Get()};
+    {
+        CookScene scene(types);
+        CHECK(scene.scripts.AddPrograms(shipped, reason).Error() == ErrorCode::WrongContext);
+        REQUIRE(scene.assets.Add<asset_fixture::ScriptPack>(types.env, "P1.rasset", PackAsset));
+        REQUIRE(scene.Start(types, program.ListPath()));
+        CHECK(scene.scripts.ProgramAssets().IsEmpty());
+        REQUIRE(scene.scripts.AddPrograms(shipped, reason));
+        REQUIRE(scene.scripts.ProgramAssets().Size() == 1);
+        CHECK(scene.scripts.ProgramAssets()[0] == FixedId(PackAsset));
+        CHECK(scene.scripts.AddPrograms(shipped, reason).Error() == ErrorCode::WrongContext);
+    }
+
+    Logs logs;
+    CookScene missing(types);
+    REQUIRE(missing.Start(types, program.ListPath()));
+    reason.Clear();
+    CHECK(missing.scripts.AddPrograms(shipped, reason).Error() == ErrorCode::NotFound);
+    CHECK(reason.View() == "the Sparks module 'Main' uses the asset '/Game/P1', which is not in "
+                           "the project");
     CHECK(ErrorsAre(logs, 1));
 }
 

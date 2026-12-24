@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetCooker/CookRootLock.h>
+#include <AssetCooker/CookProcessor.h>
 #include <AssetCooker/CookRun.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/ProjectLayout.h>
@@ -59,6 +60,11 @@ struct CookPublishConfig {
     // 매니페스트 backend 표다(TargetProfiles MakeCookedManifestBackends — 10.3.1절 A4f2 8번).
     // Finish가 복사한다(Finish까지 살아야 한다). 셰이더 없는 프로필이면 비어 있다.
     Span<const CookedManifestBackend> backends{};
+    // 하드 의존 예산(byte — TargetProfile hardDependencyBudgetKb × 1024, 0이면 끔)과, 예산을 보는
+    // 타입을 답하는 처리기 표(빌림 — null이면 PrimaryAsset만)다. Finish가 병합까지 끝낸 항목 전부를
+    // 본다. 넘은 에셋이 있으면 오류 HardDependencyBudgetExceeded이고 게시하지 않는다.
+    uint64 hardDependencyBudgetBytes = 0;
+    const CookProcessorTable* processors = nullptr;
 };
 
 // 게시기다(CookPackages의 출력 sink). 한 쿠킹에 한 번 쓴다: Begin → Put·Reuse → Finish. 한
@@ -118,6 +124,17 @@ public:
     // 이미 준 culture AlreadyExists, 파일 IO 오류, 할당 실패.
     Result<void> PutText(StringView culture, Span<const uint8> bytes) noexcept;
 
+    // Sparks 프로그램 묶음 하나를 `Scripts/Project-<구분>-<hash>.sparkpack`에 Put과 같은 방식으로
+    // 두고 artifact 행(ScriptProgram)을 더한다(Docs/Design/SparksRelease.ko.md 4절). 재사용 키는
+    // 내용 해시다. 하나라도 주면 Finish는 merge의 ScriptProgram 행을 이어받지 않는다 — 다른
+    // 소스에서 만든 프로그램이 섞이지 않게 한다. 하나도 주지 않은 부분 쿠킹은 이어받는다. 예:
+    //   if (auto put = publisher.PutScriptProgram(CookedScriptProgramAll, pack.View()); !put) {
+    //       return put;
+    //   }
+    // 오류: Begin 전·Finish 뒤, 빈 byte·CookedArtifactMaxBytes 초과·모르는 구분 InvalidArgument,
+    // 이미 준 구분 AlreadyExists, 파일 IO 오류, 할당 실패.
+    Result<void> PutScriptProgram(StringView formatId, Span<const uint8> bytes) noexcept;
+
     // 이번 쿠킹의 패키지 항목(Put·Reuse 순 — Finish 전)이다. 비에셋 산출물 단계가 쿠킹 패키지 목록
     // (CookArtifactRequest::packages)을 만드는 데 쓴다.
     Span<const CookedManifestEntry> Entries() const noexcept {
@@ -134,17 +151,18 @@ public:
     // 있으면 부분 쿠킹이다 — merge의 항목 중 이번 항목도 removed도 아닌 것을
     // 더하고, CheckCookedManifestMerge가 다르면 오류 진단 IncompatibleCook을 남기고 게시하지
     // 않는다. merge가 없으면 전체 쿠킹이다 — 게시 뒤 새 매니페스트가 가리키지 않는 `Packages/`·
-    // `Shaders/` 파일과 `Localization/`의 `.textcat` 파일을 지운다(못 지우면 경고). 언어별 에셋 판
+    // `Shaders/` 파일과 `Localization/`의 `.textcat`·`Scripts/`의 `.sparkpack` 파일을 지운다(못
+    // 지우면 경고). 언어별 에셋 판
     // 짝 테이블은 병합까지 끝낸 항목으로 다시 짓는다(FillCookedLocalizedVariants —
     // Localization 6.5절 LZ5d2b). 매니페스트 검증 위반은 그 진단 코드로 오류 진단을 남기고 게시하지
     // 않는다. 오류: Begin 전·두 번째 호출 InvalidArgument, 동기화·쓰기·교체·열거 IO 오류, 할당
     // 실패.
     Result<void> Finish(const CookedManifest* merge, Span<const AssetId> removed) noexcept;
 
-    // manifest가 가리키지 않는 `Packages/`·`Shaders/` 파일과 `Localization/`의 `.textcat` 파일을
-    // 지운다(못 지우면 경고 진단). Finish의 전체 쿠킹 정리와 같은 규칙이다. 에디터 원천은
-    // Initialize 때 Begin 뒤 이것만 부르고 Finish하지 않는다(세션 중에는 로더가 연 파일을 지우지
-    // 않는다 — 22.4절 5 "AS5d 세부"). 예:
+    // manifest가 가리키지 않는 `Packages/`·`Shaders/` 파일과 `Localization/`의 `.textcat`,
+    // `Scripts/`의 `.sparkpack` 파일을 지운다(못 지우면 경고 진단). Finish의 전체 쿠킹 정리와 같은
+    // 규칙이다. 에디터 원천은 Initialize 때 Begin 뒤 이것만 부르고 Finish하지 않는다(세션 중에는
+    // 로더가 연 파일을 지우지 않는다 — 22.4절 5 "AS5d 세부"). 예:
     //   if (auto begun = publisher.Begin(lock); begun) {
     //   (void)publisher.RemoveUnreferenced(record); }
     // 오류: Begin 전·Finish 뒤 InvalidArgument, 열거 IO 오류, 할당 실패.
@@ -185,9 +203,12 @@ private:
     Result<void> RememberDirectory(StringView directory) noexcept;
     Result<void> SyncDirectories() noexcept;
     Result<void> RemoveFiles(const CookedManifest& manifest) noexcept;
-    // `Localization/` 바로 아래에서 referenced(정렬한 쿠킹 루트 기준 경로)에 없는 `.textcat`을
-    // 지운다.
-    Result<void> RemoveTextFiles(Span<const String> referenced) noexcept;
+    // 쿠킹 루트의 folder 바로 아래에서 referenced(정렬한 쿠킹 루트 기준 경로)에 없는 extension
+    // 파일을 지운다. 폴더가 없으면 할 일이 없다.
+    Result<void> RemoveOwnedFiles(StringView folder, StringView extension,
+                                  Span<const String> referenced) noexcept;
+    // 쿠킹 루트 아래 folder가 아직 없으면 루트도 동기화하게 기억한다(새 이름이 루트에 남게).
+    Result<void> RememberNewFolder(StringView folder) noexcept;
     Result<void> Warn(AssetDiagnosticCode code, AssetId asset, ErrorCode error) noexcept;
     Result<void> Refuse(AssetDiagnosticCode code, AssetId asset, AssetId related,
                         ErrorCode error) noexcept;

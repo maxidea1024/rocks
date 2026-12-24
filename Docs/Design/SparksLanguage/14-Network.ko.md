@@ -195,7 +195,7 @@ class Dash : ScriptableComponent, NetSteppable {
 
 ### 14.7 빌드별 본문 제거
 
-클라이언트 실행 파일에 서버 판정식이 실리지 않게 한다(GN 8.6절, SD86·SD89). 컴파일 설정 `CodeStrip: None | Server | Client`가 정하고 게임 타깃의 종류에서 온다(`.sparkc`는 쿠킹이 아니라 게임 타깃을 빌드할 때 만든다 — ScriptRuntime 33장): Client 타깃은 `Server`, Server 타깃은 `Client`, 나머지는 `None`이다. `sparks build --strip server|client`이고 프로그램 목록이 그 값을 적는다(SparksTools 7.5절).
+클라이언트 실행 파일에 서버 판정식이 실리지 않게 한다(GN 8.6절, SD86·SD89). 컴파일 설정 `CodeStrip: None | Server | Client`가 정하고 게임 타깃의 종류에서 온다(`.sparkc`는 쿠킹이 아니라 게임 타깃을 빌드할 때 만들고, 쿠킹은 그 결과를 묶기만 한다 — ScriptRuntime 33장, [출시](../SparksRelease.ko.md) 4절): Client 타깃은 `Server`, Server 타깃은 `Client`, 나머지는 `None`이다. `sparks build --strip server|client`이고 프로그램 목록이 그 값을 적는다(SparksTools 7.5절).
 
 | 타깃 | 빼는 것 |
 |---|---|

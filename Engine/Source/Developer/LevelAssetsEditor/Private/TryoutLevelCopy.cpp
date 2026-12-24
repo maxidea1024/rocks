@@ -2,8 +2,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelDiagnostics.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Object/NativeEditData.h>
+#include <World/Level.generated.h>
 #include <World/LevelExpandedReference.h>
 #include <World/LevelSaveChecks.h>
 #include <World/LevelStrip.h>
@@ -27,6 +29,40 @@ constexpr ContextId TryoutNativeCheckContext{0x4c45564c5452594eull, 1};
 // Tryout 복제가 쓰지 않는 필드다(ReflectionExtensions 9.1절 — Tryout 복제 = DuplicateTransient,
 // NonTryoutDuplicateTransient는 남긴다. UE PPF_DuplicateForPIE).
 constexpr uint32 TryoutSkippedFieldFlags = static_cast<uint32>(FieldFlags::DuplicateTransient);
+
+// 실행 중에 있을 수 있는 클래스다: 본문 타입, 본문 값이 고른 클래스, 배치가 더하는 노드 타입과 고른
+// 클래스(저장이 Level.BodyType 태그에 담는 것과 같다).
+Result<void> CollectTryoutClassTypes(Allocator& allocator, World& edit, ObjectHandle level,
+                                     const LevelBodyEncodeResult& encoded,
+                                     const AssetTypeHookTable* hooks, Array<TypeId>& out) noexcept {
+    if (hooks != nullptr) {
+        auto placed = edit.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
+            if (auto types = CollectLevelPlacementTypes(allocator, hooks, owner.Placements(), out);
+                !types) {
+                return types;
+            }
+
+            return CollectLevelPlacementClassUses(allocator, hooks, edit.Objects().Types(),
+                                                  owner.Placements(), out);
+        });
+        if (!placed) {
+            return placed;
+        }
+    }
+
+    for (const WorldBodyType& row : encoded.description.types) {
+        if (auto pushed = out.TryPushBack(row.type); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto added = out.TryAppend(encoded.classUses.View()); !added) {
+        return added;
+    }
+
+    SortLevelTypes(out);
+    return Result<void>::Success();
+}
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -248,8 +284,8 @@ Result<void> ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
 } // namespace
 
 Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandle level,
-                                  const LevelScriptRegistryBinder* binder,
-                                  TryoutLevelBody& out) noexcept {
+                                  const LevelScriptRegistryBinder* binder, TryoutLevelBody& out,
+                                  const AssetTypeHookTable* hooks) noexcept {
     out.level = AssetId{};
     out.lightingData = AssetId{};
     out.levelTransform = Transform{};
@@ -257,6 +293,7 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     out.bytes.Clear();
     out.types.Clear();
     out.subobjects.Clear();
+    out.classTypes.Clear();
     out.actorCount = 0;
     out.main = false;
     out.nativeData.Clear();
@@ -344,6 +381,16 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
         return made;
     }
 
+    Array<TypeId> classTypes(allocator);
+    if (auto collected =
+            CollectTryoutClassTypes(allocator, edit, level, encoded, hooks, classTypes);
+        !collected) {
+        Log::Error(LogTryoutLevelCopy,
+                   "Level {Level} classes could not be listed for tryout: {Error}", out.level.value,
+                   ErrorCodeName(collected.Error()));
+        return collected;
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // 리플렉션 밖 native 편집 데이터(40.8절 4). 실패하면 본문을 비운다(Tryout 시작 실패).
     if (auto native = EncodeTryoutNativeData(allocator, edit, level, encoded, binder, out);
@@ -364,6 +411,7 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     out.bytes = Move(encoded.bytes);
     out.types = Move(encoded.description.types);
     out.subobjects = Move(encoded.description.subobjects);
+    out.classTypes = Move(classTypes);
     out.actorCount = encoded.actorCount;
     return Result<void>::Success();
 }

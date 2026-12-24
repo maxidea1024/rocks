@@ -257,6 +257,23 @@ inline Outcome RunBinary(Opcode op, uint64 left, uint64 right) noexcept {
     return Run(execution, assembler.Linked(), 0, Span<const uint64>(arguments, 2));
 }
 
+// Scalar 하나를 받는 op(C를 쓰지 않는다)의 결과다.
+inline Outcome RunUnary(Opcode op, uint64 value) noexcept {
+    SystemAllocator allocator;
+    Assembler assembler(allocator);
+    assembler.Begin("Unary", BinaryShape());
+    assembler.Emit(EncodeABC(op, 2, 0, 0));
+    assembler.Emit(EncodeABC(Opcode::Ret, 2, 1, 0));
+    assembler.End();
+    if (!Verify(assembler)) {
+        return Outcome{};
+    }
+
+    VmExecution execution(allocator);
+    const uint64 arguments[] = {value, 0};
+    return Run(execution, assembler.Linked(), 0, Span<const uint64>(arguments, 2));
+}
+
 inline bool Returns(const Outcome& outcome, uint64 value) noexcept {
     return outcome.outcome == VmOutcome::Returned && outcome.value == value;
 }

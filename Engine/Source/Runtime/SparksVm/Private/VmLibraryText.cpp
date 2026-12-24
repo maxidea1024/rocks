@@ -195,6 +195,7 @@ VmFaultKind StringSplit(T& call) noexcept {
 
     array->valueBank = static_cast<uint8>(BytecodeBank::Buf);
     array->valueSlots = 1;
+    array->depth = 1; // 문자열의 배열
     array->count = 0; // 채운 만큼만 센다(중간 실패 때 놓을 수 있게)
     uint64* slots = reinterpret_cast<uint64*>(array->Bytes());
     auto add = [&](StringView piece) noexcept {

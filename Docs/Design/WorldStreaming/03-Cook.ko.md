@@ -48,6 +48,8 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 
 ## 3.6 쿠킹 출력
 
+셀의 하드 의존에는 그 셀에 든 Sparks 객체의 클래스가 본문에서 쓰는 에셋이 들어간다. 주 본문과 셀은 저마다 자기 객체의 몫만 갖는다([Sparks 출시](../SparksRelease.ko.md) 4.1절).
+
 `LevelAsset`에 쿠킹 전용 필드를 더한다(`ReadOnly` — 에디터 원천에서는 비어 있다).
 
 | 필드 | 형 | 뜻 |

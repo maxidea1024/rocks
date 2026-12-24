@@ -44,6 +44,25 @@ public:
     }
 };
 
+// from 에셋에 Hard 의존 to를 더하는 처리기다(쿠킹은 기본과 같다).
+class AddingProcessor final : public CookProcessor {
+public:
+    AddingProcessor(uint64 user, uint64 used) noexcept : from(user), to(used) {
+    }
+
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0xADD1, 1}, Guid{0xADD1, 2}};
+    }
+
+    Result<void> AppendCookDependencies(const AssetIndexEntry& entry,
+                                        Array<AssetId>& out) const noexcept override {
+        return entry.id == FixedId(from) ? out.TryPushBack(FixedId(to)) : Result<void>::Success();
+    }
+
+    uint64 from;
+    uint64 to;
+};
+
 // 다른 프로파일 id로 쿠킹 패키지를 쓰는 처리기다(로더 대조가 잡아야 한다).
 class WrongProfileProcessor final : public CookProcessor {
 public:
@@ -407,6 +426,32 @@ TEST(CookRun_OpenSetManagement) {
     REQUIRE(CookPackages(env.allocator, small, tinyResult));
     CHECK(tiny.records.Size() == 8 && tinyResult.releases > 0 && tinyResult.opens > result.opens);
     CHECK(scene.set.Count() == 1);
+}
+
+// 처리기가 더한 의존도 먼저 쿠킹한다(id 순으로는 뒤인 Hub를 Leaf보다 — Hub가 저장한 Leaf 의존과
+// 순환이 되지 않게 Base가 Leaf를 쓴다: Base < Leaf).
+TEST(CookRun_AddedDependenciesFirst) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    const AddingProcessor adding(BaseId, LeafId);
+    CookRunScene plain(env, false, nullptr, false);
+    REQUIRE(plain.ready && plain.Prepare());
+    CookRunOutput plainOutput(env.allocator);
+    CookRunResult plainResult(env.allocator);
+    REQUIRE(CookPackages(env.allocator, plain.Request(plainOutput), plainResult));
+    CHECK(plainOutput.PositionOf(BaseId) < plainOutput.PositionOf(LeafId));
+
+    // Prepare의 대상 계산은 처리기를 보지 않으므로 여기서 다시 계산한다.
+    AssetEnv addedEnv;
+    REQUIRE(addedEnv.Ready());
+    CookRunScene scene(addedEnv, false, &adding, false);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.PrepareWithProcessors());
+    CookRunOutput output(addedEnv.allocator);
+    CookRunResult result(addedEnv.allocator);
+    REQUIRE(CookPackages(addedEnv.allocator, scene.Request(output), result));
+    CHECK(output.records.Size() == 8 && result.diagnostics.IsEmpty());
+    CHECK(output.PositionOf(LeafId) < output.PositionOf(BaseId));
 }
 
 // 에셋별 오류는 진단으로 모으고 나머지를 쿠킹한다: 읽기 전용 패키지 UnsupportedVersion, 키 계산 뒤

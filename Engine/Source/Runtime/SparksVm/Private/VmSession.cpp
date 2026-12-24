@@ -950,7 +950,8 @@ void VmSession::ReleaseSyncResult(VmSyncResult& result) noexcept {
 
 Result<VmCallResult> VmSession::CallFunction(const VmLinkedModule& module, uint32 function,
                                              Span<const uint64> scalars, Span<const uint64> refs,
-                                             Span<VmBuffer* const> buffers) noexcept {
+                                             Span<VmBuffer* const> buffers,
+                                             uint64 instructions) noexcept {
     if (closed_ || execution_.running_ || function >= module.Module().functions.Size()) {
         return Result<VmCallResult>::Failure(ErrorCode::InvalidArgument);
     }
@@ -963,13 +964,13 @@ Result<VmCallResult> VmSession::CallFunction(const VmLinkedModule& module, uint3
         return Result<VmCallResult>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Enter(NoBytecodeIndex, module, function, scalars, refs, buffers);
+    return Enter(NoBytecodeIndex, module, function, scalars, refs, buffers, instructions);
 }
 
 Result<VmCallResult> VmSession::Enter(uint32 instance, const VmLinkedModule& module,
                                       uint32 function, Span<const uint64> scalars,
-                                      Span<const uint64> refs,
-                                      Span<VmBuffer* const> buffers) noexcept {
+                                      Span<const uint64> refs, Span<VmBuffer* const> buffers,
+                                      uint64 instructions) noexcept {
     BeginEntry();
     execution_.keepLogs_ = true;
     struct KeepLogs {
@@ -980,7 +981,9 @@ Result<VmCallResult> VmSession::Enter(uint32 instance, const VmLinkedModule& mod
     } keepLogs{execution_};
     const uint32 outerInstance = currentInstance_;
     currentInstance_ = instance;
-    auto called = execution_.Call(module, function, scalars, refs, buffers, FragmentLimits(false));
+    VmLimits limits = FragmentLimits(false);
+    limits.instructions = instructions != 0 ? instructions : limits.instructions;
+    auto called = execution_.Call(module, function, scalars, refs, buffers, limits);
     currentInstance_ = outerInstance;
     SettleWaits(called);
     if (!called) {
@@ -1669,6 +1672,24 @@ void VmSession::RecordFault(const VmFault& fault, uint32 instance) noexcept {
     record.kind = fault.kind;
     record.count = 1;
     static_cast<void>(faults_.TryPushBack(record)); // 기록 실패는 기록만 버린다
+}
+
+void VmSession::ForgetCode(const VmLinkedModule& code) noexcept {
+    for (usize at = faults_.Size(); at > 0; --at) {
+        if (faults_[at - 1].module == &code) {
+            static_cast<void>(faults_.TryRemoveAt(at - 1)); // 줄이기는 실패하지 않는다
+        }
+    }
+
+    for (usize at = ignored_.Size(); at > 0; --at) {
+        if (ignored_[at - 1].module == &code) {
+            static_cast<void>(ignored_.TryRemoveAt(at - 1));
+        }
+    }
+
+    if (execution_.debugger_ != nullptr) {
+        execution_.debugger_->ForgetModule(code);
+    }
 }
 
 void VmSession::RecordIgnored(const VmIgnoredSite& site) noexcept {

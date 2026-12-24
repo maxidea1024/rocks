@@ -7,6 +7,7 @@
 #include <Object/TypeRegistry.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptRuntime/ScriptValueNames.h>
 #include <Tags/Tag.generated.h>
 
 namespace rocks::script_debug_detail {
@@ -372,7 +373,7 @@ void FieldCollector::AppendValue(const ValueType& type, const FieldValue& value)
         }
 
         ScriptHost& host = runtime_.Host();
-        objects_.AppendObject(registry_, host.Access(), value.reference, text_);
+        ScriptValueNames(objects_.allocator_, host).AppendObject(value.reference, text_);
         const auto object = host.ToVm(value.reference);
         if (use_ == Use::Child && object && registry_.AcquireType(host.Access(), value.reference)) {
             out_[out_.Size() - 1].object = object.Value();

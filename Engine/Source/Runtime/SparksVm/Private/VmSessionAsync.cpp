@@ -1023,6 +1023,7 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
         if (loadError == 0) {
             // 버퍼 값은 Result가 참조 하나를 더 쥔다(대기의 참조는 대기를 놓을 때 놓는다).
             const bool buffered = loadBuffer != nullptr;
+            VmHoldChild(loadResult, loadBuffer);
             loadResult->count = 2;
             loadResult->valueBank =
                 static_cast<uint8>(buffered ? BytecodeBank::Buf : BytecodeBank::Ref);
@@ -1114,8 +1115,7 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     VmDebugger* const debugger = execution_.debugger_;
     const uint64 debugExecution = debugger != nullptr ? debugger->Begin(entry.debugId) : 0;
     auto continued = execution_.Continue(FragmentLimits(false));
-    if (debugger != nullptr &&
-        (!continued || continued.Value().outcome != VmOutcome::Suspended)) {
+    if (debugger != nullptr && (!continued || continued.Value().outcome != VmOutcome::Suspended)) {
         // 하위 실행이 끝났으면 step은 그 끝을 기다리는 실행으로 간다. fault는 부모까지 끝낸다.
         const bool completed = continued && continued.Value().outcome != VmOutcome::Faulted;
         debugger->Finish(debugExecution, completed ? WaitingDebugId(childWait) : 0);

@@ -67,6 +67,21 @@ public:
                 }
             }
 
+            if (classifier.Value() != nullptr) {
+                Array<AssetId> added(impl_.allocator);
+                if (auto collected =
+                        CollectAddedCookDependencies(*classifier.Value(), entry, added);
+                    !collected) {
+                    return collected;
+                }
+
+                for (const AssetId asset : added) {
+                    if (auto visited = Visit(asset); !visited) {
+                        return visited;
+                    }
+                }
+            }
+
             if (auto followed = FollowBundles(entry); !followed) {
                 return followed;
             }

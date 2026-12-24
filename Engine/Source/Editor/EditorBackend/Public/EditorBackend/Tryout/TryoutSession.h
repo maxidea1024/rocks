@@ -187,6 +187,9 @@ public:
     }
 
 private:
+    // 레벨 사본의 Sparks 클래스가 쓰는 에셋을 상주시킨다(Docs/Design/SparksRelease.ko.md 4.1.1절).
+    void HoldLevelAssets() noexcept;
+
     // GameInstanceClient가 기본 맵을 열 때 부른다(MapPrepare — 본문이 주 Level일 때만 단다). 복제
     // 본문을 편입 전 PreparedLevel로 준비한다(adoption_의 제거 수를 채운다).
     static Result<PreparedLevel> PrepareTryoutWorld(World& world, void* context) noexcept;

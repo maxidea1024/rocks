@@ -198,6 +198,10 @@ public:
         return Result<bool>::Success(true);
     }
 
+    Result<void> AppendClassAssets(TypeId, Array<AssetId>&) const noexcept override {
+        return Result<void>::Success();
+    }
+
     uint32 revision = 1;
 };
 

@@ -41,6 +41,11 @@ public:
     // 스크립트 필드의 값을 `@edit` 범위 안으로 고치는 자리다. 스크립트 객체가 아니면 할 일이 없다.
     virtual void OnSavedValuesRestored(ObjectHandle object) noexcept = 0;
 
+    // object를 World 상태에 담아도 되는지다. 게임 밖에서 적재한 모듈의 객체면 거짓이다: 그 모듈이
+    // 없는 게임도 저장을 읽을 수 있어야 한다(Docs/Design/SparksRelease.ko.md 7.6절). 스크립트
+    // 객체가 아니면 참이다.
+    virtual bool MaySaveWithWorld(ObjectHandle object) const noexcept = 0;
+
 protected:
     ScriptObjectHost() noexcept = default;
     ~ScriptObjectHost() = default;

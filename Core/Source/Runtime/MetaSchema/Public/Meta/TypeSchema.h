@@ -831,10 +831,14 @@ enum class FunctionFlags : uint32 {
     // 서버 권한 치트다(ROCKS_FUNCTION(Cheat, Authority) — 24.4절). Cheat와 함께만 쓴다. 네트워크
     // 단계 전에는 Client 역할에서 거부한다.
     Authority = 1u << 12,
+    // 파일·장치 등 World 밖의 상태에 닿는 Sparks 노출 함수다(ScriptEffects의 `io`에서 나온다 —
+    // Docs/Design/SparksRelease.ko.md 7.3절). 외부 모듈은 Storage 권한이 있어야 부른다. Sparks에
+    // 노출한 함수만이고 Pure와 함께 쓸 수 없다.
+    ScriptIo = 1u << 13,
 };
 
 // FunctionFlags의 알려진 비트 전부다(등록 검사).
-inline constexpr uint32 KnownFunctionFlags = (1u << 13) - 1;
+inline constexpr uint32 KnownFunctionFlags = (1u << 14) - 1;
 
 // 타입 체인 하나의 변경 통지 대상(Notify 필드·함수) 수
 // 상한이다(Docs/Design/ChangeNotification.ko.md CN-D2 — 넘으면 등록 InvalidArgument). 통지 번호는

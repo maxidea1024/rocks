@@ -76,13 +76,16 @@ struct CookTargetBundle {
 };
 
 struct CookTarget {
-    explicit CookTarget(Allocator& allocator) noexcept : bundles(allocator) {
+    explicit CookTarget(Allocator& allocator) noexcept : bundles(allocator), added(allocator) {
     }
 
     AssetId id{};
     bool primary = false;
     // PrimaryAsset의 bundle(이름 순)이다.
     Array<CookTargetBundle> bundles;
+    // 처리기가 더한 Hard 의존(AssetId 순, 중복 없음 — CookProcessor::AppendCookDependencies)이다.
+    // 저장한 Hard 의존은 없다. 키와 쿠킹 순서가 저장한 Hard 간선과 함께 쓴다.
+    Array<AssetId> added;
 };
 
 // 대상 계산의 쓰임이다(Docs/Design/AssetSystem 22.4절 3 — SP-AS5 EPS7).
@@ -111,6 +114,15 @@ struct CookTargetRequest {
     // 부분 쿠킹의 인자 경로(에셋·디렉터리 — ClassifyCookPath 형식)다. Game에서 비면 전체 쿠킹이다.
     // EditorSource는 에셋 경로만 받고 비면 InvalidArgument다.
     Span<const StringView> paths{};
+    // 함께 게시할 Sparks 프로그램이 가리키는 에셋이다(Docs/Design/SparksRelease.ko.md 4.1절).
+    // 게임 쿠킹에서 전체·부분 모두 뿌리다. 색인에 없음 MissingDependency, 같은 id 둘
+    // DuplicateAssetId, 쿠킹에서 뺀 에셋 NeverCookReferenced(모두 오류 진단, asset = 그 에셋)다.
+    // EditorSource는 비어 있어야 한다(아니면 InvalidArgument).
+    Span<const AssetId> programAssets{};
+    // 부분 쿠킹이 existing의 Sparks 프로그램을 이어받는지다(새 프로그램을 주지 않았다). 참인데
+    // 사라진 에셋이 있으면 IncompatibleCook 오류 진단이다(asset = 처음 사라진 에셋): 그 프로그램이
+    // 그 에셋을 쓰는지 알 수 없고, 쓴다면 게임이 시작하지 못한다.
+    bool keepsScriptPrograms = false;
     // 부분 쿠킹의 기존 매니페스트다(없으면 null).
     const CookedManifest* existing = nullptr;
     // 처리기의 의존 판정이다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정"). 둘 다 주거나 둘 다
@@ -182,6 +194,17 @@ ROCKS_ASSETCOOKER_API Result<void> ComputeCookTargets(Allocator& allocator,
 ROCKS_ASSETCOOKER_API Result<const CookProcessor*>
 FindCookDependencyClassifier(const CookProcessorTable* processors,
                              const AssetIndexEntry& entry) noexcept;
+
+// 처리기가 더하는 Hard 의존(CookProcessor::AppendCookDependencies)에서 저장한 Hard와 null·entry
+// 자신·중복을 뺀 것을 AssetId 순으로 out에 담는다(들어올 때 비운다). 예:
+//   Array<AssetId> added(allocator);
+//   if (auto collected = CollectAddedCookDependencies(processor, entry, added); !collected) {
+//       return collected;
+//   }
+// 오류: AppendCookDependencies의 오류, 할당 실패.
+ROCKS_ASSETCOOKER_API Result<void> CollectAddedCookDependencies(const CookProcessor& processor,
+                                                                const AssetIndexEntry& entry,
+                                                                Array<AssetId>& out) noexcept;
 
 // entry의 dependency 간선을 따라가는지다. Hard는 판정이 Skip이 아니면, Soft는 판정이 Follow이거나
 // followSoft(cookSoftReferences — 원천은 거짓)이고 Skip이 아니면 참이다. 그 밖의 간선(EditorOnly·

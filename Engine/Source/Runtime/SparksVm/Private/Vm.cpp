@@ -534,6 +534,13 @@ Result<VmBuffer*> VmExecution::NewResult(uint64 code, uint8 valueBank,
         return fail(ErrorCode::InvalidArgument);
     }
 
+    const bool buffers = valueBank == static_cast<uint8>(BytecodeBank::Buf);
+    for (const uint64 slot : values) {
+        if (buffers && !VmMayHoldChild(reinterpret_cast<VmBuffer*>(static_cast<usize>(slot)))) {
+            return fail(ErrorCode::InvalidArgument);
+        }
+    }
+
     const Allocation allocation =
         Allocate(VmBufferKind::Result, uint64(values.Size()) + 1, sizeof(uint64), 0);
     if (allocation.error != ErrorCode::None) {
@@ -552,6 +559,9 @@ Result<VmBuffer*> VmExecution::NewResult(uint64 code, uint8 valueBank,
     slots[0] = code;
     for (usize at = 0; at < values.Size(); ++at) {
         slots[at + 1] = values[at];
+        if (buffers) {
+            VmHoldChild(result, reinterpret_cast<VmBuffer*>(static_cast<usize>(values[at])));
+        }
     }
 
     return Result<VmBuffer*>::Success(result);
@@ -567,6 +577,12 @@ Result<VmBuffer*> VmExecution::NewStruct(Span<const uint64> scalars, Span<const 
 
         return Result<VmBuffer*>::Failure(error);
     };
+    for (const VmBuffer* child : children) {
+        if (!VmMayHoldChild(child)) {
+            return fail(ErrorCode::InvalidArgument);
+        }
+    }
+
     const uint64 slots = uint64(scalars.Size()) + refs.Size() + children.Size();
     const Allocation allocation = Allocate(VmBufferKind::Struct, slots, sizeof(uint64), 0);
     if (allocation.error != ErrorCode::None) {
@@ -594,6 +610,7 @@ Result<VmBuffer*> VmExecution::NewStruct(Span<const uint64> scalars, Span<const 
     }
 
     for (VmBuffer* child : children) {
+        VmHoldChild(value, child);
         target[at++] = static_cast<uint64>(reinterpret_cast<usize>(child));
     }
 
@@ -603,7 +620,7 @@ Result<VmBuffer*> VmExecution::NewStruct(Span<const uint64> scalars, Span<const 
 bool VmExecution::SetStructChild(VmBuffer* target, uint32 index, VmBuffer* child) noexcept {
     // 자기 자신을 자식으로 두면 순환이라 해제가 끝나지 않는다.
     if (target == nullptr || target->kind != VmBufferKind::Struct || index >= target->capacity ||
-        target->references > 1 || child == target) {
+        target->references > 1 || child == target || !VmMayHoldChild(child)) {
         Release(child);
         return false;
     }
@@ -612,6 +629,7 @@ bool VmExecution::SetStructChild(VmBuffer* target, uint32 index, VmBuffer* child
         reinterpret_cast<uint64*>(target->Bytes())[target->count - target->capacity + index];
     VmBuffer* previous = reinterpret_cast<VmBuffer*>(static_cast<usize>(slot));
     slot = static_cast<uint64>(reinterpret_cast<usize>(child));
+    VmHoldChild(target, child);
     Release(previous);
     return true;
 }

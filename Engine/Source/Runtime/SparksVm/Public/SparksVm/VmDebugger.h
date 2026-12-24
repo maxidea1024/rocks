@@ -30,6 +30,9 @@
 
 namespace rocks::sparks {
 
+// 컴파일한 식이나 문장의 결과를 담는 지역 변수의 이름이다. 그 타입 표기가 결과의 타입이다.
+inline constexpr StringView VmResultLocal = "$result";
+
 class VmDebugger;
 class VmSession;
 struct VmBuffer;
@@ -43,7 +46,8 @@ enum class VmStopReason : uint8 {
 
 // 멈춘 뒤 이어 가는 방법이다. Fault에서는 그 실행이 끝나므로 step은 남은 바깥 실행에 적용된다.
 enum class VmStopAction : uint8 {
-    Ignore,   // 멈추지 않은 것으로 한다: 진행하던 step이 그대로 남는다(거짓 조건·횟수·로그 breakpoint)
+    Ignore, // 멈추지 않은 것으로 한다: 진행하던 step이 그대로 남는다(거짓 조건·횟수·로그
+            // breakpoint)
     Continue, // 다음 breakpoint까지
     StepOver, // 같은 깊이나 바깥의 다음 문장까지
     StepInto, // 다음 문장까지(부른 함수 안으로)
@@ -71,14 +75,14 @@ struct VmDebugFrame {
 
 // 지역 변수 하나의 지금 자리다. 값이 레지스터에 남아 있지 않은 변수는 available이 거짓이고 slot이
 // 비어 있다(다른 변수의 값을 대신 보이지 않는다 — SparksDebugger 3절 DB-D6).
-struct VmDebugLocal {
-    StringView name; // 모듈 문자열(멈춰 있는 동안 유효)
-    StringView type; // 타입 표기
+struct VmDebugLocal { // 식의 결과는 이름이 VmResultLocal인 지역이다
+    StringView name;  // 모듈 문자열(멈춰 있는 동안 유효)
+    StringView type;  // 타입 표기
     BytecodeBank bank = BytecodeBank::Scalar;
     bool parameter = false;
     bool available = false;
-    Span<const uint64> values;       // Scalar·Ref bank의 slot
-    Span<VmBuffer* const> buffers;   // Buf bank의 slot(빌린 참조 — 오래 쥐려면 Retain)
+    Span<const uint64> values;     // Scalar·Ref bank의 slot
+    Span<VmBuffer* const> buffers; // Buf bank의 slot(빌린 참조 — 오래 쥐려면 Retain)
 };
 
 // 식 하나를 계산한 값이다(VmDebugger::Evaluate). 다음 Evaluate나 이어 갈 때까지 유효하다.
@@ -101,7 +105,8 @@ public:
     virtual ~VmDebugClient() noexcept = default;
 
     // 실행이 멈췄다. 돌아오면 돌려준 방법으로 이어 간다. 이 안에서 debugger의 읽기·쓰기와
-    // SetBreakpoints를 부를 수 있다. session의 실행 진입(hook·이벤트·Advance)은 실행 중이라 거부된다.
+    // SetBreakpoints를 부를 수 있다. session의 실행 진입(hook·이벤트·Advance)은 실행 중이라
+    // 거부된다.
     virtual VmStopAction OnStopped(VmDebugger& debugger, const VmStop& stop) noexcept = 0;
 
     // module의 정지 자리 표를 만들지 못했다(할당 실패). 그 모듈에서는 다음에 표를 다시 만들 때까지
@@ -141,10 +146,10 @@ public:
         return session_ != nullptr;
     }
 
-    // 모듈의 import 경로 path의 breakpoint를 lines로 바꾼다(빈 목록이면 모두 지운다). 줄은 1부터 센다.
-    // matched[i]에는 lines[i]를 맞춘 줄을 둔다(session에 그 경로의 모듈이 없거나 맞출 문장이 없으면
-    // 0). 줄은 요청한 대로 기억하므로 나중에 더하거나 reload한 모듈에도 다시 맞춘다. 실패: matched가
-    // lines보다 짧으면 InvalidArgument, 할당 실패는 OutOfMemory(이전 요청이 남는다).
+    // 모듈의 import 경로 path의 breakpoint를 lines로 바꾼다(빈 목록이면 모두 지운다). 줄은 1부터
+    // 센다. matched[i]에는 lines[i]를 맞춘 줄을 둔다(session에 그 경로의 모듈이 없거나 맞출 문장이
+    // 없으면 0). 줄은 요청한 대로 기억하므로 나중에 더하거나 reload한 모듈에도 다시 맞춘다. 실패:
+    // matched가 lines보다 짧으면 InvalidArgument, 할당 실패는 OutOfMemory(이전 요청이 남는다).
     Result<void> SetBreakpoints(StringView path, Span<const uint32> lines,
                                 Span<uint32> matched) noexcept;
 
@@ -178,8 +183,8 @@ public:
     // 정지 실행들이다. 실행 중이 아닐 때도 부를 수 있다. 실패: 할당 실패는 OutOfMemory.
     Result<void> Suspended(Array<VmDebugExecution>& out) const noexcept;
 
-    // stack의 frame들을 맨 위부터 out에 둔다(이전 내용은 지운다). stack 0은 지금 실행이고 중첩 진입의
-    // 바깥 frame까지 포함한다. 실패: 없는 stack은 NotFound, 할당 실패는 OutOfMemory.
+    // stack의 frame들을 맨 위부터 out에 둔다(이전 내용은 지운다). stack 0은 지금 실행이고 중첩
+    // 진입의 바깥 frame까지 포함한다. 실패: 없는 stack은 NotFound, 할당 실패는 OutOfMemory.
     Result<void> Frames(uint32 stack, Array<VmDebugFrame>& out) const noexcept;
 
     // stack의 frame번 frame에서 보이는 지역 변수다(값을 얻은 순). 아직 값이 없는 변수는 없다.
@@ -200,17 +205,18 @@ public:
     // 그 frame이 실행 중인 모듈이다. 없는 자리면 nullptr이다.
     const VmLinkedModule* FrameModule(uint32 stack, uint32 frame) const noexcept;
 
-    // 컴파일러가 낸 식 모듈 code(Compilation::ProbeBytecode)를 그 frame이 실행 중인 모듈과 session의
-    // 다른 모듈에 잇는다. code와 out은 쓰는 동안 살아 있어야 하고, 식의 결과를 보는 동안에도 그렇다.
-    // 실패: 없는 자리는 NotFound, 식 모듈이 아니거나 이을 수 없으면 InvalidArgument이고 까닭을
-    // reason에 붙인다. 할당 실패는 OutOfMemory.
+    // 컴파일러가 낸 식 모듈 code(Compilation::ProbeBytecode)를 그 frame이 실행 중인 모듈과
+    // session의 다른 모듈에 잇는다. code와 out은 쓰는 동안 살아 있어야 하고, 식의 결과를 보는
+    // 동안에도 그렇다. 실패: 없는 자리는 NotFound, 식 모듈이 아니거나 이을 수 없으면
+    // InvalidArgument이고 까닭을 reason에 붙인다. 할당 실패는 OutOfMemory.
     Result<void> LinkProbe(uint32 stack, uint32 frame, const BytecodeModule& code,
                            VmLinkedModule& out, StringBuilderBase& reason) const noexcept;
 
-    // 이은 식을 그 frame의 지역 변수로 계산한다. OnStopped 안에서만 부른다. 식 안에서는 멈추지 않고,
-    // 명령은 100만까지 쓰며 게임 실행의 예산과 fault 횟수에 들지 않는다. 게임의 Random은 진행하지
-    // 않고(사본에서 뽑는다) 로그는 부르기 전으로 되돌린다. 실패: 멈춰 있지 않으면 WrongContext, 없는 자리는 NotFound, 식이 읽는 지역의 값이 남아
-    // 있지 않거나 식이 fault면 InvalidArgument이고 까닭을 reason에 붙인다. 할당 실패는 OutOfMemory.
+    // 이은 식을 그 frame의 지역 변수로 계산한다. OnStopped 안에서만 부른다. 식 안에서는 멈추지
+    // 않고, 명령은 100만까지 쓰며 게임 실행의 예산과 fault 횟수에 들지 않는다. 게임의 Random은
+    // 진행하지 않고(사본에서 뽑는다) 로그는 부르기 전으로 되돌린다. 실패: 멈춰 있지 않으면
+    // WrongContext, 없는 자리는 NotFound, 식이 읽는 지역의 값이 남아 있지 않거나 식이 fault면
+    // InvalidArgument이고 까닭을 reason에 붙인다. 할당 실패는 OutOfMemory.
     Result<void> Evaluate(uint32 stack, uint32 frame, const VmLinkedModule& probe,
                           VmDebugResult& out, StringBuilderBase& reason) noexcept;
 
@@ -259,7 +265,8 @@ private:
             return; // 멈춰 있는 동안 도는 실행은 디버거의 식뿐이다
         }
 
-        // 링크 번호는 process에서 겹치지 않는다: 놓은 모듈의 자리에 다른 모듈이 와도 옛 표를 쓰지 않는다.
+        // 링크 번호는 process에서 겹치지 않는다: 놓은 모듈의 자리에 다른 모듈이 와도 옛 표를 쓰지
+        // 않는다.
         if (execution.link_ != link_ || execution.link_->generation_ != generation_) {
             Select(*execution.link_);
         }
@@ -296,6 +303,8 @@ private:
     void Mark(const BytecodeModule& module, ModuleStops& stops) const noexcept;
     // 모듈이나 요청이 바뀌었다: 표를 모두 버린다(다음에 실행하는 명령이 다시 만든다).
     void ForgetModules() noexcept;
+    // link의 표만 버린다(VmSession::ForgetCode).
+    void ForgetModule(const VmLinkedModule& link) noexcept;
     // session의 모듈이 바뀌었다.
     void ModulesChanged() noexcept {
         ++revision_;
@@ -338,8 +347,8 @@ private:
     // 마지막 식의 결과다(버퍼는 참조 하나씩 쥔다).
     Array<uint64> evaluated_;
     Array<VmBuffer*> evaluatedBuffers_;
-    uint32 stops_ = NoBytecodeIndex;       // 고른 표의 번호(표를 만들지 못했으면 NoBytecodeIndex)
-    uint64 current_ = 0;                   // 지금 실행의 번호
+    uint32 stops_ = NoBytecodeIndex; // 고른 표의 번호(표를 만들지 못했으면 NoBytecodeIndex)
+    uint64 current_ = 0;             // 지금 실행의 번호
     // 진행하던 step(Continue면 없음)과 그 실행·깊이다.
     VmStopAction step_ = VmStopAction::Continue;
     uint64 stepExecution_ = 0;

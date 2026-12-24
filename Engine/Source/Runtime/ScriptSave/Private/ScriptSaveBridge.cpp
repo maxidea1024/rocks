@@ -129,7 +129,7 @@ Result<void> ScriptSaveBridge::Install(void* context, ScriptSession& session,
 
     for (const SaveFunctionInfo& info : SaveFunctions) {
         const ScriptLanguageFunction function{info.name, &bridge, &ScriptSaveBridge::Bind,
-                                              &ScriptSaveBridge::Call};
+                                              &ScriptSaveBridge::Call, ScriptAccess::Storage};
         if (auto registered = runtime.RegisterLanguageFunction(function); !registered) {
             reason.AppendFormat("the host function '{}' could not be registered ({})", info.name,
                                 ErrorCodeName(registered.Error()));

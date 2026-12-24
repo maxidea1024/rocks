@@ -11,6 +11,7 @@
 #include <Object/DetachedPath.h>
 #include <Object/ObjectHandle.h>
 #include <Object/TypeLease.h>
+#include <ScriptRuntime/ScriptAccess.h>
 #include <SparksVm/VmHost.h>
 
 namespace rocks {
@@ -218,6 +219,11 @@ using ScriptLiteralMake = sparks::VmFaultKind (*)(void* context, uint64 value,
 // 없고 대상 TypeId가 있으면 이 종류의 공급자를 쓴다(ScriptAssets bridge가 등록한다).
 inline constexpr StringView ScriptHardAssetLiteralKind = "Asset";
 
+// 리터럴 참조가 하드 에셋 리터럴인지다. type은 참조의 표시 이름(대상 타입 표기 — `Soft<T>`면
+// 아니다), target은 참조가 실은 대상 에셋 타입이다(에셋 리터럴이 아니면 0). host의 링크와 쿠킹의
+// 의존 수집(ScriptGame ScriptAssetUses)이 같은 규칙을 쓴다.
+ROCKS_SCRIPTRUNTIME_API bool IsHardAssetLiteral(StringView type, TypeId target) noexcept;
+
 // 리터럴 종류 하나의 공급자다(22절 a-D4). kind는 리터럴 결과 타입 이름의 `<` 앞부분이다(`Text`·
 // `InputAction`·`CVarRef`·`Soft`·하드 참조 에셋 타입 이름). context는 runtime보다 오래 산다.
 //   ScriptLiteralProvider action{"InputAction", &actions, &BindAction, &MakeAction};
@@ -243,11 +249,14 @@ using ScriptLanguageCall = sparks::VmFaultKind (*)(void* context, uint64 value,
 // host 언어 함수 하나다(VM `Deferred` 테이블의 이름 — `Time.Delta`·`CVars.Find` 등, 타입 인자는 뗀
 // 이름). 초기값 캡처 중에는 부르지 않는다(SL 필드 초기값은 상수식 — CALLN과 같다). context는
 // runtime보다 오래 산다.
+// access는 외부 모듈의 권한 판정에 쓰는 분류다(ScriptAccess.h — 적지 않으면 외부 모듈에 열지
+// 않는다).
 struct ScriptLanguageFunction {
     StringView name;
     void* context = nullptr;
     ScriptLanguageBind bind = nullptr;
     ScriptLanguageCall call = nullptr;
+    ScriptAccess access = ScriptAccess::Unspecified;
 };
 
 // C++ 함수 없이 host가 정의하는 엔진 함수다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.18절
@@ -262,6 +271,7 @@ struct ScriptLanguageFunction {
 //   const ScriptHostFunctionDesc spawn{worldType, spawnId, "World.Spawn", &bridge, &BindSpawn,
 //                                      &CallSpawn};
 //   (void)runtime.DefineHostFunction(spawn);   // 모듈을 더하기 전에
+// access는 host 언어 함수와 같다.
 struct ScriptHostFunctionDesc {
     TypeId owner{};
     Guid id{};
@@ -269,6 +279,7 @@ struct ScriptHostFunctionDesc {
     void* context = nullptr;
     ScriptLanguageBind bind = nullptr;
     ScriptLanguageCall call = nullptr;
+    ScriptAccess access = ScriptAccess::Unspecified;
 };
 
 // Sparks `override fn` 하나가 재정의한 엔진 함수의 변환 계획이다(Docs/Design/ScriptRuntime/
@@ -319,6 +330,8 @@ struct ScriptLanguageEvent {
     ScriptLanguageEventBind bind = nullptr;
     ScriptLanguageEventConnect connect = nullptr;
     ScriptLanguageEventDisconnect disconnect = nullptr;
+    // 외부 모듈의 권한 판정에 쓰는 분류다(ScriptAccess.h).
+    ScriptAccess access = ScriptAccess::Unspecified;
 };
 
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md — EI2). ObjectRegistry 하나에
@@ -605,6 +618,21 @@ public:
     // 실패(원인 Error 로그): 이름이 비었거나 함수가 null이면 InvalidArgument, 같은 이름은
     // AlreadyExists, 상한은 CapacityExceeded, 할당 실패는 OutOfMemory다.
     Result<void> AddLanguageEvent(const ScriptLanguageEvent& event) noexcept;
+
+    // 외부 모듈이 권한 안의 기능만 쓰는지 본다(Docs/Design/SparksRelease.ko.md 7.3절). 링크 전에
+    // 부르고 아무것도 바꾸지 않는다. module은 verifier를 지난 것이어야 한다. 공급자와 host 정의
+    // 함수를 모두 등록한 뒤라야 분류를 안다. 실패(reason에 처음 어긋난 이름): 권한이 없으면
+    // PermissionDenied, 엔진 함수가 이 빌드에 없으면 조회 오류(NotFound 등)다.
+    //
+    // 사용 예:
+    //   StringBuilder<256> reason(allocator);
+    //   if (auto allowed = host.CheckModuleAccess(module, ScriptPermissions::None, reason);
+    //       !allowed) {
+    //       // reason: "the function 'Saves.Save' needs the Storage permission, ..."
+    //   }
+    Result<void> CheckModuleAccess(const sparks::BytecodeModule& module,
+                                   ScriptPermissions permissions,
+                                   StringBuilderBase& reason) noexcept;
 
     // Sparks 클래스 필드가 VM 전용인지다(엔진 필드로 싣지 않는다): 유지 자원 필드(10절)와
     // `InputAction`·`InputAction?` 필드(20장 24.5절 c2-D4 — 엔진 대응은 EI5g)다.
@@ -950,6 +978,10 @@ public:
     // 묶음 테이블을 count개로 줄인다(그 뒤에 묶은 것을 버린다 — ScriptRuntime::AddModule 실패).
     void TruncateBindings(usize count) noexcept;
 
+    // begin부터 end 앞까지의 묶음을 비운다(그 번호를 쓰는 코드를 놓을 때). 번호는 묶음을 가리키므로
+    // 뒤의 묶음은 옮기지 않고, 끝에 남은 빈 자리만 없앤다.
+    void ReleaseBindings(usize begin, usize end) noexcept;
+
     // module의 Sparks 클래스 TypeId를 아는 클래스로 더한다(링크 전 — 타입 참조가 아직 등록되지 않은
     // Sparks 클래스를 가리켜도 묶는다, 10절). 할당 실패는 OutOfMemory.
     Result<void> AddScriptClasses(const sparks::BytecodeModule& module) noexcept;
@@ -1057,6 +1089,8 @@ private:
         uint32 flags = 0;
         // 진단 로그의 표시 이름이다(모듈 문자열 — 모듈은 runtime보다 오래 산다).
         StringView name;
+        // 비운 자리인지다(ReleaseBindings).
+        bool released = false;
         // Context: 문맥 종류(19.1절 f1-D1).
         ScriptContextKind context = ScriptContextKind::World;
         // NativeFunction: 함수를 찾은 타입의 lease와 그 함수 schema·연산 테이블.
@@ -1590,6 +1624,7 @@ private:
         void* context = nullptr;
         ScriptLanguageBind bind = nullptr;
         ScriptLanguageCall call = nullptr;
+        ScriptAccess access = ScriptAccess::Unspecified;
     };
     Array<HostFunction> hostFunctions_;
     // 엔진 함수 참조를 host 정의 함수 function(hostFunctions_ 번호)으로 묶는다.
@@ -1636,6 +1671,7 @@ private:
         void* context = nullptr;
         ScriptLanguageBind bind = nullptr;
         ScriptLanguageCall call = nullptr;
+        ScriptAccess access = ScriptAccess::Unspecified;
     };
     struct LanguageEventEntry {
         explicit LanguageEventEntry(Allocator& allocator) noexcept : name(allocator) {
@@ -1646,7 +1682,13 @@ private:
         ScriptLanguageEventBind bind = nullptr;
         ScriptLanguageEventConnect connect = nullptr;
         ScriptLanguageEventDisconnect disconnect = nullptr;
+        ScriptAccess access = ScriptAccess::Unspecified;
     };
+    // CheckModuleAccess의 분류 조회다: host 언어 함수(내장 함수는 World, 없는 이름은
+    // Unspecified), 엔진 함수 참조(host 정의 함수 먼저), 언어 이벤트(없는 이름이면 거짓).
+    ScriptAccess LanguageFunctionAccess(StringView name) const noexcept;
+    Result<ScriptAccess> EngineFunctionAccess(const sparks::BytecodeRef& ref) noexcept;
+    bool LanguageEventAccess(StringView name, ScriptAccess& out) const noexcept;
     Array<LiteralProviderEntry> literalProviders_;
     Array<LanguageFunctionEntry> languageFunctions_;
     Array<LanguageEventEntry> languageEvents_;

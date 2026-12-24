@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookArtifacts.h>
 #include <AssetCooker/CookPublish.h>
+#include <AssetCooker/CookScriptProgramFile.h>
 #include <AssetCooker/CookTextFile.h>
 #include <Meta/Annotations.h>
 
@@ -151,6 +152,13 @@ struct CookProjectRequest {
     // 쿠킹도 모든 언어를 준다(지난 매니페스트의 문구 행을 이어받지 않는다). 비면 문구 없는
     // 매니페스트다. 규칙과 오류는 CookPublisher::PutText와 같다.
     Span<const CookTextFile> texts{};
+    // 에셋과 함께 게시할 Sparks 프로그램이다(뺀 코드의 구분마다 하나 — Docs/Design/SparksRelease
+    // 4절). 문구처럼 오류 진단이 없을 때 매니페스트 교체 전에 쓰고, 쓰지 못하면 게시하지 않는다.
+    // 비면 전체 쿠킹은 프로그램 없는 매니페스트이고 부분 쿠킹은 지난 행을 이어받는다. 규칙과
+    // 오류는 CookPublisher::PutScriptProgram과 같다.
+    Span<const CookScriptProgramFile> scriptPrograms{};
+    // scriptPrograms가 가리키는 에셋이다(CookTargetRequest::programAssets — 전체·부분 모두 뿌리).
+    Span<const AssetId> scriptProgramAssets{};
 };
 
 // 이번 쿠킹의 artifact 한 줄이다(보고서 artifacts).
@@ -179,7 +187,7 @@ struct CookArtifactStatRow {
 struct CookProjectResult {
     explicit CookProjectResult(Allocator& allocator) noexcept
         : diagnostics(allocator), artifacts(allocator), stats(allocator), stageFailure(allocator),
-          failedText(allocator) {
+          failedText(allocator), failedScriptProgram(allocator) {
     }
 
     bool HasErrors() const noexcept {
@@ -208,6 +216,9 @@ struct CookProjectResult {
     CookArtifactFailure stageFailure;
     // 쓰지 못해 CookProject를 멈춘 문구 파일의 언어다(없으면 빈 문자열 — 원인은 함수 오류다).
     String failedText;
+    // 쓰지 못해 CookProject를 멈춘 Sparks 프로그램의 구분이다(없으면 빈 문자열 — 원인은 함수
+    // 오류다).
+    String failedScriptProgram;
 };
 
 // 쿠킹한다(result를 비우고 채운다). 오류 진단이 하나라도 있으면(대상·키·실행·단계·게시) 게시하지
@@ -217,8 +228,10 @@ struct CookProjectResult {
 // IncompatibleCook과 보고서로 끝낸다. verifyNuggets면 재사용 없이 모든 대상을 쿠킹한다. 오류(멈춤 —
 // 보고서 없음): 요청 인자 null InvalidArgument, 각 단계의 함수 오류(색인·TypeRegistry·IO·잠금 아님
 // 등), 단계 계약 위반·단계 오류(그 오류 — 원인은 result.stageFailure), 문구 파일 쓰기 오류(언어는
-// result.failedText — 게시하지 않는다), 기존 매니페스트 읽기 IO 오류, 보고서 쓰기 오류, 할당 실패.
-// 잠금(에셋 DB·쿠킹 루트)이 이 프로젝트·쿠킹 루트의 잡은 잠금이 아니면 InvalidArgument다.
+// result.failedText — 게시하지 않는다), Sparks 프로그램 쓰기 오류(구분은
+// result.failedScriptProgram — 게시하지 않는다), 기존 매니페스트 읽기 IO 오류, 보고서 쓰기 오류,
+// 할당 실패. 잠금(에셋 DB·쿠킹 루트)이 이 프로젝트·쿠킹 루트의 잡은 잠금이 아니면
+// InvalidArgument다.
 ROCKS_ASSETCOOKER_API Result<void> CookProject(Allocator& allocator,
                                                const CookProjectRequest& request,
                                                CookProjectResult& result) noexcept;

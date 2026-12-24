@@ -293,6 +293,11 @@ struct EngineConfig {
     // 뒤 InvalidArgument다(원천이 둘·번호가 비었다).
     const tags::TagDictionary* sharedTags = nullptr;
     Span<const EngineSubsystemType> subsystems;
+    // 참이면 적재된 모듈이 EngineSubsystemCatalog에 올린 Subsystem을 subsystems 뒤에 붙인다
+    // (Docs/Design/EngineRuntime 40장 ERD135). 필수 의존이 목록에 없는 항목은 건너뛰고(Info 로그),
+    // subsystems에 이미 있는 항목은 InvalidArgument다. 게임 실행 파일·Tryout·전용 서버는
+    // GameInstanceConfig::moduleSubsystems와 같은 값을 준다.
+    bool moduleSubsystems = false;
     EngineLoopHooks* hooks = nullptr;
     EngineClient* client = nullptr;
     // 0보다 크면 측정한 실제 시간 대신 이 값을 매 프레임 delta로 쓴다(헤드리스 결정적 실행·테스트).
@@ -757,6 +762,8 @@ private:
     Result<void> StartPostEngineInitModules() noexcept;
     // 엔진 묶음을 놓고 타입 등록기를 떼어 모듈 기록을 놓는다(TypeRegistry 종료 전).
     void DetachModuleTypes() noexcept;
+    // config_.subsystems에 모듈이 올린 Subsystem을 붙여 out에 둔다(EngineConfig::moduleSubsystems).
+    Result<void> CollectSubsystemTypes(Array<EngineSubsystemType>& out) const noexcept;
     // 진단 콘솔 명령(engine.dumpsubsystems·world.dumpticks)을 설정 문맥에 올리고 이 Engine에 묶는다
     // (설정 문맥이 없으면 아무것도 하지 않는다). 실패는 Warning 하나다(진단이 없어도 엔진은 돈다).
     void BindConsoleCommands() noexcept;

@@ -1157,9 +1157,9 @@ public:
     }
 
     // 디버거 표(형식 25 — SparksDebugger 3절)다. 함수 표 검사 뒤에 부른다(함수의 단어는 모두 아는
-    // 명령이다 — 함수 밖의 단어는 검사하지 않았으므로 읽지 않는다). 문장은 단어 번호가 커지는 순서로
-    // 함수 안의 명령 시작이고, 지역 변수는 함수 안의 구간과 그 함수가 할당한 레지스터를 가리키며
-    // 정해진 순서다.
+    // 명령이다 — 함수 밖의 단어는 검사하지 않았으므로 읽지 않는다). 문장은 단어 번호가 커지는
+    // 순서로 함수 안의 명령 시작이고, 지역 변수는 함수 안의 구간과 그 함수가 할당한 레지스터를
+    // 가리키며 정해진 순서다.
     bool DebugTablesValid() const noexcept {
         const usize strings = module_.stringOffsets.Size();
         uint32 owner = 0; // 문장이 든 함수
@@ -1246,6 +1246,11 @@ public:
         for (usize index = 0; index < strings; ++index) {
             if (usize(module_.stringOffsets[index]) + module_.stringLengths[index] >
                 module_.stringBytes.Size()) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            // 이름·서술자·문자열 상수는 host의 문자열이 된다. 컴파일러는 바른 UTF-8만 쓴다.
+            if (!module_.String(static_cast<uint32>(index)).IsValidUtf8()) {
                 return Reject(BytecodeLoadError::BadTable);
             }
         }
@@ -2060,6 +2065,11 @@ private:
         return BytecodeRejection{};
     }
 
+    // 피연산자가 A·B인 명령 가운데 C에 slot 수를 적는 것이다(필드 명령·TOSTR).
+    static bool CountsInC(Opcode op) noexcept {
+        return op == Opcode::ToStr || (op >= Opcode::GetFS && op <= Opcode::SetSFB);
+    }
+
     // 호출 창(frame의 할당 수 위)에 bank마다 count slot이 들어가는지다.
     bool Window(uint32 bank, uint32 count) const noexcept {
         return current_->registers[bank] + count <= current_->frame[bank];
@@ -2142,6 +2152,13 @@ private:
         auto ok = [](bool condition, BytecodeLoadError error) noexcept {
             return condition ? BytecodeLoadError::None : error;
         };
+        // 쓰지 않는 칸은 0이다. VM은 산술 명령을 한 모양으로 읽는다(부호 바꾸기도 C 레지스터를
+        // 읽는다).
+        if ((info.form == OperandForm::A && (b != 0 || c != 0)) ||
+            (info.form == OperandForm::AB && c != 0 && !CountsInC(info.op))) {
+            return BytecodeLoadError::BadOperand;
+        }
+
         switch (info.op) {
         case Opcode::LoadK:
             return !Tuple(S, a, 1)                ? BytecodeLoadError::BadRegister
@@ -2315,6 +2332,12 @@ private:
                 return BytecodeLoadError::BadOperand;
             }
 
+            // 자기 자신을 필드에 넣으면 순환이 된다(다른 레지스터에 있는 같은 버퍼는 참조가 둘이라
+            // 복제된다 — 순환이 아니다).
+            if (info.op == Opcode::SetSFB && a == b) {
+                return BytecodeLoadError::BadOperand;
+            }
+
             const bool registers = get ? Tuple(valueBank, a, c) && Tuple(bankOf(info.b), b, 1)
                                        : Tuple(bankOf(info.a), a, 1) && Tuple(valueBank, b, c);
             if (!registers) {
@@ -2412,6 +2435,15 @@ private:
             const uint32 valueSlots = ax & 0x1F;
             const uint32 keyBank = (ax >> 13) & 0x3;
             const uint32 keySlots = (ax >> 8) & 0x1F;
+            // 자기 자신을 원소·key로 넣으면 순환이 된다(SETSF.B와 같다).
+            const uint32 value = info.op == Opcode::Append ? b : c;
+            const bool stores =
+                info.op == Opcode::Append || info.op == Opcode::Put || info.op == Opcode::SetE;
+            if (stores && ((valueBank == B && value == a) ||
+                           (info.op != Opcode::Append && keyBank == B && b == a))) {
+                return BytecodeLoadError::BadOperand;
+            }
+
             bool registers = false;
             switch (info.op) {
             case Opcode::GetE:

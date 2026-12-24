@@ -1096,7 +1096,34 @@ struct RunInjection {
     uint32 reload = 0; // Gate G5: n번째 ApplyReload를 되돌린다(SparksReload 6절)
     // reload의 되돌리기를 G5 주입 대신 진행 문 거부로 낸다(ScriptRuntime 29장 32.22절 b5-D2).
     bool gate = false;
+    // fuzz Gate: 읽는 `.sparkc`마다 바꾼다(SparksRelease 7.8절).
+    const CaseMutation* mutation = nullptr;
+    uint32 round = 0; // mutation의 회
 };
+
+// 컴파일한 모듈을 `.sparkc` 왕복으로 loaded에 읽는다(로드 경로와 같게). mutation이 있으면 읽기 전에
+// 파일을 바꾼다. 형식·verifier 거부면 false다.
+Result<bool> LoadThroughFile(Allocator& allocator, const BytecodeModule& bytecode,
+                             const CaseMutation* mutation, BytecodeModule& loaded) noexcept {
+    Array<uint8> file(allocator);
+    if (auto written = WriteBytecodeFile(bytecode, file); !written) {
+        return Result<bool>::Failure(written.Error());
+    }
+
+    Array<uint8> mutated(allocator);
+    if (mutation != nullptr && !mutation->mutate(mutation->context, file.View(), mutated)) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    BytecodeRejection rejection;
+    auto read =
+        ReadBytecodeFile(mutation != nullptr ? mutated.View() : file.View(), loaded, rejection);
+    if (!read && read.Error() != ErrorCode::CorruptData) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    return Result<bool>::Success(static_cast<bool>(read));
+}
 
 // ApplyReload 진행 문의 시험 상태다: 불린 수와 돌려줄 답(거부 주입이면 InvalidArgument).
 struct RunGateState {
@@ -1180,7 +1207,7 @@ struct RunRevision {
 // revision 원문을 파일 사례와 같은 설정(schema·manifest·모듈 경로)으로 컴파일하고 `.sparkc` 왕복 뒤
 // host로 링크한다. 진단·거부는 false와 why, 할당 실패는 Result 실패다.
 Result<bool> CompileRevision(Allocator& allocator, const CaseInput& input, const CaseFile& source,
-                             FakeHost& host, RunRevision& revision,
+                             FakeHost& host, const CaseMutation* mutation, RunRevision& revision,
                              StringBuilderBase& why) noexcept {
     auto refuse = [&](StringView text) noexcept -> Result<bool> {
         if (auto appended = why.TryAppendFormat("revision '{}' {}", source.path, text); !appended) {
@@ -1233,17 +1260,12 @@ Result<bool> CompileRevision(Allocator& allocator, const CaseInput& input, const
         return refuse("has diagnostics");
     }
 
-    Array<uint8> bytes(allocator);
-    if (auto written = WriteBytecodeFile(*bytecode, bytes); !written) {
-        return Result<bool>::Failure(written.Error());
+    auto loaded = LoadThroughFile(allocator, *bytecode, mutation, revision.module);
+    if (!loaded) {
+        return loaded;
     }
 
-    BytecodeRejection rejection;
-    if (auto read = ReadBytecodeFile(bytes.View(), revision.module, rejection); !read) {
-        if (read.Error() != ErrorCode::CorruptData) {
-            return Result<bool>::Failure(read.Error());
-        }
-
+    if (!loaded.Value()) {
         return refuse("was rejected by the bytecode reader");
     }
 
@@ -1283,10 +1305,10 @@ StringView RunModulePath(const BytecodeModule& module) noexcept {
 // 실행 단위 표다(codes와 같은 순서). 진단·거부는 false와 why, 할당 실패는 Result 실패다.
 Result<bool> CompileFolderRevision(Allocator& allocator, const CaseInput& input,
                                    const CaseRevision& source, FakeHost& host,
-                                   const Compilation& before, Span<const RunCode> codes,
-                                   RunFolderRevision& revision, Array<VmReloadModule>& pairs,
-                                   Array<RunCode>& next, StringBuilderBase& why,
-                                   RunTimings& spent) noexcept {
+                                   const CaseMutation* mutation, const Compilation& before,
+                                   Span<const RunCode> codes, RunFolderRevision& revision,
+                                   Array<VmReloadModule>& pairs, Array<RunCode>& next,
+                                   StringBuilderBase& why, RunTimings& spent) noexcept {
     uint64 mark = platform::MonotonicNanoseconds();
     // 단계 시간을 spent의 칸에 더하고 다음 단계를 시작한다(LC7c3 측정).
     auto lap = [&](uint64& slot) noexcept {
@@ -1464,19 +1486,14 @@ Result<bool> CompileFolderRevision(Allocator& allocator, const CaseInput& input,
 
         RunUnit& created = *revision.units[revision.units.Size() - 1];
         created.module = next[unit].module;
-        Array<uint8> bytes(allocator);
-        if (auto written =
-                WriteBytecodeFile(*revision.compilation.ModuleBytecode(created.module), bytes);
-            !written) {
-            return Result<bool>::Failure(written.Error());
+        auto loaded =
+            LoadThroughFile(allocator, *revision.compilation.ModuleBytecode(created.module),
+                            mutation, created.loaded);
+        if (!loaded) {
+            return loaded;
         }
 
-        BytecodeRejection rejection;
-        if (auto read = ReadBytecodeFile(bytes.View(), created.loaded, rejection); !read) {
-            if (read.Error() != ErrorCode::CorruptData) {
-                return Result<bool>::Failure(read.Error());
-            }
-
+        if (!loaded.Value()) {
             return refuse("was rejected by the bytecode reader");
         }
 
@@ -1556,7 +1573,8 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                            const Compilation& compilation, uint32 mainModule, Report& report,
                            const RunInjection& injection, uint32& awaitsSeen,
                            uint64& reloadsApplied) noexcept {
-    const bool gateOnly = injection.await != 0 || injection.reload != 0;
+    const bool gateOnly =
+        injection.await != 0 || injection.reload != 0 || injection.mutation != nullptr;
     // 적용에 성공한 reload(ApplyReload 호출 순 bit — G5는 이것만 주입한다: 앞 단계에서 스스로
     // 거부되는 적용에는 되돌릴 임시 반영이 없다).
     reloadsApplied = 0;
@@ -1603,17 +1621,12 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
 
         RunUnit& unit = *units[units.Size() - 1];
         unit.module = module;
-        Array<uint8> file(allocator);
-        if (auto written = WriteBytecodeFile(*bytecode, file); !written) {
-            return written;
+        auto loaded = LoadThroughFile(allocator, *bytecode, injection.mutation, unit.loaded);
+        if (!loaded) {
+            return Result<void>::Failure(loaded.Error());
         }
 
-        BytecodeRejection rejection;
-        if (auto read = ReadBytecodeFile(file.View(), unit.loaded, rejection); !read) {
-            if (read.Error() != ErrorCode::CorruptData) {
-                return read;
-            }
-
+        if (!loaded.Value()) {
             return fail("the .sparkc of a module was rejected");
         }
 
@@ -1772,6 +1785,18 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
         return codes.Size();
     };
 
+    VmLimits callLimits;
+    if (injection.mutation != nullptr) {
+        callLimits.instructions = injection.mutation->instructions;
+        callLimits.memoryBytes = injection.mutation->memoryBytes;
+        VmSessionBudgets budgets = session.Budgets();
+        budgets.fragmentInstructions = injection.mutation->instructions;
+        budgets.sessionMemory = injection.mutation->memoryBytes;
+        if (auto set = session.SetBudgets(budgets); !set) {
+            return set;
+        }
+    }
+
     session.InjectAwait(injection.await, injection.cancel);
     // G4: 주입 실행은 어느 출구에서든 CloseSession 뒤 ledger·유지 자원 0을 본다(누수는 실패 기록).
     struct LeakGate {
@@ -1797,11 +1822,22 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                                    session.ConnectionCount() != 0;
             static_cast<void>(session.CloseSession());
             host.ReleaseAll(execution);
-            const bool fired = injection.gate ? gateFired : session.InjectionFired();
+            // 바꾼 명령은 유지 자원의 handle을 덮어쓸 수 있다. 놓친 자원은 World가 끝날 때 host가
+            // 정리하므로 실패로 보지 않는다.
+            const bool mutated = injection.mutation != nullptr;
+            const bool fired = mutated || (injection.gate ? gateFired : session.InjectionFired());
             if (lingering || !fired || execution.LiveBuffers() != 0 || execution.LiveBytes() != 0 ||
-                host.HeldLive() != 0 || host.ReleaseAnomalies() != 0 || host.LiveTexts() != 0) {
+                (!mutated && (host.HeldLive() != 0 || host.ReleaseAnomalies() != 0)) ||
+                host.LiveTexts() != 0) {
                 StringBuilder<MessageInlineBytes> leak(allocator);
-                if (injection.reload != 0) {
+                if (mutated) {
+                    leak.AppendFormat("{} {}: leak with mutated bytecode: {} buffers, {} bytes, {} "
+                                      "texts, {} suspended, {} waits, {} connections",
+                                      input.name, injection.round, execution.LiveBuffers(),
+                                      execution.LiveBytes(), host.LiveTexts(),
+                                      session.SuspendedCount(), session.WaitCount(),
+                                      session.ConnectionCount());
+                } else if (injection.reload != 0) {
                     leak.AppendFormat("{}: G5 {} after the {} injected at reload {}", input.name,
                                       !fired ? "injection did not fire" : "leak or over-release",
                                       injection.gate ? "gate refusal" : "rollback",
@@ -2155,7 +2191,8 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                         return keep;
                     }
 
-                    auto compiled = CompileRevision(allocator, input, *source, host, revision, why);
+                    auto compiled = CompileRevision(allocator, input, *source, host,
+                                                    injection.mutation, revision, why);
                     spent.compile += platform::MonotonicNanoseconds() - started;
                     if (!compiled) {
                         return Result<void>::Failure(compiled.Error());
@@ -2206,9 +2243,9 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                         return keep;
                     }
 
-                    auto compiled =
-                        CompileFolderRevision(allocator, input, *source, host, *currentCompilation,
-                                              codes.View(), revision, pairs, next, why, spent);
+                    auto compiled = CompileFolderRevision(
+                        allocator, input, *source, host, injection.mutation, *currentCompilation,
+                        codes.View(), revision, pairs, next, why, spent);
                     if (!compiled) {
                         return Result<void>::Failure(compiled.Error());
                     }
@@ -2233,18 +2270,22 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                         return Result<void>::Failure(ErrorCode::OutOfMemory);
                     }
 
-                    bool same = after.Size() == before.Size();
-                    for (usize at = 0; same && at < after.Size(); ++at) {
-                        same = after[at] == before[at];
+                    usize same = 0;
+                    while (same < after.Size() && same < before.Size() &&
+                           after[same] == before[same]) {
+                        ++same;
                     }
 
-                    if (same) {
+                    if (same == after.Size() && same == before.Size()) {
                         return Result<void>::Success();
                     }
 
                     StringBuilder<MessageInlineBytes> changed(allocator);
-                    changed.AppendFormat("{}: a refused or failed reload changed the session",
-                                         input.name);
+                    changed.AppendFormat(
+                        "{}: a refused or failed reload changed the session (await "
+                        "{}, reload {}, round {}: state {} of {})",
+                        input.name, injection.await, injection.reload, injection.round, same,
+                        before.Size());
                     if (changed.HasFailed()) {
                         return Result<void>::Failure(changed.Status().Error());
                     }
@@ -2727,8 +2768,9 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                                     .Append(": ");
                                 firstField = false;
                                 const usize where = usize(start[slot.bank]) + slot.offset;
+                                // 바꾼 모듈의 값은 원래 타입의 모양이 아닐 수 있다.
                                 const RunType type =
-                                    symbol == nullptr
+                                    symbol == nullptr || injection.mutation != nullptr
                                         ? RunType()
                                         : values.TypeOf(values.FieldTypeOf(*symbol), true);
                                 if (values.IsBuffer(type)) {
@@ -3161,7 +3203,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             const Span<VmBuffer* const> passed(buffers.Data(), buffers.Size());
             if (owner.IsEmpty()) {
                 return execution.Call(*codes[unit].link, function, arguments.View(),
-                                      refArguments.View(), passed);
+                                      refArguments.View(), passed, callLimits);
             }
 
             const BytecodeModule& code = *codes[unit].code;
@@ -3209,6 +3251,8 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
         case VmOutcome::Returned:
             if (result.skipped) {
                 actual.Append("skipped"); // 격리된 instance(반환 값 없음)
+            } else if (injection.mutation != nullptr) {
+                actual.Append("?"); // 바꾼 모듈의 값은 원래 타입의 모양이 아닐 수 있다
             } else if (values.IsBuffer(returned)) {
                 values.FormatValue(actual, returned, execution.ReturnedBuffers()[0]);
             } else {
@@ -3388,6 +3432,25 @@ Result<void> CheckRunGolden(Allocator& allocator, const CaseInput& input,
                                  awaits, reloads);
         !ran) {
         return ran;
+    }
+
+    // fuzz Gate(SparksRelease 7.8절): 바꾼 bytecode로 다시 돌린다.
+    if (input.mutation != nullptr && report.Failures().Size() == failures) {
+        for (uint32 round = 0; round < input.mutation->rounds; ++round) {
+            if (!input.mutation->begin(input.mutation->context, input.name, round)) {
+                continue;
+            }
+
+            RunInjection injection;
+            injection.mutation = input.mutation;
+            injection.round = round;
+            uint32 seen = 0;
+            uint64 seenReloads = 0;
+            // 바꾼 모듈을 거부한 오류는 정상 결과다(기록이 넘친 회는 시험 host가 OutOfMemory로
+            // 알린다). 진짜 할당 실패는 호출자의 할당자가 센다.
+            static_cast<void>(RunScriptCase(allocator, input, compilation, mainModule, report,
+                                            injection, seen, seenReloads));
+        }
     }
 
     // Gate G4(SparksRuntime 4절): 통과한 사례는 모든 AWAIT에서 fault·취소를 하나씩 주입해 누수를

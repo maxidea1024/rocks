@@ -313,7 +313,7 @@ Result<void> RunPairedCase(Allocator& allocator, platform::FileSystem& files, St
                            StringView bytecodeName, StringView runName,
                            Span<const StringView> revisionNames,
                            Span<const StringView> revisionFolders, Span<const CaseFile> schemas,
-                           Report& report) noexcept {
+                           const CaseMutation* mutation, Report& report) noexcept {
     Array<LoadedFile> loaded(allocator);
     // 0: .expect, 1: .spark 또는 없음, 2: .ast 또는 없음, 3: .names 또는 없음, 4: .types 또는 없음,
     // 5: .ir 또는 없음, 6: .bc 또는 없음, 7: .run 또는 없음
@@ -504,7 +504,10 @@ Result<void> RunPairedCase(Allocator& allocator, platform::FileSystem& files, St
 
     input.folderRevisions = folderRevisions.View();
     input.hasRun = present[7];
-    input.gateSweep = present[7]; // 저장소 corpus는 Gate G4 주입 행렬도 돈다(SparksRuntime 4절)
+    input.mutation = mutation;
+    input.gateSweep =
+        present[7] &&
+        mutation == nullptr; // 저장소 corpus는 Gate G4 주입 행렬도 돈다(SparksRuntime 4절)
     input.run = textOf(runName);
     input.name = caseName.View();
     return RunCase(allocator, input, report);
@@ -578,7 +581,8 @@ bool SplitRevisionStem(StringView stem, StringView& base) noexcept {
 
 // 영역 폴더 하나의 사례를 돈다. 짝은 stem(확장자를 뗀 이름, 폴더는 이름 그대로)으로 맞춘다.
 Result<void> RunArea(Allocator& allocator, platform::FileSystem& files, StringView areaPath,
-                     StringView areaName, Span<const CaseFile> schemas, Report& report) noexcept {
+                     StringView areaName, Span<const CaseFile> schemas,
+                     const CaseMutation* mutation, Report& report) noexcept {
     Array<DirectoryItem> items(allocator);
     platform::FileStatus status;
     auto listed = ListDirectory(allocator, files, areaPath, items, status);
@@ -777,7 +781,7 @@ Result<void> RunArea(Allocator& allocator, platform::FileSystem& files, StringVi
         if (auto ran = RunPairedCase(allocator, files, areaPath, areaName, stem, expectName,
                                      sourceName, folderName, syntaxTreeName, namesName, typesName,
                                      irName, bytecodeName, runName, revisionNames.View(),
-                                     revisionFolders.View(), schemas, report);
+                                     revisionFolders.View(), schemas, mutation, report);
             !ran) {
             return ran;
         }
@@ -845,8 +849,8 @@ Result<void> LoadSchemas(Allocator& allocator, platform::FileSystem& files,
 } // namespace
 
 Result<void> RunCorpus(Allocator& allocator, platform::FileSystem& files,
-                       StringView corpusDirectory, StringView schemaDirectory,
-                       Report& report) noexcept {
+                       StringView corpusDirectory, StringView schemaDirectory, Report& report,
+                       const CaseMutation* mutation) noexcept {
     Array<LoadedFile> schemaFiles(allocator);
     if (!schemaDirectory.IsEmpty()) {
         if (auto loaded = LoadSchemas(allocator, files, schemaDirectory, schemaFiles, report);
@@ -901,7 +905,7 @@ Result<void> RunCorpus(Allocator& allocator, platform::FileSystem& files,
         }
 
         if (auto ran = RunArea(allocator, files, areaPath.Value().View(), area.name.View(),
-                               schemas.View(), report);
+                               schemas.View(), mutation, report);
             !ran) {
             return ran;
         }

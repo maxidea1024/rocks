@@ -124,6 +124,14 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
             return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // 효과를 가진 함수는 노출된 함수이고 관찰만 하는 함수가 아니다(SparksBinding B12).
+        const bool scriptIo = (function.flags & static_cast<uint32>(FunctionFlags::ScriptIo)) != 0;
+        const bool scriptCallable =
+            (function.flags & static_cast<uint32>(FunctionFlags::ScriptCallable)) != 0;
+        if (scriptIo && (pure || (!scriptCallable && !overridable))) {
+            return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        }
+
         // 치트 함수는 대상 객체(CheatSet 인스턴스)의 멤버이고 개발 게임 빌드에 있어야 한다.
         // Authority는 Cheat와 함께만, help는 치트 함수만 갖는다(CVarSystem 24.2절).
         const bool cheat = (function.flags & static_cast<uint32>(FunctionFlags::Cheat)) != 0;

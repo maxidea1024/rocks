@@ -145,6 +145,17 @@ private:
                     return pushed;
                 }
             }
+
+            for (const AssetId added : targets[at].added) {
+                const usize target = TargetIndex(added);
+                if (target == algo::NotFound) {
+                    continue;
+                }
+
+                if (auto pushed = edges.TryPushBack(static_cast<uint32>(target)); !pushed) {
+                    return pushed;
+                }
+            }
         }
 
         first[count] = static_cast<uint32>(edges.Size());

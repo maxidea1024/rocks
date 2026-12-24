@@ -233,6 +233,23 @@ public:
         return Result<void>::Success();
     }
 
+    // 저장이 쓴 null이 아닌 ClassRef 값(ValueKind::ClassReference)의 클래스를 받는다. 필드·배열·
+    // Map 키와 값·Set 원소·struct 멤버의 값마다 판정(AcquireClassReference)을 지난 뒤 한 번씩이고,
+    // Required 검사 모드는 부르지 않는다. effectiveFlags는 그 위치의 유효 플래그다(EditorOnly 값을
+    // 가릴 때). 값이 고른 클래스가 함께 있어야 하는 것(쿠킹 의존)을 모으는 쪽이 쓴다. 실패를
+    // 돌려주면 그 저장이 그 오류로 실패한다.
+    //
+    // 사용 예:
+    //   Result<void> NoteClassReference(TypeId type, uint32 effectiveFlags) noexcept override {
+    //       return HasFlag(effectiveFlags, FieldFlags::EditorOnly) ? Result<void>::Success()
+    //                                                              : classes_.TryPushBack(type);
+    //   }
+    virtual Result<void> NoteClassReference(TypeId type, uint32 effectiveFlags) noexcept {
+        (void)type;
+        (void)effectiveFlags;
+        return Result<void>::Success();
+    }
+
     // 저장할 Soft 참조 값의 asset 대신 쓸 asset을 돌려준다(기본은 info.asset — 저장은 객체를
     // 바꾸지 않는다). 저장 문맥이 null이 아닌 값에만, Required 검사 모드가 아닐 때 부르고(struct
     // 치환과 같은 조건) 바뀐 asset을 쓴 뒤 수집(CollectSoftReference)도 바뀐 asset으로 한다. 객체

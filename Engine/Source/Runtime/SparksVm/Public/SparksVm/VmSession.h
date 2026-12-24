@@ -546,9 +546,12 @@ public:
     //   }
     // 실패: session이 닫혔거나 실행 중이거나 function이 범위 밖·메서드(이름 `Owner.Name`)이거나
     // 인자 모양(bank별 slot 수)이 함수 테이블과 다르면 InvalidArgument, 할당 실패는 OutOfMemory.
+    // instructions는 이 호출의 명령 상한이다(0이면 fragmentInstructions). 이 호출이 낸 이벤트의
+    // 전달과 뒤의 재개는 제 예산으로 돈다.
     Result<VmCallResult> CallFunction(const VmLinkedModule& module, uint32 function,
                                       Span<const uint64> scalars, Span<const uint64> refs,
-                                      Span<VmBuffer* const> buffers) noexcept;
+                                      Span<VmBuffer* const> buffers,
+                                      uint64 instructions = 0) noexcept;
 
     // 필드 버퍼와 저장소를 놓고 instance를 테이블에서 뺀다(번호는 뒤의 CreateInstance가 다시 쓸 수
     // 있다). 연결·정지 실행·조각의 쓰기 기록·확보한 Changed 자리도 지운다. 실패: 실행 중이면
@@ -1010,6 +1013,10 @@ public:
     // 된다. 부를 때 더는 필요 없는 이전 revision 기록을 정리한다(놓기 전에 반드시 묻는다).
     bool References(const VmLinkedModule& linked) noexcept;
 
+    // 모듈 목록에 넣지 않고 돌린 code를 host가 놓는다: 그 fault·무시한 요청 기록과 디버거의 정지
+    // 자리 표를 버린다. References(code)가 false일 때, 실행 중이 아닐 때 부른다.
+    void ForgetCode(const VmLinkedModule& code) noexcept;
+
     // ---- 모듈 목록 변경(Docs/Design/SparksReload.ko.md 6절 LC7d — ScriptRuntime 29장 32.26절)
     // ----
 
@@ -1444,9 +1451,10 @@ private:
     // 진입 하나(RunHook·Call·Emit·OpenPhase)의 앞뒤: 기록 모음·전달.
     void BeginEntry() noexcept;
     // Call·CallFunction의 공통 진입이다(인자 모양은 호출자가 본다 — refs는 this 포함).
+    // instructions가 0이면 명령 상한은 fragmentInstructions다.
     Result<VmCallResult> Enter(uint32 instance, const VmLinkedModule& module, uint32 function,
                                Span<const uint64> scalars, Span<const uint64> refs,
-                               Span<VmBuffer* const> buffers) noexcept;
+                               Span<VmBuffer* const> buffers, uint64 instructions = 0) noexcept;
 
     // 지금 실행의 Random stream이다: 실행을 시작한 instance의 것이고, 없으면(최상위 함수) session의
     // 것이다. 다른 객체의 함수를 불러도 시작한 instance의 stream을 쓴다. 다음 instance 생성까지

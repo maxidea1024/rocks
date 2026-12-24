@@ -162,6 +162,33 @@ public:
         return CookDependencyRule::Default;
     }
 
+    // entry가 저장한 의존에 없는 Hard 의존을 out 끝에 더한다(Docs/Design/SparksRelease.ko.md 4.1절
+    // — 예: 레벨에 든 Sparks 클래스가 함수에서 쓰는 에셋). 쿠커는 이 간선을 저장한 Hard와 같게
+    // 본다: 대상으로 따라가고(없으면 MissingDependency, 쿠킹에서 뺀 에셋이면 NeverCookReferenced),
+    // entry의 cookKey에 그 대상의 키를 넣고, 그 대상을 먼저 쿠킹한다. Cook이 쿠킹 패키지에 Hard로
+    // 남기는 의존은 저장한 것이거나 여기서 준 것이어야 한다. 순서·중복·빈 id·이미 저장한 Hard는
+    // 쿠커가 정리한다. 입력과 스레드 규칙은 ClassifyCookDependency와 같다. 다만 할당할 수 있다.
+    // 기본은 더하지 않는다. 오류: 할당 실패.
+    //
+    // 사용 예:
+    //   Result<void> AppendCookDependencies(const AssetIndexEntry& entry,
+    //                                       Array<AssetId>& out) const noexcept override {
+    //       return out.TryPushBack(themeOf(entry));
+    //   }
+    virtual Result<void> AppendCookDependencies(const AssetIndexEntry& entry,
+                                                Array<AssetId>& out) const noexcept {
+        (void)entry;
+        (void)out;
+        return Result<void>::Success();
+    }
+
+    // 이 타입의 에셋을 하드 의존 예산(TargetProfile hardDependencyBudgetKb)으로 보는지다. 참이면
+    // 게시 전에 에셋마다 Hard 의존 폐포의 패키지 크기를 본다(PrimaryAsset은 타입과 무관하게 본다).
+    // 한 번에 통째로 만드는 에셋(prefab)이 참이다. 기본은 거짓이다.
+    virtual bool BudgetsHardDependencies() const noexcept {
+        return false;
+    }
+
     // 이 타입의 에셋이 언어별 에셋 판(`/<마운트>/Localized/<언어>/…` —
     // Docs/Design/Localization 6.5절)을 가질 수 있는지다. 거짓이면 대상 계산이 그 타입의 판을 쿠킹
     // 오류 LocalizedVariantTypeNotSupported로 거부한다(LZ5d2c — 원본 AssetId로 다른 자료와 맞물리는

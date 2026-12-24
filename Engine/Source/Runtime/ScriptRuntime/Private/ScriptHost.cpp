@@ -2,6 +2,7 @@
 
 #include "ScriptMath.h"
 #include "ScriptTagValues.h"
+#include "ScriptOverrideFlags.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -542,6 +543,20 @@ void ScriptHost::TruncateBindings(usize count) noexcept {
     }
 }
 
+void ScriptHost::ReleaseBindings(usize begin, usize end) noexcept {
+    for (usize at = begin; at < end && at < bindings_.Size(); ++at) {
+        bindings_[at] = Binding{};
+        bindings_[at].released = true;
+    }
+
+    usize live = bindings_.Size();
+    while (live > 0 && bindings_[live - 1].released) {
+        --live;
+    }
+
+    TruncateBindings(live);
+}
+
 // name의 마지막 '.' 자리다(없으면 NotFound — 가상 호출 묶음 이름 `Owner.Method`, 33.8.14).
 usize VirtualMemberDot(StringView name) noexcept {
     for (usize at = name.ByteCount(); at > 0; --at) {
@@ -818,23 +833,9 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         binding.flags = schema.flags;
         exposure = schema.flags;
         // IR-D14 재정의(ScriptRuntime 41장 33.8.7): 클래스 C의 항목은 interface 함수 ID를 싣고,
-        // ID로 찾으면 interface 함수다. 노출은 C의 같은 C++ 이름 리플렉션
-        // override(ScriptOverridable — 노출 포함)로만 더한다. 이름 조회는 대소문자를 무시하고
-        // 기반 사슬도 보므로, 이름이 정확히 같고 ScriptOverridable인 것만 받는다(같은 이름의 다른
-        // ScriptCallable 함수가 노출을 빌려주지 않는다 — 33.8.10 리뷰 S2). interface 함수 handle로
-        // 부르는 것은 그대로다(thunk가 C의 구현에 닿는다).
-        if (lease.Value().Kind() == TypeKind::Interface &&
-            lease.Value().Id() != GuidOf(request.owner)) {
-            const StringView name(schema.name.Data(), schema.name.Size());
-            auto own = types.FindFunctionByName(GuidOf(request.owner), name);
-            if (own && own.Value().Owner().Kind() != TypeKind::Interface &&
-                StringView(own.Value().Schema().name.Data(), own.Value().Schema().name.Size()) ==
-                    name &&
-                HasFunctionFlag(own.Value().Schema().flags, FunctionFlags::ScriptOverridable)) {
-                exposure |= own.Value().Schema().flags;
-            }
-        }
-
+        // ID로 찾으면 interface 함수다. 노출은 C의 리플렉션 override가 더한다. interface 함수
+        // handle로 부르는 것은 그대로다(thunk가 C의 구현에 닿는다).
+        exposure |= ScriptOverrideFlags(types, GuidOf(request.owner), function.Value());
         binding.functionOwner = Move(lease.Value());
         binding.function = &schema;
         binding.functionOps = &function.Value().Ops();
@@ -1542,6 +1543,7 @@ Result<void> ScriptHost::DefineHostFunction(const ScriptHostFunctionDesc& desc) 
     entry.context = desc.context;
     entry.bind = desc.bind;
     entry.call = desc.call;
+    entry.access = desc.access;
     return hostFunctions_.TryPushBack(Move(entry));
 }
 

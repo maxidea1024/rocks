@@ -15,6 +15,9 @@ internal static class Ed25519phReference
     // 콘텐츠 서명 메시지의 도메인 분리 label이다(끝 NUL 포함 — ContentSigning 3절).
     public static readonly byte[] ContentLabel = "rocks.content-signature.v1\0"u8.ToArray();
 
+    // 외부 Sparks 모듈 봉투의 label이다(끝 NUL 포함 — SparksRelease 7.2절).
+    public static readonly byte[] ModuleLabel = "rocks.sparks-module.v1\0"u8.ToArray();
+
     public static byte[] PublicKey(byte[] seed)
     {
         (BigInteger a, _) = Expand(seed);
@@ -63,15 +66,27 @@ internal static class Ed25519phReference
     // 봉투 v1 = 헤더(72) ‖ 서명(64) ‖ 매니페스트이고 서명 메시지는 label ‖ 헤더 ‖ 매니페스트다(ContentSigning 3절).
     public static byte[] Envelope(byte[] seed, byte[] keyId, ulong version, byte[] scope, byte[] manifest)
     {
+        return Seal("RSIG"u8, ContentLabel, seed, keyId, version, scope, manifest);
+    }
+
+    // 모듈 봉투다: 배치는 같고 magic과 label만 다르다.
+    public static byte[] ModuleEnvelope(byte[] seed, byte[] keyId, ulong version, byte[] scope, byte[] package)
+    {
+        return Seal("RSMD"u8, ModuleLabel, seed, keyId, version, scope, package);
+    }
+
+    private static byte[] Seal(ReadOnlySpan<byte> magic, byte[] label, byte[] seed, byte[] keyId, ulong version, byte[] scope,
+        byte[] manifest)
+    {
         byte[] header = new byte[72];
-        "RSIG"u8.CopyTo(header);
+        magic.CopyTo(header);
         header[4] = 1;
         header[5] = 2;
         keyId.CopyTo(header, 8);
         BitConverter.TryWriteBytes(header.AsSpan(24), version);
         scope.CopyTo(header, 32);
         BitConverter.TryWriteBytes(header.AsSpan(64), (ulong)manifest.Length);
-        byte[] signature = Sign(seed, [.. ContentLabel, .. header, .. manifest]);
+        byte[] signature = Sign(seed, [.. label, .. header, .. manifest]);
         return [.. header, .. signature, .. manifest];
     }
 

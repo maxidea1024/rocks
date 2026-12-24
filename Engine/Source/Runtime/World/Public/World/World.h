@@ -702,6 +702,10 @@ public:
     // 다시 생긴다. 레벨 스크립트를 깨우기 전에 부른다.
     void RestoreSpawnedActors(ObjectHandle level) noexcept;
 
+    // actor를 World 상태에 담는지다: Actor::SavesWithWorld를 켰고 스크립트 host가 막지 않았다
+    // (ScriptObjectHost::MaySaveWithWorld). 오류: actor에 닿지 못한 오류.
+    Result<bool> SavesActor(ObjectHandle actor) noexcept;
+
     // object(Actor나 Component)에 저장된 값을 되돌렸다고 스크립트 host에 알린다. 저장 상태 접점이
     // OnActorArriving 안에서 부른다. 스크립트가 없는 World면 아무것도 하지 않는다.
     void NotifySavedValuesRestored(ObjectHandle object) noexcept;

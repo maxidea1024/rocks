@@ -318,7 +318,7 @@ internal static class GameProjectFiles
             GameLayout layout = GamePlanning.Layout(rules, descriptor, plugins, context, toolchain, configuration, sdk,
                 manifest.Configurations[configuration.ToString()], createDirectories: false);
             IdePlan plan = IdePlanner.Plan(GamePlanning.Request(toolchain, configuration, project, output, layout.Metadata.Modules, layout.Targets, sdk,
-                engineVersion, 1, rules.Target.Kind, layout.Editor));
+                engineVersion, 1, rules.Target.Kind, rules.Target.ScriptPolicies, layout.Editor));
             (string directory, string definitionName) = definitions[target.Name];
             plans[index] = new(target.Name, directory, target.Type.ToString(), configuration.ToString(), plan, definitionName);
             string? primary = plan.ModuleOutputs.GetValueOrDefault(rules.Target.Modules[0]);

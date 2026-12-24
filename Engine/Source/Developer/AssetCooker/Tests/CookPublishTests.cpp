@@ -196,6 +196,12 @@ struct PublishScene {
         return Relative(path.View());
     }
 
+    String ArtifactName(const CookedManifestArtifact& artifact) noexcept {
+        StringBuilder<256> path(env.allocator);
+        CHECK(AppendCookedArtifactPath(path, artifact));
+        return Relative(path.View());
+    }
+
     String OptionalName(const FakePackage& package) noexcept {
         StringBuilder<256> path(env.allocator);
         CHECK(AppendCookedOptionalSidecarPath(path, package.asset, package.optionalHash));
@@ -436,6 +442,107 @@ TEST(CookPublish_Texts) {
 
     CHECK(!scene.files.Has(changedName.View()) && !scene.files.Has(koreanName.View()) &&
           !scene.files.Has(sourceName.View()) && scene.files.Has(kept.View()));
+}
+
+// Sparks 프로그램 묶음: 구분마다 행 하나, 파일은 `Scripts/`의 내용 해시 이름이다. 부분 쿠킹은
+// 하나도 주지 않으면 지난 행을 이어받고, 하나라도 주면 이전 것을 모두 버린다. 전체 쿠킹은 가리키지
+// 않는 `.sparkpack`만 지운다.
+TEST(CookPublish_ScriptPrograms) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PublishScene scene(env, "publish-scripts");
+    REQUIRE(scene.ready);
+    FakePackage a(env.allocator, 10, 1, "/Game/A");
+    REQUIRE(a.ready);
+    const uint8 client[] = {1, 2, 3, 4};
+    const uint8 server[] = {5, 6, 7};
+    const uint8 changed[] = {5, 6, 8};
+    const uint8 junk[] = {9};
+    const String kept = scene.Relative("Scripts/notes.txt");
+    const auto cook = [&](const CookedManifest* merge, Span<const uint8> noServer,
+                          Span<const uint8> noClient) noexcept {
+        CookPublisher publisher(env.allocator, scene.Config());
+        REQUIRE(publisher.Begin(scene.lock) && publisher.Put(a.View()));
+        REQUIRE(noServer.IsEmpty() ||
+                publisher.PutScriptProgram(CookedScriptProgramNoServer, noServer));
+        REQUIRE(noClient.IsEmpty() ||
+                publisher.PutScriptProgram(CookedScriptProgramNoClient, noClient));
+        REQUIRE(publisher.Finish(merge, {}));
+        CHECK(publisher.Published() && publisher.Diagnostics().IsEmpty());
+    };
+    cook(nullptr, {}, {});
+    CHECK(!scene.files.Has(scene.Relative(CookedScriptsDirectoryName).View()));
+    REQUIRE(scene.Place(kept.View(), junk));
+    cook(nullptr, client, server);
+    auto first = scene.Manifest();
+    REQUIRE(first && first.Value().artifacts.Size() == 2);
+    const CookedManifestArtifact& noClient = first.Value().artifacts[0];
+    const CookedManifestArtifact& noServer = first.Value().artifacts[1];
+    CHECK(noClient.formatId.View() == CookedScriptProgramNoClient &&
+          noClient.kind == CookArtifactKind::ScriptProgram &&
+          noClient.hash == ContentHasher::Hash(server) && noClient.bytes == sizeof(server) &&
+          noClient.cookKey == noClient.hash);
+    CHECK(noServer.formatId.View() == CookedScriptProgramNoServer &&
+          noServer.hash == ContentHasher::Hash(client));
+    const String serverName = scene.ArtifactName(noClient);
+    const String clientName = scene.ArtifactName(noServer);
+    CHECK(Same(scene.files.Bytes(serverName.View()), server) &&
+          Same(scene.files.Bytes(clientName.View()), client));
+
+    cook(&first.Value(), {}, {});
+    auto inherited = scene.Manifest();
+    REQUIRE(inherited && inherited.Value().artifacts.Size() == 2);
+    CHECK(inherited.Value().artifacts[0].hash == noClient.hash);
+
+    cook(&first.Value(), {}, changed);
+    auto replaced = scene.Manifest();
+    REQUIRE(replaced && replaced.Value().artifacts.Size() == 1);
+    CHECK(replaced.Value().artifacts[0].hash == ContentHasher::Hash(changed));
+    CHECK(scene.files.Has(clientName.View()) && scene.files.Has(serverName.View()));
+
+    cook(nullptr, {}, changed);
+    CHECK(!scene.files.Has(clientName.View()) && !scene.files.Has(serverName.View()) &&
+          scene.files.Has(kept.View()));
+    cook(nullptr, {}, {});
+    auto none = scene.Manifest();
+    REQUIRE(none && none.Value().artifacts.IsEmpty());
+    CHECK(!scene.files.Has(scene.ArtifactName(replaced.Value().artifacts[0]).View()) &&
+          scene.files.Has(kept.View()));
+}
+
+// PutScriptProgram의 거부와 파일 고장이다. 거부한 호출은 행도 파일도 남기지 않는다.
+TEST(CookPublish_ScriptProgramRejects) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PublishScene scene(env, "publish-script-rejects");
+    REQUIRE(scene.ready);
+    const uint8 bytes[] = {1, 2, 3};
+    const uint8 other[] = {4, 5, 6};
+    CookPublisher publisher(env.allocator, scene.Config());
+    CHECK(publisher.PutScriptProgram(CookedScriptProgramAll, bytes).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(publisher.Begin(scene.lock));
+    CHECK(publisher.PutScriptProgram(CookedScriptProgramAll, {}).Error() ==
+          ErrorCode::InvalidArgument);
+    for (const StringView bad :
+         {StringView(""), StringView("all"), StringView("D3D12_SM6"), StringView("../../ALL")}) {
+        CHECK(publisher.PutScriptProgram(bad, bytes).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(!scene.files.Has(scene.Relative(CookedScriptsDirectoryName).View()));
+    scene.files.faults.move = MemoryError;
+    CHECK(publisher.PutScriptProgram(CookedScriptProgramAll, other).Error() ==
+          FileErrorCode(MemoryError));
+    scene.files.faults = MemoryFaults{};
+    REQUIRE(publisher.PutScriptProgram(CookedScriptProgramAll, bytes));
+    CHECK(publisher.PutScriptProgram(CookedScriptProgramAll, other).Error() ==
+          ErrorCode::AlreadyExists);
+    REQUIRE(publisher.Finish(nullptr, {}));
+    CHECK(publisher.PutScriptProgram(CookedScriptProgramNoServer, bytes).Error() ==
+          ErrorCode::InvalidArgument);
+    auto manifest = scene.Manifest();
+    REQUIRE(manifest && manifest.Value().artifacts.Size() == 1);
+    CHECK(manifest.Value().artifacts[0].hash == ContentHasher::Hash(bytes));
 }
 
 // 문구 폴더를 처음 만드는 쿠킹의 동기화 순서(폴더 → 쿠킹 루트 → 매니페스트 교체)와, 문구 파일을
@@ -793,6 +900,88 @@ TEST(CookPublish_PartialMerge) {
     auto fresh = scene.Manifest();
     REQUIRE(fresh);
     CHECK(fresh.Value().artifacts.IsEmpty() && fresh.Value().backends.Size() == 2);
+}
+
+// 하드 의존 예산(Docs/Design/SparksRelease.ko.md 4.2절): PrimaryAsset과 처리기가 고른 타입마다 Hard
+// 폐포의 패키지 크기 합(여러 번 닿아도 한 번, Soft·sidecar 제외)을 보고, 넘으면 오류이며 게시하지
+// 않는다. 병합으로 남은 항목도 본다.
+TEST(CookPublish_HardDependencyBudget) {
+    // Base 계열만 예산으로 보는 처리기다(prefab 처리기의 자리).
+    class BudgetProcessor final : public CookProcessor {
+    public:
+        NuggetProcessorId Identity() const noexcept override {
+            return DefaultCookProcessorId;
+        }
+
+        bool BudgetsHardDependencies() const noexcept override {
+            return true;
+        }
+    };
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PublishScene scene(env, "publish-budget");
+    REQUIRE(scene.ready);
+    // Root → Middle·Shared, Middle → Shared(두 번 닿는다)·Root(순환), Root는 Loose를 Soft로 쓴다.
+    FakePackage root(env.allocator, 10, 1, "/Game/Root");
+    FakePackage middle(env.allocator, 20, 1, "/Game/Middle");
+    FakePackage shared(env.allocator, 30, 1, "/Game/Shared");
+    FakePackage loose(env.allocator, 40, 1, "/Game/Loose");
+    REQUIRE(root.ready && middle.ready && shared.ready && loose.ready);
+    root.flags = static_cast<uint32>(CookedManifestFlags::PrimaryAsset);
+    const auto depend = [](FakePackage& from, const FakePackage& to,
+                           PackageDependencyKind kind) noexcept {
+        return from.dependencies.TryPushBack(CookedManifestDependency{to.asset, kind}).IsOk();
+    };
+    REQUIRE(depend(root, middle, PackageDependencyKind::Hard) &&
+            depend(root, shared, PackageDependencyKind::Hard) &&
+            depend(root, loose, PackageDependencyKind::Soft) &&
+            depend(middle, root, PackageDependencyKind::Hard) &&
+            depend(middle, shared, PackageDependencyKind::Hard));
+    const uint64 closure = root.bytes.Size() + middle.bytes.Size() + shared.bytes.Size();
+    const auto publish = [&](CookPublisher& publisher) noexcept {
+        return publisher.Begin(scene.lock).IsOk() && publisher.Put(root.View()).IsOk() &&
+               publisher.Put(middle.View()).IsOk() && publisher.Put(shared.View()).IsOk() &&
+               publisher.Put(loose.View()).IsOk() && publisher.Finish(nullptr, {}).IsOk();
+    };
+    CookPublishConfig config = scene.Config();
+    config.hardDependencyBudgetBytes = closure;
+    {
+        CookPublisher fits(env.allocator, config);
+        REQUIRE(publish(fits));
+        CHECK(fits.Published() && fits.Diagnostics().IsEmpty());
+    }
+
+    // 1 byte만 넘어도 게시하지 않는다. 처리기 표가 없으면 PrimaryAsset인 Root만이다.
+    config.hardDependencyBudgetBytes = closure - 1;
+    {
+        CookPublisher over(env.allocator, config);
+        REQUIRE(publish(over));
+        CHECK(!over.Published() && over.HasErrors());
+        REQUIRE(over.Diagnostics().Size() == 1);
+        const CookDiagnostic& diagnostic = over.Diagnostics()[0];
+        CHECK(diagnostic.code == AssetDiagnosticCode::HardDependencyBudgetExceeded &&
+              !diagnostic.warning && diagnostic.asset == root.asset);
+    }
+
+    // 처리기가 예산을 보면 PrimaryAsset이 아닌 Middle도 본다(순환이라 폐포가 같다). 재사용한
+    // 항목도 병합 뒤에 본다.
+    BudgetProcessor budgeted;
+    CookProcessorTable table(env.allocator, env.types, budgeted);
+    config.processors = &table;
+    {
+        CookPublisher over(env.allocator, config);
+        REQUIRE(publish(over));
+        CHECK(!over.Published() && over.Diagnostics().Size() == 2);
+    }
+
+    auto existing = scene.Manifest();
+    REQUIRE(existing);
+    config.processors = nullptr;
+    CookPublisher partial(env.allocator, config);
+    REQUIRE(partial.Begin(scene.lock) && partial.Put(loose.View()) &&
+            partial.Finish(&existing.Value(), {}));
+    CHECK(!partial.Published() && partial.Diagnostics().Size() == 1 &&
+          partial.Diagnostics()[0].asset == root.asset);
 }
 
 // 에디터 원천 종류(22.4절 4): 원천 잠금을 쥔 게시기는 `Saved/EditorCooked/<Profile>`에 게시하고

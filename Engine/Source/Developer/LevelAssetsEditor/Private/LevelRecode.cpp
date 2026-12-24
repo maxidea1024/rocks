@@ -44,6 +44,20 @@ Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry&
         }
     }
 
+    if (placements.classTypes != nullptr) {
+        if (auto collected = CollectLevelPlacementTypes(allocator, placements.hooks, held,
+                                                        *placements.classTypes);
+            !collected) {
+            return collected;
+        }
+
+        if (auto collected = CollectLevelPlacementClassUses(
+                allocator, placements.hooks, registry.Types(), held, *placements.classTypes);
+            !collected) {
+            return collected;
+        }
+    }
+
     if (placements.entityValues != nullptr) {
         Array<LevelPlacementEntityValue> values(allocator);
         if (auto collected =
@@ -121,7 +135,8 @@ Result<void> EncodeRecodedLevel(Allocator& allocator, ObjectRegistry& registry,
     }
 
     if (placements == nullptr ||
-        (placements->softValues == nullptr && placements->entityValues == nullptr)) {
+        (placements->softValues == nullptr && placements->entityValues == nullptr &&
+         placements->classTypes == nullptr)) {
         return Result<void>::Success();
     }
 
@@ -188,6 +203,7 @@ Result<void> EncodeRecodedCell(Allocator& allocator, ObjectRegistry& registry,
     if (placements != nullptr) {
         own = *placements;
         own.softValues = placements->softValues != nullptr ? &part.placementSoft : nullptr;
+        own.classTypes = placements->classTypes != nullptr ? &part.placementTypes : nullptr;
     }
 
     if (auto encoded = EncodeRecodedLevel(allocator, registry, access, cell, asset, use,

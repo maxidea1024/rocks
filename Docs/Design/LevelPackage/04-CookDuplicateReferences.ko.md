@@ -4,6 +4,8 @@
 
 ## 4.1 쿠킹
 
+하드 의존에는 배치한 Sparks 객체의 클래스가 본문에서 쓰는 에셋도 들어간다([Sparks 출시](../SparksRelease.ko.md) 4.1절).
+
 `LevelAsset` 쿠킹 처리기가 본문을 **Cooked 구성으로 다시 인코딩**한다(LP-D11 — 프리팹 cooked 본문과 같은 목적, Prefab 3.6절).
 
 1. 에디터 패키지를 쿠커의 에셋 Registry로 읽는다(Hard 대상도 함께). 쿠킹 대상 걷기는 에디터 패키지의 Dependencies로 한다(10.2절) — Hard는 따라가고 EditorOnly는 따라가지 않는다(2.4절).

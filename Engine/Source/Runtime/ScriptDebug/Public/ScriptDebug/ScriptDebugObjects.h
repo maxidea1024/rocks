@@ -52,9 +52,6 @@ private:
 
     // 묶인 World의 runtime이다(World 사이면 nullptr).
     ScriptRuntime* Bound() const noexcept;
-    // `Door "FrontDoor"`처럼 객체를 적는다. 사라진 객체는 `<destroyed>`다.
-    void AppendObject(ObjectRegistry& registry, const ObjectAccessContext& access,
-                      ObjectHandle object, StringBuilderBase& out) const noexcept;
 
     Allocator& allocator_;
     Engine& engine_;

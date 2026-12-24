@@ -43,6 +43,10 @@ struct LevelRecodePlacements {
     // 배치 Entity 값 hook으로 entityValues 끝에 모은다(순서·중복 자유 — 쿠킹이 남길 entityLevels
     // 행을 고른다, Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
     Array<Guid>* entityValues = nullptr;
+    // 주면 고친 배치 원소가 더하는 노드 타입과 그 값이 고른 클래스를 hooks 표의 배치 타입 hook으로
+    // 채운다(TypeId 순·중복 없음 — 본문마다 스크립트 에셋을 상주시킬 클래스, Docs/Design/
+    // SparksRelease.ko.md 4.1.1절).
+    Array<TypeId>* classTypes = nullptr;
 };
 
 // 다시 쓴 본문에 노드가 실리는지 본다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.8절 4 —
@@ -74,12 +78,14 @@ struct LevelRecodeComponentData {
 // 나눈 본문 하나다(LevelRecodeCells).
 struct LevelRecodePart {
     explicit LevelRecodePart(Allocator& allocator) noexcept
-        : body(allocator), placementSoft(allocator) {
+        : body(allocator), placementSoft(allocator), placementTypes(allocator) {
     }
 
     LevelBodyEncodeResult body;
     // 이 본문의 배치 원소 payload 안 Soft 값이다(LevelRecodePlacements::softValues를 줄 때만).
     Array<SoftObjectRef<>> placementSoft;
+    // 이 본문의 배치가 만들 수 있는 타입이다(LevelRecodePlacements::classTypes를 줄 때만).
+    Array<TypeId> placementTypes;
 };
 
 // 쿠킹이 레벨 본문을 여러 본문으로 나누는 자리다(Docs/Design/WorldStreaming 3.6절 — 스트리밍 셀).

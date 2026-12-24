@@ -35,6 +35,12 @@ void IrBuilder::LowerStatement(uint32 node) noexcept {
         return;
     case SyntaxKind::DiscardAssignment:
     case SyntaxKind::ExpressionStatement: {
+        if (checker_.IsSnippetResult(module_, node) &&
+            c_.ExpressionType(module_, tree_->Child(node, 0)) != NoType) {
+            LowerSnippetResult(node);
+            return;
+        }
+
         const uint32 value = tree_->Child(node, 0);
         static_cast<void>(Lower(value, c_.ExpressionType(module_, value)));
         return;
@@ -83,8 +89,8 @@ void IrBuilder::LowerBlock(uint32 node) noexcept {
     }
 
     if (!Terminated()) {
-        // 본문의 끝에 도달하는 경로다. 디버거가 닫는 `}`에서 한 번 멈춘다 — 유지 자원을 해제하기 전에
-        // 본문의 지역이 모두 보인다(지역은 Build가 반환 뒤에 닫는다).
+        // 본문의 끝에 도달하는 경로다. 디버거가 닫는 `}`에서 한 번 멈춘다 — 유지 자원을 해제하기
+        // 전에 본문의 지역이 모두 보인다(지역은 Build가 반환 뒤에 닫는다).
         if (node == body_ && tree_->Node(node).span.end > tree_->Node(node).span.begin) {
             statement_ = tree_->Node(node).span.end - 1;
         }
@@ -723,6 +729,22 @@ void IrBuilder::LowerReturn(uint32 valueNode, uint32 node) noexcept {
 
     ReleaseHeld(0, node);
     Add(IrOp::Return, NoIrRegister, value, NoIrRegister, 0, node);
+}
+
+void IrBuilder::LowerSnippetResult(uint32 node) noexcept {
+    const uint32 valueNode = tree_->Child(node, 0);
+    const uint32 type = c_.ExpressionType(module_, valueNode);
+    // 결과를 이름 있는 자리에 둔다. 지역 변수 표가 그 타입을 알린다(BuildProbe와 같다).
+    const uint32 value = Coerce(Lower(valueNode, type), type, valueNode);
+    const uint32 result = NewValue(type, "$result");
+    MoveValue(result, value, node);
+    BindLocal(NoSymbol, result);
+    // 값을 구하는 동안은 결과가 없는 함수다. 식 안의 `try`가 실패를 결과로 돌려주지 않고 실행을
+    // 끝낸다.
+    returnType_ = type;
+    function_.returnType = type;
+    ReleaseHeld(0, node);
+    Add(IrOp::Return, NoIrRegister, result, NoIrRegister, 0, node);
 }
 
 void IrBuilder::LowerEmit(uint32 node) noexcept {

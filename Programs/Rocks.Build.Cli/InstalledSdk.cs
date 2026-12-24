@@ -773,6 +773,11 @@ public static class InstalledSdk
 
         GameLayout layout = GamePlanning.Layout(rules, projectDescriptor, availablePlugins, context, toolchain, configuration, sdk, sdkConfiguration,
             createDirectories: true);
+        if (rules.Target.ScriptPolicies.ReleaseNotice(rules.Target.Name, rules.Target.Kind, configuration) is { } scriptNotice)
+        {
+            Console.WriteLine(scriptNotice);
+        }
+
         string[] targets = layout.Targets;
         var plan = layout.Metadata;
         var declaredInputs = GameInputSnapshot.DeclaredInputs(context, plan);
@@ -801,12 +806,12 @@ public static class InstalledSdk
         if (options.TryGetValue(SingleFileCommand.Option, out string? files))
         {
             return await SingleFileCommand.RunAsync(GamePlanning.Request(toolchain, configuration, project, output, plan.Modules, targets, sdk, engineVersion,
-                BuildCommand.Jobs(options), rules.Target.Kind, layout.Editor), files, project, cancellationToken, SingleFileCommand.GameTargets(project, sdk, rulesPath, rules.Target.Name,
+                BuildCommand.Jobs(options), rules.Target.Kind, rules.Target.ScriptPolicies, layout.Editor), files, project, cancellationToken, SingleFileCommand.GameTargets(project, sdk, rulesPath, rules.Target.Name,
                 projectDescriptor, availablePlugins, toolchain, configuration, sdkConfiguration, engineVersion));
         }
 
         var result = await new NativeBuildEngine().BuildAsync(GamePlanning.Request(toolchain, configuration, project, output, plan.Modules, targets, sdk,
-            engineVersion, BuildCommand.Jobs(options), rules.Target.Kind, layout.Editor) with
+            engineVersion, BuildCommand.Jobs(options), rules.Target.Kind, rules.Target.ScriptPolicies, layout.Editor) with
         {
             Unity = BuildCommand.Switch(options, BuildCommand.UnityOption),
             Pch = BuildCommand.Switch(options, BuildCommand.PchOption),
@@ -828,7 +833,8 @@ public static class InstalledSdk
         // 33-EI6d.ko.md 32.83절 d-D1, 32.86절 e2-D8). 엔진 schema는 타깃이 링크한 SDK 변형의 것이다.
         return await SparksCompileRunner.RunAsync(new(project, output, sdk, SparksCompileRunner.SdkTool(sdk),
             SparksCompileRunner.SdkSchemaFolder(sdk, configuration, layout.Variant), EditorSave: false,
-            SparksCompileRunner.IssuesIds(configuration), SparksCompileRunner.KeepsLocals(configuration), Kind: rules.Target.Kind.Type), cancellationToken);
+            SparksCompileRunner.IssuesIds(configuration), SparksCompileRunner.KeepsLocals(configuration), Kind: rules.Target.Kind.Type,
+            Declarations: rules.Target.ScriptPolicies.AllowsEval(configuration)), cancellationToken);
     }
 
     public static void PublishVerifiedGameResult(string sdk, NativeConfiguration configuration, NativeToolchain toolchain,

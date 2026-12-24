@@ -96,6 +96,12 @@ Result<void> MakeStreamingCellRecords(LevelStreamingCookState& state, Array<Leve
             return LevelCookFail(context, AssetDiagnosticCode::None, merged.Error());
         }
 
+        if (auto added =
+                reader.AddScriptAssets(state.scripts, part.placementTypes.View(), part.body);
+            !added) {
+            return added;
+        }
+
         if (auto read = reader.Read(part.body.softUses.View(), references); !read) {
             return read;
         }
