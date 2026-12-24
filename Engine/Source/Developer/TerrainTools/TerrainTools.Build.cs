@@ -19,6 +19,7 @@ using Rocks.Build.Rules;
 // Stage TN7f2 adds the region box and its copy and paste (TerrainTools/Region).
 // Stage TN10a2 adds the raster of the terrain splines and the update of the spline edit layer (TerrainTools/Spline).
 // Stages TN12a2 and TN12a3 add the cook of the terrain components of a level and their collision (TerrainTools/Cook).
+// Stage TN11e1 adds the grass maps to the cooked components and the cook processor of the grass types.
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {
@@ -40,6 +41,7 @@ public sealed class TerrainTools : EngineModuleRules
     // AssetDatabase: TerrainPackageLayers opens the paint layer assets as editor packages (section 14.7.5). AssetNugget: the
     // keys of the cooked component rows. RenderData: the height block layout of the terrain render values
     // (Docs/Design/Renderer section 45.2.12). RasterCodec: the PNG height files. Compression: the clipboard
-    // text of a copied region (TerrainRegionText).
-    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "Compression", "RasterCodec", "RenderData"];
+    // text of a copied region (TerrainRegionText). TerrainMaterial, MaterialCook, MaterialSchema, Material: the terrain cook reads
+    // the grass outputs of the terrain material to check the saved grass maps (section 6.8.2).
+    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "Compression", "Material", "MaterialCook", "MaterialSchema", "RasterCodec", "RenderData", "TerrainMaterial"];
 }

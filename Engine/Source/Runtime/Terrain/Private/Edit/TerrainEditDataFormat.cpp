@@ -212,12 +212,13 @@ Result<void> ReadEditNeighbors(ByteReader& reader, uint16 version, int32 compone
     return Result<void>::Success();
 }
 
-// grass map이 없으면 0 한 byte, 있으면 1과 생성 키, map의 byte 수, map이다.
+// grass map이 없으면 0 한 byte, 있으면 1과 생성 키, 자리의 해시, map의 byte 수, map이다.
 Result<void> WriteEditGrass(ByteWriter& writer, const TerrainStoredGrassMap& grass,
                             const Array<uint8>& mapBytes) noexcept {
     writer.WriteU8(grass.map ? uint8{1} : uint8{0});
     if (grass.map) {
         writer.WriteBytes(Span<const uint8>(grass.key.bytes));
+        writer.WriteBytes(Span<const uint8>(grass.placement.bytes));
         writer.WriteU32LE(static_cast<uint32>(mapBytes.Size()));
         writer.WriteBytes(mapBytes.View());
     }
@@ -239,6 +240,7 @@ Result<void> ReadEditGrass(ByteReader& reader, int32 componentSizeQuads,
     }
 
     const Span<const uint8> key = reader.Take(ContentHash::Bytes);
+    const Span<const uint8> placement = reader.Take(ContentHash::Bytes);
     const uint32 size = reader.ReadU32LE();
     const Span<const uint8> mapBytes = reader.Take(size);
     if (reader.Failed()) {
@@ -261,6 +263,7 @@ Result<void> ReadEditGrass(ByteReader& reader, int32 componentSizeQuads,
 
     for (usize index = 0; index < ContentHash::Bytes; ++index) {
         grass.key.bytes[index] = key[index];
+        grass.placement.bytes[index] = placement[index];
     }
 
     grass.map = Move(map.Value());

@@ -125,6 +125,27 @@ TEST(TerrainCombinations_PicksSourceAndMarker) {
     CHECK(scene.Picks(PickOwn, "holes,1:grass,0:hole,0:rock"));
 }
 
+// grass는 LOD 0에 그리는 소스 머티리얼이 정한다. 구멍을 칠했고 구멍 머티리얼이 있으면 그것이다.
+TEST(TerrainCombinations_GrassFollowsLodZero) {
+    PickScene scene;
+    CHECK(scene.source.GrassMaterial() == PickGround);
+    scene.OverrideLod(2, PickFar);
+    CHECK(scene.source.GrassMaterial() == PickGround);
+    scene.OverrideLod(0, PickOwn);
+    CHECK(scene.source.GrassMaterial() == PickOwn);
+
+    scene.source.proxyHoleMaterial = PickHole;
+    CHECK(scene.source.HoleMaterial().IsNull());
+    CHECK(scene.source.GrassMaterial() == PickOwn);
+    scene.Paint(EngineTerrainHoleLayerId, "Hole", 0);
+    CHECK(scene.source.HoleMaterial() == PickHole);
+    CHECK(scene.source.GrassMaterial() == PickHole);
+
+    PickScene none;
+    none.source.proxy.material = AssetId{};
+    CHECK(none.source.GrassMaterial().IsNull());
+}
+
 // LOD마다 원본이 다르면 조합도 여럿이고 값은 하나를 함께 쓴다. 구멍 머티리얼은 모든 LOD를 덮는다.
 TEST(TerrainCombinations_LodOverrides) {
     PickScene scene;

@@ -134,6 +134,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return added;
     }
 
+    if (auto registered =
+            RegisterTerrainGrassTypeCookProcessor(&processors.terrainGrassType, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterPrefabCookProcessor(&processors.prefab, table); !registered) {
         return registered;
     }

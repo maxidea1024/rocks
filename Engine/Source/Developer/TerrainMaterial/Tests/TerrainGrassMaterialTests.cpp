@@ -1,0 +1,321 @@
+#include "TerrainMaterialGraphSceneTestSupport.h"
+
+#include <AssetCooker/EditorDependencyOpener.h>
+#include <Base/Compiler.h>
+#include <Core/Error.h>
+#include <Core/Hash/ContentHash.h>
+#include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
+#include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.h>
+#include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
+#include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
+#include <TerrainMaterial/TerrainGrassMaterial.h>
+
+// 지형 머티리얼의 grass 이름과 해시의 시험이다(Docs/Design/Terrain 6.8.2절). 이름: 입력 순서와
+// 번호, 겹친 이름과 빈 이름, 끈 노드, 함수와 instance가 덮은 layer, MaterialSample의 제외. 해시:
+// 값과 그래프를 따르고, 배치와 다른 필드에서 계산한 테이블은 따르지 않는다.
+namespace rocks::material_cook_test {
+
+#if ROCKS_WITH_EDITOR_DATA
+namespace terrain_grass_material_tests_file {
+
+namespace {
+
+constexpr Guid GrassNodeId{LayerNodeSpace, 300};
+constexpr Guid LayersNodeId{LayerNodeSpace, 301};
+constexpr AssetId MeadowType{Guid{0x6d656164, 1}};
+constexpr AssetId FernType{Guid{0x6665726e, 1}};
+constexpr uint64 SampledMaterialId = 0x9c5;
+
+struct GrassEntry {
+    StringView name;
+    AssetId type{};
+};
+
+struct GrassMaterialScene : MaterialGraphScene {
+    bool AddGrass(nodegraph::GraphDocument& graph, Span<const GrassEntry> entries) noexcept {
+        TerrainGrassOutputProperties properties(Memory());
+        for (const GrassEntry& entry : entries) {
+            TerrainGrassInput input;
+            input.id = Guid{LayerNodeSpace, ++nodes};
+            input.name = entry.name.IsEmpty() ? Name{} : Intern(entry.name);
+            input.grassType.assetId = entry.type;
+            if (!properties.grassTypes.TryPushBack(input)) {
+                return false;
+            }
+        }
+
+        return Scene().AddNode(graph, GrassNodeId, TerrainGrassOutputNodeType, &properties);
+    }
+
+    // 함수 "FunctionLayer"를 열어 그 그래프를 바꾼다.
+    template <typename Edit>
+    bool EditFunction(Edit&& edit) noexcept {
+        if (!set.Open(asset_test::FixedId(FunctionIdValue))) {
+            return false;
+        }
+
+        return asset_test::WithBorrow<MaterialFunction>(
+            set.Registry(), editor_set_test::RepresentativeOf(set, FunctionIdValue),
+            [&](MaterialFunction& value) noexcept { return edit(value.graph); });
+    }
+
+    // grass를 내는 다른 머티리얼을 프로젝트에 쓴다.
+    bool WriteSampledMaterial(Span<const GrassEntry> entries) noexcept {
+        ProcessorScene& scene = Scene();
+        scene.editing = nullptr;
+        const ObjectHandle material =
+            scene.MakeAsset<Material>(SampledMaterialId, LayerFunctionSlot);
+        const bool isBuilt = !material.IsNull() && scene.BuildGraph(material, false) &&
+                             asset_test::WithBorrow<Material>(
+                                 source.Registry(), material, [&](Material& value) noexcept {
+                                     return AddGrass(value.graph, entries);
+                                 });
+        const Array<uint8> bytes =
+            isBuilt ? asset_test::Write(Memory(), source.Registry(),
+                                        scene.packages[LayerFunctionSlot].Handle(),
+                                        asset_test::EditorOptions())
+                    : Array<uint8>(Memory());
+        scene.editing = &set.Registry();
+        return !bytes.IsEmpty() && project.files.AddFile("Sampled.rasset", bytes.View()) &&
+               project.Rebuild();
+    }
+
+    Result<TerrainGrassMaterial> Read(ObjectHandle material) noexcept {
+        auto library = material::MaterialNodeLibrary::Get().Current();
+        if (!library) {
+            return Result<TerrainGrassMaterial>::Failure(library.Error());
+        }
+
+        uint64 opens = 0;
+        EditorDependencyOpener opener(set, opens);
+        return TerrainGrassMaterial::Read(
+            {&set.Registry(), set.Access(), &opener, library.Value().Get()}, material);
+    }
+
+    // 읽은 해시다. 읽지 못하면 시험이 실패하고 0이다.
+    ContentHash HashOf(ObjectHandle material) noexcept {
+        auto read = Read(material);
+        CHECK(read);
+        return read ? read.Value().hash : ContentHash{};
+    }
+
+    // material의 grass 이름이 expected와 차례까지 같은지다.
+    bool Outputs(ObjectHandle material, Span<const StringView> expected) noexcept {
+        auto read = Read(material);
+        if (!read || read.Value().outputs.Size() != expected.Size()) {
+            return false;
+        }
+
+        for (usize index = 0; index < expected.Size(); ++index) {
+            if (read.Value().outputs[index].name.View() != expected[index]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    template <typename Edit>
+    bool EditParent(Edit&& edit) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(set.Registry(), parent,
+                                                        static_cast<Edit&&>(edit));
+    }
+};
+
+// 같은 장면을 새로 만들어 읽은 instance의 해시다.
+ContentHash FreshHash() noexcept {
+    GrassMaterialScene scene;
+    CHECK(scene.ready);
+    return scene.ready ? scene.HashOf(scene.parent) : ContentHash{};
+}
+
+} // namespace
+
+// 번호는 노드 안의 자리다. 이름이 비었거나 앞의 것과 겹치면 빼되 뒤의 번호는 그대로다.
+TEST(TerrainGrassMaterial_ReadsOutputs) {
+    GrassMaterialScene scene;
+    REQUIRE(scene.ready);
+    CHECK(scene.Outputs(scene.root, {}));
+    const GrassEntry entries[] = {{"Meadow", MeadowType},
+                                  {"", MeadowType},
+                                  {"mEADOW", FernType},
+                                  {"Fern", FernType},
+                                  {"Bare"}};
+    REQUIRE(scene.EditRoot(
+        [&](nodegraph::GraphDocument& graph) noexcept { return scene.AddGrass(graph, entries); }));
+    const StringView expected[] = {"Meadow", "Fern", "Bare"};
+    REQUIRE(scene.Outputs(scene.root, expected));
+    CHECK(scene.Outputs(scene.parent, expected));
+    auto read = scene.Read(scene.root);
+    REQUIRE(read);
+    const Array<TerrainGrassMaterialOutput>& outputs = read.Value().outputs;
+    CHECK(outputs[0].index == 0 && outputs[0].grassType == MeadowType);
+    CHECK(outputs[1].index == 3 && outputs[1].grassType == FernType);
+    CHECK(outputs[2].index == 4 && outputs[2].grassType.IsNull());
+
+    REQUIRE(scene.EditRoot([](nodegraph::GraphDocument& graph) noexcept {
+        graph.graphs[0].nodes.Last().enableState = nodegraph::NodeEnableState::Disabled;
+        return true;
+    }));
+    CHECK(scene.Outputs(scene.root, {}));
+}
+
+// 부른 함수의 노드는 이 머티리얼의 출력이다. instance가 덮은 layer의 함수는 그 instance의 것이다.
+TEST(TerrainGrassMaterial_FindsOutputInFunctions) {
+    const GrassEntry entries[] = {{"Meadow", MeadowType}};
+    const StringView expected[] = {"Meadow"};
+    {
+        GrassMaterialScene scene;
+        REQUIRE(scene.ready);
+        REQUIRE(scene.EditFunction([&](nodegraph::GraphDocument& graph) noexcept {
+            return scene.AddGrass(graph, entries);
+        }));
+        CHECK(scene.Outputs(scene.root, {}));
+        REQUIRE(scene.EditRoot(
+            [&](nodegraph::GraphDocument& graph) noexcept { return scene.CallFunction(graph); }));
+        CHECK(scene.Outputs(scene.root, expected));
+        CHECK(scene.Outputs(scene.parent, expected));
+    }
+
+    GrassMaterialScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.EditFunction(
+        [&](nodegraph::GraphDocument& graph) noexcept { return scene.AddGrass(graph, entries); }));
+    REQUIRE(scene.OverrideLayers());
+    CHECK(scene.Outputs(scene.parent, expected));
+    CHECK(scene.Outputs(scene.root, {}));
+}
+
+// instance가 layer 목록을 덮으면 루트 노드의 기본 layer는 쓰이지 않는다.
+TEST(TerrainGrassMaterial_IgnoresReplacedLayers) {
+    GrassMaterialScene scene;
+    REQUIRE(scene.ready);
+    const GrassEntry entries[] = {{"Meadow", MeadowType}};
+    REQUIRE(scene.EditFunction(
+        [&](nodegraph::GraphDocument& graph) noexcept { return scene.AddGrass(graph, entries); }));
+    REQUIRE(scene.EditRoot([&](nodegraph::GraphDocument& graph) noexcept {
+        material::AttributeLayersProperties layers(scene.Memory());
+        material::LayerStackLayer layer(scene.Memory());
+        layer.layerId = LayerStackEntryId;
+        layer.layer.assetId = asset_test::FixedId(FunctionIdValue);
+        return layers.defaultLayers.layers.TryPushBack(Move(layer)) &&
+               scene.Scene().AddNode(graph, LayersNodeId, "Material.AttributeLayers", &layers);
+    }));
+    const StringView expected[] = {"Meadow"};
+    CHECK(scene.Outputs(scene.root, expected));
+    CHECK(scene.Outputs(scene.parent, expected));
+
+    REQUIRE(scene.EditParent([](MaterialInstance& value) noexcept {
+        value.overridesLayerStack = true;
+        return true;
+    }));
+    CHECK(scene.Outputs(scene.parent, {}));
+}
+
+// MaterialSample로 읽은 머티리얼의 grass는 이 머티리얼이 내지 않는다.
+TEST(TerrainGrassMaterial_IgnoresSampledMaterials) {
+    GrassMaterialScene scene;
+    REQUIRE(scene.ready);
+    const GrassEntry entries[] = {{"Meadow", MeadowType}};
+    REQUIRE(scene.WriteSampledMaterial(entries));
+    const ContentHash before = scene.HashOf(scene.root);
+    REQUIRE(scene.EditRoot([&](nodegraph::GraphDocument& graph) noexcept {
+        material::MaterialSampleProperties sample;
+        sample.materialReference.assetId = asset_test::FixedId(SampledMaterialId);
+        return scene.Scene().AddNode(graph, CallNodeId, "Material.MaterialSample", &sample);
+    }));
+    CHECK(scene.Outputs(scene.root, {}));
+    CHECK(!(scene.HashOf(scene.root) == before));
+}
+
+// 장면을 다시 만들어도 해시는 같다. 배치와 계산한 테이블은 들지 않는다.
+TEST(TerrainGrassMaterial_HashIsStable) {
+    const ContentHash first = FreshHash();
+    CHECK(FreshHash() == first);
+
+    GrassMaterialScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(asset_test::WithBorrow<Material>(
+        scene.set.Registry(), scene.root, [&](Material& value) noexcept {
+            nodegraph::GraphLayout layout(scene.set.Registry().ObjectAllocator());
+            return value.layout.graphs.TryPushBack(Move(layout)).IsOk();
+        }));
+    REQUIRE(scene.set.Open(asset_test::FixedId(BrickIdValue)));
+    const ObjectHandle brick = editor_set_test::RepresentativeOf(scene.set, BrickIdValue);
+    REQUIRE(scene.EditParent([&](MaterialInstance& value) noexcept {
+        ObjectRegistry& registry = scene.set.Registry();
+        return registry.AddReference(scene.set.Access(), scene.parent, value.layerTextures, brick)
+            .IsOk();
+    }));
+    CHECK(scene.HashOf(scene.parent) == first);
+}
+
+// 값 하나나 그래프 하나를 바꿀 때마다 새 해시다. instance의 값은 부모의 해시를 바꾸지 않는다.
+TEST(TerrainGrassMaterial_HashFollowsMaterial) {
+    GrassMaterialScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = scene.set.Registry();
+    Array<ContentHash> seen(scene.Memory());
+    const auto changed = [&]() noexcept {
+        const ContentHash now = scene.HashOf(scene.parent);
+        bool isNew = true;
+        for (const ContentHash& earlier : seen) {
+            isNew = isNew && !(earlier == now);
+        }
+
+        return seen.TryPushBack(now) && isNew;
+    };
+    CHECK(changed());
+    const ContentHash root = scene.HashOf(scene.root);
+    REQUIRE(scene.EditParent([&](MaterialInstance& value) noexcept {
+        material::ScalarParameterOverride gloss(registry.ObjectAllocator());
+        gloss.key.ownerAssetId = asset_test::FixedId(MaterialIdValue);
+        gloss.key.parameterId = GlossId;
+        gloss.value = 0.125f;
+        return value.scalarOverrides.TryPushBack(Move(gloss)).IsOk();
+    }));
+    CHECK(changed());
+    REQUIRE(scene.EditParent([&](MaterialInstance& value) noexcept {
+        value.scalarOverrides[0].value = 0.25f;
+        return true;
+    }));
+    CHECK(changed());
+    CHECK(scene.HashOf(scene.root) == root);
+
+    REQUIRE(asset_test::WithBorrow<Material>(registry, scene.root, [](Material& value) noexcept {
+        value.traits.twoSided = !value.traits.twoSided;
+        return true;
+    }));
+    CHECK(changed());
+    REQUIRE(scene.EditRoot(
+        [&](nodegraph::GraphDocument& graph) noexcept { return scene.CallFunction(graph); }));
+    CHECK(changed());
+    REQUIRE(scene.EditFunction(
+        [&](nodegraph::GraphDocument& graph) noexcept { return scene.AddMask(graph); }));
+    CHECK(changed());
+    REQUIRE(scene.OverrideLayers());
+    CHECK(changed());
+    CHECK(!(scene.HashOf(scene.root) == root));
+}
+
+TEST(TerrainGrassMaterial_RejectsOtherObjects) {
+    GrassMaterialScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.set.Open(asset_test::FixedId(BrickIdValue)));
+    CHECK(scene.Read(editor_set_test::RepresentativeOf(scene.set, BrickIdValue)).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(!scene.Read({}));
+    REQUIRE(scene.EditParent([&](MaterialInstance& value) noexcept {
+        return scene.set.Registry()
+            .SetReference(scene.set.Access(), scene.parent, value.parent, {})
+            .IsOk();
+    }));
+    CHECK(scene.Read(scene.parent).Error() == ErrorCode::NotFound);
+}
+
+} // namespace terrain_grass_material_tests_file
+#endif
+
+} // namespace rocks::material_cook_test

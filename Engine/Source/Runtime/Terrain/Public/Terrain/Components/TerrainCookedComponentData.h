@@ -20,7 +20,7 @@ namespace rocks {
 //   auto read = TerrainCookedComponentData::TryRead(bytes.View());
 struct ROCKS_TERRAIN_API TerrainCookedComponentData {
     // 이 코드가 쓰고 읽는 판이다. 형식이나 만드는 규칙을 바꾸면 올린다(쿠킹 키에 든다).
-    static constexpr uint16 Version = 1;
+    static constexpr uint16 Version = 2;
 
     // component의 크기다(읽을 때 component의 값과 맞춰 본다).
     int32 componentSizeQuads = 0;
@@ -34,6 +34,8 @@ struct ROCKS_TERRAIN_API TerrainCookedComponentData {
     Array<uint8> heightmap{TerrainAllocator()};
     // 압축한 weightmap들이다. 번호는 TerrainWeightmapAllocation::textureIndex다.
     Array<Array<uint8>> weightmaps{TerrainAllocator()};
+    // 누른 grass map이다(TerrainGrassMapFormat::TryPack — 6.8.2절). grass가 없으면 비어 있다.
+    Array<uint8> grassMap{TerrainAllocator()};
 
     // out 끝에 덧붙인다. 같은 값은 같은 byte다. 오류: 할당 실패, 배열 하나가 4 GiB를 넘음
     // CapacityExceeded.

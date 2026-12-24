@@ -12,7 +12,7 @@
 4. **가장자리 보정.** proxy마다 따로 쿠킹·스트리밍되므로 이웃이 로드될 때 heightmap 가장자리 texel(높이·법선)이 맞지 않을 수 있다. heightmap 텍스처마다 붙은 `ULandscapeHeightmapTextureEdgeFixup`(`L/Classes/LandscapeEdgeFixup.h:198–227`)이 가장자리·모서리 8방향의 mip별 snapshot(`FHeightmapTextureEdgeSnapshot` — :146–196, 자기 쪽 삼각형만으로 만든 법선, 해시로 바뀜 판정)을 갖고, 이웃이 붙으면 GPU 텍스처 가장자리를 섞어 고친다(그룹 좌표 `FLandscapeGroup` — `L/Private/LandscapeGroup.h`). 이 그룹은 `LODGroupKey`로 묶인 다른 지형도 포함한다(2.1절 13). 스트리밍된 mip 가장자리도 고친다(`landscape.PatchStreamingMipEdges` 기본 1 — `L/Private/LandscapeGroup.cpp:45`).
 5. **스트리밍과 LOD.** heightmap은 일반 텍스처 mip 스트리밍을 탄다. 렌더는 상주하지 않은 mip보다 높은 LOD를 쓰지 않는다(`MinStreamedLOD = min(전체 mip − 상주 mip, log2(subsection 정점) − 1)` — `L/Private/LandscapeRender.cpp:1575`).
 6. **쿠킹 heightmap 저장 압축.** GPU 텍스처는 무압축(`CompressionNone`·sRGB 끔·Clamp — `L/Private/LandscapeEdit.cpp:8003–8024`)이지만, 쿠킹 저장은 따로 압축한다: `landscape.HeightmapCompressionMode` 기본 1(`L/Private/Landscape.cpp:245–253`, 플랫폼별 값·쿠킹 의존성 `:4264–4270`)이면 `ULandscapeTextureStorageProviderFactory`가 mip마다 중복 행·열(subsection 경계)을 없애고 높이를 delta로 부호화해 bulk에 둔다(`LandscapeTextureStorageProvider.cpp:842–`, `landscape.HeightmapCompressionMipThreshold` 32 이상 mip만 — `Landscape.cpp:2470–2478`). 읽을 때 풀어 GPU 텍스처를 만든다.
-7. **쿠킹에서 빼는 것.** edit layer 원본, 편집기 전용 충돌, 칠 layer info 썸네일 등 편집 데이터. grass map은 `bStripGrassWhenCookedClient`·`bStripGrassWhenCookedServer`(`LandscapeProxy.h:995–999`)로 대상별로 뺀다.
+7. **쿠킹에서 빼는 것.** edit layer 원본, 편집기 전용 충돌, 칠 layer info 썸네일 등 편집 데이터. grass map은 그래픽 backend가 없는 대상에서 뺀다(빼는 속성은 두지 않는다 — TND31).
 
 ### 9.2 Rocks region
 
@@ -113,11 +113,11 @@ UE도 이웃이 해제될 때 가장자리를 되돌리지 않는다. 이 규칙
 | weightmap | component 할당(`weightmapLayerAllocations`) 순서의 BGRA8, mip 전체 | UE weightmap 텍스처 |
 | 렌더 기술 | LOD 설정·LOD 그룹 키·bounds·mip별 최대 높이 차(`mipToMipMaxDeltas`)·머티리얼 조합 키 | 3장 |
 | 충돌 | `TerrainCollisionComponent` 데이터(높이·칸 마커·물리 머티리얼 테이블) | 4장 |
-| grass map | 6.6절(머티리얼에 grass 출력이 있을 때 — TN11이 더한다) | UE grass data |
+| grass map | 6.8.2절(머티리얼에 grass 출력이 있을 때 — TN11e1) | UE grass data |
 
 - 산출은 레벨 패키지 쿠킹 bulk(sidecar — TNR13)에 둔다. 쿠킹 텍스처는 텍스처 에셋이 아니라 component의 **삽입 텍스처**다.
 - **압축(TND17).** GPU 텍스처는 압축하지 않는다(높이·법선·weight 정밀도 — UE도 지형 텍스처를 `CompressionNone`·sRGB 끔·Clamp·mip 사슬 그대로로 만든다 — `L/Private/LandscapeEdit.cpp:8003–8024`, 기본 `bCompress = false` — `L/Classes/LandscapeProxy.h:1547`). 디스크 저장은 UE처럼 줄인다: 레벨 패키지 bulk의 공용 무손실 codec(압축은 공용 모듈 — 자체 구현하지 않는다)으로 저장하고 읽을 때 푼다. TN12 측정(12.5절)에서 높이는 delta 전처리가 크게 줄였고(원본의 86.5% → 47.6%) weight는 전처리가 오히려 늘렸다(19.5% → 24.8%). 그래서 heightmap만 전처리를 거친다(9.7.2절).
-- **대상별로 빼기.** 서버 대상은 렌더 데이터·grass를 빼고 충돌만 남긴다(UE `bStripGrassWhenCookedServer`와 렌더 없는 서버). 클라이언트 grass 빼기는 `stripGrassWhenCookedClient`.
+- **대상별로 빼기.** 서버 대상은 렌더 데이터·grass를 빼고 충돌만 남긴다. 빼는 속성은 두지 않는다(TND31).
 - **조합 머티리얼 인스턴스**(3.4절)는 쿠킹에서 모두 만든다(런타임 생성 없음 — `useDynamicMaterialInstance`의 런타임 instance는 쿠킹한 조합 instance를 부모로 런타임에 만든다).
 - **결정성.** 같은 입력이면 같은 byte(쿠킹 시험). 지금은 레벨 쿠킹이 행을 차례로 부르므로 component를 하나씩 쿠킹한다. 쿠커는 행 사이에 상태를 두지 않아 레벨 쿠킹이 행을 나눠 돌리게 되어도 결과가 같다.
 
@@ -165,7 +165,7 @@ HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponen
 
 #### 9.7.3 `TerrainComponent` 쿠킹(TN12a2)
 
-쿠킹 byte("TNCR", 판 1, little-endian)에 적는 것:
+쿠킹 byte("TNCR", 판 2, little-endian)에 적는 것:
 
 | 값 | 소스 |
 | --- | --- |
@@ -173,10 +173,11 @@ HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponen
 | 로컬 상자, `mipToMipMaxDeltas`, 높이 블록 | 2.4절 규칙 7, 8과 3.10.3절. 에디터와 같은 함수로 만든다 |
 | heightmap 하나 | 저장된 병합 높이와 법선에서 2.4절 규칙 1–3으로 만든 사슬 |
 | weightmap 0개 이상 | `weightmapLayerAllocations`의 텍스처 번호 순서. 자기 channel만 채우고 나머지는 0이다. 배치는 있는데 병합 weight가 없는 layer의 channel은 0이다(에디터 렌더와 같다). 병합 weight는 있는데 배치가 없는 layer는 머티리얼이 읽을 자리가 없으므로 적지 않는다(에디터와 같다) |
+| grass map 0개나 1개 | 저장된 grass map을 누른 것(6.8.2절 "쿠킹"). grass 출력이 없거나 map이 비었으면 0 byte다. 크기가 component와 다르면 `CorruptData` |
 
 - **텍스처를 이웃과 나눠 쓰지 않는다**(TND19). 에디터는 2.4절 규칙 4와 6으로 이웃 component와 한 텍스처를 나눠 쓰지만, 쿠킹 결과는 component마다 자기 텍스처를 갖는다. 행 하나가 다른 행의 결과에 기대면 이웃만 바뀌어도 다시 쿠킹해야 하고, region이 따로 올라오고 내려갈 때 텍스처 주인을 정할 수 없다. 화면 값은 같다(2.4절 규칙 3 — mip 값은 나눠 쓰기와 상관없다). 다른 component의 channel을 0으로 적으므로 디스크에서는 거의 자리를 쓰지 않는다. GPU에서 노는 channel의 비율은 TN12a6에서 재고, 20%를 넘으면 레벨을 올릴 때 묶는 방법을 다시 정한다.
 - **칠 layer 이름.** 칠 layer의 이름이 바뀐 뒤 지형을 다시 저장하지 않으면 머티리얼이 옛 이름으로 weight를 찾는다. 쿠커는 `weightmapLayerAllocations`의 `layerName`을 그 `TerrainLayerInfo`의 색인 tag `layerName`과 비교해 다르면 Warning을 남긴다(지형을 열어 다시 저장하라고 알린다). 결과는 저장된 이름 그대로다. 색인에 없는 layer info도 Warning이다. 저장된 weight로 그릴 수는 있어서 이 행은 쿠킹하지만, 같은 component의 충돌 행은 물리 재질을 정할 수 없어 `NotFound`로 레벨 쿠킹을 멈춘다(9.7.4절). tag가 없는 layer info(tag가 생기기 전에 저장한 것)는 이름이 바뀌었는지 알 수 없으므로 그 에셋을 다시 저장하라는 다른 Warning이다. 구멍 layer는 이름이 코드에 정해져 있어 색인을 보지 않는다. Warning은 로그와 쿠킹 진단(`CookContext::warnings`)에 함께 남긴다. 너겟이 적중한 행은 다시 알리지 않는다(같은 상태를 이미 알렸다).
-- **증분 키.** 편집 byte는 레벨 쿠킹이 이미 넣는다. 쿠커는 형식 판과 텍스처 압축의 판(`TerrainTextureCodec::Version`), 크기 셋, 배치 목록(layer info id, 이름, 텍스처, channel)과 각 layer info의 `layerName` tag를 더한다. 머티리얼은 넣지 않는다(결과 byte에 들어가지 않는다 — 머티리얼은 그 에셋의 쿠킹이 맡는다).
+- **증분 키.** 편집 byte는 레벨 쿠킹이 이미 넣는다. 쿠커는 형식 판과 텍스처 압축의 판(`TerrainTextureCodec::Version`), 크기 셋, 배치 목록(layer info id, 이름, 텍스처, channel)과 각 layer info의 `layerName` tag를 더한다. grass 머티리얼의 id와 지문 닫힘도 더한다(6.8.2절 — 낡은 grass map을 다시 알아보려면 필요하다). 그 밖의 머티리얼은 넣지 않는다(결과 byte에 들어가지 않는다 — 머티리얼은 그 에셋의 쿠킹이 맡는다).
 - **읽기.** `TerrainComponent::ReadCookedLevelData`가 모든 값을 확인한 다음 한 번에 넣는다. weightmap 수가 배치가 쓰는 텍스처 수와 다르거나 두 layer가 같은 텍스처의 같은 channel을 쓰면 `CorruptData`다. 실패하면 component는 렌더 데이터가 없는 상태로 남고, 레벨 올리기 전체가 그 오류로 실패한다(레벨 패키지 LP-D23).
 
 #### 9.7.4 `TerrainCollisionComponent` 쿠킹(TN12a3)

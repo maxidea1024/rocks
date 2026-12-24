@@ -3,6 +3,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
+#include <Terrain/Grass/TerrainGrassTypeTable.h>
 #include <Terrain/Render/TerrainPendingRenderData.h>
 #include <Terrain/Render/TerrainWeightmaps.h>
 #include <Terrain/TerrainAllocator.h>
@@ -68,8 +69,8 @@ TerrainComponentPendingWeightmaps(NamePool& names, TerrainPendingRenderData& dat
 
 TerrainComponent::TerrainComponent(Allocator& allocator) noexcept
     : PrimitiveComponent(allocator), weightmapLayerAllocations(allocator),
-      mipToMipMaxDeltas(allocator), overrideMaterial(allocator), overrideHoleMaterial(allocator),
-      perLodOverrideMaterials(allocator)
+      mipToMipMaxDeltas(allocator), grassTypes(allocator), overrideMaterial(allocator),
+      overrideHoleMaterial(allocator), perLodOverrideMaterials(allocator)
 #if ROCKS_WITH_EDITOR_DATA
       ,
       layerAllowList(allocator)
@@ -175,6 +176,17 @@ Result<void> TerrainComponent::OnRegister() noexcept {
         }
     }
 
+    // 저장한 이름 목록이 어긋나면 grass만 없다.
+    if (auto table = MakeGrassTypeTable(grassTypes.View()); table) {
+        grassTypes_ = Move(table.Value());
+    } else {
+        grassTypes_ = SharedPtr<const TerrainGrassTypeTable>{};
+        Log::Error(terrain::LogTerrain,
+                   "Terrain component at section ({X}, {Y}) has no grass: its saved grass types "
+                   "are not valid: {Error}",
+                   sectionBase.x, sectionBase.y, ErrorCodeName(table.Error()));
+    }
+
     auto registered = PrimitiveComponent::OnRegister();
     if (!registered) {
         return registered;
@@ -207,9 +219,31 @@ Result<void> TerrainComponent::SetGrassMap(SharedPtr<const TerrainGrassMap> map)
     return Result<void>::Success();
 }
 
-void TerrainComponent::SetGrassTypes(SharedPtr<const TerrainGrassTypeTable> types) noexcept {
-    grassTypes_ = Move(types);
+Result<SharedPtr<const TerrainGrassTypeTable>>
+TerrainComponent::MakeGrassTypeTable(Span<const TerrainNamedGrassType> types) noexcept {
+    using Made = Result<SharedPtr<const TerrainGrassTypeTable>>;
+    if (types.IsEmpty() || !HasWorld()) {
+        return Made::Success(SharedPtr<const TerrainGrassTypeTable>{});
+    }
+
+    NamePool* names = GetWorld().Objects().Names();
+    if (names == nullptr) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    return TerrainGrassTypeTable::FromNames(types, *names);
+}
+
+Result<void> TerrainComponent::SetGrassTypes(Array<TerrainNamedGrassType>&& types) noexcept {
+    auto table = MakeGrassTypeTable(types.View());
+    if (!table) {
+        return Result<void>::Failure(table.Error());
+    }
+
+    grassTypes = Move(types);
+    grassTypes_ = Move(table.Value());
     NotifyGrassChanged();
+    return Result<void>::Success();
 }
 
 void TerrainComponent::NotifyGrassChanged() noexcept {
@@ -223,7 +257,8 @@ void TerrainComponent::NotifyGrassChanged() noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-Result<void> TerrainComponent::StoreGrassMap(TerrainStoredGrassMap&& stored) noexcept {
+Result<void> TerrainComponent::StoreGrassMap(TerrainStoredGrassMap&& stored,
+                                             Array<TerrainNamedGrassType>&& types) noexcept {
     if (!editData_) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -232,7 +267,14 @@ Result<void> TerrainComponent::StoreGrassMap(TerrainStoredGrassMap&& stored) noe
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    auto table = MakeGrassTypeTable(types.View());
+    if (!table) {
+        return Result<void>::Failure(table.Error());
+    }
+
     editData_->grass = Move(stored);
+    grassTypes = Move(types);
+    grassTypes_ = Move(table.Value());
     NotifyGrassChanged();
     return Result<void>::Success();
 }

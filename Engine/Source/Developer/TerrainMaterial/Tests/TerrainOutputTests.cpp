@@ -1,6 +1,8 @@
 #include "TerrainMaterialTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainPhysicalMaterialInput.generated.h>
@@ -19,6 +21,14 @@ constexpr Guid PhysicalMaterialAsset{0x504859534d4154ull, 1};
 constexpr Guid GrassTypeAsset{0x4752415353ull, 1};
 constexpr usize NoOpenInput = static_cast<usize>(-1);
 
+// index번째 grass 입력의 이름이다("Grass0", "Grass1", …).
+Name GrassName(TranslatorEnv& env, usize index) noexcept {
+    SystemAllocator scratch;
+    StringBuilder<> text(scratch);
+    text << "Grass" << index;
+    return text.Status() ? env.Intern(text.View()) : Name{};
+}
+
 // grass 종류가 count개인 출력이다. open은 연결하지 않고 empty는 에셋을 비운다.
 Guid AddGrassOutput(GraphFixture& fixture, usize count, usize open = NoOpenInput,
                     usize empty = NoOpenInput) noexcept {
@@ -27,7 +37,7 @@ Guid AddGrassOutput(GraphFixture& fixture, usize count, usize open = NoOpenInput
     for (usize index = 0; index < count; ++index) {
         TerrainGrassInput input;
         input.id = ElementId(index);
-        input.name = env.Intern("Grass");
+        input.name = GrassName(env, index);
         if (index != empty) {
             input.grassType.assetId = AssetId{GrassTypeAsset};
         }
@@ -92,7 +102,7 @@ float OutputConstant(const MaterialTranslation& out, StringView slot) noexcept {
 
 } // namespace
 
-// grass의 번호는 배열 순서이고 연결이 없는 입력은 0이다. 이름이 겹쳐도 따로 낸다.
+// grass의 번호는 배열 순서이고 연결이 없는 입력은 0이다.
 TEST(TerrainOutputs_GrassWeights) {
     TerrainNodeEnv scene;
     REQUIRE(scene.ready);
@@ -120,6 +130,37 @@ TEST(TerrainOutputs_GrassTypeNotSet) {
     CHECK(OutputConstant(out, "GrassWeight1") == OutputValue);
     CHECK(UnsetWarnings(out) == 1);
     CHECK(HasMessage(out, "Grass type not set."));
+}
+
+// 겹친 이름은 대소문자를 가리지 않고 뒤의 입력마다 알린다. 이름이 빈 입력은 겹치지 않는다. 출력은
+// 그대로 낸다.
+TEST(TerrainOutputs_RepeatedGrassNames) {
+    TerrainNodeEnv scene;
+    REQUIRE(scene.ready);
+    TranslatorEnv& env = scene.env;
+    GraphFixture fixture(env);
+    TerrainGrassOutputProperties properties(env.allocator);
+    const StringView names[] = {"Meadow", "", "Fern", "", "mEADOW", "Meadow"};
+    for (const StringView name : names) {
+        TerrainGrassInput input;
+        input.id = ElementId(properties.grassTypes.Size());
+        input.name = name.IsEmpty() ? Name{} : env.Intern(name);
+        input.grassType.assetId = AssetId{GrassTypeAsset};
+        REQUIRE(properties.grassTypes.TryPushBack(input));
+    }
+
+    const Guid node = fixture.Add(TerrainGrassOutputNodeType, env.Save(properties));
+    for (usize index = 0; index < properties.grassTypes.Size(); ++index) {
+        fixture.Connect(AddConstant(fixture, OutputValue), "Result", node,
+                        TerrainPinKey(env, GrassPinPrefix, index));
+    }
+
+    MaterialTranslation out(env.allocator);
+    REQUIRE(scene.Translate(fixture, out));
+    CHECK(out.succeeded);
+    CHECK(UnsetWarnings(out) == 2);
+    CHECK(HasMessage(out, "Another input has the same grass name, so terrain ignores this input."));
+    CHECK(OutputConstant(out, "GrassWeight5") == OutputValue);
 }
 
 // 물리 재질의 입력은 모두 연결해야 하고 재질이 비면 오류다.

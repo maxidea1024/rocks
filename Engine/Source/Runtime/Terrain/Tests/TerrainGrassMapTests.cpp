@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
@@ -285,6 +286,45 @@ TEST(Terrain_GrassMapFormatIsCanonical) {
     CHECK(GrassMapReadError(bytes) == ErrorCode::CorruptData);
 }
 
+// 쿠킹한 byte는 풀면 같은 map이고, 잘리거나 어긋난 byte는 거부한다.
+TEST(Terrain_GrassMapPackRoundTrip) {
+    SystemAllocator allocator;
+    GrassMapInput input(GrassMapQuads);
+    REQUIRE(FillGrassMap(input));
+    auto made = input.Make();
+    REQUIRE(made);
+    Array<uint8> packed(allocator);
+    REQUIRE(TerrainGrassMapFormat::TryPack(*made.Value(), packed));
+    auto unpacked = TerrainGrassMapFormat::TryUnpack(packed.View());
+    REQUIRE(unpacked);
+    Array<uint8> before(allocator);
+    Array<uint8> after(allocator);
+    REQUIRE(TerrainGrassMapFormat::TryWrite(*made.Value(), before));
+    REQUIRE(TerrainGrassMapFormat::TryWrite(*unpacked.Value(), after));
+    CHECK(SameGrassBytes(before, after));
+
+    for (usize length = 0; length < packed.Size(); ++length) {
+        auto cut = TerrainGrassMapFormat::TryUnpack(Span<const uint8>(packed.Data(), length));
+        REQUIRE(!cut && cut.Error() == ErrorCode::CorruptData);
+    }
+
+    packed[0] = TerrainGrassMapFormat::PackedVersion + 1;
+    CHECK(TerrainGrassMapFormat::TryUnpack(packed.View()).Error() == ErrorCode::Unsupported);
+    packed[0] = 0;
+    CHECK(TerrainGrassMapFormat::TryUnpack(packed.View()).Error() == ErrorCode::CorruptData);
+    packed[0] = TerrainGrassMapFormat::PackedVersion;
+    REQUIRE(packed.TryPushBack(uint8{0}));
+    CHECK(TerrainGrassMapFormat::TryUnpack(packed.View()).Error() == ErrorCode::CorruptData);
+
+    // 빈 map은 쿠킹하지 않는다.
+    auto empty = TerrainGrassMap::TryCreateEmpty(GrassMapQuads);
+    REQUIRE(empty);
+    Array<uint8> refused(allocator);
+    CHECK(TerrainGrassMapFormat::TryPack(*empty.Value(), refused).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(refused.IsEmpty());
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace {
@@ -314,13 +354,10 @@ bool FillGrassEditData(TerrainComponentEditData& data) noexcept {
     return data.merged.weights.TryPushBack(Move(meadow)).IsOk();
 }
 
-ContentHash GrassKeyOf(const TerrainComponentEditData& data, Span<const AssetId> layers,
-                       const Transform* placement = nullptr, uint8 material = 1,
-                       bool readsNormals = false) noexcept {
+ContentHash GrassKeyOf(const TerrainComponentEditData& data, uint8 material = 1) noexcept {
     ContentHash materialHash;
     materialHash.bytes[0] = material;
-    TerrainGrassMapKeyInput input{data, materialHash, layers, placement, readsNormals};
-    auto key = TerrainGrassMapKey(input);
+    auto key = TerrainGrassMapKey({data, materialHash});
     return key ? key.Value() : ContentHash{};
 }
 
@@ -341,12 +378,15 @@ TEST(Terrain_GrassMapStoredWithEditData) {
     data.grass.map = Move(made.Value());
     data.grass.key.bytes[0] = 0x5a;
     data.grass.key.bytes[ContentHash::Bytes - 1] = 0xa5;
+    data.grass.placement.bytes[0] = 0x3c;
+    data.grass.placement.bytes[ContentHash::Bytes - 1] = 0xc3;
     Array<uint8> bytes(allocator);
     REQUIRE(TerrainEditDataFormat::TryWrite(data, bytes));
 
     auto read = TerrainEditDataFormat::TryRead(bytes.View());
     REQUIRE(read);
     CHECK(read.Value().grass.key == data.grass.key);
+    CHECK(read.Value().grass.placement == data.grass.placement);
     REQUIRE(read.Value().grass.map);
     CHECK(read.Value().grass.map->IsHole(2, 3) && read.Value().grass.map->Planes().Size() == 2);
     Array<uint8> again(allocator);
@@ -369,6 +409,7 @@ TEST(Terrain_GrassMapStoredWithEditData) {
     REQUIRE(clone);
     CHECK(clone.Value().grass.map.Get() == data.grass.map.Get());
     CHECK(clone.Value().grass.key == data.grass.key);
+    CHECK(clone.Value().grass.placement == data.grass.placement);
 
     // 크기가 다른 map은 쓰지 않는다.
     auto other = TerrainGrassMap::TryCreateEmpty(15);
@@ -393,13 +434,14 @@ TEST(Terrain_GrassMapStoredWithEditData) {
     }
 
     // 안의 map만 어긋났거나 다른 크기의 것이면 편집 소스는 읽고 grass map만 없음이 된다. 있음 1 +
-    // 키 32 + 수 4 뒤가 map의 마커다.
-    const usize mapStart = without.Size() + ContentHash::Bytes + 4;
+    // 키 32 + 자리 32 + 수 4 뒤가 map의 마커다.
+    const usize mapStart = without.Size() + 2 * ContentHash::Bytes + 4;
     TerrainTestLogs logs;
     bytes[mapStart] = 'X';
     auto damaged = TerrainEditDataFormat::TryRead(bytes.View());
     REQUIRE(damaged);
     CHECK(!damaged.Value().grass.map && damaged.Value().grass.key == ContentHash{});
+    CHECK(damaged.Value().grass.placement == ContentHash{});
     CHECK(damaged.Value().merged.heights[5] == data.merged.heights[5]);
     CHECK(logs.Warnings() == 1);
 
@@ -415,44 +457,32 @@ TEST(Terrain_GrassMapStoredWithEditData) {
     CHECK(!mismatched.Value().grass.map && logs.Warnings() == 2);
 }
 
-// 결과를 바꾸는 입력마다 키가 바뀌고, 바꾸지 않는 입력에는 그대로다.
+// 머티리얼, 높이, 법선, 칠한 layer가 바뀌면 키가 바뀐다. layer의 순서와 칠하지 않은 layer는 키를
+// 바꾸지 않는다.
 TEST(Terrain_GrassMapKeyFollowsInputs) {
-    const AssetId both[] = {GrassMeadowLayer, GrassRockLayer};
-    const AssetId reversed[] = {GrassRockLayer, GrassMeadowLayer, GrassMeadowLayer};
-    const Span<const AssetId> meadow(both, 1);
-    const Span<const AssetId> rock(both + 1, 1);
     TerrainComponentEditData data;
     REQUIRE(FillGrassEditData(data));
-    const ContentHash base = GrassKeyOf(data, both);
+    const ContentHash base = GrassKeyOf(data);
     CHECK(!(base == ContentHash{}));
-    CHECK(GrassKeyOf(data, both) == base);
-    CHECK(GrassKeyOf(data, Span<const AssetId>(reversed)) == base);
-    // 칠하지 않은 layer는 읽어도 같다. 칠한 layer는 읽는지에 따라 다르다.
-    CHECK(GrassKeyOf(data, meadow) == base);
-    CHECK(!(GrassKeyOf(data, rock) == base));
-    CHECK(!(GrassKeyOf(data, both, nullptr, 2) == base));
+    CHECK(GrassKeyOf(data) == base);
+    CHECK(!(GrassKeyOf(data, 2) == base));
 
-    // 법선은 머티리얼이 읽을 때만 든다(가장자리의 법선은 이웃 component가 바꾼다).
-    const ContentHash withNormals = GrassKeyOf(data, both, nullptr, 1, true);
-    CHECK(!(withNormals == base));
     data.merged.normalX[3] ^= 9;
-    CHECK(GrassKeyOf(data, both) == base);
-    const ContentHash turnedX = GrassKeyOf(data, both, nullptr, 1, true);
-    CHECK(!(turnedX == withNormals));
+    const ContentHash turnedX = GrassKeyOf(data);
+    CHECK(!(turnedX == base));
     data.merged.normalX[3] ^= 9;
     data.merged.normalY[3] ^= 9;
-    CHECK(!(GrassKeyOf(data, both, nullptr, 1, true) == withNormals));
-    CHECK(!(GrassKeyOf(data, both, nullptr, 1, true) == turnedX));
+    CHECK(!(GrassKeyOf(data) == base));
+    CHECK(!(GrassKeyOf(data) == turnedX));
     data.merged.normalY[3] ^= 9;
 
     data.merged.heights[GrassMapVertices - 1] ^= 1;
-    CHECK(!(GrassKeyOf(data, both) == base));
+    CHECK(!(GrassKeyOf(data) == base));
     data.merged.heights[GrassMapVertices - 1] ^= 1;
-    CHECK(GrassKeyOf(data, both) == base);
+    CHECK(GrassKeyOf(data) == base);
 
     data.merged.weights[0].weights[5] = 78;
-    CHECK(!(GrassKeyOf(data, both) == base));
-    CHECK(GrassKeyOf(data, rock) == GrassKeyOf(data, Span<const AssetId>()));
+    CHECK(!(GrassKeyOf(data) == base));
     data.merged.weights[0].weights[5] = 77;
 
     // 모두 0인 layer는 없는 것과 같다.
@@ -460,68 +490,56 @@ TEST(Terrain_GrassMapKeyFollowsInputs) {
     painted.layerInfo = GrassRockLayer;
     REQUIRE(painted.weights.TryResize(data.VertexCount()));
     REQUIRE(data.merged.weights.TryPushBack(Move(painted)));
-    CHECK(GrassKeyOf(data, both) == base);
+    CHECK(GrassKeyOf(data) == base);
+
+    data.merged.weights[1].weights[9] = 200;
+    const ContentHash both = GrassKeyOf(data);
+    CHECK(!(both == base));
+    TerrainMergedWeights first = Move(data.merged.weights[0]);
+    data.merged.weights[0] = Move(data.merged.weights[1]);
+    data.merged.weights[1] = Move(first);
+    CHECK(GrassKeyOf(data) == both);
+    // 같은 weight라도 다른 layer의 것이면 다르다.
+    data.merged.weights[0].layerInfo = EngineTerrainHoleLayerId;
+    CHECK(!(GrassKeyOf(data) == both));
+
+    TerrainComponentEditData broken;
+    CHECK(TerrainGrassMapKey({broken, ContentHash{}}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(data.merged.weights[0].weights.TryResize(3));
+    CHECK(TerrainGrassMapKey({data, ContentHash{}}).Error() == ErrorCode::InvalidArgument);
 }
 
-// 구멍은 머티리얼이 읽지 않아도 들고, 칸의 구멍 여부가 바뀔 때만 키를 바꾼다.
-TEST(Terrain_GrassMapKeyFollowsHoles) {
-    TerrainComponentEditData data;
-    REQUIRE(FillGrassEditData(data));
-    const ContentHash base = GrassKeyOf(data, Span<const AssetId>());
-    TerrainMergedWeights holes;
-    holes.layerInfo = EngineTerrainHoleLayerId;
-    REQUIRE(holes.weights.TryResize(data.VertexCount()));
-    REQUIRE(data.merged.weights.TryPushBack(Move(holes)));
-    Array<uint8>& weights = data.merged.weights.Last().weights;
-    CHECK(GrassKeyOf(data, Span<const AssetId>()) == base);
-
-    weights[0] = TerrainHoleWeightThreshold;
-    CHECK(GrassKeyOf(data, Span<const AssetId>()) == base);
-    weights[0] = TerrainHoleWeightThreshold + 1;
-    const ContentHash holed = GrassKeyOf(data, Span<const AssetId>());
-    CHECK(!(holed == base));
-    weights[0] = 255;
-    CHECK(GrassKeyOf(data, Span<const AssetId>()) == holed);
-    // 마지막 정점은 칸이 없다.
-    weights[GrassMapVertices - 1] = 255;
-    CHECK(GrassKeyOf(data, Span<const AssetId>()) == holed);
-}
-
-// world 변환은 준 때만 든다. 같은 회전의 두 quaternion은 같은 키다.
-TEST(Terrain_GrassMapKeyFollowsPlacement) {
-    TerrainComponentEditData data;
-    REQUIRE(FillGrassEditData(data));
-    const Span<const AssetId> none;
-    const ContentHash base = GrassKeyOf(data, none);
+// 같은 회전의 두 quaternion은 같은 자리다.
+TEST(Terrain_GrassMapPlacementKeyFollowsTransform) {
     Transform placement;
     placement.rotation = Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), 0.5);
     placement.translation = Vec3d(100.0, 0.0, -20.0);
     placement.scale = Vec3d(100.0, 100.0, 50.0);
-    const ContentHash placed = GrassKeyOf(data, none, &placement);
-    CHECK(!(placed == base));
+    const ContentHash placed = TerrainGrassMapPlacementKey(placement);
+    CHECK(!(placed == TerrainGrassMapPlacementKey(Transform())));
 
     Transform negated = placement;
     negated.rotation = Quatd(-placement.rotation.x, -placement.rotation.y, -placement.rotation.z,
                              -placement.rotation.w);
-    CHECK(GrassKeyOf(data, none, &negated) == placed);
+    CHECK(TerrainGrassMapPlacementKey(negated) == placed);
 
     // 반 바퀴는 w가 0이다.
     Transform half = placement;
     half.rotation = Quatd(0.0, 0.0, 1.0, 0.0);
     Transform halfNegated = placement;
     halfNegated.rotation = Quatd(0.0, 0.0, -1.0, 0.0);
-    CHECK(GrassKeyOf(data, none, &half) == GrassKeyOf(data, none, &halfNegated));
+    CHECK(TerrainGrassMapPlacementKey(half) == TerrainGrassMapPlacementKey(halfNegated));
+
+    Transform zero = placement;
+    zero.translation.y = -0.0;
+    CHECK(TerrainGrassMapPlacementKey(zero) == placed);
 
     Transform moved = placement;
     moved.translation.z += 1.0;
-    CHECK(!(GrassKeyOf(data, none, &moved) == placed));
+    CHECK(!(TerrainGrassMapPlacementKey(moved) == placed));
     Transform scaled = placement;
     scaled.scale.z = 51.0;
-    CHECK(!(GrassKeyOf(data, none, &scaled) == placed));
-
-    TerrainComponentEditData broken;
-    TerrainGrassMapKeyInput input{broken, ContentHash{}, none, nullptr};
-    CHECK(TerrainGrassMapKey(input).Error() == ErrorCode::InvalidArgument);
+    CHECK(!(TerrainGrassMapPlacementKey(scaled) == placed));
 }
 
 #endif // ROCKS_WITH_EDITOR_DATA

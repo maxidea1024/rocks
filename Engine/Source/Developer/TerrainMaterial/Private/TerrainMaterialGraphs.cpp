@@ -1,6 +1,8 @@
 // 지형 머티리얼이 쓰는 그래프 모으기(Docs/Design/Terrain 7.9.6절과 8.9.6절).
 #include "TerrainMaterialGraphs.h"
 
+#include "TerrainGatheredMaterial.h"
+
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Base/InitializerList.h>
@@ -11,7 +13,6 @@
 #include <Material/MaterialInstance.generated.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookReference.h>
-#include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
@@ -49,58 +50,71 @@ Result<void> AddTerrainLayerFunctions(const MaterialStaticVariantInputs& inputs,
 
 } // namespace
 
-Result<void> VisitTerrainMaterialGraphs(EditorPackageSet& packages, ObjectHandle material,
-                                        const TerrainGraphVisitor& visit) noexcept {
-    ObjectRegistry& registry = packages.Registry();
-    const ObjectAccessContext access = packages.Access();
-    auto type = registry.AcquireType(access, material);
+Result<void> WithTerrainMaterial(const MaterialCookGatherContext& context, ObjectHandle material,
+                                 const TerrainMaterialVisitor& visit) noexcept {
+    if (context.registry == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectRegistry& registry = *context.registry;
+    auto type = registry.AcquireType(context.access, material);
     if (!type) {
         return Result<void>::Failure(type.Error());
     }
 
-    MaterialStaticVariantInputs inputs(TerrainAllocator());
+    TerrainGatheredMaterial gathered;
     if (type.Value().IsNativeA(NativeTypeKey<Material>())) {
-        inputs.root = material;
+        gathered.inputs.root = material;
     } else if (!type.Value().IsNativeA(NativeTypeKey<MaterialInstance>())) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
-    } else if (auto resolved =
-                   ResolveMaterialStaticVariantInputs(registry, access, material, inputs);
+    } else if (auto resolved = ResolveMaterialStaticVariantInputs(registry, context.access,
+                                                                  material, gathered.inputs);
                !resolved) {
-        return Result<void>::Failure(resolved.Error());
+        return resolved;
     }
 
     Array<MaterialCookReference> layerFunctions(TerrainAllocator());
-    if (auto added = AddTerrainLayerFunctions(inputs, layerFunctions); !added) {
+    if (auto added = AddTerrainLayerFunctions(gathered.inputs, layerFunctions); !added) {
         return added;
     }
 
-    auto nodes = material::MaterialNodeLibrary::Get().Current();
-    if (!nodes) {
-        return Result<void>::Failure(nodes.Error());
-    }
-
-    auto borrow = registry.Resolve<Material>(access, inputs.root);
+    auto borrow = registry.Resolve<Material>(context.access, gathered.inputs.root);
     auto root = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
     if (!root) {
         return Result<void>::Failure(root.Error());
     }
 
     // 함수 instance는 기반 함수의 그래프로 모인다.
+    gathered.root = root.Value();
+    if (auto done = gathered.sources.Gather(context, gathered.root->graph, layerFunctions.View());
+        !done) {
+        return done;
+    }
+
+    return visit.Execute(gathered);
+}
+
+Result<void> VisitTerrainMaterialGraphs(EditorPackageSet& packages, ObjectHandle material,
+                                        const TerrainGraphVisitor& visit) noexcept {
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
     uint64 opens = 0;
     EditorDependencyOpener opener(packages, opens);
-    const MaterialCookGatherContext context{&registry, access, &opener, nodes.Value().Get()};
-    const nodegraph::GraphDocument& graph = root.Value()->graph;
-    MaterialCookSources sources(TerrainAllocator());
-    if (auto gathered = sources.Gather(context, graph, layerFunctions.View()); !gathered) {
-        return gathered;
-    }
+    const MaterialCookGatherContext context{&packages.Registry(), packages.Access(), &opener,
+                                            nodes.Value().Get()};
+    const auto visitGraphs = [&visit](const TerrainGatheredMaterial& gathered) noexcept {
+        auto visited = visit.Execute(gathered.root->graph);
+        for (usize index = 0; visited && index < gathered.sources.GraphCount(); ++index) {
+            visited = visit.Execute(*gathered.sources.Graph(index).document);
+        }
 
-    auto visited = visit.Execute(graph);
-    for (usize index = 0; visited && index < sources.GraphCount(); ++index) {
-        visited = visit.Execute(*sources.Graph(index).document);
-    }
-
-    return visited;
+        return visited;
+    };
+    return WithTerrainMaterial(context, material,
+                               TerrainMaterialVisitor::CreateLambda(visitGraphs));
 }
 
 } // namespace rocks

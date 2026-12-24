@@ -19,6 +19,7 @@
 #include <Terrain/Grass/TerrainGrassType.generated.h>
 #include <Terrain/Grass/TerrainGrassType.h>
 #include <Terrain/Grass/TerrainGrassTypeTable.h>
+#include <Terrain/Grass/TerrainNamedGrassType.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TestSupport/Test.h>
 
@@ -150,17 +151,20 @@ struct GrassRig {
     }
 
     bool SetTypes(ObjectHandle component, const AssetId& id) noexcept {
-        Array<TerrainGrassTypeBinding> bindings(TerrainAllocator());
-        if (!bindings.TryPushBack(TerrainGrassTypeBinding{GrassKey("Meadow"), id})) {
-            return false;
-        }
+        Array<TerrainNamedGrassType> types(TerrainAllocator());
+        return NameType(types, "Meadow", id) && rig.On(component,
+                                                       [&](TerrainComponent& value) noexcept {
+                                                           return value.SetGrassTypes(Move(types));
+                                                       })
+                                                    .IsOk();
+    }
 
-        auto table = TerrainGrassTypeTable::TryCreate(Move(bindings));
-        return table && rig.On(component,
-                               [&](TerrainComponent& value) noexcept {
-                                   value.SetGrassTypes(Move(table.Value()));
-                               })
-                            .IsOk();
+    // types에 이름 하나를 더한다.
+    bool NameType(Array<TerrainNamedGrassType>& types, const char* name,
+                  const AssetId& id) noexcept {
+        TerrainNamedGrassType named(TerrainAllocator());
+        named.name = rig.fixture.Intern(name);
+        return named.grassType.TryAssign(id, StringView()) && types.TryPushBack(Move(named)).IsOk();
     }
 
     // 지형 root를 고친다.

@@ -48,6 +48,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>
+#include <TerrainTools/Cook/TerrainGrassTypeCook.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/World/TerrainCreate.h>
 #include <TerrainTools/World/TerrainPackageLayers.h>
@@ -315,9 +316,15 @@ struct LevelCookProject {
         LevelCookProcessor levelCook(env.allocator);
         TerrainComponentDataCooker componentCooker;
         TerrainCollisionDataCooker collisionCooker;
+        TerrainGrassTypeCookProcessor grassTypeCook;
         DefaultCookProcessor fallback;
         CookProcessorTable processors(env.allocator, env.types, fallback);
         if (auto registered = RegisterLevelCookProcessor(&levelCook, processors); !registered) {
+            return registered;
+        }
+
+        if (auto registered = RegisterTerrainGrassTypeCookProcessor(&grassTypeCook, processors);
+            !registered) {
             return registered;
         }
 

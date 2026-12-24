@@ -529,10 +529,96 @@ TEST(Terrain_GrassMapMustFitTheComponent) {
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 소스가 없는 component에는 저장할 자리가 없다.
     auto stored = grass.rig.On(grass.components[0], [](TerrainComponent& value) noexcept {
-        return value.StoreGrassMap(TerrainStoredGrassMap{});
+        return value.StoreGrassMap(TerrainStoredGrassMap{},
+                                   Array<TerrainNamedGrassType>(TerrainAllocator()));
     });
     CHECK(stored.Error() == ErrorCode::NotFound);
 #endif
 }
+
+// 종류 목록은 필드에 남고 테이블은 거기서 나온다. 거부한 목록은 아무것도 바꾸지 않는다.
+TEST(Terrain_GrassTypesMakeTheTable) {
+    GrassRig grass;
+    REQUIRE(grass.Start(OneBase));
+    const ObjectHandle component = grass.components[0];
+    const auto set = [&](Array<TerrainNamedGrassType>&& types) noexcept {
+        return grass.rig.On(component, [&](TerrainComponent& value) noexcept {
+            return value.SetGrassTypes(Move(types));
+        });
+    };
+    const auto shows = [&](usize count) noexcept {
+        auto same = grass.rig.On(component, [&](TerrainComponent& value) noexcept {
+            const usize bindings = value.GrassTypes() ? value.GrassTypes()->Bindings().Size() : 0;
+            return value.grassTypes.Size() == count && bindings == count;
+        });
+        return same && same.Value();
+    };
+    CHECK(shows(1));
+
+    Array<TerrainNamedGrassType> two(TerrainAllocator());
+    REQUIRE(grass.NameType(two, "Reed", {}) && grass.NameType(two, "Meadow", MeadowId));
+    REQUIRE(set(Move(two)));
+    CHECK(shows(2));
+
+    // 이름은 대소문자를 가리지 않는다.
+    Array<TerrainNamedGrassType> twice(TerrainAllocator());
+    REQUIRE(grass.NameType(twice, "Reed", {}) && grass.NameType(twice, "REED", MeadowId));
+    CHECK(set(Move(twice)).Error() == ErrorCode::AlreadyExists);
+    Array<TerrainNamedGrassType> unnamed(TerrainAllocator());
+    REQUIRE(unnamed.TryPushBack(TerrainNamedGrassType(TerrainAllocator())));
+    CHECK(set(Move(unnamed)).Error() == ErrorCode::InvalidArgument);
+    CHECK(shows(2));
+
+    REQUIRE(set(Array<TerrainNamedGrassType>(TerrainAllocator())));
+    CHECK(shows(0));
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 새 grass map과 종류는 함께 들어간다. 하나라도 거부하면 둘 다 그대로다.
+TEST(Terrain_GrassMapAndTypesAreStoredTogether) {
+    GrassRig grass;
+    REQUIRE(grass.Start(OneBase));
+    const ObjectHandle component = grass.components[0];
+    auto source = grass.rig.On(component, [](TerrainComponent& value) noexcept {
+        auto created = TerrainComponentEditData::TryCreate(SendQuads);
+        return created ? value.SetEditData(Move(created.Value()))
+                       : Result<void>::Failure(created.Error());
+    });
+    REQUIRE(source);
+    const auto store = [&](int32 quads, Array<TerrainNamedGrassType>&& types) noexcept {
+        TerrainStoredGrassMap stored;
+        stored.key.bytes[0] = 9;
+        if (auto empty = TerrainGrassMap::TryCreateEmpty(quads); empty) {
+            stored.map = Move(empty.Value());
+        }
+
+        return grass.rig.On(component, [&](TerrainComponent& value) noexcept {
+            return value.StoreGrassMap(Move(stored), Move(types));
+        });
+    };
+    const auto shows = [&](uint8 key, usize count) noexcept {
+        auto same = grass.rig.On(component, [&](TerrainComponent& value) noexcept {
+            return value.EditData()->grass.key.bytes[0] == key && value.grassTypes.Size() == count;
+        });
+        return same && same.Value();
+    };
+    CHECK(shows(0, 1));
+
+    Array<TerrainNamedGrassType> other(TerrainAllocator());
+    REQUIRE(grass.NameType(other, "Reed", {}) && grass.NameType(other, "Meadow", MeadowId));
+    CHECK(store(SendQuads * 2 + 1, Move(other)).Error() == ErrorCode::InvalidArgument);
+    Array<TerrainNamedGrassType> unnamed(TerrainAllocator());
+    REQUIRE(unnamed.TryPushBack(TerrainNamedGrassType(TerrainAllocator())));
+    CHECK(store(SendQuads, Move(unnamed)).Error() == ErrorCode::InvalidArgument);
+    CHECK(shows(0, 1));
+
+    Array<TerrainNamedGrassType> both(TerrainAllocator());
+    REQUIRE(grass.NameType(both, "Reed", {}) && grass.NameType(both, "Meadow", MeadowId));
+    REQUIRE(store(SendQuads, Move(both)));
+    CHECK(shows(9, 2));
+}
+
+#endif // ROCKS_WITH_EDITOR_DATA
 
 } // namespace rocks::test::terrain_grass_system_tests_file

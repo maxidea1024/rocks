@@ -47,7 +47,7 @@ bool CookedMake(TerrainCookedComponentData& out) noexcept {
     Array<uint8> second(TerrainAllocator());
     return CookedFill(out.heightmap, 40, 3) && CookedFill(first, 24, 90) &&
            out.weightmaps.TryPushBack(Move(first)).IsOk() &&
-           out.weightmaps.TryPushBack(Move(second)).IsOk();
+           out.weightmaps.TryPushBack(Move(second)).IsOk() && CookedFill(out.grassMap, 17, 41);
 }
 
 bool CookedSame(Span<const uint8> left, Span<const uint8> right) noexcept {
@@ -83,6 +83,7 @@ TEST(Terrain_CookedComponentFormatRoundTrip) {
     CHECK(CookedSame(same.heightmap.View(), data.heightmap.View()));
     CHECK(CookedSame(same.weightmaps[0].View(), data.weightmaps[0].View()));
     CHECK(same.weightmaps[1].IsEmpty());
+    CHECK(CookedSame(same.grassMap.View(), data.grassMap.View()));
 
     // 다시 쓰면 같은 byte다.
     Array<uint8> again(TerrainAllocator());

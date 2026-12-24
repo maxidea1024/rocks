@@ -26,6 +26,13 @@ struct TerrainCombinationSource {
 
     // 구멍 layer를 칠한 component인지다(UE ComponentHasVisibilityPainted).
     ROCKS_TERRAIN_API bool HasHoles() const noexcept;
+
+    // 구멍을 칠한 component에 쓰는 구멍 머티리얼이다. 칠하지 않았거나 정하지 않았으면 null이다.
+    ROCKS_TERRAIN_API AssetId HoleMaterial() const noexcept;
+
+    // grass를 정하는 머티리얼이다(6.8.2절): LOD 0에 그리는 소스 머티리얼이고 layer 조합이 아니라
+    // 사용자가 고른 에셋이다. null이면 엔진 기본 머티리얼로 그리고 grass가 없다.
+    ROCKS_TERRAIN_API AssetId GrassMaterial() const noexcept;
 };
 
 } // namespace rocks

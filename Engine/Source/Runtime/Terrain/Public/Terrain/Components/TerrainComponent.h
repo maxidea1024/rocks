@@ -17,6 +17,7 @@
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Grass/TerrainGrassMap.h>
 #include <Terrain/Grass/TerrainGrassTypeTable.h>
+#include <Terrain/Grass/TerrainNamedGrassType.h>
 #include <Terrain/Layers/TerrainLayerInfo.h>
 #include <Terrain/Render/TerrainEditorDisplayState.h>
 #include <Terrain/Render/TerrainHeightmapSlot.h>
@@ -106,6 +107,12 @@ public:
     // LOD 오차 테이블이다(UE MipToMipMaxDeltas — 2.4절 렌더 데이터 규칙 8).
     ROCKS_PROPERTY()
     Array<double> mipToMipMaxDeltas;
+
+    // grass map의 이름마다 놓을 grass 종류다(6.8.2절 — UE GrassTypes). map과 함께 저장되고
+    // StoreGrassMap과 SetGrassTypes가 바꾼다. 직접 고치지 않는다: GrassTypes()의 테이블이 이 값에서
+    // 나온다.
+    ROCKS_PROPERTY()
+    Array<TerrainNamedGrassType> grassTypes;
 
     // 강제 LOD다(UE ForcedLOD — −1은 강제하지 않음).
     ROCKS_PROPERTY(Edit, Category = "Terrain Component", DisplayName = "Forced LOD",
@@ -215,18 +222,26 @@ public:
     Result<void> SetGrassMap(SharedPtr<const TerrainGrassMap> map) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 편집 소스에 새로 만든 grass map과 생성 키를 넣는다(6.8.2절). 저장하면 함께 저장된다. 오류
-    // (바뀌지 않는다): 편집 소스가 없음 NotFound, map의 크기가 다름 InvalidArgument.
-    Result<void> StoreGrassMap(TerrainStoredGrassMap&& stored) noexcept;
+    // 새로 만든 grass map과 생성 키, 그 map의 이름마다 놓을 grass 종류를 한 번에 넣는다(6.8.2절).
+    // 저장하면 함께 저장된다. 빈 값 둘을 주면 grass를 없앤다. 오류(바뀌지 않는다): 편집 소스가 없음
+    // NotFound, map의 크기가 다름 InvalidArgument, SetGrassTypes의 오류.
+    //
+    // 사용 예:
+    //   auto stored = component.StoreGrassMap({key, placement, map}, Move(types));
+    Result<void> StoreGrassMap(TerrainStoredGrassMap&& stored,
+                               Array<TerrainNamedGrassType>&& types) noexcept;
 #endif
 
-    // grass map의 이름마다 놓을 grass 종류다(6.8.4절). 그리는 머티리얼에서 나온다. null이면 grass를
-    // 놓지 않는다.
+    // grassTypes 필드에서 만든 이름 → 종류 테이블이다(6.8.4절). 등록할 때와 값을 넣을 때 만든다.
+    // null이면 grass를 놓지 않는다.
     const SharedPtr<const TerrainGrassTypeTable>& GrassTypes() const noexcept {
         return grassTypes_;
     }
 
-    void SetGrassTypes(SharedPtr<const TerrainGrassTypeTable> types) noexcept;
+    // grassTypes 필드를 바꾼다. 이름은 이 component의 Registry가 쓰는 pool의 것이다. World 밖
+    // component는 값만 들고 있다가 등록할 때 테이블을 만든다. 오류(바뀌지 않는다): 빈 이름
+    // InvalidArgument, 겹치는 이름 AlreadyExists, 이름 pool이 없는 World NotReady, 할당 실패.
+    Result<void> SetGrassTypes(Array<TerrainNamedGrassType>&& types) noexcept;
 
     // 이 component 영역의 높이만 바꾼다(편집 붓 — 3.10.3절 부분 갱신). mips는 영역의 mip
     // 사슬(BGRA8, 꽉 찬 행)이고 localBox·mipToMipMaxDeltas·heightBlocks는 그 높이에서 나온 값이다.
@@ -361,6 +376,10 @@ protected:
     void OnTransformUpdated() noexcept override;
 
 private:
+    // types에서 만든 테이블이다. 비었거나 World 밖이면 null이다. 오류는 SetGrassTypes와 같다.
+    Result<SharedPtr<const TerrainGrassTypeTable>>
+    MakeGrassTypeTable(Span<const TerrainNamedGrassType> types) noexcept;
+
     // grass 입력이 바뀌었음을 지형 subsystem에 알린다(World 밖 객체는 할 일이 없다).
     void NotifyGrassChanged() noexcept;
 
@@ -395,7 +414,7 @@ private:
     // 렌더 자료 자리와 렌더 장면에 보낸 상태다(저장하지 않는다).
     ROCKS_NATIVE() TerrainHeightmapSlot heightmapSlot_;
     ROCKS_NATIVE() SharedPtr<const TerrainWeightmaps> weightmaps_;
-    // grass의 입력이다(저장하지 않는다 — 쿠킹 데이터와 머티리얼에서 온다).
+    // grass의 입력이다(저장하지 않는다 — 쿠킹 데이터와 grassTypes 필드에서 온다).
     ROCKS_NATIVE() SharedPtr<const TerrainGrassMap> grassMap_;
     ROCKS_NATIVE() SharedPtr<const TerrainGrassTypeTable> grassTypes_;
     ROCKS_NATIVE() TerrainRenderState renderState_;

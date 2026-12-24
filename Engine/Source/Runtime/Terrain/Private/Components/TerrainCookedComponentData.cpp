@@ -76,6 +76,8 @@ Result<void> TerrainCookedComponentData::TryWrite(Array<uint8>& out) const noexc
         writer.WriteBytes(weightmap.View());
     }
 
+    counted = counted && CookedComponentWriteCount(writer, grassMap.Size());
+    writer.WriteBytes(grassMap.View());
     return counted ? writer.Status() : Result<void>::Failure(ErrorCode::CapacityExceeded);
 }
 
@@ -161,8 +163,12 @@ TerrainCookedComponentData::TryRead(Span<const uint8> bytes) noexcept {
         }
     }
 
-    return reader.AtEnd() ? ReadResult::Success(Move(data))
-                          : ReadResult::Failure(ErrorCode::CorruptData);
+    if (auto read = CookedComponentReadBytes(reader, data.grassMap); !read) {
+        return ReadResult::Failure(read.Error());
+    }
+
+    return !reader.Failed() && reader.AtEnd() ? ReadResult::Success(Move(data))
+                                              : ReadResult::Failure(ErrorCode::CorruptData);
 }
 
 } // namespace rocks

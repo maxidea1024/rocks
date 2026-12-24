@@ -38,6 +38,9 @@
 | TND26 | **grass map은 에디터가 만들어 저장하고 쿠커는 읽기만 한다**(6.8.2절). 낡았으면 쿠킹 Error | 쿠킹 때 GPU로 만들기(쿠킹 프로세스마다 장치와 World가 필요하다) | 확정(권장안) |
 | TND27 | **런타임 grass map 생성을 두지 않는다**(6.8.2절) | UE `grass.GrassMap.UseRuntimeGeneration`(게임에서 지형을 고칠 때만 뜻이 있다) | 확정(권장안) |
 | TND28 | **구멍 칸에는 grass를 놓지 않는다**(6.8.3절) | UE처럼 머티리얼이 weight를 빼게 두기(잊으면 구멍 위에 뜬다) | 확정(권장안) |
+| TND29 | **grass map의 생성 키는 머티리얼이 무엇을 읽는지 가려내지 않는다**(6.8.2절). 법선과 모든 칠 layer가 든다 | 머티리얼이 읽는 입력만 넣기(가려내는 규칙이 틀리면 낡은 grass가 남는다. 아끼는 것은 component 하나를 다시 그리는 시간이다) | 확정(권장안) |
+| TND30 | **만든 때의 자리는 키와 따로 저장하고 에디터만 견준다**(6.8.2절) | 키에 넣기(품은 레벨은 쿠킹할 때 자리가 옮겨져 늘 낡은 것이 된다), UE처럼 보지 않기(옮긴 지형에 옛 map이 남는다) | 확정(권장안) |
+| TND31 | **grass를 쿠킹에서 빼는 속성을 두지 않는다**(6.8.2절). 그래픽 backend가 없는 대상에서는 늘 뺀다 | UE `bStripGrassWhenCookedServer`, `bStripGrassWhenCookedClient`(서버에는 읽는 곳이 없고, 화면이 있는 대상에서 빼는 것은 grass를 없애는 것과 같다) | 확정(권장안) |
 
 ### 11.2 UE와 다른 점
 
@@ -70,6 +73,9 @@
 | 편집 전용 충돌 형상으로 붓 trace | 편집 높이 직접 교차(TND14) | 같은 프레임 값 |
 | 충돌 구멍 = Chaos 재질 255 | Jolt patch로 같은 뜻(TND11) | 물리 엔진 차이 |
 | 런타임 edge fixup·스트리밍 mip 가장자리 patch | 병합이 맞춤(TND15, TND20) | 병합이 이웃 높이를 읽는다 |
+| `bStripGrassWhenCookedServer`, `bStripGrassWhenCookedClient` | 없음(TND31) | 렌더가 없는 서버는 늘 뺀다 |
+| 지형을 옮겨도 grass map을 다시 만들지 않는다 | 다시 만든다(TND30) | 머티리얼이 world 위치를 읽으면 옛 값이 남는다 |
+| grass map의 생성 해시에 법선이 없다 | 든다(TND29) | 이웃을 고치면 가장자리의 기울기가 바뀐다 |
 | 쿠킹 heightmap delta 저장 형식 | 예측 차이 + 공용 무손실 codec(TND17) | 실제 지형으로 재어 고른 전처리 |
 | Blueprint brush·Blueprint 사용자 도구 | Sparks 스크립트 brush·사용자 도구(TN15) | Blueprint 없음 |
 | 하위 레벨 proxy(MoveToLevel), spline Actor | 만들지 않음(TND24) | 지형을 나누는 길은 월드 스트리밍 하나다 |

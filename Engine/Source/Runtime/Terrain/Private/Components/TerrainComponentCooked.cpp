@@ -2,6 +2,7 @@
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.h>
 #include <Terrain/Components/TerrainCookedComponentData.h>
+#include <Terrain/Grass/TerrainGrassMapFormat.h>
 #include <Terrain/Render/TerrainTextureCodec.h>
 #include <Terrain/TerrainAllocator.h>
 
@@ -60,6 +61,7 @@ Result<void> CookedComponentError(ErrorCode error) noexcept {
 
 Result<void> TerrainComponent::ReadCookedLevelData(CookedLevelDataReader& in) noexcept {
     (void)SetRenderData(TerrainHeightmapSlot{}, SharedPtr<const TerrainWeightmaps>{});
+    (void)SetGrassMap({});
     auto read = TerrainCookedComponentData::TryRead(in.Bytes());
     if (!read) {
         return Result<void>::Failure(read.Error());
@@ -111,11 +113,25 @@ Result<void> TerrainComponent::ReadCookedLevelData(CookedLevelDataReader& in) no
         return CookedComponentError(weightmaps.Error());
     }
 
+    SharedPtr<const TerrainGrassMap> grass;
+    if (!data.grassMap.IsEmpty()) {
+        auto unpacked = TerrainGrassMapFormat::TryUnpack(data.grassMap.View());
+        if (!unpacked) {
+            return Result<void>::Failure(unpacked.Error());
+        }
+
+        if (unpacked.Value()->ComponentSizeQuads() != componentSizeQuads) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        grass = Move(unpacked.Value());
+    }
+
     if (auto set = SetRenderData(Move(slot), Move(weightmaps.Value())); !set) {
         return CookedComponentError(set.Error());
     }
 
-    return Result<void>::Success();
+    return SetGrassMap(Move(grass));
 }
 
 } // namespace rocks

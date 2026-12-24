@@ -1,6 +1,8 @@
 #include "TerrainNodeLowerings.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/StringBuilder.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -97,6 +99,59 @@ Result<bool> ForEachEmptyReference(MaterialLoweringContext& context, StringView 
     return Result<bool>::Success(true);
 }
 
+// 이름이 앞선 입력과 겹치는 grass 입력마다 알린다. 지형은 이름으로 grass를 찾으므로 뒤의 입력은
+// 쓰이지 않는다(6.8.2절). 빈 이름은 겹치지 않는다. 속성은 ForEachEmptyReference가 이미 읽어 보았다.
+Result<void> WarnRepeatedGrassNames(MaterialLoweringContext& context) noexcept {
+    auto properties = context.Properties();
+    auto pins = context.DynamicPins();
+    if (!properties || !pins) {
+        return Result<void>::Failure(!properties ? properties.Error() : pins.Error());
+    }
+
+    if (properties.Value() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto items = properties.Value()->OpenStructArray("grassTypes",
+                                                     GeneratedType<TerrainGrassInput>::Schema());
+    if (!items) {
+        return Result<void>::Failure(items.Error());
+    }
+
+    SystemAllocator scratch;
+    Array<NameKey> seen(scratch);
+    for (usize index = 0; index < pins.Value().Size() && index < items.Value().Count(); ++index) {
+        auto item = items.Value().Element(index);
+        auto name =
+            item ? item.Value().ReadText("name") : Result<StringView>::Failure(item.Error());
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        const auto key = TryMakeNameKey(name.Value());
+        if (!key || key.Value().IsNone()) {
+            continue;
+        }
+
+        bool isRepeated = false;
+        for (const NameKey& earlier : seen) {
+            isRepeated = isRepeated || earlier == key.Value();
+        }
+
+        auto handled =
+            isRepeated
+                ? context.Warning(MaterialDiagnosticCode::InvalidProperty, pins.Value()[index].key,
+                                  "Another input has the same grass name, so terrain ignores "
+                                  "this input.")
+                : seen.TryPushBack(key.Value());
+        if (!handled) {
+            return handled;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> CheckGrassOutput(MaterialLoweringContext& context) noexcept {
@@ -115,6 +170,10 @@ Result<void> CheckGrassOutput(MaterialLoweringContext& context) noexcept {
         });
     if (!checked || !checked.Value()) {
         return checked ? Result<void>::Success() : Result<void>::Failure(checked.Error());
+    }
+
+    if (auto warned = WarnRepeatedGrassNames(context); !warned) {
+        return warned;
     }
 
     // TODO(TN11d): grass map이 이 출력을 읽으면 지운다.

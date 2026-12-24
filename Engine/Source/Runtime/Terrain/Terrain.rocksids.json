@@ -73,6 +73,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainComponent::grassTypes",
+      "id": "98996192d2d34e16a405374efbe0fd91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainComponent::layerAllowList",
       "id": "c74ed6baea1841b9868557c8eebc63ba",
       "aliases": [],
@@ -474,6 +481,20 @@
       "kind": "field",
       "name": "rocks::TerrainLayerInfo::splineFalloffModulationTiling",
       "id": "4c591a648a174c43b71f929ac010fa77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainNamedGrassType::grassType",
+      "id": "bd11f5d6af234b6b9573683708e2a30f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainNamedGrassType::name",
+      "id": "b4a8cde2b8e749d1b56c7fe145ac470d",
       "aliases": [],
       "retired": false
     },
@@ -1244,6 +1265,13 @@
       "kind": "type",
       "name": "rocks::TerrainLayerInfo",
       "id": "518e6ee43c1147728a832790684da790",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainNamedGrassType",
+      "id": "afa68ccb6a0f490a8eb3fb5c33678c42",
       "aliases": [],
       "retired": false
     },

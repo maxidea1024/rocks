@@ -4,6 +4,7 @@
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>
 
 #include "../TerrainToolsLog.h"
+#include "TerrainCookGrass.h"
 #include "TerrainCookWarnings.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -17,6 +18,7 @@
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Components/TerrainCookedComponentData.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
+#include <Terrain/Grass/TerrainGrassMapFormat.h>
 #include <Terrain/Render/TerrainTextureCodec.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
@@ -137,7 +139,9 @@ Result<void> CookedCheckLayerNames(CookContext& context, const LevelComponentCoo
 // component 행을 만든다. 화면 없는 대상은 저장된 값만 확인하고 행을 내지 않는다(그 대상의 충돌도
 // 같은 병합에서 나왔다).
 Result<void> CookedComponentRow(CookContext& context, const LevelComponentCookInput& input,
-                                const TerrainComponent& component, Array<uint8>& out) noexcept {
+                                const TerrainComponent& component,
+                                Array<TerrainCookedGrassMaterial>& grassMaterials,
+                                Array<uint8>& out) noexcept {
     // 저장 hook은 편집 데이터가 없는 component에 0 byte를 쓴다.
     const bool empty = input.row->bytes.IsEmpty();
     auto edit = empty ? Result<TerrainComponentEditData>::Failure(ErrorCode::NotFound)
@@ -174,7 +178,17 @@ Result<void> CookedComponentRow(CookContext& context, const LevelComponentCookIn
 
     auto cooked = TerrainComponentCook::Build(texels.Value(), edit.Value().merged,
                                               component.weightmapLayerAllocations.View());
-    return cooked ? cooked.Value().TryWrite(out) : Result<void>::Failure(cooked.Error());
+    if (!cooked) {
+        return Result<void>::Failure(cooked.Error());
+    }
+
+    if (auto grass = terrain_tools::CookGrassMap(context, input, component, edit.Value(),
+                                                 grassMaterials, cooked.Value().grassMap);
+        !grass) {
+        return grass;
+    }
+
+    return cooked.Value().TryWrite(out);
 }
 
 #endif
@@ -196,6 +210,7 @@ Result<void> TerrainComponentDataCooker::WriteLevelKey(NuggetKeyWriter& writer,
                                                        const AssetIndex&) const noexcept {
     writer.WriteU32(TerrainCookedComponentData::Version);
     writer.WriteU32(TerrainTextureCodec::Version);
+    writer.WriteU32(TerrainGrassMapFormat::PackedVersion);
     return Result<void>::Success();
 }
 
@@ -226,7 +241,11 @@ TerrainComponentDataCooker::WriteComponentKey(NuggetKeyWriter& writer,
             writer.WriteString(now.name);
         }
 
+#if ROCKS_WITH_EDITOR_DATA
+        return terrain_tools::WriteCookedGrassKey(writer, input, component);
+#else
         return Result<void>::Success();
+#endif
     });
 }
 
@@ -235,7 +254,7 @@ Result<void> TerrainComponentDataCooker::CookComponent(CookContext& context,
                                                        Array<uint8>& out) const noexcept {
 #if ROCKS_WITH_EDITOR_DATA
     return CookedWithComponent(input, [&](const TerrainComponent& component) noexcept {
-        return CookedComponentRow(context, input, component, out);
+        return CookedComponentRow(context, input, component, grassMaterials_, out);
     });
 #else
     // 쿠킹은 편집 데이터를 읽는 도구 빌드에서만 돈다.

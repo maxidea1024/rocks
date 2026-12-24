@@ -6,7 +6,7 @@ using Rocks.Build.Rules;
 // the command-line tool (asset-cook) and the editor asset source host so that both cook with the same processors. The baked lighting
 // data processor (StaticLightingCook — Docs/Design/Ignis section 14.6.9) strips the lightmap textures a target profile does not use. The set also registers the
 // derived asset generator of the terrain material combinations (TerrainMaterial — Docs/Design/Terrain section 14.5.1) and adds the terrain
-// component data cookers to the level processor (TerrainTools — Docs/Design/Terrain section 9.7.5). The process-wide material
+// component data cookers to the level processor (TerrainTools — Docs/Design/Terrain section 9.7.5) and the terrain grass type processor (section 6.8.2). The process-wide material
 // shader bundle binding stays with the command-line tool, which runs the shader library cook stage.
 public sealed class ProductCookProcessors : EngineModuleRules
 {

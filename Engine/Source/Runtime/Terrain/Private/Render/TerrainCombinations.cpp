@@ -3,6 +3,7 @@
 #include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/Components/TerrainComponent.h>
 #include <Terrain/Render/TerrainCombinations.h>
+#include <Terrain/Render/TerrainLodMaterials.h>
 #include <Terrain/Render/TerrainLodSettings.h>
 #include <Terrain/Render/TerrainMaterialCombinationText.h>
 #include <Terrain/TerrainEngineAssetIds.h>
@@ -79,6 +80,19 @@ bool TerrainCombinationSource::HasHoles() const noexcept {
     return false;
 }
 
+AssetId TerrainCombinationSource::HoleMaterial() const noexcept {
+    if (!HasHoles()) {
+        return AssetId{};
+    }
+
+    return !componentHoleMaterial.IsNull() ? componentHoleMaterial : proxyHoleMaterial;
+}
+
+AssetId TerrainCombinationSource::GrassMaterial() const noexcept {
+    const AssetId hole = HoleMaterial();
+    return !hole.IsNull() ? hole : TerrainLodMaterials::MaterialFor(component, proxy, 0);
+}
+
 Result<void> TerrainCombinations::Build(const TerrainCombinationSource& source,
                                         int32 subsectionSizeQuads, NamePool& names) noexcept {
     sources.materials.Clear();
@@ -89,11 +103,8 @@ Result<void> TerrainCombinations::Build(const TerrainCombinationSource& source,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const bool holes = source.HasHoles();
-    const AssetId holeMaterial = !source.componentHoleMaterial.IsNull()
-                                     ? source.componentHoleMaterial
-                                     : source.proxyHoleMaterial;
-    const bool usesHoleMaterial = holes && !holeMaterial.IsNull();
+    const AssetId holeMaterial = source.HoleMaterial();
+    const bool usesHoleMaterial = !holeMaterial.IsNull();
     const int32 lodCount = TerrainLodSettings::MaxLodIndex(subsectionSizeQuads) + 1;
     // 구멍 머티리얼은 LOD 덮어쓰기보다 앞이다. UE는 LOD마다 instance를 두지만 부모와 키가 모두 같아
     // 하나와 같다.
@@ -102,7 +113,7 @@ Result<void> TerrainCombinations::Build(const TerrainCombinationSource& source,
                              ? sources.Build(single, TerrainLodMaterialSource{}, lodCount)
                              : sources.Build(source.component, source.proxy, lodCount);
     if (built) {
-        masksHoles = holes && !usesHoleMaterial;
+        masksHoles = source.HasHoles() && !usesHoleMaterial;
         built = EncodeCombinationAllocations(source.allocations, names, masksHoles, layers);
     }
 

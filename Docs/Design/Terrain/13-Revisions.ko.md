@@ -437,3 +437,12 @@
   - 없는 메시는 그 variety의 참조만 비운다. 지형 머티리얼 전체가 실패하지 않는다.
   - 시험: `ExchangeGrassTypeImportTests.cpp`, `ExchangeGrassTypeImporterTests.cpp`, 값 종류와 없는 의존의 시험, UE 자기 시험 `RocksExport.GrassTypeExtraction`.
   - Rocks 쪽은 문법 검사만 했다. 빌드와 시험 실행, UE 플러그인 빌드와 golden 내보내기는 다음 묶음이다.
+- 개정 233(2026-12-25): TN11e1 구현(6.8.2절, 6.8.5~6.8.7절, TND29~TND31).
+  - 머티리얼 해시(`TerrainGrassMaterial::Read`)는 그래프, 함수, 머티리얼 layer, instance의 값을 모두 본다. 노드를 옮기는 것만으로는 바뀌지 않는다.
+  - grass map의 생성 키에 머티리얼 해시가 들고, 지형 안의 자리는 따로 저장한다. 임베드한 레벨에서 자리가 바뀌어도 쿠킹이 막히지 않는다.
+  - 이름마다의 grass 종류를 `TerrainComponent::grassTypes`에 저장한다. grass 종류와 메시가 레벨의 의존을 따라 쿠킹된다(`TerrainGrassTypeCookProcessor`). 전용 서버에는 메시가 들지 않는다.
+  - 쿠킹은 grass map을 압축해 component 데이터에 싣는다(`TerrainCookedComponentData` 판 2). 키가 낡았으면 Error로 멈추고 레벨을 다시 저장하라고 알린다.
+  - 한 노드에 같은 grass 이름이 둘이면 머티리얼 쿠킹이 Warning을 낸다.
+  - TN11f 리뷰 반영(UnrealExchange 개정 82): 0과 음수 배율을 받는다.
+  - 시험: `TerrainGrassMaterialTests.cpp`, `TerrainGrassCookTests.cpp`, `TerrainTools_LevelCookFollowsGrass`, `NuggetReflected_*` 셋, `TerrainOutputs_RepeatedGrassNames`.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.

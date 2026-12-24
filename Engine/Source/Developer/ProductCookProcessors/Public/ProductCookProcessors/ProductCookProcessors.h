@@ -23,6 +23,7 @@
 #include <TerrainMaterial/TerrainMaterialCombination.h>
 #include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>
+#include <TerrainTools/Cook/TerrainGrassTypeCook.h>
 #include <TextureTools/TextureCook.h>
 #include <UiAssetTools/RichTextStyleSheetCook.h>
 #include <UiAssetTools/WidgetAssetCook.h>
@@ -100,6 +101,9 @@ struct ProductCookProcessors {
     // 충돌 형상은 정적 메시와 같은 프로젝트 물리 설정으로 만든다.
     TerrainComponentDataCooker terrainComponents;
     TerrainCollisionDataCooker terrainCollision;
+    // 지형 grass 종류(Docs/Design/Terrain 6.8.2절 — 화면이 있는 대상에서 메시와 머티리얼까지
+    // 쿠킹한다).
+    TerrainGrassTypeCookProcessor terrainGrassType;
     // 머티리얼 처리기가 빌리는 형식 사실과 실행 안 셰이더 묶음 테이블이다.
     Array<shader::ShaderFormatFacts> formats;
     MaterialShaderBundleTable bundles;

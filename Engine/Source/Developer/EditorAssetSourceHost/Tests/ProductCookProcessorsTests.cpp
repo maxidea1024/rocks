@@ -10,6 +10,7 @@
 #include <ProductCookProcessors/ProductCookProcessors.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Grass/TerrainGrassType.generated.h>
 #include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>
 #include <TestSupport/Test.h>
@@ -35,6 +36,9 @@ TEST(ProductCookProcessors_RegistersTerrainLevelCookers) {
         auto level = table.Find(GeneratedType<LevelAsset>::Id());
         REQUIRE(level);
         CHECK(level.Value() == &processors.level);
+        auto grassType = table.Find(GeneratedType<TerrainGrassType>::Id());
+        REQUIRE(grassType);
+        CHECK(grassType.Value() == &processors.terrainGrassType);
         // 이미 걸린 타입은 다시 걸 수 없다.
         const TerrainComponentDataCooker components;
         const TerrainCollisionDataCooker collision;
