@@ -7,8 +7,7 @@ namespace rocks::editor {
 namespace {
 
 constexpr double ClothPaintPullRatio = 1.0 / 2000.0;
-// 가까운 평면에서 이만큼 물러난 깊이에 놓는다. 앞 그룹의 가림 여유(장치 깊이 0.00005 — 렌더러
-// 39.5f절)보다 크다.
+// 가까운 평면에서 이만큼 물러난 깊이에 놓는다(평면에 잘리지 않는 가장 앞자리).
 constexpr double ClothPaintFrontRatio = 1.01;
 constexpr double ClothPaintOrthoFrontRatio = 0.001;
 

@@ -308,7 +308,7 @@ TEST(MeshClothPaintDraw_Opacity) {
 }
 
 // 브러시는 바깥 원, 안쪽 원, 법선 선이다. 칠하는 동안 원의 색이 바뀌고, 처음 0.2초에는 자라는
-// 원이 있다(Shift면 줄어든다).
+// 원이 있다(Ctrl이면 줄어든다).
 TEST(MeshClothPaintDraw_BrushCircles) {
     DrawBench bench;
     REQUIRE(bench.ready);
@@ -336,7 +336,7 @@ TEST(MeshClothPaintDraw_BrushCircles) {
     CHECK(bench.Lines()[bench.Lines().Size() - 1].color == idle);
 
     REQUIRE(bench.Draw(PainterBench::At(GridCenter), view,
-                       {.painting = true, .erase = true, .seconds = 0.05f}));
+                       {.painting = true, .shrinks = true, .seconds = 0.05f}));
     REQUIRE(bench.Shows(GridEdges + BrushLines + BrushSides, 5));
     CHECK(IsCircle(view, circle(2), center, 10.5 * 0.5625, RenderSimpleColor(170, 170, 170)));
     REQUIRE(bench.Draw(PainterBench::At(GridCenter), view, {.painting = true, .seconds = 0.25f}));
@@ -459,11 +459,13 @@ TEST(MeshClothPaintDraw_EyeKeepsScreenSpot) {
     // 직교는 보는 방향으로만 옮긴다.
     view.projection = render::ViewProjection::Orthographic;
     view.orthoWidth = 1000.0;
+    view.orthoNearPlane = 100.0;
+    view.orthoFarPlane = 1100.0;
     const ClothPaintEye flat(view);
     const Vec3d flatFront = flat.InFront(point);
     CHECK(Cross(flatFront - point, forward).Length() < 1.0e-6);
     const double depth = Dot(flatFront - view.cameraLocation, forward);
-    CHECK(depth > view.orthoNearPlane && depth < Dot(point - view.cameraLocation, forward));
+    CHECK(math::Abs(depth - 101.0) < 1.0e-6);
     CHECK((flat.Pull(point) - (point - forward * 0.5)).Length() < 1.0e-9);
     CHECK((flat.ToEye(point) + forward).Length() < 1.0e-9);
 }

@@ -255,7 +255,7 @@ Result<void> DrawClothPaintBrush(const ClothPaintHit& hit, const ClothPaintSetti
 
     if (stroke.painting && stroke.seconds <= ClothBrushEffectSeconds) {
         const float elapsed = math::Max(stroke.seconds, 0.0f) / ClothBrushEffectSeconds;
-        const float progress = stroke.erase ? 1.0f - elapsed : elapsed;
+        const float progress = stroke.shrinks ? 1.0f - elapsed : elapsed;
         const float grey = 0.1f + progress * 0.4f;
         if (auto circle = AddClothCircle(plane, radius * progress * progress,
                                          ClothSimpleColor(LinearColor(grey, grey, grey)), eye, out);

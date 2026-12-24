@@ -64,6 +64,7 @@ public:
     void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftLost() noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
+    void OnViewFocusLost() noexcept override;
 
 private:
     // 칠하기가 켜져 있으면 천 상태를 잡고 고른 마스크에 맞춘다. 칠할 것이 없으면 거짓이다.

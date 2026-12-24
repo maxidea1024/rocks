@@ -50,8 +50,9 @@ Result<void> DrawClothPaintMesh(const ClothPaintMesh& mesh, Span<const float> va
 // 획의 상태다. 처음 0.2초 동안 도는 작은 원과 칠하는 중 색이 쓴다.
 struct ClothPaintStrokeView {
     bool painting = false;
-    // Shift다: 작은 원이 거꾸로 줄어든다.
-    bool erase = false;
+    // Ctrl이다: 작은 원이 거꾸로 줄어든다(UE RenderInteractors — 칠하기의 지우기 키 Shift와
+    // 다르다).
+    bool shrinks = false;
     // 획을 시작한 뒤 지난 시간이다(초).
     float seconds = 0.0f;
 };

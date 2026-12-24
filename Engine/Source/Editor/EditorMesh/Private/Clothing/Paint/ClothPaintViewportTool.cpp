@@ -160,6 +160,13 @@ void ClothPaintViewportTool::OnHover(const Optional<EditorViewportPointer>& poin
     pointer_ = pointer;
 }
 
+void ClothPaintViewportTool::OnViewFocusLost() noexcept {
+    // Ctrl·Shift의 뗌이 오지 않는다.
+    if (pointer_.HasValue()) {
+        pointer_.Value().modifiers = {};
+    }
+}
+
 } // namespace rocks::editor
 
 #endif // ROCKS_WITH_EDITOR_DATA
