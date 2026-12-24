@@ -13,6 +13,7 @@
 
 #include "../RenderLodSettings.h"
 #include "SceneMaterialRecord.h"
+#include "SceneMeshRecord.h"
 
 namespace rocks {
 
@@ -67,8 +68,8 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
                                              render::RenderLane& lane) noexcept
     : allocator_(allocator), resources_(resources), lane_(lane), worlds_(allocator),
       meshes_(allocator), materials_(allocator), materialInstances_(allocator),
-      textures_(allocator), subsurfaceProfiles_(allocator), toonProfiles_(allocator),
-      sparseVolumeTextures_(allocator), materialProfiles_(allocator),
+      sceneMeshes_(allocator), textures_(allocator), subsurfaceProfiles_(allocator),
+      toonProfiles_(allocator), sparseVolumeTextures_(allocator), materialProfiles_(allocator),
       materialSparseVolumes_(allocator), meshSlots_(allocator), materialSlots_(allocator),
       subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
       sparseVolumeTextureSlots_(allocator), releases_(allocator), removedScenes_(allocator) {
@@ -92,6 +93,7 @@ RenderSceneConnection::~RenderSceneConnection() noexcept {
     }
 
     releases_.Clear();
+    ReleaseSceneMeshes();
     meshes_.ForEach(
         [this](const RenderMeshKey& mesh, Shared&) noexcept { resources_.ReleaseMesh(mesh); });
     materials_.ForEach(
@@ -187,6 +189,7 @@ void RenderSceneConnection::Free(SlotPool& pool, SlotHandle slot) noexcept {
 RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind) noexcept {
     switch (kind) {
     case RetiringKind::Mesh:
+    case RetiringKind::SceneMesh:
         return meshSlots_;
     case RetiringKind::SubsurfaceProfile:
         return subsurfaceProfileSlots_;
@@ -451,6 +454,9 @@ void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
         break;
     case RetiringKind::Mesh:
         resources_.ReleaseMesh(entry.mesh);
+        break;
+    case RetiringKind::SceneMesh:
+        RetireSceneMeshBuffer(entry.sceneMesh->buffer);
         break;
     case RetiringKind::Material:
         resources_.ReleaseMaterial(entry.asset);
@@ -840,6 +846,7 @@ void RenderSceneConnection::ClearAddsInFlight() noexcept {
     sparseVolumeTextures_.ForEach(
         [](const AssetId&, Shared& shared) noexcept { shared.addInFlight = false; });
     (void)CommitMaterialInstances(false);
+    CommitSceneMeshes(false);
 }
 
 void RenderSceneConnection::Update() noexcept {
@@ -972,6 +979,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             !shared.added && resources_.FindMesh(key, info) && info.desc != nullptr;
         meshAdds += shared.addInFlight ? 1u : 0u;
     });
+    const usize sceneMeshAdds = PrepareSceneMeshes();
     // 준비된 머티리얼의 SVT 사용자를 먼저 잡는다 — 이미 준비된 SVT는 아래 SVT 추가에 바로 든다.
     materials_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
         MaterialRenderInfo info;
@@ -1053,7 +1061,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     usize svtRemoves = 0;
     for (Retiring& entry : releases_) {
         entry.removeInFlight = entry.removeNeeded && !entry.markerSet;
-        meshRemoves += entry.removeInFlight && entry.kind == RetiringKind::Mesh ? 1u : 0u;
+        meshRemoves += entry.removeInFlight && (entry.kind == RetiringKind::Mesh ||
+                                                entry.kind == RetiringKind::SceneMesh)
+                           ? 1u
+                           : 0u;
         materialRemoves += entry.removeInFlight && (entry.kind == RetiringKind::Material ||
                                                     entry.kind == RetiringKind::MaterialInstance)
                                ? 1u
@@ -1079,7 +1090,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
     const usize packetCount = housekeeping ? 1 : worlds_.Size();
     auto packets = arena.TryNewArray<render::RendererFramePacket>(packetCount);
-    auto meshAddArray = arena.TryNewArray<render::RenderMeshAdd>(meshAdds);
+    auto meshAddArray = arena.TryNewArray<render::RenderMeshAdd>(meshAdds + sceneMeshAdds);
     auto materialAddArray =
         arena.TryNewArray<render::RenderMaterialAdd>(materialAdds + instanceAdds);
     auto materialUpdateArray = arena.TryNewArray<render::RenderMaterialUpdate>(instanceUpdates);
@@ -1110,6 +1121,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                 render::RenderMeshAdd{render::RenderMeshId{shared.slot}, *info.desc};
         }
     });
+    FillSceneMeshes(
+        Span<render::RenderMeshAdd>(meshAddArray.Value().Data() + meshAdds, sceneMeshAdds));
     usize material = 0;
     Result<void> filled = Result<void>::Success();
     materials_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
@@ -1189,6 +1202,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
         switch (entry.kind) {
         case RetiringKind::Mesh:
+        case RetiringKind::SceneMesh:
             meshRemoveArray.Value()[meshRemove++] = render::RenderMeshId{entry.slot};
             break;
         case RetiringKind::Material:
@@ -1255,8 +1269,8 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                 materialAddArray.Value().Data(), materialAdds + instanceAdds);
             packet.changes.materialUpdates = Span<const render::RenderMaterialUpdate>(
                 materialUpdateArray.Value().Data(), instanceUpdates);
-            packet.changes.meshAdds =
-                Span<const render::RenderMeshAdd>(meshAddArray.Value().Data(), meshAdds);
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAddArray.Value().Data(),
+                                                                        meshAdds + sceneMeshAdds);
             packet.changes.sparseVolumeTextureAdds =
                 Span<const render::RenderSparseVolumeTextureAdd>(svtAddArray.Value().Data(),
                                                                  svtAdds);
@@ -1402,6 +1416,7 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         shared.added = shared.added || (accepted && shared.addInFlight);
         shared.addInFlight = false;
     });
+    CommitSceneMeshes(accepted);
     const bool tablesReplaced = CommitMaterialInstances(accepted);
     if (!accepted) {
         for (Retiring& entry : releases_) {

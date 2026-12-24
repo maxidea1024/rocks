@@ -30,7 +30,9 @@ struct RenderLightRead;
 struct TextureRenderInfo;
 
 class RenderSceneConnection;
+class MeshComponent;
 class SceneMaterialInstance;
+class SceneMesh;
 
 // 렌더 프리미티브 id다(월드 안 — 컴포넌트가 Render 상태로 갖는다).
 struct RenderPrimitiveId {
@@ -296,6 +298,9 @@ private:
         RenderMeshKey mesh{};
         bool meshUsed = false;
         render::RenderMeshId meshId;
+        // 실행 중 만든 메시다(있으면 mesh 대신 이것의 사용자를 잡는다 —
+        // MeshComponent::RuntimeMesh).
+        SharedPtr<SceneMesh> sceneMesh;
         // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다).
         bool materialsUsed = false;
         Array<AssetId> materials;
@@ -493,6 +498,10 @@ private:
     // 컴포넌트의 LOD가 잡은 메시와 다르면 새 LOD를 잡고, 준비되면(또는 실패하면) 바꾼다.
     void UpdatePrimitiveLod(Primitive& primitive) noexcept;
     void ReleaseUses(PrimitiveUses& uses) noexcept;
+    // component의 section 머티리얼을 잡고 모두 준비됐는지 본다. slots는 section마다의 머티리얼
+    // 슬롯이고 비어 있으면 section 번호가 슬롯이다.
+    bool PrepareSectionMaterials(MeshComponent& component, usize sections, Span<const uint32> slots,
+                                 PrimitiveUses& uses) noexcept;
     // section 하나의 머티리얼 사용자를 놓는다(동적 머티리얼이면 그것).
     void ReleaseSectionMaterial(PrimitiveUses& uses, usize section) noexcept;
     // 프리미티브의 인스턴스(있으면)를 빼고 대기로 돌린다. 잡은 자원은 놓고 next를 이어받는다(LOD

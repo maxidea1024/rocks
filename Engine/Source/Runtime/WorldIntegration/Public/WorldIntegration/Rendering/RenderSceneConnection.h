@@ -24,6 +24,8 @@ class EngineShaderHost;
 class RenderSceneSubsystem;
 class SceneMaterialInstance;
 class SceneMaterialRecord;
+class SceneMesh;
+struct SceneMeshRecord;
 class World;
 
 // 렌더 장면 연결이 한 프레임에 만든 값이다(프레임 arena 안).
@@ -176,6 +178,19 @@ public:
         return static_cast<uint32>(materialInstances_.Count());
     }
 
+    // --- 실행 중 만든 메시(SceneMesh — Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
+    // mesh 사용자를 하나 더하고 렌더 메시 id를 준다. 첫 사용자면 버퍼를 올린다. 다음 BuildFrame이
+    // 추가를 싣는다(기다리는 자원이 없다). 사용자가 0이 되면 제거를 싣고, 받아들여진 뒤 lane 마커가
+    // 도달하면 버퍼를 놓는다. 오류: null InvalidArgument, id 한도 CapacityExceeded, lane·할당 실패.
+    Result<render::RenderMeshId> UseSceneMesh(const SharedPtr<SceneMesh>& mesh) noexcept;
+    void UnuseSceneMesh(const SceneMesh& mesh) noexcept;
+    // 메시 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다.
+    bool IsSceneMeshSendable(const SceneMesh& mesh) const noexcept;
+
+    uint32 LiveSceneMeshes() const noexcept {
+        return static_cast<uint32>(sceneMeshes_.Count());
+    }
+
     // --- 텍스처(지정 cube가 쓴다 — 사용자 수, Renderer 30.3절 RS7b5a) ---
     // texture 사용자를 하나 더한다(첫 사용자면 자원을 요청한다). 렌더러 id는 없다(desc가 lane
     // handle을 바로 싣는다). 사용자가 0이 되면 다음 Commit(true)의 lane 마커가 도달한 뒤 놓는다 —
@@ -274,9 +289,9 @@ private:
         }
     };
 
-    struct InstanceHash {
-        uint64 operator()(const SceneMaterialInstance* instance) const noexcept {
-            return MixHash(reinterpret_cast<uint64>(instance));
+    struct AddressHash {
+        uint64 operator()(const void* address) const noexcept {
+            return MixHash(reinterpret_cast<uint64>(address));
         }
     };
 
@@ -338,7 +353,9 @@ private:
         // 메시와 같다(렌더러 제거 → 표지 → 자원 Release).
         SparseVolumeTexture,
         // 렌더러에는 머티리얼 하나다(id 풀도 같다). 표지 뒤 파라미터 표를 놓는다.
-        MaterialInstance
+        MaterialInstance,
+        // 렌더러에는 메시 하나다(id 풀도 같다). 표지 뒤 버퍼를 놓는다.
+        SceneMesh
     };
 
     // 사용자가 0이 된 뒤 렌더러 제거·자원 Release를 기다리는 항목이다.
@@ -359,6 +376,8 @@ private:
         bool released = false;
         // MaterialInstance의 파라미터 표다(렌더러가 빌려 쓴다 — 항목을 지울 때까지 산다).
         SharedPtr<SceneMaterialRecord> instance;
+        // SceneMesh의 버퍼와 기술이다.
+        SharedPtr<SceneMeshRecord> sceneMesh;
     };
 
     // index 할당기다(index는 제거가 받아들여진 뒤 다시 쓴다 — generation을 올린다).
@@ -428,6 +447,18 @@ private:
     // 머티리얼 추가 desc 복사본에 기록한 SVT의 연결 id를 채운다(arena — 실을 수 없는 칸은 null).
     Result<void> FillSparseVolumeIds(FrameArena& arena, AssetId material,
                                      render::RenderMaterialDesc& desc) const noexcept;
+    // --- 실행 중 만든 메시(RenderSceneMeshes.cpp) ---
+    // 버퍼를 만들어 올린다. 오류: lane 오류, 할당 실패.
+    Result<render::RenderHandle> UploadSceneMesh(const SceneMesh& mesh) noexcept;
+    // 버퍼를 회수한다. 실패는 Warning이다.
+    void RetireSceneMeshBuffer(render::RenderHandle buffer) noexcept;
+    // 이번 packet에 실을 추가를 정하고 그 수를 준다.
+    usize PrepareSceneMeshes() noexcept;
+    void FillSceneMeshes(Span<render::RenderMeshAdd> adds) const noexcept;
+    void CommitSceneMeshes(bool accepted) noexcept;
+    // 남은 메시의 버퍼를 모두 회수한다(소멸자).
+    void ReleaseSceneMeshes() noexcept;
+
     // --- 장면 동적 머티리얼의 프레임(RenderSceneMaterialInstances.cpp) ---
     // 부모가 준비된 인스턴스의 값을 맞추고, 이번 packet에 실을 추가·갱신을 정해 수를 더한다. 부모
     // 머티리얼의 이번 추가가 정해진 뒤 부른다.
@@ -452,8 +483,10 @@ private:
     HashMap<RenderMeshKey, Shared, RenderMeshKeyHash> meshes_;
     HashMap<AssetId, Shared, AssetIdHash> materials_;
     // 장면 동적 머티리얼이다(기록이 인스턴스를 쥐므로 주소가 다시 쓰이지 않는다).
-    HashMap<const SceneMaterialInstance*, SharedPtr<SceneMaterialRecord>, InstanceHash>
+    HashMap<const SceneMaterialInstance*, SharedPtr<SceneMaterialRecord>, AddressHash>
         materialInstances_;
+    // 실행 중 만든 메시다(기록이 메시를 쥐므로 주소가 다시 쓰이지 않는다).
+    HashMap<const SceneMesh*, SharedPtr<SceneMeshRecord>, AddressHash> sceneMeshes_;
     // 텍스처 사용자 수다(Shared::users만 쓴다).
     HashMap<AssetId, Shared, AssetIdHash> textures_;
     SubsurfaceProfileTable subsurfaceProfiles_;

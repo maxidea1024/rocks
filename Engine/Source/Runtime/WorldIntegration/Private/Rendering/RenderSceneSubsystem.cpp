@@ -22,6 +22,7 @@
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Materials/SceneMaterialInstance.h>
+#include <WorldIntegration/Meshes/SceneMesh.h>
 #include <WorldIntegration/Rendering/RenderClothUpdateBuild.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
@@ -401,6 +402,11 @@ void RenderSceneSubsystem::ReleaseUses(PrimitiveUses& uses) noexcept {
         connection_->UnuseMesh(uses.mesh);
         uses.meshUsed = false;
     }
+
+    if (uses.sceneMesh) {
+        connection_->UnuseSceneMesh(*uses.sceneMesh);
+        uses.sceneMesh.Reset();
+    }
 }
 
 void RenderSceneSubsystem::RestartPrimitive(Primitive& primitive) noexcept {
@@ -551,6 +557,69 @@ void RenderSceneSubsystem::UpdatePrimitiveLod(Primitive& primitive) noexcept {
     RestartPrimitive(primitive);
 }
 
+bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usize sections,
+                                                   Span<const uint32> slots,
+                                                   PrimitiveUses& uses) noexcept {
+    // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
+    if (!uses.materialsUsed) {
+        if (!uses.materials.TryResize(sections) || !uses.materialIds.TryResize(sections) ||
+            !uses.materialInstances.TryResize(sections)) {
+            return false;
+        }
+
+        for (usize section = 0; section < sections; ++section) {
+            // 동적 머티리얼이 있으면 그것을 쓴다(부모는 연결이 잡는다).
+            const uint32 slot = slots.IsEmpty() ? static_cast<uint32>(section) : slots[section];
+            SharedPtr<SceneMaterialInstance> instance = component.MaterialInstance(slot);
+            const AssetId material =
+                instance ? instance->Parent() : component.RenderMaterialAsset(slot);
+            auto used = instance ? connection_->UseMaterialInstance(instance)
+                                 : connection_->UseMaterial(material);
+            if (!used) {
+                Log::Warning(LogRenderScene,
+                             "Material {Asset} could not be requested for rendering "
+                             "({Error}); the section is drawn with the engine default "
+                             "material",
+                             material, ErrorCodeName(used.Error()));
+            }
+
+            uses.materials[section] = used ? material : AssetId{};
+            uses.materialInstances[section] = used ? Move(instance) : nullptr;
+            uses.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
+        }
+
+        uses.materialsUsed = true;
+    }
+
+    for (usize section = 0; section < uses.materials.Size(); ++section) {
+        const AssetId material = uses.materials[section];
+        if (material.IsNull()) {
+            continue;
+        }
+
+        MaterialRenderInfo materialInfo;
+        if (!connection_->FindMaterial(material, materialInfo)) {
+            return false;
+        }
+
+        if (materialInfo.state == MaterialRenderState::Failed) {
+            // 실패한 머티리얼은 null로 바꾼다(렌더러가 기본 머티리얼로 그린다).
+            Log::Warning(LogRenderScene,
+                         "Material {Asset} could not be used for rendering; the section "
+                         "is drawn with the engine default material",
+                         material);
+            ReleaseSectionMaterial(uses, section);
+            continue;
+        }
+
+        if (materialInfo.state != MaterialRenderState::Ready) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool RenderSceneSubsystem::PrepareUses(const Primitive& primitive, PrimitiveUses& uses) noexcept {
     bool ready = false;
     // 메시·section 머티리얼을 잡고 준비됐는지 본다(정적·skinned 공통 — 38.5d절 RS12d2). loaded는
@@ -576,66 +645,32 @@ bool RenderSceneSubsystem::PrepareUses(const Primitive& primitive, PrimitiveUses
             return;
         }
 
-        // section 머티리얼(override 또는 메시 슬롯 — UE GetMaterial 순서)을 정한다.
-        if (!uses.materialsUsed) {
-            const usize sections = info.sectionMaterialIndices.Size();
-            if (!uses.materials.TryResize(sections) || !uses.materialIds.TryResize(sections) ||
-                !uses.materialInstances.TryResize(sections)) {
-                return;
-            }
-
-            for (usize section = 0; section < sections; ++section) {
-                // 동적 머티리얼이 있으면 그것을 쓴다(부모는 연결이 잡는다).
-                const uint32 slot = info.sectionMaterialIndices[section];
-                SharedPtr<SceneMaterialInstance> instance = component.MaterialInstance(slot);
-                const AssetId material =
-                    instance ? instance->Parent() : component.RenderMaterialAsset(slot);
-                auto used = instance ? connection_->UseMaterialInstance(instance)
-                                     : connection_->UseMaterial(material);
-                if (!used) {
-                    Log::Warning(LogRenderScene,
-                                 "Material {Asset} could not be requested for rendering "
-                                 "({Error}); the section is drawn with the engine default "
-                                 "material",
-                                 material, ErrorCodeName(used.Error()));
+        ready = PrepareSectionMaterials(component, info.sectionMaterialIndices.Size(),
+                                        info.sectionMaterialIndices, uses);
+    };
+    // 실행 중 만든 메시는 기다릴 자원이 없다. section 번호가 머티리얼 슬롯이다.
+    bool runtime = false;
+    if (primitive.kind == RenderMeshKind::Static) {
+        (void)world_->With<MeshComponent>(
+            primitive.component, [&](MeshComponent& component) noexcept {
+                const SharedPtr<SceneMesh> mesh = component.RuntimeMesh();
+                runtime = static_cast<bool>(mesh);
+                if (runtime && !uses.sceneMesh) {
+                    if (auto used = connection_->UseSceneMesh(mesh); used) {
+                        uses.sceneMesh = mesh;
+                        uses.meshId = used.Value();
+                    }
                 }
 
-                uses.materials[section] = used ? material : AssetId{};
-                uses.materialInstances[section] = used ? Move(instance) : nullptr;
-                uses.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
-            }
+                ready = uses.sceneMesh && PrepareSectionMaterials(
+                                              component, uses.sceneMesh->SectionCount(), {}, uses);
+            });
+    }
 
-            uses.materialsUsed = true;
-        }
+    if (runtime) {
+        return ready;
+    }
 
-        for (usize section = 0; section < uses.materials.Size(); ++section) {
-            const AssetId material = uses.materials[section];
-            if (material.IsNull()) {
-                continue;
-            }
-
-            MaterialRenderInfo materialInfo;
-            if (!connection_->FindMaterial(material, materialInfo)) {
-                return;
-            }
-
-            if (materialInfo.state == MaterialRenderState::Failed) {
-                // 실패한 머티리얼은 null로 바꾼다(렌더러가 기본 머티리얼로 그린다).
-                Log::Warning(LogRenderScene,
-                             "Material {Asset} could not be used for rendering; the section "
-                             "is drawn with the engine default material",
-                             material);
-                ReleaseSectionMaterial(uses, section);
-                continue;
-            }
-
-            if (materialInfo.state != MaterialRenderState::Ready) {
-                return;
-            }
-        }
-
-        ready = true;
-    };
     if (primitive.kind == RenderMeshKind::Skinned) {
         (void)world_->With<SkinnedMeshComponent>(
             primitive.component, [&](SkinnedMeshComponent& component) noexcept {
@@ -754,7 +789,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         }
 
         // 메시·머티리얼 추가가 렌더러에 갔거나 이번 packet에 실린 인스턴스만 추가한다(방어 — 리뷰).
-        bool sendable = connection_ == nullptr || connection_->IsMeshSendable(primitive.mesh);
+        bool sendable =
+            connection_ == nullptr ||
+            (primitive.sceneMesh ? connection_->IsSceneMeshSendable(*primitive.sceneMesh)
+                                 : connection_->IsMeshSendable(primitive.mesh));
         for (usize section = 0; section < primitive.materials.Size() && connection_ != nullptr;
              ++section) {
             const SceneMaterialInstance* instance = primitive.materialInstances[section].Get();

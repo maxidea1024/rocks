@@ -10,6 +10,7 @@
 #include <Object/SoftObjectRef.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <WorldIntegration/Materials/SceneMaterialInstance.h>
+#include <WorldIntegration/Meshes/SceneMesh.h>
 
 namespace rocks {
 
@@ -117,6 +118,15 @@ public:
     //   auto body = mesh.CreateMaterialInstance(0);
     //   if (body) { (void)body.Value()->SetScalar("Damage", 0.4f); }
     Result<SharedPtr<SceneMaterialInstance>> CreateMaterialInstance(int32 index) noexcept;
+
+    // --- 실행 중 만든 메시(Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
+
+    // 이 컴포넌트가 그리는 실행 중 메시다(없으면 null). 파생이 재정의하고, 메시가 바뀌면 render
+    // state를 다시 만들게 표시한다(MarkRenderStateDirtyIfPresent). 앞 메시와 새 메시는 한
+    // packet에서 바뀐다. 머티리얼 슬롯은 section 번호다. 메시 에셋을 그리는 컴포넌트는 null이다.
+    virtual SharedPtr<SceneMesh> RuntimeMesh() const noexcept {
+        return nullptr;
+    }
 
     // 메시 슬롯 수다(UE GetNumMaterials — 기반은 0, StaticMeshComponent는 로드 정보의 슬롯 수).
     // override 수는 NumOverrideMaterials다.
