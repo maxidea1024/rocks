@@ -226,7 +226,9 @@ TEST(EditorSprite_RenderSceneDrawsDirectionArrow) {
             .GetAxisX();
     double farthest = 0.0;
     for (const render::RenderSimpleTriangle& triangle : set->triangles) {
-        CHECK(triangle.color == render::RenderSimpleColor(255, 255, 255, 255));
+        for (const uint32 color : triangle.colors) {
+            CHECK(color == render::RenderSimpleColor(255, 255, 255, 255));
+        }
         CHECK(triangle.hitProxy == set->triangles[0].hitProxy && triangle.hitProxy != 0);
         farthest = math::Max(farthest, Dot(triangle.a - LightLocation, forward));
     }

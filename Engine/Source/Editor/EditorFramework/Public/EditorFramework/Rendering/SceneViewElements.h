@@ -9,10 +9,10 @@
 namespace rocks::editor {
 
 // view 하나의 편집 단순 요소 목록이다(Docs/Design/RocksStrata 37.14절 2 STD222 — UE
-// FEditorViewportClient::Draw의 PDI 몫). 공급자가 SceneViewProvider::DrawSceneViewElements에서 선과
-// 삼각형(42.8절 — gizmo 면, 렌더러 RS13d1 RenderSimpleTriangle: unlit 불투명 양면)을 더하고, 셸
-// 장면 서비스가 프레임 arena에 옮겨 그 view의 Editor 수집 집합으로 싣는다. 서비스가 view마다 비우고
-// 다시 쓴다(배열 용량은 남는다 — 할당은 처음 몇 프레임만).
+// FEditorViewportClient::Draw의 PDI 몫). 공급자가 SceneViewProvider::DrawSceneViewElements에서
+// 선·점과 삼각형(42.8절 — gizmo 면, 렌더러 RS13d1 RenderSimpleTriangle: unlit 불투명 양면)을
+// 더하고, 셸 장면 서비스가 프레임 arena에 옮겨 그 view의 Editor 수집 집합으로 싣는다. 서비스가
+// view마다 비우고 다시 쓴다(배열 용량은 남는다 — 할당은 처음 몇 프레임만).
 //
 // 사용 예(공급자):
 //   Result<void> DrawSceneViewElements(const render::ViewDesc& view,
@@ -27,7 +27,8 @@ class SceneViewElements {
 public:
     explicit SceneViewElements(Allocator& allocator) noexcept
         : worldLines_(allocator), foregroundLines_(allocator), worldTriangles_(allocator),
-          foregroundTriangles_(allocator) {
+          foregroundTriangles_(allocator), occluderTriangles_(allocator), worldPoints_(allocator),
+          foregroundPoints_(allocator) {
     }
 
     SceneViewElements(const SceneViewElements&) = delete;
@@ -45,6 +46,20 @@ public:
         return TrianglesOf(group).TryPushBack(triangle);
     }
 
+    // Foreground의 겹친 요소를 가리는 삼각형 하나를 더한다(렌더러 39.5f절
+    // RenderSimpleElementSet::occludesGroup — 메시처럼 겹친 삼각형의 앞이 그린 순서와 무관하게
+    // 남는다). 같은 view의 Foreground 선·점·다른 삼각형도 이 뒤면 가려진다. 오류: 할당
+    // 실패(목록은 그대로).
+    Result<void> AddOccluderTriangle(const render::RenderSimpleTriangle& triangle) noexcept {
+        return occluderTriangles_.TryPushBack(triangle);
+    }
+
+    // 점 하나를 group 목록 끝에 더한다. 오류: 할당 실패(목록은 그대로).
+    Result<void> AddPoint(render::RenderDepthGroup group,
+                          const render::RenderSimplePoint& point) noexcept {
+        return PointsOf(group).TryPushBack(point);
+    }
+
     // group 선 목록에 count칸을 더 쓸 자리를 미리 잡는다. 오류: 할당 실패.
     Result<void> Reserve(render::RenderDepthGroup group, usize count) noexcept {
         Array<render::RenderSimpleLine>& list = LinesOf(group);
@@ -54,6 +69,17 @@ public:
     // group 삼각형 목록에 count칸을 더 쓸 자리를 미리 잡는다. 오류: 할당 실패.
     Result<void> ReserveTriangles(render::RenderDepthGroup group, usize count) noexcept {
         Array<render::RenderSimpleTriangle>& list = TrianglesOf(group);
+        return list.TryReserve(list.Size() + count);
+    }
+
+    // 가리는 삼각형 목록에 count칸을 더 쓸 자리를 미리 잡는다. 오류: 할당 실패.
+    Result<void> ReserveOccluderTriangles(usize count) noexcept {
+        return occluderTriangles_.TryReserve(occluderTriangles_.Size() + count);
+    }
+
+    // group 점 목록에 count칸을 더 쓸 자리를 미리 잡는다. 오류: 할당 실패.
+    Result<void> ReservePoints(render::RenderDepthGroup group, usize count) noexcept {
+        Array<render::RenderSimplePoint>& list = PointsOf(group);
         return list.TryReserve(list.Size() + count);
     }
 
@@ -68,9 +94,20 @@ public:
                                                         : foregroundTriangles_.View();
     }
 
+    // Foreground를 가리는 삼각형이다.
+    Span<const render::RenderSimpleTriangle> OccluderTriangles() const noexcept {
+        return occluderTriangles_.View();
+    }
+
+    Span<const render::RenderSimplePoint> Points(render::RenderDepthGroup group) const noexcept {
+        return group == render::RenderDepthGroup::World ? worldPoints_.View()
+                                                        : foregroundPoints_.View();
+    }
+
     bool IsEmpty() const noexcept {
         return worldLines_.IsEmpty() && foregroundLines_.IsEmpty() && worldTriangles_.IsEmpty() &&
-               foregroundTriangles_.IsEmpty();
+               foregroundTriangles_.IsEmpty() && occluderTriangles_.IsEmpty() &&
+               worldPoints_.IsEmpty() && foregroundPoints_.IsEmpty();
     }
 
     // 목록을 모두 비운다(용량은 남긴다).
@@ -79,6 +116,9 @@ public:
         foregroundLines_.Clear();
         worldTriangles_.Clear();
         foregroundTriangles_.Clear();
+        occluderTriangles_.Clear();
+        worldPoints_.Clear();
+        foregroundPoints_.Clear();
     }
 
 private:
@@ -90,10 +130,17 @@ private:
         return group == render::RenderDepthGroup::World ? worldTriangles_ : foregroundTriangles_;
     }
 
+    Array<render::RenderSimplePoint>& PointsOf(render::RenderDepthGroup group) noexcept {
+        return group == render::RenderDepthGroup::World ? worldPoints_ : foregroundPoints_;
+    }
+
     Array<render::RenderSimpleLine> worldLines_;
     Array<render::RenderSimpleLine> foregroundLines_;
     Array<render::RenderSimpleTriangle> worldTriangles_;
     Array<render::RenderSimpleTriangle> foregroundTriangles_;
+    Array<render::RenderSimpleTriangle> occluderTriangles_;
+    Array<render::RenderSimplePoint> worldPoints_;
+    Array<render::RenderSimplePoint> foregroundPoints_;
 };
 
 } // namespace rocks::editor

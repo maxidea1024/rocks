@@ -5720,6 +5720,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     lastFrameEditorComposites_ = 0;
     lastFrameDebugComposites_ = 0;
+    lastFrameElementGroupDepths_ = 0;
     lastFrameSelectionOutlines_ = 0;
     lastFramePostMaterials_ = 0;
     lastFrameVolumetricFogHistoryViews_ = 0;
@@ -15744,7 +15745,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Success();
                 }
 
-                passes += added.Value() ? 1u : 0u;
+                passes += added.Value().composites;
+                lastFrameElementGroupDepths_ += added.Value().groupDepths;
                 return Result<void>::Success();
             };
             if (view.view.editorView) {

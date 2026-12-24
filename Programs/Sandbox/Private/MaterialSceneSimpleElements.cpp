@@ -59,8 +59,21 @@ constexpr rocks::uint8 TexelOpaque = 255;
 // 픽셀). 표본은 무게 중심 좌표로 고른 앞 점 (x 338)과 상자 안 점(x 416)이다.
 constexpr rocks::uint32 SimpleOrange = RenderSimpleColor(250, 140, 20);
 const rocks::render::RenderSimpleTriangle WorldTriangles[] = {
-    {rocks::Vec3d(320.0, 0.0, 15.0), rocks::Vec3d(440.0, -70.0, 40.0),
-     rocks::Vec3d(440.0, 70.0, 40.0), SimpleOrange}};
+    rocks::render::RenderSimpleTriangle::Solid(rocks::Vec3d(320.0, 0.0, 15.0),
+                                               rocks::Vec3d(440.0, -70.0, 40.0),
+                                               rocks::Vec3d(440.0, 70.0, 40.0), SimpleOrange)};
+// 그룹 가림 표본(39.5f절)이다: 상자 위 빈 자리에서 앞(x 300)과 뒤(x 340)가 겹친다. 표본은 앞
+// 삼각형의 무게 중심이고, 뒤 삼각형도 그 픽셀을 덮는다.
+constexpr rocks::uint32 SimpleTeal = RenderSimpleColor(20, 170, 160);
+constexpr rocks::uint32 SimplePurple = RenderSimpleColor(120, 40, 200);
+const rocks::render::RenderSimpleTriangle GroupTriangles[] = {
+    rocks::render::RenderSimpleTriangle::Solid(rocks::Vec3d(300.0, -60.0, 65.0),
+                                               rocks::Vec3d(300.0, 60.0, 65.0),
+                                               rocks::Vec3d(300.0, 0.0, 110.0), SimpleTeal),
+    rocks::render::RenderSimpleTriangle::Solid(rocks::Vec3d(340.0, -60.0, 70.0),
+                                               rocks::Vec3d(340.0, 60.0, 70.0),
+                                               rocks::Vec3d(340.0, 0.0, 125.0), SimplePurple)};
+const rocks::Vec3d GroupSamplePoint(300.0, 0.0, 80.0);
 constexpr double TriangleFrontWeight = 0.85;
 constexpr double TriangleHiddenWeight = 0.2;
 
@@ -194,6 +207,10 @@ rocks::Span<const rocks::render::RenderSimpleLine> SimpleSceneForegroundLines() 
 
 rocks::Span<const rocks::render::RenderSimpleTriangle> SimpleSceneWorldTriangles() noexcept {
     return WorldTriangles;
+}
+
+rocks::Span<const rocks::render::RenderSimpleTriangle> SimpleSceneGroupTriangles() noexcept {
+    return GroupTriangles;
 }
 
 void FillSimpleSceneSpriteTexels(rocks::uint8 (&texels)[SimpleSceneSpriteTextureBytes]) noexcept {
@@ -399,6 +416,8 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
               "scene X composites the simple elements once per view");
     }
 
+    check(composite.groupDepthPasses == (editor ? 2u : 0u),
+          "scene X adds a group depth pass only for views with a group occluder");
     const char* const names[2] = {"Forward+", "Deferred"};
     for (rocks::uint32 path = 0; path < 2; ++path) {
         const rocks::render::RenderView& view =
@@ -489,6 +508,18 @@ void CheckSimpleSceneComposite(const SimpleSceneReadback& normal,
         const bool triangleHidden = !DisplayNeighborhoodHas(display, composite.size, hiddenPixel,
                                                             orange, DisplayExactTolerance);
         const bool triangleOk = (gameView ? !triangleFront : triangleFront) && triangleHidden;
+        // 그룹 가림(39.5f절): 편집 run은 켠 집합이라 앞 색, 디버그 run은 끈 집합이라 나중 색이다.
+        const rocks::IntVec2 groupPixel = PixelOf(view, GroupSamplePoint);
+        const rocks::Color groupColor = ColorOf(editor ? SimpleTeal : SimplePurple);
+        const bool groupDrawn =
+            DisplayIs(display, composite.size, groupPixel.x, groupPixel.y, groupColor.r,
+                      groupColor.g, groupColor.b, DisplayExactTolerance);
+        printf("    scene X %s %s group triangles: %s\n", label, names[path],
+               groupDrawn ? "expected color" : "other color");
+        check(gameView ? !groupDrawn : groupDrawn,
+              editor     ? "scene X group occluder keeps the front triangle"
+              : gameView ? "scene X draws no editor foreground triangle in a game view"
+                         : "scene X foreground triangles without an occluder keep the later one");
         check(triangleOk, gameView ? "scene X draws no editor triangle in a game view"
                                    : "scene X composites the triangle with scene depth occlusion");
         printf("    scene X %s %s: exact %u, tone mapped in normal %u, dithered %u, mismatches %u, "

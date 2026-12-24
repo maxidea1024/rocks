@@ -71,10 +71,19 @@ struct SimpleElementCompositeInputs {
     SimpleElementTextureSource textures;
 };
 
+// AddSimpleElementComposite가 더한 pass 수다.
+struct SimpleElementCompositePasses {
+    uint32 composites = 0;
+    // 그룹 깊이 pass다(39.5f절 — 그룹을 가리는 집합이 있을 때만).
+    uint32 groupDepths = 0;
+};
+
 // collection의 정점을 표시 대상의 출력 사각형에 그리는 합성 pass를 더한다(World는 장면 깊이 판정,
-// Foreground는 판정 없음). 그 수집에 정점이 없으면 pass가 없다(false). 오류: 셰이더 없음 NotFound,
-// 파이프라인·그래프 실패.
-Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                                       const SimpleElementCompositeInputs& inputs) noexcept;
+// Foreground는 판정 없음). Foreground에 그룹을 가리는 삼각형(SimpleElementBatch::occluders)이
+// 있으면 앞에 그 삼각형의 깊이 pass를 더하고 Foreground 요소를 그 깊이와 견준다(39.5f절). 그 수집에
+// 정점이 없으면 pass가 없다(수 0). 오류: 셰이더 없음 NotFound, 파이프라인·그래프 실패.
+Result<SimpleElementCompositePasses>
+AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                          const SimpleElementCompositeInputs& inputs) noexcept;
 
 } // namespace rocks::render

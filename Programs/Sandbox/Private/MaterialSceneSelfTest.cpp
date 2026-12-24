@@ -5840,15 +5840,21 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
 
     const render::RenderSimpleSprite sprite =
         SimpleSceneSprite(render::RenderTextureRef{spriteHandle.Value().slot});
-    render::RenderSimpleElementSet sets[2];
+    render::RenderSimpleElementSet sets[3];
     sets[0].collection = collection;
     sets[1].collection = collection;
+    sets[2].collection = collection;
     sets[0].lines = SimpleSceneWorldLines();
     sets[0].points = SimpleSceneWorldPoints();
     sets[0].sprites = Span<const render::RenderSimpleSprite>(&sprite, 1);
     sets[0].triangles = SimpleSceneWorldTriangles();
     sets[1].group = render::RenderDepthGroup::Foreground;
     sets[1].lines = SimpleSceneForegroundLines();
+    // 그룹 가림(39.5f절)은 편집 run만 켠다(디버그 run은 대조 — 나중 삼각형이 덮는다).
+    sets[2].group = render::RenderDepthGroup::Foreground;
+    sets[2].triangles = SimpleSceneGroupTriangles();
+    sets[2].occludesGroup =
+        mode == SimpleSceneMode::Editor || mode == SimpleSceneMode::EditorOnGameView;
     render::ViewDesc views[SimpleSceneViewCount];
     views[0].id = render::ViewId{SlotHandle{0, 1}};
     views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -5864,7 +5870,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
         render::RendererFramePacket packet;
         packet.scene = SimpleSceneId;
         packet.views = Span<const render::ViewDesc>(views, SimpleSceneViewCount);
-        packet.simpleElements = Span<const render::RenderSimpleElementSet>(sets, 2);
+        packet.simpleElements = Span<const render::RenderSimpleElementSet>(sets, 3);
         if (frame == FirstFrame) {
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
@@ -5912,6 +5918,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
 
                 out.editorPasses = gpu.LastFrameEditorCompositePasses();
                 out.debugPasses = gpu.LastFrameDebugCompositePasses();
+                out.groupDepthPasses = gpu.LastFrameElementGroupDepthPasses();
 
                 Check(ok, "scene X outputs export");
             }

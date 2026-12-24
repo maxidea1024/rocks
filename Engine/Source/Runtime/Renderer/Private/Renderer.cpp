@@ -1079,7 +1079,8 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
         if (!IsValidSimpleElementSet(set) && !simpleElementInvalidReported_) {
             simpleElementInvalidReported_ = true;
             Log::Error(LogRenderer, "A simple element set has a non-finite position, a negative "
-                                    "thickness or a point size below 1; the set is not drawn");
+                                    "thickness, a point size below 1 or occludes its group outside "
+                                    "the debug and editor foreground; the set is not drawn");
         }
 
         bool known = set.view.IsNull();

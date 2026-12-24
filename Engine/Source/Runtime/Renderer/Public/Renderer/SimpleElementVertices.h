@@ -39,6 +39,12 @@ static_assert(sizeof(SimpleElementVertex) == 36, "SimpleElement vertex stride");
 inline constexpr uint32 SimpleElementTexcoordOffset = 16;
 inline constexpr uint32 SimpleElementColorOffset = 32;
 
+// 정점 구간이다.
+struct SimpleElementRange {
+    uint32 firstVertex = 0;
+    uint32 vertexCount = 0;
+};
+
 // 같은 텍스처가 이어진 sprite 정점 구간이다(넣은 순서 그대로 — 39.5c절 RS13c).
 struct SimpleSpriteRun {
     RenderTextureRef texture;
@@ -54,7 +60,8 @@ inline constexpr uint32 DefaultMaxSimpleElementVertices = 1u << 20;
 // (수집, 깊이 그룹) 하나의 정점 목록이다(선은 LineList, 삼각형은 TriangleList).
 struct SimpleElementBatch {
     explicit SimpleElementBatch(Allocator& allocator) noexcept
-        : lines(allocator), triangles(allocator), sprites(allocator), spriteRuns(allocator) {
+        : lines(allocator), triangles(allocator), sprites(allocator), spriteRuns(allocator),
+          occluders(allocator) {
     }
 
     Array<SimpleElementVertex> lines;
@@ -62,6 +69,9 @@ struct SimpleElementBatch {
     // sprite 사각형 정점(TriangleList)과 텍스처 run이다.
     Array<SimpleElementVertex> sprites;
     Array<SimpleSpriteRun> spriteRuns;
+    // triangles 가운데 같은 그룹의 요소를 가리는 구간이다(RenderSimpleElementSet::occludesGroup
+    // 집합마다 하나 — 39.5f절). hit proxy 정점에는 없다.
+    Array<SimpleElementRange> occluders;
 };
 
 // view 하나의 정점이다([수집][깊이 그룹]).
@@ -90,7 +100,8 @@ struct SimpleElementViewVertices {
 };
 
 // 집합이 그릴 수 있는 값인가다(유한한 좌표·두께·크기, 두께 ≥ 0, 크기 ≥ 1, sprite 텍스처 있음·
-// 기준값 [0, 1], 삼각형 꼭짓점 유한). 모르는 view는 호출자가 본다.
+// 기준값 [0, 1], 삼각형 꼭짓점 유한, occludesGroup은 Debug·Editor Foreground만). 모르는 view는
+// 호출자가 본다.
 ROCKS_RENDERER_API bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept;
 
 // 정점을 만드는 투영이다. Jittered는 TAA jitter가 든 view 행렬(장면 안에 그려 TAA를 거치는 수집),
