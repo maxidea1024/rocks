@@ -63,6 +63,15 @@ ObjectHandle EffectScene::Table(StringView row, float low, float high) noexcept 
     return table;
 }
 
+void EffectScene::AddTangentRow(ObjectHandle table, StringView row, float low,
+                                float high) noexcept {
+    auto added = Get<CurveTableAsset>(table).TryAddTangentRow(Text(row));
+    if (!added || !added.Value()->TryAddKey(LowLevel, low) ||
+        !added.Value()->TryAddKey(HighLevel, high)) {
+        platform::Fatal("Test curve row could not be made");
+    }
+}
+
 Name EffectScene::Text(StringView text) noexcept {
     auto name = env.names.TryIntern(text);
     if (!name) {

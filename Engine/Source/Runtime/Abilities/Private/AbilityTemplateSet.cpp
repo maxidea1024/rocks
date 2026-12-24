@@ -95,13 +95,6 @@ private:
                        AbilityEffectPartName(issue.part), issue.item);
         }
 
-        // 효과를 가르는 것은 에셋 id다(ABD4). 패키지의 대표 에셋이 아니면 id가 없다.
-        if (out.asset == AssetId{}) {
-            broken_ = true;
-            Log::Error(LogAbilities, "Ability Effect ({Asset}) is not the main asset of a package",
-                       out.name);
-        }
-
         if (auto reserved = out.overflowEffects.TryReserve(overflow.Size()); !reserved) {
             return reserved;
         }

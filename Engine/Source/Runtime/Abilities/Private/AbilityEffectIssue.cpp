@@ -7,6 +7,8 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
     switch (kind) {
     case Kind::Unreadable:
         return "it is empty or can't be read";
+    case Kind::NotMainAsset:
+        return "it is not the main asset of a package";
     case Kind::MissingDuration:
         return "a timed effect needs a duration";
     case Kind::TooShort:
@@ -18,7 +20,7 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
     case Kind::ClearWithoutDeny:
         return "clearOnOverflow does nothing without denyOverflow";
     case Kind::OverflowWithoutLimit:
-        return "overflow effects need stacking and a stack limit";
+        return "overflow settings do nothing without a stack limit";
     case Kind::OverflowIntoItself:
         return "the effect overflows into itself";
     case Kind::MissingMagnitude:
@@ -29,12 +31,16 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
         return "no attribute is chosen";
     case Kind::UnknownAttributeSet:
         return "the attribute set class is not registered";
+    case Kind::NotAttributeSet:
+        return "the class is not an attribute set";
     case Kind::UnknownAttribute:
         return "the attribute set has no such attribute";
     case Kind::UnknownTag:
         return "it uses a tag that is not in the tag dictionary";
     case Kind::MalformedTagQuery:
         return "the tag query is malformed";
+    case Kind::MissingCurveTable:
+        return "a curve row is chosen without a curve table";
     case Kind::MissingCurveRow:
         return "the curve table has no such row";
     case Kind::NotFinite:

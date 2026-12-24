@@ -79,7 +79,7 @@ public:
     // --- 연출 ---
 
     ROCKS_PROPERTY(Edit, Category = "Cues") ObjectRefArray<EffectCue> cues;
-    // 변경이 하나도 되지 않은 실행은 신호를 보내지 않는다.
+    // 변경이 있는데 하나도 되지 않은 실행은 신호를 보내지 않는다. 변경이 없는 효과는 늘 보낸다.
     ROCKS_PROPERTY(Edit, Category = "Cues") bool cueNeedsModifier = true;
     // 쌓을 때마다 보내지 않고 처음 한 번만 보낸다.
     ROCKS_PROPERTY(Edit, Category = "Cues") bool suppressStackCues = false;

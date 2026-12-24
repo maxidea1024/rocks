@@ -64,6 +64,9 @@ TEST(AbilityTemplate_CopiesEveryField) {
     line.channel = 9;
     scene.AddTag(line.sourceTags.required, "State.Rooted");
     scene.AddTag(line.targetTags.ignored, "Team");
+    const tags::Tag stunned{scene.dictionary.IdOf(scene.dictionary.Find("State.Stunned"))};
+    REQUIRE(tags::TryMakeTagQuery(tags::TagQueryExpressionType::NoTagsMatch,
+                                  Span<const tags::Tag>(&stunned, 1), line.targetTags.query));
 
     const ObjectHandle cue = scene.Sub<EffectCue>(asset);
     EffectCue& signal = scene.Get<EffectCue>(cue);
@@ -104,6 +107,9 @@ TEST(AbilityTemplate_CopiesEveryField) {
     CHECK(change.magnitude.Get<LeveledMagnitudeTemplate>().magnitude.value == 7.0f);
     CHECK(change.sourceTags.Required().HasExact(scene.dictionary.Find("State.Rooted")));
     CHECK(change.targetTags.Ignored().HasExact(scene.dictionary.Find("Team")));
+    CHECK(change.targetTags.Query().expressions.Size() == 1);
+    REQUIRE(change.targetTags.Query().tags.Size() == 1);
+    CHECK(change.targetTags.Query().tags[0] == stunned);
 
     REQUIRE(effect.cues.Size() == 1);
     CHECK(effect.cues[0].tags.HasExact(scene.dictionary.Find("State.Stunned")));
@@ -151,7 +157,28 @@ TEST(AbilityTemplate_CurveRowOutlivesItsTable) {
     CHECK(copied.At(3.0f) == 60.0f);
 }
 
-TEST(AbilityTemplate_ZeroValueIsZeroEvenWithCurve) {
+TEST(AbilityTemplate_CopiesTangentRow) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    const ObjectHandle table = scene.Table("Plain", 0.0f, 0.0f);
+    scene.AddTangentRow(table, "Smooth", 2.0f, 6.0f);
+    const ObjectHandle magnitude = scene.Leveled(asset, 10.0f);
+    LeveledValue& value = scene.Get<LeveledMagnitude>(magnitude).magnitude;
+    scene.Link<LeveledMagnitude>(magnitude, value.table, table);
+    value.row = scene.Text("Smooth");
+    (void)scene.Modifier(asset, "health", AttributeOp::Add, magnitude);
+
+    const SharedPtr<const AbilityTemplateSet> set = scene.Built(asset);
+    scene.Discard(table);
+    const LeveledValueTemplate& copied = set->Effect(AbilityTemplateSet::Root)
+                                             .modifiers[0]
+                                             .magnitude.Get<LeveledMagnitudeTemplate>()
+                                             .magnitude;
+    CHECK(copied.At(1.0f) == 20.0f);
+    CHECK(copied.At(3.0f) == 60.0f);
+}
+
+TEST(AbilityTemplate_ZeroPeriodIsNoPeriodEvenWithCurve) {
     EffectScene scene;
     const ObjectHandle asset = scene.Effect();
     const ObjectHandle table = scene.Table("Period", 1.0f, 2.0f);
@@ -300,7 +327,7 @@ TEST(AbilityTemplate_RefusesEffectWithoutAssetId) {
     const ObjectHandle outer = scene.Effect();
     const ObjectHandle inner = scene.Sub<AbilityEffect>(outer);
     CHECK(scene.Build(inner).Error() == ErrorCode::InvalidArgument);
-    CHECK(logs.Took(1, 0, "is not the main asset of a package"));
+    CHECK(logs.Took(1, 0, "it is not the main asset of a package (effect 0)"));
 }
 
 TEST(AbilityTemplate_RefusesObjectThatIsGone) {
@@ -328,8 +355,17 @@ TEST(AbilityTemplate_ReportsAllocationFailure) {
     source.curve.row = scene.Text("Damage");
     scene.AddTag(source.sourceTags, "Team");
     (void)scene.Modifier(asset, "health", AttributeOp::Add, magnitude);
+    const ObjectHandle given = scene.Sub<CallerMagnitude>(asset);
+    scene.Get<CallerMagnitude>(given).name = scene.Text("Damage");
+    EffectModifier& line =
+        scene.Get<EffectModifier>(scene.Modifier(asset, "health", AttributeOp::Add, given));
+    scene.AddTag(line.sourceTags.required, "Team");
+    scene.AddTag(line.sourceTags.ignored, "State.Rooted");
+    const tags::Tag team{scene.dictionary.IdOf(scene.dictionary.Find("Team"))};
+    REQUIRE(tags::TryMakeTagQuery(tags::TagQueryExpressionType::AnyTagsMatch,
+                                  Span<const tags::Tag>(&team, 1), line.targetTags.query));
+    scene.SetDuration(asset, 5.0f);
     AbilityEffect& data = scene.Edit(asset);
-    data.durationPolicy = EffectDurationPolicy::Infinite;
     data.stacking = EffectStacking::BySource;
     data.stackLimit = 1;
     scene.Append<AbilityEffect>(asset, data.overflowEffects, other);

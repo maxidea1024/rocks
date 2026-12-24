@@ -26,7 +26,7 @@ AB2의 앞 절반이다. UE 원본은 `GA/Public/GameplayEffect.h`와 `GA/Privat
 
 ## 3.2 `LeveledValue`
 
-`{float value, ObjectRef<CurveTableAsset> table, Name row}`다. UE `FScalableFloat`다. 테이블이 비면 값은 `value`이고, 있으면 `value × 행(level)`이다.
+`{float value, ObjectRef<CurveTableAsset> table, Name row}`다. UE `FScalableFloat`다. 테이블이 비면 값은 `value`이고, 있으면 `value × 행(level)`이다. 행을 고르고 테이블을 비우면 데이터 오류다. UE는 말없이 `value`를 쓴다.
 
 - 실행 사본은 행을 미리 찾아 둔다. 없는 행은 사본을 만들 때의 오류라 적용할 때 실패하지 않는다. UE는 적용할 때마다 Warning을 남기고 1을 쓴다.
 - 레벨은 실수다. 행의 범위 밖은 커브의 바깥 규칙(pre/post infinity)을 따른다.
@@ -90,7 +90,8 @@ World 객체는 에셋을 강하게 가리킬 수 없다(ERD60). 컴포넌트의
 
 `AbilitiesCook`(AB2d)이 에셋마다 본다. 사본을 만들 때와 같은 함수(`ValidateAbilityEffect`)를 쓴다. 잘못 하나는 `AbilityEffectIssue{kind, part, item}`이다. `part`는 자리(기간, 최대 기간, 주기, 변경, 넘침 효과, 연출 신호, 효과 전체)이고 `item`은 목록 안의 번호다. 편집기도 이 값으로 칸을 표시한다. 같은 자리의 같은 잘못은 한 번만 적는다.
 
-- Sparks로 만든 수치 묶음과 능력 클래스는 쿠킹 때 등록되어 있지 않을 수 있다(StateTree 13.4절). 그런 클래스의 수치 이름과 파라미터 이름은 쿠킹에서 보지 않고 사본을 만들 때 본다. 그래서 모르는 묶음(`UnknownAttributeSet`)과 없는 수치(`UnknownAttribute`)를 가르고, 쿠킹은 앞의 것을 넘긴다. 나머지 검사는 그대로 한다.
-- 효과: 없는 수치·태그·커브 행, 크기가 빈 변경, `Timed`인데 기간이 없음, `Instant`인데 주기·쌓기·태그 주기·계속 조건이 있음, `clearOnOverflow`인데 `denyOverflow`가 아님(UE는 말없이 아무 일도 하지 않는다), 1ms보다 짧은 고정 기간·최대 기간·주기(레벨이나 수치에 따라 바뀌는 값은 적용할 때 본다), 유한하지 않은 수, 0부터 9까지가 아닌 단계, 모양이 깨진 태그 질의, 태그도 이름도 없는 `CallerMagnitude`, 태그가 없는 연출 신호, 같은 종류의 규칙 둘, 주기 효과에 `RemoveOther`(UE도 막는다), 쌓지 않거나 한도가 없는데 넘침 효과가 있음. 규칙에 대한 것은 AB3에서 넣는다. 쓰지 않는 칸은 보지 않는다. 예를 들어 `Infinite` 효과에 남은 `duration`이 틀렸어도 잘못이 아니다.
+- Sparks로 만든 수치 묶음과 능력 클래스는 쿠킹 때 등록되어 있지 않을 수 있다(StateTree 13.4절). 그런 클래스의 수치 이름과 파라미터 이름은 쿠킹에서 보지 않고 사본을 만들 때 본다. 그래서 모르는 묶음(`UnknownAttributeSet`), 등록되었지만 수치 묶음이 아닌 클래스(`NotAttributeSet`), 없는 수치(`UnknownAttribute`)를 가르고, 쿠킹은 모르는 묶음만 넘긴다. 나머지 검사는 그대로 한다.
+- 효과: 패키지의 대표 에셋이 아님(넘침 효과가 가리키는 것도 본다), 없는 수치·태그·커브 행, 행이나 수치 이름만 있고 테이블이나 묶음이 빔, 크기가 빈 변경, `Timed`인데 기간이 없음, `Instant`인데 주기·쌓기·태그 주기·계속 조건이 있음, `clearOnOverflow`인데 `denyOverflow`가 아님(UE는 말없이 아무 일도 하지 않는다), 어느 레벨에서나 1ms보다 짧은 기간·최대 기간·주기(레벨이나 수치에 따라 바뀌는 값은 적용할 때 본다), 유한하지 않은 수, 0부터 9까지가 아닌 단계, 모양이 깨진 태그 질의, 태그도 이름도 없는 `CallerMagnitude`, 태그가 없는 연출 신호, 같은 종류의 규칙 둘, 주기 효과에 `RemoveOther`(UE도 막는다), 쌓이는 수에 한도가 없는데 넘침 칸(`overflowEffects`·`denyOverflow`·`clearOnOverflow`)을 씀. 규칙에 대한 것은 AB3에서 넣는다. 규칙에 딸린 칸은 그 규칙을 켰을 때만 본다. `Infinite` 효과에 남은 `duration`, 주기가 0일 때의 커브, 쌓지 않을 때의 한도와 넘침 칸은 틀렸어도 잘못이 아니고 사본에도 옮기지 않는다. UE 편집기가 이 칸들을 끄는 것과 같다.
+- UE는 쌓기 `Extend`와 `Clear`가 아닌 만료를 함께 쓰면 경고한다. 만료 뒤에 늘어난 전체 기간으로 다시 재기 때문이다. Rocks는 늘어나기 전의 기간으로 다시 재므로(4.4절) 막지 않는다.
 - 능력: 태그를 주지 않는 재사용 대기 효과(ABD10), 즉시가 아닌 비용 효과, 비용에 더하기가 아닌 변경(6.4절), 비용이나 대기 효과에 확률 규칙(6.5절), 클래스에 없는 파라미터 이름.
 - 넘침·이어지는 효과가 조건 없이 자기 자신을 바로 부르면 Error다. 실행 때는 깊이 16에서 멈추고 Error를 남긴다.

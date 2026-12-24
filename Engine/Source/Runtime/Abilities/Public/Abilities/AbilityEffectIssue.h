@@ -22,9 +22,11 @@ struct AbilityEffectIssue {
     enum class Kind : uint8 {
         // 칸이 비었거나 가리키는 객체를 읽지 못한다.
         Unreadable,
+        // 패키지의 대표 에셋이 아니라 에셋 id가 없다.
+        NotMainAsset,
         // Timed인데 기간이 없다.
         MissingDuration,
-        // 바뀌지 않는 기간이나 주기가 하한(AbilityMinimumSeconds)보다 짧다.
+        // 어느 레벨에서나 같은 기간이나 주기가 하한(AbilityMinimumSeconds)보다 짧다.
         TooShort,
         // Instant인데 주기가 있다.
         InstantPeriod,
@@ -32,7 +34,7 @@ struct AbilityEffectIssue {
         InstantStacking,
         // clearOnOverflow가 denyOverflow 없이 켜져 있다. 그러면 아무 일도 하지 않는다.
         ClearWithoutDeny,
-        // 쌓지 않거나 한도가 없는데 넘침 효과가 있다.
+        // 쌓이는 수에 한도가 없는데 넘침 칸(overflowEffects·denyOverflow·clearOnOverflow)을 쓴다.
         OverflowWithoutLimit,
         // 넘침 효과가 자기 자신이다.
         OverflowIntoItself,
@@ -44,12 +46,16 @@ struct AbilityEffectIssue {
         MissingAttribute,
         // 등록되지 않은 묶음 클래스다. 쿠킹할 때 스크립트 클래스면 아직 모르는 것일 수 있다.
         UnknownAttributeSet,
+        // 등록된 타입이지만 수치 묶음이 아니다.
+        NotAttributeSet,
         // 묶음에 그런 수치가 없다.
         UnknownAttribute,
         // 사전에 없는 태그가 있다.
         UnknownTag,
         // 태그 질의의 모양이 깨졌다.
         MalformedTagQuery,
+        // 행을 골랐는데 커브 테이블이 비었다.
+        MissingCurveTable,
         // 커브 테이블에 그런 행이 없다.
         MissingCurveRow,
         // 유한하지 않은 수가 있다.

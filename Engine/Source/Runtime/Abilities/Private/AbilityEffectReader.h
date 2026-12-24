@@ -8,6 +8,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Object/ObjectAccessContext.h>
@@ -40,12 +41,12 @@ public:
                         const tags::TagDictionary& dictionary, Allocator& allocator,
                         Array<AbilityEffectIssue>& issues) noexcept
         : assets_(assets), access_(access), dictionary_(dictionary), allocator_(allocator),
-          issues_(issues) {
+          issues_(issues), firstIssue_(issues.Size()) {
     }
 
-    // effect를 out에 읽는다. overflow에는 넘침 효과의 객체를 순서대로 더한다(읽을 수 없는 칸은
-    // 뺀다). name은 채우지 않는다. issues가 비어 있지 않으면 out을 쓰지 않는다. 오류: effect를
-    // 읽지 못함, 할당 실패.
+    // effect를 out에 읽는다. overflow에는 넘침 효과의 객체를 순서대로 더한다(잘못된 칸은 뺀다).
+    // name은 채우지 않는다. issues가 늘었으면 out을 쓰지 않는다. 오류: effect를 읽지 못함, 할당
+    // 실패.
     Result<void> Read(ObjectHandle effect, AbilityEffectTemplate& out,
                       Array<ObjectHandle>& overflow) noexcept;
 
@@ -53,7 +54,8 @@ private:
     using Kind = AbilityEffectIssue::Kind;
     using Part = AbilityEffectIssue::Part;
 
-    // 지금 읽는 자리의 잘못이다. 같은 자리의 같은 잘못은 한 번만 넣는다.
+    // 지금 읽는 자리의 잘못이다. 같은 자리의 같은 잘못은 한 번만 넣는다. 만들기 전부터 있던
+    // 잘못은 다른 효과의 것이라 견주지 않는다.
     Result<void> Add(Kind kind) noexcept;
 
     void MoveTo(Part part, usize item = 0) noexcept {
@@ -68,6 +70,10 @@ private:
     Result<void> ReadValues(const AbilityEffect& effect, ObjectHandle self,
                             AbilityEffectTemplate& out, Array<ObjectHandle>& overflow) noexcept;
     Result<void> ReadDuration(const AbilityEffect& effect, AbilityEffectTemplate& out) noexcept;
+    // 기간 하나를 읽고 하한을 본다. 읽다가 잘못을 찾았으면 그 값은 뜻이 없으므로 하한은 보지
+    // 않는다.
+    Result<void> ReadTime(ObjectHandle handle, Array<AttributeCapture>& captures,
+                          Optional<EffectMagnitudeTemplate>& out) noexcept;
     Result<void> ReadPeriod(const AbilityEffect& effect, AbilityEffectTemplate& out) noexcept;
     Result<void> ReadStacking(const AbilityEffect& effect, ObjectHandle self,
                               AbilityEffectTemplate& out, Array<ObjectHandle>& overflow) noexcept;
@@ -83,6 +89,7 @@ private:
                                      EffectMagnitudeTemplate& out) noexcept;
 
     Result<void> ReadLeveled(const LeveledValue& source, LeveledValueTemplate& out) noexcept;
+    // table과 row가 모두 비면 커브가 없다. 하나만 비면 잘못이다.
     Result<void> ReadCurve(ObjectHandle table, Name row,
                            SharedPtr<const CurveRowTemplate>& out) noexcept;
     Result<void> ReadAttribute(const AttributeRef& source, AttributeKey& out) noexcept;
@@ -90,14 +97,14 @@ private:
     Result<void> ReadRequirements(const tags::TagRequirements& source,
                                   tags::ResolvedTagRequirements& out) noexcept;
     Result<void> CheckFinite(float value) noexcept;
-    // 바뀌지 않는 기간이 하한보다 짧은지 본다.
-    Result<void> CheckConstantDuration(const EffectMagnitudeTemplate& duration) noexcept;
 
     ObjectRegistry& assets_;
     const ObjectAccessContext& access_;
     const tags::TagDictionary& dictionary_;
     Allocator& allocator_;
     Array<AbilityEffectIssue>& issues_;
+    // 이 읽기가 넣은 첫 잘못의 자리다.
+    usize firstIssue_;
     Part part_ = Part::Effect;
     uint32 item_ = 0;
 };

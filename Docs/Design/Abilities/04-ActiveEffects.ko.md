@@ -37,7 +37,7 @@ AbilityEffectApplied applied = source.ApplyEffectTo(target, spec.Value());
 1. 대상의 태그와 `snapshot`이 아닌 대상 수치를 잡고, 변경의 크기를 셈한다.
 2. 변경마다 태그 조건을 보고 `CanExecute` → `ClampBase` → 바탕값 쓰기 → `OnEffectExecuted`다.
 3. 직접 짠 계산(5.6절)이 낸 변경도 같은 길로 간다.
-4. 연출 신호 `Executed`를 보낸다. `cueNeedsModifier`가 켜져 있고 변경이 하나도 되지 않았으면 보내지 않는다.
+4. 연출 신호 `Executed`를 보낸다. `cueNeedsModifier`가 켜져 있고, 변경이나 직접 짠 계산이 있는데 바꾼 것이 하나도 없으면 보내지 않는다. 둘 다 없는 효과는 늘 보낸다. UE와 같다.
 5. 계산이 고른 이어지는 효과를 적용한다.
 6. 규칙마다 `OnExecuted`다.
 
@@ -80,7 +80,7 @@ World의 일정(`AbilityWorldSubsystem`)이 `(시각, 종류, 넣은 순서, 컴
 - 일정이 비면 하는 일이 없다.
 - 억제된 동안 기간은 흐르고 주기는 실행하지 않는다. 풀릴 때 `periodInhibition`이 정한다: `Continue`는 원래 박자, `Restart`는 풀린 때부터 다시, `ExecuteAndRestart`는 바로 한 번 하고 다시다.
 
-끝날 때 `stackExpiration`이 `RemoveOneAndRefresh`면 하나를 빼고 기간을 새로 한다. `Refresh`면 빼지 않고 기간만 새로 한다. 게임이 `EffectExpired`에서 스스로 지울 때 쓴다.
+끝날 때 `stackExpiration`이 `RemoveOneAndRefresh`면 하나를 빼고 기간을 새로 한다. 새 기간은 적용 값의 기간이고, `Extend`로 늘어난 전체가 아니다. `Refresh`면 빼지 않고 기간만 새로 한다. 게임이 `EffectExpired`에서 스스로 지울 때 쓴다.
 
 `SetEffectDuration(handle, seconds)`·`AddEffectDuration(handle, seconds)`·`SetEffectLevel(handle, level)`·`SetEffectCallerValue(handle, tag, value)`로 붙은 효과를 고친다. 뒤의 둘은 크기를 다시 센다.
 

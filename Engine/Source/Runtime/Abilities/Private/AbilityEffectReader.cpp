@@ -25,9 +25,24 @@
 
 namespace rocks {
 
+namespace {
+
+// 어느 레벨에서도 하한보다 짧은 시간인지다. 레벨에 따라 바뀌는 시간은 적용할 때 본다.
+bool IsAlwaysTooShort(const LeveledValueTemplate& seconds) noexcept {
+    return seconds.IsZero() || (seconds.IsConstant() && seconds.value < AbilityMinimumSeconds);
+}
+
+} // namespace
+
 Result<void> AbilityEffectReader::Add(Kind kind) noexcept {
     const AbilityEffectIssue issue{kind, part_, item_};
-    return issues_.Contains(issue) ? Result<void>::Success() : issues_.TryPushBack(issue);
+    for (usize index = firstIssue_; index < issues_.Size(); ++index) {
+        if (issues_[index] == issue) {
+            return Result<void>::Success();
+        }
+    }
+
+    return issues_.TryPushBack(issue);
 }
 
 template <class T, class Fn>
@@ -69,6 +84,13 @@ Result<void> AbilityEffectReader::ReadValues(const AbilityEffect& effect, Object
                                              AbilityEffectTemplate& out,
                                              Array<ObjectHandle>& overflow) noexcept {
     out.asset = effect.Id();
+    MoveTo(Part::Effect);
+    if (out.asset == AssetId{}) {
+        if (auto added = Add(Kind::NotMainAsset); !added) {
+            return added;
+        }
+    }
+
     if (auto read = ReadDuration(effect, out); !read) {
         return read;
     }
@@ -123,15 +145,8 @@ Result<void> AbilityEffectReader::ReadDuration(const AbilityEffect& effect,
         if (auto added = Add(Kind::MissingDuration); !added) {
             return added;
         }
-    } else {
-        EffectMagnitudeTemplate& duration = out.duration.Emplace();
-        if (auto read = ReadMagnitude(effect.duration.Handle(), out.captures, duration); !read) {
-            return read;
-        }
-
-        if (auto checked = CheckConstantDuration(duration); !checked) {
-            return checked;
-        }
+    } else if (auto read = ReadTime(effect.duration.Handle(), out.captures, out.duration); !read) {
+        return read;
     }
 
     if (effect.maxDuration.Handle().IsNull()) {
@@ -139,47 +154,53 @@ Result<void> AbilityEffectReader::ReadDuration(const AbilityEffect& effect,
     }
 
     MoveTo(Part::MaxDuration);
-    EffectMagnitudeTemplate& limit = out.maxDuration.Emplace();
-    if (auto read = ReadMagnitude(effect.maxDuration.Handle(), out.captures, limit); !read) {
+    return ReadTime(effect.maxDuration.Handle(), out.captures, out.maxDuration);
+}
+
+Result<void> AbilityEffectReader::ReadTime(ObjectHandle handle, Array<AttributeCapture>& captures,
+                                           Optional<EffectMagnitudeTemplate>& out) noexcept {
+    const usize before = issues_.Size();
+    EffectMagnitudeTemplate& time = out.Emplace();
+    if (auto read = ReadMagnitude(handle, captures, time); !read || issues_.Size() != before) {
         return read;
     }
 
-    return CheckConstantDuration(limit);
-}
-
-Result<void>
-AbilityEffectReader::CheckConstantDuration(const EffectMagnitudeTemplate& duration) noexcept {
-    const auto* const leveled = duration.TryGet<LeveledMagnitudeTemplate>();
-    const bool tooShort = leveled != nullptr && leveled->magnitude.IsConstant() &&
-                          leveled->magnitude.value < AbilityMinimumSeconds;
-    return tooShort ? Add(Kind::TooShort) : Result<void>::Success();
+    const auto* const leveled = time.TryGet<LeveledMagnitudeTemplate>();
+    return leveled != nullptr && IsAlwaysTooShort(leveled->magnitude) ? Add(Kind::TooShort)
+                                                                      : Result<void>::Success();
 }
 
 Result<void> AbilityEffectReader::ReadPeriod(const AbilityEffect& effect,
                                              AbilityEffectTemplate& out) noexcept {
-    MoveTo(Part::Period);
-    if (auto read = ReadLeveled(effect.period, out.period); !read) {
-        return read;
-    }
-
     out.executeOnApply = effect.executeOnApply;
     out.periodInhibition = effect.periodInhibition;
-    if (!out.HasPeriod()) {
+    if (effect.period.value == 0.0f) {
+        // 주기가 없다. 테이블과 행은 쓰지 않는 칸이다.
         return Result<void>::Success();
     }
 
+    MoveTo(Part::Period);
     if (out.IsInstant()) {
         return Add(Kind::InstantPeriod);
     }
 
-    const bool tooShort = out.period.IsConstant() && out.period.value < AbilityMinimumSeconds;
-    return tooShort ? Add(Kind::TooShort) : Result<void>::Success();
+    const usize before = issues_.Size();
+    if (auto read = ReadLeveled(effect.period, out.period); !read || issues_.Size() != before) {
+        return read;
+    }
+
+    return IsAlwaysTooShort(out.period) ? Add(Kind::TooShort) : Result<void>::Success();
 }
 
 Result<void> AbilityEffectReader::ReadStacking(const AbilityEffect& effect, ObjectHandle self,
                                                AbilityEffectTemplate& out,
                                                Array<ObjectHandle>& overflow) noexcept {
     out.stacking = effect.stacking;
+    if (effect.stacking == EffectStacking::None) {
+        // 나머지는 쓰지 않는 칸이다.
+        return Result<void>::Success();
+    }
+
     out.stackLimit = effect.stackLimit;
     out.stackDuration = effect.stackDuration;
     out.stackPeriod = effect.stackPeriod;
@@ -189,7 +210,7 @@ Result<void> AbilityEffectReader::ReadStacking(const AbilityEffect& effect, Obje
     out.clearOnOverflow = effect.clearOnOverflow;
 
     MoveTo(Part::Effect);
-    if (effect.stacking != EffectStacking::None && out.IsInstant()) {
+    if (out.IsInstant()) {
         if (auto added = Add(Kind::InstantStacking); !added) {
             return added;
         }
@@ -202,8 +223,8 @@ Result<void> AbilityEffectReader::ReadStacking(const AbilityEffect& effect, Obje
     }
 
     const Span<const ObjectHandle> effects = effect.overflowEffects.View();
-    const bool limited = effect.stacking != EffectStacking::None && effect.stackLimit != 0;
-    if (!effects.IsEmpty() && !limited) {
+    const bool overflows = !effects.IsEmpty() || effect.denyOverflow || effect.clearOnOverflow;
+    if (overflows && effect.stackLimit == 0) {
         if (auto added = Add(Kind::OverflowWithoutLimit); !added) {
             return added;
         }
@@ -220,8 +241,12 @@ Result<void> AbilityEffectReader::ReadStacking(const AbilityEffect& effect, Obje
             continue;
         }
 
-        if (auto read = ReadPart<AbilityEffect>(
-                next, [&](const AbilityEffect&) noexcept { return overflow.TryPushBack(next); });
+        if (auto read = ReadPart<AbilityEffect>(next,
+                                                [&](const AbilityEffect& other) noexcept {
+                                                    return other.Id() == AssetId{}
+                                                               ? Add(Kind::NotMainAsset)
+                                                               : overflow.TryPushBack(next);
+                                                });
             !read) {
             return read;
         }
@@ -280,7 +305,7 @@ Result<void> AbilityEffectReader::ReadCue(ObjectHandle handle,
             return read;
         }
 
-        if (!source.magnitude.IsNull()) {
+        if (!source.magnitude.IsNull() || !source.magnitude.attribute.IsNone()) {
             if (auto read = ReadAttribute(source.magnitude, cue.magnitude); !read) {
                 return read;
             }
@@ -377,10 +402,9 @@ Result<void> AbilityEffectReader::ReadAttributeMagnitude(const AttributeMagnitud
     }
 
     magnitude.capture = static_cast<uint32>(index);
-    if (const ObjectHandle table = source.curve.table.Handle(); !table.IsNull()) {
-        if (auto read = ReadCurve(table, source.curve.row, magnitude.curve); !read) {
-            return read;
-        }
+    if (auto read = ReadCurve(source.curve.table.Handle(), source.curve.row, magnitude.curve);
+        !read) {
+        return read;
     }
 
     if (auto read = ReadTags(source.sourceTags, magnitude.sourceTags); !read) {
@@ -427,12 +451,15 @@ Result<void> AbilityEffectReader::ReadLeveled(const LeveledValue& source,
         return checked;
     }
 
-    const ObjectHandle table = source.table.Handle();
-    return table.IsNull() ? Result<void>::Success() : ReadCurve(table, source.row, out.curve);
+    return ReadCurve(source.table.Handle(), source.row, out.curve);
 }
 
 Result<void> AbilityEffectReader::ReadCurve(ObjectHandle table, Name row,
                                             SharedPtr<const CurveRowTemplate>& out) noexcept {
+    if (table.IsNull()) {
+        return row.IsNone() ? Result<void>::Success() : Add(Kind::MissingCurveTable);
+    }
+
     return ReadPart<CurveTableAsset>(table, [&](const CurveTableAsset& source) noexcept {
         auto copied = CurveRowTemplate::Copy(source, row, allocator_);
         if (!copied) {
@@ -451,11 +478,17 @@ Result<void> AbilityEffectReader::ReadAttribute(const AttributeRef& source,
         return Add(Kind::MissingAttribute);
     }
 
-    // 모르는 묶음과 모르는 수치를 가른다. 둘 다 NotFound라 묶음부터 본다.
+    // 모르는 묶음과 모르는 수치를 가른다. 둘 다 NotFound라 묶음부터 본다. 쿠킹은 모르는 묶음만
+    // 넘기므로, 등록되어 있지만 묶음이 아닌 타입도 가른다.
     if (auto set = source.set.Resolve(assets_.Types()); !set) {
-        const ErrorCode code = set.Error();
-        const bool unknown = code == ErrorCode::NotFound || code == ErrorCode::InvalidArgument;
-        return unknown ? Add(Kind::UnknownAttributeSet) : Result<void>::Failure(code);
+        switch (set.Error()) {
+        case ErrorCode::NotFound:
+            return Add(Kind::UnknownAttributeSet);
+        case ErrorCode::InvalidArgument:
+            return Add(Kind::NotAttributeSet);
+        default:
+            return Result<void>::Failure(set.Error());
+        }
     }
 
     NamePool* const names = assets_.Names();
@@ -486,13 +519,25 @@ Result<void> AbilityEffectReader::ReadTags(const tags::TagSet& source,
 Result<void> AbilityEffectReader::ReadRequirements(const tags::TagRequirements& source,
                                                    tags::ResolvedTagRequirements& out) noexcept {
     auto unknown = out.Read(source);
-    if (!unknown) {
-        return unknown.Error() == ErrorCode::InvalidArgument
-                   ? Add(Kind::MalformedTagQuery)
-                   : Result<void>::Failure(unknown.Error());
+    if (unknown) {
+        return unknown.Value() == 0 ? Result<void>::Success() : Add(Kind::UnknownTag);
     }
 
-    return unknown.Value() == 0 ? Result<void>::Success() : Add(Kind::UnknownTag);
+    if (unknown.Error() != ErrorCode::InvalidArgument) {
+        return Result<void>::Failure(unknown.Error());
+    }
+
+    if (auto added = Add(Kind::MalformedTagQuery); !added) {
+        return added;
+    }
+
+    // 질의가 깨졌어도 나머지 태그의 잘못은 알린다.
+    tags::TagIdSet read(dictionary_, allocator_);
+    if (auto required = ReadTags(source.required, read); !required) {
+        return required;
+    }
+
+    return ReadTags(source.ignored, read);
 }
 
 Result<void> AbilityEffectReader::CheckFinite(float value) noexcept {

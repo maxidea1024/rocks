@@ -10,8 +10,9 @@ namespace rocks::tags {
 
 struct TagRequirements;
 
-// 사전의 번호로 푼 태그 조건이다(Docs/Design/TagDictionary.ko.md 8.1절). 만든 뒤에는 바뀌지
-// 않으므로 어느 스레드에서도 읽는다. 사전보다 오래 살지 못한다.
+// 실행할 때 쓰는 태그 조건이다(Docs/Design/TagDictionary.ko.md 8.1절). required와 ignored는 사전의
+// 번호로 풀고, 질의는 저장 값으로 두어 견줄 때 찾는다. 만든 뒤에는 바뀌지 않으므로 어느
+// 스레드에서도 읽는다. 사전보다 오래 살지 못한다.
 //
 // 사용 예:
 //   ResolvedTagRequirements conditions(dictionary, allocator);

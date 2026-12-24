@@ -63,8 +63,9 @@ BuildAbilityTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& acces
                         ObjectHandle effect, const tags::TagDictionary& dictionary,
                         Allocator& allocator) noexcept;
 
-// 효과 하나의 잘못을 모두 out에 더한다. 비면 맞는 효과다. 이 효과가 가리키는 다른 효과는 읽지
-// 않는다. 로그를 남기지 않는다. 오류: 에셋을 읽지 못함, 할당 실패.
+// 효과 하나의 잘못을 모두 out 끝에 더한다. 늘지 않으면 맞는 효과다. out에 이미 있던 것은 그대로
+// 둔다. 이 효과가 가리키는 다른 효과의 잘못은 보지 않는다. 로그를 남기지 않는다. 오류: 에셋을 읽지
+// 못함, 할당 실패.
 //
 // 사용 예(쿠킹 검사):
 //   Array<AbilityEffectIssue> issues(allocator);

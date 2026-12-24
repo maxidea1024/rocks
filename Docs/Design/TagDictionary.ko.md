@@ -95,7 +95,7 @@ EI5a(Sparks `Tag`·`TagSet`)는 TD1·TD2 뒤에 한다. 그래프 왕복 시험�
 "이 태그는 모두 있고, 이 태그는 하나도 없고, 이 질의에 맞는다"를 한 값으로 둔다(UE `FGameplayTagRequirements`). 능력 체계의 효과가 원본과 대상의 태그를 볼 때 쓴다([능력 체계](Abilities/03-EffectAsset.ko.md) 3.1절).
 
 - **저장:** `TagRequirements{TagSet required, TagSet ignored, TagQuery query}`다. 하위 태그를 가져도 맞는다. 셋 다 비면 늘 맞는다. 빈 질의만 따로 판정하면 거짓이지만, 조건 안에서 빈 질의는 "질의가 없다"는 뜻이다.
-- **실행:** `ResolvedTagRequirements`가 사전의 번호로 풀어 둔다. `Read(source)`는 사전에 없는 태그의 수를 돌려준다. 그 수가 0이 아니면 부르는 쪽이 알리거나 쓰지 않는다. 모양이 깨진 질의는 `InvalidArgument`다. `Matches(tags)`는 할당하지 않는다.
+- **실행:** `ResolvedTagRequirements`가 `required`와 `ignored`를 사전의 번호로 풀어 둔다. 질의는 저장 값으로 두고 견줄 때 태그를 찾는다. `Read(source)`는 사전에 없는 태그의 수를 돌려준다. 그 수가 0이 아니면 부르는 쪽이 알리거나 쓰지 않는다. 모양이 깨진 질의는 `InvalidArgument`다. `Matches(tags)`는 할당하지 않는다.
 
 ## 9. 결정
 

@@ -49,6 +49,9 @@ struct EffectScene {
     // 새 패키지의 커브 테이블이다. 행 row는 레벨 1에서 low, 레벨 3에서 high다.
     ObjectHandle Table(StringView row, float low, float high) noexcept;
 
+    // 같은 모양의 행을 접선이 있는 커브로 더한다.
+    void AddTangentRow(ObjectHandle table, StringView row, float low, float high) noexcept;
+
     // owner의 하위 객체 T를 만든다.
     template <class T>
     ObjectHandle Sub(ObjectHandle owner) noexcept {
