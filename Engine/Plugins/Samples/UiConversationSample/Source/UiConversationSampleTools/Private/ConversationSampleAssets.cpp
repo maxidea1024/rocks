@@ -52,6 +52,8 @@ constexpr Guid LineBodyBinding{ConversationBindingIdHigh, 5};
 
 constexpr LinearColor SpeakerTint{0.45f, 0.70f, 1.0f, 1.0f};
 constexpr LinearColor PanelTint{0.02f, 0.02f, 0.025f, 0.92f};
+// 밝은 기본 단추 위의 글자다(Sandbox 메뉴 단추와 같은 색).
+constexpr LinearColor ButtonCaptionTint{0.01f, 0.01f, 0.012f, 1.0f};
 constexpr float SpeakerFontSize = 20;
 constexpr float BodyFontSize = 22;
 
@@ -424,8 +426,7 @@ Result<void> AddChatInput(WidgetAssetBuilder& builder, ObjectHandle content) noe
         return padded;
     }
 
-    auto label =
-        AddLabel(builder, button.Value(), "SendLabel", ChatFontSize, LinearColor{1, 1, 1, 1});
+    auto label = AddLabel(builder, button.Value(), "SendLabel", ChatFontSize, ButtonCaptionTint);
     return label ? builder.Edit<ui::TextLabelWidget>(
                        label.Value(),
                        [&](ui::TextLabelWidget& value) noexcept { return value.SetText(caption); })

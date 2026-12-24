@@ -185,20 +185,24 @@ Result<void> SandboxConversation::Open(ObjectRegistry& objects, ObjectHandle sta
 }
 
 Result<void> SandboxConversation::StartDialogue(ObjectRegistry& objects) noexcept {
-    auto screen = objects.ResolveForWrite<conversation_sample::DialogueScreen>(
-        objects.OwnerAccess(), screen_.Handle());
-    if (!screen) {
-        return Result<void>::Failure(screen.Error());
-    }
-
-    // 대본은 에셋 Registry의 객체라 그 접근 범위에서 읽는다. 화면이 사본을 쥔다.
+    // 대본은 에셋 Registry의 객체라 그 접근 범위에서 풀고, 화면은 게임 Registry의 접근 범위를 안에
+    // 겹쳐 연 뒤 쓴다(빌림은 자기 Registry의 범위에서만 열린다). 화면이 대본 사본을 쥔다.
     Result<void> started = Result<void>::Failure(ErrorCode::NotFound);
     auto entered = manager_->With(scriptLease_, [&](ObjectHandle object) noexcept {
         ObjectRegistry& assets = manager_->Registry();
         auto script =
             assets.Resolve<conversation_sample::ConversationScript>(assets.OwnerAccess(), object);
-        started = script ? screen.Value().Get().Value()->Start(*script.Value().Get().Value())
-                         : Result<void>::Failure(script.Error());
+        if (!script) {
+            started = Result<void>::Failure(script.Error());
+            return;
+        }
+
+        const conversation_sample::ConversationScript& lines = *script.Value().Get().Value();
+        ObjectAccessScope scope(objects.OwnerAccess());
+        auto screen = objects.ResolveForWrite<conversation_sample::DialogueScreen>(
+            objects.OwnerAccess(), screen_.Handle());
+        started = screen ? screen.Value().Get().Value()->Start(lines)
+                         : Result<void>::Failure(screen.Error());
     });
     return entered ? Move(started) : Result<void>::Failure(entered.Error());
 }
