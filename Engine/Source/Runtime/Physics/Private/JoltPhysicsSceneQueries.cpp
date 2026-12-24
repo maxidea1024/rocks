@@ -398,6 +398,8 @@ public:
         record.axis = result.mPenetrationAxis;
         record.depth = result.mPenetrationDepth;
         if (initial && contact == StartContact::OverlappingWithoutPush) {
+            // 밀어낼 수 있는 다른 시작 겹침이 먼저다.
+            record.order = 0.0f;
             record.axis = JPH::Vec3::sZero();
             record.depth = 0.0f;
         }

@@ -93,7 +93,8 @@ private:
     TargetRole role_;
 };
 
-// 가장 깊은 겹침 하나를 고른다(ComputePenetration — 7.1.13절). 같은 깊이면 먼저 온 것이다.
+// 가장 깊은 겹침 하나를 고른다(ComputePenetration — 7.1.13절). 같은 깊이면 먼저 온 것이다. 축이
+// 틀린 겹침은 깊이 0으로 보아, 밀어낼 수 있는 겹침이 하나라도 있으면 그것을 고른다.
 class DeepestCollideCollector final : public JPH::CollideShapeCollector {
 public:
     explicit DeepestCollideCollector(uint32 part) noexcept : part_(part) {
@@ -106,10 +107,12 @@ public:
             return;
         }
 
-        if (!found || result.mPenetrationDepth > depth) {
+        const bool canPush = StartContactOf(result) != StartContact::OverlappingWithoutPush;
+        const float pushDepth = canPush ? result.mPenetrationDepth : 0.0f;
+        if (!found || pushDepth > depth) {
             found = true;
-            depth = result.mPenetrationDepth;
-            axis = result.mPenetrationAxis;
+            depth = pushDepth;
+            axis = canPush ? result.mPenetrationAxis : JPH::Vec3::sZero();
         }
     }
 
@@ -263,6 +266,8 @@ public:
         hit.axis = result.mPenetrationAxis;
         hit.depth = result.mPenetrationDepth;
         if (hit.initial && contact == StartContact::OverlappingWithoutPush) {
+            // 밀어낼 수 있는 다른 시작 겹침이 먼저다.
+            hit.order = 0.0f;
             hit.axis = JPH::Vec3::sZero();
             hit.depth = 0.0f;
         }
