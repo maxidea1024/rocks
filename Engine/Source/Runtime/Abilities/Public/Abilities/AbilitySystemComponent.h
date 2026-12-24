@@ -263,8 +263,8 @@ public:
     // Docs/Design/Abilities 4.1절). spec은 바뀌지 않으므로 여러 대상에 다시 써도 된다. 대상의
     // 사정으로 적용하지 않은 것은 오류가 아니라 Refused다. 오류(이 효과가 한 일이 없다): 등록되기
     // 전이거나 World에 AbilityWorldSubsystem이 없으면 NotReady(편집 World가 그렇다), 묶음의
-    // ClampCurrent 안이면 Busy, 태그 사전이 다르면 InvalidArgument, 태그 사전이 없는 World에 태그를
-    // 주면 Unsupported, 태그의 수가 넘치면 Overflow, 할당 실패.
+    // ClampCurrent 안이면 Busy, 태그 사전이 다르면 InvalidArgument, 태그 사전이 없는 World에 태그나
+    // 능력을 주거나 능력을 막으면 Unsupported, 태그의 수가 넘치면 Overflow, 할당 실패.
     //
     // 사용 예:
     //   auto applied = abilities.ApplyEffect(spec.Value());
@@ -283,12 +283,13 @@ public:
     // Docs/Design/Abilities 7.3절). 반환은 적용된 수다. 받지 않은 대상, 사라진 Actor, 능력 체계가
     // 없는 Actor는 세지 않고 넘어간다. 같은 Actor가 두 번 있으면 두 번 적용한다. spec의 문맥에 맞은
     // 자리나 시작점이 없으면 대상의 것을 적는다. attached를 주면 붙은 효과를 뒤에 더한다. 한 효과에
-    // 쌓였으면 같은 것이 되풀이된다. 적용이 부른 게임 코드는 attached를 읽기만 할 수 있다. 돌거나
-    // 바꾸거나 없애면 안 된다.
+    // 쌓였으면 같은 것이 되풀이된다. 대상 하나에 적용한 뒤마다 적으므로, 적용이 부른 게임
+    // 코드(능력의 OnEnd 등)가 attached를 돌거나 비워도 된다. 배열을 없애면 안 된다.
     //
-    // 오류: 이 컴포넌트가 World에 없으면 NotReady, ClampCurrent나 계산 안이면 Busy, 할당 실패. 이
-    // 셋은 아무에게도 적용하기 전에 본다. 적용하다 난 오류(ApplyEffect의 것)는 나머지 대상에
-    // 적용한 뒤 처음 것을 돌려준다. 그때 적용된 수는 알 수 없지만 attached에는 붙은 것이 있다.
+    // 오류: 이 컴포넌트가 World에 없거나 World에 AbilityWorldSubsystem이 없으면 NotReady,
+    // ClampCurrent나 계산 안이면 Busy, 할당 실패. 이 셋은 아무에게도 적용하기 전에 본다. 적용하다
+    // 난 오류(ApplyEffect의 것)는 나머지 대상에 적용한 뒤 처음 것을 돌려준다. 그때 적용된 수는 알
+    // 수 없지만 attached에는 붙은 것이 있다.
     Result<uint32> ApplyEffectToTargets(const AbilityTargetData& data,
                                         const AbilityEffectSpec& spec,
                                         Array<AbilityEffectHandle>* attached = nullptr) noexcept;

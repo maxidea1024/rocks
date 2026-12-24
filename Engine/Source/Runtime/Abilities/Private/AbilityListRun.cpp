@@ -56,7 +56,7 @@ Result<AbilityActivation> AbilityList::Activate(uint64 serial,
     }
 
     const SharedPtr<AbilityGrant> grant = FindShared(serial, false);
-    if (!grant || grant->removeWhenEnded) {
+    if (!grant || grant->IsLeaving()) {
         return Activated::Failure(ErrorCode::NotFound);
     }
 
@@ -71,7 +71,7 @@ Result<AbilityActivation> AbilityList::ActivateDefinition(AssetId asset) noexcep
     }
 
     for (const SharedPtr<AbilityGrant>& grant : grants_) {
-        if (grant->asset == asset && !grant->removeWhenEnded) {
+        if (grant->asset == asset && !grant->IsLeaving()) {
             return Activate(grant->serial);
         }
     }
@@ -103,7 +103,7 @@ Result<uint32> AbilityList::ActivateByTags(const tags::TagIdSet& tags) noexcept 
     const Lock lock(*this);
     uint32 started = 0;
     for (const SharedPtr<AbilityGrant>& grant : matching) {
-        if (grant->gone || grant->removeWhenEnded) {
+        if (grant->gone || grant->IsLeaving()) {
             continue;
         }
 
@@ -116,7 +116,7 @@ Result<uint32> AbilityList::ActivateByTags(const tags::TagIdSet& tags) noexcept 
 bool AbilityList::StartAndReport(const SharedPtr<AbilityGrant>& grant,
                                  const StartRequest& request) noexcept {
     const auto activated = Start(grant, request);
-    if (!activated && !grant->gone) {
+    if (!activated && !grant->gone && !grant->IsLeaving()) {
         ReportGrant(*grant, ErrorCodeName(activated.Error()));
     }
 
@@ -279,8 +279,9 @@ Result<AbilityFailure> AbilityList::CheckConditions(const AbilityGrant& grant,
     }
 
     auto asked = Ask(grant, request.event, reasons);
-    // 묻는 동안 미룬 알림이 능력을 뺄 수 있다.
-    return asked && grant.gone ? Checked::Failure(ErrorCode::NotFound) : Move(asked);
+    // 묻는 동안 미룬 알림이 능력을 빼거나 빼기로 할 수 있다.
+    return asked && (grant.gone || grant.IsLeaving()) ? Checked::Failure(ErrorCode::NotFound)
+                                                      : Move(asked);
 }
 
 Result<AbilityFailure> AbilityList::CanActivate(uint64 serial) noexcept {
@@ -290,7 +291,7 @@ Result<AbilityFailure> AbilityList::CanActivate(uint64 serial) noexcept {
     }
 
     const SharedPtr<AbilityGrant> grant = FindShared(serial, false);
-    if (!grant || grant->removeWhenEnded) {
+    if (!grant || grant->IsLeaving()) {
         return Checked::Failure(ErrorCode::NotFound);
     }
 
@@ -360,8 +361,10 @@ AbilityList::InstanceToRun(const SharedPtr<AbilityGrant>& grant) noexcept {
         grant->restarting = true;
         EndNow(grant->primary, false);
         grant->restarting = false;
-        return grant->gone ? Found::Failure(ErrorCode::NotFound)
-                           : Found::Success(SharedPtr<AbilityInstance>(grant->primary));
+        // 앞의 것이 끝나며 자기를 준 효과를 뗄 수 있다.
+        return grant->gone || grant->IsLeaving()
+                   ? Found::Failure(ErrorCode::NotFound)
+                   : Found::Success(SharedPtr<AbilityInstance>(grant->primary));
     }
 
     if (auto reserved = grant->executions.TryReserve(grant->executions.Size() + 1); !reserved) {
@@ -406,14 +409,24 @@ Result<AbilityActivation> AbilityList::Run(const SharedPtr<AbilityGrant>& grant,
         return Activated::Failure(held.Error());
     }
 
+    CancelWaitingGrants(&data.cancelAbilities, nullptr);
     (void)CancelAll(cancelled);
     owner_.Flush();
+    if (grant->IsLeaving()) {
+        // 위에서 부른 게임 코드가 이 능력을 준 효과를 뗐다. 아직 시작하지 않은 것이다.
+        EndNow(instance, true);
+    }
+
     if (instance->phase != Phase::Starting) {
         return Activated::Success(Refuse(*grant, request.cause, AbilityFailure::Cancelled));
     }
 
     instance->announced = true;
     Notify({.kind = AbilityEventKind::Activated, .cause = request.cause}, *grant);
+    if (grant->leaving == AbilityGrant::Leaving::Now) {
+        EndNow(instance, true);
+    }
+
     if (instance->phase != Phase::Starting) {
         return Activated::Success(
             {.outcome = AbilityActivationOutcome::Refused, .failure = AbilityFailure::Cancelled});
@@ -480,10 +493,10 @@ void AbilityList::FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept
     const bool announced = instance->announced;
     instance->announced = false;
     if (announced && grant->removeAfterActivation) {
-        grant->removeWhenEnded = true;
+        grant->Leave(AbilityGrant::Leaving::WhenEnded);
     }
 
-    if (grant->removeWhenEnded && !grant->IsActive()) {
+    if (grant->IsLeaving() && !grant->IsActive()) {
         hasEnded_ = true;
     }
 
@@ -575,7 +588,26 @@ Result<uint32> AbilityList::CancelMatching(const tags::TagIdSet* with,
     }
 
     const Lock lock(*this);
+    CancelWaitingGrants(with, without);
     return Cancelled::Success(CancelAll(running));
+}
+
+void AbilityList::CancelWaitingGrants(const tags::TagIdSet* with,
+                                      const tags::TagIdSet* without) noexcept {
+    for (const Change& change : changes_) {
+        // 읽고 있는 능력은 잠그지 않았어도 아직 돌지 않는다.
+        if (change.kind != Change::Kind::Give || !change.grant->templates) {
+            continue;
+        }
+
+        AbilityGrant& grant = *change.grant;
+        const auto hasAny = [&](const tags::TagIdSet& tags) noexcept {
+            return grant.tags.HasAny(tags) || grant.Definition().abilityTags.HasAny(tags);
+        };
+        const bool matches =
+            (with == nullptr || hasAny(*with)) && (without == nullptr || !hasAny(*without));
+        grant.startCancelled = grant.startCancelled || matches;
+    }
 }
 
 Result<void> AbilityList::CollectRunning(const AbilityGrant& grant,

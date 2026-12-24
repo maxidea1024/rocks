@@ -638,8 +638,7 @@ Result<void> AbilitySystemComponent::CheckGive(float level) const noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    const auto* const gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
-    if (gameplay != nullptr && !gameplay->HasAuthority()) {
+    if (!state_->Abilities().HasAuthority()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -722,7 +721,9 @@ Optional<float> AbilitySystemComponent::AbilityLevel(const AbilityHandle& abilit
 AbilityEffectHandle
 AbilitySystemComponent::AbilityGrantingEffect(const AbilityHandle& ability) const noexcept {
     const detail::AbilityGrant* const grant = FindGrant(ability);
-    return grant != nullptr ? grant->effect : AbilityEffectHandle{};
+    return grant != nullptr && grant->effectSerial != 0
+               ? AbilityEffectHandle{Handle(), grant->effectSerial}
+               : AbilityEffectHandle{};
 }
 
 const AbilityDefinitionTemplate*

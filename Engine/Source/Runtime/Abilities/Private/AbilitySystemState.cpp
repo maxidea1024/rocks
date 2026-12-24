@@ -202,7 +202,7 @@ void AbilitySystemState::Flush() noexcept {
             (void)DropNotifications();
         }
 
-        if (round == MaxDropReviews && abilities_.HasDroppedTags()) {
+        if (round == MaxDropReviews && abilities_.ForgetDroppedTags()) {
             Log::Error(LogAbilities,
                        "The abilities of actor {Owner} started and ended each other by tags more "
                        "than {Limit} times in a row; they wait for the next tag change",

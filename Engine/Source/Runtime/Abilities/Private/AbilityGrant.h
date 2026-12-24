@@ -4,7 +4,6 @@
 #include "EffectSpecState.h"
 
 #include <Abilities/AbilityDefinitionTemplate.h>
-#include <Abilities/AbilityEffectHandle.h>
 #include <Abilities/AbilityTemplateLease.h>
 #include <Abilities/AbilityTemplateSet.h>
 #include <Base/Types.h>
@@ -21,6 +20,17 @@ namespace rocks::detail {
 
 // 컴포넌트가 받은 능력 하나다(Docs/Design/Abilities 6.3절).
 struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
+    // 빼기로 했는지다. 뒤의 것일수록 세다.
+    enum class Leaving : uint8 {
+        No,
+        // 준 효과가 거두었다. 도는 것이 끝나면 뺀다. 그 전에 효과가 다시 주면 남는다.
+        TakenByEffect,
+        // 도는 것이 끝나면 뺀다.
+        WhenEnded,
+        // 돌고 있어도 뺀다.
+        Now,
+    };
+
     AbilityGrant(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
         : tags(dictionary, allocator), callerValues(allocator), links(allocator),
           executions(allocator) {
@@ -45,6 +55,16 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
         return false;
     }
 
+    // 새로 시작하지 않는다.
+    bool IsLeaving() const noexcept {
+        return leaving != Leaving::No;
+    }
+
+    // 이미 더 세게 빼기로 했으면 그대로다.
+    void Leave(Leaving how) noexcept {
+        leaving = leaving < how ? how : leaving;
+    }
+
     uint64 serial = 0;
     AssetId asset{};
     float level = 1.0f;
@@ -52,8 +72,8 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
     // 줄 때 더한 태그다. 준비되면 정의의 abilityTags도 든다.
     tags::TagIdSet tags;
     bool removeAfterActivation = false;
-    // 이 능력을 준 효과다. 효과가 준 것이 아니면 비었다.
-    AbilityEffectHandle effect{};
+    // 이 능력을 준 효과의 번호다. 같은 컴포넌트에 붙은 효과다. 효과가 준 것이 아니면 0이다.
+    uint64 effectSerial = 0;
     // 그 효과에 쓰는 쪽이 넣은 크기다. 이 능력이 만드는 적용 값에 넣는다.
     Array<EffectSpecState::CallerValue> callerValues;
 
@@ -74,10 +94,9 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
     bool prepared = false;
     // Granted를 알렸다. 그 전에 스스로를 시작시키면 미룬다.
     bool granted = false;
-    // 끝나면 뺀다. 새로 시작하지 않는다.
-    bool removeWhenEnded = false;
-    // 돌고 있어도 빼야 한다. removeWhenEnded도 참이다.
-    bool removeNow = false;
+    Leaving leaving = Leaving::No;
+    // 받기를 기다리는 동안 취소되었다. 받아도 스스로 시작하지 않는다.
+    bool startCancelled = false;
     // 스스로 다시 시작시킨 것이 기다린다. 그동안 또 시작시켜도 한 번이다.
     bool startWaiting = false;
     // 다시 시작시키려고 앞의 시작을 끝내는 중이다. 이때 온 시작은 지금 하려는 시작으로 된다.

@@ -1,5 +1,6 @@
 #include "../Private/AbilitySystemState.h"
 #include "AbilityListTestSupport.h"
+#include "AbilityPreloadTestSupport.h"
 
 #include <Abilities/AbilityEffectApplied.h>
 #include <Abilities/AbilityEffectContext.h>
@@ -14,8 +15,16 @@
 #include <Abilities/EffectCancelAbilities.h>
 #include <Abilities/EffectGrantAbilities.generated.h>
 #include <Abilities/EffectGrantAbilities.h>
+#include <Abilities/EffectRuleContext.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
+#include <AbilitiesTestFixtures/TestEffectRule.generated.h>
+#include <AbilitiesTestFixtures/TestEffectRule.h>
+#include <AbilitiesTestFixtures/TestRuleCall.h>
+#include <AbilitiesTestFixtures/TestRuleProbe.h>
+#include <Base/NumericLimits.h>
+#include <Core/Function.h>
+#include <Gameplay/GameplayTypes.h>
 #include <Platform/PlatformMath.h>
 
 // 효과가 능력을 주고 막고 취소하는 규칙의 시험이다(Docs/Design/Abilities 5.9절).
@@ -29,9 +38,14 @@ using ability_test::AbilityListScene;
 using ability_test::AbilityLogs;
 using ability_test::AbilityScene;
 using ability_test::EffectScene;
+using ability_test::PreloadScene;
 using ability_test::TestAbility;
 using ability_test::TestAbilityCall;
 using ability_test::TestVitalsSet;
+
+using abilities_fixture::TestEffectRule;
+using abilities_fixture::TestRuleCall;
+using abilities_fixture::TestRuleProbe;
 
 using Kind = AbilityEffectIssue::Kind;
 
@@ -41,6 +55,13 @@ constexpr StringView HeavyTag = "Ability.Attack.Heavy";
 constexpr StringView DashTag = "Ability.Dash";
 
 struct GrantScene : AbilityListScene {
+    // 붙은 규칙의 상태가 rules를 쓴다.
+    ~GrantScene() {
+        probe.hook.Reset();
+        rules.hook.Reset();
+        world.End();
+    }
+
     // 끝없이 붙는 빈 효과다.
     ObjectHandle Lasting() noexcept {
         const ObjectHandle effect = assets.Effect();
@@ -127,6 +148,8 @@ struct GrantScene : AbilityListScene {
     AbilityHandle Handle(uint64 serial) const noexcept {
         return AbilityHandle{component, serial};
     }
+
+    TestRuleProbe rules;
 };
 
 // 효과 effect의 잘못이 정확히 kind 하나인지다.
@@ -308,22 +331,32 @@ TEST(EffectAbilities_InhibitionTakesAndGivesAgain) {
     scene.RemoveOwned(StunnedTag);
     CHECK(scene.journal.Took("granted1 Granted1 granted2 Granted2 granted3 Granted3"));
 
-    // 도는 WhenEnded는 끝날 때까지 남고, 풀리면 새것을 받는다. Keep은 다시 받지 않는다.
+    // 도는 WhenEnded는 끝날 때까지 남고, 그 전에 풀리면 계속 남는다. Keep은 다시 받지 않는다.
     CHECK(scene.Started(scene.Handle(2)));
     scene.journal.Clear();
     scene.AddOwned(StunnedTag);
     CHECK(scene.journal.Took("removed1 Removed1") && scene.Count() == 2);
     scene.RemoveOwned(StunnedTag);
-    CHECK(scene.journal.Took("granted4 Granted4 granted5 Granted5") && scene.Count() == 4);
+    CHECK(scene.journal.Took("granted4 Granted4") && scene.Count() == 3);
+    CHECK(scene.Object(scene.Handle(2)).End() && scene.journal.Took("end2 Ended2"));
+    CHECK(scene.Started(scene.Handle(2)));
+
+    // 게임이 빼기로 한 것은 되돌리지 않고 새로 준다.
+    CHECK(scene.Abilities().RemoveAbility(scene.Handle(2), AbilityRemoval::WhenEnded));
+    scene.AddOwned(StunnedTag);
+    scene.journal.Clear();
+    scene.RemoveOwned(StunnedTag);
+    CHECK(scene.journal.Took("granted5 Granted5 granted6 Granted6") && scene.Count() == 4);
     CHECK(scene.Object(scene.Handle(2)).End());
     CHECK(scene.journal.Took("end2 Ended2 removed2 Removed2"));
 
-    // 게임이 Keep을 뺐으면 억제가 풀릴 때 다시 받는다.
+    // 돌지 않는 WhenEnded는 바로 빠진다. 게임이 Keep을 뺐으면 억제가 풀릴 때 다시 받는다.
     scene.AddOwned(StunnedTag);
+    CHECK(scene.journal.Took("removed5 Removed5 removed6 Removed6") && scene.Count() == 1);
     CHECK(scene.Abilities().RemoveAbility(scene.Handle(3)));
     scene.journal.Clear();
     scene.RemoveOwned(StunnedTag);
-    CHECK(scene.journal.Took("granted6 Granted6 granted7 Granted7 granted8 Granted8"));
+    CHECK(scene.journal.Took("granted7 Granted7 granted8 Granted8 granted9 Granted9"));
     CHECK(scene.Remove(attached) && scene.Count() == 1);
 }
 
@@ -424,13 +457,13 @@ TEST(EffectAbilities_LoopsAreCut) {
     scene.recording.Reset();
     scene.probe.onCall.Reset();
     const AbilityEffectHandle attached = scene.Apply(effect);
-    CHECK(!logs.Took(0));
-    CHECK(scene.Abilities().HasEffect(attached) && scene.Count() <= 1);
-    CHECK(scene.Remove(attached) && scene.Count() == 0);
+    CHECK(logs.Took(2, 0, "CapacityExceeded"));
+    CHECK(scene.Abilities().HasEffect(attached) && scene.Count() == 0);
+    CHECK(!scene.Abilities().IsEffectInhibited(attached));
     CHECK(scene.Abilities().TagCount(scene.world.Tag(StunnedTag)) == 0);
+    CHECK(scene.Remove(attached) && logs.Took(0));
 
     // 고리가 끝난 뒤에는 다시 받을 수 있다.
-    (void)logs.Took(0);
     CHECK(scene.Abilities().GiveAbility(scene.Built(scene.Definition())) && logs.Took(0));
 }
 
@@ -510,6 +543,207 @@ TEST(EffectAbilities_FailedAllocationsLeaveNothingBehind) {
     }
 
     CHECK(refused > 1 && without > 1);
+}
+
+// 셈한 레벨이 유한하지 않으면 그 능력만 주지 않는다.
+TEST(EffectAbilities_OverflowingLevelSkipsTheAbility) {
+    GrantScene scene;
+    AbilityLogs logs;
+    const ObjectHandle effect = scene.Lasting();
+    auto& rule = scene.assets.AddRule<EffectGrantAbilities>(effect);
+    auto& grant = scene.AddGrant(rule, scene.Definition(), EffectAbilityRemoval::Cancel);
+    grant.level.value = NumericLimits<float>::Max();
+    scene.assets.Link<EffectAbilityGrant>(grant.Handle(), grant.level.table,
+                                          scene.assets.Table("Growth", 1.0f, 3.0f));
+    grant.level.row = scene.assets.Text("Growth");
+    (void)scene.AddGrant(rule, scene.Definition(), EffectAbilityRemoval::Cancel);
+    const AbilityEffectHandle attached = scene.Apply(effect, 3.0f);
+    CHECK(logs.Took(1, 0, "not finite"));
+    CHECK(scene.journal.Took("granted1 Granted1") && scene.Remove(attached) && scene.Count() == 0);
+}
+
+// 규칙을 정하지 않는 쪽은 서버가 준 것을 받는다.
+TEST(EffectAbilities_OnlyTheAuthorityGives) {
+    AbilityLogs logs;
+    for (const NetMode mode : {NetMode::Standalone, NetMode::DedicatedServer, NetMode::Client}) {
+        PreloadScene cooked;
+        cooked.Publish();
+        ai_cooked::AiAssetWorld game(&cooked.assets.env.allocator);
+        game.game.netMode = mode;
+        game.subsystems[1] = AbilityWorldSubsystem::Type();
+        REQUIRE(game.Start(*cooked.cooked.manager));
+        World& world = game.Current();
+        REQUIRE(world.Tags() != nullptr);
+        EffectScene assets(world.Tags());
+        const ObjectHandle effect = assets.Effect();
+        assets.Edit(effect).durationPolicy = EffectDurationPolicy::Infinite;
+        auto& rule = assets.AddRule<EffectGrantAbilities>(effect);
+        const ObjectHandle entry = assets.Sub<EffectAbilityGrant>(rule.Handle());
+        assets.Link<EffectAbilityGrant>(entry, assets.Get<EffectAbilityGrant>(entry).ability,
+                                        assets.Definition());
+        assets.Append<EffectGrantAbilities>(rule.Handle(), rule.grants, entry);
+
+        const auto actor = world.SpawnActor<Actor>();
+        REQUIRE(actor);
+        const ObjectHandle component = ability_test::AddAbilities(world, actor.Value(), {});
+        (void)logs.Took(0);
+        auto borrowed = world.Resolve<AbilitySystemComponent>(component);
+        REQUIRE(borrowed && borrowed.Value().Get());
+        AbilitySystemComponent& abilities = *borrowed.Value().Get().Value();
+        const auto spec =
+            abilities.MakeEffectSpec(assets.Built(effect), AbilityTemplateSet::Root, 1.0f);
+        REQUIRE(spec);
+        const auto applied = abilities.ApplyEffect(spec.Value());
+        REQUIRE(applied && !applied.Value().effect.IsNull());
+        Array<AbilityHandle> given(cooked.world.system);
+        CHECK(abilities.GivenAbilities(given));
+        CHECK(given.Size() == (mode == NetMode::Client ? 0u : 1u) && logs.Took(0));
+        // 사본은 assets의 메모리에 있다.
+        CHECK(abilities.RemoveEffect(applied.Value().effect));
+    }
+}
+
+// 게임 규칙이 있는 효과도 규칙이 억제를 듣기 전에 준다. 규칙이 막으면 주지 않는다.
+TEST(EffectAbilities_GivesBeforeGameRulesHear) {
+    GrantScene scene;
+    TestRuleProbe& probe = scene.rules;
+    const ObjectHandle effect = scene.Granting(scene.Definition());
+    scene.assets.AddRule<TestEffectRule>(effect).probe = &probe;
+    usize given = 0;
+    auto hook = Function<void(TestRuleCall, EffectRuleContext&)>::TryCreate(
+        scene.world.system, [&](TestRuleCall call, EffectRuleContext&) noexcept {
+            if (call == TestRuleCall::Attached) {
+                CHECK(scene.Count() == 0);
+            } else if (call == TestRuleCall::InhibitionChanged) {
+                given = scene.Count();
+            }
+        });
+    REQUIRE(hook);
+    probe.hook = Move(hook.Value());
+    const AbilityEffectHandle attached = scene.Apply(effect);
+    CHECK(given == 1 && scene.Remove(attached) && scene.Count() == 0);
+
+    probe.attaches = false;
+    CHECK(!scene.Apply(effect).IsNull() && scene.Count() == 0);
+}
+
+// 능력을 받는 가운데 컴포넌트가 떠나거나 효과가 억제되었다 풀려도 남는 것과 빠지는 것이 맞다.
+TEST(EffectAbilities_ChangesWhileGiving) {
+    {
+        AbilityLogs logs;
+        GrantScene scene;
+        const ObjectHandle effect = scene.Lasting();
+        auto& rule = scene.assets.AddRule<EffectGrantAbilities>(effect);
+        (void)scene.AddGrant(rule, scene.Definition(), EffectAbilityRemoval::Cancel);
+        (void)scene.AddGrant(rule, scene.Definition(), EffectAbilityRemoval::Cancel);
+        const AbilityEffectSpec spec = scene.SpecOf(effect);
+        scene.OnCall([&scene](TestAbilityCall call, TestAbility&) noexcept {
+            if (call == TestAbilityCall::Granted) {
+                scene.LeaveNow();
+            }
+        });
+        AbilitySystemComponent& abilities = scene.Abilities();
+        (void)abilities.ApplyEffect(spec);
+        CHECK(scene.journal.Took("granted1 Removed2 removed1 Removed1") && logs.Took(0));
+    }
+
+    GrantScene scene;
+    const ObjectHandle effect = scene.Lasting();
+    auto& rule = scene.assets.AddRule<EffectGrantAbilities>(effect);
+    (void)scene.AddGrant(rule, scene.Definition(), EffectAbilityRemoval::Keep);
+    (void)scene.AddGrant(rule, scene.Definition(), EffectAbilityRemoval::Cancel);
+    (void)scene.AddGrant(rule, scene.Definition(), EffectAbilityRemoval::WhenEnded);
+    scene.InhibitWhenStunned(effect);
+    bool flickers = true;
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::Granted && flickers) {
+            flickers = false;
+            scene.AddOwned(StunnedTag);
+            scene.RemoveOwned(StunnedTag);
+        }
+    });
+    const AbilityEffectHandle attached = scene.Apply(effect);
+    // Cancel은 거두고 새로 준다. WhenEnded는 받기 전에 되돌아왔다.
+    CHECK(scene.journal.Took("granted1 Granted1 Removed2 granted3 Granted3 granted4 Granted4"));
+    CHECK(scene.Remove(attached) && scene.Count() == 1);
+}
+
+// 시작마다 객체가 다른 능력도 거두면 도는 것이 모두 끝난다.
+TEST(EffectAbilities_CancelEndsEveryExecution) {
+    GrantScene scene;
+    const ObjectHandle definition = scene.Definition();
+    scene.Edit(definition).instancing = AbilityInstancing::PerExecution;
+    const AbilityEffectHandle attached = scene.Apply(scene.Granting(definition));
+    CHECK(scene.Started(scene.Handle(1)) && scene.Started(scene.Handle(1)));
+    scene.journal.Clear();
+    CHECK(scene.Remove(attached) && scene.Count() == 0);
+    CHECK(scene.journal.Took("end1! Ended1! end1! Ended1! removed1 Removed1"));
+}
+
+// 시작하려는 가운데 준 효과가 떨어진 능력은 시작하지 않는다.
+TEST(EffectAbilities_LeavingAbilityDoesNotStart) {
+    for (const EffectAbilityRemoval removal :
+         {EffectAbilityRemoval::Cancel, EffectAbilityRemoval::WhenEnded}) {
+        // 다시 시작시키느라 앞의 것을 끝낼 때다.
+        GrantScene scene;
+        AbilityLogs logs;
+        const ObjectHandle definition = scene.Definition();
+        scene.Edit(definition).retrigger = true;
+        const AbilityEffectHandle attached = scene.Apply(scene.Granting(definition, removal));
+        const AbilityHandle ability = scene.Handle(1);
+        CHECK(scene.Started(ability));
+        scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+            if (call == TestAbilityCall::End && scene.Abilities().HasEffect(attached)) {
+                CHECK(scene.Remove(attached));
+            }
+        });
+        scene.journal.Clear();
+        CHECK(scene.Abilities().TryActivate(ability).Error() == ErrorCode::NotFound);
+        CHECK(scene.journal.Took("can1 end1 Ended1 removed1 Removed1"));
+        CHECK(scene.Count() == 0 && logs.Took(0));
+    }
+
+    for (const EffectAbilityRemoval removal :
+         {EffectAbilityRemoval::Cancel, EffectAbilityRemoval::WhenEnded}) {
+        // 시작하며 취소한 능력이 끝날 때다.
+        GrantScene scene;
+        const AbilityHandle heavy = scene.Give(scene.Tagged(HeavyTag));
+        const ObjectHandle definition = scene.Definition();
+        scene.assets.AddTag(scene.Edit(definition).cancelAbilities, AttackTag);
+        const AbilityEffectHandle attached = scene.Apply(scene.Granting(definition, removal));
+        CHECK(scene.Started(heavy));
+        scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+            if (call == TestAbilityCall::End) {
+                CHECK(scene.Remove(attached));
+            }
+        });
+        scene.journal.Clear();
+        CHECK(scene.Refused(scene.Handle(2), AbilityFailure::Cancelled));
+        CHECK(scene.journal.Took("can2 end1! Ended1! Failed2Cancelled removed2 Removed2"));
+    }
+
+    for (const bool cancels : {false, true}) {
+        // 시작을 알린 뒤면 시작한 것이다. WhenEnded는 끝까지 돈다.
+        GrantScene scene;
+        const AbilityEffectHandle attached = scene.Apply(
+            scene.Granting(scene.Definition(), cancels ? EffectAbilityRemoval::Cancel
+                                                       : EffectAbilityRemoval::WhenEnded));
+        const auto watch = scene.Watch([&](const AbilityEvent& event) noexcept {
+            if (event.kind == AbilityEventKind::Activated) {
+                CHECK(scene.Remove(attached));
+            }
+        });
+        scene.journal.Clear();
+        const AbilityHandle ability = scene.Handle(1);
+        if (cancels) {
+            CHECK(scene.Refused(ability, AbilityFailure::Cancelled));
+            CHECK(scene.journal.Took("can1 Activated1 Ended1! removed1 Removed1"));
+        } else {
+            CHECK(scene.Started(ability) && scene.journal.Took("can1 Activated1 activate1"));
+            CHECK(scene.Object(ability).End());
+            CHECK(scene.journal.Took("end1 Ended1 removed1 Removed1"));
+        }
+    }
 }
 
 // --- 막기 ---
@@ -618,6 +852,46 @@ TEST(EffectAbilities_GivesBeforeCancelling) {
     scene.assets.AddTag(scene.assets.AddRule<EffectCancelAbilities>(effect).with, DashTag);
     (void)scene.Apply(effect);
     CHECK(scene.journal.Took("granted1 Granted1 can1 Activated1 activate1 end1! Ended1!"));
+
+    // 다른 능력 안에서 적용하면 그 능력의 함수가 끝난 뒤에 받지만, 취소된 것이라 돌지 않는다.
+    const AbilityHandle outer = scene.Give(scene.Definition());
+    scene.journal.Clear();
+    scene.OnCall([&](TestAbilityCall call, TestAbility& ability) noexcept {
+        if (call == TestAbilityCall::Activate && ability.GrantHandle() == outer) {
+            (void)scene.Apply(effect);
+        }
+    });
+    CHECK(scene.Started(outer));
+    CHECK(scene.journal.Took("can2 Activated2 activate2 granted3 Granted3"));
+    CHECK(scene.Started(scene.Handle(3)));
+}
+
+TEST(EffectAbilities_FailedCancelIsReported) {
+    GrantScene scene;
+    AbilityLogs logs;
+    const AbilityHandle heavy = scene.Give(scene.Tagged(HeavyTag));
+    const ObjectHandle effect = scene.assets.Effect();
+    scene.assets.AddTag(scene.assets.AddRule<EffectCancelAbilities>(effect).with, AttackTag);
+    const AbilityEffectSpec spec = scene.SpecOf(effect);
+    scene.recording.Reset();
+    scene.probe.onCall.Reset();
+    bool finished = false;
+    uint32 kept = 0;
+    for (uint32 attempt = 1; !finished; ++attempt) {
+        CHECK(scene.Abilities().IsAbilityActive(heavy) || scene.Started(heavy));
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto applied = scene.Abilities().ApplyEffect(spec);
+        finished = scene.world.memory.Attempts() < attempt;
+        scene.world.memory.DisableFailure();
+        if (!applied) {
+            CHECK(applied.Error() == ErrorCode::OutOfMemory && logs.Took(0));
+        } else if (scene.Abilities().IsAbilityActive(heavy)) {
+            CHECK(logs.Took(1, 0, "could not cancel abilities"));
+            ++kept;
+        }
+    }
+
+    CHECK(kept == 1 && !scene.Abilities().IsAbilityActive(heavy));
 }
 
 } // namespace effect_ability_rule_tests_file

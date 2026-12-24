@@ -155,7 +155,8 @@ public:
     Result<AbilityEffectApplied> ApplyEffect(Name effect) noexcept;
 
     // target에 적용한다. Actor나 AbilitySystemComponent다. 오류: 능력 체계가 없는 대상이면
-    // NotFound, 나머지는 위와 같다.
+    // NotFound, 나머지는 위와 같다. 적용이 부른 게임 코드가 이 능력을 끝낼 수 있다. OnEnd에서 뗄
+    // 효과면 돌아온 뒤 IsActive를 보고, 끝났으면 바로 뗀다.
     //
     // 사용 예:
     //   (void)ApplyEffectTo(hit.actor, burnName);
@@ -163,12 +164,15 @@ public:
 
     // data의 대상마다 적용한다. 반환과 attached는 AbilitySystemComponent::ApplyEffectToTargets의
     // 것이고, 오류는 그것과 MakeEffectSpec의 것이다. 적용이 부른 게임 코드가 이 능력을 끝내면 남은
-    // 대상에는 적용하지 않고 그때까지의 수를 돌려준다. OnEnd에서 부르면 모두에게 적용한다.
+    // 대상에는 적용하지 않고 그때까지의 수를 돌려준다. attached를 주었으면 끝나게 한 대상에 방금
+    // 붙은 것도 떼고 세지 않는다. OnEnd가 뗄 수 없었기 때문이다. OnEnd에서 부르면 모두에게
+    // 적용한다.
     //
     // 사용 예(이벤트에 실려 온 대상에 적용하고 끝날 때 떼려고 적어 둔다):
     //   if (context.event != nullptr && context.event->targetData.HasValue()) {
     //       (void)ApplyEffectToTargets(context.event->targetData.Value(), slowName, &slowed_);
     //   }
+    //   ... OnEnd에서 slowed_의 것을 모두 떼고 비운다.
     Result<uint32> ApplyEffectToTargets(const AbilityTargetData& data, Name effect,
                                         Array<AbilityEffectHandle>* attached = nullptr) noexcept;
 

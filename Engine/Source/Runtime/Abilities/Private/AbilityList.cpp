@@ -11,6 +11,7 @@
 #include <Abilities/AbilitySystemComponent.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
@@ -57,6 +58,12 @@ void AbilityList::ReportGrant(const AbilityGrant& grant, const char* problem) co
     Log::Error(LogAbilities,
                "The ability system of actor {Owner} can't use Ability {Asset}: {Problem}",
                component.GetWorld().GetEntityId(component.GetOwner()), grant.asset, problem);
+}
+
+bool AbilityList::HasAuthority() const noexcept {
+    const auto* const gameplay =
+        owner_.Component().GetWorld().GetSubsystem<GameplayWorldSubsystem>();
+    return gameplay == nullptr || gameplay->HasAuthority();
 }
 
 const AbilityGrant* AbilityList::Find(uint64 serial) const noexcept {
@@ -195,7 +202,7 @@ void AbilityList::RunChange(const Change& change) noexcept {
     const SharedPtr<AbilityGrant>& grant = change.grant;
     switch (change.kind) {
     case Change::Kind::Give:
-        if (grant->removeWhenEnded) {
+        if (grant->IsLeaving()) {
             // 준 효과가 그 사이에 거두었다.
             grant->gone = true;
             Notify({.kind = AbilityEventKind::Removed}, *grant);
@@ -208,7 +215,7 @@ void AbilityList::RunChange(const Change& change) noexcept {
         return;
     case Change::Kind::Remove:
         if (change.how == AbilityRemoval::WhenEnded && grant->IsActive()) {
-            grant->removeWhenEnded = true;
+            grant->Leave(AbilityGrant::Leaving::WhenEnded);
         } else {
             Retire(grant);
         }
@@ -216,7 +223,7 @@ void AbilityList::RunChange(const Change& change) noexcept {
         return;
     case Change::Kind::Start: {
         grant->startWaiting = false;
-        if (grant->gone || grant->removeWhenEnded) {
+        if (grant->gone || grant->IsLeaving()) {
             return;
         }
 
@@ -247,7 +254,8 @@ void AbilityList::RemoveEnded() noexcept {
     usize index = 0;
     while (index < grants_.Size()) {
         const SharedPtr<AbilityGrant> grant = grants_[index];
-        if (grant->removeWhenEnded && (grant->removeNow || !grant->IsActive())) {
+        if (grant->IsLeaving() &&
+            (grant->leaving == AbilityGrant::Leaving::Now || !grant->IsActive())) {
             Retire(grant);
         } else {
             ++index;
@@ -262,7 +270,7 @@ void AbilityList::Retire(const SharedPtr<AbilityGrant>& grant) noexcept {
 
     // 아래의 부르기마다 컴포넌트가 World를 떠나 Close가 이 함수를 다시 부를 수 있다. 그때는 안쪽이
     // 남은 일을 마저 하고, 바깥은 gone을 보고 그만둔다.
-    grant->removeWhenEnded = true;
+    grant->Leave(AbilityGrant::Leaving::Now);
     if (const SharedPtr<AbilityInstance> primary = grant->primary) {
         EndNow(primary, true);
         FinishEnd(primary);
@@ -368,7 +376,11 @@ void AbilityList::Prepare(const SharedPtr<AbilityGrant>& grant) noexcept {
     if (!grant->gone) {
         grant->granted = true;
         Notify({.kind = AbilityEventKind::Granted}, *grant);
-        StartSelf(grant);
+        if (!grant->startCancelled) {
+            StartSelf(grant);
+        }
+
+        grant->startCancelled = false;
     }
 }
 
@@ -523,8 +535,7 @@ void AbilityList::OnAvatarSet() noexcept {
 uint32 AbilityList::RemapHandles(ActorRegenerationRemap remap, void* user) noexcept {
     uint32 changed = 0;
     for (const SharedPtr<AbilityGrant>& grant : grants_) {
-        changed += RemapRegenerationHandle(grant->sourceObject, remap, user) +
-                   RemapRegenerationHandle(grant->effect.component, remap, user);
+        changed += RemapRegenerationHandle(grant->sourceObject, remap, user);
     }
 
     return changed;

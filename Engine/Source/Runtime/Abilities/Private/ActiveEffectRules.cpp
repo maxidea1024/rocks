@@ -198,7 +198,7 @@ void ActiveEffectList::SyncAbilities(ActiveEffect& effect) noexcept {
     if (effect.removed || effect.IsInhibited()) {
         owner_.Abilities().TakeFrom(*effect.abilities);
     } else {
-        owner_.Abilities().GiveFrom(effect.Spec(), HandleOf(effect), *effect.abilities);
+        owner_.Abilities().GiveFrom(effect.Spec(), effect.serial, *effect.abilities);
     }
 }
 

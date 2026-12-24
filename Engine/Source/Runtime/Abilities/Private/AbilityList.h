@@ -78,9 +78,10 @@ public:
 
     // --- 효과가 주는 능력(5.9절) ---
 
-    // spec이 붙은 효과 effect의 abilities를 준다. 이미 주어 남아 있는 것은 다시 주지 않는다. 주지
-    // 못한 것은 Error를 남기고 넘어간다. 게임 코드를 부르므로 그 뒤에는 spec이 바뀌었을 수 있다.
-    void GiveFrom(const EffectSpecState& spec, const AbilityEffectHandle& effect,
+    // spec이 붙은 effect번 효과의 abilities를 준다. 이미 주어 남아 있는 것은 다시 주지 않는다. 주지
+    // 못한 것은 Error를 남기고 넘어간다. 게임 규칙을 정하는 쪽이 아니면 주지 않는다. 게임 코드를
+    // 부르므로 그 뒤에는 spec이 바뀌었을 수 있다.
+    void GiveFrom(const EffectSpecState& spec, uint64 effect,
                   AttachedAbilities& abilities) noexcept;
 
     // 준 것을 항목의 removal대로 거둔다. 실패하지 않는다. 거둔 것이 없으면 아무 일도 하지 않는다.
@@ -117,8 +118,8 @@ public:
     void OnTagDropped(const TagCountChange& change) noexcept;
     // 적어 둔 능력을 지금 태그에 맞춘다. 반환: 적어 둔 것이 있었는지다.
     bool ReviewDroppedTags() noexcept;
-    // 적어 두고 아직 맞추지 않은 능력이 있는지다.
-    bool HasDroppedTags() const noexcept;
+    // 적어 두고 아직 맞추지 않은 것을 잊는다. 반환: 있었는지다.
+    bool ForgetDroppedTags() noexcept;
 
     // 지금 시작하면 될지를 본다. 시작하지도 알리지도 않는다. 반환: 막는 까닭이다. 오류는
     // Activate와 같다.
@@ -127,7 +128,8 @@ public:
     // 도는 것을 취소한다. 반환: 취소한 수. 오류: NotReady, NotFound, Busy, 할당 실패.
     Result<uint32> Cancel(uint64 serial) noexcept;
     // with 가운데 하나를 가졌고 without은 하나도 없는 능력을 취소한다. null이면 보지 않는다.
-    // ignored번 능력은 그대로 둔다. 모두 고른 뒤에 취소한다.
+    // ignored번 능력은 그대로 둔다. 모두 고른 뒤에 취소한다. 받기를 기다리는 능력이면 받아도 스스로
+    // 시작하지 않는다.
     Result<uint32> CancelMatching(const tags::TagIdSet* with, const tags::TagIdSet* without,
                                   uint64 ignored) noexcept;
 
@@ -169,6 +171,9 @@ public:
     Result<void> BlockFromEffect(const tags::TagIdSet& tags) noexcept;
     // BlockFromEffect로 막은 것만 넘긴다.
     void UnblockFromEffect(const tags::TagIdSet& tags) noexcept;
+
+    // 이 쪽이 게임 규칙을 정하는지다. 아니면 능력을 받지 못한다.
+    bool HasAuthority() const noexcept;
 
     // tags 가운데 하나라도 막혔는지다.
     bool IsBlocked(const tags::TagIdSet& tags) const noexcept;
@@ -241,8 +246,9 @@ private:
                                               const AbilityGrantOptions& options) noexcept;
     // 번호를 주고 목록에 넣는다. 반환: 번호. 오류: CapacityExceeded, 할당 실패.
     Result<uint64> QueueGrant(SharedPtr<AbilityGrant>&& grant) noexcept;
-    // 받은 능력이고 빼기로 하지도 않았는지다.
-    bool IsStaying(uint64 serial) const noexcept;
+    // 효과가 준 serial번 능력이 아직 있고 남을 것인지다. 효과가 거두어 끝나기를 기다리는 것이면
+    // 남긴다.
+    bool KeepGiven(uint64 serial) noexcept;
 
     Result<void> Queue(Change&& change) noexcept;
     void RunChanges() noexcept;
@@ -324,6 +330,8 @@ private:
     Result<void> CollectRunning(const AbilityGrant& grant, Array<Running>& out) const noexcept;
     Result<void> CollectRunning(const tags::TagIdSet* with, const tags::TagIdSet* without,
                                 uint64 ignored, Array<Running>& out) const noexcept;
+    // CollectRunning이 고를 능력 가운데 받기를 기다리는 것이 받자마자 스스로 시작하지 않게 한다.
+    void CancelWaitingGrants(const tags::TagIdSet* with, const tags::TagIdSet* without) noexcept;
     // 고른 것 가운데 아직 그 시작으로 도는 것을 취소한다.
     uint32 CancelAll(const Array<Running>& running) noexcept;
 

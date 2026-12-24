@@ -9,6 +9,7 @@
 #include <Abilities/AbilityTargetActors.generated.h>
 #include <Abilities/AbilityTargetActors.h>
 #include <Abilities/AbilityTargetData.h>
+#include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/FilterAbilityTargets.h>
 #include <Abilities/FindAbilitySystem.h>
 #include <World/Physics/HitResult.generated.h>
@@ -80,6 +81,11 @@ Result<uint32> ApplyToTargets(World& world, const AbilityTargetData& data,
         return Applied::Failure(ErrorCode::Busy);
     }
 
+    // 아래에서 만나는 NotReady는 대상 하나의 사정이 된다.
+    if (world.GetSubsystem<AbilityWorldSubsystem>() == nullptr) {
+        return Applied::Failure(ErrorCode::NotReady);
+    }
+
     Array<EffectTarget> targets(world.Objects().ObjectAllocator());
     if (auto collected = CollectTargets(data, targets); !collected) {
         return Applied::Failure(collected.Error());
@@ -142,8 +148,23 @@ Result<uint32> ApplyToTargets(World& world, const AbilityTargetData& data,
         }
 
         const AbilityEffectApplied& outcome = result.Value();
+        const bool attaches =
+            attached != nullptr && outcome.outcome == AbilityEffectOutcome::Attached;
+        if (attaches && caller != nullptr && caller->HasEnded()) {
+            // 이 적용이 시작을 끝냈다. OnEnd는 아직 적지 않은 이 효과를 떼지 못했다.
+            if (outcome.addedStacks != 0) {
+                const auto removed =
+                    state->Effects().Remove(outcome.effect.serial, outcome.addedStacks);
+                if (!removed && removed.Error() != ErrorCode::NotFound) {
+                    note(removed.Error());
+                }
+            }
+
+            break;
+        }
+
         applied += outcome.outcome != AbilityEffectOutcome::Refused ? 1 : 0;
-        if (attached != nullptr && outcome.outcome == AbilityEffectOutcome::Attached) {
+        if (attaches) {
             // 자리는 잡아 두었다. 적용이 부른 게임 코드가 목록을 바꿨을 때만 실패할 수 있다.
             if (auto added = attached->TryPushBack(outcome.effect); !added) {
                 note(added.Error());

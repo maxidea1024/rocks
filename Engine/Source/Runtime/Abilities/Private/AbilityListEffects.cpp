@@ -12,9 +12,9 @@
 // 효과가 능력을 주고 거두고 막는 일이다(Docs/Design/Abilities 5.9절).
 namespace rocks::detail {
 
-bool AbilityList::IsStaying(uint64 serial) const noexcept {
+bool AbilityList::KeepGiven(uint64 serial) noexcept {
     const SharedPtr<AbilityGrant> grant = FindShared(serial, true);
-    if (!grant || grant->removeWhenEnded) {
+    if (!grant || grant->leaving > AbilityGrant::Leaving::TakenByEffect) {
         return false;
     }
 
@@ -24,13 +24,14 @@ bool AbilityList::IsStaying(uint64 serial) const noexcept {
         }
     }
 
+    grant->leaving = AbilityGrant::Leaving::No;
     return true;
 }
 
-void AbilityList::GiveFrom(const EffectSpecState& spec, const AbilityEffectHandle& effect,
+void AbilityList::GiveFrom(const EffectSpecState& spec, uint64 effect,
                            AttachedAbilities& abilities) noexcept {
-    if (closed_) {
-        // 컴포넌트가 떠나는 가운데다.
+    // 닫혔으면 컴포넌트가 떠나는 가운데다. 규칙을 정하지 않는 쪽은 정하는 쪽이 준 것을 받는다.
+    if (closed_ || !HasAuthority()) {
         return;
     }
 
@@ -40,12 +41,12 @@ void AbilityList::GiveFrom(const EffectSpecState& spec, const AbilityEffectHandl
     const Array<EffectAbilityGrantTemplate>& grants = abilities.Grants();
     for (usize index = 0; index < grants.Size(); ++index) {
         uint64& serial = abilities.serials[index];
-        if (serial != 0 && IsStaying(serial)) {
+        if (serial != 0 && KeepGiven(serial)) {
             continue;
         }
 
         serial = 0;
-        const AbilityDefinitionTemplate& data = abilities.effects->Ability(grants[index].ability);
+        const AbilityDefinitionTemplate& data = abilities.templates->Ability(grants[index].ability);
         const float level = grants[index].level.At(spec.level);
         if (!math::IsFinite(level)) {
             Log::Error(LogAbilities,
@@ -62,9 +63,9 @@ void AbilityList::GiveFrom(const EffectSpecState& spec, const AbilityEffectHandl
             }
 
             AbilityGrant& grant = *made.Value();
-            grant.templates = abilities.effects;
+            grant.templates = abilities.templates;
             grant.definition = grants[index].ability;
-            grant.effect = effect;
+            grant.effectSerial = effect;
             if (auto copied = grant.callerValues.TryAppend(spec.CallerValues()); !copied) {
                 return Result<uint64>::Failure(copied.Error());
             }
@@ -92,13 +93,17 @@ void AbilityList::TakeFrom(AttachedAbilities& abilities) noexcept {
         }
 
         // 표시만 하므로 할당하지 않는다. 가장 바깥의 잠금이 풀릴 때 뺀다.
-        if (const SharedPtr<AbilityGrant> grant = FindShared(serial, true)) {
-            grant->removeWhenEnded = true;
-            grant->removeNow = grant->removeNow || removal == EffectAbilityRemoval::Cancel;
+        const bool cancels = removal == EffectAbilityRemoval::Cancel;
+        const SharedPtr<AbilityGrant> grant = FindShared(serial, true);
+        if (grant) {
+            grant->Leave(cancels ? AbilityGrant::Leaving::Now
+                                 : AbilityGrant::Leaving::TakenByEffect);
             hasEnded_ = true;
         }
 
-        serial = 0;
+        if (cancels || !grant) {
+            serial = 0;
+        }
     }
 }
 

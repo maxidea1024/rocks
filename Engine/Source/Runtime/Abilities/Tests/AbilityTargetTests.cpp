@@ -488,8 +488,8 @@ TEST(AbilityTargets_FilterReportsFailedAllocations) {
     CHECK(failures >= 4 && data.Size() == 3);
 }
 
-// 적용을 부른 시작이 끝나면 남은 대상은 받지 않는다. 곧바로 다시 시작해도 그렇다. 돌지 않는 능력이
-// 부르면 모두 받는다.
+// 적용을 부른 시작이 끝나면 남은 대상은 받지 않고, 끝나게 한 대상에 붙은 것도 뗀다. 곧바로 다시
+// 시작해도 그렇다. 돌지 않는 능력이 부르면 모두 받는다.
 TEST(AbilityTargets_StopWhenTheRunEnds) {
     for (const bool startsAgain : {false, true}) {
         AbilityListScene scene;
@@ -520,9 +520,19 @@ TEST(AbilityTargets_StopWhenTheRunEnds) {
         const Name name = scene.assets.Text("Slow");
         Array<AbilityEffectHandle> attached(scene.world.system);
         auto applied = scene.Object(ability).ApplyEffectToTargets(data, name, &attached);
-        REQUIRE(applied && applied.Value() == 1 && attached.Size() == 1);
-        CHECK(attached[0].component == hit);
+        CHECK(applied && applied.Value() == 0 && attached.IsEmpty());
         CHECK(scene.Abilities().IsAbilityActive(ability) == startsAgain);
+        Array<AbilityEffectHandle> left(scene.world.system);
+        CHECK(scene.world.Abilities(hit).ActiveEffects(left) && left.IsEmpty());
+        if (startsAgain) {
+            REQUIRE(scene.Object(ability).End());
+        }
+
+        // 적을 곳을 주지 않았으면 끝난 뒤에도 남길 효과다.
+        REQUIRE(scene.Started(ability));
+        applied = scene.Object(ability).ApplyEffectToTargets(data, name);
+        CHECK(applied && applied.Value() == 1);
+        CHECK(scene.world.Abilities(hit).ActiveEffects(left) && left.Size() == 1);
 
         ends = false;
         if (startsAgain) {
@@ -530,8 +540,52 @@ TEST(AbilityTargets_StopWhenTheRunEnds) {
         }
 
         applied = scene.Object(ability).ApplyEffectToTargets(data, name, &attached);
-        CHECK(applied && applied.Value() == 2 && attached.Size() == 3);
+        CHECK(applied && applied.Value() == 2 && attached.Size() == 2);
     }
+}
+
+// 쌓인 효과가 능력을 끝냈으면 이번에 늘린 것만 뺀다.
+TEST(AbilityTargets_TakeBackOnlyTheAddedStacks) {
+    AbilityListScene scene;
+    const ObjectHandle definition = scene.Definition();
+    const ObjectHandle slow = scene.assets.Effect();
+    scene.assets.Edit(slow).durationPolicy = EffectDurationPolicy::Infinite;
+    scene.assets.Edit(slow).stacking = EffectStacking::ByTarget;
+    scene.assets.Edit(slow).stackLimit = 2;
+    scene.assets.AddEffect(definition, "Slow", slow);
+    const AbilityHandle ability = scene.Give(definition);
+    const ObjectHandle victim = scene.world.Spawn();
+    const ObjectHandle hit = scene.world.Give(victim);
+    REQUIRE(scene.world.Frame());
+    AbilityTargetData data(*scene.world.world);
+    AddActors(data, {victim});
+    const Name name = scene.assets.Text("Slow");
+    Array<AbilityEffectHandle> attached(scene.world.system);
+    REQUIRE(scene.Started(ability));
+    REQUIRE(scene.Object(ability).ApplyEffectToTargets(data, name, &attached));
+    REQUIRE(attached.Size() == 1);
+    const AbilityEffectHandle first = attached[0];
+    auto watcher = AbilitySystemComponent::EffectWatcher::TryCreate(
+        scene.world.system, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == AbilityEffectEventKind::Applied) {
+                CHECK(scene.Object(ability).End());
+            }
+        });
+    REQUIRE(watcher);
+    const auto watch = scene.world.Abilities(hit).WatchEffects(Move(watcher.Value()));
+    REQUIRE(watch);
+    auto applied = scene.Object(ability).ApplyEffectToTargets(data, name, &attached);
+    CHECK(applied && applied.Value() == 0 && attached.Size() == 1);
+    CHECK(scene.world.Abilities(hit).EffectStackCount(first) == 1);
+
+    // 가득 쌓인 것은 늘지 않았으므로 줄이지 않는다.
+    REQUIRE(
+        scene.world.Abilities(hit).ApplyEffect(scene.Object(ability).MakeEffectSpec(name).Value()));
+    CHECK(scene.world.Abilities(hit).EffectStackCount(first) == 2);
+    REQUIRE(scene.Started(ability));
+    applied = scene.Object(ability).ApplyEffectToTargets(data, name, &attached);
+    CHECK(applied && applied.Value() == 0 && attached.Size() == 1);
+    CHECK(scene.world.Abilities(hit).EffectStackCount(first) == 2);
 }
 
 // 미룬 시작의 이벤트도 대상을 싣는다. 보낸 쪽의 목록은 사라져도 된다.

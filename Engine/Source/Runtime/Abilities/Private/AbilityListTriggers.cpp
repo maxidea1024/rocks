@@ -74,7 +74,7 @@ Result<uint32> AbilityList::SendEvent(const AbilityEventData& event) noexcept {
     uint32 started = 0;
     for (usize index = 0; index < grants_.Size(); ++index) {
         const SharedPtr<AbilityGrant> grant = grants_[index];
-        const bool hears = grant->prepared && !grant->removeWhenEnded &&
+        const bool hears = grant->prepared && !grant->IsLeaving() &&
                            FindTrigger(*grant, [&](const Trigger& trigger) noexcept {
                                return trigger.kind == AbilityTriggerKind::Event &&
                                       dictionary.Matches(event.tag, trigger.tag);
@@ -153,7 +153,7 @@ void AbilityList::OnTagChanged(const TagCountChange& change) noexcept {
         const bool whilePresent = found->kind == AbilityTriggerKind::TagPresent;
         if (added) {
             // 태그를 가진 동안 도는 능력이 이미 돌고 있으면 할 일이 없다.
-            if (!grant->removeWhenEnded && !(whilePresent && grant->IsActive())) {
+            if (!grant->IsLeaving() && !(whilePresent && grant->IsActive())) {
                 StartByTag(grant, *found);
             }
         } else if (whilePresent && !PresentTag(*grant).IsValid()) {
@@ -206,19 +206,20 @@ bool AbilityList::ReviewDroppedTags() noexcept {
     return reviewed;
 }
 
-bool AbilityList::HasDroppedTags() const noexcept {
+bool AbilityList::ForgetDroppedTags() noexcept {
+    bool found = false;
     for (const SharedPtr<AbilityGrant>& grant : grants_) {
-        if (grant->missedTags) {
-            return true;
-        }
+        found = found || grant->missedTags;
+        grant->missedTags = false;
+        grant->missedGain = false;
     }
 
-    return false;
+    return found;
 }
 
 void AbilityList::StartSelf(const SharedPtr<AbilityGrant>& grant) noexcept {
     // 떠나는 동안에는 시작하지 않는다. 스스로 시작시킨 것이 기다리면 그것으로 된다.
-    const bool canStart = begun_ && CheckUse() && !grant->removeWhenEnded && !grant->startWaiting &&
+    const bool canStart = begun_ && CheckUse() && !grant->IsLeaving() && !grant->startWaiting &&
                           !grant->restarting && !grant->IsActive();
     if (!canStart) {
         return;

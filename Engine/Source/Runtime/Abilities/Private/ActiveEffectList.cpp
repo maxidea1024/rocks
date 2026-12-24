@@ -566,6 +566,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
         }
     }
 
+    const uint32 stacksBefore = isNew ? 0u : effect.Spec().stackCount;
     // 여기부터는 실패하지 않는다.
     ++stackRevision_;
     const SharedPtr<EffectSpecState> before =
@@ -585,6 +586,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     AbilityEffectApplied applied;
     applied.outcome = AbilityEffectOutcome::Attached;
     applied.skippedModifiers = CountMissing(*spec);
+    applied.addedStacks = spec->stackCount > stacksBefore ? spec->stackCount - stacksBefore : 0u;
     applied.effect = HandleOf(effect);
     if (!effect.IsInhibited()) {
         // 신호는 게임 코드를 부르기 전에 보낸다. 그래서 켜고 끄는 차례가 뒤집히지 않는다.

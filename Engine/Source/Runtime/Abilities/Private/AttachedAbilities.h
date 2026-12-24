@@ -17,7 +17,7 @@ namespace rocks::detail {
 struct AttachedAbilities {
     AttachedAbilities(SharedPtr<const AbilityTemplateSet> set, uint32 effectIndex,
                       Allocator& allocator) noexcept
-        : effects(Move(set)), index(effectIndex), serials(allocator) {
+        : templates(Move(set)), index(effectIndex), serials(allocator) {
     }
 
     // set의 effectIndex번째 효과가 능력을 주지 않으면 null이다. 오류: 할당 실패.
@@ -40,12 +40,13 @@ struct AttachedAbilities {
     }
 
     const Array<EffectAbilityGrantTemplate>& Grants() const noexcept {
-        return effects->Effect(index).grantedAbilities;
+        return templates->Effect(index).grantedAbilities;
     }
 
-    SharedPtr<const AbilityTemplateSet> effects;
+    SharedPtr<const AbilityTemplateSet> templates;
     uint32 index = 0;
-    // Grants와 짝이 맞는, 준 능력의 번호다. 주지 않았거나 이미 거두었으면 0이다.
+    // Grants와 짝이 맞는, 준 능력의 번호다. 주지 않았거나 거두었으면 0이다. WhenEnded로
+    // 거둔 것은 끝나기 전에 다시 줄 수 있어 번호를 남긴다.
     Array<uint64> serials;
 };
 

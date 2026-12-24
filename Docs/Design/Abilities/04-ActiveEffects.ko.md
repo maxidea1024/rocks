@@ -12,7 +12,7 @@ spec.Value().SetCallerValue(tags::DamageAmount, 25.0f);
 Result<AbilityEffectApplied> applied = source.ApplyEffectTo(target, spec.Value());
 ```
 
-돌려주는 것은 `Result<AbilityEffectApplied>`이고, `AbilityEffectApplied{outcome, refusal, skippedModifiers, failedModifiers, effect}`다. `outcome`은 `Executed`(즉시)·`Attached`(시간 효과)·`Refused`다. UE는 즉시 효과가 성공했는지 handle로 알 수 없다.
+돌려주는 것은 `Result<AbilityEffectApplied>`이고, `AbilityEffectApplied{outcome, refusal, skippedModifiers, failedModifiers, addedStacks, effect}`다. `outcome`은 `Executed`(즉시)·`Attached`(시간 효과)·`Refused`다. UE는 즉시 효과가 성공했는지 handle로 알 수 없다.
 
 효과의 원본은 `ApplyEffectTo`를 부른 컴포넌트가 아니라 적용 값을 만든 컴포넌트다(`context.sourceComponent`). 적용은 적용 값을 베껴 쓰므로 하나로 여러 대상에 적용해도 된다.
 
@@ -34,7 +34,7 @@ Result<AbilityEffectApplied> applied = source.ApplyEffectTo(target, spec.Value()
 
 거절은 흔한 일이라 오류가 아니다. `refusal`은 `NotReady`·`Immune`·`Rule`·`StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`NoAuthority`·`TooDeep`이다. `Invalid…`와 `TooDeep`만 Error, `NotReady`만 Warning 로그가 있다. 이유는 그것을 만드는 단계에서 더한다. AB2c에는 `StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`TooDeep`이 있고, `Rule`은 AB3a, `Immune`은 AB3b에서 더한다.
 
-잘못 부른 것과 할당 실패는 거절이 아니라 오류다: 등록되기 전이거나 `AbilityWorldSubsystem`이 없는 World(편집 World)면 `NotReady`, `ClampCurrent` 안이면 `Busy`, 태그 사전이 다르면 `InvalidArgument`, 태그 사전이 없는 World에 태그를 주면 `Unsupported`. 그때는 이 효과가 한 일이 없다. 쌓으려다 실패해도 앞의 것이 그대로다. 단 넘침 효과는 이미 적용되었을 수 있다.
+잘못 부른 것과 할당 실패는 거절이 아니라 오류다: 등록되기 전이거나 `AbilityWorldSubsystem`이 없는 World(편집 World)면 `NotReady`, `ClampCurrent` 안이면 `Busy`, 태그 사전이 다르면 `InvalidArgument`, 태그 사전이 없는 World에 태그나 능력을 주거나 능력을 막으면 `Unsupported`. 그때는 이 효과가 한 일이 없다. 쌓으려다 실패해도 앞의 것이 그대로다. 단 넘침 효과는 이미 적용되었을 수 있다.
 
 ## 4.2 실행
 

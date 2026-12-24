@@ -8,7 +8,8 @@ namespace rocks {
 
 // 대상의 도는 능력을 취소한다(UE UCancelAbilityTagsGameplayEffectComponent —
 // Docs/Design/Abilities 5.9절). 즉시 효과에도 쓴다. 능력이 SetCancelable(false)를 불렀으면
-// 그대로다.
+// 그대로다. 같은 효과가 주는 능력도 맞으면 취소한다. 아직 받기를 기다리는 능력이면 받아도 스스로
+// 시작하지 않는다.
 //
 // 예: 기절은 with = [Ability], without = [Ability.Passive]다. 늘 도는 능력만 남는다.
 ROCKS_CLASS(DisplayName = "Cancel Abilities")

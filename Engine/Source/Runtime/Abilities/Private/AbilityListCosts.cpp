@@ -264,6 +264,7 @@ Result<AbilityFailure> AbilityList::Pay(const AbilityGrant& grant, AbilityInstan
     }
 
     AbilityEffectHandle attached;
+    uint32 added = 0;
     if (cooldown.HasValue()) {
         // 비용을 묻는 동안 미룬 알림이 대기를 걸었을 수 있다.
         if (IsCoolingDown(grant)) {
@@ -280,6 +281,7 @@ Result<AbilityFailure> AbilityList::Pay(const AbilityGrant& grant, AbilityInstan
         }
 
         attached = applied.Value().effect;
+        added = applied.Value().addedStacks;
     }
 
     if (payment == Payment::Cooldown) {
@@ -300,7 +302,9 @@ Result<AbilityFailure> AbilityList::Pay(const AbilityGrant& grant, AbilityInstan
                        data.name, grant.templates->Effect(data.cooldown.Value()).name);
         }
 
-        TakeBackCooldown(grant, attached, cooldown.Value().StackCount());
+        if (added != 0) {
+            TakeBackCooldown(grant, attached, added);
+        }
     }
 
     return paid ? Paid::Success(AbilityFailure::Cost) : Paid::Failure(paid.Error());
