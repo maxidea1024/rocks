@@ -2500,6 +2500,11 @@ private:
         // 장면 렌더의 voxel 격자다(47.5f절 HV7b2 — 디버그 보기가 읽고, 아직 만들지 않았으면
         // 만든다). 디버그 보기가 켜졌으면 null이 아니어야 한다.
         HeterogeneousVolumeVoxelGridResources* voxelGrid = nullptr;
+        // Radia의 간접광 볼륨(47.5h절 HV4)과 그 배치다. 볼륨이 없는 view는 indirectPresent가
+        // 거짓이고, 그때도 texture와 배치는 묶을 수 있는 빈 자원이다.
+        GraphTexture indirectVolume;
+        GraphBufferView indirectGrid;
+        bool indirectPresent = false;
     };
     // view의 이종 볼륨을 휘도 타깃((render 크기 + view min) ÷ 축소 배율, RGBA16Float, (0, 0, 0,
     // 1)에서 시작)에 가까운 것부터 그리고 업샘플·필터한 결과를 돌려준다(47.5b절·47.5d절 HV5 —

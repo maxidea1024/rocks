@@ -27,6 +27,7 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
+#include "PostPassHelpers.h"
 #include "RendererHeterogeneousVolumeShared.h"
 #include "RendererMaterialDraw.h"
 
@@ -43,6 +44,9 @@ namespace {
 TraceScopeName HeterogeneousVolumeClearPassName("Renderer.HeterogeneousVolumeClear");
 TraceScopeName HeterogeneousVolumePassName("Renderer.HeterogeneousVolume");
 TraceScopeName HeterogeneousVolumeCachePassName("Renderer.HeterogeneousVolumeLightingCache");
+TraceScopeName
+    HeterogeneousVolumeAmbientOcclusionPassName("Renderer.HeterogeneousVolumeAmbientOcclusion");
+TraceScopeName HeterogeneousVolumeIndirectPassName("Renderer.HeterogeneousVolumeIndirect");
 TraceScopeName
     HeterogeneousVolumeCacheClearPassName("Renderer.HeterogeneousVolumeLightingCacheClear");
 TraceScopeName HeterogeneousVolumeComposePassName("Renderer.HeterogeneousVolumeCompose");
@@ -638,10 +642,10 @@ Result<GraphTexture> AddHeterogeneousVolumeUpsamplePasses(
     return ResultType::Success(current);
 }
 
-// 조명 캐시 3D 텍스처다(47.5c절 HV3 — 휘도 타깃과 같은 RGBA16Float, mip 하나: live shading은 mip
-// 0만 읽는다).
-Result<GraphTexture> CreateHeterogeneousVolumeCache(RenderGraph& graph,
-                                                    const IntVec3& size) noexcept {
+// 조명 캐시(47.5c절 HV3)나 가림 볼륨(47.5h절 HV4)의 3D 텍스처다(휘도 타깃과 같은 RGBA16Float, mip
+// 하나).
+Result<GraphTexture> CreateHeterogeneousVolumeCache(RenderGraph& graph, const IntVec3& size,
+                                                    const char* name) noexcept {
     graphics::TextureDesc desc;
     desc.dimension = graphics::TextureDimension::Texture3D;
     desc.width = static_cast<uint32>(size.x);
@@ -649,7 +653,7 @@ Result<GraphTexture> CreateHeterogeneousVolumeCache(RenderGraph& graph,
     desc.depth = static_cast<uint32>(size.z);
     desc.format = HeterogeneousVolumeRadianceFormat;
     desc.usage = graphics::TextureUsage::Storage;
-    return graph.CreateTexture(desc, "HeterogeneousVolumeLightingCache");
+    return graph.CreateTexture(desc, name);
 }
 
 // 쓰기 텍스처 clear 기록이다(캐시 — UE AddClearUAVPass Black, 그림자 맵 배열 — 47.5e절 clear 값).
@@ -1158,6 +1162,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
     if (inputs.sceneDepth.IsNull() || inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
         inputs.distantSkyLightLut.IsNull() || inputs.volumetricFogIntegrated.IsNull() ||
         inputs.shadows.maps.IsNull() || inputs.shadows.avsm.IsNull() ||
+        inputs.indirectVolume.IsNull() || inputs.indirectGrid.IsNull() ||
         (view.heterogeneousVolumeShadows.cameraRecordOffset >= 0 &&
          inputs.shadows.avsmWrite.IsNull())) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
@@ -1448,7 +1453,8 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
         GraphTexture cacheTexture = emptyVolume.Value();
         GraphTextureView cacheWrite;
         if (recorded && mode != HeterogeneousVolumeLightingCache::Off) {
-            auto created = CreateHeterogeneousVolumeCache(graph, cacheSize);
+            auto created = CreateHeterogeneousVolumeCache(graph, cacheSize,
+                                                          "HeterogeneousVolumeLightingCache");
             if (!created) {
                 return ResultType::Failure(created.Error());
             }
@@ -1474,6 +1480,8 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
         GraphTexture preshadedExtinction = emptyVolume.Value();
         GraphTexture preshadedEmission = emptyVolume.Value();
         GraphTexture preshadedAlbedo = emptyVolume.Value();
+        // 가림 볼륨이다(47.5h절 HV4 — 만들기 전과 없는 볼륨은 빈 볼륨이고 셰이더가 읽지 않는다).
+        GraphTexture ambientOcclusion = emptyVolume.Value();
         // 한 dispatch를 기록한다. 파이프라인을 만들지 못하면 recorded가 거짓이 된다. writes는 쓰기
         // slot 1·2·3이다. engine이면 머티리얼 텍스처가 없는 preshaded 엔진 CS(47.5f절 HV7a)이고,
         // camera면 live 단일 산란 CS라 Beer 카메라·겹친 볼륨 상수(47.5e절 HV6c1·HV6c2)를 넣는다.
@@ -1537,6 +1545,15 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             parameters->skyDistantLightLut.texture = inputs.distantSkyLightLut;
             parameters->volumetricFogIntegrated.texture = inputs.volumetricFogIntegrated;
             parameters->systemTextures.blueNoise.texture = blueNoise.Value();
+            // 간접광 볼륨과 가림 볼륨(47.5h절 HV4)이다.
+            parameters->forwardLight.indirectIrradiance.texture = inputs.indirectVolume;
+            parameters->forwardLight.indirectIrradiance.sampler =
+                post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+            parameters->forwardLight.radiaTranslucency.view = inputs.indirectGrid;
+            parameters->heterogeneousVolumeAmbientOcclusion.texture = ambientOcclusion;
+            accesses.Texture(inputs.indirectVolume, srv)
+                .BufferView(inputs.indirectGrid, srv)
+                .Texture(ambientOcclusion, srv);
             // 자기 그림자 그림자 맵(47.5e절 HV6b — hvFeatures.z가 꺼져 있으면 읽지 않는다)이다.
             parameters->heterogeneousVolumeShadowMaps.texture = inputs.shadows.maps;
             parameters->heterogeneousVolumeShadowMaps.sampler =
@@ -1696,6 +1713,80 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                 groups(range.min.y, range.max.y), groups(range.min.z, range.max.z),
                 HeterogeneousVolumeCachePassName, false, false);
         };
+        // 간접광(47.5h절 HV4)이다. 조명 캐시가 in-scattering이면 광원 뒤의 pass 하나가 캐시에
+        // 더하고(inCache), 아니면 단일 산란이 표본마다 더한다.
+        const HeterogeneousVolumeIndirectLighting indirectMode =
+            inputs.indirectPresent && !HeterogeneousVolumeIsHoldout(item.desc, propagateAlpha)
+                ? HeterogeneousVolumeIndirectLightingMode(settings)
+                : HeterogeneousVolumeIndirectLighting::Off;
+        const bool indirect = indirectMode != HeterogeneousVolumeIndirectLighting::Off;
+        const bool indirectInCache =
+            indirectMode == HeterogeneousVolumeIndirectLighting::LightingCache &&
+            mode == HeterogeneousVolumeLightingCache::Inscattering;
+        const HeterogeneousVolumeAmbientOcclusionRays occlusionRays =
+            HeterogeneousVolumeAmbientOcclusionRaysOf(settings);
+        const IntVec3 occlusionSize =
+            HeterogeneousVolumeAmbientOcclusionResolution(item.desc, settings, item.lod.lod);
+        base.hvIndirect = {0.0f, indirect && settings.ambientOcclusion ? 1.0f : 0.0f,
+                           static_cast<float>(occlusionRays.count.x),
+                           static_cast<float>(occlusionRays.count.y)};
+        base.hvAmbientOcclusion = {static_cast<float>(occlusionSize.x),
+                                   static_cast<float>(occlusionSize.y),
+                                   static_cast<float>(occlusionSize.z), occlusionRays.distance};
+        const auto withIndirect = [&](HeterogeneousVolumeConstants constants) noexcept {
+            constants.hvIndirect.x = settings.indirectLighting;
+            return constants;
+        };
+        // 캐시 CS로 크기 size의 볼륨 전체를 한 번 채운다.
+        const auto addVolumePass = [&](const MaterialPassShaders& shaders,
+                                       const ShaderBindingMap& constantMap,
+                                       HeterogeneousVolumeConstants constants, const IntVec3& size,
+                                       uint32 cacheMode, GraphTextureView target,
+                                       TraceScopeName& name, bool engine) noexcept -> Result<void> {
+            constants.hvLightingCache = {static_cast<float>(size.x), static_cast<float>(size.y),
+                                         static_cast<float>(size.z), 0.0f};
+            constants.hvLights = {item.lightOffset, 0u, 0u, 0u};
+            constants.hvCacheVoxelMin = {0u, 0u, 0u, cacheMode};
+            constants.hvCacheVoxelMax = {static_cast<uint32>(size.x - 1),
+                                         static_cast<uint32>(size.y - 1),
+                                         static_cast<uint32>(size.z - 1), 1u};
+            return addDispatch(shaders, HeterogeneousVolumeCacheBindingNames(), constantMap,
+                               constants, target, HeterogeneousVolumeWrites{}, emptyVolume.Value(),
+                               HeterogeneousVolumeCacheGroups(size.x),
+                               HeterogeneousVolumeCacheGroups(size.y),
+                               HeterogeneousVolumeCacheGroups(size.z), name, engine, false);
+        };
+        // 가림 볼륨을 만든다(간접광과 가림이 켜졌을 때만).
+        const auto addAmbientOcclusion =
+            [&](const MaterialPassShaders& shaders, const ShaderBindingMap& constantMap,
+                HeterogeneousVolumeConstants constants, bool engine) noexcept -> Result<void> {
+            if (!recorded || !indirect || !settings.ambientOcclusion) {
+                return Result<void>::Success();
+            }
+
+            auto created = CreateHeterogeneousVolumeCache(graph, occlusionSize,
+                                                          "HeterogeneousVolumeAmbientOcclusion");
+            if (!created) {
+                return Result<void>::Failure(created.Error());
+            }
+
+            auto write = graph.CreateTextureView(created.Value(), writeDesc);
+            if (!write) {
+                return Result<void>::Failure(write.Error());
+            }
+
+            constants.hvBoundsExtent.w = static_cast<float>(occlusionRays.maxStepCount);
+            if (auto added =
+                    addVolumePass(shaders, constantMap, constants, occlusionSize,
+                                  HeterogeneousVolumeAmbientOcclusionCacheMode, write.Value(),
+                                  HeterogeneousVolumeAmbientOcclusionPassName, engine);
+                !added) {
+                return added;
+            }
+
+            ambientOcclusion = created.Value();
+            return Result<void>::Success();
+        };
         // 스레드 범위는 ceil(render 크기 ÷ f)다(47.5d절 HV5 — UE GetScaledViewRect).
         const IntVec2 scaledRect =
             HeterogeneousVolumeDownsampledSize(view.view.renderSize, flags.downsampleFactor);
@@ -1808,6 +1899,12 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             preshadedExtinction = baked[0];
             preshadedEmission = baked[1];
             preshadedAlbedo = baked[2];
+            if (auto added = addAmbientOcclusion(preshaded->cache, preshaded->cacheConstants,
+                                                 preshadedBase, true);
+                !added || !recorded) {
+                return added;
+            }
+
             // 조명 캐시(UE RenderLightingCacheWithPreshadingCS)다: 캐시 전체, 광원 bounds로 자르지
             // 않는다. 방식 1의 투과율 캐시는 단일 산란이 읽지 않으므로 돌리지 않는다.
             const bool inscattering = mode == HeterogeneousVolumeLightingCache::Inscattering;
@@ -1832,6 +1929,16 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                         return added;
                     }
                 }
+
+                if (recorded && indirectInCache) {
+                    if (auto added = addVolumePass(preshaded->cache, preshaded->cacheConstants,
+                                                   withIndirect(preshadedBase), cacheSize,
+                                                   static_cast<uint32>(mode), cacheWrite,
+                                                   HeterogeneousVolumeIndirectPassName, true);
+                        !added) {
+                        return added;
+                    }
+                }
             }
 
             if (!recorded) {
@@ -1848,6 +1955,10 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             constants.hvFog = {
                 1.0f, static_cast<float>(HeterogeneousVolumeFogInscattering::LinearApproximation),
                 1.0f, 1.0f};
+            if (indirect && !indirectInCache) {
+                constants = withIndirect(constants);
+            }
+
             return addDispatch(preshaded->scatter, HeterogeneousVolumeBindingNames(),
                                preshaded->scatterConstants, constants, output.Value(),
                                scatterWrites, inscattering ? cacheTexture : emptyVolume.Value(),
@@ -1855,6 +1966,18 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                                false);
         };
 
+        if (recorded && !settings.preshading) {
+            if (auto added =
+                    addAmbientOcclusion(material->heterogeneousVolumeCache,
+                                        material->heterogeneousVolumeCacheConstants, base, false);
+                !added) {
+                return ResultType::Failure(added.Error());
+            }
+        }
+
+        // 단일 산란이 표본마다 간접광을 더하는 볼륨의 상수다.
+        const HeterogeneousVolumeConstants scatterBase =
+            indirect && !indirectInCache ? withIndirect(base) : base;
         if (recorded && settings.preshading) {
             if (auto added = addPreshading(); !added) {
                 return ResultType::Failure(added.Error());
@@ -1870,10 +1993,22 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                         return ResultType::Failure(added.Error());
                     }
                 }
+
+                if (recorded && indirectInCache) {
+                    if (auto added =
+                            addVolumePass(material->heterogeneousVolumeCache,
+                                          material->heterogeneousVolumeCacheConstants,
+                                          withIndirect(base), cacheSize, static_cast<uint32>(mode),
+                                          cacheWrite, HeterogeneousVolumeIndirectPassName, false);
+                        !added) {
+                        return ResultType::Failure(added.Error());
+                    }
+                }
             }
 
             if (recorded) {
-                if (auto added = addScatterPass(withCache(base, 0.0f), cacheTexture); !added) {
+                if (auto added = addScatterPass(withCache(scatterBase, 0.0f), cacheTexture);
+                    !added) {
                     return ResultType::Failure(added.Error());
                 }
             }
@@ -1883,7 +2018,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             // 마지막만 쓴다.
             const uint32 passes = math::Max(item.lightCount, 1u);
             for (uint32 pass = 0; recorded && pass < passes; ++pass) {
-                HeterogeneousVolumeConstants constants = base;
+                HeterogeneousVolumeConstants constants = scatterBase;
                 constants.hvCacheVoxelMax.w = pass + 1 == passes ? 1u : 0u;
                 GraphTexture cacheRead = emptyVolume.Value();
                 if (item.lightCount > 0) {
@@ -1908,7 +2043,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
                 }
             }
         } else if (recorded) {
-            if (auto added = addScatterPass(base, emptyVolume.Value()); !added) {
+            if (auto added = addScatterPass(scatterBase, emptyVolume.Value()); !added) {
                 return ResultType::Failure(added.Error());
             }
         }

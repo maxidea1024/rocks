@@ -33,6 +33,9 @@
 // HeterogeneousVolumePreshaded.rsf가 HETEROGENEOUS_VOLUME_PRESHADED 1로 이 원문을 include하면 머티리얼 입력이 빠지고
 // HeterogeneousVolumeSample이 구운 텍스처를 읽는다(엔진 CS — 조명 캐시는 자기 그림자를 늘 곱하고 단일 산란 jitter는
 // interleaved gradient noise다).
+// HV4(47.5h절 — 간접광): Radia의 간접광 볼륨(forwardLight_indirectIrradiance)이 있는 view에서 hvIndirect.x > 0인 dispatch만
+// 더한다. 조명 캐시 CS는 광원 수(hvLights.y)가 0이면 캐시 전체에 간접광을 더하고, 방식 3이면 볼륨이 스스로 가리는 비율을
+// 쓴다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -80,6 +83,9 @@
 #define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
 #define DIRECT_LIGHTING_VOLUMETRIC 1
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
+#if !ROCKS_BACKEND_GLES
+#include "/Engine/Private/Lighting/RadiaTranslucencyLight.rsh"
+#endif
 #include "/Engine/Generated/RendererShaders/HeterogeneousVolumeConstants.rsh"
 #include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
@@ -94,6 +100,7 @@
 #include "/Engine/Private/Math/ScreenNoise.rsh"
 #include "/Engine/Private/Lighting/ScreenRayNoise.rsh"
 #include "/Engine/Private/Math/RandomNumbers.rsh"
+#include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 #include "/Engine/Private/BasePass/VelocityEncoding.rsh"
 // 자기 그림자용 그림자 맵(47.5e절 HV6b — 그림자 맵 CS는 빈 맵·빈 버퍼를 묶는다)이다.
 #define HETEROGENEOUS_VOLUME_SHADOW_DATA forwardLight_lightData
@@ -110,6 +117,8 @@
 #define HETEROGENEOUS_VOLUME_CACHE_OFF 0u
 #define HETEROGENEOUS_VOLUME_CACHE_TRANSMITTANCE 1u
 #define HETEROGENEOUS_VOLUME_CACHE_INSCATTERING 2u
+// 조명 캐시 CS가 가림 볼륨을 만든다(C++ HeterogeneousVolumeAmbientOcclusionCacheMode와 같다).
+#define HETEROGENEOUS_VOLUME_CACHE_AMBIENT_OCCLUSION 3u
 // 안개 방식이다(C++ HeterogeneousVolumeFogInscattering과 같다).
 #define HETEROGENEOUS_VOLUME_FOG_OFF 0u
 #define HETEROGENEOUS_VOLUME_FOG_REFERENCE 1u
@@ -387,6 +396,43 @@ float3 HeterogeneousVolumeSampleCache(float3 localPosition) {
     return LoadTrilinear3D(heterogeneousVolumeLightingCache, uint3(hvLightingCache.xyz), uvw).rgb;
 }
 
+// 자리(translated world와 local)에서 카메라 쪽으로 산란하는 간접광에 4π를 곱한 값이다(47.5h절 HV4, UE
+// ComputeIndirectInscattering). 위상 함수가 등방이라 산란은 사방에서 오는 빛의 평균이고, 4π는 입사에 곱하는 1/(4π)를
+// 되돌린다. 화면이나 볼륨 밖은 가장자리의 칸이다.
+float3 HeterogeneousVolumeIndirect(float3 translated, float3 localPosition) {
+    float3 scattered = float3(0.0, 0.0, 0.0);
+#if !ROCKS_BACKEND_GLES
+    const float4 clip = mul(float4(translated, 1.0), translatedWorldToClipNoJitter);
+    const float2 ndc = clip.xy / max(clip.w, 1.0e-3);
+    const float2 uv = saturate(float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5));
+    const float viewDepth = mul(float4(translated, 1.0), translatedWorldToView).z;
+    scattered = LoadForwardRadiaTranslucency(uv * renderSize, viewDepth).light.average *
+                (hvIndirect.x / HeterogeneousVolumeIsotropicPhase);
+    if (hvIndirect.y != 0.0) {
+        const float3 boundsMin = hvBoundsOrigin.xyz - hvBoundsExtent.xyz;
+        const float3 uvw = saturate((localPosition - boundsMin) / (2.0 * hvBoundsExtent.xyz));
+        scattered *= LoadTrilinear3D(heterogeneousVolumeAmbientOcclusion, uint3(hvAmbientOcclusion.xyz), uvw).r;
+    }
+#endif
+    return scattered;
+}
+
+// 자리 translated에서 사방으로 볼륨을 행진한 투과율의 휘도의 평균이다(UE RenderAmbientOcclusionWithLiveShadingCS). 1이면
+// 가리지 않는다. 최대 step 수는 이 dispatch의 hvBoundsExtent.w다.
+float HeterogeneousVolumeOpenShare(float3 translated) {
+    const uint2 rays = uint2(hvIndirect.zw);
+    float sum = 0.0;
+    [loop] for (uint y = 0u; y < rays.y; ++y) {
+        [loop] for (uint x = 0u; x < rays.x; ++x) {
+            const float2 uv = (float2(float(x), float(y)) + 0.5) / float2(rays);
+            const float3 toward = DecodeEqualAreaOctahedral(uv) * hvAmbientOcclusion.w;
+            sum += Luminance(HeterogeneousVolumeShadowTransmittance(translated, toward));
+        }
+    }
+
+    return sum / float(rays.x * rays.y);
+}
+
 // capsule 광원 감쇠다(UE IntegrateLight(FCapsuleLight, bInverseSquared) — HV는 DistBiasSqr 0, RayMarchingUtils.ush:290).
 float HeterogeneousVolumeCapsuleFalloff(float3 toLight, ForwardLight light, bool inverseSquared) {
     if (!inverseSquared) {
@@ -582,6 +628,8 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
     // 직접광 적용(UE bApplyDirectLighting)이다. 안개 배수 hvFog.x는 방식 0이면 광원 수, 1이면 dispatch 광원이 있으면 1,
     // 2면 1이다(UE는 광원마다 pass를 돌고 pass마다 같은 안개 몫을 더한다).
     const bool applyDirect = hvFog.x > 0.0;
+    // 간접광은 마지막 dispatch에 한 번만 더한다(47.5h절 HV4).
+    const bool applyIndirect = applyEmissionAndTransmittance && hvIndirect.x > 0.0;
     const uint fogMode = uint(hvFog.y);
     const float worldTMin = hit.x * localToWorldScale;
     const float worldTMax = hit.y * localToWorldScale;
@@ -629,14 +677,18 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
         }
 
         const bool scattering = any(medium.extinction > 0.0);
-        if (applyDirect && scattering) {
+        if ((applyDirect || applyIndirect) && scattering) {
             float3 sampleRadiance = float3(0.0, 0.0, 0.0);
             if (any(medium.albedo > 0.0)) {
                 const float3 translated = worldDirection * (t * localToWorldScale);
                 float3 incoming = float3(0.0, 0.0, 0.0);
+                if (applyIndirect) {
+                    incoming = HeterogeneousVolumeIndirect(translated, localPosition);
+                }
+
                 if (cacheMode == HETEROGENEOUS_VOLUME_CACHE_INSCATTERING) {
                     // UE DIM_USE_INSCATTERING_VOLUME(RayMarchingUtils.ush:476–483)이다.
-                    incoming = HeterogeneousVolumeSampleCache(localPosition) / preExposure;
+                    incoming += HeterogeneousVolumeSampleCache(localPosition) / preExposure;
                 } else {
                     [loop] for (uint item = 0u; item < lightCount; ++item) {
                         const uint lightIndex = heterogeneousVolumeLights[lightOffset + item];
@@ -653,7 +705,7 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
 
             // 안개(UE :505–556)다: 표본 산란에 안개 투과율을 곱하고, 안개 색 증분 × (T ÷ T₀)를 모은다. T₀ = 0이면 T도
             // 0이라 몫은 0이다(UE는 0 ÷ 0 — 나눔을 지킨다).
-            if (fogMode != HETEROGENEOUS_VOLUME_FOG_OFF) {
+            if (applyDirect && fogMode != HETEROGENEOUS_VOLUME_FOG_OFF) {
                 const float worldT = t * localToWorldScale;
                 float4 fog = float4(0.0, 0.0, 0.0, 1.0);
                 if (fogMode == HETEROGENEOUS_VOLUME_FOG_REFERENCE) {
@@ -770,6 +822,12 @@ void HeterogeneousVolumeLightingCacheCompute(uint3 dispatchThread : SV_DispatchT
     const float3 localPosition = uvw * hvBoundsExtent.xyz * 2.0 + boundsMin;
     const float3 translated = mul(float4(localPosition, 1.0), hvLocalToTranslated).xyz;
     HeterogeneousVolumeBeginInputs(float4(0.0, 0.0, 0.0, 1.0), translated);
+    if (hvCacheVoxelMin.w == HETEROGENEOUS_VOLUME_CACHE_AMBIENT_OCCLUSION) {
+        const float open = HeterogeneousVolumeOpenShare(translated);
+        HeterogeneousVolumeLightingCacheOutput[voxel] = float4(open, open, open, 1.0);
+        return;
+    }
+
     float3 samplePosition = localPosition;
     if (hvView.w != 0u) {
         // 오프라인 렌더는 voxel 선형 번호(x·(해상도 y·z) + y·z + z)의 난수 하나로 표본 위치를 고른다(UE :478–485).
@@ -782,6 +840,14 @@ void HeterogeneousVolumeLightingCacheCompute(uint3 dispatchThread : SV_DispatchT
     const bool transmittanceMode = hvCacheVoxelMin.w == HETEROGENEOUS_VOLUME_CACHE_TRANSMITTANCE;
     if (all(medium.extinction < HeterogeneousVolumeTransmittanceEpsilon)) {
         HeterogeneousVolumeLightingCacheOutput[voxel] = transmittanceMode ? float4(1.0, 1.0, 1.0, 1.0) : float4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    if (hvLights.y == 0u) {
+        // 광원 대신 간접광이다(47.5h절 HV4 — 광원의 pass 뒤에 한 번).
+        const float3 indirect = HeterogeneousVolumeIndirect(translated, localPosition) * preExposure;
+        HeterogeneousVolumeLightingCacheOutput[voxel] =
+            float4(HeterogeneousVolumeLightingCacheOutput[voxel].rgb + indirect, 1.0);
         return;
     }
 

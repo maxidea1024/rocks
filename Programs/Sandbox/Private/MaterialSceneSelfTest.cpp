@@ -29,6 +29,7 @@
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
+#include "MaterialSceneRadiaSmoke.h"
 #include "MaterialSceneRadiaWorldProbes.h"
 #include "MaterialSceneRadiaLighting.h"
 #include "MaterialSceneRibbons.h"
@@ -13708,6 +13709,9 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     translucentBox.desc.flags = render::RenderInstanceVisible |
                                 render::RenderInstanceNoDistanceField |
                                 render::RenderInstanceNoDynamicIndirect;
+    const render::RenderHeterogeneousVolumeAdd smoke{
+        render::RenderHeterogeneousVolumeId{SlotHandle{0, 1}},
+        RadiaSmokeVolume(MaterialIdOf(TestMaterial::VolumeConstant))};
     const render::RenderLightAdd lightAdds[] = {
         {render::RenderLightId{SlotHandle{0, 1}}, radia_test::RadiaSceneSun()}};
     auto skyCube = handles.Reserve(render::RenderResourceKind::Texture);
@@ -13772,6 +13776,17 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
             } else {
                 packet.changes.removes =
                     Span<const render::RenderInstanceId>(&translucentBox.id, 1);
+            }
+        }
+
+        const bool hasSmoke = RadiaTranslucencyHasSmoke(step.translucency);
+        if (hasSmoke != RadiaTranslucencyHasSmoke(last.translucency)) {
+            if (hasSmoke) {
+                packet.changes.heterogeneousVolumeAdds =
+                    Span<const render::RenderHeterogeneousVolumeAdd>(&smoke, 1);
+            } else {
+                packet.changes.heterogeneousVolumeRemoves =
+                    Span<const render::RenderHeterogeneousVolumeId>(&smoke.id, 1);
             }
         }
 

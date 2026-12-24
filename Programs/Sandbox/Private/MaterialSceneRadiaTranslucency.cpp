@@ -8,6 +8,9 @@
 #include <Renderer/VolumetricFog.h>
 #include <stdio.h>
 
+#include "MaterialSceneRadiaSmoke.h"
+#include "MaterialSceneRadiaVolumeImage.h"
+
 using namespace rocks;
 
 namespace sandbox {
@@ -15,12 +18,13 @@ namespace sandbox {
 namespace {
 
 using radia_test::LargestRelativeError;
-using radia_test::PixelAlpha;
 using radia_test::PixelColor;
 using radia_test::RadiaCameraRays;
 using radia_test::RadiaFaceSum;
 using radia_test::RadiaSphereLight;
 using radia_test::RadiaSurfaceHit;
+using radia_test::RadiaVolumeImage;
+using radia_test::RadiaVolumeLight;
 
 // M_TranslucentContactOff다: Additive, 확산색 0.6, 불투명도 0.5, 금속이 아니고 거칠기 0.5다.
 constexpr double BoxDiffuse = 0.6;
@@ -58,78 +62,6 @@ double LuminanceOf(const Vec3d& color) noexcept {
     return color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722;
 }
 
-struct VolumeLight {
-    Vec3d average = Vec3d::Zero();
-    Vec3d moment = Vec3d::Zero();
-    // 값이 있는 칸의 비율이다.
-    double valid = 0.0;
-};
-
-// 되읽은 볼륨이다. 셰이더의 SampleRadiaTranslucency와 같은 자리를 읽는다.
-class VolumeImage {
-public:
-    VolumeImage(const Array<uint8>& texels, const render::RadiaTranslucencyLayout& layout) noexcept
-        : texels_(texels), layout_(layout) {
-    }
-
-    bool IsComplete() const noexcept {
-        const IntVec2 size = layout_.TextureSize();
-        return !layout_.IsEmpty() &&
-               texels_.Size() == static_cast<usize>(size.x) * static_cast<usize>(size.y) * 8;
-    }
-
-    VolumeLight Cell(const IntVec3& cell) const noexcept {
-        const usize width = static_cast<usize>(layout_.TextureSize().x);
-        const usize row = static_cast<usize>(cell.y);
-        const usize column = static_cast<usize>(cell.z * layout_.cells.x + cell.x);
-        const usize first = row * width + column;
-        const usize second = first + static_cast<usize>(layout_.cells.y) * width;
-        return VolumeLight{PixelColor(texels_, first), PixelColor(texels_, second),
-                           PixelAlpha(texels_, first)};
-    }
-
-    // at은 칸 좌표다. 칸의 가운데가 0.5다.
-    VolumeLight Sample(const Vec3d& at) const noexcept {
-        int32 lower[3];
-        double between[3];
-        for (uint32 axis = 0; axis < 3; ++axis) {
-            const double last = static_cast<double>(CellsAlong(axis) - 1);
-            const double position = math::Clamp(at[axis] - 0.5, 0.0, last);
-            lower[axis] = static_cast<int32>(position);
-            between[axis] = position - lower[axis];
-        }
-
-        VolumeLight sum;
-        for (uint32 corner = 0; corner < 8; ++corner) {
-            int32 cell[3];
-            double weight = 1.0;
-            for (uint32 axis = 0; axis < 3; ++axis) {
-                const bool upper = ((corner >> axis) & 1u) != 0;
-                cell[axis] = math::Min(lower[axis] + (upper ? 1 : 0), CellsAlong(axis) - 1);
-                weight *= upper ? between[axis] : 1.0 - between[axis];
-            }
-
-            const VolumeLight light = Cell(IntVec3{cell[0], cell[1], cell[2]});
-            sum.average = sum.average + light.average * weight;
-            sum.moment = sum.moment + light.moment * weight;
-            sum.valid += light.valid * weight;
-        }
-
-        const double scale = sum.valid > 0.0 ? 1.0 / sum.valid : 0.0;
-        sum.average = sum.average * scale;
-        sum.moment = sum.moment * scale;
-        return sum;
-    }
-
-private:
-    int32 CellsAlong(uint32 axis) const noexcept {
-        return axis == 0 ? layout_.cells.x : axis == 1 ? layout_.cells.y : layout_.cells.z;
-    }
-
-    const Array<uint8>& texels_;
-    render::RadiaTranslucencyLayout layout_;
-};
-
 Vec3d ForwardOf(const render::ViewDesc& view) noexcept {
     return view.cameraRotation.ToQuaternion().RotateVector(Vec3d(1.0, 0.0, 0.0));
 }
@@ -143,7 +75,7 @@ uint32 RowsOf(const render::ViewDesc& view) noexcept {
 }
 
 // 앞에 보이는 칸의 밝기와 밝기 × 방향을, 칸 가운데에서 사방으로 추적한 CPU 답과 견준다.
-void CheckCells(const render::ViewDesc& view, const VolumeImage& volume,
+void CheckCells(const render::ViewDesc& view, const RadiaVolumeImage& volume,
                 const render::RadiaTranslucencyLayout& layout,
                 const radia_test::RadiaSceneLight& light, RadiaTranslucencyCheckFn check) noexcept {
     const RadiaCameraRays rays(view, view.renderSize);
@@ -175,7 +107,7 @@ void CheckCells(const render::ViewDesc& view, const VolumeImage& volume,
                     continue;
                 }
 
-                const VolumeLight value = volume.Cell(IntVec3{column, row, slice});
+                const RadiaVolumeLight value = volume.Cell(IntVec3{column, row, slice});
                 const uint32 seed = static_cast<uint32>((slice * 64 + row) * 64 + column) + 1u;
                 const RadiaSphereLight expected = radia_test::SphereLight(position, seed, light);
                 empty += value.valid > 0.0 ? 0u : 1u;
@@ -283,11 +215,10 @@ void CheckBox(const render::ViewDesc& view, const RadiaTranslucencyImages& image
 
 // 안개가 더한 빛을, 되읽은 볼륨을 화소의 광선을 따라 적분한 값과 견준다.
 void CheckFog(const render::ViewDesc& view, const RadiaTranslucencyImages& images,
-              const VolumeImage& volume, RadiaTranslucencyCheckFn check) noexcept {
+              const RadiaVolumeImage& volume, RadiaTranslucencyCheckFn check) noexcept {
     const RadiaCameraRays rays(view, view.renderSize);
     const Vec3d forward = ForwardOf(view);
     const double extinction = render::VolumetricFogExtinction(RadiaTranslucencyFog(), 0.0);
-    const double pixels = images.layout.pixelSize;
     RadiaFaceSum sum;
     uint32 wrong = 0;
     for (uint32 row = FogPixelStep / 2; row < RowsOf(view); row += FogPixelStep) {
@@ -303,10 +234,7 @@ void CheckFog(const render::ViewDesc& view, const RadiaTranslucencyImages& image
             Vec3d expected = Vec3d::Zero();
             for (uint32 index = 0; index < FogSteps; ++index) {
                 const double distance = (index + 0.5) * step;
-                const float slice =
-                    render::RadiaTranslucencySliceOfDepth(static_cast<float>(distance * cosine));
-                const VolumeLight light = volume.Sample(Vec3d(
-                    (column + 0.5) / pixels, (row + 0.5) / pixels, static_cast<double>(slice)));
+                const RadiaVolumeLight light = volume.OnRay(column, row, distance * cosine);
                 const double lean =
                     3.0 * static_cast<double>(FogForward) * Dot(light.moment, direction);
                 const Vec3d scattered =
@@ -346,9 +274,19 @@ bool RadiaTranslucencyHasFog(RadiaTranslucencyCase kind) noexcept {
     return kind == RadiaTranslucencyCase::FogOff || kind == RadiaTranslucencyCase::FogOn;
 }
 
+bool RadiaTranslucencyHasSmoke(RadiaTranslucencyCase kind) noexcept {
+    return kind == RadiaTranslucencyCase::SmokeOff || RadiaTranslucencyLightsSmoke(kind);
+}
+
+bool RadiaTranslucencyLightsSmoke(RadiaTranslucencyCase kind) noexcept {
+    return kind == RadiaTranslucencyCase::SmokeCache ||
+           kind == RadiaTranslucencyCase::SmokeSamples ||
+           kind == RadiaTranslucencyCase::SmokeOccluded;
+}
+
 bool RadiaTranslucencyHasVolume(RadiaTranslucencyCase kind) noexcept {
     return kind == RadiaTranslucencyCase::BoxOn || kind == RadiaTranslucencyCase::BoxReflection ||
-           kind == RadiaTranslucencyCase::FogOn;
+           kind == RadiaTranslucencyCase::FogOn || RadiaTranslucencyLightsSmoke(kind);
 }
 
 void SetRadiaTranslucencySettings(RadiaTranslucencyCase kind,
@@ -357,8 +295,8 @@ void SetRadiaTranslucencySettings(RadiaTranslucencyCase kind,
     settings.reflections = kind == RadiaTranslucencyCase::BoxReflection;
     settings.gridPixelSize = 16;
     settings.endDistance = VolumeEndDistance;
-    // 이웃과 섞으면 칸의 답이 흐려진다. 안개는 섞은 볼륨을 읽는다.
-    settings.spatialFilter = RadiaTranslucencyHasFog(kind);
+    // 이웃과 섞으면 칸의 답이 흐려진다. 안개와 이종 볼륨은 섞은 볼륨을 읽는다.
+    settings.spatialFilter = RadiaTranslucencyHasFog(kind) || RadiaTranslucencyHasSmoke(kind);
     // 방 안에서도 광선이 world probe에 닿게 칸(25 cm)을 작게 한다.
     settings.probeClipmapExtent = 500.0f;
     settings.probeGridResolution = 40;
@@ -384,7 +322,7 @@ void CheckRadiaTranslucency(RadiaTranslucencyCase kind, const render::ViewDesc& 
         return;
     }
 
-    const VolumeImage volume(images.volume, images.layout);
+    const RadiaVolumeImage volume(images.volume, images.layout);
     const bool complete = volume.IsComplete() && images.previous.Size() == images.color.Size();
     check(complete, "scene RG the volume and the image before it are there");
     if (!complete) {
@@ -393,6 +331,15 @@ void CheckRadiaTranslucency(RadiaTranslucencyCase kind, const render::ViewDesc& 
 
     if (kind == RadiaTranslucencyCase::FogOn) {
         CheckFog(view, images, volume, check);
+        return;
+    }
+
+    if (RadiaTranslucencyLightsSmoke(kind)) {
+        // 이종 볼륨은 Deferred view만 그린다(47절).
+        if (view.renderPath == render::RenderPath::Deferred) {
+            CheckRadiaSmoke(kind, view, images, volume, check);
+        }
+
         return;
     }
 

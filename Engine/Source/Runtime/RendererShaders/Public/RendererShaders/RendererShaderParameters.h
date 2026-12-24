@@ -1056,6 +1056,9 @@ struct alignas(16) MeshPassParameters {
     // 1은 광원 투과율, 정수 Load 삼선형)다. 단일 산란 CS만 묶는다(캐시를 쓰지 않으면 셰이더가 읽지
     // 않는 1×1×1).
     GraphTextureParameter<shader::ShaderTexture3D<>> heterogeneousVolumeLightingCache;
+    // 이종 볼륨이 스스로 가리는 간접광의 비율(Renderer 47.5h절 HV4 — RGBA16Float 3D의 r, 정수 Load
+    // 삼선형)이다. 단일 산란·조명 캐시 CS만 묶는다(가림이 없으면 읽지 않는 1×1×1).
+    GraphTextureParameter<shader::ShaderTexture3D<>> heterogeneousVolumeAmbientOcclusion;
     // 이종 볼륨 Beer 그림자 맵 배열(Renderer 47.5e절 HV6a — RGBA16Float 또는 RGBA32Float, 층마다 맵
     // 하나, 짝 샘플러 bilinear clamp)이다. 반투명 pass와 이종 볼륨 단일 산란·캐시 CS(자기 그림자 —
     // 47.5e절 HV6b)가 묶어 읽는다(광원 칸 10.y ≥ 0인 광원 — 맵이 없는 view는 1×1×1 0).
@@ -3590,6 +3593,10 @@ struct alignas(16) HeterogeneousVolumeConstants {
     shader::ShaderUint4 hvGridControl;
     shader::ShaderFloat4 hvGridVolumeMin;
     shader::ShaderFloat4 hvGridVolumeMax;
+    // 간접광(47.5h절 HV4): (배율 — 0이면 이 dispatch는 간접광을 더하지 않는다, 가림 볼륨을 읽는가
+    // 0/1, 가림 광선 수 x, y)와 (가림 볼륨 해상도 xyz, 가림 광선의 길이 cm)다(float).
+    shader::ShaderFloat4 hvIndirect;
+    shader::ShaderFloat4 hvAmbientOcclusion;
 };
 
 } // namespace rocks::render

@@ -14062,6 +14062,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.volumetricFogIntegrated = volumetricFogIntegrated;
             volumeInputs.shadows = heterogeneousVolumeShadows;
             volumeInputs.voxelGrid = &heterogeneousVolumeGrid;
+            volumeInputs.indirectPresent = !viewRadiaTranslucency.volume.IsNull();
+            volumeInputs.indirectVolume = volumeInputs.indirectPresent
+                                              ? viewRadiaTranslucency.volume
+                                              : viewTranslucencyVolume;
+            volumeInputs.indirectGrid = viewRadiaTranslucency.grid;
             if (HeterogeneousVolumeVelocityStorage(device, view)) {
                 volumeInputs.velocity = output.velocity;
             }

@@ -8,6 +8,7 @@
 #include "MaterialSceneRadiaOcclusion.h"
 #include "MaterialSceneRadiaReflection.h"
 #include "MaterialSceneRadiaRough.h"
+#include "MaterialSceneRadiaSmoke.h"
 
 using namespace rocks;
 
@@ -65,6 +66,18 @@ constexpr GatherPhase GatherPhases[] = {
     {GatherWarmupFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::FogOn}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::SmokeOff}},
+    {GatherWarmupFrames,
+     {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::SmokeCache}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::SmokeSamples}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::SmokeOccluded}},
     // 바닥의 카드를 다시 담고 빛이 다시 튕기기를 기다린다.
     {GatherWarmupFrames,
      {RadiaGatherCheck::MirrorFloor, true, false, false, true, true, false, 1, true}},
@@ -404,6 +417,7 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     settings.radia.occlusion.enabled = step.occlusion;
     settings.radia.reflection.downsample = math::Max(step.reflection, 1u);
     SetRadiaTranslucencySettings(step.translucency, settings.radia.translucency);
+    settings.heterogeneousVolume = RadiaSmokeSettings(step.translucency);
     return settings;
 }
 
@@ -449,7 +463,11 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
                                RadiaTranslucencyImages{images.color, state.translucent,
                                                        images.volume, images.volumeLayout},
                                LightOf(step), check);
-        check(CopyImage(images.color, state.translucent), "scene RG keeps the image before");
+        // 이종 볼륨의 세 경우는 모두 SmokeOff와 견준다.
+        if (!RadiaTranslucencyLightsSmoke(step.translucency)) {
+            check(CopyImage(images.color, state.translucent), "scene RG keeps the image before");
+        }
+
         return;
     }
 
