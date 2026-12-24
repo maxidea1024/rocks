@@ -375,7 +375,8 @@ private:
                         AssetId to) const noexcept {
         for (const PackageDependencyEntry& dependency : entry.dependencies) {
             if (dependency.asset == to &&
-                CookDependencyFollowed(classifier, request_.profile, entry, dependency, true)) {
+                CookDependencyFollowed(classifier, request_.profile, entry, dependency, true) !=
+                    CookDependencyReach::None) {
                 return true;
             }
         }
@@ -1079,7 +1080,8 @@ private:
         for (const PackageDependencyEntry& dependency : entry.dependencies) {
             // 참조 방향은 따라가지 않는 Soft도 본다(실행 중에 로드하지 못한다 — 4.8절 5). Skip한
             // 간선은 쿠킹 결과가 쓰지 않으므로 보지 않는다.
-            if (CookDependencyFollowed(classifier, request_.profile, entry, dependency, true) &&
+            if (CookDependencyFollowed(classifier, request_.profile, entry, dependency, true) !=
+                    CookDependencyReach::None &&
                 !CheckReference(entry, dependency.asset)) {
                 continue;
             }
@@ -1098,6 +1100,7 @@ private:
     void ProcessTarget(const AssetIndexEntry& entry) noexcept {
         const AssetId id = entry.id;
         if (primary_.Contains(id)) {
+            const CookProcessor* classifier = Classifier(entry);
             for (const PackageTag& tag : entry.tags) {
                 if (!IsCookBundleTag(tag)) {
                     continue;
