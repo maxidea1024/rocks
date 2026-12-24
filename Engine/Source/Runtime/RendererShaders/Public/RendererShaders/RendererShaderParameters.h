@@ -766,6 +766,10 @@ inline constexpr uint32 ViewFlagDeferred = 1u << 7;
 // View 상수 viewFlags bit: 이 view가 거울 view다(UE CullingSign −1, HLSL VIEW_FLAG_MIRRORED). 양면
 // 머티리얼의 facing 부호를 뒤집는다.
 inline constexpr uint32 ViewFlagMirrored = 1u << 8;
+// View 상수 viewFlags bit: 장면에 구운 조명이 있다(HLSL VIEW_FLAG_BAKED_LIGHTING —
+// Renderer 30.6.8절 RS7e3). GBuffer C 알파가 AO 대신 간접 조도이고, 반사 capture를 그 조도와
+// 섞는다.
+inline constexpr uint32 ViewFlagBakedLighting = 1u << 9;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
@@ -1806,6 +1810,20 @@ struct alignas(16) AmbientCubemapCompositeConstants {
     shader::ShaderFloat4 tintMulScale;
 };
 
+// 구운 조명에 화면 AO를 곱하는 PS의 자원이다(Renderer 30.6.8절 RS7e3 — 엔진 타입
+// StaticAmbientOcclusionPixel). 둘 다 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "StaticAmbientOcclusion")
+struct alignas(16) StaticAmbientOcclusionParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
+};
+
+// 그 PS의 상수다. fraction.x = 후처리 설정 ambientOcclusionStaticFraction([0, 1])이다.
+ROCKS_SHADER_PARAMETERS(Name = "StaticAmbientOcclusionRoot", RootConstants)
+struct alignas(16) StaticAmbientOcclusionConstants {
+    shader::ShaderFloat4 fraction;
+};
+
 // 다층 표면 화소 데이터 해독 PS의 자원이다(LayeredSurface 8.7절 — 엔진 타입
 // LayeredGBufferResolvePixel). 단어 배열(R32Uint, 장 배치는 Shared/LayeredSurfaceLayout.h)과 최상층
 // 데이터(R32Uint)를 Load로 읽는다.
@@ -2236,6 +2254,10 @@ struct alignas(16) SkyLightParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudShadowSamplingData;
     // 구름 sky AO 맵(capture CS만 묶는다 — 44.5e절 VC5b, 대기 광원 0의 다중 산란 항에 곱한다)이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSkyAoMap;
+    // 반사 capture slot마다의 평균 밝기(float bit — ReflectionCaptureBrightnessCompute만 묶는다,
+    // 30.6.8절 RS7e3)다.
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        reflectionBrightnessTarget;
 };
 
 // 실시간 sky light capture 구름 합성 PS의 자원이다(Renderer 44.5f절 VC6d1 — 엔진 타입

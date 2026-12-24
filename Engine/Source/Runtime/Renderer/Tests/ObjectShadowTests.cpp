@@ -614,6 +614,24 @@ TEST(ObjectShadow_StationaryObjectsArePerView) {
     CHECK(bench.CascadeCasters(0) == 0 && bench.CascadeCasters(1) > 0);
 }
 
+// 라이트맵 인스턴스가 있는 장면의 view만 구운 조명 표지와 capture 평균 행을 갖는다(30.6.8절 RS7e3).
+TEST(ObjectShadow_BakedLightingFlagFollowsLightmaps) {
+    for (const bool isLightmapped : {false, true}) {
+        ShadowBench bench;
+        REQUIRE(bench.surface.ready);
+        bench.hasDeferredView = true;
+        bench.isLightmapped = isLightmapped;
+        REQUIRE(bench.Start({0, 0, 0}));
+        REQUIRE(bench.renderer.Views().Size() == 2);
+        for (const render::RenderViewResult& result : bench.renderer.Views()) {
+            CHECK(((result.constants.viewFlags & render::ViewFlagBakedLighting) != 0) ==
+                  isLightmapped);
+            // capture가 없으면 평균 행도 없다.
+            CHECK(result.lightGrid.reflectionBrightnessRows == 0);
+        }
+    }
+}
+
 // 구운 mask를 읽는 local 광원은 구운 물체를 다른 타일에 그린다. mask 없이 받는 물체가 없으면 그
 // 타일을 만들지 않는다.
 TEST(ObjectShadow_LocalSplitsBakedCasters) {

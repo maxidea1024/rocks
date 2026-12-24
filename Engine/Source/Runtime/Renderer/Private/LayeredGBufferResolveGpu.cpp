@@ -21,6 +21,8 @@ TraceScopeName LayeredGBufferResolvePassName("Renderer.LayeredGBufferResolve");
 
 // pass 람다가 값으로 잡는 기록이다.
 struct LayeredGBufferResolveRecord {
+    SharedConstantBindings bindings;
+    SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
     const LayeredGBufferResolveParameters* parameters = nullptr;
     graphics::Viewport viewport;
@@ -32,6 +34,7 @@ struct LayeredGBufferResolveRecord {
 } // namespace
 
 Result<void> OpenLayeredGBufferResolve(Allocator& allocator, ShaderSet& shaders,
+                                       const SharedConstantSlotTable& slots,
                                        bool clearCoatBottomNormal, bool irisNormal,
                                        LayeredGBufferResolveShaders& out) noexcept {
     if (auto present =
@@ -69,14 +72,17 @@ Result<void> OpenLayeredGBufferResolve(Allocator& allocator, ShaderSet& shaders,
         const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(vertex.Value()),
                                                        shaders.BindingLayout(pixel.Value())};
         const char* reason = nullptr;
-        auto resourceMap = ShaderResourceMap::Build(
-            allocator, shader::ShaderParameterLayoutOf<LayeredGBufferResolveParameters>(), stages,
-            graphics::PipelineBindingNames{}, &reason);
-        if (!resourceMap) {
-            Log::Error(LogRenderer,
-                       "Renderer layered surface resolve resource map failed: {Reason}",
+        auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
+        auto resourceMap =
+            slotMap
+                ? ShaderResourceMap::Build(
+                      allocator, shader::ShaderParameterLayoutOf<LayeredGBufferResolveParameters>(),
+                      stages, graphics::PipelineBindingNames{}, &reason)
+                : Result<ShaderResourceMap>::Failure(slotMap.Error());
+        if (!slotMap || !resourceMap) {
+            Log::Error(LogRenderer, "Renderer layered surface resolve binding map failed: {Reason}",
                        reason != nullptr ? reason : "no reason");
-            return Result<void>::Failure(resourceMap.Error());
+            return Result<void>::Failure(!slotMap ? slotMap.Error() : resourceMap.Error());
         }
 
         auto map = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
@@ -85,6 +91,7 @@ Result<void> OpenLayeredGBufferResolve(Allocator& allocator, ShaderSet& shaders,
         }
 
         opened.pixelEntries[customData] = pixel.Value();
+        opened.slotMaps[customData] = slotMap.Value();
         opened.resourceMaps[customData] = Move(map.Value());
     }
 
@@ -96,8 +103,9 @@ Result<void> AddLayeredGBufferResolvePass(RenderGraph& graph, PipelineCache& cac
                                           ShaderSet& shaders,
                                           const LayeredGBufferResolveShaders& opened,
                                           const LayeredGBufferResolveInputs& inputs) noexcept {
-    if (!opened.IsOpen() || inputs.surface.IsNull() || inputs.topLayer.IsNull() ||
-        inputs.gbufferA.IsNull() || inputs.gbufferB.IsNull() || inputs.gbufferC.IsNull()) {
+    if (!opened.IsOpen() || inputs.bindings == nullptr || inputs.surface.IsNull() ||
+        inputs.topLayer.IsNull() || inputs.gbufferA.IsNull() || inputs.gbufferB.IsNull() ||
+        inputs.gbufferC.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -146,6 +154,8 @@ Result<void> AddLayeredGBufferResolvePass(RenderGraph& graph, PipelineCache& cac
     accesses.Texture(inputs.surface, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.topLayer, graphics::ResourceAccess::SrvGraphics);
     const LayeredGBufferResolveRecord record{
+        *inputs.bindings,
+        opened.slotMaps[variant],
         opened.resourceMaps[variant].Get(),
         parameters,
         graphics::Viewport{static_cast<float>(inputs.viewRectMin.x),
@@ -164,10 +174,11 @@ Result<void> AddLayeredGBufferResolvePass(RenderGraph& graph, PipelineCache& cac
             commands.SetPipeline(record.pipeline);
             commands.SetViewport(record.viewport);
             commands.SetScissor(record.scissor);
-            if (!pass.SetParameters(*record.resourceMap, record.parameters)) {
+            if (!record.bindings.Apply(commands, record.slotMap) ||
+                !pass.SetParameters(*record.resourceMap, record.parameters)) {
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                     Log::Error(LogRenderer, "Renderer layered surface resolve could not bind its "
-                                            "resources; the view has no surface data");
+                                            "constants or resources; the view has no surface data");
                 }
 
                 return;

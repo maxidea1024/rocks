@@ -60,10 +60,11 @@ ROCKS_RENDERER_API uint32 SkyLightCubeMipCount(uint32 size) noexcept;
 // 열린 sky light capture 셰이더다(CS 넷 — capture·축소·필터·SH 순).
 struct SkyLightShaders {
     // sky light CS 넷 + 반사 capture CS 둘(30.3절 RS7b2 — face 옮기기·배열 복사) + 지정 cube 복사
-    // CS(30.3절 RS7b5b)다.
-    static constexpr uint32 Count = 7;
-    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
-                             NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
+    // CS(30.3절 RS7b5b) + 반사 capture 평균 밝기 CS(30.6.8절 RS7e3)다.
+    static constexpr uint32 Count = 8;
+    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
+                             NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
+                             NoShaderSetEntry, NoShaderSetEntry};
     SharedConstantSlotMap slotMaps[Count];
     UniquePtr<ShaderResourceMap> resources[Count];
     // 실시간 capture 구름 합성 PS(44.5f절 VC6d1 — FullscreenTriangleVertex와 짝)다.
@@ -276,15 +277,26 @@ AddReflectionCaptureFilterPasses(RenderGraph& graph, PipelineCache& cache, Shade
                                  const SharedConstantBindings& bindings, GraphTexture scratch,
                                  uint32 size, GraphTexture cubeArray, uint32 slot) noexcept;
 
+// 축소가 끝난 capture cube(1×1 mip까지 채운 것)의 평균 밝기를 재어 brightness의 slot 자리에
+// 쓴다(30.6.8절 RS7e3 — UE ComputeAverageBrightness: 여섯 면의 평균 × 0.3333의 합). UE처럼 알파를
+// 곱하기 전의 색으로 재야 하므로, 하늘을 뺀 capture는 하늘을 빼지 않고 옮긴 cube를 넘긴다.
+// brightness는 CreateReflectionBrightnessBuffer(ReflectionBrightnessGpu.h)로 만든다. 공유 상수를
+// 읽지 않는다. 실패는 필터 단계와 같다.
+ROCKS_RENDERER_API Result<void>
+AddReflectionCaptureBrightnessPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                   const SkyLightShaders& opened,
+                                   const SharedConstantBindings& bindings, GraphTexture cube,
+                                   uint32 size, GraphBuffer brightness, uint32 slot) noexcept;
+
 // 지정 cube 반사 capture(30.3절 RS7b5c)다. 원본(ImportSkyLightSpecifiedCubemap으로 들인 cube)을
 // Z축으로 angleDegrees(도) 돌려 capture cube mip 0에 복사하고(AddSkyCubemapCopyPass — 아래 반구
 // 없음, UE capture 복사는 bIsSkyLight 거짓), bilinear 축소 뒤 trilinear 필터 결과를 cubeArray의
-// slot 층에 쓴다(face 찍기 경로와 같은 뒤 단계). 복사·축소·필터는 공유 상수를 읽지 않는다. 실패는
-// AddSkyCubemapCopyPass·필터 단계와 같다.
+// slot 층에 쓰고 평균 밝기를 brightness에 남긴다(face 찍기 경로와 같은 뒤 단계). 복사·축소·필터는
+// 공유 상수를 읽지 않는다. 실패는 AddSkyCubemapCopyPass·필터 단계와 같다.
 ROCKS_RENDERER_API Result<void> AddReflectionCaptureCubemapPasses(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, const SkyLightShaders& opened,
     const SharedConstantBindings& bindings, GraphTexture cubemap, float angleDegrees, uint32 size,
-    GraphTexture cubeArray, uint32 slot) noexcept;
+    GraphTexture cubeArray, GraphBuffer brightness, uint32 slot) noexcept;
 
 // cubeArray의 slot 층(모든 mip)을 검고 투명하게(0) 쓴다 — 셰이딩이 읽는 slot을 채우지 못했을 때
 // 기여하지 않게(α 0, 30.3절 RS7b5c). 1×1 검은 cube를 필터 단계로 쓴다. 실패는 필터 단계와 같다.

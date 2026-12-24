@@ -584,6 +584,12 @@ struct PostProcessSettings {
                    DisplayName = "Intensity")
     float ambientOcclusionIntensity = 0.5f;
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideAmbientOcclusionStaticFraction = false;
+    ROCKS_PROPERTY(Edit, Category = "Rendering Features|Ambient Occlusion",
+                   EnableIf = "overrideAmbientOcclusionStaticFraction", Advanced, Min = 0, Max = 1,
+                   DisplayName = "Static Fraction")
+    float ambientOcclusionStaticFraction = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overrideAmbientOcclusionRadius = false;
     ROCKS_PROPERTY(Edit, Category = "Rendering Features|Ambient Occlusion",
                    EnableIf = "overrideAmbientOcclusionRadius", Min = 0.1, SliderMax = 500,

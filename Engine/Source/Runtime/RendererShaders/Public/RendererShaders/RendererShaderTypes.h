@@ -575,6 +575,10 @@ ROCKS_SHADER_TYPE_NAME(DebugPrintTextPixelType, "DebugPrintTextPixel");
 // 파라미터 View·AmbientCubemapComposite·root 상수 AmbientCubemapCompositeRoot, 퍼뮤테이션은
 // Deferred 조명과 같은 CLEAR_COAT_BOTTOM_NORMAL·IRIS_NORMAL).
 ROCKS_SHADER_TYPE_NAME(AmbientCubemapCompositePixelType, "AmbientCubemapCompositePixel");
+// 구운 조명에 화면 AO를 곱하는 PS다(Renderer 30.6.8절 RS7e3, 원문
+// /Engine/Private/Deferred/StaticAmbientOcclusion.rsf — Deferred만, FullscreenTriangleVertex와 짝,
+// 파라미터 StaticAmbientOcclusion·root 상수 StaticAmbientOcclusionRoot, 퍼뮤테이션 없음).
+ROCKS_SHADER_TYPE_NAME(StaticAmbientOcclusionPixelType, "StaticAmbientOcclusionPixel");
 // 반투명 조명 볼륨 voxel 표지 머티리얼 타입 VS·PS다(Renderer 52.11절 TLV5b2, 원문
 // /Engine/Private/Lighting/TranslucencyVolumeMark.rsf — UE
 // FLumenTranslucencyRadianceCacheMarkVS·PS의 볼륨 갈래): 투명 블렌드 Surface 머티리얼, Deferred
@@ -1000,6 +1004,10 @@ ROCKS_SHADER_TYPE_NAME(SkyIrradianceComputeType, "SkyIrradianceCompute");
 // 복사한다 (cubeTarget).
 ROCKS_SHADER_TYPE_NAME(ReflectionCaptureFaceComputeType, "ReflectionCaptureFaceCompute");
 ROCKS_SHADER_TYPE_NAME(ReflectionCaptureCopyComputeType, "ReflectionCaptureCopyCompute");
+// capture cube의 평균 밝기 CS(30.6.8절 RS7e3 — 같은 원문)다. slot의 자리에 쓴다
+// (reflectionBrightnessTarget).
+ROCKS_SHADER_TYPE_NAME(ReflectionCaptureBrightnessComputeType,
+                       "ReflectionCaptureBrightnessCompute");
 // 지정 cube 복사 CS(30.3절 RS7b5b — 같은 원문): 원본 cube를 Z축으로 돌려 capture cube mip 0에
 // 쓴다(captureTarget).
 ROCKS_SHADER_TYPE_NAME(SkyCubemapCopyComputeType, "SkyCubemapCopyCompute");

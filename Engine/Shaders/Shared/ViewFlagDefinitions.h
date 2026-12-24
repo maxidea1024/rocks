@@ -8,3 +8,6 @@
 #define VIEW_FLAG_DEFERRED 128
 // 이 view가 거울 view다(C++ ViewFlagMirrored — UE View.CullingSign −1).
 #define VIEW_FLAG_MIRRORED 256
+// 장면에 구운 조명을 쓰는 물체가 있다(C++ ViewFlagBakedLighting — 30.6.8절 RS7e3). GBuffer C 알파가 AO 대신 간접
+// 조도를 담고, 반사 capture를 그 조도와 섞는다.
+#define VIEW_FLAG_BAKED_LIGHTING 512

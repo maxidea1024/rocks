@@ -13,6 +13,7 @@
 #include <Renderer/PostLens.h>
 #include <Renderer/PostMotionBlur.h>
 #include <Renderer/CustomDepth.h>
+#include <Renderer/ReflectionMixing.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/ViewResolution.h>
 #include <Shared/SubsurfaceProfileLayout.h>
@@ -211,6 +212,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return reason;
     }
 
+    if (const char* reason = ValidateReflectionMixingSettings(desc.reflectionMixingSettings)) {
+        return reason;
+    }
+
     // NaN도 거부한다(53.8절 FU8).
     if (!(desc.post.upscaleSoftness >= 0.0f && desc.post.upscaleSoftness <= 1.0f) ||
         !(desc.post.upscaleSharpening >= 0.0f && desc.post.upscaleSharpening <= 1.0f) ||
@@ -388,6 +393,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.cameraMotionBlur = desc.cameraMotionBlur;
     view.motionBlurSettings = desc.motionBlurSettings;
     view.customDepthSettings = desc.customDepthSettings;
+    view.reflectionMixingSettings = desc.reflectionMixingSettings;
     view.postMaterialSettings = desc.postMaterialSettings;
     view.post.motionBlur = ResolveMotionBlurSettings(desc.motionBlurSettings, desc.post.motionBlur);
     view.lensDistortion = desc.lensDistortion;

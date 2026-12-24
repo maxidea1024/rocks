@@ -120,6 +120,8 @@ struct RenderView {
     ViewMotionBlurSettings motionBlurSettings;
     // custom depth 설정(51.9.5절 PP6b — ViewDesc 값 그대로)이다.
     ViewCustomDepthSettings customDepthSettings;
+    // 반사 capture와 구운 조명 섞기(30.6.8절 RS7e3 — ViewDesc 값 그대로)다.
+    ViewReflectionMixingSettings reflectionMixingSettings;
     // 후처리 머티리얼 설정(51.9.6절 PP6c — ViewDesc 값 그대로)이다. 그릴 목록은
     // RenderViewResult::postMaterials다.
     ViewPostMaterialSettings postMaterialSettings;

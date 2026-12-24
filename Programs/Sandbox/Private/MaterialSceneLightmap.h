@@ -2,8 +2,11 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/Matrix4.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderStaticLightingDesc.h>
+#include <RenderData/ViewDesc.h>
 
 #include "MaterialSceneDecals.h"
 
@@ -18,6 +21,11 @@
 // 그 사이의 네 프레임은 아래 반구만 빛나는 sky light를 더한다(30.6.9절 RS7e2d). SkyBaked는 확산이
 // 라이트맵에 구워진 상태라 나머지 셋의 기준이다. SkyDynamic은 지금까지의 길로, SkyUnoccluded와
 // SkyOccluded는 라이트맵 표본이 확산을 더한다. 왼쪽 벽만 하늘 가림이 있다.
+//
+// Capture·SkyEmptySlots·SkyMixed 프레임은 반사를 구운 조명과 섞는다(30.6.8절 RS7e3 — 그 앞의
+// 프레임은 섞기를 끈다). 벽마다 한 가지 색 cube인 capture가 있어, 섞은 반사 ÷ 섞지 않은 반사가 곧
+// 배율(간접 조도 ÷ capture 평균 밝기)이다. Occlusion·Sun 네 프레임은 벽 앞에 선반을 놓고 화면 AO를
+// 켜서 ambientOcclusionStaticFraction 0과 1을 견준다.
 namespace sandbox {
 
 enum class LightmapSceneFrame : rocks::uint8 {
@@ -27,6 +35,23 @@ enum class LightmapSceneFrame : rocks::uint8 {
     SkyDynamic,
     SkyUnoccluded,
     SkyOccluded,
+    // 왼쪽 capture만 있다.
+    CaptureLeft,
+    // 오른쪽 capture를 더한다(capture 배열과 평균 밝기 버퍼가 커진다).
+    CaptureBoth,
+    // 섞기를 끈다.
+    CapturePlain,
+    // capture의 원본이 모두 맞지 않아 slot이 비고, SkyOccluded의 하늘이 있다.
+    SkyEmptySlots,
+    // capture를 지운다.
+    SkyMixed,
+    // 화면 AO를 켜고 구운 조명에 곱하는 비율이 0이다.
+    OcclusionKept,
+    // 비율이 1이다.
+    OcclusionApplied,
+    // 같은 두 프레임에 Masked의 태양을 더한다.
+    SunOcclusionKept,
+    SunOcclusionApplied,
     Unbaked,
     Count
 };
@@ -49,13 +74,20 @@ bool FillLightmapSceneSkyTexels(rocks::Array<rocks::Color>& texels) noexcept;
 // atlas는 호출자가 채운다.
 rocks::render::RenderStaticLightingDesc LightmapSceneLighting(rocks::uint32 side) noexcept;
 rocks::render::RenderLightDesc LightmapSceneSun(LightmapSceneFrame frame) noexcept;
+rocks::render::ViewDesc MakeLightmapSceneView(rocks::render::RenderPath path,
+                                              LightmapSceneFrame frame) noexcept;
+// 벽 하나를 비추는 지정 cube capture다. cubemap은 호출자가 채운다.
+rocks::render::RenderReflectionCaptureDesc LightmapSceneCapture(rocks::uint32 side,
+                                                                LightmapSceneFrame frame) noexcept;
+// 왼쪽 벽에서 카메라 쪽으로 나온 얇은 선반(cube 메시)이다.
+rocks::Mat4d LightmapSceneShelf() noexcept;
 // 하늘 프레임이 아니면 sky light가 없다.
 rocks::render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noexcept;
 
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). 읽지 못하는 형식에서는 태양이 동적
 // 그림자로 벽을 모두 비춘다. readsSkyOcclusion은 그 형식·경로의 셰이더가 하늘 가림을 읽는가다.
-void CheckLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames, bool readsMasks,
-                        bool readsSkyOcclusion, DecalCheck check) noexcept;
+void CheckLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames, bool deferred,
+                        bool readsMasks, bool readsSkyOcclusion, DecalCheck check) noexcept;
 
 } // namespace sandbox

@@ -774,6 +774,59 @@ TEST(RendererSettings_CustomDepthDefaultsAndRange) {
     }
 }
 
+// 반사 섞기 설정 다섯은 ViewDesc 기본과 같고, 범위를 지킨다(30.6.8절 RS7e3).
+TEST(RendererSettings_ReflectionMixingDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewReflectionMixingSettings filled;
+        filled.enabled = false;
+        filled.largestWeight = 1.0f;
+        render::FillViewReflectionMixingSettings(filled);
+        CHECK(filled == render::ViewReflectionMixingSettings{});
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.reflection_capture.lightmap_mixing", "0"},
+            {"render.reflection_capture.lightmap_mix_based_on_roughness", "0"},
+            {"render.reflection_capture.lightmap_begin_mixing_roughness", "0.25"},
+            {"render.reflection_capture.lightmap_end_mixing_roughness", "0.5"},
+            {"render.reflection_capture.lightmap_mix_largest_weight", "2"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::ViewReflectionMixingSettings filled;
+        render::FillViewReflectionMixingSettings(filled);
+        CHECK((!filled.enabled && !filled.basedOnRoughness));
+        CHECK((filled.beginRoughness == 0.25f && filled.endRoughness == 0.5f));
+        CHECK(filled.largestWeight == 2.0f);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const rejected[][2] = {
+        {"render.reflection_capture.lightmap_mixing", "2"},
+        {"render.reflection_capture.lightmap_begin_mixing_roughness", "-0.5"},
+        {"render.reflection_capture.lightmap_end_mixing_roughness", "1.5"},
+        {"render.reflection_capture.lightmap_mix_largest_weight", "-1"}};
+    for (const auto& assignment : rejected) {
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                     assignment[1]));
+    }
+}
+
 // motion blur 설정 열하나는 ViewDesc 기본과 같고, 대입은 그 필드만 바꾸며, 범위를 지킨다(51.6.2절
 // PP3).
 TEST(RendererSettings_MotionBlurDefaultsAndRange) {

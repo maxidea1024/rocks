@@ -49,8 +49,9 @@ float3 LayeredSkyDiffuseColor(ShadingParameters shading) {
     return SkyLightingIndirectDiffuseColor(shading, color);
 }
 
-// GGX lobe와 흐린 광택의 반사 합성이다. 두 lobe를 한 반복으로 평가한다(FXC는 호출 자리마다 합성을 펼친다).
-float3 LayeredSkySpecular(ShadingParameters shading, LayeredSkyInput sky, float NoV, bool skyPresent) {
+// GGX lobe와 흐린 광택의 반사 합성이다. indirectIrradiance는 실행 중 하늘빛까지 더한 간접 조도다. 두 lobe를 한 반복으로 평가한다(FXC는 호출 자리마다 합성을 펼친다).
+float3 LayeredSkySpecular(ShadingParameters shading, LayeredSkyInput sky, float NoV, bool skyPresent,
+                           float indirectIrradiance) {
     const LayeredSlab slab = shading.slab;
     const float3 f90 = LayeredSlabF90(slab);
     const float ao = sky.gbufferAo * sky.screenAo;
@@ -79,8 +80,8 @@ float3 LayeredSkySpecular(ShadingParameters shading, LayeredSkyInput sky, float 
 
         const float3 radiance =
             screen.rgb / preExposure + ReflectionCaptureComposite(sky.position, reflection, roughness,
-                                                                  (1.0 - screen.a) * occlusion, skyReflection,
-                                                                  sky.svPosition, sky.viewDepth);
+                                                                  (1.0 - screen.a) * occlusion, indirectIrradiance,
+                                                                  skyReflection, sky.svPosition, sky.viewDepth);
         const float2 ab = PreintegratedGfLookup(NoV, roughness);
         specular += radiance * (shading.f0 * ab.x + f90 * ab.y) * (haze ? hazeWeight : 1.0 - hazeWeight);
     }
@@ -101,12 +102,15 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
         result = DeferredSkyLightingSurface(shading, sky.normal, sky.cameraVector, shading.roughness, sky.gbufferAo,
                                             sky.screenAo, sky.position, sky.svPosition, sky.viewDepth, ssr);
     } else {
+        float indirectIrradiance = shading.indirectIrradiance;
         if (skyDiffusePresent) {
-            const float3 front = SkyLightingShDiffuse(sky.normal) * skyLightColor.rgb * LayeredSkyDiffuseColor(shading);
+            const float3 skyIrradiance = SkyLightingShDiffuse(sky.normal) * skyLightColor.rgb;
+            const float3 front = skyIrradiance * LayeredSkyDiffuseColor(shading);
             result.diffuse = skyVisibility * (front + SkyLightingBackfaceDiffuse(shading, sky.normal));
+            indirectIrradiance += Luminance(skyIrradiance);
         }
 
-        result.specular = LayeredSkySpecular(shading, sky, NoV, skyPresent);
+        result.specular = LayeredSkySpecular(shading, sky, NoV, skyPresent, indirectIrradiance);
     }
 
     if (HasLayeredState(slab.state, LayeredStateFuzz)) {

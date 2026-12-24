@@ -113,12 +113,14 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
     settings.vignetteIntensity = 0.0f;
     settings.overrideAmbientOcclusionIntensity = true;
     settings.ambientOcclusionIntensity = 1.0f;
+    settings.overrideAmbientOcclusionStaticFraction = true;
+    settings.ambientOcclusionStaticFraction = 0.25f;
     settings.overrideAmbientOcclusionRadius = true;
     settings.ambientOcclusionRadius = 50.0f;
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     post.exposureMethod = rocks::render::AutoExposureMethod::Manual;
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
-    CHECK(result.applied == 14u);
+    CHECK(result.applied == 15u);
     CHECK(post.filmSlope == 0.7f);
     CHECK(post.filmToe == 0.4f);
     CHECK(post.filmShoulder == 0.3f);
@@ -130,6 +132,7 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
     CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Histogram);
     CHECK(post.vignetteIntensity == 0.0f);
     CHECK(post.ambientOcclusionIntensity == 1.0f);
+    CHECK(post.ambientOcclusionStaticFraction == 0.25f);
     CHECK(post.ambientOcclusionRadius == 50.0f);
     // 노출 bias는 override가 없어 호스트 값이다.
     CHECK(post.exposureBias == post_process_view_tests_file::HostExposureBias);

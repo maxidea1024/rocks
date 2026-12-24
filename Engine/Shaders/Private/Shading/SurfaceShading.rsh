@@ -121,6 +121,9 @@ struct ShadingParameters {
     // 라이트맵으로 그린 화소인가다(Docs/Design/Renderer 30.6.9절 RS7e1 — sky light 확산을 이미 담았을 수 있다).
     // MakeShadingParameters는 거짓이고 불투명 조명 pass가 채운다.
     bool staticLighting;
+    // 구운 확산이 앞면에 준 빛의 휘도다(Docs/Design/Renderer 30.6.8절 RS7e3). 구운 조명이 있는 view에서 반사 capture와
+    // 섞는 데 쓴다. MakeShadingParameters는 0이고 불투명 조명 pass가 채운다.
+    float indirectIrradiance;
 #if LAYERED_SLAB_SHADING
     // 다층 표면 closure와 그 접선(Docs/Design/LayeredSurface 8.7절)이다. closure 조명 pass만 채우고 읽는다.
     LayeredSlab slab;
@@ -209,6 +212,7 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.objectShadowReceiver = ObjectShadowReceiverNone;
     shading.staticShadows = float4(1.0, 1.0, 1.0, 1.0);
     shading.staticLighting = false;
+    shading.indirectIrradiance = 0.0;
 #if LAYERED_SLAB_SHADING
     shading.slab = DefaultLayeredSlab();
     shading.tangent = float3(1.0, 0.0, 0.0);

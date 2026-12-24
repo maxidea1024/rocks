@@ -53,6 +53,7 @@
 #include <Renderer/TerrainBindingSlots.h>
 #include <Renderer/TerrainGeometryCache.h>
 #include <Renderer/SkyLightGpu.h>
+#include <Renderer/StaticAmbientOcclusionGpu.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SparseVolumeTextureGpu.h>
 #include <Renderer/SparseVolumeTextureStreaming.h>
@@ -890,6 +891,9 @@ public:
         RenderHandle cubeArray;
         uint32 cubes = 0;
         uint32 size = 0;
+        // slot마다의 평균 밝기 버퍼(R32Uint, float bit — ReflectionBrightnessGpu.h, 30.6.8절
+        // RS7e3)다.
+        RenderHandle brightness;
         // 마지막 AddScenePasses가 마지막으로 찍은 capture의 face 장면 색 cube(필터 전 mip 0 —
         // ReflectionCaptureFaceCompute 결과, 44.5f절 VC6c2 시험 readback)와 그 slot이다. 그
         // 프레임에 찍지 않았으면 null이다.
@@ -1549,6 +1553,8 @@ private:
         RenderHandle skyWorkCube;
         // 반사 capture cube array(30.3절 RS7b2 — 장면 수명, 키울 때 새 배열에 옛 층 복사)다.
         RenderHandle reflectionArray;
+        // 그 slot마다의 평균 밝기 버퍼(30.6.8절 RS7e3)다. 배열과 함께 만들고 함께 놓는다.
+        RenderHandle reflectionBrightness;
         uint32 reflectionArrayCubes = 0;
         uint32 reflectionArraySize = 0;
         // 마지막으로 찍은 반사 capture의 face 장면 색 cube export와 그 slot이다(44.5f절 VC6c2 —
@@ -1611,6 +1617,11 @@ private:
     struct ReflectionArrayFrame {
         GraphTexture array;
         GraphTexture previous;
+        // 배열과 짝인 slot 평균 밝기 버퍼(30.6.8절 RS7e3)다.
+        GraphBuffer brightness;
+        GraphBuffer previousBrightness;
+        // 하늘을 뺀 capture에서 평균을 재려고 하늘을 빼지 않고 옮긴 임시 cube다(첫 face가 만든다).
+        GraphTexture brightnessScratch;
         uint32 previousCubes = 0;
         uint32 cubes = 0;
         bool created = false;
@@ -2813,6 +2824,8 @@ private:
     // 있는 Deferred view를 만나면 Error 한 번이다. 쓸 수 없는 cube ref는 항목 칸마다 Warning 한 번
     // 표지다.
     AmbientCubemapCompositeShaders ambientCubemapComposite_;
+    // 구운 조명에 화면 AO를 곱하는 pass(30.6.8절 RS7e3)다.
+    StaticAmbientOcclusionShaders staticAmbientOcclusion_;
     // 다층 표면 화소 데이터 해독이다(LayeredSurface 8.7절 — DeferredLayered와 같이 쿠킹된다).
     // 열리지 않았는데 Project가 DeferredLayered를 쿠킹했으면 Error 한 번이다.
     LayeredGBufferResolveShaders layeredGBufferResolve_;
@@ -2821,6 +2834,7 @@ private:
     DeferredLightingShaders layeredClosureReflection_;
     bool layeredGBufferResolveMissingReported_ = false;
     bool ambientCubemapCompositeMissingReported_ = false;
+    bool staticAmbientOcclusionMissingReported_ = false;
     TextureReportSet ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];
     // rect light source texture atlas 채우기·필터(32.14.5절 RS9e2c)와 알림 마커다.
     RectLightAtlasShaders rectAtlas_;

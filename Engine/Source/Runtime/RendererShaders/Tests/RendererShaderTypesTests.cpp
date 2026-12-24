@@ -367,7 +367,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(layeredResolve->renderPaths == shader::ShaderRenderPathDeferredLayered);
     CHECK(layeredResolve->requiredFeatures == shader::ShaderFeatureAdaptiveSurface);
     CHECK(layeredResolve->stage == shader::ShaderStagePixel && layeredResolve->flags == 0);
-    CHECK(layeredResolve->parameterLayouts.Size() == 1);
+    CHECK(layeredResolve->parameterLayouts.Size() == 2);
     REQUIRE(layeredResolve->permutation.dimensions.Size() == 3);
     CHECK(layeredResolve->permutation.dimensions[2].defineName ==
           StringView("LAYERED_RESOLVE_CUSTOM_DATA"));
@@ -449,6 +449,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             type->name == StringView("TranslucencyLightingVolumeDebugCompute") ||
             type->name == StringView("ExposureIlluminanceCompute") ||
             type->name == StringView("AmbientCubemapCompositePixel") ||
+            type->name == StringView("StaticAmbientOcclusionPixel") ||
             type->name == StringView("LayeredGBufferResolvePixel") ||
             type->name == StringView("LayeredClosureLightingPixel") ||
             type->name == StringView("LayeredClosureReflectionPixel")) {

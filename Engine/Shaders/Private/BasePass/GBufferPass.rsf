@@ -20,6 +20,7 @@
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
@@ -79,11 +80,15 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     // Unlit 보기 모드(42.5a절 RN6a)는 조명 pass가 없어 장면 색에 확산 + 0.45·F0를 더한다.
     const float3 unlitColor = ViewModeUnlit() ? ViewModeUnlitColor(MakeShadingParameters(surface)) : float3(0.0, 0.0, 0.0);
     sceneColor = float4((surface.emissive + unlitColor) * preExposure, 0.0);
+    // 구운 조명이 없는 화소는 0이다. 실행 중에 더하는 하늘빛은 조명 pass가 넣는다(30.6.8절).
+    float indirectIrradiance = 0.0;
 #if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
     // Unlit 보기 모드는 구운 조명도 보이지 않는다.
     if (!ViewModeUnlit()) {
-        sceneColor += GBufferStaticLighting(inputs, surface, VertexInputGetInstanceIndex(varyings),
-                                            VertexInputGetLightmapUv(varyings));
+        const GBufferStaticLightingResult staticLighting = GBufferStaticLighting(
+            inputs, surface, VertexInputGetInstanceIndex(varyings), VertexInputGetLightmapUv(varyings));
+        sceneColor += staticLighting.sceneColor;
+        indirectIrradiance = staticLighting.indirectIrradiance;
     }
 #endif
     // 법선은 양면 부호를 적용한 픽셀 노멀이다(UE GBuffer.WorldNormal = MaterialParameters.WorldNormal —
@@ -96,6 +101,7 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     data.roughness = surface.roughness;
     // UE GBufferAO(30.2절 RS7a2 — 반사색 휘도로 다중 반사를 넣은 AO, Deferred sky diffuse·specular가 읽는다)다.
     data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
+    data.indirectIrradiance = indirectIrradiance;
     data.shadingModel = surface.shadingModel;
     // per-object 값(34.2절 RS10e1·53.3절 — UE PerObjectGBufferData의 capsule 자리에 자기 전용 그림자 표지를 둔다)이다.
     // RGB10A2 A.a(2 bit)에 정확히 담긴다.
@@ -109,7 +115,7 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);
         data.shadingModel = ShadingModelUnlit;
     }
-    const GBufferTargets targets = EncodeGBuffer(data);
+    const GBufferTargets targets = EncodeGBuffer(data, ViewGBufferOcclusionDithered(inputs.svPosition.xy));
     gbufferA = targets.a;
     gbufferB = targets.b;
     gbufferC = targets.c;

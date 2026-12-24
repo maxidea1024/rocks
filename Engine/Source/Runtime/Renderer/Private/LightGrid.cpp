@@ -320,7 +320,17 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
         static_cast<uint64>(
             GridTilesOver(static_cast<uint32>(view.renderSize.x), settings.pixelSize)) *
         GridTilesOver(static_cast<uint32>(view.renderSize.y), settings.pixelSize) * settings.sizeZ;
-    const uint64 dataLimit = (texelBufferElements - captureData) / ForwardLightFloat4Count;
+    // capture 행 뒤에 섞기 계수 한 행과 slot 평균 밝기 행이 온다(30.6.8절 RS7e3).
+    out.reflectionBrightnessRows =
+        captureKept > 0
+            ? (settings.reflectionCaptureSlots + ReflectionCaptureBrightnessPerRow - 1) /
+                  ReflectionCaptureBrightnessPerRow
+            : 0u;
+    const uint64 mixingData = 1 + uint64{out.reflectionBrightnessRows};
+    const uint64 reflectionData = captureData + mixingData;
+    const uint64 dataLimit = texelBufferElements > reflectionData
+                                 ? (texelBufferElements - reflectionData) / ForwardLightFloat4Count
+                                 : 0;
     const uint64 byData = dataLimit > out.directionalCount ? dataLimit - out.directionalCount : 0;
     const uint64 byCulling = (texelBufferElements - captureCulling) / LightCullingFloat4Count;
     const uint64 byList = maxCells > 0 ? (uint64{1} << 32) / maxCells - 1 : byCulling;
@@ -331,8 +341,8 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     out.droppedLocal = static_cast<uint32>(localTotal - kept);
     out.localCount = static_cast<uint32>(kept);
     const usize total = lights.directional.Size() + kept;
-    if (auto resized = out.forwardLightData.TryResize(
-            total * ForwardLightFloat4Count + captureKept * ReflectionCaptureDataFloat4Count);
+    if (auto resized = out.forwardLightData.TryResize(total * ForwardLightFloat4Count +
+                                                      static_cast<usize>(reflectionData));
         !resized) {
         return resized;
     }
@@ -404,6 +414,17 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     // 반사 capture(30.3절 RS7b3): 셰이딩 데이터는 local 광원 데이터 뒤, 판정 구는 local 판정 뒤다.
     // 가장 먼 capture는 카메라 거리 + 반경이다(UE FurthestReflectionCaptureDistance).
     out.captureDataStart = static_cast<uint32>(total * ForwardLightFloat4Count);
+    const usize mixingRow = out.captureDataStart + static_cast<usize>(captureData);
+    out.forwardLightData[mixingRow] =
+        shader::ShaderFloat4{settings.reflectionMixing.scale, settings.reflectionMixing.bias,
+                             settings.reflectionMixing.largestWeight, 0.0f};
+    out.reflectionBrightnessStart = static_cast<uint32>(mixingRow + 1);
+    for (uint32 row = 0; row < out.reflectionBrightnessRows; ++row) {
+        out.forwardLightData[out.reflectionBrightnessStart + row] = shader::ShaderFloat4{
+            ReflectionCaptureEmptyBrightness, ReflectionCaptureEmptyBrightness,
+            ReflectionCaptureEmptyBrightness, ReflectionCaptureEmptyBrightness};
+    }
+
     double furthestCapture = 0.0;
     for (usize index = 0; index < captureKept; ++index) {
         const RenderReflectionCaptureDesc& desc = captures[index];

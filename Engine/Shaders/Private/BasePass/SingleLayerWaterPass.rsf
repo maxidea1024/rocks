@@ -21,6 +21,7 @@
 #define FORWARD_OBJECT_SHADOW_RECEIVER ObjectShadowReceiverInset
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
 #include "/Engine/Private/Shading/SingleLayerWater.rsh"
 
@@ -68,7 +69,7 @@ WaterShadedSurface ShadeWater(MaterialInputs inputs, float cloudShadow) {
     // opacity 칸을 읽는다.
     const float coverage = saturate(surface.opacity);
     const LightingSplit direct = ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow);
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
+    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 0.0, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     const ShadingParameters shading = MakeViewShadingParameters(surface);
     const float3 N = inputs.pixelNormal;
     const float3 V = inputs.cameraVector;
@@ -130,6 +131,8 @@ void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace
     data.specular = GBufferStoredSpecular(surface);
     data.roughness = surface.roughness;
     data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
+    // 물의 합성은 간접 조도를 쓰지 않는다(UE SingleLayerWaterComposite.usf도 0이다).
+    data.indirectIrradiance = 0.0;
     data.shadingModel = surface.shadingModel;
     data.perObjectData = 0.0;
     data.customData = float4(0.0, 0.0, 0.0, 0.0);
@@ -139,7 +142,7 @@ void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);
         data.shadingModel = ShadingModelUnlit;
     }
-    const GBufferTargets targets = EncodeGBuffer(data);
+    const GBufferTargets targets = EncodeGBuffer(data, ViewGBufferOcclusion());
     gbufferA = targets.a;
     gbufferB = targets.b;
     gbufferC = targets.c;

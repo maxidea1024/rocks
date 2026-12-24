@@ -245,10 +245,12 @@ DecalPixelOutput DecalPixelMain(float4 svPosition) {
     data.specular = surface.specular;
     data.roughness = surface.roughness;
     data.ambientOcclusion = surface.ambientOcclusion;
+    data.indirectIrradiance = 0.0;
     // UE는 decal을 늘 DefaultLit으로 쓴다(B.a는 블렌드가 RGB만 써서 남는다).
     data.shadingModel = ShadingModelDefaultLit;
     data.perObjectData = 1.0;
-    const GBufferTargets targets = EncodeGBuffer(data);
+    // C는 rgb만 쓰므로 알파의 규칙은 상관없다.
+    const GBufferTargets targets = EncodeGBuffer(data, PlainGBufferOcclusion());
 #if DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_GBUFFER
     output.mrt1 = float4(targets.a.rgb, opacity);
     output.mrt2 = float4(targets.b.rgb, opacity);

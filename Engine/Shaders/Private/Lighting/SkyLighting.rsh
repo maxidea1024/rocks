@@ -11,6 +11,7 @@
 #define ROCKS_SKY_LIGHTING_RSH
 
 #include "/Engine/Generated/RendererShaders/SkyLightConstants.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Lighting/SkyLightingCube.rsh"
 #include "/Engine/Private/Lighting/SkyLightingSh.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
@@ -147,17 +148,22 @@ LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal
     const SkyLightingColors colors = SkyLightingSurfaceColors(shading, roughness, noV, clearCoatLayers);
     const float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, colors.diffuse);
     const float3 bottomNormal = SkyLightingBottomNormal(shading, normal);
-    const float3 diffuse = skyDiffuse ? (SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb * diffuseColor +
-                                         SkyLightingBackfaceDiffuse(shading, normal)) *
-                                            indirectOcclusion * AmbientOcclusionMultiBounce(shading.baseColor, ao)
-                                      : float3(0.0, 0.0, 0.0);
+    const float3 skyIrradiance =
+        skyDiffuse ? SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb : float3(0.0, 0.0, 0.0);
+    const float3 diffuse = skyDiffuse
+                               ? (skyIrradiance * diffuseColor + SkyLightingBackfaceDiffuse(shading, normal)) *
+                                     indirectOcclusion * AmbientOcclusionMultiBounce(shading.baseColor, ao)
+                               : float3(0.0, 0.0, 0.0);
+    // 반사 capture와 섞는 간접 조도다(30.6.8절 RS7e3 — UE forward는 화면 AO만 곱한다).
+    const float indirectIrradiance = (shading.indirectIrradiance + Luminance(skyIrradiance)) * indirectOcclusion;
     const float3 reflection = 2.0 * dot(cameraVector, normal) * normal - cameraVector;
     const float3 bottomReflection =
         clearCoatLayers ? 2.0 * dot(cameraVector, bottomNormal) * bottomNormal - cameraVector : reflection;
     const float3 skyReflection = sky ? SkyLightingReflection(bottomReflection, roughness) : float3(0.0, 0.0, 0.0);
     const float3 occlusion = indirectOcclusion * AmbientOcclusionMultiBounce(colors.specular, ao);
     const float3 bottom =
-        ReflectionCaptureComposite(P, bottomReflection, roughness, 1.0, skyReflection, svPosition, viewDepth) *
+        ReflectionCaptureComposite(P, bottomReflection, roughness, 1.0, indirectIrradiance, skyReflection, svPosition,
+                                   viewDepth) *
             ((1.0 - ssr.a) * occlusion) +
         ssr.rgb;
     float3 specular;
@@ -176,8 +182,8 @@ LightingSplit ForwardSkyLightingSurface(ShadingParameters shading, float3 normal
                                                      saturate(EnvironmentBrdfF90Scale * colors.specular.g) * (1.0 - clearCoat),
                                                      noV, roughness) *
                        (1.0 - fresnel) +
-                   ReflectionCaptureComposite(P, reflection, clearCoatRoughness, fresnel, topReflection, svPosition,
-                                              viewDepth) *
+                   ReflectionCaptureComposite(P, reflection, clearCoatRoughness, fresnel, indirectIrradiance,
+                                              topReflection, svPosition, viewDepth) *
                        occlusion;
     } else {
         specular = bottom * SkyLightingEnvBrdfApprox(colors.specular, roughness, noV) * SkyLightingSpecularScale(shading);
@@ -244,11 +250,13 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
     const SkyLightingColors colors = SkyLightingSurfaceColors(shading, roughness, noV, clearCoatLayers);
     const float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, colors.diffuse);
     const float3 bottomNormal = SkyLightingBottomNormal(shading, normal);
-    const float3 diffuse = skyDiffuse
-                               ? min(gbufferAo, screenAo) * (SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb *
-                                                                 diffuseColor +
-                                                             SkyLightingBackfaceDiffuse(shading, normal))
-                               : float3(0.0, 0.0, 0.0);
+    const float3 skyIrradiance =
+        skyDiffuse ? SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb : float3(0.0, 0.0, 0.0);
+    const float3 diffuse = skyDiffuse ? min(gbufferAo, screenAo) * (skyIrradiance * diffuseColor +
+                                                                    SkyLightingBackfaceDiffuse(shading, normal))
+                                      : float3(0.0, 0.0, 0.0);
+    // 반사 capture와 섞는 간접 조도다(30.6.8절 RS7e3 — UE GetDynamicSkyIndirectIrradiance).
+    const float indirectIrradiance = shading.indirectIrradiance + Luminance(skyIrradiance);
     const float3 mirror = 2.0 * dot(cameraVector, normal) * normal - cameraVector;
     float3 reflection = SkyLightingOffSpecularPeak(normal, mirror, roughness);
 #if CLEAR_COAT_BOTTOM_NORMAL
@@ -264,7 +272,8 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
     const float bottomCoat = clearCoatLayers ? shading.customData0 : 0.0;
     const float bottomStart = lerp(1.0 - ssr.a, 1.0, bottomCoat) * occlusion;
     const float3 environment =
-        ReflectionCaptureComposite(P, reflection, roughness, bottomStart, skyReflection, svPosition, viewDepth);
+        ReflectionCaptureComposite(P, reflection, roughness, bottomStart, indirectIrradiance, skyReflection, svPosition,
+                                   viewDepth);
     const float3 bottom = ssrColor * (1.0 - bottomCoat) + environment;
     float3 specular;
     if (clearCoatLayers) {
@@ -283,7 +292,7 @@ LightingSplit DeferredSkyLightingSurface(ShadingParameters shading, float3 norma
                        (1.0 - fresnel) +
                    ssrColor * fresnel +
                    ReflectionCaptureComposite(P, mirror, clearCoatRoughness, fresnel * (1.0 - ssr.a) * occlusion,
-                                              topReflection, svPosition, viewDepth);
+                                              indirectIrradiance, topReflection, svPosition, viewDepth);
     } else {
 #if TOON_SHADING
         // Toon은 근사 식과 profile 배율이다(UE SubstrateEvaluation.ush Toon 환경광).

@@ -199,6 +199,8 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
                           post.lens.filmGrainIntensity);
     counter.Copy(s.overrideAmbientOcclusionIntensity, s.ambientOcclusionIntensity,
                  post.ambientOcclusionIntensity);
+    counter.Copy(s.overrideAmbientOcclusionStaticFraction, s.ambientOcclusionStaticFraction,
+                 post.ambientOcclusionStaticFraction);
     counter.Copy(s.overrideAmbientOcclusionRadius, s.ambientOcclusionRadius,
                  post.ambientOcclusionRadius);
 

@@ -17,6 +17,7 @@
 #include <RenderData/ViewLensSettings.h>
 #include <RenderData/ViewCustomDepthSettings.h>
 #include <RenderData/ViewPostMaterialSettings.h>
+#include <RenderData/ViewReflectionMixingSettings.h>
 #include <RenderData/ViewMotionBlurSettings.h>
 
 // view 기술이다(Docs/Design/Renderer 22.2·22.4절, 5.1절). 렌더러가 행렬·View 상수를 만든다(UE 좌표
@@ -302,6 +303,9 @@ struct ViewDesc {
     // custom depth(CVar 값 — 호스트가 render::FillViewCustomDepthSettings로 채운다, Renderer
     // 51.9.5절 PP6b)다.
     ViewCustomDepthSettings customDepthSettings;
+    // 반사 capture와 구운 조명 섞기(CVar 값 — 호스트가 render::FillViewReflectionMixingSettings로
+    // 채운다, Renderer 30.6.8절 RS7e3)다.
+    ViewReflectionMixingSettings reflectionMixingSettings;
     // 후처리 머티리얼(Renderer 51.9.6절 PP6c — UE FSceneView::FinalPostProcessSettings의
     // blendable)이다. 한 자리 안에서는 priority 오름차순(같으면 이 순서)으로 그린다. 그릴 수 없는
     // 것은 한 번 알리고 뺀다. packet arena다(RenderSceneConnection::BuildFrame은 view를 채우는

@@ -10,6 +10,7 @@
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <Renderer/LightShadowRule.h>
 #include <Renderer/ReflectionCaptureSlot.h>
+#include <Renderer/ReflectionMixing.h>
 #include <Renderer/RenderView.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -77,6 +78,10 @@ inline constexpr uint32 LightGridDefaultMaxLightsPerCell = 32;
 inline constexpr uint32 LightGridDefaultMaxReflectionCapturesPerCell = 8;
 // 반사 capture 셰이딩 데이터 float4 수(30.3절 RS7b3 — UE FReflectionCaptureShaderData)다.
 inline constexpr uint32 ReflectionCaptureDataFloat4Count = 7;
+// capture slot 평균 밝기 한 행의 slot 수와, 내용이 없는 slot의 값이다(30.6.8절 RS7e3 — 셰이더
+// Lighting/ReflectionCaptures.rsh는 음수 slot을 평균에 넣지 않는다).
+inline constexpr uint32 ReflectionCaptureBrightnessPerRow = 4;
+inline constexpr float ReflectionCaptureEmptyBrightness = -1.0f;
 // UE UE_OLD_HALF_WORLD_MAX / 5(cm)다. CVar가 float이라 float로 정확한 값을 둔다.
 inline constexpr double LightCullingDefaultMaxDistance = 1048576.0f / 5.0f;
 // near 앞 여유(cm — UE NearOffset .095·100)와 분포 배율(UE DepthDistributionScale)이다.
@@ -107,6 +112,11 @@ struct LightGridSettings {
     // 이 view가 구운 그림자 mask를 읽는가다(StaticShadowCaps.h ReadsStaticShadows — 렌더러가
     // view마다 채운다).
     bool readsStaticShadows = false;
+    // 반사 capture와 구운 조명을 섞는 계수(30.6.8절 RS7e3)다. 광원 데이터의 capture 행 바로 뒤에 한
+    // 행으로 둔다. 렌더러가 view마다 채운다.
+    ReflectionMixing reflectionMixing{};
+    // 평균 밝기 행을 둘 capture slot 수다. 구운 조명이 없는 view는 0이고 행을 두지 않는다.
+    uint32 reflectionCaptureSlots = 0;
 };
 
 // slice = log2(z·b + o)·s다(UE CalculateGridZParams).
@@ -221,6 +231,11 @@ struct ViewLightGrid {
     uint32 captureCount = 0;
     uint32 captureDataStart = 0;
     uint32 droppedCaptures = 0;
+    // capture slot마다의 평균 밝기 행의 시작(float4 번호)과 행 수다(한 행에 slot 넷 — 30.6.8절
+    // RS7e3). CPU는 "빈 slot"(ReflectionCaptureEmptyBrightness)으로 채우고, 렌더러 GPU가 장면의
+    // 평균 버퍼를 이 자리에 복사한다. 구운 조명이나 capture가 없는 view는 0행이다.
+    uint32 reflectionBrightnessStart = 0;
+    uint32 reflectionBrightnessRows = 0;
 };
 
 // view의 light grid 입력을 만든다(24.4절): 광원 데이터 묶기(directional 먼저), 판정 데이터, 먼

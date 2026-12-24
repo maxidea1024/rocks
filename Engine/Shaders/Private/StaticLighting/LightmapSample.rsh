@@ -9,12 +9,14 @@
 // 가림 텍스처를 묶지 않고 가림 없이 더한다.
 //
 // 사용 예(PS — 정점 입력 뒤에 include한다):
-//   const float3 diffuse = StaticLightingDiffuse(shading, inputs.pixelNormal, inputs.cameraVector,
-//                                                saturate(surface.ambientOcclusion),
-//                                                VertexInputGetInstanceIndex(varyings), VertexInputGetLightmapUv(varyings));
+//   const StaticSurfaceLighting lighting =
+//       EvaluateStaticLighting(shading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector,
+//                              saturate(surface.ambientOcclusion), VertexInputGetInstanceIndex(varyings),
+//                              VertexInputGetLightmapUv(varyings));
 #pragma once
 
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Lighting/SkyLightingCube.rsh"
 #include "/Engine/Private/Lighting/SkyLightingSh.rsh"
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
@@ -102,13 +104,22 @@ LightmapLighting SampleOccludedSkyLight(uint instanceIndex, float2 uv, float3 wo
     return lighting;
 }
 
-// 라이트맵이 주는 확산 휘도다(preExposure 전). 라이트맵 값에만 간접광 배율을 곱하고, 그 뒤에 sky 확산을 더한다(UE
+struct StaticSurfaceLighting {
+    // 확산 휘도다(preExposure 전).
+    float3 diffuse;
+    // 확산 색과 AO를 곱하기 전, 앞면이 받은 빛의 휘도다(뒷면 몫 제외). 반사 capture와 섞는 데 쓴다(30.6.8절 RS7e3 —
+    // UE OutIndirectIrradiance).
+    float irradiance;
+};
+
+// 라이트맵이 주는 빛이다. 라이트맵 값에만 간접광 배율을 곱하고, 그 뒤에 sky 확산을 더한다(UE
 // GetPrecomputedIndirectLightingAndSkyLight). shading의 색은 pass가 고른 값 그대로 쓴다: 산란 view의
 // SubsurfaceProfile은 확산 색 1, 보기 모드 재정의도 pass가 건다. materialAo는 표면의 AO(0–1)이고, 다중 반사 색은
 // 표면의 원래 base color(surfaceBaseColor)로 정한다(UE GBuffer.BaseColor — 산란 view에서도 1로 바꾸지 않는다).
 // Unlit은 0이다.
-float3 StaticLightingDiffuse(ShadingParameters shading, float3 surfaceBaseColor, float3 normal, float3 cameraVector,
-                             float materialAo, uint instanceIndex, float2 uv) {
+StaticSurfaceLighting EvaluateStaticLighting(ShadingParameters shading, float3 surfaceBaseColor, float3 normal,
+                                             float3 cameraVector, float materialAo, uint instanceIndex,
+                                             float2 uv) {
     // Hair는 확산 색과 조회 방향이 따로다(UE EvaluateEnvHair).
     float3 direction = SkyLightingBottomNormal(shading, normal);
     float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, shading.diffuseColor);
@@ -128,5 +139,8 @@ float3 StaticLightingDiffuse(ShadingParameters shading, float3 surfaceBaseColor,
     }
 
     const bool lit = shading.shadingModel != ShadingModelUnlit && shading.supported;
-    return lit ? diffuse * AmbientOcclusionMultiBounce(surfaceBaseColor, materialAo) : float3(0.0, 0.0, 0.0);
+    StaticSurfaceLighting result;
+    result.diffuse = lit ? diffuse * AmbientOcclusionMultiBounce(surfaceBaseColor, materialAo) : float3(0.0, 0.0, 0.0);
+    result.irradiance = lit ? Luminance(lighting.diffuse) : 0.0;
+    return result;
 }

@@ -29,6 +29,7 @@ TraceScopeName SkyIrradiancePassName("Renderer.SkyLightIrradiance");
 TraceScopeName ReflectionFacePassName("Renderer.ReflectionCaptureFace");
 TraceScopeName ReflectionFilterPassName("Renderer.ReflectionCaptureFilter");
 TraceScopeName ReflectionCopyPassName("Renderer.ReflectionCaptureCopy");
+TraceScopeName ReflectionBrightnessPassName("Renderer.ReflectionCaptureBrightness");
 TraceScopeName SkyCubemapCopyPassName("Renderer.SkyLightCubemapCopy");
 TraceScopeName SkyCloudComposePassName("Renderer.SkyLightCloudCompose");
 
@@ -40,22 +41,33 @@ constexpr uint32 SkyIrradianceIndex = 3;
 constexpr uint32 ReflectionFaceIndex = 4;
 constexpr uint32 ReflectionCopyIndex = 5;
 constexpr uint32 SkyCubemapCopyIndex = 6;
+constexpr uint32 ReflectionBrightnessIndex = 7;
 
 constexpr shader::ShaderTypeName SkyLightTypes[SkyLightShaders::Count] = {
-    SkyCaptureComputeType,    SkyCubeDownsampleComputeType,     SkyCubeFilterComputeType,
-    SkyIrradianceComputeType, ReflectionCaptureFaceComputeType, ReflectionCaptureCopyComputeType,
-    SkyCubemapCopyComputeType};
+    SkyCaptureComputeType,
+    SkyCubeDownsampleComputeType,
+    SkyCubeFilterComputeType,
+    SkyIrradianceComputeType,
+    ReflectionCaptureFaceComputeType,
+    ReflectionCaptureCopyComputeType,
+    SkyCubemapCopyComputeType,
+    ReflectionCaptureBrightnessComputeType};
 
 // capture CS가 읽는 구름 그림자 표본 buffer의 binding 자리(44.5d절 VC4b5b)다.
 constexpr uint32 SkyCaptureCloudShadowSamplingSlot = 0;
 
-// CS마다 쓰기 대상 이름이다.
+// CS마다 쓰기 텍스처의 이름이다. 평균 밝기 CS는 버퍼에 쓰므로 비어 있다.
 constexpr const char* SkyLightTargets[SkyLightShaders::Count] = {
-    SkyCaptureTargetName, SkyCubeTargetName, SkyCubeTargetName,   SkyIrradianceTargetName,
-    SkyCaptureTargetName, SkyCubeTargetName, SkyCaptureTargetName};
+    SkyCaptureTargetName, SkyCubeTargetName, SkyCubeTargetName,    SkyIrradianceTargetName,
+    SkyCaptureTargetName, SkyCubeTargetName, SkyCaptureTargetName, ""};
 
 graphics::PipelineBindingNames SkyLightBindingNames(uint32 index) noexcept {
     graphics::PipelineBindingNames names;
+    if (index == ReflectionBrightnessIndex) {
+        names.writableBuffers[0] = "reflectionBrightnessTarget";
+        return names;
+    }
+
     names.writableTextures[0] = SkyLightTargets[index];
     if (index == SkyCaptureIndex) {
         names.bufferViews[SkyCaptureCloudShadowSamplingSlot] = "cloudShadowSamplingData";
@@ -1127,12 +1139,55 @@ Result<void> AddReflectionCaptureFilterPasses(RenderGraph& graph, PipelineCache&
     return Result<void>::Success();
 }
 
+Result<void> AddReflectionCaptureBrightnessPass(RenderGraph& graph, PipelineCache& cache,
+                                                ShaderSet& shaders, const SkyLightShaders& opened,
+                                                const SharedConstantBindings& bindings,
+                                                GraphTexture cube, uint32 size,
+                                                GraphBuffer brightness, uint32 slot) noexcept {
+    if (!ValidSkyCubeSize(size, "reflection brightness")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto pipeline = SkyLightPipeline(cache, shaders, opened, ReflectionBrightnessIndex,
+                                     "reflection brightness");
+    if (!pipeline) {
+        return Result<void>::Failure(pipeline.Error());
+    }
+
+    graphics::BufferViewDesc writeDesc;
+    writeDesc.format = graphics::PixelFormat::R32Uint;
+    writeDesc.access = graphics::ViewAccess::ReadWrite;
+    auto source = graph.CreateTextureView(cube, graphics::TextureViewDesc{});
+    auto write = graph.CreateBufferView(brightness, writeDesc);
+    SkyLightParameters* parameters = graph.AllocateParameters<SkyLightParameters>();
+    if (!source || !write || parameters == nullptr) {
+        return SkyGraphFailure<void>("reflection brightness", !source  ? source.Error()
+                                                              : !write ? write.Error()
+                                                                       : ErrorCode::OutOfMemory);
+    }
+
+    parameters->cubeSource.view = source.Value();
+    parameters->cubeSource.sampler = SamplerOverride::Of(SkyClampSampler(graphics::Filter::Point));
+    parameters->reflectionBrightnessTarget.view = write.Value();
+    GraphPassAccesses accesses(graph);
+    accesses.TextureView(source.Value(), graphics::ResourceAccess::SrvCompute)
+        .BufferView(write.Value(), graphics::ResourceAccess::UavCompute);
+    SkyLightRecord record(bindings);
+    record.what = "reflection brightness";
+    record.constants.mip = {slot, SkyLightCubeMipCount(size), 0u, 0u};
+    record.groups.x = 1;
+    record.groups.y = 1;
+    record.groups.z = 1;
+    return AddSkyLightPass(graph, opened, ReflectionBrightnessIndex, pipeline.Value(), accesses,
+                           parameters, record, ReflectionBrightnessPassName);
+}
+
 Result<void> AddReflectionCaptureCubemapPasses(RenderGraph& graph, PipelineCache& cache,
                                                ShaderSet& shaders, const SkyLightShaders& opened,
                                                const SharedConstantBindings& bindings,
                                                GraphTexture cubemap, float angleDegrees,
                                                uint32 size, GraphTexture cubeArray,
-                                               uint32 slot) noexcept {
+                                               GraphBuffer brightness, uint32 slot) noexcept {
     // 아래 반구 비율은 기본값(음수 — 덮지 않음)이다.
     SkyLightCaptureInputs inputs;
     inputs.bindings = &bindings;
@@ -1151,6 +1206,12 @@ Result<void> AddReflectionCaptureCubemapPasses(RenderGraph& graph, PipelineCache
                                        size, graphics::Filter::Bilinear);
         !downsampled) {
         return downsampled;
+    }
+
+    if (auto measured = AddReflectionCaptureBrightnessPass(graph, cache, shaders, opened, bindings,
+                                                           scratch.Value(), size, brightness, slot);
+        !measured) {
+        return measured;
     }
 
     return AddReflectionCaptureFilterPasses(graph, cache, shaders, opened, bindings,

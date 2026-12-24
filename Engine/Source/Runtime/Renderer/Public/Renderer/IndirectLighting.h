@@ -55,6 +55,10 @@ struct IndirectLightingResolution {
 ROCKS_RENDERER_API IndirectLightingResolution
 ResolveIndirectLightingMethods(const PostSettings& post, const IndirectLightingCaps& caps) noexcept;
 
+// 결정한 동적 GI가 구운 확산(라이트맵)을 대신하는가다. 그러면 라이트맵 배율이 0이다.
+ROCKS_RENDERER_API bool
+DynamicGiReplacesBakedDiffuse(const IndirectLightingResolution& resolution) noexcept;
+
 // View 간접광 배율 셋이다(선형 RGB): 후처리 색 × 세기, 결정 GI가 Radia면 정적 diffuse 0, 결정
 // 반사가 Radia면 정적 반사(반사 capture) 0이다.
 struct IndirectLightingScales {

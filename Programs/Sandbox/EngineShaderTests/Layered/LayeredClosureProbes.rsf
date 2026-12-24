@@ -91,8 +91,8 @@ void LayeredClosureProbe(uint3 thread : SV_DispatchThreadID) {
     topLayer.kind = LayeredTopSurface;
     topLayer.normal = float3(0.0, 0.0, 1.0);
     topLayer.roughness = testCase < 2u ? 0.5 : 0.2;
-    const GBufferTargets targets = LayeredGBufferFromPixel(uint2(0u, 0u), topLayer, uint2(0u, 0u));
-    const GBufferData gbuffer = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d);
+    const GBufferTargets targets = LayeredGBufferFromPixel(uint2(0u, 0u), topLayer, uint2(0u, 0u), PlainGBufferOcclusion());
+    const GBufferData gbuffer = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d, PlainGBufferOcclusion());
     const SurfaceAttributes surface = GBufferSurfaceAttributes(gbuffer);
     const ShadingParameters shading = MakeShadingParameters(surface);
     ProbeRecords[ClosureTermRecords + testCase] =

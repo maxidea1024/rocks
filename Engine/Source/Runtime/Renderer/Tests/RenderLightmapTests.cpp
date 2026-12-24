@@ -198,6 +198,7 @@ TEST(RenderScene_LightmapValuesAreChecked) {
     CHECK(bench.scene.LiveCount() == 2);
     CHECK(bench.atlases.UserCount(Atlas(0)) == 1);
     CHECK(bench.scene.HasLightmap(4) && !bench.scene.HasLightmap(5));
+    CHECK(bench.scene.HasLightmapInstances());
 
     // 라이트맵이 없으면 나머지 값은 읽지 않는다.
     render::RenderInstanceDesc unread = bench.Desc();
@@ -208,6 +209,28 @@ TEST(RenderScene_LightmapValuesAreChecked) {
 
     REQUIRE(bench.Remove(Instance(4)));
     CHECK(bench.atlases.UserCount(Atlas(0)) == 0);
+    CHECK(!bench.scene.HasLightmapInstances());
+}
+
+// 첫 라이트맵 인스턴스가 켜고 마지막이 지워질 때 끈다(30.6.8절 RS7e3).
+TEST(RenderScene_LightmapInstancesAreCounted) {
+    Bench bench;
+    const RenderInstanceAdd plain[] = {{Instance(0), bench.Desc()}};
+    REQUIRE(bench.Add(plain));
+    CHECK(!bench.scene.HasLightmapInstances());
+    const RenderInstanceAdd lit[] = {{Instance(1), bench.Desc(Atlas(0))},
+                                     {Instance(2), bench.Desc(Atlas(0))}};
+    REQUIRE(bench.Add(lit));
+    CHECK(bench.scene.HasLightmapInstances());
+    REQUIRE(bench.Remove(Instance(1)));
+    CHECK(bench.scene.HasLightmapInstances());
+    REQUIRE(bench.Remove(Instance(2)));
+    CHECK(!bench.scene.HasLightmapInstances() && bench.scene.LiveCount() == 1);
+    const RenderInstanceAdd again[] = {{Instance(1, 2), bench.Desc(Atlas(0))}};
+    REQUIRE(bench.Add(again));
+    CHECK(bench.scene.HasLightmapInstances());
+    bench.scene.Clear(bench.meshes, bench.materials);
+    CHECK(!bench.scene.HasLightmapInstances());
 }
 
 TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {

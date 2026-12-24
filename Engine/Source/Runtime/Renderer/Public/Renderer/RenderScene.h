@@ -239,6 +239,11 @@ public:
         return !staticLighting_[row].atlas.IsNull();
     }
 
+    // 라이트맵을 가진 인스턴스가 하나라도 있는가다(View ViewFlagBakedLighting — 30.6.8절 RS7e3).
+    bool HasLightmapInstances() const noexcept {
+        return lightmapInstanceCount_ > 0;
+    }
+
     // 그 행의 라이트맵 atlas다. 라이트맵을 가진 행에만 부른다.
     const RenderLightmapAtlasDesc& LightmapAtlasOf(uint32 row) const noexcept;
 
@@ -579,6 +584,7 @@ private:
     SkySceneCaptureState skySceneCapture_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
     uint32 liveCount_ = 0;
+    uint32 lightmapInstanceCount_ = 0;
     uint64 lastFrame_ = 0;
     uint64 clothChangeFrame_ = 0;
     uint64 applyCount_ = 0;

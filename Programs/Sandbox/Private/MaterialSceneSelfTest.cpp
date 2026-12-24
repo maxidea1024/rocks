@@ -13122,15 +13122,47 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     }
 
     Check(complete, "scene LM creates its lightmap atlases");
+    // 벽마다 반사 capture 하나와 그 원본 cube다(30.6.8절 RS7e3).
+    render::RenderHandle cubes[LightmapSceneSideCount];
+    render::RenderReflectionCaptureId captureIds[LightmapSceneSideCount];
+    for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
+        captureIds[side] = render::RenderReflectionCaptureId{SlotHandle{side, 1}};
+        auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
+        cubes[side] = reserved ? reserved.Value() : render::RenderHandle{};
+        complete = complete && !cubes[side].IsNull() &&
+                   BindSpecifiedCaptureCube(device, allocator, handles, cubes[side],
+                                            SpecifiedCaptureColor(side));
+    }
+
+    Check(complete, "scene LM creates its reflection cubemaps");
+    // 화면 AO를 만드는 선반이다. 라이트맵이 없다.
+    const render::RenderMaterialId shelfMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
+    render::RenderInstanceAdd shelf;
+    shelf.id = render::RenderInstanceId{SlotHandle{LightmapSceneSideCount, 1}};
+    shelf.desc.mesh = meshAdds[0].id;
+    shelf.desc.localToWorld = LightmapSceneShelf();
+    shelf.desc.actorWorldPosition = shelf.desc.localToWorld.GetTranslation();
+    shelf.desc.sectionMaterials = Span<const render::RenderMaterialId>(&shelfMaterial, 1);
+    const render::RenderInstanceId finalRemoves[] = {bakedIds[0], bakedIds[1], shelf.id};
+    static_assert(LightmapSceneSideCount == 2, "finalRemoves lists every baked wall");
     Array<Array<uint8>> images(allocator);
-    const render::ViewDesc view = MakeSpecifiedCaptureView(path);
     const render::RenderLightId sunId{SlotHandle{0, 1}};
     const render::RenderLightAdd sunAdd{sunId, LightmapSceneSun(LightmapSceneFrame::Baked)};
     bool readsMasks = false;
     for (uint32 step = 0; complete && step < LightmapSceneFrameCount; ++step) {
         const LightmapSceneFrame sceneFrame = static_cast<LightmapSceneFrame>(step);
         const render::RenderLightUpdate sunUpdate{sunId, LightmapSceneSun(sceneFrame)};
+        const render::ViewDesc view = MakeLightmapSceneView(path, sceneFrame);
         const uint64 frame = FirstFrame + 1 + step;
+        render::RenderReflectionCaptureAdd captureAdds[LightmapSceneSideCount];
+        render::RenderReflectionCaptureUpdate captureUpdates[LightmapSceneSideCount];
+        for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
+            render::RenderReflectionCaptureDesc capture = LightmapSceneCapture(side, sceneFrame);
+            capture.cubemap = render::RenderTextureRef{cubes[side].slot};
+            captureAdds[side] = render::RenderReflectionCaptureAdd{captureIds[side], capture};
+            captureUpdates[side] = render::RenderReflectionCaptureUpdate{captureIds[side], capture};
+        }
+
         render::RendererFramePacket packet;
         packet.scene = LightmapSceneId;
         packet.views = Span<const render::ViewDesc>(&view, 1);
@@ -13149,9 +13181,28 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.skyLight = LightmapSceneSky(sceneFrame);
         }
 
-        if (sceneFrame == LightmapSceneFrame::Unbaked) {
-            packet.changes.removes = bakedIds;
+        switch (sceneFrame) {
+        case LightmapSceneFrame::CaptureLeft:
+        case LightmapSceneFrame::CaptureBoth:
+            // 둘째 capture를 넣으면 capture 배열이 커진다.
+            packet.changes.reflectionCaptureAdds = Span<const render::RenderReflectionCaptureAdd>(
+                &captureAdds[sceneFrame == LightmapSceneFrame::CaptureLeft ? 0 : 1], 1);
+            break;
+        case LightmapSceneFrame::SkyEmptySlots:
+            packet.changes.reflectionCaptureUpdates = captureUpdates;
+            break;
+        case LightmapSceneFrame::SkyMixed:
+            packet.changes.reflectionCaptureRemoves = captureIds;
+            break;
+        case LightmapSceneFrame::OcclusionKept:
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&shelf, 1);
+            break;
+        case LightmapSceneFrame::Unbaked:
+            packet.changes.removes = finalRemoves;
             packet.changes.adds = unbaked;
+            break;
+        default:
+            break;
         }
 
         render::RenderGraphDesc graphDesc;
@@ -13174,6 +13225,12 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                  outputs.Size() == 1;
             Check(ok, "scene LM applies, uploads and adds the scene passes");
             readsMasks = ok && renderer.Views()[0].readsStaticShadows;
+            if (ok) {
+                const uint32 flags = renderer.Views()[0].constants.viewFlags;
+                Check(((flags & render::ViewFlagBakedLighting) != 0) ==
+                          (sceneFrame != LightmapSceneFrame::Unbaked),
+                      "scene LM marks the view as baked while an instance has a lightmap");
+            }
             if (ok) {
                 auto handle = graph.ExportTexture(outputs[0].sceneColor);
                 ok = handle.IsOk();
@@ -13217,10 +13274,15 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         const bool readsSkyOcclusion =
             path == render::RenderPath::Deferred ||
             (backend != graphics::Backend::D3D11 && backend != graphics::Backend::OpenGL);
-        CheckLightmapScene(images, readsMasks, readsSkyOcclusion, &Check);
+        CheckLightmapScene(images, path == render::RenderPath::Deferred, readsMasks,
+                           readsSkyOcclusion, &Check);
     }
 
     for (const render::RenderHandle handle : textures) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : cubes) {
         RetireHandle(device, handles, handle, removals);
     }
 
@@ -13263,7 +13325,8 @@ struct CaptureRefreshChanges {
             refresh = render::RenderReflectionCaptureRefresh{id, false, true};
             out.reflectionCaptureRefreshes =
                 Span<const render::RenderReflectionCaptureRefresh>(&refresh, 1);
-        } else if (frame == CaptureRefreshFrame::Removed) {
+        } else if (frame == CaptureRefreshFrame::Removed ||
+                   frame == CaptureRefreshFrame::SkyNoCapture) {
             out.reflectionCaptureRemoves = Span<const render::RenderReflectionCaptureId>(&id, 1);
         } else if (frame >= CaptureRefreshFrame::FarPlane) {
             update = render::RenderReflectionCaptureUpdate{id, desc};
@@ -13320,6 +13383,7 @@ void RunCaptureRefreshScene(graphics::Device& device, Allocator& allocator,
     }
 
     Array<Array<uint8>> images(allocator);
+    float brightness[CaptureRefreshFrameCount];
     CaptureRefreshChanges changes;
     // 뒷벽(끝)은 sky light 프레임부터 있다.
     constexpr uint32 FirstObjects = CaptureRefreshObjectCount - 1;
@@ -13344,6 +13408,10 @@ void RunCaptureRefreshScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderInstanceAdd>(instances + FirstObjects, 1);
             packet.changes.skyLightChanged = true;
             packet.changes.skyLight = SceneESkyLight();
+        } else if (kind == CaptureRefreshFrame::SkyExcluded) {
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = SceneESkyLight();
+            packet.changes.skyLight.skyDistanceThreshold = CaptureRefreshSkyThreshold;
         }
 
         changes.Fill(kind, packet.changes);
@@ -13393,6 +13461,20 @@ void RunCaptureRefreshScene(graphics::Device& device, Allocator& allocator,
             Check(ok, "scene RC scene color reads back");
         }
 
+        brightness[step] = render::ReflectionCaptureEmptyBrightness;
+        const render::ReflectionCaptureFrame& captures = renderer.ReflectionCaptures();
+        if (ok && !captures.shadingSlots.IsEmpty()) {
+            auto buffer =
+                handles.Buffer(gpu.LatestReflectionCaptures(CaptureRefreshSceneId).brightness);
+            ok = buffer &&
+                 device
+                     .ReadBuffer(
+                         buffer.Value(), uint64{captures.shadingSlots[0].slot} * sizeof(float),
+                         Span<uint8>(reinterpret_cast<uint8*>(&brightness[step]), sizeof(float)))
+                     .IsOk();
+            Check(ok, "scene RC capture brightness reads back");
+        }
+
         RetireHandle(device, handles, exported, removals);
         for (const render::RenderHandle handle : frameRetired) {
             RetireHandle(device, handles, handle, removals);
@@ -13403,7 +13485,7 @@ void RunCaptureRefreshScene(graphics::Device& device, Allocator& allocator,
 
     if (complete) {
         printf("    scene RC %s\n", path == render::RenderPath::Deferred ? "Deferred" : "Forward+");
-        CheckCaptureRefreshScene(images, &Check);
+        CheckCaptureRefreshScene(images, brightness, &Check);
     }
 
     Array<render::RenderHandle> closed(allocator);

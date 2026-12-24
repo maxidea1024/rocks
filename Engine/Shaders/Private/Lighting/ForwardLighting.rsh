@@ -233,9 +233,12 @@ float ForwardIndirectOcclusion(float4 svPosition) {
 // 층을 쓰지 않는다).
 // 확산(sky SH)·반사(IBL)를 따로 돌려준다(ThinTranslucent — 32.12절 RS9d2). ssr은 Forward+ screen-space 반사(34.2절
 // RS10d — 불투명 base pass만, 그 밖은 0)다.
-LightingSplit ForwardSkyLightSplit(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion, float4 ssr) {
+// indirectIrradiance는 구운 확산이 준 빛의 휘도다(30.6.8절 RS7e3 — 구운 조명을 받지 않는 표면은 0).
+LightingSplit ForwardSkyLightSplit(MaterialInputs inputs, SurfaceAttributes surface, float indirectIrradiance,
+                                   float indirectOcclusion, float4 ssr) {
     LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
-    const ShadingParameters shading = ForwardShadingParameters(inputs, surface);
+    ShadingParameters shading = ForwardShadingParameters(inputs, surface);
+    shading.indirectIrradiance = indirectIrradiance;
     if (shading.shadingModel != ShadingModelUnlit && shading.supported) {
         const bool captureFace = reflectionCaptureParameters.x != 0u;
         const float roughness = captureFace ? 1.0 : saturate(surface.roughness);
@@ -249,6 +252,7 @@ LightingSplit ForwardSkyLightSplit(MaterialInputs inputs, SurfaceAttributes surf
     return result;
 }
 
-float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion, float4 ssr) {
-    return LightingSplitSum(ForwardSkyLightSplit(inputs, surface, indirectOcclusion, ssr));
+float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectIrradiance, float indirectOcclusion,
+                       float4 ssr) {
+    return LightingSplitSum(ForwardSkyLightSplit(inputs, surface, indirectIrradiance, indirectOcclusion, ssr));
 }

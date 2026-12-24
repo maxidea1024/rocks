@@ -117,8 +117,8 @@ float4 ConversionGBufferValues(SurfaceAttributes original, LayeredSurfaceFrame f
     }
 
     original.irisPlaneNormalCode = EncodeOctahedral(frame.irisPlaneNormal) * 0.5 + 0.5;
-    const GBufferTargets targets = LayeredGBufferFromPixel(uint2(0u, 0u), topLayer, scatterWords);
-    const GBufferData decoded = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d);
+    const GBufferTargets targets = LayeredGBufferFromPixel(uint2(0u, 0u), topLayer, scatterWords, PlainGBufferOcclusion());
+    const GBufferData decoded = DecodeGBuffer(targets.a, targets.b, targets.c, targets.d, PlainGBufferOcclusion());
     const ShadingParameters expected = MakeShadingParameters(original);
     const ShadingParameters actual = MakeShadingParameters(GBufferSurfaceAttributes(decoded));
     const float4 customData = EncodeGBufferCustomData(original, frame.normal);

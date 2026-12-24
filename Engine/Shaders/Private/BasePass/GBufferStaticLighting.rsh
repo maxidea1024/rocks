@@ -14,9 +14,16 @@
 #include "/Engine/Private/Shading/ToonShading.rsh"
 #endif
 
-// 장면 색에 더할 값(rgb = 확산 × preExposure)이다. a는 산란 view의 SubsurfaceProfile 화소만 확산 휘도 ×
+struct GBufferStaticLightingResult {
+    float4 sceneColor;
+    // GBuffer C 알파에 담을 간접 조도다(StaticSurfaceLighting::irradiance).
+    float indirectIrradiance;
+};
+
+// sceneColor는 장면 색에 더할 값(rgb = 확산 × preExposure)이다. a는 산란 view의 SubsurfaceProfile 화소만 확산 휘도 ×
 // preExposure이고(UE FLightAccumulator 산란 휘도 — 조명 pass와 같은 규칙, 32.6.13절), 나머지는 0이다.
-float4 GBufferStaticLighting(MaterialInputs inputs, SurfaceAttributes surface, uint instanceIndex, float2 uv) {
+GBufferStaticLightingResult GBufferStaticLighting(MaterialInputs inputs, SurfaceAttributes surface,
+                                                  uint instanceIndex, float2 uv) {
     ShadingParameters shading = MakeShadingParameters(surface);
     const bool scattering =
         ShadingModelUsesSubsurfaceProfile(surface.shadingModel) && (viewFlags & SubsurfaceViewScattering) != 0u;
@@ -33,9 +40,12 @@ float4 GBufferStaticLighting(MaterialInputs inputs, SurfaceAttributes surface, u
 #if !CLEAR_COAT_BOTTOM_NORMAL
     shading.clearCoatBottomNormal = inputs.pixelNormal;
 #endif
-    const float3 diffuse =
-        StaticLightingDiffuse(shading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector,
+    const StaticSurfaceLighting lighting =
+        EvaluateStaticLighting(shading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector,
                               saturate(surface.ambientOcclusion), instanceIndex, uv);
-    const float scatter = scattering ? Luminance(diffuse) : 0.0;
-    return float4(diffuse, scatter) * preExposure;
+    const float scatter = scattering ? Luminance(lighting.diffuse) : 0.0;
+    GBufferStaticLightingResult result;
+    result.sceneColor = float4(lighting.diffuse, scatter) * preExposure;
+    result.indirectIrradiance = lighting.irradiance;
+    return result;
 }

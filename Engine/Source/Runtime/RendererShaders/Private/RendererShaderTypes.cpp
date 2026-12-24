@@ -140,6 +140,8 @@ constexpr char TranslucencyVolumeMarkCopySource[] =
 constexpr char LayeredGBufferResolveSource[] = "/Engine/Private/Layered/LayeredGBufferResolve.rsf";
 constexpr char LayeredClosureLightingSource[] =
     "/Engine/Private/Layered/LayeredClosureLighting.rsf";
+constexpr char StaticAmbientOcclusionSource[] =
+    "/Engine/Private/Deferred/StaticAmbientOcclusion.rsf";
 constexpr char AmbientCubemapCompositeSource[] =
     "/Engine/Private/Deferred/AmbientCubemapComposite.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
@@ -2306,8 +2308,26 @@ constexpr shader::ShaderTypeDesc MakeAmbientCubemapCompositePixel() noexcept {
 constexpr shader::ShaderTypeDesc AmbientCubemapCompositePixelDesc =
     MakeAmbientCubemapCompositePixel();
 
+// 구운 조명에 화면 AO를 곱하는 PS(30.6.8절 RS7e3 — Deferred만, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout StaticAmbientOcclusionLayouts[] = {
+    shader::ShaderParameterLayoutOf<StaticAmbientOcclusionParameters>(),
+    shader::ShaderParameterLayoutOf<StaticAmbientOcclusionConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeStaticAmbientOcclusionPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        StaticAmbientOcclusionPixelType, StaticAmbientOcclusionSource,
+        "StaticAmbientOcclusionPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
+    desc.parameterLayouts = StaticAmbientOcclusionLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc StaticAmbientOcclusionPixelDesc =
+    MakeStaticAmbientOcclusionPixel();
+
 // 다층 표면 화소 데이터 해독 PS(LayeredSurface 8.7절 — DeferredLayered만)다.
 constexpr shader::ShaderParameterLayout LayeredGBufferResolveLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<LayeredGBufferResolveParameters>()};
 
 constexpr shader::ShaderPermutationDimension LayeredGBufferResolveDimensions[] = {
@@ -2641,6 +2661,9 @@ constexpr shader::ShaderTypeDesc ReflectionCaptureFaceComputeDesc =
     MakeSkyLightCaptureCompute(ReflectionCaptureFaceComputeType, "ReflectionCaptureFaceCompute");
 constexpr shader::ShaderTypeDesc ReflectionCaptureCopyComputeDesc =
     MakeSkyLightCaptureCompute(ReflectionCaptureCopyComputeType, "ReflectionCaptureCopyCompute");
+constexpr shader::ShaderTypeDesc ReflectionCaptureBrightnessComputeDesc =
+    MakeSkyLightCaptureCompute(ReflectionCaptureBrightnessComputeType,
+                               "ReflectionCaptureBrightnessCompute");
 constexpr shader::ShaderTypeDesc SkyCubemapCopyComputeDesc =
     MakeSkyLightCaptureCompute(SkyCubemapCopyComputeType, "SkyCubemapCopyCompute");
 
@@ -3125,6 +3148,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DebugPrintTextVertexDesc,
     &DebugPrintTextPixelDesc,
     &AmbientCubemapCompositePixelDesc,
+    &StaticAmbientOcclusionPixelDesc,
     &LayeredGBufferResolvePixelDesc,
     &LayeredClosureLightingPixelDesc,
     &LayeredClosureReflectionPixelDesc,
@@ -3178,6 +3202,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SkyIrradianceComputeDesc,
     &ReflectionCaptureFaceComputeDesc,
     &ReflectionCaptureCopyComputeDesc,
+    &ReflectionCaptureBrightnessComputeDesc,
     &SkyCubemapCopyComputeDesc,
     &SkyCloudComposePixelDesc,
     &PostHistogramComputeDesc,

@@ -37,6 +37,7 @@ static_assert(ViewFlagHeightFogHoldout == VIEW_FLAG_HEIGHT_FOG_HOLDOUT);
 // view 종류 bit(HLSL Shared/ViewFlagDefinitions.h — 51.5.9절 PP2d)도 같다.
 static_assert(ViewFlagDeferred == VIEW_FLAG_DEFERRED);
 static_assert(ViewFlagMirrored == VIEW_FLAG_MIRRORED);
+static_assert(ViewFlagBakedLighting == VIEW_FLAG_BAKED_LIGHTING);
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
@@ -1471,6 +1472,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         result.constants.viewFlags |= ViewFlagPropagateAlpha;
     }
 
+    // 구운 조명이 있는 view다(30.6.8절 RS7e3). capture view도 같은 GBuffer 부호화를 쓴다.
+    const bool bakedLighting = scene.HasLightmapInstances();
+    if (bakedLighting) {
+        result.constants.viewFlags |= ViewFlagBakedLighting;
+    }
+
     const RenderLightTable& environment = scene.Lights();
     result.constants.viewFlags |= EnvironmentHoldoutViewFlags(
         environment.SkyAtmosphere().present && environment.SkyAtmosphere().holdout,
@@ -1492,6 +1499,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.readsStaticShadows = ReadsStaticShadows(result.view.renderPath, staticShadowCaps_);
     LightGridSettings gridSettings = lightGrid_;
     gridSettings.readsStaticShadows = result.readsStaticShadows;
+    gridSettings.reflectionMixing = MakeReflectionMixing(result.view.reflectionMixingSettings);
+    gridSettings.reflectionCaptureSlots = bakedLighting ? reflectionCaptures_.slotCount : 0u;
     if (auto grid =
             BuildViewLightGrid(result.view, result.lights, scene.Lights(), captures, captureSlots,
                                gridSettings, maxLightGridEntries_, result.lightGrid);

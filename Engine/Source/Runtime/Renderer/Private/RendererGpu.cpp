@@ -43,6 +43,7 @@
 #include <Renderer/PostVisualizeDepthOfField.h>
 #include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/RectLightLtc.h>
+#include <Renderer/ReflectionBrightnessGpu.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/SceneSupply.h>
@@ -1114,11 +1115,21 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 구운 조명의 화면 AO(30.6.8절 RS7e3): Deferred와 같이 쿠킹된다(NotFound면 구운 조명이 있는
+    // Deferred view에서 알린다).
+    StaticAmbientOcclusionShaders staticAmbientOcclusion;
+    if (auto opened =
+            OpenStaticAmbientOcclusion(*allocator_, shaders, slots, staticAmbientOcclusion);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 다층 표면 화소 데이터 해독(LayeredSurface 8.7절): DeferredLayered와 같이 쿠킹된다(NotFound면
     // Project가 DeferredLayered를 쿠킹한 Deferred view에서 알린다).
     LayeredGBufferResolveShaders layeredGBufferResolve;
-    if (auto opened = OpenLayeredGBufferResolve(*allocator_, shaders, desc_.clearCoatBottomNormal,
-                                                desc_.irisNormal, layeredGBufferResolve);
+    if (auto opened =
+            OpenLayeredGBufferResolve(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                      desc_.irisNormal, layeredGBufferResolve);
         !opened && opened.Error() != ErrorCode::NotFound) {
         return opened;
     }
@@ -1664,6 +1675,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     waterCompositeMissingReported_ = false;
     ambientCubemapComposite_ = Move(ambientCubemapComposite);
     ambientCubemapCompositeMissingReported_ = false;
+    staticAmbientOcclusion_ = Move(staticAmbientOcclusion);
+    staticAmbientOcclusionMissingReported_ = false;
     layeredGBufferResolve_ = Move(layeredGBufferResolve);
     layeredClosureLighting_ = Move(layeredClosureLighting);
     layeredClosureReflection_ = Move(layeredClosureReflection);
@@ -2468,7 +2481,17 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         }
     }
 
+    if (!scene.reflectionBrightness.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.reflectionBrightness); !pushed) {
+            Log::Error(LogRenderer,
+                       "Reflection brightness handle {Index} could not be handed back for retire: "
+                       "{Error}",
+                       scene.reflectionBrightness.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
     scene.reflectionArray = RenderHandle{};
+    scene.reflectionBrightness = RenderHandle{};
     scene.reflectionArrayCubes = 0;
     scene.reflectionArraySize = 0;
 }
@@ -2480,6 +2503,7 @@ RendererGpu::LatestReflectionCaptures(RenderSceneId scene) const noexcept {
         out.cubeArray = buffers->reflectionArray;
         out.cubes = buffers->reflectionArrayCubes;
         out.size = buffers->reflectionArraySize;
+        out.brightness = buffers->reflectionBrightness;
         out.faces = buffers->latestReflectionCaptureFaces;
         out.facesSlot = buffers->latestReflectionCaptureFacesSlot;
     }
@@ -2496,7 +2520,9 @@ Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handl
     bool usable = false;
     if (!buffers.reflectionArray.IsNull()) {
         auto state = handles.State(buffers.reflectionArray);
-        usable = state && state.Value() == RenderResourceState::Ready &&
+        auto brightnessState = handles.State(buffers.reflectionBrightness);
+        usable = state && state.Value() == RenderResourceState::Ready && brightnessState &&
+                 brightnessState.Value() == RenderResourceState::Ready &&
                  buffers.reflectionArraySize == size;
         if (!usable) {
             Log::Warning(
@@ -2517,13 +2543,20 @@ Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handl
             return Result<void>::Failure(imported.Error());
         }
 
+        auto brightness = graph.ImportBuffer(buffers.reflectionBrightness, "ReflectionBrightness");
+        if (!brightness) {
+            return Result<void>::Failure(brightness.Error());
+        }
+
         if (buffers.reflectionArrayCubes >= required) {
             out.array = imported.Value();
+            out.brightness = brightness.Value();
             out.cubes = buffers.reflectionArrayCubes;
             return Result<void>::Success();
         }
 
         out.previous = imported.Value();
+        out.previousBrightness = brightness.Value();
         out.previousCubes = buffers.reflectionArrayCubes;
         out.copyPending = true;
     }
@@ -2545,7 +2578,13 @@ Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handl
         return Result<void>::Failure(created.Error());
     }
 
+    auto brightness = CreateReflectionBrightnessBuffer(graph, cubes);
+    if (!brightness) {
+        return Result<void>::Failure(brightness.Error());
+    }
+
     out.array = created.Value();
+    out.brightness = brightness.Value();
     out.cubes = cubes;
     out.created = true;
     out.clearPending = true;
@@ -2583,6 +2622,12 @@ Result<void> RendererGpu::CopyReflectionCaptureArray(RenderGraph& graph, Pipelin
     if (auto copied = AddReflectionCaptureArrayCopyPasses(
             graph, cache, *shaders_, skyLight_, bindings, array.previous, array.array,
             array.previousCubes, renderer_->ReflectionCaptures().resolution);
+        !copied) {
+        return copied;
+    }
+
+    if (auto copied = AddReflectionBrightnessCopyPass(graph, array.previousBrightness,
+                                                      array.brightness, array.previousCubes);
         !copied) {
         return copied;
     }
@@ -2645,6 +2690,11 @@ Result<void> RendererGpu::AddSpecifiedReflectionCaptures(const graphics::Device&
                 return cleared;
             }
 
+            if (auto cleared = AddReflectionBrightnessClearPass(graph, array.brightness, job.slot);
+                !cleared) {
+                return cleared;
+            }
+
             array.written = true;
             continue;
         }
@@ -2652,7 +2702,7 @@ Result<void> RendererGpu::AddSpecifiedReflectionCaptures(const graphics::Device&
         if (auto added = AddReflectionCaptureCubemapPasses(
                 graph, cache, *shaders_, skyLight_, bindings, source,
                 static_cast<float>(job.sourceCubemapAngle), frame.resolution, array.array,
-                job.slot);
+                array.brightness, job.slot);
             !added) {
             return added;
         }
@@ -2696,6 +2746,17 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
         }
 
         scratch = created.Value();
+        array.brightnessScratch = GraphTexture{};
+        // 평균 밝기는 하늘을 빼기 전의 색으로 잰다(30.6.8절 RS7e3 — UE는 알파를 곱하기 전에 잰다).
+        // 하늘을 빼는 capture는 하늘까지 담은 cube를 따로 만든다.
+        if (frame.skyLightPresent) {
+            auto brightnessScratch = CreateReflectionCaptureScratch(graph, frame.resolution);
+            if (!brightnessScratch) {
+                return Result<void>::Failure(brightnessScratch.Error());
+            }
+
+            array.brightnessScratch = brightnessScratch.Value();
+        }
     }
 
     ReflectionCaptureFaceInputs inputs;
@@ -2713,6 +2774,16 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
         return added;
     }
 
+    const bool separateBrightness = !array.brightnessScratch.IsNull();
+    if (separateBrightness) {
+        inputs.scratch = array.brightnessScratch;
+        inputs.skyLightPresent = false;
+        if (auto added = AddReflectionCaptureFacePass(graph, cache, *shaders_, skyLight_, inputs);
+            !added) {
+            return added;
+        }
+    }
+
     if (view.captureFace + 1 < ReflectionCaptureFaceCount) {
         return Result<void>::Success();
     }
@@ -2724,6 +2795,23 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
                                        frame.resolution, graphics::Filter::Bilinear);
         !downsampled) {
         return downsampled;
+    }
+
+    if (separateBrightness) {
+        if (auto downsampled = AddSkyCubeDownsamplePasses(
+                graph, cache, *shaders_, skyLight_, bindings, array.brightnessScratch,
+                frame.resolution, graphics::Filter::Bilinear);
+            !downsampled) {
+            return downsampled;
+        }
+    }
+
+    if (auto measured = AddReflectionCaptureBrightnessPass(
+            graph, cache, *shaders_, skyLight_, bindings,
+            separateBrightness ? array.brightnessScratch : scratch, frame.resolution,
+            array.brightness, frame.jobs[view.captureJob].slot);
+        !measured) {
+        return measured;
     }
 
     array.written = true;
@@ -2940,6 +3028,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     waterComposite_ = SingleLayerWaterCompositeShaders{};
     waterCompositeOpen_ = false;
     ambientCubemapComposite_ = AmbientCubemapCompositeShaders{};
+    staticAmbientOcclusion_ = StaticAmbientOcclusionShaders{};
     layeredGBufferResolve_ = LayeredGBufferResolveShaders{};
     layeredClosureLighting_ = DeferredLightingShaders{};
     layeredClosureReflection_ = DeferredLightingShaders{};
@@ -9743,6 +9832,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return added;
         }
 
+        // 구운 조명이 있는 view는 capture slot의 평균 밝기를 광원 데이터 끝에서 읽는다(30.6.8절
+        // RS7e3). capture가 있으면 배열과 버퍼가 늘 있다.
+        if (!captureArray.brightness.IsNull()) {
+            if (auto added = AddReflectionBrightnessUploadPass(
+                    graph, captureArray.brightness, view.lightGrid, lightGridOutput.lightData);
+                !added) {
+                return added;
+            }
+        }
+
         output.lightData = lightGridOutput.lightData;
         output.lightGrid = lightGridOutput.grid;
         // 넘침 진단 판은 다음 AddScenePasses 시작에 요청한다(53.4절 FU4).
@@ -10547,9 +10646,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (layeredView) {
                 const LayeredGBufferResolveInputs resolveInputs{
-                    output.layeredSurface, output.layeredTopLayer, output.gbufferA,
-                    output.gbufferB,       output.gbufferC,        output.gbufferD,
-                    view.view.viewRectMin, view.view.renderSize};
+                    &bindings,       output.layeredSurface, output.layeredTopLayer,
+                    output.gbufferA, output.gbufferB,       output.gbufferC,
+                    output.gbufferD, view.view.viewRectMin, view.view.renderSize};
                 if (auto resolved = AddLayeredGBufferResolvePass(
                         graph, cache, *shaders_, layeredGBufferResolve_, resolveInputs);
                     !resolved) {
@@ -11412,6 +11511,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 만들어졌을 때만 그 최종 출력에 곱한다. 흰 대체·GTAO 이력에는 쓰지 않는다).
         if (decalView && deferred && screenAo != aoWhite) {
             if (auto added = addDecals(DecalRenderStage::AmbientOcclusion, screenAo); !added) {
+                return added;
+            }
+        }
+
+        // 구운 조명에 화면 AO를 곱한다(30.6.8절 RS7e3 — AO decal 뒤, 직접광을 더하기 전).
+        if (drawMaterials && deferred &&
+            StaticAmbientOcclusionNeeded(
+                view.view, (view.constants.viewFlags & ViewFlagBakedLighting) != 0,
+                screenAo != aoWhite,
+                ResolveIndirectLightingMethods(view.view.post, IndirectLightingCaps{}))) {
+            if (!staticAmbientOcclusion_.IsOpen()) {
+                if (!staticAmbientOcclusionMissingReported_) {
+                    staticAmbientOcclusionMissingReported_ = true;
+                    Log::Error(LogRenderer,
+                               "StaticAmbientOcclusionPixel is missing from the engine shader set "
+                               "(recook the engine shaders); Deferred views draw baked lighting "
+                               "without ambient occlusion");
+                }
+            } else if (auto added = AddStaticAmbientOcclusionPass(
+                           graph, cache, *shaders_, staticAmbientOcclusion_,
+                           StaticAmbientOcclusionInputs{
+                               output.sceneColor, output.gbufferB, screenAo, view.view.viewRectMin,
+                               view.view.renderSize,
+                               view.view.post.ambientOcclusionStaticFraction});
+                       !added) {
                 return added;
             }
         }
@@ -16136,19 +16260,33 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     // 새로 만든 cube array는 다음 프레임에 이어 쓴다(옛 handle은 회수 — 30.3절 RS7b2).
     if (captureArray.created && captureArray.written) {
+        // 옛 handle 둘의 자리를 먼저 잡아 export 뒤에는 실패하지 않게 한다.
+        if (auto reserved = retired.TryReserve(retired.Size() + 3); !reserved) {
+            return reserved;
+        }
+
         auto exported = graph.ExportTexture(captureArray.array);
         if (!exported) {
             return Result<void>::Failure(exported.Error());
         }
 
+        auto exportedBrightness =
+            graph.ExportBuffer(captureArray.brightness, graphics::ResourceAccess::CopySource);
+        if (!exportedBrightness) {
+            (void)retired.TryPushBack(exported.Value());
+            return Result<void>::Failure(exportedBrightness.Error());
+        }
+
         if (!buffers.reflectionArray.IsNull()) {
-            if (auto pushed = retired.TryPushBack(buffers.reflectionArray); !pushed) {
-                (void)retired.TryPushBack(exported.Value());
-                return pushed;
-            }
+            (void)retired.TryPushBack(buffers.reflectionArray);
+        }
+
+        if (!buffers.reflectionBrightness.IsNull()) {
+            (void)retired.TryPushBack(buffers.reflectionBrightness);
         }
 
         buffers.reflectionArray = exported.Value();
+        buffers.reflectionBrightness = exportedBrightness.Value();
         buffers.reflectionArrayCubes = captureArray.cubes;
         buffers.reflectionArraySize = renderer_->ReflectionCaptures().resolution;
     }

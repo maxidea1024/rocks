@@ -477,6 +477,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
         if (HasLightmap(row)) {
             lightmapAtlases_->AddUser(desc.staticLighting.atlas);
+            ++lightmapInstanceCount_;
         }
 
         ++liveCount_;
@@ -1306,6 +1307,7 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
 
     if (HasLightmap(row)) {
         lightmapAtlases_->RemoveUser(staticLighting_[row].atlas);
+        --lightmapInstanceCount_;
         staticLighting_[row] = RenderStaticLightingDesc{};
     }
 

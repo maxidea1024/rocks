@@ -116,9 +116,17 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     }
 #endif
     const float indirectOcclusion = ForwardIndirectOcclusion(inputs.svPosition);
-    const float3 sky = ForwardSkyLight(inputs, surface, indirectOcclusion, ssr);
-    // VoxelConeTracing 확산 GI(36.4b절 VC4c — sky 확산과 같은 조건)다.
     const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
+    // 반사가 라이트맵의 간접 조도를 읽으므로 라이트맵을 먼저 푼다(30.6.8절 RS7e3).
+    float indirectIrradiance = 0.0;
+#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+    const StaticSurfaceLighting staticLighting = EvaluateStaticLighting(
+        giShading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector, saturate(surface.ambientOcclusion),
+        VertexInputGetInstanceIndex(varyings), VertexInputGetLightmapUv(varyings));
+    indirectIrradiance = staticLighting.irradiance;
+#endif
+    const float3 sky = ForwardSkyLight(inputs, surface, indirectIrradiance, indirectOcclusion, ssr);
+    // VoxelConeTracing 확산 GI(36.4b절 VC4c — sky 확산과 같은 조건)다.
     const float3 voxelDiffuse = giShading.shadingModel != ShadingModelUnlit && giShading.supported
                                     ? ForwardVoxelIndirectDiffuse(giShading.diffuseColor * SkyLightingDiffuseScale(giShading),
                                                                   inputs.svPosition)
@@ -126,10 +134,7 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     float3 lighting = direct + sky + voxelDiffuse;
 #if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
     // 라이트맵 확산(30.6.5절 RS7e1)이다. 화면 AO도 곱한다(UE forward IndirectOcclusion).
-    lighting += StaticLightingDiffuse(giShading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector,
-                                      saturate(surface.ambientOcclusion), VertexInputGetInstanceIndex(varyings),
-                                      VertexInputGetLightmapUv(varyings)) *
-                indirectOcclusion;
+    lighting += staticLighting.diffuse * indirectOcclusion;
 #endif
     sceneColor = float4((surface.emissive + lighting) * preExposure, 0.0);
     // Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 + 0.45·F0다.

@@ -17,6 +17,7 @@ uint LoadLayeredWord(uint2 pixel, uint index) {
 }
 
 #include "/Engine/Private/Layered/LayeredGBufferFromPixel.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 
 void LayeredGBufferResolvePixel(float4 svPosition : SV_Position, out float4 gbufferA : SV_Target0,
                                 out float4 gbufferB : SV_Target1, out float4 gbufferC : SV_Target2
@@ -35,7 +36,8 @@ void LayeredGBufferResolvePixel(float4 svPosition : SV_Position, out float4 gbuf
         scatterWords.y = LayeredResolveWord(pixel, LayeredScatterSlice + 1u);
     }
 #endif
-    const GBufferTargets targets = LayeredGBufferFromPixel(pixel, topLayer, scatterWords);
+    const GBufferTargets targets = LayeredGBufferFromPixel(pixel, topLayer, scatterWords,
+                                                           ViewGBufferOcclusionDithered(svPosition.xy));
     gbufferA = targets.a;
     gbufferB = targets.b;
     gbufferC = targets.c;

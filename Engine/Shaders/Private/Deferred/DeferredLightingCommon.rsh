@@ -57,6 +57,7 @@ bool DeferredIsOrthographicView() {
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Lighting/VoxelIndirectDiffuse.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 
@@ -138,7 +139,8 @@ DeferredPixel DecodeDeferredPixel(float4 svPosition) {
     const float depth = sceneDepth.Load(pixel);
     const float4 encodedB = gbufferB.Load(pixel);
     const float4 customData = DeferredGBufferCustomData(DecodeGBufferShadingModel(encodedB.w), pixel.xy);
-    const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel), customData);
+    const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel), customData,
+                                              ViewGBufferOcclusion());
     // 픽셀 중심 → view 사각형 안 ndc(위가 +y) → clip → translated world.
     const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
     const float4 clip = float4(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0, depth, 1.0);
@@ -160,6 +162,7 @@ DeferredPixel DecodeDeferredPixel(float4 svPosition) {
         GBufferSelfShadowOnly(gbuffer.perObjectData) ? ObjectShadowReceiverSelf : ObjectShadowReceiverInset;
     lit.shading.staticShadows = DeferredStaticShadows(gbuffer.staticLighting, pixel.xy);
     lit.shading.staticLighting = gbuffer.staticLighting;
+    lit.shading.indirectIrradiance = gbuffer.indirectIrradiance;
     // 산란 켬 view의 profile 픽셀은 base color 1이다(UE DeferredShadingCommon.ush:1151–1156 — F0는 위에서 실제 base
     // color로 만들었다, sky 확산 색·AO multi-bounce도 이 값).
     const bool scattering = ShadingModelUsesSubsurfaceProfile(gbuffer.shadingModel) &&

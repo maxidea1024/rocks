@@ -5,7 +5,7 @@
 //
 // 사용 예(해독 pass PS):
 //   const LayeredTopLayer top = UnpackLayeredTopLayer(layeredTopLayer.Load(texel));
-//   const GBufferTargets targets = LayeredGBufferFromPixel(pixel, top, scatterWords);
+//   const GBufferTargets targets = LayeredGBufferFromPixel(pixel, top, scatterWords, storage);
 #pragma once
 
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
@@ -55,7 +55,8 @@ SurfaceAttributes LayeredApproximateSurface(inout LayeredReader reader, LayeredP
 }
 
 // 화소 하나의 GBuffer A–D 값이다. scatterWords는 산란 데이터 두 단어로 Eye의 profile만 읽는다.
-GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, uint2 scatterWords) {
+GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, uint2 scatterWords,
+                                       GBufferOcclusionStorage storage) {
     LayeredReader reader = BeginLayeredReader(pixel);
     const LayeredPixel layered = ReadLayeredHeader(reader);
     SurfaceAttributes surface = DefaultSurfaceAttributes();
@@ -65,6 +66,8 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
     data.perObjectData = EncodeGBufferPerObjectData((layered.header.flags & LayeredFlagContactShadow) != 0u,
                                                     (layered.header.flags & LayeredFlagSelfShadowOnly) != 0u);
     data.ambientOcclusion = layered.header.ambientOcclusion;
+    // 다층 표면은 아직 구운 조명을 받지 않는다(Renderer 30.6.1절 RS7e5).
+    data.indirectIrradiance = 0.0;
     data.shadingModel = ShadingModelUnlit;
     data.customData = float4(0.0, 0.0, 0.0, 0.0);
     data.metallic = 0.0;
@@ -133,7 +136,7 @@ GBufferTargets LayeredGBufferFromPixel(uint2 pixel, LayeredTopLayer topLayer, ui
     data.shadingModel = layered.header.kind == LayeredKindNone ? ShadingModelUnlit : surface.shadingModel;
     data.baseColor = surface.baseColor;
     data.roughness = surface.roughness;
-    GBufferTargets targets = EncodeGBuffer(data);
+    GBufferTargets targets = EncodeGBuffer(data, storage);
     if (closureLighting) {
         targets.b.w = MarkGBufferLayeredPixel(targets.b.w);
     }

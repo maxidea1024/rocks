@@ -49,6 +49,38 @@ constexpr Color UnusedSkyTexel(255, 128, 255, 20);
 constexpr double SkyTolerance = 0.03;
 constexpr double SkyRatioTolerance = 0.015;
 
+// 반사 capture다. 배율을 재기 쉽게 반사만 밝게 한다. 평균 밝기에는 이 값이 들어가지 않는다.
+constexpr double CaptureBrightness = 10.0;
+constexpr double CaptureDistance = 200.0;
+constexpr double CaptureOffset = 150.0;
+constexpr double CaptureRadius = 250.0;
+// 이 사각형 안에서는 capture의 거리 알파가 1이다(영향 구 반지름의 0.6 안쪽).
+constexpr int32 CaptureFirstColumn = 13;
+constexpr int32 CaptureLastColumn = 20;
+constexpr int32 CaptureFirstRow = 25;
+constexpr int32 CaptureLastRow = 39;
+// UE ComputeAverageBrightness의 채널 가중이다.
+constexpr double ChannelAverage = 0.3333;
+// 아래 반구만 빛나는 하늘의 여섯 면 평균 비율이다(옆면 넷의 절반과 아랫면).
+constexpr double SkyCoverage = 0.5;
+// Deferred는 간접 조도를 8 bit log2로 저장한다: 한 칸이 4.4 %이고 dither와 반올림이 반 칸씩이다.
+constexpr double DeferredMixTolerance = 0.055;
+constexpr double ForwardMixTolerance = 0.02;
+constexpr double KeptTolerance = 0.002;
+// 배율이 이만큼은 1에서 벗어나야 대조에 뜻이 있다.
+constexpr double MinimumMixChange = 0.1;
+
+// 선반(cm)이다. 그림의 가운데 몇 줄만 가린다.
+constexpr Vec3d ShelfLow(230.0, -260.0, -6.0);
+constexpr Vec3d ShelfHigh(300.0, -40.0, 6.0);
+constexpr double MeshSide = 100.0;
+constexpr int32 ShelfFirstRow = 29;
+constexpr int32 ShelfLastRow = 35;
+constexpr float OcclusionIntensity = 1.0f;
+// 선반 옆의 벽이 적어도 이만큼은 어두워진다.
+constexpr double MinimumOcclusion = 0.03;
+constexpr double OcclusionTolerance = 0.004;
+
 constexpr int32 FirstColumn = 9;
 constexpr int32 LastColumn = 24;
 constexpr int32 FirstRow = 12;
@@ -179,15 +211,51 @@ render::RenderStaticLightingDesc LightmapSceneLighting(uint32 side) noexcept {
     return desc;
 }
 
+render::ViewDesc MakeLightmapSceneView(render::RenderPath path, LightmapSceneFrame frame) noexcept {
+    render::ViewDesc desc = MakeSpecifiedCaptureView(path);
+    using Frame = LightmapSceneFrame;
+    desc.reflectionMixingSettings.enabled =
+        frame == Frame::CaptureLeft || frame == Frame::CaptureBoth ||
+        frame == Frame::SkyEmptySlots || frame == Frame::SkyMixed;
+    if (frame >= Frame::OcclusionKept && frame <= Frame::SunOcclusionApplied) {
+        const bool applied =
+            frame == Frame::OcclusionApplied || frame == Frame::SunOcclusionApplied;
+        desc.post.ambientOcclusionIntensity = OcclusionIntensity;
+        desc.post.ambientOcclusionStaticFraction = applied ? 1.0f : 0.0f;
+    }
+
+    return desc;
+}
+
+render::RenderReflectionCaptureDesc LightmapSceneCapture(uint32 side,
+                                                         LightmapSceneFrame frame) noexcept {
+    render::RenderReflectionCaptureDesc desc;
+    desc.position = Vec3d(CaptureDistance, side == 0 ? -CaptureOffset : CaptureOffset, 0.0);
+    desc.influenceRadius = CaptureRadius;
+    desc.brightness = CaptureBrightness;
+    desc.source = render::RenderReflectionCaptureSource::SpecifiedCubemap;
+    // 선언한 밉 수가 텍스처와 다르면 렌더러가 slot을 비운다.
+    desc.cubemapMips = frame == LightmapSceneFrame::SkyEmptySlots ? SpecifiedCaptureCubeMips + 1
+                                                                  : SpecifiedCaptureCubeMips;
+    return desc;
+}
+
+Mat4d LightmapSceneShelf() noexcept {
+    return Mat4d::Scale((ShelfHigh - ShelfLow) / MeshSide) *
+           Mat4d::Translation((ShelfLow + ShelfHigh) * 0.5);
+}
+
 render::RenderLightDesc LightmapSceneSun(LightmapSceneFrame frame) noexcept {
     render::RenderLightDesc desc;
     desc.kind = render::RenderLightKind::Directional;
     desc.direction = Vec3d(-0.8, 0.0, 0.6);
     desc.tangent = Vec3d(0.0, 1.0, 0.0);
     desc.color = SunColor;
-    desc.directLightingBaked =
-        frame != LightmapSceneFrame::Masked && frame != LightmapSceneFrame::Unbaked;
-    if (frame == LightmapSceneFrame::Masked) {
+    const bool masked = frame == LightmapSceneFrame::Masked ||
+                        frame == LightmapSceneFrame::SunOcclusionKept ||
+                        frame == LightmapSceneFrame::SunOcclusionApplied;
+    desc.directLightingBaked = !masked && frame != LightmapSceneFrame::Unbaked;
+    if (masked) {
         desc.mobility = render::RenderLightMobility::Stationary;
         desc.castStaticShadows = true;
         desc.precomputedValid = true;
@@ -217,6 +285,8 @@ render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noexcept {
         desc.castShadows = false;
         break;
     case LightmapSceneFrame::SkyOccluded:
+    case LightmapSceneFrame::SkyEmptySlots:
+    case LightmapSceneFrame::SkyMixed:
         desc.diffuse = render::RenderSkyLightDiffuse::OccludedInLightmap;
         break;
     default:
@@ -280,10 +350,163 @@ void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool readsSkyOcclu
     }
 }
 
+double Luminance(const Vec3d& color) noexcept {
+    return static_cast<double>(LinearColor(static_cast<float>(color.x), static_cast<float>(color.y),
+                                           static_cast<float>(color.z), 1.0f)
+                                   .Luminance());
+}
+
+// 벽이 받는 정적 간접 조도의 휘도다(확산 색을 곱하기 전).
+double ExpectedIrradiance(uint32 side) noexcept {
+    const Vec3d lightmap = ExpectedLightmap(side);
+    const double diffuse = 1.0 - Metallic;
+    return Luminance(Vec3d(lightmap.x / (BaseColor.x * diffuse),
+                           lightmap.y / (BaseColor.y * diffuse),
+                           lightmap.z / (BaseColor.z * diffuse)));
+}
+
+// 화소 하나의 세 채널에서 value ÷ base의 최대·최소다.
+struct RatioRange {
+    double low = 1.0e9;
+    double high = -1.0e9;
+
+    void Add(const Vec3d& value, const Vec3d& base) noexcept {
+        const double ratios[] = {value.x / base.x, value.y / base.y, value.z / base.z};
+        for (const double ratio : ratios) {
+            low = math::Min(low, ratio);
+            high = math::Max(high, ratio);
+        }
+    }
+
+    double Error(double expected) const noexcept {
+        return math::Max(math::Abs(low / expected - 1.0), math::Abs(high / expected - 1.0));
+    }
+};
+
+usize ScenePixel(uint32 side, int32 x, int32 y) noexcept {
+    const int32 column = side == 0 ? x : SpecifiedCaptureSceneSize.x - 1 - x;
+    return static_cast<usize>(y) * static_cast<usize>(SpecifiedCaptureSceneSize.x) +
+           static_cast<usize>(column);
+}
+
+// 반사와 구운 조명의 섞기를 대조한다(30.6.8절 RS7e3). 벽의 roughness 0.45는 섞기 구간(0.1–0.3)
+// 밖이라 배율은 간접 조도 ÷ 평균 밝기 그대로다.
+void CheckLightmapSceneMixing(const Array<Array<uint8>>& frames, bool deferred,
+                              bool readsSkyOcclusion, DecalCheck check) noexcept {
+    using Frame = LightmapSceneFrame;
+    const auto at = [&frames](Frame frame, usize pixel) noexcept {
+        return PixelAt(frames[static_cast<usize>(frame)], pixel);
+    };
+    const double tolerance = deferred ? DeferredMixTolerance : ForwardMixTolerance;
+    for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
+        const Vec3 color = SpecifiedCaptureColor(side);
+        const double captureAverage =
+            static_cast<double>(color.x + color.y + color.z) * ChannelAverage;
+        const double irradiance = ExpectedIrradiance(side);
+        const double captureWeight = irradiance / captureAverage;
+        const double skyRatio = readsSkyOcclusion ? ExpectedSkyRatio(side) : 1.0;
+        const double skyIrradiance =
+            Luminance(Vec3d(SkyColor.x * SkyLowerColor.x, SkyColor.y * SkyLowerColor.y,
+                            SkyColor.z * SkyLowerColor.z)) *
+            SkyLobe(Vec3d(-1.0, 0.0, 0.0)) * skyRatio;
+        const double skyAverage = SkyCoverage * ChannelAverage *
+                                  (SkyLowerColor.x + SkyLowerColor.y + SkyLowerColor.z) *
+                                  Luminance(SkyColor);
+        const double skyWeight = (irradiance + skyIrradiance) / skyAverage;
+        RatioRange captureRatio;
+        RatioRange skyMixed;
+        double grown = 0.0;
+        double empty = 0.0;
+        for (int32 y = CaptureFirstRow; y < CaptureLastRow; ++y) {
+            for (int32 x = CaptureFirstColumn; x < CaptureLastColumn; ++x) {
+                const usize pixel = ScenePixel(side, x, y);
+                const Vec3d baked = at(Frame::Baked, pixel);
+                const Vec3d mixed = at(Frame::CaptureBoth, pixel);
+                captureRatio.Add(mixed - baked, at(Frame::CapturePlain, pixel) - baked);
+                if (side == 0) {
+                    grown = math::Max(grown, RelativeError(at(Frame::CaptureLeft, pixel), mixed));
+                }
+
+                const Vec3d sky = at(Frame::SkyMixed, pixel);
+                empty = math::Max(empty, RelativeError(at(Frame::SkyEmptySlots, pixel), sky));
+                // 섞지 않은 하늘 반사는 SkyBaked에서 라이트맵을 뺀 값이다.
+                const Vec3d reflection = at(Frame::SkyBaked, pixel) - baked;
+                skyMixed.Add(sky - at(Frame::SkyOccluded, pixel) + reflection, reflection);
+            }
+        }
+
+        const char* name = side == 0 ? "left" : "right";
+        printf(
+            "    scene LM %s reflection: weight %.4f to %.4f, reference %.4f; sky weight %.4f to "
+            "%.4f, reference %.4f; grown array %.5f, empty slots %.5f\n",
+            name, captureRatio.low, captureRatio.high, captureWeight, skyMixed.low, skyMixed.high,
+            skyWeight, grown, empty);
+        check(math::Abs(captureWeight - 1.0) >= MinimumMixChange &&
+                  math::Abs(skyWeight - 1.0) >= MinimumMixChange,
+              "scene LM reflections are mixed by a weight away from one");
+        check(captureRatio.Error(captureWeight) <= tolerance,
+              "scene LM capture reflection is scaled by the baked irradiance over its brightness");
+        check(grown <= KeptTolerance,
+              "scene LM keeps the capture brightness when the capture array grows");
+        check(skyMixed.Error(skyWeight) <= tolerance,
+              "scene LM stationary sky reflection is mixed with the baked irradiance");
+        check(empty <= KeptTolerance,
+              "scene LM empty capture slots leave the mixed sky reflection alone");
+    }
+}
+
+// 구운 조명의 화면 AO를 대조한다(30.6.8절 RS7e3). 왼쪽 벽에서 선반을 뺀 화소만 본다.
+void CheckLightmapSceneOcclusion(const Array<Array<uint8>>& frames, bool deferred,
+                                 DecalCheck check) noexcept {
+    using Frame = LightmapSceneFrame;
+    const auto at = [&frames](Frame frame, usize pixel) noexcept {
+        return PixelAt(frames[static_cast<usize>(frame)], pixel);
+    };
+    double kept = 0.0;
+    double fraction = 0.0;
+    double sunError = 0.0;
+    RatioRange applied;
+    for (int32 y = FirstRow; y < LastRow; ++y) {
+        if (y >= ShelfFirstRow && y < ShelfLastRow) {
+            continue;
+        }
+
+        for (int32 x = FirstColumn; x < LastColumn; ++x) {
+            const usize pixel = ScenePixel(0, x, y);
+            const Vec3d baked = at(Frame::Baked, pixel);
+            const Vec3d off = at(Frame::OcclusionKept, pixel);
+            const Vec3d on = at(Frame::OcclusionApplied, pixel);
+            kept = math::Max(kept, RelativeError(off, baked));
+            fraction = math::Max(fraction, RelativeError(on, off));
+            applied.Add(on, baked);
+            // 태양의 몫은 비율과 상관없다.
+            const Vec3d added = at(Frame::SunOcclusionKept, pixel) - off;
+            const Vec3d addedApplied = at(Frame::SunOcclusionApplied, pixel) - on;
+            sunError = math::Max(sunError, RelativeError(addedApplied + baked, added + baked));
+        }
+    }
+
+    printf("    scene LM occlusion: static fraction 0 error %.5f, 1 scales by %.4f to %.4f, change "
+           "%.5f, sun error %.5f\n",
+           kept, applied.low, applied.high, fraction, sunError);
+    check(applied.low <= 1.0 - MinimumOcclusion && applied.high <= 1.0 + OcclusionTolerance,
+          "scene LM screen occlusion darkens the baked lighting beside the shelf");
+    check(sunError <= OcclusionTolerance,
+          "scene LM static occlusion fraction leaves the direct light alone");
+    if (deferred) {
+        check(kept <= OcclusionTolerance,
+              "scene LM static occlusion fraction 0 keeps the baked lighting whole");
+    } else {
+        // Forward+는 늘 라이트맵에 화면 AO를 곱하고 비율을 읽지 않는다(UE forward와 같다).
+        check(fraction <= OcclusionTolerance,
+              "scene LM Forward+ ignores the static occlusion fraction");
+    }
+}
+
 } // namespace
 
-void CheckLightmapScene(const Array<Array<uint8>>& frames, bool readsMasks, bool readsSkyOcclusion,
-                        DecalCheck check) noexcept {
+void CheckLightmapScene(const Array<Array<uint8>>& frames, bool deferred, bool readsMasks,
+                        bool readsSkyOcclusion, DecalCheck check) noexcept {
     const Array<uint8>& bakedImage = frames[static_cast<usize>(LightmapSceneFrame::Baked)];
     const Array<uint8>& maskedImage = frames[static_cast<usize>(LightmapSceneFrame::Masked)];
     const Array<uint8>& litImage = frames[static_cast<usize>(LightmapSceneFrame::Unbaked)];
@@ -347,6 +570,8 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool readsMasks, bool
     check(weakest >= 1.0 - RelativeTolerance,
           "scene LM walls without lightmaps are lit by the sun again");
     CheckLightmapSceneSky(frames, readsSkyOcclusion, check);
+    CheckLightmapSceneMixing(frames, deferred, readsSkyOcclusion, check);
+    CheckLightmapSceneOcclusion(frames, deferred, check);
 }
 
 } // namespace sandbox

@@ -298,7 +298,7 @@ float3 TranslucentVolumeDiffuse(MaterialInputs inputs, ShadingParameters shading
 // 반사 + 반사 capture)를 더한다. 픽셀 직접광·contact shadow·구름·HV 그림자는 없다(볼륨 주입이 담았다 — 52.8절).
 float3 TranslucentVolumeSurfaceColor(MaterialInputs inputs, SurfaceAttributes surface, ShadingParameters shading,
                                      float3 voxelDiffuse, VertexInputVaryings varyings) {
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
+    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 0.0, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     float3 color =
         surface.emissive + sky.diffuse + voxelDiffuse + TranslucentVolumeDiffuse(inputs, shading, varyings);
 #if TRANSLUCENCY_LIGHTING_SURFACE_LIGHTINGVOLUME
@@ -339,7 +339,7 @@ void TranslucentVolumeVertexLighting(inout VertexInputVaryings varyings) {
 // 확산 + 정점 확산 직접광 × 확산 색이다. IBL 반사·픽셀 직접광은 없다(UE 갈래가 FORWARD_SHADING 갈래 앞).
 float3 TranslucentVertexForwardSurfaceColor(MaterialInputs inputs, SurfaceAttributes surface, ShadingParameters shading,
                                             float3 voxelDiffuse, VertexInputVaryings varyings) {
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
+    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 0.0, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     float3 vertexDiffuse = float3(0.0, 0.0, 0.0);
     if (shading.supported && shading.shadingModel != ShadingModelUnlit) {
         vertexDiffuse = varyings.translucencyVertexDiffuse * shading.diffuseColor;
@@ -474,7 +474,7 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     float holdoutCoverage = opacity;
 #if THIN_TRANSLUCENT_MATERIAL
     const LightingSplit direct = ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow);
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
+    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 0.0, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     float3 transmittanceColor;
     float surfaceCoverage;
     EvaluateMaterialThinTranslucent(inputs, transmittanceColor, surfaceCoverage);
@@ -507,7 +507,7 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
         ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
                         : surface.emissive +
                               ForwardDirectLightingWithCloudShadow(inputs, surface, cloudShadow) +
-                              ForwardSkyLight(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0)) + voxelDiffuse;
+                              ForwardSkyLight(inputs, surface, 0.0, 1.0, float4(0.0, 0.0, 0.0, 0.0)) + voxelDiffuse;
 #endif
     const float3 color = surfaceColor * preExposure;
 #if MATERIAL_BLEND_ADDITIVE

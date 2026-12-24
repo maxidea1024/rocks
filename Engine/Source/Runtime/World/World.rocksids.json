@@ -2936,6 +2936,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionStaticFraction",
+      "id": "196a63767cd44a99a3ae91d5cf7929b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::ambientOcclusionTemporalBlendWeight",
       "id": "843f8b3752fe44c299b4c84f497bf0f3",
       "aliases": [],
@@ -3904,6 +3911,13 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::overrideAmbientOcclusionRadiusInWorldSpace",
       "id": "aceb2c48d92e49caaa03c7380711d885",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionStaticFraction",
+      "id": "2b172ab2fad141b7844b5e64fde13fe0",
       "aliases": [],
       "retired": false
     },
