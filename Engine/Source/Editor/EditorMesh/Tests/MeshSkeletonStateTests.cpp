@@ -193,7 +193,8 @@ TEST(MeshSkeletonState_StartAndRelease) {
     CHECK(!bench.Has(SkeletonItemKind::SkeletonSocket, "Grip"));
 }
 
-// 읽다가 할당에 실패하면 Warning을 남기고 비어 있다. 다음 편집에서 다시 읽는다.
+// 읽다가 할당에 실패하면 Warning을 남기고 비어 있다. 다시 읽을 때까지는 한 번만 남기고, 다음
+// 편집에서 다시 읽는다.
 TEST(MeshSkeletonState_ReadFailure) {
     WarningCapture warnings;
     SkeletonScene assets;
@@ -206,10 +207,16 @@ TEST(MeshSkeletonState_ReadFailure) {
     allocator.DisableFailure();
     REQUIRE(started);
     CHECK(state.Model().Items().IsEmpty() && warnings.Take() == 1u);
+    allocator.FailFromAttempt(1);
     REQUIRE(assets.Edit<Skeleton>(assets.skeleton, [&](Skeleton& value) noexcept {
         return assets.AddSocket(value.sockets, "Hat", "tail");
     }));
-    CHECK(state.Model().Items().Size() == SceneItems + 1 && warnings.Take() == 0u);
+    allocator.DisableFailure();
+    CHECK(state.Model().Items().IsEmpty() && warnings.Take() == 0u);
+    REQUIRE(assets.Edit<Skeleton>(assets.skeleton, [&](Skeleton& value) noexcept {
+        return assets.AddSocket(value.sockets, "Belt", "tail");
+    }));
+    CHECK(state.Model().Items().Size() == SceneItems + 2 && warnings.Take() == 0u);
 
     // LOD의 본을 넣다 실패하면 앞의 값이 남는다.
     const Name root[] = {assets.scene.Intern("root")};

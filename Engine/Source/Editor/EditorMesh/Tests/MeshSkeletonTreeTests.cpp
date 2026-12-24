@@ -281,7 +281,8 @@ TEST(SkeletonTree_Filters) {
     CHECK(bench.Row(SkeletonItemKind::MeshSocket, "Grip") == nullptr);
 
     REQUIRE(bench.Choose("Hide Bones"));
-    CHECK(tip("Filters.") && bench.Shows(""));
+    // 가상 본은 본 거르기를 보지 않는다(UE와 같다).
+    CHECK(tip("Filters.") && bench.Shows("root spine VB hand"));
     REQUIRE(bench.Choose("Show Skeleton Sockets"));
     CHECK(tip("Showing: Skeleton Sockets"));
     CHECK(bench.Row(SkeletonItemKind::SkeletonSocket, "Back") != nullptr);
@@ -335,8 +336,38 @@ TEST(SkeletonTree_Selection) {
 
     REQUIRE(bench.Choose("Hide Bones"));
     CHECK(bench.State().Selection().IsSelected(hand));
+    // Ctrl로 더하면 보이지 않는 것도 고른 채다. 그냥 누르면 누른 것만 남는다.
+    bench.ClickHeld(*bench.Row(SkeletonItemKind::VirtualBone, "VB hand"), input::Key::LeftControl);
+    CHECK(bench.State().Selection().Items().Size() == 2 &&
+          bench.State().Selection().IsSelected(hand));
+    bench.Click(*bench.Row(SkeletonItemKind::VirtualBone, "VB hand"));
+    CHECK(bench.State().Selection().Items().Size() == 1 &&
+          !bench.State().Selection().IsSelected(hand));
+
+    REQUIRE(bench.State().Selection().SelectOne(hand));
     REQUIRE(bench.Choose("Show All Bones"));
     CHECK(bench.Tree().List()->IsSelected(bench.Bone("hand")->Item().key));
+}
+
+// 편집으로 고른 소켓이 없어져도 사용자가 접은 가지는 접힌 채다.
+TEST(SkeletonTree_EditKeepsCollapsedBranches) {
+    TreeBench bench;
+    REQUIRE(bench.ready);
+    Array<SkeletonItemRef> picked(bench.assets.scene.allocator);
+    REQUIRE(picked.TryPushBack(bench.assets.Ref(SkeletonItemKind::Bone, "hand")));
+    REQUIRE(picked.TryPushBack(bench.assets.Ref(SkeletonItemKind::MeshSocket, "Grip")));
+    bench.State().Selection().Select(Move(picked));
+    bench.Frames();
+    bench.Click(*bench.Bone("spine")->Expander());
+    REQUIRE(bench.Bone("hand") == nullptr);
+
+    REQUIRE(
+        bench.assets.Edit<SkeletalMesh>(bench.assets.scene.body, [](SkeletalMesh& mesh) noexcept {
+            mesh.sockets.Clear();
+            return true;
+        }));
+    bench.Frames();
+    CHECK(bench.State().Selection().Items().Size() == 1 && bench.Bone("hand") == nullptr);
 }
 
 // 오른쪽 누르기는 고르지 않은 행을 고르고 메뉴를 연다. 복사는 본의 이름만 줄마다 하나씩이다.

@@ -4,6 +4,7 @@
 
 #include "../Private/Skeleton/SkeletonSelection.h"
 #include "../Private/Skeleton/SkeletonTreeFilter.h"
+#include "../Private/Skeleton/SkeletonTreeKeys.h"
 #include "SkeletonModelTestSupport.h"
 
 #include <Core/Delegate.h>
@@ -311,15 +312,33 @@ TEST(SkeletonSelection_KeepsItemsByName) {
     CHECK(changes == 2);
     rig.meshSockets.Clear();
     REQUIRE(rig.Build(rig.model));
+    // 모델이 바뀐 것을 듣는 쪽이 고른 것도 다시 읽으므로 따로 알리지 않는다.
     selection.KeepIn(rig.model);
-    CHECK(changes == 3);
+    CHECK(changes == 2);
     REQUIRE(selection.Items().Size() == 1);
     CHECK(selection.Items()[0] == hand);
 
     REQUIRE(selection.Toggle(hand));
-    CHECK(changes == 4 && selection.Items().IsEmpty());
+    CHECK(changes == 3 && selection.Items().IsEmpty());
     selection.Clear();
-    CHECK(changes == 4);
+    CHECK(changes == 3);
+}
+
+// 같은 종류에 같은 이름이 둘인 망가진 에셋도 행마다 키가 다르다. 찾기는 먼저 것을 준다.
+TEST(SkeletonModel_RepeatedNamesHaveTheirOwnKeys) {
+    SystemAllocator allocator;
+    ModelRig rig(allocator);
+    REQUIRE(Fill(rig));
+    REQUIRE(rig.AddSocket(rig.meshSockets, "Grip", "hand_l"));
+    REQUIRE(rig.Build(rig.model));
+    editor::SkeletonTreeKeys keys(allocator);
+    REQUIRE(keys.Assign(rig.model));
+    const uint32 first =
+        rig.model.Find({.kind = SkeletonItemKind::MeshSocket, .name = rig.Of("Grip")});
+    const uint32 last = static_cast<uint32>(rig.model.Items().Size()) - 1;
+    REQUIRE(first != last && rig.model.TextOf(last) == "Grip");
+    CHECK(keys.KeyOf(first) != keys.KeyOf(last));
+    CHECK(keys.ItemOf(keys.KeyOf(first)) == first && keys.ItemOf(keys.KeyOf(last)) == last);
 }
 
 } // namespace skeleton_model_tests_file

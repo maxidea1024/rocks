@@ -86,7 +86,7 @@ public:
         if (settingsServices.settings == nullptr || settingsServices.inspector == nullptr) {
             Log::Warning(LogEditorMesh,
                          "The mesh editors have no settings screen module; the cloth paint "
-                         "settings stay off");
+                         "settings and skeleton view options stay off");
         }
 
         return registration_.Register({.extensions = shell->Extensions(),

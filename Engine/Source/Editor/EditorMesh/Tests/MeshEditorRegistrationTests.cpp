@@ -99,8 +99,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(shell.extensions.AssetEditorDisplayName(skeletalMesh) != nullptr);
     CHECK(shell.extensions.AssetEditorDisplayName(skeletalMesh)->SourcePattern() ==
           "SkeletalMeshEditor");
-    // 첫 창 크기는 UE FallbackWindowSize, 배치 판은 정적 메시 3·스킨 메시 2다(6.5절
-    // 1·16.5절 2).
+    // 첫 창 크기는 UE FallbackWindowSize, 배치 판은 둘 다 3이다(6.5절 1·16.5절 2·17.4절 1).
     const TypeId meshTypes[] = {staticMesh, skeletalMesh};
     for (const TypeId type : meshTypes) {
         uint32 width = 0;
@@ -108,7 +107,7 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         CHECK(shell.extensions.AssetEditorWindowSize(type, width, height));
         CHECK(width == 1000);
         CHECK(height == 600);
-        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == (type == staticMesh ? 3u : 2u));
+        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 3u);
     }
 
     // 명령 셋 둘에는 재임포트 넷씩이 있고 부모가 없다(6.6절·10.13절·10.14절 7). 정적 메시에는 충돌

@@ -151,6 +151,9 @@ private:
     void HandlePicked() noexcept;
     void RevealPicked() noexcept;
     void HandleTreeSelectionChanged(ui::SelectionCause cause) noexcept;
+    // 고른 것 가운데 행이 없는 것을 out에 더한다. 오류: 할당 실패.
+    Result<void> AppendHiddenPicks(Array<SkeletonItemRef>& out) const noexcept;
+    bool IsControlHeld() const noexcept;
 
     Allocator& allocator_;
     Args args_;

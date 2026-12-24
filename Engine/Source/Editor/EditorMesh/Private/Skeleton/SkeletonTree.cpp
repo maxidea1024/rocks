@@ -307,17 +307,19 @@ void SkeletonTree::HandleTreeSelectionChanged(ui::SelectionCause cause) noexcept
     }
 
     Array<SkeletonItemRef> picked(allocator_);
+    // Ctrl은 하나를 더하거나 뺀다. 보이지 않아 트리가 모르는 것은 그대로 둔다.
+    Result<void> read = IsControlHeld() ? AppendHiddenPicks(picked) : Result<void>::Success();
     for (const uint64 key : tree_->SelectedKeys()) {
         const uint32 item = keys_.ItemOf(key);
-        if (item == NoSkeletonItem) {
-            continue;
+        if (read && item != NoSkeletonItem) {
+            read = picked.TryPushBack(State().Model().Items()[item].ref);
         }
+    }
 
-        if (auto added = picked.TryPushBack(State().Model().Items()[item].ref); !added) {
-            WarnTree(added, "read its selection");
-            ShowPicked();
-            return;
-        }
+    if (!read) {
+        WarnTree(read, "read its selection");
+        ShowPicked();
+        return;
     }
 
     // 상태가 알려도 트리는 이미 그것을 보인다.
@@ -325,6 +327,26 @@ void SkeletonTree::HandleTreeSelectionChanged(ui::SelectionCause cause) noexcept
     State().Selection().Select(Move(picked));
     picking_ = false;
     ShowPicked();
+}
+
+Result<void> SkeletonTree::AppendHiddenPicks(Array<SkeletonItemRef>& out) const noexcept {
+    for (const SkeletonItemRef& picked : State().Selection().Items()) {
+        const uint32 item = State().Model().Find(picked);
+        if (item == NoSkeletonItem || tree_->FindIndex(keys_.KeyOf(item))) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(picked); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool SkeletonTree::IsControlHeld() const noexcept {
+    const ui::Application* const app = ui::Application::Find(*this);
+    return app != nullptr && app->IsControlDown(app->LastInputUser());
 }
 
 // ---- 문맥 메뉴 ----

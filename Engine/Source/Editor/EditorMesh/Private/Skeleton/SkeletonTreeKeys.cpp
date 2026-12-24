@@ -4,6 +4,19 @@
 
 namespace rocks::editor {
 
+namespace skeleton_tree_keys_file {
+
+namespace {
+
+// 겹친 이름의 키에 항목 번호를 싣는 자리다. 이름 번호와 종류는 이 아래에 든다.
+constexpr uint32 RepeatShift = 40;
+
+} // namespace
+
+} // namespace skeleton_tree_keys_file
+
+using namespace skeleton_tree_keys_file;
+
 Result<void> SkeletonTreeKeys::Assign(const SkeletonModel& model) noexcept {
     keys_.Clear();
     items_.Clear();
@@ -34,8 +47,13 @@ Result<void> SkeletonTreeKeys::AssignAll(const SkeletonModel& model) noexcept {
             return Result<void>::Failure(serial.Error());
         }
 
-        const uint64 key = static_cast<uint64>(*serial.Value().value) * SkeletonItemKindCount +
-                           static_cast<uint64>(ref.kind);
+        uint64 key = static_cast<uint64>(*serial.Value().value) * SkeletonItemKindCount +
+                     static_cast<uint64>(ref.kind);
+        // 같은 키가 둘이면 목록이 행을 만들지 못한다. 망가진 에셋의 겹친 이름은 번호로 가른다.
+        if (items_.Find(key) != nullptr) {
+            key |= (static_cast<uint64>(item) + 1) << RepeatShift;
+        }
+
         if (auto added = keys_.TryPushBack(key); !added) {
             return added;
         }

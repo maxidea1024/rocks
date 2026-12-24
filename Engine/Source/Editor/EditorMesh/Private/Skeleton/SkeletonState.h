@@ -21,7 +21,7 @@ class EditDocument;
 // 항목이다. Skeleton 탭과 viewport가 함께 본다. 메시 문서나 스켈레톤이 바뀌면 다시 읽고, 고른 것은
 // 이름으로 남긴다. 소유 스레드 전용이다.
 //
-// 에셋을 읽지 못하면 모델을 비우고 Warning을 남긴다. 다음에 읽을 때까지 되풀이하지 않는다.
+// 에셋을 읽지 못하면 모델을 비우고 Warning을 남긴다. 다시 읽을 때까지 되풀이하지 않는다.
 //
 // 사용 예:
 //   auto state = SharedPtr<SkeletonState>::TryMake(allocator, allocator);
@@ -63,7 +63,8 @@ public:
     // 뒤에도 쓴다. 오류: 할당 실패(앞의 값이 남는다).
     Result<void> SetLodBones(Span<const Name> required, Span<const Name> weighted) noexcept;
 
-    // 모델의 보이는 값이 바뀔 때마다 부른다. 고른 것은 그 앞에 새 모델에 맞춰져 있다.
+    // 모델의 보이는 값이 바뀔 때마다 부른다. 고른 것은 그 앞에 새 모델에 맞춰져 있으므로, 듣는 쪽은
+    // 고른 것도 다시 읽는다(없어진 것을 뺀 것은 따로 알리지 않는다).
     MulticastDelegate<void()>& OnModelChanged() noexcept {
         return modelChanged_;
     }
@@ -84,6 +85,8 @@ private:
     Array<Name> requiredBones_;
     Array<Name> weightedBones_;
     bool hasLodBones_ = false;
+    // 마지막 읽기가 실패했고 이미 알렸다.
+    bool readFailed_ = false;
     MulticastDelegate<void()> modelChanged_;
 };
 

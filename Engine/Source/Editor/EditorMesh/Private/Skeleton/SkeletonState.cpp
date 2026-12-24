@@ -100,9 +100,14 @@ void SkeletonState::Refresh() noexcept {
 }
 
 void SkeletonState::ReadInto(SkeletonModel& out) noexcept {
-    if (auto read = Read(out); !read) {
+    const auto read = Read(out);
+    if (!read && !readFailed_) {
         Log::Warning(LogEditorMesh, "The bones and sockets of the mesh could not be read: {Error}",
                      ErrorCodeName(read.Error()));
+    }
+
+    readFailed_ = !read;
+    if (!read) {
         out = SkeletonModel(allocator_);
         return;
     }

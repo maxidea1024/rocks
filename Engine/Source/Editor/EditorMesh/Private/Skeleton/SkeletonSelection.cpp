@@ -92,11 +92,8 @@ void SkeletonSelection::KeepIn(const SkeletonModel& model) noexcept {
         }
     }
 
-    if (kept != items_.Size()) {
-        // 줄이기는 실패하지 않는다.
-        (void)items_.TryResize(kept);
-        changed_.Broadcast();
-    }
+    // 줄이기는 실패하지 않는다.
+    (void)items_.TryResize(kept);
 }
 
 } // namespace rocks::editor

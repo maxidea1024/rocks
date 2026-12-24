@@ -47,7 +47,7 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
    - 소켓: 이름, 부모 본, 어느 에셋의 것인지, 같은 이름이 다른 에셋에도 있는지(UE `bIsCustomized`). 상대 변환은 MX9b에서 더한다. 부모 본이 없는 소켓은 뿌리에 보인다.
    - LOD 정보는 로드된 미리보기 메시에서 읽는다. 로드 전이면 메시의 모든 본을 필요하고 가중치가 있는 것으로 본다. `MeshPreview`가 그리는 메시나 LOD가 바뀔 때만 알리고, `MeshSkeletonTools`가 본 번호를 이름으로 바꿔 상태에 넣는다. 로드한 메시의 이름은 편집기와 다른 pool의 것일 수 있어 글로 찾는다. 그 이름은 상태가 간직해 에셋을 다시 읽은 뒤에도 쓴다.
 2. **`SkeletonSelection`.** 고른 항목 목록과 바뀜 알림이다. 항목은 `SkeletonItemRef{kind, name}`이고 kind는 Bone·VirtualBone·SkeletonSocket·MeshSocket이다. 트리는 여럿을 고를 수 있고, viewport는 마지막에 고른 하나를 움직인다. `KeepIn(model)`이 없어진 항목을 뺀다.
-3. **읽기 실패.** 메시나 스켈레톤을 읽지 못하면 앞 사본을 버리고 비우고 Warning을 한 번 남긴다. 창은 그대로 열린다. 다음 편집이나 실행 취소에서 다시 읽는다.
+3. **읽기 실패.** 메시나 스켈레톤을 읽지 못하면 앞 사본을 버리고 비우고 Warning을 한 번 남긴다. 창은 그대로 열린다. 실패가 이어지는 동안 Warning을 되풀이하지 않는다. 다음 편집이나 실행 취소에서 다시 읽는다.
 4. **스켈레톤의 편집.** 스켈레톤만 고친 편집은 메시 문서의 revision을 올리지 않는다. 그러므로 `SkeletonWatch`가 편집 observer와 Transaction listener로 그 스켈레톤이 바뀐 것을 듣는다. 메시의 스켈레톤 참조가 바뀌면 새 스켈레톤을 듣는다. 값이 같으면 알리지 않는다.
 
 ## 17.4 MX9a — Skeleton 탭
@@ -68,7 +68,7 @@ UE 근거는 `SK/SSkeletonTree.cpp` 230–760행, `SK/SkeletonTreeBuilder.cpp`, 
    - 본: 가중치가 있으면 밝은 이름, 없으면 흐린 이름이다. 지금 LOD에 필요하지 않으면 기울인 글과 다른 아이콘이다. Show Bone Index가 켜져 있으면 뒤에 `<{번호}>`가 붙는다. 번호는 스켈레톤의 본 번호이고, 가상 본은 스켈레톤의 본 다음부터 센다. 스켈레톤이 없으면 메시의 번호이고, 스켈레톤에 없는 본에는 붙지 않는다. 도움말은 상태를 말한다.
    - 소켓: 스켈레톤 소켓과 메시 소켓의 아이콘이 다르다. 메시 소켓은 꼬리글이 ` [Mesh]`(같은 이름이 스켈레톤에도 있음)나 ` [Mesh Only]`다.
    - 아이콘은 SVG다(`Engine/Content/Editor/Icons/MeshEditor/`): Bone, BoneNonWeighted, BoneNotRequired, VirtualBone, SkeletonSocket, MeshSocket.
-7. **고르기.** 클릭·Ctrl·Shift·화살표는 목록의 기본이다. 다른 곳(viewport)에서 고르면 그 행의 부모를 펼치고 행이 보이게 스크롤한다. 거르기로 보이지 않는 항목은 고른 채로 둔다.
+7. **고르기.** 클릭·Ctrl·Shift·화살표는 목록의 기본이다. 다른 곳(viewport)에서 고르면 그 행의 부모를 펼치고 행이 보이게 스크롤한다. 거르기나 접힌 부모로 보이지 않는 항목은 고른 채로 두고, Ctrl로 더하거나 뺄 때도 남긴다. 편집으로 고른 항목이 없어지면 남은 것만 고른 채이고, 접힌 가지를 펼치거나 스크롤하지 않는다.
 8. **문맥 메뉴.** MX9a는 본에 "Copy Bone Names"만 있다. 고른 본과 가상 본의 이름을 줄마다 하나씩(`\r\n`) 복사한다. 본을 하나도 고르지 않았으면 메뉴가 열리지 않는다. 두 번 누르기는 MX9c에서 소켓 이름 바꾸기가 된다.
 9. **LOD가 바뀌면** 필요 본과 가중치를 다시 읽고 행을 맞춘다(UE `OnLODSwitched`). 펼침과 고른 것은 그대로다.
 
