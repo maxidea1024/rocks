@@ -52,7 +52,12 @@ constexpr uint64 BrokenAttenuationAsset = 7;
 // 음량이 절반인 분류와 하나만 받는 동시 발음 그룹이다.
 constexpr uint64 HalfCategoryAsset = 8;
 constexpr uint64 SingleGroupAsset = 9;
-constexpr uint64 LastAsset = SingleGroupAsset;
+// 둘까지 받는 그룹, 값이 잘못된 분류와 그룹, 스스로 하나만 받는 사운드다.
+constexpr uint64 PairGroupAsset = 10;
+constexpr uint64 BrokenCategoryAsset = 11;
+constexpr uint64 BrokenGroupAsset = 12;
+constexpr uint64 SoloAsset = 13;
+constexpr uint64 LastAsset = SoloAsset;
 constexpr float InnerRadius = 100.0f;
 constexpr double SourceDistance = 300.0;
 constexpr float HalfFalloff = 400.0f;
@@ -98,9 +103,28 @@ struct SoundScene {
             !AddAsset<SoundCategory>(
                 HalfCategoryAsset,
                 [](SoundCategory& category) noexcept { category.volume = 0.5f; }) ||
-            !AddAsset<ConcurrencyGroup>(SingleGroupAsset, [](ConcurrencyGroup& group) noexcept {
-                group.settings.maxCount = 1;
-                group.settings.resolutionRule = SoundConcurrencyRule::PreventNew;
+            !AddAsset<ConcurrencyGroup>(SingleGroupAsset,
+                                        [](ConcurrencyGroup& group) noexcept {
+                                            group.settings.maxCount = 1;
+                                            group.settings.resolutionRule =
+                                                SoundConcurrencyRule::PreventNew;
+                                        }) ||
+            !AddAsset<ConcurrencyGroup>(PairGroupAsset,
+                                        [](ConcurrencyGroup& group) noexcept {
+                                            group.settings.maxCount = 2;
+                                            group.settings.resolutionRule =
+                                                SoundConcurrencyRule::PreventNew;
+                                        }) ||
+            !AddAsset<SoundCategory>(
+                BrokenCategoryAsset,
+                [](SoundCategory& category) noexcept { category.volume = -1.0f; }) ||
+            !AddAsset<ConcurrencyGroup>(
+                BrokenGroupAsset,
+                [](ConcurrencyGroup& group) noexcept { group.settings.maxCount = 0; }) ||
+            !AddClip(SoloAsset, quiet.View(), LongFrames, [](SoundClip& clip) noexcept {
+                clip.overrideConcurrency = true;
+                clip.concurrencyOverrides.maxCount = 1;
+                clip.concurrencyOverrides.resolutionRule = SoundConcurrencyRule::PreventNew;
             })) {
             return false;
         }
@@ -156,6 +180,11 @@ struct SoundScene {
     }
 
     bool AddClip(uint64 id, Span<const uint8> platform, uint32 frames) noexcept {
+        return AddClip(id, platform, frames, [](SoundClip&) noexcept {});
+    }
+
+    template <class Setup>
+    bool AddClip(uint64 id, Span<const uint8> platform, uint32 frames, Setup&& setup) noexcept {
         TestBulkSource bulk;
         return !platform.IsEmpty() && AddAsset<SoundClip>(
                                           id,
@@ -164,6 +193,7 @@ struct SoundScene {
                                               clip.channelCount = 1;
                                               clip.sampleRate = engine_audio_test::TestRate;
                                               clip.frameCount = frames;
+                                              setup(clip);
                                           },
                                           &bulk);
     }
@@ -623,6 +653,68 @@ TEST(EngineAudioComponentSound_EditAndUndoReload) {
     REQUIRE(scene.rig.Settle());
     CHECK(scene.Hears(LoudLevel));
 }
+
+// 감쇠·분류·동시 발음 필드를 편집하고 되돌려도 다시 로드한다.
+TEST(EngineAudioComponentSound_EditAndUndoReloadOverrides) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.SpawnAway(LoudAsset, [&](AudioComponent& value) noexcept {
+        (void)value.SetAttenuationAsset(scene.Ref<AttenuationSettings>(HalfAttenuationAsset));
+        const SoftObjectRef<ConcurrencyGroup> groups[] = {
+            scene.Ref<ConcurrencyGroup>(SingleGroupAsset)};
+        (void)value.SetConcurrencyAssets(groups);
+    });
+    REQUIRE(!component.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel * 0.5f));
+
+    World& world = *scene.world;
+    auto type = world.Objects().Types().Acquire(ObjectTypeIdOf<AudioComponent>());
+    REQUIRE(type);
+    const char* const names[] = {"attenuation", "category", "concurrency"};
+    const uint64 assets[] = {QuarterAttenuationAsset, HalfCategoryAsset, 0};
+    DetachedValue before[] = {DetachedValue(world.Objects().ObjectAllocator()),
+                              DetachedValue(world.Objects().ObjectAllocator()),
+                              DetachedValue(world.Objects().ObjectAllocator())};
+    DetachedValue* const boxes[] = {&before[0], &before[1], &before[2]};
+    Guid fields[3];
+    const ObjectHandle targets[] = {component};
+    for (uint32 index = 0; index < 3; ++index) {
+        PropertyPathBuffer path;
+        REQUIRE(ParsePropertyPath(type.Value(), StringView(names[index]), path));
+        fields[index] = path.View().steps[0].fieldId;
+        REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), component, fields[index],
+                                 before[index]));
+        if (assets[index] != 0) {
+            FieldValue value(env.allocator);
+            value.kind = ValueKind::SoftObjectReference;
+            value.guid = FixedId(assets[index]).value;
+            REQUIRE(EditField(world.Objects(), world.Access(), targets, path.View(), value,
+                              EditChangeKind::Committed, EditOrigin::Tool));
+        }
+    }
+
+    REQUIRE(scene.With(
+        component, [](AudioComponent& value) noexcept { return value.SetConcurrency({}).IsOk(); }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Loader().Stats().held == 3);
+    // 감쇠는 바로, 분류는 다음 재생부터 쓴다.
+    CHECK(scene.Hears(LoudLevel * 0.25f));
+    REQUIRE(
+        scene.With(component, [](AudioComponent& value) noexcept { return value.Play().IsOk(); }));
+    CHECK(scene.Hears(LoudLevel * 0.125f));
+
+    const UndoTarget undo[] = {
+        {component, Span<const Guid>(fields, 3), Span<DetachedValue* const>(boxes, 3)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(undo, 1)));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Loader().Stats().held == 3);
+    CHECK(scene.With(component, [](AudioComponent& value) noexcept {
+        return value.CategoryAsset().IsNull() && value.ConcurrencyAssets().Size() == 1 &&
+               value.Play().IsOk();
+    }));
+    CHECK(scene.Hears(LoudLevel * 0.5f));
+}
 #endif
 
 // 감쇠 에셋은 로드 뒤 쓰이고, 재생 중에 바꾸면 이어지는 재생의 크기가 바뀐다. 해제하면 놓는다.
@@ -735,6 +827,90 @@ TEST(EngineAudioComponentSound_ConcurrencyAssets) {
     }));
     REQUIRE(scene.audio.Frames(StartFrames));
     CHECK(scene.Playing(second));
+}
+
+// 컴포넌트의 그룹은 사운드의 제한(하나)을 대신한다. 목록에 두 번 넣은 그룹은 한 번만 센다(두 번
+// 세면 상한이 2라 둘째가 거부된다). 해제하면 놓는다.
+TEST(EngineAudioComponentSound_ConcurrencyAssetsReplaceSoundLimit) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const auto useGroup = [&](AudioComponent& value) noexcept {
+        const SoftObjectRef<ConcurrencyGroup> groups[] = {
+            scene.Ref<ConcurrencyGroup>(PairGroupAsset),
+            scene.Ref<ConcurrencyGroup>(PairGroupAsset)};
+        (void)value.SetConcurrencyAssets(groups);
+    };
+    // 그룹이 없으면 사운드의 제한을 받는다.
+    const ObjectHandle plain[] = {scene.Spawn(SoloAsset), scene.Spawn(SoloAsset)};
+    REQUIRE(scene.rig.Settle() && scene.audio.Frames(StartFrames));
+    CHECK(static_cast<int>(scene.Playing(plain[0])) + static_cast<int>(scene.Playing(plain[1])) ==
+          1);
+    for (const ObjectHandle component : plain) {
+        REQUIRE(scene.With(component,
+                           [](AudioComponent& value) noexcept { return value.Destroy().IsOk(); }));
+    }
+
+    REQUIRE(scene.audio.Frames(StartFrames));
+    REQUIRE(scene.Loader().Stats().held == 0);
+    const ObjectHandle grouped[] = {scene.Spawn(SoloAsset, useGroup),
+                                    scene.Spawn(SoloAsset, useGroup),
+                                    scene.Spawn(SoloAsset, useGroup)};
+    REQUIRE(scene.rig.Settle() && scene.audio.Frames(StartFrames));
+    // 컴포넌트마다 사운드와 그룹 하나씩이다.
+    CHECK(scene.Loader().Stats().held == 6);
+    uint32 playing = 0;
+    for (const ObjectHandle component : grouped) {
+        playing += scene.Playing(component) ? 1u : 0u;
+        CHECK(scene.With(component,
+                         [](AudioComponent& value) noexcept { return value.Destroy().IsOk(); }));
+    }
+
+    CHECK(playing == 2);
+    REQUIRE(scene.audio.Frames(StartFrames));
+    CHECK(scene.Loader().Stats().held == 0);
+}
+
+// 목록은 8개까지다. 넘으면 거부하고 있던 목록을 둔다.
+TEST(EngineAudioComponentSound_ConcurrencyAssetLimit) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle component = scene.Spawn(LoudAsset);
+    REQUIRE(!component.IsNull());
+    Array<SoftObjectRef<ConcurrencyGroup>> groups(env.allocator);
+    for (uint32 index = 0; index <= MaxConcurrencyGroups; ++index) {
+        REQUIRE(groups.TryPushBack(scene.Ref<ConcurrencyGroup>(SingleGroupAsset)));
+    }
+
+    CHECK(scene.With(component, [&](AudioComponent& value) noexcept {
+        return value.SetConcurrencyAssets(groups.View().Slice(0, MaxConcurrencyGroups)).IsOk() &&
+               value.SetConcurrencyAssets(groups.View()).Error() == ErrorCode::CapacityExceeded &&
+               value.ConcurrencyAssets().Size() == MaxConcurrencyGroups;
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(LoudLevel));
+}
+
+// 분류와 그룹의 로드가 실패하면 사운드의 값으로 난다.
+TEST(EngineAudioComponentSound_FailedCategoryAndConcurrencyUseSoundValues) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const auto useBroken = [&](AudioComponent& value) noexcept {
+        (void)value.SetCategoryAsset(scene.Ref<SoundCategory>(BrokenCategoryAsset));
+        const SoftObjectRef<ConcurrencyGroup> groups[] = {
+            scene.Ref<ConcurrencyGroup>(BrokenGroupAsset)};
+        (void)value.SetConcurrencyAssets(groups);
+    };
+    const ObjectHandle first = scene.Spawn(SoloAsset, useBroken);
+    REQUIRE(!first.IsNull() && scene.rig.Settle());
+    CHECK(scene.Hears(QuietLevel));
+    const ObjectHandle second = scene.Spawn(SoloAsset, useBroken);
+    REQUIRE(!second.IsNull() && scene.rig.Settle());
+    REQUIRE(scene.audio.Frames(StartFrames));
+    CHECK(scene.Playing(first));
+    CHECK(!scene.Playing(second));
 }
 
 // 하나라도 로드 중이면 모두 준비된 뒤 시작한다. 감쇠 로드가 실패하면 사운드의 감쇠(없음 — 2D)로

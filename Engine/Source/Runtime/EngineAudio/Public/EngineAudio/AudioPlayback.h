@@ -11,6 +11,7 @@
 #include <AudioAssets/SoundCategoryChain.h>
 #include <AudioAssets/SoundConcurrencyEntry.h>
 #include <AudioAssets/SoundPlaybackSettings.h>
+#include <AudioAssets/SoundSourceRef.h>
 #include <Object/ObjectHandle.h>
 
 // 재생 handle·상태·결과·옵션이다(Docs/Design/AudioSystem 3.4·3.35.4절).

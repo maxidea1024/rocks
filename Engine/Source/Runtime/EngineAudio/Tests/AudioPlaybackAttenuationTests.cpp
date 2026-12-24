@@ -119,6 +119,8 @@ TEST(EngineAudio_PlaybackAttenuationIgnoredIn2DAndValidated) {
     auto played = scene.fixture.audio->Play2DInScene(scene.scene, scene.Sound(), Move(options));
     REQUIRE(played);
     CHECK(scene.Hears(DirectLevel));
+    CHECK(scene.Set(played.Value(), MakeAttenuation(allocator, Falloff(QuarterFalloff))));
+    CHECK(scene.Hears(DirectLevel));
 
     const SoundAttenuationRef broken = MakeAttenuation(allocator, Falloff(-1.0f));
     PlayOptions wrong;

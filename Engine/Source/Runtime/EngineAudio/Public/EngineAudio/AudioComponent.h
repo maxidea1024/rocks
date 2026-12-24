@@ -374,7 +374,7 @@ private:
     SoftObjectRef<AttenuationSettings> attenuationAsset_;
     ROCKS_SETTER(AssignAttenuationAsset, attenuationAsset_)
     ROCKS_PROPERTY(ReadOnly, Apply = "RestartConcurrencyLoad", Name = "concurrency", Edit,
-                   Category = "Concurrency",
+                   Category = "Concurrency", MaxElements = 8,
                    Help = "Concurrency groups used instead of the groups of the sound.")
     Array<SoftObjectRef<ConcurrencyGroup>> concurrencyAssets_;
     ROCKS_SETTER(AssignConcurrencyAssets, concurrencyAssets_)

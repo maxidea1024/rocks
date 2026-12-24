@@ -50,6 +50,7 @@ Result<void> AudioComponent::StartPlay(uint32 startFrame, const Optional<PlayFad
                               : Result<void>::Success();
     }
 
+    awaitingSound_ = false;
     StopPlayback(audio::DefaultStopFadeFrames);
     PlayOptions options;
     options.volume = volumeMultiplier;

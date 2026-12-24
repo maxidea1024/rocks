@@ -1,9 +1,9 @@
 #include "AudioEngineTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 
@@ -129,7 +129,7 @@ TEST(EngineAudio_PlaybackFadeInputs) {
     const PlaybackHandle handle = rig.Play();
     REQUIRE(handle.IsValid());
     AudioEngineSubsystem& audio = *rig.fixture.audio;
-    const float infinity = NumericLimits<float>::Max() * 2.0f;
+    const float infinity = platform::BitCast<float>(uint32{0x7f800000u});
     for (const PlayFade& broken :
          {PlayFade{-1.0f}, PlayFade{infinity}, PlayFade{1.0f, -0.1f},
           PlayFade{1.0f, audio::MaxVoiceGain * 2.0f}, PlayFade{1.0f, infinity}}) {

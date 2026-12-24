@@ -56,7 +56,7 @@ public:
     // 이 World 소유 재생이다. 오류는 AudioEngineSubsystem::Play2D와 같다. 엔진 오디오가 없으면 빈
     // handle(Status는 Finished)을 성공으로 돌려주고, scene이 끝났으면 Ignored handle이다.
     // - Play2D: 감쇠 없는 2D.
-    // - PlayAt: 고정 world 위치(cm). 사운드에 감쇠 스냅숏이 없으면 2D다.
+    // - PlayAt: 고정 world 위치(cm). options.attenuation도 사운드의 감쇠도 없으면 2D다.
     // - PlayAttached: emitter(AudioComponent)를 따라간다.
     Result<PlaybackHandle> Play2D(const SoundSourceRef& sound, PlayOptions options = {}) noexcept;
     Result<PlaybackHandle> PlayAt(const SoundSourceRef& sound, const Vec3d& position,
