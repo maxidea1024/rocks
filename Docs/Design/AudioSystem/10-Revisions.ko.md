@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 217(2026-12-24): 3.63.11–3.63.12절 AU11e 설계 — `WorldSettings`의 `defaultReverb`, `defaultAmbientZone`, `defaultBaseSoundMix`, 새 모듈 `WorldAudioTypes`, 기본 리버브와 영역 밖 설정을 scene마다 둠.
 - 개정 216(2026-12-24): 3.63.9–3.63.10절 AU11d — `ReverbZoneComponent`의 `preset`, `busOverrides`, `busSends` 에셋 참조와 로드, 값 필드의 setter와 `Apply`, 버스 send의 값을 `MixBusSendSettings`로 뽑음, `SameReverbZoneValue`가 놓치던 필드. AU11a·b 리뷰 반영 — 3.63.5절 동시 발음 목록의 상한 규칙. AU11c 리뷰 반영 — 3.63.7절 알림 안에서 상태를 바꾸거나 파괴할 때, 멈춘 뒤 다시 재생할 때의 규칙.
 - 개정 215(2026-12-24): 3.63.7절 AU11c 설계 — 재생 페이더(`PlayOptions::fadeIn`, `AdjustPlaybackVolume`, `FadeOutPlayback`), 알림 `FadedIn`·`Virtualized`·`Realized`, 컴포넌트의 페이드, `PlayState`, 이벤트 셋. 7장의 컴포넌트 재생 상태 차이를 지움.
 - 개정 214(2026-12-24): 3.63.3절 AU11a 구현 — 컴포넌트의 사운드 에셋 참조. 3.63.5절 AU11b 설계 — 재생 단위 감쇠(`PlayOptions::attenuation`, `SetPlaybackAttenuation`), 컴포넌트의 감쇠, 동시 발음 그룹, 분류 에셋 참조와 `allowSpatialization`. 나머지 저장 값은 AU11g로 나눔. 7장 차이 둘.
