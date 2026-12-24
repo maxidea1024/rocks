@@ -217,9 +217,10 @@ ROCKS_ASSETCOOKER_API Result<bool> IsCookEditorOnlyType(TypeRegistry& types, Typ
 
 // PrimaryAsset 판정기다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부"). Initialize가 settings의
 // 모든 규칙 타입과 디렉터리 판정, 게임 기능의 데이터 에셋 키(`/<기능>/<기능>` —
-// Docs/Design/ModularGameplay 6.3절)를 미리 만들고, Judge는 할당 없이 판정한다 — 에디터 원천이
-// Initialize 때 한 번 만들어 준비마다 쓴다(설정은 원천 수명 동안 고정). 판정은
-// IsCookPrimaryAsset·대상 계산의 PrimaryAsset 표시와 같다. 한 스레드에서 쓴다. 예:
+// Docs/Design/ModularGameplay 6.3절), 처리기가 늘 PrimaryAsset이라고 답한 타입을 미리 만들고,
+// Judge는 할당 없이 판정한다 — 에디터 원천이 Initialize 때 한 번 만들어 준비마다 쓴다(설정은 원천
+// 수명 동안 고정). 판정은 IsCookPrimaryAsset·대상 계산의 PrimaryAsset 표시와 같다. 한 스레드에서
+// 쓴다. 예:
 //   CookPrimaryAssetJudge judge(allocator);
 //   if (auto ready = judge.Initialize(layout, types, settings); !ready) { ... }
 //   auto primary = judge.Judge(*entry);
@@ -230,20 +231,29 @@ public:
     CookPrimaryAssetJudge& operator=(const CookPrimaryAssetJudge&) = delete;
 
     // 규칙마다 타입(AcquireByToolName)과 디렉터리 판정을 만든다. layout은 부르는 동안만 쓰고
-    // types는 판정기보다 오래 산다. 실패하면 판정기는 비고 다시 부를 수 있다. 오류: 두 번째
-    // 호출(성공 뒤) InvalidArgument, 규칙 타입 이름이 등록되지 않음·디렉터리 형식 위반
-    // InvalidArgument, TypeRegistry 조회의 그 밖의 오류, 할당 실패.
+    // types는 판정기보다 오래 산다. processors와 profile은 대상 계산에 준 것과 같은 것이고 부르는
+    // 동안만 쓴다. 둘 다 null이면 늘 PrimaryAsset인 타입을 보지 않는다. 실패하면 판정기는 비고 다시
+    // 부를 수 있다. 오류: 두 번째 호출(성공 뒤)·processors와 profile 가운데 하나만 줌
+    // InvalidArgument, 규칙 타입 이름이 등록되지 않음·디렉터리 형식 위반 InvalidArgument,
+    // TypeRegistry 조회의 그 밖의 오류, 할당 실패.
     Result<void> Initialize(const ProjectLayout& layout, TypeRegistry& types,
-                            const CookSettings& settings) noexcept;
+                            const CookSettings& settings,
+                            const CookProcessorTable* processors = nullptr,
+                            const TargetProfile* profile = nullptr) noexcept;
 
-    // entry가 게임 기능의 데이터 에셋이거나 어느 규칙(타입 또는 등록된 파생, 디렉터리 아래)에
-    // 맞는지다(규칙 순으로 보고 처음 맞으면 참). 오류: Initialize 전 InvalidArgument, IsA의
-    // NotFound·TypeMismatch 밖 오류(종료 뒤 ShuttingDown 등).
+    // entry가 게임 기능의 데이터 에셋이거나 늘 PrimaryAsset인 타입이거나 어느 규칙(타입 또는 등록된
+    // 파생, 디렉터리 아래)에 맞는지다(규칙 순으로 보고 처음 맞으면 참). 오류: Initialize 전
+    // InvalidArgument, IsA의 NotFound·TypeMismatch 밖 오류(종료 뒤 ShuttingDown 등).
     Result<bool> Judge(const AssetIndexEntry& entry) const noexcept;
 
 private:
+    // AssetIndex::ListByType와 같은 판정이다(같은 타입, 또는 등록된 타입의 파생).
+    Result<bool> IsOfType(const AssetIndexEntry& entry, TypeId type) const noexcept;
+
     Allocator* allocator_;
     TypeRegistry* types_ = nullptr;
+    // 처리기가 늘 PrimaryAsset이라고 답한 타입이다.
+    Array<TypeId> alwaysTypes_;
     // 규칙마다 타입과 그 규칙 디렉터리의 끝 번호(keys_·kinds_ 기준, 누적)다.
     Array<TypeId> ruleTypes_;
     Array<usize> ruleEnds_;
@@ -258,13 +268,16 @@ private:
 // entry가 settings의 PrimaryAsset 규칙(타입 또는 등록된 파생, 디렉터리 아래 — 마운트 디렉터리는
 // 그 마운트 전체)에 맞는지다. 대상 계산의 PrimaryAsset 표시와 같은 판정이다(판정기를 만들어 한 번
 // 쓴다 — 여러 번 판정하면 CookPrimaryAssetJudge를 쓴다). 대상 계산처럼 모든 규칙의 타입·디렉터리를
-// 본다(앞 규칙이 맞아도 뒤 규칙의 설정 위반은 오류다). scratch는 판정기의 임시 저장소다. 예:
+// 본다(앞 규칙이 맞아도 뒤 규칙의 설정 위반은 오류다). processors와 profile은
+// CookPrimaryAssetJudge::Initialize와 같다. scratch는 판정기의 임시 저장소다. 예:
 //   auto primary = IsCookPrimaryAsset(allocator, layout, types, settings, *entry);
 // 오류: 규칙 타입 이름이 등록되지 않음·디렉터리 형식 위반 InvalidArgument, TypeRegistry 조회의 그
 // 밖의 오류, 할당 실패.
 ROCKS_ASSETCOOKER_API Result<bool>
 IsCookPrimaryAsset(Allocator& scratch, const ProjectLayout& layout, TypeRegistry& types,
-                   const CookSettings& settings, const AssetIndexEntry& entry) noexcept;
+                   const CookSettings& settings, const AssetIndexEntry& entry,
+                   const CookProcessorTable* processors = nullptr,
+                   const TargetProfile* profile = nullptr) noexcept;
 
 // entry의 `Bundle.<이름>` 태그가 모두 이름이 있고 값이 null이 아닌 AssetId인지다(대상 계산은
 // 틀린 태그를 CorruptPackage 진단으로, 에디터 원천 PrimaryInfo는 CorruptData로 답한다 —

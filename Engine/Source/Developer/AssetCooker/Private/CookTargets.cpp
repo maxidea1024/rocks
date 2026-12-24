@@ -649,8 +649,36 @@ private:
         return Result<void>::Success();
     }
 
-    // PrimaryAsset 규칙에 맞는 항목과 게임 기능의 데이터 에셋을 모은다(전체·부분 모두 —
-    // PrimaryAsset 표시에 쓴다).
+    // 처리기가 늘 PrimaryAsset이라고 답한 타입의 항목을 표시한다(CookProcessor::AlwaysPrimary).
+    Result<void> MarkAlwaysPrimary() noexcept {
+        if (request_.processors == nullptr) {
+            return Result<void>::Success();
+        }
+
+        Array<TypeId> types(allocator_);
+        if (auto listed = request_.processors->AppendAlwaysPrimaryTypes(*request_.profile, types);
+            !listed) {
+            return listed;
+        }
+
+        Array<const AssetIndexEntry*> entries(allocator_);
+        for (const TypeId type : types) {
+            if (auto listed = request_.index->ListByType(type, request_.types, entries); !listed) {
+                return listed;
+            }
+        }
+
+        for (const AssetIndexEntry* entry : entries) {
+            if (auto marked = MarkPrimary(*entry); !marked) {
+                return marked;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // PrimaryAsset 규칙에 맞는 항목, 게임 기능의 데이터 에셋, 늘 PrimaryAsset인 타입의 항목을
+    // 모은다(전체·부분 모두 — PrimaryAsset 표시에 쓴다).
     Result<void> MarkPrimaryAssets() noexcept {
         for (const PrimaryAssetRule& rule : request_.settings->primaryAssets) {
             const StringView name = rule.type.View();
@@ -689,6 +717,10 @@ private:
         }
 
         if (auto marked = MarkGameFeatureData(); !marked) {
+            return marked;
+        }
+
+        if (auto marked = MarkAlwaysPrimary(); !marked) {
             return marked;
         }
 
@@ -1227,18 +1259,26 @@ Result<bool> IsCookEditorOnlyType(TypeRegistry& types, TypeId type) noexcept {
 }
 
 CookPrimaryAssetJudge::CookPrimaryAssetJudge(Allocator& allocator) noexcept
-    : allocator_(&allocator), ruleTypes_(allocator), ruleEnds_(allocator), keys_(allocator),
-      kinds_(allocator), featureKeys_(allocator) {
+    : allocator_(&allocator), alwaysTypes_(allocator), ruleTypes_(allocator), ruleEnds_(allocator),
+      keys_(allocator), kinds_(allocator), featureKeys_(allocator) {
 }
 
 Result<void> CookPrimaryAssetJudge::Initialize(const ProjectLayout& layout, TypeRegistry& types,
-                                               const CookSettings& settings) noexcept {
-    if (ready_) {
+                                               const CookSettings& settings,
+                                               const CookProcessorTable* processors,
+                                               const TargetProfile* profile) noexcept {
+    if (ready_ || (processors == nullptr) != (profile == nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Result<void> built = Result<void>::Success();
+    Result<void> built = processors != nullptr
+                             ? processors->AppendAlwaysPrimaryTypes(*profile, alwaysTypes_)
+                             : Result<void>::Success();
     for (const PrimaryAssetRule& rule : settings.primaryAssets) {
+        if (!built) {
+            break;
+        }
+
         auto wanted = AcquireRuleType(types, rule.type.View());
         if (!wanted) {
             built = Result<void>::Failure(wanted.Error());
@@ -1281,6 +1321,7 @@ Result<void> CookPrimaryAssetJudge::Initialize(const ProjectLayout& layout, Type
     }
 
     if (!built) {
+        alwaysTypes_.Clear();
         ruleTypes_.Clear();
         ruleEnds_.Clear();
         keys_.Clear();
@@ -1294,6 +1335,25 @@ Result<void> CookPrimaryAssetJudge::Initialize(const ProjectLayout& layout, Type
     return Result<void>::Success();
 }
 
+Result<bool> CookPrimaryAssetJudge::IsOfType(const AssetIndexEntry& entry,
+                                             TypeId type) const noexcept {
+    if (entry.type == type) {
+        return Result<bool>::Success(true);
+    }
+
+    if (entry.type == TypeId{}) {
+        return Result<bool>::Success(false);
+    }
+
+    auto derived = types_->IsA(entry.type, type);
+    if (!derived &&
+        (derived.Error() == ErrorCode::NotFound || derived.Error() == ErrorCode::TypeMismatch)) {
+        return Result<bool>::Success(false);
+    }
+
+    return derived;
+}
+
 Result<bool> CookPrimaryAssetJudge::Judge(const AssetIndexEntry& entry) const noexcept {
     if (!ready_) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
@@ -1305,22 +1365,22 @@ Result<bool> CookPrimaryAssetJudge::Judge(const AssetIndexEntry& entry) const no
         }
     }
 
+    for (const TypeId type : alwaysTypes_) {
+        auto typed = IsOfType(entry, type);
+        if (!typed || typed.Value()) {
+            return typed;
+        }
+    }
+
     usize begin = 0;
     for (usize rule = 0; rule < ruleTypes_.Size(); ++rule) {
         const usize end = ruleEnds_[rule];
-        // AssetIndex::ListByType와 같은 판정이다(같은 타입, 또는 등록된 타입의 파생).
-        bool typed = entry.type == ruleTypes_[rule];
-        if (!typed && entry.type != TypeId{}) {
-            auto derived = types_->IsA(entry.type, ruleTypes_[rule]);
-            if (derived) {
-                typed = derived.Value();
-            } else if (derived.Error() != ErrorCode::NotFound &&
-                       derived.Error() != ErrorCode::TypeMismatch) {
-                return Result<bool>::Failure(derived.Error());
-            }
+        auto typed = IsOfType(entry, ruleTypes_[rule]);
+        if (!typed) {
+            return typed;
         }
 
-        for (usize at = begin; typed && at < end; ++at) {
+        for (usize at = begin; typed.Value() && at < end; ++at) {
             if (CookPathKeyMatches(kinds_[at], keys_[at].View(), entry.key.View())) {
                 return Result<bool>::Success(true);
             }
@@ -1334,11 +1394,12 @@ Result<bool> CookPrimaryAssetJudge::Judge(const AssetIndexEntry& entry) const no
 
 Result<bool> IsCookPrimaryAsset(Allocator& scratch, const ProjectLayout& layout,
                                 TypeRegistry& types, const CookSettings& settings,
-                                const AssetIndexEntry& entry) noexcept {
+                                const AssetIndexEntry& entry, const CookProcessorTable* processors,
+                                const TargetProfile* profile) noexcept {
     // 대상 계산(MarkPrimaryAssets)처럼 모든 규칙의 타입·디렉터리를 본다 — 앞 규칙이 맞아도 뒤
     // 규칙의 설정 위반은 오류다(같은 설정에 같은 오류).
     CookPrimaryAssetJudge judge(scratch);
-    if (auto ready = judge.Initialize(layout, types, settings); !ready) {
+    if (auto ready = judge.Initialize(layout, types, settings, processors, profile); !ready) {
         return Result<bool>::Failure(ready.Error());
     }
 

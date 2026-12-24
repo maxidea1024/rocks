@@ -218,7 +218,8 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
     }
 
     // PrimaryAsset 판정기는 Game 것이다(Begin 폐포·PrimaryInfo — 준비 스레드 시작 전에 만든다).
-    if (auto judged = impl.judge.Initialize(*config.layout, *config.types, impl.settings);
+    if (auto judged = impl.judge.Initialize(*config.layout, *config.types, impl.settings,
+                                            config.processors, &impl.profile);
         !judged) {
         return judged;
     }

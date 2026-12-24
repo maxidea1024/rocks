@@ -988,6 +988,10 @@ TEST(AssetManagerPrepare_PrimaryBundleMembersPrepared) {
     auto known = manager.HasBundle(FixedId(1), "Gameplay");
     auto unknown = manager.HasBundle(FixedId(1), "Visual");
     CHECK(known && known.Value() && unknown && !unknown.Value());
+    // 목록도 준비자가 답한다. 표에만 있는 3은 PrimaryAsset이 아니다.
+    Array<AssetId> listed(env.allocator);
+    REQUIRE(manager.ListPrimaryAssets(TestAssetType(), listed));
+    CHECK(prepare.preparer.lists == 1 && listed.Size() == 1 && listed[0] == FixedId(1));
     CHECK(prepare.preparer.begins == 0);
     CHECK(manager.LoadPrimaryAsset(FixedId(2), {}).Error() == ErrorCode::InvalidArgument);
     const StringView missing[] = {"Visual"};

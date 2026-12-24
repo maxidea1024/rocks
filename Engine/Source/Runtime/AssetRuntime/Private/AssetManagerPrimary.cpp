@@ -2,6 +2,7 @@
 
 #include <Base/Checked.h>
 
+#include <Core/Algorithms.h>
 #include <Core/Text/NameComponent.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Thread.h>
@@ -306,6 +307,56 @@ Result<bool> AssetManager::HasBundle(AssetId asset, StringView name) const noexc
     }
 
     return Result<bool>::Success(static_cast<bool>(found));
+}
+
+Result<void> AssetManager::ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept {
+    if (impl_ == nullptr || type == TypeId{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (impl.preparer != nullptr) {
+        return impl.preparer->ListPrimaryAssets(type, out);
+    }
+
+    Array<AssetId> found(impl.allocator);
+    for (uint32 index = 0; index < impl.loader->EntryCount(); ++index) {
+        const CookedManifestEntry* entry = impl.loader->EntryAt(index);
+        if (entry == nullptr ||
+            (entry->flags & static_cast<uint32>(CookedManifestFlags::PrimaryAsset)) == 0) {
+            continue;
+        }
+
+        if (entry->type != type) {
+            auto derived = impl.registry->Types().IsA(entry->type, type);
+            // 로드하지 않은 모듈의 타입과 클래스가 아닌 타입은 파생이 아니다.
+            if (!derived && derived.Error() != ErrorCode::NotFound &&
+                derived.Error() != ErrorCode::TypeMismatch) {
+                return Result<void>::Failure(derived.Error());
+            }
+
+            if (!derived || !derived.Value()) {
+                continue;
+            }
+        }
+
+        if (auto added = found.TryPushBack(entry->asset); !added) {
+            return added;
+        }
+    }
+
+    algo::Sort(found.View(), [](AssetId left, AssetId right) noexcept {
+        return GuidLess(left.value, right.value);
+    });
+    return out.TryAppend(found.View());
 }
 
 Result<PrimaryAssetTicket> AssetManager::LoadPrimaryAsset(AssetId asset,

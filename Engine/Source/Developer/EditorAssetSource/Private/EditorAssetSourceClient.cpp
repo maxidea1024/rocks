@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <Core/Algorithms.h>
 #include <Core/Move.h>
 
 // 에디터 원천 client다(Docs/Design/AssetSystem 22.4절 5 "client"·"AS5d2 세부" — AS5d2a).
@@ -142,6 +143,42 @@ Result<void> EditorAssetSourceClient::PrimaryInfo(AssetId asset,
     }
 
     return filled;
+}
+
+Result<void> EditorAssetSourceClient::ListPrimaryAssets(TypeId type,
+                                                        Array<AssetId>& out) const noexcept {
+    if (!detail::OnEditorSourceThread(*source_)) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    Array<const AssetIndexEntry*> entries(source_->allocator);
+    if (auto listed = source_->config.index->ListByType(type, source_->config.types, entries);
+        !listed) {
+        return listed;
+    }
+
+    Array<AssetId> found(source_->allocator);
+    for (const AssetIndexEntry* entry : entries) {
+        if (entry->duplicateId) {
+            continue;
+        }
+
+        auto primary = source_->judge.Judge(*entry);
+        if (!primary) {
+            return Result<void>::Failure(primary.Error());
+        }
+
+        if (primary.Value()) {
+            if (auto added = found.TryPushBack(entry->id); !added) {
+                return added;
+            }
+        }
+    }
+
+    algo::Sort(found.View(), [](AssetId left, AssetId right) noexcept {
+        return GuidLess(left.value, right.value);
+    });
+    return out.TryAppend(found.View());
 }
 
 } // namespace rocks

@@ -204,6 +204,13 @@ public:
         return Result<TypeId>::Success(scene->EntryOf(id).type);
     }
 
+    Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept override {
+        ++lists;
+        return primary != 0 && scene->EntryOf(primary).type == type
+                   ? out.TryPushBack(FixedId(primary))
+                   : Result<void>::Success();
+    }
+
     Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept override {
         out.primary = false;
         out.bundles.Clear();
@@ -283,6 +290,7 @@ public:
     uint32 knownCount = 0;
     uint64 editorOnly = 0;
     uint64 primary = 0;
+    mutable uint32 lists = 0;
     PrepBundle bundles[2];
     uint32 bundleCount = 0;
     // 넘길 때 그 id handle만 경로 충돌로 뺀 것처럼 Busy로 Failed다(0 = 없음).

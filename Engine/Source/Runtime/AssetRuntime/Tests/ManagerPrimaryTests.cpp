@@ -2,6 +2,7 @@
 
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Localization/CultureTag.h>
+#include <TestSupport/NFailAllocator.h>
 
 // AssetManager PrimaryAsset·bundle 시험이다(Docs/Design/AssetSystem 10.1절 5·11.7절 10):
 // bundle 구성원 함께 로드·caseless 이름·bundle 사이 중복 제거·lease 묶음, 오류(PrimaryAsset
@@ -177,6 +178,32 @@ TEST(AssetManager_LoadPrimaryAssetErrors) {
               .Error() == ErrorCode::AlreadyRegistered);
     REQUIRE(rig.Settle());
     CHECK(record.calls == 1 && spare.calls == 0);
+}
+
+// 목록(11.7절 10): 매니페스트의 PrimaryAsset만 AssetId 순으로 준다. out의 앞 내용은 남는다. 다른
+// 타입은 비고, 로드하지 않는다. 할당에 실패하면 out은 그대로다.
+TEST(AssetManager_ListPrimaryAssets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    REQUIRE(CookPrimaryScene(rig));
+    rig.scene.EntryOf(3).flags = static_cast<uint32>(CookedManifestFlags::PrimaryAsset);
+    REQUIRE(rig.Start());
+    Array<AssetId> found(env.allocator);
+    REQUIRE(found.TryPushBack(FixedId(9)));
+    REQUIRE(rig.manager->ListPrimaryAssets(TestAssetType(), found));
+    const uint64 expected[] = {9, 1, 3};
+    CHECK(SameAssets(found, expected));
+    REQUIRE(rig.manager->ListPrimaryAssets(TypeId{Guid{0x404, 0x404}}, found));
+    CHECK(SameAssets(found, expected));
+    CHECK(rig.manager->ListPrimaryAssets(TypeId{}, found).Error() == ErrorCode::InvalidArgument);
+    CHECK(!rig.IsLoaded(1));
+
+    test::NFailAllocator failing(env.allocator);
+    Array<AssetId> none(failing);
+    failing.FailOnAttempt(1);
+    CHECK(rig.manager->ListPrimaryAssets(TestAssetType(), none).Error() == ErrorCode::OutOfMemory);
+    CHECK(none.IsEmpty());
 }
 
 // 처음 실패(11.7절 10 — 6.2절 Hard 규칙의 엄격함): 구성원 하나가 손상이면 callback은 그 진단으로 한

@@ -85,6 +85,11 @@ public:
     // PrimaryAsset인데 형식이 틀린 bundle 태그 CorruptData, 판정 오류, 할당 실패.
     Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept override;
 
+    // 색인에서 type(과 등록된 파생)의 PrimaryAsset을 out에 AssetId 순으로 붙인다. 같은 id의 파일이
+    // 둘인 항목은 넣지 않는다(읽을 수 없다). 실패하면 out은 그대로다. 오류: 다른 스레드
+    // WrongThread, type이 0이면 InvalidArgument, 판정 오류, 할당 실패.
+    Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept override;
+
     // 이 client가 sink로 넘긴 항목 복사본 수다(도구·시험). 다른 스레드는 platform::Fatal이다.
     usize DeliveredEntries() const noexcept;
 

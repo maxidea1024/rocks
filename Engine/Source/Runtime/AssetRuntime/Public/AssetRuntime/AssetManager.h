@@ -509,6 +509,19 @@ public:
     // NotFound, 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 할당 실패.
     Result<bool> HasBundle(AssetId asset, StringView name) const noexcept;
 
+    // 대표 타입이 type이거나 그 등록된 파생인 PrimaryAsset을 모두 out에 AssetId 순으로 붙인다(UE
+    // UAssetManager::GetPrimaryAssetIdList). 로드하지 않는다. 쿠킹한 게임은 매니페스트를, 준비자가
+    // 있으면 색인을 본다. 언어별 판도 PrimaryAsset이면 따로 나온다(SourceAssetOf로 가른다).
+    // 실패하면 out은 그대로다.
+    //
+    // 예:
+    //   Array<AssetId> cues(allocator);
+    //   if (auto listed = manager.ListPrimaryAssets(TypeIdOf<AbilityCue>(), cues); !listed) { ... }
+    //
+    // 오류: type이 0이거나 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 할당
+    // 실패, 타입 조회의 오류.
+    Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept;
+
     // PrimaryAsset과 지정 bundle 구성원을 요청한다(11.7절 10, UE UAssetManager::LoadPrimaryAsset).
     // bundle 이름은 caseless로 찾고 bundle 사이 구성원 중복은 한 번만 요청한다. 오류:
     // PrimaryAsset이 아닌 항목 InvalidArgument, 없는 bundle 이름 NotFound(진단 asset = 대표),
