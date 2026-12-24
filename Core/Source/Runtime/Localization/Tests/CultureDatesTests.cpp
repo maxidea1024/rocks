@@ -34,7 +34,9 @@ constexpr TextLiteral CultureDatesTestTimeOnly = Loc("CultureDatesTest.TimeOnly"
 constexpr TextLiteral CultureDatesTestStyles =
     Loc("CultureDatesTest.Styles", "{When, date, short}|{When, date, long}|{When, date, full}|"
                                    "{When, time, medium}");
+constexpr TextLiteral CultureDatesTestSelected = Loc("CultureDatesTest.Selected", "{When}");
 constexpr TextLiteral CultureDatesTestAny = Loc("CultureDatesTest.Any", "{Count} {Name}");
+constexpr TextLiteral CultureDatesTestName = Loc("CultureDatesTest.Name", "{Name}");
 constexpr TextLiteral CultureDatesTestJosa =
     Loc("CultureDatesTest.Josa", "{When, date, full}{When, josa, \xEC\x9C\xBC\xEB\xA1\x9C}");
 constexpr TextLiteral CultureDatesTestJosaAlone =
@@ -404,22 +406,28 @@ TEST(CultureDates_FailedLocalConversionSaysUtc) {
 }
 
 TEST(CultureDates_MismatchedTranslationsUseThePlainForm) {
-    // 번역이 종류를 어긋나게 쓰면 그 값의 {Name} 표기이고, plural·select는 other다.
+    // 번역이 종류를 어긋나게 쓰면 그 값의 {Name} 표기이고, plural·select는 other다. 한 문구에서 한
+    // 인자를 두 종류로 쓰면 서식 오류라 종류마다 문구를 나눈다.
     const CatalogEntry entries[] = {
         {CodeKeyTextId("CultureDatesTest.Plain"), CodeTextSourceRevision("{When}"),
-         "{When, number}|{When, number, percent}|{When, plural, other {p}}|"
+         "{When, number}|{When, number, percent}|{When, plural, other {p}}"},
+        {CodeKeyTextId("CultureDatesTest.Selected"), CodeTextSourceRevision("{When}"),
          "{When, select, other {s}}"},
         {CodeKeyTextId("CultureDatesTest.Any"), CodeTextSourceRevision("{Count} {Name}"),
-         "{Count, date}|{Count, time, short}|{Name, date, full}|{Name, number, percent}"}};
+         "{Count, date}|{Count, time, short}|{Name, date, full}"},
+        {CodeKeyTextId("CultureDatesTest.Name"), CodeTextSourceRevision("{Name}"),
+         "{Name, number, percent}"}};
     auto catalog = CatalogSnapshot::Create("de", 1, Span<const CatalogEntry>(entries));
     REQUIRE(catalog);
     const TextContextSnapshot german = test::localization::ContextOf(catalog.Value());
     const TextWallClock wall{CultureDatesTestTime(2026, 12, 24, 19, 17, 5)};
     CHECK(CultureDatesTestShows(CultureDatesTestPlain.Format({{"When", wall}}), german,
-                                "24.12.26 19:17|24.12.26 19:17|p|s"));
+                                "24.12.26 19:17|24.12.26 19:17|p"));
+    CHECK(CultureDatesTestShows(CultureDatesTestSelected.Format({{"When", wall}}), german, "s"));
     const Text name = Text::FromValue("Bob");
     CHECK(CultureDatesTestShows(CultureDatesTestAny.Format({{"Count", 1234}, {"Name", name}}),
-                                german, "1.234|1.234|Bob|Bob"));
+                                german, "1.234|1.234|Bob"));
+    CHECK(CultureDatesTestShows(CultureDatesTestName.Format({{"Name", name}}), german, "Bob"));
 }
 
 TEST(CultureDates_JosaReadsTheShownForm) {
