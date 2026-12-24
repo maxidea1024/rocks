@@ -636,6 +636,18 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
     }
 
+    // 메시 물리 에셋이다(보존 재임포트면 옛 참조를 둔다).
+    ObjectHandle physics{};
+    if (!keepSettings) {
+        auto opened = OpenTyped(context, spec.physicsAsset, TypeIdOf<PhysicsAsset>(),
+                                spec.slots.Size() * ReferencesPerSlot + 1);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        physics = opened.Value();
+    }
+
     // 2. 스켈레톤(보조 출력·참조·본 더하기).
     ObjectHandle skeleton{};
     bool needsMerge = false;
@@ -885,6 +897,10 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
 
     if (step) {
         step = registry.SetReference(access, output, mesh.skeleton, skeleton);
+    }
+
+    if (step && !keepSettings) {
+        step = registry.SetReference(access, output, mesh.physicsAsset, physics);
     }
 
     if (step && !keepSettings) {

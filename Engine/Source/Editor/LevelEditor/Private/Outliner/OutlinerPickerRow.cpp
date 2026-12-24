@@ -19,8 +19,6 @@ namespace {
 // 칸 사이 간격과 아이콘 크기다(Outliner 행·Asset Browser 목록 행과 같은 값).
 constexpr float PickerRowGap = 4.0f;
 constexpr Vec2 PickerRowIconSize{16.0f, 16.0f};
-// 올린 행 바탕의 불투명도다(Outliner 행과 같다).
-constexpr float PickerRowHoveredOpacity = 0.45f;
 
 Result<void> PlacePickerRowCell(ui::Element& child, const ui::Geometry& row, float x,
                                 Vec2 size) noexcept {
@@ -74,8 +72,11 @@ Result<void> OutlinerPickerRow::Bind(ui::TableItem item) noexcept {
 
     item_ = item;
     const OutlinerPickerEntry& entry = entries[index];
-    auto bound =
-        icon_->SetStyleBrush(ui::StyleBrush::Svg(entry.icon, PickerRowIconSize, entry.iconColor));
+    // 색을 정하지 않은 아이콘은 이름처럼 목록이 물려준 색을 따른다(고르면 밝아진다).
+    auto bound = icon_->SetStyleBrush(
+        entry.iconColor.HasValue()
+            ? ui::StyleBrush::Svg(entry.icon, PickerRowIconSize, entry.iconColor.Value())
+            : ui::StyleBrush::SvgForeground(entry.icon, PickerRowIconSize));
     if (bound) {
         bound = ui::BindPlainLabel(*label_, picker_.Shaper(), Text::FromValue(entry.name.View()),
                                    ui::NormalFontSize);
@@ -116,29 +117,6 @@ Result<void> OutlinerPickerRow::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     return arranged;
-}
-
-Result<void> OutlinerPickerRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    if (hoverCount_ == 0) {
-        return Result<void>::Success();
-    }
-
-    ui::StyleBrush background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-    background.opacity = PickerRowHoveredOpacity;
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
-void OutlinerPickerRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void OutlinerPickerRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

@@ -1,4 +1,3 @@
-#include "DottedLine.h"
 #include "TextLabelReveal.h"
 
 #include <UiFramework/Text/TextLabel.h>
@@ -6,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Fatal.h>
 #include <UiCore/UiHostServices.h>
+#include <UiFramework/Text/DottedLine.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {

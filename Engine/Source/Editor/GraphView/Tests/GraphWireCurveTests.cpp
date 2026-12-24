@@ -98,7 +98,7 @@ TEST(GraphView_WireFlatten) {
     CHECK(Near(points[0], {10, 20}));
     CHECK(Near(points.Last(), {-200, 300}));
     CHECK(MaxDeviation(curve, points) <= editor::WireFlatnessTolerance * 2.0f);
-    CHECK(points.Size() <= (usize(1) << editor::MaxWireSubdivisionDepth) + 1);
+    CHECK(points.Size() <= (usize(1) << ui::MaxSplineSubdivisionDepth) + 1);
 
     REQUIRE(FlattenWireCurve(ComputeWireCurve({0, 0}, {100, 0}), points));
     CHECK(points.Size() == 2);

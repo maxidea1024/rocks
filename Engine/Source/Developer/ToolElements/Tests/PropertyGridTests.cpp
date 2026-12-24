@@ -741,6 +741,32 @@ TEST(ToolElements_PropertyGridRejectsInvalidSources) {
     bench.app.Shutdown();
 }
 
+// 판독기의 펼침 부탁: 고급 행은 스스로, 범주 행은 트리가 한다. 늘 펼친 고급 행은 받지 않는다
+// (Docs/Design/UiToolkit 53.14.3절).
+TEST(ToolElements_PropertyGridRowsExpandForAccessibility) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    const auto perform = [&bench, &grid](uint64 key, AccessibleAction action) noexcept {
+        Element* row = grid.RowElement(key);
+        const SharedPtr<Element> held =
+            row && row->Parent() ? row->Parent()->FindChild(row) : SharedPtr<Element>{};
+        const bool done = bench.app.PerformAccessibleAction(held, action);
+        bench.Frame(0);
+        return done;
+    };
+    const uint64 advanced = TransformKey | PropertyGridAdvancedKeyBit;
+    REQUIRE(!grid.IsAdvancedExpanded(TransformKey));
+    CHECK(perform(advanced, AccessibleAction::Collapse) && !grid.IsAdvancedExpanded(TransformKey));
+    CHECK(perform(advanced, AccessibleAction::Expand) && grid.IsAdvancedExpanded(TransformKey));
+    CHECK(perform(advanced, AccessibleAction::Expand) && grid.IsAdvancedExpanded(TransformKey));
+    CHECK(perform(advanced, AccessibleAction::Collapse) && !grid.IsAdvancedExpanded(TransformKey));
+    CHECK(!perform(advanced, AccessibleAction::Toggle));
+    CHECK(perform(TransformKey, AccessibleAction::Collapse) && !grid.IsExpanded(TransformKey));
+    CHECK(perform(TransformKey, AccessibleAction::Expand) && grid.IsExpanded(TransformKey));
+}
+
 // 처음 펼침(범주 펼침·속성 접힘·고급만 가진 범주는 접힘이고 펼치면 고급 강제), 고급 펼침 행(접힘 →
 // 펼침 알림), 배열 머리 펼침, 측정 행 높이(구분선 1 px 포함). 처음 펼침은 알리지 않는다.
 TEST(ToolElements_PropertyGridShowsCategoriesAdvancedRowsAndArrays) {

@@ -149,7 +149,6 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
-    AccessibleRole GetAccessibleRole() const noexcept override;
 
 protected:
     void ApplyStyles(const UiHostServices& host) noexcept override;

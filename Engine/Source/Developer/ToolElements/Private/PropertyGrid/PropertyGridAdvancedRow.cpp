@@ -164,4 +164,27 @@ Text PropertyGridAdvancedRow::DefaultAccessibleText() const noexcept {
     return PropertyGridAdvancedLabel;
 }
 
+AccessibleActions PropertyGridAdvancedRow::GetAccessibleActions() const noexcept {
+    AccessibleActions actions;
+    if (grid_ && !forced_) {
+        actions.Add(AccessibleAction::Expand);
+        actions.Add(AccessibleAction::Collapse);
+    }
+
+    return actions;
+}
+
+bool PropertyGridAdvancedRow::PerformAccessibleAction(AccessibleAction action,
+                                                      const AccessibleArgument& argument) noexcept {
+    if (!GetAccessibleActions().Contains(action)) {
+        return false;
+    }
+
+    if (expanded_ != (action == AccessibleAction::Expand)) {
+        grid_->ToggleAdvanced(category_, argument.user);
+    }
+
+    return true;
+}
+
 } // namespace rocks::ui

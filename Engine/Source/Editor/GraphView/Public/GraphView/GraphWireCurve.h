@@ -5,6 +5,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Result.h>
 #include <NodeGraph/GraphDocument.h>
+#include <UiCore/CubicSpline.h>
 
 namespace rocks::editor {
 
@@ -21,9 +22,8 @@ inline constexpr Vec2 GraphWireForwardTangentFromVertical{1.0f, 0.0f};
 inline constexpr float GraphWireBackwardDeltaRange = 200.0f;
 inline constexpr Vec2 GraphWireBackwardTangentFromHorizontal{2.0f, 0.0f};
 inline constexpr Vec2 GraphWireBackwardTangentFromVertical{1.5f, 0.0f};
-// 곡선을 나눌 때 선분과 곡선의 허용 거리(패널 px)와 반으로 나누는 깊이 상한이다.
-inline constexpr float WireFlatnessTolerance = 0.25f;
-inline constexpr int32 MaxWireSubdivisionDepth = 8;
+// 곡선을 나눌 때 선분과 곡선의 허용 거리(패널 px)다.
+inline constexpr float WireFlatnessTolerance = ui::SplineFlatnessPixels;
 // hover 판정(UE SplineHoverTolerance·SplineCloseTolerance, 표본 선분 16개)이다.
 inline constexpr float GraphWireHoverTolerance = 2.0f;
 inline constexpr float GraphWireCloseTolerance = 6.0f;
@@ -120,9 +120,9 @@ ComputeWireGraphBounds(Vec2 start, Vec2 end, nodegraph::PinDirection startDirect
                        nodegraph::PinDirection endDirection) noexcept;
 
 // 곡선을 선분 점 목록으로 바꾼다(첫 점은 시작, 끝 점은 끝). 제어점이 현에서 WireFlatnessTolerance
-// 안이 될 때까지 반으로 나누고 깊이는 MaxWireSubdivisionDepth까지다. Line이면 꺾임마다 반경(이웃
-// 선분 길이의 절반 이하) 둥근 꺾임을 GraphWireLineCornerSegments 선분으로 나눈다(같은 점이 이어지면
-// 하나만). out은 비우고 채운다.
+// 안이 될 때까지 반으로 나누고 깊이는 MaxSplineSubdivisionDepth까지다(ui::FlattenCubicSpline).
+// Line이면 꺾임마다 반경(이웃 선분 길이의 절반 이하) 둥근 꺾임을 GraphWireLineCornerSegments
+// 선분으로 나눈다(같은 점이 이어지면 하나만). out은 비우고 채운다.
 //
 // 사용 예:
 //   Array<Vec2> points(allocator);

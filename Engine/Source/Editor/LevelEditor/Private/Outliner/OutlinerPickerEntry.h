@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
@@ -13,7 +14,8 @@ struct OutlinerPickerEntry {
 
     String name;
     ui::VectorImageKey icon;
-    ui::ThemeSlot iconColor = ui::ThemeSlot::Foreground;
+    // 비면 목록이 물려준 글자색이다.
+    Optional<ui::ThemeSlot> iconColor;
 };
 
 } // namespace rocks::editor

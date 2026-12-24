@@ -103,7 +103,6 @@ Result<void> MessageLogMessageRow::Initialize(OpenHandler&& onOpen) noexcept {
     }
 
     code_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    text_->SetColor(ListRowTextColor(selected_));
     location_->SetColor(ListRowAccentColor(selected_));
     onOpen_ = Move(onOpen);
     initialized_ = true;
@@ -164,7 +163,6 @@ void MessageLogMessageRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
         if (initialized_) {
-            text_->SetColor(ListRowTextColor(selected_));
             location_->SetColor(ListRowAccentColor(selected_));
         }
 

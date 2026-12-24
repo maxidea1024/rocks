@@ -1,7 +1,6 @@
 #include "ProjectsRow.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
-#include <EditorFramework/Style/ListRowColors.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/ColorRef.h>
@@ -79,8 +78,10 @@ Result<void> ProjectsRow::Bind(ui::TableItem item, const Content& content) noexc
     item_ = item;
     missing_ = content.missing;
     // 없는 경로의 행은 모두 흐리다. 있으면 시각·경로만 흐리다(이름이 먼저 눈에 든다).
+    // 이름은 목록이 물려준 색을 따른다(고르면 밝아진다).
     const ui::ColorRef dim = ui::ColorRef{ui::ColorSource::SubduedForeground};
-    name_->SetColor(missing_ ? dim : ListRowTextColor(selected_));
+    const ui::ColorRef normal{ui::ColorSource::Foreground};
+    name_->SetColor(missing_ ? dim : normal);
     opened_->SetColor(dim);
     path_->SetColor(dim);
     Result<void> bound = ui::BindPlainLabel(*name_, shaper_, content.name, ui::NormalFontSize);
@@ -105,10 +106,6 @@ Result<void> ProjectsRow::Bind(ui::TableItem item, const Content& content) noexc
 void ProjectsRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
-        if (initialized_ && !missing_) {
-            name_->SetColor(ListRowTextColor(selected_));
-        }
-
         InvalidatePaint();
     }
 }

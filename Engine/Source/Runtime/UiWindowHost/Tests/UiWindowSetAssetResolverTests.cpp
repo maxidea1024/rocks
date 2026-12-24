@@ -134,6 +134,9 @@ TEST(UiWindowHost_AssetResolverReachesEveryWindow) {
                                    first.Value(), Invariant("First"));
     REQUIRE(firstWindow);
     CHECK(firstWindow.Value()->App().GetAssetResolver() == nullptr);
+    // 창의 기본 전경색은 테마 전경색이다(UE SWindow — Docs/Design/UiToolkit 53.16.2절).
+    CHECK(firstWindow.Value()->App().GetForegroundColor() ==
+          ColorRef::FromTheme(ThemeSlot::Foreground));
     REQUIRE(windows.SetAssetResolver(&resolver));
     CHECK(firstWindow.Value()->App().GetAssetResolver() == &resolver);
 

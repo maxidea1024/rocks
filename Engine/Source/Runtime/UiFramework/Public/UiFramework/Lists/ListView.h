@@ -7,6 +7,8 @@
 #include <Core/Optional.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/SelectionCause.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Lists/ListRowPainting.h>
 #include <UiFramework/Lists/ListViewStats.h>
 #include <UiFramework/Lists/TableRowSource.h>
 
@@ -39,6 +41,16 @@ class ROCKS_UIFRAMEWORK_API ListView : public Element {
 
 public:
     AccessibleRole GetAccessibleRole() const noexcept override;
+    // 고를 수 있는 목록이면 여럿을 고를 수 있는지를 알린다.
+    AccessibleState GetAccessibleState() const noexcept override;
+    // 행의 접근성 정보와 고르기를 목록이 맡는다(Docs/Design/UiToolkit 53.14.3절): 역할(행이 정하지
+    // 않았으면 ListItem), 골랐는지, 전체 중 순서, 고르는 동작. 두 번 누름이나 누름을 듣는 목록의
+    // 행은 Invoke도 받는다(고른 뒤 그 콜백을 부른다). 선택 바뀜 까닭은 Key다.
+    void DescribeAccessibleChild(const Element& child,
+                                 AccessibleItem& item) const noexcept override;
+    bool PerformAccessibleChildAction(Element& child, AccessibleAction action,
+                                      const AccessibleArgument& argument) noexcept override;
+    bool RevealDescendant(const SharedPtr<Element>& child) noexcept override;
     ListView(Allocator& allocator, TableRowSource& source) noexcept;
     // 공유 소스를 넘기면 뷰가 마지막 행을 반납할 때까지 모델을 붙잡는다.
     ListView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept;
@@ -138,13 +150,19 @@ public:
     // InvalidArgument, 할당 실패는 그 오류다. 항목이 없으면 아무것도 하지 않는다.
     Result<void> SelectAll() noexcept;
     void SetSelectionMode(ListSelectionMode mode) noexcept;
-    // 목록이 선택된 행 아래 기본 선택 바탕을 그릴지다(기본 참). 행이 선택 바탕을 직접 그리면
-    // 끈다(Content Browser 타일처럼 선택과 드롭 대상 표시를 함께 그리는 행). 다시 그리기만
-    // 요청한다.
+    // 목록이 행의 바탕과 글자색을 어디까지 맡을지다(기본 Styled — ListRowPainting, Docs/Design/
+    // UiToolkit 53.16.3절). 다시 그리기만 요청한다.
     //
-    // 사용 예:
-    //   view.SetSelectionOverlayEnabled(false);   // 행 요소가 선택 바탕을 그린다
-    void SetSelectionOverlayEnabled(bool enabled) noexcept;
+    // 사용 예(선택 바탕을 스스로 칠하는 행):
+    //   view.SetRowPainting(ListRowPainting::TextColor);
+    void SetRowPainting(ListRowPainting painting) noexcept;
+    ListRowPainting GetRowPainting() const noexcept;
+    // 행 모양이다(UE STableRow의 Style). 부르지 않으면 활성 앱 스타일의 "TableView.Row"를 따른다.
+    //
+    // 사용 예(메뉴 안 목록 — 메뉴가 바탕을 이미 칠했다):
+    //   view.SetRowStyle(DefaultSimpleTableRowStyle());
+    void SetRowStyle(const TableRowStyle& style) noexcept;
+    const TableRowStyle& GetRowStyle() const noexcept;
     Span<const uint64> SelectedKeys() const noexcept;
     // 범위 선택(Shift)의 기준 항목 키다(UE SListView RangeSelectionStart). 같은 항목을 보이는 다른
     // 보기(목록 ↔ 타일 전환)로 기준을 옮길 때 쓴다. 기준이 없으면 빈 값이다.
@@ -206,7 +224,10 @@ public:
     Result<void> ScrollIndexIntoView(uint32 index, ScrollIntoViewAlignment alignment) noexcept;
     Result<void> NavigateToIndex(uint32 index, uint32 user) noexcept;
     bool SupportsKeyboardFocus() const noexcept override;
-    Result<void> OnPaintOverlay(PaintList& list, int32 layer) const noexcept override;
+    // 행 바탕을 행보다 먼저 칠한다(Styled일 때).
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+    void OnChildHoverChanged(Element& child) noexcept override;
+    void OnFocusWithinChanged(uint32 user, bool within) noexcept override;
     PointerReply OnTouchPan(const PointerEvent& move, Vec2 origin) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
     void OnPointerReleaseInPath(const PointerEvent& event) noexcept override;
@@ -256,6 +277,8 @@ protected:
     // index 행으로 user 초점만 옮긴다(선택은 그대로 — 트리 펼치기·접기가 다시 채운 뒤 같은 항목으로
     // 초점을 되돌린다, 26.10절). 범위 밖은 InvalidArgument다.
     Result<void> FocusIndex(uint32 index, uint32 user) noexcept;
+    // child가 붙은 행이면 그 행 번호다(막대 등은 빈 값).
+    Optional<usize> FindRow(const Element& child) const noexcept;
     // Arrange 안(행 묶기·배치 콜백 포함)이면 참이다. 파생 뷰는 이때 항목 목록을 바꾸지 않는다.
     bool IsArranging() const noexcept;
     virtual uint32 Columns(float width) const noexcept;
@@ -270,6 +293,13 @@ protected:
     Allocator& allocator_;
 
 private:
+    // 붙은 행 row의 선택 여부를 적고 그에 맞는 글자색을 물려준다. 그릴 때는 적어 둔 값을 읽는다
+    // (올림이 바뀔 때마다 고른 키 전체를 훑지 않게).
+    void SyncRowSelection(usize row) noexcept;
+    // 행 모양이 바뀌었다: 모든 행의 글자색을 맞추고 다시 그린다.
+    void RowLookChanged() noexcept;
+    // 붙은 행 row의 바탕이다(UE STableRow::GetBorder). focused는 목록에 초점이 있는지다.
+    const StyleBrush& RowBrush(usize row, bool hovered, bool focused) const noexcept;
     // 키 하나로 선택·초점을 옮긴다(Up·Down·Left·Right·Home·End·Ctrl+A). 이 목록에 해당 없으면 비어
     // 있고(한 열의 Left·Right 등), 해당하면 옮겼는지다.
     Optional<bool> ApplyNavigationKey(uint32 user, input::Key pressed) noexcept;
@@ -356,14 +386,24 @@ private:
     // 붙은 행과 같은 종류의 반납 행을 찾는다(없으면 spare_.Size()).
     usize FindSpare(uint32 kind) const noexcept;
     void RecycleRow(usize row) noexcept;
-    // 떼어 낸 행을 반납 보관에 넣는다(보관에 실패하면 원본에 버림을 알린다).
-    void ReturnRow(SharedPtr<Element> row, uint32 kind) noexcept;
+    // 떼어 낸 행을 반납 보관에 넣는다(보관에 실패하면 원본에 버림을 알린다). key는 마지막으로 보인
+    // 항목이다.
+    void ReturnRow(SharedPtr<Element> row, uint32 kind, uint64 key) noexcept;
     SharedPtr<TableRowSource> retainedSource_;
     Array<TableItem> items_;
-    // 붙은 행마다의 종류(items_와 같은 순서)와 반납 행·그 종류다.
-    Array<uint32> rowKinds_;
+    // 붙은 행마다의 종류와 선택 여부다(items_와 같은 순서).
+    struct RowRecord {
+        uint32 kind = 0;
+        bool selected = false;
+    };
+    // 반납 행의 마지막 항목 키와 종류다(spare_와 같은 순서).
+    struct SpareRecord {
+        uint64 key = 0;
+        uint32 kind = 0;
+    };
+    Array<RowRecord> rows_;
     Array<SharedPtr<Element>> spare_;
-    Array<uint32> spareKinds_;
+    Array<SpareRecord> spareRecords_;
     ListRowHeightMode heightMode_ = ListRowHeightMode::Fixed;
     // Measured: 항목 키별 잰 높이와 그 합·수(추정 높이), 항목 위치 누적이다.
     HashMap<uint64, float> measured_;
@@ -421,9 +461,13 @@ private:
     bool selectOnNavigation_ = true;
     bool wrapHorizontalNavigation_ = false;
     bool selectOnSpace_ = false;
-    bool selectionOverlayEnabled_ = true;
+    ListRowPainting rowPainting_ = ListRowPainting::Styled;
+    TableRowStyle rowStyle_ = DefaultTableRowStyle();
+    bool rowStyleExplicit_ = false;
     float wheelMultiplier_ = 1;
     Array<uint64> selected_;
+    // 선택이 바뀔 때마다 는다(접근성 — AccessibleState::selectionVersion).
+    uint32 selectionVersion_ = 0;
     ListSelectionMode selectionMode_ = ListSelectionMode::Single;
     ScrollIntoViewAlignment scrollAlignment_ = ScrollIntoViewAlignment::Nearest;
     Optional<uint32> rangeAnchor_;

@@ -4,18 +4,12 @@
 
 namespace rocks::editor {
 
-// 목록 행의 글자색이다(UE FTableRowStyle TextColor·SelectedTextColor — Foreground와
-// ForegroundHover). 선택한 행은 파란 바탕이라 회색 글자가 잘 읽히지 않아 흰색으로 바꾼다. 행이
-// 선택이 바뀔 때 레이블에 다시 넣는다.
+// 목록 행 안에서 강조색(Primary)으로 그리는 글자·아이콘의 색이다. 선택 바탕이 같은 파랑이라
+// 선택한 행에서는 흰색이다. 강조하지 않는 글자는 색을 정하지 않는다 — 목록이 물려준 색을
+// 따른다(Docs/Design/UiToolkit 53.16절).
 //
 // 사용 예(행의 SetSelected):
-//   name_->SetColor(ListRowTextColor(selected_));
-inline ui::ColorRef ListRowTextColor(bool selected) noexcept {
-    return ui::ColorRef::FromTheme(selected ? ui::ThemeSlot::White : ui::ThemeSlot::Foreground);
-}
-
-// 행 안에서 강조색(Primary)으로 그리는 글자·아이콘의 색이다. 선택 바탕이 같은 파랑이라 선택한
-// 행에서는 흰색이다.
+//   location_->SetColor(ListRowAccentColor(selected_));
 inline ui::ColorRef ListRowAccentColor(bool selected) noexcept {
     return ui::ColorRef::FromTheme(selected ? ui::ThemeSlot::White : ui::ThemeSlot::Primary);
 }

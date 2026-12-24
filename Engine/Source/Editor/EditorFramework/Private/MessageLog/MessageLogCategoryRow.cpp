@@ -1,7 +1,6 @@
 #include "MessageLogCategoryRow.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
-#include <EditorFramework/Style/ListRowColors.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/ColorRef.h>
@@ -40,7 +39,6 @@ Result<void> MessageLogCategoryRow::Initialize() noexcept {
 
     label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
     label.Value()->SetClipToBounds(true);
-    label.Value()->SetColor(ListRowTextColor(selected_));
     if (auto added = TryAddChild(label.Value()); !added) {
         return added;
     }
@@ -70,10 +68,6 @@ Result<void> MessageLogCategoryRow::Bind(ui::TableItem item, const Text& name) n
 void MessageLogCategoryRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
-        if (name_) {
-            name_->SetColor(ListRowTextColor(selected_));
-        }
-
         InvalidatePaint();
     }
 }

@@ -39,7 +39,6 @@ public:
     // item(폴더 viewKey 또는 All 키)을 보인다. 오류: Initialize 전·모르는 키 NotReady, 셰이핑
     // 오류(Warning을 남긴다).
     Result<void> Bind(ui::TableItem item) noexcept;
-    void SetSelected(bool selected) noexcept;
     uint64 Key() const noexcept;
     // 이름 편집을 연다(user의 초점 — 끝나면 다시 읽기 전용).
     void BeginEditing(uint32 user) noexcept;
@@ -47,7 +46,6 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
 
     // 놓을 곳이다(22.5절 ST8a5c 2 — 판정은 본체, 표시는 hint_).
     ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
@@ -66,7 +64,6 @@ private:
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::InlineEditableText> name_;
     ui::TableItem item_{};
-    bool selected_ = false;
     bool initialized_ = false;
 };
 

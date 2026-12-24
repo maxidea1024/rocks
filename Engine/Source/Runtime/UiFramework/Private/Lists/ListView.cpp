@@ -14,6 +14,9 @@ namespace {
 
 constexpr LogCategory LogList{"UiFramework.ListView"};
 
+// 따로 정하지 않은 목록의 행 스타일 이름이다(UE와 같은 이름).
+constexpr StringView TableViewRowStyleKey = "TableView.Row";
+
 // 두 번 누르기 횟수다(PointerEvent::clickCount).
 constexpr uint8 DoubleClickCount = 2;
 // Measured 배치에서 잰 높이를 반영해 다시 맞추는 최대 횟수다.
@@ -37,7 +40,7 @@ void RotateRowRecord(Array<T>& records, usize from, usize to) noexcept {
 
 ListView::ListView(Allocator& allocator, TableRowSource& source) noexcept
     : Element(allocator), source_(source), allocator_(allocator), items_(allocator),
-      rowKinds_(allocator), spare_(allocator), spareKinds_(allocator), measured_(allocator),
+      rows_(allocator), spare_(allocator), spareRecords_(allocator), measured_(allocator),
       heightTree_(allocator), countTree_(allocator), keptIndices_(allocator),
       keepIndexOfKey_(allocator), selected_(allocator), presses_(allocator) {
     SetClipToBounds(true);
@@ -162,13 +165,6 @@ void ListView::SetSelectOnSpace(bool enabled) noexcept {
 
 bool ListView::IsSelectOnSpace() const noexcept {
     return selectOnSpace_;
-}
-
-void ListView::SetSelectionOverlayEnabled(bool enabled) noexcept {
-    if (selectionOverlayEnabled_ != enabled) {
-        selectionOverlayEnabled_ = enabled;
-        InvalidatePaint();
-    }
 }
 
 Result<void> ListView::SetWheelMultiplier(float multiplier) noexcept {
@@ -317,9 +313,11 @@ void ListView::KeepTopItemInPlace(uint32 columns) noexcept {
 }
 
 void ListView::SelectionChanged(SelectionCause cause) noexcept {
+    ++selectionVersion_;
     InvalidatePaint();
     for (usize i = 0; i < items_.Size(); ++i) {
-        source_.SetRowSelected(*ChildAt(i), items_[i], IsSelected(items_[i].key));
+        SyncRowSelection(i);
+        source_.SetRowSelected(*ChildAt(i), items_[i], rows_[i].selected);
     }
 
     selectionChanged_.ExecuteIfBound(cause);
@@ -371,7 +369,12 @@ void ListView::ClearSelection() noexcept {
 }
 
 void ListView::SetSelectionMode(ListSelectionMode mode) noexcept {
-    selectionMode_ = mode;
+    if (selectionMode_ != mode) {
+        selectionMode_ = mode;
+        // 고를 수 없는 목록은 올린 행을 칠하지 않는다.
+        InvalidatePaint();
+    }
+
     if (mode == ListSelectionMode::None) {
         ClearSelection();
     } else if (mode != ListSelectionMode::Multi && selected_.Size() > 1) {
@@ -689,23 +692,25 @@ void ListView::RecycleRow(usize index) noexcept {
     }
 
     const TableItem item = items_[index];
-    const uint32 kind = rowKinds_[index];
+    const uint32 kind = rows_[index].kind;
     (void)Element::RemoveChild(*row);
+    // 목록이 물려준 글자색을 거둔다(원본이 행을 다른 곳에 쓸 수 있다). 기본값은 실패하지 않는다.
+    (void)row->SetInheritedForeground(ColorRef{ColorSource::Foreground});
     NoteListRow(false);
     (void)items_.TryRemoveAt(index);
-    (void)rowKinds_.TryRemoveAt(index);
+    (void)rows_.TryRemoveAt(index);
     // 목록 기록을 먼저 지운 뒤 알린다(통지 처리기가 목록을 바꿔도 번호가 어긋나지 않는다).
     source_.ReleaseRow(*row, item);
-    ReturnRow(Move(row), kind);
+    ReturnRow(Move(row), kind, item.key);
 }
 
-void ListView::ReturnRow(SharedPtr<Element> row, uint32 kind) noexcept {
+void ListView::ReturnRow(SharedPtr<Element> row, uint32 kind, uint64 key) noexcept {
     // 풀 할당에 실패하면 행의 소유권을 여기서 놓는다(다음에 새로 만든다 — 원본에 버림을 알린다).
     bool kept = false;
-    if (spareKinds_.TryPushBack(kind)) {
+    if (spareRecords_.TryPushBack({.key = key, .kind = kind})) {
         kept = static_cast<bool>(spare_.TryPushBack(row));
         if (!kept) {
-            (void)spareKinds_.TryPopBack();
+            (void)spareRecords_.TryPopBack();
         }
     }
 
@@ -716,7 +721,7 @@ void ListView::ReturnRow(SharedPtr<Element> row, uint32 kind) noexcept {
 
 usize ListView::FindSpare(uint32 kind) const noexcept {
     for (usize i = spare_.Size(); i > 0; --i) {
-        if (spareKinds_[i - 1] == kind) {
+        if (spareRecords_[i - 1].kind == kind) {
             return i - 1;
         }
     }
@@ -756,21 +761,27 @@ Result<void> ListView::AttachRowAt(uint32 index, usize position) noexcept {
     } else {
         ++stats_.rowsReused;
         row = Move(spare_[spare]);
+        const bool moved = spareRecords_[spare].key != item.key;
         (void)spare_.TryRemoveAt(spare);
-        (void)spareKinds_.TryRemoveAt(spare);
+        (void)spareRecords_.TryRemoveAt(spare);
+        // 다른 항목이 된 행은 앞 자리에서 받은 올림을 잃는다. 같은 항목이면(모두 다시 묶기) 지켜
+        // 깜박이지 않는다.
+        if (Application* app = moved ? Application::Find(*this) : nullptr) {
+            app->ReleaseHoverForSubtree(*row);
+        }
     }
 
     // 아래 실패 경로는 행을 반납 보관으로 돌린다(원본의 행 기록이 낡은 Element를 가리키지 않게).
     auto bound = source_.BindRow(*row, item);
     if (!bound) {
         source_.ReleaseRow(*row, item);
-        ReturnRow(Move(row), kind);
+        ReturnRow(Move(row), kind, item.key);
         return bound;
     }
 
     auto stored = items_.TryInsert(item, position);
     if (stored) {
-        stored = rowKinds_.TryInsert(kind, position);
+        stored = rows_.TryInsert(RowRecord{.kind = kind}, position);
         if (!stored) {
             (void)items_.TryRemoveAt(position);
         }
@@ -778,16 +789,16 @@ Result<void> ListView::AttachRowAt(uint32 index, usize position) noexcept {
 
     if (!stored) {
         source_.ReleaseRow(*row, item);
-        ReturnRow(Move(row), kind);
+        ReturnRow(Move(row), kind, item.key);
         return stored;
     }
 
     auto attached = TryInsertChild(position, row);
     if (!attached) {
         (void)items_.TryRemoveAt(position);
-        (void)rowKinds_.TryRemoveAt(position);
+        (void)rows_.TryRemoveAt(position);
         source_.ReleaseRow(*row, item);
-        ReturnRow(Move(row), kind);
+        ReturnRow(Move(row), kind, item.key);
         return attached;
     }
 
@@ -805,7 +816,8 @@ Result<void> ListView::AttachRowAt(uint32 index, usize position) noexcept {
         }
     }
 
-    source_.SetRowSelected(*row, item, IsSelected(item.key));
+    SyncRowSelection(position);
+    source_.SetRowSelected(*row, item, rows_[position].selected);
     row->UpdateBoundAttributes();
     return Result<void>::Success();
 }
@@ -846,7 +858,7 @@ Result<void> ListView::KeepRows(uint32 start, uint32 end) noexcept {
         const uint32* found = keepIndexOfKey_.Find(key);
         const Optional<uint32> index =
             found != nullptr ? Optional<uint32>(*found) : Optional<uint32>{};
-        if (!index || source_.RowKind(ItemAt(*index)) != rowKinds_[row]) {
+        if (!index || source_.RowKind(ItemAt(*index)) != rows_[row].kind) {
             RecycleRow(row);
             continue;
         }
@@ -888,7 +900,8 @@ Result<void> ListView::KeepRows(uint32 start, uint32 end) noexcept {
             }
 
             if (done) {
-                source_.SetRowSelected(child, item, IsSelected(item.key));
+                SyncRowSelection(position);
+                source_.SetRowSelected(child, item, rows_[position].selected);
                 ++stats_.rowsKept;
             }
         } else {
@@ -914,7 +927,7 @@ Result<void> ListView::KeepRows(uint32 start, uint32 end) noexcept {
 void ListView::MoveRow(usize from, usize to) noexcept {
     MoveChildWithin(from, to);
     RotateRowRecord(items_, from, to);
-    RotateRowRecord(rowKinds_, from, to);
+    RotateRowRecord(rows_, from, to);
     RotateRowRecord(keptIndices_, from, to);
 }
 
@@ -1013,6 +1026,15 @@ bool ListView::IsOverInnerBar(Vec2 position) const noexcept {
 
 void ListView::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
+    if (!rowStyleExplicit_) {
+        const TableRowStyle* found = host.FindStyle<TableRowStyle>(TableViewRowStyleKey);
+        const TableRowStyle& next = found ? *found : DefaultTableRowStyle();
+        if (!(rowStyle_ == next)) {
+            rowStyle_ = next;
+            RowLookChanged();
+        }
+    }
+
     if (barPaddingExplicit_) {
         return;
     }
@@ -1357,7 +1379,7 @@ void ListView::DiscardSpareRows(usize count) noexcept {
     }
 
     (void)spare_.TryRemoveAt(0, count);
-    (void)spareKinds_.TryRemoveAt(0, count);
+    (void)spareRecords_.TryRemoveAt(0, count);
 }
 
 bool ListView::IsKeySelectable(uint64 key) noexcept {
@@ -1377,7 +1399,8 @@ Optional<uint32> ListView::FindSelectableFrom(int64 index, int64 step) const noe
 }
 
 Result<void> ListView::FinishArrangement() noexcept {
-    if (!selected_.IsEmpty()) {
+    // 행 바탕은 목록이 그리므로 행 자리가 바뀌면 다시 그린다.
+    if (rowPainting_ == ListRowPainting::Styled) {
         InvalidatePaint();
     }
 
@@ -1623,37 +1646,6 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
         }
 
         y += height;
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> ListView::OnPaintOverlay(PaintList& list, int32 layer) const noexcept {
-    if (selectionOverlayEnabled_ && !selected_.IsEmpty()) {
-        // Overlay 배치면 행이 막대 밑까지 가므로 선택 바탕은 막대 왼쪽에서 자른다(막대를 덮지 않게
-        // — 선택 바탕은 자식 뒤에 그린다).
-        const Geometry& whole = GetGeometry();
-        AffineTransform2D inverse;
-        const bool clip = bar_ && bar_->GetVisibility() == Visibility::Visible &&
-                          barPlacement_ == ScrollBarPlacement::Overlay &&
-                          whole.layout.TryInverse(inverse);
-        const float barLeft = clip ? inverse.Apply(bar_->GetGeometry().layout.Apply({})).x : 0.0f;
-        for (usize i = 0; i < items_.Size(); ++i) {
-            if (IsSelected(items_[i].key)) {
-                Geometry box = ChildAt(i)->GetGeometry();
-                if (clip) {
-                    const Vec2 origin = inverse.Apply(box.layout.Apply({}));
-                    const float width = math::Max(0.0f, math::Min(box.size.x, barLeft - origin.x));
-                    box = whole.MakeChild({width, box.size.y}, {1, 0, 0, 1, origin.x, origin.y}, {},
-                                          {});
-                }
-
-                auto added = list.TryAddBox({box, {0.18f, 0.42f, 0.78f, 0.18f}, layer});
-                if (!added) {
-                    return added;
-                }
-            }
-        }
     }
 
     return Result<void>::Success();
@@ -2158,10 +2150,6 @@ PointerReply ListView::OnDragDetected(const PointerEvent& event) noexcept {
     }
 
     return reply;
-}
-
-AccessibleRole ListView::GetAccessibleRole() const noexcept {
-    return AccessibleRole::List;
 }
 
 } // namespace rocks::ui
