@@ -101,6 +101,10 @@ inline void LocError_PatternInvalidNumberStyle(usize byteIndex) noexcept {
     (void)byteIndex;
 }
 
+inline void LocError_PatternInvalidDateTimeStyle(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
 inline void LocError_PatternInvalidSelector(usize byteIndex) noexcept {
     (void)byteIndex;
 }
@@ -231,6 +235,9 @@ consteval void ReportTextPatternFailure(TextPatternFailure failure) noexcept {
         break;
     case TextPatternError::InvalidNumberStyle:
         LocError_PatternInvalidNumberStyle(failure.offset);
+        break;
+    case TextPatternError::InvalidDateTimeStyle:
+        LocError_PatternInvalidDateTimeStyle(failure.offset);
         break;
     case TextPatternError::InvalidSelector:
         LocError_PatternInvalidSelector(failure.offset);
