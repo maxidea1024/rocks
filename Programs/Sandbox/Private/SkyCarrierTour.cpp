@@ -280,4 +280,12 @@ bool SkyCarrierTourCamera::CutsOnStart(double seconds) const noexcept {
     return shot == 0 || shot >= PathShotCount;
 }
 
+double SkyCarrierTourSecondsIn(rocks::World& world, rocks::ObjectHandle tour) noexcept {
+    double seconds = -1.0;
+    (void)world.With<SkyCarrierTourCamera>(tour, [&seconds](SkyCarrierTourCamera& camera) noexcept {
+        seconds = camera.IsActive() ? camera.TourSeconds() : -1.0;
+    });
+    return seconds;
+}
+
 } // namespace sandbox

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "SkyCarrierHudLetters.h"
+#include "SkyCarrierHudText.h"
 
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector2.h>
@@ -43,34 +43,6 @@ public:
     void OnDestroy(rocks::EndPlayReason reason) noexcept override;
 
 private:
-    static constexpr rocks::usize MaxLetters = 12;
-
-    // 글자 하나다. 같은 조각·색·자리면 다시 놓지 않는다.
-    struct Letter {
-        rocks::SharedPtr<rocks::ui::Image> image;
-        const SkyCarrierLetter* piece = nullptr;
-        rocks::LinearColor color;
-        rocks::ui::CanvasSlot slot;
-    };
-
-    // 글자 한 줄이다. canvas 안의 anchor(0–1)를 기준으로 놓는다. align은 줄의 어디가 그 자리에
-    // 오는가다(0 왼쪽 끝, 0.5 가운데, 1 오른쪽 끝).
-    struct Line {
-        rocks::ui::AnchorCanvas* canvas = nullptr;
-        Letter letters[MaxLetters];
-        rocks::usize count = 0;
-        rocks::Vec2 anchor;
-        float align = 0.5f;
-    };
-
-    // 줄의 겉모습이다. spacing은 글자 사이에 더하는 간격(UI 단위)이다.
-    struct Look {
-        const SkyCarrierFace* face = nullptr;
-        float scale = 1.0f;
-        rocks::LinearColor color;
-        float spacing = 0.0f;
-    };
-
     // 유리판 하나다: 그림자, 유리, 그 위의 내용이다. 내용의 자리는 판을 기준으로 한다.
     struct Plate {
         rocks::SharedPtr<rocks::ui::ShadowBox> shadow;
@@ -83,14 +55,12 @@ private:
     rocks::Result<void> BuildPlates() noexcept;
     rocks::Result<void> BuildLines() noexcept;
     rocks::Result<void> AddLine(rocks::ui::AnchorCanvas& canvas, rocks::usize count,
-                                const rocks::Vec2& anchor, float align, Line& line) noexcept;
+                                const rocks::Vec2& anchor, float align,
+                                SkyCarrierHudLine& line) noexcept;
     // 가는 선 하나를 canvas에 둔다.
     rocks::Result<void> AddRule(rocks::ui::AnchorCanvas& canvas, const rocks::ui::CanvasSlot& slot,
                                 const rocks::LinearColor& color,
                                 rocks::SharedPtr<rocks::ui::Image>& rule) noexcept;
-    // 줄의 글자를 바꾼다. at은 anchor에서의 거리(UI 단위)다. dimFrom번째 글자부터는 흐리다.
-    void Write(Line& line, rocks::StringView text, const rocks::Vec2& at, const Look& look,
-               rocks::usize dimFrom = MaxLetters) noexcept;
     void Place(const Plate& plate, const rocks::ui::CanvasSlot& slot, float radius) noexcept;
     void Update(double seconds) noexcept;
     void UpdatePlates(double seconds, double finish) noexcept;
@@ -114,12 +84,12 @@ private:
     rocks::SharedPtr<rocks::ui::AnchorCanvas> card_;
     rocks::SharedPtr<rocks::ui::Image> progress_;
     // 띠와 카드의 세 값: 지난 링의 수, 시간, 점수다.
-    Line stripValues_[3];
-    Line cardValues_[3];
-    Line combo_;
-    Line speed_;
-    Line judgement_;
-    Line points_;
+    SkyCarrierHudLine stripValues_[3];
+    SkyCarrierHudLine cardValues_[3];
+    SkyCarrierHudLine combo_;
+    SkyCarrierHudLine speed_;
+    SkyCarrierHudLine judgement_;
+    SkyCarrierHudLine points_;
     bool failed_ = false;
 };
 

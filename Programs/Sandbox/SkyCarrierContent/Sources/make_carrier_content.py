@@ -622,6 +622,8 @@ def instance(name, parent, scalars, vectors, textures):
 
 # "Unholy Surge" by vitalezzz, public domain (CC0): https://opengameart.org/content/unholy-surge
 MUSIC = "Music/UnholySurge.flac"
+# Long sounds that follow the tour: the radio comes from make_radio.py.
+TRACKS = {"S_CarrierTheme": MUSIC, "S_CarrierRadio": "Radio/CarrierRadio.flac"}
 
 
 def run(args):
@@ -708,12 +710,14 @@ def imports(only):
     jets |= {f"JetHaze_{look}": ("M_JetHaze", {"Shift": shift}, {}) for look, shift in HAZE.items()}
     jets |= {f"CourseRing_{state}": ("M_CourseRing", {"Strength": strength}, {"Colour": colour}) for state, (colour, strength) in RINGS.items()}
     jets |= {"ShockWave_Boost": ("M_ShockWave", {"Shift": 1.0, "Mist": 0.0}, {}), "VaporCone_Boost": ("M_VaporCone", {"Amount": 0.5}, {})}
-    path = f"{ROOT}/Sounds/S_CarrierTheme"
-    if wanted(path):
-        # Three minutes of music: the cook compresses it to Opus and the game reads it in chunks while it plays. Late
-        # chunks skip ahead, so the music keeps time with the tour.
+    for name, source in TRACKS.items():
+        path = f"{ROOT}/Sounds/{name}"
+        if not wanted(path):
+            continue
+        # Minutes of sound: the cook compresses it to Opus and the game reads it in chunks while it plays. Late chunks
+        # skip ahead, so the sound keeps time with the tour.
         fresh(path)
-        run(["asset-import", path, (HERE / MUSIC).relative_to(REPO).as_posix(), f"--asset-id={asset_id('S_CarrierTheme')}"])
+        run(["asset-import", path, (HERE / source).relative_to(REPO).as_posix(), f"--asset-id={asset_id(name)}"])
         run(["asset-set", path, "compression=Opus", "compressionQuality=80", "loadingBehavior=PrimeOnLoad", "starvationPolicy=Skip"])
     for name in SPINS:
         path = f"{ROOT}/Meshes/SM_LiftFan_{name}_Spin"
@@ -755,10 +759,10 @@ def main():
     if not only:                                                    # every input is there before the old content goes
         inputs = [HERE / "Export" / f"{m}.glb" for m in MESHES]
         inputs += [HERE / f"Textures/T_{s}_{kind}.png" for s in SETS for kind in ("BaseColor", "ORM", "Normal")]
-        inputs += [HERE / MUSIC]
+        inputs += [HERE / source for source in TRACKS.values()]
         inputs += [HERE / f"Textures/{t}.png" for t in ("T_Wear_ORM", "T_Emblem_BaseColor", "T_Emblem_ORM", "T_CourseHud")]
         if missing := [p.relative_to(HERE).as_posix() for p in inputs if not p.exists()]:
-            sys.exit(f"make_carrier_content.py: run the Blender stages and texture scripts first, missing {', '.join(missing)}")
+            sys.exit(f"make_carrier_content.py: run the Blender stages, the texture scripts and make_radio.py first, missing {', '.join(missing)}")
         shutil.rmtree(PROJECT / "Content/SkyCarrier", ignore_errors=True)
     imports(only)
     size = sum(f.stat().st_size for f in (PROJECT / "Content").rglob("*.rasset"))

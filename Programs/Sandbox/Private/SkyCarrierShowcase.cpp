@@ -1,14 +1,15 @@
 #include "SkyCarrierShowcase.h"
 #include "SkyCarrierCourse.h"
+#include "SkyCarrierFlyby.h"
 #include "SkyCarrierHud.h"
 #include "SkyCarrierLayout.h"
-#include "SkyCarrierFlyby.h"
 #include "SkyCarrierMotion.h"
-#include "SkyCarrierMusic.h"
+#include "SkyCarrierRadio.h"
 #include "SkyCarrierRig.h"
 #include "SkyCarrierSound.h"
 #include "SkyCarrierSpawn.h"
 #include "SkyCarrierTour.h"
+#include "SkyCarrierTrack.h"
 #include "SkyCarrierTunnelScene.h"
 #include "SandboxSpawn.h"
 
@@ -145,7 +146,16 @@ constexpr const char* RingPassedPath = "/Game/SkyCarrier/Meshes/SM_CourseRing_Pa
 constexpr const char* ShockWavePath = "/Game/SkyCarrier/Meshes/SM_ShockWave_Boost";
 constexpr const char* VaporConePath = "/Game/SkyCarrier/Meshes/SM_VaporCone_Boost";
 constexpr const char* HudLettersPath = "/Game/SkyCarrier/Textures/T_CourseHud";
-constexpr const char* MusicPath = "/Game/SkyCarrier/Sounds/S_CarrierTheme";
+// 투어에 맞춰 트는 긴 소리다.
+struct TrackPlacement {
+    const char* path;
+    SkyCarrierTrackKind kind;
+};
+
+constexpr TrackPlacement Tracks[] = {
+    {"/Game/SkyCarrier/Sounds/S_CarrierTheme", SkyCarrierTrackKind::Music},
+    {"/Game/SkyCarrier/Sounds/S_CarrierRadio", SkyCarrierTrackKind::Radio},
+};
 constexpr const char* EmblemPath = "/Game/SkyCarrier/Materials/M_CarrierEmblem";
 constexpr const char* CloudPath = "/Game/SkyCarrier/Materials/M_CarrierClouds";
 
@@ -1274,22 +1284,25 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
         return finished;
     }
 
-    auto music = world.SpawnActorDeferred<SkyCarrierMusic>();
-    if (!music) {
-        return Fail(music.Error());
-    }
+    for (const TrackPlacement& track : Tracks) {
+        auto player = world.SpawnActorDeferred<SkyCarrierTrack>();
+        if (!player) {
+            return Fail(player.Error());
+        }
 
-    const rocks::AssetId theme = FindAsset(*manager, MusicPath);
-    if (auto set = world.With<SkyCarrierMusic>(music.Value(),
-                                               [&camera, &theme](SkyCarrierMusic& value) noexcept {
-                                                   value.Setup(camera.Value(), theme);
-                                               });
-        !set) {
-        return Fail(set.Error());
-    }
+        const rocks::AssetId clip = FindAsset(*manager, track.path);
+        if (auto set = world.With<SkyCarrierTrack>(
+                player.Value(),
+                [&camera, &clip, &track](SkyCarrierTrack& value) noexcept {
+                    value.Setup(camera.Value(), clip, track.kind);
+                });
+            !set) {
+            return Fail(set.Error());
+        }
 
-    if (auto finished = world.FinishSpawning(music.Value()); !finished) {
-        return finished;
+        if (auto finished = world.FinishSpawning(player.Value()); !finished) {
+            return finished;
+        }
     }
 
     auto hud = world.SpawnActorDeferred<SkyCarrierHud>();
@@ -1307,6 +1320,24 @@ rocks::Result<void> PopulateSkyCarrier(rocks::World& world, bool tour, double to
     }
 
     if (auto finished = world.FinishSpawning(hud.Value()); !finished) {
+        return finished;
+    }
+
+    auto radio = world.SpawnActorDeferred<SkyCarrierRadio>();
+    if (!radio) {
+        return Fail(radio.Error());
+    }
+
+    if (auto set =
+            world.With<SkyCarrierRadio>(radio.Value(),
+                                        [&camera, &letters](SkyCarrierRadio& value) noexcept {
+                                            value.Setup(camera.Value(), letters);
+                                        });
+        !set) {
+        return Fail(set.Error());
+    }
+
+    if (auto finished = world.FinishSpawning(radio.Value()); !finished) {
         return finished;
     }
 

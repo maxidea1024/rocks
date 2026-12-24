@@ -65,4 +65,7 @@ private:
     bool fineClouds_ = false;
 };
 
+// tour가 가리키는 투어 카메라의 시각(초)이다. 투어가 꺼져 있거나 카메라가 없으면 -1이다.
+double SkyCarrierTourSecondsIn(rocks::World& world, rocks::ObjectHandle tour) noexcept;
+
 } // namespace sandbox

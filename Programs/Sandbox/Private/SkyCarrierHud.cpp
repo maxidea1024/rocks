@@ -28,7 +28,6 @@ constexpr LinearColor Quiet{0.86f, 0.93f, 1.0f, 0.66f};
 constexpr LinearColor Gold{1.0f, 0.80f, 0.42f, 1.0f};
 constexpr LinearColor Sky{0.25f, 0.68f, 1.0f, 1.0f};
 constexpr LinearColor Hairline{1.0f, 1.0f, 1.0f, 0.20f};
-constexpr float Dimmed = 0.55f;
 
 // 화면 배치다(세로 1080 기준 UI 단위).
 constexpr float StripWidth = 612.0f;
@@ -180,11 +179,7 @@ SkyCarrierHud::SkyCarrierHud(Allocator& allocator) noexcept
 }
 
 void SkyCarrierHud::OnTick(const TickContext&) noexcept {
-    double seconds = -1.0;
-    (void)GetWorld().With<SkyCarrierTourCamera>(
-        tour_, [&seconds](SkyCarrierTourCamera& tour) noexcept {
-            seconds = tour.IsActive() ? tour.TourSeconds() : -1.0;
-        });
+    const double seconds = SkyCarrierTourSecondsIn(GetWorld(), tour_);
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
     const bool racing = seconds >= 0.0 && SkyCarrierTourSortieAt(seconds, leg, legSeconds) &&
@@ -220,11 +215,11 @@ void SkyCarrierHud::Detach() noexcept {
         (void)viewport->FullScreenLayer()->RemoveChild(*canvas_);
     }
 
-    Line* const lines[] = {&stripValues_[0], &stripValues_[1], &stripValues_[2], &cardValues_[0],
-                           &cardValues_[1],  &cardValues_[2],  &combo_,          &speed_,
-                           &judgement_,      &points_};
-    for (Line* line : lines) {
-        *line = Line{};
+    SkyCarrierHudLine* const lines[] = {
+        &stripValues_[0], &stripValues_[1], &stripValues_[2], &cardValues_[0], &cardValues_[1],
+        &cardValues_[2],  &combo_,          &speed_,          &judgement_,     &points_};
+    for (SkyCarrierHudLine* line : lines) {
+        line->Clear();
     }
 
     main_ = Plate{};
@@ -315,19 +310,19 @@ Result<void> SkyCarrierHud::BuildPlates() noexcept {
 }
 
 Result<void> SkyCarrierHud::BuildLines() noexcept {
-    const Look label{&SkyCarrierSmallFace, 0.44f, Quiet, 1.6f};
-    const Look rowLabel{&SkyCarrierSmallFace, 0.60f, Quiet, 2.0f};
+    const SkyCarrierHudLook label{&SkyCarrierSmallFace, 0.44f, Quiet, 1.6f};
+    const SkyCarrierHudLook rowLabel{&SkyCarrierSmallFace, 0.60f, Quiet, 2.0f};
     ui::AnchorCanvas& strip = *main_.content;
     const Vec2 top(0.5f, 0.0f);
     SharedPtr<ui::Image> rule;
-    Line fixed;
+    SkyCarrierHudLine fixed;
     Result<void> made = Result<void>::Success();
     for (int32 index = 0; made && index < 3; ++index) {
         const float x = static_cast<float>(index - 1) * ColumnStep;
         const float row = CardRowY + static_cast<float>(index) * CardRowStep;
         made = AddLine(strip, 5, top, 0.5f, fixed);
         if (made) {
-            Write(fixed, ResultNames[index], Vec2(x, StripLabelY), label);
+            fixed.Write(ResultNames[index], Vec2(x, StripLabelY), label);
             made = AddLine(strip, 8, top, 0.5f, stripValues_[index]);
         }
 
@@ -336,7 +331,7 @@ Result<void> SkyCarrierHud::BuildLines() noexcept {
         }
 
         if (made) {
-            Write(fixed, ResultNames[index], Vec2(-CardHalf, row), rowLabel);
+            fixed.Write(ResultNames[index], Vec2(-CardHalf, row), rowLabel);
             made = AddLine(*card_, 8, top, 1.0f, cardValues_[index]);
         }
 
@@ -363,8 +358,8 @@ Result<void> SkyCarrierHud::BuildLines() noexcept {
     }
 
     if (made) {
-        Write(fixed, "COURSE CLEAR", Vec2(0.0f, CardTitleY),
-              Look{&SkyCarrierLargeFace, 0.54f, White, 5.0f});
+        fixed.Write("COURSE CLEAR", Vec2(0.0f, CardTitleY),
+                    SkyCarrierHudLook{&SkyCarrierLargeFace, 0.54f, White, 5.0f});
         made = AddRule(*card_, Middle(0.0f, 0.5f, 0.0f, CardRuleY, 2.0f * CardHalf, RuleThickness),
                        Hairline, rule);
     }
@@ -375,7 +370,8 @@ Result<void> SkyCarrierHud::BuildLines() noexcept {
     }
 
     if (made) {
-        Write(fixed, "COMBO", Vec2(-62.0f, 0.0f), Look{&SkyCarrierSmallFace, 0.50f, Quiet, 1.4f});
+        fixed.Write("COMBO", Vec2(-62.0f, 0.0f),
+                    SkyCarrierHudLook{&SkyCarrierSmallFace, 0.50f, Quiet, 1.4f});
         made = AddLine(*comboPlate_.content, 2, center, 0.5f, combo_);
     }
 
@@ -384,7 +380,8 @@ Result<void> SkyCarrierHud::BuildLines() noexcept {
     }
 
     if (made) {
-        Write(fixed, "KM/H", Vec2(10.0f, 2.0f), Look{&SkyCarrierSmallFace, 0.52f, Quiet, 1.2f});
+        fixed.Write("KM/H", Vec2(10.0f, 2.0f),
+                    SkyCarrierHudLook{&SkyCarrierSmallFace, 0.52f, Quiet, 1.2f});
         made = AddLine(*speedPlate_.content, 4, center, 1.0f, speed_);
     }
 
@@ -397,27 +394,8 @@ Result<void> SkyCarrierHud::BuildLines() noexcept {
 }
 
 Result<void> SkyCarrierHud::AddLine(ui::AnchorCanvas& canvas, usize count, const Vec2& anchor,
-                                    float align, Line& line) noexcept {
-    line = Line{};
-    line.canvas = &canvas;
-    line.count = count;
-    line.anchor = anchor;
-    line.align = align;
-    for (usize index = 0; index < count; ++index) {
-        Letter& letter = line.letters[index];
-        auto made = Make(allocator_, letter.image);
-        if (made) {
-            letter.image->SetAssetBrush(ui::UiAssetKey{letters_.value});
-            letter.image->SetVisibility(ui::Visibility::Hidden);
-            made = canvas.TryAddSlot(letter.image, letter.slot);
-        }
-
-        if (!made) {
-            return made;
-        }
-    }
-
-    return Result<void>::Success();
+                                    float align, SkyCarrierHudLine& line) noexcept {
+    return line.Build(allocator_, canvas, letters_, count, anchor, align);
 }
 
 Result<void> SkyCarrierHud::AddRule(ui::AnchorCanvas& canvas, const ui::CanvasSlot& slot,
@@ -429,62 +407,6 @@ Result<void> SkyCarrierHud::AddRule(ui::AnchorCanvas& canvas, const ui::CanvasSl
     }
 
     return made ? canvas.TryAddSlot(rule, slot) : Move(made);
-}
-
-void SkyCarrierHud::Write(Line& line, StringView text, const Vec2& at, const Look& look,
-                          usize dimFrom) noexcept {
-    const usize count = math::Min(line.count, text.ByteCount());
-    const auto pieceOf = [&look, text](usize index) noexcept {
-        const char letter = text.Data()[index];
-        const bool known = letter >= SkyCarrierFirstLetter && letter <= SkyCarrierLastLetter;
-        return look.face->letters + (known ? letter - SkyCarrierFirstLetter : 0);
-    };
-    float width = -look.spacing;
-    for (usize index = 0; index < count; ++index) {
-        width += pieceOf(index)->advance * look.scale + look.spacing;
-    }
-
-    float pen = at.x - width * line.align;
-    for (usize index = 0; index < line.count; ++index) {
-        Letter& letter = line.letters[index];
-        const SkyCarrierLetter* piece = index < count ? pieceOf(index) : nullptr;
-        // 빈칸은 그릴 것이 없다.
-        const bool shown = piece != nullptr && piece->width > 0.0f && look.color.a > 0.0f;
-        letter.image->SetVisibility(shown ? ui::Visibility::HitTestInvisible
-                                          : ui::Visibility::Hidden);
-        if (shown) {
-            ui::CanvasSlot slot;
-            slot.anchorMin = line.anchor;
-            slot.anchorMax = line.anchor;
-            slot.alignment = Vec2(0.0f, 0.5f);
-            slot.offset = Vec4(pen + piece->left * look.scale, at.y, piece->width * look.scale,
-                               look.face->height * look.scale);
-            if (!(slot == letter.slot)) {
-                letter.slot = slot;
-                // 붙어 있는 요소라 실패하지 않는다.
-                (void)line.canvas->SetSlot(*letter.image, slot);
-            }
-
-            const LinearColor color = WithAlpha(look.color, index < dimFrom ? 1.0f : Dimmed);
-            if (letter.piece != piece || !(letter.color == color)) {
-                letter.piece = piece;
-                letter.color = color;
-                ui::Brush brush;
-                brush.imageSize = Vec2(piece->width, look.face->height);
-                brush.uv =
-                    Box2<float>{{piece->x / SkyCarrierSheetWidth, piece->y / SkyCarrierSheetHeight},
-                                {(piece->x + piece->width) / SkyCarrierSheetWidth,
-                                 (piece->y + look.face->height) / SkyCarrierSheetHeight}};
-                brush.tint = color;
-                // 상수 조각이라 실패하지 않는다.
-                (void)letter.image->SetBrush(brush);
-            }
-        }
-
-        if (piece != nullptr) {
-            pen += piece->advance * look.scale + look.spacing;
-        }
-    }
 }
 
 void SkyCarrierHud::Place(const Plate& plate, const ui::CanvasSlot& slot, float radius) noexcept {
@@ -509,7 +431,8 @@ void SkyCarrierHud::Update(double seconds) noexcept {
     // 상수 서식과 자리수가 정해진 값이라 실패하지 않는다.
     (void)text.TryAppendFormat(
         "{}", static_cast<uint32>(SkyCarrierCourseSpeedAt(seconds) * KilometersPerHour) % 10000);
-    Write(speed_, text.View(), Vec2(0.0f, 0.0f), Look{&SkyCarrierLargeFace, 0.46f, White});
+    speed_.Write(text.View(), Vec2(0.0f, 0.0f),
+                 SkyCarrierHudLook{&SkyCarrierLargeFace, 0.46f, White});
 }
 
 void SkyCarrierHud::UpdatePlates(double seconds, double finish) noexcept {
@@ -569,8 +492,8 @@ void SkyCarrierHud::UpdateResults(double seconds, double finish, uint32 passed) 
         score -= static_cast<uint32>(points * (1.0f - EaseOut(since, ScoreSeconds)));
     }
 
-    const Look strip{&SkyCarrierLargeFace, 0.46f, White};
-    const Look card{&SkyCarrierLargeFace, 0.54f, White};
+    const SkyCarrierHudLook strip{&SkyCarrierLargeFace, 0.46f, White};
+    const SkyCarrierHudLook card{&SkyCarrierLargeFace, 0.54f, White};
     char storage[24];
     FixedStringBuilder text{Span<char>(storage)};
     // 상수 서식과 자리수가 정해진 값이라 실패하지 않는다.
@@ -579,19 +502,20 @@ void SkyCarrierHud::UpdateResults(double seconds, double finish, uint32 passed) 
         text.RewindTo(0, false);
         (void)text.TryAppendFormat(format, values...);
         const auto column = static_cast<float>(static_cast<int32>(index) - 1);
-        Write(stripValues_[index], text.View(), Vec2(column * ColumnStep, StripValueY), strip,
-              dimFrom);
-        Write(cardValues_[index], text.View(),
-              Vec2(CardHalf, CardRowY + static_cast<float>(index) * CardRowStep), card, dimFrom);
+        stripValues_[index].Write(text.View(), Vec2(column * ColumnStep, StripValueY), strip,
+                                  dimFrom);
+        cardValues_[index].Write(text.View(),
+                                 Vec2(CardHalf, CardRowY + static_cast<float>(index) * CardRowStep),
+                                 card, dimFrom);
     };
     write(0, 2, "{:02}/{:02}", passed, SkyCarrierCourseRings);
     const auto hundredths = static_cast<uint32>(math::Min(seconds, finish) * 100.0);
-    write(1, MaxLetters, "{:02}:{:02}.{:02}", hundredths / 6000 % 100, hundredths / 100 % 60,
-          hundredths % 100);
+    write(1, SkyCarrierHudLine::MaxLetters, "{:02}:{:02}.{:02}", hundredths / 6000 % 100,
+          hundredths / 100 % 60, hundredths % 100);
     if (score >= 1000) {
-        write(2, MaxLetters, "{},{:03}", score / 1000 % 1000, score % 1000);
+        write(2, SkyCarrierHudLine::MaxLetters, "{},{:03}", score / 1000 % 1000, score % 1000);
     } else {
-        write(2, MaxLetters, "{}", score);
+        write(2, SkyCarrierHudLine::MaxLetters, "{}", score);
     }
 
     const auto done = static_cast<float>(math::Clamp(seconds / finish, 0.0, 1.0));
@@ -605,9 +529,10 @@ void SkyCarrierHud::UpdateWords(double seconds, uint32 passed) noexcept {
         const float shown = FadeOut(seconds, GoSeconds);
         const auto pop = static_cast<float>(
             1.0 + PopGrowth * platform::PlatformMath::Exp(-seconds / PopSeconds));
-        Write(judgement_, "GO", Vec2(0.0f, 0.0f),
-              Look{&SkyCarrierLargeFace, 1.3f * pop, WithAlpha(White, shown), 6.0f});
-        Write(points_, {}, Vec2(), Look{&SkyCarrierSmallFace, 1.0f, White});
+        judgement_.Write(
+            "GO", Vec2(0.0f, 0.0f),
+            SkyCarrierHudLook{&SkyCarrierLargeFace, 1.3f * pop, WithAlpha(White, shown), 6.0f});
+        points_.Write({}, Vec2(), SkyCarrierHudLook{&SkyCarrierSmallFace, 1.0f, White});
         return;
     }
 
@@ -618,18 +543,20 @@ void SkyCarrierHud::UpdateWords(double seconds, uint32 passed) noexcept {
     const auto pop =
         static_cast<float>(1.0 + PopGrowth * platform::PlatformMath::Exp(-since / PopSeconds));
     const float rise = -JudgementRise * EaseOut(since, JudgementSeconds);
-    Write(judgement_, perfect ? "PERFECT" : "GREAT", Vec2(0.0f, rise),
-          Look{&SkyCarrierLargeFace, 0.92f * pop, WithAlpha(perfect ? Gold : White, shown), 5.0f});
+    judgement_.Write(perfect ? "PERFECT" : "GREAT", Vec2(0.0f, rise),
+                     SkyCarrierHudLook{&SkyCarrierLargeFace, 0.92f * pop,
+                                       WithAlpha(perfect ? Gold : White, shown), 5.0f});
     char storage[8];
     FixedStringBuilder text{Span<char>(storage)};
     (void)text.TryAppendFormat("+{:03}", SkyCarrierRingPoints(last) % 1000);
-    Write(points_, text.View(), Vec2(0.0f, PointsBelow + rise),
-          Look{&SkyCarrierSmallFace, 0.95f, WithAlpha(White, shown), 1.5f});
+    points_.Write(text.View(), Vec2(0.0f, PointsBelow + rise),
+                  SkyCarrierHudLook{&SkyCarrierSmallFace, 0.95f, WithAlpha(White, shown), 1.5f});
     text.RewindTo(0, false);
     (void)text.TryAppendFormat("{}", passed % 100);
     // 지날 때마다 숫자가 살짝 튄다.
     const float bump = 1.0f + 2.0f * (pop - 1.0f);
-    Write(combo_, text.View(), Vec2(42.0f, 0.0f), Look{&SkyCarrierLargeFace, 0.42f * bump, White});
+    combo_.Write(text.View(), Vec2(42.0f, 0.0f),
+                 SkyCarrierHudLook{&SkyCarrierLargeFace, 0.42f * bump, White});
 }
 
 } // namespace sandbox

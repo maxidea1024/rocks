@@ -7,10 +7,11 @@
 #include "SandboxView.h"
 #include "SkyCarrierHud.h"
 #include "SkyCarrierMotion.h"
-#include "SkyCarrierMusic.h"
+#include "SkyCarrierRadio.h"
 #include "SkyCarrierShowcase.h"
 #include "SkyCarrierSound.h"
 #include "SkyCarrierTour.h"
+#include "SkyCarrierTrack.h"
 #include "SkyCarrierTunnelScene.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -572,9 +573,14 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
         return Result<void>::Failure(carrierHud.Error());
     }
 
-    auto carrierMusic = RegisterNativeClass<SkyCarrierMusic>(types);
-    if (!carrierMusic) {
-        return Result<void>::Failure(carrierMusic.Error());
+    auto carrierTrack = RegisterNativeClass<SkyCarrierTrack>(types);
+    if (!carrierTrack) {
+        return Result<void>::Failure(carrierTrack.Error());
+    }
+
+    auto carrierRadio = RegisterNativeClass<SkyCarrierRadio>(types);
+    if (!carrierRadio) {
+        return Result<void>::Failure(carrierRadio.Error());
     }
 
     auto carrierTunnel = RegisterNativeClass<SkyCarrierTunnel>(types);

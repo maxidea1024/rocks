@@ -1,6 +1,7 @@
 #include "SkyCarrierSound.h"
 
 #include "SkyCarrierCourse.h"
+#include "SkyCarrierRadio.h"
 #include "SkyCarrierRig.h"
 #include "SkyCarrierSortie.h"
 #include "SkyCarrierTour.h"
@@ -59,6 +60,8 @@ constexpr double BlastVolume = 1.0;
 constexpr double BlastHitDecay = 0.09;
 constexpr double BlastTailDecay = 0.45;
 constexpr double FinaleTailDecay = 1.6;
+// 무전이 들리는 동안 기관 소리를 줄이는 몫이다.
+constexpr double EngineRadioDuck = 0.55;
 // 이보다 작은 변화는 보내지 않는다.
 constexpr float SendTolerance = 0.002f;
 
@@ -196,11 +199,8 @@ SkyCarrierSound::Hearing SkyCarrierSound::Listen() noexcept {
     }
 
     hearing.cloud = CloudAt(camera.location.z);
-    double seconds = -1.0;
-    (void)GetWorld().With<SkyCarrierTourCamera>(
-        tour_, [&seconds](SkyCarrierTourCamera& tour) noexcept {
-            seconds = tour.IsActive() ? tour.TourSeconds() : -1.0;
-        });
+    const double seconds = SkyCarrierTourSecondsIn(GetWorld(), tour_);
+    hearing.radio = SkyCarrierRadioTalkAt(seconds);
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
     if (seconds >= 0.0 && SkyCarrierTourSortieAt(seconds, leg, legSeconds)) {
@@ -252,7 +252,8 @@ void SkyCarrierSound::UpdateEmitter(const Hearing& hearing, double deltaSeconds,
 
     emitter.distance = distance;
     const double cloud = rocks::math::Max(hearing.cloud, CloudAt(location.z));
-    double volume = source.volume * (1.0 - CloudLoss * cloud);
+    double volume =
+        source.volume * (1.0 - CloudLoss * cloud) * (1.0 - EngineRadioDuck * hearing.radio);
     double cutoff = MixFrequency(OpenCutoff, CloudCutoff, cloud);
     if (hearing.cockpit) {
         volume *= source.ownAircraft ? CockpitEngine : CockpitOutside;

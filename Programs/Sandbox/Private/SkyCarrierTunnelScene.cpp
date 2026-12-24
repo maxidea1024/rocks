@@ -98,11 +98,7 @@ void SkyCarrierTunnel::OnStart() noexcept {
 }
 
 void SkyCarrierTunnel::OnTick(const rocks::TickContext&) noexcept {
-    double seconds = -1.0;
-    (void)GetWorld().With<SkyCarrierTourCamera>(
-        tour_, [&seconds](SkyCarrierTourCamera& tour) noexcept {
-            seconds = tour.IsActive() ? tour.TourSeconds() : -1.0;
-        });
+    const double seconds = SkyCarrierTourSecondsIn(GetWorld(), tour_);
     const bool touring = seconds >= 0.0;
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
