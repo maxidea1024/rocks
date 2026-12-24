@@ -484,8 +484,8 @@ TEST(NetStrongReference_NoticesComeAfterTheWholeFrame) {
     CHECK(notices == 2);
 }
 
-// 복제를 멈춘 객체의 마지막 값은 레코드를 읽는 도중에 쓴다. 통지는 그래도 frame 뒤에 간다.
-TEST(NetStrongReference_NoticesOfDetachedObjectsComeAfterTheFrame) {
+// 복제를 멈춘 객체도 마지막 값의 통지를 받은 뒤에 떨어져 나간다.
+TEST(NetStrongReference_NoticesOfDetachedObjectsComeBeforeTheEnd) {
     Rig rig;
     rig.SetMembers({rig.Writer(0), rig.Writer(1)});
     rig.RegisterAll();
@@ -493,19 +493,21 @@ TEST(NetStrongReference_NoticesOfDetachedObjectsComeAfterTheFrame) {
     const ObjectHandle copy = rig.client.replication.Find(rig.id);
     REQUIRE(!copy.IsNull());
     uint32 notices = 0;
-    bool after = true;
+    bool before = true;
     auto subscribed = rig.client.registry.TrySubscribeAll(
         rig.client.host.access, copy,
         FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
             ++notices;
-            after = after && rig.client.replication.Find(rig.id).IsNull();
+            before = before && rig.client.replication.Find(rig.id) == copy &&
+                     rig.client.host.detached == 0;
         }));
     REQUIRE(subscribed);
     // 앞 번호의 대상이 먼저 없어지고, 그것을 가리키던 객체가 같은 frame에서 떨어져 나간다.
     rig.server.replication.StopReplication(rig.id, rig.server.context);
     rig.server.replication.Unregister(rig.ids[0]);
     (void)rig.Exchange();
-    CHECK((notices == 1 && after));
+    CHECK((notices == 1 && before && rig.client.host.detached == 1));
+    CHECK(rig.client.replication.Find(rig.id).IsNull());
 }
 
 } // namespace net_strong_reference_tests_file
