@@ -231,6 +231,7 @@ struct AttachFixture {
                      RegisterNavigationTypes(settings.registration).IsOk() &&
                      context.RegisterSettings<CollisionSettings>().IsOk() &&
                      context.RegisterSettings<NavigationSettings>().IsOk() &&
+                     navigation::RegisterNavDebugConfig(context).IsOk() &&
                      context
                          .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
                                        "<engine>", StringView(nav_test_geometry::ProfileLayer))
@@ -252,6 +253,7 @@ struct AttachFixture {
             RegisterWorldTypes(settings.registration).IsOk() &&
             RegisterNavigationTypes(settings.registration).IsOk() &&
             context.RegisterSettings<NavigationSettings>().IsOk() &&
+            navigation::RegisterNavDebugConfig(context).IsOk() &&
             context
                 .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
                               "<engine>", StringView(AtOnceLayer))

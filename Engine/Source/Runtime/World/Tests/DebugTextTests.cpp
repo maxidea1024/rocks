@@ -51,8 +51,9 @@ public:
 
 // 시험 동안 Manual LogSystem을 설치하고 World 범주의 Warning을 센다.
 struct WorldLogs {
-    WorldLogs() noexcept : logs(allocator, MakeConfig()) {
-        started = logs.Start().IsOk() && logs.AddSink(counter).IsOk();
+    WorldLogs() noexcept
+        : logs(allocator, MakeConfig()), started(logs.Start() && logs.AddSink(counter)),
+          installed(logs) {
     }
 
     static LogSystemConfig MakeConfig() noexcept {
@@ -70,7 +71,9 @@ struct WorldLogs {
     SystemAllocator allocator;
     WorldWarningCount counter;
     LogSystem logs;
-    bool started = false;
+    bool started;
+    // 시작한 뒤에 설치하고 먼저 뗀다(마지막에 선언).
+    LogInstallScope installed;
 };
 
 enum class TextWorldKind : uint8 {

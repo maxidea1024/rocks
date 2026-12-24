@@ -625,8 +625,10 @@ TEST(NavDebugInformation_FollowsChosenAgents) {
     CHECK(TextsOf(fixture).IsEmpty());
 }
 
-// 경계가 넓어져 전체 다시 짓기를 기다리는 동안 알림이 나온다.
+// 경계가 고정 높이 범위를 벗어나 전체 다시 짓기를 기다리는 동안 알림이 나온다.
 TEST(NavDebugInformation_TellsWaitingRebuild) {
+    // navmesh의 고정 높이 범위 밖이다.
+    constexpr double LiftHeight = 5000.0;
     constexpr StringView Notice = "*** NAVMESH NEEDS TO BE REBUILT ***";
     // 다시 짓기를 미루는 0.5초를 넘기는 Tick 수다.
     constexpr uint32 TicksPastDelay = 32;
@@ -637,7 +639,7 @@ TEST(NavDebugInformation_TellsWaitingRebuild) {
             Run(fixture, "navigation.draw_information true"));
     CHECK(!HasLine(TextsOf(fixture), Notice));
     REQUIRE(fixture.world->SpawnActor<NavMeshBoundsVolume>(
-        SpawnParams::At(Transform(Quatd::Identity(), Vec3d(20000.0, 0.0, 0.0), VolumeScale))));
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d(0.0, 0.0, LiftHeight), VolumeScale))));
     REQUIRE(fixture.Tick());
     CHECK(HasLine(TextsOf(fixture), Notice));
     for (uint32 tick = 0; tick < TicksPastDelay; ++tick) {
