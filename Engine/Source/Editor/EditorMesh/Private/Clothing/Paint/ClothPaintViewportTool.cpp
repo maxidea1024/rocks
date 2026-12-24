@@ -130,6 +130,16 @@ Result<void> ClothPaintViewportTool::DrawElements(const render::ViewDesc& view,
     return DrawClothPaintScene(painter_, Settings(), PointerRay(), {}, view, found_, out);
 }
 
+Result<void> ClothPaintViewportTool::AppendHiddenSections(uint32 meshLod,
+                                                          Array<uint32>& out) noexcept {
+    if (!Prepare()) {
+        return Result<void>::Success();
+    }
+
+    ClothingState& state = *args_.clothing->State();
+    return state.Editing().AppendBoundSections(state.ClothIndex(), meshLod, out);
+}
+
 bool ClothPaintViewportTool::OnKey(const ui::KeyEvent& key) noexcept {
     // 포인터가 멈춰 있어도 Ctrl·Shift가 고를 쪽을 바꾼다.
     if (pointer_.HasValue()) {

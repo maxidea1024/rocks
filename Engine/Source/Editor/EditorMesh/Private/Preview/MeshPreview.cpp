@@ -8,6 +8,7 @@
 #include "../EditorMeshLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
@@ -29,6 +30,7 @@
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 // 메시 편집기의 미리보기다(Docs/Design/MeshEditor 13.4절, RocksStrata 48.8절 AP4).
 namespace rocks::editor {
@@ -52,7 +54,8 @@ StringView MeshPreviewKindName(MeshEditorKind kind) noexcept {
 
 } // namespace
 
-MeshPreview::MeshPreview(Allocator& allocator) noexcept : allocator_(allocator) {
+MeshPreview::MeshPreview(Allocator& allocator) noexcept
+    : allocator_(allocator), hiddenSections_(allocator), nextHidden_(allocator) {
 }
 
 MeshPreview::~MeshPreview() noexcept {
@@ -216,6 +219,7 @@ void MeshPreview::ReleaseScene() noexcept {
     }
 
     component_ = {};
+    hiddenSections_.Clear();
     scene_.Reset();
 }
 
@@ -238,14 +242,52 @@ void MeshPreview::UpdateFrame(double) noexcept {
     static_assert(MeshPreviewState::AutoLod == -1, "AutoLod must map to forced LOD model 0");
     const int32 model = state_->Lod() + 1;
     World& world = scene_->GetWorld();
-    const Result<void> updated = kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model)
-                                                                   : UpdateStatic(world, model);
+    Result<void> updated = kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model)
+                                                             : UpdateStatic(world, model);
+    if (updated && kind_ == MeshEditorKind::Skeletal) {
+        updated = UpdateSections(world);
+    }
+
     if (!updated && !updateFailureReported_) {
         Log::Error(LogEditorMesh, "The {Kind} mesh preview could not update its mesh ({Error})",
                    MeshPreviewKindName(kind_), ErrorCodeName(updated.Error()));
     }
 
     updateFailureReported_ = !updated;
+}
+
+void MeshPreview::SetHiddenSections(HiddenSections&& hidden) noexcept {
+    hidden_ = Move(hidden);
+}
+
+Result<void> MeshPreview::UpdateSections(World& world) noexcept {
+    const Optional<int32> lod = ShownLod();
+    nextHidden_.Clear();
+    if (hidden_.IsBound() && lod.HasValue() && lod.Value() >= 0) {
+        if (auto asked = hidden_.Execute(static_cast<uint32>(lod.Value()), nextHidden_); !asked) {
+            return asked;
+        }
+    }
+
+    bool same = nextHidden_.Size() == hiddenSections_.Size();
+    for (usize index = 0; same && index < nextHidden_.Size(); ++index) {
+        same = nextHidden_[index] == hiddenSections_[index];
+    }
+
+    auto* const scene = world.GetSubsystem<RenderSceneSubsystem>();
+    if (same || scene == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 메시가 바뀌어도 서브시스템이 컴포넌트마다 값을 이어 준다.
+    EditorSectionView view;
+    view.hiddenSections = nextHidden_.View();
+    scene->SetEditorSections(component_, view);
+    Array<uint32> previous = Move(hiddenSections_);
+    hiddenSections_ = Move(nextHidden_);
+    nextHidden_ = Move(previous);
+    viewport_->View().RequestRedraw();
+    return Result<void>::Success();
 }
 
 Result<void> MeshPreview::UpdateStatic(World& world, int32 forcedLodModel) noexcept {

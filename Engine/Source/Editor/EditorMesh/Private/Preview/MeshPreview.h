@@ -4,6 +4,7 @@
 
 #include <EditorFramework/Rendering/PreviewWorldHost.h>
 
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/Allocator.h>
@@ -62,6 +63,11 @@ public:
         return viewport_;
     }
 
+    // 프레임마다 숨길 섹션을 묻는 함수다: 그리는 메시 LOD를 받아 섹션 번호를 더한다. 비우면 모두
+    // 보인다. 스킨 메시만 쓴다(칠하는 천에 묶인 섹션 — 14.7절 7). 묻는 대상이 부서지기 전에 비운다.
+    using HiddenSections = Delegate<Result<void>(uint32 meshLod, Array<uint32>& out)>;
+    void SetHiddenSections(HiddenSections&& hidden) noexcept;
+
     // 미리보기 장면이 있는가다(시험).
     bool HasScene() const noexcept {
         return static_cast<bool>(scene_);
@@ -96,6 +102,8 @@ private:
     Result<void> SpawnSkeletal(World& world, AssetId mesh) noexcept;
     Result<void> UpdateStatic(World& world, int32 forcedLodModel) noexcept;
     Result<void> UpdateSkeletal(World& world, int32 forcedLodModel) noexcept;
+    // 숨길 섹션을 다시 묻고 바뀌었으면 렌더 장면에 준다.
+    Result<void> UpdateSections(World& world) noexcept;
     Result<Target> ReadTarget() const noexcept;
     // 로드된 메시의 경계다(기다리는 중이면 빈 값). 실패했으면 안내 글을 보인다.
     Optional<Box<double>> TargetBounds() noexcept;
@@ -111,6 +119,10 @@ private:
     UniquePtr<EditorPreviewScene> scene_;
     ShellSceneRendering* scenes_ = nullptr;
     ObjectHandle component_{};
+    HiddenSections hidden_{};
+    // 렌더 장면에 준 숨은 섹션과, 다시 물을 때 쓰는 임시 배열이다.
+    Array<uint32> hiddenSections_;
+    Array<uint32> nextHidden_;
     // 미리보기 World는 Tick하지 않으므로 skinning 갱신 번호를 스스로 센다.
     uint64 skinningFrame_ = 0;
     bool failureShown_ = false;

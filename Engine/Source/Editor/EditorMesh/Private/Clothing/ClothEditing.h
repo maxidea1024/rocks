@@ -60,6 +60,10 @@ public:
     // 그대로다.
     Result<void> ReadPaintMesh(uint32 cloth, uint32 lod, uint32 mask,
                                ClothPaintMesh& out) const noexcept;
+    // 메시 LOD에서 천에 묶인 섹션 번호를 out 뒤에 더한다(칠하는 동안 숨길 섹션 — 14.7절 7). 오류:
+    // Set 전 NotReady, 메시 빌리기·할당의 오류. LOD가 없거나 묶인 섹션이 없으면 더하지 않는다.
+    Result<void> AppendBoundSections(uint32 cloth, uint32 meshLod,
+                                     Array<uint32>& out) const noexcept;
 
     // 아래는 모두 성공했는지를 준다(값이 그대로여서 기록하지 않은 것도 성공).
     bool DeleteCloth(uint32 cloth) noexcept;

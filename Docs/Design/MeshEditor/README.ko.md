@@ -25,7 +25,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 | [11-MX2d5Content](11-MX2d5Content.ko.md) | MX2d5 세부: 스킨 메시 "Reimport Content"(형상만·스킨만), 원본 셋의 기록과 펼침 메뉴, 가중치 옮기기, UE와 다른 점 |
 | [12-MX4ClothingUi](12-MX4ClothingUi.ko.md) | MX4 세부(MX4b·MX4c 구현): 섹션 Clothing 콤보와 Clothing 범주, Clothing 탭(천·LOD·마스크 목록, 천 Details), 에셋 편집기 창의 떠 있는 탭, 단계 MX4a–MX4c |
 | [13-MX5SkeletalPreview](13-MX5SkeletalPreview.ko.md) | MX5 세부(MX5a·MX5d·MX5r 구현, 나머지 설계): 스킨 메시 미리보기, LOD 메뉴, 섹션 클릭 고르기·강조·격리, 섹션 메뉴와 천 만들기 패널, Preview Scene Settings 탭, 렌더러에 필요한 것(MXR15·MXR16), 단계 MX5a–MX5d·MX5r |
-| [14-MX6ClothPaint](14-MX6ClothPaint.ko.md) | MX6 세부(MX6a·MX6b·MX6c1·MX6d1 구현, 나머지 설계): 단계 MX6a–MX6d, 칠하기 순수 함수의 식과 UE와 다른 점, 마스크 값 쓰기, 칠하기 토글과 설정 화면, 시험 |
+| [14-MX6ClothPaint](14-MX6ClothPaint.ko.md) | MX6 세부(MX6a·MX6b·MX6c·MX6d1 구현, 나머지 설계): 단계 MX6a–MX6d, 칠하기 순수 함수의 식과 UE와 다른 점, 마스크 값 쓰기, 칠하기 토글과 설정 화면, 시험 |
 
 ## 요약
 
@@ -47,7 +47,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 49 | 2026-12-24 | MXR2·MX5r 구현(단순 요소의 앞 그룹 가림 — Renderer 39.5f절, 섹션 번호·섹션 상태·`disabled` — 49.10절). MX6c1 구현: viewport 도구 연결점 `EditorPreviewViewportTool`, 값 색 메시와 와이어프레임, 브러시, 정점 점. 와이어프레임 색은 UE 머티리얼 값(0.28 − 0.2c)이고 브러시와 점은 천에 가려지지 않는다(14.7절 4–6), 칠하는 동안 계속 다시 그린다(14.7절 8) |
+| 49 | 2026-12-24 | MXR2·MX5r 구현(단순 요소의 앞 그룹 가림 — Renderer 39.5f절, 섹션 번호·섹션 상태·`disabled` — 49.10절). MX6c1 구현: viewport 도구 연결점 `EditorPreviewViewportTool`, 값 색 메시와 와이어프레임, 브러시, 정점 점. 와이어프레임 색은 UE 머티리얼 값(0.28 − 0.2c)이고 브러시와 점은 천에 가려지지 않는다(14.7절 4–6), 칠하는 동안 계속 다시 그린다(14.7절 8). MX6c2 구현: 칠하는 천에 묶인 섹션 숨기기(14.7절 7) |
 | 48 | 2026-12-24 | MX6c 설계(14.7절 — MX6c1 그리기와 viewport 도구 연결점, MX6c2 섹션 숨기기)와 MX6d 설계(14.8절), MX6d1 구현: `ClothPainter`(한 획은 뗄 때 한 번 기록, Gradient 고르기), `ClothEditing::ReadPaintMesh`·`SetMaskValues` |
 | 47 | 2026-12-24 | MX6b 세부(14.6절): 칠하기 토글과 바뀌는 단추 글(`CommandAction::label`), 설정 `ClothPaintSettings`, Clothing 탭의 칠하기 칸, "Smooth Mesh", 보는 범위 |
 | 46 | 2026-12-24 | MX6 단계 나누기와 MX6a 구현(14장): 교점, 브러시 안 정점, Brush·Smooth·Fill·Gradient, 이웃 표, `SetClothMaskValues`. 3장 MXC8 고침: 교점 찾기는 앞뒤를 가리지 않는다(UE) |

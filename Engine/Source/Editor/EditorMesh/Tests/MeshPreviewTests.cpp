@@ -3,10 +3,13 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Clothing/ClothingState.h"
+#include "../Private/Clothing/ClothingTab.h"
 #include "../Private/MeshEditorRegistration.h"
 #include "../Private/MeshEditorWindow.h"
 #include "../Private/Preview/MeshPreview.h"
 #include "../Private/Preview/MeshPreviewState.h"
+#include "MeshClothTestSupport.h"
 #include "MeshDetailsTestSupport.h"
 #include "MeshEditorWindowTestSupport.h"
 
@@ -17,6 +20,7 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportView.h>
 
 #include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
@@ -42,6 +46,7 @@
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
@@ -59,6 +64,9 @@ using editor::MeshPreviewState;
 using mesh_editor_window_test::EmptyDetails;
 
 namespace {
+
+// 시험 메시의 LOD 0에서 천에 묶는 섹션이다.
+constexpr uint32 BoundSections[] = {1, 2, 3};
 
 // 타입을 등록하고 미리보기 World를 만드는 가짜 셸 서비스다. 갱신은 더한 차례로 부른다.
 struct PreviewWorlds final : editor::PreviewWorldHost {
@@ -81,6 +89,8 @@ struct PreviewWorlds final : editor::PreviewWorldHost {
         desc.name = name;
         desc.kind = WorldKind::Preview;
         desc.context = {0x4D45534850524556ull, ++made};
+        const WorldSubsystemType subsystems[] = {RenderSceneSubsystem::Type()};
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
         auto world = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (world) {
             if (auto initialized = world.Value()->Initialize(); !initialized) {
@@ -420,6 +430,68 @@ TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
     CHECK(shows(2, 2));
     CHECK(shows(MeshPreviewState::AutoLod, 0));
     CHECK(shows(1, 1));
+}
+
+// 칠하는 동안 고른 천에 묶인 섹션이 그리는 LOD에서 빠지고, 끄거나 다른 천을 고르면 돌아온다.
+TEST(MeshPreview_HidesPaintedClothSections) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(mesh_cloth_test::AddCloths(scene, true));
+    REQUIRE(scene.EditBody(mesh_cloth_test::ClothFields, [](SkeletalMesh& mesh) noexcept {
+        for (const uint32 section : BoundSections) {
+            SkeletalMeshClothBinding binding;
+            binding.section = section;
+            // 섹션 2만 다른 천(Belt)이다.
+            binding.dataIndex = section == 2 ? 1 : 0;
+            CHECK(mesh.sourceLods[0].clothBindings.TryPushBack(binding));
+        }
+    }));
+    PreviewWorlds worlds;
+    REQUIRE(worlds.registered);
+    PreviewConfig settings(worlds);
+    REQUIRE(settings.ready);
+    PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
+    REQUIRE(bench.window && bench.window->Preview()->HasScene());
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 2));
+    auto* const render = worlds.last->GetSubsystem<RenderSceneSubsystem>();
+    REQUIRE(render != nullptr);
+    ObjectHandle component;
+    worlds.last->ForEachActor([&](ObjectHandle actor) noexcept {
+        auto found =
+            worlds.last->With<SkeletalMeshActor>(actor, [](SkeletalMeshActor& value) noexcept {
+                return value.SkeletalMeshComponentHandle();
+            });
+        if (found) {
+            component = found.Value();
+        }
+    });
+    // 숨은 섹션 수다(first는 첫 번호 — 없으면 지금 값 그대로).
+    const auto hidden = [&](uint32 first) noexcept {
+        worlds.Frame();
+        const Span<const uint32> sections = render->GetEditorSections(component).hiddenSections;
+        return sections.IsEmpty() || sections[0] == first ? sections.Size() : ~usize{0};
+    };
+    CHECK(hidden(0) == 0u);
+    bench.window->SetClothPaintActive(true);
+    // 천을 고르기 전에는 모두 보인다.
+    CHECK(hidden(0) == 0u);
+    bench.window->Clothing()->State()->SelectCloth(0);
+    const uint64 redraws = bench.Viewport()->View().RedrawChanges();
+    CHECK(hidden(1) == 2u && bench.Viewport()->View().RedrawChanges() > redraws);
+
+    // 다른 LOD에는 묶인 섹션이 없다.
+    bench.window->PreviewState().SetLod(1);
+    CHECK(hidden(0) == 0u);
+    bench.window->PreviewState().SetLod(MeshPreviewState::AutoLod);
+    CHECK(hidden(1) == 2u);
+
+    // Belt에는 마스크가 없어 칠할 것이 없다. 원래 모습이 보인다.
+    bench.window->Clothing()->State()->SelectCloth(1);
+    CHECK(hidden(0) == 0u);
+    bench.window->Clothing()->State()->SelectCloth(0);
+    CHECK(hidden(1) == 2u);
+    bench.window->SetClothPaintActive(false);
+    CHECK(hidden(0) == 0u);
 }
 
 // 미리보기가 프레임 갱신을 받지 못하면 장면을 놓고 실패 글을 보인다. 창은 열린다.

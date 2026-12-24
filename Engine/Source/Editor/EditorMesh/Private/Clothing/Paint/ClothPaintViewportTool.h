@@ -48,6 +48,10 @@ public:
     // viewport에서 빠지고 천 상태를 놓는다(여러 번 불러도 된다). 천 상태가 부서지기 전에 부른다.
     void Release() noexcept;
 
+    // 미리보기가 메시 LOD에서 숨길 섹션을 out 뒤에 더한다(14.7절 7): 값 색 메시를 그리는 동안 고른
+    // 천에 묶인 섹션이다. 오류는 메시 읽기·할당의 오류다.
+    Result<void> AppendHiddenSections(uint32 meshLod, Array<uint32>& out) noexcept;
+
     // 칠하는 천이다(시험·self-test).
     const ClothPainter& Painter() const noexcept {
         return painter_;

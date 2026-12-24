@@ -195,6 +195,31 @@ Result<void> ClothEditing::ReadPaintMesh(uint32 cloth, uint32 lod, uint32 mask,
     return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
 }
 
+Result<void> ClothEditing::AppendBoundSections(uint32 cloth, uint32 meshLod,
+                                               Array<uint32>& out) const noexcept {
+    auto read = target_.Visit(
+        false, MeshVisitor::CreateLambda(
+                   [cloth, meshLod, &out](const MeshView& view) noexcept -> Result<bool> {
+                       const auto& lods = view.skeletalMesh->sourceLods;
+                       if (meshLod >= lods.Size()) {
+                           return Result<bool>::Success(false);
+                       }
+
+                       for (const SkeletalMeshClothBinding& binding : lods[meshLod].clothBindings) {
+                           if (binding.dataIndex != cloth) {
+                               continue;
+                           }
+
+                           if (auto added = out.TryPushBack(binding.section); !added) {
+                               return Result<bool>::Failure(added.Error());
+                           }
+                       }
+
+                       return Result<bool>::Success(false);
+                   }));
+    return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+}
+
 void ClothEditing::NotifyFailed() noexcept {
     ShowClothNotice(allocator_, window_, Text(ClothEditFailedText));
 }
