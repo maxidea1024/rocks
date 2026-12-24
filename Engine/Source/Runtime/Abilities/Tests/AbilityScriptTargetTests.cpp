@@ -151,6 +151,33 @@ class Placed : TargetPlacementActor {
 class Statue : Actor {
 }
 
+// 정한 때부터 고를 수 있다.
+class Careful : TargetTraceActor {
+    var Ready: bool = false;
+
+    on Awake() {
+        MaxRange = 1000.0;
+        NeedsHit = true;
+    }
+
+    override fn ReceiveCanConfirm(): Result<bool> {
+        return Ready;
+    }
+}
+
+class Unknown : TargetTraceActor {
+    on Awake() {
+        SetCollisionProfile("NobodyMadeThisProfile");
+    }
+}
+
+class Ground : TargetGroundActor {
+    on Awake() {
+        MaxRange = 1000.0;
+        MaxSlope = 40.0;
+    }
+}
+
 // --- 능력 ---
 
 class Snipes : Aims {
@@ -282,6 +309,55 @@ class Places : Aims {
     }
 }
 
+// 시작점을 옮겨 보고, 확인을 받지 않고 스스로 고른다.
+class Shifts : Aims {
+    override fn ReceiveActivate() {
+        Launch(Shift());
+    }
+
+    async fn Shift() {
+        let aim = WaitTargets<FarAim>(TargetConfirm.Never, 0.0, true);
+        let actor = aim.TargetActor() as? FarAim ?? return;
+        // 없는 소켓은 알리고 몸의 자리를 쓴다.
+        actor.SetSource(null, "NobodyMadeThisSocket", vec3(0.0, 5000.0, 0.0));
+        await NextTick();
+        await NextTick();
+        let moved = actor ?? return;
+        Expect(!moved.HasHit());
+        moved.SetSource(null, "", vec3(0.0, 0.0, 0.0));
+        // 유한하지 않은 거리는 쓰지 못한다.
+        let zero = moved.MaxRange - moved.MaxRange;
+        moved.SetSource(null, "", vec3(1.0 / zero, 0.0, 0.0));
+        await NextTick();
+        await NextTick();
+        let back = actor ?? return;
+        Expect(back.HasHit());
+        back.SubmitTargets();
+        let still = aim ?? return;
+        Expect(still.IsFinished() && still.Answer() == TargetAnswer.Chosen);
+        Expect(still.Targets()?.HasActor(Enemy) ?? false);
+    }
+}
+
+// 능력이 만든 조준 Actor가 다시 스크립트 가늠쇠를 만든다.
+class Shows : Aims {
+    override fn ReceiveActivate() {
+        let aim = WaitTargets<Marked>(TargetConfirm.Ask, 0.0, true);
+        let actor = aim.TargetActor() ?? return;
+        let mark = actor.Reticle() as? Marker ?? return;
+        Expect(mark.Changes == 111 && mark.TargetActor() == Enemy);
+    }
+}
+
+// 바닥을 고른다.
+class Stands : Aims {
+    override fn ReceiveActivate() {
+        let aim = WaitTargets<Ground>(TargetConfirm.Instant, 0.0, true);
+        let targets = aim.Targets() ?? return;
+        Expect(targets.Count() == 1 && targets.LocationAt(0) != null && !targets.HasActor(Enemy));
+    }
+}
+
 // 조준의 시작점과 프로필을 바꾼다.
 class Sources : Aims {
     var Spot: Object? = null;
@@ -319,7 +395,8 @@ constexpr StringView TargetNames[] = {
     "Placed",          "Statue",         "Places",          "Marked",         "Snipes",
     "Follows",         "Follows.Kind",   "Follows.Pointer", "Follows.Mode",   "Follows.Quarters",
     "Follows.Repeats", "Follows.Heard",  "Follows.Enemies", "Follows.Items",  "Follows.Ended",
-    "Wrong",           "Sources",        "Sources.Spot"};
+    "Wrong",           "Sources",        "Sources.Spot",    "Careful",        "Careful.Ready",
+    "Unknown",         "Ground",         "Shifts",          "Shows",          "Stands"};
 
 constexpr NamedProgram TargetProgram{TargetText, TargetNames};
 
@@ -399,6 +476,18 @@ struct ScriptTargetScene : ScriptAbilityScene, AbilityBodies {
         const bool sameHeard = IntIs(ability, "Follows.Heard", heard);
         const bool sameEnemies = IntIs(ability, "Follows.Enemies", enemies);
         return IntIs(ability, "Follows.Ended", ended) && sameHeard && sameEnemies;
+    }
+
+    // 적은 겨눌 자리를 가린다.
+    void ReplaceEnemyWithFloor() noexcept {
+        constexpr double Thickness = 10.0;
+        if (!TheWorld().DestroyActor(enemy)) {
+            platform::Fatal("Test enemy could not be destroyed");
+        }
+
+        (void)Box(Vec3d(0.0, 0.0, -100.0), CollisionResponse::Block,
+                  Vec3d(5000.0, 5000.0, Thickness));
+        Frame();
     }
 
     AbilityTargetActor& Aim(ObjectHandle actor) noexcept {
@@ -507,7 +596,65 @@ TEST(AbilityScriptTarget_RefusesBadRequests) {
     CHECK(scene.Checked(scene.ability, 4) && logs.Took(0, 4, "Ability.WaitTargets"));
 }
 
+// 없는 충돌 프로필이면 시작하지 못한다.
+TEST(AbilityScriptTarget_NeedsAKnownProfile) {
+    ScriptTargetScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    (void)scene.PrepareKind("Unknown");
+    scene.Begin();
+    scene.Frame();
+    CHECK(scene.IntIs(scene.ability, "Follows.Ended", 2));
+    CHECK(logs.Took(0, 1, "Ability.WaitTargets"));
+}
+
+// 고르다 메모리가 모자라도 다음 조준은 멀쩡하다.
+TEST(AbilityScriptTarget_SurvivesOutOfMemory) {
+    ScriptTargetScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle object = scene.PrepareKind("FarAim");
+    uint32 missed = 0;
+    bool finished = false;
+    for (uint32 attempt = 1; !finished; ++attempt) {
+        for (const StringView name : {"Follows.Heard", "Follows.Enemies", "Follows.Ended"}) {
+            scene.SetInt(object, name, 0);
+        }
+
+        scene.Begin();
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto confirmed = scene.Abilities().Confirm();
+        finished = scene.world.memory.Attempts() < attempt;
+        scene.world.memory.DisableFailure();
+        scene.Frame();
+        const bool heard = scene.IntIs(object, "Follows.Enemies", 1);
+        missed += heard ? 0u : 1u;
+        CHECK(!finished || (confirmed && scene.Has(1, 1, 1)));
+        REQUIRE(scene.Abilities().CancelAbility(scene.ability));
+        scene.Frame();
+    }
+
+    CHECK(missed > 0);
+}
+
 // --- 이미 있는 조준 Actor ---
+
+// 이미 겨누는 Actor로는 시작하지 못한다. 앞의 조준은 그대로다.
+TEST(AbilityScriptTarget_AnActorAimsForOne) {
+    ScriptTargetScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    const ObjectHandle first = scene.PreparePoints(scene.enemy);
+    scene.Begin();
+    const ObjectHandle second = scene.Prepare("Follows");
+    scene.SetObject(second, "Follows.Pointer", scene.points);
+    scene.Begin();
+    scene.Frame();
+    CHECK(scene.IntIs(second, "Follows.Ended", 2));
+    CHECK(logs.Took(0, 1, "Ability.WaitTargetsWith"));
+    scene.Confirm();
+    CHECK(scene.IntIs(first, "Follows.Enemies", 1) && scene.IntIs(second, "Follows.Enemies", 0));
+    CHECK(logs.Took(0));
+}
 
 // 끝나도 남아 있어 다시 쓴다.
 TEST(AbilityScriptTarget_ReusesAnActor) {
@@ -579,6 +726,23 @@ TEST(AbilityScriptTarget_AsksTheScriptWhatToAimAt) {
     CHECK(scene.Has(3, 1, 0) && logs.Took(0));
 }
 
+// 엔진의 조준 Actor를 파생한 것에도 묻는다.
+TEST(AbilityScriptTarget_AsksWhenItMayChoose) {
+    ScriptTargetScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    const ObjectHandle careful = scene.SpawnScript("Careful");
+    const ObjectHandle object = scene.Prepare("Follows");
+    scene.SetObject(object, "Follows.Pointer", careful);
+    scene.Frame();
+    scene.Begin();
+    scene.Confirm();
+    CHECK(scene.Has(0, 0, 0));
+    scene.SetBool(careful, "Careful.Ready", true);
+    scene.Confirm();
+    CHECK(scene.Has(1, 1, 1) && logs.Took(0));
+}
+
 // 답하지 못하면 거절이고, 조준마다 한 번 알린다.
 TEST(AbilityScriptTarget_RefusesWhatTheScriptCannotAnswer) {
     ScriptTargetScene scene;
@@ -639,7 +803,30 @@ TEST(AbilityScriptTarget_MovesTheSource) {
     CHECK(logs.Took(0, 1, "AbilityTargetActor.SetSource"));
 }
 
+TEST(AbilityScriptTarget_ShiftsTheSourceAndChooses) {
+    ScriptTargetScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    (void)scene.Prepare("Shifts");
+    scene.Begin();
+    for (uint32 frame = 0; frame < 6; ++frame) {
+        scene.Frame();
+    }
+
+    CHECK(scene.Checked(scene.ability, 4));
+    CHECK(logs.Took(0, 2, "AbilityTargetActor.SetSource"));
+}
+
 // --- 가늠쇠 ---
+
+TEST(AbilityScriptTarget_ScriptsShowAReticle) {
+    ScriptTargetScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    (void)scene.Prepare("Shows");
+    scene.Begin();
+    CHECK(scene.Checked(scene.ability, 1) && logs.Took(0));
+}
 
 TEST(AbilityScriptTarget_ShowsAScriptReticle) {
     ScriptTargetScene scene;
@@ -667,18 +854,23 @@ TEST(AbilityScriptTarget_ShowsAScriptReticle) {
 TEST(AbilityScriptTarget_ShowsWhatItPlaces) {
     ScriptTargetScene scene;
     REQUIRE(scene.ready);
-    // 적은 겨눌 자리를 가린다.
-    REQUIRE(scene.TheWorld().DestroyActor(scene.enemy));
-    constexpr double Thickness = 10.0;
-    (void)scene.Box(Vec3d(0.0, 0.0, -100.0), CollisionResponse::Block,
-                    Vec3d(5000.0, 5000.0, Thickness));
-    scene.Frame();
+    scene.ReplaceEnemyWithFloor();
     AbilityLogs logs;
     (void)scene.Prepare("Places");
     scene.Begin();
     CHECK(scene.Checked(scene.ability, 1));
     scene.Confirm();
     CHECK(scene.Checked(scene.ability, 2) && logs.Took(0));
+}
+
+TEST(AbilityScriptTarget_ChoosesTheGround) {
+    ScriptTargetScene scene;
+    REQUIRE(scene.ready);
+    scene.ReplaceEnemyWithFloor();
+    AbilityLogs logs;
+    (void)scene.Prepare("Stands");
+    scene.Begin();
+    CHECK(scene.Checked(scene.ability, 1) && logs.Took(0));
 }
 
 } // namespace ability_script_target_tests_file
