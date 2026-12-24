@@ -24,7 +24,7 @@ const char* DescribeTagEffectIssue(TagEffectIssue::Kind kind) noexcept {
     case Kind::InstantEffect:
         return "an instant effect can't be taken away again";
     case Kind::EffectGrantsItsTag:
-        return "an effect grants a tag that the entry counts";
+        return "an effect grants, or shows with a cue, a tag that the entry counts";
     }
 
     return "unknown problem";

@@ -79,7 +79,7 @@ void TagEffectResponder::Start(const AbilitySystemComponent& component) noexcept
     }
 
     templates_ = Move(templates);
-    isNew_ = true;
+    mustCount_ = true;
 }
 
 void TagEffectResponder::Close() noexcept {
@@ -88,11 +88,17 @@ void TagEffectResponder::Close() noexcept {
     templates_.Reset();
 }
 
+void TagEffectResponder::BeginFlush() noexcept {
+    ++flush_;
+    mustCount_ = mustCount_ || retry_;
+    retry_ = false;
+}
+
 bool TagEffectResponder::TakeChange() noexcept {
     const uint64 tags = owner_.Tags()->CountRevision();
     const uint64 stacks = owner_.Effects().StackRevision();
-    const bool changed = isNew_ || tags != seenTags_ || stacks != seenStacks_;
-    isNew_ = false;
+    const bool changed = mustCount_ || tags != seenTags_ || stacks != seenStacks_;
+    mustCount_ = false;
     seenTags_ = tags;
     seenStacks_ = stacks;
     return changed;
@@ -122,17 +128,11 @@ bool TagEffectResponder::Review(uint32& passes) noexcept {
         const uint32 positive = CountOf(entry.positive);
         const uint32 opposing = CountOf(entry.opposing);
         // 거두는 것이 먼저다. 두 쪽이 함께 붙어 있는 때가 없다.
-        if (positive <= opposing) {
-            Remove(applied.positive);
-        }
-
-        if (opposing <= positive) {
-            Remove(applied.opposing);
-        }
-
-        if (positive > opposing) {
+        const bool withoutPositive = positive > opposing || Remove(applied.positive);
+        const bool withoutOpposing = opposing > positive || Remove(applied.opposing);
+        if (positive > opposing && withoutOpposing) {
             Apply(templates, entry.positive, applied.positive, positive - opposing);
-        } else if (opposing > positive) {
+        } else if (opposing > positive && withoutPositive) {
             Apply(templates, entry.opposing, applied.opposing, opposing - positive);
         }
     }
@@ -140,22 +140,46 @@ bool TagEffectResponder::Review(uint32& passes) noexcept {
     return true;
 }
 
-void TagEffectResponder::Remove(Array<Response>& responses) noexcept {
+bool TagEffectResponder::Remove(Array<Response>& responses) noexcept {
+    bool removedAll = true;
     for (Response& response : responses) {
-        const uint64 serial = response.serial;
-        response = {};
-        if (serial == 0 || !templates_) {
+        if (response.serial == 0 || !templates_) {
+            response = {};
+            continue;
+        }
+
+        if (Failed(response, 0)) {
+            removedAll = false;
             continue;
         }
 
         // 다른 쪽이 이미 지웠을 수 있다.
-        auto removed = owner_.Effects().Remove(serial, ActiveEffectList::AllStacks);
-        if (!removed && removed.Error() != ErrorCode::NotFound) {
-            Log::Error(LogAbilities,
-                       "Tag Effect Table {Asset} could not take away an effect: {Error}", asset_,
-                       ErrorCodeName(removed.Error()));
+        const auto removed = owner_.Effects().Remove(response.serial, ActiveEffectList::AllStacks);
+        if (removed || removed.Error() == ErrorCode::NotFound) {
+            response = {};
+            continue;
         }
+
+        Log::Error(LogAbilities, "Tag Effect Table {Asset} could not take away an effect: {Error}",
+                   asset_, ErrorCodeName(removed.Error()));
+        MarkFailed(response, 0);
+        retry_ = true;
+        removedAll = false;
     }
+
+    return removedAll;
+}
+
+bool TagEffectResponder::Failed(const Response& response, uint32 level) const noexcept {
+    return response.failedFlush == flush_ && response.failedLevel == level &&
+           (!response.refusedTags.HasValue() ||
+            response.refusedTags.Value() == owner_.Tags()->Revision());
+}
+
+void TagEffectResponder::MarkFailed(Response& response, uint32 level) noexcept {
+    response.failedFlush = flush_;
+    response.failedLevel = level;
+    response.refusedTags.Reset();
 }
 
 void TagEffectResponder::Apply(const SharedPtr<const AbilityTemplateSet>& templates,
@@ -168,40 +192,66 @@ void TagEffectResponder::Apply(const SharedPtr<const AbilityTemplateSet>& templa
 
 void TagEffectResponder::ApplyOne(const SharedPtr<const AbilityTemplateSet>& templates,
                                   uint32 effect, Response& response, uint32 level) noexcept {
-    if (response.serial != 0 && response.level == level) {
+    if ((response.serial != 0 && response.level == level) || Failed(response, level)) {
         return;
     }
 
     const float value = static_cast<float>(level);
-    Result<void> done = Result<void>::Success();
+    ErrorCode error = ErrorCode::None;
     if (response.serial != 0) {
-        done = owner_.Effects().SetLevel(response.serial, value);
-        // 다른 쪽이 지운 효과는 다시 걸지 않는다. 셈하지 못한 까닭은 로그에 있다.
-        if (!done &&
-            (done.Error() == ErrorCode::NotFound || done.Error() == ErrorCode::InvalidArgument)) {
+        const auto changed = owner_.Effects().SetLevel(response.serial, value);
+        if (changed) {
+            response.level = level;
             return;
         }
+
+        // 다른 쪽이 지운 효과는 다시 걸지 않는다.
+        if (changed.Error() == ErrorCode::NotFound) {
+            return;
+        }
+
+        MarkFailed(response, level);
+        // 셈하지 못했다. 까닭은 로그에 있다.
+        if (changed.Error() == ErrorCode::InvalidArgument) {
+            return;
+        }
+
+        error = changed.Error();
     } else {
         AbilitySystemComponent& component = owner_.Component();
         const auto spec = component.MakeEffectSpec(templates, effect, value);
         const auto applied = spec ? component.ApplyEffect(spec.Value())
                                   : Result<AbilityEffectApplied>::Failure(spec.Error());
-        if (applied) {
-            // 거절되었으면 비어 있다. 다음에 셀 때 다시 건다.
+        if (applied && !applied.Value().effect.IsNull()) {
             response.serial = applied.Value().effect.serial;
-        } else {
-            done = Result<void>::Failure(applied.Error());
+            response.level = level;
+            return;
         }
+
+        MarkFailed(response, level);
+        if (applied) {
+            const AbilityEffectRefusal refusal = applied.Value().refusal;
+            if (refusal == AbilityEffectRefusal::Rule) {
+                response.refusedTags.Emplace(owner_.Tags()->Revision());
+            }
+
+            // 까닭은 로그에 있다.
+            retry_ = retry_ || refusal == AbilityEffectRefusal::TooDeep;
+            return;
+        }
+
+        error = applied.Error();
     }
 
-    if (!done) {
-        Log::Error(LogAbilities,
-                   "Tag Effect Table {Asset} could not apply Ability Effect ({Effect}): {Error}",
-                   asset_, templates->Effect(effect).name, ErrorCodeName(done.Error()));
+    // 게임 코드가 컴포넌트를 World에서 뺐다.
+    if (!templates_) {
         return;
     }
 
-    response.level = level;
+    retry_ = true;
+    Log::Error(LogAbilities,
+               "Tag Effect Table {Asset} could not apply Ability Effect ({Effect}): {Error}",
+               asset_, templates->Effect(effect).name, ErrorCodeName(error));
 }
 
 } // namespace rocks::detail

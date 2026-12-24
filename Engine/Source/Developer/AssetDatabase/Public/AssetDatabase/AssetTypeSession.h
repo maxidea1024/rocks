@@ -37,9 +37,10 @@ class ModuleLoader;
 // (SubtitleWidget — Docs/Design/AudioSystem 3.59.4절)다. StaticLighting은 레벨 조명 자료
 // (LevelLightingData — Docs/Design/Ignis 14.6.9절, 빠지면 그 패키지 열기·asset-cook이 모르는
 // 타입으로 실패한다. 목록 호스트는 ProductAssetHooks → StaticLightingCook으로 링크한다)다.
-// Abilities는 능력 효과(AbilityEffect — Docs/Design/Abilities 3.1절), GameFeatures는 게임 기능
-// 데이터 (GameFeatureData — Docs/Design/ModularGameplay 6.1절), GameplayInteractions는 그 의존까지
-// 더해 StateTree·행동 트리·Blackboard·EQS·Smart Object 정의 에셋이다. 빠지면 그 형식의 패키지 열기·
+// Abilities는 능력 효과와 태그 효과 테이블(AbilityEffect·TagEffectTable — Docs/Design/Abilities
+// 3.1·5.7절), GameFeatures는 게임 기능 데이터(GameFeatureData — Docs/Design/ModularGameplay 6.1절),
+// GameplayInteractions는 그 의존까지 더해 StateTree·행동 트리·Blackboard·EQS·Smart Object 정의
+// 에셋이다. 빠지면 그 형식의 패키지 열기·
 // asset-new·asset-cook이 모르는 타입으로 실패한다(목록 호스트는 ProductAssetHooks를 거쳐 링크한다).
 inline constexpr StringView AssetTypeModules[] = {
     "Animation",   "Mesh",           "Texture",      "AudioAssets",  "SoundGraph",

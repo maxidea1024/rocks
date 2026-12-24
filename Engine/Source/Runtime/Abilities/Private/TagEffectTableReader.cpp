@@ -181,12 +181,25 @@ Result<void> TagEffectTableReader::ReadEffect(ObjectHandle effect, const TagEffe
         }
     }
 
-    for (const tags::TagId granted : data.grantedTags.Tags()) {
-        if (dictionary_.Matches(granted, entry.positive.tag) ||
-            dictionary_.Matches(granted, entry.opposing.tag)) {
-            if (auto added = Add(Kind::EffectGrantsItsTag); !added) {
-                return added;
+    const auto countsItself = [&](const tags::TagIdSet& granted) noexcept {
+        for (const tags::TagId tag : granted.Tags()) {
+            if (dictionary_.Matches(tag, entry.positive.tag) ||
+                dictionary_.Matches(tag, entry.opposing.tag)) {
+                return true;
             }
+        }
+
+        return false;
+    };
+    bool grants = countsItself(data.grantedTags);
+    // 붙어 있는 동안의 연출 신호도 대상이 그 태그를 갖게 한다.
+    for (const EffectCueTemplate& cue : data.cues) {
+        grants = grants || countsItself(cue.tags);
+    }
+
+    if (grants) {
+        if (auto added = Add(Kind::EffectGrantsItsTag); !added) {
+            return added;
         }
     }
 

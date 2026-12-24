@@ -756,8 +756,11 @@ void ActiveEffectList::OnDependencyChanged(uint64 serial) noexcept {
 void ActiveEffectList::ChangeStacks(ActiveEffect& effect, uint32 stacks) noexcept {
     effect.Spec().stackCount = stacks;
     ++stackRevision_;
-    // 셈하지 못한 까닭은 로그에 있다.
-    (void)ApplyChange(effect);
+    // 셈하지 못한 까닭은 로그에 있다. 그래도 쌓인 수는 바뀌었으므로 세는 쪽이 듣는다.
+    if (!ApplyChange(effect)) {
+        Settle();
+    }
+
     RaiseStacks(effect);
 }
 

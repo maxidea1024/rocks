@@ -1,8 +1,13 @@
+#include "AbilityCalculationTestSupport.h"
 #include "AbilityPreloadTestSupport.h"
 
 #include <Abilities/AbilityEffectEvent.h>
+#include <Abilities/EffectCue.generated.h>
+#include <Abilities/EffectCue.h>
 #include <Abilities/EffectGrantedTags.generated.h>
 #include <Abilities/EffectGrantedTags.h>
+#include <Abilities/EffectImmunity.generated.h>
+#include <Abilities/EffectImmunity.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
 #include <Abilities/TagCountChange.h>
@@ -22,6 +27,7 @@ using ability_test::EffectScene;
 using ability_test::PreloadScene;
 using ability_test::SetSpec;
 using ability_test::StartingSpec;
+using ability_test::TestCalculationProbe;
 using ability_test::TestVitalsSet;
 using Kind = TagEffectIssue::Kind;
 
@@ -32,6 +38,8 @@ constexpr StringView Slow = "State.Rooted";
 constexpr StringView Other = "Team";
 // 매니페스트에 없는 에셋이다.
 constexpr uint64 MissingPackage = 0x3f;
+// 효과를 거는 깊이의 한도다(detail::AbilityWorldState::MaxDepth).
+constexpr uint32 DeepestApplication = 16;
 
 // 첫 패키지가 테이블이고 그 뒤가 효과다. 효과는 만든 차례의 번호로 부른다.
 struct TagEffectScene : PreloadScene {
@@ -111,10 +119,9 @@ struct TagEffectScene : PreloadScene {
         return found;
     }
 
-    // 미리 읽은 효과를 대상에 건다.
-    AbilityEffectHandle Apply(const AbilityTemplateLease& effect) noexcept {
-        const auto spec =
-            Target().MakeEffectSpec(effect.Templates(), AbilityTemplateSet::Root, 1.0f);
+    // 효과를 대상에 건다.
+    AbilityEffectHandle Apply(const SharedPtr<const AbilityTemplateSet>& effect) noexcept {
+        const auto spec = Target().MakeEffectSpec(effect, AbilityTemplateSet::Root, 1.0f);
         const auto applied = spec ? Target().ApplyEffect(spec.Value())
                                   : Result<AbilityEffectApplied>::Failure(spec.Error());
         if (!applied) {
@@ -122,6 +129,26 @@ struct TagEffectScene : PreloadScene {
         }
 
         return applied.Value().effect;
+    }
+
+    // 대상의 효과 알림에 function을 건다.
+    template <class Function>
+    AbilityWatchHandle Watch(Function function) noexcept {
+        auto made = AbilitySystemComponent::EffectWatcher::TryCreate(world.system, Move(function));
+        auto watch = made ? Target().WatchEffects(Move(made.Value()))
+                          : Result<AbilityWatchHandle>::Failure(made.Error());
+        if (!watch) {
+            platform::Fatal("Test watcher could not be added");
+        }
+
+        return Move(watch.Value());
+    }
+
+    // 알림을 받는 가운데 컴포넌트가 World를 떠난다.
+    void LeaveNow() noexcept {
+        if (!world.world->DestroyComponent(target) || !world.world->Settle()) {
+            platform::Fatal("Test component did not leave the World");
+        }
     }
 
     ObjectHandle table;
@@ -202,9 +229,9 @@ TEST(AbilityTagEffect_CountsStacks) {
     scene.Start();
     const AbilityTemplateLease lease = scene.Preload(scene.target, PreloadScene::Id(3));
     scene.Settle();
-    const AbilityEffectHandle drunk = scene.Apply(lease);
+    const AbilityEffectHandle drunk = scene.Apply(lease.Templates());
     CHECK(scene.Level(2) == 1.0f);
-    CHECK(scene.Apply(lease) == drunk && scene.Apply(lease) == drunk);
+    CHECK(scene.Apply(lease.Templates()) == drunk && scene.Apply(lease.Templates()) == drunk);
     CHECK(scene.Level(2) == 3.0f);
     scene.Add(Haste);
     CHECK(scene.Level(2) == 4.0f);
@@ -231,6 +258,100 @@ TEST(AbilityTagEffect_TriesARefusedEffectAgain) {
     CHECK(scene.Level(2) == 0.0f);
     scene.Add(Other);
     CHECK(scene.Level(2) == 2.0f && logs.Took(0));
+}
+
+// 거절된 효과를 한 번 바뀔 때 거듭 걸지 않는다. 걸 때마다 넘침 효과가 붙기 때문이다.
+TEST(AbilityTagEffect_TriesARefusedEffectOnce) {
+    TagEffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle full = scene.Buff();
+    AbilityEffect& data = scene.assets.Edit(full);
+    data.stacking = EffectStacking::ByTarget;
+    data.stackLimit = 1;
+    data.denyOverflow = true;
+    scene.assets.Append<AbilityEffect>(full, data.overflowEffects, scene.Buff());
+    (void)scene.assets.AddTagEntry(scene.table, Haste, full);
+    scene.Start();
+    const AbilityTemplateLease lease = scene.Preload(scene.target, PreloadScene::Id(2));
+    scene.Settle();
+    (void)scene.Apply(lease.Templates());
+    CHECK(scene.Level(2) == 1.0f && scene.Level(3) == 0.0f);
+    // 레벨 2로 걸려다 넘쳐 거절된다. 넘침 효과는 하나다.
+    scene.Add(Haste, 2);
+    CHECK(scene.Level(2) == 1.0f && scene.Level(3) == 2.0f && logs.Took(0));
+}
+
+// 같은 항목의 뒤 효과가 준 태그를 앞 효과가 기다린다. 한 번 바뀔 때 둘 다 붙는다.
+TEST(AbilityTagEffect_TriesAgainWhenTheOwnedTagsChange) {
+    TagEffectScene scene;
+    const ObjectHandle waiting = scene.Buff();
+    scene.assets.AddTag(scene.assets.AddRule<EffectTagConditions>(waiting).application.required,
+                        Other);
+    const ObjectHandle giving = scene.Granting(Other);
+    TagEffectEntry& entry = scene.assets.AddTagEntry(scene.table, Haste, waiting);
+    scene.assets.Append<TagEffectEntry>(entry.Handle(), entry.effects, giving);
+    scene.Start();
+    scene.Add(Haste);
+    CHECK(scene.Level(2) == 1.0f && scene.Level(3) == 1.0f);
+}
+
+// 너무 깊어 떼지 못한 효과를 잊지 않는다. 다음에 태그가 바뀌면 뗀다.
+TEST(AbilityTagEffect_TakesAwayWhatItCouldNotTakeAway) {
+    TagEffectScene scene;
+    AbilityLogs logs;
+    (void)scene.assets.AddTagEntry(scene.table, Haste, scene.Buff());
+    scene.Start();
+    scene.Add(Haste);
+    CHECK(scene.Level(2) == 1.0f);
+    const SharedPtr<const AbilityTemplateSet> hit = scene.assets.Built(scene.assets.Effect());
+    uint32 depth = 0;
+    float deepest = 0.0f;
+    const AbilityWatchHandle watch = scene.Watch([&](const AbilityEffectEvent& event) noexcept {
+        if (event.kind != AbilityEffectEventKind::Executed || depth >= DeepestApplication) {
+            return;
+        }
+
+        ++depth;
+        if (depth < DeepestApplication) {
+            (void)scene.Apply(hit);
+        } else {
+            scene.Remove(Haste);
+            deepest = scene.Level(2);
+        }
+    });
+    (void)scene.Apply(hit);
+    CHECK(depth == DeepestApplication && deepest == 1.0f);
+    CHECK(logs.Took(2, 0, "could not take away an effect"));
+    scene.Add(Other);
+    CHECK(scene.Level(2) == 0.0f && logs.Took(0));
+}
+
+// 크기를 셈하지 못해도 쌓인 수가 바뀐 것은 듣는다.
+TEST(AbilityTagEffect_CountsStacksWhoseMagnitudeFails) {
+    TestCalculationProbe probe;
+    TagEffectScene scene;
+    AbilityLogs logs;
+    (void)scene.assets.AddTagEntry(scene.table, Haste, scene.Buff());
+    scene.Start();
+    const ObjectHandle potion = scene.Granting(Haste);
+    scene.assets.Edit(potion).stacking = EffectStacking::ByTarget;
+    (void)scene.assets.Modifier(potion, "maxHealth", AttributeOp::Add,
+                                ability_test::Calculated(scene.assets, potion, &probe));
+    bool fails = false;
+    auto calculate = decltype(probe.calculate)::TryCreate(
+        scene.world.system, [&](const EffectCalculationContext&, EffectCaptureIndex) noexcept {
+            return fails ? Result<float>::Failure(ErrorCode::NotReady)
+                         : Result<float>::Success(1.0f);
+        });
+    REQUIRE(calculate);
+    probe.calculate = Move(calculate.Value());
+    const SharedPtr<const AbilityTemplateSet> built = scene.assets.Built(potion);
+    const AbilityEffectHandle drunk = scene.Apply(built);
+    CHECK(scene.Apply(built) == drunk && scene.Apply(built) == drunk && scene.Level(2) == 3.0f);
+    fails = true;
+    REQUIRE(scene.Target().RemoveEffect(drunk, 1));
+    CHECK(scene.Level(2) == 2.0f && logs.Took(1, 0, "its calculation failed with NotReady"));
+    scene.EndWorld();
 }
 
 // 다른 쪽이 지운 효과는 수가 0이 되기 전에는 다시 걸지 않는다.
@@ -372,22 +493,60 @@ TEST(AbilityTagEffect_ComponentMayLeave) {
     (void)scene.assets.AddTagEntry(scene.table, Haste, scene.Buff());
     scene.Start();
     uint32 applied = 0;
-    auto function = AbilitySystemComponent::EffectWatcher::TryCreate(
-        scene.world.system, [&](const AbilityEffectEvent& event) noexcept {
-            if (event.kind != AbilityEffectEventKind::Applied) {
-                return;
-            }
-
+    const AbilityWatchHandle watch = scene.Watch([&](const AbilityEffectEvent& event) noexcept {
+        if (event.kind == AbilityEffectEventKind::Applied) {
             ++applied;
-            CHECK(scene.world.world->DestroyComponent(scene.target));
-            CHECK(scene.world.world->Settle());
-        });
-    REQUIRE(function);
-    auto watch = scene.Target().WatchEffects(Move(function.Value()));
-    REQUIRE(watch);
+            scene.LeaveNow();
+        }
+    });
     scene.Add(Haste);
     CHECK(applied == 1 && logs.Took(0));
     CHECK(!scene.world.world->Resolve<AbilitySystemComponent>(scene.target));
+}
+
+// 면역의 알림에서 떠난다. 걸지 못한 것은 오류가 아니다.
+TEST(AbilityTagEffect_ComponentMayLeaveWhenAnEffectIsBlocked) {
+    TagEffectScene scene;
+    AbilityLogs logs;
+    (void)scene.assets.AddTagEntry(scene.table, Haste, scene.Granting(Other));
+    scene.Start();
+    const ObjectHandle shield = scene.Buff();
+    scene.assets.AddTag(scene.assets.AddQuery(scene.assets.AddRule<EffectImmunity>(shield).queries)
+                            .owningTags.required,
+                        Other);
+    (void)scene.Apply(scene.assets.Built(shield));
+    uint32 blocked = 0;
+    const AbilityWatchHandle watch = scene.Watch([&](const AbilityEffectEvent& event) noexcept {
+        if (event.kind == AbilityEffectEventKind::Blocked) {
+            ++blocked;
+            scene.LeaveNow();
+        }
+    });
+    scene.Add(Haste);
+    CHECK(blocked == 1 && logs.Took(0));
+    CHECK(!scene.world.world->Resolve<AbilitySystemComponent>(scene.target));
+    scene.EndWorld();
+}
+
+// 처음 효과가 부른 게임 코드가 Actor를 없앴다. 프레임이 끝나기 전이어도 테이블을 듣지 않는다.
+TEST(AbilityTagEffect_DoesNotStartOnADyingActor) {
+    TagEffectScene scene;
+    AbilityLogs logs;
+    (void)scene.assets.AddTagEntry(scene.table, Haste, scene.Buff());
+    (void)scene.Granting(Haste);
+    scene.Publish();
+    const StartingSpec effect{PreloadScene::Id(3)};
+    scene.Give(Span<const StartingSpec>(&effect, 1));
+    scene.Settle();
+    uint32 applied = 0;
+    const AbilityWatchHandle watch = scene.Watch([&](const AbilityEffectEvent& event) noexcept {
+        if (event.kind == AbilityEffectEventKind::Applied) {
+            ++applied;
+            CHECK(scene.world.world->DestroyComponent(scene.target));
+        }
+    });
+    REQUIRE(scene.world.Frame());
+    CHECK(applied == 1 && logs.Took(0));
 }
 
 // 메모리가 모자라 걸지 못한 것은 다음에 셀 때 맞춘다.
@@ -407,7 +566,7 @@ TEST(AbilityTagEffect_RecoversFromAllocationFailure) {
         const auto added = scene.Target().AddLooseTag(tag);
         finished = scene.world.memory.Attempts() < attempt;
         scene.world.memory.DisableFailure();
-        failed += scene.Level(2) == 0.0f ? 1 : 0;
+        failed += added && scene.Level(2) == 0.0f ? 1u : 0u;
         CHECK(!finished || (scene.Level(2) == 1.0f && logs.Took(0)));
         scene.Add(Other);
         CHECK(scene.Level(2) == (added ? 1.0f : 0.0f));
@@ -530,6 +689,13 @@ TEST(AbilityTagEffect_FindsEachIssue) {
         CHECK(only(scene, tableWith(Haste, effect, Slow), Kind::EffectGrantsItsTag));
         CHECK(scene.TableIssues(tableWith(Other, effect)).IsEmpty());
     }
+
+    // 연출 신호의 태그도 대상이 갖는다.
+    const ObjectHandle shown = buff();
+    const ObjectHandle cue = scene.Sub<EffectCue>(shown);
+    scene.AddTag(scene.Get<EffectCue>(cue).tags, LongHaste);
+    scene.Append<AbilityEffect>(shown, scene.Edit(shown).cues, cue);
+    CHECK(only(scene, tableWith(Haste, shown), Kind::EffectGrantsItsTag));
 
     for (uint32 kind = 0; kind <= static_cast<uint32>(Kind::EffectGrantsItsTag); ++kind) {
         CHECK(StringView(DescribeTagEffectIssue(static_cast<Kind>(kind))) !=
