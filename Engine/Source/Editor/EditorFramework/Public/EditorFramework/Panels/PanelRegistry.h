@@ -28,6 +28,9 @@ using PanelLabelFactory =
 
 // 새 창으로 여는 패널의 기본 내용 크기다(UE FTabManager FallbackWindowSize — TabManager.cpp 27행).
 inline constexpr Vec2 PanelDefaultWindowSize{1000, 600};
+// 에셋 편집기 창과 같은 크기(작업 영역의 65%)로 여는 패널의 windowSize 값이다(UE 기본 배치의
+// Editor Preferences·Project Settings 창 — MainFrameModule.cpp).
+inline constexpr Vec2 PanelEditorWindowSize{0, 0};
 
 // 패널 하나의 등록 정보다(이동 전용 — 표시 이름이 Text다). 문자열은 Register가 복사하고 표시
 // 이름은 쥔다.
@@ -44,7 +47,8 @@ struct PanelDesc {
     StringView owner{};
     PanelContentFactory makeContent{};
     // 배치에 자리가 없어 새 창으로 열 때 내용의 논리 크기다(Docs/Design/RocksStrata 20.12절 STD167
-    // — UE RegisterDefaultTabWindowSize, 없으면 FallbackWindowSize 1000×600). 두 축 모두 양수다.
+    // — UE RegisterDefaultTabWindowSize, 없으면 FallbackWindowSize 1000×600). 두 축 모두 양수이거나
+    // PanelEditorWindowSize다.
     Vec2 windowSize = PanelDefaultWindowSize;
     // 탭 이름 앞과 사이드바 단추의 아이콘이다(UE FTabSpawnerEntry::SetIcon, 44.4.4절 7 — 빈 키면
     // 없음, 보통 PanelIcons.h의 키).

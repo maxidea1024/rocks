@@ -47,7 +47,8 @@ const PanelRegistry::Entry* PanelRegistry::Find(StringView id) const noexcept {
 Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
     if (desc.id.IsEmpty() || desc.displayName.IsEmpty() || !desc.makeContent.IsBound() ||
         !math::IsFinite(desc.windowSize.x) || !math::IsFinite(desc.windowSize.y) ||
-        desc.windowSize.x <= 0 || desc.windowSize.y <= 0) {
+        ((desc.windowSize.x <= 0 || desc.windowSize.y <= 0) &&
+         desc.windowSize != PanelEditorWindowSize)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

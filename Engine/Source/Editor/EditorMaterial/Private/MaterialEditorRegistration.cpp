@@ -67,9 +67,7 @@ constexpr TextLiteral MaterialCreateFailedText =
     Loc("MaterialEditor.CreateFailed", "Failed to create asset");
 // 편집기 표시 이름이다(UE FMaterialEditor::GetBaseToolkitName "Material Editor").
 constexpr TextLiteral MaterialEditorDisplayText = Loc("MaterialEditor.Name", "Material Editor");
-// 첫 창 크기와 배치 판이다(5.8절 Startup 2 — UE FallbackWindowSize 1000×600).
-constexpr uint32 MaterialEditorWindowWidth = 1000;
-constexpr uint32 MaterialEditorWindowHeight = 600;
+// 배치 판이다(5.8절 Startup 2).
 constexpr uint32 MaterialEditorLayoutVersion = 1;
 // 머티리얼 썸네일(구)의 카메라 방향(도 — UE 궤도 −35·−180)과 그리는 법의 판이다(그림이 달라지게
 // 고치면 올린다).
@@ -182,8 +180,6 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
                    .displayName = Text(MaterialEditorDisplayText),
                    .make = AssetEditorFactory::CreateLambda(
                        [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
-                   .windowWidth = MaterialEditorWindowWidth,
-                   .windowHeight = MaterialEditorWindowHeight,
                    .layoutVersion = MaterialEditorLayoutVersion,
                    .selfCheck = AssetEditorSelfCheck::CreateLambda(
                        [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {

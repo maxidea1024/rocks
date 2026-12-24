@@ -38,9 +38,7 @@ constexpr StringView TextureEditorMenuOwnerName = "EditorTexture";
 constexpr ui::VectorImageKey TextureKindIcon = ui::VectorImageKey::FromPath("AssetBrowser/Texture");
 constexpr ui::VectorImageKey TextureCubeKindIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/TextureCube");
-// 첫 창 크기와 배치 판이다(UE FallbackWindowSize 1000×600).
-constexpr uint32 TextureEditorWindowWidth = 1000;
-constexpr uint32 TextureEditorWindowHeight = 600;
+// 배치 판이다.
 constexpr uint32 TextureEditorLayoutVersion = 1;
 
 // 텍스처 종류 하나다(셸 테이블에서 옮겨 왔다 — 같은 Loc 키·아이콘·색·분류).
@@ -220,8 +218,6 @@ Result<void> TextureEditorRegistration::RegisterEditor(const Shell& shell,
          .displayName = Text(TextureEditorDisplayText),
          .make = AssetEditorFactory::CreateLambda(
              [self](const AssetEditorArgs& args) noexcept { return self->Make(args); }),
-         .windowWidth = TextureEditorWindowWidth,
-         .windowHeight = TextureEditorWindowHeight,
          .layoutVersion = TextureEditorLayoutVersion,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [self](ui::Element& content, const PanelSelfCheckContext& context) noexcept {

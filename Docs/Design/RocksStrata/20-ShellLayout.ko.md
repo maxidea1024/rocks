@@ -81,6 +81,7 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 11 | 2026-12-24 | 설정 패널 둘을 새 창으로 열 때 크기를 작업 영역의 65%로 바로잡음(20.12절 STD167) |
 | 10 | 2026-12-20 | STD279: 사람 실행의 주 창을 처음 최대화(복원 1280×720)로 연다 — 사람 실행 확인에서 홈 창(최대화) 뒤 주 창이 1600×900으로 줄어 드러남. 사람 없는 실행은 1600×900 유지 |
 | 9 | 2026-12-17 | 20.10절 10: 에셋 편집기 창은 상태 표시줄·서랍 줄이 있음(창마다 자기 서랍 — MaterialEditor 5.7절 ME1b2·ME1b3), 띄운 패널 창은 없음 |
 | 8 | 2026-12-12 | 패널 여는 자리를 UE 규칙으로(20.12절 STD167–STD169, 단계 L4) — 사용자 지적: Preferences가 뷰포트에 붙음. 열린 탭 앞으로 → 닫힌 자리 되살림 → 새 창 1000×600, Run 끝 떠 있는 탭은 닫힌 채 돌아감 |
@@ -211,12 +212,12 @@ public:
 
 1. **확인한 사실**(UE 5.8):
    - `FTabManager::InvokeTab_Internal`(`Runtime/Slate/Private/Framework/Docking/TabManager.cpp` 1705–1880행) 순서: (1) 살아 있는 탭이면 그 탭을 앞으로(그 창도 앞으로). (2) 배치에 그 탭의 닫힌 자리(`ETabState::ClosedTab` — 기본 배치 선언이거나 사용자가 닫은 자리)가 있으면 그 자리에 되살린다. (3) 없으면 새 떠 있는 창(`GetAreaForTabId` → `NewArea(GetDefaultTabWindowSize(TabId))`)이다.
-   - 새 창 크기는 탭별 등록 크기(`RegisterDefaultTabWindowSize`)이고 없으면 `FallbackWindowSize` 1000×600(27행)이다. Project Settings·Editor Preferences·Reference Viewer·Widget Reflector는 등록 크기가 없어 1000×600이다. 창은 선호 작업 영역 가운데(`EAutoCenter::PreferredWorkArea`, 2186행)에 뜬다. Nomad 탭 창은 루트 창의 native child다(1826–1838행 — 루트 창 위에 있고 작업 표시줄 단추가 없다).
+   - 새 창 크기는 탭별 등록 크기(`RegisterDefaultTabWindowSize`)이고 없으면 `FallbackWindowSize` 1000×600(27행)이다. Reference Viewer·Widget Reflector는 등록 크기가 없어 1000×600이다. Editor Preferences·Project Settings는 주 배치에 닫힌 자리가 있어(`MainFrameModule.cpp` "settings window") 그 창 크기인 작업 영역의 65%로 뜬다. 창은 선호 작업 영역 가운데(`EAutoCenter::PreferredWorkArea`, 2186행)에 뜬다. Nomad 탭 창은 루트 창의 native child다(1826–1838행 — 루트 창 위에 있고 작업 표시줄 단추가 없다).
    - 기본 배치(`SLevelEditor.cpp` 1715–1785행): 뷰포트 아래 묶음(몫 0.4 — 위 0.75와 나누면 0.35)에 Content Browser 1·Sequencer·Output Log가 닫힌 자리로, 왼쪽에 Place Actors가 닫힌 자리로, 오른쪽 기둥에 Layers(Outliner 묶음)·World Settings(Details 묶음)가 닫힌 자리로 있다. Details 2–4·Settings·Reference Viewer 등은 배치에 없다 → 새 창.
 2. **STD167 — 패널 열기는 UE 세 단계다**(`PanelRegistry::Open`):
    - (1) 주 독 영역에 열려 있으면 그 탭을 앞으로. 떠 있는 창에 열려 있으면 그 탭을 앞으로 하고 그 창을 앞으로(`PanelWindowHost::RevealInWindow`).
    - (2) 주 독 영역에 그 패널의 닫힌 자리가 있고 되살릴 수 있으면(`DockManager::CanRestoreTab`) 그 자리에 연다.
-   - (3) 아니면 새 떠 있는 창에 연다(`PanelWindowHost::OpenInNewWindow(id, PanelDesc::windowSize)`). 크기는 `PanelDesc::windowSize`(기본 `PanelDefaultWindowSize` 1000×600 — UE `FallbackWindowSize`, 논리 크기, 독 영역 내용 크기)다. 창은 주 창이 놓인 모니터 작업 영역 가운데에 뜨고 주 창이 OS owner다(UE native child).
+   - (3) 아니면 새 떠 있는 창에 연다(`PanelWindowHost::OpenInNewWindow(id, PanelDesc::windowSize)`). 크기는 `PanelDesc::windowSize`(기본 `PanelDefaultWindowSize` 1000×600 — UE `FallbackWindowSize`, 논리 크기, 독 영역 내용 크기. 설정 패널 둘은 `PanelEditorWindowSize` — 작업 영역의 65%)다. 창은 주 창이 놓인 모니터 작업 영역 가운데에 뜨고 주 창이 OS owner다(UE native child).
    - 창 자리(`SetWindowHost`)가 없는 등록부(시험·UiDemo)는 (3) 대신 예전처럼 독 영역 첫 묶음에 연다.
    - `IsOpen`은 떠 있는 창에 열린 패널도 참이다(Window 메뉴 체크). `Unregister`·`CloseOwner`는 떠 있는 창의 패널도 닫는다(`PanelWindowHost::CloseInWindow` — 창이 비면 닫힌다).
 3. **STD168 — 닫힌 자리**(UE `ClosedTab`, UiToolkit 33.19절):

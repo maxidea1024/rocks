@@ -1,5 +1,6 @@
 #include "../../../Runtime/NodeGraph/Tests/NodeGraphMutatorTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/Shell/EditorWindowSize.h"
 #include "../Private/Shell/ShellAssetEditing.h"
 #include "../Private/Shell/ShellAssetEditors.h"
 #include "../Private/Shell/ShellCommandSets.h"
@@ -1228,6 +1229,29 @@ TEST(AssetEditorHost_RegisterSharedByTypes) {
     CHECK(extensions.AssetEditorName(FirstType).IsEmpty());
     CHECK(extensions.AssetEditorName(SecondType).IsEmpty());
     extensions.SetAssetEditorListener(nullptr);
+}
+
+// 크기를 정하지 않은 편집기의 창은 작업 영역의 65%다(UE MainFrameModule.cpp).
+TEST(AssetEditorHost_UnsizedEditorFollowsWorkArea) {
+    const Vec2 size = editor::EditorWindowSizeFor({{100, 0}, {2660, 1400}}, 1.0f);
+    CHECK(size.x == 1664.0f && size.y == 910.0f);
+    const Vec2 scaled = editor::EditorWindowSizeFor({{0, 0}, {2560, 1400}}, 2.0f);
+    CHECK(scaled.x == 832.0f && scaled.y == 455.0f);
+
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    HostEditorLog log(allocator);
+    REQUIRE(log.Initialize());
+    constexpr TypeId UnsizedType{0x48, 0x21};
+    auto token =
+        extensions.RegisterAssetEditor(UnsizedType, {.name = "Unsized",
+                                                     .displayName = Invariant("Unsized Editor"),
+                                                     .make = MakeHostEditorFactory(log)});
+    REQUIRE(token);
+    uint32 width = 1;
+    uint32 height = 1;
+    CHECK(extensions.AssetEditorWindowSize(UnsizedType, width, height));
+    CHECK(width == 0 && height == 0);
 }
 
 // 여는 순서(ME1b2 세부 1): 종류 open이 있으면 그것, 없으면 정확한 타입의 등록 편집기, 없으면 기본

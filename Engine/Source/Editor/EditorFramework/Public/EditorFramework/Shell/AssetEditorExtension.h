@@ -163,7 +163,9 @@ using AssetEditorSelfCheck =
 // 에셋 편집기 등록이다(MaterialEditor 5.7절 — UE FAssetEditorToolkit 등록 자리). name은 영문자·
 // 숫자(1–52바이트, `GenericAssetEditor`는 예약)이고 등록부가 복사한다. displayName은 사람에게
 // 보이는 편집기 이름이다(UE GetBaseToolkitName "Material Editor" — Window 메뉴 탭 묶음 머리글, 비면
-// InvalidArgument, 등록부가 옮겨 쥔다). 창 크기는 첫 창 크기(논리 픽셀 — UE FallbackWindowSize),
+// InvalidArgument, 등록부가 옮겨 쥔다). 창 크기는 첫 창 크기(논리 픽셀)다. 둘 다
+// 0(기본)이면 주 창이 놓인 모니터 작업 영역의 65%이고(UE MainFrameModule.cpp StandaloneToolkit 창),
+// 하나만 0이면 InvalidArgument다.
 // layoutVersion은 배치 판이다(기본 배치를 바꾸면 올린다 — 다르면 저장 배치를 버린다). lease는
 // 등록한 모듈의 코드 lease다(등록이 남은 동안 공장·release 코드를 보존한다).
 //
@@ -178,8 +180,8 @@ struct AssetEditorDesc {
     StringView name{};
     Text displayName{};
     AssetEditorFactory make{};
-    uint32 windowWidth = 1000;
-    uint32 windowHeight = 600;
+    uint32 windowWidth = 0;
+    uint32 windowHeight = 0;
     uint32 layoutVersion = 1;
     // 선택이다(비면 self-test가 내용 검사를 하지 않는다 — AssetEditorSelfCheck).
     AssetEditorSelfCheck selfCheck{};

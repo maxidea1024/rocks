@@ -303,7 +303,7 @@ public:
     const Text* AssetEditorDisplayName(TypeId type) const noexcept;
     // type 편집기의 배치 판이다(없으면 0).
     uint32 AssetEditorLayoutVersion(TypeId type) const noexcept;
-    // type 편집기의 첫 창 크기다(없으면 거짓).
+    // type 편집기의 첫 창 크기다(없으면 거짓). 둘 다 0이면 작업 영역으로 정한다(AssetEditorDesc).
     bool AssetEditorWindowSize(TypeId type, uint32& width, uint32& height) const noexcept;
 
     // type 편집기로 창 내용을 만든다(등록 중계 — content.lease에 등록 lease 사본을 넣는다). 오류:

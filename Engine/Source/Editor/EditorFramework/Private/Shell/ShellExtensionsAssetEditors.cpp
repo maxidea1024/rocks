@@ -38,7 +38,7 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type,
 Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(Span<const TypeId> types,
                                                                  AssetEditorDesc&& desc) noexcept {
     if (types.IsEmpty() || !desc.make.IsBound() || !IsAssetEditorNameValid(desc.name) ||
-        desc.displayName.IsEmpty() || desc.windowWidth == 0 || desc.windowHeight == 0) {
+        desc.displayName.IsEmpty() || (desc.windowWidth == 0) != (desc.windowHeight == 0)) {
         return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
     }
 

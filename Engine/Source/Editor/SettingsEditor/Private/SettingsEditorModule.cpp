@@ -92,6 +92,7 @@ public:
                                [this, index](const PanelContext& panelContext) noexcept {
                                    return MakePanel(panelContext, index);
                                }),
+                           .windowSize = PanelEditorWindowSize,
                            .icon = ui::icons::Settings},
                  .lease = context.Lease(),
                  // 셸 self-test가 패널을 열어 부르고 닫는다(31장 세부 15).

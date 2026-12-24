@@ -14,10 +14,10 @@
 
   | 대표 타입 | `name` | `displayName` | 첫 창 크기 |
   |---|---|---|---|
-  | `StaticMesh` | `StaticMeshEditor` | StaticMesh Editor | 1000×600 |
-  | `SkeletalMesh` | `SkeletalMeshEditor` | SkeletalMeshEditor | 1000×600 |
+  | `StaticMesh` | `StaticMeshEditor` | StaticMesh Editor | 작업 영역의 65% |
+  | `SkeletalMesh` | `SkeletalMeshEditor` | SkeletalMeshEditor | 작업 영역의 65% |
 
-  - `name`은 UE `GetToolkitFName`, `displayName`은 UE `GetBaseToolkitName` 글 그대로다(1.1절 1·1.2절 1 — MaterialEditor "Material Editor"와 같은 선례, 띄어쓰기도 UE대로). 창 크기는 UE `FTabManager::FallbackWindowSize`다(MaterialEditor MED2와 같음).
+  - `name`은 UE `GetToolkitFName`, `displayName`은 UE `GetBaseToolkitName` 글 그대로다(1.1절 1·1.2절 1 — MaterialEditor "Material Editor"와 같은 선례, 띄어쓰기도 UE대로). 창 크기는 host 기본값이다(MaterialEditor MED2).
   - 창 틀·제목·dirty 표시·메뉴 막대(File·Edit·Asset·Window·Tools·Help)·상태 표시줄·창마다 서랍·배치 파일(`AssetEditor-<name>`)은 host 몫이다. 편집기는 내용·명령·툴바 묶음·Asset 메뉴 항목만 만든다.
   - `layoutVersion`은 1에서 시작하고 기본 배치를 바꾸는 단계마다 올린다(탭이 더해지는 MX 단계).
 - **MXD3 정적 메시 배치**(UE v6 — 1.1절 1). 가로 둘이다.

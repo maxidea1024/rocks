@@ -42,10 +42,7 @@ constexpr TextLiteral StaticMeshEditorDisplayText =
     Loc("StaticMeshEditor.Name", "StaticMesh Editor");
 constexpr TextLiteral SkeletalMeshEditorDisplayText =
     Loc("SkeletalMeshEditor.Name", "SkeletalMeshEditor");
-// 첫 창 크기와 배치 판이다(6.5절 — UE FallbackWindowSize 1000×600). 판 2부터 스킨 메시 기본 배치에
-// Preview Scene Settings 탭이 있다.
-constexpr uint32 MeshEditorWindowWidth = 1000;
-constexpr uint32 MeshEditorWindowHeight = 600;
+// 배치 판이다(6.5절). 판 2부터 스킨 메시 기본 배치에 Preview Scene Settings 탭이 있다.
 constexpr uint32 MeshEditorLayoutVersion = 2;
 // 메시 썸네일을 그리는 법의 판이다(그림이 달라지게 고치면 올린다).
 constexpr uint32 MeshThumbnailVersion = 1;
@@ -225,8 +222,6 @@ Result<void> MeshEditorRegistration::RegisterKind(const Shell& shell, MeshEditor
          .displayName = Text(row.editorText),
          .make = AssetEditorFactory::CreateLambda(
              [self, kind](const AssetEditorArgs& args) noexcept { return self->Make(kind, args); }),
-         .windowWidth = MeshEditorWindowWidth,
-         .windowHeight = MeshEditorWindowHeight,
          .layoutVersion = MeshEditorLayoutVersion,
          .selfCheck = AssetEditorSelfCheck::CreateLambda(
              [self, kind](ui::Element& content, const PanelSelfCheckContext& context) noexcept {

@@ -1,5 +1,6 @@
 #include "ShellAssetEditors.h"
 
+#include "EditorWindowSize.h"
 #include "ShellAssetEditing.h"
 #include "ShellAssetReimport.h"
 #include "ShellProgress.h"
@@ -364,6 +365,12 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
     desc.height = GenericAssetEditorHeight;
     if (entry.editorType != TypeId{}) {
         (void)extensions_.AssetEditorWindowSize(entry.editorType, desc.width, desc.height);
+    }
+
+    if (desc.width == 0) {
+        const Vec2 size = EditorWindowSize(primary_->NativeWindow());
+        desc.width = static_cast<uint32>(size.x);
+        desc.height = static_cast<uint32>(size.y);
     }
 
     desc.visible = !hidden_;

@@ -30,7 +30,7 @@
   - 등록부의 Name pool은 에셋 Registry의 것과 같아야 한다(NodeGraph 6장 이름 키 — 토큰 비교). 다르면 그래프 세션 열기(`GraphEditing::Open`)가 InvalidArgument다.
 - **MED2 창.**
   - 에셋마다 창 하나다. 주 창을 owner로 하는 비모달 창이고 최소화·최대화할 수 있다. 같은 에셋을 다시 열면 그 창을 앞으로 가져온다.
-  - 첫 크기는 UE 새 창 기본값 `FTabManager::FallbackWindowSize` 1000×600(`TabManager.cpp` 27행)이고 주 창 가운데에 둔다(UE 배치 그대로 — 개정 1의 1600×900은 철회).
+  - 첫 크기는 주 창이 놓인 모니터 작업 영역의 65%이고 주 창 가운데에 둔다(UE 주 배치의 "StandaloneToolkit" 창 — `MainFrameModule.cpp` 506행 `CenterScale`). `FallbackWindowSize` 1000×600은 배치에 자리가 없는 탭의 값이라 에셋 편집기에는 맞지 않는다(개정 35에서 바로잡음).
   - 제목은 에셋 이름이고, dirty면 "*"를 붙인다(일반 에셋 창과 같음 — Strata 33장).
   - 창을 닫아도 패키지는 dirty 그대로 남는다(UE·Strata 33장과 같음). 나가기·프로젝트 바꾸기의 Save Content 물음이 다룬다.
 - **MED2a 창 메뉴 막대.** 메뉴는 UE 에셋 편집기와 같은 File·Edit·Asset·Window·Tools·Help다(1.3절). host가 MenuRegistry 메뉴 `AssetEditor.<name>.MainMenu`(부모 `AssetEditor.MainMenu` — 공통 항목)로 만들고, 편집기 모듈이 항목을 더한다. 이름 규칙은 툴바(MED4)와 같다.

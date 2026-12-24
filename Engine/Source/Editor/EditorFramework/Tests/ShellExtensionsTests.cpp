@@ -1209,6 +1209,10 @@ TEST(ShellExtensions_PanelOpenFollowsTheUnrealOrder) {
                              .owner = "TestModule",
                              .makeContent = MakeContent(small),
                              .windowSize = SmallWindowSize}));
+    CHECK(panels.Register({.id = "EditorSized",
+                           .displayName = TestPanelName,
+                           .makeContent = MakeContent(small),
+                           .windowSize = editor::PanelEditorWindowSize}));
     CHECK(panels
               .Register({.id = "Zero",
                          .displayName = TestPanelName,

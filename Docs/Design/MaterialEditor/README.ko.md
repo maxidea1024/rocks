@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-24, 개정 34. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-24, 개정 35. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -78,3 +78,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 32 | 2026-12-23 | ME2d 구현(7장 개정 5 — ME2 끝): Details에서 값을 끄는 동안 노드가 따라 바뀌고 놓으면 undo 하나. ME2c 리뷰 반영: 곡선 atlas 행의 곡선과 Layer Stack 배열도 에셋을 고를 수 있음 |
 | 33 | 2026-12-24 | 결과 노드 핀(8장): 사용자 지적으로, 결과 노드와 Make·Break Attributes 노드가 UE처럼 설정과 연결에 따라 필요한 핀만 보임. 쓰이지 않는 핀은 흐림 |
 | 34 | 2026-12-24 | 4.1a절 추가: UE 머티리얼 에디터의 탭마다 들어가는 단계(사용자 확정 — 순서는 그대로, 탭은 모두 구현) |
+| 35 | 2026-12-24 | MED2: 에셋 편집기 창의 첫 크기를 1000×600에서 작업 영역의 65%로 바로잡음(UE 주 배치의 창 크기) |

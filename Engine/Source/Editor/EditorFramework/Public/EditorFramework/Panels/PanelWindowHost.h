@@ -13,14 +13,15 @@ namespace rocks::editor {
 // 사용 예(셸):
 //   ShellPanelWindows windows(docks, *primary);
 //   panels.SetWindowHost(&windows);
-//   (void)panels.Open("EditorPreferences");   // 배치에 자리가 없어 새 창 1000×600
+//   (void)panels.Open("EditorPreferences");   // 배치에 자리가 없어 새 창
 class PanelWindowHost {
 public:
     // 떠 있는 창에 열린 패널 id가 있으면 그 탭과 창을 앞으로 내고 참이다. 없으면 거짓이다. 오류:
     // 탭 앞으로 하기 오류.
     virtual Result<bool> RevealInWindow(StringView id) noexcept = 0;
     // 주 독 영역에 등록된 닫힌 패널 id를 새 떠 있는 창에 연다. size는 내용의 논리 크기다
-    // (PanelDesc::windowSize). 오류: 모르는 id NotFound, 창 만들기 오류.
+    // (PanelDesc::windowSize — PanelEditorWindowSize면 구현이 작업 영역으로 정한다). 오류: 모르는
+    // id NotFound, 창 만들기 오류.
     virtual Result<void> OpenInNewWindow(StringView id, Vec2 size) noexcept = 0;
     // 떠 있는 창에 패널 id가 열려 있는지다.
     virtual bool IsOpenInWindow(StringView id) const noexcept = 0;
