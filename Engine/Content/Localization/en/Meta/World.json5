@@ -2008,6 +2008,10 @@
       "source": "Spawned Actors",
       "context": "rocks::Level::spawnedActors_ DisplayName"
     },
+    "4174e37a-745d-a89a-4489-d32f26cdc2f6": {
+      "source": "Saves the actor with the world state when it was spawned during play. Actors placed in a level are saved by their save fields instead.",
+      "context": "rocks::Actor::savesWithWorld_ Help"
+    },
     "419f9a23-95c9-5954-0e92-597e01896126": {
       "source": "Sensor Height",
       "context": "rocks::CameraFilmbackSettings::sensorHeight DisplayName"
@@ -3635,6 +3639,10 @@
     "79be7249-69e5-d792-f61e-ad9a6bc759cd": {
       "source": "Extinction Scale",
       "context": "rocks::HeightFogSettings::volumetricFogExtinctionScale DisplayName"
+    },
+    "79e4ee3c-fb34-6926-f707-1f7ece945a32": {
+      "source": "Saves with World",
+      "context": "rocks::Actor::savesWithWorld_ DisplayName"
     },
     "7a5745c9-d627-ab59-d932-0df09ff057c8": {
       "source": "Override Bloom 2Tint",
@@ -6759,6 +6767,10 @@
     "dee1f051-a1df-efe8-b740-28a9dc90e105": {
       "source": "Apply Physical Camera Exposure",
       "context": "rocks::PostProcessSettings::autoExposureApplyPhysicalCameraExposure DisplayName"
+    },
+    "df205a56-0613-6e4c-68f0-764b372dcda8": {
+      "source": "Saving",
+      "context": "Category Saving"
     },
     "df92517b-a03b-f781-1200-3e51aedc56a0": {
       "source": "Stiffness of the linear drive.",
