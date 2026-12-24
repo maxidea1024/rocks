@@ -6,6 +6,8 @@
 #include <World/Subsystem.h>
 #include <World/TickScheduler.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::LineBatchSubsystem)
+
 // World 디버그 line batcher 넷이다(Docs/Design/Renderer 39.5d절 RS13d1).
 namespace rocks {
 

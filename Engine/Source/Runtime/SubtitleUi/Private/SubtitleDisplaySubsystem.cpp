@@ -63,6 +63,9 @@ struct SubtitleDisplaySubsystem::State {
     // 글꼴 서비스를 주고 viewport에 붙인다. 아직 붙일 수 없으면 거짓이다.
     Result<bool> EnsureAttached() noexcept;
     void Detach() noexcept;
+    // 붙은 화면을 viewport 너비에 맞춘다. 너비가 그대로면 아무것도 하지 않는다. 실패하면 너비가
+    // 다시 바뀔 때까지 다시 하지 않는다.
+    Result<void> FitScreen() noexcept;
     // 바뀐 것이 있으면 그린다. 실패하면 Error를 남기고, 자막 목록이나 창이 바뀔 때까지 다시 하지
     // 않는다. 이어지는 실패는 처음 한 번만 남긴다.
     Result<void> Refresh() noexcept;
@@ -85,6 +88,8 @@ struct SubtitleDisplaySubsystem::State {
     // screen이 설정의 Widget인지다(붙이지 못하면 기본 Widget으로 바꾼다).
     bool configured = false;
     ObjectHandle attached;
+    // attached를 맞춘 화면 너비(UI 좌표)다. 0이면 아직 맞추지 않았다.
+    float fittedWidth = 0.0f;
     uint64 generation = 0;
     // 마지막으로 그리려 한 SubtitleWorldSubsystem::Revision이다. dirty면 값과 무관하게 다시
     // 그린다.
@@ -393,6 +398,7 @@ Result<bool> SubtitleDisplaySubsystem::State::EnsureAttached() noexcept {
     }
 
     attached = target;
+    fittedWidth = 0.0f;
     dirty = true;
     return Result<bool>::Success(true);
 }
@@ -406,6 +412,20 @@ void SubtitleDisplaySubsystem::State::Detach() noexcept {
     }
 
     attached = ObjectHandle{};
+}
+
+Result<void> SubtitleDisplaySubsystem::State::FitScreen() noexcept {
+    const float width = viewports->Viewport()->LogicalSize().x;
+    if (attached.IsNull() || width == fittedWidth) {
+        return Result<void>::Success();
+    }
+
+    fittedWidth = width;
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto widget = objects.ResolveForWrite<SubtitleWidget>(access, attached);
+    return widget ? widget.Value().Get().Value()->FitToScreen(objects, width)
+                  : Result<void>::Failure(widget.Error());
 }
 
 Result<void> SubtitleDisplaySubsystem::State::Refresh() noexcept {
@@ -429,7 +449,14 @@ Result<void> SubtitleDisplaySubsystem::State::Refresh() noexcept {
     }
 
     if (!dirty && revision == subtitles->Revision()) {
-        return Result<void>::Success();
+        // 자막은 그대로여도 창 너비가 바뀌면 줄을 다시 나눈다.
+        auto fitted = FitScreen();
+        if (!fitted) {
+            Log::Error(LogSubtitleUi, "Could not fit subtitles to the screen width: {Error}",
+                       ErrorCodeName(fitted.Error()));
+        }
+
+        return fitted;
     }
 
     // 설정 Widget을 기다리는 동안은 그리지 않는다. 준비되면 그때의 목록을 보인다.
@@ -488,6 +515,10 @@ Result<void> SubtitleDisplaySubsystem::State::Draw() noexcept {
         if (!placed.Value()) {
             waitingForShaper = true;
             return Result<void>::Success();
+        }
+
+        if (auto fitted = FitScreen(); !fitted) {
+            return fitted;
         }
 
         const auto access = objects.OwnerAccess();
