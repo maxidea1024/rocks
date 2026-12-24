@@ -213,13 +213,11 @@ struct ScriptCueScene : AbilityScripts, CuePlayScene {
     // 살아 있는 연출 Actor 가운데 켜진 것이나 모아 둔 것의 수다. 마지막에 본 것을 last에 둔다.
     uint32 Count(bool enabled) noexcept {
         uint32 count = 0;
+        const ObjectAccessContext access = world.world->Access();
         world.world->ForEachActor([&](ObjectHandle actor) noexcept {
-            if (world.world->IsDestroyRequested(actor)) {
-                return;
-            }
-
-            const Actor& value = world.Get<Actor>(actor);
-            if (value.GetType().Id() == type && value.IsEnabled() == enabled) {
+            const auto made = world.world->Objects().AcquireType(access, actor);
+            if (made && made.Value().Id() == type &&
+                world.Get<Actor>(actor).IsEnabled() == enabled) {
                 last = actor;
                 ++count;
             }

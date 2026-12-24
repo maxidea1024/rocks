@@ -902,10 +902,12 @@ TEST(AbilityScript_MayLeaveInsideItsOwnFunction) {
     }
 }
 
-// 스크립트가 돌아올 때마다 자기를 다시 시작시키면 능력의 이름을 말하고 멈춘다.
+// 끝없이 자기를 다시 시작시키면 능력의 이름을 말하고 멈춘다. 스스로를 끝내고 시작시키면 스크립트가
+// 돌아올 때마다 한 번씩이고, 도는 채로 시작시키면 한 번 돌아온 뒤에 잇달아 한다.
 TEST(AbilityScript_StopsRestartingForever) {
-    // AbilityList::MaxScriptRestarts다.
-    constexpr int64 Limit = 256;
+    // AbilityList의 MaxScriptRestarts와 MaxChanges다.
+    constexpr int64 ReturnLimit = 256;
+    constexpr int64 ChangeLimit = 1024;
     for (const bool endsFirst : {false, true}) {
         AbilityFlowScene scene;
         REQUIRE(scene.ready);
@@ -914,13 +916,15 @@ TEST(AbilityScript_StopsRestartingForever) {
         scene.SetBool(object, "Restarter.EndsFirst", endsFirst);
         scene.SetBool(object, "Restarter.Forever", true);
         AbilityLogs logs;
-        CHECK(scene.Started(ability) && scene.IntIs(ability, "Restarter.Runs", Limit + 1));
-        CHECK(logs.Took(1, 0, "restarts itself"));
+        const int64 runs = (endsFirst ? ReturnLimit : ChangeLimit) + 1;
+        CHECK(scene.Started(ability) && scene.IntIs(ability, "Restarter.Runs", runs));
+        // 잇달아 하는 것은 한도를 알리고 거절한 시작도 알린다.
+        CHECK(endsFirst ? logs.Took(1, 0, "restarts itself") : logs.Took(2, 0, "CapacityExceeded"));
         CHECK(scene.Abilities().IsAbilityActive(ability) != endsFirst);
 
         // 다음 프레임에 스스로 이어지지 않고, 게임이 시키면 다시 한다.
         scene.Frames(2);
-        CHECK(scene.IntIs(ability, "Restarter.Runs", Limit + 1) && logs.Took(0));
+        CHECK(scene.IntIs(ability, "Restarter.Runs", runs) && logs.Took(0));
         scene.SetBool(object, "Restarter.Forever", false);
         scene.SetInt(object, "Restarter.Runs", 0);
         CHECK(scene.Started(ability) && scene.IntIs(ability, "Restarter.Runs", 3));

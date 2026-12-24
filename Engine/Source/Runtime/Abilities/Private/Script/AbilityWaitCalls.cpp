@@ -38,6 +38,7 @@
 #include <Core/Text/NamePool.h>
 #include <CurveAssets/CurveAsset.generated.h>
 #include <EngineAssets/FindAssetManager.h>
+#include <Object/ObjectAccessContext.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -150,7 +151,9 @@ Result<Array<TangentCurve>> CopyChannels(World& world,
         return Copied::Failure(loaded.Error());
     }
 
+    // 부른 곳은 World의 접근 범위 안이다. 에셋의 Registry는 따로 연다.
     ObjectRegistry& registry = assets->Registry();
+    const ObjectAccessScope scope(registry.OwnerAccess());
     const auto borrowed = registry.Resolve<CurveAsset>(registry.OwnerAccess(), loaded.Value());
     if (!borrowed) {
         return Copied::Failure(borrowed.Error());

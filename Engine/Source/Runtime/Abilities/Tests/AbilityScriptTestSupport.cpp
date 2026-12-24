@@ -1,6 +1,7 @@
 #include "AbilityScriptTestSupport.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>
 #include <ScriptRuntime/Tests/EngineSchemaTestSupport.h>
@@ -76,7 +77,13 @@ bool AbilityScripts::AttachTo(AbilityScene& target) noexcept {
 }
 
 bool AbilityScripts::Reload(const NamedProgram& next) noexcept {
-    const sparks::BytecodeModule* const module = CompileAbilities(allocator, reloaded, next);
+    auto made = UniquePtr<test::script_runtime::Compiled>::TryMake(allocator, allocator);
+    if (!made || !reloaded.TryPushBack(Move(made.Value()))) {
+        platform::Fatal("Test program could not be reloaded");
+    }
+
+    const sparks::BytecodeModule* const module =
+        CompileAbilities(allocator, *reloaded.Last(), next);
     if (module == nullptr) {
         return false;
     }
@@ -92,6 +99,17 @@ ObjectHandle AbilityScripts::SpawnScript(StringView className) noexcept {
     }
 
     return made.Value();
+}
+
+int64 AbilityScripts::ReadInt(ObjectHandle object, StringView name) noexcept {
+    const PathStep step{program.IdOf(name)};
+    FieldValue value(allocator);
+    if (!PathRead(Used().Objects(), Used().Access(), object,
+                  PropertyPath{Span<const PathStep>(&step, 1)}, value)) {
+        platform::Fatal("Test script field could not be read");
+    }
+
+    return value.signedInteger;
 }
 
 void AbilityScripts::SetInt(ObjectHandle object, StringView name, int32 number) noexcept {

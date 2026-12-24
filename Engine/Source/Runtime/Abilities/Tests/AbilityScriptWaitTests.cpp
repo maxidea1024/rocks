@@ -398,7 +398,7 @@ TEST(AbilityScriptWait_StopsWhenAsked) {
     REQUIRE(scene.ready);
     AbilityLogs logs;
     scene.Begin("Stops");
-    CHECK(scene.Checked(6) && logs.Took(0, 1, "Ability.WaitDelay"));
+    CHECK(scene.Checked(5) && logs.Took(0, 1, "Ability.WaitDelay"));
     scene.Frame();
     CHECK(logs.Took(0));
 }

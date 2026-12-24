@@ -21,7 +21,8 @@ inline constexpr usize ScriptManifestBytes = 16384;
 // 클래스와 필드의 안정 ID는 이름표의 순서로 준다.
 inline constexpr uint64 FirstScriptId = 0xc01;
 
-// Sparks 프로그램 하나다. names는 클래스와 "클래스.필드"의 이름 모두다.
+// Sparks 프로그램 하나다. names는 클래스와 "클래스.필드"의 이름 모두다. 다시 읽을 프로그램에서
+// 없앤 것의 자리는 빈 이름으로 남겨 뒤의 ID를 그대로 둔다.
 struct NamedProgram {
     StringView text;
     Span<const StringView> names;
@@ -54,10 +55,15 @@ inline const sparks::BytecodeModule* CompileNamed(Allocator& allocator, Compiled
                                                   StringView schema) noexcept {
     StringBuilder<ScriptManifestBytes> manifest(allocator);
     manifest.Append("{ \"schema\": 1, \"entries\": [");
-    for (usize index = 0; index < program.names.Size(); ++index) {
-        const StringView name = program.names[index];
+    bool first = true;
+    for (const StringView name : program.names) {
+        if (name.IsEmpty()) {
+            continue;
+        }
+
         const bool field = name.Find(".", StringComparison::CaseSensitive) != StringView::NotFound;
-        manifest.Append(index == 0 ? "\n" : ",\n");
+        manifest.Append(first ? "\n" : ",\n");
+        first = false;
         manifest.Append("{ \"kind\": \"").Append(field ? "field" : "type");
         manifest.Append("\", \"name\": \"Game/Main.").Append(name).Append("\", \"id\": ");
         AppendStableId(manifest, program.IdOf(name));

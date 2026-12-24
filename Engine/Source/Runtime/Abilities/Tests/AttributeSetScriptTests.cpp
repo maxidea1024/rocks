@@ -611,21 +611,19 @@ TEST(AttributeSetScript_AFaultDoesNotClamp) {
     CHECK(scene.Is("BrokenSet.Base", 20.0f) && logs.Took(1, 1, "'ReceiveClampBase'"));
 }
 
-// 유한하지 않은 값은 C++ hook이 돌려준 것과 같다.
-TEST(AttributeSetScript_RefusesNumbersThatAreNotFinite) {
+// 유한하지 않은 셈은 스크립트를 멈추므로 답이 없는 것과 같다.
+TEST(AttributeSetScript_ANumberThatIsNotFiniteIsNoAnswer) {
     ScriptSetScene scene;
     REQUIRE(scene.ready);
     const ObjectHandle set = scene.Add("BrokenSet");
     AbilityLogs logs;
     scene.SetInt(set, "BrokenSet.BaseFault", Infinite);
-    CHECK(!scene.SetBase("BrokenSet.Base", 20.0f));
-    CHECK(scene.Is("BrokenSet.Base", 10.0f) && logs.Took(1, 0, "ClampBase of BrokenSet.Base"));
+    REQUIRE(scene.SetBase("BrokenSet.Base", 20.0f));
+    CHECK(scene.Is("BrokenSet.Base", 20.0f) && logs.Took(0, 1, "'ReceiveClampBase'"));
     scene.SetInt(set, "BrokenSet.BaseFault", 0);
     scene.SetInt(set, "BrokenSet.CurrentFault", Infinite);
-    REQUIRE(scene.SetBase("BrokenSet.Base", 20.0f));
-    CHECK(scene.world.Base(scene.component, scene.Key("BrokenSet.Base")) == 20.0f);
-    CHECK(scene.world.Current(scene.component, scene.Key("BrokenSet.Base")) == 10.0f);
-    CHECK(logs.Took(1, 0, "the previous value stays"));
+    REQUIRE(scene.SetBase("BrokenSet.Base", 30.0f));
+    CHECK(scene.Is("BrokenSet.Base", 30.0f) && logs.Took(0, 1, "'ReceiveClampCurrent'"));
 }
 
 TEST(AttributeSetScript_AnUnansweredExecutionIsRefused) {
@@ -691,8 +689,7 @@ TEST(AttributeSetScript_KeepsItsSetsInsideAHook) {
     CHECK(scene.Is("MeddlingSet.Spare", 5.0f));
 }
 
-// 끝없이 서로를 부르는 hook은 정한 깊이에서 멈춘다. 스크립트가 서로를 부르는 한도가 먼저 와도
-// 바뀐 데까지는 남는다.
+// 끝없이 서로를 부르는 hook은 정한 깊이에서 멈춘다. 바뀐 데까지는 남는다.
 TEST(AttributeSetScript_HookDepthIsLimited) {
     ScriptSetScene scene;
     REQUIRE(scene.ready);
@@ -700,10 +697,12 @@ TEST(AttributeSetScript_HookDepthIsLimited) {
     scene.SetInt(set, "MeddlingSet.Way", 2);
     AbilityLogs logs;
     REQUIRE(scene.SetBase("MeddlingSet.Spare", 5.0f));
-    const float reached = scene.world.Base(scene.component, scene.Key("MeddlingSet.Spare"));
-    const auto deepest = static_cast<float>(detail::AttributeTable::MaxHookDepth);
-    CHECK(reached > 5.0f && reached <= 5.0f + deepest);
-    CHECK(logs.sink.errors > 0);
+    // 처음 것을 빼고 하나 깊어질 때마다 1씩 커진다.
+    constexpr uint32 Deeper = detail::AttributeTable::MaxHookDepth - 1;
+    CHECK(scene.Is("MeddlingSet.Spare", 5.0f + static_cast<float>(Deeper)));
+    CHECK(scene.IntIs(set, "MeddlingSet.Refusals", 1));
+    // 거절한 까닭과 스크립트가 부른 함수의 실패다.
+    CHECK(logs.Took(1, 1, "AbilitySystemComponent.SetAttributeBase"));
     scene.SetInt(set, "MeddlingSet.Way", 0);
     REQUIRE(scene.SetBase("MeddlingSet.Spare", 1.0f));
     CHECK(scene.Is("MeddlingSet.Echo", 2.0f));
@@ -804,7 +803,7 @@ TEST(AttributeSetScript_SurvivesAReload) {
 )spark";
     static constexpr StringView BeforeNames[] = {"GrowingSet", "GrowingSet.Kept",
                                                  "GrowingSet.Gone"};
-    static constexpr StringView AfterNames[] = {"GrowingSet", "GrowingSet.Kept", "GrowingSet.Gone",
+    static constexpr StringView AfterNames[] = {"GrowingSet", "GrowingSet.Kept", "",
                                                 "GrowingSet.Fresh"};
     const NamedProgram next{After, AfterNames};
     ScriptSetScene scene(NamedProgram{Before, BeforeNames});
@@ -836,7 +835,7 @@ TEST(AttributeSetScript_FollowsARenameAcrossAReload) {
 )spark";
     static constexpr StringView After =
         R"spark(class RenamedSet : AttributeSet {
-    var Fury: AttributeValue = AttributeValue(BaseValue: 1.0);
+    @formerly("Rage") var Fury: AttributeValue = AttributeValue(BaseValue: 1.0);
     var Fresh: AttributeValue = AttributeValue(BaseValue: 3.0);
 
     override fn ReceiveClampBase(attribute: AttributeRef, value: float32): Result<float32> {

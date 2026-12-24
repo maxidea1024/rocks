@@ -4,7 +4,9 @@
 
 #include <Abilities/AbilityHandle.h>
 #include <Abilities/AbilityInstancing.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
 #include <Object/PropertyPath.h>
@@ -54,6 +56,9 @@ struct AbilityScripts {
                                                 object, program.IdOf(name), expected);
     }
 
+    // object의 정수 필드 name의 값이다. 읽지 못하면 Fatal이다.
+    int64 ReadInt(ObjectHandle object, StringView name) noexcept;
+
     // 필드에 쓴다. 실패하면 Fatal이다.
     void SetInt(ObjectHandle object, StringView name, int32 value) noexcept;
     void SetBool(ObjectHandle object, StringView name, bool value) noexcept;
@@ -64,8 +69,8 @@ struct AbilityScripts {
     SystemAllocator allocator;
     NamedProgram program;
     test::script_runtime::Compiled compiled;
-    // 다시 읽은 프로그램이다.
-    test::script_runtime::Compiled reloaded;
+    // 다시 읽은 프로그램이다. 읽을 때마다 하나씩이고, 모듈을 쓰는 session보다 오래 산다.
+    Array<UniquePtr<test::script_runtime::Compiled>> reloaded;
     ScriptSession session;
     // 에디터처럼 정의를 검사하고 사본을 만들 때 스크립트 클래스를 찾는 곳이다.
     ScriptSession assetSession;

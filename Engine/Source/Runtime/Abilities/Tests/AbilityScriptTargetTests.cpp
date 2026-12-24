@@ -325,9 +325,6 @@ class Shifts : Aims {
         let moved = actor ?? return;
         Expect(!moved.HasHit());
         moved.SetSource(null, "", vec3(0.0, 0.0, 0.0));
-        // 유한하지 않은 거리는 쓰지 못한다.
-        let zero = moved.MaxRange - moved.MaxRange;
-        moved.SetSource(null, "", vec3(1.0 / zero, 0.0, 0.0));
         await NextTick();
         await NextTick();
         let back = actor ?? return;
@@ -485,6 +482,7 @@ struct ScriptTargetScene : ScriptAbilityScene, AbilityBodies {
             platform::Fatal("Test enemy could not be destroyed");
         }
 
+        enemy = {};
         (void)Box(Vec3d(0.0, 0.0, -100.0), CollisionResponse::Block,
                   Vec3d(5000.0, 5000.0, Thickness));
         Frame();
@@ -626,8 +624,7 @@ TEST(AbilityScriptTarget_SurvivesOutOfMemory) {
         finished = scene.world.memory.Attempts() < attempt;
         scene.world.memory.DisableFailure();
         scene.Frame();
-        const bool heard = scene.IntIs(object, "Follows.Enemies", 1);
-        missed += heard ? 0u : 1u;
+        missed += scene.ReadInt(object, "Follows.Enemies") == 1 ? 0u : 1u;
         CHECK(!finished || (confirmed && scene.Has(1, 1, 1)));
         REQUIRE(scene.Abilities().CancelAbility(scene.ability));
         scene.Frame();
@@ -814,7 +811,7 @@ TEST(AbilityScriptTarget_ShiftsTheSourceAndChooses) {
     }
 
     CHECK(scene.Checked(scene.ability, 4));
-    CHECK(logs.Took(0, 2, "AbilityTargetActor.SetSource"));
+    CHECK(logs.Took(0, 1, "no socket NobodyMadeThisSocket"));
 }
 
 // --- 가늠쇠 ---

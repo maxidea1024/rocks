@@ -478,7 +478,7 @@ struct ClassCase {
 
 // --- 데이터 오류 ---
 
-TEST(EffectScript_ChecksTheClass) {
+TEST(EffectScript_ConditionsCheckTheClass) {
     EffectScriptScene scene;
     REQUIRE(scene.ready);
     ScriptEffectCondition& condition = scene.AddCondition(scene.program.ClassId("OnlyWeak"));
@@ -494,16 +494,21 @@ TEST(EffectScript_ChecksTheClass) {
         condition.scriptClass = ClassRef<EffectConditionScript>(item.script);
         CHECK(scene.Rejected(item.problem));
     }
+}
 
-    // 나머지 둘도 같은 검사를 쓴다.
-    EffectScriptScene magnitude;
-    REQUIRE(magnitude.ready);
-    (void)magnitude.AddMagnitude(magnitude.program.ClassId("Strike"));
-    CHECK(magnitude.Rejected("its script class does not derive from the base of this rule"));
-    EffectScriptScene execution;
-    REQUIRE(execution.ready);
-    (void)execution.AddExecution(execution.program.ClassId("Lost"));
-    CHECK(execution.Rejected("its script class does not derive from the base of this rule"));
+// 나머지 둘도 같은 검사를 쓴다.
+TEST(EffectScript_EveryRuleChecksTheClass) {
+    for (const bool executes : {false, true}) {
+        EffectScriptScene scene;
+        REQUIRE(scene.ready);
+        if (executes) {
+            (void)scene.AddExecution(scene.program.ClassId("Lost"));
+        } else {
+            (void)scene.AddMagnitude(scene.program.ClassId("Strike"));
+        }
+
+        CHECK(scene.Rejected("its script class does not derive from the base of this rule"));
+    }
 }
 
 TEST(EffectScript_ChecksTheValues) {
@@ -645,6 +650,7 @@ TEST(EffectScript_CalculatesTheMagnitude) {
     CHECK(scene.Now(scene.keys.maxHealth) == 100.0f && scene.Rules() == 1);
 }
 
+// 유한하지 않은 셈은 스크립트를 멈추므로 답이 없는 것과 같다.
 TEST(EffectScript_AnUnansweredMagnitudeRefuses) {
     for (const int32 fault : {Error, Fault, Infinite, NotANumber}) {
         EffectScriptScene scene;
@@ -653,11 +659,10 @@ TEST(EffectScript_AnUnansweredMagnitudeRefuses) {
         ScriptMagnitudeCalculation& calculation = scene.AddMagnitude(scene.program.ClassId("Lost"));
         scene.SetInt(calculation.values, "Fault", fault);
         CHECK(scene.Apply().refusal == AbilityEffectRefusal::InvalidMagnitude);
-        // 유한하지 않은 것은 답이다. C++ 계산이 돌려준 것과 같다.
+        // Assert는 스크립트가 따로 남긴다.
         const uint32 stopped = fault == Fault ? 1 : 0;
-        const bool answers = fault == Infinite || fault == NotANumber;
-        const StringView reason = answers ? "the result is not finite" : "its calculation failed";
-        CHECK(logs.Took(1 + stopped, answers ? 0 : 1, reason));
+        const StringView reason = "its calculation failed";
+        CHECK(logs.Took(1 + stopped, 1, reason));
         CHECK(scene.Apply().refusal == AbilityEffectRefusal::InvalidMagnitude);
         CHECK(logs.Took(1 + stopped, 0, reason) && scene.Now(scene.keys.maxHealth) == 100.0f);
     }
@@ -729,7 +734,7 @@ TEST(EffectScript_AnUnansweredExecutionDoesNothing) {
     };
     const Case cases[] = {{Error, 1, 1, false},
                           {Fault, 2, 1, false},
-                          {Infinite, 1, 0, true},
+                          {Infinite, 1, 1, false},
                           {4, 1, 1, true},
                           {5, 1, 2, true}};
     for (const Case& item : cases) {
@@ -1016,6 +1021,7 @@ TEST(EffectScript_SurvivesAReload) {
 }
 )spark";
     static constexpr StringView GrowingNames[] = {"Growing", "Growing.Bonus", "Growing.Calls"};
+    static constexpr StringView BrokenNames[] = {"Growing", "", "Growing.Calls"};
     for (const bool breaks : {false, true}) {
         EffectScriptScene scene(NamedProgram{Before, GrowingNames});
         REQUIRE(scene.ready);
@@ -1023,7 +1029,8 @@ TEST(EffectScript_SurvivesAReload) {
         (void)scene.Apply();
         (void)scene.Apply();
         CHECK(scene.Now(scene.keys.mana) == 7.0f);
-        REQUIRE(scene.Reload(NamedProgram{breaks ? Broken : After, GrowingNames}));
+        REQUIRE(scene.Reload(breaks ? NamedProgram{Broken, BrokenNames}
+                                    : NamedProgram{After, GrowingNames}));
         REQUIRE(scene.world.Frame());
         AbilityLogs logs;
         (void)scene.Apply();
@@ -1065,7 +1072,7 @@ TEST(EffectScript_WarnsAgainAfterAReload) {
     AbilityLogs logs;
     for (usize round = 0; round < 2; ++round) {
         CHECK(scene.Apply().refusal == AbilityEffectRefusal::Rule);
-        CHECK(logs.Took(0, 1, round == 0 ? "(Failed)" : "(NotFound)"));
+        CHECK(logs.Took(0, 1, round == 0 ? "(DependencyFailed)" : "(NotFound)"));
         CHECK(scene.Apply().refusal == AbilityEffectRefusal::Rule && logs.Took(0));
         const uint32 revision = world.ScriptRevision();
         REQUIRE(scene.Reload(NamedProgram{Bodies[round + 1], JudgeNames}));
