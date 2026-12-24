@@ -19,6 +19,7 @@
 #include <Renderer/RenderHeterogeneousVolumeTable.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderTerrainTable.h>
+#include <Renderer/RenderVolumeLightmapTable.h>
 #include <Renderer/RenderMaterialTable.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
@@ -394,6 +395,15 @@ public:
         return captures_;
     }
 
+    // 볼륨 라이트맵 테이블이다(30.6.10절 RS7e4).
+    RenderVolumeLightmapTable& VolumeLightmaps() noexcept {
+        return volumeLightmaps_;
+    }
+
+    const RenderVolumeLightmapTable& VolumeLightmaps() const noexcept {
+        return volumeLightmaps_;
+    }
+
     // 장면 decal 테이블이다(30.5절 RS7d — 렌더러가 반사 capture 뒤에 Apply한다).
     RenderDecalTable& Decals() noexcept {
         return decals_;
@@ -581,6 +591,7 @@ private:
     RenderLocalFogVolumeTable localFogVolumes_;
     RenderHeterogeneousVolumeTable heterogeneousVolumes_;
     RenderTerrainTable terrains_;
+    RenderVolumeLightmapTable volumeLightmaps_;
     SkySceneCaptureState skySceneCapture_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
     uint32 liveCount_ = 0;

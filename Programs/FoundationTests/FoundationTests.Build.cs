@@ -242,7 +242,9 @@ public abstract class TestsModule : ModuleRules
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
         ["PlatformWindow"] = ["PlatformWindowTestFixtures"],
-        ["Renderer"] = ["ConfigTestFixtures"],
+        // The volume lightmap table tests (Docs/Design/Renderer section 30.6.13) compare the merged bricks with the StaticLighting CPU
+        // sampling.
+        ["Renderer"] = ["ConfigTestFixtures", "StaticLighting"],
         // Gameplay diagnostics tests drive the console commands through the Config test fixture context; the input asset tests
         // (InputActions IA6b) cook input context packages with the asset test scene support; the character movement collision tests
         // (Docs/Design/EngineRuntime section 35.11) put the PhysicsWorldSubsystem in the game world and the path following tests (section 39.7)

@@ -21,6 +21,7 @@
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/RenderVolumeLightmapDesc.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: subsurface
@@ -184,6 +185,12 @@ struct SceneChangeList {
     // 앞이라 인스턴스가 같은 packet의 새 atlas를 가리킬 수 있다. 값 교체는 없다(제거 + 추가).
     Span<const RenderLightmapAtlasAdd> lightmapAtlasAdds;
     Span<const RenderMeshAdd> meshAdds;
+    // 장면의 볼륨 라이트맵(Docs/Design/Renderer 30.6.10절 RS7e4)이다. 인스턴스 변경 앞에서 조각
+    // 제거 → 바탕 제거 → 바탕 추가 → 조각 추가 → 켜기 순으로 적용한다. 그래서 한 packet에서
+    // 바탕을 바꿀 수 있다.
+    Span<const RenderVolumeLightmapId> volumeLightmapRemoves;
+    Span<const RenderVolumeLightmapAdd> volumeLightmapAdds;
+    Span<const RenderVolumeLightmapUse> volumeLightmapUses;
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
     Span<const RenderInstanceTransform> transforms;
@@ -297,7 +304,9 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
         !changes.lightmapAtlasAdds.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
-        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
+        !changes.volumeLightmapAdds.IsEmpty() || !changes.volumeLightmapUses.IsEmpty() ||
+        !changes.volumeLightmapRemoves.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
+        !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;

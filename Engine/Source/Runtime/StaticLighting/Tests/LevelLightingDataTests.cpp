@@ -318,6 +318,10 @@ TEST(StaticLighting_LevelLightingDataValidateAcceptsBoundaries) {
     CHECK(data.Validate());
     data.volumes[0].data.shCoefficients[1] =
         LayerOf(graphics::PixelFormat::RGBA8Unorm, FakeBulk(6, BrickTexels * FourByteTexel));
+    CHECK(data.Validate());
+    // 하위 레벨의 자료는 색인 대신 벽돌마다의 색인 자리를 갖는다.
+    data.volumes[0].data.indirection = {};
+    data.volumes[0].data.subLevelBrickPositions[0] = IntVec3(1, 0, 1);
     data.volumes[0].data.skyBentNormal =
         LayerOf(graphics::PixelFormat::BGRA8Unorm, FakeBulk(7, BrickTexels * FourByteTexel));
     CHECK(data.Validate());
@@ -437,6 +441,16 @@ TEST(StaticLighting_LevelLightingDataValidateRejectsVolumes) {
     });
     // 벽돌이 있으면 indirection·ambient·SH 여섯·directional 가림이 모두 찬다(하늘만 조건부).
     CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.indirection = {}; });
+    // 하위 레벨의 자료는 색인 없이 벽돌마다의 색인 자리를 갖는다(자리는 차원 안, 벽돌 수 이하).
+    CheckCorrupt([](LevelLightingData& data) {
+        data.volumes[0].data.indirection = {};
+        data.volumes[0].data.subLevelBrickPositions.Clear();
+    });
+    CheckCorrupt([](LevelLightingData& data) {
+        data.volumes[0].data.indirection = {};
+        data.volumes[0].data.subLevelBrickPositions[0] = IntVec3(1, 1, 1);
+        CHECK(data.volumes[0].data.subLevelBrickPositions.TryPushBack(IntVec3(0, 0, 0)).IsOk());
+    });
     CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.ambientVector = {}; });
     CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.shCoefficients[5] = {}; });
     CheckCorrupt(

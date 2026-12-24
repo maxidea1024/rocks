@@ -272,6 +272,9 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return added;
     }
 
+    // 볼륨 라이트맵(30.6.10절 RS7e4 — 제거 → 추가 → 켜기)이다. 인스턴스와 광원의 구운 결과가 같은
+    // packet에서 바뀐다.
+    scene.VolumeLightmaps().Apply(packet.changes);
     scene.SetViewDistanceScale(viewDistanceScale_);
     if (auto applied = scene.ApplyInstanceChanges(packet.changes, meshes_, materials_, frame);
         !applied) {
