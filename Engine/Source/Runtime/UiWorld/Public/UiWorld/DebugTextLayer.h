@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
@@ -81,7 +82,7 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 private:
-    static constexpr usize NoSlot = ~usize{0};
+    static constexpr usize NoSlot = NumericLimits<usize>::Max();
 
     struct Slot {
         SharedPtr<TextLabel> label;
