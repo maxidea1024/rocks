@@ -5,6 +5,8 @@
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
 #include <World/Primitives/CapsuleComponent.h>
+#include <World/Primitives/RenderVisualizerLines.h>
+#include <World/Primitives/RenderVisualizerSlot.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/Primitives/SphereComponent.generated.h>
 #include <World/Primitives/SphereComponent.h>
@@ -398,6 +400,87 @@ TEST(WorldIntegration_RenderSceneEditorVisualizers) {
     }
 
     REQUIRE(scene->AttachConnection(nullptr));
+}
+
+// 선과 점을 스스로 담는 컴포넌트(39.5e절 RS13d2d)다.
+class LineDrawingComponent final : public PrimitiveComponent {
+    ROCKS_NATIVE_TYPE(LineDrawingComponent, PrimitiveComponent, 0x6e2b9d40c7f1835aull,
+                      0xb4083fd52a9e671cull)
+
+public:
+    explicit LineDrawingComponent(Allocator& allocator) noexcept : PrimitiveComponent(allocator) {
+    }
+
+    Result<void> CollectVisualizerLines(RenderVisualizerLines& out) const noexcept override {
+        const Color green(0, 192, 48);
+        if (auto line = out.AddLine(Vec3d(1.0, 2.0, 3.0), Vec3d(4.0, 5.0, 6.0), green, 2.0f, 0.5f);
+            !line) {
+            return line;
+        }
+
+        return out.AddPoint(Vec3d(7.0, 8.0, 9.0), green, 6.0f);
+    }
+
+protected:
+    bool WantsSystemState(SystemStateKind kind) const noexcept override {
+        return kind == SystemStateKind::Render || PrimitiveComponent::WantsSystemState(kind);
+    }
+
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override {
+        return kind == SystemStateKind::Render
+                   ? visualizer_.Create(GetWorld(), Handle(), RenderVisualizerKind::Lines)
+                   : PrimitiveComponent::CreateSystemState(kind);
+    }
+
+    void DestroySystemState(SystemStateKind kind) noexcept override {
+        if (kind == SystemStateKind::Render) {
+            visualizer_.Destroy(HasWorld() ? &GetWorld() : nullptr);
+            return;
+        }
+
+        PrimitiveComponent::DestroySystemState(kind);
+    }
+
+private:
+    RenderVisualizerSlot visualizer_;
+};
+
+TEST(WorldIntegration_RenderSceneSendsComponentLines) {
+    SceneRig rig;
+    auto token = RegisterNativeClass<LineDrawingComponent>(rig.types);
+    REQUIRE(token);
+    REQUIRE(rig.Begin());
+    World& world = *rig.world;
+    auto actor = world.SpawnActor<SceneActor>();
+    REQUIRE(actor);
+    // 선을 담지 않는 종류가 앞 칸을 차지해 hit proxy가 1과 다르다.
+    auto arrow = world.AddComponent<ArrowComponent>(actor.Value());
+    auto drawing = world.AddComponent<LineDrawingComponent>(actor.Value());
+    REQUIRE(arrow && drawing);
+
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+    const render::RenderSimpleElementSet& set = frame.packets[0].simpleElements[0];
+    REQUIRE(set.lines.Size() == 1 && set.points.Size() == 1);
+    CHECK(set.triangles.IsEmpty() && set.sprites.IsEmpty());
+    const render::RenderSimpleLine& line = set.lines[0];
+    CHECK(line.start == Vec3d(1.0, 2.0, 3.0) && line.end == Vec3d(4.0, 5.0, 6.0));
+    CHECK(line.color == render::RenderSimpleColor(0, 192, 48));
+    CHECK(line.thickness == 2.0f && line.depthBias == 0.5f && line.hitProxy == 2);
+    const render::RenderSimplePoint& point = set.points[0];
+    CHECK(point.position == Vec3d(7.0, 8.0, 9.0) && point.size == 6.0f);
+    CHECK(point.color == render::RenderSimpleColor(0, 192, 48) && point.hitProxy == 2);
+    rig.connection->Commit(true);
+
+    // 숨기면 묻지 않는다.
+    REQUIRE(world.With<LineDrawingComponent>(
+        drawing.Value(), [](LineDrawingComponent& value) noexcept { value.SetVisibility(false); }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].simpleElements.IsEmpty());
+    rig.connection->Commit(true);
+    rig.world.Reset();
+    CHECK(rig.types.Unregister(token.Value()).IsOk());
 }
 
 } // namespace rocks::test::render_scene_visualizer_tests_file

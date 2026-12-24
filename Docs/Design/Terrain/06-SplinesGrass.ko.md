@@ -32,7 +32,7 @@
 
 ### 6.4 칠 layer 감쇠 변조
 
-`TerrainLayerInfo` spline 감쇠 변조(2.6절)는 UE와 같은 식이다: 텍스처 channel 값 × scale + bias를 tiling한 지형 좌표에서 읽어 α를 바꾼다(`LandscapeSplineRaster.cpp:209–221`). CVar `terrain.spline_falloff_modulation`(UE `landscape.SplineFalloffModulation`, 기본 1).
+`TerrainLayerInfo` spline 감쇠 변조(2.6절)는 UE와 같은 식이다: tiling한 지형 좌표에서 텍스처 channel 값을 읽어 α에 (값 − bias) × scale을 더한다(`LandscapeSplineRaster.cpp:209–221`). CVar `terrain.spline_falloff_modulation`(UE `landscape.SplineFalloffModulation`, 기본 1).
 
 ### 6.5 grass — UE 5.8 방식(확인한 사실)
 

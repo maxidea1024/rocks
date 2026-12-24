@@ -1,0 +1,93 @@
+#pragma once
+
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Meta/Annotations.h>
+#include <Object/ObjectHandle.h>
+#include <Object/ObjectRefArray.h>
+#include <Terrain/Splines/TerrainSplineNetwork.h>
+#include <Terrain/Splines/TerrainSplinePoint.h>
+#include <Terrain/Splines/TerrainSplineSegment.h>
+#include <Terrain/Splines/TerrainSplineShape.h>
+#include <World/Primitives/PrimitiveComponent.h>
+#include <World/Primitives/RenderVisualizerSlot.h>
+
+namespace rocks {
+
+class World;
+
+// 한 지형의 spline 모두를 갖는 component다(Docs/Design/Terrain 8.12.2절 — UE
+// ULandscapeSplinesComponent). 지형의 주인(Terrain) root에 하나 붙는다. 점과 segment는 이 객체의
+// 하위 객체고, spline edit layer의 갱신(8.12.3절)이 그 모양대로 지형을 깎고 칠한다. 게임은 병합한
+// 결과만 쓰므로 EditorOnly다: 쿠킹이 빼고 게임과 Tryout World에는 만들어지지 않는다.
+//
+// 에디터 화면에는 늘 가운데, 좌우 선과 점의 자리를 그린다. 만들기와 고치기는 TerrainTools의
+// TerrainSplineOps다.
+//
+// 사용 예:
+//   const ObjectHandle splines = TerrainSplinesComponent::Find(world, terrain);
+//   if (!splines.IsNull()) { ... }
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_CLASS(EditorOnly, DisplayName = "Terrain Splines", HiddenInPicker)
+class ROCKS_TERRAIN_API TerrainSplinesComponent final : public PrimitiveComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit TerrainSplinesComponent(Allocator& allocator) noexcept;
+    ~TerrainSplinesComponent() noexcept override;
+
+    // 주인 Actor terrain의 spline component다(목록의 첫째). 없으면 null이다.
+    static ObjectHandle Find(World& world, ObjectHandle terrain) noexcept;
+
+    // 점들이다. 번호는 아무 뜻이 없다.
+    ROCKS_PROPERTY()
+    ObjectRefArray<TerrainSplinePoint> points;
+
+    // segment들이다. 순서가 래스터의 순서다.
+    ROCKS_PROPERTY()
+    ObjectRefArray<TerrainSplineSegment> segments;
+
+    // 점과 segment의 값을 out에 담는다. 번호는 points, segments와 같다. 없어진 객체의 자리는 기본
+    // 값이고, 그 점에 이은 segment는 점 번호가 NoPoint다. 오류: 할당 실패, 객체를 빌리지 못함.
+    Result<void> CopyNetwork(TerrainSplineNetwork& out) const noexcept;
+
+    // 지금 값의 모양이다. 값이 바뀌었을 때만 다시 계산한다. 다음 Shape 호출까지만 유효하다. 오류:
+    // CopyNetwork와 TerrainSplineShape::Build의 오류.
+    Result<const TerrainSplineShape*> Shape() const noexcept;
+
+    // Splines 도구가 이 spline을 대신 그리는지다. 참이면 component는 그리지 않는다. 저장하지
+    // 않는다.
+    void SetDrawnByTool(bool drawn) noexcept {
+        drawnByTool_ = drawn;
+    }
+
+    bool IsDrawnByTool() const noexcept {
+        return drawnByTool_;
+    }
+
+    Result<void> CollectVisualizerLines(RenderVisualizerLines& out) const noexcept override;
+
+protected:
+    // 클래스 기본 충돌 profile이다(UE — 충돌이 없다).
+    StringView DefaultCollisionProfileName() const noexcept override {
+        return StringView("NoCollision");
+    }
+
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+
+private:
+    ROCKS_NATIVE() RenderVisualizerSlot visualizer_;
+    // 마지막으로 계산한 값과 모양이다.
+    ROCKS_NATIVE() mutable TerrainSplineNetwork shapeNetwork_;
+    ROCKS_NATIVE() mutable TerrainSplineShape shape_;
+    ROCKS_NATIVE() mutable bool hasShape_ = false;
+    // 마지막 모양이 건너뛴 점과 segment의 수다. 같은 경고를 되풀이하지 않는다.
+    ROCKS_NATIVE() mutable usize skippedReported_ = 0;
+    ROCKS_NATIVE() bool drawnByTool_ = false;
+};
+
+} // namespace rocks

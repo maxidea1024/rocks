@@ -598,6 +598,7 @@ private:
     Array<Visualizer> visualizers_;
     Array<uint32> freeVisualizers_;
     Array<render::RenderSimpleLine> visualizerLines_;
+    Array<render::RenderSimplePoint> visualizerPoints_;
     Array<render::RenderSimpleTriangle> visualizerTriangles_;
     Array<render::RenderSimpleSprite> visualizerSprites_;
     // 편집 요소 picking 고리(49.8절 SP-RN2c)다: 프레임 번호와 칸 → 컴포넌트(칸 + 1이 요소 id, 빈

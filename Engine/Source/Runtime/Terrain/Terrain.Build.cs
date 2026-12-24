@@ -9,7 +9,8 @@ using Rocks.Build.Rules;
 // interpolation and normal, and the double sided ray cast with component and 4 x 4 quad block height bounds). Stage TN2a adds the
 // paint layer definition asset (TerrainLayerInfo), the project settings (TerrainSettings), the edit layer classes (TerrainEditLayer and
 // its standard, spline and procedural kinds) and the hole layer engine asset id. Stage TN2b1 adds the actors (TerrainProxy, Terrain,
-// TerrainRegion) and the component (TerrainComponent) with its registration rules. Generated headers
+// TerrainRegion) and the component (TerrainComponent) with its registration rules. Stage TN10a1 adds the editor only splines
+// (TerrainSplinesComponent, its points and segments, and the World independent curve math in TerrainSplineGeometry). Generated headers
 // are <Terrain/*.generated.h>, module registration is rocks::RegisterTerrainTypes, and the identity spec is Terrain.rocksids.json.
 public sealed class Terrain : EngineModuleRules
 {

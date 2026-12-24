@@ -245,3 +245,9 @@
   - spline 데이터는 에디터에만 있는 component와 하위 객체다. 이어진 segment, 곡선, 점은 저장하지 않고 구한다.
   - spline layer의 갱신은 병합 처리기가 편집 관찰자로 모으고 병합보다 먼저 처리한다. 달라진 component만 바꾼다.
   - UE와 다른 점: 변조 텍스처를 읽지 못하면 갱신이 실패하고 옛 결과를 지킨다. spline layer가 없으면 패널이 알리고 만드는 단추를 준다. 붙인 spline을 고른다.
+- 개정 200(2026-12-24): TN10 설계 리뷰를 반영하고 TN10a1을 구현했다(8.12.2절).
+  - 설계 리뷰: 마커가 없는 정점의 `heightAlpha`를 0으로 정했다(`0xFFFC`면 평면이 없는 이웃과 겹친 정점이 어긋난다). 갱신 요청은 지형 색인이 갖는다. Collapse는 남은 갱신을 먼저 처리한다. 접선 손잡이, Join으로 지우기, 자동 회전의 규칙을 UE 소스대로 다시 적었다.
+  - TN10a1: `TerrainSplinesComponent`, `TerrainSplinePoint`, `TerrainSplineSegment`, `TerrainSplineConnection`, 값 사본 `TerrainSplineNetwork`, 곡선 계산 `TerrainSplineGeometry`와 `TerrainSplineShape`.
+  - 렌더러 39.5e절 RS13d2d: 컴포넌트가 스스로 담는 시각화 선과 점(`RenderVisualizerKind::Lines`), 선의 깊이 당김.
+  - 저장하고 다시 열기, 지형 Actor 복제의 시험은 TN10a2와 TN10a3에서 한다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

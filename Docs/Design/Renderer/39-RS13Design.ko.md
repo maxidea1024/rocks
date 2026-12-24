@@ -261,3 +261,7 @@ RS13d2는 둘이다: **RS13d2a** 틀(렌더 장면의 시각화 컴포넌트 목
   - `RenderVisualizerScene`·`RenderVisualizerSlot`·`RenderVisualizerKind`는 World/Primitives다(슬롯이 `World::GetRenderVisualizerScene`을 쓴다 — WorldIntegration 컴포넌트도 같은 슬롯). RenderSceneSubsystem이 접점을 구현해 Initialize에서 꽂는다(광원 접점 뒤, 실패하면 광원 접점도 뗀다).
   - 모양 선은 `RenderSceneSimpleElements.cpp`의 UE 식(DrawOrientedWireBox·원 셋·DrawWireCapsule)이다. 변 수는 UE처럼 반경/4를 정수로 자른 뒤 [16, 64]다.
   - 시험: `WorldIntegration_RenderSceneSendsShapes`(기본 숨김 없음, Box 선 12·원점 ± 32·두께 2·모양 색, Sphere 48, Capsule 68). RS13 단계(RS13a–RS13d2c)가 끝났다 — Sandbox 컴포넌트 화면은 마지막 화면 단계에서 본다.
+- **RS13d2d 세부(개정 657) — 컴포넌트가 담는 선과 점.** 지형 spline(지형 8.12.2절)이 첫 사용자다.
+  - 종류 `RenderVisualizerKind::Lines`. 렌더 장면은 보이는 컴포넌트마다 `PrimitiveComponent::CollectVisualizerLines(RenderVisualizerLines& out)`를 부르고, 담은 선(두께, 깊이 당김)과 점을 그 컴포넌트의 시각화 요소로 보낸다. 수집, 깊이 그룹, 편집 hit proxy는 다른 시각화와 같다. 색은 받은 그대로다(모양 선의 0.5^2.2 배와 선택색은 컴포넌트가 정할 일이다).
+  - 단순 선에 `RenderSimpleLine::depthBias`를 더한다(UE PDI `DrawLine`의 `DepthBias`). UE는 래스터 상태의 깊이 치우침을 쓰고, Rocks는 정점을 만들 때 clip z에 값 · w를 더한다. 장치 깊이에 같은 값이 더해지고 backend마다 다르지 않다. 유한하지 않은 값이 있는 집합은 다른 잘못된 값처럼 그리지 않는다.
+  - 시험: `Renderer_SimpleElementDepthBias`(1픽셀과 두꺼운 선, 원근, 비유한 값), `WorldIntegration_RenderSceneSendsComponentLines`(선, 점, 숨김, hit proxy).

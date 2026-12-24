@@ -18,6 +18,7 @@
 #include <World/Physics/PhysicsScene.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/PrimitiveComponent.h>
+#include <World/Primitives/RenderVisualizerLines.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Physics/PhysicsVolume.generated.h>
 #include <World/Physics/PhysicsVolume.h>
@@ -1182,6 +1183,11 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // bUpdateOverlaps 기본 참 — 7.1.11절).
     UpdateOverlaps();
     NotifyNavigationDataChanged();
+}
+
+Result<void> PrimitiveComponent::CollectVisualizerLines(RenderVisualizerLines& out) const noexcept {
+    (void)out;
+    return Result<void>::Success();
 }
 
 bool PrimitiveComponent::IsNavigationRelevant() const noexcept {

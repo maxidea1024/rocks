@@ -16,6 +16,8 @@
 #include <World/Primitives/CapsuleComponent.generated.h>
 #include <World/Primitives/CapsuleComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
+#include <World/Primitives/RenderVisualizerLines.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/Primitives/SphereComponent.generated.h>
 #include <World/Primitives/SphereComponent.h>
@@ -309,6 +311,31 @@ render::RenderSimpleSprite VisualizerEditorSprite(const Vec3d& origin, Color tin
 }
 #endif
 
+// 컴포넌트가 담는 선과 점을 단순 요소로 받는다(39.5e절 RS13d2d).
+class VisualizerLineSink final : public RenderVisualizerLines {
+public:
+    VisualizerLineSink(Array<render::RenderSimpleLine>& lines,
+                       Array<render::RenderSimplePoint>& points) noexcept
+        : lines_(lines), points_(points) {
+    }
+
+    Result<void> AddLine(const Vec3d& start, const Vec3d& end, Color color, float thickness,
+                         float depthBias) noexcept override {
+        render::RenderSimpleLine line{start, end, VisualizerPacked(color), thickness};
+        line.depthBias = depthBias;
+        return lines_.TryPushBack(line);
+    }
+
+    Result<void> AddPoint(const Vec3d& position, Color color, float size) noexcept override {
+        return points_.TryPushBack(
+            render::RenderSimplePoint{position, VisualizerPacked(color), size});
+    }
+
+private:
+    Array<render::RenderSimpleLine>& lines_;
+    Array<render::RenderSimplePoint>& points_;
+};
+
 // 원·반원 선이다(UE DrawCircle·DrawHalfCircle — PrimitiveDrawingUtils.cpp:1074, 1223). 반원은
 // 변마다 π/sides다.
 void VisualizerArc(Array<render::RenderSimpleLine>& out, const Vec3d& base, const Vec3d& x,
@@ -585,6 +612,7 @@ void RenderSceneSubsystem::ReleaseVisualizers() noexcept {
 
 Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDesc* view) noexcept {
     visualizerLines_.Clear();
+    visualizerPoints_.Clear();
     visualizerTriangles_.Clear();
     visualizerSprites_.Clear();
     visualizerBuiltComponents_.Clear();
@@ -612,6 +640,7 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
         }
 
         const usize firstLine = visualizerLines_.Size();
+        const usize firstPoint = visualizerPoints_.Size();
         const usize firstTriangle = visualizerTriangles_.Size();
         const usize firstSprite = visualizerSprites_.Size();
 
@@ -646,6 +675,14 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
             result = VisualizerAppendShape(*world_, visualizer.component, visualizer.kind,
                                            EditorSelectionOf(visualizer.component), selectionColors,
                                            visualizerLines_);
+        } else if (visualizer.kind == RenderVisualizerKind::Lines) {
+            (void)world_->With<PrimitiveComponent>(
+                visualizer.component, [&](PrimitiveComponent& component) noexcept {
+                    if (component.IsVisible()) {
+                        VisualizerLineSink sink(visualizerLines_, visualizerPoints_);
+                        result = component.CollectVisualizerLines(sink);
+                    }
+                });
         } else if (visualizer.kind == RenderVisualizerKind::Billboard) {
             (void)world_->With<BillboardComponent>(
                 visualizer.component, [&](BillboardComponent& billboard) noexcept {
@@ -692,6 +729,7 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
 
         // 이 칸이 만든 요소의 편집 hit proxy id(칸 + 1 — 49.8절 SP-RN2c)다.
         const bool appended = visualizerLines_.Size() != firstLine ||
+                              visualizerPoints_.Size() != firstPoint ||
                               visualizerTriangles_.Size() != firstTriangle ||
                               visualizerSprites_.Size() != firstSprite;
         uint32 id = slot + 1;
@@ -712,6 +750,10 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
 
         for (usize index = firstLine; index < visualizerLines_.Size(); ++index) {
             visualizerLines_[index].hitProxy = id;
+        }
+
+        for (usize index = firstPoint; index < visualizerPoints_.Size(); ++index) {
+            visualizerPoints_[index].hitProxy = id;
         }
 
         for (usize index = firstTriangle; index < visualizerTriangles_.Size(); ++index) {
@@ -792,8 +834,8 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
     LineBatchSubsystem* lines =
         world_ != nullptr ? world_->GetSubsystem<LineBatchSubsystem>() : nullptr;
     const bool hasLines = lines != nullptr && !lines->IsEmpty();
-    const bool hasVisualizers = !visualizerLines_.IsEmpty() || !visualizerTriangles_.IsEmpty() ||
-                                !visualizerSprites_.IsEmpty();
+    const bool hasVisualizers = !visualizerLines_.IsEmpty() || !visualizerPoints_.IsEmpty() ||
+                                !visualizerTriangles_.IsEmpty() || !visualizerSprites_.IsEmpty();
     if (!hasLines && !hasVisualizers) {
         return Result<void>::Success();
     }
@@ -893,16 +935,20 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
 
     if (hasVisualizers) {
         auto visualizerLines = arena.TryNewArray<render::RenderSimpleLine>(visualizerLines_.Size());
+        auto visualizerPoints =
+            arena.TryNewArray<render::RenderSimplePoint>(visualizerPoints_.Size());
         auto visualizerTriangles =
             arena.TryNewArray<render::RenderSimpleTriangle>(visualizerTriangles_.Size());
         auto visualizerSprites =
             arena.TryNewArray<render::RenderSimpleSprite>(visualizerSprites_.Size());
-        if (!visualizerLines || !visualizerTriangles || !visualizerSprites) {
+        if (!visualizerLines || !visualizerPoints || !visualizerTriangles || !visualizerSprites) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
         platform::MemoryCopy(visualizerLines.Value().Data(), visualizerLines_.Data(),
                              visualizerLines_.Size() * sizeof(render::RenderSimpleLine));
+        platform::MemoryCopy(visualizerPoints.Value().Data(), visualizerPoints_.Data(),
+                             visualizerPoints_.Size() * sizeof(render::RenderSimplePoint));
         platform::MemoryCopy(visualizerTriangles.Value().Data(), visualizerTriangles_.Data(),
                              visualizerTriangles_.Size() * sizeof(render::RenderSimpleTriangle));
         platform::MemoryCopy(visualizerSprites.Value().Data(), visualizerSprites_.Data(),
@@ -911,6 +957,7 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
         set.collection = VisualizerCollection();
         set.group = render::RenderDepthGroup::World;
         set.lines = visualizerLines.Value();
+        set.points = visualizerPoints.Value();
         set.triangles = visualizerTriangles.Value();
         set.sprites = visualizerSprites.Value();
     }

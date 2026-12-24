@@ -1,0 +1,269 @@
+// 지형 spline component 시험이다(Docs/Design/Terrain 8.12.2절, 8.12.8절): 점과 segment의 값 사본,
+// 바뀔 때만 다시 만드는 모양, 그리는 선과 점, 도구가 그릴 때, 없어진 점, 게임 World의 거부.
+#include "TerrainSplineTestSupport.h"
+#include "TerrainWorldTestSupport.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/SceneComponent.generated.h>
+
+namespace rocks::test::terrain_splines_component_tests_file {
+
+using namespace rocks::test::terrain_spline;
+
+namespace {
+
+constexpr double ComponentLineTolerance = 1.0e-2;
+
+// 점 둘과 segment 하나를 가진 component다.
+struct SplineScene {
+    explicit SplineScene(TerrainTestWorld& owner) noexcept : world(*owner.world) {
+        auto spawned = world.SpawnActor<Actor>();
+        if (!spawned) {
+            return;
+        }
+
+        actor = spawned.Value();
+        auto added = world.AddComponent<TerrainSplinesComponent>(actor);
+        if (!added) {
+            return;
+        }
+
+        component = added.Value();
+        TerrainSplinePointValues values;
+        start = AddSplinePoint(world, component, values);
+        values.location = Vec3d(1024.0, 0.0, 0.0);
+        values.width = 500.0f;
+        end = AddSplinePoint(world, component, values);
+        segment = AddSplineSegment(world, component, start, end, 1024.0f, -1024.0f);
+    }
+
+    bool Ready() const noexcept {
+        return !start.IsNull() && !end.IsNull() && !segment.IsNull();
+    }
+
+    template <class Call>
+    auto With(Call&& call) noexcept {
+        return world.With<TerrainSplinesComponent>(component, call);
+    }
+
+    Result<void> Draw(SplineLineSink& sink) noexcept {
+        return With([&](TerrainSplinesComponent& value) noexcept {
+            return value.CollectVisualizerLines(sink);
+        });
+    }
+
+    World& world;
+    ObjectHandle actor;
+    ObjectHandle component;
+    ObjectHandle start;
+    ObjectHandle end;
+    ObjectHandle segment;
+};
+
+bool IsNearLine(const SplineLineSink::Line& line, const Vec3d& start, const Vec3d& end) noexcept {
+    return (line.start - start).Length() <= ComponentLineTolerance &&
+           (line.end - end).Length() <= ComponentLineTolerance;
+}
+
+} // namespace
+
+TEST(Terrain_SplinesComponentCopiesNetwork) {
+    TerrainTestWorld owner;
+    REQUIRE(owner.Ready());
+    SplineScene scene(owner);
+    REQUIRE(scene.Ready());
+    CHECK(TerrainSplinesComponent::Find(scene.world, scene.actor) == scene.component);
+    auto other = scene.world.SpawnActor<Actor>();
+    REQUIRE(other);
+    CHECK(TerrainSplinesComponent::Find(scene.world, other.Value()).IsNull());
+
+    REQUIRE(scene.world.With<TerrainSplineSegment>(scene.segment,
+                                                   [&](TerrainSplineSegment& value) noexcept {
+                                                       value.layerName = owner.Intern("Road");
+                                                       value.raisesTerrain = false;
+                                                   }));
+    TerrainSplineNetwork network;
+    REQUIRE(scene.With([&](TerrainSplinesComponent& value) noexcept {
+        CHECK(value.IsHiddenInGame());
+        return value.CopyNetwork(network);
+    }));
+    REQUIRE(network.points.Size() == 2 && network.segments.Size() == 1);
+    CHECK(network.points[1].location == Vec3d(1024.0, 0.0, 0.0));
+    CHECK(network.points[1].width == 500.0f && network.points[0].width == 1000.0f);
+    const TerrainSplineSegmentValues& segment = network.segments[0];
+    CHECK(segment.startPoint == 0 && segment.endPoint == 1);
+    CHECK(segment.startTangentLength == 1024.0f && segment.endTangentLength == -1024.0f);
+    CHECK(segment.layerName == owner.Intern("Road"));
+    CHECK(!segment.raisesTerrain && segment.lowersTerrain);
+}
+
+TEST(Terrain_SplinePointChecksValues) {
+    TerrainSplinePointValues values;
+    CHECK(TerrainSplinePoint::IsValid(values));
+    values.width = 0.0f;
+    CHECK(!TerrainSplinePoint::IsValid(values));
+    values = {};
+    values.layerWidthRatio = 0.001f;
+    CHECK(!TerrainSplinePoint::IsValid(values));
+    values = {};
+    values.sideFalloff = -1.0f;
+    CHECK(!TerrainSplinePoint::IsValid(values));
+    values = {};
+    values.endFalloff = -1.0f;
+    CHECK(!TerrainSplinePoint::IsValid(values));
+    values = {};
+    values.rightSideLayerFalloffFactor = 1.5f;
+    CHECK(!TerrainSplinePoint::IsValid(values));
+    values = {};
+    values.leftSideFalloffFactor = platform::BitCast<float>(0x7fc00000u);
+    CHECK(!TerrainSplinePoint::IsValid(values));
+
+    // 거부한 값은 하나도 넣지 않는다.
+    TerrainTestWorld owner;
+    REQUIRE(owner.Ready());
+    SplineScene scene(owner);
+    REQUIRE(scene.Ready());
+    values = {};
+    values.location = Vec3d(7.0, 0.0, 0.0);
+    values.width = -1.0f;
+    REQUIRE(
+        scene.world.With<TerrainSplinePoint>(scene.start, [&](TerrainSplinePoint& point) noexcept {
+            CHECK(point.SetValues(values).Error() == ErrorCode::InvalidArgument);
+            CHECK(point.Values() == TerrainSplinePointValues{});
+        }));
+}
+
+TEST(Terrain_SplinesComponentDrawsLines) {
+    TerrainTestWorld owner;
+    REQUIRE(owner.Ready());
+    SplineScene scene(owner);
+    REQUIRE(scene.Ready());
+    REQUIRE(scene.With([](TerrainSplinesComponent& value) noexcept {
+        return value.SetRelativeLocation(Vec3d(0.0, 0.0, 200.0));
+    }));
+
+    // 점마다 점 하나와 좌우를 잇는 선 하나, 나눔 둘마다 가운데, 왼쪽, 오른쪽 선이다.
+    SplineLineSink sink(owner.allocator);
+    REQUIRE(scene.Draw(sink));
+    REQUIRE(sink.points.Size() == 2 && sink.lines.Size() == 2 + 2 * 3);
+    CHECK(sink.points[1].position == Vec3d(1024.0, 0.0, 200.0) && sink.points[1].size == 6.0f);
+    CHECK(sink.points[1].color == Color(0, 192, 48));
+    CHECK(IsNearLine(sink.lines[0], Vec3d(0.0, -1000.0, 200.0), Vec3d(0.0, 1000.0, 200.0)));
+    CHECK(IsNearLine(sink.lines[1], Vec3d(1024.0, -500.0, 200.0), Vec3d(1024.0, 500.0, 200.0)));
+    CHECK(IsNearLine(sink.lines[2], Vec3d(0.0, 0.0, 200.0), Vec3d(512.0, 0.0, 200.0)));
+    CHECK(IsNearLine(sink.lines[3], Vec3d(0.0, -1000.0, 200.0), Vec3d(512.0, -750.0, 200.0)));
+    CHECK(IsNearLine(sink.lines[7], Vec3d(512.0, 750.0, 200.0), Vec3d(1024.0, 500.0, 200.0)));
+    for (const SplineLineSink::Line& line : sink.lines) {
+        CHECK(line.color == Color(0, 192, 48) && line.thickness == 0.0f);
+        CHECK(line.depthBias == 0.0001f);
+    }
+
+    // 상자는 감쇠의 끝까지고 월드 자리다.
+    REQUIRE(scene.With([](TerrainSplinesComponent& value) noexcept {
+        const ComponentBounds bounds = value.Bounds();
+        CHECK((bounds.origin - Vec3d(512.0, 0.0, 200.0)).Length() <= ComponentLineTolerance);
+        CHECK((bounds.boxExtent - Vec3d(512.0, 2000.0, 0.0)).Length() <= ComponentLineTolerance);
+    }));
+
+    // 도구가 그리는 동안에는 그리지 않는다.
+    SplineLineSink hidden(owner.allocator);
+    REQUIRE(scene.With([](TerrainSplinesComponent& value) noexcept {
+        CHECK(!value.IsDrawnByTool());
+        value.SetDrawnByTool(true);
+    }));
+    REQUIRE(scene.Draw(hidden));
+    CHECK(hidden.lines.IsEmpty() && hidden.points.IsEmpty());
+}
+
+TEST(Terrain_SplinesComponentRebuildsChangedShape) {
+    TerrainTestWorld owner;
+    REQUIRE(owner.Ready());
+    SplineScene scene(owner);
+    REQUIRE(scene.Ready());
+    const auto firstSegmentPoint = [&]() noexcept -> const TerrainSplineCurvePoint* {
+        const TerrainSplineCurvePoint* found = nullptr;
+        (void)scene.With([&](TerrainSplinesComponent& value) noexcept {
+            auto shape = value.Shape();
+            found = shape ? shape.Value()->SegmentPoints(0).Data() : nullptr;
+        });
+        return found;
+    };
+    const TerrainSplineCurvePoint* const first = firstSegmentPoint();
+    REQUIRE(first != nullptr);
+    CHECK(first->center == Vec3d(0.0, 0.0, 0.0));
+    CHECK(firstSegmentPoint() == first);
+
+    // 점을 옮기면 다음에 물을 때 새 모양이다.
+    REQUIRE(
+        scene.world.With<TerrainSplinePoint>(scene.start, [](TerrainSplinePoint& point) noexcept {
+            point.location = Vec3d(0.0, 0.0, 50.0);
+        }));
+    const TerrainSplineCurvePoint* const moved = firstSegmentPoint();
+    REQUIRE(moved != nullptr);
+    CHECK(moved->center == Vec3d(0.0, 0.0, 50.0));
+
+    // 비우면 상자는 원점이고 그릴 것이 없다.
+    REQUIRE(scene.With([&](TerrainSplinesComponent& value) noexcept -> Result<void> {
+        ObjectRegistry& objects = scene.world.Objects();
+        if (auto cleared =
+                objects.ClearReferences(scene.world.Access(), scene.component, value.segments);
+            !cleared) {
+            return cleared;
+        }
+
+        return objects.ClearReferences(scene.world.Access(), scene.component, value.points);
+    }));
+    SplineLineSink sink(owner.allocator);
+    REQUIRE(scene.Draw(sink));
+    CHECK(sink.lines.IsEmpty() && sink.points.IsEmpty());
+    REQUIRE(scene.With([](TerrainSplinesComponent& value) noexcept {
+        CHECK(value.Bounds().boxExtent == Vec3d());
+    }));
+}
+
+TEST(Terrain_SplinesComponentWarnsOnceAboutMissingPoints) {
+    TerrainTestLogs logs;
+    TerrainTestWorld owner;
+    REQUIRE(owner.Ready());
+    SplineScene scene(owner);
+    REQUIRE(scene.Ready());
+    // 끝을 비운 segment는 빼고 점 둘은 그린다.
+    REQUIRE(scene.world.With<TerrainSplineSegment>(
+        scene.segment, [&](TerrainSplineSegment& value) noexcept {
+            return scene.world.Objects().SetReference(scene.world.Access(), scene.segment,
+                                                      value.end.point, ObjectHandle{});
+        }));
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        SplineLineSink sink(owner.allocator);
+        REQUIRE(scene.Draw(sink));
+        CHECK(sink.points.Size() == 2 && sink.lines.Size() == 2);
+    }
+
+    CHECK(logs.Warnings() == 1);
+
+    // 유한하지 않은 값도 프레임마다 알리지 않는다.
+    REQUIRE(scene.world.With<TerrainSplinePoint>(scene.end, [](TerrainSplinePoint& point) noexcept {
+        point.width = platform::BitCast<float>(0x7fc00000u);
+    }));
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        SplineLineSink sink(owner.allocator);
+        REQUIRE(scene.Draw(sink));
+        CHECK(sink.points.Size() == 1 && sink.lines.Size() == 1);
+    }
+
+    CHECK(logs.Warnings() == 2);
+}
+
+TEST(Terrain_SplinesComponentStaysOutOfGames) {
+    TerrainTestWorld owner(WorldKind::Game);
+    REQUIRE(owner.Ready());
+    auto actor = owner.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    CHECK(owner.world->AddComponent<TerrainSplinesComponent>(actor.Value()).Error() ==
+          ErrorCode::Unsupported);
+}
+
+} // namespace rocks::test::terrain_splines_component_tests_file

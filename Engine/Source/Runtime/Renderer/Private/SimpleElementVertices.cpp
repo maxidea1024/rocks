@@ -50,6 +50,12 @@ ClipPoint Project(const SimpleClipProjector& projector, const Vec3d& world) noex
     return ClipPoint{clip.x, clip.y, clip.z, clip.w};
 }
 
+// point의 장치 깊이(z / w)에 bias를 더한 clip 좌표다. w를 곱해 두면 선을 따라가는 보간에서도 같은
+// 값이 더해진다.
+ClipPoint Biased(const ClipPoint& point, float bias) noexcept {
+    return ClipPoint{point.x, point.y, point.z + bias * point.w, point.w};
+}
+
 ClipPoint Lerp(const ClipPoint& a, const ClipPoint& b, double t) noexcept {
     return ClipPoint{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
                      a.w + (b.w - a.w) * t};
@@ -187,7 +193,8 @@ uint32 SimpleElementViewVertices::VertexCount() const noexcept {
 bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
     for (const RenderSimpleLine& line : set.lines) {
         if (!IsFiniteVector(line.start) || !IsFiniteVector(line.end) ||
-            !math::IsFinite(line.thickness) || line.thickness < 0.0f) {
+            !math::IsFinite(line.thickness) || line.thickness < 0.0f ||
+            !math::IsFinite(line.depthBias)) {
             return false;
         }
     }
@@ -253,8 +260,8 @@ void BuildVertices(const RenderView& view, Span<const RenderSimpleElementSet> se
                 continue;
             }
 
-            ClipPoint a = Project(projector, line.start);
-            ClipPoint b = Project(projector, line.end);
+            ClipPoint a = Biased(Project(projector, line.start), line.depthBias);
+            ClipPoint b = Biased(Project(projector, line.end), line.depthBias);
             if (line.thickness <= 0.0f) {
                 if (total + SimpleLineVertices > maxVertices ||
                     !batch.lines.TryEnsureCapacity(batch.lines.Size() + SimpleLineVertices)) {

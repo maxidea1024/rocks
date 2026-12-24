@@ -752,6 +752,139 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainSplineConnection::point",
+      "id": "4c020e8b72a44012b860f48b053e48b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineConnection::tangentLength",
+      "id": "118cc838374f4dc1bed8205e5fad9e85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::endFalloff",
+      "id": "dd504b2774c443d7a6301ffb60427bfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::layerWidthRatio",
+      "id": "0bfb6edde0d642e5b3ba0f211cdce69c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::leftSideFalloffFactor",
+      "id": "b5b7f55c5ec048b1bed90d627035cb63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::leftSideLayerFalloffFactor",
+      "id": "7474625d9453403184af644d89c7d417",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::location",
+      "id": "70ebf493ef734e23969706e0aad9840b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::rightSideFalloffFactor",
+      "id": "6c1d838f41414b8ebc19932c9d0c3925",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::rightSideLayerFalloffFactor",
+      "id": "d16b31e924cd4f0fbf7bf8303941d1ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::rotation",
+      "id": "9f386578d1a549e5b8f607bc2d91b1ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::sideFalloff",
+      "id": "1308461d3f4c471ebeb8762552210069",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::width",
+      "id": "94fde311564845fd9d3d0d181cbdc583",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegment::end",
+      "id": "c84dc77f4fc04ebfa6c9b40ebe355320",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegment::layerName",
+      "id": "52d878b17d534fb9aae4d7a12126b74e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegment::lowersTerrain",
+      "id": "c2af3e9c6af64e7aab9bc0aea51aa20d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegment::raisesTerrain",
+      "id": "a3b5a57d8516430895c81e0893a022b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegment::start",
+      "id": "a902065bc6aa49cfa20dd2a58634a5d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinesComponent::points",
+      "id": "ca903fb6586142588833bac6a5046975",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinesComponent::segments",
+      "id": "9e32afd3c5394ee7a12cca45d499fa96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainTargetLayerSettings::layerInfo",
       "id": "d19fb4699e2e420281a34c03eb2c7a93",
       "aliases": [],
@@ -885,6 +1018,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainSplineConnection",
+      "id": "f4db0dee22a9485cbce288ff57d20d28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainSplineLayer",
       "id": "48df6f1a14864904865270ac41e19ecb",
       "aliases": [],
@@ -894,6 +1034,27 @@
       "kind": "type",
       "name": "rocks::TerrainSplineModulationColorMask",
       "id": "30c798d6c2ab45d49f197d8913ac5700",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainSplinePoint",
+      "id": "79d228bf28f54813bcbfb36dde6de827",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainSplineSegment",
+      "id": "f3ec4cf231f54008ba11c047f3790ee5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainSplinesComponent",
+      "id": "2212a2af2458441f8129f80320551246",
       "aliases": [],
       "retired": false
     },

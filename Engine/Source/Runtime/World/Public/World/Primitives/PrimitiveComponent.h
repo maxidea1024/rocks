@@ -36,6 +36,7 @@ struct BodyKinematics;
 struct CollisionShape;
 
 class Actor;
+class RenderVisualizerLines;
 
 // 그리거나 충돌하는 Component의 기반이다(UE UPrimitiveComponent —
 // Docs/Design/EngineRuntime 24.3절). 데이터만 있다: 렌더 proxy(RS1)·충돌(CR16) 연결 전에는 아무것도
@@ -515,6 +516,12 @@ public:
     virtual bool IsNavigationObstacle() const noexcept {
         return false;
     }
+
+    // 화면에 그릴 시각화 선과 점을 out에 담는다(Docs/Design/Renderer 39.5e절 RS13d2d — UE proxy의
+    // GetDynamicMeshElements에서 PDI로 그리는 몫). RenderVisualizerKind::Lines로 렌더 장면에 들어간
+    // 컴포넌트만 보이는 프레임마다 불린다. 기본은 아무것도 담지 않는다. 오류: 할당 실패(그 프레임의
+    // 시각화 전체가 실패한다).
+    virtual Result<void> CollectVisualizerLines(RenderVisualizerLines& out) const noexcept;
 
     // 실효 충돌 profile 이름이다(저장 값이 비면 클래스 기본 — 24.3.4절).
     StringView CollisionProfileName() const noexcept;

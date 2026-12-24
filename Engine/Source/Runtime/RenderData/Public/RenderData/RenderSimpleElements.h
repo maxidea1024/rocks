@@ -50,6 +50,9 @@ struct RenderSimpleLine {
     // 편집 hit proxy id(49.8절 SP-RN2c — UE PDI SetHitProxy)다. 0은 없음(hit proxy pass에 그리지
     // 않는다), 아니면 packet 안에서 호스트가 정한 [1, EditorPickMaxElementProxies] id다.
     uint32 hitProxy = 0;
+    // 장치 깊이(0–1, 가까울수록 크다)에 더하는 값이다(39.5e절 RS13d2d — UE PDI DrawLine의
+    // DepthBias). 면 위에 꼭 붙은 선이 가려지지 않게 한다. 예: 0.0001f.
+    float depthBias = 0.0f;
 };
 
 // 점 하나다(위치 world cm, 색, 크기 — 화면 픽셀 정사각형 한 변, 1 이상).
