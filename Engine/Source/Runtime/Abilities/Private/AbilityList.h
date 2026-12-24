@@ -64,8 +64,9 @@ public:
     Result<AbilityActivation> Activate(uint64 serial) noexcept;
     // asset으로 받은 것 가운데 첫째다.
     Result<AbilityActivation> ActivateDefinition(AssetId asset) noexcept;
-    // tags를 모두 가진 능력을 받은 순서로 시작한다. 반환: 시작한 수. 오류: NotReady, Busy, 할당
-    // 실패. 하나가 오류여도 나머지는 시작한다. 그 오류는 Error로 남긴다.
+    // tags를 모두 가진 능력을 받은 순서로 시작한다. tags가 비었으면 아무것도 고르지 않는다. 반환:
+    // 시작한 수. 오류: NotReady, Busy, 할당 실패. 하나가 오류여도 나머지는 시작한다. 그 오류는
+    // Error로 남긴다.
     Result<uint32> ActivateByTags(const tags::TagIdSet& tags) noexcept;
 
     // 도는 것을 취소한다. 반환: 취소한 수. 오류: NotReady, NotFound, Busy, 할당 실패.
@@ -82,16 +83,15 @@ public:
 
     // --- 막기 ---
 
-    void SetInhibited(bool inhibited) noexcept {
-        inhibited_ = inhibited;
-    }
+    // 오류: 계산 안이면 Busy.
+    Result<void> SetInhibited(bool inhibited) noexcept;
 
     bool IsInhibited() const noexcept {
         return inhibited_;
     }
 
     // 게임이 태그를 막고 푼다. 능력이 막은 것과 따로 센다. 오류: 태그 사전이 없으면 Unsupported,
-    // Overflow, 할당 실패(그대로).
+    // 계산 안이면 Busy, Overflow, 할당 실패(그대로).
     Result<void> Block(const tags::TagIdSet& tags) noexcept;
     // 반환: 막은 적이 없어 풀지 못한 태그의 수다.
     Result<uint32> Unblock(const tags::TagIdSet& tags) noexcept;
@@ -144,6 +144,8 @@ private:
     class Nesting;
 
     Result<void> CheckUse() const noexcept;
+    // 막기를 바꿔도 되는지다. 떠나는 동안에도 된다.
+    Result<void> CheckBlocks() const noexcept;
     SharedPtr<AbilityGrant> FindShared(uint64 serial, bool includeWaiting) const noexcept;
     AbilityHandle HandleOf(const AbilityGrant& grant) const noexcept;
     void Notify(AbilityEvent event, const AbilityGrant& grant) noexcept;
@@ -175,6 +177,8 @@ private:
     // 스스로 시작하는 능력이면 시작시킨다.
     void StartPassive(const SharedPtr<AbilityGrant>& grant) noexcept;
     AbilityFailure CheckState(const AbilityGrant& grant) const noexcept;
+    // 이 시작을 지금 부르는 함수가 끝난 뒤로 미뤄야 하는지다.
+    bool MustWait(const AbilityGrant& grant) const noexcept;
     AbilityFailure CheckTags(const AbilityGrant& grant) const noexcept;
     // CanActivate에 묻는다. 반환: 시작해도 되면 비었고, 아니면 알린 거절이다.
     Result<Optional<AbilityActivation>> Ask(const SharedPtr<AbilityGrant>& grant) noexcept;

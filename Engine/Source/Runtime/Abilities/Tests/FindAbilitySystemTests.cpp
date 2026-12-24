@@ -140,7 +140,7 @@ TEST(AbilitySystem_ActorsFollowRegeneration) {
     const ObjectHandle avatar = scene.Spawn();
     const ObjectHandle fresh = scene.Spawn();
     AbilitySystemComponent& abilities = scene.Abilities(scene.Give(scene.Spawn()));
-    abilities.SetActors(owner, avatar);
+    REQUIRE(abilities.SetActors(owner, avatar));
     const auto remap = [](void* user, ObjectHandle old) noexcept {
         const HandlePair& pair = *static_cast<const HandlePair*>(user);
         return old == pair.from ? pair.to : old;
@@ -162,14 +162,14 @@ TEST(AbilitySystem_Actors) {
     AbilitySystemComponent& abilities = scene.Abilities(component);
     CHECK(abilities.OwnerActor() == owner && abilities.AvatarActor() == owner);
     CHECK(abilities.AbilitySystemHandle() == component);
-    abilities.SetActors({}, avatar);
+    REQUIRE(abilities.SetActors({}, avatar));
     CHECK(abilities.OwnerActor() == owner && abilities.AvatarActor() == avatar);
 
     // 사라진 몸 대신 다른 Actor로 답하지 않는다.
     REQUIRE(scene.world->DestroyActor(avatar));
     CHECK(abilities.AvatarActor().IsNull());
     CHECK(scene.Frame() && abilities.AvatarActor().IsNull());
-    abilities.SetActors({}, {});
+    REQUIRE(abilities.SetActors({}, {}));
     CHECK(abilities.AvatarActor() == owner);
 }
 

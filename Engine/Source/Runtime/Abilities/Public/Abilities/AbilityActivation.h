@@ -11,7 +11,7 @@ enum class AbilityActivationOutcome : uint8 {
     // 시작했다. 시작하는 함수 안에서 이미 끝났을 수도 있다.
     Started,
     // 이 능력의 함수 안에서 스스로를 다시 시작시켰다. 그 함수가 끝난 뒤에 시작을 시도하고, 결과는
-    // 알림으로 온다.
+    // 알림으로 온다. 그 사이에 능력을 빼면 시작하지 않고 Removed만 온다.
     Deferred,
 };
 

@@ -65,7 +65,7 @@ TEST(AbilityEffectApply_OneSpecServesManyTargets) {
 TEST(AbilityEffectApply_ChangeNamesTheEffectThatCausedIt) {
     ActiveScene scene;
     const ObjectHandle owner = scene.world.Spawn();
-    scene.Source().SetActors(owner, {});
+    REQUIRE(scene.Source().SetActors(owner, {}));
     (void)scene.Change(scene.effect, "health", AttributeOp::Add, -10.0f);
     Optional<AttributeCause> cause;
     uint32 changes = 0;

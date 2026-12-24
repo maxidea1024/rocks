@@ -1,7 +1,16 @@
+#include "../Private/AbilityList.h"
 #include "../Private/AbilityWorldState.h"
 #include "AbilityListTestSupport.h"
 
 #include <Abilities/AbilityFailure.h>
+#include <Abilities/EffectGrantedTags.generated.h>
+#include <Abilities/EffectGrantedTags.h>
+#include <Abilities/EffectModifier.generated.h>
+#include <Abilities/EffectModifier.h>
+#include <Abilities/EffectTagConditions.generated.h>
+#include <Abilities/EffectTagConditions.h>
+#include <Abilities/TagCountChange.h>
+#include <Abilities/TagWatchKind.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 
@@ -82,7 +91,7 @@ TEST(AbilityActivation_RefusesInOrder) {
     const AbilityHandle ability = scene.Give(definition);
     scene.journal.Clear();
     const ObjectHandle body = scene.world.Spawn();
-    abilities.SetActors({}, body);
+    REQUIRE(abilities.SetActors({}, body));
     REQUIRE(abilities.SetActivationInhibited(true));
     scene.AddOwned("State.Stunned");
     REQUIRE(abilities.BlockAbilities(scene.Tags({"Ability"})));
@@ -90,7 +99,7 @@ TEST(AbilityActivation_RefusesInOrder) {
     REQUIRE(scene.world.world->DestroyActor(body));
     REQUIRE(scene.world.world->Settle());
     CHECK(scene.Refused(ability, AbilityFailure::NoAvatar));
-    abilities.SetActors({}, {});
+    REQUIRE(abilities.SetActors({}, {}));
     CHECK(abilities.IsActivationInhibited());
     CHECK(scene.Refused(ability, AbilityFailure::Inhibited));
     REQUIRE(abilities.SetActivationInhibited(false));
@@ -159,6 +168,9 @@ TEST(AbilityActivation_AskingChangesNothing) {
     const AbilityHandle ability = scene.Give(scene.Definition());
     const AbilityHandle running = scene.Give(scene.Definition());
     REQUIRE(scene.Started(running));
+    const tags::TagIdSet tags = scene.Tags({"Team"});
+    const ObjectHandle body = scene.world.Spawn();
+    const ObjectHandle before = abilities.AvatarActor();
     uint32 asked = 0;
     auto whileAsked = decltype(scene.probe.whileAsked)::TryCreate(
         scene.world.system, [&](const TestAbility&) noexcept {
@@ -171,10 +183,16 @@ TEST(AbilityActivation_AskingChangesNothing) {
             CHECK(scene.Object(running).End().Error() == ErrorCode::Busy);
             CHECK(scene.Object(running).SetCancelable(false).Error() == ErrorCode::Busy);
             CHECK(scene.Object(running).SetBlocking(false).Error() == ErrorCode::Busy);
+            CHECK(abilities.BlockAbilities(tags).Error() == ErrorCode::Busy);
+            CHECK(abilities.UnblockAbilities(tags).Error() == ErrorCode::Busy);
+            CHECK(abilities.SetActivationInhibited(true).Error() == ErrorCode::Busy);
+            CHECK(abilities.SetActors({}, body).Error() == ErrorCode::Busy);
         });
     REQUIRE(whileAsked);
     scene.probe.whileAsked = Move(whileAsked.Value());
     CHECK(scene.Started(ability) && asked == 1 && abilities.IsAbilityActive(running));
+    CHECK(!abilities.AreAbilitiesBlocked(tags) && !abilities.IsActivationInhibited());
+    CHECK(abilities.AvatarActor() == before);
 }
 
 TEST(AbilityActivation_OwnedTagsLastUntilTheEnd) {
@@ -198,6 +216,71 @@ TEST(AbilityActivation_OwnedTagsLastUntilTheEnd) {
     CHECK(scene.Started(ability) && atActivated == 1 && atActivate == 1);
     REQUIRE(scene.Object(ability).End());
     CHECK(atEnd == 1 && atEnded == 0 && abilities.TagCount(rooted) == 0);
+}
+
+// 알림을 받는 쪽은 능력의 태그에 맞춰진 수치를 읽는다.
+TEST(AbilityActivation_WatchersReadSettledAttributes) {
+    AbilityListScene scene;
+    const ability_test::VitalKeys keys;
+    const ObjectHandle effect = scene.assets.Effect();
+    scene.assets.Edit(effect).durationPolicy = EffectDurationPolicy::Infinite;
+    const ObjectHandle magnitude = scene.assets.Leveled(effect, 50.0f);
+    const ObjectHandle change =
+        scene.assets.Modifier(effect, "maxHealth", AttributeOp::Add, magnitude);
+    scene.assets.AddTag(scene.assets.Get<EffectModifier>(change).targetTags.required,
+                        "State.Rooted");
+    AbilitySystemComponent& abilities = scene.Abilities();
+    const auto spec =
+        abilities.MakeEffectSpec(scene.assets.Built(effect), AbilityTemplateSet::Root, 1.0f);
+    REQUIRE(spec);
+    REQUIRE(abilities.ApplyEffect(spec.Value()));
+    const ObjectHandle definition = scene.Definition();
+    scene.assets.AddTag(scene.Edit(definition).ownedTags, "State.Rooted");
+    const AbilityHandle ability = scene.Give(definition);
+    float seen = 0.0f;
+    const AbilityWatchHandle watch = scene.Watch([&](const AbilityEvent&) noexcept {
+        seen = scene.world.Current(scene.component, keys.maxHealth);
+    });
+    CHECK(scene.Started(ability) && seen == 150.0f);
+    REQUIRE(scene.Object(ability).End());
+    CHECK(seen == 100.0f);
+}
+
+// 태그를 듣는 쪽이 능력을 시작하고 끝낸다. 능력의 태그가 효과를 억제한다.
+TEST(AbilityActivation_MixesWithTagsAndEffects) {
+    AbilityListScene scene;
+    AbilityLogs logs;
+    AbilitySystemComponent& abilities = scene.Abilities();
+    const ObjectHandle effect = scene.assets.Effect();
+    scene.assets.Edit(effect).durationPolicy = EffectDurationPolicy::Infinite;
+    scene.assets.AddTag(scene.assets.AddRule<EffectGrantedTags>(effect).tags, "Team");
+    scene.assets.AddTag(scene.assets.AddRule<EffectTagConditions>(effect).ongoing.ignored,
+                        "State.Rooted");
+    const auto spec =
+        abilities.MakeEffectSpec(scene.assets.Built(effect), AbilityTemplateSet::Root, 1.0f);
+    REQUIRE(spec);
+    REQUIRE(abilities.ApplyEffect(spec.Value()));
+    const tags::TagId team = scene.world.Tag("Team");
+    const ObjectHandle definition = scene.Definition();
+    scene.assets.AddTag(scene.Edit(definition).ownedTags, "State.Rooted");
+    const AbilityHandle ability = scene.Give(definition);
+    scene.journal.Clear();
+    auto follow = AbilitySystemComponent::TagWatcher::TryCreate(
+        scene.world.system, [&](const TagCountChange& change) noexcept {
+            if (change.now != 0) {
+                CHECK(scene.Started(ability) && abilities.TagCount(team) == 1);
+            } else {
+                CHECK(abilities.CancelAbility(ability).Value() == 1);
+            }
+        });
+    REQUIRE(follow);
+    const auto watch = abilities.WatchTag(scene.world.Tag("State.Stunned"), TagWatchKind::Presence,
+                                          Move(follow.Value()));
+    REQUIRE(watch);
+    scene.AddOwned("State.Stunned");
+    CHECK(scene.journal.Took("can1 Activated1 activate1") && abilities.TagCount(team) == 0);
+    REQUIRE(abilities.RemoveLooseTag(scene.world.Tag("State.Stunned")));
+    CHECK(scene.journal.Took("end1! Ended1!") && abilities.TagCount(team) == 1 && logs.Took(0));
 }
 
 // 능력이 막은 태그는 막은 수만큼 풀려야 풀린다.
@@ -396,6 +479,27 @@ TEST(AbilityActivation_RestartingItselfWaits) {
     CHECK(scene.journal.Took("end1 Ended1 removed1 Removed1"));
 }
 
+// 밖에서 다시 시작시켜 끝나는 가운데 스스로를 다시 시작시키면 밖에서 시킨 시작 하나로 된다.
+TEST(AbilityActivation_RestartingWhileRetriggeredStartsOnce) {
+    AbilityListScene scene;
+    AbilityLogs logs;
+    const ObjectHandle definition = scene.Definition();
+    scene.Edit(definition).retrigger = true;
+    const AbilityHandle ability = scene.Give(definition);
+    REQUIRE(scene.Started(ability));
+    scene.journal.Clear();
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::End && scene.Abilities().HasAbility(ability)) {
+            CHECK(scene.Start(ability).outcome == AbilityActivationOutcome::Deferred);
+        }
+    });
+    CHECK(scene.Started(ability));
+    CHECK(scene.journal.Took("can1 end1 Ended1 Activated1 activate1") && logs.Took(0));
+    // 다음에 끝날 때는 다시 미룬다.
+    REQUIRE(scene.Object(ability).End());
+    CHECK(scene.journal.Took("end1 Ended1 can1 Activated1 activate1") && logs.Took(0));
+}
+
 // 다른 능력은 미루지 않고 시작한다.
 TEST(AbilityActivation_AbilitiesStartEachOther) {
     AbilityListScene scene;
@@ -425,7 +529,9 @@ TEST(AbilityActivation_StopsWhenTooDeep) {
     scene.OnCall([&](TestAbilityCall call, TestAbility& ability) noexcept {
         const usize next = static_cast<usize>(ability.GrantHandle().serial);
         if (call == TestAbilityCall::Activate && next < Count) {
-            last = scene.Start(chain[next]);
+            // 바깥의 시작은 성공으로 돌아온다.
+            const AbilityActivation activated = scene.Start(chain[next]);
+            last = activated.IsStarted() ? last : activated;
         }
     });
     CHECK(scene.Started(chain[0]));
@@ -434,6 +540,36 @@ TEST(AbilityActivation_StopsWhenTooDeep) {
     CHECK(logs.Took(1, 0, "start each other too deep"));
     CHECK(scene.Abilities().IsAbilityActive(chain[Count - 2]));
     CHECK(!scene.Abilities().IsAbilityActive(chain[Count - 1]));
+}
+
+// 실패를 듣고 또 시작시키는 감시자도 같은 한도에서 끊긴다. 끊는 거절은 알리지 않는다.
+TEST(AbilityActivation_RetryingOnFailureStops) {
+    AbilityListScene scene;
+    AbilityLogs logs;
+    const AbilityHandle ability = scene.Give(scene.Definition());
+    AbilitySystemComponent& abilities = scene.Abilities();
+    scene.recording.Reset();
+    scene.probe.onCall.Reset();
+    uint32 failures = 0;
+    uint32 tooDeep = 0;
+    const AbilityWatchHandle watch = scene.Watch([&](const AbilityEvent& event) noexcept {
+        if (event.kind == AbilityEventKind::Failed) {
+            ++failures;
+            const auto again = abilities.TryActivate(ability);
+            tooDeep += again && again.Value().failure == AbilityFailure::Rejected ? 1u : 0u;
+        }
+    });
+    REQUIRE(abilities.SetActivationInhibited(true));
+    CHECK(scene.Refused(ability, AbilityFailure::Inhibited) && tooDeep == 1);
+    CHECK(failures == detail::AbilityWorldState::MaxDepth);
+    CHECK(logs.Took(1, 0, "start each other too deep"));
+    // 능력이 스스로 거절하면 다시 시작하기는 미뤄지고, 미룬 일의 한도에서 끊긴다.
+    REQUIRE(abilities.SetActivationInhibited(false));
+    scene.probe.allows = false;
+    failures = 0;
+    CHECK(scene.Refused(ability, AbilityFailure::Rejected) && tooDeep == 1);
+    CHECK(failures == detail::AbilityList::MaxChanges + 1);
+    CHECK(logs.Took(1, 0, "without end"));
 }
 
 // 취소당한 능력이 시작하던 능력을 끝내면 OnActivate를 부르지 않는다.
@@ -576,17 +712,20 @@ TEST(AbilityActivation_ByTagsSkipsWhatIsGone) {
     AbilityListScene scene;
     AbilityLogs logs;
     AbilitySystemComponent& abilities = scene.Abilities();
-    const auto left = scene.Built(scene.Definition());
-    (void)scene.Give(scene.Definition());
-    (void)scene.Give(scene.Definition());
+    const ObjectHandle dash = scene.Definition();
+    scene.assets.AddTag(scene.Edit(dash).abilityTags, "Ability.Dash");
+    (void)scene.Give(dash);
+    (void)scene.Give(dash);
     scene.journal.Clear();
+    // 빈 태그 집합은 아무것도 고르지 않는다.
+    const auto none = abilities.TryActivateByTags(scene.Tags({}));
+    CHECK(none && none.Value() == 0 && scene.journal.Took(""));
     scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
         if (call == TestAbilityCall::Activate) {
             scene.LeaveNow();
         }
     });
-    // 빈 태그 집합은 모든 능력에 맞는다.
-    const auto started = abilities.TryActivateByTags(scene.Tags({}));
+    const auto started = abilities.TryActivateByTags(scene.Tags({"Ability.Dash"}));
     CHECK(started && started.Value() == 1 && logs.Took(0));
     CHECK(scene.journal.Took("can1 Activated1 activate1 end1! Ended1! removed1 Removed1 removed2 "
                              "Removed2"));

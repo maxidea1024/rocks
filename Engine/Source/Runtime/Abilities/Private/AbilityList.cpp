@@ -325,6 +325,7 @@ void AbilityList::Prepare(const SharedPtr<AbilityGrant>& grant) noexcept {
     }
 
     if (!grant->gone) {
+        grant->granted = true;
         Notify({.kind = AbilityEventKind::Granted}, *grant);
         StartPassive(grant);
     }
@@ -453,6 +454,10 @@ void AbilityList::OnAvatarSet() noexcept {
         const Using use(instance);
         (void)Call(*instance, [](Ability& ability) noexcept { ability.OnAvatarSet(); });
     };
+    if (closed_) {
+        return;
+    }
+
     const Lock lock(*this);
     for (usize index = 0; index < grants_.Size(); ++index) {
         const SharedPtr<AbilityGrant> grant = grants_[index];

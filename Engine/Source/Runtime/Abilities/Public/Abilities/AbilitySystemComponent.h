@@ -93,11 +93,11 @@ public:
     // 능력을 가진 Actor와 능력이 움직이는 몸 Actor를 정한다(UE InitAbilityActorInfo). 부르지
     // 않으면 둘 다 이 컴포넌트의 Actor다. null이면 그 자리는 이 컴포넌트의 Actor다. 몸 Actor가
     // 바뀌면 받은 능력의 OnAvatarSet을 부르고, 스스로 시작하는 능력의 시작을 시도한다. 도는 능력은
-    // 그대로 둔다.
+    // 그대로 둔다. 오류: 계산이나 Ability::CanActivate 안이면 Busy(그대로).
     //
     // 사용 예(PlayerState가 가진 능력을 새 Pawn에 잇는다):
-    //   abilities.SetActors(playerState, pawn);
-    void SetActors(ObjectHandle owner, ObjectHandle avatar) noexcept;
+    //   (void)abilities.SetActors(playerState, pawn);
+    Result<void> SetActors(ObjectHandle owner, ObjectHandle avatar) noexcept;
 
     // 능력을 가진 Actor다. 사라졌으면 null이다.
     ObjectHandle OwnerActor() const noexcept;
@@ -442,9 +442,9 @@ public:
     Result<AbilityActivation>
     TryActivateDefinition(const SoftObjectRef<AbilityDefinition>& definition) noexcept;
 
-    // tags를 모두 가진 능력을 받은 순서로 시작시킨다. 반환: 시작한 수다. 오류: NotReady, Busy,
-    // World와 다른 태그 사전이면 InvalidArgument, 할당 실패. 하나가 오류여도 나머지는 시작시키고
-    // Error를 남긴다.
+    // tags를 모두 가진 능력을 받은 순서로 시작시킨다. tags가 비었으면 아무것도 시작시키지 않는다.
+    // 반환: 시작한 수다. 오류: NotReady, Busy, World와 다른 태그 사전이면 InvalidArgument, 할당
+    // 실패. 하나가 오류여도 나머지는 시작시키고 Error를 남긴다.
     Result<uint32> TryActivateByTags(const tags::TagIdSet& tags) noexcept;
 
     // 능력을 취소한다(UE CancelAbilityHandle). 능력이 SetCancelable(false)를 불렀으면 그대로다.
@@ -464,7 +464,8 @@ public:
 
     // 태그를 가진 능력이 시작하지 못하게 한다(UE BlockAbilitiesWithTags). 하위 태그도 막힌다. 막은
     // 수를 세므로 막은 만큼 풀어야 한다. 도는 능력은 그대로다. 오류: NotReady, World와 다른 태그
-    // 사전이면 InvalidArgument, 태그 사전이 없으면 Unsupported, Overflow, 할당 실패(그대로).
+    // 사전이면 InvalidArgument, 태그 사전이 없으면 Unsupported, 계산이나 CanActivate 안이면 Busy,
+    // Overflow, 할당 실패(그대로).
     Result<void> BlockAbilities(const tags::TagIdSet& tags) noexcept;
 
     // BlockAbilities로 막은 것을 푼다. 막은 적이 없는 태그가 있으면 Warning을 남긴다. 능력이 막은
@@ -475,7 +476,7 @@ public:
     bool AreAbilitiesBlocked(const tags::TagIdSet& tags) const noexcept;
 
     // 모든 능력의 새 시작을 막거나 푼다(UE SetUserAbilityActivationInhibited). 컷신이나 메뉴에서
-    // 쓴다. 도는 능력은 그대로다. 등록되기 전이면 NotReady다.
+    // 쓴다. 도는 능력은 그대로다. 오류: 등록되기 전이면 NotReady, 계산이나 CanActivate 안이면 Busy.
     Result<void> SetActivationInhibited(bool inhibited) noexcept;
     bool IsActivationInhibited() const noexcept;
 

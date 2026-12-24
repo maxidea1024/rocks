@@ -83,6 +83,11 @@ Result<uint32> AbilityList::ActivateByTags(const tags::TagIdSet& tags) noexcept 
         return Activated::Failure(usable.Error());
     }
 
+    // 빈 집합은 모든 능력에 맞는다. 데이터에서 태그가 빠졌다고 모두 시작하지 않는다.
+    if (tags.IsEmpty()) {
+        return Activated::Success(0);
+    }
+
     // 하나가 시작하며 바뀐 것과 상관없이 지금 맞는 것만 시작한다.
     Array<SharedPtr<AbilityGrant>> matching(*allocator_);
     for (const SharedPtr<AbilityGrant>& grant : grants_) {
@@ -119,7 +124,9 @@ void AbilityList::StartAndReport(const SharedPtr<AbilityGrant>& grant) noexcept 
 }
 
 void AbilityList::StartPassive(const SharedPtr<AbilityGrant>& grant) noexcept {
-    if (begun_ && !grant->removeWhenEnded && grant->Definition().passive && !grant->IsActive()) {
+    // 떠나는 동안에는 시작하지 않는다. 스스로 시작시킨 것이 기다리면 그것으로 된다.
+    const bool canStart = begun_ && CheckUse() && !grant->removeWhenEnded && !grant->startWaiting;
+    if (canStart && grant->Definition().passive && !grant->IsActive()) {
         StartAndReport(grant);
     }
 }
@@ -150,9 +157,16 @@ AbilityFailure AbilityList::CheckState(const AbilityGrant& grant) const noexcept
         return AbilityFailure::Inhibited;
     }
 
-    const bool isRunning = grant.primary->IsActive();
-    return isRunning && !grant.Definition().retrigger ? AbilityFailure::AlreadyActive
-                                                      : AbilityFailure::None;
+    // 한 번 돌고 빠질 능력은 도는 동안 또 시작하지 않는다.
+    const bool blocksItself = grant.removeAfterActivation
+                                  ? grant.IsActive()
+                                  : grant.primary->IsActive() && !grant.Definition().retrigger;
+    return blocksItself ? AbilityFailure::AlreadyActive : AbilityFailure::None;
+}
+
+bool AbilityList::MustWait(const AbilityGrant& grant) const noexcept {
+    return grant.Definition().instancing == AbilityInstancing::PerActor ? grant.primary->calls != 0
+                                                                        : !grant.granted;
 }
 
 AbilityFailure AbilityList::CheckTags(const AbilityGrant& grant) const noexcept {
@@ -207,16 +221,17 @@ Result<AbilityActivation> AbilityList::Start(const SharedPtr<AbilityGrant>& gran
     using Activated = Result<AbilityActivation>;
     const Nesting nesting(*world_);
     if (nesting.IsTooDeep()) {
+        // 알리지 않는다. 실패를 듣고 또 시작시키는 감시자가 고리라면 알림이 고리를 잇는다.
         ReportGrant(*grant, "abilities and effects start each other too deep");
-        return Activated::Success(Refuse(*grant, AbilityFailure::Rejected));
+        return Activated::Success(
+            {.outcome = AbilityActivationOutcome::Refused, .failure = AbilityFailure::Rejected});
     }
 
     if (const AbilityFailure failure = CheckState(*grant); failure != AbilityFailure::None) {
         return Activated::Success(Refuse(*grant, failure));
     }
 
-    const bool isPerActor = grant->Definition().instancing == AbilityInstancing::PerActor;
-    if (isPerActor && grant->primary->calls != 0) {
+    if (MustWait(*grant)) {
         if (!grant->startWaiting) {
             Change change;
             change.kind = Change::Kind::Start;
@@ -259,8 +274,12 @@ Result<SharedPtr<AbilityInstance>>
 AbilityList::InstanceToRun(const SharedPtr<AbilityGrant>& grant) noexcept {
     using Found = Result<SharedPtr<AbilityInstance>>;
     if (grant->Definition().instancing == AbilityInstancing::PerActor) {
-        // retrigger다. 앞의 시작을 끝낸다.
+        // retrigger다. 앞의 시작을 끝낸다. 끝나면서 스스로를 다시 시작시키면 지금 하려는 시작으로
+        // 된다.
+        const bool wasWaiting = grant->startWaiting;
+        grant->startWaiting = true;
         EndNow(grant->primary, false);
+        grant->startWaiting = wasWaiting;
         return grant->gone ? Found::Failure(ErrorCode::NotFound)
                            : Found::Success(SharedPtr<AbilityInstance>(grant->primary));
     }
@@ -352,9 +371,16 @@ void AbilityList::FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept
         return;
     }
 
-    // 알림을 받는 쪽이 컴포넌트를 World에서 뺄 수 있으므로 정리를 모두 마친 뒤에 알린다.
-    instance->phase = Phase::Idle;
     ReleaseHolds(*instance);
+    // Ended를 받는 쪽은 태그가 풀린 뒤의 수치와 효과를 본다.
+    owner_.Flush();
+    // 태그를 듣는 쪽이 능력을 빼거나 컴포넌트를 World에서 빼면 그쪽이 나머지를 했다.
+    if (instance->phase != Phase::Ending) {
+        return;
+    }
+
+    // Ended를 받는 쪽도 컴포넌트를 뺄 수 있으므로 정리를 모두 마친 뒤에 알린다.
+    instance->phase = Phase::Idle;
     const SharedPtr<AbilityGrant> grant = instance->grant->SharedFromThis();
     if (instance.Get() != grant->primary.Get()) {
         for (usize index = 0; index < grant->executions.Size(); ++index) {
@@ -380,8 +406,6 @@ void AbilityList::FinishEnd(const SharedPtr<AbilityInstance>& instance) noexcept
     if (announced) {
         Notify({.kind = AbilityEventKind::Ended, .cancelled = instance->cancelled}, *grant);
     }
-
-    owner_.Flush();
 }
 
 Result<void> AbilityList::End(AbilityInstance& instance, bool cancelled) noexcept {
@@ -523,13 +547,31 @@ uint32 AbilityList::CancelAll(const Array<Running>& running) noexcept {
 
 // --- 막기 ---
 
+Result<void> AbilityList::SetInhibited(bool inhibited) noexcept {
+    if (AttributeSolver::IsSolving()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    inhibited_ = inhibited;
+    return Result<void>::Success();
+}
+
+Result<void> AbilityList::CheckBlocks() const noexcept {
+    if (!blocks_.HasValue()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return AttributeSolver::IsSolving() ? Result<void>::Failure(ErrorCode::Busy)
+                                        : Result<void>::Success();
+}
+
 bool AbilityList::IsBlocked(const tags::TagIdSet& tags) const noexcept {
     return blocks_.HasValue() && tags.HasAny(blocks_.Value().Owned());
 }
 
 Result<void> AbilityList::Block(const tags::TagIdSet& tags) noexcept {
-    if (!blocks_.HasValue()) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    if (auto usable = CheckBlocks(); !usable) {
+        return usable;
     }
 
     auto added = AddAllTags(blocks_.Value(), tags, TagGrant::Loose);
@@ -538,8 +580,8 @@ Result<void> AbilityList::Block(const tags::TagIdSet& tags) noexcept {
 }
 
 Result<uint32> AbilityList::Unblock(const tags::TagIdSet& tags) noexcept {
-    if (!blocks_.HasValue()) {
-        return Result<uint32>::Failure(ErrorCode::Unsupported);
+    if (auto usable = CheckBlocks(); !usable) {
+        return Result<uint32>::Failure(usable.Error());
     }
 
     const uint32 missing = RemoveAllTags(blocks_.Value(), tags, TagGrant::Loose);

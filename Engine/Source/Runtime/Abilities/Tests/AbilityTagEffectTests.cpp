@@ -338,11 +338,10 @@ TEST(AbilityTagEffect_CountsStacksWhoseMagnitudeFails) {
     (void)scene.assets.Modifier(potion, "maxHealth", AttributeOp::Add,
                                 ability_test::Calculated(scene.assets, potion, &probe));
     bool fails = false;
-    ability_test::Calculate(
-        probe, [&](const EffectCalculationContext&, EffectCaptureIndex) noexcept {
-            return fails ? Result<float>::Failure(ErrorCode::NotReady)
-                         : Result<float>::Success(1.0f);
-        });
+    ability_test::Calculate(probe, [&](const EffectCalculationContext&,
+                                       EffectCaptureIndex) noexcept {
+        return fails ? Result<float>::Failure(ErrorCode::NotReady) : Result<float>::Success(1.0f);
+    });
     const SharedPtr<const AbilityTemplateSet> built = scene.assets.Built(potion);
     const AbilityEffectHandle drunk = scene.Apply(built);
     CHECK(scene.Apply(built) == drunk && scene.Apply(built) == drunk && scene.Level(2) == 3.0f);

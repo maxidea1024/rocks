@@ -12,7 +12,7 @@ struct AbilityGrantOptions {
     ObjectHandle sourceObject{};
     // 이번에 준 능력에만 더하는 태그다. 정의의 abilityTags와 함께 본다. 부르는 동안만 읽는다.
     Span<const tags::TagId> dynamicTags{};
-    // 한 번 돌고 끝나면 뺀다.
+    // 한 번 돌고 끝나면 뺀다. 도는 동안에는 정의의 retrigger와 상관없이 또 시작하지 않는다.
     bool removeAfterActivation = false;
 };
 

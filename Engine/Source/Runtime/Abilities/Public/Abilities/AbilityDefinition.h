@@ -57,7 +57,8 @@ public:
     // 소유자의 태그가 맞아야 시작한다.
     ROCKS_PROPERTY(Edit, Category = "Activation") tags::TagRequirements activation;
     // 돌고 있을 때 다시 시작하면 끝내고 새로 시작한다. 꺼져 있으면 시작하지 않는다. PerActor에만
-    // 쓴다.
+    // 쓴다. 조건은 앞의 것이 도는 채로 본다. 자신의 태그를 blockAbilities로 막는 능력은
+    // Ability::SetBlocking(false)를 부른 뒤에만 다시 시작한다.
     ROCKS_PROPERTY(Edit, Category = "Activation") bool retrigger = false;
     // 받자마자 스스로 시작한다. 끝나도 저절로 다시 시작하지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Activation") bool passive = false;

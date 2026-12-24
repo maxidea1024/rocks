@@ -29,7 +29,7 @@ TEST(AbilityEffectSpec_ContextNamesTheActors) {
     SpecScene scene;
     const ObjectHandle owner = scene.world.Spawn();
     const ObjectHandle avatar = scene.world.Spawn();
-    scene.Source().SetActors(owner, avatar);
+    REQUIRE(scene.Source().SetActors(owner, avatar));
     const AbilityEffectSpec spec = scene.Spec();
     CHECK(spec.Context().instigator == owner);
     CHECK(spec.Context().causer == avatar);

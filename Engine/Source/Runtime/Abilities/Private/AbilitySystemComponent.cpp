@@ -1,6 +1,7 @@
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
 #include "AbilityWorldState.h"
+#include "AttributeSolver.h"
 #include "EffectSpecAccess.h"
 #include "EffectSpecState.h"
 
@@ -140,7 +141,11 @@ uint32 AbilitySystemComponent::RemapRegenerationHandles(ActorRegenerationRemap r
 
 // --- Actor ---
 
-void AbilitySystemComponent::SetActors(ObjectHandle owner, ObjectHandle avatar) noexcept {
+Result<void> AbilitySystemComponent::SetActors(ObjectHandle owner, ObjectHandle avatar) noexcept {
+    if (detail::AttributeSolver::IsSolving()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     const ObjectHandle before = AvatarActor();
     ownerActor_ = owner;
     avatarActor_ = avatar;
@@ -148,6 +153,8 @@ void AbilitySystemComponent::SetActors(ObjectHandle owner, ObjectHandle avatar) 
         const SharedPtr<detail::AbilitySystemState> state = state_;
         state->Abilities().OnAvatarSet();
     }
+
+    return Result<void>::Success();
 }
 
 ObjectHandle AbilitySystemComponent::LiveActor(ObjectHandle actor) const noexcept {
@@ -825,8 +832,7 @@ Result<void> AbilitySystemComponent::SetActivationInhibited(bool inhibited) noex
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    state_->Abilities().SetInhibited(inhibited);
-    return Result<void>::Success();
+    return state_->Abilities().SetInhibited(inhibited);
 }
 
 bool AbilitySystemComponent::IsActivationInhibited() const noexcept {

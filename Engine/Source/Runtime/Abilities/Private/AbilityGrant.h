@@ -62,9 +62,11 @@ struct AbilityGrant : EnableSharedFromThis<AbilityGrant> {
 
     // OnGranted를 불렀다. 그 뒤에만 OnRemoved를 부른다.
     bool prepared = false;
+    // Granted를 알렸다. 그 전에 스스로를 시작시키면 미룬다.
+    bool granted = false;
     // 끝나면 뺀다. 새로 시작하지 않는다.
     bool removeWhenEnded = false;
-    // 스스로 다시 시작시킨 것이 기다린다.
+    // 스스로 다시 시작시킨 것이 기다린다. 그동안 또 시작시켜도 한 번이다.
     bool startWaiting = false;
     // 목록에서 빠졌다.
     bool gone = false;

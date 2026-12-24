@@ -113,15 +113,16 @@ TEST(AbilityDefinition_ChecksTheParameters) {
     (void)scene.AddParameter(definition, "power", PropertyBagPropertyType::Int32);
     (void)scene.AddParameter(definition, "label", PropertyBagPropertyType::Name);
     CHECK(HasIssues(scene, definition, {}));
-    // 이름은 대소문자를 가린다. 객체를 가리키는 값은 필드가 있어도 받지 않는다.
+    // 묶음은 이름의 대소문자를 가리지 않아 첫 값의 이름이 바뀌고, 필드의 이름은 가린다. 객체를
+    // 가리키는 값은 필드가 있어도 받지 않는다.
     (void)scene.AddParameter(definition, "Power", PropertyBagPropertyType::Int32);
     (void)scene.AddParameter(definition, "endsAtOnce", PropertyBagPropertyType::String);
     (void)scene.AddParameter(definition, "target", PropertyBagPropertyType::Object,
                              TypeIdOf<TestAbility>());
     CHECK(HasIssues(scene, definition,
-                    {{Kind::UnknownParameter, Part::Parameters, 2},
-                     {Kind::ParameterType, Part::Parameters, 3},
-                     {Kind::ParameterObject, Part::Parameters, 4}}));
+                    {{Kind::UnknownParameter, Part::Parameters, 0},
+                     {Kind::ParameterType, Part::Parameters, 2},
+                     {Kind::ParameterObject, Part::Parameters, 3}}));
 }
 
 TEST(AbilityDefinition_ChecksTheTags) {

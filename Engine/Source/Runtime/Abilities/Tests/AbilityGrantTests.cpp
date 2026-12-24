@@ -178,6 +178,92 @@ TEST(AbilityGrant_CanLastForOneActivation) {
     CHECK(scene.journal.Took("can1 Activated1 activate1 end1 Ended1 removed1 Removed1"));
 }
 
+// 한 번만 도는 능력은 다시 시작하는 방식이어도 도는 동안 또 시작하지 않는다.
+TEST(AbilityGrant_OneActivationIsNotRestarted) {
+    for (const AbilityInstancing instancing :
+         {AbilityInstancing::PerActor, AbilityInstancing::PerExecution}) {
+        AbilityListScene scene;
+        const ObjectHandle definition = scene.Definition();
+        scene.Edit(definition).instancing = instancing;
+        scene.Edit(definition).retrigger = instancing == AbilityInstancing::PerActor;
+        const AbilityHandle once = scene.Give(definition, 1.0f, {.removeAfterActivation = true});
+        REQUIRE(scene.Started(once));
+        CHECK(scene.Refused(once, AbilityFailure::AlreadyActive));
+        scene.journal.Clear();
+        REQUIRE(scene.Abilities().CancelAbility(once));
+        CHECK(scene.journal.Took("end1! Ended1! removed1 Removed1"));
+    }
+}
+
+// 받는 가운데 스스로를 시작시키면 Granted를 알린 뒤에 한 번 시작한다.
+TEST(AbilityGrant_StartingItselfWhileGrantedWaits) {
+    for (const bool passive : {false, true}) {
+        for (const AbilityInstancing instancing :
+             {AbilityInstancing::PerActor, AbilityInstancing::PerExecution}) {
+            AbilityListScene scene;
+            const ObjectHandle definition = scene.Definition();
+            scene.Edit(definition).instancing = instancing;
+            scene.Edit(definition).passive = passive;
+            scene.OnCall([&](TestAbilityCall call, TestAbility& ability) noexcept {
+                if (call == TestAbilityCall::Granted) {
+                    CHECK(scene.Start(ability.GrantHandle()).outcome ==
+                          AbilityActivationOutcome::Deferred);
+                }
+            });
+            (void)scene.Give(definition);
+            CHECK(scene.journal.Took("granted1 Granted1 can1 Activated1 activate1"));
+        }
+    }
+}
+
+// 객체는 부여가 있는 동안 GC에서 살아 있고, 놓으면 거두어진다.
+TEST(AbilityGrant_KeepsItsObjectsAlive) {
+    AbilityListScene scene;
+    const AbilityHandle kept = scene.Give(scene.Definition());
+    const ObjectHandle executions = scene.Definition();
+    scene.Edit(executions).instancing = AbilityInstancing::PerExecution;
+    ObjectHandle running;
+    scene.OnCall([&](TestAbilityCall call, TestAbility& ability) noexcept {
+        if (call == TestAbilityCall::Activate) {
+            running = ability.Handle();
+        }
+    });
+    const AbilityHandle many = scene.Give(executions);
+    REQUIRE(scene.Started(many));
+    World& world = *scene.world.world;
+    const ObjectHandle object = scene.Abilities().AbilityObject(kept);
+    const auto isAlive = [&](ObjectHandle handle) noexcept {
+        return world.Resolve<TestAbility>(handle).IsOk();
+    };
+    REQUIRE(world.Objects().Collect(world.Access()));
+    CHECK(isAlive(object) && isAlive(running));
+    CHECK(isAlive(scene.Abilities().AbilityObject(many)));
+    REQUIRE(scene.Abilities().RemoveAbility(kept));
+    REQUIRE(scene.Abilities().CancelAbility(many));
+    REQUIRE(world.Objects().Collect(world.Access()));
+    CHECK(!isAlive(object) && !isAlive(running));
+}
+
+// Actor를 다시 만들면 능력을 준 물건의 handle도 새것이 된다.
+TEST(AbilityGrant_SourceObjectFollowsRegeneration) {
+    AbilityListScene scene;
+    struct Change {
+        ObjectHandle from;
+        ObjectHandle to;
+    };
+
+    Change change{scene.world.Spawn(), scene.world.Spawn()};
+    const AbilityHandle ability =
+        scene.Give(scene.Definition(), 1.0f, {.sourceObject = change.from});
+    REQUIRE(scene.world.world->RemapRegeneratedHandles(
+        [](void* user, ObjectHandle handle) noexcept {
+            const Change& data = *static_cast<const Change*>(user);
+            return handle == data.from ? data.to : handle;
+        },
+        &change));
+    CHECK(scene.Object(ability).SourceObject() == change.to);
+}
+
 // 능력의 함수 안에서 준 것과 뺀 것은 가장 바깥의 부르기가 끝난 뒤에 온 순서대로 한다.
 TEST(AbilityGrant_ChangesInsideAnAbilityWait) {
     AbilityListScene scene;
@@ -244,10 +330,10 @@ TEST(AbilityGrant_PassiveStartsByItself) {
     REQUIRE(scene.world.Frame());
     CHECK(scene.journal.Took("end1 Ended1"));
     // 몸이 바뀌면 다시 시도한다.
-    scene.Abilities().SetActors({}, scene.world.Spawn());
+    REQUIRE(scene.Abilities().SetActors({}, scene.world.Spawn()));
     CHECK(scene.journal.Took("avatar1 can1 Activated1 activate1"));
     // 이미 돌면 그대로다.
-    scene.Abilities().SetActors({}, scene.world.Spawn());
+    REQUIRE(scene.Abilities().SetActors({}, scene.world.Spawn()));
     CHECK(scene.journal.Took("avatar1"));
 
     // 조건이 맞지 않으면 다른 시작처럼 거절된다.
@@ -281,12 +367,12 @@ TEST(AbilityGrant_EveryAbilityHearsTheAvatar) {
     REQUIRE(scene.Started(many));
     scene.journal.Clear();
     const ObjectHandle body = scene.world.Spawn();
-    scene.Abilities().SetActors({}, body);
+    REQUIRE(scene.Abilities().SetActors({}, body));
     // 묻는 객체와 도는 객체가 모두 듣는다.
     CHECK(scene.journal.Took("avatar1 avatar2 avatar2"));
     CHECK(scene.Object(many).AvatarActor() == body);
     // 같은 몸이면 부르지 않는다.
-    scene.Abilities().SetActors({}, body);
+    REQUIRE(scene.Abilities().SetActors({}, body));
     CHECK(scene.journal.Took(""));
 }
 
@@ -317,6 +403,85 @@ TEST(AbilityGrant_LeavingTheWorldEndsEverything) {
     CHECK(scene.journal.Took("end1! Ended1! removed1 Removed1 removed2 Removed2"));
     CHECK(sawTag && late == ErrorCode::NotReady && again == ErrorCode::NotReady);
     CHECK(logs.Took(0));
+}
+
+// 떠나는 동안 몸을 되돌려도 스스로 시작하는 능력이 새로 돌지 않는다.
+TEST(AbilityGrant_LeavingStartsNothing) {
+    AbilityListScene scene;
+    AbilitySystemComponent& abilities = scene.Abilities();
+    const AbilityHandle running = scene.Give(scene.Definition());
+    REQUIRE(scene.Started(running));
+    const ObjectHandle passive = scene.Definition();
+    scene.Edit(passive).passive = true;
+    REQUIRE(scene.Object(scene.Give(passive)).End());
+    scene.journal.Clear();
+    const ObjectHandle body = scene.world.Spawn();
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::End) {
+            CHECK(abilities.SetActors({}, body));
+        }
+    });
+    scene.LeaveNow();
+    CHECK(scene.journal.Took("end1! Ended1! removed1 Removed1 removed2 Removed2"));
+}
+
+// 알림을 받는 쪽과 몸이 바뀐 것을 듣는 능력도 컴포넌트를 뺄 수 있다.
+TEST(AbilityGrant_AnyListenerMayLeaveTheWorld) {
+    const struct {
+        AbilityEventKind kind;
+        const char* journal;
+    } cases[] = {
+        {AbilityEventKind::Granted, "granted1 Granted1 removed1 Removed1"},
+        {AbilityEventKind::Activated,
+         "granted1 Granted1 can1 Activated1 Ended1! removed1 Removed1"},
+        {AbilityEventKind::Ended,
+         "granted1 Granted1 can1 Activated1 activate1 end1 Ended1 removed1 Removed1"},
+        {AbilityEventKind::Removed,
+         "granted1 Granted1 can1 Activated1 activate1 end1 Ended1 removed1 Removed1"},
+    };
+    for (const auto& item : cases) {
+        AbilityListScene scene;
+        AbilityLogs logs;
+        AbilitySystemComponent& abilities = scene.Abilities();
+        const auto built = scene.Built(scene.Definition());
+        bool left = false;
+        const AbilityWatchHandle watch = scene.Watch([&](const AbilityEvent& event) noexcept {
+            if (event.kind == item.kind && !left) {
+                left = true;
+                scene.LeaveNow();
+            }
+        });
+        const AbilityHandle ability = abilities.GiveAbility(built).Value();
+        if (!left) {
+            (void)abilities.TryActivate(ability);
+        }
+
+        if (!left) {
+            CHECK(scene.Object(ability).End());
+        }
+
+        if (!left) {
+            (void)abilities.RemoveAbility(ability);
+        }
+
+        CHECK(left && scene.journal.Took(item.journal) && logs.Took(0));
+    }
+
+    AbilityListScene scene;
+    const AbilityHandle passive = [&]() noexcept {
+        const ObjectHandle definition = scene.Definition();
+        scene.Edit(definition).passive = true;
+        return scene.Give(definition);
+    }();
+    REQUIRE(scene.Object(passive).End());
+    scene.journal.Clear();
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::AvatarSet) {
+            scene.LeaveNow();
+        }
+    });
+    CHECK(scene.Abilities().SetActors({}, scene.world.Spawn()));
+    CHECK(scene.journal.Took("avatar1 removed1 Removed1"));
 }
 
 // 능력의 함수 안에서 컴포넌트가 World를 떠난다.

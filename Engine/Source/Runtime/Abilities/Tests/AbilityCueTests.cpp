@@ -339,8 +339,7 @@ TEST(AbilityCue_ExecutionAddsItsChanges) {
     (void)ability_test::AddExecution(scene.assets, scene.effect, &probe);
     bool handles = false;
     ability_test::Execute(
-        probe,
-        [&](const EffectExecutionContext&, EffectExecutionOutput& output) noexcept {
+        probe, [&](const EffectExecutionContext&, EffectExecutionOutput& output) noexcept {
             output.Add(scene.keys.health, AttributeOp::Add, -5.0f);
             output.Add(scene.keys.health, AttributeOp::Add, -7.0f);
             output.Add(scene.keys.mana, AttributeOp::Add, 3.0f);
