@@ -13,6 +13,8 @@ public sealed class GraphViewBenchProgram : ModuleRules
         ModuleDirectory = "Programs/GraphViewBench",
         Kind = NativeModuleKind.Executable,
         Sources = context.Sources("Programs/GraphViewBench/Private"),
-        PublicDependencies = ["Launch", "GraphView", "NodeGraph", "UiCore", "UiFramework"]
+        // The fixed width test shaper lives in the tests folder of GraphView.
+        SourceGroups = [new SourceGroup("Programs/GraphViewBench/Private", "GraphView", ["Launch"])],
+        PublicDependencies = ["Launch", "GraphView", "NodeGraph", "Localization", "UiCore", "UiFramework"]
     };
 }

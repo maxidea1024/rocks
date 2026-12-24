@@ -32,6 +32,10 @@ BenchGraph::BenchGraph(Allocator& allocator, uint32 nodeCount) noexcept
 }
 
 bool BenchGraph::Setup(Allocator& allocator, uint32 nodeCount) noexcept {
+    if (!names.Initialize()) {
+        return false;
+    }
+
     auto domain = names.TryIntern("Bench");
     auto type = names.TryIntern("Bench.Add");
     auto pinA = names.TryIntern("A");

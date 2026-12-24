@@ -7,6 +7,7 @@
 #include <GraphView/GraphMutatorModel.h>
 #include <Launch/EntryPoint.h>
 #include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Platform/Clock.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
@@ -93,6 +94,7 @@ struct Bench {
         model = made.Value();
         canvas = element.Value();
         app.SetClock(clock.Function());
+        app.SetTextContextProvider(&text);
         app.SetRoot(overlay.Value());
         const uint64 started = platform::MonotonicNanoseconds();
         if (!canvas->SetModel(model) || !Paint()) {
@@ -145,7 +147,8 @@ struct Bench {
 
     Allocator& allocator;
     BenchGraph graph;
-    // app보다 먼저 만들어 늦게 부서진다(app이 시계 delegate를 쥔다).
+    // app보다 먼저 만들어 늦게 부서진다(app이 시계 delegate와 문구 문맥 포인터를 쥔다).
+    SourceTextContextProvider text;
     ui::ManualClock clock;
     SharedPtr<GraphMutatorModel> model;
     SharedPtr<GraphCanvas> canvas;
