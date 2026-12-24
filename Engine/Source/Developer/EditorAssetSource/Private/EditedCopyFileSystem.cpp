@@ -3,9 +3,29 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 
 // 편집본 읽기 돌리기다(Docs/Design/AssetSystem 22.10절 EPS16).
 namespace rocks {
+
+namespace {
+
+constexpr StringView PreviewCopyFolder = "/Game/";
+constexpr StringView PreviewCopyPrefix = "EditorPreview_";
+constexpr StringView PreviewCopyExtension = ".rasset";
+
+} // namespace
+
+Result<void> MakePreviewCopyPath(AssetId asset, String& out) noexcept {
+    StringBuilder text(out.GetAllocator());
+    if (auto made = text.TryAppendFormat("{}{}{:016X}{:016X}", PreviewCopyFolder, PreviewCopyPrefix,
+                                         asset.value.high, asset.value.low);
+        !made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    return out.TryAssign(text.View());
+}
 
 Result<void> EditedCopyFileSystem::MakeTable(Allocator& allocator, Span<const EditedCopy> copies,
                                              const AssetIndex& index, Table& out) noexcept {
@@ -15,27 +35,40 @@ Result<void> EditedCopyFileSystem::MakeTable(Allocator& allocator, Span<const Ed
     }
 
     for (const EditedCopy& copy : copies) {
-        auto found = index.FindById(copy.asset);
-        if (!found) {
-            if (found.Error() == ErrorCode::NotFound || found.Error() == ErrorCode::AlreadyExists) {
-                continue;
-            }
-
-            return Result<void>::Failure(found.Error());
-        }
-
-        const AssetIndexEntry& entry = *found.Value();
         Row row(allocator);
         row.asset = copy.asset;
-        row.mount = entry.mount;
-        Result<void> built = row.fileName.TryAssign(entry.fileName.View());
-        if (built) {
-            built = row.to.TryAssign(copy.path.View());
+        Result<void> built = row.to.TryAssign(copy.path.View());
+        if (!copy.original.IsNull()) {
+            const StringView path = copy.previewPath.View();
+            const StringView name = path.SliceBytes(
+                PreviewCopyFolder.ByteCount(), path.ByteCount() - PreviewCopyFolder.ByteCount());
+            row.mount = AssetMount::Game;
+            for (const StringView piece : {name, PreviewCopyExtension}) {
+                if (built) {
+                    built = row.fileName.TryAppend(piece);
+                }
+            }
+        } else {
+            auto found = index.FindById(copy.asset);
+            if (!found) {
+                if (found.Error() == ErrorCode::NotFound ||
+                    found.Error() == ErrorCode::AlreadyExists) {
+                    continue;
+                }
+
+                return Result<void>::Failure(found.Error());
+            }
+
+            const AssetIndexEntry& entry = *found.Value();
+            row.mount = entry.mount;
+            if (built) {
+                built = row.fileName.TryAssign(entry.fileName.View());
+            }
         }
 
         // 색인·패키지 집합이 파일 경로를 만드는 꼴과 같다(Content 디렉터리 + "/" + 이름).
-        const StringView pieces[] = {index.Layout().ContentDirectory(entry.mount), "/",
-                                     entry.fileName.View()};
+        const StringView pieces[] = {index.Layout().ContentDirectory(row.mount), "/",
+                                     row.fileName.View()};
         for (const StringView piece : pieces) {
             if (built) {
                 built = row.from.TryAppend(piece);

@@ -539,6 +539,19 @@ public:
                            Array<EditorWarning>* warnings = nullptr,
                            AssetDiagnostic* failure = nullptr) noexcept;
 
+    // 열린 패키지 id의 지금 내용을 다른 에셋 id alias로 쓴다(AssetSystem 22.10절 EPS19 — 편집기
+    // 미리 보기). 쓰기는 WriteCopy와 같고, 내용은 에셋 복제와 같다(writer duplicateId — 자기를
+    // 가리키는 Soft 참조가 alias가 되고 문구 id를 alias에서 만든다). 임포트 기록은 쓰지 않는다.
+    // 내용이 같으면 사본도 같은 byte다. alias가 색인에 있는지는 보지 않는다. 오류: alias가
+    // null이거나 id와 같음 InvalidArgument, 나머지는 WriteCopy와 같다.
+    //
+    // 사용 예:
+    //   (void)set.WriteAliasCopy(material, preview, previewPath.View());
+    //   (void)source.SetPreviewCopy(preview, material, previewPath.View());
+    Result<void> WriteAliasCopy(AssetId id, AssetId alias, StringView absolutePath,
+                                Array<EditorWarning>* warnings = nullptr,
+                                AssetDiagnostic* failure = nullptr) noexcept;
+
     // 사본 파일 copyPath(WriteCopy가 쓴 것)의 내용으로 id 패키지를 연다(19.9절 7 — 자동 저장 복구).
     // original은 자동 저장 때의 원래 파일 지문이다(null = 그때 새 패키지). 색인에 id가 있고 그 파일
     // 지문이 *original과 같으면 그 파일에 이어 연다(파일 이름·마운트·지문은 원래 파일). original이
@@ -1039,6 +1052,10 @@ private:
                                  Span<const PackageDependencyEntry> importOwner,
                                  Span<const uint8> importRecord, SavePlan& plan,
                                  AssetDiagnostic& diagnostic) noexcept;
+    // WriteCopy·WriteAliasCopy의 본문이다(alias가 null이면 같은 id 사본).
+    Result<void> WriteCopyAs(AssetId id, AssetId alias, StringView absolutePath,
+                             EditorCopyFields* fields, Array<EditorWarning>* warnings,
+                             AssetDiagnostic* failure) noexcept;
     // 저장·사본 공용 쓰기 옵션(종류·codec·엔진 버전·bulk source·Tags·추가 의존·ImportRecord)을
     // 채운다.
     void FillWriteOptions(const EditorPackageInfo& info, const SavePlan& plan,

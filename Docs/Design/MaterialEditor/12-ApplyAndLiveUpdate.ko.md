@@ -58,7 +58,7 @@ ME6b–ME6e는 착수할 때 이 장에 절을 더해 세부를 먼저 쓴다.
 
 `EditorAssetSource::SetPreviewCopy(preview, original, path)`를 더한다. 계약은 AssetSystem 22.10절 EPS19다. P를 물으면 색인에 없는 id 대신 M의 항목으로 답하고, 쿠킹은 사본 파일을 P의 이름으로 읽는다.
 
-`EditorPackageSet::WriteCopy`에 사본의 id를 바꾸는 인자를 더한다. writer의 복제 옵션(`PackageWriteOptions::duplicateId`)을 그대로 쓴다. 자기를 가리키는 Soft 참조가 P로 바뀌므로 사본 안에서 아귀가 맞는다.
+`EditorPackageSet::WriteAliasCopy(id, alias, path)`를 더한다. 사본의 id가 alias인 `WriteCopy`이고 임포트 기록은 쓰지 않는다. writer의 복제 옵션(`PackageWriteOptions::duplicateId`)을 그대로 쓴다. 자기를 가리키는 Soft 참조가 P로 바뀌므로 사본 안에서 아귀가 맞는다.
 
 #### 적용한 상태 — `ShellAppliedEdits`
 

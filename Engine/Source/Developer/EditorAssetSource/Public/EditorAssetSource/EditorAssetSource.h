@@ -280,10 +280,27 @@ public:
     //   return manager.RefreshAssets(edited);
     //
     // 오류: Initialize 전·null id·빈 경로 InvalidArgument, 다른 스레드 WrongThread, listener 안
-    // WrongContext, Inline 방식 Unsupported(색인 스냅숏이 없다), 할당 실패. 실패하면 앞의 상태다.
+    // WrongContext, Inline 방식 Unsupported(색인 스냅숏이 없다), asset이 미리보기 사본
+    // AlreadyExists, 할당 실패. 실패하면 앞의 상태다.
     Result<void> SetEditedCopy(AssetId asset, StringView absolutePath) noexcept;
 
-    // asset을 저장된 파일로 되돌린다(편집본이 없으면 무동작). 오류는 SetEditedCopy와 같다(할당은
+    // 셸 색인에 없는 에셋 preview를 original의 사본으로 쿠킹하게 한다(22.10절 EPS19 — 편집기가 자기
+    // 창에만 보일 모습). absolutePath는 EditorPackageSet::WriteAliasCopy(original, preview, ...)가
+    // 쓴 파일이다. 타입과 Primary 판정은 original의 것이고, 의존은 사본의 것까지 함께 쿠킹한다.
+    // 이미 있으면 바꾸고, 파일 규칙은 SetEditedCopy와 같다. ClearEditedCopy(preview)로 거두면 그
+    // 뒤 preview의 준비는 NotFound다.
+    //
+    // 사용 예:
+    //   (void)packages.WriteAliasCopy(material, preview, path);
+    //   (void)source.SetPreviewCopy(preview, material, path);
+    //   component.SetMaterial(0, preview);   // 레벨은 material 그대로
+    //
+    // 오류: preview가 색인에 있거나 편집본으로 쓰임 AlreadyExists, original이 null이거나 preview와
+    // 같음 InvalidArgument, original이 색인에 없음 NotFound, 나머지는 SetEditedCopy와 같다.
+    Result<void> SetPreviewCopy(AssetId preview, AssetId original,
+                                StringView absolutePath) noexcept;
+
+    // asset의 편집본이나 미리보기 사본을 거둔다(없으면 무동작). 오류는 SetEditedCopy와 같다(할당은
     // 하지 않는다).
     Result<void> ClearEditedCopy(AssetId asset) noexcept;
 

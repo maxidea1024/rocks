@@ -5,8 +5,8 @@
 #include <TestSupport/Test.h>
 
 // 저장하지 않은 편집본의 쿠킹 시험이다(Docs/Design/AssetSystem 22.10절 AS5h): 편집본 우선·바꾸기·
-// 지우기, 새 의존, 셸 색인은 저장된 상태 그대로, 일 도중 바꾸기, 읽지 못하는 사본, 오류 코드와
-// 할당 실패. 순서는 처리기 gate와 완료 신호로 정한다(시간에 기대지 않는다).
+// 지우기, 미리보기 사본(EPS19), 새 의존, 셸 색인은 저장된 상태 그대로, 일 도중 바꾸기, 읽지 못하는
+// 사본, 오류 코드와 할당 실패. 순서는 처리기 gate와 완료 신호로 정한다(시간에 기대지 않는다).
 namespace rocks::test::editor_asset_source_edited_copy_tests_file {
 
 using namespace rocks::editor_source_test;
@@ -14,12 +14,15 @@ using namespace rocks::editor_source_test;
 constexpr uint64 EditedId = 2980;
 constexpr uint64 FirstDependencyId = 2981;
 constexpr uint64 SecondDependencyId = 2982;
+constexpr uint64 PreviewId = 2983;
 constexpr StringView EditedPath = "Content/Edited.rasset";
 constexpr StringView FirstDependencyPath = "Content/EditedFirst.rasset";
 constexpr StringView SecondDependencyPath = "Content/EditedSecond.rasset";
 constexpr StringView CopyDirectory = "Saved/EditorPreview";
 constexpr StringView FirstCopy = "Saved/EditorPreview/Edited.1.rasset";
 constexpr StringView SecondCopy = "Saved/EditorPreview/Edited.2.rasset";
+constexpr StringView PreviewCopy = "Saved/EditorPreview/Preview.1.rasset";
+constexpr StringView NextPreviewCopy = "Saved/EditorPreview/Preview.2.rasset";
 constexpr usize PathBytes = 512;
 using AbsolutePath = StringBuilder<PathBytes>;
 
@@ -48,6 +51,14 @@ struct EditedScene {
                rig.source->SetEditedCopy(FixedId(EditedId), path.View());
     }
 
+    // 메모리의 Edited를 PreviewId의 이름으로 relative에 쓰고 미리보기 사본으로 둔다.
+    bool SetPreview(StringView relative) noexcept {
+        AbsolutePath path(thread.scene.env.allocator);
+        return Publish(thread.scene, relative, edited, FixedId(PreviewId)) &&
+               Absolute(relative, path) &&
+               rig.source->SetPreviewCopy(FixedId(PreviewId), FixedId(EditedId), path.View());
+    }
+
     bool IsReading(StringView relative) noexcept {
         AbsolutePath path(thread.scene.env.allocator);
         return Absolute(relative, path) && rig.source->IsReadingEditedCopy(path.View());
@@ -61,16 +72,17 @@ struct EditedScene {
     bool ready = false;
 };
 
-// Edited를 준비해 sink에 넘기고 그 항목을 돌려준다(실패하면 null). handle은 놓는다.
-const CookedManifestEntry* CookEdited(EditedScene& scene, TestSink& sink) noexcept {
-    const AssetPrepareHandle handle = CookOnThread(scene.rig, EditedId);
+// asset(기본은 Edited)을 준비해 sink에 넘기고 그 항목을 돌려준다(실패하면 null). handle은 놓는다.
+const CookedManifestEntry* CookEdited(EditedScene& scene, TestSink& sink,
+                                      uint64 asset = EditedId) noexcept {
+    const AssetPrepareHandle handle = CookOnThread(scene.rig, asset);
     if (handle.generation == 0 || !scene.rig.client->Pump(sink, AssetPrepareWork::Deliver)) {
         return nullptr;
     }
 
     const bool ready = IsReady(*scene.rig.client, handle);
     scene.rig.client->Release(handle);
-    return ready ? sink.FindEntry(FixedId(EditedId)) : nullptr;
+    return ready ? sink.FindEntry(FixedId(asset)) : nullptr;
 }
 
 // 편집본 우선: 편집본이 가리키는 새 의존까지 함께 쿠킹하고, 바꾸면 새 사본, 지우면 저장된 파일이다.
@@ -256,6 +268,103 @@ TEST(EditorAssetSource_EditedCopyCallErrors) {
           ErrorCode::Unsupported);
     CHECK(scene.rig.source->ClearEditedCopy(FixedId(EditedId)).Error() == ErrorCode::Unsupported);
     CHECK(!scene.rig.source->IsReadingEditedCopy("C:/Copy.rasset"));
+}
+
+// 미리보기 사본: 색인에 없는 id가 원본의 타입으로 준비되고 사본의 의존까지 쿠킹한다. 원본은 저장된
+// 내용이거나 자기 편집본이다. 바꾸면 새 사본이고, 거두면 NotFound다. 셸 색인은 그대로다.
+TEST(EditorAssetSource_PreviewCopyIsSeparateAsset) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditedScene scene(env, "source-preview");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.rig.Open(scene.thread.Config()));
+    const AssetIndex& index = scene.thread.scene.project.index;
+    const usize indexed = index.Count();
+    const uint64 revision = index.Revision();
+    TestSink sink(env.allocator);
+    CHECK(scene.rig.client->AssetType(FixedId(PreviewId)).Error() == ErrorCode::NotFound);
+
+    REQUIRE(LinkHard(scene.thread.scene, scene.edited, scene.first));
+    REQUIRE(scene.SetPreview(PreviewCopy));
+    CHECK(scene.IsReading(PreviewCopy));
+    auto type = scene.rig.client->AssetType(FixedId(PreviewId));
+    auto original = scene.rig.client->AssetType(FixedId(EditedId));
+    REQUIRE(type && original);
+    CHECK(type.Value() == original.Value());
+    const CookedManifestEntry* entry = CookEdited(scene, sink, PreviewId);
+    REQUIRE(entry != nullptr);
+    CHECK(EntryReferences(*entry, FixedId(FirstDependencyId)));
+    CHECK(sink.FindEntry(FixedId(FirstDependencyId)) != nullptr);
+    entry = CookEdited(scene, sink);
+    REQUIRE(entry != nullptr);
+    CHECK(!EntryReferences(*entry, FixedId(FirstDependencyId)));
+
+    // 원본의 편집본과 함께: 앞의 사본에는 없는 의존이 원본에만 있다.
+    REQUIRE(LinkHard(scene.thread.scene, scene.edited, scene.second));
+    REQUIRE(scene.SetCopy(FirstCopy));
+    entry = CookEdited(scene, sink);
+    REQUIRE(entry != nullptr);
+    CHECK(EntryReferences(*entry, FixedId(SecondDependencyId)));
+    entry = CookEdited(scene, sink, PreviewId);
+    REQUIRE(entry != nullptr);
+    CHECK(!EntryReferences(*entry, FixedId(SecondDependencyId)));
+
+    REQUIRE(scene.SetPreview(NextPreviewCopy));
+    CHECK(!scene.IsReading(PreviewCopy) && scene.IsReading(NextPreviewCopy));
+    entry = CookEdited(scene, sink, PreviewId);
+    REQUIRE(entry != nullptr);
+    CHECK(EntryReferences(*entry, FixedId(SecondDependencyId)));
+
+    // 셸 색인이 바뀐 다음에도 남는다.
+    CHECK(index.Count() == indexed && index.Revision() == revision);
+    REQUIRE(scene.thread.Reindex());
+    CHECK(CookEdited(scene, sink, PreviewId) != nullptr);
+
+    REQUIRE(scene.rig.source->ClearEditedCopy(FixedId(PreviewId)));
+    CHECK(!scene.IsReading(NextPreviewCopy));
+    CHECK(scene.rig.client->Begin(FixedId(PreviewId), LoadPriority::Normal).Error() ==
+          ErrorCode::NotFound);
+    CHECK(CookEdited(scene, sink) != nullptr);
+}
+
+// 미리보기 사본의 호출 규칙: 색인에 있는 id, 편집본과 겹침, 없는 원본, 자기 자신, 빈 값.
+TEST(EditorAssetSource_PreviewCopyCallErrors) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    constexpr StringView Path = "C:/Copy.rasset";
+    EditorAssetSource closed;
+    CHECK(closed.SetPreviewCopy(FixedId(PreviewId), FixedId(EditedId), Path).Error() ==
+          ErrorCode::InvalidArgument);
+
+    EditedScene scene(env, "source-preview-errors");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.rig.Open(scene.thread.Config()));
+    EditorAssetSource& source = *scene.rig.source;
+    CHECK(source.SetPreviewCopy(AssetId{}, FixedId(EditedId), Path).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(source.SetPreviewCopy(FixedId(PreviewId), AssetId{}, Path).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(source.SetPreviewCopy(FixedId(PreviewId), FixedId(PreviewId), Path).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(source.SetPreviewCopy(FixedId(PreviewId), FixedId(EditedId), StringView()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(source.SetPreviewCopy(FixedId(FirstDependencyId), FixedId(EditedId), Path).Error() ==
+          ErrorCode::AlreadyExists);
+    CHECK(source.SetPreviewCopy(FixedId(PreviewId), FixedId(EditedId + 100), Path).Error() ==
+          ErrorCode::NotFound);
+    CHECK(source.ClearEditedCopy(FixedId(PreviewId)));
+
+    // 편집본과 미리보기 사본은 서로를 바꾸지 않는다.
+    REQUIRE(source.SetEditedCopy(FixedId(EditedId + 100), Path));
+    CHECK(source.SetPreviewCopy(FixedId(EditedId + 100), FixedId(EditedId), Path).Error() ==
+          ErrorCode::AlreadyExists);
+    REQUIRE(source.SetPreviewCopy(FixedId(PreviewId), FixedId(EditedId), Path));
+    CHECK(source.SetEditedCopy(FixedId(PreviewId), Path).Error() == ErrorCode::AlreadyExists);
+    scene.rig.Reset();
+
+    REQUIRE(scene.rig.Open(scene.thread.ConfigFor(EditorPrepareMode::Inline)));
+    CHECK(scene.rig.source->SetPreviewCopy(FixedId(PreviewId), FixedId(EditedId), Path).Error() ==
+          ErrorCode::Unsupported);
 }
 
 // 할당 실패: 두기와 스냅숏 다시 만들기의 어느 할당이 실패해도 다음 시도가 편집본으로 쿠킹한다. 앞의

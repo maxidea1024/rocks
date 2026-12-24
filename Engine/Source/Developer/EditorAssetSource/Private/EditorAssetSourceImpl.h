@@ -227,6 +227,18 @@ Result<void> StartEditorPrepareThread(EditorAssetSource::Impl& impl) noexcept;
 // 스레드가 쉰다). 실패하면 다음 넘기기가 다시 만든다. 오류: 할당 실패, 색인 다시 읽기의 오류.
 Result<void> RefreshEditorSnapshot(EditorAssetSource::Impl& impl) noexcept;
 
+// 원천이 에셋 하나를 물을 때의 답이다. 미리보기 사본이면 entry는 원본의 셸 색인 항목이고(타입·
+// 의존·Primary 판정이 같다) path는 사본의 논리 경로다.
+struct EditorSourceEntry {
+    const AssetIndexEntry* entry = nullptr;
+    StringView path{};
+};
+
+// 셸 색인에서 asset을 찾고, 없으면 미리보기 사본을 찾는다(22.10절 EPS19). 오류는
+// AssetIndex::FindById와 같다(원본이 색인에 없는 사본도 NotFound).
+Result<EditorSourceEntry> FindEditorSourceEntry(const EditorAssetSource::Impl& impl,
+                                                AssetId asset) noexcept;
+
 // 일을 한다(준비 쪽 — 쿠킹 2–5, Cooked면 OnPrepared, 원천 집합이 연 패키지 닫기). 결과는 일 칸에만
 // 쓴다.
 void RunEditorJob(EditorAssetSource::Impl& impl) noexcept;

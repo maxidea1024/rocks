@@ -32,6 +32,34 @@ Result<void> CheckEditedCopyCall(const EditorAssetSource::Impl* impl, AssetId as
                                                 : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+const EditedCopy* FindCopy(const EditorAssetSource::Impl& impl, AssetId asset) noexcept {
+    for (const EditedCopy& copy : impl.editedCopies) {
+        if (copy.asset == asset) {
+            return &copy;
+        }
+    }
+
+    return nullptr;
+}
+
+// 같은 에셋의 편집본을 made로 바꾸거나 더한다. 실패하면 앞의 상태다.
+Result<void> StoreCopy(EditorAssetSource::Impl& impl, EditedCopy&& made) noexcept {
+    for (EditedCopy& copy : impl.editedCopies) {
+        if (copy.asset == made.asset) {
+            copy = Move(made);
+            impl.editedCopiesChanged = true;
+            return Result<void>::Success();
+        }
+    }
+
+    if (auto pushed = impl.editedCopies.TryPushBack(Move(made)); !pushed) {
+        return pushed;
+    }
+
+    impl.editedCopiesChanged = true;
+    return Result<void>::Success();
+}
+
 // 스냅숏의 편집본 항목을 사본으로 다시 읽는다. 읽지 못한 사본은 Error로 남긴다 — 그 항목이
 // 스냅숏에서 빠지므로 그 에셋을 쓰는 준비가 실패한다(저장된 내용으로 몰래 바꾸지 않는다).
 Result<void> OverlayEditedCopies(EditorAssetSource::Impl& impl) noexcept {
@@ -90,6 +118,26 @@ Result<void> detail::RefreshEditorSnapshot(EditorAssetSource::Impl& impl) noexce
     return Result<void>::Success();
 }
 
+Result<detail::EditorSourceEntry> detail::FindEditorSourceEntry(const EditorAssetSource::Impl& impl,
+                                                                AssetId asset) noexcept {
+    auto found = impl.config.index->FindById(asset);
+    if (found) {
+        return Result<EditorSourceEntry>::Success({found.Value(), found.Value()->path.View()});
+    }
+
+    const EditedCopy* copy = found.Error() == ErrorCode::NotFound ? FindCopy(impl, asset) : nullptr;
+    if (copy == nullptr || copy->original.IsNull()) {
+        return Result<EditorSourceEntry>::Failure(found.Error());
+    }
+
+    auto original = impl.config.index->FindById(copy->original);
+    if (!original) {
+        return Result<EditorSourceEntry>::Failure(original.Error());
+    }
+
+    return Result<EditorSourceEntry>::Success({original.Value(), copy->previewPath.View()});
+}
+
 Result<void> EditorAssetSource::SetEditedCopy(AssetId asset, StringView absolutePath) noexcept {
     if (auto allowed = CheckEditedCopyCall(impl_.Get(), asset); !allowed) {
         return allowed;
@@ -99,26 +147,56 @@ Result<void> EditorAssetSource::SetEditedCopy(AssetId asset, StringView absolute
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (const EditedCopy* before = FindCopy(*impl_, asset);
+        before != nullptr && !before->original.IsNull()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
     EditedCopy made(impl_->allocator);
     made.asset = asset;
     if (auto assigned = made.path.TryAssign(absolutePath); !assigned) {
         return assigned;
     }
 
-    for (EditedCopy& copy : impl_->editedCopies) {
-        if (copy.asset == asset) {
-            copy = Move(made);
-            impl_->editedCopiesChanged = true;
-            return Result<void>::Success();
-        }
+    return StoreCopy(*impl_, Move(made));
+}
+
+Result<void> EditorAssetSource::SetPreviewCopy(AssetId preview, AssetId original,
+                                               StringView absolutePath) noexcept {
+    if (auto allowed = CheckEditedCopyCall(impl_.Get(), preview); !allowed) {
+        return allowed;
     }
 
-    if (auto pushed = impl_->editedCopies.TryPushBack(Move(made)); !pushed) {
-        return pushed;
+    if (absolutePath.IsEmpty() || original.IsNull() || original == preview) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    impl_->editedCopiesChanged = true;
-    return Result<void>::Success();
+    auto indexed = impl_->config.index->FindById(preview);
+    if (indexed || indexed.Error() == ErrorCode::AlreadyExists) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (const EditedCopy* before = FindCopy(*impl_, preview);
+        before != nullptr && before->original.IsNull()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (auto found = impl_->config.index->FindById(original); !found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    EditedCopy made(impl_->allocator);
+    made.asset = preview;
+    made.original = original;
+    if (auto assigned = made.path.TryAssign(absolutePath); !assigned) {
+        return assigned;
+    }
+
+    if (auto named = MakePreviewCopyPath(preview, made.previewPath); !named) {
+        return named;
+    }
+
+    return StoreCopy(*impl_, Move(made));
 }
 
 Result<void> EditorAssetSource::ClearEditedCopy(AssetId asset) noexcept {

@@ -14,15 +14,23 @@ namespace rocks {
 
 class AssetIndex;
 
-// 저장하지 않은 편집본 하나다: asset의 쿠킹이 저장된 파일 대신 path를 읽는다.
+// 저장하지 않은 편집본 하나다: asset의 쿠킹이 저장된 파일 대신 path를 읽는다. original이 있으면
+// asset은 셸 색인에 없는 미리보기 사본이다(EPS19 — original의 내용을 asset의 이름으로 쿠킹한다).
 struct EditedCopy {
-    explicit EditedCopy(Allocator& allocator) noexcept : path(allocator) {
+    explicit EditedCopy(Allocator& allocator) noexcept : path(allocator), previewPath(allocator) {
     }
 
     AssetId asset{};
-    // EditorPackageSet::WriteCopy가 쓴 같은 id 사본의 절대 경로다.
+    AssetId original{};
+    // EditorPackageSet::WriteCopy·WriteAliasCopy가 쓴 asset id 사본의 절대 경로다.
     String path;
+    // 미리보기 사본의 논리 경로다(편집본이면 빈다).
+    String previewPath;
 };
+
+// 미리보기 사본 asset의 논리 경로를 out에 둔다("/Game/EditorPreview_<id 32자리>"). 그 파일은 없다.
+// 쿠킹 쪽 색인과 패키지 집합이 사본을 부르는 이름이다. 오류: 할당 실패.
+Result<void> MakePreviewCopyPath(AssetId asset, String& out) noexcept;
 
 // 편집본이 있는 패키지 파일의 읽기만 사본으로 돌리는 파일 시스템이다(Docs/Design/AssetSystem
 // 22.10절 EPS16). 원천은 색인 스냅숏·내용 해시·패키지 열기를 모두 이것으로 하므로 셋이 늘 같은 판을
@@ -62,8 +70,9 @@ public:
     EditedCopyFileSystem(const EditedCopyFileSystem&) = delete;
     EditedCopyFileSystem& operator=(const EditedCopyFileSystem&) = delete;
 
-    // copies에서 index의 파일 자리로 표를 만든다. 색인에 없거나 같은 id 파일이 둘인 에셋은 뺀다(그
-    // 에셋은 쿠킹하지 못한다). 오류: 할당 실패, 색인 조회의 그 밖 오류.
+    // copies에서 index의 파일 자리로 표를 만든다. 미리보기 사본은 그 논리 경로의 자리다. 색인에
+    // 없거나 같은 id 파일이 둘인 에셋은 뺀다(그 에셋은 쿠킹하지 못한다). 오류: 할당 실패, 색인
+    // 조회의 그 밖 오류.
     static Result<void> MakeTable(Allocator& allocator, Span<const EditedCopy> copies,
                                   const AssetIndex& index, Table& out) noexcept;
 

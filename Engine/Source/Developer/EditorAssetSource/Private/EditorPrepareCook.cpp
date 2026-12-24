@@ -107,7 +107,7 @@ Result<void> CollectEditorCookRoots(EditorAssetSource::Impl& impl, uint32 record
             continue;
         }
 
-        auto found = config.index->FindById(slot.asset);
+        auto found = detail::FindEditorSourceEntry(impl, slot.asset);
         if (!found) {
             if (found.Error() == ErrorCode::NotFound) {
                 FailEditorCookHandle(slot, ErrorCode::NotFound, AssetDiagnosticCode::MissingFile);
@@ -123,7 +123,7 @@ Result<void> CollectEditorCookRoots(EditorAssetSource::Impl& impl, uint32 record
             return Result<void>::Failure(found.Error());
         }
 
-        auto editorOnly = IsCookEditorOnlyType(*config.types, found.Value()->type);
+        auto editorOnly = IsCookEditorOnlyType(*config.types, found.Value().entry->type);
         if (!editorOnly) {
             return Result<void>::Failure(editorOnly.Error());
         }
@@ -147,7 +147,7 @@ Result<void> CollectEditorCookRoots(EditorAssetSource::Impl& impl, uint32 record
             return pushed;
         }
 
-        if (auto pushed = paths.TryPushBack(found.Value()->path.View()); !pushed) {
+        if (auto pushed = paths.TryPushBack(found.Value().path); !pushed) {
             return pushed;
         }
     }
