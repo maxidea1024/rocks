@@ -2,24 +2,33 @@
 
 [목차](README.ko.md)
 
-AB7의 범위다. C++에서 되는 것은 대부분 Sparks에서도 된다. 안 되는 것은 9.6절에 있다.
+AB7의 범위다. C++에서 되는 것은 대부분 Sparks에서도 된다. 안 되는 것은 9.8절에 있다.
+
+| 단계 | 내용 | 절 |
+|---|---|---|
+| AB7a | Sparks로 만드는 능력, 적용 값과 대상 목록 객체, `AbilityWorldSystem` | 9.1–9.3 |
+| AB7b | 컴포넌트를 부르는 쪽과 event, 수치와 태그 감시 객체 | 9.4 |
+| AB7c | 기다리기 | 9.5 |
+| AB7d | Sparks로 만드는 수치 묶음 | 9.6 |
+| AB7e | 조건과 계산 | 9.7 |
+| AB7f | Sparks로 만드는 `AbilityCueActor` | 9.7 |
 
 ## 9.1 능력
 
-`Ability`는 `ScriptExtensible`이고 `ScriptWorldAccess`다. 재정의 함수는 6.2절의 것에 `Receive`를 붙인 이름이다.
+`Ability`가 그대로 스크립트의 기반이다(ABD16). UE처럼 게임의 C++ 능력 클래스를 Sparks가 파생할 수 있어야 하기 때문이다. 그 C++ 클래스에는 `ScriptExtensible`이 물려진다.
 
 ```
 class Fireball : Ability {
     // 정의의 parameters에 같은 이름이 있으면 그 값이다.
     var Speed: float = 1800.0;
 
-    override fn ReceiveActivate(event: AbilityEvent?) {
+    override fn ReceiveActivate() {
         Launch(Cast());
     }
 
     async fn Cast() {
         let aim = WaitTargets(AimActor);
-        await aim.Finished;
+        await aim?.Finished;
         if (!(aim?.IsConfirmed() ?? false) || !Commit()) {
             Cancel();
             return;
@@ -38,14 +47,97 @@ class Fireball : Ability {
 }
 ```
 
-- Actor나 컴포넌트가 아닌 Sparks 객체에는 `on` 수명 hook이 없다. 그래서 재정의 함수를 쓴다. 재정의 함수는 바로 돌아와야 하므로 기다리는 일은 `Launch`로 시작한다.
-- 능력이 끝나면 그 객체를 `this`로 기다리던 실행을 모두 취소한다(`CancelPendingScriptCalls`). `End()`를 부른 조각은 끝까지 돌고, 그 뒤에 또 기다리면 그것도 취소한다(6.8절). 끝난 뒤 남은 줄이 `ApplyEffect` 같은 것을 부르면 Warning 뒤 아무 일도 하지 않는다.
-- 스크립트 안의 오류로 `ReceiveActivate`가 끝나면 능력을 취소한다. 오류 난 능력이 켜진 채 남아 다른 능력을 막지 않는다.
-- 클래스를 다시 읽으면 도는 능력은 끝까지 가고, 필드는 Sparks 다시 읽기의 규칙으로 옮긴다. 조건을 묻는 객체는 새 본문을 쓴다.
+**재정의 함수.** 6.2절의 함수마다 하나다. 바로 돌아와야 하므로 기다리는 일은 `Launch`로 시작한다. Actor나 컴포넌트가 아닌 Sparks 객체에는 `on` 수명 hook이 없다.
 
-## 9.2 기다리기
+| Sparks | C++ | 재정의하지 않았을 때 |
+|---|---|---|
+| `ReceiveActivate()` | `OnActivate` | 아래 |
+| `ReceiveActivateFromEvent(event: AbilityScriptEvent)` | `OnActivate`(이벤트로 시작) | `ReceiveActivate` |
+| `ReceiveEnd(cancelled: bool)` | `OnEnd` | 없음 |
+| `ReceiveCanActivate(): Result<bool>` | `CanActivate` | 참 |
+| `ReceiveCanActivateFromEvent(event): Result<bool>` | `CanActivate`(이벤트로 시작) | 참 |
+| `ReceiveGranted()`·`ReceiveRemoved()` | `OnGranted`·`OnRemoved` | 없음 |
+| `ReceiveAvatarSet()` | `OnAvatarSet` | 없음 |
+| `ReceiveInputPressed()`·`ReceiveInputReleased()` | 같은 이름의 `On` 함수 | 없음 |
+| `ReceivePrepareCost(spec: AbilityEffectSpecObject?): Result<void>`·`ReceivePrepareCooldown(spec)` | `PrepareCost`·`PrepareCooldown` | 그대로 |
+| `ReceiveCanPayExtraCost(): Result<bool>`·`ReceivePayExtraCost()` | `CanPayExtraCost`·`PayExtraCost` | 참, 없음 |
 
-7.2절의 task마다 능력 함수 하나가 있고 `AbilityWait`(또는 결과를 가진 파생)을 준다. `InitStateWait`와 같은 모양이다.
+- `Receive` 함수를 부르는 것은 C++ `On` 함수의 기본 본문이다. C++ 파생이 `OnActivate`를 재정의하고 기반을 부르지 않으면 그 클래스를 파생한 Sparks의 `ReceiveActivate`는 불리지 않는다. UE의 `ActivateAbility`와 같다.
+- `OnActivate`는 순수 가상이 아니다. 시작을 받을 함수가 하나도 없으면 Warning을 남기고 능력을 취소한다. 이벤트로만 시작하는 능력(`ReceiveActivateFromEvent`만 있음)을 이벤트 없이 시작해도 같다. UE는 두 함수가 모두 있으면 이벤트로 시작해도 `ActivateAbility`만 부른다. Rocks는 이벤트 쪽을 부른다.
+- `ReceiveCanActivateFromEvent`는 `ReceiveCanActivate`가 참일 때 이어서 묻는다(UE `ShouldAbilityRespondToEvent`). 거절하는 까닭은 `AddFailureReason(tag)`로 더한다. 묻는 동안에만 듣는다.
+- 답을 돌려주는 함수가 오류로 끝나거나 `Error`를 돌려주면 거짓이나 실패다. 까닭을 능력 객체마다 한 번 Warning으로 남긴다. `CanActivate`는 `Rejected`, `CanPayExtraCost`는 `Cost`다.
+- 스크립트 오류로 `ReceiveActivate`가 끝나면 능력을 취소한다. `SetCancelable(false)`였어도 그렇다. 오류 난 능력이 켜진 채 남아 다른 능력을 막지 않는다. 기다리다 깨어난 조각의 오류는 능력을 끝내지 않는다. 그 조각이 능력의 전부인지 알 수 없기 때문이다. 6.4절의 "끝나지 않는 능력" 알림이 그것을 말한다.
+
+**만들기와 없애기.** Sparks 클래스면 `World::CreateScriptObject`로 만든다. `parameters`는 필드의 초기값을 정한 뒤, 첫 hook 앞에 쓴다. 컴포넌트의 강한 참조 배열에 넣는 것은 C++ 능력과 같다. 놓을 때는 `DestroyScriptObject`다. 스크립트 host가 없는 World(편집 World)에서는 만들지 못하고 능력을 뺀다.
+
+- 스크립트를 다시 읽으면 도는 능력은 끝까지 가고, 필드는 Sparks 다시 읽기의 규칙으로 옮긴다. `parameters`를 쓰는 길은 클래스의 revision이 바뀌면 다음 객체를 만들 때 다시 잇는다. 이을 수 없으면 그 시작이 오류로 실패한다.
+
+**끝낸 뒤.** 6.8절의 규칙을 이렇게 지킨다.
+
+- `OnEnd`를 부르기 앞과 뒤에 그 객체를 `this`로 기다리던 실행을 모두 취소한다. `ReceiveEnd`가 시작한 것도 남지 않는다. `ReceiveGranted`에서 시작한 오래 도는 실행도 첫 끝에 취소된다. 그런 일은 몸 Actor나 컴포넌트에서 한다.
+- 스크립트 안에서 끝났으면 그 스크립트 진입이 끝날 때 한 번 더 취소한다. 그때까지 같은 객체는 새로 시작하지 않고 `Deferred`다. 스크립트 안에서 `retrigger`로 다시 시작시킬 때도 그렇다. 자기 조각이 부른 것인지 가리지 않으므로 다른 객체의 스크립트가 시켜도 `Deferred`이고, 진입이 끝나면 바로 시작한다.
+- World에 `RunAfterScriptCall(run, context) → Result<bool>`과 `CancelAfterScriptCall(context)`를 더한다. 스크립트가 도는 중이면 가장 바깥 진입이 끝난 뒤 한 번 부르기로 하고 참이다. 돌고 있지 않으면 거짓이고 부르지 않는다.
+- 끝난 뒤 남은 줄이 `ApplyEffect` 같은 것을 부르면 Warning 뒤 아무 일도 하지 않는다. `End()`와 `Cancel()`은 조용하다.
+
+**능력이 부르는 함수.** 6.2절의 것이다. Sparks 이름은 같고 다음이 다르다.
+
+- `End()`와 `Cancel()`은 값이 없다. `SetCancelable(false)`여서 듣지 않은 `Cancel()`은 Warning이다.
+- `Commit()`·`CommitCost()`·`CommitCooldown()`은 참과 거짓만 준다.
+- 효과의 이름은 문자열이다: `ApplyEffect("Burn")`, `ApplyEffectTo(target, "Burn")`은 `AbilityEffectApplied?`이고 `ApplyEffectToTargets(targets, "Burn")`은 적용한 수다. 오류면 Warning 뒤 빈 값이나 0이다. 거절은 오류가 아니라 결과의 `Outcome`과 `Refusal`이다.
+- `MakeEffectSpec("Burn")`은 `AbilityEffectSpecObject?`, `MakeTargets()`와 `FilterTargets(targets, filter)`는 `AbilityTargets?`다(9.2절).
+- `SpawnActor(at, type)`은 만든 Actor다. `EndState(name)`과 `EndAllStates()`는 끝낸 수다.
+- `AbilitySystem()`, `OwnerActor()`, `AvatarActor()`, `SourceObject()`는 없으면 null이다.
+
+**handle.** `AbilityHandle`과 `AbilityEffectHandle`은 스크립트에 보이는 struct가 된다. 멤버는 보이지 않는다. 같은지는 `AbilityWorldSystem`의 `IsSameAbility(a, b)`와 `IsSameEffect(a, b)`로 본다(Sparks에 엔진 struct의 `==`가 없다). 컴포넌트를 가리키는 멤버는 `ObjectHandle`이 아니라 `WeakObjectRef<Object>`다. 리플렉션이 옮길 수 있는 형식이어야 스크립트를 지나도 값이 남는다.
+
+## 9.2 객체로 주는 값
+
+적용 값과 대상 목록은 크고, 복사에 규칙이 있거나 어떤 struct든 담는다. 그래서 스크립트에는 객체로 준다(ABD17). 둘 다 추상 클래스 `AbilityScriptObject`의 파생이다.
+
+- **수명.** 스크립트의 참조는 객체를 붙잡지 않는다. 능력이 도는 동안 그 능력의 함수가 만든 것은 그 시작이 끝날 때까지 산다. 그 밖의 것은 다음 프레임의 스크립트 단계까지 산다. 더 오래 쓰려면 `KeepWith(owner)`를 부른다. `owner`가 World에 있는 동안 산다. 투사체가 맞을 때 쓸 피해를 들고 가는 경우다: `spec.KeepWith(bolt)`. 여러 번 부르면 부른 것마다 붙잡는다.
+- 붙잡는 곳은 `AbilityWorldSystem`이다. 프레임마다 사라진 `owner`의 것을 놓는다. World를 놓으면 모두 놓는다.
+
+**`AbilityEffectSpecObject`.** `AbilityEffectSpec`(3.5절) 하나를 쥔다.
+
+- `Level()`·`SetLevel(level)`, `SetCallerValue(tag, value)`·`SetCallerValueByName(name, value)`·`CallerValue(tag)`·`CallerValueByName(name)`, `SetDuration(seconds)`, `StackCount()`·`SetStackCount(count)`, `AddGrantedTag(tag)`·`AddAssetTag(tag)`. 고치는 것은 되면 참이다. 안 되면 Warning 뒤 거짓이다.
+- 문맥: `Instigator()`·`Causer()`·`SourceObject()`, `SetCauser(actor)`·`SetSourceObject(object)`, `Hit()`·`SetHit(hit)`, `Origin()`·`SetOrigin(location)`. 맞은 곳은 `World.Physics`와 같은 `TraceHit`다. 일으킨 쪽(`Instigator`)은 고칠 수 없다. 원본 수치를 잡은 컴포넌트와 어긋나기 때문이다.
+- `ApplyTo(target)`은 `AbilityEffectApplied?`, `ApplyToTargets(targets)`는 적용한 수다. 베껴 쓰므로 여러 번 부를 수 있다. `Copy()`는 따로 고칠 사본이다.
+- `ReceivePrepareCost`와 `ReceivePrepareCooldown`이 받는 것은 엔진의 적용 값을 빌린 것이다. 그 함수가 돌아가면 비고, 비어 있는 객체의 함수는 Warning 뒤 아무 일도 하지 않는다. 빌린 것에는 `ApplyTo`와 `KeepWith`가 듣지 않는다.
+
+**`AbilityTargets`.** `AbilityTargetData`(7.3절) 하나를 쥔다.
+
+- `Count()`, `ActorsAt(index)`, `AllActors()`(겹치지 않게), `HasActor(actor)`, `LocationAt(index)`, `OriginAt(index)`, `HitAt(index)`. 범위 밖이면 빈 값이다.
+- `AddActor(actor)`, `AddHit(hit)`, `AddLocation(origin, location)`, `Append(targets)`.
+- 게임이 따로 만든 항목 형식(`Add<T>`)은 개수에 들고 자리와 Actor만 읽힌다. 그 형식의 필드는 C++만 읽는다.
+
+**`AbilityScriptEvent`.** `AbilityEventData`(6.6절)의 스크립트 모양인 struct다. 필드는 `Tag`, `Magnitude`, `Instigator`, `Target`, `OptionalObject`, `OptionalObject2`, `InstigatorTags`, `TargetTags`, `Targets`(`AbilityTargets?`)다. 태그 집합 둘은 비었으면 넣지 않은 것으로 본다. 받을 때는 엔진이 채운 태그다. 이벤트의 효과 문맥은 스크립트에 주지 않는다.
+
+## 9.3 `AbilityWorldSystem`
+
+`World.System<AbilityWorldSystem>()`으로 얻는 `ScriptWorldSystem`이다. 컴포넌트를 아직 모르는 스크립트가 쓴다(UE `UAbilitySystemBlueprintLibrary`).
+
+| 함수 | 내용 |
+|---|---|
+| `Find(object: Object?): AbilitySystemComponent?` | Actor나 컴포넌트에서 능력 컴포넌트를 찾는다(2.7절) |
+| `SendEvent(target: Object?, event: AbilityScriptEvent): int32` | `SendAbilityEvent`. 시작한 능력의 수 |
+| `MakeTargets(): AbilityTargets?` | 빈 대상 목록 |
+| `IsSameAbility(a, b)`·`IsSameEffect(a, b)` | handle 비교 |
+| `IsAbilitySet(ability)`·`IsEffectSet(effect)` | 정해진 handle인지 |
+
+`Abilities` 모듈은 `ScriptWorld`에 기댄다. `ModularGameplay`와 같다.
+
+## 9.4 부르는 쪽
+
+AB7b다.
+
+- 컴포넌트의 함수가 스크립트에 보인다: `GiveAbility`, `RemoveAbility`, `TryActivate`, `TryActivateByTags`, `CancelAbilities`, `SendEvent`, `Preload(effect)`, `ApplyEffect(effect, level)`, `MakeEffectSpec(effect, level)`, `RemoveEffect`, `AttributeValue(attribute)`, `HasTag(tag)`, `ExecuteCue(tag)` 등이다. UE가 Blueprint에 여는 것은 모두 있다.
+- event: 능력의 시작과 끝과 실패, 효과의 붙음과 떨어짐.
+- 수치 감시는 `WatchAttribute(attribute)`가 주는 객체의 `Changed(old, now)` event다. 태그는 `WatchTag(tag)`의 `Changed(count)`다. 같은 수치나 태그면 같은 객체이고, 컴포넌트가 World를 떠날 때까지 산다. 그래서 수명을 신경 쓰지 않고 HUD가 듣는다.
+- Sparks에는 `Name` 형식이 없어 `AttributeRef`를 글로 만드는 함수를 `AbilityWorldSystem`에 둔다.
+
+## 9.5 기다리기
+
+AB7c다. 7.2절의 task마다 능력 함수 하나가 있고 `AbilityWait`(또는 결과를 가진 파생)을 준다. `InitStateWait`와 같은 모양이다.
 
 - `Finished` event가 언제나 한 번 온다. 능력이 먼저 끝났으면 `WasCancelled()`가 참이다. 능력 자신이 기다리던 실행은 이미 취소돼 보지 못하지만, 다른 객체가 기다릴 수 있다. `InitStateWait`의 약속과 같다.
 - 기다리기를 만드는 함수는 언제나 객체를 준다. 시작하지 못했으면(대상이 없음 등) Warning 뒤 다음 단계에 취소로 끝난다. 부르는 쪽이 `?? return`으로 빠져나가며 능력을 끝내지 않는 실수를 만들지 않는다.
@@ -53,39 +145,35 @@ class Fireball : Ability {
 - 여러 번 오는 것(`Repeat`, 계속 듣는 `WaitEvent`)은 `Next` event와 결과 함수를 쓴다.
 - 결과는 `await` 직후에 읽는다. 그 뒤에는 객체가 사라졌을 수 있다. Sparks가 `T?`로 바꿔 이것을 강제한다.
 
-## 9.3 수치
+## 9.6 수치
 
-Sparks 클래스가 `AttributeSet`을 파생한다.
+AB7d다. Sparks 클래스가 `AttributeSet`을 파생한다.
 
 ```
 class WarriorSet : AttributeSet {
     var Rage: AttributeValue = AttributeValue(0.0);
 
-    override fn ReceiveClampBase(attribute: AttributeId, value: float): float {
-        return attribute == AttributeId.Of("Rage") ? Clamp(value, 0.0, 100.0) : value;
+    override fn ReceiveClampBase(attribute: AttributeRef, value: float32): Result<float32> {
+        return IsAttribute(attribute, "Rage") ? Clamp(value, 0.0, 100.0) : value;
     }
 }
 ```
 
 - `AttributeValue` 필드가 수치다. 컴포넌트가 정본을 갖고 필드에 사본을 써 준다(ABD5). 스크립트에서 필드를 쓰면 다음에 덮인다. 컴파일러가 막을 길이 아직 없어, 개발 빌드에서는 정본과 다른 것을 보면 Error로 수치 이름을 말한다.
-- hook은 재정의한 것만 부른다. 묶음을 만들 때 무엇을 재정의했는지 보아 두므로, 재정의하지 않은 수치의 합산은 스크립트를 부르지 않는다.
-- `AttributeId`는 비교할 수 있는 작은 값이다. `Of("Rage")`는 상수로 접히지 않으므로 묶음의 `static let`에 두고 쓴다.
+- hook은 재정의한 것만 부른다. 재정의하지 않은 묶음의 합산은 스크립트를 부르지 않는다.
 
-## 9.4 규칙과 계산
+## 9.7 조건, 계산, 연출 Actor
 
-`ScriptEffectCondition`·`ScriptMagnitudeCalculation`·`ScriptEffectExecution`은 하위 객체이고 스크립트 클래스와 값 묶음을 고른다. StateTree의 스크립트 노드와 같다. 실행 객체는 컴포넌트마다 클래스별로 하나를 만들어 계속 쓴다. 상태를 남기지 않는 것이 규칙이다.
+**조건과 계산(AB7e).** `ScriptEffectCondition`·`ScriptMagnitudeCalculation`·`ScriptEffectExecution`은 하위 객체이고 스크립트 클래스와 값 묶음을 고른다. StateTree의 스크립트 노드와 같다. 실행 객체는 컴포넌트마다 클래스별로 하나를 만들어 계속 쓴다. 상태를 남기지 않는 것이 규칙이다.
 
-- `ReceiveCalculate(context): float`, `ReceiveCanApply(context): bool`, `ReceiveExecute(context, output)`.
+- `ReceiveCalculate(context): Result<float32>`, `ReceiveCanApply(context): Result<bool>`, `ReceiveExecute(context, output): Result<void>`.
 - 스크립트 오류는 실패다. 크기면 적용이 거절되고, 실행이면 결과를 모두 버린다.
 - 기다릴 수 없다. 기다리기를 시작하면 돌아온 뒤 취소한다.
 
-## 9.5 부르는 쪽
+**연출 Actor(AB7f).** `AbilityCueActor`(8.7절)를 Sparks가 파생한다. 신호마다 재정의 함수가 있고, 신호의 값은 struct로 받는다.
 
-- 컴포넌트의 함수와 event가 모두 스크립트에 보인다: `GiveAbility`, `TryActivateByTags`, `Preload(effect)`, `ApplyEffect(effect, level)`, `MakeSpec(effect, level)` → `AbilityEffectSpecBox`, `Attribute(...)`, `HasTag(...)`, `on Abilities.EffectApplied(...)`.
-- 적용 값은 크고 복사 규칙이 있어(3.5절) 객체로 감싼다. `SetCallerValue(tag, value)`를 부르고 `ApplyTo(target)`한다. `ApplyTo`는 복사해 쓰므로 여러 번 부를 수 있다.
-- 수치 감시는 `WatchAttribute(name)`이 주는 `AttributeWatchObject`의 `Changed(old, now)` event다.
+## 9.8 안 되는 것
 
-## 9.6 안 되는 것
-
-- 새 `EffectRule` 종류, `IAbilityCueSink`, 커스텀 질의 함수는 C++만이다.
+- 새 `EffectRule` 종류, `IAbilityCueSink`, 커스텀 질의 함수, 게임이 만든 대상 항목 형식의 필드, 이벤트의 효과 문맥은 C++만이다.
+- Sparks가 `SpawnActor`로 만드는 Actor의 필드를 `Awake` 앞에 채우는 길은 없다. 만든 뒤에 채운다.
 - 예측(`@deterministic`)하는 능력은 AB9 뒤다.

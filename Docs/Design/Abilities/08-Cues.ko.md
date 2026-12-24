@@ -184,7 +184,7 @@ World마다 `AbilityCueSubsystem`이 시작할 때 목록의 에셋을 비동기
 Plume 시스템과 소리는 `Cue` bundle로 처음 쓸 때 읽고, World가 끝날 때까지 쥔다. 처음 쓸 때 읽으면 늦으므로 미리 읽는 길이 있다.
 
 - 능력과 효과의 실행 사본은 거기서 닿는 모든 효과와 능력이 보낼 신호 태그의 목록을 갖는다(`AbilityTemplateSet::CueTags`). 효과의 `cues`와 능력 정의의 `extraCues`를 모은 것이다. `extraCues`에는 능력의 코드가 보내는 태그를 적는다.
-- World가 사본을 만들 때마다 `IAbilityCueSink::PreloadCues(tags)`를 부르고, `AbilityCueSubsystem`이 그 신호로 낼 이펙트와 소리를 읽기 시작한다. 태그에 맞는 에셋과, `callParent`로 함께 낼 에셋의 것이다. 사본은 능력을 받을 때, 컴포넌트가 시작 능력과 시작 효과, 태그 효과 테이블, 입력 묶음을 읽을 때, `Preload`를 부를 때 만든다. 그래서 능력이나 효과를 미리 읽으면 연출도 함께 읽는다.
+- World가 사본을 만들 때마다 `IAbilityCueSink::PreloadCues(tags)`를 부르고, `AbilityCueSubsystem`이 그 신호로 낼 이펙트와 소리를 읽기 시작한다. 태그에 맞는 에셋과, `callParent`로 함께 낼 에셋의 것이다. 사본은 능력을 받을 때, 컴포넌트가 시작 능력과 시작 효과, 태그 효과 테이블, `AbilityInputMap`을 읽을 때, `Preload`를 부를 때 만든다. 그래서 능력이나 효과를 미리 읽으면 연출도 함께 읽는다.
 - 태그 테이블을 아직 만드는 중이면 태그를 적어 두었다가 만든 뒤에 읽는다. 받는 곳을 늦게 정하면 이미 살아 있는 사본의 태그를 그때 알린다.
 - 능력 밖의 코드가 보내는 신호는 `AbilityCueSubsystem::PreloadCues(tags)`로 미리 읽는다. 코드가 `Build*TemplateSet`으로 스스로 만든 사본도 World가 모르므로 `CueTags()`를 거기에 준다.
 - 미리 읽기를 시작하지 못하면(할당 실패) Error를 남기고, 처음 쓸 때 다시 읽는다. 읽다가 실패한 것은 다시 읽지 않는다.

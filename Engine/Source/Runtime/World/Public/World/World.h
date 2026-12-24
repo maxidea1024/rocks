@@ -1259,6 +1259,33 @@ public:
         return scriptEntryDepth_ != 0;
     }
 
+    // RunAfterScriptCall이 부르는 함수다.
+    using AfterScriptCall = void (*)(void* context) noexcept;
+
+    // 지금 도는 스크립트가 모두 돌아온 뒤에 run(context)를 한 번 부르기로 한다(Docs/Design/
+    // EngineRuntime 7.4절 ERD203). 스크립트가 부른 C++이 그 스크립트의 실행을 취소하거나 같은
+    // 객체의 스크립트를 다시 시작하려는데, 도는 조각이 아직 있어 못 할 때 쓴다. 가장 바깥
+    // EndScriptEntry가 지연 변경 다음에 요청 순서로 부른다. World 스레드에서만 부른다.
+    //
+    // 결과: 부르기로 했으면 참이다. 스크립트 진입 밖이면 거짓이고 run을 부르지 않으므로 그 자리에서
+    // 바로 하면 된다. 할당 실패는 OutOfMemory이고 부르지 않는다. context는 불리거나
+    // CancelAfterScriptCall로 거둘 때까지 살아 있어야 한다. 같은 요청을 두 번 하면 두 번 부른다.
+    //
+    // 사용 예:
+    //   auto later = world.RunAfterScriptCall(&FinishStops, this);
+    //   if (later && !later.Value()) {
+    //       FinishStops(this); // 스크립트가 돌고 있지 않다
+    //   }
+    Result<bool> RunAfterScriptCall(AfterScriptCall run, void* context) noexcept;
+
+    // context로 한 요청 가운데 아직 부르지 않은 것을 모두 거둔다. context가 사라지기 전에 부른다.
+    void CancelAfterScriptCall(void* context) noexcept;
+
+    // 스크립트 진입이 한 번 끝날 때 RunAfterScriptCall의 요청을 부르는 수의 한도다. 요청이
+    // 스크립트를 부르고 그 스크립트가 다시 요청을 만드는 일이 끝나지 않을 때 멈춘다. 남은 요청은
+    // 다음 진입 끝이나 그 프레임의 파괴 정리 앞에서 이어서 부른다.
+    static constexpr uint32 MaxAfterScriptCalls = 1024;
+
     // 적용을 기다리는 지연 변경 수다(시험·진단 — 같은 대상·같은 종류는 하나).
     usize DeferredChangeCount() const noexcept {
         return deferredChanges_.Size();
@@ -3268,6 +3295,8 @@ private:
     bool ReserveDeferredChanges(usize objects) noexcept;
     // 창·진입 끝: 적용 중·종료 정리 중이 아니고 큐가 있으면 적용한다.
     void ApplyDeferredChangesAtBoundary() noexcept;
+    // RunAfterScriptCall의 요청을 부른다. 스크립트 진입 안이거나 이미 부르는 중이면 아무 일도 없다.
+    void RunAfterScriptCalls() noexcept;
     // 큐를 최대 MaxChangeApplyRounds round 적용한다(넘기면 남긴다 — 넘김 경고·요약).
     void ApplyDeferredChanges() noexcept;
     void ApplyDeferredChange(const DeferredChange& change) noexcept;
@@ -3885,6 +3914,16 @@ private:
     Array<DeferredChange> deferredChanges_{allocator_};
     Array<DeferredChange> applyingChanges_{allocator_};
     uint32 scriptEntryDepth_ = 0;
+    // 스크립트가 돌아온 뒤에 부를 것이다(ERD203).
+    struct AfterScriptCallRequest {
+        AfterScriptCall run = nullptr;
+        void* context = nullptr;
+    };
+
+    Array<AfterScriptCallRequest> afterScriptCalls_{allocator_};
+    bool runningAfterScriptCalls_ = false;
+    // 요청이 한도를 넘어 남은 뒤 아직 비지 않았는지다(경고를 한 번만 한다).
+    bool afterScriptCallsCarried_ = false;
     uint32 changeWindowDepth_ = 0;
     // 활성 전환 깊이(ActivationScope)다.
     uint32 activationDepth_ = 0;
