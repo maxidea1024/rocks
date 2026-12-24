@@ -6,8 +6,8 @@ if (args.Length != 2 || args[0] != "--executable" || !File.Exists(args[1]))
     return 2;
 }
 
-// 시험 프로젝트의 최소 기술자다(필수 fileVersion만 — 에셋 명령이 기술자를 읽어 프로젝트가 켠 플러그인을 푼다, UiToolkit 53.7.5절 6항 b).
-const string MinimalProjectDescriptor = "{ \"fileVersion\": 1 }\n";
+// 시험 프로젝트의 최소 기술자다(필수인 fileVersion과 engineVersion만 — 에셋 명령이 기술자를 읽어 프로젝트가 켠 플러그인을 푼다, UiToolkit 53.7.5절 6항 b).
+const string MinimalProjectDescriptor = "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n";
 
 string executable = Path.GetFullPath(args[1]);
 string workingDirectory = Path.GetDirectoryName(executable)!;
@@ -16,6 +16,10 @@ int failures = 0;
 // Engine/Content의 엔진 기본 머티리얼을 색인·쿠킹하지 않는다 — AssetSystem 10.4절 EC2 세부 5, MaterialSystem 11.3절 EC4b).
 string toolRoot = Path.Combine(Path.GetTempPath(), $"rocks-commandlet-engine-{Environment.ProcessId}");
 string toolExecutable = EngineCookLayout(executable, toolRoot);
+// 실행 파일에 실린 견본 플러그인 하나만 격리한 엔진에 둔다(기술자만 — 모듈은 실행 파일 안에 있다).
+const string SamplePluginFile = "Engine/Plugins/Samples/UiInventorySample/UiInventorySample.rocksplugin";
+Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(toolRoot, SamplePluginFile))!);
+File.Copy(Path.Combine(FindRepositoryRoot(executable).FullName, SamplePluginFile), Path.Combine(toolRoot, SamplePluginFile), true);
 
 async Task Check(string label, string[] arguments, int exit, string stdout, string stderr, string? directory = null)
 {
@@ -457,11 +461,11 @@ try
     Directory.CreateDirectory(linkedPlugin);
     Directory.CreateDirectory(ghostDirectory);
     File.WriteAllText(Path.Combine(linkedPlugin, "LinkedPlugin.rocksproject"),
-        "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"UiInventorySample\", \"enabled\": true } ] }\n");
+        "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": \"UiInventorySample\", \"enabled\": true } ] }\n");
     File.WriteAllText(Path.Combine(missingPlugin, "MissingPlugin.rocksproject"),
-        "{ \"fileVersion\": 1, \"plugins\": [ { \"name\": \"GhostPlugin\", \"enabled\": true } ] }\n");
+        "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": \"GhostPlugin\", \"enabled\": true } ] }\n");
     File.WriteAllText(Path.Combine(ghostDirectory, "GhostPlugin.rocksplugin"),
-        "{ \"fileVersion\": 1, \"modules\": [ { \"name\": \"GhostPlugin\", \"type\": \"Runtime\" } ] }\n");
+        "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"0.1\", \"friendlyName\": \"Ghost Plugin\", \"modules\": [ { \"name\": \"GhostPlugin\", \"type\": \"Runtime\" } ] }\n");
     Directory.CreateDirectory(noDescriptor);
     Directory.CreateDirectory(outside);
     void WriteContent(string root, string relative, byte[] bytes)
@@ -522,10 +526,10 @@ try
     }
 
     await Check("asset-list empty project", ["asset-list", $"--project={empty}"], 0, "", "");
-    // 켠 플러그인: 실행 파일에 실린 견본 플러그인은 조용히 시작하고, 실리지 않은 모듈은 경고 줄을 쓰고 계속한다
+    // 켠 플러그인(에셋 타입을 등록하는 --type 목록): 실행 파일에 실린 견본 플러그인은 조용히 시작하고, 실리지 않은 모듈은 경고 줄을 쓰고 계속한다
     // (UiToolkit 53.7.5절 6항 b).
-    await Check("asset-list linked plugin", ["asset-list", $"--project={linkedPlugin}"], 0, "", "");
-    await Check("asset-list plugin that is not linked", ["asset-list", $"--project={missingPlugin}"], 0, "",
+    await Check("asset-list linked plugin", ["asset-list", "--type=Skeleton", $"--project={linkedPlugin}"], 0, "", "");
+    await Check("asset-list plugin that is not linked", ["asset-list", "--type=Skeleton", $"--project={missingPlugin}"], 0, "",
         "asset-list: warning: GhostPlugin: plugin module is not linked into this host");
     await Check("asset-list content is a file", ["asset-list", $"--project={fileContent}"], 1, "", "cannot scan");
     await Check("asset-list help", ["asset-list", "--help"], 0, "usage: asset-list", "");
