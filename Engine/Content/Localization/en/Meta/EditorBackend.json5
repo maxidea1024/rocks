@@ -104,6 +104,10 @@
       "source": "Load the cells of a streaming level around the player, as the cooked game does. When off, Tryout loads the whole level at once.",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming Help"
     },
+    "66f27128-094d-a522-c4a7-213920daa2ec": {
+      "source": "Has Description",
+      "context": "rocks::editor::GraphNodeObject::hasDescription DisplayName"
+    },
     "68b095e0-757a-e562-0a8e-9d566de3637a": {
       "source": "Culture tag the game text uses in Tryout, such as ko or pt-BR. Empty uses the source language.",
       "context": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage Help"
