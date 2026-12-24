@@ -47,6 +47,7 @@
 #include <UiWorld/InputIconSubsystem.h>
 #include <UiWorld/UiAssetBrushes.h>
 #include <UiWorld/PlayerScreenUi.h>
+#include <EngineAudio/AudioEngineHostOptions.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
@@ -322,6 +323,10 @@ public:
         // 소리 녹음 경로와 길이다(`--capture-audio`). null이면 녹음하지 않는다.
         const char* captureAudioPath = nullptr;
         uint64 captureAudioSeconds = 0;
+        // 거짓이면 소리를 다 쓴 뒤에도 --frames까지 돈다(영상을 함께 찍는다).
+        bool exitAfterAudio = true;
+        // 0이 아니면 소리를 장치 없이 프레임마다 1/audioFrameRate초씩 렌더한다(FrameLockedAudio).
+        uint32 audioFrameRate = 0;
         // HUD 표시줄 준비 캡처의 K와 상한 프레임이다(`--capture-after-hud-ready` — Docs/Design/
         // UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4c). 0이면 쓰지 않는다. 쓰면
         // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
@@ -547,6 +552,7 @@ public:
 #if SANDBOX_EDITOR_SOURCE
         UpdateShowcaseSupply(engine);
 #endif
+        RenderFrameAudio(engine);
         if (screen_ != nullptr) {
             if (textures_ != nullptr) {
                 textures_->Update();
@@ -788,7 +794,7 @@ private:
         Failed
     };
 
-    // 녹음을 시작하고, 파일을 다 쓴 프레임에 Engine 종료를 요청한다.
+    // 녹음을 시작하고, 파일을 다 쓴 프레임에 Engine 종료를 요청한다(영상을 함께 찍지 않을 때).
     void UpdateAudioCapture(Engine& engine) noexcept {
         if (options_.captureAudioPath == nullptr) {
             return;
@@ -803,6 +809,7 @@ private:
                     : Result<void>::Failure(ErrorCode::NotFound);
             if (started) {
                 audioCapture_ = AudioCaptureState::Recording;
+                Log::Info(LogSandboxHost, "The sound capture starts at frame {Frame}", pumped_);
             } else if (started.Error() != ErrorCode::NotReady ||
                        pumped_ >= AudioCaptureDeadlineFrames) {
                 Log::Error(LogSandboxHost, "The sound capture could not be started: {Error}",
@@ -815,7 +822,32 @@ private:
             // 쓰지 못한 까닭은 엔진이 로그로 남긴다.
             audioCapture_ = audio->LastOutputCaptureResult() ? AudioCaptureState::Written
                                                              : AudioCaptureState::Failed;
-            engine.RequestExit();
+            if (options_.exitAfterAudio) {
+                engine.RequestExit();
+            }
+        }
+    }
+
+    // 프레임 고정 소리면 이 프레임 길이만큼 렌더하고 소비한다. 나머지는 다음 프레임으로 넘겨 전체
+    // 길이가 프레임 수와 정확히 맞는다.
+    void RenderFrameAudio(Engine& engine) noexcept {
+        auto* audio =
+            options_.audioFrameRate != 0 ? engine.GetSubsystem<AudioEngineSubsystem>() : nullptr;
+        audio::AudioOutputDevice* device = audio != nullptr ? audio->Device() : nullptr;
+        if (device == nullptr || device->NullOutput() == nullptr) {
+            return;
+        }
+
+        const audio::AudioOutputFormat& format = device->Info().format;
+        audioRemainder_ += format.sampleRate;
+        uint32 frames = audioRemainder_ / options_.audioFrameRate;
+        audioRemainder_ %= options_.audioFrameRate;
+        device->RenderAvailable();
+        while (frames != 0) {
+            const uint32 chunk = math::Min(frames, format.callbackFrames);
+            device->NullOutput()->Pump(chunk);
+            device->RenderAvailable();
+            frames -= chunk;
         }
     }
 
@@ -853,6 +885,8 @@ private:
 
     // 오디오 장치가 이 프레임까지 준비되지 않으면 녹음 실패다.
     static constexpr uint64 AudioCaptureDeadlineFrames = 120;
+    // 프레임 고정 소리에서 다음 프레임으로 넘기는 몫이다(표본 수 × audioFrameRate의 나머지).
+    uint32 audioRemainder_ = 0;
 
     input::InputQueue& queue_;
     Options options_;
@@ -1131,6 +1165,38 @@ private:
     bool decodersRegistered_ = false;
 };
 
+// 소리를 실제 시간이 아니라 프레임에 맞춰 렌더하는 오디오 엔진 선택이다(`--capture-audio`와
+// `--fixed-frame-delta`). 장치를 열지 않고 HostLoopBridge가 프레임마다 한 프레임 길이만큼 돌린다.
+// 엔진보다 먼저 선언해 엔진 뒤에 소멸한다.
+class FrameLockedAudio {
+public:
+    FrameLockedAudio(HostServices& services, bool enabled) noexcept : services_(services) {
+        options_.controlMode = AudioControlMode::Inline;
+        options_.renderMode = audio::AudioRenderMode::Manual;
+        options_.nullMode = audio::NullAudioOutputMode::Manual;
+        options_.useBackend = false;
+        registered_ = enabled && services_.Register(options_).IsOk();
+    }
+
+    ~FrameLockedAudio() noexcept {
+        if (registered_) {
+            (void)services_.Unregister(options_);
+        }
+    }
+
+    FrameLockedAudio(const FrameLockedAudio&) = delete;
+    FrameLockedAudio& operator=(const FrameLockedAudio&) = delete;
+
+    bool Registered() const noexcept {
+        return registered_;
+    }
+
+private:
+    HostServices& services_;
+    AudioEngineHostOptions options_;
+    bool registered_ = false;
+};
+
 // 엔진을 GameInstance(기본 맵 "Main" — PlayerStart, 첫 LocalPlayer의 SandboxPawn)로 돌린다
 // (Docs/Design/EngineRuntime 21.5절). 헤드리스는 고정 delta로 options.frames만큼, 창 모드는 실제
 // 시간으로 창이 닫히거나 frames(0이면 상한 없음)까지 돈다. 프레임 입력 상태를 첫 LocalPlayer의 입력
@@ -1269,8 +1335,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     UniquePtr<ui::UiAssetBrushes> uiBrushes;
     UniquePtr<RenderSceneConnection> sceneConnection;
     if (options.window) {
-        auto created = CreateSandboxWindow(allocator, options,
-                                           splash == nullptr && !options.hiddenWindow);
+        auto created =
+            CreateSandboxWindow(allocator, options, splash == nullptr && !options.hiddenWindow);
         if (!created) {
             return 1;
         }
@@ -1376,6 +1442,15 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 #endif
 
+    const bool frameLocked = options.captureAudioPath != nullptr && options.fixedFrameDelta;
+    const FrameLockedAudio frameLockedAudio(modules.Services(), frameLocked);
+    if (frameLocked && !frameLockedAudio.Registered()) {
+        Log::Error(LogSandboxHost, "The frame-locked sound options could not be registered");
+        return 1;
+    }
+
+    hookOptions.audioFrameRate = frameLocked ? options.fixedFrameRate : 0;
+    hookOptions.exitAfterAudio = options.captureVideoPath == nullptr;
     HostLoopBridge bridge(allocator, queue, hookOptions);
     EngineConfig config;
     config.hooks = &bridge;

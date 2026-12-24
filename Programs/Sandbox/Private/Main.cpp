@@ -59,7 +59,9 @@
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
 //                                  크기를 1000×600으로 바꾼다
 //                                  --capture-audio <wav> --capture-audio-seconds N은 엔진의 최종
-//                                  소리를 N초 녹음해 쓰고 끝낸다(--window 필요, 실제 시간)
+//                                  소리를 N초 녹음해 쓰고 끝낸다(--window 필요, 실제 시간).
+//                                  --fixed-frame-delta를 함께 주면 장치 없이 프레임마다 한 프레임
+//                                  길이만큼 렌더한다(영상과 어긋나지 않는다)
 //                                  --capture-video <path>는 --capture-frame N(기본 1)부터
 //                                  --frames까지 화면을 RGBA8로 이어 쓴다(--fixed-frame-delta 필요 —
 //                                  초당 60장)
@@ -599,11 +601,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    // 소리 녹음은 창 모드(실제 시간으로 도는 실행)에서만 쓰고 경로와 길이를 함께 준다. 길이의
-    // 상한은 엔진이 판정한다.
+    // 소리 녹음은 창 모드에서만 쓰고 경로와 길이를 함께 준다. 길이의 상한은 엔진이 판정한다.
     if ((options.captureAudioPath != nullptr) != (options.captureAudioSeconds != 0) ||
-        (options.captureAudioPath != nullptr &&
-         (!engine || !options.window || options.fixedFrameDelta))) {
+        (options.captureAudioPath != nullptr && (!engine || !options.window))) {
         return Usage();
     }
 
@@ -611,6 +611,14 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     if (options.captureVideoPath != nullptr &&
         (!engine || !options.window || !options.render || !options.fixedFrameDelta ||
          !framesGiven || options.capturePath != nullptr)) {
+        return Usage();
+    }
+
+    // 영상과 소리를 함께 찍으면 프레임 수로 끝나므로, 소리를 다 채우고 파일을 쓸 프레임까지 있어야
+    // 한다.
+    constexpr rocks::uint64 AudioFileFrames = 4;
+    if (options.captureVideoPath != nullptr && options.captureAudioPath != nullptr &&
+        options.frames < options.captureAudioSeconds * options.fixedFrameRate + AudioFileFrames) {
         return Usage();
     }
 
