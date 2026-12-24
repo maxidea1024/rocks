@@ -628,6 +628,11 @@ Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args)
     }
 
     viewTool_ = Move(made.Value());
+    // 에셋 세션이 없는 창은 원본을 고치지 못한다(UV 콤보에 지우기 항목이 없다).
+    if (editor.details.assets == nullptr) {
+        return Result<void>::Success();
+    }
+
     auto removal = SharedPtr<StaticMeshUvRemoval>::TryMake(allocator_, allocator_);
     if (!removal) {
         return Result<void>::Failure(removal.Error());
@@ -638,7 +643,6 @@ Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args)
                                                .mesh = editor.details.object,
                                                .assets = editor.details.assets,
                                                .window = editor.window,
-                                               .layout = layout_.Get(),
                                                .view = viewTool_.Get(),
                                                .shaper = editor.details.shaper,
                                                .docks = WeakPtr<ui::DockManager>(docks_)});

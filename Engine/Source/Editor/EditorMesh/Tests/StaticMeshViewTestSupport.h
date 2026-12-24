@@ -137,10 +137,12 @@ private:
 // 소켓 셋과 형상 둘(구 0, 상자 0)이 있는 Box 메시의 창에, 시험 메시를 읽는 도구를 건 시험대다.
 // 카메라는 위에서 똑바로 내려다보는 직교이고 한 픽셀이 1 cm다.
 struct ViewBench {
-    ViewBench() noexcept
-        : settings(worlds), mesh(scene.allocator), collisionEditing(scene.allocator),
-          collision(collisionEditing.State()), set(scene.allocator), bindings(scene.allocator),
-          tool(scene.allocator), out(scene.allocator) {
+    // sessionAllocator는 에셋 세션이 쓰는 할당기다(할당 실패 시험 — null이면 장면의 것).
+    explicit ViewBench(Allocator* sessionAllocator = nullptr) noexcept
+        : scene(sessionAllocator), settings(worlds), mesh(scene.allocator),
+          collisionEditing(scene.allocator), collision(collisionEditing.State()),
+          set(scene.allocator), bindings(scene.allocator), tool(scene.allocator),
+          out(scene.allocator) {
         if (!scene.ready || !worlds.registered || !settings.ready ||
             !mesh_socket_test::PutSockets(scene) || !PutShapes()) {
             return;

@@ -32,16 +32,16 @@ class AssetEditorWindow;
 class EditCommands;
 class EditDocument;
 class EditorAssetSession;
-class MeshDetailsLayout;
 class StaticMeshViewTool;
 
 // 보고 있는 UV 채널을 지울 수 있는지다.
 enum class UvRemovalState : uint8 {
     // 보고 있는 채널이 없거나, 고칠 수 없거나, 원본에 지울 채널이 없다.
     Unavailable,
-    // 화면이 보이는 메시가 문서의 원본과 달라, 보이는 채널이 원본의 어느 것인지 모른다. 저장하면
-    // 풀린다.
+    // 원본을 고치고 저장하지 않아, 저장된 메시를 보이는 화면의 채널이 원본의 어느 것인지 모른다.
     Unsaved,
+    // 저장했지만 화면이 아직 그 메시로 바뀌지 않았다.
+    Outdated,
     Ready,
 };
 
@@ -51,8 +51,7 @@ enum class UvRemovalState : uint8 {
 //
 // 사용 예:
 //   removal->Start({.document = document, .commands = commands, .mesh = mesh, .assets = assets,
-//                   .window = window, .layout = layout, .view = viewTool, .shaper = shaper,
-//                   .docks = docks});
+//                   .window = window, .view = viewTool, .shaper = shaper, .docks = docks});
 //   if (removal->State() == UvRemovalState::Ready) { removal->Ask(); }
 class StaticMeshUvRemoval final : public EnableSharedFromThis<StaticMeshUvRemoval> {
 public:
@@ -67,7 +66,6 @@ public:
         ObjectHandle mesh{};
         EditorAssetSession* assets = nullptr;
         AssetEditorWindow* window = nullptr;
-        const MeshDetailsLayout* layout = nullptr;
         StaticMeshViewTool* view = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         WeakPtr<ui::DockManager> docks{};

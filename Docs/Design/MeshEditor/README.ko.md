@@ -49,7 +49,7 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 66 | 2026-12-25 | MX8g 구현, UV 채널 지우기의 세부를 정함(16.8절): UV 콤보의 Remove Selected, 켜짐 조건, 라이트맵이 쓰는 채널의 거절, bulk에서 채널만 빼기. 렌더러의 보기가 먼저 있어야 하는 Vert Colors·Physical Material Masks는 MX8h로 나눔 |
+| 66 | 2026-12-25 | MX8g 구현, UV 채널 지우기의 세부를 정함(16.8절): UV 콤보의 Remove Selected, 켜짐 조건, 라이트맵이 쓰는 채널의 거절, bulk에서 채널만 빼기. 렌더러의 보기가 먼저 있어야 하는 Vert Colors·Physical Material Masks는 MX8h로 나눔. 리뷰 반영: 저장한 뒤에도 화면이 옛 메시를 보이는 동안은 끔, 다른 편집이 열려 있으면 지우지 않음 |
 | 65 | 2026-12-25 | MX8f gizmo의 세부를 정함(16.7절): 대상과 틀, 모드와 툴바의 Transform 묶음, 끌기 하나가 실행 취소 하나, Alt 끌기 복제, 정점 클릭으로 소켓 옮기기. 공용 인터페이스 `EditorViewportGizmoModes`와 `AppendEditorViewportGizmoModes`(레벨 viewport도 씀) |
 | 64 | 2026-12-25 | MX8e 구현(16.6절): 정적 메시 viewport에 소켓·충돌·정점·법선·접선·종법선·Pivot·Bounds 그리기, Show 메뉴의 Mesh Components 묶음과 단축키, 클릭으로 소켓·형상·변 고르기, 화면 글, UV 콤보. `EditorPreviewViewport::SetOverlay`·`SetShowMenu`. 뒤나 옆을 보이는 변은 후보에서 먼저 빼는 것과 Ctrl·Shift 빈 클릭의 규칙을 정함. Vert Colors·Physical Material Masks는 렌더러의 보기를 기다리는 MX8g로 나눔 |
 | 63 | 2026-12-25 | MX8d 구현(16.5절): Socket Manager 탭(검색, 여러 개 고르기, 칸 안 이름 바꾸기, 고른 소켓 하나나 여럿의 Details), 소켓 만들기·복제·지우기·이름 바꾸기, 소켓과 충돌 형상이 함께 쓰는 공용 편집 명령, Edit 메뉴의 Sockets 묶음. 기본 배치 판 3. 복제는 형상을 먼저 한다고 바로잡음 리뷰에서 `StaticMesh::sockets`·`simpleCollision`이 노출되지 않아 편집 명령이 모두 거부된 것을 찾아 노출했다(EditorMetadata 5.18·5.31절). Details에 "Primitives"가 생긴다 |

@@ -5,7 +5,7 @@
 #include "StaticMeshUvRemoval.h"
 
 #include "../EditorMeshLog.h"
-#include "../MeshDetailsLayout.h"
+#include "../MeshAssetName.h"
 #include "../MeshNotice.h"
 #include "MeshDrawSource.h"
 #include "StaticMeshViewTool.h"
@@ -78,7 +78,7 @@ Result<void> StaticMeshUvRemoval::Start(StartArgs&& args) noexcept {
     const AssetDocument* const asset =
         args.document != nullptr ? args.document->AsAssetDocument() : nullptr;
     if (asset == nullptr || args.commands == nullptr || args.assets == nullptr ||
-        args.layout == nullptr || args.view == nullptr) {
+        args.view == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -136,9 +136,12 @@ UvRemovalState StaticMeshUvRemoval::FindTargetIn(const StaticMesh& mesh,
     }
 
     // 화면은 저장된 메시를 보인다. 원본이 그것과 다르면 LOD와 채널의 번호가 어긋날 수 있다.
-    if (drawn.Value().lodCount != StaticMeshCookedLodCount(mesh) ||
-        !AreStaticMeshSourcesSaved(args_.assets->Packages(), asset_, mesh)) {
+    if (!AreStaticMeshSourcesSaved(args_.assets->Packages(), asset_, mesh)) {
         return UvRemovalState::Unsaved;
+    }
+
+    if (drawn.Value().lodCount != StaticMeshCookedLodCount(mesh)) {
+        return UvRemovalState::Outdated;
     }
 
     const Optional<StaticMeshCookedLod> lod = FindStaticMeshCookedLod(mesh, drawn.Value().key.lod);
@@ -146,11 +149,21 @@ UvRemovalState StaticMeshUvRemoval::FindTargetIn(const StaticMesh& mesh,
         return UvRemovalState::Unavailable;
     }
 
+    const StaticMeshSourceLod& source = mesh.sourceLods[lod.Value().sourceLod];
+    const uint32 channels = MeshSourceUvChannels(source.source, *names);
+    if (channels < 2) {
+        return UvRemovalState::Unavailable;
+    }
+
+    // 저장한 뒤에도 화면이 새로 쿠킹한 메시로 바뀌기 전에는 지운 채널이 아직 보인다. 지울 때마다
+    // 수가 줄므로 수로 안다.
+    if (drawn.Value().uvChannels != StaticMeshCookedUvChannels(source.build, channels)) {
+        return UvRemovalState::Outdated;
+    }
+
     // 쿠킹할 때 만든 라이트맵 채널은 원본에 없다.
     const uint32 channel = args_.view->Views().UvChannel().Value();
-    const uint32 channels =
-        MeshSourceUvChannels(mesh.sourceLods[lod.Value().sourceLod].source, *names);
-    if (channels < 2 || channel >= channels) {
+    if (channel >= channels) {
         return UvRemovalState::Unavailable;
     }
 
@@ -181,7 +194,7 @@ Result<Text> StaticMeshUvRemoval::Question(const Target& target,
     }
 
     String name(allocator_);
-    if (auto named = args_.layout->AssetNameOf(args_.mesh, name); !named) {
+    if (auto named = MeshAssetName(*args_.assets, args_.mesh, name); !named) {
         return Result<Text>::Failure(named.Error());
     }
 
@@ -276,6 +289,15 @@ void StaticMeshUvRemoval::Answer(const Target& target, uint64 revision, bool acc
 
 Result<void> StaticMeshUvRemoval::Remove(const Target& target) noexcept {
     TransactionHistory& history = args_.document->History();
+    // 열린 Transaction 안에서 쓰면 바깥 기록에 섞이고, 실패했을 때 바깥 편집까지 취소한다.
+    if (auto idle = history.CheckIdle(); !idle) {
+        return idle;
+    }
+
+    if (auto entry = history.CheckCommandEntry(); !entry) {
+        return entry;
+    }
+
     const NamePool& names = *history.Registry().Names();
     EditorPackageSet& packages = args_.assets->Packages();
     BulkDataRef uvs;

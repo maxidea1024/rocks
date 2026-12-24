@@ -41,6 +41,11 @@ ROCKS_MESHTOOLS_API uint32 StaticMeshCookedLodCount(const StaticMesh& mesh) noex
 ROCKS_MESHTOOLS_API uint32 MeshSourceUvChannels(const MeshSourceData& data,
                                                 const NamePool& names) noexcept;
 
+// UV 채널이 sourceChannels개인 원본을 build로 쿠킹하면 나오는 채널 수다. 라이트맵 UV를 만드는
+// 설정은 채널을 늘릴 수 있다. baked를 읽는 LOD는 채널을 늘리지 않으므로 쓰지 않는다.
+ROCKS_MESHTOOLS_API uint32 StaticMeshCookedUvChannels(const MeshBuildSettings& build,
+                                                      uint32 sourceChannels) noexcept;
+
 // 쿠킹이 읽는 원본이 모두 id의 파일에 있는 값인지다. 저장한 뒤 원본을 바꿨거나(LOD 임포트, UV 채널
 // 지우기, 그 실행 취소) 아직 저장하지 않은 패키지면 거짓이다. 화면이 저장된 메시를 보이는 동안
 // 보이는 LOD와 채널의 번호를 믿어도 되는지 이것으로 안다.

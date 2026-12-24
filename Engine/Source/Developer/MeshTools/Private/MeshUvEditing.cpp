@@ -1,5 +1,6 @@
 #include <MeshTools/MeshUvEditing.h>
 
+#include "StaticMeshLightmapUvs.h"
 #include "StaticMeshLodInputs.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -89,6 +90,11 @@ uint32 StaticMeshCookedLodCount(const StaticMesh& mesh) noexcept {
 uint32 MeshSourceUvChannels(const MeshSourceData& data, const NamePool& names) noexcept {
     const usize index = FindUvRecord(data, names);
     return index < data.attributes.Size() ? data.attributes[index].channels : 0;
+}
+
+uint32 StaticMeshCookedUvChannels(const MeshBuildSettings& build, uint32 sourceChannels) noexcept {
+    return build.generateLightmapUVs ? mesh_build::LightmapUvChannelCount(build, sourceChannels)
+                                     : sourceChannels;
 }
 
 bool AreStaticMeshSourcesSaved(const EditorPackageSet& packages, AssetId id,

@@ -5,6 +5,7 @@
 #include "MeshDetailsLayout.h"
 
 #include "EditorMeshLog.h"
+#include "MeshAssetName.h"
 
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -150,18 +151,6 @@ Result<SharedPtr<ui::Button>> MakeSlotIconButton(Allocator& allocator,
 Result<SharedPtr<ui::StackPanel>> MakeLine(Allocator& allocator,
                                            ui::StackDirection direction) noexcept {
     return SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, direction);
-}
-
-// 논리 경로의 마지막 구성 요소다(에셋 이름).
-StringView LeafOf(StringView path) noexcept {
-    usize start = 0;
-    for (usize at = 0; at < path.ByteCount(); ++at) {
-        if (path.Data()[at] == '/') {
-            start = at + 1;
-        }
-    }
-
-    return path.SliceBytes(start, path.ByteCount() - start);
 }
 
 // 원소 index의 참조 멤버를 target으로 쓴다(같으면 거짓).
@@ -743,28 +732,7 @@ Result<void> MeshDetailsLayout::AssetNameOf(ObjectHandle asset, String& out) con
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    EditorPackageSet& set = assets_.assets->Packages();
-    auto package = set.Registry().GetOutermost(set.Access(), asset);
-    if (!package) {
-        return Result<void>::Failure(package.Error());
-    }
-
-    const EditorPackageInfo* info = set.FindByPackage(package.Value());
-    if (info == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    // 색인 경로가 먼저다(이동·이름 바꾸기를 따라간다). 저장하지 않은 새 패키지는 색인에 없고
-    // 패키지가 만든 경로를 쥔다(셸 창 제목과 같다).
-    if (auto entry = assets_.assets->Service().Index().FindById(info->id); entry) {
-        return out.TryAssign(LeafOf(entry.Value()->path.View()));
-    }
-
-    if (info->logicalPath.IsEmpty()) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    return out.TryAssign(LeafOf(info->logicalPath.View()));
+    return MeshAssetName(*assets_.assets, asset, out);
 }
 
 void MeshDetailsLayout::SetSlotMaterial(uint32 slot, ObjectHandle material) noexcept {

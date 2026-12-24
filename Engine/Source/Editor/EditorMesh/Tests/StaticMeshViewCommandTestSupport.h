@@ -18,7 +18,8 @@ namespace static_mesh_view_test {
 
 // 창의 도구가 시험 메시를 읽는 창과 그 명령 목록이다.
 struct CommandBench : ViewBench {
-    CommandBench() noexcept : shortcuts(scene.allocator) {
+    explicit CommandBench(Allocator* sessionAllocator = nullptr) noexcept
+        : ViewBench(sessionAllocator), shortcuts(scene.allocator) {
         if (!ready) {
             return;
         }

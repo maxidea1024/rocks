@@ -46,6 +46,10 @@ constexpr TextLiteral UvRemoveUnsavedToolTip =
     Loc("StaticMeshEditor.Uv.RemoveUnsavedToolTip",
         "Save the static mesh before removing a UV channel. The viewport still shows the saved "
         "mesh.");
+constexpr TextLiteral UvRemoveOutdatedToolTip =
+    Loc("StaticMeshEditor.Uv.RemoveOutdatedToolTip",
+        "The viewport still shows an older version of the static mesh. A UV channel can be "
+        "removed once the viewport shows the saved mesh.");
 
 struct Row {
     Guid id;
@@ -124,10 +128,23 @@ void AddUvEntry(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>& weak,
                    .toolTip = Move(toolTip)});
 }
 
+TextLiteral UvRemoveToolTipOf(UvRemovalState state) noexcept {
+    switch (state) {
+    case UvRemovalState::Unsaved:
+        return UvRemoveUnsavedToolTip;
+    case UvRemovalState::Outdated:
+        return UvRemoveOutdatedToolTip;
+    case UvRemovalState::Unavailable:
+    case UvRemovalState::Ready:
+        break;
+    }
+
+    return UvRemoveToolTip;
+}
+
 // 보고 있는 채널을 지우는 항목이다.
 void AddUvRemoveEntry(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>& weak,
                       const StaticMeshUvRemoval& removal) noexcept {
-    const bool unsaved = removal.State() == UvRemovalState::Unsaved;
     menu.AddEntry(Text(UvRemoveText),
                   {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
                        const SharedPtr<MeshEditorWindow> window = weak.Lock();
@@ -140,7 +157,7 @@ void AddUvRemoveEntry(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>& we
                        return window && window->UvRemoval() &&
                               window->UvRemoval()->State() == UvRemovalState::Ready;
                    }),
-                   .toolTip = Text(unsaved ? UvRemoveUnsavedToolTip : UvRemoveToolTip)});
+                   .toolTip = Text(UvRemoveToolTipOf(removal.State()))});
 }
 
 Result<void> FillUvMenu(ui::MenuBuilder& menu, const WeakPtr<MeshEditorWindow>& weak) noexcept {

@@ -157,6 +157,21 @@ TEST(MeshUvEditing_LightmapUse) {
     CHECK(LightmapUseOfUvChannel(build, 1) == LightmapUvUse::None);
 }
 
+// 쿠킹한 메시의 채널 수다. 라이트맵 UV의 목적지가 원본 채널 수 밖이면 거기까지 늘고, 최대
+// 수에서 멈춘다.
+TEST(MeshUvEditing_CookedChannels) {
+    MeshBuildSettings build;
+    build.generateLightmapUVs = true;
+    build.dstLightmapIndex = 1;
+    CHECK(StaticMeshCookedUvChannels(build, 1) == 2u && StaticMeshCookedUvChannels(build, 3) == 3u);
+    build.dstLightmapIndex = 5;
+    CHECK(StaticMeshCookedUvChannels(build, 3) == 6u);
+    build.dstLightmapIndex = 100;
+    CHECK(StaticMeshCookedUvChannels(build, 3) == MeshMaxTexCoords);
+    build.generateLightmapUVs = false;
+    CHECK(StaticMeshCookedUvChannels(build, 3) == 3u);
+}
+
 // 지운 채널보다 큰 번호만 하나씩 준다. 다른 LOD와 다른 속성은 그대로다.
 TEST(MeshUvEditing_RemoveShiftsIndices) {
     for (uint32 removed = 0; removed < 3; ++removed) {
@@ -281,6 +296,16 @@ TEST(MeshUvEditing_StageKeepsOtherChannels) {
         CHECK(set.UnstageBulk(FixedId(HeroId), uvs.Value()));
         CHECK(!hero->BulkBytes(uvs.Value()));
     }
+
+    // 읽을 수 없는 bulk는 아무것도 두지 않는다.
+    MeshAttributeRecord* const lost = UvRecord(data, env.names);
+    REQUIRE(lost != nullptr);
+    const BulkDataRef kept = lost->data;
+    const usize count = set.Find(FixedId(HeroId))->store->Count();
+    lost->data.bulkId = NumericLimits<uint32>::Max();
+    CHECK(!StageUvsWithoutChannel(set, FixedId(HeroId), env.names, data, 0));
+    CHECK(set.Find(FixedId(HeroId))->store->Count() == count);
+    lost->data = kept;
 
     // 크기가 코너 수와 맞지 않는 bulk다.
     ++data.cornerCount;

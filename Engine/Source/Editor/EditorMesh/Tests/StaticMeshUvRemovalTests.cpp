@@ -8,9 +8,11 @@
 #include "MeshImportFlowTestSupport.h"
 #include "StaticMeshViewCommandTestSupport.h"
 
+#include <Core/Memory/SystemAllocator.h>
 #include <MeshSource/MeshSource.h>
 #include <MeshTools/Import/MeshLodImport.h>
 #include <MeshTools/MeshUvEditing.h>
+#include <TestSupport/NFailAllocator.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
@@ -60,8 +62,8 @@ struct Asked {
 
 // 원본에 UV 채널 셋이 있고 저장된 Box 메시와, 그것을 보는 창이다. 채널마다 값이 다르다.
 struct RemovalBench : CommandBench {
-    RemovalBench() noexcept
-        : host(scene.allocator, ""), asked(scene.allocator),
+    explicit RemovalBench(Allocator* sessionAllocator = nullptr) noexcept
+        : CommandBench(sessionAllocator), host(scene.allocator, ""), asked(scene.allocator),
           removal(SharedPtr<StaticMeshUvRemoval>()) {
         if (!ready) {
             return;
@@ -92,7 +94,6 @@ struct RemovalBench : CommandBench {
                 .mesh = scene.box,
                 .assets = &scene.assets.session,
                 .window = &host,
-                .layout = Window()->DetailsLayout(),
                 .view = &Own(),
                 .shaper = scene.shaper,
                 .docks = WeakPtr<ui::DockManager>(Window()->Docks())};
@@ -186,6 +187,11 @@ struct RemovalBench : CommandBench {
         return Has(marks) && Unchanged();
     }
 
+    // 메시 패키지가 쥔 bulk 수다.
+    usize Bulks() noexcept {
+        return scene.assets.session.Packages().Find(FixedId(BoxId))->store->Count();
+    }
+
     bool Unchanged() noexcept {
         return scene.boxDoc->History().UndoCount() == records;
     }
@@ -234,8 +240,8 @@ TEST(StaticMeshUvRemoval_RemovesShownChannel) {
     CHECK(bench.HasAll() && lightmap(1));
 }
 
-// 화면은 저장된 메시를 보이므로, 원본이 저장된 것과 다르면 지울 수 없다. 저장하거나 되돌리면
-// 풀린다.
+// 화면은 저장된 메시를 보이므로, 원본이 저장된 것과 다르면 지울 수 없다. 되돌리거나, 저장한 뒤
+// 화면이 새 메시로 바뀌면 풀린다.
 TEST(StaticMeshUvRemoval_NeedsSavedSource) {
     RemovalBench bench;
     REQUIRE(bench.ready);
@@ -253,7 +259,11 @@ TEST(StaticMeshUvRemoval_NeedsSavedSource) {
     REQUIRE(bench.scene.commands.Redo(bench.scene.Header(bench.scene.boxDoc)).IsSuccess());
     CHECK(bench.removal->State() == UvRemovalState::Unsaved);
 
+    // 저장했어도 화면이 옛 메시를 보이는 동안은 보이는 채널 1이 원본의 1이 아니다.
     REQUIRE(bench.Save());
+    CHECK(bench.removal->State() == UvRemovalState::Outdated);
+    bench.removal->Ask();
+    CHECK(bench.asked.count == 1u);
     bench.mesh.info.Value().uvChannels = Channels - 1;
     CHECK(bench.removal->State() == UvRemovalState::Ready);
     const float rest[] = {MarkOf(0), MarkOf(2)};
@@ -266,7 +276,7 @@ TEST(StaticMeshUvRemoval_NeedsSavedSource) {
 
     // 그리는 메시의 LOD 수가 다르면 번호를 믿을 수 없다. 원본이 아닌 편집은 막지 않는다.
     bench.mesh.info.Value().lodCount = 2;
-    CHECK(bench.removal->State() == UvRemovalState::Unsaved);
+    CHECK(bench.removal->State() == UvRemovalState::Outdated);
     bench.mesh.info.Value().lodCount = 1;
     const StringView fields[] = {"lightMapCoordinateIndex"};
     REQUIRE(bench.scene.EditBox(
@@ -370,11 +380,102 @@ TEST(StaticMeshUvRemoval_WriteFailure) {
     // 답하기 전에 문서가 읽기 전용이 된다(번호는 그대로다).
     bench.scene.boxDoc->SetReadOnly(true);
     WarningCapture warnings;
-    const usize staged = bench.scene.assets.session.Packages().Find(FixedId(BoxId))->store->Count();
+    const usize bulks = bench.Bulks();
     bench.asked.Answer(true);
     CHECK(bench.HasAll() && bench.host.notices == 1u && warnings.Take() != 0u);
-    CHECK(bench.scene.assets.session.Packages().Find(FixedId(BoxId))->store->Count() == staged);
-    CHECK(bench.Own().Views().UvChannel() == Optional<uint32>(1));
+    CHECK(bench.Bulks() == bulks && bench.Own().Views().UvChannel() == Optional<uint32>(1));
+}
+
+// 다른 편집이 열려 있으면 그 기록에 섞지 않고 알린다.
+TEST(StaticMeshUvRemoval_OpenEdit) {
+    RemovalBench bench;
+    REQUIRE(bench.ready);
+    bench.Show(1);
+    const usize bulks = bench.Bulks();
+    auto open = bench.scene.boxDoc->History().Begin("Outside");
+    REQUIRE(open);
+    WarningCapture warnings;
+    bench.removal->Ask();
+    bench.asked.Answer(true);
+    CHECK(bench.host.notices == 1u && warnings.Take() == 1u);
+    CHECK(bench.host.notice.View() == StringView("The UV channel could not be removed."));
+    CHECK(bench.scene.boxDoc->History().IsOpen());
+    REQUIRE(bench.scene.boxDoc->History().End(open.Value()));
+    CHECK(bench.HasAll() && bench.Bulks() == bulks);
+
+    bench.removal->Ask();
+    bench.asked.Answer(true);
+    const float rest[] = {MarkOf(0), MarkOf(2)};
+    CHECK(bench.Has(rest) && bench.host.notices == 1u);
+}
+
+// 에셋 세션의 할당이 몇 번째에서 실패해도 메시·실행 취소 기록·bulk가 처음과 같거나 끝까지 지운다.
+// 기록을 시작한 뒤의 실패도 지난다.
+TEST(StaticMeshUvRemoval_AllocationFailures) {
+    SystemAllocator system;
+    test::NFailAllocator failing(system);
+    RemovalBench bench(&failing);
+    REQUIRE(bench.ready);
+    bench.Show(1);
+    const usize bulks = bench.Bulks();
+    WarningCapture warnings;
+    uint32 failures = 0;
+    bool done = false;
+    for (uint64 attempt = 1; !done && attempt < 400; ++attempt) {
+        const uint32 notices = bench.host.notices;
+        bench.removal->Ask();
+        failing.FailOnAttempt(attempt);
+        bench.asked.Answer(true);
+        failing.DisableFailure();
+        done = bench.host.notices == notices;
+        if (!done) {
+            ++failures;
+            REQUIRE(bench.HasAll() && bench.Bulks() == bulks);
+            CHECK(bench.Own().Views().UvChannel() == Optional<uint32>(1));
+        }
+    }
+
+    const float rest[] = {MarkOf(0), MarkOf(2)};
+    CHECK(done && failures > 0u && bench.Has(rest));
+    CHECK(bench.scene.boxDoc->History().UndoCount() == bench.records + 1);
+    CHECK(warnings.Take() >= failures);
+}
+
+// 원본 없는 LOD는 쿠킹에서 빠지므로, 보이는 LOD 0의 채널은 원본 LOD 1에서 지운다. baked를 읽는
+// LOD의 채널은 지울 수 없다.
+TEST(StaticMeshUvRemoval_CookedLodNumber) {
+    RemovalBench bench;
+    REQUIRE(bench.ready);
+    const StringView fields[] = {"sourceLods"};
+    bool made = false;
+    REQUIRE(bench.scene.EditBox(fields, [&](StaticMesh& mesh) noexcept {
+        StaticMeshSourceLod baked(bench.scene.allocator);
+        const MeshSourceData& from = mesh.sourceLods[0].source;
+        baked.hasBakedSource = true;
+        baked.bakedSource.topology = from.topology;
+        made = baked.bakedSource.attributes.TryAppend(from.attributes.View()).IsOk() &&
+               mesh.sourceLods.TryInsert(StaticMeshSourceLod(bench.scene.allocator), 0).IsOk() &&
+               mesh.sourceLods.TryPushBack(Move(baked)).IsOk();
+        mesh.sourceLods[0].hasSource = false;
+    }));
+    REQUIRE(made);
+    bench.mesh.info.Value().lodCount = 2;
+    bench.mesh.info.Value().key.lod = 1;
+    bench.Show(2);
+    CHECK(bench.removal->State() == UvRemovalState::Unavailable);
+
+    bench.mesh.info.Value().key.lod = 0;
+    CHECK(bench.removal->State() == UvRemovalState::Ready);
+    bench.removal->Ask();
+    REQUIRE(bench.asked.count == 1u);
+    CHECK(bench.asked.text.View() ==
+          StringView("Please confirm removal of UV Channel 2 from LOD 1 of Box?"));
+    bench.asked.Answer(true);
+    CHECK(bench.scene.ReadBox([&bench](const StaticMesh& mesh) noexcept {
+        const NamePool& names = bench.scene.env.names;
+        return MeshSourceUvChannels(mesh.sourceLods[1].source, names) == Channels - 1 &&
+               MeshSourceUvChannels(mesh.sourceLods[2].bakedSource, names) == Channels;
+    }));
 }
 
 // 창의 UV 콤보에서 지운다. 진짜 대화상자가 열리고, 창을 놓으면 닫힌다.
