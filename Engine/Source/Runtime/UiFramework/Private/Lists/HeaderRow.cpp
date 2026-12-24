@@ -116,6 +116,16 @@ Result<usize> HeaderRow::AddColumn(const HeaderColumnArgs& args) noexcept {
             return Result<usize>::Failure(made.Error());
         }
 
+        // 열이 좁으면 "…"로 줄인다. 열 툴팁이 있으면 글자 툴팁이 그것을 가리지 않게 한다.
+        auto shortened = EnableEllipsis(*made.Value(), allocator_, shaper_, fontSize_);
+        if (shortened && !args.toolTip.IsEmpty()) {
+            shortened = made.Value()->SetFullTextToolTip(false);
+        }
+
+        if (!shortened) {
+            return Result<usize>::Failure(shortened.Error());
+        }
+
         label = made.Value();
     }
 

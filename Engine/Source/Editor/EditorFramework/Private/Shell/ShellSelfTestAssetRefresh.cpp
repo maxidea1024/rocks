@@ -47,6 +47,9 @@ constexpr StringView AssetRefreshAfterMaterial = "/Engine/Editor/Tests/M_AssetRe
 constexpr StringView AssetRefreshBeforeFileName = "AssetRefreshBefore.ppm";
 constexpr StringView AssetRefreshAfterFileName = "AssetRefreshAfter.ppm";
 constexpr StringView AssetRefreshStrayFileName = "AssetRefreshStray.ppm";
+// 화면이 멎지 않으면 남기는 마지막 두 화면이다.
+constexpr StringView AssetRefreshMovingFileNames[] = {"AssetRefreshMoving0.ppm",
+                                                      "AssetRefreshMoving1.ppm"};
 // 화면이 멎거나 바뀌기를 기다리는 상한(초)이다. 넘으면 실패다. 셰이더를 처음 컴파일하는 시간을
 // 넉넉히 덮는다.
 constexpr double AssetRefreshWaitSeconds = 300.0;
@@ -167,11 +170,30 @@ bool CaptureChange(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
             continue;
         }
 
-        if (frames.Size() == AssetRefreshMaxFrames || !frames.TryPushBack(Move(next))) {
+        if (frames.Size() == AssetRefreshMaxFrames) {
+            const ShellImage& last = frames[frames.Size() - 1];
+            Log::Error(LogEditorFramework,
+                       "The preview kept changing for {Count} frames (the last two differ in "
+                       "{Changed} pixels, content loading {Loading})",
+                       static_cast<uint64>(frames.Size()), ChangedPixels(last, next),
+                       scenes.IsContentLoading());
+            // 무엇이 움직였는지 볼 수 있게 두 화면을 남긴다.
+            if (!WriteShellCapture(allocator, last, AssetRefreshMovingFileNames[0]) ||
+                !WriteShellCapture(allocator, next, AssetRefreshMovingFileNames[1])) {
+                Log::Error(LogEditorFramework, "The moving preview frames could not be written");
+            }
+
+            return false;
+        }
+
+        if (!frames.TryPushBack(Move(next))) {
             return false;
         }
     }
 
+    Log::Error(LogEditorFramework,
+               "The preview did not settle in {Seconds} seconds ({Count} changed frames)",
+               AssetRefreshWaitSeconds, static_cast<uint64>(frames.Size()));
     return false;
 }
 

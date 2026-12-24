@@ -484,7 +484,11 @@ Result<void> SoundGraphEditorWindow::BuildDocks(const SoundGraphEditorWindowArgs
     }
 
     if (ready) {
-        ready = area.DockAtEdge(SoundGraphEditorMembersTab, ui::DockSide::Left, LeftColumnShare);
+        // 오른쪽 기둥은 나중에 전체 폭에서 떼므로, 왼쪽 기둥이 전체의 LeftColumnShare가 되게 그만큼
+        // 크게 잡는다.
+        const float left =
+            analyzersPanel_.Root() ? LeftColumnShare / (1.0f - AnalyzersShare) : LeftColumnShare;
+        ready = area.DockAtEdge(SoundGraphEditorMembersTab, ui::DockSide::Left, left);
     }
 
     if (ready) {

@@ -430,6 +430,8 @@ TEST(LevelViewportPanel_ShowsUnbuiltLighting) {
         CHECK(panel.LightingNoticeText() == "LIGHTING NEEDS TO BE REBUILT (3 unbuilt objects)");
         lighting.Set(12);
         CHECK(panel.LightingNoticeText() == "LIGHTING NEEDS TO BE REBUILT (12 unbuilt objects)");
+        lighting.Set(1);
+        CHECK(panel.LightingNoticeText() == "LIGHTING NEEDS TO BE REBUILT (1 unbuilt object)");
         lighting.Set(0);
         CHECK(panel.LightingNoticeText().IsEmpty());
     }

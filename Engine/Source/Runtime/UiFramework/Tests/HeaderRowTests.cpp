@@ -64,6 +64,23 @@ bool HeaderNear(float a, float b) noexcept {
     return math::Abs(a - b) <= 0.01f;
 }
 
+// element 아래의 글자를 칸 순서로 labels에 모은다(모으지 못하면 거짓).
+bool FindHeaderLabels(Element& element, Array<TextLabel*>& labels) noexcept {
+    for (usize at = 0; at < element.ChildCount(); ++at) {
+        Element* child = element.ChildAt(at);
+        auto* label = ElementCast<TextLabel>(child);
+        if (label != nullptr && !labels.TryPushBack(label)) {
+            return false;
+        }
+
+        if (label == nullptr && child != nullptr && !FindHeaderLabels(*child, labels)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 TEST(UiFramework_HeaderRowLaysOutSortsHidesAndResizesColumns) {
@@ -134,6 +151,39 @@ TEST(UiFramework_HeaderRowLaysOutSortsHidesAndResizesColumns) {
     CHECK(!header.ColumnLayout(2).visible && changes == before + 1);
     CHECK(HeaderNear(header.ColumnLayout(1).width, HeaderTestWidth - 1 - 24));
     CHECK(header.SetColumnVisible(0, false).Error() == ErrorCode::InvalidArgument);
+    app.SetRoot({});
+}
+
+// 열이 머리 글자보다 좁으면 "…"로 줄이고 정렬 화살표는 칸 안에 남긴다. 넓은 열의 글자는 그대로다.
+TEST(UiFramework_HeaderRowShortensALabelWiderThanItsColumn) {
+    constexpr float NarrowWidth = 60.0f;
+    constexpr float WideWidth = 200.0f;
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<HeaderTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<HeaderRow>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(made);
+    HeaderRow& header = *made.Value();
+    REQUIRE(header.Initialize(HeaderTestFontSize));
+    REQUIRE(header.AddColumn({.id = "Narrow",
+                              .label = Text::FromValue("Distance Attenuation"),
+                              .sizing = HeaderColumnSizing::Fixed,
+                              .width = NarrowWidth}));
+    REQUIRE(header.AddColumn({.id = "Wide",
+                              .label = Text::FromValue("Distance"),
+                              .sizing = HeaderColumnSizing::Fixed,
+                              .width = WideWidth}));
+    REQUIRE(header.SetSortMode(0, ColumnSortMode::Ascending));
+    Application app(allocator);
+    app.SetRoot(made.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({HeaderTestWidth, 40}, {}), 1));
+
+    Array<TextLabel*> labels(allocator);
+    REQUIRE(FindHeaderLabels(header, labels));
+    REQUIRE(labels.Size() == 2);
+    CHECK(labels[0]->IsTruncated());
+    CHECK(labels[0]->GetGeometry().size.x < NarrowWidth);
+    CHECK(!labels[1]->IsTruncated());
     app.SetRoot({});
 }
 

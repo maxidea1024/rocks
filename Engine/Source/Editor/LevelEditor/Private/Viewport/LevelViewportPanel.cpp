@@ -53,8 +53,10 @@ constexpr TextLiteral LevelViewportNoSceneHint =
     Loc("LevelEditor.Viewport.NoScene", "Scene rendering needs the editor asset source");
 
 // 구운 조명이 낡았다는 알림이다(Docs/Design/Ignis 14.16.7절 — UE "LIGHTING NEEDS TO BE REBUILT").
-constexpr TextLiteral LevelViewportRebuildLightingText = Loc(
-    "LevelEditor.Viewport.RebuildLighting", "LIGHTING NEEDS TO BE REBUILT ({N} unbuilt objects)");
+constexpr TextLiteral LevelViewportRebuildLightingText =
+    Loc("LevelEditor.Viewport.RebuildLighting",
+        "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt "
+        "objects}})");
 // 알림과 viewport 왼쪽 위 모서리 사이다.
 constexpr float LevelViewportNoticeMargin = 8.0f;
 // 알림 바탕 상자다. 격자선이나 밝은 장면 위에서도 글이 읽힌다(UE는 바탕 없이 글자만 그린다).
