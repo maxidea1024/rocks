@@ -137,7 +137,8 @@ ROCKS_POLYTE_CONSTANT PolyteNodeWords = 56u;
 ROCKS_POLYTE_CONSTANT PolyteNodeLodSphere = 0u;
 // 칸마다 uint4: 상자 가운데, 가장 작은 LOD 오차 half(0) | 가장 큰 부모 LOD 오차 half(16)
 ROCKS_POLYTE_CONSTANT PolyteNodeBoxCenter = 16u;
-// 칸마다 uint4: 상자 반 크기, 가리키는 것 — 안쪽 칸이면 자식 노드 번호, 잎이면 cluster 시작이다.
+// 칸마다 uint4: 상자 반 크기, 가리키는 것 — 안쪽 칸이면 자식 노드 번호(쿠킹 값은 메시 안 번호, GPU 표는
+// 표 전체의 번호), 잎이면 cluster 시작이다.
 // 잎의 쿠킹 값은 PolyteNodeNotLoaded이고 page가 올라올 때 채운다.
 ROCKS_POLYTE_CONSTANT PolyteNodeBoxExtent = 32u;
 // 칸마다 uint2: 묶음의 page 범위 — 첫 page(0) | page 수(16), 그다음 종류와 cluster 수

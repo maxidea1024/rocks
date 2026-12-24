@@ -18,6 +18,7 @@
 #include "ColorShaderTypeDescs.h"
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
+#include "PolyteShaderTypeDescs.h"
 #include "RadiaLightingShaderTypeDescs.h"
 #include "RadiaProbeShaderTypeDescs.h"
 #include "RadiaTranslucencyShaderTypeDescs.h"
@@ -3399,6 +3400,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &radia::TranslucencyFilterComputeDesc,
     &radia::TranslucencyTemporalComputeDesc,
     &radia::TranslucencyPackComputeDesc,
+    &polyte::InstanceCullComputeDesc,
+    &polyte::NodeCullComputeDesc,
+    &polyte::ClusterCullComputeDesc,
+    &polyte::CullArgsComputeDesc,
+    &polyte::CullCountersComputeDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

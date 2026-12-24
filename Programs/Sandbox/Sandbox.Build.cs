@@ -63,6 +63,9 @@ public sealed class SandboxProgram : ModuleRules
         // --export-sparks-dictionary writes the Sparks literal dictionary with SparksDictionaryExport (Developer) outside Release only
         // (Docs/Design/ScriptRuntime/24-EI5h.ko.md section 28.6 h2-D4).
         bool sparksDictionaryExport = !release;
+        // The Polyte culling self-test builds its own meshes with PolyteBuild (Developer), so it runs outside Release only
+        // (Docs/Design/Polyte section 7.2).
+        bool polyteBuild = !release;
         // The game UI fonts are the repository tool fonts (ToolFontSet, Developer): desktop platforms outside Release only.
         bool toolFonts = !release && (context.Platform == NativePlatform.Windows || context.Platform == NativePlatform.MacOS);
         // --editor-source=<project> reads assets from the editor asset source (EditorAssetSourceHost, Developer). Only the SandboxSource
@@ -95,6 +98,7 @@ public sealed class SandboxProgram : ModuleRules
             PrivateDefines = [$"SANDBOX_OPENGL={(openGl ? 1 : 0)}",
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}",
                 $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
+                $"SANDBOX_POLYTE_BUILD={(polyteBuild ? 1 : 0)}",
                 $"SANDBOX_TOOL_FONTS={(toolFonts ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
             PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiInventorySample", "UiConversationSample", "InputActions", "RendererShaders", "Renderer", "D3D12Graphics",
@@ -103,6 +107,7 @@ public sealed class SandboxProgram : ModuleRules
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
+                .. (polyteBuild ? ["PolyteBuild"] : Array.Empty<string>()),
                 .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend", "UiWindowHost"] : Array.Empty<string>()),
                 .. (editorSource ? ["EditorAssetSourceHost"] : Array.Empty<string>())]
         };

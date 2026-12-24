@@ -1,0 +1,52 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
+#include <RenderGraph/Parameters/GraphBufferUavParameter.h>
+#include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
+#include <RenderGraph/Parameters/GraphTextureUavParameter.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+#include <ShaderCore/ShaderResourceTypes.h>
+
+// Polyte 엔진 셰이더의 상수와 자원이다(Docs/Design/Polyte 5장). 빌드가
+// PolyteShaderParameters.shaderparams.h(생성 표)와 /Engine/Generated/RendererShaders/<구조체
+// 이름>.rsh(생성 HLSL)를 만든다. 버퍼의 배치는 Shared/PolyteLayout.h와
+// Shared/PolyteCullLayout.h이고 채우는 쪽은 Renderer/PolyteCullGpu다.
+namespace rocks::render {
+
+// culling CS들의 자원이다. CS마다 저마다 일부만 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteCullResources")
+struct alignas(16) PolyteCullParameters {
+    // GPU Scene 항목, 인스턴스 후보, view 표다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteCandidates;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
+    // 메시의 page와 표다(PolyteGpu).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteHierarchy;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> polyteMeshes;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteLeaves;
+    // Main은 이전 프레임의, Post는 현재의 furthest 피라미드다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteHzb;
+    // 카운터, 노드 목록, cluster 후보 목록, 보이는 cluster 목록, 보류한 인스턴스, 간접 dispatch
+    // 인자다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteState;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteNodes;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteClusters;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteVisible;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polytePostInstances;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteArguments;
+    // 카운터를 CPU로 보내는 판이다.
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        polyteCounterTarget;
+};
+
+// 그 상수다(32 byte — 뜻은 Polyte/PolyteCull.rsh).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteCull", RootConstants)
+struct alignas(16) PolyteCullConstants {
+    shader::ShaderUint4 polyteControl;
+    shader::ShaderUint4 polyteCapacity;
+};
+
+} // namespace rocks::render

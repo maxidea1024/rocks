@@ -239,6 +239,14 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
     }
 
     for (uint32 node = 0; node < counts.nodes; ++node) {
+        uint32* words = target + usize{node} * PolyteHierarchyNodeWords;
+        for (uint32 child = 0; child < PolyteNodeChildren; ++child) {
+            // 안쪽 칸이 가리키는 번호를 메시 안 번호에서 표 전체의 번호로 바꾼다.
+            if ((words[PolyteNodeChildInfo + child * 2 + 1] & PolyteNodeInterior) != 0) {
+                words[PolyteNodeBoxExtent + child * 4 + 3] += mesh.firstNode;
+            }
+        }
+
         (void)dirtyNodes_.Mark(mesh.firstNode + node);
     }
 

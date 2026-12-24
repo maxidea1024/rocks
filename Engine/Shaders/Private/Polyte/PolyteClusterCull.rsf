@@ -1,0 +1,52 @@
+// Polyte cluster culling이다(엔진 셰이더 타입 PolyteClusterCullCompute — Docs/Design/Polyte 5.3–5.5절, UE
+// NaniteClusterCulling.usf). 후보마다 thread 하나로 자기 오차가 허용 오차 이하인지(또는 지금은 잎인지)와 상자를 보고, 화면
+// 크기로 래스터 방식을 골라 보이는 목록에 넣는다. Main에서 가려진 것은 Post의 후보가 된다.
+#include "/Engine/Private/Polyte/PolyteCull.rsh"
+
+void EmitPolyteCluster(PolyteItem item, bool hardware) {
+    const uint capacity = PolyteCull.polyteCapacity.z;
+    uint total = 0u;
+    polyteState.InterlockedAdd(PolyteStateVisible * 4u, 1u, total);
+    if (total < capacity) {
+        uint at = 0u;
+        polyteState.InterlockedAdd((hardware ? PolyteStateHardware : PolyteStateSoftware) * 4u, 1u, at);
+        polyteVisible.Store3(PolyteItemOffset(at, capacity, hardware),
+                             uint3(item.row, item.target, item.view | (hardware ? PolyteItemHardware : 0u)));
+    }
+}
+
+[numthreads(64, 1, 1)]
+void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, PolyteCullGroupSize);
+    const bool post = PolyteIsPost();
+    const uint count = polyteState.Load((post ? PolyteStatePostClusters : PolyteStateMainClusters) * 4u);
+    if (index < count) {
+        const PolyteItem item =
+            DecodePolyteItem(polyteClusters.Load3(PolyteItemOffset(index, PolyteCull.polyteCapacity.y, post)));
+        const uint unit = item.target >> PolytePlaceUnitShift;
+        const uint cluster = item.target & PolytePlaceClusterBits;
+        const uint header = (unit * PolyteRootPageWords + PolytePageHeaderWords + cluster * PolyteClusterWords) * 4u;
+        const float4 sphere = asfloat(polytePages.Load4(header + PolyteClusterLodSphere * 4u));
+        const uint4 center = polytePages.Load4(header + PolyteClusterBoxCenter * 4u);
+        const float3 extent = asfloat(polytePages.Load3(header + PolyteClusterBoxExtent * 4u));
+        const uint leafWord = polyteLeaves[unit * PolyteLeafWordsPerUnit + cluster / 32u];
+        const PolyteView view = LoadPolyteView(item.view);
+        const HzbCamera camera = LoadPolyteCamera(item.view, view.flags, false);
+        const HzbObject object = LoadPolyteObject(item.row & PolyteRowMask, false);
+        const float3 axisScale = HzbAxisScale(object);
+        const float largestAxis = max(axisScale.x, max(axisScale.y, axisScale.z));
+        precise const float projected = PolyteProjectedScale(view, object, camera, largestAxis, sphere);
+        precise const float smallestAxis = max(min(axisScale.x, min(axisScale.y, axisScale.z)), PolyteMinAxisScale);
+        precise const float threshold = view.lodScale * smallestAxis * f16tof32(center.w & 0xFFFFu);
+        const bool leaf = ((leafWord >> (cluster % 32u)) & 1u) != 0u;
+        if (projected > threshold || leaf) {
+            const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, asfloat(center.xyz), extent);
+            if (box.visible && !box.occluded) {
+                const float edge = largestAxis * f16tof32(center.w >> 16u) * view.hardwareScale;
+                EmitPolyteCluster(item, box.crossesNear || projected < edge);
+            } else if (box.occluded && !post) {
+                PushPolyteClusters(item, 1u, true);
+            }
+        }
+    }
+}

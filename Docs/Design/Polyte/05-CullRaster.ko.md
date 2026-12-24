@@ -11,11 +11,11 @@
 7. **깊이 내보내기 2.** 더 그린 픽셀의 깊이, 그리고 스텐실·velocity(6.1절).
 8. 머티리얼 셰이딩(6.2절)
 
-이 순서는 Renderer 5장의 V1–V4 두 단계 구조와 같다. 이전 HZB에서 탈락한 것을 버리지 않으므로 카메라가 갑자기 움직여도 구멍이 없다. 카메라가 끊기거나 이전 HZB가 없으면 Main pass가 가림 판정 없이 모두 그리고 Post pass는 없다.
+Polyte 인스턴스는 이 순서에서 보통 메시의 1차 depth prepass와 함께 돈다. 이 순서는 Renderer 5장의 V1–V4 두 단계 구조와 같다. 이전 HZB에서 탈락한 것을 버리지 않으므로 카메라가 갑자기 움직여도 구멍이 없다. 카메라가 끊기거나 이전 HZB가 없으면 Main pass가 가림 판정 없이 모두 그리고 Post pass는 없다.
 
 ## 5.2 view
 
-culling은 view 여럿을 한 번에 받는다(`PolyteViewRecord` 배열, 최대 4096). 메인 view 하나, 그림자 cascade·cube 면·spot, 카드 캡처가 모두 같은 경로다. view마다 이동 행렬, 이전 행렬, 대상 사각형, HZB 사각형, LOD 배율, 가까운 평면, 플래그(HZB 시험, 가까운 평면 자르기, 앞뒤 뒤집기, 거리 culling)를 가진다. 좌표는 렌더러의 카메라 상대 규칙(큰 좌표 나눔)을 따른다.
+culling은 view 여럿을 한 번에 받는다(`PolyteCullViews` 표, 최대 4096). 메인 view 하나, 그림자 cascade·cube 면·spot, 카드 캡처가 모두 같은 경로다. view마다 이동 행렬, 이전 행렬, 대상 사각형, HZB 사각형, LOD 배율, 가까운 평면, 플래그(HZB 시험, 가까운 평면 자르기, 앞뒤 뒤집기, 거리 culling)를 가진다. 좌표는 렌더러의 카메라 상대 규칙(큰 좌표 나눔)을 따른다.
 
 ## 5.3 LOD 고르기
 
@@ -27,6 +27,11 @@ cluster 하나는 아래 두 조건이 함께 참일 때 그린다.
 허용 오차 비교는 LOD 구를 화면에 투영한 최소 배율로 한다. 구 전체에서 가장 가까운 점과 가장 비스듬한 각을 쓰는 UE 식(`NS/NaniteCullingCommon.ush` `GetProjectedEdgeScales`)이다. 직교 투영은 배율 1이다. 인스턴스 배율은 오차에 최소 축 배율을 곱한다.
 
 `LODScale = (투영 배율 · view 높이 / 2) / maxPixelsPerEdge`이고 `render.polyte.max_pixels_per_edge`의 기본값은 1이다. 업스케일러를 쓸 때는 렌더 해상도 기준이다(UE와 같다). 화질 배율(4.5절)은 `maxPixelsPerEdge`를 나눈다.
+
+식은 노드와 cluster가 같은 셰이더 함수(`Polyte/PolyteCull.rsh`)로 계산하고 `precise`를 붙인다. 두 가지를 더한다.
+
+- 안쪽 칸은 투영 배율을 1/1024 줄여서 비교한다. 안쪽 칸의 구는 잎의 구를 감싸지만 반올림 때문에 잎은 통과하고 안쪽은 탈락하는 일이 생길 수 있다. 그러면 구멍이 난다. UE에는 없는 여유다.
+- 최소 축 배율은 0이 되지 않게 아주 작은 값으로 막는다. 한 축을 0으로 누른 물체에서 뿌리의 무한대 오차와 0을 곱하면 NaN이 되어 물체가 사라지기 때문이다.
 
 노드의 칸은 최대 부모 오차로만 거른다. 최소 오차로도 거르려면 "지금은 잎"인 cluster가 든 칸은 빼야 한다. 최소 오차가 허용 오차보다 커도 그 cluster는 그리기 때문이다.
 
@@ -42,7 +47,37 @@ cluster 하나는 아래 두 조건이 함께 참일 때 그린다.
 | cluster 후보 | 4 Mi | 같음 |
 | 보이는 cluster | 2 Mi | 같음 |
 
-UE의 고정 용량(후보 16 Mi, 보이는 것 4 Mi)은 3 GiB 장치에서 크다. Rocks는 작게 시작해 자란다(PYD10). 넘침은 조용하지 않다: 처음 넘칠 때 Warning을 한 번 낸다.
+항목은 word 셋(12 byte)이므로 처음 용량은 모두 96 MiB다. UE의 고정 용량(후보 16 Mi, 보이는 것 4 Mi)은 3 GiB 장치에서 크다. Rocks는 작게 시작해 자란다(PYD10). 넘침은 조용하지 않다: 처음 넘칠 때 Warning을 한 번 낸다.
+
+### 5.4.1 입력
+
+인스턴스 후보는 CPU 가시성 V1이 view마다 고른 목록이다(PYD15). 그 가운데 Polyte로 그리는 것의 GPU Scene 행과 view 번호를 word 둘로 올린다. 첫 word의 최상위 bit는 "늘 보임"이다: 경계를 믿을 수 없는 인스턴스(변위 한도 없는 WPO)와 custom depth 인스턴스는 화면 밖과 가림을 시험하지 않는다. V1의 규칙(숨김, 그리기 거리, 소유자 보기 등)이 그대로 적용되므로 GPU에서 다시 만들 것이 없다. ISM(PY9)은 항목 하나가 이어진 행 여럿을 가리키도록 넓힌다.
+
+view는 float4 열일곱 행이다(`Shared/PolyteCullLayout.h`): 현재와 이전의 translated world → clip, 카메라 위치(상위와 하위로 나눔), 가까운 평면, `LODScale`, 하드웨어 기준 배율, 보는 방향, 플래그, 화면 크기와 HZB 크기, 투영의 M22·M32, HZB mip 수.
+
+### 5.4.2 목록
+
+항목은 word 셋이다: GPU Scene 행과 플래그, 가리키는 것(노드 번호와 자식 마스크, 또는 cluster 자리), view 번호.
+
+노드 목록과 cluster 후보 목록은 저마다 버퍼 하나이고 Main은 앞에서부터, Post는 뒤에서부터 쓴다. 넣을 때는 합계 카운터를 먼저 올려 용량 안일 때만 자기 쪽 카운터를 올린다. 그래서 두 쪽이 만나지 않고, 합계 카운터의 마지막 값이 필요한 용량이 된다. 보이는 cluster 목록도 같은 방식으로 소프트웨어 래스터 것은 앞에서부터, 하드웨어 것은 뒤에서부터 쓴다. Post는 Main의 뒤에 이어 쓰고, Post가 시작할 때의 두 카운터 값을 적어 두어 래스터가 Post에서 더해진 것만 그린다.
+
+### 5.4.3 pass
+
+| 차례 | CS | 일 |
+|---|---|---|
+| 1 | `PolyteInstanceCullCompute` | 인스턴스 상자를 시험하고 뿌리 노드를 넣는다. Main에서 가려진 인스턴스는 보류 목록에 둔다 |
+| 2 | `PolyteCullArgsCompute` + `PolyteNodeCullCompute`, 단계 수만큼 | 단계의 구간 [시작, 끝)을 정하고 노드의 자식마다 thread 하나로 시험한다. 안쪽 칸은 자식 노드를, 잎 칸은 cluster를 넣는다 |
+| 3 | `PolyteCullArgsCompute` + `PolyteClusterCullCompute` | cluster마다 오차·화면 밖·가림을 시험하고 래스터 방식을 골라 보이는 목록에 넣는다 |
+
+Post는 같은 셋을 보류한 것으로 다시 한다. Main이 보류한 노드와 cluster가 이미 뒤쪽 목록에 있으므로 단계 수도 같다. 보류한 것의 LOD 시험은 Main과 같은 답이라 표시를 두지 않고 처음부터 다시 시험한다(PYD17).
+
+상자 시험은 UE 순서다: 현재 변환으로 화면 밖과 픽셀 중심을 덮는지를 보고, Main이면 이전 변환과 이전 HZB로, Post면 현재 변환과 현재 HZB로 가림을 본다. 이전 상자가 가까운 평면에 걸치거나 앞뒤 평면 밖이면 가림이 아니다. 이전 화면의 옆으로 벗어난 상자는 화면 가장자리로 눌러 시험하고, 틀리면 Post가 되살린다. 사각형·mip·4×4 표본 계산은 인스턴스 가림(Renderer 27.3절)과 같은 식이라 `Scene/HzbOcclusion.rsh` 하나로 함께 쓴다.
+
+HZB는 view 하나의 것 하나를 묶는다. 그림자처럼 HZB가 없는 view는 플래그로 가림을 끄고, 그런 view만 있는 호출은 Main 하나만 돈다.
+
+### 5.4.4 통계와 용량
+
+카운터 버퍼를 프레임 끝에 RGBA8 텍스처로 옮겨 기존 텍스처 readback으로 읽는다. light grid 넘침과 Radia 되먹임이 쓰는 길이고, 버퍼 readback(PYR2)은 필요 없다(PYD18). 읽은 값은 몇 프레임 늦다. 합계가 용량을 넘었으면 다음 프레임부터 그 목록을 필요한 만큼 두 배씩 늘리고 `render.polyte.max_nodes`, `render.polyte.max_candidate_clusters`, `render.polyte.max_visible_clusters`에서 멈춘다. 상한에서도 넘치면 CVar 이름을 담은 Warning을 한 번 낸다.
 
 ## 5.5 래스터 고르기
 

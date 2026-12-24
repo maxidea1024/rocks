@@ -99,6 +99,12 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.viewDistanceScale == 1.0);
     CHECK(system.polyte.enabled && system.polyte.allowMasked);
     CHECK(system.polyte.streamingPoolMb == render::PolyteSettings{}.streamingPoolMb);
+    CHECK(system.polyte.maxPixelsPerEdge == render::PolyteSettings{}.maxPixelsPerEdge &&
+          system.polyte.minPixelsPerEdgeHardware ==
+              render::PolyteSettings{}.minPixelsPerEdgeHardware);
+    CHECK(system.polyte.maxNodes == render::PolyteSettings{}.maxNodes &&
+          system.polyte.maxCandidateClusters == render::PolyteSettings{}.maxCandidateClusters &&
+          system.polyte.maxVisibleClusters == render::PolyteSettings{}.maxVisibleClusters);
     const render::DistanceFieldSettings distanceFields;
     CHECK(system.distanceFields.enabled && !system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == distanceFields.atlasMaxDepth);
@@ -179,6 +185,11 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.polyte.enabled", "0"));
     REQUIRE(Assign(context, "render.polyte.allow_masked", "0"));
     REQUIRE(Assign(context, "render.polyte.streaming.pool_mb", "64"));
+    REQUIRE(Assign(context, "render.polyte.max_pixels_per_edge", "2"));
+    REQUIRE(Assign(context, "render.polyte.min_pixels_per_edge_hw", "16"));
+    REQUIRE(Assign(context, "render.polyte.max_nodes", "4096"));
+    REQUIRE(Assign(context, "render.polyte.max_candidate_clusters", "8192"));
+    REQUIRE(Assign(context, "render.polyte.max_visible_clusters", "2048"));
     REQUIRE(Assign(context, "render.distance_fields.enabled", "0"));
     REQUIRE(Assign(context, "render.distance_fields.keep_scene", "1"));
     REQUIRE(Assign(context, "render.distance_fields.atlas_max_depth", "16"));
@@ -388,6 +399,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.viewDistanceScale == 0.5);
     CHECK(!system.polyte.enabled && !system.polyte.allowMasked &&
           system.polyte.streamingPoolMb == 64);
+    CHECK(system.polyte.maxPixelsPerEdge == 2.0f &&
+          system.polyte.minPixelsPerEdgeHardware == 16.0f);
+    CHECK(system.polyte.maxNodes == 4096 && system.polyte.maxCandidateClusters == 8192 &&
+          system.polyte.maxVisibleClusters == 2048);
     CHECK(!system.distanceFields.enabled && system.distanceFields.keepScene);
     CHECK(system.distanceFields.atlasMaxDepth == 16 && system.distanceFields.forceMips == 2);
     CHECK(system.distanceFields.uploadLimitBytes == 65536);

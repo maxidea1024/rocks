@@ -13,7 +13,7 @@
 | PY7 | bin 나누기, `PolyteVertexInput`, 셰이딩 compute, 섹션 상태, 정적 조명, Layered. 끝나면 Windows 프로필의 `polyte`를 켠다 | PY6 |
 | PY8 | 머티리얼 래스터 bin: Masked, pixel depth offset, WPO와 거리 끔 | PY7 |
 | PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM | PY7 |
-| PY10 | page 스트리밍(4.2–4.5절), 화질 배율, 나머지 시각화·통계, 에디터(메시 편집기 Polyte 설정 적용·통계, view 메뉴), 품질 묶음 | PY9, PYR2 |
+| PY10 | page 스트리밍(4.2–4.5절), 화질 배율, 나머지 시각화·통계, 에디터(메시 편집기 Polyte 설정 적용·통계, view 메뉴), 품질 묶음 | PY9 |
 | PY11+ | 스킨, tessellation, voxel, assembly, 반투명 | 따로 설계 |
 
 PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 화면을 검증할 수 있다. 빌드와 화면 시험은 PY1–PY3, PY4–PY7, PY8–PY10 세 묶음으로 한다.
@@ -31,7 +31,8 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 
 **GPU(PY4 이후).** CPU 참조 구현(같은 `PolyteLayout.h` 디코더, 부동소수 식)과 비교한다.
 
-- 고른 cluster 집합이 CPU 참조와 같다. 가림이 없는 view에서 정확히 같고, 가림이 있으면 GPU 집합 ⊇ 실제 보이는 집합이다.
+- 고른 cluster 집합이 CPU 참조(`Renderer/PolyteCullReference.h`, 배정밀도)와 같다. 비교하는 두 값이 거의 같아 반올림으로 갈릴 수 있는 cluster는 참조가 "모름"으로 돌려주고, 그것은 골라도 고르지 않아도 맞다. 참조 자체는 CPU 시험에서 여러 거리의 절단면이 틈 없이 닫히는지로 확인한다.
+- Sandbox `RunPolyteCullChecks`(PY5): 구를 그 자리에서 빌드해 올리고 원근과 직교 view를 본다. page가 올라오는 프레임마다 같고, 이전 HZB가 모두 가려도 Post까지 하면 가림이 없을 때와 같다. 두 HZB가 같으면 그 깊이로 본 참조와 같다. 같은 cluster를 두 번 고르지 않는다. 목록을 8칸으로 줄여도 몇 프레임 뒤 다시 같아진다.
 - 소프트웨어만, 하드웨어만, 섞은 래스터의 깊이 영상이 같은 픽셀에서 정해진 오차 안이고 빈 픽셀이 같다.
 - 자가 검사 장면 PY: 같은 장면을 대체 메시(오차 0)와 Polyte로 그려 GBuffer와 최종 색을 비교한다. 장면에는 머티리얼 셋, 섹션 숨김, 음수 배율, 양면, Masked, WPO, 움직이는 인스턴스, 카메라 끊김, 가까운 평면에 걸친 메시가 있다.
 - 두 단계 culling: 벽이 갑자기 사라지는 프레임에 뒤 물체가 바로 보인다.
@@ -58,13 +59,17 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 | PYD12 | Ignis는 대체 메시가 아니라 원래 LOD 0으로 굽는다 | 화면의 Polyte 표면이 원본과 1픽셀 안에서 같다. 줄인 메시로 구우면 틈과 그림자 어긋남이 생긴다. 굽기는 이미 원본에서 LOD를 만들므로 더 할 일도 없다(RQ-IG7이 이것으로 끝난다). UE와 다른 이름 있는 차이다 |
 | PYD13 | "지금은 잎" 표시는 page 밖의 bit 표다 | 4.4절. page를 고치는 pass가 없고 CPU만으로 시험한다. UE는 page 안 플래그를 고친다 |
 | PYD14 | 고정 LOD가 1 이상인 컴포넌트는 그 LOD를 보통 메시로 그린다 | UE Nanite는 고정 LOD를 무시한다. Rocks에서 고정 LOD는 사용자가 고른 모양이다(LOD 편집 미리보기 등). 이름 있는 차이다 |
+| PYD15 | 인스턴스 후보는 CPU 가시성(V1)의 목록이다 | V1이 숨김·그리기 거리·소유자 규칙을 이미 적용한다. GPU Scene 전체를 훑으면 같은 규칙을 셰이더에 또 만들어야 한다. UE는 GPU에서 훑는다. 이름 있는 차이다 |
+| PYD16 | 노드와 cluster 후보 목록은 버퍼 하나를 Main과 Post가 양 끝에서 쓴다 | 버퍼를 둘로 나누면 한쪽이 남아도 다른 쪽이 넘친다. UE의 cluster 후보 목록과 같은 방식이다 |
+| PYD17 | Post는 보류한 것을 LOD부터 다시 시험한다 | 답이 같으므로 플래그와 분기가 필요 없다 |
+| PYD18 | 카운터 readback은 텍스처로 한다 | 네 백엔드에 이미 있는 길이다. 양이 적어 버퍼 readback을 새로 만들 이유가 없다 |
 
 ## 7.4 선행 요구
 
 | 번호 | 요구 | 자리 |
 |---|---|---|
 | PYR1 | 셰이더 파라미터의 64비트 저장 이미지(`RWTexture2D<uint64_t>`), `R64Uint` 형식의 storage·atomic 능력 확인, 리플렉션 | ShaderSystem, RenderBase |
-| PYR2 | 렌더 그래프 프레임 경로의 버퍼 readback | RenderBase |
+| PYR2 | 없앴다: 카운터와 page 요청은 텍스처로 옮겨 기존 readback으로 읽는다(PYD18) | — |
 | PYR3 | 머티리얼 IR에서 텍스처 좌표의 기울기를 연쇄 법칙으로 만드는 변환(6.2절 3). `Polyte` usage의 셰이딩 pass에서만 켠다 | MaterialSystem 번역기 |
 | PYR4 | compute 머티리얼 pass의 UAV 8개 출력 | 이미 있음(이종 볼륨 셰이딩 compute). 색 타깃 배치 대응만 추가 |
 | PYR5 | GPU Scene 프리미티브 → Polyte 메시 번호·머티리얼 표 시작 | Renderer GPU Scene 항목 |

@@ -95,6 +95,10 @@ struct GpuMirror {
     Array<shader::ShaderUint4> rows;
 };
 
+// 자리 place에 있는 cluster의 삼각형을 corners에 더한다(삼각형마다 셋).
+void AppendClusterCorners(const GpuMirror& gpu, uint32 place, uint32 sectionCount,
+                          Array<Vec3>& corners);
+
 // GPU 표만 보고 고른 절단면이다.
 struct MirrorCut {
     explicit MirrorCut(Allocator& allocator) noexcept : corners(allocator) {

@@ -1,0 +1,52 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
+#include <Renderer/PolyteSettings.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+
+// Polyte culling이 읽는 view 하나와 그 표의 행이다(Docs/Design/Polyte 5.2절, 배치는
+// Shared/PolyteCullLayout.h).
+namespace rocks::render {
+
+// 한 프레임의 카메라다.
+struct PolyteCullCamera {
+    // 카메라 상대 world → clip(jitter 포함)과 view → clip이다.
+    shader::ShaderFloat4x4 translatedToClip;
+    shader::ShaderFloat4x4 viewToClip;
+    shader::ShaderFloat3 positionHigh;
+    shader::ShaderFloat3 positionLow;
+    IntVec2 viewSize;
+    // furthest HZB mip 0의 크기와 mip 수다. HZB가 없으면 0이다.
+    IntVec2 hzbSize;
+    uint32 hzbMips = 0;
+};
+
+struct PolyteCullView {
+    PolyteCullCamera current;
+    PolyteCullCamera previous;
+    // 보는 방향이다(단위 길이).
+    shader::ShaderFloat3 forward;
+    // 가까운 평면의 거리(cm)다.
+    float nearPlane = 1.0f;
+    // 거짓이면 가까운 평면으로 자르지 않는다. 직교 투영(방향광 그림자)에서만 끈다.
+    bool nearClip = true;
+    // previous가 이전 프레임의 화면이고 그 HZB가 있다. 카메라가 끊긴 프레임은 거짓이다.
+    bool occlusion = false;
+};
+
+// 표 한 view의 float4 수다(PolyteViewFloat4Count).
+inline constexpr usize PolyteCullViewRows = 17;
+
+// view를 표의 행(out은 PolyteCullViewRows개)으로 적는다. 화면 높이와 투영, settings의 두 픽셀
+// 한계가 LOD 배율을 정한다. 이전 프레임과 투영 방식(직교인가)이 다르면 가림 시험을 끈다.
+//
+// 사용 예:
+//   shader::ShaderFloat4 rows[PolyteCullViewRows];
+//   EncodePolyteCullView(view, settings, rows);
+ROCKS_RENDERER_API void EncodePolyteCullView(const PolyteCullView& view,
+                                             const PolyteSettings& settings,
+                                             Span<shader::ShaderFloat4> out) noexcept;
+
+} // namespace rocks::render

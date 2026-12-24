@@ -111,6 +111,39 @@ void GpuMirror::Upload(render::PolytePageStreaming& streaming, bool all) {
     streaming.MarkUploaded();
 }
 
+namespace {
+
+Result<PolytePageView> OpenMirrorPage(const GpuMirror& gpu, uint32 unit, uint32 sectionCount) {
+    // page의 진짜 길이는 표에 없으므로 자리 하나를 모두 준다.
+    const usize start = usize{unit} * layout::PolyteRootPageWords;
+    const usize length =
+        math::Min(gpu.pages.Size() - start, usize{layout::PolyteStreamingPageWords});
+    return PolytePageView::Open(Span<const uint32>(gpu.pages.Data() + start, length), sectionCount);
+}
+
+void AppendCorners(const PolytePageView& page, const PolytePageCluster& cluster,
+                   Array<Vec3>& corners) {
+    for (uint32 triangle = 0; triangle < cluster.triangleCount; ++triangle) {
+        uint32 vertices[3] = {};
+        page.Triangle(cluster, triangle, vertices);
+        for (const uint32 vertex : vertices) {
+            REQUIRE(corners.TryPushBack(page.Position(cluster, vertex)));
+        }
+    }
+}
+
+} // namespace
+
+void AppendClusterCorners(const GpuMirror& gpu, uint32 place, uint32 sectionCount,
+                          Array<Vec3>& corners) {
+    const auto opened = OpenMirrorPage(gpu, place >> layout::PolytePlaceUnitShift, sectionCount);
+    REQUIRE(opened);
+    const PolytePageView& page = opened.Value();
+    const uint32 cluster = place & layout::PolytePlaceClusterBits;
+    REQUIRE(cluster < page.ClusterCount());
+    AppendCorners(page, page.Cluster(cluster), corners);
+}
+
 void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint32 sectionCount,
                      MirrorCut& out) {
     Allocator& allocator = out.corners.GetAllocator();
@@ -140,7 +173,7 @@ void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint3
             }
 
             if ((info & layout::PolyteNodeInterior) != 0) {
-                REQUIRE(stack.TryPushBack(Visit{mesh.x + reference, visit.depth + 1}));
+                REQUIRE(stack.TryPushBack(Visit{reference, visit.depth + 1}));
                 continue;
             }
 
@@ -150,17 +183,13 @@ void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint3
 
             const uint32 unit = reference >> layout::PolytePlaceUnitShift;
             const uint32 first = reference & layout::PolytePlaceClusterBits;
-            const uint32* page = gpu.pages.Data() + usize{unit} * layout::PolyteRootPageWords;
-            // page의 진짜 길이는 표에 없으므로 자리 하나를 모두 준다.
-            const usize start = usize{unit} * layout::PolyteRootPageWords;
-            const usize length =
-                math::Min(gpu.pages.Size() - start, usize{layout::PolyteStreamingPageWords});
-            auto opened = PolytePageView::Open(Span<const uint32>(page, length), sectionCount);
+            const auto opened = OpenMirrorPage(gpu, unit, sectionCount);
             REQUIRE(opened);
+            const PolytePageView& page = opened.Value();
             for (uint32 step = 0; step < (info & layout::PolyteNodeClusterCountMask); ++step) {
                 const uint32 number = first + step;
-                REQUIRE(number < opened.Value().ClusterCount());
-                const PolytePageCluster cluster = opened.Value().Cluster(number);
+                REQUIRE(number < page.ClusterCount());
+                const PolytePageCluster cluster = page.Cluster(number);
                 const uint32 word = unit * layout::PolyteLeafWordsPerUnit + number / 32;
                 const bool leaf = (gpu.leaves[word] >> (number % 32) & 1u) != 0;
                 CHECK(leaf || !cluster.finest);
@@ -170,13 +199,7 @@ void SelectMirrorCut(const GpuMirror& gpu, uint32 row, float allowedError, uint3
 
                 ++out.clusters;
                 out.worstError = math::Max(out.worstError, cluster.lodError);
-                for (uint32 triangle = 0; triangle < cluster.triangleCount; ++triangle) {
-                    uint32 vertices[3] = {};
-                    opened.Value().Triangle(cluster, triangle, vertices);
-                    for (const uint32 vertex : vertices) {
-                        REQUIRE(out.corners.TryPushBack(opened.Value().Position(cluster, vertex)));
-                    }
-                }
+                AppendCorners(page, cluster, out.corners);
             }
         }
     }

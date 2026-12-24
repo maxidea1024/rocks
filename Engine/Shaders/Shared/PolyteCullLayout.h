@@ -1,0 +1,105 @@
+// Polyte culling의 버퍼 배치다(Docs/Design/Polyte 5.4절). 채우는 쪽과 읽는 쪽은 Renderer/PolyteCullGpu와
+// Polyte/Polyte*Cull.rsf다.
+#pragma once
+
+#include "ShaderStaticAssert.h"
+
+#if defined(ROCKS_SHADER_MODEL_MAJOR)
+#define ROCKS_POLYTE_CULL_CONSTANT static const uint
+#else
+#include <Base/Types.h>
+namespace rocks::polyte_layout {
+#define ROCKS_POLYTE_CULL_CONSTANT inline constexpr rocks::uint32
+#endif
+
+// ---- 단계(root 상수 polyteControl.x) ----
+// 가림을 보지 않고 모두 고른다. 보류 목록도 없다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteCullAll = 0u;
+// 이전 HZB로 보고 가려진 것을 보류한다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteCullMain = 1u;
+// 보류한 것을 현재 HZB로 다시 본다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteCullPost = 2u;
+
+// ---- view 표(PolyteCullViews): view마다 float4 열일곱 ----
+// 행렬 넷은 translated world → clip의 행이다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewClip = 0u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewPreviousClip = 4u;
+// 카메라 위치의 상위와 하위(xyz)다. w는 차례로 가까운 평면(cm), 소프트웨어와 하드웨어의 배율(1 cm의
+// 거리에 있는 1 cm의 픽셀 수 ÷ 한계 픽셀 수)이다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewCameraHigh = 8u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewCameraLow = 9u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewPreviousCameraHigh = 10u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewPreviousCameraLow = 11u;
+// 보는 방향(xyz)과 플래그(정수값 float)다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewForward = 12u;
+// 화면 크기(xy)와 HZB의 크기(zw), 이전 프레임의 같은 값이다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewSizes = 13u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewPreviousSizes = 14u;
+// 투영의 M22·M32(xy)와 이전 프레임의 값(zw)이다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewProjection = 15u;
+// HZB의 mip 수와 이전 HZB의 mip 수다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewMips = 16u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewFloat4Count = 17u;
+// 플래그: 직교 투영, 가까운 평면으로 자르지 않는다(직교만), 이전 HZB가 있다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewOrtho = 1u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewNoNearClip = 2u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteViewOcclusion = 4u;
+
+// ---- 후보와 목록의 항목 ----
+// 인스턴스 후보와 보류한 인스턴스: GPU Scene 행 | 플래그, view 번호다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteCandidateWords = 2u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteRowMask = 0xFFFFFFu;
+// 화면 밖과 가림을 보지 않는다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteAlwaysVisible = 1u << 31u;
+// 노드, cluster 후보, 보이는 cluster: GPU Scene 행 | 플래그, 가리키는 것, view 번호 | 플래그다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteItemWords = 3u;
+// 노드 항목이 가리키는 것: 노드 번호 | 볼 자식의 bit(28)다. cluster 항목은 cluster 자리다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteItemNodeMask = (1u << 28u) - 1u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteItemChildShift = 28u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteItemAllChildren = 15u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteMaxCullViews = 4096u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteItemViewMask = PolyteMaxCullViews - 1u;
+// 보이는 cluster를 하드웨어로 그린다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteItemHardware = 1u << 31u;
+
+// ---- 카운터(PolyteState): uint 칸 ----
+// 세 목록의 양 끝에 넣으려 한 항목의 합이다. 용량을 넘을 수 있다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateNodes = 0u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateClusters = 1u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateVisible = 2u;
+// 목록의 앞(소프트웨어)과 뒤(하드웨어)에 넣은 보이는 cluster 수, Post가 시작할 때의 두 값이다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateSoftware = 3u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHardware = 4u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateMainSoftware = 5u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateMainHardware = 6u;
+// Main이 보류한 인스턴스 수다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStatePostInstances = 7u;
+// 목록의 앞(Main)과 뒤(Post)에 넣은 항목 수다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateMainNodes = 8u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStatePostNodes = 9u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateMainClusters = 10u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStatePostClusters = 11u;
+// 지금 보는 노드의 구간이다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateLevelBegin = 12u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateLevelEnd = 13u;
+// 뿌리 노드를 넣은 인스턴스 수다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateInstances = 14u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 16u;
+
+// ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
+ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteArgsNodes = 1u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteArgsClusters = 2u;
+
+// CS 셋의 그룹 하나가 맡는 thread 수다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteCullGroupSize = 64u;
+
+ROCKS_SHADER_STATIC_ASSERT(PolyteViewFloat4Count == PolyteViewMips + 1u,
+                           "the mip counts are the last row of a view");
+ROCKS_SHADER_STATIC_ASSERT(PolyteStateInstances < PolyteStateWords,
+                           "every counter needs a place in the state buffer");
+
+#undef ROCKS_POLYTE_CULL_CONSTANT
+#if !defined(ROCKS_SHADER_MODEL_MAJOR)
+} // namespace rocks::polyte_layout
+#endif

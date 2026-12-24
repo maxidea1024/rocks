@@ -14,6 +14,16 @@ struct PolyteSettings {
     // 스트리밍 page가 쓰는 GPU 메모리(MiB)다. 루트 page는 여기에 넣지 않는다(UE
     // r.Nanite.Streaming.StreamingPoolSize).
     uint32 streamingPoolMb = 512;
+    // 모서리 하나가 이만큼의 픽셀이 되는 cluster를 고른다. 작을수록 자세하다(UE
+    // r.Nanite.MaxPixelsPerEdge).
+    float maxPixelsPerEdge = 1.0f;
+    // 모서리가 이보다 긴 cluster는 하드웨어로 그린다(UE r.Nanite.MinPixelsPerEdgeHW).
+    float minPixelsPerEdgeHardware = 32.0f;
+    // culling 목록이 자랄 수 있는 항목 수다(UE r.Nanite.MaxNodes·MaxCandidateClusters·
+    // MaxVisibleClusters).
+    uint32 maxNodes = 8u << 20;
+    uint32 maxCandidateClusters = 16u << 20;
+    uint32 maxVisibleClusters = 4u << 20;
 };
 
 // 장치가 Polyte를 그릴 수 있는가와, page 버퍼 하나의 최대 byte다(PolyteCapsOf).

@@ -1,0 +1,54 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <GraphicsTypes/PixelFormat.h>
+#include <Renderer/PolyteSettings.h>
+
+// Polyte culling의 목록 용량과, GPU가 센 값이다(Docs/Design/Polyte 5.4.4절). 목록은 작게 시작해
+// 넘치면 자란다.
+namespace rocks::render {
+
+// 세 목록의 항목 수다.
+struct PolyteCullCapacity {
+    uint32 nodes = 2u << 20;
+    uint32 clusters = 4u << 20;
+    uint32 visible = 2u << 20;
+};
+
+// 한 프레임의 값이다. nodes·clusters·visible은 넣으려 한 수라 용량을 넘을 수 있다.
+struct PolyteCullCounters {
+    // 뿌리 노드를 넣은 인스턴스와, 그 가운데 Main에서 가려져 다시 본 인스턴스 수다.
+    uint32 instances = 0;
+    uint32 postInstances = 0;
+    uint32 nodes = 0;
+    uint32 clusters = 0;
+    uint32 visible = 0;
+    uint32 softwareClusters = 0;
+    uint32 hardwareClusters = 0;
+};
+
+// 판의 texel 수(RGBA8 — uint 하나가 texel 하나)와 byte 수, 형식이다. 셰이더는
+// /Engine/Private/Polyte/PolyteCullCounters.rsf다.
+inline constexpr uint32 PolyteCullCountersWidth = 16;
+inline constexpr usize PolyteCullCountersBytes = PolyteCullCountersWidth * 4;
+inline constexpr graphics::PixelFormat PolyteCullCountersFormat = graphics::PixelFormat::RGBA8Unorm;
+
+// 판 byte(PolyteCullCountersBytes 이상, 작은 끝)를 읽는다.
+ROCKS_RENDERER_API PolyteCullCounters DecodePolyteCullCounters(Span<const uint8> bytes) noexcept;
+
+// 넘친 목록을 담길 때까지 두 배씩 늘린 용량이다. settings의 상한에서 멈춘다. overflow는 상한에서도
+// 담기지 않는 목록이 있는가다.
+struct PolyteCullGrowth {
+    PolyteCullCapacity capacity;
+    bool overflow = false;
+};
+
+// 사용 예:
+//   const PolyteCullGrowth next = GrowPolyteCullCapacity(capacity, counters, settings);
+//   capacity = next.capacity;
+ROCKS_RENDERER_API PolyteCullGrowth GrowPolyteCullCapacity(const PolyteCullCapacity& capacity,
+                                                           const PolyteCullCounters& counters,
+                                                           const PolyteSettings& settings) noexcept;
+
+} // namespace rocks::render

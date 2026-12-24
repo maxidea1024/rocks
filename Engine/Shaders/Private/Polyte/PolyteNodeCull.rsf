@@ -1,0 +1,57 @@
+// Polyte 계층의 한 단계를 내려간다(엔진 셰이더 타입 PolyteNodeCullCompute — Docs/Design/Polyte 5.3–5.4절, UE
+// NaniteHierarchyTraversal.ush NodeCull). 노드의 자식 칸마다 thread 하나다. 부모 오차가 허용 오차보다 크고 상자가 보이면
+// 안쪽 칸은 자식 노드를, 잎 칸은 cluster들을 넣는다. Main에서 가려진 칸은 그 칸만 볼 노드로 보류한다.
+#include "/Engine/Private/Polyte/PolyteCull.rsh"
+
+[numthreads(64, 1, 1)]
+void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint thread = UnwrapDispatchThreadId(groupId, groupIndex, PolyteCullGroupSize);
+    const uint index = polyteState.Load(PolyteStateLevelBegin * 4u) + thread / PolyteNodeChildren;
+    const uint child = thread % PolyteNodeChildren;
+    const bool post = PolyteIsPost();
+    if (index < polyteState.Load(PolyteStateLevelEnd * 4u)) {
+        PolyteItem item =
+            DecodePolyteItem(polyteNodes.Load3(PolyteItemOffset(index, PolyteCull.polyteCapacity.x, post)));
+        const uint node = item.target & PolyteItemNodeMask;
+        const uint childBits = item.target >> PolyteItemChildShift;
+        const uint base = node * PolyteNodeUint4Count;
+        const uint4 infos = polyteHierarchy[base + PolyteNodeChildInfo / 4u + child / 2u];
+        const uint info = (child & 1u) != 0u ? infos.w : infos.y;
+        const uint4 extent = polyteHierarchy[base + PolyteNodeBoxExtent / 4u + child];
+        const bool interior = (info & PolyteNodeInterior) != 0u;
+        // 빈 칸이거나, 묶음의 page가 아직 올라오지 않은 잎이다.
+        const bool usable = info != 0u && (interior || extent.w != PolyteNodeNotLoaded);
+        if (usable && ((childBits >> child) & 1u) != 0u) {
+            const uint row = item.row & PolyteRowMask;
+            const PolyteView view = LoadPolyteView(item.view);
+            const HzbCamera camera = LoadPolyteCamera(item.view, view.flags, false);
+            const HzbObject object = LoadPolyteObject(row, false);
+            const float3 axisScale = HzbAxisScale(object);
+            const uint4 center = polyteHierarchy[base + PolyteNodeBoxCenter / 4u + child];
+            const float4 sphere = asfloat(polyteHierarchy[base + PolyteNodeLodSphere / 4u + child]);
+            precise const float projected = PolyteProjectedScale(
+                view, object, camera, max(axisScale.x, max(axisScale.y, axisScale.z)), sphere);
+            precise const float smallestAxis =
+                max(min(axisScale.x, min(axisScale.y, axisScale.z)), PolyteMinAxisScale);
+            // cluster가 자기 오차와 비교하는 식(PolyteClusterCull.rsf)과 같은 순서로 곱한다.
+            precise const float threshold = view.lodScale * smallestAxis * f16tof32(center.w >> 16u);
+            const bool detailed = (interior ? projected * PolyteInteriorScale : projected) <= threshold;
+            if (detailed) {
+                const PolyteBoxTest box =
+                    TestPolyteBox(item, view, object, camera, asfloat(center.xyz), asfloat(extent.xyz));
+                if (box.visible && !box.occluded) {
+                    if (interior) {
+                        item.target = extent.w | (PolyteItemAllChildren << PolyteItemChildShift);
+                        PushPolyteNode(item, post);
+                    } else {
+                        item.target = extent.w;
+                        PushPolyteClusters(item, info & PolyteNodeClusterCountMask, post);
+                    }
+                } else if (box.occluded && !post) {
+                    item.target = node | (1u << (PolyteItemChildShift + child));
+                    PushPolyteNode(item, true);
+                }
+            }
+        }
+    }
+}

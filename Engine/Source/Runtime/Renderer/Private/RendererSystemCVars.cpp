@@ -148,6 +148,38 @@ constinit CVar<int32> PolyteStreamingPoolVar =
               "in addition to it (UE r.Nanite.Streaming.StreamingPoolSize).")
         .Range(1, 4095);
 
+constinit CVar<float> PolyteMaxPixelsPerEdgeVar =
+    cvar::Var("render.polyte.max_pixels_per_edge", PolyteSettings{}.maxPixelsPerEdge)
+        .Help("Triangle edge length in pixels that Polyte aims for. Smaller values keep more "
+              "detail and draw more triangles (UE r.Nanite.MaxPixelsPerEdge).")
+        .Range(0.05f, 64.0f);
+
+constinit CVar<float> PolyteMinPixelsPerEdgeHardwareVar =
+    cvar::Var("render.polyte.min_pixels_per_edge_hw", PolyteSettings{}.minPixelsPerEdgeHardware)
+        .Help("Polyte clusters whose triangle edges are longer than this many pixels are drawn "
+              "with the hardware rasterizer (UE r.Nanite.MinPixelsPerEdgeHW).")
+        .Range(1.0f, 4096.0f);
+
+constinit CVar<int32> PolyteMaxNodesVar =
+    cvar::Var("render.polyte.max_nodes", static_cast<int32>(PolyteSettings{}.maxNodes))
+        .Help("Most hierarchy nodes that Polyte culling can hold in one frame. The list starts "
+              "small and grows up to this size (UE r.Nanite.MaxNodes).")
+        .Range(1024, 1 << 26);
+
+constinit CVar<int32> PolyteMaxCandidateClustersVar =
+    cvar::Var("render.polyte.max_candidate_clusters",
+              static_cast<int32>(PolyteSettings{}.maxCandidateClusters))
+        .Help("Most candidate clusters that Polyte culling can hold in one frame. The list starts "
+              "small and grows up to this size (UE r.Nanite.MaxCandidateClusters).")
+        .Range(1024, 1 << 26);
+
+constinit CVar<int32> PolyteMaxVisibleClustersVar =
+    cvar::Var("render.polyte.max_visible_clusters",
+              static_cast<int32>(PolyteSettings{}.maxVisibleClusters))
+        .Help("Most clusters that Polyte can draw in one frame. The list starts small and grows up "
+              "to this size (UE r.Nanite.MaxVisibleClusters).")
+        .Range(1024, (1 << 25) - 1);
+
 constinit CVar<int32> TransientAliasingVar =
     cvar::Var("render.graph.transient_aliasing", 1)
         .Help("Let render graph resources whose lifetimes do not overlap share memory on devices "
@@ -598,6 +630,13 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.polyte.enabled = cvars::PolyteEnabledVar.Get() != 0;
     settings.polyte.allowMasked = cvars::PolyteAllowMaskedVar.Get() != 0;
     settings.polyte.streamingPoolMb = static_cast<uint32>(cvars::PolyteStreamingPoolVar.Get());
+    settings.polyte.maxPixelsPerEdge = cvars::PolyteMaxPixelsPerEdgeVar.Get();
+    settings.polyte.minPixelsPerEdgeHardware = cvars::PolyteMinPixelsPerEdgeHardwareVar.Get();
+    settings.polyte.maxNodes = static_cast<uint32>(cvars::PolyteMaxNodesVar.Get());
+    settings.polyte.maxCandidateClusters =
+        static_cast<uint32>(cvars::PolyteMaxCandidateClustersVar.Get());
+    settings.polyte.maxVisibleClusters =
+        static_cast<uint32>(cvars::PolyteMaxVisibleClustersVar.Get());
     settings.distanceFields.enabled = cvars::DistanceFieldsEnabledVar.Get() != 0;
     settings.distanceFields.keepScene = cvars::DistanceFieldsKeepSceneVar.Get() != 0;
     settings.distanceFields.atlasMaxDepth =

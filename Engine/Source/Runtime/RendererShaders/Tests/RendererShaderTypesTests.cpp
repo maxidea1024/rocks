@@ -160,7 +160,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Radia surface cache 직접광 CS 열(37.5h절 RD4a)이 더해졌다.
     // Radia 화면 probe CS 일곱(37.5m절 RD6a)과 셋(RD6b)이 더해졌다.
     // Radia 간접광 볼륨 CS 다섯(37.5p절 RD9a)이 더해졌다.
-    REQUIRE(types.Size() == 406);
+    // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)이 더해졌다.
+    REQUIRE(types.Size() == 411);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
