@@ -73,8 +73,8 @@ Result<void> ComplexFail(const CookContext& context, AssetId target, AssetDiagno
 // 그 bulk 원본(Build 의존 — 없으면 Open)과 대상 충돌 LOD 입력·키 조각을 채운다(UE
 // ComplexCollisionMesh != this — 패키지와 무관). 오류(진단은 context.failure, related = 대상 패키지
 // id): 의존을 열 수 없음·dependencies 없음·대상이 StaticMesh가 아님·패키지 밖 객체
-// MissingDependency, 대상 원본 LOD 수 상한 초과 InvalidSetting, 대상 LOD 입력 없음 InvalidSource,
-// Registry·할당 오류.
+// MissingDependency, 대상 원본 LOD 수 상한 초과 InvalidSetting, 대상 LOD 입력 없음(빈 메시도 —
+// 가리킨 충돌 원천이 없는데 이 메시 LOD로 조용히 바꾸지 않는다) InvalidSource, Registry·할당 오류.
 Result<void> ResolveComplexMesh(CookContext& context, NamePool& names, Name profileName,
                                 ObjectHandle self, ObjectHandle complex,
                                 ComplexMeshInput& out) noexcept {
@@ -857,7 +857,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             return CookFail(context, AssetDiagnosticCode::None, selected.Error());
         }
 
-        if (inputs.IsEmpty()) {
+        // 빈 메시(원본 LOD 0개)는 LOD 없이 쿠킹한다(아래 EmptyMesh 경고 — 5.5.2절 5).
+        if (inputs.IsEmpty() && !mesh.sourceLods.IsEmpty()) {
             return CookFail(context, AssetDiagnosticCode::InvalidSource,
                             ErrorCode::InvalidArgument);
         }
@@ -1172,6 +1173,14 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         return warned;
     }
 
+    // 빈 메시 경고 하나다(적중도 같다 — 5.5.2절 5).
+    if (cooked.lods.IsEmpty()) {
+        if (auto warned = mesh_cook::CookWarn(context, AssetDiagnosticCode::EmptyMesh, 0);
+            !warned) {
+            return CookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
+    }
+
     // 물리 쿠킹 형상 경고다(적중도 같은 경고 — 7.1.30절 PH6e3b): convex마다 무효 transform
     // (InvalidSetting — 단위 transform으로 구웠다), 쿠킹하지 못한 convex(InvalidSource, setting =
     // convex 번호), 쿠킹하지 못한 충돌 삼각형(InvalidSource,
@@ -1231,8 +1240,9 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         StaticMesh& mesh = *value.Value();
         // 라이트맵 설정 제약(render 경로 — 쿠킹 LOD, Docs/Design/Ignis 14.7.3절). 쿠킹 패키지
         // 값에만 쓰고 에디터 값은 Restore가 되돌린다. 장치 없는 프로파일(서버)은 UV stream을
-        // 버려 채널 수를 셀 수 없고 라이트맵을 그리지도 않으므로 값을 그대로 둔다.
-        if (device) {
+        // 버려 채널 수를 셀 수 없고 라이트맵을 그리지도 않으므로 값을 그대로 둔다. LOD가 없는 빈
+        // 메시도 같다.
+        if (device && !cooked.lods.IsEmpty()) {
             StaticMeshLodUvInfo uvInfo[StaticMeshMaxLods] = {};
             for (usize index = 0; index < cooked.lods.Size(); ++index) {
                 uvInfo[index].vertexCount = cooked.lods[index].lod.vertexCount;

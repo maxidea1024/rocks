@@ -438,6 +438,15 @@ MeshDetailsLayout::GroupNames(uint32 lod, const MeshSourceData& data) noexcept {
         return NamesResult::Success(&names);
     }
 
+    // 막 더해 아직 내용이 없는 LOD다. 읽을 원본이 없으니 묶음도 쓰는 슬롯도 없다(실패가 아니다).
+    if (data.topology.IsEmpty() && data.vertexCount == 0 && data.polygonGroupCount == 0) {
+        names.names.Clear();
+        names.key = key.Value();
+        names.readable = true;
+        names.loaded = true;
+        return NamesResult::Success(&names);
+    }
+
     MeshSource source(allocator_);
     if (auto loaded = target_.LoadSource(data, source); !loaded) {
         if (loaded.Error() == ErrorCode::OutOfMemory || loaded.Error() == ErrorCode::NotReady) {

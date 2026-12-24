@@ -48,7 +48,10 @@ enum class MeshRenderState : uint8 {
     // 장치 버퍼가 handle에 이어졌다.
     Ready,
     // 로드·변환·생성 실패다(error).
-    Failed
+    Failed,
+    // LOD가 하나도 없는 빈 메시다(MeshAnimationAssets 5.5.2절 5). 그릴 것도 오류도 없다(로그 없음,
+    // buffer null, desc nullptr).
+    Empty
 };
 
 ROCKS_WORLDINTEGRATION_API const char* MeshRenderStateName(MeshRenderState state) noexcept;

@@ -1271,6 +1271,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeCutoutUnsupportedFormat";
     case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
         return "PlumeCutoutDegenerateHull";
+    case AssetDiagnosticCode::EmptyMesh:
+        return "EmptyMesh";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1441,6 +1443,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::PlumeSystemCompileWarning:
     case AssetDiagnosticCode::PlumeCutoutUnsupportedFormat:
     case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
+    case AssetDiagnosticCode::EmptyMesh:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

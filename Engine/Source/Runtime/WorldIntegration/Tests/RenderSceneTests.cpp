@@ -145,6 +145,34 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     CHECK(rig.resources.Find(MaterialAsset)->releases == 1);
 }
 
+// LOD 없는 빈 메시(MeshAnimationAssets 5.5.2절 5)는 그릴 것이 없을 뿐 기다리는 것이 아니다: 적재 중
+// 수에 들지 않아 반사 capture를 막지 않고, 메시가 채워지면 그린다.
+TEST(WorldIntegration_RenderSceneEmptyMeshIsNotPending) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshEmpty = true;
+    ObjectHandle actor;
+    REQUIRE(!rig.AddMesh(actor).IsNull());
+    RenderSceneFrame frame;
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(rig.Frame(frame));
+        CHECK(frame.packets[0].changes.adds.IsEmpty() &&
+              frame.packets[0].changes.pendingLoads == 0);
+        rig.connection->Commit(true);
+        CHECK(rig.scene->PendingPrimitives() == 0 && rig.scene->LivePrimitives() == 0);
+    }
+
+    rig.resources.meshEmpty = false;
+    uint32 added = 0;
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(rig.Frame(frame));
+        added += static_cast<uint32>(frame.packets[0].changes.adds.Size());
+        rig.connection->Commit(true);
+    }
+
+    CHECK(added == 1 && rig.scene->LivePrimitives() == 1);
+}
+
 // 정적 메시의 고정 LOD다(MeshEditor 13.3절 MXR17): 메시를 기다리는 동안 바꿔도, 그린 뒤 바꿔도 그
 // 번호의 메시를 요청하고 옛 인스턴스를 뺀다. LOD 수보다 큰 번호는 마지막 LOD다.
 TEST(WorldIntegration_RenderSceneStaticForcedLod) {

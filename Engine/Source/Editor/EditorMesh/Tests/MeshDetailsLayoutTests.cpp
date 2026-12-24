@@ -496,6 +496,20 @@ TEST(MeshDetails_UnreadableSourceKeepsRows) {
     CHECK(!details.layout->CanDeleteSlot(0));
 }
 
+// 막 더해 내용이 없는 LOD는 읽기 실패가 아니다: 쓰는 슬롯이 없을 뿐이라 Warning이 없고 지우기도
+// 켜져 있다.
+TEST(MeshDetails_NewLodWithoutContent) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Details details(scene, MeshEditorKind::Static, scene.boxDoc, scene.box);
+    REQUIRE(details.ready);
+    CHECK(details.layout->CanDeleteSlot(1));
+    WarningCapture logs;
+    REQUIRE(details.layout->AddSourceLod());
+    CHECK(logs.Take() == 0u);
+    CHECK(details.layout->CanDeleteSlot(1) && !details.layout->CanDeleteSlot(0));
+}
+
 // 이름이 맞지 않아 묶음 번호로 고른 섹션(1)과 이름으로 맞은 섹션(0)이 있는 메시에서 앞 슬롯을
 // 지운다: 번호 대체 섹션에는 줄인 번호를 써 넣고, 이름 섹션은 이름으로 다시 맞는다.
 TEST(MeshDetails_DeleteKeepsNameAndGroupSections) {

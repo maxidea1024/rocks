@@ -418,7 +418,10 @@ enum class AssetDiagnosticCode : uint16 {
     // 프레임이 있어 그 프레임은 기본 사각형을 썼다(PlumeCutoutDegenerateHull — setting = 그런
     // 프레임 수).
     PlumeCutoutUnsupportedFormat,
-    PlumeCutoutDegenerateHull
+    PlumeCutoutDegenerateHull,
+    // 원본 LOD가 하나도 없는 정적·스킨 메시를 LOD 없이 쿠킹했다(Docs/Design/MeshAnimationAssets
+    // 5.5.2절 5, 6.7.2절 — 경고, 막 만든 빈 에셋은 오류가 아니다).
+    EmptyMesh
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

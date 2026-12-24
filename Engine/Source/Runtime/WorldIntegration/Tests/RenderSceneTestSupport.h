@@ -114,6 +114,11 @@ struct FakeResources final : public RenderSceneResources {
             return entry != nullptr;
         }
 
+        if (meshEmpty) {
+            out.state = MeshRenderState::Empty;
+            return true;
+        }
+
         if (mesh.lod == waitingLod) {
             out.state = MeshRenderState::Failed;
             return true;
@@ -283,6 +288,8 @@ struct FakeResources final : public RenderSceneResources {
     // 요청을 거부할 SVT다(null이면 없음).
     AssetId refusedVolume{};
     bool meshReady = true;
+    // 메시가 LOD 없는 빈 메시다(meshReady일 때).
+    bool meshEmpty = false;
     uint32 sectionSlots[2] = {0, 1};
     // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패다).
     uint32 waitingLod = NumericLimits<uint32>::Max();

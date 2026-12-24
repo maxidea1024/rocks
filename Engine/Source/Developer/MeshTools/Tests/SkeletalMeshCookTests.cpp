@@ -831,6 +831,39 @@ TEST(SkeletalMeshCook_Failures) {
     CHECK(processor.Builds() == 0 && scene.EditorUntouched());
 }
 
+// 빈 메시(원본 LOD 0개 — 6.7.2절): 본은 남고 쿠킹 LOD·inverse-bind 없이 성공하며 EmptyMesh 경고
+// 하나다. 미적중·적중·verify가 같은 byte·같은 경고다(서버 프로파일도).
+TEST(SkeletalMeshCook_EmptyMesh) {
+    for (const StringView backend : {StringView("D3D12"), StringView("")}) {
+        CookScene scene(backend);
+        REQUIRE(scene.ready);
+        SkeletalMeshCookProcessor processor;
+        REQUIRE(scene.Make(10, 0));
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(mesh != nullptr);
+        CHECK(processor.Builds() == 0 && mesh->renderData.lods.IsEmpty());
+        CHECK(!mesh->bones.bones.IsEmpty() && mesh->renderData.inverseBindMatrices.IsEmpty());
+        CHECK(mesh->renderData.sphereRadius == 0.0);
+        CHECK(out.warnings.Size() == 1 && CountWarnings(out, AssetDiagnosticCode::EmptyMesh) == 1);
+        CHECK(scene.EditorUntouched());
+
+        NuggetScene nuggets(scene.allocator, backend.IsEmpty() ? "skeletal-mesh-cook-empty-server"
+                                                               : "skeletal-mesh-cook-empty");
+        REQUIRE(nuggets.ready);
+        CookOut miss(scene.allocator);
+        REQUIRE(scene.Cook(processor, miss, nuggets.cache.Get()));
+        for (const bool verify : {false, true}) {
+            CookOut hit(scene.allocator);
+            REQUIRE(scene.Cook(processor, hit, nuggets.cache.Get(), verify));
+            CHECK(SameBytes(hit.sink.Bytes(), miss.sink.Bytes()));
+            CHECK(hit.warnings.Size() == 1 &&
+                  CountWarnings(hit, AssetDiagnosticCode::EmptyMesh) == 1);
+        }
+    }
+}
+
 // 너겟: 미적중 → Put → 적중(빌드 없음, 같은 패키지 byte) → verify(다시 빌드, 일치) → 손상 적중(값
 // 머리만)은 미적중으로 다시 빌드한다. 서버 프로파일도 적중한다(머리·inverse-bind 둘).
 TEST(SkeletalMeshCook_Nuggets) {
