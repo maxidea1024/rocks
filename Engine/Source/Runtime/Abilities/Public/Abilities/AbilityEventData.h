@@ -22,6 +22,10 @@ struct ROCKS_ABILITIES_API AbilityEventData {
     // 있으면 Unsupported, 할당 실패.
     Result<AbilityEventData> TryClone(Allocator& allocator) const noexcept;
 
+    // context를 비워 두고 베낀다. context를 쓰지 않는 쪽은 custom을 베낄 수 있는지와 상관없다.
+    // 오류: targetData에 베낄 수 없는 구조체가 있으면 Unsupported, 할당 실패.
+    Result<AbilityEventData> TryCloneWithoutContext(Allocator& allocator) const noexcept;
+
     // 이벤트의 이름이다. 비울 수 없다.
     tags::TagId tag{};
     // 게임이 정하는 크기다. 예: 받은 피해.

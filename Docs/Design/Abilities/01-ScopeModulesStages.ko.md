@@ -205,3 +205,5 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 - 개정 54(2026-12-25): AB7b를 구현했다(9.4절). `AbilityEffectNotice`의 에셋은 `EffectAsset`, 모두 고르는 질의는 `MatchAll`이다. `BindPlayerInput`은 Actor를 받는다. `AttributeValue`는 스크립트가 읽기만 한다.
 - 개정 55(2026-12-25): AB7c의 세부를 정했다(9.5절). task마다 `Ability`의 함수가 있고, 기다리기 객체는 `Finished`와 `Next`를 다음 스크립트 단계에 보낸다. 만드는 함수는 null을 주지 않는다. 계속 듣는 것은 결과를 모아 두고 `Take…`로 꺼낸다.
 - 개정 56(2026-12-25): AB7c를 둘로 나누고 AB7c1을 구현했다(9.5절). `WasCancelled()`가 참인 경우를 기다리기의 종류마다 정했다. `WaitEffect…`의 빈 질의는 잘못이고, 모두 들으려면 `MatchAll`을 켠다.
+- 개정 57(2026-12-25): AB7c2의 세부를 정했다(9.5절). `CollectTargets`의 기본은 `AimActor()`를 넣는 것이고 가늠쇠의 기본 자리도 거기다(7.4절). Sparks가 재정의하는 `ReceiveAim`, `ReceiveAcceptsTarget`, `ReceiveCanConfirm`, `ReceiveAimChanged`를 더했다.
+- 개정 58(2026-12-25): AB7c2를 구현했다. AB7c1 리뷰를 반영했다(9.5절). 능력이 끝나며 끝난 기다리기에도 `Finished`가 오고, 디버그 단일 스텝 프레임에도 알리고, 이벤트의 문맥을 베끼지 못해도 이벤트를 듣는다. Sparks의 함수 이름은 `Try`로 시작할 수 없으므로(RMC2604) `TryActivate…`를 `ActivateAbility`, `ActivateAbilityFromEvent`, `ActivateAbilityByDefinition`, `ActivateAbilitiesByTags`로 바꿨다(9.4절).

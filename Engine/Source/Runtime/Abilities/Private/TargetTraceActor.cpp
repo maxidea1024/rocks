@@ -147,7 +147,7 @@ Result<void> TargetTraceActor::FindAim() noexcept {
 
 bool TargetTraceActor::CanConfirm() const noexcept {
     // 찾지 못한 오류는 CollectTargets가 알린다.
-    return hasHit_ || !needsHit || AimFailed();
+    return AimFailed() || ((hasHit_ || !needsHit) && AbilityTargetActor::CanConfirm());
 }
 
 Vec3d TargetTraceActor::AimLocation() const noexcept {

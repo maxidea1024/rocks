@@ -165,6 +165,13 @@ TEST(AbilityScriptWait_HearsVelocity) {
     move(0.0);
     move(12.0);
     CHECK(scene.Has(2, 20) && logs.Took(0));
+
+    // 잴 이동이 사라지면 스스로 끝난다. 그만둔 것이 아니다.
+    REQUIRE(scene.TheWorld().DestroyComponent(added.Value()));
+    scene.Frame();
+    scene.Frame();
+    scene.Frame();
+    CHECK(scene.Has(2, 21) && logs.Took(0));
 }
 
 TEST(AbilityScriptWait_MovesTheBody) {

@@ -70,10 +70,10 @@ StringView AbilityScriptSchema() noexcept {
   { "name": "AbilityAsset", "id": @{AbilitySystemComponent:ScriptAbilityAsset}, "parameters": [ { "name": "ability", "type": "AbilityHandle" } ], "returns": "Soft<AbilityDefinition>?", "pure": true },
   { "name": "AbilityTags", "id": @{AbilitySystemComponent:ScriptAbilityTags}, "parameters": [ { "name": "ability", "type": "AbilityHandle" } ], "returns": "TagSet", "pure": true },
   { "name": "AbilityObject", "id": @{AbilitySystemComponent:ScriptAbilityObject}, "parameters": [ { "name": "ability", "type": "AbilityHandle" } ], "returns": "Ability?", "pure": true },
-  { "name": "TryActivate", "id": @{AbilitySystemComponent:ScriptTryActivate}, "parameters": [ { "name": "ability", "type": "AbilityHandle" } ], "returns": "AbilityActivationOutcome" },
-  { "name": "TryActivateFromEvent", "id": @{AbilitySystemComponent:ScriptTryActivateFromEvent}, "parameters": [ { "name": "ability", "type": "AbilityHandle" }, { "name": "eventData", "type": "AbilityScriptEvent" } ], "returns": "AbilityActivationOutcome" },
-  { "name": "TryActivateDefinition", "id": @{AbilitySystemComponent:ScriptTryActivateDefinition}, "parameters": [ { "name": "definition", "type": "Soft<AbilityDefinition>?" } ], "returns": "AbilityActivationOutcome" },
-  { "name": "TryActivateByTags", "id": @{AbilitySystemComponent:ScriptTryActivateByTags}, "parameters": [ { "name": "tags", "type": "TagSet" } ], "returns": "int32" },
+  { "name": "ActivateAbility", "id": @{AbilitySystemComponent:ScriptActivateAbility}, "parameters": [ { "name": "ability", "type": "AbilityHandle" } ], "returns": "AbilityActivationOutcome" },
+  { "name": "ActivateAbilityFromEvent", "id": @{AbilitySystemComponent:ScriptActivateAbilityFromEvent}, "parameters": [ { "name": "ability", "type": "AbilityHandle" }, { "name": "eventData", "type": "AbilityScriptEvent" } ], "returns": "AbilityActivationOutcome" },
+  { "name": "ActivateAbilityByDefinition", "id": @{AbilitySystemComponent:ScriptActivateAbilityByDefinition}, "parameters": [ { "name": "definition", "type": "Soft<AbilityDefinition>?" } ], "returns": "AbilityActivationOutcome" },
+  { "name": "ActivateAbilitiesByTags", "id": @{AbilitySystemComponent:ScriptActivateAbilitiesByTags}, "parameters": [ { "name": "tags", "type": "TagSet" } ], "returns": "int32" },
   { "name": "SendEvent", "id": @{AbilitySystemComponent:ScriptSendEvent}, "parameters": [ { "name": "eventData", "type": "AbilityScriptEvent" } ], "returns": "int32" },
   { "name": "CanActivate", "id": @{AbilitySystemComponent:ScriptCanActivate}, "parameters": [ { "name": "ability", "type": "AbilityHandle" } ], "returns": "AbilityFailure" },
   { "name": "CancelAbility", "id": @{AbilitySystemComponent:ScriptCancelAbility}, "parameters": [ { "name": "ability", "type": "AbilityHandle" } ], "returns": "int32" },
@@ -331,6 +331,58 @@ StringView AbilityScriptSchema() noexcept {
   { "name": "TakeChanges", "id": @{AbilityMovementWait:TakeChanges}, "returns": "Array<MovementModeChange>" } ] },
 { "name": "AbilityMoveWait", "id": @{AbilityMoveWait}, "kind": "object", "base": "AbilityWait", "functions": [
   { "name": "HasArrived", "id": @{AbilityMoveWait:HasArrived}, "returns": "bool", "pure": true } ] },
+{ "name": "TargetAnswer", "id": @{TargetAnswer}, "kind": "enum", "cases": [ "Chosen", "Cancelled", "TimedOut" ] },
+{ "name": "TargetConfirm", "id": @{TargetConfirm}, "kind": "enum", "cases": [ "Instant", "Ask", "Never" ] },
+{ "name": "TargetReticleFacing", "id": @{TargetReticleFacing}, "kind": "enum", "cases": [ "World", "SourceLevel", "Source" ] },
+{ "name": "AbilityTargetChoice", "id": @{AbilityTargetChoice}, "kind": "struct", "constructible": false, "fields": [
+  { "name": "Answer", "id": @{AbilityTargetChoice.answer}, "type": "TargetAnswer", "access": "read" },
+  { "name": "Targets", "id": @{AbilityTargetChoice.targets}, "type": "AbilityTargets?", "access": "read" } ] },
+{ "name": "TargetReticle", "id": @{TargetReticle}, "kind": "object", "base": "Actor", "scriptExtensible": true, "fields": [
+  { "name": "SnapToActor", "id": @{TargetReticle.snapToActor}, "type": "bool", "access": "readWrite" },
+  { "name": "Facing", "id": @{TargetReticle.facing}, "type": "TargetReticleFacing", "access": "readWrite" } ], "functions": [
+  { "name": "CanChoose", "id": @{TargetReticle:CanChoose}, "returns": "bool", "pure": true },
+  { "name": "TargetActor", "id": @{TargetReticle:ScriptTargetActor}, "returns": "Actor?", "pure": true },
+  { "name": "ReceiveAimChanged", "id": @{TargetReticle:ReceiveAimChanged}, "overridable": true } ] },
+{ "name": "AbilityTargetActor", "id": @{AbilityTargetActor}, "kind": "object", "base": "Actor", "scriptExtensible": true, "fields": [
+  { "name": "Filter", "id": @{AbilityTargetActor.filter}, "type": "AbilityTargetFilter", "access": "readWrite" },
+  { "name": "ReticleClass", "id": @{AbilityTargetActor.reticleClass}, "type": "Class<TargetReticle>?", "access": "readWrite" },
+  { "name": "ReticleScale", "id": @{AbilityTargetActor.reticleScale}, "type": "vec3", "access": "readWrite" },
+  { "name": "DebugDraw", "id": @{AbilityTargetActor.debugDraw}, "type": "bool", "access": "readWrite" } ], "functions": [
+  { "name": "IsTargeting", "id": @{AbilityTargetActor:IsTargeting}, "returns": "bool", "pure": true },
+  { "name": "SubmitTargets", "id": @{AbilityTargetActor:SubmitTargets} },
+  { "name": "CancelTargets", "id": @{AbilityTargetActor:CancelTargets} },
+  { "name": "ReceiveAim", "id": @{AbilityTargetActor:ReceiveAim}, "overridable": true, "returns": "Actor?" },
+  { "name": "ReceiveAcceptsTarget", "id": @{AbilityTargetActor:ReceiveAcceptsTarget}, "overridable": true, "parameters": [ { "name": "actor", "type": "Actor?" } ], "returns": "Result<bool>" },
+  { "name": "ReceiveCanConfirm", "id": @{AbilityTargetActor:ReceiveCanConfirm}, "overridable": true, "returns": "Result<bool>" },
+  { "name": "SetSource", "id": @{AbilityTargetActor:ScriptSetSource}, "parameters": [ { "name": "object", "type": "Object?" }, { "name": "socket", "type": "string" }, { "name": "offset", "type": "vec3" } ] },
+  { "name": "TargetingAbility", "id": @{AbilityTargetActor:ScriptTargetingAbility}, "returns": "Ability?", "pure": true },
+  { "name": "TargetingSystem", "id": @{AbilityTargetActor:ScriptTargetingSystem}, "returns": "AbilitySystemComponent?", "pure": true },
+  { "name": "Avatar", "id": @{AbilityTargetActor:ScriptAvatar}, "returns": "Actor?", "pure": true },
+  { "name": "Reticle", "id": @{AbilityTargetActor:ScriptReticle}, "returns": "TargetReticle?", "pure": true } ] },
+{ "name": "TargetTraceActor", "id": @{TargetTraceActor}, "kind": "object", "base": "AbilityTargetActor", "scriptExtensible": true, "fields": [
+  { "name": "MaxRange", "id": @{TargetTraceActor.maxRange}, "type": "float64", "access": "readWrite" },
+  { "name": "Radius", "id": @{TargetTraceActor.radius}, "type": "float64", "access": "readWrite" },
+  { "name": "TraceAffectsAimPitch", "id": @{TargetTraceActor.traceAffectsAimPitch}, "type": "bool", "access": "readWrite" },
+  { "name": "NeedsHit", "id": @{TargetTraceActor.needsHit}, "type": "bool", "access": "readWrite" } ], "functions": [
+  { "name": "HasHit", "id": @{TargetTraceActor:HasHit}, "returns": "bool", "pure": true },
+  { "name": "Aim", "id": @{TargetTraceActor:ScriptAim}, "returns": "TraceHit", "pure": true },
+  { "name": "SetCollisionProfile", "id": @{TargetTraceActor:ScriptSetCollisionProfile}, "parameters": [ { "name": "name", "type": "string" } ] } ] },
+{ "name": "TargetGroundActor", "id": @{TargetGroundActor}, "kind": "object", "base": "TargetTraceActor", "scriptExtensible": true, "fields": [
+  { "name": "CollisionRadius", "id": @{TargetGroundActor.collisionRadius}, "type": "float64", "access": "readWrite" },
+  { "name": "CollisionHeight", "id": @{TargetGroundActor.collisionHeight}, "type": "float64", "access": "readWrite" },
+  { "name": "MaxSlope", "id": @{TargetGroundActor.maxSlope}, "type": "float64", "access": "readWrite" } ] },
+{ "name": "TargetPlacementActor", "id": @{TargetPlacementActor}, "kind": "object", "base": "TargetGroundActor", "scriptExtensible": true, "fields": [
+  { "name": "PlacedClass", "id": @{TargetPlacementActor.placedClass}, "type": "Class<Actor>?", "access": "readWrite" },
+  { "name": "Rotation", "id": @{TargetPlacementActor.rotation}, "type": "Rotator", "access": "readWrite" } ], "functions": [
+  { "name": "Preview", "id": @{TargetPlacementActor:ScriptPreview}, "returns": "Actor?", "pure": true } ] },
+{ "name": "TargetRadiusActor", "id": @{TargetRadiusActor}, "kind": "object", "base": "AbilityTargetActor", "scriptExtensible": true, "fields": [
+  { "name": "Radius", "id": @{TargetRadiusActor.radius}, "type": "float64", "access": "readWrite" },
+  { "name": "PawnsOnly", "id": @{TargetRadiusActor.pawnsOnly}, "type": "bool", "access": "readWrite" } ] },
+{ "name": "AbilityTargetsWait", "id": @{AbilityTargetsWait}, "kind": "object", "base": "AbilityWait", "functions": [
+  { "name": "Answer", "id": @{AbilityTargetsWait:Answer}, "returns": "TargetAnswer", "pure": true },
+  { "name": "Targets", "id": @{AbilityTargetsWait:Targets}, "returns": "AbilityTargets?" },
+  { "name": "TakeTargets", "id": @{AbilityTargetsWait:TakeTargets}, "returns": "Array<AbilityTargetChoice>" },
+  { "name": "TargetActor", "id": @{AbilityTargetsWait:TargetActor}, "returns": "AbilityTargetActor?", "pure": true } ] },
 { "name": "Ability", "id": @{Ability}, "kind": "object", "scriptExtensible": true, "worldAccess": true, "functions": [
   { "name": "IsActive", "id": @{Ability:IsActive}, "returns": "bool", "pure": true },
   { "name": "IsInputHeld", "id": @{Ability:IsInputHeld}, "returns": "bool", "pure": true },
@@ -403,7 +455,9 @@ StringView AbilityScriptSchema() noexcept {
   { "name": "WaitMovementMode", "id": @{Ability:ScriptWaitMovementMode}, "parameters": [ { "name": "mode", "type": "MovementMode" }, { "name": "once", "type": "bool" } ], "returns": "AbilityMovementWait" },
   { "name": "WaitMovementModeChange", "id": @{Ability:ScriptWaitMovementModeChange}, "parameters": [ { "name": "once", "type": "bool" } ], "returns": "AbilityMovementWait" },
   { "name": "WaitVelocity", "id": @{Ability:ScriptWaitVelocity}, "parameters": [ { "name": "direction", "type": "vec3" }, { "name": "minimumSpeed", "type": "float64" }, { "name": "once", "type": "bool" } ], "returns": "AbilityWait" },
-  { "name": "MoveToLocation", "id": @{Ability:ScriptMoveToLocation}, "parameters": [ { "name": "location", "type": "vec3" }, { "name": "seconds", "type": "float64" }, { "name": "curve", "type": "Soft<CurveAsset>?" } ], "returns": "AbilityMoveWait" } ] }
+  { "name": "MoveToLocation", "id": @{Ability:ScriptMoveToLocation}, "parameters": [ { "name": "location", "type": "vec3" }, { "name": "seconds", "type": "float64" }, { "name": "curve", "type": "Soft<CurveAsset>?" } ], "returns": "AbilityMoveWait" },
+  { "name": "WaitTargets", "id": @{Ability:ScriptWaitTargets}, "parameters": [ { "name": "type", "type": "Class<AbilityTargetActor>?" }, { "name": "confirm", "type": "TargetConfirm" }, { "name": "seconds", "type": "float64" }, { "name": "once", "type": "bool" } ], "returns": "AbilityTargetsWait" },
+  { "name": "WaitTargetsWith", "id": @{Ability:ScriptWaitTargetsWith}, "parameters": [ { "name": "actor", "type": "AbilityTargetActor?" }, { "name": "confirm", "type": "TargetConfirm" }, { "name": "seconds", "type": "float64" }, { "name": "once", "type": "bool" } ], "returns": "AbilityTargetsWait" } ] }
 ] })";
 }
 

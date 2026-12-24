@@ -3,6 +3,7 @@
 #include "AbilitySystemState.h"
 #include "AbilityTaskAccess.h"
 #include "AttributeSolver.h"
+#include "Script/AbilityScriptWaits.h"
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/Ability.generated.h>
@@ -148,6 +149,8 @@ void AbilityList::EndTasks(AbilityInstance& instance) noexcept {
         const SharedPtr<GameplayTask> task = instance.tasks.Last();
         (void)instance.tasks.TryPopBack();
         task->TaskOwnerEnded();
+        // 소유자가 끝낸 task는 OnGameplayTaskDeactivated로 알리지 않는다.
+        AbilityScriptWaits::OnTaskEnded(instance, *task);
     }
 }
 

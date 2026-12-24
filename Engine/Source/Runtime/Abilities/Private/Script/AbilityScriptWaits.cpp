@@ -54,6 +54,7 @@ SharedPtr<AbilityWaitRecord> AbilityScriptWaits::Make(Ability& ability, StringVi
                 wait.record_ = WeakPtr<AbilityWaitRecord>(record.Value());
                 if (once && ability.instance_ != nullptr) {
                     wait.owner_ = WeakPtr<AbilityInstance>(ability.instance_->SharedFromThis());
+                    wait.run_ = ability.instance_->run;
                 }
             });
         return record;

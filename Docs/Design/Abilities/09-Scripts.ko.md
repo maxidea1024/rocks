@@ -151,7 +151,7 @@ class DashButton : Component {
                             failure: AbilityFailure, reasons: TagSet) { }
 
     fn Press() {
-        _ = System?.TryActivateDefinition(Dash);
+        _ = System?.ActivateAbilityByDefinition(Dash);
     }
 }
 ```
@@ -170,13 +170,13 @@ class DashButton : Component {
 | 효과를 고치기 | `SetEffectDuration(effect, seconds)`, `AddEffectDuration(effect, seconds)`, `SetEffectLevel(effect, level)`, `SetEffectCallerValue(effect, tag, value)`, `SetEffectCallerValueByName(effect, name, value)`: `bool` |
 | 능력을 주고 빼기 | `GiveAbility(definition, level): AbilityHandle?`, `GiveAbilityWith(definition, level, grant): AbilityHandle?`, `RemoveAbility(ability): bool`, `RemoveAbilityWhenEnded(ability): bool` |
 | 능력을 보기 | `GivenAbilities()`, `AbilitiesWithTags(tags)`: `Array<AbilityHandle>`, `FindAbility(definition): AbilityHandle?`, `HasAbility(ability)`, `IsAbilityActive(ability)`, `AbilityLevel(ability)`, `AbilityAsset(ability)`, `AbilityTags(ability)`, `AbilityObject(ability): Ability?`, `CooldownRemaining(ability): AbilityCooldownTime?` |
-| 능력을 시작하기 | `TryActivate(ability)`, `TryActivateFromEvent(ability, eventData)`, `TryActivateDefinition(definition)`: `AbilityActivationOutcome`, `TryActivateByTags(tags): int32`, `SendEvent(eventData): int32`, `CanActivate(ability): AbilityFailure` |
+| 능력을 시작하기 | `ActivateAbility(ability)`, `ActivateAbilityFromEvent(ability, eventData)`, `ActivateAbilityByDefinition(definition)`: `AbilityActivationOutcome`, `ActivateAbilitiesByTags(tags): int32`, `SendEvent(eventData): int32`, `CanActivate(ability): AbilityFailure` |
 | 능력을 막고 취소하기 | `CancelAbility(ability): int32`, `CancelAbilities(with, without): int32`, `BlockAbilities(tags)`, `UnblockAbilities(tags)`, `AreAbilitiesBlocked(tags)`, `SetActivationInhibited(inhibited)`, `IsActivationInhibited()`: `bool` |
 | 입력과 확인 | `PressInput(tag)`, `ReleaseInput(tag)`, `BlockInput(tag)`, `UnblockInput(tag)`, `IsInputBlocked(tag)`, `SetAbilityInputTag(ability, tag)`, `BindPlayerInput(pawn)`, `UnbindInput()`: `bool`, `AbilityInputTag(ability): Tag?`, `Confirm(): int32`, `CancelTargeting(): int32` |
 | 연출 | `MakeCue(): AbilityScriptCue`, `ExecuteCue(tag): bool`, `ExecuteCueWith(tag, cue): bool`, `AddCue(tag): AbilityCueHandle?`, `AddCueWith(tag, cue): AbilityCueHandle?`, `RemoveCue(cue): bool` |
 
 - `AttributeWithTags`는 태그 조건이 있는 변경까지 넣어 센 값이다(UE `EvaluateAttributeValueWithTags`). 예: 언데드를 때릴 때의 공격력. `EffectDuration`은 처음부터 끝까지의 시간, `EffectMagnitude`는 효과가 그 수치를 바꾸는 크기다(UE `GetActiveGameplayEffectTotalDuration`, `GetGameplayEffectMagnitude`). 셋은 C++ 컴포넌트에도 더한다.
-- 스크립트 안에서 시작시킨 능력이 그 진입이 끝난 뒤로 미뤄지면 `Deferred`다(9.1절). 그래서 `TryActivate`는 참과 거짓이 아니라 `AbilityActivationOutcome`을 준다. 거절된 까닭은 `AbilityFailed`로 오고, 묻기만 하려면 `CanActivate`다. 막는 것이 없으면 `None`이다. 물어보지 못한 오류면 Warning 뒤 `Rejected`다.
+- 스크립트 안에서 시작시킨 능력이 그 진입이 끝난 뒤로 미뤄지면 `Deferred`다(9.1절). 그래서 `ActivateAbility`는 참과 거짓이 아니라 `AbilityActivationOutcome`을 준다. 거절된 까닭은 `AbilityFailed`로 오고, 묻기만 하려면 `CanActivate`다. 막는 것이 없으면 `None`이다. 물어보지 못한 오류면 Warning 뒤 `Rejected`다.
 - `CancelAbilities`의 두 태그 집합은 비었으면 보지 않는다. 둘 다 비었으면 도는 능력을 모두 취소한다.
 - `BindPlayerInput(pawn)`은 Actor를 받는다. Pawn이 아니면 Warning 뒤 거짓이다. `pawn`이 지금 플레이어의 입력을 받는 컴포넌트에 `inputMap`을 잇는다. 플레이어가 조종하기 전이면 받을 컴포넌트가 없어 Warning 뒤 거짓이다. 빙의할 때마다 부른다.
 - 쓰는 값: `AbilityScriptGrant`(주는 물건, 더하는 태그, 입력 태그, 한 번 돌고 뺄지), `AbilityScriptEffectQuery`(효과, 수치, 태그 집합 셋, 일으킨 Actor, 준 객체, 모두 고를지), `AbilityScriptCue`(8.2절의 값). 각각 C++의 `AbilityGrantOptions`, `AbilityEffectQuery`, `AbilityCueParameters`에 해당하는 struct다. 질의의 태그 집합은 하나라도 가졌으면 맞는다. 고르는 칸이 모두 비면 아무것도 고르지 않는다. 모든 효과는 `MatchAll`을 켠다. `AbilityScriptCue`에는 물리 머티리얼이 없다. 표면은 `SurfaceType`으로 준다. UE의 태그 질의 식은 C++만이다.
@@ -251,17 +251,17 @@ class Thorns : Ability {
 
 - `Finished`는 언제나 한 번 온다. 기다리던 것이 이루어졌거나, 그만두었거나(`Cancel()`), 능력이 끝났거나, 시작하지 못한 것이다. 뒤의 셋은 `WasCancelled()`가 참이다. 자세한 것은 아래에 있다. 능력 자신이 기다리던 실행은 능력과 함께 취소되므로 보지 못하고, 다른 객체는 볼 수 있다.
 - `Next`는 새 결과가 있거나 끝난 프레임에 한 번 온다. 계속 듣는 기다리기의 것이다. 결과가 한 프레임에 여럿이면 `Take…`가 모두 준다. 한 번 듣는 것도 `Next` 뒤에 `Finished`가 온다.
-- 둘 다 다음 스크립트 단계에 보낸다. 이미 이루어진 것도 그렇다. 그래서 만들자마자 `await`하면 놓치지 않는다. 다른 것을 먼저 기다렸으면 `IsFinished()`를 본다. World가 멈춘 동안에는 보내지 않는다.
-- 만드는 함수는 null이 아닌 객체를 준다(`ScriptNonNull`). 부르는 쪽이 `?? return`으로 빠져나가며 능력을 끝내지 않는 실수를 만들지 않는다. 시작하지 못했으면 Warning을 남기고 취소로 끝난 객체를 준다. 도는 능력이 아닌 때, 없는 대상, 잘못된 값이 그렇다. 객체를 만들 메모리도 없으면 스크립트의 실행 오류다.
+- 둘 다 다음 스크립트 단계에 보낸다. 이미 이루어진 것도 그렇다. 그래서 만들자마자 `await`하면 놓치지 않는다. 다른 것을 먼저 기다렸으면 `IsFinished()`를 본다. World가 멈춘 동안에는 보내지 않는다. 디버그 단일 스텝 프레임에는 보낸다.
+- 만드는 함수는 null이 아닌 객체를 준다(`ScriptNonNull`). 부르는 쪽이 `?? return`으로 빠져나가며 능력을 끝내지 않는 실수를 만들지 않는다. 시작하지 못했으면 Warning을 남기고 취소로 끝난 객체를 준다. 도는 능력이 아닌 때, 없는 대상, 잘못된 값이 그렇다. 객체를 만들 메모리도 없거나 World가 끝나는 중이면 스크립트의 실행 오류다.
 - 결과는 `Finished`를 기다린 직후에 읽는다. 끝난 객체는 다음 스크립트 단계까지 산다. 끝나지 않은 것은 능력이 끝날 때까지 산다. 다른 것을 기다리고 온 사이에 객체가 null이 되었으면 이미 끝난 것이다.
 - 결과를 읽는 함수는 두 가지다. `Event()`처럼 하나를 주는 것은 아직 꺼내지 않은 결과 가운데 마지막 것이다. 없으면 빈 값이다. `TakeEvents()`처럼 목록을 주는 것은 지난번에 꺼낸 뒤의 모든 결과이고, 꺼내면 비운다. 꺼내지 않고 `AbilityWait::MaxResults`(256)개를 넘기면 오래된 것부터 버리고 기다리기마다 한 번 Warning을 남긴다.
 - 값이 없는 기다리기는 `TakeCount()`가 지난번 뒤에 이루어진 수를 준다. 모든 기다리기에 있다.
-- 이벤트의 대상 목록은 읽을 때 만든다. 한 번 듣는 기다리기의 것은 능력의 이번 시작이 끝날 때까지, 계속 듣는 것은 다음 스크립트 단계까지 산다. 더 오래 쓰려면 `KeepWith`를 부른다.
+- 이벤트의 대상 목록은 읽을 때 만든다. 한 번 듣는 기다리기의 것은 능력의 이번 시작이 끝날 때까지, 계속 듣는 것은 다음 스크립트 단계까지 산다. 능력의 이번 시작이 끝난 뒤에 읽은 것도 다음 단계까지다. 더 오래 쓰려면 `KeepWith`를 부른다.
 - `WasCancelled()`는 기다리던 것을 얻지 못했다는 뜻이다.
   - 한 번 듣는 것은 결과를 하나도 얻지 못하고 끝났으면 참이다. 능력이 끝나며 함께 끝난 `StartState`는 끝난 까닭을 얻었으므로 거짓이고, `Reason()`이 `Interrupted`일 수 있다. `MoveToLocation`이 갈 곳에 놓지 못하고 끝난 것도 거짓이고, `HasArrived()`로 안다.
-  - 계속 듣는 것은 스스로 끝나지 않고 `Cancel()`이나 능력의 끝이 끝냈으면 참이다. 그때까지 얻은 결과는 그대로 꺼낸다. `Repeat`가 수를 채웠거나 `WaitEffectStacks`의 효과가 사라진 것은 거짓이다.
+  - 계속 듣는 것은 스스로 끝나지 않고 `Cancel()`이나 능력의 끝이 끝냈으면 참이다. 그때까지 얻은 결과는 그대로 꺼낸다. 들을 것이 없어져 스스로 끝난 것은 거짓이다. `Repeat`가 수를 채웠거나, `WaitEffectStacks`의 효과가 사라졌거나, `WaitVelocity`가 재던 이동 컴포넌트가 사라진 것이다.
 - 크기 계산과 `ReceiveCanActivate` 안에서는 `Cancel()`이 듣지 않고 Warning을 남긴다. 이 함수들은 게임의 상태를 바꾸지 않는다(9.1절).
-- `target`이 null이면 능력을 가진 쪽이다. `once`가 거짓이면 능력이 끝나거나 `Cancel()`할 때까지 듣는다.
+- `target`이 null이면 능력을 가진 쪽이다. `once`가 거짓이면 능력이 끝나거나, `Cancel()`하거나, 들을 것이 없어질 때까지 듣는다.
 
 | 함수(`Ability`) | 객체와 결과 |
 |---|---|
@@ -284,16 +284,56 @@ class Thorns : Ability {
 | `WaitMovementMode(mode, once)`, `WaitMovementModeChange(once)` | `AbilityMovementWait`: `Change()`, `TakeChanges(): Array<MovementModeChange>` |
 | `WaitVelocity(direction, minimumSpeed, once)` | `AbilityWait` |
 | `MoveToLocation(location, seconds, curve)` | `AbilityMoveWait`: `HasArrived()` |
-| `WaitTargets(type, confirm, seconds, once)`, `WaitTargetsWith(actor, confirm, seconds, once)` | `AbilityTargetsWait`: `Answer(): TargetAnswer`, `Targets(): AbilityTargets?`, `TakeTargets(): Array<AbilityTargetChoice>`, `TargetActor()` |
+| `WaitTargets(type, confirm, seconds, once)`, `WaitTargetsWith(actor, confirm, seconds, once)` | `AbilityTargetsWait`: `Answer(): TargetAnswer`, `Targets(): AbilityTargets?`, `TakeTargets(): Array<AbilityTargetChoice>`, `TargetActor(): AbilityTargetActor?` |
 
 - `WaitEffect…`의 `query`가 비었으면 `InvalidArgument`로 취소된다. 모든 효과를 들으려면 `MatchAll`을 켠다. `RemoveEffects`와 같은 규칙이다(9.4절).
 - `MoveToLocation`의 `curve`는 `Soft<CurveAsset>?`다. 실수 커브면 세 축에 같이, 벡터 커브면 축마다 쓴다. 미리 읽어 두어야 한다. 읽지 않았으면 `NotReady`로 취소된다. null이면 고르게 옮긴다.
-- 조준 Actor 넷(`TargetTraceActor`, `TargetGroundActor`, `TargetRadiusActor`, `TargetPlacementActor`)과 그 필드를 스크립트에 연다. 값을 채우는 길은 둘이다. Sparks 파생 클래스가 필드를 정하고 `WaitTargets`에 넘기거나, `SpawnActor`로 만든 Actor에 값을 쓰고 `WaitTargetsWith`에 넘긴다. 뒤의 것은 능력이 없앤다.
 - `AbilityWait`의 다른 함수: `IsFinished()`, `WasCancelled()`, `Cancel()`.
+
+**조준(AB7c2).** 겨누고 고르는 규칙은 7.4절이다.
+
+```
+class FarAim : TargetTraceActor {
+    on Awake() {
+        MaxRange = 3000.0;
+        NeedsHit = true;
+        SetSource(null, "muzzle", vec3(0.0, 0.0, 0.0));
+    }
+
+    override fn ReceiveAcceptsTarget(actor: Actor?): Result<bool> {
+        return actor != null && IsEnemy(actor);
+    }
+}
+
+class Snipe : Ability {
+    override fn ReceiveActivate() { Launch(Aim()); }
+
+    async fn Aim() {
+        let aim = WaitTargets(FarAim, TargetConfirm.Ask, 5.0, true);
+        await aim.Finished;
+        if (let targets = aim?.Targets()) { _ = ApplyEffectToTargets(targets, "Damage"); }
+        End();
+    }
+}
+```
+
+- 값을 채우는 길은 둘이다. Sparks 파생 클래스가 `on Awake`에서 필드를 정하고 `WaitTargets`에 넘기거나, `SpawnActor`로 만든 Actor에 값을 쓰고 `WaitTargetsWith`에 넘긴다. 앞의 것은 기다리기가 만들고 없앤다. 뒤의 것은 없애지 않으므로 여러 번 쓸 수 있고, 능력이 `RequestDestroy`로 없앤다.
+- 답(`TargetAnswer`)은 `Cancelled`와 `TimedOut`도 결과다. 그래서 그때의 `WasCancelled()`는 거짓이고 `Answer()`로 안다. `WaitConfirm`과 같다. 답을 듣지 못하고 끝났으면 `WasCancelled()`가 참이고 `Answer()`는 `Cancelled`다. `once`가 거짓이면 취소나 시간이 끝낸 것도 마지막 답으로 들어온다.
+- `Targets()`는 마지막 답이 `Chosen`일 때만 있다. 아무도 없는 빈 목록일 수 있다. 부를 때마다 새 객체다. `AbilityTargetChoice`는 `Answer`와 `Targets`다.
+- `TargetActor()`는 조준하는 동안의 조준 Actor다. 끝났으면 null이다.
+- 조준 Actor의 필드를 연다. 이름은 C++ 필드의 첫 글자를 크게 쓴 것이다. `source`와 `collisionProfile`은 `SetSource(object, socket, offset)`과 `SetCollisionProfile(name)`으로 쓴다. `object`는 Actor나 `SceneComponent`이고 null이면 몸 Actor다. 다른 객체면 Warning을 남기고 그대로 둔다. 없는 프로필은 조준을 시작할 때 `NotFound`다.
+- `previewMaterial`과 `blockedMaterial`은 열지 않는다. 스크립트가 쓰는 머티리얼 에셋 형식이 아직 없다. 에디터에서 정한 prefab을 만들어 `WaitTargetsWith`에 넘긴다.
+- 읽는 함수: `IsTargeting()`, `Avatar()`, `TargetingAbility()`, `TargetingSystem()`, `Reticle()`, `TargetTraceActor`의 `Aim(): TraceHit`와 `HasHit()`, `TargetPlacementActor`의 `Preview()`. 부르는 함수: `SubmitTargets()`, `CancelTargets()`.
+- 재정의하는 함수는 셋이다. C++ 가상 함수의 기본 본문이 부른다.
+  - `ReceiveAim(): Actor?`는 겨눌 Actor를 찾는다. `AbilityTargetActor`를 바로 파생한 조준만 부른다. 돌려준 것이 거르기를 지나면 그것을 고르고, 가늠쇠도 거기에 놓는다. 엔진의 넷은 스스로 찾으므로 부르지 않는다.
+  - `ReceiveAcceptsTarget(actor): Result<bool>`은 `AcceptsTarget`이다. 능력의 편, 체력 같은 조건을 넣는다. Actor가 없는 맞은 자리면 `actor`가 null이다.
+  - `ReceiveCanConfirm(): Result<bool>`은 `CanConfirm`이다. 엔진 조준의 조건(`needsHit`, 설 자리)을 지난 다음에 묻는다. 프레임마다 여러 번 물을 수 있다.
+  - 뒤의 둘이 오류로 끝나면 거짓으로 보고 조준마다 한 번 Warning을 남긴다.
+- 가늠쇠(`TargetReticle`)도 파생할 수 있다. `SnapToActor`, `Facing`, `CanChoose()`, `TargetActor()`가 있고, `ReceiveAimChanged()`가 `OnAimChanged()`다.
 
 **구현.**
 
-- 기다리기 하나에 task 하나와 `detail::AbilityWaitRecord` 하나다. record는 객체를 붙잡고 능력의 `AbilityInstance`가 쥔다. task의 함수는 결과를 객체에 넣고 `detail::AbilityWaitBoard`에 올린다. task가 끝나는 것은 능력이 `OnGameplayTaskDeactivated`로 안다.
+- 기다리기 하나에 task 하나와 `detail::AbilityWaitRecord` 하나다. record는 객체를 붙잡고 능력의 `AbilityInstance`가 쥔다. task의 함수는 결과를 객체에 넣고 `detail::AbilityWaitBoard`에 올린다. task가 스스로 끝나거나 그만둔 것은 능력이 `OnGameplayTaskDeactivated`로 안다. 능력이 끝나며 끝낸 task는 이 함수가 오지 않으므로(UE와 같다) 끝내는 쪽(`AbilityList::EndTasks`)이 알린다.
 - `AbilityWaitBoard`는 World마다 하나고 `AbilityWorldSystem`이 갖는다. `OnFrame`에서 올라온 것의 `Next`와 `Finished`를 보내고, 끝난 것은 다음 `OnFrame`까지 붙잡는다. 올릴 자리는 기다리기를 만들 때 잡아 두므로 알릴 때 할당이 실패하지 않는다. 결과를 넣다가 메모리가 모자라면 그 결과를 버리고 Warning을 남긴다. 끝나는 것은 그대로 알린다.
 - 기다리지 않는 프레임에는 비용이 없다. 올라온 것만 본다.
 
@@ -327,5 +367,6 @@ class WarriorSet : AttributeSet {
 ## 9.8 안 되는 것
 
 - 새 `EffectRule` 종류, `IAbilityCueSink`, 커스텀 질의 함수와 질의의 태그 식(`WaitTagsMatch`의 두 집합으로 쓸 수 없는 것), 게임이 만드는 task, 게임이 만든 대상 항목 형식의 필드, 이벤트의 효과 문맥은 C++만이다.
+- 조준의 `CollectTargets`를 재정의해 Actor가 아닌 것을 고르는 일도 C++만이다. 능력이 스스로 찾은 것은 `MakeTargets()`로 담는다.
 - Sparks가 `SpawnActor`로 만드는 Actor의 필드를 `Awake` 앞에 채우는 길은 없다. 만든 뒤에 채운다.
 - 예측(`@deterministic`)하는 능력은 AB9 뒤다.

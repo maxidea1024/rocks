@@ -16,9 +16,11 @@
 #include <Abilities/Script/AbilityRepeatWait.h>
 #include <Abilities/Script/AbilityStateWait.h>
 #include <Abilities/Script/AbilityTagCountWait.h>
+#include <Abilities/Script/AbilityTargetsWait.h>
 #include <Abilities/Script/AbilityTouchWait.h>
 #include <Abilities/Script/AbilityUseWait.h>
 #include <Abilities/Script/AbilityWait.h>
+#include <Abilities/Tasks/WaitTargetsTask.h>
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 
@@ -53,8 +55,16 @@ int32 AbilityWait::TakeCount() noexcept {
     return static_cast<int32>(taken);
 }
 
+SharedPtr<GameplayTask> AbilityWait::RunningTask() const noexcept {
+    const SharedPtr<detail::AbilityWaitRecord> record = record_.Lock();
+    return record ? record->task.Lock() : SharedPtr<GameplayTask>();
+}
+
 SharedPtr<detail::AbilityInstance> AbilityWait::ResultOwner() const noexcept {
-    return owner_.Lock();
+    SharedPtr<detail::AbilityInstance> owner = owner_.Lock();
+    const bool isSameRun =
+        owner && owner->run == run_ && owner->phase == detail::AbilityInstance::Phase::Running;
+    return isSameRun ? Move(owner) : SharedPtr<detail::AbilityInstance>();
 }
 
 // --- AbilityRepeatWait ---
@@ -291,6 +301,59 @@ AbilityMoveWait::~AbilityMoveWait() noexcept = default;
 bool AbilityMoveWait::HasArrived() const noexcept {
     const bool* const last = results_.Last();
     return last != nullptr && *last;
+}
+
+// --- AbilityTargetsWait ---
+
+AbilityTargetsWait::AbilityTargetsWait(Allocator& allocator) noexcept
+    : AbilityWait(allocator), results_(allocator) {
+}
+
+AbilityTargetsWait::~AbilityTargetsWait() noexcept = default;
+
+Result<WeakObjectRef<AbilityTargets>>
+AbilityTargetsWait::MakeTargets(const detail::AbilityTargetsHeard& heard) const noexcept {
+    using Made = Result<WeakObjectRef<AbilityTargets>>;
+    if (!heard.targets.HasValue()) {
+        return Made::Success({});
+    }
+
+    auto copy = heard.targets.Value().TryClone();
+    return copy ? Values::Make(*UsedWorld(), Move(copy.Value()), ResultOwner())
+                : Made::Failure(copy.Error());
+}
+
+TargetAnswer AbilityTargetsWait::Answer() const noexcept {
+    const detail::AbilityTargetsHeard* const last = results_.Last();
+    return last != nullptr ? last->answer : TargetAnswer::Cancelled;
+}
+
+WeakObjectRef<AbilityTargets> AbilityTargetsWait::Targets() const noexcept {
+    const detail::AbilityTargetsHeard* const last = results_.Last();
+    return last != nullptr ? WaitCall("AbilityTargetsWait", "Targets").Object(MakeTargets(*last))
+                           : WeakObjectRef<AbilityTargets>();
+}
+
+Array<AbilityTargetChoice> AbilityTargetsWait::TakeTargets() noexcept {
+    Array<AbilityTargetChoice> made(results_.GetAllocator());
+    const Array<detail::AbilityTargetsHeard> taken = results_.Take();
+    auto copied = made.TryReserve(taken.Size());
+    for (usize index = 0; copied && index < taken.Size(); ++index) {
+        const auto targets = MakeTargets(taken[index]);
+        copied = targets ? made.TryPushBack({taken[index].answer, targets.Value()})
+                         : Result<void>::Failure(targets.Error());
+    }
+
+    // 만들지 못한 뒤의 것은 버린다.
+    (void)WaitCall("AbilityTargetsWait", "TakeTargets").Check(copied);
+    return made;
+}
+
+WeakObjectRef<AbilityTargetActor> AbilityTargetsWait::TargetActor() const noexcept {
+    const SharedPtr<GameplayTask> task = RunningTask();
+    // 이 기다리기는 WaitTargetsTask로만 시작한다.
+    return WeakObjectRef<AbilityTargetActor>(
+        task ? static_cast<const WaitTargetsTask&>(*task).TargetActor() : ObjectHandle{});
 }
 
 } // namespace rocks

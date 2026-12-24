@@ -169,7 +169,8 @@ WeakObjectRef<AbilityEventWait> Ability::ScriptWaitEvent(const tags::Tag& tag, b
                 owner, {.tag = id.Value(), .exact = exact, .target = target.Handle(), .once = once},
                 SystemWaits::HearAs<AbilityEventWait>(
                     ref, [](World& world, const AbilityEventData& event) noexcept {
-                        return event.TryClone(world.Objects().ObjectAllocator());
+                        // 스크립트의 이벤트에는 문맥이 없다.
+                        return event.TryCloneWithoutContext(world.Objects().ObjectAllocator());
                     }));
         });
 }

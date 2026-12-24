@@ -1,10 +1,13 @@
 #pragma once
 
+#include <Base/InitializerList.h>
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 조준한 대상을 언제 고르는지다(UE EGameplayTargetingConfirmation — Docs/Design/Abilities 7.4절).
+ROCKS_ENUM(ScriptType)
 enum class TargetConfirm : uint8 {
     // 시작하자마자 고른다.
     Instant,

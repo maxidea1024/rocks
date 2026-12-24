@@ -467,7 +467,7 @@ class Poker : Actor {
         Started = abilities.SendEvent(Target, poke);
         let system = abilities.Find(Target) ?? return;
         for (ability in system.GivenAbilities()) {
-            if (system.TryActivate(ability) == AbilityActivationOutcome.Deferred) {
+            if (system.ActivateAbility(ability) == AbilityActivationOutcome.Deferred) {
                 Deferred = Deferred + 1;
             }
         }

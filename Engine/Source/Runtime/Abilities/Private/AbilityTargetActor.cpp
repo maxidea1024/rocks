@@ -1,15 +1,22 @@
 #include "AbilityTargetSieve.h"
 
 #include <Abilities/AbilitiesLog.h>
+#include <Abilities/AbilityTargetActor.generated.h>
 #include <Abilities/AbilityTargetActor.h>
+#include <Abilities/AbilityTargetData.h>
 #include <Abilities/TargetReticle.generated.h>
 #include <Abilities/TargetReticle.h>
 #include <Abilities/Tasks/WaitTargetsTask.h>
 #include <Base/InitializerList.h>
+#include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/NamePool.h>
+#include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/ScriptProxy.h>
+#include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
@@ -20,6 +27,20 @@
 namespace rocks {
 
 namespace {
+
+using Generated = GeneratedType<AbilityTargetActor>;
+
+// Sparks가 재정의하는 함수 name의 ID다.
+Guid ScriptFunctionId(World& world, StringView name) noexcept {
+    const auto found =
+        world.Objects().Types().FindFunctionByName(TypeIdOf<AbilityTargetActor>(), name);
+    if (!found) {
+        // 이 클래스의 객체가 있으면 함수도 등록되어 있다.
+        platform::Fatal("A script function of AbilityTargetActor is not registered");
+    }
+
+    return found.Value().Schema().id;
+}
 
 // Actor의 루트이거나 그대로 SceneComponent다. 없으면 null이다.
 ObjectHandle SceneOf(World& world, ObjectHandle object) noexcept {
@@ -118,24 +139,75 @@ void AbilityTargetActor::OnStopTargeting() noexcept {
 }
 
 void AbilityTargetActor::OnAim() noexcept {
+    const ObjectHandle found = ReceiveAim().Handle();
+    aimed_ = !found.IsNull() && Passes(found) ? found : ObjectHandle{};
 }
 
 bool AbilityTargetActor::CanConfirm() const noexcept {
-    return true;
+    return AskScript(canConfirmId_, "ReceiveCanConfirm", [&]() noexcept {
+        return Generated::RocksScriptCall_ReceiveCanConfirm(*this);
+    });
 }
 
 Vec3d AbilityTargetActor::AimLocation() const noexcept {
-    const auto place = GetWorld().With<Actor>(
-        Avatar(), [](const Actor& avatar) noexcept { return avatar.ActorLocation(); });
+    const ObjectHandle aimed = AimActor();
+    const auto place =
+        GetWorld().With<Actor>(aimed.IsNull() ? Avatar() : aimed,
+                               [](const Actor& actor) noexcept { return actor.ActorLocation(); });
     return place ? place.Value() : ActorLocation();
 }
 
 ObjectHandle AbilityTargetActor::AimActor() const noexcept {
+    return aimed_;
+}
+
+Result<void> AbilityTargetActor::CollectTargets(AbilityTargetData& targets) noexcept {
+    const ObjectHandle aimed = AimActor();
+    return aimed.IsNull() ? Result<void>::Success()
+                          : targets.AddActors(Span<const ObjectHandle>(&aimed, 1),
+                                              SourceTransform().translation);
+}
+
+bool AbilityTargetActor::AcceptsTarget(ObjectHandle actor) const noexcept {
+    return AskScript(acceptsTargetId_, "ReceiveAcceptsTarget", [&]() noexcept {
+        return Generated::RocksScriptCall_ReceiveAcceptsTarget(*this, WeakObjectRef<Actor>(actor));
+    });
+}
+
+WeakObjectRef<Actor> AbilityTargetActor::ReceiveAim() noexcept {
     return {};
 }
 
-bool AbilityTargetActor::AcceptsTarget(ObjectHandle) const noexcept {
-    return true;
+Result<bool> AbilityTargetActor::ReceiveAcceptsTarget(WeakObjectRef<Actor>) const noexcept {
+    return Result<bool>::Success(true);
+}
+
+Result<bool> AbilityTargetActor::ReceiveCanConfirm() const noexcept {
+    return Result<bool>::Success(true);
+}
+
+template <class Ask>
+bool AbilityTargetActor::AskScript(const Guid& function, StringView name,
+                                   const Ask& ask) const noexcept {
+    if (QueryScriptOverride(*this, function) != ScriptOverrideCheck::Overridden) {
+        return true;
+    }
+
+    const auto outcome = ask();
+    const ErrorCode error = outcome.called ? outcome.value.Value().Error() : outcome.reason;
+    if (error == ErrorCode::None) {
+        return outcome.value.Value().Value();
+    }
+
+    if (!scriptReported_) {
+        scriptReported_ = true;
+        Log::Warning(LogAbilities,
+                     "'{Function}' of the target actor of actor {Avatar} did not answer ({Error}); "
+                     "it counts as a refusal. More failures while it targets are not reported",
+                     name, GetWorld().GetEntityId(Avatar()), ErrorCodeName(error));
+    }
+
+    return false;
 }
 
 bool AbilityTargetActor::Passes(ObjectHandle actor) const noexcept {
@@ -207,6 +279,10 @@ void AbilityTargetActor::OnDestroy(EndPlayReason reason) noexcept {
 void AbilityTargetActor::StartTargeting(WaitTargetsTask& task) noexcept {
     task_ = &task;
     socketReported_ = false;
+    scriptReported_ = false;
+    aimed_ = {};
+    acceptsTargetId_ = ScriptFunctionId(GetWorld(), "ReceiveAcceptsTarget");
+    canConfirmId_ = ScriptFunctionId(GetWorld(), "ReceiveCanConfirm");
     OnStartTargeting();
     // 재정의가 조준을 끝낼 수 있다. 가늠쇠는 겨눈 자리에 만든다.
     if (task_ != nullptr) {

@@ -13,11 +13,13 @@ namespace rocks {
 // Ability의 Repeat가 주는 기다리기다(Docs/Design/Abilities 9.5절).
 //
 // 사용 예(Sparks — 0.1초마다 세 발을 쏜다):
-//   var shots: AbilityRepeatWait? = Repeat(0.1, 3);
-//   while (!(shots?.IsFinished() ?? true)) {
-//       let wait = shots ?? return;
-//       await wait.Next;
-//       for (step in shots?.TakeSteps() ?? return) { Fire(); }
+//   async fn Burst(shots: AbilityRepeatWait) {   // Launch(Burst(Repeat(0.1, 3)));
+//       while (true) {
+//           let wait = shots ?? return;
+//           for (step in wait.TakeSteps()) { Fire(step.Index); }
+//           if (wait.IsFinished()) { return; }
+//           await wait.Next;
+//       }
 //   }
 ROCKS_CLASS(ScriptType)
 class ROCKS_ABILITIES_API AbilityRepeatWait final : public AbilityWait {

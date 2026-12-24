@@ -50,6 +50,19 @@ struct ScriptWaitScene : ScriptAbilityScene, AbilityBodies {
         }
     }
 
+    // object의 필드 name이 가리키는 기다리기다.
+    ObjectHandle WaitIn(ObjectHandle object, StringView name) noexcept {
+        FieldValue value(allocator);
+        const PathStep step{program.IdOf(name)};
+        const auto read = PathRead(world.world->Objects(), world.world->Access(), object,
+                                   PropertyPath{Span<const PathStep>(&step, 1)}, value);
+        if (!read) {
+            platform::Fatal("Test script field could not be read");
+        }
+
+        return value.reference;
+    }
+
     void Send(ObjectHandle system, const AbilityEventData& event) noexcept {
         if (!world.Abilities(system).SendEvent(event)) {
             platform::Fatal("Test event could not be sent");

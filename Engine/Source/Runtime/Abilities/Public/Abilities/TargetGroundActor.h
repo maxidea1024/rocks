@@ -37,11 +37,11 @@ public:
     ~TargetGroundActor() noexcept;
 
     // 놓을 것의 반지름이다(cm). 0이면 크기를 보지 않는다.
-    ROCKS_PROPERTY(Edit, Category = "Ground") double collisionRadius = 0.0;
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Ground") double collisionRadius = 0.0;
     // 놓을 것의 높이다(cm). 지름보다 크면 캡슐이고 아니면 구다.
-    ROCKS_PROPERTY(Edit, Category = "Ground") double collisionHeight = 0.0;
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Ground") double collisionHeight = 0.0;
     // 바닥이 될 수 있는 가장 가파른 기울기다(도).
-    ROCKS_PROPERTY(Edit, Category = "Ground") double maxSlope = AnySlope;
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Ground") double maxSlope = AnySlope;
 
 protected:
     Result<void> CheckSettings() const noexcept override;

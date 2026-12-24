@@ -50,8 +50,8 @@ void AbilityWorldSystem::OnReleased() noexcept {
 
 void AbilityWorldSystem::OnFrame() const noexcept {
     World& world = *BoundWorld();
-    // 멈춘 동안에는 스크립트의 단계도 나아가지 않는다.
-    if (!keeper_ || world.IsPaused()) {
+    // 멈춘 동안에는 스크립트의 단계도 나아가지 않는다. 디버그 단일 스텝은 멈추지 않은 프레임이다.
+    if (!keeper_ || world.IsFramePaused()) {
         return;
     }
 

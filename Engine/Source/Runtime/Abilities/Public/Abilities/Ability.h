@@ -10,6 +10,7 @@
 #include <Abilities/AbilityTargetData.h>
 #include <Abilities/AttributeComparison.h>
 #include <Abilities/AttributeRef.h>
+#include <Abilities/TargetConfirm.h>
 #include <Base/InitializerList.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
@@ -47,7 +48,9 @@ class AbilityRepeatWait;
 class AbilityStateWait;
 class AbilitySystemComponent;
 class AbilityTagCountWait;
+class AbilityTargetActor;
 class AbilityTargets;
+class AbilityTargetsWait;
 class AbilityTask;
 class AbilityTouchWait;
 class AbilityUseWait;
@@ -580,6 +583,18 @@ public:
     WeakObjectRef<AbilityMoveWait>
     ScriptMoveToLocation(const Vec3d& location, double seconds,
                          const SoftObjectRef<CurveAsset>& curve) noexcept;
+
+    // type의 조준 Actor를 만들어 대상을 고르게 한다. 끝나면 그 Actor를 없앤다. seconds는 조준할 수
+    // 있는 시간(초)이고 0이면 정하지 않는다. once가 거짓이면 고를 때마다 듣는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTargets")
+    WeakObjectRef<AbilityTargetsWait> ScriptWaitTargets(ClassRef<AbilityTargetActor> type,
+                                                        TargetConfirm confirm, double seconds,
+                                                        bool once) noexcept;
+    // 이미 있는 조준 Actor로 고르게 한다. 끝나도 없애지 않는다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTargetsWith")
+    WeakObjectRef<AbilityTargetsWait> ScriptWaitTargetsWith(WeakObjectRef<AbilityTargetActor> actor,
+                                                            TargetConfirm confirm, double seconds,
+                                                            bool once) noexcept;
 
 private:
     friend class detail::AbilityList;

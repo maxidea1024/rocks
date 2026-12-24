@@ -97,6 +97,19 @@ TEST(AbilityScriptWait_KeepsEveryStep) {
     CHECK(scene.Checked(6) && logs.Took(0));
 }
 
+TEST(AbilityScriptWait_HearsWhatIsAlreadyOver) {
+    ScriptWaitScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    scene.Begin("Instants");
+    CHECK(logs.Took(0, 1, "Ability.WaitDelay"));
+    scene.Frame();
+    scene.Frame();
+    scene.Frame(0.25);
+    scene.Frame();
+    CHECK(scene.Has(61, 11) && scene.Checked(2) && logs.Took(0));
+}
+
 // 멈춘 동안에 이루어진 것은 다시 돌 때 듣는다.
 TEST(AbilityScriptWait_WaitsWhileTheWorldIsPaused) {
     LastingScene scene;
@@ -105,14 +118,24 @@ TEST(AbilityScriptWait_WaitsWhileTheWorldIsPaused) {
     scene.Begin();
     scene.Frame();
     CHECK(scene.Listened(listener, 0, 0));
-    scene.AddOwned(TeamTag);
     scene.world.world->SetPaused(true);
+    scene.AddOwned(TeamTag);
     scene.Frame();
     scene.Frame();
     CHECK(scene.Listened(listener, 0, 0));
     scene.world.world->SetPaused(false);
     scene.Frame();
     CHECK(scene.Listened(listener, 1, 0));
+
+    // 디버그 단일 스텝은 멈추지 않은 프레임이다.
+    scene.world.world->SetDebugPaused(true);
+    scene.RemoveOwned(TeamTag);
+    scene.AddOwned(TeamTag);
+    scene.Frame();
+    CHECK(scene.Listened(listener, 1, 0));
+    REQUIRE(scene.world.world->Clock().RequestSingleStep());
+    scene.Frame();
+    CHECK(scene.Listened(listener, 2, 0));
 }
 
 // --- 이벤트 ---
@@ -154,6 +177,48 @@ TEST(AbilityScriptWait_HearsEvents) {
     CHECK(scene.Has(121, 2001) && logs.Took(0));
 }
 
+TEST(AbilityScriptWait_DropsTargetsNobodyKeeps) {
+    ScriptWaitScene scene;
+    REQUIRE(scene.ready);
+    AbilityLogs logs;
+    scene.Begin("Samples");
+    AbilityEventData hit;
+    hit.tag = scene.world.Tag(HitTag);
+    AbilityTargetData targets(*scene.world.world);
+    REQUIRE(targets.AddActors(Span<const ObjectHandle>(&scene.other, 1)));
+    hit.targetData.Emplace(Move(targets));
+    scene.Send(scene.component, hit);
+    for (uint32 frame = 0; frame < 5; ++frame) {
+        scene.Frame();
+    }
+
+    CHECK(scene.Checked(2) && logs.Took(0));
+}
+
+// 듣는 가운데 메모리가 모자라면 결과만 잃는다. 온 것은 알린다.
+TEST(AbilityScriptWait_TellsOfLostResults) {
+    ScriptWaitScene scene;
+    REQUIRE(scene.ready);
+    scene.Begin("Counts");
+    const ObjectHandle object = scene.Abilities().AbilityObject(scene.ability);
+    AbilityEventData hit;
+    hit.tag = scene.world.Tag(HitTag);
+    AbilityTargetData targets(*scene.world.world);
+    REQUIRE(targets.AddActors(Span<const ObjectHandle>(&scene.other, 1)));
+    hit.targetData.Emplace(Move(targets));
+    bool finished = false;
+    for (uint32 attempt = 1; !finished; ++attempt) {
+        scene.SetInt(object, "Checker.Heard", 0);
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto sent = scene.Abilities().SendEvent(hit);
+        finished = scene.world.memory.Attempts() < attempt;
+        scene.world.memory.DisableFailure();
+        scene.Frame();
+        CHECK(!sent || scene.Has(1, 0));
+        CHECK(!finished || sent);
+    }
+}
+
 TEST(AbilityScriptWait_KeepsTheLastResults) {
     constexpr uint32 Sent = 300;
     ScriptWaitScene scene;
@@ -164,10 +229,10 @@ TEST(AbilityScriptWait_KeepsTheLastResults) {
         scene.AddOwned(TeamTag);
     }
 
-    // 알리는 것은 한 번이다.
-    CHECK(logs.Took(0, 1, "Ability.WaitTagCount"));
+    // 알리는 것은 기다리기마다 한 번이다.
+    CHECK(logs.Took(0, 2, "Ability.WaitTagCount"));
     scene.Frame();
-    CHECK(scene.Checked(2) && logs.Took(0));
+    CHECK(scene.Checked(4) && logs.Took(0));
 }
 
 // --- 태그 ---
@@ -339,6 +404,53 @@ TEST(AbilityScriptWait_StopsWhenAsked) {
     CHECK(logs.Took(0));
 }
 
+// 들으면서 그만두어도 끝은 한 번 온다.
+TEST(AbilityScriptWait_FinishesOnceWhenStopped) {
+    LastingScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle listener = scene.Share();
+    scene.SetBool(listener, "Listener.Quits", true);
+    AbilityLogs logs;
+    scene.Begin();
+    scene.AddOwned(TeamTag);
+    scene.Frame();
+    CHECK(scene.Listened(listener, 1, 0));
+    scene.Frame();
+    CHECK(scene.Listened(listener, 2, 1) && scene.IntIs(listener, "Listener.Cancels", 1));
+    REQUIRE(scene.Abilities().CancelAbility(scene.ability));
+    scene.Frame();
+    scene.Frame();
+    CHECK(scene.Listened(listener, 2, 1) && logs.Took(0));
+}
+
+// CanActivate는 게임의 상태를 바꾸지 않으므로 그만두지도 못한다.
+TEST(AbilityScriptWait_CannotStopWhileAsked) {
+    LastingScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle listener = scene.Share();
+    scene.Begin();
+    const ObjectHandle wait = scene.WaitIn(listener, "Listener.Wait");
+    const AbilityHandle other = scene.Give(scene.Definition());
+    const auto stop = [&]() noexcept {
+        const auto stopped =
+            scene.world.world->With<AbilityWait>(wait, [](AbilityWait& value) noexcept {
+                value.Cancel();
+                return value.IsFinished();
+            });
+        return stopped && stopped.Value();
+    };
+    AbilityLogs logs;
+    bool stoppedEarly = false;
+    auto whileAsked = decltype(scene.probe.whileAsked)::TryCreate(
+        scene.world.system, [&](const TestAbility&) noexcept { stoppedEarly = stop(); });
+    REQUIRE(whileAsked);
+    scene.probe.whileAsked = Move(whileAsked.Value());
+    CHECK(scene.Abilities().CanActivate(other));
+    CHECK(!stoppedEarly && logs.Took(0, 1, "AbilityWait.Cancel"));
+    scene.probe.whileAsked.Reset();
+    CHECK(stop() && logs.Took(0));
+}
+
 TEST(AbilityScriptWait_NeedsARunningAbility) {
     ScriptWaitScene scene;
     REQUIRE(scene.ready);
@@ -366,6 +478,15 @@ TEST(AbilityScriptWait_TellsOthersWhenTheAbilityEnds) {
     scene.Frame();
     CHECK(scene.Listened(listener, 2, 1) && logs.Took(0));
 
+    // 다시 시작한 능력에는 지난 시작의 기다리기가 남지 않는다.
+    scene.Begin();
+    scene.AddOwned(TeamTag);
+    scene.Frame();
+    CHECK(scene.Listened(listener, 3, 1));
+    REQUIRE(scene.Abilities().CancelAbility(scene.ability));
+    scene.Frame();
+    CHECK(scene.Listened(listener, 4, 2) && logs.Took(0));
+
     // 도는 기다리기가 남은 채로 World가 끝나도 조용하다.
     scene.Begin();
     scene.recording.Reset();
@@ -379,15 +500,14 @@ TEST(AbilityScriptWait_SurvivesOutOfMemory) {
     REQUIRE(scene.ready);
     const ObjectHandle definition = scene.ScriptDefinition("Keeps");
     const auto isWaiting = [&]() noexcept {
-        FieldValue value(scene.allocator);
-        const PathStep step{scene.program.IdOf("Keeps.Kept")};
-        const auto read = PathRead(scene.world.world->Objects(), scene.world.world->Access(),
-                                   scene.Abilities().AbilityObject(scene.ability),
-                                   PropertyPath{Span<const PathStep>(&step, 1)}, value);
         bool waiting = false;
         (void)scene.world.world->With<AbilityWait>(
-            value.reference, [&](AbilityWait& wait) noexcept { waiting = !wait.IsFinished(); });
-        return read && waiting;
+            scene.WaitIn(scene.Abilities().AbilityObject(scene.ability), "Keeps.Kept"),
+            [&](AbilityWait& wait) noexcept {
+                waiting = !wait.IsFinished();
+                CHECK(waiting != wait.WasCancelled());
+            });
+        return waiting;
     };
     uint32 missing = 0;
     bool finished = false;

@@ -35,9 +35,9 @@ public:
     ~TargetRadiusActor() noexcept;
 
     // 형상이 이 구에 닿으면 안에 있는 것이다(cm).
-    ROCKS_PROPERTY(Edit, Category = "Radius") double radius = 0.0;
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Radius") double radius = 0.0;
     // 충돌 object type이 Pawn인 것만 찾는다. 끄면 모든 물체를 찾는다.
-    ROCKS_PROPERTY(Edit, Category = "Radius") bool pawnsOnly = true;
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Radius") bool pawnsOnly = true;
 
 protected:
     Result<void> CheckSettings() const noexcept override;

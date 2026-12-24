@@ -857,17 +857,17 @@ public:
     WeakObjectRef<Ability> ScriptAbilityObject(const AbilityHandle& ability) const noexcept;
 
     // 오류면 Refused다.
-    ROCKS_FUNCTION(ScriptCallable, ScriptName = "TryActivate")
-    AbilityActivationOutcome ScriptTryActivate(const AbilityHandle& ability) noexcept;
-    ROCKS_FUNCTION(ScriptCallable, ScriptName = "TryActivateFromEvent")
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ActivateAbility")
+    AbilityActivationOutcome ScriptActivateAbility(const AbilityHandle& ability) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ActivateAbilityFromEvent")
     AbilityActivationOutcome
-    ScriptTryActivateFromEvent(const AbilityHandle& ability,
-                               const AbilityScriptEvent& eventData) noexcept;
-    ROCKS_FUNCTION(ScriptCallable, ScriptName = "TryActivateDefinition")
+    ScriptActivateAbilityFromEvent(const AbilityHandle& ability,
+                                   const AbilityScriptEvent& eventData) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ActivateAbilityByDefinition")
     AbilityActivationOutcome
-    ScriptTryActivateDefinition(const SoftObjectRef<AbilityDefinition>& definition) noexcept;
-    ROCKS_FUNCTION(ScriptCallable, ScriptName = "TryActivateByTags")
-    int32 ScriptTryActivateByTags(const tags::TagSet& tags) noexcept;
+    ScriptActivateAbilityByDefinition(const SoftObjectRef<AbilityDefinition>& definition) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ActivateAbilitiesByTags")
+    int32 ScriptActivateAbilitiesByTags(const tags::TagSet& tags) noexcept;
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "SendEvent")
     int32 ScriptSendEvent(const AbilityScriptEvent& eventData) noexcept;
     // 막는 까닭이다. 묻지 못한 오류면 Rejected다.

@@ -15,6 +15,8 @@
 #include <Abilities/Script/AbilityRepeatWait.h>
 #include <Abilities/Script/AbilityStateWait.generated.h>
 #include <Abilities/Script/AbilityStateWait.h>
+#include <Abilities/Script/AbilityTargetsWait.generated.h>
+#include <Abilities/Script/AbilityTargetsWait.h>
 #include <Abilities/Script/AbilityTouchWait.generated.h>
 #include <Abilities/Script/AbilityTouchWait.h>
 #include <Abilities/Script/AbilityWait.generated.h>
@@ -25,6 +27,7 @@
 #include <Abilities/Tasks/WaitDelayTask.h>
 #include <Abilities/Tasks/WaitInputTask.h>
 #include <Abilities/Tasks/WaitMovementModeTask.h>
+#include <Abilities/Tasks/WaitTargetsTask.h>
 #include <Abilities/Tasks/WaitTouchTask.h>
 #include <Abilities/Tasks/WaitVelocityTask.h>
 #include <AssetRuntime/AssetManager.h>
@@ -80,6 +83,40 @@ WeakObjectRef<AbilityMovementWait> WaitMode(Ability& ability, StringView functio
         ability, function, options.once, [&](Ability& owner, const Waits::Ref& ref) noexcept {
             return WaitMovementModeTask::Start(owner, options,
                                                Waits::HearInto<AbilityMovementWait>(ref));
+        });
+}
+
+WeakObjectRef<AbilityTargetsWait> WaitChoice(Ability& ability, StringView function,
+                                             const WaitTargetsTask::Options& options) noexcept {
+    // task의 함수는 답과 대상을 따로 받는다.
+    struct Told {
+        TargetAnswer answer;
+        const AbilityTargetData& targets;
+    };
+    using Heard = detail::AbilityTargetsHeard;
+    return Waits::Begin<AbilityTargetsWait>(
+        ability, function, options.once, [&](Ability& owner, const Waits::Ref& ref) noexcept {
+            const auto hear =
+                Waits::HearAs<AbilityTargetsWait>(ref, [](World&, const Told& told) noexcept {
+                    Heard heard;
+                    heard.answer = told.answer;
+                    if (told.answer != TargetAnswer::Chosen) {
+                        return Result<Heard>::Success(Move(heard));
+                    }
+
+                    auto copy = told.targets.TryClone();
+                    if (!copy) {
+                        return Result<Heard>::Failure(copy.Error());
+                    }
+
+                    heard.targets.Emplace(Move(copy.Value()));
+                    return Result<Heard>::Success(Move(heard));
+                });
+            return WaitTargetsTask::Start(
+                owner, options,
+                [hear](TargetAnswer answer, const AbilityTargetData& targets) noexcept {
+                    hear(Told{answer, targets});
+                });
         });
 }
 
@@ -261,6 +298,23 @@ Ability::ScriptMoveToLocation(const Vec3d& location, double seconds,
                 {.location = location, .seconds = seconds, .curves = channels.Value().View()},
                 Waits::HearInto<AbilityMoveWait>(ref));
         });
+}
+
+// --- 조준 ---
+
+WeakObjectRef<AbilityTargetsWait> Ability::ScriptWaitTargets(ClassRef<AbilityTargetActor> type,
+                                                             TargetConfirm confirm, double seconds,
+                                                             bool once) noexcept {
+    return WaitChoice(*this, "WaitTargets",
+                      {.type = type, .confirm = confirm, .seconds = seconds, .once = once});
+}
+
+WeakObjectRef<AbilityTargetsWait>
+Ability::ScriptWaitTargetsWith(WeakObjectRef<AbilityTargetActor> actor, TargetConfirm confirm,
+                               double seconds, bool once) noexcept {
+    return WaitChoice(
+        *this, "WaitTargetsWith",
+        {.actor = actor.Handle(), .confirm = confirm, .seconds = seconds, .once = once});
 }
 
 } // namespace rocks

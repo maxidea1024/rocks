@@ -158,27 +158,26 @@ AbilitySystemComponent::ScriptAbilityObject(const AbilityHandle& ability) const 
 // --- 시작하기 ---
 
 AbilityActivationOutcome
-AbilitySystemComponent::ScriptTryActivate(const AbilityHandle& ability) noexcept {
-    return ReadOutcome("TryActivate", TryActivate(ability));
+AbilitySystemComponent::ScriptActivateAbility(const AbilityHandle& ability) noexcept {
+    return ReadOutcome("ActivateAbility", TryActivate(ability));
 }
 
-AbilityActivationOutcome
-AbilitySystemComponent::ScriptTryActivateFromEvent(const AbilityHandle& ability,
-                                                   const AbilityScriptEvent& eventData) noexcept {
+AbilityActivationOutcome AbilitySystemComponent::ScriptActivateAbilityFromEvent(
+    const AbilityHandle& ability, const AbilityScriptEvent& eventData) noexcept {
     const auto data = AbilityValues::ToEvent(GetWorld(), eventData);
-    return ReadOutcome("TryActivateFromEvent",
+    return ReadOutcome("ActivateAbilityFromEvent",
                        data ? TryActivate(ability, data.Value())
                             : Result<AbilityActivation>::Failure(data.Error()));
 }
 
-AbilityActivationOutcome AbilitySystemComponent::ScriptTryActivateDefinition(
+AbilityActivationOutcome AbilitySystemComponent::ScriptActivateAbilityByDefinition(
     const SoftObjectRef<AbilityDefinition>& definition) noexcept {
-    return ReadOutcome("TryActivateDefinition", TryActivateDefinition(definition));
+    return ReadOutcome("ActivateAbilityByDefinition", TryActivateDefinition(definition));
 }
 
-int32 AbilitySystemComponent::ScriptTryActivateByTags(const tags::TagSet& tags) noexcept {
+int32 AbilitySystemComponent::ScriptActivateAbilitiesByTags(const tags::TagSet& tags) noexcept {
     const auto wanted = AbilityValues::ToTags(GetWorld(), tags);
-    return SystemCall("TryActivateByTags")
+    return SystemCall("ActivateAbilitiesByTags")
         .Count(wanted ? TryActivateByTags(wanted.Value())
                       : Result<uint32>::Failure(wanted.Error()));
 }

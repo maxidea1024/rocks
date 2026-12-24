@@ -57,7 +57,7 @@ Result<void> TargetGroundActor::CheckSettings() const noexcept {
 }
 
 bool TargetGroundActor::CanConfirm() const noexcept {
-    return HasHit() || AimFailed();
+    return AimFailed() || (HasHit() && AbilityTargetActor::CanConfirm());
 }
 
 ObjectHandle TargetGroundActor::AimActor() const noexcept {

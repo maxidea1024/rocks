@@ -192,7 +192,7 @@ UE의 `WaitConfirm`은 서버가 예측을 확인하기를 기다리는 것이�
 - 조준하는 동안 조준 Actor가 사라지면 다음 프레임에 `Cancelled`다. UE는 영원히 기다린다.
 - 몸이 바뀌면 `Cancelled`다. 프레임마다, 그리고 고르기 직전에 본다. 남의 자리에서 고른 대상이 되기 때문이다.
 
-**`AbilityTargetActor`.** `Actor`를 상속하는 추상 클래스다. 파생은 겨누는 것을 찾는 `OnAim()`과 그것을 넣는 `CollectTargets(AbilityTargetData&) → Result<void>`를 재정의한다. 칸을 더한 파생은 `CheckSettings() const → Result<void>`에서 값을 검사하고 기반을 부른다. 그 오류를 `Start`가 돌려준다. 고르는 순간에 `OnAim`, `CanConfirm`, `CollectTargets`의 순서로 부르므로 앞 프레임에 찾은 것을 고르지 않는다.
+**`AbilityTargetActor`.** `Actor`를 상속하는 추상 클래스다. 파생은 겨누는 것을 찾는 `OnAim()`과 그것을 넣는 `CollectTargets(AbilityTargetData&) → Result<void>`를 재정의한다. `CollectTargets`의 기본은 `AimActor()`를 넣는 것이다. 그래서 Actor 하나를 고르는 조준은 `OnAim()`과 `AimActor()`만 재정의하면 된다. 칸을 더한 파생은 `CheckSettings() const → Result<void>`에서 값을 검사하고 기반을 부른다. 그 오류를 `Start`가 돌려준다. 고르는 순간에 `OnAim`, `CanConfirm`, `CollectTargets`의 순서로 부르므로 앞 프레임에 찾은 것을 고르지 않는다.
 
 - 조준하는 동안 프레임마다 카메라를 움직인 뒤 `OnAim()`을 부른다. 가늠쇠와 미리보기를 옮기는 자리다. 조준을 시작할 때도 한 번 부른다. 화면보다 한 프레임 늦지 않는다. 게임이 멈추면 부르지 않는다.
 - `OnStartTargeting()`과 `OnStopTargeting()`은 조준이 시작하고 끝난 것이다. 받은 Actor는 여러 번 올 수 있다. `OnStopTargeting`은 Actor가 사라질 때도 온다.
@@ -224,7 +224,7 @@ UE의 `WaitConfirm`은 서버가 예측을 확인하기를 기다리는 것이�
 
 **가늠쇠 — `TargetReticle`.** 조준하는 동안 겨누는 자리에 두는 Actor다. 모양은 게임이 파생 클래스에 컴포넌트로 넣는다. 조준 Actor의 `reticleClass`(`ClassRef<TargetReticle>`)에 정하면 조준을 시작할 때 만들고 끝날 때 없앤다. 비면 두지 않는다. 등록되지 않은 클래스면 조준을 시작하지 못하고 그 오류를 돌려준다. 만들다가 실패하면 Error를 남기고 가늠쇠 없이 조준한다.
 
-- 프레임마다 `OnAim` 다음에 조준 Actor의 `AimLocation() const`에 놓는다. 엔진의 셋은 이것을 정해 두었다. 기본은 몸 Actor의 자리다. `AimActor() const`는 겨누는 Actor이고 기본은 null이다. 게임의 조준 Actor는 둘을 재정의하면 된다.
+- 프레임마다 `OnAim` 다음에 조준 Actor의 `AimLocation() const`에 놓는다. 엔진의 셋은 이것을 정해 두었다. 기본은 `AimActor()`의 자리이고, 없으면 몸 Actor의 자리다. `AimActor() const`는 겨누는 Actor다. 기본은 Sparks의 `ReceiveAim`이 찾은 것이고(9.5절), 없으면 null이다. 게임의 조준 Actor는 둘을 재정의하면 된다.
 - `CanChoose()`는 지금 고를 수 있는지(조준 Actor의 `CanConfirm`)이고 `TargetActor()`는 겨누는 Actor다. 처음 놓을 때와 둘 가운데 하나가 바뀔 때 `OnAimChanged()`를 부른다. 색을 바꾸는 자리다. UE의 `OnValidTargetChanged`와 `OnTargetingAnActor`다.
 - `snapToActor`를 켜면 겨누는 Actor가 있을 때 그 Actor의 자리에 놓는다.
 - `facing`(`TargetReticleFacing`)은 `World`(기본, 돌리지 않음), `SourceLevel`(시작점을 보되 눕지 않음), `Source`(시작점을 봄)다. 시작점과 같은 자리면 돌리지 않는다.

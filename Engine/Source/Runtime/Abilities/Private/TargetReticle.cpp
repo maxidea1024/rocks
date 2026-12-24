@@ -15,6 +15,10 @@ TargetReticle::~TargetReticle() noexcept {
 }
 
 void TargetReticle::OnAimChanged() noexcept {
+    ReceiveAimChanged();
+}
+
+void TargetReticle::ReceiveAimChanged() noexcept {
 }
 
 void TargetReticle::Place(const Vec3d& location, const Vec3d& source, ObjectHandle target,

@@ -80,6 +80,39 @@ class Bursts : Checker {
     }
 }
 
+// 만들 때 이미 끝난 것도 기다릴 수 있다.
+class Instants : Checker {
+    override fn ReceiveActivate() {
+        Launch(Read());
+        Launch(Burst(Repeat(0.1, 1), 1));
+        Launch(Burst(Repeat(0.1, 3), 10));
+    }
+
+    async fn Read() {
+        await WaitDelay(-1.0).Finished;
+        let release = WaitInputRelease();
+        Expect(release.IsFinished() && !release.WasCancelled());
+        await release.Finished;
+        Expect(!(release?.WasCancelled() ?? true));
+    }
+
+    async fn Burst(shots: AbilityRepeatWait, place: int32) {
+        while (true) {
+            let wait = shots ?? return;
+            for (step in wait.TakeSteps()) {
+                Heard = Heard + (step.Index + 1) * place;
+            }
+
+            if (wait.IsFinished()) {
+                Ended = Ended + place;
+                return;
+            }
+
+            await wait.Next;
+        }
+    }
+}
+
 // --- 이벤트 ---
 
 class Hears : Checker {
@@ -123,9 +156,37 @@ class Hears : Checker {
     }
 }
 
+// 계속 듣는 기다리기의 대상 목록은 다음 단계까지만 산다.
+class Samples : Checker {
+    override fn ReceiveActivate() {
+        Launch(Read());
+    }
+
+    async fn Read() {
+        let hits = WaitEvent(Tag("Event.Hit"), false, null, false);
+        await hits.Next;
+        let heard = hits ?? return;
+        let loose = heard.Event().Targets ?? return;
+        let held = heard.Event().Targets ?? return;
+        held.KeepWith(this);
+        Expect(loose.IsUsable() && held.IsUsable());
+        await NextTick();
+        await NextTick();
+        await NextTick();
+        Expect(!(loose?.IsUsable() ?? false) && (held?.IsUsable() ?? false));
+    }
+}
+
+class Counts : Checker {
+    override fn ReceiveActivate() {
+        Launch(Follow(WaitEvent(Tag("Event.Hit"), false, null, false), 1));
+    }
+}
+
 // 너무 드물게 꺼낸다.
 class Hoards : Checker {
     override fn ReceiveActivate() {
+        Launch(Collect());
         Launch(Collect());
     }
 
@@ -385,9 +446,13 @@ class Listener : Actor {
     var Ends: int32 = 0;
     var Cancels: int32 = 0;
     var StateEnds: int32 = 0;
+    var Quits: bool = false;
 
     on Wait.Next() {
         Nexts = Nexts + 1;
+        if (Quits) {
+            Wait?.Cancel();
+        }
     }
 
     on Wait.Finished() {
@@ -496,45 +561,18 @@ class Goes : Checker {
 }
 )spark";
 
-constexpr StringView WaitNames[] = {"Checker",
-                                    "Checker.Checks",
-                                    "Checker.Failed",
-                                    "Checker.Heard",
-                                    "Checker.Ended",
-                                    "Times",
-                                    "Bursts",
-                                    "Hears",
-                                    "Hears.Victim",
-                                    "Hoards",
-                                    "Tagged",
-                                    "Numbers",
-                                    "Numbers.Vitals",
-                                    "Numbers.Bare",
-                                    "Affected",
-                                    "Affected.Other",
-                                    "Carries",
-                                    "Uses",
-                                    "Buttons",
-                                    "States",
-                                    "Stops",
-                                    "Early",
-                                    "Listener",
-                                    "Listener.Wait",
-                                    "Listener.State",
-                                    "Listener.Nexts",
-                                    "Listener.Ends",
-                                    "Listener.Cancels",
-                                    "Listener.StateEnds",
-                                    "Shares",
-                                    "Shares.Other",
-                                    "Keeps",
-                                    "Keeps.Kept",
-                                    "Touches",
-                                    "Touches.Enemy",
-                                    "Moves",
-                                    "Speeds",
-                                    "Goes",
-                                    "Goes.Curve"};
+constexpr StringView WaitNames[] = {
+    "Checker",        "Checker.Checks", "Checker.Failed",   "Checker.Heard",
+    "Checker.Ended",  "Times",          "Bursts",           "Hears",
+    "Hears.Victim",   "Instants",       "Samples",          "Counts",
+    "Hoards",         "Tagged",         "Numbers",          "Numbers.Vitals",
+    "Numbers.Bare",   "Affected",       "Affected.Other",   "Carries",
+    "Uses",           "Buttons",        "States",           "Stops",
+    "Early",          "Listener",       "Listener.Wait",    "Listener.State",
+    "Listener.Nexts", "Listener.Ends",  "Listener.Cancels", "Listener.StateEnds",
+    "Listener.Quits", "Shares",         "Shares.Other",     "Keeps",
+    "Keeps.Kept",     "Touches",        "Touches.Enemy",    "Moves",
+    "Speeds",         "Goes",           "Goes.Curve"};
 
 constexpr NamedProgram WaitProgram{WaitText, WaitNames};
 

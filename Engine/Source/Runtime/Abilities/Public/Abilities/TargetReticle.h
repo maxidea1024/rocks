@@ -38,7 +38,7 @@ public:
     ~TargetReticle() noexcept;
 
     // 지금 확인하면 고를 수 있는지다.
-    bool CanChoose() const noexcept {
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool CanChoose() const noexcept {
         return canChoose_;
     }
 
@@ -47,9 +47,16 @@ public:
         return target_;
     }
 
+    // Sparks가 부르는 TargetActor다(9.5절).
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "TargetActor")
+    WeakObjectRef<Actor> ScriptTargetActor() const noexcept;
+
+    // Sparks가 재정의하는 OnAimChanged다. 그 기본 본문이 부른다.
+    ROCKS_FUNCTION(ScriptOverridable) virtual void ReceiveAimChanged() noexcept;
+
     // 겨누는 Actor가 있으면 그 Actor의 자리에 놓는다.
-    ROCKS_PROPERTY(Edit, Category = "Reticle") bool snapToActor = false;
-    ROCKS_PROPERTY(Edit, Category = "Reticle")
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Reticle") bool snapToActor = false;
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Reticle")
     TargetReticleFacing facing = TargetReticleFacing::World;
 
 protected:

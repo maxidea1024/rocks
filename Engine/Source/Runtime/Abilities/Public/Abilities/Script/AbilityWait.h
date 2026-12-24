@@ -9,6 +9,7 @@
 
 namespace rocks {
 
+class GameplayTask;
 class World;
 
 namespace detail {
@@ -69,7 +70,11 @@ protected:
         return world_;
     }
 
-    // 결과로 만든 객체를 붙잡을 능력이다. 계속 듣는 기다리기면 null이다.
+    // 이 기다리기의 task다. 시작하는 가운데거나 끝났으면 null이다.
+    SharedPtr<GameplayTask> RunningTask() const noexcept;
+
+    // 결과로 만든 객체를 붙잡을 능력이다. 계속 듣는 기다리기거나 이것을 시작한 능력의 시작이 이미
+    // 끝났으면 null이다.
     SharedPtr<detail::AbilityInstance> ResultOwner() const noexcept;
 
 private:
@@ -78,6 +83,8 @@ private:
 
     ROCKS_NATIVE() WeakPtr<detail::AbilityWaitRecord> record_;
     ROCKS_NATIVE() WeakPtr<detail::AbilityInstance> owner_;
+    // owner_의 몇 번째 시작인지다.
+    ROCKS_NATIVE() uint64 run_ = 0;
     ROCKS_NATIVE() World* world_ = nullptr;
     // 아직 꺼내지 않은 수다.
     ROCKS_NATIVE() uint32 count_ = 0;

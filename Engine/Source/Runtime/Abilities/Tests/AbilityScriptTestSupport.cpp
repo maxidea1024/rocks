@@ -12,6 +12,9 @@
 #include <Abilities/AttributeComparison.generated.h>
 #include <Abilities/AttributeOp.generated.h>
 #include <Abilities/ConfirmAnswer.generated.h>
+#include <Abilities/TargetAnswer.generated.h>
+#include <Abilities/TargetConfirm.generated.h>
+#include <Abilities/TargetReticleFacing.generated.h>
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Text/StringBuilder.h>
 #include <Gameplay/Components/MovementMode.generated.h>
@@ -58,7 +61,10 @@ const sparks::BytecodeModule* CompileAbilities(TypeRegistry& types, Allocator& a
                                  {"AttributeComparison", TypeIdOf<AttributeComparison>()},
                                  {"AttributeOp", TypeIdOf<AttributeOp>()},
                                  {"ConfirmAnswer", TypeIdOf<ConfirmAnswer>()},
-                                 {"MovementMode", TypeIdOf<MovementMode>()}};
+                                 {"MovementMode", TypeIdOf<MovementMode>()},
+                                 {"TargetAnswer", TypeIdOf<TargetAnswer>()},
+                                 {"TargetConfirm", TypeIdOf<TargetConfirm>()},
+                                 {"TargetReticleFacing", TypeIdOf<TargetReticleFacing>()}};
     return test::script_runtime::CompileProgram(types, allocator, compiled, program,
                                                 AbilityScriptSchema(), named);
 }

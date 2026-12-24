@@ -10,8 +10,10 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectHandle.h>
+#include <ScriptWorld/TraceHit.h>
 #include <World/Physics/HitResult.h>
 
 namespace rocks {
@@ -43,21 +45,27 @@ public:
     }
 
     // Aim이 거르기를 지난 것을 맞았는지다.
-    bool HasHit() const noexcept {
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool HasHit() const noexcept {
         return hasHit_;
     }
 
+    // Sparks가 부르는 Aim이다(9.5절).
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "Aim") TraceHit ScriptAim() const noexcept;
+    // collisionProfile을 정한다. 빈 글이면 비운다. 없는 프로필이면 조준을 시작하지 못한다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetCollisionProfile")
+    void ScriptSetCollisionProfile(StringView name) noexcept;
+
     // 고를 수 있는 거리다(cm).
-    ROCKS_PROPERTY(Edit, Category = "Trace") double maxRange = DefaultRange;
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Trace") double maxRange = DefaultRange;
     // 0보다 크면 source에서 쏠 때 이 반지름의 구로 쓴다(cm). 작은 것을 겨누기 쉬워진다.
-    ROCKS_PROPERTY(Edit, Category = "Trace") double radius = 0.0;
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Trace") double radius = 0.0;
     // 추적이 쓸 충돌 프로필이다. 그 응답으로 겹치기만 해도 맞은 것이다. 비면 Visibility 채널을
     // 막는 것과 Pawn을 맞는다. 엔진의 Pawn 프로필은 Visibility를 무시하므로 따로 찾는다.
     ROCKS_PROPERTY(Edit, Category = "Trace") Name collisionProfile;
     // 끄면 카메라가 찾은 점이 위아래 각을 바꾸지 않는다. 좌우만 맞춘다.
-    ROCKS_PROPERTY(Edit, Category = "Trace") bool traceAffectsAimPitch = true;
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Trace") bool traceAffectsAimPitch = true;
     // 맞은 것이 있어야 고를 수 있다.
-    ROCKS_PROPERTY(Edit, Category = "Trace") bool needsHit = false;
+    ROCKS_PROPERTY(Edit, ScriptWritable, Category = "Trace") bool needsHit = false;
 
 protected:
     Result<void> CheckSettings() const noexcept override;

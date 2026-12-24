@@ -17,12 +17,22 @@ Result<void> CopyTags(const Optional<tags::TagIdSet>& source, Optional<tags::Tag
 } // namespace
 
 Result<AbilityEventData> AbilityEventData::TryClone(Allocator& allocator) const noexcept {
-    using Cloned = Result<AbilityEventData>;
     auto copied = context.TryClone(allocator);
     if (!copied) {
-        return Cloned::Failure(copied.Error());
+        return Result<AbilityEventData>::Failure(copied.Error());
     }
 
+    auto copy = TryCloneWithoutContext(allocator);
+    if (copy) {
+        copy.Value().context = Move(copied.Value());
+    }
+
+    return copy;
+}
+
+Result<AbilityEventData>
+AbilityEventData::TryCloneWithoutContext(Allocator& allocator) const noexcept {
+    using Cloned = Result<AbilityEventData>;
     AbilityEventData copy;
     copy.tag = tag;
     copy.magnitude = magnitude;
@@ -30,7 +40,6 @@ Result<AbilityEventData> AbilityEventData::TryClone(Allocator& allocator) const 
     copy.target = target;
     copy.object = object;
     copy.object2 = object2;
-    copy.context = Move(copied.Value());
     if (auto done = CopyTags(instigatorTags, copy.instigatorTags, allocator); !done) {
         return Cloned::Failure(done.Error());
     }

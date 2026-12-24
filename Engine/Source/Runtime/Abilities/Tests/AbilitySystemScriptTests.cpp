@@ -359,30 +359,30 @@ class Abilities : Checker {
         var dashing = TagSet();
         dashing.Add(Tag("Ability.Dash"));
         Expect(system.CanActivate(dash) == AbilityFailure.None && system.CooldownRemaining(dash) == null);
-        Expect(system.TryActivate(dash) == AbilityActivationOutcome.Started && system.IsAbilityActive(dash));
-        Expect(system.TryActivate(dash) == AbilityActivationOutcome.Refused);
+        Expect(system.ActivateAbility(dash) == AbilityActivationOutcome.Started && system.IsAbilityActive(dash));
+        Expect(system.ActivateAbility(dash) == AbilityActivationOutcome.Refused);
         Expect(system.CanActivate(dash) == AbilityFailure.AlreadyActive);
         Expect(system.CancelAbility(dash) == 1 && system.CancelAbility(dash) == 0);
-        Expect(system.TryActivateDefinition(Dash) == AbilityActivationOutcome.Started);
-        Expect(system.TryActivateDefinition(null) == AbilityActivationOutcome.Refused);
+        Expect(system.ActivateAbilityByDefinition(Dash) == AbilityActivationOutcome.Started);
+        Expect(system.ActivateAbilityByDefinition(null) == AbilityActivationOutcome.Refused);
         // with의 태그가 없거나 without의 태그가 있으면 그대로다.
         Expect(system.CancelAbilities(dashing, dashing) == 0 && system.CancelAbilities(dashing, TagSet()) == 1);
-        Expect(system.BlockAbilities(dashing) && system.AreAbilitiesBlocked(dashing) && system.TryActivateByTags(dashing) == 0);
-        Expect(system.UnblockAbilities(dashing) && !system.AreAbilitiesBlocked(dashing) && system.TryActivateByTags(dashing) == 1);
+        Expect(system.BlockAbilities(dashing) && system.AreAbilitiesBlocked(dashing) && system.ActivateAbilitiesByTags(dashing) == 0);
+        Expect(system.UnblockAbilities(dashing) && !system.AreAbilitiesBlocked(dashing) && system.ActivateAbilitiesByTags(dashing) == 1);
         // 두 집합이 모두 비면 도는 것을 모두 취소한다.
         Expect(system.CancelAbilities(TagSet(), TagSet()) == 1);
         Expect(system.SetActivationInhibited(true) && system.IsActivationInhibited());
         Expect(system.CanActivate(dash) == AbilityFailure.Inhibited && system.SetActivationInhibited(false));
 
         var eventData = AbilityScriptEvent();
-        Expect(system.TryActivateFromEvent(dash, eventData) == AbilityActivationOutcome.Refused && system.SendEvent(eventData) == 0);
+        Expect(system.ActivateAbilityFromEvent(dash, eventData) == AbilityActivationOutcome.Refused && system.SendEvent(eventData) == 0);
         eventData.EventTag = Tag("Event.Hit");
         Expect(system.SendEvent(eventData) == 0);
-        Expect(system.TryActivateFromEvent(dash, eventData) == AbilityActivationOutcome.Started);
+        Expect(system.ActivateAbilityFromEvent(dash, eventData) == AbilityActivationOutcome.Started);
         // 도는 동안은 남는다.
         Expect(system.RemoveAbilityWhenEnded(dash) && system.HasAbility(dash) && system.FindAbility(Dash) == null);
         Expect(system.CancelAbility(dash) == 1 && !system.HasAbility(dash));
-        Expect(system.TryActivate(dash) == AbilityActivationOutcome.Refused && system.CanActivate(dash) == AbilityFailure.Rejected);
+        Expect(system.ActivateAbility(dash) == AbilityActivationOutcome.Refused && system.CanActivate(dash) == AbilityFailure.Rejected);
     }
 
     fn Press(system: AbilitySystemComponent, slash: AbilityHandle) {
@@ -400,7 +400,7 @@ class Abilities : Checker {
         var once = AbilityScriptGrant();
         once.RemoveAfterActivation = true;
         let single = system.GiveAbilityWith(Slash, 1.0, once) ?? return;
-        Expect(system.TryActivate(single) == AbilityActivationOutcome.Started && system.HasAbility(single));
+        Expect(system.ActivateAbility(single) == AbilityActivationOutcome.Started && system.HasAbility(single));
         Expect(system.CancelAbility(single) == 1 && !system.HasAbility(single));
     }
 
