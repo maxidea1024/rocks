@@ -26,6 +26,7 @@
 #include <TestSupport/Test.h>
 #include <UnrealExchange/ExchangeMaterialGraph.h>
 #include <UnrealExchange/ExchangeMaterialSettings.h>
+#include <stdio.h>
 
 // 머티리얼 그래프 순수 변환 시험이다(Docs/Design/UnrealExchange 8.7절 14번 "UX4b1b 착수 세부" —
 // UX4b1b1): golden M_Golden(노드·간선·출력·속성·결정적 id·layout), 엔진 LightFunction 머티리얼
@@ -1330,6 +1331,35 @@ bool TranslateAttempt(GraphEnv& env, Allocator& allocator, const Attempt& attemp
     return material::TranslateMaterial(allocator, input, out).IsOk() && out.succeeded;
 }
 
+// 두 값의 식이 같은가다(형·연산·즉시값·인자를 끝까지 — 출처 자리는 보지 않는다).
+bool SameExpression(const material::MaterialTranslation& left, material::IrValueId leftId,
+                    const material::MaterialTranslation& right,
+                    material::IrValueId rightId) noexcept {
+    if (leftId == material::NoIrValue || rightId == material::NoIrValue) {
+        return leftId == rightId;
+    }
+
+    const material::IrValue& a = left.module.Values()[leftId];
+    const material::IrValue& b = right.module.Values()[rightId];
+    if (!(a.type == b.type) || a.op != b.op || a.operandCount != b.operandCount) {
+        return false;
+    }
+
+    for (usize slot = 0; slot < material::IrImmediateSlots; ++slot) {
+        if (a.immediate[slot] != b.immediate[slot]) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < a.operandCount; ++index) {
+        if (!SameExpression(left, a.operands[index], right, b.operands[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // Output의 고전 핀 연결을 UX11 전 모양(SurfaceFromShadingModel을 거쳐 Surface로)으로 바꾼다.
 bool MakePresetShape(GraphEnv& env, Allocator& allocator, Attempt& attempt) noexcept {
     const nodegraph::GraphNode* output = FindType(env, attempt, "Material.Output");
@@ -1386,6 +1416,7 @@ TEST(UnrealExchange_MaterialGraphOutputs) {
         for (const OutputLink& link : OutputLinks) {
             const JsonEdit edits[] = {{"settings.ShadingModel", R"("MSM_FromMaterialExpression")"},
                                       {"data.outputs.0.from", "null"},
+                                      {"data.outputs.0.mask", "null"},
                                       {"data.outputs.3.from", "null"},
                                       {link.path, FromScalar}};
             Attempt attempt(allocator);
@@ -1422,11 +1453,18 @@ TEST(UnrealExchange_MaterialGraphOutputs) {
         CHECK(!HasEdgeInto(env, decal, FindType(env, decal, "Material.Output"), "ShadingModel"));
 
         // 영역이 읽지 않는 칸(PostProcess의 BaseColor)도 그대로 잇고, 번역이 경고하며 버린다.
-        for (StringView domain :
-             {StringView(R"("MD_PostProcess")"), StringView(R"("MD_LightFunction")"),
-              StringView(R"("MD_UI")"), StringView(R"("MD_Volume")"),
-              StringView(R"("MD_DeferredDecal")")}) {
-            const JsonEdit edits[] = {{"settings.MaterialDomain", domain},
+        struct DomainCase {
+            StringView domain;
+            StringView blend;
+        };
+        constexpr DomainCase Domains[] = {{R"("MD_PostProcess")", R"("BLEND_Opaque")"},
+                                          {R"("MD_LightFunction")", R"("BLEND_Opaque")"},
+                                          {R"("MD_UI")", R"("BLEND_Opaque")"},
+                                          {R"("MD_Volume")", R"("BLEND_Additive")"},
+                                          {R"("MD_DeferredDecal")", R"("BLEND_Translucent")"}};
+        for (const DomainCase& item : Domains) {
+            const JsonEdit edits[] = {{"settings.MaterialDomain", item.domain},
+                                      {"settings.BlendMode", item.blend},
                                       {"data.outputs.7.from", FromConstant3}};
             Attempt attempt(allocator);
             Run(env, allocator, golden, edits, attempt);
@@ -1503,6 +1541,34 @@ TEST(UnrealExchange_MaterialGraphOutputConstants) {
         CHECK(output->inputDefaults.IsEmpty() && ignored.warnings.IsEmpty());
         CHECK(HasEdgeInto(env, ignored, output, "PixelDepthOffset"));
 
+        // TwoSidedFoliage는 비어 있는 SubsurfaceColor가 검정이다(UE — 핀 기본값은 흰색). 명시 값과
+        // 연결은 그대로고, 그래프가 shading model을 고르면 UE가 모은 집합을 본다.
+        const JsonEdit foliageEdit[] = {{"settings.ShadingModel", R"("MSM_TwoSidedFoliage")"}};
+        const JsonEdit foliageWhite[] = {
+            foliageEdit[0], {"data.outputs.12.constant", R"({"R": 1, "G": 1, "B": 1, "A": 1})"}};
+        const JsonEdit foliageLinked[] = {foliageEdit[0], {"data.outputs.12.from", FromConstant3}};
+        const JsonEdit foliageDecal[] = {foliageEdit[0],
+                                         {"settings.MaterialDomain", R"("MD_DeferredDecal")"}};
+        const JsonEdit mixedModels[] = {
+            {"settings.ShadingModel", R"("MSM_FromMaterialExpression")"},
+            {"settings.ShadingModels.ShadingModelField", "66"}};
+        const JsonEdit otherModels[] = {mixedModels[0],
+                                        {"settings.ShadingModels.ShadingModelField", "6"}};
+        struct FoliageCase {
+            Span<const JsonEdit> edits;
+            bool black;
+        };
+        const FoliageCase foliageCases[] = {{foliageEdit, true},    {foliageWhite, false},
+                                            {foliageLinked, false}, {foliageDecal, false},
+                                            {mixedModels, true},    {otherModels, false}};
+        for (const FoliageCase& item : foliageCases) {
+            Attempt foliage(allocator);
+            Run(env, allocator, golden, item.edits, foliage);
+            REQUIRE(foliage.error == ErrorCode::None);
+            CHECK(SameValue(OutputValue(env, allocator, foliage, "SubsurfaceColor"),
+                            item.black ? 3 : 0, 0.0f));
+        }
+
         // 폭이 맞지 않는 모양은 경고하고 버린다.
         const JsonEdit malformedEdit[] = {{"data.outputs.0.constant", "[1, 2]"},
                                           {"data.outputs.1.constant", "[1, 2, 3]"},
@@ -1551,31 +1617,46 @@ TEST(UnrealExchange_MaterialGraphOutputsMatchPreset) {
         ExchangeBundle bundle(allocator);
         REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
         const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
-        Attempt pins(allocator);
-        Attempt preset(allocator);
-        Run(env, allocator, golden, {}, pins);
-        Run(env, allocator, golden, {}, preset);
-        REQUIRE(pins.error == ErrorCode::None && preset.error == ErrorCode::None);
-        REQUIRE(MakePresetShape(env, allocator, preset));
-        material::MaterialTranslation fromPins(allocator);
-        material::MaterialTranslation fromPreset(allocator);
-        REQUIRE(TranslateAttempt(env, allocator, pins, fromPins) &&
-                TranslateAttempt(env, allocator, preset, fromPreset));
-        CHECK(fromPins.shadingModels == fromPreset.shadingModels);
-        const auto left = fromPins.module.Results();
-        const auto right = fromPreset.module.Results();
-        REQUIRE(left.Size() == right.Size());
-        for (const auto& expected : right) {
-            usize matched = 0;
-            for (const auto& actual : left) {
-                if (actual.entry == expected.entry && actual.slot == expected.slot) {
-                    const auto& a = fromPins.module.Values()[actual.value];
-                    const auto& b = fromPreset.module.Values()[expected.value];
-                    matched += a.op == b.op && a.type == b.type ? 1 : 0;
+        // 연결 없는 칸의 기본값까지 같아야 하므로 식을 끝까지 견준다. TwoSidedFoliage는
+        // SubsurfaceColor 기본값이 다른 shading model이다(UE — 검정).
+        for (const StringView model :
+             {StringView(R"("MSM_DefaultLit")"), StringView(R"("MSM_TwoSidedFoliage")"),
+              StringView(R"("MSM_ClearCoat")"), StringView(R"("MSM_Unlit")")}) {
+            const JsonEdit edits[] = {{"settings.ShadingModel", model},
+                                      {"data.outputs.7.from", FromConstant3}};
+            Attempt pins(allocator);
+            Attempt preset(allocator);
+            Run(env, allocator, golden, edits, pins);
+            Run(env, allocator, golden, edits, preset);
+            REQUIRE(pins.error == ErrorCode::None && preset.error == ErrorCode::None);
+            REQUIRE(MakePresetShape(env, allocator, preset));
+            material::MaterialTranslation fromPins(allocator);
+            material::MaterialTranslation fromPreset(allocator);
+            REQUIRE(TranslateAttempt(env, allocator, pins, fromPins) &&
+                    TranslateAttempt(env, allocator, preset, fromPreset));
+            CHECK(fromPins.shadingModels == fromPreset.shadingModels);
+            const auto left = fromPins.module.Results();
+            const auto right = fromPreset.module.Results();
+            REQUIRE(left.Size() == right.Size());
+            for (const auto& expected : right) {
+                usize matched = 0;
+                for (const auto& actual : left) {
+                    if (actual.entry == expected.entry && actual.slot == expected.slot) {
+                        matched +=
+                            SameExpression(fromPins, actual.value, fromPreset, expected.value) ? 1
+                                                                                               : 0;
+                    }
                 }
-            }
 
-            CHECK(matched == 1);
+                if (matched != 1) {
+                    printf("    %.*s: result entry %u slot %.*s differs\n",
+                           static_cast<int>(model.ByteCount()), model.Data(),
+                           static_cast<uint32>(expected.entry),
+                           static_cast<int>(expected.slot.ByteCount()), expected.slot.Data());
+                }
+
+                CHECK(matched == 1);
+            }
         }
 
         // 값을 받는 핀에만 상수가 남는다.

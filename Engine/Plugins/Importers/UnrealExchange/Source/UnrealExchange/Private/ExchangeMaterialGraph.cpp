@@ -88,7 +88,7 @@ struct BakedWire {
     bool output;
 };
 
-// ExchangeBakedPropertyNames 순이다(Opacity는 출력 칸 표의 "둘 다").
+// ExchangeBakedPropertyNames 순이다(Opacity는 표면 노드와 Material.Output 둘 다 읽는다 — 8.9절).
 constexpr BakedWire BakedWires[ExchangeBakedPropertyCount] = {
     {TextureCompressionSettings::Default, ColorOutputPin, true, false},
     {TextureCompressionSettings::Normalmap, ColorOutputPin, true, false},
@@ -2777,6 +2777,14 @@ struct ExchangeMaterialGraphBuilder {
             const bool useConstant =
                 constant.IsValid() && !constant.IsNull() && !slot->constantIgnored;
             if (!linked && !useConstant) {
+                if (slot->ueName == SubsurfaceColorSlot && FoliageSubsurfaceDefault(attributes)) {
+                    if (auto stored = StoreOutputValue(outputId, *slot,
+                                                       Span<const float>(FoliageSubsurfaceColor));
+                        !stored) {
+                        return stored;
+                    }
+                }
+
                 continue;
             }
 
@@ -2882,11 +2890,44 @@ struct ExchangeMaterialGraphBuilder {
         return Result<void>::Success();
     }
 
-    // 출력 칸 상수를 Output 노드의 핀 값으로 둔다(정의 기본값과 같으면 쓰지 않는다 — GD3). 핀 폭과
-    // 맞지 않는 모양은 경고 뒤 버린다. 세 성분 핀의 수 하나(Refraction)는 성분 하나로 두어 연결된
-    // scalar와 같은 넓히기를 거친다.
+    // 연결도 상수도 없는 SubsurfaceColor를 검정으로 두는 머티리얼인가다. UE는 컴파일하는 shading
+    // model에 TwoSidedFoliage가 있으면 그 칸의 기본값을 (1, 1, 1)이 아니라 (0, 0, 0)으로 본다
+    // (MaterialAttributeDefinitionMap.cpp CompileDefaultValue). FromMaterialExpression이면 UE가
+    // 그래프에서 모은 집합(settings.ShadingModels.ShadingModelField — 비트 = shading model
+    // 번호)이다.
+    bool FoliageSubsurfaceDefault(bool attributes) const noexcept {
+        if (substrateMode || attributes || input.traits->domain != MaterialDomain::Surface) {
+            return false;
+        }
+
+        if (input.traits->shadingModel != material::ShadingModelPreset::FromMaterialExpression) {
+            return input.traits->shadingModel == material::ShadingModelPreset::TwoSidedFoliage;
+        }
+
+        const auto field =
+            exchange_detail::Member(exchange_detail::Member(input.asset->settings, "ShadingModels"),
+                                    "ShadingModelField")
+                .TryGetUInt64();
+        const uint64 bit = uint64{1}
+                           << static_cast<uint32>(material::ShadingModelPreset::TwoSidedFoliage);
+        return field && (field.Value() & bit) != 0;
+    }
+
+    // 출력 칸 상수(JSON)를 Output 노드의 핀 값으로 둔다. 읽지 못하는 모양은 성분 수 0으로 넘겨 폭
+    // 경고가 된다.
     Result<void> StoreOutputConstant(Guid outputId, const exchange_material_graph::OutputSlot& slot,
                                      JsonValue constant) noexcept {
+        using namespace exchange_material_graph;
+        float values[MaskComponents] = {};
+        const usize count = ReadComponents(constant, values);
+        return StoreOutputValue(outputId, slot, Span<const float>(values, count));
+    }
+
+    // 값을 Output 노드의 핀 값으로 둔다(정의 기본값과 같으면 쓰지 않는다 — GD3). 핀 폭과
+    // 맞지 않는 모양은 경고 뒤 버린다. 세 성분 핀의 수 하나(Refraction)는 성분 하나로 두어 연결된
+    // scalar와 같은 넓히기를 거친다.
+    Result<void> StoreOutputValue(Guid outputId, const exchange_material_graph::OutputSlot& slot,
+                                  Span<const float> values) noexcept {
         using namespace exchange_material_graph;
         auto type = Intern(OutputType);
         auto key = Intern(slot.pin);
@@ -2915,9 +2956,8 @@ struct ExchangeMaterialGraphBuilder {
 
         // 값을 받는 핀의 기본값 성분 수가 핀의 폭이다. 색의 A는 버린다.
         const usize width = pin->defaultValue.componentCount;
-        float values[MaskComponents] = {};
-        const usize read = ReadComponents(constant, values);
-        const usize count = read == MaskComponents && width == ColorComponents ? width : read;
+        const usize count =
+            values.Size() == MaskComponents && width == ColorComponents ? width : values.Size();
         if (count != 1 && count != width) {
             return Warn(AssetDiagnosticCode::UnsupportedSetting, ExchangeMaterialGraphOutputDetail,
                         slot.ueName);

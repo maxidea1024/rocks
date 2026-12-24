@@ -346,6 +346,9 @@ struct OutputSlot {
 constexpr StringView AttributesSlot = "MaterialAttributes";
 constexpr StringView FrontSlot = "FrontMaterial";
 constexpr StringView ShadingModelSlot = "ShadingModelFromMaterialExpression";
+constexpr StringView SubsurfaceColorSlot = "SubsurfaceColor";
+// TwoSidedFoliage 머티리얼의 연결 없는 SubsurfaceColor 값이다(UE CompileDefaultValue).
+constexpr float FoliageSubsurfaceColor[] = {0.0f, 0.0f, 0.0f};
 
 // 행 순서를 바꾸지 않는다(MaterialBakedFallback의 값이 행 번호다).
 constexpr OutputSlot OutputSlots[] = {
