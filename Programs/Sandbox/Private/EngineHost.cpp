@@ -64,6 +64,7 @@
 #include <Platform/CrashReporting.h>
 #include <LogHost/LogHost.h>
 #include <ModuleLoader/HostServices.h>
+#include <Object/ObjectAccessContext.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
 #include <Progress/ProgressHub.h>
@@ -831,6 +832,7 @@ private:
             const SourceShowcaseFrame frame{
                 *world, *sourceConnection_,   shaders::Host(), *screen_, player,
                 busy,   sourceShowcaseFrames_};
+            ObjectAccessScope scope(world->Access());
             if (sourceShowcase_->Update(frame)) {
                 engine.RequestExit();
             }

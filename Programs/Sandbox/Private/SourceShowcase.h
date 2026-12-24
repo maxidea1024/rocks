@@ -30,8 +30,9 @@ public:
     // World를 채운다(맵을 여는 동안 한 번). 오류면 맵 열기가 그 오류로 실패한다.
     virtual rocks::Result<void> Populate(rocks::World& world) noexcept = 0;
 
-    // 프레임 끝, 화면에 프레임을 넘기기 바로 앞에 부른다. 할 일을 다 했거나 이어 갈 수 없으면
-    // 참이고, 호스트가 실행을 끝낸다. 까닭은 구현이 로그로 남긴다.
+    // 프레임 끝, 화면에 프레임을 넘기기 바로 앞에 부른다. Populate처럼 World의 접근 범위
+    // (ObjectAccessScope) 안이라 지형 편집 함수를 그대로 부를 수 있다. 할 일을 다 했거나 이어 갈
+    // 수 없으면 참이고, 호스트가 실행을 끝낸다. 까닭은 구현이 로그로 남긴다.
     virtual bool Update(const SourceShowcaseFrame& frame) noexcept = 0;
 
     // 실행이 끝나고 Engine Shutdown 앞에 한 번 부른다. World를 빌린 것을 여기서 놓는다. Update가 한
