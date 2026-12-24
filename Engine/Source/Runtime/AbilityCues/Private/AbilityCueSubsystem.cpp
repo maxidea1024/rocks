@@ -119,6 +119,12 @@ void AbilityCueSubsystem::HandleCue(World& world, const AbilityCueNotice& notice
     player_->Add(world, notice);
 }
 
+void AbilityCueSubsystem::FinishActor(ObjectHandle actor) noexcept {
+    if (player_) {
+        player_->FinishActor(actor);
+    }
+}
+
 void AbilityCueSubsystem::OnTick(World& world, const TickContext& context) noexcept {
     (void)context;
     const ObjectAccessScope scope(world.Access());

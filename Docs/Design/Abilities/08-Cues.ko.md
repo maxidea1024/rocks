@@ -51,7 +51,7 @@ AB6의 범위다. 신호의 타입, 효과의 `cues` 칸, 보내는 길(8.2·8.3
 | `loop` | `Active`에 켜고 `Removed`에 끄는 항목 |
 | `executed` | `Executed`마다 내는 항목 |
 | `removed` | `Removed`에 한 번 내는 항목 |
-| `actor` | `ClassRef<AbilityCueActor>`. 움직임이나 코드가 있는 연출(8.7절). AB6e에서 넣는다 |
+| `actor` | 움직임이나 코드가 있는 연출을 내는 Actor의 클래스와 쓰는 법(8.7절) |
 | `callParent` | 자기 것을 낸 뒤 가장 가까운 조상 태그의 에셋도 낸다 |
 
 목록 넷은 UE `GameplayCueNotify_Looping`의 네 묶음과 같다. 한 번만 내는 연출(UE `Burst`)은 `executed`만 채운 에셋이다. 그래서 에셋 타입을 둘로 나누지 않는다.
@@ -159,7 +159,7 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 - 대상 컴포넌트는 신호의 `attachComponent`다. 없으면 `socket`을 가진 컴포넌트를 몸 Actor에서 찾고, 그것도 없으면 뿌리 컴포넌트다. 소켓을 써야 하는데 어디에도 없으면 Warning을 남기고 뿌리의 자리를 쓴다. UE는 Character면 그 메시를 먼저 보는데, Rocks의 Character는 메시를 정해 두지 않으므로 소켓의 이름으로 찾는다.
 - 자리는 내는 때의 것이다. 신호를 보낸 뒤 대상이 사라졌으면 받은 때 기억한 뿌리의 자리를 쓴다. 죽으면서 보낸 신호가 사라지지 않는다. 이때는 붙이지 않는다.
 - 대상에 뿌리가 없고 신호에 위치도 없으면 내지 않는다. 대상의 크기가 0이거나 부모 때문에 비틀려 있어도 위치는 맞게 낸다.
-- 크기가 0이거나 비틀린 곳에는 지금 자리를 지키며 붙을 수 없다. 이때는 가장 가까운 조상 컴포넌트에 붙는다. 붙을 조상도 없으면 붙이지 않고 그 자리에 둔다.
+- 크기가 0이거나 비틀린 곳에는 지금 자리를 지키며 붙을 수 없다. 이때는 가장 가까운 조상 컴포넌트에 붙는다. 붙을 조상도 없거나 연출이 물려받은 크기가 0이면 붙이지 않고 그 자리에 둔다.
 
 ## 8.5 태그로 에셋 찾기
 
@@ -204,7 +204,55 @@ Plume 시스템과 소리는 `Cue` bundle로 처음 쓸 때 읽고, World가 끝
 
 ## 8.7 `AbilityCueActor`
 
-- `ReceiveStarted`·`ReceiveActive`·`ReceiveExecuted`·`ReceiveRemoved(target, parameters)`를 재정의한다. Sparks에서도 된다.
-- 옵션은 UE와 같다: 대상에 붙이기, 일으킨 사람마다·원본 객체마다 따로, `Started`·`Active`를 겹쳐 받을지, 미리 만들 개수, 끝난 뒤 없앨 때까지의 시간.
-- 다 쓴 Actor는 World마다 클래스별로 모아 두고 다시 쓴다. 다시 쓸 때 `Recycle()`을 부른다. 거짓을 돌려주면 없앤다.
-- 대상 Actor가 사라지면 붙은 연출도 끝낸다. 신호 `Removed`는 오지 않을 수 있다.
+움직임이나 코드가 있는 연출이다. 항목으로 나타낼 수 없는 것(번개가 옮겨 다니거나, 방패가 대상을 도는 것)에 쓴다. 게임이 `AbilityCueActor`를 파생하고 연출 에셋의 `actor`에 적는다.
+
+```cpp
+ROCKS_CLASS()
+class ShieldCue final : public AbilityCueActor {
+    ...
+protected:
+    void OnCueActive(ObjectHandle target, const AbilityCueParameters& parameters) noexcept override;
+    void OnCueRemoved(ObjectHandle target, const AbilityCueParameters& parameters) noexcept override;
+};
+```
+
+| 함수 | 부르는 때 |
+|---|---|
+| `OnCueStarted` | `Started` |
+| `OnCueActive` | `Active` |
+| `OnCueExecuted` | `Executed` |
+| `OnCueRemoved` | `Removed`. 대상이 사라졌거나 켜진 채 `FinishCue()`로 끝나면 `target`이 null이고 값이 비었다 |
+| `OnRecycle` | 다 써서 모아 두기 직전. 거짓을 돌려주면 모으지 않고 없앤다 |
+
+에셋의 `actor` 칸은 `CueActorSettings`다. UE는 이 값을 클래스에 두지만 Rocks는 에셋에 둔다. 만들기 전에 알아야 하는 값이고, 에셋에 있으면 쿠킹이 검사하고 디자이너가 코드 없이 고친다.
+
+| 칸 | 기본 | 뜻 |
+|---|---|---|
+| `type` | 빔 | `ClassRef<AbilityCueActor>`. 비면 Actor를 쓰지 않는다 |
+| `perInstigator`, `perSourceObject` | 끔 | 일으킨 Actor나 원본 객체가 다르면 Actor도 따로 쓴다 |
+| `repeatsStarted`, `repeatsActive` | 켬 | 이미 받은 Actor에도 `Started`나 `Active`가 올 때마다 다시 부른다 |
+| `finishesItself` | 끔 | 켜면 시간으로 끝내지 않는다. Actor가 `FinishCue()`를 부를 때 끝난다 |
+| `finishDelayMs` | 0 | `Removed` 뒤 끝날 때까지의 시간. 사라지는 연출을 마칠 시간이다 |
+| `executedLifeMs` | 5000 | `Executed`만 받은 Actor가 끝날 때까지의 시간 |
+| `preallocated` | 0 | 미리 만들어 둘 수. 64까지다 |
+
+- 자리와 조건은 에셋의 `placement`와 `condition`을 항목과 똑같이 쓴다. 조건은 신호마다 한 번 정해 항목과 나눠 쓴다. `Removed`에는 조건을 보지 않는다. UE는 붙이기를 따로 정하고 늘 대상의 자리에 둔다.
+- 한 신호에서 항목을 먼저 내고 Actor를 부른다. `Removed`만은 Actor를 먼저 부른다. 끄는 것은 에셋을 기다리지 않기 때문이다.
+- Actor는 (컴포넌트, 몸 Actor, 신호 태그, 에셋)마다 하나다. 같은 것에 온 신호는 그 Actor가 다시 받고, 자리는 옮기지 않는다. 옮길 연출은 `parameters`를 보고 스스로 옮긴다.
+- 끝나 가는 Actor는 새 신호를 받지 않는다. `Removed`를 받은 뒤나 `Executed`만 받은 Actor다. 새 신호에는 새 Actor를 쓴다. 그래서 폭발이 겹쳐도 앞의 것이 끊기지 않는다. UE와 같다.
+- `Executed`는 켜진 Actor가 있으면 그것이 받는다. 주기 효과의 불꽃이 틱마다 번쩍이는 것이다.
+- `Removed`는 그 신호의 켜진 Actor에게 모두 간다. `perInstigator`로 나눈 것도 신호가 완전히 꺼질 때 함께 끝난다. 효과 하나가 끝날 때마다 `Removed`가 오지는 않기 때문이다(8.2절). 켜진 Actor가 없으면 새로 만들지 않는다.
+- 컴포넌트나 몸 Actor가 사라지면 그 프레임의 재생하는 자리에서 끝낸다. 켜져 있었으면 `OnCueRemoved`를 빈 대상으로 먼저 부른다. 몸 Actor가 없으면 새로 만들지 않는다. UE와 같다.
+- `FinishCue()`는 어디서나 불러도 된다. 재생하는 자리에서 끝낸다. 켜진 채 끝내면 `OnCueRemoved`가 먼저 온다. 신호가 아직 켜져 있어도 다음 신호가 올 때까지 새로 만들지 않는다.
+- 소유자는 몸 Actor, `Instigator()`는 일으킨 Actor다. 저장되지 않는다.
+
+다 쓴 Actor는 World마다 클래스별로 모아 두고 다시 쓴다.
+
+- 모을 때 `OnRecycle`을 부르고, 떼고, 숨기고, 끄고(`SetEnabled(false)`), 충돌을 끈다. 소유자도 비운다. 다시 쓸 때 자리를 잡은 뒤 되돌린다. 그래서 `OnEnable`과 `OnDisable`은 쓸 때마다 온다. `OnAwake`와 `OnStart`는 한 번만 온다.
+- 새로 만든 Actor는 `OnStart`보다 `OnCueStarted`가 먼저 온다. 준비는 `OnAwake`에서 한다.
+- 수명(`initialLifeSpan`)이 있는 Actor는 모으지 않고 없앤다. 다시 쓰는 도중에 사라지기 때문이다.
+- 게임이 Actor를 직접 없애도 된다. 끝난 것으로 본다. UE는 오류로 남긴다.
+- `preallocated`는 연출 에셋을 모두 읽은 뒤 프레임마다 하나씩 만든다. 같은 클래스를 여러 에셋이 쓰면 가장 큰 수다. 만들지 못하면 Error를 남기고 그 클래스는 미리 만들지 않는다.
+- 뿌리 `base`의 자리는 엔진이 정한다. 파생은 보일 것을 그 아래에 붙인다.
+
+`type`이 없는 클래스이거나, `AbilityCueActor`의 파생이 아니거나, 추상 클래스이거나, 시간이 0–60000 ms를 벗어나거나, `preallocated`가 64를 넘으면 쿠킹 오류 `InvalidAbilityCue`다. Sparks에서 파생하는 것은 AB7에서 연다(9.6절).

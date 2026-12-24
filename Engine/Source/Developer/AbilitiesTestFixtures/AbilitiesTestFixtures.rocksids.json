@@ -241,6 +241,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::abilities_fixture::TestCueActor",
+      "id": "050cacbe6b5f4528a56fc82c090d0548",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::abilities_fixture::TestCueElement",
       "id": "53c72791f7f945358762e63f35facd5e",
       "aliases": [],

@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/TypeKey.h>
+#include <Object/ObjectHandle.h>
 #include <World/Subsystem.h>
 #include <World/World.h>
 
@@ -64,7 +65,12 @@ public:
     bool IsLoadingCues() const noexcept;
 
 private:
+    friend class AbilityCueActor;
+
     void HandleCue(World& world, const AbilityCueNotice& notice) noexcept override;
+
+    // AbilityCueActor::FinishCue다.
+    void FinishActor(ObjectHandle actor) noexcept;
 
     void Close(World& world) noexcept;
 

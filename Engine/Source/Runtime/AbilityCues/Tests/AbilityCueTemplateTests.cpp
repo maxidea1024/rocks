@@ -1,9 +1,14 @@
 #include "AbilityCueTestSupport.h"
 
+#include <AbilitiesTestFixtures/TestCueActor.generated.h>
+#include <AbilitiesTestFixtures/TestCueActor.h>
+#include <AbilityCues/AbilityCueActor.generated.h>
+#include <AbilityCues/AbilityCueActor.h>
 #include <AbilityCues/AbilityCueIssue.h>
 #include <AbilityCues/AbilityCueTemplate.h>
 #include <AbilityCues/CameraShakeCueElement.generated.h>
 #include <AbilityCues/CameraShakeCueElement.h>
+#include <AbilityCues/CueActorSettings.h>
 #include <AbilityCues/EffectCueElement.generated.h>
 #include <AbilityCues/EffectCueElement.h>
 #include <AbilityCues/HapticCueElement.generated.h>
@@ -218,6 +223,48 @@ TEST(AbilityCueTemplate_ChecksThePlacement) {
     CHECK(Make(scene, cue).Only(Kind::BadPlacement));
     placement.scale = Vec3d{1.0, 1.0, 1.0};
     CHECK(Make(scene, cue).cue);
+}
+
+TEST(AbilityCueTemplate_ChecksTheActor) {
+    CueScene scene;
+    const ObjectHandle cue = scene.Cue("Team");
+    CueActorSettings& actor = scene.EditCue(cue).actor;
+    // 클래스가 비면 나머지는 보지 않는다.
+    actor.preallocated = CueActorSettings::MaxPreallocated + 1;
+    CHECK(Make(scene, cue).cue);
+
+    const auto fixture = ClassRef<AbilityCueActor>::Of<abilities_fixture::TestCueActor>();
+    actor.type = fixture;
+    CHECK(Make(scene, cue).Only(Kind::TooManyPreallocated));
+    actor.preallocated = CueActorSettings::MaxPreallocated;
+    actor.perInstigator = true;
+    actor.repeatsActive = false;
+    actor.finishDelayMs = CueActorSettings::MaxTimeMs;
+    actor.executedLifeMs = 0.0f;
+    const Made made = Make(scene, cue);
+    REQUIRE(made.cue);
+    const CueActorSettings& read = made.cue->actor;
+    CHECK(read.type == fixture && read.perInstigator && !read.perSourceObject &&
+          read.repeatsStarted && !read.repeatsActive && !read.finishesItself);
+    CHECK(read.finishDelayMs == CueActorSettings::MaxTimeMs && read.executedLifeMs == 0.0f &&
+          read.preallocated == CueActorSettings::MaxPreallocated);
+
+    for (const float bad :
+         {-1.0f, CueActorSettings::MaxTimeMs + 1.0f, PlatformMath::QuietNaN<float>()}) {
+        actor.finishDelayMs = bad;
+        CHECK(Make(scene, cue).Only(Kind::BadActorTime));
+        actor.finishDelayMs = 0.0f;
+        actor.executedLifeMs = bad;
+        CHECK(Make(scene, cue).Only(Kind::BadActorTime));
+        actor.executedLifeMs = 0.0f;
+    }
+
+    actor.type = ClassRef<AbilityCueActor>(TypeIdOf<AbilityCueActor>());
+    CHECK(Make(scene, cue).Only(Kind::AbstractActorClass));
+    actor.type = ClassRef<AbilityCueActor>(TypeIdOf<AbilityCue>());
+    CHECK(Make(scene, cue).Only(Kind::NotACueActor));
+    actor.type = ClassRef<AbilityCueActor>(TypeId{Guid{1, 2}});
+    CHECK(Make(scene, cue).Only(Kind::UnknownActorClass));
 }
 
 TEST(AbilityCueTemplate_ChecksTheElements) {
@@ -494,7 +541,9 @@ TEST(AbilityCueTemplate_SurvivesFailedAllocations) {
 TEST(AbilityCueIssue_HasAText) {
     for (const Kind kind : {Kind::MissingTag, Kind::UnknownTag, Kind::BadChance, Kind::BadSurface,
                             Kind::UnknownConditionTag, Kind::MalformedTagQuery, Kind::BadPlacement,
-                            Kind::UnreadableElement, Kind::ElementRejected}) {
+                            Kind::UnreadableElement, Kind::ElementRejected, Kind::UnknownActorClass,
+                            Kind::NotACueActor, Kind::AbstractActorClass, Kind::BadActorTime,
+                            Kind::TooManyPreallocated}) {
         CHECK(StringView(DescribeAbilityCueIssue(kind)) != "unknown issue");
     }
 

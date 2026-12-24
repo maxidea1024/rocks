@@ -2,6 +2,9 @@
 
 #include <AbilityCues/AbilityCue.generated.h>
 #include <AbilityCues/AbilityCue.h>
+#include <AbilityCues/AbilityCueActor.generated.h>
+#include <AbilityCues/AbilityCueActor.h>
+#include <AbilityCues/CueActorSettings.h>
 #include <AbilityCues/CueDataReader.h>
 #include <AbilityCues/CueElement.generated.h>
 #include <AbilityCues/CueElement.h>
@@ -50,6 +53,10 @@ Result<void> AbilityCueReader::Read(ObjectHandle cue, AbilityCueTemplate& out) n
         return read;
     }
 
+    if (auto read = ReadActor(source.actor, out.actor); !read) {
+        return read;
+    }
+
     // AbilityCueList 순서다.
     const ObjectRefArray<CueElement>* lists[AbilityCueListCount] = {
         &source.started, &source.loop, &source.executed, &source.removed};
@@ -62,6 +69,46 @@ Result<void> AbilityCueReader::Read(ObjectHandle cue, AbilityCueTemplate& out) n
     }
 
     return Result<void>::Success();
+}
+
+Result<void> AbilityCueReader::ReadActor(const CueActorSettings& source,
+                                         CueActorSettings& out) noexcept {
+    out = source;
+    if (source.type.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    const auto type =
+        assets_.Types().AcquireDerivedClass(source.type.Id(), TypeIdOf<AbilityCueActor>());
+    Result<void> read = Result<void>::Success();
+    if (!type) {
+        switch (type.Error()) {
+        case ErrorCode::NotFound:
+            read = Add(Kind::UnknownActorClass);
+            break;
+        case ErrorCode::InvalidArgument:
+            read = Add(Kind::NotACueActor);
+            break;
+        default:
+            return Result<void>::Failure(type.Error());
+        }
+    } else if (HasFlag(type.Value().Schema().flags, TypeFlags::Abstract)) {
+        read = Add(Kind::AbstractActorClass);
+    }
+
+    // NaN도 거른다.
+    const auto isTime = [](float milliseconds) noexcept {
+        return milliseconds >= 0.0f && milliseconds <= CueActorSettings::MaxTimeMs;
+    };
+    if (read && (!isTime(source.finishDelayMs) || !isTime(source.executedLifeMs))) {
+        read = Add(Kind::BadActorTime);
+    }
+
+    if (read && source.preallocated > CueActorSettings::MaxPreallocated) {
+        read = Add(Kind::TooManyPreallocated);
+    }
+
+    return read;
 }
 
 Result<void> AbilityCueReader::ReadList(AbilityCueList list,

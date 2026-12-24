@@ -22,6 +22,16 @@ const char* DescribeAbilityCueIssue(AbilityCueIssue::Kind kind) noexcept {
         return "the element is empty or cannot be read";
     case AbilityCueIssue::Kind::ElementRejected:
         return "the element cannot be used";
+    case AbilityCueIssue::Kind::UnknownActorClass:
+        return "the class of the cue actor does not exist";
+    case AbilityCueIssue::Kind::NotACueActor:
+        return "the class of the cue actor does not derive from AbilityCueActor";
+    case AbilityCueIssue::Kind::AbstractActorClass:
+        return "the class of the cue actor is abstract";
+    case AbilityCueIssue::Kind::BadActorTime:
+        return "a time of the cue actor is not between 0 and 60000 milliseconds";
+    case AbilityCueIssue::Kind::TooManyPreallocated:
+        return "more than 64 cue actors are made ahead";
     }
 
     return "unknown issue";

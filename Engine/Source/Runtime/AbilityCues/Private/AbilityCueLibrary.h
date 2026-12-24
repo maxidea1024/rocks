@@ -60,8 +60,14 @@ public:
     // cue 다음에 낼 조상 태그의 에셋이다. callParent가 꺼졌거나 없으면 IndexNone이다.
     usize ParentOf(usize cue) const noexcept;
 
+    // 쓸 수 없는 에셋이면 null이다. Find와 ParentOf가 준 번호는 늘 쓸 수 있다.
     const SharedPtr<const AbilityCueTemplate>& Cue(usize cue) const noexcept {
         return entries_[cue].cue;
+    }
+
+    // Cue가 받는 번호의 수다.
+    usize Count() const noexcept {
+        return entries_.Size();
     }
 
     // cue가 쓰는 이펙트와 소리가 메모리에 있는지다. 처음 물으면 읽기 시작한다. 읽지 못하면 Error를

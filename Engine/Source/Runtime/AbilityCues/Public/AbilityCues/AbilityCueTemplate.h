@@ -2,6 +2,7 @@
 
 #include <AbilityCues/AbilityCueIssue.h>
 #include <AbilityCues/AbilityCueList.h>
+#include <AbilityCues/CueActorSettings.h>
 #include <AbilityCues/CueConditionTemplate.h>
 #include <AbilityCues/CueElementTemplate.h>
 #include <AbilityCues/CuePlacementTemplate.h>
@@ -38,6 +39,8 @@ struct AbilityCueTemplate {
     CuePlacementTemplate placement;
     // AbilityCueList 순서다.
     Array<CueElementTemplate> lists[AbilityCueListCount];
+    // type이 비면 Actor를 쓰지 않는다.
+    CueActorSettings actor{};
 };
 
 // 에셋 cue를 읽어 실행 사본을 만든다. 잘못을 찾으면 issues에 모두 더하고 null을 돌려준다. 쿠킹

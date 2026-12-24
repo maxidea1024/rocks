@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AbilityCues/CueActorSettings.h>
 #include <AbilityCues/CueCondition.h>
 #include <AbilityCues/CueElement.h>
 #include <AbilityCues/CuePlacement.h>
@@ -48,6 +49,9 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Elements") ObjectRefArray<CueElement> executed;
     // 떨어질 때 한 번 낸다. 대상이 사라져서 끝나면 내지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Elements") ObjectRefArray<CueElement> removed;
+
+    // 움직임이나 코드가 있는 연출이다. 네 신호를 모두 받는다.
+    ROCKS_PROPERTY(Edit, Category = "Actor") CueActorSettings actor {};
 };
 
 } // namespace rocks

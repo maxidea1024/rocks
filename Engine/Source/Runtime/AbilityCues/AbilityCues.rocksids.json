@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AbilityCue::actor",
+      "id": "f5ba626dc68b4d1e83455854e77fb432",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityCue::callParent",
       "id": "cf289e9f3921428a95544de7abb8f7f1",
       "aliases": [],
@@ -103,6 +110,69 @@
       "kind": "field",
       "name": "rocks::CameraShakeCueElement::strength",
       "id": "6bb578896cd04e97ac8adde44cf14206",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueActorSettings::executedLifeMs",
+      "id": "4cd912d2bb8e4d8084fdfa22df5bbb1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueActorSettings::finishDelayMs",
+      "id": "ebe8a679843e4bf984128ac2499a042f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueActorSettings::finishesItself",
+      "id": "f8121c7a612f4eafaa068647ddf08e78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueActorSettings::perInstigator",
+      "id": "8de732048d5d4964b6e051a673ad429e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueActorSettings::perSourceObject",
+      "id": "96e6dbd29bd44829b4b7f99193edfb63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueActorSettings::preallocated",
+      "id": "a19fc4ade4d847fb9c477a1f015040b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueActorSettings::repeatsActive",
+      "id": "59313e04f8be4595bc8580402dc0e389",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueActorSettings::repeatsStarted",
+      "id": "05dba449d3204cfaa7cd97ddd261f8eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueActorSettings::type",
+      "id": "eedfc26a179344a29e58a18d402a8820",
       "aliases": [],
       "retired": false
     },
@@ -296,6 +366,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::AbilityCueActor::base",
+      "id": "69845deef86843e3b415425ab2842b17",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AbilityCue",
       "id": "4edb293a931549bd9ac96c03ed4219b2",
@@ -304,8 +381,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AbilityCueActor",
+      "id": "0cf4b11a7d6a49faa8c92afa27b028f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CameraShakeCueElement",
       "id": "36f4ff8a81ea498992933b566d90e107",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CueActorSettings",
+      "id": "84f95de454644ce09d1792eee9e34f2e",
       "aliases": [],
       "retired": false
     },

@@ -28,6 +28,16 @@ struct AbilityCueIssue {
         UnreadableElement,
         // 항목이 스스로 찾은 잘못이다. problem이 그 설명이다.
         ElementRejected,
+        // 연출 Actor의 클래스가 없다.
+        UnknownActorClass,
+        // 클래스가 AbilityCueActor의 파생이 아니다.
+        NotACueActor,
+        // 추상 클래스라 만들 수 없다.
+        AbstractActorClass,
+        // 연출 Actor의 시간이 0과 CueActorSettings::MaxTimeMs 사이가 아니다.
+        BadActorTime,
+        // 미리 만들 수가 CueActorSettings::MaxPreallocated보다 크다.
+        TooManyPreallocated,
     };
 
     Kind kind = Kind::MissingTag;

@@ -17,6 +17,7 @@ class AbilityCue;
 class CueDataReader;
 class CueElement;
 class ObjectRegistry;
+struct CueActorSettings;
 struct CueCondition;
 struct CuePlacement;
 
@@ -46,6 +47,7 @@ private:
     // 지금 읽는 칸의 잘못이다.
     Result<void> Add(Kind kind, const char* problem = nullptr) noexcept;
 
+    Result<void> ReadActor(const CueActorSettings& source, CueActorSettings& out) noexcept;
     Result<void> ReadList(AbilityCueList list, const ObjectRefArray<CueElement>& source,
                           Array<CueElementTemplate>& out) noexcept;
     Result<void> ReadElement(ObjectHandle element, CueElementTemplate& out) noexcept;
