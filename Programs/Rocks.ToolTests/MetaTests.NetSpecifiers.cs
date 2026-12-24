@@ -248,6 +248,49 @@ internal static partial class MetaTests
         AddRejectGroup(context, "Meta.NetOnReplicatedShape",
             wrongFunctions.Select(function => NetValue("ROCKS_PROPERTY(Replicated, OnReplicated = \"OnValue\") rocks::int32 value = 0;\n" + function)),
             "RMC3504", "must be exactly one of");
+        // 원소별 변경은 원소 단위 컨테이너만 준다.
+        const string Listed = "explicit Value(rocks::Allocator& allocator) noexcept : items(allocator) {}\n" +
+            "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnValue\") rocks::NetList<rocks::int32> items;\n";
+        AddRejectGroup(context, "Meta.NetOnReplicatedElementsNeedANetContainer", [
+            Containers + NetValue("ROCKS_PROPERTY(Replicated, OnReplicated = \"OnValue\") rocks::int32 value = 0;\n" +
+                "void OnValue(const rocks::NetElementChanges<rocks::int32>&) noexcept {}"),
+            Containers + NetValue(Listed + "void OnValue(const rocks::NetElementChanges<rocks::NetArray<rocks::int32>>&) noexcept {}"),
+            Containers + NetValue(Listed + "void OnValue(rocks::NetElementChanges<rocks::NetList<rocks::int32>>&) noexcept {}"),
+            Containers + NetValue(Listed + "void OnValue() noexcept {}\nvoid OnValue(const rocks::NetElementChanges<rocks::NetList<rocks::int32>>&) noexcept {}")],
+            "RMC3504", "must be exactly one of");
+        suite.Add("Meta.NetOnReplicatedElements", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(Containers + NetValue(
+                "explicit Value(rocks::Allocator& allocator) noexcept : items(allocator), names(allocator) {}\n" +
+                "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnItems\") rocks::NetArray<rocks::int32> items;\n" +
+                "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnNames\") rocks::NetMap<rocks::int32, rocks::String> names;\n" +
+                "void OnItems(const rocks::NetElementChanges<rocks::NetArray<rocks::int32>>&) noexcept {}\n" +
+                "void OnNames(const rocks::NetMap<rocks::int32, rocks::String>&) noexcept {}\n" +
+                "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnSlots\") rocks::int32 slots[3] = {};\n" +
+                "void OnSlots(const rocks::int32 (&)[3]) noexcept {}"));
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+        // 강한 참조는 이전 값으로 받을 수 없다. 이전 대상이 이미 회수됐을 수 있다.
+        AddRejectGroup(context, "Meta.NetOnReplicatedPreviousMustBeCopyable", [
+            NetValue("ROCKS_PROPERTY(Replicated, OnReplicated = \"OnTold\") rocks::ObjectRef<rocks::Object> strong;\n" +
+                "void OnTold(const rocks::ObjectRef<rocks::Object>&) noexcept {}"),
+            NetValue("ROCKS_PROPERTY(Replicated, OnReplicated = \"OnTold\") rocks::ObjectRef<rocks::Object> strong[2];\n" +
+                "void OnTold(const rocks::ObjectRef<rocks::Object> (&)[2]) noexcept {}"),
+            "#include <Object/ObjectRefArray.h>\n" + NetValue("explicit Value(rocks::Allocator& allocator) noexcept : strong(allocator) {}\n" +
+                "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnTold\") rocks::ObjectRefArray<rocks::Object> strong;\n" +
+                "void OnTold(const rocks::ObjectRefArray<rocks::Object>&) noexcept {}")],
+            "RMC3507", "cannot take the previous value");
+        // 함수의 모양이 틀렸으면 그것만 알린다. 이전 값을 받겠다고 한 적이 없다.
+        suite.Add("Meta.NetOnReplicatedShapeIsReportedAlone", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(NetValue(
+                "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnTold\") rocks::ObjectRef<rocks::Object> strong;\n" +
+                "void OnTold(rocks::int32) noexcept {}"), expectedCode: "RMC3504");
+            Verify.That(!probe.LastStdErr.Contains("RMC3507", StringComparison.Ordinal), "only the wrong shape is reported: " + probe.LastStdErr);
+        });
         // 복사할 수 없는 타입의 이전 값은 참조로만 받는다.
         AddRejectGroup(context, "Meta.NetOnReplicatedNeedsAReference", [
             NetValue(Counted + "ROCKS_PROPERTY(Replicated, OnReplicated = \"OnItems\") rocks::String items;\nvoid OnItems(rocks::String) noexcept {}")],
