@@ -118,8 +118,6 @@ Result<void> SkeletonTree::Initialize() noexcept {
     // 스크롤 막대의 칸만큼 머리글 줄의 오른쪽을 비운다.
     tree_->SetHeaderRow(header_);
     tree_->SetSelectionMode(ui::ListSelectionMode::Multi);
-    // 고른 바탕은 행이 칠한다.
-    tree_->SetSelectionOverlayEnabled(false);
     tree_->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateRaw(
         this, &SkeletonTree::HandleTreeSelectionChanged));
     tree_->SetOnExpansionChanged(
@@ -474,11 +472,6 @@ Result<SharedPtr<ui::Element>> SkeletonTree::CreateRow(Allocator& allocator) noe
 
 Result<void> SkeletonTree::BindRow(ui::Element& row, ui::TableItem item) noexcept {
     return static_cast<SkeletonTreeRow&>(row).Bind(item);
-}
-
-void SkeletonTree::SetRowSelected(ui::Element& row, ui::TableItem item, bool selected) noexcept {
-    (void)item;
-    static_cast<SkeletonTreeRow&>(row).SetSelected(selected);
 }
 
 SkeletonTreeRow* SkeletonTree::FindRow(uint32 item) const noexcept {

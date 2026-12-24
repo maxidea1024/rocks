@@ -71,6 +71,8 @@ public:
     // OnClearSearch). X 버튼은 누른 사용자다(Button::ActivatingUser). 초점을 옮기지 못하면 경고
     // 로그다.
     void Clear(uint32 user) noexcept;
+    // Initialize로 받은 알림을 모두 끊는다. 알림을 받는 쪽이 이 칸보다 먼저 사라질 때 부른다.
+    void ResetCallbacks() noexcept;
     // 검색 결과 정보다(없으면 "n / m"·화살표를 숨긴다).
     void SetSearchResult(Optional<SearchResultInfo> result) noexcept;
     // 시험: 대기 중인 늦춘 알림이 있는지, X 버튼, 결과 이동 버튼(다음이면 참).
@@ -82,6 +84,8 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     // 받은 초점은 안쪽 상자로 넘긴다(UE SSearchBox — 상자가 다시 편집기로 넘긴다, 22.2절).
     SharedPtr<Element> FocusDelegate() const noexcept override;
+    // EditableTextBox와 같이 안쪽 편집기와 접근성 노드 하나가 된다.
+    AccessibleRole GetAccessibleRole() const noexcept override;
 
 private:
     void ApplyStyles(const UiHostServices& host) noexcept override;

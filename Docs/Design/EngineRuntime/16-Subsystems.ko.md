@@ -45,6 +45,7 @@
 | `Deinitialize` | 역순 | 순서만 다름(ERD8) |
 
 - **Tick하는 WorldSubsystem.** `WorldSubsystem`의 `IsTickable()`·`TickWhenPaused()`·`OnTick(World&, const TickContext&)`(구현 S8). LateUpdate 시작 엔진 단계 `TickableSubsystems`(15.4절)에서 World가 초기화 순서대로 먼저 부르고, 그 자리에 등록된 콜백(`SetEngineStage`)은 그 뒤에 부른다. World가 Initialized·Playing일 때만 실행하고 pause 중에는 `tickWhenPaused`가 참인 것만 unscaled delta로 실행한다(UE `ETickableTickType`·`IsTickableWhenPaused`).
+- **편집 World의 Tick**(2026-12-24, ERD202). `TickInEditor()`가 참인 tickable Subsystem은 Tick하지 않는 World에서도 `World::UpdateEditorFrame`마다 `OnTick`을 받는다(UE `IsTickableInEditor`). 자리는 넘긴 지연 변경을 적용한 뒤, 시스템 상태를 다시 보내기 전이다. 시간은 그 프레임의 시계 값이다. 기본은 거짓이다. 디버그 선과 글자가 쓴다. 이것이 없으면 편집 World에 그린 선과 글자가 사라지지 않고 상한까지 쌓인다.
 - 늦은 추가가 없으므로 보충 호출은 필요 없다(동적 추가를 들일 때 UE처럼 보충한다).
 
 ### 16.6 시험(완료 조건)
@@ -101,6 +102,7 @@
   - 해제·끄기는 실행 중인 단계의 남은 실행에서 바로 빠지고, 등록은 다음 단계 경계부터다.
 
 | ERD195 | WorldSubsystem tick 함수(`RegisterSubsystemTickFunction`·`OnTickFunction`). Actor·Component 대상 항목과 같은 스케줄러·pause 정책을 쓴다(`TickTarget.slot`, 선행 의존 없음) | UE World 관리자 `FTickFunction`(Actor 없음)과 같다. 숨은 Actor 우회를 쓰지 않는다 |
+| ERD202 | 편집 World에서 돌 Subsystem은 `TickInEditor()`로 고른다 | UE `IsTickableInEditor`와 같다. 기본이 거짓이라 이미 있는 Subsystem의 편집 World 동작은 바뀌지 않는다 |
 
 시험(Plume PU5h1이 구현과 함께 둔다):
 - phase·priority 차례.

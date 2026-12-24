@@ -19,8 +19,6 @@ namespace {
 // 칸 사이 간격과 아이콘 크기다(Outliner 행·Asset Browser 목록 행과 같은 값).
 constexpr float PickerRowGap = 4.0f;
 constexpr Vec2 PickerRowIconSize{16.0f, 16.0f};
-// 올린 행 바탕의 불투명도다(Outliner 행과 같다).
-constexpr float PickerRowHoveredOpacity = 0.45f;
 
 Result<void> PlacePickerRowCell(ui::Element& child, const ui::Geometry& row, float x,
                                 Vec2 size) noexcept {
@@ -75,7 +73,7 @@ Result<void> OutlinerActorPickerRow::Bind(ui::TableItem item) noexcept {
 
     item_ = item;
     auto bound = icon_->SetStyleBrush(
-        ui::StyleBrush::Svg(picker_.IconAt(index), PickerRowIconSize, ui::ThemeSlot::Foreground));
+        ui::StyleBrush::SvgForeground(picker_.IconAt(index), PickerRowIconSize));
     if (bound) {
         bound =
             ui::BindPlainLabel(*label_, picker_.Shaper(),
@@ -117,29 +115,6 @@ Result<void> OutlinerActorPickerRow::Arrange(const ui::Geometry& geometry) noexc
     }
 
     return arranged;
-}
-
-Result<void> OutlinerActorPickerRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    if (hoverCount_ == 0) {
-        return Result<void>::Success();
-    }
-
-    ui::StyleBrush background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-    background.opacity = PickerRowHoveredOpacity;
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
-void OutlinerActorPickerRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void OutlinerActorPickerRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

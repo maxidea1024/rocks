@@ -134,7 +134,7 @@ Result<void> SoundGraphMembersView::BuildTree() noexcept {
     // Space는 창의 재생 명령이다.
     view.SetSelectOnSpace(false);
     // 줄이 바탕을 그린다.
-    view.SetSelectionOverlayEnabled(false);
+    view.SetRowPainting(ui::ListRowPainting::TextColor);
     view.SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
         [this](ui::SelectionCause cause) noexcept { OnTreeSelectionChanged(cause); }));
     view.SetOnItemDoubleClicked(

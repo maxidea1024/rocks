@@ -28,6 +28,8 @@ constexpr usize PixelChannels = 4;
 constexpr double LitTolerance = 0.02;
 // 그림자 폭의 오차 상한(화소)이다. CSM texel 하나가 약 두 화소다.
 constexpr double WidthTolerance = 2.5;
+// 가시도를 제곱하므로(26.7절) 선형인 경계가 그 폭의 1/6만큼 그림자를 넓힌다.
+constexpr double SquaredEdgeGrowth = 1.0 / 6.0;
 // 그림자 줄마다 재는 줄 수의 반이다.
 constexpr int32 RowRadius = 6;
 
@@ -204,7 +206,8 @@ void CheckShadowQualityScene(const Array<Array<uint8>>& images, ShadowQualityChe
     constexpr double ExpectedWidth = BoxWidth * PixelsPerCm;
     const auto hasShadow = [&](ShadowQualityFrame frame) noexcept {
         const ShadowMeasure& measure = of(frame);
-        return math::Abs(measure.width - ExpectedWidth) <= WidthTolerance &&
+        const double expected = ExpectedWidth + measure.partial * SquaredEdgeGrowth;
+        return math::Abs(measure.width - expected) <= WidthTolerance &&
                math::Abs(measure.center) <= LitTolerance;
     };
     check(hasShadow(ShadowQualityFrame::Quality1) && hasShadow(ShadowQualityFrame::Quality2) &&

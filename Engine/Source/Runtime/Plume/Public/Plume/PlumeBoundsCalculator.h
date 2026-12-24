@@ -26,7 +26,9 @@ namespace rocks {
 //   const PlumeBoundsCalculator calculators[] = {sprite};
 //   emitterSettings.boundsCalculators = calculators;
 //
-// 수명: 이름 StringView는 묶음을 만드는 동안만 유효하면 된다(묶음이 열 번호로 풀어 둔다).
+// 수명: 이름 StringView는 이름을 소유한 실행 설정의 수명 동안 유효해야 한다(이미터 인스턴스를
+// 만들 때마다 PlumeEmitterBoundsCalculators::Bind가 이름으로 열을 다시 찾는다 — 10.14.6절,
+// 실행 설정은 PlumeRendererBoundsNames로 가진다).
 struct PlumeBoundsCalculator {
     PlumeBoundsCalculatorKind kind = PlumeBoundsCalculatorKind::Sprite;
     Vec3d meshExtents = Vec3d::One();

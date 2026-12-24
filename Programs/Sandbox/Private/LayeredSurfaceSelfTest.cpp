@@ -216,8 +216,9 @@ constexpr ErrorBound ErrorBounds[] = {
     {"colors", 8, 1.0f / 63.0f + 2.0e-4f},
     {"weight", 9, 1.0f / 64.0f + 2.0e-4f},
     {"8 bit values", 10, 0.5f / 255.0f + 1.0e-4f},
-    // F90은 색차 둘의 오차가 네 번까지 더해진다.
-    {"haze and F90", 11, 2.0f / 255.0f + 5.0e-4f},
+    // F90의 색차는 0이 부호 격자에 있도록 128을 빼고 풀어 오차가 1/255까지다. 성분의 차
+    // B − G = −(Co + 2Cg)에는 그 오차가 세 번 더해진다.
+    {"haze and F90", 11, 3.0f / 255.0f + 5.0e-4f},
     {"scatter", 12, 1.0f / 64.0f + 2.0e-4f},
     {"fuzz", 13, 1.0f / 63.0f + 2.0e-4f},
     {"transmittance above", 14, 0.5f / 255.0f + 1.0e-4f},

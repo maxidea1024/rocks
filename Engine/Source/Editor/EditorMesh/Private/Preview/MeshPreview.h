@@ -215,6 +215,8 @@ private:
     // 숨길 섹션을 물을 때 쓰는 임시 배열이다.
     Array<uint32> nextHidden_;
     bool failureShown_ = false;
+    // 크기 없는 메시(LOD가 없는 빈 메시)에 화면을 맞췄는가다. 크기가 생기면 다시 맞춘다.
+    bool framedEmpty_ = false;
     bool updateFailureReported_ = false;
     bool clothFailureReported_ = false;
 };

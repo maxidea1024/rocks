@@ -71,8 +71,6 @@ Result<void> SocketList::Initialize() noexcept {
 
     list_ = list.Value();
     list_->SetSelectionMode(ui::ListSelectionMode::Multi);
-    // 고른 바탕은 행이 칠한다.
-    list_->SetSelectionOverlayEnabled(false);
     list_->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
         [this](ui::SelectionCause cause) noexcept { HandleSelectionChanged(cause); }));
     Sync();

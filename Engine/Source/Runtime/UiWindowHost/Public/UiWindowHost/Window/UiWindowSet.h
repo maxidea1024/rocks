@@ -411,6 +411,15 @@ public:
     //       Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
     void SetHangulWrappingSource(Delegate<text::HangulWrapping()>&& source) noexcept;
 
+    // 화면 판독기와 UI 자동화 도구에 답할지(ui.accessibility.enabled — 53.14.5절)를 읽는 공급자다.
+    // 창마다 프레임 시작에 부른다. 비면(기본) 늘 답한다. 부르는 스레드·수명 조건은
+    // SetFontRasterPolicySource와 같다.
+    //
+    // 사용 예:
+    //   windows.SetAccessibilityEnabledSource(
+    //       Delegate<bool()>::CreateStatic(&ReadUiAccessibilityEnabled));
+    void SetAccessibilityEnabledSource(Delegate<bool()>&& source) noexcept;
+
     // 그리기 목록 기록이 넣은 SVG 자리와 글리프를 GPU에 올린다(DrawWindows 전 — 17.2절). 창 밖에서
     // 따로 그리는 쪽(떠 있는 탭 미리보기)도 부른다.
     Result<void> UploadPaintResources() noexcept;
@@ -548,6 +557,8 @@ private:
     Delegate<text::FontRasterPolicy()> fontRasterPolicy_;
     // 한글 줄바꿈 방식 공급자다(SetHangulWrappingSource — 비면 FontText 값을 바꾸지 않는다).
     Delegate<text::HangulWrapping()> hangulWrapping_;
+    // 접근성을 켤지의 공급자다(SetAccessibilityEnabledSource — 비면 늘 켠다).
+    Delegate<bool()> accessibilityEnabled_;
     // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).
     Delegate<void()> frameUpdate_;
     // 제출 바로 앞 갱신이다(SetPreDrawUpdate — 모달 프레임·창 캡처에서는 부르지 않는다).

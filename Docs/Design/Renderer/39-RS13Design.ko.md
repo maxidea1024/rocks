@@ -183,12 +183,12 @@ RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`D
   - 상한은 batcher마다 선·점·메시 정점 수(`LineBatcherMax*`)이고, 넘으면 그 항목을 넣지 않고 Warning 한 번이다(조용히 자르지 않는다).
 - **`LineBatchSubsystem`(World 서브시스템).** batcher 넷(`LineBatcherType` World·WorldPersistent·Foreground·ForegroundPersistent)을 갖는다. `IsTickable`·`TickWhenPaused` 참이다.
   - 일시 batcher 둘의 항목은 그린 World 프레임 번호(`GameClock::FrameIndex`)를 단다. `OnTick`(LateUpdate 시작)이 지금 프레임보다 앞 프레임 항목을 뺀다 — 한 프레임에 그린 선은 그 프레임 끝 packet에 한 번 실린다(UE는 view를 그린 뒤 비운다 — 결과가 같다). 렌더 장면·연결 준비와 무관하다(연결이 없어도 쌓이지 않는다).
-  - 지속 batcher 둘은 pause가 아닐 때만 `OnTick`의 게임 delta로 수명을 줄인다(UE line batch 컴포넌트는 pause 중 tick하지 않는다).
+  - 지속 batcher 둘은 pause가 아닐 때만 `OnTick`의 게임 delta로 수명을 줄인다(UE line batch 컴포넌트는 pause 중 tick하지 않는다). 편집 World에서도 `UpdateEditorFrame`마다 돈다(엔진 런타임 16장 `TickInEditor` — UE `ULineBatchComponent`는 `bTickInEditor`다).
   - `FlushPersistent`는 지속 둘을 비운다. `Batcher(type)`이 batcher를 준다(UE `GetLineBatcher`).
 - **`DebugDraw` 함수(UE `DrawDebug*` 대응).** `World/Debug/DebugDraw.h` 자유 함수다: `DrawDebugLine`·`DrawDebugPoint`·`DrawDebugDirectionalArrow`·`DrawDebugBox`(축·회전)·`DrawDebugCoordinateSystem`·`DrawDebugCrosshairs`·`DrawDebugCircle`·`DrawDebugCircleArc`·`DrawDebugSphere`·`DrawDebugCylinder`·`DrawDebugCone`·`DrawDebugCapsule`·`DrawDebugFrustum`·`DrawDebugCamera`·`DrawDebugSolidBox`·`DrawDebugMesh`·`DrawDebugSolidPlane`·`FlushPersistentDebugLines`.
   - 인자 순서·기본값은 UE와 같다(`persistent = false`, `lifeTime = -1`, `depthGroup = World`, `thickness = 0`). batcher 고르기·수명은 UE 규칙 그대로다.
   - `ROCKS_DEBUG_DRAWING`이 0이면 빈 inline이다(UE와 같다). World에 `LineBatchSubsystem`이 없으면 무동작이다.
-  - 문자열(`DrawDebugString`)·canvas·float history·spline은 뒤다(글꼴 FT3·canvas가 필요 — 주의). 전용 서버의 클라이언트 전달은 네트워크 단계다(지금은 그리기만 — 전용 서버 World에는 렌더 장면이 없어 결과가 같다).
+  - 문자열(`DrawDebugString`)은 [엔진 런타임 45장](../EngineRuntime/45-DebugText.ko.md)이다. canvas·float history·spline은 뒤다. 전용 서버의 클라이언트 전달은 네트워크 단계다(지금은 그리기만 — 전용 서버 World에는 렌더 장면이 없어 결과가 같다).
 - **packet 연결.** `RenderSceneSubsystem::BuildChanges`가 batcher 넷을 단순 요소 집합(수집: `ROCKS_DEBUG_DRAWING`이면 Debug, 아니면 Normal — UE proxy 규칙, 깊이 그룹: batcher 쪽, view: 모든 view)으로 arena에 복사해 packet `simpleElements`에 싣는다. 비었으면 싣지 않는다. 메시는 새 단순 요소 `RenderSimpleTriangle`(world 꼭짓점 셋·색)로 싣는다.
   - UE와 다른 점(주의만): UE 메시는 `DebugMeshMaterial` 메시 배치라 디버그 빌드에서도 장면에 그린다. Rocks는 같은 수집의 unlit 삼각형이다(디버그 빌드면 PC9b 합성 — 결과는 tone map을 받지 않는다).
   - 단순 요소 삼각형은 일반·합성 경로에서 기존 삼각형 목록(두꺼운 선·점)과 같은 그리기에 든다(정점 = clip 좌표, 근평면 자르기는 삼각형 단위 — 꼭짓점 중 하나라도 근평면 뒤면 그 삼각형을 다각형으로 잘라 붙인다).
@@ -201,6 +201,7 @@ RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`D
 **RS13d1 구현 기록(개정 340).**
 
 - **일시 batcher 비우기(바로잡음).** 렌더 장면이 packet에 복사한 직후 비운다(`LineBatchSubsystem::FlushTransient` — UE가 view를 그린 뒤 비우는 것과 같다). 그래서 World tick 밖(호스트가 tick 뒤)에 그린 선도 다음 packet에 한 번 실린다. 렌더 장면이 가져가지 않으면(연결 없음·준비 전) `OnTick`이 그린 프레임 + `LineBatcherTransientKeepFrames`(1)보다 앞 항목을 뺀다. 39.5d절의 "OnTick이 지난 프레임 항목을 뺀다"는 tick 뒤에 그린 선을 잃어 이렇게 바꿨다.
+- **공급자(2026-12-24, Navigation 9.3절 NV8a).** `DebugDrawSource`를 `LineBatchSubsystem`에 등록하면, 렌더 장면이 batcher를 읽기 직전에 첫 view의 카메라 위치로 부른다. 그린 항목은 별도 batcher에 담겨 그 packet에만 실린다. 카메라 거리로 거르는 표시가 쓴다. World가 멈춰 있어도 불린다.
 - **`ROCKS_DEBUG_DRAWING` 0.** `DrawDebug*`는 함수로 남고 batcher를 고르지 않아 아무것도 넣지 않는다(UE의 빈 inline과 달리 호출 비용은 남는다 — 주의).
 - **상한 Warning.** batcher마다 한 번이다(`Flush`가 표지를 풀지 않는다 — 일시 batcher는 프레임마다 비워 반복 경고가 된다).
 - **공용 수학.** UE `FVector::FindBestAxisVectors`를 Core `math::FindBestAxisVectors`(VectorUtility.h)로 더했다. UE `RotateAngleAxis`는 축-각 quaternion 회전(같은 회전, 반올림 차이)이다.

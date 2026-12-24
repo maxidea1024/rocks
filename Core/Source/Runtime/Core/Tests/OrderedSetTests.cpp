@@ -84,6 +84,21 @@ TEST(OrderedSet_AddKeepsInsertionOrder) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+TEST(OrderedSet_ElementsAreReadableByPosition) {
+    SystemAllocator allocator;
+    OrderedSet<int32> set(allocator);
+    for (int32 element = 0; element != 8; ++element) {
+        REQUIRE(set.Add(element));
+    }
+
+    CHECK(set.Erase(2));
+    CHECK(set.EntryLimit() == 8 && set.KeyAt(2) == nullptr && set.KeyAt(8) == nullptr);
+    for (usize position = 0; position != 8; ++position) {
+        CHECK((position == 2 || (set.KeyAt(position) != nullptr &&
+                                 *set.KeyAt(position) == static_cast<int32>(position))));
+    }
+}
+
 TEST(OrderedSet_EraseIfCompactAndClear) {
     SystemAllocator backing;
     test::NFailAllocator allocator(backing);

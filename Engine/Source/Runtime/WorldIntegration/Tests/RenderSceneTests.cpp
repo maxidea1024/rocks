@@ -165,6 +165,108 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     CHECK(rig.resources.Find(MaterialAsset)->releases == 1);
 }
 
+// LOD 없는 빈 메시(MeshAnimationAssets 5.5.2절 5)는 그릴 것이 없을 뿐 기다리는 것이 아니다: 적재 중
+// 수에 들지 않아 반사 capture를 막지 않고, 메시가 채워지면 그린다.
+TEST(WorldIntegration_RenderSceneEmptyMeshIsNotPending) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    rig.resources.meshEmpty = true;
+    ObjectHandle actor;
+    REQUIRE(!rig.AddMesh(actor).IsNull());
+    RenderSceneFrame frame;
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(rig.Frame(frame));
+        CHECK(frame.packets[0].changes.adds.IsEmpty() &&
+              frame.packets[0].changes.pendingLoads == 0);
+        rig.connection->Commit(true);
+        CHECK(rig.scene->PendingPrimitives() == 0 && rig.scene->LivePrimitives() == 0);
+    }
+
+    rig.resources.meshEmpty = false;
+    uint32 added = 0;
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(rig.Frame(frame));
+        added += static_cast<uint32>(frame.packets[0].changes.adds.Size());
+        rig.connection->Commit(true);
+    }
+
+    CHECK(added == 1 && rig.scene->LivePrimitives() == 1);
+}
+
+// 그리던 메시의 다음 LOD가 빈 메시면 앞 LOD를 붙들고 기다리지 않는다(옛 인스턴스를 뺀다). 채워지면
+// 새 LOD로 그린다.
+TEST(WorldIntegration_RenderSceneNextLodEmpty) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1);
+    const render::RenderInstanceId first = frame.packets[0].changes.adds[0].id;
+    rig.connection->Commit(true);
+
+    rig.resources.meshEmpty = true;
+    REQUIRE(IsTrue(
+        rig.world->With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
+            return value.SetForcedLodModel(2).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.removes.Size() == 1);
+    CHECK(frame.packets[0].changes.removes[0] == first && frame.packets[0].changes.adds.IsEmpty());
+    CHECK(rig.scene->LivePrimitives() == 0 && rig.scene->PendingPrimitives() == 0);
+    rig.connection->Commit(true);
+
+    rig.resources.meshEmpty = false;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.adds.Size() == 1 && rig.scene->LivePrimitives() == 1);
+    CHECK(rig.resources.lastMeshKey == (RenderMeshKey{MeshAsset, 1, RenderMeshKind::Static}));
+    rig.connection->Commit(true);
+}
+
+// 오래 기다린다는 기록은 준비되지 않은 메시만 한 번 남긴다(빈 메시는 기다리는 것이 아니다).
+TEST(WorldIntegration_RenderSceneLongWaitSkipsEmptyMesh) {
+    class WaitSink final : public RuntimeLogSink {
+    public:
+        Result<void> Write(const LogEvent& event) noexcept override {
+            waits += StringView(event.message)
+                             .Contains("primitive has waited", StringComparison::CaseSensitive)
+                         ? 1
+                         : 0;
+            return Result<void>::Success();
+        }
+
+        uint32 waits = 0;
+    };
+
+    for (const bool empty : {true, false}) {
+        WaitSink sink;
+        SystemAllocator allocator;
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        LogSystem logs(allocator, config);
+        REQUIRE(logs.Start() && logs.AddSink(sink));
+        LogInstallScope installed(logs);
+        SceneRig rig;
+        REQUIRE(rig.Begin());
+        rig.resources.meshEmpty = empty;
+        rig.resources.meshReady = empty;
+        ObjectHandle actor;
+        REQUIRE(!rig.AddMesh(actor).IsNull());
+        RenderSceneFrame frame;
+        for (uint32 index = 0; index < RenderSceneLongWaitFrames + 2; ++index) {
+            REQUIRE(rig.Frame(frame));
+            rig.connection->Commit(true);
+        }
+
+        (void)logs.Pump();
+        CHECK(sink.waits == (empty ? 0u : 1u));
+    }
+}
+
 // 정적 메시의 고정 LOD다(MeshEditor 13.3절 MXR17): 메시를 기다리는 동안 바꿔도, 그린 뒤 바꿔도 그
 // 번호의 메시를 요청하고 옛 인스턴스를 뺀다. LOD 수보다 큰 번호는 마지막 LOD다.
 TEST(WorldIntegration_RenderSceneStaticForcedLod) {

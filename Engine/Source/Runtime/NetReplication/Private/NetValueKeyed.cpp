@@ -179,6 +179,33 @@ bool NetValueOps::NextKey(const NetValueNode& key, Span<KeyCursor> cursors) cons
     return lowest != nullptr;
 }
 
+void NetValueOps::DiffKeyed(const NetValueNode& node, const OrderedCell& before,
+                            const OrderedCell& after, NetElementDiff& out) noexcept {
+    const NetValueNode& key = Child(node, 0);
+    KeyCursor cursors[] = {
+        KeyCursor::Over(Load<NetStateBlock*>(before.cell), node.entrySize),
+        KeyCursor::Over(Load<NetStateBlock*>(after.cell), node.entrySize),
+    };
+    const auto& [old, now] = cursors;
+    const auto visited = [](const OrderedCell& value, uint32 entry) noexcept {
+        return value.order.IsEmpty() ? entry : value.order[entry];
+    };
+    uint32 oldEntry = 0;
+    uint32 newEntry = 0;
+    while (NextKey(key, Span<KeyCursor>(cursors))) {
+        if (now.at == nullptr) {
+            PushReserved(out.removed, visited(before, oldEntry));
+        } else if (old.at == nullptr) {
+            PushReserved(out.added, visited(after, newEntry));
+        } else if (!IsSameEntry(node, old.at, now.at)) {
+            PushReserved(out.changed, visited(after, newEntry));
+        }
+
+        oldEntry += old.at != nullptr ? 1 : 0;
+        newEntry += now.at != nullptr ? 1 : 0;
+    }
+}
+
 Result<bool> NetValueOps::AdoptKeyed(const NetValueNode& node, uint8* cell, uint8* fresh) noexcept {
     if (IsSame(node, cell, fresh)) {
         Release(node, fresh);

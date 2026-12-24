@@ -569,4 +569,13 @@ AccessibleRole SegmentedControl::GetAccessibleRole() const noexcept {
     return multi_ ? AccessibleRole::Group : AccessibleRole::RadioGroup;
 }
 
+AccessibleState SegmentedControl::GetAccessibleState() const noexcept {
+    AccessibleState state;
+    if (!multi_) {
+        state.multiSelect = false;
+    }
+
+    return state;
+}
+
 } // namespace rocks::ui

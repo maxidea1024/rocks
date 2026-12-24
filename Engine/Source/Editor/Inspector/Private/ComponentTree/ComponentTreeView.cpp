@@ -58,6 +58,8 @@ Result<void> ComponentTreeView::Initialize(ComponentTreeHost* host) noexcept {
     }
 
     tree_ = tree.Value();
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+    tree_->SetRowPainting(ui::ListRowPainting::TextColor);
     tree_->SetSelectionMode(ui::ListSelectionMode::Multi);
     tree_->SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
         [this](ui::SelectionCause cause) noexcept { OnTreeSelectionChanged(cause); }));

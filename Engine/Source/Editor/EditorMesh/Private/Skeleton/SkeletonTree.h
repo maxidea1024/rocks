@@ -183,7 +183,6 @@ private:
     uint64 ChildKey(uint64 parent, uint32 index) const noexcept override;
     Result<SharedPtr<ui::Element>> CreateRow(Allocator& allocator) noexcept override;
     Result<void> BindRow(ui::Element& row, ui::TableItem item) noexcept override;
-    void SetRowSelected(ui::Element& row, ui::TableItem item, bool selected) noexcept override;
 
     Result<void> BuildHeader() noexcept;
     // 열의 폭이나 보이기가 바뀌었다. 보이는 행의 칸을 맞춘다.

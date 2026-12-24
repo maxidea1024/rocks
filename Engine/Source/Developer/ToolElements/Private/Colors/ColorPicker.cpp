@@ -961,6 +961,11 @@ void ColorPicker::ApplyNewTarget(bool force) noexcept {
 }
 
 void ColorPicker::UpdateColorPick() noexcept {
+    // 취소한 뒤 닫히면서 초점을 잃은 칸이 색을 확정해도 되돌린 값을 덮지 않는다.
+    if (cancelled_) {
+        return;
+    }
+
     // 반영 시작 때 느림 표지를 끄고, 반영이 0.1초를 넘으면 켠다(UE 639–648행).
     performanceLimited_ = false;
     Application* app = Application::Find(*this);
@@ -1033,6 +1038,7 @@ void ColorPicker::Cancel() noexcept {
     // 닫기 요청이 팝업을 닫으며 이 선택기를 놓아도 함수가 끝날 때까지 살려 둔다.
     const SharedPtr<Element> keep = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
     Discard();
+    cancelled_ = true;
     closedByDialog_ = true;
     requestClose_.ExecuteIfBound();
 }

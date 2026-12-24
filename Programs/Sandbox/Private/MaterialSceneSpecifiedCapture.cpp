@@ -32,7 +32,8 @@ constexpr double PlainTolerance = 5.0e-4;
 constexpr double KeptRelative = 1.0e-3;
 constexpr double ColorRelative = 0.01;
 constexpr double FaceRelative = 0.005;
-constexpr double MinimumReflection = 0.02;
+// 영향 구의 가장자리에서 옅어진 화소도 넘는 값이다.
+constexpr double MinimumReflection = 0.003;
 
 Vec3d PixelAt(const Array<uint8>& image, usize pixel) noexcept {
     const uint16* halves = reinterpret_cast<const uint16*>(image.Data()) + pixel * 4;

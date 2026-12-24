@@ -1,7 +1,6 @@
 #include "SkeletonTreeRow.h"
 
 #include "../EditorMeshLog.h"
-#include "../MeshListRowPaint.h"
 #include "SkeletonEditing.h"
 #include "SkeletonModel.h"
 #include "SkeletonNameHighlight.h"
@@ -17,7 +16,6 @@
 #include <Core/Text/StringBuilder.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
-#include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
@@ -140,14 +138,14 @@ bool IsSubdued(const SkeletonItem& item) noexcept {
     return false;
 }
 
-// 이름과 retargeting 방식의 글자 색이다.
+// 이름과 retargeting 방식의 글자 색이다. 보통 색은 목록이 행에 준 색을 따른다.
 ui::ColorRef TextColorOf(const SkeletonItem& item, SkeletonItemMatch match) noexcept {
     if (match == SkeletonItemMatch::Descendant) {
         return ui::ColorRef::FromTheme(ui::ThemeSlot::White25);
     }
 
     return IsSubdued(item) ? ui::ColorRef{ui::ColorSource::SubduedForeground}
-                           : ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground);
+                           : ui::ColorRef{ui::ColorSource::Foreground};
 }
 
 Result<void> PlaceCell(ui::Element& child, const ui::Geometry& row, float x, Vec2 size) noexcept {
@@ -450,13 +448,6 @@ void SkeletonTreeRow::SyncColumns() noexcept {
     InvalidateArrangement();
 }
 
-void SkeletonTreeRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        InvalidatePaint();
-    }
-}
-
 ui::ExpanderArrow* SkeletonTreeRow::Expander() const noexcept {
     return expander_.Get();
 }
@@ -548,13 +539,6 @@ Result<void> SkeletonTreeRow::ArrangeName(const ui::Geometry& geometry) noexcept
     return placed;
 }
 
-Result<void> SkeletonTreeRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    return PaintMeshListRow(
-        list, GetGeometry(),
-        {.selected = selected_, .hovered = hoverCount_ != 0, .alternate = item_.listIndex % 2 != 0},
-        layer);
-}
-
 Result<void> SkeletonTreeRow::OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept {
     return hint_.Paint(list, layer, GetGeometry());
 }
@@ -575,18 +559,6 @@ void SkeletonTreeRow::OnDragLeave(const ui::DragEvent& event) noexcept {
 bool SkeletonTreeRow::OnDrop(const ui::DragEvent& event) noexcept {
     hint_.Reset(*this);
     return tree_.DropOnRow(item_.key, event);
-}
-
-void SkeletonTreeRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void SkeletonTreeRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

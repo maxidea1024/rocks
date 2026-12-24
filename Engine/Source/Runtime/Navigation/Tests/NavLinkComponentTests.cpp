@@ -4,6 +4,7 @@
 // 떨어짐 길이 0, 관여 끄기, 대기와 Rebuild·EndPlay, 같은 프레임 등록 순서, 주인 Actor 무시, agent
 // 마다 한 번인 보고 Warning(tile 넘김·높은 시작점·다각형 없음)과 모르는 area Warning(이동·관계없는
 // 다시 짓기는 다시 알리지 않고 값 바뀜은 다시 알림).
+#include "../Private/NavDebugConfig.h"
 #include "NavTestGeometry.h"
 
 #include <Collision/BodySettings.generated.h>
@@ -164,6 +165,7 @@ struct LinkWorldFixture {
                      RegisterNavigationTypes(settings.registration).IsOk() &&
                      context.RegisterSettings<CollisionSettings>().IsOk() &&
                      context.RegisterSettings<NavigationSettings>().IsOk() &&
+                     navigation::RegisterNavDebugConfig(context).IsOk() &&
                      context
                          .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
                                        "<engine>", StringView(ProfileLayer))

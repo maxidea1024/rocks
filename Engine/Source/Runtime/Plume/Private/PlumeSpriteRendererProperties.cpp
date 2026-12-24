@@ -1,6 +1,9 @@
 #include <Plume/PlumeSpriteRendererProperties.h>
 
-#include <Plume/PlumeBindingNames.h>
+#include "PlumeRendererAttributeNames.h"
+
+#include <Plume/PlumeRendererBoundsInput.h>
+#include <Plume/PlumeRendererBoundsNames.h>
 
 namespace rocks {
 
@@ -34,53 +37,6 @@ constexpr StringView SpriteMaterialRandomRoot = "MaterialRandom";
 constexpr StringView SpriteAgeRoot = "Age";
 constexpr StringView SpriteNormalizedAgeRoot = "NormalizedAge";
 constexpr StringView SpriteVisibilityTagRoot = "VisibilityTag";
-constexpr StringView SpriteEmitterNamespace = "Emitter";
-constexpr StringView SpriteSeparator = ".";
-
-// 머티리얼 binding의 완전한 이름에서 "Emitter." 별칭을 이미터 고유 이름으로 푼다(UE
-// ResolvedNiagaraVariable).
-Result<void> SpriteMaterialName(StringView name, StringView emitterName, String& out) noexcept {
-    const usize head = SpriteEmitterNamespace.ByteCount() + SpriteSeparator.ByteCount();
-    const bool aliased = name.ByteCount() > head && name.StartsWith(SpriteEmitterNamespace) &&
-                         name.SliceBytes(SpriteEmitterNamespace.ByteCount(),
-                                         SpriteSeparator.ByteCount()) == SpriteSeparator;
-    if (!aliased) {
-        return out.TryAssign(name);
-    }
-
-    if (!out.TryAssign(emitterName) || !out.TryAppend(SpriteSeparator) ||
-        !out.TryAppend(name.SliceBytes(head, name.ByteCount() - head))) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    return Result<void>::Success();
-}
-
-// binding 하나를 풀어 묶였으면 out 끝에 더한다.
-Result<void> SpriteAddBound(const PlumeAttributeBinding& binding, PlumeRendererSourceMode mode,
-                            StringView emitterName, Array<String>& out) noexcept {
-    PlumeResolvedBinding resolved(out.GetAllocator());
-    if (auto made = PlumeResolveBinding(binding, mode, emitterName, resolved); !made) {
-        return made;
-    }
-
-    if (resolved.bound && !out.TryPushBack(Move(resolved.parameterName))) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    return Result<void>::Success();
-}
-
-// 원 binding의 이전 binding을 풀어 묶였으면 out 끝에 더한다.
-Result<void> SpriteAddPrevious(const PlumeAttributeBinding& source, PlumeRendererSourceMode mode,
-                               StringView emitterName, Array<String>& out) noexcept {
-    PlumeAttributeBinding previous(out.GetAllocator());
-    if (auto made = PlumeMakePreviousBinding(source, mode, emitterName, previous); !made) {
-        return made;
-    }
-
-    return SpriteAddBound(previous, mode, emitterName, out);
-}
 
 } // namespace
 
@@ -116,15 +72,18 @@ const PlumeSpriteRendererProperties* PlumeSpriteRendererProperties::AsSprite() c
     return this;
 }
 
-bool PlumeSpriteRendererProperties::MakeBoundsCalculator(
-    PlumeBoundsCalculator& out) const noexcept {
+Result<bool> PlumeSpriteRendererProperties::MakeBoundsCalculator(
+    const PlumeRendererBoundsInput& input, PlumeBoundsCalculator& out,
+    PlumeRendererBoundsNames& names) const noexcept {
+    (void)input;
+    (void)names;
     if (sourceMode == PlumeRendererSourceMode::Emitter) {
-        return false;
+        return Result<bool>::Success(false);
     }
 
     out = PlumeBoundsCalculator();
     out.kind = PlumeBoundsCalculatorKind::Sprite;
-    return true;
+    return Result<bool>::Success(true);
 }
 
 const PlumeAttributeBinding*
@@ -163,36 +122,22 @@ PlumeSpriteRendererProperties::CollectBoundAttributes(const PlumeRendererBinding
                                                &normalizedAgeBinding,
                                                &rendererVisibilityTagBinding};
     for (const PlumeAttributeBinding* binding : bindings) {
-        if (auto added = SpriteAddBound(*binding, sourceMode, emitter, out); !added) {
+        if (auto added = PlumeAddBoundAttribute(*binding, sourceMode, emitter, out); !added) {
             return added;
         }
     }
 
     if (NeedsPreciseMotionVectors(context)) {
         for (usize index = 0; index < PreviousBindingCount; ++index) {
-            if (auto added = SpriteAddPrevious(*PreviousSource(index), sourceMode, emitter, out);
+            if (auto added =
+                    PlumeAddPreviousAttribute(*PreviousSource(index), sourceMode, emitter, out);
                 !added) {
                 return added;
             }
         }
     }
 
-    for (const PlumeMaterialAttributeBinding& binding : materialParameters.attributeBindings) {
-        if (binding.variableName.IsEmpty()) {
-            continue;
-        }
-
-        String name(out.GetAllocator());
-        if (auto made = SpriteMaterialName(binding.variableName.View(), emitter, name); !made) {
-            return made;
-        }
-
-        if (!out.TryPushBack(Move(name))) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
-    return Result<void>::Success();
+    return PlumeAddMaterialAttributeNames(materialParameters, emitter, out);
 }
 
 Result<void>
@@ -203,8 +148,8 @@ PlumeSpriteRendererProperties::CollectPreviousAttributes(const PlumeRendererBind
     }
 
     for (usize index = 0; index < PreviousBindingCount; ++index) {
-        if (auto added = SpriteAddPrevious(*PreviousSource(index), sourceMode,
-                                           context.sourceEmitterName, out);
+        if (auto added = PlumeAddPreviousAttribute(*PreviousSource(index), sourceMode,
+                                                   context.sourceEmitterName, out);
             !added) {
             return added;
         }

@@ -33,9 +33,6 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     Allocator& allocator_;
@@ -43,7 +40,6 @@ private:
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::TextLabel> label_;
     ui::TableItem item_{};
-    uint32 hoverCount_ = 0;
     bool initialized_ = false;
 };
 

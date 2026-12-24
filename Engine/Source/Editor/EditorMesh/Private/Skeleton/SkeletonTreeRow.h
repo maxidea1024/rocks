@@ -32,7 +32,7 @@ class SkeletonTree;
 // 꼬리글(본 번호나 메시 소켓 표시). 소켓과 가상 본의 이름은 칸 안에서 고친다(17.7절 8, 17.9절).
 // 가상 본의 접두사("VB")는 고칠 수 없는 글자로 칸 앞에 보인다. "Translation Retargeting" 열이
 // 보이면 스켈레톤에 있는 본에 방식을 고르는 칸이 있다(17.9절 MX9e2). 트리가 행을 다시
-// 쓰므로 Bind가 값을 바꾼다. 소유 스레드 전용이다.
+// 쓰므로 Bind가 값을 바꾼다. 바탕과 글자색은 목록이 맡는다. 소유 스레드 전용이다.
 class SkeletonTreeRow final : public ui::Element {
     ROCKS_UI_ELEMENT(SkeletonTreeRow, ui::Element)
 
@@ -45,7 +45,6 @@ public:
     // 항목 item을 보인다. 같은 항목의 이름을 고치는 중이면 이름 칸은 그대로 둔다. 오류: Initialize
     // 전이거나 모델에 없는 키 NotReady, 글자의 오류(Warning을 남긴다).
     Result<void> Bind(ui::TableItem item) noexcept;
-    void SetSelected(bool selected) noexcept;
     // 트리의 열이 바뀌었다. 칸의 보이기와 자리를 맞춘다.
     void SyncColumns() noexcept;
     // 고치던 이름을 확정하지 않고 닫는다.
@@ -69,14 +68,11 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
     Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
     void ApplyStyles(const ui::UiHostServices& host) noexcept override;
     ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
     void OnDragLeave(const ui::DragEvent& event) noexcept override;
     bool OnDrop(const ui::DragEvent& event) noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     Result<SharedPtr<ui::InlineEditableText>> MakeEditor() noexcept;
@@ -104,8 +100,6 @@ private:
     String shownName_;
     SkeletonItemRef ref_{};
     ui::TableItem item_{};
-    uint32 hoverCount_ = 0;
-    bool selected_ = false;
     // 보이는 항목에 retargeting 방식이 있다.
     bool hasRetargeting_ = false;
 };

@@ -94,23 +94,7 @@ Vec3d AiSenseSight::TargetLocation(ObjectHandle actor) const noexcept {
 }
 
 bool AiSenseSight::IsOwnedBy(ObjectHandle actor, ObjectHandle owner) const noexcept {
-    // UE AActor::IsOwnedBy: 자기부터 Owner 사슬을 올라간다.
-    World& world = GetWorld();
-    ObjectHandle current = actor;
-    while (!current.IsNull()) {
-        if (current == owner) {
-            return true;
-        }
-
-        auto next = world.With<Actor>(current, [](Actor& value) noexcept { return value.Owner(); });
-        if (!next || next.Value() == current) {
-            return false;
-        }
-
-        current = next.Value();
-    }
-
-    return false;
+    return GetWorld().IsActorOwnedBy(actor, owner);
 }
 
 ObjectHandle AiSenseSight::FindSightTarget(ObjectHandle actor) const noexcept {

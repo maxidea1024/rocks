@@ -1,7 +1,6 @@
 #include "SocketListRow.h"
 
 #include "../EditorMeshLog.h"
-#include "../MeshListRowPaint.h"
 #include "MeshSocketEditing.h"
 #include "SocketList.h"
 
@@ -169,10 +168,7 @@ void SocketListRow::CancelEditing() noexcept {
 }
 
 void SocketListRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        InvalidatePaint();
-    }
+    selected_ = selected;
 }
 
 ui::InlineEditableText* SocketListRow::Editor() const noexcept {
@@ -209,25 +205,6 @@ Result<void> SocketListRow::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     return placed;
-}
-
-Result<void> SocketListRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    return PaintMeshListRow(
-        list, GetGeometry(),
-        {.selected = selected_, .hovered = hoverCount_ != 0, .alternate = item_.listIndex % 2 != 0},
-        layer);
-}
-
-void SocketListRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void SocketListRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

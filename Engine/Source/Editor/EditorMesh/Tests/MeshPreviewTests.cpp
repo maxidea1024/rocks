@@ -392,6 +392,38 @@ TEST(MeshPreview_SkeletalAutoReturnsToFirstLod) {
     CHECK(shows(1, 1));
 }
 
+// 크기가 없는 빈 메시에 화면을 맞춘 뒤 메시에 크기가 생기면 한 번만 다시 맞춘다.
+TEST(MeshPreview_FramesAgainWhenEmptyMeshFills) {
+    constexpr double FilledRadius = 100.0;
+    Scene scene;
+    REQUIRE(scene.ready);
+    PreviewWorlds worlds;
+    REQUIRE(worlds.registered);
+    PreviewConfig settings(worlds);
+    REQUIRE(settings.ready);
+    PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
+    REQUIRE(bench.window && bench.window->Preview()->HasScene());
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 0));
+    MenuBench shown(scene.allocator, SharedPtr<ui::Element>(bench.window->Docks()));
+    EditorPreviewViewport& viewport = *bench.Viewport();
+    const auto draw = [&]() noexcept {
+        worlds.Frame();
+        render::ViewDesc view;
+        (void)viewport.FillSceneView(view, render::ViewId{});
+        return !viewport.IsFramePending();
+    };
+    CHECK(viewport.IsFramePending());
+    CHECK(draw() && draw());
+    CHECK(viewport.Hint() != editor::EditorPreviewHint::Problem);
+
+    REQUIRE(GiveSkinnedLods(*worlds.last, worlds.allocator, 1, 0, FilledRadius));
+    worlds.Frame();
+    CHECK(viewport.IsFramePending());
+    CHECK(draw());
+    worlds.Frame();
+    CHECK(!viewport.IsFramePending());
+}
+
 // 칠하는 동안 고른 천에 묶인 섹션이 그리는 LOD에서 빠지고, 끄거나 다른 천을 고르면 돌아온다.
 TEST(MeshPreview_HidesPaintedClothSections) {
     Scene scene;

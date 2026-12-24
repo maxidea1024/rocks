@@ -312,6 +312,13 @@ void MeshPreview::UpdateFrame(double) noexcept {
     }
 
     updateFailureReported_ = !updated;
+    if (framedEmpty_) {
+        const Result<Target> read = ReadTarget();
+        if (read && read.Value().loaded && read.Value().bounds.sphereRadius > 0.0) {
+            framedEmpty_ = false;
+            viewport_->RequestFrame();
+        }
+    }
 }
 
 void MeshPreview::SetHiddenSections(HiddenSections&& hidden) noexcept {
@@ -685,6 +692,7 @@ Optional<Box<double>> MeshPreview::TargetBounds() noexcept {
     }
 
     const ComponentBounds& bounds = read.Value().bounds;
+    framedEmpty_ = !(bounds.sphereRadius > 0.0);
     return Optional<Box<double>>(
         Box<double>{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent});
 }

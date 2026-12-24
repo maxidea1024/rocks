@@ -112,6 +112,9 @@ public:
     void DrawLines(Span<const BatchedLine> lines) noexcept;
     void DrawPoint(const Vec3d& position, Color color, float size, DebugDepthGroup depthGroup,
                    float lifeTime = 0.0f, uint32 batchId = LineBatcherNoBatchId) noexcept;
+    // 삼각형 하나다(양면). 수가 많고 색이 섞인 면을 index 없이 넣을 때 쓴다.
+    void DrawTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c, Color color,
+                      DebugDepthGroup depthGroup, float lifeTime, uint32 batchId) noexcept;
     // 삼각형 목록 메시다(indices는 셋씩, vertices 범위 밖 index·셋으로 나누어지지 않는 수는 Error
     // 뒤 넣지 않는다 — UE는 검사하지 않는다).
     void DrawMesh(Span<const Vec3d> vertices, Span<const int32> indices, Color color,

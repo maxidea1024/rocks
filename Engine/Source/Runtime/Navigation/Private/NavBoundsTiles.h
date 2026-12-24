@@ -51,7 +51,6 @@ inline bool InBoundsTiles(Span<const Box<double>> bounds, const Vec3d& origin, d
     return false;
 }
 
-// tile 좌표 순서((y, x) 오름차순 — 레벨 데이터 tile 순서와 정렬·중복 제거에 쓴다)다.
 // tile 좌표 열쇠다(x 위 32 bit, y 아래 32 bit — layer는 늘 0).
 inline uint64 TileKeyOf(NavTileCoord coord) noexcept {
     return (uint64{static_cast<uint32>(coord.x)} << 32) | uint64{static_cast<uint32>(coord.y)};
@@ -60,6 +59,22 @@ inline uint64 TileKeyOf(NavTileCoord coord) noexcept {
 inline NavTileCoord TileOfKey(uint64 key) noexcept {
     return NavTileCoord{static_cast<int32>(static_cast<uint32>(key >> 32)),
                         static_cast<int32>(static_cast<uint32>(key))};
+}
+
+// 좌표 칸의 월드 수평 범위다(z는 0).
+inline Box<double> TileAreaOf(NavTileCoord coord, const Vec3d& origin, double tileWidth) noexcept {
+    const double maxX = origin.x - static_cast<double>(coord.x) * tileWidth;
+    const double maxY = origin.y - static_cast<double>(coord.y) * tileWidth;
+    return Box<double>(Vec3d(maxX - tileWidth, maxY - tileWidth, 0.0), Vec3d(maxX, maxY, 0.0));
+}
+
+// point에서 좌표 칸까지 수평 거리의 제곱이다. 칸 안이면 0이다.
+inline double TileDistanceSquared(NavTileCoord coord, const Vec3d& origin, double tileWidth,
+                                  const Vec3d& point) noexcept {
+    const Box<double> area = TileAreaOf(coord, origin, tileWidth);
+    const double dx = math::Max(math::Max(area.min.x - point.x, point.x - area.max.x), 0.0);
+    const double dy = math::Max(math::Max(area.min.y - point.y, point.y - area.max.y), 0.0);
+    return dx * dx + dy * dy;
 }
 
 inline bool TileCoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {

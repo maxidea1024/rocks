@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Object/ContainerValueOps.h>
 #include <Object/EditObjects.h>
+#include <Object/ValueCopy.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 원소 단위로 복제하는 컨테이너의 시험이다(Docs/Design/GameNetworking 6.12·6.16절): 연산의 결과,
@@ -195,6 +196,211 @@ TEST(NetArray_FailedChangesKeepTheContent) {
     }
 
     CHECK(system.Stats().liveAllocations == 0);
+}
+
+// 이전 값의 사본에서 원소를 ID로 찾으므로 사본의 ID가 원본과 같아야 한다.
+template <class List>
+void CheckCopyKeepsIds() noexcept {
+    SystemAllocator system;
+    {
+        rocks::test::NFailAllocator failing(system);
+        const RuntimeValueOps& ops = rocks::detail::ValueOpsOf<List>();
+        REQUIRE(ops.copy != nullptr);
+        List source(system);
+        for (int32 value : {10, 20, 30, 40}) {
+            REQUIRE(source.TryPushBack(value));
+        }
+
+        REQUIRE(source.TryRemoveAt(1));
+        // 경로 쓰기처럼 기반으로 늘린 뒤의 원소는 ID를 아직 적지 않았다.
+        REQUIRE(static_cast<Array<int32>&>(source).TryPushBack(50));
+        const auto same = [&](const List& copy) noexcept {
+            bool equal = copy.Size() == source.Size();
+            for (usize index = 0; equal && index < source.Size(); ++index) {
+                equal = copy[index] == source[index] && copy.IdAt(index) == source.IdAt(index);
+            }
+
+            return equal;
+        };
+
+        List copy(failing);
+        REQUIRE(copy.TryPushBack(7));
+        uint32 failures = 0;
+        for (uint32 attempt = 1; attempt < 16; ++attempt) {
+            failing.FailOnAttempt(attempt);
+            const auto copied = ops.copy(&copy, &source, failing);
+            failing.DisableFailure();
+            if (copied) {
+                break;
+            }
+
+            ++failures;
+            CHECK(copied.Error() == ErrorCode::OutOfMemory);
+            CHECK(copy.Size() == 1 && copy[0] == 7 && copy.IdAt(0) == 1);
+        }
+
+        CHECK(failures == 2 && same(copy));
+        // 다음에 더하는 원소의 ID도 같다. 사본을 고쳐도 원본은 그대로다.
+        REQUIRE(copy.TryPushBack(60));
+        CHECK(source.Size() == 4);
+        REQUIRE(source.TryPushBack(60));
+        CHECK(same(copy));
+
+        // 자기 자신과 빈 것도 복사한다.
+        REQUIRE(ops.copy(&source, &source, system));
+        CHECK(same(copy));
+        const List empty(system);
+        REQUIRE(ops.copy(&copy, &empty, failing));
+        CHECK(copy.IsEmpty());
+    }
+
+    CHECK(system.Stats().liveAllocations == 0);
+}
+
+TEST(NetContainers_CopyKeepsElementIds) {
+    CheckCopyKeepsIds<NetArray<int32>>();
+    CheckCopyKeepsIds<NetList<int32>>();
+}
+
+// 형식을 모르는 쪽도 사본을 만들 수 있다. 원소 ID가 없는 컨테이너는 이 표를 두지 않는다.
+TEST(NetContainers_OpsCopyTheWholeContainer) {
+    SystemAllocator allocator;
+    const auto copies = [&](auto& source, auto&& check) noexcept {
+        using Container = RemoveReferenceT<decltype(source)>;
+        const RuntimeContainerOps& container = *detail::ContainerOpsOf<Container>();
+        REQUIRE(container.values != nullptr);
+        const RuntimeValueOps& values = container.values();
+        REQUIRE((values.copy != nullptr && values.size == sizeof(Container)));
+        alignas(Container) uint8 storage[sizeof(Container)];
+        REQUIRE(detail::ConstructValue(values, storage, allocator));
+        CHECK(values.copy(storage, &source, allocator));
+        check(*reinterpret_cast<const Container*>(storage));
+        values.destroy(storage);
+    };
+    NetList<int32> list(allocator);
+    REQUIRE((list.TryPushBack(4) && list.TryPushBack(5)));
+    REQUIRE(list.TryRemoveAt(0));
+    copies(list, [&](const NetList<int32>& copy) noexcept {
+        CHECK((copy.Size() == 1 && copy[0] == 5 && copy.IdAt(0) == list.IdAt(0)));
+    });
+    NetMap<int32, String> map(allocator);
+    String text(allocator);
+    REQUIRE(text.TryAssign("seven"));
+    REQUIRE(map.InsertOrAssign(7, Move(text)));
+    copies(map, [&](const NetMap<int32, String>& copy) noexcept {
+        const String* found = copy.Find(7);
+        CHECK((copy.Count() == 1 && found != nullptr && found->View() == StringView("seven")));
+    });
+    CHECK(detail::ContainerOpsOf<Array<int32>>()->values == nullptr);
+}
+
+// 복제 중인 필드에 복사해 넣으면 표시한다.
+TEST(NetContainers_CopyingIntoAFieldMarks) {
+    SystemAllocator allocator;
+    Watched scene(allocator);
+    NetList<int32> source(allocator);
+    REQUIRE(source.TryPushBack(4));
+    ReplicatedInventory& inventory = scene.Inventory();
+    REQUIRE(rocks::detail::ValueOpsOf<NetList<int32>>().copy(&inventory.order, &source, allocator));
+    CHECK(inventory.order.Size() == 1 && inventory.order[0] == 4 && scene.Took("order"));
+}
+
+TEST(NetContainers_CopyingTablesIntoAFieldMarks) {
+    SystemAllocator allocator;
+    Watched scene(allocator);
+    NetSet<int32> tags(allocator);
+    REQUIRE(tags.Add(4));
+    NetMap<int32, String> labels(allocator);
+    String text(allocator);
+    REQUIRE(text.TryAssign("four"));
+    REQUIRE(labels.InsertOrAssign(4, Move(text)));
+    ReplicatedInventory& inventory = scene.Inventory();
+    REQUIRE(rocks::detail::ValueOpsOf<NetSet<int32>>().copy(&inventory.tags, &tags, allocator));
+    CHECK((inventory.tags.Count() == 1 && inventory.tags.Contains(4) && scene.Took("tags")));
+    using Labels = NetMap<int32, String>;
+    REQUIRE(rocks::detail::ValueOpsOf<Labels>().copy(&inventory.labels, &labels, allocator));
+    CHECK((inventory.labels.Count() == 1 && scene.Took("labels")));
+    CHECK((tags.Count() == 1 && labels.Count() == 1));
+}
+
+// 복사하다 멈추면 받는 쪽은 그대로이고 표시도 없다.
+TEST(NetContainers_FailedCopiesLeaveTheFieldAlone) {
+    SystemAllocator system;
+    {
+        rocks::test::NFailAllocator failing(system);
+        Watched scene(system);
+        ReplicatedInventory& inventory = scene.Inventory();
+        REQUIRE(inventory.tags.Add(1));
+        CHECK(scene.Took("tags"));
+        REQUIRE(inventory.labels.InsertOrAssign(1, String(system)));
+        CHECK(scene.Took("labels"));
+        NetSet<int32> tags(system);
+        NetMap<int32, String> labels(system);
+        for (int32 key = 10; key < 16; ++key) {
+            String text(system);
+            REQUIRE(text.TryAssign("long enough to need its own allocation"));
+            REQUIRE((tags.Add(key) && labels.InsertOrAssign(key, Move(text))));
+        }
+
+        const auto exhaust = [&](auto& field, const auto& source, StringView name) noexcept {
+            using Container = RemoveReferenceT<decltype(field)>;
+            const RuntimeValueOps& ops = rocks::detail::ValueOpsOf<Container>();
+            uint32 failures = 0;
+            for (uint32 attempt = 1; attempt < 64; ++attempt) {
+                failing.FailOnAttempt(attempt);
+                const auto copied = ops.copy(&field, &source, failing);
+                failing.DisableFailure();
+                if (copied) {
+                    break;
+                }
+
+                ++failures;
+                CHECK(copied.Error() == ErrorCode::OutOfMemory);
+                CHECK((field.Count() == 1 && scene.TookNothing()));
+            }
+
+            CHECK((failures > 0 && field.Count() == source.Count() && scene.Took(name)));
+        };
+        exhaust(inventory.tags, tags, "tags");
+        exhaust(inventory.labels, labels, "labels");
+        // 원소의 메모리도 failing의 것이므로 먼저 비운다.
+        inventory.tags = NetSet<int32>(system);
+        inventory.labels = NetMap<int32, String>(system);
+    }
+
+    CHECK(system.Stats().liveAllocations == 0);
+}
+
+// 기반 Array가 줄어 ID가 원소보다 많아도 사본의 원소와 ID가 같다.
+TEST(NetContainers_CopiesOfShrunkenArraysMatch) {
+    SystemAllocator allocator;
+    NetList<int32> source(allocator);
+    for (const int32 value : {1, 2, 3}) {
+        REQUIRE(source.TryPushBack(value));
+    }
+
+    REQUIRE(static_cast<Array<int32>&>(source).TryPopBack());
+    NetList<int32> copy(allocator);
+    REQUIRE(rocks::detail::ValueOpsOf<NetList<int32>>().copy(&copy, &source, allocator));
+    REQUIRE(copy.Size() == 2);
+    CHECK((copy[1] == 2 && copy.IdAt(0) == source.IdAt(0) && copy.IdAt(1) == source.IdAt(1)));
+    REQUIRE((copy.TryPushBack(9) && source.TryPushBack(9)));
+    CHECK(copy.IdAt(2) == source.IdAt(2));
+}
+
+TEST(NetContainers_KeyedElementsAreReadableByPosition) {
+    SystemAllocator allocator;
+    NetMap<int32, int32> map(allocator);
+    NetSet<int32> set(allocator);
+    for (int32 key : {5, 6, 7, 8}) {
+        REQUIRE(map.Insert(key, key * 2));
+        REQUIRE(set.Add(key));
+    }
+
+    CHECK(map.Erase(6) && set.Erase(6));
+    REQUIRE(map.KeyAt(2) != nullptr && map.ValueAt(2) != nullptr && set.KeyAt(2) != nullptr);
+    CHECK(*map.KeyAt(2) == 7 && *map.ValueAt(2) == 14 && *set.KeyAt(2) == 7);
+    CHECK(map.KeyAt(1) == nullptr && map.ValueAt(1) == nullptr && set.KeyAt(1) == nullptr);
 }
 
 TEST(NetContainers_FailedChangesDoNotMark) {

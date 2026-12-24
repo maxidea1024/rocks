@@ -84,7 +84,12 @@ GameplayStats GameplayWorldSubsystem::Stats(World& world) const noexcept {
     return stats;
 }
 
+bool GameplayWorldSubsystem::HasAuthority() const noexcept {
+    return world_ == nullptr || world_->HasAuthority();
+}
+
 Result<void> GameplayWorldSubsystem::Initialize(World& world) noexcept {
+    world_ = &world;
     // World BeginPlay의 시작을 맡는다(19.5절). Initialize는 BeginPlay 전이다. 카메라 갱신 자리도
     // 맡는다(20.6절 — pause 중에는 World가 이 단계를 돌리지 않는다).
     if (auto dispatched = world.SetBeginPlayDispatcher(this); !dispatched) {
@@ -96,6 +101,7 @@ Result<void> GameplayWorldSubsystem::Initialize(World& world) noexcept {
 
 void GameplayWorldSubsystem::Deinitialize(World& world) noexcept {
     world.ClearEngineStage(EngineStage::CameraUpdate);
+    world_ = nullptr;
 }
 
 Result<void> GameplayWorldSubsystem::UpdateCameras(World& world, const TickContext& context,

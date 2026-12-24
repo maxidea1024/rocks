@@ -1,4 +1,4 @@
-#include "DottedLine.h"
+#include <UiFramework/Text/DottedLine.h>
 
 #include <Core/Math/MathUtility.h>
 

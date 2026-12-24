@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <NetBase/NetStatBlock.h>
+#include <NetReplication/NetComparedValue.h>
 #include <NetReplication/NetReferenceCodec.h>
 #include <NetReplication/NetValueNode.h>
 
@@ -285,6 +286,33 @@ public:
                                                   Span<const uint8> state,
                                                   const NetValueContext& context) const noexcept;
 
+    // 객체의 지금 값을 견주려고 양자화한다. value는 원본 필드의 주소다. 이력을 만들지 않고 잘림과
+    // 거절을 세지도 알리지도 않는다. 참조가 있는 schema면 context.references는 아무것도 거절하지
+    // 않는 것이어야 하고, targets는 null이어야 한다. 오류: 상한을 넘은 문자열·컨테이너 등
+    // Quantize가 거절하는 값의 오류, OutOfMemory.
+    //
+    // 사용 예:
+    //   auto before = schema.QuantizeForCompare(field, type.Value(object, field), context);
+    //   ... // 받은 값을 쓴다
+    //   auto after = schema.QuantizeForCompare(field, type.Value(object, field), context);
+    //   const bool changed = !before || !after || !schema.IsSame(before.Value(), after.Value());
+    ROCKS_NETREPLICATION_API Result<NetComparedValue>
+    QuantizeForCompare(usize field, const void* value,
+                       const NetValueContext& context) const noexcept;
+
+    // 이 schema의 같은 필드에서 만든 두 값이 같은지다. 잘린 값은 무엇과도 같지 않다.
+    ROCKS_NETREPLICATION_API bool IsSame(const NetComparedValue& left,
+                                         const NetComparedValue& right) const noexcept;
+
+    // 원소 단위 컨테이너에서 더하고 바꾸고 뺀 원소의 자리를 찾는다. previous는 before를 만든 값의
+    // 사본(ValueCopy)이고, current는 after를 만든 값 그 자체다. 그사이 바뀌었으면 안 된다. before나
+    // after가 비었거나 잘렸으면 앞의 원소를 모두 뺀 것, 지금 원소를 모두 더한 것으로 준다. 오류:
+    // OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<void>
+    DiffElements(usize field, const NetComparedValue& before, const void* previous,
+                 const NetComparedValue& after, const void* current, NetElementDiff& out,
+                 const NetValueContext& context) const noexcept;
+
     // 표시 없이 바뀐 것을 하나 세고 그 전까지의 수를 돌려준다.
     uint64 CountMissed(usize field) const noexcept;
 
@@ -294,6 +322,7 @@ public:
 
 private:
     friend class NetSchemaBuilder;
+    friend class NetComparedValue;
 
     // 필드 하나의 계수 칸 수다: 잘린 횟수, 거절한 횟수, 표시를 놓친 횟수.
     static constexpr usize CounterCount = 3;

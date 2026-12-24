@@ -64,6 +64,15 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
     return Result<Span<const T>>::Success(Span<const T>(copied.Value().Data(), source.Size()));
 }
 
+// 쥔 메시가 LOD 없는 빈 메시인지다(MeshAnimationAssets 5.5.2절 5). 그릴 것이 없으니 기다리는 것도
+// 아니다.
+bool HoldsEmptyMesh(const RenderSceneConnection* connection, bool meshUsed,
+                    const RenderMeshKey& mesh) noexcept {
+    MeshRenderInfo info;
+    return connection != nullptr && meshUsed && connection->FindMesh(mesh, info) &&
+           info.state == MeshRenderState::Empty;
+}
+
 bool SameSections(Span<const uint32> left, Span<const uint32> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -691,11 +700,11 @@ void RenderSceneSubsystem::UpdatePrimitiveLod(Primitive& primitive) noexcept {
     }
 
     // 그리던 메시는 새 LOD의 메시·머티리얼이 모두 준비될 때까지 남긴다. 메시가 실패하면 앞 LOD로
-    // 가리지 않는다(캐시가 까닭을 남겼다).
+    // 가리지 않는다(캐시가 까닭을 남겼다). 빈 메시도 기다릴 것이 없다.
     if (primitive.state == PrimitiveState::Live && !PrepareUses(primitive, primitive.next)) {
         MeshRenderInfo info;
         if (!primitive.next.meshUsed || !connection_->FindMesh(primitive.next.mesh, info) ||
-            info.state != MeshRenderState::Failed) {
+            (info.state != MeshRenderState::Failed && info.state != MeshRenderState::Empty)) {
             return;
         }
     }
@@ -810,7 +819,8 @@ bool RenderSceneSubsystem::PrepareUses(const Primitive& primitive, PrimitiveUses
 void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     ++primitive.waitFrames;
     if (!PrepareUses(primitive, primitive)) {
-        if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported) {
+        if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported &&
+            !HoldsEmptyMesh(connection_, primitive.meshUsed, primitive.mesh)) {
             primitive.waitReported = true;
             Log::Info(LogRenderScene,
                       "A mesh primitive has waited {Frames} frames for its mesh or "
@@ -2591,9 +2601,12 @@ void RenderSceneSubsystem::ClearLights() noexcept {
 uint32 RenderSceneSubsystem::PendingPrimitives() const noexcept {
     uint32 count = 0;
     for (const Primitive& primitive : primitives_) {
-        // 앞 LOD를 그리며 새 LOD를 기다리는 것도 센다(반사 capture가 옛 모습을 담지 않게).
+        // 앞 LOD를 그리며 새 LOD를 기다리는 것도 센다(반사 capture가 옛 모습을 담지 않게). 빈
+        // 메시는 더 올 것이 없어 세지 않는다.
         const bool waiting = primitive.state == PrimitiveState::Pending || primitive.next.meshUsed;
-        count += waiting ? 1u : 0u;
+        const bool counted =
+            waiting && !HoldsEmptyMesh(connection_, primitive.meshUsed, primitive.mesh);
+        count += counted ? 1u : 0u;
     }
 
     return count;

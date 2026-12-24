@@ -47,4 +47,15 @@ ROCKS_PLUME_API Result<void> PlumeMakePreviousBinding(const PlumeAttributeBindin
                                                       StringView emitterName,
                                                       PlumeAttributeBinding& out) noexcept;
 
+// 완전한 이름 name의 "Emitter." 별칭을 이미터 고유 이름으로 풀어 out에 쓴다(첫 마디 비교는 대소문자
+// 무시 — UE IsInNameSpace). 별칭이 아니면 name 그대로다. 머티리얼 attribute binding(10.12.4절)과
+// PlumeParameterBinding(10.14.4절 PUD217)이 저장한 화면 이름을 쓸 때 푼다.
+//
+// 사용 예:
+//   PlumeResolveEmitterAlias("Emitter.Heat", "Fire", out); // out == "Fire.Heat"
+//
+// 오류: OutOfMemory(out은 정해지지 않은 상태).
+ROCKS_PLUME_API Result<void> PlumeResolveEmitterAlias(StringView name, StringView emitterName,
+                                                      String& out) noexcept;
+
 } // namespace rocks

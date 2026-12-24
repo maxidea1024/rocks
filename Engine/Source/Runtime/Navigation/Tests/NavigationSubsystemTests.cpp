@@ -2,6 +2,7 @@
 // 경계 volume 없음, 형상 바뀜의 다음 Tick 재빌드, agent 둘의 다른 navmesh, agent 고르기 규칙(UE
 // GetNavDataForProps), 설정 검사, 설정 area 표와 이름 pool(4.8절 NV3c), worker tile job과 대기
 // 정렬(4.10절 NV4b).
+#include "../Private/NavDebugConfig.h"
 #include "NavTestGeometry.h"
 #include "NavTileJobGate.h"
 
@@ -184,7 +185,8 @@ struct SubsystemFixture {
             rocks::config::ConfigContext& context = settings.Context();
             registered = registered && RegisterWorldTypes(settings.registration).IsOk() &&
                          RegisterNavigationTypes(settings.registration).IsOk() &&
-                         context.RegisterSettings<NavigationSettings>().IsOk();
+                         context.RegisterSettings<NavigationSettings>().IsOk() &&
+                         navigation::RegisterNavDebugConfig(context).IsOk();
             layered = registered && context
                                         .AddLayerText(rocks::config::ConfigLayer::Engine,
                                                       "Engine.json5", "Engine", "<engine>", layer)
