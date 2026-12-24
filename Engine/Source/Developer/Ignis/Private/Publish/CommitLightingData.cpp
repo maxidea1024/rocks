@@ -328,6 +328,8 @@ private:
             return Result<void>::Failure(value.Error());
         }
 
+        // 비운 자료가 최신으로 보이면 다시 굽지 않는다.
+        value.Value()->bakeFingerprint = 0;
         value.Value()->instances.Clear();
         value.Value()->lights.Clear();
         value.Value()->volumes.Clear();

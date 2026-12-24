@@ -21,13 +21,17 @@ Result<void> VisitLightingData(EditorPackageSet& packages, AssetId id, Fn&& fn) 
 
     auto object = packages.Registry().FindChild(packages.Access(), package.Value(), "");
     if (!object) {
-        return Result<void>::Success();
+        return object.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Result<void>::Success();
     }
 
     auto borrowed =
         packages.Registry().Resolve<LevelLightingData>(packages.Access(), object.Value());
     if (!borrowed) {
-        return Result<void>::Success();
+        return borrowed.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Result<void>::Success();
     }
 
     auto data = borrowed.Value().Get();

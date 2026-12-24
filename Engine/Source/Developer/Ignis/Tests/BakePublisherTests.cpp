@@ -1194,9 +1194,23 @@ TEST(BakePublisher_VolumeCheckReportsAllocationFailure) {
                 hasFailed = failing.Failed();
                 failing.DisableFailure();
                 CHECK(hasFailed || isDone);
-                // 끝까지 성공했으면 볼륨의 진단도 빠지지 않는다.
+                // 끝까지 성공했으면 볼륨의 진단도 빠지지 않는다. 옛 텍스처를 지우다 실패하면
+                // Level은 게시되고 PublishFailed Warning만 남으므로 볼륨의 진단만 센다.
                 if (isDone && AllPublished(publisher)) {
-                    CHECK(HasVolumeMismatch(publisher, SubLevelId, kept == MainIndex ? 3 : 0));
+                    uint32 mismatches = 0;
+                    for (const BakeDiagnostic& diagnostic : publisher.Diagnostics()) {
+                        const bool isMismatch =
+                            diagnostic.code == IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel;
+                        CHECK(
+                            (isMismatch ||
+                             (hasFailed && diagnostic.code == IgnisDiagnosticCode::PublishFailed &&
+                              diagnostic.severity == IgnisDiagnosticSeverity::Warning)));
+                        CHECK((!isMismatch || (diagnostic.asset == FixedId(SubLevelId) &&
+                                               diagnostic.detail == 3)));
+                        mismatches += isMismatch ? 1 : 0;
+                    }
+
+                    CHECK(mismatches == (kept == MainIndex ? 1u : 0u));
                     ReopenedProject reopened(env, scene);
                     REQUIRE(reopened.ready);
                     CheckVolumes(reopened.service, publisher.Levels()[0].data, second, 0);

@@ -72,9 +72,8 @@ public:
                                     scene_.origin + Vec3d(position.x, position.y, position.z));
     }
 
-    // position의 값을 섞는 표본점마다 visit(world 자리, 가중)을 부른다.
-    template <class Visit>
-    void ForEachCorner(const Vec3d& position, Visit&& visit) const noexcept {
+    // position의 값을 주는 벽돌이다(가장 고운 단계). 볼륨 밖이면 nullptr이다.
+    const BakeVolumeBrick* BrickAt(const Vec3d& position) const noexcept {
         const BakedVolume& volume = baked_.Value();
         const Vec3d low = volume.WorldMinimum();
         const BakeVolumeBrick* finest = nullptr;
@@ -89,6 +88,15 @@ public:
             }
         }
 
+        return finest;
+    }
+
+    // position의 값을 섞는 표본점마다 visit(world 자리, 가중)을 부른다.
+    template <class Visit>
+    void ForEachCorner(const Vec3d& position, Visit&& visit) const noexcept {
+        const BakedVolume& volume = baked_.Value();
+        const Vec3d low = volume.WorldMinimum();
+        const BakeVolumeBrick* finest = BrickAt(position);
         REQUIRE(finest != nullptr);
         const double spacing = volume.cellSize * BakeVolumeBrickCells(finest->step);
         const Vec3d start = low + CornerOf(finest->cell * BakeVolumeBrickSize);
@@ -165,6 +173,11 @@ private:
     Optional<BakedVolumeView> view_;
 };
 
+Vec3 ToFloat(const Vec3d& value) noexcept {
+    return Vec3(static_cast<float>(value.x), static_cast<float>(value.y),
+                static_cast<float>(value.z));
+}
+
 BakeTestMaterial Diffuse(const Vec3& albedo) noexcept {
     BakeTestMaterial material;
     material.albedo = albedo;
@@ -213,19 +226,12 @@ TEST(VolumeRoom_WallKeepsLightApart) {
         DividedRoom room(thickness, allocator);
         const BakedRoom baked(room.builder, DividedRoom::CellSize, 1, allocator);
         REQUIRE(baked.IsReady());
-        const BakedVolume& volume = baked.Volume();
-        Vec3 brightest;
-        for (const VolumeLightmapTexel& texel : volume.texels) {
-            const Vec3 ambient = texel.ambient.ToVector();
-            brightest =
-                Vec3(math::Max(brightest.x, ambient.x), math::Max(brightest.y, ambient.y), 0.0f);
-        }
-
         uint32 separate = 0;
         uint32 mixed = 0;
         bool isApart = true;
         bool isBounded = true;
         bool isLit = true;
+        bool isFineByTheWall = true;
         for (float y = -97.0f; y < 98.0f; y += 3.0f) {
             if (math::Abs(y) <= room.halfWall) {
                 continue;
@@ -234,13 +240,25 @@ TEST(VolumeRoom_WallKeepsLightApart) {
             for (float x = -90.0f; x < 91.0f; x += 13.0f) {
                 for (float z = -90.0f; z < 91.0f; z += 13.0f) {
                     const float side = y < 0.0f ? -1.0f : 1.0f;
+                    const auto foreignOf = [&](const Vec3& ambient) noexcept {
+                        return side < 0.0f ? ambient.y : ambient.x;
+                    };
                     double across = 0.0;
-                    baked.ForEachCorner(Vec3d(x, y, z),
-                                        [&](const Vec3d& corner, double weight) noexcept {
-                                            if (corner.y * side <= room.halfWall) {
-                                                across += weight;
-                                            }
-                                        });
+                    float brightest = 0.0f;
+                    baked.ForEachCorner(Vec3d(x, y, z), [&](const Vec3d& corner,
+                                                            double weight) noexcept {
+                        if (corner.y * side <= room.halfWall) {
+                            across += weight;
+                            brightest = math::Max(
+                                brightest, foreignOf(baked.At(ToFloat(corner)).shCoefficients[0]));
+                        }
+                    });
+                    const BakeVolumeBrick* brick = baked.BrickAt(Vec3d(x, y, z));
+                    REQUIRE(brick != nullptr);
+                    if (math::Abs(y) - room.halfWall < DividedRoom::CellSize) {
+                        isFineByTheWall = isFineByTheWall && brick->step == 0;
+                    }
+
                     const VolumeLightmapSample sample = baked.At(Vec3(x, y, z));
                     float other = 0.0f;
                     for (const Vec3& coefficient : sample.shCoefficients) {
@@ -255,17 +273,18 @@ TEST(VolumeRoom_WallKeepsLightApart) {
                         isApart = isApart && other == 0.0f;
                     } else {
                         ++mixed;
-                        const float leaked = side < 0.0f ? ambient.y : ambient.x;
-                        const float limit = side < 0.0f ? brightest.y : brightest.x;
-                        // 비율을 자르는 셰이더 식의 반올림만큼 여유를 둔다.
+                        // 자기 방의 표본점은 0이므로 벽 너머 표본점의 몫만 남는다. 셰이더 식의
+                        // 반올림만큼 여유를 둔다.
                         isBounded =
-                            isBounded && leaked <= limit * (static_cast<float>(across) + 1.0e-3f);
+                            isBounded && foreignOf(ambient) <=
+                                             brightest * (static_cast<float>(across) + 1.0e-3f);
                     }
                 }
             }
         }
 
-        CHECK((separate > 1000 && mixed > 100));
+        CHECK((separate > 8000 && mixed > 500));
+        CHECK(isFineByTheWall);
         CHECK(isApart);
         CHECK(isBounded);
         CHECK(isLit);
@@ -278,14 +297,19 @@ TEST(VolumeRoom_FillsSamplesInsideTheWall) {
     DividedRoom room(50.0f, allocator);
     const BakedRoom baked(room.builder, DividedRoom::CellSize, 1, allocator);
     REQUIRE(baked.IsReady());
-    CHECK(baked.Volume().invalidSamples > 0);
+    // 닫힌 방의 바깥 표본점도 무효이므로, 표본점이 거의 들지 않는 얇은 벽과 견준다.
+    DividedRoom thinRoom(4.0f, allocator);
+    const BakedRoom thin(thinRoom.builder, DividedRoom::CellSize, 1, allocator);
+    REQUIRE(thin.IsReady());
+    REQUIRE(baked.Volume().bricks == thin.Volume().bricks);
+    CHECK(baked.Volume().invalidSamples > thin.Volume().invalidSamples + 100);
     for (const float y : {-20.0f, -10.0f, 0.0f, 10.0f, 20.0f}) {
         const Vec3 ambient = baked.At(Vec3(20.0f, y, 10.0f)).shCoefficients[0];
         CHECK(ambient.x + ambient.y > 0.0f);
     }
 }
 
-// 물체가 조금씩 움직이면 받는 값도 조금씩 바뀐다. 벽돌과 단계의 경계를 여럿 지난다.
+// 물체가 조금씩 움직이면 받는 값도 조금씩 바뀐다. 벽돌의 경계에서도 뛰지 않는다.
 TEST(VolumeRoom_MovingObjectChangesSmoothly) {
     SystemAllocator allocator;
     DividedRoom room(50.0f, allocator);
@@ -317,6 +341,51 @@ TEST(VolumeRoom_MovingObjectChangesSmoothly) {
 
         CHECK(isSmooth);
     }
+
+    // 벽돌 경계의 바로 양쪽이다. 떨어진 거리가 없다시피 하므로 저장 형식의 반올림만 남는다.
+    constexpr double IndexCellSize = DividedRoom::CellSize * BakeVolumeBrickSize;
+    constexpr double Aside = 0.002;
+    const Vec3d low = baked.Volume().WorldMinimum();
+    uint32 crossings = 0;
+    bool isSeamless = true;
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        const auto pick = [axis](const Vec3d& value) noexcept {
+            return axis == 0 ? value.x : axis == 1 ? value.y : value.z;
+        };
+        const double first = pick(low);
+        const Vec3d unit(axis == 0 ? 1.0 : 0.0, axis == 1 ? 1.0 : 0.0, axis == 2 ? 1.0 : 0.0);
+        const double start = math::Floor((-95.0 - first) / IndexCellSize) + 1.0;
+        for (double plane = first + start * IndexCellSize; plane < 95.0; plane += IndexCellSize) {
+            for (double u = -91.0; u < 92.0; u += 13.0) {
+                for (double v = -91.0; v < 92.0; v += 13.0) {
+                    const Vec3d across(axis == 0 ? plane : u,
+                                       axis == 1   ? plane
+                                       : axis == 0 ? u
+                                                   : v,
+                                       axis == 2 ? plane : v);
+                    const Vec3d before = across - unit * Aside;
+                    const Vec3d after = across + unit * Aside;
+                    const BakeVolumeBrick* left = baked.BrickAt(before);
+                    const BakeVolumeBrick* right = baked.BrickAt(after);
+                    REQUIRE((left != nullptr && right != nullptr));
+                    if (left == right) {
+                        continue;
+                    }
+
+                    ++crossings;
+                    const Vec3 one = baked.At(ToFloat(before)).shCoefficients[0];
+                    const Vec3 other = baked.At(ToFloat(after)).shCoefficients[0];
+                    const float brighter = math::Max(one.x, other.x);
+                    const float greener = math::Max(one.y, other.y);
+                    isSeamless = isSeamless && math::Abs(one.x - other.x) <= brighter * Rounding &&
+                                 math::Abs(one.y - other.y) <= greener * Rounding;
+                }
+            }
+        }
+    }
+
+    CHECK(crossings > 1000);
+    CHECK(isSeamless);
 }
 
 // Cornell box와 같은 크기와 색의 방이다. 면에서 표본 간격 하나와 둘만큼 떨어진 자리의 볼륨 조도를
