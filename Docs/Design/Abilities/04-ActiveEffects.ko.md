@@ -118,7 +118,7 @@ World의 일정(`AbilityWorldSubsystem`)이 `(시각, 종류, 넣은 순서, 컴
 `RemoveEffect(handle, stacks = 전부)`, `RemoveEffects(query)`, `RemoveEffectsWithTags(tags)`다. 뒤의 둘은 효과의 태그를 읽는 AB3에서 더한다.
 
 - 일부만 빼면 수와 크기만 바뀐다. 주기와 기간은 그대로다.
-- 모두 빼면 연출 신호를 끄고, 태그와 막기를 풀고, 변경을 빼고, 일정에서 빼고, 규칙의 `OnRemoved`(이유: `Expired`·`Removed`·`Overflow`·`TagConditions`·`ComponentLeft`)와 알림을 부른다.
+- 모두 빼면 연출 신호를 끄고, 태그와 막기를 풀고, 변경을 빼고, 일정에서 빼고, 규칙의 `OnRemoved`(이유: `Expired`·`Removed`·`Overflow`·`TagConditions`·`ComponentLeft`)와 알림을 부른다. 다시 읽은 에셋이 쌓일 때 앞 사본의 규칙만 받는 `Reloaded`(5.1절)는 효과가 떨어지는 것이 아니라 알림이 없다.
 - 목록을 도는 가운데면 표시만 하고 실제 칸은 바깥 순회가 끝날 때 비운다(ABD7). 표시한 효과는 어떤 조회에도 나오지 않는다.
 
 ## 4.7 조회와 알림

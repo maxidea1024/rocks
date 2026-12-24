@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ActiveEffect.h"
+#include "EffectRuleCalls.h"
 #include "EffectScheduleKind.h"
 #include "EffectSpecState.h"
 
@@ -35,6 +36,12 @@ class ROCKS_ABILITIES_API ActiveEffectList {
 public:
     // 모두 빼라는 수다.
     static constexpr uint32 AllStacks = NumericLimits<uint32>::Max();
+
+    // 태그 조건을 한 번 보는 동안 효과 하나의 억제가 바뀌어도 되는 횟수다. 넘으면 효과들의 태그가
+    // 서로를 끝없이 뒤집는 것이다(5.3절).
+    static constexpr uint32 MaxFlips = 16;
+
+    using Inhibition = ActiveEffect::Inhibition;
 
     // world는 AbilityWorldSubsystem의 상태다. null이면 효과를 적용하지 못한다.
     ActiveEffectList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
@@ -71,9 +78,10 @@ public:
     Result<void> SetLevel(uint64 serial, float level) noexcept;
     Result<void> SetCallerValue(uint64 serial, tags::TagId tag, Name name, float value) noexcept;
 
-    // 준 것을 거두거나 다시 준다. 태그 조건(5장)이 부른다. 오류: NotFound, 수치를 세는 가운데면
-    // Busy, 할당 실패(다시 주지 못하면 억제된 채다).
-    Result<void> SetInhibited(uint64 serial, bool inhibited) noexcept;
+    // cause로 준 것을 거두거나 다시 준다. 다른 까닭이 남아 있으면 억제된 채다. 오류: NotFound,
+    // 수치를 세는 가운데면 Busy, 할당 실패(다시 주지 못하면 억제된 채다).
+    Result<void> SetInhibited(uint64 serial, bool inhibited,
+                              Inhibition cause = Inhibition::Rule) noexcept;
 
     // --- 조회 ---
 
@@ -117,6 +125,11 @@ public:
 
     // 받은 태그가 바뀌었다. 변경의 태그 조건을 다시 본다.
     void RefreshConditions(const tags::TagIdSet& owned) noexcept;
+
+    // 받은 태그가 바뀌었으면 효과의 태그 조건을 다시 본다(5.3절): 억제하거나 풀고, 지운다. 그 일로
+    // 태그가 또 바뀌면 바뀌지 않을 때까지 되풀이한다. 게임 코드를 부른다. passes는 되풀이해도 되는
+    // 횟수이고 쓴 만큼 줄인다. 0이 되면 다음에 태그가 바뀔 때까지 보지 않는다.
+    void ReviewConditions(uint32& passes) noexcept;
 
     uint32 RemapHandles(ActorRegenerationRemap remap, void* user) noexcept;
 
@@ -172,6 +185,9 @@ private:
     };
 
     // spec은 이 적용만 쓴다.
+    Result<AbilityEffectApplied> ApplyChecked(const SharedPtr<EffectSpecState>& spec) noexcept;
+    // 규칙이 이 적용을 받는지다(5.2절). 게임 코드를 부른다.
+    bool AllowsApplication(const SharedPtr<EffectSpecState>& spec) noexcept;
     Result<AbilityEffectApplied> ApplyOwned(const SharedPtr<EffectSpecState>& spec) noexcept;
     Result<AbilityEffectApplied> ApplyInstant(const SharedPtr<EffectSpecState>& spec) noexcept;
     Result<AbilityEffectApplied> Attach(const SharedPtr<EffectSpecState>& spec) noexcept;
@@ -199,6 +215,20 @@ private:
     void RestartDuration(ActiveEffect& effect) noexcept;
     void RestartPeriod(ActiveEffect& effect) noexcept;
     void RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reason) noexcept;
+
+    // effect의 지금 규칙을 부르는 데 쓰는 것이다.
+    EffectRuleCalls RulesOf(const ActiveEffect& effect) noexcept;
+    // 새로 붙은 효과의 규칙을 시작하고 준 것을 준다. 오류: 할당 실패. 그때는 효과를 지웠다.
+    Result<void> StartRules(ActiveEffect& effect) noexcept;
+    // 쌓으면서 사본이 바뀌었다. 앞의 규칙을 끝내고 effect의 새 규칙을 시작한다.
+    void RestartRules(ActiveEffect& effect, const EffectRuleCalls& before) noexcept;
+    // 규칙마다 OnAttached를 부른다. 반환: 모두 참인지다.
+    bool AttachRules(const ActiveEffect& effect) noexcept;
+    // 억제의 까닭을 더하거나 뺀다. 억제가 바뀌면 거두거나 주고 알린다. 붙는 가운데였으면 알리지
+    // 않는다. 오류: 다시 주다가 할당 실패. 그때는 억제된 채다.
+    Result<void> ChangeInhibition(ActiveEffect& effect, Inhibition cause, bool inhibited) noexcept;
+    Result<void> GiveBack(ActiveEffect& effect) noexcept;
+    void ReviewEffect(ActiveEffect& effect) noexcept;
     void RunPeriod(ActiveEffect& effect) noexcept;
     void Expire(ActiveEffect& effect) noexcept;
     // 고친 적용 값으로 크기를 다시 셈해 넣는다. 오류면 앞의 크기 그대로다.
@@ -206,10 +236,9 @@ private:
 
     // 주기 효과를 한 번 실행한다. 크기를 셈하지 못하면 건너뛴다.
     void ExecutePeriodic(ActiveEffect& effect) noexcept;
-    // 셈한 변경을 바탕값에 하고 연출 신호와 Executed를 보낸다(4.2절). 오류: 할당 실패. 그때는 한
-    // 일이 없다.
-    Result<void> Execute(const SharedPtr<EffectSpecState>& spec,
-                         const AbilityEffectHandle& effect) noexcept;
+    // calls의 적용 값이 셈한 변경을 바탕값에 하고 연출 신호와 Executed를 보낸다(4.2절). 오류: 할당
+    // 실패. 그때는 한 일이 없다.
+    Result<void> Execute(const EffectRuleCalls& calls) noexcept;
 
     // 바뀐 태그와 수치를 다시 세고 알린다. 실패하면 Error를 남기고 다음에 다시 센다.
     void Settle() noexcept;
@@ -230,6 +259,10 @@ private:
     // 붙은 순서다.
     Array<UniquePtr<ActiveEffect>> effects_;
     uint64 nextSerial_ = 1;
+    // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.
+    uint64 reviewedRevision_ = 0;
+    // 태그가 그대로여도 다시 본다. 쌓으면서 태그 조건이 바뀌었다.
+    bool reviewsAgain_ = false;
     uint32 locks_ = 0;
     bool givesLater_ = false;
     bool closing_ = false;

@@ -90,6 +90,8 @@ struct AbilityScene {
     static constexpr double FrameSeconds = 1.0 / 60.0;
     // 한 번에 흘릴 수 있는 시간(초)이다.
     static constexpr double LongestFrame = 30.0;
+    // 난수를 되풀이하기 위한 World의 seed다.
+    static constexpr uint64 Seed = 20261224;
 
     // outer는 World 바깥의 Subsystem을 찾는 길이다.
     explicit AbilityScene(WorldKind kind = WorldKind::Game, bool withTags = true,

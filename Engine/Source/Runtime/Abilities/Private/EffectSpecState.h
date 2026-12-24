@@ -170,7 +170,8 @@ public:
         return sourceActorTags_;
     }
 
-    // 태그 조건이 보는 원본의 태그다. 원본 Actor의 것과 이번 적용에만 더한 효과의 것이다.
+    // 태그 조건이 보는 원본의 태그다. 원본 Actor, 효과 자신(EffectAssetTags), 이번 적용에만 더한
+    // 효과의 태그를 합친 것이다.
     const tags::TagIdSet& SourceTags() const noexcept {
         return sourceTags_;
     }
@@ -199,6 +200,8 @@ private:
 
     static const char* DescribeProblem(MagnitudeProblem problem) noexcept;
 
+    // 태그 조건이 보는 원본의 태그를 다시 모은다.
+    Result<void> UpdateSourceTags() noexcept;
     Result<void> CaptureSide(AbilitySystemState& state, AttributeCaptureSide side) noexcept;
     MagnitudeProblem Evaluate(const EffectMagnitudeTemplate& magnitude, float& out) const noexcept;
     MagnitudeProblem EvaluateAttribute(const AttributeMagnitudeTemplate& magnitude,
@@ -218,7 +221,7 @@ private:
 
     tags::TagIdSet sourceActorTags_;
     tags::TagIdSet addedAssetTags_;
-    // 위의 둘을 합친 것이다. 태그 조건은 이것으로 본다.
+    // 위의 둘과 효과 자신의 태그를 합친 것이다. 태그 조건은 이것으로 본다.
     tags::TagIdSet sourceTags_;
     tags::TagIdSet targetTags_;
     // Effect().captures와 짝이 맞는다.

@@ -39,7 +39,7 @@ StringView EffectPath(const CookContext& context) noexcept {
 bool ReportIssues(StringView path, const Array<AbilityEffectIssue>& issues) noexcept {
     bool broken = false;
     for (const AbilityEffectIssue& issue : issues) {
-        const char* const problem = DescribeAbilityEffectIssue(issue.kind);
+        const char* const problem = DescribeAbilityEffectIssue(issue);
         const char* const part = AbilityEffectPartName(issue.part);
         if (issue.kind == AbilityEffectIssue::Kind::UnknownAttributeSet) {
             Log::Info(LogAbilitiesCook,

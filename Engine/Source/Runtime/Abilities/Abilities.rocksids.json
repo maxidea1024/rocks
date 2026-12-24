@@ -87,6 +87,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityEffect::rules",
+      "id": "601c8e05e9bb473ea3f237ad92fa62a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityEffect::scaleByStacks",
       "id": "20bcfb1358d0436c93b98d9eb312bf47",
       "aliases": [],
@@ -318,6 +325,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EffectAssetTags::tags",
+      "id": "e3bf6041621f49afac17906d725cc0c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectChance::chance",
+      "id": "73c0398fd8f1451691a98f57b7e86b70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EffectCue::magnitude",
       "id": "6615ec73c30a4827bc2c9a8e5158d06e",
       "aliases": [],
@@ -346,6 +367,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EffectCustomCondition::conditions",
+      "id": "fff9200bbc9a44ce84c2e5d523bcca97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EffectDurationSet::incoming",
       "id": "cb5a242dcf224e0aa858180f44085b71",
       "aliases": [],
@@ -355,6 +383,13 @@
       "kind": "field",
       "name": "rocks::EffectDurationSet::outgoing",
       "id": "35b59ece9cf345cfb2ede50e7d28b065",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectGrantedTags::tags",
+      "id": "1599d240465747509aef6acd2b54a256",
       "aliases": [],
       "retired": false
     },
@@ -397,6 +432,27 @@
       "kind": "field",
       "name": "rocks::EffectModifier::targetTags",
       "id": "a2f4134ed9ea4abf87e6ca2a384ecb66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectTagConditions::application",
+      "id": "2b73c9e19b8542beb8472e9ab2e9dd3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectTagConditions::ongoing",
+      "id": "4f222ca80f4d41d3b3439869b1354e92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectTagConditions::removal",
+      "id": "768ed2c49e274984b53d633d37ecc351",
       "aliases": [],
       "retired": false
     },
@@ -528,8 +584,36 @@
     },
     {
       "kind": "type",
+      "name": "rocks::EffectAssetTags",
+      "id": "237feca151f54c57b5ebd5469b7f6e0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectChance",
+      "id": "6bc3b84932554869a4b81497f7ac9118",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectCondition",
+      "id": "4e012c9c11d94333a364078b57aabcf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::EffectCue",
       "id": "d738192392c14e50a7b0f602276caee1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectCustomCondition",
+      "id": "cc873f0c14b24b25841a3a848dafd5c7",
       "aliases": [],
       "retired": false
     },
@@ -544,6 +628,13 @@
       "kind": "type",
       "name": "rocks::EffectDurationSet",
       "id": "41650badb94a4d929f2644c22e1cfe13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectGrantedTags",
+      "id": "23378be130d640e6a1c447b62e593fc3",
       "aliases": [],
       "retired": false
     },
@@ -565,6 +656,13 @@
       "kind": "type",
       "name": "rocks::EffectPeriodInhibition",
       "id": "820fcace98cd4ce9ba50f0f2b39d8eae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectRule",
+      "id": "eff36a4071e8464899eaad82c1bf5fee",
       "aliases": [],
       "retired": false
     },
@@ -593,6 +691,13 @@
       "kind": "type",
       "name": "rocks::EffectStacking",
       "id": "c7205e39b0b644f68f1649867346cf19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectTagConditions",
+      "id": "f998fd04a45348cdbcecaa29410c0633",
       "aliases": [],
       "retired": false
     },

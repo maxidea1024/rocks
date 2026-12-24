@@ -140,6 +140,7 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup o
     const WorldSubsystemType subsystems[] = {AbilityWorldSubsystem::Type()};
     desc.subsystems = subsystems;
     desc.kind = kind;
+    desc.seed = Seed;
     desc.outerSubsystems = outer;
     desc.objects.names = &names;
     desc.tags = withTags ? &dictionary : nullptr;

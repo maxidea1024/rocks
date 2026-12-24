@@ -11,6 +11,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Meta/TypeSchema.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
 #include <Tags/ResolvedTagRequirements.h>
@@ -21,6 +22,9 @@ namespace rocks {
 class AbilityEffect;
 class AttributeMagnitude;
 class CallerMagnitude;
+class EffectDataReader;
+class EffectTagConditions;
+class EffectRule;
 class CurveRowTemplate;
 class ObjectRegistry;
 struct AttributeRef;
@@ -51,12 +55,19 @@ public:
                       Array<ObjectHandle>& overflow) noexcept;
 
 private:
+    friend class EffectDataReader;
+
     using Kind = AbilityEffectIssue::Kind;
     using Part = AbilityEffectIssue::Part;
 
     // 지금 읽는 자리의 잘못이다. 같은 자리의 같은 잘못은 한 번만 넣는다. 만들기 전부터 있던
     // 잘못은 다른 효과의 것이라 견주지 않는다.
-    Result<void> Add(Kind kind) noexcept;
+    Result<void> Add(Kind kind, const char* problem = nullptr) noexcept;
+
+    // 게임 규칙이 스스로 찾은 잘못이다.
+    Result<void> AddRejected(const char* problem) noexcept {
+        return Add(Kind::RuleRejected, problem);
+    }
 
     void MoveTo(Part part, usize item = 0) noexcept {
         part_ = part;
@@ -66,6 +77,11 @@ private:
     // 하위 객체나 테이블을 빌려 fn에 넘긴다. 읽을 수 없는 객체면 그 자리의 잘못이다.
     template <class T, class Fn>
     Result<void> ReadPart(ObjectHandle handle, Fn&& fn) noexcept;
+
+    // 하위 객체의 실제 타입을 out에 적는다. Base에서 파생해야 한다. 읽을 수 없으면 그 자리의
+    // 잘못이고 out은 그대로다.
+    template <class Base>
+    Result<void> ReadType(ObjectHandle handle, TypeId& out) noexcept;
 
     Result<void> ReadValues(const AbilityEffect& effect, ObjectHandle self,
                             AbilityEffectTemplate& out, Array<ObjectHandle>& overflow) noexcept;
@@ -79,6 +95,13 @@ private:
                               AbilityEffectTemplate& out, Array<ObjectHandle>& overflow) noexcept;
     Result<void> ReadModifier(ObjectHandle handle, AbilityEffectTemplate& out) noexcept;
     Result<void> ReadCue(ObjectHandle handle, AbilityEffectTemplate& out) noexcept;
+
+    Result<void> ReadRules(const AbilityEffect& effect, AbilityEffectTemplate& out) noexcept;
+    Result<void> ReadRule(ObjectHandle handle, TypeId type, AbilityEffectTemplate& out) noexcept;
+    Result<void> ReadTagConditions(const EffectTagConditions& source,
+                                   AbilityEffectTemplate& out) noexcept;
+    Result<void> ReadCondition(ObjectHandle handle, AbilityEffectTemplate& out) noexcept;
+    Result<void> ReadGameRule(const EffectRule& source, AbilityEffectTemplate& out) noexcept;
 
     Result<void> ReadMagnitude(ObjectHandle handle, Array<AttributeCapture>& captures,
                                EffectMagnitudeTemplate& out) noexcept;

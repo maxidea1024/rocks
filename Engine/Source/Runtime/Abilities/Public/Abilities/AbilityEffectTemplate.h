@@ -6,6 +6,8 @@
 #include <Abilities/EffectMagnitudeTemplate.h>
 #include <Abilities/EffectModifierTemplate.h>
 #include <Abilities/EffectPeriodInhibition.h>
+#include <Abilities/EffectRuntimeCondition.h>
+#include <Abilities/EffectRuntimeRule.h>
 #include <Abilities/EffectStackDuration.h>
 #include <Abilities/EffectStackExpiration.h>
 #include <Abilities/EffectStackPeriod.h>
@@ -14,17 +16,23 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Object/AssetId.h>
+#include <Tags/ResolvedTagRequirements.h>
+#include <Tags/TagIdSet.h>
 
 namespace rocks {
 
 // 효과 에셋 하나의 실행 값이다(Docs/Design/Abilities 3.4절). AbilityTemplateSet이 갖고, 만든 뒤에는
 // 바뀌지 않는다. 칸의 뜻은 AbilityEffect와 같다.
 struct AbilityEffectTemplate {
-    explicit AbilityEffectTemplate(Allocator& allocator) noexcept
+    AbilityEffectTemplate(const tags::TagDictionary& dictionary, Allocator& allocator) noexcept
         : name(allocator), modifiers(allocator), captures(allocator), overflowEffects(allocator),
+          assetTags(dictionary, allocator), grantedTags(dictionary, allocator),
+          applicationTags(dictionary, allocator), ongoingTags(dictionary, allocator),
+          removalTags(dictionary, allocator), conditions(allocator), rules(allocator),
           cues(allocator) {
     }
 
@@ -64,6 +72,18 @@ struct AbilityEffectTemplate {
     Array<uint32> overflowEffects;
     bool denyOverflow = false;
     bool clearOnOverflow = false;
+
+    // 엔진이 주는 규칙의 값이다(5.2절). 그 규칙이 없으면 빈 값이다.
+    tags::TagIdSet assetTags;
+    tags::TagIdSet grantedTags;
+    tags::ResolvedTagRequirements applicationTags;
+    tags::ResolvedTagRequirements ongoingTags;
+    tags::ResolvedTagRequirements removalTags;
+    Optional<LeveledValueTemplate> chance;
+    // 직접 짠 조건이다. 빈 포인터는 없다.
+    Array<UniquePtr<EffectRuntimeCondition>> conditions;
+    // 게임이 만든 규칙이다. 빈 포인터는 없다.
+    Array<UniquePtr<EffectRuntimeRule>> rules;
 
     Array<EffectCueTemplate> cues;
     bool cueNeedsModifier = true;

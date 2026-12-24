@@ -47,6 +47,16 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
         return "a number is not finite";
     case Kind::MissingCallerKey:
         return "a set-by-caller magnitude needs a tag or a name";
+    case Kind::DuplicateRule:
+        return "the effect already has a rule of this class";
+    case Kind::InstantRule:
+        return "an instant effect can't have a rule that needs a lasting effect";
+    case Kind::RuleBreaksItself:
+        return "the tags the effect grants break its own tag conditions";
+    case Kind::RuleRejected:
+        return "the rule rejects its data";
+    case Kind::NoRuntimeRule:
+        return "the class makes no runtime object";
     case Kind::MissingCueTag:
         return "the cue has no tag";
     case Kind::InvalidCueLevels:
@@ -54,6 +64,10 @@ const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
     }
 
     return "unknown problem";
+}
+
+const char* DescribeAbilityEffectIssue(const AbilityEffectIssue& issue) noexcept {
+    return issue.problem != nullptr ? issue.problem : DescribeAbilityEffectIssue(issue.kind);
 }
 
 const char* AbilityEffectPartName(AbilityEffectIssue::Part part) noexcept {
@@ -71,6 +85,8 @@ const char* AbilityEffectPartName(AbilityEffectIssue::Part part) noexcept {
         return "modifier";
     case Part::OverflowEffect:
         return "overflow effect";
+    case Part::Rule:
+        return "rule";
     case Part::Cue:
         return "cue";
     }

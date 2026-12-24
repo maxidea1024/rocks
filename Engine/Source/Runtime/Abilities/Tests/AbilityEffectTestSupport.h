@@ -18,6 +18,7 @@
 #include <Abilities/EffectMagnitude.generated.h>
 #include <Abilities/EffectModifier.generated.h>
 #include <Abilities/EffectModifier.h>
+#include <Abilities/EffectRule.generated.h>
 #include <Abilities/LeveledMagnitude.generated.h>
 #include <Abilities/LeveledMagnitude.h>
 #include <Core/Containers/Array.h>
@@ -110,6 +111,14 @@ struct EffectScene {
 
     // TestVitalsSet의 수치 attribute다.
     AttributeRef Vital(StringView attribute) noexcept;
+
+    // effect에 규칙 T를 더한다.
+    template <class T>
+    T& AddRule(ObjectHandle effect) noexcept {
+        const ObjectHandle made = Sub<T>(effect);
+        Append<AbilityEffect>(effect, Edit(effect).rules, made);
+        return Get<T>(made);
+    }
 
     // 레벨과 상관없는 크기다.
     ObjectHandle Leveled(ObjectHandle effect, float value) noexcept;

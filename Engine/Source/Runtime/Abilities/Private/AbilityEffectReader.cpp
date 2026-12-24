@@ -9,9 +9,22 @@
 #include <Abilities/AttributeSet.generated.h>
 #include <Abilities/CallerMagnitude.generated.h>
 #include <Abilities/CallerMagnitude.h>
+#include <Abilities/EffectAssetTags.generated.h>
+#include <Abilities/EffectAssetTags.h>
+#include <Abilities/EffectChance.generated.h>
+#include <Abilities/EffectChance.h>
+#include <Abilities/EffectCondition.generated.h>
 #include <Abilities/EffectCue.generated.h>
+#include <Abilities/EffectCustomCondition.generated.h>
+#include <Abilities/EffectCustomCondition.h>
+#include <Abilities/EffectDataReader.h>
+#include <Abilities/EffectGrantedTags.generated.h>
+#include <Abilities/EffectGrantedTags.h>
 #include <Abilities/EffectMagnitude.generated.h>
 #include <Abilities/EffectModifier.generated.h>
+#include <Abilities/EffectRule.generated.h>
+#include <Abilities/EffectTagConditions.generated.h>
+#include <Abilities/EffectTagConditions.h>
 #include <Abilities/LeveledMagnitude.generated.h>
 #include <Abilities/LeveledMagnitude.h>
 #include <Core/Math/MathUtility.h>
@@ -32,10 +45,19 @@ bool IsAlwaysTooShort(const LeveledValueTemplate& seconds) noexcept {
     return seconds.IsZero() || (seconds.IsConstant() && seconds.value < AbilityMinimumSeconds);
 }
 
+// 효과가 주는 태그가 자기 태그 조건을 반드시 깨는지다. 질의가 얽힌 것은 보지 않는다. 그런 고리는
+// 실행할 때 끊는다(Docs/Design/Abilities 5.3절).
+bool BreaksItself(const AbilityEffectTemplate& effect) noexcept {
+    const tags::ResolvedTagRequirements& removal = effect.removalTags;
+    return effect.grantedTags.HasAny(effect.ongoingTags.Ignored()) ||
+           (!removal.Required().IsEmpty() && removal.Ignored().IsEmpty() &&
+            removal.Query().IsEmpty() && effect.grantedTags.HasAll(removal.Required()));
+}
+
 } // namespace
 
-Result<void> AbilityEffectReader::Add(Kind kind) noexcept {
-    const AbilityEffectIssue issue{kind, part_, item_};
+Result<void> AbilityEffectReader::Add(Kind kind, const char* problem) noexcept {
+    const AbilityEffectIssue issue{kind, part_, item_, problem};
     for (usize index = firstIssue_; index < issues_.Size(); ++index) {
         if (issues_[index] == issue) {
             return Result<void>::Success();
@@ -66,6 +88,19 @@ Result<void> AbilityEffectReader::ReadPart(ObjectHandle handle, Fn&& fn) noexcep
 
     const T& value = *data.Value();
     return fn(value);
+}
+
+template <class Base>
+Result<void> AbilityEffectReader::ReadType(ObjectHandle handle, TypeId& out) noexcept {
+    return ReadPart<Base>(handle, [&](const Base&) noexcept {
+        auto lease = assets_.AcquireType(access_, handle);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        out = lease.Value().Id();
+        return Result<void>::Success();
+    });
 }
 
 Result<void> AbilityEffectReader::Read(ObjectHandle effect, AbilityEffectTemplate& out,
@@ -113,6 +148,10 @@ Result<void> AbilityEffectReader::ReadValues(const AbilityEffect& effect, Object
         if (auto read = ReadModifier(modifiers[item], out); !read) {
             return read;
         }
+    }
+
+    if (auto read = ReadRules(effect, out); !read) {
+        return read;
     }
 
     const Span<const ObjectHandle> cues = effect.cues.View();
@@ -332,22 +371,150 @@ Result<void> AbilityEffectReader::ReadCue(ObjectHandle handle,
     });
 }
 
+Result<void> AbilityEffectReader::ReadRules(const AbilityEffect& effect,
+                                            AbilityEffectTemplate& out) noexcept {
+    const Span<const ObjectHandle> rules = effect.rules.View();
+    Array<TypeId> types(allocator_);
+    // 태그 조건 규칙의 자리다.
+    usize conditions = 0;
+    const usize before = issues_.Size();
+    for (usize item = 0; item < rules.Size(); ++item) {
+        MoveTo(Part::Rule, item);
+        TypeId type{};
+        if (auto read = ReadType<EffectRule>(rules[item], type); !read) {
+            return read;
+        }
+
+        if (type == TypeId{}) {
+            continue;
+        }
+
+        if (types.Contains(type)) {
+            if (auto added = Add(Kind::DuplicateRule); !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        if (auto added = types.TryPushBack(type); !added) {
+            return added;
+        }
+
+        conditions = type == ObjectTypeIdOf<EffectTagConditions>() ? item : conditions;
+        if (auto read = ReadRule(rules[item], type, out); !read) {
+            return read;
+        }
+    }
+
+    if (issues_.Size() != before || !BreaksItself(out)) {
+        return Result<void>::Success();
+    }
+
+    MoveTo(Part::Rule, conditions);
+    return Add(Kind::RuleBreaksItself);
+}
+
+Result<void> AbilityEffectReader::ReadRule(ObjectHandle handle, TypeId type,
+                                           AbilityEffectTemplate& out) noexcept {
+    if (type == ObjectTypeIdOf<EffectAssetTags>()) {
+        return ReadPart<EffectAssetTags>(handle, [&](const EffectAssetTags& source) noexcept {
+            return ReadTags(source.tags, out.assetTags);
+        });
+    }
+
+    if (type == ObjectTypeIdOf<EffectGrantedTags>()) {
+        return ReadPart<EffectGrantedTags>(handle, [&](const EffectGrantedTags& source) noexcept {
+            if (out.IsInstant() && !source.tags.tags.IsEmpty()) {
+                if (auto added = Add(Kind::InstantRule); !added) {
+                    return added;
+                }
+            }
+
+            return ReadTags(source.tags, out.grantedTags);
+        });
+    }
+
+    if (type == ObjectTypeIdOf<EffectTagConditions>()) {
+        return ReadPart<EffectTagConditions>(handle,
+                                             [&](const EffectTagConditions& source) noexcept {
+                                                 return ReadTagConditions(source, out);
+                                             });
+    }
+
+    if (type == ObjectTypeIdOf<EffectChance>()) {
+        return ReadPart<EffectChance>(handle, [&](const EffectChance& source) noexcept {
+            return ReadLeveled(source.chance, out.chance.Emplace());
+        });
+    }
+
+    if (type == ObjectTypeIdOf<EffectCustomCondition>()) {
+        return ReadPart<EffectCustomCondition>(
+            handle, [&](const EffectCustomCondition& source) noexcept {
+                for (const ObjectHandle condition : source.conditions.View()) {
+                    if (auto read = ReadCondition(condition, out); !read) {
+                        return read;
+                    }
+                }
+
+                return Result<void>::Success();
+            });
+    }
+
+    return ReadPart<EffectRule>(
+        handle, [&](const EffectRule& source) noexcept { return ReadGameRule(source, out); });
+}
+
+Result<void> AbilityEffectReader::ReadTagConditions(const EffectTagConditions& source,
+                                                    AbilityEffectTemplate& out) noexcept {
+    if (auto read = ReadRequirements(source.application, out.applicationTags); !read) {
+        return read;
+    }
+
+    if (out.IsInstant() && (!source.ongoing.IsEmpty() || !source.removal.IsEmpty())) {
+        if (auto added = Add(Kind::InstantRule); !added) {
+            return added;
+        }
+    }
+
+    if (auto read = ReadRequirements(source.ongoing, out.ongoingTags); !read) {
+        return read;
+    }
+
+    return ReadRequirements(source.removal, out.removalTags);
+}
+
+Result<void> AbilityEffectReader::ReadCondition(ObjectHandle handle,
+                                                AbilityEffectTemplate& out) noexcept {
+    return ReadPart<EffectCondition>(handle, [&](const EffectCondition& source) noexcept {
+        EffectDataReader reader(*this, out.IsInstant());
+        auto made = source.CreateRuntimeCondition(reader);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        return made.Value() ? out.conditions.TryPushBack(Move(made.Value()))
+                            : Add(Kind::NoRuntimeRule);
+    });
+}
+
+Result<void> AbilityEffectReader::ReadGameRule(const EffectRule& source,
+                                               AbilityEffectTemplate& out) noexcept {
+    EffectDataReader reader(*this, out.IsInstant());
+    auto made = source.CreateRuntimeRule(reader);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    return made.Value() ? out.rules.TryPushBack(Move(made.Value())) : Add(Kind::NoRuntimeRule);
+}
+
 Result<void> AbilityEffectReader::ReadMagnitude(ObjectHandle handle,
                                                 Array<AttributeCapture>& captures,
                                                 EffectMagnitudeTemplate& out) noexcept {
     // 종류를 먼저 본다. 틀린 형식으로 빌리는 것과 읽을 수 없는 것을 가르지 않아도 된다.
     TypeId type{};
-    if (auto read = ReadPart<EffectMagnitude>(handle,
-                                              [&](const EffectMagnitude&) noexcept {
-                                                  auto lease = assets_.AcquireType(access_, handle);
-                                                  if (!lease) {
-                                                      return Result<void>::Failure(lease.Error());
-                                                  }
-
-                                                  type = lease.Value().Id();
-                                                  return Result<void>::Success();
-                                              });
-        !read || type == TypeId{}) {
+    if (auto read = ReadType<EffectMagnitude>(handle, type); !read || type == TypeId{}) {
         return read;
     }
 

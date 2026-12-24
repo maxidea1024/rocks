@@ -136,6 +136,11 @@ void ActiveEffectList::Close() noexcept {
         effect.removed = true;
         ReleaseSlots(effect);
         effect.attachment->Release();
+        RulesOf(effect).ForEach(
+            [](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
+                rule.OnRemoved(context, AbilityEffectRemoval::ComponentLeft);
+                return true;
+            });
         AbilityEffectEvent event =
             MakeEvent(AbilityEffectEventKind::Removed, effect.Spec(), &effect);
         event.removal = AbilityEffectRemoval::ComponentLeft;
@@ -231,9 +236,27 @@ Applied ActiveEffectList::ApplyOwned(const SharedPtr<EffectSpecState>& spec) noe
     }
 
     ++world_->depth;
-    auto applied = spec->Effect().IsInstant() ? ApplyInstant(spec) : Attach(spec);
+    auto applied = ApplyChecked(spec);
     --world_->depth;
     return applied;
+}
+
+Applied ActiveEffectList::ApplyChecked(const SharedPtr<EffectSpecState>& spec) noexcept {
+    if (auto captured = spec->CaptureTargetTags(owner_); !captured) {
+        return Applied::Failure(captured.Error());
+    }
+
+    const bool allowed = AllowsApplication(spec);
+    // 규칙이 부른 게임 코드가 컴포넌트를 World에서 뺐을 수 있다.
+    if (closing_) {
+        return Applied::Failure(ErrorCode::NotReady);
+    }
+
+    if (!allowed) {
+        return Refuse(AbilityEffectRefusal::Rule);
+    }
+
+    return spec->Effect().IsInstant() ? ApplyInstant(spec) : Attach(spec);
 }
 
 Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) noexcept {
@@ -248,10 +271,18 @@ Applied ActiveEffectList::ApplyInstant(const SharedPtr<EffectSpecState>& spec) n
     AbilityEffectApplied applied;
     applied.outcome = AbilityEffectOutcome::Executed;
     applied.skippedModifiers = CountMissing(*spec);
-    if (auto executed = Execute(spec, {}); !executed) {
+    const EffectRuleCalls rules{owner_, spec, {}, {}};
+    if (auto executed = Execute(rules); !executed) {
         return Applied::Failure(executed.Error());
     }
 
+    rules.ForEach([this](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
+        if (!closing_) {
+            rule.OnApplied(context);
+        }
+
+        return !closing_;
+    });
     RaiseApplied(spec, nullptr);
     return Applied::Success(applied);
 }
@@ -279,7 +310,7 @@ void ActiveEffectList::ApplyOverflow(const EffectSpecState& spec) noexcept {
 
 Applied ActiveEffectList::Attach(const SharedPtr<EffectSpecState>& spec) noexcept {
     const AbilityEffectTemplate& data = spec->Effect();
-    if (owner_.Tags() == nullptr && !spec->grantedTags.IsEmpty()) {
+    if (owner_.Tags() == nullptr && !(data.grantedTags.IsEmpty() && spec->grantedTags.IsEmpty())) {
         return Applied::Failure(ErrorCode::Unsupported);
     }
 
@@ -373,6 +404,18 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     }
 
     const bool isNew = found == nullptr;
+    // 에셋을 고쳐 다시 읽으면 사본이 바뀐다.
+    const bool reloaded = !isNew && &found->Spec().Effect() != &spec->Effect();
+    SharedPtr<EffectRuleStates> ruleStates;
+    if (isNew || reloaded) {
+        auto made = EffectRuleStates::TryMake(spec->Effect(), *allocator_);
+        if (!made) {
+            return Applied::Failure(made.Error());
+        }
+
+        ruleStates = Move(made.Value());
+    }
+
     UniquePtr<ActiveEffect> created;
     if (isNew) {
         auto made = UniquePtr<ActiveEffect>::TryMake(*allocator_);
@@ -386,6 +429,10 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
 
         created = Move(made.Value());
         created->serial = nextSerial_;
+        created->inhibitedBy = created->InhibitedByWith(
+            Inhibition::Conditions, !spec->Effect().ongoingTags.Matches(spec->TargetTags()));
+        created->inhibitedBy =
+            created->InhibitedByWith(Inhibition::Attaching, !spec->Effect().rules.IsEmpty());
     }
 
     ActiveEffect& effect = isNew ? *created : *found;
@@ -394,7 +441,7 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
         return Applied::Failure(slots.Error());
     }
 
-    if (!effect.inhibited) {
+    if (!effect.IsInhibited()) {
         // 새 것을 준 뒤에 앞의 것을 뺀다. 둘 다 준 태그는 사라졌다 생기지 않고, 실패하면 앞의 것이
         // 그대로다.
         if (auto given = attachment.Value()->Give(isNew ? nullptr : effect.attachment.Get());
@@ -409,10 +456,16 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     }
 
     // 여기부터는 실패하지 않는다.
-    const SharedPtr<EffectSpecState> before =
-        isNew ? SharedPtr<EffectSpecState>{} : effect.attachment->Spec();
+    const EffectRuleCalls before{owner_,
+                                 isNew ? SharedPtr<EffectSpecState>{} : effect.attachment->Spec(),
+                                 effect.ruleStates, HandleOf(effect)};
     effect.attachment = Move(attachment.Value());
-    effect.released = effect.released || !effect.inhibited;
+    effect.released = effect.released || !effect.IsInhibited();
+    if (isNew || reloaded) {
+        effect.ruleStates = Move(ruleStates);
+    }
+
+    reviewsAgain_ = reviewsAgain_ || reloaded;
     StartTimers(effect, slots.Value(), timing.Value(), isNew);
     if (isNew) {
         effect.reportedStacks = spec->stackCount;
@@ -424,10 +477,10 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
     applied.outcome = AbilityEffectOutcome::Attached;
     applied.skippedModifiers = CountMissing(*spec);
     applied.effect = HandleOf(effect);
-    if (!effect.inhibited) {
+    if (!effect.IsInhibited()) {
         // 신호는 게임 코드를 부르기 전에 보낸다. 그래서 켜고 끄는 차례가 뒤집히지 않는다.
-        if (before) {
-            owner_.Cues().Finish(*before);
+        if (before.spec) {
+            owner_.Cues().Finish(*before.spec);
         }
 
         owner_.Cues().Start(*spec, isNew || !spec->Effect().suppressStackCues);
@@ -435,10 +488,26 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
 
     // 아래에서 부르는 게임 코드가 이 효과를 지우거나 또 쌓을 수 있다. Lock이 있어 자리는 남는다.
     Settle();
+    if (isNew) {
+        if (auto started = StartRules(effect); !started) {
+            return Applied::Failure(started.Error());
+        }
+    } else if (reloaded) {
+        RestartRules(effect, before);
+    }
+
+    const EffectRuleCalls rules{owner_, spec, effect.ruleStates, applied.effect};
+    rules.ForEach([&](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
+        if (!effect.removed) {
+            rule.OnApplied(context);
+        }
+
+        return !effect.removed;
+    });
     const AbilityEffectTemplate& data = spec->Effect();
     if (!effect.removed && data.HasPeriod() && data.executeOnApply &&
         (isNew || data.stackPeriod == EffectStackPeriod::Restart)) {
-        if (effect.inhibited) {
+        if (effect.IsInhibited()) {
             effect.executesWhenReleased = true;
         } else {
             ExecutePeriodic(effect);
@@ -580,7 +649,7 @@ void ActiveEffectList::RunPeriod(ActiveEffect& effect) noexcept {
     // 실행하는 동안 부른 게임 코드가 주기를 다시 셀 수 있으므로 다음을 먼저 정한다.
     ++effect.periodCount;
     world_->schedule.Start(effect.periodSlot, effect.NextPeriodTime());
-    if (!effect.inhibited) {
+    if (!effect.IsInhibited()) {
         ExecutePeriodic(effect);
     }
 }
@@ -604,7 +673,7 @@ void ActiveEffectList::Expire(ActiveEffect& effect) noexcept {
     }
 
     const double end = effect.EndTime();
-    if (effect.HasPeriod() && !effect.inhibited &&
+    if (effect.HasPeriod() && !effect.IsInhibited() &&
         effect.NextPeriodTime() <= end + ActiveEffect::SameTimeSeconds) {
         RunPeriod(effect);
     }
@@ -622,7 +691,7 @@ Result<void> ActiveEffectList::ApplyChange(ActiveEffect& effect) noexcept {
         return calculated;
     }
 
-    if (!effect.inhibited) {
+    if (!effect.IsInhibited()) {
         effect.attachment->Push();
         (void)effect.attachment->GiveKnown();
     }
@@ -642,12 +711,17 @@ void ActiveEffectList::RemoveAll(ActiveEffect& effect, AbilityEffectRemoval reas
     // 알림을 받는 쪽이 조회해도 이 효과가 나오지 않게 먼저 표시한다.
     effect.removed = true;
     ReleaseSlots(effect);
-    if (!effect.inhibited) {
+    if (!effect.IsInhibited()) {
         effect.attachment->Take();
         owner_.Cues().Finish(effect.Spec());
     }
 
     Settle();
+    RulesOf(effect).ForEach(
+        [reason](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
+            rule.OnRemoved(context, reason);
+            return true;
+        });
     AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Removed, effect.Spec(), &effect);
     event.removal = reason;
     owner_.NotifyEffect(event);
@@ -755,64 +829,10 @@ Result<void> ActiveEffectList::SetCallerValue(uint64 serial, tags::TagId tag, Na
     return changed;
 }
 
-Result<void> ActiveEffectList::SetInhibited(uint64 serial, bool inhibited) noexcept {
-    const Change change(*this, serial);
-    const auto found = change.Effect();
-    if (!found) {
-        return Result<void>::Failure(found.Error());
-    }
-
-    ActiveEffect& effect = *found.Value();
-    if (effect.inhibited == inhibited) {
-        return Result<void>::Success();
-    }
-
-    bool executes = false;
-    if (inhibited) {
-        effect.attachment->Take();
-        effect.inhibited = true;
-        owner_.Cues().Finish(effect.Spec());
-    } else {
-        if (auto captured = effect.Spec().RecaptureMissing(owner_); !captured) {
-            return captured;
-        }
-
-        // 셈하지 못하면 앞의 크기로 다시 준다.
-        if (auto calculated = effect.attachment->Recalculate();
-            !calculated && calculated.Error() != ErrorCode::InvalidArgument) {
-            return calculated;
-        }
-
-        if (auto given = effect.attachment->Give(nullptr); !given) {
-            return given;
-        }
-
-        effect.inhibited = false;
-        executes = effect.executesWhenReleased;
-        effect.executesWhenReleased = false;
-        const EffectPeriodInhibition policy = effect.Spec().Effect().periodInhibition;
-        if (effect.HasPeriod() && effect.released && policy != EffectPeriodInhibition::Continue) {
-            RestartPeriod(effect);
-            executes = executes || policy == EffectPeriodInhibition::ExecuteAndRestart;
-        }
-
-        effect.released = true;
-        owner_.Cues().Start(effect.Spec(), true);
-    }
-
-    Settle();
-    Raise(AbilityEffectEventKind::InhibitionChanged, effect);
-    if (executes && !effect.removed && !effect.inhibited) {
-        ExecutePeriodic(effect);
-    }
-
-    return Result<void>::Success();
-}
-
 bool ActiveEffectList::OnAttributesAppeared() noexcept {
     bool added = false;
     for (const UniquePtr<ActiveEffect>& effect : effects_) {
-        if (!effect->removed && !effect->inhibited) {
+        if (!effect->removed && !effect->IsInhibited()) {
             added = effect->attachment->AddMissing() || added;
         }
     }
@@ -833,7 +853,7 @@ bool ActiveEffectList::GiveWaiting() noexcept {
     givesLater_ = false;
     bool given = false;
     for (const UniquePtr<ActiveEffect>& effect : effects_) {
-        if (!effect->removed && !effect->inhibited) {
+        if (!effect->removed && !effect->IsInhibited()) {
             given = effect->attachment->GiveKnown() || given;
         }
     }
@@ -843,7 +863,7 @@ bool ActiveEffectList::GiveWaiting() noexcept {
 
 void ActiveEffectList::RefreshConditions(const tags::TagIdSet& owned) noexcept {
     for (const UniquePtr<ActiveEffect>& effect : effects_) {
-        if (!effect->removed && !effect->inhibited) {
+        if (!effect->removed && !effect->IsInhibited()) {
             effect->attachment->RefreshConditions(owned);
         }
     }
@@ -854,7 +874,8 @@ void ActiveEffectList::RefreshConditions(const tags::TagIdSet& owned) noexcept {
 void ActiveEffectList::ExecutePeriodic(ActiveEffect& effect) noexcept {
     // 실행하는 동안 게임 코드가 이 효과에 쌓으면 적용 값이 통째로 바뀐다. 이번 실행은 앞의 것으로
     // 끝낸다. 레벨이나 넣은 크기만 고치면 남은 변경부터 새 크기다. UE와 같다.
-    const SharedPtr<EffectSpecState> spec = effect.attachment->Spec();
+    const EffectRuleCalls rules = RulesOf(effect);
+    const SharedPtr<EffectSpecState>& spec = rules.spec;
     auto prepared = spec->CaptureTargetTags(owner_);
     if (prepared) {
         prepared = spec->RecaptureMissing(owner_);
@@ -870,13 +891,14 @@ void ActiveEffectList::ExecutePeriodic(ActiveEffect& effect) noexcept {
         return;
     }
 
-    if (auto executed = Execute(spec, HandleOf(effect)); !executed) {
+    if (auto executed = Execute(rules); !executed) {
         ReportSkippedExecution(*spec, executed.Error());
     }
 }
 
-Result<void> ActiveEffectList::Execute(const SharedPtr<EffectSpecState>& spec,
-                                       const AbilityEffectHandle& effect) noexcept {
+Result<void> ActiveEffectList::Execute(const EffectRuleCalls& calls) noexcept {
+    const SharedPtr<EffectSpecState>& spec = calls.spec;
+    const AbilityEffectHandle effect = calls.effect;
     const AbilityEffectTemplate& data = spec->Effect();
     // 변경마다 실제로 한 크기다. 크기를 보내는 신호가 있을 때만 적는다.
     Array<float> applied(*allocator_);
@@ -928,6 +950,15 @@ Result<void> ActiveEffectList::Execute(const SharedPtr<EffectSpecState>& spec,
 
     // 변경을 모두 한 뒤에 한 번 알린다.
     attributes.FlushWith(others);
+    calls.ForEach([&](const EffectRuntimeRule& rule, EffectRuleContext& context) noexcept {
+        // 떨어진 효과의 규칙은 이미 OnRemoved를 받았다.
+        const bool lives = !closing_ && (effect.IsNull() || Find(effect.serial) != nullptr);
+        if (lives) {
+            rule.OnExecuted(context);
+        }
+
+        return lives;
+    });
     AbilityEffectEvent event = MakeEvent(AbilityEffectEventKind::Executed, *spec, nullptr);
     event.effect = effect;
     owner_.NotifyEffect(event);
@@ -961,7 +992,7 @@ AbilityEffectEvent ActiveEffectList::MakeEvent(AbilityEffectEventKind kind,
                               .level = spec.level,
                               .oldStacks = stacks,
                               .stacks = stacks,
-                              .inhibited = effect != nullptr && effect->inhibited};
+                              .inhibited = effect != nullptr && effect->IsInhibited()};
 }
 
 void ActiveEffectList::Raise(AbilityEffectEventKind kind, const ActiveEffect& effect) noexcept {

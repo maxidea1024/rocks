@@ -19,6 +19,14 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
     }
 }
 
+RandomStream& AbilitySystemState::Random() noexcept {
+    if (!random_.HasValue()) {
+        random_.Emplace(component_.GetWorld().RandomSeedOf(component_.Handle()));
+    }
+
+    return random_.Value();
+}
+
 void AbilitySystemState::NotifyEffect(const AbilityEffectEvent& event) noexcept {
     // 원본이 받는 알림의 효과는 다른 컴포넌트의 것이다. 번호가 우연히 같을 수 있다.
     const uint64 serial = event.target == component_.Handle() ? event.effect.serial : AnyEffect;
@@ -125,9 +133,23 @@ void AbilitySystemState::Flush() noexcept {
     const auto owner = component_.GetWorld().GetEntityId(component_.GetOwner());
     flushing_ = true;
     uint32 sent = 0;
+    uint32 reviews = MaxReviews;
+    // 감시자가 받을 때는 효과가 새 태그에 맞게 정리되어 있다(5.3절).
+    const auto review = [&]() noexcept {
+        effects_.ReviewConditions(reviews);
+        SettleConditions();
+    };
+    review();
     while (sent < MaxNotifications && (NotifyTag() || NotifyAttribute())) {
         ++sent;
-        SettleConditions();
+        review();
+    }
+
+    if (reviews == 0) {
+        Log::Error(LogAbilities,
+                   "The effects of actor {Owner} removed and applied each other more than {Limit} "
+                   "times in a row; their tag conditions wait for the next tag change",
+                   owner, MaxReviews);
     }
 
     if (sent == MaxNotifications && DropNotifications()) {

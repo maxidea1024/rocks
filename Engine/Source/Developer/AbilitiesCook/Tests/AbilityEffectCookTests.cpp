@@ -4,6 +4,8 @@
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AttributeKey.h>
 #include <AbilitiesCook/AbilityEffectCook.h>
+#include <AbilitiesTestFixtures/TestEffectRule.generated.h>
+#include <AbilitiesTestFixtures/TestEffectRule.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetNugget/NuggetKey.h>
@@ -19,6 +21,7 @@ namespace rocks::test {
 namespace {
 namespace ability_effect_cook_tests_file {
 
+using abilities_fixture::TestEffectRule;
 using ability_test::AbilityLogs;
 using ability_test::EffectScene;
 
@@ -101,6 +104,27 @@ TEST(AbilityEffectCook_StopsAtEveryProblem) {
           rig.failure.error == ErrorCode::InvalidArgument && rig.failure.asset == rig.entry.id);
     CHECK(!rig.Wrote());
     CHECK(logs.Took(2, 0, EffectAssetPath));
+}
+
+// 게임 규칙이 스스로 찾은 잘못도 쿠킹에서 드러난다.
+TEST(AbilityEffectCook_AsksTheGameRules) {
+    EffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle effect = scene.Effect();
+    TestEffectRule& rule = scene.AddRule<TestEffectRule>(effect);
+    rule.amount.value = -1.0f;
+    {
+        EffectCookRig rig(scene);
+        REQUIRE(rig.ready);
+        CHECK(!rig.Cook());
+        CHECK(rig.failure.code == AssetDiagnosticCode::InvalidAbilityEffect && !rig.Wrote());
+        CHECK(logs.Took(1, 0, "the amount must not be negative"));
+    }
+
+    rule.amount.value = 1.0f;
+    EffectCookRig rig(scene);
+    REQUIRE(rig.ready);
+    CHECK(rig.Cook() && rig.Wrote() && logs.Took(0));
 }
 
 // 사전에서 지워진 태그를 쓰는 효과는 그 사전으로 쿠킹하지 못한다.

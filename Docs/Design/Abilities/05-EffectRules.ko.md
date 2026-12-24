@@ -19,7 +19,7 @@ AB3의 범위다. AB3a부터 AB3d까지 넷으로 나눈다(1.4절). 능력을 �
 | `OnInhibitionChanged(context, inhibited)` | 억제가 걸리거나 풀린 뒤 |
 | `OnRemoved(context, reason)` | 지운 뒤 |
 
-`EffectRuleContext`는 대상 컴포넌트, 효과의 handle, 사본, 적용 문맥, 레벨, 쌓인 수, 원본의 태그, 쓰는 쪽이 넣은 값, 상태, 난수를 준다. 함수를 부르는 동안만 쓴다. `SetInhibited`로 그 효과를 억제하거나 풀 수 있다. 억제의 까닭은 둘이다: 태그 조건과 규칙. 하나라도 있으면 억제다. 규칙이 풀어도 태그 조건이 맞지 않으면 억제된 채다. UE는 마지막에 부른 쪽이 이긴다.
+`EffectRuleContext`는 대상 컴포넌트, 효과의 handle, 사본, 적용 문맥, 레벨, 쌓인 수, 원본의 태그, 쓰는 쪽이 넣은 값, 상태, 난수를 준다. 함수를 부르는 동안만 쓴다. `SetInhibited`로 그 효과를 억제하거나 풀 수 있다. `OnAttached` 안에서 정한 것은 그 반환값이 덮는다. 억제의 까닭은 둘이다: 태그 조건과 규칙. 하나라도 있으면 억제다. 규칙이 풀어도 태그 조건이 맞지 않으면 억제된 채다. UE는 마지막에 부른 쪽이 이긴다.
 
 - 게임 규칙이 있는 효과는 억제된 채 붙는다. `OnAttached`를 모두 부른 뒤, 모두 참이고 태그 조건도 맞으면 그때 태그와 변경을 준다. UE와 같은 순서다. 처음 풀리는 것이므로 `OnInhibitionChanged`는 부르지 않는다. 주다가 할당에 실패하면 효과를 지우고(`OnRemoved`가 간다) 오류다.
 - 쌓을 때는 `CanApply`와 `OnApplied`만 다시 부른다. UE와 같다. 에셋을 고쳐 사본이 바뀐 뒤에 쌓였으면, 앞 사본의 규칙은 `OnRemoved`(이유 `Reloaded`)로 끝내고 새 사본의 규칙을 `OnAttached`부터 시작한다.
@@ -44,7 +44,7 @@ AB3의 범위다. AB3a부터 AB3d까지 넷으로 나눈다(1.4절). 능력을 �
 - 적용 전에 보는 순서는 면역, 태그 조건, 확률, 직접 짠 조건, 게임 규칙의 `CanApply`다. 하나라도 거절하면 나머지는 보지 않는다. 거절의 이유는 면역이면 `Immune`, 나머지는 `Rule`이다. 규칙을 적은 순서는 결과를 바꾸지 않는다. UE는 적은 순서대로 본다.
 - 직접 짠 조건 `EffectCondition`도 `CreateRuntimeCondition`으로 실행 객체 `EffectRuntimeCondition`을 만든다. 규칙보다 작다. 적용할지만 정하는 조건을 여러 효과가 나눠 쓰는 데 쓴다.
 - 태그 사전이 없는 World의 대상은 태그가 없는 것으로 본다. 태그를 주는 효과는 적용하지 못한다(`Unsupported`).
-- 확률은 컴포넌트의 난수 흐름을 쓴다. 씨앗은 World의 것(`AbilityWorldSubsystem::SetRandomSeed`)이고 컴포넌트마다 등록한 순서로 흐름이 다르다. 예측 스텝에서는 네트워킹의 스텝 난수를 써서 다시 돌려도 같은 결과다.
+- 확률은 컴포넌트의 난수 흐름을 쓴다. 씨앗은 `World::RandomSeedOf(컴포넌트)`라, World의 seed가 같고 같은 순서로 실행하면 같은 결과다. 게임 규칙의 `RandomFloat()`도 같은 흐름이다. 예측 스텝에서는 네트워킹의 스텝 난수를 써서 다시 돌려도 같은 결과다.
 - `removal` 조건은 적용할 때도 본다. 이미 맞으면 적용을 거절한다. UE와 같다.
 - `EffectGrantAbilities`는 억제되면 능력도 빼고 풀리면 다시 준다. 다시 준 능력의 handle은 새것이다.
 - `Instant`인 효과의 `ongoing`·`removal`·`EffectGrantedTags`·`EffectGrantAbilities`·`EffectBlockAbilities`·`EffectImmunity`는 데이터 오류다. 붙어 있지 않아 아무 일도 하지 않는다. 빈 칸이면 오류가 아니다.

@@ -41,7 +41,7 @@ public:
 
         Array<AbilityEffectTemplate>& effects = made.Value()->effects_;
         for (usize index = 0; index < found_.Size(); ++index) {
-            auto effect = effects.TryEmplaceBack(allocator_);
+            auto effect = effects.TryEmplaceBack(dictionary_, allocator_);
             if (!effect) {
                 return Built::Failure(effect.Error());
             }
@@ -91,7 +91,7 @@ private:
         for (const AbilityEffectIssue& issue : issues) {
             broken_ = true;
             Log::Error(LogAbilities, "Ability Effect ({Asset}): {Problem} ({Part} {Item})",
-                       out.name, DescribeAbilityEffectIssue(issue.kind),
+                       out.name, DescribeAbilityEffectIssue(issue),
                        AbilityEffectPartName(issue.part), issue.item);
         }
 
@@ -152,7 +152,7 @@ Result<void> ValidateAbilityEffect(ObjectRegistry& assets, const ObjectAccessCon
                                    ObjectHandle effect, const tags::TagDictionary& dictionary,
                                    Array<AbilityEffectIssue>& out) noexcept {
     Allocator& allocator = out.GetAllocator();
-    AbilityEffectTemplate discarded(allocator);
+    AbilityEffectTemplate discarded(dictionary, allocator);
     Array<ObjectHandle> overflow(allocator);
     return AbilityEffectReader(assets, access, dictionary, allocator, out)
         .Read(effect, discarded, overflow);

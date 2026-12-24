@@ -7,6 +7,7 @@
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/EffectDurationSet.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -146,14 +147,31 @@ Result<SharedPtr<EffectSpecState>> EffectSpecState::TryMakeLinked(const EffectSp
         return Linked::Failure(copied.Error());
     }
 
-    if (auto copied = linked.sourceTags_.TryCopyFrom(original.sourceActorTags_); !copied) {
-        return Linked::Failure(copied.Error());
+    if (auto updated = linked.UpdateSourceTags(); !updated) {
+        return Linked::Failure(updated.Error());
     }
 
     return made;
 }
 
 // --- 잡기 ---
+
+Result<void> EffectSpecState::UpdateSourceTags() noexcept {
+    if (auto copied = sourceTags_.TryCopyFrom(sourceActorTags_); !copied) {
+        return copied;
+    }
+
+    const tags::TagIdSet* const own[] = {&Effect().assetTags, &addedAssetTags_};
+    for (const tags::TagIdSet* const set : own) {
+        for (const tags::TagId tag : set->Tags()) {
+            if (auto added = sourceTags_.TryAdd(tag); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 Result<void> EffectSpecState::CaptureSide(AbilitySystemState& state,
                                           AttributeCaptureSide side) noexcept {
@@ -183,10 +201,10 @@ Result<void> EffectSpecState::CaptureSource(AbilitySystemState& source) noexcept
         if (auto copied = sourceActorTags_.TryCopyFrom(tags->Owned()); !copied) {
             return copied;
         }
+    }
 
-        if (auto copied = sourceTags_.TryCopyFrom(tags->Owned()); !copied) {
-            return copied;
-        }
+    if (auto updated = UpdateSourceTags(); !updated) {
+        return updated;
     }
 
     // 쏜 때의 원본이 기간을 정한다. 날아가는 동안 버프가 끝나도 그대로다. UE도 굳힌다.

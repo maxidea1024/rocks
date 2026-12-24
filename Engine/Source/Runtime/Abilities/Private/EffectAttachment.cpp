@@ -28,9 +28,18 @@ bool EffectAttachment::Matches(usize modifier, const tags::TagIdSet* owned) cons
 
 // --- 주기 ---
 
+tags::TagId EffectAttachment::GrantedTag(usize index) const noexcept {
+    const Span<const tags::TagId> own = spec_->Effect().grantedTags.Tags();
+    return index < own.Size() ? own[index] : spec_->grantedTags.Tags()[index - own.Size()];
+}
+
+usize EffectAttachment::GrantedCount() const noexcept {
+    return spec_->Effect().grantedTags.Count() + spec_->grantedTags.Count();
+}
+
 Result<void> EffectAttachment::GiveTags() noexcept {
-    const Span<const tags::TagId> granted = spec_->grantedTags.Tags();
-    if (granted.IsEmpty()) {
+    const usize count = GrantedCount();
+    if (count == 0) {
         return Result<void>::Success();
     }
 
@@ -39,8 +48,8 @@ Result<void> EffectAttachment::GiveTags() noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    while (givenTags_ < granted.Size()) {
-        if (auto added = counts->TryAdd(granted[givenTags_], TagGrant::Effect); !added) {
+    while (givenTags_ < count) {
+        if (auto added = counts->TryAdd(GrantedTag(givenTags_), TagGrant::Effect); !added) {
             return added;
         }
 
@@ -170,10 +179,9 @@ void EffectAttachment::Take() noexcept {
         }
     }
 
-    const Span<const tags::TagId> granted = spec_->grantedTags.Tags();
     while (givenTags_ > 0) {
         --givenTags_;
-        (void)target_.Tags()->Remove(granted[givenTags_], TagGrant::Effect);
+        (void)target_.Tags()->Remove(GrantedTag(givenTags_), TagGrant::Effect);
     }
 
     TakeCues();

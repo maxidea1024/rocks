@@ -84,6 +84,9 @@ private:
         bool active = false;
     };
 
+    // 준 태그의 차례대로 index번째다. 효과의 것이 먼저, 이번 적용에만 더한 것이 다음이다.
+    tags::TagId GrantedTag(usize index) const noexcept;
+    usize GrantedCount() const noexcept;
     Result<void> GiveTags() noexcept;
     Result<void> GiveCues() noexcept;
     // 켠 신호를 모두 끈다. Give가 가운데서 실패했으면 켠 만큼이다.

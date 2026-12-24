@@ -1,5 +1,20 @@
 #include "AbilityEffectTestSupport.h"
 
+#include <Abilities/EffectAssetTags.generated.h>
+#include <Abilities/EffectAssetTags.h>
+#include <Abilities/EffectChance.generated.h>
+#include <Abilities/EffectChance.h>
+#include <Abilities/EffectCondition.generated.h>
+#include <Abilities/EffectCustomCondition.generated.h>
+#include <Abilities/EffectCustomCondition.h>
+#include <Abilities/EffectGrantedTags.generated.h>
+#include <Abilities/EffectGrantedTags.h>
+#include <Abilities/EffectTagConditions.generated.h>
+#include <Abilities/EffectTagConditions.h>
+#include <AbilitiesTestFixtures/TestEffectCondition.generated.h>
+#include <AbilitiesTestFixtures/TestEffectCondition.h>
+#include <AbilitiesTestFixtures/TestEffectRule.generated.h>
+#include <AbilitiesTestFixtures/TestEffectRule.h>
 #include <Abilities/AbilityEffectIssue.h>
 #include <Abilities/AbilityEffectTemplate.h>
 #include <Abilities/AbilityTemplateSet.h>
@@ -11,6 +26,7 @@ namespace rocks::test {
 namespace {
 namespace ability_template_tests_file {
 
+using abilities_fixture::TestEffectRule;
 using ability_test::AbilityLogs;
 using ability_test::EffectScene;
 using ability_test::VitalKeys;
@@ -119,6 +135,58 @@ TEST(AbilityTemplate_CopiesEveryField) {
     REQUIRE(effect.overflowEffects.Size() == 1);
     CHECK(set->Effect(effect.overflowEffects[0]).asset ==
           asset_test::FixedId(EffectScene::FirstPackage + 2));
+}
+
+// 규칙 하나하나가 실행 사본의 자기 칸으로 간다.
+void AddEveryRule(EffectScene& scene, ObjectHandle asset) noexcept {
+    scene.AddTag(scene.AddRule<EffectAssetTags>(asset).tags, "Team");
+    scene.AddTag(scene.AddRule<EffectGrantedTags>(asset).tags, "State.Stunned");
+    EffectTagConditions& conditions = scene.AddRule<EffectTagConditions>(asset);
+    scene.AddTag(conditions.application.required, "State.Rooted");
+    scene.AddTag(conditions.ongoing.required, "State");
+    scene.AddTag(conditions.removal.ignored, "Team");
+    EffectChance& chance = scene.AddRule<EffectChance>(asset);
+    const ObjectHandle table = scene.Table("Chance", 0.0f, 1.0f);
+    scene.Link<EffectChance>(chance.Handle(), chance.chance.table, table);
+    chance.chance.row = scene.Text("Chance");
+    chance.chance.value = 0.5f;
+    EffectCustomCondition& custom = scene.AddRule<EffectCustomCondition>(asset);
+    for (uint32 count = 0; count < 2; ++count) {
+        scene.Append<EffectCustomCondition>(
+            custom.Handle(), custom.conditions,
+            scene.Sub<abilities_fixture::TestEffectCondition>(custom.Handle()));
+    }
+
+    TestEffectRule& game = scene.AddRule<TestEffectRule>(asset);
+    scene.AddTag(game.tags, "Team");
+    scene.AddTag(game.requirements.required, "Team");
+}
+
+TEST(AbilityTemplate_CopiesTheRules) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    scene.Edit(asset).durationPolicy = EffectDurationPolicy::Infinite;
+    {
+        const auto plain = scene.Built(asset);
+        const AbilityEffectTemplate& effect = plain->Effect(AbilityTemplateSet::Root);
+        CHECK(effect.assetTags.IsEmpty() && effect.grantedTags.IsEmpty());
+        CHECK(effect.applicationTags.IsEmpty() && effect.ongoingTags.IsEmpty());
+        CHECK(effect.removalTags.IsEmpty() && !effect.chance.HasValue());
+        CHECK(effect.conditions.IsEmpty() && effect.rules.IsEmpty());
+    }
+
+    AddEveryRule(scene, asset);
+    const auto set = scene.Built(asset);
+    const AbilityEffectTemplate& effect = set->Effect(AbilityTemplateSet::Root);
+    const auto tag = [&](StringView name) noexcept { return scene.dictionary.Find(name); };
+    CHECK(effect.assetTags.Count() == 1 && effect.assetTags.HasExact(tag("Team")));
+    CHECK(effect.grantedTags.Count() == 1 && effect.grantedTags.HasExact(tag("State.Stunned")));
+    CHECK(effect.applicationTags.Required().HasExact(tag("State.Rooted")));
+    CHECK(effect.ongoingTags.Required().HasExact(tag("State")));
+    CHECK(effect.removalTags.Ignored().HasExact(tag("Team")));
+    REQUIRE(effect.chance.HasValue());
+    CHECK(effect.chance.Value().At(3.0f) == 0.5f && effect.chance.Value().At(1.0f) == 0.0f);
+    CHECK(effect.conditions.Size() == 2 && effect.rules.Size() == 1);
 }
 
 TEST(AbilityTemplate_CueLevelIsClamped) {
@@ -371,6 +439,7 @@ TEST(AbilityTemplate_ReportsAllocationFailure) {
     const ObjectHandle cue = scene.Sub<EffectCue>(asset);
     scene.AddTag(scene.Get<EffectCue>(cue).tags, "Team");
     scene.Append<AbilityEffect>(asset, data.cues, cue);
+    AddEveryRule(scene, asset);
 
     bool finished = false;
     for (usize attempt = 1; !finished; ++attempt) {

@@ -5,6 +5,7 @@
 #include <Abilities/EffectMagnitude.h>
 #include <Abilities/EffectModifier.h>
 #include <Abilities/EffectPeriodInhibition.h>
+#include <Abilities/EffectRule.h>
 #include <Abilities/EffectStackDuration.h>
 #include <Abilities/EffectStackExpiration.h>
 #include <Abilities/EffectStackPeriod.h>
@@ -31,7 +32,7 @@ class ROCKS_ABILITIES_API AbilityEffect final : public Asset {
 
 public:
     explicit AbilityEffect(Allocator& allocator) noexcept
-        : modifiers(allocator), overflowEffects(allocator), cues(allocator) {
+        : modifiers(allocator), overflowEffects(allocator), rules(allocator), cues(allocator) {
     }
 
     // --- 기간 ---
@@ -75,6 +76,12 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Stacking") bool denyOverflow = false;
     // 거절할 때 쌓인 것도 모두 지운다. denyOverflow와 함께 켠다.
     ROCKS_PROPERTY(Edit, Category = "Stacking") bool clearOnOverflow = false;
+
+    // --- 규칙 ---
+
+    // 태그, 받는 조건처럼 효과에 붙이는 것이다. 같은 종류는 하나만 둔다. 적은 순서는 결과를 바꾸지
+    // 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Rules") ObjectRefArray<EffectRule> rules;
 
     // --- 연출 ---
 
