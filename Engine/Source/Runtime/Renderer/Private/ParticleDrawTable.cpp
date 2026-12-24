@@ -537,17 +537,35 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
             continue;
         }
 
+        // 레코드와 표가 장치 상한에 들어가지 않는 묶음만 버린다. 큰 ribbon 하나가 다른 묶음을
+        // 지우지 않는다.
+        const usize batchRecord = static_cast<usize>(RecordElements(batch)) * WordsPerElement;
+        const usize batchTable = TableWords(batch);
+        if (recordWords + tableWords + batchRecord + batchTable > maxWords_) {
+            ++droppedBatches_;
+            if (!capReported_) {
+                capReported_ = true;
+                Log::Warning(LogRenderer,
+                             "Render particle batch records and tables are over the device buffer "
+                             "limit of {Limit} dwords; the batches that do not fit are not drawn "
+                             "(reported once)",
+                             maxWords_);
+            }
+
+            continue;
+        }
+
         if (auto pushed = accepted.TryPushBack(static_cast<uint32>(index)); !pushed) {
             return pushed;
         }
 
-        recordWords += static_cast<usize>(RecordElements(batch)) * WordsPerElement;
-        tableWords += TableWords(batch);
+        recordWords += batchRecord;
+        tableWords += batchTable;
     }
 
     const uint64 fixedWords = recordWords + tableWords;
     // 값은 CVar 상한과 장치 상한 안에서 앞부분만 올린다. 그 밖을 읽는 묶음은 버린다.
-    const uint64 room = maxWords_ > fixedWords ? maxWords_ - fixedWords : 0;
+    const uint64 room = maxWords_ - fixedWords;
     const uint64 valueRoom = math::Min(room, static_cast<uint64>(settings.maxValues));
     floatCount_ =
         static_cast<uint32>(math::Min(valueRoom, static_cast<uint64>(particles.values.Size())));
@@ -556,12 +574,6 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
     floatStart_ = static_cast<uint32>(recordWords);
     halfStart_ = floatStart_ + floatCount_;
     const uint32 tableStart = halfStart_ + (halfCount_ + 1u) / 2u;
-    if (fixedWords > maxWords_) {
-        droppedBatches_ += accepted.Size();
-        accepted.Clear();
-        tableWords = 0;
-    }
-
     if (auto resized = words_.TryResize(static_cast<usize>(tableStart) + tableWords); !resized) {
         return resized;
     }

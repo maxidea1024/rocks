@@ -248,6 +248,18 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         const Span<const RenderMaterialTextureOverride> textureOverrides =
             particleSet != nullptr ? particleOverrides.Textures(*particleSet)
                                    : Span<const RenderMaterialTextureOverride>();
+        // 덮어쓴 텍스처가 준비될 때까지 그 묶음을 더하지 않는다(메시 pass와 같다 — 실패가 아니다).
+        bool overridesReady = true;
+        for (const RenderMaterialTextureOverride& entry : textureOverrides) {
+            auto textureState = handles.State(RenderHandle{entry.texture.slot});
+            overridesReady = overridesReady && textureState &&
+                             textureState.Value() == RenderResourceState::Ready;
+        }
+
+        if (!overridesReady) {
+            continue;
+        }
+
         const MaterialPassShaders& shaders =
             sprite ? material->volumetricFogVoxelizeSprite : material->volumetricFogVoxelize;
         GraphicsPipelineRequest request;

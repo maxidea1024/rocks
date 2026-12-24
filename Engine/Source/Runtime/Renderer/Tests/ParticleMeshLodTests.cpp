@@ -100,6 +100,11 @@ TEST(ParticleMeshLod_ParticleSphere) {
     CHECK(Near(local.center, Vec3d(300.0, 20.0, 12.0)));
     CHECK(Near(local.radius, 300.0));
 
+    // 월드 offset도 그리는 자리처럼 물체 배율을 받는다.
+    const ParticleMeshSphere shifted = ParticleMeshParticleSphere(
+        settings, Bounds(), object, position, QuarterTurn(), scale, Vec3d(7.0, 0.0, 0.0));
+    CHECK(Near(shifted.center, Vec3d(321.0, 20.0, 5.0)));
+
     // 메시 회전을 먼저, 입자 회전을 뒤에 건다. 길이가 없는 입자 회전은 항등이다.
     settings.localSpace = false;
     settings.worldOrigin = Vec3d();

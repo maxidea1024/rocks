@@ -14964,7 +14964,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // 외부 업스케일러가 반투명 앞 장면 색을 읽는가다(50.6절 UP2d — UE FSR plugin PostOpaque
         // 사본 자리, 반투명을 그리는 view만). scene 공급 복사본과 같은 복사 pass를 함께 쓴다. 엔진
-        // super resolution은 깜박임 판정을 할 때만 읽는다(54.2절 5항).
+        // super resolution은 깜박임 판정이나 가는 물체 판정을 할 때만 읽는다(54.2절 5항·54.6절).
         bool upscalerPreTranslucency = false;
         if (translucentDraws && view.view.temporalAA) {
             const TemporalUpscalerMethod method =
@@ -14974,7 +14974,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 temporalUpscalerAvailability_.methods[static_cast<uint32>(method)]
                     .needsPreTranslucencyColor &&
                 (method != TemporalUpscalerMethod::SuperResolution ||
-                 view.view.post.superResolution.flickering);
+                 view.view.post.superResolution.flickering ||
+                 view.view.post.superResolution.thinGeometry);
         }
 
         GraphTexture translucentSceneColorCopy{};

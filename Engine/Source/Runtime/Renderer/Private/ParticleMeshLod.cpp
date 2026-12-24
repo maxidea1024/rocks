@@ -23,6 +23,17 @@ double LargestAxisScale(const Mat4d& localToWorld) noexcept {
     return math::Sqrt(math::Max(math::Max(x, y), z));
 }
 
+// 월드 벡터를 물체의 배율 없는 축으로 옮긴다. 셰이더 ParticleMeshVectorFromWorld와 같다.
+Vec3d ObjectAxesFromWorld(const Mat4d& localToWorld, const Vec3d& value) noexcept {
+    const auto component = [&](const Vec3d& axis) noexcept {
+        const Vec3d world = localToWorld.TransformVector(axis);
+        const double length = math::Sqrt(world.LengthSquared());
+        return length > 0.0 ? Dot(value, world) / length : 0.0;
+    };
+    return Vec3d(component(Vec3d(1.0, 0.0, 0.0)), component(Vec3d(0.0, 1.0, 0.0)),
+                 component(Vec3d(0.0, 0.0, 1.0)));
+}
+
 Quat NormalizedRotation(const Quat& rotation) noexcept {
     auto normalized = rotation.TryNormalize();
     return normalized ? normalized.Value() : Quat::Identity();
@@ -76,7 +87,10 @@ ParticleMeshSphere ParticleMeshParticleSphere(const RenderMeshParticleSettings& 
     ParticleMeshSphere sphere;
     sphere.radius = bounds.sphereRadius * LargestScale(MultiplyComponents(meshScale, scale));
     if (settings.localSpace) {
-        sphere.center = localToWorld.TransformPoint(simulated) + worldOffset;
+        // 그리는 메시처럼 offset을 시뮬레이션 공간에서 더한다. 물체 배율이 offset에도 걸린다(UE GPU
+        // 식. UE CPU 구는 배율을 걸지 않아 그린 자리와 어긋난다).
+        sphere.center =
+            localToWorld.TransformPoint(simulated + ObjectAxesFromWorld(localToWorld, worldOffset));
         sphere.radius *= LargestAxisScale(localToWorld);
     } else {
         sphere.center = settings.worldOrigin + simulated + worldOffset;

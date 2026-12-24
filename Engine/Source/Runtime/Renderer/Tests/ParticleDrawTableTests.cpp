@@ -460,6 +460,13 @@ TEST(ParticleDrawTable_ValueLimitDropsLaterBatches) {
     REQUIRE(bench.Build(frame));
     CHECK(bench.table.Draws().IsEmpty());
     CHECK(bench.table.DroppedBatches() == 3);
+
+    // 레코드 하나와 값만 들어가는 장치 상한이면 앞 묶음은 남는다.
+    ++bench.frame;
+    bench.maxElements = render::ParticleSpriteRecordUint4Count + 2;
+    REQUIRE(bench.Build(frame));
+    CHECK(bench.table.Draws().Size() == 1);
+    CHECK(bench.table.DroppedBatches() == 4);
 }
 
 // 정렬 방식마다의 순서다. 투명일 때만 정렬하는 설정이면 불투명 묶음은 입자 순이고, 그림자 view는

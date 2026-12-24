@@ -82,9 +82,10 @@ float2 SuperResolutionDecodeHole(uint bits) {
     return float2(angle, float(lengthBits) / SuperResolutionHoleLengthScale);
 }
 
-// 원근 투영의 가림 표면이다: 큰 값이 가까운 표면이다(device Z ≤ 1이라 half의 위 두 bit는 0이다).
+// 원근 투영의 가림 표면이다: 큰 값이 가까운 표면이다. device Z를 1에서 자르므로 half의 위 두 bit는
+// 0이다. 이전 프레임에 near plane 앞이던 표면은 1을 넘을 수 있고, 자르지 않으면 가장 먼 값이 된다.
 uint SuperResolutionPackOccluder(float deviceZ, uint hole) {
-    return (f32tof16(deviceZ) << SuperResolutionHoleBits) | hole;
+    return (f32tof16(min(deviceZ, 1.0)) << SuperResolutionHoleBits) | hole;
 }
 
 float SuperResolutionOccluderDepth(uint packed) {
