@@ -94,7 +94,7 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 
 `EffectCueElement`
 
-- 신호에 위치가 있거나 `attach`가 `None`이면 `SpawnEffectAt`, 붙이면 `SpawnEffectAttached`로 만든다. 끝나면 스스로 사라진다.
+- 붙이지 않으면 `SpawnEffectAt`, 붙이면 `SpawnEffectAttached`로 만든다. 끝나면 스스로 사라진다.
 - `magnitudeVariable`을 적으면 켜기 전에 그 User 변수(실수)에 정규화한 크기를 넣는다. 그 변수가 없는 시스템이면 Plume이 Warning을 남긴다.
 - 끌 때는 새 입자만 멈춘다. 아직 켜지지 않았으면 만든 것을 바로 없앤다.
 - 끝나지 않는 Plume 시스템을 한 번짜리 목록에 넣은 잘못은 아직 찾지 못한다. Plume에 시스템이 끝나는지 알려 주는 함수가 없다. UE는 `IsLooping`으로 검사한다.
