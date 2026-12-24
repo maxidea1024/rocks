@@ -6,7 +6,8 @@ namespace rocks::ability_test {
 StringView AbilityScriptSchema() noexcept {
     return R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
-{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true, "functions": [
+  { "name": "RequestDestroy", "id": @{Actor:RequestDestroy}, "deferred": true } ] },
 { "name": "Component", "id": @{Component}, "kind": "object" },
 { "name": "PrimitiveComponent", "id": @{PrimitiveComponent}, "kind": "object", "base": "SceneComponent" },
 { "name": "AbilitySystemComponent", "id": @{AbilitySystemComponent}, "kind": "object", "base": "Component", "functions": [

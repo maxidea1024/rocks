@@ -37,18 +37,23 @@ void AbilitySystemState::NotifyEffect(const AbilityEffectEvent& event) noexcept 
     const bool isOwn =
         event.target == component_.Handle() && event.kind != AbilityEffectEventKind::Blocked;
     const uint64 serial = isOwn ? event.effect.serial : AnyEffect;
-    effectWatches_.Notify(
-        [serial](uint64 key) noexcept { return key == AnyEffect || key == serial; }, event);
+    // 감시자가 이 효과를 지우면 그 알림이 이 안에서 온다. Sparks는 보낸 순서로 받으므로 먼저
+    // 보낸다.
     if (!closed_) {
         AbilityScriptNotices::Send(component_, event);
     }
+
+    effectWatches_.Notify(
+        [serial](uint64 key) noexcept { return key == AnyEffect || key == serial; }, event);
 }
 
 void AbilitySystemState::NotifyAbility(const AbilityEvent& event) noexcept {
-    abilityWatches_.Notify([](uint64) noexcept { return true; }, event);
+    // 위와 같은 까닭으로 먼저 보낸다.
     if (!closed_) {
         AbilityScriptNotices::Send(component_, event);
     }
+
+    abilityWatches_.Notify([](uint64) noexcept { return true; }, event);
 }
 
 void AbilitySystemState::ReleaseEffectWatches(uint64 serial) noexcept {

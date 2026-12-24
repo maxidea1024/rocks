@@ -171,40 +171,62 @@ Result<WeakObjectRef<AbilityEventWatch>> AbilityScriptWatches::WatchEvent(tags::
         });
 }
 
+Result<void> AbilityScriptWatches::Load(AbilityPreload& object, World& world, ObjectHandle handle,
+                                        const SoftObjectRef<AbilityEffect>& effect) noexcept {
+    auto lease = owner_.Component().Preload(effect);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    if (!lease.Value().IsFinished()) {
+        // 부르는 동안 객체를 빌려 쓰는 중이 아니다.
+        auto function = AbilityTemplateLease::Finished::TryCreate(
+            *allocator_, [&world, handle](ErrorCode) noexcept {
+                SendFromWatch<AbilityPreload>(
+                    world, handle,
+                    [](AbilityPreload& target, const EventContext& context) noexcept {
+                        target.finished.Broadcast(context);
+                    });
+            });
+        if (!function) {
+            return Result<void>::Failure(function.Error());
+        }
+
+        if (auto asked = lease.Value().OnFinished(Move(function.Value())); !asked) {
+            return asked;
+        }
+    }
+
+    object.lease_ = Move(lease.Value());
+    object.state_ = owner_.SharedFromThis();
+    return Result<void>::Success();
+}
+
 Result<WeakObjectRef<AbilityPreload>>
 AbilityScriptWatches::Preload(const SoftObjectRef<AbilityEffect>& effect) noexcept {
-    return FindOrAdd<AbilityPreload>(
+    using Found = Result<WeakObjectRef<AbilityPreload>>;
+    // 같은 에셋이면 같은 객체이므로 다른 하위 객체를 먼저 거른다.
+    if (!effect.objectPath.IsEmpty()) {
+        return Found::Failure(ErrorCode::InvalidArgument);
+    }
+
+    World& world = owner_.Component().GetWorld();
+    auto found = FindOrAdd<AbilityPreload>(
         preloads_, effect.asset, [&](AssetId key) noexcept { return key == effect.asset; },
-        [&](AbilityPreload& object, World& world, ObjectHandle handle,
-            AbilityWatchHandle&) noexcept -> Result<void> {
-            auto lease = owner_.Component().Preload(effect);
-            if (!lease) {
-                return Result<void>::Failure(lease.Error());
-            }
-
-            if (!lease.Value().IsFinished()) {
-                // 부르는 동안 객체를 빌려 쓰는 중이 아니다.
-                auto function = AbilityTemplateLease::Finished::TryCreate(
-                    *allocator_, [&world, handle](ErrorCode) noexcept {
-                        SendFromWatch<AbilityPreload>(
-                            world, handle,
-                            [](AbilityPreload& target, const EventContext& context) noexcept {
-                                target.finished.Broadcast(context);
-                            });
-                    });
-                if (!function) {
-                    return Result<void>::Failure(function.Error());
-                }
-
-                if (auto asked = lease.Value().OnFinished(Move(function.Value())); !asked) {
-                    return asked;
-                }
-            }
-
-            object.lease_ = Move(lease.Value());
-            object.state_ = owner_.SharedFromThis();
-            return Result<void>::Success();
+        [&](AbilityPreload& object, World&, ObjectHandle handle, AbilityWatchHandle&) noexcept {
+            return Load(object, world, handle, effect);
         });
+    if (!found) {
+        return found;
+    }
+
+    // 앞서 읽지 못한 것이면 다시 읽는다.
+    const ObjectHandle handle = found.Value().Handle();
+    const auto loaded = world.With<AbilityPreload>(handle, [&](AbilityPreload& object) noexcept {
+        return object.IsFinished() && !object.IsReady() ? Load(object, world, handle, effect)
+                                                        : Result<void>::Success();
+    });
+    return loaded ? Move(found) : Found::Failure(loaded.Error());
 }
 
 void AbilityScriptWatches::Forget(ObjectHandle object) noexcept {

@@ -119,9 +119,9 @@ AbilitySystemComponent::ScriptAbilitiesWithTags(const tags::TagSet& tags) const 
 
 Optional<AbilityHandle> AbilitySystemComponent::ScriptFindAbility(
     const SoftObjectRef<AbilityDefinition>& definition) const noexcept {
-    if (state_ && !definition.asset.IsNull()) {
+    if (state_ && !definition.asset.IsNull() && definition.objectPath.IsEmpty()) {
         for (const SharedPtr<detail::AbilityGrant>& grant : state_->Abilities().Grants()) {
-            if (grant->asset == definition.asset) {
+            if (grant->asset == definition.asset && !grant->IsLeaving()) {
                 return Optional<AbilityHandle>(AbilityHandle{Handle(), grant->serial});
             }
         }

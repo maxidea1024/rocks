@@ -539,7 +539,8 @@ public:
     ROCKS_FUNCTION(ScriptCallable, Pure)
     Optional<AbilityCooldownTime> CooldownRemaining(const AbilityHandle& ability) const noexcept;
 
-    // definition으로 받은 능력 가운데 먼저 받은 것을 시작시킨다. 오류는 TryActivate와 같다.
+    // definition으로 받은 능력 가운데 먼저 받은 것을 시작시킨다. 빼기로 한 것은 건너뛴다. 오류:
+    // 비었거나 패키지 안의 하위 객체를 가리키면 InvalidArgument, 나머지는 TryActivate와 같다.
     Result<AbilityActivation>
     TryActivateDefinition(const SoftObjectRef<AbilityDefinition>& definition) noexcept;
 
@@ -696,7 +697,7 @@ public:
     Result<void> RemoveCue(const AbilityCueHandle& cue) noexcept;
 
     // --- Sparks가 듣는 event(Docs/Design/Abilities 9.4절) ---
-    // C++의 알림 뒤에 온다. C++는 WatchAbilities와 WatchEffects를 쓴다. 컴포넌트가 World를 떠나며
+    // 일어난 순서로 온다. C++는 WatchAbilities와 WatchEffects를 쓴다. 컴포넌트가 World를 떠나며
     // 생긴 일은 오지 않을 수 있다.
 
     // 받아서 쓸 준비가 되었다, 뺐다, 시작했다, 비용을 냈다.

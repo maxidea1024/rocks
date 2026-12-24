@@ -860,6 +860,11 @@ AbilitySystemComponent::CooldownRemaining(const AbilityHandle& ability) const no
 
 Result<AbilityActivation> AbilitySystemComponent::TryActivateDefinition(
     const SoftObjectRef<AbilityDefinition>& definition) noexcept {
+    // 에셋 없이 받은 능력의 정의도 비었다.
+    if (definition.asset.IsNull() || !definition.objectPath.IsEmpty()) {
+        return Result<AbilityActivation>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return state_ ? state_->Abilities().ActivateDefinition(definition.asset)
                   : Result<AbilityActivation>::Failure(ErrorCode::NotReady);
 }

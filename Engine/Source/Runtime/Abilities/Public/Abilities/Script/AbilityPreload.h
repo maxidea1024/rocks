@@ -30,7 +30,8 @@ public:
     explicit AbilityPreload(Allocator& allocator) noexcept;
     ~AbilityPreload() noexcept;
 
-    // 읽기가 끝났다. 실패한 것도 끝난 것이다. 한 번 온다. 받을 때 이미 끝나 있었으면 오지 않는다.
+    // 읽기가 끝났다. 실패한 것도 끝난 것이다. 읽을 때마다 한 번 온다. 받을 때 이미 끝나 있었으면
+    // 오지 않는다. 실패한 효과를 Preload에 또 넘기면 같은 객체로 다시 읽는다.
     ROCKS_PROPERTY(ScriptAssignable) Event<> finished;
 
     ROCKS_FUNCTION(ScriptCallable, Pure) bool IsFinished() const noexcept {

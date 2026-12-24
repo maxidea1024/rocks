@@ -180,7 +180,7 @@ class DashButton : Component {
 - `BindPlayerInput(pawn)`은 Actor를 받는다. Pawn이 아니면 Warning 뒤 거짓이다. `pawn`이 지금 플레이어의 입력을 받는 컴포넌트에 `inputMap`을 잇는다. 플레이어가 조종하기 전이면 받을 컴포넌트가 없어 Warning 뒤 거짓이다. 빙의할 때마다 부른다.
 - 쓰는 값: `AbilityScriptGrant`(주는 물건, 더하는 태그, 입력 태그, 한 번 돌고 뺄지), `AbilityScriptEffectQuery`(효과, 수치, 태그 집합 셋, 일으킨 Actor, 준 객체, 모두 고를지), `AbilityScriptCue`(8.2절의 값). 각각 C++의 `AbilityGrantOptions`, `AbilityEffectQuery`, `AbilityCueParameters`에 해당하는 struct다. 질의의 태그 집합은 하나라도 가졌으면 맞는다. 고르는 칸이 모두 비면 아무것도 고르지 않는다. 모든 효과는 `MatchAll`을 켠다. `AbilityScriptCue`에는 물리 머티리얼이 없다. 표면은 `SurfaceType`으로 준다. UE의 태그 질의 식은 C++만이다.
 
-**event.** 컴포넌트의 것이다. C++의 알림(4.7절, 6.4절) 뒤에 온다. 엔진의 일 가운데 일어난 것은 다음 스크립트 단계에 듣는다. 그때는 능력이나 효과가 이미 없을 수 있으므로 필요한 것을 인자로 준다.
+**event.** 컴포넌트의 것이다. 알림(4.7절, 6.4절)이 일어난 순서로 온다. C++의 감시자가 그 자리에서 능력을 끝내거나 효과를 지워도 순서가 뒤집히지 않는다. 엔진의 일 가운데 일어난 것은 다음 스크립트 단계에 듣는다. 그때는 능력이나 효과가 이미 없을 수 있으므로 필요한 것을 인자로 준다.
 
 | event | 때 |
 |---|---|
@@ -207,7 +207,7 @@ class DashButton : Component {
 | `Preload(effect)` | `AbilityPreload` | `Finished()` | `IsFinished()`, `IsReady()`, `Release()` |
 
 - event 이름 `Changed`는 Sparks가 필드의 변화에 쓰는 이름이라 쓰지 못한다.
-- `Finished`는 읽기가 끝날 때 한 번 온다. 이미 끝난 것을 다시 받았으면 오지 않는다. 기다리기 전에 `IsFinished()`를 본다. `Release()`는 읽어 둔 것을 놓는다. 다음 `Preload`는 새 객체다.
+- `Finished`는 읽기가 끝날 때 한 번 온다. 이미 끝난 것을 다시 받았으면 오지 않는다. 기다리기 전에 `IsFinished()`를 본다. 읽지 못한 효과를 `Preload`에 또 넘기면 같은 객체로 다시 읽고, 끝나면 `Finished`가 또 온다. `Release()`는 읽어 둔 것을 놓는다. 다음 `Preload`는 새 객체다.
 
 **수치를 글로 가리키기.** `AbilityWorldSystem`에 `MakeAttribute(set: Class<AttributeSet>?, name: string): AttributeRef`를 더한다. 그런 수치가 없으면 Warning 뒤 빈 값이다. `IsAttributeSet(attribute)`, `IsSameAttribute(a, b)`, `AttributeName(attribute): string`도 둔다. 되풀이해 쓰는 수치는 `@edit var Health: AttributeRef`로 두고 에디터에서 고른다.
 
@@ -252,8 +252,8 @@ class Thorns : Ability {
 - `Next`는 새 결과가 있거나 끝난 프레임에 한 번 온다. 계속 듣는 기다리기의 것이다. 결과가 한 프레임에 여럿이면 `Take…`가 모두 준다. 한 번 듣는 것도 `Next` 뒤에 `Finished`가 온다.
 - 둘 다 다음 스크립트 단계에 보낸다. 이미 이루어진 것도 그렇다. 그래서 만들자마자 `await`하면 놓치지 않는다. 다른 것을 먼저 기다렸으면 `IsFinished()`를 본다. World가 멈춘 동안에는 보내지 않는다.
 - 만드는 함수는 null이 아닌 객체를 준다(`ScriptNonNull`). 부르는 쪽이 `?? return`으로 빠져나가며 능력을 끝내지 않는 실수를 만들지 않는다. 시작하지 못했으면 Warning을 남기고 취소로 끝난 객체를 준다. 도는 능력이 아닌 때, 없는 대상, 잘못된 값이 그렇다. 객체를 만들 메모리도 없으면 스크립트의 실행 오류다.
-- 결과는 `Finished`를 기다린 직후에 읽는다. 끝난 객체는 다음 스크립트 단계까지 산다. 끝나지 않은 것은 능력이 끝날 때까지 산다.
-- 결과를 읽는 함수는 두 가지다. `Event()`처럼 하나를 주는 것은 마지막 결과다. 결과가 없으면 빈 값이다. `TakeEvents()`처럼 목록을 주는 것은 지난번에 꺼낸 뒤의 모든 결과이고, 꺼내면 비운다. 꺼내지 않고 `AbilityWait::MaxResults`(256)개를 넘기면 오래된 것부터 버리고 기다리기마다 한 번 Warning을 남긴다.
+- 결과는 `Finished`를 기다린 직후에 읽는다. 끝난 객체는 다음 스크립트 단계까지 산다. 끝나지 않은 것은 능력이 끝날 때까지 산다. 다른 것을 기다리고 온 사이에 객체가 null이 되었으면 이미 끝난 것이다.
+- 결과를 읽는 함수는 두 가지다. `Event()`처럼 하나를 주는 것은 아직 꺼내지 않은 결과 가운데 마지막 것이다. 없으면 빈 값이다. `TakeEvents()`처럼 목록을 주는 것은 지난번에 꺼낸 뒤의 모든 결과이고, 꺼내면 비운다. 꺼내지 않고 `AbilityWait::MaxResults`(256)개를 넘기면 오래된 것부터 버리고 기다리기마다 한 번 Warning을 남긴다.
 - 값이 없는 기다리기는 `TakeCount()`가 지난번 뒤에 이루어진 수를 준다. 모든 기다리기에 있다.
 - 이벤트의 대상 목록은 읽을 때 만든다. 한 번 듣는 기다리기의 것은 능력의 이번 시작이 끝날 때까지, 계속 듣는 것은 다음 스크립트 단계까지 산다. 더 오래 쓰려면 `KeepWith`를 부른다.
 - `target`이 null이면 능력을 가진 쪽이다. `once`가 거짓이면 능력이 끝나거나 `Cancel()`할 때까지 듣는다.

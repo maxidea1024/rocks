@@ -18,6 +18,12 @@
 #include <Object/SoftObjectRef.h>
 #include <Tags/TagId.h>
 
+namespace rocks {
+
+class World;
+
+} // namespace rocks
+
 namespace rocks::detail {
 
 class AbilitySystemState;
@@ -60,6 +66,10 @@ private:
     template <class T, class Key, class Matches, class Setup>
     Result<WeakObjectRef<T>> FindOrAdd(List<T, Key>& list, const Key& key, const Matches& matches,
                                        const Setup& setup) noexcept;
+
+    // effect를 읽어 object에 쥐여 준다. 실패하면 object는 그대로다.
+    Result<void> Load(AbilityPreload& object, World& world, ObjectHandle handle,
+                      const SoftObjectRef<AbilityEffect>& effect) noexcept;
 
     AbilitySystemState& owner_;
     Allocator* allocator_;

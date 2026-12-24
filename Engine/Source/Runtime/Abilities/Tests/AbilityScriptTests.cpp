@@ -401,28 +401,46 @@ class Looks : Ability {
 class Leaver : Ability {
     var Removes: bool = false;
 
+    // 기다렸다가 뺀다. 능력을 부르던 C++가 없는 때다.
+    var Waits: bool = false;
+
     fn Note(step: int) {
         if (let to = SourceObject() as? Recorder) {
             to.Note(step);
         }
     }
 
+    async fn LeaveLater() {
+        await NextTick();
+        Leave();
+    }
+
     override fn ReceiveActivate() {
         Note(1);
+        if (Waits) {
+            Launch(LeaveLater());
+        } else {
+            Leave();
+        }
+    }
+
+    fn Leave() {
+        // PerExecution이면 끝나는 대로 비므로 적을 곳을 먼저 얻는다.
+        let to = SourceObject() as? Recorder ?? return;
         if (Removes) {
             if (AbilitySystem()?.RemoveAbility(GrantHandle()) ?? false) {
-                Note(6);
+                to.Note(6);
             }
         } else {
             End();
         }
 
-        if (!IsActive() && OwnerActor() != null) {
-            Note(7);
+        if (!IsActive()) {
+            to.Note(OwnerActor() != null ? 7 : 9);
         }
 
         End();
-        Note(8);
+        to.Note(8);
     }
 
     override fn ReceiveEnd(cancelled: bool) {
@@ -440,11 +458,19 @@ class Leaver : Ability {
 class Poker : Actor {
     var Target: Actor? = null;
     var Started: int32 = 0;
+    var Deferred: int32 = 0;
 
     on Start() {
+        let abilities = World.System<AbilityWorldSystem>();
         var poke = AbilityScriptEvent();
         poke.EventTag = Tag("Event.Hit");
-        Started = World.System<AbilityWorldSystem>().SendEvent(Target, poke);
+        Started = abilities.SendEvent(Target, poke);
+        let system = abilities.Find(Target) ?? return;
+        for (ability in system.GivenAbilities()) {
+            if (system.TryActivate(ability) == AbilityActivationOutcome.Deferred) {
+                Deferred = Deferred + 1;
+            }
+        }
     }
 }
 
@@ -512,9 +538,11 @@ constexpr StringView Names[] = {"Recorder",
                                 "Looks.Right",
                                 "Leaver",
                                 "Leaver.Removes",
+                                "Leaver.Waits",
                                 "Poker",
                                 "Poker.Target",
                                 "Poker.Started",
+                                "Poker.Deferred",
                                 "Spawner",
                                 "Spawner.Kind",
                                 "Spawner.Made"};
@@ -813,8 +841,8 @@ TEST(AbilityScript_RestartsAfterTheScriptReturns) {
     }
 }
 
-// 다른 객체의 스크립트가 시킨 시작은 미루지 않는다.
-TEST(AbilityScript_RestartsAtOnceForOthers) {
+// 다른 객체의 스크립트가 다시 시킨 시작도 그 스크립트가 돌아온 뒤에 한 번 한다.
+TEST(AbilityScript_RestartsLaterForOthers) {
     AbilityFlowScene scene;
     REQUIRE(scene.ready);
     AbilityLogs logs;
@@ -826,30 +854,45 @@ TEST(AbilityScript_RestartsAtOnceForOthers) {
     const ObjectHandle poker = scene.SpawnScript("Poker");
     scene.SetObject(poker, "Poker.Target", scene.Abilities().GetOwner());
     REQUIRE(scene.world.Frame());
-    CHECK(scene.Traced(29) && scene.IntIs(poker, "Poker.Started", 1));
+    CHECK(scene.Traced(29) && scene.IntIs(poker, "Poker.Started", 0));
+    CHECK(scene.IntIs(poker, "Poker.Deferred", 1));
     CHECK(scene.Abilities().IsAbilityActive(ability) && logs.Took(0));
 }
 
 // 끝나거나 빠져도 부르던 함수는 마저 돈다.
 TEST(AbilityScript_MayLeaveInsideItsOwnFunction) {
-    for (const AbilityInstancing instancing :
-         {AbilityInstancing::PerActor, AbilityInstancing::PerExecution}) {
+    struct Case {
+        AbilityInstancing instancing = AbilityInstancing::PerActor;
+        bool removes = false;
+        bool waits = false;
+        int64 expected = 0;
+    };
+
+    // C++가 능력을 부르는 동안의 빼기는 그것이 돌아온 뒤다. 그 밖에서는 바로 취소하고 뺀다.
+    constexpr Case Cases[] = {{AbilityInstancing::PerActor, false, false, 1278},
+                              {AbilityInstancing::PerActor, false, true, 1278},
+                              {AbilityInstancing::PerActor, true, false, 16285},
+                              {AbilityInstancing::PerActor, true, true, 135698},
+                              {AbilityInstancing::PerExecution, false, false, 1298},
+                              {AbilityInstancing::PerExecution, true, false, 16285},
+                              {AbilityInstancing::PerExecution, true, true, 135698}};
+    for (const Case& now : Cases) {
         AbilityFlowScene scene;
         REQUIRE(scene.ready);
         AbilityLogs logs;
         const ObjectHandle definition = scene.ScriptDefinition("Leaver");
-        scene.Edit(definition).instancing = instancing;
-        auto& parameters =
-            scene.assets.AddParameter(definition, "Removes", PropertyBagPropertyType::Bool);
-        const AbilityHandle ends = scene.GiveRecorded(definition);
-        CHECK(scene.Started(ends) && scene.Traced(1278));
-        CHECK(scene.Abilities().HasAbility(ends) && scene.world.Frame());
+        scene.Edit(definition).instancing = now.instancing;
+        for (const StringView name : {StringView("Removes"), StringView("Waits")}) {
+            auto& parameters =
+                scene.assets.AddParameter(definition, name, PropertyBagPropertyType::Bool);
+            REQUIRE(parameters.SetBool(name, name == "Removes" ? now.removes : now.waits));
+        }
 
-        REQUIRE(parameters.SetBool("Removes", true));
-        const AbilityHandle leaves = scene.GiveRecorded(definition);
-        CHECK(scene.Started(leaves) && scene.Traced(135678));
-        CHECK(!scene.Abilities().HasAbility(leaves) && scene.world.Frame());
-        CHECK(logs.Took(0));
+        const AbilityHandle ability = scene.GiveRecorded(definition);
+        CHECK(scene.Started(ability));
+        scene.Frames(2);
+        CHECK(scene.Traced(now.expected));
+        CHECK(scene.Abilities().HasAbility(ability) != now.removes && logs.Took(0));
     }
 }
 

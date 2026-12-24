@@ -4,6 +4,8 @@
 #include <AbilitiesTestFixtures/TestPowerSet.h>
 #include <Abilities/AbilityCueNotice.h>
 #include <Abilities/AbilityCueParameters.h>
+#include <Abilities/AbilityEffectEvent.h>
+#include <Abilities/AbilityEvent.h>
 #include <Abilities/AbilityEventData.h>
 #include <Abilities/IAbilityCueSink.h>
 #include <Abilities/Script/AbilityPreload.generated.h>
@@ -179,6 +181,12 @@ class Effects : Checker {
     var Burn: Soft<AbilityEffect>? = null;
     var Hurt: Soft<AbilityEffect>? = null;
 
+    fn Tagged(asset: Tag): AbilityScriptEffectQuery {
+        var query = AbilityScriptEffectQuery();
+        query.AssetTags.Add(asset);
+        return query;
+    }
+
     fn Look(system: AbilitySystemComponent) {
         let abilities = World.System<AbilityWorldSystem>();
         let maxHealth = abilities.MakeAttribute(Vitals, "maxHealth");
@@ -205,6 +213,19 @@ class Effects : Checker {
         Expect(system.ActiveEffectsMatching(query).Count == 1);
         query.EffectAsset = Burn;
         Expect(system.ActiveEffectsMatching(query).Count == 0);
+        Expect(abilities.IsEffectSet(effect) && abilities.IsSameEffect(effect, system.ActiveEffectsMatching(Tagged(Tag("Ability.Dash")))[0]));
+        Expect(system.ActiveEffectsMatching(Tagged(Tag("Team"))).Count == 0);
+        var source = AbilityScriptEffectQuery();
+        source.SourceTags.Add(Tag("Team"));
+        Expect(system.ActiveEffectsMatching(source).Count == 0);
+        var giver = AbilityScriptEffectQuery();
+        giver.Instigator = system.OwnerActor();
+        Expect(system.ActiveEffectsMatching(giver).Count == 1);
+        giver.Instigator = this;
+        Expect(system.ActiveEffectsMatching(giver).Count == 0);
+        var thing = AbilityScriptEffectQuery();
+        thing.SourceObject = this;
+        Expect(system.ActiveEffectsMatching(thing).Count == 0);
         Expect(system.RemoveEffectsWithTags(TagSet()) == 0 && system.HasEffect(effect));
     }
 
@@ -241,6 +262,8 @@ class Effects : Checker {
         var rooted = TagSet();
         rooted.Add(Tag("State.Rooted"));
         Expect(system.HasTag(Tag("State.Rooted")) && system.RemoveEffectsWithTags(rooted) == 1);
+        _ = system.ApplyEffect(Boost, 1.0);
+        Expect(system.RemoveEffects(Tagged(Tag("Ability"))) == 1);
         let hurt = system.ApplyEffect(Hurt, 1.0) ?? return;
         Expect(hurt.Outcome == AbilityEffectOutcome.Executed && system.ActiveEffects().Count == 0);
         Expect(system.ApplyEffect(null, 1.0) == null && system.MakeEffectSpec(null, 1.0) == null);
@@ -273,6 +296,39 @@ class Loads : Checker {
     }
 }
 
+class Retries : Checker {
+    var Boost: Soft<AbilityEffect>? = null;
+    var Lease: AbilityPreload? = null;
+    var Finishes: int32 = 0;
+    var Reads: int32 = 0;
+
+    override fn Run() {
+        Lease = System?.Preload(Boost);
+    }
+
+    on Lease.Finished() {
+        Finishes = Finishes + 1;
+        if (Lease?.IsReady() ?? false) {
+            Reads = Reads + 1;
+        } else {
+            Expect(System?.Preload(Boost) == Lease && !(Lease?.IsFinished() ?? true));
+        }
+    }
+}
+
+class Wrecker : Checker {
+    var Teams: TagWatch? = null;
+
+    override fn Run() {
+        Teams = System?.WatchTag(Tag("Team"));
+    }
+
+    on Teams.CountChanged(_: int32, now: int32) {
+        System?.Owner?.RequestDestroy();
+        Expect(now == 1 && (Teams?.IsPresent() ?? false));
+    }
+}
+
 class Abilities : Checker {
     var Dash: Soft<AbilityDefinition>? = null;
     var Slash: Soft<AbilityDefinition>? = null;
@@ -299,7 +355,7 @@ class Abilities : Checker {
         Expect(system.GiveAbility(null, 1.0) == null);
     }
 
-    fn Start(system: AbilitySystemComponent, dash: AbilityHandle) {
+    fn Use(system: AbilitySystemComponent, dash: AbilityHandle) {
         var dashing = TagSet();
         dashing.Add(Tag("Ability.Dash"));
         Expect(system.CanActivate(dash) == AbilityFailure.None && system.CooldownRemaining(dash) == null);
@@ -308,6 +364,7 @@ class Abilities : Checker {
         Expect(system.CanActivate(dash) == AbilityFailure.AlreadyActive);
         Expect(system.CancelAbility(dash) == 1 && system.CancelAbility(dash) == 0);
         Expect(system.TryActivateDefinition(Dash) == AbilityActivationOutcome.Started);
+        Expect(system.TryActivateDefinition(null) == AbilityActivationOutcome.Refused);
         // with의 태그가 없거나 without의 태그가 있으면 그대로다.
         Expect(system.CancelAbilities(dashing, dashing) == 0 && system.CancelAbilities(dashing, TagSet()) == 1);
         Expect(system.BlockAbilities(dashing) && system.AreAbilitiesBlocked(dashing) && system.TryActivateByTags(dashing) == 0);
@@ -323,7 +380,7 @@ class Abilities : Checker {
         Expect(system.SendEvent(eventData) == 0);
         Expect(system.TryActivateFromEvent(dash, eventData) == AbilityActivationOutcome.Started);
         // 도는 동안은 남는다.
-        Expect(system.RemoveAbilityWhenEnded(dash) && system.HasAbility(dash));
+        Expect(system.RemoveAbilityWhenEnded(dash) && system.HasAbility(dash) && system.FindAbility(Dash) == null);
         Expect(system.CancelAbility(dash) == 1 && !system.HasAbility(dash));
         Expect(system.TryActivate(dash) == AbilityActivationOutcome.Refused && system.CanActivate(dash) == AbilityFailure.Rejected);
     }
@@ -339,6 +396,12 @@ class Abilities : Checker {
         Expect(system.Confirm() == 0 && system.CancelTargeting() == 0 && system.UnbindInput());
         Expect(!system.PressInput(null) && !system.IsInputBlocked(null) && !system.BindPlayerInput(this));
         Expect(system.RemoveAbility(slash) && !system.RemoveAbility(slash));
+
+        var once = AbilityScriptGrant();
+        once.RemoveAfterActivation = true;
+        let single = system.GiveAbilityWith(Slash, 1.0, once) ?? return;
+        Expect(system.TryActivate(single) == AbilityActivationOutcome.Started && system.HasAbility(single));
+        Expect(system.CancelAbility(single) == 1 && !system.HasAbility(single));
     }
 
     override fn Run() {
@@ -346,7 +409,7 @@ class Abilities : Checker {
         Give(system);
         let dash = system.FindAbility(Dash) ?? return;
         let slash = system.FindAbility(Slash) ?? return;
-        Start(system, dash);
+        Use(system, dash);
         Press(system, slash);
     }
 }
@@ -459,6 +522,11 @@ constexpr StringView Names[] = {"Checker",
                                 "Loads.Lease",
                                 "Loads.Finishes",
                                 "Loads.Applied",
+                                "Retries",
+                                "Retries.Boost",
+                                "Retries.Finishes",
+                                "Retries.Reads",
+                                "Wrecker",
                                 "Abilities",
                                 "Abilities.Dash",
                                 "Abilities.Slash",
@@ -502,7 +570,7 @@ TEST(AbilitySystemScript_ReadsAndWritesNumbers) {
     scene.SetClass(checker, "Numbers.Power", TypeIdOf<TestPowerSet>());
     AbilityLogs logs;
     REQUIRE(scene.world.Frame());
-    CHECK(scene.Checked(checker, 18));
+    CHECK(scene.Checked(checker, 19));
     CHECK(logs.Took(0, 6, "AbilitySystemComponent.RemoveAttributeSet"));
     CHECK(scene.world.Current(scene.component, scene.keys.health) == 80.0f);
     CHECK(scene.Abilities().AvatarActor() == checker);
@@ -637,7 +705,7 @@ TEST(AbilitySystemScript_SurvivesOutOfMemory) {
         }
 
         CHECK(failures > 0 && !made.IsNull());
-        CHECK(way == Way::Preload || make() == made);
+        CHECK(make() == made);
     }
 }
 
@@ -652,7 +720,7 @@ TEST(AbilitySystemScript_UsesEffects) {
     scene.SetAsset(checker, "Effects.Hurt", ScriptSystemScene::Id(ScriptSystemScene::Hurt));
     AbilityLogs logs;
     REQUIRE(scene.world.Frame());
-    CHECK(scene.Checked(checker, 28));
+    CHECK(scene.Checked(checker, 36));
     CHECK(logs.Took(0, 8, "AbilitySystemComponent.MakeEffectSpec"));
     CHECK(scene.world.Current(scene.component, scene.keys.health) == 90.0f);
     CHECK(scene.world.Current(scene.component, scene.keys.maxHealth) == 100.0f);
@@ -686,8 +754,8 @@ TEST(AbilitySystemScript_UsesAbilities) {
     scene.SetAsset(checker, "Abilities.Slash", ScriptSystemScene::Id(ScriptSystemScene::Slash));
     AbilityLogs logs;
     REQUIRE(scene.world.Frame());
-    CHECK(scene.Checked(checker, 35));
-    CHECK(logs.Took(0, 9, "AbilitySystemComponent.RemoveAbility"));
+    CHECK(scene.Checked(checker, 38));
+    CHECK(logs.Took(0, 10, "AbilitySystemComponent.RemoveAbility"));
 }
 
 TEST(AbilitySystemScript_SendsCues) {
@@ -748,6 +816,102 @@ TEST(AbilitySystemScript_HearsAbilitiesAndEffects) {
     REQUIRE(abilities.ApplyEffect(scene.Ref(ScriptSystemScene::Id(ScriptSystemScene::Hurt)), 2.0f));
     CHECK(scene.world.Frame() && scene.IntIs(listener, "Listener.EffectTrace", 124312));
     CHECK(scene.Checked(listener, 12) && logs.Took(0));
+}
+
+// C++의 감시자가 그 자리에서 되돌려도 일어난 순서로 듣는다.
+TEST(AbilitySystemScript_HearsInOrderWhatWatchersUndo) {
+    ScriptSystemScene scene(Program);
+    REQUIRE(scene.ready);
+    scene.Load();
+    const ObjectHandle listener = scene.SpawnChecker("Listener");
+    scene.SetAsset(listener, "Listener.Boost", ScriptSystemScene::Id(ScriptSystemScene::Boost));
+    scene.SetAsset(listener, "Listener.Dash", ScriptSystemScene::Id(ScriptSystemScene::Dash));
+    REQUIRE(scene.world.Frame());
+
+    AbilitySystemComponent& abilities = scene.Abilities();
+    auto cancel = AbilitySystemComponent::AbilityWatcher::TryCreate(
+        scene.world.system, [&](const AbilityEvent& event) noexcept {
+            if (event.kind == AbilityEventKind::Activated) {
+                (void)abilities.CancelAbility(event.ability);
+            }
+        });
+    auto remove = AbilitySystemComponent::EffectWatcher::TryCreate(
+        scene.world.system, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == AbilityEffectEventKind::Applied) {
+                (void)abilities.RemoveEffect(event.effect);
+            }
+        });
+    REQUIRE(cancel && remove);
+    const auto abilityWatch = abilities.WatchAbilities(Move(cancel.Value()));
+    const auto effectWatch = abilities.WatchEffects(Move(remove.Value()));
+    REQUIRE(abilityWatch && effectWatch);
+    const auto given =
+        abilities.GiveAbility(scene.Ability(ScriptSystemScene::Id(ScriptSystemScene::Dash)));
+    REQUIRE(given);
+    (void)abilities.TryActivate(given.Value());
+    (void)abilities.ApplyEffect(scene.Ref(ScriptSystemScene::Id(ScriptSystemScene::Boost)), 2.0f);
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.IntIs(listener, "Listener.Trace", 125));
+    // 원본의 알림은 받은 쪽의 알림이 모두 끝난 뒤다.
+    CHECK(scene.IntIs(listener, "Listener.EffectTrace", 142));
+}
+
+// 읽지 못한 효과도 알리고, 또 부르면 같은 객체로 다시 읽는다.
+TEST(AbilitySystemScript_ReadsAFailedEffectAgain) {
+    ScriptSystemScene scene(Program);
+    REQUIRE(scene.ready);
+    const ObjectHandle checker = scene.SpawnChecker("Retries");
+    const AssetId boost = ScriptSystemScene::Id(ScriptSystemScene::Boost);
+    scene.SetAsset(checker, "Retries.Boost", boost);
+    ErrorCode& readError = scene.cooked.io.files[0].completeError;
+    readError = ErrorCode::NotFound;
+    AbilityLogs logs;
+    REQUIRE(scene.world.Frame());
+    scene.Settle();
+    readError = ErrorCode::None;
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.IntIs(checker, "Retries.Finishes", 1) && scene.IntIs(checker, "Retries.Reads", 0));
+    scene.Settle();
+    REQUIRE(scene.world.Frame());
+    CHECK(scene.IntIs(checker, "Retries.Finishes", 2) && scene.IntIs(checker, "Retries.Reads", 1));
+    CHECK(scene.Checked(checker, 1));
+}
+
+// 스크립트가 쥐지 않아도 감시는 남고, 놓은 미리 읽기는 남지 않는다.
+TEST(AbilitySystemScript_KeepsWatchesFromCollection) {
+    ScriptSystemScene scene(Program);
+    REQUIRE(scene.ready);
+    scene.Load();
+    AbilitySystemComponent& abilities = scene.Abilities();
+    ObjectRegistry& objects = scene.world.world->Objects();
+    const ObjectAccessContext access = scene.world.world->Access();
+    const tags::Tag team = tags::FromTagId(scene.world.dictionary, scene.world.Tag("Team"));
+    const ObjectHandle watch = abilities.ScriptWatchTag(team).Handle();
+    const ObjectHandle preload =
+        abilities.ScriptPreload(scene.Ref(ScriptSystemScene::Id(ScriptSystemScene::Boost)))
+            .Handle();
+    REQUIRE(objects.Collect(access));
+    CHECK(objects.Resolve<TagWatch>(access, watch).IsOk());
+    REQUIRE(scene.world.world->With<AbilityPreload>(
+        preload, [](AbilityPreload& object) noexcept { object.Release(); }));
+    REQUIRE(objects.Collect(access));
+    CHECK(!objects.Resolve<AbilityPreload>(access, preload).IsOk());
+    CHECK(abilities.ScriptWatchTag(team).Handle() == watch);
+}
+
+// 듣는 스크립트가 능력을 가진 Actor를 없애도 된다.
+TEST(AbilitySystemScript_AListenerMayDestroyTheOwner) {
+    ScriptSystemScene scene(Program);
+    REQUIRE(scene.ready);
+    scene.Load();
+    const ObjectHandle wrecker = scene.SpawnChecker("Wrecker");
+    AbilityLogs logs;
+    REQUIRE(scene.world.Frame());
+    const ObjectHandle owner = scene.Abilities().GetOwner();
+    REQUIRE(scene.Abilities().AddLooseTag(scene.world.Tag("Team")));
+    REQUIRE(scene.world.Frame() && scene.world.Frame());
+    CHECK(!scene.world.world->GetActorState(owner));
+    CHECK(scene.Checked(wrecker, 1) && logs.Took(0));
 }
 
 // 도는 능력과 감시가 남은 채로 World가 끝나도 조용하다.
