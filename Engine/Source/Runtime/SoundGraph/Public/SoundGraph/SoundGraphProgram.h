@@ -58,7 +58,9 @@ enum class SoundGraphBuildCode : uint8 {
     // 공유 묶음 키(3.57.46절 f9b1): 공유 칸 없는 종류에 키, 같은 키의 종류·설정이 다름이다.
     SharedKeyMismatch,
     // WaveTable bank 칸(3.57.47절 f10d1): 상한이다.
-    TooManyWaveTableBanks
+    TooManyWaveTableBanks,
+    // 노드 키(3.60b절): 두 노드의 키가 같다.
+    DuplicateNodeKey
 };
 
 // 빌드 오류 위치다(노드·핀은 해당 없으면 NoSoundSlot).
@@ -197,6 +199,17 @@ public:
         return sharedGroupCount_;
     }
 
+    // 노드 키 테이블이다(3.60b절 — Nodes()와 같은 순서, 편집용 컴파일만 채우고 쿠킹한 프로그램은
+    // 비었다). 재생 중 교체가 같은 키의 노드 상태를 잇는다. 키 0은 짝이 없는 노드다.
+    Span<const Guid> NodeKeys() const noexcept {
+        return Span<const Guid>(nodeKeys_.Data(), nodeKeys_.Size());
+    }
+
+    // 상태를 이을 수 있는 프로그램인가(노드가 없으면 이을 것도 없어 참이다).
+    bool CanKeepState() const noexcept {
+        return !nodeKeys_.IsEmpty() || nodes_.IsEmpty();
+    }
+
     audio::ChannelLayout OutputFormat() const noexcept {
         return outputFormat_;
     }
@@ -240,6 +253,7 @@ private:
     friend struct SoundGraphProgramAccess;
 
     Array<SoundGraphNodeRecord> nodes_;
+    Array<Guid> nodeKeys_;
     Array<uint32> pinSlots_;
     Array<SoundGraphSlot> slots_;
     Array<SoundGraphConstant> constants_;
@@ -351,6 +365,12 @@ public:
     // InvalidArgument). 같은 키 노드의 종류·설정이 다르면 Build가 SharedKeyMismatch로 실패한다.
     Result<void> SetSharedKey(uint32 node, const Guid& key) noexcept;
 
+    // 노드 키다(3.60b절 — 교체 때 상태를 이을 짝, 문서 노드마다 안정적이고 프로그램 안에서
+    // 하나뿐이어야 한다). 하나라도 정하면 프로그램이 키 테이블을 갖는다. 오류: 범위 밖 노드
+    // PinOutOfRange(InvalidArgument). 0이 아닌 같은 키가 둘이면 Build가 DuplicateNodeKey로
+    // 실패한다.
+    Result<void> SetNodeKey(uint32 node, const Guid& key) noexcept;
+
     // 프로그램을 만든다. 오류(error에 위치): 순환·출력 채널 누락 InvalidArgument, 할당 실패. 앞
     // 함수들의 오류도 첫 오류로 남아 Build가 그 오류로 실패한다.
     Result<SharedPtr<const SoundGraphProgram>> Build(Allocator& allocator,
@@ -376,6 +396,7 @@ private:
         uint32 firstOutput = 0;
         uint32 outputCount = 0;
         Guid sharedKey{};
+        Guid nodeKey{};
     };
 
     // 실행 순서 order로 노드마다 공유 묶음 번호를 매긴다(groups[노드], 묶음 수). 오류: 같은 키의
@@ -434,6 +455,7 @@ private:
     Array<PendingArray> arrays_;
     audio::ChannelLayout outputFormat_ = audio::ChannelLayout::Mono;
     bool formatSet_ = false;
+    bool hasNodeKeys_ = false;
     uint32 outputNodes_[audio::MaxOutputChannels] = {};
     uint32 outputPins_[audio::MaxOutputChannels] = {};
     bool outputConnected_[audio::MaxOutputChannels] = {};

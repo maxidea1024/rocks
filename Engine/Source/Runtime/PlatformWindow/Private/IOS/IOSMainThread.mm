@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Launch/Application.h>
+#include <Platform/AppLifecycle.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <Platform/ProcessEntry.h>
@@ -179,22 +180,27 @@ void RunMainThreadCall(void* raw) noexcept {
 
 - (void)sceneWillResignActive:(UIScene*)scene {
     (void)scene;
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::Deactivated);
     rocks::platform::Notify(rocks::platform::ios::SceneSignal::WillResignActive);
 }
 
 - (void)sceneDidBecomeActive:(UIScene*)scene {
     (void)scene;
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::Activated);
     rocks::platform::Notify(rocks::platform::ios::SceneSignal::DidBecomeActive);
 }
 
 - (void)sceneDidEnterBackground:(UIScene*)scene {
     (void)scene;
+    // 창의 gate보다 먼저 넣는다. 게임 스레드가 저장과 소리 멈추기를 마친 뒤 gate를 연다.
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::EnteredBackground);
     rocks::platform::Notify(rocks::platform::ios::SceneSignal::DidEnterBackground);
 }
 
 - (void)sceneWillEnterForeground:(UIScene*)scene {
     (void)scene;
     rocks::platform::Notify(rocks::platform::ios::SceneSignal::WillEnterForeground);
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::EnteredForeground);
 }
 
 @end
@@ -227,9 +233,15 @@ void RunMainThreadCall(void* raw) noexcept {
     return configuration;
 }
 
+- (void)applicationDidReceiveMemoryWarning:(UIApplication*)application {
+    (void)application;
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::LowMemory);
+}
+
 - (void)applicationWillTerminate:(UIApplication*)application {
     (void)application;
     rocks::launch::RequestTermination();
+    rocks::platform::PostAppLifecycleEvent(rocks::platform::AppLifecycleEvent::WillTerminate);
     if (rocks::platform::hostState.bodyDone.Wait(
             rocks::platform::TerminationJoinTimeoutMilliseconds) !=
         rocks::platform::WaitResult::Signaled) {

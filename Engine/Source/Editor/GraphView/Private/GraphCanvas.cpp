@@ -1247,9 +1247,13 @@ void GraphCanvas::SetHover(const Optional<GraphPinRef>& pin,
     const bool sameWire = static_cast<bool>(wire) == static_cast<bool>(hoveredWire_) &&
                           (!wire || SameGraphEdgeEnds(*wire, *hoveredWire_));
     if (!(pin == hoveredPin_) || !sameWire) {
+        const bool pinChanged = !(pin == hoveredPin_);
         hoveredPin_ = pin;
         hoveredWire_ = wire;
         InvalidatePaint();
+        if (pinChanged) {
+            UpdatePinToolTip();
+        }
     }
 
     if (wireLayer_.Get() == nullptr) {

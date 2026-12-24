@@ -1,6 +1,7 @@
 #pragma once
 
-#include <AssetDatabase/AssetIndex.h>
+#include "EditorPackageStamp.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -100,22 +101,23 @@ public:
         return message_.View();
     }
 
+    // 문서가 부르는 Patch의 사본이다(중첩 포함). 아직 모으지 않았거나 모으지 못했으면 null이다.
+    // 다음 Update까지 산다.
+    const soundgraph::SoundGraphPatchSources* Patches() const noexcept {
+        return patches_.Get();
+    }
+
+    // Patches가 바뀔 때마다 커지는 번호다.
+    uint64 PatchRevision() const noexcept {
+        return patchRevision_;
+    }
+
     // 끝낸 검사 수다(시험).
     uint64 CheckCount() const noexcept {
         return checks_;
     }
 
 private:
-    // 부르는 Patch 하나의 앞 상태다.
-    struct PatchStamp {
-        AssetId id{};
-        // 열린 패키지의 편집 세대다(닫혔으면 0).
-        uint64 generation = 0;
-        PackageFingerprint saved{};
-        // 저장하지 않은 편집이 있는지다.
-        bool edited = false;
-    };
-
     void OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool own) noexcept override;
     void OnModelClosed() noexcept override;
 
@@ -123,7 +125,6 @@ private:
     void NoticeChanges() noexcept;
     // 앞 상태와 다른 것이 있는지다(요청으로 옮기기 전).
     bool HasChanges() const noexcept;
-    PatchStamp StampOf(AssetId patch) const noexcept;
     // Patch를 모아(바뀌었으면) 갱신과 검사를 한다.
     void Run() noexcept;
     Result<void> RunChecked(bool check, AssetId& failed) noexcept;
@@ -143,11 +144,12 @@ private:
     // 부르는 Patch의 문서 사본이다(모으기 전이면 null). roots_는 그때 문서가 직접 부르던 목록이다.
     UniquePtr<soundgraph::SoundGraphPatchSources> patches_;
     Array<Guid> roots_;
-    Array<PatchStamp> stamps_;
+    Array<EditorPackageStamp> stamps_;
     String message_;
     SoundGraphCheckState state_ = SoundGraphCheckState::Unknown;
     uint64 indexRevision_ = 0;
     uint64 checks_ = 0;
+    uint64 patchRevision_ = 0;
     bool started_ = false;
     bool checkPending_ = false;
     bool refreshPending_ = false;

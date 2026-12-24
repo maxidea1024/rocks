@@ -4,6 +4,7 @@
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks::audio {
@@ -118,9 +119,17 @@ DynamicsProcessor& DynamicsProcessor::operator=(DynamicsProcessor&& other) noexc
     }
 
     Release();
-    settings_ = other.settings_;
     allocator_ = other.allocator_;
     memory_ = other.memory_;
+    CopyMembers(other);
+    other.allocator_ = nullptr;
+    other.memory_ = nullptr;
+    other.channelCount_ = 0;
+    return *this;
+}
+
+void DynamicsProcessor::CopyMembers(const DynamicsProcessor& other) noexcept {
+    settings_ = other.settings_;
     sampleRate_ = other.sampleRate_;
     channelCount_ = other.channelCount_;
     ringCapacity_ = other.ringCapacity_;
@@ -141,11 +150,22 @@ DynamicsProcessor& DynamicsProcessor::operator=(DynamicsProcessor&& other) noexc
     for (uint32 channel = 0; channel < MaxOutputChannels; ++channel) {
         envelopes_[channel] = other.envelopes_[channel];
     }
+}
 
-    other.allocator_ = nullptr;
-    other.memory_ = nullptr;
-    other.channelCount_ = 0;
-    return *this;
+void DynamicsProcessor::CopyStateFrom(const DynamicsProcessor& other) noexcept {
+    // 크기가 다르면 버퍼를 넘어 쓰므로 조립 구성에서도 막는다.
+    const bool sameShape = sampleRate_ == other.sampleRate_ &&
+                           channelCount_ == other.channelCount_ &&
+                           ringCapacity_ == other.ringCapacity_;
+    ROCKS_ASSERT(sameShape);
+    if (!sameShape || this == &other || memory_ == nullptr) {
+        return;
+    }
+
+    // 지연 링만 옮긴다. scratch는 블록마다 다시 쓴다.
+    CopyMembers(other);
+    const usize ringFloats = static_cast<usize>(channelCount_) * ringCapacity_;
+    platform::MemoryCopy(memory_, other.memory_, ringFloats * sizeof(float));
 }
 
 DynamicsProcessor::~DynamicsProcessor() noexcept {

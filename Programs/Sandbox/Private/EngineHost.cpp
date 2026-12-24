@@ -35,6 +35,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <AssetRuntime/CookedManifest.h>
+#include <Engine/AppLifecyclePump.h>
 #include <Engine/Engine.h>
 #include <Engine/ModuleStartProgress.h>
 #include <Engine/SplashSettings.h>
@@ -287,7 +288,7 @@ private:
 // 종료 요청 다리(설계 20절): Ctrl-C·Ctrl-Break·SIGINT·SIGTERM 처리기는 launch::RequestTermination
 // 원자 표시만 남긴다. 게임 스레드가 여기서 그 표시를 보고 Engine::RequestExit를 불러 정상 종료로
 // 잇는다. 창 닫기 버튼도 같은 길로 끝낸다.
-class HostLoopBridge final : public EngineLoopHooks {
+class HostLoopBridge final : public EngineLoopHooks, private AppLifecyclePump::Host {
 public:
     struct Options {
         // 시험용: 0이 아니면 이 번째 PumpEvents에서 종료 요청 표시를 남긴다.
@@ -337,7 +338,19 @@ public:
 
     HostLoopBridge(Allocator& allocator, input::InputQueue& queue, const Options& options) noexcept
         : queue_(queue), options_(options), toGame_(allocator) {
+        if (options_.window != nullptr) {
+            platform::SetAppLifecycleWake(&platform::WakeMessageWait);
+        }
     }
+
+    ~HostLoopBridge() noexcept {
+        if (options_.window != nullptr) {
+            platform::SetAppLifecycleWake(nullptr);
+        }
+    }
+
+    HostLoopBridge(const HostLoopBridge&) = delete;
+    HostLoopBridge& operator=(const HostLoopBridge&) = delete;
 
     // 엔진 LocalPlayer가 읽는 입력 소스다(GameInstance::SetLocalPlayerInput).
     const input::InputState& Input() const noexcept {
@@ -420,7 +433,7 @@ public:
 
     // 렌더 lane slot 대기 중 창 메시지 펌프다(5.3절 — 펌프한 이벤트는 다음 PumpEvents가 모은다).
     render::RenderLanePump LanePump() noexcept {
-        return {&PumpWindow, this};
+        return {&PumpLaneWindow, this};
     }
 
     void PumpEvents(Engine& engine) noexcept override {
@@ -445,23 +458,22 @@ public:
                 }
             }
 
-            options_.window->PumpEvents(queue_);
+            pumping_ = &engine;
+            lifecycle_.Dispatch(engine);
+            PumpWindow();
+            // 앱이 뒤로 갔으면 돌아오거나 끝날 때까지 여기서 기다린다(AudioSystem 3.62.5절).
+            lifecycle_.WaitWhileInBackground(engine, *this);
+            pumping_ = nullptr;
             // 창 포커스가 비활성 창 볼륨(audio.unfocused.volume)을 정한다(3.35.9절).
             if (auto* audio = engine.GetSubsystem<AudioEngineSubsystem>()) {
                 audio->SetApplicationForeground(options_.window->HasFocus());
             }
 
-            const bool rendering = screen_ != nullptr && screen_->IsRunning();
-            // 잃은 surface는 렌더 lane이 스왑체인을 놓은 뒤(handshake) 놓았다고 알린다(Android 창
-            // 파괴 gate — Docs/Design/AndroidPlatform.ko.md 4절).
-            if (options_.window->ConsumeSurfaceLost()) {
-                if (rendering) {
-                    screen_->ReleaseSurface();
-                }
-
-                options_.window->AcknowledgeSurfaceLost();
+            if (launch::IsTerminationRequested()) {
+                engine.RequestExit();
             }
 
+            const bool rendering = screen_ != nullptr && screen_->IsRunning();
             // 크기 변경은 렌더 lane의 표면 작업이다(새 surface면 스왑체인을 다시 만든다). 렌더가
             // 없으면 빈 프레임을 낸다(Android는 첫 프레임 전까지 입력을 보내지 않는다).
             uint32 width = 0;
@@ -795,7 +807,32 @@ private:
     }
 
 #endif
-    static void PumpWindow(void* raw) noexcept {
+    // --- AppLifecyclePump::Host ---
+
+    void PumpWindow() noexcept override {
+        options_.window->PumpEvents(queue_);
+        // 잃은 surface는 렌더 lane이 스왑체인을 놓은 뒤(handshake) 놓았다고 알린다(Android 창 파괴
+        // gate — Docs/Design/AndroidPlatform.ko.md 4절). iOS는 알린 뒤 앱을 바로 멈출 수 있으므로
+        // 뒤로 갔다는 이벤트를 먼저 전한다.
+        if (options_.window->ConsumeSurfaceLost()) {
+            lifecycle_.Dispatch(*pumping_);
+            if (screen_ != nullptr && screen_->IsRunning()) {
+                screen_->ReleaseSurface();
+            }
+
+            options_.window->AcknowledgeSurfaceLost();
+        }
+    }
+
+    void WaitForWork() noexcept override {
+        platform::WaitForMessages(platform::InfiniteTimeout);
+    }
+
+    bool IsExitRequested() noexcept override {
+        return launch::IsTerminationRequested() || options_.window->IsCloseRequested();
+    }
+
+    static void PumpLaneWindow(void* raw) noexcept {
         auto* self = static_cast<HostLoopBridge*>(raw);
         if (self->options_.window != nullptr) {
             self->options_.window->PumpEvents(self->queue_);
@@ -804,6 +841,9 @@ private:
 
     input::InputQueue& queue_;
     Options options_;
+    AppLifecyclePump lifecycle_;
+    // PumpEvents가 도는 동안의 엔진이다(PumpWindow가 이벤트를 전한다).
+    Engine* pumping_ = nullptr;
     // 스플래시 넘기기에서 끝난 프레임 수와 주 창을 보였는지다(보인 다음 프레임에 스플래시를
     // 숨긴다).
     uint64 handOffFrames_ = 0;

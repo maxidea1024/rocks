@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Object/AssetId.h>
 
 // 제어 쪽(AudioDeviceContext) 계수다(Docs/Design/AudioSystem 3.35.6절 — 진단·시험). 제어 쪽이
 // 묶음마다 사본을 결과 묶음에 실어 보내므로, 게임 스레드는 원자값 없이 그 사본을 읽는다.
@@ -75,6 +76,9 @@ struct AudioControlStats {
     // 수·유한하지 않은 patch 입력 수(누계).
     uint32 controlModulators = 0;
     uint32 controlMixes = 0;
+    // 그 믹스 가운데 값을 옮기는 중이거나 꺼지는 중이거나 끝날 시간이 정해진 수다(현재값 —
+    // 전역 버스 값 포함).
+    uint32 movingControlMixes = 0;
     uint64 modulationDropped = 0;
     uint64 modulationNonFinite = 0;
     // 신호 버스(3.54.4절): 칸·원본 재생·follower 수(현재값), 칸이 없어 뺀 send·원본 수와 채널이
@@ -82,6 +86,9 @@ struct AudioControlStats {
     uint32 signalBuses = 0;
     uint32 signalBusVoices = 0;
     uint32 signalBusFollowers = 0;
+    // 게임 스레드가 신호 버스와 최종 출력을 듣는 수다(3.60c.6절 — 놓았지만 믹서가 아직 볼 수 있는
+    // 것도 센다).
+    uint32 signalBusListeners = 0;
     // 생성기 원본 재생 수(현재값 — 3.57.11절)다.
     uint32 generatorVoices = 0;
     // SoundGraph 파라미터 중 그래프 재생이 아니거나 이름이 없거나 타입이 다른 것(누계 — 3.57.6절,
@@ -187,6 +194,24 @@ struct AudioBusMeterSample {
     uint32 convolutionPartitions = 0;
     uint32 convolutionLatency = 0;
     uint8 convolutionOutput = 0;
+    // 버스 에셋이다(Master와 엔진 리버브 버스는 null)와 지금 도는 효과 수다(바뀌는 중이면 앞 체인도
+    // 센다).
+    AssetId asset{};
+    uint32 effects = 0;
+};
+
+// 신호 버스 meter 한 줄이다(3.61.5절). 크기는 AudioBusMeterSample과 같이 잰다.
+struct AudioSignalBusMeterSample {
+    uint64 key = 0;
+    AssetId asset{};
+    uint32 channels = 0;
+    // StartSignalBus로 켠 버스다.
+    bool manual = false;
+    // 이 버스의 소리를 읽는 수다: SignalBusSound 재생, envelope follower, 그래프의 읽기 노드, 게임
+    // 쪽 듣기.
+    uint32 readers = 0;
+    float peak = 0.0f;
+    float rms = 0.0f;
 };
 
 // sidecar 청크 캐시 계수다(Docs/Design/AudioSystem 3.46.9절 —

@@ -1,15 +1,18 @@
 #pragma once
 
 #include "ShellSparksReload.h"
+#include "ShellTryoutExtensions.h"
 #include "ShellTryoutPlayRequests.h"
 #include "ShellTryoutSettings.h"
 #include "ShellTryoutSparks.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorFramework/Shell/ShellTryoutHost.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Gameplay/GameStartConfig.h>
 #include <UiFramework/Application/Commands.h>
@@ -41,6 +44,7 @@ namespace rocks::editor {
 
 class EditorNotifications;
 class ShellAssetSource;
+class ShellExtensions;
 class ShellLevels;
 class ShellSparksSave;
 
@@ -54,11 +58,15 @@ class ShellSparksSave;
 // Tryout 설정 문맥(39장 STD218 — ES4b, ShellTryoutSettings): 호스트 boot 함수가 있으면 Play마다
 // 둘째 HostSettings를 세워 세션과 같이 쥐고 세션 뒤에 놓는다. Tryout Engine 호출은 그 문맥의 lane
 // 묶음 안에서 돌고 끝나면 셸 스레드는 셸 묶음으로 돌아온다. 그 문맥이 있고 에디터 에셋 원천이 돌면
-// Tryout Engine에 EngineAssets를 넣는다(39.3절 4).
+// Tryout Engine에 EngineAssets를 넣는다(39.3절 4). 기능 모듈이 등록한 Tryout 확장
+// (ShellExtensions::RegisterTryoutExtension)의 Subsystem도 넣고 세션의 시작과 끝을 그 확장에
+// 알린다(Docs/Design/AudioSystem 3.60c.3절).
 //
 // 사용(셸 RunWindows):
 //   ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings, layout,
-//                      plugins, &assetSource, {args.bootTryoutSettings, args.bootTryoutState});
+//                      plugins, &assetSource, {args.bootTryoutSettings, args.bootTryoutState},
+//                      extensions);
+//   extensions.AttachTryout(&tryout);
 //   (void)tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
 //   ... 주 메뉴 조립: (void)tryout.AttachCommands(app);
 //   ... 프레임 갱신 맨 앞: tryout.Tick();
@@ -66,10 +74,9 @@ class ShellSparksSave;
 // 수명: 로더·레벨·알림·원천은 이 객체보다 오래 산다(레벨 재료 뒤에 만들어 먼저 부순다). 소멸은
 // 세션을 그 자리에서 끝내고(Shutdown) Tryout 설정 문맥과 엔진 묶음을 놓는다. UI 스레드(로더 스레드)
 // 전용이다.
-// Tryout Engine의 EngineSubsystem 칸 수다(EngineAssets·GameFeatures·SaveGame·ScriptGame).
-inline constexpr usize TryoutEngineSubsystemCapacity = 4;
-
-class ShellTryout final : public EditorLevelSessionListener, public ShellTryoutState {
+class ShellTryout final : public EditorLevelSessionListener,
+                          public ShellTryoutState,
+                          public ShellTryoutHost {
 public:
     // settings는 게임 시작 설명을 읽는 셸 설정 문맥이고(없으면 null — 기본 클래스·설정 없는 맵),
     // layout과 plugins(켜진 플러그인)는 액션 이름 폴더의 뿌리다(35장 35.15절 ST10f —
@@ -79,13 +86,15 @@ public:
     // 없거나 그 절이 등록되지 않았으면 원문 언어 — RunShell은 preview가 있으면 settings도 준다)
     // 세션 시작·프레임 동안 기본 공급자로 설치한다(Localization 8.4절 LZ3f3·LZ5e2).
     // assetSource는 셸 에디터 에셋 원천이고(없으면 null — EngineAssets 없음), settingsBoot는 Tryout
-    // 설정 문맥을 세우는 호스트 함수다(39장 STD218). scripts는 Sparks 프로그램 재료다(ScriptRuntime
+    // 설정 문맥을 세우는 호스트 함수다(39장 STD218). extensions는 Tryout 확장을 읽는 등록부다.
+    // scripts는 Sparks 프로그램 재료다(ScriptRuntime
     // 35장 32.93절 f-D1 — 비면 스크립트 없음). 모두 이 객체보다 오래 산다.
     ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                 EditorNotifications& notifications, const config::ConfigContext* settings,
                 const ProjectLayout& layout, const ProjectPluginSet& plugins,
                 const ShellAssetSource* assetSource, ShellTryoutSettingsBoot settingsBoot,
-                ShellTryoutScripts scripts = {}, TextService* preview = nullptr) noexcept;
+                ShellExtensions& extensions, ShellTryoutScripts scripts = {},
+                TextService* preview = nullptr) noexcept;
     ~ShellTryout() noexcept;
 
     ShellTryout(const ShellTryout&) = delete;
@@ -155,6 +164,10 @@ public:
         return NeedsFrames();
     }
 
+    // ShellTryoutHost다.
+    Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override;
+    bool EndSessionOf(uint64 extension) noexcept override;
+
     // 지금 세션이다(없으면 null — self-test).
     TryoutSession* Session() const noexcept {
         return session_.Get();
@@ -200,6 +213,10 @@ private:
     void CloseWaitNotice() noexcept;
     // 열린 재시작 알림을 닫는다(재시작·세션 시작·세션 놓기 — 32.101절 S2).
     void CloseRestartNotice() noexcept;
+    // 세션을 그 자리에서 끝내고 놓는다(셸 프레임 경계 — RunFrame 밖이다). 도는 동안 inSession_이다.
+    void FinishSession() noexcept;
+    // 세션 Engine의 EngineSubsystem 목록을 채운다(셸의 것 뒤에 Tryout 확장).
+    Result<void> CollectSubsystems(const ShellTryoutSparks& sparks) noexcept;
     // 세션·게임 시작 설명·Tryout 설정 문맥을 이 순서로 놓는다(Engine이 문맥을 빌린다).
     void ReleaseSession() noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
@@ -234,9 +251,10 @@ private:
     WeakPtr<ui::NotificationItem> failureNotice_;
     // Play가 저장 compile을 기다리는 알림이다(32.101절 S1).
     WeakPtr<ui::NotificationItem> waitNotice_;
-    // Tryout Engine의 EngineSubsystem 목록 저장소다(EngineAssets·GameFeatures·SaveGame·ScriptGame —
-    // 세션 동안 Engine이 가리킨다).
-    EngineSubsystemType engineSubsystems_[TryoutEngineSubsystemCapacity]{};
+    // Tryout Engine의 EngineSubsystem 목록이다(세션 동안 Engine이 가리킨다).
+    Array<EngineSubsystemType> engineSubsystems_;
+    // 세션에 넣은 Tryout 확장이다(코드 lease를 쥐므로 session_보다 먼저 선언해 나중에 부순다).
+    ShellTryoutExtensions sessionExtensions_;
     // 세션의 게임 시작 설명이다(35.15절 — GameInstanceClient가 그 문자열을 가리키므로 session_보다
     // 먼저 선언해 나중에 부순다. 시작마다 세션이 없을 때 새로 만든다).
     UniquePtr<GameStartConfig> start_;
@@ -248,6 +266,9 @@ private:
     bool engineGroupHeld_ = false;
     bool listening_ = false;
     bool ticking_ = false;
+    // Tick 밖에서 세션에 닿는 중이다(RunInSession, FinishSession). 그 안에서 다시 닿거나 끝내지
+    // 않는다.
+    bool inSession_ = false;
     bool reentryReported_ = false;
     bool pendingWorkFailing_ = false;
 };
