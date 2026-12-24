@@ -683,6 +683,9 @@ private:
     uint64 selectionSerial_ = 0;
     uint64 selectionSerialInFlight_ = 0;
     uint64 selectionSerialSent_ = 0;
+    // 보낸 인스턴스 플래그가 따른 CVar render.shadow.force_single_sample_stationary 값이다.
+    bool forcesSingleSampleInFlight_ = false;
+    bool forcesSingleSampleSent_ = false;
     bool selectionAllocationReported_ = false;
     uint64 nextLightOrder_ = 0;
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).

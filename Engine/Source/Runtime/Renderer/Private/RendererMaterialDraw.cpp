@@ -45,8 +45,9 @@ bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) n
 
 bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noexcept {
     const StringView name = resource.name;
-    for (uint32 index = 0; index < LightmapTextureCount; ++index) {
-        if (name == LightmapTextureNames[index] || name == LightmapSamplerNames[index]) {
+    for (uint32 index = 0; index < StaticLightingTextureCount; ++index) {
+        if (name == StaticLightingTextureNames[index] ||
+            name == StaticLightingSamplerNames[index]) {
             return true;
         }
     }
@@ -102,10 +103,10 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
         }
     }
 
-    for (const uint32 slot : material.lightmapSlots.samplers) {
-        const graphics::SamplerDesc lightmap = LightmapSamplerDesc();
+    for (const uint32 slot : material.staticLightingSlots.samplers) {
+        const graphics::SamplerDesc sampler = StaticLightingSamplerDesc();
         if (slot != NoMaterialBindingSlot &&
-            !commands.SetSampler(graphics::ShaderStage::Pixel, slot, &lightmap)) {
+            !commands.SetSampler(graphics::ShaderStage::Pixel, slot, &sampler)) {
             return false;
         }
     }
@@ -163,7 +164,7 @@ graphics::SamplerDesc SparseVolumeTileSamplerDesc() noexcept {
     return desc;
 }
 
-graphics::SamplerDesc LightmapSamplerDesc() noexcept {
+graphics::SamplerDesc StaticLightingSamplerDesc() noexcept {
     graphics::SamplerDesc desc;
     desc.filter = graphics::Filter::Trilinear;
     desc.addressU = graphics::AddressMode::Clamp;

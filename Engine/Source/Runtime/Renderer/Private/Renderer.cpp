@@ -1485,8 +1485,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         result.constants.viewFlags |= ViewFlagPropagateAlpha;
     }
 
-    // 구운 조명이 있는 view다(30.6.8절 RS7e3). capture view도 같은 GBuffer 부호화를 쓴다.
-    const bool bakedLighting = scene.HasLightmapInstances();
+    // 구운 조명이 있는 view다(30.6.8절 RS7e3·30.6.10절 RS7e4c). capture view도 같은 GBuffer
+    // 부호화를 쓴다.
+    const bool bakedLighting = scene.HasLightmapInstances() || scene.VolumeLightmaps().IsEnabled();
     if (bakedLighting) {
         result.constants.viewFlags |= ViewFlagBakedLighting;
     }

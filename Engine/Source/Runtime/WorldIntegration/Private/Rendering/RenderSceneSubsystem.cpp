@@ -28,6 +28,7 @@
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 
 #include "RenderLightReader.h"
+#include "ShadowSettings.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::RenderSceneSubsystem)
 
@@ -804,8 +805,12 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     // 선택 표시가 바뀌었으면(49.5절 SP-RN2b) 보낸 인스턴스마다 표시를 다시 보고 다른 것만 플래그
     // 갱신으로 싣는다(상한은 보낸 인스턴스 수).
     const bool selectionScan = selectionSerial_ != selectionSerialSent_;
+    // 한 점 그림자 CVar(30.6.10절 RS7e4c)도 바뀌면 보낸 인스턴스의 플래그를 다시 싣는다.
+    const bool forcesSingleSample = shadow_settings::ForceSingleSampleStationaryVar.Get();
+    const bool singleSampleScan = forcesSingleSample != forcesSingleSampleSent_;
+    forcesSingleSampleInFlight_ = forcesSingleSample;
     usize flagCapacity = 0;
-    if (selectionScan) {
+    if (selectionScan || singleSampleScan) {
         for (const Primitive& primitive : primitives_) {
             flagCapacity += primitive.state == PrimitiveState::Live && primitive.addSent ? 1u : 0u;
         }
@@ -854,7 +859,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         const EditorSelectionMark mark = needsAdd || (selectionScan && primitive.addSent)
                                              ? EditorSelectionOf(primitive.component)
                                              : primitive.markSent;
-        const bool needsFlags = primitive.addSent && mark != primitive.markSent;
+        const bool needsFlags =
+            primitive.addSent && (singleSampleScan || mark != primitive.markSent);
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
         if (primitive.kind == RenderMeshKind::Skinned && (primitive.addSent || needsAdd)) {
@@ -931,6 +937,14 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     if (primitive.lighting.isBaked) {
                         flags |= render::RenderInstanceBakedOccluder;
                     }
+                }
+
+                // 볼륨 라이트맵의 한 점 그림자(Renderer 30.6.10절 RS7e4c)다. 라이트맵이 없는 정적
+                // 물체에는 CSM 밖의 정적 그림자를 받을 다른 길이 없어 늘 켠다(UE는 켜지 않는다).
+                if (forcesSingleSample || component.UsesSingleSampleShadowFromStationaryLights() ||
+                    component.LightmapType() == LightmapType::ForceVolumetric ||
+                    (!movable && primitive.lighting.desc.atlas.IsNull())) {
+                    flags |= render::RenderInstanceSingleSampleStationaryShadow;
                 }
 
                 // decal 수신(Renderer 30.5절 RS7d0 — UE bReceivesDecals, 기본 받음)이다.
@@ -1231,6 +1245,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         removes_ = Move(kept);
         defaultSent_ = defaultSent_ || defaultInFlight_;
         selectionSerialSent_ = selectionSerialInFlight_;
+        forcesSingleSampleSent_ = forcesSingleSampleInFlight_;
     }
 
     removesInFlight_ = 0;

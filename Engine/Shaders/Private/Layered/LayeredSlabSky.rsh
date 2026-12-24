@@ -94,7 +94,7 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
     const LayeredSlab slab = shading.slab;
     const float NoV = saturate(dot(sky.normal, sky.cameraVector));
     const bool skyPresent = SkyLightingPresent();
-    const bool skyDiffusePresent = SkyLightingDiffusePresent(shading.staticLighting);
+    const bool skyDiffusePresent = SkyLightingDiffusePresent(shading.hasBakedSkyDiffuse);
     const float skyVisibility = min(sky.gbufferAo, sky.screenAo);
     LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     if (shading.shadingModel == ShadingModelClearCoat) {

@@ -1,6 +1,8 @@
 #include "RendererTestMaterials.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Float3Packed.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -9,12 +11,14 @@
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/RenderVolumeLightmapTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/ShadowCasterRules.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/ShadowViewConstants.h>
 #include <Renderer/StaticShadowCaps.h>
+#include <Renderer/VolumeLightmapUploadPlan.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -83,9 +87,9 @@ uint32 InstanceTotal(Span<const render::InstanceBatch> batches) noexcept {
 
 // 인스턴스 셋(+X 1000 cm, Y가 −300·0·300)을 보는 view 하나다. 광원은 행 0 directional, 행 1 spot.
 struct ShadowBench {
-    ShadowBench() noexcept
+    explicit ShadowBench(const renderer_test::TestMaterialOptions& options = {}) noexcept
         : scheduler(allocator), renderer(allocator, {&scheduler, render::DefaultFrameSlots}),
-          surface(allocator, {}) {
+          surface(allocator, options) {
         renderer.SetMaterialContext(&context.context);
         stream.buffer = render::RenderBufferRef{SlotHandle{0, 1}};
         stream.stride = 12;
@@ -205,6 +209,74 @@ struct ShadowBench {
     bool isLightmapped = false;
     // 같은 자리의 Deferred view를 하나 더 두는가다.
     bool hasDeferredView = false;
+};
+
+// 칸 하나를 벽돌 하나로 덮은 볼륨 라이트맵이다.
+struct OneBrickVolume {
+    static constexpr int32 BrickSize = 4;
+    static constexpr int32 PaddedSize = BrickSize + 1;
+    static constexpr usize TexelCount =
+        static_cast<usize>(PaddedSize) * static_cast<usize>(PaddedSize * PaddedSize);
+    static constexpr render::RenderVolumeLightmapId Id{SlotHandle{0, 1}};
+
+    bool Add(ShadowBench& bench) noexcept {
+        const uint32 ambient = Float3Packed::FromVector(Vec3(1.0f, 1.0f, 1.0f)).bits;
+        for (usize texel = 0; texel < TexelCount; ++texel) {
+            for (uint32 byte = 0; byte < 4; ++byte) {
+                ambientBytes[texel * 4 + byte] = static_cast<uint8>(ambient >> (byte * 8));
+                colorBytes[texel * 4 + byte] = 128;
+            }
+
+            shadowBytes[texel] = 255;
+        }
+
+        render::RenderVolumeLightmapAdd add;
+        add.id = Id;
+        add.desc.bounds = Box<double>(Vec3d(-1000.0, -1000.0, -1000.0), Vec3d(1.0e4, 1.0e4, 1.0e4));
+        add.desc.indirectionDimensions = IntVec3(1, 1, 1);
+        add.desc.indirection = Span<const uint8>(indirection, sizeof(indirection));
+        add.desc.brickSize = BrickSize;
+        add.desc.brickDataDimensions = IntVec3(PaddedSize, PaddedSize, PaddedSize);
+        add.desc.ambientVector = {graphics::PixelFormat::RG11B10Ufloat,
+                                  Span<const uint8>(ambientBytes, sizeof(ambientBytes))};
+        for (render::RenderVolumeLightmapLayer& layer : add.desc.shCoefficients) {
+            layer = {graphics::PixelFormat::RGBA8Unorm,
+                     Span<const uint8>(colorBytes, sizeof(colorBytes))};
+        }
+
+        add.desc.directionalLightShadowing = {graphics::PixelFormat::R8Unorm,
+                                              Span<const uint8>(shadowBytes, sizeof(shadowBytes))};
+        add.desc.status = &status;
+        render::SceneChangeList changes;
+        changes.volumeLightmapAdds = Span<const render::RenderVolumeLightmapAdd>(&add, 1);
+        if (!bench.Frame(changes)) {
+            return false;
+        }
+
+        // GPU가 할 올리기를 확정까지 대신한다.
+        constexpr render::VolumeLightmapUploadLimits Unlimited{2048, uint64{1} << 30, 65535};
+        render::RenderVolumeLightmapTable* const table = bench.renderer.FindVolumeLightmaps(Scene);
+        render::VolumeLightmapUploadPlan plan(bench.allocator);
+        if (table == nullptr || !table->Plan(Unlimited, plan)) {
+            return false;
+        }
+
+        table->Commit(plan);
+        return status.State() == render::RenderVolumeLightmapState::Ready;
+    }
+
+    bool Use(ShadowBench& bench, bool isUsed) noexcept {
+        const render::RenderVolumeLightmapUse use{Id, isUsed};
+        render::SceneChangeList changes;
+        changes.volumeLightmapUses = Span<const render::RenderVolumeLightmapUse>(&use, 1);
+        return bench.Frame(changes);
+    }
+
+    uint8 indirection[4] = {0, 0, 0, 1};
+    uint8 ambientBytes[TexelCount * 4] = {};
+    uint8 colorBytes[TexelCount * 4] = {};
+    uint8 shadowBytes[TexelCount] = {};
+    render::RenderVolumeLightmapStatus status;
 };
 
 // 구운 그림자 mask를 채널 0에 가진 Stationary 광원으로 바꾼다.
@@ -495,6 +567,59 @@ TEST(ObjectShadow_PreshadowBeyondCascades) {
     bench.renderer.SetSystemSettings(settings);
     REQUIRE(bench.Frame(render::SceneChangeList{}));
     CHECK(bench.SunCell(0, 8).x == 2.0f && shadows.droppedObjects == 1);
+}
+
+// 볼륨 라이트맵에서 한 점 그림자를 읽는 물체에는 정적 그림자를 따로 그리지 않는다(30.6.10절
+// RS7e4c). 볼륨이 꺼져 있거나, 광원의 채널이 0이 아니거나, 표지가 없으면 그린다. 물체가 드리우는
+// 그림자는 그대로다.
+TEST(ObjectShadow_SingleSampleSkipsPreshadow) {
+    constexpr double SunDistance = 500.0;
+    for (const int32 channel : {0, 1}) {
+        ShadowBench bench;
+        REQUIRE(bench.surface.ready);
+        bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+        MakeStationary(bench.sun);
+        bench.sun.shadowMapChannel = channel;
+        bench.sun.dynamicShadowDistance = SunDistance;
+        REQUIRE(bench.Start({render::RenderInstanceSingleSampleStationaryShadow, BakedStatic, 0}));
+        OneBrickVolume volume;
+        REQUIRE(volume.Add(bench));
+        const auto preshadows = [&bench]() noexcept {
+            return bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked);
+        };
+        REQUIRE(bench.Frame(render::SceneChangeList{}));
+        CHECK(preshadows() == 2);
+        CHECK((bench.renderer.Views()[0].constants.viewFlags & render::ViewFlagBakedLighting) == 0);
+        REQUIRE(volume.Use(bench, true));
+        CHECK(preshadows() == (channel == 0 ? 1u : 2u));
+        CHECK(bench.ViewCount(ShadowViewKind::Object) == 2);
+        CHECK((bench.renderer.Views()[0].constants.viewFlags & render::ViewFlagBakedLighting) != 0);
+        REQUIRE(volume.Use(bench, false));
+        CHECK(preshadows() == 2);
+        CHECK((bench.renderer.Views()[0].constants.viewFlags & render::ViewFlagBakedLighting) == 0);
+    }
+}
+
+// 물과 반투명은 아직 볼륨을 읽지 않으므로 표지가 있어도 정적 그림자를 따로 받는다.
+TEST(ObjectShadow_SingleSampleKeepsPreshadowForUnlitPasses) {
+    renderer_test::TestMaterialOptions water;
+    water.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    renderer_test::TestMaterialOptions translucent;
+    translucent.blendMode = BlendMode::Translucent;
+    for (const renderer_test::TestMaterialOptions& options : {water, translucent}) {
+        ShadowBench bench(options);
+        REQUIRE(bench.surface.ready);
+        bench.renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+        MakeStationary(bench.sun);
+        bench.sun.dynamicShadowDistance = 500.0;
+        REQUIRE(bench.Start({render::RenderInstanceSingleSampleStationaryShadow, BakedStatic, 0}));
+        const uint32 before =
+            bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked);
+        CHECK(before == 2);
+        OneBrickVolume volume;
+        REQUIRE((volume.Add(bench) && volume.Use(bench, true)));
+        CHECK(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) == before);
+    }
 }
 
 // 광원의 cascade 수가 0이면 거리가 있어도 CSM이 없다. 물체는 가까이 있어도 정적 그림자를 따로

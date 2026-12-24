@@ -314,8 +314,9 @@ GBufferTexels EncodeGBuffer(const GBufferSurface& surface,
     texels.b[0] = material.r;
     texels.b[1] = material.g;
     texels.b[2] = material.b;
-    texels.b[3] = static_cast<uint8>(EncodeShadingModel(surface.shadingModel) |
-                                     (surface.staticLighting ? GBufferStaticLightingBit : 0u));
+    texels.b[3] =
+        static_cast<uint8>(EncodeShadingModel(surface.shadingModel) |
+                           (surface.staticLightingMarks & GBufferStaticLightingMarksMask));
 
     // sRGB 형식은 rgb를 sRGB로 인코딩하고 alpha는 선형이다(ToSRGB가 같은 규칙).
     const float occlusion =
@@ -349,7 +350,7 @@ GBufferSurface DecodeGBuffer(const GBufferTexels& texels,
     surface.specular = static_cast<float>(texels.b[1]) / GBufferByteMax;
     surface.roughness = static_cast<float>(texels.b[2]) / GBufferByteMax;
     surface.shadingModel = static_cast<uint32>(texels.b[3]) & GBufferShadingModelMask;
-    surface.staticLighting = (texels.b[3] & GBufferStaticLightingBit) != 0;
+    surface.staticLightingMarks = texels.b[3] & GBufferStaticLightingMarksMask;
     const LinearColor color =
         LinearColor::FromSRGB(Color(texels.c[0], texels.c[1], texels.c[2], texels.c[3]));
     surface.baseColor = Vec3(color.r, color.g, color.b);

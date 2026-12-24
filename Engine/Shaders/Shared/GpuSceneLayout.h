@@ -64,6 +64,9 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagEditorSelected = 4;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagEditorSubdued = 8;
 // 비트 4 = WPO를 평가하지 않는다(RenderInstanceDesc::evaluateWorldPositionOffset 거짓).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagWorldOffsetOff = 16;
+// 비트 5 = 채널 0인 Stationary directional의 정적 그림자를 볼륨 라이트맵에서 한 점씩 읽는다
+// (RenderInstanceSingleSampleStationaryShadow — Renderer 30.6.10절 RS7e4).
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagSingleSampleShadow = 32;
 // actor float4 w = 편집 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c) r + g·256 + b·65536을
 // 정수값 float로 담는다(2^24 미만이라 정확하다).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWireframeGreenScale = 256;

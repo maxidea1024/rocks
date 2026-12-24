@@ -28,12 +28,9 @@ bool UsesStationaryObjectShadows(const RenderLightDesc& light, const LightShadow
            rule.distance < static_cast<double>(settings.objectMaxStationaryDistance);
 }
 
-// 불투명 base pass로만 그려서 구운 mask를 읽는 인스턴스인가다.
-bool ReadsMaskEverywhere(const RenderScene& scene, uint32 row) noexcept {
-    if (!scene.HasLightmap(row)) {
-        return false;
-    }
-
+// 정적 조명 정책이 있는 pass로만 그리는 인스턴스인가다. 반투명과 물은 아직 구운 조명을 읽지
+// 않는다(RS7e5).
+bool UsesOnlyStaticLightingPasses(const RenderScene& scene, uint32 row) noexcept {
     for (const DrawItemKey& item : scene.DrawItems(row)) {
         if (item.pass == MeshPass::Translucent || item.pass == MeshPass::SingleLayerWater) {
             return false;
@@ -41,6 +38,20 @@ bool ReadsMaskEverywhere(const RenderScene& scene, uint32 row) noexcept {
     }
 
     return true;
+}
+
+// 불투명 base pass로만 그려서 구운 mask를 읽는 인스턴스인가다.
+bool ReadsMaskEverywhere(const RenderScene& scene, uint32 row) noexcept {
+    return scene.HasLightmap(row) && UsesOnlyStaticLightingPasses(scene, row);
+}
+
+// 이 directional의 정적 그림자를 볼륨 라이트맵에서 한 점으로 읽는 인스턴스인가다(30.6.10절 RS7e4c —
+// UE ShadowSetup.cpp:3604). 볼륨에는 채널 0의 가림만 있다. 구운 mask를 읽는 view에서만 뜻이 있다.
+bool ReadsSingleSampleShadow(const RenderScene& scene, uint32 row,
+                             const RenderLightDesc& sun) noexcept {
+    return sun.shadowMapChannel == 0 && scene.VolumeLightmaps().IsEnabled() &&
+           (scene.Flags(row) & RenderInstanceSingleSampleStationaryShadow) != 0 &&
+           !scene.HasLightmap(row) && UsesOnlyStaticLightingPasses(scene, row);
 }
 
 // 물체와 그 그림자가 지나는 부피가 view 하나에라도 보일 수 있는가다. 구를 빛 방향으로 받는
@@ -180,11 +191,12 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
 
         // 물체가 받는 정적 그림자(UE preshadow)다. CSM 안에서는 정적 물체가 CSM에 있다.
         bool needsPreshadow = false;
+        const bool readsSingleSample = ReadsSingleSampleShadow(scene, object.row, sun);
         for (usize index = 0; index < viewCount; ++index) {
             const RenderViewResult& view = views[index];
             needsPreshadow =
                 needsPreshadow ||
-                (maskedView != nullptr && view.readsStaticShadows &&
+                (maskedView != nullptr && view.readsStaticShadows && !readsSingleSample &&
                  (flags & RenderInstanceBakedOccluder) == 0 &&
                  IsInstanceVisible(bounds, flags, scene.DrawDistance(object.row), view.view) &&
                  NeedsPreshadow(view.view,

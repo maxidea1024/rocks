@@ -170,19 +170,31 @@ bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device,
     return false;
 }
 
-bool RendererGpu::ViewNeedsGBufferE(graphics::Device& device,
-                                    Span<const InstanceBatch> batches) noexcept {
+bool RendererGpu::ViewNeedsGBufferE(graphics::Device& device, Span<const InstanceBatch> batches,
+                                    bool hasVolumeLightmap) noexcept {
     if (!StaticShadowCapsFor(device).deferred) {
         return false;
     }
 
     for (const InstanceBatch& batch : batches) {
-        if (batch.lightmapAtlas.IsNull()) {
+        const bool usesLightmap = !batch.lightmapAtlas.IsNull();
+        if (!usesLightmap && !hasVolumeLightmap) {
             continue;
         }
 
+        // 정점 입력 셰이더가 없는 skinned 묶음은 엔진 기본 머티리얼로 그린다(recordMaterialDraws).
         const MaterialGpu* material = PrepareMaterial(device, batch.material);
-        if (material != nullptr && WritesGBufferE(material->gbufferLightmap)) {
+        if (batch.skinRow != NoSkinRow && material != nullptr &&
+            (!material->skinned || !material->morph || !material->cloth)) {
+            const MaterialGpu* const fallback =
+                PrepareMaterial(device, renderer_->Materials().EngineDefault());
+            if (fallback != nullptr && WritesGBufferE(fallback->gbufferVolume)) {
+                return true;
+            }
+        }
+
+        if (material != nullptr &&
+            WritesGBufferE(usesLightmap ? material->gbufferLightmap : material->gbufferVolume)) {
             return true;
         }
     }

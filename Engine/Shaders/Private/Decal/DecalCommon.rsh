@@ -238,7 +238,7 @@ DecalPixelOutput DecalPixelMain(float4 svPosition) {
 #elif DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_GBUFFER ||                                       \
     DECAL_RENDERTARGETMODE == DECAL_RENDERTARGETMODE_GBUFFER_NONORMAL
     GBufferData data;
-    data.staticLighting = false;
+    data.staticLightingMarks = 0u;
     data.normal = inputs.pixelNormal;
     data.baseColor = surface.baseColor;
     data.metallic = surface.metallic;

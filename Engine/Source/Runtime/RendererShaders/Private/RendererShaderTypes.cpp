@@ -342,15 +342,23 @@ bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
     return ReadTraits(traitsBytes, traits) && GBufferPassFitsFormat(traits, format);
 }
 
-// base pass의 라이트맵 정책 퍼뮤테이션을 이 조합에서 컴파일하는가다(30.6.4절 RS7e1).
-bool StaticLightingPermutationNeeded(const material::MaterialShaderTraitsFixed& traits,
+// base pass의 정적 조명 정책 퍼뮤테이션을 이 조합에서 컴파일하는가다(30.6.4절 RS7e1·30.6.10절
+// RS7e4c). 라이트맵은 StaticMesh만, 볼륨은 지형을 뺀 메시 정점 입력 모두다.
+bool StaticLightingPermutationNeeded(StaticLightingPolicy policy,
+                                     const material::MaterialShaderTraitsFixed& traits,
                                      shader::VertexInputTypeId vertexInputType,
                                      const shader::ShaderFormatFacts& format) noexcept {
-    return format.staticLighting && vertexInputType == StaticMeshVertexInputName.hash &&
-           StaticLightingPassNeeded(traits);
+    if (policy == StaticLightingPolicy::None) {
+        return true;
+    }
+
+    const bool accepted = policy == StaticLightingPolicy::Lightmap
+                              ? vertexInputType == StaticMeshVertexInputName.hash
+                              : IsMeshVertexInput(vertexInputType);
+    return accepted && format.staticLighting && StaticLightingPassNeeded(traits);
 }
 
-// 정적 조명 정책 차원이 있는 base pass 타입의 거르기다: 정책 없음은 BaseFilter 그대로, 라이트맵은
+// 정적 조명 정책 차원이 있는 base pass 타입의 거르기다: 정책 없음은 BaseFilter 그대로, 나머지는
 // 받을 수 있는 조합만이다(엔진 기본 머티리얼도 같다).
 template <shader::ShaderMaterialShouldCompileFunction BaseFilter>
 bool StaticLightingPassShouldCompile(Span<const uint8> traitsBytes,
@@ -367,16 +375,19 @@ bool StaticLightingPassShouldCompile(Span<const uint8> traitsBytes,
 
     material::MaterialShaderTraitsFixed traits;
     return ReadTraits(traitsBytes, traits) &&
-           StaticLightingPermutationNeeded(traits, vertexInputType, format);
+           StaticLightingPermutationNeeded(static_cast<StaticLightingPolicy>(permutationId), traits,
+                                           vertexInputType, format);
 }
 
-constexpr StringView StaticLightingPolicyNames[] = {"None", "Lightmap"};
+constexpr StringView StaticLightingPolicyNames[] = {"None", "Lightmap", "Volume"};
 static_assert(sizeof(StaticLightingPolicyNames) / sizeof(StaticLightingPolicyNames[0]) ==
                   StaticLightingPolicyCount,
               "StaticLightingPolicyNames must list every StaticLightingPolicy");
 static_assert(static_cast<uint32>(StaticLightingPolicy::None) == STATIC_LIGHTING_POLICY_NONE &&
                   static_cast<uint32>(StaticLightingPolicy::Lightmap) ==
-                      STATIC_LIGHTING_POLICY_LIGHTMAP,
+                      STATIC_LIGHTING_POLICY_LIGHTMAP &&
+                  static_cast<uint32>(StaticLightingPolicy::Volume) ==
+                      STATIC_LIGHTING_POLICY_VOLUME,
               "StaticLightingPolicy matches Shared/StaticLightingPolicy.h");
 constexpr shader::ShaderPermutationDimension StaticLightingPolicyDimensions[] = {
     shader::ShaderPermutationDimension::Enum("STATIC_LIGHTING_POLICY", StaticLightingPolicyNames)};
@@ -3529,13 +3540,20 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
                set.FindMaterialEntry(bundleId, type.nameHash, vertexInputType).IsOk();
     };
 
-    // 라이트맵 정책 퍼뮤테이션(30.6.4절 RS7e1)이다. 거르기와 같은 조건이다.
-    const auto presentLightmap = [&](const shader::ShaderTypeDesc& type, bool needed) noexcept {
-        return !needed || !StaticLightingPermutationNeeded(traits, vertexInputType, facts) ||
+    // 정적 조명 정책 퍼뮤테이션(30.6.4절 RS7e1·30.6.10절 RS7e4c)이다. 거르기와 같은 조건이다.
+    const auto presentPolicy = [&](StaticLightingPolicy policy, const shader::ShaderTypeDesc& type,
+                                   bool needed) noexcept {
+        return !needed ||
+               !StaticLightingPermutationNeeded(policy, traits, vertexInputType, facts) ||
                !shader::ShaderTypeAvailableInFormat(type, facts) ||
                set.FindMaterialEntry(bundleId, type.nameHash, vertexInputType,
-                                     static_cast<uint32>(StaticLightingPolicy::Lightmap))
+                                     static_cast<uint32>(policy))
                    .IsOk();
+    };
+    const auto presentStaticLighting = [&](const shader::ShaderTypeDesc& type,
+                                           bool needed) noexcept {
+        return presentPolicy(StaticLightingPolicy::Lightmap, type, needed) &&
+               presentPolicy(StaticLightingPolicy::Volume, type, needed);
     };
 
     // decal 영역은 경로마다 desc stage의 PS(정점 입력 축 없음)가 있어야 한다(30.5절 개정 136). 다른
@@ -3603,9 +3621,10 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(SingleLayerWaterForwardPixelDesc, water) &&
         present(SingleLayerWaterGBufferPixelDesc, water) && present(GBufferVertexDesc, gbuffer) &&
         present(GBufferPixelDesc, gbuffer) &&
-        presentLightmap(ForwardOpaqueVertexDesc, !translucent && !water) &&
-        presentLightmap(ForwardOpaquePixelDesc, !translucent && !water) &&
-        presentLightmap(GBufferVertexDesc, gbuffer) && presentLightmap(GBufferPixelDesc, gbuffer) &&
+        presentStaticLighting(ForwardOpaqueVertexDesc, !translucent && !water) &&
+        presentStaticLighting(ForwardOpaquePixelDesc, !translucent && !water) &&
+        presentStaticLighting(GBufferVertexDesc, gbuffer) &&
+        presentStaticLighting(GBufferPixelDesc, gbuffer) &&
         present(LayeredGBufferVertexDesc, !translucent && !water) &&
         present(LayeredGBufferPixelDesc, !translucent && !water) &&
         present(TranslucentVertexDesc, translucent) && present(TranslucentPixelDesc, translucent) &&

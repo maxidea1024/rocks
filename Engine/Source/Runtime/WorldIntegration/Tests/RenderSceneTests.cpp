@@ -406,13 +406,14 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     REQUIRE(addedFlags(flags));
     constexpr uint32 StaticCaster = render::RenderInstanceVisible |
                                     render::RenderInstanceCastShadow |
-                                    render::RenderInstanceCastsStaticShadow;
+                                    render::RenderInstanceCastsStaticShadow |
+                                    render::RenderInstanceSingleSampleStationaryShadow;
     CHECK(flags == StaticCaster);
 
     // 정적 그림자(Renderer 30.6.6절 RS7e2c — castShadow ∧ castStaticShadow)를 끈다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastStaticShadow(false); }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow));
+    CHECK(flags == (StaticCaster & ~render::RenderInstanceCastsStaticShadow));
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastStaticShadow(true); }));
     REQUIRE(addedFlags(flags));
 
@@ -456,7 +457,7 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     rig.connection->Commit(true);
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastHiddenShadow(true); }));
     REQUIRE(addedFlags(flags));
-    CHECK(flags == (render::RenderInstanceCastShadow | render::RenderInstanceCastsStaticShadow));
+    CHECK(flags == (StaticCaster & ~render::RenderInstanceVisible));
     // 숨은 caster도 그림자를 끄면 장면에서 빠진다.
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastShadow(false); }));
     REQUIRE(rig.Frame(frame));

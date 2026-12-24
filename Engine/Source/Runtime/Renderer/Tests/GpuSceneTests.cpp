@@ -657,6 +657,7 @@ TEST(GpuScene_WorldOffsetEntryFollowsScale) {
                                 {Instance(1), InstanceAt(Mat4d::Identity())}};
     adds[0].desc.worldPositionOffsetDisableDistance = 100.0;
     adds[1].desc.evaluateWorldPositionOffset = false;
+    adds[1].desc.flags |= render::RenderInstanceSingleSampleStationaryShadow;
     REQUIRE(bench.Add(adds));
     const uint32 stride = render::GpuSceneInstanceFloat4Count;
     const shader::ShaderFloat4* data = bench.gpu.UploadData().Data();
@@ -665,7 +666,8 @@ TEST(GpuScene_WorldOffsetEntryFollowsScale) {
     CHECK(data[render::GpuSceneCurrentPositionFloat4].w == 0.0f);
     CHECK(data[stride + render::GpuSceneWorldOffsetFloat4].y == 0.0f);
     CHECK(data[stride + render::GpuSceneCurrentPositionFloat4].w ==
-          static_cast<float>(render::GpuSceneInstanceFlagWorldOffsetOff));
+          static_cast<float>(render::GpuSceneInstanceFlagWorldOffsetOff |
+                             render::GpuSceneInstanceFlagSingleSampleShadow));
 
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(bench.gpu.UploadRanges().IsEmpty());

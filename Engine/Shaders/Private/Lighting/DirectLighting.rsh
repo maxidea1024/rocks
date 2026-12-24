@@ -1396,10 +1396,17 @@ ForwardStaticShadow NoForwardStaticShadow() {
     return result;
 }
 
+// 이 화소가 광원의 구운 mask를 갖는가다. 한 점 그림자(30.6.10절 RS7e4)는 채널 0인 directional만이다.
+bool HasForwardStaticShadowMask(ForwardLight light, ShadingParameters shading) {
+    const bool isSingleSample = shading.hasSingleSampleShadow && light.kind == ForwardLightKindDirectional &&
+                                light.staticShadowChannel.x > 0.0;
+    return shading.hasStaticShadowMask || isSingleSample;
+}
+
 ForwardStaticShadow EvaluateForwardStaticShadow(ForwardLight light, ShadingParameters shading, float viewDepth) {
     ForwardStaticShadow result = NoForwardStaticShadow();
     if (light.usesStaticShadow) {
-        if (shading.staticLighting) {
+        if (HasForwardStaticShadowMask(light, shading)) {
             result.shadow = dot(shading.staticShadows, light.staticShadowChannel);
             result.isMasked = true;
         }

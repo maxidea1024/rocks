@@ -1041,12 +1041,13 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
 }
 
 // 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
-// 라이트맵 정책 퍼뮤테이션(Docs/Design/Renderer 30.6.4절 RS7e1)은 정적 조명을 쿠킹하는 형식,
-// StaticMesh 정점 입력, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 정책 없음은 설정과
-// 상관없이 그대로다.
+// 라이트맵·볼륨 정책 퍼뮤테이션(Docs/Design/Renderer 30.6.4절 RS7e1·30.6.10절 RS7e4c)은 정적 조명을
+// 쿠킹하는 형식, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 라이트맵은 StaticMesh만, 볼륨은
+// 지형을 뺀 메시 정점 입력 모두다. 정책 없음은 설정과 상관없이 그대로다.
 TEST(RendererShaders_StaticLightingPolicyFilter) {
     constexpr uint32 None = static_cast<uint32>(render::StaticLightingPolicy::None);
     constexpr uint32 Lightmap = static_cast<uint32>(render::StaticLightingPolicy::Lightmap);
+    constexpr uint32 Volume = static_cast<uint32>(render::StaticLightingPolicy::Volume);
     const uint64 staticMesh = render::StaticMeshVertexInputName.hash;
     shader::ShaderFormatFacts format = FormatFacts("D3D12_SM6");
     format.renderPaths = shader::AllShaderRenderPaths;
@@ -1081,15 +1082,26 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
                                   const shader::ShaderFormatFacts& facts) noexcept {
             return type->materialShouldCompile(traits.View(), vertexInput, permutation, facts);
         };
-        CHECK(compiles(litBytes, staticMesh, Lightmap, format));
-        CHECK(compiles(maskedBytes, staticMesh, Lightmap, format));
         CHECK(compiles(unlitBytes, staticMesh, None, format));
-        CHECK(!compiles(unlitBytes, staticMesh, Lightmap, format));
-        CHECK(!compiles(translucentBytes, staticMesh, Lightmap, format));
         CHECK(compiles(litBytes, staticMesh, None, disallowed));
-        CHECK(!compiles(litBytes, staticMesh, Lightmap, disallowed));
+        for (const uint32 policy : {Lightmap, Volume}) {
+            CHECK(compiles(litBytes, staticMesh, policy, format));
+            CHECK(compiles(maskedBytes, staticMesh, policy, format));
+            CHECK(!compiles(unlitBytes, staticMesh, policy, format));
+            CHECK(!compiles(translucentBytes, staticMesh, policy, format));
+            CHECK(!compiles(litBytes, staticMesh, policy, disallowed));
+            CHECK(!compiles(litBytes, render::TerrainVertexInputName.hash, policy, format));
+        }
+
         CHECK(compiles(litBytes, render::TerrainVertexInputName.hash, None, format));
-        CHECK(!compiles(litBytes, render::TerrainVertexInputName.hash, Lightmap, format));
+        for (const uint64 skinned :
+             {render::SkinnedMeshVertexInputName.hash, render::SkinnedMeshMorphVertexInputName.hash,
+              render::SkinnedMeshClothVertexInputName.hash}) {
+            CHECK(compiles(litBytes, skinned, None, format));
+            CHECK(!compiles(litBytes, skinned, Lightmap, format));
+            CHECK(compiles(litBytes, skinned, Volume, format));
+            CHECK(!compiles(litBytes, skinned, Volume, disallowed));
+        }
     }
 }
 

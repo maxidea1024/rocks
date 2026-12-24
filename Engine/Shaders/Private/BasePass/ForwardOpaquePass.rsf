@@ -36,14 +36,16 @@
 #define FORWARD_OBJECT_SHADOW_RECEIVER                                                                                \
     ((MeshDraw.drawFlags & MESH_DRAW_FLAG_SELF_SHADOW_ONLY) != 0u ? ObjectShadowReceiverSelf                          \
                                                                   : ObjectShadowReceiverInset)
+// 이 정책의 화소가 갖는 정적 조명 표지다(StaticLighting/StaticLightingMarks.rsh).
+#define FORWARD_STATIC_LIGHTING_MARKS StaticLightingPolicyMarks(MaterialPassInstance.flags)
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
-#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
-// D3D11·GLES 형식은 텍스처 16장(결정 RN13)이 차서 하늘 가림을 읽지 않는다: 조명 11 + DBuffer 3 + 계수 1 + 그림자 1이다
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+// D3D11·GLES 형식의 라이트맵 정책은 텍스처 16장(결정 RN13)이 차서 하늘 가림을 읽지 않는다: 조명 11 + DBuffer 3 + 계수 1 + 그림자 1이다
 // (30.6.12절). sky 확산은 가림 없이 더한다.
 #if defined(ROCKS_BACKEND_D3D11) || defined(ROCKS_BACKEND_GLES)
 #define LIGHTMAP_READS_SKY_OCCLUSION 0
 #endif
-#include "/Engine/Private/StaticLighting/LightmapSample.rsh"
+#include "/Engine/Private/BasePass/BasePassStaticLighting.rsh"
 #endif
 // Forward+ screen-space 반사 설정(34.2절 RS10d — 생성 머티리얼 원문이 설정을 읽은 머티리얼만 정의, 기본 0)이다.
 #ifndef FORWARD_SCREEN_SPACE_REFLECTIONS
@@ -51,9 +53,9 @@
 #endif
 // D3D11 형식의 지형 정점 입력은 forward SSR을 컴파일하지 않는다(34.2절 RS10d, 개정 514): typed buffer도 SRV로 세는
 // D3D11에서 Forward+ 조명 11·DBuffer 3·heightmap 1에 SSR 2장을 더하면 17장으로 결정 RN13의 16장을 넘는다. 지형은
-// 대개 SSR 거칠기 컷(r ≤ 0.5 × MaxRoughness) 밖이다. 라이트맵 정책도 계수 atlas 한 장 때문에 같다(30.6.12절).
+// 대개 SSR 거칠기 컷(r ≤ 0.5 × MaxRoughness) 밖이다. 라이트맵과 볼륨 정책도 두 장을 더 쓰므로 같다(30.6.12절).
 #if FORWARD_SCREEN_SPACE_REFLECTIONS && defined(ROCKS_BACKEND_D3D11) &&                                                \
-    (defined(VERTEX_INPUT_TERRAIN) || STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP)
+    (defined(VERTEX_INPUT_TERRAIN) || STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE)
 #undef FORWARD_SCREEN_SPACE_REFLECTIONS
 #define FORWARD_SCREEN_SPACE_REFLECTIONS 0
 #endif
@@ -100,9 +102,10 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     // Eye IrisPlaneNormal 코드(32.10절 RS9b5a — Deferred D yz와 같은 값을 float로 쓴다)다.
     EvaluateMaterialEyeCodes(inputs, surface);
     // alpha는 0이다(UE 불투명 base pass alpha는 SSS 분리용 확산 세기 — SSS 모델이 생길 때 채운다).
-#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
-    const float3 direct = ForwardDirectLightingWithStaticShadows(
-        inputs, surface, SampleStaticShadows(VertexInputGetInstanceIndex(varyings), VertexInputGetLightmapUv(varyings)));
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+    const StaticLightingSource staticLightingSource = BasePassStaticLightingSource(varyings, inputs);
+    const float3 direct =
+        ForwardDirectLightingWithStaticShadows(inputs, surface, SampleStaticShadows(staticLightingSource));
 #else
     const float3 direct = ForwardDirectLighting(inputs, surface);
 #endif
@@ -117,12 +120,12 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
 #endif
     const float indirectOcclusion = ForwardIndirectOcclusion(inputs.svPosition);
     const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
-    // 반사가 라이트맵의 간접 조도를 읽으므로 라이트맵을 먼저 푼다(30.6.8절 RS7e3).
+    // 반사가 구운 간접 조도를 읽으므로 구운 확산을 먼저 푼다(30.6.8절 RS7e3).
     float indirectIrradiance = 0.0;
-#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
     const StaticSurfaceLighting staticLighting = EvaluateStaticLighting(
         giShading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector, saturate(surface.ambientOcclusion),
-        VertexInputGetInstanceIndex(varyings), VertexInputGetLightmapUv(varyings));
+        staticLightingSource);
     indirectIrradiance = staticLighting.irradiance;
 #endif
     const float3 sky = ForwardSkyLight(inputs, surface, indirectIrradiance, indirectOcclusion, ssr);
@@ -132,8 +135,8 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
                                                                   inputs.svPosition)
                                     : float3(0.0, 0.0, 0.0);
     float3 lighting = direct + sky + voxelDiffuse;
-#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
-    // 라이트맵 확산(30.6.5절 RS7e1)이다. 화면 AO도 곱한다(UE forward IndirectOcclusion).
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+    // 구운 확산(30.6.5절 RS7e1)이다. 화면 AO도 곱한다(UE forward IndirectOcclusion).
     lighting += staticLighting.diffuse * indirectOcclusion;
 #endif
     sceneColor = float4((surface.emissive + lighting) * preExposure, 0.0);

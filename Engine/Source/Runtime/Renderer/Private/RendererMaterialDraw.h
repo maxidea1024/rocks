@@ -15,7 +15,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
-#include <Renderer/LightmapBindingSlots.h>
+#include <Renderer/StaticLightingBindingSlots.h>
 #include <Renderer/TerrainBindingSlots.h>
 
 namespace rocks::render {
@@ -40,14 +40,17 @@ inline constexpr uint32 TerrainDataSlot = 8;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");
-// 라이트맵 atlas 텍스처와 샘플러 이름이다(LightmapBindingSlots 순서,
-// StaticLighting/LightmapSample.rsh — 그리기마다 묶는다, 30.6.4절 RS7e1).
-inline constexpr StringView LightmapTextureNames[LightmapTextureCount] = {
+// 라이트맵 atlas와 볼륨 라이트맵의 텍스처·샘플러 이름이다(StaticLightingBindingSlots 순서,
+// StaticLighting/LightmapSample.rsh·VolumeLightmapSample.rsh — 그리기마다 묶는다, 30.6.4절 RS7e1·
+// 30.6.10절 RS7e4c).
+inline constexpr StringView StaticLightingTextureNames[StaticLightingTextureCount] = {
     StringView("StaticLightingCoefficients"), StringView("StaticLightingShadow"),
-    StringView("StaticLightingSkyOcclusion")};
-inline constexpr StringView LightmapSamplerNames[LightmapTextureCount] = {
+    StringView("StaticLightingSkyOcclusion"), StringView("VolumeLightmapStack"),
+    StringView("VolumeLightmapAmbient")};
+inline constexpr StringView StaticLightingSamplerNames[StaticLightingTextureCount] = {
     StringView("StaticLightingCoefficientsSampler"), StringView("StaticLightingShadowSampler"),
-    StringView("StaticLightingSkyOcclusionSampler")};
+    StringView("StaticLightingSkyOcclusionSampler"), StringView("VolumeLightmapStackSampler"),
+    StringView("VolumeLightmapAmbientSampler")};
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
 // 공유 — MaterialSystem 7.4절 9항).
@@ -133,7 +136,7 @@ struct MaterialDraw {
     uint32 sparseVolumeCount = 0;
     // 라이트맵 atlas의 자리다(30.6.4절 RS7e1 — 라이트맵 정책 그리기만, 텍스처는 textures에 있다).
     // 샘플러는 모두 trilinear·clamp다.
-    LightmapBindingSlots lightmapSlots;
+    StaticLightingBindingSlots staticLightingSlots;
 };
 
 graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
@@ -159,8 +162,8 @@ uint32 SlotOrNone(Result<uint32> slot) noexcept;
 TerrainBindingSlots FindTerrainBindingSlots(const shader::ShaderBindingLayout& vertex,
                                             const shader::ShaderBindingLayout& pixel) noexcept;
 
-// 라이트맵 계수 atlas의 샘플러다(trilinear·clamp — UE LightMapSampler).
-graphics::SamplerDesc LightmapSamplerDesc() noexcept;
+// 라이트맵 atlas와 볼륨 라이트맵의 샘플러다(trilinear·clamp — UE LightMapSampler).
+graphics::SamplerDesc StaticLightingSamplerDesc() noexcept;
 
 // 머티리얼 상수·텍스처·공유 샘플러·SVT 샘플러와 상수 블록을 묶는다. 샘플러 값 묶기가 실패하면
 // 거짓이다(그 그리기는 건너뛴다).

@@ -23,9 +23,10 @@
 #include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/StaticLighting/StaticLightingMarks.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Shared/DecalDefinitions.h"
-#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
 #include "/Engine/Private/BasePass/GBufferStaticLighting.rsh"
 #endif
 
@@ -35,9 +36,9 @@
 #define GBUFFER_PASS_WRITES_D 0
 #endif
 
-// 라이트맵 정책은 MRT5(GBuffer E — D와 한 텍스처 배열의 층 1)에 정적 그림자 채널 넷을 쓴다(30.6.7절 RS7e2b). 색 대상이
-// 넷인 GLES 형식에는 없다. 그 형식의 Deferred view는 Stationary 광원을 장면 전체 동적 그림자로 그린다.
-#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP && !defined(ROCKS_BACKEND_GLES)
+// 라이트맵과 볼륨 정책은 MRT5(GBuffer E — D와 한 텍스처 배열의 층 1)에 정적 그림자 채널 넷을 쓴다(30.6.7절 RS7e2b,
+// 30.6.10절 RS7e4). 색 대상이 넷인 GLES 형식에는 없다. 그 형식의 Deferred view는 Stationary 광원을 장면 전체 동적 그림자로 그린다.
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE && !defined(ROCKS_BACKEND_GLES)
 #define GBUFFER_PASS_WRITES_E 1
 #else
 #define GBUFFER_PASS_WRITES_E 0
@@ -76,17 +77,18 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
-    // alpha는 0이다. 라이트맵 정책의 산란 확산만 아래에서 더한다.
+    // alpha는 0이다. 정적 조명 정책의 산란 확산만 아래에서 더한다.
     // Unlit 보기 모드(42.5a절 RN6a)는 조명 pass가 없어 장면 색에 확산 + 0.45·F0를 더한다.
     const float3 unlitColor = ViewModeUnlit() ? ViewModeUnlitColor(MakeShadingParameters(surface)) : float3(0.0, 0.0, 0.0);
     sceneColor = float4((surface.emissive + unlitColor) * preExposure, 0.0);
     // 구운 조명이 없는 화소는 0이다. 실행 중에 더하는 하늘빛은 조명 pass가 넣는다(30.6.8절).
     float indirectIrradiance = 0.0;
-#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+    const StaticLightingSource staticLightingSource = BasePassStaticLightingSource(varyings, inputs);
     // Unlit 보기 모드는 구운 조명도 보이지 않는다.
     if (!ViewModeUnlit()) {
-        const GBufferStaticLightingResult staticLighting = GBufferStaticLighting(
-            inputs, surface, VertexInputGetInstanceIndex(varyings), VertexInputGetLightmapUv(varyings));
+        const GBufferStaticLightingResult staticLighting =
+            GBufferStaticLighting(inputs, surface, staticLightingSource);
         sceneColor += staticLighting.sceneColor;
         indirectIrradiance = staticLighting.indirectIrradiance;
     }
@@ -108,7 +110,7 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     data.perObjectData = EncodeGBufferPerObjectData((MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u,
                                                     (MeshDraw.drawFlags & MESH_DRAW_FLAG_SELF_SHADOW_ONLY) != 0u);
     data.customData = EncodeGBufferCustomData(surface, inputs.pixelNormal);
-    data.staticLighting = STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP;
+    data.staticLightingMarks = StaticLightingPolicyMarks(MaterialPassInstance.flags);
     // holdout(46.5절 HO2 — UE BasePassPixelShader.usf:2598–2630 MRT0 (0, 0, 0, 1)·MRT1–3 0)이다. GBuffer는
     // Unlit 부호화(A·C·D 0, B = (0, 0, 0, Unlit))라 Deferred 조명·SSS·반사가 더하지 않는다.
     if (MeshPassPrimitiveAlphaHoldout()) {
@@ -123,6 +125,6 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     gbufferD = targets.d;
 #endif
 #if GBUFFER_PASS_WRITES_E
-    gbufferE = SampleStaticShadows(VertexInputGetInstanceIndex(varyings), VertexInputGetLightmapUv(varyings));
+    gbufferE = SampleStaticShadows(staticLightingSource);
 #endif
 }

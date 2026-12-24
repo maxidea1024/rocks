@@ -60,6 +60,7 @@ bool DeferredIsOrthographicView() {
 #include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
+#include "/Engine/Private/StaticLighting/StaticLightingMarks.rsh"
 
 // 화면 AO(30.4절 RS7c1 — R, 장면 크기. 꺼지면 1×1 흰 텍스처라 좌표를 크기 안으로 자른다 — UE는 bilinear
 // BufferUV 표본이지만 같은 크기 1:1이라 Load와 같다)다.
@@ -88,12 +89,12 @@ float4 DeferredGBufferCustomData(uint shadingModel, int2 pixel) {
     return customData;
 }
 
-// 정적 그림자 채널 넷(GBuffer E — 30.6.7절 RS7e2b)이다. 표지가 있는 화소만 읽는다(표지가 없는 화소는 뒤에 그린 물체가
+// 정적 그림자 채널 넷(GBuffer E — 30.6.7절 RS7e2b)이다. 채널을 갖는 표지의 화소만 읽는다(표지가 없는 화소는 뒤에 그린 물체가
 // 남긴 값일 수 있다). E가 없는 형식의 view에서는 mask를 쓰는 광원이 없어 값이 쓰이지 않는다.
-float4 DeferredStaticShadows(bool staticLighting, int2 pixel) {
+float4 DeferredStaticShadows(uint marks, int2 pixel) {
     float4 shadows = float4(1.0, 1.0, 1.0, 1.0);
 #if !LAYERED_SLAB_SHADING
-    [branch] if (staticLighting) {
+    [branch] if ((marks & (GBufferStaticLightingBit | GBufferSingleSampleShadowBit)) != 0u) {
         uint width = 0u;
         uint height = 0u;
         uint layers = 0u;
@@ -160,8 +161,8 @@ DeferredPixel DecodeDeferredPixel(float4 svPosition) {
     lit.shading = MakeShadingParameters(surface);
     lit.shading.objectShadowReceiver =
         GBufferSelfShadowOnly(gbuffer.perObjectData) ? ObjectShadowReceiverSelf : ObjectShadowReceiverInset;
-    lit.shading.staticShadows = DeferredStaticShadows(gbuffer.staticLighting, pixel.xy);
-    lit.shading.staticLighting = gbuffer.staticLighting;
+    lit.shading.staticShadows = DeferredStaticShadows(gbuffer.staticLightingMarks, pixel.xy);
+    ApplyStaticLightingMarks(lit.shading, gbuffer.staticLightingMarks);
     lit.shading.indirectIrradiance = gbuffer.indirectIrradiance;
     // 산란 켬 view의 profile 픽셀은 base color 1이다(UE DeferredShadingCommon.ush:1151–1156 — F0는 위에서 실제 base
     // color로 만들었다, sky 확산 색·AO multi-bounce도 이 값).

@@ -124,7 +124,7 @@ void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace
     sceneColor = float4(shaded.color * preExposure, 0.0);
     const SurfaceAttributes surface = shaded.surface;
     GBufferData data;
-    data.staticLighting = false;
+    data.staticLightingMarks = 0u;
     data.normal = inputs.pixelNormal;
     data.baseColor = surface.baseColor;
     data.metallic = GBufferStoredMetallic(surface);

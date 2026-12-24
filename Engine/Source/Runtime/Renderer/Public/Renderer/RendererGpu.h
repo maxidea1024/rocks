@@ -31,7 +31,6 @@
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/ScreenSpaceReflectionsGpu.h>
 #include <Renderer/LightProfileAtlasGpu.h>
-#include <Renderer/LightmapBindingSlots.h>
 #include <Renderer/RectLightAtlasGpu.h>
 #include <Renderer/SingleLayerWaterGpu.h>
 #include <Renderer/SubsurfaceRecombineGpu.h>
@@ -82,6 +81,7 @@
 #include <Renderer/PostMotionBlurGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
+#include <Renderer/StaticLightingBindingSlots.h>
 #include <Renderer/StaticShadowCaps.h>
 #include <Renderer/VolumeLightmapGpu.h>
 #include <Renderer/VolumeLightmapUploadPlan.h>
@@ -2019,7 +2019,7 @@ private:
         // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — Terrain 정점 입력 pass만).
         TerrainBindingSlots terrainSlots;
         // 라이트맵 atlas의 자리다(30.6.4절 RS7e1 — 라이트맵 정책 퍼뮤테이션만, 아니면 모두 없음).
-        LightmapBindingSlots lightmapSlots;
+        StaticLightingBindingSlots staticLightingSlots;
         bool ready = false;
     };
 
@@ -2051,14 +2051,15 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), baseLightmap(allocator),
-              gbufferLightmap(allocator), layeredGBuffer(allocator), depth(allocator),
-              velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
-              editorSelection(allocator), voxel(allocator), translucent(allocator),
-              translucentVolume(allocator), translucencyVolumeMark(allocator),
-              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
-              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
-              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
-              postMaterial(allocator), volumetricFogVoxelize(allocator), volumetricCloud(allocator),
+              gbufferLightmap(allocator), baseVolume(allocator), gbufferVolume(allocator),
+              layeredGBuffer(allocator), depth(allocator), velocity(allocator), shadow(allocator),
+              wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
+              voxel(allocator), translucent(allocator), translucentVolume(allocator),
+              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
+              distortion(allocator), water(allocator), waterGBuffer(allocator),
+              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
+              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
+              volumetricFogVoxelize(allocator), volumetricCloud(allocator),
               volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
               volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
@@ -2083,6 +2084,12 @@ private:
         // StaticLightingPassNeeded인 머티리얼의 StaticMesh 입력만 연다).
         MaterialPassShaders baseLightmap;
         MaterialPassShaders gbufferLightmap;
+        // 볼륨 정책의 base·gbuffer다(30.6.10절 RS7e4c — 지형을 뺀 정점 입력).
+        MaterialPassShaders baseVolume;
+        MaterialPassShaders gbufferVolume;
+        // 정적 조명을 받는 base pass를 가진 머티리얼인가다(StaticLightingPassNeeded). 라이브러리가
+        // 정적 조명 없이 쿠킹됐어도 참이다.
+        bool receivesStaticLighting = false;
         // GBuffer pass가 쿠킹 형식에 없다(32.3절 RS9a1 — GBuffer D 모델 머티리얼 × MRT 4 형식, 결정
         // RN4: Forward+ view에서만 그린다, Deferred view는 Error 한 번과 함께 뺀다).
         bool gbufferUnsupported = false;
@@ -2577,8 +2584,10 @@ private:
     // view의 base pass에 GBuffer D가 필요한가(그 view 묶음의 GBuffer PS 가운데 그릴 수 있고 D를
     // 쓰는 것이 있다)다. 머티리얼을 준비하므로 recordMaterialDraws 전에 부른다.
     bool ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches) noexcept;
-    // view의 base pass에 GBuffer E가 필요한가(라이트맵 정책으로 그릴 묶음이 있다)다.
-    bool ViewNeedsGBufferE(graphics::Device& device, Span<const InstanceBatch> batches) noexcept;
+    // view의 base pass에 GBuffer E가 필요한가(라이트맵이나 볼륨 정책으로 그릴 묶음이 있다)다.
+    // hasVolumeLightmap은 장면의 볼륨 라이트맵이 켜져 있는가다.
+    bool ViewNeedsGBufferE(graphics::Device& device, Span<const InstanceBatch> batches,
+                           bool hasVolumeLightmap) noexcept;
     // view의 다층 저장 base pass에 prepass 깊이 사본이 필요한가다(LayeredSurface 8.6절).
     bool LayeredStorageNeedsDepthCopy(graphics::Device& device,
                                       Span<const InstanceBatch> batches) noexcept;
@@ -3167,6 +3176,8 @@ private:
     bool deferredDBufferLookupReported_ = false;
     // 라이트맵이 있는 물체를 라이트맵 없이 그린 것을 알렸는가(30.6.4절 RS7e1)다.
     bool lightmapUnavailableReported_ = false;
+    // 볼륨 라이트맵이 켜진 장면의 물체를 볼륨 없이 그린 것을 알렸는가(30.6.10절 RS7e4c)다.
+    bool volumeLightmapUnavailableReported_ = false;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.

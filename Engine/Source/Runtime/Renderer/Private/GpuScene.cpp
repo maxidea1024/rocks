@@ -105,6 +105,9 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         ((sceneFlags & RenderInstanceEditorSelected) != 0 ? GpuSceneInstanceFlagEditorSelected
                                                           : 0u) |
         ((sceneFlags & RenderInstanceEditorSubdued) != 0 ? GpuSceneInstanceFlagEditorSubdued : 0u) |
+        ((sceneFlags & RenderInstanceSingleSampleStationaryShadow) != 0
+             ? GpuSceneInstanceFlagSingleSampleShadow
+             : 0u) |
         (scene.EvaluatesWorldOffset(sceneRow) ? 0u : GpuSceneInstanceFlagWorldOffsetOff);
     out[GpuSceneCurrentPositionFloat4] = PositionFloat4(currentHigh, static_cast<float>(flags));
     MatrixColumns(current, currentHigh, out + GpuSceneCurrentMatrixFloat4);

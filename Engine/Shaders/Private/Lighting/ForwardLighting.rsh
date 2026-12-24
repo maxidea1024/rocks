@@ -31,6 +31,7 @@
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Lighting/VoxelIndirectDiffuse.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
+#include "/Engine/Private/StaticLighting/StaticLightingMarks.rsh"
 
 // 반사 capture face view의 표면 처리 배율이다(UE EnvBRDFApproxFullyRough — Renderer 30.3절 RS7b2).
 static const float ForwardFullyRoughDiffuseScale = 0.45;
@@ -53,8 +54,9 @@ ShadingParameters ForwardShadingParameters(MaterialInputs inputs, SurfaceAttribu
 #else
     shading.clearCoatBottomNormal = inputs.pixelNormal;
 #endif
-#if defined(STATIC_LIGHTING_POLICY) && STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
-    shading.staticLighting = true;
+#if defined(FORWARD_STATIC_LIGHTING_MARKS)
+    // 불투명 pass만 정의한다(30.6.10절 RS7e4 — 물과 반투명은 아직 구운 조명을 받지 않는다).
+    ApplyStaticLightingMarks(shading, FORWARD_STATIC_LIGHTING_MARKS);
 #endif
     if (reflectionCaptureParameters.x != 0u) {
         shading.diffuseColor += ForwardFullyRoughDiffuseScale * shading.f0;
@@ -108,7 +110,7 @@ float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     return LightingSplitSum(ForwardDirectLightingSplit(inputs, surface));
 }
 
-// 라이트맵이 있는 표면의 직접광 합이다. staticShadows는 구운 그림자 채널 넷(SampleStaticShadows — Docs/Design/Renderer
+// 구운 조명을 읽는 표면의 직접광 합이다. staticShadows는 구운 그림자 채널 넷(SampleStaticShadows — Docs/Design/Renderer
 // 30.6.7절 RS7e2b)이다.
 float3 ForwardDirectLightingWithStaticShadows(MaterialInputs inputs, SurfaceAttributes surface, float4 staticShadows) {
     LightingSplit lighting = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));

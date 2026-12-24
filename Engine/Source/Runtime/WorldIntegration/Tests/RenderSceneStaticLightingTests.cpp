@@ -545,6 +545,9 @@ TEST(WorldIntegration_LightmappedInstanceIsReplaced) {
         CHECK(lit.adds[0].desc.staticLighting.atlas.IsNull() == !hasChannel);
         CHECK(lit.adds[0].desc.staticLighting.texCoordIndex == (hasChannel ? LightmapChannel : 0));
         CHECK((lit.adds[0].desc.flags & StaticFlags) == StaticFlags);
+        // 라이트맵이 없는 정적 물체만 볼륨 라이트맵의 한 점 그림자를 읽는다.
+        CHECK(((lit.adds[0].desc.flags & render::RenderInstanceSingleSampleStationaryShadow) !=
+               0) == !hasChannel);
 
         REQUIRE(rig.Frame(frame));
         CHECK(frame.packets[0].changes.adds.IsEmpty());

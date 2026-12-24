@@ -33,8 +33,15 @@ namespace rocks::render {
 
 // shading model 칸의 bit mask다(4 bit — UE SHADINGMODELID_MASK).
 inline constexpr uint32 GBufferShadingModelMask = MaxShadingModelCount - 1;
-// B a의 라이트맵 화소 bit다(셰이더 GBufferShadingModel.rsh GBufferStaticLightingBit와 같다).
+// B a의 정적 조명 표지다(셰이더 GBufferShadingModel.rsh와 같다 — 30.6.7절 RS7e1·30.6.10절 RS7e4c).
+// 라이트맵으로 그려 GBuffer E에 그림자 mask 넷이 있다.
 inline constexpr uint32 GBufferStaticLightingBit = 0x20;
+// 하늘 확산을 base pass가 이미 더했다(볼륨 정책).
+inline constexpr uint32 GBufferBaseSkyDiffuseBit = 0x40;
+// GBuffer E의 채널 0이 directional의 한 점 그림자다(볼륨 정책).
+inline constexpr uint32 GBufferSingleSampleShadowBit = 0x80;
+inline constexpr uint32 GBufferStaticLightingMarksMask =
+    GBufferStaticLightingBit | GBufferBaseSkyDiffuseBit | GBufferSingleSampleShadowBit;
 // GBufferA 법선 채널의 최댓값(10 bit UNORM)과 alpha 최댓값(2 bit)이다.
 inline constexpr uint32 GBufferNormalMax = 1023;
 inline constexpr uint32 GBufferAlphaMax = 3;
@@ -61,9 +68,8 @@ struct GBufferSurface {
     float indirectIrradiance = 0.0f;
     // shading model 번호(ShadingModel 값 — 해독은 0–15 아무 값이나 낸다)다.
     uint32 shadingModel = static_cast<uint32>(ShadingModel::DefaultLit);
-    // 라이트맵으로 그린 화소다(B a의 bit 5 — 셰이더 GBufferStaticLightingBit, 30.6.7절 RS7e1).
-    // Unlit은 싣지 않는다.
-    bool staticLighting = false;
+    // B a의 정적 조명 표지(GBufferStaticLightingMarksMask 안의 bit)다. Unlit은 싣지 않는다.
+    uint32 staticLightingMarks = 0;
     // 프리미티브 GBuffer 값(UE PerObjectGBufferData — RS7 전에는 0)이다.
     float perObjectData = 0.0f;
     // GBuffer D 모델 값(32.3절 RS9a1 — SurfaceAttributes 같은 이름 필드, [0, 1]): subsurface

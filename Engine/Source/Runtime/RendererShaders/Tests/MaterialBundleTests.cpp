@@ -1,5 +1,6 @@
 #include "../../RenderBase/Tests/RecordingDevice.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -28,12 +29,18 @@ SystemAllocator& Allocator_() noexcept {
 constexpr uint64 Bundle = 11;
 constexpr uint8 Code[] = {1, 2, 3, 4};
 
-// 라이브러리의 정적 조명 형식 사실과 base pass 라이트맵 퍼뮤테이션이다(30.6.4절 RS7e1).
+// 라이브러리의 정적 조명 형식 사실과 base pass 정책 퍼뮤테이션이다(30.6.4절 RS7e1·30.6.10절
+// RS7e4c).
 enum class BundleLighting : uint8 {
+    // 형식이 정적 조명을 쿠킹하지 않는다.
     None,
-    // 형식은 정적 조명을 쿠킹하지만 라이트맵 퍼뮤테이션이 빠졌다.
-    MissingLightmap,
-    Lightmap
+    // 형식은 정적 조명을 쿠킹하지만 정책 퍼뮤테이션이 모두 빠졌다.
+    MissingPolicies,
+    // 볼륨 퍼뮤테이션만 빠졌다.
+    LightmapOnly,
+    // 라이트맵 퍼뮤테이션만 빠졌다.
+    VolumeOnly,
+    All
 };
 
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
@@ -52,7 +59,7 @@ struct BundleSet {
         Array<shader::ShaderLibraryValue> values(Allocator_());
         Array<shader::ShaderLibraryBuildEntry> entries(Allocator_());
         if (!layouts.TryReserve(types.Size()) || !values.TryReserve(types.Size() * 2) ||
-            !entries.TryReserve(types.Size() * 2)) {
+            !entries.TryReserve(types.Size() * render::StaticLightingPolicyCount)) {
             return;
         }
 
@@ -92,9 +99,16 @@ struct BundleSet {
                                   type.hash == render::ForwardOpaquePixelType.hash ||
                                   type.hash == render::GBufferVertexType.hash ||
                                   type.hash == render::GBufferPixelType.hash;
-            if (basePass && lighting == BundleLighting::Lightmap) {
+            if (basePass &&
+                (lighting == BundleLighting::LightmapOnly || lighting == BundleLighting::All)) {
                 entry.key.permutationId =
                     static_cast<uint32>(render::StaticLightingPolicy::Lightmap);
+                (void)entries.TryPushBack(entry);
+            }
+
+            if (basePass &&
+                (lighting == BundleLighting::VolumeOnly || lighting == BundleLighting::All)) {
+                entry.key.permutationId = static_cast<uint32>(render::StaticLightingPolicy::Volume);
                 (void)entries.TryPushBack(entry);
             }
         }
@@ -305,8 +319,8 @@ TEST(RendererShaders_MaterialBundleRenderPaths) {
     CHECK(Judge(deferredDefault, engineDefault) == render::MaterialBundleState::Complete);
 }
 
-// 정적 조명을 쿠킹한 라이브러리는 조명을 받는 머티리얼의 라이트맵 퍼뮤테이션도 요구한다(30.6.4절
-// RS7e1). Unlit과 정적 조명을 끈 라이브러리는 요구하지 않는다.
+// 정적 조명을 쿠킹한 라이브러리는 조명을 받는 머티리얼의 라이트맵·볼륨 퍼뮤테이션을 모두
+// 요구한다(30.6.4절 RS7e1·30.6.10절 RS7e4c). Unlit과 정적 조명을 끈 라이브러리는 요구하지 않는다.
 TEST(RendererShaders_MaterialBundleStaticLighting) {
     material::MaterialShaderTraitsFixed lit = UnlitTraits();
     lit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
@@ -316,12 +330,16 @@ TEST(RendererShaders_MaterialBundleStaticLighting) {
     BundleSet disallowed(basePasses, shader::AllShaderRenderPaths);
     REQUIRE(disallowed.ready);
     CHECK(Judge(disallowed, lit) == render::MaterialBundleState::Complete);
-    BundleSet missing(basePasses, shader::AllShaderRenderPaths, 0, 0,
-                      BundleLighting::MissingLightmap);
-    REQUIRE(missing.ready);
-    CHECK(Judge(missing, lit) == render::MaterialBundleState::Incomplete);
-    CHECK(Judge(missing, UnlitTraits()) == render::MaterialBundleState::Complete);
-    BundleSet complete(basePasses, shader::AllShaderRenderPaths, 0, 0, BundleLighting::Lightmap);
+    for (const BundleLighting lighting :
+         {BundleLighting::MissingPolicies, BundleLighting::LightmapOnly,
+          BundleLighting::VolumeOnly}) {
+        BundleSet missing(basePasses, shader::AllShaderRenderPaths, 0, 0, lighting);
+        REQUIRE(missing.ready);
+        CHECK(Judge(missing, lit) == render::MaterialBundleState::Incomplete);
+        CHECK(Judge(missing, UnlitTraits()) == render::MaterialBundleState::Complete);
+    }
+
+    BundleSet complete(basePasses, shader::AllShaderRenderPaths, 0, 0, BundleLighting::All);
     REQUIRE(complete.ready);
     CHECK(Judge(complete, lit) == render::MaterialBundleState::Complete);
 }

@@ -42,16 +42,17 @@ ROCKS_SHADER_TYPE_NAME(LayeredGBufferVertexType, "LayeredGBufferVertex");
 ROCKS_SHADER_TYPE_NAME(LayeredGBufferPixelType, "LayeredGBufferPixel");
 // base pass 정적 조명 정책(Renderer 30.6.4절 RS7e1 — UE ELightMapPolicyType의 몫)이다.
 // ForwardOpaque*· GBuffer* 타입의 퍼뮤테이션 번호(차원 STATIC_LIGHTING_POLICY 하나)이고, 셰이더
-// 값은 Shared/StaticLightingPolicy.h다. Lightmap은 StaticMesh 정점 입력과
-// StaticLightingPassNeeded인 머티리얼만 컴파일한다.
+// 값은 Shared/StaticLightingPolicy.h다. None 밖은 StaticLightingPassNeeded인 머티리얼만 컴파일한다.
 enum class StaticLightingPolicy : uint8 {
     // 구운 조명이 없다.
     None = 0,
-    // 인스턴스의 라이트맵 atlas를 읽는다.
-    Lightmap = 1
+    // 인스턴스의 라이트맵 atlas를 읽는다. StaticMesh 정점 입력만이다.
+    Lightmap = 1,
+    // 장면의 볼륨 라이트맵을 읽는다(30.6.10절 RS7e4c). 지형을 뺀 모든 메시 정점 입력이다.
+    Volume = 2
 };
 
-inline constexpr uint32 StaticLightingPolicyCount = 2;
+inline constexpr uint32 StaticLightingPolicyCount = 3;
 // Deferred 조명 pass PS다(25.4절 RS2b, 원문 /Engine/Private/Deferred/DeferredLighting.rsf — 엔진
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
@@ -1350,8 +1351,9 @@ enum class MaterialBundleState : uint8 {
 // 때(DepthPassVertexNeeded·DepthPassPixelNeeded)만 있어야 한다. 쿠킹이 거른 조합(traits가 요구하지
 // 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 집합의
 // 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
-// base pass 둘은 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 StaticMesh 정점
-// 입력의 라이트맵 정책 퍼뮤테이션도 있어야 한다(30.6.4절 RS7e1). 다른 타입은 퍼뮤테이션 0만 본다.
+// base pass 둘은 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 그 정점 입력이 받는
+// 정적 조명 정책(StaticLightingPolicy) 퍼뮤테이션도 모두 있어야 한다(30.6.4절 RS7e1·30.6.10절
+// RS7e4c). 다른 타입은 퍼뮤테이션 0만 본다.
 //
 // 사용 예(렌더러가 머티리얼을 테이블에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=
