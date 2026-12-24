@@ -1,6 +1,9 @@
 #include "GraphCommentTestBench.h"
 #include "GraphViewTestLogs.h"
 
+#include <NodeGraphTools/GraphText.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
@@ -24,6 +27,7 @@ using editor::test::GraphViewTestLogs;
 namespace {
 
 constexpr Vec2 OuterEnd = OuterPlace + OuterSize;
+constexpr Guid CommentObjectContext = Id(0xC0117);
 // 상자 오른쪽 아래 모서리와 왼쪽 변에서 잡는 점이다(가장자리 10 안쪽).
 constexpr Vec2 CornerGrab = OuterEnd - Vec2{4, 4};
 constexpr Vec2 LeftGrab{OuterPlace.x + 4, OuterPlace.y + 200};
@@ -90,7 +94,7 @@ TEST(GraphView_CommentResize) {
     CHECK(comment.SelectionIs({}, {OuterComment}) && !comment.model->CanUndo());
 }
 
-// capture를 잃으면 노드 drag처럼 지금 크기로 끝낸다. 거부된 갱신은 한 번만 알린다.
+// capture를 잃으면 노드 drag처럼 지금 크기로 끝낸다.
 TEST(GraphView_CommentResizeInterrupted) {
     CommentBench comment;
     REQUIRE(comment.ok);
@@ -101,8 +105,17 @@ TEST(GraphView_CommentResizeInterrupted) {
     CHECK(!canvas.CommentResizeOpen() && comment.model->InteractionOwner() == nullptr);
     CHECK(comment.DocumentBox(OuterComment)->Size() == OuterSize + Vec2(64, 0));
 
-    comment.model->readOnly = true;
+    // 거부된 갱신은 크기를 바꾸지 않는다.
     const Vec2 corner = CornerGrab + Vec2{64, 0};
+    comment.model->refuseUpdates = true;
+    REQUIRE(comment.Down(corner) && comment.MoveTo(corner + Vec2{64, 0}));
+    REQUIRE(comment.MoveTo(corner + Vec2{128, 0}) && comment.Up(corner + Vec2{128, 0}));
+    CHECK(comment.model->InteractionOwner() == nullptr);
+    CHECK(comment.DocumentBox(OuterComment)->Size() == OuterSize + Vec2(64, 0));
+    comment.model->refuseUpdates = false;
+
+    // 고칠 수 없으면 가장자리도 몸통처럼 marquee다.
+    comment.model->readOnly = true;
     REQUIRE(comment.Drag(corner, corner + Vec2{64, 0}));
     CHECK(comment.DocumentBox(OuterComment)->Size() == OuterSize + Vec2(64, 0));
 }
@@ -245,6 +258,82 @@ TEST(GraphView_CommentRenameAfterCreate) {
     CHECK(box->GetGeometry().render.m00 * box->Editor().FontSize() > 11.9f);
 }
 
+// 만든 키의 글자는 이름에 들어가지 않는다(글자는 키 누름 뒤에 따로 온다). 다음 글자부터 이름이다.
+TEST(GraphView_CommentRenameKeyText) {
+    CommentBench comment;
+    REQUIRE(comment.ok);
+    GraphCanvas& canvas = comment.Canvas();
+    canvas.ClearSelection();
+    REQUIRE(comment.MoveTo(CommentEmptyPoint));
+    CHECK(comment.Key(input::Key::C));
+    const Guid created = comment.OnlySelectedComment();
+    REQUIRE(canvas.RenamingComment() == created);
+    REQUIRE(comment.Type("c") && comment.Type("c"));
+    CHECK(canvas.CommentRenameBox()->Editor().GetText() == "Comment");
+    REQUIRE(comment.bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::C)));
+    REQUIRE(comment.Type("cd"));
+    CHECK(canvas.CommentRenameBox()->Editor().GetText() == "cd");
+    REQUIRE(comment.Press(input::Key::Enter));
+    CHECK(comment.TextIs(created, "cd"));
+
+    // 다시 연 칸의 되돌리기는 앞서 고친 글로 가지 않는다(두 글이 같아도).
+    CHECK(canvas.RenameComment(created));
+    REQUIRE(comment.bench.Paint() && comment.Type("Outer"));
+    REQUIRE(comment.Press(input::Key::Enter));
+    CHECK(canvas.RenameComment(OuterComment));
+    REQUIRE(comment.bench.Paint());
+    REQUIRE(comment.Modifier(input::Key::LeftControl, true));
+    REQUIRE(comment.Press(input::Key::Z));
+    REQUIRE(comment.Modifier(input::Key::LeftControl, false));
+    REQUIRE(canvas.CommentRenameBox() != nullptr);
+    CHECK(canvas.CommentRenameBox()->Editor().GetText() == "Outer");
+    REQUIRE(comment.Press(input::Key::Escape));
+}
+
+// 이름을 고치다 Ctrl로 연결선을 잡아 옮겨도 이름이 먼저 들어간다.
+TEST(GraphView_CommentRenameThenLinkMove) {
+    CommentBench comment;
+    REQUIRE(comment.ok);
+    GraphCanvas& canvas = comment.Canvas();
+    const Optional<Vec2> pin =
+        canvas.PinEndpoint({SampleAdd, comment.bench.env.pinA, PinDirection::Input});
+    REQUIRE(pin);
+    CHECK(canvas.RenameComment(OuterComment));
+    REQUIRE(comment.bench.Paint() && comment.Type("Kept"));
+    REQUIRE(comment.Modifier(input::Key::LeftControl, true));
+    REQUIRE(comment.Down(*pin + Vec2{4, 0}));
+    CHECK(comment.TextIs(OuterComment, "Kept") && canvas.RenamingComment() == Guid{});
+    CHECK(comment.Key(input::Key::Escape));
+    REQUIRE(comment.Up(*pin + Vec2{4, 0}));
+    REQUIRE(comment.Modifier(input::Key::LeftControl, false));
+}
+
+// 제목이 보기 밖이어도 이름 칸은 화면 안에 뜬다.
+TEST(GraphView_CommentRenameStaysInView) {
+    CommentBench comment;
+    REQUIRE(comment.ok);
+    GraphCanvas& canvas = comment.Canvas();
+    const Vec2 panel = canvas.GetGeometry().size;
+    for (const Vec2 offset : {Vec2{200, 200}, Vec2{-2000, -2000}, Vec2{2000, 0}}) {
+        GraphViewTransform view;
+        view.viewOffset = offset;
+        canvas.SetView(view);
+        REQUIRE(comment.bench.Paint());
+        CHECK(canvas.RenameComment(OuterComment));
+        REQUIRE(comment.bench.Paint());
+        const ui::EditableTextBox* box = canvas.CommentRenameBox();
+        REQUIRE(box != nullptr);
+        const auto bounds = box->GetGeometry().WindowBounds();
+        const auto frame = canvas.GetGeometry().WindowBounds();
+        REQUIRE(bounds && frame);
+        CHECK(bounds.Value().min.x >= frame.Value().min.x &&
+              bounds.Value().min.y >= frame.Value().min.y);
+        CHECK(bounds.Value().max.x <= frame.Value().min.x + panel.x + 0.5f &&
+              bounds.Value().max.y <= frame.Value().min.y + panel.y + 0.5f);
+        REQUIRE(comment.Press(input::Key::Escape));
+    }
+}
+
 TEST(GraphView_CommentBubble) {
     CommentBench comment;
     REQUIRE(comment.ok);
@@ -300,11 +389,21 @@ TEST(GraphView_CommentContextMenu) {
     canvas.CloseContextMenu();
 
     // 읽기 전용이면 고치는 항목이 없다. 없는 주석은 열지 않는다.
+    RegistryOptions names;
+    names.names = &comment.bench.env.names;
+    TypeRegistry types(comment.bench.env.allocator);
+    ObjectRegistry objects(comment.bench.env.allocator, types, CommentObjectContext, names);
+    GraphTextContext text(comment.bench.env.allocator, comment.bench.env.names, objects,
+                          objects.OwnerAccess());
+    canvas.SetClipboard({.text = &text, .sourceAsset = {}, .platform = {}});
     comment.model->readOnly = true;
-    (void)canvas.OpenCommentContextMenu(OuterComment, OuterPlace);
+    REQUIRE(canvas.OpenCommentContextMenu(OuterComment, OuterPlace));
+    REQUIRE(canvas.ContextMenuOpen());
+    CHECK(CommentMenuRow(canvas, "Copy") != nullptr);
     CHECK(CommentMenuRow(canvas, "Rename") == nullptr);
     CHECK(CommentMenuRow(canvas, "Delete") == nullptr);
     canvas.CloseContextMenu();
+    canvas.SetClipboard({});
     const Result<void> missing = canvas.OpenCommentContextMenu(Id(99), OuterPlace);
     CHECK(!missing && missing.Error() == ErrorCode::NotFound);
 }

@@ -611,6 +611,9 @@ Optional<ui::PointerReply> GraphCanvas::HandleLeftPointer(const ui::PointerEvent
 }
 
 ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Vec2 local) noexcept {
+    // 고치던 이름을 먼저 넣는다. 초점은 이 누름 뒤에 옮겨지므로, 누르자마자 bracket을 여는 연결선
+    // 옮기기가 이름을 막지 않게 한다.
+    CloseCommentRename(true, false);
     GraphHit hit = HitTestGraph(local);
     if (hit.kind == GraphHitKind::AdvancedArrow) {
         // 화살표 줄 누름은 단추다(11.4.11절 ME0c — 선택은 그대로). 바꿀 수 없으면 노드 누름이다.
@@ -682,8 +685,10 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
         pressNode_ = hit.comment;
         pressIsComment_ = true;
         grabOffset_ = graphPoint - comment->min;
-    } else if (comment && hit.kind == GraphHitKind::Comment && IsGraphCommentEdge(hit.zone)) {
-        // 가장자리는 크기를 바꾼다(GD-V94). 움직이지 않고 떼면 제목처럼 고른다.
+    } else if (comment && hit.kind == GraphHitKind::Comment && IsGraphCommentEdge(hit.zone) &&
+               model_.Get() != nullptr && !model_->IsReadOnly()) {
+        // 가장자리는 크기를 바꾼다(GD-V94). 움직이지 않고 떼면 제목처럼 고른다. 고칠 수 없으면
+        // 몸통처럼 marquee다.
         leftGesture_ = LeftGesture::CommentEdgePress;
         pressNode_ = hit.comment;
         pressIsComment_ = true;

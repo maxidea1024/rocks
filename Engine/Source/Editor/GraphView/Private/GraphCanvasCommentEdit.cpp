@@ -52,7 +52,8 @@ input::MouseCursor GraphCanvas::QueryMouseCursor(Vec2 position) const noexcept {
     }
 
     GraphHit hit;
-    if (HitTestNodes(*local, hit) || !HitTestComments(view_.PanelToGraph(*local), hit)) {
+    if (nodeLayer_.Get() == nullptr || HitTestNodes(*local, hit) ||
+        !HitTestComments(view_.PanelToGraph(*local), hit)) {
         return Element::QueryMouseCursor(position);
     }
 
@@ -135,6 +136,15 @@ bool GraphCanvas::RenameSelectedComment() noexcept {
     return RenameComment(only);
 }
 
+bool GraphCanvas::CommentRenameFocused() const noexcept {
+    const ui::EditableTextBox* box = CommentRenameBox();
+    return box != nullptr && box->Editor().IsFocused();
+}
+
+void GraphCanvas::CreateCommentFromKey() noexcept {
+    renameSwallowText_ = CreateComment() && !(renameComment_ == Guid{});
+}
+
 ui::EditableTextBox* GraphCanvas::CommentRenameBox() const noexcept {
     return renameComment_ == Guid{} ? nullptr : renameBox_.Get();
 }
@@ -189,6 +199,7 @@ bool GraphCanvas::RenameComment(Guid comment, uint32 user) noexcept {
     }
 
     CloseCommentRename(true, false);
+    renameSwallowText_ = false;
     nodegraph::CommentBox current(allocator_);
     Result<void> opened = CopyComment(comment, current);
     ui::Application* app = ui::Application::Find(*this);
@@ -207,6 +218,8 @@ bool GraphCanvas::RenameComment(Guid comment, uint32 user) noexcept {
 
     if (opened) {
         opened = renameBox_->Editor().SetText(current.text.View());
+        // 칸을 다시 쓰므로 다른 주석에서 고친 기록이 남지 않게 한다.
+        renameBox_->Editor().ClearHistory();
     }
 
     if (opened) {
@@ -285,6 +298,17 @@ void GraphCanvas::CloseCommentRename(bool commit, bool returnFocus) noexcept {
 }
 
 ui::KeyReply GraphCanvas::OnCommentRenameKey(const ui::KeyEvent& key) noexcept {
+    // 칸을 연 키(C)의 글자는 이름이 아니다. 글자는 키 누름 뒤에 따로 와서 새 초점으로 간다. 누른 채
+    // 이어지는 글자도 같고, 키를 떼거나 다른 키를 누르면 끝난다.
+    if (key.input.type == input::InputEventType::Text && renameSwallowText_) {
+        return ui::KeyReply::Handled();
+    }
+
+    if (key.input.type == input::InputEventType::KeyUp ||
+        (key.input.type == input::InputEventType::KeyDown && !key.input.repeat)) {
+        renameSwallowText_ = false;
+    }
+
     if (key.input.type != input::InputEventType::KeyDown) {
         return ui::KeyReply::Unhandled();
     }
@@ -322,16 +346,22 @@ Result<void> GraphCanvas::PlaceCommentRename(const ui::Geometry& geometry) noexc
         return Result<void>::Success();
     }
 
-    // 제목 띠를 덮는다. 축소한 보기에서는 읽을 수 있는 크기를 지킨다.
+    // 제목 띠를 덮는다. 축소한 보기에서는 읽을 수 있는 크기를 지키고, 제목이 보기 밖이면 가까운
+    // 가장자리에 둔다(초점이 보이지 않는 칸에 있지 않는다).
     const float zoom = view_.Zoom();
     const float scale = math::Max(zoom, GraphCommentRenameTextPixels / renameFontSize_);
-    const Vec2 at = view_.GraphToPanel(comment->Bounds().min);
-    const float width =
-        math::Max(comment->Bounds().Size().x * zoom, GraphCommentRenameMinWidth) / scale;
+    const Box2<float> title(view_.GraphToPanel(comment->Bounds().min),
+                            view_.GraphToPanel(comment->Bounds().max));
+    const Vec2 panel = geometry.size;
+    const float right = math::Min(title.max.x, panel.x);
+    Vec2 at{math::Clamp(title.min.x, 0.0f, math::Max(panel.x - GraphCommentRenameMinWidth, 0.0f)),
+            title.min.y};
+    const float width = math::Max(right - at.x, GraphCommentRenameMinWidth) / scale;
     ui::EditableText& editor = renameBox_->Editor();
     const Vec4 padding = editor.ContentPadding();
     const float height = math::Max(comment->TitleHeight() * zoom / scale,
                                    editor.MeasureContentHeight(width) + padding.y + padding.w);
+    at.y = math::Clamp(at.y, 0.0f, math::Max(panel.y - height * scale, 0.0f));
     return renameBox_->ArrangeIfNeeded(geometry.MakeChild(
         {width, height}, ui::AffineTransform2D{scale, 0, 0, scale, at.x, at.y}, {}, {}));
 }

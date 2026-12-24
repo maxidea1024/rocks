@@ -123,7 +123,13 @@ Result<void> GraphCommentElement::RebuildTitle() noexcept {
 }
 
 LinearColor GraphCommentElement::BubbleColor() const noexcept {
-    return CommentTitleColor(colorBubble_ ? color_ : GraphCommentDefaultColor);
+    if (colorBubble_) {
+        return CommentTitleColor(color_);
+    }
+
+    LinearColor color = GraphCommentDefaultColor;
+    color.a = 1.0f;
+    return color;
 }
 
 Result<void> GraphCommentElement::RebuildBubble() noexcept {

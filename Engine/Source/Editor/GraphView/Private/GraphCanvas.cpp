@@ -340,7 +340,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     // 옛 모델의 노드 drag는 취소한다(선택은 새 모델에서 뜻이 없다). 고치던 이름은 옛 모델에
     // 넣는다(초점을 잃을 때와 같다).
     (void)CancelInteraction();
-    CloseCommentRename(true, false);
+    CloseCommentRename(true, CommentRenameFocused());
     ClearSelection();
     // 메뉴 항목은 옛 문서·등록표를 빌린다.
     CloseActionMenu();
@@ -418,7 +418,7 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     // 선택은 그래프마다다(UE 패널 하나에 선택 하나 — 그래프를 바꾸면 비운다). 열린 노드 메뉴의
     // 자리·끈 핀은 예전 그래프 것이라 닫는다. 고치던 이름은 예전 그래프에 넣는다.
     (void)CancelInteraction();
-    CloseCommentRename(true, false);
+    CloseCommentRename(true, CommentRenameFocused());
     ClearSelection();
     CloseActionMenu();
     CloseContextMenu();
@@ -1194,7 +1194,6 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
 }
 
 bool GraphCanvas::HitTestNodes(Vec2 panelPoint, GraphHit& hit) const noexcept {
-
     const Vec2 graphPoint = view_.PanelToGraph(panelPoint);
     const bool pins = view_.Detail() >= GraphDetail::Medium;
     // 위에 그린 노드부터 본다(그리기 역순 — 선택 노드가 위다).

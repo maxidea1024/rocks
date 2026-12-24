@@ -990,6 +990,10 @@ private:
     Result<void> CopyComment(Guid comment, nodegraph::CommentBox& out) const noexcept;
     // 이름 칸을 처음 쓸 때 만든다(GraphCanvasCommentEdit.cpp — GD-V95).
     Result<void> MakeCommentRenameBox() noexcept;
+    // 이름 칸이 열려 있고 초점을 쥐었는지다.
+    bool CommentRenameFocused() const noexcept;
+    // 단축키로 만들기다. 만들고 연 이름 칸이 그 키의 글자를 받지 않게 한다.
+    void CreateCommentFromKey() noexcept;
     // 이름 칸을 닫는다. commit이면 바뀐 글을 명령 하나로 넣고, returnFocus면 초점을 캔버스로
     // 돌린다. 열려 있지 않으면 아무것도 하지 않는다.
     void CloseCommentRename(bool commit, bool returnFocus) noexcept;
@@ -1329,6 +1333,8 @@ private:
     Guid renameComment_;
     uint32 renameUser_ = 0;
     float renameFontSize_ = 1.0f;
+    // 칸을 연 키의 글자가 아직 올 수 있는지다(OnCommentRenameKey가 버린다).
+    bool renameSwallowText_ = false;
     Vec2 dragAnchorStart_{};
     Vec2 dragDelta_{};
     // 연결 drag(NG5d1)다: 시작 핀, 커서(패널 좌표), 대상 핀과 그 판정(시작 핀 순서 — 시작 핀

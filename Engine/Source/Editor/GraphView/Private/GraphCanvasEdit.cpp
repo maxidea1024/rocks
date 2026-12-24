@@ -194,7 +194,7 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
     } else if (auto comment = graphList.Value()->Map(
                    GraphCreateCommentCommand,
                    {.execute = Delegate<void()>::CreateLambda(
-                        [self]() noexcept { (void)self->CreateComment(); }),
+                        [self]() noexcept { self->CreateCommentFromKey(); }),
                     .canExecute = Delegate<bool()>::CreateLambda(
                         [self]() noexcept { return self->CanCreateComment(); })});
                !comment) {
