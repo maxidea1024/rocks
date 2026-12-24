@@ -24,8 +24,9 @@ constexpr StringView EffectTagText =
 
 } // namespace
 
-EffectScene::EffectScene(const tags::TagDictionary* shared, PackageKind kind) noexcept
-    : memory(env.allocator), ownDictionary(env.allocator),
+EffectScene::EffectScene(const tags::TagDictionary* shared, PackageKind kind,
+                         NamePool* names) noexcept
+    : env(names), memory(env.allocator), ownDictionary(env.allocator),
       dictionary(shared != nullptr ? *shared : ownDictionary), assets(*env.source),
       access(assets.OwnerAccess()), packageKind(kind), packages(env.allocator) {
     StringBuilder<EffectReportBytes> report(env.allocator);
@@ -191,7 +192,7 @@ Array<TagEffectIssue> EffectScene::TableIssues(ObjectHandle table) noexcept {
 }
 
 Name EffectScene::Text(StringView text) noexcept {
-    auto name = env.names.TryIntern(text);
+    auto name = assets.Names()->TryIntern(text);
     if (!name) {
         platform::Fatal("Test name could not be made");
     }

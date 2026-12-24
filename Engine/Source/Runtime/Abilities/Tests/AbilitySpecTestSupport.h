@@ -24,8 +24,9 @@ namespace rocks::ability_test {
 // 체력 100, 마나 50인 컴포넌트 둘과 효과 에셋이다.
 struct SpecScene {
     SpecScene() noexcept
-        : assets(&world.dictionary), source(world.MakeWith<TestVitalsSet>()),
-          target(world.MakeWith<TestVitalsSet>()), effect(assets.Effect()) {
+        : assets(&world.dictionary, PackageKind::Editor, &world.names),
+          source(world.MakeWith<TestVitalsSet>()), target(world.MakeWith<TestVitalsSet>()),
+          effect(assets.Effect()) {
     }
 
     // 붙은 효과가 assets의 메모리로 만든 사본을 쥐고 있으므로 World를 먼저 끝낸다.

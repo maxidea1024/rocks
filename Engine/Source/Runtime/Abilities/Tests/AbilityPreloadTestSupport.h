@@ -19,7 +19,8 @@ struct PreloadScene {
     explicit PreloadScene(OuterSubsystemLookup outer = {},
                           Span<const WorldSubsystemType> extra = {}) noexcept
         : world(WorldKind::Game, true, outer, false, extra),
-          assets(&world.dictionary, PackageKind::Cooked), cooked(assets.env, CookedContextHigh) {
+          assets(&world.dictionary, PackageKind::Cooked, &world.names),
+          cooked(assets.env, CookedContextHigh) {
         if (!world.Ready()) {
             platform::Fatal("Test world could not be made");
         }

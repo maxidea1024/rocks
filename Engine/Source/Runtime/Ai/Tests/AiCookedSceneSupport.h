@@ -137,7 +137,7 @@ public:
         config.loader.io = &io;
         config.loader.worker = &worker;
         config.registryContext = ContextId{contextHigh_, 1};
-        config.registryOptions.names = &env_.names;
+        config.registryOptions.names = env_.source->Names();
         auto made = UniquePtr<AssetManager>::TryMake(env_.allocator, config);
         if (!made) {
             return false;

@@ -41,6 +41,7 @@
 #include <Abilities/TagEffectTable.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <CurveAssets/CurveTableAsset.generated.h>
 #include <CurveAssets/CurveTableAsset.h>
@@ -58,15 +59,16 @@ namespace rocks::ability_test {
 
 // 효과와 능력 에셋, 커브 테이블을 만드는 에셋 Registry 하나다. 태그는 State.Stunned.Long,
 // State.Rooted, Team, Ability.Dash, Input.Primary, Input.Dash와 그 조상이다. shared를 주면 그
-// 사전을 빌려 쓴다. World의 컴포넌트에 적용할 사본은 World와 같은 사전으로 만들어야 한다. 쿠킹할
-// 에셋이면 kind를 Cooked로 한다.
+// 사전을 빌려 쓴다. World의 컴포넌트에 적용할 사본은 World와 같은 사전으로 만들어야 한다. World에서
+// 이름으로 찾으려면 names도 World의 것을 준다. 쿠킹할 에셋이면 kind를 Cooked로 한다.
 struct EffectScene {
     // 만든 순서대로 1부터 붙는 패키지 번호의 바탕이다.
     static constexpr uint64 FirstPackage = 0x41420000;
     static constexpr usize ObjectNameBytes = 24;
 
     explicit EffectScene(const tags::TagDictionary* shared = nullptr,
-                         PackageKind kind = PackageKind::Editor) noexcept;
+                         PackageKind kind = PackageKind::Editor,
+                         NamePool* names = nullptr) noexcept;
 
     // 새 패키지를 만들고 그 대표 에셋을 type의 빈 에셋으로 한다. 다른 모듈의 시험도 자기 에셋을
     // 이렇게 만든다.

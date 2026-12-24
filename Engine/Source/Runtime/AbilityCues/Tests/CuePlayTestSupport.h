@@ -47,8 +47,8 @@ struct CuePlayScene {
                           Span<const WorldSubsystemType> extra = {},
                           OuterSubsystemLookup outer = {}) noexcept
         : subsystems(extra), world(kind, true, outer, false, subsystems.View()),
-          assets(&world.dictionary, PackageKind::Cooked), cooked(assets.env, CookedContextHigh),
-          bulks(system), marks(system) {
+          assets(&world.dictionary, PackageKind::Cooked, &world.names),
+          cooked(assets.env, CookedContextHigh), bulks(system), marks(system) {
         if (!world.Ready()) {
             platform::Fatal("Test world could not be made");
         }

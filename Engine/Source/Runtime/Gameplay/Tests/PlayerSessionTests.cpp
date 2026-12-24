@@ -1075,8 +1075,8 @@ TEST(PlayerSession_FailedStartAfterPlayingClosesInOrder) {
     SessionDirector::failStart = true;
     eventCount = 0;
     CHECK(fixture.Open("Broken").Error() == ErrorCode::DependencyFailed);
-    const char* const failed[] = {"a.open", "b.open", "init",    "postlogin", "b.end",
-                                  "a.end",  "logout", "b.close", "a.close"};
+    const char* const failed[] = {"a.open", "b.open", "init",   "a.joined", "b.joined", "postlogin",
+                                  "b.end",  "a.end",  "logout", "b.close",  "a.close"};
     CHECK(TookEvents(failed));
     CHECK(fixture.Current() == nullptr);
     SessionDirector::failStart = false;

@@ -38,6 +38,7 @@ constexpr StringView Haste = "State.Stunned";
 constexpr StringView LongHaste = "State.Stunned.Long";
 constexpr StringView Slow = "State.Rooted";
 constexpr StringView Other = "Team";
+constexpr StringView Dash = "Ability.Dash";
 // 매니페스트에 없는 에셋이다.
 constexpr uint64 MissingPackage = 0x3f;
 // 효과를 거는 깊이의 한도다(detail::AbilityWorldState::MaxDepth).
@@ -211,14 +212,15 @@ TEST(AbilityTagEffect_CollectsTheCues) {
         scene.assets.Append<AbilityEffect>(effect, scene.assets.Edit(effect).cues, signal);
     };
     sends(haste, Other);
-    sends(slow, Slow);
+    // 항목이 세는 태그의 신호는 보낼 수 없다.
+    sends(slow, Dash);
     (void)scene.assets.AddTagEntry(scene.table, Haste, haste, Slow, slow);
     const auto built = scene.assets.BuildTable(scene.table);
     REQUIRE(built);
     const tags::TagIdSet& cues = built.Value()->CueTags();
     const tags::TagDictionary& dictionary = scene.assets.dictionary;
     CHECK(cues.Count() == 2 && cues.HasExact(dictionary.Find(Other)) &&
-          cues.HasExact(dictionary.Find(Slow)));
+          cues.HasExact(dictionary.Find(Dash)));
 }
 
 // 하위 태그도 세고, 한도보다 많이 세지 않는다.

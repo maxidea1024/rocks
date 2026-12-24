@@ -549,6 +549,16 @@ Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& recor
             return Result<void>::Success();
         }
 
+        // 다른 객체 안에만 있는 클래스(Within)도 홀로 만들 수 없다.
+        if (probe.Error() == ErrorCode::InvalidArgument && lease &&
+            lease.Value().Schema().withinType != TypeId{}) {
+            Log::Info(LogScriptRuntime,
+                      "Sparks class {Class}: class defaults check skipped, it exists only inside "
+                      "another object",
+                      record.name.View());
+            return Result<void>::Success();
+        }
+
         Log::Warning(LogScriptRuntime,
                      "Sparks class {Class}: class defaults check skipped, a probe object could not "
                      "be created ({Error})",
