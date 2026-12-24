@@ -183,7 +183,7 @@ public abstract class TestsModule : ModuleRules
         // The two-AssetManager tests (Docs/Design/AssetSystem section 22.4.1 AS5e3) build each AssetManager with CreateEngineAssetManager, the
         // rule the editor shell viewport shares with EngineAssets.
         // The type update tests (Docs/Design/ScriptRuntime/54-EI11.ko.md section 54.7) add and remove the types of a second fixture module.
-        ["EditorAssetSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves", "EngineAssets", "ReflectionTestFixtures"],
+        ["EditorAssetSource"] = ["AssetTestFixtures", "CoreTypeBindings", "CurveAssets", "CurveAssetsTestFixtures", "Curves", "EngineAssets", "ReflectionTestFixtures"],
         // The source host tests (Docs/Design/RocksStrata section 39.4 ES2) reuse the editor asset source scene and open a project on disk with the
         // command scene support; the context test compares with the command asset context. The script tests (Docs/Design/ScriptRuntime/
         // 54-EI11.ko.md section 54.7) compile a Sparks program with the script level hook test support and cook with it on the prepare thread.
