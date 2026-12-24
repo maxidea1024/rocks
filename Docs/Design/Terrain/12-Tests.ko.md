@@ -72,6 +72,8 @@ UE 코드를 실행하지 않는다. 대신 **UE 식을 그대로 옮긴 작은 
 - 가장자리 일치: 이웃 둘의 쿠킹 결과에서 공유 가장자리 높이·법선·mip이 같다(9.3절). 같은 LOD 그룹의 두 지형 경계도 같다.
 - 저장 압축: 쿠킹 heightmap bulk를 풀면 원본 texel과 같다(무손실 — TND17).
 - 서버 대상 쿠킹에 렌더 데이터·grass가 없다.
+- 저장한 레벨을 제품 경로로 쿠킹해 게임 World에 올린다(`TerrainTools_LevelCookLoadsInAGame`): 렌더 데이터가 있고, 물리 질의와 `CollisionHeightAtLocation`이 답한다. 서버 profile은 렌더 데이터 없이 질의에 답한다.
+- `stripPhysicsWhenCookedServer`를 너겟이 있는 상태에서 껐다 켜면 서버의 충돌 행이 따라 바뀐다. 화면 있는 profile은 이 필드를 보지 않는다(`TerrainTools_LevelCookStripsServerCollision`).
 
 ### 12.5 측정
 

@@ -939,6 +939,15 @@ void TerrainWorldSubsystem::TakeSavedPendingMerge(TerrainInfo& info,
     }
 
     data->merged.pending = TerrainMergeKind::None;
+    ++restoredMergeSerial_;
+    // 병합한 결과가 저장되게 한다.
+    if (auto noted = NoteProxyModified(info.TerrainGuid(), component.GetOwner()); !noted) {
+        Log::Warning(terrain::LogTerrain,
+                     "Terrain component at section ({X}, {Y}) finishes a saved merge, but its "
+                     "actor could not be marked for saving: {Error}",
+                     component.sectionBase.x, component.sectionBase.y,
+                     ErrorCodeName(noted.Error()));
+    }
 }
 
 void TerrainWorldSubsystem::KeepPendingMerge(const TerrainInfo& info,

@@ -19,6 +19,8 @@
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
 #include <TerrainMaterial/TerrainMaterialCombination.h>
+#include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
+#include <TerrainTools/Cook/TerrainComponentDataCooker.h>
 #include <TextureTools/TextureCook.h>
 #include <UiAssetTools/WidgetAssetCook.h>
 
@@ -83,6 +85,10 @@ struct ProductCookProcessors {
     MaterialInstanceCookProcessor materialInstance{material};
     // 지형 조합 머티리얼을 만드는 파생 에셋 생성기다(Docs/Design/Terrain 14.5.1절).
     TerrainMaterialCombination terrainCombination;
+    // 레벨 처리기가 지형 component와 지형 충돌 행을 쿠킹할 때 부른다(Docs/Design/Terrain 9.7.5절).
+    // 충돌 형상은 정적 메시와 같은 프로젝트 물리 설정으로 만든다.
+    TerrainComponentDataCooker terrainComponents;
+    TerrainCollisionDataCooker terrainCollision;
     // 머티리얼 처리기가 빌리는 형식 사실과 실행 안 셰이더 묶음 테이블이다.
     Array<shader::ShaderFormatFacts> formats;
     MaterialShaderBundleTable bundles;

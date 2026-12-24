@@ -169,6 +169,13 @@ public:
     // 없거나 proxy가 그 지형에 등록돼 있지 않음 NotFound, 할당 실패 OutOfMemory.
     Result<void> NoteProxyModified(const Guid& terrainGuid, ObjectHandle proxy) noexcept;
 
+    // 편집 소스에 저장돼 있던 남은 병합을 예약으로 되살릴 때마다 커지는 번호다(처음 0 — 5.4절
+    // "남은 병합의 저장"). 레벨을 연 뒤에 등록된 지형도 에디터가 알아채고 병합하도록, 프레임 처리
+    // 지점이 마지막에 본 번호와 비교한다. 그 component의 proxy는 재저장 목록에도 들어간다.
+    uint64 RestoredMergeSerial() const noexcept {
+        return restoredMergeSerial_;
+    }
+
     // 지형의 spline layer를 다시 만들라는 요청이다(8.12.3절 — UE RequestSplineLayerUpdate). 병합
     // 예약처럼 여기 두어 처리기가 World에서 떨어졌다 붙어도 남는다. 처리는 TerrainTools
     // TerrainSplineLayerUpdate::Process다.
@@ -425,6 +432,7 @@ private:
 #if ROCKS_WITH_EDITOR_DATA
     uint64 renderRequestSerial_ = 0;
     uint64 splineRequestSerial_ = 0;
+    uint64 restoredMergeSerial_ = 0;
 #endif
     // GUID 순이다(GuidLess — 순회가 결정적).
     Array<UniquePtr<TerrainInfo>> infos_{TerrainAllocator()};

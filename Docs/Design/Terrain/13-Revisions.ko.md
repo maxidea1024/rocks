@@ -305,3 +305,8 @@
   - 읽기 hook은 아무 배치도 쓰지 않는 weightmap과 한 channel을 나눠 쓰는 두 layer를 거부한다. 텍스처 압축의 판이 쿠킹 키에 든다.
   - 충돌: 쿠킹한 높이, 칸 재질, 물리 형상(`TerrainCookedCollisionData`). 칸 재질은 쿠킹할 때 지금의 layer info와 물리 재질에서 다시 만든다.
   - 시험 `Terrain_EditDataFormatPending`, `Terrain_NativeEditDataKeepsPendingMerge`, `TerrainEditor_LevelReopenFinishesMerge`, `Terrain_CookedComponentFormat*`, `TerrainTools_CookedComponentLargeLayout`, `TerrainTools_CookedCollision*`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 210(2026-12-24): TN12a4 첫 부분(9.7.5절)과 TN12a3 리뷰 반영.
+  - 제품 쿠킹(`ProductCookProcessors`)이 지형 쿠커 둘을 레벨 처리기에 건다. `stripPhysicsWhenCookedServer`를 켜면 서버의 충돌 행을 뺀다.
+  - 리뷰 반영: 서버 profile도 병합이 남은 저장을 거부한다. 읽지 못한 물리 재질을 엔진 기본 재질로 덮어 너겟에 남기지 않는다. 레벨을 연 뒤에 등록된 지형의 남은 병합도 처리한다. 예약하지 못한 병합은 다음 병합이 함께 한다. 없는 layer info의 Warning이 충돌 쿠킹의 실패를 알린다.
+  - 남은 것: 쿠킹한 지형 레벨을 게임 실행 파일에서 띄우기.
+  - 시험 `TerrainTools_LevelCookLoadsInAGame`, `TerrainTools_LevelCookStripsServerCollision`, 넓힌 `TerrainTools_CookedComponentRefusals`, `TerrainTools_CookedCollisionRefusals`, `TerrainTools_WorldMergeRequests`, `Terrain_NativeEditDataKeepsPendingMerge`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

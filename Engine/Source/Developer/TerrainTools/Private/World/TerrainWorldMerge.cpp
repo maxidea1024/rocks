@@ -597,6 +597,14 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         }
     }
 
+    // 되살릴 때 예약하지 못해 편집 소스에 남은 병합도 함께 한다(5.4절 "남은 병합의 저장"). 못
+    // 끝낸 종류는 아래에서 예약으로 되돌아간다.
+    for (usize index = 0; index < state.entries.Size(); ++index) {
+        TerrainMergeKind& pending = edit.EditData(index).merged.pending;
+        state.entries[index].requested = state.entries[index].requested | pending;
+        pending = TerrainMergeKind::None;
+    }
+
     TerrainWorldMergeHeights(state);
     TerrainWorldMergeNormals(state);
     TerrainWorldMergeBounds(state);

@@ -112,7 +112,7 @@ HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponen
 | weightmap 0개 이상 | `weightmapLayerAllocations`의 텍스처 번호 순서. 자기 channel만 채우고 나머지는 0이다. 배치는 있는데 병합 weight가 없는 layer의 channel은 0이다(에디터 렌더와 같다). 병합 weight는 있는데 배치가 없는 layer는 머티리얼이 읽을 자리가 없으므로 적지 않는다(에디터와 같다) |
 
 - **텍스처를 이웃과 나눠 쓰지 않는다**(TND19). 에디터는 2.4절 규칙 4와 6으로 이웃 component와 한 텍스처를 나눠 쓰지만, 쿠킹 결과는 component마다 자기 텍스처를 갖는다. 행 하나가 다른 행의 결과에 기대면 이웃만 바뀌어도 다시 쿠킹해야 하고, region이 따로 올라오고 내려갈 때 텍스처 주인을 정할 수 없다. 화면 값은 같다(2.4절 규칙 3 — mip 값은 나눠 쓰기와 상관없다). 다른 component의 channel을 0으로 적으므로 디스크에서는 거의 자리를 쓰지 않는다. GPU에서 노는 channel의 비율은 TN12a6에서 재고, 20%를 넘으면 레벨을 올릴 때 묶는 방법을 다시 정한다.
-- **칠 layer 이름.** 칠 layer의 이름이 바뀐 뒤 지형을 다시 저장하지 않으면 머티리얼이 옛 이름으로 weight를 찾는다. 쿠커는 `weightmapLayerAllocations`의 `layerName`을 그 `TerrainLayerInfo`의 색인 tag `layerName`과 비교해 다르면 Warning을 남긴다(지형을 열어 다시 저장하라고 알린다). 결과는 저장된 이름 그대로다. 색인에 없는 layer info도 Warning이다. tag가 없는 layer info(tag가 생기기 전에 저장한 것)는 이름이 바뀌었는지 알 수 없으므로 그 에셋을 다시 저장하라는 다른 Warning이다. 구멍 layer는 이름이 코드에 정해져 있어 색인을 보지 않는다. Warning은 로그와 쿠킹 진단(`CookContext::warnings`)에 함께 남긴다. 너겟이 적중한 행은 다시 알리지 않는다(같은 상태를 이미 알렸다).
+- **칠 layer 이름.** 칠 layer의 이름이 바뀐 뒤 지형을 다시 저장하지 않으면 머티리얼이 옛 이름으로 weight를 찾는다. 쿠커는 `weightmapLayerAllocations`의 `layerName`을 그 `TerrainLayerInfo`의 색인 tag `layerName`과 비교해 다르면 Warning을 남긴다(지형을 열어 다시 저장하라고 알린다). 결과는 저장된 이름 그대로다. 색인에 없는 layer info도 Warning이다. 저장된 weight로 그릴 수는 있어서 이 행은 쿠킹하지만, 같은 component의 충돌 행은 물리 재질을 정할 수 없어 `NotFound`로 레벨 쿠킹을 멈춘다(9.7.4절). tag가 없는 layer info(tag가 생기기 전에 저장한 것)는 이름이 바뀌었는지 알 수 없으므로 그 에셋을 다시 저장하라는 다른 Warning이다. 구멍 layer는 이름이 코드에 정해져 있어 색인을 보지 않는다. Warning은 로그와 쿠킹 진단(`CookContext::warnings`)에 함께 남긴다. 너겟이 적중한 행은 다시 알리지 않는다(같은 상태를 이미 알렸다).
 - **증분 키.** 편집 byte는 레벨 쿠킹이 이미 넣는다. 쿠커는 형식 판과 텍스처 압축의 판(`TerrainTextureCodec::Version`), 크기 셋, 배치 목록(layer info id, 이름, 텍스처, channel)과 각 layer info의 `layerName` tag를 더한다. 머티리얼은 넣지 않는다(결과 byte에 들어가지 않는다 — 머티리얼은 그 에셋의 쿠킹이 맡는다).
 - **읽기.** `TerrainComponent::ReadCookedLevelData`가 모든 값을 확인한 다음 한 번에 넣는다. weightmap 수가 배치가 쓰는 텍스처 수와 다르거나 두 layer가 같은 텍스처의 같은 channel을 쓰면 `CorruptData`다. 실패하면 component는 렌더 데이터가 없는 상태로 남고, 레벨 올리기 전체가 그 오류로 실패한다(레벨 패키지 LP-D23).
 
@@ -121,7 +121,7 @@ HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponen
 쿠킹 byte("TNCC", 판 1)에 적는 것은 4.6절의 `TerrainCollisionData`에서 우세 layer와 layer info 목록을 뺀 값, 그리고 복잡 형상과 단순 형상(있으면)의 쿠킹한 물리 형상(`CookHeightfieldShape`)이다. Release는 실행 중에 heightfield를 만들 수 없으므로 쿠킹한 형상만으로 body를 만든다(`BodyShapeElement::CookedHeightfield`).
 
 - 높이를 형상과 따로 한 번 더 적는다. 게임의 높이 질의(`CollisionHeightAtLocation`)와 내비게이션(TN13)이 물리 형상을 풀지 않고 읽는다. 63 quad component 하나에 8 KB다. 높이 배열은 9.7.2절의 예측과 압축을 함께 쓴다.
-- **물리 재질은 쿠킹할 때 에셋에서 다시 읽는다.** 저장된 `materials`는 저장한 순간의 마찰 값이라 물리 재질 에셋을 고친 뒤 레벨을 다시 저장하지 않으면 낡는다. 칸과 재질의 짝(`cellMaterials`)도 저장한 순간의 layer info를 따른 값이라, layer info의 물리 재질을 바꾸면 낡는다. 그래서 쿠커는 저장된 `componentLayerInfos`와 `dominantLayers`에서 짝과 테이블을 다시 만든다. 에디터가 쓰는 `TerrainCollisionBuild`의 같은 함수에 지금의 layer info와 proxy의 기본 물리 재질을 준다. 물리 재질 에셋이 없으면 에디터와 같은 규칙(엔진 기본 재질과 Warning)이다.
+- **물리 재질은 쿠킹할 때 에셋에서 다시 읽는다.** 저장된 `materials`는 저장한 순간의 마찰 값이라 물리 재질 에셋을 고친 뒤 레벨을 다시 저장하지 않으면 낡는다. 칸과 재질의 짝(`cellMaterials`)도 저장한 순간의 layer info를 따른 값이라, layer info의 물리 재질을 바꾸면 낡는다. 그래서 쿠커는 저장된 `componentLayerInfos`와 `dominantLayers`에서 짝과 테이블을 다시 만든다. 에디터가 쓰는 `TerrainCollisionBuild`의 같은 함수에 지금의 layer info와 proxy의 기본 물리 재질을 준다. 물리 재질 에셋이 없거나 물리 재질이 아니면 에디터와 같은 규칙(엔진 기본 재질과 Warning)이다. 그 밖의 읽기 실패(손상, 파일 오류, 할당 실패)는 그 행의 실패다. 기본 재질로 덮으면 너겟에 남아, 다시 읽을 수 있게 된 뒤에도 틀린 마찰 값이 나온다. 칠 layer의 layer info가 없으면 `NotFound`다.
 - **에셋 열기.** 쿠커에는 에디터 패키지 집합이 없고 `CookContext::dependencies`(의존 열기)만 있다. `TerrainCollisionSource`를 그 위에 하나 더 만들고, 에디터 registry의 문맥(`ObjectAccessScope(context.access)`) 안에서 읽는다. 의존 열기가 없는 호스트(null)는 layer info나 물리 재질을 읽어야 하는 행에서 `NotReady`로 실패한다. 낡은 값으로 대신하지 않는다.
 - **증분.** 따로 적을 의존은 없다. 레벨 본문의 layer info 참조(`weightmapLayerAllocations`)와 proxy의 기본 물리 재질은 레벨의 Hard 의존이고, layer info는 물리 재질을 Hard로 참조한다. 쿠킹 키가 Hard 의존을 따라 전파되므로 어느 것을 고쳐도 레벨을 다시 쿠킹한다. 레벨 안에서 그 행만 다시 만들도록 `WriteComponentKey`에 layer info마다 자기와 그 물리 재질의 지문, 기본 물리 재질의 id와 지문, 물리 설정과 형상 형식을 넣는다.
 - 형상을 만드는 물리 설정은 메시 쿠킹과 같은 프로젝트 설정이다. 메시 쿠커가 받는 방식(`ConfigureStaticMeshCookPhysics`)처럼 등록하는 `ProductCookProcessors`가 설정과 형상 형식을 쿠커에 넣는다. `MeshTools`의 private 함수를 부르지 않는다.
@@ -129,9 +129,9 @@ HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponen
 
 #### 9.7.5 대상별로 빼기와 질의(TN12a4)
 
-- 그래픽 backend가 없는 profile(전용 서버)은 `TerrainComponent` 행을 내지 않는다. `stripPhysicsWhenCookedServer`가 켜진 지형은 그 profile에서 충돌 행을 내지 않는다(UE와 같다). 이 필드는 이 단계에서 `TerrainProxy`에 더한다(2.5절 테이블, 덮어쓰기 가능).
+- 그래픽 backend가 없는 profile(전용 서버)은 `TerrainComponent` 행을 내지 않는다. 저장된 편집 데이터는 그래도 읽어, 비었거나 손상됐거나 병합이 남았으면 화면 있는 profile과 같은 오류로 멈춘다. 충돌 데이터도 같은 병합에서 나오므로, 보지 않으면 서버가 편집 소스보다 낡은 땅을 조용히 갖는다. `stripPhysicsWhenCookedServer`가 켜진 지형은 그 profile에서 충돌 행을 내지 않는다(UE와 같다). 이 필드는 이 단계에서 `TerrainProxy`에 더한다(2.5절 테이블, 덮어쓰기 가능).
 - `stripPhysicsWhenCookedClient`는 아직 더하지 않는다. `TargetProfile`에는 client 전용이라는 역할이 없어서, 지금 더하면 아무것도 읽지 않는 필드가 된다. 네트워킹이 client 전용 profile을 더할 때 함께 넣는다.
-- 뺄지는 proxy의 값이라 component의 행에는 없다. 정해진 결과를 `WriteComponentKey`에 넣어, 필드만 바꿔도 너겟이 낡은 행을 돌려주지 않게 한다.
+- 뺄지는 proxy의 값이라 component의 행에는 없다. 필드의 값을 `WriteComponentKey`에 넣어, 필드만 바꿔도 너겟이 낡은 행을 돌려주지 않게 한다. profile은 레벨 쿠킹이 행의 키에 이미 넣는다.
 - 게임에서 쓰는 질의는 `CollisionHeightAtLocation`과 `CollisionPhysicalMaterialAtLocation`(4.6절 6)이다. UE도 게임의 `GetHeightAtLocation`은 충돌 데이터를 읽는다. `SampleHeight`와 `RayCast`는 편집 높이를 읽는 도구용이라 에디터 데이터 빌드에만 남긴다. 게임의 ray는 물리 질의를 쓴다.
 - 쿠커 등록은 제품 쿠킹이 다른 쿠커를 등록하는 `ProductCookProcessors`에서 한다. 게임만 따로 도는 길을 만들지 않는다.
 

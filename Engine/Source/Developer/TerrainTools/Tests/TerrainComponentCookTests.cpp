@@ -330,8 +330,8 @@ TEST(TerrainTools_CookedComponentMatchesTheEditor) {
     REQUIRE(world.Shutdown());
 }
 
-// 병합이 남은 채 저장한 component는 몇 번을 쿠킹해도 실패한다. 손상된 byte는 그 오류이고, 화면 없는
-// 대상은 행을 내지 않는다.
+// 병합이 남은 채 저장한 component는 몇 번을 쿠킹해도 실패한다. 손상된 byte는 그 오류다. 화면 없는
+// 대상은 행을 내지 않지만 같은 저장을 거부한다(그 대상의 충돌도 같은 병합에서 나왔다).
 TEST(TerrainTools_CookedComponentRefusals) {
     AssetEnv env;
     Sources sources(env.allocator);
@@ -344,11 +344,15 @@ TEST(TerrainTools_CookedComponentRefusals) {
     Array<uint8> cooked(TerrainAllocator());
     REQUIRE(scene.Cook(input, cooked));
 
-    // 화면 없는 대상이다.
-    scene.profile.graphicsBackends.Clear();
-    CHECK(scene.Cook(input, out) && out.IsEmpty());
-    auto backend = scene.profile.graphicsBackends.TryEmplaceBack(env.allocator);
-    REQUIRE(backend);
+    // 화면 없는 대상의 결과다.
+    const auto cookServer = [&](const LevelComponentCookInput& server) noexcept {
+        scene.profile.graphicsBackends.Clear();
+        auto result = scene.Cook(server, out);
+        CHECK(scene.profile.graphicsBackends.TryEmplaceBack(env.allocator));
+        CHECK(out.IsEmpty());
+        return result ? ErrorCode::None : result.Error();
+    };
+    CHECK(cookServer(input) == ErrorCode::None);
 
     // 저장된 byte의 손상이다.
     Array<uint8> broken(TerrainAllocator());
@@ -356,11 +360,13 @@ TEST(TerrainTools_CookedComponentRefusals) {
     REQUIRE(broken.TryPopBack());
     scene.row.bytes = broken.View();
     CHECK(scene.Cook(input, out).Error() == ErrorCode::CorruptData && out.IsEmpty());
+    CHECK(cookServer(input) == ErrorCode::CorruptData);
 
     // 편집 데이터가 없는 component는 0 byte로 저장된다.
     scene.row.bytes = {};
     CHECK(scene.Cook(input, out).Error() == ErrorCode::NotReady);
     CHECK(scene.Cook(input, out).Error() == ErrorCode::NotReady && out.IsEmpty());
+    CHECK(cookServer(input) == ErrorCode::NotReady);
 
     // 병합이 남은 저장이다. 값은 멀쩡해 보여도 편집 소스보다 낡았다. 병합하면 다시 쿠킹된다.
     for (const TerrainMergeKind kind :
@@ -369,6 +375,7 @@ TEST(TerrainTools_CookedComponentRefusals) {
         input = scene.Input(1);
         CHECK(scene.Cook(input, out).Error() == ErrorCode::NotReady);
         CHECK(scene.Cook(input, out).Error() == ErrorCode::NotReady && out.IsEmpty());
+        CHECK(cookServer(input) == ErrorCode::NotReady);
         TerrainMergeBatch taken;
         REQUIRE(scene.data.Subsystem().TakeMergeRequests(DataGuid, taken));
         input = scene.Input(1);

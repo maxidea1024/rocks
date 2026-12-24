@@ -556,6 +556,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::stripPhysicsWhenCookedServer",
+      "id": "6225096c455b4394bf7c11b15095b24d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::subsectionSizeQuads",
       "id": "8011cf35aaad48b1af1f94f74b498ba7",
       "aliases": [],

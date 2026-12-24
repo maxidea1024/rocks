@@ -300,6 +300,14 @@ public:
                    Help = "Whether the terrain collision components generate overlap events.")
     bool generateOverlapEvents = false;
 
+    // 그래픽 backend가 없는 profile(전용 서버)로 쿠킹할 때 충돌 데이터를 뺀다(UE
+    // bStripPhysicsWhenCookedServer — 덮어쓰기 가능). 그 서버에서는 지형에 닿는 것이 없고 높이
+    // 질의가 답하지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Terrain", Advanced,
+                   Help = "Strip the terrain collision when the level is cooked for a dedicated "
+                          "server.")
+    bool stripPhysicsWhenCookedServer = false;
+
 #if ROCKS_WITH_EDITOR_DATA
     // component 하나에 칠할 수 있는 칠 layer 수 상한이다(UE MaxPaintedLayersPerComponent — 0은 상한
     // 없음, 덮어쓰기 가능, 에디터 전용).

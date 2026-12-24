@@ -401,6 +401,8 @@ private:
     // 이미 있던 예약도 첫 Tick이 처리한다.
     uint64 renderedSerial_ = 0;
     uint64 renderProcessCount_ = 0;
+    // 마지막에 본 되살아난 병합 번호다(TerrainWorldSubsystem::RestoredMergeSerial).
+    uint64 restoredSerial_ = 0;
     // 끄는 동안 처리가 미룬 필드 쓰기의 예약이 남았다.
     bool deferredPending_ = false;
     // 끄는 동안 처리가 실패해 그 끄는 상태 동안 멈췄다.

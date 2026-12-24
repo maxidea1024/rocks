@@ -26,6 +26,8 @@ namespace rocks {
 
 namespace {
 
+#if ROCKS_WITH_EDITOR_DATA
+
 // 에셋 하나의 지문을 쓴다. 색인에 없으면 그 사실을 쓴다(나중에 생기면 키가 바뀐다).
 const AssetIndexEntry* WriteCookedAssetKey(NuggetKeyWriter& writer, const AssetIndex& index,
                                            const AssetId& asset) noexcept {
@@ -40,21 +42,27 @@ const AssetIndexEntry* WriteCookedAssetKey(NuggetKeyWriter& writer, const AssetI
     return entry.Value();
 }
 
-#if ROCKS_WITH_EDITOR_DATA
+// 쿠킹이 주인 proxy에서 읽는 값이다.
+struct CookedCollisionOwner {
+    AssetId defaultMaterial;
+    bool stripsOnServer = false;
+};
 
-// 행의 주인 proxy에 적힌 기본 물리 재질이다. 읽는 행의 component는 World 밖이라 Outer로 주인을
-// 찾는다.
-Result<AssetId> CookedDefaultMaterial(const LevelComponentCookInput& input) noexcept {
+// 행의 주인 proxy에 적힌 값이다. 읽는 행의 component는 World 밖이라 Outer로 주인을 찾는다.
+Result<CookedCollisionOwner> ReadCookedOwner(const LevelComponentCookInput& input) noexcept {
+    using OwnerResult = Result<CookedCollisionOwner>;
     auto outer = input.registry->GetOuter(input.access, input.node);
     if (!outer) {
-        return Result<AssetId>::Failure(outer.Error());
+        return OwnerResult::Failure(outer.Error());
     }
 
     auto borrowed = input.registry->Resolve<TerrainProxy>(input.access, outer.Value());
     auto proxy =
         borrowed ? borrowed.Value().Get() : Result<TerrainProxy*>::Failure(borrowed.Error());
-    return proxy ? Result<AssetId>::Success(proxy.Value()->defaultPhysicalMaterial.asset)
-                 : Result<AssetId>::Failure(proxy.Error());
+    return proxy ? OwnerResult::Success(
+                       CookedCollisionOwner{proxy.Value()->defaultPhysicalMaterial.asset,
+                                            proxy.Value()->stripPhysicsWhenCookedServer})
+                 : OwnerResult::Failure(proxy.Error());
 }
 
 Result<IntVec2> CookedCollisionSection(const LevelComponentCookInput& input) noexcept {
@@ -89,8 +97,8 @@ Result<SharedPtr<CookedShape>> CookedCollisionShape(const HeightfieldData& heigh
 }
 
 Result<void> CookedCollisionRow(CookContext& context, const LevelComponentCookInput& input,
-                                const PhysicsSettings& physics, IntVec2 section,
-                                Array<uint8>& out) noexcept {
+                                const PhysicsSettings& physics, const AssetId& defaultMaterial,
+                                IntVec2 section, Array<uint8>& out) noexcept {
     // 저장 hook은 충돌 데이터가 없는 component에 0 byte를 쓴다.
     if (input.row->bytes.IsEmpty()) {
         Log::Error(LogTerrainTools,
@@ -106,15 +114,9 @@ Result<void> CookedCollisionRow(CookContext& context, const LevelComponentCookIn
         return Result<void>::Failure(read.Error());
     }
 
-    auto defaultMaterial = CookedDefaultMaterial(input);
-    if (!defaultMaterial) {
-        return Result<void>::Failure(defaultMaterial.Error());
-    }
-
     TerrainCookedCollisionData cooked;
     cooked.values = Move(read.Value());
-    if (context.dependencies == nullptr &&
-        CookedReadsAssets(cooked.values, defaultMaterial.Value())) {
+    if (context.dependencies == nullptr && CookedReadsAssets(cooked.values, defaultMaterial)) {
         Log::Error(LogTerrainTools,
                    "Terrain collision component at section ({X}, {Y}) cannot be cooked: this cook "
                    "cannot open the paint layer and physical material assets",
@@ -124,7 +126,7 @@ Result<void> CookedCollisionRow(CookContext& context, const LevelComponentCookIn
 
     terrain_tools::TerrainCookCollisionSource source(context);
     if (auto rebuilt =
-            TerrainCollisionBuild::RebuildMaterials(cooked.values, defaultMaterial.Value(), source);
+            TerrainCollisionBuild::RebuildMaterials(cooked.values, defaultMaterial, source);
         !rebuilt) {
         Log::Error(LogTerrainTools,
                    "Terrain collision component at section ({X}, {Y}) could not read its paint "
@@ -133,8 +135,8 @@ Result<void> CookedCollisionRow(CookContext& context, const LevelComponentCookIn
         return rebuilt;
     }
 
-    if (auto warned = source.WarningStatus(); !warned) {
-        return warned;
+    if (auto status = source.Status(); !status) {
+        return status;
     }
 
     auto shapes = TerrainCollisionShapes::Make(cooked.values);
@@ -199,12 +201,14 @@ Result<void>
 TerrainCollisionDataCooker::WriteComponentKey(NuggetKeyWriter& writer,
                                               const LevelComponentCookInput& input) const noexcept {
 #if ROCKS_WITH_EDITOR_DATA
-    auto defaultMaterial = CookedDefaultMaterial(input);
-    if (!defaultMaterial) {
-        return Result<void>::Failure(defaultMaterial.Error());
+    auto owner = ReadCookedOwner(input);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
     }
 
-    (void)WriteCookedAssetKey(writer, *input.index, defaultMaterial.Value());
+    // profile은 레벨 쿠킹이 키에 넣는다. 둘로 이 행을 뺄지가 정해진다.
+    writer.WriteBool(owner.Value().stripsOnServer);
+    (void)WriteCookedAssetKey(writer, *input.index, owner.Value().defaultMaterial);
     // 비었거나 손상된 행은 쿠킹이 알리고 실패한다. 행의 해시가 이미 키에 있다.
     auto data = TerrainCollisionDataFormat::TryRead(input.row->bytes, TerrainAllocator());
     if (!data) {
@@ -239,8 +243,19 @@ Result<void> TerrainCollisionDataCooker::CookComponent(CookContext& context,
                                                        const LevelComponentCookInput& input,
                                                        Array<uint8>& out) const noexcept {
 #if ROCKS_WITH_EDITOR_DATA
+    auto owner = ReadCookedOwner(input);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    if (owner.Value().stripsOnServer && context.profile != nullptr &&
+        context.profile->graphicsBackends.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
     auto section = CookedCollisionSection(input);
-    return section ? CookedCollisionRow(context, input, physics_, section.Value(), out)
+    return section ? CookedCollisionRow(context, input, physics_, owner.Value().defaultMaterial,
+                                        section.Value(), out)
                    : Result<void>::Failure(section.Error());
 #else
     // 쿠킹은 편집 데이터를 읽는 도구 빌드에서만 돈다.

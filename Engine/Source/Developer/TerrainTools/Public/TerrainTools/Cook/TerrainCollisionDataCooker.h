@@ -14,6 +14,8 @@ namespace rocks {
 // - 충돌 데이터 없이 저장한 component는 Error이고 레벨 쿠킹이 실패한다.
 // - 물리 재질을 읽지 못하면 에디터와 같이 엔진 기본 재질로 두고 Warning을 남긴다. layer info를
 //   읽지 못하면 실패한다.
+// - 그래픽 backend가 없는 profile(전용 서버)이고 주인 proxy의 stripPhysicsWhenCookedServer가 켜져
+//   있으면 행을 내지 않는다.
 //
 // 사용 예:
 //   TerrainCollisionDataCooker cooker;
@@ -31,7 +33,8 @@ public:
     Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry& level,
                                const AssetIndex& index) const noexcept override;
 
-    // layer info마다 자기와 그 Hard 의존(물리 재질)의 지문, 기본 물리 재질의 id와 지문을 쓴다.
+    // 주인 proxy의 stripPhysicsWhenCookedServer, layer info마다 자기와 그 Hard 의존(물리 재질)의
+    // 지문, 기본 물리 재질의 id와 지문을 쓴다.
     // 오류: 주인 proxy를 읽지 못함, 할당 실패.
     Result<void> WriteComponentKey(NuggetKeyWriter& writer,
                                    const LevelComponentCookInput& input) const noexcept override;

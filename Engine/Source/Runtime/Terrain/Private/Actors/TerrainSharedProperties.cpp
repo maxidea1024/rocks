@@ -78,7 +78,8 @@ namespace {
     X(collisionMipLevel, Overridable)                                                              \
     X(simpleCollisionMipLevel, Overridable)                                                        \
     X(bodyCollision, Overridable)                                                                  \
-    X(generateOverlapEvents, Overridable)
+    X(generateOverlapEvents, Overridable)                                                          \
+    X(stripPhysicsWhenCookedServer, Overridable)
 
 // 에디터 데이터 빌드에만 있는 공유 속성이다(UE WITH_EDITORONLY_DATA).
 #define ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR(X) X(maxPaintedLayersPerComponent, Overridable)

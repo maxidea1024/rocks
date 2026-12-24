@@ -231,6 +231,7 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
     proxy.collisionMipLevel = TerrainSharedCollisionMip;
     proxy.simpleCollisionMipLevel = TerrainSharedSimpleCollisionMip;
     proxy.generateOverlapEvents = true;
+    proxy.stripPhysicsWhenCookedServer = true;
     proxy.useDynamicMaterialInstance = true;
     proxy.bodyCollision.objectType = CollisionChannel::WorldDynamic;
     if (auto named = proxy.bodyCollision.profileName.TryAssign("Custom"); !named) {
@@ -342,6 +343,8 @@ void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
     put("simpleCollisionMipLevel", region.simpleCollisionMipLevel == owner.simpleCollisionMipLevel);
     put("bodyCollision", detail::SameValue(region.bodyCollision, owner.bodyCollision));
     put("generateOverlapEvents", region.generateOverlapEvents == owner.generateOverlapEvents);
+    put("stripPhysicsWhenCookedServer",
+        region.stripPhysicsWhenCookedServer == owner.stripPhysicsWhenCookedServer);
     put("useScalableLodSettings", region.useScalableLodSettings == owner.useScalableLodSettings);
     put("scalableLod0ScreenSize",
         detail::SameValue(region.scalableLod0ScreenSize, owner.scalableLod0ScreenSize));

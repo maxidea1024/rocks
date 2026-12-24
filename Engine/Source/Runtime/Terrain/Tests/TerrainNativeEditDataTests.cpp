@@ -340,8 +340,13 @@ TEST(Terrain_NativeEditDataKeepsPendingMerge) {
 
     // 등록된 component가 읽으면 그 component의 예약이 되고 값은 None으로 돌아간다.
     CHECK(!subsystem->HasMergeRequests(terrainGuid));
+    REQUIRE(subsystem->ClearModifiedProxies(terrainGuid));
+    const uint64 restored = subsystem->RestoredMergeSerial();
     REQUIRE(NativeRead(world, target, bytes.View(), NativeEditDataPurpose::LevelSave) ==
             ErrorCode::None);
+    // 에디터가 알아채고, 병합한 결과가 저장된다.
+    CHECK(subsystem->RestoredMergeSerial() == restored + 1);
+    CHECK(subsystem->FindInfo(terrainGuid)->ModifiedProxyCount() == 1);
     CHECK(world.With<TerrainComponent>(target, [](TerrainComponent& value) noexcept {
         CHECK(value.EditData()->merged.pending == TerrainMergeKind::None);
     }));

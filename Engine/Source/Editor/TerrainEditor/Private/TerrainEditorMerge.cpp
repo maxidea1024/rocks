@@ -496,6 +496,7 @@ void TerrainEditorMerge::Detach() noexcept {
     deferredPending_ = false;
     dragStopped_ = false;
     renderedSerial_ = 0;
+    restoredSerial_ = 0;
     propagation_.Clear();
     componentWatch_.Clear();
     splines_.Clear();
@@ -1241,6 +1242,13 @@ void TerrainEditorMerge::TickMerge() noexcept {
         newRequests_ = true;
     }
 
+    // 끝내지 못하고 저장한 병합이 레벨을 연 뒤에 되살아났다(5.4절).
+    if (const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+        subsystem != nullptr && subsystem->RestoredMergeSerial() != restoredSerial_) {
+        restoredSerial_ = subsystem->RestoredMergeSerial();
+        newRequests_ = true;
+    }
+
     if (!newRequests_ && !deferredPending_ && !propagation_.Any()) {
         return;
     }
@@ -1345,6 +1353,8 @@ void TerrainEditorMerge::CheckOpenedTerrains() noexcept {
         return;
     }
 
+    // 저장된 남은 병합은 아래 검사가 처리한다.
+    restoredSerial_ = subsystem->RestoredMergeSerial();
     // 묶음 열기가 색인을 정리할 수 있으므로(PruneGone) GUID를 먼저 모은다.
     Array<Guid> terrains(TerrainAllocator());
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {

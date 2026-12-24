@@ -124,10 +124,16 @@ public:
 
     Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
         ++opened;
+        if (id == failingId) {
+            return Result<ObjectHandle>::Failure(ErrorCode::IoError);
+        }
+
         return set_.Open(id, nullptr, failure);
     }
 
     uint32 opened = 0;
+    // 파일을 읽지 못하는 에셋이다(null이면 없다).
+    AssetId failingId;
 
 private:
     EditorPackageSet& set_;
@@ -515,8 +521,9 @@ TEST(TerrainTools_CookedCollisionFollowsMaterials) {
     REQUIRE(scene.GetWorld().Shutdown());
 }
 
-// 없는 물리 재질은 에디터처럼 엔진 기본 재질로 두고 알린다. 나머지는 실패한다: 충돌 데이터 없는
-// 저장, 에셋을 열 수 없는 실행기, 없는 layer info, 손상되거나 새 판인 byte.
+// 없는 물리 재질은 에디터처럼 엔진 기본 재질로 두고 알린다. 나머지는 실패한다: 있는데 읽지 못한
+// 물리 재질, 충돌 데이터 없는 저장, 에셋을 열 수 없는 실행기, 없는 layer info, 손상되거나 새 판인
+// byte.
 TEST(TerrainTools_CookedCollisionRefusals) {
     AssetEnv env;
     Sources sources(env.allocator);
@@ -535,6 +542,14 @@ TEST(TerrainTools_CookedCollisionRefusals) {
           scene.warnings[0].related == FixedId(CookMissingId));
     REQUIRE(scene.Read(out.View()));
     CHECK(scene.FrictionAt(CookUnpaintedCell) == static_cast<double>(BodyMaterial{}.friction));
+
+    // 기본 재질로 덮은 결과가 너겟에 남지 않는다. 다시 읽을 수 있으면 쿠킹된다.
+    REQUIRE(scene.SetDefaultMaterial(FixedId(CookStoneId)));
+    scene.packages.failingId = FixedId(CookStoneId);
+    CHECK(scene.Cook(input, out).Error() == ErrorCode::IoError && out.IsEmpty());
+    CHECK(scene.warnings.IsEmpty());
+    scene.packages.failingId = AssetId{};
+    CHECK(scene.Cook(input, out) && !out.IsEmpty());
     REQUIRE(scene.SetDefaultMaterial(AssetId{}));
 
     scene.context.dependencies = nullptr;

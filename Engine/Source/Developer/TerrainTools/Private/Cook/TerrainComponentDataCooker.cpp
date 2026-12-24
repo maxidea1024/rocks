@@ -84,7 +84,8 @@ Result<void> CookedCheckLayerName(CookContext& context, const LevelComponentCook
     if (now.state == CookedLayerNameState::Missing) {
         Log::Warning(LogTerrainTools,
                      "Terrain component at section ({X}, {Y}) paints layer '{Name}' with layer "
-                     "info {Asset}, which is not in the project; its saved weights are cooked",
+                     "info {Asset}, which is not in the project; its saved weights are drawn, but "
+                     "its collision cannot be cooked",
                      section.x, section.y, saved, layerInfo);
         return terrain_tools::PushCookWarning(context, AssetDiagnosticCode::MissingDependency,
                                               layerInfo);
@@ -111,6 +112,8 @@ Result<void> CookedCheckLayerName(CookContext& context, const LevelComponentCook
     return terrain_tools::PushCookWarning(context, AssetDiagnosticCode::InvalidSetting, layerInfo);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+
 // 저장한 뒤 이름이 바뀌거나 없어진 칠 layer를 알린다.
 Result<void> CookedCheckLayerNames(CookContext& context, const LevelComponentCookInput& input,
                                    const TerrainComponent& component) noexcept {
@@ -131,8 +134,8 @@ Result<void> CookedCheckLayerNames(CookContext& context, const LevelComponentCoo
     return Result<void>::Success();
 }
 
-#if ROCKS_WITH_EDITOR_DATA
-
+// component 행을 만든다. 화면 없는 대상은 저장된 값만 확인하고 행을 내지 않는다(그 대상의 충돌도
+// 같은 병합에서 나왔다).
 Result<void> CookedComponentRow(CookContext& context, const LevelComponentCookInput& input,
                                 const TerrainComponent& component, Array<uint8>& out) noexcept {
     // 저장 hook은 편집 데이터가 없는 component에 0 byte를 쓴다.
@@ -152,6 +155,10 @@ Result<void> CookedComponentRow(CookContext& context, const LevelComponentCookIn
                    "again",
                    component.sectionBase.x, component.sectionBase.y);
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (context.profile != nullptr && context.profile->graphicsBackends.IsEmpty()) {
+        return Result<void>::Success();
     }
 
     auto texels =
@@ -226,16 +233,13 @@ TerrainComponentDataCooker::WriteComponentKey(NuggetKeyWriter& writer,
 Result<void> TerrainComponentDataCooker::CookComponent(CookContext& context,
                                                        const LevelComponentCookInput& input,
                                                        Array<uint8>& out) const noexcept {
-    if (context.profile != nullptr && context.profile->graphicsBackends.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
 #if ROCKS_WITH_EDITOR_DATA
     return CookedWithComponent(input, [&](const TerrainComponent& component) noexcept {
         return CookedComponentRow(context, input, component, out);
     });
 #else
     // 쿠킹은 편집 데이터를 읽는 도구 빌드에서만 돈다.
+    (void)context;
     (void)input;
     (void)out;
     return Result<void>::Failure(ErrorCode::Unsupported);
