@@ -2471,6 +2471,14 @@ bool ScriptHost::IsPendingDestroy(uint64 handle) noexcept {
     return handle != 0 && !IsScriptHostValue(handle) && IsPendingDestroy(FromVm(handle));
 }
 
+uint64 ScriptHost::RandomSeed(uint64 handle) noexcept {
+    if (seedQuery_ == nullptr) {
+        return handle;
+    }
+
+    return seedQuery_(seedContext_, handle == 0 ? ObjectHandle{} : FromVm(handle));
+}
+
 bool ScriptHost::IsVisible(uint64 handle, uint64 viewer) noexcept {
     // 스크립트 관찰(SL 4.3절 — ScriptRuntime 12장 15절 b2-D7): 파괴 대기는 null이고, 파괴 대기인
     // viewer(정리 hook의 self)와 같은 수명 묶음만 보인다. 필드 접근·ISSOME마다 불린다(World 조회는

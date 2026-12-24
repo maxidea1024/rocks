@@ -8,8 +8,12 @@
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/NameComponent.h>
+#include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>
+#include <Platform/SecureRandom.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -175,6 +179,16 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
+    if (desc.seed) {
+        seed_ = *desc.seed;
+    } else if (!platform::TryFillSecureRandom(&seed_, sizeof(seed_))) {
+        // 난수 없이도 게임은 돈다. 매번 같은 seed라는 것만 알린다.
+        seed_ = 0;
+        Log::Warning(LogWorld,
+                     "World {World} could not read a random seed from the system; seed 0 is used",
+                     desc.name);
+    }
+
     registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;
     // 이름은 진단용이다. 복사에 실패하면 빈 이름으로 둔다.
     auto named = name_.TryAssign(desc.name);
@@ -851,6 +865,62 @@ Result<uint64> World::GetSpawnOrder(ObjectHandle actor) const noexcept {
     }
 
     return Result<uint64>::Success(record->spawnOrder);
+}
+
+namespace {
+
+// 안정 key의 종류다. 값이나 섞는 방식을 바꾸면 남겨 둔 World seed로 같은 실행을 되풀이하지 못한다
+// (WorldRandomSeed_ValuesStayTheSame가 값을 고정한다).
+enum class RandomKeyKind : uint64 {
+    World = 1,
+    Entity = 2,
+    RuntimeSpawn = 3,
+    Loose = 4,
+    Respawn = 5
+};
+
+uint64 MixRandomKey(uint64 seed, RandomKeyKind kind) noexcept {
+    return HashCombine(MixHash(seed), static_cast<uint64>(kind));
+}
+
+} // namespace
+
+uint64 World::RandomSeedOf(ObjectHandle object) noexcept {
+    if (object.IsNull()) {
+        return MixRandomKey(seed_, RandomKeyKind::World);
+    }
+
+    // 객체에서 Outer를 올라가며 이름을 섞는다. 섞는 순서는 안쪽부터다.
+    ObjectAccessScope scope(Access());
+    uint64 names = 0;
+    // 이름이 늘 들어가는 크기라 할당하지 않는다. 메모리 상태가 seed를 바꾸지 않는다.
+    StringBuilder<MaxNameComponentBytes + 1> name(allocator_);
+    ObjectHandle current = object;
+    const ActorRecord* actor = FindActorRecord(current);
+    while (actor == nullptr) {
+        name.Clear();
+        auto outer = objects_.GetOuter(Access(), current);
+        if (!outer || outer.Value().IsNull() || !objects_.GetName(Access(), current, name)) {
+            return HashCombine(MixRandomKey(seed_, RandomKeyKind::Loose), ++looseRandomSeeds_);
+        }
+
+        names = HashCombine(names, HashStringBytes(name.View()));
+        current = outer.Value();
+        actor = FindActorRecord(current);
+    }
+
+    uint64 key = 0;
+    if (actor->runtimeSpawn != 0) {
+        key = HashCombine(MixRandomKey(seed_, actor->respawned ? RandomKeyKind::Respawn
+                                                               : RandomKeyKind::RuntimeSpawn),
+                          actor->runtimeSpawn);
+    } else {
+        key = HashCombine(
+            HashCombine(MixRandomKey(seed_, RandomKeyKind::Entity), actor->entityId.high),
+            actor->entityId.low);
+    }
+
+    return HashCombine(key, names);
 }
 
 Result<ObjectHandle> World::GetActorLevel(ObjectHandle actor) const noexcept {

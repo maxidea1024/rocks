@@ -181,6 +181,55 @@ TEST(SaveGame_ContentRoundTrip) {
           ObjectHandle{});
 }
 
+// World 상태는 맵마다 하나다. 배열 길이 상한보다 큰 상태도 내용을 거쳐 그대로 돌아온다.
+TEST(SaveGame_WorldStatesRoundTrip) {
+    constexpr Guid firstMap{0x4d4150ull, 1};
+    constexpr Guid secondMap{0x4d4150ull, 2};
+    constexpr usize largeBytes = usize{5} * MaxArrayElements + 3;
+    SystemAllocator allocator;
+    SaveScene scene(allocator);
+    REQUIRE(scene.ready);
+    RootRef<HeroSave> save = scene.Make<HeroSave>();
+    HeroSave* hero = scene.Get(save);
+    REQUIRE(hero != nullptr);
+    Array<uint8> large(allocator);
+    REQUIRE(large.TryResize(largeBytes));
+    for (usize index = 0; index < largeBytes; ++index) {
+        large[index] = static_cast<uint8>(index * 31 >> 3);
+    }
+
+    const uint8 small[] = {1, 2, 3};
+    CHECK(hero->SetWorldState(firstMap, {}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(hero->SetWorldState(firstMap, small));
+    REQUIRE(hero->SetWorldState(secondMap, small));
+    // 바꾸면 옛 상태는 남지 않는다.
+    REQUIRE(hero->SetWorldState(firstMap, large.View()));
+
+    Array<uint8> content(allocator);
+    SaveDescription description;
+    REQUIRE(EncodeSaveData(scene.objects, scene.objects.OwnerAccess(), save.Handle(), content,
+                           description));
+    auto loaded = DecodeSaveData(scene.objects, scene.objects.OwnerAccess(), description,
+                                 content.View(), {}, allocator, nullptr);
+    REQUIRE(loaded);
+    HeroSave* copy = scene.GetHero(loaded.Value());
+    REQUIRE(copy != nullptr);
+    Array<Guid> maps(allocator);
+    REQUIRE(copy->ListWorldStates(maps));
+    REQUIRE(maps.Size() == 2);
+    CHECK(maps.Contains(firstMap) && maps.Contains(secondMap));
+    Array<uint8> state(allocator);
+    REQUIRE(copy->ReadWorldState(firstMap, state));
+    CHECK(SameBytes(state.View(), large.View()));
+    REQUIRE(copy->ReadWorldState(secondMap, state));
+    CHECK(SameBytes(state.View(), small));
+
+    CHECK(copy->RemoveWorldState(firstMap));
+    CHECK(!copy->RemoveWorldState(firstMap));
+    CHECK(copy->ReadWorldState(firstMap, state).Error() == ErrorCode::NotFound);
+    CHECK(state.IsEmpty());
+}
+
 TEST(SaveGame_ContentLoadsUnderOuter) {
     SystemAllocator allocator;
     SaveScene scene(allocator);
