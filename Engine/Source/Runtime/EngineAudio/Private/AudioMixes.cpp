@@ -254,6 +254,7 @@ bool AudioDeviceContext::IsMixCommand(ControlCommandType type) noexcept {
     case ControlCommandType::SetGraphProbes:
     case ControlCommandType::SetPlaybackPaused:
     case ControlCommandType::SetPlaybackAttenuation:
+    case ControlCommandType::FadePlayback:
         return false;
     }
 
@@ -319,6 +320,7 @@ void AudioDeviceContext::ApplyMixCommand(const ControlCommand& command, uint64 n
     case ControlCommandType::SetGraphProbes:
     case ControlCommandType::SetPlaybackPaused:
     case ControlCommandType::SetPlaybackAttenuation:
+    case ControlCommandType::FadePlayback:
         break;
     }
 }

@@ -234,6 +234,26 @@ Result<void> AudioWorldSubsystem::SetPlaybackAttenuation(PlaybackHandle handle,
     return engine_->SetPlaybackAttenuation(handle, Move(attenuation));
 }
 
+Result<void> AudioWorldSubsystem::AdjustPlaybackVolume(PlaybackHandle handle,
+                                                       const PlayFade& fade) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->AdjustPlaybackVolume(handle, fade);
+}
+
+Result<void> AudioWorldSubsystem::FadeOutPlayback(PlaybackHandle handle,
+                                                  const PlayFade& fade) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->FadeOutPlayback(handle, fade);
+}
+
 Result<void> AudioWorldSubsystem::SetBusSend(PlaybackHandle handle, const MixBusRef& bus,
                                              float level) noexcept {
     if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {

@@ -411,6 +411,60 @@ TEST(EngineAudioComponentSound_StopCancelsWaitingPlay) {
     CHECK(!scene.Alive(destroyed));
 }
 
+// 로드 전 FadeIn은 로드 뒤 페이드로 시작하고, AdjustVolume은 시작할 크기를 바꾼다(AU11c — 3.63.8절
+// 8).
+TEST(EngineAudioComponentSound_FadesBeforeLoad) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    constexpr float FadeSeconds = 1.0f;
+    constexpr float HalfLevel = 0.5f;
+    const ObjectHandle faded = scene.Spawn(LoudAsset, false);
+    REQUIRE(!faded.IsNull());
+    CHECK(scene.With(faded, [](AudioComponent& value) noexcept {
+        return value.FadeIn(FadeSeconds).IsOk() && value.PlayState() == AudioPlayState::FadingIn;
+    }));
+    REQUIRE(scene.rig.Settle());
+    const float early = scene.Level();
+    CHECK(early >= 0.0f && early < LoudLevel * 0.25f);
+    CHECK(scene.With(faded, [](AudioComponent& value) noexcept {
+        return value.PlayState() == AudioPlayState::FadingIn;
+    }));
+    CHECK(scene.Hears(LoudLevel, 110));
+    CHECK(scene.With(faded, [](AudioComponent& value) noexcept {
+        const bool playing = value.PlayState() == AudioPlayState::Playing;
+        value.Stop();
+        return playing;
+    }));
+
+    const ObjectHandle quiet = scene.Spawn(QuietAsset, false);
+    REQUIRE(!quiet.IsNull());
+    CHECK(scene.With(quiet, [](AudioComponent& value) noexcept {
+        return value.Play().IsOk() && value.AdjustVolume(FadeSeconds, HalfLevel).IsOk() &&
+               value.PlayState() == AudioPlayState::Playing;
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(QuietLevel * HalfLevel));
+}
+
+// 로드 전 FadeOut과 0으로 내리는 AdjustVolume은 기다리는 재생을 취소한다.
+TEST(EngineAudioComponentSound_FadeOutCancelsWaitingPlay) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle first = scene.Spawn(LoudAsset, false);
+    const ObjectHandle second = scene.Spawn(LoudAsset, false);
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    CHECK(scene.With(first, [](AudioComponent& value) noexcept {
+        return value.Play().IsOk() && value.FadeOut(1.0f).IsOk() && !value.IsPlaying();
+    }));
+    CHECK(scene.With(second, [](AudioComponent& value) noexcept {
+        return value.Play().IsOk() && value.AdjustVolume(1.0f, 0.0f).IsOk() && !value.IsPlaying();
+    }));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.Hears(0.0f));
+}
+
 // 재생 중 참조를 바꾸면 새 소리로 다시 재생하고, autoDestroy여도 남는다. 빈 참조면 멈춘다.
 TEST(EngineAudioComponentSound_ChangingAssetReplays) {
     AssetEnv env;

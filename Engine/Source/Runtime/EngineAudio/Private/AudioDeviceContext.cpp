@@ -271,6 +271,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::SetPlaybackAttenuation:
             ApplySetPlaybackAttenuation(command, now);
             break;
+        case ControlCommandType::FadePlayback:
+            ApplyFadePlayback(command, batch, now);
+            break;
         case ControlCommandType::RemoveScene:
             ApplyRemoveScene(command, batch);
             break;
@@ -354,6 +357,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         // 박자 재생·명령 확정(3.52.4절 — voice 배정 앞이라 확정한 재생이 이번 묶음에 voice를
         // 받는다).
         beats_.CommitBatch(batch.beatEvents);
+        // 크기 추정 앞이라 다 내린 재생이 무음 컬링(Inaudible)으로 끝나지 않는다.
+        UpdateFades(batch, now);
         UpdateOcclusion(batch, now);
         UpdateEstimates(batch, now);
         UpdateVirtualization(batch, now);
@@ -368,6 +373,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         // passive 믹스는 배정 뒤에 본다(UE UpdatePassiveSoundMixModifiers — 다음 묶음
         // 반영, 3.43.7절).
         UpdatePassiveMixes(now);
+        NotifyVirtualization(batch, now);
     }
 
     ApplyMasterGain(batch.masterGain);
@@ -556,6 +562,7 @@ engine_audio_detail::BeatPlayDecision AudioDeviceContext::CommitBeatPlay(uint32 
     // 커서는 시작 frame에서 시작한다(확정 전에는 멈춰 있었다).
     record.cursorMixFrame = frame;
     record.playbackMixFrame = frame;
+    RestartFadesAt(record, frame);
     FinishAccept(slot, *beatBatch_, mixer_.CompletedMixFrame());
     // 가상으로 시작했으면 기한 frame을 쓰지 않는다(실현 때 바로 시작).
     if (record.state == RecordState::Virtual) {
@@ -890,6 +897,8 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
         record.volume.Set(command.volume);
     }
 
+    BeginFadeIn(record, command, now);
+    record.notifiedVirtual = false;
     record.pitch.Set(command.pitch);
     record.resume.Set(1.0f);
     record.scene = command.scene;
@@ -1120,6 +1129,17 @@ void AudioDeviceContext::ApplySetParameter(const ControlCommand& command, uint64
 
     ValueRamp& ramp =
         command.parameter == PlaybackParameter::Volume ? record->volume : record->pitch;
+    // 확정 전 박자 재생은 소리가 없어 ramp할 것이 없다. fade-in은 목표만 바꾼다.
+    if (record->state == RecordState::BeatPending) {
+        if (ramp.frames == 0) {
+            ramp.Set(command.value);
+        } else {
+            ramp.target = command.value;
+        }
+
+        return;
+    }
+
     // 일시정지 중이면 멈춘 시각에서 걸고, 풀린 뒤 진행한다(3.44.3절).
     const uint64 at = RecordNow(*record, now);
     ramp.StartFrom(ramp.At(at), command.value, at, command.rampFrames);
@@ -1386,7 +1406,8 @@ void AudioDeviceContext::PublishParams(uint64 now) noexcept {
         const uint64 at = RecordNow(record, now);
         record.paramsDirty = record.spatialized || record.soundfield ||
                              record.volume.IsRamping(at) || record.pitch.IsRamping(at) ||
-                             record.resume.IsRamping(at) || ConcurrencyRamping(record, now);
+                             record.resume.IsRamping(at) || record.fader.IsRamping(at) ||
+                             ConcurrencyRamping(record, now);
     }
 }
 
@@ -1629,10 +1650,10 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
     // 곱은 믹서 범위로 자른다(UE처럼 — PreparePlay·PublishParams가 범위 밖을 거부한다).
     const float stereo =
         playable.normalizeStereo && playable.ChannelCount() == 2 ? StereoNormalizationGain : 1.0f;
-    params.gain =
-        ClampGain(record.volume.At(at) * playable.volume * stereo * record.categoryValues.volume *
-                  record.modulation.volume * record.focus.volume * record.resume.At(at) *
-                  record.concurrencyScale * record.stealFader.At(frame) * record.interiorVolume);
+    params.gain = ClampGain(record.volume.At(at) * record.fader.At(at) * playable.volume * stereo *
+                            record.categoryValues.volume * record.modulation.volume *
+                            record.focus.volume * record.resume.At(at) * record.concurrencyScale *
+                            record.stealFader.At(frame) * record.interiorVolume);
     // 끈 소리다. voice 배정은 추정 크기를 보므로 바뀌지 않는다(3.61.3절).
     if (record.silenced) {
         params.gain = 0.0f;
@@ -2081,7 +2102,7 @@ bool AudioDeviceContext::TrySubmitPlay(uint32 slot) noexcept {
 
 void AudioDeviceContext::Emit(ControlBatch& batch, PlaybackHandle handle, PlaybackEventKind kind,
                               PlaybackEndReason reason, uint64 mixFrame) noexcept {
-    // 묶음마다 2 × MaxPlaybacks를 미리 잡는다(재생 하나는 한 묶음에 결과 두 개 이하).
+    // 묶음마다 EventsPerBatch만큼 미리 잡는다(재생 하나는 한 묶음에 결과 세 개 이하).
     ROCKS_ASSERT(batch.events.Size() < batch.events.Capacity());
     PlaybackEvent event;
     event.handle = handle;

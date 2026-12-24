@@ -43,12 +43,13 @@ static_assert(ReturnQueueCapacity > ControlBatchCount);
 // 밖에는 묶음마다 마스터 gain 하나뿐이다. Deferred는 방어 경로다(3.35.6절).
 static_assert(MaxActiveVoicesSetting < audio::AudioRtCommandCapacity);
 
-// 묶음 하나에 올 수 있는 결과 수의 상한이다(재생 하나는 결과 두 개 이하).
-constexpr usize EventsPerBatch = 2 * MaxPlaybacks;
+// 묶음 하나에 올 수 있는 결과 수의 상한이다. 재생 하나는 셋 이하다(Started, FadedIn과, Ended나
+// 가상 전환 하나).
+constexpr usize EventsPerBatch = 3 * MaxPlaybacks;
 // 묶음마다 미리 잡는 차폐 요청 칸이다(넘치면 제어 쪽이 다음 묶음에 다시 낸다).
 constexpr usize OcclusionRequestsPerBatch = 256;
-// 전달 목록 상한이다: 묶음 결과 전체(슬롯마다 둘 이하) + Ignored 끝.
-constexpr usize DeliveringCapacity = 3 * MaxPlaybacks;
+// 전달 목록 상한이다: 한 프레임에 돌아올 수 있는 묶음의 결과 전체 + Ignored 끝.
+constexpr usize DeliveringCapacity = (ControlBatchCount - 1) * EventsPerBatch + MaxPlaybacks;
 
 // 종료 꼬리 대기의 상한(ms)과 확인 간격(ms)이다(3.35.9절 — 꼬리 click 방지일 뿐 수명 장벽이
 // 아니다).
@@ -2257,6 +2258,40 @@ AudioEngineSubsystem::SetPlaybackAttenuation(PlaybackHandle handle,
     return Result<void>::Success();
 }
 
+Result<void> AudioEngineSubsystem::AdjustPlaybackVolume(PlaybackHandle handle,
+                                                        const PlayFade& fade) noexcept {
+    return SendFade(handle, fade, false);
+}
+
+Result<void> AudioEngineSubsystem::FadeOutPlayback(PlaybackHandle handle,
+                                                   const PlayFade& fade) noexcept {
+    return SendFade(handle, fade, true);
+}
+
+Result<void> AudioEngineSubsystem::SendFade(PlaybackHandle handle, const PlayFade& fade,
+                                            bool fadeOut) noexcept {
+    if (!handle.IsValid() || !engine_audio_detail::IsValidFade(fade)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_) {
+        return Result<void>::Success();
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::FadePlayback;
+    command.handle = handle;
+    command.fade = fade;
+    command.fadeOut = fadeOut;
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
 bool AudioEngineSubsystem::IsPlaybackPaused(PlaybackHandle handle) const noexcept {
     const GamePlayback* playback = FindLive(handle);
     return playback != nullptr && playback->status != PlaybackStatus::Finished && playback->paused;
@@ -2315,6 +2350,10 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
     }
 
     if (options.subtitlePriority.HasValue() && !math::IsFinite(options.subtitlePriority.Value())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (options.fadeIn && !engine_audio_detail::IsValidFade(options.fadeIn.Value())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -2527,6 +2566,11 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
         command.pitch = options.pitch;
         command.startFrame = options.startFrame;
         command.fadeInFrames = options.fadeInFrames;
+        command.hasFade = options.fadeIn.HasValue();
+        if (command.hasFade) {
+            command.fade = options.fadeIn.Value();
+        }
+
         command.hasGraphSeed = options.graphSeed.HasValue();
         command.graphSeed = command.hasGraphSeed ? options.graphSeed.Value() : 0;
         command.priority =
@@ -2652,6 +2696,16 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
         return;
     }
 
+    // 진단(3.49절): trace다.
+    TraceAudioPlaybackEvent(event);
+    const bool started = event.kind == PlaybackEventKind::Started;
+    const bool ended = event.kind == PlaybackEventKind::Ended;
+    // 페이드·가상 알림은 재생 상태를 바꾸지 않는다(시작 전에도 온다 — 3.63.7절).
+    if (!started && !ended) {
+        CallPlaybackCallback(event);
+        return;
+    }
+
     // 박자 재생의 내부 준비 티켓은 시작·끝에 놓는다(3.52.4절).
     if (playback->beatTicket.IsValid()) {
         ReleaseReadyTicket(playback->beatTicket);
@@ -2659,32 +2713,18 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
         --beatTickets_;
     }
 
-    // 진단(3.49절): trace와 마지막 결과다.
-    TraceAudioPlaybackEvent(event);
+    // 진단(3.49절): 마지막 결과다.
     playback->hasEvent = true;
     playback->lastKind = event.kind;
     playback->lastReason = event.reason;
     playback->lastMixFrame = event.mixFrame;
-    if (event.kind == PlaybackEventKind::Started) {
+    if (started) {
         if (playback->status == PlaybackStatus::Pending) {
             playback->status = PlaybackStatus::Playing;
         }
 
         NotifySubtitlesStarted(event.handle);
-        // 콜백을 꺼내서 부른다. 콜백이 World를 즉시 파괴하면(Tick 밖 DestroyWorld) scene 해제가 이
-        // 슬롯의 onEvent를 비우므로, 제자리에서 부르면 실행 중인 콜백 객체가 파괴된다.
-        PlaybackEventCallback callback = Move(playback->onEvent);
-        if (!callback) {
-            return;
-        }
-
-        callback(event);
-        // 그 사이 scene 해제·종료로 끊겼으면 되돌리지 않는다(Ended를 위해 다시 둔다).
-        GamePlayback* again = FindLive(event.handle);
-        if (again != nullptr && again->status != PlaybackStatus::Finished && !again->onEvent) {
-            again->onEvent = Move(callback);
-        }
-
+        CallPlaybackCallback(event);
         return;
     }
 
@@ -2698,6 +2738,27 @@ void AudioEngineSubsystem::Deliver(const PlaybackEvent& event) noexcept {
     }
 
     FreeSlot(event.handle.slot);
+}
+
+void AudioEngineSubsystem::CallPlaybackCallback(const PlaybackEvent& event) noexcept {
+    GamePlayback* playback = FindLive(event.handle);
+    if (playback == nullptr) {
+        return;
+    }
+
+    // 콜백을 꺼내서 부른다. 콜백이 World를 즉시 파괴하면(Tick 밖 DestroyWorld) scene 해제가 이
+    // 슬롯의 onEvent를 비우므로, 제자리에서 부르면 실행 중인 콜백 객체가 파괴된다.
+    PlaybackEventCallback callback = Move(playback->onEvent);
+    if (!callback) {
+        return;
+    }
+
+    callback(event);
+    // 그 사이 scene 해제·종료로 끊겼으면 되돌리지 않는다(Ended를 위해 다시 둔다).
+    GamePlayback* again = FindLive(event.handle);
+    if (again != nullptr && again->status != PlaybackStatus::Finished && !again->onEvent) {
+        again->onEvent = Move(callback);
+    }
 }
 
 void AudioEngineSubsystem::FreeSlot(uint32 slot) noexcept {

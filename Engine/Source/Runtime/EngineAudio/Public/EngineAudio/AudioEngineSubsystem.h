@@ -178,6 +178,17 @@ public:
     Result<void> SetPlaybackAttenuation(PlaybackHandle handle,
                                         SoundAttenuationRef attenuation) noexcept;
 
+    // 재생의 크기를 fade.seconds 동안 지금 값에서 fade.level로 바꾼다(UE
+    // UAudioComponent::AdjustVolume — 3.63.7절). volume 배수와 따로 곱한다. level이 0이면 다 내린
+    // 뒤 Ended(Stopped)로 끝난다. 이미 끝내기로 한 재생은 크기를 올려도 정해진 시각에 끝난다. 낡은
+    // handle·정지 중인 재생은 아무 일도 하지 않는다. 오류: 무효 handle·범위 밖 값은
+    // InvalidArgument, 할당 실패.
+    Result<void> AdjustPlaybackVolume(PlaybackHandle handle, const PlayFade& fade) noexcept;
+    // fade.level까지 내린 뒤 Ended(Stopped)로 끝낸다(UE FadeOut). level이 지금 목표보다 작지 않으면
+    // 아무 일도 하지 않는다. 앞선 페이드가 더 일찍 끝내기로 했으면 그 시각에 끝난다. 나머지는
+    // AdjustPlaybackVolume과 같다. 예: FadeOutPlayback(music, PlayFade{1.5f, 0.0f}).
+    Result<void> FadeOutPlayback(PlaybackHandle handle, const PlayFade& fade) noexcept;
+
     // handle이 지금 그 scene 소유의 살아 있는 재생인지다(World 쪽 Stop·SetParameter·Status가 다른
     // World·엔진 소유 재생을 건드리지 않게 확인한다).
     bool IsPlaybackInScene(PlaybackHandle handle, AudioSceneId scene) const noexcept;
@@ -1135,6 +1146,9 @@ private:
                     Result<SharedPtr<const soundgraph::SoundGraphParameterValue>> made) noexcept;
     const GamePlayback* FindLive(PlaybackHandle handle) const noexcept;
     void Deliver(const PlaybackEvent& event) noexcept;
+    // 끝이 아닌 결과를 콜백에 전하고 콜백을 다시 둔다.
+    void CallPlaybackCallback(const PlaybackEvent& event) noexcept;
+    Result<void> SendFade(PlaybackHandle handle, const PlayFade& fade, bool fadeOut) noexcept;
     // 자막(3.59.3절 — AudioSubtitles.cpp): CVar 읽기, 이 재생의 자막을 보일 곳이 있는지, 관찰자
     // 알림이다.
     void RefreshSubtitlesEnabled() noexcept;

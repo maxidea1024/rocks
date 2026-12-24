@@ -80,7 +80,9 @@ enum class ControlCommandType : uint8 {
     // 재생별 일시정지(3.58.2절 — handle·paused).
     SetPlaybackPaused,
     // 재생 단위 감쇠(3.63.5절 — handle·attenuation, null이면 사운드 것).
-    SetPlaybackAttenuation
+    SetPlaybackAttenuation,
+    // 재생 페이드(3.63.7절 — handle·fade·fadeOut).
+    FadePlayback
 };
 
 // 재생 중 모듈레이션 routing 바꾸기 방식이다(UE SetModulationRouting·Add·Remove).
@@ -149,6 +151,10 @@ struct ControlCommand {
     ModulationRoutingEdit modulationEdit = ModulationRoutingEdit::Set;
     // Play: 재생 단위 감쇠(없으면 사운드 것 — 3.63.5절). SetPlaybackAttenuation: 새 값.
     SoundAttenuationRef attenuation;
+    // Play: 시작 페이드(hasFade). FadePlayback: 바꿀 크기, fadeOut이면 다 내린 뒤 끝낸다(3.63.7절).
+    bool hasFade = false;
+    PlayFade fade;
+    bool fadeOut = false;
     // Play: 분류 사슬과 재생 옵션(3.43.1절 — 사슬은 옵션 > 사운드 > 엔진 기본).
     SoundCategoryChainRef category;
     bool alwaysPlay = false;

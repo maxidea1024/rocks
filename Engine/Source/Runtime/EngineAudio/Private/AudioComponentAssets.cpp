@@ -115,6 +115,9 @@ Result<void> AudioComponent::OnRegister() noexcept {
 
 void AudioComponent::OnUnregister() noexcept {
     awaitingSound_ = false;
+    // 해제하며 멈춘 재생은 알리지 않는다(3.63.7절). autoDestroy는 그대로 본다.
+    endsQuietly_ = true;
+    notifiedState_ = AudioPlayState::Stopped;
     // 에셋에서 온 값만 비운다. 코드로 넣은 값은 다시 얻을 길이 없으므로 남긴다.
     ReleaseAsset(ComponentSoundAssetSlot);
     if (soundFromAsset_) {
@@ -158,6 +161,7 @@ Result<void> AudioComponent::SetSound(SoundSourceRef sound) noexcept {
     (void)soundAsset_.TryAssign(AssetId{}, StringView());
     sound_ = Move(sound);
     if (!replay || !sound_.IsValid()) {
+        RefreshPlayState();
         return Result<void>::Success();
     }
 
@@ -259,7 +263,8 @@ Result<void> AudioComponent::SetConcurrency(Span<const SoundConcurrencyEntry> en
 bool AudioComponent::DropSound() noexcept {
     const bool playing = IsPlaying();
     StopPlayback(audio::DefaultStopFadeFrames);
-    // 바꾸느라 멈춘 재생의 끝은 autoDestroy가 보지 않는다(UE SetSound가 bAutoDestroy를 잠시 끈다).
+    // 바꾸느라 멈춘 재생의 끝은 알리지 않고 autoDestroy도 보지 않는다(UE SetSound가 bAutoDestroy를
+    // 잠시 끈다).
     lastPlayback_ = PlaybackHandle{};
     awaitingSound_ = false;
     ReleaseAsset(ComponentSoundAssetSlot);
@@ -271,6 +276,7 @@ bool AudioComponent::DropSound() noexcept {
 void AudioComponent::RestartSoundLoad() noexcept {
     const bool replay = DropSound();
     if (soundAsset_.IsNull() || !IsRegistered()) {
+        RefreshPlayState();
         return;
     }
 
@@ -279,9 +285,11 @@ void AudioComponent::RestartSoundLoad() noexcept {
         return;
     }
 
+    // Play가 내는 상태 알림에서 컴포넌트가 사라질 수 있다.
+    const AssetId asset = soundAsset_.asset;
     if (auto played = Play(); !played) {
         Log::Warning(LogEngineAudio, "Sound {Asset} could not replace the playing sound ({Error})",
-                     soundAsset_.asset, ErrorCodeName(played.Error()));
+                     asset, ErrorCodeName(played.Error()));
     }
 }
 
@@ -545,8 +553,9 @@ void AudioComponent::PlayAfterLoad() noexcept {
     awaitingSound_ = false;
     // 소리가 없으면 로드에 실패했다(경고는 이미 남겼다).
     if (sound_.IsValid()) {
-        auto played = Play(awaitingStartFrame_);
+        auto played = StartPlay(awaitingStartFrame_, awaitingFade_);
         if (played) {
+            RefreshPlayState();
             return;
         }
 

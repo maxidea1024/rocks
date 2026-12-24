@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EngineAudio/AudioPlayState.h>
 #include <EngineAudio/AudioPlayback.h>
 #include <AudioAssets/AttenuationSettings.h>
 #include <AudioAssets/ConcurrencyGroup.h>
@@ -8,7 +9,9 @@
 #include <AudioAssets/SoundSourceRef.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Optional.h>
 #include <Object/AssetId.h>
+#include <Object/Event.h>
 #include <Object/SoftObjectRef.h>
 #include <World/SceneComponent.h>
 
@@ -63,7 +66,7 @@ public:
     // bShouldRemainActiveIfDropped).
     ROCKS_PROPERTY() bool remainActiveIfDropped = false;
     // 켜면 재생이 끝날 때(자연 끝·Stop 등 모든 끝) component를 파괴한다(UE bAutoDestroy —
-    // Docs/Design/AudioSystem 3.35.8절). 그 사이 새 Play가 시작됐으면 남긴다.
+    // Docs/Design/AudioSystem 3.35.8절). 그 사이나 끝 알림 안에서 새 Play가 시작됐으면 남긴다.
     // AudioWorldSubsystem::SpawnSoundAttached가 켠다.
     ROCKS_PROPERTY() bool autoDestroy = false;
     // 분류 값과 OR한다(UE bAlwaysPlay·bIsUISound — 3.43.4절).
@@ -109,6 +112,21 @@ public:
                    DisplayAfter = "suppressSubtitles",
                    Help = "Priority used instead of the priorities of the subtitles.")
     float subtitlePriority = DefaultSubtitlePriority;
+
+    // 재생 알림이다(3.63.7절). 게임 스레드에서 오고, 받는 함수가 컴포넌트를 파괴하거나 다시
+    // 재생해도 된다. World가 끝나는 중이거나 컴포넌트가 해제될 때는 오지 않는다.
+    // 사용 예:
+    //   (void)audio.playbackFinished.TryAddLambda([]() noexcept { ... });
+    //
+    // PlayState()가 바뀔 때마다 한 번 온다(UE OnAudioPlayStateChanged). 멈추고 바로 다시 재생해
+    // 값이 같으면 오지 않는다.
+    ROCKS_PROPERTY(Category = "Audio", Params = "state") Event<AudioPlayState> playStateChanged;
+    // 재생이 끝까지 갔거나, Stop·FadeOut이나 엔진이 끝냈다(UE OnAudioFinished). 시작하지 못한
+    // 재생과, 소리를 바꾸거나 Play를 다시 불러 멈춘 재생에는 오지 않는다. Stop은 상태를 바로
+    // 바꾸고 이 알림은 소리가 다 멎은 뒤에 온다.
+    ROCKS_PROPERTY(Category = "Audio") Event<> playbackFinished;
+    // 재생이 가상이 됐거나(true) 돌아왔다(UE OnAudioVirtualizationChanged).
+    ROCKS_PROPERTY(Category = "Audio", Params = "virtualized") Event<bool> virtualizationChanged;
 
     // 레벨에 저장되는 사운드 에셋을 정한다(UE SetSound — 3.63.3절). 등록된 동안이면 바로 로드한다.
     // 재생 중이면(로드를 기다리는 재생 포함) 멈추고 새 소리로 처음부터 다시 재생한다. 그동안
@@ -208,6 +226,28 @@ public:
     // 전이거나 World에 AudioWorldSubsystem이 없으면 NotReady다.
     Result<void> Play(uint32 startFrame = 0) noexcept;
 
+    // 0에서 level까지 seconds 동안 올리며 재생한다(UE FadeIn — 3.63.7절). 나머지는 Play와 같다.
+    // 오류: 음수·비유한 seconds, [0, MaxVoiceGain] 밖 level은 InvalidArgument, 그 밖은 Play와
+    // 같다. 예: audio.FadeIn(2.0f).
+    Result<void> FadeIn(float seconds, float level = 1.0f, uint32 startFrame = 0,
+                        AudioFadeCurve curve = AudioFadeCurve::Linear) noexcept;
+    // level까지 내린 뒤 끝낸다(UE FadeOut). 로드를 기다리는 재생은 취소한다. 재생이 없거나 level이
+    // 지금 목표보다 작지 않으면 할 일이 없다. 이미 더 일찍 끝나기로 했으면 그 시각에 끝난다.
+    // 오류: 범위 밖 값은 InvalidArgument, 할당 실패.
+    Result<void> FadeOut(float seconds, float level = 0.0f,
+                         AudioFadeCurve curve = AudioFadeCurve::Linear) noexcept;
+    // 지금 크기에서 level로 seconds 동안 바꾼다(UE AdjustVolume). volumeMultiplier와 따로 곱한다.
+    // level이 0이면 다 내린 뒤 끝난다. 끝내기로 한 재생은 크기를 올려도 정해진 시각에 끝난다.
+    // 로드를 기다리는 재생이면 시작할 크기를 바꾸고(0이면 취소), 재생이 없으면 할 일이 없다. 오류는
+    // FadeOut과 같다.
+    Result<void> AdjustVolume(float seconds, float level,
+                              AudioFadeCurve curve = AudioFadeCurve::Linear) noexcept;
+
+    // 지금 재생 상태다(UE GetPlayState).
+    AudioPlayState PlayState() const noexcept;
+    // 지금 재생이 가상이다: 들리지 않아 voice 없이 시간만 간다(UE IsVirtualized).
+    bool IsVirtualized() const noexcept;
+
     // 재생을 멈춘다(없으면 할 일 없음). 로드를 기다리는 재생은 취소한다.
     void Stop(uint32 fadeFrames = audio::DefaultStopFadeFrames) noexcept;
 
@@ -265,10 +305,24 @@ private:
     void StopPlayback(uint32 fadeFrames) noexcept;
     // 소리를 바꾸기 전 차례다: 재생·로드 대기·옛 요청을 놓고 소리를 비운다. 재생 중이었으면 참이다.
     bool DropSound() noexcept;
-    // autoDestroy 재생 끝 콜백이 부른다: 마지막으로 시작한 재생이면 파괴한다.
-    void OnPlaybackEnded(PlaybackHandle handle) noexcept;
-    // 시작하지 못하고 끝난 재생이다(로드 실패·대기 취소). autoDestroy면 파괴한다.
+    // Play·FadeIn의 본체다. 상태 알림은 부른 쪽이 한다.
+    Result<void> StartPlay(uint32 startFrame, const Optional<PlayFade>& fade) noexcept;
+
+    // 페이드·상태·알림이다(AudioComponentPlayback.cpp — 3.63.7절). 아래에서 알림을 내는 함수는
+    // 자신을 파괴할 수 있으므로, 부른 뒤 멤버를 만지지 않는다.
+    //
+    // 재생 결과 콜백이 부른다. 마지막으로 시작한 재생의 것만 본다.
+    void OnPlaybackEvent(const PlaybackEvent& event) noexcept;
+    // 재생 중이거나 로드를 기다리는 재생에 페이드를 건다(fadeOut이면 내린 뒤 끝낸다).
+    Result<void> SendFade(const PlayFade& fade, bool fadeOut) noexcept;
+    // 새 재생의 페이드 상태로 되돌린다.
+    void ResetFadeState(const Optional<PlayFade>& fade) noexcept;
+    // 상태가 바뀌었으면 알린다.
+    void RefreshPlayState() noexcept;
+    // 시작하지 못하고 끝난 재생이다(로드 실패·대기 취소).
     void FinishUnstartedPlay() noexcept;
+    // 재생이 끝난 뒤 차례다: 끝 알림(finished면) → 상태 알림 → autoDestroy.
+    void FinishPlayback(bool finished) noexcept;
     void DestroyFinished() noexcept;
 
     // 에셋 로드다(AudioComponentAssets.cpp — 3.63.3·3.63.5절).
@@ -330,7 +384,7 @@ private:
     SoftObjectRef<SoundCategory> categoryAsset_;
     ROCKS_SETTER(AssignCategoryAsset, categoryAsset_)
 
-    // 생성 allocator다(autoDestroy 재생 끝 콜백을 만든다).
+    // 생성 allocator다(재생 결과 콜백을 만든다).
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     ROCKS_NATIVE() SoundSourceRef sound_;
     // sound_가 에셋에서 왔다(해제하면 비운다 — 다시 등록하면 다시 로드한다).
@@ -342,12 +396,24 @@ private:
     // 에셋에서 온 동시 발음 항목이다(목록 자리마다 하나, 준비된 자리의 bit).
     ROCKS_NATIVE() uint32 loadedConcurrencyMask_ = 0;
     ROCKS_NATIVE() SoundConcurrencyEntry loadedConcurrency_[MaxConcurrencyGroups];
-    // 로드를 기다리는 재생과 그 시작 위치다.
+    // 로드를 기다리는 재생과 그 시작 위치·시작 페이드다.
     ROCKS_NATIVE() bool awaitingSound_ = false;
     ROCKS_NATIVE() uint32 awaitingStartFrame_ = 0;
+    ROCKS_NATIVE() Optional<PlayFade> awaitingFade_;
     ROCKS_NATIVE() PlaybackHandle playback_;
-    // 끝나면 autoDestroy가 파괴할 재생이다(소리를 바꾸느라 멈춘 재생은 아니다).
+    // 결과를 듣는 재생이다: 끝나면 알리고 autoDestroy가 파괴한다(소리를 바꾸느라 멈춘 재생은
+    // 아니다).
     ROCKS_NATIVE() PlaybackHandle lastPlayback_;
+    // lastPlayback_이 시작했는지와, 끝을 알리지 않을지다(컴포넌트를 해제하며 멈춘 재생).
+    ROCKS_NATIVE() bool playbackStarted_ = false;
+    ROCKS_NATIVE() bool endsQuietly_ = false;
+    // 지금 재생의 페이드 상태와 목표 크기, 가상 여부다.
+    ROCKS_NATIVE() bool fadingIn_ = false;
+    ROCKS_NATIVE() bool fadingOut_ = false;
+    ROCKS_NATIVE() float fadeTarget_ = 1.0f;
+    ROCKS_NATIVE() bool virtualized_ = false;
+    // 마지막으로 알린 상태다.
+    ROCKS_NATIVE() AudioPlayState notifiedState_ = AudioPlayState::Stopped;
     ROCKS_NATIVE() AudioEmitterId emitter_;
     ROCKS_NATIVE() uint32 concurrencyCount_ = 0;
     ROCKS_NATIVE() SoundConcurrencyEntry concurrency_[MaxConcurrencyGroups];

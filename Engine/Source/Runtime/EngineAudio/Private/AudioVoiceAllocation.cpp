@@ -180,9 +180,9 @@ float AudioDeviceContext::UnscaledEstimate(const Record& record, uint64 now) con
     const float stereo =
         playable.normalizeStereo && playable.ChannelCount() == 2 ? StereoNormalizationGain : 1.0f;
     const uint64 at = RecordNow(record, now);
-    return record.volume.At(at) * playable.volume * stereo * record.categoryValues.volume *
-           ModulatedEstimateScale(record) * record.spatial.attenuationGain * record.focus.volume *
-           record.occlusionVolume.At(at);
+    return record.volume.At(at) * record.fader.At(at) * playable.volume * stereo *
+           record.categoryValues.volume * ModulatedEstimateScale(record) *
+           record.spatial.attenuationGain * record.focus.volume * record.occlusionVolume.At(at);
 }
 
 float AudioDeviceContext::EffectivePitch(const Record& record, uint64 frame) const noexcept {
@@ -250,8 +250,11 @@ void AudioDeviceContext::AssignVoices(ControlBatch& batch, uint64 now) noexcept 
         }
 
         const SoundPlayable& playable = *record.sound.Get();
+        const uint64 at = RecordNow(record, now);
+        // 올라가는 중인 재생과 끝낼 시각이 정해진 재생은 작아도 컬링하지 않는다.
         const bool exempt =
-            record.subtitled || record.volume.IsRising(RecordNow(record, now)) ||
+            record.subtitled || record.volume.IsRising(at) || record.fader.IsRising(at) ||
+            record.fadeEndFrame != NoFadeFrame ||
             (playable.virtualizationMode == SoundVirtualizationMode::PlayWhenSilent &&
              virtual_.allowPlayWhenSilent);
         if (record.estimate <= SilentVolumeThreshold && !exempt) {
@@ -495,7 +498,8 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     // 공간 재생과 ramp 중 재생은 묶음마다 다시 게시한다(PublishParams).
     record.paramsDirty = record.spatialized || record.soundfield ||
                          record.volume.IsRamping(RecordNow(record, now)) ||
-                         record.pitch.IsRamping(RecordNow(record, now));
+                         record.pitch.IsRamping(RecordNow(record, now)) ||
+                         record.fader.IsRamping(RecordNow(record, now));
     voiceOwners_[record.voice.index] = slot + 1;
     // 앞에 미룬 Play가 있으면 순서를 지키려고 뒤에 붙인다.
     if (!deferred_.IsEmpty() || !TrySubmitPlay(slot)) {

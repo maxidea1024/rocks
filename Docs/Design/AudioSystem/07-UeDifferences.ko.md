@@ -100,7 +100,7 @@
 | pause 중 UI 소리의 재생 시간 | 게임이 멈추면 UI 소리의 `PlaybackTime`도 멈춤(`AudioDevice.cpp:4311–4329`), fader 동결은 컴포넌트 `bIsUISound`만 봄 | 실효 UI 값(옵션 OR 분류) 하나로 voice·시계를 함께 판정, UI는 모두 흐름(3.44.2절) | 한 판정이 두 갈래로 갈리지 않게 |
 | pause 중 정지·steal fade | steal fader·FadeOut은 멈춤(delta 0), Stop은 pause를 풀고 512 frame 꼬리(`AudioMixerSource.cpp:1182–1189`) | fade는 mix 시계로 진행해 무음으로 끝남, 꼬리 없음(3.44.3·3.44.5절) | pause 중 소리가 새지 않고 자원이 제때 풀린다 |
 | pause·해제 | fade 없이 source를 건너뜀(`AudioMixerSourceManager.cpp:2059–2071`) | `PauseFadeFrames` 64 frame fade(3.44.5절) | 클릭 방지 |
-| 컴포넌트 재생 상태·알림 | `GetPlayState`가 `Paused`를 돌려주고 `SetPaused`·Play·Stop이 `OnAudioPlayStateChanged`를 알림(`AudioComponent.cpp:417–428·1184·1254–1265`) | 상태 값·알림 없이 `IsPlaying`·`IsPaused` 조회(3.58.1절) | 조회로 같은 정보를 얻는다. 알림은 컴포넌트 이벤트를 들일 때 함께 정한다 |
+| 재생이 끝난 알림과 `autoDestroy` | 컴포넌트를 파괴한 뒤 `OnAudioPlayStateChanged`를 알림(`AudioComponent.cpp:1203–1242`) | 알린 뒤 파괴. 알림 안에서 다시 `Play`하면 파괴하지 않음(3.63.7절) | 파괴한 객체는 알림을 내지 못함 |
 | 재생별 pause 중 시계 | `ActiveSound::bIsPaused`여도 `PlaybackTime`은 device delta, fader는 game delta로 진행(`AudioDevice.cpp:4227–4231·4311–4329`), Stop은 pause를 풀고 512 frame 꼬리 | scene pause와 같이 record 시계 동결, Stop은 꼬리 없음(3.58.2절) | 풀린 뒤 fade·ramp가 멈춘 곳에서 이어지고, pause 중 소리가 새지 않는다 |
 | 엔진이 두는 submix | Main·BaseDefault·Reverb·EQ 필수 submix 에셋(`ERequiredSubmixes`) | Master 하나(AU7h부터 `ReverbReturn`), Master 값·BaseDefault는 `SetMasterBus`·`SetBaseDefaultBus`(3.45.2절) | EQ는 레거시, 나머지는 같은 역할 |
 | source당 send 수 | 제한 없음(`TArray`) | `MaxVoiceSends` 8(기본 send 포함), 넘으면 뒤쪽을 버리고 Warning·계수(3.45.7절) | AudioRT 고정 테이블 |

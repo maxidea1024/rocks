@@ -102,6 +102,9 @@ public:
     // 이 World 재생의 감쇠를 바꾼다(AudioEngineSubsystem::SetPlaybackAttenuation — 3.63.5절).
     Result<void> SetPlaybackAttenuation(PlaybackHandle handle,
                                         SoundAttenuationRef attenuation) noexcept;
+    // 이 World 재생의 페이드다(AudioEngineSubsystem의 같은 이름 함수 — 3.63.7절).
+    Result<void> AdjustPlaybackVolume(PlaybackHandle handle, const PlayFade& fade) noexcept;
+    Result<void> FadeOutPlayback(PlaybackHandle handle, const PlayFade& fade) noexcept;
     // 이 World 재생의 버스 send다(AudioEngineSubsystem::SetBusSend — 3.45.9절).
     Result<void> SetBusSend(PlaybackHandle handle, const MixBusRef& bus, float level) noexcept;
     // 이 World 재생의 신호 버스 send다(AudioEngineSubsystem::SetSignalBusSend — 3.54.4절).

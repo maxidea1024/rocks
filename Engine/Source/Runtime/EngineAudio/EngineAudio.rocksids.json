@@ -115,6 +115,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::playStateChanged",
+      "id": "949f5d35c66d4565bce2587106afdaf7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::playbackFinished",
+      "id": "13862da5f02a434f9398cc96fe1fcc4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AudioComponent::priority",
       "id": "39c4cfe959044e03824dac9c4ad397b1",
       "aliases": [],
@@ -159,6 +173,13 @@
       "kind": "field",
       "name": "rocks::AudioComponent::suppressSubtitles",
       "id": "6e71641a82594aabb32a77f05194aadc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::virtualizationChanged",
+      "id": "94d0756b8f314c599bb8af79a045e5b7",
       "aliases": [],
       "retired": false
     },
@@ -271,6 +292,13 @@
       "kind": "type",
       "name": "rocks::AudioComponent",
       "id": "8671626a5b5f4edf98ee6098533d6708",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AudioPlayState",
+      "id": "5ac17e3c1b84495d9c7f92787620ab64",
       "aliases": [],
       "retired": false
     },

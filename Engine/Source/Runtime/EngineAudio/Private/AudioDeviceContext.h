@@ -3,6 +3,7 @@
 #include "AudioGraphTransmitter.h"
 #include "AudioModulationSystem.h"
 #include "ControlBatch.h"
+#include "PlaybackFader.h"
 
 #include <Audio/AudioMixer.h>
 #include <Audio/AudioSignalPatchRing.h>
@@ -157,6 +158,8 @@ public:
 private:
     // 박자 재생 시작 frame이 없음을 뜻한다.
     static constexpr uint64 NoBeatStartFrame = NumericLimits<uint64>::Max();
+    // 페이드 끝 frame이 없음을 뜻한다(어느 시각보다도 뒤다).
+    static constexpr uint64 NoFadeFrame = NumericLimits<uint64>::Max();
 
     enum class RecordState : uint8 {
         Inactive,
@@ -347,6 +350,11 @@ private:
         ValueRamp volume;
         ValueRamp pitch;
         ValueRamp resume;
+        // 재생 페이드(3.63.7절)와 끝 시각이다. fadeInEndFrame에 FadedIn을 내고, fadeEndFrame에
+        // 재생을 끝낸다. 모두 record 시계고 없으면 NoFadeFrame이다.
+        engine_audio_detail::PlaybackFader fader;
+        uint64 fadeInEndFrame = NoFadeFrame;
+        uint64 fadeEndFrame = NoFadeFrame;
         uint32 scene = 0;
         uint32 sceneEpoch = 0;
         PlayPlacement placement = PlayPlacement::NonSpatial;
@@ -487,6 +495,8 @@ private:
         uint64 virtualInterval = 0;
         // 가상이 된 mix frame이다(들여다보기 — 3.61.3절).
         uint64 virtualStartFrame = 0;
+        // 게임에 마지막으로 알린 가상 여부다(NotifyVirtualization).
+        bool notifiedVirtual = false;
         // 끄기·solo 때문에 나가는 크기를 0으로 한다(배정과 상태는 그대로 — 3.61.3절).
         bool silenced = false;
         // 장면 일시정지(3.44.2·3.44.3절): 일시정지됐는지와 걸린 mix frame이다. 일시정지 동안 record
@@ -820,10 +830,21 @@ private:
     void ApplySnapshots(const ControlBatch& batch) noexcept;
     // 장면 일시정지(AudioPause.cpp — 3.44절): scene 전환을 재생·분리 voice에 반영한다.
     void UpdatePause(ControlBatch& batch, uint64 now) noexcept;
-    // 재생별 일시정지 명령(3.58.2절)이다.
     // 재생이 쓰는 감쇠다(없으면 nullptr — spatialized 재생은 언제나 있다).
     static const SoundAttenuation* AttenuationOf(const Record& record) noexcept;
     void ApplySetPlaybackAttenuation(ControlCommand& command, uint64 now) noexcept;
+    // 재생 페이드(AudioPlaybackFade.cpp — 3.63.7절).
+    // 수락한 재생의 시작 페이드를 건다.
+    void BeginFadeIn(Record& record, const ControlCommand& command, uint64 now) noexcept;
+    // 박자 재생이 frame에 시작한다: 시작 페이드와 fadeInFrames를 그때부터 잰다.
+    static void RestartFadesAt(Record& record, uint64 frame) noexcept;
+    void ApplyFadePlayback(const ControlCommand& command, ControlBatch& batch, uint64 now) noexcept;
+    // 시작 페이드가 끝난 것을 알리고, 끝내기로 한 페이드가 다 된 재생을 끝낸다.
+    void UpdateFades(ControlBatch& batch, uint64 now) noexcept;
+    // 앞 묶음과 견주어 가상이 됐거나 돌아온 재생을 알린다(한 묶음 안에서 되돌아왔으면 알리지
+    // 않는다).
+    void NotifyVirtualization(ControlBatch& batch, uint64 now) noexcept;
+    // 재생별 일시정지 명령(3.58.2절)이다.
     void ApplySetPlaybackPaused(const ControlCommand& command, ControlBatch& batch,
                                 uint64 now) noexcept;
     // 원인 둘을 바꾸고 실효값이 바뀌면 PauseRecord·ResumeRecord를 부른다.

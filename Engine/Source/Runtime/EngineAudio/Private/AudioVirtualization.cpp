@@ -11,11 +11,11 @@ namespace rocks {
 
 bool AudioDeviceContext::IsVirtualizable(const Record& record) const noexcept {
     // UE FAudioVirtualLoop::Virtualize(AudioVirtualLoop.cpp:101–129): 모드가 Disabled가 아니고,
-    // 켜져 있고, looping이고, 정지 중이 아니다.
+    // 켜져 있고, looping이고, 정지 중이 아니다. 끝낼 시각이 정해진 재생도 그대로 둔다(3.63.7절).
     const SoundPlayable& playable = *record.sound.Get();
     return virtual_.enabled && playable.looping &&
            playable.virtualizationMode != SoundVirtualizationMode::Disabled &&
-           !record.stopRequested;
+           !record.stopRequested && record.fadeEndFrame == NoFadeFrame;
 }
 
 uint64 AudioDeviceContext::VirtualCheckDelay(const Record& record) const noexcept {
