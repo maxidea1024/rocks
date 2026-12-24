@@ -538,8 +538,10 @@ public abstract class TestsModule : ModuleRules
         // The simulation tests run the hand assembled system of the shared Plume test environment (PlumeTestFixtures PlumeHandSystem.h —
         // Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md section 8.22.11).
         ["Plume"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
-        // The EnginePlume runtime data and World subsystem tests convert and run the hand assembled system (PlumeTestFixtures — section 8.22.11).
-        ["EnginePlume"] = ["PlumeTestFixtures"],
+        // The EnginePlume runtime data and World subsystem tests convert and run the hand assembled system (PlumeTestFixtures — section 8.22.11);
+        // the PU7a renderer tests make mesh renderers and static meshes with the asset test rig (AssetTestFixtures, ContentHashing —
+        // Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md section 10.14.9).
+        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ContentHashing"],
         // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6).
         ["PlumeSchema"] = ["ObjectSerialization"],
         // The Plume compiler tests build the system compile request from a system asset made with the asset test rig
