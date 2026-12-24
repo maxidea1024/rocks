@@ -375,6 +375,29 @@ TEST(EngineAudioReverbZoneAsset_BusSends) {
     CHECK(SamePeak(scene.Peak(), outside * SendFactor));
 }
 
+// 나고 있는 소리도 고친 안팎 설정을 바로 받는다. 소리도 리스너도 움직이지 않는다.
+TEST(EngineAudioReverbZoneAsset_InteriorEditReachesPlayingSound) {
+    // 기본 0.5초 전환이 끝나고도 남는 frame 수다.
+    constexpr uint32 InteriorFrames = 80;
+    AssetEnv env;
+    ZoneScene scene(env);
+    REQUIRE(scene.Prepare());
+    const ObjectHandle zone =
+        scene.SpawnZone([](ReverbZoneComponent& value) noexcept { value.applyReverb = false; });
+    REQUIRE(!zone.IsNull());
+    REQUIRE(scene.PlayAmbient(MixBusRef{}));
+    REQUIRE(scene.Listen(false));
+    const float plain = scene.Level(InteriorFrames);
+    REQUIRE(plain > 0.0f);
+    REQUIRE(scene.Zone(zone, [](ReverbZoneComponent& value) noexcept {
+        ZoneInteriorSettings interior;
+        interior.interiorVolume = 0.5f;
+        value.SetInterior(interior);
+        return true;
+    }));
+    CHECK(SamePeak(scene.Level(), plain * 0.5f));
+}
+
 // 효과 교체와 send만 있는 영역도 첫 로드를 기다린다. 로드하는 중에 파괴하면 요청을 놓는다.
 TEST(EngineAudioReverbZoneAsset_FirstLoadWaitsForLists) {
     AssetEnv env;
@@ -390,9 +413,11 @@ TEST(EngineAudioReverbZoneAsset_FirstLoadWaitsForLists) {
     REQUIRE(!dropped.IsNull());
     CHECK(scene.Zone(dropped,
                      [](ReverbZoneComponent& value) noexcept { return value.Destroy().IsOk(); }));
+    // 파괴는 다음 프레임에 끝난다.
+    REQUIRE(scene.audio.Frames(1));
+    CHECK(scene.Loader().Stats().pending == 0);
     REQUIRE(scene.rig.Settle());
     CHECK(scene.Loader().Stats().held == 0);
-    CHECK(scene.Loader().Stats().pending == 0);
 
     const ObjectHandle zone = scene.SpawnZone(fill);
     REQUIRE(!zone.IsNull());
@@ -550,7 +575,9 @@ TEST(EngineAudioReverbZoneAsset_EditAndUndo) {
     REQUIRE(edit("preset", hall));
     REQUIRE(scene.rig.Settle());
     REQUIRE(scene.Listen(true));
-    CHECK(scene.PresetKey() != room);
+    const uint64 edited = scene.PresetKey();
+    CHECK(edited != room && edited != 0);
+    CHECK(edited == scene.HeldKey(zone, ComponentReverbZoneAssetSlotFirst, HallAsset));
 
     const Guid fields[] = {field};
     DetachedValue* const boxes[] = {&before};
@@ -559,7 +586,9 @@ TEST(EngineAudioReverbZoneAsset_EditAndUndo) {
     REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(undo, 1)));
     REQUIRE(scene.rig.Settle());
     REQUIRE(scene.Listen(true));
-    CHECK(scene.PresetKey() == room);
+    // 다시 읽은 에셋은 새 객체라 키는 처음과 다르다.
+    const uint64 restored = scene.HeldKey(zone, ComponentReverbZoneAssetSlotFirst, RoomAsset);
+    CHECK(restored != 0 && scene.PresetKey() == restored);
 
     // send 목록도 같다: 원소의 값을 고치고, 되돌리면 옛 목록으로 돌아온다.
     REQUIRE(scene.Zone(zone, [&](ReverbZoneComponent& value) noexcept {
@@ -593,10 +622,11 @@ TEST(EngineAudioReverbZoneAsset_EditAndUndo) {
     FieldValue off(env.allocator);
     off.kind = ValueKind::Bool;
     off.boolean = false;
+    CHECK(!SamePeak(scene.audio.audio->ControlStats().reverbWet, 0.0f));
     REQUIRE(edit("zoneEnabled", off));
     REQUIRE(scene.Listen(true));
     CHECK(scene.ZoneId(zone) == 0);
-    CHECK(scene.PresetKey() == 0);
+    CHECK(SamePeak(scene.audio.audio->ControlStats().reverbWet, 0.0f));
 }
 #endif
 

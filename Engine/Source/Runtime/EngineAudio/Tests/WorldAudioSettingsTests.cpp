@@ -5,6 +5,7 @@
 #include <AudioAssets/ReverbPreset.generated.h>
 #include <AudioAssets/ReverbPreset.h>
 #include <Base/InitializerList.h>
+#include <EngineAssets/ComponentAssetSlots.h>
 #include <EngineAudio/ReverbZone.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
@@ -45,6 +46,7 @@ constexpr uint32 MixFrames = 40;
 struct SettingsScene : CookedAudioScene {
     using CookedAudioScene::CookedAudioScene;
 
+    // 기본 리버브는 리스너가 있는 scene의 것을 쓰므로 원점에 리스너를 둔다.
     bool Prepare() noexcept {
         return PrepareTypes() && AddAsset<ReverbPreset>(RoomAsset, [](ReverbPreset&) noexcept {}) &&
                AddAsset<ReverbPreset>(
@@ -56,7 +58,12 @@ struct SettingsScene : CookedAudioScene {
                                          mix.fadeInTime = 0.0f;
                                          mix.fadeOutTime = 0.0f;
                                      }) &&
-               StartWorld("WorldAudioSettings", LastAsset);
+               StartWorld("WorldAudioSettings", LastAsset) && PlaceListener();
+    }
+
+    bool PlaceListener() noexcept {
+        WorldAudio().SetListener(Vec3d(), Quatd::Identity());
+        return true;
     }
 
     // 유효 WorldSettings를 고친다.
@@ -172,9 +179,12 @@ TEST(EngineAudioWorldSettings_DefaultReverb) {
     CHECK(SamePeak(scene.Stats().reverbWet, 0.0f));
     REQUIRE(scene.Change(
         [](WorldSettings& settings) noexcept { settings.defaultReverb.apply = true; }));
+    REQUIRE(scene.audio.Frames(CookedSceneStartFrames));
+    CHECK(SamePeak(scene.Stats().reverbWet, 0.25f));
+    // 프리셋이 없으면 마지막 프리셋의 모양을 둔 채 크기만 0이 된다(3.56.6절).
     REQUIRE(scene.SetPreset(0));
     REQUIRE(scene.audio.Frames(CookedSceneStartFrames));
-    CHECK(scene.Stats().reverbPresetKey == 0);
+    CHECK(SamePeak(scene.Stats().reverbWet, 0.0f));
     CHECK(scene.Loader().Stats().held == 0);
 }
 
@@ -184,12 +194,12 @@ TEST(EngineAudioWorldSettings_BrokenReverb) {
     SettingsScene scene(env);
     REQUIRE(scene.Prepare());
     REQUIRE(scene.SetPreset(RoomAsset) && scene.Run());
-    REQUIRE(scene.Stats().reverbPresetKey != 0);
+    REQUIRE(SamePeak(scene.Stats().reverbWet, 0.5f));
     for (const uint64 broken : {BrokenPresetAsset, MixAsset, MissingAsset}) {
         REQUIRE(scene.SetPreset(broken) && scene.Run());
-        CHECK(scene.Stats().reverbPresetKey == 0);
+        CHECK(SamePeak(scene.Stats().reverbWet, 0.0f));
         REQUIRE(scene.SetPreset(RoomAsset) && scene.Run());
-        CHECK(scene.Stats().reverbPresetKey != 0);
+        CHECK(SamePeak(scene.Stats().reverbWet, 0.5f));
     }
 
     const float notANumber = platform::BitCast<float>(uint32{0x7fc00000u});
@@ -198,11 +208,11 @@ TEST(EngineAudioWorldSettings_BrokenReverb) {
             settings.defaultReverb.volume = broken;
         }));
         REQUIRE(scene.audio.Frames(CookedSceneStartFrames));
-        CHECK(scene.Stats().reverbPresetKey == 0);
+        CHECK(SamePeak(scene.Stats().reverbWet, 0.0f));
         REQUIRE(scene.Change(
             [](WorldSettings& settings) noexcept { settings.defaultReverb.volume = 0.5f; }));
         REQUIRE(scene.audio.Frames(CookedSceneStartFrames));
-        CHECK(scene.Stats().reverbPresetKey != 0);
+        CHECK(SamePeak(scene.Stats().reverbWet, 0.5f));
     }
 }
 
@@ -402,11 +412,17 @@ TEST(EngineAudioWorldSettings_MainLevelReplacesSettings) {
     }
 
     REQUIRE(scene.Run());
-    CHECK(scene.Stats().reverbPresetKey != room && scene.Stats().reverbPresetKey != 0);
+    const uint64 hall = scene.Stats().reverbPresetKey;
+    CHECK(hall != room && hall != 0);
     CHECK(scene.Loader().Stats().held == 1);
+    CHECK(hall ==
+          scene.HeldKey(scene.world->WorldSettingsActor(), WorldDefaultReverbAssetSlot, HallAsset));
     REQUIRE(scene.world->DestroyLevel(level));
     REQUIRE(scene.Run());
-    CHECK(scene.Stats().reverbPresetKey == room);
+    // 앞 레벨의 RoomAsset으로 돌아온다. 다시 읽은 에셋은 새 객체라 키는 처음과 다르다.
+    const uint64 restored =
+        scene.HeldKey(scene.world->WorldSettingsActor(), WorldDefaultReverbAssetSlot, RoomAsset);
+    CHECK(restored != 0 && scene.Stats().reverbPresetKey == restored);
     CHECK(scene.Loader().Stats().held == 1);
 }
 

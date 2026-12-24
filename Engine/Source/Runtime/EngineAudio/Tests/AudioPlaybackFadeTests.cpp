@@ -24,6 +24,8 @@ constexpr uint32 SettleFrames = 4;
 // 1초 페이드에서 렌더와 출력이 어긋나는 몇 프레임만큼의 오차다.
 constexpr float RampTolerance = 0.06f;
 constexpr float LevelTolerance = 5.0e-3f;
+// 출력이 렌더 시각보다 늦을 수 있는 시간이다.
+constexpr float OutputLag = FrameSeconds * 6.0f;
 
 struct Rig {
     explicit Rig(const AudioEngineHostOptions& options = DeterministicOptions(true)) noexcept
@@ -163,7 +165,10 @@ TEST(EngineAudio_PlaybackFadeInCurves) {
             const float level = rig.Level(frames);
             const float t = static_cast<float>(rig.fixture.audio->CompletedMixFrame()) /
                             static_cast<float>(TestRate);
-            return Near(level, CurveAt(curve, t), RampTolerance);
+            // 곡선이 가파른 곳에서도 맞도록 크기가 아니라 시각의 오차로 견준다(올라가는 곡선에만
+            // 맞는 식이다).
+            return level >= CurveAt(curve, math::Max(t - OutputLag, 0.0f)) - LevelTolerance &&
+                   level <= CurveAt(curve, t) + LevelTolerance;
         };
         CHECK(matches(1));
         // 4분의 1쯤에서는 네 곡선의 값이 서로 다르다.
@@ -199,11 +204,12 @@ TEST(EngineAudio_PlaybackFadeAdjust) {
     const PlaybackHandle handle = rig.Play(Move(options));
     const float before = rig.Level(46);
     REQUIRE(Near(before, 0.5f, RampTolerance));
+    CHECK(rig.log.Count(PlaybackEventKind::FadedIn) == 0);
     AudioEngineSubsystem& audio = *rig.fixture.audio;
     REQUIRE(audio.AdjustPlaybackVolume(handle, PlayFade{1.0f, 0.25f}));
-    // 튀지 않고 그 자리에서 내려간다. 시작 페이드는 끝난 것으로 알린다.
+    // 튀지 않고 그 자리에서 내려간다. 시작 페이드는 바로 끝난 것으로 알린다.
     CHECK(Near(rig.Level(1), before, RampTolerance));
-    CHECK(rig.log.Count(PlaybackEventKind::FadedIn) == 0);
+    CHECK(rig.log.Count(PlaybackEventKind::FadedIn) == 1);
     CHECK(Near(rig.Level(100), 0.25f, LevelTolerance));
     CHECK(rig.log.Count(PlaybackEventKind::FadedIn) == 1);
     REQUIRE(audio.SetParameter(handle, PlaybackParameter::Volume, 2.0f));

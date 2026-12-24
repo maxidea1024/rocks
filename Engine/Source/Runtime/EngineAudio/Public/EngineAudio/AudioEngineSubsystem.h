@@ -638,7 +638,7 @@ public:
     void ClearAllMixes() noexcept;
     Result<void> SetBaseMix(const MixSnapshotRef& mix) noexcept;
     // 엔진 기본 base 믹스다(UE DefaultBaseSoundMix — 3.43.5절): 지금 base로 걸고, World가 base를
-    // 바꿨다 끝나면(RestoreDefaultBaseMix) 이것으로 돌아간다.
+    // 바꿨다 끝나면(RestoreDefaultBaseMix) 이것으로 돌아간다. 기본이 없으면 base를 풀기만 한다.
     Result<void> SetDefaultBaseMix(const MixSnapshotRef& mix) noexcept;
     void RestoreDefaultBaseMix() noexcept;
 

@@ -1941,7 +1941,11 @@ Result<void> AudioEngineSubsystem::SetDefaultBaseMix(const MixSnapshotRef& mix) 
 }
 
 void AudioEngineSubsystem::RestoreDefaultBaseMix() noexcept {
-    (void)SetBaseMix(defaultBaseMix_);
+    // 기본이 없으면 빈 명령이 World가 건 base를 풀기만 한다(3.43.5절).
+    ControlCommand command;
+    command.type = ControlCommandType::SetBaseMix;
+    command.mix = defaultBaseMix_;
+    (void)PushMixCommand(command);
 }
 
 Result<void> AudioEngineSubsystem::SetMixCategoryOverride(const MixSnapshotRef& mix,

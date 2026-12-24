@@ -185,6 +185,16 @@ void AudioDeviceContext::ApplyBaseMix(const MixSnapshotRef& mix, uint64 now) noe
         }
     }
 
+    // 엔진 기본이 없는 World 종료다: 지금 base를 풀기만 한다(3.43.5절).
+    if (!mix) {
+        if (current != nullptr) {
+            current->base = false;
+            TryClearMix(*current, now);
+        }
+
+        return;
+    }
+
     if (current != nullptr && current->ref->key == mix->key) {
         current->ref = mix;
         return;

@@ -1234,6 +1234,8 @@ private:
         uint32 sceneEpoch = 0;
         VolumeShape shape;
         ReverbZoneRef value;
+        // 이번 묶음에 값이 바뀌었다. 안의 재생이 라우팅을 다시 낸 뒤 지운다.
+        bool valueChanged = false;
     };
 
     const ControlReverbZone* FindReverbZone(uint64 id) const noexcept;

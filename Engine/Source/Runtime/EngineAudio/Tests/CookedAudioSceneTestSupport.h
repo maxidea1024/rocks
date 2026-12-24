@@ -4,8 +4,10 @@
 #include "AudioEngineTestSupport.h"
 #include "CookedClipTestSupport.h"
 
+#include <AssetRuntime/AssetManager.h>
 #include <Audio/Panner.h>
 #include <AudioAssets/AudioAssetsTypes.h>
+#include <AudioAssets/AudioObjectKey.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClip.h>
 #include <Core/Math/MathUtility.h>
@@ -115,6 +117,14 @@ struct CookedAudioScene {
         SoftObjectRef<T> asset(env.allocator);
         (void)asset.TryAssign(asset_test::FixedId(id), StringView());
         return asset;
+    }
+
+    // component의 slot이 id 에셋을 잡고 있으면 그 객체의 키다(아니면 0).
+    uint64 HeldKey(ObjectHandle component, uint32 slot, uint64 id) noexcept {
+        const AssetLease* lease = Loader().FindLease(component, slot);
+        return lease != nullptr && lease->Asset() == asset_test::FixedId(id)
+                   ? AudioObjectKey(lease->Object())
+                   : 0;
     }
 
     // component에 function을 부른 결과다(없으면 거짓).

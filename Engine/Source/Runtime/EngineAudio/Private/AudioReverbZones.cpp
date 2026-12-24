@@ -425,7 +425,8 @@ void AudioDeviceContext::ApplyReverbZoneUpdates(const ControlBatch& batch) noexc
         }
     }
 
-    // 추가·형상·빼기는 재생 영역을 다시 질의하게 한다(값만 바뀐 갱신은 아니다 — UE와 같음).
+    // 모든 갱신이 재생 영역을 다시 질의하게 한다. 값만 바뀌어도 안의 재생이 새 안팎 설정과 send를
+    // 바로 받는다(UE는 소리가 움직일 때까지 옛 값 — 3.48.5절).
     if (batch.zonesReset) {
         reverbZones_.Clear();
         zonesMoved_ = true;
@@ -441,7 +442,7 @@ void AudioDeviceContext::ApplyReverbZoneUpdates(const ControlBatch& batch) noexc
             }
         }
 
-        zonesMoved_ = zonesMoved_ || update.kind != ReverbZoneUpdateKind::Value;
+        zonesMoved_ = true;
         if (update.kind == ReverbZoneUpdateKind::Remove) {
             if (found != nullptr) {
                 (void)reverbZones_.TryRemoveAt(at);
@@ -465,6 +466,7 @@ void AudioDeviceContext::ApplyReverbZoneUpdates(const ControlBatch& batch) noexc
         found->shape = update.shape;
         if (update.value) {
             found->value = update.value;
+            found->valueChanged = true;
         }
     }
 
@@ -622,8 +624,9 @@ void AudioDeviceContext::UpdateInterior(uint64 now) noexcept {
             const ControlReverbZone* zone = FindReverbZone(record.interiorZone);
             record.interiorSettings =
                 zone != nullptr ? zone->value->interior : DefaultInteriorOf(record.scene);
-            // 첫 질의와 재생 영역이 바뀐 때는 영역 send 목록이 바뀌므로 라우팅을 다시 낸다.
-            if (first || previousZone != record.interiorZone) {
+            // 첫 질의, 재생 영역이나 그 값의 변경은 영역 send 목록을 바꾸므로 라우팅을 다시 낸다.
+            if (first || previousZone != record.interiorZone ||
+                (zone != nullptr && zone->valueChanged)) {
                 record.routeDirty = record.routeDirty || record.state == RecordState::Submitted;
             }
         }
@@ -668,6 +671,10 @@ void AudioDeviceContext::UpdateInterior(uint64 now) noexcept {
         if (record.interiorVolume != lastVolume || record.interiorLowPass != lastLowPass) {
             record.paramsDirty = true;
         }
+    }
+
+    for (ControlReverbZone& zone : reverbZones_) {
+        zone.valueChanged = false;
     }
 
     zonesMoved_ = false;
