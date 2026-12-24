@@ -180,8 +180,9 @@ public:
 
     // --- 실행 중 만든 메시(SceneMesh — Docs/Design/UiToolkit 53.11.7절 UH6e2) ---
     // mesh 사용자를 하나 더하고 렌더 메시 id를 준다. 첫 사용자면 버퍼를 올린다. 다음 BuildFrame이
-    // 추가를 싣는다(기다리는 자원이 없다). 사용자가 0이 되면 제거를 싣고, 받아들여진 뒤 lane 마커가
-    // 도달하면 버퍼를 놓는다. 오류: null InvalidArgument, id 한도 CapacityExceeded, lane·할당 실패.
+    // 추가를 싣는다(기다리는 자원이 없다). 다음 BuildFrame까지 사용자가 0이면 제거를 싣고,
+    // 받아들여진 뒤 lane 마커가 도달하면 버퍼를 놓는다. 그 전에 다시 잡으면 id와 버퍼가 그대로다.
+    // 오류: null InvalidArgument, id 한도 CapacityExceeded, lane·할당 실패.
     Result<render::RenderMeshId> UseSceneMesh(const SharedPtr<SceneMesh>& mesh) noexcept;
     void UnuseSceneMesh(const SceneMesh& mesh) noexcept;
     // 메시 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다.
@@ -452,6 +453,8 @@ private:
     Result<render::RenderHandle> UploadSceneMesh(const SceneMesh& mesh) noexcept;
     // 버퍼를 회수한다. 실패는 Warning이다.
     void RetireSceneMeshBuffer(render::RenderHandle buffer) noexcept;
+    // 사용자가 없는 기록을 지우고 제거를 줄 세운다(월드의 Prepare 뒤, 추가를 세기 전).
+    void RetireUnusedSceneMeshes() noexcept;
     // 이번 packet에 실을 추가를 정하고 그 수를 준다.
     usize PrepareSceneMeshes() noexcept;
     void FillSceneMeshes(Span<render::RenderMeshAdd> adds) const noexcept;
@@ -463,6 +466,9 @@ private:
     // 부모가 준비된 인스턴스의 값을 맞추고, 이번 packet에 실을 추가·갱신을 정해 수를 더한다. 부모
     // 머티리얼의 이번 추가가 정해진 뒤 부른다.
     void PrepareMaterialInstances(usize& adds, usize& updates) noexcept;
+    // 사용자가 없는 기록을 지우고 제거를 줄 세운다(월드의 Prepare 뒤, 추가를 세기 전). 부모와
+    // 텍스처의 사용자도 이때 놓는다.
+    void RetireUnusedMaterialInstances() noexcept;
     // 정한 추가·갱신을 채운다(칸 수는 PrepareMaterialInstances가 센 수다). 오류: arena 할당 실패.
     Result<void> FillMaterialInstances(FrameArena& arena, Span<render::RenderMaterialAdd> adds,
                                        Span<render::RenderMaterialUpdate> updates) const noexcept;

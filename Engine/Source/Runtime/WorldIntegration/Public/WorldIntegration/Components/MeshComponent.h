@@ -124,15 +124,18 @@ public:
     // 이 컴포넌트가 그리는 실행 중 메시다(없으면 null). 파생이 재정의하고, 메시가 바뀌면 render
     // state를 다시 만들게 표시한다(MarkRenderStateDirtyIfPresent). 앞 메시와 새 메시는 한
     // packet에서 바뀐다. 머티리얼 슬롯은 section 번호다. 메시 에셋을 그리는 컴포넌트는 null이다.
+    // SkinnedMeshComponent 파생은 쓸 수 없다(늘 메시 에셋을 그린다).
+    //
+    // 파생은 Render 상태도 만든다: WantsSystemState(Render)가 참이고, CreateSystemState(Render)가
+    // CreateRenderPrimitive(메시가 있는가), DestroySystemState(Render)가 DestroyRenderPrimitive를
+    // 부른다. 변환은 이 클래스가 보낸다.
     virtual SharedPtr<SceneMesh> RuntimeMesh() const noexcept {
         return nullptr;
     }
 
-    // 메시 슬롯 수다(UE GetNumMaterials — 기반은 0, StaticMeshComponent는 로드 정보의 슬롯 수).
-    // override 수는 NumOverrideMaterials다.
-    virtual usize NumMaterials() const noexcept {
-        return 0;
-    }
+    // 메시 슬롯 수다(UE GetNumMaterials — 기반은 실행 중 메시의 section 수, 없으면 0.
+    // StaticMeshComponent는 로드 정보의 슬롯 수). override 수는 NumOverrideMaterials다.
+    virtual usize NumMaterials() const noexcept;
 
     // --- 편집 Wireframe 색(Renderer 42.5c절 RN6c) ---
 
@@ -227,7 +230,7 @@ protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
 
     // Render 상태의 공통 몫이다(Renderer 23.7절 RS0b4b, 38.5d절 RS12d2 — 정적·skinned 메시
-    // 컴포넌트가 CreateSystemState·DestroySystemState(Render)·OnTransformUpdated에서 부른다, UE
+    // 컴포넌트가 CreateSystemState·DestroySystemState(Render)에서 부른다, UE
     // CreateRenderState_Concurrent·SendRenderTransform_Concurrent). hasMesh면 보이거나 숨은 그림자
     // caster일 때 월드 렌더 장면에 프리미티브로 넣는다(UE ShouldComponentAddToScene — 가시성이
     // 바뀌면 Render 상태를 다시 만든다). 오류: 장면 할당 실패.
@@ -235,6 +238,8 @@ protected:
     void DestroyRenderPrimitive() noexcept;
     // 프리미티브가 있으면 변환 표지를 세운다.
     void MarkRenderPrimitiveTransformDirty() noexcept;
+    // 프리미티브의 변환을 다음 packet에 보낸다. 재정의하면 이것을 먼저 부른다.
+    void OnTransformUpdated() noexcept override;
     // 프리미티브가 있으면 그릴 LOD를 다시 보게 한다(RenderSceneSubsystem::MarkLodDirty).
     void MarkRenderPrimitiveLodDirty() noexcept;
 

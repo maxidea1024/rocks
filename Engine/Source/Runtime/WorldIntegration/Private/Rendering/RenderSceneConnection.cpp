@@ -88,6 +88,9 @@ RenderSceneConnection::~RenderSceneConnection() noexcept {
         UnuseMaterial(EngineDefaultSurfaceMaterialId);
     }
 
+    // 마지막 월드를 뗀 뒤 BuildFrame이 없었으면 사용자 없는 기록이 남아 있다.
+    RetireUnusedMaterialInstances();
+    RetireUnusedSceneMeshes();
     for (const Retiring& entry : releases_) {
         ReleaseResource(entry);
     }
@@ -969,6 +972,11 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             return prepared;
         }
     }
+
+    // 이번 프레임에도 쓰지 않는 기록을 지운다. render state를 다시 만든 컴포넌트는 위에서 다시
+    // 잡았으므로 버퍼를 다시 올리지 않고 그리던 텍스처도 잃지 않는다.
+    RetireUnusedMaterialInstances();
+    RetireUnusedSceneMeshes();
 
     // 전역 추가(준비된 것만 — 인스턴스는 준비된 메시·머티리얼만 쓴다)와 제거다.
     usize meshAdds = 0;

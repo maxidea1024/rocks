@@ -659,6 +659,14 @@ bool RenderSceneSubsystem::PrepareUses(const Primitive& primitive, PrimitiveUses
                     if (auto used = connection_->UseSceneMesh(mesh); used) {
                         uses.sceneMesh = mesh;
                         uses.meshId = used.Value();
+                    } else if (!uses.sceneMeshFailureReported) {
+                        uses.sceneMeshFailureReported = true;
+                        Log::Warning(LogRenderScene,
+                                     "The runtime mesh of component #{Slot} ({Bytes} bytes) could "
+                                     "not be uploaded ({Error}); it is retried every frame",
+                                     primitive.component.slot,
+                                     static_cast<uint64>(mesh->BufferBytes().Size()),
+                                     ErrorCodeName(used.Error()));
                     }
                 }
 
@@ -700,10 +708,10 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported) {
             primitive.waitReported = true;
             Log::Info(LogRenderScene,
-                      "A mesh primitive has waited {Frames} frames for its mesh or "
-                      "materials (mesh {Asset} LOD {Lod})",
-                      static_cast<uint64>(primitive.waitFrames), primitive.mesh.asset,
-                      primitive.mesh.lod);
+                      "The mesh primitive of component #{Slot} has waited {Frames} frames for its "
+                      "mesh or materials (mesh {Asset} LOD {Lod}; a runtime mesh has no asset)",
+                      primitive.component.slot, static_cast<uint64>(primitive.waitFrames),
+                      primitive.mesh.asset, primitive.mesh.lod);
         }
 
         return;

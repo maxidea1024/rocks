@@ -69,7 +69,7 @@ struct Quad {
             vertices[index].position =
                 Vec3(0.0f, corners[index].x * width, corners[index].y * height);
             vertices[index].normal = Vec3(1.0f, 0.0f, 0.0f);
-            vertices[index].tangent = Vec3(0.0f, 2.0f, 0.0f);
+            vertices[index].tangent = Vec3(0.0f, 3.0f, 4.0f);
             vertices[index].uv = corners[index];
         }
 
@@ -121,6 +121,14 @@ TEST(WorldIntegration_SceneMeshRejectsInvalidInput) {
     quad.vertices[1].position.x = 0.0f;
     quad.vertices[1].normal = Vec3(0.0f, 0.0f, 0.0f);
     CHECK(CreateError(quad.desc) == ErrorCode::InvalidArgument);
+    quad.vertices[1].normal = Vec3(1.0f, 0.0f, 0.0f);
+    quad.vertices[1].tangent = Vec3(0.0f, 0.0f, 0.0f);
+    CHECK(CreateError(quad.desc) == ErrorCode::InvalidArgument);
+    quad.vertices[1].tangent = Vec3(0.0f, 1.0f, 0.0f);
+    quad.vertices[1].uv.y = platform::BitCast<float>(0x7FC00000u);
+    CHECK(CreateError(quad.desc) == ErrorCode::InvalidArgument);
+    quad.vertices[1].uv.y = 1.0f;
+    CHECK(CreateError(quad.desc) == ErrorCode::None);
 }
 
 // 렌더 기술의 stream이 올린 byte를 가리키고, 방향은 정규화해 담는다. bounds는 정점의 상자와 구다.
@@ -129,6 +137,7 @@ TEST(WorldIntegration_SceneMeshRenderDesc) {
     const SceneMeshSection sections[] = {{0, 1}, {3, 1}};
     quad.desc.sections = Span<const SceneMeshSection>(sections, 2);
     quad.vertices[2].color = Color(1, 2, 3, 4);
+    quad.vertices[1].bitangentSign = -1.0f;
     auto made = SceneMesh::TryCreate(quad.desc);
     REQUIRE(made);
     const SceneMesh& mesh = *made.Value();
@@ -148,10 +157,14 @@ TEST(WorldIntegration_SceneMeshRenderDesc) {
     CHECK(position[1] == 30.0f && position[2] == 40.0f);
     int16 tangent[4] = {};
     read(desc.streams[1], 0, tangent, sizeof(tangent));
-    CHECK(tangent[0] == 0 && tangent[1] == 32767);
+    // (0, 3, 4)를 정규화한 (0, 0.6, 0.8)이다.
+    CHECK(tangent[0] == 0 && tangent[1] == 19660 && tangent[2] == 26214);
     int16 normal[4] = {};
     read(desc.streams[2], 3, normal, sizeof(normal));
     CHECK(normal[0] == 32767 && normal[3] == 32767);
+    // bitangent 부호는 법선의 w에 담는다.
+    read(desc.streams[2], 1, normal, sizeof(normal));
+    CHECK(normal[0] == 32767 && normal[3] == -32767);
     float uv[2] = {};
     read(desc.streams[3], 1, uv, sizeof(uv));
     CHECK(uv[0] == 0.0f && uv[1] == 1.0f);
@@ -166,6 +179,17 @@ TEST(WorldIntegration_SceneMeshRenderDesc) {
     CHECK(desc.bounds.center == Vec3d(0.0, 15.0, 20.0));
     CHECK(desc.bounds.extent == Vec3d(0.0, 15.0, 20.0));
     CHECK(math::Abs(desc.bounds.sphereRadius - 25.0) < 1e-9);
+}
+
+// 장치가 지금까지 받은 op 호출 수다.
+usize CountCalls(const render::testing::RecordingDevice& device,
+                 render::testing::RecordingDevice::Op op) noexcept {
+    usize count = 0;
+    for (const render::testing::RecordingDevice::Call& call : device.Calls()) {
+        count += call.op == op ? 1u : 0u;
+    }
+
+    return count;
 }
 
 struct RuntimeMeshScene {
@@ -204,12 +228,36 @@ struct RuntimeMeshScene {
         return Prime(rig);
     }
 
-    bool SetMesh(SharedPtr<SceneMesh> mesh) noexcept {
-        return rig.world
-            ->With<RuntimeMeshComponent>(
-                component,
+    // world의 새 액터에 컴포넌트를 더한다(실패하면 null handle).
+    static ObjectHandle Spawn(World& world) noexcept {
+        auto spawned = world.SpawnActor<SceneActor>();
+        if (!spawned) {
+            return {};
+        }
+
+        auto added = world.AddComponent<RuntimeMeshComponent>(spawned.Value());
+        return added ? added.Value() : ObjectHandle{};
+    }
+
+    static bool SetMesh(World& world, ObjectHandle target, SharedPtr<SceneMesh> mesh) noexcept {
+        return world
+            .With<RuntimeMeshComponent>(
+                target,
                 [&mesh](RuntimeMeshComponent& value) noexcept { value.SetMesh(Move(mesh)); })
             .IsOk();
+    }
+
+    bool SetMesh(SharedPtr<SceneMesh> mesh) noexcept {
+        return SetMesh(*rig.world, component, Move(mesh));
+    }
+
+    // 지금까지 만든 버퍼와 놓은 버퍼 수다.
+    usize CreatedBuffers() const noexcept {
+        return CountCalls(rig.device, render::testing::RecordingDevice::Op::CreateBuffer);
+    }
+
+    usize RetiredBuffers() const noexcept {
+        return CountCalls(rig.device, render::testing::RecordingDevice::Op::RetireBuffer);
     }
 
     const render::SceneChangeList* Build() noexcept {
@@ -264,8 +312,10 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshReplacedInOnePacket) {
           scene.rig.connection->PendingReleases() == 1);
     CHECK(first.UseCount() == 2);
     REQUIRE(scene.rig.Settle());
+    CHECK(scene.RetiredBuffers() == 0);
     scene.rig.connection->Update();
     CHECK(scene.rig.connection->PendingReleases() == 0 && first.UseCount() == 1);
+    CHECK(scene.RetiredBuffers() == 1);
 
     // 그리는 메시를 없애면 인스턴스와 메시가 빠진다.
     REQUIRE(scene.SetMesh(nullptr));
@@ -275,6 +325,160 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshReplacedInOnePacket) {
           changes->meshRemoves.Size() == 1);
     REQUIRE(Accept(scene.rig));
     CHECK(scene.rig.connection->LiveSceneMeshes() == 0 && second.UseCount() == 1);
+    CHECK(scene.CreatedBuffers() == 2 && scene.RetiredBuffers() == 2);
+}
+
+// 컴포넌트를 옮기면 다시 만들지 않고 변환만 보낸다.
+TEST(WorldIntegration_RenderSceneRuntimeMeshMoves) {
+    RuntimeMeshScene scene;
+    REQUIRE(scene.Begin() && scene.SetMesh(MakeQuad(10.0f, 10.0f)));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->adds.Size() == 1);
+    const render::RenderInstanceId instance = changes->adds[0].id;
+    scene.rig.connection->Commit(true);
+
+    REQUIRE(IsTrue(scene.rig.world->With<RuntimeMeshComponent>(
+        scene.component, [](RuntimeMeshComponent& value) noexcept {
+            return value.SetRelativeLocation(Vec3d(20.0, 0.0, 0.0)).IsOk();
+        })));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->adds.IsEmpty() && changes->removes.IsEmpty());
+    REQUIRE(changes->transforms.Size() == 1);
+    CHECK(changes->transforms[0].id == instance);
+    CHECK(changes->transforms[0].localToWorld.GetTranslation().x == 20.0);
+    scene.rig.connection->Commit(true);
+}
+
+// 같은 메시로 render state를 다시 만들면 인스턴스만 바뀌고 메시와 버퍼는 그대로다.
+TEST(WorldIntegration_RenderSceneRuntimeMeshKeptAcrossRecreate) {
+    RuntimeMeshScene scene;
+    SharedPtr<SceneMesh> mesh = MakeQuad(10.0f, 10.0f);
+    REQUIRE(mesh && scene.Begin() && scene.SetMesh(mesh));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->meshAdds.Size() == 1);
+    const render::RenderMeshId id = changes->meshAdds[0].id;
+    REQUIRE(Accept(scene.rig));
+
+    REQUIRE(scene.SetMesh(mesh));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->meshAdds.IsEmpty() && changes->meshRemoves.IsEmpty());
+    REQUIRE(changes->adds.Size() == 1 && changes->removes.Size() == 1);
+    CHECK(changes->adds[0].desc.mesh == id);
+    REQUIRE(Accept(scene.rig));
+    CHECK(scene.CreatedBuffers() == 1 && scene.RetiredBuffers() == 0);
+
+    // 제거가 이미 실렸으면(받아들여지기를 기다리는 중) 새 id와 버퍼로 다시 더한다.
+    REQUIRE(scene.SetMesh(nullptr));
+    REQUIRE(scene.Build() != nullptr);
+    scene.rig.connection->Commit(true);
+    REQUIRE(scene.SetMesh(mesh));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->meshAdds.Size() == 1);
+    CHECK(!(changes->meshAdds[0].id == id) && changes->meshRemoves.IsEmpty());
+    REQUIRE(Accept(scene.rig));
+    CHECK(scene.CreatedBuffers() == 2 && scene.RetiredBuffers() == 1);
+}
+
+// 렌더러가 받아들인 적이 없는 메시는 제거를 보내지 않고 바로 놓는다.
+TEST(WorldIntegration_RenderSceneRuntimeMeshDroppedBeforeSent) {
+    RuntimeMeshScene scene;
+    SharedPtr<SceneMesh> mesh = MakeQuad(10.0f, 10.0f);
+    REQUIRE(mesh && scene.Begin() && scene.SetMesh(mesh));
+    REQUIRE(scene.Build() != nullptr);
+    scene.rig.connection->Commit(false);
+    REQUIRE(scene.SetMesh(nullptr));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->meshAdds.IsEmpty() && changes->meshRemoves.IsEmpty() &&
+          changes->adds.IsEmpty() && changes->removes.IsEmpty());
+    scene.rig.connection->Commit(true);
+    CHECK(scene.rig.connection->LiveSceneMeshes() == 0 &&
+          scene.rig.connection->PendingReleases() == 0);
+    CHECK(mesh.UseCount() == 1 && scene.RetiredBuffers() == 1);
+}
+
+// 두 컴포넌트와 두 월드가 한 메시를 나누면 렌더 메시는 하나다. 월드를 모두 떼면 제거하고, 그 전에
+// 다시 붙이면 그대로 쓴다.
+TEST(WorldIntegration_RenderSceneRuntimeMeshShared) {
+    RuntimeMeshScene scene;
+    SharedPtr<SceneMesh> mesh = MakeQuad(10.0f, 10.0f);
+    REQUIRE(mesh && scene.Begin() && scene.rig.AttachSecondWorld());
+    const ObjectHandle other = RuntimeMeshScene::Spawn(*scene.rig.world);
+    const ObjectHandle second = RuntimeMeshScene::Spawn(*scene.rig.secondWorld);
+    REQUIRE(!other.IsNull() && !second.IsNull());
+    REQUIRE(scene.SetMesh(mesh) && RuntimeMeshScene::SetMesh(*scene.rig.world, other, mesh) &&
+            RuntimeMeshScene::SetMesh(*scene.rig.secondWorld, second, mesh));
+    // 두 월드의 packet에서 추가·제거한 메시 수와 인스턴스 추가 수를 센다.
+    usize meshAdds = 0;
+    usize meshRemoves = 0;
+    usize adds = 0;
+    const auto build = [&]() noexcept {
+        meshAdds = 0;
+        meshRemoves = 0;
+        adds = 0;
+        if (!scene.rig.Frame(scene.frame)) {
+            return false;
+        }
+
+        for (const render::RendererFramePacket& packet : scene.frame.packets) {
+            meshAdds += packet.changes.meshAdds.Size();
+            meshRemoves += packet.changes.meshRemoves.Size();
+            adds += packet.changes.adds.Size();
+        }
+
+        return true;
+    };
+    REQUIRE(build());
+    CHECK(meshAdds == 1 && adds == 3 && scene.CreatedBuffers() == 1);
+    REQUIRE(Accept(scene.rig));
+
+    // 한 컴포넌트와 한 월드가 놓아도 남은 사용자가 있다.
+    REQUIRE(RuntimeMeshScene::SetMesh(*scene.rig.world, other, nullptr));
+    REQUIRE(scene.rig.secondScene->AttachConnection(nullptr));
+    REQUIRE(build());
+    CHECK(meshAdds == 0 && meshRemoves == 0);
+    REQUIRE(Accept(scene.rig));
+
+    // 마지막 월드를 떼었다가 다음 프레임 전에 다시 붙인다.
+    REQUIRE(scene.rig.scene->AttachConnection(nullptr));
+    REQUIRE(scene.rig.scene->AttachConnection(scene.rig.connection.Get()));
+    REQUIRE(build());
+    CHECK(meshAdds == 0 && meshRemoves == 0 && adds == 1);
+    REQUIRE(Accept(scene.rig));
+
+    // 떼고 두면 월드가 없어도 제거를 보낸다.
+    REQUIRE(scene.rig.scene->AttachConnection(nullptr));
+    REQUIRE(build());
+    CHECK(meshRemoves == 1 && scene.rig.connection->LiveSceneMeshes() == 0);
+    REQUIRE(Accept(scene.rig));
+    CHECK(scene.CreatedBuffers() == 1 && scene.RetiredBuffers() == 1);
+}
+
+// 월드를 뗀 뒤 프레임을 만들지 않고 연결을 없애도 버퍼와 머티리얼을 놓는다.
+TEST(WorldIntegration_RenderSceneRuntimeMeshReleasedWithConnection) {
+    RuntimeMeshScene scene;
+    REQUIRE(scene.Begin());
+    scene.rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    SharedPtr<SceneMesh> mesh = MakeQuad(10.0f, 10.0f);
+    auto instance = SceneMaterialInstance::TryCreate(MaterialAsset);
+    REQUIRE(mesh && instance && scene.SetMesh(mesh));
+    REQUIRE(IsTrue(scene.rig.world->With<RuntimeMeshComponent>(
+        scene.component, [&instance](RuntimeMeshComponent& value) noexcept {
+            return value.SetMaterialInstance(0, instance.Value()).IsOk();
+        })));
+    REQUIRE(scene.Build() != nullptr);
+    REQUIRE(Accept(scene.rig));
+    CHECK(scene.rig.resources.Ensure(MaterialAsset).users == 1);
+    REQUIRE(scene.rig.scene->AttachConnection(nullptr));
+    scene.rig.connection.Reset();
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.RetiredBuffers() == 1);
+    CHECK(scene.rig.resources.Ensure(MaterialAsset).users == 0);
 }
 
 // section 번호가 머티리얼 슬롯이다. override와 동적 머티리얼이 그대로 듣는다.
@@ -300,7 +504,45 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshMaterials) {
     CHECK(materials[0].IsNull() && !materials[1].IsNull());
     // 부모와 인스턴스가 함께 추가된다.
     CHECK(changes->materialAdds.Size() == 2);
-    scene.rig.connection->Commit(true);
+    const render::RenderMaterialId instanceId = materials[1];
+    REQUIRE(Accept(scene.rig));
+
+    // 메시를 바꿔도 인스턴스는 그대로 쓴다.
+    SharedPtr<SceneMesh> next;
+    {
+        Quad wide(20.0f, 10.0f);
+        wide.desc.sections = Span<const SceneMeshSection>(sections, 2);
+        auto made = SceneMesh::TryCreate(wide.desc);
+        REQUIRE(made);
+        next = Move(made.Value());
+    }
+
+    REQUIRE(scene.SetMesh(next));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->adds.Size() == 1 && changes->meshAdds.Size() == 1);
+    CHECK(changes->materialAdds.IsEmpty() && changes->materialRemoves.IsEmpty());
+    REQUIRE(changes->adds[0].desc.sectionMaterials.Size() == 2);
+    CHECK(changes->adds[0].desc.sectionMaterials[1] == instanceId);
+    REQUIRE(Accept(scene.rig));
+
+    // 슬롯 수는 section 수다. override 머티리얼은 그 슬롯에만 듣고, 머티리얼이 없는 슬롯에서는
+    // 인스턴스를 만들 수 없다.
+    REQUIRE(scene.rig.world->With<RuntimeMeshComponent>(
+        scene.component, [&scene](RuntimeMeshComponent& value) noexcept {
+            CHECK(value.NumMaterials() == 2);
+            CHECK(value.CreateMaterialInstance(0).Error() == ErrorCode::NotFound);
+            SoftObjectRef<MaterialBase> plain(scene.rig.allocator);
+            plain.asset = MaterialAsset;
+            CHECK(value.SetMaterial(0, plain).IsOk());
+            CHECK(value.SetMaterialInstance(1, nullptr).IsOk());
+        }));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->adds.Size() == 1 && changes->adds[0].desc.sectionMaterials.Size() == 2);
+    CHECK(!changes->adds[0].desc.sectionMaterials[0].IsNull());
+    CHECK(!(changes->adds[0].desc.sectionMaterials[0] == instanceId));
+    REQUIRE(Accept(scene.rig));
 }
 
 } // namespace scene_mesh_tests_file

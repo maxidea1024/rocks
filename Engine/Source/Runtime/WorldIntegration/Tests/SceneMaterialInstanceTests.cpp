@@ -357,6 +357,31 @@ TEST(WorldIntegration_RenderSceneMaterialInstanceTextureLifetime) {
     CHECK(first.users == 0 && second.users == 0);
 }
 
+// 새 텍스처를 기다리는 동안 render state를 다시 만들어도 인스턴스는 그대로이고 앞 텍스처를 그린다.
+TEST(WorldIntegration_RenderSceneMaterialInstanceKeptAcrossRecreate) {
+    InstanceScene scene;
+    REQUIRE(scene.Begin(true));
+    FakeResources& resources = scene.rig.resources;
+    resources.Ensure(FirstTexture).textureState = TextureRenderState::Ready;
+    REQUIRE(scene.instance->SetTexture("Mask", FirstTexture));
+    REQUIRE(scene.Assign(scene.component, scene.instance));
+    REQUIRE(scene.Build() != nullptr);
+    REQUIRE(Accept(scene.rig));
+
+    REQUIRE(scene.instance->SetTexture("Mask", SecondTexture));
+    REQUIRE(scene.rig.world->With<StaticMeshComponent>(
+        scene.component, [](StaticMeshComponent& mesh) noexcept {
+            mesh.SetMobility(ComponentMobility::Stationary);
+        }));
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->adds.Size() == 1 && changes->removes.Size() == 1);
+    CHECK(changes->materialAdds.IsEmpty() && changes->materialRemoves.IsEmpty() &&
+          changes->materialUpdates.IsEmpty());
+    REQUIRE(Accept(scene.rig));
+    CHECK(resources.Ensure(FirstTexture).users == 1 && resources.Ensure(SecondTexture).users == 1);
+}
+
 // 렌더 텍스처를 읽는 중인 에셋으로 바꾸면 기다리지 않고 바로 부모 텍스처로 돌아간다(주인이 그
 // 프레임에 handle을 놓을 수 있다). 다시 쓰는 표에도 옛 칸 번호가 남지 않는다.
 TEST(WorldIntegration_RenderSceneMaterialInstanceDropsRenderTexture) {

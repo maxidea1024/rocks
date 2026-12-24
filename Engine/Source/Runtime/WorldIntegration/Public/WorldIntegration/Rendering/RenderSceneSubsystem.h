@@ -301,6 +301,8 @@ private:
         // 실행 중 만든 메시다(있으면 mesh 대신 이것의 사용자를 잡는다 —
         // MeshComponent::RuntimeMesh).
         SharedPtr<SceneMesh> sceneMesh;
+        // 실행 중 메시를 올리지 못한 까닭을 알렸다(매 프레임 다시 하므로 한 번만).
+        bool sceneMeshFailureReported = false;
         // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다).
         bool materialsUsed = false;
         Array<AssetId> materials;

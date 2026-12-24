@@ -713,11 +713,6 @@ void SkinnedMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
     DestroyRenderPrimitive();
 }
 
-void SkinnedMeshComponent::OnTransformUpdated() noexcept {
-    MeshComponent::OnTransformUpdated();
-    MarkRenderPrimitiveTransformDirty();
-}
-
 Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
     const int32 count = NumLods();
     if (count == 0 || !loaded_->HasRenderData()) {

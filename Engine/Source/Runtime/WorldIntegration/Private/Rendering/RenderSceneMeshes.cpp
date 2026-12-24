@@ -109,29 +109,37 @@ void RenderSceneConnection::UnuseSceneMesh(const SceneMesh& mesh) noexcept {
         Log::Fatal(LogRenderSceneMeshes, "A scene mesh was released between BuildFrame and Commit");
     }
 
-    SharedPtr<SceneMeshRecord>* found = sceneMeshes_.Find(&mesh);
-    if (found == nullptr || --(*found)->users != 0) {
-        return;
+    // 사용자가 0이 된 기록은 다음 BuildFrame이 지운다(RetireUnusedSceneMeshes).
+    if (SharedPtr<SceneMeshRecord>* found = sceneMeshes_.Find(&mesh)) {
+        --(*found)->users;
     }
+}
 
-    // 기록이 mesh를 쥔다 — 함수가 끝날 때까지 살린다.
-    const SharedPtr<SceneMeshRecord> record = Move(*found);
-    (void)sceneMeshes_.Erase(&mesh);
-    if (!record->added) {
-        // 렌더러에 보낸 적이 없다 — 바로 놓는다.
-        Free(meshSlots_, record->slot);
-        RetireSceneMeshBuffer(record->buffer);
-        return;
-    }
+void RenderSceneConnection::RetireUnusedSceneMeshes() noexcept {
+    (void)sceneMeshes_.EraseIf([this](const SceneMesh* const&,
+                                      const SharedPtr<SceneMeshRecord>& record) noexcept -> bool {
+        if (record->users != 0) {
+            return false;
+        }
 
-    Retiring entry;
-    entry.kind = RetiringKind::SceneMesh;
-    entry.slot = record->slot;
-    entry.removeNeeded = true;
-    entry.sceneMesh = record;
-    if (!releases_.TryPushBack(entry)) {
-        Log::Fatal(LogRenderSceneMeshes, "Render scene could not queue a scene mesh removal");
-    }
+        if (!record->added) {
+            // 렌더러에 보낸 적이 없다 — 바로 놓는다.
+            Free(meshSlots_, record->slot);
+            RetireSceneMeshBuffer(record->buffer);
+            return true;
+        }
+
+        Retiring entry;
+        entry.kind = RetiringKind::SceneMesh;
+        entry.slot = record->slot;
+        entry.removeNeeded = true;
+        entry.sceneMesh = record;
+        if (!releases_.TryPushBack(entry)) {
+            Log::Fatal(LogRenderSceneMeshes, "Render scene could not queue a scene mesh removal");
+        }
+
+        return true;
+    });
 }
 
 bool RenderSceneConnection::IsSceneMeshSendable(const SceneMesh& mesh) const noexcept {

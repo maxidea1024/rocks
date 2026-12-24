@@ -67,32 +67,40 @@ void RenderSceneConnection::UnuseMaterialInstance(const SceneMaterialInstance& i
                    "A material instance was released between BuildFrame and Commit");
     }
 
-    SharedPtr<SceneMaterialRecord>* found = materialInstances_.Find(&instance);
-    if (found == nullptr || --(*found)->users != 0) {
-        return;
+    // 사용자가 0이 된 기록은 다음 BuildFrame이 지운다(RetireUnusedMaterialInstances).
+    if (SharedPtr<SceneMaterialRecord>* found = materialInstances_.Find(&instance)) {
+        --(*found)->users;
     }
+}
 
-    // 기록이 instance를 쥔다 — 함수가 끝날 때까지 살린다.
-    const SharedPtr<SceneMaterialRecord> record = Move(*found);
-    (void)materialInstances_.Erase(&instance);
-    if (record->added) {
-        // 부모보다 먼저 넣는다: 제거 목록은 이 순서로 실린다.
-        Retiring entry;
-        entry.kind = RetiringKind::MaterialInstance;
-        entry.slot = record->Slot();
-        entry.removeNeeded = true;
-        entry.instance = record;
-        if (!releases_.TryPushBack(entry)) {
-            Log::Fatal(LogRenderSceneInstances,
-                       "Render scene could not queue a material instance removal");
-        }
-    } else {
-        // 렌더러에 보낸 적이 없다 — 바로 놓는다.
-        Free(materialSlots_, record->Slot());
-    }
+void RenderSceneConnection::RetireUnusedMaterialInstances() noexcept {
+    (void)materialInstances_.EraseIf(
+        [this](const SceneMaterialInstance* const&,
+               const SharedPtr<SceneMaterialRecord>& record) noexcept -> bool {
+            if (record->users != 0) {
+                return false;
+            }
 
-    record->ReleaseTextures(*this);
-    UnuseMaterial(record->Instance().Parent());
+            if (record->added) {
+                // 부모보다 먼저 넣는다: 제거 목록은 이 순서로 실린다.
+                Retiring entry;
+                entry.kind = RetiringKind::MaterialInstance;
+                entry.slot = record->Slot();
+                entry.removeNeeded = true;
+                entry.instance = record;
+                if (!releases_.TryPushBack(entry)) {
+                    Log::Fatal(LogRenderSceneInstances,
+                               "Render scene could not queue a material instance removal");
+                }
+            } else {
+                // 렌더러에 보낸 적이 없다 — 바로 놓는다.
+                Free(materialSlots_, record->Slot());
+            }
+
+            record->ReleaseTextures(*this);
+            UnuseMaterial(record->Instance().Parent());
+            return true;
+        });
 }
 
 bool RenderSceneConnection::IsMaterialInstanceSendable(
