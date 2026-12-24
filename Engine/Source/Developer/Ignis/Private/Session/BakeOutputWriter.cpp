@@ -3,13 +3,16 @@
 #include "../IgnisAllocator.h"
 
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/FileError.h>
+#include <Core/FileRead.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/BakedLightmapImages.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
+#include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Lightmap/BakedAllocationLayers.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
 #include <Platform/File.h>
@@ -259,6 +262,7 @@ Result<void> BakeOutputWriter::AddAtlas(const BakedLightmapImages& images) noexc
 
 Result<void> BakeOutputWriter::Finish(const BakeExtractResult& extracted,
                                       const ignis::BakeResultFile& result,
+                                      StringView bakedDirectory,
                                       Span<const BakedLightmapAtlas> atlases,
                                       Span<const BakedLightmapEntry> entries) noexcept {
     using namespace BakeOutputWriter_cpp;
@@ -273,6 +277,12 @@ Result<void> BakeOutputWriter::Finish(const BakeExtractResult& extracted,
         if (auto written = Write(ignis::BakeResultFileName, bytes.View()); !written) {
             return written;
         }
+
+        if (result.volume.HasValue()) {
+            if (auto copied = CopyVolume(result.volume.Value(), bakedDirectory); !copied) {
+                return copied;
+            }
+        }
     }
 
     StringBuilder text(allocator);
@@ -284,6 +294,11 @@ Result<void> BakeOutputWriter::Finish(const BakeExtractResult& extracted,
         writer.Hash("sceneRevision", result.sceneRevision);
         writer.Hash("checksum", result.checksum);
         writer.Text("denoiser", result.denoiser.View());
+        if (result.volume.HasValue()) {
+            writer.Text("volume", ignis::BakeVolumeFileName);
+            writer.Hash("volumeHash", result.volume.Value());
+        }
+
         WriteAtlases(writer, extracted, atlases);
         WriteAllocations(writer, extracted.scene, entries);
         WriteLights(writer, extracted.scene);
@@ -298,6 +313,31 @@ Result<void> BakeOutputWriter::Finish(const BakeExtractResult& extracted,
     const StringView view = text.View();
     return Write(LightmapsFileName,
                  Span<const uint8>(reinterpret_cast<const uint8*>(view.Data()), view.ByteCount()));
+}
+
+Result<void> BakeOutputWriter::CopyVolume(const ContentHash& hash,
+                                          StringView bakedDirectory) noexcept {
+    Allocator& allocator = detail::IgnisAllocator();
+    auto path = TryFormat(allocator, "{}/{}/{}", bakedDirectory, ignis::BakeAllocationFolderName,
+                          ignis::BakeVolumeFileName);
+    if (!path) {
+        return Result<void>::Failure(path.Error());
+    }
+
+    Array<uint8> bytes(allocator);
+    bool isFound = false;
+    if (auto read = ReadWholeFile(platform::PhysicalFileSystem(), path.Value().View(),
+                                  NumericLimits<int64>::Max(), bytes, isFound);
+        !read) {
+        return read;
+    }
+
+    auto tail = ignis::ReadBakeUnitFileHash(bytes.View());
+    if (!isFound || !tail || tail.Value() != hash) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Write(ignis::BakeVolumeFileName, bytes.View());
 }
 
 Result<void> BakeOutputWriter::Write(StringView name, Span<const uint8> bytes) noexcept {

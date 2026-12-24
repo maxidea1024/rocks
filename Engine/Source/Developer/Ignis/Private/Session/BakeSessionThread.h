@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Ignis/BakeWorkerRunResult.h>
 #include <Ignis/BakedLightmapBuilder.h>
+#include <Ignis/BakedVolumeParts.h>
 #include <IgnisCore/Backend/BakeDepthMapUnitData.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
@@ -48,6 +49,10 @@ public:
         return depthMaps_.View();
     }
 
+    const BakedVolumeParts& Volume() const noexcept {
+        return volume_;
+    }
+
     const ignis::BakeResultFile& ResultFile() const noexcept {
         return run_.file;
     }
@@ -57,7 +62,7 @@ public:
         return outcome_;
     }
 
-    // worker·깊이 맵·atlas 만들기의 진단이다. Phase가 Done이 된 뒤에 읽는다.
+    // worker·깊이 맵·볼륨·atlas 만들기의 진단이다. Phase가 Done이 된 뒤에 읽는다.
     Span<const ignis::BakeRunDiagnostic> Diagnostics() const noexcept {
         return run_.diagnostics.View();
     }
@@ -73,6 +78,7 @@ private:
     BakeSessionThreadDesc desc_;
     BakeWorkerRunResult run_;
     Array<ignis::BakeDepthMapUnitData> depthMaps_;
+    BakedVolumeParts volume_;
     BakedLightmapBuilder builder_;
     BakeThreadOutcome outcome_;
 

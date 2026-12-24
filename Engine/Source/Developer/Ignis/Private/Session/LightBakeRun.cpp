@@ -413,7 +413,7 @@ Result<void> LightBakeSession::Run::StartDisabled() noexcept {
             return opened;
         }
 
-        if (auto written = writer.Finish(extracted, thread.ResultFile(), {}, {}); !written) {
+        if (auto written = writer.Finish(extracted, thread.ResultFile(), {}, {}, {}); !written) {
             return written;
         }
 
@@ -556,6 +556,7 @@ Result<bool> LightBakeSession::Run::OpenPublisher() noexcept {
     desc.atlases = thread.Atlases();
     desc.entries = thread.Entries();
     desc.depthMaps = thread.DepthMaps();
+    desc.volume = &thread.Volume();
     if (auto begun = publisher.Begin(desc); !begun) {
         return Result<bool>::Failure(begun.Error());
     }
@@ -623,8 +624,8 @@ Result<void> LightBakeSession::Run::StartPublishing() noexcept {
         return Result<void>::Success();
     }
 
-    if (auto written =
-            writer.Finish(extracted, thread.ResultFile(), thread.Atlases(), thread.Entries());
+    if (auto written = writer.Finish(extracted, thread.ResultFile(), folder.OutDirectory(),
+                                     thread.Atlases(), thread.Entries());
         !written) {
         return written;
     }
@@ -761,8 +762,10 @@ Result<void> LightBakeSession::Run::CollectOutcome() noexcept {
         return appended;
     }
 
-    if (auto counted = bake_session::CollectLevelStatistics(
-            extracted, thread.ResultFile(), thread.Atlases(), thread.Entries(), outcome.statistics);
+    outcome.volume = thread.Volume().statistics;
+    if (auto counted = bake_session::CollectLevelStatistics(extracted, thread.ResultFile(),
+                                                            thread.Atlases(), thread.Entries(),
+                                                            thread.Volume(), outcome.statistics);
         !counted) {
         return counted;
     }

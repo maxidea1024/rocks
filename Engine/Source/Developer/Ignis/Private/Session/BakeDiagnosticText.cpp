@@ -404,6 +404,7 @@ Text VolumeMismatchText(uint64 detail) noexcept {
         return Loc("Ignis.Diagnostic.VolumeStalePart",
                    "The volume lightmap of the main level changed shape, so the one baked for this "
                    "level is not used. Build lighting for both levels together.");
+    case BakeVolumeMismatch::None:
     case BakeVolumeMismatch::Grid:
         break;
     }

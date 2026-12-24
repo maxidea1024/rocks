@@ -2,6 +2,7 @@
 // 검사, 최신인지 확인, 굽지 않는 레벨, 결과를 폴더에 쓰기, 진행 보고.
 #include "LightBakeSessionFixture.h"
 
+#include "../Private/Fingerprint/BakeFingerprints.h"
 #include "../Private/Session/ApplyLightingData.h"
 #include "../Private/Session/BakeSessionProgress.h"
 #include "../Private/Session/CheckPublishLevels.h"
@@ -209,7 +210,17 @@ TEST(LightBakeSession_BakesAndApplies) {
         CHECK((level.usedTexels > 0 && level.usedTexels <= level.atlasTexels));
         CHECK((level.coveredTexels > 0 && level.coveredTexels <= level.usedTexels));
         CHECK(level.invalidTexels < level.coveredTexels);
+        const auto* volumes =
+            OpenValue<LevelLightingData>(scene.service, outcome.levels[index].data);
+        REQUIRE(volumes != nullptr);
+        CHECK(volumes->volumes.Size() == (level.volumeBricks > 0 ? 1u : 0u));
+        CHECK((level.volumeBytes > 0) == (level.volumeBricks > 0));
     }
+
+    // 거친 벽돌은 모두 주 Level의 것이다.
+    CHECK(outcome.statistics[MainIndex].volumeBricks > 0);
+    CHECK(outcome.volume.bricks ==
+          outcome.statistics[MainIndex].volumeBricks + outcome.statistics[SubIndex].volumeBricks);
     CHECK((scene.project.files.Has(MainDataFile) && scene.project.files.Has(SubDataFile)));
     CHECK(scene.IntermediateCount() == 0);
     const auto* data = OpenValue<LevelLightingData>(scene.service, outcome.levels[MainIndex].data);
@@ -227,6 +238,16 @@ TEST(LightBakeSession_BakesAndApplies) {
     LightBakeRequest otherSeed = request;
     otherSeed.overrides.seed = 77;
     CHECK(StartsAgain(scene, second, otherSeed));
+
+    // 볼륨을 굽지 않던 판의 자료다.
+    auto* old = OpenValue<LevelLightingData>(scene.service, outcome.levels[MainIndex].data);
+    REQUIRE(old != nullptr);
+    CHECK(old->fingerprintVersion == bake_extract::BakeFingerprintVersion);
+    --old->fingerprintVersion;
+    CHECK(StartsAgain(scene, second, request));
+    old = OpenValue<LevelLightingData>(scene.service, outcome.levels[MainIndex].data);
+    REQUIRE(old != nullptr);
+    old->fingerprintVersion = bake_extract::BakeFingerprintVersion;
 
     // 라이트맵 없는 가림 물체의 항목을 쓰기 전에 구운 자료처럼 항목 하나가 빠졌다. 지문은 같다.
     auto* incomplete = OpenValue<LevelLightingData>(scene.service, outcome.levels[MainIndex].data);
@@ -580,7 +601,8 @@ TEST(LightBakeSession_ClearsDisabledLevels) {
     const auto* emptied = OpenValue<LevelLightingData>(scene.service, data);
     REQUIRE(emptied != nullptr);
     CHECK((emptied->instances.IsEmpty() && emptied->atlases.IsEmpty() &&
-           emptied->lights.IsEmpty() && emptied->backendVersion.IsEmpty()));
+           emptied->lights.IsEmpty() && emptied->volumes.IsEmpty() &&
+           emptied->backendVersion.IsEmpty()));
 
     REQUIRE(session.Start(scene.GetWorld(), request));
     CHECK(session.Outcome().result == LightBakeResult::UpToDate);
@@ -604,12 +626,12 @@ TEST(LightBakeSession_WritesOutputOnly) {
     CHECK(before.Matches(scene.project.files));
     CHECK(scene.LightingOf(scene.mainLevel).IsNull());
     const StringView names[] = {"Atlas0_HighQuality.bin", "Atlas0_LowQuality.bin", "lightmaps.json",
-                                "result.rigr"};
+                                "result.rigr", "volume.rigv"};
     Array<String> files(scene.env.allocator);
     bool exists = false;
     REQUIRE(ListDirectoryFiles(platform::PhysicalFileSystem(), directory.Value().View(), "", files,
                                exists));
-    CHECK(files.Size() == 4);
+    CHECK(files.Size() == 5);
     for (const StringView name : names) {
         bool isFound = false;
         for (const String& file : files) {

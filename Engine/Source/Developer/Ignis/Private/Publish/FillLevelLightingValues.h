@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LightmapTextureHandles.h"
+#include "StagedVolumePart.h"
 
 #include <AssetRuntime/BulkData.h>
 #include <Ignis/BakePublishDesc.h>
@@ -18,6 +19,8 @@ struct LevelLightingInput {
     Span<const LightmapTextureHandles> textures;
     // desc.depthMaps와 같은 순서·길이다. 다른 Level의 것은 비어 있다.
     Span<const BulkDataRef> depthSamples;
+    // 그 Level이 가질 볼륨의 몫이다(levelInstance 순서).
+    Span<const StagedVolumePart> volumes;
 };
 
 // Docs/Design/Ignis 14.16.1절 표대로 out을 채운다. out은 갓 만든 값이다. 실패: OutOfMemory.

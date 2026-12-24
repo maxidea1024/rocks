@@ -5,8 +5,10 @@
 #include "LevelLightingValues.h"
 
 #include <Ignis/BakeExtractResult.h>
+#include <Ignis/BakedVolumeParts.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
 #include <IgnisCore/Lightmap/BakedAllocationLayers.h>
+#include <IgnisCore/Volume/BakedVolume.h>
 #include <IgnisCore/Worker/FormatBakeVersion.h>
 
 namespace rocks::bake_publish {
@@ -163,6 +165,60 @@ Result<void> FillLights(const LevelLightingInput& input, LevelLightingValues& ou
     return Result<void>::Success();
 }
 
+VolumeLightmapLayer LayerOf(graphics::PixelFormat format, const BulkDataRef& data) noexcept {
+    VolumeLightmapLayer out;
+    if (!data.IsEmpty()) {
+        out.pixelFormat = static_cast<uint8>(format);
+        out.data = data;
+    }
+
+    return out;
+}
+
+Result<void> FillVolumes(const LevelLightingInput& input, LevelLightingValues& out) noexcept {
+    using graphics::PixelFormat;
+    const BakeScene& scene = input.desc.extracted->scene;
+    for (const StagedVolumePart& staged : input.volumes) {
+        const BakedVolumeParts& volume = *input.desc.volume;
+        VolumeLightmapEntry entry(out.volumes.GetAllocator());
+        entry.levelInstance = staged.part->levelInstance;
+        VolumeLightmapData& data = entry.data;
+        data.bounds = volume.bounds;
+        data.indirectionDimensions = volume.indexCells;
+        data.indirection = LayerOf(PixelFormat::RGBA8Uint, staged.indirection);
+        data.brickSize = ignis::BakeVolumeBrickSize;
+        data.brickDataDimensions = staged.part->atlasBricks * ignis::BakedVolumeBrickSize;
+        data.ambientVector = LayerOf(PixelFormat::RG11B10Ufloat, staged.ambientVector);
+        for (uint32 layer = 0; layer < VolumeLightmapShLayerCount; ++layer) {
+            data.shCoefficients[layer] =
+                LayerOf(PixelFormat::RGBA8Unorm, staged.shCoefficients[layer]);
+        }
+
+        data.skyBentNormal = LayerOf(PixelFormat::RGBA8Unorm, staged.skyBentNormal);
+        data.directionalLightShadowing =
+            LayerOf(PixelFormat::R8Unorm, staged.directionalLightShadowing);
+        if (auto added = data.subLevelBrickPositions.TryAppend(staged.part->brickCells.View());
+            !added) {
+            return added;
+        }
+
+        // 간접광은 광원의 영향 범위 밖까지 닿으므로 장면의 Static 광원 전부다.
+        for (const BakeLight& light : scene.lights) {
+            if (light.mobility == BakeLightMobility::Static) {
+                if (auto added = data.includedStaticLights.TryPushBack(light.key); !added) {
+                    return added;
+                }
+            }
+        }
+
+        if (auto added = out.volumes.TryPushBack(Move(entry)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 } // namespace FillLevelLightingValues_cpp
@@ -179,6 +235,10 @@ Result<void> FillLevelLightingValues(const LevelLightingInput& input,
     }
 
     if (auto filled = FillLights(input, out); !filled) {
+        return filled;
+    }
+
+    if (auto filled = FillVolumes(input, out); !filled) {
         return filled;
     }
 

@@ -353,7 +353,9 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         instance.flags = record.flags;
         instance.diffuseBoost = component.diffuseBoost;
         instance.emissiveBoost = component.emissiveBoost;
-        instance.level = LevelNumberOf(out, component.level);
+        // 저장할 에셋이 없는 Level(World가 만드는 영구 Level, 저장하지 않은 Level)의 볼륨 벽돌은 주
+        // Level이 맡는다. 그러지 않으면 어느 자료에도 들어가지 않는다(14.18.8절).
+        instance.level = component.level.level.IsNull() ? 0 : LevelNumberOf(out, component.level);
         instance.lightmapResolution = record.receivableResolution;
         for (const MeshBuildSection& section : mesh.lods[record.lod].sections) {
             if (auto pushed = scene.instanceMaterials.TryPushBack(

@@ -5,12 +5,9 @@
 #include "../Lightmap/FindPublishLevel.h"
 #include "../OpenPackages.h"
 #include "../Publish/PublishTarget.h"
+#include "../Publish/VisitLightingData.h"
 
-#include <AssetDatabase/EditorPackageSet.h>
 #include <Ignis/BakeExtractResult.h>
-#include <Object/ObjectRegistry.h>
-#include <StaticLighting/LevelLightingData.generated.h>
-#include <StaticLighting/LevelLightingData.h>
 
 namespace rocks::bake_session {
 
@@ -90,30 +87,12 @@ bool IsDataCurrent(const LevelLightingData& data, const BakeExtractResult& extra
 template <class Fn>
 Result<bool> TestData(EditorPackageSet& packages, AssetId id, bool whenIncomplete,
                       Fn&& fn) noexcept {
-    auto package = packages.Open(id);
-    if (!package) {
-        return package.Error() == ErrorCode::OutOfMemory
-                   ? Result<bool>::Failure(ErrorCode::OutOfMemory)
-                   : Result<bool>::Success(false);
-    }
-
-    if (!packages.Find(id)->unresolved.IsEmpty()) {
-        return Result<bool>::Success(whenIncomplete);
-    }
-
-    auto object = packages.Registry().FindChild(packages.Access(), package.Value(), "");
-    if (!object) {
-        return Result<bool>::Success(false);
-    }
-
-    auto borrowed =
-        packages.Registry().Resolve<LevelLightingData>(packages.Access(), object.Value());
-    if (!borrowed) {
-        return Result<bool>::Success(false);
-    }
-
-    auto data = borrowed.Value().Get();
-    return Result<bool>::Success(data && fn(*data.Value()));
+    bool answer = false;
+    auto visited = bake_publish::VisitLightingData(
+        packages, id, [&](const LevelLightingData& data, const EditorPackageInfo& info) noexcept {
+            answer = info.unresolved.IsEmpty() ? fn(data) : whenIncomplete;
+        });
+    return visited ? Result<bool>::Success(answer) : Result<bool>::Failure(visited.Error());
 }
 
 Result<bool> IsLevelCurrent(EditorPackageSet& packages, const BakeExtractResult& extracted,

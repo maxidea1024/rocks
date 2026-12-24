@@ -10,6 +10,7 @@ namespace rocks {
 class AssetDatabaseLock;
 class AssetService;
 struct BakeExtractResult;
+struct BakedVolumeParts;
 
 namespace ignis {
 
@@ -32,6 +33,8 @@ struct BakePublishDesc {
     Span<const BakedLightmapEntry> entries;
     // ReadBakedDepthMaps가 읽은 것이다.
     Span<const ignis::BakeDepthMapUnitData> depthMaps;
+    // ReadBakedVolume이 읽은 것이다. 없으면 볼륨 라이트맵이 없는 결과다.
+    const BakedVolumeParts* volume = nullptr;
 };
 
 } // namespace rocks

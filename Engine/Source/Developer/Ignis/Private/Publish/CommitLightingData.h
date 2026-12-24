@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Lightmap/BakeVolumeMismatch.h"
 #include "PublishTarget.h"
 #include "SavedLightmapTexture.h"
 
@@ -15,6 +16,8 @@ struct CommitLightingDesc {
     // 그 Level의 저장한 텍스처 전부와 atlas 수다.
     Span<const SavedLightmapTexture> textures;
     uint32 atlasCount = 0;
+    // publish.volume의 몫마다의 판정이다(CheckVolumeParts). Grid인 몫은 저장하지 않는다.
+    Span<const BakeVolumeMismatch> volumeMismatches;
 };
 
 // LevelLightingData를 고쳐 저장한다(Docs/Design/Ignis 14.16.2절 3 — 게시의 확정). 자료와 텍스처

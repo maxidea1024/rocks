@@ -41,6 +41,7 @@ constexpr uint64 IesTextureVariant = 7;
 constexpr AssetId MainLevelAsset{Guid{0x49474e4c564c0000ull, 1}};
 constexpr AssetId SubLevelAsset{Guid{0x49474e4c564c0000ull, 2}};
 constexpr AssetId EmptyLevelAsset{Guid{0x49474e4c564c0000ull, 3}};
+constexpr uint64 PersistentSeed = OtherSeed + 1;
 constexpr Guid FirstPlacement{0x504c414345ull, 1};
 constexpr Guid SecondPlacement{0x504c414345ull, 2};
 
@@ -852,6 +853,7 @@ TEST(BakeFingerprint_PublishLevels) {
     CHECK((mainOnly.scene.bakedLevels[0] == 0 && mainOnly.scene.bakedLevels[1] == 3));
     for (usize index = 0; index < whole.scene.instances.Size(); ++index) {
         CHECK(whole.levels[whole.scene.instances[index].level] == whole.instanceLevels[index]);
+        CHECK(!whole.instanceLevels[index].level.IsNull());
     }
 
     const ObjectHandle onlySub[] = {subLevel};
@@ -889,6 +891,21 @@ TEST(BakeFingerprint_PublishLevels) {
     REQUIRE(emptyResult.publishLevels.Size() == 2);
     CHECK(
         (emptyResult.publishLevels[0].IsNull() && emptyResult.publishLevels[1] == EmptyLevelAsset));
+
+    // 저장할 에셋이 없는 Level의 물체가 만드는 볼륨 벽돌은 주 Level이 갖는다.
+    options.guidSeed = PersistentSeed;
+    REQUIRE(BuildCornellBox(world, world.PersistentLevel(), fixture.mesh, Materials, options));
+    BakeExtractResult persistent;
+    REQUIRE(extract({}, persistent) == ErrorCode::None);
+    usize ownerless = 0;
+    for (usize index = 0; index < persistent.scene.instances.Size(); ++index) {
+        const BakeTargetLevel& level = persistent.instanceLevels[index];
+        const uint32 number = persistent.scene.instances[index].level;
+        ownerless += level.level.IsNull() ? 1 : 0;
+        CHECK((level.level.IsNull() ? number == 0 : persistent.levels[number] == level));
+    }
+
+    CHECK(ownerless == CornellInstances);
 }
 
 // 지문 함수 자체다: −0과 +0이 같고, override가 아니면 값을 보지 않으며, 굽기 대상이 아니면 0이다.

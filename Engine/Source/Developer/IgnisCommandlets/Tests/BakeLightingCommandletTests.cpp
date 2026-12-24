@@ -253,10 +253,14 @@ TEST(BakeLightingCommand_BakesAndSkips) {
     CHECK(IsSame(level, scene.Read(LevelFile)));
     const Array<uint8> table = scene.Read("Out/lightmaps.json");
     REQUIRE(!table.IsEmpty());
+    CHECK(TextOf(table).Contains("volume.rigv"));
+    CHECK(scene.project.Exists("Out/volume.rigv"));
 
     CHECK(scene.Run({LevelArgument, "--no-progress"}) == 0);
     scene.PrintProblems();
     CHECK(scene.captured.out.View().Contains("/Game/Maps/CornellBox: 7 objects, 1 atlases"));
+    CHECK(scene.captured.out.View().Contains(" volume lightmap bricks ("));
+    CHECK(scene.captured.out.View().Contains("volume lightmap: "));
     CHECK(scene.captured.out.View().Contains("bake-lighting: succeeded in"));
     REQUIRE(scene.project.Exists(LightingFile));
     CHECK(!IsSame(level, scene.Read(LevelFile)));

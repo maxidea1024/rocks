@@ -20,8 +20,8 @@ struct LightValues;
 // 함수를 부른다. 0은 "굽기 대상이 아님"이고 계산한 지문은 0이 아니다.
 
 // 항목 지문의 정의 버전이다(LevelLightingData::fingerprintVersion). 아래 두 지문이나 메시 모양 키에
-// 드는 값을 바꾸면 올린다.
-inline constexpr uint32 BakeFingerprintVersion = 1;
+// 드는 값을 바꾸거나, 굽기가 자료에 새로 넣는 것이 생기면 올린다. 2: 볼륨 라이트맵.
+inline constexpr uint32 BakeFingerprintVersion = 2;
 
 // 인스턴스 LOD 하나의 지문 재료다.
 struct InstanceFingerprintInput {

@@ -1,4 +1,5 @@
 #include "../IgnisAllocator.h"
+#include "CheckVolumeParts.h"
 #include "CommitLightingData.h"
 #include "SaveLightmapTexture.h"
 
@@ -7,6 +8,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/BakePublisher.h>
+#include <Ignis/BakedVolumeParts.h>
 #include <Ignis/BakedLightmapImages.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -61,10 +63,12 @@ struct BakePublisher::State {
     explicit State(const BakePublishDesc& publish) noexcept
         : desc(publish), packages(publish.assets->Packages()), levels(detail::IgnisAllocator()),
           results(detail::IgnisAllocator()), isAdded(detail::IgnisAllocator()),
-          diagnostics(detail::IgnisAllocator()) {
+          volumeMismatches(detail::IgnisAllocator()), diagnostics(detail::IgnisAllocator()) {
     }
 
     Result<void> PlanLevel(uint32 level) noexcept;
+    // 볼륨의 몫마다 저장된 주 Level의 볼륨과 맞는지 정한다.
+    Result<void> PlanVolume() noexcept;
     Result<void> SaveAtlas(uint32 level, BakedLightmapImages& images) noexcept;
     Result<void> Commit(uint32 level) noexcept;
     Result<void> OpenUnlinkedLevel(const bake_publish::PublishTarget& target) noexcept;
@@ -78,6 +82,9 @@ struct BakePublisher::State {
     Result<void> Fail(uint32 level, ErrorCode error, StringView path) noexcept;
     Result<void> AddDiagnostic(IgnisDiagnosticSeverity severity, AssetId asset, ErrorCode error,
                                uint32 count) noexcept;
+    // 저장한 Level의 볼륨이 다른 Level의 것과 맞지 않으면 알린다(IGN043).
+    Result<void> ReportVolume(uint32 level) noexcept;
+    Result<void> AddVolumeDiagnostic(AssetId asset, BakeVolumeMismatch mismatch) noexcept;
 
     BakePublishDesc desc;
     EditorPackageSet& packages;
@@ -85,6 +92,8 @@ struct BakePublisher::State {
     Array<BakePublishLevelResult> results;
     // desc.atlases와 같은 순서로, 더했으면 1이다.
     Array<uint8> isAdded;
+    // desc.volume의 몫과 같은 순서다.
+    Array<BakeVolumeMismatch> volumeMismatches;
     Array<BakeDiagnostic> diagnostics;
 };
 
@@ -143,7 +152,23 @@ Result<void> BakePublisher::Begin(const BakePublishDesc& desc) noexcept {
         }
     }
 
-    return Result<void>::Success();
+    return state.PlanVolume();
+}
+
+Result<void> BakePublisher::State::PlanVolume() noexcept {
+    if (desc.volume == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<AssetId> before(detail::IgnisAllocator());
+    if (auto listed = packages.CollectOpen(before); !listed) {
+        return listed;
+    }
+
+    auto checked =
+        bake_publish::CheckVolumeParts(packages, *desc.extracted, *desc.volume, volumeMismatches);
+    CloseOthers(before.View());
+    return checked;
 }
 
 Result<void> BakePublisher::State::PlanLevel(uint32 level) noexcept {
@@ -307,8 +332,8 @@ Result<void> BakePublisher::State::Commit(uint32 level) noexcept {
     const bool isDataOpen = packages.Find(target.data) != nullptr;
     if (opened) {
         failedPath = target.dataPath.View();
-        opened = bake_publish::CommitLightingData(
-            {desc, level, target, committed.textures.View(), committed.atlasCount});
+        opened = bake_publish::CommitLightingData({desc, level, target, committed.textures.View(),
+                                                   committed.atlasCount, volumeMismatches.View()});
     }
 
     if (!opened) {
@@ -325,6 +350,10 @@ Result<void> BakePublisher::State::Commit(uint32 level) noexcept {
     if (staleError != ErrorCode::None) {
         done =
             AddDiagnostic(IgnisDiagnosticSeverity::Warning, target.data, staleError, failedCount);
+    }
+
+    if (done) {
+        done = ReportVolume(level);
     }
 
     if (!target.isLinked) {
@@ -435,6 +464,52 @@ Result<void> BakePublisher::State::AddDiagnostic(IgnisDiagnosticSeverity severit
     diagnostic.asset = asset;
     diagnostic.detail = static_cast<uint64>(error);
     diagnostic.values[0] = count;
+    return diagnostics.TryPushBack(Move(diagnostic));
+}
+
+Result<void> BakePublisher::State::ReportVolume(uint32 level) noexcept {
+    for (usize part = 0; part < volumeMismatches.Size(); ++part) {
+        if (desc.volume->parts[part].level != level) {
+            continue;
+        }
+
+        if (volumeMismatches[part] != BakeVolumeMismatch::None) {
+            if (auto added = AddVolumeDiagnostic(results[level].level, volumeMismatches[part]);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    // 주 Level의 볼륨이 바뀌면 이번에 굽지 않은 Level에 저장된 몫을 쓰지 못할 수 있다.
+    if (desc.volume == nullptr || desc.volume->IsEmpty() ||
+        results[level].level != desc.extracted->mainLevel) {
+        return Result<void>::Success();
+    }
+
+    Array<AssetId> stale(detail::IgnisAllocator());
+    if (auto listed =
+            bake_publish::ListStaleVolumeParts(packages, *desc.extracted, *desc.volume, stale);
+        !listed) {
+        return listed;
+    }
+
+    for (const AssetId& asset : stale) {
+        if (auto added = AddVolumeDiagnostic(asset, BakeVolumeMismatch::StalePart); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> BakePublisher::State::AddVolumeDiagnostic(AssetId asset,
+                                                       BakeVolumeMismatch mismatch) noexcept {
+    BakeDiagnostic diagnostic(detail::IgnisAllocator());
+    diagnostic.code = IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel;
+    diagnostic.severity = IgnisDiagnosticSeverity::Warning;
+    diagnostic.asset = asset;
+    diagnostic.detail = static_cast<uint64>(mismatch);
     return diagnostics.TryPushBack(Move(diagnostic));
 }
 
