@@ -3,6 +3,7 @@
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Ignis/BakeDiagnosticText.h>
+#include <IgnisCore/Worker/BakeSampleSource.h>
 #include <IgnisCore/Volume/BakeVolumeGrid.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <Localization/TextContext.h>
@@ -85,6 +86,23 @@ TEST(BakeDiagnosticText_FillsArguments) {
     CHECK(ShowsAs(diagnostic, "The level could not be split into streaming cells (CorruptData), so "
                               "its cells share lightmap textures and use more memory. Fix the "
                               "errors in the log and build lighting again."));
+
+    diagnostic.code = IgnisDiagnosticCode::SamplesDiscarded;
+    diagnostic.detail = 3;
+    diagnostic.values[0] = 40;
+    diagnostic.values[1] = static_cast<uint64>(ignis::BakeSampleSource::Lightmap);
+    CHECK(ShowsAs(diagnostic, "Samples with invalid values were discarded (3 of 40)."));
+    diagnostic.values[1] = static_cast<uint64>(ignis::BakeSampleSource::Volume);
+    CHECK(ShowsAs(diagnostic,
+                  "Volume lightmap samples with invalid values were discarded (3 of 40)."));
+
+    diagnostic.code = IgnisDiagnosticCode::TranslucentLayersExceeded;
+    diagnostic.values[0] = 0;
+    CHECK(ShowsAs(diagnostic, "Some rays of the volume lightmap crossed too many translucent "
+                              "layers and were treated as blocked (count: 3)."));
+    diagnostic.values[1] = static_cast<uint64>(ignis::BakeSampleSource::Lightmap);
+    CHECK(ShowsAs(diagnostic, "Some rays crossed too many translucent layers and were treated as "
+                              "blocked (count: 3)."));
 
     diagnostic.code = IgnisDiagnosticCode::VolumeBricksDropped;
     diagnostic.detail = 12;

@@ -13,6 +13,8 @@ class BakeFileTestScene {
 public:
     static constexpr uint32 PlateResolution = 5;
     static constexpr float RoomHalfSize = 100.0f;
+    // 장면마다 마지막 단위는 볼륨 단위다.
+    static constexpr uint32 VolumeUnits = 1;
 
     BakeFileTestScene(uint32 plateCount, uint32 samples, Allocator& allocator) noexcept
         : builder_(allocator) {
@@ -39,6 +41,8 @@ public:
         light.attenuationRadius = 500.0f;
         light.brightness = 1000.0f;
         BakeScene& scene = builder_.Scene();
+        // 방 전체가 거친 볼륨 셀 하나에 들어 볼륨 단위는 하나다.
+        Check(static_cast<bool>(scene.bakedLevels.TryPushBack(0u)));
         scene.settings.seed = 77;
         scene.settings.maxBounces = 2;
         // 가장 싼 잡음 제거기다. Oidn은 그 시험이 따로 본다.

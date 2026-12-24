@@ -47,6 +47,12 @@ ROCKS_IGNISCORE_API Vec3d SampleBakeCone(double u, double v, double sinSquared) 
 ROCKS_IGNISCORE_API BakeDirectionSample SampleBakeCosineHemisphere(float u, float v,
                                                                    const Vec3& normal) noexcept;
 
+// 위(+z)나 아래(−z) 반구의 균일한 방향이다. pdf = 1 / 2π다. z = 0인 방향은 위 반구만 낸다.
+//
+// 인자: u·v는 [0, 1)이다.
+ROCKS_IGNISCORE_API BakeDirectionSample SampleBakeUniformHemisphere(float u, float v,
+                                                                    bool isUp) noexcept;
+
 // 색의 밝기다(UE Luminance 계수 — 광원 고르기와 방향성 보정이 같은 값을 쓴다).
 constexpr float BakeLuma(const Vec3& color) noexcept {
     return 0.3f * color.x + 0.59f * color.y + 0.11f * color.z;

@@ -7,6 +7,7 @@
 #include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
+#include <IgnisCore/Backend/BakeVolumeUnitFile.h>
 #include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Worker/BakeDiagnosticFile.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
@@ -54,6 +55,16 @@ ErrorCode ReadContent(const BakeUnitFileHeader& expected, uint32 lightCount,
         auto file = ReadBakeDepthMapUnitFile(bytes, scratch);
         if (file) {
             out.hash = file.Value().hash;
+        }
+
+        return file ? ErrorCode::None : file.Error();
+    }
+
+    if (expected.unit.kind == BakeWorkUnitKind::VolumeBricks) {
+        auto file = ReadBakeVolumeUnitFile(bytes, scratch);
+        if (file) {
+            out.hash = file.Value().hash;
+            out.totals = file.Value().totals;
         }
 
         return file ? ErrorCode::None : file.Error();

@@ -60,7 +60,8 @@ Result<void> ReadBakedDepthMaps(const BakeExtractResult& extracted,
     using namespace ReadBakedDepthMaps_cpp;
     out.Clear();
     Allocator& allocator = detail::IgnisAllocator();
-    auto units = ignis::ListBakeWorkUnits(extracted.scene, allocator);
+    // 볼륨 단위는 마지막이라 벽돌 수가 깊이 맵의 번호를 바꾸지 않는다.
+    auto units = ignis::ListBakeWorkUnits(extracted.scene, 0, allocator);
     if (!units) {
         return Result<void>::Failure(units.Error());
     }

@@ -11,6 +11,20 @@ namespace BakeResultFile_cpp {
 // 할당 하나가 파일에서 차지하는 크기다.
 constexpr usize AllocationBytes = 3 * sizeof(uint64) + 3 * sizeof(uint32);
 
+void WriteTotals(BakeFileWriter& writer, const BakeSampleTotals& totals) noexcept {
+    writer.U64(totals.finishedSamples);
+    writer.U64(totals.rejectedSamples);
+    writer.U64(totals.overflowRays);
+}
+
+BakeSampleTotals ReadTotals(BakeFileReader& reader) noexcept {
+    BakeSampleTotals out;
+    out.finishedSamples = reader.U64();
+    out.rejectedSamples = reader.U64();
+    out.overflowRays = reader.U64();
+    return out;
+}
+
 } // namespace BakeResultFile_cpp
 
 ContentHash HashBakeUnits(Span<const ContentHash> units) noexcept {
@@ -56,11 +70,10 @@ Result<void> WriteBakeResultFile(const BakeResultFile& result, Array<uint8>& out
     writer.U32(static_cast<uint32>(denoiser.ByteCount()));
     writer.Raw(
         Span<const uint8>(reinterpret_cast<const uint8*>(denoiser.Data()), denoiser.ByteCount()));
+    BakeResultFile_cpp::WriteTotals(writer, result.volumeSamples);
     writer.U32(static_cast<uint32>(result.allocations.Size()));
     for (const BakeAllocationResult& allocation : result.allocations) {
-        writer.U64(allocation.samples.finishedSamples);
-        writer.U64(allocation.samples.rejectedSamples);
-        writer.U64(allocation.samples.overflowRays);
+        BakeResultFile_cpp::WriteTotals(writer, allocation.samples);
         writer.U32(allocation.coveredTexels);
         writer.U32(allocation.invalidTexels);
         writer.U32(allocation.layers);
@@ -108,6 +121,7 @@ Result<BakeResultFile> ReadBakeResultFile(Span<const uint8> bytes, Allocator& al
         return Result<BakeResultFile>::Failure(assigned.Error());
     }
 
+    out.volumeSamples = BakeResultFile_cpp::ReadTotals(reader);
     const uint32 count = reader.U32();
     // 손상된 개수로 큰 메모리를 잡지 않게 남은 크기와 먼저 맞춘다.
     if (reader.Failed() || count > bytes.Size() / BakeResultFile_cpp::AllocationBytes) {
@@ -119,9 +133,7 @@ Result<BakeResultFile> ReadBakeResultFile(Span<const uint8> bytes, Allocator& al
     }
 
     for (BakeAllocationResult& allocation : out.allocations) {
-        allocation.samples.finishedSamples = reader.U64();
-        allocation.samples.rejectedSamples = reader.U64();
-        allocation.samples.overflowRays = reader.U64();
+        allocation.samples = BakeResultFile_cpp::ReadTotals(reader);
         allocation.coveredTexels = reader.U32();
         allocation.invalidTexels = reader.U32();
         allocation.layers = reader.U32();

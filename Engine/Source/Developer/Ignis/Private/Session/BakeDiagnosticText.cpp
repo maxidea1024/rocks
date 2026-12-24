@@ -4,6 +4,7 @@
 #include <Ignis/BakeDiagnosticText.h>
 #include <IgnisCore/Backend/BakeUnitFileField.h>
 #include <IgnisCore/Volume/BakeVolumeGrid.h>
+#include <IgnisCore/Worker/BakeSampleSource.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <Localization/Loc.h>
 #include <MaterialCompiler/MaterialIrOp.h>
@@ -413,6 +414,10 @@ Text VolumeMismatchText(uint64 detail) noexcept {
         "one. Build lighting for both levels together.");
 }
 
+bool IsVolumeSample(const BakeDiagnostic& diagnostic) noexcept {
+    return diagnostic.values[1] == static_cast<uint64>(ignis::BakeSampleSource::Volume);
+}
+
 Text SamplesText(const BakeDiagnostic& diagnostic) noexcept {
     // 하늘 capture의 진단은 끝낸 표본 수를 담지 않는다.
     if (diagnostic.values[0] == 0) {
@@ -421,8 +426,13 @@ Text SamplesText(const BakeDiagnostic& diagnostic) noexcept {
         return Text::Format(pattern, {{"Count", diagnostic.detail}});
     }
 
-    const Text pattern = Loc("Ignis.Diagnostic.SamplesDiscarded",
-                             "Samples with invalid values were discarded ({Count} of {Total}).");
+    const Text pattern =
+        IsVolumeSample(diagnostic)
+            ? Loc("Ignis.Diagnostic.VolumeSamplesDiscarded",
+                  "Volume lightmap samples with invalid values were discarded ({Count} of "
+                  "{Total}).")
+            : Loc("Ignis.Diagnostic.SamplesDiscarded",
+                  "Samples with invalid values were discarded ({Count} of {Total}).");
     return Text::Format(pattern, {{"Count", diagnostic.detail}, {"Total", diagnostic.values[0]}});
 }
 
@@ -537,9 +547,14 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
     }
 
     case IgnisDiagnosticCode::TranslucentLayersExceeded: {
-        const Text pattern = Loc("Ignis.Diagnostic.TranslucentLayers",
-                                 "Some rays crossed too many translucent layers and were treated "
-                                 "as blocked (count: {Count}).");
+        const Text pattern =
+            IsVolumeSample(diagnostic)
+                ? Loc("Ignis.Diagnostic.VolumeTranslucentLayers",
+                      "Some rays of the volume lightmap crossed too many translucent layers and "
+                      "were treated as blocked (count: {Count}).")
+                : Loc("Ignis.Diagnostic.TranslucentLayers",
+                      "Some rays crossed too many translucent layers and were treated as blocked "
+                      "(count: {Count}).");
         return Text::Format(pattern, {{"Count", detail}});
     }
 

@@ -24,6 +24,7 @@ namespace {
 constexpr uint32 Threads = 4;
 constexpr uint32 Samples = 2;
 constexpr uint32 PlateCount = 20;
+constexpr uint32 VolumeUnits = BakeFileTestScene::VolumeUnits;
 // 할당 한 묶음의 가장 작은 상한이다(14.15.2절).
 constexpr uint32 FirstBatchAllocations = 16;
 constexpr uint64 Budget = uint64{512} << 20;
@@ -110,7 +111,7 @@ public:
         : folder(allocator), scene(SmallPlates, 1, allocator), units(allocator), stored(allocator) {
         scene.AddPlate(Vec3(0.0f, 40.0f, -20.0f), 25.0f, LargeResolution, false);
         scene.Scene().settings.denoise = mode;
-        auto listed = ListBakeWorkUnits(scene.Scene(), allocator);
+        auto listed = ListBakeWorkUnits(scene.Scene(), 0, allocator);
         if (!scene.IsReady() || !listed || !folder.WriteScene(scene.Scene()) ||
             RunBake(DescOf(folder), allocator) != BakeWorkerExit::Success) {
             return;
@@ -198,14 +199,14 @@ TEST(FinishBake_RemakesOnlyMissingAllocations) {
         CHECK(RunBake(desc, allocator) ==
               (limit == 3 ? BakeWorkerExit::Success : BakeWorkerExit::Cancelled));
         CHECK(folder.Has(BakeResultFileName) == (limit == 3));
-        CHECK((limit != 3 || BakeRunFolder::SameResults(once, folder, PlateCount)));
+        CHECK((limit != 3 || BakeRunFolder::SameResults(once, folder, PlateCount + VolumeUnits)));
     }
 
     // 단위 하나를 지워도 같은 값으로 다시 계산되므로 할당 파일은 하나도 쓰지 않는다.
     REQUIRE(folder.Remove("units/00000005.rigu"));
     desc.hooks.cancelAfterAllocations = 1;
     CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(BakeRunFolder::SameResults(once, folder, PlateCount));
+    CHECK(BakeRunFolder::SameResults(once, folder, PlateCount + VolumeUnits));
 
     // 장면에 없는 번호와 쓰다 만 임시 파일은 지우고, 모르는 파일은 남긴다.
     const uint8 garbage[] = {1, 2, 3};
@@ -228,7 +229,7 @@ TEST(FinishBake_ResumesAfterCancel) {
     desc.threads = 1;
     desc.hooks.cancelAfterAllocations = 1;
     CHECK(RunBake(desc, allocator) == BakeWorkerExit::Cancelled);
-    CHECK(folder.UnitFileCount() == PlateCount);
+    CHECK(folder.UnitFileCount() == PlateCount + VolumeUnits);
     CHECK(folder.AllocationFileCount() == FirstBatchAllocations);
     CHECK(!folder.Has(BakeResultFileName));
 
@@ -236,7 +237,7 @@ TEST(FinishBake_ResumesAfterCancel) {
     desc.threads = Threads;
     desc.hooks.cancelAfterAllocations = PlateCount - FirstBatchAllocations + 1;
     CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(BakeRunFolder::SameResults(once, folder, PlateCount));
+    CHECK(BakeRunFolder::SameResults(once, folder, PlateCount + VolumeUnits));
 }
 
 // 큰 할당은 안쪽을 나누고 작은 할당은 여럿을 함께 처리한다. 스레드 수와 관계없이 같은 파일이다.
@@ -274,7 +275,7 @@ TEST(FinishBake_IgnoresThreadCount) {
         desc.threads = 1;
         REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
         REQUIRE(RunBake(DescOf(many), allocator) == BakeWorkerExit::Success);
-        CHECK(BakeRunFolder::SameResults(one, many, SmallPlates + LargeUnits));
+        CHECK(BakeRunFolder::SameResults(one, many, SmallPlates + LargeUnits + VolumeUnits));
 
         Array<uint8> bytes(allocator);
         REQUIRE(one.Read(BakeResultFileName, bytes));

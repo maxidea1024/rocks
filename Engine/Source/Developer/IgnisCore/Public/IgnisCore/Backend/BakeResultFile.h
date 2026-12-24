@@ -13,12 +13,13 @@
 // 성공으로 본다.
 //
 //   매직 "RIGR", 형식 판 u32, BakeScene revision 32 byte, 단위 수 u32, checksum 32 byte, 장치
-//   u32(BakeBackendKind), 그 판 u32, denoiser 신원의 byte 수 u32와 글자, 할당 수 u32, 할당마다
+//   u32(BakeBackendKind), 그 판 u32, denoiser 신원의 byte 수 u32와 글자, 볼륨의 표본 수
+//   u64 × 3(BakeSampleTotals), 할당 수 u32, 할당마다
 //   u64 × 3(BakeSampleTotals)과 u32 × 3(texel 수와 층), 앞 byte 전부의 해시 32 byte
 namespace rocks::ignis {
 
 inline constexpr uint8 BakeResultFileMagic[4] = {'R', 'I', 'G', 'R'};
-inline constexpr uint32 BakeResultFileFormatVersion = 3;
+inline constexpr uint32 BakeResultFileFormatVersion = 4;
 // denoiser 신원의 글자 수 상한이다.
 inline constexpr usize BakeMaxDenoiserIdentityBytes = 256;
 
@@ -36,6 +37,8 @@ struct BakeResultFile {
     uint32 backendVersion = 0;
     // 쓴 denoiser의 신원이다.
     String denoiser;
+    // 볼륨 단위 전체의 표본 수다. 반구마다 따로 센다.
+    BakeSampleTotals volumeSamples;
     // BakeScene::allocations마다의 통계다. 할당 파일도 이만큼 있다.
     Array<BakeAllocationResult> allocations;
 };

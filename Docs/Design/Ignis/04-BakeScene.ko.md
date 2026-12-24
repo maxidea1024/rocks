@@ -129,7 +129,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN017` worker 비정상 종료·시간 초과 | Error | 3.6절. 게시하지 않음 |
 | `IGN018` 결과 checksum 불일치 | Error | 3.6·12.4절. 게시하지 않음 |
 | `IGN019` CPU 메모리 예산 초과 | Error | 3.7절 |
-| `IGN020` 버린 표본 | Info·Warning | 7.4절 6단계. 할당별 수는 Info, 할당 표본의 1%를 넘으면 Warning |
+| `IGN020` 버린 표본 | Info·Warning | 7.4절 6단계. 할당과 볼륨마다 따로 센다. 그 표본의 1%를 넘으면 Warning |
 | `IGN021` 머티리얼 근사 연산 | Info | 6.5절. 머티리얼마다 한 번(연산·노드 위치) |
 | `IGN022` 투과 층 초과 | Info | 8.1.1절. 8층을 넘어 막힘으로 친 광선 수 |
 | `IGN023` 텍스처 원본 없음 | Warning | 6.4절. 쿠킹 데이터(손실 압축)를 풀어 평가함(텍스처 경로) |

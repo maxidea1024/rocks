@@ -21,7 +21,7 @@ class UnitFixture {
 public:
     explicit UnitFixture(Allocator& allocator) noexcept
         : scene_(1, Samples, allocator), data_(allocator) {
-        auto units = ListBakeWorkUnits(scene_.Scene(), allocator);
+        auto units = ListBakeWorkUnits(scene_.Scene(), 0, allocator);
         CHECK(units);
         auto data = MakeBakeUnitData(scene_.Scene(), units.Value()[0], allocator);
         CHECK(data);
@@ -118,6 +118,20 @@ TEST(BakeUnitFile_HeaderNamesTheMismatch) {
     other = expected;
     other.targetSamples = Samples + 1;
     CHECK(other.FindMismatch(expected) == BakeUnitFileField::TargetSamples);
+
+    // 나무가 다르면 단위의 벽돌이 달라도 나무를 말한다.
+    expected.unit.kind = BakeWorkUnitKind::VolumeBricks;
+    expected.unit.brickCount = 4;
+    other = expected;
+    other.volumeTree.bytes[31] = 1;
+    other.unit.brickCount = 5;
+    CHECK(other.FindMismatch(expected) == BakeUnitFileField::VolumeTree);
+    other.volumeTree = expected.volumeTree;
+    CHECK(other.FindMismatch(expected) == BakeUnitFileField::Unit);
+    // 종류가 다른 단위는 나무를 견주지 않는다.
+    other = BakeUnitFileHeader{};
+    expected.volumeTree.bytes[0] = 1;
+    CHECK(other.FindMismatch(expected) == BakeUnitFileField::Unit);
 }
 
 TEST(BakeUnitFile_EveryDamagedByteIsFound) {
@@ -173,6 +187,7 @@ TEST(BakeResultFile_RoundTripAndDamage) {
     REQUIRE(result.denoiser.TryAssign("firefly 1"));
     const BakeAllocationResult allocation{BakeSampleTotals{100, 3, 8}, 25, 2};
     REQUIRE(result.allocations.TryPushBack(allocation));
+    result.volumeSamples = BakeSampleTotals{50, 2, 1};
     Array<uint8> bytes(allocator);
     REQUIRE(WriteBakeResultFile(result, bytes));
 
@@ -183,6 +198,7 @@ TEST(BakeResultFile_RoundTripAndDamage) {
     CHECK(read.Value().checksum == result.checksum);
     REQUIRE(read.Value().allocations.Size() == 1);
     CHECK(read.Value().allocations[0] == allocation);
+    CHECK(read.Value().volumeSamples == result.volumeSamples);
     CHECK(read.Value().backend == BakeBackendKind::Gpu);
     CHECK(read.Value().backendVersion == 41);
     CHECK(read.Value().denoiser.View() == "firefly 1");
