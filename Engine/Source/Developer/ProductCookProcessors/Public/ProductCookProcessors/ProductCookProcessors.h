@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AbilitiesCook/AbilityCueCook.h>
 #include <AbilitiesCook/AbilityDefinitionCook.h>
 #include <AbilitiesCook/AbilityEffectCook.h>
 #include <AbilitiesCook/AbilityInputMapCook.h>
@@ -56,7 +57,7 @@ struct ProductCookProcessors {
     // project는 layout이다. 아직 모르면 null을 주고 등록하기 전에 넣는다.
     ProductCookProcessors(Allocator& allocator, const ProjectLayout* project) noexcept
         : layout(project), soundGraph(allocator), plumeSystem(allocator), level(allocator),
-          prefab(allocator), tags(allocator), abilityEffect(allocator),
+          prefab(allocator), tags(allocator), abilityEffect(allocator), abilityCue(allocator),
           material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
     }
 
@@ -107,6 +108,8 @@ struct ProductCookProcessors {
     AbilityDefinitionCookProcessor abilityDefinition;
     // 능력 입력 표(Docs/Design/Abilities 6.7절 — 쓸 수 없는 표면 쿠킹 오류).
     AbilityInputMapCookProcessor abilityInputMap;
+    // 연출 에셋(Docs/Design/Abilities 8.5절 — 낼 수 없거나 태그가 겹치면 쿠킹 오류).
+    AbilityCueCookProcessor abilityCue;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};

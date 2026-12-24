@@ -121,9 +121,10 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 UE는 정해진 폴더의 클래스를 모두 훑어 태그 테이블을 만든다. Rocks는 폴더를 정하지 않고 에셋 목록에서 `AbilityCue` 타입을 모두 찾는다.
 
 - `AssetManager::ListPrimaryAssets(type, out)`을 더한다. `type`과 그 파생의 PrimaryAsset을 AssetId 순으로 준다. 쿠킹한 게임은 매니페스트를, 에디터는 색인을 본다. UE의 `GetPrimaryAssetIdList`와 같다.
-- 연출 에셋은 아무도 가리키지 않아 그대로 두면 쿠킹되지 않는다. 프로젝트가 `primaryAssets` 규칙을 적게 하면 잊었을 때 연출이 조용히 빠진다. 그래서 처리기가 답한다: `CookProcessor::AlwaysPrimary(profile)`이 참인 타입은 규칙 없이도 PrimaryAsset이고 쿠킹의 뿌리다. `AbilityCue`는 서버 프로필에서만 거짓이다. 제외 폴더와 꺼진 플러그인은 그대로 뺀다.
-- 같은 태그를 둘이 맡으면 쿠킹 오류 `DuplicateAbilityCueTag`다. 에셋은 태그를 패키지 태그로도 적고, 처리기는 색인에서 같은 값을 찾는다. 이 입력은 처리기의 유도 키에 넣는다. 그래야 남이 태그를 바꿨을 때 다시 검사한다. 에디터 실행에서 겹치면 Error를 남기고 AssetId가 앞선 것을 쓴다.
-- 빈 태그와 사전에 없는 태그, 틀린 항목은 쿠킹 오류 `InvalidAbilityCue`다.
+- 연출 에셋은 아무도 가리키지 않아 그대로 두면 쿠킹되지 않는다. 프로젝트가 `primaryAssets` 규칙을 적게 하면 잊었을 때 연출이 조용히 빠진다. 그래서 처리기가 답한다: `CookProcessor::AlwaysPrimary(profile)`이 참인 타입은 규칙 없이도 PrimaryAsset이고 쿠킹의 뿌리다. `AbilityCue`는 화면이 없는 프로필(`graphicsBackends`가 빔 — 전용 서버)에서만 거짓이다. 제외 폴더와 꺼진 플러그인은 그대로 뺀다.
+- 같은 태그를 둘이 맡으면 쿠킹 오류 `DuplicateAbilityCueTag`다. 에셋은 태그를 패키지 태그로도 적고, 처리기는 색인에서 같은 값을 찾는다. 겹친 에셋은 모두 이 오류를 받고 로그에 서로의 경로가 남는다. 이 입력은 처리기의 유도 키에 넣는다. 그래야 남이 태그를 바꿨을 때 다시 검사한다. 색인에 있는 것은 모두 센다. `neverCook` 폴더에 있어 쿠킹하지 않는 것도 겹친 것이다. 에디터에서 실행할 때는 그것도 보이기 때문이다. 에디터 실행에서 겹치면 Error를 남기고 AssetId가 앞선 것을 쓴다.
+- 빈 태그와 사전에 없는 태그, 틀린 항목은 쿠킹 오류 `InvalidAbilityCue`다. 실행 사본을 만드는 함수(`MakeAbilityCueTemplate`)가 잘못을 모두 모으고, 쿠킹이 그것을 부른다.
+- 언어별 에셋 판은 받지 않는다. 언어마다 다른 소리는 항목이 가리키는 소리 에셋이 판을 갖는다.
 
 World마다 `AbilityCueSubsystem`이 시작할 때 목록의 에셋을 비동기로 읽어 실행 사본과 `태그 → 사본` 테이블을 만든다. World가 끝나면 놓는다. 엔진 전체에 하나를 두지 않은 까닭은 에디터에서 에셋을 만들고 고친 뒤 다시 실행하면 새 목록을 봐야 하고, 에셋이 가벼워 다시 읽는 값이 싸기 때문이다.
 

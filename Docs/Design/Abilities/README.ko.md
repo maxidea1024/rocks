@@ -1,6 +1,6 @@
 # Rocks 능력 체계 상세 설계
 
-기준일: 2026-12-24, 개정 41. 상태: AB1·AB2·AB3·AB4 구현, 나머지 설계.
+기준일: 2026-12-24, 개정 42. 상태: AB1·AB2·AB3·AB4 구현, 나머지 설계.
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9절 선행 CR45(능력 체계)의 상세 설계다. CR45는 묶음 CM25(`AbilitySystemComponent`)의 선행이다. UE의 Gameplay Ability System에 해당한다.
 

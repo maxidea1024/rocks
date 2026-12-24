@@ -1,4 +1,5 @@
 #include "PackageEditing.h"
+#include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>
 
 // 로드 단계 시험이다(Docs/Design/AssetSystem 5.7절 8–10, 11.2절): Prepare의 대조(대표 에셋
@@ -427,7 +428,7 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
     // 마지막 값은 능력 입력 표의 쿠킹 검증 오류다(Docs/Design/Abilities 6.7절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::InvalidAbilityInputMap);
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::DuplicateAbilityCueTag);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -464,5 +465,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidTagEffectTable));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityDefinition));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityInputMap));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityCue));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::DuplicateAbilityCueTag));
 }
 } // namespace package_load_tests_file

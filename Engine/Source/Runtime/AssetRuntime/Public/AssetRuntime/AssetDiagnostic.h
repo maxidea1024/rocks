@@ -428,7 +428,13 @@ enum class AssetDiagnosticCode : uint16 {
     InvalidAbilityDefinition,
     // AbilityInputMap 쿠킹 검증(Docs/Design/Abilities 6.7절 — 오류): 없는 액션이나 태그처럼 쓸 수
     // 없는 능력 입력 표다(이유는 로그). 게임도 그 표를 읽지 않는다.
-    InvalidAbilityInputMap
+    InvalidAbilityInputMap,
+    // AbilityCue 쿠킹 검증(Docs/Design/Abilities 8.5절 — 오류): 빈 태그, 없는 태그, 틀린 항목처럼
+    // 낼 수 없는 연출이다(이유는 로그). 게임도 그 연출을 읽지 않는다.
+    InvalidAbilityCue,
+    // 같은 태그를 맡은 연출 에셋이 또 있다(Docs/Design/Abilities 8.5절 — 오류). related는 그
+    // 에셋이다. 둘 다 이 진단을 받는다.
+    DuplicateAbilityCueTag
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

@@ -1235,6 +1235,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "InvalidAbilityDefinition";
     case AssetDiagnosticCode::InvalidAbilityInputMap:
         return "InvalidAbilityInputMap";
+    case AssetDiagnosticCode::InvalidAbilityCue:
+        return "InvalidAbilityCue";
+    case AssetDiagnosticCode::DuplicateAbilityCueTag:
+        return "DuplicateAbilityCueTag";
     case AssetDiagnosticCode::LevelScriptCollider:
         return "LevelScriptCollider";
     case AssetDiagnosticCode::ClothLodMapTrimmed:

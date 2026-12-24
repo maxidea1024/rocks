@@ -68,6 +68,10 @@ struct EffectScene {
     explicit EffectScene(const tags::TagDictionary* shared = nullptr,
                          PackageKind kind = PackageKind::Editor) noexcept;
 
+    // 새 패키지를 만들고 그 대표 에셋을 type의 빈 에셋으로 한다. 다른 모듈의 시험도 자기 에셋을
+    // 이렇게 만든다.
+    ObjectHandle Representative(TypeId type) noexcept;
+
     // 새 패키지의 대표 에셋인 빈 효과(Instant)다.
     ObjectHandle Effect() noexcept {
         return Representative(TypeIdOf<AbilityEffect>());
@@ -266,9 +270,6 @@ struct EffectScene {
     // 만든 패키지들이다.
     Array<RootRef<Object>> packages;
     uint32 objects = 0;
-
-private:
-    ObjectHandle Representative(TypeId type) noexcept;
 };
 
 } // namespace rocks::ability_test

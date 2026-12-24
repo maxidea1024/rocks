@@ -107,6 +107,7 @@ constexpr rocks::StringView StrataFeatureModules[] = {
 // 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
 // 갖춰진다.
 constexpr rocks::StringView StrataRuntimeModules[] = {"Abilities",
+                                                      "AbilityCues",
                                                       "Ai",
                                                       "EngineAudio",
                                                       "EnginePlume",

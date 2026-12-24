@@ -2105,6 +2105,19 @@ try
     ReportCook("asset-cook invalid ability effect", refused.ExitCode == 1 &&
         refused.StdErr.Contains("InvalidAbilityEffect: /Game/Endless: error", StringComparison.Ordinal) &&
         !refused.StdErr.Contains("/Game/Burn: error", StringComparison.Ordinal), refused);
+
+    // 연출 에셋(Docs/Design/Abilities 8.5절): 쿠킹 규칙이 없는 프로젝트에서도 쿠킹 대상이다. 태그가 없어 InvalidAbilityCue다.
+    string cues = Path.Combine(cookDirectory, "Cues");
+    Directory.CreateDirectory(cues);
+    File.WriteAllText(Path.Combine(cues, "Cues.rocksproject"), MinimalProjectDescriptor);
+    string cuesOption = $"--project={cues}";
+    ProcessResult spark = await RunCook("asset-new", "AbilityCue", "/Game/Spark", cuesOption);
+    ProcessResult loose = await RunCook("asset-new", "Skeleton", "/Game/Loose", cuesOption);
+    ReportCook("asset-new ability cue", spark.ExitCode == 0 && loose.ExitCode == 0, spark.ExitCode != 0 ? spark : loose);
+    ProcessResult untagged = await RunCook("asset-cook", "--profile=Windows", cuesOption);
+    ReportCook("asset-cook ability cue without rules", untagged.ExitCode == 1 &&
+        untagged.StdErr.Contains("InvalidAbilityCue: /Game/Spark: error", StringComparison.Ordinal) &&
+        !untagged.StdErr.Contains("/Game/Loose", StringComparison.Ordinal), untagged);
 }
 finally
 {

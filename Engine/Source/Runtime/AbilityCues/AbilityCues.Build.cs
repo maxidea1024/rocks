@@ -1,0 +1,17 @@
+using Rocks.Build;
+using Rocks.Build.Rules;
+
+// Ability cue module (Docs/Design/Abilities chapter 8, stage AB6): the counterpart of the UE gameplay cues. An AbilityCue asset says what a cue tag shows and
+// plays. The Abilities module only sends the cues, so a dedicated server links Abilities without this module. Generated headers are
+// <AbilityCues/*.generated.h>, module registration is rocks::generated::AbilityCues::RegisterModuleTypes (called by RegisterAbilityCuesTypes), and the
+// identity spec is AbilityCues.rocksids.json.
+public sealed class AbilityCues : EngineModuleRules
+{
+    protected override string ModuleName => "AbilityCues";
+
+    // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
+    protected override UnityMode Unity => UnityMode.On;
+
+    // AssetRuntime: the cue asset. Tags: the tag a cue answers to and the tags it asks of its target.
+    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Tags"];
+}

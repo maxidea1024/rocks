@@ -1,0 +1,222 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AbilityCue::callParent",
+      "id": "cf289e9f3921428a95544de7abb8f7f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityCue::condition",
+      "id": "e8f1cd103ca642049cc668235b2110cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityCue::executed",
+      "id": "16f1fc7a28b548408fab34713d6af22a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityCue::loop",
+      "id": "5654eeb438d2466da6c7bf20aca16596",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityCue::placement",
+      "id": "50041b4f87024c14a7b3967eb5760dbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityCue::removed",
+      "id": "9153e80ade2c4bea8edfafc137962107",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityCue::started",
+      "id": "28450c2432bf40aea7dad8ad56dfd011",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityCue::tag",
+      "id": "7649c01caa614db7bf13c243c4b60c22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueCondition::allowedSurfaces",
+      "id": "fdcddfd62c7d4f4a8df49ac56e2ef749",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueCondition::chance",
+      "id": "8707c617eddb49d1a3a361f407d72577",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueCondition::rejectedSurfaces",
+      "id": "fce63be535d84a8a88012d643274552a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueCondition::targetTags",
+      "id": "f0de0e16b3234aaa8ba4d561a3e305f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueCondition::viewer",
+      "id": "1b8aac4d45634f1aa7ba5a133f3801dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueCondition::viewerSource",
+      "id": "31fa94c731154bada30ab80c61a59a80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueElement::condition",
+      "id": "395e8e1027bb4e359206a89a7b83938c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueElement::overrideCondition",
+      "id": "01e84ca1a14242529e93d43a85584e7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueElement::overridePlacement",
+      "id": "4813ce72ce3a43efa6116035d2cac218",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CueElement::placement",
+      "id": "e2c69642a2c741bca905ce14939c33a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CuePlacement::attach",
+      "id": "87fb0c3dc2244c7d86ba984bceb600c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CuePlacement::overrideRotation",
+      "id": "f2bc862eca8a4eef91b57a2bcb33c1ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CuePlacement::overrideScale",
+      "id": "65718a5fbca2462fb95b7cf0b387af09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CuePlacement::rotation",
+      "id": "042ab5da1f5146c1a32eecaf681c8155",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CuePlacement::scale",
+      "id": "5e3a0adad2e041aabe319bd4f28ddc5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CuePlacement::socket",
+      "id": "4630640c1e0547cd8170e6540f27a429",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityCue",
+      "id": "4edb293a931549bd9ac96c03ed4219b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CueAttach",
+      "id": "ecf32e3669b7486390166c627040b293",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CueCondition",
+      "id": "aeb441e4c9f44c05b7065f389d32d011",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CueElement",
+      "id": "9ad691cf3e12431d942858c43a24b7f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CuePlacement",
+      "id": "c533d37cd19b47fd9aec275f09445cdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CueViewer",
+      "id": "09208e08eb12405eb6908489d1156ab9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CueViewerSource",
+      "id": "671fdb0b2279474488f1b00eb76bed7b",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

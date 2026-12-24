@@ -24,6 +24,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::abilities_fixture::TestCueElement::endless",
+      "id": "c0ebdb57d5a34ff6b55acca0d2a50eb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestCueElement::strength",
+      "id": "45e5e314ac234790a4ab873d63c86e59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::abilities_fixture::TestEffectExecution::source",
       "id": "68e7701c71a545b9b650316b33b500d5",
       "aliases": [],
@@ -208,6 +222,13 @@
       "kind": "type",
       "name": "rocks::abilities_fixture::TestAbilityOwnerActor",
       "id": "940fd6b7b37e464aba04bb05ad2790d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestCueElement",
+      "id": "53c72791f7f945358762e63f35facd5e",
       "aliases": [],
       "retired": false
     },
