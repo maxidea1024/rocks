@@ -182,15 +182,16 @@ bool SkeletalMeshComponent::RefreshMorphTargets() noexcept {
         changed = weights[index] != previousMorphWeights_[index];
     }
 
+    // 렌더 장면은 skinning 프레임이 새것일 때만 pose와 가중치를 보낸다.
+    if (changed) {
+        MarkSkinningDirty();
+    }
+
     return changed;
 }
 
 void SkeletalMeshComponent::ApplyMorphTargets(uint64 frame) noexcept {
-    // 렌더 장면은 skinning 프레임이 새것일 때만 pose와 가중치를 보낸다.
-    if (RefreshMorphTargets()) {
-        MarkSkinningDirty();
-    }
-
+    (void)RefreshMorphTargets();
     // 물리 섞기가 미룬 skinning은 end physics가 쓴다.
     if (!DefersSkinningRefresh() && (!HasSkinningFrame() || SkinningFrame() != frame)) {
         RefreshPendingSkinning(frame);

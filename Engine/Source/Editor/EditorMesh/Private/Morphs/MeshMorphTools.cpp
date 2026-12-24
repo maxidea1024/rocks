@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
@@ -37,9 +38,11 @@ Result<void> MeshMorphTools::Start(StartArgs&& args) noexcept {
     }
 
     auto state = SharedPtr<MorphTargetState>::TryMake(allocator_, allocator_);
+    auto edits = SharedPtr<MorphTargetEdits>::TryMake(allocator_, allocator_);
     auto tab = SharedPtr<MorphTargetTab>::TryMake(allocator_, allocator_);
-    if (!state || !tab) {
-        return Result<void>::Failure(!state ? state.Error() : tab.Error());
+    if (!state || !edits || !tab) {
+        return Result<void>::Failure(!state ? state.Error()
+                                            : (!edits ? edits.Error() : tab.Error()));
     }
 
     if (auto started = state.Value()->Start({.document = args.document, .mesh = args.mesh});
@@ -47,10 +50,23 @@ Result<void> MeshMorphTools::Start(StartArgs&& args) noexcept {
         return started;
     }
 
-    auto started = tab.Value()->Start({.state = state.Value(),
-                                       .meshName = Text::FromValue(name.View()),
-                                       .shaper = Move(args.shaper),
-                                       .platform = args.platform});
+    auto started = edits.Value()->Start(
+        {.document = args.document,
+         .packages = args.assets != nullptr ? &args.assets->Packages() : nullptr,
+         .mesh = args.mesh,
+         .state = state.Value(),
+         .window = args.window,
+         .shaper = args.shaper,
+         .platform = args.platform});
+    if (started) {
+        started = tab.Value()->Start({.state = state.Value(),
+                                      .edits = edits.Value(),
+                                      .commands = args.commands,
+                                      .meshName = Text::FromValue(name.View()),
+                                      .shaper = Move(args.shaper),
+                                      .platform = args.platform});
+    }
+
     if (started) {
         const auto heard = state.Value()->OnWeightsChanged().TryAddRaw(
             this, &MeshMorphTools::HandleWeightsChanged);
@@ -59,11 +75,13 @@ Result<void> MeshMorphTools::Start(StartArgs&& args) noexcept {
 
     if (!started) {
         tab.Value()->Release();
+        edits.Value()->Release();
         state.Value()->Release();
         return started;
     }
 
     state_ = Move(state.Value());
+    edits_ = Move(edits.Value());
     tab_ = Move(tab.Value());
     requestRedraw_ = Move(args.requestRedraw);
     return Result<void>::Success();
@@ -79,12 +97,17 @@ void MeshMorphTools::Release() noexcept {
         tab->Release();
     }
 
+    if (const SharedPtr<MorphTargetEdits> edits = Move(edits_)) {
+        edits->Release();
+    }
+
     if (const SharedPtr<MorphTargetState> state = Move(state_)) {
         (void)state->OnWeightsChanged().RemoveAll(this);
         state->Release();
     }
 
     docks_ = {};
+    settleFrames_ = 0;
     tabOpen_ = false;
 }
 
@@ -109,10 +132,18 @@ Result<void> MeshMorphTools::Write(SkeletalMeshComponent& component) noexcept {
         tabOpen_ = open;
     }
 
-    return state_->WriteTo(component);
+    auto written = state_->WriteTo(component);
+    if (settleFrames_ > 0 && --settleFrames_ == 0) {
+        // Realtime이 꺼진 화면에 바뀌던 순간의 velocity(모션 블러·TSR)가 남지 않게 한 번 더 그린다.
+        (void)requestRedraw_.ExecuteIfBound();
+    }
+
+    return written;
 }
 
 void MeshMorphTools::HandleWeightsChanged() noexcept {
+    // 다음 Write가 새 값을 쓰고, 그다음 Write가 한 번 더 그리게 한다.
+    settleFrames_ = 2;
     (void)requestRedraw_.ExecuteIfBound();
 }
 

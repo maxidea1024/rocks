@@ -1,6 +1,7 @@
 #include "MorphTargetPanel.h"
 
 #include "../EditorMeshLog.h"
+#include "MorphTargetEdits.h"
 #include "MorphTargetList.h"
 #include "MorphTargetState.h"
 
@@ -38,7 +39,7 @@ Result<void> MorphTargetPanel::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!args.state || !args.shaper) {
+    if (!args.state || !args.edits || !args.shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -46,10 +47,13 @@ Result<void> MorphTargetPanel::Initialize(Args&& args) noexcept {
                                    ui::NormalFontSize);
     auto search =
         SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, args.shaper, args.platform);
-    auto list = SharedPtr<MorphTargetList>::TryMake(
-        allocator_, allocator_,
-        MorphTargetList::Args{
-            .state = Move(args.state), .shaper = Move(args.shaper), .platform = args.platform});
+    auto list =
+        SharedPtr<MorphTargetList>::TryMake(allocator_, allocator_,
+                                            MorphTargetList::Args{.state = Move(args.state),
+                                                                  .edits = Move(args.edits),
+                                                                  .commands = args.commands,
+                                                                  .shaper = Move(args.shaper),
+                                                                  .platform = args.platform});
     auto column =
         SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Vertical);
     auto top =

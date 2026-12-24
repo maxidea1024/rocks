@@ -677,6 +677,8 @@ Result<void> MeshEditorWindow::RegisterMorphTargets(const MeshEditorWindowArgs& 
             made.Value()->Start({.document = editor.details.document,
                                  .mesh = editor.details.object,
                                  .assets = editor.details.assets,
+                                 .commands = args.commands,
+                                 .window = editor.window,
                                  .shaper = editor.details.shaper,
                                  .requestRedraw = Delegate<void()>::CreateLambda([this]() noexcept {
                                      // Realtime이 꺼져도 새 가중치를 그린다.

@@ -17,6 +17,8 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class EditorCommands;
+class MorphTargetEdits;
 class MorphTargetList;
 class MorphTargetState;
 
@@ -33,6 +35,9 @@ class MorphTargetPanel final : public ui::Element {
 public:
     struct Args {
         SharedPtr<MorphTargetState> state{};
+        SharedPtr<MorphTargetEdits> edits{};
+        // F2·Delete의 명령이다. 요소보다 오래 산다. null이면 키가 없다(Warning).
+        const EditorCommands* commands = nullptr;
         Text meshName{};
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};

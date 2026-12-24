@@ -2,12 +2,16 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Private/Morphs/MorphTargetEdits.h"
+#include "../Private/Morphs/MorphTargetRenameDialog.h"
 #include "MorphTargetTestSupport.h"
 
 #include <Core/Math/MathUtility.h>
 #include <TestSupport/Test.h>
+#include <ToolElements/Dialogs/CustomDialog.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Lists/HeaderRow.h>
@@ -16,7 +20,7 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextLabel.h>
 
-// Morph Target Previewer 탭의 화면 시험이다(Docs/Design/MeshEditor 17.10절 MX9f1 1·3·4).
+// Morph Target Previewer 탭의 화면 시험이다(Docs/Design/MeshEditor 17.10절 MX9f1 1·3·4, MX9f2).
 namespace morph_target_list_tests_file {
 
 using namespace morph_target_test;
@@ -32,6 +36,49 @@ bool IsAutomatic(MorphTargetRow& row) noexcept {
 ui::PointerEventType constexpr Down = ui::PointerEventType::Down;
 ui::PointerEventType constexpr Moved = ui::PointerEventType::Move;
 ui::PointerEventType constexpr Up = ui::PointerEventType::Up;
+
+// 이름을 묻는 대화상자까지 받는 자리다.
+struct RenameBench : MorphBench {
+    RenameBench() noexcept
+        : dialogApp(morphs.assets.scene.allocator),
+          modals(SharedPtr<CountingModals>::TryMake(morphs.assets.scene.allocator, dialogApp)) {
+        ready = ready && modals && app.SetModalWindowService(modals.Value()) &&
+                dialogApp.SetModalWindowService(modals.Value());
+    }
+
+    ~RenameBench() noexcept {
+        tools.Release();
+        dialogApp.SetRoot({});
+        (void)app.SetModalWindowService({});
+        (void)dialogApp.SetModalWindowService({});
+    }
+
+    // 열린 대화상자에 text를 넣고 Rename을 누른다. 열린 것이 없으면 false다.
+    bool Answer(StringView text) noexcept {
+        editor::MorphTargetRenameDialog* const dialog = tools.Edits()->Dialog();
+        if (dialog == nullptr || !dialog->NameBox()->Editor().SetText(text)) {
+            return false;
+        }
+
+        const bool pressed = dialog->Dialog()->PressButton(0).IsOk();
+        Frames();
+        return pressed;
+    }
+
+    // 문맥 메뉴의 항목이다(없으면 null).
+    ui::MenuRow* Entry(StringView label) noexcept {
+        ui::MenuAnchor& menu = *List().ContextMenu();
+        return menu.MenuContentRef()
+                   ? FindPart<ui::MenuRow>(menu.MenuContentRef().Get(),
+                                           [label](const ui::MenuRow& row) noexcept {
+                                               return row.LabelText() == label;
+                                           })
+                   : nullptr;
+    }
+
+    ui::Application dialogApp;
+    Result<SharedPtr<CountingModals>> modals;
+};
 
 } // namespace
 
@@ -136,6 +183,39 @@ TEST(MorphTargetList_DragWritesSelectionOnRelease) {
     CHECK(bench.Weight("Blink") != dragged && bench.Weight("Smile") == dragged);
 }
 
+// 끌어서 앞의 값에 놓아도 확정이다. 고른 것 모두에 쓰고 Auto를 끈다.
+TEST(MorphTargetList_ReleaseAtTheStartCommits) {
+    MorphBench bench;
+    REQUIRE(bench.ready);
+    const Name blink = bench.morphs.Of("Blink");
+    const Name smile = bench.morphs.Of("Smile");
+    bench.State().SetWeight(Span<const Name>(&blink, 1), 1.0f);
+    bench.State().SetWeight(Span<const Name>(&smile, 1), 0.25f);
+    constexpr StringView two[] = {"Blink", "Smile"};
+    REQUIRE(bench.Pick(two));
+    ui::SpinBox& weight = *bench.Row("Blink")->Weight();
+    // 끄는 범위의 끝이라 값이 그대로다.
+    bench.Send(Down, MorphBench::PointOf(weight));
+    bench.Send(Moved, MorphBench::PointOf(weight, 10.0f));
+    bench.Send(Moved, MorphBench::PointOf(weight, 60.0f));
+    REQUIRE(weight.IsDragging() && weight.Value() == 1.0);
+    CHECK(bench.Weight("Smile") == Optional<float>(0.25f));
+    bench.Send(Up, MorphBench::PointOf(weight, 60.0f));
+    bench.Frames();
+    CHECK(bench.Weight("Blink") == Optional<float>(1.0f) &&
+          bench.Weight("Smile") == Optional<float>(1.0f));
+
+    bench.State().ClearWeights();
+    bench.Frames();
+    bench.Send(Down, MorphBench::PointOf(weight));
+    bench.Send(Moved, MorphBench::PointOf(weight, 10.0f));
+    REQUIRE(weight.IsDragging());
+    bench.Send(Up, MorphBench::PointOf(weight, 10.0f));
+    bench.Frames();
+    CHECK(bench.Weight("Blink") == Optional<float>(0.0f) &&
+          bench.Weight("Smile") == Optional<float>(0.0f) && !IsAutomatic(*bench.Row("Blink")));
+}
+
 // Esc로 그만둔 끌기는 앞의 값으로, Auto였으면 Auto로 되돌린다.
 TEST(MorphTargetList_CancelledDragRestores) {
     MorphBench bench;
@@ -176,6 +256,20 @@ TEST(MorphTargetList_TypesWeights) {
     bench.Frames();
     CHECK(!weight.IsEditing() && !bench.Weight("Blink").HasValue() &&
           IsAutomatic(*bench.Row("Blink")));
+
+    // 치는 중의 휠은 그 행만 바로 바꾸고, 초점이 나가면 고른 것 모두에 쓴다.
+    REQUIRE(bench.Pick(two));
+    bench.Click(weight);
+    REQUIRE(weight.IsEditing());
+    ui::PointerEvent wheel{.type = ui::PointerEventType::Wheel,
+                           .position = MorphBench::PointOf(weight)};
+    wheel.wheel = 1.0f;
+    CHECK(bench.app.RoutePointer(wheel));
+    const Optional<float> turned = bench.Weight("Blink");
+    CHECK(turned.HasValue() && turned.Value() > 0.0f && !bench.Weight("Smile").HasValue());
+    REQUIRE(bench.app.SetFocus(SectionTestUser, *bench.tools.Tab()->Panel()->Search()));
+    bench.Frames();
+    CHECK(bench.Weight("Blink") == turned && bench.Weight("Smile") == turned);
 
     REQUIRE(bench.Pick(two));
     bench.Click(weight);
@@ -235,6 +329,111 @@ TEST(MorphTargetList_CopiesNames) {
     CHECK(bench.Picked("Frown"));
     copy();
     CHECK(TestClipboard().View() == StringView("Frown\r\n"));
+}
+
+// Rename과 F2는 고른 것마다 이름을 묻고, 고른 것은 새 이름을 따른다. 찾기에 걸리지 않는 새 이름은
+// 고르지 않는다.
+TEST(MorphTargetList_RenamesSelected) {
+    RenameBench bench;
+    REQUIRE(bench.ready);
+    constexpr StringView two[] = {"Blink", "Smile"};
+    REQUIRE(bench.Pick(two));
+    bench.Click(*bench.Row("Smile")->NameLabel(), input::MouseButton::Right);
+    ui::MenuRow* const entry = bench.Entry("Rename");
+    REQUIRE(entry != nullptr);
+    CHECK(entry->IsEnabled() && TipShows(entry, "Rename the selected morph targets"));
+    entry->Invoke();
+    bench.Frames();
+    REQUIRE(bench.Answer("Wink") && bench.Picked("Wink Smile"));
+    REQUIRE(bench.Answer("Grin") && bench.Picked("Wink Grin"));
+    CHECK(bench.modals.Value()->opens == 2u && bench.List().RootCount() == 3u);
+    // 저장하지 않은 이름은 화면의 메시에 없다.
+    CHECK(!bench.Row("Wink")->Weight()->IsEnabled());
+
+    bench.Click(*bench.Row("Frown")->NameLabel());
+    REQUIRE(bench.Picked("Frown") && bench.List().SetSearchText("frown"));
+    bench.Frames();
+    bench.Key(input::Key::F2);
+    REQUIRE(bench.Answer("Pout"));
+    CHECK(bench.List().RootCount() == 0u && bench.Picked("") &&
+          bench.List().List()->SelectedKeys().IsEmpty());
+    // 고른 것이 없으면 F2는 아무것도 하지 않는다.
+    bench.Key(input::Key::F2);
+    CHECK(bench.modals.Value()->opens == 3u);
+    REQUIRE(bench.List().SetSearchText(""));
+    bench.Frames();
+    CHECK(bench.Row("Pout") != nullptr && bench.Row("Frown") == nullptr);
+}
+
+// 대소문자만 바꾸면 같은 행이 새 글을 보이고 고른 채로 있다.
+TEST(MorphTargetList_RenamesCaseOnly) {
+    RenameBench bench;
+    REQUIRE(bench.ready);
+    bench.Click(*bench.Row("Smile")->NameLabel());
+    bench.Key(input::Key::F2);
+    REQUIRE(bench.Answer("SMILE"));
+    REQUIRE(bench.Row("Smile") != nullptr);
+    CHECK(bench.Picked("SMILE") && ShowsAs(bench.Row("Smile")->NameLabel()->BoundText(), "SMILE"));
+}
+
+// Delete 메뉴와 키는 고른 것을 모두 지우는 실행 취소 하나다. 가중치를 치는 동안의 Delete는 글의
+// 것이다.
+TEST(MorphTargetList_DeletesSelected) {
+    RenameBench bench;
+    REQUIRE(bench.ready);
+    editor::TransactionHistory& history = bench.morphs.assets.scene.bodyDoc->History();
+    const usize records = history.UndoCount();
+    constexpr StringView two[] = {"Blink", "Frown"};
+    REQUIRE(bench.Pick(two));
+    ui::SpinBox& weight = *bench.Row("Blink")->Weight();
+    bench.Click(weight);
+    REQUIRE(weight.IsEditing());
+    bench.Key(input::Key::Delete);
+    bench.Key(input::Key::Delete);
+    bench.Key(input::Key::F2);
+    CHECK(bench.List().RootCount() == 3u && history.UndoCount() == records &&
+          bench.modals.Value()->opens == 0u);
+    bench.Key(input::Key::Escape);
+
+    bench.Click(*bench.Row("Frown")->NameLabel());
+    REQUIRE(bench.Picked("Frown"));
+    bench.Key(input::Key::Delete);
+    CHECK(bench.List().RootCount() == 2u && history.UndoCount() == records + 1u &&
+          bench.Picked(""));
+    REQUIRE(bench.morphs.assets.Undo());
+    bench.Frames();
+
+    REQUIRE(bench.Pick(two));
+    bench.Click(*bench.Row("Blink")->NameLabel(), input::MouseButton::Right);
+    ui::MenuRow* const entry = bench.Entry("Delete");
+    REQUIRE(entry != nullptr);
+    CHECK(entry->IsEnabled() && TipShows(entry, "Deletes the selected morph targets."));
+    entry->Invoke();
+    bench.Frames();
+    CHECK(bench.List().RootCount() == 1u && bench.Row("Smile") != nullptr &&
+          history.UndoCount() == records + 1u);
+}
+
+// 고칠 수 없는 메시에서는 이름 복사만 켜져 있고 키도 듣지 않는다.
+TEST(MorphTargetList_ReadOnlyKeepsCopy) {
+    RenameBench bench;
+    REQUIRE(bench.ready);
+    Scene& scene = bench.morphs.assets.scene;
+    EditorPackageSet& packages = scene.assets.session.Packages();
+    const auto outermost = packages.Registry().GetOutermost(packages.Access(), scene.body);
+    REQUIRE(outermost);
+    const EditorPackageInfo* const info = packages.FindByPackage(outermost.Value());
+    REQUIRE(info != nullptr && packages.MarkWriteProtected(info->id));
+    bench.Click(*bench.Row("Smile")->NameLabel());
+    bench.Key(input::Key::Delete);
+    bench.Key(input::Key::F2);
+    CHECK(bench.List().RootCount() == 3u && bench.modals.Value()->opens == 0u);
+    bench.Click(*bench.Row("Smile")->NameLabel(), input::MouseButton::Right);
+    ui::MenuRow* const rename = bench.Entry("Rename");
+    ui::MenuRow* const remove = bench.Entry("Delete");
+    ui::MenuRow* const copy = bench.Entry("Copy Names");
+    REQUIRE(rename != nullptr && remove != nullptr && copy != nullptr);
+    CHECK(!rename->IsEnabled() && !remove->IsEnabled() && copy->IsEnabled());
 }
 
 } // namespace morph_target_list_tests_file

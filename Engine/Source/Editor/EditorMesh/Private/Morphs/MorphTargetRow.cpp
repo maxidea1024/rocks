@@ -78,6 +78,7 @@ MorphTargetRow::~MorphTargetRow() noexcept {
     if (weight_) {
         weight_->SetOnDragBegin({});
         weight_->SetOnDragEnd({});
+        weight_->SetOnDragCanceled({});
         weight_->SetOnChanged({});
         weight_->SetOnCommitted({});
         automatic_->SetOnChanged({});
@@ -153,6 +154,7 @@ Result<void> MorphTargetRow::BuildWeight() noexcept {
         drag_ = {};
         SyncWeight();
     }));
+    spin.SetOnDragCanceled(Delegate<void()>::CreateRaw(this, &MorphTargetRow::HandleDragCanceled));
     spin.SetOnChanged(Delegate<void(double)>::CreateRaw(this, &MorphTargetRow::HandleChanged));
     spin.SetOnCommitted(Delegate<void(double, ui::SpinCommitReason)>::CreateRaw(
         this, &MorphTargetRow::HandleCommitted));
@@ -267,22 +269,39 @@ void MorphTargetRow::SyncWeight() noexcept {
 }
 
 void MorphTargetRow::HandleDragBegin() noexcept {
-    drag_ = Drag{.prior = list_.State().Weight(weightTarget_), .start = weight_->Value()};
+    drag_ = Drag{.prior = list_.State().Weight(weightTarget_)};
+}
+
+void MorphTargetRow::HandleDragCanceled() noexcept {
+    if (drag_.HasValue()) {
+        drag_.Value().canceled = true;
+    }
 }
 
 void MorphTargetRow::HandleChanged(double value) noexcept {
-    // 확정은 HandleCommitted가 이미 썼다. 끄는 동안에는 이 morph만 따라간다.
-    if (drag_.HasValue()) {
+    // 확정은 HandleCommitted가 이미 썼다. 끌거나 치는 중에 휠을 돌리는 동안에는 이 morph만
+    // 따라간다.
+    const bool editing = weight_->IsEditing();
+    wheeled_ = wheeled_ || (editing && static_cast<float>(value) != ShownWeight(weightTarget_));
+    if (drag_.HasValue() || editing) {
         list_.State().SetWeight(Span<const Name>(&weightTarget_, 1), static_cast<float>(value));
     }
 }
 
 void MorphTargetRow::HandleCommitted(double value, ui::SpinCommitReason reason) noexcept {
     const Name target = weightTarget_;
+    const bool wheeled = wheeled_;
+    wheeled_ = false;
+    if (drag_.HasValue() && reason != ui::SpinCommitReason::Spin) {
+        // 끄는 중의 화살표 키다. 끌기는 이어진다.
+        list_.State().SetWeight(Span<const Name>(&target, 1), static_cast<float>(value));
+        return;
+    }
+
     if (drag_.HasValue()) {
         const Drag drag = drag_.Value();
         drag_ = {};
-        if (value != drag.start) {
+        if (!drag.canceled) {
             list_.WriteWeight(target, static_cast<float>(value));
         } else if (drag.prior.HasValue()) {
             // 그만둔 끌기는 앞의 값으로 되돌린다.
@@ -290,7 +309,7 @@ void MorphTargetRow::HandleCommitted(double value, ui::SpinCommitReason reason) 
         } else {
             list_.State().SetAutomatic(Span<const Name>(&target, 1), true);
         }
-    } else if (reason != ui::SpinCommitReason::FocusLost ||
+    } else if (reason != ui::SpinCommitReason::FocusLost || wheeled ||
                static_cast<float>(value) != ShownWeight(target)) {
         // 칸을 지나가기만 한 초점은 Auto를 끄지 않는다.
         list_.WriteWeight(target, static_cast<float>(value));

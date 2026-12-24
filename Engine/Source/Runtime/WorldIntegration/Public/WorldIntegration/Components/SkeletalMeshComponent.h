@@ -661,7 +661,8 @@ public:
     }
 
     // morph 가중치를 0으로 하고 override를 예측 LOD target에 쓴다(follower는 leader override 뒤
-    // 자기 override — 38.9절). disableMorphTarget면 0으로 둔다. 가중치가 달라졌으면 참이다.
+    // 자기 override — 38.9절). disableMorphTarget면 0으로 둔다. 가중치가 달라졌으면 skinning을 다시
+    // 쓰게 표시하고 참이다.
     bool RefreshMorphTargets() noexcept;
 
     // RefreshMorphTargets를 부르고, 가중치가 달라졌으면 skinning을 다시 쓰게 해 렌더러가 새 값을
@@ -1550,9 +1551,9 @@ private:
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
 
-    // names·values override를 weights(targets 순)에 쓴다. maxWeight는 처음 쓸 때 읽는다.
     // 가중치를 0으로 하고 커브와 override를 차례로 쓴다.
     void WriteMorphWeights(Span<float> weights) noexcept;
+    // names·values override를 weights(targets 순)에 쓴다. maxWeight는 처음 쓸 때 읽는다.
     static void ApplyMorphOverrides(Span<const Name> names, Span<const float> values,
                                     Span<const SkinnedMorphTarget> targets, Span<float> weights,
                                     float& maxWeight, bool& hasMaxWeight) noexcept;

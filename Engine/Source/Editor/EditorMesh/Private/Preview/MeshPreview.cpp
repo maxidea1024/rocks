@@ -553,9 +553,18 @@ Result<void> MeshPreview::UpdateSkeletal(World& world, int32 forcedLodModel) noe
                 return Result<void>::Success();
             }
 
-            auto written = morphWeights_.Execute(value);
+            // 가중치가 실패해도 메시와 천, 섹션 표시는 따라간다.
+            const auto written = morphWeights_.Execute(value);
+            if (!written && !morphFailureReported_) {
+                Log::Error(LogEditorMesh,
+                           "The skeletal mesh preview could not apply its morph target weights "
+                           "({Error})",
+                           ErrorCodeName(written.Error()));
+            }
+
+            morphFailureReported_ = !written;
             value.ApplyMorphTargets(frame);
-            return written;
+            return Result<void>::Success();
         });
     if (minimumLod.HasValue()) {
         // 듣는 쪽이 World를 읽을 수 있게 컴포넌트를 놓은 뒤에 알린다.

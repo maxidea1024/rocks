@@ -4,8 +4,6 @@
 
 #include "MorphTargetTestSupport.h"
 
-#include "MeshPreviewTestSupport.h"
-
 #include <Core/Math/MathUtility.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <TestSupport/Test.h>
@@ -29,7 +27,7 @@ namespace {
 struct StateBench {
     StateBench() noexcept : state(morphs.assets.scene.allocator) {
         ready =
-            morphs.ready &&
+            settings.ready && morphs.ready &&
             state.OnTargetsChanged().TryAddLambda([this]() noexcept { ++targetChanges; }).IsOk() &&
             state.OnWeightsChanged().TryAddLambda([this]() noexcept { ++weightChanges; }).IsOk() &&
             state.Start({.document = morphs.assets.scene.bodyDoc, .mesh = morphs.assets.scene.body})
@@ -47,6 +45,7 @@ struct StateBench {
                info.drawn == drawn && info.vertices == vertices;
     }
 
+    MorphSettings settings;
     MorphScene morphs;
     MorphTargetState state;
     uint32 targetChanges = 0;

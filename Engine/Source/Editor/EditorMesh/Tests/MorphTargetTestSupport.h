@@ -9,6 +9,8 @@
 #include "../Private/Morphs/MorphTargetPanel.h"
 #include "../Private/Morphs/MorphTargetRow.h"
 #include "../Private/Morphs/MorphTargetState.h"
+#include "GenericCommandsTestSupport.h"
+#include "MeshPreviewTestSupport.h"
 #include "MeshSkeletonTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -114,18 +116,31 @@ struct MorphScene {
     bool ready = false;
 };
 
+// 가중치의 상한(CVar)을 읽을 설정 문맥이다. 이 스레드에 하나만 둔다.
+struct MorphSettings {
+    MorphSettings() noexcept : config(worlds), ready(worlds.registered && config.ready) {
+    }
+
+    mesh_preview_test::PreviewWorlds worlds;
+    mesh_preview_test::PreviewConfig config;
+    bool ready = false;
+};
+
 // 탭의 내용을 창에 붙인 자리다. 화면의 메시에는 Blink(정점 120)와 Smile(정점 7)이 있다.
 struct MorphBench {
     MorphBench() noexcept
-        : app(morphs.assets.scene.allocator), tools(morphs.assets.scene.allocator) {
+        : generic(morphs.assets.scene.allocator), app(morphs.assets.scene.allocator),
+          tools(morphs.assets.scene.allocator) {
         Scene& scene = morphs.assets.scene;
         app.SetClock(clock.Function());
         auto root = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
-        if (!morphs.ready || !root || !TestClipboard().TryAssign("") ||
+        if (!settings.ready || !morphs.ready || !generic.ready || !root ||
+            !TestClipboard().TryAssign("") ||
             !tools.Start(
                 {.document = scene.bodyDoc,
                  .mesh = scene.body,
                  .assets = &scene.assets.session,
+                 .commands = &generic.commands,
                  .shaper = scene.shaper,
                  .requestRedraw = Delegate<void()>::CreateLambda([this]() noexcept { ++redraws; }),
                  .platform = {.readClipboardText = &ReadTestClipboard,
@@ -228,7 +243,9 @@ struct MorphBench {
         return text.View() == expected;
     }
 
+    MorphSettings settings;
     MorphScene morphs;
+    mesh_editor_window_test::GenericCommands generic;
     ui::ManualClock clock;
     ui::Application app;
     MeshMorphTools tools;

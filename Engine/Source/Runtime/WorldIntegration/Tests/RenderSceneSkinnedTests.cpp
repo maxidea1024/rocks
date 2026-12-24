@@ -12,6 +12,7 @@ namespace rocks::test::render_scene_skinned_tests_file {
 
 using namespace rocks::test::render_scene_test_support;
 using rocks::test::skinned_mesh_component_tests_file::HeroAsset;
+using rocks::test::skinned_mesh_component_tests_file::SettingsFixture;
 using rocks::test::skinned_mesh_component_tests_file::SkinnedAssets;
 
 // 마지막 BuildFrame의 첫 packet 변경이다.
@@ -22,6 +23,9 @@ const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
 TEST(WorldIntegration_RenderSceneSendsSkinnedPoses) {
     SceneRig rig;
     REQUIRE(rig.Begin());
+    // morph 가중치의 상한은 CVar다.
+    SettingsFixture settings(rig.allocator, rig.types);
+    REQUIRE(settings.ready);
     SkinnedAssets assets(rig);
     REQUIRE(assets.ready);
     // LOD 셋(본 2, LOD l의 morph target l + 1개)이다.

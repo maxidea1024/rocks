@@ -1,6 +1,7 @@
 #include "MorphTargetList.h"
 
 #include "../EditorMeshLog.h"
+#include "MorphTargetEdits.h"
 #include "MorphTargetRow.h"
 #include "MorphTargetState.h"
 
@@ -8,8 +9,13 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <EditorFramework/Commands/CommandMenuItems.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <Localization/Loc.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -25,6 +31,12 @@ namespace morph_target_list_file {
 namespace {
 
 constexpr TextLiteral ActionsHeading = Loc("MorphTargets.Menu.Actions", "Selected Item Actions");
+constexpr TextLiteral RenameText = Loc("MorphTargets.Menu.Rename", "Rename");
+constexpr TextLiteral RenameToolTip =
+    Loc("MorphTargets.Menu.RenameToolTip", "Rename the selected morph targets");
+constexpr TextLiteral DeleteText = Loc("MorphTargets.Menu.Delete", "Delete");
+constexpr TextLiteral DeleteToolTip =
+    Loc("MorphTargets.Menu.DeleteToolTip", "Deletes the selected morph targets.");
 constexpr TextLiteral CopyNamesText = Loc("MorphTargets.CopyNames", "Copy Names");
 constexpr TextLiteral CopyNamesToolTip =
     Loc("MorphTargets.CopyNamesToolTip", "Copy the names of selected morph targets to clipboard");
@@ -77,6 +89,11 @@ void MorphTargetList::Disconnect() noexcept {
         (void)args_.state->OnTargetsChanged().RemoveAll(this);
         (void)args_.state->OnWeightsChanged().RemoveAll(this);
     }
+
+    // 짓지 못한 목록은 편집을 듣지 않았다.
+    if (list_) {
+        args_.edits->SetOnRenamed({});
+    }
 }
 
 Result<void> MorphTargetList::Initialize() noexcept {
@@ -84,7 +101,7 @@ Result<void> MorphTargetList::Initialize() noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!args_.state || !args_.shaper) {
+    if (!args_.state || !args_.edits || !args_.shaper) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -107,6 +124,10 @@ Result<void> MorphTargetList::Initialize() noexcept {
         ready = BuildContextMenu();
     }
 
+    if (ready) {
+        ready = MapCommands();
+    }
+
     if (!ready) {
         return ready;
     }
@@ -125,6 +146,8 @@ Result<void> MorphTargetList::Initialize() noexcept {
     // 스크롤 막대의 칸만큼 머리글 줄의 오른쪽을 비운다.
     list_->SetHeaderRow(header_);
     list_->SetSelectionMode(ui::ListSelectionMode::Multi);
+    args_.edits->SetOnRenamed(
+        MorphTargetEdits::Renamed::CreateRaw(this, &MorphTargetList::HandleRenamed));
     Sync();
     return Result<void>::Success();
 }
@@ -176,6 +199,40 @@ Result<void> MorphTargetList::BuildContextMenu() noexcept {
 
     contextMenu_ = Move(menu.Value());
     return Result<void>::Success();
+}
+
+Result<void> MorphTargetList::MapCommands() noexcept {
+    const EditorCommands* const shell = args_.commands;
+    const ui::CommandSet* const generic =
+        shell != nullptr ? shell->FindSet(GenericCommandSetName) : nullptr;
+    if (generic == nullptr) {
+        Log::Warning(LogEditorMesh, "The morph target list has no Generic command set; the Rename "
+                                    "and Delete keys are unavailable");
+        return Result<void>::Success();
+    }
+
+    auto commands =
+        SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *generic, shell->Bindings());
+    if (!commands) {
+        return Result<void>::Failure(commands.Error());
+    }
+
+    auto mapped = commands.Value()->Map(
+        GenericRenameCommand,
+        {.execute = Delegate<void()>::CreateRaw(this, &MorphTargetList::RenameSelected),
+         .canExecute = Delegate<bool()>::CreateRaw(this, &MorphTargetList::CanEditSelected)});
+    if (mapped) {
+        mapped = commands.Value()->Map(
+            GenericDeleteCommand,
+            {.execute = Delegate<void()>::CreateRaw(this, &MorphTargetList::DeleteSelected),
+             .canExecute = Delegate<bool()>::CreateRaw(this, &MorphTargetList::CanEditSelected)});
+    }
+
+    if (mapped) {
+        commands_ = Move(commands.Value());
+    }
+
+    return mapped;
 }
 
 // ---- 항목 ----
@@ -344,7 +401,50 @@ void MorphTargetList::WriteAutomatic(Name target, bool automatic) noexcept {
     State().SetAutomatic(written.View(), automatic);
 }
 
-// ---- 문맥 메뉴 ----
+// ---- 이름 바꾸기와 지우기 ----
+
+bool MorphTargetList::CanEditSelected() const noexcept {
+    return list_ && !list_->SelectedKeys().IsEmpty() && args_.edits->CanEdit();
+}
+
+void MorphTargetList::RenameSelected() noexcept {
+    Array<Name> selected(allocator_);
+    if (auto collected = CollectSelected(selected); !collected) {
+        WarnList(collected, "rename the morph targets");
+        return;
+    }
+
+    const Array<Name>& targets = selected;
+    args_.edits->BeginRename(targets.View(), list_);
+}
+
+void MorphTargetList::DeleteSelected() noexcept {
+    Array<Name> selected(allocator_);
+    if (auto collected = CollectSelected(selected); !collected) {
+        WarnList(collected, "delete the morph targets");
+        return;
+    }
+
+    if (!selected.IsEmpty()) {
+        // 실패는 편집이 알린다.
+        const Array<Name>& targets = selected;
+        (void)args_.edits->Delete(targets.View());
+    }
+}
+
+void MorphTargetList::HandleRenamed(Name from, Name to) noexcept {
+    const uint32* const before = serials_.Find(from);
+    const uint32* const after = serials_.Find(to);
+    // 찾는 글에 걸리지 않는 새 이름은 보이지 않아 고르지 않는다.
+    if (before == nullptr || after == nullptr || before == after || !list_->IsSelected(*before) ||
+        !FindRootIndex(*after).HasValue()) {
+        return;
+    }
+
+    WarnList(list_->SetItemSelection(*after, true), "select the renamed morph target");
+}
+
+// ---- 문맥 메뉴와 키 ----
 
 void MorphTargetList::CopyNames() noexcept {
     if (args_.platform.writeClipboardText == nullptr) {
@@ -378,11 +478,40 @@ Result<SharedPtr<ui::Element>> MorphTargetList::MakeContextMenu() noexcept {
 
     ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
     menu.BeginSection(Text(ActionsHeading));
+    menu.AddEntry(
+        Text(RenameText),
+        {.execute = Delegate<void()>::CreateRaw(this, &MorphTargetList::RenameSelected),
+         .canExecute = Delegate<bool()>::CreateRaw(this, &MorphTargetList::CanEditSelected),
+         .toolTip = Text(RenameToolTip)},
+        commands_ ? CommandShortcut(*commands_, GenericRenameCommand) : ui::KeyChord{});
+    menu.AddEntry(
+        Text(DeleteText),
+        {.execute = Delegate<void()>::CreateRaw(this, &MorphTargetList::DeleteSelected),
+         .canExecute = Delegate<bool()>::CreateRaw(this, &MorphTargetList::CanEditSelected),
+         .toolTip = Text(DeleteToolTip)},
+        commands_ ? CommandShortcut(*commands_, GenericDeleteCommand) : ui::KeyChord{});
     menu.AddEntry(Text(CopyNamesText),
                   {.execute = Delegate<void()>::CreateRaw(this, &MorphTargetList::CopyNames),
                    .toolTip = Text(CopyNamesToolTip)});
     auto panel = menu.MakePanel();
     return panel ? ElementResult::Success(panel.Value()) : ElementResult::Failure(panel.Error());
+}
+
+bool MorphTargetList::IsChangingWeight() const noexcept {
+    bool changing = false;
+    ForEachRow([&](const MorphTargetRow& row) noexcept {
+        changing = changing || row.Weight()->IsEditing() || row.Weight()->IsDragging();
+    });
+    return changing;
+}
+
+ui::KeyReply MorphTargetList::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    if (commands_ && key.input.type == input::InputEventType::KeyDown && !IsChangingWeight() &&
+        commands_->Process(key.chord, key.input.repeat)) {
+        return ui::KeyReply::Handled();
+    }
+
+    return Element::OnKeyEvent(key);
 }
 
 ui::PointerReply MorphTargetList::OnPointerEvent(const ui::PointerEvent& event) noexcept {

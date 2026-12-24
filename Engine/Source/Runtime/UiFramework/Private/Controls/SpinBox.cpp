@@ -361,6 +361,10 @@ void SpinBox::SetOnDragEnd(Delegate<void(double)>&& callback) noexcept {
     endDrag_ = Move(callback);
 }
 
+void SpinBox::SetOnDragCanceled(Delegate<void()>&& callback) noexcept {
+    cancelDrag_ = Move(callback);
+}
+
 void SpinBox::SetDynamicSliderRange(bool maximum, bool minimum) noexcept {
     dynamicMax_ = maximum;
     dynamicMin_ = minimum;
@@ -1030,6 +1034,7 @@ void SpinBox::CancelDrag() noexcept {
     const bool changed = value_ != preDrag_;
     value_ = preDrag_;
     (void)RefreshText();
+    cancelDrag_.ExecuteIfBound();
     committed_.ExecuteIfBound(value_, SpinCommitReason::Spin);
     if (changed) {
         changed_.ExecuteIfBound(value_);

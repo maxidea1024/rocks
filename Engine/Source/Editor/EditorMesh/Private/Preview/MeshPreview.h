@@ -214,6 +214,7 @@ private:
     SectionMenu sectionMenu_{};
     SkinnedLodShown skinnedLodShown_{};
     MorphWeights morphWeights_{};
+    bool morphFailureReported_ = false;
     ElementPick elementPick_{};
     ElementFocus elementFocus_{};
     // skinnedLodShown_에 마지막으로 알린 메시(SkinnedMeshShared::generation)와 LOD다.

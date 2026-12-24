@@ -16,6 +16,7 @@
 
 namespace rocks::ui {
 
+class CommandList;
 class HeaderRow;
 class ListView;
 class MenuAnchor;
@@ -25,6 +26,8 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class EditorCommands;
+class MorphTargetEdits;
 class MorphTargetRow;
 class MorphTargetState;
 struct MorphTargetInfo;
@@ -38,8 +41,9 @@ inline constexpr usize MorphTargetAutoColumn = 2;
 inline constexpr usize MorphTargetVerticesColumn = 3;
 
 // Morph Target Previewer 탭의 목록이다(Docs/Design/MeshEditor 17.10절 MX9f1): 열 머리, 여럿 고르기,
-// 이름으로 찾기, 이름 복사 메뉴. 항목과 가중치는 MorphTargetState의 것이고, 고른 것은 목록이
-// 갖는다. 고른 것은 이름으로 남아 문서를 다시 읽어도 그대로다. 소유 스레드 전용이다.
+// 이름으로 찾기, 이름 바꾸기·지우기·복사 메뉴와 F2·Delete 키(MX9f2). 항목과 가중치는
+// MorphTargetState의 것이고, 고른 것은 목록이 갖는다. 고른 것은 이름으로 남아 문서를 다시 읽어도
+// 그대로고, 이름을 바꾸면 새 이름을 따른다. 소유 스레드 전용이다.
 //
 // 사용 예:
 //   auto list = SharedPtr<MorphTargetList>::TryMake(allocator, allocator,
@@ -49,8 +53,11 @@ class MorphTargetList final : public ui::Element, public ui::TableRowSource {
     ROCKS_UI_ELEMENT(MorphTargetList, ui::Element)
 
 public:
+    // commands는 목록보다 오래 산다. null이면 F2·Delete 키가 없다(Warning).
     struct Args {
         SharedPtr<MorphTargetState> state{};
+        SharedPtr<MorphTargetEdits> edits{};
+        const EditorCommands* commands = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         ui::Platform platform{};
     };
@@ -61,7 +68,7 @@ public:
     // 머리와 목록을 짓고 지금 morph를 보인다. 오류: 두 번 AlreadyExists, 재료가 모자람
     // InvalidArgument, 할당·셰이핑·구독의 오류.
     Result<void> Initialize() noexcept;
-    // 상태를 그만 듣는다. 요소가 더 살아 있어도 된다.
+    // 상태와 편집을 그만 듣는다. 요소가 더 살아 있어도 된다.
     void Disconnect() noexcept;
 
     // 이름에 text가 든 morph만 보인다(대소문자 무시, 비면 모두). 보이지 않게 된 것은 고른 것에서
@@ -96,6 +103,12 @@ public:
     Result<void> CollectSelected(Array<Name>& out) const noexcept;
     // 고른 이름마다 줄바꿈(\r\n)을 붙여 클립보드에 쓴다. 실패는 Warning으로 남긴다.
     void CopyNames() noexcept;
+    // 고른 것이 있고 메시를 고칠 수 있는지다.
+    bool CanEditSelected() const noexcept;
+    // 고른 morph마다 차례로 새 이름을 묻는다. 실패는 Warning이나 알림으로 남긴다.
+    void RenameSelected() noexcept;
+    // 고른 morph를 모든 LOD에서 지운다. 실패는 Warning이나 알림으로 남긴다.
+    void DeleteSelected() noexcept;
 
     ui::HeaderRow* Header() const noexcept;
     ui::ListView* List() const noexcept;
@@ -108,6 +121,7 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
 
     // ---- ui::TableRowSource ----
 
@@ -126,12 +140,17 @@ private:
 
     Result<void> BuildHeader() noexcept;
     Result<void> BuildContextMenu() noexcept;
+    Result<void> MapCommands() noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
     Result<void> CollectShown(Array<Shown>& out) noexcept;
     // 상태에 맞춘다. 보일 morph가 그대로면 보이는 행의 값만 맞춘다.
     void Sync() noexcept;
     void SyncWeights() noexcept;
     void HandleColumnsChanged() noexcept;
+    // 고른 morph의 이름이 바뀌었으면 새 이름의 행을 고른다.
+    void HandleRenamed(Name from, Name to) noexcept;
+    // 어느 행이든 가중치를 치거나 끄는 중이다. 그동안의 키는 칸의 것이다.
+    bool IsChangingWeight() const noexcept;
     // 고칠 morph들이다: target이 고른 것이면 고른 것 모두, 아니면 target 하나다.
     Result<void> CollectWritten(Name target, Array<Name>& out) const noexcept;
     template <class Fn>
@@ -142,6 +161,7 @@ private:
     SharedPtr<ui::HeaderRow> header_;
     SharedPtr<ui::ListView> list_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
+    SharedPtr<ui::CommandList> commands_;
     String searchText_;
     // 이름마다의 번호다. 창이 사는 동안 늘기만 한다.
     HashMap<Name, uint32> serials_;

@@ -117,6 +117,9 @@ public:
     void SetOnCommitted(Delegate<void(double, SpinCommitReason)>&& callback) noexcept;
     void SetOnDragBegin(Delegate<void()>&& callback) noexcept;
     void SetOnDragEnd(Delegate<void(double)>&& callback) noexcept;
+    // 끌기를 그만둘 때(Esc·capture 잃음) 부른다. 되돌린 값의 확정(Spin)과 끌기 끝은 이 뒤에 온다:
+    // 놓은 것과 그만둔 것을 가려야 하는 쪽이 쓴다.
+    void SetOnDragCanceled(Delegate<void()>&& callback) noexcept;
     // 동적 슬라이더 범위다(24.8a절 — UE SupportDynamicSliderMaxValue·MinValue, 기본 끔). 켠 쪽
     // 끝은 값이 넘으면 넓어지고, 값이 그 끝에 있을 때 Alt+끌기로 옮길 수 있다. 그쪽 슬라이더 범위가
     // 정해져 있을 때만 움직인다.
@@ -251,6 +254,7 @@ private:
     Delegate<void(double, SpinCommitReason)> committed_;
     Delegate<void()> beginDrag_;
     Delegate<void(double)> endDrag_;
+    Delegate<void()> cancelDrag_;
     bool dynamicMax_ = false;
     bool dynamicMin_ = false;
     Delegate<void(double, bool)> dynamicChanged_;

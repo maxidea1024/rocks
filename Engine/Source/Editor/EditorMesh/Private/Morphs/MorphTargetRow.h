@@ -64,14 +64,14 @@ private:
     struct Drag {
         // 덮어쓴 값이다. 빈 값이면 Auto였다.
         Optional<float> prior{};
-        // 칸에 보이던 값이다.
-        double start = 0.0;
+        bool canceled = false;
     };
 
     Result<void> BuildWeight() noexcept;
     Result<void> BindName(const MorphTargetInfo& info) noexcept;
     Result<void> BindToolTips(const MorphTargetInfo& info) noexcept;
     void HandleDragBegin() noexcept;
+    void HandleDragCanceled() noexcept;
     void HandleChanged(double value) noexcept;
     void HandleCommitted(double value, ui::SpinCommitReason reason) noexcept;
     void HandleAutomatic(ui::CheckState state) noexcept;
@@ -89,6 +89,8 @@ private:
     // 가중치 칸이 보이는 morph다. 고치는 동안 행이 다른 항목을 받으면 확정은 앞 morph의 것이다.
     Name weightTarget_{};
     Optional<Drag> drag_{};
+    // 글을 치는 동안 휠로 값을 바꿨다. 초점이 나가면 고른 것 모두에 쓴다.
+    bool wheeled_ = false;
 };
 
 } // namespace rocks::editor

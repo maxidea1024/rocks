@@ -1,8 +1,10 @@
 #pragma once
 
+#include "MorphTargetEdits.h"
 #include "MorphTargetState.h"
 #include "MorphTargetTab.h"
 
+#include <Base/Types.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -27,11 +29,13 @@ class DockManager;
 
 namespace rocks::editor {
 
+class AssetEditorWindow;
 class EditDocument;
 class EditorAssetSession;
+class EditorCommands;
 
-// 스킨 메시 창의 morph target 도구 묶음이다(Docs/Design/MeshEditor 17.10절): 상태와 Morph Target
-// Previewer 탭. 창이 하나를 갖는다. UI 스레드 전용이다.
+// 스킨 메시 창의 morph target 도구 묶음이다(Docs/Design/MeshEditor 17.10절): 상태, 편집, Morph
+// Target Previewer 탭. 창이 하나를 갖는다. UI 스레드 전용이다.
 //
 // 사용 예:
 //   auto tools = UniquePtr<MeshMorphTools>::TryMake(allocator, allocator);
@@ -46,8 +50,12 @@ public:
     struct StartArgs {
         EditDocument* document = nullptr;
         ObjectHandle mesh{};
-        // 메시의 이름을 읽는다. null이면 탭에 이름이 없다.
+        // 메시의 이름을 읽고 메시를 고친다. null이면 탭에 이름이 없고 이름 바꾸기·지우기가 꺼진다.
         EditorAssetSession* assets = nullptr;
+        // F2·Delete의 명령이다. null이면 키가 없다(Warning).
+        const EditorCommands* commands = nullptr;
+        // 고치지 못한 까닭을 알릴 창이다. 없어도 된다.
+        AssetEditorWindow* window = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         // 가중치가 바뀌어 미리보기를 다시 그려야 할 때 부른다.
         Delegate<void()> requestRedraw{};
@@ -80,6 +88,10 @@ public:
         return state_;
     }
 
+    const SharedPtr<MorphTargetEdits>& Edits() const noexcept {
+        return edits_;
+    }
+
     const SharedPtr<MorphTargetTab>& Tab() const noexcept {
         return tab_;
     }
@@ -90,9 +102,12 @@ private:
     Allocator& allocator_;
     // 탭의 요소도 함께 쥔다.
     SharedPtr<MorphTargetState> state_;
+    SharedPtr<MorphTargetEdits> edits_;
     SharedPtr<MorphTargetTab> tab_;
     WeakPtr<ui::DockManager> docks_;
     Delegate<void()> requestRedraw_;
+    // 가중치를 쓴 뒤 더 그릴 프레임 수다. 렌더러의 이전 가중치는 한 프레임 뒤에 새 값과 같아진다.
+    uint32 settleFrames_ = 0;
     // 앞 프레임에 탭이 열려 있었다.
     bool tabOpen_ = false;
 };

@@ -2,11 +2,14 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
 
-// 스킨 메시 원본의 morph target을 읽는 함수다(Docs/Design/MeshEditor 17.10절). 스킨 메시 편집기가
-// 쓴다. 원본은 morph 하나를 정점 속성 "Morph-<이름>"과 코너 속성 "MorphNormal-<이름>"으로 갖는다.
+// 스킨 메시 원본의 morph target을 읽고 고치는 함수다(Docs/Design/MeshEditor 17.10절). 스킨 메시
+// 편집기가 쓴다. 원본은 morph 하나를 정점 속성 "Morph-<이름>"과 코너 속성 "MorphNormal-<이름>"으로
+// 갖는다.
 namespace rocks {
 
 class NamePool;
@@ -34,5 +37,23 @@ struct MorphTargetEntry {
 //   if (auto read = CollectMorphTargets(mesh, *registry.Names(), targets); !read) { return read; }
 ROCKS_MESHTOOLS_API Result<void> CollectMorphTargets(const SkeletalMesh& mesh, NamePool& names,
                                                      Array<MorphTargetEntry>& out) noexcept;
+
+// target이 어느 원본에든 있는지다. 쿠킹이 읽지 않는 원본(baked가 있는 생성 LOD의 원본)도 본다.
+// 오류: 이름을 읽지 못함.
+ROCKS_MESHTOOLS_API Result<bool> HasMorphTarget(const SkeletalMesh& mesh, NamePool& names,
+                                                Name target) noexcept;
+
+// target의 이름을 to로 바꾼다. 모든 원본과 baked의 정점·코너 속성 이름을 바꾸고 속성 차례(요소,
+// 이름)를 다시 맞춘다. 속성 값(bulk)은 그대로다. 대소문자만 바꿔도 된다. 스켈레톤의 커브 이름은
+// 고치지 않는다(UE와 같다). 오류: 이름이 될 수 없는 to InvalidArgument, 다른 morph가 to를 씀
+// AlreadyExists, target이 없음 NotFound(여기까지는 아무것도 고치지 않는다), 이름과 할당의 오류
+// (일부만 고쳤을 수 있다 — EditRecorded가 되돌린다).
+ROCKS_MESHTOOLS_API Result<void> RenameMorphTarget(SkeletalMesh& mesh, NamePool& names, Name target,
+                                                   StringView to) noexcept;
+
+// targets의 속성을 모든 원본과 baked에서 뺀다. 없는 이름은 건너뛴다. 오류: 이름을 읽지 못함(일부만
+// 뺐을 수 있다).
+ROCKS_MESHTOOLS_API Result<void> RemoveMorphTargets(SkeletalMesh& mesh, NamePool& names,
+                                                    Span<const Name> targets) noexcept;
 
 } // namespace rocks
