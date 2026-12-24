@@ -75,6 +75,8 @@ constexpr TextLiteral SectionMenuGenerateToolTipText =
 
 // 새 천의 처음 이름에 붙는 말이다(UE SCreateClothingSettingsPanel).
 constexpr StringView SectionMenuClothSuffix = "_Clothing";
+// 메시 이름을 읽지 못했을 때의 천 이름이다(UE FSkeletalMeshClothBuildParams의 기본값).
+constexpr StringView SectionMenuDefaultName = "Clothing";
 
 } // namespace
 
@@ -193,8 +195,9 @@ void MeshSectionMenu::AddClothEntries(ui::MenuBuilder& menu) noexcept {
     using Kind = ClothCreatePanel::Kind;
     const auto canUseCloth = [this]() noexcept { return CanCreate() && HasCloth(); };
     menu.AddSubMenu(Text(SectionMenuApplyText),
-                    ui::MenuFill::CreateLambda(
-                        [this](ui::MenuBuilder& cloths) noexcept { return FillApply(cloths); }),
+                    ui::MenuFill::CreateLambda([this](ui::MenuBuilder& cloths) noexcept {
+                        return Reported(FillApply(cloths));
+                    }),
                     {.canExecute = Delegate<bool()>::CreateLambda(canUseCloth),
                      .toolTip = Text(SectionMenuApplyToolTipText)});
     menu.AddEntry(
@@ -209,16 +212,27 @@ void MeshSectionMenu::AddClothEntries(ui::MenuBuilder& menu) noexcept {
          .toolTip = Text(SectionMenuRemoveToolTipText)});
     menu.AddSubMenu(
         Text(SectionMenuCreateText),
-        ui::MenuFill::CreateLambda(
-            [this](ui::MenuBuilder& create) noexcept { return FillCreate(create, Kind::Cloth); }),
+        ui::MenuFill::CreateLambda([this](ui::MenuBuilder& create) noexcept {
+            return Reported(FillCreate(create, Kind::Cloth));
+        }),
         {.canExecute = Delegate<bool()>::CreateLambda([this]() noexcept { return CanCreate(); }),
          .toolTip = Text(SectionMenuCreateToolTipText)});
     menu.AddSubMenu(Text(SectionMenuCreateLodText),
                     ui::MenuFill::CreateLambda([this](ui::MenuBuilder& create) noexcept {
-                        return FillCreate(create, Kind::Lod);
+                        return Reported(FillCreate(create, Kind::Lod));
                     }),
                     {.canExecute = Delegate<bool()>::CreateLambda(canUseCloth),
                      .toolTip = Text(SectionMenuCreateLodToolTipText)});
+}
+
+Result<void> MeshSectionMenu::Reported(Result<void>&& filled) const noexcept {
+    if (!filled) {
+        Log::Warning(LogEditorMesh,
+                     "A menu of section {Section} of LOD {Lod} could not be filled: {Error}",
+                     section_.section, section_.lod, ErrorCodeName(filled.Error()));
+    }
+
+    return Move(filled);
 }
 
 Result<void> MeshSectionMenu::FillApply(ui::MenuBuilder& menu) noexcept {
@@ -297,7 +311,11 @@ Result<void> MeshSectionMenu::ReadDefaults(ClothCreatePanel::Args& args) const n
     }
 
     if (auto named = args_.layout->AssetNameOf(args_.mesh, args.name); !named) {
-        return named;
+        // 이름은 고칠 수 있는 칸이다. 만들기를 막지 않는다.
+        Log::Warning(LogEditorMesh,
+                     "The name of the mesh could not be read for the new clothing: {Error}",
+                     ErrorCodeName(named.Error()));
+        return args.name.TryAssign(SectionMenuDefaultName);
     }
 
     return args.name.TryAppend(SectionMenuClothSuffix);

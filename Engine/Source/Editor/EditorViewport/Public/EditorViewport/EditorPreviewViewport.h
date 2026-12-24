@@ -164,9 +164,9 @@ public:
     // 클릭한 자리에 문맥 메뉴를 연다. 열려 있으면 닫고 다시 연다. makeMenu는 이 호출 안에서만
     // 부른다. 메뉴가 부르는 대상이 부서지기 전에 CloseContextMenu로 닫는다.
     //
-    // 고르기의 답은 클릭 몇 프레임 뒤에 오므로, 그 사이 새 누름이 시작됐으면 열지 않는다(카메라
-    // 끌기를 끊지 않는다). 오류: Initialize 전이거나 화면에 없음 NotReady, 누르는 중 Busy,
-    // makeMenu의 오류.
+    // 고르기의 답은 클릭 몇 프레임 뒤에 온다. 그때 viewport에서 단추를 누르고 있으면 열지
+    // 않는다(카메라 끌기를 끊지 않는다). 오류: makeMenu가 비었음 InvalidArgument, Initialize
+    // 전이거나 화면에 없음 NotReady, 누르는 중 Busy, makeMenu의 오류.
     //
     // 사용 예(고르기 처리기 안에서):
     //   auto opened = viewport->OpenContextMenu(

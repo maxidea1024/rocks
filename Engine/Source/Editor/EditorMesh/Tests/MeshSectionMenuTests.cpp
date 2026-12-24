@@ -132,7 +132,7 @@ struct SectionMenuBench {
 
     // 메뉴가 모르는 편집이다.
     bool EditElsewhere() noexcept {
-        const StringView fields[] = {"physicsAsset", "sourceLods"};
+        const StringView fields[] = {"sourceLods"};
         return scene.EditBody(fields, [](SkeletalMesh& mesh) noexcept {
             mesh.sourceLods[0].screenSize.defaultValue += 0.125f;
         });
@@ -174,6 +174,19 @@ TEST(MeshSectionMenu_OpensOnRightClick) {
     REQUIRE(menu.Open(0));
     CHECK(FindText(menu.Menu(), "LOD0 - Section 0") != nullptr);
     CHECK(menu.UndoCount() == before && menu.notices.notices == 0u);
+
+    // 답이 왔을 때 단추를 누르고 있으면 강조만 하고 열지 않는다.
+    menu.bench->Viewport().CloseContextMenu();
+    menu.bench->Click(input::MouseButton::Right);
+    ui::PointerEvent press{ui::PointerEventType::Down, SectionClickAt};
+    press.button = input::MouseButton::Right;
+    REQUIRE(menu.bench->app.RoutePointer(press));
+    REQUIRE(menu.bench->Answer(menu.renderer.body, 1));
+    CHECK(menu.Menu() == nullptr);
+    CHECK(menu.bench->State().HighlightedSection() == (MeshSectionRef{0, 1}));
+    press.type = ui::PointerEventType::Up;
+    REQUIRE(menu.bench->app.RoutePointer(press));
+    REQUIRE(menu.bench->Answer(menu.renderer.body, 1) && menu.Menu() != nullptr);
 
     // 창을 놓으면 메뉴도 닫힌다.
     menu.bench->window->window->Release();
@@ -258,10 +271,15 @@ TEST(MeshSectionMenu_CreatesClothLod) {
     panel->SelectTarget(Belt);
     panel->SelectTargetLod(1);
     REQUIRE(panel->CanCreate());
+    REQUIRE(panel->RemoveFromMesh()->SetState(ui::CheckState::Checked));
     panel->Create();
+    CHECK(menu.Menu() == nullptr);
     CHECK(menu.UndoCount() == before + 1);
+    // 섹션을 묶지는 않는다.
     CHECK(menu.scene.ReadBody([](const SkeletalMesh& mesh) noexcept {
-        return mesh.clothing.Size() == 2 && mesh.clothing[Belt].lods.Size() == 2;
+        return mesh.clothing.Size() == 2 && mesh.clothing[Belt].lods.Size() == 2 &&
+               mesh.sourceLods[0].clothBindings.IsEmpty() && mesh.sectionInfo.Size() == 1 &&
+               mesh.sectionInfo[0].section == 0 && mesh.sectionInfo[0].info.disabled;
     }));
     CHECK(!menu.bench->State().HighlightedSection().HasValue());
 }
@@ -287,10 +305,11 @@ TEST(MeshSectionMenu_IgnoresChangedDocument) {
     REQUIRE(menu.Open(1));
     REQUIRE(menu.EditElsewhere());
     usize recorded = menu.UndoCount();
+    WarningCapture warnings;
     ui::Element* const cloths = menu.SubMenu(ApplyLabel);
     REQUIRE(cloths != nullptr);
     SectionMenuBench::RowIn(cloths, "Belt - LOD0")->Invoke();
-    CHECK(menu.UndoCount() == recorded);
+    CHECK(menu.UndoCount() == recorded && warnings.Take() == 1u);
     CHECK(menu.Section(1).cloth == MeshDetailsLayout::NoCloth);
 
     REQUIRE(menu.Open(1));
@@ -299,13 +318,31 @@ TEST(MeshSectionMenu_IgnoresChangedDocument) {
     recorded = menu.UndoCount();
     panel->Create();
     CHECK(menu.Menu() == nullptr);
-    CHECK(menu.UndoCount() == recorded && menu.ClothCount() == 2u);
+    CHECK(menu.UndoCount() == recorded && menu.ClothCount() == 2u && warnings.Take() == 1u);
+
+    REQUIRE(menu.Open(1));
+    const HeldPanel lods = menu.Panel(CreateLodLabel);
+    REQUIRE(lods && menu.EditElsewhere());
+    recorded = menu.UndoCount();
+    lods->SelectTarget(Belt);
+    lods->SelectTargetLod(1);
+    lods->Create();
+    CHECK(menu.UndoCount() == recorded && warnings.Take() == 1u);
 
     REQUIRE(menu.Open(1));
     REQUIRE(menu.EditElsewhere());
     recorded = menu.UndoCount();
     REQUIRE(menu.Invoke("Generate section 1 up to LOD 0"));
-    CHECK(menu.UndoCount() == recorded);
+    CHECK(menu.UndoCount() == recorded && warnings.Take() == 1u);
+
+    // 입힌 섹션의 벗기기도 같다.
+    menu.bench->window->window->DetailsLayout()->SetSectionCloth(0, 1, Belt, 0);
+    REQUIRE(menu.Open(1));
+    REQUIRE(menu.EditElsewhere());
+    recorded = menu.UndoCount();
+    REQUIRE(menu.Invoke(RemoveLabel));
+    CHECK(menu.UndoCount() == recorded && warnings.Take() == 1u);
+    CHECK(menu.Section(1).cloth == Belt);
     CHECK(menu.notices.notices == 0u);
 }
 

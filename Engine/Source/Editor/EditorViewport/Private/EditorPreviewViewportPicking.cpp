@@ -101,6 +101,10 @@ void EditorPreviewViewport::OnEditorPickResultLost() noexcept {
 
 Result<void> EditorPreviewViewport::OpenContextMenu(const EditorViewportClick& click,
                                                     const ContextMenuFactory& makeMenu) noexcept {
+    if (!makeMenu.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const IntVec2 size = view_ ? view_->PixelSize() : IntVec2{};
     if (!initialized_ || size.x <= 0 || size.y <= 0) {
         return Result<void>::Failure(ErrorCode::NotReady);

@@ -73,6 +73,8 @@ public:
 private:
     Result<SharedPtr<ui::Element>> MakeMenu(ui::MenuAnchor& root) noexcept;
     void AddClothEntries(ui::MenuBuilder& menu) noexcept;
+    // 하위 메뉴를 채우지 못했으면 로그를 남긴다(메뉴는 까닭 없이 열리지 않을 뿐이다).
+    Result<void> Reported(Result<void>&& filled) const noexcept;
     Result<void> FillApply(ui::MenuBuilder& menu) noexcept;
     Result<void> FillCreate(ui::MenuBuilder& menu, ClothCreatePanel::Kind kind) noexcept;
     // 새 천 판의 처음 값(이름·physics asset)이다.

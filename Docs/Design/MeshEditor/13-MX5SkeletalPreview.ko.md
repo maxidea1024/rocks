@@ -91,7 +91,8 @@ Rocks:
 
 1. 스킨 메시 창만 있다. 묶음·글·켜짐 조건은 1.4절과 3장 MXC5 그대로다.
    - 섹션을 오른쪽 클릭하면 강조한 뒤 누른 자리에 연다. 빈 곳은 열지 않는다. 답을 기다리는 사이 단추를 다시 누르고 있으면 열지 않는다(`EditorPreviewViewport::OpenContextMenu`가 `Busy`).
-   - LOD 묶음의 "Generate section {k} up to LOD {n}"은 Details의 Generate Up To와 같은 편집(`SetGenerateUpTo`)이다. UE처럼 늘 켜져 있다.
+   - LOD 묶음의 "Generate section {k} up to LOD {n}"은 Details의 Generate Up To와 같은 편집(`SetGenerateUpTo`)이다. 읽기 전용이 아니면 늘 켜져 있다(UE와 같다).
+   - 하위 메뉴를 채우지 못하면 Warning을 남긴다. 메시 이름을 읽지 못하면 새 천 이름은 "Clothing"이다.
 2. 메뉴는 연 순간의 LOD·섹션·문서 revision을 갖는다. 실행할 때 revision이 다르면 Warning 뒤 아무 일도 하지 않는다(12.4절 1과 같은 규칙).
 3. **Apply·Remove**는 Details 콤보와 같은 편집(`SetSectionCloth`)을 부르고 실패 알림도 같다.
 4. **만들기 두 패널**은 하위 메뉴 안의 `ClothCreatePanel` 하나다. 칸은 13.1절 4다. Create는 메뉴를 닫고 MeshTools의 만들기 함수를 `EditFields` 하나로 부른다(실행 취소 하나). 성공하면 네 값을 비우고, 실패하면 알림과 로그를 남기고 메시는 그대로다.
