@@ -12,8 +12,9 @@ public sealed class Abilities : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
+    // AssetRuntime, Curves, CurveAssets: effects are assets and their numbers can follow a curve table row (section 3.2).
     // GameplayTasks: the component runs ability tasks (UE UAbilitySystemComponent derives from UGameplayTasksComponent).
-    protected override string[] PublicDependencies => ["ObjectRuntime", "Tags", "World", "GameplayTasks"];
+    protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Curves", "CurveAssets", "Tags", "World", "GameplayTasks"];
 
     // Gameplay: the player state that owns the ability system of a pawn (section 2.7).
     protected override string[] PrivateDependencies => ["Gameplay"];

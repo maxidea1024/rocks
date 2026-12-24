@@ -3,6 +3,139 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AbilityEffect::clearOnOverflow",
+      "id": "62e7a03164ed4f19a96073df82cc02de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::cueNeedsModifier",
+      "id": "45929191d9eb4be180aaacabf698836f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::cues",
+      "id": "32d6934ef1f7427bbac5fdc1fdb095b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::denyOverflow",
+      "id": "a9a50f30eff54a8fa970f8e89979bdbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::duration",
+      "id": "b28bd4222295494d9f806a3576a4c63d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::durationPolicy",
+      "id": "f4dd06d975d948a2b31a397cbfedb998",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::executeOnApply",
+      "id": "0916ae5ca7294f2787746440c259427e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::maxDuration",
+      "id": "cb9721e50ffd4337ae3750bc3dad4416",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::modifiers",
+      "id": "66f677a85c50408aa3a55b37e45307d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::overflowEffects",
+      "id": "bc1efb5637584c57a767c57bb9bbdb51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::period",
+      "id": "cc74fdbc9b1447a9ae383800e317abbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::periodInhibition",
+      "id": "d5f957cf45d141d88aacdb0577d2dc26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::scaleByStacks",
+      "id": "20bcfb1358d0436c93b98d9eb312bf47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::stackDuration",
+      "id": "0d58be20d4074cada3920fd051b0b91e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::stackExpiration",
+      "id": "9244451e89504764902ed7003d754f01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::stackLimit",
+      "id": "62ef8396ccf14669968b3ab71b1cd536",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::stackPeriod",
+      "id": "9219e954a6d847379fd7e7adea1dc40e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::stacking",
+      "id": "f718fcbc1e684296b01e21e5a796e4cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityEffect::suppressStackCues",
+      "id": "3793a943e9cb40a19bc6105f0a28c7b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilitySystemComponent::attributeSetObjects_",
       "id": "4db41307674943a69c6cbc464bd63dff",
       "aliases": [],
@@ -26,6 +159,83 @@
       "kind": "field",
       "name": "rocks::AttributeInitial::value",
       "id": "c2d1d1fc3ca64865900cef0aaf116544",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::attribute",
+      "id": "27183699fe714cdd9d3cf82e46204db8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::channel",
+      "id": "23e7eda65e1846adaa90d4fe53103c45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::coefficient",
+      "id": "d669383d0a2d4c0b881326cdf61f3c9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::curve",
+      "id": "766b56f854e544b28aef4a586d53cd7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::postAdd",
+      "id": "b9533318b7484c10bcd51b7b9508808e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::preAdd",
+      "id": "f1c7bb386d064c3fb07cdf2678ec99b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::side",
+      "id": "c2f081d7cae84e8892edb448db1c2f7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::snapshot",
+      "id": "1bdbc49d436a48f2b702403b75bd77e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::sourceTags",
+      "id": "ddd66b618e6e4241bcb4b8c37870d3ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::targetTags",
+      "id": "888ed4a6f75545d095635fe29e480113",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttributeMagnitude::value",
+      "id": "c4c9beeee57b420e930351edef501c85",
       "aliases": [],
       "retired": false
     },
@@ -72,6 +282,139 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::CallerMagnitude::fallback",
+      "id": "b668a8cfc5654f2f80ca5b0b54282d7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CallerMagnitude::name",
+      "id": "79cc52c477b242989ce2bfdf4f711d09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CallerMagnitude::optional",
+      "id": "d0f79b84244b45258720adbf2398e018",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CallerMagnitude::tag",
+      "id": "5543501371fe41f29138981688a1f60b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectCue::magnitude",
+      "id": "6615ec73c30a4827bc2c9a8e5158d06e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectCue::maxLevel",
+      "id": "e75d0b3aab89408bbb446de175990700",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectCue::minLevel",
+      "id": "9f7c67feb9b948d08bed1bc88f631746",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectCue::tags",
+      "id": "8291d402761a4582ab387dc52577a5e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectModifier::attribute",
+      "id": "fe60dcd4ff634904b07228f97c569632",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectModifier::channel",
+      "id": "a30eda30db0c4c4fbd8754d61dbc6d95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectModifier::magnitude",
+      "id": "fa715210db474af39eb7382035035ec6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectModifier::op",
+      "id": "2b808875ebce4c04bea205fcd1c95606",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectModifier::sourceTags",
+      "id": "8ec3132560504c319d0c1f41cd310718",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectModifier::targetTags",
+      "id": "a2f4134ed9ea4abf87e6ca2a384ecb66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LeveledMagnitude::magnitude",
+      "id": "0349bf13cdd94432ab886c74cb869dc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LeveledValue::row",
+      "id": "591345155ad44f41b111a0f212d8580f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LeveledValue::table",
+      "id": "b80457b4fef2432fb08b1d48b221a15c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LeveledValue::value",
+      "id": "fb08a16c6c664705be4a73494e08f691",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityEffect",
+      "id": "110c17704f7f45fb964c13534c87b143",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AbilitySystemComponent",
       "id": "7068fda902a0455a97f44dfecfad9277",
@@ -80,8 +423,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AttributeCaptureSide",
+      "id": "7298e1f5798d4a3bbb627c06ae9fb6d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeCaptureValue",
+      "id": "f2cc65a1a6854c94b637b6f3e98f0024",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AttributeInitial",
       "id": "eebb0bfc3d894ac78b6df97435b0f0e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AttributeMagnitude",
+      "id": "61f2497a86b54d469007aa14de9c15d4",
       "aliases": [],
       "retired": false
     },
@@ -122,8 +486,92 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CallerMagnitude",
+      "id": "5226f55c9a714e50b06c5f653eadd627",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectCue",
+      "id": "d738192392c14e50a7b0f602276caee1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectDurationPolicy",
+      "id": "be660b8ab25f4308a53326d045f62951",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectMagnitude",
+      "id": "34586837be274a67b8664635d953eef2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectModifier",
+      "id": "cb8b3d71d5ef4beaad3d83070dacbb54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectPeriodInhibition",
+      "id": "820fcace98cd4ce9ba50f0f2b39d8eae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectStackDuration",
+      "id": "2a5d354cb05e416b990217b35922a86c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectStackExpiration",
+      "id": "000abf69a8a64d158f2a1a0eb04ee608",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectStackPeriod",
+      "id": "9463488853be40e28a2e2f9635dff438",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectStacking",
+      "id": "c7205e39b0b644f68f1649867346cf19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::IAbilitySystemOwner",
       "id": "784c8406be0e404899a42151b50b6115",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LeveledMagnitude",
+      "id": "d3ff85f7d3a64f8b968be55b0b8e8268",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LeveledValue",
+      "id": "dfc0837484a8429995828370046bd211",
       "aliases": [],
       "retired": false
     }

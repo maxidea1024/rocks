@@ -6,7 +6,7 @@ AB2의 앞 절반이다. UE 원본은 `GA/Public/GameplayEffect.h`와 `GA/Privat
 
 ## 3.1 `AbilityEffect`
 
-`PrimaryDataAsset`이다. 칸은 UE 효과 클래스의 기본값과 같다.
+`Asset`을 바로 상속하는 데이터 에셋이다. 칸은 UE 효과 클래스의 기본값과 같다. `executions`와 `rules`는 AB3, `savable`은 AB8에서 넣는다(1.5절).
 
 | 묶음 | 칸 |
 |---|---|
@@ -22,7 +22,7 @@ AB2의 앞 절반이다. UE 원본은 `GA/Public/GameplayEffect.h`와 `GA/Privat
 - `overflowEffects`처럼 다른 에셋을 가리키는 목록은 `ObjectRefArray`다. 에셋끼리는 강하게 가리킬 수 있다. 참조와 값이 함께 있는 목록은 하위 객체의 목록이거나 `StructRefArray`다.
 - 변경과 규칙이 하위 객체인 까닭: 커브 테이블을 가리키는 강한 참조를 갖는데, 참조를 가진 구조체는 값 배열의 원소가 될 수 없다. 하위 객체면 크기의 종류도 다형으로 고른다.
 
-`EffectModifier`는 `{AttributeRef attribute, AttributeOp op, uint8 channel, EffectMagnitude* magnitude, TagRequirements sourceTags, TagRequirements targetTags}`다. `TagRequirements`는 `{TagIdSet required, TagIdSet ignored, TagQuery query}`다. 이 저장소에 아직 없는 타입이라 `Tags` 모듈에 만든다. 에셋에는 이름으로 적고 실행 사본에서 id로 푼다.
+`EffectModifier`는 `{AttributeRef attribute, AttributeOp op, uint8 channel, EffectMagnitude* magnitude, TagRequirements sourceTags, TagRequirements targetTags}`다. `TagRequirements`는 `Tags` 모듈의 태그 조건이다([태그 사전](../TagDictionary.ko.md) 8.1절). 에셋에는 저장 값으로 적고 실행 사본에서 번호로 푼다(`ResolvedTagRequirements`).
 
 ## 3.2 `LeveledValue`
 
@@ -50,8 +50,11 @@ AB2의 앞 절반이다. UE 원본은 `GA/Public/GameplayEffect.h`와 `GA/Privat
 
 `AbilityEffectTemplate`은 에셋 하나의 읽기 전용 값이다. 에셋 참조를 갖지 않는다. 뿌리 에셋(부여한 능력이나 직접 적용한 효과)마다 `AbilityTemplateSet`이 있고, 뿌리에서 닿는 효과와 능력을 모두 갖는다.
 
+- `BuildAbilityTemplateSet(assets, access, effect, dictionary, allocator)`가 뿌리에서 닿는 효과를 차례로 읽어 만든다. 뿌리의 번호는 0이다. 사본은 바뀌지 않으므로 어느 스레드에서도 읽는다. 태그 사전보다 오래 살지 못한다.
 - 효과끼리 서로를 가리킬 수 있다(A가 끝나면 B, B가 끝나면 A). 묶음 안에서는 번호로 가리키므로 고리가 문제되지 않는다.
-- 태그·수치·커브 행을 여기서 푼다. 하나라도 틀리면 사본이 만들어지지 않고 Error가 에셋과 자리를 말한다. 틀린 줄만 빼고 돌리지 않는다.
+- 크기는 종류마다 다른 구조체 하나를 담는 `EffectMagnitudeTemplate`(`Variant`)이다. 커브 행은 테이블에서 베낀 `CurveRowTemplate`이다. 크기가 읽을 수치는 효과의 `captures`에 겹치지 않게 모으고, 크기는 그 번호만 갖는다.
+- 효과는 패키지의 대표 에셋이어야 한다. 같은 효과인지를 에셋 id로 가르는데(ABD4), 다른 에셋 안에 든 효과는 id가 없다.
+- 태그·수치·커브 행을 여기서 푼다. 하나라도 틀리면 사본이 만들어지지 않는다. 닿는 효과의 잘못을 모두 찾아, 하나에 Error 한 줄로 에셋과 자리를 말한다. 틀린 줄만 빼고 돌리지 않는다.
 - 개발 중 에셋을 고치면 새 사본을 만든다. 이미 붙은 효과는 옛 사본으로 끝까지 간다. 새 적용부터 새 값을 쓴다. 쌓기는 에셋 id로 같은 효과를 찾으므로 옛 것 위에 쌓이면 새 사본으로 바뀐다(4.3절).
 
 ### 사본 읽기
@@ -85,9 +88,9 @@ World 객체는 에셋을 강하게 가리킬 수 없다(ERD60). 컴포넌트의
 
 ## 3.6 쿠킹 검사
 
-`AbilitiesCook`이 에셋마다 본다. 실행 때의 거절과 같은 함수를 쓴다.
+`AbilitiesCook`(AB2d)이 에셋마다 본다. 사본을 만들 때와 같은 함수(`ValidateAbilityEffect`)를 쓴다. 잘못 하나는 `AbilityEffectIssue{kind, part, item}`이다. `part`는 자리(기간, 최대 기간, 주기, 변경, 넘침 효과, 연출 신호, 효과 전체)이고 `item`은 목록 안의 번호다. 편집기도 이 값으로 칸을 표시한다. 같은 자리의 같은 잘못은 한 번만 적는다.
 
-- Sparks로 만든 수치 묶음과 능력 클래스는 쿠킹 때 등록되어 있지 않을 수 있다(StateTree 13.4절). 그런 클래스의 수치 이름과 파라미터 이름은 쿠킹에서 보지 않고 사본을 만들 때 본다. 나머지 검사는 그대로 한다.
-- 효과: 없는 수치·태그·커브 행, 크기가 빈 변경, `Timed`인데 기간이 없음, `Instant`인데 주기·쌓기·태그 주기·계속 조건이 있음, `clearOnOverflow`인데 `denyOverflow`가 아님(UE는 말없이 아무 일도 하지 않는다), 1ms보다 짧은 고정 기간, 같은 종류의 규칙 둘, 주기 효과에 `RemoveOther`(UE도 막는다), 쌓지 않는데 넘침 효과가 있음, 0보다 작은 한도.
+- Sparks로 만든 수치 묶음과 능력 클래스는 쿠킹 때 등록되어 있지 않을 수 있다(StateTree 13.4절). 그런 클래스의 수치 이름과 파라미터 이름은 쿠킹에서 보지 않고 사본을 만들 때 본다. 그래서 모르는 묶음(`UnknownAttributeSet`)과 없는 수치(`UnknownAttribute`)를 가르고, 쿠킹은 앞의 것을 넘긴다. 나머지 검사는 그대로 한다.
+- 효과: 없는 수치·태그·커브 행, 크기가 빈 변경, `Timed`인데 기간이 없음, `Instant`인데 주기·쌓기·태그 주기·계속 조건이 있음, `clearOnOverflow`인데 `denyOverflow`가 아님(UE는 말없이 아무 일도 하지 않는다), 1ms보다 짧은 고정 기간·최대 기간·주기(레벨이나 수치에 따라 바뀌는 값은 적용할 때 본다), 유한하지 않은 수, 0부터 9까지가 아닌 단계, 모양이 깨진 태그 질의, 태그도 이름도 없는 `CallerMagnitude`, 태그가 없는 연출 신호, 같은 종류의 규칙 둘, 주기 효과에 `RemoveOther`(UE도 막는다), 쌓지 않거나 한도가 없는데 넘침 효과가 있음. 규칙에 대한 것은 AB3에서 넣는다. 쓰지 않는 칸은 보지 않는다. 예를 들어 `Infinite` 효과에 남은 `duration`이 틀렸어도 잘못이 아니다.
 - 능력: 태그를 주지 않는 재사용 대기 효과(ABD10), 즉시가 아닌 비용 효과, 비용에 더하기가 아닌 변경(6.4절), 비용이나 대기 효과에 확률 규칙(6.5절), 클래스에 없는 파라미터 이름.
 - 넘침·이어지는 효과가 조건 없이 자기 자신을 바로 부르면 Error다. 실행 때는 깊이 16에서 멈추고 Error를 남긴다.

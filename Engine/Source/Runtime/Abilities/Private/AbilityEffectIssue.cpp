@@ -1,0 +1,75 @@
+#include <Abilities/AbilityEffectIssue.h>
+
+namespace rocks {
+
+const char* DescribeAbilityEffectIssue(AbilityEffectIssue::Kind kind) noexcept {
+    using Kind = AbilityEffectIssue::Kind;
+    switch (kind) {
+    case Kind::Unreadable:
+        return "it is empty or can't be read";
+    case Kind::MissingDuration:
+        return "a timed effect needs a duration";
+    case Kind::TooShort:
+        return "the time is shorter than one millisecond";
+    case Kind::InstantPeriod:
+        return "an instant effect can't have a period";
+    case Kind::InstantStacking:
+        return "an instant effect can't stack";
+    case Kind::ClearWithoutDeny:
+        return "clearOnOverflow does nothing without denyOverflow";
+    case Kind::OverflowWithoutLimit:
+        return "overflow effects need stacking and a stack limit";
+    case Kind::OverflowIntoItself:
+        return "the effect overflows into itself";
+    case Kind::MissingMagnitude:
+        return "the modifier has no magnitude";
+    case Kind::InvalidChannel:
+        return "the channel must be 0 to 9";
+    case Kind::MissingAttribute:
+        return "no attribute is chosen";
+    case Kind::UnknownAttributeSet:
+        return "the attribute set class is not registered";
+    case Kind::UnknownAttribute:
+        return "the attribute set has no such attribute";
+    case Kind::UnknownTag:
+        return "it uses a tag that is not in the tag dictionary";
+    case Kind::MalformedTagQuery:
+        return "the tag query is malformed";
+    case Kind::MissingCurveRow:
+        return "the curve table has no such row";
+    case Kind::NotFinite:
+        return "a number is not finite";
+    case Kind::MissingCallerKey:
+        return "a set-by-caller magnitude needs a tag or a name";
+    case Kind::MissingCueTag:
+        return "the cue has no tag";
+    case Kind::InvalidCueLevels:
+        return "the cue's highest level is below its lowest level";
+    }
+
+    return "unknown problem";
+}
+
+const char* AbilityEffectPartName(AbilityEffectIssue::Part part) noexcept {
+    using Part = AbilityEffectIssue::Part;
+    switch (part) {
+    case Part::Effect:
+        return "effect";
+    case Part::Duration:
+        return "duration";
+    case Part::MaxDuration:
+        return "maximum duration";
+    case Part::Period:
+        return "period";
+    case Part::Modifier:
+        return "modifier";
+    case Part::OverflowEffect:
+        return "overflow effect";
+    case Part::Cue:
+        return "cue";
+    }
+
+    return "unknown part";
+}
+
+} // namespace rocks

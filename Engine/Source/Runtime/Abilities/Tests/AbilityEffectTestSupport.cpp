@@ -1,0 +1,147 @@
+#include "AbilityEffectTestSupport.h"
+
+#include <AbilitiesTestFixtures/AbilitiesTestFixtures.module.generated.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <Object/ConstructionContext.h>
+#include <Tags/Tests/TagsTestSupport.h>
+
+// EffectScene의 정의다. 모듈 생성 헤더는 번역 단위만 include한다
+// (Docs/Design/ReflectionGeneratedSources.ko.md 8절).
+namespace rocks::ability_test {
+
+namespace {
+
+constexpr usize EffectReportBytes = 256;
+constexpr float LowLevel = 1.0f;
+constexpr float HighLevel = 3.0f;
+
+constexpr StringView EffectTagText =
+    R"({ tags: [ { name: "State.Stunned.Long" }, { name: "State.Rooted" }, { name: "Team" } ] })";
+
+} // namespace
+
+EffectScene::EffectScene() noexcept
+    : memory(env.allocator), dictionary(env.allocator), assets(*env.source),
+      access(assets.OwnerAccess()), packages(env.allocator) {
+    StringBuilder<EffectReportBytes> report(env.allocator);
+    if (!env.Ready() || !generated::AbilitiesTestFixtures::RegisterModuleTypes(env.modules) ||
+        !tags::tagstest::TryBuildFromText(env.allocator, EffectTagText, dictionary, report)) {
+        platform::Fatal("The effect test scene could not be prepared");
+    }
+}
+
+ObjectHandle EffectScene::Representative(TypeId type) noexcept {
+    ConstructionContext transaction(assets, access);
+    auto package = NewPackage(transaction, asset_test::FixedId(FirstPackage + packages.Size() + 1),
+                              PackageKind::Editor);
+    if (!package) {
+        platform::Fatal("Test package could not be made");
+    }
+
+    auto asset = NewRepresentativeAsset(transaction, package.Value(), type);
+    if (!asset) {
+        platform::Fatal("Test asset could not be made");
+    }
+
+    auto root = transaction.Commit();
+    if (!root || !packages.TryPushBack(Move(root.Value()))) {
+        platform::Fatal("Test package could not be kept");
+    }
+
+    return asset.Value();
+}
+
+ObjectHandle EffectScene::Table(StringView row, float low, float high) noexcept {
+    const ObjectHandle table = Representative(TypeIdOf<CurveTableAsset>());
+    auto added = Get<CurveTableAsset>(table).TryAddPlainRow(Text(row));
+    if (!added || !added.Value()->TryAddKey(LowLevel, low) ||
+        !added.Value()->TryAddKey(HighLevel, high)) {
+        platform::Fatal("Test curve row could not be made");
+    }
+
+    return table;
+}
+
+Name EffectScene::Text(StringView text) noexcept {
+    auto name = env.names.TryIntern(text);
+    if (!name) {
+        platform::Fatal("Test name could not be made");
+    }
+
+    return name.Value();
+}
+
+AttributeRef EffectScene::Vital(StringView attribute) noexcept {
+    AttributeRef ref;
+    ref.set = ClassRef<AttributeSet>::Of<TestVitalsSet>();
+    ref.attribute = Text(attribute);
+    return ref;
+}
+
+ObjectHandle EffectScene::Leveled(ObjectHandle effect, float value) noexcept {
+    const ObjectHandle made = Sub<LeveledMagnitude>(effect);
+    Get<LeveledMagnitude>(made).magnitude.value = value;
+    return made;
+}
+
+ObjectHandle EffectScene::FromAttribute(ObjectHandle effect, StringView attribute,
+                                        AttributeCaptureSide side, bool snapshot) noexcept {
+    const ObjectHandle made = Sub<AttributeMagnitude>(effect);
+    AttributeMagnitude& magnitude = Get<AttributeMagnitude>(made);
+    magnitude.attribute = Vital(attribute);
+    magnitude.side = side;
+    magnitude.snapshot = snapshot;
+    return made;
+}
+
+ObjectHandle EffectScene::Modifier(ObjectHandle effect, StringView attribute, AttributeOp op,
+                                   ObjectHandle magnitude) noexcept {
+    const ObjectHandle made = Sub<EffectModifier>(effect);
+    EffectModifier& modifier = Get<EffectModifier>(made);
+    modifier.attribute = Vital(attribute);
+    modifier.op = op;
+    Link<EffectModifier>(made, modifier.magnitude,
+                         magnitude.IsNull() ? Leveled(effect, 1.0f) : magnitude);
+    Append<AbilityEffect>(effect, Edit(effect).modifiers, made);
+    return made;
+}
+
+void EffectScene::SetDuration(ObjectHandle effect, float seconds) noexcept {
+    AbilityEffect& data = Edit(effect);
+    data.durationPolicy = EffectDurationPolicy::Timed;
+    Link<AbilityEffect>(effect, data.duration, Leveled(effect, seconds));
+}
+
+void EffectScene::AddTag(tags::TagSet& out, StringView name) noexcept {
+    const tags::TagId found = dictionary.Find(name);
+    if (!found.IsValid() || !out.tags.TryPushBack(tags::Tag{dictionary.IdOf(found)})) {
+        platform::Fatal("Test tag could not be added");
+    }
+}
+
+Array<AbilityEffectIssue> EffectScene::Issues(ObjectHandle effect) noexcept {
+    Array<AbilityEffectIssue> issues(env.allocator);
+    if (!ValidateAbilityEffect(assets, access, effect, dictionary, issues)) {
+        platform::Fatal("Test effect could not be checked");
+    }
+
+    return issues;
+}
+
+SharedPtr<const AbilityTemplateSet> EffectScene::Built(ObjectHandle effect) noexcept {
+    auto made = Build(effect);
+    if (!made) {
+        platform::Fatal("Test effect template could not be built");
+    }
+
+    return Move(made.Value());
+}
+
+void EffectScene::Discard(ObjectHandle handle) noexcept {
+    if (!assets.Discard(access, handle)) {
+        platform::Fatal("Test asset object could not be discarded");
+    }
+}
+
+} // namespace rocks::ability_test

@@ -1,0 +1,355 @@
+#include "AbilityEffectTestSupport.h"
+
+#include <Abilities/AbilityEffectIssue.h>
+#include <Abilities/AbilityEffectTemplate.h>
+#include <Abilities/AbilityTemplateSet.h>
+#include <Core/Move.h>
+#include <Core/Text/StringView.h>
+
+// 효과 에셋을 실행 사본으로 만드는 시험이다(Docs/Design/Abilities 3.4절).
+namespace rocks::test {
+namespace {
+namespace ability_template_tests_file {
+
+using ability_test::AbilityLogs;
+using ability_test::EffectScene;
+using ability_test::VitalKeys;
+
+TEST(AbilityTemplate_EmptyEffectIsInstant) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    CHECK(scene.Issues(asset).IsEmpty());
+    const SharedPtr<const AbilityTemplateSet> set = scene.Built(asset);
+    REQUIRE(set->Effects().Size() == 1);
+    const AbilityEffectTemplate& effect = set->Effect(AbilityTemplateSet::Root);
+    CHECK(effect.asset == asset_test::FixedId(EffectScene::FirstPackage + 1));
+    // 대표 에셋은 이름이 비어 있어 id로 부른다.
+    CHECK(effect.name.View().ByteCount() == 36);
+    CHECK(effect.IsInstant());
+    CHECK(!effect.HasPeriod());
+    CHECK(!effect.duration.HasValue());
+    CHECK(!effect.maxDuration.HasValue());
+    CHECK(effect.executeOnApply);
+    CHECK(effect.scaleByStacks);
+    CHECK(effect.cueNeedsModifier);
+    CHECK(effect.modifiers.IsEmpty());
+    CHECK(effect.captures.IsEmpty());
+}
+
+TEST(AbilityTemplate_CopiesEveryField) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    const ObjectHandle spilled = scene.Effect();
+    scene.SetDuration(asset, 10.0f);
+    AbilityEffect& data = scene.Edit(asset);
+    scene.Link<AbilityEffect>(asset, data.maxDuration, scene.Leveled(asset, 30.0f));
+    data.period.value = 0.5f;
+    data.executeOnApply = false;
+    data.periodInhibition = EffectPeriodInhibition::Restart;
+    data.stacking = EffectStacking::ByTarget;
+    data.stackLimit = 4;
+    data.stackDuration = EffectStackDuration::Extend;
+    data.stackPeriod = EffectStackPeriod::Keep;
+    data.stackExpiration = EffectStackExpiration::RemoveOneAndRefresh;
+    data.scaleByStacks = false;
+    data.denyOverflow = true;
+    data.clearOnOverflow = true;
+    data.cueNeedsModifier = false;
+    data.suppressStackCues = true;
+    scene.Append<AbilityEffect>(asset, data.overflowEffects, spilled);
+
+    const ObjectHandle modifier =
+        scene.Modifier(asset, "health", AttributeOp::Override, scene.Leveled(asset, 7.0f));
+    EffectModifier& line = scene.Get<EffectModifier>(modifier);
+    line.channel = 9;
+    scene.AddTag(line.sourceTags.required, "State.Rooted");
+    scene.AddTag(line.targetTags.ignored, "Team");
+
+    const ObjectHandle cue = scene.Sub<EffectCue>(asset);
+    EffectCue& signal = scene.Get<EffectCue>(cue);
+    scene.AddTag(signal.tags, "State.Stunned");
+    signal.magnitude = scene.Vital("mana");
+    signal.minLevel = 1.0f;
+    signal.maxLevel = 5.0f;
+    scene.Append<AbilityEffect>(asset, data.cues, cue);
+
+    const SharedPtr<const AbilityTemplateSet> set = scene.Built(asset);
+    const AbilityEffectTemplate& effect = set->Effect(AbilityTemplateSet::Root);
+    CHECK(effect.durationPolicy == EffectDurationPolicy::Timed);
+    REQUIRE(effect.duration.HasValue());
+    CHECK(effect.duration.Value().Get<LeveledMagnitudeTemplate>().magnitude.At(1.0f) == 10.0f);
+    REQUIRE(effect.maxDuration.HasValue());
+    CHECK(effect.maxDuration.Value().Get<LeveledMagnitudeTemplate>().magnitude.At(1.0f) == 30.0f);
+    CHECK(effect.HasPeriod());
+    CHECK(effect.period.At(1.0f) == 0.5f);
+    CHECK(!effect.executeOnApply);
+    CHECK(effect.periodInhibition == EffectPeriodInhibition::Restart);
+    CHECK(effect.stacking == EffectStacking::ByTarget);
+    CHECK(effect.stackLimit == 4);
+    CHECK(effect.stackDuration == EffectStackDuration::Extend);
+    CHECK(effect.stackPeriod == EffectStackPeriod::Keep);
+    CHECK(effect.stackExpiration == EffectStackExpiration::RemoveOneAndRefresh);
+    CHECK(!effect.scaleByStacks);
+    CHECK(effect.denyOverflow);
+    CHECK(effect.clearOnOverflow);
+    CHECK(!effect.cueNeedsModifier);
+    CHECK(effect.suppressStackCues);
+
+    const VitalKeys keys;
+    REQUIRE(effect.modifiers.Size() == 1);
+    const EffectModifierTemplate& change = effect.modifiers[0];
+    CHECK(change.attribute == keys.health);
+    CHECK(change.op == AttributeOp::Override);
+    CHECK(change.channel == 9);
+    CHECK(change.magnitude.Get<LeveledMagnitudeTemplate>().magnitude.value == 7.0f);
+    CHECK(change.sourceTags.Required().HasExact(scene.dictionary.Find("State.Rooted")));
+    CHECK(change.targetTags.Ignored().HasExact(scene.dictionary.Find("Team")));
+
+    REQUIRE(effect.cues.Size() == 1);
+    CHECK(effect.cues[0].tags.HasExact(scene.dictionary.Find("State.Stunned")));
+    CHECK(effect.cues[0].magnitude == keys.mana);
+    CHECK(effect.cues[0].NormalizedLevel(2.0f) == 0.25f);
+
+    REQUIRE(effect.overflowEffects.Size() == 1);
+    CHECK(set->Effect(effect.overflowEffects[0]).asset ==
+          asset_test::FixedId(EffectScene::FirstPackage + 2));
+}
+
+TEST(AbilityTemplate_CueLevelIsClamped) {
+    SystemAllocator allocator;
+    const tags::TagDictionary dictionary(allocator);
+    EffectCueTemplate cue(dictionary, allocator);
+    // 범위가 없으면 늘 1이다.
+    CHECK(cue.NormalizedLevel(0.0f) == 1.0f);
+    cue.minLevel = 2.0f;
+    cue.maxLevel = 4.0f;
+    CHECK(cue.NormalizedLevel(1.0f) == 0.0f);
+    CHECK(cue.NormalizedLevel(3.0f) == 0.5f);
+    CHECK(cue.NormalizedLevel(9.0f) == 1.0f);
+}
+
+TEST(AbilityTemplate_CurveRowOutlivesItsTable) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    const ObjectHandle table = scene.Table("Damage", 2.0f, 6.0f);
+    const ObjectHandle magnitude = scene.Leveled(asset, 10.0f);
+    LeveledValue& value = scene.Get<LeveledMagnitude>(magnitude).magnitude;
+    scene.Link<LeveledMagnitude>(magnitude, value.table, table);
+    value.row = scene.Text("Damage");
+    (void)scene.Modifier(asset, "health", AttributeOp::Add, magnitude);
+
+    const SharedPtr<const AbilityTemplateSet> set = scene.Built(asset);
+    scene.Discard(asset);
+    scene.Discard(table);
+    const LeveledValueTemplate& copied = set->Effect(AbilityTemplateSet::Root)
+                                             .modifiers[0]
+                                             .magnitude.Get<LeveledMagnitudeTemplate>()
+                                             .magnitude;
+    CHECK(!copied.IsConstant());
+    CHECK(copied.At(1.0f) == 20.0f);
+    CHECK(copied.At(2.0f) == 40.0f);
+    CHECK(copied.At(3.0f) == 60.0f);
+}
+
+TEST(AbilityTemplate_ZeroValueIsZeroEvenWithCurve) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    const ObjectHandle table = scene.Table("Period", 1.0f, 2.0f);
+    AbilityEffect& data = scene.Edit(asset);
+    scene.Link<AbilityEffect>(asset, data.period.table, table);
+    data.period.row = scene.Text("Period");
+    // 0을 곱하므로 주기가 없는 Instant 효과다.
+    CHECK(scene.Issues(asset).IsEmpty());
+    CHECK(!scene.Built(asset)->Effect(AbilityTemplateSet::Root).HasPeriod());
+}
+
+TEST(AbilityTemplate_ReadsAttributeAndCallerMagnitudes) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    const ObjectHandle table = scene.Table("Scale", 0.0f, 1.0f);
+    const ObjectHandle read =
+        scene.FromAttribute(asset, "mana", AttributeCaptureSide::Target, true);
+    AttributeMagnitude& source = scene.Get<AttributeMagnitude>(read);
+    source.value = AttributeCaptureValue::UpToChannel;
+    source.channel = 3;
+    scene.Link<AttributeMagnitude>(read, source.curve.table, table);
+    source.curve.row = scene.Text("Scale");
+    scene.AddTag(source.sourceTags, "Team");
+    scene.AddTag(source.targetTags, "State.Rooted");
+    source.coefficient.value = 2.0f;
+    source.preAdd.value = 3.0f;
+    source.postAdd.value = 4.0f;
+    (void)scene.Modifier(asset, "health", AttributeOp::Add, read);
+
+    const ObjectHandle given = scene.Sub<CallerMagnitude>(asset);
+    CallerMagnitude& caller = scene.Get<CallerMagnitude>(given);
+    caller.tag = tags::Tag{scene.dictionary.IdOf(scene.dictionary.Find("Team"))};
+    caller.name = scene.Text("Damage");
+    caller.optional = true;
+    caller.fallback = -5.0f;
+    (void)scene.Modifier(asset, "health", AttributeOp::Add, given);
+
+    const VitalKeys keys;
+    const SharedPtr<const AbilityTemplateSet> set = scene.Built(asset);
+    const AbilityEffectTemplate& effect = set->Effect(AbilityTemplateSet::Root);
+    const auto& attribute = effect.modifiers[0].magnitude.Get<AttributeMagnitudeTemplate>();
+    REQUIRE(effect.captures.Size() == 1);
+    CHECK(attribute.capture == 0);
+    CHECK((effect.captures[0] == AttributeCapture{keys.mana, AttributeCaptureSide::Target, true}));
+    CHECK(attribute.value == AttributeCaptureValue::UpToChannel);
+    CHECK(attribute.channel == 3);
+    REQUIRE(attribute.curve);
+    CHECK(attribute.curve->Evaluate(2.0f) == 0.5f);
+    CHECK(attribute.sourceTags.HasExact(scene.dictionary.Find("Team")));
+    CHECK(attribute.targetTags.HasExact(scene.dictionary.Find("State.Rooted")));
+    CHECK(attribute.coefficient.value == 2.0f);
+    CHECK(attribute.preAdd.value == 3.0f);
+    CHECK(attribute.postAdd.value == 4.0f);
+
+    const auto& byCaller = effect.modifiers[1].magnitude.Get<CallerMagnitudeTemplate>();
+    CHECK(byCaller.tag == scene.dictionary.Find("Team"));
+    CHECK(byCaller.name == scene.Text("Damage"));
+    CHECK(byCaller.optional);
+    CHECK(byCaller.fallback == -5.0f);
+}
+
+TEST(AbilityTemplate_ReadsEachAttributeOnce) {
+    EffectScene scene;
+    const ObjectHandle asset = scene.Effect();
+    const auto add = [&](StringView attribute, AttributeCaptureSide side, bool snapshot) noexcept {
+        (void)scene.Modifier(asset, "health", AttributeOp::Add,
+                             scene.FromAttribute(asset, attribute, side, snapshot));
+    };
+    add("mana", AttributeCaptureSide::Source, false);
+    add("mana", AttributeCaptureSide::Target, false);
+    add("mana", AttributeCaptureSide::Source, false);
+    add("mana", AttributeCaptureSide::Source, true);
+    add("maxHealth", AttributeCaptureSide::Source, false);
+    // 기간의 크기도 같은 목록을 쓴다.
+    AbilityEffect& data = scene.Edit(asset);
+    data.durationPolicy = EffectDurationPolicy::Timed;
+    scene.Link<AbilityEffect>(
+        asset, data.duration,
+        scene.FromAttribute(asset, "maxHealth", AttributeCaptureSide::Source));
+
+    const SharedPtr<const AbilityTemplateSet> set = scene.Built(asset);
+    const AbilityEffectTemplate& effect = set->Effect(AbilityTemplateSet::Root);
+    CHECK(effect.captures.Size() == 4);
+    const auto captureOf = [&](usize modifier) noexcept {
+        return effect.modifiers[modifier].magnitude.Get<AttributeMagnitudeTemplate>().capture;
+    };
+    CHECK(captureOf(0) == captureOf(2));
+    CHECK(captureOf(0) != captureOf(1));
+    CHECK(captureOf(0) != captureOf(3));
+    CHECK(effect.duration.Value().Get<AttributeMagnitudeTemplate>().capture == captureOf(4));
+}
+
+TEST(AbilityTemplate_FollowsEffectsThatOverflowIntoEachOther) {
+    EffectScene scene;
+    const ObjectHandle first = scene.Effect();
+    const ObjectHandle second = scene.Effect();
+    const ObjectHandle third = scene.Effect();
+    const auto link = [&](ObjectHandle from, ObjectHandle to) noexcept {
+        AbilityEffect& data = scene.Edit(from);
+        data.stacking = EffectStacking::ByTarget;
+        data.stackLimit = 2;
+        data.durationPolicy = EffectDurationPolicy::Infinite;
+        scene.Append<AbilityEffect>(from, data.overflowEffects, to);
+    };
+    link(first, second);
+    link(first, third);
+    link(second, first);
+    link(third, second);
+
+    const SharedPtr<const AbilityTemplateSet> set = scene.Built(first);
+    REQUIRE(set->Effects().Size() == 3);
+    const auto assetAt = [&](uint32 effect, usize item) noexcept {
+        return set->Effect(set->Effect(effect).overflowEffects[item]).asset;
+    };
+    const uint32 toSecond = set->Effect(AbilityTemplateSet::Root).overflowEffects[0];
+    const uint32 toThird = set->Effect(AbilityTemplateSet::Root).overflowEffects[1];
+    CHECK(set->Effect(toSecond).asset == asset_test::FixedId(EffectScene::FirstPackage + 2));
+    CHECK(set->Effect(toThird).asset == asset_test::FixedId(EffectScene::FirstPackage + 3));
+    CHECK(assetAt(toSecond, 0) == asset_test::FixedId(EffectScene::FirstPackage + 1));
+    CHECK(set->Effect(toThird).overflowEffects[0] == toSecond);
+}
+
+TEST(AbilityTemplate_ReportsEveryProblemOfEveryEffect) {
+    EffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle first = scene.Effect();
+    const ObjectHandle second = scene.Effect();
+    AbilityEffect& data = scene.Edit(first);
+    data.durationPolicy = EffectDurationPolicy::Infinite;
+    data.stacking = EffectStacking::ByTarget;
+    data.stackLimit = 1;
+    // denyOverflow가 없다.
+    data.clearOnOverflow = true;
+    scene.Append<AbilityEffect>(first, data.overflowEffects, second);
+    scene.Append<AbilityEffect>(first, data.modifiers, ObjectHandle{});
+    // 넘침 효과의 잘못이다.
+    scene.Append<AbilityEffect>(second, scene.Edit(second).cues, scene.Sub<EffectCue>(second));
+
+    CHECK(scene.Build(first).Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Took(3, 0, "the cue has no tag (cue 0)"));
+}
+
+TEST(AbilityTemplate_RefusesEffectWithoutAssetId) {
+    EffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle outer = scene.Effect();
+    const ObjectHandle inner = scene.Sub<AbilityEffect>(outer);
+    CHECK(scene.Build(inner).Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Took(1, 0, "is not the main asset of a package"));
+}
+
+TEST(AbilityTemplate_RefusesObjectThatIsGone) {
+    EffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle asset = scene.Effect();
+    scene.Discard(asset);
+    CHECK(scene.Build(asset).Error() == ErrorCode::Destroyed);
+    Array<AbilityEffectIssue> issues(scene.env.allocator);
+    CHECK(ValidateAbilityEffect(scene.assets, scene.access, asset, scene.dictionary, issues)
+              .Error() == ErrorCode::Destroyed);
+    CHECK(issues.IsEmpty());
+    CHECK(logs.Took(0));
+}
+
+TEST(AbilityTemplate_ReportsAllocationFailure) {
+    EffectScene scene;
+    AbilityLogs logs;
+    const ObjectHandle asset = scene.Effect();
+    const ObjectHandle other = scene.Effect();
+    const ObjectHandle table = scene.Table("Damage", 1.0f, 2.0f);
+    const ObjectHandle magnitude = scene.FromAttribute(asset, "mana", AttributeCaptureSide::Source);
+    AttributeMagnitude& source = scene.Get<AttributeMagnitude>(magnitude);
+    scene.Link<AttributeMagnitude>(magnitude, source.curve.table, table);
+    source.curve.row = scene.Text("Damage");
+    scene.AddTag(source.sourceTags, "Team");
+    (void)scene.Modifier(asset, "health", AttributeOp::Add, magnitude);
+    AbilityEffect& data = scene.Edit(asset);
+    data.durationPolicy = EffectDurationPolicy::Infinite;
+    data.stacking = EffectStacking::BySource;
+    data.stackLimit = 1;
+    scene.Append<AbilityEffect>(asset, data.overflowEffects, other);
+    const ObjectHandle cue = scene.Sub<EffectCue>(asset);
+    scene.AddTag(scene.Get<EffectCue>(cue).tags, "Team");
+    scene.Append<AbilityEffect>(asset, data.cues, cue);
+
+    bool finished = false;
+    for (usize attempt = 1; !finished; ++attempt) {
+        scene.memory.FailOnAttempt(attempt);
+        const auto made = scene.Build(asset);
+        scene.memory.DisableFailure();
+        finished = made.IsOk();
+        CHECK(finished ? attempt > 1 : made.Error() == ErrorCode::OutOfMemory);
+    }
+
+    // 메모리가 없는 것은 에셋의 잘못이 아니다.
+    CHECK(logs.Took(0));
+}
+
+} // namespace ability_template_tests_file
+} // namespace
+} // namespace rocks::test
