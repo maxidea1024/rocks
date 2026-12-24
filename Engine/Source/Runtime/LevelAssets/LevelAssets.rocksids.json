@@ -381,6 +381,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingCellRecord::baseNavigation",
+      "id": "faccef9b1fa349eda50dc3f91b7e3082",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StreamingCellRecord::blockOnSlowStreaming",
       "id": "2790bcc33d1a4b169c062ace416252d5",
       "aliases": [],
@@ -495,6 +502,27 @@
       "kind": "field",
       "name": "rocks::StreamingCellRecord::name",
       "id": "6a854b8a95904759a8bc5f61562d8608",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRecord::navigationCodec",
+      "id": "f333712660194982b11b0ec860f0b606",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRecord::navigationData",
+      "id": "4fe9a3ea159042f0b72c0d9a7f2e21f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRecord::navigationRawBytes",
+      "id": "c9acad0cfe024a22b023cbe2add43a18",
       "aliases": [],
       "retired": false
     },

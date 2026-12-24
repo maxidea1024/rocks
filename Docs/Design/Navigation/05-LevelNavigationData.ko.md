@@ -52,7 +52,7 @@ byte는 little endian이다. 쓰고 여는 함수는 Navigation 공개 헤더 `N
 | 칸 | 형식 | 내용 |
 |---|---|---|
 | magic | 4 byte | `RNLD` |
-| formatVersion | uint32 | `NavLevelDataVersion`(1). 다르면 `Unsupported` |
+| formatVersion | uint32 | `NavLevelDataVersion`(2). 다르면 `Unsupported`. 판 2가 더한 `kind`·`streamed` 칸은 8.3절이다 |
 | detourVersion | uint32 | `DT_NAVMESH_VERSION`. 다르면 `Unsupported` |
 | layoutKey | uint32 | Detour 배치 표지. `sizeof(dtPolyRef)`, `DT_VERTS_PER_POLYGON`, `DT_POLY_BITS`, `sizeof`(`dtMeshHeader`·`dtPoly`·`dtLink`·`dtPolyDetail`·`dtBVNode`·`dtOffMeshConnection`)를 FNV 같은 결정적 섞기로 묶은 값이다. 다르면 `Unsupported` |
 | agentCount | uint32 | ≤ `NavMaxSupportedAgents`(32) |

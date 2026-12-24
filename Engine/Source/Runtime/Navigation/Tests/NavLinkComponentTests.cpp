@@ -52,7 +52,9 @@
 
 namespace rocks::test::nav_link_component_tests_file {
 
+using nav_test_geometry::BlockProfileName;
 using nav_test_geometry::PathQuery;
+using nav_test_geometry::ProfileLayer;
 
 namespace {
 
@@ -107,17 +109,6 @@ constexpr uint32 BroadcastAfterTicks = 2;
 constexpr uint32 BroadcastQuietTicks = 40;
 // 중점 갈래의 짧은 link 반 길이다(두 끝 거리 40 ≤ 200 × 0.25).
 constexpr double BroadcastShortHalf = 20.0;
-
-// 엔진 기본과 같은 이름의 충돌 profile이다(경계 volume·link 컴포넌트 NoCollision, 상자는 클래스
-// 기본 OverlapAllDynamic에서 BlockAll로 바꾼다 — 떨어짐 trace가 상자만 맞는다).
-constexpr const char* BlockProfileName = "BlockAll";
-constexpr const char* ProfileLayer = R"({ "Collision": { "profiles": [
-    { "name": "NoCollision", "collisionEnabled": "NoCollision", "objectTypeName": "WorldStatic",
-      "customResponses": [ { "channel": "Visibility", "response": "Ignore" },
-                           { "channel": "Camera", "response": "Ignore" } ] },
-    { "name": "BlockAll", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "WorldStatic" },
-    { "name": "OverlapAllDynamic", "collisionEnabled": "QueryOnly", "objectTypeName": "WorldDynamic" }
-  ] } })";
 
 constexpr const char* DynamicLayer = R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
 constexpr const char* ModifiersOnlyLayer =

@@ -12,7 +12,9 @@
 #include <World/World.h>
 #include "LevelComponentRows.h"
 #include "LevelEntityOrder.h"
+#include "LevelNavigationLayers.h"
 #include "LevelStreamingDescriptors.h"
+#include "WorldLayerReading.h"
 
 // 편집기 레벨 저장·열기다(Docs/Design/LevelPackage 3.2절 LP3).
 namespace rocks {
@@ -432,12 +434,60 @@ private:
     bool written_ = false;
 };
 
+// level의 맵 층마다의 종류를 순서대로 out에 둔다. 읽으려고 연 층 패키지는 닫는다.
+Result<void> ReadMapLayerTypes(Allocator& allocator, EditorPackageSet& set, World& world,
+                               ObjectHandle level, Array<WorldLayerType>& out) noexcept {
+    Array<AssetId> layers(allocator);
+    if (auto listed = level_detail::ListMapWorldLayers(world, level, layers); !listed) {
+        return listed;
+    }
+
+    Array<AssetId> before(allocator);
+    if (auto collected = set.CollectOpen(before); !collected) {
+        return collected;
+    }
+
+    Result<void> read = Result<void>::Success();
+    for (const AssetId& layer : layers) {
+        auto facts = level_detail::ReadWorldLayer(set, layer);
+        read = facts ? out.TryPushBack(facts.Value().type) : Result<void>::Failure(facts.Error());
+        if (!read) {
+            break;
+        }
+    }
+
+    auto closed = set.CloseTemporary(before.View());
+    return read ? Move(closed) : Move(read);
+}
+
+// 저장하는 navmesh에서 뺄 Actor를 out에 둔다(Docs/Design/Navigation 8.8절). 층 에셋은 층이 있는
+// 행이 있을 때만 읽는다.
+Result<void> ListNavigationExclusions(Allocator& allocator, EditorPackageSet& set, World& world,
+                                      ObjectHandle level,
+                                      const level_detail::LevelStreamingDraft& streaming,
+                                      Array<ObjectHandle>& out) noexcept {
+    if (!streaming.enabled || !level_detail::HasLayeredRows(streaming.descriptors.View())) {
+        return Result<void>::Success();
+    }
+
+    Array<WorldLayerType> layerTypes(allocator);
+    if (auto read = ReadMapLayerTypes(allocator, set, world, level, layerTypes); !read) {
+        return read;
+    }
+
+    return level_detail::FindLayeredNavigationActors(allocator, world, level, layerTypes.View(),
+                                                     streaming.descriptors.View(),
+                                                     streaming.embeddedLevels.View(), out);
+}
+
 // 저장할 navigation 데이터를 World의 navigation system에서 내보내 bulk로 둔다(Docs/Design/
-// Navigation 5.6절). 내보내지 못하면(이 세션에서 짓지 않음·navigation system 없음·오류) fields를
-// 그대로 두어 저장이 옛 bulk를 옮긴다 — 내비게이션 때문에 레벨 저장을 막지 않는다. 대기 중인 tile이
-// 있으면 저장은 Warning, 사본 저장(copy)은 Info다.
+// Navigation 5.6절). 저장하는 navmesh에 들지 않는 층의 Actor는 뺀다(8.8절). 내보내지 못하면(이
+// 세션에서 짓지 않음·navigation system 없음·오류) fields를 그대로 두어 저장이 옛 bulk를 옮긴다 —
+// 내비게이션 때문에 레벨 저장을 막지 않는다. 대기 중인 tile이 있으면 저장은 Warning, 사본
+// 저장(copy)은 Info다.
 void StageLevelNavigation(Allocator& allocator, EditorPackageSet& set, World& world,
                           ObjectHandle level, AssetId asset, bool copy,
+                          const level_detail::LevelStreamingDraft& streaming,
                           LevelSaveFields& fields) noexcept {
     NavigationSystem* navigation = world.GetNavigationSystem();
     if (navigation == nullptr) {
@@ -448,8 +498,18 @@ void StageLevelNavigation(Allocator& allocator, EditorPackageSet& set, World& wo
         return;
     }
 
+    Array<ObjectHandle> excluded(allocator);
+    if (auto listed = ListNavigationExclusions(allocator, set, world, level, streaming, excluded);
+        !listed) {
+        Log::Warning(LogLevelEditing,
+                     "Actors of level {Level} that are left out of its navigation data by world "
+                     "layers could not be listed ({Error}); the stored navigation data is kept",
+                     asset.value, ErrorCodeName(listed.Error()));
+        return;
+    }
+
     Array<uint8> bytes(allocator);
-    Result<uint32> exported = navigation->ExportLevelData(level, bytes);
+    Result<uint32> exported = navigation->ExportLevelData(level, excluded.View(), bytes);
     if (!exported) {
         if (exported.Error() == ErrorCode::NotReady || exported.Error() == ErrorCode::Unsupported) {
             Log::Info(LogLevelEditing,
@@ -937,7 +997,7 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
 
     LevelSaveFields fields = prepared.Fields(body.Value());
     fields.componentData = componentData.View();
-    StageLevelNavigation(allocator, set, world, level, asset, false, fields);
+    StageLevelNavigation(allocator, set, world, level, asset, false, prepared.streaming, fields);
     // 쓰기가 실패하면 필드는 그대로이므로(WriteLevelSaveFields는 모두 쓰거나 아무것도 쓰지 않는다)
     // 이번에 둔 bulk를 모두 뗀다. 저장(Save) 실패 뒤에는 필드가 이 bulk를 가리키므로 두고, 다음
     // 저장이 같은 byte의 행을 이어 쓴다.
@@ -985,7 +1045,7 @@ Result<LevelSaveResult> SaveLevelCopy(Allocator& allocator, EditorPackageSet& se
 
     LevelSaveFields saveFields = prepared.Fields(body.Value());
     saveFields.componentData = componentData.View();
-    StageLevelNavigation(allocator, set, world, level, asset, true, saveFields);
+    StageLevelNavigation(allocator, set, world, level, asset, true, prepared.streaming, saveFields);
     LevelCopyFields fields(allocator, saveFields);
     const Result<void> written = set.WriteCopy(asset, absolutePath, &fields, nullptr, failure);
     // 이 사본을 위해 새로 둔 행 bulk도 뗀다(07-ComponentData.ko.md 7.3절 — 이어 쓴 이전 행은
