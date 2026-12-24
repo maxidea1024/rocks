@@ -163,6 +163,7 @@ private:
         bool finished = false;
         // 만들거나 끝내지 못했다. 값은 상태에만 쌓는다.
         bool discarded = false;
+        bool starting = false; // 이번에 끝내기로 정했다(FinishQueued)
         // 놓은 객체다(Slot::kept). 상태는 이미 버렸다.
         ObjectHandle kept{};
     };
@@ -191,6 +192,7 @@ private:
         bool queued = false;
         bool spawned = false;
         bool finished = false;
+        bool starting = false; // 이번에 끝내기로 정했다(FinishQueued)
         // 만들거나 끝내지 못했다. 레코드는 상태에만 쌓는다.
         bool discarded = false;
         // 합이 달랐고 전체 상태를 기다린다.
@@ -233,6 +235,8 @@ private:
         ObjectHandle root{};
         ObjectHandle part{}; // null이면 객체 전체다
         NetDestroyReason reason = NetDestroyReason::Destroyed;
+        // 없앤 객체의 것이다. 이전 값의 소멸자는 게임 코드라 읽는 동안 없애지 않는다.
+        UniquePtr<NetFieldChanges> changes{};
     };
 
     // 대기열에서 다룰 객체다.
@@ -323,6 +327,8 @@ private:
     Result<void> CheckMade(NetStateRef ref, ObjectHandle object) const noexcept;
     void WriteQueued(Reach reach, const NetValueContext& context) noexcept;
     void WriteObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    // 다시 써야 하는데 쓰지 못한 필드다. 쓸 때까지 알리지 않는다.
+    void HoldChanges(Slot& slot, NetStateRef ref) noexcept;
     // 부분 하나의 dirty 필드를 쓴다. 다음에 다시 쓸 필드를 돌려준다.
     NetFieldMask WritePart(uint32 index, Slot& slot, const Part& part, Object& object,
                            const NetValueContext& context) noexcept;
@@ -358,7 +364,11 @@ private:
 
     // 쓰기 전의 값을 남긴다. 실패하면 쓰지 않는다.
     Result<NetFieldChange*> BeginChange(Slot& slot, const Part& part, uint32 number,
-                                        const Object& object) noexcept;
+                                        const Object& object,
+                                        const NetValueContext& given) noexcept;
+    // 알릴 때 줄 이전 값을 남긴다. 복사할 수 없는 값이면 그렇게 적고 성공한다.
+    Result<void> KeepPrevious(NetFieldChange& change, const NetTypeSchema& type,
+                              const Object& object, const NetValueContext& given) noexcept;
     // 지금 값을 쓰기 전과 견준다.
     void Compare(NetFieldChange& change, const Object& object) noexcept;
     // 끝내는 동안 덮인 첫 값을 찾아 다시 쓰게 한다. 찾았으면 참이다.
@@ -400,9 +410,11 @@ private:
     Array<Removal> removals_;
     // 지금 알리는 필드의 원소별 변경이다.
     NetElementDiff elements_;
-    // 이미 로그로 알린 필드다: 새 객체가 덮은 것, 값을 쓰는 동안 고친 것.
+    // 이미 로그로 알린 필드다: 새 객체가 덮은 것, 값을 쓰는 동안 고친 것, 이전 값을 복사하지 못한
+    // 것.
     Array<Guid> reportedOverwrites_;
     Array<Guid> reportedSuppressions_;
+    Array<Guid> reportedCopies_;
     // 합이 달랐던 객체다.
     Array<NetObjectId> mismatches_;
     Array<uint8> sumScratch_;

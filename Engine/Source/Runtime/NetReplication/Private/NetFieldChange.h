@@ -28,6 +28,8 @@ public:
     // ops.copy가 있어야 한다. 실패하면 비어 있다. ops는 이것보다 오래 살아야 한다. 오류:
     // OutOfMemory, 값의 복사 오류.
     Result<void> TryAssign(const RuntimeValueOps& ops, const void* source) noexcept;
+    // 새로 만든 값이다. 오류: OutOfMemory.
+    Result<void> TryMake(const RuntimeValueOps& ops) noexcept;
     void Reset() noexcept;
 
     // 비었으면 null이다.
@@ -61,7 +63,11 @@ struct NetFieldChange {
     bool unchecked = false;
     // 덮은 값을 되돌렸다. Initial이라도 Apply와 변경 통지를 낸다.
     bool restored = false;
-    bool told = false; // 알렸다. 곧 지운다
+    bool told = false; // 알렸거나 알릴 것이 없어졌다. 곧 지운다
+    // 이전 값을 복사할 수 없었다. previous는 이전 값이 아니라 새로 만든 빈 값이거나 없다.
+    bool previousLost = false;
+    // 객체가 받지 않은 schema 필드다. bit는 이 필드 안의 순서다.
+    NetFieldMask rejected{};
     // 처음 쓰기 전과 다 쓴 뒤의 값이다. schema 필드마다 하나다. after는 unchecked인 동안만 있다. 빈
     // 칸은 견줄 수 없었다는 뜻이다.
     Array<NetComparedValue> before;
@@ -76,6 +82,8 @@ struct NetFieldChanges {
     NetFieldChange* Find(NetStateRef state, uint32 number) noexcept;
     bool HasAny(NetStateRef state) const noexcept;
     void RemoveState(NetStateRef state) noexcept;
+    // 상태가 없어진다. 이전 값의 소멸자는 게임 코드라, 지우는 것은 다음 RemoveTold가 한다.
+    void AbandonState(NetStateRef state) noexcept;
     void RemoveTold() noexcept;
 
     Array<NetFieldChange> entries;

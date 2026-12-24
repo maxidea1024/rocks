@@ -39,6 +39,7 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplEntriesSkipped;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplInitialOverwritten;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplSuppressedNotifications;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplFinishFailed;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplPreviousLost;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetached;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetachedUnfinished;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplChecksumMismatch;

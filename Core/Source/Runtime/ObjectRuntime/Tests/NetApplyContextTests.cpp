@@ -1,4 +1,5 @@
 #include <ReflectionTestFixtures/NotifyFixture.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/FieldNotifications.h>
 #include <Object/NetApplyContext.h>
@@ -189,6 +190,83 @@ TEST(NetApplyContext_HasSubscribersFollowsSubscriptions) {
         fixture.registry.NotifyReplicated(fixture.access, fixture.widget, fixture.count, context));
     REQUIRE(fixture.registry.RequestDestroy(fixture.access, fixture.widget));
     CHECK(!listens(fixture.label));
+    fixture.root.Reset();
+    REQUIRE(fixture.registry.Shutdown(fixture.access));
+}
+
+// 통지 안에서 구독한 쪽은 한 필드를 듣든 모든 필드를 듣든 다음 통지부터 받는다. 끊은 쪽은 바로
+// 빠진다.
+TEST(NetApplyContext_SubscribersAddedInsideHearTheNextOne) {
+    for (const bool received : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.Start());
+        uint32 firsts = 0;
+        uint32 added = 0;
+        uint32 removed = 0;
+        FieldNotifyHandle leaving;
+        const auto subscribeAll = [&](uint32& calls) noexcept {
+            return fixture.registry.TrySubscribeAll(
+                fixture.access, fixture.widget,
+                FieldChangeDelegate::CreateLambda(
+                    [&calls](ObjectHandle, Guid) noexcept { ++calls; }));
+        };
+        auto first = fixture.registry.TrySubscribe(
+            fixture.access, fixture.widget, NotifyTarget{fixture.label},
+            FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+                if (++firsts > 1) {
+                    return;
+                }
+
+                CHECK(fixture.registry.Unsubscribe(fixture.access, leaving));
+                CHECK(subscribeAll(added));
+                CHECK(fixture.registry.TrySubscribe(
+                    fixture.access, fixture.widget, NotifyTarget{fixture.label},
+                    FieldChangeDelegate::CreateLambda(
+                        [&added](ObjectHandle, Guid) noexcept { ++added; })));
+            }));
+        REQUIRE(first);
+        auto last = subscribeAll(removed);
+        REQUIRE(last);
+        leaving = last.Value();
+        const NetApplyContext context = fixture.ContextFor(fixture.label);
+        const auto notify = [&]() noexcept {
+            CHECK(received ? fixture.registry.NotifyReplicated(fixture.access, fixture.widget,
+                                                               fixture.label, context)
+                           : fixture.registry.Notify(fixture.access, fixture.widget,
+                                                     NotifyTarget{fixture.label}));
+        };
+        notify();
+        CHECK((firsts == 1 && added == 0 && removed == 0));
+        notify();
+        CHECK((firsts == 2 && added == 2 && removed == 0));
+        fixture.root.Reset();
+        REQUIRE(fixture.registry.Shutdown(fixture.access));
+    }
+}
+
+// 앞의 구독자가 객체를 없애면 구독도 함께 없어진다. 같은 통지의 나머지 구독자는 듣지 않는다.
+TEST(NetApplyContext_NobodyHearsAnEndedObject) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto first = fixture.registry.TrySubscribe(
+        fixture.access, fixture.widget, NotifyTarget{fixture.label},
+        FieldChangeDelegate::CreateLambda([&](ObjectHandle object, Guid) noexcept {
+            CHECK(fixture.registry.RequestDestroy(fixture.access, object));
+        }));
+    auto second = fixture.registry.TrySubscribeAll(
+        fixture.access, fixture.widget,
+        FieldChangeDelegate::CreateLambda([&fixture](ObjectHandle object, Guid field) noexcept {
+            fixture.Record(object, field);
+        }));
+    REQUIRE((first && second));
+    const NetApplyContext context = fixture.ContextFor(fixture.label);
+    CHECK(
+        fixture.registry.NotifyReplicated(fixture.access, fixture.widget, fixture.label, context));
+    CHECK(fixture.seenCount == 0);
+    // 없앤 뒤의 통지도 성공이다.
+    CHECK(
+        fixture.registry.NotifyReplicated(fixture.access, fixture.widget, fixture.label, context));
+    CHECK(fixture.seenCount == 0);
     fixture.root.Reset();
     REQUIRE(fixture.registry.Shutdown(fixture.access));
 }

@@ -659,7 +659,7 @@ TEST(NetApply_MirrorsBuiltFromNoticesFollowTheObjects) {
     CHECK((seen.notices > 20'000 && seen.checks > 50'000 && seen.elements > 2'000));
     CHECK((seen.waiting > 1'000 && seen.shortages > 50 && seen.lost > 1'000));
     CHECK((seen.failedStarts > 50 && seen.restored > 200 && seen.ended > 100));
-    CHECK((seen.detached > 500 && seen.unfinished > 30));
+    CHECK((seen.detached > 500 && seen.unfinished > 30 && seen.wholes > 0));
 }
 
 } // namespace net_apply_random_tests_file

@@ -54,6 +54,7 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(GeneratedType<ReplicatedSlot>::Register(types));
     REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
     REQUIRE(GeneratedType<ReplicatedSpark>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedCargo>::Register(types));
     REQUIRE(GeneratedType<ReplicatedListener>::Register(types));
     const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),       TypeIdOf<ReplicatedWriter>(),
                           TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>(),

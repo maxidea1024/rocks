@@ -40,8 +40,8 @@ bool IsElementContainer(const NetTypeSchema& type, NetTypeSchema::FieldRange ran
 } // namespace
 
 Result<NetFieldChange*> NetClientReplication::BeginChange(Slot& slot, const Part& part,
-                                                          uint32 number,
-                                                          const Object& object) noexcept {
+                                                          uint32 number, const Object& object,
+                                                          const NetValueContext& given) noexcept {
     using Begun = Result<NetFieldChange*>;
     if (!slot.changes) {
         auto made = UniquePtr<NetFieldChanges>::TryMake(NetAllocator());
@@ -85,23 +85,51 @@ Result<NetFieldChange*> NetClientReplication::BeginChange(Slot& slot, const Part
         (void)change.before.TryPushBack(value ? Move(value.Value()) : NetComparedValue());
     }
 
-    const RuntimeFieldOps& ops = *type.Type().FieldOps(type.Type().NetFieldAt(number));
-    const RuntimeValueOps* copied =
-        ops.onReplicated != nullptr ? ops.onReplicated->previousOps : nullptr;
-    if (copied == nullptr && IsElementContainer(type, range) &&
-        registry_->HasSubscribers(access_, store_.Object(part.ref), ops.fieldId)) {
-        copied = &type.Schema().FieldNode(range.first).container->values();
-    }
-
-    if (copied != nullptr && copied->copy != nullptr) {
-        if (auto made = change.previous.TryAssign(*copied, type.Value(object, range.first));
-            !made) {
-            return Begun::Failure(made.Error());
-        }
+    if (auto kept = KeepPrevious(change, type, object, given); !kept) {
+        return Begun::Failure(kept.Error());
     }
 
     (void)entries.TryPushBack(Move(change));
     return Begun::Success(&entries.Last());
+}
+
+Result<void> NetClientReplication::KeepPrevious(NetFieldChange& change, const NetTypeSchema& type,
+                                                const Object& object,
+                                                const NetValueContext& given) noexcept {
+    const NetTypeSchema::FieldRange range = type.SchemaFields(change.number);
+    const RuntimeFieldOps& ops = *type.Type().FieldOps(type.Type().NetFieldAt(change.number));
+    const RuntimeValueOps* wanted =
+        ops.onReplicated != nullptr ? ops.onReplicated->previousOps : nullptr;
+    const RuntimeValueOps* copied = wanted;
+    if (copied == nullptr && IsElementContainer(type, range) &&
+        registry_->HasSubscribers(access_, store_.Object(change.state), ops.fieldId)) {
+        copied = &type.Schema().FieldNode(range.first).container->values();
+    }
+
+    if (copied == nullptr || copied->copy == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto made = change.previous.TryAssign(*copied, type.Value(object, range.first));
+    if (made || IsTransient(made.Error())) {
+        return made;
+    }
+
+    // 다시 해도 복사할 수 없는 값이다. 그렇다고 받은 값을 버리지 않는다.
+    change.previousLost = true;
+    if (given.stats != nullptr) {
+        given.stats->Add(StatReplPreviousLost);
+    }
+
+    if (IsFirstReport(reportedCopies_, ops.fieldId)) {
+        Log::Error(LogNetRepl,
+                   "The previous {Field} of a {Type} could not be copied: {Error}. Its listeners "
+                   "get an empty previous value",
+                   type.Schema().Fields()[range.first].name, type.Schema().Name(),
+                   ErrorCodeName(made.Error()));
+    }
+
+    return wanted != nullptr ? change.previous.TryMake(*wanted) : Result<void>::Success();
 }
 
 void NetClientReplication::Compare(NetFieldChange& change, const Object& object) noexcept {
@@ -130,6 +158,11 @@ bool NetClientReplication::CheckFirstValues(Reach reach, const NetValueContext& 
         Slot& slot = *FindSlot(index);
         if (!Includes(reach, slot) || !slot.changes) {
             continue;
+        }
+
+        const ObjectHandle root = store_.Object(slot.parts[0].ref);
+        if (host_->PhaseOf(root, root) == NetObjectPhase::Ending) {
+            continue; // 남은 통지를 버릴 객체다
         }
 
         for (NetFieldChange& change : slot.changes->entries) {
@@ -164,8 +197,8 @@ bool NetClientReplication::CheckFirstValue(Slot& slot, NetFieldChange& change,
     const uint32 first = type.SchemaFields(change.number).first;
     for (uint32 member = 0; member < after.Size(); ++member) {
         const uint32 field = first + member;
-        if (store_.FieldRevisions(change.state)[field] == 0) {
-            continue; // 나뉜 필드의 이 멤버는 받은 적이 없다
+        if (store_.FieldRevisions(change.state)[field] == 0 || change.rejected.Test(member)) {
+            continue; // 나뉜 필드의 이 멤버는 받은 적이 없거나 객체가 받지 않았다
         }
 
         const auto now = type.Schema().QuantizeForCompare(field, type.Value(*object.Value(), field),
@@ -309,7 +342,7 @@ bool NetClientReplication::TellChange(ObjectHandle root, ObjectHandle object,
     NetApplyContext notice{.kind = change.kind,
                            .object = object,
                            .field = ops.fieldId,
-                           .previous = change.previous.Get(),
+                           .previous = change.previousLost ? nullptr : change.previous.Get(),
                            .elements = elements ? &indices : nullptr};
     for (const Listener listener : {Listener::Apply, Listener::Subscribers, Listener::Function}) {
         const bool listens =
@@ -367,7 +400,7 @@ NetElementIndices NetClientReplication::DescribeElements(const NetTypeSchema& ty
                                                          const Object& object) noexcept {
     NetElementIndices whole;
     whole.wholeChanged = true;
-    if (change.previous.Get() == nullptr) {
+    if (change.previousLost || change.previous.Get() == nullptr) {
         return whole;
     }
 

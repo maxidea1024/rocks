@@ -6,7 +6,7 @@
 // 도구다(Docs/Design/GameNetworking 6.19절). 구현은 NetApplyTestSupport.cpp에 있다.
 namespace rocks::net::test {
 
-// 할당을 정한 번째부터 실패시킨다. 시험 도구가 스스로 할당하는 동안은 세지 않는다.
+// 할당을 정한 번째부터 error로 실패시킨다. 시험 도구가 스스로 할당하는 동안은 세지 않는다.
 class ShortAllocator final : public Allocator {
 public:
     explicit ShortAllocator(Allocator& allocator) noexcept : allocator_(allocator) {
@@ -31,7 +31,7 @@ public:
         if (first_ != 0 && paused == 0) {
             ++attempts_;
             if (attempts_ == first_ || (lasting_ && attempts_ > first_)) {
-                return Result<void*>::Failure(ErrorCode::OutOfMemory);
+                return Result<void*>::Failure(error);
             }
         }
 
@@ -43,6 +43,7 @@ public:
     }
 
     uint32 paused = 0;
+    ErrorCode error = ErrorCode::OutOfMemory;
 
 private:
     Allocator& allocator_;

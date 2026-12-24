@@ -65,12 +65,14 @@ NetSchema::QuantizeForCompare(usize field, const void* value,
     using Made = Result<NetComparedValue>;
     ROCKS_ASSERT(context.targets == nullptr);
     const NetValueNode& node = FieldNode(field);
-    auto memory = allocator_->Allocate(node.stateSize, NetStateAlignment);
+    // 복제할 멤버가 없는 struct는 크기가 0이다. 그래도 칸이 있어야 견줄 수 없는 값과 구별된다.
+    const usize bytes = node.stateSize == 0 ? 1 : node.stateSize;
+    auto memory = allocator_->Allocate(bytes, NetStateAlignment);
     if (!memory) {
         return Made::Failure(memory.Error());
     }
 
-    platform::MemoryZero(memory.Value(), node.stateSize);
+    platform::MemoryZero(memory.Value(), bytes);
     NetComparedValue made;
     made.schema_ = this;
     made.cell_ = static_cast<uint8*>(memory.Value());

@@ -119,6 +119,11 @@ constinit NetStat StatReplFinishFailed{
     NetStatScope::Host,       NetStatAlways,
     NetStatUnit::Count,       "Received objects and subobjects that failed to start"};
 
+constinit NetStat StatReplPreviousLost{
+    "net.repl.previous_lost", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Received values whose previous value could not be copied"};
+
 constinit NetStat StatReplLargeRecords{
     "net.repl.large_records", NetStatKind::Counter,
     NetStatScope::Host,       NetStatAlways,
@@ -201,7 +206,8 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplDetachedUnfinished,
                               &StatReplInitialOverwritten,
                               &StatReplSuppressedNotifications,
-                              &StatReplFinishFailed};
+                              &StatReplFinishFailed,
+                              &StatReplPreviousLost};
     return NetStatRegistry::TryRegister(stats);
 }
 

@@ -1947,7 +1947,7 @@ internal static partial class CppEmitter
                 $"constexpr bool TakesCopy = IsCopyConstructibleV<Value> && requires {{ {copy}; }};",
                 $"constexpr bool TakesElements = detail::IsNetContainerV<Value> && requires {{ {elements}; }};",
                 $"static_assert(int{{TakesNothing}} + int{{TakesReference}} + int{{TakesCopy}} + int{{TakesElements}} == 1, \"{message}\");",
-                $"static_assert(TakesNothing || detail::ValueCopy<Value>::Supported, \"{copyMessage}\");",
+                $"static_assert(!(TakesReference || TakesCopy || TakesElements) || detail::ValueCopy<Value>::Supported, \"{copyMessage}\");",
                 "static const RuntimeReplicatedHandler Handler{",
                 "+[](Object& object, const void* previous) noexcept {",
                 "(void)previous;",

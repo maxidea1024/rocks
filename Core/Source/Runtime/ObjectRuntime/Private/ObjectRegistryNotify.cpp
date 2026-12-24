@@ -629,11 +629,13 @@ Result<void> ObjectRegistry::NotifyUnmarked(const ObjectAccessContext& access, O
         // 받은 값의 통지를 듣던 코드가 낸 다른 통지는 받은 값의 것이 아니다.
         const NetApplyContext none;
         NetApplyScope scope(replicated != nullptr ? *replicated : none);
+        // 앞의 구독자가 객체 전체를 구독해도 이번 통지는 받지 않는다(CN-D7).
+        const NotifyState::Multicast::Round everything(state.all);
         if (targeted != nullptr) {
             targeted->Broadcast(object, id);
         }
 
-        state.all.Broadcast(object, id);
+        everything.Broadcast(object, id);
     }
 
     --state.active;

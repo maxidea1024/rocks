@@ -5179,6 +5179,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedCargo::weight",
+      "id": "aa49c42714b14a678bdd0625fc6a20d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedHit::bones",
       "id": "fb8f499ce0194db9984356c156c2776a",
       "aliases": [],
@@ -5312,6 +5319,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::cargo",
+      "id": "76f1c76641934e80b58b72cc95f6c9f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedListener::charge",
       "id": "bd25895bbf334f35bbdc3e9bf518c5bb",
       "aliases": [],
@@ -5321,6 +5335,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedListener::counts",
       "id": "1f3fec3ce2214d038a20e655a79698e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::crates",
+      "id": "ccf10e756ec7472998ce8353ffe1fbda",
       "aliases": [],
       "retired": false
     },
@@ -9537,6 +9558,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedBits",
       "id": "d605124782a74173896cdb1d34b53792",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedCargo",
+      "id": "c5de2b3f1e0248f783b8f30ff93056a6",
       "aliases": [],
       "retired": false
     },

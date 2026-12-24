@@ -65,6 +65,14 @@ void NetClientReplication::TellRemovals() noexcept {
         }
     }
 
+    // 읽는 동안 미뤄 둔, 이전 값의 소멸이다.
+    for (const Removal& removal : removals_) {
+        Slot* slot = FindSlot(removal.id.Index());
+        if (slot != nullptr && slot->changes) {
+            slot->changes->RemoveTold();
+        }
+    }
+
     removals_.Clear();
 }
 
@@ -231,7 +239,8 @@ void NetClientReplication::WriteObject(uint32 index, Slot& slot,
         }
 
         if (IsTransient(object.Error())) {
-            continue; // 표시가 모두 남는다
+            HoldChanges(slot, ref); // 표시가 모두 남는다
+            continue;
         }
 
         // 만들지 못했거나 없앤 객체면 쓸 곳이 없다.
@@ -244,6 +253,25 @@ void NetClientReplication::WriteObject(uint32 index, Slot& slot,
         }
 
         store_.KeepDirty(ref, NetFieldMask{});
+    }
+}
+
+void NetClientReplication::HoldChanges(Slot& slot, NetStateRef ref) noexcept {
+    if (!slot.changes) {
+        return;
+    }
+
+    const NetTypeSchema& type = *store_.Type(ref);
+    const NetFieldMask& dirty = store_.DirtyFields(ref);
+    for (NetFieldChange& change : slot.changes->entries) {
+        if (change.state != ref) {
+            continue;
+        }
+
+        const NetTypeSchema::FieldRange range = type.SchemaFields(change.number);
+        for (uint32 field = range.first; field < range.first + range.count; ++field) {
+            change.ready = change.ready && !dirty.Test(field);
+        }
     }
 }
 
@@ -287,7 +315,7 @@ void NetClientReplication::WriteSource(uint32 index, Slot& slot, const Part& par
     if (change == nullptr &&
         (!part.finished || ops.apply != nullptr || ops.onReplicated != nullptr ||
          registry_->HasSubscribers(access_, store_.Object(ref), ops.fieldId))) {
-        auto begun = BeginChange(slot, part, number, object);
+        auto begun = BeginChange(slot, part, number, object, context);
         if (!begun) {
             // 알릴 수 없으면 쓰지 않는다.
             for (uint32 field = range.first; field < range.first + range.count; ++field) {
@@ -309,6 +337,10 @@ void NetClientReplication::WriteSource(uint32 index, Slot& slot, const Part& par
         }
 
         const auto written = WriteField(index, ref, field, ops.fieldId, object, context);
+        if (change != nullptr) {
+            change->rejected.Clear(field - range.first);
+        }
+
         if (written) {
             continue;
         }
@@ -318,6 +350,10 @@ void NetClientReplication::WriteSource(uint32 index, Slot& slot, const Part& par
             remaining.Set(field);
             waiting = true;
             continue;
+        }
+
+        if (change != nullptr) {
+            change->rejected.Set(field - range.first);
         }
 
         CountApplied(context, StatReplApplyRejected);
@@ -392,6 +428,21 @@ void NetClientReplication::StoreRoles(Reach reach) noexcept {
 }
 
 bool NetClientReplication::FinishQueued(Reach reach, const NetValueContext& context) noexcept {
+    // 무엇을 끝낼지 먼저 정한다. 앞의 것이 실패하면 그것을 가리키던 필드에 표시가 서지만, 다시 쓰는
+    // 것은 모두 끝낸 뒤다.
+    for (const uint32 index : queue_) {
+        Slot& slot = *FindSlot(index);
+        if (!Includes(reach, slot) || !slot.spawned) {
+            continue;
+        }
+
+        slot.starting = !slot.finished && !IsWaiting(slot);
+        for (usize number = slot.baseParts; number < slot.parts.Size(); ++number) {
+            Part& part = slot.parts[number];
+            part.starting = part.made && !part.finished && !store_.IsDirty(part.ref);
+        }
+    }
+
     bool failed = false;
     // 끝내지 못한 객체를 가리키던 것이 뒤에 더해질 수 있다. 그것은 이미 끝난 객체다.
     for (usize entry = 0; entry < queue_.Size(); ++entry) {
@@ -401,11 +452,7 @@ bool NetClientReplication::FinishQueued(Reach reach, const NetValueContext& cont
             continue;
         }
 
-        if (!slot.finished) {
-            if (IsWaiting(slot)) {
-                continue;
-            }
-
+        if (slot.starting) {
             failed = FinishRoot(index, slot, context) || failed;
         }
 
@@ -421,6 +468,7 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
                                       const NetValueContext& context) noexcept {
     const NetTypeSchema& type = *store_.Type(slot.parts[0].ref);
     // 첫 역할은 처음부터 보이는 값이다. 끝내기 전의 변화는 게임 코드가 본 적이 없다.
+    slot.starting = false;
     slot.finished = true;
     slot.toldOwned = slot.storedOwned;
     slot.toldControlling = slot.storedControlling;
@@ -428,8 +476,12 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
         slot.parts[part].finished = slot.parts[part].made;
     }
 
-    const auto done =
-        host_->FinishSpawn(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref));
+    const ObjectHandle root = store_.Object(slot.parts[0].ref);
+    if (host_->PhaseOf(root, root) == NetObjectPhase::Ending) {
+        return false; // 다른 객체의 코드가 먼저 없앴다. 시작할 것이 없다
+    }
+
+    const auto done = host_->FinishSpawn(NetObjectId(index, slot.generation), root);
     if (!done) {
         CountApplied(context, StatReplFinishFailed);
         Log::Error(LogNetRepl, "Object {Index} of {Type} failed to start and is not shown: {Error}",
@@ -460,7 +512,7 @@ bool NetClientReplication::FinishParts(uint32 index, Slot& slot, bool forced,
     bool failed = false;
     for (usize number = slot.baseParts; number < slot.parts.Size(); ++number) {
         Part& part = slot.parts[number];
-        if (!part.made || part.finished || (!forced && store_.IsDirty(part.ref))) {
+        if (!part.made || part.finished || (!forced && !part.starting)) {
             continue;
         }
 
@@ -787,6 +839,9 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     readRevision_ = 0;
     lastServerTick_ = 0;
     failure_ = ErrorCode::None;
+    if (context.stats != nullptr) {
+        context.stats->Set(StatReplUnresolvedRefs, 0.0);
+    }
 }
 
 usize NetClientReplication::ApplyPending(const NetValueContext& given) noexcept {

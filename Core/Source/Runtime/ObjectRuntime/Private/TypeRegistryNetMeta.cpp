@@ -104,6 +104,9 @@ bool ValidateNetFieldOps(const FieldSchema& field, const RuntimeFieldOps& ops) n
         problem = "a replicated field needs a storage thunk";
     } else if (ops.onReplicated != nullptr && ops.onReplicated->call == nullptr) {
         problem = "the OnReplicated handler has no function";
+    } else if (ops.onReplicated != nullptr && ops.onReplicated->previousOps != nullptr &&
+               ops.onReplicated->previousOps->copy == nullptr) {
+        problem = "the OnReplicated handler takes a previous value that cannot be copied";
     }
 
     if (problem.IsEmpty()) {

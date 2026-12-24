@@ -54,8 +54,8 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
     : registry_(&registry), access_(access), host_(&host), table_(&table), targets_(NetAllocator()),
       pages_(NetAllocator()), queue_(NetAllocator()), removals_(NetAllocator()),
       reportedOverwrites_(NetAllocator()), reportedSuppressions_(NetAllocator()),
-      mismatches_(NetAllocator()), sumScratch_(NetAllocator()), maxObjects_(desc.maxObjects),
-      maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
+      reportedCopies_(NetAllocator()), mismatches_(NetAllocator()), sumScratch_(NetAllocator()),
+      maxObjects_(desc.maxObjects), maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
       recordGuards_(desc.recordGuards), checksum_(desc.checksum) {
 }
 
@@ -894,7 +894,8 @@ void NetClientReplication::Remove(uint32 index, Slot& slot, NetDestroyReason rea
     if (slot.spawned) {
         (void)removals_.TryPushBack(Removal{.id = NetObjectId(index, slot.generation),
                                             .root = store_.Object(slot.parts[0].ref),
-                                            .reason = reason});
+                                            .reason = reason,
+                                            .changes = Move(slot.changes)});
     }
 
     Drop(index, slot);
@@ -927,7 +928,7 @@ void NetClientReplication::RemovePart(uint32 index, Slot& slot, const Part& part
     }
 
     if (slot.changes) {
-        slot.changes->RemoveState(part.ref);
+        slot.changes->AbandonState(part.ref);
     }
 
     DropState(part.ref);

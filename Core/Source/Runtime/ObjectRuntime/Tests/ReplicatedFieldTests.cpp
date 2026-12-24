@@ -198,6 +198,9 @@ TEST(ReplicatedField_RegistrationRejectsBrokenBlocks) {
 
     static constexpr RuntimeReplicatedHandler NoCall{};
     static constexpr RuntimeReplicatedHandler Handler{+[](Object&, const void*) noexcept {}};
+    static constexpr RuntimeValueOps NoCopy{};
+    static constexpr RuntimeReplicatedHandler Uncopied{+[](Object&, const void*) noexcept {},
+                                                       &NoCopy};
     const Case cases[] = {
         {"unknown condition",
          [](FieldSchema&, FieldNetMeta& net, RuntimeFieldOps&) noexcept {
@@ -225,6 +228,10 @@ TEST(ReplicatedField_RegistrationRejectsBrokenBlocks) {
         {"handler without a function",
          [](FieldSchema&, FieldNetMeta&, RuntimeFieldOps& ops) noexcept {
              ops.onReplicated = &NoCall;
+         }},
+        {"previous value that cannot be copied",
+         [](FieldSchema&, FieldNetMeta&, RuntimeFieldOps& ops) noexcept {
+             ops.onReplicated = &Uncopied;
          }},
         {"handler without Replicated",
          [](FieldSchema& field, FieldNetMeta&, RuntimeFieldOps& ops) noexcept {

@@ -238,11 +238,28 @@ struct ValueCopy<NetArray<E>> : NetSequenceCopy<NetArray<E>, E> {};
 template <class E>
 struct ValueCopy<NetList<E>> : NetSequenceCopy<NetList<E>, E> {};
 
+// 사본을 따로 만든 뒤 옮겨 넣는다. 복제 중인 필드에 복사하면 NetMap·NetSet의 대입이 표시한다.
+template <class Container, class Base>
+struct NetTableCopy {
+    static constexpr bool Supported = ValueCopy<Base>::Supported;
+
+    static Result<void> Copy(Container& destination, const Container& source,
+                             Allocator& allocator) noexcept {
+        Container copy(allocator);
+        if (auto copied = ValueCopy<Base>::Copy(copy, source, allocator); !copied) {
+            return copied;
+        }
+
+        destination = Move(copy);
+        return Result<void>::Success();
+    }
+};
+
 template <class K, class V>
-struct ValueCopy<NetMap<K, V>> : ValueCopy<OrderedMap<K, V>> {};
+struct ValueCopy<NetMap<K, V>> : NetTableCopy<NetMap<K, V>, OrderedMap<K, V>> {};
 
 template <class K>
-struct ValueCopy<NetSet<K>> : ValueCopy<OrderedSet<K>> {};
+struct ValueCopy<NetSet<K>> : NetTableCopy<NetSet<K>, OrderedSet<K>> {};
 
 template <class T>
 struct ValueCopy<Optional<T>> {

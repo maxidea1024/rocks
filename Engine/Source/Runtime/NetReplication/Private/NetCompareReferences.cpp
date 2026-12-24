@@ -1,5 +1,7 @@
 #include "NetCompareReferences.h"
 
+#include <Core/Text/NamePool.h>
+
 namespace rocks::net {
 
 NetObjectReference NetCompareReferences::FindObject(ObjectHandle object) noexcept {
@@ -10,6 +12,15 @@ NetObjectReference NetCompareReferences::FindObject(ObjectHandle object) noexcep
     reference.object.value = object.slot;
     reference.part = object.generation;
     return reference;
+}
+
+Result<void> NetCompareReferences::CheckName(Name name) noexcept {
+    if (names_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    const auto text = names_->Acquire(name);
+    return text ? Result<void>::Success() : Result<void>::Failure(text.Error());
 }
 
 } // namespace rocks::net

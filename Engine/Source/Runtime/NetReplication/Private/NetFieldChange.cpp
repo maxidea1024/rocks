@@ -22,7 +22,7 @@ NetValueCopy& NetValueCopy::operator=(NetValueCopy&& other) noexcept {
     return *this;
 }
 
-Result<void> NetValueCopy::TryAssign(const RuntimeValueOps& ops, const void* source) noexcept {
+Result<void> NetValueCopy::TryMake(const RuntimeValueOps& ops) noexcept {
     Reset();
     Allocator& allocator = NetAllocator();
     auto storage = allocator.Allocate(ops.size, ops.alignment);
@@ -38,7 +38,15 @@ Result<void> NetValueCopy::TryAssign(const RuntimeValueOps& ops, const void* sou
     ops_ = &ops;
     allocator_ = &allocator;
     value_ = storage.Value();
-    auto copied = ops.copy(value_, source, allocator);
+    return Result<void>::Success();
+}
+
+Result<void> NetValueCopy::TryAssign(const RuntimeValueOps& ops, const void* source) noexcept {
+    if (auto made = TryMake(ops); !made) {
+        return made;
+    }
+
+    auto copied = ops.copy(value_, source, *allocator_);
     if (!copied) {
         Reset();
     }
@@ -84,6 +92,15 @@ void NetFieldChanges::RemoveState(NetStateRef state) noexcept {
     for (usize entry = entries.Size(); entry > 0; --entry) {
         if (entries[entry - 1].state == state) {
             (void)entries.TryRemoveAt(entry - 1);
+        }
+    }
+}
+
+void NetFieldChanges::AbandonState(NetStateRef state) noexcept {
+    for (NetFieldChange& change : entries) {
+        if (change.state == state) {
+            change.state = NetStateRef{};
+            change.told = true;
         }
     }
 }

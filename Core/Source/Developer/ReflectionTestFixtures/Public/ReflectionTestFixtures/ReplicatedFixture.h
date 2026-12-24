@@ -22,6 +22,7 @@
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
 #include <Object/StructRefArray.h>
+#include <ReflectionTestFixtures/ReplicatedSeal.h>
 
 // 복제 지정자의 시험 대상이다(Docs/Design/GameNetworking 6.2·6.16절): 지정자마다 필드 하나, 값
 // 지정자가 있는 struct, 필드를 더하는 파생, 복제할 수 없는 필드가 있는 클래스를 둔다.
@@ -299,12 +300,23 @@ struct ReplicatedSpark {
     ROCKS_NATIVE() void* user = nullptr;
 };
 
+// 이전 값을 복사하지 못할 수 있는 값이다.
+ROCKS_STRUCT()
+struct ReplicatedCargo {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() int32 weight = 0;
+
+    ROCKS_NATIVE() ReplicatedSeal seal;
+};
+
 // ReplicatedListener의 함수 하나가 불린 것이다. 그 함수가 받지 않는 것은 비어 있다.
 struct ReplicatedCall {
     StringView name; // "Apply.power", "On.charge"
     int32 previous = 0;
     const NetElementChanges<NetList<int32>>* items = nullptr;
     const NetElementChanges<NetMap<int32, int32>>* counts = nullptr;
+    const NetElementChanges<NetArray<ReplicatedCargo>>* crates = nullptr;
 };
 
 ROCKS_CLASS()
@@ -314,7 +326,7 @@ class ReplicatedListener : public Object {
 public:
     explicit ReplicatedListener(Allocator& allocator) noexcept
         : items(allocator), counts(allocator), hit(allocator), sparks(allocator), ranks(allocator),
-          links(allocator) {
+          links(allocator), crates(allocator) {
     }
 
     ROCKS_PROPERTY(Replicated, Notify, Apply = "ApplyPower", OnReplicated = "OnPower")
@@ -332,6 +344,8 @@ public:
     // 원소마다 할당하며 쓰므로 중간에 멈출 수 있다.
     ROCKS_PROPERTY(Replicated, Notify, OnReplicated = "OnLinks")
     ObjectRefMap<int32, ReplicatedWriter> links;
+    ROCKS_PROPERTY(Replicated, Notify, OnReplicated = "OnCargo") ReplicatedCargo cargo;
+    ROCKS_PROPERTY(Replicated, Notify, OnReplicated = "OnCrates") NetArray<ReplicatedCargo> crates;
 
     ROCKS_SETTER(SetPower, power)
     ROCKS_SETTER(SetCharge, charge)
@@ -379,6 +393,14 @@ private:
 
     void OnLinks() noexcept {
         Tell({.name = "On.links"});
+    }
+
+    void OnCargo(const ReplicatedCargo& previous) noexcept {
+        Tell({.name = "On.cargo", .previous = previous.weight});
+    }
+
+    void OnCrates(const NetElementChanges<NetArray<ReplicatedCargo>>& changes) noexcept {
+        Tell({.name = "On.crates", .crates = &changes});
     }
 
     void OnLeader() noexcept {
