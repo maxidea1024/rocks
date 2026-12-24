@@ -375,6 +375,9 @@ private:
     void Complete() noexcept;
     // 인스턴스를 지운다(UE DestroyInstance).
     void DestroyInstance() noexcept;
+    // 이 컴포넌트만 파괴될 때 이 컴포넌트를 root로 둔 효과 Actor(EffectActor — SpawnEffectAt)도
+    // 파괴를 요청한다(PUD192 — 해제가 부른다).
+    void DestroyEffectActor() noexcept;
     void RequestSystem() noexcept;
     void ReleaseSystem() noexcept;
     // system 필드 Apply다(옛 요청 놓기·인스턴스 지우기·새 요청 — 33.3절 1 ERD168).

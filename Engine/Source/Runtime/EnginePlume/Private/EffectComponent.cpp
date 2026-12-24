@@ -10,6 +10,8 @@
 #include <Core/Text/StringView.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
+#include <EnginePlume/EffectActor.generated.h>
+#include <EnginePlume/EffectActor.h>
 #include <EnginePlume/EffectComponent.generated.h>
 #include <EnginePlume/PlumeEffectOwner.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
@@ -547,7 +549,34 @@ void EffectComponent::OnUnregister() noexcept {
     data_ = SharedPtr<const PlumeSystemRuntimeData>();
     awaitingReady_ = false;
     awaitingReset_ = false;
+    DestroyEffectActor();
     SceneComponent::OnUnregister();
+}
+
+void EffectComponent::DestroyEffectActor() noexcept {
+    if (!HasWorld()) {
+        return;
+    }
+
+    // 이 컴포넌트만 파괴될 때다(편집 World도 파괴 때 OnUnregister를 받는다 — OnDestroy는 깨어난
+    // 객체만 받는다). Actor가 이미 파괴 대기면(Actor와 함께 정리·World 끝) 할 것이 없다.
+    World& world = GetWorld();
+    const ObjectHandle owner = GetOwner();
+    const ObjectHandle self = Handle();
+    if (owner.IsNull() || !world.IsPendingDestroy(self) || world.IsPendingDestroy(owner)) {
+        return;
+    }
+
+    (void)world.With<EffectActor>(owner, [&](EffectActor& actor) noexcept {
+        if (actor.RootComponent() != self) {
+            return;
+        }
+
+        if (auto destroyed = world.DestroyActor(owner); !destroyed) {
+            Log::Warning(LogEnginePlume, "Effect actor was not destroyed with its effect ({Error})",
+                         ErrorCodeName(destroyed.Error()));
+        }
+    });
 }
 
 PlumeWorldSubsystem* EffectComponent::Subsystem() const noexcept {

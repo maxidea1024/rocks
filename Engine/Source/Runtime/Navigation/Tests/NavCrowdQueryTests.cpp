@@ -1,11 +1,14 @@
 // crowd 접점 시험이다(Docs/Design/Navigation 7.6절 NV7b1): Detour navmesh 판(detourMeshSerial —
-// 빌드·자리 키우기·실패한 자리 키우기), 따라가기 조회(다각형 중심·off-mesh 연결 끝점·다각형 위 가장
-// 가까운 점과 오류), World 접점 기본값(INavCrowdAgent·follower 상수·회피 설정 상수). Recast 상태
-// 헤더를 보므로 BD29 예외 파일이다.
+// 빌드·자리 키우기·실패한 자리 키우기), 자리 키우기가 그대로 두는 tile(8.6.2절 NV9e), 따라가기
+// 조회(다각형 중심·off-mesh 연결 끝점·다각형 위 가장 가까운 점과 오류), World 접점
+// 기본값(INavCrowdAgent·follower 상수·회피 설정 상수). Recast 상태 헤더를 보므로 BD29 예외
+// 파일이다.
 #include "NavCrowdTestSupport.h"
 #include "NavTestGeometry.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavLevelData.h>
 #include <Navigation/NavMeshBuilder.h>
@@ -171,22 +174,148 @@ TEST(NavCrowdQuery_DetourMeshSerialFollowsMeshPointer) {
     CHECK(built != 0u);
     CHECK(NavMeshInternal::StateOf(second)->detourMeshSerial != built);
 
-    // 자리 키우기는 Detour navmesh를 바꾸므로 새 판이다(빌드 번호는 그대로).
+    // 자리 키우기는 Detour navmesh를 바꾸지 않으므로 판도 그대로다(8.6.2절).
     const uint64 buildSerial = first.BuildSerial();
     const uint32 pool = first.TilePoolSize();
     const dtNavMesh* before = state->mesh;
     REQUIRE(NavMeshBuilder::ResizeTilePool(first, pool * 2u));
-    CHECK(state->mesh != before);
-    const uint64 resized = state->detourMeshSerial;
-    CHECK(resized != built);
-    CHECK(resized != NavMeshInternal::StateOf(second)->detourMeshSerial);
+    CHECK(state->mesh == before);
+    CHECK(state->detourMeshSerial == built);
+    CHECK(first.TilePoolSize() == pool * 2u);
     CHECK(first.BuildSerial() == buildSerial);
 
     // 실패한 자리 키우기(줄이기)는 navmesh도 판도 그대로다.
-    const dtNavMesh* kept = state->mesh;
     CHECK(NavMeshBuilder::ResizeTilePool(first, pool).Error() == ErrorCode::InvalidArgument);
-    CHECK(state->mesh == kept);
-    CHECK(state->detourMeshSerial == resized);
+    CHECK(state->mesh == before);
+    CHECK(state->detourMeshSerial == built);
+    CHECK(first.TilePoolSize() == pool * 2u);
+}
+
+namespace {
+
+// 자리 하나의 상태다.
+struct SlotState {
+    const dtMeshHeader* header = nullptr;
+    const unsigned char* data = nullptr;
+    const dtLink* links = nullptr;
+    unsigned int linksFreeList = 0;
+    unsigned int salt = 0;
+    dtTileRef ref = 0;
+};
+
+SlotState ReadSlot(const dtNavMesh& mesh, int slot) noexcept {
+    const dtMeshTile& tile = *mesh.getTile(slot);
+    return SlotState{tile.header,        tile.data, tile.links,
+                     tile.linksFreeList, tile.salt, mesh.getTileRef(&tile)};
+}
+
+bool SameSlot(const SlotState& a, const SlotState& b) noexcept {
+    return a.header == b.header && a.data == b.data && a.links == b.links &&
+           a.linksFreeList == b.linksFreeList && a.salt == b.salt && a.ref == b.ref;
+}
+
+} // namespace
+
+// 자리를 키워도 옛 자리마다 데이터 자리, link, salt, ref가 그대로다. 좌표로도 찾는다. 빈 자리는 옛
+// 자리를 먼저 쓰고 새 자리를 번호 순으로 쓴다.
+TEST(NavCrowdQuery_GrownPoolKeepsEveryTile) {
+    NavMesh navMesh = Floor();
+    REQUIRE(navMesh.IsValid());
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+    REQUIRE(state != nullptr);
+    dtNavMesh& mesh = *state->mesh;
+    const dtNavMesh& view = mesh;
+    const int before = view.getMaxTiles();
+    REQUIRE(navMesh.TileCount() >= 2u);
+
+    // 자리 하나를 비운다. 그 자리의 salt도 남아야 한다.
+    int freed = -1;
+    for (int slot = 0; slot < before && freed < 0; ++slot) {
+        freed = view.getTile(slot)->header != nullptr ? slot : freed;
+    }
+
+    REQUIRE(freed >= 0);
+    const NavTileCoord coord{view.getTile(freed)->header->x, view.getTile(freed)->header->y};
+    const dtTileRef oldRef = view.getTileRef(view.getTile(freed));
+    Result<NavTileData> taken = NavMeshBuilder::TakeTile(navMesh, coord);
+    REQUIRE(taken);
+    REQUIRE(!taken.Value().IsEmpty());
+
+    Array<SlotState> slots(NavigationAllocator());
+    for (int slot = 0; slot < before; ++slot) {
+        REQUIRE(slots.TryPushBack(ReadSlot(view, slot)));
+    }
+
+    // 줄이기는 거부하고 같은 크기는 그대로다.
+    CHECK(dtStatusFailed(mesh.growTiles(before - 1)));
+    CHECK(dtStatusSucceed(mesh.growTiles(before)));
+    CHECK(view.getMaxTiles() == before);
+
+    const int after = before * 3;
+    REQUIRE(NavMeshBuilder::ResizeTilePool(navMesh, static_cast<uint32>(after)));
+    REQUIRE(view.getMaxTiles() == after);
+    CHECK(view.getParams()->maxTiles == after);
+    for (int slot = 0; slot < before; ++slot) {
+        const SlotState grown = ReadSlot(view, slot);
+        CHECK(SameSlot(grown, slots[static_cast<usize>(slot)]));
+        if (grown.header != nullptr) {
+            CHECK(view.getTileRefAt(grown.header->x, grown.header->y, 0) == grown.ref);
+            CHECK(view.getTileByRef(grown.ref) == view.getTile(slot));
+        }
+    }
+
+    for (int slot = before; slot < after; ++slot) {
+        CHECK(view.getTile(slot)->header == nullptr);
+        CHECK(view.getTile(slot)->salt == 1u);
+    }
+
+    // 뗀 tile은 옛 빈 자리로 돌아가고 옛 ref는 죽은 채다.
+    const uint32 tiles = navMesh.TileCount();
+    NavTileData back[] = {Move(taken.Value())};
+    REQUIRE(NavMeshBuilder::CommitTiles(navMesh, back));
+    CHECK(navMesh.TileCount() == tiles + 1u);
+    CHECK(view.getTileAt(coord.x, coord.y, 0) == view.getTile(freed));
+    CHECK(view.getTileByRef(oldRef) == nullptr);
+}
+
+// 옛 자리가 다 찬 뒤에는 키운 자리를 번호 순으로 쓴다. 한 번 더 키워도 이어진다.
+TEST(NavCrowdQuery_GrownSlotsFillInOrder) {
+    NavMesh source = Floor();
+    REQUIRE(source.IsValid());
+    const Box<double> boxes[] = {FloorBounds()};
+    nav_test_geometry::AreaNames names;
+    REQUIRE(names.ready);
+    NavLevelDataWriter writer;
+    REQUIRE(writer.AddAgent(source, StringView(), boxes, &names.pool));
+    Result<Array<uint8>> bytes = writer.Finish();
+    REQUIRE(bytes);
+    Result<NavLevelData> opened = NavLevelData::Open(bytes.Value().View());
+    REQUIRE(opened);
+    const NavLevelAgent& agent = opened.Value().Agents()[0];
+    const usize tiles = agent.tiles.Size();
+    REQUIRE(tiles >= 3u);
+    Result<NavMesh> made = NavMeshBuilder::CreateForLevelData(
+        agent, NavAgentSettings{}, NavMeshGenerationSettings{}, NavAreaTable(), 1);
+    REQUIRE(made);
+    NavMesh& navMesh = made.Value();
+    REQUIRE(navMesh.TilePoolSize() == 1u);
+    const dtNavMesh& view = *NavMeshInternal::MutableStateOf(navMesh)->mesh;
+    for (usize i = 0; i < tiles; ++i) {
+        // 자리가 다 찼을 때만 하나나 둘을 더한다.
+        if (navMesh.TileCount() == navMesh.TilePoolSize()) {
+            const uint32 more = i == 1 ? 1u : 2u;
+            REQUIRE(NavMeshBuilder::ResizeTilePool(navMesh, navMesh.TilePoolSize() + more));
+        }
+
+        Result<NavTileData> tile = NavMeshBuilder::LevelTile(navMesh, agent, i);
+        REQUIRE(tile);
+        const NavTileCoord coord = tile.Value().Coord();
+        NavTileData one[] = {Move(tile.Value())};
+        REQUIRE(NavMeshBuilder::CommitTiles(navMesh, one));
+        CHECK(view.getTileAt(coord.x, coord.y, 0) == view.getTile(static_cast<int>(i)));
+    }
+
+    CHECK(navMesh.TileCount() == tiles);
 }
 
 TEST(NavCrowdQuery_DetourMeshSerialForLevelData) {
