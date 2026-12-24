@@ -5,7 +5,7 @@
 
 // validate --ui와 쿠킹 처리기가 같이 쓰는 진단 줄이다(Docs/Design/UiToolkit/51-Ut5Completion/
 // 51.09-Ug5Design.ko.md): `<명령>: RUI<코드>: <경로>: <이름>[: slot ..][: widget ..][: field ..]`
-// (RUI1020·RUI1021이면 뒤에 `: error <ErrorCode>[: entry RUI<코드> <이름>]`),
+// (RUI1020·RUI1021·RUI1022면 뒤에 `: error <ErrorCode>[: entry RUI<코드> <이름>]`),
 // 코드가 없으면 `<명령>: <ErrorCode>: <경로>: the widget asset does not compile`. 줄 끝 개행은 쓰지
 // 않는다.
 namespace rocks::ui_asset_tools {
@@ -34,11 +34,12 @@ Result<void> AppendWidgetDiagnostic(StringBuilder<Capacity>& line, StringView co
         appended = line.TryAppendFormat(": field {}", diagnostic.field);
     }
 
-    // 목록 엔트리 위반은 오류 코드(없는 에셋 NotFound 등)와 엔트리 사슬 끝의 원인 코드를 덧붙인다
-    // — 화면만 검사해도 원인이 보인다.
+    // 함께 읽는 에셋(목록 엔트리·스타일 시트) 위반은 오류 코드(없는 에셋 NotFound 등)와 엔트리 사슬
+    // 끝의 원인 코드를 덧붙인다 — 화면만 검사해도 원인이 보인다.
     const bool entry =
         diagnostic.code == ui::WidgetCompileDiagnosticCode::ListEntryInvalid ||
-        diagnostic.code == ui::WidgetCompileDiagnosticCode::ListEntryViewModelInvalid;
+        diagnostic.code == ui::WidgetCompileDiagnosticCode::ListEntryViewModelInvalid ||
+        diagnostic.code == ui::WidgetCompileDiagnosticCode::TextStyleSheetInvalid;
     if (appended && entry) {
         appended = line.TryAppendFormat(": error {}", ErrorCodeName(error));
     }

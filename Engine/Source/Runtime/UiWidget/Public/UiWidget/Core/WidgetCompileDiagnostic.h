@@ -38,6 +38,9 @@ enum class WidgetCompileDiagnosticCode : uint16 {
     // 엔트리 ViewModel 이름이 규칙을 어김(53.7.3절 3항 — 정의 없음, Manual이 아님, 컬렉션 결합의
     // 원소 타입 불일치). 대상 칸은 목록 노드 stable ID다.
     ListEntryViewModelInvalid = 1021,
+    // 서식 텍스트의 스타일 시트가 규칙을 어김(53.9.2절 3항 — 시트 에셋 없음, RichTextStyleSheet가
+    // 아님, 잘못된 스타일 항목). 대상 칸은 서식 텍스트 노드 stable ID다.
+    TextStyleSheetInvalid = 1022,
 };
 
 // 코드 이름이다(테이블의 이름 — 모르는 값은 "Unknown").

@@ -19,6 +19,15 @@ public:
     Result<void> SetEffectTint(LinearColor tint) noexcept;
     void RequestRender() noexcept;
 
+    // 보관 여부와 다시 그리는 규칙이다(UiFramework OffscreenLayer::SetRetainRendering·
+    // SetRenderRules와 같다 — UE URetainerBox SetRetainRendering,
+    // RenderOnPhase·RenderOnInvalidation). 화면에 있는 요소에는 바로 넣는다.
+    void SetRetainRendering(bool retain) noexcept;
+    bool IsRetainRendering() const noexcept;
+    void SetRenderRules(bool onPhase, bool onInvalidation) noexcept;
+    bool RendersOnPhase() const noexcept;
+    bool RendersOnInvalidation() const noexcept;
+
     // effect 머티리얼이다(UiFramework OffscreenLayer::SetEffectMaterial과 같다). 화면에 있는
     // 요소에는 바로 넣는다. 애니메이션 머티리얼 트랙이 이 brush의 파라미터를
     // 움직인다(AnimatedMaterial). 직렬화하지 않는다(실행 중 연결).
@@ -42,8 +51,23 @@ private:
     ROCKS_PROPERTY(Name = "effectTint", Edit, Category = "Effect",
                    Help = "Color multiplied over the layer when it is drawn.")
     LinearColor effectTint_{1, 1, 1, 1};
-    ROCKS_PROPERTY(Name = "phase", Edit, Category = "Render Rules") uint32 phase_ = 0;
-    ROCKS_PROPERTY(Name = "phaseCount", Edit, Category = "Render Rules", Min = 1)
+    ROCKS_PROPERTY(Name = "retainRendering", Edit, Category = "Render Rules",
+                   Help = "Draw the content into a texture and reuse it. When off, the content is "
+                          "drawn directly and the effect is not applied.")
+    bool retainRendering_ = true;
+    ROCKS_PROPERTY(Name = "renderOnPhase", Edit, Category = "Render Rules", NoInlineToggle,
+                   EnableIf = "retainRendering",
+                   Help = "Redraw the texture on the frames selected by the phase.")
+    bool renderOnPhase_ = true;
+    ROCKS_PROPERTY(Name = "renderOnInvalidation", Edit, Category = "Render Rules", NoInlineToggle,
+                   EnableIf = "retainRendering",
+                   Help = "Redraw the texture on the frames in which the content changed.")
+    bool renderOnInvalidation_ = false;
+    ROCKS_PROPERTY(Name = "phase", Edit, Category = "Render Rules",
+                   EnableIf = "retainRendering && renderOnPhase")
+    uint32 phase_ = 0;
+    ROCKS_PROPERTY(Name = "phaseCount", Edit, Category = "Render Rules", Min = 1,
+                   EnableIf = "retainRendering && renderOnPhase")
     uint32 phaseCount_ = 1;
     ROCKS_PROPERTY(Name = "textureParameter", Edit, Category = "Effect")
     Name effectTextureParameter_{};

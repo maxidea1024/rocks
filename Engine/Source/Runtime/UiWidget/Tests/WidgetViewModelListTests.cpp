@@ -272,7 +272,7 @@ public:
         return static_cast<bool>(assets_.InsertOrAssign(asset, object));
     }
 
-    Result<void> WithAsset(AssetId asset, Visit visit) noexcept override {
+    Result<void> WithAsset(AssetId asset, TypeId, Visit visit) noexcept override {
         const ObjectHandle* found = assets_.Find(asset);
         return found != nullptr ? visit(objects_, *found)
                                 : Result<void>::Failure(ErrorCode::NotFound);

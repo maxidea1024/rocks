@@ -10,6 +10,8 @@
 namespace rocks::ui {
 
 // 저장소와 Application이 컨테이너보다 오래 살아야 한다. 화면과 포커스는 플레이어별로 관리한다.
+// owningWidget(없으면 빈 handle)은 이 컨테이너를 Element로 둔 Widget이다. AddScreen(type)이 만드는
+// 화면의 outer가 되어 화면이 바깥 트리의 글꼴·OS 서비스와 소유 플레이어를 찾는다(WidgetPool).
 class ROCKS_UISCREENS_API ScreenContainer : public Switcher {
     ROCKS_UI_ELEMENT(ScreenContainer, Switcher)
 
@@ -21,7 +23,12 @@ public:
     Result<bool> Back() noexcept;
     usize ScreenCount() const noexcept;
     ObjectHandle ScreenAt(usize index) const noexcept;
+    // 화면을 모두 닫는다. 클래스로 연 화면은 풀이 남겨 다시 쓰므로 OnDestruct는 돌지 않는다.
     Result<void> ClearScreens() noexcept;
+    // 화면을 모두 닫고 풀에 남은 화면까지 그 자리에서 해체한다(OnDeactivated → OnDestruct —
+    // Docs/Design/UiToolkit 21.4절). 컨테이너를 버리기 전에 부르면 미룬 해체가 남지 않는다. 그 뒤
+    // 다시 화면을 열 수 있다. 오류: 화면 전환·해체 통지 안에서 부름 Busy(남은 화면은 그대로다).
+    Result<void> ReleaseScreens() noexcept;
     ObjectHandle ActiveScreen() const noexcept;
     uint32 UserId() const noexcept;
     ScreenInputConfig InputConfig() const noexcept;
@@ -48,7 +55,8 @@ protected:
         Switcher
     };
     Result<void> ActivateAt(usize index) noexcept;
-    ScreenContainer(ObjectRegistry& objects, uint32 userId, Order order) noexcept;
+    ScreenContainer(ObjectRegistry& objects, uint32 userId, Order order,
+                    ObjectHandle owningWidget) noexcept;
     // 붙을 때 해체 대기열을 넣을 호스트 묶음을 기억한다(21.4절 — 소멸자는 트리에서 떨어진 뒤다).
     void OnUiHostServicesChanged() noexcept override;
 
@@ -78,6 +86,7 @@ private:
     SharedPtr<UiHostServices> teardownHost_;
     uint32 userId_;
     Order order_;
+    ObjectHandle owningWidget_;
     usize selected_ = 0;
     Array<Pool> pools_;
     Array<Page> pages_;
@@ -96,14 +105,14 @@ class ROCKS_UISCREENS_API ScreenStack final : public ScreenContainer {
     ROCKS_UI_ELEMENT(ScreenStack, ScreenContainer)
 
 public:
-    ScreenStack(ObjectRegistry& objects, uint32 userId) noexcept;
+    ScreenStack(ObjectRegistry& objects, uint32 userId, ObjectHandle owningWidget = {}) noexcept;
 };
 
 class ROCKS_UISCREENS_API ScreenQueue final : public ScreenContainer {
     ROCKS_UI_ELEMENT(ScreenQueue, ScreenContainer)
 
 public:
-    ScreenQueue(ObjectRegistry& objects, uint32 userId) noexcept;
+    ScreenQueue(ObjectRegistry& objects, uint32 userId, ObjectHandle owningWidget = {}) noexcept;
 };
 
 } // namespace rocks::ui
