@@ -23,6 +23,7 @@
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <SubtitleUi/SubtitleDisplaySubsystem.h>
+#include <UiWorld/WorldWidgetSubsystem.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
@@ -519,6 +520,8 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
     // 화면(Docs/Design/AudioSystem 3.59.3·3.59.4절)이다. 둘 다 있어야 자막이 보인다.
     worldSubsystems[8] = rocks::SubtitleWorldSubsystem::Type();
     worldSubsystems[9] = rocks::SubtitleDisplaySubsystem::Type();
+    // 플레이어 시점을 받는다(Docs/Design/UiToolkit 53.11.4절). 디버그 글자도 이 시점으로 보인다.
+    worldSubsystems[10] = rocks::ui::WorldWidgetSubsystem::Type();
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";
