@@ -3,6 +3,8 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <NetBase/NetStatBlock.h>
+#include <NetReplication/NetReplicationStats.h>
 #include <Object/NetContainers.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -236,6 +238,37 @@ TEST(NetKeyedValue_CookedContentHasNoHistory) {
     CHECK(rig.schema->IsSame(0, server.View(), client.View()));
 }
 
+// 지웠다는 레코드를 잃은 상대는 상한까지만 받고, 잃은 구간을 다시 받으면 같아진다.
+TEST(NetKeyedValue_EntriesBeyondTheLimitWaitForTheLostRemovals) {
+    SystemAllocator system;
+    FieldRig rig(KeyedShape<NetSet<int32>>(ValueKind::Set, One(IntPart), &CountMeta));
+    REQUIRE(rig.schema);
+    NetStatBlock stats;
+    REQUIRE(stats.TryInitialize(NetStatScope::Host));
+    rig.context.stats = &stats;
+    StateCell server(*rig.schema);
+    StateCell client(*rig.schema);
+    NetSet<int32> set(system);
+    for (int32 key = 0; key < 40; ++key) {
+        REQUIRE(set.Add(key));
+    }
+
+    CHECK(Quantize(rig, &set, server, 1));
+    CHECK(SendSince(rig, server, client, 0).read);
+    CHECK((set.Erase(3) && set.Erase(30)));
+    CHECK(Quantize(rig, &set, server, 2)); // 이 구간을 잃는다
+    CHECK((set.Add(-7) && set.Add(90)));
+    CHECK(Quantize(rig, &set, server, 3));
+    const Sent beyond = SendSince(rig, server, client, 2);
+    CHECK((beyond.read && beyond.delta && !beyond.changed));
+    CHECK(stats.Total(StatReplEntriesSkipped) == 2);
+    CHECK(!rig.schema->IsSame(0, server.View(), client.View()));
+
+    CHECK(SendSince(rig, server, client, 1).changed);
+    CHECK(rig.schema->IsSame(0, server.View(), client.View()));
+    CHECK(stats.Total(StatReplEntriesSkipped) == 2);
+}
+
 // 임의의 연산을 하며 임의의 때에 받던 연결들이, 전체를 받은 것과 늘 같다.
 TEST(NetKeyedValue_RandomDeltasMatchTheFullState) {
     SystemAllocator system;
@@ -415,8 +448,7 @@ TEST(NetKeyedValue_ReadReplacesAStateWithHistory) {
     CHECK(system.Stats().liveAllocations == 0);
 }
 
-// 이쪽에 없는 에셋의 키는 null이 되어 서로 겹친다.
-TEST(NetKeyedValue_ReferenceKeysMerge) {
+TEST(NetKeyedValue_ReferenceKeysAreSentAsDeltas) {
     SystemAllocator system;
     const NetValueShape asset{.kind = ValueKind::AssetId};
     FieldRig rig(KeyedShape<NetSet<AssetId>>(ValueKind::Set, One(asset), &CountMeta));
@@ -424,7 +456,6 @@ TEST(NetKeyedValue_ReferenceKeysMerge) {
     rig.slackBits = 40 * 128;
     StateCell server(*rig.schema);
     StateCell client(*rig.schema);
-    StateCell blind(*rig.schema);
     NetSet<AssetId> set(system);
     const auto assetOf = [](uint64 number) noexcept { return AssetId{{number, 7}}; };
     for (uint64 number = 1; number <= 6; ++number) {
@@ -433,20 +464,41 @@ TEST(NetKeyedValue_ReferenceKeysMerge) {
 
     CHECK(Quantize(rig, &set, server, 1));
     CHECK(SendSince(rig, server, client, 0).read);
-    rig.references.missingAssets = true;
-    CHECK(SendSince(rig, server, blind, 0).read);
-    rig.references.missingAssets = false;
-    CHECK(set.Erase(assetOf(2)) && set.Add(assetOf(9)));
+    CHECK((set.Erase(assetOf(2)) && set.Add(assetOf(9))));
     CHECK(Quantize(rig, &set, server, 2));
     CHECK(SendSince(rig, server, client, 1).delta);
     CHECK(rig.schema->IsSame(0, server.View(), client.View()));
-    // 바뀐 키와 지운 키가 모두 null이 된다. 위반이 아니다.
-    rig.references.missingAssets = true;
-    const Sent merged = SendSince(rig, server, blind, 1);
-    CHECK(merged.read && merged.delta);
-    NetSet<AssetId> received(system);
-    CHECK(rig.schema->Dequantize(0, blind.View(), &received, rig.context));
-    CHECK(received.Count() == 1 && received.Contains(AssetId{}));
+}
+
+// 원소가 가리키는 대상이 정해지면 그 원소만 다시 간다.
+TEST(NetKeyedValue_ResolvedReferencesAreChangedEntries) {
+    SystemAllocator system;
+    const NetValueShape parts[] = {IntPart, {.kind = ValueKind::WeakObjectReference}};
+    using Map = NetMap<int32, WeakObjectRef<Object>>;
+    FieldRig rig(KeyedShape<Map>(ValueKind::Map, parts, &CountMeta));
+    REQUIRE(rig.schema);
+    CHECK(rig.schema->FieldNode(0).hasObjects);
+    rig.slackBits = 40 * 128;
+    StateCell server(*rig.schema);
+    StateCell client(*rig.schema);
+    Map map(system);
+    Array<NetReferenceTarget> targets(system);
+    rig.context.targets = &targets;
+    for (int32 key = 1; key <= 4; ++key) {
+        CHECK(map.InsertOrAssign(
+            key, WeakObjectRef<Object>(ObjectHandle{1, static_cast<uint32>(key), 1})));
+    }
+
+    CHECK(Quantize(rig, &map, server, 1));
+    CHECK((targets.Size() == 4 && !targets[3].missing));
+    CHECK(SendSince(rig, server, client, 0).read);
+    CHECK(map.InsertOrAssign(2, WeakObjectRef<Object>()));
+    targets.Clear();
+    CHECK(Quantize(rig, &map, server, 2));
+    CHECK(targets.Size() == 3);
+    const Sent sent = SendSince(rig, server, client, 1);
+    CHECK((sent.read && sent.changed && sent.delta));
+    CHECK(rig.schema->IsSame(0, server.View(), client.View()));
 }
 
 TEST(NetKeyedValue_DroppedTombstonesFallBackToTheFullState) {

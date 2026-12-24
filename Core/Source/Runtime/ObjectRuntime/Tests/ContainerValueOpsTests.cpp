@@ -141,9 +141,13 @@ TEST(ContainerValueOps_OptionalAndStaticArray) {
 
     CHECK(detail::ContainerOpsOf<int32>() == nullptr);
     CHECK(detail::ContainerOpsOf<String>() == nullptr);
-    // 옮길 수 없는 원소의 정적 배열이다.
-    CHECK(detail::ContainerOpsOf<ObjectRef<Object>[2]>() == nullptr);
-    CHECK(detail::ContainerOpsOf<Pinned[2]>() == nullptr);
+    // 옮길 수 없는 원소의 정적 배열은 소유 객체를 받아 제자리에 쓴다(OwnedContainerOpsTests).
+    const RuntimeContainerOps& references = *detail::ContainerOpsOf<ObjectRef<Object>[2]>();
+    CHECK(references.replace == nullptr && references.replaceOwned != nullptr);
+    CHECK(references.assignElement != nullptr);
+    const RuntimeContainerOps& pinned = *detail::ContainerOpsOf<Pinned[2]>();
+    CHECK(pinned.replace == nullptr && pinned.replaceOwned != nullptr);
+    CHECK(pinned.assignElement == nullptr && arrayOps.replaceOwned == nullptr);
 }
 
 TEST(ContainerValueOps_AllocationFailureKeepsTheContent) {
