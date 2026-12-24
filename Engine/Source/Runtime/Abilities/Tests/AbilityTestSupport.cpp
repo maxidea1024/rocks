@@ -15,6 +15,7 @@
 #include <Tags/Tests/TagsTestSupport.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -122,7 +123,7 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup o
                            bool withPhysics) noexcept
     : memory(system), types(system), modules(types, system), names(system), dictionary(system) {
     StringBuilder<ReportBytes> report(system);
-    if (!RegisterAbilitiesTypes(modules) ||
+    if (!RegisterWorldIntegrationTypes(modules) || !RegisterAbilitiesTypes(modules) ||
         !generated::AbilitiesTestFixtures::RegisterModuleTypes(modules) || !names.Initialize() ||
         !tags::tagstest::TryBuildFromText(system, TagText, dictionary, report)) {
         return;
@@ -140,6 +141,18 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup o
     desc.outerSubsystems = outer;
     desc.objects.names = &names;
     desc.tags = withTags ? &dictionary : nullptr;
+    if (withPhysics) {
+        auto made = UniquePtr<test::collision::CollisionConfig>::TryMake(system);
+        StringBuilder<ReportBytes> text(system);
+        if (!made || !test::collision::ExtractCollisionSection(system, text) ||
+            !made.Value()->AddEngineLayer(text.View()) || !made.Value()->Context().Sync()) {
+            platform::Fatal("Engine collision profiles could not be read");
+        }
+
+        settings = Move(made.Value());
+        desc.settings = &settings->Context();
+    }
+
     auto created = UniquePtr<World>::TryMake(system, memory, types, desc);
     if (!created || !created.Value()->Initialize()) {
         return;

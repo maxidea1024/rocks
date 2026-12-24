@@ -20,5 +20,6 @@ public sealed class Abilities : EngineModuleRules
     // Engine, EngineAssets: the asset manager the effects are read with (section 3.4).
     // Gameplay: the player state that owns the ability system of a pawn (section 2.7) and the input component the abilities listen to (section 6.7).
     // PropertyBinding: writes the parameters of an ability definition into the ability object (section 6.1).
-    protected override string[] PrivateDependencies => ["Engine", "EngineAssets", "Gameplay", "PropertyBinding"];
+    // WorldIntegration: the mesh components a placement preview copies (section 7.4).
+    protected override string[] PrivateDependencies => ["Engine", "EngineAssets", "Gameplay", "PropertyBinding", "WorldIntegration"];
 }

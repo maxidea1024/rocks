@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Abilities/AbilityInputUse.h>
 #include <Abilities/AbilityTemplateLease.h>
+#include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
@@ -53,38 +55,59 @@ public:
     void Close() noexcept;
 
 private:
-    // 표의 항목 하나다.
-    struct Entry {
+    // 표가 쓰는 액션 하나다. 입력 컴포넌트는 시작된 액션의 바인딩을 건 순서의 거꾸로 부르므로, 한
+    // 액션의 항목이 여럿이어도 바인딩은 하나만 건다.
+    struct Action {
+        Guid id{};
         // 비었으면 걸지 않았다.
         input::ActionBindingHandle binding{};
-        tags::TagId tag{};
         // Started를 받았다. 잇기 전부터 누르고 있던 액션이면 다시 눌러야 받는다.
         bool started = false;
-        // tag를 눌렀다.
-        bool held = false;
+        // 이번 누름을 처리했다.
+        bool pressed = false;
         // 앞의 ReleaseSilent 뒤로 이벤트가 왔다.
         bool heard = false;
     };
 
+    // 표의 항목 하나다.
+    struct Entry {
+        // actions의 번호다.
+        usize action = 0;
+        AbilityInputUse use = AbilityInputUse::Ability;
+        tags::TagId tag{};
+        // tag를 눌렀다.
+        bool held = false;
+    };
+
     // 한 번의 이음이다. 풀면 콜백이 이것을 찾지 못한다.
     struct Link {
-        explicit Link(Allocator& allocator) noexcept : entries(allocator) {
+        explicit Link(Allocator& allocator) noexcept : actions(allocator), entries(allocator) {
         }
 
         ObjectHandle input{};
         AssetId map{};
         AbilityTemplateLease lease{};
-        // 표와 같은 순서다. 이은 뒤에는 늘거나 줄지 않는다.
+        // 이은 뒤에는 늘거나 줄지 않는다.
+        Array<Action> actions;
+        // 확인, 취소, 표의 항목의 순서다.
         Array<Entry> entries;
     };
 
     void OnRead(const SharedPtr<Link>& link, ErrorCode error) noexcept;
-    // link의 항목을 link가 가리키는 입력 컴포넌트에 건다. 하나라도 못 걸면 모두 푼다.
-    Result<void> BindEntries(const SharedPtr<Link>& link) noexcept;
-    Result<input::ActionBindingHandle> BindEntry(const SharedPtr<Link>& link, usize index,
-                                                 InputComponent& input) noexcept;
+    // 읽은 표를 link에 옮긴다. 오류: 할당 실패.
+    static Result<void> FillLink(Link& link) noexcept;
+    // link의 액션을 link가 가리키는 입력 컴포넌트에 건다. 하나라도 못 걸면 모두 푼다.
+    Result<void> BindActions(const SharedPtr<Link>& link) noexcept;
+    Result<input::ActionBindingHandle> BindAction(const SharedPtr<Link>& link, usize index,
+                                                  InputComponent& input) noexcept;
     void OnAction(const SharedPtr<Link>& link, usize index,
                   const input::ActionEventData& data) noexcept;
+    // 액션 index를 눌렀다. 확인이나 취소를 들은 조준이 있으면 능력에는 가지 않는다.
+    void Press(const SharedPtr<Link>& link, usize index) noexcept;
+    // 확인이나 취소다. 반환: 들은 조준이 있는지다.
+    bool Answer(const Link& link, AbilityInputUse use) noexcept;
+    // 액션 index의 누름이 끝났다. 누른 것을 뗀다.
+    void EndPress(Link& link, usize index) noexcept;
     // entry가 누른 것을 뗀다.
     void Release(Entry& entry) noexcept;
     void RemoveBindings(Link& link) noexcept;

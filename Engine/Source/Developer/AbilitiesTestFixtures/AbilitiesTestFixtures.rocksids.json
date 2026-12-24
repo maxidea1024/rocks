@@ -101,6 +101,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::abilities_fixture::TestPlacedActor::barrel",
+      "id": "1b3ad519d1fa406bbc4d81de2e8200e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPlacedActor::body",
+      "id": "b63c0b6846294a6e8e69663387e7c62d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPlacedActor::crew",
+      "id": "59e9f2f81b1f48b7a067cca9e27a8b95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPlacedActor::rounds",
+      "id": "5a91627000c2462683489fc3c1981f3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPlacedActor::tower",
+      "id": "dfa30d7d5d3b4dd6b57329b0aa664fda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::abilities_fixture::TestPowerSet::attack",
       "id": "087bb055b2fc4bf7b3a57eb741a9bfd9",
       "aliases": [],
@@ -124,6 +159,13 @@
       "kind": "field",
       "name": "rocks::abilities_fixture::TestPowerSet::strength",
       "id": "cf70f08afddc439493cbd1522eea7c9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestTargetReticle::box",
+      "id": "5fe495639c954f79a18a9b900dbdfe7a",
       "aliases": [],
       "retired": false
     },
@@ -220,6 +262,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::abilities_fixture::TestPlacedActor",
+      "id": "9cd73ab94422403a9542a4d534f5fc53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::abilities_fixture::TestPowerSet",
       "id": "243fc222e23d49c290bdb4fe8c5ea4a9",
       "aliases": [],
@@ -236,6 +285,13 @@
       "kind": "type",
       "name": "rocks::abilities_fixture::TestTargetActor",
       "id": "4be82d022e87482abb3f8aa52426f55f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestTargetReticle",
+      "id": "7e5bf5d2d50146cc8874965291d6be99",
       "aliases": [],
       "retired": false
     },

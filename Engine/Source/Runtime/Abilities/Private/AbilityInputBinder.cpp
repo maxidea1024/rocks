@@ -4,6 +4,7 @@
 #include "AbilityWorldState.h"
 
 #include <Abilities/AbilitiesLog.h>
+#include <Abilities/AbilityInputTemplate.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/AbilityTemplateSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -100,16 +101,9 @@ void AbilityInputBinder::OnRead(const SharedPtr<Link>& link, ErrorCode error) no
         return;
     }
 
-    const SharedPtr<const AbilityTemplateSet> map = link->lease.Templates();
-    const Span<const AbilityInputTemplate> inputs = map->Inputs();
-    auto bound = link->entries.TryReserve(inputs.Size());
+    auto bound = FillLink(*link);
     if (bound) {
-        for (const AbilityInputTemplate& input : inputs) {
-            // 자리는 위에서 잡았다.
-            (void)link->entries.TryPushBack(Entry{.tag = input.tag});
-        }
-
-        bound = BindEntries(link);
+        bound = BindActions(link);
     }
 
     if (!bound) {
@@ -118,16 +112,44 @@ void AbilityInputBinder::OnRead(const SharedPtr<Link>& link, ErrorCode error) no
     }
 }
 
-Result<void> AbilityInputBinder::BindEntries(const SharedPtr<Link>& link) noexcept {
+Result<void> AbilityInputBinder::FillLink(Link& link) noexcept {
+    const SharedPtr<const AbilityTemplateSet> map = link.lease.Templates();
+    const Span<const AbilityInputTemplate> inputs = map->Inputs();
+    if (auto reserved = link.entries.TryReserve(inputs.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = link.actions.TryReserve(inputs.Size()); !reserved) {
+        return reserved;
+    }
+
+    // 자리는 위에서 잡았다.
+    for (const AbilityInputTemplate& input : inputs) {
+        usize action = 0;
+        while (action < link.actions.Size() && link.actions[action].id != input.action) {
+            ++action;
+        }
+
+        if (action == link.actions.Size()) {
+            (void)link.actions.TryPushBack(Action{.id = input.action});
+        }
+
+        (void)link.entries.TryPushBack(Entry{.action = action, .use = input.use, .tag = input.tag});
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AbilityInputBinder::BindActions(const SharedPtr<Link>& link) noexcept {
     auto bound = owner_.Component().GetWorld().With<InputComponent>(
         link->input, [&](InputComponent& input) noexcept -> Result<void> {
-            for (usize index = 0; index < link->entries.Size(); ++index) {
-                const auto binding = BindEntry(link, index, input);
+            for (usize index = 0; index < link->actions.Size(); ++index) {
+                const auto binding = BindAction(link, index, input);
                 if (!binding) {
                     return Result<void>::Failure(binding.Error());
                 }
 
-                link->entries[index].binding = binding.Value();
+                link->actions[index].binding = binding.Value();
             }
 
             return Result<void>::Success();
@@ -139,9 +161,9 @@ Result<void> AbilityInputBinder::BindEntries(const SharedPtr<Link>& link) noexce
     return bound;
 }
 
-Result<input::ActionBindingHandle> AbilityInputBinder::BindEntry(const SharedPtr<Link>& link,
-                                                                 usize index,
-                                                                 InputComponent& input) noexcept {
+Result<input::ActionBindingHandle> AbilityInputBinder::BindAction(const SharedPtr<Link>& link,
+                                                                  usize index,
+                                                                  InputComponent& input) noexcept {
     auto callback = input::InputActionBindings::Callback::TryCreate(
         *allocator_,
         [weakState = WeakPtr<AbilitySystemState>(owner_.SharedFromThis()),
@@ -156,26 +178,25 @@ Result<input::ActionBindingHandle> AbilityInputBinder::BindEntry(const SharedPtr
         return Result<input::ActionBindingHandle>::Failure(callback.Error());
     }
 
-    return input.Bindings().BindAction(link->lease.Templates()->Inputs()[index].action, AllEvents,
-                                       Move(callback.Value()));
+    return input.Bindings().BindAction(link->actions[index].id, AllEvents, Move(callback.Value()));
 }
 
 void AbilityInputBinder::ForgetBindings(Link& link) noexcept {
-    for (Entry& entry : link.entries) {
-        entry.binding = {};
+    for (Action& action : link.actions) {
+        action.binding = {};
     }
 }
 
 void AbilityInputBinder::RemoveBindings(Link& link) noexcept {
-    if (link.entries.IsEmpty()) {
+    if (link.actions.IsEmpty()) {
         return;
     }
 
     // 입력 컴포넌트가 이미 사라졌으면 바인딩도 함께 사라졌다.
     (void)owner_.Component().GetWorld().With<InputComponent>(
         link.input, [&](InputComponent& input) noexcept {
-            for (const Entry& entry : link.entries) {
-                input.Bindings().RemoveBinding(entry.binding);
+            for (const Action& action : link.actions) {
+                input.Bindings().RemoveBinding(action.binding);
             }
         });
     ForgetBindings(link);
@@ -211,13 +232,13 @@ uint32 AbilityInputBinder::RemapHandles(ActorRegenerationRemap remap, void* user
 
     const uint32 changed = RemapRegenerationHandle(link->input, remap, user);
     // 아직 읽고 있으면 다 읽은 뒤에 새것에 건다.
-    if (changed == 0 || link->entries.IsEmpty()) {
+    if (changed == 0 || link->actions.IsEmpty()) {
         return changed;
     }
 
     // 앞의 바인딩은 옛 컴포넌트와 함께 사라졌다. 그 번호를 새 컴포넌트에 쓰면 남의 것을 푼다.
     ForgetBindings(*link);
-    if (auto bound = BindEntries(link); !bound) {
+    if (auto bound = BindActions(link); !bound) {
         Report("can't bind again", link->map, bound.Error());
     }
 
@@ -233,51 +254,92 @@ void AbilityInputBinder::OnAction(const SharedPtr<Link>& link, usize index,
         return;
     }
 
-    Entry& entry = link->entries[index];
-    entry.heard = true;
+    Action& action = link->actions[index];
+    action.heard = true;
     const bool starts = input::HasAnyEvent(data.events, ActionEvent::Started);
-    if (starts && entry.held) {
+    if (starts && action.pressed) {
         // 듣지 못한 사이에 끝났던 것이다.
-        entry.started = false;
-        Release(entry);
+        EndPress(*link, index);
         if (link_.Get() != link.Get()) {
             return;
         }
     }
 
     if (input::HasAnyEvent(data.events, EndingEvents)) {
-        entry.started = false;
-        Release(entry);
+        EndPress(*link, index);
         return;
     }
 
     if (starts && IsAroundPause()) {
-        entry.started = false;
+        action.started = false;
     } else if (starts) {
         const auto listed = owner_.ListForInput();
         if (!listed) {
             Report("can't follow an action of", link->map, listed.Error());
         }
 
-        entry.started = listed.IsOk();
+        action.started = listed.IsOk();
     }
 
-    if (!entry.started || entry.held || !input::HasAnyEvent(data.events, ActionEvent::Triggered)) {
-        return;
+    if (action.started && !action.pressed &&
+        input::HasAnyEvent(data.events, ActionEvent::Triggered)) {
+        action.pressed = true;
+        Press(link, index);
+    }
+}
+
+void AbilityInputBinder::Press(const SharedPtr<Link>& link, usize index) noexcept {
+    // 부른 게임 코드가 이음을 풀면 그쪽이 누른 것을 뗀다.
+    for (const Entry& entry : link->entries) {
+        if (entry.action != index || entry.use == AbilityInputUse::Ability) {
+            continue;
+        }
+
+        if (Answer(*link, entry.use) || link_.Get() != link.Get()) {
+            return;
+        }
     }
 
-    // 누르며 부른 게임 코드가 이음을 풀면 그쪽이 뗀다.
-    entry.held = true;
-    if (const auto pressed = owner_.Abilities().PressInput(entry.tag); !pressed) {
-        entry.held = false;
-        entry.started = false;
-        Report("can't press an input of", link->map, pressed.Error());
+    for (Entry& entry : link->entries) {
+        if (entry.action != index || entry.use != AbilityInputUse::Ability) {
+            continue;
+        }
+
+        entry.held = true;
+        if (const auto pressed = owner_.Abilities().PressInput(entry.tag); !pressed) {
+            entry.held = false;
+            Report("can't press an input of", link->map, pressed.Error());
+        }
+
+        if (link_.Get() != link.Get()) {
+            return;
+        }
     }
+}
+
+bool AbilityInputBinder::Answer(const Link& link, AbilityInputUse use) noexcept {
+    const auto heard = owner_.Abilities().Answer(
+        use == AbilityInputUse::Confirm ? ConfirmAnswer::Confirmed : ConfirmAnswer::Cancelled);
+    if (!heard) {
+        Report("can't confirm or cancel with", link.map, heard.Error());
+    }
+
+    return heard && heard.Value() != 0;
 }
 
 bool AbilityInputBinder::IsAroundPause() const noexcept {
     const SharedPtr<AbilityWorldState>& world = owner_.WorldState();
     return owner_.Component().GetWorld().IsFramePaused() || (world && world->wasPaused);
+}
+
+void AbilityInputBinder::EndPress(Link& link, usize index) noexcept {
+    link.actions[index].started = false;
+    link.actions[index].pressed = false;
+    for (Entry& entry : link.entries) {
+        if (entry.action == index) {
+            Release(entry);
+        }
+    }
 }
 
 void AbilityInputBinder::Release(Entry& entry) noexcept {
@@ -290,8 +352,8 @@ void AbilityInputBinder::Release(Entry& entry) noexcept {
 
 bool AbilityInputBinder::IsFollowing() const noexcept {
     if (link_) {
-        for (const Entry& entry : link_->entries) {
-            if (entry.started || entry.held) {
+        for (const Action& action : link_->actions) {
+            if (action.started || action.pressed) {
                 return true;
             }
         }
@@ -306,12 +368,12 @@ void AbilityInputBinder::ReleaseSilent() noexcept {
         return;
     }
 
-    for (Entry& entry : link->entries) {
-        const bool heard = entry.heard;
-        entry.heard = false;
+    for (usize index = 0; index < link->actions.Size(); ++index) {
+        Action& action = link->actions[index];
+        const bool heard = action.heard;
+        action.heard = false;
         if (!heard) {
-            entry.started = false;
-            Release(entry);
+            EndPress(*link, index);
         }
     }
 }

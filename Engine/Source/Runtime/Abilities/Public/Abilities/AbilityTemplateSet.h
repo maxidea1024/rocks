@@ -58,7 +58,7 @@ public:
         return tagEffects_.View();
     }
 
-    // 능력 입력 표의 항목이다. 다른 에셋으로 만든 사본이면 비었다.
+    // 능력 입력 표가 듣는 액션이다. 확인, 취소, 항목의 순서다. 다른 에셋으로 만든 사본이면 비었다.
     Span<const AbilityInputTemplate> Inputs() const noexcept {
         return inputs_.View();
     }

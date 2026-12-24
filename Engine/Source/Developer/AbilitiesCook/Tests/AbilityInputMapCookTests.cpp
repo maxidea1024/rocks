@@ -82,6 +82,15 @@ TEST(AbilityInputMapCook_StopsAtEveryProblem) {
     CHECK(rig.failure.code == AssetDiagnosticCode::InvalidAbilityInputMap &&
           rig.failure.error == ErrorCode::InvalidArgument && rig.failure.asset == rig.entry.id);
     CHECK(logs.Took(2, 0, "/Game/Input/HeroAbilities: the entry has no tag (entry 1)"));
+
+    EffectScene other;
+    const ObjectHandle answers = other.InputMap();
+    const ObjectHandle action = other.Action();
+    other.SetAnswers(answers, action, action);
+    InputMapCookRig same(other);
+    REQUIRE(same.ready);
+    CHECK(same.Cook().Error() == ErrorCode::InvalidArgument && !same.Wrote());
+    CHECK(logs.Took(1, 0, "the cancel action is also the confirm action (cancel action 0)"));
 }
 
 TEST(AbilityInputMapCook_NeedsATagDictionaryAndAMap) {

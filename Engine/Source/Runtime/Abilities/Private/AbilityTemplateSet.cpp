@@ -223,8 +223,9 @@ private:
         }
 
         for (const AbilityInputIssue& issue : issues) {
-            Log::Error(LogAbilities, "Ability Input Map ({Asset}): {Problem} (entry {Entry})", name,
-                       DescribeAbilityInputIssue(issue.kind), issue.entry);
+            Log::Error(LogAbilities, "Ability Input Map ({Asset}): {Problem} ({Field} {Entry})",
+                       name, DescribeAbilityInputIssue(issue.kind),
+                       DescribeAbilityInputUse(issue.use), issue.entry);
         }
 
         return Result<void>::Success();

@@ -1,5 +1,6 @@
 #include <Abilities/AbilityTargetData.h>
 #include <AbilitiesTestFixtures/TestTargetActor.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/Span.h>
 
 namespace rocks::abilities_fixture {
@@ -15,6 +16,16 @@ void TestTargetActor::Tell(TestTargetCall call) noexcept {
     if (hook) {
         hook(call);
     }
+}
+
+Result<void> TestTargetActor::OnAwake() noexcept {
+    Tell(TestTargetCall::Awake);
+    return AbilityTargetActor::OnAwake();
+}
+
+void TestTargetActor::OnEnable() noexcept {
+    AbilityTargetActor::OnEnable();
+    Tell(TestTargetCall::Enable);
 }
 
 void TestTargetActor::OnStartTargeting() noexcept {

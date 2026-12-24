@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Abilities/AbilityTargetActor.h>
+#include <Base/InitializerList.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
@@ -38,8 +40,15 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Radius") bool pawnsOnly = true;
 
 protected:
+    Result<void> CheckSettings() const noexcept override;
     void OnAim() noexcept override;
+    // 구의 가운데다. 가늠쇠의 크기를 반지름에 맞추면 범위가 보인다.
+    Vec3d AimLocation() const noexcept override;
     Result<void> CollectTargets(AbilityTargetData& targets) noexcept override;
+
+private:
+    // 마지막 OnAim의 source 자리다.
+    ROCKS_NATIVE() Vec3d center_ {};
 };
 
 } // namespace rocks

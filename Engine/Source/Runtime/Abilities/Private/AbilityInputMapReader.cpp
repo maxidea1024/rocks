@@ -26,6 +26,17 @@ Result<void> AbilityInputMapReader::Read(ObjectHandle map,
     }
 
     asset_ = data.Value()->Id();
+    if (auto read = ReadAnswer(data.Value()->confirmAction.Handle(), AbilityInputUse::Confirm, out);
+        !read) {
+        return read;
+    }
+
+    if (auto read = ReadAnswer(data.Value()->cancelAction.Handle(), AbilityInputUse::Cancel, out);
+        !read) {
+        return read;
+    }
+
+    use_ = AbilityInputUse::Ability;
     const StructRefArray<AbilityInputEntry>& entries = data.Value()->entries;
     for (usize index = 0; index < entries.Size(); ++index) {
         entry_ = static_cast<uint32>(index);
@@ -35,6 +46,29 @@ Result<void> AbilityInputMapReader::Read(ObjectHandle map,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> AbilityInputMapReader::ReadAnswer(ObjectHandle action, AbilityInputUse use,
+                                               Array<AbilityInputTemplate>& out) noexcept {
+    if (action.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    use_ = use;
+    const usize before = issues_.Size();
+    AbilityInputTemplate answer;
+    answer.use = use;
+    if (auto read = ReadAction(action, answer); !read || issues_.Size() != before) {
+        return read;
+    }
+
+    for (const AbilityInputTemplate& earlier : out) {
+        if (earlier.action == answer.action) {
+            return Add(Kind::CancelIsConfirm);
+        }
+    }
+
+    return out.TryPushBack(answer);
 }
 
 Result<void> AbilityInputMapReader::ReadEntry(const AbilityInputEntry& source,
@@ -58,7 +92,8 @@ Result<void> AbilityInputMapReader::ReadEntry(const AbilityInputEntry& source,
     }
 
     for (const AbilityInputTemplate& earlier : out) {
-        if (earlier.action == entry.action && earlier.tag == entry.tag) {
+        if (earlier.use == entry.use && earlier.action == entry.action &&
+            earlier.tag == entry.tag) {
             return Add(Kind::RepeatedEntry);
         }
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/InitializerList.h>
 #include <Base/Types.h>
 
 namespace rocks::abilities_fixture {
@@ -10,6 +11,8 @@ enum class TestTargetCall : uint8 {
     Stop,
     Aim,
     Collect,
+    Awake,
+    Enable,
 };
 
 } // namespace rocks::abilities_fixture
