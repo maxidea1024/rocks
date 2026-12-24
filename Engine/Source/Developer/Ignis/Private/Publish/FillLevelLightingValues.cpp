@@ -85,6 +85,8 @@ Result<void> FillInstances(const LevelLightingInput& input, LevelLightingValues&
         entry.key = instance.key;
         entry.lod = instance.lod;
         entry.inputFingerprint = extracted.instanceFingerprints[number];
+        entry.owner = extracted.instanceOwners[number].id;
+        entry.ownerIsPlacement = extracted.instanceOwners[number].isPlacement;
         if (baked.atlas != ignis::BakeNoIndex) {
             entry.atlas = static_cast<int32>(input.desc.atlases[baked.atlas].indexInLevel);
             entry.lightmapCoordinateScaleBias = baked.coordinateScaleBias;
