@@ -412,6 +412,13 @@ enum class AssetDiagnosticCode : uint16 {
     // 쿠킹 진단 setting = 메시지 code 번호).
     PlumeSystemCompileFailed,
     PlumeSystemCompileWarning,
+    // Plume cutout 굽기(Docs/Design/Plume/10-Renderers/10.13-Pu6bCutoutBake.ko.md 10.13.4절 PU6b —
+    // 둘 다 경고, related = cutout 텍스처 에셋): 텍스처 원본 형식을 굽지 못해 기본 사각형을 썼다
+    // (PlumeCutoutUnsupportedFormat — setting = TextureSourceFormat 값), 볼록 껍질을 만들지 못한
+    // 프레임이 있어 그 프레임은 기본 사각형을 썼다(PlumeCutoutDegenerateHull — setting = 그런
+    // 프레임 수).
+    PlumeCutoutUnsupportedFormat,
+    PlumeCutoutDegenerateHull,
     // Polyte 쿠킹(Docs/Design/Polyte 3.6절). 모두 경고이고 앞의 둘은 메시를 보통 메시로 쿠킹한다.
     // 한 cluster에 섹션이 지나치게 많이 모였다.
     PolyteTooManyMaterials,

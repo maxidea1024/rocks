@@ -110,6 +110,12 @@ public:
         return false;
     }
 
+    // 참이면 Tick하지 않는 편집 World에서도 UpdateEditorFrame마다 OnTick을 받는다(IsTickable도
+    // 참이어야 한다 — UE IsTickableInEditor, 16장 ERD202).
+    virtual bool TickInEditor() const noexcept {
+        return false;
+    }
+
     virtual void OnTick(World&, const TickContext&) noexcept {
     }
 
@@ -1183,11 +1189,11 @@ public:
     // 4b STD232·37.18절 STD278 — UE 편집 World Tick(LEVELTICK_TimeOnly)의 시간 진행과 끝의
     // SendAllEndOfFrameUpdates 자리). WorldSettings 값을 다시 읽고 시계를 realDeltaSeconds만큼
     // 진행한 뒤(LastStep이 그 계획이 된다 — view delta·시간의 소스) Tick과 같은 순서로 미룬 편집
-    // 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기를 한다. Tick 함수·고정 스텝·물리·파괴 정리는
-    // 하지 않는다(고정 스텝 수는 계획에 남지만 돌리지 않는다). 호스트가 장면을 그리기 직전
-    // 프레임마다 앞 프레임과의 실제 시간 차를 넘겨 부른다. 오류는 Settle 진입과 같다:
-    // Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown. 음수·비유한
-    // delta는 InvalidArgument이고 시계와 대기열은 그대로다.
+    // 효과 → 넘긴 지연 변경 → TickInEditor인 Subsystem → 시스템 상태 다시 보내기를 한다. 그 밖의
+    // Tick 함수·고정 스텝·물리·파괴 정리는 하지 않는다(고정 스텝 수는 계획에 남지만 돌리지 않는다).
+    // 호스트가 장면을 그리기 직전 프레임마다 앞 프레임과의 실제 시간 차를 넘겨 부른다. 오류는
+    // Settle 진입과 같다: Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료 이후
+    // ShuttingDown. 음수·비유한 delta는 InvalidArgument이고 시계와 대기열은 그대로다.
     //
     // 사용 예:
     //   if (auto updated = world.UpdateEditorFrame(frameSeconds); !updated) {
@@ -2284,6 +2290,15 @@ public:
     //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
     Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
 
+    // level을 편입할 때 받은 구운 조명 결과다(LevelAdoptOptions::lightingPayload —
+    // Docs/Design/Ignis 14.17.6절). 없으면 null이다. 이 World의 Level이 아니면 StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto payload = world.GetLevelLightingPayload(level);
+    //   if (payload) { const auto* part = LightingPartPayload::From(payload.Value().Get()); … }
+    Result<SharedPtr<const LevelLightingPayload>>
+    GetLevelLightingPayload(ObjectHandle level) const noexcept;
+
     // level의 조명 자료를 바꾸고 레벨 listener에 LevelChange::LightingDataChanged를 알린다. 조명을
     // 구워 저장한 뒤 부른다(Docs/Design/Ignis 14.16.3절). id가 전과 같아도 알린다. 내용이
     // 바뀌었다는 뜻이다. 조명 등록부가 옛 판을 놓고 새 판을 읽는다. 빈 id면 구운 조명이 없어진다.
@@ -2292,8 +2307,9 @@ public:
     //   (void)world.SetLevelLightingData(world.MainLevel(), published.data);
     //
     // 오류: 이 World의 Level이 아니면 StaleHandle, Level 인스턴스나 스트리밍 셀이거나(자료는 주
-    // Level의 것이다) Adopted를 알리지 않은 Level이면 InvalidArgument, 파괴를 요청한 Level이면
-    // Destroyed, 레벨 listener에 알리는 중이면 Busy.
+    // Level의 것이다) 결과를 함께 읽은 Level이거나(GetLevelLightingPayload) Adopted를 알리지 않은
+    // Level이면 InvalidArgument, 파괴를 요청한 Level이면 Destroyed, 레벨 listener에 알리는 중이면
+    // Busy.
     Result<void> SetLevelLightingData(ObjectHandle level, AssetId lightingData) noexcept;
 
     // 이 World에 LightComponent가 새로 들어올 때마다 오르는 번호다(컴포넌트 더하기·Actor Spawn·
@@ -2907,6 +2923,8 @@ private:
         bool baseNavigation = true;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
+        // 편입 때 받은 구운 조명 결과다(없으면 null).
+        SharedPtr<const LevelLightingPayload> lightingPayload;
         // 편입 때 받은 레벨 Transform이다(Docs/Design/Prefab 16.42.2절 T1 — 기본 identity).
         Transform levelTransform;
         // 레벨 listener에 Adopted를 알렸다(Removing은 이 Level만 알린다 — 14.6.6절).
@@ -3576,6 +3594,9 @@ private:
                                              LevelAdoptOptions&& options) noexcept;
     // tickable WorldSubsystem의 OnTick을 부른다(엔진 단계 TickableSubsystems의 World 부분).
     void RunTickableSubsystems(const TickPhaseFrame& frame) noexcept;
+    // 편집 프레임에 TickInEditor인 Subsystem만 돌린다(UpdateEditorFrame).
+    void RunEditorTickableSubsystems() noexcept;
+    void TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame) noexcept;
     // World API 밖에서 파괴(RequestDestroy·Object::Destroy)된 Actor·Component·Level을 찾아 World
     // 파괴로 돌린다(Actor는 DestroyActor, Component는 파괴 큐, Level은 DestroyLevel — 영구 Level은
     // Fatal). 하나라도 있으면 참.

@@ -28,7 +28,7 @@ namespace rocks {
 // 설정 키가 담는다 — PlumeSystemCookVersions).
 inline constexpr NuggetProcessorId PlumeSystemCookProcessorId{
     Guid{0x524f434b504c5359ull, 0x0000000000000001ull},
-    Guid{0x524f434b504c5356ull, 0x0000000000000001ull}};
+    Guid{0x524f434b504c5356ull, 0x0000000000000002ull}};
 
 class ROCKS_PLUMECOOK_API PlumeSystemCookProcessor final : public CookProcessor {
 public:

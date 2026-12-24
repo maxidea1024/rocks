@@ -5,6 +5,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
+#include <Object/ValueCopy.h>
 #include <TestSupport/Test.h>
 
 #include <stdio.h>
@@ -166,8 +167,10 @@ TEST(ReplicatedField_OpsCarryStorageContainersAndHandlers) {
         const RuntimeReplicatedHandler* title = opsOf("title").onReplicated;
         const RuntimeReplicatedHandler* shield = opsOf("shield").onReplicated;
         REQUIRE(health != nullptr && ammo != nullptr && title != nullptr && shield != nullptr);
-        CHECK(!health->takesPrevious && ammo->takesPrevious && title->takesPrevious &&
-              shield->takesPrevious);
+        CHECK(health->previousOps == nullptr);
+        CHECK(ammo->previousOps == &detail::ValueOpsOf<uint16>());
+        CHECK(title->previousOps == &detail::ValueOpsOf<String>());
+        CHECK(shield->previousOps == &detail::ValueOpsOf<int32>());
         health->call(model, nullptr);
         CHECK(model.healthCalls == 1);
         const uint16 oldAmmo = 7;
@@ -194,7 +197,10 @@ TEST(ReplicatedField_RegistrationRejectsBrokenBlocks) {
     };
 
     static constexpr RuntimeReplicatedHandler NoCall{};
-    static constexpr RuntimeReplicatedHandler Handler{+[](Object&, const void*) noexcept {}, false};
+    static constexpr RuntimeReplicatedHandler Handler{+[](Object&, const void*) noexcept {}};
+    static constexpr RuntimeValueOps NoCopy{};
+    static constexpr RuntimeReplicatedHandler Uncopied{+[](Object&, const void*) noexcept {},
+                                                       &NoCopy};
     const Case cases[] = {
         {"unknown condition",
          [](FieldSchema&, FieldNetMeta& net, RuntimeFieldOps&) noexcept {
@@ -222,6 +228,10 @@ TEST(ReplicatedField_RegistrationRejectsBrokenBlocks) {
         {"handler without a function",
          [](FieldSchema&, FieldNetMeta&, RuntimeFieldOps& ops) noexcept {
              ops.onReplicated = &NoCall;
+         }},
+        {"previous value that cannot be copied",
+         [](FieldSchema&, FieldNetMeta&, RuntimeFieldOps& ops) noexcept {
+             ops.onReplicated = &Uncopied;
          }},
         {"handler without Replicated",
          [](FieldSchema& field, FieldNetMeta&, RuntimeFieldOps& ops) noexcept {

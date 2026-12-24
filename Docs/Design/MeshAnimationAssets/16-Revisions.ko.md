@@ -47,3 +47,4 @@
 - 개정 37(2026-12-23): MeshEditor MX2d2a(물리 세션) — 5.5.3절 6·6.7.3절: 재임포트가 파일 LOD 뒤의 따로 넣은 LOD·생성 LOD, 파일에 없는 단순 충돌, 사용자가 슬롯에 넣은 머티리얼을 지킴. LOD 원본에 에디터 전용 필드 `importedWithBase`·`importFile`을 더함(쿠킹 키에는 넣지 않음). 규칙은 MeshEditor 10장 MXD19.
 - 개정 38(2026-12-23): MeshEditor MX2d5a(물리 세션) — 스킨 메시에 에디터 전용 필드 `contentSources`(형상·스킨 가중치를 따로 읽은 파일과 마지막 내용 — 쿠킹 키에는 넣지 않음), `MeshSource::RemoveAttribute`. 메시 재임포트는 두 파일의 기록을 지키고 마지막 내용만 전체로 되돌린다. 규칙은 MeshEditor 11장 MXD22.
 - 개정 39(2026-12-24): 렌더 세션(Polyte PY1) — 5.7절: 정적 메시 LOD 축소(`ReduceStaticMeshLod`), 기준 LOD에서 만드는 LOD, 축소 오차로 정하는 자동 화면 크기, 정점 cache·fetch 순서. 너겟 머리 판 7, `StaticMeshBuildVersion` 2, 처리기 버전 9.
+- 개정 43(2026-12-24): 스킨 메시 생성 LOD 판정(6.7.1절 4) — `baked`가 있는 inline 축소 LOD는 원본 정점·삼각형 수를 상한과 다시 견주지 않는다. UE는 쪼개진 렌더 정점으로 세므로 원본 수로는 "줄이지 않음"이 나와 `source`를 빌드하고, 천 바인딩의 섹션 번호(UnrealExchange 20.1절 3번)가 다른 묶음을 가리켰다. 축소를 끄면(비율 1) 전처럼 원본을 빌드한다. 임포트 명세에 메시 물리 에셋 칸 `physicsAsset`을 더했다(6.7.3절 5 — UnrealExchange 22.3절).

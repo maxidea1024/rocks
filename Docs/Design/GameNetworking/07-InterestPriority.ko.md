@@ -96,8 +96,7 @@ staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는
 | --- | --- | --- |
 | 1 | `Ack`, `Open`(확정 전), `Clock` | 작다. 항상 실린다 |
 | 2 | 제어 흐름 신뢰 메시지(큰 RPC의 본문 포함) | tick 예산의 `net.reliable.tick_share`까지 |
-| 3 | (패킷 끝) `Tokens` | 레코드를 쓰면서 모은 미확정 토큰 정의. 자리는 레코드를 쓸 때 예약한다(6.9절) |
-| 4 | 파괴 레코드 | |
+| 3 | 파괴 레코드 | |
 | 5 | 필수 객체: 그 연결의 PlayerController·PlayerState·조종 객체, GameState | 우선순위 정렬 밖 |
 | 6 | 나머지 객체 레코드(생성·갱신)와 그에 붙은 RPC | 우선순위 순 |
 | 7 | `Datagram` frame | |
@@ -154,22 +153,25 @@ staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는
 
 ```text
 State    := worldEpoch(4) rev(32) serverTick(32) indexBits(5) inputAck? record* (End 또는 frame 끝)
-record   := kind(3: End 0·Destroy 1·Create 2·Update 3·Role 4) index body
-Destroy  := reason(1)
-Create   := generation(8) ownerFlag partCount schema* spawnInfo role inputLayout? fields(전체, 부분마다) sub* rpc*
-Role     := role inputLayout?
+record   := kind(2: End 0·Destroy 1·Create 2·Update 3) index body
+Destroy  := reason(2: Destroyed 0·OutOfScope 1·Detached 2)
+Create   := generation(8) role partCount schema* spawnInfo hasStructure(1) structure? inputLayout? fields(전체, 부분마다) rpc* tail
+role     := owned(1) controlling(1)
+structure:= hasRemoved(1) removedMask? count (serial(16) schema)*   (실행 중에 더하고 뺀 부분 — 6.7절)
 inputLayout := count (slot(8) memberIndex)*            (조종 객체만: 예측 묶음의 입력 구성 — 9.2절)
-Update   := [NetDelta: sinceRevs baselineRef] [부분이 둘 이상이면 partMask] (fieldMask fields)* sub* rpc*
-sub      := subIndex subKind(Create·Update·Destroy) [schema spawnInfo] fieldMask fields
+Update   := extra(1) [hasRole(1) role? inputLayout? hasStructure(1) structure?] [NetDelta: sinceRevs baselineRef]
+            [부분이 둘 이상이면 partMask] (fieldMask fields)* rpc* tail
+tail     := net.debug.checksum을 켰을 때만: from(32, Update만) hasSums(1) [(fieldMask sum(32))*]   (10.11절)
 rpc      := rpcIndex flags(reliable, seq) args            (8.3절)
 fieldMask:= 필드 8개 이하면 bit 그대로, 아니면 2 bit로 번호 목록·bitmap·전부 중 가장 짧은 것
 inputAck := 그 연결의 조종 객체가 마지막으로 쓴 입력 tick(9.4절)
 ```
 
 - 파괴를 따로 모으지 않고 레코드의 한 종류로 싣는다. 개수를 앞에 적을 필요가 없어 패킷이 차는 자리에서 그냥 멈추면 된다. End가 0이라 byte 끝을 채우는 0이 곧 끝이다. 보내는 쪽은 파괴를 가장 먼저 쓴다.
-- 부분은 루트와 기본 subobject다(루트가 0번). 생성이 부분의 수와 부분마다의 schema 번호를 싣는다. 받는 쪽이 그 객체를 만들지 못해도 레코드를 끝까지 읽을 수 있다. 갱신은 생성 때 알린 수를 쓴다.
+- 부분은 루트와 기본 subobject다(루트가 0번). 생성이 부분의 수와 부분마다의 schema 번호를 싣는다. 받는 쪽이 그 객체를 만들지 못해도 레코드를 끝까지 읽을 수 있다. 갱신은 생성이나 마지막으로 받은 구성의 수를 쓴다. 구성이 바뀐 갱신은 그 구성을 앞에 싣는다.
+- 역할과 구성은 레코드의 종류로 두지 않는다. 따로 보내면 둘 중 하나만 도착한 때의 순서를 다뤄야 한다. 바뀌지 않은 평소의 갱신은 `extra` 1 bit만 쓴다.
 - 레코드에 길이를 싣지 않는다. 받는 쪽은 그 객체의 schema로 끝을 안다. schema를 모르는 레코드가 오지 않도록 보내는 순서를 보장한다: 동적 객체의 갱신은 생성이 확정된 뒤에만 가고, 레벨 배치 객체의 레코드는 `LevelBlock`이 확정된 뒤에만 가며(6.1절), 클라이언트는 내린 block의 표를 서버 확인까지 남긴다(7.4절). 파괴 레코드는 길이가 고정이라 모르는 index여도 건너뛴다. 이 규칙 아래에서 모르는 index의 생성·갱신 레코드는 구현 오류이거나 변조다.
-- **레코드 경계 표식**(개발): `net.debug.record_guards 1`(접속 때 합의)이면 레코드마다 bit 길이 16 bit와 표식 8 bit를 더한다. 읽은 길이가 다르면 타입 이름과 함께 오류를 낸다. 직렬화기의 쓰기·읽기 비대칭을 잡는 도구다(10.11절).
+- **레코드 경계 표식**(개발): `net.debug.record_guards 1`(접속 때 합의)이면 레코드마다 bit 길이 24 bit와 표식 8 bit를 더한다. 읽은 길이가 다르면 타입 이름과 함께 오류를 낸다. 직렬화기의 쓰기·읽기 비대칭을 잡는 도구다(10.11절).
 
 ## 7.10 확정과 손실
 
@@ -189,18 +191,20 @@ inputAck := 그 연결의 조종 객체가 마지막으로 쓴 입력 tick(9.4�
 
 클라이언트의 `NetReceive` 단계에서 `State` frame 하나를 이렇게 처리한다.
 
-1. 그 패킷의 `Tokens` frame을 먼저 적용한다(6.9절). `State` frame의 월드 번호가 지금 월드와 다르면 frame을 건너뛴다(3.5절). 이어서 파괴 레코드를 적용한다(모르는 index는 무시).
+1. `State` frame의 월드 번호가 지금 월드와 다르면 frame을 건너뛴다(3.5절). 파괴 레코드를 먼저 적용한다(모르는 index는 무시).
 2. 레코드를 차례로 읽는다: 생성이면 지연 spawn하고 초기 상태를 저장소와 객체에 쓴다(같은 generation이 이미 있으면 갱신으로, 에셋이 없으면 에셋 대기로 — 6.6절). 갱신이면 필드를 저장소에 쓰고(`NetDelta`면 기준에서 복원) 객체로 역양자화한다. 내린 block의 레코드는 읽어서 버린다(7.4절). `Observing` 객체의 transform은 객체에 바로 쓰지 않고 보간 버퍼에 넣는다(9.9절). `Controlling` 객체의 `Predicted` 필드는 보정 대기에 넣는다(9.5절).
-3. frame을 다 읽은 뒤, 다음 순서로 한다.
-   1. 미해결 참조 해소. 값만 채운다. 그 필드의 통지는 5에서 낸다(대상이 아직 spawn 완료·BeginPlay 전일 수 있다).
-   2. 이 frame에서 생긴 객체와 에셋 대기가 끝난 객체 전부의 spawn 완료.
-   3. 그 객체들의 **초기 통지**: 기본값과 다른 필드의 `OnReplicated`만(6.6절).
-   4. 그 객체들의 BeginPlay(World가 BeginPlay를 지났으면). 이 frame에 GameState가 와서 World BeginPlay의 조건이 찼어도 World BeginPlay는 여기서 시작하지 않는다. 다음 `OnEngineTick`에서 시작하고(5.3절) 이 객체들은 그때 함께 BeginPlay한다.
-   5. 이미 있던 객체의 **필드 통지**(1에서 채운 참조 필드 포함): 객체가 실린 순서, 객체 안에서는 필드 순서로, 필드마다 반영 hook → 변경 통지 구독자 → `OnReplicated`.
-   6. 붙은 RPC 실행(8.4절).
+3. frame을 다 읽은 뒤, 다음 순서로 한다. 정확한 규칙(실패, 묶음을 끊는 때, 끝내지 못한 것)은 6.19절이다.
+   1. 파괴와 부분 빼기를 host에 넘기고, 이 frame에서 생긴 객체와 에셋 대기가 끝난 객체를 지연 spawn한다.
+   2. 바뀐 값과 해소된 참조를 객체에 쓴다. 역할과 소유자도 여기서 값만 바꾼다. 통지는 아직 내지 않는다.
+   3. 새 객체 전부의 spawn 완료와 **초기 통지**: 만든 직후와 다른 필드의 `OnReplicated`만(6.6절).
+   4. 이미 있던 객체의 **필드 통지**(2에서 채운 참조 필드 포함): 객체가 실린 순서, 객체 안에서는 부분·필드 순서로, 필드마다 반영 hook → 변경 통지 구독자 → `OnReplicated`.
+   5. 역할이 바뀐 객체의 `OnRoleChanged`.
+   6. 붙은 RPC(8.4절). 대상이 시작 전이면 루트의 대기열에서 기다린다.
+   7. 떼어 내기(`Detached`).
+   - 새 객체의 BeginPlay는 이 순서에 들지 않는다. 같은 frame의 `ScriptInput` 뒤에 World가 시작 대기 목록을 처리할 때 온다. 이 frame에 GameState가 와서 World BeginPlay의 조건이 찼으면 다음 `OnEngineTick`에서 시작하고(5.3절) 이 객체들은 그때 함께 BeginPlay한다.
 
 - 한 frame 안의 객체들은 서로를 참조할 수 있으므로 통지는 모든 값이 들어간 뒤에 한다.
-- **적용 종류.** 통지가 도는 동안 `NetApplyContext::Current().kind`가 이유를 알려 준다: `Initial`(생성 레코드와 에셋 대기 뒤의 첫 적용 — 3단계의 3), `Update`(3단계의 5), `Reconcile`(보정 뒤 묶음 통지 — 9.5절). 레벨 배치 객체는 생성 레코드가 없으므로 처음 받은 값도 `Update`다. 그 객체가 아직 BeginPlay 전이면(클라이언트 World가 BeginPlay를 기다리는 동안 — 5.3절) 통지는 그대로 돌고 문맥의 `beforeBeginPlay`가 참이다. Sparks 실행부는 `Initial`과 활성화 전 통지를 `Changed`로 바꾸지 않는다.
+- **적용 종류.** 통지가 도는 동안 `NetApplyContext::Current().kind`가 이유를 알려 준다: `Initial`(생성 레코드와 에셋 대기 뒤의 첫 적용, 실행 중에 더해진 부분의 첫 값 — 3단계의 3), `Update`(3단계의 4), `Reconcile`(보정 뒤 묶음 통지 — 9.5절). 레벨 배치 객체는 생성 레코드가 없으므로 처음 받은 값도 `Update`다. 그 객체가 아직 BeginPlay 전이면(클라이언트 World가 BeginPlay를 기다리는 동안 — 5.3절) 통지는 그대로 돌고 문맥의 `beforeBeginPlay`가 참이다. Sparks 실행부는 그 instance의 `on Enable`이 끝나기 전의 통지를 `Changed`로 바꾸지 않는다(6.19절 — `Initial`이라는 까닭만으로 버리지 않는다).
 - **값을 쓰는 경로.** 받은 값은 setter를 거치지 않고 필드에 직접 쓴다. 검증·ReadOnly 검사·복제 dirty 표시가 없다(권한 측이 정한 값이다). setter가 하던 뒷일은 3단계의 필드 통지에서 한다: 필드에 setter가 있으면 그 반영 hook(변경 통지 3.2절의 "반영")을 부르고, 통지 대상 필드면 변경 통지를 낸다. Sparks의 `Changed`는 이 변경 통지를 받는다. 생성 setter의 "대입 뒤" 부분만 부르는 입구를 변경 통지 문서에 요청한다(11.5절).
-- 읽기 실패(범위 밖 값, 모르는 index의 생성·갱신 레코드, bit 부족)는 그 패킷의 나머지를 버리고 위반으로 센다(2.8절). 그 패킷은 ACK하지 않는다(3.5절). 이미 적용한 레코드는 되돌리지 않는다(서버는 그 패킷을 손실로 보고 다시 보낸다).
+- 읽기 실패(범위 밖 값, 모르는 index의 생성·갱신 레코드, bit 부족)는 연결을 닫는다(2.8절). 그 frame의 앞 레코드도 객체에 쓰지 않는다(6.19절 "거절된 뒤"). 메모리가 없어 읽지 못한 것(`Retry`)은 오류가 아니다. 그 패킷을 ACK하지 않고, 이미 읽은 레코드는 적용한다(서버는 그 패킷을 손실로 보고 다시 보낸다).
 - 클라이언트 → 서버 방향에는 `State` frame이 없다. 클라이언트가 보내는 것은 입력(9.2절)과 RPC(8장)뿐이다.

@@ -3,6 +3,7 @@
 // scheduler 작업 중단(끝낸 질의만 전달·나머지 되돌림·첫 질의는 늘 끝남), navmesh를 바꾸는
 // Rebuild·EndPlay의 멈춤과 기다림, 진행 중 동기 질의, 이른 return Tick, 넘기기 실패의 게임 스레드
 // 대체, agent별 navmesh, navmesh 없음, 자리 키우기 뒤 비동기 문맥(NavMesh 수준).
+#include "../Private/NavDebugConfig.h"
 #include "../Private/NavMeshAsyncQuery.h"
 #include "NavTestGeometry.h"
 #include "NavTileJobGate.h"
@@ -137,6 +138,7 @@ struct AsyncFixture {
         registered = registered && RegisterWorldTypes(settings.registration).IsOk() &&
                      RegisterNavigationTypes(settings.registration).IsOk() &&
                      context.RegisterSettings<NavigationSettings>().IsOk() &&
+                     navigation::RegisterNavDebugConfig(context).IsOk() &&
                      context
                          .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
                                        "<engine>", StringView(layer))

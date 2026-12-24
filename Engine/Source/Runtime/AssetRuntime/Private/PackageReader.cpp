@@ -1268,6 +1268,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeSystemCompileFailed";
     case AssetDiagnosticCode::PlumeSystemCompileWarning:
         return "PlumeSystemCompileWarning";
+    case AssetDiagnosticCode::PlumeCutoutUnsupportedFormat:
+        return "PlumeCutoutUnsupportedFormat";
+    case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
+        return "PlumeCutoutDegenerateHull";
     case AssetDiagnosticCode::PolyteTooManyMaterials:
         return "PolyteTooManyMaterials";
     case AssetDiagnosticCode::PolyteTooLarge:
@@ -1442,6 +1446,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
     case AssetDiagnosticCode::PlumeSystemCompileWarning:
+    case AssetDiagnosticCode::PlumeCutoutUnsupportedFormat:
+    case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
     case AssetDiagnosticCode::PolyteTooManyMaterials:
     case AssetDiagnosticCode::PolyteTooLarge:
     case AssetDiagnosticCode::PolyteUnreducible:

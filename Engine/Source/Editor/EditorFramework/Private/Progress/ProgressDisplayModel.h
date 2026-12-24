@@ -54,6 +54,16 @@ struct ProgressWindowItem {
     bool cancelRequested = false;
 };
 
+// 비율(0–1)을 화면에 쓸 정수 백분율로 내린다. 끝나기 전에 반올림으로 100%가 보이지 않게 버린다(UE와
+// 같다). 곱셈은 float다 — double로 넓혀 곱하면 0.7f가 69.99…로 남아 69가 된다.
+//
+// 사용 예:
+//   WholeProgressPercent(0.7f);    // 70
+//   WholeProgressPercent(0.999f);  // 99
+constexpr int32 WholeProgressPercent(float fraction) noexcept {
+    return static_cast<int32>(fraction * 100.0f);
+}
+
 // 알림으로 남길 실패 끝이다(28장 STD101).
 struct ProgressFailureNotice {
     // 끝난 작업이다(셸이 Show Message Log를 고를 때 본다 — ScriptRuntime 37-EI6f4d.ko.md d3-D3).

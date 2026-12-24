@@ -86,13 +86,13 @@ constinit CVar<int32> MaxSendPacketsVar =
         .Clamp();
 
 constinit CVar<int32> ReliableMaxMessageVar = cvar::Var("net.reliable.max_message", 256)
-                                                  .Help("Largest reliable message in KiB.")
+                                                  .Help("Largest reliable message to send, in KiB.")
                                                   .Range(1, 256)
                                                   .Clamp();
 constinit CVar<int32> ReliableMaxQueuedVar =
     cvar::Var("net.reliable.max_queued", 1024)
         .Help("KiB of reliable messages one connection may hold before it closes with "
-              "reliable_overflow.")
+              "reliable_overflow. At least twice net.reliable.max_message is used.")
         .Range(16, 65'536)
         .Clamp();
 constinit CVar<int32> ReliableShareVar =
@@ -284,6 +284,12 @@ void ApplyNetTransportSettings(NetEndpointDesc& desc) noexcept {
         static_cast<usize>(ReliableMaxMessageVar.Get()) * SettingBytesPerKibibyte;
     connection.reliable.maxQueuedBytes =
         static_cast<usize>(ReliableMaxQueuedVar.Get()) * SettingBytesPerKibibyte;
+    // 가장 큰 메시지가 대기열의 절반에 들어가야 한다(NetMessageRoom).
+    const usize needed = (connection.reliable.maxMessageBytes + NetReliableMessageCost) * 2;
+    if (connection.reliable.maxQueuedBytes < needed) {
+        connection.reliable.maxQueuedBytes = needed;
+    }
+
     connection.messageSharePercent = static_cast<uint32>(ReliableShareVar.Get());
     connection.rate.maximum = static_cast<uint32>(RateMaxVar.Get());
     connection.rate.minimum = static_cast<uint32>(RateMinVar.Get());

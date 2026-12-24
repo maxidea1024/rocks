@@ -17,16 +17,33 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatReplMissedDirty;
 // 보내는 쪽이다.
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplRecordsSent;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplOversize;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLargeRecords;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplLargeWaiting;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDeferred;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplSlotsAwaitingReuse;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokens;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokenBytes;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplTokensFull;
 
 // 받는 쪽이다.
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplCreated;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDestroyed;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplCreateReplaced;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDestroyUnknown;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDestroyIgnored;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplEpochSkipped;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplApplyRetry;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplApplyRejected;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplApplyDropped;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplEntriesSkipped;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplInitialOverwritten;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplSuppressedNotifications;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplFinishFailed;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplPreviousLost;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetached;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDetachedUnfinished;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplChecksumMismatch;
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplUnresolvedRefs;
 
 // 모듈이 시작할 때 한 번 부른다. 오류는 NetStatRegistry::TryRegister와 같다.
 ROCKS_NETREPLICATION_API Result<void> TryRegisterNetReplicationStats() noexcept;

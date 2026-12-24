@@ -356,4 +356,14 @@ TEST(ProgressDisplayModel_WindowItemsWithoutDelayOrChild) {
     CHECK(!model.StatusBar().visible);
 }
 
+// 진행 창 백분율은 끝나기 전에 100이 되지 않고, 10분의 n은 float 오차로 1 낮아지지 않는다.
+TEST(ProgressDisplayModel_WholePercentTruncates) {
+    for (int32 tenth = 0; tenth <= 10; ++tenth) {
+        CHECK(WholeProgressPercent(static_cast<float>(tenth) / 10.0f) == tenth * 10);
+    }
+
+    CHECK(WholeProgressPercent(0.999f) == 99);
+    CHECK(WholeProgressPercent(0.009f) == 0);
+}
+
 } // namespace progress_display_model_tests_file
