@@ -402,6 +402,11 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
         request.state.colorTargetCount = 1;
         request.state.colorFormats[0] =
             inputs.hitProxy ? graphics::PixelFormat::RGBA8Unorm : RendererSceneColorFormat;
+        if (inputs.hitProxy) {
+            request.state.colorTargetCount = 2;
+            request.state.colorFormats[1] = graphics::PixelFormat::RGBA8Unorm;
+        }
+
         request.state.depthFormat = inputs.depthFormat;
         request.state.depthStencil = DepthReadWrite();
         if (mode == SimpleDepthMode::Always) {
@@ -587,8 +592,14 @@ Result<void> AddSimpleElementPass(RenderGraph& graph, PipelineCache& cache, Shad
     depth.texture = inputs.depth;
     depth.depthLoad = GraphLoadAction::Load;
     depth.stencilLoad = GraphLoadAction::Load;
-    accesses.ColorTarget(color).DepthTarget(depth).Buffer(buffer.Value(),
-                                                          graphics::ResourceAccess::VertexOrIndex);
+    accesses.ColorTarget(color);
+    if (inputs.hitProxy) {
+        GraphColorTarget section = color;
+        section.texture = inputs.hitProxySections;
+        accesses.ColorTarget(section);
+    }
+
+    accesses.DepthTarget(depth).Buffer(buffer.Value(), graphics::ResourceAccess::VertexOrIndex);
     const SimpleElementRecord* captured = record.Value();
     auto added = graph.AddPass(
         inputs.hitProxy ? HitProxyElementsPassName : SimpleElementsPassName, GraphPassKind::Raster,

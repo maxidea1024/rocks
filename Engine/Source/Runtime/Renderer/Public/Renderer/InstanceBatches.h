@@ -96,14 +96,16 @@ struct InstanceScreenSizeLimit {
 // pass — 22.9절). candidates가 있으면 indices에 붙인 항목마다 (visibleRows 안 번호 |
 // candidateGroup)을 나란히 붙인다(27.4절 — 둘의 길이가 같게 유지된다). sizeLimit이 있으면 화면에서
 // 그보다 작은 행을 뺀다. hiddenFlags의 RenderInstanceFlag 하나라도 켠 행은 넣지 않는다(주 pass
-// 묶음이 RenderInstanceNoMainPass를 준다 — Renderer 53.2절). 오류: 할당 실패.
+// 묶음이 RenderInstanceNoMainPass를 준다 — Renderer 53.2절). skippedSectionStates의
+// RenderSectionStateFlag 하나라도 켠 섹션의 항목은 넣지 않는다(선택 외곽선 묶음이
+// RenderSectionNotOutlined를 준다 — 49.10절). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<uint32>
 AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
                       Span<const uint32> visibleRows, MeshPass pass, usize maxIndices,
                       Allocator& scratch, Array<uint32>& indices, Array<InstanceBatch>& batches,
                       bool movingOnly = false, Array<uint32>* candidates = nullptr,
                       uint32 candidateGroup = 0, const InstanceScreenSizeLimit* sizeLimit = nullptr,
-                      uint32 hiddenFlags = 0) noexcept;
+                      uint32 hiddenFlags = 0, uint32 skippedSectionStates = 0) noexcept;
 
 // 투명 묶음을 붙인다(28.3절 RS5b): visibleRows의 pass(Translucent·Distortion — 28.4절) 항목마다
 // 묶음 하나(인스턴스 1)를

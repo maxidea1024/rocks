@@ -108,6 +108,21 @@ Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!result.sections.IsEmpty() &&
+        (!point || result.sections.Size() != result.instances.Size())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize entry = 0; entry < result.sections.Size(); ++entry) {
+        // 섹션은 인스턴스 칸에만 있다(49.10절 SP-RN2d).
+        const bool element = !result.elements.IsEmpty() && result.elements[entry] != 0;
+        if (result.sections[entry] != EditorPickNoSection &&
+            (element || result.instances[entry].IsNull() ||
+             result.sections[entry] >= EditorPickMaxSectionValue)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     for (const uint32 element : result.elements) {
         if (element > EditorPickMaxElementProxies || (!point && element == 0)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -152,11 +167,15 @@ Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>
         if (element != 0) {
             WriteTexel(texels, texel, element);
             WriteTexel(texels, texel + 1, EditorPickElementGenerationValue);
+            WriteTexel(texels, texel + 2, 0u);
             continue;
         }
 
         WriteTexel(texels, texel, result.instances[entry].slot.index);
         WriteTexel(texels, texel + 1, result.instances[entry].slot.generation);
+        const uint32 section =
+            result.sections.IsEmpty() ? EditorPickNoSection : result.sections[entry];
+        WriteTexel(texels, texel + 2, section == EditorPickNoSection ? 0u : section + 1u);
     }
 
     return Result<void>::Success();
@@ -209,6 +228,7 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
                 (static_cast<uint64>(ReadTexel(bytes, EditorPickHeaderFrameHigh)) << 32);
     out.instances.Clear();
     out.elements.Clear();
+    out.sections.Clear();
     const bool point = kind == EditorPickKindPointValue;
     if (auto reserved = out.instances.TryReserve(count); !reserved) {
         return reserved;
@@ -218,6 +238,10 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
         if (auto reserved = out.elements.TryReserve(count); !reserved) {
             return reserved;
         }
+
+        if (auto reserved = out.sections.TryReserve(count); !reserved) {
+            return reserved;
+        }
     }
 
     for (uint32 entry = 0; entry < count; ++entry) {
@@ -225,7 +249,19 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
             EditorPickHeaderTexels + static_cast<usize>(entry) * EditorPickEntryTexels;
         const uint32 index = ReadTexel(bytes, texel);
         const uint32 generation = ReadTexel(bytes, texel + 1);
-        if (generation == EditorPickElementGenerationValue) {
+        // 섹션 + 1이다(0 = 없음 — 점의 인스턴스 칸에만 있다, 49.10절 SP-RN2d).
+        const uint32 section = ReadTexel(bytes, texel + 2);
+        const bool element = generation == EditorPickElementGenerationValue;
+        if (section > EditorPickMaxSectionValue ||
+            (section != 0 && (!point || element || generation == 0))) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (point) {
+            (void)out.sections.TryPushBack(section == 0 ? EditorPickNoSection : section - 1u);
+        }
+
+        if (element) {
             // 요소 항목이다(id 1–상한).
             if (index == 0 || index > EditorPickMaxElementProxies) {
                 return Result<void>::Failure(ErrorCode::CorruptData);

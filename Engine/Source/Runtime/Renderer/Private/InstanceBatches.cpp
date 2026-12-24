@@ -186,8 +186,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                      usize maxIndices, Allocator& scratch, Array<uint32>& indices,
                                      Array<InstanceBatch>& batches, bool movingOnly,
                                      Array<uint32>* candidates, uint32 candidateGroup,
-                                     const InstanceScreenSizeLimit* sizeLimit,
-                                     uint32 hiddenFlags) noexcept {
+                                     const InstanceScreenSizeLimit* sizeLimit, uint32 hiddenFlags,
+                                     uint32 skippedSectionStates) noexcept {
     Array<BatchEntry> entries(scratch);
     for (usize candidate = 0; candidate < visibleRows.Size(); ++candidate) {
         const uint32 row = visibleRows[candidate];
@@ -209,7 +209,9 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         const Span<const DrawItemKey> items = scene.DrawItems(row);
         for (usize item = 0; item < items.Size(); ++item) {
             const DrawItemKey& key = items[item];
-            if (key.pass != pass) {
+            if (key.pass != pass ||
+                (skippedSectionStates != 0 &&
+                 (scene.SectionStates(row)[key.section].flags & skippedSectionStates) != 0)) {
                 continue;
             }
 

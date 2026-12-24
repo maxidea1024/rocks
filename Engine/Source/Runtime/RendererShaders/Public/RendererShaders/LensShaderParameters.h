@@ -147,6 +147,11 @@ struct alignas(16) HitProxyDistortParameters {
         hitProxyDistortedIds;
     GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
         hitProxyDistortedDepth;
+    // 섹션 색(RGBA8Unorm — Renderer 49.10절 SP-RN2d)의 입력과 출력이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> hitProxyDistortSections;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        hitProxyDistortedSections;
 };
 
 ROCKS_SHADER_PARAMETERS(Name = "HitProxyDistortRoot", RootConstants)

@@ -777,7 +777,8 @@ struct alignas(16) MeshDrawConstants {
     // 이 그리기 메시의 UV 채널 수다(0–8). 셰이더가 머티리얼이 읽는 채널을 이 수로 clamp한다(UE
     // LocalVertexFactory의 VF_NumTexcoords — Renderer 21.5절).
     uint32 texCoordCount = 0;
-    // MeshDrawFlag* bit다(base pass 밖은 0).
+    // 아래 16 bit는 MeshDrawFlag* bit(base pass 밖은 0), 위 16 bit는 편집 hit proxy pass의 섹션 + 1
+    // (Shared/EditorPickLayout.h EditorPickDrawSectionShift — 다른 pass는 0, Renderer 49.10절)이다.
     uint32 drawFlags = 0;
     // 정점 입력 레코드 위치다(Renderer 45.2.8 TNR1b2 — skinned는 skin 레코드 헤더 원소 번호(38.5a절
     // RS12a), 지형은 지형 레코드 첫 원소(45.2.7), 정적 메시는 0이고 읽지 않는다).
@@ -2406,6 +2407,8 @@ struct alignas(16) EditorPickParameters {
     // hit proxy 색(GPU Scene 행 + 1의 byte 넷 — RGBA8Unorm, 0 = 없음)과 깊이다(출력 크기).
     GraphTextureParameter<shader::ShaderTexture2D<>> hitProxyIds;
     GraphTextureParameter<shader::ShaderTexture2D<float>> hitProxyDepth;
+    // 섹션 색(섹션 + 1의 byte 둘 — RGBA8Unorm, 0 = 없음, 49.10절 SP-RN2d)이다. 점 단계만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> hitProxySections;
     // GPU Scene 행마다 (장면 행, generation) 두 칸이다(generation 0 = 빈 행).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> editorPickInstanceIds;
     // 사각형: 행마다 본 표시와 행 group마다 수(scan 뒤 시작 자리)다.

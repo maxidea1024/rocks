@@ -88,6 +88,18 @@ enum RenderInstanceFlagBits : uint32 {
     RenderInstanceSelfShadowOnly = 1u << 14
 };
 
+// 인스턴스 섹션 하나의 상태 bit다(Renderer 49.10절 SP-RN2d — 메시 편집기의 섹션 격리·강조).
+// 섹션마다 byte 하나로 주고, 상태가 없으면 목록을 비운다.
+enum RenderSectionStateFlag : uint8 {
+    // 이 섹션을 어떤 pass도 그리지 않는다(그림자·hit proxy 포함 — UE SectionIndexPreview·
+    // MaterialIndexPreview가 거르는 섹션).
+    RenderSectionHidden = 1u << 0,
+    // 선택 외곽선에서 뺀다(UE SelectedEditorSection·SelectedEditorMaterial이 아닌 섹션). 고르기는
+    // 그대로 된다.
+    RenderSectionNotOutlined = 1u << 1
+};
+inline constexpr uint8 RenderSectionStateMask = RenderSectionHidden | RenderSectionNotOutlined;
+
 struct RenderInstanceDesc {
     RenderInstanceKind kind = RenderInstanceKind::StaticMesh;
     RenderMeshId mesh;
@@ -118,6 +130,10 @@ struct RenderInstanceDesc {
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명).
     Span<const RenderMaterialId> sectionMaterials;
+    // section 순 상태(RenderSectionStateFlag bit)다. 비면 상태 없음이고, 아니면 수가 메시 section
+    // 수와 같아야 한다(다르거나 모르는 bit면 계약 위반 — 그 추가를 거부). 추가와 함께 주면 첫
+    // 프레임부터 숨은 섹션이 비치지 않는다. 장면이 복사한다(packet arena 수명).
+    Span<const uint8> sectionStates;
 };
 
 struct RenderMeshAdd {
@@ -155,6 +171,13 @@ struct RenderInstanceFlagsUpdate {
     uint32 flags = 0;
 };
 
+// 섹션 상태 갱신이다(Renderer 49.10절 SP-RN2d). states 규칙은 RenderInstanceDesc::sectionStates와
+// 같고(비면 상태를 지운다), 어기면 그 갱신만 버린다(Error).
+struct RenderInstanceSectionStates {
+    RenderInstanceId id;
+    Span<const uint8> states;
+};
+
 struct SceneChangeList {
     // subsurface profile 추가·갱신(렌더러 전역 테이블 — Docs/Design/Renderer 32.6.5절)이다.
     // 머티리얼 추가·갱신 앞이라 머티리얼이 같은 packet의 새 profile을 가리킬 수 있다.
@@ -174,6 +197,8 @@ struct SceneChangeList {
     Span<const RenderInstanceAdd> adds;
     Span<const RenderInstanceTransform> transforms;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
+    // 섹션 상태(49.10절 SP-RN2d — 플래그 갱신 다음, 머티리얼 배정 앞에 적용)다.
+    Span<const RenderInstanceSectionStates> sectionStateUpdates;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
     Span<const RenderSkinPose> skinPoses;
     // skinned 인스턴스 천 결과(38.5e절 RS12e — pose 다음에 적용)다.
@@ -266,13 +291,13 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.toonProfileRemoves.IsEmpty() || !changes.materialAdds.IsEmpty() ||
         !changes.materialUpdates.IsEmpty() || !changes.meshAdds.IsEmpty() ||
         !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
-        !changes.flagUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
-        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
-        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
-        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
-        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
-        !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.flagUpdates.IsEmpty() || !changes.sectionStateUpdates.IsEmpty() ||
+        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||

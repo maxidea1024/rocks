@@ -132,7 +132,12 @@ struct FakeResources final : public RenderSceneResources {
             out.desc = &skinned;
         }
 
-        out.sectionMaterialIndices = Span<const uint32>(sectionSlots, 1);
+        // 섹션 → 슬롯 표다. skinned LOD는 lodSectionSlots가 있으면 그 LOD의 표다(섹션 보기 시험).
+        out.sectionMaterialIndices = mesh.kind == RenderMeshKind::Skinned &&
+                                             mesh.lod < MaxSkinnedLods &&
+                                             !lodSectionSlots[mesh.lod].IsEmpty()
+                                         ? lodSectionSlots[mesh.lod]
+                                         : Span<const uint32>(sectionSlots, sectionCount);
         return true;
     }
 
@@ -292,12 +297,16 @@ struct FakeResources final : public RenderSceneResources {
     // 요청을 거부할 SVT다(null이면 없음).
     AssetId refusedVolume{};
     bool meshReady = true;
-    uint32 sectionSlots[1] = {0};
+    // 메시 섹션마다의 머티리얼 슬롯이다(기본 섹션 하나 → 슬롯 0).
+    static constexpr usize MaxSections = 4;
+    uint32 sectionSlots[MaxSections] = {};
+    usize sectionCount = 1;
     render::RenderMeshDesc meshDesc;
     // skinned 메시 기술(LOD마다)과 마지막으로 잡은 메시 키다.
     static constexpr uint32 MaxSkinnedLods = 4;
     uint32 skinnedBoneCount = 2;
     mutable render::RenderMeshDesc skinnedDescs[MaxSkinnedLods];
+    Span<const uint32> lodSectionSlots[MaxSkinnedLods];
     RenderMeshKey lastMeshKey{};
     render::RenderMaterialDesc materialDesc;
     render::RenderSparseVolumeTextureDesc svtDesc;

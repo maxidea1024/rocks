@@ -43,6 +43,8 @@ struct SimpleElementPassInputs {
     // vertices는 BuildSimpleElementHitProxyVertices 정점이고, sceneColor는 RGBA8Unorm hit proxy
     // 대상(1표본), depth는 그 깊이다. SIMPLE_ELEMENT_HIT_PROXY permutation이 id byte를 그대로 쓴다.
     bool hitProxy = false;
+    // hitProxy일 때 섹션 대상(RGBA8Unorm — 49.10절 SP-RN2d)이다. 요소 자리는 0이 된다.
+    GraphTexture hitProxySections;
 };
 
 // vertices의 collectionMask 수집을 그리는 pass를 더한다(hitProxy면 편집 hit proxy 대상에). 그

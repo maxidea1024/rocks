@@ -1,3 +1,5 @@
+#include "../../../../Shaders/Shared/EditorPickLayout.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Memory/SystemAllocator.h>
