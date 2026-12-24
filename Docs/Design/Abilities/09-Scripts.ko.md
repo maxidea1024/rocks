@@ -129,12 +129,88 @@ class Fireball : Ability {
 
 ## 9.4 부르는 쪽
 
-AB7b다.
+AB7b다. 컴포넌트의 함수가 스크립트에 그대로 보인다. UE가 Blueprint에 여는 것은 모두 있다.
 
-- 컴포넌트의 함수가 스크립트에 보인다: `GiveAbility`, `RemoveAbility`, `TryActivate`, `TryActivateByTags`, `CancelAbilities`, `SendEvent`, `Preload(effect)`, `ApplyEffect(effect, level)`, `MakeEffectSpec(effect, level)`, `RemoveEffect`, `AttributeValue(attribute)`, `HasTag(tag)`, `ExecuteCue(tag)` 등이다. UE가 Blueprint에 여는 것은 모두 있다.
-- event: 능력의 시작과 끝과 실패, 효과의 붙음과 떨어짐.
-- 수치 감시는 `WatchAttribute(attribute)`가 주는 객체의 `Changed(old, now)` event다. 태그는 `WatchTag(tag)`의 `Changed(count)`다. 같은 수치나 태그면 같은 객체이고, 컴포넌트가 World를 떠날 때까지 산다. 그래서 수명을 신경 쓰지 않고 HUD가 듣는다.
-- Sparks에는 `Name` 형식이 없어 `AttributeRef`를 글로 만드는 함수를 `AbilityWorldSystem`에 둔다.
+```
+class DashButton : Component {
+    @edit var Health: AttributeRef;
+    @edit var Dash: Soft<AbilityDefinition>;
+    var System: AbilitySystemComponent?;
+    var HealthWatch: AttributeWatch?;
+
+    on Start() {
+        System = World.System<AbilityWorldSystem>().Find(Owner);
+        HealthWatch = System?.WatchAttribute(Health);
+    }
+
+    on HealthWatch.ValueChanged(old: float, now: float) { }
+
+    on System.AbilityFailed(ability: AbilityHandle, definition: Soft<AbilityDefinition>?,
+                            failure: AbilityFailure, reasons: TagSet) { }
+
+    fn Press() {
+        let outcome = System?.TryActivateDefinition(Dash);
+    }
+}
+```
+
+**공통 규칙.** 오류면 Warning을 남기고 거짓, 0, 빈 값을 준다. 게임의 사정으로 거절된 것은 오류가 아니다. 스크립트에 기본 인자가 없으므로 레벨은 늘 적는다. 개수와 쌓인 수는 `int32`이고, 0보다 작으면 `InvalidArgument`다.
+
+| 묶음 | 함수 |
+|---|---|
+| Actor | `OwnerActor()`, `AvatarActor()`, `SetActors(owner, avatar): bool` |
+| 수치 | `Attribute(attribute): AttributeValue?`, `AttributeWithTags(attribute, sourceTags, targetTags): float?`, `SetAttributeBase(attribute, value): bool`, `ApplyToAttribute(attribute, op, magnitude): bool` |
+| 수치 묶음 | `AddAttributeSet(type)`, `FindAttributeSet(type)`: `AttributeSet?`, `RemoveAttributeSet(type): bool` |
+| 태그 | `HasTag(tag): bool`, `TagCount(tag): int32`, `OwnedTags(): TagSet`, `AddLooseTag(tag): bool`, `RemoveLooseTag(tag): bool` |
+| 효과를 쓰기 | `Preload(effect): AbilityPreload?`, `MakeEffectSpec(effect, level): AbilityEffectSpecObject?`, `ApplyEffect(effect, level): AbilityEffectApplied?` |
+| 효과를 지우기 | `RemoveEffect(effect): bool`, `RemoveEffectStacks(effect, stacks): bool`, `RemoveEffects(query): int32`, `RemoveEffectsWithTags(tags): int32` |
+| 효과를 보기 | `ActiveEffects()`, `ActiveEffectsMatching(query)`: `Array<AbilityEffectHandle>`, `HasEffect(effect)`, `EffectAsset(effect)`, `EffectStackCount(effect)`, `EffectLevel(effect)`, `EffectRemaining(effect)`, `EffectDuration(effect)`, `EffectStart(effect)`, `IsEffectInhibited(effect)`, `EffectMagnitude(effect, attribute)`, `EffectInstigator(effect)`, `EffectCauser(effect)`, `EffectSourceObject(effect)` |
+| 효과를 고치기 | `SetEffectDuration(effect, seconds)`, `AddEffectDuration(effect, seconds)`, `SetEffectLevel(effect, level)`, `SetEffectCallerValue(effect, tag, value)`, `SetEffectCallerValueByName(effect, name, value)`: `bool` |
+| 능력을 주고 빼기 | `GiveAbility(definition, level): AbilityHandle?`, `GiveAbilityWith(definition, level, grant): AbilityHandle?`, `RemoveAbility(ability): bool`, `RemoveAbilityWhenEnded(ability): bool` |
+| 능력을 보기 | `GivenAbilities()`, `AbilitiesWithTags(tags)`: `Array<AbilityHandle>`, `FindAbility(definition): AbilityHandle?`, `HasAbility(ability)`, `IsAbilityActive(ability)`, `AbilityLevel(ability)`, `AbilityAsset(ability)`, `AbilityTags(ability)`, `AbilityObject(ability): Ability?`, `CooldownRemaining(ability): AbilityCooldownTime?` |
+| 능력을 시작하기 | `TryActivate(ability)`, `TryActivateFromEvent(ability, event)`, `TryActivateDefinition(definition)`: `AbilityActivationOutcome`, `TryActivateByTags(tags): int32`, `SendEvent(event): int32`, `CanActivate(ability): AbilityFailure` |
+| 능력을 막고 취소하기 | `CancelAbility(ability): int32`, `CancelAbilities(with, without): int32`, `BlockAbilities(tags)`, `UnblockAbilities(tags)`, `AreAbilitiesBlocked(tags)`, `SetActivationInhibited(inhibited)`, `IsActivationInhibited()`: `bool` |
+| 입력과 확인 | `PressInput(tag)`, `ReleaseInput(tag)`, `BlockInput(tag)`, `UnblockInput(tag)`, `IsInputBlocked(tag)`, `SetAbilityInputTag(ability, tag)`, `BindPlayerInput(pawn)`, `UnbindInput()`: `bool`, `AbilityInputTag(ability): Tag?`, `Confirm(): int32`, `CancelTargeting(): int32` |
+| 연출 | `MakeCue(): AbilityScriptCue`, `ExecuteCue(tag): bool`, `ExecuteCueWith(tag, cue): bool`, `AddCue(tag): AbilityCueHandle?`, `AddCueWith(tag, cue): AbilityCueHandle?`, `RemoveCue(cue): bool` |
+
+- `AttributeWithTags`는 태그 조건이 있는 변경까지 넣어 센 값이다(UE `EvaluateAttributeValueWithTags`). 예: 언데드를 때릴 때의 공격력. `EffectDuration`은 처음부터 끝까지의 시간, `EffectMagnitude`는 효과가 그 수치를 바꾸는 크기다(UE `GetActiveGameplayEffectTotalDuration`, `GetGameplayEffectMagnitude`). 셋은 C++ 컴포넌트에도 더한다.
+- 스크립트 안에서 시작시킨 능력이 그 진입이 끝난 뒤로 미뤄지면 `Deferred`다(9.1절). 그래서 `TryActivate`는 참과 거짓이 아니라 `AbilityActivationOutcome`을 준다. 거절된 까닭은 `AbilityFailed`로 오고, 묻기만 하려면 `CanActivate`다. 막는 것이 없으면 `None`이다. 물어보지 못한 오류면 Warning 뒤 `Rejected`다.
+- `CancelAbilities`의 두 태그 집합은 비었으면 보지 않는다. 둘 다 비었으면 도는 능력을 모두 취소한다.
+- `BindPlayerInput(pawn)`은 `pawn`이 지금 플레이어의 입력을 받는 컴포넌트에 `inputMap`을 잇는다. 플레이어가 조종하기 전이면 받을 컴포넌트가 없어 Warning 뒤 거짓이다. 빙의할 때마다 부른다.
+- 쓰는 값: `AbilityScriptGrant`(주는 물건, 더하는 태그, 입력 태그, 한 번 돌고 뺄지), `AbilityScriptEffectQuery`(효과, 수치, 태그 집합 셋, 일으킨 Actor, 준 객체, 모두 고를지), `AbilityScriptCue`(8.2절의 값). 각각 C++의 `AbilityGrantOptions`, `AbilityEffectQuery`, `AbilityCueParameters`에 해당하는 struct다. 질의의 태그 집합은 하나라도 가졌으면 맞는다. 고르는 칸이 모두 비면 아무것도 고르지 않는다. 모든 효과는 `All`을 켠다. UE의 태그 질의 식은 C++만이다.
+
+**event.** 컴포넌트의 것이다. C++의 알림(4.7절, 6.4절) 뒤에 온다. 엔진의 일 가운데 일어난 것은 다음 스크립트 단계에 듣는다. 그때는 능력이나 효과가 이미 없을 수 있으므로 필요한 것을 인자로 준다.
+
+| event | 때 |
+|---|---|
+| `AbilityGranted(ability, definition)`, `AbilityRemoved(ability, definition)` | 받아서 준비됨, 뺌 |
+| `AbilityActivated(ability, definition)`, `AbilityCommitted(ability, definition)` | 시작, 비용을 냄 |
+| `AbilityEnded(ability, definition, cancelled)` | 끝 |
+| `AbilityFailed(ability, definition, failure, reasons)` | 시작하지 못함. `reasons`는 까닭의 태그 |
+| `EffectApplied(notice)` | 이 컴포넌트에 붙거나 쌓였거나, 즉시 효과를 실행함 |
+| `EffectAppliedToTarget(notice)` | 이 컴포넌트가 쓴 효과가 어딘가에 적용됨 |
+| `EffectUpdated(notice)` | 쌓인 수, 시간, 억제가 바뀜. 주기 효과의 실행과 면역이 막은 것도 온다. `Kind`로 가른다 |
+| `EffectRemoved(notice)` | 떨어짐. 까닭은 `Removal` |
+
+- `AbilityEffectNotice`는 `Kind`, `Effect`, `Asset`, `Target`, `Instigator`, `Causer`, `Level`, `OldStacks`, `Stacks`, `Inhibited`, `Removal`이다.
+- 듣는 쪽이 없는 event는 값을 만들지 않는다.
+- 컴포넌트가 World를 떠나며 끝나는 능력과 떨어지는 효과는 스크립트에 오지 않을 수 있다. 엔진이 파괴되는 객체의 event를 보내지 않는다.
+
+**감시 객체.** 특정한 수치, 태그, 이벤트만 듣는다. 같은 것을 부르면 같은 객체이고, 컴포넌트가 World를 떠날 때까지 산다. 그래서 수명을 신경 쓰지 않고 HUD가 듣는다. 객체는 컴포넌트마다 감시하는 종류만큼만 있다.
+
+| 만드는 함수 | 객체 | event | 함수 |
+|---|---|---|---|
+| `WatchAttribute(attribute)` | `AttributeWatch` | `ValueChanged(old, now)` | `Value()`, `BaseValue()`, `HasAttribute()` |
+| `WatchTag(tag)` | `TagWatch` | `CountChanged(old, now)` | `Count()`, `IsPresent()` |
+| `WatchEvent(tag, exact)` | `AbilityEventWatch` | `Received(event)` | |
+| `Preload(effect)` | `AbilityPreload` | `Finished()` | `IsFinished()`, `IsReady()`, `Release()` |
+
+- event 이름 `Changed`는 Sparks가 필드의 변화에 쓰는 이름이라 쓰지 못한다.
+- `Finished`는 읽기가 끝날 때 한 번 온다. 이미 끝난 것을 다시 받았으면 오지 않는다. 기다리기 전에 `IsFinished()`를 본다. `Release()`는 읽어 둔 것을 놓는다. 다음 `Preload`는 새 객체다.
+
+**수치를 글로 가리키기.** `AbilityWorldSystem`에 `MakeAttribute(set: Class<AttributeSet>?, name: string): AttributeRef`를 더한다. 그런 수치가 없으면 Warning 뒤 빈 값이다. `IsAttributeSet(attribute)`, `IsSameAttribute(a, b)`, `AttributeName(attribute): string`도 둔다. 되풀이해 쓰는 수치는 `@edit var Health: AttributeRef`로 두고 에디터에서 고른다.
+
+- `AttributeRef`의 이름은 엔진 `Name`이다. 지금 `ScriptRuntime`은 struct의 `Name` 멤버를 옮기지 않아, 스크립트를 지난 `AttributeRef`가 조용히 비게 된다. 그래서 그 멤버를 옮기게 고친다([ScriptRuntime](../ScriptRuntime/52-StructNames.ko.md) 39절).
 
 ## 9.5 기다리기
 
@@ -175,6 +251,6 @@ class WarriorSet : AttributeSet {
 
 ## 9.8 안 되는 것
 
-- 새 `EffectRule` 종류, `IAbilityCueSink`, 커스텀 질의 함수, 게임이 만든 대상 항목 형식의 필드, 이벤트의 효과 문맥은 C++만이다.
+- 새 `EffectRule` 종류, `IAbilityCueSink`, 커스텀 질의 함수와 질의의 태그 식, 게임이 만든 대상 항목 형식의 필드, 이벤트의 효과 문맥은 C++만이다.
 - Sparks가 `SpawnActor`로 만드는 Actor의 필드를 `Awake` 앞에 채우는 길은 없다. 만든 뒤에 채운다.
 - 예측(`@deterministic`)하는 능력은 AB9 뒤다.

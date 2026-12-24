@@ -1124,7 +1124,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         const StructMember* member = FindStructMember(layout.Value(), GuidOf(request.id));
-        if (member == nullptr) {
+        // Name 멤버는 칸이 있어도 Sparks에 보이지 않는다(39절).
+        if (member == nullptr || member->value.kind == ValueKind::Name) {
             return refuse(ErrorCode::Unsupported,
                           "the struct member has no script value mapping yet (EI2f)");
         }

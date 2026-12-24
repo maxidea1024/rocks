@@ -407,7 +407,7 @@ public:
     // OutOfMemory다.
     Result<sparks::VmBuffer*> StructValueToVm(sparks::VmExecution& execution, TypeId type,
                                               const void* value) noexcept;
-    // layout과 그 중첩 struct 멤버의 배치가 struct의 모든 멤버를 대응하는지다(배치 밖 멤버 — Name·
+    // layout과 그 중첩 struct 멤버의 배치가 struct의 모든 멤버를 대응하는지다(배치 밖 멤버 — Guid·
     // 컨테이너·엔진 struct 내부 Optional 멤버 등 — 가 없으면 참, 12절 EI2f8c: 스크립트 struct
     // 필드는 VM이 값을 쥐므로 배치 밖 멤버는 값이 사라진다. 수학 Optional 멤버는 배치 안이다 —
     // 23장 27.3절).
@@ -1707,8 +1707,8 @@ private:
     HashMap<TypeId, uint32> classNumbers_;
     // 클래스 이름 번호의 도구 이름을 붙인다(AppendName — 테이블 밖이면 거짓).
     bool AppendClassName(uint64 value, StringBuilderBase& out) noexcept;
-    // struct 멤버 slot들의 엔진 값이다(ClassRef는 멤버 slot 수로, 그 밖은 FromScalars — VM이 만들
-    // 수 없는 값이면 거짓).
+    // struct 멤버 slot들의 엔진 값이다(ClassRef는 멤버 slot 수로, Name은 39절, 그 밖은 FromScalars
+    // — VM이 만들 수 없는 값이면 거짓).
     bool MemberFromScalars(const StructMember& member, const uint64* slots,
                            FieldValue& out) noexcept;
 };
