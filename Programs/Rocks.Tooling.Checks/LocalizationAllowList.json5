@@ -496,6 +496,7 @@
     {symbol: "CollisionProfileSetup", name: "name", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "CollisionProfileSetup", name: "objectTypeName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "CommentBox", name: "text", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "Component", name: "label_", reason: "component name typed by the user in the editor, shown as entered"},
     {symbol: "ControlBus", name: "address", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "ConvertProperties", name: "nodeName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "CustomDefine", name: "defineName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
