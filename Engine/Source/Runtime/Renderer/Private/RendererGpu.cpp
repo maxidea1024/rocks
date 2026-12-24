@@ -2792,7 +2792,8 @@ Result<void> RendererGpu::CopyReflectionCaptureArray(RenderGraph& graph, Pipelin
     return Result<void>::Success();
 }
 
-Result<void> RendererGpu::AddSpecifiedReflectionCaptures(RenderHandleTable& handles,
+Result<void> RendererGpu::AddSpecifiedReflectionCaptures(const graphics::Device& device,
+                                                         RenderHandleTable& handles,
                                                          RenderGraph& graph, PipelineCache& cache,
                                                          RenderSceneId scene,
                                                          ReflectionArrayFrame& array) noexcept {
@@ -2822,8 +2823,8 @@ Result<void> RendererGpu::AddSpecifiedReflectionCaptures(RenderHandleTable& hand
 
                 renderer_->RetryReflectionCapture(scene, job.row,
                                                   ReflectionCaptureRetry::CubemapNotReady);
-            } else if (auto imported =
-                           ImportSkyLightSpecifiedCubemap(graph, job.cubemap, job.cubemapMips);
+            } else if (auto imported = ImportSkyLightSpecifiedCubemap(device, handles, graph,
+                                                                      job.cubemap, job.cubemapMips);
                        imported) {
                 source = imported.Value();
             } else {
@@ -5078,8 +5079,10 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
 
         // 머티리얼 velocity(53.5절 FU5·54.6절 TS5a): 마스크·WPO·PDO·temporal 반응성, velocity를 켠
-        // 반투명과 엔진 기본 머티리얼이다(VS·PS 모두 Project 집합).
-        if (!meshless && (traits.engineDefaultMaterial || VelocityMaterialNeeded(traits))) {
+        // 반투명과 엔진 기본 머티리얼이다(VS·PS 모두 Project 집합). 움직이지 않는 지형에는 셰이더가
+        // 없다(45.2.6절).
+        if (!meshless && meshInput != TerrainVertexInputName.hash &&
+            (traits.engineDefaultMaterial || VelocityMaterialNeeded(traits))) {
             auto velocityVertex = project_->FindMaterialEntry(
                 found->bundleId, VelocityMaterialVertexType.hash, meshInput);
             auto velocityPixel = project_->FindMaterialEntry(
@@ -5609,8 +5612,8 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
             }
 
             present = false;
-        } else if (auto imported = ImportSkyLightSpecifiedCubemap(graph, frame.desc.cubemap,
-                                                                  frame.desc.cubemapMips);
+        } else if (auto imported = ImportSkyLightSpecifiedCubemap(
+                       device, handles, graph, frame.desc.cubemap, frame.desc.cubemapMips);
                    !imported) {
             // 선언 mip·slice가 장치 텍스처와 다르다(게임 lane 계약 밖 — import가 Error를 남겼다).
             // 이 cube는 거부하고 sky light 없음으로 그린다(프레임은 계속, 매 프레임 다시 하지
@@ -9285,7 +9288,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     // 지정 cube capture(30.3절 RS7b5c)는 face view 없이 원본을 slot에 쓴다(같은 프레임 셰이딩 전).
-    if (auto specified = AddSpecifiedReflectionCaptures(handles, graph, cache, scene, captureArray);
+    if (auto specified =
+            AddSpecifiedReflectionCaptures(device, handles, graph, cache, scene, captureArray);
         !specified) {
         return specified;
     }

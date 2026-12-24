@@ -1,10 +1,11 @@
 #include <AssetCommandlets/AssetCookCommandlet.h>
 #include <AssetCommandlets/AssetCommandletSupport.h>
+#include <AssetCommandlets/CommandNuggetCache.h>
+#include <AssetCommandlets/ProjectEngineSettings.h>
 
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookHeaderHashes.h>
 #include <AssetCooker/CookProject.h>
-#include <AssetNugget/NuggetCache.h>
 #include <AssetRuntime/LocalizedAssetCulture.h>
 #include <Base/NumericLimits.h>
 #include <Config/ConfigContext.h>
@@ -35,16 +36,6 @@ constexpr StringView CookUsage =
 constexpr StringView CookerModule = "AssetCooker";
 constexpr StringView VerifySourceLocal = "local";
 constexpr StringView VerifySourceRemote = "remote";
-// 쿠킹 프로젝트의 Engine branch 설정 파일(프로세스 설정 문맥의 Project 층 — PhysicsModule 7.1.30절
-// PH6e3c)과 그 branch 이름이다.
-constexpr StringView ProjectEngineSettingsFile = "Engine.json5";
-constexpr StringView EngineSettingsBranch = "Engine";
-// 그 파일의 크기 상한이다(실행 중 설정 로더 LoadConfigFiles처럼 상한이 없다 — 쿠킹에서만 거부되는
-// 파일이 없게).
-constexpr uint64 ProjectEngineSettingsMaxBytes = NumericLimits<uint64>::Max();
-// 명령 끝 너겟 캐시 종료의 Put 대기 기한이다(처리기는 동기 Get·Put만 써서 진행 중 요청이 없다 —
-// 방어적 기한).
-constexpr uint32 NuggetShutdownDrainMilliseconds = 10000;
 // --json이 읽어 쓰는 보고서 크기 상한이다.
 constexpr uint64 CookReportPrintMaxBytes = 64ull * 1024 * 1024;
 
@@ -317,33 +308,6 @@ Result<int32> WriteConfigFailure(CommandletOutput& output, Allocator& allocator,
                 ErrorCodeName(error));
 }
 
-// 너겟 설정 거부 칸의 설명이다.
-Result<void> AppendNuggetField(StringBuilderBase& out,
-                               const NuggetSettingsFailure& failure) noexcept {
-    switch (failure.field) {
-    case NuggetSettingsField::File:
-        return out.TryAppend("the file is too large");
-    case NuggetSettingsField::Json:
-        return out.TryAppendFormat("invalid JSON5 at {}:{}", failure.line, failure.column);
-    case NuggetSettingsField::Root:
-        return out.TryAppend("the root is not an object");
-    case NuggetSettingsField::UnknownKey:
-        return out.TryAppend("unknown key");
-    case NuggetSettingsField::Backend:
-        return out.TryAppend("invalid backend");
-    case NuggetSettingsField::Required:
-        return out.TryAppend("invalid required");
-    case NuggetSettingsField::LocalPath:
-        return out.TryAppend("invalid localPath");
-    case NuggetSettingsField::Generation:
-        return out.TryAppend("invalid generation");
-    case NuggetSettingsField::None:
-        break;
-    }
-
-    return out.TryAppend("cannot read");
-}
-
 // 진단 대상 텍스트다: 에셋이면 색인의 논리 경로(고유하게 없으면 AssetId), 에셋이 없는 경로
 // 진단은 부분 쿠킹의 인자 경로·전체 쿠킹의 `alwaysCook[<순번>]`, 그 밖은 쿠킹 루트다. roots는
 // 실제로 부분 쿠킹했을 때만 인자 경로다(기존 매니페스트가 없거나 깨져 전체 쿠킹으로 바뀌면 비어
@@ -492,107 +456,6 @@ Result<int32> WriteCookOutcome(CommandletOutput& output, Allocator& allocator,
     return Write(output, CommandletStream::Output, summary.View(), code);
 }
 
-// 명령이 끝날 때 너겟 캐시를 닫는다.
-struct NuggetShutdown {
-    ~NuggetShutdown() noexcept {
-        cache.Shutdown(NuggetShutdownDrainMilliseconds);
-    }
-
-    NuggetCache& cache;
-};
-
-// 설정 진단 하나를 명령 출력 줄로 쓴다(파일 줄·열 — 위치가 없으면 파일만 — 과 필드 경로). code가
-// 0이면 경고 줄이다(명령은 계속한다). 오류: 출력·할당 실패.
-Result<int32> WriteConfigDiagnostic(CommandletOutput& output, Allocator& allocator, int32 code,
-                                    StringView file,
-                                    const config::ConfigDiagnostic& item) noexcept {
-    const StringView name = config::ConfigDiagnosticCodeName(item.code);
-    const StringView kind = code == 0 ? StringView("warning ") : StringView();
-    const StringView separator = item.path.IsEmpty() ? StringView() : StringView(" ");
-    if (item.position.line == 0) {
-        return Fail(output, allocator, CookName, code, "{}{}: {}: {}{}{}", kind, name, file,
-                    item.path, separator, item.message);
-    }
-
-    return Fail(output, allocator, CookName, code, "{}{}: {}:{}:{}: {}{}{}", kind, name, file,
-                item.position.line, item.position.column, item.path, separator, item.message);
-}
-
-// 쿠킹 프로젝트의 `Config/Engine.json5`으로 settings의 Project 층(태그 Engine.json5)을 바꾸고
-// Sync한다(PhysicsModule 7.1.30절 PH6e3c — 처리기가 실행 중 장면과 같은 프로젝트 설정을 읽는다).
-// 파일이 없으면 그 층을 비운다(엔진 값 — 같은 문맥으로 앞서 쿠킹한 프로젝트 값이 남지 않게).
-// 입력 거부·Sync가 남긴 Error 진단(적용하지 못한 조각)·넘쳐 저장되지 않은 진단은 명령 실패다(첫
-// Error 진단을 출력에 — 조용히 엔진 값으로 굽지 않는다). Warning 진단은 경고 줄로 남기고 계속한다.
-// 반환: 계속하면 -1, 아니면 명령 종료 코드. 오류: 할당 실패, 출력 실패.
-Result<int32> ApplyProjectEngineSettings(config::ConfigContext& settings,
-                                         platform::FileSystem& files, StringView configDirectory,
-                                         Allocator& allocator, CommandletOutput& output) noexcept {
-    StringBuilder<LineBytes> path(allocator);
-    if (auto made = path.TryAppendFormat("{}/{}", configDirectory, ProjectEngineSettingsFile);
-        !made) {
-        return Result<int32>::Failure(made.Error());
-    }
-
-    Array<uint8> text(allocator);
-    bool existed = false;
-    if (auto read = ReadWholeFile(files, path.View(), ProjectEngineSettingsMaxBytes, text, existed);
-        !read) {
-        return read.Error() == ErrorCode::OutOfMemory
-                   ? Result<int32>::Failure(read.Error())
-                   : Fail(output, allocator, CookName, 1,
-                          "{}: {}: cannot read the project engine settings",
-                          ErrorCodeName(read.Error()), path.View());
-    }
-
-    config::ConfigDiagnostics& diagnostics = settings.Diagnostics();
-    const usize before = diagnostics.Count();
-    const usize errorsBefore = diagnostics.ErrorCount();
-    const uint64 omittedBefore = diagnostics.Omitted();
-    auto applied =
-        existed
-            ? settings.ReplaceLayerText(
-                  config::ConfigLayer::Project, ProjectEngineSettingsFile, EngineSettingsBranch,
-                  path.View(), StringView(reinterpret_cast<const char*>(text.Data()), text.Size()))
-            : settings.Unset(config::ConfigLayer::Project, ProjectEngineSettingsFile);
-    if (applied) {
-        applied = settings.Sync();
-    }
-
-    if (!applied && applied.Error() == ErrorCode::OutOfMemory) {
-        return Result<int32>::Failure(applied.Error());
-    }
-
-    const bool failed = !applied || diagnostics.ErrorCount() > errorsBefore ||
-                        diagnostics.Omitted() > omittedBefore;
-    if (failed) {
-        for (usize index = before; index < diagnostics.Count(); ++index) {
-            const config::ConfigDiagnostic item = diagnostics.Get(index);
-            if (item.severity == config::ConfigSeverity::Error) {
-                return WriteConfigDiagnostic(output, allocator, 1, path.View(), item);
-            }
-        }
-
-        const ErrorCode error = applied ? ErrorCode::InvalidArgument : applied.Error();
-        return Fail(output, allocator, CookName, 1,
-                    "{}: {}: cannot apply the project engine settings", ErrorCodeName(error),
-                    path.View());
-    }
-
-    for (usize index = before; index < diagnostics.Count(); ++index) {
-        const config::ConfigDiagnostic item = diagnostics.Get(index);
-        if (item.severity != config::ConfigSeverity::Warning) {
-            continue;
-        }
-
-        if (auto written = WriteConfigDiagnostic(output, allocator, 0, path.View(), item);
-            !written) {
-            return written;
-        }
-    }
-
-    return Result<int32>::Success(-1);
-}
-
 } // namespace
 
 Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
@@ -705,53 +568,13 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
         return Result<int32>::Failure(headerHashes.Error());
     }
 
-    NuggetSettingsFailure nuggetFailure;
-    auto nuggetSettings =
-        ReadNuggetCacheSettings(allocator, files, session.layout.Root(), &nuggetFailure);
-    if (!nuggetSettings) {
-        if (nuggetSettings.Error() == ErrorCode::OutOfMemory) {
-            return Result<int32>::Failure(nuggetSettings.Error());
-        }
-
-        StringBuilder<LineBytes> field(allocator);
-        if (auto made = AppendNuggetField(field, nuggetFailure); !made) {
-            return Result<int32>::Failure(made.Error());
-        }
-
-        // 거부 칸이 없으면 읽기 오류다(코드 자리에 원인 오류).
-        const char* code = nuggetFailure.field != NuggetSettingsField::None
-                               ? AssetDiagnosticName(AssetDiagnosticCode::InvalidSetting)
-                               : ErrorCodeName(nuggetSettings.Error());
-        return Fail(output, allocator, CookName, 1, "{}: {}/{}: {} ({})", code,
-                    session.layout.Root(), NuggetSettingsFile, field.View(),
-                    ErrorCodeName(nuggetSettings.Error()));
+    CommandNuggetCache commandNuggets(allocator, files);
+    auto nuggetsOpened = commandNuggets.Open(output, CookName, session.layout.Root());
+    if (!nuggetsOpened || nuggetsOpened.Value() != ContinueCommand) {
+        return nuggetsOpened;
     }
 
-    String resolved(allocator);
-    if (auto made = ResolveNuggetLocalPath(nuggetSettings.Value(), session.layout.Root(), resolved);
-        !made) {
-        return Result<int32>::Failure(made.Error());
-    }
-
-    NuggetSystemClock clock;
-    NuggetCache nuggets(allocator, files, clock);
-    NuggetShutdown shutdown{nuggets};
-    if (auto opened = nuggets.Open(nuggetSettings.Value(), session.layout.Root()); !opened) {
-        return opened.Error() == ErrorCode::OutOfMemory
-                   ? Result<int32>::Failure(opened.Error())
-                   : Fail(output, allocator, CookName, 1, "{}: {}: cannot open the nugget cache",
-                          ErrorCodeName(opened.Error()), resolved.View());
-    }
-
-    if (nuggets.OpenError() != ErrorCode::None) {
-        if (auto written =
-                Fail(output, allocator, CookName, 0, "{}: {}: warning NuggetCacheDisabled",
-                     ErrorCodeName(nuggets.OpenError()), resolved.View());
-            !written) {
-            return written;
-        }
-    }
-
+    NuggetCache& nuggets = commandNuggets.Get();
     StringBuilder<LineBytes> root(allocator);
     if (auto made = AppendCookedRoot(root, session.layout.SavedDirectory(), CookRootKind::Game,
                                      profile.id.View());
@@ -762,9 +585,9 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     // 처리기는 등록 때 프로젝트 설정을 읽는다(PhysicsModule 7.1.30절 PH6e3c — 엔진 전용 쿠킹은
     // 프로젝트 층이 없다).
     if (command.settings != nullptr && !parsed.engine) {
-        auto added = ApplyProjectEngineSettings(
-            *command.settings, files, session.layout.ConfigDirectory(), allocator, output);
-        if (!added || added.Value() >= 0) {
+        auto added = ApplyProjectEngineSettings(output, allocator, CookName, *command.settings,
+                                                files, session.layout.ConfigDirectory());
+        if (!added || added.Value() != ContinueCommand) {
             return added;
         }
     }

@@ -151,6 +151,71 @@ TEST(ToolElements_XYChartAutoRangeAndReduction) {
     CHECK(bench.chart->ReducedPointCount(0) > 0);
 }
 
+// 고정 y 범위는 첫 배치부터 그림 영역에 맞고, 크기나 범위가 바뀌면 다시 맞춘다.
+TEST(ToolElements_XYChartFixedYRange) {
+    ChartBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.chart->SetYRange(0.0, 200.0));
+    REQUIRE(bench.Paint());
+    const ChartAxis& axis = bench.chart->YAxis();
+    CHECK(math::Abs(axis.Start()) < 1e-6 && math::Abs(axis.End() - 200) < 1e-6);
+    REQUIRE(bench.app.UpdatePaintCache(Geometry::Root({400, 400}, {}), 1));
+    CHECK(math::Abs(axis.Start()) < 1e-6 && math::Abs(axis.End() - 200) < 1e-6);
+
+    // 세로로 옮긴 보기는 새 범위에서 돌아온다.
+    REQUIRE(bench.Pointer(PointerEventType::Down, bench.PlotPoint({100, 50})));
+    REQUIRE(bench.Pointer(PointerEventType::Move, bench.PlotPoint({100, 90})));
+    REQUIRE(bench.Pointer(PointerEventType::Up, bench.PlotPoint({100, 90})));
+    REQUIRE(bench.Paint());
+    CHECK(math::Abs(axis.Start()) > 1);
+    REQUIRE(bench.chart->SetYRange(-1.0, 1.0));
+    REQUIRE(bench.Paint());
+    CHECK(math::Abs(axis.Start() + 1) < 1e-6 && math::Abs(axis.End() - 1) < 1e-6);
+
+    CHECK(bench.chart->SetYRange(0.0, {}).Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.chart->SetYRange(1.0, 1.0).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(bench.chart->SetYRange({}, {}));
+    REQUIRE(bench.Paint());
+    CHECK(math::Abs(axis.DataMin() + 5) < 1e-9 && math::Abs(axis.DataMax() - 105) < 1e-9);
+
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(shaper);
+    auto fixed = SharedPtr<XYChart>::TryMake(bench.allocator, bench.allocator, shaper.Value());
+    REQUIRE(fixed && fixed.Value()->Initialize({.fontSize = 8, .yMin = 0.0, .yMax = 2.0}));
+    bench.app.SetRoot(fixed.Value());
+    REQUIRE(bench.Paint());
+    CHECK(math::Abs(fixed.Value()->YAxis().Start()) < 1e-6 &&
+          math::Abs(fixed.Value()->YAxis().End() - 2) < 1e-6);
+}
+
+// 자료가 없을 때의 글을 바꾸고, 범례를 끄면 이름은 요약에만 남는다.
+TEST(ToolElements_XYChartNoDataTextAndNoLegend) {
+    ChartBench bench;
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<XYChart>::TryMake(bench.allocator, bench.allocator, shaper.Value());
+    REQUIRE(made);
+    XYChart& chart = *made.Value();
+    CHECK(chart.SetNoDataText(Text::FromValue("Off")).Error() == ErrorCode::NotReady);
+    REQUIRE(chart.Initialize({.fontSize = 8, .showLegend = false}));
+    CHECK(chart.SetNoDataText({}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(chart.SetNoDataText(Text::FromValue("Recording is off")));
+    REQUIRE(chart.AddSeries(Text::FromValue("Value"), ChartSeriesKind::Line));
+    bench.app.SetRoot(made.Value());
+    REQUIRE(bench.Paint());
+    REQUIRE(chart.NoDataLabel() != nullptr);
+    CHECK(chart.NoDataLabel()->GetText() == "Recording is off");
+    CHECK(chart.LegendItem(0)->GetVisibility() == Visibility::Collapsed);
+
+    const ChartPoint points[] = {{0, 0}, {1, 1}};
+    REQUIRE(chart.SetSeriesPoints(0, points, 1));
+    REQUIRE(bench.Paint());
+    CHECK(chart.NoDataLabel() == nullptr);
+    CHECK(ResolvedChartSummary(chart, bench.allocator)
+              .View()
+              .Contains("Value", StringComparison::CaseSensitive));
+}
+
 // hover 판독: 그림 영역 위 이동은 판독 커서를 두고 오버레이만 다시 그린다. 떠나면 지운다.
 TEST(ToolElements_XYChartReadoutOverlay) {
     ChartBench bench;

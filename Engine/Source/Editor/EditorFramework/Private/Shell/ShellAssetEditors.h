@@ -5,6 +5,7 @@
 #include "ShellMenuBar.h"
 #include "ShellResources.h"
 #include "ShellStatusBar.h"
+#include "ShellAssetReimport.h"
 
 #include <EditorFramework/Layouts/LayoutFile.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
@@ -234,8 +235,9 @@ public:
 private:
     // 창 하나다(창 서비스 — 공장 인자·메뉴 문맥이 가리킨다, 그래서 UniquePtr로 쥔다).
     struct Entry final : AssetEditorWindow {
-        explicit Entry(Allocator& allocator) noexcept
-            : editorName(allocator), mainMenu(allocator), toolBar(allocator), title(allocator) {
+        Entry(Allocator& allocator, ShellAssetEditors& editors) noexcept
+            : owner(editors), editorName(allocator), mainMenu(allocator), toolBar(allocator),
+              title(allocator) {
         }
 
         Entry(const Entry&) = delete;
@@ -249,6 +251,11 @@ private:
             closing = true;
         }
 
+        void ShowError(const Text& errorTitle, const Text& message) noexcept override;
+        void Notify(ui::NotificationInfo&& notice, bool showLog) noexcept override;
+
+        // 창 목록의 주인이다(항목보다 오래 산다).
+        ShellAssetEditors& owner;
         AssetId id{};
         // 등록 편집기의 타입이다(기본 공장이면 빈 값).
         TypeId editorType{};
@@ -260,6 +267,8 @@ private:
         ui::UiWindow* window = nullptr;
         // 열린 문서다(내용을 놓고 문서를 닫았으면 null).
         AssetDocument* document = nullptr;
+        // 등록 편집기 창의 재임포트다(내용이 가리킨다 — 내용보다 먼저 선언돼 나중에 부서진다).
+        UniquePtr<ShellAssetReimport> reimport;
         AssetEditorContent content{};
         SharedPtr<ui::CommandList> generic;
         SharedPtr<ui::CommandList> assetEditor;
@@ -376,6 +385,8 @@ private:
     void FindInAssetBrowser(AssetId id) noexcept;
     bool CanFindInAssetBrowser(AssetId id) const noexcept;
     void ShowError(const Text& message) noexcept;
+    // from이 붙은 창 위에 오류 대화상자를 띄운다(열려 있던 것은 닫는다).
+    void ShowErrorOn(const ui::Element& from, const Text& title, const Text& message) noexcept;
 
     Allocator& allocator_;
     ShellAssetEditing& editing_;

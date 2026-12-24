@@ -189,11 +189,11 @@ GBuffer decal은 색·노멀·거칠기를 바꾼다. DBuffer decal은 base pass
 |---|---|
 | 하늘빛만, 비금속 | 뒤 프레임에서 빼면 직접광만 남는다 |
 | 하늘빛만, 금속 | 반사 계단: 설정을 켠 색이 끈 색에 CPU 식을 적용한 것과 같다 |
-| 그림자 없는 directional과 point | 직접광과 확산 합치기: CPU 식과 같다. point의 확산이 세 단계 이상 보인다 |
+| 그림자 없는 directional과 point | 직접광과 확산 합치기: CPU 식과 같다. point의 확산이 평평한 두 단계(0.5와 0.75)로 보이고, 확산을 합치면 그림이 5% 넘게 달라진다 |
 | 상자의 그림자, 빗금 | 그림자 안이 빗금 texture의 두 진하기만으로 나뉜다. 그림자 밖은 CPU 식과 같다 |
 | 상자의 그림자, `includeShadow` | 두 진하기가 ramp의 다른 단계(0과 0.25)로 보인다 |
 
-다층 저장과 Forward+의 색은 GBuffer와 같아야 한다. 계단 경계의 화소는 2%까지 어긋나도 된다.
+다층 저장과 Forward+의 색은 GBuffer와 같아야 한다. 계단 경계의 화소는 2%까지 어긋나도 된다. Forward+의 금속 프레임은 평균 8%까지 받는다. Deferred는 거친 면의 반사 방향을 법선 쪽으로 기울이고 Forward+는 거울 방향을 쓰기 때문이다(Renderer 30.3절).
 
 **쇼케이스**의 Toon과 Hatching 전시물은 `Surface Toon`이다. `TP_ShowcaseToon`은 기본 ramp만 쓰고, `TP_ShowcaseHatching`은 빗금 texture를 쓴다. 패턴 texture가 `MaterialRenderCache`를 거쳐 atlas에 실리는 길을 화면으로 확인한다.
 

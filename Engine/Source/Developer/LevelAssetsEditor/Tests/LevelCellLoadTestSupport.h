@@ -1,16 +1,20 @@
 #pragma once
 
 #include "LevelCellCookTestSupport.h"
+#include "LevelNavigationTestSupport.h"
 #include "LevelStreamingTestSupport.h"
+#include "RecordingNavigation.h"
 
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/ManagerTestSupport.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
+#include <Core/Text/NamePool.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssets/LevelStreamingDriver.h>
+#include <Navigation/NavigationWorldSubsystem.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -120,6 +124,13 @@ struct CellSceneOptions {
     int32 loadingRange = 0;
     // 참이면 World가 WorldStreamingSubsystem도 갖는다.
     bool streaming = false;
+    // 참이면 에셋 없는 셀의 Actor가 맵 층 Night(꺼진 채 시작한다)에 든다.
+    bool nightLayer = false;
+    // 비지 않으면 레벨에 저장할 navigation 데이터다. 묶음 칸은 셀과 같고, World는
+    // CellLoadScene::navigation을 갖는다.
+    Span<const uint8> navigation;
+    // 참이면 World가 기록용 대신 진짜 NavigationWorldSubsystem을 갖는다.
+    bool realNavigation = false;
 };
 
 inline bool FrameFlag(void* context) noexcept {
@@ -172,6 +183,19 @@ struct CellLoadScene {
         }
 
         if (options.payload && !AddPayload(source, bare, CellPayload)) {
+            return false;
+        }
+
+        if (!options.navigation.IsEmpty() &&
+            (!level_navigation_test::UseSmallChunks(source) ||
+             !level_navigation_test::ExportBytes(sourceNavigation, options.navigation) ||
+             !source.world->SetNavigationSystem(&sourceNavigation))) {
+            return false;
+        }
+
+        const uint64 night[] = {NightId};
+        if (options.nightLayer &&
+            (!AddMapLayer(source, NightId, 0) || !SetLayers(source, bare, night))) {
             return false;
         }
 
@@ -230,13 +254,26 @@ struct CellLoadScene {
             schedulerStarted = true;
         }
 
-        subsystems[0] = LevelLoader::Type();
-        subsystems[1] = WorldStreamingSubsystem::Type();
+        usize subsystemCount = 0;
+        subsystems[subsystemCount++] = LevelLoader::Type();
+        if (options.streaming) {
+            subsystems[subsystemCount++] = WorldStreamingSubsystem::Type();
+        }
+
+        if (options.realNavigation) {
+            subsystems[subsystemCount++] = NavigationWorldSubsystem::Type();
+        }
+
+        if (!targetNames.Initialize()) {
+            return false;
+        }
+
         WorldDesc desc;
         desc.name = "LevelCellTarget";
         desc.context = {0x4c43454cull, 1};
         desc.timeStep = {TickSeconds, 0.25, 8};
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, options.streaming ? 2 : 1);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, subsystemCount);
+        desc.objects.names = &targetNames;
         desc.gcScheduler = options.workerValidation ? &scheduler : nullptr;
         auto made = UniquePtr<World>::TryMake(source.env.allocator, source.env.allocator,
                                               source.env.types, desc);
@@ -245,6 +282,11 @@ struct CellLoadScene {
         }
 
         world = Move(made.Value());
+        if (!options.navigation.IsEmpty() && !options.realNavigation &&
+            !world->SetNavigationSystem(&navigation)) {
+            return false;
+        }
+
         loader = world->GetSubsystem<LevelLoader>();
         return loader != nullptr && loader->BindManager(*rig.manager).IsOk();
     }
@@ -330,6 +372,9 @@ struct CellLoadScene {
                world->ExternalCreationPermits() == 0;
     }
 
+    // World들보다 오래 산다.
+    level_navigation_test::RecordingNavigation sourceNavigation;
+    level_navigation_test::RecordingNavigation navigation;
     DescriptorScene source;
     CellCook cooked;
     asset_test::ManagerRig rig;
@@ -338,7 +383,9 @@ struct CellLoadScene {
     bool schedulerStarted = false;
     // 참이면 엔진 프레임 안인 것처럼 LoadBlocking을 막는다.
     bool inFrame = false;
-    WorldSubsystemType subsystems[2];
+    WorldSubsystemType subsystems[3];
+    // 읽는 World의 이름 pool이다(World보다 오래 산다).
+    NamePool targetNames{source.env.allocator};
     UniquePtr<World> world;
     LevelLoader* loader = nullptr;
     bool ready = false;

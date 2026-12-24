@@ -1,4 +1,5 @@
 #include "CookedLevelTestSupport.h"
+#include "CookedStreamingLevelTestSupport.h"
 #include "LevelCellCookTestSupport.h"
 #include "LevelStreamingTestSupport.h"
 
@@ -31,6 +32,7 @@
 // 진단이 맞고, 다시 쿠킹하면 같은 byte이며, 쿠킹이 에디터 객체를 바꾸지 않는다.
 namespace rocks::level_streaming_cook_tests_file {
 
+using namespace cooked_streaming_level_test;
 using namespace level_cell_cook_test;
 using namespace level_streaming_test;
 using cooked_level_test::CookedBulkBytes;
@@ -57,180 +59,6 @@ constexpr Guid UnusedEntity{0x0e7e0000bb110000ull, 0x42};
 constexpr Guid UnknownEntity{0x0e7e0000bb110000ull, 0x43};
 constexpr uint8 MainPayload[] = {0x21};
 
-// 본문 하나에 든 것이다.
-struct CellBody {
-    explicit CellBody(Allocator& allocator) noexcept : actors(allocator), placements(allocator) {
-    }
-
-    bool HasActor(const Guid& entity) const noexcept {
-        for (const Guid& actor : actors) {
-            if (actor == entity) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    // Actor의 entity다(actors 순).
-    Array<Guid> actors;
-    // SavePlacement 배치의 인스턴스 Guid다.
-    Array<Guid> placements;
-    bool settings = false;
-    bool script = false;
-};
-
-// 쿠킹한 본문을 새 Registry로 읽는다.
-bool ReadBody(AssetEnv& env, Span<const uint8> bytes, const WorldBodyTables& tables,
-              CellBody& out) noexcept {
-    return WithCookedBody(
-        env, bytes, tables, [&](ObjectRegistry& registry, const Level& level) noexcept {
-            bool read = true;
-            out.script = !level.LevelScriptActor().IsNull();
-            for (const ObjectHandle handle : level.Actors()) {
-                const Actor* actor = Pointer<Actor>(registry, handle);
-                auto type = registry.AcquireType(registry.OwnerAccess(), handle);
-                read = read && actor != nullptr && type &&
-                       out.actors.TryPushBack(actor->GetEntityGuid());
-                out.settings =
-                    out.settings || (type && type.Value().IsA(ObjectTypeIdOf<WorldSettings>()));
-            }
-
-            for (const InstancedStruct<>& element : level.Placements()) {
-                const SavePlacement* placement = element.Get<SavePlacement>();
-                read =
-                    read && placement != nullptr && out.placements.TryPushBack(placement->instance);
-            }
-
-            return read;
-        });
-}
-
-// 쿠킹한 패키지를 다시 읽은 레벨이다.
-struct CookedStreamingLevel {
-    CookedStreamingLevel(DescriptorScene& scene, const CellCook& cooked, uint64 serial) noexcept
-        : env(scene.env), cook(cooked), registry(MakeLoadRegistry(scene.env, serial)) {
-        if (registry.Get() != nullptr && LoadCooked(env, *registry, cook.sink.Bytes(), loaded)) {
-            asset = Pointer<LevelAsset>(*registry, loaded.asset);
-        }
-    }
-
-    // 자리와 층 수가 같은 셀이다(없으면 null).
-    const StreamingCellRecord* Cell(uint16 grid, bool spatial, int64 x, int64 y,
-                                    usize layers) const noexcept {
-        if (asset == nullptr) {
-            return nullptr;
-        }
-
-        for (const StreamingCellRecord& cell : asset->streamingCells) {
-            if (cell.grid == grid && cell.spatial == spatial && cell.x == x && cell.y == y &&
-                cell.layers.Size() == layers) {
-                return &cell;
-            }
-        }
-
-        return nullptr;
-    }
-
-    bool Body(const StreamingCellRecord& cell, CellBody& out) noexcept {
-        return Read(cell.body, cell.bodyCodec, cell.bodyRawBytes,
-                    WorldBodyTables{cell.bodyTypes.View(), cell.bodySubobjects.View()}, out);
-    }
-
-    bool MainBody(CellBody& out) noexcept {
-        return asset != nullptr &&
-               Read(asset->body, asset->bodyCodec, asset->bodyRawBytes,
-                    WorldBodyTables{asset->bodyTypes.View(), asset->bodySubobjects.View()}, out);
-    }
-
-    // entity가 든 본문 수다. 읽지 못하면 최댓값이다.
-    uint32 BodiesWith(const Guid& entity) noexcept {
-        uint32 count = 0;
-        CellBody main(env.allocator);
-        if (!MainBody(main)) {
-            return NumericLimits<uint32>::Max();
-        }
-
-        count += main.HasActor(entity) ? 1 : 0;
-        for (const StreamingCellRecord& cell : asset->streamingCells) {
-            CellBody body(env.allocator);
-            if (!Body(cell, body)) {
-                return NumericLimits<uint32>::Max();
-            }
-
-            count += body.HasActor(entity) ? 1 : 0;
-        }
-
-        return count;
-    }
-
-    // 마지막에 읽은 본문이 패키지 안에 있었는지다.
-    bool inPackage = false;
-    AssetEnv& env;
-    const CellCook& cook;
-    UniquePtr<ObjectRegistry> registry;
-    LoadedCookedLevel loaded;
-    const LevelAsset* asset = nullptr;
-
-private:
-    bool Read(const BulkDataRef& data, WorldBodyCodec codec, uint64 rawBytes,
-              const WorldBodyTables& tables, CellBody& out) noexcept {
-        Array<uint8> bytes(env.allocator);
-        return CookedBulkBytes(env, *registry, loaded, cook.sink.Bytes(), cook.sidecar.Bytes(),
-                               data, codec, rawBytes, bytes, inPackage) &&
-               ReadBody(env, bytes.View(), tables, out);
-    }
-};
-
-bool SetSpatial(DescriptorScene& scene, ObjectHandle actor, bool spatial) noexcept {
-    return Done(scene.world->With<Actor>(
-        actor, [&](Actor& value) noexcept { return value.SetSpatiallyLoaded(spatial).IsOk(); }));
-}
-
-// from에 참조 Component를 더해 to를 강한 참조로 가리킨다.
-bool LinkStrong(DescriptorScene& scene, ObjectHandle from, ObjectHandle to) noexcept {
-    World& world = *scene.world;
-    auto probe = world.AddComponent<ReferenceProbeComponent>(from);
-    return probe && Done(world.With<ReferenceProbeComponent>(
-                        probe.Value(), [&](ReferenceProbeComponent& value) noexcept {
-                            return world.Objects()
-                                .SetReference(world.Access(), probe.Value(), value.strong, to)
-                                .IsOk();
-                        }));
-}
-
-// 열린 LevelAsset을 바로 고친다(저장하지 않는다 — 쿠킹은 이 객체를 읽는다).
-LevelAsset* EditAsset(DescriptorScene& scene) noexcept {
-    auto borrowed = scene.set.Registry().ResolveForWrite<LevelAsset>(
-        scene.set.Access(), RepresentativeOf(scene.set, MainId));
-    if (!borrowed) {
-        return nullptr;
-    }
-
-    auto value = borrowed.Value().Get();
-    return value ? value.Value() : nullptr;
-}
-
-StreamingActorDescriptor* EditRow(LevelAsset& level, const Guid& entity) noexcept {
-    for (StreamingActorDescriptor& row : level.streamingDescriptors) {
-        if (row.entity == entity) {
-            return &row;
-        }
-    }
-
-    return nullptr;
-}
-
-bool RemoveRow(LevelAsset& level, const Guid& entity) noexcept {
-    for (usize index = 0; index < level.streamingDescriptors.Size(); ++index) {
-        if (level.streamingDescriptors[index].entity == entity) {
-            return level.streamingDescriptors.TryRemoveAt(index, 1).IsOk();
-        }
-    }
-
-    return false;
-}
-
 // edit로 고친 행으로 쿠킹하면 낡은 저장 오류인지 본다. 끝나면 행을 되돌린다.
 template <class Edit>
 bool CookIsStale(DescriptorScene& scene, Edit&& edit) noexcept {
@@ -253,22 +81,6 @@ bool CookIsStale(DescriptorScene& scene, Edit&& edit) noexcept {
     return result.Error() == ErrorCode::CorruptData &&
            cooked.failure.code == AssetDiagnosticCode::StreamingDescriptorsStale &&
            cooked.failure.asset == FixedId(MainId) && level->streamingCells.IsEmpty();
-}
-
-bool HasDependency(const PackageContents& contents, uint64 asset,
-                   PackageDependencyKind kind) noexcept {
-    for (const PackageDependencyEntry& entry : contents.dependencies) {
-        if (entry.asset == FixedId(asset) && entry.kind == kind) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
-    return left.Size() == right.Size() &&
-           (left.Size() == 0 || memcmp(left.Data(), right.Data(), left.Size()) == 0);
 }
 
 } // namespace
@@ -370,6 +182,8 @@ TEST(LevelStreamingCook_SplitsActorsIntoCells) {
         CHECK(cell.grid == order[index].grid && cell.spatial == order[index].spatial &&
               cell.x == order[index].x && cell.y == order[index].y && cell.z == 0 &&
               cell.layers.Size() == order[index].layers);
+        // 저장한 navmesh가 담은 셀은 층 없는 셀이다.
+        CHECK(cell.baseNavigation == (order[index].layers == 0));
         CHECK(!cell.name.IsEmpty() && !cell.hlod);
         CHECK(cell.hierarchyLevel == (cell.spatial ? 0 : NonSpatialHierarchyLevel));
         CHECK(cell.bodyCodec == WorldBodyCodec::None && cell.bodyRawBytes == 0);
@@ -860,6 +674,11 @@ TEST(LevelStreamingCook_Warnings) {
     CookedStreamingLevel level(scene, cooked, 50);
     REQUIRE(level.asset != nullptr);
     CHECK(level.asset->streamingCells.Size() == 4);
+    // 맵 층 순서대로 종류를 싣는다. 에셋이 없는 층은 Editor 종류로 다룬다.
+    const Array<WorldLayerType>& layerTypes = level.asset->streamingLayerTypes;
+    REQUIRE(layerTypes.Size() == 3);
+    CHECK(layerTypes[0] == WorldLayerType::Runtime);
+    CHECK(layerTypes[1] == WorldLayerType::Editor && layerTypes[2] == WorldLayerType::Editor);
     for (const int64 x : {0, 1, 2, 4}) {
         CHECK(level.Cell(0, true, x, 0, 0) != nullptr);
     }

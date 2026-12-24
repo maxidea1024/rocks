@@ -1743,7 +1743,8 @@ private:
     // 이번 프레임의 지정 cube capture job을 face view 없이 slot에 쓴다(30.3절 RS7b5c). Ready가 아닌
     // cube(계약 밖)는 handle마다 Warning 한 번 뒤 다음 프레임에 다시 찍고, 쓰지 못한 slot은 검고
     // 투명하게 지운다.
-    Result<void> AddSpecifiedReflectionCaptures(RenderHandleTable& handles, RenderGraph& graph,
+    Result<void> AddSpecifiedReflectionCaptures(const graphics::Device& device,
+                                                RenderHandleTable& handles, RenderGraph& graph,
                                                 PipelineCache& cache, RenderSceneId scene,
                                                 ReflectionArrayFrame& array) noexcept;
     // capture face view 하나의 장면 색을 capture cube에 옮기고 마지막 face면 축소·필터로 배열

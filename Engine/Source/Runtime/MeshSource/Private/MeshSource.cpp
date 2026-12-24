@@ -363,6 +363,10 @@ Result<uint32> MeshSource::AddAttribute(MeshElement element, StringView name, Me
     return Result<uint32>::Success(static_cast<uint32>(attributes_.Size() - 1));
 }
 
+void MeshSource::RemoveAttribute(uint32 attribute) noexcept {
+    ROCKS_ASSERT(attributes_.TryRemoveAt(attribute).IsOk());
+}
+
 const MeshSource::Attribute& MeshSource::CheckedAttribute(uint32 attribute,
                                                           MeshValueType type) const noexcept {
     ROCKS_ASSERT(attribute < attributes_.Size());

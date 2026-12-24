@@ -15,6 +15,7 @@
 #include <LevelAssets/WorldLayerAsset.generated.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <Navigation/NavigationModule.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -102,8 +103,21 @@ inline Result<void> PlacementApply(Allocator&, const EntityRemapAssets*, Instanc
     return Result<void>::Success();
 }
 
+// 구운 배치는 레벨 인스턴스 Guid를 target에 적는다(이 장면의 배치는 target을 달리 쓰지 않는다).
+inline Result<void> PlacementEmbed(Allocator&, InstancedStruct<>& element,
+                                   const EntityRemapEmbed& embed,
+                                   Span<const EntityRemap>) noexcept {
+    element.Get<SavePlacement>()->target.entity = embed.levelInstance;
+    return Result<void>::Success();
+}
+
+inline Result<Guid> PlacementEmbeddedIn(const InstancedStruct<>& element) noexcept {
+    return Result<Guid>::Success(element.Get<SavePlacement>()->target.entity);
+}
+
 inline constexpr EntityRemapPlacementHook PlacementRemap{&PlacementInstance, &PlacementDerive,
-                                                         &PlacementApply};
+                                                         &PlacementApply,    nullptr,
+                                                         &PlacementEmbed,    &PlacementEmbeddedIn};
 
 inline Result<uint32> SpawnNone(World&, ObjectHandle, Span<const uint32>, void*) noexcept {
     return Result<uint32>::Success(0);
@@ -117,13 +131,20 @@ inline bool Done(const Result<bool>& result) noexcept {
 // 시험용 Actor·배치 타입(WorldTestFixtures)을 등록한다. 성공하면 참이다.
 [[nodiscard]] bool RegisterFixtureTypes(ModuleRegistration& modules) noexcept;
 
+struct DescriptorScene;
+
+// scene의 Main 레벨을 버리고 빈 레벨을 levelTransform에 편입해 Main 패키지의 레벨로 삼는다.
+// 성공하면 참이다.
+[[nodiscard]] bool AdoptMovedMain(DescriptorScene& scene, const Transform& levelTransform) noexcept;
+
 // 빈 레벨 Main과 층 에셋 Night·Rain이 있는 프로젝트, 이름 pool을 함께 쓰는 편집 World다.
 struct DescriptorScene {
     explicit DescriptorScene(const char* name) noexcept
         : sources(env.allocator), root(name), project(env.allocator, root.Root()),
           hooks(env.allocator, env.types), set(env.allocator, SaveConfig(env, project, hooks)) {
         ready = env.Ready() && RegisterWorldTypes(env.modules).IsOk() &&
-                RegisterLevelAssetsTypes(env.modules).IsOk() && RegisterFixtureTypes(env.modules) &&
+                RegisterLevelAssetsTypes(env.modules).IsOk() &&
+                RegisterNavigationTypes(env.modules).IsOk() && RegisterFixtureTypes(env.modules) &&
                 MakeSources(env, sources) && root.made && project.ready && project.files.Ready() &&
                 project.files.AddFile("Base.rasset", sources.base.View()) && project.Rebuild();
         if (!ready) {

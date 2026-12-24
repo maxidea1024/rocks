@@ -154,6 +154,7 @@ struct PublishBake {
         extracted.scene.settings.seed = version;
         CHECK(extracted.levelFingerprints.TryPushBack({FixedId(MainLevelId), Value(700)}));
         CHECK(extracted.levelFingerprints.TryPushBack({FixedId(SubLevelId), Value(701)}));
+        extracted.bakeFingerprint = Value(750);
         result.sceneRevision.bytes[0] = static_cast<uint8>(version);
         result.checksum.bytes[0] = static_cast<uint8>(version + 1);
         result.backendVersion = 6;

@@ -92,7 +92,8 @@
           {
             "id": "00000000-0000-06d5-0001-000000000005",
             "type": "Material.WorldPosition",
-            "typeVersion": 1
+            "typeVersion": 1,
+            "properties": {"type": "WorldPositionProperties", "value": {}}
           },
           {
             "id": "00000000-0000-06d5-0001-000000000006",
@@ -113,7 +114,8 @@
           {
             "id": "00000000-0000-06d5-0001-000000000008",
             "type": "Material.SkyAtmosphereAerialPerspective",
-            "typeVersion": 1
+            "typeVersion": 1,
+            "properties": {"type": "SkyAtmosphereAerialPerspectiveProperties", "value": {}}
           },
           {
             "id": "00000000-0000-06d5-0001-000000000009",

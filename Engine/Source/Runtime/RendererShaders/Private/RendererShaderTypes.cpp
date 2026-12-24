@@ -3596,6 +3596,13 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &super_resolution::VisualizeComputeDesc,
 };
 
+// 지형은 움직이지 않아 머티리얼 velocity를 쓰지 않는다(45.2.6절).
+bool TerrainVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
+                                     const shader::ShaderFormatFacts&) noexcept {
+    return type.nameHash != VelocityMaterialVertexType.hash &&
+           type.nameHash != VelocityMaterialPixelType.hash;
+}
+
 constexpr shader::ShaderVertexInputType VertexInputs[] = {
     shader::MakeMaterialVertexInputType(StaticMeshVertexInputName, StaticMeshVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
@@ -3608,7 +3615,8 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
                                         SkinnedMeshClothVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
     shader::MakeMaterialVertexInputType(TerrainVertexInputName, TerrainVertexInputSource,
-                                        shader::ShaderTypeOwner::Engine),
+                                        shader::ShaderTypeOwner::Engine,
+                                        &TerrainVertexInputShouldCompile),
     shader::MakeMaterialVertexInputType(PlumeSpriteVertexInputName, PlumeSpriteVertexInputSource,
                                         shader::ShaderTypeOwner::Engine),
     shader::MakeMaterialVertexInputType(PlumeRibbonVertexInputName, PlumeRibbonVertexInputSource,

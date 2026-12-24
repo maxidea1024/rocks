@@ -13,11 +13,14 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
+#include <EditorBackend/Tryout/TryoutPlaySettings.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Engine/PendingWorkRegistry.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
@@ -26,6 +29,7 @@
 #include <PlatformWindow/Window.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Notifications/NotificationItem.h>
+#include <WorldSave/WorldSaveEngineSubsystem.h>
 
 namespace rocks::editor {
 
@@ -42,17 +46,27 @@ constexpr TextLiteral TryoutRestartButtonText = Loc("Shell.Tryout.RestartButton"
 constexpr TextLiteral TryoutWaitingForSparksText =
     Loc("Shell.Tryout.WaitingForSparks", "Waiting for the Sparks compile before Play...");
 
+// 스트리밍 레벨을 셀로 나눠 돌리는지다. 설정이 없는 호스트는 기본값을 쓴다.
+bool StreamsTryoutWorld(const config::ConfigContext* settings) noexcept {
+    const void* found = settings != nullptr
+                            ? settings->FindSettings(GeneratedType<TryoutPlaySettings>::Id())
+                            : nullptr;
+    return found != nullptr ? static_cast<const TryoutPlaySettings*>(found)->worldStreaming
+                            : TryoutPlaySettings{}.worldStreaming;
+}
+
 } // namespace
 
 ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                          EditorNotifications& notifications, const config::ConfigContext* settings,
                          const ProjectLayout& layout, const ShellAssetSource* assetSource,
-                         ShellTryoutSettingsBoot settingsBoot, ShellTryoutScripts scripts,
-                         TextService* preview) noexcept
+                         ShellTryoutSettingsBoot settingsBoot, ShellExtensions& extensions,
+                         ShellTryoutScripts scripts, TextService* preview) noexcept
     : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications),
       preview_(preview), settings_(settings), layout_(layout), assetSource_(assetSource),
       tryoutSettings_(allocator, settings, settingsBoot), scripts_(scripts),
-      sparksReload_(allocator, &ShellTryout::NotifySparksReload, this) {
+      sparksReload_(allocator, &ShellTryout::NotifySparksReload, this),
+      engineSubsystems_(allocator), sessionExtensions_(allocator, extensions) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
 }
@@ -69,21 +83,66 @@ ShellTryout::~ShellTryout() noexcept {
 
     // 셸 종료는 세션을 그 자리에서 끝낸다(35.13절 4 — 셸 프레임 밖, RunFrame 밖이다).
     if (session_) {
-        // 게임 코드(EndPlay)는 미리보기 언어로 돈다(Localization 8.4절 LZ3f3).
-        const TextContextProviderScope previewText(TryoutTextProvider(preview_));
-        session_->RequestStop();
-        // 끝나지 않으면(Stopping) 세션 소멸자가 Warning과 함께 Shutdown한다 — 여기서 다시
-        // 남기지 않는다. Engine 호출은 Tryout 설정 묶음 안이다(STD218).
-        tryoutSettings_.Run([this]() noexcept {
-            (void)session_->Step();
-            session_.Reset();
-        });
-        ReleaseSession();
+        FinishSession();
     }
 
     if (engineGroupHeld_) {
         modules_.ShutdownEngineGroup();
     }
+}
+
+void ShellTryout::FinishSession() noexcept {
+    // 게임 코드(EndPlay)는 미리보기 언어로 돈다(Localization 8.4절 LZ3f3).
+    const TextContextProviderScope previewText(TryoutTextProvider(preview_));
+    session_->RequestStop();
+    // 끝나지 않으면(Stopping) 세션 소멸자가 Warning과 함께 Shutdown한다 — 여기서 다시 남기지
+    // 않는다. Engine 호출은 Tryout 설정 묶음 안이다(STD218).
+    inSession_ = true;
+    tryoutSettings_.Run([this]() noexcept {
+        if (Engine* engine = session_->GetEngine(); engine != nullptr) {
+            sessionExtensions_.NotifyEnding(*engine);
+        }
+
+        (void)session_->Step();
+        session_.Reset();
+    });
+    inSession_ = false;
+    ReleaseSession();
+}
+
+bool ShellTryout::EndSessionOf(uint64 extension) noexcept {
+    if (!session_ || !sessionExtensions_.Contains(extension)) {
+        return true;
+    }
+
+    session_->RequestStop();
+    // Tick(RunFrame, 시작, 끝)이나 세션 호출 안에서는 Engine을 부술 수 없다. 다음 Tick이 끝낸다.
+    if (ticking_ || inSession_) {
+        return false;
+    }
+
+    FinishSession();
+    if (playRequests_.TakeRestart()) {
+        RequestPlay();
+    }
+
+    return true;
+}
+
+Result<void> ShellTryout::RunInSession(const Delegate<void(Engine&)>& run) noexcept {
+    if (ticking_ || inSession_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    Engine* engine = CanStop() && !session_->WillStop() ? session_->GetEngine() : nullptr;
+    if (engine == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    inSession_ = true;
+    tryoutSettings_.Run([&run, engine]() noexcept { run.Execute(*engine); });
+    inSession_ = false;
+    return Result<void>::Success();
 }
 
 Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
@@ -332,7 +391,15 @@ void ShellTryout::TickSession() noexcept {
 
         if (session_) {
             // RunFrame·끝(Shutdown)은 Tryout 설정 묶음 안이다(STD218).
-            tryoutSettings_.Run([this]() noexcept { (void)session_->Step(); });
+            tryoutSettings_.Run([this]() noexcept {
+                if (session_->WillStop()) {
+                    if (Engine* engine = session_->GetEngine(); engine != nullptr) {
+                        sessionExtensions_.NotifyEnding(*engine);
+                    }
+                }
+
+                (void)session_->Step();
+            });
             const TryoutState state = session_->State();
             if (state == TryoutState::Stopped || state == TryoutState::Failed) {
                 // 게임 시작 설명·설정 문맥은 세션을 부순 뒤 놓는다(client가 그 문자열을, Engine이
@@ -414,6 +481,15 @@ void ShellTryout::StartSession() noexcept {
         !encoded) {
         NotifyStartFailed(encoded.Error());
         return;
+    }
+
+    if (StreamsTryoutWorld(settings_)) {
+        if (auto encoded = EncodeLevelStreamingForTryout(allocator_, *edit, level.Level(),
+                                                         levels_.Hooks(), levels_.Packages(), body);
+            !encoded) {
+            NotifyStartFailed(encoded.Error());
+            return;
+        }
     }
 
     // 엔진 묶음은 셸이 하나 쥔다(STD175 — Stop마다 묶음 모듈이 내려가지 않게).
@@ -519,25 +595,15 @@ void ShellTryout::StartSession() noexcept {
     args.modules = &modules_;
     // Tryout 설정 문맥이다(STD218 — 없으면 null, CVar·프로젝트 설정 기본값으로 돈다).
     args.settings = tryoutContext;
-    // 설정 문맥이 있고 에디터 에셋 원천이 돌면 EngineAssets가 원천으로 에셋을 읽는다(39.3절 4 —
-    // EngineAssets는 설정 문맥이 필수, 원천이 없으면 쿠킹 루트가 없는 개발 트리에서 시작이
-    // 실패한다).
-    usize engineSubsystemCount = 0;
-    if (tryoutContext != nullptr && assetSource_ != nullptr && assetSource_->IsRunning()) {
-        engineSubsystems_[engineSubsystemCount++] = EngineAssetsSubsystemType();
+    if (auto collected = CollectSubsystems(sparks); !collected) {
+        Log::Error(LogEditorFramework, "The Tryout engine subsystems could not be listed ({Error})",
+                   ErrorCodeName(collected.Error()));
+        ReleaseSession();
+        NotifyStartFailed(collected.Error());
+        return;
     }
 
-    // 저장은 프로젝트의 Saved/SaveGames에 쓴다(SaveGame SV-D8). 설정 문맥이 필수다.
-    if (tryoutContext != nullptr) {
-        engineSubsystems_[engineSubsystemCount++] = SaveGameSubsystem::Type();
-    }
-
-    // Sparks 프로그램을 돌리는 Engine Subsystem이다(e-D1). World 서비스는 ScriptWorld 모듈이 World
-    // catalog로 준다(게임 시작 설명의 모듈 Subsystem — f-D1).
-    sparks.AddEngineSubsystems(Span<EngineSubsystemType>(engineSubsystems_), engineSubsystemCount);
-
-    args.subsystems = Span<const EngineSubsystemType>(engineSubsystems_, engineSubsystemCount);
-
+    args.subsystems = engineSubsystems_.View();
     args.game = start_->Game();
     args.fixedFrameDeltaSeconds = fixedFrameDeltaSeconds_;
     args.sessionId = nextSessionId_++;
@@ -565,8 +631,41 @@ void ShellTryout::StartSession() noexcept {
     // 관찰자를 건다(32.98절 c-D3 — Engine 호출은 Tryout 설정 묶음 안).
     CloseRestartNotice();
     const bool scripts = sparks.Scripts();
-    tryoutSettings_.Run(
-        [this, scripts]() noexcept { sparksReload_.OnSessionStarted(*session_, scripts); });
+    tryoutSettings_.Run([this, scripts]() noexcept {
+        sparksReload_.OnSessionStarted(*session_, scripts);
+        sessionExtensions_.NotifyStarted(*session_->GetEngine());
+    });
+}
+
+Result<void> ShellTryout::CollectSubsystems(const ShellTryoutSparks& sparks) noexcept {
+    engineSubsystems_.Clear();
+    Result<void> added = Result<void>::Success();
+    // 설정 문맥이 있고 에디터 에셋 소스가 돌면 EngineAssets가 그 소스로 에셋을 읽는다(39.3절 4 —
+    // EngineAssets는 설정 문맥이 필수, 소스가 없으면 쿠킹 루트가 없는 개발 트리에서 시작이
+    // 실패한다).
+    if (TryoutSettings() != nullptr && assetSource_ != nullptr && assetSource_->IsRunning()) {
+        added = engineSubsystems_.TryPushBack(EngineAssetsSubsystemType());
+    }
+
+    // 저장은 프로젝트의 Saved/SaveGames에 쓴다(SaveGame SV-D8). 설정 문맥이 필수다.
+    if (added && TryoutSettings() != nullptr) {
+        added = engineSubsystems_.TryPushBack(SaveGameSubsystem::Type());
+        if (added) {
+            added = engineSubsystems_.TryPushBack(WorldSaveEngineSubsystem::Type());
+        }
+    }
+
+    // Sparks 프로그램을 돌리는 Engine Subsystem이다(e-D1). World 서비스는 ScriptWorld 모듈이 World
+    // catalog로 준다(게임 시작 설명의 모듈 Subsystem — f-D1).
+    if (added) {
+        added = sparks.AddEngineSubsystems(engineSubsystems_);
+    }
+
+    if (added) {
+        added = sessionExtensions_.Collect(engineSubsystems_);
+    }
+
+    return added;
 }
 
 void ShellTryout::ApplySparksCompile() noexcept {
@@ -646,6 +745,7 @@ void ShellTryout::ReleaseSession() noexcept {
     CloseRestartNotice();
     session_.Reset();
     start_.Reset();
+    sessionExtensions_.Clear();
     tryoutSettings_.Release();
 }
 

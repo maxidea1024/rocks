@@ -26,4 +26,4 @@
 9. **Windows pipe 표준 입력 대기.** 익명 pipe는 기다릴 수 있는 handle이 아니라 시간 제한 읽기가 5 ms씩 쉬며 남은 byte를 확인한다. 부모 제어 수신 스레드는 자식 명령이 사는 동안 초당 수십 번 깬다(가벼운 확인 한 번). 겹친 I/O pipe로 만들면 없앨 수 있지만 부모가 만든 pipe 종류를 자식이 고를 수 없다.
 10. **손자 명령의 취소.** 부모 cancel 줄은 그 순간의 자식에만 간다. 자식이 손자 명령을 띄우면 손자에게 넘기는 것은 자식의 `ChildProgressReader`가 한다(사슬).
 11. **(해결, 개정 8) 같은 로더의 Engine 둘.** 등록소가 엔진 묶음 수명 하나라(8장) 먼저 끝난 Engine이 다른 Engine·셸이 쓰는 source를 닫지 않고, 셸이 Engine보다 먼저 묶음을 시작해도 모듈 `Startup`이 등록소를 찾는다.
-12. **명령의 Ctrl-C.** `RocksCommandlet`은 Ctrl-C를 종료 요청 표시로 받지 않는다(OS 기본 동작으로 바로 끝난다 — 다른 명령의 동작을 바꾸지 않으려고). 셰이더 워커는 입력 pipe EOF로 스스로 정리된다(ShaderSystem 11절 6항). 명령이 Ctrl-C에서 정상 경로 `Cancelled`를 내야 하면 `CommandProgressDesc::terminationRequested`와 Launch `handleTerminationRequests`를 그 명령에 켠다.
+12. **명령의 Ctrl-C.** `RocksCommandlet`은 `bake-lighting`을 빼고 Ctrl-C를 종료 요청 표시로 받지 않는다(OS 기본 동작으로 바로 끝난다 — 다른 명령의 동작을 바꾸지 않으려고). 셰이더 워커는 입력 pipe EOF로 스스로 정리된다(ShaderSystem 11절 6항). 명령이 Ctrl-C에서 정상 경로 `Cancelled`를 내야 하면 `CommandProgressDesc::terminationRequested`와 Launch `handleTerminationRequests`를 그 명령에 켠다. `bake-lighting`은 이렇게 켠다(`ApplicationDescription::configure`가 명령 이름을 본다. 2026-12-23).

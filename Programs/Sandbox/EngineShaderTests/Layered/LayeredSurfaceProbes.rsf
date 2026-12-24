@@ -109,7 +109,10 @@ ProbeErrors CompareSlab(LayeredSlab source, LayeredSlab decoded, uint kind, uint
     errors.slab = float4(max(diffuse, SignalError(source.f0, decoded.f0)), RelativeError(source.weight, decoded.weight),
                          values, 0.0);
     errors.features = float4(0.0, 0.0, 0.0, 0.0);
-    if (HasLayeredState(source.state, LayeredStateHaze)) {
+    // cloth와 wrap 전용 배치에는 흐린 광택 칸이 없다.
+    const bool hazeStored = mode == LayeredDedicatedNone || mode == LayeredDedicatedClearCoat ||
+                            mode == LayeredDedicatedProfile;
+    if (hazeStored && HasLayeredState(source.state, LayeredStateHaze)) {
         const float haze = mode == LayeredDedicatedClearCoat ? topRoughness : source.hazeRoughness;
         errors.slab.w = max(abs(haze - decoded.hazeRoughness), abs(source.hazeWeight - decoded.hazeWeight));
         errors.slab.w = source.simpleClearCoat == decoded.simpleClearCoat ? errors.slab.w : 9.0;

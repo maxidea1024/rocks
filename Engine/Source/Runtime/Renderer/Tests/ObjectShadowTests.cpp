@@ -34,7 +34,8 @@ using render::ShadowViewSetup;
 constexpr render::RenderSceneId Scene{23, 1, 0};
 constexpr render::RenderMeshId Mesh{SlotHandle{0, 1}};
 constexpr RenderMaterialId Surface{SlotHandle{0, 1}};
-constexpr double MeshRadius = 86.7;
+// 상자(반변 50)의 대각선보다 짧아야 world bounds가 이 구를 그대로 쓴다.
+constexpr double MeshRadius = 86.0;
 
 bool Near(double value, double expected, double tolerance = 1.0e-6) noexcept {
     return math::Abs(value - expected) <= tolerance * math::Max(1.0, math::Abs(expected));
@@ -206,8 +207,8 @@ TEST(ObjectShadow_Resolution) {
     CHECK(render::ComputeObjectShadowResolution(400.0, 1.0f, settings).fadeAlpha == 1.0f);
 }
 
-// 물체 구를 덮는 정사각 직교 투영이다: 구의 양 끝이 clip ±1, 깊이 0..1. bias와 셰이더 데이터(칸
-// 6·7)는 53.3절 식이다.
+// 물체 구를 덮는 정사각 직교 투영이다: 구의 양 끝이 테두리를 뺀 tile의 끝, 깊이 0..1. bias와 셰이더
+// 데이터(칸 6·7)는 53.3절 식이다.
 TEST(ObjectShadow_SetupAndShaderData) {
     ShadowSettings settings;
     const RenderLightDesc sun = Sun();
@@ -220,8 +221,9 @@ TEST(ObjectShadow_SetupAndShaderData) {
     CHECK(setup.kind == ShadowViewKind::Object && setup.lightRow == 3 && setup.index == 2);
     CHECK(setup.casterRow == 17 && setup.selfShadowOnly && setup.fadeAlpha == 0.5f);
     CHECK(setup.innerResolution == 128 && setup.tileResolution == 128 + 2 * render::ShadowBorder);
-    CHECK(Near(render::ShadowClipOf(setup, center + setup.axisX * 100.0).x, 1.0));
-    CHECK(Near(render::ShadowClipOf(setup, center - setup.axisY * 100.0).y, -1.0));
+    const double edge = 128.0 / (128.0 + 2.0 * render::ShadowBorder);
+    CHECK(Near(render::ShadowClipOf(setup, center + setup.axisX * 100.0).x, edge));
+    CHECK(Near(render::ShadowClipOf(setup, center - setup.axisY * 100.0).y, -edge));
     const double front = render::ShadowClipOf(setup, center - setup.axisZ * 100.0).z;
     const double back = render::ShadowClipOf(setup, center + setup.axisZ * 100.0).z;
     CHECK(Near(math::Abs(back - front), 1.0));
@@ -367,6 +369,8 @@ TEST(ObjectShadow_CaptureViewsHaveTheirOwnAtlas) {
     changes.skyLight.present = true;
     changes.skyLight.source = render::RenderSkyLightSource::CapturedScene;
     changes.skyLight.cubemapResolution = 32;
+    // capture는 이 거리부터 그린다. 기본값은 그림자 거리보다 멀어 cascade가 없다.
+    changes.skyLight.skyDistanceThreshold = 100.0;
     REQUIRE(captured.Start({0, 0, 0}, changes));
     constexpr uint32 Faces = render::ReflectionCaptureFaceCount;
     REQUIRE(captured.renderer.Views().Size() == 1 + Faces);

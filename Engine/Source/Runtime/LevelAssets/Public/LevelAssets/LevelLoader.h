@@ -5,6 +5,7 @@
 #include <Core/Function.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/TypeKey.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.h>
 #include <World/World.h>
@@ -86,7 +87,7 @@ struct LevelLoadOptions {
     // 주면 RequestLevel·PrepareLevelNow가 InvalidArgument다.
     Transform levelTransform{};
     // 스트리밍 셀 번호다(LevelAsset::streamingCells의 자리 — Docs/Design/WorldStreaming 4.3.1절).
-    // 주면 주 본문 대신 그 셀의 본문을 읽고, 조명·navigation 자료는 읽지 않는다. main·
+    // 주면 주 본문 대신 그 셀의 본문과 navigation 자료를 읽고, 조명 자료는 읽지 않는다. main·
     // levelInstanceGuid·항등이 아닌 levelTransform과 함께 주면 요청이 InvalidArgument이고, 셀 표
     // 밖의 번호면 결과가 InvalidArgument다.
     int32 streamingCell = NoStreamingCell;
@@ -309,7 +310,8 @@ public:
     // 요청이면 아무것도 하지 않는다. 오류(요청은 그대로 걸려 있다): 빈·다른 loader의 티켓
     // StaleHandle, World 종료 뒤 ShuttingDown, 편입할 수 없는 자리(World::CanAdoptLevelNow)·프레임
     // 실행 중(열린 EngineBlockingSection 밖)·AssetManager callback 안·레벨 준비 중에 부른 hook 안
-    // (ReadCookedLevelData 등) WrongContext.
+    // (ReadCookedLevelData 등) WrongContext. RequestLevel의 요청은 편입까지 하므로 동기 구간
+    // 안에서도 WrongContext다. 프레임 안에서 끝낼 레벨은 RequestPreparedLevel로 건다.
     //
     // 사용 예(플레이어가 이미 들어선 셀을 기다린다):
     //   EngineBlockingSection section(engine, "WorldStreaming.Block");
@@ -441,6 +443,9 @@ private:
     ErrorCode StartRowReads(Request& request, ObjectHandle package) noexcept;
     // 끝난 행 읽기의 결과를 받는다(읽기 오류는 Error 로그 뒤 그 오류).
     ErrorCode FinishRowReads(Request& request) noexcept;
+    // navigation 데이터를 버리고 편입함을 알린다. step은 실패한 단계("read", "decoded")다.
+    static void WarnNavigationDropped(const Request& request, const char* step,
+                                      ErrorCode error) noexcept;
     // 끝난 읽기의 결과를 받아 본문 해석을 시작한다(실패면 Fail).
     void FinishReads(Request& request) noexcept;
     // 걸린 읽기(본문·navigation·행)를 취소하고 완료 callback까지, 검증 작업은 끝까지 기다린다
@@ -484,3 +489,7 @@ private:
 };
 
 } // namespace rocks
+
+// WorldStreaming이 필수 의존으로 적으므로 모듈 사이에 같은 키를 export한다(World/Subsystem.h
+// SubsystemKeyOf). 키가 다르면 의존을 찾지 못해 World 초기화가 실패한다.
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::LevelLoader, ROCKS_LEVELASSETS_API)

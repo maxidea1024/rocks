@@ -61,6 +61,9 @@ inline constexpr StringView NuggetBucketAudio = "audio";
 inline constexpr StringView NuggetBucketPhysics = "physics";
 // 라이트맵 굽기의 머티리얼 표면 채널(Docs/Design/Ignis 14.9.9절 IG4a5d)이다.
 inline constexpr StringView NuggetBucketBakeSurface = "bake_surface";
+// Plume 시스템 쿠킹 컴파일 결과(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md
+// 8.22.12절 PU5h3b2, PUD180)다.
+inline constexpr StringView NuggetBucketPlume = "plume";
 inline constexpr StringView NuggetBucketScc = "scc";
 
 // bucket 이름 규칙(`[a-z][a-z0-9_]{0,63}`)인지다.

@@ -37,6 +37,11 @@ constexpr uint32 ReaderUnknownSourceFlag = 1u << 1;
 constexpr int32 ReaderNone = -1;
 constexpr int32 ReaderUntouched = 77;
 constexpr uint32 ReaderScriptCount = 4;
+// 이미터 수(A·B)·실행 순서 길이(활성 A 하나)·A slot·이미터 하나의 생성기·처리기 0개다.
+constexpr uint32 ReaderEmitterCount = 2;
+constexpr uint32 ReaderOrderCount = 1;
+constexpr int32 ReaderSlotA = 0;
+constexpr uint32 ReaderNoEvents = 0;
 constexpr uint8 ReaderFloatBytes[] = {0, 0, 0x40, 0x40};
 constexpr uint8 ReaderBadUtf8[] = {0xFF, 0xFE};
 
@@ -493,6 +498,20 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
              "reader test resize failed");
     }
 
+    // 이벤트 구역(형식 6 — 08.21.4절): A·B 모두 생성기·처리기 없음, 실행 순서는 A 하나다. 결함은
+    // 이벤트 읽기 시험(PlumeCompiledEventReaderTests)이 넣는다.
+    ReaderSection generators;
+    generators.U32(ReaderEmitterCount);
+    generators.U32(ReaderNoEvents);
+    generators.U32(ReaderNoEvents);
+    ReaderSection handlers;
+    handlers.U32(ReaderEmitterCount);
+    handlers.U32(ReaderNoEvents);
+    handlers.U32(ReaderNoEvents);
+    ReaderSection order;
+    order.U32(ReaderOrderCount);
+    order.I32(ReaderSlotA);
+
     const auto view = [](bool missing, const ReaderSection& section) noexcept {
         return missing ? Span<const uint8>() : section.bytes.View();
     };
@@ -504,6 +523,9 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
         {PlumeCompiledSection::ParameterLayouts, view(is(F::MissingParameterLayouts), parameters)},
         {PlumeCompiledSection::LiveConstants, constants.bytes.View()},
         {PlumeCompiledSection::Stats, view(is(F::MissingStats), stats)},
+        {PlumeCompiledSection::EventGenerators, generators.bytes.View()},
+        {PlumeCompiledSection::EventHandlers, handlers.bytes.View()},
+        {PlumeCompiledSection::EmitterOrder, order.bytes.View()},
     };
     Array<uint8> bytes(TestAllocator());
     Need(static_cast<bool>(WritePlumeCompiledSystem(sections, bytes)), "reader test write failed");

@@ -3,8 +3,8 @@
 ## 8.1 층
 
 ```text
-PlumeWorldManager (월드마다 하나, EnginePlume)
-  ├─ SystemBatch (PlumeSystem마다 하나 — 같은 시스템 인스턴스 묶음)
+PlumeWorldSubsystem (월드마다 하나, EnginePlume — 8.22.3절)
+  ├─ SystemBatch (공유 실행 데이터·Plume phase마다 하나 — 같은 시스템 인스턴스 묶음)
   │    └─ SystemInstance (EffectComponent 하나마다)
   │         └─ EmitterInstance (이미터 slot마다) ── ParticleSet
   ├─ PlumeScaleManager (스케일 프로필마다)
@@ -14,7 +14,7 @@ PlumeWorldManager (월드마다 하나, EnginePlume)
 PlumeGpuSimulator (장면마다 하나, PlumeRender)
 ```
 
-`SystemBatch`·`SystemInstance`·`EmitterInstance`는 `Plume` 모듈이고 World를 모른다. World·tick 연결은 `PlumeWorldManager`가 한다. 그래서 도구·시험은 World 없이 `PlumeSimulationHost`(가짜 시간·매개변수 공급)로 같은 시뮬레이션을 돌린다.
+`SystemBatch`·`SystemInstance`·`EmitterInstance`는 `Plume` 모듈이고 World를 모른다. World·tick 연결은 `PlumeWorldSubsystem`이 한다. 그래서 도구·시험은 World 없이 `PlumeSimulationHost`(가짜 시간·매개변수 공급)로 같은 시뮬레이션을 돌린다.
 
 ## 8.2 tick 순서
 
@@ -32,7 +32,7 @@ UE는 월드 관리자가 tick 그룹마다 tick 함수를 걸고, 컴포넌트 
 
 | UE | Rocks | 규칙 |
 |---|---|---|
-| `UsePrereqs`: 부착 부모·포트 선행 중 가장 늦은 그룹 | 실효 phase = max(컴포넌트 phase, 선행 실효 phase) | EngineRuntime 15장 ERD3 단계 넘는 의존(UE demotion과 같은 계산). Physics phase로 늦춰지면 PostPhysics로 민다(UE `TG_StartPhysics`·`TG_EndPhysics` 건너뜀과 같다) |
+| `UsePrereqs`: 부착 부모·포트 선행 중 가장 늦은 그룹 + 1 | 실효 phase = 선행(부착 부모 설정 phase, `Late` hook이면 `LateUpdate`와 늦은 쪽)의 **다음** Plume phase, 부모 없으면 `PrePhysics`. 자기 phase와 max 안 함(8.22.6절 PUD162 정정) | World subsystem tick 함수(ERD195)를 Plume phase 넷에 건다. Rocks `Physics` phase에는 Plume 항목이 없어 부모 `PrePhysics`·`Physics`면 `PostPhysics`(UE는 `TG_StartPhysics`·`TG_EndPhysics` — 대응 차이) |
 | `UseComponentTickGroup` | 컴포넌트 phase 그대로 | — |
 | `ForceTickFirst`(`TG_PrePhysics` 처음) | `PrePhysics`, priority 최소 | — |
 | `ForceTickLast`(`TG_LastDemotable`) | `PreRender`, priority 최대 | Rocks에 `TG_LastDemotable`이 없으므로 렌더 추출 직전 단계로 둔다. 같은 프레임 렌더에 반영된다 |
@@ -138,3 +138,8 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.17 인스턴스 상태 기계(PU5c)](08-Simulation/08.17-Pu5cInstanceStateMachine.ko.md)
 - [8.18 생성 세부 — 보간 생성·영속 ID(PU5d)](08-Simulation/08.18-Pu5dSpawnDetails.ko.md)
 - [8.19 공간·경계 — 소유자 값·LWC tile·경계(PU5e)](08-Simulation/08.19-Pu5eSpaceAndBounds.ko.md)
+- [8.20 시간·결정성 — 묶음 시간·solo·전진·warmup·나이 갱신(PU5f)](08-Simulation/08.20-Pu5fTimeAndDeterminism.ko.md)
+- [8.21 이벤트 — 생성기·처리기·실행 순서(PU5g)](08-Simulation/08.21-Pu5gEvents.ko.md)
+- [8.22 World 연결·`EffectComponent`(PU5h)](08-Simulation/08.22-Pu5hWorldAndComponent.ko.md)
+- [8.23 실효 phase 다시 계산·solo·시간·경계 API(PU5h3c)](08-Simulation/08.23-Pu5h3cPhaseSoloTime.ko.md)
+- [8.24 효과 생성 함수·효과 Actor·카탈로그(PU5h4)](08-Simulation/08.24-Pu5h4SpawnFunctions.ko.md)

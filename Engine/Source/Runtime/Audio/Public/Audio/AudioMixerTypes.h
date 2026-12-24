@@ -206,13 +206,15 @@ struct AudioSignalFollowerSettings {
 
 class AudioSignalPatchRing;
 
-// 신호 버스 patch 칸 수다(3.57.44절 f7d — 그래프 Read·Write 노드마다 하나).
+// 신호 버스 patch 칸 수다(3.57.44절 f7d — 그래프 Read·Write 노드마다 하나, 게임 쪽 듣기마다 하나).
 inline constexpr uint32 MaxSignalPatches = 128;
 
 // patch 방향이다: Read는 믹서가 버스 블록을 링에 쓰고, Write는 링에서 꺼내 버스에 더한다.
 enum class AudioSignalPatchDirection : uint8 {
     Read,
-    Write
+    Write,
+    // 버스 대신 최종 출력(limiter와 자르기 뒤)을 링에 쓴다(3.61.5절).
+    Output
 };
 
 // 신호 버스 patch 칸이다. generation 0은 무효다.
@@ -227,6 +229,7 @@ struct AudioSignalPatchHandle {
 
 // patch 설정이다(링은 호출자 소유 — ReleaseSignalPatch가 알려 준 mix frame까지 살아야 한다).
 struct AudioSignalPatchDesc {
+    // Output이면 쓰지 않는다.
     AudioSignalBusHandle bus;
     AudioSignalPatchDirection direction = AudioSignalPatchDirection::Read;
     AudioSignalPatchRing* ring = nullptr;
@@ -252,7 +255,8 @@ struct AudioVoiceRoute {
 };
 
 // 버스 하나의 meter다(3.49.3절 — 마지막 ResetBusMeters 이후 처리한 블록의 출력 y에 대해 peak =
-// max |y|, rms = √(모든 채널·frame 표본의 평균 제곱)). 건너뛴 칸은 누적을 그대로 둔다.
+// max |y|, rms = √(모든 채널·frame 표본의 평균 제곱)). 건너뛴 칸은 누적을 그대로 둔다. 신호 버스는
+// 그 블록에 모인 소리를 잰다.
 struct AudioBusMeter {
     float peak = 0.0f;
     float rms = 0.0f;

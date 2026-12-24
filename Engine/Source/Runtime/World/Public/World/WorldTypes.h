@@ -8,6 +8,7 @@
 #include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <World/LevelKeepAlive.h>
+#include <World/Navigation/LevelNavigationData.h>
 #include <World/TickScheduler.h>
 
 namespace rocks {
@@ -200,6 +201,9 @@ enum class TickHook : uint8 {
 
 // Component 하나의 보조 Tick 항목 수다(번호 0–3 — 15.6절).
 inline constexpr uint8 ComponentTickFunctionCount = 4;
+
+// WorldSubsystem 하나의 Tick 함수 수다(번호 0–3 — 16.8절 ERD195, Component 보조 항목과 같다).
+inline constexpr uint8 SubsystemTickFunctionCount = 4;
 
 // 보조 Tick 항목 번호의 의존 지점 hook이다. 범위 밖 번호는 계약 위반이다.
 //
@@ -426,6 +430,9 @@ namespace detail {
 // Tick 대상 종류와 hook 번호다. World 구현 전용이다(hook 번호는 TickHook 값과 같다).
 inline constexpr uint8 TickKindActor = 0;
 inline constexpr uint8 TickKindComponent = 1;
+// WorldSubsystem Tick 함수다(16.8절 ERD195 — TickTarget::slot이 Subsystem 초기화 순서 번호,
+// object는 빈 handle).
+inline constexpr uint8 TickKindSubsystem = 2;
 inline constexpr uint8 TickHookUpdate = 0;
 inline constexpr uint8 TickHookFixed = 1;
 inline constexpr uint8 TickHookLate = 2;
@@ -443,6 +450,10 @@ enum class LevelChange : uint8 {
     Removing,
     // 레벨 조명 자료를 다시 구웠다(World::SetLevelLightingData). Level은 그대로 있다.
     LightingDataChanged,
+    // 편입이 끝났다. 배치된 prefab을 펼치고 참조를 되살리고 레벨 스크립트를 깨운 뒤, 새 Actor의
+    // BeginPlay 앞이다. 레벨의 Actor를 모두 보아야 하는 쪽은 Adopted가 아니라 이것을 쓴다
+    // (World::NotifyLevelAdoptionFinished — Docs/Design/WorldStreaming 4.10절).
+    AdoptionFinished,
 };
 
 // 스트리밍 셀이 아니라는 셀 번호다(LevelAdoptOptions::streamingCell, World::GetLevelStreamingCell).
@@ -467,10 +478,10 @@ struct LevelAdoptOptions {
     // Level만 주 편입할 수 있다). 주 Level은 WorldSettings를 정확히 하나 가져야 한다(아니면
     // InvalidArgument).
     bool main = false;
-    // 레벨 navigation 데이터 byte다(Docs/Design/Navigation 5.4절 NV5 — 비면 데이터 없음). World는
-    // 형식을 모르고 NavigationSystem::OnLevelAdopting에 넘기기만 한다. AdoptLevel 호출 동안만 살아
-    // 있으면 된다(호출자 소유).
-    Span<const uint8> navigationData{};
+    // 레벨 navigation 데이터다(Docs/Design/Navigation 5.4·8.6.1절 — 비면 데이터 없음). World는
+    // 형식을 모르고 NavigationSystem::OnLevelAdopting에 넘기기만 한다. 편입이 실패하면 그대로 둔다
+    // (호출자 소유).
+    LevelNavigationData navigationData{};
     // 레벨 스크립트의 FinishSpawning을 미룬다(Docs/Design/LevelScript 11.5절). 참이면 AdoptLevel이
     // 레벨 스크립트를 Constructed로 두고 호출자가 배치 펼치기·참조 되살리기 뒤
     // World::FinishLevelScript를 부른다(레벨 본문 편입 AdoptPreparedLevel이 그렇게 한다). 거짓이면
@@ -492,6 +503,9 @@ struct LevelAdoptOptions {
     // Level 레코드가 기억하고 World::GetLevelStreamingCell로 돌려준다. 셀은 levelAsset이 있어야
     // 하고 main·levelInstanceGuid·항등이 아닌 levelTransform과 함께 쓸 수 없다(InvalidArgument).
     int32 streamingCell = NoStreamingCell;
+    // 셀의 형상과 navigation modifier가 저장한 navmesh에 들어 있는지다(StreamingCellRecord의 같은
+    // 이름 값 — Docs/Design/Navigation 8.7절). 셀이 아니면 보지 않는다.
+    bool baseNavigation = true;
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

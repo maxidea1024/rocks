@@ -4,7 +4,8 @@
 // 기록:
 // 0: fuzz 방향 알베도(거칠기 · NoV = 0.3 · 0.5, 0.6 · 0.8, 1 · 0.3, 0.2 · 0.15)
 // 1: 흰 얇은 부피의 환경광 반사율(MFP 0.05, 0.3, 1, 5 m)
-// 2: fuzz lobe(거칠기 0.5 · NoH 0.8 · NoV 0.6 · NoL 0.7), fuzz 양 0.5가 남기는 비율(거칠기 1 · NoV 1), 0, 0
+// 2: fuzz lobe(거칠기 0.5 · NoH 0.8 · NoV 0.6 · NoL 0.7), fuzz 양 0.5가 남기는 비율과 반사하는 비율의
+//    합(거칠기 1 · NoV 1), 0, 0
 // 3–5: 화소 셋의 shading model, closure 조명 표지, 거칠기, metallic
 // 6–8: 화소 셋의 확산 색, AO
 // 9–11: 화소 셋의 F0, 산란 profile 값
@@ -111,8 +112,9 @@ void LayeredClosureProbe(uint3 thread : SV_DispatchThreadID) {
         terms = float4(LayeredVolumeEnvironmentAlbedo(white, float3(0.05, 0.3, 1.0) * one),
                        LayeredVolumeEnvironmentAlbedo(white, float3(5.0, 5.0, 5.0) * one).x);
     } else {
-        terms = float4(LayeredFuzzLobe(0.5 * one, 0.8, 0.6, 0.7), LayeredFuzzTransmission(1.0 * one, 0.5, 1.0),
-                       0.0, 0.0);
+        const float kept = LayeredFuzzTransmission(1.0 * one, 0.5, 1.0);
+        const float reflected = 0.5 * LayeredFuzzAlbedo(1.0 * one, 1.0);
+        terms = float4(LayeredFuzzLobe(0.5 * one, 0.8, 0.6, 0.7), kept + reflected, 0.0, 0.0);
     }
 
     ProbeRecords[testCase] = asuint(terms);

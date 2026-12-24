@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Move.h>
 #include <LevelAssets/LevelBody.h>
 #include <World/World.h>
 
@@ -87,7 +88,8 @@ ROCKS_LEVELASSETS_API Result<PreparedLevel> PrepareLevelBody(Allocator& allocato
 // 준비한 본문을 편입한다(AdoptLevelBody의 뒤 절반): World::AdoptLevel → 배치 기록 펼치기 → 펼친
 // 노드 참조 되살리기 → navigation 편입 끝 알림. 성공하면 Level·keepAlive는 World의 Level 레코드가
 // 쥐고 prepared는 비워진다. 오류: prepared가 비었거나 다른 World의 것이면
-// InvalidArgument(prepared는 그대로), AdoptLevel의 오류(같은 Entity ID AlreadyExists, 주 편입 규칙
+// InvalidArgument, 엔진 동기 구간(EngineBlockingSection) 안이면 WrongContext(둘 다 prepared는
+// 그대로), AdoptLevel의 오류(같은 Entity ID AlreadyExists, 주 편입 규칙
 // — WorldSettings 2.4절 등. 그때 root는 World::AdoptLevel이 가져가 그 안에서 놓고 prepared에는
 // keepAlive만 남아 prepared와 함께 놓인다 — 주 예약은 AdoptLevel이 푼다. 만든 객체는 GC가
 // 회수한다).
@@ -131,8 +133,7 @@ ROCKS_LEVELASSETS_API Result<LevelAdoption> AdoptLevelBody(Allocator& allocator,
 //   if (directorFailed) { return; }   // prepared 소멸이 예약을 풀고 객체는 GC가 회수한다
 class ROCKS_LEVELASSETS_API PreparedLevel {
 public:
-    explicit PreparedLevel(Allocator& allocator) noexcept : navigation_(allocator) {
-    }
+    PreparedLevel() noexcept = default;
 
     PreparedLevel(PreparedLevel&&) noexcept = default;
     PreparedLevel& operator=(PreparedLevel&& other) noexcept;
@@ -165,6 +166,15 @@ public:
         return options_.streamingCell;
     }
 
+    // 편입할 때 navigation system에 넘길 데이터를 옮겨 받는다(LevelAdoptOptions::navigationData를
+    // 바꾼다). 편입하거나 놓을 때까지 이 객체가 byte를 쥔다. 빈 배열이면 데이터가 없는 레벨이다.
+    // 예:
+    //   prepared.Value().SetNavigationData(Move(bytes));
+    //   auto adopted = AdoptPreparedLevel(world, Move(prepared.Value()));
+    void SetNavigationData(Array<uint8>&& bytes) noexcept {
+        options_.navigationData = LevelNavigationData::Own(Move(bytes));
+    }
+
     // prepare의 WorldSettings 수리 결과다(수리하지 않았으면 모두 거짓·0).
     const LevelWorldSettingsRepair& WorldSettingsRepair() const noexcept {
         return repair_;
@@ -189,9 +199,6 @@ private:
     LevelAdoptOptions options_;
     LevelBodyAdoptChecks checks_;
     LevelWorldSettingsRepair repair_;
-    // options_.navigationData가 가리키는 사본이다(동기 준비 — LevelLoader::PrepareLevelNow가
-    // 채운다. 비면 options_.navigationData는 호출자 byte이고 편입까지 살아 있어야 한다).
-    Array<uint8> navigation_;
 };
 
 } // namespace rocks

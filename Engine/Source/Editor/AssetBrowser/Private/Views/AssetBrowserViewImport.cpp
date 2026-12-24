@@ -5,7 +5,6 @@
 #include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserDialogPrompter.h"
-#include "AssetBrowserImportDialog.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/AtomicFileWrite.h>
@@ -13,10 +12,11 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Import/ImportFileDialog.h>
+#include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/OsFileDragOperation.h>
-#include <UiCore/UiHostServices.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/SearchBox.h>
 
@@ -26,6 +26,21 @@
 namespace rocks::editor {
 
 namespace {
+
+constexpr TextLiteral ImportTitleText =
+    Loc("AssetBrowser.ImportDialog.Title", "Import to ''{Folder}''");
+constexpr TextLiteral ReimportTitleText =
+    Loc("AssetBrowser.ReimportDialog.Title", "Reimport ''{Name}''");
+
+// 논리 경로의 마지막 구성 요소다.
+StringView AssetNameOf(StringView path) noexcept {
+    usize at = path.ByteCount();
+    while (at > 0 && path.Data()[at - 1] != '/') {
+        --at;
+    }
+
+    return path.SliceBytes(at, path.ByteCount() - at);
+}
 
 // 동작을 시작하지 못한 이유를 경고한다(조용히 버리지 않는다).
 void WarnImportStart(const Result<void>& started, StringView action) noexcept {
@@ -261,35 +276,34 @@ void AssetBrowserView::ShowDialogFailure(AssetBrowserFileDialogPurpose purpose,
 
 void AssetBrowserView::RequestFileDialog(AssetBrowserFileDialogPurpose purpose,
                                          StringView target) noexcept {
-    // 대화상자는 창 호스트가 이번 프레임을 낸 뒤 연다(시스템 모달 task — STD59).
-    const ui::UiHostServices* host = FindUiHostServices();
-    ui::SystemModalService* service = host != nullptr ? host->SystemModal().Get() : nullptr;
-    if (service == nullptr) {
-        Log::Warning(LogAssetBrowser,
-                     "The Asset Browser has no system modal service; the file dialog cannot open");
-        ShowDialogFailure(purpose, ErrorCode::Unsupported);
+    if (importDialog_->IsPending()) {
+        WarnImportStart(Result<void>::Failure(ErrorCode::Busy), "open the file dialog");
         return;
     }
 
-    if (auto prepared = importDialog_->Prepare(purpose, target); !prepared) {
-        WarnImportStart(prepared, "open the file dialog");
-        return;
+    Result<void> opened = dialogTarget_.TryAssign(target);
+    if (opened) {
+        const bool import = purpose == AssetBrowserFileDialogPurpose::Import;
+        dialogPurpose_ = purpose;
+        ImportFileDialogRequest request;
+        request.title =
+            import
+                ? Text::Format(ImportTitleText, {{"Folder", Text::FromValue(target)}})
+                : Text::Format(ReimportTitleText, {{"Name", Text::FromValue(AssetNameOf(target))}});
+        request.multiple = import;
+        opened = ImportFileDialog::Open(importDialog_, *this, Move(request));
     }
 
-    // 고른 파일은 범위를 닫은 뒤 넘긴다(임포트 진행 창·Cancel — 23.9절 1, STD59 (6)).
-    auto posted = service->Post(
-        ui::SystemModalTask::CreateWeak(importDialog_, &AssetBrowserImportDialog::Run),
-        ui::SystemModalDone::CreateWeak(importDialog_, &AssetBrowserImportDialog::Deliver));
-    if (!posted) {
-        importDialog_->Cancel();
-        WarnImportStart(posted, "open the file dialog");
-        ShowDialogFailure(purpose, posted.Error());
+    if (!opened) {
+        WarnImportStart(opened, "open the file dialog");
+        ShowDialogFailure(purpose, opened.Error());
     }
 }
 
-void AssetBrowserView::OnFilesPicked(AssetBrowserFileDialogPurpose purpose, StringView target,
-                                     const Result<bool>& chosen,
+void AssetBrowserView::OnFilesPicked(const Result<bool>& chosen,
                                      Span<const String> files) noexcept {
+    const AssetBrowserFileDialogPurpose purpose = dialogPurpose_;
+    const StringView target = dialogTarget_.View();
     if (!chosen) {
         Log::Warning(LogAssetBrowser, "The file dialog failed ({Error})",
                      ErrorCodeName(chosen.Error()));

@@ -15,7 +15,12 @@
 
 #include "LevelComponentCook.h"
 #include "LevelCookParts.h"
+#include "LevelEmbedCook.h"
+#include "LevelEmbeddedLevels.h"
+#include "LevelInstanceBounds.h"
+#include "LevelNavigationCook.h"
 #include "LevelEntityOrder.h"
+#include "LevelPlacementCook.h"
 #include "LevelRecode.h"
 #include "LevelStreamingCook.h"
 
@@ -37,7 +42,7 @@ constexpr ContextId LevelCookRegistryContext{0x4c45564c434f4f4bull, 1};
 struct LevelCookValues {
     explicit LevelCookValues(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), soft(allocator), entities(allocator),
-          references(allocator), componentData(allocator), cells(allocator) {
+          references(allocator), componentData(allocator), cells(allocator), layerTypes(allocator) {
     }
 
     BulkDataRef body{};
@@ -60,6 +65,8 @@ struct LevelCookValues {
     Array<LevelComponentData> componentData;
     // 스트리밍 셀 표다(Docs/Design/WorldStreaming 3.6절).
     Array<StreamingCellRecord> cells;
+    // 맵 층마다의 종류다.
+    Array<WorldLayerType> layerTypes;
 };
 
 template <class T>
@@ -122,6 +129,7 @@ Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessCon
     SwapValue(level.navigationRawBytes, values.navigationRawBytes);
     SwapValue(level.componentData, values.componentData);
     SwapValue(level.streamingCells, values.cells);
+    SwapValue(level.streamingLayerTypes, values.layerTypes);
     return Result<void>::Success();
 }
 
@@ -158,145 +166,6 @@ Result<void> ExchangeLevelReferences(ObjectRegistry& registry, const ObjectAcces
 
     SwapValue(values.references, scratch);
     return Result<void>::Success();
-}
-
-// 옮길 navigation byte(풀린 것)를 열어 런타임에 버려질 agent를 알린다(Navigation 5.6절 NV5b2):
-// 열 수 없음(그 오류), 프로젝트에 없는 agent(NotFound), 지문 다름(Unsupported). 실행 진단의 오류
-// 코드가 각 갈래다. 오류: 진단 넣기의 OutOfMemory.
-Result<void> WarnUnusableNavigation(Allocator& allocator, CookContext& context,
-                                    Span<const uint8> bytes,
-                                    Span<const NavAgentFingerprint> expected) noexcept {
-    const AssetId level = context.entry != nullptr ? context.entry->id : AssetId{};
-    Array<NavUnusableLevelAgent> dropped(allocator);
-    if (Result<void> checked = FindUnusableLevelAgents(bytes, expected, dropped); !checked) {
-        if (checked.Error() == ErrorCode::OutOfMemory) {
-            return checked;
-        }
-
-        Log::Warning(LogLevelCook,
-                     "Level {Level} navigation data is unusable ({Error}); it is dropped at "
-                     "runtime (rebuild and save the level's navigation data)",
-                     level.value, ErrorCodeName(checked.Error()));
-        return PushLevelCookWarning(context, AssetDiagnosticCode::None, AssetId{}, checked.Error());
-    }
-
-    for (const NavUnusableLevelAgent& agent : dropped) {
-        if (agent.reason == ErrorCode::NotFound) {
-            Log::Warning(LogLevelCook,
-                         "Level {Level} navigation data has agent '{Agent}' that is not a "
-                         "supported agent of the project; it is dropped at runtime",
-                         level.value, agent.name.View());
-        } else {
-            Log::Warning(LogLevelCook,
-                         "Level {Level} navigation data (agent '{Agent}') was built with different "
-                         "navigation settings; it is dropped at runtime (rebuild and save the "
-                         "level's navigation data)",
-                         level.value, agent.name.View());
-        }
-
-        if (auto pushed =
-                PushLevelCookWarning(context, AssetDiagnosticCode::None, AssetId{}, agent.reason);
-            !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-// 배치 쿠킹 dispatch의 사용자 값이다.
-struct LevelPlacementCookRun {
-    CookContext* context = nullptr;
-    Span<const LevelPlacementCookerRow> cookers;
-    // 스트리밍 레벨이면 저장 뒤 바뀐 배치를 센다(Docs/Design/WorldStreaming 3.1절).
-    bool countStale = false;
-    uint32 stale = 0;
-    // 그 가운데 본문 순서로 첫 배치다.
-    LevelStalePlacement firstStale;
-};
-
-// 저장 때 적은 배치 bounds와 참조가 낡았을 수 있음을 한 줄로 알린다. 오류: 할당 실패.
-Result<void> WarnStalePlacements(const LevelPlacementCookRun& run) noexcept {
-    if (run.stale == 0) {
-        return Result<void>::Success();
-    }
-
-    Log::Warning(LogLevelCook,
-                 "Level {Level} has {Count} placements whose asset changed after the level was "
-                 "saved (first: instance {Instance} of asset {Asset}); their streaming cells may "
-                 "be wrong until the level is saved again",
-                 run.context->entry->id.value, run.stale, run.firstStale.instance,
-                 run.firstStale.asset.value);
-    return PushLevelCookWarning(*run.context, AssetDiagnosticCode::StreamingPlacementStale,
-                                run.firstStale.asset, ErrorCode::None);
-}
-
-// 원소마다 그 타입의 쿠커를 부른다(LevelRecodePlacements::cook). 쿠커가 없는 타입은 그대로 두고
-// 타입마다 Warning 한 줄이다(16.37.3절 B1).
-Result<void> CookLevelPlacements(Array<InstancedStruct<>>& placements, void* user) noexcept {
-    LevelPlacementCookRun& run = *static_cast<LevelPlacementCookRun*>(user);
-    CookContext& context = *run.context;
-    Array<TypeId> unhandled(*context.allocator);
-    for (InstancedStruct<>& element : placements) {
-        if (element.IsEmpty()) {
-            continue;
-        }
-
-        const TypeId type = element.Type().Id();
-        const LevelPlacementCooker* cooker = nullptr;
-        for (const LevelPlacementCookerRow& row : run.cookers) {
-            if (row.type == type) {
-                cooker = row.cooker;
-                break;
-            }
-        }
-
-        if (cooker == nullptr) {
-            bool seen = false;
-            for (const TypeId& known : unhandled) {
-                seen = seen || known == type;
-            }
-
-            if (!seen) {
-                if (auto pushed = unhandled.TryPushBack(type); !pushed) {
-                    return pushed;
-                }
-            }
-
-            continue;
-        }
-
-        // 재인코드는 임시 Registry 접근 scope 안에서 이 dispatch를 부른다. 쿠커는 편집기 Registry
-        // (context.registry)를 쓰므로 그 문맥 scope를 연다.
-        ObjectAccessScope scope(context.access);
-        if (run.countStale) {
-            auto stale = cooker->FindStalePlacement(context, element);
-            if (!stale) {
-                return Result<void>::Failure(stale.Error());
-            }
-
-            if (!stale.Value().asset.IsNull()) {
-                if (run.stale == 0) {
-                    run.firstStale = stale.Value();
-                }
-
-                ++run.stale;
-            }
-        }
-
-        if (auto cooked = cooker->CookPlacement(context, element); !cooked) {
-            return cooked;
-        }
-    }
-
-    for (const TypeId& type : unhandled) {
-        Log::Warning(LogLevelCook,
-                     "Level {Level} placements of type {Type} have no placement cooker; they are "
-                     "copied as saved and a cooked game may not spawn them",
-                     context.entry->id.value, type);
-    }
-
-    return WarnStalePlacements(run);
 }
 
 } // namespace
@@ -347,7 +216,13 @@ CookDependencyRule LevelCookProcessor::ClassifyCookDependency(
     }
 
     for (const PackageTag& tag : entry.tags) {
-        if (tag.key.View() != LevelLightingDataTagKey) {
+        // 굽는 레벨은 스트리밍 레벨이 아닌 바깥 레벨에서도 따라간다: 그 레벨이 다시 스트리밍 레벨에
+        // 구워질 수 있고, 그때 안쪽 레벨의 에셋이 대상에 있어야
+        // 한다(Docs/Design/WorldStreaming 3.8절 7). 따로 읽는 레벨은 실행 때 자기 쿠킹 패키지가
+        // 있어야 한다(3.10절).
+        if (tag.key.View() != LevelLightingDataTagKey &&
+            tag.key.View() != LevelEmbeddedLevelTagKey &&
+            tag.key.View() != LevelStandaloneLevelTagKey) {
             continue;
         }
 
@@ -382,12 +257,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     BulkDataRef editorBody{};
     WorldBodyCodec editorCodec = WorldBodyCodec::None;
     uint64 editorRawBytes = 0;
-    BulkDataRef editorNavigation{};
-    WorldBodyCodec editorNavigationCodec = WorldBodyCodec::None;
-    uint64 editorNavigationRawBytes = 0;
+    level_detail::LevelCookBody editorNavigation;
     usize editorReferences = 0;
     Array<LevelComponentData> editorComponents(allocator);
     level_detail::LevelStreamingCookState streaming(allocator, context);
+    Array<LevelInstanceRow> editorEmbedded(allocator);
+    Array<LevelInstanceRow> editorStandalone(allocator);
     {
         auto borrowed = registry.Resolve<LevelAsset>(access, asset);
         if (!borrowed) {
@@ -407,9 +282,9 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         editorBody = level.body;
         editorCodec = level.bodyCodec;
         editorRawBytes = level.bodyRawBytes;
-        editorNavigation = level.navigationData;
-        editorNavigationCodec = level.navigationCodec;
-        editorNavigationRawBytes = level.navigationRawBytes;
+        editorNavigation.data = level.navigationData;
+        editorNavigation.codec = level.navigationCodec;
+        editorNavigation.rawBytes = level.navigationRawBytes;
         editorReferences = level.assetReferences.Size();
         // 에디터 componentData 행(native 편집 데이터)은 쿠커가 쿠킹 byte로
         // 바꾼다(07-ComponentData.ko.md 7.4절 — 표 사본을 두고 아래에서 읽는다).
@@ -427,6 +302,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
                 !copied) {
                 return LevelCookFail(context, AssetDiagnosticCode::None, copied.Error());
             }
+        }
+
+        if (auto copied = editorEmbedded.TryAppend(level.embeddedLevels.View()); !copied) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, copied.Error());
+        }
+
+        if (auto copied = editorStandalone.TryAppend(level.standaloneLevels.View()); !copied) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, copied.Error());
         }
 #endif
 
@@ -468,6 +351,33 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         return read;
     }
 
+    // 따로 읽는 레벨 인스턴스의 행 상자를 안쪽 레벨의 크기로 바꾼다(Docs/Design/WorldStreaming
+    // 3.10절).
+    level_detail::LevelInstanceBounds instanceBounds(allocator, context);
+    if (streaming.enabled) {
+        if (auto widened = instanceBounds.Widen(context.entry->id, editorStandalone.View(),
+                                                streaming.descriptors.View());
+            !widened) {
+            return widened;
+        }
+    }
+
+    // 스트리밍 레벨이면 레벨 인스턴스의 안쪽 레벨을 셀에 굽는다(Docs/Design/WorldStreaming 3.8절).
+    level_detail::LevelEmbedCookState embedding(allocator, context, streaming, components,
+                                                editorEntities);
+    embedding.cookComponents = cookComponents;
+    embedding.placementCookers = placementCookers_.View();
+    embedding.embedded = Move(editorEmbedded);
+    embedding.standalone = Move(editorStandalone);
+    embedding.bounds = &instanceBounds;
+    // 셀 나누기가 navigation tile도 나누므로 본문보다 먼저 읽는다(Docs/Design/Navigation 8.4절).
+    level_detail::LevelNavigationCook navigation(context);
+    if (auto read = navigation.Read(editorNavigation, navigationChecked_ ? &navigation_ : nullptr);
+        !read) {
+        return read;
+    }
+
+    streaming.navigation.SetSource(navigation.Bytes());
     auto editorStored = context.bulkSource->ReadBulk(editorBody);
     if (!editorStored) {
         return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorStored.Error());
@@ -490,12 +400,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     Array<level_detail::LevelRecodePart> parts(allocator);
     {
         Array<SoftObjectRef<>> placementSoft(allocator);
-        LevelPlacementCookRun run;
+        level_detail::LevelPlacementCookRun run;
         run.context = &context;
         run.cookers = placementCookers_.View();
         run.countStale = streaming.enabled;
         level_detail::LevelRecodePlacements placements;
-        placements.cook = &CookLevelPlacements;
+        placements.cook = &level_detail::CookLevelPlacements;
         placements.user = &run;
         placements.hooks = context.hooks;
         placements.softValues = &placementSoft;
@@ -506,7 +416,9 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         componentData.user = &components;
         level_detail::LevelRecodeCells cells;
         cells.split = &level_detail::SplitLevelForStreaming;
-        cells.user = &streaming;
+        cells.user = static_cast<level_detail::LevelStreamingSplitState*>(&streaming);
+        cells.embed = &level_detail::EmbedLevelInstances;
+        cells.embedUser = &embedding;
         cells.parts = &parts;
         level_detail::LevelRecodeReport report;
         auto recoded = level_detail::RecodeLevelBodyCooked(
@@ -540,6 +452,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
     // 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다(2.4절 — 저장과 같은 규칙).
     level_detail::LevelCookReferenceReader reader(context);
+    for (const UniquePtr<level_detail::LevelEmbedSource>& source : embedding.sources) {
+        if (auto added = reader.AddLevel(*source->context.entry); !added) {
+            return added;
+        }
+    }
+
     {
         level_detail::LevelCookReferences references(allocator);
         if (auto read = reader.Read(cooked.softUses.View(), references); !read) {
@@ -591,81 +509,18 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         return made;
     }
 
-    // navigation 데이터는 다시 짓지 않고 byte를 옮긴다(Navigation 5.6절 — 배치·codec은 본문 규칙).
-    // 읽거나 옮기지 못하면 Warning을 내고 데이터 없이 쿠킹한다(navmesh 때문에 레벨을 막지 않는다).
-    Array<uint8> navigationScratch(allocator);
-    Array<uint8> navigationPacked(allocator);
-    if (!editorNavigation.IsEmpty()) {
-        ErrorCode navigationError = ErrorCode::None;
-        auto navigationStored = context.bulkSource->ReadBulk(editorNavigation);
-        Result<Span<const uint8>> navigationBytes =
-            navigationStored ? DecodeWorldBodyBytes(editorNavigationCodec, editorNavigationRawBytes,
-                                                    MaxLevelBodyBytes, navigationStored.Value(),
-                                                    navigationScratch)
-                             : Result<Span<const uint8>>::Failure(navigationStored.Error());
-        if (!navigationBytes) {
-            navigationError = navigationBytes.Error();
-        } else {
-            // 런타임에 버려질 데이터를 알린다(byte는 그대로 옮긴다 — 쿠킹은 다시 짓지 않는다).
-            if (navigationChecked_) {
-                if (auto warned = WarnUnusableNavigation(
-                        allocator, context, navigationBytes.Value(), navigation_.View());
-                    !warned) {
-                    return LevelCookFail(context, AssetDiagnosticCode::None, warned.Error());
-                }
-            } else {
-                Log::Debug(LogLevelCook,
-                           "Level {Level} navigation data is not checked against the project "
-                           "navigation settings (ConfigureLevelCookNavigation was not called)",
-                           context.entry->id.value);
-            }
+    values.layerTypes = Move(streaming.layerTypes);
 
-            // 풀지 않은 에디터 byte는 원본 저장소의 span이다(다음 읽기까지만 유효 —
-            // PackageBulkSource 계약). bulk.Add가 쓰기 끝까지 빌리므로 사본으로 둔다.
-            Span<const uint8> navigationOut = navigationBytes.Value();
-            if (!packBulk && navigationOut.Data() != navigationScratch.Data()) {
-                navigationScratch.Clear();
-                if (!navigationScratch.TryAppend(navigationOut)) {
-                    return LevelCookFail(context, AssetDiagnosticCode::None,
-                                         ErrorCode::OutOfMemory);
-                }
-
-                navigationOut = navigationScratch.View();
-            }
-
-            WorldBodyCodec navigationCodec = WorldBodyCodec::None;
-            uint64 navigationRaw = 0;
-            if (packBulk) {
-                if (auto compressed =
-                        CompressWorldBodyBytes(navigationOut, MaxLevelBodyBytes, navigationPacked);
-                    !compressed) {
-                    navigationError = compressed.Error();
-                } else {
-                    navigationRaw = navigationOut.Size();
-                    navigationOut = navigationPacked.View();
-                    navigationCodec = WorldBodyCodec::Zstd;
-                }
-            }
-
-            if (navigationError == ErrorCode::None) {
-                auto added = bulk.Add(navigationOut, PackageBulkPlacement::Sidecar);
-                if (added) {
-                    values.navigation = added.Value();
-                    values.navigationCodec = navigationCodec;
-                    values.navigationRawBytes = navigationRaw;
-                } else {
-                    navigationError = added.Error();
-                }
-            }
-        }
-
-        if (navigationError != ErrorCode::None) {
-            Log::Warning(LogLevelCook,
-                         "Level {Level} navigation data could not be cooked ({Error}); the level "
-                         "is cooked without navigation data",
-                         context.entry->id.value, ErrorCodeName(navigationError));
-        }
+    // navigation 데이터는 다시 짓지 않고 저장한 tile을 옮긴다(Navigation 5.6·8.4절).
+    level_detail::LevelCookBody placedNavigation;
+    if (auto placed = navigation.Place(streaming, packBulk, bulk, placedNavigation, values.cells);
+        !placed) {
+        return placed;
     }
+
+    values.navigation = placedNavigation.data;
+    values.navigationCodec = placedNavigation.codec;
+    values.navigationRawBytes = placedNavigation.rawBytes;
 
     // 쿠킹 componentData 행은 본문과 같은 배치·codec 규칙이다(07-ComponentData.ko.md 7.4절 순서 5).
     if (auto placed =
@@ -757,30 +612,15 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     return level_detail::StoreLevelComponentNuggets(components);
 }
 
-Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
-                                                 const AssetIndexEntry& entry,
-                                                 const AssetIndex& index) const noexcept {
-    if (types_ == nullptr) {
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    Array<TypeId> bodyTypes(*allocator_);
-    auto invalid = AppendWorldBodyTagTypes(entry, LevelBodyTypeTagKey, bodyTypes);
-    if (!invalid) {
-        return Result<bool>::Failure(invalid.Error());
-    }
-
-    if (auto written = rows_.Write(writer, bodyTypes); !written) {
-        return Result<bool>::Failure(written.Error());
-    }
-
-    writer.WriteU32(invalid.Value());
+Result<void> LevelCookProcessor::WriteLevelInputs(NuggetKeyWriter& writer,
+                                                  const AssetIndexEntry& entry,
+                                                  const AssetIndex& index) const noexcept {
     // 배치 쿠커 입력(16.37.3절 B5 — TypeId 순).
     writer.WriteU32(static_cast<uint32>(placementCookers_.Size()));
     for (const LevelPlacementCookerRow& row : placementCookers_) {
         writer.WriteGuid(row.type);
         if (auto written = row.cooker->WritePlacementKey(writer, entry, index); !written) {
-            return Result<bool>::Failure(written.Error());
+            return written;
         }
     }
 
@@ -789,14 +629,76 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
     for (const LevelComponentDataCookerRow& row : componentCookers_) {
         writer.WriteGuid(row.type);
         if (auto written = row.cooker->WriteLevelKey(writer, entry, index); !written) {
-            return Result<bool>::Failure(written.Error());
+            return written;
         }
     }
 
     // 월드 층 에셋 입력(Docs/Design/WorldStreaming/03-Cook.ko.md 3.6절 규칙 6).
-    if (auto written = level_detail::WriteStreamingLayerKey(*allocator_, writer, entry, index);
-        !written) {
+    return level_detail::WriteStreamingLayerKey(*allocator_, writer, entry, index);
+}
+
+Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
+                                                 const AssetIndexEntry& entry,
+                                                 const AssetIndex& index) const noexcept {
+    if (types_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 셀에 굽는 레벨이다(Docs/Design/WorldStreaming 3.8절 7). 그 본문도 이 레벨의 쿠킹이 다시
+    // 인코딩하므로 본문 타입과 Sparks 클래스는 이 레벨의 것과 합쳐 쓴다.
+    Array<const AssetIndexEntry*> embedded(*allocator_);
+    if (auto collected = level_detail::CollectEmbeddedLevels(*allocator_, entry, index, embedded);
+        !collected) {
+        return Result<bool>::Failure(collected.Error());
+    }
+
+    Array<TypeId> bodyTypes(*allocator_);
+    auto invalid = AppendWorldBodyTagTypes(entry, LevelBodyTypeTagKey, bodyTypes);
+    if (!invalid) {
+        return Result<bool>::Failure(invalid.Error());
+    }
+
+    uint32 invalidTypes = invalid.Value();
+    for (const AssetIndexEntry* level : embedded) {
+        auto more = AppendWorldBodyTagTypes(*level, LevelBodyTypeTagKey, bodyTypes);
+        if (!more) {
+            return Result<bool>::Failure(more.Error());
+        }
+
+        invalidTypes += more.Value();
+    }
+
+    if (auto written = rows_.Write(writer, bodyTypes); !written) {
         return Result<bool>::Failure(written.Error());
+    }
+
+    writer.WriteU32(invalidTypes);
+    if (auto written = WriteLevelInputs(writer, entry, index); !written) {
+        return Result<bool>::Failure(written.Error());
+    }
+
+    writer.WriteList(embedded.Size());
+    for (const AssetIndexEntry* level : embedded) {
+        writer.WriteGuid(level->id.value);
+        writer.WriteDigest(level->fingerprint.digest);
+        if (auto written = WriteLevelInputs(writer, *level, index); !written) {
+            return Result<bool>::Failure(written.Error());
+        }
+    }
+
+    // 스트리밍 행의 상자는 안쪽 레벨의 저장에서 온다(Docs/Design/WorldStreaming 3.10절 5). 색인에
+    // 없는 레벨은 빈 해시라, 그 레벨이 생기면 다시 쿠킹한다.
+    Array<level_detail::InstancedLevel> instanced(*allocator_);
+    if (auto collected = level_detail::CollectInstancedLevels(*allocator_, entry, index, instanced);
+        !collected) {
+        return Result<bool>::Failure(collected.Error());
+    }
+
+    writer.WriteList(instanced.Size());
+    for (const level_detail::InstancedLevel& level : instanced) {
+        writer.WriteGuid(level.id.value);
+        writer.WriteDigest(level.entry != nullptr ? level.entry->fingerprint.digest
+                                                  : ContentHash{});
     }
 
     // Sparks 클래스 입력(03-SaveLoad.ko.md 3.7절 LP8a): 본문 형마다 공급이 쓴 byte의 digest다.

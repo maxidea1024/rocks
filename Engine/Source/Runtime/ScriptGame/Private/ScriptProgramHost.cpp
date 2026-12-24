@@ -66,7 +66,8 @@ Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridg
             : UniquePtr<ScriptInputBridge>::TryMake(allocator_, bridges.actions, assets_.Get());
     auto audio = UniquePtr<ScriptAudioBridge>::TryMake(allocator_, *assets_);
     auto prefab = UniquePtr<ScriptPrefabBridge>::TryMake(allocator_, *assets_);
-    auto saves = UniquePtr<ScriptSaveBridge>::TryMake(allocator_, bridges.saves);
+    auto saves =
+        UniquePtr<ScriptSaveBridge>::TryMake(allocator_, bridges.saves, bridges.worldSaves);
     if (!input || !audio || !prefab || !saves) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -162,6 +163,8 @@ Result<void> ScriptProgramHost::OpenJoined(ScriptProgramHost& parent) noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    // parent가 다시 읽기를 적용하고 아직 Collect하지 않은 프레임일 수 있다.
+    parent.SettlePending();
     opened_ = true;
     bridges_ = parent.bridges_;
     if (auto installed = InstallBridges(bridges_); !installed) {

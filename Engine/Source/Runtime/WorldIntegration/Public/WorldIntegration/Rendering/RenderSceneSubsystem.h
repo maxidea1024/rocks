@@ -115,6 +115,9 @@ public:
     // 다음 변환 갱신에서 이전 변환을 현재 변환으로 둔다(velocity 0 — Docs/Design/Renderer 53.4절).
     // 변환 마커도 함께 세운다. 렌더러가 받아들일 때까지 남는다.
     void ResetSceneVelocity(RenderPrimitiveId primitive) noexcept;
+    // 정적 메시의 RenderLod가 바뀌었을 수 있다고 알린다. 다음 Prepare가 새 LOD를 준비한다.
+    // skinned는 프레임마다 보므로 부르지 않아도 된다. 모르는 id는 무동작이다.
+    void MarkLodDirty(RenderPrimitiveId primitive) noexcept;
 
     // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
     // component의 선택 표시를 정한다(선택 깊이·외곽선). 표시는 컴포넌트 handle 표에 남아
@@ -280,16 +283,12 @@ private:
         Live
     };
 
-    struct Primitive {
-        explicit Primitive(Allocator& allocator) noexcept
+    // 프리미티브가 잡은 렌더 메시와 section 머티리얼이다.
+    struct PrimitiveUses {
+        explicit PrimitiveUses(Allocator& allocator) noexcept
             : materials(allocator), materialIds(allocator) {
         }
 
-        PrimitiveState state = PrimitiveState::Free;
-        uint32 generation = 0;
-        ObjectHandle component{};
-        // 정적·skinned 컴포넌트다(38.5d절 RS12d2 — AddPrimitive가 정한다).
-        RenderMeshKind kind = RenderMeshKind::Static;
         RenderMeshKey mesh{};
         bool meshUsed = false;
         render::RenderMeshId meshId;
@@ -297,6 +296,23 @@ private:
         bool materialsUsed = false;
         Array<AssetId> materials;
         Array<render::RenderMaterialId> materialIds;
+    };
+
+    struct Primitive : PrimitiveUses {
+        explicit Primitive(Allocator& allocator) noexcept
+            : PrimitiveUses(allocator), next(allocator) {
+        }
+
+        PrimitiveState state = PrimitiveState::Free;
+        uint32 generation = 0;
+        ObjectHandle component{};
+        // 정적·skinned 컴포넌트다(38.5d절 RS12d2 — AddPrimitive가 정한다).
+        RenderMeshKind kind = RenderMeshKind::Static;
+        // 바꿀 LOD의 메시·머티리얼이다. 모두 준비될 때까지 앞 LOD를 그린다(MeshEditor 13.3절
+        // MXR17).
+        PrimitiveUses next;
+        // LOD를 다시 볼 차례다. 바뀐 LOD로 옮길 때까지 남는다(MarkLodDirty).
+        bool lodDirty = false;
         render::RenderInstanceId instance;
         bool addSent = false;
         bool addInFlight = false;
@@ -466,9 +482,13 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
-    void ReleaseUses(Primitive& primitive) noexcept;
-    // Live 프리미티브의 인스턴스를 빼고 자원을 놓은 뒤 대기로 돌린다(skinned LOD 바뀜 — 38.5d절
-    // RS12d2).
+    // 컴포넌트가 지금 그릴 메시와 그 section 머티리얼을 uses에 잡는다. 모두 준비됐으면 참이다.
+    bool PrepareUses(const Primitive& primitive, PrimitiveUses& uses) noexcept;
+    // 컴포넌트의 LOD가 잡은 메시와 다르면 새 LOD를 잡고, 준비되면(또는 실패하면) 바꾼다.
+    void UpdatePrimitiveLod(Primitive& primitive) noexcept;
+    void ReleaseUses(PrimitiveUses& uses) noexcept;
+    // 프리미티브의 인스턴스(있으면)를 빼고 대기로 돌린다. 잡은 자원은 놓고 next를 이어받는다(LOD
+    // 바뀜 — 38.5d절 RS12d2, MeshEditor 13.3절 MXR17).
     void RestartPrimitive(Primitive& primitive) noexcept;
     // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.

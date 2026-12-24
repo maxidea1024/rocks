@@ -1,0 +1,443 @@
+#include <LevelAssetsEditor/TryoutLevelCells.h>
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Base/Compiler.h>
+#include <Core/Diagnostics/Log.h>
+#include <LevelAssets/StreamingCellRecord.generated.h>
+
+#include "LevelRecode.h"
+#include "LevelStreamingDescriptors.h"
+#include "LevelStreamingSplit.h"
+#include "TryoutLevelEmbed.h"
+#include "TryoutLevelNavigation.h"
+#include "TryoutLevelPrepare.h"
+#include "WorldLayerReading.h"
+
+// Tryout 레벨의 셀 나누기다(Docs/Design/WorldStreaming 4.12절).
+namespace rocks {
+
+namespace tryout_level_cells {
+
+constexpr LogCategory LogTryoutLevelCells{"LevelAssets"};
+
+// 편집 쪽에서 미리 읽은 층 종류를 준다. 진단은 마지막 실패를 쥔다.
+class TryoutSplitHost final : public level_detail::LevelStreamingSplitHost {
+public:
+    explicit TryoutSplitHost(const TryoutLevelStreaming& streaming) noexcept
+        : streaming_(streaming) {
+    }
+
+    Result<WorldLayerType> ReadLayerType(AssetId layer) noexcept override {
+        for (const TryoutLevelStreaming::Layer& entry : streaming_.layers) {
+            if (entry.asset == layer) {
+                return Result<WorldLayerType>::Success(entry.type);
+            }
+        }
+
+        Log::Error(LogTryoutLevelCells,
+                   "World layer {Layer} was not read when the level was copied for tryout",
+                   layer.value);
+        return Result<WorldLayerType>::Failure(ErrorCode::NotFound);
+    }
+
+    Result<void> Fail(AssetDiagnosticCode code, ErrorCode error,
+                      AssetId related) noexcept override {
+        (void)related;
+        code_ = code;
+        return Result<void>::Failure(error);
+    }
+
+    Result<void> Warn(AssetDiagnosticCode code, AssetId related) noexcept override {
+        (void)code;
+        (void)related;
+        return Result<void>::Success();
+    }
+
+    AssetDiagnosticCode Code() const noexcept {
+        return code_;
+    }
+
+private:
+    const TryoutLevelStreaming& streaming_;
+    AssetDiagnosticCode code_ = AssetDiagnosticCode::None;
+};
+
+// 나눈 결과다.
+struct SplitBody {
+    explicit SplitBody(Allocator& allocator) noexcept
+        : main(allocator), cells(allocator), mainNodes(allocator), mainNavigation(allocator) {
+    }
+
+    LevelBodyEncodeResult main;
+    TryoutLevelCells cells;
+    // 주 본문에 남은 native 노드 번호다.
+    Array<uint32> mainNodes;
+    // 주 Level의 navigation 데이터다. 비면 데이터가 없다.
+    Array<uint8> mainNavigation;
+    level_detail::LevelRecodeReport report;
+};
+
+// parts를 셀 표로 옮긴다.
+Result<void> TakeCells(Allocator& allocator, const level_detail::LevelStreamingSplitState& state,
+                       Array<level_detail::LevelRecodePart>& parts,
+                       TryoutLevelCells& cells) noexcept {
+    if (!cells.records.TryReserve(parts.Size()) || !cells.bodies.TryReserve(parts.Size()) ||
+        !cells.nativeNodes.TryReserve(parts.Size()) || !cells.navigation.TryReserve(parts.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < parts.Size(); ++index) {
+        LevelBodyEncodeResult& body = parts[index].body;
+        StreamingCellRecord record(allocator);
+        if (auto described = level_detail::DescribeStreamingCell(state, index, record);
+            !described) {
+            return described;
+        }
+
+        record.bodyRawBytes = body.bytes.Size();
+        record.objectCount = body.description.objectCount;
+        record.actorCount = body.actorCount;
+        record.bodyTypes = Move(body.description.types);
+        record.bodySubobjects = Move(body.description.subobjects);
+        (void)cells.records.TryPushBack(Move(record));
+        (void)cells.bodies.TryPushBack(Move(body.bytes));
+        (void)cells.nativeNodes.TryPushBack(Array<uint32>(allocator));
+        (void)cells.navigation.TryPushBack(Array<uint8>(allocator));
+    }
+
+    return Result<void>::Success();
+}
+
+// navigation 데이터를 쿠킹과 같게 나눈다(Docs/Design/Navigation 8.5절).
+Result<void> SplitNavigation(const level_detail::LevelStreamingSplitState& state,
+                             SplitBody& out) noexcept {
+    const level_detail::LevelNavigationSplit& split = state.navigation;
+    if (!split.IsSplit()) {
+        return out.mainNavigation.TryAppend(split.Source());
+    }
+
+    auto main = split.MainData();
+    if (!main) {
+        return Result<void>::Failure(main.Error());
+    }
+
+    out.mainNavigation = Move(main.Value());
+    for (usize index = 0; index < out.cells.records.Size(); ++index) {
+        auto data = split.CellData(state.partition.cells[index]);
+        if (!data) {
+            return Result<void>::Failure(data.Error());
+        }
+
+        out.cells.records[index].navigationRawBytes = data.Value().Size();
+        out.cells.navigation[index] = Move(data.Value());
+    }
+
+    return Result<void>::Success();
+}
+
+// native 노드를 자기 Actor가 간 본문에 나눈다.
+Result<void> SplitNativeNodes(const TryoutLevelBody& body,
+                              const level_detail::LevelStreamingSplitState& state,
+                              SplitBody& out) noexcept {
+    for (usize index = 0; index < body.nativeNodes.Size(); ++index) {
+        const uint32* cell = state.actorCells.Find(body.nativeNodes[index].entity);
+        Array<uint32>& nodes = cell != nullptr ? out.cells.nativeNodes[*cell] : out.mainNodes;
+        if (auto pushed = nodes.TryPushBack(static_cast<uint32>(index)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SplitTryoutBody(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
+                             const LevelScriptRegistryBinder* binder, SplitBody& out,
+                             AssetDiagnosticCode* diagnostic) noexcept {
+    if (diagnostic != nullptr) {
+        *diagnostic = AssetDiagnosticCode::None;
+    }
+
+    if (tryout.Kind() != WorldKind::Tryout || !body.streaming.enabled) {
+        Log::Error(LogTryoutLevelCells,
+                   "Level {Level} cannot be split into streaming cells for a {Kind} world; a "
+                   "tryout world and a level copied with its streaming data are needed",
+                   body.level.value, WorldKindName(tryout.Kind()));
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TryoutSplitHost host(body.streaming);
+    level_detail::LevelStreamingSplitState state(allocator);
+    state.level = body.level;
+    state.hooks = body.streaming.hooks;
+    state.host = &host;
+    state.enabled = true;
+    if (auto copied =
+            CopyStreamingDescriptors(body.streaming.descriptors.View(), state.descriptors);
+        !copied) {
+        return copied;
+    }
+
+    state.navigation.SetSource(body.streaming.navigation.View());
+    Array<level_detail::LevelRecodePart> parts(allocator);
+    level_detail::LevelRecodeCells cells;
+    cells.split = &level_detail::SplitLevelForStreaming;
+    cells.user = &state;
+    cells.parts = &parts;
+    auto split = level_detail::RecodeLevelBodyCooked(
+        allocator, tryout.Objects(), body.level, body.bytes.View(),
+        WorldBodyTables{body.types.View(), body.subobjects.View()},
+        level_detail::TryoutLevelRegistryContext, level_detail::TryoutLevelCopyUse, out.main,
+        out.report, nullptr, nullptr, nullptr, &cells, binder);
+    if (split) {
+        split = TakeCells(allocator, state, parts, out.cells);
+    }
+
+    if (split) {
+        split = SplitNativeNodes(body, state, out);
+    }
+
+    if (split) {
+        split = SplitNavigation(state, out);
+    }
+
+    if (split) {
+        out.cells.layerTypes = Move(state.layerTypes);
+        return Result<void>::Success();
+    }
+
+    const AssetDiagnosticCode code =
+        out.report.code != AssetDiagnosticCode::None ? out.report.code : host.Code();
+    if (diagnostic != nullptr) {
+        *diagnostic = code;
+    }
+
+    Log::Error(LogTryoutLevelCells,
+               "Level {Level} could not be split into streaming cells for tryout: {Error} "
+               "(diagnostic {Code})",
+               body.level.value, ErrorCodeName(split.Error()), AssetDiagnosticName(code));
+    return split;
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 층 에셋 하나를 읽는다. 없는 층은 Editor 종류라 쿠킹처럼 셀 나누기가 뺀다.
+Result<TryoutLevelStreaming::Layer> ReadLayer(EditorPackageSet& packages, AssetId level,
+                                              AssetId id) noexcept {
+    using Out = Result<TryoutLevelStreaming::Layer>;
+    auto facts = level_detail::ReadWorldLayer(packages, id);
+    if (!facts) {
+        return Out::Failure(facts.Error());
+    }
+
+    if (!facts.Value().exists) {
+        Log::Warning(LogTryoutLevelCells,
+                     "Level {Level} world layer {Layer} has no asset; its actors are played "
+                     "without the layer",
+                     level.value, id.value);
+    }
+
+    return Out::Success(
+        TryoutLevelStreaming::Layer{id, facts.Value().type, facts.Value().debugColor});
+}
+
+// 맵 설정의 층을 순서대로 읽는다.
+Result<void> ReadLayers(Allocator& allocator, World& edit, ObjectHandle level,
+                        EditorPackageSet& packages, AssetId asset,
+                        Array<TryoutLevelStreaming::Layer>& out) noexcept {
+    Array<AssetId> ids(allocator);
+    if (auto listed = level_detail::ListMapWorldLayers(edit, level, ids); !listed) {
+        return listed;
+    }
+
+    for (const AssetId& id : ids) {
+        auto layer = ReadLayer(packages, asset, id);
+        if (!layer) {
+            Log::Error(LogTryoutLevelCells,
+                       "Level {Level} world layer {Layer} could not be opened for tryout: {Error}",
+                       asset.value, id.value, ErrorCodeName(layer.Error()));
+            return Result<void>::Failure(layer.Error());
+        }
+
+        if (auto pushed = out.TryPushBack(layer.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+#endif
+
+} // namespace tryout_level_cells
+
+Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, ObjectHandle level,
+                                           const AssetTypeHookTable& hooks,
+                                           EditorPackageSet& packages,
+                                           TryoutLevelBody& body) noexcept {
+    body.streaming.Clear();
+    // 셀은 레벨 에셋을 가리켜야 하고(LevelAdoptOptions::streamingCell), 주 Level만 스트리밍한다.
+    if (!body.main || body.level == AssetId{}) {
+        return Result<void>::Success();
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 이미 열려 있던 패키지다(id 순). 층과 안쪽 레벨을 읽으려고 연 것만 끝에서 닫는다.
+    Array<AssetId> opened(allocator);
+    if (auto reserved = opened.TryReserve(packages.Count()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < packages.Count(); ++index) {
+        (void)opened.TryPushBack(packages.At(index).id);
+    }
+
+    level_detail::LevelStreamingDraft draft(allocator);
+    auto drafted =
+        level_detail::DraftLevelStreaming(allocator, edit, level, body.level, &hooks, draft);
+    if (drafted && !draft.enabled) {
+        return Result<void>::Success();
+    }
+
+    if (drafted) {
+        AssetId wrong;
+        drafted =
+            level_detail::CheckWorldLayerAssets(packages, body.level, draft.layers.View(), wrong);
+    }
+
+    if (drafted) {
+        drafted = tryout_level_cells::ReadLayers(allocator, edit, level, packages, body.level,
+                                                 body.streaming.layers);
+    }
+
+    if (drafted) {
+        body.streaming.descriptors = Move(draft.descriptors);
+        drafted = level_detail::EmbedTryoutLevels(allocator, edit, packages, hooks,
+                                                  draft.embeddedLevels.View(),
+                                                  draft.standaloneLevels.View(), body);
+    }
+
+    if (drafted) {
+        drafted = level_detail::ReadTryoutNavigation(allocator, edit, level, packages, body.level,
+                                                     body.streaming, body.streaming.navigation);
+    }
+
+    // 읽은 값은 모두 body에 옮겼다. 열어 두면 다음 Tryout이 파일의 새 저장을 보지 못한다.
+    if (auto closed = packages.CloseTemporary(opened.View()); !closed && drafted) {
+        drafted = Move(closed);
+    }
+
+    if (!drafted) {
+        Log::Error(tryout_level_cells::LogTryoutLevelCells,
+                   "Level {Level} streaming data could not be copied for tryout: {Error}",
+                   body.level.value, ErrorCodeName(drafted.Error()));
+        body.streaming.Clear();
+        return drafted;
+    }
+
+    body.streaming.hooks = &hooks;
+    body.streaming.enabled = true;
+#else
+    (void)allocator;
+    (void)edit;
+    (void)level;
+    (void)hooks;
+    (void)packages;
+#endif
+    return Result<void>::Success();
+}
+
+Result<PreparedLevel>
+PrepareTryoutStreamingLevel(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
+                            const LevelScriptRegistryBinder* binder, TryoutLevelCells& cells,
+                            TryoutLevelAdoption& report, AssetDiagnosticCode* diagnostic) noexcept {
+    report = TryoutLevelAdoption{};
+    cells = TryoutLevelCells(allocator);
+    tryout_level_cells::SplitBody split(allocator);
+    if (auto done =
+            tryout_level_cells::SplitTryoutBody(allocator, tryout, body, binder, split, diagnostic);
+        !done) {
+        return Result<PreparedLevel>::Failure(done.Error());
+    }
+
+    level_detail::TryoutCookedBody cooked;
+    cooked.bytes = split.main.bytes.View();
+    cooked.tables = WorldBodyTables{split.main.description.types.View(),
+                                    split.main.description.subobjects.View()};
+    cooked.nativeNodes = split.mainNodes.View();
+    ErrorCode nativeError = ErrorCode::None;
+    auto prepared = level_detail::PrepareTryoutCookedBody(
+        allocator, tryout, body, cooked, level_detail::TryoutLevelAdoptOptions(body), nativeError,
+        diagnostic);
+    if (!prepared) {
+        return prepared;
+    }
+
+    prepared.Value().SetNavigationData(Move(split.mainNavigation));
+    report.removedActors = split.report.stripped.removedActors;
+    report.removedComponents = split.report.stripped.removedComponents;
+    report.nativeDataNodes = static_cast<uint32>(split.mainNodes.Size());
+    report.nativeDataError = nativeError;
+    Log::Info(tryout_level_cells::LogTryoutLevelCells,
+              "Level {Level} was split into {Cells} streaming cells for tryout", body.level.value,
+              split.cells.records.Size());
+    cells = Move(split.cells);
+    return prepared;
+}
+
+Result<void> RefreshTryoutCells(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
+                                const LevelScriptRegistryBinder* binder,
+                                TryoutLevelCells& cells) noexcept {
+    tryout_level_cells::SplitBody split(allocator);
+    if (auto done =
+            tryout_level_cells::SplitTryoutBody(allocator, tryout, body, binder, split, nullptr);
+        !done) {
+        return done;
+    }
+
+    // 셀 표는 스트리밍 행과 맵 설정만 보고 정하므로 뜰 때마다 같다.
+    if (split.cells.records.Size() != cells.records.Size()) {
+        Log::Error(tryout_level_cells::LogTryoutLevelCells,
+                   "Level {Level} was split into {Now} streaming cells instead of {Before}",
+                   body.level.value, split.cells.records.Size(), cells.records.Size());
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    cells = Move(split.cells);
+    return Result<void>::Success();
+}
+
+Result<PreparedLevel> PrepareTryoutCell(Allocator& allocator, World& tryout,
+                                        const TryoutLevelBody& body, const TryoutLevelCells& cells,
+                                        uint32 cell, AssetDiagnosticCode* diagnostic) noexcept {
+    if (cell >= cells.records.Size()) {
+        return Result<PreparedLevel>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StreamingCellRecord& record = cells.records[cell];
+    level_detail::TryoutCookedBody cooked;
+    cooked.bytes = cells.bodies[cell].View();
+    cooked.tables = WorldBodyTables{record.bodyTypes.View(), record.bodySubobjects.View()};
+    cooked.nativeNodes = cells.nativeNodes[cell].View();
+    // 셀을 다시 나눠도 준비한 셀이 바뀌지 않게 사본을 넘긴다.
+    Array<uint8> navigation(allocator);
+    if (auto copied = navigation.TryAppend(cells.navigation[cell].View()); !copied) {
+        return Result<PreparedLevel>::Failure(copied.Error());
+    }
+
+    // 조명 자료와 레벨 자리는 주 Level이 가진다.
+    LevelAdoptOptions adopt;
+    adopt.levelAsset = body.level;
+    adopt.streamingCell = static_cast<int32>(cell);
+    adopt.baseNavigation = record.baseNavigation;
+    // 원인은 읽은 자리에서 로그로 남긴다.
+    ErrorCode nativeError = ErrorCode::None;
+    auto prepared = level_detail::PrepareTryoutCookedBody(allocator, tryout, body, cooked,
+                                                          Move(adopt), nativeError, diagnostic);
+    if (prepared) {
+        prepared.Value().SetNavigationData(Move(navigation));
+    }
+
+    return prepared;
+}
+
+} // namespace rocks

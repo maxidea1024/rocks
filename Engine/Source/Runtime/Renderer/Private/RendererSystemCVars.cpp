@@ -128,6 +128,12 @@ constinit CVar<int32> DistanceFieldsVisualizeMonochromeVar =
               "r.DistanceFields.Visualize.Monochrome).")
         .Range(0, 1);
 
+constinit CVar<int32> TransientAliasingVar =
+    cvar::Var("render.graph.transient_aliasing", 1)
+        .Help("Let render graph resources whose lifetimes do not overlap share memory on devices "
+              "that support it (UE r.RDG.TransientAllocator).")
+        .Range(0, 1);
+
 constinit CVar<int32> ShadowQualityVar =
     cvar::Var("render.shadow.quality", 5)
         .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
@@ -524,7 +530,8 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::ParticlesRibbonMinErrorVar, cvars::DistanceFieldsEnabledVar,
         cvars::DistanceFieldsKeepSceneVar, cvars::DistanceFieldsAtlasMaxDepthVar,
         cvars::DistanceFieldsUploadLimitVar, cvars::DistanceFieldsForceMipsVar,
-        cvars::DistanceFieldsSurfaceExpandVar, cvars::DistanceFieldsVisualizeMonochromeVar);
+        cvars::DistanceFieldsSurfaceExpandVar, cvars::DistanceFieldsVisualizeMonochromeVar,
+        cvars::TransientAliasingVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -581,6 +588,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
         cvars::DistanceFieldsVisualizeMonochromeVar.Get() != 0;
     settings.distanceFields.global = GlobalDistanceFieldSettingsFromCVars();
     settings.radia = RadiaSettingsFromCVars();
+    settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
     return settings;
 }
 

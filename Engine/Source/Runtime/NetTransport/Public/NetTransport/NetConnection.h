@@ -51,15 +51,24 @@ enum class NetViolation : uint8 {
 // 닫기 frame에 싣는 문구의 최대 byte 수다(UTF-8 경계에서 자른다).
 inline constexpr usize NetMaxCloseTextBytes = 120;
 
+// 위 계층이 받은 frame 하나를 어떻게 했는지다.
+enum class NetFrameOutcome : uint8 {
+    Accepted,
+    Rejected, // 틀린 내용이다. 위반으로 센다
+    // 메모리가 없어 지금은 받을 수 없다. 위반이 아니다. ACK하지 않으므로 상대가 손실로 보고 내용을
+    // 다시 보낸다.
+    Retry,
+};
+
 // 연결 위의 계층이다. 끝점 하나가 이 객체 하나를 모든 연결에 쓴다. 모든 함수는 끝점의
 // Receive·Send를 부른 스레드에서 불린다. 이 안에서 NetConnection::Close는 되지만 끝점의
 // Receive·Send를 다시 부르지 않는다.
 class NetConnectionClient {
 public:
-    // 연결이 직접 처리하지 않는 frame(State 이상) 하나다. 거짓이면 위반으로 세고 그 패킷을
-    // ACK하지 않는다. 그 전에 처리한 frame은 되돌리지 않는다.
-    virtual bool OnFrame(NetConnection&, NetFrameKind, NetBitReader&) noexcept {
-        return false;
+    // 연결이 직접 처리하지 않는 frame(State 이상) 하나다. Accepted가 아니면 그 패킷을 ACK하지
+    // 않는다. 그 전에 처리한 frame은 되돌리지 않는다. Accepted여도 reader가 실패했으면 위반이다.
+    virtual NetFrameOutcome OnFrame(NetConnection&, NetFrameKind, NetBitReader&) noexcept {
+        return NetFrameOutcome::Rejected;
     }
 
     // 보낼 frame을 packet에 채운다. 이 송신에서 더 보낼 것이 남았으면 참이다(다음 패킷으로 다시

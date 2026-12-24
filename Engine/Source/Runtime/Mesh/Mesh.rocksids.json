@@ -1370,6 +1370,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMesh::contentSources",
+      "id": "9e167b2d11e845d7861d5fa1bf6011d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMesh::enablePerPolyCollision",
       "id": "34f3c381d3484aeaa9f0407abfe71d5b",
       "aliases": [],
@@ -1477,6 +1484,27 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshClothBinding::section",
       "id": "02aaeeee70134f2cbf5ceb895afe9cb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshContentSources::geometry",
+      "id": "88df08dcac214dc2a228c721dbcdd6fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshContentSources::last",
+      "id": "506cf73ea6e54318b78158db5cece73b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshContentSources::skinWeights",
+      "id": "683149b531b84272a7d02f6ce6d9969f",
       "aliases": [],
       "retired": false
     },
@@ -2898,6 +2926,20 @@
       "kind": "type",
       "name": "rocks::SkeletalMeshClothBinding",
       "id": "dc1ee025999a46ad8ea6a90390ed6ad6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshContent",
+      "id": "26bcdbdeb2a441b294ea9662a478db2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshContentSources",
+      "id": "20f723790e2842eb8c5f08052ad7d4f9",
       "aliases": [],
       "retired": false
     },

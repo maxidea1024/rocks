@@ -239,12 +239,12 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
             }
 
             const StaticMesh& asset = *meshValue.Value();
-            if (asset.renderData.lods.IsEmpty()) {
+            if (key.lod >= asset.renderData.lods.Size()) {
                 error = ErrorCode::CorruptData;
                 return;
             }
 
-            const StaticMeshRenderLod& lod = asset.renderData.lods[0];
+            const StaticMeshRenderLod& lod = asset.renderData.lods[key.lod];
             auto bytes = packageValue.Value()->BulkBytes(lod.data);
             if (!bytes) {
                 error = bytes.Error();

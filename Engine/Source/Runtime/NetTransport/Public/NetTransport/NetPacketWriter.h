@@ -10,6 +10,11 @@ namespace rocks::net {
 // 패킷 하나에 적을 수 있는 항목 수다.
 inline constexpr usize NetMaxPacketItems = 256;
 
+// 신뢰 메시지가 앞에 없는 패킷에서 길이를 싣는 frame 하나가 언제나 쓸 수 있는 내용 byte 수다. 앞에
+// 올 수 있는 Ack·Open·Pong frame의 최대와 머리를 뺐다. 이만큼 비어 있는데도 들어가지 않는 내용은
+// 다음 패킷에도 들어가지 않는다.
+inline constexpr usize NetGuaranteedContentBytes = 1104;
+
 // 만드는 중인 패킷 본문이다. NetConnectionClient::WriteFrames가 받아 frame을 채운다.
 //
 // 사용 예:
@@ -23,7 +28,8 @@ class ROCKS_NETTRANSPORT_API NetPacketWriter {
 public:
     // body는 이 패킷에 쓸 수 있는 자리, itemLimit은 장부에 남은 항목 자리다.
     NetPacketWriter(Span<uint8> body, usize itemLimit) noexcept
-        : bits_(body), itemLimit_(itemLimit < NetMaxPacketItems ? itemLimit : NetMaxPacketItems) {
+        : bits_(body), ledgerItems_(itemLimit),
+          itemLimit_(itemLimit < NetMaxPacketItems ? itemLimit : NetMaxPacketItems) {
     }
 
     NetPacketWriter(const NetPacketWriter&) = delete;
@@ -48,6 +54,16 @@ public:
 
     // 길이를 싣는 frame 하나의 내용에 쓸 수 있는 byte 수다(머리를 뺀 값).
     usize RemainingContentBytes() const noexcept;
+
+    // 더 적을 수 있는 항목 수다.
+    usize RemainingItems() const noexcept {
+        return itemLimit_ - items_.Size();
+    }
+
+    // 다음 패킷에 적을 항목 자리가 장부에 남는지다.
+    bool HasLedgerSpace() const noexcept {
+        return ledgerItems_ > items_.Size();
+    }
 
     uint32 FrameCount() const noexcept {
         return frameCount_;
@@ -77,6 +93,7 @@ public:
 private:
     NetBitWriter bits_;
     InlineArray<NetPacketItem, NetMaxPacketItems> items_;
+    usize ledgerItems_;
     usize itemLimit_;
     NetBitMark frameStart_;
     usize frameItemStart_ = 0;

@@ -2,6 +2,7 @@
 
 #include <Core/CancelToken.h>
 #include <Core/Containers/Span.h>
+#include <Ignis/LightBakeSettingOverrides.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -47,7 +48,9 @@ inline constexpr uint64 BakeSurfaceWorkingBytes = 512ull << 20;
 //   굽기에 넘길 수 없다.
 // - supportLowQualityLightmaps: 라이트맵 LQ를 만드는지다(프로젝트 설정 StaticLightingSettings —
 //   호스트가 설정 문맥에서 읽어 넘긴다, 14.15.3절).
-// - cancel: 단계 사이와 하늘 capture의 texel 줄마다 본다. 취소하면 추출은 Cancelled 오류이고 결과는
+// - overrides: WorldSettings의 값 대신 쓰는 이번 굽기의 설정이다(14.16.4절).
+// - cancel: 단계 사이와, 메시·텍스처·표면·하늘의 작업 하나마다 본다. 취소하면 추출은 Cancelled
+// 오류이고 결과는
 //   빈다.
 //
 // 예:
@@ -68,6 +71,7 @@ struct BakeExtractOptions {
     NuggetCache* nuggets = nullptr;
     bool evaluateSurfaces = true;
     bool supportLowQualityLightmaps = true;
+    LightBakeSettingOverrides overrides;
     CancelToken cancel;
 };
 

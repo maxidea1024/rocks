@@ -169,6 +169,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.particles.ribbon.min_angle", "90"));
     REQUIRE(Assign(context, "render.particles.ribbon.max_screen_error", "0.25"));
     REQUIRE(Assign(context, "render.particles.ribbon.min_error", "2"));
+    REQUIRE(Assign(context, "render.graph.transient_aliasing", "0"));
     REQUIRE(Assign(context, "render.light_function_atlas", "0"));
     REQUIRE(Assign(context, "render.light_function_atlas.max_light_count", "2"));
     REQUIRE(Assign(context, "render.contact_shadows", "0"));
@@ -454,6 +455,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
         false, false, 16,    4000.0f, false, 2,       4,    10.0f, -1.0f, 2.0f, false, 2,
         3.0f,  false, false, 0.5f,    false, 1500.0f, 1.5f, 32,    16,    64,   50,    5.0f};
     CHECK(system.radia == radia);
+    CHECK(!system.transientAliasing);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 
     render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();

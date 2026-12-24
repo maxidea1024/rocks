@@ -52,6 +52,16 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    // 구운 레벨 인스턴스의 배치는 쿠킹한 셀에만 있다(Docs/Design/WorldStreaming 3.8절 9). Entity
+    // 값이 감싼 값이라 편집 배치로 되돌릴 수 없다.
+    if (record->levelInstanceGuid != Guid{}) {
+        Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
+                   "Prefab {Prefab} instance {Instance} is embedded from a level instance; edit it "
+                   "in its own level",
+                   record->asset.value, record->instanceGuid);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     if (!record->attachParent.IsNull()) {
         Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
                    "Prefab {Prefab} instance {Instance} is attached to a parent; level placements "

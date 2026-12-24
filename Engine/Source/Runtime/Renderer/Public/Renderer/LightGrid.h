@@ -67,8 +67,8 @@ inline constexpr uint32 LightGridDefaultMaxLightsPerCell = 32;
 inline constexpr uint32 LightGridDefaultMaxReflectionCapturesPerCell = 8;
 // 반사 capture 셰이딩 데이터 float4 수(30.3절 RS7b3 — UE FReflectionCaptureShaderData)다.
 inline constexpr uint32 ReflectionCaptureDataFloat4Count = 7;
-// UE UE_OLD_HALF_WORLD_MAX / 5(cm)다.
-inline constexpr double LightCullingDefaultMaxDistance = 1048576.0 / 5.0;
+// UE UE_OLD_HALF_WORLD_MAX / 5(cm)다. CVar가 float이라 float로 정확한 값을 둔다.
+inline constexpr double LightCullingDefaultMaxDistance = 1048576.0f / 5.0f;
 // near 앞 여유(cm — UE NearOffset .095·100)와 분포 배율(UE DepthDistributionScale)이다.
 inline constexpr double LightGridNearOffset = 9.5;
 inline constexpr double LightGridDepthDistributionScale = 4.05;

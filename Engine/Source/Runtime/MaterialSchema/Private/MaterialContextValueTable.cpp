@@ -358,11 +358,12 @@ constexpr MaterialContextValue ContextValues[] = {
                  MaterialContextFeature::Sky, AllMaterialDomains, MaterialPixelStage,
                  MaterialCapabilityTier::Mobile, MaterialDerivative::NotAware,
                  {0.0f, 0.0f, 0.0f, 1.0f}, false),
-    // UE SkyAtmosphereDistantLightScatteredLuminance.
+    // UE SkyAtmosphereDistantLightScatteredLuminance. UE는 정점에서도 받지만, 깊이를 쓰는 pass가 이
+    // 값을 묶지 않아 정점 위치가 pass마다 달라지므로 픽셀에서만 받는다(Renderer 53.6절).
     ContextValue("SkyAtmosphereDistantLightScatteredLuminance",
                  "SkyAtmosphereDistantLightScatteredLuminance", MaterialPinType::Float3,
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::Sky,
-                 AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
+                 AllMaterialDomains, MaterialPixelStage, MaterialCapabilityTier::Mobile,
                  MaterialDerivative::NotAware, {}, false),
     // UE SkyAtmosphereLightDirection.
     ContextValue("SkyAtmosphereLightDirection", "SkyAtmosphereLightDirection",
@@ -389,11 +390,11 @@ constexpr MaterialContextValue ContextValues[] = {
                  MaterialPinType::Float3, MaterialContextValueForm::Function, 1,
                  MaterialContextFeature::Sky, AllMaterialDomains, MaterialPixelStage,
                  MaterialCapabilityTier::Mobile, MaterialDerivative::NotAware, {}, false),
-    // UE SkyLightEnvMapSample.
+    // UE SkyLightEnvMapSample. 위와 같은 까닭으로 픽셀에서만 받는다.
     ContextValue("SkyLightEnvironmentSample", "SkyLightEnvMapSample", MaterialPinType::Float3,
                  MaterialContextValueForm::Function, 2, MaterialContextFeature::Sky,
-                 ToMask(MaterialDomain::Surface), AllMaterialStages, MaterialCapabilityTier::Mobile,
-                 MaterialDerivative::NotAware, {}, false),
+                 ToMask(MaterialDomain::Surface), MaterialPixelStage,
+                 MaterialCapabilityTier::Mobile, MaterialDerivative::NotAware, {}, false),
     // UE LightmassReplace.
     ContextValue("LightBakePass", "LightmassReplace", MaterialPinType::Bool,
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::View,

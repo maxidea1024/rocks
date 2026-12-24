@@ -69,7 +69,7 @@ void ExecutePostMaterialPass(GraphPassContext& pass, const PostMaterialRecord& r
     DrawFullscreenTriangle(commands);
 }
 
-graphics::Viewport RectViewport(const PostMaterialRect& rect) noexcept {
+graphics::Viewport PostMaterialViewport(const PostMaterialRect& rect) noexcept {
     return graphics::Viewport{static_cast<float>(rect.min.x),
                               static_cast<float>(rect.min.y),
                               static_cast<float>(rect.size.x),
@@ -78,7 +78,7 @@ graphics::Viewport RectViewport(const PostMaterialRect& rect) noexcept {
                               1.0f};
 }
 
-graphics::ScissorRect RectScissor(const PostMaterialRect& rect) noexcept {
+graphics::ScissorRect PostMaterialScissor(const PostMaterialRect& rect) noexcept {
     return graphics::ScissorRect{static_cast<uint32>(rect.min.x), static_cast<uint32>(rect.min.y),
                                  static_cast<uint32>(rect.size.x),
                                  static_cast<uint32>(rect.size.y)};
@@ -389,8 +389,8 @@ Result<bool> RendererGpu::PostMaterialPasses::AddCopyPass(const PostMaterialImag
     accesses.Texture(source.texture, graphics::ResourceAccess::SrvGraphics).ColorTarget(color);
     const GraphTexture input = source.texture;
     const uint32 inputSlot = slot.Value();
-    const graphics::Viewport viewport = RectViewport(destination.rect);
-    const graphics::ScissorRect scissor = RectScissor(destination.rect);
+    const graphics::Viewport viewport = PostMaterialViewport(destination.rect);
+    const graphics::ScissorRect scissor = PostMaterialScissor(destination.rect);
     auto added = context_.graph->AddFullscreenPass(
         PostMaterialCopyPassName, GraphPassFlags::None, accesses, *context_.cache, request.Value(),
         [=](GraphPassContext& pass) noexcept {
@@ -649,9 +649,9 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
     color.texture = target.image.texture;
     color.load = target.loads ? GraphLoadAction::Load : GraphLoadAction::DontCare;
     accesses.ColorTarget(color);
-    const PostMaterialRecord record{pipeline.Value(), drawMaterial.Value(), bindings,
-                                    parameters,       RectViewport(rect),   RectScissor(rect),
-                                    failures.Value()};
+    const PostMaterialRecord record{
+        pipeline.Value(),           drawMaterial.Value(),      bindings,        parameters,
+        PostMaterialViewport(rect), PostMaterialScissor(rect), failures.Value()};
     if (auto added = graph.AddPass(
             PostMaterialPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
             [record](GraphPassContext& pass) noexcept { ExecutePostMaterialPass(pass, record); });

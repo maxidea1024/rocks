@@ -1076,7 +1076,7 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
     };
 
     // 필드 수는 상속분을 포함한다(SceneComponent 15 — 물리 볼륨 35.14절·transformUpdated 사건
-    // CM16a2a 포함, Actor 12 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그
+    // CM16a2a 포함, Actor 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그
     // ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원 클래스가 더하는 수는 LightComponentBase
     // 11·LightComponent 24(IES 셋 — Renderer 32.14.6절, contact shadow 세기 둘 — RS10e1, 광선 축
     // bloom 다섯 — 40.5g절 LS1)·LocalLight 3·Point 5·Spot 2·Rect 7(source texture 셋
@@ -1105,12 +1105,12 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(),
          65 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(),
-         84 + LightBakeFields + ComponentEditorFields, false},
+         86 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
          40 + ComponentEditorFields, false},
-        {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields, true},
-        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 13 + ActorEditorFields, false},
-        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 13 + ActorEditorFields, false},
+        {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, true},
+        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 14 + ActorEditorFields, false},
+        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 14 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);

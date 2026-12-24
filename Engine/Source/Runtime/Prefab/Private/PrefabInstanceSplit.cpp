@@ -89,8 +89,11 @@ Result<PrefabSplitState> PrefabWorld::SplitInstance(PrefabInstanceId id,
         }
     }
 
-    // J는 I와 같은 Level에 놓이므로 열쇠도 그 Level의 레벨 인스턴스 Guid로 만든다.
-    auto owner = world_->GetLevelInstanceGuid(record.level);
+    // J는 I와 같은 Level에 놓이므로 열쇠도 그 Level의 레벨 인스턴스 Guid로 만든다. 구운 레벨
+    // 인스턴스의 I면 J도 같은 levelInstanceGuid를 지닌다(Docs/Design/WorldStreaming 3.8절 9).
+    auto owner = record.levelInstanceGuid != Guid{}
+                     ? Result<Guid>::Success(record.levelInstanceGuid)
+                     : world_->GetLevelInstanceGuid(record.level);
     if (!owner) {
         return Out::Failure(owner.Error());
     }
@@ -104,7 +107,7 @@ Result<PrefabSplitState> PrefabWorld::SplitInstance(PrefabInstanceId id,
             return contract("a remaining instance record is incomplete");
         }
 
-        if (next->level != record.level ||
+        if (next->level != record.level || next->levelInstanceGuid != record.levelInstanceGuid ||
             next->key != PrefabInstanceKey(owner.Value(), next->instanceGuid)) {
             return contract("a remaining instance is not keyed in the level of the instance");
         }

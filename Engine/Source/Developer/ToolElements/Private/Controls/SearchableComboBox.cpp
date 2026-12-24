@@ -181,6 +181,8 @@ Result<SharedPtr<Element>> SearchableComboBox::MakeOption(usize index) noexcept 
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }
 
+    // 좁으면 화살표 위로 넘치지 않게 글자를 제 칸에서 자른다(UE STextBlock 기본 OnDemand).
+    label.Value()->SetClipping(ElementClipping::OnDemand);
     return Result<SharedPtr<Element>>::Success(label.Value());
 }
 

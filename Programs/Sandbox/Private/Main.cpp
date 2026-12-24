@@ -47,6 +47,10 @@
 //                                  --capture-after-hud-ready 필요 — UiToolkit 51.10절 UG6a)
 //                                  --inventory는 HUD에 더해 inventory 견본(W_Inventory, 항목
 //                                  1만)을 바로 연다(--hud 포함 — UiToolkit 53.7.5절 UH3e4)
+//                                  --conversation=<dialogue|chat|subtitles>는 HUD에 더해 대화
+//                                  화면·채팅 화면·이어지는 자막 견본 하나를 연다(--hud 포함,
+//                                  --capture-after-hud-ready가 있으면 표시줄 준비 프레임에 연다 —
+//                                  UiToolkit 53.9.5절 UH4d)
 //                                  --hud-only는 시험용으로 월드를 그리지 않고 HUD만 검정
 //                                  바탕에 그린다(--hud가 없으면 검정만 — UiToolkit 51.10절
 //                                  UG6b)
@@ -153,7 +157,7 @@ int Usage() noexcept {
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
             "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--fixed-frame-delta] "
-            "[--hud] [--inventory] [--hud-only] "
+            "[--hud] [--inventory] [--conversation=dialogue|chat|subtitles] [--hud-only] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... "
             "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
             "[--preview-mesh <asset-id>] "
@@ -173,6 +177,8 @@ int Usage() noexcept {
 constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
 // 에디터 에셋 소스 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
+// 대화 견본 인자의 앞부분이다(뒤가 dialogue·chat·subtitles).
+constexpr StringView ConversationPrefix = "--conversation=";
 // --inject-key-at-frame을 받는 횟수다(EngineHostOptions::injectKeyAtFrames).
 constexpr rocks::usize InjectKeyFrameCount = 2;
 
@@ -346,6 +352,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--inventory")) {
             options.hud = true;
             options.inventory = true;
+        } else if (argument.StartsWith(ConversationPrefix,
+                                       rocks::StringComparison::CaseSensitive)) {
+            options.conversation = sandbox::ParseSandboxConversation(
+                StringView(argument.Data() + ConversationPrefix.ByteCount(),
+                           argument.ByteCount() - ConversationPrefix.ByteCount()));
+            if (options.conversation == sandbox::SandboxConversationKind::None) {
+                return Usage();
+            }
+
+            options.hud = true;
         } else if (Is(argument, "--fixed-frame-delta")) {
             options.fixedFrameDelta = true;
         } else if (Is(argument, "--showcase-tour")) {

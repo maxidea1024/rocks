@@ -1008,10 +1008,6 @@
       "source": "Output Name",
       "context": "rocks::material::LayerOutputProperties::outputName DisplayName"
     },
-    "2cb711d3-3c12-c8dd-0266-2a78ddf9158b": {
-      "source": "Bounds",
-      "context": "Category Bounds"
-    },
     "2d219f79-4871-c423-c9e7-254f1bdf16a1": {
       "source": "Sort Priority",
       "context": "rocks::material::TextureSampleParameter2DProperties::sortPriority DisplayName"
@@ -1503,10 +1499,6 @@
     "40f69b8a-2fd0-84f1-6617-459e25143dc6": {
       "source": "Texture Property",
       "context": "rocks::material::TexturePropertyProperties::property DisplayName"
-    },
-    "40f76f80-c946-7ac0-746b-bfb4f61afebb": {
-      "source": "Time",
-      "context": "Category Time"
     },
     "419c010a-4a30-a530-7f43-68cd10b27557": {
       "source": "Sampler Type",

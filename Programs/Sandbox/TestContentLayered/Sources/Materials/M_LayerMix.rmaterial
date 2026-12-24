@@ -24,7 +24,8 @@
           {
             "id": "00000000-0000-06d1-0003-000000000002",
             "type": "Material.SurfaceSlab",
-            "typeVersion": 1
+            "typeVersion": 1,
+            "properties": {"type": "SurfaceSlabProperties", "value": {}}
           },
           {
             "id": "00000000-0000-06d1-0003-000000000003",
@@ -72,7 +73,8 @@
           {
             "id": "00000000-0000-06d1-0003-000000000006",
             "type": "Material.SurfaceSlab",
-            "typeVersion": 1
+            "typeVersion": 1,
+            "properties": {"type": "SurfaceSlabProperties", "value": {}}
           },
           {
             "id": "00000000-0000-06d1-0003-000000000007",
@@ -120,7 +122,8 @@
           {
             "id": "00000000-0000-06d1-0003-00000000000a",
             "type": "Material.SurfaceHorizontalMix",
-            "typeVersion": 1
+            "typeVersion": 1,
+            "properties": {"type": "SurfaceHorizontalMixProperties", "value": {}}
           },
           {
             "id": "00000000-0000-06d1-0003-00000000000b",

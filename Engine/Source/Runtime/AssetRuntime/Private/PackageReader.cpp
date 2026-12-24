@@ -1263,6 +1263,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "RecordedSourceUsed";
     case AssetDiagnosticCode::SoundGraphReferencesOutOfSync:
         return "SoundGraphReferencesOutOfSync";
+    case AssetDiagnosticCode::PlumeSystemCompileFailed:
+        return "PlumeSystemCompileFailed";
+    case AssetDiagnosticCode::PlumeSystemCompileWarning:
+        return "PlumeSystemCompileWarning";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1315,6 +1319,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "UnmatchedParameterOverride";
     case AssetDiagnosticCode::MaterialBakedFallback:
         return "MaterialBakedFallback";
+    case AssetDiagnosticCode::MaterialResultChanged:
+        return "MaterialResultChanged";
     case AssetDiagnosticCode::UnresolvedEntityReference:
         return "UnresolvedEntityReference";
     case AssetDiagnosticCode::CrossLevelReference:
@@ -1425,8 +1431,10 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::SourcePrimingUnknown:
     case AssetDiagnosticCode::UnmatchedParameterOverride:
     case AssetDiagnosticCode::MaterialBakedFallback:
+    case AssetDiagnosticCode::MaterialResultChanged:
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
+    case AssetDiagnosticCode::PlumeSystemCompileWarning:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

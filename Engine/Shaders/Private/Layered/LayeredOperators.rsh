@@ -169,7 +169,7 @@ LayeredPlacement BeginLayeredPlacement(float coverage, float roughness) {
     placement.coverage = coverage;
     placement.transmittanceAbove = float3(1.0, 1.0, 1.0);
     placement.coverageAbove = 0.0;
-    placement.topWeight = 1.0;
+    placement.topWeight = coverage;
     placement.roughness = roughness;
     return placement;
 }

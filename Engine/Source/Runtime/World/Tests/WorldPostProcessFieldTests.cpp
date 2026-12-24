@@ -1,4 +1,5 @@
 #include <Base/InitializerList.h>
+#include <Base/TypeTraits.h>
 #include <Core/Diagnostics/LogStructure.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
@@ -72,8 +73,8 @@ struct ChangeEveryPostProcessField {
     // 기본이 첫 열거자면 둘째로, 아니면 첫째로 바꾼다.
     template <class T>
     static void Change(T& value) noexcept
-        requires __is_enum
-    (T) {
+        requires IsEnumV<T>
+    {
         value = static_cast<T>(static_cast<uint8>(value) == 0 ? 1 : 0);
     }
 };

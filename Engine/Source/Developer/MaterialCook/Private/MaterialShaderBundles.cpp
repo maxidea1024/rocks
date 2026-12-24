@@ -97,8 +97,13 @@ Result<bool> DefaultMaterialComplete(Allocator& allocator,
         const bool axis = (type->flags & shader::ShaderTypeVertexInputAxis) != 0;
         const usize inputs = axis ? shaderTypes.VertexInputTypes().Size() : 1;
         for (usize index = 0; index < inputs; ++index) {
-            if (axis && !shaderTypes.VertexInputTypes()[index].usedWithMaterials) {
-                continue;
+            // 머티리얼에 쓰지 않는 정점 입력과, 그 입력이 스스로 거르는 타입은 세지 않는다.
+            if (axis) {
+                const shader::ShaderVertexInputType& input = shaderTypes.VertexInputTypes()[index];
+                if (!input.usedWithMaterials ||
+                    (input.shouldCompile != nullptr && !input.shouldCompile(*type, 0, facts))) {
+                    continue;
+                }
             }
 
             const shader::VertexInputTypeId input =

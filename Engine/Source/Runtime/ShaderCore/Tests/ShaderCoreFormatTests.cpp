@@ -1067,7 +1067,7 @@ TEST(ShaderCore_LibraryOpenRejectsCorruption) {
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[8] = 2; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[9] = 3; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[10] = 0; }, "header"));
-    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[10] = 4; }, "header"));
+    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[10] = 8; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[11] = 2; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[12] = 1; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[112] = 5; }, "header"));

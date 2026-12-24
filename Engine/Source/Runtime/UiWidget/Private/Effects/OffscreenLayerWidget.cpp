@@ -40,6 +40,33 @@ Result<void> OffscreenLayerWidget::SetPhase(uint32 phase, uint32 count) noexcept
     return Result<void>::Success();
 }
 
+void OffscreenLayerWidget::SetRetainRendering(bool retain) noexcept {
+    retainRendering_ = retain;
+    if (auto live = CachedElement()) {
+        ReapplyProperties(*live);
+    }
+}
+
+bool OffscreenLayerWidget::IsRetainRendering() const noexcept {
+    return retainRendering_;
+}
+
+void OffscreenLayerWidget::SetRenderRules(bool onPhase, bool onInvalidation) noexcept {
+    renderOnPhase_ = onPhase;
+    renderOnInvalidation_ = onInvalidation;
+    if (auto live = CachedElement()) {
+        ReapplyProperties(*live);
+    }
+}
+
+bool OffscreenLayerWidget::RendersOnPhase() const noexcept {
+    return renderOnPhase_;
+}
+
+bool OffscreenLayerWidget::RendersOnInvalidation() const noexcept {
+    return renderOnInvalidation_;
+}
+
 void OffscreenLayerWidget::RequestRender() noexcept {
     if (auto live = CachedElement()) {
         StaticElementCast<OffscreenLayer>(*live).RequestRender();
@@ -76,6 +103,8 @@ void OffscreenLayerWidget::ApplyProperties(Element& element, PropertyApplyReport
     auto& native = StaticElementCast<OffscreenLayer>(element);
     report.Check("effectTint", native.SetEffectTint(effectTint_));
     report.Check("phase", native.SetPhase(phase_, phaseCount_));
+    native.SetRetainRendering(retainRendering_);
+    native.SetRenderRules(renderOnPhase_, renderOnInvalidation_);
     // 같은 값이면 요소가 아무것도 하지 않는다(tint·phase 때마다 다시 넣어도 갱신·진단이 없다 —
     // Docs/Design/UiToolkit 41.14절 2항).
     native.SetTextureParameter(effectTextureParameter_);

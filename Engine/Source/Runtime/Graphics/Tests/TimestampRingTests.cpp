@@ -12,10 +12,11 @@ namespace {
 // pool 칸 번호 × 10을 tick으로 내는 원본이다. 읽은 횟수와 다음 응답을 시험이 정한다.
 class FakeSource final : public TimestampSource {
 public:
-    TimestampReadState ReadTimestamps(uint32 first, uint32 count, uint64* ticks) noexcept override {
+    TimestampReadState ReadTimestamps(TimestampRange range, uint64* ticks) noexcept override {
         ++reads;
-        for (uint32 index = 0; index < count; ++index) {
-            ticks[index] = uint64{first + index} * 10;
+        slot = range.slot;
+        for (uint32 index = 0; index < range.count; ++index) {
+            ticks[index] = uint64{range.first + index} * 10;
         }
 
         return state;
@@ -23,6 +24,7 @@ public:
 
     TimestampReadState state = TimestampReadState::Ready;
     uint32 reads = 0;
+    uint32 slot = 0;
 };
 
 } // namespace
@@ -32,7 +34,8 @@ TEST(TimestampRing_ValuesAppearOnlyAfterTheirFence) {
     TimestampRing ring(allocator);
     FakeSource source;
     CHECK(ring.Allocate().Error() == ErrorCode::Unsupported);
-    REQUIRE(ring.Reset(2, 4));
+    CHECK(!ring.Reset(0, 8, 4) && !ring.Reset(2, 8, 0) && !ring.Reset(2, 3, 4));
+    REQUIRE(ring.Reset(2, 8, 4));
     auto first = ring.Allocate();
     auto second = ring.Allocate();
     REQUIRE(first && second);
@@ -64,12 +67,14 @@ TEST(TimestampRing_BusyWhenEverySlotIsInFlight) {
     SystemAllocator allocator;
     TimestampRing ring(allocator);
     FakeSource source;
-    REQUIRE(ring.Reset(2, 2));
+    REQUIRE(ring.Reset(2, 6, 2));
     REQUIRE(ring.Allocate());
     ring.Close(1, true);
     auto second = ring.Allocate();
     REQUIRE(second);
-    CHECK(second.Value().index == 2);
+    // 앞 제출이 쓴 칸 하나 뒤에 잇는다.
+    CHECK(second.Value().index == 1);
+    CHECK(ring.OpenRange().slot == 1);
     REQUIRE(ring.Allocate());
     // slot당 한도를 넘으면 CapacityExceeded다.
     CHECK(ring.Allocate().Error() == ErrorCode::CapacityExceeded);
@@ -79,7 +84,7 @@ TEST(TimestampRing_BusyWhenEverySlotIsInFlight) {
     ring.Harvest(1, source);
     auto third = ring.Allocate();
     REQUIRE(third);
-    CHECK(third.Value().index == 0 && third.Value().query == 4);
+    CHECK(third.Value().index == 3 && third.Value().query == 4);
     ring.Close(3, true);
     ring.Harvest(3, source);
     // 쓴 순서대로 나오며 out이 작으면 나머지는 다음 호출로 간다.
@@ -95,7 +100,7 @@ TEST(TimestampRing_DisjointAndFailedSubmissionsAreMarkedInvalid) {
     SystemAllocator allocator;
     TimestampRing ring(allocator);
     FakeSource source;
-    REQUIRE(ring.Reset(4, 4));
+    REQUIRE(ring.Reset(4, 16, 4));
     REQUIRE(ring.Allocate());
     ring.Close(1, true);
     REQUIRE(ring.Allocate());
@@ -108,6 +113,67 @@ TEST(TimestampRing_DisjointAndFailedSubmissionsAreMarkedInvalid) {
     REQUIRE(ring.Collect(Span<TimestampSample>(samples)) == 2);
     CHECK(samples[0].disjoint && samples[0].ticks == 0);
     CHECK(samples[1].disjoint && samples[1].ticks == 0);
+}
+
+// 제출이 쓴 만큼만 칸을 갖는다: 하나씩 쓰는 제출은 한도 × slot보다 작은 pool에도 모두 들어간다.
+TEST(TimestampRing_SmallSubmissionsShareThePool) {
+    SystemAllocator allocator;
+    TimestampRing ring(allocator);
+    FakeSource source;
+    REQUIRE(ring.Reset(8, 16, 8));
+    for (uint32 index = 0; index < 8; ++index) {
+        auto write = ring.Allocate();
+        REQUIRE(write);
+        CHECK(write.Value().index == index);
+        ring.Close(index + 1, true);
+    }
+
+    CHECK(ring.NextRange().count == 0);
+    CHECK(ring.Allocate().Error() == ErrorCode::Busy);
+    ring.Harvest(8, source);
+    CHECK(ring.Ready() == 8 && source.slot == 7);
+}
+
+// pool 끝이 모자라면 앞으로 감고, 아직 회수하지 않은 칸은 넘지 않는다.
+TEST(TimestampRing_WrapsWithoutTouchingPendingQueries) {
+    SystemAllocator allocator;
+    TimestampRing ring(allocator);
+    FakeSource source;
+    REQUIRE(ring.Reset(8, 10, 4));
+    for (uint32 submission = 0; submission < 2; ++submission) {
+        for (uint32 index = 0; index < 4; ++index) {
+            REQUIRE(ring.Allocate());
+        }
+
+        ring.Close(submission + 1, true);
+    }
+
+    // 앞이 아직 쓰이므로 끝에 남은 두 칸만 준다.
+    CHECK(ring.NextRange().first == 8 && ring.NextRange().count == 2);
+    REQUIRE(ring.Allocate());
+    REQUIRE(ring.Allocate());
+    CHECK(ring.Allocate().Error() == ErrorCode::Busy);
+    ring.Close(3, true);
+    CHECK(ring.NextRange().count == 0);
+    // 첫 제출만 회수하면 그 칸까지만 감아 쓴다.
+    ring.Harvest(1, source);
+    CHECK(ring.NextRange().first == 0 && ring.NextRange().count == 4);
+    for (uint32 index = 0; index < 4; ++index) {
+        auto write = ring.Allocate();
+        REQUIRE(write);
+        CHECK(write.Value().index == index);
+    }
+
+    CHECK(ring.Allocate().Error() == ErrorCode::CapacityExceeded);
+    ring.Close(4, true);
+    CHECK(ring.NextRange().count == 0);
+    ring.Harvest(4, source);
+    TimestampSample samples[16];
+    REQUIRE(ring.Collect(Span<TimestampSample>(samples)) == 14);
+    CHECK(samples[8].query == 9 && samples[8].ticks == 80);
+    CHECK(samples[10].query == 11 && samples[10].ticks == 0);
+    // 모두 비면 이어 쓰되, 끝이 모자라면 처음부터다.
+    CHECK(ring.NextRange().first == 4 && ring.NextRange().count == 4);
 }
 
 TEST(TimestampRing_CalibrationMapsGpuTicksToCpuTime) {

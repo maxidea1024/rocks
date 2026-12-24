@@ -132,6 +132,9 @@ void InspectorSource::ReadContainer(InspectorNode& node) noexcept {
         return;
     }
 
+    // 담은 struct가 바뀌어 곧 다시 지을 표의 배열은 없을 수 있다. 다시 짓기가 고치므로 알리지
+    // 않는다.
+    const bool rebuilding = structureChanged_;
     const ValueKind kind = node.field->value.kind;
     const bool keyed = kind == ValueKind::Set || kind == ValueKind::Map;
     InspectorElements elements(allocator_);
@@ -162,7 +165,7 @@ void InspectorSource::ReadContainer(InspectorNode& node) noexcept {
         }
     }
 
-    if (!read) {
+    if (!read && !rebuilding) {
         WarnReadFailure(node, read.Error(), 1);
     }
 }

@@ -1255,10 +1255,12 @@ inline constexpr uint64 DefaultStagingBudgetBytes = uint64{256} << 20;
 
 // --- GPU 계측(RenderBase 13.2절, GX9) ---
 
-// timestamp를 담는 프레임 slot 수와 slot(제출 하나)당 timestamp 한도다. slot이 모두 회수 전이면
-// CommandContext::WriteTimestamp가 기다리지 않고 Busy다.
-inline constexpr uint32 TimestampFrameSlots = 4;
-inline constexpr uint32 MaxTimestampsPerFrame = 256;
+// 회수를 기다릴 수 있는 제출 수, 그 제출들이 나눠 쓰는 query 칸 수, 제출 하나의 timestamp
+// 한도다(제출은 쓴 만큼만 칸을 갖는다). 렌더 그래프는 raster pass마다 제출하므로 화면 프레임
+// 하나가 제출 수십 개다. 자리가 없으면 CommandContext::WriteTimestamp가 기다리지 않고 Busy다.
+inline constexpr uint32 TimestampSubmissions = 128;
+inline constexpr uint32 TimestampPoolQueries = 4096;
+inline constexpr uint32 MaxTimestampsPerSubmission = 256;
 
 // timestamp 하나를 기록할 자리다(TimestampRing::Allocate). query는 결과를 맞춰 볼 번호(1부터
 // 증가), index는 backend query pool 칸이다.
@@ -1267,8 +1269,10 @@ struct TimestampWrite {
     uint32 index = 0;
 };
 
-// backend query pool의 연속 구간이다(제출 전 resolve용).
+// 제출 하나가 쓰는 backend query pool의 연속 구간이다. slot은 제출 slot 번호다(제출마다 query를
+// 따로 두는 backend가 쓴다 — D3D11 disjoint).
 struct TimestampRange {
+    uint32 slot = 0;
     uint32 first = 0;
     uint32 count = 0;
 };

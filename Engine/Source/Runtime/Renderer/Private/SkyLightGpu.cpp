@@ -655,7 +655,9 @@ Result<GraphTexture> AddSkyCubemapCopyPass(RenderGraph& graph, PipelineCache& ca
     return capture;
 }
 
-Result<GraphTexture> ImportSkyLightSpecifiedCubemap(RenderGraph& graph, RenderTextureRef cubemap,
+Result<GraphTexture> ImportSkyLightSpecifiedCubemap(const graphics::Device& device,
+                                                    RenderHandleTable& handles, RenderGraph& graph,
+                                                    RenderTextureRef cubemap,
                                                     uint32 mips) noexcept {
     if (cubemap.IsNull() || mips == 0) {
         Log::Error(LogRenderer,
@@ -665,10 +667,23 @@ Result<GraphTexture> ImportSkyLightSpecifiedCubemap(RenderGraph& graph, RenderTe
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const RenderHandle handle{cubemap.slot};
+    if (auto texture = handles.Texture(handle); texture) {
+        const auto shape = device.GetTextureSubresources(texture.Value());
+        if (shape && (shape.Value().mipLevels != mips || shape.Value().slices != CubeFaceCount)) {
+            Log::Error(LogRenderer,
+                       "Renderer got a specified sky cubemap declared with {Mips} mips x {Faces} "
+                       "faces but the texture has {TextureMips} x {TextureFaces}; the cubemap is "
+                       "not captured",
+                       mips, CubeFaceCount, shape.Value().mipLevels, shape.Value().slices);
+            return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     GraphImportOptions options;
     options.mipLevels = mips;
     options.slices = CubeFaceCount;
-    return graph.ImportTexture(RenderHandle{cubemap.slot}, "SkyLightSpecifiedCubemap", options);
+    return graph.ImportTexture(handle, "SkyLightSpecifiedCubemap", options);
 }
 
 Result<void> AddSkyCubeDownsamplePasses(RenderGraph& graph, PipelineCache& cache,

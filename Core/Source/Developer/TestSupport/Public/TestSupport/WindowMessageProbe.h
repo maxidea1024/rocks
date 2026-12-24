@@ -27,4 +27,7 @@ bool HasThreadWakeMessage() noexcept;
 // 왼쪽 위에서 width × height(물리 픽셀)다. 보내지 못하면 false다.
 bool SendWindowDpiChanged(void* nativeWindow, uint32 dpi, int32 width, int32 height) noexcept;
 
+// 앞 창이 이 프로세스의 것인지다(앞 창이 없으면 거짓).
+bool OwnsForegroundWindow() noexcept;
+
 } // namespace rocks::test

@@ -339,6 +339,8 @@ render::ViewDesc MakeDecalSupplyView(render::RenderPath path, uint32 frame) noex
     view.outputSize = RenderSize;
     view.renderPath = path;
     view.preExposure = DecalTestPreExposure;
+    // 기본값(1)은 깊이만 남긴다. 이 장면은 custom stencil도 읽는다.
+    view.customDepthSettings.mode = 3;
     view.realtimeUpdate = true;
     view.motionBlur = false;
     view.post.antiAliasing = render::AntiAliasingMethod::None;

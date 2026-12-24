@@ -314,7 +314,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     RemoveMaterials(packet.changes);
     RemoveSparseVolumeTextures(packet.changes);
     RemoveProfiles(packet.changes);
-    ApplyMaterialChanges(frame);
+    ApplyMaterialChanges(packet.scene);
     // 입자 묶음(53.13절 FU13)이다. 머티리얼 판정 뒤, 행 상태를 올리는 GPU Scene 갱신 앞이다.
     if (auto built = particles_.Build(packet.particles, particleSettings_, maxParticleDataElements_,
                                       meshes_, materials_, scene, frame);
@@ -788,14 +788,14 @@ void Renderer::RemoveProfiles(const SceneChangeList& changes) noexcept {
                      materialContractViolations_);
 }
 
-void Renderer::ApplyMaterialChanges(uint64 frame) noexcept {
+void Renderer::ApplyMaterialChanges(RenderSceneId applying) noexcept {
     // 머티리얼은 렌더러 전역이라 모든 장면의 행을 다시 만든다(이번 packet 장면만이 아니다).
     if (!materials_.Changed().IsEmpty() || materials_.ContextChanged()) {
         ++materialRevision_;
     }
 
     for (UniquePtr<RenderScene>& scene : scenes_) {
-        scene->RebuildRowsUsing(materials_.Changed(), materials_, frame);
+        scene->RebuildRowsUsing(materials_.Changed(), materials_, scene->Id() == applying);
     }
 
     materials_.ClearChanged();

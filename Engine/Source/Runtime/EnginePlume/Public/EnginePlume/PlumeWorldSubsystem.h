@@ -1,0 +1,301 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/TypeKey.h>
+#include <EnginePlume/PlumeEffectHandle.h>
+#include <EnginePlume/PlumeEffectOwner.h>
+#include <EnginePlume/PlumeSystemRuntimeData.h>
+#include <Plume/ParticleAllocationEstimate.h>
+#include <Plume/PlumeAgeDriver.h>
+#include <Plume/PlumeInstanceSimSettings.h>
+#include <Plume/PlumeSimulationHost.h>
+#include <Plume/PlumeSystemBatch.h>
+#include <Plume/PlumeSystemInstance.h>
+#include <World/TickScheduler.h>
+#include <World/World.h>
+
+namespace rocks {
+
+// Plume phase 수다(PrePhysics·PostPhysics·LateUpdate·PreRender — Docs/Design/Plume/08-Simulation/
+// 08.22-Pu5hWorldAndComponent.ko.md 8.22.3절).
+inline constexpr uint32 PlumePhaseCount = 4;
+
+// Plume phase 번호다(묶음 키·AddEffect·SetEffectPhase의 phase 인자).
+inline constexpr uint32 PlumePrePhysicsPhase = 0;
+inline constexpr uint32 PlumePostPhysicsPhase = 1;
+inline constexpr uint32 PlumeLateUpdatePhase = 2;
+inline constexpr uint32 PlumePreRenderPhase = 3;
+
+// Plume phase 번호(0–3)의 World tick 단계다. 범위 밖이면 PreRender다.
+constexpr TickPhase PlumePhaseTickPhase(uint32 phase) noexcept {
+    switch (phase) {
+    case PlumePrePhysicsPhase:
+        return TickPhase::PrePhysics;
+    case PlumePostPhysicsPhase:
+        return TickPhase::PostPhysics;
+    case PlumeLateUpdatePhase:
+        return TickPhase::LateUpdate;
+    default:
+        return TickPhase::PreRender;
+    }
+}
+
+// World 하나의 Plume 효과를 Plume phase마다 묶음으로 도는 World subsystem이다(UE
+// FNiagaraWorldManager — 8.22.3·8.22.11절). 호스트(PlumeSimulationHost) 하나를 갖고, phase 넷마다
+// subsystem tick 함수를 걸어 phase 항목 0에서 프레임을 열고(BeginFrame) 항목마다 그 phase 무리를
+// 돈 뒤(TickGroup) 마지막 항목에서 닫는다(EndFrame). 묶음 표의 키는 (공유 실행 데이터, phase)다.
+//
+// EnginePlume 모듈이 시작 때 WorldSubsystemCatalog에 올린다(모듈을 적재한 대상의 World에 생긴다).
+// 전용 서버 대상은 모듈을 링크하지 않아 subsystem이 없고, 그러면 효과는 활성되지 않는다(PUD159).
+// 모듈을 적재하지 않는 시험·도구는 World 설명에 직접 넣는다:
+//   desc.subsystems = Span<const WorldSubsystemType>(types);   // PlumeWorldSubsystem::Type() 포함
+//
+// 사용 예(효과 컴포넌트가 활성할 때):
+//   PlumeWorldSubsystem* plume = world.GetSubsystem<PlumeWorldSubsystem>();
+//   auto effect = plume->AddEffect(data, phase, owner, instanceSettings);
+//   PlumeSystemInstance* instance = plume->FindInstance(effect.Value());
+//
+// solo 효과(08.23-Pu5h3cPhaseSoloTime.ko.md)는 묶음 phase 항목이 돌리지 않고 소유 컴포넌트의 보조
+// tick이 TickSoloEffect로 돌린다. solo 옮기기는 프레임 경계에서 한다(PUD188).
+//
+// 프레임 규칙:
+// - phase 항목 0이 프레임 처음이다: 소유자 phaseOf로 원하는 phase를 다시 정하고, solo 표지를
+//   맞추고, 원하는 phase와 놓인 phase가 다른 효과를 옮긴 뒤 BeginFrame을 부른다(시간은 World
+//   배율이 들어간 delta). pause 프레임에는 어느 항목도 돌지 않는다.
+// - 각 항목은 그 phase 효과에 소유자 변환을 넣고, 무리를 돌고, 무리 안에서 모은 완료 알림을 보낸다.
+// - 마지막 항목(PreRender)이 EndFrame 뒤 solo 표지를 맞추고 효과를 옮긴 뒤 효과가 0인 묶음을
+//   지운다.
+// - 이미 돌았거나 도는 phase에 더하는 효과는 아직 돌지 않은 다음 phase 묶음에 놓인다(남은 phase가
+//   없으면 PrePhysics — 다음 프레임에 돈다).
+//
+// 스레드: World 게임 스레드 전용이다.
+class ROCKS_ENGINEPLUME_API PlumeWorldSubsystem final : public WorldSubsystem {
+public:
+    explicit PlumeWorldSubsystem(Allocator& allocator) noexcept;
+    ~PlumeWorldSubsystem() override;
+
+    PlumeWorldSubsystem(const PlumeWorldSubsystem&) = delete;
+    PlumeWorldSubsystem& operator=(const PlumeWorldSubsystem&) = delete;
+
+    // World subsystem 목록에 넣을 생성 정보다(이름 "Plume", Game·Editor·Tryout·Preview World —
+    // PUD166).
+    static WorldSubsystemType Type() noexcept;
+
+    // 호스트를 만든다(호스트 난수 seed 0 — PUD167). 오류: 할당 실패.
+    Result<void> Initialize(World& world) noexcept override;
+    // phase 넷의 subsystem tick 함수를 건다(함수 번호 = phase 번호, pause 중 돌지 않음, priority는
+    // phase 0만 −2이고 나머지는 0 — 프레임 처음은 효과 solo 보조 tick(−1)보다 먼저, 다른 항목은
+    // 뒤에 돈다, PUD188). 실패는 Error 로그다(phase 0이 없으면 프레임이 열리지 않아 아무 효과도
+    // 돌지 않고, 다른 phase가 없으면 그 phase 효과가 돌지 않는다 — phase 3이 없으면 프레임 끝 일은
+    // 다음 phase 0 처음에 한다).
+    void PostInitialize(World& world) noexcept override;
+    // 정리한다(phase 항목을 풀고 모든 효과·묶음·호스트를 지운다 — UE OnWorldCleanup). 뒤로 효과를
+    // 더할 수 없다.
+    void OnWorldEndPlay(World& world) noexcept override;
+    void Deinitialize(World& world) noexcept override;
+    void OnTickFunction(World& world, uint8 function, const TickContext& context) noexcept override;
+
+    // 효과 하나를 더한다: (data, 놓을 phase) 묶음을 찾거나 만들고 인스턴스를 더해 활성한 뒤
+    // (PlumeSystemBatch::AddInstance — 다음 무리 tick에 생성) 완료 처리기를 건다. phase는 원하는
+    // phase다(실효 phase — 8.22.6절). 놓을 phase는 위 프레임 규칙을 따른다. 새 효과의 활성 번호는
+    // 1이다(더하기가 첫 활성이다). 더하는 동안 끝난 인스턴스(돌 이미터 없음, warmup 중 완료)는
+    // AddEffect 안에서 완료 함수를 부른다(활성 번호 1 — 받는 쪽은 AddEffect가 돌아오기 전에 그
+    // handle을 본다, UE ActivateInternal의 동기 완료와 같다).
+    // 오류(효과를 만들지 않는다): 정리됨·초기화 전 ShuttingDown, 무리 tick 안(완료 처리기)
+    // WrongContext, 빈 data·phase ≥ 4 InvalidArgument, 묶음 만들기·인스턴스 더하기 오류
+    // (PlumeSimulationHost::AddSystem·PlumeSystemBatch::AddInstance), 할당 실패.
+    Result<PlumeEffectHandle> AddEffect(SharedPtr<const PlumeSystemRuntimeData> data, uint32 phase,
+                                        const PlumeEffectOwner& owner,
+                                        const PlumeInstanceSimSettings& instanceSettings) noexcept;
+
+    // 효과를 지운다(인스턴스를 지우고 handle을 무효로 만든다 — 늘 바로, PUD169). 빈 묶음은 프레임
+    // 끝 정리가 지운다. 프레임이 닫혀 있으면(프레임 사이·편집 World) 바로 지운다(알림 중인 묶음은
+    // 다음 기회에). 무리 밖 완료 함수 안에서 불러도 된다(객체 소멸은 알림 끝 뒤). 오류: 낡은 handle
+    // StaleHandle, 무리 tick 안 WrongContext.
+    Result<void> RemoveEffect(PlumeEffectHandle effect) noexcept;
+
+    // 효과의 인스턴스다(낡은 handle이면 nullptr). 다음 RemoveEffect·정리까지 유효하다.
+    PlumeSystemInstance* FindInstance(PlumeEffectHandle effect) const noexcept;
+
+    // 원하는 phase를 바꾼다. 늦어지고 놓인 phase가 이번 프레임에 아직 돌지 않았으면 바로 옮기고,
+    // 아니면 다음 경계(phase 항목 0 처음·프레임 끝)에서 옮긴다(PUD168). solo 인스턴스는 옮기지
+    // 않는다(PU5h3이 보조 tick phase를 바꾼다). 옮기는 동안 생긴 완료(꺼진 묶음으로 옮김)는
+    // 모았다가 옮긴 뒤 보낸다. 오류: 낡은 handle StaleHandle, phase ≥ 4 InvalidArgument, 무리 tick
+    // 안 WrongContext, 옮기기 오류(호스트 알림 중의 WrongContext는 다음 경계로 미루고 성공이다).
+    Result<void> SetEffectPhase(PlumeEffectHandle effect, uint32 phase) noexcept;
+
+    // 활성 번호를 올리고 돌려준다(완료 알림 중복 막기 — 8.22.7절). 오류: 낡은 handle StaleHandle.
+    Result<uint64> BeginEffectActivation(PlumeEffectHandle effect) noexcept;
+
+    // 원하는 phase와 놓인 phase다. 오류: 낡은 handle StaleHandle.
+    Result<uint32> EffectPhase(PlumeEffectHandle effect) const noexcept;
+    Result<uint32> PlacedPhase(PlumeEffectHandle effect) const noexcept;
+
+    // ---- solo·전진(08.23-Pu5h3cPhaseSoloTime.ko.md — UE UpdateInstanceSoloMode·컴포넌트 solo
+    // tick) ----
+    // 효과의 원하는 solo 표지를 둔다. 호스트 프레임이 닫혀 있고 호스트가 알림 중이 아니면 바로
+    // 옮기고(PlumeSimulationHost::SetSolo — solo가 풀려 home으로 돌아오면 원하는 phase로도 옮긴다),
+    // 프레임이 열려 있으면 프레임 끝, 알림 중이면 다음 경계(phase 항목 0 처음·프레임 끝)에서
+    // 옮긴다(PUD188). 경계에서 옮기지 못하면 효과마다 한 번 경고하고 표지를 실제 값으로 되돌린다.
+    //   (void)plume->SetEffectSolo(effect, true);
+    // 오류(표지 그대로): 무리 tick 안 WrongContext, 낡은 handle StaleHandle, 바로 옮긴 SetSolo의
+    // 오류(꺼진 묶음의 인스턴스를 solo로 — WrongContext).
+    Result<void> SetEffectSolo(PlumeEffectHandle effect, bool solo) noexcept;
+
+    // 원하는 solo 표지다(낡은 handle은 거짓 — 시험·디버거·컴포넌트).
+    bool IsEffectSolo(PlumeEffectHandle effect) const noexcept;
+
+    // solo 인스턴스의 나이 갱신 한 번이다(PlumeTickAgeDriver — 8.20.4절, 컴포넌트 보조 tick이
+    // 부른다). 완료는 무리 밖이라 그 안에서 바로 완료 함수를 부른다(호스트 알림 안 — 거기서
+    // SetEffectSolo는 다음 경계로 미뤄지고 TickSoloEffect·AdvanceEffect는 WrongContext다).
+    //   (void)plume->TickSoloEffect(effect, driver, 1.0f / 60.0f);
+    // 오류: 무리 tick 안 WrongContext, 낡은 handle StaleHandle, PlumeTickAgeDriver 오류(solo가
+    // 아니면 WrongContext). 수명: 완료 함수가 효과를 지울 수 있다(돌아온 뒤 handle을 다시 본다).
+    Result<void> TickSoloEffect(PlumeEffectHandle effect, PlumeAgeDriver& driver,
+                                float deltaTime) noexcept;
+
+    // 효과를 dt로 ticks번 전진한다(PlumeSimulationHost::AdvanceSimulation·
+    // AdvanceSimulationByTime — 8.20.3절, solo가 아니면 잠시 solo 묶음에서 돈다). 완료 알림은
+    // TickSoloEffect와 같다. 오류: 무리 tick 안 WrongContext, 낡은 handle StaleHandle, 호스트 오류.
+    Result<void> AdvanceEffect(PlumeEffectHandle effect, int32 ticks, float deltaTime) noexcept;
+    Result<void> AdvanceEffectByTime(PlumeEffectHandle effect, float seconds,
+                                     float deltaTime) noexcept;
+
+    // 정리됐는가(UE bIsTearingDown).
+    bool IsCleanedUp() const noexcept {
+        return cleanedUp_;
+    }
+
+    // 조회(시험·디버거): 묶음 수, 묶음 하나와 그 phase(전제: index < BatchCount()), 효과 수,
+    // 호스트(정리 뒤 nullptr).
+    usize BatchCount() const noexcept {
+        return batches_.Size();
+    }
+
+    PlumeSystemBatch* Batch(usize index) const noexcept {
+        return batches_[index].batch;
+    }
+
+    uint32 PhaseOf(usize index) const noexcept {
+        return batches_[index].phase;
+    }
+
+    usize EffectCount() const noexcept {
+        return liveEffects_;
+    }
+
+    const PlumeSimulationHost* Host() const noexcept {
+        return host_.Get();
+    }
+
+    // data의 이미터 emitter 할당 추정이다(그 data의 묶음이 없으면 nullptr — 시험·디버거).
+    const ParticleAllocationEstimate* FindEstimate(const PlumeSystemRuntimeData& data,
+                                                   usize emitter) const noexcept;
+
+private:
+    // 공유 값 하나의 이미터 할당 추정이다(8.22.4절 — 실행 중 바뀌므로 공유 값 밖).
+    struct EstimateRecord {
+        explicit EstimateRecord(Allocator& allocator) noexcept : estimates(allocator) {
+        }
+
+        const PlumeSystemRuntimeData* key = nullptr;
+        Array<UniquePtr<ParticleAllocationEstimate>> estimates;
+        // 이 공유 값의 묶음 수다(0이 되면 기록을 지운다).
+        uint32 batches = 0;
+    };
+
+    // 묶음 표 항목이다.
+    struct BatchEntry {
+        SharedPtr<const PlumeSystemRuntimeData> data;
+        uint32 phase = 0;
+        PlumeSystemBatch* batch = nullptr;
+        EstimateRecord* estimates = nullptr;
+        // 이 묶음(과 그 solo 묶음)의 효과 수다.
+        uint32 effects = 0;
+    };
+
+    // 효과 기록이다(번호 = handle index).
+    struct EffectRecord {
+        uint32 generation = 1;
+        bool live = false;
+        PlumeSystemInstance* instance = nullptr;
+        // 인스턴스의 home 묶음이다(solo여도 home).
+        PlumeSystemBatch* home = nullptr;
+        SharedPtr<const PlumeSystemRuntimeData> data;
+        uint32 phase = 0;
+        uint32 placed = 0;
+        PlumeEffectOwner owner;
+        uint64 activation = 0;
+        bool transformWarned = false;
+        bool velocityWarned = false;
+        // 원하는 solo 표지다(실제 값은 instance->IsForcedSolo — 다르면 경계가 맞춘다).
+        bool solo = false;
+        bool soloWarned = false;
+    };
+
+    // 무리 tick 안에서 모은 완료 알림이다.
+    struct PendingNotice {
+        PlumeEffectHandle effect;
+        uint64 activation = 0;
+    };
+
+    EffectRecord* Find(PlumeEffectHandle effect) noexcept;
+    const EffectRecord* Find(PlumeEffectHandle effect) const noexcept;
+    // phase에 지금 더하면 놓일 phase다(강등 규칙).
+    uint32 Placement(uint32 phase) const noexcept;
+    BatchEntry* FindEntry(const PlumeSystemBatch* batch) noexcept;
+    Result<BatchEntry*> FindOrAddEntry(const SharedPtr<const PlumeSystemRuntimeData>& data,
+                                       uint32 phase) noexcept;
+    Result<EstimateRecord*> FindOrAddEstimates(const PlumeSystemRuntimeData& data) noexcept;
+    // 효과를 phase 묶음으로 옮긴다(옮기는 동안 완료 알림은 모은다 — 보내기는 부르는 쪽).
+    Result<void> MoveEffect(PlumeEffectHandle effect, uint32 phase) noexcept;
+    // solo 표지와 실제 solo가 다른 효과를 맞추고, 원하는 phase와 놓인 phase가 다른 효과를 옮긴다
+    // (프레임 경계).
+    void RelocateEffects() noexcept;
+    // 표지대로 호스트 SetSolo를 부른다(실패는 효과마다 한 번 경고하고 표지를 되돌린다).
+    void ReconcileSolo(PlumeEffectHandle effect) noexcept;
+    // 프레임 처음에 소유자 phaseOf로 원하는 phase를 다시 정한다(PUD183 — solo 효과는 건너뛴다).
+    void RefreshPhases() noexcept;
+    // 효과 하나의 원하는 phase를 다시 정한다(phaseOf 없으면 그대로 — solo가 풀릴 때도 부른다).
+    void RefreshPhase(PlumeEffectHandle effect) noexcept;
+    void RemoveEmptyEntries() noexcept;
+    void SupplyTransforms(uint32 phase) noexcept;
+    void OnInstanceComplete(PlumeEffectHandle effect) noexcept;
+    void Dispatch(PlumeEffectHandle effect, uint64 activation) noexcept;
+    // 모은 알림을 보낸다(무리 tick·옮기기 중이거나 이미 보내는 중이면 아무것도 하지 않는다).
+    void DispatchNotices() noexcept;
+    // 닫힌 프레임이면 빈 묶음을 지운다.
+    void RemoveEmptyEntriesIfIdle() noexcept;
+    void RunPhase(uint32 phase, const TickContext& context) noexcept;
+    void Cleanup(World& world) noexcept;
+
+    Allocator& allocator_;
+    World* world_ = nullptr;
+    Array<EffectRecord> effects_;
+    Array<uint32> freeEffects_;
+    Array<BatchEntry> batches_;
+    Array<UniquePtr<EstimateRecord>> estimates_;
+    Array<PendingNotice> notices_;
+    // 호스트는 표 뒤에 선언한다: 먼저 없어져야 이미터가 놓는 추정 기록·공유 값이 살아 있다.
+    UniquePtr<PlumeSimulationHost> host_;
+    usize liveEffects_ = 0;
+    // 이번 프레임에 마지막으로 시작한 phase다(처음 프레임 전 −1 — 프레임 끝 뒤에도 다음 phase 항목
+    // 0까지 PreRender로 남는다).
+    int32 phaseCursor_ = -1;
+    bool inGroupTick_ = false;
+    // 옮기기 중(알림을 모은다)인 깊이다.
+    uint32 deferNotices_ = 0;
+    bool dispatching_ = false;
+    bool cleanedUp_ = false;
+    bool beginWarned_ = false;
+    bool tickWarned_ = false;
+};
+
+} // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::PlumeWorldSubsystem, ROCKS_ENGINEPLUME_API)

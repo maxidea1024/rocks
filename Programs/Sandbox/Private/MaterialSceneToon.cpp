@@ -65,7 +65,12 @@ constexpr double MinimumChange = 0.05;
 constexpr double ToneTolerance = 0.03;
 constexpr double MinimumToneShare = 0.25;
 constexpr double MinimumToneCoverage = 0.85;
-constexpr uint32 MinimumDiffuseSteps = 3;
+// N·L ≥ 0이면 ramp의 오른쪽 절반만 읽으므로 평평한 단계는 둘(0.5와 0.75)이다.
+constexpr uint32 MinimumDiffuseSteps = 2;
+// Deferred는 거친 면의 반사 방향을 법선 쪽으로 기울이고 Forward+는 거울 방향을
+// 쓴다(Renderer 30.3절). 반사만 보이는 금속에서는 그만큼 하늘의 다른 곳을 읽는다.
+constexpr double ReflectionDirectionMean = 0.08;
+constexpr double ReflectionDirectionPixel = 0.25;
 
 struct PixelRect {
     int32 left;
@@ -142,7 +147,8 @@ double LargestGap(const Vec3d& a, const Vec3d& b) noexcept {
 
 // rect 안 화소마다 actual과 expected의 상대 오차다. 두 함수는 (열, 행)의 색을 준다.
 template <typename Actual, typename Expected>
-Difference Compare(const PixelRect& rect, const Actual& actual, const Expected& expected) noexcept {
+Difference Compare(const PixelRect& rect, const Actual& actual, const Expected& expected,
+                   double pixelTolerance = PixelTolerance) noexcept {
     Difference result;
     for (int32 row = rect.top; row < rect.bottom; ++row) {
         for (int32 column = rect.left; column < rect.right; ++column) {
@@ -152,7 +158,7 @@ Difference Compare(const PixelRect& rect, const Actual& actual, const Expected& 
                 math::Max(BrightnessFloor, math::Max(PeakOf(want), math::Abs(PeakOf(got))));
             const double relative = LargestGap(got, want) / peak;
             // NaN도 어긋난 화소로 남도록 뒤집어 비교한다.
-            const bool close = relative <= PixelTolerance;
+            const bool close = relative <= pixelTolerance;
             result.outliers += close ? 0.0 : 1.0;
             result.mean += relative <= 1.0 ? relative : 1.0;
             result.brightness += PeakOf(want);
@@ -169,9 +175,9 @@ Difference Compare(const PixelRect& rect, const Actual& actual, const Expected& 
     return result;
 }
 
-void Expect(const char* what, const char* where, const Difference& difference,
-            ToonSceneCheck check) noexcept {
-    const bool ok = difference.pixels != 0 && difference.mean <= MeanTolerance &&
+void Expect(const char* what, const char* where, const Difference& difference, ToonSceneCheck check,
+            double meanTolerance = MeanTolerance) noexcept {
+    const bool ok = difference.pixels != 0 && difference.mean <= meanTolerance &&
                     difference.outliers <= OutlierShare &&
                     difference.brightness >= MinimumBrightness;
     printf("    scene TN %s, %s: mean difference %.4f, outliers %.4f, brightness %.4f, %u pixels\n",
@@ -322,16 +328,17 @@ render::RenderLightDesc ToonSceneLight(uint32 index) noexcept {
     render::RenderLightDesc desc;
     desc.castShadows = false;
     if (index == 1) {
-        // 벽 가까이에 있어 N·L이 넓게 바뀐다.
-        desc.position = Vec3d(WallDistance - 120.0, 60.0, -40.0);
+        // 벽 가까이에 있어 N·L이 넓게 바뀐다. directional과 밝기가 비슷한 자리가 넓어야 ramp를
+        // 광원마다 읽은 것과 합쳐 읽은 것이 갈린다.
+        desc.position = Vec3d(WallDistance - 60.0, 60.0, -40.0);
         desc.attenuationRadius = 2000.0;
-        desc.color = Vec3d(20000.0, 26000.0, 30000.0);
+        desc.color = Vec3d(40000.0, 52000.0, 60000.0);
         return desc;
     }
 
     const bool shadow = index == ToonSceneShadowLight;
     desc.kind = render::RenderLightKind::Directional;
-    desc.direction = (shadow ? ShadowLightDirection : Vec3d(-1.0, -0.4, 0.6))
+    desc.direction = (shadow ? ShadowLightDirection : Vec3d(-0.5, -0.4, 0.6))
                          .NormalizedOr(Vec3d(-1.0, 0.0, 0.0));
     desc.tangent =
         (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
@@ -497,10 +504,13 @@ void CheckToonScene(Span<const render::RenderToonRampSample> ramp,
         }
 
         for (uint32 frame = 0; frame < ToonSceneFrameCount; ++frame) {
+            const bool mirror = other.run == ToonSceneRun::ForwardPlus &&
+                                frame == IndexOf(ToonSceneFrame::SkyMetal);
             Expect(other.name, FrameName(static_cast<ToonSceneFrame>(frame)),
                    Compare(WholeRect(), colorOf(runImages(other.run).frames[frame]),
-                           colorOf(gbuffer.frames[frame])),
-                   check);
+                           colorOf(gbuffer.frames[frame]),
+                           mirror ? ReflectionDirectionPixel : PixelTolerance),
+                   check, mirror ? ReflectionDirectionMean : MeanTolerance);
         }
     }
 }

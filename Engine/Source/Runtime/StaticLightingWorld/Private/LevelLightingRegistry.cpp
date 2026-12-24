@@ -498,6 +498,11 @@ LevelLightingRegistryStats LevelLightingRegistry::Stats() const noexcept {
 void LevelLightingRegistry::OnLevel(void* owner, World& world, ObjectHandle level,
                                     LevelChange change) noexcept {
     (void)world;
+    // 자료는 Adopted에서 이미 올렸다. 배치를 펼친 것은 조명 자료를 바꾸지 않는다.
+    if (change == LevelChange::AdoptionFinished) {
+        return;
+    }
+
     auto* registry = static_cast<LevelLightingRegistry*>(owner);
 #if ROCKS_WITH_EDITOR_DATA
     // 자료가 없는 Level도 광원과 bakedLevels 판정에 든다.
@@ -512,6 +517,8 @@ void LevelLightingRegistry::OnLevel(void* owner, World& world, ObjectHandle leve
         break;
     case LevelChange::LightingDataChanged:
         registry->Reload(level);
+        break;
+    case LevelChange::AdoptionFinished:
         break;
     }
 }
@@ -840,6 +847,7 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
 #endif
     --stats_.pending;
     ++stats_.registered;
+    ++stats_.registrations;
     // 올린 순서로 찾도록 배열 끝으로 옮긴다(뒤 자료를 한 칸씩 당겨 할당이 없다 — 주소는
     // UniquePtr라 그대로다).
     if (const usize index = FindDataIndex(data.level); index != LevelLightingNoIndex) {

@@ -210,8 +210,9 @@ enum class MeshIssue : uint8 {
     // ClothLodVertexBudget은 경고다.
     ClothEditSection,    // 메시 LOD·섹션 번호 밖·원본 없는 LOD·빈 섹션·이미 묶인 섹션(index = 섹션)
     ClothEditDegenerate, // 넓이 0 삼각형(index = 섹션 안 삼각형)
-    ClothEditVertexCount, // 용접 뒤 정점 수가 3–65536 밖(index = 정점 수)
-    ClothEditBind,        // 천 LOD 없음·천 LOD가 이미 매핑됨·lodMap이 다른 천 LOD(index = 메시 LOD)
+    // 용접 뒤 정점 수가 3–65536 밖(index = 정점 수), 마스크 값 수가 정점 수와 다름(index = 값 수)
+    ClothEditVertexCount,
+    ClothEditBind,   // 천 LOD 없음·천 LOD가 이미 매핑됨·lodMap이 다른 천 LOD(index = 메시 LOD)
     ClothEditTarget, // 천·천 LOD·마스크 번호 밖·하나뿐인 LOD 지우기·대상 None 켜기(index = 번호)
     ClothEditName,   // 정리 뒤 빈 이름·None
     ClothLodVertexBudget // 경고: 정점 수가 예산을 넘음(index = 정점 수)

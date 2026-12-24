@@ -103,6 +103,7 @@ Result<void> LevelLightingValues::Swap(ObjectRegistry& registry, const ObjectAcc
     Exchange(data.seed, seed);
     Exchange(data.backendVersion, backendVersion);
     Exchange(data.levelFingerprint, levelFingerprint);
+    Exchange(data.bakeFingerprint, bakeFingerprint);
     Exchange(data.bakedBackend, bakedBackend);
     Exchange(data.bakedQuality, bakedQuality);
     Exchange(data.bakedSettings, bakedSettings);

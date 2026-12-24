@@ -87,7 +87,7 @@ static float VolumetricCloudPassSkippingRadius;
 #include "/Engine/Private/Lighting/SkyLightingSh.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudCommon.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
-#include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"
+#include "/Engine/Private/Sky/SkyAtmosphereLookup.rsh"
 // 대기 광원 0의 불투명 그림자(44.5d절 VC4b2 — 구름 상수 cloudOpaqueShadow)다.
 #define ATMOSPHERE_OPAQUE_SHADOW_LIGHT_DATA forwardLight_lightData
 #define ATMOSPHERE_OPAQUE_SHADOW_ATLAS forwardLight_shadowAtlas

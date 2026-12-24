@@ -819,7 +819,6 @@ render::RenderLightDesc SceneELight(uint32 index) noexcept {
         desc.color = Vec3d(360000.0, 360000.0, 480000.0);
         break;
     }
-
     case 3:
         desc.position = Vec3d(420.0, -40.0, -120.0);
         desc.attenuationRadius = 250.0;
@@ -11554,8 +11553,8 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         TestMaterial::ClearCoat,   TestMaterial::Cloth,         TestMaterial::TwoSidedFoliage,
         TestMaterial::Eye,         TestMaterial::Hair,          TestMaterial::ProfileSkinDefault};
     const TestMaterial wallMaterials[LayeredSceneWallCount] = {
-        TestMaterial::LitConstant, TestMaterial::LayerA, TestMaterial::LayerB,
-        TestMaterial::LayerMix, TestMaterial::LayerCoat};
+        TestMaterial::LitConstant, TestMaterial::LayerA,    TestMaterial::LayerB,
+        TestMaterial::LayerMix,    TestMaterial::LayerCoat, TestMaterial::LayerA};
     const TestMaterial decalMaterials[LayeredSceneDecalCount] = {TestMaterial::DecalBaseColor,
                                                                  TestMaterial::DecalNormalRoughness,
                                                                  TestMaterial::DecalEmissive};
@@ -11587,9 +11586,11 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         decals[index].desc.fadeScreenSize = 0.0;
     }
 
+    render::RenderLightId lightIds[LayeredSceneLightCount];
     render::RenderLightAdd lights[LayeredSceneLightCount];
     for (uint32 index = 0; index < LayeredSceneLightCount; ++index) {
-        lights[index] = {render::RenderLightId{SlotHandle{index, 1}}, LayeredSceneLight(index)};
+        lightIds[index] = render::RenderLightId{SlotHandle{index, 1}};
+        lights[index] = {lightIds[index], LayeredSceneLight(index)};
     }
 
     const render::RenderSkyLightDesc sky = SceneESkyLight();
@@ -11627,6 +11628,9 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         } else {
             packet.changes.materialAssignments =
                 Span<const render::RenderMaterialAssignment>(&assignment, 1);
+            if (read && wall == static_cast<uint32>(LayeredSceneWall::SlabASky)) {
+                packet.changes.lightRemoves = lightIds;
+            }
         }
 
         render::RenderGraphDesc graphDesc;
@@ -11703,14 +11707,14 @@ void CheckLayeredStorages(graphics::Device& device, Allocator& allocator,
                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
                           const MaterialMesh& cube,
                           Array<render::RenderHandle>& removals) noexcept {
-    static_assert(LayeredSceneWallCount == 5,
+    static_assert(LayeredSceneWallCount == 6,
                   "CheckLayeredStorages initializes one image per wall material");
-    Array<uint8> gbuffer[LayeredSceneWallCount] = {Array<uint8>(allocator), Array<uint8>(allocator),
-                                                   Array<uint8>(allocator), Array<uint8>(allocator),
-                                                   Array<uint8>(allocator)};
-    Array<uint8> layered[LayeredSceneWallCount] = {Array<uint8>(allocator), Array<uint8>(allocator),
-                                                   Array<uint8>(allocator), Array<uint8>(allocator),
-                                                   Array<uint8>(allocator)};
+    Array<uint8> gbuffer[LayeredSceneWallCount] = {
+        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
+    Array<uint8> layered[LayeredSceneWallCount] = {
+        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
     const bool layeredSupported =
         render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
                                       device.Caps().features.pixelStores,
@@ -14200,6 +14204,9 @@ void RunCaptureRefreshScene(graphics::Device& device, Allocator& allocator,
 
     Array<Array<uint8>> images(allocator);
     CaptureRefreshChanges changes;
+    // 뒷벽(끝)은 sky light 프레임부터 있다.
+    constexpr uint32 FirstObjects = CaptureRefreshObjectCount - 1;
+    static_assert(static_cast<uint32>(CaptureRefreshObject::Back) == FirstObjects);
     bool complete = opened;
     for (uint32 step = 0; complete && step < CaptureRefreshFrameCount; ++step) {
         const uint64 frame = FirstFrame + 1 + step;
@@ -14214,9 +14221,10 @@ void RunCaptureRefreshScene(graphics::Device& device, Allocator& allocator,
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
-            packet.changes.adds =
-                Span<const render::RenderInstanceAdd>(instances, CaptureRefreshObjectCount);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, FirstObjects);
         } else if (kind == CaptureRefreshFrame::SkyWarm) {
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instances + FirstObjects, 1);
             packet.changes.skyLightChanged = true;
             packet.changes.skyLight = SceneESkyLight();
         }

@@ -213,6 +213,21 @@ internal static class InputValidation
                 }
             }
 
+            if (module.AndroidJavaDirectory is string javaDirectory)
+            {
+                if (request.Toolchain.Platform != NativePlatform.Android)
+                {
+                    throw new ArgumentException($"Module {module.Name}: AndroidJavaDirectory is Android-only, but the toolchain targets " +
+                        $"{request.Toolchain.Platform}. Declare it only when BuildContext.Platform is Android.");
+                }
+
+                if (!Path.IsPathFullyQualified(javaDirectory) || !Directory.Exists(javaDirectory))
+                {
+                    throw new ArgumentException($"Module {module.Name}: AndroidJavaDirectory must be the absolute path of an existing directory: " +
+                        javaDirectory);
+                }
+            }
+
             if (module.RedistributableFiles.Count != 0 && !module.ThirdParty)
             {
                 throw new ArgumentException($"Module {module.Name}: only a third-party module declares RedistributableFiles " +

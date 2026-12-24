@@ -1056,7 +1056,7 @@ private:
     Result<void> AddSparseVolumeTextures(const SceneChangeList& changes, usize& consumed) noexcept;
     void RemoveSparseVolumeTextures(const SceneChangeList& changes) noexcept;
     // 바뀐 머티리얼을 쓰는 모든 장면 행을 다시 만들고 바뀐 목록을 비운다.
-    void ApplyMaterialChanges(uint64 frame) noexcept;
+    void ApplyMaterialChanges(RenderSceneId applying) noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
                             const GpuScene& gpuScene, uint64 frame) noexcept;
     // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2). view보다 먼저 돌고 장면 capture sky의 찍기를

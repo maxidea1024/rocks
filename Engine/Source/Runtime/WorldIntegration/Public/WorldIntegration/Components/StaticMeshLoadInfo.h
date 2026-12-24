@@ -51,6 +51,7 @@ struct StaticMeshLoadInfo {
         slotMaterials.Clear();
         renderSlotMaterials.Clear();
         distanceFieldSelfShadowBias = 0.0f;
+        renderLodCount = 0;
         clothEnvironment.Reset();
     }
 
@@ -93,6 +94,10 @@ struct StaticMeshLoadInfo {
     Array<AssetId> renderSlotMaterials;
     // 메시의 거리장 자기 그림자 거리(cm — Docs/Design/Renderer 37.5i절)다. 0 이상이다.
     float distanceFieldSelfShadowBias = 0.0f;
+    // 렌더 LOD 수다(StaticMeshComponent::RenderLod가 고정 LOD를 이 수로 자른다 — MeshEditor 13.3절
+    // MXR17).
+    uint32 renderLodCount = 0;
+
     // ---- 천 몫(Docs/Design/ClothSimulation 13.4.7절 CXD43) ----
     // 천 환경 충돌 입력이다(단순 충돌 사본·convex 캐시). 컴포넌트는 포인터를 나눈다(할당기가
     // 다르면 깊게 복사한다 — 삼각형 원천과 같은 규칙).

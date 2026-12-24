@@ -871,43 +871,18 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
         // 차 있으면 담긴 struct의 멤버를 올린다(멤버 경로는 그 struct 필드 단계 — AddInstanced와
         // 같다). 비었거나 대상마다 다르면 행이 없다. 표가 lease를 쥐어 멤버 스키마를 지키고, 지을
         // 때 모양을 기록해 다시 읽기가 형 바뀜을 본다(자기 마디가 없다).
-        InspectorShape shape;
-        TypeLease lease;
-        if (queries_.shape != nullptr) {
-            const PropertyPath path{Span<const PathStep>(frame.steps, frame.depth),
-                                    Span<const PathKey>(frame.keys, frame.keyCount)};
-            queries_.shape(queries_.user, frame.group, path, ValueKind::InstancedStruct, false,
-                           shape, lease);
+        const PropertyPath path{Span<const PathStep>(frame.steps, frame.depth),
+                                Span<const PathKey>(frame.keys, frame.keyCount)};
+        auto content = FlatContent(frame.group, path);
+        if (!content) {
+            return Result<void>::Failure(content.Error());
         }
 
-        InspectorFlatShape flat{.group = frame.group,
-                                .pathStart = static_cast<uint32>(table_.steps.Size()),
-                                .pathCount = frame.depth,
-                                .keyStart = static_cast<uint32>(table_.keys.Size()),
-                                .keyCount = frame.keyCount,
-                                .shape = shape};
-        if (auto stored = table_.steps.TryAppend(Span<const PathStep>(frame.steps, frame.depth));
-            !stored) {
-            return stored;
-        }
-
-        if (auto stored = table_.keys.TryAppend(Span<const PathKey>(frame.keys, frame.keyCount));
-            !stored) {
-            return stored;
-        }
-
-        if (auto kept = table_.flatShapes.TryPushBack(flat); !kept) {
-            return kept;
-        }
-
-        if (shape.state != InspectorShapeState::Same || !shape.set || !lease.IsValid()) {
+        if (content.Value().IsEmpty()) {
             return Result<void>::Success();
         }
 
-        fieldStruct = lease.Struct();
-        if (auto kept = table_.leases.TryPushBack(Move(lease)); !kept) {
-            return kept;
-        }
+        fieldStruct = content.Value();
     }
 
     frame.displayOnly = frame.displayOnly || field.editor->exposure == EditExposure::DisplayOnly;
@@ -941,6 +916,44 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
     }
 
     return Result<void>::Success();
+}
+
+Result<StructView> InspectorBuilder::FlatContent(uint32 group, PropertyPath path) noexcept {
+    InspectorShape shape;
+    TypeLease lease;
+    if (queries_.shape != nullptr) {
+        queries_.shape(queries_.user, group, path, ValueKind::InstancedStruct, false, shape, lease);
+    }
+
+    const InspectorFlatShape flat{.group = group,
+                                  .pathStart = static_cast<uint32>(table_.steps.Size()),
+                                  .pathCount = static_cast<uint32>(path.steps.Size()),
+                                  .keyStart = static_cast<uint32>(table_.keys.Size()),
+                                  .keyCount = static_cast<uint32>(path.keys.Size()),
+                                  .shape = shape};
+    auto stored = table_.steps.TryAppend(path.steps);
+    if (stored) {
+        stored = table_.keys.TryAppend(path.keys);
+    }
+
+    if (stored) {
+        stored = table_.flatShapes.TryPushBack(flat);
+    }
+
+    if (!stored) {
+        return Result<StructView>::Failure(stored.Error());
+    }
+
+    if (shape.state != InspectorShapeState::Same || !shape.set || !lease.IsValid()) {
+        return Result<StructView>::Success(StructView{});
+    }
+
+    const StructView content = lease.Struct();
+    if (auto kept = table_.leases.TryPushBack(Move(lease)); !kept) {
+        return Result<StructView>::Failure(kept.Error());
+    }
+
+    return Result<StructView>::Success(content);
 }
 
 bool InspectorBuilder::CategoryHidden(uint32 source, StringView category) const noexcept {
@@ -1430,12 +1443,80 @@ Result<void> InspectorBuilder::ResolvePathRows() noexcept {
     return Result<void>::Success();
 }
 
+// 경로 행의 경로 글을 푸는 동안 InstancedStruct 자리마다 지금 담긴 struct를 준다. 모양은 표에
+// 남으므로 행을 만들지 못해도 담긴 형이 바뀌면 다시 짓는다.
+class InspectorBuilder::PathContents final : public PathInstancedTypeResolver {
+public:
+    PathContents(InspectorBuilder& builder, uint32 group) noexcept
+        : builder_(builder), group_(group) {
+    }
+
+    Result<void> InstancedType(PropertyPath prefix, TypeLease& out) noexcept override {
+        out = TypeLease{};
+        auto content = builder_.FlatContent(group_, prefix);
+        if (!content) {
+            failure_ = content.Error();
+            return Result<void>::Failure(failure_);
+        }
+
+        if (content.Value().IsEmpty()) {
+            unset_ = true;
+            return Result<void>::Success();
+        }
+
+        // 표가 방금 쥔 lease다. 해석기에는 사본을 준다.
+        auto cloned = builder_.table_.leases[builder_.table_.leases.Size() - 1].Clone();
+        if (!cloned) {
+            failure_ = cloned.Error();
+            return Result<void>::Failure(failure_);
+        }
+
+        contents_[prefix.steps.Size() - 1] = content.Value();
+        out = Move(cloned.Value());
+        return Result<void>::Success();
+    }
+
+    // step번째 단계의 InstancedStruct에 담긴 struct다(그 자리가 아니면 빈 view).
+    StructView At(usize step) const noexcept {
+        return contents_[step];
+    }
+
+    // 비었거나 대상마다 달라 담긴 struct를 정하지 못한 자리가 있었는지다.
+    bool Unset() const noexcept {
+        return unset_;
+    }
+
+    // 할당·lease 실패다(없으면 None).
+    ErrorCode Failure() const noexcept {
+        return failure_;
+    }
+
+private:
+    InspectorBuilder& builder_;
+    uint32 group_ = 0;
+    StructView contents_[MaxPropertyPathSteps]{};
+    ErrorCode failure_ = ErrorCode::None;
+    bool unset_ = false;
+};
+
 Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
     // 경로는 행을 기록한 작성기의 타입에서 푼다(컴포넌트 배치의 행이면 그 컴포넌트).
     const Source& source = sources_[customs_[custom].source];
     const TypeLease& base = *source.type;
     PropertyPathBuffer path;
-    if (auto parsed = ParsePropertyPath(base, customs_[custom].field, path); !parsed) {
+    PathContents contents(*this, source.group);
+    if (auto parsed =
+            ParsePropertyPath(base, customs_[custom].field, path, nullptr, nullptr, &contents);
+        !parsed) {
+        if (contents.Failure() != ErrorCode::None) {
+            return Result<void>::Failure(contents.Failure());
+        }
+
+        // 담긴 struct가 없는 것은 값의 상태다(29장 ST6d9 — 알리지 않는다).
+        if (contents.Unset()) {
+            return Result<void>::Success();
+        }
+
         WarnPathRow(custom, "is not a path of fields and array indices");
         return Result<void>::Success();
     }
@@ -1468,7 +1549,7 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
                 source.layout != nullptr ? source.layout->FieldClassOf(tool) : TypeId{};
         }
 
-        const StructView inner = step == 0 ? base.FieldStruct(index) : view.FieldStruct(index);
+        StructView inner = step == 0 ? base.FieldStruct(index) : view.FieldStruct(index);
         if (step + 1 == path.count) {
             if (at.selector != PathSelector::None) {
                 WarnPathRow(custom, "ends at an element; it must end at a field");
@@ -1492,8 +1573,14 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
             field.value.kind == ValueKind::Array || field.value.kind == ValueKind::StaticArray;
         const bool element =
             at.selector == PathSelector::Index && array && field.element.kind == ValueKind::Struct;
-        const bool member =
-            at.selector == PathSelector::None && field.value.kind == ValueKind::Struct;
+        const bool instanced =
+            at.selector == PathSelector::None && field.value.kind == ValueKind::InstancedStruct;
+        const bool member = instanced || (at.selector == PathSelector::None &&
+                                          field.value.kind == ValueKind::Struct);
+        if (instanced) {
+            inner = contents.At(step);
+        }
+
         if ((!element && !member) || inner.IsEmpty()) {
             WarnPathRow(custom, "passes a value that is not a struct or an array element");
             return Result<void>::Success();

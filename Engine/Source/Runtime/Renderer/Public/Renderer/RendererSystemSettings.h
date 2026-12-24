@@ -98,6 +98,9 @@ struct RendererSystemSettings {
     DistanceFieldSettings distanceFields;
     // render.radia.*다(37.5f절).
     RadiaSettings radia;
+    // render.graph.transient_aliasing(UE r.RDG.TransientAllocator)이다. 그래프를 만드는 쪽이
+    // GraphResourcePool::SetTransientAliasing으로 넘긴다.
+    bool transientAliasing = true;
 };
 
 // 지금 스레드에 묶인 CVar snapshot에서 읽는다. 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.

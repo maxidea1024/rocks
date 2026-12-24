@@ -40,6 +40,7 @@ constexpr uint64 TexCoordOffset = 80;
 constexpr uint64 IndicesOffset = 112;
 constexpr uint64 IndexBytes = 12;
 constexpr uint32 LodBytes = 128;
+constexpr uint32 FirstLodMaterial = 2;
 
 // 거리장의 자리다(Renderer 37.5b절): 없음, 고운 mip이 sidecar(스트리밍), 모두 패키지 안, 고운 mip의
 // 기록 크기가 틀림.
@@ -67,11 +68,13 @@ struct MeshNode {
     FieldKind field = FieldKind::None;
     // NoCard가 아니면 카드 하나를 이 방향으로 둔다(StaticMeshCardDirections 이상이면 손상).
     uint32 cardDirection = NoCard;
+    // LOD 수다. LOD l의 section 머티리얼 slot은 FirstLodMaterial + l이다.
+    uint32 lods = 1;
 };
 
-// 정적 메시 키다(LOD 0 — Renderer 38.5d절 RS12d2).
-RenderMeshKey StaticKey(AssetId mesh) noexcept {
-    return RenderMeshKey{mesh, 0, RenderMeshKind::Static};
+// 정적 메시 키다(Renderer 38.5d절 RS12d2).
+RenderMeshKey StaticKey(AssetId mesh, uint32 lod = 0) noexcept {
+    return RenderMeshKey{mesh, lod, RenderMeshKind::Static};
 }
 
 MeshRenderStream Stream(graphics::VertexFormat format, uint64 offset, uint64 bytes) noexcept {
@@ -182,24 +185,32 @@ struct MeshRig {
                 return true;
             }
 
-            auto added = value.renderData.lods.TryEmplaceBack(allocator);
-            if (!added) {
-                return false;
+            for (uint32 index = 0; index < node.lods; ++index) {
+                auto added = value.renderData.lods.TryEmplaceBack(allocator);
+                if (!added) {
+                    return false;
+                }
+
+                StaticMeshRenderLod& lod = *added.Value();
+                lod.vertexCount = VertexCount;
+                lod.data = lodRef;
+                lod.positions = Stream(node.badPositions ? graphics::VertexFormat::Float4
+                                                         : graphics::VertexFormat::Float3,
+                                       PositionsOffset, BasisOffset - PositionsOffset);
+                lod.tangentBasis = Stream(graphics::VertexFormat::Byte4Snorm, BasisOffset,
+                                          TexCoordOffset - BasisOffset);
+                lod.indexFormat = static_cast<uint32>(graphics::IndexFormat::UInt16);
+                lod.indices = Stream(graphics::VertexFormat{}, IndicesOffset, IndexBytes);
+                MeshRenderSection section;
+                section.materialIndex = FirstLodMaterial + index;
+                section.triangleCount = 2;
+                if (!lod.texCoords.TryPushBack(Stream(graphics::VertexFormat::Half4, TexCoordOffset,
+                                                      IndicesOffset - TexCoordOffset)) ||
+                    !lod.sections.TryPushBack(section)) {
+                    return false;
+                }
             }
 
-            StaticMeshRenderLod& lod = *added.Value();
-            lod.vertexCount = VertexCount;
-            lod.data = lodRef;
-            lod.positions = Stream(node.badPositions ? graphics::VertexFormat::Float4
-                                                     : graphics::VertexFormat::Float3,
-                                   PositionsOffset, BasisOffset - PositionsOffset);
-            lod.tangentBasis = Stream(graphics::VertexFormat::Byte4Snorm, BasisOffset,
-                                      TexCoordOffset - BasisOffset);
-            lod.indexFormat = static_cast<uint32>(graphics::IndexFormat::UInt16);
-            lod.indices = Stream(graphics::VertexFormat{}, IndicesOffset, IndexBytes);
-            MeshRenderSection section;
-            section.materialIndex = 2;
-            section.triangleCount = 2;
             if (node.cardDirection != NoCard) {
                 StaticMeshCard card;
                 card.center = Vec3(0.0f, 0.0f, 45.0f);
@@ -218,11 +229,7 @@ struct MeshRig {
                 return false;
             }
 
-            return lod.texCoords
-                       .TryPushBack(Stream(graphics::VertexFormat::Half4, TexCoordOffset,
-                                           IndicesOffset - TexCoordOffset))
-                       .IsOk() &&
-                   lod.sections.TryPushBack(section).IsOk();
+            return true;
         });
         if (!filled) {
             return false;
@@ -381,10 +388,10 @@ struct MeshRig {
         return count;
     }
 
-    MeshRenderInfo InfoOf(uint64 id) const noexcept {
+    MeshRenderInfo InfoOf(uint64 id, uint32 lod = 0) const noexcept {
         MeshRenderInfo info;
         info.state = static_cast<MeshRenderState>(0xff);
-        (void)cache->Find(StaticKey(FixedId(id)), info);
+        (void)cache->Find(StaticKey(FixedId(id), lod), info);
         return info;
     }
 
@@ -462,7 +469,8 @@ TEST(WorldIntegration_MeshRenderCacheUploadsAndReleases) {
           desc.indices.offset == IndicesOffset);
     CHECK(desc.vertexCount == VertexCount && desc.texCoordCount == 2);
     REQUIRE(desc.sections.Size() == 1 && uploading.sectionMaterialIndices.Size() == 1);
-    CHECK(desc.sections[0].indexCount == 6 && uploading.sectionMaterialIndices[0] == 2);
+    CHECK(desc.sections[0].indexCount == 6 &&
+          uploading.sectionMaterialIndices[0] == FirstLodMaterial);
     CHECK(rig.DeliverNotices() == 1);
     CHECK(rig.InfoOf(MeshA).state == MeshRenderState::Ready);
     CHECK(rig.CountOps(RecordingDevice::Op::CreateBuffer) == 1);
@@ -513,6 +521,41 @@ TEST(WorldIntegration_MeshRenderCacheFailures) {
     CHECK(rig.lane.Handles().Count() == 0);
     REQUIRE(cache.Release(StaticKey(FixedId(MeshA))));
     REQUIRE(cache.Release(StaticKey(FixedId(MeshB))));
+}
+
+// 정적 메시 LOD마다 항목이 따로고 그 LOD의 데이터를 올린다. LOD 수를 벗어난 번호는 다른 LOD로
+// 바꾸지 않고 Failed(CorruptData)다(MeshEditor 13.3절 MXR17).
+TEST(WorldIntegration_MeshRenderCacheUploadsStaticLod) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    MeshNode node{MeshA};
+    node.lods = 2;
+    REQUIRE(rig.AddMesh(node));
+    REQUIRE(rig.Start());
+    MeshRenderCache& cache = *rig.cache;
+    for (uint32 lod = 0; lod <= node.lods; ++lod) {
+        REQUIRE(cache.Acquire(StaticKey(FixedId(MeshA), lod)));
+    }
+
+    CHECK(cache.Count() == 3);
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 3);
+    for (uint32 lod = 0; lod < node.lods; ++lod) {
+        const MeshRenderInfo info = rig.InfoOf(MeshA, lod);
+        REQUIRE(info.state == MeshRenderState::Uploading && info.desc != nullptr &&
+                info.sectionMaterialIndices.Size() == 1);
+        CHECK(info.sectionMaterialIndices[0] == FirstLodMaterial + lod);
+    }
+
+    const MeshRenderInfo outside = rig.InfoOf(MeshA, node.lods);
+    CHECK(outside.state == MeshRenderState::Failed && outside.error == ErrorCode::CorruptData &&
+          outside.buffer.IsNull());
+    CHECK(rig.DeliverNotices() == 2);
+    for (uint32 lod = 0; lod <= node.lods; ++lod) {
+        REQUIRE(cache.Release(StaticKey(FixedId(MeshA), lod)));
+    }
+
+    CHECK(cache.Count() == 0);
 }
 
 TEST(WorldIntegration_MeshRenderCacheDeviceFailureAndShutdown) {

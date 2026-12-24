@@ -7139,7 +7139,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         }
 
         // 색 있는 장면(53.8절 FU8): 필터 여섯을 선명화 0·0.6으로, Gaussian의 softness 절반,
-        // FXAA의 채널을 본다.
+        // FXAA의 채널을 본다. 출력 크기는 픽셀 중심이 입력 texel의 경계에 오지 않는 것이다.
         for (const render::UpscaleMethod method : methods) {
             for (const float sharpening : {0.0f, 0.6f}) {
                 render::PostSettings upscale = plain;
@@ -7148,8 +7148,8 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
                 upscale.upscaleSoftness = sharpening > 0.0f ? 0.5f : 1.0f;
                 const FinishView view{&ColorsSmallScene, finishScale,
                                       &upscale,          IntVec2(FinishMargin, FinishMargin),
-                                      IntVec2(67, 47),   0};
-                const IntVec2 extent(67 + FinishMargin * 2, 47 + FinishMargin * 2);
+                                      IntVec2(72, 48),   0};
+                const IntVec2 extent(72 + FinishMargin * 2, 48 + FinishMargin * 2);
                 RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
                 if (finish.ok) {
                     CheckUpscaleDisplay(finish, view, finish.first.tonemapLdr,
