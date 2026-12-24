@@ -99,7 +99,10 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | AB5a1 | `AbilityTask`, 자식 task, 시간·이벤트·태그를 기다리기 | 7.1–7.2 | AB4 |
 | AB5a2 | 수치·효과·능력·입력·확인을 기다리기, 이름 붙은 상태 | 7.2 | AB5a1 |
 | AB5a3 | 부딪침·이동을 기다리기, Actor 만들기, 옮기기 | 7.2 | AB5a1 |
-| AB5a4 | 조준 Actor와 `WaitTargetsTask`, 직접 짠 필터 | 7.3–7.4 | AB5a2 |
+| AB5a4 | 조준. 아래의 셋으로 나눈다 | 7.4 | AB5a2 |
+| AB5a4a | `WaitTargetsTask`, `AbilityTargetActor`, 바라보는 곳과 둘레를 고르는 Actor | 7.4 | AB5a2 |
+| AB5a4b | 가늠쇠, 바닥을 고르고 놓을 물체를 미리 보는 Actor | 7.4 | AB5a4a |
+| AB5a4c | 확인과 취소의 입력 액션 | 7.4 | AB4d, AB5a4a |
 | AB5b | 컴포지션 재생 task, root motion task, 연출의 애니메이션 notify | 7.5 | AnimationComposition 재생, CharacterMovement root motion |
 | AB6 | `AbilityCues` 모듈: 연출 에셋과 재생 | 8 | AB3 |
 | AB7 | Sparks 능력·수치·계산, 기다리기 | 9 | AB4, AB5a |
@@ -169,3 +172,4 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 - 개정 36(2026-12-24): AB5a1을 구현했다. 직접 만드는 task의 `Prepare`와 `AbilityConditionTask`, `WatchEvents`의 인자 순서, 이벤트가 서로를 부르는 깊이의 한도를 적었다(7.1절, 7.2절). 성능은 아직 Debug 빌드로만 쟀다는 것을 적었다(11.3절).
 - 개정 37(2026-12-24): AB5a2의 세부를 정했다. 수치·효과·능력·입력·확인을 기다리는 task와 이름 붙은 상태, 알림의 `Matches`와 태그(7.2절). 확인과 취소의 입력 액션은 AB5a4에서 넣는다(7.4절). AB5a1 리뷰의 결과로 지난 때의 timer, 도로 바뀐 태그, 다른 능력의 자식 task, 끝나면서 떠나는 컴포넌트를 정했다(7.1절, 7.2절). AB5a2 리뷰의 결과로 시작하기 전의 수치 변화, 떨어졌다 붙은 묶음, 입력·확인·상태의 깊이 한도, 지우는 가운데 떠난 대상, 뺀 능력의 태그, 1ms보다 짧은 프레임의 0초를 정했다.
 - 개정 38(2026-12-24): AB5a3의 세부를 정하고 구현했다. 닿음·이동 모드·속도를 기다리는 task와 `MoveToLocationTask`, `Ability::SpawnActor`, `AbilityTargetData::TargetLocation`(7.2절). `WaitHitTask`를 `WaitTouchTask`로 고쳐 불렀다. 겹침도 듣기 때문이다. `SpawnActor`는 기다리는 것이 없어 task로 두지 않는다. 도착할 자리를 고르는 `Actor::TeleportTo`는 물리 모듈에 만들었다(PhysicsModule 5.6절).
+- 개정 39(2026-12-24): AB5a4(조준)를 셋으로 나누고 AB5a4a의 세부를 정해 구현했다(7.4절). 직접 짠 필터를 따로 객체로 두지 않고 조준 Actor의 `AcceptsTarget`으로 두었다. 막은 것이 걸러지면 그 너머를 고르지 않는다. task의 `Prepare`가 게임 코드를 불러도 된다(7.1절). AB5a3 리뷰의 결과로 쓸고 가지 않은 닿음의 자리, 몸이 사라지며 끝난 겹침, 이동 모드를 돌려놓는 때, 떠나는 소유자를 정했다(7.2절).

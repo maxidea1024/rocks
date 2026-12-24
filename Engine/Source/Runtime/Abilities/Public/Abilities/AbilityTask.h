@@ -100,7 +100,9 @@ protected:
     // --- 재정의 ---
 
     // 시작하기 전에 값을 확인하고 필요한 것을 얻는다. 실패를 돌려주면 시작하지 않고 Start가 그
-    // 오류를 돌려준다. 여기서는 게임 코드를 부르지 않는다. 아직 GetWorld를 쓸 수 없다.
+    // 오류를 돌려준다. 아직 GetWorld를 쓸 수 없다. AbilitySystem의 World를 쓴다. 여기서 Actor를
+    // 만들어도 된다. 그 Actor가 능력을 끝냈으면 Start는 NotReady다. 성공을 돌려주고도 시작하지
+    // 못하면 OnDestroy 없이 소멸자만 부른다.
     virtual Result<void> Prepare() noexcept;
 
     // SetTimer로 정한 때가 되었다.

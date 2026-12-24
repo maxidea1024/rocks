@@ -64,20 +64,26 @@ Result<void> AbilityList::StartTask(AbilityInstance& instance,
     // 기다리던 것이 이미 이루어졌으면 이 안에서 게임 코드를 부른다. 그 코드가 능력을 뺄 수 있다.
     const Lock lock(*this);
     const SharedPtr<AbilityInstance> held = instance.SharedFromThis();
+    const uint64 run = held->run;
     const Nesting nesting(*world_);
     if (nesting.IsTooDeep()) {
         ReportGrant(*held->grant, "its tasks start each other too deep");
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    // OnGameplayTaskInitialized가 실패하지 않는다.
-    if (auto reserved = held->tasks.TryEnsureCapacity(held->tasks.Size() + 1); !reserved) {
-        return reserved;
-    }
-
     AbilityTaskAccess::Bind(*task, held, world_);
     if (auto prepared = AbilityTaskAccess::Prepare(*task); !prepared) {
         return prepared;
+    }
+
+    // Prepare가 만든 Actor의 게임 코드가 능력을 끝냈거나, 끝내고 새로 시작했을 수 있다.
+    if (held->phase != Phase::Running || held->run != run) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // OnGameplayTaskInitialized가 실패하지 않는다.
+    if (auto reserved = held->tasks.TryEnsureCapacity(held->tasks.Size() + 1); !reserved) {
+        return reserved;
     }
 
     if (auto started = task->InitTask(owner_.Component().GetWorld(), held->object,
@@ -88,7 +94,7 @@ Result<void> AbilityList::StartTask(AbilityInstance& instance,
     }
 
     if (task->IsFinished() || !HasTask(*held, *task)) {
-        // Prepare가 같은 능력에 다른 task를 시작해 잡아 둔 자리를 썼다.
+        // 목록에 넣지 못했다.
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 

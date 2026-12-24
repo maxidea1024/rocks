@@ -360,6 +360,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityTargetActor::debugDraw",
+      "id": "e7b9a1c8293b4dbb83a00b760e745cbd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetActor::filter",
+      "id": "7875dac27d5e4fb7a785d136eb67b38c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetActor::source",
+      "id": "9af48c7e539248fda332f32f1f8193e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityTargetActors::actors",
       "id": "80f222a6b9d74a3e917d32af458ecb77",
       "aliases": [],
@@ -411,6 +432,20 @@
       "kind": "field",
       "name": "rocks::AbilityTargetLocation::origin",
       "id": "464a758545fa4f98b8e2d115ae28b710",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetSource::offset",
+      "id": "81f1aae8f40747fc89fc87487057cc8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityTargetSource::socket",
+      "id": "c8710e7e07ce478d86d4f20aee24406c",
       "aliases": [],
       "retired": false
     },
@@ -1115,6 +1150,55 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::TargetRadiusActor::pawnsOnly",
+      "id": "28b78debcd284fe78d863ea9956b325b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetRadiusActor::radius",
+      "id": "9cb09a34b4774757b51684d42a23f1fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetTraceActor::collisionProfile",
+      "id": "09cd2bf5756f42ffb0be2458bb681a8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetTraceActor::maxRange",
+      "id": "69f4608ab39e465cbfdb32df4186b8dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetTraceActor::needsHit",
+      "id": "f7143584d78141d4b217a875a9393d0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetTraceActor::radius",
+      "id": "b13b712c38744752abfdbeec1cbc2840",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetTraceActor::traceAffectsAimPitch",
+      "id": "324cd93051de48be84f547f61fcb3ba3",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::Ability",
       "id": "42e30f1d3a2a4efaaec92788bc9b2468",
@@ -1179,6 +1263,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AbilityTargetActor",
+      "id": "add2128edebd45f8834e273a3f7e19d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AbilityTargetActors",
       "id": "5012a2cbeac14dbe95911bc388a3437a",
       "aliases": [],
@@ -1202,6 +1293,13 @@
       "kind": "type",
       "name": "rocks::AbilityTargetSelf",
       "id": "4012b52b9240438ab1488b394fd72772",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityTargetSource",
+      "id": "0aa939e42b044416845928dfbf767f0c",
       "aliases": [],
       "retired": false
     },
@@ -1566,6 +1664,20 @@
       "kind": "type",
       "name": "rocks::TagEffectTable",
       "id": "534e0ac8fef64fd69531d95a936bd62e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TargetRadiusActor",
+      "id": "7873eb2630334eb08d5c0c7637daff96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TargetTraceActor",
+      "id": "a5fff9659e6f492fbd9a1a38bb1027ec",
       "aliases": [],
       "retired": false
     }
