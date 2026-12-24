@@ -23,6 +23,8 @@
 #include "LevelBlockingSection.h"
 #include "LevelLoaderComponentData.h"
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::LevelLoader)
+
 // 쿠킹 레벨 런타임 로더다(Docs/Design/LevelPackage 3.3절 LP5b).
 namespace rocks {
 
