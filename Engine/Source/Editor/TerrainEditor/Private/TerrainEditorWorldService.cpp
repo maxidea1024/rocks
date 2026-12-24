@@ -56,6 +56,17 @@ TerrainEditorWorldService::Register(ModuleLease lease) noexcept {
                           .lease = Move(lease)});
 }
 
+TerrainEditorWorldService::OpenWorld
+TerrainEditorWorldService::FindOpenWorld(const ObjectRegistry& registry) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (&entry.world->Objects() == &registry) {
+            return {.world = entry.world, .history = entry.history};
+        }
+    }
+
+    return {};
+}
+
 TerrainEditorMerge* TerrainEditorWorldService::Find(const World& world) noexcept {
     const usize index = IndexOf(world);
     return index < entries_.Size() ? entries_[index].merge.Get() : nullptr;
@@ -140,6 +151,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
 
     Entry entry;
     entry.world = &world;
+    entry.history = &history;
     entry.merge = Move(made.Value());
     entry.holes = Move(holes.Value());
     entry.display = Move(display.Value());

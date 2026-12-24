@@ -1,8 +1,8 @@
-// 지형 region 편집 잠금 시험이다(Docs/Design/Terrain 2.2절 TN2b2b2·12장): 상속 필드와 표지 없는
+// 지형 region 편집 잠금 시험이다(Docs/Design/Terrain 2.2절 TN2b2b2·12장): 상속 필드와 마커 없는
 // 덮어쓰기 가능 필드는 User·Tool 편집(EditField·InteractiveEdit·CanEditTargets)을 거부하고
-// Propagation·undo는 받는다, 표지를 붙이면 허용(대소문자만 다른 표지 포함)·떼면 다시 거부, 공유
+// Propagation·undo는 받는다, 마커를 붙이면 허용(대소문자만 다른 마커 포함)·떼면 다시 거부, 공유
 // 속성 밖 필드 허용, 주인 Terrain은 잠기지 않음, World 밖 region(원형)은 상속 필드만 열림, 이름
-// pool 없는 World는 표지가 있으면 Error, 표 항목마다 필드 id 조회 왕복(모든 빌드).
+// pool 없는 World는 마커가 있으면 Error, 테이블 항목마다 필드 id 조회 왕복(모든 빌드).
 #include <Base/Compiler.h>
 #include <Core/Containers/Span.h>
 #include <Object/EditObjects.h>
@@ -152,8 +152,8 @@ TEST(Terrain_RegionEditLockInherited) {
     REQUIRE(world.Shutdown());
 }
 
-// 덮어쓰기 가능 필드(holdout)는 표지가 없으면 User·Tool 편집이 거부되고, 토글로 붙이면 받으며
-// (대소문자만 다른 표지도 같다), 떼면 주인 값으로 돌아가 다시 거부된다. 공유 속성 밖 필드
+// 덮어쓰기 가능 필드(holdout)는 마커가 없으면 User·Tool 편집이 거부되고, 토글로 붙이면 받으며
+// (대소문자만 다른 마커도 같다), 떼면 주인 값으로 돌아가 다시 거부된다. 공유 속성 밖 필드
 // (terrain)는 늘 받는다. 여러 region 중 하나만 표시했으면 CanEditTargets가 표시하지 않은 region의
 // 색인을 낸다.
 TEST(Terrain_RegionEditLockOverridable) {
@@ -194,6 +194,10 @@ TEST(Terrain_RegionEditLockOverridable) {
                             EditChangeKind::Committed, EditOrigin::User);
     REQUIRE(edited);
     CHECK(edited.Value().written == 1);
+    CHECK(world.With<TerrainRegion>(region.Value(), [](TerrainRegion& value) noexcept {
+        CHECK(value.IsOverridden("holdout") && value.IsOverridden("HOLDOUT"));
+        CHECK(!value.IsOverridden("castShadow"));
+    }));
 
     // 둘 중 표시하지 않은 region의 색인이 거부다.
     const ObjectHandle both[] = {region.Value(), other.Value()};
@@ -210,7 +214,7 @@ TEST(Terrain_RegionEditLockOverridable) {
     }));
     CHECK(LockAnswers(world, targets, holdout, LockSourcedOrigins, 0));
 
-    // 대소문자만 다른 불러온 표지도 같은 이름이다.
+    // 대소문자만 다른 불러온 마커도 같은 이름이다.
     REQUIRE(world.With<TerrainRegion>(other.Value(), [&](TerrainRegion& value) noexcept {
         return value.overriddenSharedProperties.TryPushBack(upperHoldout);
     }));
@@ -220,8 +224,8 @@ TEST(Terrain_RegionEditLockOverridable) {
     REQUIRE(world.Shutdown());
 }
 
-// World 밖 region(원형 — UE IsTemplate)은 상속 필드를 열고, 덮어쓰기 가능 필드는 표지가 없으면
-// 잠근다(UE streaming proxy). 표지가 있으면 이름을 대조할 pool이 없어 연다(2.2절 한계). hook을
+// World 밖 region(원형 — UE IsTemplate)은 상속 필드를 열고, 덮어쓰기 가능 필드는 마커가 없으면
+// 잠근다(UE streaming proxy). 마커가 있으면 이름을 대조할 pool이 없어 연다(2.2절 한계). hook을
 // 직접 묻는다.
 TEST(Terrain_RegionEditLockOutsideWorld) {
     TerrainTestLogs logs;
@@ -256,7 +260,7 @@ TEST(Terrain_RegionEditLockOutsideWorld) {
     REQUIRE(fixture.world->Shutdown());
 }
 
-// 이름 pool 없는 World: 표지가 없으면 로그 없이 잠그고, 표지가 있으면(다른 pool의 이름) 대조할 수
+// 이름 pool 없는 World: 마커가 없으면 로그 없이 잠그고, 마커가 있으면(다른 pool의 이름) 대조할 수
 // 없어 잠그고 Error 로그를 남긴다.
 TEST(Terrain_RegionEditLockWithoutNamePool) {
     TerrainTestLogs logs;

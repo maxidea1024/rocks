@@ -7,6 +7,7 @@
 #include "Mode/TerrainEditCommands.h"
 #include "Mode/TerrainEditMode.h"
 #include "Mode/TerrainViewMenu.h"
+#include "Panel/Proxy/TerrainProxyDetails.h"
 #include "Panel/Spline/TerrainSplineDetails.h"
 #include "TerrainEditorHoleNotice.h"
 #include "TerrainEditorLog.h"
@@ -124,6 +125,7 @@ public:
 
     void Shutdown() noexcept override {
         // 새로 짓는 Inspector가 끝난 모드를 보지 않게 배치를 먼저 뗀다.
+        proxyDetails_.Reset();
         splineDetails_.Reset();
         // 모드를 먼저 끝낸다(서비스와 명령을 쓴다). 그 뒤 서비스 토큰을 놓고(열린 World의 처리기를
         // 뗀다) 서비스를 부순다.
@@ -208,7 +210,7 @@ private:
         return added;
     }
 
-    // 고른 spline의 Inspector 줄을 더한다(8.12.6절).
+    // 고른 spline의 Inspector 줄(8.12.6절)과 지형 Actor의 배치(9.8.5절)를 더한다.
     Result<void> RegisterDetails(editor::EditorModeManager& modes,
                                  ModuleStartContext& context) noexcept {
         auto* inspector = context.Loader().Find<editor::InspectorModuleApi>(
@@ -231,6 +233,18 @@ private:
         }
 
         splineDetails_ = Move(made.Value());
+        auto proxy = SharedPtr<TerrainProxyDetails>::TryMake(TerrainAllocator(), TerrainAllocator(),
+                                                             *service_);
+        added = proxy ? proxy.Value()->Register(inspector->ClassLayouts())
+                      : Result<void>::Failure(proxy.Error());
+        if (!added) {
+            Log::Error(LogTerrainEditor,
+                       "The terrain actor details could not be registered: {Error}",
+                       ErrorCodeName(added.Error()));
+            return added;
+        }
+
+        proxyDetails_ = Move(proxy.Value());
         return added;
     }
 
@@ -250,6 +264,7 @@ private:
     editor::EditorModeToken modeToken_;
     TerrainViewMenu viewMenu_;
     SharedPtr<TerrainSplineDetails> splineDetails_;
+    SharedPtr<TerrainProxyDetails> proxyDetails_;
 };
 
 } // namespace

@@ -27,6 +27,7 @@
 
 namespace rocks {
 
+class ObjectRegistry;
 class TerrainEditorHoleCheck;
 class TerrainEditorMerge;
 class TerrainWorldDisplay;
@@ -82,6 +83,21 @@ public:
     // 이미 있음 InvalidArgument — 같은 객체를 두 번 등록한 경우, 처리기 Attach의 오류, 서비스 콜백
     // 안 Busy, 할당 실패).
     Result<editor::EditorWorldServiceToken> Register(ModuleLease lease) noexcept;
+
+    // 열려 있는 편집 World와 그 undo 기록이다. 없으면 둘 다 null이다.
+    struct OpenWorld {
+        World* world = nullptr;
+        editor::TransactionHistory* history = nullptr;
+    };
+
+    // registry가 편집 World의 것이면 그 World다. Inspector처럼 객체만 아는 쪽이 쓴다. 포인터는 그
+    // World의 ended까지 유효하다.
+    //
+    // 사용 예:
+    //   if (const auto open = service.FindOpenWorld(layout.Registry()); open.world != nullptr) {
+    //       editor::TransactionScope scope(*open.history, "Change Property Override");
+    //   }
+    OpenWorld FindOpenWorld(const ObjectRegistry& registry) const noexcept;
 
     // world의 처리기다(없으면 nullptr — 시험과 저장 전 처리가 쓴다). 포인터는 그 World의
     // ended(레벨 닫기·토큰 놓기)까지 유효하다.
@@ -171,6 +187,7 @@ public:
 private:
     struct Entry {
         World* world = nullptr;
+        editor::TransactionHistory* history = nullptr;
         UniquePtr<TerrainEditorMerge> merge;
         UniquePtr<TerrainEditorHoleCheck> holes;
         UniquePtr<TerrainWorldDisplay> display;

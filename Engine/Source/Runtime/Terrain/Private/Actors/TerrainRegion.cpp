@@ -44,6 +44,10 @@ bool TerrainRegion::CanEdit(const EditQuery& query) const noexcept {
         return !HasWorld();
     }
 
+    return IsOverridden(shared->name);
+}
+
+bool TerrainRegion::IsOverridden(StringView name) const noexcept {
     if (overriddenSharedProperties.IsEmpty()) {
         return false;
     }
@@ -57,20 +61,20 @@ bool TerrainRegion::CanEdit(const EditQuery& query) const noexcept {
     const NamePool* pool = GetWorld().Objects().Names();
     if (pool == nullptr) {
         Log::Error(terrain::LogTerrain,
-                   "Terrain region edit of '{Name}' was locked: the region has override marks "
-                   "but its world has no object name pool",
-                   shared->name);
+                   "The terrain region override of '{Name}' could not be read: the region has "
+                   "override marks but its world has no object name pool",
+                   name);
         return false;
     }
 
-    auto token = pool->TryFind(shared->name);
+    auto token = pool->TryFind(name);
     if (!token) {
         // 이름이 pool에 없으면 어느 region도 그 필드를 표시하지 않았다.
         if (token.Error() != ErrorCode::NotFound) {
             Log::Error(terrain::LogTerrain,
-                       "Terrain region edit of '{Name}' was locked: the override name could not "
-                       "be looked up: {Error}",
-                       shared->name, ErrorCodeName(token.Error()));
+                       "The terrain region override of '{Name}' could not be read: the name could "
+                       "not be looked up: {Error}",
+                       name, ErrorCodeName(token.Error()));
         }
 
         return false;

@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"
+#include "../TerrainLevelStreaming.h"
 #include "../Tools/TerrainSelectionStep.h"
 #include "../Tools/TerrainToolTransaction.h"
 
@@ -25,8 +26,6 @@
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeOps.h>
 #include <World/World.h>
-#include <World/WorldSettings.generated.h>
-#include <World/WorldSettings.h>
 
 namespace rocks {
 
@@ -39,13 +38,7 @@ constexpr StringView ResizeGridTitle("Change Terrain Region Grid");
 } // namespace
 
 bool TerrainEditMode::IsStreamingLevel() const noexcept {
-    World& world = target_->GetWorld();
-    bool isStreaming = false;
-    // 설정이 없는 레벨은 스트리밍을 켜지 않은 것이다.
-    (void)world.With<WorldSettings>(
-        world.LevelWorldSettings(services_->levels->Level()),
-        [&](const WorldSettings& settings) noexcept { isStreaming = settings.streaming.enabled; });
-    return isStreaming;
+    return IsStreamingTerrainLevel(target_->GetWorld(), services_->levels->Level());
 }
 
 Optional<int32> TerrainEditMode::CurrentGridSize() const noexcept {

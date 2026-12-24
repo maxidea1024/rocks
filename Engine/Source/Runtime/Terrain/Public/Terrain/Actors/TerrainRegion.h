@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <World/SoftEntityId.h>
@@ -14,7 +15,7 @@ namespace rocks {
 
 // 큰 지형의 격자 한 칸 Actor다(Docs/Design/Terrain 2.2절 — UE ALandscapeStreamingProxy,
 // L/Classes/LandscapeStreamingProxy.h). 주인 Terrain을 SoftEntityId로 가리키고 그 칸의 component를
-// 갖는다. 상속 공유 속성은 주인 값을 받고, 덮어쓰기 가능 공유 속성 중 표지를 붙인 것은
+// 갖는다. 상속 공유 속성은 주인 값을 받고, 덮어쓰기 가능 공유 속성 중 마커를 붙인 것은
 // overriddenSharedProperties에 이름이 남아 region 값을 지킨다(복사 규칙·토글 —
 // TerrainSharedProperties, TN2b2).
 //
@@ -43,20 +44,26 @@ public:
     // 편집만 본다(Tool 잠금은 Rocks 결정 — 2.2절): 상속 공유 속성은 거짓, 덮어쓰기 가능 공유 속성은
     // overriddenSharedProperties에 이름이 있을 때만 참, 그 밖의 필드는 참이다. 주인 → region
     // 복사(Propagation)·undo는 늘 참이다. World에 없는 region(prefab 원형 등 — UE IsTemplate)은
-    // 상속 필드를 열고, 덮어쓰기 가능 필드는 표지가 없으면 거짓·있으면 참이다(이름 pool이 없어
-    // 이름을 대조하지 못한다 — 2.2절 한계). 표지가 있는데 World 이름 pool이 없거나 이름 찾기가
+    // 상속 필드를 열고, 덮어쓰기 가능 필드는 마커가 없으면 거짓·있으면 참이다(이름 pool이 없어
+    // 이름을 대조하지 못한다 — 2.2절 한계). 마커가 있는데 World 이름 pool이 없거나 이름 찾기가
     // NotFound 밖으로 실패하면 거짓과 Error 로그다. 편집 진입점(EditObjects·EditField·
     // InteractiveEdit)과 CanEditTargets가 부른다 — 직접 부를 일은 시험뿐이다. 예:
     //   bool editable = region.CanEdit(EditQuery{castShadowField, path, EditOrigin::User});
     bool CanEdit(const EditQuery& query) const noexcept;
+
+    // 이 region이 공유 속성 name(테이블의 이름, ASCII 대소문자 무시)을 덮어썼는지다(UE
+    // ALandscapeStreamingProxy::IsSharedPropertyOverridden). World 밖에서는 이름을 대조하지 못해
+    // 마커가 하나라도 있으면 참이다. World의 이름 pool이 없거나 이름 찾기가 NotFound 밖으로
+    // 실패하면 거짓과 Error 로그다. 예: const bool isOwn = region.IsOverridden("castShadow");
+    bool IsOverridden(StringView name) const noexcept;
 #endif
 
-    // 주인 Terrain이다(UE LandscapeActorRef).
-    ROCKS_PROPERTY(Edit, Category = "Terrain", DisplayName = "Terrain Actor",
+    // 주인 Terrain이다(UE LandscapeActorRef). 지형 도구만 바꾼다.
+    ROCKS_PROPERTY(DisplayOnly, Category = "Terrain", DisplayName = "Terrain Actor",
                    Help = "The terrain this region belongs to.")
     SoftEntityId terrain;
 
-    // 덮어쓴 공유 속성 이름이다(UE OverriddenSharedProperties — 공유 속성 표 순서·중복 없음,
+    // 덮어쓴 공유 속성 이름이다(UE OverriddenSharedProperties — 공유 속성 테이블 순서·중복 없음,
     // SetTerrainSharedPropertyOverride가 지킨다).
     ROCKS_PROPERTY()
     Array<Name> overriddenSharedProperties;
