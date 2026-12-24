@@ -869,8 +869,11 @@
       "note": "Result of a background task."
     },
     "Shell.Progress.PercentFormat": {
-      "source": "{Percent}%",
-      "note": "Percent of a task done."
+      "source": "{Fraction, number, percent}",
+      "note": "Part of a task done, for example 25%.",
+      "args": {
+        "Fraction": "number"
+      }
     },
     "Shell.Progress.WindowTitle": {
       "source": "Working"
@@ -1140,6 +1143,13 @@
     },
     "Shell.Tags.BuildFailed": {
       "source": "The tag dictionary could not be built. Levels open without gameplay tags."
+    },
+    "Shell.TimeFormat": {
+      "source": "{When, date, medium} {When, time, short}",
+      "note": "Date and time of a file or project, for example when it was last opened.",
+      "args": {
+        "When": "date"
+      }
     },
     "Shell.ToolBar.Add": {
       "source": "Add"

@@ -401,6 +401,12 @@
     },
     "GraphView.PinValue.Rejected": {
       "source": "The graph schema rejected this value"
+    },
+    "GraphView.RenameComment": {
+      "source": "Rename Comment"
+    },
+    "GraphView.ResizeComment": {
+      "source": "Resize Comment"
     }
   }
 }

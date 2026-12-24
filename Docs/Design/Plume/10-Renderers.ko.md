@@ -5,16 +5,16 @@
 이미터는 렌더러 목록을 가진다. 렌더러는 리플렉션 객체(설정)이고, 실행 중엔 `PlumeRender` 모듈의 장면 표현(scene proxy)이 매 프레임 입자 데이터에서 그리기 항목을 만든다.
 
 ```text
-PlumeRendererSettings (자산, Plume)            ← UE UNiagaraRendererProperties
-  └─ PlumeSpriteRenderer · PlumeRibbonRenderer · PlumeMeshRenderer · PlumeLightRenderer
-     PlumeComponentRenderer · PlumeDecalRenderer · PlumeVolumeRenderer
-     PlumeGeometryCacheRenderer                  ← UE GeometryCache 플러그인의 UNiagaraGeometryCacheRendererProperties
+PlumeRendererProperties (자산, Plume)          ← UE UNiagaraRendererProperties
+  └─ PlumeSpriteRendererProperties · PlumeRibbonRendererProperties · PlumeMeshRendererProperties
+     PlumeLightRendererProperties · PlumeComponentRendererProperties · PlumeDecalRendererProperties
+     PlumeVolumeRendererProperties · PlumeGeometryCacheRendererProperties                  ← UE GeometryCache 플러그인의 UNiagaraGeometryCacheRendererProperties
 EffectSceneProxy (PlumeRender, 컴포넌트 하나)   ← UE FNiagaraSceneProxy
   └─ PlumeRendererState (렌더러 하나)           ← UE FNiagaraRenderer 하위
 ```
 
 - 게임 쪽은 프레임마다 "렌더 데이터"(CPU 입자 버퍼 참조 또는 GPU 버퍼 핸들, 렌더러별 동적 상수)를 만들어 렌더 스레드로 보낸다(UE `GenerateDynamicData`).
-- 렌더러 순서는 `sortOrderHint`(같은 이미터 안 그리기 순서 힌트)다.
+- 렌더러 그리기 순서는 시스템 전체 렌더러를 `sortOrderHint`로 정렬한 순서다(UE `NiagaraSystem.cpp:2455–2489`). 같은 값이면 이미터·렌더러 번호 순이다(UE 정렬은 안정 정렬이 아니다 — 10.12.1절 PU6c).
 - **레이 트레이싱 instance.** UE 렌더러는 `GetDynamicRayTracingInstances`(`NIV/Public/NiagaraRenderer.h:110`)로 sprite·ribbon·mesh를 레이 트레이싱 장면에 넣는다. `PlumeRendererState`에 같은 가상 함수(`CollectRayTracingInstances`)를 지금 두고, 구현은 Renderer가 레이 트레이싱 장면(그림자·반사·GI)을 들일 때 렌더러마다 채운다. 렌더러 설정에 "레이 트레이싱에 포함" 필드를 둔다(UE와 같다).
 
 ## 10.2 공통 설정
@@ -33,7 +33,7 @@ UE `UNiagaraRendererProperties` 필드를 따른다.
 | `visibilityTag`·`rendererVisibility` | 입자 속성 값이 같은 입자만 그림(UE `RendererVisibilityTagBinding`) |
 | `debugDraw`(편집) | 편집기 디버그 그리기 |
 
-**속성 binding 규칙.** binding은 이름(`Particles.Position`)이 아니라 **binding 객체**(이름 + 이름공간 + 기본값 + 이전 프레임 판)로 저장한다. 이미터 이름이 바뀌어도 깨지지 않게 컴파일러가 offset으로 바꾼다(4.6절 `rendererBindings`). 이전 프레임 binding(`Prev*`)은 motion vector가 정밀 모드일 때 컴파일러가 `Particles.Previous.*` 속성을 자동으로 만든다.
+**속성 binding 규칙.** binding은 이름(`Particles.Position`)이 아니라 **binding 객체**(이름 + 이름공간 출처 + 타입)로 저장한다. 이미터 이름이 바뀌어도 깨지지 않게 암시 이름공간은 떼어 두고, 실행 설정이 컴파일 결과 입자 layout으로 열을 찾는다(10.12.3·10.12.5절, PUD197·PUD204 — 컴파일 결과에 offset 구역을 두지 않는다). 기본값은 렌더러가 슬롯마다 가진다(FU13 `RenderSpriteAttributes` 기본값). 이전 프레임 binding(`Prev*`)은 원 binding에서 만들고, motion vector가 정밀 모드일 때 합성이 `Particles.Previous.*` 속성을 더한다(10.12.4절).
 
 ## 10.3 Sprite
 
@@ -106,3 +106,7 @@ UE `UNiagaraSpriteRendererProperties` 필드 전부를 같은 의미로 둔다.
 ## 10.11 기준 영상
 
 렌더러마다 장면 셋(정지·카메라 이동·많은 입자)을 Forward+·Deferred 두 경로 × D3D12·Vulkan·D3D11·GLES에서 찍어 기준 영상과 비교한다(22.3절). UE 5.8 같은 효과 캡처와 육안 대조도 한다(사람 확인이 아니라 내가 스냅샷으로 직접 — 메모리 "Self-verify visual checks").
+
+## 세부 절
+
+- [10.12 PU6 Sprite 렌더러 — 세부 단계와 PU6a 렌더러 자산·binding](10-Renderers/10.12-Pu6SpriteRenderer.ko.md)

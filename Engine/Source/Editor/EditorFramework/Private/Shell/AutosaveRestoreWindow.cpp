@@ -240,19 +240,14 @@ Result<void> AutosaveRestoreWindow::AddRow(ui::VerticalStack& column,
                                    header ? Text(RestoreAssetHeaderText)
                                           : Text::FromValue(row->path.View()),
                                    ui::NormalFontSize);
-    StringBuilder<> time(allocator_);
-    Result<void> built = path ? Result<void>::Success() : Result<void>::Failure(path.Error());
-    if (built && !header) {
-        built = AppendShellLocalMinute(time, row->savedAt);
+    if (!path) {
+        return Result<void>::Failure(path.Error());
     }
 
-    if (!built) {
-        return built;
-    }
-
-    auto saved = ui::MakePlainLabel(
-        allocator_, shaper_, header ? Text(RestoreSavedHeaderText) : Text::FromValue(time.View()),
-        ui::NormalFontSize);
+    auto saved =
+        ui::MakePlainLabel(allocator_, shaper_,
+                           header ? Text(RestoreSavedHeaderText) : MakeShellTimeText(row->savedAt),
+                           ui::NormalFontSize);
     auto state = ui::MakePlainLabel(allocator_, shaper_,
                                     !header && row->newAsset ? Text(RestoreNewAssetText)
                                                              : Text::FromValue(StringView()),
@@ -270,6 +265,7 @@ Result<void> AutosaveRestoreWindow::AddRow(ui::VerticalStack& column,
     gapSlot.before = RestoreColumnGap;
     // 체크 상자 줄이 글보다 높다 — 세 칸의 글 높이를 맞춘다.
     gapSlot.alignment = ui::StackAlignment::Center;
+    Result<void> built = Result<void>::Success();
     if (header) {
         MakeSubdued(*path.Value());
         built = line.Value()->TryAddSlot(path.Value(), pathSlot);
