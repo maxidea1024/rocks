@@ -66,7 +66,7 @@
 | `bUseEmissiveForDynamicAreaLighting` | 679 | `traits.emissiveForAreaLighting` | 필드(효과는 Renderer) | 조명 굽기·GI |
 | `bUsedAsSpecialEngineMaterial` | 688 | `traits.engineDefaultMaterial` | 필드 | 기본 머티리얼(11.3) — 모든 사용 대상 쿠킹 |
 | `bSubstrateRoughnessTracking` | 694 | `traits.roughnessTracking` | 필드 | 표면 접기(10절) |
-| `bUsesDistortion` | 809 | `traits.usesDistortion` | 필드(효과는 Renderer) | Renderer 굴절 pass(RS5) |
+| `bUsesDistortion` | 809 | `traits.refractionMethod` ≠ None | 유도(개정 172 — UE `Material.cpp:5392`). `traits.usesDistortion` 필드는 읽지 않으며, 이 필드를 쓰는 다른 작업(Renderer FU13, Terrain TNR)이 병합된 뒤 지운다 | Renderer 굴절 pass(RS5) |
 | `bRootNodeOverridesDefaultDistortion_DEPRECATED` | 815 | — | 제외 | deprecated |
 | `bUsedWithUI_DEPRECATED` | 917 | — | 제외 | deprecated |
 | `bForceCompatibleWithLightFunctionAtlas` | 926 | `traits.lightFunctionAtlasCompatible` | 필드(효과는 Renderer) | Renderer light function |

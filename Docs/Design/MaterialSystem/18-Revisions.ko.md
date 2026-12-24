@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 172 | 2026-12-24 | 5.6.1절(Strata 요청): 굴절 사용 여부는 저장한 `usesDistortion`이 아니라 `refractionMethod != None`으로 정한다(UE `Material.cpp:5392`). 에디터에서 굴절 방식을 고른 반투명 머티리얼의 Refraction 핀과 Unlit·non-directional 반투명의 Normal 핀이 활성이 된다. `UsesDistortion`·`IsMaterialOutputPinActive` 변경, 번역 너겟 버전 올림. `usesDistortion` 필드 삭제는 이 필드를 쓰는 다른 작업이 병합된 뒤 한다. 편집기의 shading model 집합은 늘 문서에서 모은다고 고침. 161–170은 Renderer 몫, 171은 Terrain 몫 |
 | 160 | 2026-12-23 | Plume 요청(PU6 선행): 6.9절 "입자 공급 함수" — `MATERIAL_SUPPLY_PARTICLE`의 `MaterialPass<이름>` 함수를 공용 헤더 `MaterialPassParticleSupply.rsh`가 정의하고 정점 입력은 `MaterialPassParticle`만 채운다. 8.4절 Plume 사용 대상 이름 상수 셋. 16절 MRD20(메시의 구형 불투명도) |
 | 159 | 2026-12-23 | 6.8절 "머티리얼 설정 규칙"(Ignis 요청): UE `FinalCompileValidation`에서 빠져 있던 오류 여덟 — `isSky`·`allowNegativeEmissive`·AbsorptionMedium 둘은 진단 109, LightFunction·Volume·DeferredDecal 블렌드 모드와 Modulate + AfterMotionBlur는 새 진단 110 `DomainBlendRule`. 번역 키·쿠킹 설정 키에 `MaterialTranslationRuleVersion` |
 | 156 | 2026-12-22 | Ignis IG4a3b·IG4a5 접수와 SVT 병합: 파라미터 표·연결은 쿠킹 처리기에서 뺀 공개 클래스 `MaterialTranslationLinker`가 만든다(SVT 번호 공간 포함). `ApplyMaterialInstanceOverrides`는 참조 표 `MaterialReferenceTables`를 받는다. `MPQ-LightBake`는 충족 |
