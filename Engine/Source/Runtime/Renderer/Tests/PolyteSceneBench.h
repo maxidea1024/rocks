@@ -36,6 +36,7 @@ struct PolyteSceneBench {
     static constexpr render::RenderMaterialId AnimatedId{SlotHandle{5, 1}};
     static constexpr render::RenderMaterialId WorldOffsetId{SlotHandle{6, 1}};
     static constexpr render::RenderMaterialId ResponsiveId{SlotHandle{7, 1}};
+    static constexpr render::RenderMaterialId MaskedAnimatedId{SlotHandle{8, 1}};
     static constexpr uint32 FrameSlots = 2;
 
     using Options = renderer_test::TestMaterialOptions;
@@ -67,6 +68,11 @@ struct PolyteSceneBench {
             ready && AddMaterial(WorldOffsetId, [](Options& options) { options.usesWpo = true; });
         ready = ready && AddMaterial(ResponsiveId, [](Options& options) {
                     options.usesTemporalResponsiveness = true;
+                });
+        ready = ready && AddMaterial(MaskedAnimatedId, [](Options& options) {
+                    options.blendMode = BlendMode::Masked;
+                    options.usesOpacityMask = true;
+                    options.hasPixelAnimation = true;
                 });
         ready = ready && meshes.Add(renderer_test::BoxMeshId(), withPolyte).IsOk() &&
                 meshes.Add(renderer_test::BoxMeshId(1), mesh.desc).IsOk() &&

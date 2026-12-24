@@ -63,6 +63,9 @@ TEST(PolyteSectionTable_StatesFollowTheMaterials) {
         {PolyteSceneBench::TwoSidedId, polyte_layout::PolyteSectionTwoSided, true},
         {PolyteSceneBench::AnimatedId, polyte_layout::PolyteSectionPixelAnimation, true},
         {PolyteSceneBench::MaskedId, polyte_layout::PolyteSectionMaterialRaster, true},
+        {PolyteSceneBench::MaskedAnimatedId,
+         polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionPixelAnimation,
+         true},
         {PolyteSceneBench::WorldOffsetId, polyte_layout::PolyteSectionMaterialRaster, true},
         {PolyteSceneBench::ResponsiveId, 0, true}};
     PolyteSceneBench bench;

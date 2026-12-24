@@ -205,9 +205,11 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
             ++shaded;
             scratch_[item.section] |=
                 item.cull == graphics::CullMode::None ? polyte_layout::PolyteSectionTwoSided : 0u;
-        } else if (item.pass == MeshPass::Velocity && !item.material.IsNull()) {
-            // 위치 전용 velocity 항목이 머티리얼을 갖는 것은 화소 애니메이션뿐이다.
-            scratch_[item.section] |= polyte_layout::PolyteSectionPixelAnimation;
+            // velocity 항목으로 정하면 Masked 섹션이 빠진다. 그 항목은 머티리얼 velocity이지만
+            // Polyte는 Masked만으로 머티리얼 velocity를 그리지 않는다.
+            scratch_[item.section] |= material != nullptr && material->traits.hasPixelAnimation
+                                          ? polyte_layout::PolyteSectionPixelAnimation
+                                          : 0u;
         } else if (item.pass == MeshPass::MaterialDepth) {
             scratch_[item.section] |= polyte_layout::PolyteSectionMaterialRaster;
         }

@@ -119,6 +119,16 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
         return Out::Failure(made.Error());
     }
 
+    // 목록은 쓴 자리만 읽으므로 앞쪽의 bin 상태만 지운다.
+    graphics::BufferViewDesc stateRange;
+    stateRange.kind = graphics::BufferViewKind::Raw;
+    stateRange.access = graphics::ViewAccess::ReadWrite;
+    stateRange.elementCount = stateWords;
+    auto stateView = graph.CreateBufferView(bins.Value(), stateRange);
+    if (!stateView) {
+        return Out::Failure(stateView.Error());
+    }
+
     PolyteMaterialClusterConstants constants{};
     constants.polyteMaterialClusterSizes =
         shader::ShaderUint4{inputs.binLimit, culled.capacity.material, culled.capacity.visible, 0u};
@@ -134,7 +144,7 @@ PolyteMaterialClusterGpu::AddClusters(const SceneGpuFrame& frame,
     const engine_compute::IndirectGroups added{inputs.rasterArguments,
                                                polyte_layout::PolyteRasterAddedDispatchOffset};
     auto status = engine_compute::AddRawClear(
-        graph, Span<const GraphBufferView>(&read->polyteBinState.view, 1), 0u,
+        graph, Span<const GraphBufferView>(&stateView.Value(), 1), 0u,
         polyte_material_cluster::ClearPassName, "Polyte material clusters");
     if (status) {
         status = dispatch(shaders_.count, read, ComputeGroupCount{},
