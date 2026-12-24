@@ -2,11 +2,13 @@
 
 [목차](README.ko.md)
 
-AB3의 범위다. 능력을 다루는 규칙 셋(`EffectGrantAbilities`·`EffectBlockAbilities`·`EffectCancelAbilities`)은 능력이 생기는 AB4에서 만든다. UE 원본은 `GA/Public/GameplayEffectComponents/`의 열한 클래스와 `GA/Private/GameplayEffect.cpp`의 `FGameplayEffectQuery`다.
+AB3의 범위다. AB3a부터 AB3d까지 넷으로 나눈다(1.4절). 능력을 다루는 규칙 셋(`EffectGrantAbilities`·`EffectBlockAbilities`·`EffectCancelAbilities`)은 능력이 생기는 AB4에서 만든다. UE 원본은 `GA/Public/GameplayEffectComponents/`의 열한 클래스와 `GA/Private/GameplayEffect.cpp`의 `FGameplayEffectQuery`다.
 
 ## 5.1 `EffectRule`
 
-효과 에셋 안의 하위 객체다. 게임이 C++로 새 종류를 더할 수 있다. 에셋 쪽은 `CreateRuntimeRule`로 실행 사본에 넣을 객체를 만들고, 실행 객체는 상태가 없다. 상태가 필요하면 효과 칸이 규칙마다 주는 자리(`EffectRuleState`)에 둔다. StateTree 노드와 같은 나눔이다.
+효과 에셋의 `rules`에 넣는 하위 객체다. 게임이 C++로 새 종류를 더할 수 있다. 엔진이 주는 규칙(5.2절)은 값만 있고, 실행 사본의 칸으로 옮겨 엔진이 직접 본다. 게임이 만든 규칙은 `CreateRuntimeRule(EffectDataReader&)`로 실행 사본에 넣을 객체 `EffectRuntimeRule`을 만든다. `EffectDataReader`는 에셋의 태그, 태그 조건, 레벨 값, 수치를 실행 값으로 바꾸고, 틀린 것은 효과의 잘못(3.6절)으로 모은다. 쿠킹 검사도 같은 함수를 불러 게임 규칙의 잘못까지 찾는다.
+
+실행 객체는 바뀌지 않는다. 사본을 쓰는 모든 대상이 함께 쓴다. 대상마다 다른 값이 필요하면 `CreateState`로 만든 `EffectRuleState`에 둔다. 붙은 효과 하나마다 하나이고, 효과가 떨어질 때 없어진다. StateTree 노드와 같은 나눔이다. 즉시 효과는 붙지 않으므로 상태가 없다.
 
 | 함수 | 때 |
 |---|---|
@@ -17,11 +19,17 @@ AB3의 범위다. 능력을 다루는 규칙 셋(`EffectGrantAbilities`·`Effect
 | `OnInhibitionChanged(context, inhibited)` | 억제가 걸리거나 풀린 뒤 |
 | `OnRemoved(context, reason)` | 지운 뒤 |
 
+`EffectRuleContext`는 대상 컴포넌트, 효과의 handle, 사본, 적용 문맥, 레벨, 쌓인 수, 원본의 태그, 쓰는 쪽이 넣은 값, 상태, 난수를 준다. 함수를 부르는 동안만 쓴다. `SetInhibited`로 그 효과를 억제하거나 풀 수 있다. 억제의 까닭은 둘이다: 태그 조건과 규칙. 하나라도 있으면 억제다. 규칙이 풀어도 태그 조건이 맞지 않으면 억제된 채다. UE는 마지막에 부른 쪽이 이긴다.
+
+- 게임 규칙이 있는 효과는 억제된 채 붙는다. `OnAttached`를 모두 부른 뒤, 모두 참이고 태그 조건도 맞으면 그때 태그와 변경을 준다. UE와 같은 순서다. 처음 풀리는 것이므로 `OnInhibitionChanged`는 부르지 않는다. 주다가 할당에 실패하면 효과를 지우고(`OnRemoved`가 간다) 오류다.
+- 쌓을 때는 `CanApply`와 `OnApplied`만 다시 부른다. UE와 같다. 에셋을 고쳐 사본이 바뀐 뒤에 쌓였으면, 앞 사본의 규칙은 `OnRemoved`(이유 `Reloaded`)로 끝내고 새 사본의 규칙을 `OnAttached`부터 시작한다.
+- `OnApplied`는 처음 실행(`executeOnApply`)보다 먼저다(4.1절).
+
 ## 5.2 규칙 열하나
 
 | Rocks | UE | 하는 일 |
 |---|---|---|
-| `EffectAssetTags` | `AssetTags` | 효과 자신의 태그. 대상에 주지 않는다. 질의와 면역이 본다 |
+| `EffectAssetTags` | `AssetTags` | 효과 자신의 태그. 대상에 주지 않는다. 질의와 면역이 본다. 태그 조건에서는 원본의 태그와 함께 본다 |
 | `EffectGrantedTags` | `TargetTags` | 붙어 있는 동안 대상에 태그를 준다 |
 | `EffectTagConditions` | `TargetTagRequirements` | `application`(적용 조건), `ongoing`(맞지 않으면 억제), `removal`(맞으면 지움). 셋 모두 `TagRequirements`다 |
 | `EffectChance` | `ChanceToApply` | `LeveledValue` 확률. 1 이상이면 늘, 0 이하면 결코 |
@@ -33,16 +41,20 @@ AB3의 범위다. 능력을 다루는 규칙 셋(`EffectGrantAbilities`·`Effect
 | `EffectBlockAbilities` | `BlockAbilityTags` | 붙어 있는 동안 이 태그의 능력을 막는다 |
 | `EffectCancelAbilities` | `CancelAbilityTags` | 맞는 능력을 취소한다. 적용할 때나 실행할 때마다 |
 
-- 확률은 컴포넌트의 난수 흐름을 쓴다. 씨앗은 World가 준다. 예측 스텝에서는 네트워킹의 스텝 난수를 써서 다시 돌려도 같은 결과다.
+- 적용 전에 보는 순서는 면역, 태그 조건, 확률, 직접 짠 조건, 게임 규칙의 `CanApply`다. 하나라도 거절하면 나머지는 보지 않는다. 거절의 이유는 면역이면 `Immune`, 나머지는 `Rule`이다. 규칙을 적은 순서는 결과를 바꾸지 않는다. UE는 적은 순서대로 본다.
+- 직접 짠 조건 `EffectCondition`도 `CreateRuntimeCondition`으로 실행 객체 `EffectRuntimeCondition`을 만든다. 규칙보다 작다. 적용할지만 정하는 조건을 여러 효과가 나눠 쓰는 데 쓴다.
+- 태그 사전이 없는 World의 대상은 태그가 없는 것으로 본다. 태그를 주는 효과는 적용하지 못한다(`Unsupported`).
+- 확률은 컴포넌트의 난수 흐름을 쓴다. 씨앗은 World의 것(`AbilityWorldSubsystem::SetRandomSeed`)이고 컴포넌트마다 등록한 순서로 흐름이 다르다. 예측 스텝에서는 네트워킹의 스텝 난수를 써서 다시 돌려도 같은 결과다.
 - `removal` 조건은 적용할 때도 본다. 이미 맞으면 적용을 거절한다. UE와 같다.
 - `EffectGrantAbilities`는 억제되면 능력도 빼고 풀리면 다시 준다. 다시 준 능력의 handle은 새것이다.
-- `Instant`인 효과의 `ongoing`·`removal`·`EffectGrantedTags`·`EffectGrantAbilities`·`EffectBlockAbilities`·`EffectImmunity`는 데이터 오류다. 붙어 있지 않아 아무 일도 하지 않는다.
+- `Instant`인 효과의 `ongoing`·`removal`·`EffectGrantedTags`·`EffectGrantAbilities`·`EffectBlockAbilities`·`EffectImmunity`는 데이터 오류다. 붙어 있지 않아 아무 일도 하지 않는다. 빈 칸이면 오류가 아니다.
+- 같은 종류의 규칙이 둘이면 데이터 오류다. 게임 규칙도 같다.
 
 ## 5.3 억제와 태그
 
-`ongoing`·`removal`이 보는 태그만 컴포넌트가 감시한다. 태그가 바뀌면 그 효과만 다시 본다. 처리 순서는 태그 알림의 순서(2.5절)다.
+컴포넌트의 태그가 바뀔 때마다 알림을 보내기 전에 `ongoing`·`removal`이 있는 효과를 모두 지금 태그로 다시 본다. 그 일로 태그가 또 바뀌면 바뀌지 않을 때까지 되풀이한다. `removal`이 맞으면 지우고(이유 `TagConditions`), `ongoing`이 맞지 않으면 억제한다. 감시자가 태그의 알림을 받을 때는 효과가 이미 정리되어 있다. 감시자나 hook 안에서 태그를 바꾸면 바깥의 알림이 이어질 때 본다. UE는 효과마다 태그의 감시자를 걸어 게임의 감시자와 섞인 순서로 부른다.
 
-한 효과가 준 태그가 자기 `ongoing`을 깨면 켜짐과 꺼짐이 되풀이된다. 데이터 검사가 자기 태그와의 충돌을 잡고, 둘 이상이 엮인 고리는 2.5절의 되풀이 한도가 끊는다. 끊긴 효과는 억제된 채 남고, 고리에 든 태그가 다음에 바뀔 때 다시 본다. Error는 되풀이한 효과의 이름을 적는다.
+한 효과가 준 태그가 자기 `ongoing`을 깨면 켜짐과 꺼짐이 되풀이된다. 데이터 검사가 자기 태그와의 충돌을 잡는다: 주는 태그가 자기 `ongoing`의 `ignored`에 있거나, `required`만 있는 자기 `removal`을 채운다. 질의가 얽힌 것과 둘 이상이 엮인 고리는 실행할 때 끊는다. 한 처리에서 같은 효과가 16번 넘게 뒤집히면 고리다. 그 효과는 억제된 채 남고, 컴포넌트의 태그가 다음에 바뀔 때 다시 본다. Error는 되풀이한 효과의 이름을 적는다. 지운 효과가 새 효과를 부르며 도는 고리는 한 처리의 한도(2.5절의 1024번)가 끊는다.
 
 ## 5.4 질의
 

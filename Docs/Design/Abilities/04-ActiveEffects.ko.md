@@ -30,7 +30,7 @@ Result<AbilityEffectApplied> applied = source.ApplyEffectTo(target, spec.Value()
 
 적용 중 또 적용하는 깊이는 16까지다. 컴포넌트를 건너가며 불러도 이어 센다. 넘으면 Error 뒤 거절한다. 붙은 효과를 고치는 함수(4.4절)도 함께 센다. 알림을 받을 때마다 값을 또 바꾸는 게임 코드가 끝없이 돌지 않게 한다. 이때는 Error 뒤 `CapacityExceeded`다.
 
-거절은 흔한 일이라 오류가 아니다. `refusal`은 `NotReady`·`Immune`·`Rule`·`StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`NoAuthority`·`TooDeep`이다. `Invalid…`와 `TooDeep`만 Error, `NotReady`만 Warning 로그가 있다. 이유는 그것을 만드는 단계에서 더한다. AB2c에는 `StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`TooDeep`이 있다.
+거절은 흔한 일이라 오류가 아니다. `refusal`은 `NotReady`·`Immune`·`Rule`·`StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`NoAuthority`·`TooDeep`이다. `Invalid…`와 `TooDeep`만 Error, `NotReady`만 Warning 로그가 있다. 이유는 그것을 만드는 단계에서 더한다. AB2c에는 `StackOverflow`·`InvalidMagnitude`·`InvalidDuration`·`TooDeep`이 있고, `Rule`은 AB3a, `Immune`은 AB3b에서 더한다.
 
 잘못 부른 것과 할당 실패는 거절이 아니라 오류다: 등록되기 전이거나 `AbilityWorldSubsystem`이 없는 World(편집 World)면 `NotReady`, `ClampCurrent` 안이면 `Busy`, 태그 사전이 다르면 `InvalidArgument`, 태그 사전이 없는 World에 태그를 주면 `Unsupported`. 그때는 이 효과가 한 일이 없다. 쌓으려다 실패해도 앞의 것이 그대로다. 단 넘침 효과는 이미 적용되었을 수 있다.
 
@@ -118,7 +118,7 @@ World의 일정(`AbilityWorldSubsystem`)이 `(시각, 종류, 넣은 순서, 컴
 `RemoveEffect(handle, stacks = 전부)`, `RemoveEffects(query)`, `RemoveEffectsWithTags(tags)`다. 뒤의 둘은 효과의 태그를 읽는 AB3에서 더한다.
 
 - 일부만 빼면 수와 크기만 바뀐다. 주기와 기간은 그대로다.
-- 모두 빼면 연출 신호를 끄고, 태그와 막기를 풀고, 변경을 빼고, 일정에서 빼고, 규칙의 `OnRemoved`(이유: `Expired`·`Removed`·`Overflow`·`ComponentLeft`)와 알림을 부른다.
+- 모두 빼면 연출 신호를 끄고, 태그와 막기를 풀고, 변경을 빼고, 일정에서 빼고, 규칙의 `OnRemoved`(이유: `Expired`·`Removed`·`Overflow`·`TagConditions`·`ComponentLeft`)와 알림을 부른다.
 - 목록을 도는 가운데면 표시만 하고 실제 칸은 바깥 순회가 끝날 때 비운다(ABD7). 표시한 효과는 어떤 조회에도 나오지 않는다.
 
 ## 4.7 조회와 알림
