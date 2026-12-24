@@ -240,6 +240,12 @@ const ui::CommandList* EditorPreviewViewport::Commands() const noexcept {
     return commands_.Get();
 }
 
+void EditorPreviewViewport::RefreshToolBar() noexcept {
+    if (toolBar_) {
+        toolBar_->RequestRebuild();
+    }
+}
+
 Result<void> EditorPreviewViewport::BuildCommands() noexcept {
     const ui::CommandSet* set =
         args_.commands != nullptr ? args_.commands->FindSet(EditorViewportCommandSetName) : nullptr;
@@ -301,12 +307,6 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
 
     commands_ = Move(list.Value());
     return Result<void>::Success();
-}
-
-void EditorPreviewViewport::RefreshToolBar() noexcept {
-    if (toolBar_) {
-        toolBar_->RequestRebuild();
-    }
 }
 
 void EditorPreviewViewport::BuildToolBar() noexcept {

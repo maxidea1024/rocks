@@ -9,16 +9,28 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/PreviewSceneSettings.h>
 #include <Inspector/InspectorView.h>
 
+#include "Clothing/ClothingSelfCheck.h"
+#include "Clothing/ClothingTab.h"
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
-#include "Preview/StaticMeshPreview.h"
+#include "MeshLodImport.h"
+#include "SkeletalContentImport.h"
+#include "Preview/MeshPreview.h"
+#include "Preview/PreviewSceneTab.h"
 
+#include <AssetDatabase/AssetSourceRoots.h>
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/AssetEditing/RecordedEdit.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Localization/Loc.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
@@ -27,16 +39,14 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/MeshLodEditing.h>
 #include <Object/NativeClass.h>
-#include <TextLayout/TextLayoutModel.h>
+#include <Object/ObjectRegistry.h>
+#include <Platform/File.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
-#include <UiCore/Brush.h>
-#include <UiCore/ColorRef.h>
+#include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/FontStyle.h>
-#include <UiCore/Styles/StyleMetrics.h>
-#include <UiCore/ThemeColors.h>
-#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -48,10 +58,27 @@ namespace {
 // 몫이다. 스킨 메시도 같은 몫이다(UE v5는 0.2 — 기본 창 폭에서는 슬롯·LOD 줄이 잘린다, MXD4).
 constexpr float StaticMeshEditorDetailsShare = 0.25f / (0.7f + 0.25f);
 constexpr float SkeletalMeshEditorDetailsShare = StaticMeshEditorDetailsShare;
-// Viewport 안내 글의 줄바꿈 폭이다(0 = 칸이 준 폭에서 나눈다 — TextLabel SetLayoutOptions).
-constexpr float MeshEditorHintWrapWidth = 0.0f;
 // 펼친 빌드 묶음의 self-test 캡처다.
 constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
+// 펼친 LOD Import 콤보와 LOD를 임포트한 뒤의 self-test 캡처다.
+constexpr StringView LodImportMenuCaptureName = "StaticMeshLodImportMenu.ppm";
+constexpr StringView LodImportedCaptureName = "StaticMeshLodImported.ppm";
+// 미리보기 툴바의 펼친 LOD 메뉴다.
+constexpr StringView StaticPreviewLodMenuCaptureName = "StaticMeshPreviewLodMenu.ppm";
+constexpr StringView SkeletalPreviewLodMenuCaptureName = "SkeletalMeshPreviewLodMenu.ppm";
+// 앞으로 나온 Preview Scene Settings 탭이다.
+constexpr StringView PreviewSceneCaptureName = "PreviewSceneSettings.ppm";
+// self-test가 따로 읽은 형상의 파일로 적는 이름이다(파일은 없다).
+constexpr StringView GeometrySourceName = "SourceArt/SelfTestGeometry.gltf";
+// self-test가 프로젝트 폴더에 만들어 임포트하는 삼각형 하나다(버퍼는 파일 안에 있다).
+constexpr StringView LodImportSourceName = "/SelfTestLod.gltf";
+constexpr StringView LodImportSource =
+    R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+    R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+    R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+    R"("min":[0,0,0],"max":[1,1,0]}],"bufferViews":[{"buffer":0,"byteLength":36}],)"
+    R"("buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,)"
+    R"(AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}]})";
 
 constexpr TextLiteral StaticMeshEditorViewportText =
     Loc("StaticMeshEditor.Tab.Viewport", "Viewport");
@@ -61,13 +88,16 @@ constexpr TextLiteral SkeletalMeshEditorViewportText =
     Loc("SkeletalMeshEditor.Tab.Viewport", "Viewport 1");
 constexpr TextLiteral SkeletalMeshEditorAssetDetailsText =
     Loc("SkeletalMeshEditor.Tab.AssetDetails", "Asset Details");
-constexpr TextLiteral MeshEditorViewportHintText =
-    Loc("MeshEditor.Viewport.Hint", "The preview viewport will appear here.");
+constexpr TextLiteral SkeletalMeshEditorClothingText =
+    Loc("SkeletalMeshEditor.Tab.Clothing", "Clothing");
+constexpr TextLiteral MeshEditorPreviewSceneText =
+    Loc("MeshEditor.Tab.PreviewScene", "Preview Scene Settings");
 
 // 종류별 탭 id·글·배치다.
 struct MeshEditorTabs {
     StringView viewport;
     StringView details;
+    StringView previewScene;
     TextLiteral viewportText;
     TextLiteral detailsText;
     float detailsShare;
@@ -75,13 +105,14 @@ struct MeshEditorTabs {
 
 MeshEditorTabs MeshEditorTabsOf(MeshEditorKind kind) noexcept {
     if (kind == MeshEditorKind::Skeletal) {
-        return {SkeletalMeshEditorViewportTab, SkeletalMeshEditorAssetDetailsTab,
-                SkeletalMeshEditorViewportText, SkeletalMeshEditorAssetDetailsText,
-                SkeletalMeshEditorDetailsShare};
+        return {SkeletalMeshEditorViewportTab,      SkeletalMeshEditorAssetDetailsTab,
+                SkeletalMeshEditorPreviewSceneTab,  SkeletalMeshEditorViewportText,
+                SkeletalMeshEditorAssetDetailsText, SkeletalMeshEditorDetailsShare};
     }
 
-    return {StaticMeshEditorViewportTab, StaticMeshEditorDetailsTab, StaticMeshEditorViewportText,
-            StaticMeshEditorDetailsText, StaticMeshEditorDetailsShare};
+    return {StaticMeshEditorViewportTab,     StaticMeshEditorDetailsTab,
+            StaticMeshEditorPreviewSceneTab, StaticMeshEditorViewportText,
+            StaticMeshEditorDetailsText,     StaticMeshEditorDetailsShare};
 }
 
 // element의 조상에 ancestor가 있는지 본다(탭 내용이 독 영역에 붙었는지).
@@ -105,9 +136,83 @@ bool MeshEditorSelfExpect(bool condition, StringView what, bool& passed) noexcep
     return condition;
 }
 
+// root 아래(자기 포함)에 글이 text인 라벨이 있는지다.
+bool ShowsSelfCheckText(const ui::Element* root, StringView text) noexcept {
+    if (root == nullptr) {
+        return false;
+    }
+
+    if (const auto* label = ui::ElementCast<ui::TextLabel>(root);
+        label != nullptr && label->GetText() == text) {
+        return true;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (ShowsSelfCheckText(root->ChildAt(index), text)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// root 아래에서 처음 만나는 콤보다(text를 주면 그 글을 보이는 첫 콤보, 없으면 null).
+ui::ComboButton* FindSelfCheckCombo(ui::Element* root, StringView text = {}) noexcept {
+    if (root == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* combo = ui::ElementCast<ui::ComboButton>(root);
+        combo != nullptr && (text.IsEmpty() || ShowsSelfCheckText(combo, text))) {
+        return combo;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (ui::ComboButton* found = FindSelfCheckCombo(root->ChildAt(index), text);
+            found != nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// root 아래에서 글이 text인 툴바 콤보다(없으면 null).
+ui::ToolBarComboButton* FindSelfCheckToolCombo(ui::Element* root, StringView text) noexcept {
+    if (root == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* combo = ui::ElementCast<ui::ToolBarComboButton>(root);
+        combo != nullptr && ShowsSelfCheckText(combo, text)) {
+        return combo;
+    }
+
+    for (usize index = 0; index < root->ChildCount(); ++index) {
+        if (auto* found = FindSelfCheckToolCombo(root->ChildAt(index), text); found != nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+bool WriteSelfCheckFile(StringView path, StringView text) noexcept {
+    platform::File file;
+    if (!file.Open(platform::PhysicalFileSystem(), path.Data(), path.ByteCount(),
+                   platform::FileOpenMode::CreateAlways)) {
+        return false;
+    }
+
+    const bool written = static_cast<bool>(
+        file.WriteAll(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()).status);
+    return static_cast<bool>(file.Close()) && written;
+}
+
 } // namespace
 
-MeshEditorWindow::MeshEditorWindow(Allocator& allocator) noexcept : allocator_(allocator) {
+MeshEditorWindow::MeshEditorWindow(Allocator& allocator) noexcept
+    : allocator_(allocator), previewState_(allocator) {
 }
 
 MeshEditorWindow::~MeshEditorWindow() noexcept {
@@ -125,6 +230,25 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    auto lodImport = SharedPtr<MeshLodImport>::TryMake(allocator_, allocator_);
+    if (!lodImport) {
+        return Result<void>::Failure(lodImport.Error());
+    }
+
+    assets_ = editor.details.assets;
+    document_ = editor.details.document;
+    mesh_ = editor.details.object;
+    if (auto started = lodImport.Value()->Start({.kind = args.kind,
+                                                 .document = editor.details.document,
+                                                 .commands = editor.details.commands,
+                                                 .mesh = editor.details.object,
+                                                 .assets = editor.details.assets,
+                                                 .readers = args.readers,
+                                                 .window = editor.window});
+        !started) {
+        return started;
+    }
+
     // Details 상태를 먼저 짓고 세부 공장에 인스턴스 배치로 건다(8.2절 2 — 메시 타입).
     auto layout = SharedPtr<MeshDetailsLayout>::TryMake(allocator_, allocator_);
     if (!layout) {
@@ -135,12 +259,17 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
                                               .document = editor.details.document,
                                               .commands = editor.details.commands,
                                               .mesh = editor.details.object,
-                                              .reductionAvailable = IsMeshReductionAvailable()});
+                                              .reductionAvailable = IsMeshReductionAvailable(),
+                                              .lodImport = lodImport.Value().Get(),
+                                              .window = editor.window,
+                                              .preview = &previewState_});
         !started) {
         return started;
     }
 
     released_ = false;
+    reimport_ = editor.reimport;
+    lodImport_ = Move(lodImport.Value());
     layout_ = Move(layout.Value());
     instanceLayouts_[0] = {.type = args.kind == MeshEditorKind::Skeletal
                                        ? ObjectTypeIdOf<SkeletalMesh>()
@@ -164,69 +293,51 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         built = BuildDocks(args);
     }
 
+    if (built && args.kind == MeshEditorKind::Skeletal) {
+        built = StartContentImport(args);
+    }
+
     if (!built) {
         Release();
         return built;
     }
 
+    // 파일 물음은 창 안의 요소에서 연다.
+    lodImport_->SetElement(SharedPtr<ui::Element>(docks_));
     return Result<void>::Success();
 }
 
-Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) noexcept {
-    if (args.kind != MeshEditorKind::Static) {
-        auto hint = MakeViewportHint(args.editor->details.shaper);
-        if (!hint) {
-            return Result<void>::Failure(hint.Error());
-        }
-
-        viewport_ = Move(hint.Value());
-        return Result<void>::Success();
+Result<void> MeshEditorWindow::StartContentImport(const MeshEditorWindowArgs& args) noexcept {
+    auto made = SharedPtr<SkeletalContentImport>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
     }
 
-    auto preview = UniquePtr<StaticMeshPreview>::TryMake(allocator_, allocator_);
+    const AssetEditorArgs& editor = *args.editor;
+    contentImport_ = Move(made.Value());
+    contentImport_->SetElement(SharedPtr<ui::Element>(docks_));
+    return contentImport_->Start({.document = editor.details.document,
+                                  .commands = editor.details.commands,
+                                  .mesh = editor.details.object,
+                                  .assets = editor.details.assets,
+                                  .readers = args.readers,
+                                  .window = editor.window,
+                                  .reimport = editor.reimport});
+}
+
+Result<void> MeshEditorWindow::BuildViewport(const MeshEditorWindowArgs& args) noexcept {
+    auto preview = UniquePtr<MeshPreview>::TryMake(allocator_, allocator_);
     if (!preview) {
         return Result<void>::Failure(preview.Error());
     }
 
-    if (auto built = preview.Value()->Build(*args.editor); !built) {
+    if (auto built = preview.Value()->Build(*args.editor, args.kind, previewState_); !built) {
         return built;
     }
 
     preview_ = Move(preview.Value());
     viewport_ = SharedPtr<ui::Element>(preview_->Viewport());
     return Result<void>::Success();
-}
-
-Result<SharedPtr<ui::Element>>
-MeshEditorWindow::MakeViewportHint(const SharedPtr<ui::TextShaper>& shaper) noexcept {
-    auto hint =
-        ui::MakeStyledLabel(allocator_, shaper, Text(MeshEditorViewportHintText), ui::FontStyle{});
-    auto frame = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
-    if (!hint || !frame) {
-        return Result<SharedPtr<ui::Element>>::Failure(!hint ? hint.Error() : frame.Error());
-    }
-
-    // 스킨 메시 Viewport 자리 글이다(미리보기는 MX5): 머티리얼 편집기 자리 글과 같은 모양(흐린 색,
-    // 가운데 정렬·칸 폭 줄바꿈, 테마 간격 단계만큼 띄움, 투명 brush).
-    hint.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    if (auto wrapped = hint.Value()->SetLayoutOptions(MeshEditorHintWrapWidth,
-                                                      text::TextAlignment::Center, true);
-        !wrapped) {
-        return Result<SharedPtr<ui::Element>>::Failure(wrapped.Error());
-    }
-
-    const float inset = ui::DefaultStyleMetrics().spacing.xLarge;
-    ui::Brush none;
-    none.mode = ui::BrushMode::None;
-    if (auto built = frame.Value()->Construct({.content = SharedPtr<ui::Element>(hint.Value()),
-                                               .brush = none,
-                                               .padding = Vec4(inset, inset, inset, inset)});
-        !built) {
-        return Result<SharedPtr<ui::Element>>::Failure(built.Error());
-    }
-
-    frame.Value()->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
-    return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>(frame.Value()));
 }
 
 Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noexcept {
@@ -263,6 +374,14 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         ready = area.SetTabIcon(tabs.details, panel_icons::Details);
     }
 
+    if (ready && args.kind == MeshEditorKind::Skeletal) {
+        ready = RegisterClothing(args, area);
+    }
+
+    if (ready && args.viewports != nullptr) {
+        ready = RegisterPreviewScene(args, area);
+    }
+
     // 기본 배치: Viewport가 남은 자리, 세부가 오른쪽 기둥, Viewport 탭 줄 숨김(UE).
     if (ready) {
         ready = area.OpenTab(tabs.viewport);
@@ -276,12 +395,155 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
         ready = area.SetHideTabWell(tabs.viewport, true);
     }
 
+    // 미리보기 설정은 세부와 같은 묶음이다. 스킨 메시는 그 뒤쪽 탭으로 열려 있고, 정적 메시는 닫혀
+    // 있다(13.7절 1).
+    if (ready && previewScene_ && args.kind == MeshEditorKind::Skeletal) {
+        ready = area.Dock(tabs.previewScene, tabs.details, ui::DockSide::Center);
+        if (ready) {
+            ready = area.ActivateTab(tabs.details);
+        }
+    } else if (ready && previewScene_) {
+        ready = area.SetClosedPlace(tabs.previewScene, tabs.details, ui::DockSide::Center);
+    }
+
+    // Clothing 탭도 세부와 같은 묶음에 열린다. 자리가 없으면 칠할 Viewport를 덮는다(12.5절).
+    if (ready && args.kind == MeshEditorKind::Skeletal) {
+        ready =
+            area.SetClosedPlace(SkeletalMeshEditorClothingTab, tabs.details, ui::DockSide::Center);
+    }
+
     if (!ready) {
         return ready;
     }
 
     docks_ = Move(docks.Value());
     return Result<void>::Success();
+}
+
+Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args,
+                                                ui::DockManager& area) noexcept {
+    const AssetEditorArgs& editor = *args.editor;
+    auto made = SharedPtr<ClothingTab>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto started = made.Value()->Start({.details = editor.details,
+                                            .extensions = args.extensions,
+                                            .window = editor.window,
+                                            .commands = args.commands,
+                                            .paint = args.clothPaint,
+                                            .settings = editor.preview.settings});
+        !started) {
+        return started;
+    }
+
+    auto spawner = ui::DockTabSpawner::TryCreateLambda(
+        allocator_,
+        [clothing = made.Value(), shaper = editor.details.shaper](
+            Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
+            auto header = ui::MakeStyledLabel(
+                allocator, shaper, Text(SkeletalMeshEditorClothingText), ui::FontStyle{});
+            auto content = clothing->Content();
+            if (!header || !content) {
+                return Result<ui::DockTabViews>::Failure(!header ? header.Error()
+                                                                 : content.Error());
+            }
+
+            return Result<ui::DockTabViews>::Success(
+                {.header = SharedPtr<ui::Element>(header.Value()), .content = content.Value()});
+        });
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    clothing_ = Move(made.Value());
+    if (auto added = area.RegisterSpawner(SkeletalMeshEditorClothingTab,
+                                          Text(SkeletalMeshEditorClothingText), {},
+                                          ui::DockRole::Panel, true, true, Move(spawner.Value()));
+        !added) {
+        return added;
+    }
+
+    return area.SetTabIcon(SkeletalMeshEditorClothingTab, panel_icons::Clothing);
+}
+
+Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& args,
+                                                    ui::DockManager& area) noexcept {
+    const AssetEditorArgs& editor = *args.editor;
+    auto made = SharedPtr<PreviewSceneTab>::TryMake(allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    if (auto started = made.Value()->Start({.viewports = args.viewports,
+                                            .settings = editor.preview.settings,
+                                            .commands = editor.preview.commands,
+                                            .preview = preview_.Get(),
+                                            .shaper = editor.details.shaper});
+        !started) {
+        return started;
+    }
+
+    auto spawner = ui::DockTabSpawner::TryCreateLambda(
+        allocator_,
+        [tab = made.Value(), shaper = editor.details.shaper](
+            Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
+            auto header = ui::MakeStyledLabel(allocator, shaper, Text(MeshEditorPreviewSceneText),
+                                              ui::FontStyle{});
+            auto content = tab->Content();
+            if (!header || !content) {
+                return Result<ui::DockTabViews>::Failure(!header ? header.Error()
+                                                                 : content.Error());
+            }
+
+            return Result<ui::DockTabViews>::Success(
+                {.header = SharedPtr<ui::Element>(header.Value()), .content = content.Value()});
+        });
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    previewScene_ = Move(made.Value());
+    const auto tab = MeshEditorTabsOf(args.kind).previewScene;
+    if (auto added = area.RegisterSpawner(tab, Text(MeshEditorPreviewSceneText), {},
+                                          ui::DockRole::Panel, true, true, Move(spawner.Value()));
+        !added) {
+        return added;
+    }
+
+    return area.SetTabIcon(tab, panel_icons::PreviewScene);
+}
+
+bool MeshEditorWindow::IsClothPaintActive() const noexcept {
+    return !released_ && clothing_ && clothing_->Paint().IsActive() &&
+           docks_->IsOpen(SkeletalMeshEditorClothingTab);
+}
+
+void MeshEditorWindow::SetClothPaintActive(bool active) noexcept {
+    if (released_ || !clothing_) {
+        return;
+    }
+
+    if (active) {
+        // 닫힌 탭을 열면 내용이 칠하기를 끄므로 탭이 먼저다.
+        auto shown = docks_->IsOpen(SkeletalMeshEditorClothingTab)
+                         ? Result<void>::Success()
+                         : docks_->OpenTab(SkeletalMeshEditorClothingTab);
+        if (shown) {
+            shown = docks_->ActivateTab(SkeletalMeshEditorClothingTab);
+        }
+
+        if (!shown) {
+            Log::Warning(LogEditorMesh,
+                         "The cloth paint tool needs the Clothing tab, which could not be opened "
+                         "({Error})",
+                         ErrorCodeName(shown.Error()));
+            return;
+        }
+    }
+
+    clothing_->Paint().SetActive(active);
 }
 
 bool MeshEditorWindow::HasUnapplied() const noexcept {
@@ -313,13 +575,176 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                          "the details tab shows the asset details", passed);
     MeshEditorSelfExpect(MeshEditorIsInside(*viewport_, area), "the viewport tab shows its content",
                          passed);
-    // 버려도 되는 프로젝트의 메시는 비어 있다 — 미리보기 그림은 엔진 메시 창이 본다.
+    // 버려도 되는 프로젝트에 새로 만든 메시는 비어 있다 — 미리보기 그림은 엔진 메시와 임포트한 메시
+    // 창이 본다.
     if (preview_ && !context.scratchProject) {
-        MeshEditorSelfExpect(preview_->SelfCheck(context), "the preview shows the mesh", passed);
+        passed = SelfCheckPreview(context) && passed;
+    }
+
+    if (kind_ == MeshEditorKind::Skeletal && !context.scratchProject) {
+        passed = SelfCheckPreviewScene(context) && passed;
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
         passed = SelfCheckBuildSettings(context) && passed;
+    } else if (context.scratchProject) {
+        MeshEditorSelfExpect(clothing_ && document_ != nullptr && assets_ != nullptr &&
+                                 CheckClothingTab({.docks = *docks_,
+                                                   .tab = *clothing_,
+                                                   .history = document_->History(),
+                                                   .packages = assets_->Packages(),
+                                                   .mesh = mesh_},
+                                                  context),
+                             "the clothing tab edits the mesh", passed);
+        MeshEditorSelfExpect(SelfCheckContentSources() && contentImport_->ReadSources() &&
+                                 contentImport_->ReadSources().Value().separate,
+                             "the mesh records a separate geometry source", passed);
+    }
+
+    return passed;
+}
+
+bool MeshEditorWindow::SelfCheckPreview(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    if (!MeshEditorSelfExpect(preview_->SelfCheck(context), "the preview shows the mesh", passed) ||
+        !context.drawFrames.IsBound() || !context.capture.IsBound()) {
+        return passed;
+    }
+
+    ui::ToolBarComboButton* combo = FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto");
+    MeshEditorSelfExpect(combo != nullptr && combo->Open().IsOk() && context.drawFrames.Execute() &&
+                             combo->IsOpen(),
+                         "the preview LOD menu opens", passed);
+    MeshEditorSelfExpect(context.capture.Execute(kind_ == MeshEditorKind::Skeletal
+                                                     ? SkeletalPreviewLodMenuCaptureName
+                                                     : StaticPreviewLodMenuCaptureName),
+                         "the preview LOD menu capture is written", passed);
+    // 그리는 동안 툴바가 다시 지어질 수 있어 콤보를 다시 찾는다.
+    combo = FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto");
+    if (combo != nullptr) {
+        combo->Close();
+    }
+
+    previewState_.SetLod(0);
+    const Optional<int32> shown =
+        context.drawFrames.Execute() ? preview_->ShownLod() : Optional<int32>();
+    MeshEditorSelfExpect(shown.HasValue() && shown.Value() == 0 &&
+                             FindSelfCheckToolCombo(viewport_.Get(), "LOD 0") != nullptr,
+                         "the preview tool bar names the chosen LOD", passed);
+    previewState_.SetLod(MeshPreviewState::AutoLod);
+    MeshEditorSelfExpect(context.drawFrames.Execute() &&
+                             FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto") != nullptr,
+                         "the preview returns to the automatic LOD", passed);
+    return passed;
+}
+
+bool MeshEditorWindow::SelfCheckPreviewScene(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const MeshEditorTabs tabs = MeshEditorTabsOf(kind_);
+    if (!MeshEditorSelfExpect(previewScene_ && docks_->ActivateTab(tabs.previewScene).IsOk(),
+                              "the preview scene settings tab comes forward", passed)) {
+        return false;
+    }
+
+    const PreviewSceneSettings* settings = previewScene_->Settings();
+    MeshEditorSelfExpect(settings != nullptr && settings->HasSettings() &&
+                             MeshEditorIsInside(*settings, *docks_),
+                         "the preview scene settings can be edited", passed);
+    if (context.drawFrames.IsBound() && context.capture.IsBound()) {
+        MeshEditorSelfExpect(context.drawFrames.Execute() &&
+                                 ShowsSelfCheckText(settings, "Directional Light Intensity"),
+                             "the preview scene settings show the profile", passed);
+        MeshEditorSelfExpect(context.capture.Execute(PreviewSceneCaptureName),
+                             "the preview scene settings capture is written", passed);
+    }
+
+    MeshEditorSelfExpect(docks_->ActivateTab(tabs.details).IsOk(),
+                         "the details tab comes forward again", passed);
+    return passed;
+}
+
+bool MeshEditorWindow::SelfCheckContentSources() noexcept {
+    if (document_ == nullptr || assets_ == nullptr) {
+        return false;
+    }
+
+    TransactionHistory& history = document_->History();
+    const auto record = [this, &history]() noexcept -> Result<void> {
+        auto borrowed = history.Registry().ResolveForWrite<SkeletalMesh>(history.Access(), mesh_);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        MeshLodImportFile& file = value.Value()->contentSources.geometry;
+        if (auto root = file.root.TryAssign(ProjectSourceRootName); !root) {
+            return root;
+        }
+
+        return file.path.TryAssign(GeometrySourceName);
+    };
+    return EditRecorded(history, assets_->Packages(), "Record Geometry Source",
+                        Span<const ObjectHandle>(&mesh_, 1), RecordedWrite::CreateLambda(record))
+        .IsOk();
+}
+
+bool MeshEditorWindow::SelfCheckLodImport(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    auto* view = ui::ElementCast<InspectorView>(details_.element.Get());
+    const uint64 row = view->FindField("StaticMesh/LOD Settings/LODImport").Key();
+    if (!MeshEditorSelfExpect(row != 0 && view->Grid() != nullptr && assets_ != nullptr &&
+                                  lodImport_ && lodImport_->CanImport(),
+                              "the mesh can import LODs", passed)) {
+        return false;
+    }
+
+    ui::PropertyGrid& grid = *view->Grid();
+    // 화면 밖의 행은 요소가 없다. 그 행으로 스크롤한 뒤 강조를 지운다.
+    const auto scrollTo = [&grid, &context](uint64 key) noexcept {
+        return grid.HighlightItem(key).IsOk() && context.drawFrames.Execute() &&
+               grid.HighlightItem(0).IsOk() && context.drawFrames.Execute();
+    };
+    MeshEditorSelfExpect(scrollTo(row), "the LOD Import row is scrolled into view", passed);
+    ui::ComboButton* combo = FindSelfCheckCombo(grid.RowElement(row));
+    MeshEditorSelfExpect(combo != nullptr && combo->Open().IsOk() && context.drawFrames.Execute() &&
+                             combo->IsOpen(),
+                         "the LOD Import menu opens", passed);
+    if (context.capture.IsBound()) {
+        MeshEditorSelfExpect(context.capture.Execute(LodImportMenuCaptureName),
+                             "the LOD Import menu capture is written", passed);
+    }
+
+    // 그리는 동안 행이 다시 지어질 수 있어 콤보를 다시 찾는다.
+    combo = FindSelfCheckCombo(grid.RowElement(row));
+    if (combo != nullptr) {
+        combo->Close();
+    }
+
+    String path(allocator_);
+    if (!MeshEditorSelfExpect(path.TryAssign(assets_->Layout().Root()).IsOk() &&
+                                  path.TryAppend(LodImportSourceName).IsOk() &&
+                                  WriteSelfCheckFile(path.View(), LodImportSource),
+                              "the LOD source file is written", passed)) {
+        return false;
+    }
+
+    // 창을 숨긴 실행은 OS 대화상자를 열지 않으므로(RocksStrata 33.23절) 파일을 바로 준다.
+    MeshEditorSelfExpect(lodImport_->ImportFile(1, path.View()).IsOk() &&
+                             context.drawFrames.Execute() && layout_->LodCount() == 2,
+                         "LOD 1 is imported", passed);
+    if (context.capture.IsBound()) {
+        layout_->SelectLod(1);
+        MeshEditorSelfExpect(
+            context.drawFrames.Execute() &&
+                scrollTo(view->FindField("StaticMesh/LOD1/SourceImportFilename").Key()) &&
+                context.capture.Execute(LodImportedCaptureName),
+            "the imported LOD capture is written", passed);
+        layout_->SelectLod(0);
+        MeshEditorSelfExpect(context.drawFrames.Execute(), "LOD 0 is shown again", passed);
     }
 
     return passed;
@@ -335,6 +760,7 @@ bool MeshEditorWindow::SelfCheckBuildSettings(const PanelSelfCheckContext& conte
         return false;
     }
 
+    passed = SelfCheckLodImport(context) && passed;
     const uint64 group = view->FindField("StaticMesh/LOD0/BuildSettings").Key();
     MeshEditorSelfExpect(group != 0 && view->Grid() != nullptr &&
                              view->Grid()->SetExpanded(group, true).IsOk() &&
@@ -362,8 +788,17 @@ void MeshEditorWindow::Release() noexcept {
     }
 
     released_ = true;
+    // 탭 내용은 미리보기 장면을 가리킨다.
+    if (const SharedPtr<PreviewSceneTab> previewScene = Move(previewScene_)) {
+        previewScene->Release();
+    }
+
     if (preview_) {
         preview_->Release();
+    }
+
+    if (const SharedPtr<ClothingTab> clothing = Move(clothing_)) {
+        clothing->Release();
     }
 
     if (details_.release.IsBound()) {
@@ -375,6 +810,17 @@ void MeshEditorWindow::Release() noexcept {
     if (const SharedPtr<MeshDetailsLayout> layout = Move(layout_)) {
         layout->Release();
     }
+
+    if (const SharedPtr<MeshLodImport> lodImport = Move(lodImport_)) {
+        lodImport->Release();
+    }
+
+    if (const SharedPtr<SkeletalContentImport> contentImport = Move(contentImport_)) {
+        contentImport->Release();
+    }
+
+    assets_ = nullptr;
+    document_ = nullptr;
 }
 
 } // namespace rocks::editor

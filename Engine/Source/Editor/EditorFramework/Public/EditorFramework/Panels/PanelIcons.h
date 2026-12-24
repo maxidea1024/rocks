@@ -18,6 +18,9 @@ inline constexpr ui::VectorImageKey Parts = ui::VectorImageKey::FromPath("Tabs/P
 inline constexpr ui::VectorImageKey ReferenceViewer =
     ui::VectorImageKey::FromPath("Tabs/ReferenceViewer");
 inline constexpr ui::VectorImageKey MessageLog = ui::VectorImageKey::FromPath("Tabs/MessageLog");
+inline constexpr ui::VectorImageKey Clothing = ui::VectorImageKey::FromPath("Tabs/Clothing");
+inline constexpr ui::VectorImageKey PreviewScene =
+    ui::VectorImageKey::FromPath("Tabs/PreviewScene");
 // SoundGraph 편집기 툴바의 Analyzers 단추와 같은 그림이다.
 inline constexpr ui::VectorImageKey Analyzers =
     ui::VectorImageKey::FromPath("SoundGraphEditor/Analyzers");

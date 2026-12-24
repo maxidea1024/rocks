@@ -1,0 +1,145 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::autoViewRange",
+      "id": "93337a2eecef4cb3bc2f39b8cd4a7620",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::cullBackface",
+      "id": "d5eb7ff219d54182b91032f951c13372",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::enableFlow",
+      "id": "cc1a7fa40bff497a930febb8d7026bd6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::falloff",
+      "id": "dd7c069987104b4a839f2a1110a6ddb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::fillThreshold",
+      "id": "f54ecf9356ff4a428aee292dc8033503",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::fillValue",
+      "id": "1a29733df56a4622b1041035c63cf17d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::flipNormal",
+      "id": "1283945f9c704a8fb6dd195349b262cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::gradientEndValue",
+      "id": "0d1355e93d424ba7820c32efbb799cef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::gradientStartValue",
+      "id": "acb3d823ca3c4447816bb5a8c30e3a3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::gradientUsesBrush",
+      "id": "0cb7829664e04ed8b9283b83d4de43ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::ignoreBackFacing",
+      "id": "078c23eab6e7429296df013bb6dc74d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::opacity",
+      "id": "3a1c08b57140440fb506bb66059b1ed7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::paintValue",
+      "id": "eb341f7a24304c918c5049a22625ce0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::radius",
+      "id": "9b876099f660492b8d6f1d082486c587",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::smoothStrength",
+      "id": "58e45573692f4e518303b50448c4a91f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::strength",
+      "id": "5ac6f550a94046669f8f9245ece63a99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::vertexPreviewSize",
+      "id": "ad237d626f6b433eb4e8418d09245056",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::viewMax",
+      "id": "ccb097be323642a887d199b235355d7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::ClothPaintSettings::viewMin",
+      "id": "5df22a63c2dc4cb4987c2bebdbe6c8a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::ClothPaintSettings",
+      "id": "04718fcbe9204d07a1e81a93a2b5014a",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

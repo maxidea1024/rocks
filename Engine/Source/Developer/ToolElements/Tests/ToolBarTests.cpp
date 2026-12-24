@@ -269,6 +269,53 @@ TEST(ToolElements_ToolBarToolTipFollowsDescribe) {
     CHECK(tip.View() == "Search");
 }
 
+// 글이 상태에 따라 바뀌는 명령(label)은 단추 글과 접근 이름이 따라온다. 항목이 글을 정했으면 그
+// 글이 남고, 빈 글이면 명령 이름이다.
+TEST(ToolElements_ToolBarLabelFollowsState) {
+    ToolBarFixture fixture;
+    REQUIRE(fixture.MakeCommands());
+    StringView shown = "Activate";
+    REQUIRE(fixture.commands->Unmap(SaveId));
+    REQUIRE(
+        fixture.commands->Map(SaveId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                                       .label = Delegate<Text()>::CreateLambda([&shown]() noexcept {
+                                           return shown.IsEmpty() ? Text() : Text::FromValue(shown);
+                                       })}));
+    CHECK(fixture.commands->HasLiveLabel(SaveId) && !fixture.commands->HasLiveLabel(UndoId));
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
+    builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus, Text(Invariant("Fixed")));
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    ToolBarButton* live = fixture.Button(0);
+    ToolBarButton* fixed = fixture.Button(1);
+    REQUIRE(live && fixed);
+    const TextLabel* label = FindToolBarLabel(*live);
+    const TextLabel* fixedLabel = FindToolBarLabel(*fixed);
+    REQUIRE(label != nullptr && fixedLabel != nullptr);
+    // 시험대의 폭에서는 글이 있는 단추가 넘침 메뉴로 들어간다. 잘린 단추의 글은 갱신하지 않으므로
+    // 넓은 화면으로 본다. 첫 배치가 단추를 다시 보이고, 글은 그다음 배치부터 따라온다.
+    const auto wideFrame = [&fixture]() noexcept {
+        fixture.bench.app.BeginFrame();
+        return fixture.bench.app.PrepareLayout(Geometry::Root({800, 100}, {}), 1).IsOk();
+    };
+    REQUIRE(wideFrame() && wideFrame());
+    CHECK(label->GetText() == "Activate");
+    const float narrow = label->GetDesiredSize().x;
+    shown = "Deactivate the tool";
+    REQUIRE(wideFrame());
+    CHECK(label->GetText() == "Deactivate the tool");
+    CHECK(label->GetDesiredSize().x > narrow);
+    CHECK(live->DefaultAccessibleText().IsIdentical(Text::FromValue("Deactivate the tool")));
+    CHECK(fixedLabel->GetText() == "Fixed");
+    shown = {};
+    REQUIRE(wideFrame());
+    CHECK(label->GetText() == "Save");
+}
+
 // 메뉴의 명령 항목도 같은 상태 글을 툴팁으로 보인다. 툴팁은 열 때마다 새로 만든다.
 TEST(ToolElements_MenuToolTipFollowsDescribe) {
     ToolBarFixture fixture;
@@ -401,6 +448,45 @@ TEST(ToolElements_ToolBarOverflowMenuHoldsClippedBlocks) {
     REQUIRE(panel);
     // 잘린 블록마다 항목 하나(앞에 오는 구분선은 메뉴가 버린다).
     CHECK(panel->ChildCount() >= 1 && panel->ChildCount() <= clipped);
+}
+
+// 넘침 메뉴의 항목도 열 때의 상태 글이다. 빌더에 명령 목록이 없는 툴바(메뉴 등록부가 짓는 창
+// 툴바)도 같다.
+TEST(ToolElements_ToolBarOverflowLabelFollowsState) {
+    constexpr bool OwnedLists[] = {true, false};
+    for (const bool owned : OwnedLists) {
+        ToolBarFixture fixture;
+        REQUIRE(fixture.MakeCommands());
+        StringView shown = "Activate";
+        REQUIRE(fixture.commands->Unmap(SaveId));
+        REQUIRE(fixture.commands->Map(SaveId,
+                                      {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                                       .label = Delegate<Text()>::CreateLambda([&shown]() noexcept {
+                                           return Text::FromValue(shown);
+                                       })}));
+        ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper,
+                               owned ? fixture.commands : SharedPtr<CommandList>(),
+                               ToolBarKind::Normal);
+        for (uint32 index = 0; index < 4; ++index) {
+            builder.AddCommand(SaveId, *fixture.commands, MenuCheckKind::None, icons::Plus);
+        }
+
+        auto made = builder.MakeToolBar();
+        REQUIRE(made);
+        fixture.toolbar = made.Value();
+        REQUIRE(fixture.bench.Make(fixture.toolbar));
+        REQUIRE(fixture.bench.Frame());
+        REQUIRE(fixture.toolbar->IsOverflowing());
+        shown = "Deactivate";
+        ToolBarComboButton* overflow = fixture.toolbar->OverflowButton();
+        REQUIRE(overflow && fixture.Click(*overflow));
+        REQUIRE(fixture.bench.Frame());
+        auto* panel = StaticElementCast<MenuPanel>(overflow->MenuContent());
+        REQUIRE(panel && panel->ChildCount() > 0);
+        const TextLabel* label = FindToolBarLabel(*panel->ChildAt(0));
+        REQUIRE(label != nullptr);
+        CHECK(label->GetText() == "Deactivate");
+    }
 }
 
 TEST(ToolElements_ToolBarArrowKeysMoveBetweenBlocks) {
@@ -610,7 +696,10 @@ TEST(ToolElements_ToolBarSettingsComboAttachesToButton) {
                            ToolBarKind::Slim);
     builder.AddIconCommand(SaveId, *fixture.commands, MenuCheckKind::None, icons::Plus,
                            Invariant("Now saving"));
-    builder.AddSettingsComboButton(Invariant("Choices"), fill());
+    bool enabled = true;
+    builder.AddSettingsComboButton(
+        Invariant("Choices"), fill(), {},
+        Delegate<bool()>::CreateLambda([&enabled]() noexcept { return enabled; }));
     builder.AddSettingsComboButton({}, fill());
     auto made = builder.MakeToolBar();
     auto box = SharedPtr<SizeBox>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
@@ -643,6 +732,14 @@ TEST(ToolElements_ToolBarSettingsComboAttachesToButton) {
     REQUIRE(fixture.bench.Frame());
     CHECK(combo->IsOpen());
     combo->Close();
+
+    // canExecute가 켜짐이다.
+    enabled = false;
+    REQUIRE(fixture.bench.Frame());
+    CHECK(!combo->IsEnabled());
+    enabled = true;
+    REQUIRE(fixture.bench.Frame());
+    CHECK(combo->IsEnabled());
 
     REQUIRE(box.Value()->SetWidthOverride(40.0f));
     REQUIRE(fixture.bench.Frame());

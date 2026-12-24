@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 
 namespace rocks::config {
@@ -62,20 +63,24 @@ struct AssetPreviewProfile {
     bool showFloor = true;
 };
 
+// 처음부터 있는 묶음의 이름이다.
+inline constexpr StringView DefaultPreviewProfileName = "Default";
+
 // 에셋 미리보기 사용자 설정이다(STD309 — UE UAssetViewerSettings). Editor branch의 설정 struct라
 // Editor Preferences에 서고 바꾼 값은 사용자 층에 저장된다. EditorViewport 모듈이 등록한다. 고치는
-// 전용 화면(Preview Scene Settings 탭)은 메시 편집기가 만든다(MeshEditor MX5).
+// 전용 화면은 에셋 편집기의 Preview Scene Settings 탭이다(PreviewSceneSettings — MeshEditor
+// 13.7절).
 //
-// 쓰는 쪽은 ConfiguredPreviewProfile로 고른 묶음을 얻는다.
+// 쓰는 쪽은 EditorPreviewScene::FollowSettings로 고른 묶음을 따라가게 한다.
 ROCKS_STRUCT(Settings(Branch = "Editor", Section = "AssetPreview"), DisplayName = "Asset Preview",
              Help = "Lighting and background of asset editor preview viewports.")
 struct AssetPreviewSettings {
     ROCKS_GENERATED_BODY()
 
-    explicit AssetPreviewSettings(Allocator& allocator) noexcept : profiles(allocator) {
-    }
+    // 이름이 "Default"인 기본 묶음 하나로 시작한다(메모리가 모자라면 빈 목록이다).
+    explicit AssetPreviewSettings(Allocator& allocator) noexcept;
 
-    // 사용자가 만든 묶음이다. 비면 기본 묶음 하나(AssetPreviewProfile 기본값)를 쓴다.
+    // 묶음 목록이다. 비면 미리보기는 AssetPreviewProfile 기본값을 쓴다.
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Preview Scene", DisplayName = "Profiles")
     Array<AssetPreviewProfile> profiles;
     // 고른 묶음 번호다(범위 밖이면 첫 묶음).
@@ -95,8 +100,7 @@ SelectedPreviewProfile(const AssetPreviewSettings* settings) noexcept;
 // 사용 예(에셋 편집기):
 //   const AssetPreviewProfile fallback(allocator);
 //   const AssetPreviewProfile* profile = ConfiguredPreviewProfile(args.preview.settings);
-//   auto scene = EditorPreviewScene::Create(allocator, *args.preview.worlds, "StaticMeshPreview",
-//                                           profile != nullptr ? *profile : fallback);
+//   (void)scene.ApplyProfile(profile != nullptr ? *profile : fallback);
 ROCKS_EDITORVIEWPORT_API const AssetPreviewProfile*
 ConfiguredPreviewProfile(const config::ConfigContext* context) noexcept;
 

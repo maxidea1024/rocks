@@ -3,11 +3,10 @@
 #include "SettingsEditorLog.h"
 #include "SettingsSession.h"
 #include "SettingsSessionHost.h"
+#include "SettingsUndoCommands.h"
 #include "SettingsView.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <EditorFramework/Commands/EditorCommands.h>
-#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Panels/PanelContext.h>
 #include <Localization/Loc.h>
 #include <UiCore/KeyEvent.h>
@@ -89,7 +88,12 @@ Result<void> SettingsPanel::Initialize(const SettingsPanelArgs& args,
 
     if (ready) {
         view_ = view.Value();
-        ready = BuildCommands(context.commands);
+        auto commands = MakeSettingsUndoCommands(allocator_, *session_, context.commands);
+        if (commands) {
+            commands_ = Move(commands.Value());
+        } else {
+            ready = Result<void>::Failure(commands.Error());
+        }
     }
 
     if (!ready) {
@@ -101,73 +105,15 @@ Result<void> SettingsPanel::Initialize(const SettingsPanelArgs& args,
     return ready;
 }
 
-Result<void> SettingsPanel::BuildCommands(EditorCommands* commands) noexcept {
-    const ui::CommandSet* generic =
-        commands != nullptr ? commands->FindSet(GenericCommandSetName) : nullptr;
-    if (generic == nullptr) {
-        // 목록 없이 간다 — 설정 Undo·Redo 키가 빠진다(26.5절 4와 같다).
-        Log::Warning(LogSettingsEditor,
-                     "The settings panel has no Generic command set; Undo and Redo keys are "
-                     "unavailable");
-        return Result<void>::Success();
-    }
-
-    auto list =
-        SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *generic, commands->Bindings());
-    if (!list) {
-        return Result<void>::Failure(list.Error());
-    }
-
-    // 켜짐은 늘 참이다 — 설정 기록이 비어도 키를 먹어 레벨 기록부(창 목록)로 넘기지 않는다.
-    SettingsPanel* self = this;
-    auto mapped = list.Value()->Map(
-        GenericUndoCommand,
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Undo(); }),
-         .canExecute = Delegate<bool()>::CreateLambda([]() noexcept { return true; })});
-    if (mapped) {
-        mapped = list.Value()->Map(
-            GenericRedoCommand,
-            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Redo(); }),
-             .canExecute = Delegate<bool()>::CreateLambda([]() noexcept { return true; })});
-    }
-
-    if (!mapped) {
-        return mapped;
-    }
-
-    commands_ = Move(list.Value());
-    return Result<void>::Success();
-}
-
 void SettingsPanel::Undo() noexcept {
-    if (session_ == nullptr) {
-        return;
-    }
-
-    TransactionHistory& history = session_->Document().History();
-    if (!history.CanUndo().allowed) {
-        return;
-    }
-
-    if (auto undone = history.Undo(); !undone) {
-        Log::Warning(LogSettingsEditor, "The settings change could not be undone ({Error})",
-                     ErrorCodeName(undone.Error()));
+    if (session_ != nullptr) {
+        UndoSettings(*session_);
     }
 }
 
 void SettingsPanel::Redo() noexcept {
-    if (session_ == nullptr) {
-        return;
-    }
-
-    TransactionHistory& history = session_->Document().History();
-    if (!history.CanRedo().allowed) {
-        return;
-    }
-
-    if (auto redone = history.Redo(); !redone) {
-        Log::Warning(LogSettingsEditor, "The settings change could not be redone ({Error})",
-                     ErrorCodeName(redone.Error()));
+    if (session_ != nullptr) {
+        RedoSettings(*session_);
     }
 }
 
@@ -208,6 +154,8 @@ void SettingsPanel::ReleaseSession() noexcept {
         view_->Release();
     }
 
+    // 명령 목록은 세션을 쥔다.
+    commands_.Reset();
     if (session_ != nullptr) {
         session_ = nullptr;
         host_->Release();

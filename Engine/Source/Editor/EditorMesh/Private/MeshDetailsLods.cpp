@@ -99,7 +99,8 @@ bool MeshDetailsLayout::IsLodShown(uint32 lod) const noexcept {
         return IsLodChecked(lod);
     }
 
-    return lod == (selectedLod_ == AutoLod ? 0u : static_cast<uint32>(selectedLod_));
+    const int32 selected = SelectedLod();
+    return lod == (selected == AutoLod ? 0u : static_cast<uint32>(selected));
 }
 
 void MeshDetailsLayout::SelectLod(int32 lod) noexcept {
@@ -113,10 +114,7 @@ void MeshDetailsLayout::SelectLod(int32 lod) noexcept {
         return;
     }
 
-    if (selectedLod_ != lod) {
-        selectedLod_ = lod;
-        refresh_.Request();
-    }
+    preview_->SetLod(lod);
 }
 
 void MeshDetailsLayout::SetCustomLods(bool on) noexcept {
@@ -127,7 +125,7 @@ void MeshDetailsLayout::SetCustomLods(bool on) noexcept {
     customLods_ = on;
     if (on) {
         // UE SetLODCustomModeCheck — 켜면 고른 LOD가 Auto로 돌아간다(끄면 그대로).
-        selectedLod_ = AutoLod;
+        preview_->SetLod(AutoLod);
     }
 
     refresh_.Request();
@@ -160,8 +158,14 @@ void MeshDetailsLayout::SetLodChecked(uint32 lod, bool checked) noexcept {
 }
 
 void MeshDetailsLayout::DropMissingLod() noexcept {
-    if (selectedLod_ >= static_cast<int32>(LodCount())) {
-        selectedLod_ = AutoLod;
+    droppingLod_ = true;
+    preview_->KeepLodBelow(LodCount());
+    droppingLod_ = false;
+}
+
+void MeshDetailsLayout::OnPreviewChanged() noexcept {
+    if (started_ && !droppingLod_) {
+        refresh_.Request();
     }
 }
 
@@ -270,10 +274,11 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodCombo(Allocator& alloca
         return ElementResult::Failure(ErrorCode::NotReady);
     }
 
-    const bool automatic = selectedLod_ == AutoLod;
+    const int32 selected = SelectedLod();
+    const bool automatic = selected == AutoLod;
     auto label = ui::MakePlainLabel(allocator, rowUi_.shaper,
                                     automatic ? Text(LodPickerAutoText)
-                                              : LodPickerLodText.Format({{"Lod", selectedLod_}}),
+                                              : LodPickerLodText.Format({{"Lod", selected}}),
                                     rowUi_.fontSize);
     auto made = SharedPtr<ui::ComboButton>::TryMake(allocator, allocator);
     if (!label || !made) {
@@ -364,13 +369,15 @@ MeshDetailsLayout::MakeLodCheck(Allocator& allocator, bool checked, const Text& 
 
 usize MeshDetailsLayout::LodSettingRows(uint32 lod) const noexcept {
     const LodState& state = shape_.lods[lod];
-    // 정적 메시는 Screen Size와, 원본이 있으면 빌드 묶음의 설정 행·Apply Changes, LOD 1부터 Remove
-    // LOD다.
+    // 정적 메시는 Screen Size와, 원본이 있으면 빌드 묶음의 설정 행·Apply Changes(LOD 1부터는 Source
+    // Import Filename도), LOD 1부터 Remove LOD다.
     if (kind_ == MeshEditorKind::Static) {
-        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0) + (lod > 0 ? 1 : 0);
+        return 1 + (state.showsBuild ? BuildRowCount + 1 : 0) +
+               (lod > 0 ? 1 + (state.hasSource ? 1 : 0) : 0);
     }
 
-    return LodInfoRowCount + (state.showsReduction ? 1 : 0) + (state.showsBuild ? 1 : 0);
+    return (lod > 0 ? 1 : 0) + LodInfoRowCount + (state.showsReduction ? 1 : 0) +
+           (state.showsBuild ? 1 : 0);
 }
 
 Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, StringView category,
@@ -416,6 +423,10 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
 
                 return manual.Value();
             }));
+        if (added && lod > 0 && shape_.lods[lod].hasSource) {
+            added = layout.AddCustomRow(category, MakeSourceFileRow(lod));
+        }
+
         if (added && shape_.lods[lod].showsBuild) {
             added = AddBuildGroup(layout, category, lod);
         }
@@ -426,6 +437,13 @@ Result<void> MeshDetailsLayout::AddLodSettings(InspectorLayoutBuilder& layout, S
         }
 
         return layout.AddCustomRow(category, MakeRemoveLodRow(lod));
+    }
+
+    // 기본 메시는 툴바의 재임포트가 맡는다(10.14절 6).
+    if (lod > 0) {
+        if (auto added = layout.AddCustomRow(category, MakeLodButtonsRow(lod)); !added) {
+            return added;
+        }
     }
 
     // 행이 경로 글을 빌리므로 자리를 미리 잡아 옮겨지지 않게 한다.

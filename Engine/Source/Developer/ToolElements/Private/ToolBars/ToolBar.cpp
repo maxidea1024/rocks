@@ -705,7 +705,8 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
                 }),
                 .overlayIcon = block->overlayIcon,
                 .overlayColor = block->overlayColor};
-            menu.AddEntry(block->label, Move(action));
+            // 메뉴는 열 때마다 지으므로 지금 글이면 된다.
+            menu.AddEntry(block->ShownLabel(), Move(action));
             break;
         }
         }

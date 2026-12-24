@@ -8,7 +8,6 @@
 #include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserFolderRow.h"
 #include "AssetBrowserFolderSource.h"
-#include "AssetBrowserImportDialog.h"
 #include "AssetBrowserScrollPanel.h"
 #include "AssetBrowserTexts.h"
 #include "AssetBrowserViewMetrics.h"
@@ -19,6 +18,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Import/ImportFileDialog.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 #include <Localization/Loc.h>
@@ -134,7 +134,7 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
       menuAssets_(allocator), dropPaths_(allocator), dropFolder_(allocator), commitName_(allocator),
       createFolderKey_(allocator), createName_(allocator), folderCreateParentKey_(allocator),
       folderCreateName_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
-      query_(allocator), typeFilter_(allocator) {
+      query_(allocator), typeFilter_(allocator), dialogTarget_(allocator) {
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {

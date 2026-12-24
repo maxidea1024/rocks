@@ -133,7 +133,8 @@ Result<detail::MenuSectionRecord*> FindOrAddMenuSection(Allocator& allocator,
 }
 
 Result<void> CheckMenuEntry(const MenuEntryDesc& desc) noexcept {
-    if (!IsMenuInsertValid(desc.insert)) {
+    if (!IsMenuInsertValid(desc.insert) ||
+        (desc.settingsCombo && desc.kind != MenuEntryKind::SubMenu)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -165,6 +166,7 @@ Result<void> StoreMenuEntry(detail::MenuEntryRecord& record, uint64 owner,
     record.shortcut = desc.shortcut;
     record.command = desc.command;
     record.downArrow = desc.downArrow;
+    record.settingsCombo = desc.settingsCombo;
     if (auto named = record.name.TryAssign(desc.name); !named) {
         return named;
     }

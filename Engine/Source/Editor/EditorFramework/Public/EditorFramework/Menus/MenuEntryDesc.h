@@ -51,6 +51,18 @@ struct MenuEntryDesc {
     StringView styleName{};
     // SubMenu의 툴바 콤보가 아래 화살표를 보이는가다(Docs/Design/RocksStrata 44.4.5절).
     bool downArrow = true;
+    // SubMenu를 툴바에서 바로 앞 단추의 선택지 콤보로 그린다(Docs/Design/RocksStrata 44.4.1 1 — UE
+    // InitComboButton의 bSimpleComboBox). 툴바에는 앞 단추에 맞닿은 세로 말줄임만 보이고, label은
+    // 접근 이름과 넘침 메뉴의 하위 메뉴 이름이다. icon은 쓰지 않는다. Slim 툴바 전용이고, 메뉴
+    // 채우기는 무시한다. SubMenu가 아니면 InvalidArgument다.
+    //
+    // 사용 예(단추 옆에 그 단추의 다른 방식을 고르는 메뉴를 둔다):
+    //   registry.AddEntry(owner, toolBar, section, {.kind = MenuEntryKind::SubMenu,
+    //                                               .name = "ReimportOptions",
+    //                                               .label = Text(ReimportOptionsText),
+    //                                               .subMenu = reimportMenu,
+    //                                               .settingsCombo = true});
+    bool settingsCombo = false;
     MenuInsert insert{};
 };
 

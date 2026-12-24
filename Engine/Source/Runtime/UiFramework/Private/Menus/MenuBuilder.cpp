@@ -131,7 +131,7 @@ void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind
                       .toolTip = info->description.Clone(),
                       .describe = Move(delegates.describe)};
     // 바꾼 글은 이름만 바꾼다(UE FMenuBuilder::AddMenuEntry LabelOverride — 툴팁·단축키는 명령).
-    const Text& label = labelOverride.IsEmpty() ? info->label : labelOverride;
+    const Text label = labelOverride.IsEmpty() ? commands.LabelOf(id) : labelOverride.Clone();
     AddEntry(label, Move(action), FirstValidChord(commands.Bindings().Chords(*info)));
 }
 

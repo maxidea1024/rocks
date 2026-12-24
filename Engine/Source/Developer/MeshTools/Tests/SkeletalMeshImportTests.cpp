@@ -637,6 +637,35 @@ TEST(SkeletalMeshImport_ReimportBoneChanges) {
     CHECK(mesh->sockets[0].name == scene.Intern("Root") && mesh->bones.bones.Size() == 1);
 }
 
+// 재임포트는 형상·스킨 가중치를 따로 읽은 파일의 기록을 지키고 마지막 내용만 전체로 되돌린다
+// (Docs/Design/MeshEditor 11장 MXD22).
+TEST(SkeletalMeshImport_ReimportKeepsContentSources) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    SkeletalMeshImportLod lod;
+    lod.source = &scene.source;
+    const SkeletalMeshImportSpec spec = Basic(lod, list);
+    {
+        FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+        scene.AddReferences(context);
+        REQUIRE(ImportSkeletalMesh(context, scene.mesh, spec));
+    }
+
+    SkeletalMeshContentSources& sources = scene.Mesh()->contentSources;
+    CHECK(sources.geometry.path.IsEmpty() && sources.skinWeights.path.IsEmpty() &&
+          sources.last == SkeletalMeshContent::All);
+    REQUIRE(sources.geometry.path.TryAssign("Art/Body.glb") &&
+            sources.skinWeights.path.TryAssign("Art/Skin.glb"));
+    sources.last = SkeletalMeshContent::Geometry;
+    FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    scene.AddReferences(context);
+    REQUIRE(ImportSkeletalMesh(context, scene.mesh, spec));
+    CHECK(sources.geometry.path.View() == "Art/Body.glb" &&
+          sources.skinWeights.path.View() == "Art/Skin.glb" &&
+          sources.last == SkeletalMeshContent::All);
+}
+
 // 재임포트는 따로 넣은 LOD를 남기고 본 번호를 이름으로 다시 맞춘다(Docs/Design/MeshEditor 10장
 // MXD19): 본이 그대로면 원본을 읽지 않고, 차례가 바뀌면 영향을 고쳐 다시 쓰며, 영향이 쓰는 본이
 // 없으면 LOD를 빼고 경고한다. 천 lodMap은 당겨진 LOD를 따라간다.

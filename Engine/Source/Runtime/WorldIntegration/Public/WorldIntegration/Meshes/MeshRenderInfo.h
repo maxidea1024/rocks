@@ -19,7 +19,8 @@ enum class RenderMeshKind : uint8 {
     Skinned
 };
 
-// 렌더 메시 키다(에셋, LOD, 종류, 판). 정적 메시는 LOD 0이다(정적 LOD 선택은 RS 후속).
+// 렌더 메시 키다(에셋, LOD, 종류, 판). 정적 메시는 고정 LOD, 자동이면 LOD 0이다(MeshEditor 13.3절
+// MXR17 — 화면 크기로 고르기는 RS 후속).
 struct RenderMeshKey {
     AssetId asset;
     uint32 lod = 0;
