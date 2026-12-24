@@ -21,6 +21,14 @@ visibility buffer에서 다음을 만든다. 모두 전체 화면 픽셀 pass다
 
 어느 인스턴스가 velocity를 쓰는지는 보통 경로와 같은 CPU 판정이다(움직임, 화소 애니메이션, WPO, 화면에서 너무 작은 물체 빼기). 결과를 culling 후보의 첫 word에 플래그로 싣고, 그 word는 보이는 cluster까지 그대로 간다. 픽셀은 5.6.1절의 무게중심 좌표로 local 위치를 되찾아 현재와 이전 변환을 곱하고 `EncodeSceneVelocity`로 적는다. UE는 깊이에서 world 위치를 되찾아 역변환을 곱하지만, 변환의 역행렬을 GPU Scene에 두지 않아도 되고 한 축을 누른 물체에서도 맞는 이 방식을 쓴다.
 
+머티리얼이 velocity를 바꾸는 bin은 그 뒤에 머티리얼 셰이더로 한 번 더 쓴다(PY8). WPO(이전 프레임 WPO가 필요하다), pixel depth offset, temporal 반응성, motion vector offset이 그렇다. Masked뿐이면 필요 없다. 래스터가 이미 버렸고 위치는 고정 기능과 같다.
+
+- 셰이더는 보통 메시의 `VelocityMaterialVertex`·`VelocityMaterialPixel`을 정점 입력 `Polyte`로 컴파일한 것이고, 6.2.2절의 타일 목록으로 bin마다 그린다(PYD33). 깊이 대상은 머티리얼 깊이이고 Equal이다.
+- 이전 위치도 세 정점에서 구해 보간한다. pixel depth offset은 다시 계산하지 않고 visibility buffer의 깊이를 쓴다.
+- culling 후보의 velocity 플래그가 없는 인스턴스의 픽셀은 버린다. 그래서 쓰는 인스턴스의 규칙은 한 곳이다.
+- motion vector offset을 내는 bin은 velocity와 offset 대상 둘에 쓴다. 보통 메시에 그런 묶음이 없어도 Polyte에 있으면 offset 대상을 만들고 합치는 pass를 돌린다.
+- 타일 목록은 view마다 한 번만 만든다. prepass가 있는 view는 velocity가 base pass보다 앞이므로 velocity pass가 만든 것을 base pass가 이어 쓴다. prepass가 없는 view는 반대다. 어느 쪽이든 불투명 깊이가 끝난 뒤다.
+
 ## 6.2 머티리얼 셰이딩
 
 셰이딩은 화면을 8×8 픽셀 타일로 나눠 bin마다 타일 목록을 **픽셀 셰이더**로 그린다. 픽셀 셰이더는 보통 메시의 base pass와 같은 파일, 같은 진입점(`GBufferPixel`, `LayeredGBufferPixel`)이다. 바뀌는 것은 정점 입력뿐이다. 새 정점 입력 타입 `Polyte`의 정점 쪽은 타일 사각형을 내고, 픽셀 쪽은 visibility buffer에서 표면 값을 되찾아 같은 `MaterialInputs`를 채운다.
@@ -82,7 +90,7 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 ### 6.2.5 쿠킹과 대체
 
 - `Polyte`는 사용자가 고르는 usage가 아니다. 프로필의 `polyte`가 켜져 있고 최종 usage에 `StaticMesh`가 있으면 쿠커가 더한다. 그래서 프로필을 켜지 않은 프로젝트의 셰이더 수는 그대로다.
-- `Polyte` 정점 입력은 GBuffer pass의 셰이더만 컴파일한다. 64비트 저장 이미지를 지원하는 형식(D3D12, Vulkan)의 불투명과 Masked 표면이다.
+- `Polyte` 정점 입력은 GBuffer pass의 셰이더를 컴파일한다. PY8부터는 머티리얼이 필요로 하는 depth(5.7절)와 velocity(6.1.2절) pass도 컴파일한다. 다른 메시 pass의 것은 만들지 않는다. 64비트 저장 이미지를 지원하는 형식(D3D12, Vulkan)의 불투명과 Masked 표면이다.
 - 머티리얼에 이 셰이더가 없으면(프로필을 켜기 전에 쿠킹한 에셋 등) 그 행은 대체 메시로 그린다. 틀린 그림보다 보통 메시가 낫다는 PYD23과 같은 규칙이고 Warning을 머티리얼마다 한 번 낸다.
 - 엔진 기본 머티리얼은 프로필과 상관없이 이 형식들에서 늘 `Polyte` 셰이더를 가진다. 머티리얼이 없는 섹션도 셰이딩할 수 있어야 한다.
 - 프로젝트의 셰이더 라이브러리에 Deferred 경로가 없으면 장치가 지원해도 Polyte를 쓰지 않고 page도 올리지 않는다(PYD30).
@@ -104,11 +112,11 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 | 머티리얼 없음 | 기본 머티리얼의 셰이딩 bin |
 | 편집기 섹션 강조·격리 | 강조는 셰이딩 플래그, 격리는 나머지를 숨김 |
 
-표는 `PolyteSectionTable`(typed uint 버퍼, 줄마다 원소 하나 — raw 버퍼는 Vulkan 셰이더마다 넷까지라 아낀다)이고 PY6이 bit 셋, 양면과 숨김과 화소 애니메이션을 넣는다. 위 16비트는 PY7의 셰이딩 bin이고(6.2.1절), 나머지는 PY8의 래스터 bin이 쓴다. 줄의 시작은 GPU Scene 항목 `WorldOffset`의 w에 정수값 float로 둔다. 상한은 1,600만 줄이다. 줄을 갖는 것은 메시에 Polyte 데이터가 있는 정적 메시 행뿐이고 `ElementRangeAllocator`로 나눈다. 인스턴스 플래그나 머티리얼 때문에 지금 대체 메시로 그리는 행도 줄을 가진다. 그래서 줄의 자리는 인스턴스가 사는 동안 바뀌지 않는다. 표가 넘치면 그 행은 대체 메시로 그리고 Warning을 한 번 낸다.
+표는 `PolyteSectionTable`(typed uint 버퍼, 줄마다 원소 하나 — raw 버퍼는 Vulkan 셰이더마다 넷까지라 아낀다)이고 PY6이 bit 셋, 양면과 숨김과 화소 애니메이션을 넣는다. 위 16비트는 PY7의 셰이딩 bin이고(6.2.1절), 래스터 bin은 같은 번호를 쓴다(PYD32). 줄의 시작은 GPU Scene 항목 `WorldOffset`의 w에 정수값 float로 둔다. 상한은 1,600만 줄이다. 줄을 갖는 것은 메시에 Polyte 데이터가 있는 정적 메시 행뿐이고 `ElementRangeAllocator`로 나눈다. 인스턴스 플래그나 머티리얼 때문에 지금 대체 메시로 그리는 행도 줄을 가진다. 그래서 줄의 자리는 인스턴스가 사는 동안 바뀌지 않는다. 표가 넘치면 그 행은 대체 메시로 그리고 Warning을 한 번 낸다.
 
 장면마다 표가 하나이고 `RendererPolyte`가 가진다. `RenderScene`은 그리기 항목을 다시 만들거나 지운 행을 `ChangedSectionRows()`에 모은다. 렌더러가 GPU Scene 갱신 앞에서 표를 갱신하고 목록을 비운다. 갱신이 실패하면 목록이 남아 다음 프레임에 다시 한다. 줄의 값은 보통 메시의 그리기 항목에서 얻는다: base pass 항목이 컬하지 않으면 양면이고, velocity 항목이 머티리얼을 가지면 화소 애니메이션이다. 두 경로가 같은 판정에서 나오므로 어긋날 수 없다.
 
-PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 섹션(Masked, WPO, pixel depth offset, temporal 반응성, motion vector offset)이 하나라도 있는 행은 대체 메시로 그린다(PYD23).
+PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 섹션(Masked, WPO, pixel depth offset, temporal 반응성, motion vector offset)이 하나라도 있는 행은 대체 메시로 그린다(PYD23). PY8부터는 섹션 상태의 `PolyteSectionMaterialRaster` bit가 머티리얼 래스터(5.7절)로 보내고, 그 pass의 셰이더가 없는 머티리얼만 대체 메시로 간다.
 
 상태가 바뀌면 그 프리미티브의 줄만 다시 올린다. 메시 데이터와 cluster는 바뀌지 않는다. 대체 메시로 그릴 때와 Polyte로 그릴 때 같은 상태가 같은 결과를 내는 것을 시험한다.
 

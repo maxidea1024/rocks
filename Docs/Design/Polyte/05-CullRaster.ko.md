@@ -156,14 +156,38 @@ visibility buffer는 view의 렌더 크기이고 원점은 view 사각형의 왼
 
 `PolyteBarycentrics`는 세 정점의 clip 위치와 픽셀의 NDC에서 원근이 맞는 무게중심 좌표를 구한다. 먼저 각 정점을 픽셀 기준으로 옮긴다: `offset = clip.xy − ndc · clip.w`. 한 정점의 무게는 나머지 두 `offset`의 2차원 외적이고, 셋의 합으로 나눈다. 정점을 (x, y, w) 벡터로 보고 세 외적을 내적하는 식과 수학적으로 같지만, 그 식은 픽셀 크기의 삼각형에서 거의 같은 큰 수를 빼므로 쓰지 않는다. w로 나누지 않으므로 w가 음수인 정점이 있어도(가까운 평면에 걸친 삼각형) 맞다. 결과를 쓰는 곳은 velocity(6.1절)와 PY7의 정점 속성이고, 화면 기울기는 PY7에서 더한다.
 
-## 5.7 래스터 bin
+## 5.7 머티리얼 래스터
 
-고정 기능으로 충분한 머티리얼은 한 bin이다. 아래는 머티리얼 셰이더가 필요해 bin이 따로다.
+깊이를 머티리얼이 정하는 섹션은 고정 기능 래스터로 그릴 수 없다. WPO(정점), Masked의 opacity mask와 pixel depth offset(픽셀)이 그렇다. 양면은 여기 들지 않는다. 섹션 상태의 bit로 정한다(PYD20).
 
-- 정점: WPO
-- 픽셀: Masked의 opacity mask, pixel depth offset
-- 양면은 bin이 아니다. 한 bin 안에서 섹션 상태(6.3절)의 bit로 정한다(PYD20)
+이런 섹션은 **하드웨어 래스터로만** 그린다(PYD31). 셰이더는 머티리얼 depth pass(`DepthPassVertex`·`DepthPassPixel`)를 정점 입력 `Polyte`로 컴파일한 것이다. UE는 머티리얼마다 compute 래스터도 만든다. 작은 삼각형이 많은 잎사귀에서 빠르지만, 머티리얼마다 셰이더가 하나 더 생기고 opacity mask의 기울기도 스스로 구해야 한다. 최적화로 남긴다.
 
-bin은 (래스터 프로그램, 스킨 여부) 조합마다 하나다. 섹션이 숨겨져 있으면 **아무것도 그리지 않는 bin**으로 보낸다. cluster의 머티리얼 범위마다 bin을 정하므로 한 cluster가 여러 bin에 들어갈 수 있다. 순서는 세기 → 자리 잡기 → 채우기 compute 세 pass다.
+### 5.7.1 bin
 
-WPO는 `worldPositionOffsetDisableDistance`보다 멀면, 픽셀 셰이더는 `nanitePixelProgrammableDistance`보다 멀면 고정 기능 bin으로 바꾼다. WPO가 켜진 인스턴스의 경계는 머티리얼 최대 변위만큼 넓힌다.
+래스터 bin의 번호는 셰이딩 bin의 번호를 그대로 쓴다(PYD32). 셰이딩 bin의 키에 머티리얼이 있으므로 같은 bin의 삼각형은 같은 래스터 셰이더를 쓴다. 그리기 플래그만 다른 bin이 둘로 나뉘지만 번호 표, 쓰는 bin의 집합, 넘침 처리를 다시 만들지 않는다.
+
+섹션 상태의 bit `PolyteSectionMaterialRaster`가 "고정 기능으로 그리지 않음"이다. 소프트웨어와 하드웨어 고정 래스터는 이 bit가 선 섹션의 삼각형을 건너뛴다. cluster 하나에 두 종류가 섞이면 고정 래스터와 머티리얼 래스터가 저마다 자기 삼각형만 그린다.
+
+### 5.7.2 pass
+
+view의 bin 가운데 머티리얼 래스터가 필요한 것이 있을 때만, Main과 Post마다 고정 래스터 뒤에 돈다. 깊이 내보내기는 그 뒤에 한 번이다.
+
+| 차례 | 셰이더 | 일 |
+|---|---|---|
+| 1 | `PolyteMaterialClusterCountCompute` | 이번 단계에 더해진 cluster(목록의 앞쪽과 뒤쪽 두 구간)마다, 그 안의 서로 다른 머티리얼 래스터 bin의 cluster 수를 1 늘린다 |
+| 2 | `PolyteMaterialClusterArgsCompute` | bin마다 목록 자리를 나누고 간접 인자 `{384, cluster 수, 0, 0}`을 쓴다 |
+| 3 | `PolyteMaterialClusterListCompute` | bin의 목록에 보이는 cluster 번호를 적는다 |
+| 4 | `Polyte.MaterialRaster` | bin마다 간접 그리기 하나. 대상 없이 visibility buffer에 `InterlockedMax`한다 |
+
+- bin의 상태 word와 목록은 버퍼 하나에 둔다. 앞쪽이 상태, 뒤쪽이 목록이다. 버퍼를 나누면 목록을 채우는 셰이더의 raw 버퍼가 다섯이 되어 Vulkan 상한을 넘는다.
+- cluster 하나가 여러 bin에 들 수 있어 목록이 보이는 cluster 수보다 길 수 있다. 용량은 `render.polyte.max_material_clusters`까지 자란다(5.4.4절과 같은 방식). 넘치면 뒤의 cluster가 그 프레임에 빠지고 Warning을 낸다.
+- VS는 `SV_InstanceID`로 bin의 목록에서 cluster를, `SV_VertexID`로 삼각형을 찾는다. 삼각형의 섹션이 그리는 bin의 것이 아니면 NaN 위치를 낸다. 정점 값은 셰이딩 pass와 같은 함수로 만든다. 그래서 두 pass의 WPO가 같다.
+- PS는 보간한 값으로 보통 메시의 depth pass처럼 mask를 시험하고 pixel depth offset을 더한다. 하드웨어가 만든 quad이므로 텍스처의 미분도 그대로다. 앞뒤는 5.5.3절처럼 PS가 고르고, 머티리얼을 평가하기 전에 버린다.
+- 장면 깊이는 `[earlydepthstencil]`로 먼저 시험한다. pixel depth offset은 멀어지는 쪽으로만 밀므로, 밀기 전 깊이가 가려지면 민 뒤에도 가려진다.
+- 고정 래스터와 만나는 모서리: WPO가 없는 정점의 clip 위치는 두 래스터가 같은 식(`precise`)과 같은 view 값으로 구한다.
+
+### 5.7.3 경계와 가림
+
+WPO가 켜진 인스턴스의 상자는 컴포넌트가 정한 최대 변위만큼 넓혀 시험한다. 최대 변위가 없으면 "늘 보임"이라 화면 밖과 가림을 시험하지 않는다. 보통 메시의 가림(Renderer 53.5절)과 같은 규칙이고 GPU Scene의 같은 값을 읽는다.
+
+멀리 있어 WPO가 꺼진 인스턴스와 먼 Masked는 고정 기능으로 바꿔 그리면 빠르다(UE `WorldPositionOffsetDisableDistance`, `NanitePixelProgrammableDistance`). 그림이 같은 것은 WPO 쪽뿐이고 둘 다 최적화라 나중에 한다.
