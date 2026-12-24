@@ -70,7 +70,7 @@ public:
             return;
         }
 
-        // 확장 OnHostAttached는 트리 순회 밖(배치 전)에서 부른다(53.5.2절 8항 — 붙는 통지 안에서
+        // OnHostAttached는 트리 순회 밖(배치 전)에서 부른다(53.5.2절 8항 — 붙는 통지 안에서
         // 사용자 결합을 돌리지 않는다). 그 사이 사라진 위젯이면 아무 일도 하지 않는다.
         auto queued = host->DeferUntilLayout(Delegate<void()>::CreateLambda(
             [objects = &objects_, owner = owner_.Handle()]() noexcept {
@@ -393,6 +393,9 @@ bool UserWidget::IsFocusable() const noexcept {
 void UserWidget::OnConstruct() noexcept {
 }
 
+void UserWidget::OnHostAttached() noexcept {
+}
+
 void UserWidget::OnDestruct() noexcept {
 }
 
@@ -404,9 +407,14 @@ void UserWidget::OnRebuilt(ObjectRegistry& objects) noexcept {
 }
 
 void UserWidget::NotifyHostAttached(ObjectRegistry& objects) noexcept {
-    // Construct 전이거나 이미 Destruct됐으면 알릴 확장 상태가 없다.
+    // Construct 전이거나 이미 Destruct됐으면 알리지 않는다.
     if (extensionsConstructed_) {
         RunExtensionHook(objects, &UserWidgetExtension::OnHostAttached);
+    }
+
+    // 확장 hook이 위젯을 해체했을 수 있다.
+    if (extensionsConstructed_) {
+        OnHostAttached();
     }
 }
 
