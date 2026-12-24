@@ -166,6 +166,13 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
     return evaluatesPose;
 }
 
+void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {
+    clipLocalShown_ = false;
+    if (animationCompositions_) {
+        animationCompositions_->ForgetPose();
+    }
+}
+
 void SkeletalMeshComponent::OnFollowerTick() noexcept {
     // leader의 pose를 쓰는 동안에는 앞서 기억한 pose를 관성 블렌드에 쓸 수 없다.
     if (animationCompositions_) {
@@ -192,11 +199,14 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
     // 재생 중이므로 보이지 않을 때 시간을 진행할 이유로 삼지 않는다(UE
     // IsPlayingNetworkedRootMotion).
     const bool isPlaying = animationCompositions_ && !animationCompositions_->IsIdle();
+    const bool isBlending =
+        animationCompositions_ && !isPlaying && animationCompositions_->AffectsPose();
     const bool hasRootMotion =
         rootMotionMode_ == rocks::RootMotionMode::AnimationCompositionsOnly &&
         animationCompositions_ && animationCompositions_->HasRootMotion();
-    const SkeletalMeshPoseTickPlan plan = PlanSkeletalMeshPoseTick(
-        IsPoseVisible(), VisibilityBasedPoseTick(), isPlaying, hasRootMotion, deltaSeconds > 0.0);
+    const SkeletalMeshPoseTickPlan plan =
+        PlanSkeletalMeshPoseTick(IsPoseVisible(), VisibilityBasedPoseTick(), isPlaying, isBlending,
+                                 hasRootMotion, deltaSeconds > 0.0);
 
     SkeletalMeshAnimationAdvance advance;
     advance.hasEvents = true;

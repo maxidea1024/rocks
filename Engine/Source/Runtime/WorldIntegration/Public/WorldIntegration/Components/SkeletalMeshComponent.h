@@ -1439,6 +1439,8 @@ protected:
     void OnPoseTick(const TickContext& context) noexcept override;
     // 이동이 시간을 진행한 뒤에 leader를 따르게 됐으면 그때 남은 이벤트와 통지를 낸다.
     void OnFollowerTick() noexcept override;
+    // 걸거나 떼면 앞서 계산한 자기 pose는 보이는 pose가 아니다.
+    void OnLeaderPoseChanged() noexcept override;
     // 메시 참조가 바뀌면 morph override를 비우고, enableAnimation이면 단일 노드를 저장 값으로 다시
     // 시작한다.
     void OnSkinnedAssetReferenceChanged() noexcept override;
@@ -1998,6 +2000,9 @@ private:
     ROCKS_NATIVE() CurveSet clipCurves_;
     // component 공간에 애니메이션 pose를 썼는지다(참조 pose로 되돌릴 때 본다).
     ROCKS_NATIVE() bool clipPoseApplied_ = false;
+    // component 공간의 pose가 clipLocal_과 clipRequired_로 만든 것인지다. 거짓이면 참조 pose에서
+    // 관성 블렌드를 시작한다(Docs/Design/AnimationComposition 7.4절).
+    ROCKS_NATIVE() bool clipLocalShown_ = false;
 
     // 컴포지션 재생 상태다(처음 재생할 때 만든다 — Docs/Design/AnimationComposition 6.9절).
     ROCKS_NATIVE() UniquePtr<SkeletalMeshAnimationCompositions> animationCompositions_;

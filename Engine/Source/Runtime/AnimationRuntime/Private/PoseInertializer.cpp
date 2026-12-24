@@ -116,13 +116,13 @@ Result<void> PoseInertializer::Apply(const PoseInertializerFrame& frame, Span<Tr
                                      CurveSet& curves) noexcept {
     ROCKS_ASSERT(frame.bones != nullptr && frame.required != nullptr);
     ROCKS_ASSERT(local.Size() == frame.bones->BoneCount());
+    // 본 수가 달라졌으면 다른 메시다.
+    ROCKS_ASSERT(!newest_.isFilled || newest_.local.Size() == local.Size());
     if (auto prepared = Prepare(frame, curves); !prepared) {
         Reset();
         return prepared;
     }
 
-    // 본 수가 달라졌으면 다른 메시다.
-    ROCKS_ASSERT(!newest_.isFilled || newest_.local.Size() == local.Size());
     const bool begins = !requests_.IsEmpty() && newest_.isFilled;
     if (begins) {
         BeginRequests(frame);
@@ -151,11 +151,14 @@ Result<void> PoseInertializer::Apply(const PoseInertializerFrame& frame, Span<Tr
         AddOffsets(frame, local, curves);
     }
 
-    // 시간이 흐르지 않았으면 같은 순간을 다시 평가한 것이다. 텔레포트한 프레임의 속도는 쓰지
-    // 않는다.
+    // 시간이 흐르지 않았으면 같은 순간을 다시 평가한 것이다. 그런데도 자세가 달라졌거나 텔레포트한
+    // 프레임의 속도는 쓰지 않는다.
     const bool replaces = newest_.isFilled && deltaSeconds_ == 0.0f && !teleported;
-    const float deltaSeconds =
-        replaces ? newest_.deltaSeconds : (teleported ? 0.0f : deltaSeconds_);
+    float deltaSeconds = teleported ? 0.0f : deltaSeconds_;
+    if (replaces && !HasJumped(frame, local, curves)) {
+        deltaSeconds = newest_.deltaSeconds;
+    }
+
     if (!replaces && newest_.isFilled) {
         Snapshot reused = Move(older_);
         older_ = Move(newest_);
@@ -283,6 +286,47 @@ bool PoseInertializer::IsTeleport(const PoseInertializerFrame& frame,
         newest_.componentToWorld.TransformPoint(Vec3d(newest_.local[RootBone].translation));
     const double distance = static_cast<double>(frame.teleportDistance);
     return (now - before).LengthSquared() > distance * distance;
+}
+
+bool PoseInertializer::HasJumped(const PoseInertializerFrame& frame, Span<const Transform3f> local,
+                                 const CurveSet& curves) const noexcept {
+    // 같은 자세를 다시 계산할 때의 반올림보다 크고 눈에 띄지 않을 만큼 작은 차이다. 거리는 cm다.
+    constexpr float MaxDistance = 1.0e-2f;
+    constexpr float MaxScale = 1.0e-4f;
+    constexpr float MaxCurve = 1.0e-4f;
+    // 반각의 코사인이다(약 0.16도).
+    constexpr float MinHalfCosine = 1.0f - 1.0e-6f;
+    for (const uint16 bone : frame.required->Evaluate()) {
+        if (newest_.hasBone[bone] == 0) {
+            continue;
+        }
+
+        const Transform3f& before = newest_.local[bone];
+        const Transform3f& now = local[bone];
+        const float halfCosine = (before.rotation * now.rotation.Conjugate()).w;
+        if ((before.translation - now.translation).LengthSquared() > MaxDistance * MaxDistance ||
+            (before.scale - now.scale).LengthSquared() > MaxScale * MaxScale ||
+            math::Abs(halfCosine) < MinHalfCosine) {
+            return true;
+        }
+    }
+
+    const auto differs = [&](Name name) noexcept {
+        return math::Abs(newest_.curves.Get(name) - curves.Get(name)) > MaxCurve;
+    };
+    for (const CurveValue& curve : curves.Values()) {
+        if (differs(curve.name)) {
+            return true;
+        }
+    }
+
+    for (const CurveValue& curve : newest_.curves.Values()) {
+        if (differs(curve.name)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 PoseInertializer::VectorOffset PoseInertializer::MeasureVector(const Vec3& previous,

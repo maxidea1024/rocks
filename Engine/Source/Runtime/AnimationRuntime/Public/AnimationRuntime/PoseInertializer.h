@@ -50,7 +50,8 @@ public:
                       const CurveSet& curves) noexcept;
 
     // 새 동작의 pose에 남은 차이를 더하고, 그 결과를 기록한다. 기록이 없으면 요청을 버린다. 흐른
-    // 시간이 0이면 가장 최근 기록만 바꾼다.
+    // 시간이 0이면 가장 최근 기록만 바꾼다. 그때 자세가 달라졌으면(클립을 바꿨을 때 등) 다음에
+    // 시작하는 블렌드의 속도는 0이다.
     //
     // 인자: local은 본 번호 순서이고 길이는 본 수다(ROCKS_ASSERT). frame.required의 평가 본만
     // 읽고 쓴다.
@@ -127,6 +128,9 @@ private:
     void BeginRequests(const PoseInertializerFrame& frame) noexcept;
     bool IsTeleport(const PoseInertializerFrame& frame,
                     Span<const Transform3f> local) const noexcept;
+    // 가장 최근 기록과 다른 자세인지다.
+    bool HasJumped(const PoseInertializerFrame& frame, Span<const Transform3f> local,
+                   const CurveSet& curves) const noexcept;
     void MeasureOffsets(const PoseInertializerFrame& frame, Span<const Transform3f> local,
                         const CurveSet& curves) noexcept;
     void MeasureCurves(const Snapshot& older, const CurveSet& curves) noexcept;

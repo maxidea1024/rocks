@@ -232,6 +232,9 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
         animationCompositions_->OnMeshChanged();
     }
 
+    // 앞 메시의 pose와 커브는 새 메시에 맞지 않는다.
+    clipLocalShown_ = false;
+    clipCurves_.Clear();
     RebuildClipBinding();
     // per-poly 대체 재질(슬롯 0)이 새 메시 값을 따른다(곧 물리 상태를 다시 만든다 — PhysicsModule
     // 9.9.1절 PH9e2b2). 새 메시의 원천 없음은 다시 알린다(이유가 다를 수 있다).
@@ -362,7 +365,6 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
     ReleaseClipLoad();
     loadedClip_.Reset();
     hasClipBinding_ = false;
-    clipCurves_.Clear();
     clipTime_ = 0.0f;
     clipPlaying_ = false;
     // 빈 경로라 할당하지 않아 실패하지 않는다.
@@ -373,6 +375,7 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
         enableAnimation_ && !noSkeletonUpdate_ && LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
     } else {
+        clipCurves_.Clear();
         RestoreReferencePose();
     }
 }
@@ -425,7 +428,6 @@ void SkeletalMeshComponent::ReleaseClipLoad() noexcept {
 void SkeletalMeshComponent::RebuildClipBinding() noexcept {
     hasClipBinding_ = false;
     clipRequiredLod_ = NoClipRequiredLod;
-    clipCurves_.Clear();
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     if (mesh == nullptr || !loadedClip_) {
         return;

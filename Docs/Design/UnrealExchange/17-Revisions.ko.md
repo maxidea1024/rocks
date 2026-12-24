@@ -68,3 +68,4 @@
 - 개정 67(2026-12-24): ACM9b–ACM9d 구현 — 교환 클래스 `CurveFloat`·`AnimMontage`(2절·10.4절 9번)와 임포터 `unreal_curve_float`·`unreal_anim_montage`, UE 추출기 둘. 구현에서 정한 점: `bIsEventCurve`는 `eventCurve`로 옮김(21.3절), 세그먼트 위치·montage 길이는 적지 않음(UE가 로드할 때 빈틈을 없앤다 — 21.4절), 즉시 이벤트는 `IsBranchingPoint()`, 없는 섹션을 가리키는 연결은 비우고 경고(21.6절).
 - 개정 68(2026-12-24): ACM9 리뷰 반영 — `CurveFloat`는 비워 둘 수 있는 대상(9.3절), `AnimMontage`를 가리키는 의존은 순서와 누락 판정에서 뺌(9.3절·10.4절 14번 — notify 속성이 만드는 순환), 이름이 `None`인 슬롯 그룹·슬롯은 빼고 경고(21.2절), 커브 형식 위반은 모두 `CorruptBundle`(21.3절), 클립 배율 0은 `SegmentClipRateZero`(21.4절), 명령과 순서 시험(21.7절).
 - 개정 69(2026-12-24): AnimationComposition ACM11a3(21.8절) — 스켈레톤 `BlendProfiles`와 montage의 `BlendModeIn`·`BlendModeOut`·`BlendProfileIn`·`BlendProfileOut`을 옮김. `BlendMask`와 다른 스켈레톤의 프로필은 경고.
+- 개정 70(2026-12-24): ACM11a3 리뷰 반영(21.8절) — 겹친 본은 마지막 `BlendScale`, 음의 무한대는 0, 뺀 프로필과 고친 프로필을 로그에 이름으로 남긴다.

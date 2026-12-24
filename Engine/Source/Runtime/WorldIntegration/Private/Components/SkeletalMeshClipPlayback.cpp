@@ -97,11 +97,11 @@ SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip) n
 
         ++clipChangeSerial_;
 
-        // 옛 요청·사본·binding을 놓고 새 클립을 요청한다(로드 전 pose는 참조 pose).
+        // 옛 요청·사본·binding을 놓고 새 클립을 요청한다(로드 전 pose는 참조 pose). 지금 보이는
+        // pose와 커브는 다음 평가가 바꾼다. 관성 블렌드가 거기에서 잇는다.
         ReleaseClipLoad();
         loadedClip_.Reset();
         hasClipBinding_ = false;
-        clipCurves_.Clear();
         RequestClipLoad();
     }
 
@@ -344,13 +344,14 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
 
     // 관성 블렌드를 시작하면 지금 보이는 pose에서 잇는다. 필요 본이 바뀌면 clipLocal_이 기준 pose로
     // 바뀌므로 그 전에 넣는다.
-    const bool hasLocalPose = clipPoseApplied_ && clipRequiredLod_ != NoClipRequiredLod;
+    const bool hasLocalPose = clipLocalShown_;
     if (animationCompositions_ && hasLocalPose) {
         animationCompositions_->SeedInertialBlend(*this, *mesh, clipRequired_, clipLocal_.View(),
                                                   clipCurves_);
     }
 
     if (auto ensured = EnsureClipRequiredBones(); !ensured) {
+        clipLocalShown_ = false;
         Log::Warning(LogSkeletalMeshClipPlayback,
                      "Required bones of skinned mesh {Mesh} could not be built: {Error}",
                      GetSkinnedAsset().asset, ErrorCodeName(ensured.Error()));
@@ -390,6 +391,7 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
 
     FillComponentSpace(mesh->bones, clipLocal_.View(), clipRequired_.Component(), component);
     clipPoseApplied_ = true;
+    clipLocalShown_ = true;
     // 새 애니메이션 pose라 섞기 결과는 없어졌다(PhysicsModule 9.5절 PH9d2).
     poseBlended_ = false;
     OnPoseWritten();
@@ -486,6 +488,7 @@ void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
 }
 
 void SkeletalMeshComponent::RestoreReferencePose() noexcept {
+    clipLocalShown_ = false;
     if (animationCompositions_) {
         animationCompositions_->ForgetPose();
     }

@@ -420,25 +420,36 @@ TEST(UnrealExchange_SkeletonEdits) {
              R"({"subobject": "Fixed", "class": "/Script/Engine.BlendProfile", "properties": )"
              R"({"ProfileEntries": [{"BoneReference": {"BoneName": "None"}, "BlendScale": 2}, )"
              R"({"BoneReference": {"BoneName": "Tip"}, "BlendScale": -3}, )"
-             R"({"BoneReference": {"BoneName": "TIP"}, "BlendScale": 4}]}}, )"
+             R"({"BoneReference": {"BoneName": "TIP"}, "BlendScale": 4}, )"
+             R"({"BoneReference": {"BoneName": "Root"}, "BlendScale": -3}]}}, )"
+             R"({"subobject": "Extreme", "class": "/Script/Engine.BlendProfile", "properties": )"
+             R"({"ProfileEntries": [{"BoneReference": {"BoneName": "Tip"}, "BlendScale": "nan"}, )"
+             R"({"BoneReference": {"BoneName": "Tip"}, "BlendScale": "inf"}, )"
+             R"({"BoneReference": {"BoneName": "Root"}, "BlendScale": "-inf"}]}}, )"
              R"({"subobject": "Empty", "class": "/Script/Engine.BlendProfile", "properties": )"
              R"({"ProfileEntries": [], "Mode": "WeightFactor"}}])"}};
         SkeletonAttempt blended(allocator);
         RunSkeleton(env, allocator, golden, golden.columnSkeleton, profiles, blended);
         REQUIRE(blended.error == ErrorCode::None);
         const Span<const SkeletonImportBlendProfile> made = blended.skeleton.Spec().blendProfiles;
-        REQUIRE(made.Size() == 3 && made[0].bones.Size() == 2 && made[1].bones.Size() == 1);
+        REQUIRE(made.Size() == 4 && made[0].bones.Size() == 2 && made[1].bones.Size() == 2 &&
+                made[2].bones.Size() == 1);
         CHECK(made[0].name == "Fast" && made[0].mode == BoneBlendProfileMode::TimeFactor &&
               made[0].bones[0].boneName == "Tip" && made[0].bones[0].scale == 0.5f &&
               made[0].bones[1].boneName == "Root" && made[0].bones[1].scale == 0.0f);
         CHECK(made[1].name == "Fixed" && made[1].mode == BoneBlendProfileMode::WeightFactor &&
-              made[1].bones[0].boneName == "Tip" && made[1].bones[0].scale == 0.0f);
-        CHECK(made[2].name == "Empty" && made[2].bones.IsEmpty());
-        CHECK(blended.skeleton.Warnings().Size() == 2);
+              made[1].bones[0].boneName == "Tip" && made[1].bones[0].scale == 4.0f &&
+              made[1].bones[1].boneName == "Root" && made[1].bones[1].scale == 0.0f);
+        CHECK(made[2].name == "Extreme" && made[2].bones[0].boneName == "Root" &&
+              made[2].bones[0].scale == 0.0f);
+        CHECK(made[3].name == "Empty" && made[3].bones.IsEmpty());
+        CHECK(blended.skeleton.Warnings().Size() == 3);
         CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("BlendProfiles"), "Mask") == 1);
         CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("BlendProfiles"), "Fixed") == 1);
+        CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("BlendProfiles"), "Extreme") == 1);
 
         const struct {
             JsonEdit edit;

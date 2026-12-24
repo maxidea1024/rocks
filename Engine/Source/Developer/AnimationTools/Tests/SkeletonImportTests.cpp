@@ -447,6 +447,8 @@ TEST(SkeletonImport_SlotGroups) {
 TEST(SkeletonImport_BlendProfiles) {
     Scene scene;
     REQUIRE(scene.ready);
+    AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
+    uint64 failDetail = 0;
     const auto import = [&](Span<const SkeletonImportBlendProfile> profiles, bool existing,
                             bool replaces, SkeletonDiagnostic* failure = nullptr) noexcept {
         SkeletonImportSpec spec;
@@ -454,7 +456,10 @@ TEST(SkeletonImport_BlendProfiles) {
         spec.blendProfiles = profiles;
         spec.replaceOnReimport = replaces;
         FakeContext context(*scene.registry, scene.skeleton, existing);
-        return ImportSkeleton(context, scene.skeleton, spec, failure).IsOk();
+        const bool imported = ImportSkeleton(context, scene.skeleton, spec, failure).IsOk();
+        failCode = context.failCode;
+        failDetail = context.failDetail;
+        return imported;
     };
     // at번째 프로필이 expected와 같은지다.
     const auto isProfile = [&](usize at, const SkeletonImportBlendProfile& expected) noexcept {
@@ -510,6 +515,7 @@ TEST(SkeletonImport_BlendProfiles) {
     const bool modes[] = {false, true};
     for (const bool existing : modes) {
         CHECK(!import(repeated, existing, true));
+        CHECK(failCode == AssetDiagnosticCode::InvalidSetting && failDetail == 1);
         CHECK(!import(invalid, existing, true));
         SkeletonDiagnostic failure;
         CHECK(!import(sharedBone, existing, true, &failure));

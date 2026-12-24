@@ -390,6 +390,25 @@ TEST(PoseInertializer_ZeroTimeKeepsSpeed) {
     CHECK(fixture.Is(MovingQuarterLeft, 0.0f));
 }
 
+// 시간이 흐르지 않았는데 자세나 커브가 달라졌으면 그 차이를 속도로 보지 않는다.
+TEST(PoseInertializer_ZeroTimeJump) {
+    InertialFixture fixture;
+    REQUIRE(fixture.ready && fixture.Pose(4.0f, 0.0f) && fixture.Pose(4.0f, 0.0f) &&
+            fixture.Pose(1.0f, 0.0f, 0.0f));
+    REQUIRE(fixture.Ask(1.0f) && fixture.Pose(0.0f, 0.0f, 0.5f));
+    CHECK(fixture.Is(HalfLeft, 0.0f));
+
+    InertialFixture curved;
+    const Name name = curved.N("smile");
+    const auto apply = [&](float value, float seconds) noexcept {
+        curved.curves.Clear();
+        return curved.curves.TrySet(name, value).IsOk() && curved.Pose(0.0f, 0.0f, seconds);
+    };
+    REQUIRE(curved.ready && apply(4.0f, Frame) && apply(4.0f, Frame) && apply(1.0f, 0.0f) &&
+            curved.Ask(1.0f) && apply(0.0f, 0.5f));
+    CHECK(Near(curved.curves.Get(name), HalfLeft, Tolerance));
+}
+
 // 앞 기록에 없던 본에는 적용하지 않는다. 진행 중에 빠진 본은 쓰지 않는다.
 TEST(PoseInertializer_BonesAppear) {
     InertialFixture fixture;

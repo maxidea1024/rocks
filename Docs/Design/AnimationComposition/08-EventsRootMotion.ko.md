@@ -153,7 +153,7 @@ RootMotionMove ConvertRootMotionToWorld(const Transform& component, const Transf
 
 - `AnimationCompositionsOnly`에서 root motion이 있는 재생이 있으면 `OnlyTickPoseWhenRendered`에서도 컴포지션과 단일 클립의 시간을 진행한다. 서버의 캐릭터가 제자리에 서 있으면 안 되기 때문이다. pose는 계산하지 않는다. 블렌드 아웃 중에도 진행하므로 `Ended`까지 나온다. UE는 블렌드 아웃을 시작하면 멈춘다(9장).
 - 시간이 진행하면 그 이벤트와 통지도 나온다. 멈추면 나오지 않는다. `OnlyTickPoseWhenRendered`에서는 root motion이 없는 재생은 시작해도 끝나지 않으므로, 서버에서 컴포지션을 쓰는 컴포넌트에는 맞지 않는다.
-- "컴포지션을 재생할 때"는 Tick을 시작할 때 진행 중인 재생이 있는지로 정한다. 그래서 마지막 재생이 끝난 프레임에도 pose를 계산해, 끝난 재생의 pose가 남지 않는다. UE는 진행한 뒤에 다시 보므로 끝나기 직전의 pose가 남는다.
+- "컴포지션을 재생할 때"는 Tick을 시작할 때 진행 중인 재생이 있는지로 정한다. 그래서 마지막 재생이 끝난 프레임에도 pose를 계산해, 끝난 재생의 pose가 남지 않는다. 재생이 끝난 뒤 관성 블렌드가 남아 있는 동안(7.4절)도 재생 중과 같게 한다. UE는 진행한 뒤에 다시 보므로 끝나기 직전의 pose가 남는다.
 - 셋째 값에서 단일 클립도 진행하는 것은 UE와 같다. UE의 주석은 그래프를 갱신하지 않는다고 하지만, 코드(`AnimInstance.cpp:709`)는 재생 중이면 그래프까지 갱신한다.
 - 넷째 값에서 컴포지션이 진행하는 동안 단일 클립의 진행 중인 구간 이벤트는 끝난다(UE `ClearQueuedAnimEvents`와 같다). 다시 보이면 새로 시작한다.
 - pose를 그대로 두면 소켓에 붙은 자식과 물리 body도 마지막 pose를 따른다. 컴포넌트를 옮기면 함께 옮겨진다. 물리로 섞은 pose를 애니메이션 pose로 되돌린 Tick에는 pose를 계산하지 않아도 kinematic body를 그 pose로 옮긴다. 그러지 않으면 래그돌을 끈 뒤에 body가 쓰러진 자리에 남는다. UE는 pose를 계산할 때만 옮기므로 남는다(9장).

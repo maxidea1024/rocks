@@ -7,6 +7,7 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include <Base/InitializerList.h>
 
@@ -192,6 +193,77 @@ TEST(SkeletalMeshInertialBlend_EvaluatesOutsideTick) {
     CHECK(rig.IsPlayedFromReference(HalfBlend));
     REQUIRE(rig.Tick(HalfBlend) && rig.StopAll() && rig.Tick(HalfBlend));
     CHECK(rig.IsReturningToReference(HalfBlend));
+}
+
+// Tick 밖의 평가가 끼어도 줄어들던 속도를 잇는다. 단일 클립은 arm을 10에서 초당 30씩 옮긴다.
+TEST(SkeletalMeshInertialBlend_KeepsSpeedOutsideTick) {
+    constexpr float ClipSpeed = 30.0f;
+    constexpr float LastArm = 17.5f;
+    InertialRig rig;
+    REQUIRE(rig.ready && rig.HoldClip() && rig.Apply(Attack, rig.Inertial(true, false)));
+    REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
+        c.Play(true);
+        return true;
+    }));
+    REQUIRE(rig.Tick(HalfBlend) && rig.Tick(HalfBlend) && rig.Tick(0.0) && rig.Tick(0.0));
+    CHECK(rig.IsPose(0.0f, LastArm));
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(HalfBlend));
+    CHECK(rig.IsPose(Blended(0.0f, PlayedRoot), Blended(LastArm, PlayedArm, ClipSpeed)));
+}
+
+// 같은 프레임에 단일 클립이 바뀌어도 앞서 보이던 pose와 커브에서 잇는다.
+TEST(SkeletalMeshInertialBlend_ClipLoadsWhileRequested) {
+    constexpr float HeldArm = 25.0f;
+    constexpr float PlayedMorph = 0.25f;
+    InertialRig rig;
+    REQUIRE(rig.ready && rig.HoldClip(0.5f) && rig.Tick(HalfBlend) &&
+            rig.Apply(Attack, rig.Inertial(false, false, PlayedMorph)));
+    CHECK(rig.IsPose(0.0f, HeldArm) && rig.IsMorph(ClipMorph));
+    // 재생 설정으로만 쓰므로 기억한 pose가 없다.
+    AnimationCompositionPlayOptions options;
+    options.blendIn = InertialOverride();
+    REQUIRE(!rig.Play(Attack, options).IsNull() && rig.HoldClip(0.0f) && rig.Tick(HalfBlend));
+    CHECK(rig.IsPose(Blended(0.0f, PlayedRoot), Blended(HeldArm, PlayedArm)));
+    CHECK(rig.IsMorph(Blended(ClipMorph, PlayedMorph)));
+}
+
+// leader를 따르다 풀면 참조 pose에서 이어진다. 따르기 전의 자기 pose는 쓰지 않는다.
+TEST(SkeletalMeshInertialBlend_AfterLeader) {
+    for (const bool isTickedWhileFollowing : {false, true}) {
+        InertialRig rig;
+        REQUIRE(rig.ready && rig.HoldClip(0.5f) && rig.Apply(Attack, rig.Inertial(true, true)) &&
+                rig.Tick(HalfBlend));
+        const ObjectHandle leader = rig.fixture.AddMesh();
+        const auto follow = [&](ObjectHandle target) noexcept {
+            return rig.With([&](SkeletalMeshComponent& c) noexcept {
+                return c.SetLeaderPoseComponent(target).IsOk();
+            });
+        };
+        REQUIRE(!leader.IsNull() && follow(leader));
+        REQUIRE(!isTickedWhileFollowing || rig.Tick(HalfBlend));
+        REQUIRE(follow(ObjectHandle{}));
+        CHECK(rig.IsReference());
+        REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(HalfBlend));
+        CHECK(rig.IsPlayedFromReference(HalfBlend));
+    }
+}
+
+// 보이지 않을 때 재생 중에만 pose를 계산하는 컴포넌트도 관성 블렌드를 끝까지 한다.
+TEST(SkeletalMeshInertialBlend_FinishesWhenHidden) {
+    InertialRig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Inertial(false, true)));
+    rig.fixture.world->SetDedicatedServer(true);
+    REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
+        c.SetVisibilityBasedPoseTick(
+            VisibilityBasedPoseTick::OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying);
+        return true;
+    }));
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(0.5) && rig.Tick(0.5));
+    CHECK(rig.IsPose(PlayedRoot, PlayedArm));
+    REQUIRE(rig.StopAll() && rig.Tick(HalfBlend));
+    CHECK(rig.IsReturningToReference(HalfBlend));
+    REQUIRE(rig.Tick(HalfBlend));
+    CHECK(rig.IsReference());
 }
 
 // 새 메시나 참조 pose로 바뀌면 진행 중이던 것과 기억한 pose를 버린다.

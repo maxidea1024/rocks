@@ -14,18 +14,17 @@ struct SkeletalMeshPoseTickPlan {
 };
 
 // 보이는지와 option으로 할 일을 정한다. isPlaying은 Tick을 시작할 때 진행 중인 컴포지션이
-// 있는지, hasRootMotion은 그 가운데 root motion이 있는 재생이 있는지, isAdvancing은 이번
-// Tick에 시간이 흐르는지다.
+// 있는지, isBlending은 재생이 끝난 뒤에도 관성 블렌드가 남아 있는지, hasRootMotion은 그 가운데 root
+// motion이 있는 재생이 있는지, isAdvancing은 이번 Tick에 시간이 흐르는지다.
 //
 // 사용 예:
 //   const SkeletalMeshPoseTickPlan plan =
 //       PlanSkeletalMeshPoseTick(IsPoseVisible(), VisibilityBasedPoseTick(), isPlaying,
-//                                hasRootMotion, delta > 0.0);
+//                                isBlending, hasRootMotion, delta > 0.0);
 //   if (plan.evaluatesPose) { EvaluateAnimationPose(); }
-constexpr SkeletalMeshPoseTickPlan PlanSkeletalMeshPoseTick(bool isVisible,
-                                                            VisibilityBasedPoseTick option,
-                                                            bool isPlaying, bool hasRootMotion,
-                                                            bool isAdvancing) noexcept {
+constexpr SkeletalMeshPoseTickPlan
+PlanSkeletalMeshPoseTick(bool isVisible, VisibilityBasedPoseTick option, bool isPlaying,
+                         bool isBlending, bool hasRootMotion, bool isAdvancing) noexcept {
     SkeletalMeshPoseTickPlan plan;
     if (isVisible) {
         return plan;
@@ -38,8 +37,9 @@ constexpr SkeletalMeshPoseTickPlan PlanSkeletalMeshPoseTick(bool isVisible,
         plan.evaluatesPose = false;
         break;
     case VisibilityBasedPoseTick::OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying:
-        plan.advancesClip = isPlaying;
-        plan.evaluatesPose = isPlaying;
+        // 보통의 블렌드 아웃은 재생 중이다. 관성 블렌드도 같게 끝까지 본다.
+        plan.advancesClip = isPlaying || isBlending;
+        plan.evaluatesPose = isPlaying || isBlending;
         break;
     case VisibilityBasedPoseTick::OnlyTickAnimationCompositionsWhenNotRendered:
         plan.advancesClip = false;

@@ -1,5 +1,6 @@
 #include <UnrealExchange/ExchangeSkeleton.h>
 #include <UnrealExchange/ExchangeSkeletonSettings.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 
 #include "ExchangeMeshCommon.h"
@@ -12,6 +13,8 @@ namespace exchange_skeleton {
 
 using namespace exchange_detail;
 using SettingRow = ExchangeSkeletonSettingRow;
+
+inline constexpr LogCategory LogUnrealExchangeSkeleton{"UnrealExchangeSkeleton"};
 
 // 커브 메타데이터 AssetUserData 클래스다(커브는 data.curves에 있다 — 6.3절 2번).
 constexpr StringView CurveMetaDataClass = "/Script/Engine.AnimCurveMetaData";
@@ -164,15 +167,16 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
                        : Result<void>::Success();
     }
 
-    // first부터의 scale 가운데 그 본의 것이 있는지 본다(UE FName처럼 대소문자를 가리지 않는다).
-    bool HasBlendScale(usize first, StringView boneName) const noexcept {
+    // first부터의 scale 가운데 그 본의 것이다(UE FName처럼 대소문자를 가리지 않는다). 없으면
+    // nullptr이다.
+    SkeletonImportBlendScale* FindBlendScale(usize first, StringView boneName) noexcept {
         for (usize at = first; at < skeleton.blendScales_.Size(); ++at) {
             if (EqualsIgnoringAsciiCase(skeleton.blendScales_[at].boneName, boneName)) {
-                return true;
+                return &skeleton.blendScales_[at];
             }
         }
 
-        return false;
+        return nullptr;
     }
 
     // 프로필 하나의 본 목록을 blendScales_ 뒤에 더한다. 쓸 수 없는 항목은 UE가 보이는 결과에 맞추고
@@ -190,15 +194,22 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
                 return Corrupt(Detail);
             }
 
-            if (WithoutNone(entry.boneName).IsEmpty() || !math::IsFinite(entry.scale) ||
-                HasBlendScale(first, entry.boneName)) {
+            // 음의 무한대도 UE처럼 0이다.
+            if (entry.scale < 0.0f) {
+                changed = true;
+                entry.scale = 0.0f;
+            }
+
+            if (WithoutNone(entry.boneName).IsEmpty() || !math::IsFinite(entry.scale)) {
                 changed = true;
                 continue;
             }
 
-            if (entry.scale < 0.0f) {
+            // UE FillBoneScalesArray는 항목을 순서대로 써서 마지막 것이 남는다.
+            if (SkeletonImportBlendScale* const earlier = FindBlendScale(first, entry.boneName)) {
                 changed = true;
-                entry.scale = 0.0f;
+                earlier->scale = entry.scale;
+                continue;
             }
 
             if (auto pushed = skeleton.blendScales_.TryPushBack(entry); !pushed) {
@@ -230,6 +241,10 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
             }
 
             if (mode == BlendMaskMode) {
+                Log::Warning(LogUnrealExchangeSkeleton,
+                             "Unreal skeleton {Path} has blend mask {Profile}; blend masks are not "
+                             "imported",
+                             input.asset->objectPath, profile.name);
                 if (auto warned =
                         Warn(AssetDiagnosticCode::UnsupportedSetting, Detail, profile.name);
                     !warned) {
@@ -262,6 +277,12 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
             }
 
             if (changed) {
+                Log::Warning(
+                    LogUnrealExchangeSkeleton,
+                    "Blend profile {Profile} of Unreal skeleton {Path} has entries with no "
+                    "bone, a repeated bone, or a negative or non-finite scale; they were "
+                    "dropped or corrected",
+                    profile.name, input.asset->objectPath);
                 if (auto warned =
                         Warn(AssetDiagnosticCode::UnsupportedSetting, Detail, profile.name);
                     !warned) {
