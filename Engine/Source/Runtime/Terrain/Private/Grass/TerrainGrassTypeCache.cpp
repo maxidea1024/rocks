@@ -6,6 +6,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Terrain/Grass/TerrainGrassType.generated.h>
 #include <Terrain/Grass/TerrainGrassType.h>
+#include <Terrain/Grass/TerrainGrassTypeSource.h>
 #include <World/World.h>
 
 #include "../TerrainLog.h"
@@ -92,7 +93,6 @@ Result<TerrainGrassTypeRecord*> TerrainGrassTypeCache::Add(const AssetId& id) no
         return Result<TerrainGrassTypeRecord*>::Failure(added.Error());
     }
 
-    // 거둔 요청의 늦은 통지가 새 항목의 것으로 보이지 않게 자리 번호를 다시 쓰지 않는다.
     record->slot = nextSlot_++;
     return Result<TerrainGrassTypeRecord*>::Success(record);
 }
@@ -109,26 +109,67 @@ TerrainGrassTypeRecord* TerrainGrassTypeCache::Acquire(World& world, const Asset
     }
 
     TerrainGrassTypeRecord* record = added.Value();
-    auto* loader = world.GetSubsystem<ComponentAssetLoader>();
-    // 영구 Level의 handle을 요청의 주인으로 쓴다: 컴포넌트가 아니라 World 하나의 요청이다.
-    Result<void> requested = loader != nullptr
-                                 ? loader->Request(world.PersistentLevel(), record->slot, id,
-                                                   GeneratedType<TerrainGrassType>::Id(), ready)
-                                 : Result<void>::Failure(ErrorCode::Unsupported);
-    if (!requested) {
+    auto open = ReadOpen(id);
+    Result<void> stored = open ? Result<void>::Success() : Result<void>::Failure(open.Error());
+    if (open && !open.Value()) {
+        Request(world, *record, ready);
+        return record;
+    }
+
+    if (open) {
+        stored = SetGrassValues(*record, Move(open.Value()));
+        record->isOpen = stored.IsOk();
+    }
+
+    if (!stored) {
         record->state = TerrainGrassTypeState::Failed;
         Log::Warning(terrain::LogTerrain,
-                     "Terrain grass type {Asset} could not be requested, so its grass is not "
-                     "placed: {Error}",
-                     id, ErrorCodeName(requested.Error()));
+                     "Terrain grass type {Asset} is open but could not be read, so its grass is "
+                     "not placed: {Error}",
+                     id, ErrorCodeName(stored.Error()));
     }
 
     return record;
 }
 
+void TerrainGrassTypeCache::Request(World& world, TerrainGrassTypeRecord& record,
+                                    ComponentAssetReadyFn ready) noexcept {
+    auto* loader = world.GetSubsystem<ComponentAssetLoader>();
+    // 영구 Level의 handle을 요청의 주인으로 쓴다: 컴포넌트가 아니라 World 하나의 요청이다. 거둔
+    // 요청의 늦은 통지가 새 요청의 것으로 보이지 않게 자리 번호를 다시 쓰지 않는다.
+    record.slot = nextSlot_++;
+    record.isOpen = false;
+    Result<void> requested = loader != nullptr
+                                 ? loader->Request(world.PersistentLevel(), record.slot, record.id,
+                                                   GeneratedType<TerrainGrassType>::Id(), ready)
+                                 : Result<void>::Failure(ErrorCode::Unsupported);
+    if (!requested) {
+        record.state = TerrainGrassTypeState::Failed;
+        Log::Warning(terrain::LogTerrain,
+                     "Terrain grass type {Asset} could not be requested, so its grass is not "
+                     "placed: {Error}",
+                     record.id, ErrorCodeName(requested.Error()));
+    }
+}
+
+Result<SharedPtr<const TerrainGrassTypeValues>>
+TerrainGrassTypeCache::ReadOpen(const AssetId& id) noexcept {
+    using Read = Result<SharedPtr<const TerrainGrassTypeValues>>;
+    if (source_ == nullptr) {
+        return Read::Success(SharedPtr<const TerrainGrassTypeValues>());
+    }
+
+    auto copied = Read::Success(SharedPtr<const TerrainGrassTypeValues>());
+    auto read = source_->Read(id, TerrainGrassTypeSource::Visitor::CreateLambda(
+                                      [&copied](const TerrainGrassType& type) noexcept {
+                                          copied = TerrainGrassTypeValues::TryCopy(type);
+                                      }));
+    return read ? Move(copied) : Read::Failure(read.Error());
+}
+
 bool TerrainGrassTypeCache::Receive(const ComponentAssetReady& ready) noexcept {
     TerrainGrassTypeRecord* record = Find(ready.asset);
-    if (record == nullptr || record->slot != ready.slot || record->edited) {
+    if (record == nullptr || record->slot != ready.slot || record->isOpen) {
         ready.loader->Release(ready.component, ready.slot);
         return false;
     }
@@ -153,29 +194,84 @@ bool TerrainGrassTypeCache::Receive(const ComponentAssetReady& ready) noexcept {
     return true;
 }
 
-Result<void> TerrainGrassTypeCache::Update(const AssetId& id,
-                                           const TerrainGrassType& type) noexcept {
-    auto values = TerrainGrassTypeValues::TryCopy(type);
-    if (!values) {
-        return Result<void>::Failure(values.Error());
+void TerrainGrassTypeCache::SetSource(TerrainGrassTypeSource* source) noexcept {
+    if (source != source_) {
+        source_ = source;
+        MarkStale({});
     }
+}
 
-    TerrainGrassTypeRecord* record = Find(id);
-    if (record == nullptr) {
-        auto added = Add(id);
-        if (!added) {
-            return Result<void>::Failure(added.Error());
+void TerrainGrassTypeCache::MarkStale(Span<const AssetId> ids) noexcept {
+    for (UniquePtr<TerrainGrassTypeRecord>& record : records_) {
+        bool isListed = ids.IsEmpty();
+        for (const AssetId& id : ids) {
+            isListed = isListed || id == record->id;
         }
 
-        record = added.Value();
+        record->isStale = record->isStale || isListed;
+        hasStale_ = hasStale_ || isListed;
+    }
+}
+
+bool TerrainGrassTypeCache::Refresh(World& world, ComponentAssetReadyFn ready) noexcept {
+    if (!hasStale_) {
+        return false;
     }
 
-    auto stored = SetGrassValues(*record, Move(values.Value()));
-    if (stored) {
-        record->edited = true;
+    hasStale_ = false;
+    bool isChanged = false;
+    for (UniquePtr<TerrainGrassTypeRecord>& record : records_) {
+        if (record->isStale) {
+            record->isStale = false;
+            isChanged = RefreshRecord(world, *record, ready) || isChanged;
+        }
     }
 
-    return stored;
+    return isChanged;
+}
+
+bool TerrainGrassTypeCache::RefreshRecord(World& world, TerrainGrassTypeRecord& record,
+                                          ComponentAssetReadyFn ready) noexcept {
+    auto open = ReadOpen(record.id);
+    if (open && !open.Value()) {
+        // 닫힌 에셋이다. 편집을 버렸을 수 있으므로 저장된 것을 읽는다. 앞서 읽지 못한 것도 다시
+        // 읽어 본다.
+        if (!record.isOpen && record.state != TerrainGrassTypeState::Failed) {
+            return false;
+        }
+
+        if (record.state == TerrainGrassTypeState::Failed) {
+            record.state = TerrainGrassTypeState::Loading;
+        }
+
+        Request(world, record, ready);
+        return record.state == TerrainGrassTypeState::Failed;
+    }
+
+    const bool isSame = open && record.values && record.state == TerrainGrassTypeState::Ready &&
+                        record.values->state == open.Value()->state;
+    Result<void> stored = open ? Result<void>::Success() : Result<void>::Failure(open.Error());
+    if (open && !isSame) {
+        stored = SetGrassValues(record, Move(open.Value()));
+    }
+
+    if (!stored) {
+        Log::Warning(terrain::LogTerrain,
+                     "Terrain grass type {Asset} is open but could not be read; its grass keeps "
+                     "the previous values: {Error}",
+                     record.id, ErrorCodeName(stored.Error()));
+        return false;
+    }
+
+    if (!record.isOpen) {
+        // 저장된 에셋의 요청이 남았으면 거둔다. 늦게 온 통지는 isOpen을 보고 버린다.
+        record.isOpen = true;
+        if (auto* loader = world.GetSubsystem<ComponentAssetLoader>()) {
+            loader->Release(world.PersistentLevel(), record.slot);
+        }
+    }
+
+    return !isSame;
 }
 
 void TerrainGrassTypeCache::Clear(World& world) noexcept {
@@ -186,6 +282,7 @@ void TerrainGrassTypeCache::Clear(World& world) noexcept {
     }
 
     records_.Clear();
+    hasStale_ = false;
 }
 
 } // namespace rocks

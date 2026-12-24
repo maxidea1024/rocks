@@ -21,6 +21,7 @@
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainEditor/Grass/TerrainGrassBuildSummary.h>
 #include <TerrainEditor/Grass/TerrainGrassMapResult.h>
+#include <TerrainEditor/Grass/TerrainGrassOutdated.h>
 
 namespace rocks {
 
@@ -34,16 +35,19 @@ struct TerrainGrassMaterial;
 
 namespace editor {
 class TransactionHistory;
+struct PackageDirtyState;
 } // namespace editor
 
 // 편집 World의 낡은 grass map을 찾아 다시 만들고 component에 저장한다(Docs/Design/Terrain 6.8.2절
 // "에디터에서 만들기" — UE FLandscapeGrassMapsBuilder, ULandscapeSubsystem::BuildGrassMaps).
 // 낡았는지는 생성 키(TerrainGrassMapKey)와 자리의 해시로 본다. map은 다른 데이터에서 계산한 값이라,
-// 저장해도 undo 기록에 들지 않고 레벨을 dirty로 만들지 않는다.
+// 넣어도 undo 기록에 들지 않고 레벨을 dirty로 만들지 않는다. 머티리얼만 바뀐 레벨은 MarkUnsaved로
+// dirty로 만든다.
 //
 // Tick마다 조금씩 한다: 바뀐 것이 있을 때만 훑고, 해시는 몇 개씩 계산하고, 한 번에 몇 개만 그린다.
 // 카메라에 가까운 것부터다. Transaction이 열려 있거나 끄는 중이면 쉰다. 병합이나 렌더 자료의 예약이
-// 남은 지형도 그것이 끝날 때까지 미룬다.
+// 남은 지형도 그것이 끝날 때까지 미룬다. spline 갱신의 예약은 기다리지 않는다: 실패한 갱신은
+// 예약으로 남고, 갱신이 weight를 바꾸면 키가 달라져 다시 만든다.
 //
 // 사용 예(편집 World 서비스):
 //   TerrainGrassBuilder grass(world, history, materials);
@@ -56,7 +60,7 @@ class TransactionHistory;
 // 전용이다.
 class ROCKS_TERRAINEDITOR_API TerrainGrassBuilder final {
 public:
-    TerrainGrassBuilder(World& world, const editor::TransactionHistory& history,
+    TerrainGrassBuilder(World& world, editor::TransactionHistory& history,
                         TerrainGrassMaterialSource& materials) noexcept;
     ~TerrainGrassBuilder();
 
@@ -73,9 +77,24 @@ public:
     // 끝난 결과를 저장하고 다음 일을 한다. 매 프레임 부른다.
     void Tick() noexcept;
 
-    // 아직 견주거나 그릴 component 수다. 머티리얼의 저장을 기다리거나 그릴 수 없는 것은 세지
-    // 않는다.
+    // 아직 견주거나 그릴 component 수다. 병합이나 머티리얼의 저장을 기다리는 것과 그릴 수 없는 것은
+    // 세지 않는다.
     usize PendingCount() const noexcept;
+
+    // 렌더러가 있고 World를 그릴 수 있는지다.
+    bool CanRender() const noexcept;
+
+    // 다시 만들거나 저장할 map의 수다: 낡은 map과, 넣은 뒤 레벨을 저장하지도 dirty로 만들지도 않은
+    // map이다. 아직 견주지 않은 것과 머티리얼을 기다리는 것은 세지 않는다.
+    usize OutdatedCount() const noexcept;
+
+    // 지금 입력으로 만든 map이 없는 component를 지형 순서로 out에 담는다(먼저 비운다). 오류: 할당
+    // 실패(out은 앞의 것만 담는다).
+    Result<void> CollectOutdated(Array<TerrainGrassOutdated>& out) const noexcept;
+
+    // 넣은 뒤 저장하지 않은 map이 있는 패키지를 dirty로 만들고 그 map의 수를 준다. undo 기록에는
+    // 들지 않는다. Transaction이 열려 있으면 아무것도 하지 않고 0이다.
+    usize MarkUnsaved() noexcept;
 
     // 낡지 않은 map까지 모두 다시 만들게 한다. 텍스처처럼 생성 키가 따르지 않는 것을 고쳤을 때
     // 쓴다. 앞서 실패한 것도 다시 한다.
@@ -123,6 +142,8 @@ private:
 
     struct Entry {
         ObjectHandle component{};
+        // component의 지형 Actor다.
+        ObjectHandle proxy{};
         // terrains_의 자리다.
         usize terrain = 0;
         // 지형 안의 component 칸이다(로그용).
@@ -138,11 +159,15 @@ private:
         bool isForced = false;
         State state = State::Unchecked;
         Vec3d center{};
-        // 마지막으로 NotReady나 NotFound를 받은 Tick이다. 0은 없음이다.
+        // 마지막으로 NotReady나 NotFound를 받은 Tick이다. 숨긴 것은 같은 지형 Actor의 다른
+        // component가 받은 때도 적는다. 0은 없음이다.
         uint64 triedTick = 0;
         // Finish가 그리지 못하고 돌려받은 횟수다. 한도에 닿으면 그 Finish는 더 요청하지 않는다.
         uint32 retryCount = 0;
         uint64 ticket = 0;
+        // map을 넣거나 지웠고, 그때 패키지의 저장 수다. 저장 수가 그대로면 아직 저장하지 않았다.
+        bool isMapChanged = false;
+        uint64 savesAtChange = 0;
         Capture capture;
     };
 
@@ -154,7 +179,7 @@ private:
 
     struct TerrainState {
         Guid guid{};
-        // 병합, 렌더 자료, spline의 예약이 남았다.
+        // 병합이나 렌더 자료의 예약이 남았다.
         bool isBusy = false;
     };
 
@@ -169,9 +194,9 @@ private:
 
     // --- TerrainGrassBuilderScan.cpp ---
 
-    // 바뀐 것이 있으면 모든 component를 훑어 entries_를 맞춘다. 할당에 실패하면 Error를 남기고 다음
-    // Tick에 다시 한다.
-    void ScanIfChanged() noexcept;
+    // 바뀐 것이 있으면 모든 component를 훑어 entries_를 맞춘다. 할당에 실패하면 Error를 남기고
+    // 거짓을 준다. 그때 entries_는 옛 입력의 것일 수 있어 쓰지 않고, 다음 Tick에 다시 훑는다.
+    bool ScanIfChanged() noexcept;
     Result<void> Scan(TerrainWorldSubsystem& subsystem) noexcept;
     // terrains_[terrain]의 entries_[first]부터 end 앞까지를 지금 입력에 맞춘다.
     Result<void> ScanTerrain(const TerrainInfo& info, usize first, usize end) noexcept;
@@ -198,12 +223,15 @@ private:
 
     // --- TerrainGrassBuilder.cpp ---
 
-    bool CanRender() const noexcept;
     bool IsEditing() const noexcept;
-    // 낡은 것을 가까운 순으로 maxRendering_개까지 그리기 시작한다.
+    // 낡은 것을 가까운 순으로 maxRendering_개까지 그리기 시작한다. 남는 자리로 숨긴 것을 다시
+    // 묻는다.
     void StartRequests() noexcept;
     Entry* NextRequest() noexcept;
     void Start(Entry& entry) noexcept;
+    // 숨겼던 지형 Actor가 다시 보이는지(isShown) 하나를 물어 안 것을 나머지 숨긴 component에
+    // 옮긴다.
+    void SpreadHidden(const Entry& asked, bool isShown) noexcept;
     Result<void> CaptureInputs(Entry& entry, const TerrainGrassMaterial& material) noexcept;
     // 끝난 결과를 모두 저장하고 저장한 수를 준다.
     uint32 TakeResults() noexcept;
@@ -211,6 +239,10 @@ private:
     void Retry(Entry& entry, State state) noexcept;
     Result<void> StoreResult(Entry& entry, TerrainGrassMapResult& result) noexcept;
     void Fail(Entry& entry, ErrorCode error) noexcept;
+    // 저장된 map이 바뀐 것을 적는다.
+    void NoteMapChanged(Entry& entry) noexcept;
+    // 바뀐 뒤 저장하지 않은 map인지다. 참이면 state는 그 패키지의 상태다.
+    bool IsMapUnsaved(const Entry& entry, editor::PackageDirtyState& state) const noexcept;
     void CancelRequest(Entry& entry) noexcept;
     void CancelAll() noexcept;
     usize RenderingCount() const noexcept;
@@ -223,7 +255,7 @@ private:
     void WarnOutdated(const TerrainGrassBuildSummary& summary) noexcept;
 
     World& world_;
-    const editor::TransactionHistory& history_;
+    editor::TransactionHistory& history_;
     TerrainGrassMaterialSource& materials_;
     TerrainGrassMapRenderer* renderer_ = nullptr;
     Array<Entry> entries_{TerrainAllocator()};

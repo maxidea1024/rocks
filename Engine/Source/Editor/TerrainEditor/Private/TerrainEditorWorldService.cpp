@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "Grass/TerrainGrassProgress.h"
 #include "TerrainEditorAssetOpen.h"
 #include "TerrainEditorLog.h"
 
@@ -30,6 +31,7 @@ TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices
     : services_(services), paintLayers_(services), collision_(services), holeMaterials_(services),
       layerColors_(services), layerHardness_(services), brushImages_(services),
       splineModulation_(services), holeMasks_(services), grassMaterials_(services),
+      grassTypes_(services), grassRebuilds_(terrain::ConsoleGrassMapRebuildSerial()),
       entries_(TerrainAllocator()) {
 }
 
@@ -87,6 +89,20 @@ TerrainWorldDisplay* TerrainEditorWorldService::FindDisplay(const World& world) 
 TerrainGrassBuilder* TerrainEditorWorldService::FindGrassBuilder(const World& world) noexcept {
     const usize index = IndexOf(world);
     return index < entries_.Size() ? entries_[index].grass.Get() : nullptr;
+}
+
+TerrainGrassBuildSummary TerrainEditorWorldService::BuildGrassMaps(World& world) noexcept {
+    const usize index = IndexOf(world);
+    if (index == entries_.Size()) {
+        return {};
+    }
+
+    const Entry& entry = entries_[index];
+    entry.merge->ProcessBeforeSave();
+    TerrainGrassBuildSummary summary = entry.grass->Finish();
+    summary.unsaved = static_cast<uint32>(entry.grass->MarkUnsaved());
+    entry.grassProgress->Update(entry.grass->PendingCount());
+    return summary;
 }
 
 void TerrainEditorWorldService::SetGrassRenderer(TerrainGrassMapRenderer* renderer) noexcept {
@@ -171,6 +187,13 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         return Result<void>::Failure(grass.Error());
     }
 
+    auto progress = UniquePtr<TerrainGrassProgress>::TryMake(TerrainAllocator());
+    if (!progress) {
+        Log::Error(LogTerrainEditor, "The terrain grass progress could not be made: {Error}",
+                   ErrorCodeName(progress.Error()));
+        return Result<void>::Failure(progress.Error());
+    }
+
     grass.Value()->SetRenderer(self.grassRenderer_);
     Entry entry;
     entry.world = &world;
@@ -179,6 +202,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     entry.holes = Move(holes.Value());
     entry.display = Move(display.Value());
     entry.grass = Move(grass.Value());
+    entry.grassProgress = Move(progress.Value());
     if (auto pushed = self.entries_.TryPushBack(Move(entry)); !pushed) {
         platform::Fatal("A reserved terrain merge processor entry could not be added");
     }
@@ -214,6 +238,10 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     }
 
     merge.MarkModifiedProxies();
+    if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->Grass().SetTypeSource(&self.grassTypes_);
+    }
+
     // 닫힌 동안 바뀐 layer info와 텍스처, 실패한 채 저장한 갱신을 첫 Tick이 따라잡는다(8.12.3절).
     RequestSplineUpdates(world);
     return Result<void>::Success();
@@ -236,6 +264,10 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
     self.splineModulation_.Clear();
     self.holeMasks_.Clear();
     self.grassMaterials_.Clear();
+    if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->Grass().SetTypeSource(nullptr);
+    }
+
     // 빼면서 부서지는 표시와 grass map 만들기가 스스로 걷는다.
     self.entries_[index].holes->Detach();
     self.entries_[index].merge->Detach();
@@ -276,6 +308,10 @@ void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
         holes->ReserveCheck();
     }
 
+    if (auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->Grass().TypesChanged(packages);
+    }
+
     ++self.packagesRevision_;
     self.brushImages_.PackagesChanged(packages);
     self.holeMasks_.PackagesChanged();
@@ -309,14 +345,25 @@ void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
 
     const bool isViewChanged = entry.display->ViewMode() != before;
     entry.display->Update();
+    self.TickGrass(world, entry);
+    if (isViewChanged) {
+        (void)self.onViewModeChanged_.ExecuteIfBound();
+    }
+}
+
+void TerrainEditorWorldService::TickGrass(World& world, const Entry& entry) noexcept {
     if (FollowsViewMode(world)) {
         entry.grass->SetMaxRendering(static_cast<uint32>(terrain::ConsoleGrassMapMaxRendering()));
     }
 
-    entry.grass->Tick();
-    if (isViewChanged) {
-        (void)self.onViewModeChanged_.ExecuteIfBound();
+    if (const uint32 rebuilds = terrain::ConsoleGrassMapRebuildSerial();
+        rebuilds != grassRebuilds_) {
+        grassRebuilds_ = rebuilds;
+        entry.grass->RebuildAll();
     }
+
+    entry.grass->Tick();
+    entry.grassProgress->Update(entry.grass->PendingCount());
 }
 
 bool TerrainEditorWorldService::FollowsViewMode(const World& world) noexcept {

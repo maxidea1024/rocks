@@ -16,6 +16,8 @@
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
 #include <Object/AssetId.h>
 #include <TerrainEditor/Grass/TerrainEditorGrassMaterials.h>
+#include <TerrainEditor/Grass/TerrainEditorGrassTypes.h>
+#include <TerrainEditor/Grass/TerrainGrassBuildSummary.h>
 #include <TerrainEditor/TerrainEditorBrushImages.h>
 #include <TerrainEditor/TerrainEditorCollisionSource.h>
 #include <TerrainEditor/TerrainEditorHoleMasks.h>
@@ -33,6 +35,7 @@ class TerrainEditorHoleCheck;
 class TerrainEditorMerge;
 class TerrainGrassBuilder;
 class TerrainGrassMapRenderer;
+class TerrainGrassProgress;
 class TerrainWorldDisplay;
 class World;
 
@@ -53,7 +56,9 @@ class TransactionHistory;
 // (TerrainEditorHoleCheck — 14.7.4절), 새로 생겼으면 SetOnInvisibleHoles의 콜백을 부른다. 그다음
 // 편집 표시(TerrainWorldDisplay — 7.8절)에 보기 모드 콘솔 변수를 넘기고 바뀐 것을 장면에 보낸다.
 // 마지막으로 낡은 grass map을 다시 만든다(TerrainGrassBuilder — 6.8.2절). 그리는 쪽은
-// SetGrassRenderer로 받고, 레벨을 저장하기 직전에 남은 것을 끝낸다(자동 저장 사본은 빼고).
+// SetGrassRenderer로 받고, 레벨을 저장하기 직전에 남은 것을 끝낸다(자동 저장 사본은 빼고). 메뉴와
+// 명령은 BuildGrassMaps로 끝까지 만든다. World가 보이는 grass 종류는 열린 에셋의 저장하지 않은
+// 값이다(TerrainEditorGrassTypes — 6.8.4절).
 //
 // 모듈(TerrainEditorModule)은 이것 하나를 쥐고 셸의 목록에 등록만 한다 — 시험은 셸 없이 목록에
 // 직접 등록한다.
@@ -117,6 +122,16 @@ public:
 
     // world의 grass map 만들기다(없으면 nullptr). 포인터 수명은 Find와 같다.
     TerrainGrassBuilder* FindGrassBuilder(const World& world) noexcept;
+
+    // world의 남은 병합을 끝내고 낡은 grass map을 모두 만든 뒤, 저장하지 않은 새 map이 있으면
+    // 레벨을 dirty로 만든다(6.8.5절 — UE ULandscapeSubsystem::BuildGrassMaps). 진행 창을 띄우고
+    // 취소할 수 있다. 편집 중이거나 world가 열린 편집 World가 아니면 아무것도 만들지 않는다. 서비스
+    // 콜백 밖에서 부른다.
+    //
+    // 사용 예:
+    //   const TerrainGrassBuildSummary built = service.BuildGrassMaps(world);
+    //   if (built.unsaved != 0) { ... 레벨을 저장한다 ... }
+    TerrainGrassBuildSummary BuildGrassMaps(World& world) noexcept;
 
     // grass map을 그리는 쪽을 정한다. 열린 World와 다음에 여는 World가 모두 쓴다. null이면 낡은
     // map을 그대로 둔다. renderer는 다른 것으로 바꾸거나 이 객체가 끝날 때까지 살아 있어야 한다.
@@ -209,6 +224,7 @@ private:
         UniquePtr<TerrainEditorHoleCheck> holes;
         UniquePtr<TerrainWorldDisplay> display;
         UniquePtr<TerrainGrassBuilder> grass;
+        UniquePtr<TerrainGrassProgress> grassProgress;
     };
 
     // 서비스 콜백이다(context는 이 객체).
@@ -219,6 +235,8 @@ private:
     static void PackagesChanged(void* context, World& world, Span<const AssetId> packages) noexcept;
     static void Ticked(void* context, World& world) noexcept;
 
+    // 낡은 grass map을 조금 만들고 상태 표시줄의 작업을 맞춘다.
+    void TickGrass(World& world, const Entry& entry) noexcept;
     // world의 모든 지형에 spline layer 갱신을 요청한다. 다음 Tick이 처리한다.
     static void RequestSplineUpdates(World& world) noexcept;
 
@@ -235,7 +253,10 @@ private:
     TerrainEditorSplineModulation splineModulation_;
     TerrainEditorHoleMasks holeMasks_;
     TerrainEditorGrassMaterials grassMaterials_;
+    TerrainEditorGrassTypes grassTypes_;
     TerrainGrassMapRenderer* grassRenderer_ = nullptr;
+    // 마지막으로 본 콘솔 명령 terrain.grass.map.rebuild의 횟수다.
+    uint32 grassRebuilds_;
     TerrainFileFormatRegistry fileFormats_;
     Array<Entry> entries_;
     uint64 packagesRevision_ = 0;

@@ -3,7 +3,9 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "Commandlets/TerrainGrassCommand.h"
 #include "Commandlets/TerrainTransferCommands.h"
+#include "Menus/TerrainBuildMenu.h"
 #include "Mode/TerrainEditCommands.h"
 #include "Mode/TerrainEditMode.h"
 #include "Mode/TerrainViewMenu.h"
@@ -43,7 +45,8 @@
 // 서비스 목록에 지형 병합 서비스(TerrainEditorWorldService)를 등록하고, Shutdown이 등록 토큰을
 // 놓는다. 칠한 구멍이 보이지 않으면 셸 알림을 띄운다(14.7.4절). 지형 편집 모드와 그 명령 셋(7.9.4절
 // — 단축키 설정 화면에 보인다), 지형 보기 메뉴(7.9.7절)도 레벨 편집기에 등록한다. 창 없이 높이
-// 파일을 주고받는 명령 둘(8.9.8절)은 셸에 등록한다. 셸 뒤에 싣는 에디터 기능 모듈이다(LoadingPhase
+// 파일을 주고받는 명령 둘(8.9.8절), grass map을 만드는 명령(6.8.2절)과 Build 메뉴의 항목(6.8.5절)은
+// 셸에 등록한다. 셸 뒤에 싣는 에디터 기능 모듈이다(LoadingPhase
 // PostEngineInit — Rocks Strata StrataFeatureModules).
 namespace rocks {
 
@@ -111,7 +114,7 @@ public:
         token_ = Move(token.Value());
         if (auto registered = RegisterCommandlets(*shell, context); !registered) {
             Log::Error(LogTerrainEditor,
-                       "The terrain import and export commands could not be registered: {Error}",
+                       "The terrain command line tools could not be registered: {Error}",
                        ErrorCodeName(registered.Error()));
             return registered;
         }
@@ -129,8 +132,10 @@ public:
         splineDetails_.Reset();
         // 모드를 먼저 끝낸다(서비스와 명령을 쓴다). 그 뒤 서비스 토큰을 놓고(열린 World의 처리기를
         // 뗀다) 서비스를 부순다.
+        buildMenu_.Reset();
         viewMenu_.Reset();
         modeToken_.Reset();
+        grassToken_.Reset();
         exportToken_.Reset();
         importToken_.Reset();
         token_.Reset();
@@ -156,7 +161,7 @@ private:
         return Result<void>::Success();
     }
 
-    // 창 없이 부르는 명령 둘을 더한다. 등록한 서비스를 쓴다.
+    // 창 없이 부르는 명령들을 더한다. 등록한 서비스를 쓴다.
     Result<void> RegisterCommandlets(editor::EditorShell& shell,
                                      ModuleStartContext& context) noexcept {
         using Run = editor::CommandletExtension::Run;
@@ -184,10 +189,22 @@ private:
         }
 
         exportToken_ = Move(exports.Value());
+        const auto buildGrass = [this](editor::ShellCommandletContext& commandlet,
+                                       Span<const StringView> args) noexcept {
+            return RunTerrainGrassCommand(*service_, commandlet, args);
+        };
+        auto grass = shell.Extensions().RegisterCommandlet({.name = TerrainGrassCommandName,
+                                                            .run = Run::CreateLambda(buildGrass),
+                                                            .lease = context.Lease()});
+        if (!grass) {
+            return Result<void>::Failure(grass.Error());
+        }
+
+        grassToken_ = Move(grass.Value());
         return Result<void>::Success();
     }
 
-    // 지형 편집 모드와 보기 메뉴를 레벨 편집기에 더한다. 실패해도 먼저 한 등록은 토큰이
+    // 지형 편집 모드, 보기 메뉴, Build 메뉴의 항목을 더한다. 실패해도 먼저 한 등록은 토큰이
     // 부서지며 걷힌다.
     Result<void> RegisterMode(editor::EditorShell& shell, editor::EditorModeManager& modes,
                               ModuleStartContext& context) noexcept {
@@ -204,6 +221,21 @@ private:
         auto added = viewMenu_.Register(shell.Menus(), modes, context.Lease());
         if (!added) {
             Log::Error(LogTerrainEditor, "The terrain view menu could not be registered: {Error}",
+                       ErrorCodeName(added.Error()));
+            return added;
+        }
+
+        editor::ShellExtensions* extensions = &shell.Extensions();
+        added =
+            buildMenu_.Register(shell.Menus(),
+                                {.modes = &modes,
+                                 .service = service_.Get(),
+                                 .notifications = &shell.Notifications(),
+                                 .services = Delegate<const editor::PanelServices*()>::CreateLambda(
+                                     [extensions]() noexcept { return extensions->Services(); })},
+                                context.Lease());
+        if (!added) {
+            Log::Error(LogTerrainEditor, "The terrain build menu could not be registered: {Error}",
                        ErrorCodeName(added.Error()));
         }
 
@@ -260,9 +292,11 @@ private:
     // 명령도 서비스를 쓴다.
     editor::ShellExtensionToken importToken_;
     editor::ShellExtensionToken exportToken_;
+    editor::ShellExtensionToken grassToken_;
     // 모드는 서비스와 명령 셋을 쓴다.
     editor::EditorModeToken modeToken_;
     TerrainViewMenu viewMenu_;
+    TerrainBuildMenu buildMenu_;
     SharedPtr<TerrainSplineDetails> splineDetails_;
     SharedPtr<TerrainProxyDetails> proxyDetails_;
 };

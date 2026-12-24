@@ -1,73 +1,32 @@
 // 저장한 에셋에서 읽는 grass 머티리얼과, 편집 World 서비스에 붙은 grass map 만들기의 시험이다
 // (Docs/Design/Terrain 6.8.7절 4 — 에디터 데이터 빌드): 저장하지 않은 편집, 함수를 고친 뒤의 해시,
-// 머티리얼이 아닌 에셋, 자동 저장과 레벨 저장, 다시 연 레벨.
+// 머티리얼이 아닌 에셋, 자동 저장과 레벨 저장, 다시 연 레벨, 머티리얼만 바뀐 레벨의 dirty, 콘솔
+// 명령, 열린 grass 종류, 배경 작업.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <AssetDatabase/EditorPackageSet.h>
-#include <EditorBackend/AssetEditing/AssetWriteScope.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/ScopeExit.h>
+#include <Progress/ProgressHub.h>
+#include <Progress/ProgressSnapshot.h>
+#include <Terrain/Grass/TerrainGrassType.generated.h>
+#include <Terrain/Grass/TerrainGrassType.h>
+#include <Terrain/Render/TerrainConsoleSettings.h>
 #include <TerrainEditor/Grass/TerrainEditorGrassMaterials.h>
-#include <TerrainMaterial/TerrainMaterialModule.h>
+#include <TerrainEditor/Grass/TerrainEditorGrassTypes.h>
 
-#include "../../../Developer/TerrainTools/Tests/TerrainGrassAssetsTestSupport.h"
-#include "TerrainEditorServiceTestSupport.h"
-#include "TerrainGrassBuildTestSupport.h"
+#include "../Private/Grass/TerrainGrassProgress.h"
+#include "TerrainGrassServiceTestSupport.h"
 
 namespace rocks::test::terrain_editor::grass_service_tests_file {
 
-using namespace service_support;
-using grass_build_support::CurrentKey;
-using grass_build_support::FakeGrassRenderer;
-using grass_build_support::ReadGrass;
-using terrain_grass_assets::GrassAssets;
-using terrain_grass_assets::GrassFunctionId;
-using terrain_grass_assets::GrassMaterialId;
-using terrain_grass_assets::GrassOutputName;
-using terrain_grass_assets::GrassTypeId;
+using namespace grass_service_support;
 
 namespace {
 
 constexpr uint64 GrassMissingId = 5601;
-
-bool RegisterGrassTypes(ModuleRegistration& modules) noexcept {
-    return ServiceRegisterTerrainTypes(modules) && RegisterTerrainMaterialTypes(modules).IsOk();
-}
-
-// 레벨과 grass를 내는 머티리얼을 가진 장면이다. 에셋을 고치도록 쓰기 구간을 쥐고 있다.
-struct GrassServiceScene {
-    explicit GrassServiceScene(AssetEnv& env) noexcept : setup(env) {
-        setup.level.extraTypes = &RegisterGrassTypes;
-        if (!setup.Start(env, false) || !setup.Register() || !setup.OpenLevel()) {
-            return;
-        }
-
-        auto begun = setup.level.base.session.BeginWrite();
-        if (!begun) {
-            return;
-        }
-
-        auto made = UniquePtr<editor::AssetWriteScope>::TryMake(allocator, Move(begun.Value()));
-        if (!made) {
-            return;
-        }
-
-        scope = Move(made.Value());
-        auto created = UniquePtr<GrassAssets>::TryMake(
-            allocator, env, setup.Packages(), scope->Lock(), setup.level.base.hooks, tokens);
-        if (created) {
-            assets = Move(created.Value());
-            ready = assets->ready;
-        }
-    }
-
-    SystemAllocator allocator;
-    ServiceTerrainScene setup;
-    Array<AssetTypeHookRegistration> tokens{allocator};
-    UniquePtr<editor::AssetWriteScope> scope;
-    UniquePtr<GrassAssets> assets;
-    bool ready = false;
-};
 
 } // namespace
 
@@ -161,6 +120,126 @@ TEST(TerrainEditor_GrassServiceBuildsAndSaves) {
     CHECK(ReadGrass(setup.GetWorld(), info->FindComponent(IntVec2{})).key == key);
     setup.service.SetGrassRenderer(nullptr);
     CHECK(setup.EditorErrors() == 0 && setup.EditorWarnings() == 0);
+}
+
+// 머티리얼만 바뀐 레벨은 dirty가 아니다. 새 map은 저장할 때까지 낡은 것과 함께 세고,
+// BuildGrassMaps가 레벨을 dirty로 만든다.
+TEST(TerrainEditor_GrassServiceMarksUnsavedMaps) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    FakeGrassRenderer renderer;
+    GrassServiceScene scene(env);
+    REQUIRE(scene.ready);
+    ServiceTerrainScene& setup = scene.setup;
+    REQUIRE(setup.SpawnTerrain(false));
+    REQUIRE(scene.assets->UseMaterial(setup.GetWorld(), setup.spawned.owner, GrassMaterialId));
+    setup.service.SetGrassRenderer(&renderer);
+    REQUIRE(setup.level.SaveSettled());
+    TerrainGrassBuilder* builder = setup.service.FindGrassBuilder(setup.GetWorld());
+    REQUIRE(builder != nullptr);
+    CHECK(builder->OutdatedCount() == 0 && !setup.LevelDirty());
+
+    REQUIRE(scene.assets->Touch<Material>(GrassMaterialId));
+    setup.services.Tick();
+    REQUIRE(renderer.waiting.Size() == 1);
+    CHECK(builder->OutdatedCount() == 1);
+    renderer.CompleteAll();
+    setup.services.Tick();
+    CHECK(builder->PendingCount() == 0 && builder->OutdatedCount() == 1);
+    CHECK(!setup.LevelDirty());
+    const usize undo = setup.History().UndoCount();
+    const TerrainGrassBuildSummary built = setup.service.BuildGrassMaps(setup.GetWorld());
+    CHECK(built.built == 0 && built.unsaved == 1 && built.IsComplete());
+    CHECK(setup.LevelDirty() && builder->OutdatedCount() == 0);
+    CHECK(setup.History().UndoCount() == undo);
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(builder->OutdatedCount() == 0 && !setup.LevelDirty());
+    CHECK(setup.service.BuildGrassMaps(setup.GetWorld()).unsaved == 0 && !setup.LevelDirty());
+
+    // 콘솔 명령은 낡지 않은 map도 다시 만든다.
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    REQUIRE(terrain::RegisterTerrainConsoleSettings(settings.Context()));
+    REQUIRE(settings.Context().Sync() && settings.Context().CompleteStartup());
+    const uint32 begins = renderer.begins;
+    REQUIRE(settings.Context().ExecuteConsoleLine("terrain.grass.map.rebuild", nullptr));
+    REQUIRE(settings.Context().Sync());
+    setup.services.Tick();
+    CHECK(renderer.begins == begins + 1);
+    setup.service.SetGrassRenderer(nullptr);
+    CHECK(setup.EditorErrors() == 0 && setup.EditorWarnings() == 0);
+}
+
+// 열린 grass 종류는 저장하지 않은 값을 준다. 열려 있지 않으면 저장된 에셋을 읽게 한다.
+TEST(TerrainEditor_GrassTypesReadOpenAssets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    GrassServiceScene scene(env);
+    REQUIRE(scene.ready);
+    EditorPackageSet& set = scene.setup.Packages();
+    TerrainEditorGrassTypes types(scene.setup.services);
+    constexpr float EditedCull = 1234.0f;
+    REQUIRE(asset_test::WithBorrow<TerrainGrassType>(
+        set.Registry(), editor_set_test::RepresentativeOf(set, GrassTypeId),
+        [](TerrainGrassType& type) noexcept {
+            type.varieties[0].endCullDistance.defaultValue = EditedCull;
+            return true;
+        }));
+    uint32 calls = 0;
+    float cull = 0.0f;
+    const auto visit =
+        TerrainGrassTypeSource::Visitor::CreateLambda([&](const TerrainGrassType& type) noexcept {
+            ++calls;
+            cull = type.varieties[0].endCullDistance.defaultValue;
+        });
+    auto open = types.Read(FixedId(GrassTypeId), visit);
+    REQUIRE(open);
+    CHECK(open.Value() && calls == 1 && cull == EditedCull);
+    auto missing = types.Read(FixedId(GrassMissingId), visit);
+    REQUIRE(missing);
+    CHECK(!missing.Value() && calls == 1);
+    CHECK(!types.Read(FixedId(GrassMaterialId), visit) && calls == 1);
+}
+
+// 배경 작업은 남은 것이 있는 동안 하나다. 도중에 일이 늘면 총수도 는다.
+TEST(TerrainEditor_GrassProgressFollowsRemaining) {
+    SystemAllocator allocator;
+    {
+        TerrainGrassProgress off;
+        off.Update(2);
+        off.Update(0);
+    }
+
+    REQUIRE(ProgressHub::Get().Initialize(allocator, {}));
+    ROCKS_ON_SCOPE_EXIT {
+        ProgressHub::Get().Shutdown();
+    };
+    TerrainGrassProgress progress;
+    struct Step {
+        usize remaining;
+        uint64 done;
+        uint64 total;
+    };
+
+    const Step steps[] = {{3, 0, 3}, {1, 2, 3}, {2, 2, 4}, {2, 2, 4}, {1, 3, 4}};
+    uint64 cursor = 0;
+    ProgressTaskId id = NoProgressTask;
+    for (const Step& step : steps) {
+        progress.Update(step.remaining);
+        ProgressSnapshot snapshot(allocator);
+        REQUIRE(ProgressHub::Get().Snapshot(snapshot, cursor));
+        REQUIRE(snapshot.tasks.Size() == 1);
+        const ProgressTaskView& task = snapshot.tasks[0];
+        CHECK(task.presentation == ProgressPresentation::Background && !task.cancellable);
+        CHECK(task.shape == ProgressShape::Count);
+        CHECK(task.done == step.done && task.total == step.total);
+        CHECK(id == NoProgressTask || id == task.id);
+        id = task.id;
+    }
+
+    progress.Update(0);
+    ProgressSnapshot ended(allocator);
+    REQUIRE(ProgressHub::Get().Snapshot(ended, cursor));
+    CHECK(ended.tasks.IsEmpty());
 }
 
 } // namespace rocks::test::terrain_editor::grass_service_tests_file

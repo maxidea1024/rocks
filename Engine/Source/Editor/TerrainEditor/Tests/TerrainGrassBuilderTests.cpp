@@ -8,6 +8,8 @@
 
 #include <Core/ScopeExit.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/World/TerrainComponentOps.h>
 
 #include "TerrainGrassBuildTestSupport.h"
 
@@ -116,12 +118,12 @@ TEST(TerrainEditor_GrassBuildFollowsEdits) {
     scene.builder.Tick();
     CHECK(scene.renderer.begins == begins && scene.builder.PendingCount() == 0);
 
-    // 병합할 것이 남은 지형은 기다린다.
+    // 병합할 것이 남은 지형은 기다린다. 화면이 가만히 있으면 프레임을 이어 가지 않는다.
     REQUIRE(scene.editor.scene.Subsystem().RequestFullMerge(OpsTerrainGuid(),
                                                             TerrainMergeKind::Heightmap));
     scene.table.SetHash(2);
     scene.builder.Tick();
-    CHECK(scene.renderer.begins == begins && scene.builder.PendingCount() == 2);
+    CHECK(scene.renderer.begins == begins && scene.builder.PendingCount() == 0);
     REQUIRE(DropRequests(scene.GetWorld()));
     REQUIRE(scene.BuildAll());
     CHECK(scene.renderer.begins == begins + 2);
@@ -357,8 +359,11 @@ TEST(TerrainEditor_GrassBuildFinishesBeforeSave) {
     scene.renderer.refused = ObjectHandle{};
     scene.renderer.waitError = ErrorCode::NotReady;
     scene.renderer.waitErrorsLeft = 0;
+    const uint32 waits = scene.renderer.waits;
     const TerrainGrassBuildSummary stuck = scene.builder.Finish();
     CHECK(stuck.built == 0 && stuck.outdated == 1 && stuck.failed == 0);
+    // 앞에서 숨겼던 것도 저장 직전에는 다시 그려 본다.
+    CHECK(scene.renderer.waits > waits + 1);
     scene.renderer.waitError = ErrorCode::None;
     CHECK(scene.builder.Finish().IsComplete());
 }
@@ -384,6 +389,87 @@ TEST(TerrainEditor_GrassBuildCancelsBeforeSave) {
     scene.builder.ProcessBeforeSave();
     CHECK(scene.Read(scene.Owner()).map && scene.Read(scene.Region()).map);
     CHECK(scene.editor.EditorWarnings() == 1 && scene.editor.EditorErrors() == 0);
+}
+
+// 그리는 사이에 region이 내려가면 그 요청만 버리고, 남은 낡은 것으로 세지 않는다.
+TEST(TerrainEditor_GrassBuildDropsRemovedRegions) {
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    scene.builder.Tick();
+    REQUIRE(scene.renderer.waiting.Size() == 2);
+    scene.renderer.CompleteAll();
+    {
+        auto unrecorded = scene.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(scene.GetWorld().DestroyActor(scene.editor.scene.region));
+        REQUIRE(scene.GetWorld().Settle());
+    }
+
+    REQUIRE(DropRequests(scene.GetWorld()));
+    scene.builder.Tick();
+    CHECK(scene.renderer.cancels == 1 && scene.renderer.begins == 2);
+    CHECK(scene.Read(scene.Owner()).map && scene.builder.PendingCount() == 0);
+    scene.builder.ProcessBeforeSave();
+    CHECK(scene.renderer.waits == 0 && scene.builder.OutdatedCount() == 0);
+    CHECK(scene.editor.EditorErrors() == 0 && scene.editor.EditorWarnings() == 0);
+}
+
+// 숨긴 지형은 Tick마다 Actor 하나에 한 번만 다시 묻는다. 하나가 그려지면 나머지도 곧 요청한다.
+TEST(TerrainEditor_GrassBuildAsksHiddenActorsOnce) {
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    {
+        auto unrecorded = scene.editor.History().BeginUnrecorded();
+        TerrainDiscardChangeSink sink;
+        Array<ObjectHandle> added(scene.editor.allocator);
+        const IntVec2 keys[] = {IntVec2(0, 1), IntVec2(1, 1)};
+        REQUIRE(unrecorded);
+        REQUIRE(AddTerrainComponents(scene.GetWorld(), OpsTerrainGuid(), keys, sink, added));
+    }
+
+    constexpr usize Components = 4;
+    REQUIRE(DropRequests(scene.GetWorld()));
+    scene.renderer.isRefusingAll = true;
+    scene.builder.Tick();
+    CHECK(scene.renderer.begins == Components && scene.builder.PendingCount() == 0);
+    CHECK(scene.builder.OutdatedCount() == Components);
+    scene.builder.Tick();
+    CHECK(scene.renderer.begins == Components + 2);
+    Array<TerrainGrassOutdated> outdated(scene.editor.allocator);
+    REQUIRE(scene.builder.CollectOutdated(outdated));
+    REQUIRE(outdated.Size() == Components);
+    CHECK(outdated[0].terrain == OpsTerrainGuid());
+    CHECK(outdated[0].reason == TerrainGrassOutdated::Reason::Hidden);
+
+    scene.renderer.isRefusingAll = false;
+    scene.builder.SetMaxRendering(1);
+    scene.builder.Tick();
+    CHECK(scene.renderer.waiting.Size() == 1 && scene.builder.PendingCount() >= 1);
+    for (usize step = 0; step < Components * 2; ++step) {
+        scene.renderer.CompleteAll();
+        scene.builder.Tick();
+    }
+
+    CHECK(scene.builder.PendingCount() == 0 && scene.builder.OutdatedCount() == 0);
+    REQUIRE(scene.builder.CollectOutdated(outdated));
+    CHECK(outdated.IsEmpty());
+    CHECK(scene.editor.EditorErrors() == 0 && scene.editor.EditorWarnings() == 0);
+}
+
+// 저장하지 않은 머티리얼을 기다리는 component는 저장 경고에 넣지 않지만, 다 만든 것은 아니다.
+TEST(TerrainEditor_GrassBuildReportsWaitingMaterials) {
+    GrassScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.SetMaterial(GrassUnsaved));
+    const TerrainGrassBuildSummary waiting = scene.builder.Finish();
+    CHECK(waiting.waiting == 2 && waiting.outdated == 0 && !waiting.IsComplete());
+    CHECK(scene.builder.OutdatedCount() == 0);
+    scene.builder.ProcessBeforeSave();
+    CHECK(scene.editor.EditorWarnings() == 0);
+    Array<TerrainGrassOutdated> outdated(scene.editor.allocator);
+    REQUIRE(scene.builder.CollectOutdated(outdated));
+    REQUIRE(outdated.Size() == 2);
+    CHECK(outdated[0].reason == TerrainGrassOutdated::Reason::Material);
 }
 
 } // namespace rocks::test::terrain_editor::grass_builder_tests_file

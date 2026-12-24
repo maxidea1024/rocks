@@ -71,28 +71,30 @@ bool HasStoredGrass(const TerrainComponent& component) noexcept {
 
 } // namespace
 
-void TerrainGrassBuilder::ScanIfChanged() noexcept {
+bool TerrainGrassBuilder::ScanIfChanged() noexcept {
     auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
     if (subsystem == nullptr) {
-        return;
+        return true;
     }
 
     const uint64 materials = materials_.Refresh();
     const uint64 inputs = subsystem->GrassInputSerial();
     if (isScanned_ && inputs == scannedInputs_ && materials == scannedMaterials_) {
-        return;
+        return true;
     }
 
     if (auto scanned = Scan(*subsystem); !scanned) {
         Log::Error(LogTerrainEditor, "Terrain grass maps could not be checked: {Error}",
                    ErrorCodeName(scanned.Error()));
-        return;
+        isScanned_ = false;
+        return false;
     }
 
     // 머티리얼을 처음 여는 동안 번호가 더 커졌으면 다음에 다시 훑는다.
     scannedInputs_ = inputs;
     scannedMaterials_ = materials;
     isScanned_ = true;
+    return true;
 }
 
 Result<void> TerrainGrassBuilder::Scan(TerrainWorldSubsystem& subsystem) noexcept {
@@ -181,6 +183,7 @@ Result<void> TerrainGrassBuilder::ScanTerrain(const TerrainInfo& info, usize fir
         const Optional<IntVec2> cell = info.ComponentKey(entry.component);
         const ObjectHandle proxy = cell.HasValue() ? info.ComponentProxy(*cell) : ObjectHandle{};
         entry.cell = cell.HasValue() ? *cell : IntVec2{};
+        entry.proxy = proxy;
         if (proxy != rootProxy || !hasRoot) {
             auto read = ReadGrassRoot(world_, proxy, root.toWorld, root.toLevel);
             if (!read && !IsGone(read.Error())) {
@@ -271,15 +274,18 @@ bool TerrainGrassBuilder::ApplyMaterial(Entry& entry) noexcept {
 
     if (grass.Value() == nullptr || grass.Value()->outputs.IsEmpty()) {
         SetNothingToBuild(entry);
+        bool hadGrass = false;
         auto cleared = world_.With<TerrainComponent>(
-            entry.component, [](TerrainComponent& value) noexcept -> Result<void> {
-                return HasStoredGrass(value)
-                           ? value.StoreGrassMap({},
-                                                 Array<TerrainNamedGrassType>(TerrainAllocator()))
-                           : Result<void>::Success();
+            entry.component, [&](TerrainComponent& value) noexcept -> Result<void> {
+                hadGrass = HasStoredGrass(value);
+                return hadGrass ? value.StoreGrassMap(
+                                      {}, Array<TerrainNamedGrassType>(TerrainAllocator()))
+                                : Result<void>::Success();
             });
         if (!cleared) {
             Fail(entry, cleared.Error());
+        } else if (hadGrass) {
+            NoteMapChanged(entry);
         }
 
         return false;
@@ -401,9 +407,8 @@ void TerrainGrassBuilder::RefreshBusy() noexcept {
     }
 
     for (TerrainState& terrain : terrains_) {
-        terrain.isBusy = subsystem->HasMergeRequests(terrain.guid) ||
-                         subsystem->HasRenderRequests(terrain.guid) ||
-                         subsystem->SplineRequest(terrain.guid) != 0;
+        terrain.isBusy =
+            subsystem->HasMergeRequests(terrain.guid) || subsystem->HasRenderRequests(terrain.guid);
     }
 }
 

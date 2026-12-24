@@ -259,7 +259,7 @@ TEST(Terrain_GrassVarietiesDoNotShareTheirPlaces) {
     REQUIRE(grass.Start(OneBase));
     REQUIRE(grass.SetType(MeadowId, GrassDensity, GrassCull, false));
     REQUIRE(grass.AddVariety(GrassDensity, GrassCull, false));
-    REQUIRE(grass.Grass().UpdateType(MeadowId, *grass.type));
+    grass.Grass().TypesChanged(Span<const AssetId>(&MeadowId, 1));
     REQUIRE(grass.LookFrom(NearView));
     REQUIRE(grass.Tick(4));
     const Array<GrassShown> shown = grass.Shown();
@@ -366,6 +366,25 @@ TEST(Terrain_GrassWaitsForTheTypeAsset) {
     }
 
     manager.io.hold = false;
+    REQUIRE(manager.Settle());
+    REQUIRE(grass.Tick(4));
+    CHECK(grass.VisibleInstances() == GrassInstances / 4);
+    CHECK(grass.rig.logs.Warnings() == 0);
+
+    // 에디터에서 연 종류는 저장하지 않은 값을 쓰고, 지운 뒤 다시 놓을 때도 그렇다.
+    const AssetId storedId = asset_test::FixedId(StoredType);
+    REQUIRE(grass.SetType(storedId, GrassDensity, GrassCull));
+    REQUIRE(grass.Tick(4));
+    CHECK(grass.VisibleInstances() == GrassInstances);
+    grass.Grass().Flush();
+    REQUIRE(grass.Tick(4));
+    CHECK(grass.VisibleInstances() == GrassInstances);
+
+    // 저장하지 않고 닫으면 저장된 값으로 돌아간다. 읽는 동안에는 앞의 grass를 둔다.
+    grass.types.Close(storedId);
+    grass.Grass().TypesChanged(Span<const AssetId>(&storedId, 1));
+    REQUIRE(grass.Tick());
+    CHECK(grass.VisibleInstances() == GrassInstances);
     REQUIRE(manager.Settle());
     REQUIRE(grass.Tick(4));
     CHECK(grass.VisibleInstances() == GrassInstances / 4);

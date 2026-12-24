@@ -54,21 +54,22 @@
 
 **byte 형식**(`TerrainGrassMapFormat`, 판 1). 같은 map은 늘 같은 byte다: 평면은 이름 순서이고, 0 평면이나 순서가 다른 byte는 `CorruptData`다. 이름은 문자열로 저장한다(이름 풀의 번호는 실행마다 다르다). 편집 데이터에는 생성 키, 자리의 해시와 함께 붙는다(2.3절 byte 형식 판 4).
 
-**에디터에서 만들기**(`TerrainEditor`의 `TerrainGrassBuilder`). 병합이 끝난 component의 키를 견주고, 다르면 요청 목록에 넣는다. 그리기는 `TerrainGrassMapRenderer`, 머티리얼 읽기는 `TerrainGrassMaterialSource` 뒤에 둔다. 앞의 것은 TN11d2가 TNR10으로 구현한다. 그리는 쪽이 없으면(명령줄, TN11d2 앞) 낡은 map을 그대로 두고, grass 출력이 없는 머티리얼의 map만 지운다.
+**에디터에서 만들기**(`TerrainEditor`의 `TerrainGrassBuilder`). 병합이 끝난 component의 키를 견주고, 다르면 요청 목록에 넣는다. 그리기는 `TerrainGrassMapRenderer`, 머티리얼 읽기는 `TerrainGrassMaterialSource` 뒤에 둔다. 앞의 것은 TN11d2가 TNR10으로 구현한다. 그리는 쪽이 없으면(TN11d2 앞) 낡은 map을 그대로 두고, grass 출력이 없는 머티리얼의 map만 지운다.
 
 - **언제 견주나.** `TerrainWorldSubsystem::GrassInputSerial`이 바뀌었거나 머티리얼이 바뀐 Tick에만 component 목록을 훑는다. 이 번호는 component가 들고 날 때, 병합 결과나 편집 소스가 바뀔 때, component의 렌더 값(머티리얼, 자리)을 다시 보낼 때 커진다. 높이와 weight의 해시는 `TerrainInfo::MergedRevision`이나 머티리얼 해시가 달라진 component만 다시 계산하고, 한 Tick에 32개까지다(레벨을 연 직후의 멈춤을 막는다).
 - **저장하지 않은 머티리얼(TND32).** 머티리얼이나 그것이 쓰는 함수에 저장하지 않은 편집이 있으면 그 머티리얼의 component는 견주지 않고 앞의 map을 둔다. 화면과 쿠킹은 저장한 내용을 쓰므로, 편집 중인 그래프의 해시로 저장하면 옛 머티리얼로 그린 값이 새 키를 갖는다. 저장하면 다음 Tick에 견준다.
 
 - 카메라에 가까운 것부터, 한 번에 `terrain.grass.map.max_rendering`(3)개다.
-- 도구가 stroke를 하는 동안과 병합이 남아 있는 동안은 새로 시작하지 않는다. 앞의 grass는 그대로 보인다.
+- 도구가 stroke를 하는 동안과 병합이 남아 있는 동안은 새로 시작하지 않는다. 앞의 grass는 그대로 보인다. 병합을 기다리는 지형의 component는 남은 일로 세지 않는다(병합이 끝나면 `GrassInputSerial`이 바뀌어 다시 센다). spline 갱신의 예약은 기다리지 않는다: 갱신이 실패하면 예약이 남아 grass도 영영 멈춘다. 갱신이 weight를 바꾸면 키가 달라져 다시 만든다.
+- Tick의 순서는 훑기, 끝난 결과 넣기, 견주기, 새 요청이다. 훑기를 먼저 해야 내려간 region이나 바뀐 머티리얼의 결과를 넣지 않는다. 훑기가 실패하면(할당 실패) 그 Tick에는 아무것도 하지 않는다. 저장 직전이면 "확인하지 못함"으로 끝난다.
 - 요청은 병합과 렌더 자료의 예약이 모두 처리된 Tick에만 보낸다. 받는 쪽은 그때의 지형 데이터와 머티리얼의 revision을 적어 두고, 렌더러가 다른 revision을 적용한 상태면 `NotReady`를 준다(렌더러 55.7절). 그래서 결과는 늘 요청한 때의 키에 맞는 값이다. 키, 자리, 구멍, 이름은 요청할 때의 것을 결과와 함께 저장한다. 그 사이에 키가 또 달라졌으면 저장한 뒤 다시 요청한다.
 - 결과를 넣는 것도 편집이 닫힌 Tick에만 한다. 끄는 동안 온 결과는 닫힐 때까지 기다린다.
-- `NotReady`(셰이더나 텍스처 준비 중, 옛 revision)는 다음 Tick에 다시 보낸다. 요청이 있는 동안 렌더러가 필요한 텍스처의 전체 mip을 요구하므로 화면 밖의 component도 끝난다. 다른 오류는 Error 한 번이고, 키가 바뀔 때까지 다시 시도하지 않는다.
-- 기다리는 component가 나머지를 막지 않게, 아직 시도하지 않은 것, 오래전에 시도한 것 순으로 고르고 같은 순위에서 가까운 것을 고른다. 숨긴 지형의 component(`Begin`이 `NotFound`)는 맨 뒤에서 이따금 다시 묻고, 남은 일로 세지 않는다: 화면이 가만히 있으면 프레임을 이어 가지 않는다.
+- `NotReady`(셰이더나 텍스처 준비 중, 옛 revision)는 결과로만 온다. 다음 Tick에 다시 보낸다. 요청이 있는 동안 렌더러가 필요한 텍스처의 전체 mip을 요구하므로 화면 밖의 component도 끝난다. 다른 오류는 Error 한 번이고, 키가 바뀔 때까지 다시 시도하지 않는다.
+- 기다리는 component가 나머지를 막지 않게, 아직 시도하지 않은 것, 오래전에 시도한 것 순으로 고르고 같은 순위에서 가까운 것을 고른다. 숨긴 지형의 component(`Begin`이 `NotFound`)는 맨 뒤에서 이따금 다시 묻고, 남은 일로 세지 않는다: 화면이 가만히 있으면 프레임을 이어 가지 않는다. 다시 묻는 것은 한 Tick에 지형 Actor마다 하나, 모두 16개까지다. 하나라도 그려지면 그 Actor의 나머지도 곧바로 요청한다. 저장 직전에는 숨긴 것도 한 번씩 다시 묻는다.
 - 머티리얼에 없는 이름의 `grassTypeOverrides`는 이름마다 Warning 한 번이다. 지형의 머티리얼을 모두 읽었을 때만 판단한다.
 - grass 출력이 없는 머티리얼은 GPU를 거치지 않는다. 있던 map과 종류 테이블을 지운다.
 
-**저장(TND26).** grass map은 편집 데이터와 같은 bulk에 생성 키와 함께 저장한다(UE와 같다). 에디터는 레벨을 저장하기 전에 남은 map을 끝까지 만든다. 진행 작업(`ProgressPresentation::Blocking`)이라 진행 창에서 취소할 수 있다. 취소하거나 오류가 난 component는 키가 낡은 채 저장되고, 그 수와 처음 몇 개의 자리를 담은 Warning 하나가 나온다. 여러 레벨을 한꺼번에 저장할 때는 첫 저장이 모든 component를 만들고, 취소했으면 다음 프레임까지 다시 묻지 않는다. 한 component의 `NotReady`는 256번까지만 다시 시도하고, 숨긴 component는 기다리지 않는다. 둘 다 낡은 것으로 남아 Warning에 든다. 자동 저장은 map을 만들지 않고 있는 대로 저장한다. 레벨을 다시 열었을 때 키가 같으면 GPU를 거치지 않는다.
+**저장(TND26).** grass map은 편집 데이터와 같은 bulk에 생성 키와 함께 저장한다(UE와 같다). 에디터는 레벨을 저장하기 전에 남은 map을 끝까지 만든다. 진행 작업(`ProgressPresentation::Blocking`)이라 진행 창에서 취소할 수 있다. 취소하거나 오류가 난 component는 키가 낡은 채 저장되고, 그 수와 처음 몇 개의 자리를 담은 Warning 하나가 나온다. 저장하지 않은 머티리얼을 기다리는 component는 이 수에 넣지 않는다. 여러 레벨을 한꺼번에 저장할 때는 첫 저장이 모든 component를 만들고, 취소했으면 다음 프레임까지 다시 묻지 않는다. 한 component의 `NotReady`는 256번까지만 다시 시도하고, 숨긴 component는 기다리지 않는다. 둘 다 낡은 것으로 남아 Warning에 든다. 자동 저장은 map을 만들지 않고 있는 대로 저장한다. 레벨을 다시 열었을 때 키가 같으면 GPU를 거치지 않는다.
 
 **쿠킹(TN11e1).** `TerrainComponentDataCooker`가 그래픽 backend가 있는 profile에서만 한다. GPU가 필요 없다.
 
@@ -80,10 +81,14 @@
 
 **메시까지 쿠킹하기.** `TerrainGrassType`의 메시와 머티리얼은 Soft 참조라 기본 설정에서는 쿠킹 대상이 아니다. 그대로 두면 쿠킹한 게임에 풀이 나오지 않는다. `TerrainGrassTypeCookProcessor`(`TerrainTools/Cook`)가 그래픽 backend가 있는 profile에서 그 간선을 따라간다(`CookDependencyRule::Follow`). 서버 profile은 따라가지 않는다.
 
-명령 `terrain-grass`(TN11e2)는 레벨을 열어 모든 region을 올리고 map을 만들어 저장한다. 공유 머티리얼을 고치면 닫혀 있던 region까지 모두 낡는다. 명령은 낡은 것만 만들고 바뀐 패키지만 저장한다. 품은 레벨의 지형은 그 레벨을 열어 만든다. 하나라도 만들지 못하면 그 목록을 Error로 내고 코드 1로 끝난다. GPU 장치가 있는 프로세스에서만 돈다.
+**명령 `terrain-grass`(TN11e2).** `RocksStrata <프로젝트> --run=terrain-grass --level=</Game/...> [--rebuild]`. 레벨 하나를 열어 낡은 map을 만들고, 새로 만든 map이 있을 때만 저장한다. 공유 머티리얼을 고치면 열지 않은 레벨까지 모두 낡으므로 쿠킹 앞에 돌린다. `--rebuild`는 낡지 않은 map도 다시 만든다. 품은 레벨의 지형은 그 레벨의 이름으로 부른다.
 
+- 종료 코드는 0 성공(할 일이 없던 것 포함), 1 실패, 2 사용법 오류다.
+- 하나라도 만들지 못하면 만든 것은 저장하고, 못 만든 component를 표준 오류에 16줄까지 까닭과 함께 쓰고 1로 끝난다. 까닭은 숨김, 머티리얼을 읽을 수 없거나 저장하지 않음, 그리기 실패(로그), 아직 그리지 못함이다.
+- 읽기 전용 레벨은 열기만 하고 1로 끝난다.
+- 그릴 수 없는 프로세스에서 낡은 map이 있으면 그 수를 말하고 1로 끝난다. 명령줄 프로세스에 그리는 쪽을 다는 것은 TN11d2다.
 
-- **dirty와 undo.** map은 다른 데이터에서 계산한 값이라 undo 기록에 들지 않는다. undo가 높이나 weight를 되돌리면 키가 달라져 다시 만든다. map이 새로 생겨도 레벨을 dirty로 만들지 않는다(높이나 weight를 고친 편집이 이미 dirty로 만들었다). 머티리얼만 바뀐 레벨은 dirty가 아니므로 "Build Grass Maps"가 그 레벨을 dirty로 만든다.
+- **dirty와 undo.** map은 다른 데이터에서 계산한 값이라 undo 기록에 들지 않는다. undo가 높이나 weight를 되돌리면 키가 달라져 다시 만든다. map이 새로 생겨도 레벨을 dirty로 만들지 않는다(높이나 weight를 고친 편집이 이미 dirty로 만들었다). 머티리얼만 바뀐 레벨은 dirty가 아니므로 새 map이 저장되지 않은 채 남는다. `TerrainGrassBuilder`는 map을 넣거나 지운 때의 패키지 저장 수(`TransactionHistory::FindPackageState`)를 적어 두고, 그 뒤 저장하지 않은 map을 낡은 것과 함께 센다(TND34). "Build Grass Maps"와 `terrain-grass`가 그 레벨을 dirty로 만든다.
 - **빼는 속성을 두지 않는다**(TND31). UE의 `bStripGrassWhenCookedServer`, `bStripGrassWhenCookedClient`에 대응하는 필드가 없다. 그래픽 backend가 없는 서버는 grass를 읽는 곳이 없어 늘 빼고, 화면이 있는 대상에서 빼는 것은 grass를 없애는 것과 같아 `SetGrassEnabled`나 머티리얼이 할 일이다.
 - 런타임 생성(UE `UseRuntimeGeneration`)은 두지 않는다(TND27). 쿠킹한 게임에서 높이가 바뀌는 기능이 없다. 게임이 지형을 고치는 기능이 생기면 그 단계가 더한다.
 
@@ -135,16 +140,18 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 
 **끄기.** `Terrain::SetGrassEnabled(false)`와 `terrain.grass.enable 0`은 있는 것을 모두 지우고 돌고 있는 작업의 결과를 버린다.
 
-**편집 중인 종류.** `TerrainGrassSystem::UpdateType(id, type)`이 저장하지 않은 값을 바로 보인다. 에셋이 고쳐졌다는 통지가 AssetRuntime에 없으므로 에셋 창이 부른다(TN11e2).
+**편집 중인 종류(TND33).** 저장하지 않은 값이 바로 보인다. World가 종류를 읽을 때 `TerrainGrassTypeSource`에 먼저 묻고, 열려 있지 않으면 저장된 에셋을 싣는다. 에디터는 `TerrainEditorGrassTypes`(열린 패키지의 대표 에셋을 답한다)를 `TerrainGrassSystem::SetTypeSource`로 단다. 편집 World 서비스가 패키지 바뀜 통지마다 `TypesChanged(ids)`를 부르고(빈 목록은 "모름"이라 모두), 시스템은 다음 Tick에 그 종류만 다시 읽는다. 저장하지 않고 닫으면 저장된 에셋을 다시 싣고, 다 읽을 때까지 앞의 값을 둔다. `terrain.grass.flush` 뒤에도 열린 값이 남는다.
 
-**CVar.** 6.6절 목록에 `terrain.grass.map.max_rendering`(3 — TN11d1)을 더한다. 명령 `terrain.grass.flush`는 모든 World의 grass를 지우고 다시 만든다.
+**CVar.** 6.6절 목록에 `terrain.grass.map.max_rendering`(3 — TN11d1)을 더한다. 명령 `terrain.grass.flush`는 모든 World의 grass를 지우고 다시 만든다. 명령 `terrain.grass.map.rebuild`(TN11e2, 에디터 데이터 빌드)는 열린 레벨의 grass map을 낡지 않은 것까지 모두 다시 만든다: 텍스처처럼 생성 키가 따르지 않는 것을 고쳤을 때 쓴다. 실패한 component도 다시 한다.
 
 #### 6.8.5 에디터
 
 - Content Browser의 Terrain 묶음에 "Terrain Grass Type". 편집은 공용 에셋 상세 창이다.
 - 지형 Inspector의 Grass 묶음: Grass Type Overrides.
-- Build 메뉴의 "Build Grass Maps"(UE와 같은 자리). 낡은 map의 수를 보이고 만든다.
-- 상태는 지형 패널이 아니라 진행 표시로만 보인다: `Building grass maps ({Remaining} left)`.
+- Build 메뉴의 "Terrain" 묶음에 "Build Grass Maps"(UE `LevelEditorToolBar.cpp:785`의 "Landscape" 묶음과 "Build Landscape"의 자리). 남은 병합을 끝내고, 낡은 map을 진행 창과 함께 끝까지 만들고, 저장하지 않은 새 map이 있으면 레벨을 dirty로 만든다. 툴팁이 낡은 map의 수를 보인다.
+  - 끄는 경우와 툴팁: 열린 레벨 없음, Tryout 중, 읽기 전용 레벨, 그릴 수 없음(레벨을 viewport에 보여야 한다), 낡은 map 없음.
+  - 끝까지 만들지 못했고 취소한 것도 아니면, component마다 까닭을 로그에 Warning으로 남기고(16개까지) "Show Log" 링크가 있는 알림을 띄운다.
+- 상태는 지형 패널이 아니라 진행 표시로만 보인다: `Building grass maps ({Remaining} left)`. 상태 표시줄의 배경 작업이고 취소할 수 없다. 짧은 일은 상태 표시줄의 지연(3초) 때문에 보이지 않는다.
 
 #### 6.8.6 나눔
 
@@ -155,7 +162,7 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 | TN11c | 수명, 컴포넌트, 제외 상자, CVar, `World::ViewLocations`(2026-12-25 구현, 미빌드). c1은 World 기반(편집 World의 Tick, 임시 Actor, `ViewLocations`), c2–c4는 종류 읽기, 배치와 교체, 시험이다. 장치 상한은 CM6a4b, 우선 모드 연결은 TN11d2다 | TN11b |
 | TN11e1 | 머티리얼 해시와 이름 읽기, 종류 테이블 저장, 쿠킹, `TerrainGrassTypeCookProcessor` | TN11c, TN12a2 |
 | TN11d1 | `TerrainGrassBuilder`(그리기 요청은 interface 뒤에 둔다): 견주기, 가까운 순서, 멈춤, 다시 시도, 저장 전 완성 | TN11e1 |
-| TN11e2 | `terrain-grass` 명령, 에디터 화면(6.8.5절) | TN11d1 |
+| TN11e2 | `terrain-grass` 명령, 에디터 화면(6.8.5절)(2026-12-25 구현, 미빌드) | TN11d1 |
 | TN11d2 | TNR10 연결, 우선 모드 연결, "nothing reads" Warning 지우기 | TN11d1, TNR10, `render-fu13` |
 
 TN11f는 `ULandscapeGrassType` 교환이다(2026-12-25 구현, 미빌드): UE 추출과 Rocks 임포터이고 선행은 TN11a다. 설계는 [UnrealExchange 23장](../UnrealExchange/23-GrassType.ko.md)이다.
@@ -166,7 +173,7 @@ TN11d2 앞의 단계는 렌더러를 기다리지 않는다. 시험은 손으로
 
 1. 배치: UE 식의 참조 계산과 개수·위치 규칙 대조(격자, Halton, 하위 구역 나눔), 같은 입력 두 번과 여러 스레드에서 돌린 결과의 일치, 칠한 뒤 남은 풀이 그대로임, 이웃 구역 사이 겹침과 틈 없음, 기울어진 면에서 높이와 법선, 구멍 칸과 제외 상자(회전한 지형 포함) 안 0개, 구멍 이웃 칸의 수가 구멍이 없을 때와 같음, weight 범위 경계, 끝 거리 0인 variety 0개, Halton 결과가 만든 순서와 카메라 길에 무관함, 연속 64개의 상자가 구역의 1/8보다 작음(4096개 이상).
 2. map: 형식 왕복, 잘린 byte 거부, 0 평면 제거, 세 상태 구별. 키가 높이, 법선, weight, 머티리얼 해시마다 바뀌고 모두 0인 layer에는 바뀌지 않음. 자리는 키가 아니라 자리의 해시만 바꿈. 머티리얼 해시가 파라미터 값, 부모, 루트 속성, 함수 그래프, 덮은 layer마다 바뀌고 노드 배치에는 바뀌지 않음.
-3. 수명: 다가가면 생기고 멀어져도 시간과 프레임이 지날 때까지 남음, 프레임당 상한, 늦게 온 결과 버리기, S가 바뀔 때 겹침과 빈틈이 없는 교체, 거리 배율만 바뀌면 배치 작업 0개, region 내림, 끄기, 다시 만드는 동안 앞 것이 남음, view가 없으면 그대로. 시간은 시험이 준다.
-4. 에디터: 편집 → 새 map → 인스턴스, stroke 중 멈춤, 저장 전 완성과 취소, 다시 열면 GPU 요청 0개, undo, 요청과 그리기 사이의 편집(옛 값이 새 키로 저장되지 않음), 자동 저장.
+3. 수명: 다가가면 생기고 멀어져도 시간과 프레임이 지날 때까지 남음, 프레임당 상한, 늦게 온 결과 버리기, S가 바뀔 때 겹침과 빈틈이 없는 교체, 거리 배율만 바뀌면 배치 작업 0개, region 내림, 끄기, 다시 만드는 동안 앞 것이 남음, view가 없으면 그대로. 시간은 시험이 준다. 연 종류의 저장하지 않은 값이 보이고, 닫으면 저장된 값으로 돌아감.
+4. 에디터: 편집 → 새 map → 인스턴스, stroke 중 멈춤, 저장 전 완성과 취소, 다시 열면 GPU 요청 0개, undo, 요청과 그리기 사이의 편집(옛 값이 새 키로 저장되지 않음), 자동 저장, 그리는 사이에 내려간 region, 숨긴 Actor마다 한 번 묻기, 병합이 남은 지형은 남은 일이 아님, 머티리얼만 바뀐 레벨의 dirty, 메뉴의 켜짐과 툴팁, 배경 작업의 시작과 끝, 명령의 인자·저장·할 일 없음·실패 목록·읽기 전용.
 5. 쿠킹: 낡은 키와 없는 map의 Error, grass 출력이 없는 머티리얼, 서버 profile, 누른 map의 왕복과 손상된 byte, 증분 재쿠킹(함수 하나만 고친 때 포함), 쿠킹한 게임의 map이 에디터와 같음, 품은 레벨의 옮긴 지형, 종류 에셋과 메시가 대상에 듦(서버는 메시가 빠짐).
 6. 화면: 산맥 장면의 풀 layer에 풀을 놓은 그림. 거리 fade, 그림자, 구멍 둘레를 직접 본다.

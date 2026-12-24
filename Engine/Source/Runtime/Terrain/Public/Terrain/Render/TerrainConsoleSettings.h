@@ -63,6 +63,10 @@ ROCKS_TERRAIN_API bool ConsoleSplineFalloffModulation() noexcept;
 // MaxComponentsRendering). 에디터가 한 번에 그리는 grass map의 수다. 등록하지 않았으면
 // 기본값(3)이다.
 ROCKS_TERRAIN_API int32 ConsoleGrassMapMaxRendering() noexcept;
+
+// 콘솔 명령 terrain.grass.map.rebuild를 부른 횟수다. 마지막으로 본 값과 다르면 모든 grass map을
+// 다시 만든다. 게임 스레드에서 읽는다.
+ROCKS_TERRAIN_API uint32 ConsoleGrassMapRebuildSerial() noexcept;
 #endif
 
 } // namespace rocks::terrain

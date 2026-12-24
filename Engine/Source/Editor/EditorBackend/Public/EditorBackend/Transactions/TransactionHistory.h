@@ -542,6 +542,16 @@ public:
         return tracker_ != nullptr;
     }
 
+    // object가 속한 패키지의 dirty 상태를 state에 두고 참이다. 추적기가 없거나 추적하지 않는
+    // 객체면 거짓이다. 기록하지 않는 변경을 한 쪽이 그 뒤 저장했는지를 저장 수로 안다.
+    //
+    // 사용 예:
+    //   PackageDirtyState state;
+    //   if (history.FindPackageState(component, state) && state.saves == savesAtChange) {
+    //       // 바꾼 뒤 아직 저장하지 않았다.
+    //   }
+    bool FindPackageState(ObjectHandle object, PackageDirtyState& state) noexcept;
+
     // 기록 없는 편집 구간을 연다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.17절 2 —
     // UnrecordedEditScope). 열린 동안 Transaction 밖 편집은 Warning 없이 패키지만 dirty로 두고,
     // NoteUnrecorded는 닫을 때 한 번으로 모은다. 통지 구독자(UndoApplied·RedoApplied·Canceled·

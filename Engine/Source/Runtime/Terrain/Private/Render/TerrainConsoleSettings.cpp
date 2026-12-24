@@ -104,6 +104,19 @@ constinit cvar::CVar<int32> GrassMapMaxRenderingVar =
     cvar::Var("terrain.grass.map.max_rendering", 3)
         .Help("Terrain components whose grass maps the editor may render at the same time.")
         .Range(1, GrassMaxJobs);
+
+// terrain.grass.map.rebuild를 부른 횟수다. 규칙은 아래 GrassFlushSerial과 같다.
+constinit uint32 GrassMapRebuildSerial = 0;
+
+Result<void> RebuildGrassMaps(cvar::CommandContext&) noexcept {
+    ++GrassMapRebuildSerial;
+    return Result<void>::Success();
+}
+
+constinit cvar::ConsoleCommand GrassMapRebuildCommand =
+    cvar::Command<&RebuildGrassMaps>("terrain.grass.map.rebuild")
+        .Help("Builds the grass map of every terrain component of the open level again, also those "
+              "that are up to date. Use it after changing a texture that a terrain material reads");
 #endif
 
 constinit cvar::CVar<bool> GrassEnableVar =
@@ -199,8 +212,8 @@ Result<void> RegisterTerrainConsoleSettings(config::ConfigContext& context) noex
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    if (auto registered =
-            context.Register(DebugViewModeVar, SplineFalloffModulationVar, GrassMapMaxRenderingVar);
+    if (auto registered = context.Register(DebugViewModeVar, SplineFalloffModulationVar,
+                                           GrassMapMaxRenderingVar, GrassMapRebuildCommand);
         !registered) {
         return registered;
     }
@@ -241,6 +254,10 @@ bool ConsoleSplineFalloffModulation() noexcept {
 
 int32 ConsoleGrassMapMaxRendering() noexcept {
     return terrain_console_detail::GrassMapMaxRenderingVar.GetOrDefault();
+}
+
+uint32 ConsoleGrassMapRebuildSerial() noexcept {
+    return terrain_console_detail::GrassMapRebuildSerial;
 }
 #endif
 

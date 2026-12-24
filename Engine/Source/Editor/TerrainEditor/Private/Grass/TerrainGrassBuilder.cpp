@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"
+#include "TerrainGrassText.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -11,8 +12,9 @@
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorBackend/Documents/PackageDirtyTracker.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
-#include <Localization/Loc.h>
+#include <Localization/Text.h>
 #include <Object/ObjectRegistry.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressHub.h>
@@ -44,12 +46,12 @@ constexpr usize GrassKeysPerTick = 32;
 // 진행하므로 보통은 몇 번이면 된다. 넘으면 낡은 것으로 남기고 다음 Tick이 이어 간다.
 constexpr uint32 MaxGrassFinishRetries = 256;
 
+// Tick마다 다시 묻는 숨긴 component의 한도다. 지형 Actor마다 하나씩 묻는다.
+constexpr uint32 MaxHiddenGrassProbes = 16;
+
 // 저장 경고에 적는 component 수다.
 constexpr usize MaxGrassCellsInWarning = 8;
 constexpr usize GrassCellTextBytes = 256;
-
-constexpr TextLiteral GrassBuildProgressText =
-    Loc("TerrainEditor.Grass.BuildProgress", "Building Grass Maps");
 
 double NearestViewDistanceSquared(Span<const Vec3d> views, const Vec3d& center) noexcept {
     double nearest = views.IsEmpty() ? 0.0 : NumericLimits<double>::Max();
@@ -64,7 +66,7 @@ double NearestViewDistanceSquared(Span<const Vec3d> views, const Vec3d& center) 
 
 } // namespace
 
-TerrainGrassBuilder::TerrainGrassBuilder(World& world, const editor::TransactionHistory& history,
+TerrainGrassBuilder::TerrainGrassBuilder(World& world, editor::TransactionHistory& history,
                                          TerrainGrassMaterialSource& materials) noexcept
     : world_(world), history_(history), materials_(materials),
       maxRendering_(DefaultGrassMapsRendering) {
@@ -111,14 +113,13 @@ void TerrainGrassBuilder::Tick() noexcept {
         return;
     }
 
-    if (CanRender()) {
-        (void)TakeResults();
-    } else {
+    if (!CanRender()) {
         CancelAll();
     }
 
-    ScanIfChanged();
-    if (CanRender()) {
+    // 훑기가 먼저다: 내려간 component나 바뀐 머티리얼의 결과를 넣지 않는다.
+    if (ScanIfChanged() && CanRender()) {
+        (void)TakeResults();
         RefreshBusy();
         CheckEntries(GrassKeysPerTick);
         StartRequests();
@@ -134,10 +135,97 @@ usize TerrainGrassBuilder::PendingCount() const noexcept {
 
     usize count = 0;
     for (const Entry& entry : entries_) {
-        count += entry.state == State::Unchecked || entry.state == State::Outdated ||
-                         entry.state == State::Rendering
-                     ? 1
-                     : 0;
+        const bool isWaiting = entry.state == State::Unchecked || entry.state == State::Outdated;
+        const bool isLeft =
+            entry.state == State::Rendering || (isWaiting && !terrains_[entry.terrain].isBusy);
+        count += isLeft ? 1 : 0;
+    }
+
+    return count;
+}
+
+usize TerrainGrassBuilder::OutdatedCount() const noexcept {
+    usize count = 0;
+    for (const Entry& entry : entries_) {
+        bool isCounted = false;
+        switch (entry.state) {
+        case State::Unchecked:
+        case State::Waiting:
+            break;
+        case State::Current: {
+            editor::PackageDirtyState state;
+            isCounted = IsMapUnsaved(entry, state) && !state.dirty && !state.unsaved;
+            break;
+        }
+        case State::Outdated:
+        case State::Rendering:
+        case State::Hidden:
+        case State::Failed:
+            isCounted = true;
+            break;
+        }
+
+        count += isCounted ? 1 : 0;
+    }
+
+    return count;
+}
+
+Result<void> TerrainGrassBuilder::CollectOutdated(Array<TerrainGrassOutdated>& out) const noexcept {
+    using Reason = TerrainGrassOutdated::Reason;
+    out.Clear();
+    for (const Entry& entry : entries_) {
+        if (entry.state == State::Current) {
+            continue;
+        }
+
+        TerrainGrassOutdated outdated;
+        outdated.terrain = terrains_[entry.terrain].guid;
+        outdated.cell = entry.cell;
+        if (entry.state == State::Hidden) {
+            outdated.reason = Reason::Hidden;
+        } else if (entry.state == State::Waiting) {
+            outdated.reason = Reason::Material;
+        } else if (entry.state == State::Failed) {
+            outdated.reason = Reason::Failed;
+        }
+
+        if (auto added = out.TryPushBack(outdated); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void TerrainGrassBuilder::NoteMapChanged(Entry& entry) noexcept {
+    editor::PackageDirtyState state;
+    entry.isMapChanged = history_.FindPackageState(entry.component, state);
+    entry.savesAtChange = state.saves;
+}
+
+bool TerrainGrassBuilder::IsMapUnsaved(const Entry& entry,
+                                       editor::PackageDirtyState& state) const noexcept {
+    return entry.isMapChanged && history_.FindPackageState(entry.component, state) &&
+           state.saves == entry.savesAtChange;
+}
+
+usize TerrainGrassBuilder::MarkUnsaved() noexcept {
+    if (IsEditing()) {
+        return 0;
+    }
+
+    usize count = 0;
+    for (const Entry& entry : entries_) {
+        editor::PackageDirtyState state;
+        if (IsMapUnsaved(entry, state)) {
+            ++count;
+            history_.MarkPackages(Span<const ObjectHandle>(&entry.component, 1));
+        }
+    }
+
+    if (count != 0) {
+        history_.NoteUnrecorded();
     }
 
     return count;
@@ -150,7 +238,10 @@ void TerrainGrassBuilder::UpdatePending() noexcept {
 }
 
 void TerrainGrassBuilder::RebuildAll() noexcept {
-    ScanIfChanged();
+    if (!ScanIfChanged()) {
+        return;
+    }
+
     for (Entry& entry : entries_) {
         if (entry.state == State::Current && entry.materialHash == ContentHash{}) {
             continue;
@@ -168,16 +259,21 @@ void TerrainGrassBuilder::RebuildAll() noexcept {
 }
 
 void TerrainGrassBuilder::StartRequests() noexcept {
-    // 숨긴 것이 많아도 Tick마다 묻는 수가 늘지 않게, 시도한 수도 함께 센다.
+    // 숨긴 것이 많아도 Tick마다 묻는 수가 늘지 않게, 거절된 수도 함께 센다.
     usize rendering = RenderingCount();
-    for (uint32 tried = 0; tried < maxRendering_ && rendering < maxRendering_; ++tried) {
+    uint32 refused = 0;
+    while (rendering < maxRendering_ && refused < maxRendering_ + MaxHiddenGrassProbes) {
         Entry* next = NextRequest();
         if (next == nullptr) {
             return;
         }
 
         Start(*next);
-        rendering += next->state == State::Rendering ? 1 : 0;
+        if (next->state == State::Rendering) {
+            ++rendering;
+        } else {
+            ++refused;
+        }
     }
 }
 
@@ -226,20 +322,38 @@ void TerrainGrassBuilder::Start(Entry& entry) noexcept {
         return;
     }
 
+    const bool wasHidden = entry.state == State::Hidden;
     auto begun = renderer_->Begin(world_, {.component = entry.component,
                                            .material = entry.material,
                                            .weightCount = entry.capture.weightCount});
     if (begun) {
         entry.ticket = begun.Value();
         entry.state = State::Rendering;
+        if (wasHidden) {
+            SpreadHidden(entry, true);
+        }
     } else if (begun.Error() == ErrorCode::NotFound) {
         Retry(entry, State::Hidden);
         // 숨긴 것은 기다려도 보이지 않는다. 이 Finish에서는 다시 묻지 않는다.
         entry.retryCount = isFinishing_ ? MaxGrassFinishRetries : 0;
-    } else if (begun.Error() == ErrorCode::NotReady) {
-        Retry(entry, State::Outdated);
+        SpreadHidden(entry, false);
     } else {
         Fail(entry, begun.Error());
+    }
+}
+
+void TerrainGrassBuilder::SpreadHidden(const Entry& asked, bool isShown) noexcept {
+    for (Entry& entry : entries_) {
+        if (entry.state != State::Hidden || entry.proxy != asked.proxy) {
+            continue;
+        }
+
+        if (isShown) {
+            entry.state = State::Outdated;
+            entry.triedTick = 0;
+        } else {
+            entry.triedTick = tick_;
+        }
     }
 }
 
@@ -384,11 +498,16 @@ Result<void> TerrainGrassBuilder::StoreResult(Entry& entry,
     }
 
     // 레벨을 dirty로 만들지 않고 undo에도 넣지 않는다: 다른 데이터에서 다시 구할 수 있는 값이다.
-    return world_.With<TerrainComponent>(
+    auto stored = world_.With<TerrainComponent>(
         entry.component, [&](TerrainComponent& value) noexcept -> Result<void> {
             return value.StoreGrassMap({capture.key, capture.placement, Move(map.Value())},
                                        Move(capture.types));
         });
+    if (stored) {
+        NoteMapChanged(entry);
+    }
+
+    return stored;
 }
 
 void TerrainGrassBuilder::Fail(Entry& entry, ErrorCode error) noexcept {
@@ -438,10 +557,21 @@ TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
         return summary;
     }
 
+    if (!ScanIfChanged()) {
+        summary.isUnknown = true;
+        return summary;
+    }
+
     isFinishing_ = true;
-    ScanIfChanged();
+    // 숨긴 것이 그사이 보이게 됐을 수 있다. 한 번씩 다시 묻는다.
+    for (Entry& entry : entries_) {
+        entry.state = entry.state == State::Hidden ? State::Outdated : entry.state;
+        entry.retryCount = 0;
+    }
+
+    RefreshBusy();
     if (const usize pending = PendingCount(); pending != 0) {
-        const Text title(GrassBuildProgressText);
+        const Text title(TerrainGrassBuildTitle);
         ProgressTaskDesc desc;
         desc.title = &title;
         desc.presentation = ProgressPresentation::Blocking;
@@ -466,7 +596,6 @@ TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
         }
     } else {
         // 그릴 수 없어도 낡은 수는 알 수 있다.
-        RefreshBusy();
         CheckEntries(NumericLimits<usize>::Max());
     }
 
@@ -482,7 +611,6 @@ TerrainGrassBuildSummary TerrainGrassBuilder::Finish() noexcept {
 
 uint32 TerrainGrassBuilder::FinishRequests(ProgressScope& progress, bool& isCancelled) noexcept {
     uint32 built = 0;
-    RefreshBusy();
     while (!progress.IsCancellationRequested()) {
         // 한 Tick에 한 번씩만 시도하므로 돌 때마다 센다.
         ++tick_;
@@ -524,6 +652,8 @@ void TerrainGrassBuilder::CountRemaining(TerrainGrassBuildSummary& summary) cons
     for (const Entry& entry : entries_) {
         if (entry.state == State::Failed) {
             ++summary.failed;
+        } else if (entry.state == State::Waiting) {
+            ++summary.waiting;
         } else if (entry.state != State::Current) {
             ++summary.outdated;
         }
@@ -537,7 +667,7 @@ void TerrainGrassBuilder::ProcessBeforeSave() noexcept {
 
     const TerrainGrassBuildSummary summary = Finish();
     isSaveCancelled_ = summary.isCancelled;
-    if (!summary.IsComplete()) {
+    if (summary.outdated != 0 || summary.failed != 0) {
         WarnOutdated(summary);
     }
 }
@@ -554,7 +684,7 @@ void TerrainGrassBuilder::WarnOutdated(const TerrainGrassBuildSummary& summary) 
     FixedStringBuilder cells{Span<char>(storage)};
     usize listed = 0;
     for (const Entry& entry : entries_) {
-        if (entry.state == State::Current) {
+        if (entry.state == State::Current || entry.state == State::Waiting) {
             continue;
         }
 

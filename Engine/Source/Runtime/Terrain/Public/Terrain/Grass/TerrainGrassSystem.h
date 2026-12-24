@@ -13,7 +13,7 @@
 
 namespace rocks {
 
-class TerrainGrassType;
+class TerrainGrassTypeSource;
 class TerrainWorldSubsystem;
 class World;
 struct ComponentAssetReady;
@@ -62,10 +62,19 @@ public:
     // terrain.grass.flush). 읽지 못한 grass 종류도 다시 읽는다.
     void Flush() noexcept;
 
-    // grass 종류 id의 값을 type의 지금 값으로 바꾼다. 에디터가 저장하지 않은 편집을 화면에 보일 때
-    // 쓴다. 다음 Flush까지 저장된 에셋보다 먼저 쓴다. 오류(앞 값 그대로다): 범위 밖의 값이나 null
-    // id InvalidArgument, 할당 실패 OutOfMemory, World에 붙기 전 NotReady.
-    Result<void> UpdateType(const AssetId& id, const TerrainGrassType& type) noexcept;
+    // 저장된 에셋보다 먼저 물을 곳을 정한다. 에디터가 저장하지 않은 grass 종류를 화면에 보일 때
+    // 쓴다. null이면 저장된 에셋만 읽는다. source는 다른 것으로 바꾸거나 World가 끝날 때까지 살아
+    // 있어야 한다.
+    //
+    // 사용 예(편집 World가 열릴 때와 닫힐 때):
+    //   subsystem->Grass().SetTypeSource(&openTypes_);
+    //   ...
+    //   subsystem->Grass().SetTypeSource(nullptr);
+    void SetTypeSource(TerrainGrassTypeSource* source) noexcept;
+
+    // source의 답이 바뀌었다. types의 종류를 다음 Tick에 다시 묻는다. 비었으면 모두다. 쓰지 않는
+    // 종류는 무시한다. 새 값을 읽을 때까지, 그리고 읽지 못하면 앞의 값을 그대로 쓴다.
+    void TypesChanged(Span<const AssetId> types) noexcept;
 
     TerrainGrassSystemStats Stats() const noexcept;
 

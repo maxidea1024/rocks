@@ -643,6 +643,28 @@ TEST(PackageDirty_TrackerReentryWhileRecording) {
     CHECK(history.UndoCount() == 2);
 }
 
+// 기록하지 않는 변경을 한 쪽이 그 뒤 저장했는지를 저장 수로 안다.
+TEST(PackageDirty_FindPackageState) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.tracker.Open(TestPackageId(1)));
+    const ObjectHandle inside = fixture.Make(1, TestPackageId(1));
+    const ObjectHandle outside = fixture.Make(2);
+    REQUIRE(!inside.IsNull() && !outside.IsNull());
+    PackageDirtyState state;
+    CHECK(fixture.History().FindPackageState(inside, state) && !state.dirty);
+    const uint64 saves = state.saves;
+    const ObjectHandle objects[] = {inside};
+    fixture.History().MarkPackages(objects);
+    CHECK(fixture.History().FindPackageState(inside, state) && state.dirty && state.saves == saves);
+    fixture.tracker.Save(TestPackageId(1));
+    CHECK(fixture.History().FindPackageState(inside, state) && !state.dirty && state.saves > saves);
+    CHECK(!fixture.History().FindPackageState(outside, state));
+    fixture.History().SetPackageTracker(nullptr);
+    CHECK(!fixture.History().FindPackageState(inside, state));
+}
+
 // 추적기를 기록 뒤에 걸면 그 기록의 구조 단계 적용은 패키지 기록이 없어 기준 객체의 패키지를
 // dirty로 둔다(적용 3단계 — 구조 단계 성공 경로도).
 TEST(PackageDirty_LateTrackerMarksAnchors) {

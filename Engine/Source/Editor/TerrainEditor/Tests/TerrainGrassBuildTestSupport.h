@@ -11,6 +11,7 @@
 #include <Core/Text/StringView.h>
 #include <Object/ObjectRegistry.h>
 #include <Progress/ProgressHub.h>
+#include <Progress/ProgressSnapshot.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
@@ -112,7 +113,7 @@ public:
     Result<uint64> Begin(World& world, const TerrainGrassMapRequest& request) noexcept override {
         (void)world;
         ++begins;
-        if (request.component == refused) {
+        if (isRefusingAll || request.component == refused) {
             return Result<uint64>::Failure(refusal);
         }
 
@@ -155,7 +156,14 @@ public:
         (void)world;
         ++waits;
         if (isCancelling) {
-            ProgressHub::Get().RequestCancelAllTopLevel();
+            // RequestCancelAllTopLevel은 뒤에 시작하는 작업까지 취소한다.
+            uint64 cursor = 0;
+            ProgressSnapshot snapshot(TerrainAllocator());
+            CHECK(ProgressHub::Get().Snapshot(snapshot, cursor));
+            for (const ProgressTaskView& task : snapshot.tasks) {
+                CHECK(ProgressHub::Get().RequestCancel(task.id));
+            }
+
             return;
         }
 
@@ -198,6 +206,8 @@ public:
     uint32 waits = 0;
     // 이 component의 Begin은 refusal로 거부한다.
     ObjectHandle refused{};
+    // 모든 Begin을 거부한다.
+    bool isRefusingAll = false;
     ErrorCode refusal = ErrorCode::NotFound;
     // Wait가 내는 결과의 오류다. waitErrorsLeft번 뒤에는 성공한다(0이면 계속 이 값).
     ErrorCode waitError = ErrorCode::None;

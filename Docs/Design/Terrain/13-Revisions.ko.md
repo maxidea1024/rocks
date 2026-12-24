@@ -463,3 +463,16 @@
   - 저장 직전의 재시도 한도, 숨긴 component, 고르는 순서, 모르는 `grassTypeOverrides` 이름의 Warning을 6.8.2절에 적었다.
   - 시험: `TerrainGrassBuilderTests.cpp`(`TerrainEditor_GrassBuild*`), `TerrainGrassServiceTests.cpp`(`TerrainEditor_GrassMaterialsReadSavedAssets`, `TerrainEditor_GrassServiceBuildsAndSaves`), `Terrain_WorldQueryNotifyMergedDataChanged`의 병합 번호.
   - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 236(2026-12-25): TN11d1 리뷰 반영과 TN11e2 구현(6.8.2절, 6.8.4절, 6.8.5절, TND33, TND34).
+  - TN11d1 리뷰 반영
+    - 만든 map을 저장하지 않은 레벨을 따로 센다. Build를 누르면 그 레벨을 dirty로 표시한다. 자동으로 만든 map은 앞처럼 dirty를 만들지 않는다.
+    - 숨긴 component는 그리는 쪽에 한 번에 16개까지만 묻고, 저장 전에 못 만들었으면 낡은 것으로 센다.
+    - 병합이 밀린 지형은 만들 것에서 빼고 병합이 끝난 뒤에 견준다. region을 지우면 다시 견준다.
+    - 견주기가 실패하면 다음 Tick에 다시 한다. 앞에서는 입력이 바뀔 때까지 낡은 map이 남았다.
+  - Build 메뉴에 "Terrain" 구역과 "Build Grass Maps"가 있다. 만들 것이 없거나 그리는 쪽이 없으면 꺼지고, 까닭을 툴팁이 말한다.
+  - 명령 `terrain-grass`는 레벨 하나의 grass map을 만들고, 새로 만든 것이 있을 때만 저장한다.
+  - 저장하지 않은 grass 종류의 편집이 레벨 화면에 바로 나타난다(`TerrainGrassTypeSource`). 문서를 닫으면 저장된 값으로 돌아간다.
+  - 콘솔 명령 `terrain.grass.map.rebuild`와 배경 작업 "Building Grass Maps"를 더했다.
+  - `TransactionHistory::FindPackageState`를 더했다(RocksStrata 19.3절).
+  - 시험: `TerrainBuildMenuTests.cpp`, `TerrainGrassCommandTests.cpp`, `TerrainEditor_GrassService*`, `TerrainEditor_GrassBuild*` 셋, `PackageDirty_FindPackageState`, `Terrain_GrassWaitsForTheTypeAsset`.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.

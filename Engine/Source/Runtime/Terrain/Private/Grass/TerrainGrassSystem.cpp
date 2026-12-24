@@ -183,22 +183,16 @@ void TerrainGrassSystem::Flush() noexcept {
     }
 }
 
-Result<void> TerrainGrassSystem::UpdateType(const AssetId& id,
-                                            const TerrainGrassType& type) noexcept {
-    if (!state_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+void TerrainGrassSystem::SetTypeSource(TerrainGrassTypeSource* source) noexcept {
+    if (state_) {
+        state_->types.SetSource(source);
     }
+}
 
-    if (id.IsNull()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+void TerrainGrassSystem::TypesChanged(Span<const AssetId> types) noexcept {
+    if (state_) {
+        state_->types.MarkStale(types);
     }
-
-    auto updated = state_->types.Update(id, type);
-    if (updated) {
-        state_->settingsSerial = state_->NextSerial();
-    }
-
-    return updated;
 }
 
 TerrainGrassSystemStats TerrainGrassSystem::Stats() const noexcept {
@@ -243,7 +237,7 @@ void TerrainGrassSystem::Idle() noexcept {
 bool TerrainGrassSystem::HasPendingWork() const noexcept {
     return state_ && state_->running &&
            (!state_->jobs.IsEmpty() || !state_->candidates.IsEmpty() || state_->readAll ||
-            !state_->notes.IsEmpty() || state_->flushRequested);
+            !state_->notes.IsEmpty() || state_->flushRequested || state_->types.HasStale());
 }
 
 void TerrainGrassSystem::OnTypeReady(const ComponentAssetReady& ready) noexcept {
@@ -301,6 +295,10 @@ void TerrainGrassSystem::Tick(World& world, TerrainWorldSubsystem& terrains,
         state.flushRequested = false;
         state.ClearAll(world);
         state.types.Clear(world);
+        state.settingsSerial = state.NextSerial();
+    }
+
+    if (state.types.Refresh(world, &OnTypeReady)) {
         state.settingsSerial = state.NextSerial();
     }
 

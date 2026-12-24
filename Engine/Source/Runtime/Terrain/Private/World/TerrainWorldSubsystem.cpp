@@ -504,6 +504,10 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
             return true;
         });
 
+#if ROCKS_WITH_EDITOR_DATA
+    ++grassInputSerial_;
+#endif
+
     (void)proxies_.Erase(proxy);
     for (usize index = 0; index < info.proxies_.Size(); ++index) {
         if (info.proxies_[index] == proxy) {
@@ -601,6 +605,9 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
         info.RecomputeBounds();
         info.ComponentsChanged();
         purged = true;
+#if ROCKS_WITH_EDITOR_DATA
+        ++grassInputSerial_;
+#endif
     }
 
     auto erasedCollision = info.collisionComponents_.EraseIf(

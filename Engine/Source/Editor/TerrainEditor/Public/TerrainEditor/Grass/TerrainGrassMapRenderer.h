@@ -32,7 +32,8 @@ public:
 
     // 그리기를 시작하고 0이 아닌 번호를 준다.
     //
-    // 오류: 지금은 그릴 수 없는 component면 NotFound(숨긴 지형 — 나중에 다시 묻는다), 그 밖의
+    // 오류: 지금은 그릴 수 없는 component면 NotFound(숨긴 지형 — 나중에 다시 묻는다). 셰이더나
+    // 텍스처를 기다리는 것은 오류가 아니다: 번호를 주고 결과의 error에 NotReady를 둔다. 그 밖의
     // 오류는 그 component의 실패다.
     virtual Result<uint64> Begin(World& world, const TerrainGrassMapRequest& request) noexcept = 0;
 

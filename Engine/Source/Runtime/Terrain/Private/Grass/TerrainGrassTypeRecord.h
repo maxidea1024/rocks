@@ -27,8 +27,11 @@ struct TerrainGrassTypeRecord {
     // ComponentAssetLoader에 요청한 자리 번호다.
     uint32 slot = 0;
     TerrainGrassTypeState state = TerrainGrassTypeState::Loading;
-    // 에디터가 넣은 값이다(TerrainGrassSystem::UpdateType). 늦게 온 에셋으로 덮지 않는다.
-    bool edited = false;
+    // values가 열려 있는 에셋의 것이다(TerrainGrassTypeSource). 거짓이면 저장된 에셋의 것이거나
+    // 그것을 읽는 중이다.
+    bool isOpen = false;
+    // 다음 Refresh가 다시 묻는다.
+    bool isStale = false;
     // Ready일 때 값이 있다.
     SharedPtr<const TerrainGrassTypeValues> values;
     Array<Variety> varieties{TerrainAllocator()};

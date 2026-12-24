@@ -127,19 +127,23 @@ TerrainEditorGrassMaterials::Find(const AssetId& material) noexcept {
         }
     }
 
+    // 기억하지 못한 실패는 번호를 키워, 부르는 쪽이 다음에 다시 묻게 한다.
     const EditorPackageSet* packages = services_.AssetPackages();
     const AssetIndex* index = packages != nullptr ? packages->Index() : nullptr;
     if (index == nullptr) {
+        ++revision_;
         return Found::Failure(ErrorCode::NotReady);
     }
 
     Known made;
     made.material = material;
     if (auto read = Read(*packages, *index, made); !read) {
+        ++revision_;
         return Found::Failure(read.Error());
     }
 
     if (auto added = known_.TryPushBack(Move(made)); !added) {
+        ++revision_;
         return Found::Failure(added.Error());
     }
 

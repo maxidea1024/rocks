@@ -18,6 +18,7 @@
 #include <Terrain/Grass/TerrainGrassActor.generated.h>
 #include <Terrain/Grass/TerrainGrassType.generated.h>
 #include <Terrain/Grass/TerrainGrassType.h>
+#include <Terrain/Grass/TerrainGrassTypeSource.h>
 #include <Terrain/Grass/TerrainGrassTypeTable.h>
 #include <Terrain/Grass/TerrainNamedGrassType.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -62,6 +63,69 @@ struct GrassShown {
     Vec3d location;
 };
 
+// 시험이 만든 grass 종류들이다. World에는 에디터에서 열린 에셋처럼 보인다. World와 다른 Registry의
+// 객체다.
+class GrassTypes final : public TerrainGrassTypeSource {
+public:
+    explicit GrassTypes(asset_test::AssetEnv& env) noexcept : env_(env) {
+    }
+
+    // id의 종류다. 처음이면 만든다. 실패하면 null이다.
+    TerrainGrassType* Open(const AssetId& id) noexcept {
+        for (Item& item : items_) {
+            if (item.id == id) {
+                item.isOpen = true;
+                return item.type;
+            }
+        }
+
+        ObjectRegistry& registry = *env_.source;
+        auto made = NewPackage(registry, registry.OwnerAccess(), id, PackageKind::Editor);
+        if (!made) {
+            return nullptr;
+        }
+
+        Item item;
+        item.id = id;
+        item.package = Move(made.Value());
+        item.type = asset_test::Pointer<TerrainGrassType>(
+            registry,
+            asset_test::Make<TerrainGrassType>(registry, GeneratedType<TerrainGrassType>::Id(),
+                                               item.package.Handle(), ""));
+        TerrainGrassType* type = item.type;
+        return type != nullptr && items_.TryPushBack(Move(item)) ? type : nullptr;
+    }
+
+    // 저장하지 않고 닫은 것처럼 한다.
+    void Close(const AssetId& id) noexcept {
+        for (Item& item : items_) {
+            item.isOpen = item.isOpen && item.id != id;
+        }
+    }
+
+    Result<bool> Read(const AssetId& id, const Visitor& visit) noexcept override {
+        for (const Item& item : items_) {
+            if (item.id == id && item.isOpen) {
+                visit.Execute(*item.type);
+                return Result<bool>::Success(true);
+            }
+        }
+
+        return Result<bool>::Success(false);
+    }
+
+private:
+    struct Item {
+        AssetId id{};
+        RootRef<Package> package;
+        TerrainGrassType* type = nullptr;
+        bool isOpen = true;
+    };
+
+    asset_test::AssetEnv& env_;
+    Array<Item> items_{TerrainAllocator()};
+};
+
 // 지형 하나와 그 component마다의 grass다. 바탕은 "Meadow" 하나이고 모든 곳의 weight가 1이다.
 struct GrassRig {
     explicit GrassRig(WorkerScheduler* scheduler = nullptr, WorldKind kind = WorldKind::Editor,
@@ -77,21 +141,8 @@ struct GrassRig {
             return false;
         }
 
-        ObjectRegistry& registry = *env.source;
-        auto made = NewPackage(registry, registry.OwnerAccess(), MeadowId, PackageKind::Editor);
-        if (!made) {
-            return false;
-        }
-
-        package = Move(made.Value());
-        type = asset_test::Pointer<TerrainGrassType>(
-            registry, asset_test::Make<TerrainGrassType>(
-                          registry, GeneratedType<TerrainGrassType>::Id(), package.Handle(), ""));
-        if (type == nullptr) {
-            return false;
-        }
-
         rig.scene.Connect();
+        Grass().SetTypeSource(&types);
         terrain = rig.Spawn(place, bases, components);
         if (!SetType(MeadowId, GrassDensity, GrassCull)) {
             return false;
@@ -116,11 +167,18 @@ struct GrassRig {
 
     // id를 variety 하나인 종류로 정한다.
     bool SetType(const AssetId& id, float density, float endCull, bool useGrid = true) noexcept {
+        type = types.Open(id);
+        if (type == nullptr) {
+            return false;
+        }
+
         type->varieties.Clear();
-        return AddVariety(density, endCull, useGrid) && Grass().UpdateType(id, *type).IsOk();
+        const bool isAdded = AddVariety(density, endCull, useGrid);
+        Grass().TypesChanged(Span<const AssetId>(&id, 1));
+        return isAdded;
     }
 
-    // type에 variety 하나를 더한다. 쓰려면 UpdateType을 부른다.
+    // 마지막으로 SetType한 종류에 variety 하나를 더한다. 쓰려면 TypesChanged를 부른다.
     bool AddVariety(float density, float endCull, bool useGrid) noexcept {
         TerrainGrassVariety variety(env.allocator);
         if (!variety.grassMesh.TryAssign(GrassMeshId, StringView())) {
@@ -250,9 +308,8 @@ struct GrassRig {
         return count;
     }
 
-    // 에셋 환경이 grass 종류 객체 하나를 갖고 SetType이 값을 바꿔 쓴다. World와 다른 Registry다.
     asset_test::AssetEnv env;
-    RootRef<Package> package;
+    GrassTypes types{env};
     TerrainGrassType* type = nullptr;
     SendRig rig;
     // Start가 만들 지형이다.

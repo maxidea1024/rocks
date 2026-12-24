@@ -418,6 +418,11 @@ void TransactionHistory::TrackerSetDirty(AssetId package, bool dirty) noexcept {
     --trackerCalls_;
 }
 
+bool TransactionHistory::FindPackageState(ObjectHandle object, PackageDirtyState& state) noexcept {
+    AssetId package;
+    return tracker_ != nullptr && TrackerPackageOf(object, package) && TrackerState(package, state);
+}
+
 void TransactionHistory::MarkPackages(Span<const ObjectHandle> objects) noexcept {
     // 열린 Transaction 안의 기록 밖 변경이다 — 그 Transaction을 버려도 dirty를 되돌리지 않고
     // 적용 fence가 dirty로 둔다(19.3절).
