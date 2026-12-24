@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <ToolElements/Code/CodeChange.h>
 #include <ToolElements/Code/CodeToken.h>
 
