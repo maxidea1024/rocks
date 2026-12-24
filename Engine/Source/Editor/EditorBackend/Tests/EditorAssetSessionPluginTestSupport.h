@@ -2,6 +2,7 @@
 
 #include "EditorAssetSessionTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Text/StringBuilder.h>
 
 // 플러그인 마운트가 있는 에디터 에셋 세션 시험 장면이다(Docs/Design/AssetSystem 4.8절).

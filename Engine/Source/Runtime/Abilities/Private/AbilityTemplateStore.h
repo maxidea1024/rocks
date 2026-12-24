@@ -31,7 +31,7 @@ namespace detail {
 //   ... AssetManager::Pump ...
 //   if (const SharedPtr<const AbilityTemplateSet> burnTemplates = store.Find(burn,
 //   TypeIdOf<AbilityEffect>())) { ... }
-class ROCKS_ABILITIES_API AbilityTemplateStore {
+class AbilityTemplateStore {
 public:
     explicit AbilityTemplateStore(Allocator& allocator) noexcept;
     ~AbilityTemplateStore();

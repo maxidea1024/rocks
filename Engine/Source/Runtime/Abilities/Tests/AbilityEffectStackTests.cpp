@@ -2,6 +2,7 @@
 #include "AbilityActiveTestSupport.h"
 
 #include <Abilities/AbilityWorldSubsystem.h>
+#include <Base/InitializerList.h>
 
 // 같은 효과를 쌓는 방법이다(Docs/Design/Abilities 4.3절).
 namespace rocks::test {
