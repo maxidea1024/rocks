@@ -1,0 +1,652 @@
+#include "MessageLogMessageRow.h"
+#include "MessageLogMessageSource.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/MessageLog/MessageLogListSource.h>
+#include <EditorFramework/MessageLog/MessageLogListView.h>
+#include <EditorFramework/SourceCode/SourceCodeAccess.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
+#include <UiCore/ColorRef.h>
+#include <UiCore/Style.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 위 줄 여백과 칸 간격이다(Output Log 위 줄과 같은 꼴).
+constexpr Vec4 MessageListBarPadding{4, 4, 4, 4};
+constexpr float MessageListBarGap = 8.0f;
+constexpr float MessageListShowIconGap = 4.0f;
+
+constexpr TextLiteral MessageLogShowText =
+    Loc("Shell.MessageLog.Show", "Show", {.note = "Menu button that filters messages by type."});
+constexpr TextLiteral MessageLogShowToolTipText =
+    Loc("Shell.MessageLog.ShowToolTip", "Only show messages of the selected types");
+constexpr TextLiteral MessageLogErrorsText = Loc("Shell.MessageLog.Errors", "Errors");
+constexpr TextLiteral MessageLogWarningsText = Loc("Shell.MessageLog.Warnings", "Warnings");
+constexpr TextLiteral MessageLogInfoText = Loc("Shell.MessageLog.Info", "Info");
+constexpr TextLiteral MessageLogCopyText = Loc("Shell.MessageLog.Copy", "Copy");
+constexpr TextLiteral MessageLogOpenSourceText = Loc("Shell.MessageLog.OpenSource", "Open Source");
+
+ui::StackSlot MessageListPaddedSlot() noexcept {
+    return {.before = MessageListBarPadding.y,
+            .after = MessageListBarPadding.w,
+            .crossBefore = MessageListBarPadding.x,
+            .crossAfter = MessageListBarPadding.z};
+}
+
+// 메시지의 위치를 열 수 있는지다(listing이 여는 물체·에셋이거나 파일).
+bool CanOpenMessage(const MessageLogListing& listing, usize message) noexcept {
+    return listing.CanOpen(message) || listing.At(message).location.HasPath();
+}
+
+} // namespace
+
+MessageLogListView::MessageLogListView(Allocator& allocator) noexcept
+    : Element(allocator), allocator_(allocator), visible_(allocator) {
+}
+
+MessageLogListView::~MessageLogListView() noexcept = default;
+
+Result<void> MessageLogListView::Initialize(MessageLogListViewArgs&& args) noexcept {
+    if (initialized_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!args.shaper) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    shaper_ = Move(args.shaper);
+    sourceCode_ = args.sourceCode;
+    platform_ = args.platform;
+    auto rows = SharedPtr<MessageLogMessageSource>::TryMake(allocator_, *this);
+    auto content = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    auto bar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    auto rowMenu = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
+    auto status = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
+    if (!rows || !content || !bar || !rowMenu || !status) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto messages =
+        SharedPtr<ui::ListView>::TryMake(allocator_, allocator_, rows.Value().ToSharedRef());
+    if (!messages) {
+        return Result<void>::Failure(messages.Error());
+    }
+
+    rows_ = rows.Value();
+    content_ = content.Value();
+    bar_ = bar.Value();
+    rowMenu_ = rowMenu.Value();
+    status_ = status.Value();
+    messages_ = messages.Value();
+    if (args.hasFilter) {
+        if (auto built = BuildShowMenu(); !built) {
+            return built;
+        }
+    }
+
+    if (args.emptyText.IsValid()) {
+        auto empty = ui::MakePlainLabel(allocator_, shaper_, args.emptyText, ui::NormalFontSize);
+        if (!empty) {
+            return Result<void>::Failure(empty.Error());
+        }
+
+        empty_ = empty.Value();
+        empty_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
+        empty_->SetVisibility(ui::Visibility::Collapsed);
+    }
+
+    status_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
+    status_->SetVisibility(ui::Visibility::Collapsed);
+    Result<void> built = BuildBar(*bar_);
+    if (built) {
+        built = messages_->SetRowHeight(MessageLogMessageRowHeight);
+    }
+
+    if (built) {
+        built = content_->TryAddSlot(bar_, MessageListPaddedSlot());
+    }
+
+    if (built && empty_) {
+        built = content_->TryAddSlot(empty_, MessageListPaddedSlot());
+    }
+
+    if (built) {
+        built = content_->TryAddSlot(messages_, ui::Fill(1));
+    }
+
+    if (built) {
+        built = TryAddChild(content_);
+    }
+
+    if (built) {
+        built = TryAddChild(rowMenu_);
+    }
+
+    if (!built) {
+        return built;
+    }
+
+    rowMenu_->SetMenuFactory(
+        ui::MenuAnchor::MenuFactory::CreateRaw(this, &MessageLogListView::MakeRowMenu));
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다(53.16절).
+    messages_->SetRowPainting(ui::ListRowPainting::TextColor);
+    messages_->SetSelectionMode(ui::ListSelectionMode::Multi);
+    // 두 번 누르기는 고른 뒤 알린다(ListView). 그 메시지의 위치를 연다.
+    messages_->SetOnItemDoubleClicked(
+        Delegate<void(uint64)>::CreateLambda([this](uint64 key) noexcept {
+            const usize row = RowOf(key);
+            if (EnsureCurrent() && row < VisibleCount()) {
+                OpenMessage(VisibleMessage(row));
+            }
+        }));
+    initialized_ = true;
+    Rebuild();
+    return Result<void>::Success();
+}
+
+Result<void> MessageLogListView::BuildShowMenu() noexcept {
+    auto show = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
+    auto content = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    auto label = ui::MakePlainLabel(allocator_, shaper_, MessageLogShowText, ui::NormalFontSize);
+    if (!show || !content || !icon || !label) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    show_ = show.Value();
+    icon.Value()->SetDesiredSize(ui::icons::Icon16);
+    icon.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    Result<void> built = icon.Value()->SetStyleBrush(
+        ui::StyleBrush::Svg(ui::icons::Filter, ui::icons::Icon16, ui::ThemeSlot::Foreground));
+    if (built) {
+        built =
+            content.Value()->TryAddSlot(icon.Value(), {.alignment = ui::StackAlignment::Center});
+    }
+
+    if (built) {
+        built =
+            content.Value()->TryAddSlot(label.Value(), {.before = MessageListShowIconGap,
+                                                        .alignment = ui::StackAlignment::Center});
+    }
+
+    if (built) {
+        built = show_->Construct({.content = content.Value(),
+                                  .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
+                                      this, &MessageLogListView::MakeShowMenu)});
+    }
+
+    if (built) {
+        built = show_->SetThemeStyle(ui::SimpleLabelButtonStyleName, ui::SimpleLabelButtonStyle);
+    }
+
+    if (built) {
+        built = ui::SetTextToolTip(*show_, allocator_, shaper_, Text(MessageLogShowToolTipText));
+    }
+
+    return built;
+}
+
+Result<void> MessageLogListView::BuildBar(ui::HorizontalStack& bar) noexcept {
+    if (show_) {
+        if (auto added = bar.TryAddSlot(show_, {.alignment = ui::StackAlignment::Center}); !added) {
+            return added;
+        }
+    }
+
+    if (auto cut = ui::EnableEllipsis(*status_, allocator_, shaper_, ui::NormalFontSize); !cut) {
+        return cut;
+    }
+
+    return bar.TryAddSlot(status_, {.rule = ui::StackSizeRule::Fill,
+                                    .before = show_ ? MessageListBarGap : 0.0f,
+                                    .alignment = ui::StackAlignment::Center});
+}
+
+void MessageLogListView::SetSource(MessageLogListSource* source) noexcept {
+    source_ = source;
+    if (initialized_) {
+        if (source_ != nullptr && source_->Version() == 0) {
+            source_->Update();
+        }
+
+        Rebuild();
+    }
+}
+
+void MessageLogListView::Refresh() noexcept {
+    if (!initialized_ || source_ == nullptr || IsCurrent()) {
+        return;
+    }
+
+    if (source_->Version() == 0) {
+        source_->Update();
+    }
+
+    Rebuild();
+}
+
+bool MessageLogListView::IsCurrent() const noexcept {
+    if (!initialized_) {
+        return false;
+    }
+
+    if (source_ == nullptr) {
+        return true;
+    }
+
+    // 고름이 낡은 동안에는 listing을 만지지 않는다.
+    const uint64 version = source_->Version();
+    if (version == 0 || version != sourceVersion_) {
+        return false;
+    }
+
+    const MessageLogListing* listing = source_->Listing();
+    return listing == nullptr || listing->Version() == listingVersion_;
+}
+
+bool MessageLogListView::EnsureCurrent() noexcept {
+    if (IsCurrent()) {
+        return true;
+    }
+
+    Refresh();
+    return false;
+}
+
+MessageLogListing* MessageLogListView::Listing() const noexcept {
+    return source_ != nullptr && source_->Version() != 0 ? source_->Listing() : nullptr;
+}
+
+bool MessageLogListView::IsSeverityShown(MessageLogSeverity severity) const noexcept {
+    switch (severity) {
+    case MessageLogSeverity::Error:
+        return showErrors_;
+    case MessageLogSeverity::Warning:
+        return showWarnings_;
+    case MessageLogSeverity::Info:
+        return showInfo_;
+    }
+}
+
+void MessageLogListView::SetSeverityShown(MessageLogSeverity severity, bool shown) noexcept {
+    switch (severity) {
+    case MessageLogSeverity::Error:
+        showErrors_ = shown;
+        break;
+    case MessageLogSeverity::Warning:
+        showWarnings_ = shown;
+        break;
+    case MessageLogSeverity::Info:
+        showInfo_ = shown;
+        break;
+    }
+
+    Rebuild();
+}
+
+Result<void> MessageLogListView::SelectedMessages(Array<usize>& out) const noexcept {
+    out.Clear();
+    if (!IsCurrent()) {
+        return Result<void>::Success();
+    }
+
+    for (usize row = 0; row < visible_.Size(); ++row) {
+        if (messages_->IsSelected(KeyOf(row))) {
+            if (auto added = out.TryPushBack(visible_[row]); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MessageLogListView::SelectRow(usize row) noexcept {
+    if (row >= visible_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    messages_->ClearSelection();
+    return messages_->SetItemSelection(KeyOf(row), true);
+}
+
+Result<void> MessageLogListView::SelectedText(String& out) const noexcept {
+    out.Clear();
+    const MessageLogListing* listing = Listing();
+    if (listing == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<usize> selected(allocator_);
+    if (auto collected = SelectedMessages(selected); !collected) {
+        return collected;
+    }
+
+    StringBuilder<512> line(allocator_);
+    for (usize at = 0; at < selected.Size(); ++at) {
+        line.Clear();
+        if (auto appended = listing->AppendCopyText(selected[at], line); !appended) {
+            return appended;
+        }
+
+        if (at != 0) {
+            if (auto separated = out.TryAppend("\n"); !separated) {
+                return separated;
+            }
+        }
+
+        if (auto appended = out.TryAppend(line.View()); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void MessageLogListView::CopySelected() noexcept {
+    if (!EnsureCurrent()) {
+        return;
+    }
+
+    String text(allocator_);
+    if (auto made = SelectedText(text); !made) {
+        Log::Warning(LogEditorFramework, "The Message Log could not copy the messages ({Error})",
+                     ErrorCodeName(made.Error()));
+        return;
+    }
+
+    if (text.IsEmpty()) {
+        return;
+    }
+
+    if (!platform_.writeClipboardText) {
+        Log::Warning(LogEditorFramework,
+                     "The Message Log has no clipboard in this run; the messages are not copied");
+        return;
+    }
+
+    if (auto written = platform_.writeClipboardText(text.View()); !written) {
+        Log::Warning(LogEditorFramework, "The Message Log could not copy the messages ({Error})",
+                     ErrorCodeName(written.Error()));
+    }
+}
+
+bool MessageLogListView::CanOpenSelected() const noexcept {
+    const MessageLogListing* listing = Listing();
+    if (listing == nullptr || !IsCurrent()) {
+        return false;
+    }
+
+    for (usize row = 0; row < visible_.Size(); ++row) {
+        if (messages_->IsSelected(KeyOf(row)) && CanOpenMessage(*listing, visible_[row])) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void MessageLogListView::OpenSelected() noexcept {
+    if (!EnsureCurrent()) {
+        return;
+    }
+
+    const MessageLogListing* listing = Listing();
+    if (listing == nullptr) {
+        return;
+    }
+
+    for (usize row = 0; row < visible_.Size(); ++row) {
+        if (messages_->IsSelected(KeyOf(row)) && CanOpenMessage(*listing, visible_[row])) {
+            OpenMessage(visible_[row]);
+            return;
+        }
+    }
+}
+
+void MessageLogListView::OpenMessage(usize message) noexcept {
+    MessageLogListing* listing = Listing();
+    if (listing == nullptr || !IsCurrent() || message >= listing->Count()) {
+        return;
+    }
+
+    if (listing->CanOpen(message)) {
+        listing->Open(message);
+        return;
+    }
+
+    const MessageLogLocation location = listing->At(message).location;
+    if (!location.HasPath()) {
+        return;
+    }
+
+    if (sourceCode_ == nullptr) {
+        Log::Warning(LogEditorFramework,
+                     "The Message Log cannot open {Path} because source code access is not "
+                     "available in this run",
+                     location.path);
+        return;
+    }
+
+    // 실패는 서비스가 Warning과 알림으로 알린다.
+    (void)sourceCode_->OpenFileAtLine(location.path, location.line, location.column);
+}
+
+Result<SharedPtr<ui::Element>> MessageLogListView::MakeShowMenu() noexcept {
+    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *show_);
+    if (!context) {
+        return Result<SharedPtr<ui::Element>>::Failure(context.Error());
+    }
+
+    MessageLogListView* self = this;
+    ui::MenuBuilder menu(context.Value(), show_.Get());
+    const auto severity = [self](MessageLogSeverity value) noexcept -> ui::MenuAction {
+        return {.execute = Delegate<void()>::CreateLambda([self, value]() noexcept {
+                    self->SetSeverityShown(value, !self->IsSeverityShown(value));
+                }),
+                .isChecked = Delegate<bool()>::CreateLambda(
+                    [self, value]() noexcept { return self->IsSeverityShown(value); }),
+                .check = ui::MenuCheckKind::Check};
+    };
+    menu.AddEntry(Text(MessageLogErrorsText), severity(MessageLogSeverity::Error));
+    menu.AddEntry(Text(MessageLogWarningsText), severity(MessageLogSeverity::Warning));
+    menu.AddEntry(Text(MessageLogInfoText), severity(MessageLogSeverity::Info));
+    auto panel = menu.MakePanel();
+    return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
+                 : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
+}
+
+Result<SharedPtr<ui::Element>> MessageLogListView::MakeRowMenu() noexcept {
+    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *rowMenu_);
+    if (!context) {
+        return Result<SharedPtr<ui::Element>>::Failure(context.Error());
+    }
+
+    MessageLogListView* self = this;
+    ui::MenuBuilder menu(context.Value(), rowMenu_.Get());
+    menu.AddEntry(
+        Text(MessageLogCopyText),
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->CopySelected(); }),
+         .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+             return self->IsCurrent() && !self->messages_->SelectedKeys().IsEmpty();
+         })});
+    MessageLogListing* listing = Listing();
+    Text openLabel = listing != nullptr ? listing->OpenLabel() : Text();
+    menu.AddEntry(
+        openLabel.IsValid() ? Move(openLabel) : Text(MessageLogOpenSourceText),
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->OpenSelected(); }),
+         .canExecute = Delegate<bool()>::CreateLambda(
+             [self]() noexcept { return self->CanOpenSelected(); })});
+    // listing 항목(예: Retire ID)은 고른 메시지가 있을 때 뒤에 단다(d3-D1).
+    Array<usize> selected(allocator_);
+    if (listing != nullptr && SelectedMessages(selected) && !selected.IsEmpty()) {
+        listing->AddRowMenuEntries(menu, selected.View());
+    }
+
+    auto panel = menu.MakePanel();
+    return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
+                 : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
+}
+
+void MessageLogListView::ShowStatus(const Text& status) noexcept {
+    if (status.IsValid() && !status.IsEmpty()) {
+        if (auto bound = ui::BindPlainLabel(*status_, shaper_, status, ui::NormalFontSize);
+            !bound) {
+            Log::Warning(LogEditorFramework, "The Message Log status could not be shown ({Error})",
+                         ErrorCodeName(bound.Error()));
+        }
+
+        status_->SetVisibility(ui::Visibility::Visible);
+    } else {
+        status_->SetVisibility(ui::Visibility::Collapsed);
+    }
+
+    // 거르기도 상태 글도 없으면 줄이 없다.
+    const bool used = show_ || status_->GetVisibility() != ui::Visibility::Collapsed;
+    bar_->SetVisibility(used ? ui::Visibility::SelfHitTestInvisible : ui::Visibility::Collapsed);
+}
+
+void MessageLogListView::Rebuild() noexcept {
+    visible_.Clear();
+    sourceVersion_ = source_ != nullptr ? source_->Version() : 0;
+    const MessageLogListing* listing = Listing();
+    if (listing != nullptr) {
+        for (usize index = 0; index < listing->Count(); ++index) {
+            if (!IsSeverityShown(listing->At(index).severity)) {
+                continue;
+            }
+
+            if (auto added = visible_.TryPushBack(index); !added) {
+                Log::Warning(LogEditorFramework,
+                             "The Message Log could not list every message ({Error})",
+                             ErrorCodeName(added.Error()));
+                break;
+            }
+        }
+
+        listingVersion_ = listing->Version();
+    }
+
+    messages_->ClearSelection();
+    messages_->Refresh();
+    // 상태 글은 listing이 줄 때만 보인다.
+    ShowStatus(listing != nullptr ? listing->StatusText() : Text());
+    const bool empty = empty_ && visible_.IsEmpty();
+    if (empty_) {
+        empty_->SetVisibility(empty ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
+    }
+
+    messages_->SetVisibility(empty ? ui::Visibility::Collapsed : ui::Visibility::Visible);
+    InvalidateLayout();
+}
+
+uint64 MessageLogListView::MessageKeyAt(Vec2 window) const noexcept {
+    for (usize at = 0; at < messages_->ChildCount(); ++at) {
+        auto* row = ui::ElementCast<MessageLogMessageRow>(messages_->ChildAt(at));
+        if (row && row->GetGeometry().Contains(window)) {
+            return row->Key();
+        }
+    }
+
+    return 0;
+}
+
+Vec2 MessageLogListView::ComputeDesiredSize(float) const noexcept {
+    return content_ ? content_->GetDesiredSize() : Vec2{};
+}
+
+Result<void> MessageLogListView::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (!initialized_) {
+        return Result<void>::Success();
+    }
+
+    auto arranged = content_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
+    if (arranged) {
+        arranged = rowMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {}, {}, {}));
+    }
+
+    return arranged;
+}
+
+ui::KeyReply MessageLogListView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    const input::InputEvent& event = key.input;
+    if (event.type == input::InputEventType::KeyDown) {
+        (void)EnsureCurrent();
+        const bool command = (key.chord.control || key.chord.super) && !key.chord.alt;
+        if (command && event.key == input::Key::C) {
+            CopySelected();
+            return ui::KeyReply::Handled();
+        }
+
+        if (event.key == input::Key::Enter && !key.chord.control && !key.chord.alt &&
+            CanOpenSelected()) {
+            OpenSelected();
+            return ui::KeyReply::Handled();
+        }
+    }
+
+    return Element::OnKeyEvent(key);
+}
+
+ui::PointerReply MessageLogListView::OnPointerEvent(const ui::PointerEvent& event) noexcept {
+    // 메시지 목록 위 오른쪽 누름을 놓으면 행 메뉴다(ListView는 왼쪽 누름만 받는다). 누른 행이
+    // 골라져 있지 않으면 그것만 고른다(UE).
+    if (!initialized_ || event.button != input::MouseButton::Right ||
+        event.type != ui::PointerEventType::Up ||
+        messages_->GetVisibility() == ui::Visibility::Collapsed ||
+        !messages_->GetGeometry().Contains(event.position)) {
+        return Element::OnPointerEvent(event);
+    }
+
+    const uint64 key = MessageKeyAt(event.position);
+    if (key == 0) {
+        return Element::OnPointerEvent(event);
+    }
+
+    // 낡은 행을 눌렀으면 다시 짓기만 한다(누른 행은 이미 다른 메시지일 수 있다).
+    if (!EnsureCurrent()) {
+        return {.handled = true};
+    }
+
+    if (!messages_->IsSelected(key)) {
+        messages_->ClearSelection();
+        if (auto selected = messages_->SetItemSelection(key, true); !selected) {
+            Log::Warning(LogEditorFramework,
+                         "The Message Log could not select the pressed message ({Error})",
+                         ErrorCodeName(selected.Error()));
+        }
+    }
+
+    ui::AffineTransform2D inverse;
+    if (GetGeometry().render.TryInverse(inverse)) {
+        if (auto opened = rowMenu_->OpenAt(inverse.Apply(event.position), event.userId,
+                                           ui::FocusCause::Pointer);
+            !opened) {
+            Log::Warning(LogEditorFramework, "The Message Log menu could not open ({Error})",
+                         ErrorCodeName(opened.Error()));
+        }
+    }
+
+    return {.handled = true};
+}
+
+} // namespace rocks::editor

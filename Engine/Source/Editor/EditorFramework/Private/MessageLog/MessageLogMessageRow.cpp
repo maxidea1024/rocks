@@ -89,9 +89,18 @@ Result<void> MessageLogMessageRow::Initialize(OpenHandler&& onOpen) noexcept {
             return Result<void>::Failure(label.Error());
         }
 
-        // 위치 글만 툴팁(전체 경로)을 받는다. 누르기는 행이 받는다(글은 처리하지 않아 올라온다).
-        if (slot != &location_) {
+        // 메시지와 위치 글은 툴팁(잘린 글 전체, 전체 경로)을 받는다. 누르기는 행이 받는다(글은
+        // 처리하지 않아 올라온다).
+        if (slot == &code_) {
             label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+        }
+
+        if (slot == &text_) {
+            if (auto cut =
+                    ui::EnableEllipsis(*label.Value(), allocator_, shaper_, ui::NormalFontSize);
+                !cut) {
+                return cut;
+            }
         }
 
         label.Value()->SetClipToBounds(true);
@@ -117,10 +126,12 @@ Result<void> MessageLogMessageRow::Bind(ui::TableItem item,
 
     item_ = item;
     severity_ = message.severity;
-    hasLocation_ = message.location.HasPath();
+    hasLocation_ = message.location.HasText();
     StringBuilder<256> location(allocator_);
     Result<void> bound = Result<void>::Success();
-    if (hasLocation_) {
+    if (!message.location.name.IsEmpty()) {
+        bound = location.TryAppend(message.location.name);
+    } else if (hasLocation_) {
         const StringView name = MessageFileName(message.location.path);
         bound = message.location.line == 0
                     ? location.TryAppend(name)
@@ -145,8 +156,10 @@ Result<void> MessageLogMessageRow::Bind(ui::TableItem item,
     }
 
     if (bound && hasLocation_) {
-        bound = ui::SetTextToolTip(*location_, allocator_, shaper_,
-                                   Text::FromValue(message.location.path));
+        bound =
+            ui::SetTextToolTip(*location_, allocator_, shaper_,
+                               Text::FromValue(message.location.HasPath() ? message.location.path
+                                                                          : message.location.name));
     }
 
     if (!bound) {
