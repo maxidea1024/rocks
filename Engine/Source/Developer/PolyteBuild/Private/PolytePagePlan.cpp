@@ -1,0 +1,294 @@
+#include "PolytePagePlan.h"
+
+#include <Core/Algorithms.h>
+#include <Core/Math/MathUtility.h>
+#include <Shared/PolyteLayout.h>
+
+namespace rocks::polyte_build {
+
+using namespace polyte_layout;
+
+namespace {
+
+namespace polyte_page_plan {
+
+constexpr uint32 MaxPages = PolyteNodePageMask + 1u;
+constexpr uint32 RootPageKb = PolyteRootPageWords / 256;
+constexpr uint32 MortonBits = 10;
+
+struct GroupOrder {
+    uint32 level = 0;
+    uint32 place = 0;
+    uint32 group = 0;
+};
+
+// 아래 10 bit를 세 칸마다 하나씩 벌린다.
+uint32 SpreadBits(uint32 value) noexcept {
+    value = (value | (value << 16)) & 0x030000ffu;
+    value = (value | (value << 8)) & 0x0300f00fu;
+    value = (value | (value << 4)) & 0x030c30c3u;
+    return (value | (value << 2)) & 0x09249249u;
+}
+
+// 거친 묶음이 먼저이고 한 단계 안에서는 Morton 차례다. 단계마다 방향을 뒤집어 한 단계의 끝과 다음
+// 단계의 처음이 가깝다.
+Result<void> OrderGroups(const PolyteDag& dag, Array<GroupOrder>& order) noexcept {
+    if (auto sized = order.TryResize(dag.groups.Size()); !sized) {
+        return sized;
+    }
+
+    Vec3 low = dag.groups[0].lodSphere.center;
+    Vec3 high = low;
+    for (const PolyteClusterGroup& group : dag.groups) {
+        const Vec3& center = group.lodSphere.center;
+        low = Vec3(math::Min(low.x, center.x), math::Min(low.y, center.y),
+                   math::Min(low.z, center.z));
+        high = Vec3(math::Max(high.x, center.x), math::Max(high.y, center.y),
+                    math::Max(high.z, center.z));
+    }
+
+    const Vec3 size = high - low;
+    const float largest = math::Max(size.x, math::Max(size.y, size.z));
+    const float last = static_cast<float>((1u << MortonBits) - 1u);
+    const float scale = largest > 0.0f ? last / largest : 0.0f;
+    const auto cell = [&](float value) noexcept {
+        return SpreadBits(static_cast<uint32>(math::Min(value * scale + 0.5f, last)));
+    };
+    for (uint32 index = 0; index < dag.groups.Size(); ++index) {
+        const PolyteClusterGroup& group = dag.groups[index];
+        const Vec3 offset = group.lodSphere.center - low;
+        const uint32 code = cell(offset.x) | (cell(offset.y) << 1) | (cell(offset.z) << 2);
+        order[index].level = group.level;
+        order[index].place = (group.level & 1u) != 0 ? ~code : code;
+        order[index].group = index;
+    }
+
+    algo::Sort(order.View(), [](const GroupOrder& a, const GroupOrder& b) noexcept {
+        if (a.level != b.level) {
+            return a.level > b.level;
+        }
+
+        return a.place != b.place ? a.place < b.place : a.group < b.group;
+    });
+    return Result<void>::Success();
+}
+
+struct ChildOrder {
+    float along = 0.0f;
+    uint32 cluster = 0;
+};
+
+class Planner {
+public:
+    Planner(const PolyteDag& dag, Span<const ClusterPiece> pieces, Span<const ClusterCode> codes,
+            PagePlan& plan, PolyteEncodedMesh& out) noexcept
+        : dag_(dag), pieces_(pieces), codes_(codes), plan_(plan), out_(out),
+          children_(plan.pieces.GetAllocator()) {
+    }
+
+    Result<void> Run() noexcept {
+        Array<GroupOrder> order(plan_.pieces.GetAllocator());
+        if (auto ordered = OrderGroups(dag_, order); !ordered) {
+            return ordered;
+        }
+
+        if (!plan_.places.TryResize(pieces_.Size()) || !out_.groups.TryResize(dag_.groups.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const GroupOrder& entry : order) {
+            if (auto placed = PlaceGroup(entry.group); !placed) {
+                return placed;
+            }
+        }
+
+        if (auto closed = plan_.pageStarts.TryPushBack(static_cast<uint32>(plan_.pieces.Size()));
+            !closed) {
+            return closed;
+        }
+
+        out_.rootPageCount = math::Min(rootPages_, static_cast<uint32>(out_.pages.Size()));
+        if (auto linked = LinkParents(); !linked) {
+            return linked;
+        }
+
+        return LinkPages();
+    }
+
+    void SetRootPages(uint32 count) noexcept {
+        rootPages_ = count;
+    }
+
+private:
+    Result<void> PlaceGroup(uint32 number) noexcept {
+        const PolyteClusterGroup& group = dag_.groups[number];
+        children_.Clear();
+        for (const uint32 child : dag_.Children(group)) {
+            const Vec3& center = dag_.set.clusters[child].sphere.center;
+            if (auto added =
+                    children_.TryPushBack(ChildOrder{center.x + center.y + center.z, child});
+                !added) {
+                return added;
+            }
+        }
+
+        algo::Sort(children_.View(), [](const ChildOrder& a, const ChildOrder& b) noexcept {
+            return a.along != b.along ? a.along < b.along : a.cluster < b.cluster;
+        });
+        out_.groups[number].firstPart = static_cast<uint32>(out_.parts.Size());
+        for (const ChildOrder& child : children_) {
+            for (uint32 piece = child.cluster; piece != PolyteNoGroup;
+                 piece = pieces_[piece].next) {
+                if (auto placed = PlacePiece(number, piece); !placed) {
+                    return placed;
+                }
+            }
+        }
+
+        out_.groups[number].partCount =
+            static_cast<uint32>(out_.parts.Size()) - out_.groups[number].firstPart;
+        return Result<void>::Success();
+    }
+
+    Result<void> PlacePiece(uint32 group, uint32 piece) noexcept {
+        const uint32 words = codes_[piece].Words();
+        const uint32 limit =
+            out_.pages.Size() <= rootPages_ ? PolyteRootPageWords : PolyteStreamingPageWords;
+        if (out_.pages.IsEmpty() || out_.pages.Last().wordCount + words > limit) {
+            if (auto opened = OpenPage(); !opened) {
+                return opened;
+            }
+        }
+
+        PolyteEncodedPage& page = out_.pages.Last();
+        const uint32 number = static_cast<uint32>(out_.pages.Size()) - 1;
+        if (page.partCount == 0 || out_.parts.Last().group != group) {
+            PolyteEncodedPart part;
+            part.group = group;
+            part.page = number;
+            part.firstCluster = page.clusterCount;
+            if (auto added = out_.parts.TryPushBack(part); !added) {
+                return added;
+            }
+
+            ++page.partCount;
+        }
+
+        plan_.places[piece] = PiecePlace{number, page.clusterCount};
+        ++out_.parts.Last().clusterCount;
+        ++page.clusterCount;
+        page.wordCount += words;
+        return plan_.pieces.TryPushBack(piece);
+    }
+
+    Result<void> OpenPage() noexcept {
+        if (out_.pages.Size() == MaxPages) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        PolyteEncodedPage page;
+        page.wordCount = PolytePageHeaderWords;
+        page.firstPart = static_cast<uint32>(out_.parts.Size());
+        if (auto started = plan_.pageStarts.TryPushBack(static_cast<uint32>(plan_.pieces.Size()));
+            !started) {
+            return started;
+        }
+
+        return out_.pages.TryPushBack(page);
+    }
+
+    // 묶음마다 부모 cluster의 자리를 적는다.
+    Result<void> LinkParents() noexcept {
+        for (usize number = 0; number < dag_.groups.Size(); ++number) {
+            const PolyteClusterGroup& group = dag_.groups[number];
+            PolyteEncodedGroup& encoded = out_.groups[number];
+            encoded.firstParent = static_cast<uint32>(out_.groupParents.Size());
+            for (uint32 index = 0; index < group.parentCount; ++index) {
+                for (uint32 piece = group.firstParent + index; piece != PolyteNoGroup;
+                     piece = pieces_[piece].next) {
+                    const PiecePlace& place = plan_.places[piece];
+                    if (auto added = out_.groupParents.TryPushBack(
+                            (place.page << PolytePlacePageShift) | place.index);
+                        !added) {
+                        return added;
+                    }
+                }
+            }
+
+            encoded.parentCount =
+                static_cast<uint32>(out_.groupParents.Size()) - encoded.firstParent;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // page에 든 묶음의 부모가 있는 page가 먼저 올라와야 한다.
+    Result<void> LinkPages() noexcept {
+        for (uint32 number = 0; number < out_.pages.Size(); ++number) {
+            PolyteEncodedPage& page = out_.pages[number];
+            page.firstDependency = static_cast<uint32>(out_.pageDependencies.Size());
+            for (uint32 index = 0; index < page.partCount; ++index) {
+                const PolyteEncodedGroup& group =
+                    out_.groups[out_.parts[page.firstPart + index].group];
+                for (uint32 parent = 0; parent < group.parentCount; ++parent) {
+                    const uint32 needed =
+                        out_.groupParents[group.firstParent + parent] >> PolytePlacePageShift;
+                    if (needed == number || needed < out_.rootPageCount) {
+                        continue;
+                    }
+
+                    // 거친 단계를 먼저 놓았으므로 부모는 늘 앞에 있다.
+                    if (needed > number) {
+                        return Result<void>::Failure(ErrorCode::CycleDetected);
+                    }
+
+                    if (auto added = AddDependency(page, needed); !added) {
+                        return added;
+                    }
+                }
+            }
+
+            algo::Sort(
+                out_.pageDependencies.View().Slice(page.firstDependency, page.dependencyCount));
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> AddDependency(PolyteEncodedPage& page, uint32 needed) noexcept {
+        for (uint32 index = 0; index < page.dependencyCount; ++index) {
+            if (out_.pageDependencies[page.firstDependency + index] == needed) {
+                return Result<void>::Success();
+            }
+        }
+
+        ++page.dependencyCount;
+        return out_.pageDependencies.TryPushBack(needed);
+    }
+
+    const PolyteDag& dag_;
+    Span<const ClusterPiece> pieces_;
+    Span<const ClusterCode> codes_;
+    PagePlan& plan_;
+    PolyteEncodedMesh& out_;
+    Array<ChildOrder> children_;
+    uint32 rootPages_ = 1;
+};
+
+} // namespace polyte_page_plan
+
+} // namespace
+
+Result<void> PlanPages(const PolyteDag& dag, Span<const ClusterPiece> pieces,
+                       Span<const ClusterCode> codes, uint32 minimumResidencyKb, PagePlan& plan,
+                       PolyteEncodedMesh& out) noexcept {
+    using namespace polyte_page_plan;
+
+    Planner planner(dag, pieces, codes, plan, out);
+    const uint32 pages =
+        minimumResidencyKb / RootPageKb + (minimumResidencyKb % RootPageKb != 0 ? 1 : 0);
+    planner.SetRootPages(math::Min(math::Max(pages, 1u), MaxPages));
+    return planner.Run();
+}
+
+} // namespace rocks::polyte_build

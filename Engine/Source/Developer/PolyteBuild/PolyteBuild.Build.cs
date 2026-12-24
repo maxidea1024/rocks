@@ -13,10 +13,14 @@ public sealed class PolyteBuild : EngineModuleRules
 
     protected override UnityMode Unity => UnityMode.On;
 
+    // C++ and HLSL shared layout headers (Engine/Shaders/Shared): the Polyte page layout, which the encoder writes.
+    protected override IReadOnlyList<string> PrivateIncludeDirectories(BuildContext context) => [context.PathInRoot("Engine/Shaders")];
+
     // Task: the scheduler the groups of one level are shared with.
     protected override string[] PublicDependencies => ["Core", "Task"];
 
     // MeshReduction: triangle reduction, cluster building and grouping. RenderBase: LcgFractionStream, the random sequence of UE that keeps
-    // the widened edges of foliage cards from looking alike.
-    protected override string[] PrivateDependencies => ["MeshReduction", "RenderBase"];
+    // the widened edges of foliage cards from looking alike. Mesh: the vertex value codec and the page reader, which the tests check the
+    // encoder with. DeterministicMath: the tangent angle and the size average of the automatic precision.
+    protected override string[] PrivateDependencies => ["MeshReduction", "RenderBase", "Mesh", "DeterministicMath"];
 }

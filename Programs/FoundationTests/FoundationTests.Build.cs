@@ -343,7 +343,7 @@ public abstract class TestsModule : ModuleRules
         // The distance field tests check thread independence with a worker scheduler; the BVH tests draw triangles from LcgFractionStream.
         ["MeshRepresentation"] = ["RenderBase", "Task"],
         // The cluster hierarchy tests check thread independence with a worker scheduler and find shared positions with MeshReduction.
-        ["PolyteBuild"] = ["MeshReduction", "Task"],
+        ["PolyteBuild"] = ["Mesh", "MeshReduction", "RenderBase", "Task"],
         // The lane transfer tests check the reflected fixture structs (Object references, weak references) against the schema rule.
         ["MetaSchema"] = ["ReflectionTestFixtures"],
         ["ModuleLoader"] = ["DynamicModuleTestApi"],

@@ -1,0 +1,119 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
+#include <Core/Result.h>
+
+// Polyte page를 CPU에서 읽는다(Docs/Design/Polyte 3.2–3.3절). 로드 검증과 시험이 쓴다. GPU는 같은
+// 배치(Engine/Shaders/Shared/PolyteLayout.h)를 셰이더로 읽는다.
+namespace rocks {
+
+inline constexpr uint32 PolytePageMaxUvChannels = 8;
+// cluster 하나의 섹션 구간 수 상한이다.
+inline constexpr uint32 PolytePageMaxSectionRanges = 128;
+
+// 섹션이 같은 삼각형 구간이다.
+struct PolyteSectionRange {
+    uint32 section = 0;
+    uint32 firstTriangle = 0;
+    uint32 triangleCount = 0;
+};
+
+// cluster 머리를 푼 것이다. 자리(Place)는 page 처음부터 센 word 번호다.
+struct PolytePageCluster {
+    uint32 vertexCount = 0;
+    uint32 triangleCount = 0;
+    uint32 level = 0;
+    uint32 group = 0;
+    // 더 자세한 cluster가 메시에 없다.
+    bool finest = false;
+    bool tangents = false;
+    uint32 uvChannels = 0;
+    uint32 sectionRangeCount = 0;
+
+    Vec3 lodCenter{};
+    float lodRadius = 0.0f;
+    float lodError = 0.0f;
+    float edgeLength = 0.0f;
+    Vec3 boxCenter{};
+    Vec3 boxExtent{};
+
+    // 위치 격자의 간격은 2^-positionPrecision cm다.
+    int32 positionPrecision = 0;
+    int32 positionMin[3] = {};
+    uint32 positionBits[3] = {};
+    uint32 normalBits = 0;
+    uint32 tangentBits = 0;
+    uint32 colorMin[4] = {};
+    uint32 colorBits[4] = {};
+    uint32 attributeBits = 0;
+
+    uint32 trianglePlace = 0;
+    uint32 positionPlace = 0;
+    uint32 attributePlace = 0;
+    uint32 uvInfoPlace = 0;
+};
+
+struct PolytePageVertex {
+    Vec3 normal{};
+    // cluster에 tangent가 없으면 0이다.
+    Vec3 tangent{};
+    float binormalSign = 1.0f;
+    // 색이 없는 메시는 흰색이다.
+    Vec4 color{};
+    Vec2 uv[PolytePageMaxUvChannels] = {};
+};
+
+// page 하나를 읽는다. Open이 모든 자리와 번호를 검사하므로 그 뒤의 읽기는 실패하지 않는다.
+//
+// 사용 예:
+//   auto page = PolytePageView::Open(words, sectionCount);
+//   if (!page) { return Result<void>::Failure(page.Error()); }
+//   for (uint32 index = 0; index < page.Value().ClusterCount(); ++index) {
+//       const PolytePageCluster cluster = page.Value().Cluster(index);
+//       const Vec3 first = page.Value().Position(cluster, 0);
+//   }
+//
+// 수명: words를 빌린다. 스레드: 읽기만 하므로 여러 스레드에서 함께 써도 된다.
+class PolytePageView {
+public:
+    // words를 검사하고 연다. 오류: 배치에 맞지 않으면 CorruptData다 — 크기나 자리가 page를 벗어남,
+    // bit 수가 한도를 넘음, 정점 번호가 정점 수 이상, 창(앞서 쓴 가장 큰 번호에서 32칸)을 벗어난
+    // 정점, sectionCount 이상인 섹션, 이어지지 않는 섹션 구간, 유한하지 않은 상자나 구.
+    ROCKS_MESH_API static Result<PolytePageView> Open(Span<const uint32> words,
+                                                      uint32 sectionCount) noexcept;
+
+    ROCKS_MESH_API uint32 ClusterCount() const noexcept;
+
+    // index는 ClusterCount()보다 작아야 한다.
+    ROCKS_MESH_API PolytePageCluster Cluster(uint32 index) const noexcept;
+
+    ROCKS_MESH_API PolyteSectionRange SectionRange(uint32 cluster, uint32 range) const noexcept;
+
+    // 삼각형의 정점 번호 셋이다. 도는 방향은 원본과 같다.
+    ROCKS_MESH_API void Triangle(const PolytePageCluster& cluster, uint32 triangle,
+                                 uint32 (&vertices)[3]) const noexcept;
+
+    // 메시 공간 위치(cm)다. 같은 격자점이면 cluster가 달라도 bit까지 같다.
+    ROCKS_MESH_API Vec3 Position(const PolytePageCluster& cluster, uint32 vertex) const noexcept;
+
+    ROCKS_MESH_API PolytePageVertex Attributes(const PolytePageCluster& cluster,
+                                               uint32 vertex) const noexcept;
+
+private:
+    explicit PolytePageView(Span<const uint32> words) noexcept : words_(words) {
+    }
+
+    bool CheckCluster(uint32 index, uint32 sectionCount) const noexcept;
+    uint32 Header(uint32 cluster, uint32 word) const noexcept;
+    float HeaderFloat(uint32 cluster, uint32 word) const noexcept;
+    // place번째 word부터 bit만큼 뒤에서 count(≤ 32) bit를 읽는다.
+    uint32 Bits(uint32 place, uint64 bit, uint32 count) const noexcept;
+    bool Holds(uint32 place, uint64 bits) const noexcept;
+
+    Span<const uint32> words_;
+};
+
+} // namespace rocks

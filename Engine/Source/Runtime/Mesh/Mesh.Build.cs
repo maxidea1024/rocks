@@ -23,5 +23,9 @@ public sealed class Mesh : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
+    // C++ and HLSL shared layout headers (Engine/Shaders/Shared): the Polyte page layout, which the page reader decodes
+    // (Docs/Design/Polyte section 3.2).
+    protected override IReadOnlyList<string> PrivateIncludeDirectories(BuildContext context) => [context.PathInRoot("Engine/Shaders")];
+
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "AssetRuntime", "Collision", "PhysicsAssets", "MeshSource", "Material", "GraphicsTypes", "Animation"];
 }
