@@ -163,6 +163,11 @@ TEST(GraphView_CommentArrangeAlign) {
     canvas.SetSelection(nodes, outer);
     CHECK(canvas.CanAlignSelection() && canvas.CanStackSelection());
     CHECK(!canvas.CanDistributeSelection());
+    // 안의 노드는 주석을 따라가 하나로 센다. 맞출 짝이 없다.
+    const Guid held[] = {SampleParamB};
+    canvas.SetSelection(held, outer);
+    CHECK(!canvas.CanAlignSelection() && !canvas.CanStackSelection());
+    canvas.SetSelection(nodes, outer);
     REQUIRE(canvas.AlignSelection(GraphAlignment::Top, SampleAdd).IsSuccess());
     REQUIRE(comment.bench.Paint());
     const Vec2 shift{0, CommentPlaceAdd.y - OuterPlace.y};
@@ -182,6 +187,37 @@ TEST(GraphView_CommentArrangeAlign) {
     CHECK(comment.CommentAt(OuterComment, OuterPlace));
     CHECK(comment.NodeAt(SampleParamB, {CommentPlaceB.x, CommentPlaceA.y}));
     CHECK(comment.NodeAt(SampleParamA, CommentPlaceA));
+}
+
+// 소수 자리에서도 노드는 기준과 정확히 같은 자리에 서고(다시 걸면 바꿀 것이 없다), 주석을 옮겨도
+// 크기는 그대로다.
+TEST(GraphView_CommentArrangeKeepsExactPlaces) {
+    constexpr Vec2 Nudge{0.3f, 0.7f};
+    CommentBench comment(Nudge);
+    REQUIRE(comment.ok);
+    GraphCanvas& canvas = comment.Canvas();
+    const Guid nodes[] = {SampleAdd, SampleToggle};
+    canvas.SetSelection(nodes);
+    REQUIRE(canvas.AlignSelection(GraphAlignment::Top, SampleAdd).IsSuccess());
+    const Vec2 add = CommentPlaceAdd + Nudge;
+    REQUIRE(comment.bench.Paint());
+    const Optional<Box2<float>> aligned = canvas.NodeBounds(SampleToggle);
+    REQUIRE(aligned);
+    CHECK(comment.NodeAt(SampleToggle, {aligned->min.x, add.y}));
+    REQUIRE(canvas.AlignSelection(GraphAlignment::Top, SampleAdd).IsSuccess());
+    REQUIRE(comment.Undo());
+    CHECK(!comment.model->CanUndo());
+
+    const Guid single[] = {SampleAdd};
+    const Guid outer[] = {OuterComment};
+    canvas.SetSelection(single, outer);
+    for (const GraphAlignment alignment :
+         {GraphAlignment::Middle, GraphAlignment::Right, GraphAlignment::Bottom}) {
+        REQUIRE(canvas.AlignSelection(alignment, SampleAdd).IsSuccess());
+        REQUIRE(comment.bench.Paint());
+        CHECK(comment.DocumentSize(OuterComment) == OuterSize);
+        CHECK(comment.DocumentSize(InnerComment) == InnerSize);
+    }
 }
 
 TEST(GraphView_CommentArrangeAuto) {
@@ -205,6 +241,11 @@ TEST(GraphView_CommentArrangeAuto) {
     while (comment.model->CanUndo()) {
         REQUIRE(comment.Undo());
     }
+
+    // 노드가 하나뿐인 주석은 정리할 것이 없다.
+    const Guid inner[] = {InnerComment};
+    canvas.SetSelection({}, inner);
+    CHECK(!canvas.CanAutoArrange());
 
     // 전체를 정리해도 노드는 제 상자 안에 있고, 두 번째는 바꿀 것이 없다.
     canvas.ClearSelection();

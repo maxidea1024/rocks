@@ -428,8 +428,12 @@ bool MaterialEditorWindow::SelfCheckNodeDetails(const PanelSelfCheckContext& con
             expect(canvas_->UndoEdit(), "the comment colour change is one undo step");
         }
 
-        expect(canvas_->UndoEdit() && canvas_->SelectedComments().IsEmpty(),
-               "one undo removes the comment of the details check");
+        expect(canvas_->UndoEdit(), "one undo removes the comment of the details check");
+        // 사라진 주석은 다음 배치에서 선택에서 빠진다.
+        if (context.drawFrames.IsBound()) {
+            expect(context.drawFrames.Execute() && canvas_->SelectedComments().IsEmpty(),
+                   "the removed comment leaves the selection");
+        }
     }
 
     expect(canvas_->UndoEdit(), "one undo removes the Constant3 node of the details check");

@@ -61,6 +61,7 @@ public:
             out.hidden = hidden;
             out.inactive = inactive;
             out.name = name.IsEmpty() ? Text() : Text::FromValue(name);
+            out.unnamed = unnamed;
             out.toolTip = toolTip.IsEmpty() ? Text() : Text::FromValue(toolTip);
         }
     }
@@ -68,6 +69,7 @@ public:
     bool hidden = false;
     bool inactive = false;
     bool changed = false;
+    bool unnamed = false;
     StringView name{};
     StringView toolTip{};
     uint32 updates = 0;
@@ -356,6 +358,28 @@ TEST(GraphView_PresenterNamesPin) {
         [](const GraphPinRef&) noexcept { return Text::FromValue("Source"); }));
     REQUIRE(bench.canvas->MakeToolTip());
     CHECK(bench.shaper->LastText() == "Source");
+}
+
+// 이름을 쓰지 않는 핀은 서술 이름도 키도 보이지 않고, 상대 핀의 메뉴에는 노드 제목만 나온다(UE
+// 이름 없는 출력 — SpaceText).
+TEST(GraphView_PresenterUnnamedPin) {
+    PresenterBench bench;
+    OnePinPresenter look(bench.env.typeAdd, bench.env.pinA);
+    look.name = RenamedPin;
+    look.unnamed = true;
+    REQUIRE(bench.Start(look));
+    const GraphNodePinContent* pin = bench.Input(SampleAdd, bench.env.pinA);
+    REQUIRE(pin != nullptr);
+    CHECK(pin->name.IsEmpty());
+    const GraphNodePinContent* other = bench.Input(SampleAdd, bench.env.pinB);
+    REQUIRE(other != nullptr);
+    CHECK(!other->name.IsEmpty());
+    // 이름이 돌아오면 글도 돌아온다.
+    bench.presenter->unnamed = false;
+    REQUIRE(bench.Refresh(true));
+    pin = bench.Input(SampleAdd, bench.env.pinA);
+    REQUIRE(pin != nullptr);
+    CHECK(TextIs(pin->name, RenamedPin));
 }
 
 // Update가 거짓이면 어느 노드도 다시 채우지 않고, 참이면 모두 한 번 다시 채운다(요소는 그대로).

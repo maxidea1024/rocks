@@ -155,6 +155,11 @@ public:
         return hintShown_;
     }
 
+    // 마지막 장면 프레임에 이 화면이 실은 격자 선 수다(시험·진단 — 다른 장면의 선은 세지 않는다).
+    uint64 LastGridLines() const noexcept {
+        return lastGridLines_;
+    }
+
     EditorViewportView& View() const noexcept {
         return *view_;
     }
@@ -224,6 +229,7 @@ private:
     UniquePtr<ShellMenuToolBar> toolBar_;
     SceneViewRegistration registration_{};
     EditorPreviewHint hintShown_ = EditorPreviewHint::None;
+    uint64 lastGridLines_ = 0;
     bool hasNotice_ = false;
     bool toolBarTried_ = false;
     bool initialized_ = false;

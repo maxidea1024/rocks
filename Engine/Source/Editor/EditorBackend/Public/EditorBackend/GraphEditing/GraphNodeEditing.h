@@ -180,9 +180,9 @@ private:
     // 새 노드나 새 주석의 속성 바이트와, 하나마다 따로 정하는 필드다.
     Result<void> WriteDefaults(const GraphSessionRead& read, Name nodeType, Array<uint8>& out,
                                Span<const StringView>& identity) const noexcept;
-    // item의 속성을 properties로 바꾸는 명령을 list에 넣는다.
-    Result<void> AppendProperties(nodegraph::GraphCommandList& list, Guid item,
-                                  Span<const uint8> properties) const noexcept;
+    // item의 속성을 properties로 바꾸는 명령을 list에 넣는다. 주석의 자리와 크기는 문서의 것이다.
+    Result<void> AppendProperties(const GraphSessionRead& read, nodegraph::GraphCommandList& list,
+                                  Guid item, Span<const uint8> properties) const noexcept;
     // 구독을 모두 뗀다.
     void Detach() noexcept;
     void Stop() noexcept;

@@ -364,12 +364,11 @@ bool MeshPreview::SelfCheck(const PanelSelfCheckContext& context) const noexcept
     // 위에서 본 직교 화면과 격자다(하늘 구가 메시를 가리지 않고 격자 선이 나와야 한다).
     EditorViewportView& view = viewport_->View();
     const bool grid = view.IsGridVisible();
-    const uint64 linesBefore = scenes_->LastEditorElementLines();
     view.SetViewportType(EditorViewportType::Top);
     view.SetGridVisible(true);
     viewport_->RequestFrame();
     const bool framed = context.drawFrames.Execute() && context.drawFrames.Execute();
-    const bool lines = scenes_->LastEditorElementLines() > linesBefore;
+    const bool lines = viewport_->LastGridLines() > 0;
     const bool captured =
         framed && context.capture.Execute(skeletal ? SkeletalMeshPreviewTopCaptureName
                                                    : StaticMeshPreviewTopCaptureName);

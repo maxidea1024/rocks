@@ -42,8 +42,8 @@ TEST(GraphView_CommentShownAndHit) {
     const Vec2 outerEnd = OuterPlace + OuterSize;
     CHECK(canvas.HitTestGraph(outerEnd - Vec2{3, 3}).zone == GraphCommentZone::BottomRight);
     CHECK(canvas.HitTestGraph({outerEnd.x - 3, 220}).zone == GraphCommentZone::Right);
-    // 몸통은 적중이 없고 노드는 주석보다 앞선다.
-    CHECK(canvas.HitTestGraph({outerEnd.x - 20, 340}).kind == GraphHitKind::None);
+    // 연결선이 지나지 않는 몸통은 적중이 없고 노드는 주석보다 앞선다.
+    CHECK(canvas.HitTestGraph({60, 340}).kind == GraphHitKind::None);
     const GraphHit onNode = canvas.HitTestGraph(comment.Grab(SampleParamA));
     CHECK(onNode.kind == GraphHitKind::Node && onNode.node == SampleParamA);
 

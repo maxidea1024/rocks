@@ -38,7 +38,8 @@ struct GraphNodeContentInput {
 // retainedPins로 핀 줄을 만들고 제목이 빨강이다 — 실패 로그는 부른 쪽이 노드마다 한 번 남긴다.
 // 제목은 서술 menu.displayName(비면 종류 Name 원문), 핀 이름은 displayName(비면 데이터 핀은 키
 // 원문, 흐름 핀은 이름 없음)이다. presenter가 있으면 서술 핀마다 모양을 물어 숨길 핀을 빼고(연결이
-// 있으면 hiddenInputs·hiddenOutputs에 적는다) 흐림·이름·툴팁을 쓴다. 흐린 핀은 값 편집기가 없다.
+// 있으면 hiddenInputs·hiddenOutputs에 적는다) 흐림·이름(없음도 정한다)·툴팁을 쓴다. 흐린 핀은 값
+// 편집기가 없다.
 //
 // 핀 값(11.4.7절 NG5e2 GD-V51·GD-V52): 연결 없는 입력 Data 핀(정책 Hidden 아님)은 도메인 schema의
 // DescribePinValue로 편집기 kind를 정하고, 저장 값이 있으면 DecodePinValue로 읽는다(실패면

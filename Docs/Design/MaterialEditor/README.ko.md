@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-24, 개정 35. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-24, 개정 36. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -19,7 +19,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [05-ME1Details](05-ME1Details/README.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 테이블, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
 | [06-Preview](06-Preview.ko.md) | 3D 미리보기: 도형과 고른 메시, 처음 도형, 안내 글, 툴바 묶음, 설정 |
 | [07-NodeDetails](07-NodeDetails.ko.md) | 노드 속성(ME2): 대리 객체, undo, 기준값, 에셋 참조 칸, 끄는 동안 반영, 하위 단계 |
-| [08-OutputNodePins](08-OutputNodePins.ko.md) | 결과 노드 핀: 설정과 연결에 따라 보이는 핀·흐린 핀·이름·툴팁, Make·Break Attributes 노드(MEP1–MEP9) |
+| [08-OutputNodePins](08-OutputNodePins.ko.md) | 결과 노드 핀: 설정과 연결에 따라 보이는 핀·흐린 핀·이름·툴팁, Make·Break Attributes 노드(MEP1–MEP11) |
 
 ## 요약
 
@@ -79,3 +79,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 33 | 2026-12-24 | 결과 노드 핀(8장): 사용자 지적으로, 결과 노드와 Make·Break Attributes 노드가 UE처럼 설정과 연결에 따라 필요한 핀만 보임. 쓰이지 않는 핀은 흐림 |
 | 34 | 2026-12-24 | 4.1a절 추가: UE 머티리얼 에디터의 탭마다 들어가는 단계(사용자 확정 — 순서는 그대로, 탭은 모두 구현) |
 | 35 | 2026-12-24 | MED2: 에셋 편집기 창의 첫 크기를 1000×600에서 작업 영역의 65%로 바로잡음(UE 주 배치의 창 크기) |
+| 36 | 2026-12-24 | 핀 세부를 UE와 대조해 맞춤(8장 MEP5·MEP10·MEP11): 다른 노드의 입력 이름을 UE처럼 짧게, 이름 없는 핀은 빈칸, 색 핀의 값 상자는 색 칸 |

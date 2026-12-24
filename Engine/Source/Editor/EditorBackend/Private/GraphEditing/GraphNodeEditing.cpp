@@ -310,7 +310,16 @@ Result<bool> GraphNodeEditing::ReadItem(const GraphSessionRead& read, Guid item,
         return Result<bool>::Success(false);
     }
 
-    if (auto written = document_->WriteComment(*comment, storage); !written) {
+    // 자리와 크기는 캔버스의 몫이라 담지 않는다. 상자를 끄는 동안 대리 값을 다시 읽지 않고, 고친
+    // 값을 쓸 때는 문서의 지금 자리를 쓴다(AppendProperties).
+    nodegraph::CommentBox shown(allocator_);
+    if (auto copied = nodegraph::CloneCommentBox(*comment, shown); !copied) {
+        return Result<bool>::Failure(copied.Error());
+    }
+
+    shown.position = {};
+    shown.size = {};
+    if (auto written = document_->WriteComment(shown, storage); !written) {
         return Result<bool>::Failure(written.Error());
     }
 
@@ -339,16 +348,25 @@ Result<void> GraphNodeEditing::WriteDefaults(const GraphSessionRead& read, Name 
     return document_->WriteComment(comment, out);
 }
 
-Result<void> GraphNodeEditing::AppendProperties(nodegraph::GraphCommandList& list, Guid item,
+Result<void> GraphNodeEditing::AppendProperties(const GraphSessionRead& read,
+                                                nodegraph::GraphCommandList& list, Guid item,
                                                 Span<const uint8> properties) const noexcept {
     if (!comments_) {
         return list.SetNodeProperties(graph_, item, properties);
     }
 
-    nodegraph::CommentBox comment(allocator_);
-    if (auto read = document_->ReadComment(properties, comment); !read) {
-        return read;
+    const nodegraph::CommentBox* current = FindGraphComment(read.Layout(), graph_, item);
+    if (current == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
+
+    nodegraph::CommentBox comment(allocator_);
+    if (auto decoded = document_->ReadComment(properties, comment); !decoded) {
+        return decoded;
+    }
+
+    comment.position = current->position;
+    comment.size = current->size;
 
     return list.SetComment(graph_, comment);
 }
@@ -540,7 +558,7 @@ Result<void> GraphNodeEditing::Reset(Span<const ObjectHandle> targets,
                 Array<uint8> properties(allocator_);
                 appended = document_->MakeReset(*entry, path, properties);
                 if (appended) {
-                    appended = AppendProperties(list, entry->node, properties.View());
+                    appended = AppendProperties(read.Value(), list, entry->node, properties.View());
                 }
             }
 
@@ -699,7 +717,7 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
 
         Result<void> appended = Result<void>::Success();
         if (write.propertiesChanged) {
-            appended = AppendProperties(list, entry.node, write.properties.View());
+            appended = AppendProperties(read.Value(), list, entry.node, write.properties.View());
         }
 
         if (appended && descriptionChanged) {

@@ -52,6 +52,19 @@ constexpr MaterialAttributePinKeys MaterialAttributeKeyTable[] = {
     {MaterialOutputPin::Surface, "", ""},
 };
 
+// 노드 위에 줄여 쓰는 입력 이름이다(UE UMaterialGraphNode::GetShortenPinName). 빈 글이면 이름을
+// 보이지 않는다.
+struct MaterialShortPinName {
+    StringView name;
+    StringView shown;
+};
+
+constexpr MaterialShortPinName MaterialShortInputNames[] = {
+    {"Coordinates", "UVs"},  {"TextureObject", "Tex"},   {"Input", ""},
+    {"Exponent", "Exp"},     {"AGreaterThanB", "A > B"}, {"AEqualsB", "A == B"},
+    {"ALessThanB", "A < B"}, {"MipLevel", "Level"},      {"MipBias", "Bias"},
+};
+
 bool SameMaterialPinLook(const MaterialPinLook& left, const MaterialPinLook& right) noexcept {
     return left.visible == right.visible && left.visibleInAttributes == right.visibleInAttributes &&
            left.active == right.active && left.label.View() == right.label.View();
@@ -259,12 +272,37 @@ bool MaterialPinPresenter::Update(const nodegraph::GraphReadView& view, Guid gra
     return Follow(pointer.Value()->traits, view, graph);
 }
 
+void PresentMaterialPinName(const nodegraph::PinDescriptor& pin,
+                            GraphPinPresentation& out) noexcept {
+    // 이름 없는 출력(결과 하나)은 핀 그림만 있다(UE CreateOutputPins — SpaceText).
+    if (pin.displayName.IsEmpty()) {
+        out.unnamed = true;
+        return;
+    }
+
+    if (pin.direction != nodegraph::PinDirection::Input) {
+        return;
+    }
+
+    for (const MaterialShortPinName& entry : MaterialShortInputNames) {
+        if (entry.name == pin.displayName) {
+            out.unnamed = entry.shown.IsEmpty();
+            out.name = out.unnamed ? Text() : Text::FromValue(entry.shown);
+            return;
+        }
+    }
+}
+
 void MaterialPinPresenter::Present(const GraphPinPresentationQuery& query,
                                    GraphPinPresentation& out) const noexcept {
     const bool isInput = query.pin.direction == nodegraph::PinDirection::Input;
     const bool isOutputNode = query.node.type == outputType_ && isInput;
     const bool isMake = query.node.type == makeType_ && isInput;
     const bool isBreak = query.node.type == breakType_ && !isInput;
+    if (!isOutputNode) {
+        PresentMaterialPinName(query.pin, out);
+    }
+
     if (!isOutputNode && !isMake && !isBreak) {
         return;
     }

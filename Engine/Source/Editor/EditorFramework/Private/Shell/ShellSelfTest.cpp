@@ -2025,6 +2025,9 @@ void CheckAssetFieldMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
 
     combo->Close();
     expect(!combo->IsOpen() && DrawShellFrames(windows), "the asset field menu closes");
+    // 검색어를 남기면 뒤 검사가 보는 Details가 걸러진 채다.
+    expect(grid->SetSearchText({}).IsOk() && DrawShellFrames(windows),
+           "the asset field search clears");
 }
 
 // 에셋 창 검사가 보는 셸 재료다(진행 소비자·확장 등록부·주 창 서랍 줄).

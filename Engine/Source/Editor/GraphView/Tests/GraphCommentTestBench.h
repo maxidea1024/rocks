@@ -53,23 +53,24 @@ inline Vec2 CommentPlaceFor(Guid node, usize index) noexcept {
 }
 
 struct CommentBench {
-    CommentBench() noexcept {
-        ok = Setup();
+    // nudge는 모든 자리에 더하는 거리다(소수 자리 시험).
+    explicit CommentBench(Vec2 nudge = {}) noexcept {
+        ok = Setup(nudge);
     }
 
-    bool Setup() noexcept {
+    bool Setup(Vec2 nudge) noexcept {
         GraphLayout& layout = bench.sample.layout.graphs[0];
         usize index = 0;
         for (NodeLayout& node : layout.nodes) {
-            node.position = CommentPlaceFor(node.node, index++);
+            node.position = CommentPlaceFor(node.node, index++) + nudge;
         }
 
         CommentBox& outer = layout.comments[0];
-        outer.position = OuterPlace;
+        outer.position = OuterPlace + nudge;
         outer.size = OuterSize;
         CommentBox inner(bench.env.allocator);
         inner.id = InnerComment;
-        inner.position = InnerPlace;
+        inner.position = InnerPlace + nudge;
         inner.size = InnerSize;
         inner.color = LinearColor(0.1f, 0.2f, 0.4f, 0.5f);
         if (!outer.text.TryAssign("Outer") || !inner.text.TryAssign("Inner") ||
@@ -301,6 +302,22 @@ struct CommentBench {
         for (const CommentBox& entry : read.Value().Layout().graphs[0].comments) {
             if (entry.id == comment) {
                 return Box2<float>(entry.position, entry.position + entry.size);
+            }
+        }
+
+        return {};
+    }
+
+    // 문서에 적힌 주석의 크기다(없으면 0).
+    Vec2 DocumentSize(Guid comment) noexcept {
+        auto read = model->Read();
+        if (!read) {
+            return {};
+        }
+
+        for (const CommentBox& entry : read.Value().Layout().graphs[0].comments) {
+            if (entry.id == comment) {
+                return entry.size;
             }
         }
 

@@ -27,13 +27,19 @@
 - **MEP4 쓰이지 않는 핀.** 보이지만 `IsMaterialOutputPinActive`가 거짓인 핀은 그림과 이름을 흐리게 칠하고 값 상자를 두지 않는다. 저장된 값은 남는다. 연결은 막지 않는다(UE와 같다). 노드 메뉴로 만든 노드가 핀을 스스로 고를 때도 숨은 핀을 빼지 않는다(UE `AutowireNewNode`와 같다).
   - 핀 색은 sRGB #5A5A5A다. UE 값 0.05(sRGB #3F3F3F)는 UE의 거의 검은 본문에서 읽히는 색이고, 우리 본문 #363636 위에서는 보이지 않는다.
   - 연결선 색은 UE 값 0.05 그대로다. 캔버스가 #141414라 구별된다.
-- **MEP5 이름.** `MaterialOutputPinDisplayName`을 쓴다. 다른 노드의 핀은 서술 이름 그대로다.
+- **MEP5 이름.** `MaterialOutputPinDisplayName`을 쓴다. 다른 노드의 핀은 MEP10이다.
 - **MEP6 툴팁.** 결과 노드 핀 위에 머물면 `MaterialOutputPinInfo::tooltip`이 뜬다. `CustomData0`·`CustomData1`은 그때의 표시 이름이다.
 - **MEP7 다시 보는 때.** 머티리얼 설정이 바뀔 때(undo·redo 포함)와 그래프가 바뀔 때마다 상태를 다시 계산한다. 상태는 보이는 핀, 쓰이는 핀, 이름이다. 지난 상태와 같으면 노드를 다시 채우지 않는다.
 - **MEP8 shading model.** `MaterialShadingModelsForDomain`에 `MaterialGraphShadingModels`(문서 안의 Shading Model 노드)를 넘긴다.
   - 남은 것: UE는 함수 호출이 부르는 함수 안의 Shading Model 노드도 센다. 우리는 아직 세지 않는다. 설정이 From Material Expression이고 노드가 함수 안에만 있을 때, 쓰이는 핀이 흐리게 보일 수 있다. 함수 편집기(ME9) 때 넣는다.
   - 접은 그래프: 접은 그래프를 여는 편집기는 아직 없다. UE는 그 안의 속성 묶기·풀기 노드 핀을 숨기지 않으므로(`MaterialInputs`가 비었다) 그때 맞춘다.
 - **MEP9 읽지 못할 때.** 머티리얼이나 Shading Model 노드 속성을 읽지 못하면 모든 핀을 보통 모양으로 보이고 Warning을 한 번 남긴다. 숨기면 연결을 볼 수 없기 때문이다.
+- **MEP10 다른 노드의 핀 이름.** UE 이름을 그대로 보인다(`UMaterialGraphNode::GetShortenPinName`·`CreateOutputPins`).
+  - 입력은 짧게 쓴다: Coordinates → UVs, TextureObject → Tex, Exponent → Exp, MipLevel → Level, MipBias → Bias, AGreaterThanB → A > B, AEqualsB → A == B, ALessThanB → A < B. Input은 이름을 보이지 않는다.
+  - 서술 이름이 없는 핀(Multiply의 결과 등)은 이름 자리가 비어 있다.
+  - 낱말 사이를 띄우지 않는다. UE 머티리얼 그래프도 HeightRatioInput처럼 원문을 보인다.
+- **MEP11 색 핀의 값 상자.** Base Color, Emissive Color, Subsurface Color와 PerInstanceCustomData3의 기본값은 색 칸이다(NodeGraph GD-V57).
+  - UE와 다른 것: Refraction은 UE에서 숫자 칸 하나, 우리는 셋이다.
 
 ### 8.3 구조
 
@@ -43,5 +49,5 @@
 ### 8.4 시험
 
 - GraphView: 숨은 핀(연결 있음·없음), 숨은 핀의 선과 경고 없음, 상대 핀 메뉴의 이름, 끄는 중에 숨은 시작 핀, 흐린 핀의 색·값 상자·선·미리보기 선, 이름 바꾸기, 툴팁, 상태가 같으면 다시 채우지 않음, 상태가 바뀌면 전부 다시 채움.
-- EditorMaterial: 새 머티리얼의 핀 목록, Surface를 잇고 끊기, Use Material Attributes, Blend Mode, 영역, Customized UV 개수, Shading Model 노드, 묶기·풀기 노드의 핀 키가 모두 대응함.
+- EditorMaterial: 새 머티리얼의 핀 목록, Surface를 잇고 끊기, Use Material Attributes, Blend Mode, 영역, Customized UV 개수, Shading Model 노드, 묶기·풀기 노드의 핀 키가 모두 대응함, 다른 노드의 짧은 핀 이름과 이름 없는 핀.
 - self-test: 창의 결과 노드가 규칙이 정한 핀만 보이는지, Surface Slab을 잇거나 Use Material Attributes를 켜면 바뀌고 undo 하나로 돌아오는지 본다(`SelfCheckOutputPins`). Surface가 이어진 머티리얼이면 먼저 끊어 새 머티리얼과 같은 핀을 만들고 `MaterialOutputPins`로 캡처한 뒤 되돌린다. 이 검사는 `/Game` 사본 창에서 돈다(엔진 머티리얼은 읽기 전용). 결과 노드 캡처(`MaterialEditor`·`MaterialOutputPins`)를 직접 본다.
