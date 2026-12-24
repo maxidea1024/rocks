@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NumberText.h>
 #include <UiCore/InputMetrics.h>
@@ -10,6 +11,8 @@
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogSpinBox{"UiFramework.SpinBox"};
 
 // 기본 단계와 작은 단계, 작은 단계를 쓰는 범위 상한이다(UE SSpinBox StepSize 1·SmallStepSize 0.1·
 // SmallStepSizeMax 10).
@@ -88,6 +91,7 @@ Result<void> SpinBox::Initialize(float fontSize) noexcept {
     // 표시 모드: 읽기 전용이고 누름·Tab은 스핀 상자가 받는다(24.5절).
     editor_->SetReadOnly(true);
     editor_->SetVisibility(Visibility::HitTestInvisible);
+    SetEditorAccessible(false);
     editor_->SetSelectAllTextWhenFocused(true);
     editor_->SetSelectAllTextOnCommit(true);
     editor_->SetRevertTextOnEscape(true);
@@ -540,6 +544,7 @@ void SpinBox::EnterTextMode(uint32 user, FocusCause cause) noexcept {
     editing_ = true;
     editor_->SetVisibility(Visibility::Visible);
     editor_->SetReadOnly(false);
+    SetEditorAccessible(true);
     (void)RefreshText();
     InvalidatePaint();
     if (Application* app = Application::Find(*this)) {
@@ -556,6 +561,7 @@ void SpinBox::ExitTextMode() noexcept {
     if (editor_) {
         editor_->SetReadOnly(true);
         editor_->SetVisibility(Visibility::HitTestInvisible);
+        SetEditorAccessible(false);
     }
 
     (void)RefreshText();
@@ -639,8 +645,42 @@ void SpinBox::HandleTextCommitted(StringView text, TextCommitReason reason) noex
     }
 }
 
+void SpinBox::SetEditorAccessible(bool accessible) noexcept {
+    const AccessibleBehavior behavior =
+        accessible ? AccessibleBehavior::Auto : AccessibleBehavior::Excluded;
+    if (auto set = editor_->SetAccessibility({}, {}, behavior, behavior, accessible); !set) {
+        Log::Warning(LogSpinBox, "The spin box editor accessibility could not be set: {Error}",
+                     ErrorCodeName(set.Error()));
+    }
+}
+
 AccessibleRole SpinBox::GetAccessibleRole() const noexcept {
     return AccessibleRole::SpinBox;
+}
+
+Result<void> SpinBox::GetAccessibleValue(AccessibleValue& value) const noexcept {
+    value.SetNumber(value_, MinValue(), MaxValue(), delta_ > 0 ? delta_ : DefaultStep(1), false);
+    return Result<void>::Success();
+}
+
+AccessibleActions SpinBox::GetAccessibleActions() const noexcept {
+    return AccessibleActions(AccessibleAction::SetNumber);
+}
+
+bool SpinBox::PerformAccessibleAction(AccessibleAction action,
+                                      const AccessibleArgument& argument) noexcept {
+    if (action != AccessibleAction::SetNumber || tracking_ || !math::IsFinite(argument.number)) {
+        return false;
+    }
+
+    CommitValue(argument.number, argument.number, CommitMethod::TypeIn, SpinCommitReason::Enter);
+    if (editing_ && editor_) {
+        // 글자 모드에서는 CommitValue가 글자를 두므로 새 값으로 맞춘다(Enter 확정과 같다).
+        (void)RefreshText();
+        editor_->SelectAllText();
+    }
+
+    return true;
 }
 
 bool SpinBox::SupportsKeyboardFocus() const noexcept {

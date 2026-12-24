@@ -57,4 +57,8 @@ Result<void> Separator::OnPaint(PaintList& list, int32 layer) const noexcept {
                             layer);
 }
 
+AccessibleRole Separator::GetAccessibleRole() const noexcept {
+    return AccessibleRole::Separator;
+}
+
 } // namespace rocks::ui

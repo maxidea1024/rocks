@@ -80,7 +80,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | `FAINoiseEvent`·`FAIDamageEvent`·`FAITouchEvent`·`FAITeamStimulusEvent`·`FAIPredictionEvent` | `AiNoiseEvent`·`AiDamageEvent`·`AiTouchEvent`·`AiTeamStimulusEvent`·`AiPredictionEvent` |
 | `OnPerceptionUpdated`·`OnTargetPerceptionUpdated`·`OnTargetPerceptionInfoUpdated`·`OnTargetPerceptionForgotten` | `AiPerceptionObserver`·`AiPerceptionNoticeKind`(9.11절) |
 | `AActor::GetActorEyesViewPoint`·`GetTargetLocation`·`GetVelocity` | `Actor::ActorEyesViewPoint`·`TargetLocation`·`Velocity`(9.3절) |
-| `APawn::OnPawnBeginPlay`·`AActor::OnEndPlay`(perception이 쓰는 몫) | `World::SetActorPlayObserver`·`ActorPlayChange`(9.5절) |
+| `APawn::OnPawnBeginPlay`·`AActor::OnEndPlay`(perception이 쓰는 몫) | `World::AddActorObserver`·`ActorNotice`(9.5절, 엔진 런타임 44.13절) |
 | `FAISystem::CheckIsTargetInSightCone`·`FAISystem::InvalidRange` | `AiSightCone::IsTargetInSightCone`·`AiInvalidRange` |
 
 ### 1.5 단계
@@ -157,7 +157,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID50 | team 형식·`IGenericTeamAgent`·`IAiPerceptionListener`는 Gameplay `Gameplay/Ai/`에 둔다. UE `Get` 접두는 빼고 `TeamId`·`SetTeamId`다(9.2·9.6절) | `AiController`(Gameplay)가 구현한다. Gameplay는 Ai를 모른다(ERD122, AID18 선례) |
 | AID51 | team 판정 함수는 프로세스 하나의 atomic 함수 포인터다(9.2절) | UE 정적 `TFunction`과 같은 범위다. 판정은 게임 규칙이라 World마다 다르지 않다 |
 | AID52 | `AiPerceptionSystem`은 따로 WorldSubsystem이다(9.10절) | UE는 `UAISystem`이 만든다. Rocks subsystem은 서로를 들고 있지 않고 `GetSubsystem`으로 찾는다 |
-| AID53 | Pawn 시작·Actor 끝 알림은 World 관찰자 자리 하나(`SetActorPlayObserver`)다. perception이 Pawn만 고른다(9.5절) | UE 정적 `OnPawnBeginPlay`와 Actor마다 `OnEndPlay` delegate를 World마다 하나로. World는 Pawn을 모른다 |
+| AID53 | Pawn 시작·Actor 끝 알림은 World의 Actor 관찰자(`AddActorObserver`)로 듣는다. perception이 Pawn만 고른다(9.5절) | UE 정적 `OnPawnBeginPlay`와 Actor마다 `OnEndPlay` delegate를 World의 관찰자 목록 하나로. World는 Pawn을 모른다 |
 | AID54 | 감각 종류는 시스템 표에 등록하고 내장 6종 id는 0–5다. config는 `InstancedStruct<AiSenseConfig>` 파생 struct이고 config 형식이 감각 종류를 정한다(9.9절) | UE `Instanced` config 객체·`Implementation` 클래스의 자리. Rocks component 속성은 하위 객체 대신 InstancedStruct를 쓴다 |
 | AID55 | sight는 동기 trace만 들인다. 비동기 trace·`Pending`·대기 목록은 물리 비동기 장면 질의가 생기면 더한다(9.14절) | Rocks 물리에 비동기 trace가 없다. UE 기본도 동기(`bUseAsynchronousTraceForDefaultSightQueries = false`)다 |
 | AID56 | perception 통지는 delegate 목록 하나와 통지 종류 넷이다(9.11절) | UE dynamic multicast 넷. blackboard 관찰자와 같은 모양 |

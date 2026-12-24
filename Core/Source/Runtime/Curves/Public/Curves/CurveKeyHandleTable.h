@@ -180,6 +180,11 @@ public:
         return handles_.Size();
     }
 
+    // 키 순서의 핸들 목록이다(마지막으로 맞춘 커브 기준). 표를 바꾸면 무효다.
+    Span<const CurveKeyHandle> Handles() const noexcept {
+        return handles_.View();
+    }
+
     // 커브의 모든 키에 새 핸들을 발급하고 사본을 다시 맞춘다(무효 표시를 지운다). 옛 핸들은 더는
     // 찾을 수 없다(발급 카운터는 이어진다 — 옛 핸들 값이 다른 키를 가리키지 않는다).
     // 실패: 핸들이 uint32를 넘으면 Overflow, 할당 실패면 OutOfMemory(표는 그대로).
@@ -645,6 +650,73 @@ public:
             snapshot_[index] = keys[index];
         }
 
+        return Result<void>::Success();
+    }
+
+    // 커브의 키 전체를 keys로 바꾸고 handles[i]가 keys[i]를 가리키게 한다. 무효 핸들 자리에는 새
+    // 핸들을 발급한다. 여러 키를 한 번에 옮기거나 지우거나 넣을 때와, 되돌리기로 옛 키와 핸들을
+    // 함께 되살릴 때 쓴다(그래서 표가 무효여도 된다). O(N log N)이다. 접선은 다시 계산하지 않는다.
+    // 실패: 두 수가 다르거나 핸들이 겹치거나 이 표가 발급하지 않은 핸들이면 InvalidArgument, 커브
+    // TrySetKeys의 오류, Overflow, OutOfMemory(커브와 표 그대로).
+    //
+    // 사용 예(첫 키 지우기):
+    //   (void)table.TryReplaceKeys(curve, handles.View().Subspan(1), keys.View().Subspan(1));
+    Result<void> TryReplaceKeys(Curve& curve, Span<const CurveKeyHandle> handles,
+                                Span<const Key> keys) noexcept
+        requires IsSameV<Curve, TangentCurve>
+    {
+        if (handles.Size() != keys.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Allocator& allocator = handles_.GetAllocator();
+        Array<uint32> used(allocator);
+        Array<CurveKeyHandle> nextHandles(allocator);
+        Array<Key> nextSnapshot(snapshot_.GetAllocator());
+        if (auto reserved = used.TryReserve(handles.Size()); !reserved) {
+            return reserved;
+        }
+
+        if (auto reserved = nextHandles.TryReserve(handles.Size()); !reserved) {
+            return reserved;
+        }
+
+        if (auto copied = nextSnapshot.TryAppend(keys); !copied) {
+            return copied;
+        }
+
+        uint32 issued = lastIssued_;
+        for (CurveKeyHandle handle : handles) {
+            if (handle.value > lastIssued_) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (handle.IsValid()) {
+                static_cast<void>(used.TryPushBack(handle.value));
+            } else if (issued == NumericLimits<uint32>::Max()) {
+                return Result<void>::Failure(ErrorCode::Overflow);
+            } else {
+                handle.value = ++issued;
+            }
+
+            static_cast<void>(nextHandles.TryPushBack(handle));
+        }
+
+        used.Sort();
+        for (usize index = 1; index < used.Size(); ++index) {
+            if (used[index] == used[index - 1]) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        if (auto set = curve.TrySetKeys(keys); !set) {
+            return set;
+        }
+
+        handles_ = Move(nextHandles);
+        snapshot_ = Move(nextSnapshot);
+        lastIssued_ = issued;
+        stale_ = false;
         return Result<void>::Success();
     }
 

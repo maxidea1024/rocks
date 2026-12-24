@@ -1,6 +1,8 @@
 #include <Plume/PlumeRendererProperties.h>
 
 #include <Plume/PlumeBindingNames.h>
+#include <Plume/PlumeRendererBoundsInput.h>
+#include <Plume/PlumeRendererBoundsNames.h>
 
 namespace rocks {
 
@@ -23,9 +25,26 @@ const PlumeSpriteRendererProperties* PlumeRendererProperties::AsSprite() const n
     return nullptr;
 }
 
-bool PlumeRendererProperties::MakeBoundsCalculator(PlumeBoundsCalculator& out) const noexcept {
+const PlumeRibbonRendererProperties* PlumeRendererProperties::AsRibbon() const noexcept {
+    return nullptr;
+}
+
+const PlumeMeshRendererProperties* PlumeRendererProperties::AsMesh() const noexcept {
+    return nullptr;
+}
+
+const PlumeLightRendererProperties* PlumeRendererProperties::AsLight() const noexcept {
+    return nullptr;
+}
+
+Result<bool>
+PlumeRendererProperties::MakeBoundsCalculator(const PlumeRendererBoundsInput& input,
+                                              PlumeBoundsCalculator& out,
+                                              PlumeRendererBoundsNames& names) const noexcept {
+    (void)input;
     (void)out;
-    return false;
+    (void)names;
+    return Result<bool>::Success(false);
 }
 
 Result<void>

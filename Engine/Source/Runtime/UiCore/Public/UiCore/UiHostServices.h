@@ -6,6 +6,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <Localization/TextContext.h>
+#include <UiCore/AnnouncementService.h>
 #include <UiCore/CursorService.h>
 #include <UiCore/FrameTime.h>
 #include <UiCore/InvalidationReason.h>
@@ -60,6 +61,10 @@ public:
 
     void SetLinkService(SharedPtr<LinkService> service) noexcept;
     const SharedPtr<LinkService>& Link() const noexcept;
+
+    // 화면 판독기 알림 서비스다(53.14.5절 — Application::Announce가 쓴다).
+    void SetAnnouncementService(SharedPtr<AnnouncementService> service) noexcept;
+    const SharedPtr<AnnouncementService>& Announcements() const noexcept;
 
     // 창 주의 서비스다(39.1절 — 제목 막대 반짝임·작업 표시줄 주의).
     void SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept;
@@ -243,6 +248,7 @@ private:
     SharedPtr<CursorService> cursor_;
     SharedPtr<ScreenColorService> screenColor_;
     SharedPtr<LinkService> link_;
+    SharedPtr<AnnouncementService> announcements_;
     SharedPtr<WindowAttentionService> attention_;
     SharedPtr<ModalWindowService> modalWindows_;
     SharedPtr<SystemModalService> systemModal_;

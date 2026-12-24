@@ -311,6 +311,10 @@ Text ChordEditBox::DefaultAccessibleText() const noexcept {
     return text_.Clone();
 }
 
+AccessibleActions ChordEditBox::GetAccessibleActions() const noexcept {
+    return Button::GetAccessibleActions();
+}
+
 void ChordEditBox::OnActivated() noexcept {
     if (!editing_) {
         BeginEditing();

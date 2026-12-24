@@ -113,6 +113,8 @@ Result<void> ProjectsView::Initialize() noexcept {
     }
 
     ProjectsView* self = this;
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+    list_->SetRowPainting(ui::ListRowPainting::TextColor);
     list_->SetSelectionMode(ui::ListSelectionMode::Single);
     // 두 번 누르기는 고른 뒤 알린다(ListView) — Open과 같다.
     list_->SetOnItemDoubleClicked(

@@ -30,6 +30,10 @@ public:
     AccessibleRole GetAccessibleRole() const noexcept override;
     AccessibleState GetAccessibleState() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
+    // 강제로 펼친 행은 접지 못한다(동작이 없다).
+    AccessibleActions GetAccessibleActions() const noexcept override;
+    bool PerformAccessibleAction(AccessibleAction action,
+                                 const AccessibleArgument& argument) noexcept override;
     // 범주 키다.
     uint64 CategoryKey() const noexcept;
 

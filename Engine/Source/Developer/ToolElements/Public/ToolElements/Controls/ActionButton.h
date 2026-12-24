@@ -47,6 +47,8 @@ public:
     // makeMenu가 둘 다 없으면 InvalidArgument(원인 경고 로그)다.
     Result<void> Initialize(Args&& args) noexcept;
     Result<void> SetText(const Text& text) noexcept;
+    // 누름 콜백을 바꾼다. 비우면 메뉴를 여는 콤보 버튼이 된다(Args::onClicked와 같다).
+    void SetOnClicked(Delegate<void()>&& callback) noexcept;
     StringView GetText() const noexcept;
     ActionButtonKind Kind() const noexcept;
     // 누름 콜백이 없어 메뉴를 여는 콤보 버튼인지다.
@@ -60,6 +62,8 @@ public:
     Frame* DownArrow() const noexcept;
 
     Text DefaultAccessibleText() const noexcept override;
+    // 콤보(누름 콜백이 없음)면 펼침, 아니면 누르기다.
+    AccessibleActions GetAccessibleActions() const noexcept override;
 
 protected:
     void OnActivated() noexcept override;

@@ -99,7 +99,6 @@ public:
     MenuAnchor* ResetAllButton() const noexcept;
     Button* ResetAllConfirmButton() const noexcept;
 
-    AccessibleRole GetAccessibleRole() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 

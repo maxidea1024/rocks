@@ -37,6 +37,7 @@ public:
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
     AccessibleState GetAccessibleState() const noexcept override;
+    AccessibleActions GetAccessibleActions() const noexcept override;
 
 protected:
     void OnActivated() noexcept override;

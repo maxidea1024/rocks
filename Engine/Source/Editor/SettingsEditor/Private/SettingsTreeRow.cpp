@@ -77,13 +77,6 @@ Result<void> SettingsTreeRow::Bind(ui::TableItem item) noexcept {
     return bound;
 }
 
-void SettingsTreeRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        InvalidatePaint();
-    }
-}
-
 Vec2 SettingsTreeRow::ComputeDesiredSize(float) const noexcept {
     return {0, SettingsTreeRowHeight};
 }
@@ -104,16 +97,6 @@ Result<void> SettingsTreeRow::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     return arranged;
-}
-
-Result<void> SettingsTreeRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    if (!selected_) {
-        return Result<void>::Success();
-    }
-
-    const ui::StyleBrush brush = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
 }
 
 } // namespace rocks::editor

@@ -223,6 +223,10 @@ void Slider::SetOnChanged(Delegate<void(float)>&& callback) noexcept {
     onChanged_ = Move(callback);
 }
 
+bool Slider::IsInteractable() const noexcept {
+    return IsEnabled() && !locked_;
+}
+
 bool Slider::SupportsKeyboardFocus() const noexcept {
     return true;
 }
@@ -460,6 +464,28 @@ void Slider::SetInteractiveValue(float value) noexcept {
 
 AccessibleRole Slider::GetAccessibleRole() const noexcept {
     return AccessibleRole::Slider;
+}
+
+Result<void> Slider::GetAccessibleValue(AccessibleValue& value) const noexcept {
+    value.SetNumber(value_, minimum_, maximum_, step_, locked_);
+    return Result<void>::Success();
+}
+
+AccessibleActions Slider::GetAccessibleActions() const noexcept {
+    return locked_ ? AccessibleActions() : AccessibleActions(AccessibleAction::SetNumber);
+}
+
+bool Slider::PerformAccessibleAction(AccessibleAction action,
+                                     const AccessibleArgument& argument) noexcept {
+    // 끌고 있는 손잡이는 포인터가 정한다.
+    if (action != AccessibleAction::SetNumber || locked_ || dragging_ ||
+        !math::IsFinite(argument.number)) {
+        return false;
+    }
+
+    SetInteractiveValue(static_cast<float>(math::Clamp(
+        argument.number, static_cast<double>(minimum_), static_cast<double>(maximum_))));
+    return true;
 }
 
 } // namespace rocks::ui

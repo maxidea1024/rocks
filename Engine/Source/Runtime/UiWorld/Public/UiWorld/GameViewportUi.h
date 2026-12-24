@@ -14,6 +14,7 @@
 #include <UiWorld/GameViewportHost.h>
 #include <UiWorld/InputRoute.h>
 #include <UiWorld/ViewportInputState.h>
+#include <UiWorld/ViewportWorldInput.h>
 
 namespace rocks::ui {
 
@@ -108,6 +109,15 @@ public:
     // index번째로 더한 플레이어의 layer다(WorldWidgetComponent playerId 해석 — 없으면 null).
     SharedPtr<ui::AnchorCanvas> PlayerLayerAt(uint32 index) const noexcept;
     uint32 PlayerLayerCount() const noexcept;
+    // index번째 플레이어의 월드 위젯 canvas다(화면 공간 WorldWidgetComponent —
+    // Docs/Design/UiToolkit 53.11.4절 2항). 처음 부를 때 만들고, 모든 플레이어 layer보다 아래에
+    // 둔다. 플레이어 layer를 지우면 함께 사라진다. 오류: 없는 플레이어 NotFound, 할당 실패.
+    Result<SharedPtr<ui::AnchorCanvas>> EnsureWorldWidgetLayer(uint32 index) noexcept;
+    // 화면 UI가 받지 않은 입력을 받을 월드 위젯 창구다(53.11.6절 — WorldWidgetSubsystem::
+    // AttachViewport가 건다). null은 해제다. 오류: 이미 다른 창구가 있으면 Busy.
+    Result<void> SetWorldInput(ViewportWorldInput* input) noexcept;
+    // UI 1 단위의 픽셀 수다(Resize).
+    float Scale() const noexcept;
     // 플레이어의 UI 사용자 번호(Application user)다. 없으면 NotFound다.
     Result<uint32> PlayerUser(ObjectHandle player) const noexcept;
     // 모든 플레이어 layer 위의 전체 화면 canvas다(만들기 전 null).
@@ -219,6 +229,9 @@ public:
     // 가운데다. 입력 무시나 capture 없음 모드면 아무것도 하지 않는다.
     void CaptureNow() noexcept;
     bool IsCaptured() const noexcept;
+    // viewport가 키보드 focus를 가졌는지다(창 focus가 있고, 첫 플레이어의 focus가 화면 UI에도 월드
+    // 위젯에도 없음 — UE FSceneViewport::HasFocus). 이때 키는 게임으로 간다.
+    bool ViewportHasFocus() const noexcept;
     // 그 플레이어의 UI focus를 비운다(viewport focus — UE GameOnly SetUserFocus(viewport)). 없는
     // 플레이어는 NotFound다.
     Result<void> ClearUserFocus(ObjectHandle player) noexcept;
@@ -229,6 +242,8 @@ private:
     struct PlayerEntry {
         ObjectHandle player;
         SharedPtr<ui::AnchorCanvas> layer;
+        // 화면 공간 월드 위젯의 canvas다(쓰기 전 null).
+        SharedPtr<ui::AnchorCanvas> worldWidgets;
         uint32 user = 0;
         // 그 플레이어의 활성 화면 라우터다(없으면 null — PlayerScreenUi가 건다).
         ui::ScreenInputRouter* router = nullptr;
@@ -244,8 +259,6 @@ private:
     const PlayerEntry* FirstControllerPlayer() const noexcept;
     // capture 규칙이 보는 PC 커서 표시다(UE PC && ShouldShowMouseCursor — PC가 없으면 거짓).
     bool CaptureSeesCursor() const noexcept;
-    // viewport가 키보드 focus를 가졌는지다(창 focus가 있고 첫 플레이어에게 UI focus가 없음).
-    bool ViewportHasFocus() const noexcept;
     // 커서가 보이는지다(UE GetCursor — 창 focus도 capture도 없으면 보임, PC가 없으면 보임).
     bool CursorShown() const noexcept;
     bool CaptureStartsOn(input::MouseButton button) const noexcept;
@@ -282,6 +295,19 @@ private:
                                     ui::ScreenInputRouter* router) noexcept;
     Result<InputRoute> RouteKey(ObjectHandle player, const input::InputEvent& event,
                                 ui::ScreenInputRouter* router) noexcept;
+    // 포인터 사건을 월드 위젯에 넘긴다. 화면 UI 요소가 그 자리에 있으면 넘기지 않는다(월드 위젯이
+    // 누름을 잡은 동안은 넘긴다). 월드 위젯이 처리했으면 참이다.
+    Result<bool> RouteWorldPointer(uint32 player, const input::InputEvent& event,
+                                   bool captured) noexcept;
+    bool WorldHasCapture(uint32 player, const input::InputEvent& event) noexcept;
+    void LeaveWorldPointer(uint32 player, const input::InputEvent& event) noexcept;
+    // 모든 플레이어의 월드 위젯 포인터를 놓는다(mouseOnly면 손가락은 둔다).
+    void LeaveWorldPointers(bool mouseOnly) noexcept;
+    // 화면 UI가 focus를 얻었거나 pressed(화면 UI를 눌렀다 — 그 요소가 focus를 받지 않아도)면 월드
+    // 위젯의 focus를 지운다.
+    void SyncWorldFocus(uint32 player, uint32 user, bool pressed = false) noexcept;
+    // player의 layer 번호다. 있는 플레이어여야 한다.
+    uint32 PlayerIndex(ObjectHandle player) const noexcept;
     // 창 사건을 viewport 상태(focus·capture)와 UI에 알린다(routed.userId는 정해 둔 사용자).
     Result<void> RouteWindow(const input::InputEvent& routed) noexcept;
 
@@ -304,6 +330,7 @@ private:
     ViewportInputState state_;
     // Attach한 Subsystem이다(붙은 채 지워질 때 스스로 Detach — Subsystem이 놓는다).
     GameViewportUiSubsystem* attachedTo_ = nullptr;
+    ViewportWorldInput* worldInput_ = nullptr;
     Vec2 lastPointer_{};
     Vec2 captureAnchor_{};
     float scale_ = 1.0f;

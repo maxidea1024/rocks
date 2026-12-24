@@ -8,6 +8,8 @@
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiWorld/GameViewportUi.h>
 
+#include "IdleViewportHost.h"
+
 // 게임 화면의 표면 기록 시험이다(Docs/Design/UiToolkit 53.10.8절): 보관 레이어가 텍스처를 받아
 // 그려지고, 그대로면 다시 그리지 않으며, 실패는 자기 pass만 버린다.
 
@@ -19,33 +21,6 @@ constexpr uint32 SurfaceViewWidth = 64;
 constexpr uint32 SurfaceViewHeight = 32;
 constexpr LinearColor SurfaceClear{0, 0, 0, 0};
 const ui::UiWindowSurfaceId SurfaceWindow{.handle = {.index = 2, .generation = 1}};
-
-// 창 기능을 쓰지 않는 호스트다.
-class SurfaceHost final : public GameViewportHost {
-public:
-    Result<void> SetCursorVisible(bool) noexcept override {
-        return Result<void>::Success();
-    }
-
-    Result<void> SetMouseLocked(bool) noexcept override {
-        return Result<void>::Success();
-    }
-
-    Result<void> LockPointer(float, float) noexcept override {
-        return Result<void>::Success();
-    }
-
-    void UnlockPointer() noexcept override {
-    }
-
-    Result<void> FocusViewport() noexcept override {
-        return Result<void>::Success();
-    }
-
-    Result<void> SetCursorPosition(float, float) noexcept override {
-        return Result<void>::Success();
-    }
-};
 
 // 상자 하나를 그린다. fail이면 그리기가 실패한다.
 class SurfaceProbe final : public ui::Element {
@@ -108,7 +83,7 @@ struct SurfaceBench {
 
     SystemAllocator allocator;
     ui::NullUiRenderer renderer;
-    SurfaceHost host;
+    IdleViewportHost host;
     GameViewportUi viewport;
     ui::UiDrawBuffer buffer;
     SharedPtr<ui::OffscreenLayer> layer;

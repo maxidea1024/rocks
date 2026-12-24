@@ -31,6 +31,7 @@
 #include <UiWindowHost/Rendering/WindowRasterImages.h>
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
+#include <UiWindowHost/Services/UiAccessibilitySettings.h>
 #include <UiWindowHost/Text/UiFontSettings.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
@@ -169,6 +170,8 @@ int32 RunHome(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontTex
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ui::ReadUiFontRasterPolicy));
         windows.SetHangulWrappingSource(
             Delegate<text::HangulWrapping()>::CreateStatic(&ui::ReadUiHangulWrapping));
+        windows.SetAccessibilityEnabledSource(
+            Delegate<bool()>::CreateStatic(&ui::ReadUiAccessibilityEnabled));
     }
 
     // 개발 빌드는 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다(주 창과 같다).

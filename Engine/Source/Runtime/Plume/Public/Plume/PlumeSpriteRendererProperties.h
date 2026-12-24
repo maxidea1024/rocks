@@ -43,7 +43,9 @@ public:
     explicit PlumeSpriteRendererProperties(Allocator& allocator) noexcept;
 
     PlumeRendererSourceMode SourceMode() const noexcept override;
-    bool MakeBoundsCalculator(PlumeBoundsCalculator& out) const noexcept override;
+    Result<bool> MakeBoundsCalculator(const PlumeRendererBoundsInput& input,
+                                      PlumeBoundsCalculator& out,
+                                      PlumeRendererBoundsNames& names) const noexcept override;
     const PlumeSpriteRendererProperties* AsSprite() const noexcept override;
     Result<void> CollectBoundAttributes(const PlumeRendererBindingContext& context,
                                         Array<String>& out) const noexcept override;
