@@ -1,6 +1,7 @@
 #include "MessageLogMessageRow.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Style/ListRowColors.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -102,8 +103,8 @@ Result<void> MessageLogMessageRow::Initialize(OpenHandler&& onOpen) noexcept {
     }
 
     code_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    text_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
-    location_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Primary));
+    text_->SetColor(ListRowTextColor(selected_));
+    location_->SetColor(ListRowAccentColor(selected_));
     onOpen_ = Move(onOpen);
     initialized_ = true;
     return Result<void>::Success();
@@ -162,6 +163,11 @@ Result<void> MessageLogMessageRow::Bind(ui::TableItem item,
 void MessageLogMessageRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
+        if (initialized_) {
+            text_->SetColor(ListRowTextColor(selected_));
+            location_->SetColor(ListRowAccentColor(selected_));
+        }
+
         InvalidatePaint();
     }
 }

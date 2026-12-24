@@ -6,6 +6,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <EditorFramework/Style/ListRowColors.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
@@ -63,7 +64,7 @@ Result<void> AudioInspectorTableRow::Initialize(IconHandler&& onIcon) noexcept {
         label.Value()->SetClipToBounds(true);
         label.Value()->SetEllipsisMarker(marker.Value());
         label.Value()->SetOverflow(ui::TextOverflow::End);
-        label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+        label.Value()->SetColor(ListRowTextColor(selected_));
         if (auto added = TryAddChild(label.Value()); !added) {
             return added;
         }
@@ -143,6 +144,12 @@ void AudioInspectorTableRow::SetFaded(bool faded) noexcept {
 void AudioInspectorTableRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
+        for (const Cell& cell : cells_) {
+            if (cell.label) {
+                cell.label->SetColor(ListRowTextColor(selected_));
+            }
+        }
+
         InvalidatePaint();
     }
 }
@@ -217,7 +224,9 @@ Result<void> AudioInspectorTableRow::OnPaint(ui::PaintList& list, int32 layer) c
         }
 
         const ui::StyleBrush icon = ui::StyleBrush::Svg(
-            cell.icon, CellIconSize, cell.on ? ui::ThemeSlot::Primary : ui::ThemeSlot::White25);
+            cell.icon, CellIconSize,
+            cell.on ? (selected_ ? ui::ThemeSlot::White : ui::ThemeSlot::Primary)
+                    : ui::ThemeSlot::White25);
         auto painted =
             list.TryAddBrush(IconGeometry(column), icon.Resolve(list.Theme(), list.ColorContext()),
                              LinearColor{1, 1, 1, 1}, layer);
