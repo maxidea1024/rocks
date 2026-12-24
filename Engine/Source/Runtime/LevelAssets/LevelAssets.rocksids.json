@@ -80,8 +80,43 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::lightingBulk",
+      "id": "6d4f3b0f7ee44fe7923de8fe1a6c618f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::lightingCodec",
+      "id": "e5e33571f9f4413a9b12f7cafdace53e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::lightingData",
       "id": "27bc353332d3443085a2b236b1280b87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::lightingPart",
+      "id": "0441c22179fc4ee7a3c16263536e424c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::lightingRawBytes",
+      "id": "fa817dac40084875b9ed047991f56f87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::lightingTextures",
+      "id": "4262c20b83ac40fe977428fe2cac6e04",
       "aliases": [],
       "retired": false
     },
@@ -495,6 +530,34 @@
       "kind": "field",
       "name": "rocks::StreamingCellRecord::layers",
       "id": "722a03c8af20408e8121e8c67ad75c89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRecord::lightingCodec",
+      "id": "70c83fe057f54fd0b255d450af68f2f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRecord::lightingPart",
+      "id": "3f8e10fc492548b1bc3f923bd05b81ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRecord::lightingRawBytes",
+      "id": "67daac1556034be5ade123cec3c8357d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellRecord::lightingTextures",
+      "id": "9a6165ddc7d147789fb3c83c5eabcb05",
       "aliases": [],
       "retired": false
     },

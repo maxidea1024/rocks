@@ -175,8 +175,9 @@ public:
         : allocator_(allocator), request_(request), layout_(request.index->Layout()), out_(out),
           source_(request.mode == CookTargetMode::EditorSource), never_(allocator),
           primary_(allocator), primaryList_(allocator), visited_(allocator), excluded_(allocator),
-          queue_(allocator), reversed_(allocator), reverseQueue_(allocator), cultures_(allocator),
-          localizedNever_(allocator), links_(allocator) {
+          queue_(allocator), walk_(allocator), followed_(allocator), reversed_(allocator),
+          reverseQueue_(allocator), cultures_(allocator), localizedNever_(allocator),
+          links_(allocator) {
     }
 
     Result<void> Run() noexcept {
@@ -199,8 +200,8 @@ public:
                 }
             }
 
-            for (usize processed = 0; processed < queue_.Size();) {
-                Process(*queue_[processed++]);
+            for (usize processed = 0; processed < walk_.Size();) {
+                Process(walk_[processed++]);
             }
 
             if (error_ != ErrorCode::None) {
@@ -253,9 +254,9 @@ public:
         // 폐포를 먼저 비우고 역방향 Build를 하나씩 넓힌다(넓힌 에셋도 폐포를 따른다 — 고정점).
         usize processed = 0;
         usize expanded = 0;
-        while (processed < queue_.Size() || expanded < reverseQueue_.Size()) {
-            if (processed < queue_.Size()) {
-                Process(*queue_[processed++]);
+        while (processed < walk_.Size() || expanded < reverseQueue_.Size()) {
+            if (processed < walk_.Size()) {
+                Process(walk_[processed++]);
             } else if (auto widened = Expand(*reverseQueue_[expanded++]); !widened) {
                 return widened;
             }
@@ -273,6 +274,12 @@ public:
     }
 
 private:
+    // 의존을 따라갈 에셋 하나다. 대상이 아니면 거쳐 가기만 한다.
+    struct WalkStep {
+        const AssetIndexEntry* entry = nullptr;
+        bool isTarget = false;
+    };
+
     // 여기 오는 실패는 할당 실패와 TypeRegistry 조회 오류(처리기 찾기·EditorOnly 판정)다(처음
     // 것이 아니라 마지막 것을 둔다 — 어느 것이든 함수가 실패한다).
     void Keep(const Result<void>& step) noexcept {
@@ -976,12 +983,21 @@ private:
             Keep(Result<void>::Failure(added.Error()));
         } else if (added.Value() == InsertOutcome::Inserted) {
             Keep(queue_.TryPushBack(&entry));
+            Keep(walk_.TryPushBack(WalkStep{&entry, true}));
+        }
+    }
+
+    // entry를 거쳐 간다(CookDependencyRule::Through). 이미 대상이면 할 일이 없다. 뒤에 다른 간선이
+    // 걸면 Enqueue가 대상으로 올린다.
+    void PassThrough(const AssetIndexEntry& entry) noexcept {
+        if (!visited_.Contains(entry.id)) {
+            Keep(walk_.TryPushBack(WalkStep{&entry, false}));
         }
     }
 
     // 의존 하나다(hardLike = Hard·bundle — 없거나 NeverCook이면 오류). FindById의 오류는
-    // NotFound·AlreadyExists뿐이다.
-    void Follow(AssetId from, AssetId to, bool hardLike) noexcept {
+    // NotFound·AlreadyExists뿐이다. isThrough면 대상으로 삼지 않고 거쳐 간다.
+    void Follow(AssetId from, AssetId to, bool hardLike, bool isThrough = false) noexcept {
         auto found = request_.index->FindById(to);
         if (!found) {
             if (found.Error() == ErrorCode::NotFound) {
@@ -996,6 +1012,8 @@ private:
                 auto added = excluded_.Add(to);
                 Keep(added ? Result<void>::Success() : Result<void>::Failure(added.Error()));
             }
+        } else if (isThrough) {
+            PassThrough(*found.Value());
         } else {
             Enqueue(*found.Value());
         }
@@ -1031,8 +1049,29 @@ private:
         return found.Value();
     }
 
-    void Process(const AssetIndexEntry& entry) noexcept {
+    void Process(const WalkStep& step) noexcept {
+        // walk_가 자라면 step의 자리가 옮겨진다.
+        const AssetIndexEntry& entry = *step.entry;
+        const bool isTarget = step.isTarget;
+        FollowDependencies(entry);
+        if (isTarget) {
+            ProcessTarget(entry);
+        }
+    }
+
+    // entry의 의존을 따라간다. 거쳐 간 에셋이 뒤에 대상이 되어도 한 번만 한다.
+    void FollowDependencies(const AssetIndexEntry& entry) noexcept {
         const AssetId id = entry.id;
+        auto first = followed_.Add(id);
+        if (!first) {
+            Keep(Result<void>::Failure(first.Error()));
+            return;
+        }
+
+        if (first.Value() != InsertOutcome::Inserted) {
+            return;
+        }
+
         // 원천은 Soft를 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 22.4절 3). 처리기가
         // Follow로 답한 Soft는 원천에서도 따라간다.
         const bool soft = !source_ && request_.settings->cookSoftReferences;
@@ -1046,11 +1085,18 @@ private:
             }
 
             // Skip한 간선은 진단·excluded 없이 빠진다(다른 대상이 걸면 그 간선으로 대상이 된다).
-            if (CookDependencyFollowed(classifier, request_.profile, entry, dependency, soft)) {
-                Follow(id, dependency.asset, dependency.kind == PackageDependencyKind::Hard);
+            const CookDependencyReach reach =
+                CookDependencyFollowed(classifier, request_.profile, entry, dependency, soft);
+            if (reach != CookDependencyReach::None) {
+                Follow(id, dependency.asset, dependency.kind == PackageDependencyKind::Hard,
+                       reach == CookDependencyReach::Through);
             }
         }
+    }
 
+    // 대상에만 있는 일이다: bundle 구성원과 언어별 판.
+    void ProcessTarget(const AssetIndexEntry& entry) noexcept {
+        const AssetId id = entry.id;
         if (primary_.Contains(id)) {
             for (const PackageTag& tag : entry.tags) {
                 if (!IsCookBundleTag(tag)) {
@@ -1195,7 +1241,12 @@ private:
     Array<const AssetIndexEntry*> primaryList_;
     AssetIdSet visited_;
     AssetIdSet excluded_;
+    // 대상이다.
     Array<const AssetIndexEntry*> queue_;
+    // 의존을 따라갈 에셋이다(대상과 거쳐 가는 에셋 — 닿은 순서).
+    Array<WalkStep> walk_;
+    // 의존을 이미 따라간 에셋이다.
+    AssetIdSet followed_;
     // 역방향 Build를 넓힐 에셋이다(인자 뿌리와 역방향으로 더한 에셋).
     AssetIdSet reversed_;
     Array<const AssetIndexEntry*> reverseQueue_;
@@ -1447,12 +1498,14 @@ Result<const CookProcessor*> FindCookDependencyClassifier(const CookProcessorTab
     return Result<const CookProcessor*>::Failure(found.Error());
 }
 
-bool CookDependencyFollowed(const CookProcessor* classifier, const TargetProfile* profile,
-                            const AssetIndexEntry& entry, const PackageDependencyEntry& dependency,
-                            bool followSoft) noexcept {
+CookDependencyReach CookDependencyFollowed(const CookProcessor* classifier,
+                                           const TargetProfile* profile,
+                                           const AssetIndexEntry& entry,
+                                           const PackageDependencyEntry& dependency,
+                                           bool followSoft) noexcept {
     const bool hard = dependency.kind == PackageDependencyKind::Hard;
     if (!hard && dependency.kind != PackageDependencyKind::Soft) {
-        return false;
+        return CookDependencyReach::None;
     }
 
     const CookDependencyRule rule =
@@ -1460,10 +1513,15 @@ bool CookDependencyFollowed(const CookProcessor* classifier, const TargetProfile
             ? classifier->ClassifyCookDependency(entry, *profile, dependency)
             : CookDependencyRule::Default;
     if (rule == CookDependencyRule::Skip) {
-        return false;
+        return CookDependencyReach::None;
     }
 
-    return hard || followSoft || rule == CookDependencyRule::Follow;
+    if (rule == CookDependencyRule::Through) {
+        return CookDependencyReach::Through;
+    }
+
+    return hard || followSoft || rule == CookDependencyRule::Follow ? CookDependencyReach::Target
+                                                                    : CookDependencyReach::None;
 }
 
 } // namespace rocks

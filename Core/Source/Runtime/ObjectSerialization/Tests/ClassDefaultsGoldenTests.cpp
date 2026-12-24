@@ -31,7 +31,8 @@ namespace {
 // PropertyBagHolder 추가 — 리플렉션 B9n, 2026-12-17 PropertyBagHolder locked·ValidHolder
 // wrapperByKey 필드 — 리플렉션 B9n3a, 2026-12-18 ScriptOverrideMute·ScriptOverrideShapes·
 // ScriptScoreHolder·ScriptObjectProbe 추가 — Sparks EI10d·EI10e·S1–S3, 같은 날 ScriptNodeSpec
-// 추가 — Sparks EI10f).
+// 추가 — Sparks EI10f, 2026-12-24 ReplicatedReferences 추가·ReplicatedLinks 필드 추가 —
+// NetReplication NW6c).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -250,6 +251,9 @@ constexpr const char* GoldenLines[] = {
     "797b0cf3-9593-4924-b652-0054e7e1cc74 present "
     "07468c5d71d323a282fa266d558f7466f183209c8b851617203ab0ad3f6916d5 "
     "3dd58fdc239bc8634c8515b2eec2b32d3a9959145d8dde6d623b7bc5ae8a01f2",
+    "79959d1a-938c-4ff5-99c8-6ab1fc5505a9 present "
+    "0a5a71a89c00d339596b590f9392c1af4e68be16d87bcd689f96dce2ec2f1093 "
+    "436469d4cf0fd34aa2ecda2d471b51db14ae9a98fc0f3e22b892755df75ec1f1",
     "7ab1fdd6-2738-464b-ad6d-b900ba915a1d present "
     "22276256297d6ceda2fb8e6ec3278899e8502599aeb0f2086ff9386cef326d9b "
     "86f31b1d7a384796281ce3eb22ac28335682a4a73e72ec49cda1e7fbb7de493b",
@@ -290,8 +294,8 @@ constexpr const char* GoldenLines[] = {
     "deba56af8e8889b193f6b0f4e067d595ab9f4a62be12784d7018cd657e39a025 "
     "12710da76b5f53f17a49ea5f0b24dc54c231d06302fcf1034da4cc492d155490",
     "8f64fcbf-756f-452f-9d74-69c923d1347b present "
-    "ea31abb72c3afb1827f824bae60254507d3d61157a3684a11ecba07b229374de "
-    "859b26da0fcb63bfdfde3150804d472c9de5f95a4e589b93f7c288d5c2fa3788",
+    "c3e9e9da453d6afcbfda8a598d81a8bcdeced4fa4ae9ac7e039f621249d5b354 "
+    "0c23c271cebbfeee80d2f8fb0c7cd9f831f7fee251787ec29dcb058a1bccd83c",
     "8f85ae95-83c9-49bf-8bf9-8c3f8dd4119b present "
     "dc8833eca5dcf5e7d00dff295141d10effe84480a843f674e07983c776de03c2 "
     "3f6c443caf921ee1ed10783f1a1d3f99b840b649ba2193e787dfdb67ed02cc51",

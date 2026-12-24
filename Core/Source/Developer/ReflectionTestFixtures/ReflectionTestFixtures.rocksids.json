@@ -5256,6 +5256,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedLinks::byKind",
+      "id": "a00f4b653c7240178922bf49e69f1907",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedLinks::hidden",
       "id": "c59ff05e99e84057ae2284cf9aee030d",
       "aliases": [],
@@ -5277,8 +5284,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedLinks::pair",
+      "id": "c0fa68efbe534480b7fe3e518d6d617e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedLinks::slots",
       "id": "9cf8544d9264493d95fc7df7fefc53de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedLinks::spare",
+      "id": "f3d6160db8874dd79a8b713949cf51ce",
       "aliases": [],
       "retired": false
     },
@@ -5468,6 +5489,69 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedOwner::model",
       "id": "0bb5c64931174fa090938a1a0e0f262b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedReferences::count",
+      "id": "de4ee124f2e4471db957d76943796a24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedReferences::history",
+      "id": "ebe8ec9ccba0410e8f7d24608f9a4624",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedReferences::icon",
+      "id": "ad097b9fc69943c5b31ab58a6aa2aa9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedReferences::kind",
+      "id": "003a4e25c45f4f0bbae151ac2f417d09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedReferences::members",
+      "id": "b1f4112f4c924a71bb9d9cd907a4bd27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedReferences::named",
+      "id": "ff254c20d1a44cbeb12b068f176d172c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedReferences::tags",
+      "id": "4c51a642e6f94dad85e991ca8865e23d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedReferences::target",
+      "id": "a27cfcd15dd1489aa88a03bf33a96165",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedReferences::title",
+      "id": "79a594cdaab347bf9882017139200c49",
       "aliases": [],
       "retired": false
     },
@@ -9418,6 +9502,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedOwner",
       "id": "1941a8a6313f4afcaa676750565fbfc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedReferences",
+      "id": "79959d1a938c4ff599c86ab1fc5505a9",
       "aliases": [],
       "retired": false
     },

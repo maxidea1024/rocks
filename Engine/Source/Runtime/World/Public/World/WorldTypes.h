@@ -3,10 +3,12 @@
 #include <Core/Assert.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
+#include <StaticLightingTypes/LevelLightingPayload.h>
 #include <World/LevelKeepAlive.h>
 #include <World/Navigation/LevelNavigationData.h>
 #include <World/TickScheduler.h>
@@ -498,6 +500,10 @@ struct LevelAdoptOptions {
     // ULevel::MapBuildData). World는 형식을 모르고 Level 레코드에 두어
     // World::GetLevelLightingData로 돌려주기만 한다(로드는 조명 등록부가 한다).
     AssetId lightingData{};
+    // Level과 함께 읽은 구운 조명 결과다(Docs/Design/Ignis 14.17.6절 — 쿠킹한 스트리밍 레벨의 주
+    // Level과 셀). World는 내용을 모르고 World::GetLevelLightingPayload로 돌려주기만 한다.
+    // lightingData나 levelInstanceGuid와 함께 주면 InvalidArgument다.
+    SharedPtr<const LevelLightingPayload> lightingPayload{};
     // 레벨 Transform이다(Docs/Design/Prefab/34-Pf9LevelInstance.ko.md 16.42.2절 — UE AddToWorld의
     // LevelTransform). identity가 아니면 편입이 정리 뒤 최종 부모가 없는 Scene Component의 모든
     // 성분과 부모 있는 Component의 absolute 성분을 ApplyLevelTransformTo로 옮긴다(T2). 받을 수 없는

@@ -117,9 +117,10 @@ struct CookTargetRequest {
     // null이다(하나만 주면 InvalidArgument). 주면 대상마다 판정 처리기
     // (FindCookDependencyClassifier)를 찾아 Hard·Soft 의존을 CookDependencyFollowed로 따라간다 —
     // Skip은 진단·excluded 없이 빠지고, Follow인 Soft는 cookSoftReferences 없이도 따라간다(bundle
-    // 구성원은 판정하지 않는다). 디렉터리·PrimaryAsset 규칙으로 닿은 뿌리는 ImportOwner 소유자의
-    // 그 에셋 간선이 Skip이면 넣지 않는다. null이면 판정하지 않는다(모두 Default) — 대상 규칙만
-    // 보는 시험이 쓰고, 쿠킹 흐름(CookProject)과 에디터 원천 준비는 늘 준다.
+    // 구성원은 판정하지 않는다). Through면 그 에셋의 의존만 대상이 된다. 디렉터리·PrimaryAsset
+    // 규칙으로 닿은 뿌리는 ImportOwner 소유자의 그 에셋 간선이 Skip이면 넣지 않는다. null이면
+    // 판정하지 않는다(모두 Default) — 대상 규칙만 보는 시험이 쓰고, 쿠킹 흐름(CookProject)과 에디터
+    // 원천 준비는 늘 준다.
     const CookProcessorTable* processors = nullptr;
     const TargetProfile* profile = nullptr;
     // 쿠킹 대상에서 꺼지는 플러그인의 마운트다(ProjectCookPluginMounts —
@@ -195,17 +196,27 @@ ROCKS_ASSETCOOKER_API Result<const CookProcessor*>
 FindCookDependencyClassifier(const CookProcessorTable* processors,
                              const AssetIndexEntry& entry) noexcept;
 
-// entry의 dependency 간선을 따라가는지다. Hard는 판정이 Skip이 아니면, Soft는 판정이 Follow이거나
-// followSoft(cookSoftReferences — 원천은 거짓)이고 Skip이 아니면 참이다. 그 밖의 간선(EditorOnly·
-// Build·ImportOwner)은 묻지 않고 거짓이다. classifier나 profile이 null이면 판정은 Default다. 예:
-//   if (CookDependencyFollowed(classifier, &profile, entry, dependency, followSoft)) {
+// 의존 간선 하나를 어디까지 따라가는지다.
+enum class CookDependencyReach : uint8 {
+    // 따라가지 않는다.
+    None,
+    // 거쳐 간다: 그 에셋의 의존만 따라가고 자신은 대상이 아니다.
+    Through,
+    // 그 에셋이 대상이다.
+    Target,
+};
+
+// entry의 dependency 간선을 어디까지 따라가는지다. 판정이 Skip이면 None, Through면 Through다. 그
+// 밖의 Hard는 Target이고, Soft는 판정이 Follow이거나 followSoft(cookSoftReferences — 원천은 거짓)일
+// 때 Target이다. 그 밖의 간선(EditorOnly·Build·ImportOwner)은 묻지 않고 None이다. classifier나
+// profile이 null이면 판정은 Default다. 예:
+//   if (CookDependencyFollowed(classifier, &profile, entry, dependency, followSoft) ==
+//       CookDependencyReach::Target) {
 //       Follow(dependency.asset);
 //   }
-ROCKS_ASSETCOOKER_API bool CookDependencyFollowed(const CookProcessor* classifier,
-                                                  const TargetProfile* profile,
-                                                  const AssetIndexEntry& entry,
-                                                  const PackageDependencyEntry& dependency,
-                                                  bool followSoft) noexcept;
+ROCKS_ASSETCOOKER_API CookDependencyReach CookDependencyFollowed(
+    const CookProcessor* classifier, const TargetProfile* profile, const AssetIndexEntry& entry,
+    const PackageDependencyEntry& dependency, bool followSoft) noexcept;
 
 // type이 EditorOnly 클래스인지다(대상 계산의 EditorOnly 판정 — 에디터 원천 준비자 Begin도 쓴다,
 // Docs/Design/AssetSystem 22.4절 5 "AS5d 세부"). 타입 0·이 프로세스에 없는 타입(로드되지 않은

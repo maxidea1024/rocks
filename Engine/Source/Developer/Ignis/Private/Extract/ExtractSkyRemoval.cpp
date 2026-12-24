@@ -184,6 +184,7 @@ Result<void> RemoveSkyOnly(ExtractState& state, BakeExtractResult& out) noexcept
     RemoveSurfaces(scene, instances);
     instances.Compact(scene.instances);
     instances.Compact(out.instanceLevels);
+    instances.Compact(out.instanceOwners);
     instances.Compact(out.instanceFingerprints);
     slots.Compact(scene.instanceMaterials);
     meshes.Compact(scene.meshes);

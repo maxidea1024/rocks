@@ -728,8 +728,8 @@ TEST(LevelCook_ComponentDataNotCooked) {
 }
 
 // 조명 자료 판정(Docs/Design/Ignis 14.6.9절 IG1c2): 태그 LightBake.LevelData가 가리키는 Soft
-// 간선만 Follow이고(프로파일과 무관), 같은 대상의 Hard 간선·다른 Soft 간선·태그 없는 항목·값이
-// AssetId가 아닌 태그는 Default다.
+// 간선만 Follow이고(프로파일과 무관, 스트리밍 레벨이면 Through — 14.17.4절), 같은 대상의 Hard
+// 간선·다른 Soft 간선·태그 없는 항목·값이 AssetId가 아닌 태그는 Default다.
 TEST(LevelCook_FollowsLightingData) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -756,6 +756,13 @@ TEST(LevelCook_FollowsLightingData) {
     profile.highQualityLightmaps = false;
     profile.lowQualityLightmaps = false;
     CHECK(processor.ClassifyCookDependency(entry, profile, soft) == CookDependencyRule::Follow);
+    CHECK(processor.ClassifyCookDependency(entry, profile, hard) == CookDependencyRule::Default);
+    CHECK(processor.ClassifyCookDependency(entry, profile, other) == CookDependencyRule::Default);
+
+    PackageTag streaming(env.allocator);
+    REQUIRE(streaming.key.TryAssign(LevelStreamingTagKey) && streaming.value.TryAssign("1") &&
+            entry.tags.TryPushBack(Move(streaming)));
+    CHECK(processor.ClassifyCookDependency(entry, profile, soft) == CookDependencyRule::Through);
     CHECK(processor.ClassifyCookDependency(entry, profile, hard) == CookDependencyRule::Default);
     CHECK(processor.ClassifyCookDependency(entry, profile, other) == CookDependencyRule::Default);
 }
