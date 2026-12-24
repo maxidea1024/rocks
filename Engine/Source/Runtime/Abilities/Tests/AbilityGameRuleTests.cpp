@@ -113,6 +113,8 @@ TEST(AbilityGameRule_AttachesBeforeTheEffectWorks) {
     CHECK(Took(scene.probe,
                {TestRuleCall::CanApply, TestRuleCall::CreateState, TestRuleCall::Attached,
                 TestRuleCall::InhibitionChanged, TestRuleCall::Applied}));
+    // 장면이 끝날 때도 부르는데 그때는 events가 없다.
+    scene.probe.hook.Reset();
 }
 
 TEST(AbilityGameRule_StackingAsksAndTellsAgain) {
@@ -371,6 +373,8 @@ TEST(AbilityGameRule_ReadsTheApplication) {
     });
     (void)scene.Apply(spec);
     CHECK(scene.probe.count == 5);
+    // 장면이 끝날 때도 부르는데 그때는 spec이 없다.
+    scene.probe.hook.Reset();
 }
 
 // --- 실행 객체와 상태 ---

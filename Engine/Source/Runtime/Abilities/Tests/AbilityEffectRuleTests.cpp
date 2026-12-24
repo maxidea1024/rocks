@@ -473,23 +473,33 @@ TEST(AbilityEffectRule_AllocationFailureChangesNothing) {
     CHECK(scene.Works() && scene.TagCount("Team") == 1 && scene.probe.liveStates == 1);
 }
 
-TEST(AbilityEffectRule_FailedReleaseStaysInhibited) {
-    RuleScene scene;
-    AbilityLogs logs;
-    scene.assets.AddTag(scene.assets.AddRule<EffectGrantedTags>(scene.effect).tags, "Team");
-    scene.assets.AddTag(scene.assets.AddRule<EffectTagConditions>(scene.effect).ongoing.ignored,
-                        "State.Stunned");
-    const uint64 serial = scene.Apply().effect.serial;
-    const auto inhibited = [&]() noexcept { return scene.Effects().Find(serial)->IsInhibited(); };
+// 붙을 때부터 억제된 효과다. 처음 풀 때 변경과 태그의 자리를 잡으므로 실패할 수 있다.
+struct InhibitedScene : RuleScene {
+    InhibitedScene() noexcept {
+        assets.AddTag(assets.AddRule<EffectGrantedTags>(effect).tags, "Team");
+        assets.AddTag(assets.AddRule<EffectTagConditions>(effect).ongoing.ignored, "State.Stunned");
+        Tag("State.Stunned");
+        serial = Apply().effect.serial;
+    }
 
-    // 코드가 푸는 것이다.
+    bool IsInhibited() noexcept {
+        return Effects().Find(serial)->IsInhibited();
+    }
+
+    uint64 serial = 0;
+};
+
+// 코드가 풀다가 실패하면 그 오류를 주고 억제된 채다.
+TEST(AbilityEffectRule_FailedReleaseStaysInhibited) {
+    InhibitedScene scene;
+    REQUIRE(scene.Effects().SetInhibited(scene.serial, true));
+    scene.Untag("State.Stunned");
     uint32 failures = 0;
-    REQUIRE(scene.Effects().SetInhibited(serial, true));
-    for (usize attempt = 1; inhibited(); ++attempt) {
+    for (usize attempt = 1; scene.IsInhibited(); ++attempt) {
         scene.world.memory.FailOnAttempt(attempt);
-        const auto released = scene.Effects().SetInhibited(serial, false);
+        const auto released = scene.Effects().SetInhibited(scene.serial, false);
         scene.world.memory.DisableFailure();
-        CHECK(released.IsOk() != inhibited());
+        CHECK(released.IsOk() != scene.IsInhibited());
         if (!released) {
             ++failures;
             CHECK(released.Error() == ErrorCode::OutOfMemory && scene.TagCount("Team") == 0);
@@ -499,34 +509,31 @@ TEST(AbilityEffectRule_FailedReleaseStaysInhibited) {
     }
 
     CHECK(failures != 0);
-    (void)logs.Took(0);
     REQUIRE(scene.world.State(scene.target).Settle());
     CHECK(scene.Works() && scene.TagCount("Team") == 1);
+}
 
-    // 태그 조건이 푸는 것이다. 알리고, 태그가 다음에 바뀔 때 다시 한다.
-    failures = 0;
-    for (usize attempt = 1; attempt < 64; ++attempt) {
-        scene.Tag("State.Stunned");
-        CHECK(inhibited());
-        (void)logs.Took(0);
+// 태그 조건이 풀다가 실패하면 알리고, 태그가 다음에 바뀔 때 다시 한다.
+TEST(AbilityEffectRule_FailedReleaseIsTriedAgain) {
+    uint32 failures = 0;
+    bool reached = true;
+    for (usize attempt = 1; reached; ++attempt) {
+        InhibitedScene scene;
+        AbilityLogs logs;
+        CHECK(scene.IsInhibited());
         scene.world.memory.FailOnAttempt(attempt);
         const auto removed = scene.Target().RemoveLooseTag(scene.world.Tag("State.Stunned"));
-        const bool reached = scene.world.memory.Attempts() >= attempt;
+        reached = scene.world.memory.Attempts() >= attempt;
         scene.world.memory.DisableFailure();
-        if (!removed) {
-            scene.Untag("State.Stunned");
-        } else if (inhibited()) {
+        REQUIRE(removed);
+        if (scene.IsInhibited()) {
             ++failures;
             CHECK(logs.Took(1, 0, "stays inhibited"));
             scene.Tag("State.Rooted");
-            scene.Untag("State.Rooted");
         }
 
         REQUIRE(scene.world.State(scene.target).Settle());
-        CHECK(!inhibited() && scene.Works() && scene.TagCount("Team") == 1);
-        if (!reached) {
-            break;
-        }
+        CHECK(!scene.IsInhibited() && scene.Works() && scene.TagCount("Team") == 1);
     }
 
     CHECK(failures != 0);

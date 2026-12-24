@@ -106,10 +106,10 @@ inline EffectLink& AddEntryLink(EffectScene& assets, ObjectHandle entry,
 
 // 계산이 할 일을 정한다.
 template <class Work>
-void Calculate(Allocator& allocator, TestCalculationProbe& probe, Work work) noexcept {
+void Calculate(TestCalculationProbe& probe, Work work) noexcept {
     auto made =
         Function<Result<float>(const EffectCalculationContext&, EffectCaptureIndex)>::TryCreate(
-            allocator, Move(work));
+            probe.memory, Move(work));
     if (!made) {
         platform::Fatal("Test calculation could not be made");
     }
@@ -118,10 +118,10 @@ void Calculate(Allocator& allocator, TestCalculationProbe& probe, Work work) noe
 }
 
 template <class Work>
-void Execute(Allocator& allocator, TestExecutionProbe& probe, Work work) noexcept {
+void Execute(TestExecutionProbe& probe, Work work) noexcept {
     auto made =
         Function<Result<void>(const EffectExecutionContext&, EffectExecutionOutput&)>::TryCreate(
-            allocator, Move(work));
+            probe.memory, Move(work));
     if (!made) {
         platform::Fatal("Test execution could not be made");
     }

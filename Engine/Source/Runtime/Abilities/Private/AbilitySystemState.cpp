@@ -132,14 +132,21 @@ void AbilitySystemState::Flush() noexcept {
 
     // 감시자가 컴포넌트를 World에서 빼도 이 함수는 끝까지 돈다.
     const SharedPtr<AbilitySystemState> hold = SharedFromThis();
-    // 감시자 안에서 태그를 바꾼 코드도 바로 새 값을 읽는다.
-    SettleConditions();
-    if (flushing_ || closed_) {
+    if (flushing_) {
+        // 감시자 안에서 태그를 바꾼 코드도 바로 새 값을 읽는다.
+        SettleConditions();
         return;
     }
 
     const auto owner = component_.GetWorld().GetEntityId(component_.GetOwner());
+    // 다시 셈하면 이 함수를 또 부른다. 그 부르기는 위에서 돌아간다.
     flushing_ = true;
+    SettleConditions();
+    if (closed_) {
+        flushing_ = false;
+        return;
+    }
+
     uint32 sent = 0;
     uint32 reviews = MaxReviews;
     tagEffects_.BeginFlush();
@@ -154,6 +161,11 @@ void AbilitySystemState::Flush() noexcept {
     review();
     while (sent < MaxNotifications && (NotifyTag() || NotifyAttribute())) {
         ++sent;
+        // 감시자가 바꾼 것은 효과끼리의 고리가 아니다. 감시자의 고리는 MaxNotifications가 끊는다.
+        if (reviews != 0) {
+            reviews = MaxReviews;
+        }
+
         review();
     }
 

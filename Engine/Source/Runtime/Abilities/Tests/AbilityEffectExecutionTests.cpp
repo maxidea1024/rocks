@@ -36,7 +36,7 @@ struct ExecutionScene : ActiveScene {
 
     template <class Work>
     void Execute(TestExecutionProbe& to, Work work) noexcept {
-        ability_test::Execute(world.system, to, Move(work));
+        ability_test::Execute(to, Move(work));
     }
 
     // 대상의 마나에 amount를 더한다.

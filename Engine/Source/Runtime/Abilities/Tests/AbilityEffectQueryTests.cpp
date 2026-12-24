@@ -374,7 +374,7 @@ TEST(AbilityEffectQuery_RemovesByTags) {
           scene.Target().HasEffect(plain));
 }
 
-// 지운 알림에서 다시 걸고 지우기를 끝없이 되풀이하면 멈춘다.
+// 지운 알림에서 또 지우기를 끝없이 되풀이하면 멈춘다.
 TEST(AbilityEffectQuery_RemovalThatNeverSettlesIsStopped) {
     enum class Way : uint8 {
         Handle,
@@ -385,15 +385,22 @@ TEST(AbilityEffectQuery_RemovalThatNeverSettlesIsStopped) {
         QueryScene scene;
         AbilityLogs logs;
         const AbilityEffectSpec spec = scene.SpecOf(scene.Lasting("Team"), scene.source);
+        constexpr uint32 Limit = detail::AbilityWorldState::MaxDepth;
+        constexpr uint32 Applied = Limit + 4;
+        AbilityEffectHandle effects[Applied];
+        for (AbilityEffectHandle& effect : effects) {
+            effect = scene.Apply(spec).effect;
+        }
+
         const AbilityEffectQuery all =
             AbilityEffectQuery::All(scene.world.dictionary, scene.world.system);
         tags::TagIdSet tags(scene.world.dictionary, scene.world.system);
         REQUIRE(tags.TryAdd(scene.world.Tag("Team")));
-        AbilityEffectHandle effect = scene.Apply(spec).effect;
+        uint32 rounds = 0;
         const auto remove = [&]() noexcept {
             switch (way) {
             case Way::Handle:
-                return scene.Target().RemoveEffect(effect).Error();
+                return scene.Target().RemoveEffect(effects[rounds]).Error();
             case Way::Query:
                 return scene.Target().RemoveEffects(all).Error();
             case Way::Tags:
@@ -403,18 +410,17 @@ TEST(AbilityEffectQuery_RemovalThatNeverSettlesIsStopped) {
             return scene.Target().RemoveEffectsWithTags(tags).Error();
         };
         uint32 refused = 0;
-        uint32 rounds = 0;
         const AbilityWatchHandle watch =
             scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
-                if (event.kind == Kind::Removed) {
+                if (event.kind == Kind::Removed && refused == 0) {
                     ++rounds;
-                    effect = scene.Apply(spec).effect;
                     refused += remove() == ErrorCode::CapacityExceeded ? 1u : 0u;
                 }
             });
         CHECK(remove() == ErrorCode::None);
-        CHECK(refused == 1 && rounds == detail::AbilityWorldState::MaxDepth);
-        CHECK(logs.Took(1, 0, "levels deep") && scene.Count() == 1);
+        CHECK(refused == 1 && rounds == Limit && logs.Took(1, 0, "levels deep"));
+        // 고른 것을 모두 지우는 두 길은 거절된 뒤에 남은 것을 마저 지운다.
+        CHECK(scene.Count() == (way == Way::Handle ? Applied - Limit : 0u));
     }
 }
 

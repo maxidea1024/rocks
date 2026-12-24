@@ -45,7 +45,7 @@ struct CalculationScene : ActiveScene {
 
     template <class Work>
     void Calculate(Work work) noexcept {
-        ability_test::Calculate(world.system, probe, Move(work));
+        ability_test::Calculate(probe, Move(work));
     }
 
     // 계산이 value를 돌려준다.
