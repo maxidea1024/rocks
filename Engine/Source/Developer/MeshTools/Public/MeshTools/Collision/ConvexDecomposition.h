@@ -45,8 +45,11 @@ struct ConvexDecompositionControl {
 // 감김은 상관없다. 삼각형이 쓰는 점만 본다. 결과의 점은 메시 공간(배율을 곱한 cm)이고 삼각형은
 // 앞면이 바깥이다.
 //
-// 거짓은 만들 것이 없다는 뜻이고 hulls는 빈다: 삼각형이 없거나, 가장 긴 변이 1 cm보다 짧거나, 가장
-// 짧은 변이 0.1 cm보다 짧다(UE와 같다).
+// 거짓은 만들 것이 없다는 뜻이고 hulls는 빈다: 넓이가 있는 삼각형이 없거나, 가장 긴 변이 1 cm보다
+// 짧거나, 가장 짧은 변이 0.1 cm보다 짧다(뒤의 둘은 UE와 같다).
+//
+// 큰 메시에 달린 아주 가는 부분(가장 긴 변의 0.1% 안팎)은 빠지지 않지만 voxel 한두 칸만큼 굵게 덮일
+// 수 있다.
 //
 // 오래 걸린다(기본 설정에 몇 초). 화면은 ConvexDecompositionRun을 쓴다.
 //
@@ -67,6 +70,8 @@ struct ConvexDecompositionJob;
 // 스레드에서만 부른다.
 //
 // 수명: allocator와 scheduler는 시작한 작업이 끝날 때까지 산다(scheduler를 Shutdown한 뒤에 놓는다).
+// allocator는 worker도 함께 쓰므로 여러 스레드에서 부를 수 있어야 한다. 가져간 결과 배열도 이
+// allocator의 것이라 배열이 사라질 때까지 산다.
 //
 // 사용 예:
 //   ConvexDecompositionRun run(allocator);
@@ -101,8 +106,9 @@ public:
     // 도는 것의 진행이다(0에서 1). 없으면 0이다.
     float Progress() const noexcept;
 
-    // 결과를 옮기고 비운다. 값과 오류는 DecomposeConvex와 같다. scheduler가 먼저 종료됐으면
-    // Cancelled다. HasResult가 참일 때만 부른다(아니면 NotReady이고 그대로다).
+    // 결과를 옮기고 비운다. 값과 오류는 DecomposeConvex와 같다. scheduler가 취소하며 닫혔으면
+    // Cancelled다(도는 작업도 곧 멈춘다). HasResult가 참일 때만 부른다(아니면 NotReady이고
+    // 그대로다).
     Result<bool> TakeResult(Array<ConvexGeometry>& hulls) noexcept;
 
 private:

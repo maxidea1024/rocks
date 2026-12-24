@@ -3,7 +3,7 @@
   "name": "Vhacd",
   "version": "4.1.0",
   "upstreamDirectory": "v-hacd-4.1.0",
-  "globalState": false,
+  "globalState": true,
   "exceptions": true,
   "source": {
     "url": "https://github.com/kmammou/v-hacd/archive/refs/tags/v4.1.0.tar.gz",
@@ -33,7 +33,7 @@
   "files": {
     "LICENSE": "245c933225f5bd28a10336137b26f1f86551b6b1d29f804253eb5e1d73744c2e",
     "include/RocksConvexDecomposition.h": "4b322f459d0ff96956bb3fe363c1e68663f3efc4e461df814f066fe54f2d46f8",
-    "include/VHACD.h": "229eb8d9ae0feaec953533222d14befeca259e995599a036598413b2dcb67f80"
+    "include/VHACD.h": "b77c9a6527d96bced5e230478c2dafeaba290ed09c9b35baa245028c5aa36203"
   },
   "pragmaDirectives": [
     {
@@ -53,19 +53,20 @@
     },
     {
       "file": "include/VHACD.h",
-      "line": 8384,
+      "line": 8394,
       "text": "#pragma warning(pop)"
     },
     {
       "file": "include/VHACD.h",
-      "line": 8388,
+      "line": 8398,
       "text": "#pragma GCC diagnostic pop"
     }
   ],
   "notes": [
     "Approximate convex decomposition for the static mesh editor's Convex Decomposition tab (Docs/Design/MeshEditor section 16.3, stage MX8b). Unreal Engine 5.8 carries an older 2.x copy of the same library.",
     "RocksConvexDecomposition.cpp is the only translation unit. It builds the header-only library with VHACD_DISABLE_THREADING, so the work stays on the calling thread, and it is the only file that includes VHACD.h.",
-    "exceptions: the library uses the C++ standard library, which reports an allocation failure with throw. The glue catches every exception and returns an outcome value, so none leaves the library; the listener callbacks are noexcept. An allocation failure may leak the hull being built, because upstream keeps those in raw pointers.",
+    "exceptions: the library uses the C++ standard library, which reports an allocation failure with throw. The glue catches every exception and returns an outcome value, so none leaves the library; the listener callbacks are noexcept. An allocation failure may leak the one hull being built, because upstream returns those as raw pointers.",
+    "globalState: the voxel hull counter is process-wide. It only numbers the hulls and does not change the result.",
     "Memory comes from the C++ heap, not from a Rocks allocator: upstream has no allocation hooks.",
     "The result depends only on the input on one standard library; hulls are kept in std::unordered_map, so their order may differ between standard libraries. The editor stores the result in the asset, so nothing recomputes it."
   ],
@@ -78,7 +79,7 @@
     {
       "file": "include/VHACD.h",
       "upstreamSha256": "02314c575909d656dc67d6e3c38cefc49c4403e8ca1dcb0ab4b05800cee61e1c",
-      "reason": "Make the process-wide voxel hull counter atomic (two runs may overlap when one is canceled); accept an empty point list in the BoundsAABB constructor (it read points[0]); report progress and check cancellation for every plane split and merge cost instead of once per level (one level can take seconds); release the remaining hulls when the final step is canceled (they leaked); and fix two warnings (a copied range loop variable and a variable that is unused without threads)."
+      "reason": "Make the process-wide voxel hull counter atomic (two runs may overlap when one is canceled); accept an empty point list in the BoundsAABB constructor (it read points[0]); do not weld the input vertices (welding at 0.1% of the size removed thin parts, and the unbalanced search tree took minutes on large grids), drop only triangles without area; keep the unprojected hull when projecting it onto the mesh makes it flat; report progress and check cancellation for every voxelized slice, plane split, merge cost and merge instead of by elapsed time (one stage could take seconds, and voxelizing never checked); stop without finalizing after a cancellation; give each hull one owner in the final step (an allocation failure released hulls twice, and a cancellation leaked them); return from degenerate input without assert(0); and fix two warnings (a copied range loop variable and a variable that is unused without threads)."
     }
   ],
   "patch": "Rocks.patch"

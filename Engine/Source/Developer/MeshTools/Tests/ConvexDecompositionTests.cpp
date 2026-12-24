@@ -3,10 +3,14 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MeshTools/Collision/ConvexDecomposition.h>
+#include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Platform/PlatformMath.h>
+#include <Platform/Thread.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <TestSupport/TestGate.h>
 
 // convex로 나누기 시험이다(Docs/Design/MeshEditor 16.3절 MX8b).
 using namespace rocks;
@@ -126,7 +130,9 @@ bool AddLShape(TestMesh& mesh) noexcept {
 }
 
 struct ProgressLog {
-    CancelSource* cancelAt = nullptr;
+    // cancelAt번째 통지에서 source를 취소한다.
+    CancelSource* source = nullptr;
+    uint32 cancelAt = 1;
     float last = 0.0f;
     uint32 calls = 0;
     bool ordered = true;
@@ -136,10 +142,43 @@ struct ProgressLog {
         log.ordered = log.ordered && fraction >= log.last && fraction <= 1.0f;
         log.last = fraction;
         ++log.calls;
-        if (log.cancelAt != nullptr) {
-            log.cancelAt->Cancel();
+        if (log.source != nullptr && log.calls == log.cancelAt) {
+            log.source->Cancel();
         }
     }
+};
+
+// worker의 첫 할당에서 hook을 부르고 worker가 한 할당을 센다. 작업이 도는 중인 때를 정한다.
+class WorkerHookAllocator final : public Allocator {
+public:
+    WorkerHookAllocator(Allocator& backing, void (*hook)(void*) noexcept, void* context) noexcept
+        : backing_(backing), hook_(hook), context_(context), owner_(platform::CurrentThreadId()) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        if (platform::CurrentThreadId() != owner_ &&
+            workerAllocations_.FetchAdd<platform::MemoryOrder::AcquireRelease>(1) == 0 &&
+            hook_ != nullptr) {
+            hook_(context_);
+        }
+
+        return backing_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return backing_.Deallocate(address);
+    }
+
+    uint32 WorkerAllocations() const noexcept {
+        return workerAllocations_.Load<platform::MemoryOrder::Acquire>();
+    }
+
+private:
+    Allocator& backing_;
+    void (*hook_)(void*) noexcept;
+    void* context_;
+    uint64 owner_;
+    platform::Atomic<uint32> workerAllocations_;
 };
 
 } // namespace
@@ -198,6 +237,74 @@ TEST(ConvexDecomposition_LShape) {
                            {.hullCount = 0, .maxHullVertices = 0, .hullPrecision = 0}, {}, hulls);
     REQUIRE(made && made.Value());
     CHECK(hulls.Size() == MinConvexHullCount && AreValid(hulls.View(), MinConvexHullVertices));
+
+    ConvexDecompositionSettings most = QuickSettings;
+    most.hullCount = MaxConvexHullCount;
+    most.maxHullVertices = MaxConvexHullVertices;
+    made = DecomposeConvex(mesh.Points(), mesh.triangles.View(), most, {}, hulls);
+    REQUIRE(made && made.Value());
+    most.hullCount = MaxConvexHullCount + 1;
+    most.maxHullVertices = MaxConvexHullVertices + 1;
+    made = DecomposeConvex(mesh.Points(), mesh.triangles.View(), most, {}, again);
+    REQUIRE(made && made.Value());
+    CHECK(SameHulls(hulls.View(), again.View()));
+    CHECK(hulls.Size() <= MaxConvexHullCount && AreValid(hulls.View(), MaxConvexHullVertices));
+}
+
+// 긴 변에 견줘 아주 얇은 메시도 제 두께로 덮인다. 삼각형의 순서는 상관없다.
+TEST(ConvexDecomposition_ThinMeshes) {
+    SystemAllocator allocator;
+    for (const Vec3& size :
+         {Vec3(2000.0f, 1.0f, 1.0f), Vec3(2000.0f, 2000.0f, 1.0f), Vec3(1.0f, 2000.0f, 0.2f)}) {
+        TestMesh mesh(allocator);
+        REQUIRE(AddBox(mesh, Vec3(), size));
+        const double volume = static_cast<double>(size.x) * size.y * size.z;
+        for (uint32 pass = 0; pass < 2; ++pass) {
+            Array<ConvexGeometry> hulls(allocator);
+            auto made =
+                DecomposeConvex(mesh.Points(), mesh.triangles.View(), QuickSettings, {}, hulls);
+            REQUIRE(made && made.Value());
+            REQUIRE(hulls.Size() == 1);
+            CHECK(AreValid(hulls.View(), QuickSettings.maxHullVertices));
+            CHECK(math::Abs(VolumeOf(hulls[0]) - volume) < volume * 0.1);
+            CHECK(IsInside(hulls[0], Vec3d(size) * 0.5, 0.0));
+            // 뒤에서부터 다시 한다.
+            const usize count = mesh.triangles.Size();
+            for (usize index = 0; index < count / 2; ++index) {
+                const uint32 front = mesh.triangles[index];
+                mesh.triangles[index] = mesh.triangles[count - 1 - index];
+                mesh.triangles[count - 1 - index] = front;
+            }
+        }
+    }
+}
+
+// 큰 메시에 달린 얇은 부분도 빠지지 않는다. 기울어진 면은 두께가 있는 hull이 된다.
+TEST(ConvexDecomposition_ThinParts) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    REQUIRE(AddBox(mesh, Vec3(), Vec3(400.0f, 400.0f, 400.0f)));
+    REQUIRE(AddBox(mesh, Vec3(400.0f, 200.0f, 200.0f), Vec3(2000.0f, 201.0f, 201.0f)));
+    Array<ConvexGeometry> hulls(allocator);
+    auto made = DecomposeConvex(mesh.Points(), mesh.triangles.View(), QuickSettings, {}, hulls);
+    REQUIRE(made && made.Value());
+    CHECK(AreValid(hulls.View(), QuickSettings.maxHullVertices));
+    CHECK(AnyInside(hulls.View(), Vec3d(200.0, 200.0, 200.0), 0.0));
+    CHECK(AnyInside(hulls.View(), Vec3d(1000.0, 200.5, 200.5), 0.0));
+    CHECK(AnyInside(hulls.View(), Vec3d(1950.0, 200.5, 200.5), 0.0));
+    CHECK(!AnyInside(hulls.View(), Vec3d(1950.0, 390.0, 390.0), 0.0));
+
+    TestMesh sheet(allocator);
+    REQUIRE(sheet.positions.TryAppend(
+        Span<const Vec3>({Vec3(0.0f, 0.0f, 0.0f), Vec3(100.0f, 0.0f, 33.0f),
+                          Vec3(100.0f, 100.0f, 50.0f), Vec3(0.0f, 100.0f, 17.0f)})));
+    REQUIRE(sheet.triangles.TryAppend(Span<const uint32>({0, 1, 2, 0, 2, 3})));
+    made = DecomposeConvex(sheet.Points(), sheet.triangles.View(), QuickSettings, {}, hulls);
+    REQUIRE(made && made.Value());
+    CHECK(AreValid(hulls.View(), QuickSettings.maxHullVertices));
+    for (const ConvexGeometry& hull : hulls) {
+        CHECK(VolumeOf(hull) > 1.0);
+    }
 }
 
 // 만들 것이 없으면 거짓이고, 잘못된 입력은 오류다.
@@ -245,7 +352,7 @@ TEST(ConvexDecomposition_BrokenMeshes) {
     TestMesh repeated(allocator);
     REQUIRE(AddBox(open, Vec3(), Vec3(100.0f, 60.0f, 40.0f)));
     REQUIRE(open.triangles.TryResize(30));
-    // 아주 작은 삼각형이 멀리 흩어져 있다. V-HACD는 점을 합치면서 모두 버린다.
+    // 아주 작은 삼각형이 멀리 흩어져 있다.
     for (uint32 index = 0; index < 8; ++index) {
         const Vec3 corner((index & 1u) != 0 ? 1000.0f : 0.0f, (index & 2u) != 0 ? 1000.0f : 0.0f,
                           (index & 4u) != 0 ? 1000.0f : 0.0f);
@@ -262,11 +369,42 @@ TEST(ConvexDecomposition_BrokenMeshes) {
 
     for (const TestMesh* tested : {&open, &dust, &repeated}) {
         Array<ConvexGeometry> hulls(allocator);
+        // 넓이가 있는 삼각형이 하나라도 있으면 결과가 있다.
         auto made =
             DecomposeConvex(tested->Points(), tested->triangles.View(), QuickSettings, {}, hulls);
         REQUIRE(made);
-        CHECK(made.Value() == !hulls.IsEmpty());
+        CHECK(made.Value() == (tested != &repeated) && hulls.IsEmpty() == !made.Value());
         CHECK(AreValid(hulls.View(), QuickSettings.maxHullVertices));
+    }
+}
+
+// 어느 통지에서 취소해도 그 단계에서 멈춘다. 통지는 나누기·합치기 한 번마다 오므로 오래 도는 단계의
+// 안쪽도 함께 본다.
+TEST(ConvexDecomposition_CancelAnywhere) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    REQUIRE(AddLShape(mesh));
+    ConvexDecompositionSettings single = QuickSettings;
+    single.hullCount = 1; // 합치는 단계까지 간다
+    Array<ConvexGeometry> hulls(allocator);
+    ProgressLog whole;
+    REQUIRE(DecomposeConvex(mesh.Points(), mesh.triangles.View(), single,
+                            {.progress = &ProgressLog::Record, .context = &whole}, hulls));
+    constexpr uint32 Samples = 24;
+    REQUIRE(whole.calls > Samples);
+    for (uint32 sample = 0; sample <= Samples; ++sample) {
+        auto source = CancelSource::Create(allocator);
+        REQUIRE(source);
+        ProgressLog log;
+        log.source = &source.Value();
+        log.cancelAt = 1 + (whole.calls - 1) * sample / Samples;
+        auto made = DecomposeConvex(
+            mesh.Points(), mesh.triangles.View(), single,
+            {.cancel = source.Value().Token(), .progress = &ProgressLog::Record, .context = &log},
+            hulls);
+        CHECK(!made && made.Error() == ErrorCode::Cancelled && hulls.IsEmpty());
+        // 멈춘 단계의 끝을 한 번 더 알릴 수 있다.
+        CHECK(log.calls >= log.cancelAt && log.calls <= log.cancelAt + 1);
     }
 }
 
@@ -277,7 +415,7 @@ TEST(ConvexDecomposition_Cancel) {
     auto source = CancelSource::Create(allocator);
     REQUIRE(source);
     ProgressLog log;
-    log.cancelAt = &source.Value();
+    log.source = &source.Value();
     Array<ConvexGeometry> hulls(allocator);
     auto made = DecomposeConvex(
         mesh.Points(), mesh.triangles.View(), QuickSettings,
@@ -376,6 +514,87 @@ TEST(ConvexDecompositionRun_CancelAndRestart) {
     REQUIRE(run.HasResult());
     Array<ConvexGeometry> hulls(allocator);
     CHECK(run.TakeResult(hulls).Error() == ErrorCode::InvalidArgument && hulls.IsEmpty());
+}
+
+// 몸체가 도는 중에 취소하고 다시 시작한다.
+TEST(ConvexDecompositionRun_CancelWhileRunning) {
+    struct Gates {
+        test::TestGate started;
+        test::TestGate proceed;
+    };
+
+    SystemAllocator backing;
+    Gates gates;
+    WorkerHookAllocator allocator(
+        backing,
+        [](void* context) noexcept {
+            auto& waiting = *static_cast<Gates*>(context);
+            waiting.started.Open();
+            waiting.proceed.Wait();
+        },
+        &gates);
+    WorkerScheduler scheduler(backing);
+    REQUIRE(scheduler.Start({.workerCount = 1}));
+    TestMesh mesh(backing);
+    REQUIRE(AddBox(mesh, Vec3(), Vec3(100.0f, 60.0f, 40.0f)));
+
+    ConvexDecompositionRun run(allocator);
+    REQUIRE(run.Start(scheduler, mesh.Points(), mesh.triangles.View(), QuickSettings));
+    gates.started.Wait();
+    CHECK(run.IsRunning() && !run.HasResult());
+    run.Cancel();
+    CHECK(!run.IsRunning() && !run.HasResult());
+    mesh.triangles[0] = 99;
+    REQUIRE(run.Start(scheduler, mesh.Points(), mesh.triangles.View(), QuickSettings));
+    gates.proceed.Open();
+    REQUIRE(scheduler.Shutdown(WorkerShutdownMode::Drain));
+    REQUIRE(run.HasResult());
+    Array<ConvexGeometry> hulls(backing);
+    CHECK(run.TakeResult(hulls).Error() == ErrorCode::InvalidArgument && hulls.IsEmpty());
+}
+
+// scheduler를 취소하며 닫으면 도는 작업도 결과를 만들지 않고 멈춘다.
+TEST(ConvexDecompositionRun_ShutdownCancels) {
+    struct Closing {
+        const WorkerScheduler* scheduler = nullptr;
+        test::TestGate started;
+    };
+
+    SystemAllocator backing;
+    TestMesh mesh(backing);
+    REQUIRE(AddLShape(mesh));
+    uint32 allocations[2] = {};
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        const bool cancelled = pass == 1;
+        WorkerScheduler scheduler(backing);
+        REQUIRE(scheduler.Start({.workerCount = 1}));
+        Closing closing;
+        closing.scheduler = &scheduler;
+        // worker가 닫히는 것을 볼 때까지 스스로 기다린다. 취소 요청은 그때 이미 있다.
+        WorkerHookAllocator allocator(
+            backing,
+            [](void* context) noexcept {
+                auto& waiting = *static_cast<Closing*>(context);
+                waiting.started.Open();
+                while (waiting.scheduler->Stats().accepting) {
+                    platform::YieldThread();
+                }
+            },
+            &closing);
+        ConvexDecompositionRun run(allocator);
+        REQUIRE(run.Start(scheduler, mesh.Points(), mesh.triangles.View(), QuickSettings));
+        closing.started.Wait();
+        REQUIRE(
+            scheduler.Shutdown(cancelled ? WorkerShutdownMode::Cancel : WorkerShutdownMode::Drain));
+        REQUIRE(run.HasResult());
+        Array<ConvexGeometry> hulls(backing);
+        auto made = run.TakeResult(hulls);
+        CHECK(cancelled ? !made && made.Error() == ErrorCode::Cancelled : made && made.Value());
+        CHECK(hulls.IsEmpty() == cancelled);
+        allocations[pass] = allocator.WorkerAllocations();
+    }
+    // 취소한 쪽은 hull을 만들지 않았다.
+    CHECK(allocations[1] < allocations[0]);
 }
 
 } // namespace convex_decomposition_tests_file

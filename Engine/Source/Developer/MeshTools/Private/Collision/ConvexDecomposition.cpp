@@ -43,6 +43,10 @@ constexpr double MinShortestSide = 0.1;
 constexpr usize PointsPerTriangle = 3;
 constexpr uint32 UnusedPoint = NumericLimits<uint32>::Max();
 constexpr double PercentToFraction = 0.01;
+// 이보다 납작한 메시는 얇은 축을 늘려 나누고 결과를 되돌린다(가장 긴 변에 대한 비). V-HACD는 가장
+// 긴 변에 맞춘 허용치로 hull을 만들어, 그대로 두면 얇은 쪽을 부피가 없는 것으로 본다. 늘려도 볼록한
+// 것은 볼록하고 부피의 비도 그대로다.
+constexpr double MinSideRatio = 0.02;
 
 // 삼각형이 쓰는 점만 모은 입력이다(배율을 곱한 값).
 struct UsedPoints {
@@ -103,11 +107,19 @@ bool IsLargeEnough(const Vec3d& size) noexcept {
            math::Min(size.x, math::Min(size.y, size.z)) >= MinShortestSide;
 }
 
+// 나누는 동안 축마다 곱하는 값이다. 두꺼운 축은 1이다.
+Vec3d StretchOf(const Vec3d& size) noexcept {
+    const double thickness = math::Max(size.x, math::Max(size.y, size.z)) * MinSideRatio;
+    return Vec3d(math::Max(1.0, thickness / size.x), math::Max(1.0, thickness / size.y),
+                 math::Max(1.0, thickness / size.z));
+}
+
 // 진행과 취소를 잇고 결과를 모은다. 부피가 없는 hull은 버린다.
 class HullCollector final : public rocks_vhacd::Listener {
 public:
-    HullCollector(const ConvexDecompositionControl& control, Array<ConvexGeometry>& hulls) noexcept
-        : control_(control), hulls_(hulls) {
+    HullCollector(const ConvexDecompositionControl& control, const Vec3d& stretch,
+                  Array<ConvexGeometry>& hulls) noexcept
+        : control_(control), stretch_(stretch), hulls_(hulls) {
     }
 
     bool OnProgress(double percent) noexcept override {
@@ -137,7 +149,8 @@ private:
 
         for (uint32_t index = 0; index < pointCount; ++index) {
             const double* point = points + static_cast<usize>(index) * 3;
-            (void)hull.vertices.TryPushBack(Vec3d(point[0], point[1], point[2]));
+            (void)hull.vertices.TryPushBack(
+                Vec3d(point[0] / stretch_.x, point[1] / stretch_.y, point[2] / stretch_.z));
         }
 
         const Result<bool> completed = CompleteCollisionHull(hull);
@@ -155,6 +168,7 @@ private:
     }
 
     const ConvexDecompositionControl& control_;
+    Vec3d stretch_;
     Array<ConvexGeometry>& hulls_;
     ErrorCode error_ = ErrorCode::None;
 };
@@ -174,17 +188,27 @@ ErrorCode ErrorOf(rocks_vhacd::Outcome outcome) noexcept {
     return ErrorCode::DependencyFailed;
 }
 
+struct JobProgress {
+    detail::ConvexDecompositionJob& job;
+    const WorkerTaskContext& task;
+
+    // 진행을 알리고, scheduler가 취소하며 닫히면 작업도 취소한다. 라이브러리는 통지 바로 뒤에
+    // 취소를 본다.
+    static void Report(void* context, float fraction) noexcept {
+        const auto& self = *static_cast<JobProgress*>(context);
+        self.job.progress.Store<platform::MemoryOrder::Relaxed>(
+            platform::BitCast<uint32>(fraction));
+        if (self.task.IsCancellationRequested()) {
+            self.job.cancel.Cancel();
+        }
+    }
+};
+
 // worker에서 도는 몸체다.
-void RunJob(detail::ConvexDecompositionJob& job) noexcept {
+void RunJob(detail::ConvexDecompositionJob& job, const WorkerTaskContext& task) noexcept {
+    JobProgress progress{job, task};
     const ConvexDecompositionControl control{
-        .cancel = job.cancel.Token(),
-        .progress =
-            [](void* context, float fraction) noexcept {
-                static_cast<detail::ConvexDecompositionJob*>(context)
-                    ->progress.Store<platform::MemoryOrder::Relaxed>(
-                        platform::BitCast<uint32>(fraction));
-            },
-        .context = &job};
+        .cancel = job.cancel.Token(), .progress = &JobProgress::Report, .context = &progress};
     const Result<bool> made =
         DecomposeConvex({.positions = job.positions.View(), .scale = job.scale},
                         job.triangles.View(), job.settings, control, job.hulls);
@@ -226,6 +250,11 @@ Result<bool> DecomposeConvex(const CollisionFitPoints& points, Span<const uint32
         return Result<bool>::Success(false);
     }
 
+    const Vec3d stretch = StretchOf(used.high - used.low);
+    for (Vec3d& position : used.positions) {
+        position = position * stretch;
+    }
+
     static_assert(sizeof(Vec3d) == 3 * sizeof(double));
     const rocks_vhacd::Input input{
         .points = &used.positions[0].x,
@@ -237,7 +266,7 @@ Result<bool> DecomposeConvex(const CollisionFitPoints& points, Span<const uint32
             math::Clamp(settings.maxHullVertices, MinConvexHullVertices, MaxConvexHullVertices),
         .voxels =
             math::Clamp(settings.hullPrecision, MinConvexHullPrecision, MaxConvexHullPrecision)};
-    HullCollector collector(control, hulls);
+    HullCollector collector(control, stretch, hulls);
     ErrorCode error = ErrorOf(rocks_vhacd::Decompose(input, collector));
     if (error == ErrorCode::None) {
         error = collector.Error();
@@ -287,7 +316,7 @@ Result<void> ConvexDecompositionRun::Start(WorkerScheduler& scheduler,
     job->scale = points.scale;
     job->settings = settings;
     auto body = Function<void(WorkerTaskContext&)>::TryCreate(
-        allocator_, [job](WorkerTaskContext&) noexcept { RunJob(*job); });
+        allocator_, [job](WorkerTaskContext& task) noexcept { RunJob(*job, task); });
     if (!body) {
         return Result<void>::Failure(body.Error());
     }
@@ -342,7 +371,7 @@ Result<bool> ConvexDecompositionRun::TakeResult(Array<ConvexGeometry>& hulls) no
     job_.Reset();
     task_.Reset();
     if (!status || status.Value().state != WorkerTaskState::Succeeded) {
-        // 몸체가 돌지 않았다(scheduler가 먼저 종료됐다).
+        // scheduler가 취소하며 닫혔다(몸체가 돌지 않았거나 도는 중에 멈췄다).
         return Result<bool>::Failure(ErrorCode::Cancelled);
     }
 
