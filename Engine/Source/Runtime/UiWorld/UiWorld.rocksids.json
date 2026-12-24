@@ -143,7 +143,7 @@
     },
     {
       "kind": "field",
-      "name": "rocks::ui::WorldWidgetComponent::receiveHardwareInput",
+      "name": "rocks::ui::WorldWidgetComponent::receiveHardwareInput_",
       "id": "f0cd63becfbe4777a90c27f35e384532",
       "aliases": [],
       "retired": false
@@ -199,7 +199,7 @@
     },
     {
       "kind": "field",
-      "name": "rocks::ui::WorldWidgetComponent::windowFocusable",
+      "name": "rocks::ui::WorldWidgetComponent::windowFocusable_",
       "id": "722a6a35c13c46ffa57a393bed2fb6ce",
       "aliases": [],
       "retired": false
