@@ -117,12 +117,12 @@ TEST(AbilityPreload_SharesOneCopy) {
     const ObjectHandle second = scene.world.MakeWith<TestVitalsSet>();
     AbilityTemplateLease one = scene.Preload(first, buff);
     AbilityTemplateLease two = scene.Preload(second, buff);
-    CHECK(scene.cooked.io.held.Size() == 1);
     // 하나를 놓아도 다른 쪽은 읽는다.
     one.Reset();
     CHECK(!one.IsValid());
     scene.Settle();
     REQUIRE(two.IsReady());
+    CHECK(scene.cooked.io.begun.Size() == 1);
     // 이미 있으면 바로 준비된다.
     one = scene.Preload(first, buff);
     CHECK(one.IsReady() && one.Templates() == two.Templates());
@@ -143,7 +143,7 @@ TEST(AbilityPreload_SharesOneCopy) {
     two = scene.Preload(second, buff);
     CHECK(!two.IsFinished());
     scene.Settle();
-    CHECK(two.IsReady());
+    CHECK(two.IsReady() && scene.cooked.io.begun.Size() == 2);
 }
 
 TEST(AbilityPreload_DroppedLeaseStopsTheLoad) {
@@ -157,6 +157,8 @@ TEST(AbilityPreload_DroppedLeaseStopsTheLoad) {
     {
         AbilityTemplateLease lease = scene.Preload(target, buff);
         REQUIRE(lease.OnFinished(finished.Function()));
+        scene.BeginReading();
+        CHECK(scene.cooked.io.begun.Size() == 1 && !lease.IsFinished());
     }
 
     scene.Settle();
@@ -249,6 +251,9 @@ TEST(AbilityPreload_ReportsWhatItCannotLoad) {
     CHECK(abilities.Preload(scene.Ref(PreloadScene::Id(MissingPackage))).Error() ==
           ErrorCode::NotFound);
     CHECK(abilities.ApplyEffect(scene.Ref({})).Error() == ErrorCode::InvalidArgument);
+    // 패키지 안의 하위 객체는 효과가 아니다.
+    CHECK(abilities.Preload(scene.Ref(asset, "Part")).Error() == ErrorCode::InvalidArgument);
+    CHECK(abilities.ApplyEffect(scene.Ref(asset, "Part")).Error() == ErrorCode::InvalidArgument);
     CHECK(logs.Took(0));
 
     AbilityTemplateLease lease = scene.Preload(target, asset);
@@ -267,6 +272,22 @@ TEST(AbilityPreload_ReportsWhatItCannotLoad) {
     CHECK(again.IsFinished() && logs.Took(2));
 }
 
+TEST(AbilityPreload_ReportsOtherAssetsAndReadErrors) {
+    PreloadScene scene;
+    AbilityLogs logs;
+    (void)scene.assets.Table("Amount", 1.0f, 2.0f);
+    (void)scene.AddMaxHealth(10.0f, Infinite);
+    scene.Publish();
+    scene.cooked.io.files[1].completeError = ErrorCode::NotFound;
+    const ObjectHandle target = scene.world.MakeWith<TestVitalsSet>();
+    const AbilityTemplateLease table = scene.Preload(target, PreloadScene::Id(1));
+    const AbilityTemplateLease unreadable = scene.Preload(target, PreloadScene::Id(2));
+    scene.Settle();
+    CHECK(table.Error() == ErrorCode::TypeMismatch && !table.IsReady());
+    CHECK(unreadable.IsFinished() && unreadable.Error() != ErrorCode::None);
+    CHECK(logs.Took(2, 0, "could not be loaded"));
+}
+
 TEST(AbilityPreload_NeedsAPlayableWorldWithTags) {
     PreloadScene scene;
     (void)scene.AddMaxHealth(10.0f, Infinite);
@@ -277,7 +298,25 @@ TEST(AbilityPreload_NeedsAPlayableWorldWithTags) {
     AbilityScene tagless(WorldKind::Game, false);
     AbilityWorldSubsystem& subsystem = *tagless.world->GetSubsystem<AbilityWorldSubsystem>();
     REQUIRE(subsystem.BindManager(*scene.cooked.manager));
-    CHECK(subsystem.Preload(PreloadScene::Id(1)).Error() == ErrorCode::Unsupported);
+    CHECK(subsystem.Preload(scene.Ref(PreloadScene::Id(1))).Error() == ErrorCode::Unsupported);
+}
+
+// 바깥이 AssetManager를 주는 World는 따로 정하지 않아도 읽는다.
+TEST(AbilityPreload_UsesTheOuterManager) {
+    PreloadScene scene;
+    (void)scene.AddMaxHealth(10.0f, Infinite);
+    scene.Publish();
+    const auto find = [](const void* context, SubsystemKey key) noexcept -> void* {
+        return key == SubsystemKeyOf<AssetManager>() ? const_cast<void*>(context) : nullptr;
+    };
+    AbilityScene other(WorldKind::Game, true, {find, scene.cooked.manager.Get()});
+    REQUIRE(other.Ready());
+    AbilitySystemComponent& abilities = other.Abilities(other.MakeWith<TestVitalsSet>());
+    const auto lease = abilities.Preload(scene.Ref(PreloadScene::Id(1)));
+    REQUIRE(lease);
+    scene.Settle();
+    CHECK(lease.Value().IsReady());
+    CHECK(abilities.ApplyEffect(scene.Ref(PreloadScene::Id(1))).IsOk());
 }
 
 TEST(AbilityPreload_WorldMayEndFirst) {
@@ -301,6 +340,29 @@ TEST(AbilityPreload_WorldMayEndFirst) {
     CHECK(finished.count == 0 && !reading.IsReady() && logs.Took(0));
 }
 
+// 함수 하나가 World를 끝내면 남은 함수는 부르지 않는다.
+TEST(AbilityPreload_FunctionMayEndTheWorld) {
+    PreloadScene scene;
+    AbilityLogs logs;
+    (void)scene.AddMaxHealth(10.0f, Infinite);
+    scene.Publish();
+    const ObjectHandle target = scene.world.MakeWith<TestVitalsSet>();
+    AbilityTemplateLease first = scene.Preload(target, PreloadScene::Id(1));
+    AbilityTemplateLease second = scene.Preload(target, PreloadScene::Id(1));
+    uint32 calls = 0;
+    auto function =
+        AbilityTemplateLease::Finished::TryCreate(scene.world.system, [&](ErrorCode) noexcept {
+            ++calls;
+            scene.EndWorld();
+        });
+    REQUIRE(function);
+    REQUIRE(first.OnFinished(Move(function.Value())));
+    Finished finished;
+    REQUIRE(second.OnFinished(finished.Function()));
+    scene.Settle();
+    CHECK(calls == 1 && finished.count == 0 && second.IsReady() && logs.Took(0));
+}
+
 TEST(AbilityPreload_AllocationFailureChangesNothing) {
     PreloadScene scene;
     (void)scene.AddMaxHealth(10.0f, Infinite);
@@ -308,7 +370,7 @@ TEST(AbilityPreload_AllocationFailureChangesNothing) {
     usize attempt = 1;
     for (;; ++attempt) {
         scene.world.memory.FailOnAttempt(attempt);
-        auto lease = scene.Subsystem().Preload(PreloadScene::Id(1));
+        auto lease = scene.Subsystem().Preload(scene.Ref(PreloadScene::Id(1)));
         scene.world.memory.DisableFailure();
         if (lease) {
             scene.Settle();
@@ -384,24 +446,45 @@ TEST(AbilityStartingEffect_StopsWhenTheActorLeaves) {
     const ObjectHandle target = MakeStarting(scene, Span<const StartingSpec>(effects, 2));
     // 읽는 가운데 떠난다.
     const ObjectHandle gone = MakeStarting(scene, Span<const StartingSpec>(effects, 2));
+    scene.BeginReading();
     REQUIRE(scene.world.world->DestroyActor(scene.world.Abilities(gone).GetOwner()));
+    REQUIRE(scene.world.Frame());
+    CHECK(!scene.world.world->Resolve<AbilitySystemComponent>(gone));
     scene.Settle();
     struct Leaving {
         World& world;
         ObjectHandle actor;
+        uint32 executed = 0;
     };
 
     Leaving leaving{*scene.world.world, scene.world.Abilities(target).GetOwner()};
     TestVitalsSet& vitals = scene.world.Attached<TestVitalsSet>(target);
     vitals.hookData = &leaving;
     vitals.executedHook = [](TestVitalsSet& set, const AttributeExecution&) {
-        const Leaving& data = *static_cast<const Leaving*>(set.hookData);
+        Leaving& data = *static_cast<Leaving*>(set.hookData);
+        ++data.executed;
         (void)data.world.DestroyActor(data.actor);
     };
     REQUIRE(scene.world.Frame());
     REQUIRE(scene.world.Frame());
     CHECK(!scene.world.world->Resolve<AbilitySystemComponent>(target));
-    CHECK(logs.Took(0));
+    CHECK(leaving.executed == 1 && logs.Took(0));
+}
+
+TEST(AbilityStartingEffect_ReportsARefusal) {
+    PreloadScene scene;
+    AbilityLogs logs;
+    AbilityEffect& data = scene.assets.Edit(scene.AddMaxHealth(10.0f, Infinite));
+    data.stacking = EffectStacking::ByTarget;
+    data.stackLimit = 1;
+    data.denyOverflow = true;
+    scene.Publish();
+    const StartingSpec effects[] = {{PreloadScene::Id(1)}, {PreloadScene::Id(1)}};
+    const ObjectHandle target = MakeStarting(scene, Span<const StartingSpec>(effects, 2));
+    scene.Settle();
+    REQUIRE(scene.world.Frame());
+    CHECK(logs.Took(1, 0, "StackOverflow"));
+    CHECK(scene.world.Current(target, scene.keys.maxHealth) == 110.0f);
 }
 
 // 편집 World는 걸지 않고, 게임 규칙을 정하지 않는 클라이언트는 읽지도 않는다.
@@ -420,13 +503,11 @@ TEST(AbilityStartingEffect_OnlyTheAuthorityApplies) {
         ai_cooked::AiAssetWorld game(&scene.assets.env.allocator);
         game.game.netMode = mode;
         game.subsystems[1] = AbilityWorldSubsystem::Type();
-        game.config.sharedTags = &scene.world.dictionary;
         REQUIRE(game.Start(*scene.cooked.manager));
         World& world = game.Current();
-        // 엔진의 AssetManager를 스스로 쓴다.
         auto* const subsystem = world.GetSubsystem<AbilityWorldSubsystem>();
         REQUIRE(subsystem != nullptr);
-        CHECK(subsystem->BindManager(*scene.cooked.manager).Error() == ErrorCode::AlreadyExists);
+        REQUIRE(subsystem->BindManager(*scene.cooked.manager));
         (void)logs.Took(0);
         const auto actor = world.SpawnActor<Actor>();
         REQUIRE(actor);

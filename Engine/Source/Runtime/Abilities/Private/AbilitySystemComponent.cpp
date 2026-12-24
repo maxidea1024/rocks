@@ -268,7 +268,7 @@ Result<AbilityWatchHandle> AbilitySystemComponent::WatchTag(tags::TagId tag, Tag
 Result<AbilityTemplateLease>
 AbilitySystemComponent::Preload(const SoftObjectRef<AbilityEffect>& effect) noexcept {
     auto* const subsystem = state_ ? GetWorld().GetSubsystem<AbilityWorldSubsystem>() : nullptr;
-    return subsystem != nullptr ? subsystem->Preload(effect.asset)
+    return subsystem != nullptr ? subsystem->Preload(effect)
                                 : Result<AbilityTemplateLease>::Failure(ErrorCode::NotReady);
 }
 
@@ -276,7 +276,7 @@ Result<AbilityEffectSpec>
 AbilitySystemComponent::MakeEffectSpec(const SoftObjectRef<AbilityEffect>& effect, float level,
                                        AbilityEffectContext&& context) noexcept {
     using Made = Result<AbilityEffectSpec>;
-    if (effect.asset.IsNull()) {
+    if (effect.asset.IsNull() || !effect.objectPath.IsEmpty()) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 

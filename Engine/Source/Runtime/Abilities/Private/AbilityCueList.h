@@ -44,7 +44,11 @@ public:
     void Finish(const EffectSpecState& spec) noexcept;
 
     // spec이 한 번 실행되었다. applied는 변경마다 실제로 한 크기다. 하지 않은 변경은 0이다.
+    // WantsMagnitude가 거짓인 효과면 비어도 된다.
     void Execute(const EffectSpecState& spec, Span<const float> applied) noexcept;
+
+    // effect의 신호 가운데 변경의 크기를 보내는 것이 있는지다.
+    static bool WantsMagnitude(const AbilityEffectTemplate& effect) noexcept;
 
     // --- 코드가 보내는 신호 ---
 
@@ -59,7 +63,7 @@ public:
 
     uint32 RemapHandles(ActorRegenerationRemap remap, void* user) noexcept;
 
-    // 컴포넌트가 떠난다. 보이던 신호마다 Removed를 보낸다.
+    // 컴포넌트가 떠난다. 보이던 신호마다 Removed를 보낸다. 이 뒤로 효과는 Remove를 부르지 않는다.
     void Close() noexcept;
 
 private:
@@ -70,7 +74,8 @@ private:
         AbilityCueParameters parameters{};
     };
 
-    // 신호와 함께 보낼 효과의 값이다. 코드가 보내면 spec이 null이다.
+    // spec은 신호와 함께 보낼 효과의 값이다. 코드가 보내면 null이다. 태그 사전이 없는 World는
+    // 신호의 태그를 모르므로 보내지 않는다.
     void Send(AbilityCueEvent event, tags::TagId tag, const AbilityCueParameters& parameters,
               const EffectSpecState* spec) noexcept;
     void SendStart(tags::TagId tag, const AbilityCueParameters& parameters,

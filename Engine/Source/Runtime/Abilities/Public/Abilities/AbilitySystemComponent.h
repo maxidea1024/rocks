@@ -174,16 +174,18 @@ public:
 
     // 효과 에셋을 미리 읽는다(Docs/Design/Abilities 3.4절). 준 lease를 쥐고 있는 동안 에셋으로 바로
     // 적용할 수 있다. 오류: World에 등록되기 전이거나 AbilityWorldSubsystem이 없는 World면
-    // NotReady, 빈 에셋이면 InvalidArgument, 에셋을 읽을 곳이나 태그 사전이 없는 World면
-    // Unsupported, 목록에 없는 에셋이면 NotFound, 할당 실패. 읽다가 실패하면 lease가 알린다.
+    // NotReady, 비었거나 패키지 안의 하위 객체를 가리키면 InvalidArgument, 에셋을 읽을 곳이나 태그
+    // 사전이 없는 World면 Unsupported, 목록에 없는 에셋이면 NotFound, 할당 실패. 읽다가 실패하면
+    // lease가 알린다.
     //
     // 사용 예(무기를 들 때):
     //   auto lease = abilities.Preload(weapon.burn);
     //   if (lease) { burnLease_ = Move(lease.Value()); }
     Result<AbilityTemplateLease> Preload(const SoftObjectRef<AbilityEffect>& effect) noexcept;
 
-    // 미리 읽어 둔 effect를 쓸 값을 만든다. 오류: 아직 읽지 않았으면 Warning 뒤 NotReady, 나머지는
-    // 사본으로 만드는 MakeEffectSpec과 같다.
+    // 미리 읽어 둔 effect를 쓸 값을 만든다. 오류: 비었거나 패키지 안의 하위 객체를 가리키면
+    // InvalidArgument, 아직 읽지 않았으면 Warning 뒤 NotReady, 나머지는 사본으로 만드는
+    // MakeEffectSpec과 같다.
     Result<AbilityEffectSpec> MakeEffectSpec(const SoftObjectRef<AbilityEffect>& effect,
                                              float level = 1.0f) noexcept {
         return MakeEffectSpec(effect, level, MakeEffectContext());

@@ -878,10 +878,12 @@ void ActiveEffectList::ExecutePeriodic(ActiveEffect& effect) noexcept {
 Result<void> ActiveEffectList::Execute(const SharedPtr<EffectSpecState>& spec,
                                        const AbilityEffectHandle& effect) noexcept {
     const AbilityEffectTemplate& data = spec->Effect();
-    // 변경마다 실제로 한 크기다. 신호가 쓴다.
+    // 변경마다 실제로 한 크기다. 크기를 보내는 신호가 있을 때만 적는다.
     Array<float> applied(*allocator_);
-    if (auto sized = applied.TryResize(data.modifiers.Size()); !sized) {
-        return sized;
+    if (AbilityCueList::WantsMagnitude(data)) {
+        if (auto sized = applied.TryResize(data.modifiers.Size()); !sized) {
+            return sized;
+        }
     }
 
     bool executed = false;
@@ -912,8 +914,10 @@ Result<void> ActiveEffectList::Execute(const SharedPtr<EffectSpecState>& spec,
                                      .level = spec->level,
                                      .stacks = spec->stackCount};
         if (attributes.Execute(execution, cause, others)) {
-            applied[index] = execution.magnitude;
             executed = true;
+            if (!applied.IsEmpty()) {
+                applied[index] = execution.magnitude;
+            }
         }
     }
 

@@ -105,7 +105,7 @@ bool AbilityLogs::Took(uint32 errors, uint32 warnings, StringView text) noexcept
     return matched;
 }
 
-AbilityScene::AbilityScene(WorldKind kind, bool withTags) noexcept
+AbilityScene::AbilityScene(WorldKind kind, bool withTags, OuterSubsystemLookup outer) noexcept
     : memory(system), types(system), modules(types, system), names(system), dictionary(system) {
     StringBuilder<ReportBytes> report(system);
     if (!RegisterAbilitiesTypes(modules) ||
@@ -121,6 +121,7 @@ AbilityScene::AbilityScene(WorldKind kind, bool withTags) noexcept
     const WorldSubsystemType subsystems[] = {AbilityWorldSubsystem::Type()};
     desc.subsystems = subsystems;
     desc.kind = kind;
+    desc.outerSubsystems = outer;
     desc.objects.names = &names;
     desc.tags = withTags ? &dictionary : nullptr;
     auto created = UniquePtr<World>::TryMake(system, memory, types, desc);

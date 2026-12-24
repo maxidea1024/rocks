@@ -27,7 +27,8 @@ struct AbilityTemplateWaiter;
 //   ...
 //   if (burn_.IsReady()) { (void)abilities.ApplyEffect(weapon.burn); }
 //
-// 스레드: World의 게임 스레드 전용이다. World보다 오래 살아도 된다.
+// 스레드: World의 게임 스레드 전용이다. World보다 오래 살아도 되지만, World가 쓰던 allocator와 태그
+// 사전보다는 먼저 놓는다. 엔진의 World면 Engine보다 먼저다.
 class ROCKS_ABILITIES_API AbilityTemplateLease {
 public:
     // 준비되었으면 None, 아니면 읽지 못한 까닭을 받는다.
@@ -62,10 +63,11 @@ public:
     // 준비된 사본이다. 아니면 null이다.
     SharedPtr<const AbilityTemplateSet> Templates() const noexcept;
 
-    // 읽기가 끝나면 function을 한 번 부른다. 이미 끝났으면 바로 부른다. 부르는 때는 프레임의
-    // 시작이고 World의 객체를 빌려 쓰는 중이 아니다. lease 하나에 하나만 걸린다. 이 lease를 놓거나
-    // World가 먼저 끝나면 부르지 않는다. 오류: 빈 lease나 빈 함수면 InvalidArgument, 이미 걸었으면
-    // AlreadyExists, 할당 실패.
+    // 읽기가 끝나면 function을 한 번 부른다. 부르는 때는 프레임의 시작이고 World의 객체를 빌려 쓰는
+    // 중이 아니다. 이미 끝난 lease면 기다리지 않고 이 함수 안에서 바로 부른다. World가 먼저 끝난
+    // lease면 그때 ShuttingDown을 받는다. 걸어 둔 채로 lease를 놓거나 World가 끝나면 부르지 않고
+    // 함수를 놓는다. lease 하나에 하나만 걸린다. 오류: 빈 lease나 빈 함수면 InvalidArgument, 이미
+    // 걸었으면 AlreadyExists, 할당 실패.
     Result<void> OnFinished(Finished&& function) noexcept;
 
     // 놓는다. 빈 lease가 된다.

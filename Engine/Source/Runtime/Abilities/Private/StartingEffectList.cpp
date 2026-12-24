@@ -14,10 +14,18 @@ namespace rocks::detail {
 namespace {
 
 void ReportStartingEffect(const AbilitySystemComponent& component, AssetId asset,
-                          ErrorCode error) noexcept {
-    Log::Error(LogAbilities,
-               "The ability system of actor {Owner} starts without Ability Effect {Asset}: {Error}",
-               component.GetWorld().GetEntityId(component.GetOwner()), asset, ErrorCodeName(error));
+                          const char* reason) noexcept {
+    Log::Error(
+        LogAbilities,
+        "The ability system of actor {Owner} starts without Ability Effect {Asset}: {Reason}",
+        component.GetWorld().GetEntityId(component.GetOwner()), asset, reason);
+}
+
+// 없어지는 중이면 참이다. 파괴는 프레임 끝에 끝나므로 등록은 그때까지 남아 있다.
+bool IsLeaving(const AbilitySystemComponent& component) noexcept {
+    const World& world = component.GetWorld();
+    return !component.IsRegistered() || world.IsDestroyRequested(component.Handle()) ||
+           world.IsDestroyRequested(component.GetOwner());
 }
 
 } // namespace
@@ -30,15 +38,15 @@ void StartingEffectList::Load(const AbilitySystemComponent& component,
                               const Array<StartingEffect>& effects) noexcept {
     for (const StartingEffect& effect : effects) {
         const AssetId asset = effect.effect.asset;
-        auto lease = abilities.Preload(asset);
+        auto lease = abilities.Preload(effect.effect);
         if (!lease) {
-            ReportStartingEffect(component, asset, lease.Error());
+            ReportStartingEffect(component, asset, ErrorCodeName(lease.Error()));
             continue;
         }
 
         if (auto added = items_.TryPushBack(Item{asset, effect.level, Move(lease.Value())});
             !added) {
-            ReportStartingEffect(component, asset, added.Error());
+            ReportStartingEffect(component, asset, ErrorCodeName(added.Error()));
         }
     }
 }
@@ -57,13 +65,13 @@ void StartingEffectList::Apply(AbilitySystemComponent& component) noexcept {
     // 효과가 부른 게임 코드가 이 목록을 가진 상태를 없앨 수 있다.
     const Array<Item> items = Move(items_);
     for (const Item& item : items) {
-        if (item.lease.Error() != ErrorCode::None) {
-            ReportStartingEffect(component, item.asset, item.lease.Error());
-            continue;
+        if (IsLeaving(component)) {
+            return;
         }
 
-        if (!component.IsRegistered()) {
-            return;
+        if (item.lease.Error() != ErrorCode::None) {
+            ReportStartingEffect(component, item.asset, ErrorCodeName(item.lease.Error()));
+            continue;
         }
 
         const auto spec =
@@ -71,7 +79,10 @@ void StartingEffectList::Apply(AbilitySystemComponent& component) noexcept {
         const auto applied = spec ? component.ApplyEffect(spec.Value())
                                   : Result<AbilityEffectApplied>::Failure(spec.Error());
         if (!applied) {
-            ReportStartingEffect(component, item.asset, applied.Error());
+            ReportStartingEffect(component, item.asset, ErrorCodeName(applied.Error()));
+        } else if (applied.Value().outcome == AbilityEffectOutcome::Refused) {
+            ReportStartingEffect(component, item.asset,
+                                 AbilityEffectRefusalName(applied.Value().refusal));
         }
     }
 }

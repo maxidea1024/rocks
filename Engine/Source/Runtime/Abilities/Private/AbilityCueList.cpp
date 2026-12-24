@@ -16,9 +16,9 @@ namespace rocks::detail {
 
 namespace {
 
-// 효과의 신호 cue에 딸려 보낼 값이다. applied가 비었으면 지금 듣는 변경의 크기를 쓴다.
-AbilityCueParameters ParametersOf(const EffectSpecState& spec, const EffectCueTemplate& cue,
-                                  Span<const float> applied) noexcept {
+// 효과의 신호 cue에 딸려 보낼 값이다. 크기는 부른 쪽이 더한다.
+AbilityCueParameters ParametersOf(const EffectSpecState& spec,
+                                  const EffectCueTemplate& cue) noexcept {
     const AbilityEffectContext& context = spec.context;
     AbilityCueParameters parameters;
     parameters.normalizedMagnitude = cue.NormalizedLevel(spec.level);
@@ -35,27 +35,44 @@ AbilityCueParameters ParametersOf(const EffectSpecState& spec, const EffectCueTe
         parameters.location = context.origin.Value();
     }
 
-    if (!cue.magnitude.IsValid()) {
-        return parameters;
+    return parameters;
+}
+
+// 붙어 있는 동안의 신호가 보내는 크기다. 태그 조건은 붙어 있는 동안 바뀌므로 보지 않는다. 주기
+// 효과의 변경은 실행할 때만 하므로 0이다. UE와 같다(8.2절).
+float AttachedMagnitude(const EffectSpecState& spec, const EffectCueTemplate& cue) noexcept {
+    float sum = 0.0f;
+    if (!cue.magnitude.IsValid() || spec.Effect().HasPeriod()) {
+        return sum;
     }
 
     const Array<EffectModifierTemplate>& modifiers = spec.Effect().modifiers;
     for (usize index = 0; index < modifiers.Size(); ++index) {
-        const EffectModifierTemplate& modifier = modifiers[index];
-        if (modifier.attribute != cue.magnitude) {
-            continue;
-        }
-
-        if (!applied.IsEmpty()) {
-            parameters.rawMagnitude += applied[index];
-        } else if (spec.Modifiers()[index].known &&
-                   modifier.sourceTags.Matches(spec.SourceTags()) &&
-                   modifier.targetTags.Matches(spec.TargetTags())) {
-            parameters.rawMagnitude += spec.Modifiers()[index].stacked;
+        const EffectSpecState::ModifierValue& value = spec.Modifiers()[index];
+        if (modifiers[index].attribute == cue.magnitude && value.known) {
+            sum += value.stacked;
         }
     }
 
-    return parameters;
+    return sum;
+}
+
+// 실행 한 번이 실제로 한 크기다.
+float AppliedMagnitude(const EffectSpecState& spec, const EffectCueTemplate& cue,
+                       Span<const float> applied) noexcept {
+    float sum = 0.0f;
+    if (!cue.magnitude.IsValid()) {
+        return sum;
+    }
+
+    const Array<EffectModifierTemplate>& modifiers = spec.Effect().modifiers;
+    for (usize index = 0; index < modifiers.Size(); ++index) {
+        if (modifiers[index].attribute == cue.magnitude) {
+            sum += applied[index];
+        }
+    }
+
+    return sum;
 }
 
 } // namespace
@@ -103,7 +120,8 @@ void AbilityCueList::Remove(tags::TagId tag) noexcept {
 void AbilityCueList::Send(AbilityCueEvent event, tags::TagId tag,
                           const AbilityCueParameters& parameters,
                           const EffectSpecState* spec) noexcept {
-    if (!world_) {
+    const TagCountMap* const tags = owner_.Tags();
+    if (!world_ || tags == nullptr) {
         return;
     }
 
@@ -112,7 +130,7 @@ void AbilityCueList::Send(AbilityCueEvent event, tags::TagId tag,
             world_->reportedNoCueSink = true;
             Log::Debug(LogAbilities,
                        "Ability cues are not played in this world. The first is {Tag}",
-                       owner_.Tags()->Dictionary().Name(tag));
+                       tags->Dictionary().Name(tag));
         }
 
         return;
@@ -159,7 +177,8 @@ void AbilityCueList::SendEnd(tags::TagId tag, const AbilityCueParameters& parame
 
 void AbilityCueList::Start(const EffectSpecState& spec, bool again) noexcept {
     for (const EffectCueTemplate& cue : spec.Effect().cues) {
-        const AbilityCueParameters parameters = ParametersOf(spec, cue, {});
+        AbilityCueParameters parameters = ParametersOf(spec, cue);
+        parameters.rawMagnitude = AttachedMagnitude(spec, cue);
         for (const tags::TagId tag : cue.tags.Tags()) {
             if (again || !shown_.Contains(tag)) {
                 SendStart(tag, parameters, &spec);
@@ -170,7 +189,8 @@ void AbilityCueList::Start(const EffectSpecState& spec, bool again) noexcept {
 
 void AbilityCueList::Finish(const EffectSpecState& spec) noexcept {
     for (const EffectCueTemplate& cue : spec.Effect().cues) {
-        const AbilityCueParameters parameters = ParametersOf(spec, cue, {});
+        AbilityCueParameters parameters = ParametersOf(spec, cue);
+        parameters.rawMagnitude = AttachedMagnitude(spec, cue);
         for (const tags::TagId tag : cue.tags.Tags()) {
             SendEnd(tag, parameters, &spec);
         }
@@ -179,11 +199,22 @@ void AbilityCueList::Finish(const EffectSpecState& spec) noexcept {
 
 void AbilityCueList::Execute(const EffectSpecState& spec, Span<const float> applied) noexcept {
     for (const EffectCueTemplate& cue : spec.Effect().cues) {
-        const AbilityCueParameters parameters = ParametersOf(spec, cue, applied);
+        AbilityCueParameters parameters = ParametersOf(spec, cue);
+        parameters.rawMagnitude = AppliedMagnitude(spec, cue, applied);
         for (const tags::TagId tag : cue.tags.Tags()) {
             Send(AbilityCueEvent::Executed, tag, parameters, &spec);
         }
     }
+}
+
+bool AbilityCueList::WantsMagnitude(const AbilityEffectTemplate& effect) noexcept {
+    for (const EffectCueTemplate& cue : effect.cues) {
+        if (cue.magnitude.IsValid()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // --- 코드가 보내는 신호 ---

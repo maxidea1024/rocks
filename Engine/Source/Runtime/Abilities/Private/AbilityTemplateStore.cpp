@@ -47,16 +47,23 @@ void AbilityTemplateStore::Close() noexcept {
 
     inbox_->store = nullptr;
     inbox_.Reset();
-    entries_.ForEach([](const AssetId&, Entry& entry) noexcept {
+    // 함수가 쥔 것이 사라지면서 이 store를 다시 부를 수 있다. 그때는 이미 닫혀 있다.
+    HashMap<AssetId, Entry, SeededHash<AssetId>> entries = Move(entries_);
+    entries_.Clear();
+    entries.ForEach([](const AssetId&, Entry& entry) noexcept {
         const SharedPtr<AbilityTemplateLoad> load = entry.load.Lock();
         if (load && !load->finished) {
             load->finished = true;
             load->error = ErrorCode::ShuttingDown;
             load->ticket = LoadTicket{};
-            load->waiters.Empty();
+            const Array<WeakPtr<AbilityTemplateWaiter>> waiters = Move(load->waiters);
+            for (const WeakPtr<AbilityTemplateWaiter>& weak : waiters) {
+                if (const SharedPtr<AbilityTemplateWaiter> waiter = weak.Lock()) {
+                    const AbilityTemplateLease::Finished dropped = Move(waiter->function);
+                }
+            }
         }
     });
-    entries_.Clear();
 }
 
 SharedPtr<const AbilityTemplateSet> AbilityTemplateStore::Find(AssetId asset) const noexcept {
@@ -179,10 +186,12 @@ void AbilityTemplateStore::OnLoaded(AbilityTemplateLoad& load, Result<AssetLease
                    ErrorCodeName(load.error));
     }
 
-    Finish(load);
+    const SharedPtr<Inbox> inbox = inbox_;
+    Finish(load, inbox);
 }
 
-void AbilityTemplateStore::Finish(AbilityTemplateLoad& load) noexcept {
+void AbilityTemplateStore::Finish(AbilityTemplateLoad& load,
+                                  const SharedPtr<Inbox>& inbox) noexcept {
     load.finished = true;
     load.ticket = LoadTicket{};
     const ErrorCode error = load.error;
@@ -191,7 +200,9 @@ void AbilityTemplateStore::Finish(AbilityTemplateLoad& load) noexcept {
     for (const WeakPtr<AbilityTemplateWaiter>& weak : waiters) {
         if (const SharedPtr<AbilityTemplateWaiter> waiter = weak.Lock()) {
             AbilityTemplateLease::Finished function = Move(waiter->function);
-            function(error);
+            if (inbox->store != nullptr) {
+                function(error);
+            }
         }
     }
 }

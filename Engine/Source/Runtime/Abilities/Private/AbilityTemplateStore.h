@@ -51,7 +51,7 @@ public:
     // 살아 있는 사본이다. 없으면 null이다.
     SharedPtr<const AbilityTemplateSet> Find(AssetId asset) const noexcept;
 
-    // World가 끝난다. 읽던 것은 ShuttingDown으로 끝난다. 건 함수는 부르지 않는다.
+    // World가 끝난다. 읽던 것은 ShuttingDown으로 끝난다. 건 함수는 부르지 않고 놓는다.
     void Close() noexcept;
 
 private:
@@ -68,7 +68,9 @@ private:
     Result<void> Request(const SharedPtr<AbilityTemplateLoad>& load) noexcept;
     void OnLoaded(AbilityTemplateLoad& load, Result<AssetLease> lease) noexcept;
     Result<SharedPtr<const AbilityTemplateSet>> Build(const AssetLease& lease) noexcept;
-    static void Finish(AbilityTemplateLoad& load) noexcept;
+    // 읽기를 끝내고 기다리던 함수를 부른다. 부르는 가운데 World가 끝나면 남은 것은 놓기만 한다.
+    // 그래서 store가 사라져도 inbox는 쥔다.
+    static void Finish(AbilityTemplateLoad& load, const SharedPtr<Inbox>& inbox) noexcept;
 
     Allocator* allocator_;
     const tags::TagDictionary* dictionary_ = nullptr;

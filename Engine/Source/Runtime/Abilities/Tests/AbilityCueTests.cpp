@@ -1,4 +1,3 @@
-#include "../Private/AbilityCueList.h"
 #include "AbilityActiveTestSupport.h"
 
 #include <Abilities/AbilityCueNotice.h>
@@ -126,6 +125,80 @@ TEST(AbilityCue_AttachedEffectShowsUntilItEnds) {
     REQUIRE(scene.Target().RemoveEffect(applied.effect));
     CHECK(scene.cues.Took({Cue::Removed}));
     CHECK(scene.cues.seen[0].parameters.rawMagnitude == 15.0f && scene.Tagged(BurnTag) == 0);
+}
+
+// 붙어 있는 동안 바뀌는 태그 조건은 크기에 넣지 않는다.
+TEST(AbilityCue_MagnitudeIgnoresTagConditions) {
+    CueScene scene;
+    scene.assets.AddTag(
+        scene.Change(scene.effect, "maxHealth", AttributeOp::Add, 10.0f).targetTags.required,
+        GlowTag);
+    (void)scene.MakeInfinite(scene.effect);
+    (void)scene.AddCue(scene.effect, BurnTag, "maxHealth");
+    (void)scene.Apply();
+    REQUIRE(scene.cues.Took({Cue::Started, Cue::Active}));
+    CHECK(scene.cues.seen[0].parameters.rawMagnitude == 10.0f && scene.MaxHealth() == 100.0f);
+}
+
+// 신호는 게임 코드의 알림보다 먼저 간다. 알림이 효과를 지우거나 또 쌓아도 차례가 뒤집히지 않는다.
+TEST(AbilityCue_ComesBeforeTheWatchers) {
+    CueScene scene;
+    AbilityEffect& data = scene.MakeInfinite(scene.effect);
+    data.stacking = EffectStacking::ByTarget;
+    (void)scene.AddCue(scene.effect, BurnTag);
+    bool stack = true;
+    auto function = AbilitySystemComponent::TagWatcher::TryCreate(
+        scene.world.system, [&](const TagCountChange&) noexcept {
+            if (stack) {
+                stack = false;
+                CHECK(scene.cues.count == 2);
+                (void)scene.Apply();
+            }
+        });
+    REQUIRE(function);
+    auto watch = scene.Target().WatchTag(scene.world.Tag(BurnTag), TagWatchKind::Presence,
+                                         Move(function.Value()));
+    REQUIRE(watch);
+    (void)scene.Apply();
+    CHECK(!stack && scene.cues.Took({Cue::Started, Cue::Active, Cue::Started, Cue::Active}));
+
+    // 또 쌓은 것을 알리면 지운다.
+    const AbilityWatchHandle removing =
+        scene.Watch(scene.target, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == AbilityEffectEventKind::StacksChanged) {
+                CHECK(scene.cues.count == 2);
+                (void)scene.Target().RemoveEffect(event.effect);
+            } else if (event.kind == AbilityEffectEventKind::Removed) {
+                CHECK(scene.cues.count == 3);
+            }
+        });
+    (void)scene.Apply();
+    CHECK(scene.cues.Took({Cue::Started, Cue::Active, Cue::Removed}));
+    CHECK(scene.Count() == 0 && scene.Tagged(BurnTag) == 0);
+}
+
+// 태그 사전이 없는 World는 신호를 모른다. 즉시 효과는 신호 없이 적용한다.
+TEST(AbilityCue_WorldWithoutTagsShowsNothing) {
+    CueScene scene;
+    (void)scene.Change(scene.effect, "health", AttributeOp::Add, -10.0f);
+    (void)scene.AddCue(scene.effect, BurnTag, "health");
+    const AbilityEffectSpec instant = scene.Spec();
+    const ObjectHandle lasting = scene.assets.Effect();
+    (void)scene.MakeInfinite(lasting);
+    (void)scene.AddCue(lasting, BurnTag);
+    const AbilityEffectSpec attached = scene.SpecOf(lasting, scene.source);
+
+    AbilityScene tagless(WorldKind::Game, false);
+    const ObjectHandle plain = tagless.MakeWith<TestVitalsSet>();
+    CHECK(tagless.Abilities(plain).ApplyEffect(instant).IsOk());
+    CHECK(tagless.Current(plain, scene.keys.health) == 90.0f);
+    CueRecorder cues;
+    AbilityWorldSubsystem& subsystem = *tagless.world->GetSubsystem<AbilityWorldSubsystem>();
+    REQUIRE(subsystem.SetCueSink(cues));
+    CHECK(tagless.Abilities(plain).ApplyEffect(instant).IsOk());
+    CHECK(tagless.Abilities(plain).ApplyEffect(attached).Error() == ErrorCode::Unsupported);
+    CHECK(cues.Took({}));
+    subsystem.ClearCueSink(cues);
 }
 
 TEST(AbilityCue_SharedCueEndsWithTheLast) {
@@ -261,7 +334,9 @@ TEST(AbilityCue_PeriodicEffectShowsEveryExecution) {
     (void)scene.AddCue(scene.effect, BurnTag, "health");
     (void)scene.Apply();
     CHECK(scene.cues.Took({Cue::Started, Cue::Active, Cue::Executed}));
-    CHECK(scene.cues.seen[0].parameters.rawMagnitude == -10.0f);
+    // 주기 효과의 변경은 실행할 때만 한다.
+    CHECK(scene.cues.seen[0].parameters.rawMagnitude == 0.0f);
+    CHECK(scene.cues.seen[2].parameters.rawMagnitude == -10.0f);
     scene.Advance(1.0);
     CHECK(scene.cues.Took({Cue::Executed}));
     scene.Advance(1.0);
@@ -356,10 +431,16 @@ TEST(AbilityCue_LeavingComponentEndsEveryCue) {
     REQUIRE(scene.Target().AddCue(scene.world.Tag(GlowTag)));
     (void)scene.cues.Took({});
     const ObjectHandle target = scene.target;
+    // 이때도 신호가 알림보다 먼저다.
+    usize before = 0;
+    const AbilityWatchHandle watch =
+        scene.Watch(target, [&](const AbilityEffectEvent&) noexcept { before = scene.cues.count; });
     REQUIRE(scene.world.world->DestroyActor(scene.Target().GetOwner()));
     REQUIRE(scene.world.Frame());
     CHECK(scene.cues.Took({Cue::Removed, Cue::Removed}));
     CHECK(scene.cues.seen[0].component == target && scene.cues.seen[1].component == target);
+    CHECK(before == 2 && !scene.cues.seen[0].fromEffect);
+    CHECK(scene.cues.seen[0].parameters.instigator.IsNull());
 }
 
 TEST(AbilityCue_OneSinkForAWorld) {
@@ -387,7 +468,7 @@ TEST(AbilityCue_OneSinkForAWorld) {
 TEST(AbilityCue_AllocationFailureShowsNothing) {
     CueScene scene;
     (void)scene.Change(scene.effect, "maxHealth", AttributeOp::Add, 10.0f);
-    (void)scene.MakeInfinite(scene.effect);
+    scene.MakeInfinite(scene.effect).stacking = EffectStacking::ByTarget;
     (void)scene.AddCue(scene.effect, BurnTag);
     const AbilityEffectSpec spec = scene.Spec();
     for (usize attempt = 1;; ++attempt) {
@@ -400,6 +481,20 @@ TEST(AbilityCue_AllocationFailureShowsNothing) {
 
         CHECK(applied.Error() == ErrorCode::OutOfMemory);
         CHECK(scene.cues.Took({}) && scene.Tagged(BurnTag) == 0);
+    }
+
+    CHECK(scene.cues.Took({Cue::Started, Cue::Active}) && scene.Tagged(BurnTag) == 1);
+    // 쌓다가 실패하면 앞의 신호가 그대로다.
+    for (usize attempt = 1;; ++attempt) {
+        scene.world.memory.FailOnAttempt(attempt);
+        const auto applied = scene.Target().ApplyEffect(spec);
+        scene.world.memory.DisableFailure();
+        if (applied) {
+            break;
+        }
+
+        CHECK(applied.Error() == ErrorCode::OutOfMemory);
+        CHECK(scene.cues.Took({}) && scene.Tagged(BurnTag) == 1);
     }
 
     CHECK(scene.cues.Took({Cue::Started, Cue::Active}) && scene.Tagged(BurnTag) == 1);
@@ -433,14 +528,12 @@ TEST(AbilityCue_RemapsWhatItKeeps) {
     };
 
     Change change{old, renewed};
-    CHECK(scene.world.State(scene.target)
-              .Cues()
-              .RemapHandles(
-                  [](void* user, ObjectHandle handle) noexcept {
-                      const Change& data = *static_cast<const Change*>(user);
-                      return handle == data.from ? data.to : handle;
-                  },
-                  &change) == 2);
+    REQUIRE(scene.world.world->RemapRegeneratedHandles(
+        [](void* user, ObjectHandle handle) noexcept {
+            const Change& data = *static_cast<const Change*>(user);
+            return handle == data.from ? data.to : handle;
+        },
+        &change));
     (void)scene.cues.Took({});
     REQUIRE(scene.Target().RemoveCue(added.Value()));
     CHECK(scene.cues.seen[0].parameters.instigator == renewed);

@@ -86,7 +86,9 @@ struct AbilityScene {
     // 한 번에 흘릴 수 있는 시간(초)이다.
     static constexpr double LongestFrame = 30.0;
 
-    explicit AbilityScene(WorldKind kind = WorldKind::Game, bool withTags = true) noexcept;
+    // outer는 World 바깥의 Subsystem을 찾는 길이다.
+    explicit AbilityScene(WorldKind kind = WorldKind::Game, bool withTags = true,
+                          OuterSubsystemLookup outer = {}) noexcept;
     ~AbilityScene();
 
     AbilityScene(const AbilityScene&) = delete;

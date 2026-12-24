@@ -82,8 +82,11 @@ void AbilityWorldSubsystem::Deinitialize(World& world) noexcept {
     }
 }
 
-Result<AbilityTemplateLease> AbilityWorldSubsystem::Preload(AssetId effect) noexcept {
-    return templates_->Load(effect);
+Result<AbilityTemplateLease>
+AbilityWorldSubsystem::Preload(const SoftObjectRef<AbilityEffect>& effect) noexcept {
+    return effect.objectPath.IsEmpty()
+               ? templates_->Load(effect.asset)
+               : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
 }
 
 SharedPtr<const AbilityTemplateSet>

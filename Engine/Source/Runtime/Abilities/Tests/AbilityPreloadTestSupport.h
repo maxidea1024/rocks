@@ -57,6 +57,14 @@ struct PreloadScene {
         }
     }
 
+    // 읽기를 시작한 채로 멈춰 둔다. 다음 Settle이 끝낸다.
+    void BeginReading() noexcept {
+        cooked.io.hold = true;
+        if (!cooked.manager->Pump()) {
+            platform::Fatal("Test assets could not be requested");
+        }
+    }
+
     AbilityWorldSubsystem& Subsystem() noexcept {
         return *world.world->GetSubsystem<AbilityWorldSubsystem>();
     }
@@ -66,9 +74,9 @@ struct PreloadScene {
         return asset_test::FixedId(EffectScene::FirstPackage + order);
     }
 
-    SoftObjectRef<AbilityEffect> Ref(AssetId asset) noexcept {
+    SoftObjectRef<AbilityEffect> Ref(AssetId asset, StringView path = {}) noexcept {
         SoftObjectRef<AbilityEffect> ref(world.system);
-        if (!ref.TryAssign(asset, StringView())) {
+        if (!ref.TryAssign(asset, path)) {
             platform::Fatal("Test asset reference could not be made");
         }
 

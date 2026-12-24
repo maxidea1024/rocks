@@ -142,8 +142,9 @@ void AbilitySystemState::Flush() noexcept {
 
 void AbilitySystemState::Close() noexcept {
     closed_ = true;
-    effects_.Close();
+    // 신호가 게임 코드의 알림보다 먼저다(8.3절).
     cues_.Close();
+    effects_.Close();
     effectWatches_.Clear();
     attributeWatches_.Clear();
     tagWatches_.Clear();

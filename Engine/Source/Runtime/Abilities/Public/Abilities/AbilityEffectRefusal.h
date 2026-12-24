@@ -18,4 +18,7 @@ enum class AbilityEffectRefusal : uint8 {
     TooDeep,
 };
 
+// 로그에 쓰는 이름이다(정적 문자열). 예: "StackOverflow".
+ROCKS_ABILITIES_API const char* AbilityEffectRefusalName(AbilityEffectRefusal refusal) noexcept;
+
 } // namespace rocks

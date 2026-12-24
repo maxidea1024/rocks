@@ -20,15 +20,17 @@ AB6의 범위다. 신호의 타입, 효과의 `cues` 칸, 보내는 길(8.2·8.3
 - 효과의 `cues` 항목은 `{TagIdSet tags, AttributeRef magnitude, float minLevel, float maxLevel}`이다. 크기를 0–1로 바꿔 함께 보낸다.
 - 코드가 직접 보낼 수 있다: `ExecuteCue(tag, parameters)`, `AddCue(tag, parameters) → AbilityCueHandle`, `RemoveCue(handle)`. 앞의 둘에 넣을 기본값은 `MakeCueParameters()`가 만든다. 이 쪽에만 보이는 `ExecuteLocalCue`는 복제와 함께 AB9에서 더한다.
 - 효과가 붙은 동안의 신호는 세어서 켠다. 두 효과가 같은 신호를 주면 하나가 끝나도 `Removed`가 오지 않는다. 마지막 것이 끝날 때 한 번 온다. UE는 끝날 때마다 `Removed`를 보내고, 받는 Actor가 태그가 아직 있는지 보고 넘긴다. 결과는 같고, 받는 쪽마다 그 검사를 두지 않아도 된다.
-- 신호가 켜져 있는 동안 대상은 그 태그를 갖는다. 효과가 준 몫으로 세므로 코드의 `RemoveLooseTag`로 빠지지 않는다. UE와 같다.
+- 신호가 켜져 있는 동안 대상은 그 태그를 갖는다. UE와 같다. 효과가 준 몫으로 세므로 코드의 `RemoveLooseTag`로는 빠지지 않는다. UE는 합쳐 세므로 빠진다(2.5절).
 - 켜고 끄는 때: 붙거나 쌓이거나 억제가 풀리면 `Started`·`Active`, 지우거나 억제되면 끈다. 억제된 채 붙은 효과는 보내지 않는다. 일부만 빼면 그대로다. 에셋을 고친 뒤 쌓여 신호가 바뀌었으면 없어진 것의 `Removed`를 먼저 보내고 새 것을 켠다. 새 것은 `suppressStackCues`여도 보인다.
+- `AddCue`는 이미 켜진 태그라도 켤 때마다 `Started`·`Active`를 보내고 handle을 따로 준다. `RemoveCue`는 그 하나만 끈다. UE는 두 번째부터 `WhileActive`를 보내지 않고, `RemoveGameplayCue(tag)`가 그 태그를 모두 끈다. Rocks는 켠 쪽이 자기 것만 끄게 한다.
+- 태그 사전이 없는 World는 신호의 태그를 모른다. 신호가 있는 붙는 효과와 코드의 신호는 `Unsupported`이고, 즉시 효과는 신호 없이 적용한다.
 - 컴포넌트가 World를 떠나면 켜져 있던 신호마다 `Removed`를 보낸다. 딸린 값은 비었다.
 - 적용이 가운데서 실패하면 아무 신호도 보내지 않는다.
 - 같은 신호가 쌓일 때마다 다시 오는 것이 기본이고, `suppressStackCues`면 처음 한 번이다.
 
 `AbilityCueParameters`는 정규화한 크기, 원래 크기, 효과 레벨, 일으킨 Actor와 물건, 원본 객체, 붙일 컴포넌트, 위치, 방향, 표면의 물리 재질이다. 능력 레벨은 AB4에서 더한다.
 
-- 정규화한 크기는 효과 레벨을 `EffectCue`의 범위로 바꾼 것이다. 원래 크기는 `magnitude`의 수치를 바꾸는 변경의 합이다. `Executed`는 hook이 고치고 막은 뒤 실제로 한 크기를 더하고, 나머지는 지금 듣는 변경의 크기를 더한다.
+- 정규화한 크기는 효과 레벨을 `EffectCue`의 범위로 바꾼 것이다. 원래 크기는 `magnitude`의 수치를 바꾸는 변경의 합이다. `Executed`는 hook이 고치고 막은 뒤 실제로 한 크기를 더한다. 나머지는 셈한 크기를 모두 더한다. 붙어 있는 동안 바뀌는 태그 조건은 보지 않는다. 주기 효과의 변경은 실행할 때만 하므로 `Started`·`Active`·`Removed`의 크기는 0이다. UE도 이렇다. 다만 UE는 끝없는 효과도 0을 보내는데, Rocks는 기간이 있는 효과와 똑같이 보낸다.
 - 위치와 방향은 문맥의 맞은 자리에서, 없으면 시작점에서 온다. 둘 다 없으면 비었고 대상의 자리를 쓴다.
 
 ## 8.3 보내는 길

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Abilities/AbilityEffect.h>
 #include <Abilities/AbilityTemplateLease.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -7,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/TypeKey.h>
 #include <Object/AssetId.h>
+#include <Object/SoftObjectRef.h>
 #include <World/Subsystem.h>
 #include <World/World.h>
 
@@ -51,26 +53,28 @@ public:
     // --- 효과 사본 ---
 
     // 효과 에셋을 읽어 사본을 만들기 시작한다. 같은 에셋을 쓰는 쪽은 사본을 나눠 쓴다. 보통은
-    // AbilitySystemComponent::Preload로 부른다. 오류: null이면 InvalidArgument, 에셋을 읽을 곳이나
-    // 태그 사전이 없는 World면 Unsupported, World가 끝나는 중이면 ShuttingDown, 목록에 없는
-    // 에셋이면 NotFound, 할당 실패.
+    // AbilitySystemComponent::Preload로 부른다. 오류: 비었거나 패키지 안의 하위 객체를 가리키면
+    // InvalidArgument, 에셋을 읽을 곳이나 태그 사전이 없는 World면 Unsupported, World가 끝나는
+    // 중이면 ShuttingDown, 목록에 없는 에셋이면 NotFound, 할당 실패.
     //
     // 사용 예:
     //   auto lease = world.GetSubsystem<AbilityWorldSubsystem>()->Preload(burn);
-    Result<AbilityTemplateLease> Preload(AssetId effect) noexcept;
+    Result<AbilityTemplateLease> Preload(const SoftObjectRef<AbilityEffect>& effect) noexcept;
 
     // 살아 있는 사본이다. lease, 적용 값, 붙은 효과 가운데 하나라도 쥐고 있어야 있다. 없으면
     // null이다.
     SharedPtr<const AbilityTemplateSet> FindTemplates(AssetId effect) const noexcept;
 
-    // 에셋을 읽을 곳을 정한다. 엔진의 World에서는 부르지 않아도 엔진의 것을 쓴다. manager는
-    // World보다 오래 살아야 한다. 오류: 이미 다른 것이면 AlreadyExists.
+    // 에셋을 읽을 곳을 정한다. 엔진의 World에서는 부르지 않아도 엔진의 것을 쓴다. 시작할 때 거는
+    // 효과가 있는 컴포넌트를 등록하기 전에 부른다. 늦으면 그 컴포넌트는 효과 없이 시작한다.
+    // manager는 World보다 오래 살아야 한다. 오류: 이미 다른 것이면 AlreadyExists.
     Result<void> BindManager(AssetManager& manager) noexcept;
 
     // --- 연출 신호 ---
 
-    // 연출 신호를 받을 곳을 정한다(Docs/Design/Abilities 8.3절). sink는 ClearCueSink를 부를 때까지
-    // 산다. 오류: 이미 다른 것이 받으면 AlreadyExists.
+    // 연출 신호를 받을 곳을 정한다(Docs/Design/Abilities 8.3절). 이미 켜진 신호는 다시 보내지
+    // 않으므로 컴포넌트가 효과를 받기 전에, 보통 World를 준비할 때 정한다. sink는 ClearCueSink를
+    // 부를 때까지 산다. 오류: 이미 다른 것이 받으면 AlreadyExists.
     Result<void> SetCueSink(IAbilityCueSink& sink) noexcept;
 
     // sink가 더는 받지 않는다. 받던 것이 아니면 아무 일도 하지 않는다.

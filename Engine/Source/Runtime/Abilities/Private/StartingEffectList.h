@@ -25,8 +25,8 @@ public:
     // 읽기가 모두 끝났는지다. 실패한 것도 끝난 것이다.
     bool IsFinished() const noexcept;
 
-    // 적힌 순서로 걸고 목록을 비운다. 걸 때 부른 게임 코드가 component를 World에서 뺐으면 남은
-    // 것은 걸지 않는다.
+    // 적힌 순서로 걸고 목록을 비운다. 걸 때 부른 게임 코드가 component나 그 Actor를 없애라고
+    // 했으면 남은 것은 걸지 않는다.
     void Apply(AbilitySystemComponent& component) noexcept;
 
 private:
