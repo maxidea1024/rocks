@@ -114,7 +114,7 @@ protected:
 
 private:
     // 이번 광선을 정하고 맞은 위젯 컴포넌트를 찾는다(없으면 null).
-    Result<ObjectHandle> Trace() noexcept;
+    Result<ObjectHandle> TraceForWidget() noexcept;
     // 광선의 시작점과 방향이다. 소유 플레이어의 시점이 없으면 거짓이다.
     bool MakeRay(Vec3d& origin, Vec3d& direction) noexcept;
     const WorldWidgetPlayerView* OwnerPlayerView() const noexcept;

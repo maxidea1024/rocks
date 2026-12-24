@@ -271,7 +271,7 @@ bool WorldWidgetInteractionComponent::CanInteract(
            (!GetWorld().IsFramePaused() || component.GetTickSettings().tickWhenPaused);
 }
 
-Result<ObjectHandle> WorldWidgetInteractionComponent::Trace() noexcept {
+Result<ObjectHandle> WorldWidgetInteractionComponent::TraceForWidget() noexcept {
     World& world = GetWorld();
     auto& objects = world.Objects();
     const auto access = world.Access();
@@ -386,7 +386,7 @@ Result<void> WorldWidgetInteractionComponent::UpdatePointer() noexcept {
     }
 
     ObjectAccessScope scope(GetWorld().Access());
-    auto traced = Trace();
+    auto traced = TraceForWidget();
     if (!traced) {
         SetHovered({});
         ReadHoverState();
