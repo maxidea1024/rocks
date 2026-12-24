@@ -146,6 +146,11 @@ inline constexpr TextLiteral EditorViewportGridLabelText =
     Loc("EditorViewport.Commands.ToggleGrid", "Grid");
 inline constexpr TextLiteral EditorViewportGridDescriptionText =
     Loc("EditorViewport.Commands.ToggleGridToolTip", "Show Grid");
+// 노출 토글 글·툴팁이다(UE ToggleInGameExposure — 단축키 없음).
+inline constexpr TextLiteral EditorViewportGameExposureLabelText =
+    Loc("EditorViewport.Commands.ToggleInGameExposure", "Game Settings");
+inline constexpr TextLiteral EditorViewportGameExposureDescriptionText =
+    Loc("EditorViewport.Commands.ToggleInGameExposureToolTip", "If enabled, uses game settings");
 // 미리보기 바닥·배경 토글 글·단축키다(UE FAdvancedPreviewSceneCommands — O·I).
 inline constexpr TextLiteral EditorViewportFloorLabelText =
     Loc("EditorViewport.Commands.ToggleFloor", "Floor");
@@ -227,11 +232,11 @@ inline constexpr EditorViewportGizmoSpaceCommand EditorViewportGizmoSpaceCommand
      EditorViewportGizmoSpace::Parent},
 };
 
-// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid + gizmo 모드 넷 +
-// 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기 바닥·배경).
-inline constexpr uint32 EditorViewportCommandCount = 27;
+// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid + 노출 + gizmo 모드
+// 넷 + 모드 차례 + 좌표계 차례 + 좌표계 셋 + 미리보기 바닥·배경).
+inline constexpr uint32 EditorViewportCommandCount = 28;
 
-// set에 명령 스물일곱을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
+// set에 명령 스물여덟을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.
 //
 // 사용 예:

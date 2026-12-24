@@ -92,6 +92,19 @@ bool MakeTranslucentShadowProjection(const RenderLightDesc& light, const Vec3d& 
     return true;
 }
 
+double TranslucentShadowMaxAxisScale(const Mat4d& localToWorld) noexcept {
+    double largest = 0.0;
+    for (int32 axis = 0; axis < 3; ++axis) {
+        largest = math::Max(largest, localToWorld.GetScaledAxis(axis).Length());
+    }
+
+    return largest;
+}
+
+double TranslucentShadowStartOffsetScale(const TranslucentShadowSetup& setup) noexcept {
+    return setup.maxAxisScale / (setup.maxSubjectZ - setup.minSubjectZ);
+}
+
 double TranslucentShadowScreenRadius(const RenderView& view, const Vec3d& center,
                                      double radius) noexcept {
     // UE ScreenScale(투영 M[0][0]·M[1][1] × 화면 반 크기 가운데 큰 값 — LocalLightScreenRadius와
@@ -278,25 +291,23 @@ void PackTranslucentShadowData(const TranslucentShadowSetup& setup, const Render
         static_cast<float>((setup.atlasY + ShadowBorder) / atlas),
         static_cast<float>((setup.atlasX + ShadowBorder + setup.innerResolution) / atlas),
         static_cast<float>((setup.atlasY + ShadowBorder + setup.innerResolution) / atlas)};
-    if (setup.orthographic) {
-        const Vec3d toLight = -setup.axisZ;
-        out[6] = shader::ShaderFloat4{static_cast<float>(toLight.x), static_cast<float>(toLight.y),
-                                      static_cast<float>(toLight.z), 1.0f};
-    } else {
-        const Vec3d position = light.position - cameraLocation;
-        out[6] =
-            shader::ShaderFloat4{static_cast<float>(position.x), static_cast<float>(position.y),
-                                 static_cast<float>(position.z), 0.0f};
-    }
+    // 광원 진행 방향(UE FTranslucentSelfShadowUniformParameters::DirectionalLightDirection =
+    // GetDirection — 광원 종류를 가리지 않는다)이다.
+    out[6] = shader::ShaderFloat4{
+        static_cast<float>(-light.direction.x), static_cast<float>(-light.direction.y),
+        static_cast<float>(-light.direction.z), setup.orthographic ? 1.0f : 0.0f};
 
     const double colorScale = setup.fadeAlpha / Pi;
     out[7] = shader::ShaderFloat4{static_cast<float>(light.color.x * colorScale),
                                   static_cast<float>(light.color.y * colorScale),
                                   static_cast<float>(light.color.z * colorScale), setup.fadeAlpha};
+    // GPU Scene 행은 2^24 미만이라(RenderIdIndexLimit) float로 정확하다. 지형도 GPU Scene 행이
+    // 있어 self-shadow가 인스턴스와 같은 비교로 찾는다.
     const bool terrain = setup.terrainRow != NoTerrainRow;
     out[8] = shader::ShaderFloat4{
         static_cast<float>(setup.atlas), static_cast<float>(setup.lightRow),
-        static_cast<float>(terrain ? setup.terrainRow : setup.instanceRow), terrain ? 1.0f : 0.0f};
+        static_cast<float>(terrain ? setup.terrainRow : setup.instanceRow),
+        setup.gpuRow == NoGpuSceneRow ? -1.0f : static_cast<float>(setup.gpuRow)};
 }
 
 void AccumulateTranslucentShadowLayer(TranslucentShadowCoefficients& coefficients, double density,

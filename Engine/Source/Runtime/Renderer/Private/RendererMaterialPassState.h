@@ -7,6 +7,7 @@
 #include <Graphics/PipelineState.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <RenderBase/PipelineCache.h>
+#include <Renderer/CustomDepth.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/TranslucencyComposition.h>
 
@@ -36,6 +37,8 @@ struct MaterialPassStateDesc {
     TranslucentBlendPass translucentBlend = TranslucentBlendPass::Standard;
     // 쿠킹 형식에 dual source blending이 있는가다(얇은 투명 블렌드).
     bool dualSourceBlending = false;
+    // custom depth pass의 스텐실 갈래다(51.9.5절 PP6b — 다른 pass는 읽지 않는다).
+    CustomDepthStencil customDepthStencil;
     // view 표본 수와 장면 깊이 형식이다.
     uint32 viewSamples = 1;
     graphics::PixelFormat sceneDepthFormat = graphics::PixelFormat::Unknown;
@@ -61,7 +64,7 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
                           const MaterialPassStateDesc& desc) noexcept;
 
 // View 상수 표본 수가 대상 표본 수와 같아야 하는 pass인가다(31.10절 RS8c1 — 그림자 depth는 clip만
-// 쓰고 view 0 View 블록을 함께 쓴다, 재질 voxel화는 view와 무관하다).
+// 쓰고 view 0 View 블록을 함께 쓴다, 재질 voxel화와 반투명 그림자 깊이는 view와 무관하다).
 bool MaterialPassReadsViewSamples(MeshPass pass) noexcept;
 
 } // namespace rocks::render

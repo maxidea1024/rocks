@@ -670,6 +670,7 @@ TEST(RenderGraph_ImportRejectsSubresourceMismatch) {
     auto shape = bench.device.GetTextureSubresources(created.Value());
     REQUIRE(shape);
     CHECK(shape.Value().mipLevels == 1 && shape.Value().slices == 3);
+    CHECK(shape.Value().width == 4 && shape.Value().height == 4);
 
     RenderGraph graph(bench.Next());
     GraphImportOptions options;

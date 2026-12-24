@@ -15,5 +15,5 @@ public sealed class NetGame : EngineModuleRules
     // ObjectRuntime: the reflected NetPlayer.
     protected override string[] PublicDependencies => ["ObjectRuntime", "Gameplay", "NetSession"];
 
-    protected override string[] PrivateDependencies => ["Config", "Engine", "NetDiagnostics"];
+    protected override string[] PrivateDependencies => ["Config", "Engine", "NetDiagnostics", "NetReplication"];
 }

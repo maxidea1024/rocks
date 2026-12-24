@@ -311,6 +311,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::eventHandlers",
+      "id": "cae8ca41d85a40faaf4ea23314ee1e5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeEmitterVersion::fixedBounds",
       "id": "5c9346c1c9924b5a81efdbc538264868",
       "aliases": [],
@@ -446,6 +453,69 @@
       "kind": "field",
       "name": "rocks::PlumeEmitterVersion::version",
       "id": "90802fe170f0460da5802dbafd27f86c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventHandler::id",
+      "id": "f20caf55fbc346d0a2faf1adaab15802",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventHandler::maxEventsPerFrame",
+      "id": "d3ddba06b33d44838fd8f903cb84fd41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventHandler::minSpawnNumber",
+      "id": "2b5bb2230a6d44d3bd1051658339c3bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventHandler::mode",
+      "id": "1dfd63f218f344feac517535c8d4c5f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventHandler::randomSpawnNumber",
+      "id": "5a6e280e21cf4f7695f4a921b4e73770",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventHandler::sourceEmitterId",
+      "id": "51a76206d1f54444b2abe1c40dbd2b15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventHandler::sourceEventName",
+      "id": "29cdc89dba144db78cb24ebdb5f514a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventHandler::spawnNumber",
+      "id": "f9852bc8214941c3ab62dc559b474228",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEventHandler::updateInitialValues",
+      "id": "9328907a41f84a5eafbdd7e4455b6fac",
       "aliases": [],
       "retired": false
     },
@@ -1277,6 +1347,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeEventHandler",
+      "id": "48a00d72f47a4cb78386c8fa6c0d76b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeInputRename",
       "id": "38e7c8d38e0f48f19060666492903b47",
       "aliases": [],
@@ -1412,6 +1489,13 @@
       "kind": "type",
       "name": "rocks::PlumeScript",
       "id": "7561fa56e0044f0a9420dd0d8fb988b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeScriptExecutionMode",
+      "id": "f0a42d0e115f4dd8ad1650eebc870fff",
       "aliases": [],
       "retired": false
     },

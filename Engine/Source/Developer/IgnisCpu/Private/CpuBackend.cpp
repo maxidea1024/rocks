@@ -4,15 +4,12 @@
 #include <IgnisCore/Estimate/BakeOpenPoints.h>
 #include <IgnisCore/Estimate/DeterministicBody.h>
 #include <IgnisCore/Sky/TraceBakeSky.h>
+#include <IgnisCpu/CpuBackendVersion.h>
 #include <IgnisCpu/MakeCpuBackend.h>
 
 namespace rocks::ignis {
 
 namespace CpuBackend_cpp {
-
-// 같은 장면의 결과 bit가 달라지는 변경마다 올린다. 단위 파일이 담으므로, 올리면 옛 파일을 이어 쓰지
-// 않는다.
-constexpr uint32 BackendVersion = 6;
 
 // 표본 수가 아주 많으면 texel 하나가 오래 걸린다. 멈춘 것으로 보이지 않게 이만큼마다 일을 센다.
 constexpr uint32 SamplesPerWork = 1024;
@@ -73,7 +70,7 @@ bool AreRowsAt(const BakeUnitData& data, BakeRowRange rows, uint32 firstSample) 
 } // namespace CpuBackend_cpp
 
 uint32 CpuBackend::Version() const noexcept {
-    return CpuBackend_cpp::BackendVersion;
+    return CpuBackendVersion;
 }
 
 Result<void> CpuBackend::Prepare(const BakeScene& scene, const CancelToken& cancel) noexcept {

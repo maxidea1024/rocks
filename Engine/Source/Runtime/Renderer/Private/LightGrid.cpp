@@ -28,7 +28,7 @@ void ClipCornerToView(const RenderView& view, double ndcX, double ndcY, double d
     y = corner.y / corner.w;
 }
 
-uint32 DivideRoundUp(uint32 value, uint32 divisor) noexcept {
+uint32 GridTilesOver(uint32 value, uint32 divisor) noexcept {
     return (value + divisor - 1) / divisor;
 }
 
@@ -293,8 +293,8 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     // 미만이다(셀 수는 pixel size 올림 전 최대 — 보수적). 넘으면 뒤를 자른다(24.4절).
     const uint64 maxCells =
         static_cast<uint64>(
-            DivideRoundUp(static_cast<uint32>(view.renderSize.x), settings.pixelSize)) *
-        DivideRoundUp(static_cast<uint32>(view.renderSize.y), settings.pixelSize) * settings.sizeZ;
+            GridTilesOver(static_cast<uint32>(view.renderSize.x), settings.pixelSize)) *
+        GridTilesOver(static_cast<uint32>(view.renderSize.y), settings.pixelSize) * settings.sizeZ;
     const uint64 dataLimit = (texelBufferElements - captureData) / ForwardLightFloat4Count;
     const uint64 byData = dataLimit > out.directionalCount ? dataLimit - out.directionalCount : 0;
     const uint64 byCulling = (texelBufferElements - captureCulling) / LightCullingFloat4Count;
@@ -411,8 +411,8 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     const uint32 headerSets = captureKept > 0 ? 2u : 1u;
     uint64 cells = 0;
     for (;;) {
-        cells = static_cast<uint64>(DivideRoundUp(width, pixelSize)) *
-                DivideRoundUp(height, pixelSize) * settings.sizeZ;
+        cells = static_cast<uint64>(GridTilesOver(width, pixelSize)) *
+                GridTilesOver(height, pixelSize) * settings.sizeZ;
         if (cells * (LightGridHeaderUints * headerSets + headerSets) <= texelBufferElements ||
             (pixelSize >= width && pixelSize >= height)) {
             break;
@@ -423,8 +423,8 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     }
 
     layout.pixelSize = pixelSize;
-    layout.sizeX = DivideRoundUp(width, pixelSize);
-    layout.sizeY = DivideRoundUp(height, pixelSize);
+    layout.sizeX = GridTilesOver(width, pixelSize);
+    layout.sizeY = GridTilesOver(height, pixelSize);
     layout.sizeZ = settings.sizeZ;
     layout.nearPlane = view.nearPlane;
     layout.zParams = CalculateLightGridZParams(view.nearPlane, farPlane, settings.sizeZ);

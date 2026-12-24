@@ -19,6 +19,9 @@ inline constexpr uint32 PlumeSystemRunShortUpdate = 3;
 // 입자 갱신 실행 번호다. 입자 생성 실행은 그 생성 정보 차례 + 1이다(PlumeParticleSpawnRun).
 inline constexpr uint32 PlumeParticleRunUpdate = 0;
 
+// 이벤트 생성 수 해시의 구별 상수다('EVNT' — 08.21.5절 PUD158).
+inline constexpr uint32 PlumeEventSpawnNumberTag = 0x45564E54u;
+
 // 호스트 난수 stream의 stream 번호다(호스트 설정 seed와 함께 RandomStream을 만든다).
 inline constexpr uint64 PlumeHostRandomStream = 0;
 
@@ -40,6 +43,26 @@ ROCKS_PLUME_API uint32 PlumeSystemRunSeed(uint32 batchTick, uint32 run) noexcept
 
 // 입자 생성 실행 번호 = 생성 정보 차례 + 1이다.
 ROCKS_PLUME_API uint32 PlumeParticleSpawnRun(uint32 spawnInfoIndex) noexcept;
+
+// 이벤트 생성 실행 번호다(Docs/Design/Plume/08-Simulation/08.21-Pu5gEvents.ko.md 8.21.5절):
+// 0x80000000 | (Mix(handler, row) & 0x3FFFFFFF). 위 두 bit(10)가 갱신·일반 생성 run(bit31 0)과
+// 처리기 run(11)과 겹치지 않게 한다. handler는 처리기 차례, row는 원천 이벤트 행이다.
+ROCKS_PLUME_API uint32 PlumeParticleEventSpawnRun(uint32 handler, uint32 row) noexcept;
+
+// 이벤트 처리기 실행 번호 = 0xC0000000 | (Mix(handler, row) & 0x3FFFFFFF)다(8.21.5절).
+ROCKS_PLUME_API uint32 PlumeParticleEventRun(uint32 handler, uint32 row) noexcept;
+
+// SpawnedParticles 처리기 한 이벤트 행의 무작위 생성 수다(8.21.5절 — tick 안 무작위는 호스트
+// stream이 아닌 해시, PUD158): h = Mix(instanceSeed, Mix(emitterSeed, Mix(emitterTick,
+// Mix(PlumeEventSpawnNumberTag, Mix(handler, row))))), 값 = min + int32((uint64(h) × uint64(max −
+// min + 1)) >> 32). instanceSeed는 받는 이미터 InstanceSeed(이미터 determinism이면 0),
+// emitterSeed는 이미터 시드, emitterTick은 PreTick 뒤 tick 수다. 전제: 0 ≤ min ≤ max.
+//
+// 사용 예:
+//   const int32 count = PlumeEventSpawnNumber(0, seed, tick, 0, row, 1, 4); // [1, 4]
+ROCKS_PLUME_API int32 PlumeEventSpawnNumber(int32 instanceSeed, int32 emitterSeed,
+                                            uint32 emitterTick, uint32 handler, uint32 row,
+                                            int32 min, int32 max) noexcept;
 
 // 입자 스크립트 VM seed = Mix(InstanceSeed, Mix(이미터 시드, Mix(이미터 tick 수, 실행 번호)))다.
 // emitterTick은 PreTick에서 늘어난 뒤 값(첫 실행 1)이다.

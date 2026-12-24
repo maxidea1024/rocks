@@ -696,7 +696,9 @@ uint32 PlumeScriptTranslator::AttributeInput(const FrontAttribute& attribute) no
 }
 
 bool PlumeScriptTranslator::DefersMissing(StringView text) const noexcept {
-    return request_.deferMissingAttributes && request_.role == PlumeScriptRole::ParticleUpdate &&
+    return request_.deferMissingAttributes &&
+           (request_.role == PlumeScriptRole::ParticleUpdate ||
+            request_.role == PlumeScriptRole::ParticleEvent) &&
            MapIsAttribute(text);
 }
 
@@ -1202,6 +1204,8 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
         }
     }
 
+    // 이벤트 쓰기는 입자 데이터셋 출력 앞이다(UE 스크립트 끝 WriteDataSet — 08.21.3절).
+    CommitEvents();
     builder_.AcquireIndex(0, mask);
     if (collect_) {
         return true;

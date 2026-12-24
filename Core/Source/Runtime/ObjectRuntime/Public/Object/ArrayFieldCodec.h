@@ -138,7 +138,7 @@ Result<uint32> EncodeArrayField(const Container& array, ArchiveWriter& out,
     // `Array<uint8>`은 Bytes 블록 하나다(Docs/Design/CurveData/README.ko.md D18): u64 길이 + byte.
     // 크기 한도는 원문 byte와 같은 writer 값 한도(maxValueBytes)와 MaxArrayElements이고, 원소
     // 누계(AddElements)에는 세지 않는다(문자열 byte와 같다).
-    if constexpr (IsSameV<Container, Array<uint8>>) {
+    if constexpr (IsSameV<Element, uint8>) {
         if (count > MaxArrayElements) {
             return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
         }
@@ -706,9 +706,11 @@ Result<void> DecodeStructArray(ConstructionContext* construction, ObjectHandle o
             }
         }
     } else {
-        if (target) {
-            target->Clear();
-            if (auto reserved = target->TryReserve(count); !reserved) {
+        // 원소를 제자리에 만든다. 원소 단위 복제 컨테이너는 그 함수를 기반에만 둔다.
+        Array<Element>* const values = target;
+        if (values) {
+            values->Clear();
+            if (auto reserved = values->TryReserve(count); !reserved) {
                 return reserved;
             }
         }
@@ -717,12 +719,12 @@ Result<void> DecodeStructArray(ConstructionContext* construction, ObjectHandle o
         for (usize index = 0; index < count; ++index) {
             element.Set(static_cast<uint32>(index));
             Element* value = nullptr;
-            if (target) {
+            if (values) {
                 Result<Element*> added = Result<Element*>::Failure(ErrorCode::Unsupported);
                 if constexpr (IsConstructibleV<Element, Allocator&>) {
-                    added = target->TryEmplaceBack(target->GetAllocator());
+                    added = values->TryEmplaceBack(values->GetAllocator());
                 } else {
-                    added = target->TryEmplaceBack();
+                    added = values->TryEmplaceBack();
                 }
 
                 if (!added) {
@@ -788,7 +790,7 @@ Result<void> DecodeArrayField(ConstructionContext* construction, ObjectHandle ow
         return DecodeReferenceArray(construction, owner, target, field, context);
     } else if constexpr (InstancedContentField<Element>::Supported) {
         return DecodeInstancedArray(construction, owner, target, field, context);
-    } else if constexpr (IsSameV<Container, Array<uint8>>) {
+    } else if constexpr (IsSameV<Element, uint8>) {
         return DecodeByteArray(target, field, context);
     } else {
         return DecodeValueArray(target, field, context);

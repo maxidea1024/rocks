@@ -11,7 +11,12 @@
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 
+#include "DepthOfFieldShaderTypeDescs.h"
 #include "FsrShaderTypeDescs.h"
+#include "BloomShaderTypeDescs.h"
+#include "ColorShaderTypeDescs.h"
+#include "LensShaderTypeDescs.h"
+#include "MotionBlurShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
@@ -55,6 +60,9 @@ constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionA
 constexpr char DistortionApplyCompositeSource[] =
     "/Engine/Private/Distortion/DistortionApplyComposite.rsf";
 constexpr char SceneColorCopySource[] = "/Engine/Private/Translucency/SceneColorCopy.rsf";
+constexpr char CustomStencilCopySource[] = "/Engine/Private/Utility/CustomStencilCopy.rsf";
+constexpr char PostMaterialSource[] = "/Engine/Private/PostProcess/PostMaterial.rsf";
+constexpr char PostMaterialCopySource[] = "/Engine/Private/PostProcess/PostMaterialCopy.rsf";
 constexpr char TranslucencyComposeSource[] = "/Engine/Private/Translucency/TranslucencyCompose.rsf";
 constexpr char TranslucentHoldoutSource[] = "/Engine/Private/Translucency/TranslucentHoldout.rsf";
 constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
@@ -100,8 +108,20 @@ constexpr char TranslucencyLightingVolumeFilterSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeFilter.rsf";
 constexpr char TranslucencyLightingVolumeTemporalSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeTemporal.rsf";
+constexpr char TranslucencyLightingVolumeVisualizeSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeVisualize.rsf";
+constexpr char TranslucencyVolumeFrustumCullSource[] =
+    "/Engine/Private/Lighting/TranslucencyVolumeFrustumCull.rsf";
+constexpr char TranslucencyLightingVolumeDebugSource[] =
+    "/Engine/Private/Lighting/TranslucencyLightingVolumeDebug.rsf";
+constexpr char DebugPrintClearSource[] = "/Engine/Private/Debug/DebugPrintClear.rsf";
+constexpr char DebugPrintExpandSource[] = "/Engine/Private/Debug/DebugPrintExpand.rsf";
+constexpr char DebugPrintArgsSource[] = "/Engine/Private/Debug/DebugPrintArgs.rsf";
+constexpr char DebugPrintPrimitiveSource[] = "/Engine/Private/Debug/DebugPrintPrimitive.rsf";
+constexpr char DebugPrintTextSource[] = "/Engine/Private/Debug/DebugPrintText.rsf";
 constexpr char TranslucencyLightingVolumeAmbientCubemapSource[] =
     "/Engine/Private/Lighting/TranslucencyLightingVolumeAmbientCubemap.rsf";
+constexpr char TranslucentShadowDepthSource[] = "/Engine/Private/Shadow/TranslucentShadowDepth.rsf";
 constexpr char TranslucencyVolumeMarkSource[] =
     "/Engine/Private/Lighting/TranslucencyVolumeMark.rsf";
 constexpr char TranslucencyVolumeMarkDilateSource[] =
@@ -146,11 +166,13 @@ constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rs
 constexpr char SkyCloudComposeSource[] = "/Engine/Private/Sky/SkyCloudCompose.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
+constexpr char ExposureIlluminanceSetupSource[] =
+    "/Engine/Private/PostProcess/ExposureIlluminanceSetup.rsf";
+constexpr char ExposureIlluminanceSource[] = "/Engine/Private/PostProcess/ExposureIlluminance.rsf";
 constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptation.rsf";
 constexpr char BasicEyeAdaptationSource[] = "/Engine/Private/PostProcess/BasicEyeAdaptation.rsf";
 constexpr char PostExposureReadbackSource[] =
     "/Engine/Private/PostProcess/PostExposureReadback.rsf";
-constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/CombineLut.rsf";
 constexpr char PostTonemapSource[] = "/Engine/Private/PostProcess/PostTonemap.rsf";
 constexpr char BloomDownsampleSource[] = "/Engine/Private/PostProcess/BloomDownsample.rsf";
 constexpr char BloomBlurSource[] = "/Engine/Private/PostProcess/BloomBlur.rsf";
@@ -168,6 +190,11 @@ constexpr char VisualizeLocalExposureSource[] =
     "/Engine/Private/PostProcess/VisualizeLocalExposure.rsf";
 constexpr char VisualizeBufferSource[] = "/Engine/Private/PostProcess/VisualizeBuffer.rsf";
 constexpr char VisualizeHdrSource[] = "/Engine/Private/PostProcess/VisualizeHdr.rsf";
+constexpr char VisualizeMotionBlurSource[] = "/Engine/Private/PostProcess/VisualizeMotionBlur.rsf";
+constexpr char VisualizeReprojectionSource[] =
+    "/Engine/Private/PostProcess/VisualizeReprojection.rsf";
+constexpr char VisualizeDepthOfFieldSource[] =
+    "/Engine/Private/PostProcess/VisualizeDepthOfField.rsf";
 constexpr char PostHistogramReduceSource[] = "/Engine/Private/PostProcess/PostHistogramReduce.rsf";
 constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
 constexpr char PostTranslucencyComposeSource[] =
@@ -348,10 +375,10 @@ constexpr shader::ShaderTypeDesc MakeEngineMeshPass(shader::ShaderTypeName name,
 
 constexpr shader::ShaderTypeDesc DepthPassVertexDesc = MakeMaterialPass(
     DepthPassVertexType, DepthPassSource, "DepthPassVertex", shader::ShaderStageVertex,
-    &MaterialPassShouldCompile<&DepthPassVertexNeeded>, 0);
+    &MaterialPassShouldCompile<&CustomDepthMaterialNeeded>, 0);
 constexpr shader::ShaderTypeDesc DepthPassPixelDesc = MakeMaterialPass(
     DepthPassPixelType, DepthPassSource, "DepthPassPixel", shader::ShaderStagePixel,
-    &MaterialPassShouldCompile<&DepthPassPixelNeeded>, 0);
+    &MaterialPassShouldCompile<&CustomDepthPixelNeeded>, 0);
 constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeMaterialPass(
     ForwardOpaqueVertexType, ForwardOpaqueSource, "ForwardOpaqueVertex", shader::ShaderStageVertex,
     &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
@@ -1216,6 +1243,30 @@ constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkVertexDesc = MakeTransluc
 constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkPixelDesc = MakeTranslucencyVolumeMarkPass(
     TranslucencyVolumeMarkPixelType, "TranslucencyVolumeMarkPixel", shader::ShaderStagePixel);
 
+// 물체별 반투명 그림자 깊이(52.12절 TLV6c2 — 머티리얼 pass, 두 경로, 메시 pass 넷 +
+// TranslucentShadowDepth)다.
+constexpr shader::ShaderParameterLayout TranslucentShadowDepthLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucentShadowDepthConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeTranslucentShadowDepthPass(shader::ShaderTypeName name,
+                                                                StringView entry,
+                                                                uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, TranslucentShadowDepthSource, entry, stage,
+                         &MaterialPassShouldCompile<&TranslucentPassNeeded>, 0);
+    desc.parameterLayouts = TranslucentShadowDepthLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucentShadowDepthVertexDesc = MakeTranslucentShadowDepthPass(
+    TranslucentShadowDepthVertexType, "TranslucentShadowDepthVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TranslucentShadowDepthPixelDesc = MakeTranslucentShadowDepthPass(
+    TranslucentShadowDepthPixelType, "TranslucentShadowDepthPixel", shader::ShaderStagePixel);
+
 // 굴절 누적 pass(28.4절 RS5c — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog — 47.5e절 HV6c1 이종
 // 볼륨 굴절 문턱)다.
 constexpr shader::ShaderParameterLayout DistortionLayouts[] = {
@@ -1358,6 +1409,49 @@ constexpr shader::ShaderTypeDesc MakeLightFunctionAtlasPixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc LightFunctionAtlasPixelDesc = MakeLightFunctionAtlasPixel();
+
+// 후처리 머티리얼 PS(51.9.6절 PP6c)다: PostProcess 영역 전용 머티리얼 타입(정점 입력 축 없음, 경로
+// 무관), 파라미터는 메시 pass 넷과 pass별 상수다.
+constexpr shader::ShaderParameterLayout PostMaterialLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<PostMaterialConstants>()};
+constexpr shader::ShaderParameterLayout PostMaterialCopyLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostMaterialCopyConstants>()};
+
+bool PostMaterialPassShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId, uint32,
+                                   const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !PostMaterialPassNeeded(traits)) {
+        return false;
+    }
+
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+           static_cast<uint8>(traits.minimumTier);
+}
+
+constexpr shader::ShaderTypeDesc MakePostMaterialPixel() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(PostMaterialPixelType, PostMaterialSource, "PostMaterialPixel",
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &PostMaterialPassShouldCompile;
+    desc.parameterLayouts = PostMaterialLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakePostMaterialCopyPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        PostMaterialCopyPixelType, PostMaterialCopySource, "PostMaterialCopyPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = PostMaterialCopyLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PostMaterialPixelDesc = MakePostMaterialPixel();
+constexpr shader::ShaderTypeDesc PostMaterialCopyPixelDesc = MakePostMaterialCopyPixel();
 
 // 볼륨 머티리얼 voxel화(40.5i절 VF5)다: 엔진 VS와 Volume 영역 전용 머티리얼 PS(정점 입력 축 없음,
 // 경로 무관), 파라미터는 메시 pass 넷과 Fog(격자 — HeightFogConstants)다.
@@ -1984,6 +2078,90 @@ constexpr shader::ShaderTypeDesc TranslucencyVolumeMarkCopyComputeDesc =
                                           TranslucencyVolumeMarkCopySource,
                                           TranslucencyVolumeMarkCopyLayouts);
 
+// voxel 구 시각화 VS·PS(52.12절 TLV7a — Deferred만, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeVisualizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeVisualizeParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeVisualizeConstants>()};
+
+constexpr shader::ShaderTypeDesc
+MakeTranslucencyLightingVolumeVisualize(shader::ShaderTypeName name, uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, TranslucencyLightingVolumeVisualizeSource, name.name,
+                                   stage, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = TranslucencyLightingVolumeVisualizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeVisualizeVertexDesc =
+    MakeTranslucencyLightingVolumeVisualize(TranslucencyLightingVolumeVisualizeVertexType,
+                                            shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeVisualizePixelDesc =
+    MakeTranslucencyLightingVolumeVisualize(TranslucencyLightingVolumeVisualizePixelType,
+                                            shader::ShaderStagePixel);
+
+// 보이는 voxel 수·debug 출력 CS(52.12절 TLV7b2 — Deferred만)다.
+constexpr shader::ShaderParameterLayout TranslucencyVolumeFrustumCullLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyVolumeFrustumCullParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyVolumeFrustumCullConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyVolumeFrustumCullComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyVolumeFrustumCullComputeType,
+                                          TranslucencyVolumeFrustumCullSource,
+                                          TranslucencyVolumeFrustumCullLayouts);
+constexpr shader::ShaderParameterLayout TranslucencyLightingVolumeDebugLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeDebugParameters>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeDebugConstants>()};
+constexpr shader::ShaderTypeDesc TranslucencyLightingVolumeDebugComputeDesc =
+    MakeTranslucencyLightingVolumeCompute(TranslucencyLightingVolumeDebugComputeType,
+                                          TranslucencyLightingVolumeDebugSource,
+                                          TranslucencyLightingVolumeDebugLayouts);
+
+// 셰이더 print(52.12절 TLV7b1 — 두 렌더 경로, 퍼뮤테이션 없음)다. 머티리얼 view와 무관한 표시
+// 단계라 경로를 나누지 않는다.
+constexpr shader::ShaderTypeDesc
+MakeDebugPrint(shader::ShaderTypeName name, const char* source, uint32 stage,
+               Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, source, name.name, stage, shader::ShaderTypeOwner::Engine);
+    // 항목은 CS가 쓰므로 CS 없는 형식에는 그릴 것도 없다.
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.parameterLayouts = layouts;
+    return desc;
+}
+
+constexpr shader::ShaderParameterLayout DebugPrintClearLayouts[] = {
+    shader::ShaderParameterLayoutOf<DebugPrintClearParameters>(),
+    shader::ShaderParameterLayoutOf<DebugPrintClearConstants>()};
+constexpr shader::ShaderParameterLayout DebugPrintExpandLayouts[] = {
+    shader::ShaderParameterLayoutOf<DebugPrintExpandParameters>()};
+constexpr shader::ShaderParameterLayout DebugPrintArgsLayouts[] = {
+    shader::ShaderParameterLayoutOf<DebugPrintArgsParameters>()};
+constexpr shader::ShaderParameterLayout DebugPrintPrimitiveLayouts[] = {
+    shader::ShaderParameterLayoutOf<DebugPrintPrimitiveParameters>(),
+    shader::ShaderParameterLayoutOf<DebugPrintPrimitiveConstants>()};
+constexpr shader::ShaderParameterLayout DebugPrintTextLayouts[] = {
+    shader::ShaderParameterLayoutOf<DebugPrintTextParameters>()};
+constexpr shader::ShaderTypeDesc DebugPrintClearComputeDesc =
+    MakeDebugPrint(DebugPrintClearComputeType, DebugPrintClearSource, shader::ShaderStageCompute,
+                   DebugPrintClearLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintExpandComputeDesc =
+    MakeDebugPrint(DebugPrintExpandComputeType, DebugPrintExpandSource, shader::ShaderStageCompute,
+                   DebugPrintExpandLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintArgsComputeDesc =
+    MakeDebugPrint(DebugPrintArgsComputeType, DebugPrintArgsSource, shader::ShaderStageCompute,
+                   DebugPrintArgsLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintPrimitiveVertexDesc =
+    MakeDebugPrint(DebugPrintPrimitiveVertexType, DebugPrintPrimitiveSource,
+                   shader::ShaderStageVertex, DebugPrintPrimitiveLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintPrimitivePixelDesc =
+    MakeDebugPrint(DebugPrintPrimitivePixelType, DebugPrintPrimitiveSource,
+                   shader::ShaderStagePixel, DebugPrintPrimitiveLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintTextVertexDesc =
+    MakeDebugPrint(DebugPrintTextVertexType, DebugPrintTextSource, shader::ShaderStageVertex,
+                   DebugPrintTextLayouts);
+constexpr shader::ShaderTypeDesc DebugPrintTextPixelDesc = MakeDebugPrint(
+    DebugPrintTextPixelType, DebugPrintTextSource, shader::ShaderStagePixel, DebugPrintTextLayouts);
+
 // ambient cubemap 합성 PS(52.9절 TLV4b — Deferred만, Deferred 조명과 같은 퍼뮤테이션)다.
 constexpr shader::ShaderParameterLayout AmbientCubemapCompositeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -2227,6 +2405,20 @@ constexpr shader::ShaderTypeDesc MakeSceneColorCopyMsaaPixel() noexcept {
 constexpr shader::ShaderTypeDesc SceneColorCopyPixelDesc = MakeSceneColorCopyPixel();
 constexpr shader::ShaderTypeDesc SceneColorCopyMsaaPixelDesc = MakeSceneColorCopyMsaaPixel();
 
+// custom stencil 복사 PS(51.9.5절 PP6b — 정점 입력 축 없음, 두 렌더 경로)다.
+constexpr shader::ShaderParameterLayout CustomStencilCopyLayouts[] = {
+    shader::ShaderParameterLayoutOf<CustomStencilCopyParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeCustomStencilCopyPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        CustomStencilCopyPixelType, CustomStencilCopySource, "CustomStencilCopyPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = CustomStencilCopyLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc CustomStencilCopyPixelDesc = MakeCustomStencilCopyPixel();
+
 // sky atmosphere LUT CS 다섯과 하늘 pass PS(28.5절 RS5d2·28.8절 RS5g — 정점 입력 축·퍼뮤테이션
 // 없음, 모든 형식)다. 구름 그림자 표본 값(44.5d절 VC4b5)은 LUT CS가 buffer로(GLES compute uniform
 // 상한), 하늘 PS가 공유 slot CloudShadowSampling으로 읽는다.
@@ -2436,9 +2628,21 @@ constexpr shader::ShaderTypeDesc TranslucentHoldoutComposeMsaaPixelDesc =
     MakeMsaaPassPixel(TranslucentHoldoutComposeMsaaPixelType, TranslucentHoldoutSource,
                       "TranslucentHoldoutComposeMsaaPixel", TranslucentHoldoutMsaaLayouts);
 
-// 후처리 사슬(29장 RS6a — 퍼뮤테이션 없음, 모든 형식)이다.
+// 후처리 사슬(29장 RS6a — histogram 진단 출력(51.4.6절 PP1f4) 말고는 퍼뮤테이션 없음, 모든
+// 형식)이다.
 constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
+constexpr shader::ShaderPermutationDimension PostHistogramDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(PostHistogramDebugOutputDefine)};
+// illuminance 노출 CS 둘(51.4.6절 PP1f4)이다.
+constexpr shader::ShaderParameterLayout ExposureIlluminanceSetupLayouts[] = {
+    shader::ShaderParameterLayoutOf<ExposureIlluminanceSetupParameters>(),
+    shader::ShaderParameterLayoutOf<ExposureIlluminanceSetupConstants>()};
+constexpr shader::ShaderParameterLayout ExposureIlluminanceLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<TranslucencyLightingVolumeConstants>(),
+    shader::ShaderParameterLayoutOf<ExposureIlluminanceParameters>(),
+    shader::ShaderParameterLayoutOf<ExposureIlluminanceConstants>()};
 // 노출 CS 둘은 지역 노출 상수 블록(51.4.3절 PP1c1)을 같이 읽는다.
 constexpr shader::ShaderParameterLayout EyeAdaptationLayouts[] = {
     shader::ShaderParameterLayoutOf<EyeAdaptationConstants>(),
@@ -2454,12 +2658,12 @@ constexpr shader::ShaderParameterLayout LocalExposureFusionSetupLayouts[] = {
     shader::ShaderParameterLayoutOf<LocalExposureFusionSetupConstants>()};
 constexpr shader::ShaderParameterLayout LocalExposureFusionBlendLayouts[] = {
     shader::ShaderParameterLayoutOf<LocalExposureFusionBlendConstants>()};
-constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
-    shader::ShaderParameterLayoutOf<CombineLutConstants>()};
-// tone map·bloom 축소는 지역 노출 상수 블록(51.4.3절 PP1c2)을 같이 읽는다.
+// tone map·bloom 축소는 지역 노출 상수 블록(51.4.3절 PP1c2)을, tone map은 렌즈 상수 블록(51.7.3절
+// PP4a)도 같이 읽는다.
 constexpr shader::ShaderParameterLayout PostTonemapLayouts[] = {
     shader::ShaderParameterLayoutOf<PostTonemapConstants>(),
-    shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
+    shader::ShaderParameterLayoutOf<LocalExposureConstants>(),
+    shader::ShaderParameterLayoutOf<PostLensConstants>()};
 constexpr shader::ShaderParameterLayout BloomDownsampleLayouts[] = {
     shader::ShaderParameterLayoutOf<BloomDownsampleConstants>(),
     shader::ShaderParameterLayoutOf<LocalExposureConstants>()};
@@ -2479,6 +2683,10 @@ constexpr shader::ShaderParameterLayout VisualizeBufferLayouts[] = {
     shader::ShaderParameterLayoutOf<VisualizeBufferConstants>()};
 constexpr shader::ShaderParameterLayout VisualizeHdrLayouts[] = {
     shader::ShaderParameterLayoutOf<VisualizeHdrConstants>()};
+constexpr shader::ShaderParameterLayout VisualizeDepthOfFieldLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeDepthOfFieldConstants>()};
+constexpr shader::ShaderParameterLayout VisualizeMotionLayouts[] = {
+    shader::ShaderParameterLayoutOf<VisualizeMotionConstants>()};
 constexpr shader::ShaderParameterLayout PostHistogramReduceLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramReduceConstants>()};
 constexpr shader::ShaderParameterLayout PostTemporalAALayouts[] = {
@@ -2495,9 +2703,29 @@ MakePostChainType(shader::ShaderTypeName name, StringView source, StringView ent
     return desc;
 }
 
-constexpr shader::ShaderTypeDesc PostHistogramComputeDesc =
-    MakePostChainType(PostHistogramComputeType, PostHistogramSource, "PostHistogramCompute",
-                      shader::ShaderStageCompute, PostHistogramLayouts);
+constexpr shader::ShaderTypeDesc MakePostHistogramCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        MakePostChainType(PostHistogramComputeType, PostHistogramSource, "PostHistogramCompute",
+                          shader::ShaderStageCompute, PostHistogramLayouts);
+    desc.permutation.dimensions = PostHistogramDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PostHistogramComputeDesc = MakePostHistogramCompute();
+constexpr shader::ShaderTypeDesc ExposureIlluminanceSetupComputeDesc = MakePostChainType(
+    ExposureIlluminanceSetupComputeType, ExposureIlluminanceSetupSource,
+    "ExposureIlluminanceSetupCompute", shader::ShaderStageCompute, ExposureIlluminanceSetupLayouts);
+
+constexpr shader::ShaderTypeDesc MakeExposureIlluminanceCompute() noexcept {
+    shader::ShaderTypeDesc desc = MakePostChainType(
+        ExposureIlluminanceComputeType, ExposureIlluminanceSource, "ExposureIlluminanceCompute",
+        shader::ShaderStageCompute, ExposureIlluminanceLayouts);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.permutation.dimensions = DeferredLightingDimensions;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ExposureIlluminanceComputeDesc = MakeExposureIlluminanceCompute();
 constexpr shader::ShaderTypeDesc EyeAdaptationComputeDesc =
     MakePostChainType(EyeAdaptationComputeType, EyeAdaptationSource, "EyeAdaptationCompute",
                       shader::ShaderStageCompute, EyeAdaptationLayouts);
@@ -2521,9 +2749,6 @@ constexpr shader::ShaderTypeDesc LocalExposureFusionSetupComputeDesc = MakePostC
 constexpr shader::ShaderTypeDesc LocalExposureFusionBlendComputeDesc = MakePostChainType(
     LocalExposureFusionBlendComputeType, LocalExposureFusionBlendSource,
     "LocalExposureFusionBlendCompute", shader::ShaderStageCompute, LocalExposureFusionBlendLayouts);
-constexpr shader::ShaderTypeDesc CombineLutComputeDesc =
-    MakePostChainType(CombineLutComputeType, CombineLutSource, "CombineLutCompute",
-                      shader::ShaderStageCompute, CombineLutLayouts);
 constexpr shader::ShaderTypeDesc PostTonemapPixelDesc =
     MakePostChainType(PostTonemapPixelType, PostTonemapSource, "PostTonemapPixel",
                       shader::ShaderStagePixel, PostTonemapLayouts);
@@ -2559,6 +2784,15 @@ constexpr shader::ShaderTypeDesc VisualizeBufferPixelDesc =
 constexpr shader::ShaderTypeDesc VisualizeHdrPixelDesc =
     MakePostChainType(VisualizeHdrPixelType, VisualizeHdrSource, "VisualizeHdrPixel",
                       shader::ShaderStagePixel, VisualizeHdrLayouts);
+constexpr shader::ShaderTypeDesc VisualizeMotionBlurPixelDesc =
+    MakePostChainType(VisualizeMotionBlurPixelType, VisualizeMotionBlurSource,
+                      "VisualizeMotionBlurPixel", shader::ShaderStagePixel, VisualizeMotionLayouts);
+constexpr shader::ShaderTypeDesc VisualizeReprojectionPixelDesc = MakePostChainType(
+    VisualizeReprojectionPixelType, VisualizeReprojectionSource, "VisualizeReprojectionPixel",
+    shader::ShaderStagePixel, VisualizeMotionLayouts);
+constexpr shader::ShaderTypeDesc VisualizeDepthOfFieldPixelDesc = MakePostChainType(
+    VisualizeDepthOfFieldPixelType, VisualizeDepthOfFieldSource, "VisualizeDepthOfFieldPixel",
+    shader::ShaderStagePixel, VisualizeDepthOfFieldLayouts);
 constexpr shader::ShaderTypeDesc PostHistogramReduceComputeDesc = MakePostChainType(
     PostHistogramReduceComputeType, PostHistogramReduceSource, "PostHistogramReduceCompute",
     shader::ShaderStageCompute, PostHistogramReduceLayouts);
@@ -2645,6 +2879,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DistortionApplyPixelDesc,
     &DistortionApplyCompositePixelDesc,
     &SceneColorCopyPixelDesc,
+    &CustomStencilCopyPixelDesc,
     &SceneColorCopyMsaaPixelDesc,
     &DeferredDecalVertexDesc,
     &DeferredDecalPixelDesc,
@@ -2652,6 +2887,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &DeferredDecalEmissivePixelDesc,
     &DeferredDecalAmbientOcclusionPixelDesc,
     &LightFunctionAtlasPixelDesc,
+    &PostMaterialPixelDesc,
+    &PostMaterialCopyPixelDesc,
     &VolumetricFogVoxelizeVertexDesc,
     &VolumetricFogVoxelizePixelDesc,
     &VolumetricCloudTracePixelDesc,
@@ -2695,9 +2932,22 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &TranslucencyVolumeMarkGatherComputeDesc,
     &TranslucencyVolumeMarkIndirectArgsComputeDesc,
     &TranslucencyVolumeMarkCopyComputeDesc,
+    &TranslucencyLightingVolumeVisualizeVertexDesc,
+    &TranslucencyLightingVolumeVisualizePixelDesc,
+    &TranslucencyVolumeFrustumCullComputeDesc,
+    &TranslucencyLightingVolumeDebugComputeDesc,
+    &DebugPrintClearComputeDesc,
+    &DebugPrintExpandComputeDesc,
+    &DebugPrintArgsComputeDesc,
+    &DebugPrintPrimitiveVertexDesc,
+    &DebugPrintPrimitivePixelDesc,
+    &DebugPrintTextVertexDesc,
+    &DebugPrintTextPixelDesc,
     &AmbientCubemapCompositePixelDesc,
     &TranslucencyVolumeMarkVertexDesc,
     &TranslucencyVolumeMarkPixelDesc,
+    &TranslucentShadowDepthVertexDesc,
+    &TranslucentShadowDepthPixelDesc,
     &VolumetricCloudDepthDownsamplePixelDesc,
     &VolumetricCloudDepthMinMaxPixelDesc,
     &VolumetricCloudDepthMinMaxReducePixelDesc,
@@ -2747,6 +2997,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SkyCubemapCopyComputeDesc,
     &SkyCloudComposePixelDesc,
     &PostHistogramComputeDesc,
+    &ExposureIlluminanceSetupComputeDesc,
+    &ExposureIlluminanceComputeDesc,
     &EyeAdaptationComputeDesc,
     &BasicEyeAdaptationComputeDesc,
     &PostExposureReadbackComputeDesc,
@@ -2754,7 +3006,6 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LocalExposureLogLuminanceComputeDesc,
     &LocalExposureFusionSetupComputeDesc,
     &LocalExposureFusionBlendComputeDesc,
-    &CombineLutComputeDesc,
     &PostTonemapPixelDesc,
     &BloomDownsampleComputeDesc,
     &BloomBlurComputeDesc,
@@ -2764,6 +3015,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &VisualizeLocalExposurePixelDesc,
     &VisualizeBufferPixelDesc,
     &VisualizeHdrPixelDesc,
+    &VisualizeDepthOfFieldPixelDesc,
+    &VisualizeMotionBlurPixelDesc,
+    &VisualizeReprojectionPixelDesc,
     &PostHistogramReduceComputeDesc,
     &PostTemporalAAUpsampleComputeDesc,
     &PostTemporalAAMainComputeDesc,
@@ -2791,6 +3045,44 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SimpleElementVertexDesc,
     &SimpleElementPixelDesc,
     &SimpleElementCompositePixelDesc,
+    // DOF(51.5절 PP2)다.
+    &depth_of_field::SetupComputeDesc,
+    &depth_of_field::TemporalComputeDesc,
+    &depth_of_field::CocFlattenComputeDesc,
+    &depth_of_field::CocDilateComputeDesc,
+    &depth_of_field::DownsampleComputeDesc,
+    &depth_of_field::ReduceComputeDesc,
+    &depth_of_field::BokehLutComputeDesc,
+    &depth_of_field::GatherComputeDesc,
+    &depth_of_field::PostfilterComputeDesc,
+    &depth_of_field::ScatterSelectComputeDesc,
+    &depth_of_field::ScatterPackComputeDesc,
+    &depth_of_field::ScatterVertexDesc,
+    &depth_of_field::ScatterPixelDesc,
+    &depth_of_field::RecombineComputeDesc,
+    &motion_blur::FlattenComputeDesc,
+    &motion_blur::TileReduceComputeDesc,
+    &motion_blur::TileGatherComputeDesc,
+    &motion_blur::TileScatterVertexDesc,
+    &motion_blur::TileScatterPixelDesc,
+    &motion_blur::FilterComputeDesc,
+    &bloom::KernelReduceComputeDesc,
+    &bloom::KernelFilterComputeDesc,
+    &bloom::KernelResizeComputeDesc,
+    &bloom::ApplyComputeDesc,
+    &bloom::FftComputeDesc,
+    &color::CombineLutComputeDesc,
+    &color::AcesOutputLut1ComputeDesc,
+    &color::AcesOutputLut2ComputeDesc,
+    &color::VisualizeColorGradingBinComputeDesc,
+    &color::VisualizeColorGradingDrawComputeDesc,
+    &lens::FilmGrainReduceComputeDesc,
+    &lens::LensFlareBlurVertexDesc,
+    &lens::LensFlareBlurPixelDesc,
+    &lens::LensFlareCompositeComputeDesc,
+    &lens::LensDistortionLutComputeDesc,
+    &lens::LensDistortionPixelDesc,
+    &lens::HitProxyDistortComputeDesc,
     // FSR 3.1 업스케일러(50.6절 UP2b)다.
     &fsr::PrepareMotionComputeDesc,
     &fsr::PrepareInputsComputeDesc,
@@ -2835,6 +3127,11 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return formatFits;
     }
 
+    // 후처리 머티리얼은 emissive와 opacity만 쓴다(51.9.6절 PP6c — 섞기는 pass가 정한다).
+    if (traits.domain == MaterialDomain::PostProcess) {
+        return formatFits;
+    }
+
     // Volume은 볼륨 안개 voxel화만 쓴다(40.5i절 VF5 — albedo·extinction·emissive, shading model
     // 무관).
     if (traits.domain == MaterialDomain::Volume) {
@@ -2857,6 +3154,10 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 
 bool LightFunctionAtlasPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::LightFunction && traits.lightFunctionAtlasCompatible;
+}
+
+bool PostMaterialPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::PostProcess;
 }
 
 bool VolumetricFogVoxelizePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -2954,6 +3255,22 @@ bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noe
            (traits.usesOpacityMask || traits.usesPdo);
 }
 
+bool CustomDepthPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface &&
+           (!TranslucentPassNeeded(traits) || traits.translucentCustomDepthWrites);
+}
+
+bool CustomDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return CustomDepthPassNeeded(traits) &&
+           (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask ||
+            TranslucentPassNeeded(traits));
+}
+
+bool CustomDepthPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return CustomDepthPassNeeded(traits) &&
+           (traits.usesPdo || traits.usesOpacityMask || TranslucentPassNeeded(traits));
+}
+
 bool ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return !TranslucentPassNeeded(traits) &&
            (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
@@ -2998,6 +3315,15 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
     }
 
+    // 후처리 영역은 전체 화면 PS가 있어야 한다(51.9.6절 PP6c — 정점 입력 축 없음).
+    if (traits.domain == MaterialDomain::PostProcess) {
+        const bool complete = !shader::ShaderTypeAvailableInFormat(PostMaterialPixelDesc, facts) ||
+                              set.FindMaterialEntry(bundleId, PostMaterialPixelDesc.nameHash,
+                                                    shader::NoVertexInputType)
+                                  .IsOk();
+        return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+    }
+
     // Volume 영역은 볼륨 안개 voxel화 PS가 있어야 한다(40.5i절 VF5 — 정점 입력 축 없음).
     if (traits.domain == MaterialDomain::Volume) {
         const bool complete =
@@ -3030,8 +3356,8 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(TranslucentVolumePixelDesc, TranslucentVolumePassNeeded(traits)) &&
         present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&
         present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&
-        present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&
-        present(DepthPassPixelDesc, all || DepthPassPixelNeeded(traits)) &&
+        present(DepthPassVertexDesc, all || CustomDepthMaterialNeeded(traits)) &&
+        present(DepthPassPixelDesc, all || CustomDepthPixelNeeded(traits)) &&
         present(ShadowDepthVertexDesc, all || ShadowDepthMaterialNeeded(traits)) &&
         present(ShadowDepthPixelDesc, all || ShadowDepthMaterialNeeded(traits)) &&
         present(WireframeMaterialVertexDesc, WireframeMaterialNeeded(traits)) &&
@@ -3083,6 +3409,11 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
          ConstantBlockLifetime::PerFrame},
         {"TranslucencyVolumeMark",
          &shader::ShaderParameterLayoutOf<TranslucencyVolumeMarkConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"TranslucentShadowDepth",
+         &shader::ShaderParameterLayoutOf<TranslucentShadowDepthConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"PostMaterial", &shader::ShaderParameterLayoutOf<PostMaterialConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

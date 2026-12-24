@@ -6,6 +6,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderClothUpdate.h>
+#include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderMaterialDesc.h>
@@ -96,6 +97,8 @@ struct RenderInstanceDesc {
     // 기본은 흰색(UE 프록시 기본)이고 호스트가 UE 규칙(mobility·재정의)으로 채운다. 바꾸려면
     // 인스턴스를 다시 추가한다(UE 프록시 재생성과 같다).
     Color wireframeColor = Color(255, 255, 255, 255);
+    // custom depth(Renderer 51.9.5절 PP6b)다. 바꾸려면 인스턴스를 다시 추가한다.
+    RenderCustomDepthDesc customDepth;
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명).

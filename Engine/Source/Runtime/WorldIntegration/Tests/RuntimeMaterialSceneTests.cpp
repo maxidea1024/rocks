@@ -43,10 +43,6 @@ uint64 RetiredTextures(const SceneRig& rig) noexcept {
     return stats.retiresPending + stats.retiresCompleted;
 }
 
-} // namespace runtime_material_scene_tests_file
-
-using namespace runtime_material_scene_tests_file;
-
 // 읽기는 바꾼 값, 없으면 부모 값이고 부모를 모르면 NotReady다. 준비된 뒤에는 없는 이름과 다른
 // 종류를 바로 거부하고(Ignore면 조용히 뺀다), 지우면 부모 값으로 돌아간다.
 TEST(WorldIntegration_RuntimeMaterialSceneValues) {
@@ -359,3 +355,5 @@ TEST(WorldIntegration_RuntimeMaterialSceneWithoutConnection) {
           RuntimeMaterialParameterState::Unknown);
     materials->ReleaseRuntimeMaterial(made.Value());
 }
+
+} // namespace runtime_material_scene_tests_file

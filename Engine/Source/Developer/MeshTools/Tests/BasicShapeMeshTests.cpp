@@ -2,6 +2,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <MeshSource/MeshSourceValidation.h>
 #include <MeshTools/Import/BasicShapeMesh.h>
+#include <MeshTools/LightmapUvCheck.h>
+#include <MeshTools/StaticMeshBuilder.h>
 #include <TestSupport/Test.h>
 
 // 기본 도형 기하 시험이다(Docs/Design/RocksStrata 36.3절 24 STD228·36.4절): 이름 찾기, 도형마다
@@ -210,6 +212,29 @@ TEST(BasicShape_Collision) {
     REQUIRE(BuildBasicShapeCollision(BasicShape::Cube, used, convexes));
     CHECK(BuildBasicShapeCollision(BasicShape::Cube, used, convexes).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+// 빌드가 짓는 채널 1은 라이트맵에 쓸 수 있다. UV 0은 Cube에서 면이 겹쳐 쓸 수 없다.
+TEST(BasicShape_LightmapUvsDoNotOverlap) {
+    SystemAllocator allocator;
+    for (const BasicShape shape : AllShapes) {
+        MeshSource mesh(allocator);
+        REQUIRE(BuildBasicShapeMesh(shape, mesh));
+        const StringView slot = BasicShapeSlotName;
+        StaticMeshBuildInput input;
+        input.source = &mesh;
+        input.slotNames = Span<const StringView>(&slot, 1);
+        input.settings.recomputeNormals = false;
+        StaticMeshBuildResult built(allocator);
+        REQUIRE(BuildStaticMeshLod(input, built));
+        const auto lightmap =
+            CheckLightmapUvs(built, static_cast<uint32>(input.settings.dstLightmapIndex));
+        REQUIRE(lightmap);
+        CHECK(lightmap.Value().status == LightmapUvCheckStatus::Ok);
+        const auto surface = CheckLightmapUvs(built, 0);
+        REQUIRE(surface);
+        CHECK((shape != BasicShape::Cube || surface.Value().status == LightmapUvCheckStatus::Bad));
+    }
 }
 
 } // namespace basic_shape_mesh_tests_file

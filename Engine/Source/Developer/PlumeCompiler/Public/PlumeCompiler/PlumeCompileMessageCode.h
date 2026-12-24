@@ -121,10 +121,21 @@ enum class PlumeCompileMessageCode : uint16 {
     BeginDefaultsShared,
     // Plume.OutputTag 입력이 컴파일 상수도 uniform 그대로도 아님(06.12.20절 PUD118 — subject는 핀
     // 이름, 수준은 노드의 failureSeverity — 표 수준은 노드 기본값 Display).
-    OutputTagNotConstant
+    OutputTagNotConstant,
+    // 이벤트(08.21절 PU5g — subject는 처리기 id·이벤트 이름·이미터 이름): 비활성 원천(Warning),
+    // 원천 생성기에 없는 이벤트, 한 스크립트의 같은 이벤트 두 번 쓰기, 쓸 수 없는 역할의 이벤트
+    // 노드, 처리기의 둘째 ReadEvent, 쓰는 곳·읽는 곳 payload 불일치, 이미터 실행 순서
+    // 순환(Warning).
+    EventSourceDisabled,
+    EventNotFound,
+    DuplicateEventWrite,
+    InvalidEventUse,
+    DuplicateEventRead,
+    EventLayoutMismatch,
+    EmitterOrderCycle
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 81;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 88;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.
@@ -133,9 +144,9 @@ ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCo
 // code의 수준이다: StaticSwitchOutOfRange와 위치 검사 code 아홉(PositionOperand부터
 // ComparePositions까지), CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode, 결합
 // code 넷(ParameterNotProvided·EmitterStateNotWritten·SystemStateNotWritten·
-// LiveConstantTypeMismatch), DefaultPinLinkIgnored는 Warning(결과는 성공할 수 있다),
-// OutputTagNotConstant는 Display(노드 기본값 — 실제 메시지는 노드 failureSeverity), 나머지는
-// Error다.
+// LiveConstantTypeMismatch), DefaultPinLinkIgnored, EventSourceDisabled·EmitterOrderCycle은
+// Warning(결과는 성공할 수 있다), OutputTagNotConstant는 Display(노드 기본값 — 실제 메시지는 노드
+// failureSeverity), 나머지는 Error다.
 ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
 PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;
 

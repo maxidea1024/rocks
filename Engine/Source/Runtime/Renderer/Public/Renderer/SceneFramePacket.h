@@ -5,6 +5,7 @@
 #include <Meta/LaneTransfer.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/PostChainSettings.h>
+#include <Renderer/ShadowSetup.h>
 #include <Renderer/SparseVolumeTextureStreamingSettings.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/TerrainRenderSettings.h>
@@ -28,6 +29,8 @@ struct SceneFrameSettings {
     TerrainRenderSettings terrain;
     // 후처리 사슬 설정이다(PostChainSettingsFromCVars).
     PostChainSettings postChain;
+    // 그림자 캐시 설정이다(ShadowCacheSettingsFromCVars).
+    ShadowCacheSettings shadowCache;
 };
 
 // 게임 lane이 RenderLane::SubmitFrame으로 넘기는 장면 프레임 packet이다(41.6c절 RS14c). 목록은

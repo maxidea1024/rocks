@@ -1,7 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <RenderData/PostColorSettings.h>
+#include <RenderData/PostConvolutionBloomSettings.h>
 #include <RenderData/PostCurve.h>
+#include <RenderData/PostDepthOfFieldSettings.h>
+#include <RenderData/PostLensSettings.h>
+#include <RenderData/PostMotionBlurSettings.h>
 #include <RenderData/RenderIds.h>
 
 // view 하나의 후처리 설정이다(Docs/Design/Renderer 29.2절 RS6a). 기본값은 UE 5.8
@@ -200,6 +205,12 @@ struct PostSettings {
     float cameraShutterSpeed = DefaultCameraShutterSpeed;
     float cameraIso = DefaultCameraIso;
     bool applyPhysicalCameraExposure = true;
+    // 피사계 심도(51.5절 PP2)다. 조리개는 위 cameraFstop이다. 기본은 초점 거리 0이라 그리지 않는다.
+    PostDepthOfFieldSettings depthOfField;
+    // motion blur(51.6절 PP3)다. 기본이 켜져 있지만 ViewDesc::realtimeUpdate인 view만 그린다.
+    PostMotionBlurSettings motionBlur;
+    // 색 보정과 톤 매핑 방식(51.8절 PP5a)이다. 기본은 보정이 없고 Filmic이다.
+    PostColorSettings color;
     // filmic 곡선(UE Film*·BlueCorrection·ExpandGamut·ToneCurveAmount)이다.
     float filmSlope = DefaultFilmSlope;
     float filmToe = DefaultFilmToe;
@@ -209,8 +220,10 @@ struct PostSettings {
     float blueCorrection = DefaultBlueCorrection;
     float expandGamut = DefaultExpandGamut;
     float toneCurveAmount = DefaultToneCurveAmount;
-    // 화면 가장자리 어둡게(UE VignetteIntensity — cos⁴ 법칙, 0이면 끔)다.
+    // 화면 가장자리 어둡게(UE VignetteIntensity, 0이면 끔)다. 모양과 색은 lens가 정한다.
     float vignetteIntensity = DefaultVignetteIntensity;
+    // 렌즈·필름 효과(51.7절 PP4)다. 기본은 모두 꺼져 있다.
+    PostLensSettings lens;
     // anti-aliasing 방식이다(29.9절 RS6d — UE r.AntiAliasingMethod 2. UE 기본 TSR이 없으므로 TAA가
     // 기본이고 FXAA는 29.8절 공간 방식이다).
     AntiAliasingMethod antiAliasing = AntiAliasingMethod::TemporalAA;
@@ -238,6 +251,10 @@ struct PostSettings {
     // 표시 색 8 bit 양자화 dither(UE BackbufferQuantizationDithering — UE는 끌 수 없고 끄는 값은
     // CPU 정확 대조용 Rocks 확장)다.
     bool quantizationDither = true;
+    // bloom 방식(51.8.11절 PP5c)이다. 아래 Gaussian·threshold·크기·tint는 Standard만,
+    // convolutionBloom은 Convolution만 쓴다.
+    BloomMethod bloomMethod = BloomMethod::Standard;
+    PostConvolutionBloomSettings convolutionBloom;
     // bloom 세기(UE BloomIntensity — 0이면 bloom pass가 없다)와 Gaussian 몫 배율(UE
     // BloomGaussianIntensity)이다.
     float bloomIntensity = DefaultBloomIntensity;
@@ -376,6 +393,9 @@ struct PostSettings {
     static constexpr uint32 MaxAmbientCubemaps = 4;
     PostAmbientCubemap ambientCubemaps[MaxAmbientCubemaps];
     uint32 ambientCubemapCount = 0;
+
+    // 머티리얼 노드 PostProcessVolumeFlagTest가 읽는 32 bit다(51.9.7절 PP6d — UE UserFlags).
+    uint32 userFlags = 0;
 };
 
 // ambient cubemap 하나를 목록에 섞는다(52.9절 TLV4b — UE FFinalPostProcessSettings::UpdateEntry).

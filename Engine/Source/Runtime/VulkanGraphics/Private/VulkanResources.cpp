@@ -1043,7 +1043,7 @@ VulkanDevice::GetTextureSubresources(TextureHandle texture) const noexcept {
     }
 
     return Result<TextureSubresources>::Success(
-        TextureSubresources{record->mipLevels, record->slices});
+        TextureSubresources{record->mipLevels, record->slices, record->width, record->height});
 }
 
 } // namespace rocks::graphics::vulkan

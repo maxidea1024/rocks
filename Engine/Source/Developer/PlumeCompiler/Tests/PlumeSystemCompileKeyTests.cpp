@@ -27,6 +27,11 @@ constexpr uint64 KeyOuterScript = 1;
 constexpr uint64 KeyInnerScript = 2;
 constexpr uint64 KeyLooseScript = 3;
 constexpr uint64 KeyOtherOutput = 99;
+constexpr uint64 KeyEventFirst = 101;
+constexpr uint64 KeyEventSecond = 102;
+constexpr uint64 KeyEventOutput = 103;
+constexpr uint64 KeyEventOther = 104;
+constexpr int32 KeyEventCount = 1;
 
 // 이미터 그래프 네 단계를 쓰기 없이 잇는다.
 void KeyChains(SystemEmitterDoc& emitter) noexcept {
@@ -320,6 +325,87 @@ TEST(PlumeCompiler_CompileKeyEmitters) {
         return KeyOf(env, system, copy);
     }();
     CHECK(!KeySame(base, missing));
+}
+
+TEST(PlumeCompiler_CompileKeyEventHandlers) {
+    // 처리기 수·처리기마다 모든 필드·처리기 차례, emitterDependencies(값·차례)는 키를 바꾼다
+    // (08.21.2절). 같은 입력은 같은 키다. 다른 pool의 이벤트 이름은 InvalidArgument다.
+    ScriptEnv env;
+    SystemEmitterDoc emitterA(env);
+    KeyChains(emitterA);
+    SystemDoc system(env);
+    PlumeSystemCompileEventHandler first;
+    first.id = Guid{0, KeyEventFirst};
+    first.output = Guid{0, KeyEventOutput};
+    first.sourceEventName = env.Intern("LocationEvent");
+    PlumeSystemCompileEventHandler second = first;
+    second.id = Guid{0, KeyEventSecond};
+    const PlumeSystemCompileEventHandler handlers[] = {first, second};
+    const Guid dependencies[] = {Guid{0, KeyEventFirst}, Guid{0, KeyEventSecond}};
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    const ContentHash none = KeyOf(env, system, emitters);
+    emitters[0].eventHandlers = handlers;
+    emitters[0].emitterDependencies = dependencies;
+    const ContentHash base = KeyOf(env, system, emitters);
+    CHECK(!KeySame(none, base));
+    CHECK(KeySame(base, KeyOf(env, system, emitters)));
+
+    const auto changed = [&](auto mutate) noexcept {
+        PlumeSystemCompileEventHandler copy[] = {first, second};
+        mutate(copy[0]);
+        PlumeSystemCompileEmitter entry[] = {emitters[0]};
+        entry[0].eventHandlers = copy;
+        return !KeySame(base, KeyOf(env, system, entry));
+    };
+    using Handler = PlumeSystemCompileEventHandler;
+    CHECK(changed([](Handler& h) noexcept { h.id = Guid{0, KeyEventOther}; }));
+    CHECK(changed([](Handler& h) noexcept { h.output = Guid{0, KeyEventOther}; }));
+    CHECK(
+        changed([](Handler& h) noexcept { h.mode = PlumeScriptExecutionMode::SpawnedParticles; }));
+    CHECK(changed([](Handler& h) noexcept { h.updateInitialValues = false; }));
+    CHECK(changed([](Handler& h) noexcept { h.sourceEmitterId = Guid{0, KeyEventOther}; }));
+    CHECK(changed([&](Handler& h) noexcept { h.sourceEventName = env.Intern("OtherEvent"); }));
+    CHECK(changed([](Handler& h) noexcept { h.sourceEventName = Name(); }));
+    CHECK(changed([](Handler& h) noexcept { h.spawnNumber = KeyEventCount; }));
+    CHECK(changed([](Handler& h) noexcept { h.maxEventsPerFrame = KeyEventCount; }));
+    CHECK(changed([](Handler& h) noexcept { h.randomSpawnNumber = true; }));
+    CHECK(changed([](Handler& h) noexcept { h.minSpawnNumber = KeyEventCount; }));
+
+    {
+        const PlumeSystemCompileEventHandler reversed[] = {second, first};
+        PlumeSystemCompileEmitter entry[] = {emitters[0]};
+        entry[0].eventHandlers = reversed;
+        CHECK(!KeySame(base, KeyOf(env, system, entry)));
+        entry[0].eventHandlers = Span<const PlumeSystemCompileEventHandler>(handlers, 1);
+        CHECK(!KeySame(base, KeyOf(env, system, entry)));
+    }
+
+    {
+        const Guid reversed[] = {dependencies[1], dependencies[0]};
+        PlumeSystemCompileEmitter entry[] = {emitters[0]};
+        entry[0].emitterDependencies = reversed;
+        CHECK(!KeySame(base, KeyOf(env, system, entry)));
+        entry[0].emitterDependencies = Span<const Guid>();
+        CHECK(!KeySame(base, KeyOf(env, system, entry)));
+    }
+
+    // 비활성 이미터의 처리기·의존은 키에 들지 않는다(컴파일하지 않는다).
+    {
+        PlumeSystemCompileEmitter disabled[] = {emitters[0]};
+        disabled[0].enabled = false;
+        const ContentHash withHandlers = KeyOf(env, system, disabled);
+        disabled[0].eventHandlers = Span<const PlumeSystemCompileEventHandler>();
+        disabled[0].emitterDependencies = Span<const Guid>();
+        CHECK(KeySame(withHandlers, KeyOf(env, system, disabled)));
+    }
+
+    ScriptEnv other;
+    PlumeSystemCompileEventHandler foreign[] = {first};
+    foreign[0].sourceEventName = other.Intern("LocationEvent");
+    emitters[0].eventHandlers = foreign;
+    auto key = ComputePlumeSystemCompileKey(system.Request(env, emitters));
+    REQUIRE(!key);
+    CHECK(key.Error() == ErrorCode::InvalidArgument);
 }
 
 TEST(PlumeCompiler_CompileKeyCalledScripts) {

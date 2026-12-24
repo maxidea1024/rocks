@@ -47,8 +47,9 @@ inline constexpr Guid EditorViewportCycleGizmoModeCommand{EditorViewportCommandD
 inline constexpr Guid EditorViewportCycleCoordinateSystemCommand{EditorViewportCommandDomain, 21};
 // Select 모드다(42.8절 5 개정 9 — UE SelectMode, gizmo 없음).
 inline constexpr Guid EditorViewportSelectModeCommand{EditorViewportCommandDomain, 22};
-// 좌표계 고르기다(42.8절 9 — UE RelativeCoordinateSystem_World·_Local·_Parent). 23은 노출
-// 토글(Renderer 51장 PP1f5) 몫이다.
+// 노출을 게임 설정에 맡기는 토글이다(UE ToggleInGameExposure — 끄면 EV100 고정).
+inline constexpr Guid EditorViewportToggleGameExposureCommand{EditorViewportCommandDomain, 23};
+// 좌표계 고르기다(42.8절 9 — UE RelativeCoordinateSystem_World·_Local·_Parent).
 inline constexpr Guid EditorViewportWorldSpaceCommand{EditorViewportCommandDomain, 24};
 inline constexpr Guid EditorViewportLocalSpaceCommand{EditorViewportCommandDomain, 25};
 inline constexpr Guid EditorViewportParentSpaceCommand{EditorViewportCommandDomain, 26};

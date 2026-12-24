@@ -15,14 +15,6 @@ namespace extract_material_textures {
 
 namespace {
 
-// IGN034 detail 아래 32 bit의 이유다(MaterialTextureFailureDetail).
-constexpr uint64 EmptySlot = 1;
-constexpr uint64 WrongClass = 2;
-constexpr uint64 CannotBuild = MaterialTextureCannotBuild;
-constexpr uint64 NoData = 4;
-// IGN023 detail이다(1 하늘, 2 IES — ExtractTextures.cpp).
-constexpr uint64 MaterialTextureDetail = 3;
-
 // slot 하나의 검사 결과다: 이유가 0이면 쓸 수 있고 source가 검사 결과 번호다.
 struct SlotCheck {
     uint64 reason = 0;
@@ -87,7 +79,7 @@ Result<SlotCheck> CheckSlot(TexturePass& pass, const MaterialRecord& record,
         // 에디터 패키지 집합은 없는 의존을 null로 잇는다. id가 있는데 손잡이가 비면 열 수 없는
         // 것이다.
         const bool empty = slot.defaultAsset == Guid{};
-        check.reason = empty ? EmptySlot : CannotBuild;
+        check.reason = empty ? MaterialTextureEmptySlot : MaterialTextureCannotBuild;
         check.cause = empty ? AssetDiagnosticCode::None : AssetDiagnosticCode::MissingDependency;
         return Result<SlotCheck>::Success(check);
     }
@@ -98,13 +90,13 @@ Result<SlotCheck> CheckSlot(TexturePass& pass, const MaterialRecord& record,
             return Result<SlotCheck>::Failure(type.Error());
         }
 
-        check.reason = CannotBuild;
+        check.reason = MaterialTextureCannotBuild;
         return Result<SlotCheck>::Success(check);
     }
 
     material::IrTextureKind kind = material::IrTextureKind::None;
     if (!MaterialTextureKindOf(type.Value(), kind) || kind != slot.kind) {
-        check.reason = WrongClass;
+        check.reason = MaterialTextureWrongClass;
         return Result<SlotCheck>::Success(check);
     }
 
@@ -115,14 +107,14 @@ Result<SlotCheck> CheckSlot(TexturePass& pass, const MaterialRecord& record,
 
     const bake_texture::BakeTextureSource& source = state.materialTextures[index.Value()];
     if (source.failure.failed) {
-        check.reason = source.failure.missing ? NoData : CannotBuild;
+        check.reason = source.failure.missing ? MaterialTextureNoData : MaterialTextureCannotBuild;
         check.cause = source.failure.cause;
         return Result<SlotCheck>::Success(check);
     }
 
     // 쿠킹 데이터의 차원이 클래스와 다르면(손상된 에셋) 표본할 수 없다.
     if (source.kind != slot.kind) {
-        check.reason = CannotBuild;
+        check.reason = MaterialTextureCannotBuild;
         check.cause = AssetDiagnosticCode::TypeMismatch;
         return Result<SlotCheck>::Success(check);
     }

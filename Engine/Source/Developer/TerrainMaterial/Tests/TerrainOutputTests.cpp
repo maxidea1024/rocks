@@ -1,5 +1,6 @@
 #include "TerrainMaterialTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <TerrainMaterial/Nodes/TerrainGrassInput.generated.h>
 #include <TerrainMaterial/Nodes/TerrainGrassOutputProperties.generated.h>
 #include <TerrainMaterial/Nodes/TerrainPhysicalMaterialInput.generated.h>

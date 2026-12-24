@@ -1,5 +1,6 @@
 #include "TerrainMaterialTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.h>
 

@@ -6,6 +6,7 @@
 #include "SandboxSpawn.h"
 #include "SandboxTestAssets.h"
 #include "SourceShowcase.h"
+#include "SourceShowcases.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>

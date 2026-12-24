@@ -42,6 +42,8 @@ namespace rocks {
 // 16: 보간 생성 이미터의 입자 생성이 생성·갱신 IR link 결과(역할 ParticleSpawnInterpolated, 이전
 // 값 uniform — 08.18.3절 PUD141)이고, 엔진 상수 표에 Emitter.SpawnInterval·
 // Emitter.InterpSpawnStartDt가 든다.
-inline constexpr uint32 PlumeCompilerVersion = 16;
+// 17: 이벤트 처리기 요청(처리기 검사·키 — 08.21.2절 PU5g1). 처리기·시뮬레이션 단계 출력 노드 겹침은
+// (역할, stageId)로 비교한다.
+inline constexpr uint32 PlumeCompilerVersion = 17;
 
 } // namespace rocks

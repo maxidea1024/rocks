@@ -1,0 +1,82 @@
+// convolution bloom 커널의 가운데와 에너지를 구하는 CS다(엔진 셰이더 타입 BloomKernelReduceCompute —
+// Docs/Design/Renderer 51.8.11절 PP5c, UE Bloom/BloomFindKernelCenter·BloomSurvey*·BloomSumScatterDispersionEnergy.usf).
+// 출력 texel 하나가 입력 8 × 8을 줄이고, 1 × 1이 될 때까지 되풀이한다. BLOOM_KERNEL_REDUCE(C++ BloomKernelReduceStep):
+// 0 가장 밝은 texel(휘도, x, y), 1 그 줄이기, 2 가운데 둘레 고리의 최댓값, 3 그 줄이기, 4 가운데 에너지, 5 번짐 에너지,
+// 6 합 줄이기. root 상수는 BloomKernelReduceRoot(C++ BloomKernelReduceConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/BloomKernelReduceConstants.rsh"
+#include "/Engine/Generated/RendererShaders/BloomKernelReduceParameters.rsh"
+#include "/Engine/Private/PostProcess/Bloom/BloomConvolutionCommon.rsh"
+
+// 출력 texel 하나가 줄이는 입력의 한 변(C++ BloomReduceSide와 같다)이다.
+static const int BloomReduceSide = 8;
+
+#if BLOOM_KERNEL_REDUCE <= 1
+// 더 밝은 쪽을 고른다. 휘도가 같으면 앞줄, 같은 줄이면 왼쪽이다.
+float4 BloomBrighter(float4 a, float4 b) {
+    const bool before = b.z < a.z || (b.z == a.z && b.y < a.y);
+    const bool second = b.x > a.x || (b.x == a.x && before);
+    return second ? b : a;
+}
+#endif
+
+[numthreads(8, 8, 1)]
+void BloomKernelReduceCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 inputSize = BloomKernelReduceRoot.reduceSizes.xy;
+    const int2 outputSize = BloomKernelReduceRoot.reduceSizes.zw;
+    const int2 target = int2(id.xy);
+    if (target.x < outputSize.x && target.y < outputSize.y) {
+#if BLOOM_KERNEL_REDUCE <= 1
+        // 아무 texel도 이보다 어둡지 않다.
+        float4 result = float4(-1.0, 0.0, 0.0, 0.0);
+#else
+        float4 result = float4(0.0, 0.0, 0.0, 0.0);
+#endif
+#if BLOOM_KERNEL_REDUCE == 2 || BLOOM_KERNEL_REDUCE == 4
+        const int2 center = int2(bloomReduceCenter.Load(int3(0, 0, 0)).yz);
+        const float diameter = BloomKernelReduceRoot.reduceShape.x;
+#endif
+#if BLOOM_KERNEL_REDUCE == 4 || BLOOM_KERNEL_REDUCE == 5
+        const float3 limit = bloomReduceLimit.Load(int3(0, 0, 0)).rgb;
+#endif
+        for (int row = 0; row < BloomReduceSide; ++row) {
+            for (int column = 0; column < BloomReduceSide; ++column) {
+                const int2 local = target * BloomReduceSide + int2(column, row);
+#if BLOOM_KERNEL_REDUCE == 2 || BLOOM_KERNEL_REDUCE == 4
+                // 가운데에서 본 자리다. 커널은 가장자리에서 이어진다.
+                const int2 offset = local + BloomKernelReduceRoot.reduceWindow.xy;
+                const int distance = max(abs(offset.x), abs(offset.y));
+                const uint2 place = uint2(center + offset + BloomKernelReduceRoot.reduceWindow.zw) % uint2(inputSize);
+                const float3 texel = BloomNonNegative(bloomReduceSource.Load(int3(int2(place), 0)).rgb);
+#if BLOOM_KERNEL_REDUCE == 2
+                const float inner = saturate(diameter + 1.0 - float(distance));
+                const float outer = saturate(diameter + 4.0 - float(distance));
+                const float brightest = max(texel.r, max(texel.g, texel.b)) * ((1.0 - inner) * outer);
+                result = max(result, float4(brightest, brightest, brightest, 0.0));
+#else
+                const float inside = saturate(diameter * 0.5 + 0.5 - float(distance));
+                result.rgb += max(texel - limit, 0.0) * inside;
+#endif
+#else
+                if (local.x < inputSize.x && local.y < inputSize.y) {
+                    const float4 texel = bloomReduceSource.Load(int3(local, 0));
+#if BLOOM_KERNEL_REDUCE == 0
+                    const float luminance = dot(BloomNonNegative(texel.rgb), BloomLuminanceWeights);
+                    result = BloomBrighter(result, float4(luminance, float(local.x), float(local.y), 0.0));
+#elif BLOOM_KERNEL_REDUCE == 1
+                    result = BloomBrighter(result, texel);
+#elif BLOOM_KERNEL_REDUCE == 3
+                    result = max(result, texel);
+#elif BLOOM_KERNEL_REDUCE == 5
+                    result.rgb += min(BloomNonNegative(texel.rgb), limit);
+#else
+                    result += texel;
+#endif
+                }
+#endif
+            }
+        }
+
+        bloomReduceTarget[uint2(target)] = result;
+    }
+}

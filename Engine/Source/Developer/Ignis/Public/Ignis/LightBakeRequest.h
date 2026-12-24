@@ -1,0 +1,62 @@
+#pragma once
+
+#include <Core/CancelToken.h>
+#include <Core/Containers/Span.h>
+#include <Core/Text/StringView.h>
+#include <Ignis/BakeWorkerRunDesc.h>
+#include <Ignis/LightBakeSettingOverrides.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks {
+
+class AssetDatabaseLock;
+class AssetService;
+class NuggetCache;
+struct TargetProfile;
+class WorkerScheduler;
+
+namespace shader {
+
+struct ShaderFormatFacts;
+
+} // namespace shader
+
+// 조명 굽기 한 번의 입력이다(Docs/Design/Ignis 14.16.4절). 포인터가 가리키는 것은 세션이 끝날
+// 때까지 산다. 글자와 배열은 Start가 복사한다.
+struct LightBakeRequest {
+    // 라이트맵을 굽는 Level이다. 비면 World의 모든 Level이다(BakeExtractOptions::buildLevels).
+    Span<const ObjectHandle> buildLevels;
+    // 편집 중인 프로젝트의 에셋 서비스와, 이미 잡은 그 프로젝트의 쓰기 잠금이다. 잠금이 null이면
+    // 저장할 차례에 LightBakeSession::NeedsLock이 참이 되고 SetLock으로 받는다. 계산이 몇 시간
+    // 걸리는 동안 다른 프로세스(쿠킹)를 막지 않으려는 에디터가 쓴다. outputDirectory가 있으면
+    // 프로젝트에 쓰지 않으므로 잠금이 필요 없다.
+    AssetService* assets = nullptr;
+    const AssetDatabaseLock* lock = nullptr;
+    // 장면 파일과 worker의 결과를 두는 폴더의 부모다. 대개 ProjectLayout::IntermediateDirectory다.
+    // 실제 디스크여야 한다. 아래에 Ignis/<Level id>/<장면 revision>을 만든다.
+    StringView intermediateDirectory;
+    // 추출이 쓰는 것이다(BakeExtractOptions의 같은 이름).
+    const TargetProfile* profile = nullptr;
+    Span<const shader::ShaderFormatFacts> formats;
+    WorkerScheduler* scheduler = nullptr;
+    NuggetCache* nuggets = nullptr;
+    bool supportLowQualityLightmaps = true;
+    // 이번 굽기에만 쓰는 설정이다.
+    LightBakeSettingOverrides overrides;
+    // worker의 스레드 수다. 0이면 논리 프로세서 수다.
+    uint32 threads = 0;
+    // 참이면 지금 자료가 최신일 때 굽지 않는다(결과 UpToDate).
+    bool skipIfCurrent = false;
+    // 참이면 끝난 뒤 중간 파일을 지우지 않는다.
+    bool keepIntermediate = false;
+    // 비어 있지 않으면 게시하지 않고 이 폴더에 결과를 쓴다(bake-lighting --out-only).
+    StringView outputDirectory;
+    CancelToken cancel;
+    // 비어 있으면 이 실행 파일 옆에서 IgnisWorker를 찾는다.
+    StringView workerPath;
+    uint32 stallLimitMilliseconds = DefaultBakeWorkerStallMilliseconds;
+    // worker의 명령줄 끝에 더 붙일 인자다(시험용).
+    Span<const StringView> extraWorkerArguments;
+};
+
+} // namespace rocks

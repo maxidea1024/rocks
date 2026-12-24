@@ -27,4 +27,18 @@ void ConfigurePlatformLayer(CAMetalLayer* layer, bool vsync) noexcept {
     (void)vsync;
 }
 
+bool QueryViewHdr(NSObject* view, bool& hdr) noexcept {
+    UIScreen* screen = [[static_cast<UIView*>(view) window] screen];
+    if (screen == nil) {
+        return false;
+    }
+
+    hdr = false;
+    if (@available(iOS 16.0, *)) {
+        hdr = [screen potentialEDRHeadroom] > 1.0;
+    }
+
+    return true;
+}
+
 } // namespace rocks::graphics::metal

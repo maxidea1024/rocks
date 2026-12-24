@@ -111,7 +111,7 @@ bool SameHandles(const ObjectRefArray<T>& field, const Array<ObjectHandle>& want
 }
 
 template <typename T>
-bool Contains(const ObjectRefArray<T>& field, ObjectHandle handle) noexcept {
+bool ReferenceFieldContains(const ObjectRefArray<T>& field, ObjectHandle handle) noexcept {
     for (usize index = 0; index < field.Size(); ++index) {
         if (field[index] == handle) {
             return true;
@@ -125,7 +125,7 @@ template <typename T>
 bool ContainsAll(const ObjectRefArray<T>& field, const Array<ObjectHandle>& wanted,
                  ObjectHandle& missing) noexcept {
     for (ObjectHandle handle : wanted) {
-        if (!Contains(field, handle)) {
+        if (!ReferenceFieldContains(field, handle)) {
             missing = handle;
             return false;
         }
@@ -159,7 +159,7 @@ Result<void> SyncField(const MaterialCookGatherContext& context, ObjectHandle ow
                        bool& changed) noexcept {
     if (addOnly) {
         for (ObjectHandle handle : wanted) {
-            if (Contains(field, handle)) {
+            if (ReferenceFieldContains(field, handle)) {
                 continue;
             }
 

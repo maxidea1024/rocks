@@ -8,7 +8,7 @@ CD16의 효과 컴포넌트다. UE `UFXSystemComponent`(추상) + `UNiagaraCompo
 
 | 필드 | 설명 |
 |---|---|
-| `system` | `ObjectRef<PlumeSystem>` |
+| `system` | `SoftObjectRef<PlumeSystem>` — World 객체 → 에셋은 soft 참조뿐(EngineRuntime ERD60, 8.22.5절) |
 | `autoActivate` | 등록 시 활성(Scene 컴포넌트 공통) |
 | `tickBehavior` | 8.2절 4값 |
 | `randomSeedOffset` | 결정성 시드 offset |
@@ -32,7 +32,7 @@ CD16의 효과 컴포넌트다. UE `UFXSystemComponent`(추상) + `UNiagaraCompo
 | 무리 | 함수 |
 |---|---|
 | 수명 | `Activate(reset)`, `Deactivate()`, `DeactivateImmediate()`, `ResetSystem()`, `ReinitializeSystem()`, `SetPaused(bool)`, `IsPaused()`, `IsActive()`, `IsComplete()` |
-| 자산 | `SetSystem(PlumeSystem?)`, `GetSystem()` |
+| 자산 | `SetSystem(ref, resetOverrides = true)`, `GetSystem()` — `resetOverrides`면 override를 비운다(UE `SetAsset`) |
 | 매개변수 | `SetFloat(name, v)`, `SetInt`, `SetBool`, `SetVec2`, `SetVec3`, `SetVec4`, `SetPosition`, `SetQuat`, `SetMatrix`, `SetColor`, `SetObject`, `SetEntity`(UE Actor), `SetMaterial`, `SetStaticMesh`, `SetTexture`, `SetRenderTarget`, 같은 이름 `Get*` |
 | 배열 | `SetArrayFloat(name, values)` 등 배열 포트 함수 라이브러리(UE `UNiagaraDataInterfaceArrayFunctionLibrary`) |
 | 시간 | `AdvanceSimulation(ticks, delta)`, `AdvanceSimulationByTime(seconds, delta)`, `SeekToDesiredAge(age)`, `SetDesiredAge(age)`, `SetAgeUpdateMode(mode)`, `SetCustomTimeDilation(x)` |
@@ -42,7 +42,7 @@ CD16의 효과 컴포넌트다. UE `UFXSystemComponent`(추상) + `UNiagaraCompo
 
 매개변수 설정 함수는 이름이 없거나 형이 다르면 실패 결과를 돌려주고 개발 빌드에서 경고 로그를 낸다(5.3절). Sparks에서는 실패가 런타임 오류 경계 규칙(Sparks 8.4절)을 따른다.
 
-**효과 생성 편의 함수**(UE `UNiagaraFunctionLibrary::SpawnSystemAtLocation`·`SpawnSystemAttached` 대응): `Plume.SpawnAt(world, system, location, rotation, scale, autoDestroy, poolMethod, preCullCheck)`, `Plume.SpawnAttached(system, parent, socket, location, rotation, scale, locationType, autoDestroy, poolMethod, preCullCheck)`. 사전 컬링 검사가 켜지면 거리·인스턴스 수 판정에서 이미 컬링될 효과는 만들지 않고 빈 결과를 돌려준다.
+**효과 생성 편의 함수**(UE `UNiagaraFunctionLibrary::SpawnSystemAtLocation`·`SpawnSystemAttached` 대응): `Plume.SpawnAt(world, system, location, rotation, scale, autoDestroy, autoActivate, poolMethod, preCullCheck)`, `Plume.SpawnAttached(system, parent, socket, location, rotation, scale, locationType, autoDestroy, autoActivate, poolMethod, preCullCheck)`. 단계별 동작과 풀 방식은 8.22.8절이다. 사전 컬링 검사가 켜지면 거리·인스턴스 수 판정에서 이미 컬링될 효과는 만들지 않고 빈 결과를 돌려준다.
 
 ## 12.2 Sparks 노출
 

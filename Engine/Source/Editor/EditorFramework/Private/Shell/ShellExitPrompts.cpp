@@ -21,6 +21,10 @@ bool ShellExitPrompts::RequestExit() noexcept {
         return true;
     }
 
+    if (IsLeaveBlocked()) {
+        return false;
+    }
+
     // 치던 칸의 확정이 문서를 dirty로 만들 수 있어 저장할 것보다 먼저 본다.
     const bool unapplied = assetEditors_ != nullptr && assetEditors_->HasUnapplied();
     const EditorLevelSession& session = levels_.Session();
@@ -49,6 +53,10 @@ bool ShellExitPrompts::IsPrompting() const noexcept {
 }
 
 void ShellExitPrompts::ConfirmDiscard(Continuation&& next) noexcept {
+    if (IsLeaveBlocked()) {
+        return;
+    }
+
     if (assetEditors_ == nullptr) {
         ConfirmSave(Move(next));
         return;

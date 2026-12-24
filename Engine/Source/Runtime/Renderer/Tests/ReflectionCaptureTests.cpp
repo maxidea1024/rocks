@@ -388,10 +388,10 @@ TEST(Renderer_ReflectionCaptureComposite) {
     CHECK(NearVector(tiny, sky * 0.0005));
 }
 
-// capture 계획(30.3절 RS7b2 찍는 시점·예산): 예산 1이면 내용 판 순서로 하나씩 찍고(찍힌 것만
-// 셰이딩), slot은 가장 낮은 빈 번호, 값 교체는 다시 찍기 대기(옛 cube로 셰이딩 유지), sky light
-// 있음·문턱이 바뀌면 모두 다시 찍기, 제거는 slot을 놓아 다음 capture가 다시 쓴다, 한도 밖으로
-// 밀리면 slot을 놓는다.
+// capture 계획(30.3절 찍는 시점·예산): 첫 적재분은 예산 1이어도 내용 판 순서로 모두 찍고(개정 628),
+// 그 뒤에 들어온 것은 예산만큼 하나씩 찍는다(찍힌 것만 셰이딩). slot은 가장 낮은 빈 번호, 값 교체는
+// 다시 찍기 대기(옛 cube로 셰이딩 유지), sky light 있음·문턱이 바뀌면 모두 다시 찍기, 제거는 slot을
+// 놓아 다음 capture가 다시 쓴다, 한도 밖으로 밀리면 slot을 놓는다.
 TEST(Renderer_ReflectionCapturePlan) {
     SystemAllocator allocator;
     ReflectionCaptureTable table(allocator);
@@ -402,16 +402,15 @@ TEST(Renderer_ReflectionCapturePlan) {
     first.reflectionCaptureAdds = adds;
     Apply(table, first);
 
-    // 예산 1: 첫 프레임은 내용 판이 가장 작은 행 0만(slot 0) — 셰이딩도 행 0만이다.
+    // 장면이 준비되기 전에는 찍지 않고, 첫 적재도 끝난 것이 아니다.
+    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, false, plan));
+    CHECK(plan.captures.IsEmpty() && plan.shadingRows.IsEmpty());
+    // 준비된 첫 프레임: 예산 1이어도 셋 모두(slot 0·1·2) 찍고 셰이딩은 반경 순(1, 2, 0)이다.
     REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
-    REQUIRE(plan.captures.Size() == 1);
+    REQUIRE(plan.captures.Size() == 3);
     CHECK(plan.captures[0].row == 0 && plan.captures[0].slot == 0);
-    CHECK(plan.shadingRows.Size() == 1 && plan.shadingRows[0] == 0 && plan.slotCount == 1);
-    // 둘째·셋째 프레임: 행 1(slot 1), 행 2(slot 2). 셰이딩은 반경 순(1, 2, 0)이다.
-    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
-    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 1 && plan.captures[0].slot == 1);
-    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
-    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 2 && plan.captures[0].slot == 2);
+    CHECK(plan.captures[1].row == 1 && plan.captures[1].slot == 1);
+    CHECK(plan.captures[2].row == 2 && plan.captures[2].slot == 2);
     REQUIRE(plan.shadingRows.Size() == 3);
     CHECK(plan.shadingRows[0] == 1 && plan.shadingRows[1] == 2 && plan.shadingRows[2] == 0);
     CHECK(plan.slotCount == 3);
@@ -463,6 +462,35 @@ TEST(Renderer_ReflectionCapturePlan) {
     REQUIRE(table.PlanCaptures(true, 2000.0, render::DefaultMaxReflectionCaptures, 0, true, plan));
     CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 3 &&
           plan.captures[0].slot == table.Slot(3) && plan.shadingRows.Size() == 3);
+}
+
+// 첫 적재가 끝난 뒤의 예산(30.3절, 개정 628): 나중에 들어온 capture 둘은 예산 1이면 두 프레임에
+// 나눠 찍고, 찍히지 않은 것은 셰이딩에서 빠진다.
+TEST(Renderer_ReflectionCapturePlanBudgetAfterFirstLoad) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    const RenderReflectionCaptureAdd adds[] = {{Capture(0), Sphere(300.0)}};
+    SceneChangeList first;
+    first.reflectionCaptureAdds = adds;
+    Apply(table, first);
+    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
+    CHECK(plan.captures.Size() == 1);
+    // 대기가 비어 첫 적재가 끝난다.
+    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
+    CHECK(plan.captures.IsEmpty());
+
+    const RenderReflectionCaptureAdd more[] = {{Capture(1), Sphere(100.0)},
+                                               {Capture(2), Sphere(200.0)}};
+    SceneChangeList second;
+    second.reflectionCaptureAdds = more;
+    Apply(table, second);
+    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 1);
+    CHECK(plan.shadingRows.Size() == 2 && plan.slotCount == 2);
+    REQUIRE(table.PlanCaptures(false, 0.0, render::DefaultMaxReflectionCaptures, 1, true, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 2);
+    CHECK(plan.shadingRows.Size() == 3 && plan.slotCount == 3);
 }
 
 // RS7b5c: 지정 cube capture는 cube가 있으면 찍기·셰이딩에 들고(job에 원본·mip 수·각도를 싣고 face

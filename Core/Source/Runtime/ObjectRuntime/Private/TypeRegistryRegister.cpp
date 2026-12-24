@@ -2,6 +2,7 @@
 #include "TypeRegistryEditorMeta.h"
 #include "TypeRegistryFunctions.h"
 #include "TypeRegistryInternal.h"
+#include "TypeRegistryNetMeta.h"
 #include "TypeRegistryRegisterInternal.h"
 #include "TypeRegistryInterfaces.h"
 #include "TypeRegistrySubobjects.h"
@@ -316,6 +317,7 @@ bool ContainsInheritedFields(Span<const FieldSchema> base,
                 field.maxElements == inherited.maxElements && field.flags == inherited.flags &&
                 SameBytes(EffectiveToolName(field), EffectiveToolName(inherited)) &&
                 detail::SameFieldEditorMeta(field.editor, inherited.editor) &&
+                detail::SameFieldNetMeta(field.net, inherited.net) &&
                 detail::SameEventParameters(field, inherited)) {
                 matched = true;
                 break;
@@ -512,6 +514,13 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     }
 
     detail::EditorMetaBlockLayout typeEditorBlock = typeEditorChecked.Value();
+    // 복제 지정자 블록(Docs/Design/GameNetworking 6.16절)이다.
+    auto netChecked = detail::ValidateFieldNetMetas(schema.fields, false);
+    if (!netChecked) {
+        return Result<TypeRegistrationToken>::Failure(netChecked.Error());
+    }
+
+    detail::NetMetaBlockLayout netBlock = netChecked.Value();
 
     if (auto listed = ValidateEditorOnlyFieldIds(schema.fields, schema.editorOnlyFieldIds);
         !listed) {
@@ -582,6 +591,10 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                 matched = &schemaField;
                 break;
             }
+        }
+
+        if (matched && !detail::ValidateNetFieldOps(*matched, field)) {
+            return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         }
 
         // 런타임 참조 칸 필드(XF-D35)는 ObjectReference 단일 값이고 칸 번호가 칸 수 안이며 칸마다
@@ -758,9 +771,11 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     // 편집 메타데이터 블록(필드·타입)을 interface 배열 뒤에 둔다.
     const usize fieldEditorsEnd = fieldEditorBlock.Place(interfacesEnd);
     const usize typeEditorEnd = typeEditorBlock.Place(fieldEditorsEnd);
-    // 대리 기반 호출 표(40-EI10-Plan a-D6 — 등록이 깊게 복사한다)를 편집 메타데이터 뒤에 둔다.
-    const usize baseCallsOffset = (typeEditorEnd + alignof(RuntimeScriptBaseCall) - 1) &
-                                  ~(alignof(RuntimeScriptBaseCall) - 1);
+    // 복제 지정자 블록을 편집 메타데이터 뒤에 둔다.
+    const usize netEnd = netBlock.Place(typeEditorEnd);
+    // 대리 기반 호출 표(40-EI10-Plan a-D6 — 등록이 깊게 복사한다)를 복제 블록 뒤에 둔다.
+    const usize baseCallsOffset =
+        (netEnd + alignof(RuntimeScriptBaseCall) - 1) & ~(alignof(RuntimeScriptBaseCall) - 1);
     const usize baseCallsEnd =
         baseCallsOffset + ops.scriptProxy.baseCalls.Size() * sizeof(RuntimeScriptBaseCall);
     // EditorOnly 필드 ID 목록(Guid 정렬)을 문자열보다 먼저 둔다.
@@ -769,7 +784,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     if (!AddBytes(bytes, schema.name.Size()) || !AddBytes(bytes, schema.toolName.Size()) ||
         !AddBytes(bytes, functionBlock.textBytes) || !AddBytes(bytes, eventBlock.textBytes) ||
         !AddBytes(bytes, fieldEditorBlock.textBytes) ||
-        !AddBytes(bytes, typeEditorBlock.textBytes)) {
+        !AddBytes(bytes, typeEditorBlock.textBytes) || !AddBytes(bytes, netBlock.textBytes)) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::Overflow);
     }
 
@@ -1254,12 +1269,16 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         mutating_ = true;
     }
 
-    // 통지 표(번호 → ID, ID 정렬 순의 번호)를 블록 끝에 둔다.
+    // 통지 표(번호 → ID, ID 정렬 순의 번호)를 블록 끝에 두고, 복제 필드 표(번호 → schema 위치,
+    // schema 위치 → 번호)를 그 뒤에 잇는다.
+    const usize netTableEntries = netBlock.metas != 0 ? netBlock.metas + schema.fields.Size() : 0;
     const usize notifyIdsOffset = (bytes + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
     const usize notifyOrderOffset = notifyIdsOffset + notifyCount * sizeof(Guid);
+    const usize netTableOffset = notifyOrderOffset + notifyCount * sizeof(uint32);
     bytes = notifyIdsOffset;
     if (!AddBytes(bytes, notifyCount * sizeof(Guid)) ||
-        !AddBytes(bytes, notifyCount * sizeof(uint32))) {
+        !AddBytes(bytes, notifyCount * sizeof(uint32)) ||
+        !AddBytes(bytes, netTableEntries * sizeof(uint32))) {
         platform::LockGuard lock(gate_);
         mutating_ = false;
         return Result<TypeRegistrationToken>::Failure(ErrorCode::Overflow);
@@ -1345,10 +1364,21 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         // 물려받는다(Docs/Design/ChangeNotification.ko.md CN-D14·CN-D25 — 생성 코드는 자기 필드의
         // 칸만 채운다. 기반 thunk는 파생 객체에도 맞다). 상자 경유가 path thunk로 분리·연산하므로
         // path가 있는 항목만 받는다.
-        if ((!fieldOps[index].setter || !fieldOps[index].getter || !fieldOps[index].apply) &&
-            fieldOps[index].path && base) {
+        // OnReplicated 함수도 기반에서 물려받는다(path와 무관하다).
+        const bool inheritsAccess =
+            fieldOps[index].path &&
+            (!fieldOps[index].setter || !fieldOps[index].getter || !fieldOps[index].apply);
+        if ((inheritsAccess || !fieldOps[index].onReplicated) && base) {
             for (const RuntimeFieldOps& inherited : base->ops.fields) {
                 if (inherited.fieldId == fieldOps[index].fieldId) {
+                    if (!fieldOps[index].onReplicated) {
+                        fieldOps[index].onReplicated = inherited.onReplicated;
+                    }
+
+                    if (!inheritsAccess) {
+                        break;
+                    }
+
                     if (!fieldOps[index].setter) {
                         fieldOps[index].setter = inherited.setter;
                     }
@@ -1384,6 +1414,8 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
 
     detail::CopyFieldEditorMetas(fieldEditorBlock, static_cast<uint8*>(memory.Value()),
                                  schema.fields, fields, cursor);
+    detail::CopyFieldNetMetas(netBlock, static_cast<uint8*>(memory.Value()), schema.fields, fields,
+                              cursor);
     record->schema.editor = detail::CopyTypeEditorMeta(
         typeEditorBlock, static_cast<uint8*>(memory.Value()), schema.editor, cursor);
     Span<const RuntimeFunctionOps> functionOps;
@@ -1514,6 +1546,19 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                        const Guid b = ids[right];
                        return a.high != b.high ? a.high < b.high : a.low < b.low;
                    });
+    }
+
+    if (netTableEntries != 0) {
+        // 번호는 기반의 복제 필드가 앞(기반과 같은 번호), 자기 필드가 선언 순서로 뒤다.
+        record->netFieldCount = static_cast<uint32>(netBlock.metas);
+        record->netFields =
+            reinterpret_cast<uint32*>(static_cast<uint8*>(memory.Value()) + netTableOffset);
+        record->netNumbers = record->netFields + netBlock.metas;
+        detail::NumberNetFields(record->schema.fields,
+                                base != nullptr ? base->schema.fields : Span<const FieldSchema>(),
+                                base != nullptr ? base->netNumbers : nullptr,
+                                base != nullptr ? base->netFieldCount : 0, record->netFields,
+                                record->netNumbers);
     }
 
     platform::LockGuard lock(gate_);

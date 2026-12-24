@@ -301,6 +301,26 @@ Result<void> World::SetRenderMaterialScene(RenderMaterialScene* scene) noexcept 
     return Result<void>::Success();
 }
 
+Result<void> World::AddPostProcessSource(ObjectHandle component) noexcept {
+    for (const ObjectHandle source : postProcessSources_) {
+        if (source == component) {
+            return Result<void>::Success();
+        }
+    }
+
+    return postProcessSources_.TryPushBack(component);
+}
+
+void World::RemovePostProcessSource(ObjectHandle component) noexcept {
+    for (usize index = 0; index < postProcessSources_.Size(); ++index) {
+        if (postProcessSources_[index] == component) {
+            postProcessSources_[index] = postProcessSources_[postProcessSources_.Size() - 1];
+            (void)postProcessSources_.TryPopBack();
+            return;
+        }
+    }
+}
+
 Result<void> World::BuildWorldCollisionProfiles() noexcept {
     if (settings_ == nullptr) {
         collisionProfiles_ = CollisionProfileTable(allocator_);
@@ -515,7 +535,9 @@ Result<void> World::Initialize() noexcept {
     }
 
     if (!initialized) {
-        // 그동안 Spawn된 Actor와 Level을 정리하고 Created로 되돌린다.
+        // 그동안 Spawn된 Actor와 Level을 정리하고 Created로 되돌린다. Subsystem Tick 함수는
+        // 초기화 중 등록할 수 없지만 표를 함께 비운다(16.8절 ERD195).
+        UnregisterSubsystemTickFunctions();
         DestroyAllActors(EndPlayReason::Quit);
         mainLevel_ = {};
         reservedLevel_ = {};
@@ -899,6 +921,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         for (EngineStageSlot& stage : engineStages_) {
             stage = {};
         }
+
         // 재생성 묶음이 놓지 않은 자리는 계약 위반이다(크게 알리고 장부 칸을 한 번 놓는다 — 32.76절
         // c6a2-D4).
         ReleaseOpenRegenerationSlots();
@@ -908,6 +931,8 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         pendingStart_.Clear();
         pendingComponentStart_.Clear();
         tickables_.Clear();
+        // Subsystem Tick 함수는 PreDeinitialize 전에 푼다(16.8절 ERD195).
+        UnregisterSubsystemTickFunctions();
         lifeSpans_.Clear();
         if (initialized) {
             HookScope hooks(*this);
@@ -1011,6 +1036,7 @@ WorldStats World::Stats() const noexcept {
             ++stats.pendingLifeSpans;
         }
     }
+
     for (uint32 index = 0; index < TickPhaseCount; ++index) {
         stats.phaseNanoseconds[index] = phaseNanoseconds_[index];
     }

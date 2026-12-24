@@ -68,6 +68,16 @@ struct UiCaptureTask {
     uint32 height = 0;
 };
 
+struct UiColorVisionTask {
+    UiLaneRenderer* renderer = nullptr;
+    ColorVisionSettings settings{};
+};
+
+struct UiHdrOutputTask {
+    UiLaneRenderer* renderer = nullptr;
+    UiHdrOutputSettings settings{};
+};
+
 } // namespace rocks::ui::detail
 
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiSurfaceCreateTask);
@@ -76,6 +86,8 @@ ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiSurfaceDestroyTask);
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiTextureCreateTask);
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiUploadSubmitTask);
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiCaptureTask);
+ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiColorVisionTask);
+ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiHdrOutputTask);
 
 namespace rocks::ui {
 
@@ -94,6 +106,14 @@ using detail::UiTextureCreateTask;
 using detail::UiUploadFence;
 using detail::UiUploadQueue;
 using detail::UiUploadSubmitTask;
+
+void SetColorVisionOnLane(render::RenderLaneContext&, detail::UiColorVisionTask& task) noexcept {
+    task.renderer->SetColorVision(task.settings);
+}
+
+void SetHdrOutputOnLane(render::RenderLaneContext&, detail::UiHdrOutputTask& task) noexcept {
+    task.renderer->SetHdrOutput(task.settings);
+}
 
 graphics::PixelFormat ToPixelFormat(UiTextureFormat format) noexcept {
     switch (format) {
@@ -497,6 +517,16 @@ void LaneUiRenderer::NoteTextureContentChanged(UiTextureId texture) noexcept {
     entry->contentRevision = textureContentRevision_;
 }
 
+Result<void> LaneUiRenderer::ApplyColorVision(const ColorVisionSettings& settings) noexcept {
+    return lane_.PostResource(detail::UiColorVisionTask{&laneRenderer_, settings},
+                              &SetColorVisionOnLane);
+}
+
+Result<void> LaneUiRenderer::ApplyHdrOutput(const UiHdrOutputSettings& settings) noexcept {
+    return lane_.PostResource(detail::UiHdrOutputTask{&laneRenderer_, settings},
+                              &SetHdrOutputOnLane);
+}
+
 uint64 LaneUiRenderer::TextureContentRevision() const noexcept {
     return textureContentRevision_;
 }
@@ -754,7 +784,6 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
                 to.content = content.Value();
                 continue;
             }
-
             case UiSurfacePassKind::Blur:
                 // 모르는 원본은 빈 handle로 남긴다(lane이 그 pass를 건너뛴다).
                 to.source = HandleOf(from.source);

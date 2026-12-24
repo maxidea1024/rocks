@@ -41,6 +41,8 @@ inline constexpr uint32 RenderSceneMaxViewsPerWorld = 8;
 // RenderSceneMaxViewsPerWorld 칸이고 칸마다 월드 시계 시간(time·realTime·deltaTime)이 이미 채워져
 // 있다. 앞에서부터 채운 view 수를 돌려준다(0이면 view 없음 — 칸 수를 넘으면 계약 위반: BuildFrame이
 // Error·InvalidArgument). 같은 World의 viewport 여러 개는 view 여럿이다(ViewId는 장면 안에서 유일).
+// postMaterials 목록과 값은 BuildFrame이 packet arena에 복사하므로 함수가 돌아온 뒤 BuildFrame이
+// 끝날 때까지만 살아 있으면 된다.
 //
 // 사용 예(호스트 — 플레이어 카메라 하나):
 //   static uint32 ViewsOf(void* user, World& world, Span<render::ViewDesc> out) noexcept {

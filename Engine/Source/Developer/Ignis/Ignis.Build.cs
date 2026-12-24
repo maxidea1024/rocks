@@ -18,9 +18,10 @@ public sealed class Ignis : EngineModuleRules
     // from. Core: containers and results. ObjectRuntime: asset ids and handles. Task: the scheduler the options carry. TargetProfiles:
     // the texture build profile the options carry (section 14.8.4, decision IGD41). StaticLightingWorld: the lighting validity hook
     // IgnisValidityProvider implements (section 14.9.10) and MakeLightBakeKey. Progress: the task the worker progress is shown under.
+    // Localization: the Text a bake diagnostic is shown as (section 14.16.5) and the progress texts of a session (section 14.16.4).
     protected override string[] PublicDependencies =>
         ["Core", "ObjectRuntime", "IgnisCore", "StaticLighting", "StaticLightingTypes", "World", "AssetDatabase", "Task",
-            "TargetProfiles", "StaticLightingWorld", "Progress"];
+            "TargetProfiles", "StaticLightingWorld", "Progress", "Localization"];
 
     // WorldIntegration: the static mesh components. Mesh and MeshTools: the static mesh asset, the
     // bake LOD build, the lightmap restrictions, the UV check and the shared LOD comparison. AssetRuntime: the mesh package bulk.

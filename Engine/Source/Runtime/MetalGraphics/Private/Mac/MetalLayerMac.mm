@@ -31,4 +31,14 @@ void ConfigurePlatformLayer(CAMetalLayer* layer, bool vsync) noexcept {
     [layer setDisplaySyncEnabled:vsync ? YES : NO];
 }
 
+bool QueryViewHdr(NSObject* view, bool& hdr) noexcept {
+    NSScreen* screen = [[static_cast<NSView*>(view) window] screen];
+    if (screen == nil) {
+        return false;
+    }
+
+    hdr = [screen maximumPotentialExtendedDynamicRangeColorComponentValue] > 1.0;
+    return true;
+}
+
 } // namespace rocks::graphics::metal

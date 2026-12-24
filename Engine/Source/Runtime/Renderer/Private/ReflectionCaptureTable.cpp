@@ -275,7 +275,12 @@ Result<void> ReflectionCaptureTable::PlanCaptures(bool skyLightPresent, double s
                    ? versions_[left.row] < versions_[right.row]
                    : left.row < right.row;
     });
-    if (capturesPerFrame != 0 && out.captures.Size() > capturesPerFrame) {
+    // 첫 적재분은 예산 없이 모두 찍는다. capture가 있는데 대기가 비면 첫 적재가 끝난 것이다.
+    if (allowCapture && out.captures.IsEmpty() && !out.shadingRows.IsEmpty()) {
+        firstCapturesDone_ = true;
+    }
+
+    if (firstCapturesDone_ && capturesPerFrame != 0 && out.captures.Size() > capturesPerFrame) {
         (void)out.captures.TryResize(capturesPerFrame);
     }
 

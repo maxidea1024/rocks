@@ -12,6 +12,8 @@
 #include <Gameplay/Camera/Shakes/CameraShakeStartParams.h>
 #include <World/Actor.h>
 #include <World/Camera/CameraComponent.h>
+#include <World/PostProcess/PostProcessSettings.h>
+#include <World/PostProcess/PostProcessVolumeBlending.h>
 
 namespace rocks {
 
@@ -34,15 +36,20 @@ struct ROCKS_GAMEPLAY_API CameraView {
     bool constrainAspectRatio = false;
     // 이 view가 이전 view와 이어지지 않는다(렌더러는 시간 누적을 버린다 — 37.6절).
     bool cameraCut = false;
-    // view target CameraComponent의 off-center 투영 오프셋·near clip(0 이하면 전역)·렌즈 값이다
-    // (37.11.5절).
+    // view target CameraComponent의 off-center 투영 오프셋·near clip(0 이하면 전역)이다(37.11.5절).
     Vec2d offCenterProjectionOffset;
     double perspectiveNearClipPlane = CameraViewInfo::DefaultPerspectiveNearClipPlane;
-    CameraLensView lens;
+    // 카메라 후처리 층이다(UE FMinimalViewInfo PostProcessSettings·PostProcessBlendWeight —
+    // Renderer 51.9.4절). 표지가 켜진 필드만 볼륨 위에 섞인다. postProcessSource는 텍스처·커브를
+    // 가진 CameraComponent다. OnModifyCamera·OnUpdateView가 고칠 수 있다.
+    PostProcessSettings postProcessSettings;
+    float postProcessBlendWeight = 1.0f;
+    ObjectHandle postProcessSource;
 
     // other 쪽으로 weight만큼 섞는다(UE BlendViewInfo — 37.2절): 위치·fov·직교 폭·종횡비·
     // off-center 오프셋·near clip은 선형, 회전은 성분마다 짧은 쪽(결과는 감지 않는다),
-    // constrainAspectRatio는 OR, projection·cameraCut·lens는 그대로다(37.7절 26항).
+    // constrainAspectRatio는 OR, projection·cameraCut·후처리는 그대로다(전환 중 후처리는
+    // CameraDirector가 들어오는 쪽을 층으로 쌓는다 — 37.4.1절).
     void Blend(const CameraView& other, double weight) noexcept;
 };
 
@@ -70,6 +77,14 @@ struct ROCKS_GAMEPLAY_API ViewTargetBlend {
 
     // 경과 비율 t(0–1)에서의 blend 비율이다(UE DoUpdateCamera — EaseOut은 t^(1/exp)).
     double Alpha(double t) const noexcept;
+};
+
+// 카메라 쪽 후처리 층을 카메라 자기 설정의 앞에 섞을지 뒤에 섞을지다(UE EViewTargetBlendOrder).
+enum class PostProcessLayerOrder : uint8 {
+    // 볼륨 위, 카메라 설정 아래다. 카메라가 켠 필드가 이긴다.
+    Base,
+    // 카메라 설정 위다.
+    Override,
 };
 
 // 플레이어 카메라다(UE APlayerCameraManager, Docs/Design/EngineRuntime 20.6절·37장).
@@ -190,6 +205,32 @@ public:
     CameraModifier& CameraModifierAt(usize index) const noexcept {
         return *modifiers_[index];
     }
+
+    // --- 후처리 층(37.4.1절) ---
+
+    // 이번 갱신의 후처리 층을 더한다(UE AddCachedPPBlend). 층은 다음 UpdateCamera가 modifier를
+    // 돌리기 전에 비우므로 프레임마다 다시 더한다(보통 CameraModifier::OnModifyPostProcess가 한다).
+    // weight가 0 이하·비유한이면 아무 일도 없다. assetSource는 텍스처·커브를 가진 컴포넌트다(없으면
+    // null). 오류: OutOfMemory(층을 더하지 않는다).
+    //
+    // 사용 예(다친 동안 화면 가장자리를 어둡게):
+    //   PostProcessSettings settings;
+    //   settings.overrideVignetteIntensity = true;
+    //   settings.vignetteIntensity = 1.0f;
+    //   (void)director.AddPostProcessLayer(settings, 0.5f, PostProcessLayerOrder::Override);
+    Result<void> AddPostProcessLayer(const PostProcessSettings& settings, float weight,
+                                     PostProcessLayerOrder order = PostProcessLayerOrder::Base,
+                                     ObjectHandle assetSource = {}) noexcept;
+
+    // 볼륨 위에 섞을 카메라 쪽 층을 순서대로 layers 끝에 붙인다: Base 층 → 카메라(View()) →
+    // Override 층(UE ULocalPlayer::CalcSceneView). 층은 이 Director의 값을 가리키므로 다음
+    // UpdateCamera· AddPostProcessLayer·Director 파괴 전까지만 쓴다. 오류: OutOfMemory(붙인 층은
+    // 뺀다).
+    //
+    // 사용 예(장면 view를 만들 때):
+    //   Array<PostProcessLayer> layers(allocator);
+    //   (void)director.CollectPostProcessLayers(layers);
+    Result<void> CollectPostProcessLayers(Array<PostProcessLayer>& layers) const noexcept;
 
     // --- camera shake(37.8절) ---
 
@@ -386,6 +427,8 @@ private:
     void ReconcileViewTargetHooks() noexcept;
     void ComputeView(ViewTargetSlot& slot, double deltaSeconds) noexcept;
     void ApplyCameraModifiers(double deltaSeconds, CameraView& view) noexcept;
+    // 전환 중 들어오는 카메라의 후처리를 Override 층으로 더한다(UE DoUpdateCamera).
+    void AddIncomingPostProcess(double blendWeight) noexcept;
     // 순회 사본을 만든다(용량은 추가 때 확보했다).
     void SnapshotModifiers() noexcept;
     // 미룬 modifier 중 실행 중이 아닌 것을 파괴한다(실행 중인 것은 다음 정리까지 남는다).
@@ -421,6 +464,18 @@ private:
     ROCKS_NATIVE() bool cameraCutPending_ = false;
     // UpdateCamera·ProcessViewRotation 안이다(재진입 거부).
     ROCKS_NATIVE() bool busy_ = false;
+
+    // 이번 갱신에 더한 후처리 층이다(UE PostProcessBlendCache — 37.4.1절).
+    struct AddedPostProcessLayer {
+        PostProcessSettings settings;
+        ObjectHandle assetSource;
+        float weight = 0.0f;
+        PostProcessLayerOrder order = PostProcessLayerOrder::Base;
+    };
+
+    ROCKS_NATIVE() Array<AddedPostProcessLayer> postProcessLayers_;
+    // 층 할당 실패를 이미 알렸다.
+    ROCKS_NATIVE() bool postProcessLayerReported_ = false;
 
     ROCKS_NATIVE() Array<UniquePtr<CameraModifier>> modifiers_;
     ROCKS_NATIVE() Array<CameraModifier*> snapshot_;

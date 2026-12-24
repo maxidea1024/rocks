@@ -22,6 +22,8 @@ constexpr StringView LevelViewportPreferencesBranch = "Editor";
 constexpr StringView LevelViewportPreferencesSection = "LevelViewport";
 constexpr StringView LevelViewportViewportsField = "viewports";
 constexpr StringView LevelViewportRealtimeField = "realtime";
+constexpr StringView LevelViewportFixedExposureField = "fixedExposure";
+constexpr StringView LevelViewportFixedEv100Field = "fixedEv100";
 // 사용자 층 입력의 출처 이름이다(진단·출처 스택에 보인다).
 constexpr StringView LevelViewportPreferencesSourceName = "<LevelViewport>";
 // 입력 글 builder의 처음 칸이다(viewport 넷이면 넘지 않는다 — 넘으면 allocator로 자란다).
@@ -39,7 +41,8 @@ void ReportLevelViewportDiagnostics(config::ConfigContext& config, usize from) n
     }
 }
 
-Result<void> WriteLevelViewportEntry(JsonWriter& writer, StringView key, bool realtime) noexcept {
+Result<void> WriteLevelViewportEntry(JsonWriter& writer, StringView key,
+                                     const LevelViewportInstanceSettings& settings) noexcept {
     if (auto named = writer.Key(key); !named) {
         return named;
     }
@@ -52,18 +55,34 @@ Result<void> WriteLevelViewportEntry(JsonWriter& writer, StringView key, bool re
         return field;
     }
 
-    if (auto value = writer.Bool(realtime); !value) {
+    if (auto value = writer.Bool(settings.realtime); !value) {
+        return value;
+    }
+
+    if (auto field = writer.Key(LevelViewportFixedExposureField); !field) {
+        return field;
+    }
+
+    if (auto value = writer.Bool(settings.fixedExposure); !value) {
+        return value;
+    }
+
+    if (auto field = writer.Key(LevelViewportFixedEv100Field); !field) {
+        return field;
+    }
+
+    if (auto value = writer.Float(settings.fixedEv100); !value) {
         return value;
     }
 
     return writer.EndObject();
 }
 
-// `{"LevelViewport":{"viewports":{...}}}`을 쓴다 — current의 viewport 전부(key는 realtime으로
+// `{"LevelViewport":{"viewports":{...}}}`을 쓴다 — current의 viewport 전부(key는 settings로
 // 바꾸고, 없으면 끝에 더한다).
 Result<void> WriteLevelViewportLayerText(StringBuilderBase& out,
                                          const LevelViewportUserSettings& current, StringView key,
-                                         bool realtime) noexcept {
+                                         const LevelViewportInstanceSettings& settings) noexcept {
     JsonWriter writer(out);
     if (auto opened = writer.BeginObject(); !opened) {
         return opened;
@@ -89,14 +108,14 @@ Result<void> WriteLevelViewportLayerText(StringBuilderBase& out,
     current.viewports.ForEach(
         [&](const String& name, const LevelViewportInstanceSettings& value) noexcept {
             if (written && name.View() != key) {
-                written = WriteLevelViewportEntry(writer, name.View(), value.realtime);
+                written = WriteLevelViewportEntry(writer, name.View(), value);
             }
         });
     if (!written) {
         return written;
     }
 
-    if (auto entry = WriteLevelViewportEntry(writer, key, realtime); !entry) {
+    if (auto entry = WriteLevelViewportEntry(writer, key, settings); !entry) {
         return entry;
     }
 
@@ -115,11 +134,11 @@ Result<void> WriteLevelViewportLayerText(StringBuilderBase& out,
     return writer.Finish();
 }
 
-// out[key]에 realtime을 둔다(있으면 바꾼다).
+// out[key]에 settings를 둔다(있으면 바꾼다).
 Result<void> AssignLevelViewport(LevelViewportUserSettings& out, StringView key,
-                                 bool realtime) noexcept {
+                                 const LevelViewportInstanceSettings& settings) noexcept {
     if (LevelViewportInstanceSettings* found = out.viewports.Find(key)) {
-        found->realtime = realtime;
+        *found = settings;
         return Result<void>::Success();
     }
 
@@ -128,8 +147,7 @@ Result<void> AssignLevelViewport(LevelViewportUserSettings& out, StringView key,
         return copied;
     }
 
-    LevelViewportInstanceSettings value;
-    value.realtime = realtime;
+    LevelViewportInstanceSettings value = settings;
     auto inserted = out.viewports.Insert(Move(name), Move(value));
     if (!inserted) {
         return Result<void>::Failure(inserted.Error());
@@ -146,7 +164,7 @@ Result<void> CopyLevelViewports(LevelViewportUserSettings& out,
     from.viewports.ForEach(
         [&](const String& name, const LevelViewportInstanceSettings& value) noexcept {
             if (copied) {
-                copied = AssignLevelViewport(out, name.View(), value.realtime);
+                copied = AssignLevelViewport(out, name.View(), value);
             }
         });
     if (!copied) {
@@ -172,25 +190,27 @@ const LevelViewportUserSettings& LevelViewportPreferences::Values() const noexce
     return attached_ != nullptr ? *attached_ : own_;
 }
 
-Optional<bool> LevelViewportPreferences::Realtime(StringView key) const noexcept {
+Optional<LevelViewportInstanceSettings>
+LevelViewportPreferences::Viewport(StringView key) const noexcept {
     const LevelViewportInstanceSettings* found = Values().viewports.Find(key);
     if (found == nullptr) {
         return {};
     }
 
-    return found->realtime;
+    return *found;
 }
 
-Result<void> LevelViewportPreferences::SetRealtime(StringView key, bool realtime) noexcept {
+Result<void>
+LevelViewportPreferences::SetViewport(StringView key,
+                                      const LevelViewportInstanceSettings& value) noexcept {
     if (key.IsEmpty()) {
         Log::Error(LogLevelEditor, "A level viewport setting needs a viewport key");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (config_ == nullptr) {
-        if (auto kept = AssignLevelViewport(own_, key, realtime); !kept) {
-            Log::Error(LogLevelEditor,
-                       "The level viewport Realtime value could not be kept ({Error})",
+        if (auto kept = AssignLevelViewport(own_, key, value); !kept) {
+            Log::Error(LogLevelEditor, "The level viewport setting could not be kept ({Error})",
                        ErrorCodeName(kept.Error()));
             return kept;
         }
@@ -199,7 +219,7 @@ Result<void> LevelViewportPreferences::SetRealtime(StringView key, bool realtime
     }
 
     StringBuilder<LevelViewportLayerTextInlineBytes> text(allocator_);
-    if (auto written = WriteLevelViewportLayerText(text, *attached_, key, realtime); !written) {
+    if (auto written = WriteLevelViewportLayerText(text, *attached_, key, value); !written) {
         Log::Error(LogLevelEditor, "The level viewport setting text could not be written ({Error})",
                    ErrorCodeName(written.Error()));
         return written;

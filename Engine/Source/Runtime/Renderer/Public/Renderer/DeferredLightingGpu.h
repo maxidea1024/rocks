@@ -79,6 +79,9 @@ struct DeferredLightingInputs {
     // 이종 볼륨 AVSM 버퍼(47.5e절 HV6b — 직접광 pass만 읽는다, AVSM 맵이 없는 view는
     // CreateHeterogeneousVolumeShadowAvsmEmpty의 원소 넷). 직접광 pass는 null을 거부한다.
     GraphBufferView heterogeneousVolumeShadowAvsm;
+    // 물체별 반투명 그림자 atlas(52.12절 TLV6c4 — 직접광 pass만 읽는다, 그림자가 없는 프레임은 빈
+    // atlas). 직접광 pass는 null을 거부한다.
+    GraphTexture translucentShadowAtlas;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;

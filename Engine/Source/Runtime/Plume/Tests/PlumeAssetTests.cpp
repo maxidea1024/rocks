@@ -268,6 +268,14 @@ TEST(Plume_AssetClassesAndUeDefaults) {
     CHECK(versionValue->allocation == ParticleAllocationMode::AutomaticEstimate);
     CHECK(versionValue->preAllocationCount == 0 && versionValue->maxGpuSpawnPerFrame == 0);
     CHECK(versionValue->renderers.Size() == 0 && versionValue->emitterDependencies.Size() == 0);
+    CHECK(versionValue->eventHandlers.Size() == 0);
+    // 처리기 기본값(UE FNiagaraEventScriptProperties — 8.21.2절).
+    const PlumeEventHandler defaultHandler;
+    CHECK(defaultHandler.id == Guid() && defaultHandler.sourceEmitterId == Guid());
+    CHECK(defaultHandler.mode == PlumeScriptExecutionMode::EveryParticle);
+    CHECK(defaultHandler.spawnNumber == 0 && defaultHandler.maxEventsPerFrame == 0);
+    CHECK(defaultHandler.minSpawnNumber == 0 && !defaultHandler.randomSpawnNumber);
+    CHECK(defaultHandler.updateInitialValues && defaultHandler.sourceEventName.IsNone());
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(versionValue->attributesToPreserve.Size() == 0);
     CHECK(!versionValue->summaryView);
@@ -554,6 +562,28 @@ TEST(Plume_EmitterAndScriptPackageRoundTrip) {
     version->maxGpuSpawnPerFrame = 64;
     version->version.visibleInVersionSelector = false;
     REQUIRE(static_cast<bool>(version->emitterDependencies.TryPushBack(MakeGuid(99))));
+    // 처리기 필드 왕복(8.21.2절)이다.
+    constexpr uint64 handlerId = 77;
+    constexpr uint64 sourceId = 78;
+    constexpr uint64 singleId = 79;
+    constexpr int32 spawnNumber = 6;
+    constexpr int32 maxEvents = 9;
+    constexpr int32 minSpawn = 2;
+    PlumeEventHandler handler;
+    handler.id = MakeGuid(handlerId);
+    handler.mode = PlumeScriptExecutionMode::SpawnedParticles;
+    handler.spawnNumber = spawnNumber;
+    handler.maxEventsPerFrame = maxEvents;
+    handler.sourceEmitterId = MakeGuid(sourceId);
+    handler.sourceEventName = scene.Of("LocationEvent");
+    handler.randomSpawnNumber = true;
+    handler.minSpawnNumber = minSpawn;
+    handler.updateInitialValues = false;
+    REQUIRE(static_cast<bool>(version->eventHandlers.TryPushBack(handler)));
+    PlumeEventHandler single;
+    single.id = MakeGuid(singleId);
+    single.mode = PlumeScriptExecutionMode::SingleParticle;
+    REQUIRE(static_cast<bool>(version->eventHandlers.TryPushBack(single)));
 #if ROCKS_WITH_EDITOR_DATA
     version->changeNote = Text::FromValue("Faster sparks");
     version->upgradeHook = scene.Of("Plume.UpgradeFire");
@@ -602,6 +632,19 @@ TEST(Plume_EmitterAndScriptPackageRoundTrip) {
 #endif
     CHECK(newVersion->emitterDependencies.Size() == 1 &&
           newVersion->emitterDependencies[0] == MakeGuid(99));
+    REQUIRE(newVersion->eventHandlers.Size() == 2);
+    const PlumeEventHandler& loadedHandler = newVersion->eventHandlers[0];
+    CHECK(loadedHandler.id == MakeGuid(handlerId));
+    CHECK(loadedHandler.mode == PlumeScriptExecutionMode::SpawnedParticles);
+    CHECK(loadedHandler.spawnNumber == spawnNumber && loadedHandler.maxEventsPerFrame == maxEvents);
+    CHECK(loadedHandler.sourceEmitterId == MakeGuid(sourceId));
+    CHECK(loadedHandler.sourceEventName == scene.Of("LocationEvent"));
+    CHECK(loadedHandler.randomSpawnNumber && loadedHandler.minSpawnNumber == minSpawn);
+    CHECK(!loadedHandler.updateInitialValues);
+    CHECK(newVersion->eventHandlers[1].id == MakeGuid(singleId));
+    CHECK(newVersion->eventHandlers[1].mode == PlumeScriptExecutionMode::SingleParticle);
+    CHECK(newVersion->eventHandlers[1].updateInitialValues);
+    CHECK(oldVersion->eventHandlers.Size() == 0);
     REQUIRE(!newVersion->particleSpawn.Handle().IsNull());
     CHECK(scene.Loaded<PlumeScript>(newVersion->particleSpawn.Handle())->role ==
           PlumeScriptRole::ParticleSpawn);

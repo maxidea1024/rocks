@@ -854,7 +854,14 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
 
 Result<void> World::DumpTickGraph(String& out) noexcept {
     // 대상 이름은 "타입#slot"이다(Actor·Component에는 이름이 없다 — WarnTickCycle과 같다).
-    auto label = [this](ObjectHandle object, FixedStringBuilder& text) noexcept {
+    // Subsystem Tick 함수는 "Subsystem 이름"이다(16.8절 ERD195).
+    auto label = [this](const TickTarget& target, FixedStringBuilder& text) noexcept {
+        if (target.kind == detail::TickKindSubsystem) {
+            (void)text.TryAppendFormat("Subsystem {}", subsystems_.NameAt(target.slot));
+            return;
+        }
+
+        const ObjectHandle object = target.object;
         auto named = With<Object>(object, [&](Object& value) noexcept {
             const TypeLease type = value.GetType();
             (void)text.TryAppendFormat("{}#{}", type.Name(), object.slot);
@@ -891,7 +898,7 @@ Result<void> World::DumpTickGraph(String& out) noexcept {
 
             char storage[MaxTickLabelBytes];
             FixedStringBuilder name{Span<char>(storage)};
-            label(info.target.object, name);
+            label(info.target, name);
             written = AppendFormatted(out, "    {} {} priority={} interval={}{}{}{}", name.View(),
                                       TickHookName(info.target.hook), info.priority,
                                       info.intervalSeconds, info.enabled ? "" : " disabled",
@@ -913,7 +920,7 @@ Result<void> World::DumpTickGraph(String& out) noexcept {
 
                 char before[MaxTickLabelBytes];
                 FixedStringBuilder beforeName{Span<char>(before)};
-                label(target.Value().object, beforeName);
+                label(target.Value(), beforeName);
                 written = AppendFormatted(out, "      after {} {}\n", beforeName.View(),
                                           TickHookName(target.Value().hook));
             }

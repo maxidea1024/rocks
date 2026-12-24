@@ -37,6 +37,10 @@ internal static class CoreKeywordTable
     public static readonly IReadOnlyDictionary<string, string?[]> Templates = new Dictionary<string, string?[]>(StringComparer.Ordinal)
     {
         ["rocks::Array"] = [null],
+        ["rocks::NetArray"] = [null],
+        ["rocks::NetList"] = [null],
+        ["rocks::NetMap"] = [null, null],
+        ["rocks::NetSet"] = [null],
         ["rocks::Optional"] = [null],
         ["rocks::OrderedMap"] = [null, null, "rocks::SeededHash<{0}>", "rocks::Equal<{0}>"],
         ["rocks::OrderedSet"] = [null, "rocks::SeededHash<{0}>", "rocks::Equal<{0}>"],

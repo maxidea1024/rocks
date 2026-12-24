@@ -1,0 +1,39 @@
+// 펴진 velocity 16 × 16 픽셀(타일)의 움직임 범위를 구하는 CS다(엔진 셰이더 타입 MotionBlurTileReduceCompute —
+// Docs/Design/Renderer 51.6.5절 PP3b, UE MotionBlurVelocityFlatten.ush ReduceVelocityFlattenTile). thread 하나가 타일
+// 하나다. 출력은 직교 좌표(색 픽셀)다: 가장 짧은 것 xy·가장 긴 것 zw, 방향 2면 다른 방향의 가장 긴 것 xy.
+// root 상수는 MotionBlurTileReduceRoot(C++ MotionBlurTileReduceConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/MotionBlurTileReduceParameters.rsh"
+#include "/Engine/Generated/RendererShaders/MotionBlurTileReduceConstants.rsh"
+#include "/Engine/Private/PostProcess/MotionBlur/MotionBlurCommon.rsh"
+
+MotionBlurRange MotionBlurPixelRange(int2 pixel) {
+    const int2 last = MotionBlurTileReduceRoot.reduceSizes.xy - 1;
+    const float2 encoded = motionBlurReduceFlat.Load(int3(min(pixel, last), 0)).xy;
+    const float2 polar = float2(encoded.x, MotionBlurDecodeAngle(encoded.y));
+    MotionBlurRange range;
+    range.smallest = polar;
+    range.largest = polar;
+#if MOTION_BLUR_DIRECTIONS > 1
+    range.second = float2(0.0, 0.0);
+#endif
+    return range;
+}
+
+[numthreads(8, 8, 1)]
+void MotionBlurTileReduceCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 tile = int2(id.xy);
+    if (all(tile < MotionBlurTileReduceRoot.reduceSizes.zw)) {
+        const int2 corner = tile * MotionBlurTileSide;
+        MotionBlurRange range = MotionBlurPixelRange(corner);
+        for (int index = 1; index < MotionBlurTileSide * MotionBlurTileSide; ++index) {
+            const int2 offset = int2(uint2(uint(index) % 16u, uint(index) / 16u));
+            range = MotionBlurReduce(range, MotionBlurPixelRange(corner + offset));
+        }
+
+        motionBlurReduceTarget0[tile] = MotionBlurTileRange0(range);
+#if MOTION_BLUR_DIRECTIONS > 1
+        motionBlurReduceTarget1[tile] = float4(MotionBlurToCartesian(range.second), 0.0, 0.0);
+#endif
+    }
+}

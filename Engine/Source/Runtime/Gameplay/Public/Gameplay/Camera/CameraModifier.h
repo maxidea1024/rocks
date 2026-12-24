@@ -8,6 +8,7 @@ namespace rocks {
 
 class CameraDirector;
 struct CameraView;
+struct PostProcessSettings;
 class World;
 
 // CameraDirector의 view를 고치는 단계다(UE UCameraModifier, Docs/Design/EngineRuntime 37.4절).
@@ -107,8 +108,9 @@ public:
     // Director의 ViewTarget()이다(전환 중이면 도착 대상 — 추가 전에는 null 핸들).
     ObjectHandle ViewTarget() const noexcept;
 
-    // view를 고친다(UE ModifyCamera): alpha 갱신 → OnModifyCamera → 꺼짐 대기이고 alpha ≤ 0이면
-    // 꺼짐. 참이면 뒤 modifier를 건너뛴다. 재정의하면 alpha 갱신도 맡는다.
+    // view를 고친다(UE ModifyCamera): alpha 갱신 → OnModifyCamera → OnModifyPostProcess(가중치가
+    // 0보다 크면 Director에 Base 층으로 더한다) → 꺼짐 대기이고 alpha ≤ 0이면 꺼짐. 참이면 뒤
+    // modifier를 건너뛴다. 재정의하면 alpha 갱신도 맡는다.
     virtual bool ModifyCamera(double deltaSeconds, CameraView& view) noexcept;
 
     // 시점 회전 처리다(UE ProcessViewRotation — 37.5절). viewTarget은 지금(나가는) 대상이다.
@@ -120,6 +122,20 @@ public:
 protected:
     // 사용자 hook: view를 고친다. 참이면 뒤 modifier를 건너뛴다.
     virtual bool OnModifyCamera(double deltaSeconds, CameraView& view) noexcept;
+
+    // 사용자 hook: 이번 프레임의 후처리 층을 낸다(UE ModifyPostProcess — 37.4.1절). settings에서 쓸
+    // 필드의 표지를 켜고 weight에 가중치를 넣는다. 0(처음 값)이면 층이 없다. 카메라 설정 위에
+    // 덮으려면 대신 CameraDirector::AddPostProcessLayer를 Override로 부른다.
+    //
+    // 사용 예(서서히 흑백으로):
+    //   void OnModifyPostProcess(double, float& weight, PostProcessSettings& settings) noexcept
+    //       override {
+    //       settings.overrideColorSaturation = true;
+    //       settings.colorSaturation = Vec4d(0.0, 0.0, 0.0, 1.0);
+    //       weight = static_cast<float>(Alpha());
+    //   }
+    virtual void OnModifyPostProcess(double deltaSeconds, float& weight,
+                                     PostProcessSettings& settings) noexcept;
 
     // 사용자 hook: Director에 추가된 뒤(UE AddedToCamera).
     virtual void OnAdded() noexcept {

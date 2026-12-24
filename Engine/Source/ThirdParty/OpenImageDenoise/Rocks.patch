@@ -120,10 +120,10 @@ index 8b99deb..6d3d88e 100644
      std::vector<Ref<PhysicalDevice>> physicalDevices;
    };
 diff --git a/core/device.cpp b/core/device.cpp
-index 9b7b04f..a489b0c 100644
+index 9b7b04f..c897d6b 100644
 --- a/core/device.cpp
 +++ b/core/device.cpp
-@@ -5,7 +5,6 @@
+@@ -5,12 +5,16 @@
  #include "subdevice.h"
  #include "engine.h"
  #include "context.h"
@@ -131,7 +131,34 @@ index 9b7b04f..a489b0c 100644
  #include "rtlightmap_filter.h"
  
  OIDN_NAMESPACE_BEGIN
-@@ -308,6 +307,11 @@ OIDN_NAMESPACE_BEGIN
+ 
+-  thread_local Device::ErrorState Device::globalError;
++  // Rocks: created on the first use, so that threads that never use OIDN construct nothing
++  Device::ErrorState& Device::getGlobalError()
++  {
++    static thread_local ErrorState globalError;
++    return globalError;
++  }
+ 
+   int PhysicalDevice::getInt(const std::string& name) const
+   {
+@@ -126,6 +130,7 @@ OIDN_NAMESPACE_BEGIN
+     }
+     else
+     {
++      ErrorState& globalError = getGlobalError();
+       if (globalError.code == Error::None)
+       {
+         globalError.code = code;
+@@ -152,6 +157,7 @@ OIDN_NAMESPACE_BEGIN
+     }
+     else
+     {
++      ErrorState& globalError = getGlobalError();
+       const Error code = globalError.code;
+       if (outMessage)
+         *outMessage = (code == Error::None) ? nullptr : globalError.message.c_str();
+@@ -308,6 +314,11 @@ OIDN_NAMESPACE_BEGIN
      getEngine()->submitWaitSemaphores(semaphores, values, timeoutsMs, numSemaphores);
    }
  
@@ -143,7 +170,7 @@ index 9b7b04f..a489b0c 100644
    Ref<Filter> Device::newFilter(const std::string& type)
    {
      if (isVerbose(2))
-@@ -315,9 +319,8 @@ OIDN_NAMESPACE_BEGIN
+@@ -315,9 +326,8 @@ OIDN_NAMESPACE_BEGIN
  
      Ref<Filter> filter;
  
@@ -156,7 +183,7 @@ index 9b7b04f..a489b0c 100644
      else
        throw Exception(Error::InvalidArgument, "unknown filter type: '" + type + "'");
 diff --git a/core/device.h b/core/device.h
-index f65f88f..7259bd1 100644
+index f65f88f..70e8731 100644
 --- a/core/device.h
 +++ b/core/device.h
 @@ -57,6 +57,10 @@ OIDN_NAMESPACE_BEGIN
@@ -179,6 +206,15 @@ index f65f88f..7259bd1 100644
      bool isSystemMemorySupported()  const { return systemMemorySupported; }
      bool isManagedMemorySupported() const { return managedMemorySupported; }
      ExternalMemoryTypeFlags getExternalMemoryTypes() const { return externalMemoryTypes; }
+@@ -181,7 +185,7 @@ OIDN_NAMESPACE_BEGIN
+       std::string message;
+     };
+ 
+-    static thread_local ErrorState globalError;
++    static ErrorState& getGlobalError();
+ 
+     ThreadLocal<ErrorState> error;
+     ErrorState asyncError;
 diff --git a/core/engine.cpp b/core/engine.cpp
 index bd318db..b9e25b4 100644
 --- a/core/engine.cpp

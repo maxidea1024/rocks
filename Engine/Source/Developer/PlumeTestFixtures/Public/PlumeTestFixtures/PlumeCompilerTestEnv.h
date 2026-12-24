@@ -96,14 +96,33 @@ inline HalfColumn MakeHalfColumn(usize rows) noexcept {
     return column;
 }
 
+// 이벤트 데이터셋 하나의 열이다(08.21.3절 — 쓰기 스크립트는 출력 열, 처리기 읽기는 입력 열).
+// inputOffset은 noadvance 입력이 읽는 행(이벤트 행)이다.
+struct RunEventSet {
+    RunEventSet() noexcept
+        : floatIn(TestAllocator()), intIn(TestAllocator()), halfIn(TestAllocator()),
+          floatOut(TestAllocator()), intOut(TestAllocator()), halfOut(TestAllocator()) {
+    }
+
+    Array<Column> floatIn;
+    Array<Column> intIn;
+    Array<HalfColumn> halfIn;
+    Array<Column> floatOut;
+    Array<Column> intOut;
+    Array<HalfColumn> halfOut;
+    int32 inputOffset = 0;
+};
+
 // 데이터셋 0(float·int32·half 열)으로 program을 rows행 실행한다. ids가 있으면 바인딩에 건다.
-// program 데이터셋이 둘이면 데이터셋 1은 parameterFloatIn·parameterIntIn 입력 열만 묶는다(시스템
-// 단계 인스턴스 매개변수 — 08.15.5절).
+// program 데이터셋이 둘 이상이면 eventSets가 있으면 데이터셋 1부터 그 열을 묶고(이벤트 —
+// eventSets[k − 1]이 데이터셋 k, 열마다 rows행), 없으면 데이터셋 1은 parameterFloatIn·
+// parameterIntIn 입력 열만 묶는다(시스템 단계 인스턴스 매개변수 — 08.15.5절).
 struct RunData {
     explicit RunData(usize rows) noexcept
         : floatIn(TestAllocator()), intIn(TestAllocator()), halfIn(TestAllocator()),
           floatOut(TestAllocator()), intOut(TestAllocator()), halfOut(TestAllocator()),
-          parameterFloatIn(TestAllocator()), parameterIntIn(TestAllocator()), rowCount(rows) {
+          parameterFloatIn(TestAllocator()), parameterIntIn(TestAllocator()),
+          eventSets(TestAllocator()), rowCount(rows) {
     }
 
     Column& AddParameterFloatIn() noexcept {
@@ -155,6 +174,7 @@ struct RunData {
     Array<HalfColumn> halfOut;
     Array<Column> parameterFloatIn;
     Array<Column> parameterIntIn;
+    Array<RunEventSet> eventSets;
     usize rowCount;
     Span<const uint32> uniforms;
     Span<const PlumeVmBoundExternal> externals;
@@ -224,16 +244,93 @@ inline Result<PlumeVmExecutionReport> Run(const PlumeVmProgram& program, RunData
              "column list failed");
     }
 
-    PlumeVmDataSetBinding bindings[2];
+    PlumeVmDataSetBinding bindings[PlumeVmMaxDataSets];
     bindings[0] = binding;
     bindings[1].inputFloat =
         Span<const float* const>(parameterFloatIn.Data(), parameterFloatIn.Size());
     bindings[1].inputInt32 = Span<const int32* const>(parameterIntIn.Data(), parameterIntIn.Size());
     bindings[1].inputRowCount = static_cast<int32>(data.rowCount);
+    usize setCount = program.DataSetCount() > 1 ? 2 : 1;
+    // 이벤트 데이터셋 열 목록(데이터셋마다 종류 여섯 — 실행이 끝날 때까지 산다)이다.
+    Array<Array<const float*>> eventFloatIn(TestAllocator());
+    Array<Array<const int32*>> eventIntIn(TestAllocator());
+    Array<Array<const uint16*>> eventHalfIn(TestAllocator());
+    Array<Array<float*>> eventFloatOut(TestAllocator());
+    Array<Array<int32*>> eventIntOut(TestAllocator());
+    Array<Array<uint16*>> eventHalfOut(TestAllocator());
+    if (!data.eventSets.IsEmpty()) {
+        Need(data.eventSets.Size() + 1 <= PlumeVmMaxDataSets, "too many event sets");
+        setCount = data.eventSets.Size() + 1;
+        for (RunEventSet& set : data.eventSets) {
+            Need(eventFloatIn.TryPushBack(Array<const float*>(TestAllocator())).IsOk() &&
+                     eventIntIn.TryPushBack(Array<const int32*>(TestAllocator())).IsOk() &&
+                     eventHalfIn.TryPushBack(Array<const uint16*>(TestAllocator())).IsOk() &&
+                     eventFloatOut.TryPushBack(Array<float*>(TestAllocator())).IsOk() &&
+                     eventIntOut.TryPushBack(Array<int32*>(TestAllocator())).IsOk() &&
+                     eventHalfOut.TryPushBack(Array<uint16*>(TestAllocator())).IsOk(),
+                 "event column list failed");
+            for (Column& column : set.floatIn) {
+                Need(eventFloatIn.Last()
+                         .TryPushBack(reinterpret_cast<const float*>(column.Data()))
+                         .IsOk(),
+                     "event column list failed");
+            }
+
+            for (Column& column : set.intIn) {
+                Need(eventIntIn.Last()
+                         .TryPushBack(reinterpret_cast<const int32*>(column.Data()))
+                         .IsOk(),
+                     "event column list failed");
+            }
+
+            for (HalfColumn& column : set.halfIn) {
+                Need(eventHalfIn.Last().TryPushBack(column.Data()).IsOk(),
+                     "event column list failed");
+            }
+
+            for (Column& column : set.floatOut) {
+                Need(eventFloatOut.Last()
+                         .TryPushBack(reinterpret_cast<float*>(column.Data()))
+                         .IsOk(),
+                     "event column list failed");
+            }
+
+            for (Column& column : set.intOut) {
+                Need(eventIntOut.Last().TryPushBack(reinterpret_cast<int32*>(column.Data())).IsOk(),
+                     "event column list failed");
+            }
+
+            for (HalfColumn& column : set.halfOut) {
+                Need(eventHalfOut.Last().TryPushBack(column.Data()).IsOk(),
+                     "event column list failed");
+            }
+        }
+
+        for (usize index = 0; index < data.eventSets.Size(); ++index) {
+            PlumeVmDataSetBinding& event = bindings[index + 1];
+            event = PlumeVmDataSetBinding();
+            event.inputFloat =
+                Span<const float* const>(eventFloatIn[index].Data(), eventFloatIn[index].Size());
+            event.inputInt32 =
+                Span<const int32* const>(eventIntIn[index].Data(), eventIntIn[index].Size());
+            event.inputHalf =
+                Span<const uint16* const>(eventHalfIn[index].Data(), eventHalfIn[index].Size());
+            event.inputOffset = data.eventSets[index].inputOffset;
+            event.inputRowCount = static_cast<int32>(data.rowCount);
+            event.outputFloat =
+                Span<float* const>(eventFloatOut[index].Data(), eventFloatOut[index].Size());
+            event.outputInt32 =
+                Span<int32* const>(eventIntOut[index].Data(), eventIntOut[index].Size());
+            event.outputHalf =
+                Span<uint16* const>(eventHalfOut[index].Data(), eventHalfOut[index].Size());
+            event.outputCapacity = static_cast<int32>(data.rowCount);
+        }
+    }
+
     PlumeVmExecuteArgs args;
     args.rowCount = static_cast<int32>(data.rowCount);
     args.uniforms = data.uniforms;
-    args.dataSets = Span<const PlumeVmDataSetBinding>(bindings, program.DataSetCount() > 1 ? 2 : 1);
+    args.dataSets = Span<const PlumeVmDataSetBinding>(bindings, setCount);
     args.externals = data.externals;
     args.options.width = data.width;
     args.randomSeed = data.randomSeed;

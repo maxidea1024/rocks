@@ -21,7 +21,8 @@ namespace rocks::graphics {
 //
 // 구현 규약:
 // - 프레임 2개를 동시에 진행하며 프레임 slot 재사용은 해당 fence 완료로 판정한다.
-// - 스왑체인은 flip-model(R8G8B8A8_UNORM 버퍼, RGBA8UnormSrgb RTV)이다.
+// - 스왑체인은 flip model이다. 버퍼와 RTV 형식은 색 공간이
+// 정한다(SwapChainBufferFormat·SwapChainFormat).
 // - 정점 버퍼는 upload heap에 두고(정적 소량 데이터), 텍스처는 default heap에 복사 후 GPU 완료를
 // 기다린다.
 // - 셰이더는 쿠킹된 DXIL(D3D12_SM6, CreateShader)이다. 정점 입력 시맨틱은 ATTRIBUTE{location},

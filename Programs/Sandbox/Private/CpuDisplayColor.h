@@ -28,6 +28,14 @@ int EncodeSrgb8(double linear) noexcept;
 void FilmicDisplayLinear(const double (&linear)[3], const render::TonemapConstants& constants,
                          double (&display)[3]) noexcept;
 
+// FilmicDisplayLinear의 두 단계다. 사이에 색 보정이 들어간다(Renderer 51.8.3절 PP5a).
+// 선형 sRGB → 넓힌 선형 AP1(exposure[2]만 쓴다)이다.
+void ExpandGamutToAP1(const double (&linear)[3], const render::TonemapConstants& constants,
+                      double (&colorAP1)[3]) noexcept;
+// 선형 AP1 → filmic 표시 색(선형 sRGB)이다.
+void FilmicDisplayFromAP1(const double (&colorAP1)[3], const render::TonemapConstants& constants,
+                          double (&display)[3]) noexcept;
+
 // UE FilmToneMap이다(입력 AP1, 출력 AP1 0 이상 — film 칸만 쓴다). exposure fusion CPU 참조(Renderer
 // 51.4.4절 PP1d)가 회색 (L, L, L)로 부른다.
 void FilmToneMapAP1(const double (&colorAP1)[3], const render::TonemapConstants& constants,

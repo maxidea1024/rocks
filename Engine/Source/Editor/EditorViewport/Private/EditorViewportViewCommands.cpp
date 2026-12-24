@@ -52,6 +52,27 @@ Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
         return mapped;
     }
 
+    // 노출 토글이다(UE SEditorViewport::ChangeExposureSetting — 켜짐 = 게임 설정).
+    if (auto mapped =
+            list.Map(EditorViewportToggleGameExposureCommand,
+                     {.execute = Delegate<void()>::CreateLambda([target]() noexcept {
+                          EditorViewportExposure exposure = target->Exposure();
+                          exposure.fixed = !exposure.fixed;
+                          if (auto changed = target->SetExposure(exposure); !changed) {
+                              Log::Warning(LogEditorViewport,
+                                           "The viewport exposure could not be changed ({Error})",
+                                           ErrorCodeName(changed.Error()));
+                              return;
+                          }
+
+                          target->CommitExposure();
+                      }),
+                      .isChecked = Delegate<bool()>::CreateLambda(
+                          [target]() noexcept { return !target->Exposure().fixed; })});
+        !mapped) {
+        return mapped;
+    }
+
     return list.Map(EditorViewportToggleGridCommand,
                     {.execute = Delegate<void()>::CreateLambda(
                          [target]() noexcept { target->SetGridVisible(!target->IsGridVisible()); }),

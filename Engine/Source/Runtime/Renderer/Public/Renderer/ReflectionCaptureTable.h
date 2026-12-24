@@ -110,7 +110,9 @@ public:
 
     // 프레임 capture 계획을 세우고 찍을 capture를 찍은 것으로 표시한다(30.3절 찍는 시점·예산). sky
     // light가 생기거나 없어지거나 문턱이 바뀌면 모두 다시 찍는다(capture α가 달라진다). 한도 밖으로
-    // 밀린 capture는 slot을 놓고 다시 들어오면 다시 찍는다. capturesPerFrame 0은 대기 전부다.
+    // 밀린 capture는 slot을 놓고 다시 들어오면 다시 찍는다. capturesPerFrame 0은 대기 전부다. 첫
+    // 적재분(대기가 처음 빌 때까지)은 capturesPerFrame과 상관없이 모두 찍는다(개정 628 — UE처럼
+    // 찍히지 않은 capture가 있는 첫 화면을 보이지 않는다).
     // 실패는 out의 OutOfMemory뿐이다(그때 표의 capture 상태는 바뀌지 않는다).
     // allowCapture가 거짓이면(장면이 아직 그릴 준비가 안 됐다 — 30.3절 RS7b4) 이번 프레임에 찍지
     // 않고 셰이딩 목록만 만든다.
@@ -147,6 +149,8 @@ private:
     Array<uint32> slots_;
     // slot 사용 표지(index = slot)다.
     Array<bool> slotUsed_;
+    // 첫 적재분을 다 찍었는가다(그 뒤부터 capturesPerFrame을 지킨다).
+    bool firstCapturesDone_ = false;
     bool skyKnown_ = false;
     bool skyPresent_ = false;
     double skyThreshold_ = 0.0;

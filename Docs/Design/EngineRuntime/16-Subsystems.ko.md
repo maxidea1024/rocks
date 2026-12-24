@@ -74,3 +74,42 @@
 - 통지는 private `NotifyWorldDestroyed`(client → Engine Subsystem 초기화 순, 그동안 `DestroyWorld`는 5단계로)를 `DestroyWorldNow`와 `CreateWorld` 실패 분기가 같이 쓴다. 생성 실패 분기의 `Shutdown` 실패는 Fatal "World {World} could not shut down after its creation failed ({Error}); the engine cannot keep or retry it"이다.
 - GameInstance 창: GameInstance Subsystem → (`visible`이면) `SubsystemKeyOf<input::ActionNameDictionary>()`에 `ActionNames()` → `Engine::FindOuterObject`. `ActionNameDictionary`에 `ROCKS_DECLARE_NATIVE_TYPE_KEY`(InputActions export).
 - 시험: `Engine_OuterObjectKeysFindContractObjects`·`Engine_OuterObjectKeyConflictsFailInitialization`·`Engine_WorldDestroyedNotifiesSubsystems`(`EngineOuterObjectTests.cpp`), `GameInstance_OuterWindowOffersActionNames`.
+
+### 16.8 요청 — WorldSubsystem tick 함수(Plume PU5h, 2026-12-23)
+
+[Plume](../Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md) 8.22.2절 요청이다. UE `FNiagaraWorldManager`는 Actor에 매이지 않은 `FTickFunction`을 tick 그룹마다 건다(`NiagaraWorldManager.cpp:447–469`). 지금 Rocks에서 Tick하는 WorldSubsystem은 LateUpdate 시작 한 자리(16.5절)에서만 돈다. 그래서 컴포넌트 보조 Tick 항목(15.6절 ERD148)과 같은 꼴의 subsystem 대상을 더한다.
+
+- `WorldSubsystem::OnTickFunction(World&, uint8 function, const TickContext&)`: 기본은 빈 몸이다.
+- `World::RegisterSubsystemTickFunction(WorldSubsystem&, uint8 function, const TickFunctionSettings&)`:
+  - 대상: subsystem은 객체가 아니어서 `ObjectHandle`이 없다. 그래서 `TickTarget`에 `uint32 slot`(종류별 번호, 기본 0)을 더한다. subsystem 대상은 kind `TickKindSubsystem`(2), slot = World subsystem 목록 번호, hook = `TickHookFunctionFirst` + function이고 object는 빈 handle이다.
+  - `World::ExecuteTick`은 kind로 나눈다. 지금은 Actor가 아닌 대상을 모두 Component로 다루는데, Component·Subsystem을 따로 처리하고 모르는 kind는 assert로 막는다.
+  - 설정 검사는 `RegisterTickFunction`과 같다(`Physics` phase 불가).
+  - 결과는 `Result<void>`다. Actor·Component와의 선행 의존은 걸지 않는다. UE World 관리자에도 컴포넌트 선행이 없고, 의존 API `TickPoint`는 객체 대상뿐이다.
+  - 오류:
+    - 이 World의 초기화된 subsystem이 아님, 어느 subsystem의 `Initialize` 안(앞서 초기화한 subsystem도 — 뒤 subsystem이 실패하면 되돌림이 지운다), 함수 번호 ≥ 4: `InvalidArgument`.
+    - 같은 번호가 이미 등록됨: `AlreadyExists`.
+    - World가 Initialized·Playing이 아님: `NotReady`. `PostInitialize`·`OnWorldBeginPlay`·게임 진행 중에 부를 수 있다.
+- `UnregisterSubsystemTickFunction(WorldSubsystem&, uint8)`, `SetSubsystemTickFunctionEnabled(WorldSubsystem&, uint8, bool)`.
+- 수명:
+  - World는 `PreDeinitialize`·`Deinitialize`를 부르기 전에 그 subsystem의 항목을 모두 푼다.
+  - 실행 중에 해제하면 남은 실행에서 바로 빠진다(15.6절과 같다).
+- 실행 조건:
+  - World가 Playing일 때만 돈다.
+  - pause 정책은 `tickWhenPaused`를 따른다.
+  - 함수 번호는 subsystem마다 0–3이다(`SubsystemTickFunctionCount` — 컴포넌트 보조 Tick과 같다).
+  - Playing이 아닌 World(Initialized의 Tick, EndPlay 뒤)에서는 등록이 남아도 건너뛴다(`skippedTicks`에 세지 않는다). tickable subsystem의 `OnTick`(16.5절)은 Initialized World의 Tick에서도 돈다는 점이 다르다.
+  - 해제·끄기는 실행 중인 단계의 남은 실행에서 바로 빠지고, 등록은 다음 단계 경계부터다.
+
+| ERD195 | WorldSubsystem tick 함수(`RegisterSubsystemTickFunction`·`OnTickFunction`). Actor·Component 대상 항목과 같은 스케줄러·pause 정책을 쓴다(`TickTarget.slot`, 선행 의존 없음) | UE World 관리자 `FTickFunction`(Actor 없음)과 같다. 숨은 Actor 우회를 쓰지 않는다 |
+
+시험(Plume PU5h1이 구현과 함께 둔다):
+- phase·priority 차례.
+- pause.
+- 실행 중 해제.
+- Deinitialize 앞 자동 해제.
+- Actor·Component 항목과 섞인 phase에서 차례.
+- 오류마다.
+
+구현 기록(Plume PU5h1a, 2026-12-23):
+- 파일: `World/Private/WorldSubsystemTicks.cpp`(등록·해제·켜짐·실행), `WorldTicks.cpp`(`ExecuteTick` kind 갈래), `World.cpp`(Shutdown·초기화 되돌림 해제), `WorldTickDependencies.cpp`(`DumpTickGraph` 이름 "Subsystem 이름"), `WorldTypes.h`(`SubsystemTickFunctionCount`·`TickKindSubsystem`), `TickScheduler.h`(`TickTarget.slot`).
+- 시험(`World/Tests/WorldSubsystemTickFunctionTests.cpp`): `World_SubsystemTickFunctionPhasesAndPriority`, `…PauseAndEnabled`, `…UnregisterDuringRunAndShutdown`, `…Errors`, `…BeginPlayRegistrationAndDisableDuringRun`, `…RejectedDuringInitializeRollback`.

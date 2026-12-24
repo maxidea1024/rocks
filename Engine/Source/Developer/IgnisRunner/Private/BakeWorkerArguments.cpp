@@ -8,6 +8,7 @@ namespace rocks::ignis {
 namespace BakeWorkerArguments_cpp {
 
 constexpr StringView TestHooksOption = "--test-hooks";
+constexpr StringView PrintVersionOption = "--print-version";
 // MiB를 byte로 바꿔도 넘치지 않는 상한이다.
 constexpr uint64 MaxBudgetMiB = NumericLimits<uint64>::Max() >> 20;
 
@@ -51,6 +52,12 @@ bool ReadHook(StringView argument, BakeRunHooks& hooks) noexcept {
            ReadCount(value, hooks.hangAfterUnits);
 }
 
+bool ReadDenoiser(StringView value, BakeWorkerArguments& out) noexcept {
+    out.denoise = value == "None" ? LightBakeDenoiseMode::None : LightBakeDenoiseMode::OnCompletion;
+    out.denoiser = value == "Oidn" ? LightBakeDenoiser::Oidn : LightBakeDenoiser::FireflyRemover;
+    return value == "None" || value == "Oidn" || value == "FireflyRemover";
+}
+
 // 인자 하나를 읽는다. 모르는 인자나 잘못된 값이면 false다.
 bool ReadArgument(StringView argument, bool allowsHooks, BakeWorkerArguments& out) noexcept {
     switch (ParseCommandProgressArgument(argument, out.progress)) {
@@ -76,6 +83,15 @@ bool ReadArgument(StringView argument, bool allowsHooks, BakeWorkerArguments& ou
     if (ReadValue(argument, "--backend", value)) {
         out.backend = BakeBackendKind::Cpu;
         return value == "Cpu";
+    }
+
+    if (ReadValue(argument, "--denoiser", value)) {
+        return ReadDenoiser(value, out);
+    }
+
+    if (argument == PrintVersionOption) {
+        out.printsVersion = true;
+        return true;
     }
 
     if (ReadValue(argument, "--threads", value)) {
@@ -106,7 +122,7 @@ bool ParseBakeWorkerArguments(Span<const StringView> arguments, BakeWorkerArgume
         }
     }
 
-    return !out.scenePath.IsEmpty() && !out.outDirectory.IsEmpty();
+    return out.printsVersion || (!out.scenePath.IsEmpty() && !out.outDirectory.IsEmpty());
 }
 
 } // namespace rocks::ignis

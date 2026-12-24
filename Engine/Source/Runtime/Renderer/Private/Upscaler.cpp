@@ -1,5 +1,7 @@
 #include <Renderer/Upscaler.h>
 
+#include "TemporalResolveFlags.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/FullscreenPass.h>
@@ -17,13 +19,6 @@ namespace {
 TraceScopeName SpatialUpscalePassName("Renderer.PostUpscale");
 TraceScopeName TemporalUpscalePassName("Renderer.PostTemporalAA");
 TraceScopeName TemporalMainPassName("Renderer.PostTemporalAAMain");
-// 양자화 프레임 주기(UE StateFrameIndexMod8)와 셰이더 표지
-// bit(PostTemporalAAConstants::history.w)다.
-constexpr uint32 TemporalQuantizationPeriod = 8;
-constexpr uint32 TemporalFlagCut = 1;
-constexpr uint32 TemporalFlagExposure = 2;
-constexpr uint32 TemporalFlagNoVelocity = 4;
-constexpr uint32 TemporalFlagAlpha = 8;
 
 // TAA dispatch 기록이다(pass 람다가 값으로 잡는다).
 struct TemporalDispatch {
@@ -257,19 +252,20 @@ Result<GraphTexture> TemporalUpscaler::AddPasses(RenderGraph& graph, PipelineCac
     dispatch.groups =
         GroupCountFor(desc.width, desc.height, PostTemporalAAGroupSide, PostTemporalAAGroupSide);
     const IntVec2 historySize = history ? inputs.historySize : inputs.colorExtent;
-    const uint32 flags = (history ? 0u : TemporalFlagCut) |
-                         (inputs.exposure.IsNull() ? 0u : TemporalFlagExposure) |
-                         (inputs.motion.IsNull() ? TemporalFlagNoVelocity : 0u) |
-                         (inputs.propagateAlpha ? TemporalFlagAlpha : 0u);
+    const uint32 flags = (history ? 0u : temporal_resolve::FlagCut) |
+                         (inputs.exposure.IsNull() ? 0u : temporal_resolve::FlagExposure) |
+                         (inputs.motion.IsNull() ? temporal_resolve::FlagNoVelocity : 0u) |
+                         (inputs.propagateAlpha ? temporal_resolve::FlagAlpha : 0u);
     PostTemporalAAConstants& constants = dispatch.constants;
     constants.clipToPrevClip = ToShaderMatrix(history ? inputs.clipToPrevClip : Mat4d::Identity());
     constants.inputRect = {inputs.colorRectMin.x, inputs.colorRectMin.y, inputs.renderSize.x,
                            inputs.renderSize.y};
     constants.extents = {inputs.colorExtent.x, inputs.colorExtent.y, inputs.outputSize.x,
                          inputs.outputSize.y};
-    constants.jitterExposure = {inputs.jitter.x, inputs.jitter.y,
-                                static_cast<float>(inputs.frameIndex % TemporalQuantizationPeriod),
-                                1.0f / inputs.preExposure};
+    constants.jitterExposure = {
+        inputs.jitter.x, inputs.jitter.y,
+        static_cast<float>(inputs.frameIndex % temporal_resolve::QuantizationPeriod),
+        1.0f / inputs.preExposure};
     constants.history = {static_cast<float>(historySize.x), static_cast<float>(historySize.y),
                          history ? inputs.preExposure / inputs.historyPreExposure : 1.0f,
                          static_cast<float>(flags)};

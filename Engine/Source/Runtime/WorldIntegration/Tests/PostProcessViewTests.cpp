@@ -1,5 +1,8 @@
-#include <Platform/Memory.h>
+#include <Core/Diagnostics/LogStructure.h>
 #include <TestSupport/Test.h>
+#include <World/PostProcess/PostProcessMatteBoxFlag.generated.h>
+#include <World/PostProcess/PostProcessSettings.generated.h>
+#include <World/PostProcess/PostProcessTypes.generated.h>
 #include <WorldIntegration/Rendering/PostProcessView.h>
 
 // World 후처리 값 → 장면 view 후처리 변환 시험이다(Docs/Design/EngineRuntime 28.4.1절).
@@ -19,10 +22,6 @@ rocks::render::PostSettings HostPost() noexcept {
     return post;
 }
 
-bool SameText(const char* first, const char* second) noexcept {
-    return first != nullptr && second != nullptr && rocks::platform::CStringEquals(first, second);
-}
-
 } // namespace post_process_view_tests_file
 
 // override가 하나도 없으면 아무것도 바꾸지 않는다(호스트 값 유지).
@@ -31,8 +30,6 @@ TEST(PostProcessView_NoOverrideKeepsHostValues) {
     const rocks::PostProcessViewApply result =
         rocks::ApplyPostProcessToView(rocks::PostProcessSettings(), post);
     CHECK(result.applied == 0u);
-    CHECK(result.unsupported == 0u);
-    CHECK(result.firstUnsupported == nullptr);
     CHECK(post.bloomIntensity == post_process_view_tests_file::HostBloomIntensity);
     CHECK(post.vignetteIntensity == post_process_view_tests_file::HostVignette);
     CHECK(post.exposureBias == post_process_view_tests_file::HostExposureBias);
@@ -70,7 +67,6 @@ TEST(PostProcessView_ExposureFieldsCopy) {
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
     CHECK(result.applied == 12u);
-    CHECK(result.unsupported == 0u);
     CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Manual);
     CHECK(post.exposureBias == -2.0f);
     CHECK(post.exposureMinEv100 == 1.5f);
@@ -123,7 +119,6 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
     post.exposureMethod = rocks::render::AutoExposureMethod::Manual;
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
     CHECK(result.applied == 14u);
-    CHECK(result.unsupported == 0u);
     CHECK(post.filmSlope == 0.7f);
     CHECK(post.filmToe == 0.4f);
     CHECK(post.filmShoulder == 0.3f);
@@ -140,39 +135,183 @@ TEST(PostProcessView_FilmBloomVignetteAoCopy) {
     CHECK(post.exposureBias == post_process_view_tests_file::HostExposureBias);
 }
 
-// 렌더러에 대응이 없는 override는 옮기지 않고 세며, 첫 이름은 처리 순서(색 보정 → 톤 매핑 →
-// fringe → bloom 방식 → 렌즈 → DOF·motion blur)의 첫 것이다.
-TEST(PostProcessView_UnsupportedCounted) {
+// 흰색 균형·전체 색 보정·톤 매핑 방식을 옮긴다(Docs/Design/Renderer 51.8.2절 PP5a).
+TEST(PostProcessView_ColorCopy) {
     rocks::PostProcessSettings settings;
+    settings.overrideTemperatureType = true;
+    settings.temperatureType = rocks::TemperatureMethod::ColorTemperature;
+    settings.overrideWhiteTemp = true;
+    settings.whiteTemp = 4000.0f;
+    settings.overrideWhiteTint = true;
+    settings.whiteTint = -0.25f;
     settings.overrideColorSaturation = true;
+    settings.colorSaturation = rocks::Vec4d(0.5, 1.0, 1.5, 2.0);
+    settings.overrideColorContrast = true;
+    settings.colorContrast = rocks::Vec4d(1.25, 1.0, 1.0, 1.0);
+    settings.overrideColorGamma = true;
+    settings.colorGamma = rocks::Vec4d(1.0, 0.75, 1.0, 1.0);
+    settings.overrideColorGain = true;
+    settings.colorGain = rocks::Vec4d(1.0, 1.0, 0.5, 1.0);
+    settings.overrideColorOffset = true;
+    settings.colorOffset = rocks::Vec4d(0.0, 0.0, 0.0, 0.125);
     settings.overrideTonemappingMethod = true;
     settings.tonemappingMethod = rocks::TonemappingMethod::StandardAces;
+    rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
+    const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
+    CHECK(result.applied == 9u);
+    rocks::render::PostColorSettings expected;
+    expected.temperatureMethod = rocks::render::TemperatureMethod::ColorTemperature;
+    expected.whiteTemperature = 4000.0f;
+    expected.whiteTint = -0.25f;
+    expected.global.saturation[0] = 0.5f;
+    expected.global.saturation[2] = 1.5f;
+    expected.global.saturation[3] = 2.0f;
+    expected.global.contrast[0] = 1.25f;
+    expected.global.gamma[1] = 0.75f;
+    expected.global.gain[2] = 0.5f;
+    expected.global.offset[3] = 0.125f;
+    expected.tonemappingMethod = rocks::render::TonemappingMethod::StandardAces;
+    CHECK(post.color == expected);
+
+    // World는 0 이하의 색온도도 받는다. 렌더러가 받는 가장 낮은 값이 된다.
+    settings.whiteTemp = -1.0f;
+    (void)rocks::ApplyPostProcessToView(settings, post);
+    CHECK(post.color.whiteTemperature == 1.0f);
+}
+
+// bloom 방식, 노출 방식, DOF 초점 거리·센서 폭, motion blur, 색수차·lens flare·film grain 세기를
+// 옮긴다(Docs/Design/Renderer 51.4.2절 PP1b2·51.5.2절 PP2·51.6.2절 PP3·51.7.2절 PP4·51.8.11절
+// PP5c).
+TEST(PostProcessView_BloomLensDepthOfFieldAndMotionCopied) {
+    rocks::PostProcessSettings settings;
     settings.overrideBloomMethod = true;
     settings.bloomMethod = rocks::BloomMethod::Convolution;
     settings.overrideAutoExposureMethod = true;
     settings.autoExposureMethod = rocks::AutoExposureMethod::Basic;
+    settings.overrideSceneFringeIntensity = true;
+    settings.sceneFringeIntensity = 2.0f;
     settings.overrideLensFlareIntensity = true;
+    settings.lensFlareIntensity = 0.75f;
     settings.overrideFilmGrainIntensity = true;
+    // World는 음수도 받는다. 렌더러에는 끔이다.
+    settings.filmGrainIntensity = -1.0f;
     settings.overrideDepthOfFieldFocalDistance = true;
+    settings.depthOfFieldFocalDistance = 250.0f;
+    settings.overrideDepthOfFieldSensorWidth = true;
+    settings.depthOfFieldSensorWidth = 36.0f;
     settings.overrideMotionBlurAmount = true;
+    settings.motionBlurAmount = 0.25f;
+    settings.overrideMotionBlurMax = true;
+    settings.motionBlurMax = 12.0f;
+    settings.overrideMotionBlurTargetFps = true;
+    settings.motionBlurTargetFps = 0;
+    settings.overrideMotionBlurPerObjectSize = true;
+    settings.motionBlurPerObjectSize = 3.0f;
     settings.overrideVignetteIntensity = true;
     settings.vignetteIntensity = 0.25f;
+    // 부호 있는 값의 32 bit가 그대로 간다(51.9.7절 PP6d).
+    settings.overrideUserFlags = true;
+    settings.userFlags = -2;
     rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
-    CHECK(result.unsupported == 7u);
-    CHECK(result.applied == 2u);
-    CHECK(post_process_view_tests_file::SameText(result.firstUnsupported, "ColorSaturation"));
-    // 노출 방식 Basic은 옮기고(51.4.2절 PP1b2) 지원하지 않는 값은 호스트 값을 바꾸지 않는다.
+    CHECK(result.applied == 13u);
+    CHECK(post.userFlags == 0xfffffffeu);
+    CHECK(post.bloomMethod == rocks::render::BloomMethod::Convolution);
     CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Basic);
     CHECK(post.vignetteIntensity == 0.25f);
+    CHECK(post.depthOfField.focalDistance == 250.0f && post.depthOfField.sensorWidth == 36.0f);
+    CHECK(post.motionBlur.amount == 0.25f && post.motionBlur.max == 12.0f &&
+          post.motionBlur.targetFps == 0 && post.motionBlur.perObjectSize == 3.0f);
+    CHECK(post.lens.fringeIntensity == 2.0f && post.lens.lensFlareIntensity == 0.75f &&
+          post.lens.filmGrainIntensity == 0.0f);
 
-    // Basic 하나만 있으면 지원 안 함이 없다(렌더러 Basic 노출 — 51.4.2절 PP1b2).
+    // Basic 하나만 있어도 같다(51.4.2절 PP1b2).
     rocks::PostProcessSettings basic;
     basic.overrideAutoExposureMethod = true;
     basic.autoExposureMethod = rocks::AutoExposureMethod::Basic;
     rocks::render::PostSettings other = post_process_view_tests_file::HostPost();
     const rocks::PostProcessViewApply only = rocks::ApplyPostProcessToView(basic, other);
-    CHECK(only.unsupported == 0u);
     CHECK(only.applied == 1u);
     CHECK(other.exposureMethod == rocks::render::AutoExposureMethod::Basic);
+}
+
+namespace {
+
+// 리플렉션으로 표지를 모두 켜고 센다.
+struct EnableEveryPostProcessOverride {
+    rocks::uint32 count = 0;
+
+    template <class T>
+    void Field(rocks::LogStaticName, const T&) noexcept {
+    }
+
+    // 값이 bool인 필드는 이름으로 가른다.
+    void Field(rocks::LogStaticName name, const bool& member) noexcept {
+        if (name.View().StartsWith(rocks::StringView("override"))) {
+            // member는 시험이 만든 non-const 설정의 필드다.
+            const_cast<bool&>(member) = true;
+            ++count;
+        }
+    }
+};
+
+} // namespace
+
+// 표지마다 옮기는 곳이 하나씩 있다. 필드를 더하고 view 복사를 빠뜨리면 수가 어긋난다. 기본값을 모두
+// 옮겨도 렌더 기본값은 lens flare 세기만 달라진다(UE도 생성자 기본과 프로젝트 기본이 다르다).
+TEST(PostProcessView_EveryOverrideIsCopied) {
+    rocks::PostProcessSettings settings;
+    EnableEveryPostProcessOverride visitor;
+    rocks::GeneratedType<rocks::PostProcessSettings>::VisitFields(settings, visitor);
+    rocks::render::PostSettings post;
+    const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
+    CHECK(visitor.count > 0u && result.applied == visitor.count);
+
+    const rocks::render::PostSettings initial;
+    CHECK(post.color == initial.color && post.motionBlur == initial.motionBlur);
+    for (rocks::uint32 stage = 0; stage < rocks::render::PostSettings::BloomStageCount; ++stage) {
+        CHECK(post.bloomSizes[stage] == initial.bloomSizes[stage]);
+        CHECK(post.bloomTints[stage][2] == initial.bloomTints[stage][2]);
+    }
+
+    for (rocks::uint32 index = 0; index < rocks::render::PostLensSettings::LensFlareCount;
+         ++index) {
+        CHECK(post.lens.lensFlareTints[index] == initial.lens.lensFlareTints[index]);
+    }
+
+    CHECK(post.lens.lensFlareIntensity == 1.0f && initial.lens.lensFlareIntensity == 0.0f);
+    CHECK(post.depthOfField.minFstop == initial.depthOfField.minFstop);
+    CHECK(post.depthOfField.vignetteSize == initial.depthOfField.vignetteSize);
+    CHECK(post.histogramLogMax == initial.histogramLogMax);
+    CHECK(post.ambientOcclusionMipBlend == initial.ambientOcclusionMipBlend);
+    CHECK(post.reflectionMethod == initial.reflectionMethod);
+    CHECK(post.pathTracingSamplesPerPixel == initial.pathTracingSamplesPerPixel);
+}
+
+// 렌더러가 거부하는 값은 받는 가장 가까운 값이 된다(Docs/Design/Renderer 51.9.2절).
+TEST(PostProcessView_ValuesOutsideTheRendererRangeAreClamped) {
+    rocks::PostProcessSettings settings;
+    settings.overrideBloomConvolutionSize = true;
+    settings.bloomConvolutionSize = 4.0f;
+    settings.overrideBloomConvolutionPreFilterMin = true;
+    settings.bloomConvolutionPreFilterMin = -2.0f;
+    settings.overrideDepthOfFieldAspectRatioScalar = true;
+    settings.depthOfFieldAspectRatioScalar = 0.0f;
+    settings.overrideFilmGrainScale = true;
+    settings.filmGrainScale = rocks::Vec2d(-1.0, 2.0);
+    settings.overrideSceneColorTint = true;
+    settings.sceneColorTint = rocks::LinearColor(-1.0f, 0.5f, 2.0f);
+    settings.overrideLensFlareTints = true;
+    settings.lensFlareTints[1] = rocks::LinearColor(0.25f, 0.5f, 0.75f, 0.1f);
+    settings.overrideDepthOfFieldMatteBoxFlags = true;
+    settings.depthOfFieldMatteBoxFlags[0].roll = 90.0f;
+    rocks::render::PostSettings post;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 7u);
+    CHECK(post.convolutionBloom.size == 1.0f && post.convolutionBloom.preFilterMin == 0.0f);
+    CHECK(post.depthOfField.aspectRatioScalar > 0.0f);
+    CHECK(post.lens.filmGrainScale[0] == 0.0f && post.lens.filmGrainScale[1] == 2.0f);
+    CHECK(post.lens.sceneColorTint[0] == 0.0f && post.lens.sceneColorTint[2] == 2.0f);
+    CHECK(post.lens.lensFlareTints[1].color[1] == 0.5f &&
+          post.lens.lensFlareTints[1].position == 0.1f);
+    CHECK(post.depthOfField.matteBoxFlags[0].roll == 90.0f);
 }

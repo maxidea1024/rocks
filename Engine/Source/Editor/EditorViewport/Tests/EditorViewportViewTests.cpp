@@ -151,6 +151,32 @@ struct RecordingInteraction final : public editor::EditorViewportInteraction {
 
 } // namespace
 
+// 노출 덮어쓰기(렌더러 51.4.6절 PP1f5): 바뀔 때만 다시 그리고, 범위 밖·유한하지 않은 값은
+// 거부하며 앞 값을 둔다.
+TEST(EditorViewport_ViewExposure) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    CHECK(view.Exposure() == editor::EditorViewportExposure{});
+    const uint64 before = view.RedrawChanges();
+    REQUIRE(view.SetExposure({.fixed = true, .ev100 = 4.0f}));
+    CHECK(view.RedrawChanges() == before + 1);
+    REQUIRE(view.SetExposure({.fixed = true, .ev100 = 4.0f}));
+    CHECK(view.RedrawChanges() == before + 1);
+
+    constexpr float invalid[] = {editor::EditorViewportMinFixedEv100 - 0.5f,
+                                 editor::EditorViewportMaxFixedEv100 + 0.5f,
+                                 platform::PlatformMath::QuietNaN<float>()};
+    for (const float ev100 : invalid) {
+        auto rejected = view.SetExposure({.fixed = true, .ev100 = ev100});
+        CHECK(!rejected);
+        CHECK(rejected.Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(view.Exposure().ev100 == 4.0f);
+    CHECK(view.RedrawChanges() == before + 1);
+}
+
 TEST(EditorViewport_ViewArrangeAndRealtime) {
     ViewportBench bench(EditorViewportType::Perspective);
     REQUIRE(bench.ok);

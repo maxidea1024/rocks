@@ -206,6 +206,11 @@ public:
         return wireframeColor_[row];
     }
 
+    // custom depth 값(51.9.5절 PP6b)이다.
+    const RenderCustomDepthDesc& CustomDepth(uint32 row) const noexcept {
+        return customDepth_[row];
+    }
+
     double MaxDrawDistance(uint32 row) const noexcept {
         return maxDrawDistance_[row];
     }
@@ -477,6 +482,7 @@ private:
     Array<Vec3d> actorWorldPosition_;
     Array<uint32> flags_;
     Array<Color> wireframeColor_;
+    Array<RenderCustomDepthDesc> customDepth_;
     Array<double> maxDrawDistance_;
     Array<BoxSphereBounds<double>> worldBounds_;
     Array<bool> negativeDeterminant_;

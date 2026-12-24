@@ -17,6 +17,15 @@ inline constexpr StringView ShellWindowMenuName = "Shell.MainMenu.Window";
 // Tools 막대 메뉴다(Window 뒤·Help 앞 — UE MainFrame.MainMenu.Tools, ScriptRuntime 32.121절
 // c2-D5).
 inline constexpr StringView ShellToolsMenuName = "Shell.MainMenu.Tools";
+// Build 막대 메뉴와 조명 묶음이다(Docs/Design/Ignis 14.16.7절 — UE MainFrame.MainMenu.Build의
+// "LevelEditorLighting").
+inline constexpr StringView ShellBuildMenuName = "Shell.MainMenu.Build";
+inline constexpr StringView ShellLightingQualityMenuName = "Shell.MainMenu.Build.LightingQuality";
+inline constexpr StringView ShellBuildLightingSection = "Lighting";
+inline constexpr StringView ShellLightingQualitySection = "QualityLevel";
+inline constexpr StringView ShellBuildLightingEntry = "BuildLighting";
+inline constexpr StringView ShellLightingQualityEntry = "LightingQuality";
+inline constexpr StringView ShellCancelLightingEntry = "CancelLighting";
 inline constexpr StringView ShellHelpMenuName = "Shell.MainMenu.Help";
 // 막대의 Help 항목 이름이다(자리 대상 — 기능 모듈 막대 메뉴는 Before 이것으로 단다, UE
 // LevelEditor.MainMenu "Help").

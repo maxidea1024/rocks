@@ -111,8 +111,8 @@ double ViewTargetBlend::Alpha(double t) const noexcept {
 
 CameraDirector::CameraDirector(Allocator& allocator) noexcept
     : Actor(allocator), blendCompleted(allocator), audioFadeChanged(allocator),
-      modifierAllocator_(&allocator), modifiers_(allocator), snapshot_(allocator),
-      doomed_(allocator) {
+      modifierAllocator_(&allocator), postProcessLayers_(allocator), modifiers_(allocator),
+      snapshot_(allocator), doomed_(allocator) {
     current_.view.aspectRatio = DefaultAspectRatio;
     current_.view.orthoWidth = DefaultOrthoWidth;
     pending_.view = current_.view;
@@ -351,7 +351,9 @@ void CameraDirector::UpdateCamera(double deltaSeconds) noexcept {
             result = current_.view;
         } else if (blendTimeToGo_ > 0.0) {
             const double t = (blend_.blendTime - blendTimeToGo_) / blend_.blendTime;
-            result.Blend(pending_.view, blend_.Alpha(t));
+            const double alpha = blend_.Alpha(t);
+            AddIncomingPostProcess(alpha);
+            result.Blend(pending_.view, alpha);
         } else {
             current_ = pending_;
             pending_.target = {};
@@ -441,7 +443,9 @@ void CameraDirector::ComputeView(ViewTargetSlot& slot, double deltaSeconds) noex
         view.constrainAspectRatio = info.constrainAspectRatio;
         view.offCenterProjectionOffset = info.offCenterProjectionOffset;
         view.perspectiveNearClipPlane = info.perspectiveNearClipPlane;
-        view.lens = info.lens;
+        view.postProcessSettings = info.postProcessSettings;
+        view.postProcessBlendWeight = info.postProcessBlendWeight;
+        view.postProcessSource = info.postProcessSource;
         if (info.usePawnControlRotation && pawn) {
             view.rotation = pawn.Value();
         } else if (auto rotator = Rotator<double>::TryFromQuaternion(info.rotation)) {
@@ -581,6 +585,9 @@ void CameraDirector::FlushAfterShakeCall() noexcept {
 void CameraDirector::ApplyCameraModifiers(double deltaSeconds, CameraView& view) noexcept {
     // 사본을 돈다(UE ForEachCameraModifier — 37.4절).
     // index로 돈다 — modifier가 순회 중 추가하면 사본 용량을 다시 잡을 수 있다.
+    // 앞 계산의 후처리 층을 비운다(UE ApplyCameraModifiers의 ClearCachedPPBlends — 전환 중에는 도착
+    // 대상 계산이 더한 층만 남는다).
+    postProcessLayers_.Clear();
     SnapshotModifiers();
     for (usize i = 0; i < snapshot_.Size(); ++i) {
         CameraModifier* const modifier = snapshot_[i];
@@ -592,6 +599,66 @@ void CameraDirector::ApplyCameraModifiers(double deltaSeconds, CameraView& view)
             break;
         }
     }
+}
+
+// --- 후처리 층 ---
+
+Result<void> CameraDirector::AddPostProcessLayer(const PostProcessSettings& settings, float weight,
+                                                 PostProcessLayerOrder order,
+                                                 ObjectHandle assetSource) noexcept {
+    if (!math::IsFinite(weight) || weight <= 0.0f) {
+        return Result<void>::Success();
+    }
+
+    AddedPostProcessLayer layer;
+    layer.settings = settings;
+    layer.assetSource = assetSource;
+    layer.weight = math::Min(weight, 1.0f);
+    layer.order = order;
+    auto added = postProcessLayers_.TryPushBack(Move(layer));
+    if (!added && !postProcessLayerReported_) {
+        postProcessLayerReported_ = true;
+        Log::Warning(LogGameplay,
+                     "Camera director #{Slot} could not add a post process layer ({Error}); it is "
+                     "skipped",
+                     Handle().slot, ErrorCodeName(added.Error()));
+    }
+
+    return added;
+}
+
+void CameraDirector::AddIncomingPostProcess(double blendWeight) noexcept {
+    const CameraView& incoming = pending_.view;
+    // 실패는 AddPostProcessLayer가 알린다(그 프레임은 나가는 카메라 설정만 쓴다).
+    (void)AddPostProcessLayer(incoming.postProcessSettings,
+                              incoming.postProcessBlendWeight * static_cast<float>(blendWeight),
+                              PostProcessLayerOrder::Override, incoming.postProcessSource);
+}
+
+Result<void>
+CameraDirector::CollectPostProcessLayers(Array<PostProcessLayer>& layers) const noexcept {
+    if (auto reserved = layers.TryReserve(layers.Size() + postProcessLayers_.Size() + 1);
+        !reserved) {
+        return reserved;
+    }
+
+    const auto append = [&](PostProcessLayerOrder order) noexcept {
+        for (const AddedPostProcessLayer& layer : postProcessLayers_) {
+            if (layer.order == order) {
+                (void)layers.TryPushBack(
+                    PostProcessLayer{layer.assetSource, layer.weight, &layer.settings});
+            }
+        }
+    };
+    append(PostProcessLayerOrder::Base);
+    if (math::IsFinite(view_.postProcessBlendWeight) && view_.postProcessBlendWeight > 0.0f) {
+        (void)layers.TryPushBack(PostProcessLayer{view_.postProcessSource,
+                                                  math::Min(view_.postProcessBlendWeight, 1.0f),
+                                                  &view_.postProcessSettings});
+    }
+
+    append(PostProcessLayerOrder::Override);
+    return Result<void>::Success();
 }
 
 // --- 시점 제한 ---

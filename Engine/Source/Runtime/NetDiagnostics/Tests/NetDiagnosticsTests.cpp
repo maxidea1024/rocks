@@ -19,8 +19,8 @@ using rocks::test::config::ScratchTree;
 constexpr uint32 TicksPerSecond = 60;
 
 struct Quiet final : public NetConnectionClient {
-    bool OnFrame(NetConnection&, NetFrameKind, NetBitReader&) noexcept override {
-        return false;
+    NetFrameOutcome OnFrame(NetConnection&, NetFrameKind, NetBitReader&) noexcept override {
+        return NetFrameOutcome::Rejected;
     }
 
     bool WriteFrames(NetConnection&, NetPacketWriter&) noexcept override {

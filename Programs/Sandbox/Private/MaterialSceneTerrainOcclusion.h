@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Matrix4.h>
@@ -35,7 +36,8 @@ inline constexpr rocks::uint32 TerrainOcclusionSceneFinal = 2;
 inline constexpr rocks::uint32 TerrainOcclusionScenePhases = 3;
 
 // 그 단계에 그 component의 간접 그리기가 없다는 값이다.
-inline constexpr rocks::uint32 TerrainOcclusionSceneNoDraw = ~0u;
+inline constexpr rocks::uint32 TerrainOcclusionSceneNoDraw =
+    rocks::NumericLimits<rocks::uint32>::Max();
 
 // run 종류다(이름 — 가림 / 지원·전파·holdout 플래그).
 enum class TerrainOcclusionSceneMode : rocks::uint8 {

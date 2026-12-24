@@ -32,7 +32,8 @@ namespace rocks::graphics {
 //   실행된다(D3D12와 같은 GX8 순서).
 // - 업로드 ring·staging은 시스템 메모리이며 제출 때 UpdateSubresource로 올린다(D3D11에는 계속 map해
 //   둘 수 있는 업로드 heap이 없다). 생성 초기 데이터는 생성 호출 안에서 올린다.
-// - 스왑체인은 flip model(R8G8B8A8_UNORM 버퍼, RGBA8UnormSrgb RTV)이다.
+// - 스왑체인은 flip model이다. 버퍼와 RTV 형식은 색 공간이
+// 정한다(SwapChainBufferFormat·SwapChainFormat).
 // - 셰이더는 쿠킹된 DXBC(D3D11_SM5, CreateShader)다. 정점 입력 시맨틱은 ATTRIBUTE{location},
 //   그리기 상수는 루트 상수 register b13의 동적 상수 버퍼, 자원은 셰이더 layout의 register다.
 // - 래스터 앞면은 화면 반시계(FrontCounterClockwise = TRUE)이고 PipelineDesc::cullMode를 따른다.

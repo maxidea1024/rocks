@@ -83,8 +83,6 @@ ROCKS_SCENE_SUPPLY_UINT SceneSubsurfaceModelMask =
     (1u << SHADINGMODEL_HAIR) | (1u << SHADINGMODEL_EYE) | (1u << SceneShadingModelSubstrateToon);
 // UE GetShadingModelColor 표의 행 수(번호 0–12 — ShadingCommon.ush:76–92)다. 그 밖은 흰색이다.
 ROCKS_SCENE_SUPPLY_UINT SceneShadingModelColorCount = 13;
-// custom depth가 없을 때의 device Z다(UE SystemTextures.DepthDummy = 0 — 먼 깊이).
-ROCKS_SCENE_SUPPLY_FLOAT SceneCustomDepthDummyDeviceZ = 0.0f;
 
 // GetShadingModelColor 표다(번호 순 — Unlit 짙은 파랑, DefaultLit 초록, Subsurface 빨강,
 // PreintegratedSkin 갈색, ClearCoat, SubsurfaceProfile 청록, TwoSidedFoliage 파랑, Hair, Cloth, Eye,

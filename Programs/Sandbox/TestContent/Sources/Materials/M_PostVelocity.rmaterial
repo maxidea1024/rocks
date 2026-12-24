@@ -1,0 +1,196 @@
+// Renderer PP6c self-test material (Docs/Design/Renderer 51.9.6, scene PM): PostProcess, replacing the tone mapper, color = (0.5 + SceneTexture Velocity, EyeAdaptation * 0.25).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "PostProcess",
+    "traits.postProcess.location": "ReplacingTonemapper"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06cb-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06cb-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06cb-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06cb-0001-000000000002",
+            "type": "Material.SurfacePostProcess",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06cb-0001-000000000003",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "Velocity",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06cb-0001-000000000004",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true,
+                "g": true,
+                "b": false,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06cb-0001-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06cb-0001-000000000006",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06cb-0001-000000000007",
+            "type": "Material.EyeAdaptation",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06cb-0001-000000000008",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06cb-0001-000000000009",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06cb-0001-00000000000a",
+            "type": "Material.Append",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06cb-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06cb-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06cb-0001-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06cb-0001-000000000002",
+              "Color"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06cb-0001-000000000003",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-06cb-0001-000000000004",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06cb-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06cb-0001-000000000006",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06cb-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06cb-0001-000000000006",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06cb-0001-000000000007",
+              "EyeAdaptation"
+            ],
+            "to": [
+              "00000000-0000-06cb-0001-000000000009",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06cb-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06cb-0001-000000000009",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06cb-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06cb-0001-00000000000a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06cb-0001-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06cb-0001-00000000000a",
+              "B"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -248,7 +248,14 @@ TEST(Renderer_TerrainTranslucentShadow) {
     CHECK(setup.orthographic && setup.halfWidth >= terrain.bounds.sphereRadius);
     shader::ShaderFloat4 rows[render::TranslucentShadowFloat4Count];
     render::PackTranslucentShadowData(setup, sun, Vec3d(), frame.atlasSize, rows);
-    CHECK(rows[8].z == 0.0f && rows[8].w == 1.0f);
+    CHECK(setup.gpuRow != render::NoGpuSceneRow);
+    CHECK(rows[8].z == 0.0f && rows[8].w == static_cast<float>(setup.gpuRow));
+    // 깊이 pass는 드리우는 지형 하나를 그 view의 LOD로 그린다.
+    REQUIRE(frame.ranges.Size() == 1 && frame.ranges[0].count == 1);
+    const render::InstanceBatch& batch = frame.batches[frame.ranges[0].offset];
+    CHECK(batch.pass == render::MeshPass::Translucent && batch.terrainRow == 0 &&
+          batch.terrainLodBlock == 0 && batch.material == BlendMaterial && batch.count == 1);
+    CHECK(bench.renderer.InstanceIndices()[batch.offset] == setup.gpuRow);
     CHECK(bench.renderer.Shadows().terrainDraws.IsEmpty());
 }
 

@@ -7,6 +7,7 @@
 #include <Object/ConstructionContext.h>
 #include <Object/InstancedStruct.h>
 #include <Object/NameField.h>
+#include <Object/NetContainersForward.h>
 #include <Object/PropertyBagField.h>
 #include <Object/SoftObjectRef.h>
 #include <Core/Containers/OrderedMap.h>
@@ -103,6 +104,13 @@ struct ArrayField<Array<E>> {
     using Element = E;
 };
 
+// 원소 단위로 복제하는 컨테이너는 기반 컨테이너와 같은 필드다.
+template <class E>
+struct ArrayField<NetArray<E>> : ArrayField<Array<E>> {};
+
+template <class E>
+struct ArrayField<NetList<E>> : ArrayField<Array<E>> {};
+
 template <class T>
 struct ArrayField<ObjectRefArray<T>> {
     static constexpr bool Supported = true;
@@ -159,6 +167,12 @@ struct MapField<OrderedSet<T>> {
     using Value = T;
 };
 
+template <class K, class V>
+struct MapField<NetMap<K, V>> : MapField<OrderedMap<K, V>> {};
+
+template <class K>
+struct MapField<NetSet<K>> : MapField<OrderedSet<K>> {};
+
 template <class K, class T>
 struct MapField<ObjectRefMap<K, T>> {
     static constexpr bool Supported = true;
@@ -167,6 +181,26 @@ struct MapField<ObjectRefMap<K, T>> {
     using Key = K;
     using Value = ObjectRef<T>;
 };
+
+// 원소 단위로 복제하는 컨테이너를 기반 컨테이너로 연다. 경로 쓰기와 codec은 값을 제자리에서 고친다.
+// 표시는 경로 쓰기면 최상위 필드가 따로 세우고, codec이 채우는 새 객체에는 필요 없다.
+template <class Container>
+Container& PlainContainer(Container& container) noexcept {
+    return container;
+}
+
+template <class K, class V>
+OrderedMap<K, V>& PlainContainer(NetMap<K, V>& container) noexcept {
+    return container;
+}
+
+template <class K>
+OrderedSet<K>& PlainContainer(NetSet<K>& container) noexcept {
+    return container;
+}
+
+template <class Container>
+using PlainContainerOf = RemoveReferenceT<decltype(PlainContainer(DeclVal<Container&>()))>;
 
 // 리플렉션 정적 배열 필드(T x[N] — 리플렉션 B9g, Docs/Design/ReflectionExtensions.ko.md 8절)다.
 // 부분 특수화로만 고르며 Element는 원소 C++ 형식(단일

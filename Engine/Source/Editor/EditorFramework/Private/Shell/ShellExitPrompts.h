@@ -51,6 +51,13 @@ public:
         assetEditors_ = editors;
     }
 
+    // 나갈 수 없는 일이 도는지 묻는 함수를 건다(조명 굽기 — Docs/Design/Ignis 14.16.7절). 참을
+    // 돌려주면 RequestExit와 ConfirmDiscard가 아무것도 하지 않는다. 까닭은 그 함수가 알린다. 빈
+    // delegate는 뗀다.
+    void SetLeaveBlocker(Delegate<bool()>&& blocker) noexcept {
+        leaveBlocker_ = Move(blocker);
+    }
+
     // 주 창 close guard다(UiWindowSet::SetCloseGuard). 확인 표지가 켜졌거나 물을 것(에셋 창의
     // 적용하지 않은 값·dirty 레벨·dirty 에셋 패키지)이 없으면 참이다. 아니면 사슬을 열고 거짓이다 —
     // 사슬이 끝나면 표지를 켜고 주 창 닫기를 다시 요청한다.
@@ -73,11 +80,15 @@ public:
 
 private:
     bool IsPrompting() const noexcept;
+    bool IsLeaveBlocked() noexcept {
+        return leaveBlocker_.IsBound() && leaveBlocker_.Execute();
+    }
 
     ShellLevels& levels_;
     ShellSaveContent* content_;
     ShellAssetEditors* assetEditors_ = nullptr;
     ui::UiWindow* primary_ = nullptr;
+    Delegate<bool()> leaveBlocker_;
     // 레벨 물음 답을 기다리는 다음 할 일이다(Save Content로 넘긴다).
     Continuation pending_;
     // 에셋 창 물음 답을 기다리는 다음 할 일이다(ConfirmSave로 넘긴다).

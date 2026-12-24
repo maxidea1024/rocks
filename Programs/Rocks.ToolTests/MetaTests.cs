@@ -133,6 +133,7 @@ internal static partial class MetaTests
         RegisterScriptOverrides(context);
         RegisterInterfaces(context);
         RegisterNotify(context);
+        RegisterNetSpecifiers(context);
         RegisterBindUsage(context);
         RegisterCheats(context);
         RegisterSetters(context);

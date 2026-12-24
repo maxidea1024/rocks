@@ -32,15 +32,6 @@ namespace extract_materials {
 
 namespace {
 
-// IGN033 detail이다(14.9.8절).
-constexpr uint64 FormatFactsMissing = 1;
-constexpr uint64 DependencyMissing = 2;
-constexpr uint64 ContractViolation = MaterialContractViolation;
-constexpr uint64 MaterialUnavailable = 4;
-constexpr uint64 TranslationErrorBase = 100;
-// IGN038 detail이다(14.13.8절 — 2는 ExtractSkyCapture.cpp).
-constexpr uint64 CloudDomainMismatch = 1;
-
 using bake_material::BakeMaterialUse;
 
 // 추출을 멈추는 오류다(나머지 열기·조립 실패는 진단으로 남긴다).
@@ -186,12 +177,12 @@ Result<void> CheckTranslation(MaterialPass& pass, const MaterialRecord& record,
     if (!translation.succeeded) {
         for (const nodegraph::GraphDiagnostic& item : translation.diagnostics.items) {
             if (item.severity == nodegraph::GraphDiagnosticSeverity::Error) {
-                return TranslationFailed(pass.state, record, TranslationErrorBase + item.code,
-                                         item.node);
+                return TranslationFailed(pass.state, record,
+                                         MaterialTranslationErrorBase + item.code, item.node);
             }
         }
 
-        return TranslationFailed(pass.state, record, TranslationErrorBase);
+        return TranslationFailed(pass.state, record, MaterialTranslationErrorBase);
     }
 
     // 번역 의존은 모은 참조 안이어야 한다(쿠킹 MaterialDependencyUndeclared와 같은 검사).
@@ -202,7 +193,7 @@ Result<void> CheckTranslation(MaterialPass& pass, const MaterialRecord& record,
         }
 
         if (!declared) {
-            return TranslationFailed(pass.state, record, DependencyMissing);
+            return TranslationFailed(pass.state, record, MaterialDependencyMissing);
         }
     }
 
@@ -224,7 +215,8 @@ Result<void> CheckTranslation(MaterialPass& pass, const MaterialRecord& record,
 
     if (scan.contract.HasValue()) {
         const bake_material::BakeScanSite& site = scan.contract.Value();
-        if (auto added = TranslationFailed(pass.state, record, ContractViolation, site.node);
+        if (auto added =
+                TranslationFailed(pass.state, record, MaterialContractViolation, site.node);
             !added) {
             return added;
         }
@@ -271,13 +263,13 @@ Result<void> BuildValues(MaterialPass& pass, ObjectHandle representative,
     case BakeMaterialValueStatus::ParameterConflict:
         return TranslationFailed(
             state, record,
-            TranslationErrorBase +
+            MaterialTranslationErrorBase +
                 static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict));
     case BakeMaterialValueStatus::LinkFailed:
         break;
     }
 
-    return TranslationFailed(state, record, ContractViolation);
+    return TranslationFailed(state, record, MaterialContractViolation);
 }
 
 // asset을 열어 번역 입력을 준비하고 대표 객체를 돌려준다(pass.prepared가 그 머티리얼을 쥔다). 열
@@ -365,7 +357,7 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
 
     // 참조 동기화 밖이면 쿠킹처럼 번역하지 않는다(의존 누락 — 저장하면 맞춰진다).
     if (!(pass.prepared.MissingReference() == AssetId{})) {
-        return TranslationFailed(state, record, DependencyMissing);
+        return TranslationFailed(state, record, MaterialDependencyMissing);
     }
 
     auto key = pass.prepared.TranslationKey(pass.registry, pass.access, pass.catalog, nullptr,
@@ -373,8 +365,9 @@ Result<void> TranslateRecord(MaterialPass& pass, MaterialRecord& record) noexcep
     // 번역 키는 의존 내용 키를 읽는다. 에셋 문제로 실패하면 의존 누락이다(14.9.1절 개정 31 —
     // 오류는 모두 모으고 다음 조합으로 간다).
     if (!key) {
-        return IsHardFailure(key.Error()) ? Result<void>::Failure(key.Error())
-                                          : TranslationFailed(state, record, DependencyMissing);
+        return IsHardFailure(key.Error())
+                   ? Result<void>::Failure(key.Error())
+                   : TranslationFailed(state, record, MaterialDependencyMissing);
     }
 
     record.variantHash = key.Value();
@@ -522,7 +515,7 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
     if (facts == nullptr) {
         return AddDiagnostic(state, IgnisDiagnosticCode::MaterialTranslationFailed,
                              IgnisDiagnosticSeverity::Error, ObjectHandle{}, LightBakeKey{},
-                             extract_materials::FormatFactsMissing);
+                             FormatFactsMissing);
     }
 
     ObjectRegistry& registry = state.packages.Registry();

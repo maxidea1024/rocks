@@ -243,6 +243,7 @@ struct RegistryScene {
     bool MakeAuthor() noexcept {
         WorldDesc desc;
         desc.name = "LightingAuthor";
+        desc.kind = worldKind;
         desc.context = {0x4c4155ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
@@ -478,6 +479,7 @@ struct RegistryScene {
         subsystems[0] = LevelLightingRegistry::Type();
         WorldDesc desc;
         desc.name = "LightingTarget";
+        desc.kind = worldKind;
         desc.context = {0x4c5447ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
@@ -594,6 +596,9 @@ struct RegistryScene {
     RootRef<Package> texturePackages[LitTextureCount];
     ObjectHandle textures[LitTextureCount];
     WorldSubsystemType subsystems[1];
+    // author와 대상 World의 종류다. 게임 World는 만든 뒤 Static 컴포넌트를 고치지 못하므로 편집하는
+    // 시험은 Editor로 둔다(MakeAuthor 앞).
+    WorldKind worldKind = WorldKind::Game;
     UniquePtr<World> author;
     UniquePtr<World> world;
     LevelLightingRegistry* registry = nullptr;

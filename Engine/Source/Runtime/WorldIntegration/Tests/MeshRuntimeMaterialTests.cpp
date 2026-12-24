@@ -1,5 +1,6 @@
 #include "RuntimeMaterialTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <TestSupport/Test.h>
 #include <World/Materials/RenderMaterialScene.h>
@@ -55,10 +56,6 @@ struct MeshBench {
     ParentMaterial parent;
     bool ready = false;
 };
-
-} // namespace mesh_runtime_material_tests_file
-
-using namespace mesh_runtime_material_tests_file;
 
 // 만들면 지금 머티리얼이 부모가 되고, 다시 만들면 같은 것이다. SetMaterial은 같은 에셋이어도 놓고,
 // 원본을 주면 그 에셋의 새 런타임 머티리얼이 된다.
@@ -302,3 +299,5 @@ TEST(WorldIntegration_MeshRuntimeMaterialOnMaterials) {
     bench.rig.connection->UnuseMaterial(MaterialAsset);
     bench.rig.connection->UnuseMaterial(PlainMaterial);
 }
+
+} // namespace mesh_runtime_material_tests_file

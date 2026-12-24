@@ -18,9 +18,9 @@ usize SizeOf(uint32 number) noexcept {
 
 // 메시지를 차례대로 받는지 보고, streaming이면 끝없이 Datagram frame을 채운다.
 struct Peer final : public NetConnectionClient {
-    bool OnFrame(NetConnection&, NetFrameKind, NetBitReader& reader) noexcept override {
+    NetFrameOutcome OnFrame(NetConnection&, NetFrameKind, NetBitReader& reader) noexcept override {
         streamedBytes += reader.RemainingBits() / 8;
-        return true;
+        return NetFrameOutcome::Accepted;
     }
 
     bool WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept override {

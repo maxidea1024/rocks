@@ -109,7 +109,8 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
     for (const RendererFramePacket& packet : packets) {
         const char* stage = "apply";
         ErrorCode error = ErrorCode::None;
-        // light grid 버퍼 상한은 장치 값이다(24.4절 RS1c2).
+        // 인스턴스 목록과 light grid 버퍼의 상한은 장치 값이다(24.4절 RS1c2).
+        renderer_.SetMaxInstanceIndices(device.Caps().limits.texelBufferElements);
         renderer_.SetMaxLightGridEntries(device.Caps().limits.texelBufferElements);
         // 그림자 atlas 상한도 장치 값이다(26.4절 — 넘으면 낮은 우선부터 강등).
         renderer_.SetShadowAtlasDeviceLimit(device.Caps().limits.textureSize2D);

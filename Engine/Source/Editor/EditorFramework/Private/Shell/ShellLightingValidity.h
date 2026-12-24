@@ -59,6 +59,11 @@ public:
     // 다시 구운 자료의 옛 판이 내려가기를 기다리며 유휴를 미루는 최대 UpdateWorld 수다.
     static constexpr uint32 MaxDrainingUpdates = 600;
 
+    // 건 판정이다. 걸지 않았으면 null이다.
+    IgnisValidityProvider* Provider() const noexcept {
+        return provider_.Get();
+    }
+
     bool IsStarted() const noexcept {
         return static_cast<bool>(provider_);
     }

@@ -1,6 +1,5 @@
 #include "ShellSceneConnection.h"
 
-#include "SceneLoadsInFlight.h"
 #include "../Shell/ShellAssetSource.h"
 #include "../Shell/ShellOuterSubsystems.h"
 
@@ -24,6 +23,7 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
+#include <WorldIntegration/Rendering/SceneLoadsInFlight.h>
 
 // 셸 viewport 장면 재료다(Docs/Design/RocksStrata 37장 37.13절 1·4·5).
 namespace rocks::editor {

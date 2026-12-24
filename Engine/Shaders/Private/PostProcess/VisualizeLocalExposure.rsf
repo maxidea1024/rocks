@@ -141,6 +141,6 @@ float4 VisualizeLocalExposurePixel(float4 position : SV_Position, float2 texcoor
         outValue = weights.bgr;
     }
 
-    const float3 written = VisualizeLocalExposure.target.w > 0.5 ? SrgbToLinear(saturate(outValue)) : outValue;
+    const float3 written = VisualizeLocalExposure.target.w > 0.5 ? SrgbToLinearExtended(outValue) : outValue;
     return float4(written, VisualizeLocalExposure.fusion.z);
 }

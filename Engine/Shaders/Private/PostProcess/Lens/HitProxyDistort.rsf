@@ -1,0 +1,24 @@
+// hit proxy id와 깊이를 화면과 같은 렌즈 왜곡으로 옮기는 CS다(엔진 셰이더 타입 HitProxyDistortCompute —
+// Docs/Design/Renderer 51.7.5절 PP4c, UE SceneHitProxyRendering.cpp의 hit proxy 복사). 보이는 자리의 물체를 고르게 한다.
+// 값은 섞을 수 없어 가장 가까운 texel을 읽고, 화면 밖은 id 0(없음)·깊이 0이다.
+// root 상수는 HitProxyDistortRoot(C++ HitProxyDistortConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/HitProxyDistortConstants.rsh"
+#include "/Engine/Generated/RendererShaders/HitProxyDistortParameters.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+#include "/Engine/Private/PostProcess/Lens/LensDistortionCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void HitProxyDistortCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 size = HitProxyDistortRoot.hitProxyDistortSizes.xy;
+    const int2 target = int2(id.xy);
+    if (target.x < size.x && target.y < size.y) {
+        const float2 screen = (float2(target) + 0.5) / float2(size);
+        const float2 uv =
+            LensUndistortUv(hitProxyDistortLut, float2(HitProxyDistortRoot.hitProxyDistortSizes.zw), screen);
+        const float inside = LensInsideScreen(uv);
+        const int2 texel = clamp(int2(floor(uv * float2(size))), int2(0, 0), size - 1);
+        hitProxyDistortedIds[uint2(target)] = hitProxyDistortIds.Load(int3(texel, 0)) * inside;
+        hitProxyDistortedDepth[uint2(target)] = hitProxyDistortDepth.Load(int3(texel, 0)) * inside;
+    }
+}

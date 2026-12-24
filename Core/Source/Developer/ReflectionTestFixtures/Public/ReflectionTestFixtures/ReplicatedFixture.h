@@ -1,0 +1,251 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/OrderedMap.h>
+#include <Core/Containers/OrderedSet.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Math/Transform.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/String.h>
+#include <Localization/Text.h>
+#include <Meta/Annotations.h>
+#include <Object/NetContainers.h>
+#include <Object/Object.h>
+#include <Object/ObjectRefArray.h>
+#include <Object/ObjectRefMap.h>
+#include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
+#include <Object/StructRefArray.h>
+
+// 복제 지정자의 시험 대상이다(Docs/Design/GameNetworking 6.2·6.16절): 지정자마다 필드 하나, 값
+// 지정자가 있는 struct, 필드를 더하는 파생, 복제할 수 없는 필드가 있는 클래스를 둔다.
+// 등록(ReplicatedFieldTests)과 복제 schema(NetTypeSchemaTests)가 쓴다. ReplicatedWriter와
+// ReplicatedLinks는 쓰기 경로마다 변경 표시가 서는지 본다(NetDirtyTests·NetStateTests).
+// ReplicatedInventory는 원소 단위로 복제하는 컨테이너를 둔다(NetContainersTests).
+namespace rocks::reflection_fixture {
+
+ROCKS_ENUM()
+enum class ReplicatedStance : uint8 {
+    Stand,
+    Crouch,
+    Prone
+};
+
+ROCKS_STRUCT()
+struct ReplicatedHit {
+    ROCKS_GENERATED_BODY()
+
+    explicit ReplicatedHit(Allocator& allocator) noexcept : bones(allocator) {
+    }
+
+    ROCKS_PROPERTY(NetPrecision = 0.5) Vec3 point;
+    ROCKS_PROPERTY(NetRange = "0..1000") int32 damage = 0;
+    ROCKS_PROPERTY(NetMaxCount = 4) Array<uint8> bones;
+#if ROCKS_WITH_EDITOR_DATA
+    // 에디터 데이터가 없는 빌드와 배치가 같아야 하므로 복제하지 않는다.
+    ROCKS_PROPERTY(EditorOnly) int32 note = 0;
+#endif
+};
+
+// 필드 이름의 가나다순과 선언 순서가 다르다. 복제 번호는 선언 순서다.
+ROCKS_CLASS()
+class ReplicatedModel : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedModel(Allocator& allocator) noexcept
+        : title(allocator), scores(allocator), tags(allocator), names(allocator),
+          lastHit(allocator), splitHit(allocator), hits(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, OnReplicated = "OnHealth", NetRange = "0..200") int32 health = 100;
+    ROCKS_PROPERTY() int32 local = 0;
+    ROCKS_PROPERTY(Replicated, OnReplicated = "OnAmmo", NetCondition = "OwnerOnly")
+    uint16 ammo = 0;
+    ROCKS_PROPERTY(Replicated, NetCondition = "InitialOnly") int32 team = 0;
+    ROCKS_PROPERTY(Replicated, NetGroup = "Allies", NetRange = "0..1", NetPrecision = 0.01)
+    float alertness = 0.0f;
+    ROCKS_PROPERTY(Replicated, OnReplicated = "OnTitle", NetMaxCount = 32) String title;
+    ROCKS_PROPERTY(Replicated) ReplicatedStance stance = ReplicatedStance::Stand;
+    ROCKS_PROPERTY(Replicated, Predicted, NetPrecision = 0.01) Vec3d velocity;
+    ROCKS_PROPERTY(Replicated, NetCondition = "SkipOwner", NetQuantize = "Direction", NetBits = 10)
+    Vec3 aim = Vec3(1.0f, 0.0f, 0.0f);
+    ROCKS_PROPERTY(Replicated) Quat facing;
+    ROCKS_PROPERTY(Replicated) Rotator<double> look;
+    ROCKS_PROPERTY(Replicated, NetPrecision = 0.01, NetBits = 12) Transform placement;
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 8, NetRange = "-10..10") Array<int32> scores;
+    ROCKS_PROPERTY(Replicated, MaxElements = 16) OrderedSet<int32> tags;
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 4, NetMaxElementBytes = 24)
+    OrderedMap<ReplicatedStance, String> names;
+    ROCKS_PROPERTY(Replicated) Optional<Vec3> marker;
+    ROCKS_PROPERTY(Replicated) uint8 slots[3] = {};
+    ROCKS_PROPERTY(Replicated) ReplicatedHit lastHit;
+    ROCKS_PROPERTY(Replicated, NetSplit) ReplicatedHit splitHit;
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 2) Array<ReplicatedHit> hits;
+    ROCKS_PROPERTY(Replicated) Text caption;
+    ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<ReplicatedModel> partner;
+
+    ROCKS_NATIVE() int32 healthCalls = 0;
+    ROCKS_NATIVE() int32 previousAmmo = -1;
+    ROCKS_NATIVE() usize previousTitleBytes = 0;
+
+private:
+    void OnHealth() noexcept {
+        ++healthCalls;
+    }
+
+    void OnAmmo(uint16 previous) noexcept {
+        previousAmmo = previous;
+    }
+
+    void OnTitle(const String& previous) noexcept {
+        previousTitleBytes = previous.ByteCount();
+    }
+};
+
+ROCKS_CLASS()
+class ReplicatedModelChild : public ReplicatedModel {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedModelChild(Allocator& allocator) noexcept : ReplicatedModel(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, OnReplicated = "OnShield") int32 shield = 0;
+    ROCKS_PROPERTY(Replicated) bool armored = false;
+
+    ROCKS_NATIVE() int32 previousShield = -1;
+
+    void OnShield(int32 previous) noexcept {
+        previousShield = previous;
+    }
+};
+
+// 강한 참조는 아직 복제할 수 없다. 등록은 되고 schema 만들기가 필드 이름과 함께 실패한다.
+ROCKS_CLASS()
+class ReplicatedOwner : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_PROPERTY(Replicated) int32 count = 0;
+    ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedModel> model;
+};
+
+// bit 멤버는 주소가 없어 복제할 수 없다.
+ROCKS_STRUCT()
+struct ReplicatedBits {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() uint8 open : 1 = 0;
+};
+
+ROCKS_CLASS()
+class ReplicatedSwitch : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_PROPERTY(Replicated) ReplicatedBits bits;
+};
+
+ROCKS_CLASS()
+class ROCKS_REFLECTIONTESTFIXTURES_API ReplicatedWriter : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedWriter(Allocator& allocator) noexcept
+        : title(allocator), marks(allocator), hit(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated) int32 speed = 0;
+    ROCKS_PROPERTY(Replicated, Notify) int32 gold = 0;
+    ROCKS_PROPERTY(Replicated, Notify) int32 rank = 0;
+    ROCKS_PROPERTY(Replicated, Apply = "Settle") int32 height = 0;
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 8) String title;
+    ROCKS_PROPERTY(Replicated) Array<int32> marks;
+    ROCKS_PROPERTY(Replicated, NetSplit) ReplicatedHit hit;
+    ROCKS_PROPERTY() int32 local = 0;
+    ROCKS_PROPERTY(Notify) int32 watched = 0;
+
+    ROCKS_SETTER(SetSpeed, speed)
+    ROCKS_SETTER(SetGold, gold)
+    ROCKS_SETTER(SetHeight, height)
+    ROCKS_SETTER(SetLocal, local)
+
+    ROCKS_NATIVE() bool destroyOnSettle = false;
+
+    // 생성 헤더가 필요한 함수라 ReplicatedFixture.cpp에 있다.
+    Result<bool> PutRank(int32 next) noexcept;
+    Result<void> TouchRank() noexcept;
+    Result<void> TouchWatched() noexcept;
+    Result<void> AddMark(int32 mark) noexcept;
+
+private:
+    void Settle() noexcept {
+        if (destroyOnSettle) {
+            (void)Destroy();
+        }
+    }
+};
+
+ROCKS_CLASS()
+class ROCKS_REFLECTIONTESTFIXTURES_API ReplicatedWriterChild : public ReplicatedWriter {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedWriterChild(Allocator& allocator) noexcept : ReplicatedWriter(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated) int32 bonus = 0;
+
+    void AddBonus(int32 amount) noexcept;
+    void AddSpeed(int32 amount) noexcept;
+};
+
+ROCKS_STRUCT()
+struct ReplicatedSlot {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() ObjectRef<ReplicatedWriter> item;
+    ROCKS_PROPERTY() int32 count = 0;
+};
+
+ROCKS_CLASS()
+class ReplicatedLinks : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedLinks(Allocator& allocator) noexcept
+        : members(allocator), named(allocator), slots(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated) ObjectRef<ReplicatedWriter> target;
+    ROCKS_PROPERTY(Replicated, Notify) ObjectRefArray<ReplicatedWriter> members;
+    ROCKS_PROPERTY(Replicated) ObjectRefMap<int32, ReplicatedWriter> named;
+    ROCKS_PROPERTY(Replicated) StructRefArray<ReplicatedSlot> slots;
+    ROCKS_PROPERTY() ObjectRef<ReplicatedWriter> hidden;
+};
+
+ROCKS_CLASS()
+class ReplicatedInventory : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedInventory(Allocator& allocator) noexcept
+        : hits(allocator), order(allocator), labels(allocator), tags(allocator), bytes(allocator),
+          wounds(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 32) NetArray<ReplicatedHit> hits;
+    ROCKS_PROPERTY(Replicated, NetRange = "0..1000") NetList<int32> order;
+    ROCKS_PROPERTY(Replicated, NetMaxElementBytes = 16) NetMap<int32, String> labels;
+    ROCKS_PROPERTY(Replicated) NetSet<int32> tags;
+    ROCKS_PROPERTY(Replicated) NetArray<uint8> bytes;
+    ROCKS_PROPERTY(Replicated) int32 coins = 0;
+    ROCKS_PROPERTY(Replicated, NetMaxCount = 8) NetMap<int32, ReplicatedHit> wounds;
+};
+
+} // namespace rocks::reflection_fixture

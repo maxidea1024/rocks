@@ -22,6 +22,9 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
         }
 
         break;
+    case MeshPass::CustomDepth:
+        choice.shaders = passes.hasDepth ? &passes.depth : nullptr;
+        break;
     case MeshPass::BasePass:
         if (!selection.gbuffer) {
             choice.shaders = &passes.base;
@@ -86,6 +89,23 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
                              "translucency volume voxel (reported once)",
                              owner.id.slot.index, owner.id.slot.generation);
             }
+        }
+
+        break;
+    case MeshPass::TranslucentShadowDepth:
+        if (passes.hasTranslucentShadowDepth) {
+            choice.shaders = &passes.translucentShadowDepth;
+            break;
+        }
+
+        if (passes.hasTranslucent && !passes.translucentShadowAsMasked &&
+            !translucentShadowDepthMaterialReported_) {
+            translucentShadowDepthMaterialReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Render material {Index}:{Generation} has no translucent shadow depth "
+                         "shaders (recook it); it casts no per-object translucent shadow "
+                         "(reported once)",
+                         owner.id.slot.index, owner.id.slot.generation);
         }
 
         break;

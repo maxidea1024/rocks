@@ -64,6 +64,19 @@ AppendTerrainOverlayDraws(const RenderTerrainTable& table, const RenderMaterialT
                           Span<const uint32> visibleRows, Span<const float> lodBlock,
                           bool wireframeFill, Array<TerrainDrawItem>& batched) noexcept;
 
+// 행의 원래 머티리얼이 투명이면 Translucent 항목을 out에 쓰고 참을 준다(반투명 그림자 — 52.12절
+// TLV6c2). lodValue는 view의 LOD 블록에서 그 행의 칸 값이다. 편집 표시는 그림자를 바꾸지 않으므로
+// 보지 않는다. 머티리얼을 기다리거나 투명이 아니면(Volume 포함) 거짓이고 out은 그대로다.
+//
+// 사용 예:
+//   TerrainDrawItem item;
+//   if (FindTerrainTranslucentItem(terrains, materials, row, lods[terrains.LodCell(row)], item)) {
+//       Draw(item);
+//   }
+ROCKS_RENDERER_API bool FindTerrainTranslucentItem(const RenderTerrainTable& table,
+                                                   const RenderMaterialTable& materials, uint32 row,
+                                                   float lodValue, TerrainDrawItem& out) noexcept;
+
 // 보이는 행의 편집 표시(바탕과 덧그리기) 가운데 머티리얼을 기다려 아직 그리지 못하는 수다. 화면을
 // 남기는 쪽이 표시가 다 보이는지 알 때 쓴다. visibleRows와 lodBlock은 AppendTerrainViewDraws와
 // 같다. 할당하지 않는다.

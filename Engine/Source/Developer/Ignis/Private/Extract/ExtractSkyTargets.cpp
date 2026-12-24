@@ -10,9 +10,6 @@ namespace extract_sky_targets {
 
 namespace {
 
-// IGN036 detail이다: 1 굽기가 다루지 않는 종류의 컴포넌트.
-constexpr uint64 UnsupportedPrimitive = 1;
-
 bool IsInsideThreshold(const SkyRecord& sky, const Vec3d& point) noexcept {
     const Vec3d offset = point - sky.position;
     return math::Abs(offset.x) <= sky.distanceThreshold &&
@@ -87,7 +84,7 @@ Result<void> CollectSkyCapture(ExtractState& state) noexcept {
 
         if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::SkyCapturePrimitiveSkipped,
                                        IgnisDiagnosticSeverity::Warning, primitive.component,
-                                       primitive.key, extract_sky_targets::UnsupportedPrimitive);
+                                       primitive.key, SkyPrimitiveUnsupported);
             !added) {
             return added;
         }

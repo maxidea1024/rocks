@@ -1,0 +1,60 @@
+// 타일의 움직임 범위를 그 움직임이 닿는 이웃 타일까지 넓히는 CS다(엔진 셰이더 타입 MotionBlurTileGatherCompute —
+// Docs/Design/Renderer 51.6.5절 PP3b, UE MotionBlurTileGather.usf). 이웃 ±3 타일의 가장 긴 움직임이 그리는 사각형이 이
+// 타일 가운데를 덮으면 그 이웃의 범위를 합친다. 가운데 타일은 따로 받는다(그리기로 넓힌 결과에 둘째 방향을 더할 때).
+// root 상수는 MotionBlurTileGatherRoot(C++ MotionBlurTileGatherConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/MotionBlurTileGatherParameters.rsh"
+#include "/Engine/Generated/RendererShaders/MotionBlurTileGatherConstants.rsh"
+#include "/Engine/Private/PostProcess/MotionBlur/MotionBlurCommon.rsh"
+#include "/Engine/Private/PostProcess/MotionBlur/MotionBlurTileSweep.rsh"
+
+static const int MotionBlurGatherReach = 3;
+
+float2 MotionBlurNeighborSecond(int2 tile) {
+#if MOTION_BLUR_DIRECTIONS > 1
+    return motionBlurGatherRange1.Load(int3(tile, 0)).xy;
+#else
+    return float2(0.0, 0.0);
+#endif
+}
+
+float2 MotionBlurCenterSecond(int2 tile) {
+#if MOTION_BLUR_DIRECTIONS > 1
+    return motionBlurGatherCenter1.Load(int3(tile, 0)).xy;
+#else
+    return float2(0.0, 0.0);
+#endif
+}
+
+[numthreads(8, 8, 1)]
+void MotionBlurTileGatherCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 tile = int2(id.xy);
+    const int2 tileCount = MotionBlurTileGatherRoot.gatherTileCount.xy;
+    if (all(tile < tileCount)) {
+        const float4 center = motionBlurGatherCenter0.Load(int3(tile, 0));
+        MotionBlurRange range = MotionBlurRangeFromTile(center, MotionBlurCenterSecond(tile));
+        for (int x = -MotionBlurGatherReach; x <= MotionBlurGatherReach; ++x) {
+            for (int y = -MotionBlurGatherReach; y <= MotionBlurGatherReach; ++y) {
+                const int2 neighbor = tile + int2(x, y);
+                const bool inside = all(neighbor >= int2(0, 0)) && all(neighbor < tileCount);
+                if (inside && (x != 0 || y != 0)) {
+                    const float4 range0 = motionBlurGatherRange0.Load(int3(neighbor, 0));
+                    const MotionBlurSweep sweep =
+                        MotionBlurTileSweep(range0.zw * MotionBlurTileGatherRoot.gatherScale.x);
+                    const float2 offset = float2(float(x), float(y));
+                    const float2 across = float2(-sweep.direction.y, sweep.direction.x);
+                    const float2 place = abs(float2(dot(sweep.direction, offset), dot(across, offset)));
+                    if (all(place < sweep.extent)) {
+                        const float2 second = MotionBlurNeighborSecond(neighbor);
+                        range = MotionBlurReduce(range, MotionBlurRangeFromTile(range0, second));
+                    }
+                }
+            }
+        }
+
+        motionBlurGatherTarget0[tile] = MotionBlurTileRange0(range);
+#if MOTION_BLUR_DIRECTIONS > 1
+        motionBlurGatherTarget1[tile] = float4(MotionBlurToCartesian(range.second), 0.0, 0.0);
+#endif
+    }
+}

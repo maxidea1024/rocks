@@ -178,6 +178,22 @@ Result<uint32> AppendTerrainOverlayDraws(const RenderTerrainTable& table,
     return Result<uint32>::Success(skipped);
 }
 
+bool FindTerrainTranslucentItem(const RenderTerrainTable& table,
+                                const RenderMaterialTable& materials, uint32 row, float lodValue,
+                                TerrainDrawItem& out) noexcept {
+    const uint32 lod = TerrainDrawLod(table.Desc(row), lodValue);
+    const TerrainMaterialPick pick = table.ChooseMaterial(row, lod, materials);
+    if (pick.outcome != TerrainMaterialOutcome::Draw ||
+        pick.material->traits.domain == MaterialDomain::Volume ||
+        !TranslucentPassNeeded(pick.material->traits)) {
+        return false;
+    }
+
+    out = TerrainDrawItem{row, lod, pick.id, MeshPass::Translucent,
+                          TerrainCull(table, row, *pick.material)};
+    return true;
+}
+
 uint32 CountWaitingTerrainDisplays(const RenderTerrainTable& table,
                                    const RenderMaterialTable& materials,
                                    Span<const uint32> visibleRows,

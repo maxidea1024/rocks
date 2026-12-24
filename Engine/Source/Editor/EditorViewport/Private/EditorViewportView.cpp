@@ -83,6 +83,14 @@ void EditorViewportView::SetGridVisible(bool visible) noexcept {
     onViewChanged_.ExecuteIfBound();
 }
 
+void EditorViewportView::CommitExposure() noexcept {
+    onExposureCommitted_.ExecuteIfBound();
+}
+
+void EditorViewportView::SetOnExposureCommitted(ExposureCommittedHandler&& handler) noexcept {
+    onExposureCommitted_ = Move(handler);
+}
+
 void EditorViewportView::SetOnRealtimeChanged(RealtimeChangedHandler&& handler) noexcept {
     onRealtimeChanged_ = Move(handler);
 }
@@ -116,6 +124,22 @@ Result<void> EditorViewportView::SetViewMode(render::RenderViewMode mode) noexce
     current = mode;
     MarkChanged();
     onViewChanged_.ExecuteIfBound();
+    return Result<void>::Success();
+}
+
+Result<void> EditorViewportView::SetExposure(const EditorViewportExposure& exposure) noexcept {
+    // NaN은 비교가 거짓이라 함께 거부된다.
+    if (!(exposure.ev100 >= EditorViewportMinFixedEv100 &&
+          exposure.ev100 <= EditorViewportMaxFixedEv100)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (exposure_ == exposure) {
+        return Result<void>::Success();
+    }
+
+    exposure_ = exposure;
+    MarkChanged();
     return Result<void>::Success();
 }
 
@@ -162,13 +186,18 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
     }
 
     FillEditorViewSettings(view);
+    // 편집 view는 motion blur를 그리지 않고 Tryout 게임 view는 그린다(Docs/Design/Renderer 51.6.2절
+    // PP3 — UE 에디터 show flag 초기값). 게임 view는 늘 이어서 갱신된다.
+    view.realtimeUpdate = realtime_ || !editorView;
+    view.motionBlur = !editorView;
     const EditorViewportViewInput input{.id = id,
                                         .size = pixelSize_,
                                         .target = handle,
                                         .frameIndex = frameIndex_,
                                         .viewMode = ViewMode(),
                                         .cut = navigation_.TakeCut(),
-                                        .editorView = editorView};
+                                        .editorView = editorView,
+                                        .exposure = exposure_};
     if (!FillEditorViewportView(navigation_.Camera(), input, view)) {
         return false;
     }

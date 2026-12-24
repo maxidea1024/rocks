@@ -53,7 +53,8 @@ inline constexpr uint32 ShadowAtlasMinSize = 1024;
 
 // 그림자 설정이다(render.shadow.* — 기본값은 UE CVar 기본값, 26.3절 테이블).
 // whole-scene 그림자 캐시 설정이다(43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows 1·
-// r.Shadow.WholeSceneShadowCacheMb 150). 호스트는 ShadowCacheSettingsFromCVars로 채운다.
+// r.Shadow.WholeSceneShadowCacheMb 150). 게임 lane이 ShadowCacheSettingsFromCVars로 만들어 장면
+// 프레임 설정에 싣고, 렌더 lane이 Renderer::SetShadowCacheSettings로 넘긴다.
 struct ShadowCacheSettings {
     // local 광원(spot·point 면)의 정적 깊이를 캐시하는가다.
     bool cacheWholeScene = true;

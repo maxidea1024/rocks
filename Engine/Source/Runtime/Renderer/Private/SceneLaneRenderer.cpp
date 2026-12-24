@@ -113,6 +113,7 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
     scenes_.SetSparseVolumeTextureStreamingSettings(packet.settings.sparseVolumeTextureStreaming);
     scenes_.SetTerrainSettings(packet.settings.terrain);
     scenes_.SetPostChainSettings(packet.settings.postChain);
+    scenes_.SetShadowCacheSettings(packet.settings.shadowCache);
     outputs_.Clear();
     {
         RenderGraph graph(MakeRenderGraphDesc(context, *pool_));

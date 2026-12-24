@@ -1,4 +1,5 @@
 #include "VulkanDeviceImpl.h"
+#include "VulkanFormats.h"
 
 #include <Platform/Memory.h>
 
@@ -191,18 +192,18 @@ Result<CommandContext*> VulkanDevice::BeginFrame(const SwapChainPassDesc& desc) 
 
     // 패스는 swapchain마다 하나인 중간 이미지에 그린다(encoding에 맞는 view).
     const bool raw = desc.encoding == SwapChainEncoding::Raw;
-    const VkFormat viewFormat = raw ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB;
+    const PixelFormat format = SwapChainPassFormat(desc.encoding, record->colorSpace);
     target_ = {};
     target_.image = record->target;
     target_.framebuffer = raw ? record->rawFramebuffer : record->framebuffer;
-    target_.viewFormat = viewFormat;
+    target_.viewFormat = TextureFormat(format).format;
     target_.restLayout = record->targetLayout;
     target_.width = record->width;
     target_.height = record->height;
-    target_.format = SwapChainPassFormat(desc.encoding);
+    target_.format = format;
     target_.colorCount = 1;
     target_.key.colorCount = 1;
-    target_.key.colors[0] = viewFormat;
+    target_.key.colors[0] = target_.viewFormat;
     target_.key.colorLoad[0] = desc.load == LoadAction::Load       ? VK_ATTACHMENT_LOAD_OP_LOAD
                                : desc.load == LoadAction::DontCare ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
                                                                    : VK_ATTACHMENT_LOAD_OP_CLEAR;

@@ -5,6 +5,7 @@
 #include "../Material/BakeMaterialValues.h"
 #include "../Material/BakeSupplyView.h"
 #include "../Texture/BakeTextureSource.h"
+#include "BakeDiagnosticDetail.h"
 
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Base/NumericLimits.h>
@@ -310,15 +311,9 @@ inline constexpr uint32 NoMaterialTranslation = NumericLimits<uint32>::Max();
 // 하늘에 찍는 sky 재질이 아닌 조합의 MaterialRecord::skyMaterial 값이다.
 inline constexpr uint32 NoSkyMaterial = NumericLimits<uint32>::Max();
 
-// 머티리얼 진단 detail 가운데 두 단계가 함께 쓰는 값이다(14.9.8절): IGN033 계약 위반, IGN034 읽기·
-// 빌드 실패.
-inline constexpr uint64 MaterialContractViolation = 3;
-inline constexpr uint64 MaterialTextureCannotBuild = 3;
-
 // IGN034 detail이다: 아래 32 bit가 이유, 위 32 bit가 원인 진단이다(없으면 0).
 constexpr uint64 MaterialTextureFailureDetail(uint64 reason, AssetDiagnosticCode cause) noexcept {
-    constexpr uint32 CauseShift = 32;
-    return reason | (static_cast<uint64>(cause) << CauseShift);
+    return reason | (static_cast<uint64>(cause) << DiagnosticCauseShift);
 }
 
 // 머티리얼 조합 하나다(BakeMaterialCombo — material 순, 14.9.1절).

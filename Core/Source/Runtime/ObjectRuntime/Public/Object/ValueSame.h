@@ -195,6 +195,18 @@ struct ValueSame<OrderedSet<K, Hasher, KeyEqual>> {
     }
 };
 
+template <class E>
+struct ValueSame<NetArray<E>> : ValueSame<Array<E>> {};
+
+template <class E>
+struct ValueSame<NetList<E>> : ValueSame<Array<E>> {};
+
+template <class K, class V>
+struct ValueSame<NetMap<K, V>> : ValueSame<OrderedMap<K, V>> {};
+
+template <class K>
+struct ValueSame<NetSet<K>> : ValueSame<OrderedSet<K>> {};
+
 template <class T>
 struct ValueSame<Optional<T>> {
     static constexpr bool Supported = ValueSame<T>::Supported;

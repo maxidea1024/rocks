@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <EditorViewport/EditorViewportCamera.h>
+#include <EditorViewport/EditorViewportExposure.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDesc.h>
@@ -33,6 +34,8 @@ struct EditorViewportViewInput {
     bool cut = false;
     // 편집 view인가다(Tryout 게임 view는 거짓 — 37.4절 2).
     bool editorView = true;
+    // 노출 덮어쓰기다(렌더러 51.4.6절 PP1f5 — 편집 view만 따른다).
+    EditorViewportExposure exposure{};
 };
 
 // 카메라와 입력으로 view의 카메라·크기·출력 칸을 채운다(Docs/Design/RocksStrata 37.11절 4). 렌더러

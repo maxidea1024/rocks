@@ -66,8 +66,11 @@ struct BundleSet {
             (void)values.TryPushBack(shader::ShaderLibraryValue{
                 shader::ShaderLibraryValueBindingLayout, layouts[layouts.Size() - 1].View()});
             shader::ShaderLibraryBuildEntry entry;
-            entry.key = shader::ShaderLibraryKey{Bundle, type.hash,
-                                                 render::StaticMeshVertexInputName.hash, 0};
+            // 영역 전용 타입(후처리)은 정점 입력 축이 없다.
+            const bool meshPass = type.hash != render::PostMaterialPixelType.hash;
+            entry.key = shader::ShaderLibraryKey{
+                Bundle, type.hash,
+                meshPass ? render::StaticMeshVertexInputName.hash : shader::NoVertexInputType, 0};
             entry.typeName = type.name;
             entry.stage = stage;
             entry.layoutSignature =
@@ -205,6 +208,26 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     BundleSet broken(noPixel);
     REQUIRE(broken.ready);
     CHECK(Judge(broken, traits) == render::MaterialBundleState::Incomplete);
+}
+
+// 후처리 영역은 전체 화면 PS 하나가 있어야 한다(51.9.6절 PP6c). 메시 pass 타입으로는 불완전이다.
+TEST(RendererShaders_MaterialBundlePostProcess) {
+    material::MaterialShaderTraitsFixed traits = UnlitTraits();
+    traits.domain = MaterialDomain::PostProcess;
+    const auto judge = [&](const BundleSet& bundle) noexcept {
+        return render::MaterialBundlePasses(*bundle.set, Bundle, shader::NoVertexInputType, traits);
+    };
+    const shader::ShaderTypeName meshPasses[] = {render::ForwardOpaqueVertexType,
+                                                 render::ForwardOpaquePixelType};
+    BundleSet mesh(meshPasses);
+    REQUIRE(mesh.ready);
+    CHECK(judge(mesh) == render::MaterialBundleState::Incomplete);
+    const shader::ShaderTypeName postPass[] = {render::PostMaterialPixelType};
+    BundleSet post(postPass);
+    REQUIRE(post.ready);
+    CHECK(judge(post) == render::MaterialBundleState::Complete);
+    material::MaterialShaderTraitsFixed surface = UnlitTraits();
+    CHECK(Judge(post, surface) == render::MaterialBundleState::Incomplete);
 }
 
 // 라이브러리 렌더 경로마다 그 경로의 base pass 둘을 요구한다(25.2절): Deferred만이면 GBuffer 둘로

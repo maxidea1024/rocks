@@ -184,6 +184,12 @@ float3 HsvToRgb(float3 hsv) {
     return hsv.z * lerp(float3(1.0, 1.0, 1.0), ramp, hsv.y);
 }
 
+// HsvToRgb의 색상 경계를 부드럽게 이은 판이다(Quilez, "Smooth HSV", Shadertoy MsS3Wc — UE HSV_2_LinearRGB_Smooth).
+float3 HsvToRgbSmooth(float3 hsv) {
+    const float3 hue = HsvToRgb(float3(hsv.x, 1.0, 1.0));
+    return hsv.z * lerp(float3(1.0, 1.0, 1.0), hue * hue * (3.0 - 2.0 * hue), hsv.y);
+}
+
 // 실수 세제곱근(부호 보존)이다.
 float SignedCubeRoot(float x) {
     return x >= 0.0 ? PowPositive(x, 1.0 / 3.0) : -PowPositive(-x, 1.0 / 3.0);

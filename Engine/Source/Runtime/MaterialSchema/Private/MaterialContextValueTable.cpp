@@ -264,7 +264,7 @@ constexpr MaterialContextValue ContextValues[] = {
                  MaterialCapabilityTier::Mobile, MaterialDerivative::NotAware, {}, false),
     // UE DepthOfFieldFunction.
     ContextValue("DepthOfFieldFunction", "DepthOfFieldFunction", MaterialPinType::Float1,
-                 MaterialContextValueForm::Function, 2, MaterialContextFeature::PostProcess,
+                 MaterialContextValueForm::Function, 2, MaterialContextFeature::View,
                  AllMaterialDomains, MaterialPixelStage, MaterialCapabilityTier::Mobile,
                  MaterialDerivative::NotAware, {}, false),
     // UE TwoSidedSign.

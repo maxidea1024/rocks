@@ -146,6 +146,10 @@ bool PlumeScriptTranslator::LowerNode(uint32 node) noexcept {
         return LowerEmitterRef(node);
     case PlumeNodeKind::OutputTag:
         return LowerOutputTag(node);
+    case PlumeNodeKind::WriteEvent:
+        return LowerWriteEvent(node);
+    case PlumeNodeKind::ReadEvent:
+        return LowerReadEvent(node);
     default:
         break;
     }

@@ -36,6 +36,12 @@ Result<void> Object::CheckNotifyAccess() const noexcept {
     return registry_->CheckSelfAccess();
 }
 
+void Object::MarkNetSelf(Guid id) noexcept {
+    if (registry_) {
+        registry_->MarkNetWritten(handle_, id);
+    }
+}
+
 Allocator* Object::ValueAllocator() const noexcept {
     return registry_ ? &registry_->ObjectAllocator() : nullptr;
 }

@@ -340,9 +340,9 @@ struct SwapChainRecord {
     uint32 imageCount = 0;
     VkExtent2D extent = {};
     VkFormat imageFormat = VK_FORMAT_UNDEFINED;
-    VkColorSpaceKHR colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-    // 중간 이미지(R8G8B8A8_UNORM, MUTABLE_FORMAT)와 그리기 view(targetView는 SRGB, rawView는
-    // UNORM — SwapChainEncoding)·framebuffer다.
+    SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
+    // 중간 이미지(SwapChainBufferFormat, MUTABLE_FORMAT)와 그리기 view·framebuffer다. 형식은
+    // targetView가 SwapChainFormat, rawView가 SwapChainBufferFormat이다(SwapChainEncoding).
     VkImage target = VK_NULL_HANDLE;
     VkImageView targetView = VK_NULL_HANDLE;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
@@ -521,6 +521,9 @@ public:
     Result<SwapChainHandle> CreateSwapChain(const SwapChainDesc& desc) noexcept override;
     Result<void> ResizeSwapChain(SwapChainHandle swapChain, uint32 width,
                                  uint32 height) noexcept override;
+    Result<void> SetSwapChainColorSpace(SwapChainHandle swapChain,
+                                        SwapChainColorSpace colorSpace) noexcept override;
+    Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,
@@ -987,6 +990,12 @@ private:
 
     // --- VulkanSwapChain.cpp ---
     Result<void> BuildSwapChain(SwapChainRecord& record) noexcept;
+    // surface가 colorSpace로 받는 형식을 고른다. 없으면 Unsupported다.
+    Result<VkSurfaceFormatKHR> ChooseSurfaceFormat(VkSurfaceKHR surface,
+                                                   SwapChainColorSpace colorSpace) noexcept;
+    // GPU와 present가 끝난 뒤 중간 이미지와 swapchain을 새 크기와 색 공간으로 다시 만든다.
+    Result<void> RebuildSwapChain(SwapChainRecord& record, uint32 width, uint32 height,
+                                  SwapChainColorSpace colorSpace) noexcept;
     Result<void> CreateSwapChainTarget(SwapChainRecord& record) noexcept;
     // 중간 이미지를 format으로 보는 view와 framebuffer를 만든다. 실패하면 만든 것까지 view·
     // framebuffer에 남긴다(호출자가 DestroySwapChainTarget으로 놓는다).

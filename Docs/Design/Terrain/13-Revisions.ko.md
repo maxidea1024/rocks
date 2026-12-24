@@ -232,7 +232,7 @@
   - TN9를 TN9a(값과 명령), TN9b(화면), TN9c(도구가 만드는 layer)로 나눴다.
   - 도구가 고른 edit layer에 쓴다. 지금까지는 늘 맨 아래 layer였다.
   - 조작 함수: 이름을 주지 않은 Create는 종류의 이름을 쓰고, Rename의 겹침에서 자기 자신을 뺀다(5.5절).
-  - Core: 편집의 값 비교가 Name의 대소문자를 가린다(변경 통지 개정 28).
+  - Core: 편집의 값 비교가 Name의 대소문자를 가린다(변경 통지 개정 29).
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 198(2026-12-24): TN9b와 TN9c를 구현하고 단계마다 리뷰를 반영했다(8.11절). TN9a 리뷰도 반영했다.
   - TN9a 리뷰: 고른 edit layer를 지형마다 기억한다.
@@ -259,7 +259,7 @@
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 202(2026-12-24): TN10a3 구현(8.12.4절)과 TN10a2 리뷰 반영(8.12.3절).
   - `TerrainSplineEdit`(TerrainTools `Spline/`): 지형의 spline을 값으로 읽고, 점과 segment를 더하고 잇고 나누고 지우고 돌린 뒤 `Apply`가 달라진 것을 한 번에 쓴다. 그사이 바뀐 spline은 거부하고, 만들다 실패하면 만든 객체를 없앤다.
-  - 접선 길이의 끌기를 위해 `InteractiveEdit`가 강한 참조를 담은 필드의 시작 내용을 보관한다(ChangeNotification 개정 29).
+  - 접선 길이의 끌기를 위해 `InteractiveEdit`가 강한 참조를 담은 필드의 시작 내용을 보관한다(ChangeNotification 개정 30).
   - 리뷰 반영: 변조 텍스처의 패키지가 없어진 것을 "변조 없음"으로 보아 조용히 다시 칠하던 결함(미해결 import의 선언 타입 `PackageUnresolvedImport::type`을 더해 가린다), spline과 함께 놓은 지형의 요청이 빠지던 것, 갱신 중에 온 요청을 지우던 것, 다른 지형의 실패가 Collapse를 막던 것, 유한하지 않은 자리를 정수로 바꾸던 것.
   - 점을 지울 때 이을 수 있을 때만 묻는다(8.12.5절).
   - 시험 `Terrain_SplineEdit*`, `TerrainEditor_SplineEditUndoes*`, `TerrainEditor_SplineTangentDrag`, `TerrainEditor_SplineKeepsPaintWithoutTexture`, `TerrainEditor_SplineBrokenTerrainWaits`, `TerrainEditor_SplineFollowsLayerListUndo`, `TerrainTools_SplineRasterSkipsNonFinite`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

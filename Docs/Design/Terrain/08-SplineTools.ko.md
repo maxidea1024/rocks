@@ -141,7 +141,7 @@ auto applied = edit.Value().Apply(sink); // Transaction은 부르는 쪽이 연�
 
 - 조작은 World를 건드리지 않으므로 실패하거나 버려도 남는 것이 없다. 땅에 붙이기는 도구가 땅을 찾아 `SetPoint`로 한다(8.12.5절).
 - `Apply`의 차례: 값을 모두 검사한다 → component가 없으면 만든다 → 새 점과 segment를 만들고 값을 넣는다 → 있던 점과 segment의 달라진 최상위 필드를 `EditObjects`(출처 Tool)로 쓴다 → 두 목록을 쓴다 → 지운 객체를 없앤다. 만들기와 없애기는 `TerrainChangeSink`로 한다. 달라진 것이 없으면 아무것도 쓰지 않는다. 새 component는 주인의 root에 붙이고, 1 / root의 scale을 넣어 spline 좌표의 단위를 cm로 지킨다(UE `CreateSplineComponent`).
-- segment의 한 끝은 점의 참조와 접선 길이를 담은 struct다. 접선 길이만 끄는 interactive 편집도 그 필드를 고치므로, `InteractiveEdit`가 강한 참조를 담은 필드의 시작 내용을 보관하고 되돌리게 했다(ChangeNotification 개정 29).
+- segment의 한 끝은 점의 참조와 접선 길이를 담은 struct다. 접선 길이만 끄는 interactive 편집도 그 필드를 고치므로, `InteractiveEdit`가 강한 참조를 담은 필드의 시작 내용을 보관하고 되돌리게 했다(ChangeNotification 개정 30).
 - 연 뒤에 World의 spline이 바뀌었으면 `Apply`는 `StaleHandle`로 거부한다(목록과 값을 열 때의 사본과 견준다). 두 조작이 서로의 결과를 덮지 않는다.
 - 중간에 실패하면 오류를 준다. 이미 쓴 값은 부르는 쪽이 Transaction을 취소해 되돌린다(5.5절의 조작과 같다). 만든 객체는 있던 segment나 목록에 쓰기 전의 실패면 없앤다. 그 뒤의 실패면 이미 가리키는 곳이 있을 수 있으므로 그대로 둔다(취소가 함께 되돌린다).
 - 손상된 자료: 목록에 거듭 든 객체는 첫째만 쓰고 나머지는 빈 자리로 본다. 다음에 목록을 쓸 때 빠진다. 목록에 없는 점을 가리키는 끝은 없는 점으로 읽지만, 그 끝을 바꾸지 않는 한 참조를 고치지 않는다.

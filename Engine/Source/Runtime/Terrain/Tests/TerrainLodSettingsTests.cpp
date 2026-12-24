@@ -1,6 +1,7 @@
 // 지형 LOD 설정·머티리얼 목록·렌더 bounds 시험이다(Docs/Design/Terrain 3.10.1절 TN4a): UE 식과
 // 대조한 값, 배율·덮어쓰기·품질별 값, 강제 LOD와 자르기, 렌더러 검사를 지나는 하한, 머티리얼 순서와
 // 줄지 않는 번호, Z 넓힘, 콘솔 변수 등록과 읽기.
+#include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Containers/Array.h>

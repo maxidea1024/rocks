@@ -67,17 +67,20 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
     : request_(request), allocator_(allocator), collect_(collect), gathered_(allocator),
       codeUnknownNames_(allocator), spawn_(TranslatorIsSpawnRole(request.role)),
       instance_(TranslatorStageContext(request.role) != PlumeScriptContext::Particle),
-      calledNames_(allocator), loweredEmitters_(allocator), messages_(allocator),
-      uniforms_(allocator), uniformValues_(allocator), linkSlots_(allocator),
-      parameters_(allocator), parameterValues_(allocator), written_(allocator), read_(allocator),
-      missing_(allocator), storedBytes_(allocator), chainWritten_(allocator),
-      compileTags_(allocator), compileTagsEditorOnly_(allocator), spawnTouched_(allocator),
-      spawnDeferred_(allocator), attributes_(allocator), frames_(allocator), nodes_(allocator),
-      outputs_(allocator), values_(allocator), components_(allocator), entries_(allocator),
-      implicit_(allocator), moduleAliased_(allocator), defaultSites_(allocator),
-      ignoredDefaults_(allocator), stack_(allocator), codeVariables_(allocator),
-      codeMapWrites_(allocator), codeWork_(allocator), codeValues_(allocator),
-      codePinNames_(allocator), history_(allocator), walked_(allocator), walkTouches_(allocator) {
+      event_(request.role == PlumeScriptRole::ParticleEvent), calledNames_(allocator),
+      loweredEmitters_(allocator), messages_(allocator), uniforms_(allocator),
+      uniformValues_(allocator), linkSlots_(allocator), parameters_(allocator),
+      parameterValues_(allocator), written_(allocator), read_(allocator), missing_(allocator),
+      storedBytes_(allocator), chainWritten_(allocator), compileTags_(allocator),
+      compileTagsEditorOnly_(allocator), eventsWritten_(allocator), eventWriteNames_(allocator),
+      eventsRead_(allocator), eventWrites_(allocator), eventValues_(allocator),
+      spawnTouched_(allocator), spawnDeferred_(allocator), attributes_(allocator),
+      frames_(allocator), nodes_(allocator), outputs_(allocator), values_(allocator),
+      components_(allocator), entries_(allocator), implicit_(allocator), moduleAliased_(allocator),
+      defaultSites_(allocator), ignoredDefaults_(allocator), stack_(allocator),
+      codeVariables_(allocator), codeMapWrites_(allocator), codeWork_(allocator),
+      codeValues_(allocator), codePinNames_(allocator), history_(allocator), walked_(allocator),
+      walkTouches_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);
@@ -142,6 +145,20 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
                StringView());
         return outOfMemory_ ? Result<void>::Failure(ErrorCode::OutOfMemory)
                             : Result<void>::Success();
+    }
+
+    // 처리기·시뮬레이션 단계 출력은 stageId(UE ScriptTypeId)로 짝을 찾는다 — 빈 값이거나 읽지
+    // 못하면 그 출력은 쓸 수 없다(08.21.2절·8.21.3절 역할 열기).
+    if (request_.role == PlumeScriptRole::ParticleEvent ||
+        request_.role == PlumeScriptRole::ParticleSimulationStage) {
+        Guid stageId;
+        if (!ReadOutputStageId(GraphNodeOf(static_cast<uint32>(output)), stageId) ||
+            stageId == Guid()) {
+            Report(PlumeCompileMessageCode::InvalidNodeProperties, request_.outputNode, Name(),
+                   StringView());
+            return outOfMemory_ ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                                : Result<void>::Success();
+        }
     }
 
     frames_[0].output = static_cast<uint32>(output);
@@ -714,7 +731,18 @@ uint32 PlumeScriptTranslator::SourceValue(const FrontSource& source,
 
 uint32 PlumeScriptTranslator::OpPinDefault(uint32 node, Name pin, PlumePinTypeRef type) noexcept {
     PlumeNodeKind kind = PlumeNodeKind::Input;
-    if (!KindOf(node, kind) || kind != PlumeNodeKind::Op) {
+    if (!KindOf(node, kind)) {
+        return FrontNone;
+    }
+
+    // 조건 핀 기본값이 없는 WriteEvent는 늘 쓴다(UE 조건 pin 없음 = 참 — 08.21.3절).
+    if (kind == PlumeNodeKind::WriteEvent && pin == conditionPin_ &&
+        type.type == PlumeTypes::Bool) {
+        const PlumeIrValue always = builder_.ConstantBool(true);
+        return MakeValue(PlumeTypes::Bool, Span<const PlumeIrValue>(&always, 1));
+    }
+
+    if (kind != PlumeNodeKind::Op) {
         return FrontNone;
     }
 

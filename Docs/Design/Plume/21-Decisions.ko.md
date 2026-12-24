@@ -162,3 +162,10 @@
 | PUD156 | 이미터 실행 순서는 컴파일러가 정해 결과 형식에 싣는다. 순환이면 Warning이고 뒤 간선 하나만 무시한다 | 차이(순환) | 8.21.3절 — UE는 순환에서 DFS를 멈춰 멈춘 뒤 이미터의 의존을 잃음 | 런타임이 계산 — 진단이 쿠킹 때 안 보임 |
 | PUD157 | UE 이벤트 런타임 결함 다섯을 고친다: 쉬는(`Tick`하지 않는) 원천의 이벤트를 묶음이 비움, 처리기 kill 뒤 입력·출력 시작 분리, 처리되지 않은 행 ID·`maxUsedId`·`SpawnedIds` 유지, 생성 수는 SpawnedParticles 처리기만, 생성 수 목록이 행 번호를 가짐 | 차이 | 8.21.5절 | UE 그대로 — 지난 이벤트 반복·다른 입자 읽기·편집기가 끈 칸이 실행을 바꿈·압축 뒤 행 어긋남 |
 | PUD158 | 무작위 이벤트 생성 수는 인스턴스 시드(결정성 이미터는 0)·이미터 시드·tick 수·처리기·행의 해시 | 차이 | 8.21.5절 — 8.10절 결정성, 병렬 tick 안이라 호스트 stream 불가(PUD134의 예외) | UE 전역 `RandRange` — 결정적이지 않음. 호스트 stream — 소비 차례가 scheduler에 달림 |
+| PUD159 | 그릴 수 없는 환경 판정은 `PlumeWorldSubsystem`의 있음·없음이다(전용 서버 호스트는 넣지 않음) | 차이 | 8.22.3절 — 판정 플래그 하나를 줄임 | UE `FApp::CanEverRender`·NetMode 검사 — 같은 결과를 두 자리에서 판정 |
+| PUD160 | World 관리자는 World subsystem tick 함수(EngineRuntime ERD195)를 Plume phase 넷에 하나씩 건다. 대상은 `TickTarget.slot`(subsystem 번호), 선행 의존 없음 | 같음 | 8.22.2절 — UE World 관리자 `FTickFunction`(컴포넌트 선행 없음) | 숨은 Actor의 보조 tick 빌리기 — 우회, Actor 목록·저장에 섞임 |
+| PUD161 | World 하나는 호스트 하나(시간·호스트 난수 공유)이고 phase 무리 tick(`BeginFrame`·`TickGroup`·`EndFrame`)을 쓴다. 열린 프레임 동안 같은 인자를 무리마다 넘기고 `ticking_`은 `TickGroup` 안에서만 참(무리 사이 solo·추가 허용). `Tick` 의미는 그대로 | 같음 | 8.22.2절 — 묶음 결과는 `Tick`과 bit까지 같음 | phase마다 호스트 — 시간·난수가 갈라짐 |
+| PUD162 | 실효 phase는 부모 설정 phase(`Late` hook 포함)의 **다음** phase(UE `CalculateTickGroup` +1), 자기 phase와 max 안 함. 강등은 바로, 승격은 프레임 끝에 옮긴다 | 같음(Physics 구간만 대응 차이) | 8.22.6절 — 8.2절 표 정정 | 같은 phase — 부모보다 먼저 돌 수 있음 |
+| PUD163 | 완료 알림은 무리 tick 안이면 phase 항목의 무리 tick 뒤, 밖이면 바로 보낸다(활성 번호로 한 번). 무리 tick 안의 삭제는 알림 뒤 | 차이 | 8.22.7절 — 호스트 처리기 안 삭제 금지 계약, 관측 결과는 UE TickEnd 삭제와 같음 | UE 그대로 TickEnd — Rocks에 같은 자리가 없음 |
+| PUD164 | `Plume.SpawnAt`은 효과용 임시 Actor를 만들고 자동 파괴면 함께 없앤다 | 차이 | 8.22.8절 — Rocks 컴포넌트는 Actor 소유 | UE처럼 World 설정 Actor 밑 — 수명이 World 끝까지 쌓임 |
+| PUD165 | 풀 방식 `AutoRelease`는 None으로 동작하고 경고 한 번, `ManualRelease`는 `Unsupported` | 차이 | 8.22.8절 — `AutoRelease`는 쓰는 쪽이 보는 동작이 None과 같음(성능만 다름), `ManualRelease`는 다른 동작 | 모두 경고 후 None — `ManualRelease`의 수명 계약을 조용히 바꿈. 모두 `Unsupported` — 흔한 `AutoRelease` 효과가 안 보임 |

@@ -456,6 +456,14 @@ Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
                                             firstMessage})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
+
+        // 처리기 스크립트도 자기 uniform 근원을 가진다(08.21.3절 — 처리기 차례).
+        for (PlumeCompiledScript& handler : slot.eventHandlerScripts) {
+            if (!scripts.TryPushBack(BindScript{&handler, emitter, PlumeScriptRole::ParticleEvent,
+                                                slot.id, firstMessage})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
     }
 
     for (const BindScript& entry : scripts) {

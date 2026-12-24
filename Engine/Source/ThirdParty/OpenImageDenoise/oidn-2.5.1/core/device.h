@@ -185,7 +185,7 @@ OIDN_NAMESPACE_BEGIN
       std::string message;
     };
 
-    static thread_local ErrorState globalError;
+    static ErrorState& getGlobalError();
 
     ThreadLocal<ErrorState> error;
     ErrorState asyncError;

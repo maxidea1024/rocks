@@ -70,6 +70,9 @@
 | NWD60 | 접속·검증·승인은 엔진을 모르는 `NetSession`에 두고 `NetHost`가 World와 잇는다 | 봇과 시험이 엔진 없이 접속한다. 접속 규칙이 World 수명과 섞이지 않는다 |
 | NWD61 | 상태 질의 하나가 운영 감시·서버 목록·LAN 찾기·개발용 키 받기를 겸하고 서버는 게임 소켓으로 답한다 | 형식과 한도가 하나다. 찾기 전용 port를 여러 서버가 나눠 받는 문제가 없다(5.9절) |
 | NWD62 | 애니메이션은 재생 기록(기준 tick·위치·배율)을 상태로 복제하고 각자 재생한다. pose·이벤트·상태 기계는 보내지 않는다. 표준 컴포넌트 `NetAnimation` | 재생 중 대역이 없고 늦게 들어온 클라이언트도 맞는 위치에서 본다. RPC로 시작을 알리면 늦은 접속자가 놓친다(9.15절) |
+| NWD63 | 지정자가 없는 `Vec3`는 줄이지 않고 그대로 보낸다. 줄이려면 `NetPrecision`을 단다 | 기본을 1 cm로 두면 크기·방향·색이 조용히 망가진다. UE `FVector` 필드도 그대로 보낸다. 대역은 `net.schema`의 표시로 찾는다(6.3절) |
+| NWD64 | 컨테이너의 delta는 연산 기록이 아니라 원소마다의 변경 순번과 지운 키의 묘비로 만든다 | 연결마다 기록을 두지 않고 잃은 레코드도 보통 규칙으로 다시 보낸다. 순번 공백과 전체 재요청이 없다. 중간 삽입이 비싼 것은 받아들인다(6.16절) |
+| NWD65 | 객체 참조의 양자화 상태는 handle이 아니라 `NetObjectId`다 | 서버와 클라이언트의 상태가 같은 값이라 수렴 시험과 `checksum`이 바로 비교한다. 받는 쪽은 대상이 늦게 와도 번호를 잃지 않는다(6.17절) |
 
 ## 11.2 UE와 다른 점
 
@@ -108,7 +111,7 @@
 | NW3 | 신뢰 메시지·조각, 대역 예산과 적응, 주소 이동·경로 확인 | `reliable.*`·`rate.*`·`budget.*`, overlay 1 |
 | NW4 | 세션: `NetHost`, 접속 검증·승인, `NetMode::Client` 경로, `open`·`disconnect`, LAN 찾기, 상태 질의, Server 타깃 실행(BuildTargets BS7). 넷으로 나눈다: NW4a 세션 핵심(`NetSession`), NW4b 상태 질의·LAN 찾기, NW4c 엔진 연결(`NetGame`, 엔진 런타임 44.2·44.4·44.5절), NW4d Server 타깃 | `session.*`, 종료 사유, `net.status`, 접속 요약 로그 |
 | NW5 | schema(메타 컴파일러 지정자), 직렬화기, 양자화, 변경 통지, 상태 저장소 | `net.schema`, `verify_dirty`, `quantize.clamped` |
-| NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly` | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
+| NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly`. 여섯으로 나눈다: NW6a 레코드와 확정, NW6b 그룹·필드 문·큰 레코드, NW6c 참조·토큰, NW6d World 연결, NW6e `LevelBlock`, NW6f 프레임워크 객체와 초기 동기화(6.17절) | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
 | NW7 | RPC(8장), 치트 전달 | `rpc.*`, `net.rpcs` |
 | NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계 | `net.why`, `net.grid`, `draw_scope`, `interest.*`·`priority.*` |
 | NW9 | 병렬과 규모: 수신 lane, 양자화·선직렬화·연결 작업 병렬, 공통 레코드, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 산정표(11.7절). 측정에 따라 Registered I/O·GSO | `tick.stage.*`, 필드별 bit(주석 sink), 운영 지표, 단계별 비용 측정 |
@@ -122,7 +125,7 @@
 | NW17 | Strata 패널과 Tryout 다중 클라이언트, `NetBot`(full), 장시간 시험, 용량 산정표 완성과 권장 구성의 24시간 확인(11.7절) | 패널 전체 |
 | NW18 | 매치메이킹 핵심(12·13장): `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 인증서·등록·배정(`Registered`·`LocalProcess`)과 배정 증서, 승인 토큰(`NetAuthMatch`)과 ticket 발급, 재개 토큰, `MatchClient`·`MatchHostAgent`, 서비스 loop와 matcher 조각 실행, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다. 용량 측정(11.7절) | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`·`match-cert`, `NetBot` 매치 방식, 프로세스 안 서버 |
 | NW19 | 매치메이킹 나머지: 수락 확인, 보충과 재참가, 평점 갱신과 `File` 저장소, 벌점, 세션 목록과 참가 코드(`NetSessionMatch`), 플레이어 호스팅 매치, 재시작 복구(대기 증명·파티 증서·증서로 host 복구·결과 한 번만 반영), 계획된 종료, 키 교체, 운영 명령, Sparks binding | 나머지 통계(수락·보충·평점·세션 목록·저장소), 매치 기록, 운영 지표와 경보 값, Strata 매치 탭 |
-| NW20 | `AnimationAction`(UE montage) 동기화(9.15절): 슬롯·구간, 예측 재생, root motion 이동, ragdoll 시작 상태. `AnimationAction` 재생이 먼저 있어야 한다. 그것이 들어오면 순서와 무관하게 NW13 뒤 언제든 한다 | `net.anim.*`, `net.anim` |
+| NW20 | `AnimationComposition`(UE montage) 동기화(9.15절): 슬롯·섹션, 예측 재생, root motion 이동, ragdoll 시작 상태. `AnimationComposition` 재생이 먼저 있어야 한다. 그것이 들어오면 순서와 무관하게 NW13 뒤 언제든 한다 | `net.anim.*`, `net.anim` |
 
 후속(단계 번호 없음, 필요가 확인되면 스펙부터): 물리 body 예측·재시뮬레이션(9.12절), 예측 생성(9.13절), 패킷 엔트로피 부호화·사전 학습(7.8절), 플랫폼 경로 provider(4.8절), 서버 거리 스트리밍(7.4절), 남의 입력 전달(9.9절).
 
@@ -181,12 +184,12 @@
 | 엔진 런타임 18장 | `NetMode::ListenServer` 삭제(NWD3), `Client` 경로(5.3절), `NetHost` 소유. 한 Engine에 GameInstance 여럿(인스턴스마다 `NetMode`·World·`NetHost`) — 플레이어 호스팅, Tryout 다중 클라이언트, `NetBot`의 `full` 방식(2.7절) |
 | 엔진 런타임 19–21장 | `ApproveJoin(const PlayerJoinInfo&)`, `NetPlayer`를 받는 `Login`, `OnPlayerDisconnected`·`OnPlayerReconnected`, `Player` 공통 기반(Sparks 이름 `SessionPlayer` — `ScriptName` 지정), 클라이언트 World의 BeginPlay 시점, 월드 전환 이어받기(`SaveForTravel`·`RestoreFromTravel`), 월드 전환의 `OpenWorld` 정리에서 `Logout` 대신 `OnTravelDetach`(21.3절), 정원 설정(5.2–5.7절). 엔진 런타임 44장(네트워크 World, 2026-12-22 설계)이 받았고 그 장이 다르게 정한 것 여덟 가지는 이 문서 개정 5에 맞췄다. **추가 요청**: `GameInstance::OnMatchAssigned`와 결과 보고·보충 요청 입구(13.6절 — World가 열리기 전의 일이라 GameDirector가 아니라 GameInstance) |
 | 엔진 런타임 35장 | CR28: 이동을 `NetStep` 고정 스텝 경로 하나로(9.11절) |
-| `AnimationAction`(설계 중. 요청을 2026-12-23에 보냈다) | 재생 위치를 밖에서 정할 수 있는 재생, 상태 없이 시간으로 구간·위치 구하기, 화면 pose 없이 시간 구간만으로 이벤트와 root motion 뽑기, 필요한 뼈만 계산하는 서버 pose(9.15절) |
+| [애니메이션 컴포지션](../AnimationComposition/README.ko.md)(그 문서 8.5절이 받았다) | 재생 위치를 밖에서 정할 수 있는 재생, 상태 없이 시간으로 구간·위치 구하기, 화면 pose 없이 시간 구간만으로 이벤트와 root motion 뽑기, 필요한 뼈만 계산하는 서버 pose(9.15절) |
 | ObjectRuntime | hot 레코드의 "복제 등록됨" bit(6.4절) |
 | [변경 통지](../ChangeNotification.ko.md) 3.2절·CN-D10 | 생성 setter 끝과 중앙 쓰기 지점(Registry 참조 API, 리플렉션·경로 쓰기)에 복제 dirty hook(6.4절), `ROCKS_NET_DIRTY`, 생성 setter의 "대입 뒤" 부분(반영·통지)만 부르는 복제 적용 입구(7.11절), 재실행 중 통지를 미뤘다가 한 번 내는 입구(9.5절) |
 | 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetLod`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
 | [Sparks 14장](../SparksLanguage/14-Network.ko.md)·6장·12장 | 8.8절 목록, 6.2절의 schema 생성과 hot reload 규칙. 반영됨(Sparks 14장 2026-12-22 개정). 14.10절의 질문 Q1–Q11은 8.8절의 표로 답했다. 개정 5에서 바뀐 것(복제 클래스 instance의 `HasAuthority`, 문맥의 `fromNetwork`, 입력 조각의 자리 번호)은 Sparks 14.7·14.4·14.6절에 영향이 있다 |
-| [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9·5.2절 | 클라이언트 셀 보고와 `LevelBlock`(7.4절), listen server 언급 삭제, 쿠킹이 셀별 복제 객체 목록을 낸다 |
+| [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9·5.2절 | 클라이언트 셀 보고와 `LevelBlock`(7.4절), listen server 언급 삭제, 레벨이 다 들어온 뒤의 통지 `LevelChange::AdoptionFinished`(6.17절) |
 | 레벨 패키지·쿠킹 | 복제 배치 객체의 안정 순서 목록, 정적 토큰 표, 콘텐츠 manifest 해시(5.2·6.1·6.9절). 표와 해시는 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만들고, 그 패키지에 실리지 않는 에셋은 경로 해시만 싣는다(6.9절). 추가 콘텐츠별로 표를 나눌지는 쿠킹 쪽이 정한다 |
 | 물리 | 판정 도형의 tick별 transform 읽기(9.10절), 관찰 객체의 kinematic 전환(9.12절), 네트워크 권한 World에서 고정 스텝마다 결과 반영(2.5절) |
 | [Trace](../TraceSystem.ko.md) | `net.*` 채널, 역할을 붙인 counter 이름 `net.sv.*`·`net.cl.*`(10.2절), `trace-report --net`(10.4절) |
