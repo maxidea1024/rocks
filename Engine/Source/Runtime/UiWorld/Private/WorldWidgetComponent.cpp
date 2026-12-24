@@ -4,6 +4,9 @@
 #include <Collision/CollisionShape.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Engine/Engine.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
@@ -79,7 +82,11 @@ Result<void> WorldWidgetComponent::SetWidget(ObjectHandle widget) noexcept {
     }
 
     if (widget == widget_.Handle()) {
-        CancelWidgetAsset();
+        // 준비하던 위젯 에셋이 있으면 그만둔다.
+        if (widget.IsNull()) {
+            NotifyWidgetChanged();
+        }
+
         return Result<void>::Success();
     }
 
@@ -87,8 +94,13 @@ Result<void> WorldWidgetComponent::SetWidget(ObjectHandle widget) noexcept {
     const ObjectHandle previous = widget_.Handle();
     auto result = objects.SetReference(objects.OwnerAccess(), Handle(), widget_, widget);
     if (result) {
-        CancelWidgetAsset();
+        NotifyWidgetChanged();
         ResetWindow(previous);
+        // 앞 위젯의 크기와 그림을 남기지 않는다. 수동 다시 그리기여도 새 위젯은 한 번 그린다.
+        redrawRequested_ = true;
+        if (drawAtDesiredSize_) {
+            ApplyDrawSize({});
+        }
     }
 
     return result;
@@ -243,17 +255,12 @@ Result<void> WorldWidgetComponent::OnRegister() noexcept {
         return Result<void>::Success();
     }
 
-    if (auto added = widgets->AddComponent(Handle()); !added) {
+    auto added = widgets->AddComponent(Handle());
+    if (!added) {
         MeshComponent::OnUnregister();
-        return added;
     }
 
-    // 해제하면 준비하던 에셋도 그만둔다. 시작한 뒤 다시 등록했으면 이어 준비한다.
-    if (started_) {
-        StartConfiguredWidget();
-    }
-
-    return Result<void>::Success();
+    return added;
 }
 
 void WorldWidgetComponent::OnUnregister() noexcept {
@@ -267,14 +274,11 @@ void WorldWidgetComponent::OnUnregister() noexcept {
 void WorldWidgetComponent::OnStart() noexcept {
     MeshComponent::OnStart();
     started_ = true;
-    StartConfiguredWidget();
-}
-
-void WorldWidgetComponent::StartConfiguredWidget() noexcept {
     if (auto created = CreateConfiguredWidget(); !created) {
         Log::Error(LogWorldWidget,
-                   "World widget component #{Slot} could not create its widget: {Error}",
-                   Handle().slot, ErrorCodeName(created.Error()));
+                   "World widget component #{Slot} could not create its widget (widget asset "
+                   "{Asset}): {Error}",
+                   Handle().slot, widgetAsset_.asset, ErrorCodeName(created.Error()));
     }
 }
 
@@ -323,10 +327,35 @@ const SoftObjectRef<WidgetAsset>& WorldWidgetComponent::GetWidgetAsset() const n
     return widgetAsset_;
 }
 
-void WorldWidgetComponent::CancelWidgetAsset() noexcept {
+void WorldWidgetComponent::NotifyWidgetChanged() noexcept {
     if (auto* widgets = GetWorld().GetSubsystem<WorldWidgetSubsystem>()) {
-        widgets->CancelWidget(Handle());
+        widgets->OnWidgetChanged(Handle());
     }
+}
+
+Result<void> WorldWidgetComponent::ProvideTextShaper(ObjectRegistry& objects,
+                                                     UserWidget& widget) noexcept {
+    auto* viewports = GetEngineSubsystem<GameViewportUiSubsystem>(GetWorld());
+    if (viewports == nullptr || !viewports->TextShaper()) {
+        return Result<void>::Success();
+    }
+
+    // 트리는 초기화할 때 생긴다.
+    if (auto ready = widget.Initialize(objects); !ready) {
+        return ready;
+    }
+
+    auto tree = objects.ResolveForWrite<WidgetTree>(objects.OwnerAccess(), widget.Tree());
+    if (!tree) {
+        return Result<void>::Failure(tree.Error());
+    }
+
+    WidgetTree& widgets = *tree.Value().Get().Value();
+    if (!widgets.GetTextShaper()) {
+        widgets.SetTextShaper(viewports->TextShaper());
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> WorldWidgetComponent::CreateConfiguredWidget() noexcept {
@@ -434,7 +463,12 @@ Result<void> WorldWidgetComponent::EnsureRoot() noexcept {
         return Result<void>::Failure(widget.Error());
     }
 
-    auto built = widget.Value().Get().Value()->TakeElement(objects);
+    UserWidget& user = *widget.Value().Get().Value();
+    if (auto provided = ProvideTextShaper(objects, user); !provided) {
+        return provided;
+    }
+
+    auto built = user.TakeElement(objects);
     if (!built) {
         return Result<void>::Failure(built.Error());
     }
@@ -494,8 +528,12 @@ void WorldWidgetComponent::ResetWindow(ObjectHandle owner) noexcept {
     root_ = {};
 }
 
-void WorldWidgetComponent::OnDisable() noexcept {
+void WorldWidgetComponent::ReleaseElements() noexcept {
     ResetWindow(widget_.Handle());
+}
+
+void WorldWidgetComponent::OnDisable() noexcept {
+    ReleaseElements();
 }
 
 void WorldWidgetComponent::OnDestroy(EndPlayReason reason) noexcept {

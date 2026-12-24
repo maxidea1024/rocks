@@ -89,8 +89,13 @@ public:
     // 실패.
     Result<uint32> Draw(uint64 frame, UiDrawBuffer& buffer) noexcept;
 
+    // 모든 위젯의 Element를 놓는다(위젯은 남는다). 호스트가 글꼴 서비스를 부수기 전에 부른다 —
+    // Element가 셰이퍼를 쓴다. 그 뒤에 그리면 위젯이 앞 셰이퍼로 다시 만들어지므로, 글꼴을 부쉈으면
+    // 이 World를 더 그리지 않는다.
+    void ReleaseElements() noexcept;
+
     // component의 보관 타깃과 그 평면의 clip 좌표다(장면 pass가 합성한다). 아직 그리지 않았거나
-    // 화면 공간이면 빈 id·NotReady다.
+    // 위젯이 바뀐 뒤 다시 그리지 않았거나 화면 공간이면 빈 id·NotReady다.
     UiTextureId Resource(ObjectHandle component) const noexcept;
     Result<WorldWidgetClipPlane> Project(ObjectHandle component,
                                          const Mat4d& viewProjection) const noexcept;
@@ -114,8 +119,9 @@ public:
     // allocator도 다음 Pump까지 살아야 한다(WidgetTemplateLoad). 오류: 등록되지 않은 컴포넌트
     // NotFound, manager 없음 Unsupported, 빈 ID InvalidArgument, 할당 실패.
     Result<void> RequestWidget(ObjectHandle component, AssetId asset) noexcept;
-    // 준비를 그만둔다. 준비 중이 아니면 아무것도 하지 않는다.
-    void CancelWidget(ObjectHandle component) noexcept;
+    // component의 위젯이 바뀌었다(WorldWidgetComponent가 부른다). 준비를 그만두고, 새 위젯을 처음
+    // 그리는 것으로 본다.
+    void OnWidgetChanged(ObjectHandle component) noexcept;
     // component의 위젯 에셋을 준비하고 있는지다.
     bool IsPreparingWidget(ObjectHandle component) const noexcept;
     // 준비된 위젯을 컴포넌트에 넣는다. 멈춘 World에서도 불린다.
@@ -180,7 +186,8 @@ private:
     void RefreshPointers() noexcept;
     // 위젯 에셋을 읽는 길과 template 캐시를 처음 쓸 때 만든다. 오류: Unsupported, OutOfMemory.
     Result<Designs*> EnsureDesigns() noexcept;
-    // 준비된 template으로 위젯을 만들어 컴포넌트에 넣는다. 그 사이 다른 위젯이 들어왔으면 버린다.
+    // 준비된 template으로 위젯을 만들어 컴포넌트에 넣는다. 만드는 동안 게임 코드가 위젯을 바꾸거나
+    // 준비를 그만두거나 컴포넌트를 지웠으면 버린다.
     Result<void> InstallWidget(ObjectHandle component, const WidgetTemplate& design) noexcept;
     // 지금 목록의 handle 사본을 만든다(위젯 코드가 도는 동안 목록이 바뀐다).
     Result<void> Snapshot(Array<ObjectHandle>& handles) const noexcept;

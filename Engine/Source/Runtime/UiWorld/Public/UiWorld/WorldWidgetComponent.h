@@ -110,6 +110,8 @@ public:
     Result<void> PrepareWindow() noexcept;
     Application& WindowApplication() noexcept;
     SharedPtr<Element> WindowRoot() const noexcept;
+    // 만든 Element를 놓는다(UE ReleaseResources). 위젯은 남고 다음 그리기가 다시 만든다.
+    void ReleaseElements() noexcept;
 
     // 양방향 레이를 면에 투사한다. 평행·후방이거나 원통에 닿지 않으면 NotFound다. 경계 밖 좌표는
     // capture에 쓰인다. 원통이면 두 교점 가운데 호 위의 것을 고르고, 둘 다 밖이면 먼 쪽이다.
@@ -156,9 +158,11 @@ private:
     // 않는다.
     Result<void> CreateConfiguredWidget() noexcept;
     Result<void> CreateWidgetFromClass() noexcept;
-    // CreateConfiguredWidget을 부르고 실패를 Error로 남긴다(돌려줄 곳이 없는 엔진 hook).
-    void StartConfiguredWidget() noexcept;
-    void CancelWidgetAsset() noexcept;
+    // 위젯이 바뀐 것을 WorldWidgetSubsystem에 알린다.
+    void NotifyWidgetChanged() noexcept;
+    // widget의 트리에 글꼴 서비스가 없으면 게임 화면의 것(GameViewportUiSubsystem::TextShaper)을
+    // 준다. 그것도 없으면 그대로 둔다(글자가 있는 위젯은 그리기가 NotReady로 실패한다).
+    Result<void> ProvideTextShaper(ObjectRegistry& objects, UserWidget& widget) noexcept;
     // 지금 크기를 바꾸고, 바뀌었으면 충돌과 bounds를 맞춘다.
     void ApplyDrawSize(Vec2 size) noexcept;
     void RefreshShape() noexcept;

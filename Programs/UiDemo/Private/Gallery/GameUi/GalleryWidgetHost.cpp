@@ -167,13 +167,17 @@ void GalleryWidgetHost::ReleaseElements() noexcept {
         widget.ReleaseElements();
         return Result<void>::Success();
     };
-    // 자리로 돈다: 해체 통지가 화면을 놓으면(Release) 배열이 줄 수 있다.
-    for (usize i = 0; i < instances_.Size(); ++i) {
-        (void)Edit<Widget>(instances_[i].Handle(), release);
+    // 뒤에서부터 자리로 돈다: 해체 통지가 화면을 놓으면(Release) 마지막 원소가 빈자리로 온다.
+    for (usize i = instances_.Size(); i > 0; --i) {
+        if (i <= instances_.Size()) {
+            (void)Edit<Widget>(instances_[i - 1].Handle(), release);
+        }
     }
 
-    for (usize i = 0; i < widgets_.Size(); ++i) {
-        (void)Edit<Widget>(widgets_[i].Handle(), release);
+    for (usize i = widgets_.Size(); i > 0; --i) {
+        if (i <= widgets_.Size()) {
+            (void)Edit<Widget>(widgets_[i - 1].Handle(), release);
+        }
     }
 }
 

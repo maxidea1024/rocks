@@ -8,6 +8,7 @@
 #include <Core/ScopeExit.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <UiWidget/Binding/WidgetEventCatalog.h>
+#include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/AssetManagerWidgetAssetSource.h>
 #include <UiWidget/Core/WidgetTemplateLibrary.h>
 #include <UiWidget/Core/WidgetTemplateLoad.h>
@@ -49,6 +50,8 @@ struct WorldWidgetSubsystem::Entry {
     // 준비하는 위젯 에셋과 그 준비다(없으면 준비 중이 아니다).
     AssetId design{};
     UniquePtr<WidgetTemplateLoad> loading;
+    // 준비를 시작하거나 위젯이 바뀐 횟수다.
+    uint32 changes = 0;
     // 앞 그리기의 시계 값(초)이다(그 시계는 timing).
     double lastDraw = 0.0;
     // 위젯 창에 준 누적 시각이다. 시계를 바꿔도 줄지 않는다.
@@ -267,6 +270,7 @@ Result<void> WorldWidgetSubsystem::RequestWidget(ObjectHandle component, AssetId
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    ++entry->changes;
     entry->loading.Reset();
     auto designs = EnsureDesigns();
     if (!designs) {
@@ -288,9 +292,27 @@ Result<void> WorldWidgetSubsystem::RequestWidget(ObjectHandle component, AssetId
     return Result<void>::Success();
 }
 
-void WorldWidgetSubsystem::CancelWidget(ObjectHandle component) noexcept {
+void WorldWidgetSubsystem::OnWidgetChanged(ObjectHandle component) noexcept {
     if (Entry* entry = FindEntry(component)) {
+        ++entry->changes;
         entry->loading.Reset();
+        // 앞 위젯의 그림을 내지 않고, 간격과 화면 밖을 묻지 않고 새 위젯을 그린다.
+        entry->drawn = false;
+        entry->timed = false;
+    }
+}
+
+void WorldWidgetSubsystem::ReleaseElements() noexcept {
+    // 해체 통지가 목록을 바꿀 수 있다. 지워진 컴포넌트는 스스로 놓는다.
+    ObjectAccessScope scope(world_->Access());
+    for (usize index = entries_.Size(); index > 0; --index) {
+        if (index <= entries_.Size()) {
+            (void)world_->With<WorldWidgetComponent>(entries_[index - 1]->component,
+                                                     [](WorldWidgetComponent& widget) noexcept {
+                                                         widget.ReleaseElements();
+                                                         return Result<void>::Success();
+                                                     });
+        }
     }
 }
 
@@ -319,6 +341,12 @@ void WorldWidgetSubsystem::OnTick(World&, const TickContext&) noexcept {
             continue;
         }
 
+        // 이 프레임 끝에 지워질 컴포넌트에는 만들지 않는다.
+        if (world_->IsPendingDestroy(entry.component)) {
+            entry.loading.Reset();
+            continue;
+        }
+
         WidgetCompileDiagnostic why(allocator_);
         auto done = entry.loading->Poll(&why);
         if (!done) {
@@ -344,21 +372,32 @@ Result<void> WorldWidgetSubsystem::InstallWidget(ObjectHandle component,
                                                  const WidgetTemplate& design) noexcept {
     auto& objects = world_->Objects();
     ObjectAccessScope scope(world_->Access());
+    const uint32 changes = FindEntry(component)->changes;
     auto made = design.Instantiate(objects, {}, {}, design.CompiledEventCatalog());
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
-    // 만드는 동안 게임 코드가 컴포넌트를 지우거나 다른 위젯을 넣었으면 그대로 둔다.
-    if (FindEntry(component) == nullptr || IsPreparingWidget(component)) {
+    {
+        auto created = objects.ResolveForWrite<UserWidget>(world_->Access(), made.Value().Handle());
+        if (!created) {
+            return Result<void>::Failure(created.Error());
+        }
+
+        if (auto ready = created.Value().Get().Value()->Initialize(objects); !ready) {
+            return ready;
+        }
+    }
+
+    const Entry* entry = FindEntry(component);
+    if (entry == nullptr || entry->changes != changes) {
         return Result<void>::Success();
     }
 
-    return world_->With<WorldWidgetComponent>(
-        component, [&](WorldWidgetComponent& widget) noexcept {
-            return widget.GetWidget().IsNull() ? widget.SetWidget(made.Value().Handle())
-                                               : Result<void>::Success();
-        });
+    return world_->With<WorldWidgetComponent>(component,
+                                              [&](WorldWidgetComponent& widget) noexcept {
+                                                  return widget.SetWidget(made.Value().Handle());
+                                              });
 }
 
 void WorldWidgetSubsystem::SweepRemoved() noexcept {
@@ -859,6 +898,7 @@ Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent&
                                                                     : clock.UnscaledTimeSeconds();
     const double delta = entry.timed && now > entry.lastDraw ? now - entry.lastDraw : 0.0;
     const usize before = buffer.PendingPassCount();
+    const uint32 changes = entry.changes;
     // 그리는 동안 다시 부탁하면 다음 프레임에 그린다.
     component.TakeRedrawRequest();
     auto prepared =
@@ -870,6 +910,11 @@ Result<bool> WorldWidgetSubsystem::DrawEntry(Entry& entry, WorldWidgetComponent&
     }
 
     entry.windowTime += delta;
+    // 그리는 동안 위젯이 바뀌었으면 새 위젯은 아직 그리지 않은 것이다.
+    if (entry.changes != changes) {
+        return prepared;
+    }
+
     entry.lastDraw = now;
     entry.timed = true;
     const Vec2 size = component.CurrentDrawSize();
@@ -936,13 +981,14 @@ Result<uint32> WorldWidgetSubsystem::Draw(uint64 frame, UiDrawBuffer& buffer) no
 
 UiTextureId WorldWidgetSubsystem::Resource(ObjectHandle component) const noexcept {
     const Entry* entry = FindEntry(component);
-    return entry != nullptr && entry->presenter ? entry->presenter->Resource() : UiTextureId{};
+    return entry != nullptr && entry->presenter && entry->drawn ? entry->presenter->Resource()
+                                                                : UiTextureId{};
 }
 
 Result<WorldWidgetClipPlane>
 WorldWidgetSubsystem::Project(ObjectHandle component, const Mat4d& viewProjection) const noexcept {
     const Entry* entry = FindEntry(component);
-    if (entry == nullptr || !entry->presenter) {
+    if (entry == nullptr || !entry->presenter || !entry->drawn) {
         return Result<WorldWidgetClipPlane>::Failure(ErrorCode::NotReady);
     }
 
