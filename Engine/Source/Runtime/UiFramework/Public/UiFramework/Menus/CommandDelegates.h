@@ -15,6 +15,8 @@ struct CommandDelegates {
     Delegate<bool()> isVisible{};
     // 지금 툴팁 글이다(CommandList::Describe — 빈 Text면 명령 설명).
     Delegate<Text()> describe{};
+    // 지금 글이다(CommandList::LabelOf). 글이 상태에 따라 바뀌는 명령만 묶인다.
+    Delegate<Text()> label{};
 };
 
 } // namespace rocks::ui

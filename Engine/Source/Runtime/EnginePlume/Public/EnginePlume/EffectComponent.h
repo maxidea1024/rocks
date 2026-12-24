@@ -11,6 +11,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <EnginePlume/EffectEmitterBounds.h>
 #include <EnginePlume/EffectOcclusionQueryMode.h>
 #include <EnginePlume/EffectTickBehavior.h>
 #include <EnginePlume/EffectWarmupOverride.h>
@@ -49,6 +50,9 @@ namespace rocks {
 // maxTimeBeforeForceUpdateTransform 기본값이다(초 — UE MaxTimeBeforeForceUpdateTransform 5).
 inline constexpr float EffectDefaultMaxTimeBeforeForceUpdateTransform = 5.0f;
 
+// solo 보조 tick 함수 번호다(Component 보조 Tick 항목 0 — 08.23-Pu5h3cPhaseSoloTime.ko.md).
+inline constexpr uint8 EffectSoloTickFunction = 0;
+
 class PlumeSystemInstance;
 class PlumeWorldSubsystem;
 struct ComponentAssetReady;
@@ -66,10 +70,6 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Activation",
                    Help = "Activate the effect when the component starts.")
     bool autoActivate = true;
-    // 실효 phase를 정하는 방식이다(8.22.6절 — 다시 계산은 PU5h3c).
-    ROCKS_PROPERTY(Edit, Category = "Effect",
-                   Help = "How the simulation phase of the effect is chosen.")
-    EffectTickBehavior tickBehavior = EffectTickBehavior::UsePrerequisites;
     // 결정성 시드 offset이다(다음 재설정부터 — 8.22.2절).
     ROCKS_PROPERTY(Edit, Category = "Randomness",
                    Help = "Offset added to the deterministic random seed.")
@@ -86,12 +86,10 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Activation",
                    Help = "Destroy the component when the effect completes.")
     bool autoDestroy = false;
-    // 묶음 실행에서 빼고 따로 돌린다(UE bForceSolo — PU5h3c).
-    ROCKS_PROPERTY(Edit, Advanced, Category = "Effect",
-                   Help = "Simulate the effect on its own instead of in a batch.")
-    bool forceSolo = false;
     // 나이 갱신 값이다(UE AgeUpdateMode·DesiredAge·SeekDelta·MaxSimTime·
-    // bLockDesiredAgeDeltaTimeToSeekDelta·bCanRenderWhileSeeking — 8.20.4절, 동작은 PU5h3c).
+    // bLockDesiredAgeDeltaTimeToSeekDelta·bCanRenderWhileSeeking — 8.20.4절). solo 보조 tick이
+    // tick마다 나이 driver에 넣는다(8.23절). 값 검사는 setter가 한다(필드를 바로 쓰면 다음 tick이
+    // 거절하고 경고한다).
     ROCKS_PROPERTY(Edit, Advanced, Category = "Time", Help = "How the effect age advances.")
     PlumeAgeUpdateMode ageUpdateMode = PlumeAgeUpdateMode::TickDeltaTime;
     ROCKS_PROPERTY(Edit, Advanced, Category = "Time", Units = "Seconds",
@@ -109,14 +107,6 @@ public:
     bool lockDesiredAgeToSeekDelta = true;
     ROCKS_PROPERTY(Edit, Advanced, Category = "Time", Help = "Draw the effect while it seeks.")
     bool canRenderWhileSeeking = true;
-    // 시간 배율이다(UE CustomTimeDilation — 1이 아니면 solo, PU5h3c).
-    ROCKS_PROPERTY(Edit, Advanced, Category = "Time", Min = 0,
-                   Help = "Scale applied to the time of the effect.")
-    float customTimeDilation = 1.0f;
-    // 시스템 경계를 덮는다(UE SystemFixedBounds — 활성 때 인스턴스에 넣는다).
-    ROCKS_PROPERTY(Edit, Advanced, Category = "Bounds",
-                   Help = "Bounds used instead of the system bounds.")
-    Optional<Box<double>> fixedBounds;
 
     // --- 뒤 단계 필드(PUD170 — 값만 저장, 기본과 다르면 활성 때 경고) ---
     // 그리기(PU6 렌더러 — UE bRenderingEnabled).
@@ -257,16 +247,117 @@ public:
     Result<void> SetRenderingEnabled(bool enabled) noexcept;
     Result<void> SetAllowScalability(bool allow) noexcept;
 
-    // 활성 때의 실효 phase다(8.22.6절 표 — 0 PrePhysics … 3 PreRender).
+    // 실효 phase다(8.22.6절 표 — 0 PrePhysics … 3 PreRender). 부착 부모 tick 설정을 못 읽으면
+    // 경고하고 PrePhysics다(활성·SetTickBehavior·부착이 부른다 — 프레임마다 다시 보는 계산은
+    // 경고하지 않는다, 8.23절).
     uint32 CalculatePhase() const noexcept;
+
+    // ---- 실효 phase·solo·시간·경계(08.23-Pu5h3cPhaseSoloTime.ko.md — UE 같은 이름) ----
+    // 실효 phase를 정하는 방식이다. 바꾸면 도는 효과의 phase를 다시 계산한다(늦어지면 바로,
+    // 빨라지면 다음 경계 — PUD168. solo 효과는 보조 tick이 다음 tick에 본다). 리플렉션
+    // 쓰기(Details·undo)도 같다(PUD190).
+    //   (void)effect.SetTickBehavior(EffectTickBehavior::ForceLast);
+    // 오류: 값 쓰기 오류(생기지 않는다 — Result는 리플렉션 setter 계약).
+    Result<void> SetTickBehavior(EffectTickBehavior behavior) noexcept;
+    EffectTickBehavior GetTickBehavior() const noexcept {
+        return tickBehavior_;
+    }
+
+    // 묶음 실행에서 빼고 따로 돌린다(UE SetForceSolo). 값이 바뀌면 solo 모드를 다시 정한다
+    // (UpdateSoloMode — 활성 중이면 보조 tick이 돌린다). 리플렉션 쓰기도 같다(PUD190).
+    Result<void> SetForceSolo(bool solo) noexcept;
+    bool GetForceSolo() const noexcept {
+        return forceSolo_;
+    }
+
+    // 시간 배율이다(UE SetCustomTimeDilation — 1과 거의 같지 않으면 solo, TickDeltaTime 방식의 dt에
+    // 곱한다). 지금 값과 거의 같으면(SmallNumber) 아무것도 하지 않는다.
+    //   (void)effect.SetCustomTimeDilation(0.5f);
+    // 오류: 유한하지 않거나 음수 InvalidArgument(값 그대로).
+    Result<void> SetCustomTimeDilation(float dilation) noexcept;
+    float GetCustomTimeDilation() const noexcept {
+        return customTimeDilation_;
+    }
+
+    // solo 조건이다(UE RequiresSoloMode): forceSolo, 시간 배율이 1과 거의 같지 않음, 시스템 고정
+    // 틱(fixedTick > 0). 나이 갱신 방식은 조건이 아니다.
+    bool RequiresSolo() const noexcept;
+
+    // 효과를 dt로 ticks번 전진한다(UE AdvanceSimulation). 인스턴스가 없거나 dt ≤ 1e-8이면 성공이고
+    // 아무것도 하지 않는다(PUD186).
+    //   (void)effect.AdvanceSimulation(30, 1.0f / 30.0f);   // 1초 앞으로
+    // 오류: dt가 유한하지 않으면 InvalidArgument(인스턴스 유무와 관계없이), 전진 오류
+    // (PlumeWorldSubsystem::AdvanceEffect — 무리 tick·호스트 알림 안 WrongContext 등).
+    Result<void> AdvanceSimulation(int32 ticks, float deltaTime) noexcept;
+    // FloorToInt(seconds / dt)번 전진한다(UE AdvanceSimulationByTime — 조건은 위와 같다).
+    // 오류: seconds·dt가 유한하지 않으면 InvalidArgument, 전진 오류.
+    Result<void> AdvanceSimulationByTime(float seconds, float deltaTime) noexcept;
+
+    // 나이 갱신(UE 같은 이름 — 8.20.4절). solo 효과에서 동작한다(나이 갱신 방식만으로는 solo가
+    // 되지 않는다 — UE와 같다).
+    //   effect.SetAgeUpdateMode(PlumeAgeUpdateMode::DesiredAge);
+    //   (void)effect.SeekToDesiredAge(2.0f);
+    // 오류: SetDesiredAge·SeekToDesiredAge·SetMaxSimTime은 유한하지 않으면, SetSeekDelta는 유한하지
+    // 않거나 0 이하면 InvalidArgument(필드 그대로).
+    void SetAgeUpdateMode(PlumeAgeUpdateMode mode) noexcept;
+    // 원하는 나이를 둔다(seek 중 아님).
+    Result<void> SetDesiredAge(float age) noexcept;
+    // 원하는 나이로 seek한다(seek 중 — 끝나면 IsSeeking이 거짓).
+    Result<void> SeekToDesiredAge(float age) noexcept;
+    Result<void> SetSeekDelta(float delta) noexcept;
+    // 한 번에 seek할 최대 시간이다(0 이하면 끝까지).
+    Result<void> SetMaxSimTime(float time) noexcept;
+    void SetLockDesiredAgeToSeekDelta(bool lock) noexcept;
+    void SetCanRenderWhileSeeking(bool can) noexcept;
+    // seek가 아직 끝나지 않았는가(UE bIsSeeking).
+    bool IsSeeking() const noexcept;
+
+    // 시스템 고정 경계다(UE SetSystemFixedBounds·ClearSystemFixedBounds). 필드와 도는 인스턴스에
+    // 넣는다(경계는 다음 인스턴스 tick부터 — LocalBounds).
+    //   const Vec3d extent(50.0, 50.0, 50.0);
+    //   (void)effect.SetSystemFixedBounds(Box<double>{-extent, extent});
+    // 오류: 유한하지 않거나 min > max InvalidArgument(필드·인스턴스 그대로).
+    Result<void> SetSystemFixedBounds(const Box<double>& bounds) noexcept;
+    void ClearSystemFixedBounds() noexcept;
+    const Optional<Box<double>>& GetSystemFixedBounds() const noexcept {
+        return fixedBounds_;
+    }
+
+    // 이미터 고정 경계다(UE SetEmitterFixedBounds 등 — PUD187). 이름은 ASCII 대소문자를 무시하고
+    // 같은 이름의 compiled 이미터 모두에 넣는다. 표에 남아 새 인스턴스에도 들어간다(재설정은
+    // 인스턴스 값을 그대로 쓴다). 준비 전(공유 값 없음)이면 이름을 검사하지 않고 남기며 새
+    // 인스턴스를 만들 때 없는 이름을 항목마다 경고한다. Clear는 없는 이름이면 아무것도 하지
+    // 않는다. Get은 표에 없으면 빈 값이다.
+    //   (void)effect.SetEmitterFixedBounds("Sparks", Box<double>{-extent, extent});
+    // 오류: 경계가 유한하지 않거나 min > max InvalidArgument, 공유 값에 없는 이름 NotFound, 할당
+    // 실패(모두 표 그대로).
+    // 수명: emitter는 호출 동안만 쓰고 복사해 둔다.
+    Result<void> SetEmitterFixedBounds(StringView emitter, const Box<double>& bounds) noexcept;
+    void ClearEmitterFixedBounds(StringView emitter) noexcept;
+    Optional<Box<double>> GetEmitterFixedBounds(StringView emitter) const noexcept;
+
+    // 시드 offset을 바꾼다(UE SetRandomSeedOffset — 필드와 도는 인스턴스, 다음 재설정부터 이미터
+    // 시드 — 8.22.2절).
+    void SetRandomSeedOffset(int32 offset) noexcept;
+
+    // 프레임 처음 phase 다시 계산 함수다(PlumeEffectOwner::phaseOf — 컴포넌트가 없으면
+    // PlumePhaseCount).
+    static uint32 PhaseOfEffect(World& world, ObjectHandle component) noexcept;
 
     bool IsReadyToStart() const noexcept override;
     void OnStart() noexcept override;
+    // solo면 바로 끝내고(PUD189 — 꺼진 컴포넌트는 보조 tick이 돌지 않는다) 아니면 Deactivate다.
     void OnDisable() noexcept override;
+    // solo 보조 tick이다(함수 0 — 8.23절 본체 1–5).
+    void OnTickFunction(uint8 function, const TickContext& context) noexcept override;
 
 protected:
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
+    // 시작 전에 활성한 solo 효과의 보조 tick을 건다.
+    void OnRegisterTickFunctions() noexcept override;
+    // 부착 뒤 phase를 다시 계산한다(떼기는 다음 프레임 처음 — PUD185).
+    void OnAttachedToParent(const AttachmentRules& rules) noexcept override;
 
 private:
     PlumeWorldSubsystem* Subsystem() const noexcept;
@@ -284,6 +375,9 @@ private:
     void Complete() noexcept;
     // 인스턴스를 지운다(UE DestroyInstance).
     void DestroyInstance() noexcept;
+    // 이 컴포넌트만 파괴될 때 이 컴포넌트를 root로 둔 효과 Actor(EffectActor — SpawnEffectAt)도
+    // 파괴를 요청한다(PUD192 — 해제가 부른다).
+    void DestroyEffectActor() noexcept;
     void RequestSystem() noexcept;
     void ReleaseSystem() noexcept;
     // system 필드 Apply다(옛 요청 놓기·인스턴스 지우기·새 요청 — 33.3절 1 ERD168).
@@ -309,6 +403,23 @@ private:
     // 활성 때 소유 Actor 속도다(못 읽으면 경고 뒤 0 — warmup 첫 tick용, PUD176).
     Vec3d ActivationOwnerVelocity() const noexcept;
     void WarnDeferredFields() noexcept;
+    // 실효 phase 계산이다(warn이면 부모 tick 설정을 못 읽을 때 경고).
+    uint32 ComputePhase(bool warn) const noexcept;
+    // tickBehavior Apply다(인스턴스가 없거나 solo면 아무것도 하지 않는다 — PUD184).
+    void RecalculatePhase() noexcept;
+    // forceSolo·customTimeDilation Apply다(UE UpdateInstanceSoloMode).
+    void UpdateSoloMode() noexcept;
+    // fixedBounds Apply다(도는 인스턴스에 넣는다).
+    void ApplySystemFixedBounds() noexcept;
+    // 인스턴스에 시스템 경계를 넣는다(무효면 경고 뒤 덮기 없음 — PUD176).
+    void SetInstanceSystemBounds(PlumeSystemInstance& instance) noexcept;
+    // 이미터 경계 표를 인스턴스에 넣는다(newInstance면 없는 이름을 경고).
+    void ApplyEmitterBounds(PlumeSystemInstance& instance, bool newInstance) noexcept;
+    // 이미터 경계 표의 같은 이름 항목 index다(없으면 IndexNone).
+    usize FindEmitterBounds(StringView emitter) const noexcept;
+    // 보조 tick을 지금 phase로 건다(Playing 전이면 OnRegisterTickFunctions가 건다).
+    void RegisterSoloTick() noexcept;
+    void UnregisterSoloTick() noexcept;
 
     // 시스템 참조다. 리플렉션 쓰기는 setter를 지나고 undo는 Apply로 다시 요청한다(33.3절 1).
     ROCKS_PROPERTY(ReadOnly, Apply = "RestartSystemLoad", Name = "system", Edit,
@@ -338,6 +449,43 @@ private:
     ROCKS_NATIVE() const PlumeSystemRuntimeData* effectData_ = nullptr;
     // 미룬 필드 경고를 낸 필드 bit다.
     ROCKS_NATIVE() uint32 deferredWarned_ = 0;
+
+    // 실효 phase를 정하는 방식이다(8.22.6절). 리플렉션 쓰기는 setter를 지나 phase를 다시
+    // 계산한다(PUD190 — 실행 중 API는 SetTickBehavior).
+    ROCKS_PROPERTY(ReadOnly, Apply = "RecalculatePhase", Name = "tickBehavior", Edit,
+                   Category = "Effect", Help = "How the simulation phase of the effect is chosen.")
+    EffectTickBehavior tickBehavior_ = EffectTickBehavior::UsePrerequisites;
+    ROCKS_SETTER(AssignTickBehavior, tickBehavior_)
+    // 묶음 실행에서 빼고 따로 돌린다(UE bForceSolo — 실행 중 API는 SetForceSolo).
+    ROCKS_PROPERTY(ReadOnly, Apply = "UpdateSoloMode", Name = "forceSolo", Edit, Advanced,
+                   Category = "Effect",
+                   Help = "Simulate the effect on its own instead of in a batch.")
+    bool forceSolo_ = false;
+    ROCKS_SETTER(AssignForceSolo, forceSolo_)
+    // 시간 배율이다(UE CustomTimeDilation — 실행 중 API는 SetCustomTimeDilation).
+    ROCKS_PROPERTY(ReadOnly, Apply = "UpdateSoloMode", Name = "customTimeDilation", Edit, Advanced,
+                   Category = "Time", Min = 0, Help = "Scale applied to the time of the effect.")
+    float customTimeDilation_ = 1.0f;
+    ROCKS_SETTER(AssignCustomTimeDilation, customTimeDilation_)
+    // 시스템 경계를 덮는다(UE SystemFixedBounds — 활성 때와 Apply가 인스턴스에 넣는다).
+    ROCKS_PROPERTY(ReadOnly, Apply = "ApplySystemFixedBounds", Name = "fixedBounds", Edit, Advanced,
+                   Category = "Bounds", Help = "Bounds used instead of the system bounds.")
+    Optional<Box<double>> fixedBounds_;
+    ROCKS_SETTER(AssignFixedBounds, fixedBounds_)
+
+    // 나이 갱신 상태다(보조 tick이 필드를 넣고 seek 중·마지막 원하는 나이는 여기 남는다).
+    ROCKS_NATIVE() PlumeAgeDriver ageDriver_;
+    // 이미터 고정 경계 표다(PUD187 — 반사하지 않는다).
+    ROCKS_NATIVE() Array<EffectEmitterBounds> emitterBounds_;
+    // 보조 tick이 마지막으로 돈 World 프레임 번호 + 1이다(0은 아직 — 한 프레임 두 번 막기).
+    ROCKS_NATIVE() uint64 soloTickFrame_ = 0;
+    // 보조 tick을 건 Plume phase다(World에 걸려 있을 때만 뜻이 있다 — 걸림은
+    // World::IsTickFunctionRegistered로 본다. 파괴·EndPlay가 World 쪽에서 풀 수 있으므로).
+    ROCKS_NATIVE() uint32 soloTickPhase_ = 0;
+    // 보조 tick 경고를 낸 활성인가(활성마다 한 번 — 변환·속도·나이 갱신).
+    ROCKS_NATIVE() bool soloTransformWarned_ = false;
+    ROCKS_NATIVE() bool soloVelocityWarned_ = false;
+    ROCKS_NATIVE() bool soloTickWarned_ = false;
 };
 
 } // namespace rocks

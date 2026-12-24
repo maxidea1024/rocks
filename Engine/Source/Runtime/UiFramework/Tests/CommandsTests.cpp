@@ -388,6 +388,39 @@ TEST(UiFramework_CommandListDescribesState) {
     CHECK(delegates.describe.Execute().SourcePattern() == "It has errors");
 }
 
+// 글이 상태에 따라 바뀌는 명령이다. 묶지 않았거나 빈 글이면 명령 이름이다.
+TEST(UiFramework_CommandListLabelOf) {
+    SystemAllocator allocator;
+    CommandSet set(allocator);
+    BindingManager bindings(allocator);
+    constexpr Guid paintId{8, 21};
+    constexpr Guid plainId{8, 22};
+    constexpr Guid unmappedId{8, 23};
+    constexpr Guid missingId{8, 24};
+    REQUIRE(set.Add(paintId, Invariant("Enable Paint"), Invariant("Toggles painting")));
+    REQUIRE(set.Add(plainId, Invariant("Plain"), Invariant("Plain")));
+    REQUIRE(set.Add(unmappedId, Invariant("Unmapped"), Invariant("Unmapped")));
+    CommandList list(allocator, set, bindings);
+    StringView live = "Activate";
+    REQUIRE(list.Map(paintId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                               .label = Delegate<Text()>::CreateLambda([&live]() noexcept {
+                                   return live.IsEmpty() ? Text() : Text::FromValue(live);
+                               })}));
+    REQUIRE(list.Map(plainId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    CHECK(list.LabelOf(paintId).IsIdentical(Text::FromValue("Activate")));
+    live = "Deactivate";
+    CHECK(list.LabelOf(paintId).IsIdentical(Text::FromValue("Deactivate")));
+    live = {};
+    CHECK(list.LabelOf(paintId).SourcePattern() == "Enable Paint");
+    CHECK(list.LabelOf(plainId).SourcePattern() == "Plain");
+    CHECK(list.LabelOf(unmappedId).SourcePattern() == "Unmapped");
+    CHECK(list.LabelOf(missingId).IsEmpty());
+    CHECK(list.HasLiveLabel(paintId) && !list.HasLiveLabel(plainId) &&
+          !list.HasLiveLabel(unmappedId));
+    CHECK(MakeCommandAction(list, paintId).label.IsBound());
+    CHECK(!MakeCommandAction(list, plainId).label.IsBound());
+}
+
 TEST(UiFramework_BindingManagerReassignsAtomicallyAndNotifiesReentrantly) {
     SystemAllocator allocator;
     CommandSet set(allocator);

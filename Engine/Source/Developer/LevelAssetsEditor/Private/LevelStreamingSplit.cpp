@@ -1,5 +1,6 @@
 #include "LevelStreamingSplit.h"
 
+#include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingActorDescriptor.generated.h>
@@ -17,6 +18,7 @@
 #include <World/WorldSettings.h>
 
 #include "LevelEntityOrder.h"
+#include "LevelNavigationLayers.h"
 
 namespace rocks::level_detail {
 
@@ -234,6 +236,10 @@ private:
             if (auto pushed = layerAssets_.TryPushBack(layer.layer.asset); !pushed) {
                 return pushed;
             }
+        }
+
+        if (auto listed = ListBaseNavigationLayers(streaming, state_.baseLayers); !listed) {
+            return listed;
         }
 
         for (uint32 index = 0; index < streaming.GridCount(); ++index) {
@@ -512,8 +518,14 @@ private:
                 return Result<void>::Failure(settings.Error());
             }
 
-            const StreamingPartitionInput input{settings.Value()->streaming, *names,
-                                                layerTypes_.View(), state_.descriptors.View()};
+            const WorldStreamingSettings& streaming = settings.Value()->streaming;
+            if (auto chunked = BuildNavigationRegions(streaming); !chunked) {
+                return chunked;
+            }
+
+            const StreamingPartitionInput input{streaming, *names, layerTypes_.View(),
+                                                state_.descriptors.View(),
+                                                state_.navigation.Regions()};
             built = BuildStreamingPartition(input, state_.partition);
         }
 
@@ -526,8 +538,42 @@ private:
         return built;
     }
 
+    // navigation 데이터를 묶어 셀에 놓을 자료로 만든다(Docs/Design/Navigation 8.4절).
+    Result<void> BuildNavigationRegions(const WorldStreamingSettings& streaming) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        if (auto built =
+                state_.navigation.BuildRegions(state_.level, streaming.navigationChunkSize);
+            !built) {
+            return built;
+        }
+
+        // 묶음은 늘 주 격자에 든다.
+        if (state_.navigation.IsSplit() && streaming.mainGrid.clientOnlyVisible) {
+            Log::Warning(LogLevelStreamingSplit,
+                         "Level {Level} navigation data streams with the main grid, which "
+                         "dedicated servers do not load; servers of this level have no navmesh",
+                         state_.level.value);
+        }
+#else
+        (void)streaming;
+#endif
+        return Result<void>::Success();
+    }
+
     // 경고는 알리고 넘어가고 오류는 쿠킹을 멈춘다.
     Result<void> NoteIssue(const StreamingPartitionIssue& issue) noexcept {
+        // 공간 자료의 issue에는 행이 없다.
+        if (issue.kind == StreamingPartitionIssueKind::InvalidRegion ||
+            issue.kind == StreamingPartitionIssueKind::RegionOutOfRange) {
+            Log::Error(
+                LogLevelStreamingSplit,
+                "Level {Level} spatial data region {Region} has invalid bounds or is too far "
+                "away for the streaming grid",
+                state_.level.value, issue.region);
+            return Report(AssetDiagnosticCode::StreamingCellTooLarge, ErrorCode::InvalidArgument,
+                          AssetId{});
+        }
+
         const StreamingActorDescriptor& row = state_.descriptors[issue.row];
         const Guid& level = state_.level.value;
         switch (issue.kind) {
@@ -554,6 +600,8 @@ private:
         case StreamingPartitionIssueKind::DuplicateRow:
             return Stale(row.entity, "an entity has two rows");
         case StreamingPartitionIssueKind::ClusterOutOfRange:
+        case StreamingPartitionIssueKind::InvalidRegion:
+        case StreamingPartitionIssueKind::RegionOutOfRange:
             break;
         }
 
@@ -699,6 +747,8 @@ Result<void> DescribeStreamingCell(const LevelStreamingSplitState& state, usize 
     record.priority = plan.priority;
     record.blockOnSlowStreaming = state.blockingGrids[plan.grid];
     record.clientOnlyVisible = state.clientOnlyGrids[plan.grid];
+    // 저장이 navmesh에서 뺀 Actor의 셀을 가른다(Docs/Design/Navigation 8.7.1절).
+    record.baseNavigation = IsBaseNavigationCell(plan.layers.View(), state.baseLayers.View());
     return record.layers.TryAppend(plan.layers.View());
 }
 

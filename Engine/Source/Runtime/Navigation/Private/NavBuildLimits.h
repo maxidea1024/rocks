@@ -23,6 +23,8 @@ constexpr int NavBorderPadding = 3;
 constexpr uint64 NavMaxTiles = uint64{1} << 28;
 // tile 자리 여유 배수다(4.10절 NV4a2 — 경계가 넓어져도 전체 다시 짓기를 줄인다).
 constexpr uint64 NavTilePoolHeadroom = 2;
+// 셀로 나눈 데이터의 navmesh가 처음 잡는 tile 자리 상한이다(8.2절 ND66 — 맵 전체만큼 잡지 않는다).
+constexpr uint64 NavStreamingInitialTiles = 16384;
 // span 높이 상한(voxel)이다(upstream RC_SPAN_HEIGHT_BITS 13 — 넘는 높이는 rasterize가 잘라 버린다).
 constexpr double NavMaxSpanHeight = static_cast<double>(RC_SPAN_MAX_HEIGHT);
 // tile 번호 절댓값 상한이다(int tile 번호와 tx + 1이 넘치지 않게).

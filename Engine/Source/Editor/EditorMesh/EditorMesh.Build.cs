@@ -15,23 +15,30 @@ public sealed class EditorMesh : EngineModuleRules
     // registers with the shell extensions and fails without the shell.
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    protected override string[] PublicDependencies => ["Core"];
+    // MetaSchema, ObjectRuntime: the generated reflection of the cloth paint user settings (section 14.6 MX6b).
+    protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime"];
 
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor)
     // and the command sets. ObjectRuntime, Mesh: the mesh types. ToolElements, UiFramework, UiCore: the dock area, the tab labels and
-    // the delete warning dialog. TextLayout: the wrapped viewport hint. Localization: the tab and kind names.
-    // EditorViewport, World, WorldIntegration: the static mesh preview (Docs/Design/RocksStrata section 48). PlatformBase: the self-test
+    // the delete warning dialog. Localization: the tab and kind names.
+    // EditorViewport, World, WorldIntegration: the mesh preview (section 13.4, Docs/Design/RocksStrata section 48). PlatformBase: the self-test
     // wait limit.
     // Details (section 8 MX2b1): Inspector (instanced layout, custom rows, asset entry box), EditorBackend (document listener, EditFields),
     // MeshTools and MeshSource (section slot rules and the source polygon group slot names), AssetRuntime (the package bulk),
     // AssetDatabase (asset names and the reference text resolver of the copy text), Material (the MaterialBase type), Config (the overlay
     // material CVars). Texture menu of a slot (section 8.7.1 MX2b4): MaterialCook (the used texture collection and the node catalog, with
-    // MaterialSchema and NodeGraph for its types), AssetCooker (the dependency opener), Texture (the kind icon type). The later stages add their own dependencies (section 6.2 item 2).
+    // MaterialSchema and NodeGraph for its types), AssetCooker (the dependency opener), Texture (the kind icon type). LOD import (section 10.14 MX2d4): MeshTools (the mesh file readers
+    // and the LOD import), AssetDatabase (reading the source files), EditorFramework (the file dialog, progress and notifications).
+    // Content import (section 11.4 MX2d5): Animation (the skeleton that gets the new bones).
+    // Clothing tab (section 12.5 MX4c): PlatformWindow (the clipboard of the name boxes).
+    // Cloth paint settings (section 14.6 MX6b): SettingsEditor (edits the user settings through the settings screen session).
+    // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
-        "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
-        "TextLayout", "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
-        "Material", "Config", "ReflectionText", "MetaSchema", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
-        "EditorViewport", "World", "WorldIntegration", "PlatformBase"
+        "ModuleLoader", "EditorShellApi", "EditorFramework", "Mesh", "ToolElements", "UiFramework", "UiCore",
+        "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
+        "Material", "Config", "ReflectionText", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
+        "EditorViewport", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation",
+        "SettingsEditor"
     ];
 }

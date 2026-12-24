@@ -14,6 +14,17 @@
 
 namespace rocks::test::nav_test_geometry {
 
+// 엔진 기본과 같은 이름의 충돌 profile이다(경계 volume·link 컴포넌트 NoCollision, 상자는 클래스
+// 기본 OverlapAllDynamic에서 BlockAll로 바꾼다 — 떨어짐 trace가 상자만 맞는다).
+inline constexpr const char* BlockProfileName = "BlockAll";
+inline constexpr const char* ProfileLayer = R"({ "Collision": { "profiles": [
+    { "name": "NoCollision", "collisionEnabled": "NoCollision", "objectTypeName": "WorldStatic",
+      "customResponses": [ { "channel": "Visibility", "response": "Ignore" },
+                           { "channel": "Camera", "response": "Ignore" } ] },
+    { "name": "BlockAll", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "WorldStatic" },
+    { "name": "OverlapAllDynamic", "collisionEnabled": "QueryOnly", "objectTypeName": "WorldDynamic" }
+  ] } })";
+
 // 바깥에서 보아 반시계인 사각형 a-b-c-d를 삼각형 둘로 더한다(바깥 = 걸을 면 쪽).
 inline bool AddQuad(NavGeometry& geometry, const Vec3d& a, const Vec3d& b, const Vec3d& c,
                     const Vec3d& d) noexcept {

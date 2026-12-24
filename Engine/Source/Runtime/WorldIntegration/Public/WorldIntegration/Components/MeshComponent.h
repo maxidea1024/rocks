@@ -191,6 +191,8 @@ protected:
     void DestroyRenderPrimitive() noexcept;
     // 프리미티브가 있으면 변환 표지를 세운다.
     void MarkRenderPrimitiveTransformDirty() noexcept;
+    // 프리미티브가 있으면 그릴 LOD를 다시 보게 한다(RenderSceneSubsystem::MarkLodDirty).
+    void MarkRenderPrimitiveLodDirty() noexcept;
 
     // 등록 때 낸 override 머티리얼 요청을 기다리는 중인지다(받으면 물리 상태를 만든다). 물리 판정을
     // 따로 하는 파생(SkeletalMeshComponent 래그돌 — PhysicsModule 9.9.12절)이 쓴다.

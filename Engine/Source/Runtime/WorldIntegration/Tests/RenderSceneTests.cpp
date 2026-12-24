@@ -165,6 +165,166 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     CHECK(rig.resources.Find(MaterialAsset)->releases == 1);
 }
 
+// 정적 메시의 고정 LOD다(MeshEditor 13.3절 MXR17): 메시를 기다리는 동안 바꿔도, 그린 뒤 바꿔도 그
+// 번호의 메시를 요청하고 옛 인스턴스를 뺀다. LOD 수보다 큰 번호는 마지막 LOD다.
+TEST(WorldIntegration_RenderSceneStaticForcedLod) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    const auto force = [&](int32 model) noexcept {
+        return IsTrue(rig.world->With<StaticMeshComponent>(
+            component, [model](StaticMeshComponent& value) noexcept {
+                return value.SetForcedLodModel(model).IsOk();
+            }));
+    };
+
+    // 머티리얼을 기다리는 동안 LOD 0 → LOD 1.
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    CHECK(rig.resources.lastMeshKey == (RenderMeshKey{MeshAsset, 0, RenderMeshKind::Static}));
+    CHECK(rig.scene->PendingPrimitives() == 1);
+    REQUIRE(force(2));
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    CHECK(rig.resources.lastMeshKey == (RenderMeshKey{MeshAsset, 1, RenderMeshKind::Static}));
+
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1);
+    const render::RenderInstanceId first = frame.packets[0].changes.adds[0].id;
+    const render::RenderMeshId firstMesh = frame.packets[0].changes.adds[0].desc.mesh;
+    rig.connection->Commit(true);
+
+    // 그린 뒤 마지막 LOD로(범위를 넘는 번호는 자른다).
+    constexpr int32 BeyondLastLod = 9;
+    REQUIRE(force(BeyondLastLod));
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.lastMeshKey ==
+          (RenderMeshKey{MeshAsset, MeshLodCount - 1, RenderMeshKind::Static}));
+    const render::SceneChangeList& changed = frame.packets[0].changes;
+    REQUIRE(changed.removes.Size() == 1 && changed.adds.Size() == 1);
+    CHECK(changed.removes[0] == first && changed.adds[0].desc.mesh != firstMesh);
+    rig.connection->Commit(true);
+
+    // 자동은 LOD 0이다.
+    REQUIRE(force(0));
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.lastMeshKey == (RenderMeshKey{MeshAsset, 0, RenderMeshKind::Static}));
+    CHECK(rig.scene->LivePrimitives() == 1);
+    rig.connection->Commit(true);
+}
+
+// 새 LOD의 메시와 머티리얼이 모두 준비될 때까지 앞 LOD를 그대로 그린다. section 수가 다른 LOD로
+// 바꾸면 머티리얼도 그 LOD의 section 순서다. 기다리다 되돌리면 아무것도 바뀌지 않고, 새 LOD가
+// 실패하면 앞 LOD로 가리지 않는다.
+TEST(WorldIntegration_RenderSceneKeepsLodUntilNextIsReady) {
+    constexpr AssetId SecondMaterial{Guid{0x52534d4154000000ull, 12}};
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    REQUIRE(IsTrue(
+        rig.world->With<StaticMeshComponent>(component, [&](StaticMeshComponent& value) noexcept {
+            StaticMeshLoadInfo info(rig.allocator);
+            info.materialSlotCount = 2;
+            info.renderLodCount = MeshLodCount;
+            return info.renderSlotMaterials.TryPushBack(MaterialAsset).IsOk() &&
+                   info.renderSlotMaterials.TryPushBack(SecondMaterial).IsOk() &&
+                   value.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
+        })));
+    const auto force = [&](int32 model) noexcept {
+        return IsTrue(rig.world->With<StaticMeshComponent>(
+            component, [model](StaticMeshComponent& value) noexcept {
+                return value.SetForcedLodModel(model).IsOk();
+            }));
+    };
+    // 한 프레임을 돌리고 인스턴스가 그대로인지 본다.
+    RenderSceneFrame frame;
+    const auto unchanged = [&]() noexcept {
+        const bool same = rig.Frame(frame) && frame.packets[0].changes.adds.IsEmpty() &&
+                          frame.packets[0].changes.removes.IsEmpty() &&
+                          rig.scene->LivePrimitives() == 1;
+        rig.connection->Commit(true);
+        return same;
+    };
+
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1);
+    CHECK(frame.packets[0].changes.adds[0].desc.sectionMaterials.Size() == 1);
+    const render::RenderInstanceId first = frame.packets[0].changes.adds[0].id;
+    rig.connection->Commit(true);
+
+    // 메시를 기다린다 → 머티리얼을 기다린다 → 한 packet에서 바꾼다.
+    rig.resources.waitingLod = 1;
+    rig.resources.twoSectionLod = 1;
+    REQUIRE(force(2));
+    CHECK(unchanged());
+    CHECK(rig.resources.lastMeshKey == (RenderMeshKey{MeshAsset, 1, RenderMeshKind::Static}));
+    CHECK(unchanged());
+    rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    CHECK(unchanged());
+    rig.resources.Ensure(SecondMaterial).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.removes.Size() == 1 &&
+            frame.packets[0].changes.adds.Size() == 1);
+    CHECK(frame.packets[0].changes.removes[0] == first);
+    const render::RenderInstanceId second = frame.packets[0].changes.adds[0].id;
+    const Span<const render::RenderMaterialId> materials =
+        frame.packets[0].changes.adds[0].desc.sectionMaterials;
+    REQUIRE(materials.Size() == 2);
+    CHECK(!materials[0].IsNull() && !materials[1].IsNull() && materials[0] != materials[1]);
+    rig.connection->Commit(true);
+
+    // 준비되지 않은 LOD로 갔다가 되돌린다.
+    rig.resources.waitingLod = 2;
+    REQUIRE(force(3));
+    CHECK(unchanged());
+    // 앞 LOD를 그리며 기다리는 것도 준비 중이다(반사 capture가 이 수를 본다).
+    CHECK(rig.scene->PendingPrimitives() == 1);
+    REQUIRE(force(2));
+    CHECK(unchanged());
+    CHECK(rig.scene->PendingPrimitives() == 0);
+
+    // section 하나인 LOD로 돌아가면 머티리얼도 하나다.
+    REQUIRE(force(1));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.removes.Size() == 1 &&
+            frame.packets[0].changes.adds.Size() == 1);
+    CHECK(frame.packets[0].changes.removes[0] == second);
+    CHECK(frame.packets[0].changes.adds[0].desc.sectionMaterials.Size() == 1);
+    rig.connection->Commit(true);
+
+    // 실패한 LOD다.
+    rig.resources.waitingLodFailed = true;
+    REQUIRE(force(3));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.removes.Size() == 1 && frame.packets[0].changes.adds.IsEmpty());
+    CHECK(rig.scene->LivePrimitives() == 0 && rig.scene->PendingPrimitives() == 1);
+    rig.connection->Commit(true);
+
+    // 기다리는 LOD를 쥔 채 컴포넌트를 지워도 잡은 자원을 모두 놓는다.
+    REQUIRE(force(1));
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    CHECK(rig.scene->LivePrimitives() == 1);
+    rig.resources.waitingLodFailed = false;
+    REQUIRE(force(3));
+    CHECK(unchanged());
+    REQUIRE(rig.world->DestroyComponent(component));
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Settle());
+    rig.connection->Update();
+    CHECK(rig.resources.Find(MeshAsset)->users == 0);
+    CHECK(rig.resources.Find(MaterialAsset)->users == 0);
+    CHECK(rig.resources.Find(SecondMaterial)->users == 0);
+}
+
 // 숨은 컴포넌트는 장면에 넣지 않는다(UE ShouldComponentAddToScene). 보이게 하면 Render 상태를 다시
 // 만들어 들어간다.
 TEST(WorldIntegration_RenderSceneSkipsHiddenComponents) {

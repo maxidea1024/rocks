@@ -513,6 +513,16 @@ public:
         return depth_ > 0 ? openId_ : 0;
     }
 
+    // 편집이 쓰기 전의 값을 기록하지 못한 수(필드마다 하나, 줄지 않는다)와 마지막 까닭이다. 쓰는
+    // 함수가 편집 앞뒤의 수를 견줘, undo로 돌릴 수 없는 쓰기를 그만둔다(18.6절 EditFields).
+    uint64 RecordFailures() const noexcept {
+        return recordFailures_;
+    }
+
+    ErrorCode LastRecordError() const noexcept {
+        return lastRecordError_;
+    }
+
     // 기록부 자신이 적용 중인지다(재진입 연산은 Busy).
     bool IsApplying() const noexcept {
         return applying_;
@@ -674,6 +684,8 @@ private:
     // 취소된 id다(바깥 범위가 안쪽 Cancel 뒤 End를 불러도 아무것도 하지 않게).
     Array<uint64> canceledIds_;
     bool applying_ = false;
+    uint64 recordFailures_ = 0;
+    ErrorCode lastRecordError_ = ErrorCode::None;
     // 배타 상호작용이 서 있다(BeginExclusiveInteraction).
     bool exclusive_ = false;
     // 쉬게 되면 비운다(RequestReset).

@@ -1,11 +1,16 @@
+#include "../../LevelAssetsEditor/Tests/RecordingNavigation.h"
 #include "PrefabPlacementPairSupport.h"
 
+#include <LevelAssets/WorldLayerAsset.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <math.h>
 
 // 펼친 prefab 배치의 스트리밍 기술자 시험이다(Docs/Design/WorldStreaming 2.5절): 배치마다 한 행이고
 // 펼친 Actor의 값을 합친다(bounds는 합, 공간 로드는 모두의 AND, 격자·층은 원형 순서 첫 Actor,
-// 참조는 배치 인스턴스 Guid 단위). 펼친 Actor는 자기 행이 없다.
+// 참조는 배치 인스턴스 Guid 단위). 펼친 Actor는 자기 행이 없다. 저장하는 navmesh에서는 배치가 펼친
+// Actor를 함께 뺀다(Docs/Design/Navigation 8.8절 NV9d).
 namespace rocks::prefab_streaming_descriptor_tests_file {
 
 using namespace prefab_placement_test;
@@ -43,6 +48,51 @@ bool SetStreaming(World& world, ObjectHandle actor, Name grid, bool spatial) noe
         return value.SetRuntimeGrid(grid).IsOk() && value.SetSpatiallyLoaded(spatial).IsOk();
     });
     return set && set.Value();
+}
+
+constexpr uint64 NightLayerId = 5711;
+
+// Runtime 층 에셋 Night를 저장하고 side의 레벨을 그 층이 있는 스트리밍 맵으로 만든다.
+bool StreamWithNight(PlacementScene& scene, EditorSide& side) noexcept {
+    auto logical = ParseLogicalPath(scene.env.allocator, "/Game/Layers/Night");
+    if (!logical ||
+        !scene.set->Create(logical.Value(), GeneratedType<WorldLayerAsset>::Id(),
+                           FixedId(NightLayerId)) ||
+        !scene.set->Save(FixedId(NightLayerId), scene.lock, EditorSaveOptions{})) {
+        return false;
+    }
+
+    auto added = side.world->With<WorldSettings>(
+        side.world->LevelWorldSettings(side.level), [&](WorldSettings& settings) noexcept {
+            settings.streaming.enabled = true;
+            WorldLayerEntry entry(scene.env.allocator);
+            return entry.layer.TryAssign(FixedId(NightLayerId), "").IsOk() &&
+                   settings.streaming.layers.TryPushBack(Move(entry)).IsOk();
+        });
+    return added && added.Value();
+}
+
+// actor의 층을 Night 하나로 한다.
+bool SetNight(PlacementScene& scene, World& world, ObjectHandle actor) noexcept {
+    SoftObjectRef<Object> layer(scene.env.allocator);
+    if (!layer.TryAssign(FixedId(NightLayerId), "")) {
+        return false;
+    }
+
+    auto set = world.With<Actor>(actor, [&](Actor& value) noexcept {
+        return value.SetWorldLayers(Span<const SoftObjectRef<Object>>(&layer, 1)).IsOk();
+    });
+    return set && set.Value();
+}
+
+bool ListsActor(const Array<ObjectHandle>& actors, ObjectHandle actor) noexcept {
+    for (const ObjectHandle listed : actors) {
+        if (listed == actor) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -174,6 +224,45 @@ TEST(PrefabPlacement_StreamingDescriptorSkipsEditorOnlyFirstActor) {
     REQUIRE(row != nullptr);
     CHECK(row->runtimeGrid.View() == StringView(FoliageGrid));
     CHECK(row->spatiallyLoaded);
+}
+
+// 층에 든 배치는 펼친 Actor를 모두 저장하는 navmesh에서 뺀다. 배치의 층은 첫 Actor의 층이므로, 둘째
+// Actor만 층에 든 배치는 남는다.
+TEST(PrefabPlacement_LayeredPlacementLeavesTheSavedNavMesh) {
+    level_navigation_test::RecordingNavigation navigation;
+    PlacementScene scene("prefab-streaming-navigation");
+    REQUIRE(scene.ready);
+    REQUIRE(SavePairPrefab(scene));
+    EditorSide side(scene);
+    REQUIRE(side.Start(73));
+    REQUIRE(side.Open());
+    REQUIRE(StreamWithNight(scene, side));
+    World& world = *side.world;
+    auto a = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    auto b = side.Place(SecondInstance, At(0.0, SecondY, 0.0));
+    REQUIRE(a);
+    REQUIRE(b);
+    const PrefabInstanceRecord* layered = side.prefabs->FindInstance(a.Value());
+    const PrefabInstanceRecord* kept = side.prefabs->FindInstance(b.Value());
+    REQUIRE(layered != nullptr);
+    REQUIRE(kept != nullptr);
+    REQUIRE(layered->actors.Size() == 2);
+    REQUIRE(kept->actors.Size() == 2);
+    REQUIRE(SetNight(scene, world, layered->actors[0]));
+    REQUIRE(SetNight(scene, world, kept->actors[1]));
+    SpawnParams params;
+    params.level = side.level;
+    auto keeper = world.SpawnActor<SaveActor>(params);
+    REQUIRE(keeper);
+    REQUIRE(SetNight(scene, world, keeper.Value()));
+
+    REQUIRE(world.SetNavigationSystem(&navigation));
+    REQUIRE(side.Save());
+    REQUIRE(navigation.exports == 1u);
+    CHECK(navigation.exportExcluded.Size() == 3u);
+    CHECK(ListsActor(navigation.exportExcluded, layered->actors[0]));
+    CHECK(ListsActor(navigation.exportExcluded, layered->actors[1]));
+    CHECK(ListsActor(navigation.exportExcluded, keeper.Value()));
 }
 
 } // namespace rocks::prefab_streaming_descriptor_tests_file

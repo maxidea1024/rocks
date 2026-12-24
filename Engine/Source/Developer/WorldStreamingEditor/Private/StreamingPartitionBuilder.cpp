@@ -65,6 +65,10 @@ Result<void> StreamingPartitionBuilder::Build() noexcept {
         return built;
     }
 
+    if (auto added = AddRegions(); !added) {
+        return added;
+    }
+
     return BuildCells();
 }
 
@@ -73,7 +77,8 @@ Result<void> StreamingPartitionBuilder::CheckInput() noexcept {
     const bool valid = input_.layerTypes.Size() == settings.layers.Size() &&
                        settings.layers.Size() <= MaxIndexedEntries &&
                        settings.GridCount() <= MaxIndexedEntries &&
-                       input_.descriptors.Size() < PersistentCell;
+                       input_.descriptors.Size() < PersistentCell &&
+                       input_.regions.Size() < PersistentCell - input_.descriptors.Size();
     return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
@@ -346,6 +351,34 @@ Result<void> StreamingPartitionBuilder::SettleCluster(Cluster& cluster) noexcept
     return Result<void>::Success();
 }
 
+// 공간 자료를 묶음 뒤에 입력 순서로 더한다(3.11절). 주 격자, 층 없음, 공간 로드다.
+Result<void> StreamingPartitionBuilder::AddRegions() noexcept {
+    const Span<const StreamingRegion> regions = input_.regions;
+    if (auto reserved = clusters_.TryReserve(clusters_.Size() + regions.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 index = 0; index < regions.Size(); ++index) {
+        const StreamingRegion& region = regions[index];
+        if (!region.placement.IsValid() || !region.content.IsValid()) {
+            return RejectRegion(StreamingPartitionIssueKind::InvalidRegion, index);
+        }
+
+        auto placed = PlaceInStreamingGrid(input_.settings.mainGrid, region.placement);
+        if (!placed) {
+            return RejectRegion(StreamingPartitionIssueKind::RegionOutOfRange, index);
+        }
+
+        Cluster cluster;
+        cluster.bounds = region.content;
+        cluster.placement = placed.Value();
+        cluster.region = index;
+        (void)clusters_.TryPushBack(cluster);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> StreamingPartitionBuilder::BuildCells() noexcept {
     Array<uint32> sorted(order_.GetAllocator());
     if (auto reserved = sorted.TryReserve(clusters_.Size()); !reserved) {
@@ -380,6 +413,13 @@ Result<void> StreamingPartitionBuilder::BuildCells() noexcept {
         cell.contentBounds = cell.contentBounds.Union(cluster.bounds);
         if (!cell.spatial) {
             cell.cellBounds = cell.contentBounds;
+        }
+
+        // 같은 셀 안에서 묶음 번호 순으로 오므로 자료 번호도 오름차순이다.
+        if (cluster.region != NoRegion) {
+            if (auto added = cell.regions.TryPushBack(cluster.region); !added) {
+                return added;
+            }
         }
     }
 
@@ -563,6 +603,18 @@ Result<void> StreamingPartitionBuilder::AddIssue(StreamingPartitionIssueKind kin
 Result<void> StreamingPartitionBuilder::Reject(StreamingPartitionIssueKind kind,
                                                uint32 order) noexcept {
     if (auto added = AddIssue(kind, order, AssetId{}); !added) {
+        return added;
+    }
+
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> StreamingPartitionBuilder::RejectRegion(StreamingPartitionIssueKind kind,
+                                                     uint32 region) noexcept {
+    StreamingPartitionIssue issue;
+    issue.kind = kind;
+    issue.region = region;
+    if (auto added = out_.issues.TryPushBack(issue); !added) {
         return added;
     }
 
