@@ -203,8 +203,8 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
   - `hidden`은 World의 장부에 사본이 있고 화면은 그 사본을 읽는다. 사본은 `SpawnActorDeferred`에서 한 번 맞추므로, 그 뒤에 쓴 첫 값은 화면에 나타나지 않는다. `FinishSpawning`이 시작할 때 다시 맞춘다(`SyncActorFlags`). 장부에 사본을 둔 다른 필드도 함께 맞춰진다. `enabled`는 끝낼 때 필드를 바로 읽으므로 그대로다.
   - 권한 쪽에서 setter를 거치지 않고 `enabled_`·`hidden_`·`owner_`·`instigator_`를 쓰는 길(spawn 인자, 레벨 편입, 재생성, `SetActorOwner`)도 변경 표시를 남긴다.
 - **복제 component의 켜짐**(`Component::enabled`)도 복제한다. 언리얼의 `UActorComponent::bIsActive`와 같다. 복제하지 않는 component의 켜짐은 보내지 않는다. 전환 시점은 Actor와 같다.
-- **복제 클래스 표시**는 타입을 등록할 때 정한다. 자기나 base에 복제 필드나 RPC가 있으면 참이다. **`Actor`와 `Component` 자신의 복제 필드는 세지 않는다.** 세면 모든 Actor가 복제 클래스가 되어 클라이언트의 로컬 Actor가 모두 `HasAuthority()`에 거짓을 답하고 경고를 낸다. `Pawn`처럼 그 아래의 엔진 클래스는 센다. 어느 component가 복제 부분인지도 이 표시로 정한다. Sparks가 권한 구역을 빼는 판정(14.7절)도 같은 표시를 쓴다. 핫 리로드로 바뀔 수 있다.
-- `Actor::HasAuthority()`는 World 값, "복제로 받음" bit, 복제 클래스인 부분의 수로 답한다(엔진 런타임 44.9절). 레벨에 배치된 Actor는 복제가 켜져 있으면 복제로 받은 것과 같다. 복제 클래스가 아니어도 그렇다. 상태의 주인이 서버다. 배치된 Actor의 등록과 함께 NW6e에서 더한다. `Component::HasAuthority()`는 루트 Actor의 답이다.
+- **복제 클래스 표시**는 타입 등록이 정한 복제 필드 수로 정한다(`World::IsReplicatedClass`). 자기나 base에 복제 필드나 RPC가 있으면 참이다(RPC는 NW7부터 센다). **`Actor`와 `Component` 자신의 복제 필드는 세지 않는다.** 세면 모든 Actor가 복제 클래스가 되어 클라이언트의 로컬 Actor가 모두 `HasAuthority()`에 거짓을 답하고 경고를 낸다. `Pawn`처럼 그 아래의 엔진 클래스는 센다. 어느 component가 복제 부분인지도 이 표시로 정한다. Sparks가 권한 구역을 빼는 판정(14.7절)도 같은 표시를 쓴다. 핫 리로드로 바뀔 수 있다. 그때 이미 있는 객체의 표시를 다시 정하는 일은 NW15다.
+- `Actor::HasAuthority()`는 World 값과 Actor 레코드의 두 표시("복제로 받음", "묶음에 복제 클래스가 있음")로 답한다(엔진 런타임 44.9절). 받은 Actor는 클라이언트가 만든 직후 `World::MarkActorReceived`로 표시한다. 레벨에 배치된 Actor는 복제가 켜져 있으면 복제로 받은 것과 같다. 복제 클래스가 아니어도 그렇다. 상태의 주인이 서버다. 배치된 Actor의 등록과 함께 NW6e에서 더한다. `Component::HasAuthority()`는 루트 Actor의 답이다.
 
 ## 6.23 서버(NW6d3)
 

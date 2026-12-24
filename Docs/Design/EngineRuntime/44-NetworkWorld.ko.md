@@ -68,15 +68,16 @@
 
 ### 44.4 NetHost 소유와 GameInstance 여럿(18장)
 
-**소유와 World 연결.** Gameplay는 `NetHost` 타입을 모른다. `NetGame`의 `NetInstanceSubsystem`(GameInstance Subsystem)이 `NetHost`를 소유한다. 그래서 `NetHost`는 GameInstance마다 하나이고 월드 전환을 넘어 산다. `GameInstanceSubsystem`에 hook 셋을 더한다.
+**소유와 World 연결.** Gameplay는 `NetHost` 타입을 모른다. `NetGame`의 `NetInstanceSubsystem`(GameInstance Subsystem)이 `NetHost`를 소유한다. 그래서 `NetHost`는 GameInstance마다 하나이고 월드 전환을 넘어 산다. `GameInstanceSubsystem`에 hook 넷을 더한다.
 
 | hook | 언제 | `NetInstanceSubsystem`이 하는 일 |
 |---|---|---|
 | `OnWorldOpening(GameInstance&, World&, const MapDesc&) → Result<void>` | `OpenWorld`가 World를 만들고 권한을 정한 뒤, `prepare` 앞 | 세션 World면 시간 정책을 정하고 엔진 단계 여섯을 등록한다. 실패하면 `OpenWorld`가 `NetworkAttach` 단계 실패로 끝난다 |
+| `OnWorldEnding(GameInstance&, World&)`(NW6d2) | GameInstance가 World를 끝내기 바로 앞(World 전환, GameInstance 종료). Logout과 `EndPlay`보다 먼저라 Actor와 Player가 모두 살아 있다. 게임 코드가 World를 직접 끝내거나 파괴하면 오지 않는다 | 객체마다 파괴를 보내지 않게 복제를 한 번에 끊는다(게임 네트워킹 6.22절). `OnWorldClosing`이 같은 정리를 되풀이해도 된다 |
 | `OnWorldClosing(GameInstance&, World&)` | 21.3절 정리와 `EndPlay` 뒤, World 파괴 앞. 열기에 실패해 정리할 때와 게임 코드가 World를 직접 파괴할 때도 부른다 | 등록을 풀고 World 참조를 놓는다 |
 | `OnInstanceTick(GameInstance&)` | `OnEngineTick`에서, 미룬 `OpenWorld` 처리 앞 | 붙은 World가 없으면 수신·세션 처리·송신을 직접 한다 |
 
-- 세 번째 hook이 필요한 까닭: 엔진 단계는 World에 있는데, 클라이언트는 세션 World를 열기 전에 접속 승인을 받아야 한다. 메뉴 World가 떠 있어도 그 World에는 `NetHost`가 붙지 않는다. `OpenWorld`가 실패해 World가 없을 때도 이 길로 접속을 닫는다.
+- `OnInstanceTick`이 필요한 까닭: 엔진 단계는 World에 있는데, 클라이언트는 세션 World를 열기 전에 접속 승인을 받아야 한다. 메뉴 World가 떠 있어도 그 World에는 `NetHost`가 붙지 않는다. `OpenWorld`가 실패해 World가 없을 때도 이 길로 접속을 닫는다.
 - 동기 `prepare`가 오래 걸리는 동안의 keep-alive는 송신 lane이 한다(게임 네트워킹 3.9절).
 
 **매치 배정**(게임 네트워킹 13.6절). `GameInstance::OnMatchAssigned(const MatchMapInfo&) → Result<void>`를 더한다. 서버 GameInstance가 배정을 받았을 때 World가 열리기 전에 부른다. 기본 구현은 `OpenWorld(info.map)`이다. 실패하면 `NetGame`이 배정을 거절한다.
@@ -165,11 +166,11 @@
 
 ### 44.9 객체 단위 권한
 
-지금 `GameplayWorldSubsystem::HasAuthority`는 World 하나의 답이다. 게임 네트워킹 6.14절(NWD57)에 맞춰 객체 단위로 넓힌다.
+지금 `GameplayWorldSubsystem::HasAuthority`는 World 하나의 답이다. 게임 네트워킹 6.14절(NWD57)에 맞춰 객체 단위로 넓힌다. World 값(`World::HasAuthority`)과 `Actor::HasAuthority`의 선언은 Sparks EI12와 함께 정했다.
 
 - `Actor::HasAuthority()`와 `Component::HasAuthority()`를 World 모듈에 둔다. 권한 World(서버, 단독 실행)에서는 참이다. World가 권한 World인지는 `OpenWorld`가 World에 정하고, `GameplayWorldSubsystem::HasAuthority`는 그 값을 읽는다. 게임 프레임워크 없이 만든 World는 권한 World다.
-- 클라이언트 World에서는 **로컬 묶음**만 참이다. 서버에서 복제로 받지 않았고, 루트 Actor와 그 component·소유 객체에 복제 클래스가 하나도 없는 묶음이다. 복제 클래스는 자기나 base에 복제 필드 또는 RPC가 있는 클래스이고, 타입을 등록할 때 descriptor에 표시해 둔다.
-- 답은 루트 Actor의 표시 하나다. 표시는 "복제로 받음" bit와 "복제 클래스 수"로 이루어지고, component를 더하고 뺄 때 수를 고친다. component와 소유 객체는 자기 Actor의 답을 쓴다. 매번 묶음을 훑지 않는다.
+- 클라이언트 World에서는 **로컬 묶음**만 참이다. 서버에서 복제로 받지 않았고, 루트 Actor와 그 component에 복제 클래스가 하나도 없는 묶음이다. 복제 클래스는 자기나 base에 복제 필드 또는 RPC가 있는 클래스다(RPC는 NW7부터 센다). `Actor`와 `Component` 자신의 복제 필드(44.13절)는 모두가 가지므로 세지 않는다. 타입 등록이 정한 복제 필드 수를 `Actor`나 `Component`의 수와 견줘 정하고, 답은 `World::IsReplicatedClass`다. component가 아닌 소유 객체는 World 장부에 없어 세지 않는다. 복제로 받는 소유 객체는 루트도 복제로 받은 것이다.
+- 답은 World의 Actor 레코드에 있는 표시 둘로 정한다. "복제로 받음"(`World::MarkActorReceived`)과 "묶음에 복제 클래스가 있음"이다. component는 자기 Actor의 답을 쓴다. 물을 때마다 묶음을 훑지 않는다. 표시는 객체를 장부에 넣을 때 서고(끝내지 않은 component도 붙는 순간), component 하나를 뺀 뒤에만 다시 정한다. Actor를 정리하는 동안에는 그대로라 정리 hook이 순서와 관계없이 같은 답을 받는다.
 - 복제가 끊겨 남은 객체(`StopReplication(keepOnClients)`)는 거짓이다. UE `TearOff`와 다르다. 표시를 그대로 두는 것으로 충분하고, 뒷정리는 `OnNetDetached`에서 한다.
 - **World 단위 판정이 남는 곳.** Controller의 PlayerState 만들기(44.6절), Possess, AI 자동 Possess는 "이 프로세스가 서버 쪽인가"를 묻는 것이라 World 단위 값을 쓴다. 객체 단위로 바꾸면 클라이언트가 로컬로 만든 Pawn이 Possess를 시작한다.
 
