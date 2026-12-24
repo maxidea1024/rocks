@@ -39,14 +39,14 @@ AB2의 앞 절반이다. UE 원본은 `GA/Public/GameplayEffect.h`와 `GA/Privat
 |---|---|---|
 | `LeveledMagnitude` | `ScalableFloat` | `LeveledValue` |
 | `AttributeMagnitude` | `AttributeBased` | `(계수 × (잡은 수치 + 앞 더하기)) + 뒤 더하기`. 수치는 원본이나 대상에서 잡는다. 읽는 것은 지금 값·바탕값·더해진 몫·한 단계까지의 값이다. 값을 행으로 바꾸는 커브를 둘 수 있다. 원본·대상 태그 필터가 있다 |
-| `CalculatedMagnitude` | `CustomCalculationClass` | 직접 짠 `MagnitudeCalculation`의 값에 같은 식을 입힌다 |
+| `CalculatedMagnitude` | `CustomCalculationClass` | 직접 짠 `MagnitudeCalculation`의 값에 같은 식을 입힌다(5.5절) |
 | `CallerMagnitude` | `SetByCaller` | 적용하는 쪽이 태그나 이름으로 넣은 값 |
 
 - `AttributeMagnitude`와 `CalculatedMagnitude`는 무엇을 잡을지(`AttributeCapture{attribute, side, snapshot}`) 미리 말한다. 사본을 만들 때 효과 전체의 목록을 모아 두고, 적용할 때 한 번씩만 잡는다.
 - 잡은 수치를 읽을 때는 묶음의 `ClampCurrent`를 거치지 않은 값이다. 태그 조건에 따라 달라지는 값이라 수치의 지금 값과 다를 수 있기 때문이다. UE와 같다.
 - 수치에 붙은 변경의 태그 조건은 읽는 효과의 원본·대상 태그로 본다. 그래서 "언데드를 때릴 때만 공격력 +10"이 된다. 이때는 수치 자신의 지금 값에서 듣는지(2.4절)를 보지 않는다. 태그 필터는 그 변경을 준 효과의 원본·대상 태그로 본다. 효과가 주지 않은 변경은 태그가 없으므로 필터가 있으면 빠진다.
 - `CallerMagnitude`의 값을 넣지 않았으면 적용을 거절하고 Error다(ABD8). `optional`을 켜면 `fallback`을 쓴다. 넣지 않는 것이 정상인 효과가 있어 데이터로 고르게 한다.
-- `CalculatedMagnitude`가 효과 밖의 무엇(게임 규칙 객체 등)에 기대면 `DependsOn(world, source)`로 바뀜을 알린다. UE `GetExternalModifierDependencyMulticast`다. 전용 서버가 아닌 곳에서도 부른다. 클라이언트는 예측 스텝에서만 센다.
+- `CalculatedMagnitude`가 효과 밖의 무엇(게임 규칙 객체 등)에 기대면 `DependsOn`으로 바뀜을 알린다(5.5절). 클라이언트는 예측 스텝에서만 센다.
 
 ## 3.4 실행 사본
 
@@ -109,7 +109,7 @@ Developer 모듈 `AbilitiesCook`의 쿠킹 처리기 `AbilityEffectCookProcessor
 - 효과 에셋을 명령(`asset-cook`·`asset-new` 등)과 에디터가 열려면 그 타입의 모듈이 에셋 타입 모듈 목록(`AssetTypeModules`)에 있어야 한다. `Abilities`와 함께 빠져 있던 `GameFeatures`(기능 데이터)와 `GameplayInteractions`(의존하는 StateTree·행동 트리·Blackboard·EQS·Smart Object 정의까지)를 더했다.
 - Sparks로 만든 수치 묶음과 능력 클래스도 쿠킹 때 등록되어 있다. `asset-cook`이 에셋을 쿠킹하기 전에 스크립트 클래스를 등록한다. 등록되지 않은 클래스의 참조는 패키지에 쓸 수도 없다. 그래서 모르는 묶음(`UnknownAttributeSet`)도 다른 잘못과 같이 Error다. 등록되었지만 수치 묶음이 아닌 클래스(`NotAttributeSet`)와 없는 수치(`UnknownAttribute`)는 따로 가른다.
 - 쿠킹 키의 수치 이름은 `asset-cook`이 스크립트를 등록하기 전에 모은다. 그래서 스크립트 묶음의 수치 이름만 바꾸면 이미 쿠킹한 효과를 다시 검사하지 않는다. 게임 규칙의 `CreateRuntimeRule`이 하는 검사를 고쳤을 때도 같다. 어느 쪽이든 게임이 사본을 만들 때 다시 검사하고 Error를 남긴다.
-- 효과: 패키지의 대표 에셋이 아님(넘침 효과가 가리키는 것도 본다), 없는 수치·태그·커브 행, 행이나 수치 이름만 있고 테이블이나 묶음이 빔, 크기가 빈 변경, `Timed`인데 기간이 없음, `Instant`인데 주기·쌓기·태그 주기·계속 조건이 있음, `clearOnOverflow`인데 `denyOverflow`가 아님(UE는 말없이 아무 일도 하지 않는다), 어느 레벨에서나 1ms보다 짧은 기간·최대 기간·주기(레벨이나 수치에 따라 바뀌는 값은 적용할 때 본다), 유한하지 않은 수, 0부터 9까지가 아닌 단계, 모양이 깨진 태그 질의, 태그도 이름도 없는 `CallerMagnitude`, 태그가 없는 연출 신호, 같은 종류의 규칙 둘, 주기 효과에 `RemoveOther`(UE도 막는다), 쌓이는 수에 한도가 없는데 넘침 칸(`overflowEffects`·`denyOverflow`·`clearOnOverflow`)을 씀. 규칙에 대한 것은 AB3에서 넣는다. 규칙에 딸린 칸은 그 규칙을 켰을 때만 본다. `Infinite` 효과에 남은 `duration`, 주기가 0일 때의 커브, 쌓지 않을 때의 한도와 넘침 칸은 틀렸어도 잘못이 아니고 사본에도 옮기지 않는다. `scaleByStacks`는 쌓지 않아도 옮긴다. 쌓지 않는 효과도 한 번에 여럿(`SetStackCount`)을 적용할 수 있기 때문이다. UE 편집기가 이 칸들을 끄는 것과 같다.
+- 효과: 패키지의 대표 에셋이 아님(넘침 효과가 가리키는 것도 본다), 없는 수치·태그·커브 행, 행이나 수치 이름만 있고 테이블이나 묶음이 빔, 크기가 빈 변경, `Timed`인데 기간이 없음, `Instant`인데 주기·쌓기·태그 주기·계속 조건이 있음, `clearOnOverflow`인데 `denyOverflow`가 아님(UE는 말없이 아무 일도 하지 않는다), 어느 레벨에서나 1ms보다 짧은 기간·최대 기간·주기(레벨이나 수치에 따라 바뀌는 값은 적용할 때 본다), 유한하지 않은 수, 0부터 9까지가 아닌 단계, 모양이 깨진 태그 질의, 태그도 이름도 없는 `CallerMagnitude`, 태그가 없는 연출 신호, 같은 종류의 규칙 둘, 계산이 빈 `CalculatedMagnitude`, 빈 실행 항목, 실행하지 않는 효과의 실행 계산, 계산이 읽지 않는 수치를 고침(5.6절), 주기 효과에 `RemoveOther`(UE도 막는다), 쌓이는 수에 한도가 없는데 넘침 칸(`overflowEffects`·`denyOverflow`·`clearOnOverflow`)을 씀. 규칙에 대한 것은 AB3에서 넣는다. 규칙에 딸린 칸은 그 규칙을 켰을 때만 본다. `Infinite` 효과에 남은 `duration`, 주기가 0일 때의 커브, 쌓지 않을 때의 한도와 넘침 칸은 틀렸어도 잘못이 아니고 사본에도 옮기지 않는다. `scaleByStacks`는 쌓지 않아도 옮긴다. 쌓지 않는 효과도 한 번에 여럿(`SetStackCount`)을 적용할 수 있기 때문이다. UE 편집기가 이 칸들을 끄는 것과 같다.
 - UE는 쌓기 `Extend`와 `Clear`가 아닌 만료를 함께 쓰면 경고한다. 만료 뒤에 늘어난 전체 기간으로 다시 재기 때문이다. Rocks는 늘어나기 전의 기간으로 다시 재므로(4.4절) 막지 않는다.
 - 능력: 태그를 주지 않는 재사용 대기 효과(ABD10), 즉시가 아닌 비용 효과, 비용에 더하기가 아닌 변경(6.4절), 비용이나 대기 효과에 확률 규칙(6.5절), 클래스에 없는 파라미터 이름.
 - 넘침·이어지는 효과가 조건 없이 자기 자신을 바로 부르면 Error다. 실행 때는 깊이 16에서 멈추고 Error를 남긴다.

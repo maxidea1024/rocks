@@ -77,23 +77,46 @@ AB3의 범위다. AB3a부터 AB3d까지 넷으로 나눈다(1.4절). 능력을 �
 - 적용 값에만 더한 태그(`AddAssetTag`·`AddGrantedTag`)도 본다. UE와 같다.
 - UE의 `SourceTagQuery`는 적용 값의 원본 태그만 본다. 그것은 효과 자신의 태그라 `assetTags`로 갈음한다. UE의 `CustomMatchDelegate`에 해당하는 칸은 없다. `ActiveEffects(query, out)`로 고르고 `EffectData`·`EffectContext`로 마저 가른 뒤 `RemoveEffect`를 부른다.
 - 에셋의 빈 질의는 데이터 오류다(`EmptyQuery`). UE는 말없이 넘긴다.
-- 태그 조건이 있는 질의의 사전이 World의 사전과 다르면 `InvalidArgument`다. 붙은 효과가 없어도 같다.
+- 태그 조건이 있는 질의의 사전이 World의 사전과 다르거나 World에 사전이 없으면 `InvalidArgument`다. 붙은 효과가 없어도 같다.
 
 ## 5.5 크기 계산 — `MagnitudeCalculation`
 
-에셋 안의 하위 객체다(ABD11). `Captures()`로 쓸 수치를 말하고 `Calculate(context) → Result<float>`로 답한다. `context`는 잡은 수치, 원본·대상 태그, 레벨, 적용 문맥, 넣은 값을 준다. 실패는 적용의 거절이다.
+데이터만으로 적지 못하는 크기를 게임이 짠다. 하위 객체 `CalculatedMagnitude{calculation, coefficient, preAdd, postAdd, finalCurve}`가 계산 하나를 갖는다.
 
-같은 적용에서 두 번 부를 수 있다. 붙은 뒤에도 크기를 다시 셀 때마다 부른다. 그래서 상태를 바꾸면 안 된다.
+  크기 = 계수 × (계산한 값 + 앞 더하기) + 뒤 더하기. `finalCurve`가 있으면 그 결과를 행에서 찾은 값으로 바꾼다.
+
+`AttributeMagnitude`의 `curve`는 읽은 수치를 바꾸고 `finalCurve`는 끝난 값을 바꾼다. UE와 같다.
+
+`MagnitudeCalculation`은 에셋 안의 하위 객체다(ABD11). 규칙(5.1절)처럼 `CreateRuntimeCalculation(reader)`로 실행 객체 `MagnitudeRuntimeCalculation`을 만든다.
+
+- 쓸 수치는 실행 객체를 만들 때 `reader.Capture(attribute, side, snapshot, out)`으로 말한다. `out`은 `EffectCaptureIndex`이고, 계산할 때 `context.Read(index)`로 읽는다. 말하지 않은 수치는 읽을 길이 없다. UE는 `RelevantAttributesToCapture`를 따로 채우고, 빠뜨리면 실행할 때 0을 쓴다.
+- `Calculate(context) → Result<float>`. 실패하거나 유한하지 않으면 크기를 셈하지 못한 것이다. 다른 크기와 같이 적용은 `InvalidMagnitude`로 거절하고, 붙은 뒤에는 앞의 크기를 지킨다(4.5절).
+- 같은 적용에서 두 번 부를 수 있다. 붙은 뒤에도 크기를 다시 셀 때마다 부른다. 수치를 세는 가운데 부르기도 하므로 아무것도 바꾸면 안 된다. 난수도 주지 않는다.
+- 효과 밖의 것(낮과 밤, 게임 규칙)에 기대는 계산은 `DependsOn(context) → EffectDependency*`를 고쳐 쓴다. 게임은 `EffectDependency`를 자기 객체에 두고, 바뀌면 `Notify()`를 부른다. 그러면 붙은 효과의 크기를 다시 센다. 효과와 `EffectDependency`는 어느 쪽이 먼저 사라져도 된다. 붙을 때와 적용 값이 바뀔 때 한 번 묻는다. UE의 `GetExternalModifierDependencyMulticast`다. 기간과 주기는 다시 세지 않는다.
+
+`EffectCalculationContext`는 두 계산이 함께 쓴다. 대상과 원본의 컴포넌트(읽기 전용. 원본은 사라졌으면 null), 사본, 적용 문맥, 레벨, 쌓인 수, 원본·대상의 태그, 넣은 값을 준다. `Read(index, options) → Optional<float>`는 그 수치가 없으면 비었다. `options`는 읽을 것(지금 값·바탕값·더해진 몫·한 단계까지), 태그 필터 둘, 바탕값 갈음 `base`다. UE의 `AttemptCalculateCapturedAttributeMagnitude`·`…WithBase`·`…BaseValue`·`…BonusMagnitude`를 하나로 묶은 것이다.
 
 ## 5.6 실행 계산 — `EffectExecution`
 
-피해 공식처럼 여러 수치를 읽고 여러 수치를 바꾸는 계산이다. `EffectExecutionEntry`는 계산 하나, 항목만의 변경(잡은 수치를 고치는 것), 이어지는 효과를 갖는다.
+피해 공식처럼 여러 수치를 읽고 여러 수치를 바꾸는 계산이다. 즉시와 주기 효과가 실행할 때 한다(4.2절). `AbilityEffect::executions`의 항목은 하위 객체 `EffectExecutionEntry{execution, captureModifiers, links}`다.
 
-- `Execute(context, output) → Result<void>`. `output.Add(key, op, magnitude)`로 결과를 낸다. 결과에는 쌓인 수를 자동으로 곱하고, `output.StacksHandled()`면 곱하지 않는다.
-- `output.TriggerConditionalEffects()`를 부르면 항목의 이어지는 효과가 간다. `output.CueHandled()`면 자동 연출 신호를 보내지 않는다.
-- 실패하면 낸 결과를 모두 버린다. 피해만 들어가고 흡혈이 빠지는 반쪽 결과를 두지 않는다.
-- 항목만의 변경은 잡은 수치의 합산 사본에 더해 센다. 대상에 붙지 않는다.
-- 즉시와 주기 효과에만 있다.
+`EffectExecution`도 `CreateRuntimeExecution(reader)`로 실행 객체 `EffectRuntimeExecution`을 만든다. 쓸 수치를 말하는 법은 5.5절과 같다. `Execute(context, output) → Result<void>`가 계산이다. `context`는 5.5절의 것에 `RandomFloat()`(대상 컴포넌트의 난수 흐름)와 붙은 효과의 handle을 더한 `EffectExecutionContext`다.
+
+| `output`의 함수 | 뜻 |
+|---|---|
+| `Add(attribute, op, magnitude)` | 바탕값에 할 변경 하나를 낸다. 변경과 같은 길(4.2절의 2번)로 간다. 틀린 수치나 유한하지 않은 크기를 내면 계산이 실패한 것이 된다 |
+| `HandleStacks()` | 낸 크기에 쌓인 수가 이미 들어 있다. 부르지 않으면 `scaleByStacks`에 따라 곱한다 |
+| `HandleCues()` | 이번 실행의 `Executed` 신호를 보내지 않는다. 계산이 하나라도 부르면 그 실행 전체에 듣는다 |
+| `ApplyLinks()` | 항목의 `links`를 건다 |
+
+- 실패하면 그 계산이 낸 것을 모두 버리고 Error를 남긴다. 피해만 들어가고 흡혈이 빠지는 반쪽 결과를 두지 않는다. `links`도 걸지 않는다. 앞서 한 변경과 다른 항목은 그대로 간다.
+- 차례는 변경, 항목마다 (계산 → 낸 변경), 신호, 수치 알림, 고른 `links`, 규칙의 `OnExecuted`다. 뒤의 계산은 앞에서 바꾼 바탕값을 본다. UE와 같다.
+- `Execute` 안에서는 대상이 읽기 전용이다. 효과를 걸려면 `links`나 규칙의 `OnExecuted`를 쓴다.
+- `captureModifiers`의 항목은 하위 객체 `EffectCaptureModifier{attribute, side, op, channel, magnitude, sourceTags, targetTags}`다. 계산이 읽는 수치에 이 효과에서만 더하는 변경이다. 예: 같은 피해 계산을 쓰되 이 화살만 방어력을 절반으로 본다. 잡은 수치의 합산 사본에 넣어 세고 대상에는 붙지 않는다. 계산이 그 쪽(`side`)의 그 수치를 말하지 않았으면 데이터 오류다. UE는 `snapshot`까지 같아야 하지만 여기서는 보지 않는다. 크기를 셈하지 못하면 그 계산이 실패한 것이다. UE는 Warning 뒤 그 변경 없이 간다.
+- `links`는 `EffectLink`(5.8절)의 목록이다. 레벨과 문맥만 잇는다(`copyCallerData`가 꺼진 것과 같다). 주기 효과면 `endWithOwner`도 듣는다.
+- `execution`이 비고 `links`만 있으면 실행할 때마다 `links`를 건다. 예: 1초마다 주위에 불을 붙이는 효과를 건다. 둘 다 비었으면 데이터 오류다.
+- 즉시도 주기도 아닌 효과에 `executions`가 있으면 데이터 오류다(`ExecutionNeverRuns`). UE는 말없이 넘긴다.
+- UE의 `InvalidScopedModifierAttributes`(고치지 못하게 할 수치)는 편집기의 목록을 줄일 뿐이라 두지 않는다. 실행 계산에 넘기는 태그와 임시 변수도 없다(1.2절).
 
 ## 5.7 태그가 거는 효과 — `TagEffectTable`
 
@@ -111,6 +134,7 @@ UE `UGameplayTagReponseTable`이다. 에셋의 항목은 `{태그, 효과 목록
 - 적용 뒤의 순서는 `EffectRemoveOther`, 게임 규칙의 `OnApplied`, `onApplied`, 주기 효과의 첫 실행, 알림이다. 도중에 이 효과가 떨어지면 남은 것은 걸지 않는다.
 - `copyCallerData`가 켜져 있으면 넣은 값, 처음 쏜 때의 원본 태그, 이번만 더한 효과의 태그(원본의 태그로 친다)를 잇는다. 꺼져 있으면 원본의 태그를 지금 다시 잡고 넣은 값은 없다. 원본이 사라졌으면 처음 잡은 태그를 쓴다. 레벨과 문맥은 늘 잇고, 원본의 수치는 늘 지금 잡는다. UE와 같다.
 - 떨어지면 `onExpired`(기간이 끝남)나 `onRemovedEarly`(그 밖) 다음에 `onCompleteAlways`를 건다. 넣은 값은 늘 잇는다. 쌓인 것이 하나씩 줄거나 기간을 다시 셀 때는 떨어진 것이 아니다. 컴포넌트가 World를 떠날 때는 걸지 않는다.
-- `endWithOwner`인 항목이 붙인 효과는 이 효과가 떨어질 때 `stacksToRemove`개를 뺀다. 0이면 모두 뺀다. 이 효과가 붙인 handle만 본다. UE는 같은 클래스의 효과를 모두 찾아 빼므로, 다른 곳에서 건 같은 효과까지 떨어진다. 여러 번 걸어 한 효과에 쌓였으면 한 번만 뺀다. 이것은 UE와 같다.
+- `endWithOwner`인 항목이 붙인 효과는 이 효과가 떨어질 때 `stacksToRemove`개를 뺀다. 0이면 모두 뺀다. 이 효과가 붙인 handle만 본다. UE는 같은 클래스의 효과를 모두 찾아 빼므로, 다른 곳에서 건 같은 효과까지 떨어진다. 한 항목이 여러 번 걸어 한 효과에 쌓였으면 한 번만 뺀다. 같은 효과를 거는 항목이 둘이면 저마다 뺀다. 이 둘은 UE와 같다.
+- 붙이다 할당에 실패해 되돌린 효과는 떨어질 때의 효과를 걸지 않는다. 붙은 적이 없는 것이다.
 - 이어지는 효과가 거절되는 것은 흔한 일이라 알리지 않는다. 오류면 Error를 남기고 나머지를 이어 간다. 이 효과의 적용은 성공이다.
-- 데이터 오류: 즉시 효과의 `onCompleteAlways`·`onExpired`·`onRemovedEarly`와 `EffectImmunity`(`InstantRule`), `endWithOwner`인데 이 효과나 이어지는 효과가 즉시(`InstantLink`), `requiredSourceTags` 없이 `onApplied`가 자기 자신(`LinkIntoItself`), 주기 효과의 `EffectRemoveOther`(`PeriodicRemoveOther` — UE도 막는다. 태그 조건 `ongoing`을 쓴다).
+- 데이터 오류: 즉시 효과의 `onCompleteAlways`·`onExpired`·`onRemovedEarly`와 `EffectImmunity`(`InstantRule`), `endWithOwner`인데 이 효과나 이어지는 효과가 즉시(`InstantLink`), `onApplied`가 자기 자신(`LinkIntoItself`. 태그 조건을 적어도 같다. 거는 동안 원본의 태그는 거의 바뀌지 않아 고리가 끊기지 않는다), 주기 효과의 `EffectRemoveOther`(`PeriodicRemoveOther` — UE도 막는다. 태그 조건 `ongoing`을 쓴다).
