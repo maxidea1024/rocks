@@ -64,11 +64,10 @@ CanCreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId kind,
 // 5.5절 TN2d2a3). 이름은 UE GenerateUniqueLayerName이다: name이 None이 아니고 같은 이름(대소문자
 // 무시)이 없으면 그대로, 아니면 base(None이면 "Layer", 아니면 name의 글)에 1부터 번호를 구분자
 // 없이 붙인 첫 빈 이름("Layer1"·"Layer2"…). name이 비면(NullOpt) 종류의 DefaultName()을 받은 것과
-// 같다(메뉴). 객체는
-// sink.CreateSubobject로 주인 아래 `<형 이름>_<n>`(n은 0부터 빈 첫 수)으로 만들고, component마다
-// 중립 항목(높이 32768·평면 없음)을 sink에 Added(자리 = 끝, added null)로 기록한 뒤 넣고, 주인
-// editLayers 끝에 EditObjects(출처 Tool)로 잇는다. 병합 예약은 없다(새 layer는 결과를 바꾸지
-// 않는다).
+// 같다(메뉴). 객체는 sink.CreateSubobject로 주인 아래 `<형 이름>_<n>`(n은 0부터 빈 첫 수)으로
+// 만들고, component마다 중립 항목(높이 32768·평면 없음)을 sink에 Added(자리 = 끝, added null)로
+// 기록한 뒤 넣고, 주인 editLayers 끝에 EditObjects(출처 Tool)로 잇는다. 병합 예약은 없다(새 layer는
+// 결과를 바꾸지 않는다).
 // 오류: 종류 입력 오류는 InvalidArgument와 Error, 거부는 InvalidArgument와 Warning(UE 이유 글),
 // 진행 중 편집 Busy, 주인 타입 hook 거부 Unsupported와 Warning, 이름 pool 없음 NotReady와 Error,
 // 편집 소스 묶음 열기·이미 새 GUID 항목이 있는 component(불변식 위반)는 Error와 그 오류다(모두

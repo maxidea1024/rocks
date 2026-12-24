@@ -10,6 +10,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
+#include <Core/Move.h>
 #include <Platform/PlatformMath.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/Terrain.h>
@@ -37,11 +38,21 @@ void TerrainToolTarget::SetTerrain(const Guid& terrainGuid) noexcept {
         return;
     }
 
+    layerChoices_.Set(terrainGuid_, layerGuid_);
     terrainGuid_ = terrainGuid;
-    layerGuid_ = Guid{};
+    layerGuid_ = layerChoices_.Find(terrainGuid);
     paintLayer_ = Name{};
     candidates_.Clear();
     candidatesReady_ = false;
+}
+
+void TerrainToolTarget::ReleaseEditLayers(TerrainEditLayerChoices& choices) noexcept {
+    layerChoices_.Set(terrainGuid_, layerGuid_);
+    choices = Move(layerChoices_);
+}
+
+void TerrainToolTarget::AdoptEditLayers(TerrainEditLayerChoices&& choices) noexcept {
+    layerChoices_ = Move(choices);
 }
 
 TerrainWorldSubsystem* TerrainToolTarget::Subsystem() const noexcept {

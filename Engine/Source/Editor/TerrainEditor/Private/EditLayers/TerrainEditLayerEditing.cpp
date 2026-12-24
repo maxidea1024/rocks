@@ -267,8 +267,7 @@ Guid TerrainEditLayerEditing::Create(TypeId kind) noexcept {
         made = created ? created.Value() : Guid{};
         return created ? Result<bool>::Success(true) : Result<bool>::Failure(created.Error());
     };
-    const bool changed = Run(EditLayerCreateTitle, Operation::CreateLambda(create));
-    return End(changed, made) ? made : Guid{};
+    return Finish(EditLayerCreateTitle, Operation::CreateLambda(create), &made) ? made : Guid{};
 }
 
 bool TerrainEditLayerEditing::Delete(const Guid& layer) noexcept {
@@ -291,7 +290,7 @@ bool TerrainEditLayerEditing::Delete(const Guid& layer) noexcept {
     const auto erase = [&](TerrainChangeSink& sink) noexcept {
         return EditLayerDone(DeleteTerrainEditLayer(target_.GetWorld(), Owner(), layer, sink));
     };
-    return End(Run(EditLayerDeleteTitle, Operation::CreateLambda(erase)), next);
+    return Finish(EditLayerDeleteTitle, Operation::CreateLambda(erase), &next);
 }
 
 bool TerrainEditLayerEditing::MoveTo(const Guid& layer, const Guid& target) noexcept {
@@ -313,7 +312,7 @@ bool TerrainEditLayerEditing::MoveTo(const Guid& layer, const Guid& target) noex
     const auto move = [&](TerrainChangeSink&) noexcept {
         return ReorderTerrainEditLayer(target_.GetWorld(), Owner(), layer, *index);
     };
-    return End(Run(EditLayerReorderTitle, Operation::CreateLambda(move)), layer);
+    return Finish(EditLayerReorderTitle, Operation::CreateLambda(move), &layer);
 }
 
 bool TerrainEditLayerEditing::Rename(const Guid& layer, StringView text) noexcept {
@@ -339,7 +338,7 @@ bool TerrainEditLayerEditing::Rename(const Guid& layer, StringView text) noexcep
         return made ? RenameTerrainEditLayer(target_.GetWorld(), Owner(), layer, made.Value())
                     : Result<bool>::Failure(made.Error());
     };
-    return End(Run(EditLayerRenameTitle, Operation::CreateLambda(rename)), layer);
+    return Finish(EditLayerRenameTitle, Operation::CreateLambda(rename), &layer);
 }
 
 bool TerrainEditLayerEditing::SetVisible(const Guid& layer, bool isVisible) noexcept {
@@ -350,7 +349,7 @@ bool TerrainEditLayerEditing::SetVisible(const Guid& layer, bool isVisible) noex
     const auto show = [&](TerrainChangeSink&) noexcept {
         return SetTerrainEditLayerVisible(target_.GetWorld(), Owner(), layer, isVisible);
     };
-    return End(Run(EditLayerShowTitle, Operation::CreateLambda(show)), isVisible ? layer : Guid{});
+    return Finish(EditLayerShowTitle, Operation::CreateLambda(show), isVisible ? &layer : nullptr);
 }
 
 bool TerrainEditLayerEditing::SetLocked(const Guid& layer, bool isLocked) noexcept {
@@ -361,7 +360,7 @@ bool TerrainEditLayerEditing::SetLocked(const Guid& layer, bool isLocked) noexce
     const auto lock = [&](TerrainChangeSink&) noexcept {
         return SetTerrainEditLayerLocked(target_.GetWorld(), Owner(), layer, isLocked);
     };
-    return End(Run(EditLayerLockTitle, Operation::CreateLambda(lock)));
+    return Finish(EditLayerLockTitle, Operation::CreateLambda(lock));
 }
 
 bool TerrainEditLayerEditing::SetAlpha(const Guid& layer, float alpha) noexcept {
@@ -376,7 +375,7 @@ bool TerrainEditLayerEditing::SetAlpha(const Guid& layer, float alpha) noexcept 
     const auto set = [&](TerrainChangeSink&) noexcept {
         return SetTerrainEditLayerAlpha(target_.GetWorld(), Owner(), layer, type, wanted);
     };
-    return End(Run(EditLayerAlphaTitle, Operation::CreateLambda(set)));
+    return Finish(EditLayerAlphaTitle, Operation::CreateLambda(set));
 }
 
 bool TerrainEditLayerEditing::ShowOnly(const Guid& layer) noexcept {
@@ -387,7 +386,7 @@ bool TerrainEditLayerEditing::ShowOnly(const Guid& layer) noexcept {
     const auto show = [&](TerrainChangeSink&) noexcept {
         return ShowOnlyTerrainEditLayer(target_.GetWorld(), Owner(), layer);
     };
-    return End(Run(EditLayerShowOnlyTitle, Operation::CreateLambda(show)), layer);
+    return Finish(EditLayerShowOnlyTitle, Operation::CreateLambda(show), &layer);
 }
 
 bool TerrainEditLayerEditing::ShowAll() noexcept {
@@ -398,7 +397,7 @@ bool TerrainEditLayerEditing::ShowAll() noexcept {
     const auto show = [&](TerrainChangeSink&) noexcept {
         return ShowAllTerrainEditLayers(target_.GetWorld(), Owner());
     };
-    return End(Run(EditLayerShowAllTitle, Operation::CreateLambda(show)));
+    return Finish(EditLayerShowAllTitle, Operation::CreateLambda(show));
 }
 
 bool TerrainEditLayerEditing::Clear(const Guid& layer) noexcept {
@@ -411,7 +410,7 @@ bool TerrainEditLayerEditing::Clear(const Guid& layer) noexcept {
         return ClearTerrainEditLayer(target_.GetWorld(), Owner(), layer,
                                      EditLayerClearTargets(type), sink);
     };
-    return End(Run(EditLayerClearTitle(type), Operation::CreateLambda(clear)), layer);
+    return Finish(EditLayerClearTitle(type), Operation::CreateLambda(clear), &layer);
 }
 
 bool TerrainEditLayerEditing::Collapse(const Guid& layer) noexcept {
@@ -426,7 +425,7 @@ bool TerrainEditLayerEditing::Collapse(const Guid& layer) noexcept {
         return EditLayerDone(CollapseTerrainEditLayer(target_.GetWorld(), Owner(), layer,
                                                       service_.PaintLayers(), sink));
     };
-    return End(Run(EditLayerCollapseTitle, Operation::CreateLambda(collapse)), base);
+    return Finish(EditLayerCollapseTitle, Operation::CreateLambda(collapse), &base);
 }
 
 bool TerrainEditLayerEditing::CollapseAll() noexcept {
@@ -441,7 +440,7 @@ bool TerrainEditLayerEditing::CollapseAll() noexcept {
         return EditLayerDone(CollapseAllTerrainEditLayers(target_.GetWorld(), Owner(),
                                                           service_.PaintLayers(), sink));
     };
-    return End(Run(EditLayerCollapseAllTitle, Operation::CreateLambda(collapse)), base);
+    return Finish(EditLayerCollapseAllTitle, Operation::CreateLambda(collapse), &base);
 }
 
 // --- 알파 끌기
@@ -493,21 +492,23 @@ bool TerrainEditLayerEditing::Begin(StringView title, TerrainEditLayerAction act
     return check.isAllowed || End(runner_.Refuse(Move(check.toolTip)));
 }
 
-bool TerrainEditLayerEditing::Run(StringView title, const Operation& operation) noexcept {
+bool TerrainEditLayerEditing::Finish(StringView title, const Operation& operation,
+                                     const Guid* selected) noexcept {
     bool changed = false;
     const auto edit = [&](TerrainChangeSink& sink) noexcept -> Result<void> {
         const Result<bool> done = operation.Execute(sink);
         changed = done && done.Value();
         return done ? Result<void>::Success() : Result<void>::Failure(done.Error());
     };
-    return runner_.Run(title, TerrainToolTransaction::Edit::CreateLambda(edit)) && changed;
-}
-
-bool TerrainEditLayerEditing::End(bool changed, const Guid& selected) noexcept {
-    if (changed && selected != Guid{}) {
-        target_.SetEditLayer(selected);
+    const bool isDone = runner_.Run(title, TerrainToolTransaction::Edit::CreateLambda(edit));
+    if (isDone && selected != nullptr && *selected != Guid{}) {
+        target_.SetEditLayer(*selected);
     }
 
+    return End(isDone && changed);
+}
+
+bool TerrainEditLayerEditing::End(bool changed) noexcept {
     return runner_.End(changed);
 }
 

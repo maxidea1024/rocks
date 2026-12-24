@@ -72,7 +72,8 @@ public:
     bool Fail(StringView what, ErrorCode error, Text&& message = {}) noexcept;
     void Note(ui::NoticeKind kind, Text&& message) noexcept;
 
-    // 마지막 명령을 하지 못한 까닭이다.
+    // 마지막 명령을 하지 못한 까닭이다. 명령은 됐지만 그것이 먼저 끝낸 편집(끌기)을 확정하지
+    // 못했으면 그 까닭이다.
     const Optional<TerrainEditNotice>& Notice() const noexcept {
         return notice_;
     }

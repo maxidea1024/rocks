@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainEditLayerChoices.h"
 #include "TerrainHeightRange.h"
 #include "TerrainToolHit.h"
 
@@ -53,9 +54,15 @@ public:
     TerrainToolTarget(World& world, TerrainEditorWorldService& service,
                       editor::TransactionHistory& history) noexcept;
 
-    // 대상을 바꾼다. null GUID는 대상 없음이다. 다른 지형이면 고른 edit layer와 칠
-    // layer를 잊는다.
+    // 대상을 바꾼다. null GUID는 대상 없음이다. 다른 지형이면 고른 칠 layer를 잊는다. 고른 edit
+    // layer는 지형마다 기억한다.
     void SetTerrain(const Guid& terrainGuid) noexcept;
+
+    // 지형마다 고른 edit layer다. 지금 대상의 것까지 choices로 옮긴다. 편집 모드가 끝나면서 받아
+    // 두었다가 다음 대상에 AdoptEditLayers로 준다.
+    void ReleaseEditLayers(TerrainEditLayerChoices& choices) noexcept;
+    // ReleaseEditLayers가 준 것을 받는다. 대상을 정하기 전에 부른다.
+    void AdoptEditLayers(TerrainEditLayerChoices&& choices) noexcept;
 
     const Guid& TerrainGuid() const noexcept {
         return terrainGuid_;
@@ -142,6 +149,8 @@ private:
     Guid terrainGuid_{};
     // 고른 edit layer다. null이면 고르지 않았다.
     Guid layerGuid_{};
+    // 다른 지형에서 고른 것이다. 지금 대상의 것은 layerGuid_가 새것이다.
+    TerrainEditLayerChoices layerChoices_;
     // 고른 칠 layer의 이름이다. 비어 있으면 고르지 않았다.
     Name paintLayer_{};
     TerrainAddCandidates candidates_;

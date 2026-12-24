@@ -372,13 +372,13 @@ TEST(TerrainSculptMode_TargetLayer) {
     REQUIRE(scene.Level().Redo());
     CHECK(target.EditLayer() == top);
 
-    // 다른 지형으로 갔다 오면 잊는다. 대상이 없으면 layer도 없다.
+    // 다른 지형으로 갔다 와도 그 지형에서 고른 것이다. 대상이 없으면 layer도 없다.
     const Guid terrain = target.TerrainGuid();
     target.SetTerrain(Guid{});
     CHECK(target.EditLayer() == Guid{} && target.VertexSpacing() == 0.0);
     CHECK(target.CheckEditLayer().Error() == ErrorCode::NotFound);
     target.SetTerrain(terrain);
-    CHECK(target.EditLayer() == bottom);
+    CHECK(target.EditLayer() == top);
     CHECK(math::Abs(target.VertexSpacing() - ToolSceneCell / PartsQuads) < 1.0e-9);
 }
 

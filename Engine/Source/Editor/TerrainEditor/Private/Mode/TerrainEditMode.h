@@ -18,6 +18,7 @@
 #include "../Tools/TerrainBrushModifiers.h"
 #include "../Tools/TerrainBrushStroke.h"
 #include "../Tools/TerrainDeleteTool.h"
+#include "../Tools/TerrainEditLayerChoices.h"
 #include "../Tools/TerrainHeightRange.h"
 #include "../Tools/TerrainImportGizmo.h"
 #include "../Tools/TerrainMirrorTool.h"
@@ -1010,6 +1011,8 @@ private:
     Optional<TerrainEditNotice> newNotice_;
     bool resizeFailed_ = false;
     TerrainViewMemory view_;
+    // 지형마다 고른 edit layer다. 모드가 꺼진 동안만 든다(켜진 동안은 target_이 갖는다).
+    TerrainEditLayerChoices keptEditLayers_;
 
     // 복사한 영역이다. 모드를 껐다 켜도 남고, 그때 상자도 keptRegion_으로 돌아온다.
     TerrainRegionClipboard clipboard_;

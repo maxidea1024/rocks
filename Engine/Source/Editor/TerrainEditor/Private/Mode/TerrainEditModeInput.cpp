@@ -50,6 +50,8 @@ bool TerrainEditMode::AcceptsControl(bool control) const noexcept {
 bool TerrainEditMode::OnPress(editor::EditorViewportView& view,
                               const editor::EditorViewportPointer& pointer) noexcept {
     isPointerInside_ = true;
+    // 놓임을 받지 못한 알파 끌기나 다른 포인터의 것이 열려 있으면 이 누름이 편집을 시작하지 못한다.
+    (void)editLayers_->EndAlpha();
     if (PressSizing(view, pointer)) {
         return true;
     }

@@ -159,6 +159,7 @@ Result<void> TerrainEditMode::Start(const editor::PanelServices& services) noexc
     }
 
     target_ = Move(target.Value());
+    target_->AdoptEditLayers(Move(keptEditLayers_));
     auto newTool = UniquePtr<TerrainNewTool>::TryMake(allocator_, *document_);
     if (!newTool) {
         return Result<void>::Failure(newTool.Error());
@@ -319,6 +320,7 @@ void TerrainEditMode::Stop() noexcept {
     service_.BrushImages().Clear();
     service_.HoleMasks().SetOnDropped({});
     if (target_) {
+        target_->ReleaseEditLayers(keptEditLayers_);
         ClearBrush();
         if (TerrainWorldDisplay* display = target_->Display(); display != nullptr) {
             display->SetToolDisplay({});

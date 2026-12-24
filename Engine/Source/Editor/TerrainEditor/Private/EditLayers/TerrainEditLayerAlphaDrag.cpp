@@ -92,6 +92,7 @@ Result<void> TerrainEditLayerAlphaDrag::Begin(ObjectHandle layer,
     type_ = type;
     start_ = start.Value();
     value_ = start_;
+    hasWarned_ = false;
     return Result<void>::Success();
 }
 
@@ -110,7 +111,9 @@ void TerrainEditLayerAlphaDrag::Drag(float value) noexcept {
         levels_.Commands().UpdateInteractive(Header(), AlphaDragValue(next));
     if (moved.IsSuccess()) {
         value_ = next;
-    } else if (!ForgetIfGone(moved)) {
+    } else if (!ForgetIfGone(moved) && !hasWarned_) {
+        // 거부는 끌기 내내 이어진다. 움직일 때마다 적지 않는다.
+        hasWarned_ = true;
         Log::Warning(LogTerrainEditor, "The alpha of an edit layer could not be dragged: {Error}",
                      ErrorCodeName(AlphaDragError(moved)));
     }
@@ -131,9 +134,15 @@ Result<bool> TerrainEditLayerAlphaDrag::End() noexcept {
     if (!ended.IsSuccess() && ForgetIfGone(ended)) {
         changed = false;
     } else if (!ended.IsSuccess()) {
-        failure = AlphaDragError(ended);
         // 확정하지 못한 끌기는 남아 다른 편집을 모두 막는다.
-        (void)commands.CancelInteractive(Header());
+        if (commands.CancelInteractive(Header()).IsSuccess()) {
+            failure = AlphaDragError(ended);
+        } else {
+            // 끌기는 이미 닫혔고 마지막에 쓴 값과 undo가 남았다.
+            Log::Warning(LogTerrainEditor,
+                         "The alpha of an edit layer kept its last dragged value: {Error}",
+                         ErrorCodeName(AlphaDragError(ended)));
+        }
     }
 
     transaction_ = 0;

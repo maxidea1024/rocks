@@ -78,7 +78,7 @@ struct LayersScene : SculptModeScene {
         return entry ? entry.Value()->path.View() : StringView();
     }
 
-    // 고치는 edit layer의 weight다.
+    // 편집 모드가 고른 edit layer의 weight다.
     int32 Weight(const AssetId& layerInfo) noexcept {
         uint8 weight = 0;
         TerrainDiscardChangeSink discard;
@@ -86,7 +86,7 @@ struct LayersScene : SculptModeScene {
                                            {SculptTestVertex, SculptTestVertex}, discard);
         CHECK(edit);
         if (edit) {
-            CHECK(edit.Value().Data().ReadWeights(tools.target->EditLayer(), layerInfo,
+            CHECK(edit.Value().Data().ReadWeights(Mode()->EditLayer(), layerInfo,
                                                   {SculptTestVertex, SculptTestVertex},
                                                   Span<uint8>(&weight, 1)));
         }

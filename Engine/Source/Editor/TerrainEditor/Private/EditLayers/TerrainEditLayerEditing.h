@@ -130,10 +130,12 @@ private:
 
     // 명령의 시작이다. 할 수 없으면 까닭을 남기고 거짓이다. title은 실패한 로그의 이름이다.
     bool Begin(StringView title, TerrainEditLayerAction action, const Guid& layer) noexcept;
-    // operation을 undo 하나로 한다. 결과는 바뀌었는지다.
-    bool Run(StringView title, const Operation& operation) noexcept;
-    // 명령을 끝낸다. 바뀌었으면 selected를 고른다(null이면 그대로 둔다).
-    bool End(bool changed, const Guid& selected = {}) noexcept;
+    // operation을 undo 하나로 하고 명령을 끝낸다. 결과는 바뀌었는지다. 했으면 바뀐 것이 없어도
+    // selected를 고른다(null 포인터나 null GUID면 그대로 둔다). selected는 operation 뒤에 읽는다.
+    bool Finish(StringView title, const Operation& operation,
+                const Guid* selected = nullptr) noexcept;
+    // 명령을 끝내고 changed를 그대로 돌려준다.
+    bool End(bool changed) noexcept;
 
     Result<TerrainEditLayerRefusal> Refusal(TerrainEditLayerAction action,
                                             const Guid& layer) const noexcept;

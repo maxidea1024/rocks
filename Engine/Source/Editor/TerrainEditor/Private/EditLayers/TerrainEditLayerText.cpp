@@ -97,10 +97,12 @@ constexpr TextLiteral EditLayerAllAwayText =
     Loc("TerrainEditor.EditLayers.AllCannotBeCollapsedAway",
         "Cannot collapse all layers onto layer '{Base}'. The type of layer '{Type}' doesn't "
         "support being collapsed away");
-constexpr TextLiteral EditLayerAllLockedText =
-    Loc("TerrainEditor.EditLayers.AllLocked",
-        "Cannot collapse all layers. '{Layers}' is(are) included in the collapse but is(are) "
-        "locked.");
+constexpr TextLiteral EditLayerOneLockedText =
+    Loc("TerrainEditor.EditLayers.OneLocked",
+        "Cannot collapse all layers. '{Layers}' is included in the collapse but is locked.");
+constexpr TextLiteral EditLayerManyLockedText =
+    Loc("TerrainEditor.EditLayers.ManyLocked",
+        "Cannot collapse all layers. '{Layers}' are included in the collapse but are locked.");
 
 constexpr TextLiteral EditLayerNameEmpty =
     Loc("TerrainEditor.EditLayers.NameEmpty", "Edit layer name cannot be empty");
@@ -121,19 +123,22 @@ Text EditLayerKind(const TerrainEditLayerEntry* entry) noexcept {
     return entry != nullptr ? entry->kindName.Clone() : Text();
 }
 
-// 잠긴 layer의 이름들이다. 아래 layer부터다.
-Text EditLayerLockedNames(const TerrainEditLayerList& list) noexcept {
+// 잠긴 layer의 이름들을 넣은 까닭이다. 아래 layer부터다.
+Text EditLayersLockedText(const TerrainEditLayerList& list) noexcept {
     StringBuilder<EditLayerNamesBytes> names(TerrainAllocator());
+    usize count = 0;
     const Span<const TerrainEditLayerEntry> entries = list.Entries();
     for (usize index = entries.Size(); index > 0; --index) {
         const TerrainEditLayerEntry& entry = entries[index - 1];
         if (entry.isLocked) {
             names.Append(names.View().IsEmpty() ? StringView() : StringView(", "));
             names.Append(entry.nameText.View());
+            ++count;
         }
     }
 
-    return Text::FromValue(names.View());
+    return (count == 1 ? EditLayerOneLockedText : EditLayerManyLockedText)
+        .Format({{"Layers", Text::FromValue(names.View())}});
 }
 
 Text EditLayerLockedText(TerrainEditLayerAction action, const TerrainEditLayerList& list) noexcept {
@@ -149,7 +154,7 @@ Text EditLayerLockedText(TerrainEditLayerAction action, const TerrainEditLayerLi
     case TerrainEditLayerAction::Reorder:
         return Text(EditLayerReorderLockedText);
     case TerrainEditLayerAction::CollapseAll:
-        return EditLayerAllLockedText.Format({{"Layers", EditLayerLockedNames(list)}});
+        return EditLayersLockedText(list);
     case TerrainEditLayerAction::Create:
     case TerrainEditLayerAction::Collapse:
     case TerrainEditLayerAction::Clear:

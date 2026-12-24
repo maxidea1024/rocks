@@ -18,7 +18,7 @@
 
 #### 8.11.2 TN9a — 값과 명령
 
-**고른 layer.** `TerrainToolTarget::EditLayer()`가 GUID로 갖는다(8.9.3절). 고르는 것은 undo에 남지 않는다(UE `Modify(false)`). 고른 layer가 없어지면 맨 아래 layer이고, undo로 돌아오면 다시 그 layer다. UE는 번호를 지형 Actor에 저장한다. Rocks는 편집 모드가 갖고 저장하지 않는다: 고른 것은 지형의 내용이 아니고, 번호는 차례를 바꾸면 다른 layer를 가리킨다.
+**고른 layer.** `TerrainToolTarget::EditLayer()`가 GUID로 갖는다(8.9.3절). 고르는 것은 undo에 남지 않는다(UE `Modify(false)`). 고른 layer가 없어지면 맨 아래 layer이고, undo로 돌아오면 다시 그 layer다. UE는 번호를 지형 Actor에 저장한다. Rocks는 편집 모드가 갖고 저장하지 않는다: 고른 것은 지형의 내용이 아니고, 번호는 차례를 바꾸면 다른 layer를 가리킨다. UE처럼 지형마다 따로 기억한다(`TerrainEditLayerChoices`): 다른 지형에 갔다 오거나 모드를 껐다 켜도 그 지형에서 고른 layer다.
 
 **도구가 고치는 대상**(`TerrainEditMode::LayerTargetType()` — `TerrainToolTargetType`). 알파 칸이 다루는 값과 Clear가 지우는 데이터를 정한다.
 
@@ -81,8 +81,9 @@ UE의 Paint 도구는 칠 layer가 없으면 대상이 Invalid다. Rocks의 대�
 | `Collapse(layer)` | Collapse Layer | 합쳐진 아래 layer |
 | `CollapseAll()` | Collapse All Layers | 맨 아래 layer |
 
+- 명령이 되면 바뀐 것이 없어도 위 테이블의 layer를 고른다(UE). 이미 혼자 보이는 layer의 `ShowOnly`와 지울 자료가 없는 layer의 `Clear`가 그렇다. 하지 못한 명령은 고른 layer를 바꾸지 않는다.
 - `Create`의 이름은 종류의 `DefaultName()`이다. `CreateTerrainEditLayer`에 이름을 주지 않으면(`NullOpt`) 만든 객체에 묻는다. 같은 이름이 있으면 번호가 붙는다(5.5절).
-- `Rename`은 앞뒤 빈칸을 뺀 글이다. 지금 이름과 같으면(대소문자까지) 아무 일도 없고 undo도 남지 않는다. UE는 자기 이름도 "이미 있다"로 거부한다. 대소문자만 바꾸는 것은 된다. 빈 글과 이름으로 쓸 수 없는 글은 거부한다. 쓸 수 없는 글은 이름 pool이 받지 않는 것(잘못된 UTF-8, 너무 긴 글)과 이름이 없다는 뜻인 "None"이다. 빈칸과 점은 쓸 수 있다. `NameProblem(text, layer)`가 그 까닭의 글이고 고치는 칸이 글자를 칠 때마다 묻는다.
+- `Rename`은 앞뒤 빈칸을 뺀 글이다. 지금 이름과 같으면(대소문자까지) 아무 일도 없고 undo도 남지 않는다. UE는 자기 이름도 "이미 있다"로 거부한다. 대소문자만 바꾸는 것은 된다. 빈 글과 이름으로 쓸 수 없는 글은 거부한다. 쓸 수 없는 글은 이름 pool이 받지 않는 것(잘못된 UTF-8)과 이름이 없다는 뜻인 "None"이다. 빈칸과 점은 쓸 수 있다. `NameProblem(text, layer)`가 그 까닭의 글이고 고치는 칸이 글자를 칠 때마다 묻는다.
 - `Name`은 대소문자를 가리지 않으므로 대소문자만 바꾸는 이름은 5.5절의 `RenameTerrainEditLayer`가 자기 자신을 겹침으로 본다. 그 함수의 겹침 검사에서 자기 자신을 뺀다(조작 함수의 규칙을 바꾼다. 자기 이름으로 바꾸기는 변화 없음이다). 편집의 값 비교도 `Name`의 대소문자를 보지 않아 쓰기를 건너뛰었다. Core를 고쳤다(변경 통지 개정 28).
 - 지우고 난 뒤 고르는 layer는 UE가 정하지 않는다(번호가 그대로 남아 위의 layer를 가리키거나 범위를 벗어난다). Collapse와 같게 아래 layer로 정한다.
 
@@ -93,6 +94,7 @@ UE의 Paint 도구는 칠 layer가 없으면 대상이 Invalid다. Rocks의 대�
 - 끄는 중에 다른 명령을 부르거나, 도구나 대상 지형이나 레벨이 바뀌거나, 모드가 끝나면 먼저 확정한다. undo 단축키는 기록부가 끝날 때까지 받지 않는다.
 - 값은 대상의 알파 범위(`TerrainEditLayer::AlphaRange`)로 자른다. 유한하지 않은 값은 버린다.
 - 끌기를 시작하지 못하면(잠김, 다른 편집이 열려 있음) 까닭을 남기고, 그 끌기의 나머지 값은 버린다.
+- viewport의 누름도 먼저 확정한다. 놓임을 받지 못한 끌기가 누름을 막지 않는다.
 
 #### 8.11.3 TN9b — 화면
 

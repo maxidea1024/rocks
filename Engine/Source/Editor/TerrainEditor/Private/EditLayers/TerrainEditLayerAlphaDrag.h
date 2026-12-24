@@ -51,8 +51,8 @@ public:
     // 지금 값이다. 대상의 알파 범위로 자르고, 유한하지 않은 값은 버린다. 끄는 중이 아니면 아무 일도
     // 없다.
     void Drag(float value) noexcept;
-    // 놓는다. 결과는 값이 바뀌었는지다. 끄는 중이 아니면 거짓이다. 오류: 확정하지 못한 오류(시작한
-    // 값으로 되돌린다).
+    // 놓는다. 결과는 값이 바뀌었는지다. 끄는 중이 아니면 거짓이다. 오류: 확정하지 못해 시작한
+    // 값으로 되돌린 오류. 되돌리지도 못하면 마지막 값과 undo가 남으므로 바뀐 것이다(Warning).
     Result<bool> End() noexcept;
     // 시작한 값으로 되돌리고 끝낸다. undo가 남지 않는다.
     void Cancel() noexcept;
@@ -74,6 +74,8 @@ private:
     float value_ = 0.0f;
     // 스스로 끝내는 중이다.
     bool isEnding_ = false;
+    // 이 끌기의 거부를 이미 적었다.
+    bool hasWarned_ = false;
 };
 
 } // namespace rocks

@@ -1,17 +1,22 @@
 // edit layer 목록의 값과 명령의 시험이다(Docs/Design/Terrain 8.11.2절 — 에디터 데이터 빌드):
 // 명령마다 결과와 undo 하나와 고르는 layer, 이름의 규칙, 할 수 없는 까닭의 글, 알파 끌기, 도구가
-// 고치는 대상, 고른 layer에 쓰는 도구, 편집을 막은 동안.
+// 고치는 대상, 고른 layer에 쓰는 도구, 지형마다 고른 layer, 편집할 수 없는 동안.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Platform/PlatformMath.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.generated.h>
 #include <Terrain/EditLayers/TerrainStandardLayer.generated.h>
 #include <Terrain/Layers/TerrainLayerInfo.generated.h>
+#include <Terrain/TerrainEngineAssetIds.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TerrainTools/World/TerrainHeightExport.h>
+#include <TerrainTools/World/TerrainWorldEdit.h>
 #include <TestSupport/Test.h>
 
 #include "../Private/EditLayers/TerrainEditLayerEditing.h"
@@ -41,8 +46,25 @@ struct EditLayersScene : LayersScene {
         return Mode()->EditLayers();
     }
 
+    // 줄을 읽을 대상이다. 고른 layer는 편집 모드의 대상이 갖는다(Selected).
     TerrainToolTarget& Target() noexcept {
         return *tools.target;
+    }
+
+    Guid Selected() noexcept {
+        return Mode()->EditLayer();
+    }
+
+    void Select(const Guid& layer) noexcept {
+        Mode()->SetEditLayer(layer);
+        CHECK(Selected() == layer);
+    }
+
+    // 마지막 명령을 undo하면 undone이, redo하면 done이 참인지다. 끝은 redo한 상태다.
+    template <class Undone, class Done>
+    bool Repeats(Undone&& undone, Done&& done) noexcept {
+        const bool isUndone = Level().Undo() && undone();
+        return Level().Redo() && done() && isUndone;
     }
 
     Guid AddStandard() noexcept {
@@ -177,6 +199,37 @@ struct EditLayersScene : LayersScene {
     usize Undos() noexcept {
         return Level().UndoCount();
     }
+
+    // 모든 조작을 reason의 까닭으로 할 수 없다.
+    void ChecksRefuse(const Guid& layer, const Text& reason) noexcept {
+        for (const Action action :
+             {Action::Create, Action::Delete, Action::Rename, Action::Show, Action::Alpha,
+              Action::Collapse, Action::CollapseAll, Action::Clear, Action::Reorder}) {
+            const TerrainEditLayerCheck check = Edit().Check(action, layer);
+            CHECK(!check.isAllowed && check.toolTip.IsIdentical(reason));
+        }
+    }
+
+    // 모든 명령이 reason을 남기고 아무 일도 하지 않는다.
+    void CommandsRefuse(const Guid& layer, const Text& reason) noexcept {
+        TerrainEditLayerEditing& edit = Edit();
+        const auto fails = [&](bool changed) noexcept {
+            CHECK(!changed && edit.Notice() && edit.Notice()->message.IsIdentical(reason));
+        };
+        fails(AddStandard() != Guid{});
+        fails(edit.Delete(layer));
+        fails(edit.MoveTo(layer, layer));
+        fails(edit.Rename(layer, "Fresh"));
+        fails(edit.SetVisible(layer, false));
+        fails(edit.SetLocked(layer, true));
+        fails(edit.SetAlpha(layer, EditLayersHalf));
+        fails(edit.ShowOnly(layer));
+        fails(edit.ShowAll());
+        fails(edit.Clear(layer));
+        fails(edit.Collapse(layer));
+        fails(edit.CollapseAll());
+        fails(edit.BeginAlpha(layer));
+    }
 };
 
 } // namespace
@@ -186,7 +239,7 @@ TEST(TerrainEditLayers_CreateSelectsNew) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env));
-    const Guid bottom = scene.Target().EditLayer();
+    const Guid bottom = scene.Selected();
     const usize undo = scene.Undos();
     CHECK(scene.HasOrder({bottom}) && scene.IsNamed(bottom, "Layer"));
     CHECK(scene.Allows(Action::Create, {}, "Creates a new edit layer"));
@@ -195,7 +248,7 @@ TEST(TerrainEditLayers_CreateSelectsNew) {
     REQUIRE(upper != Guid{});
     CHECK(scene.HasOrder({upper, bottom}));
     CHECK(scene.IsNamed(upper, "Layer1"));
-    CHECK(scene.Target().EditLayer() == upper);
+    CHECK(scene.Selected() == upper);
     CHECK(scene.Undos() == undo + 1);
     CHECK(scene.Level().NextUndoTitle() == StringView("Create Layer"));
 
@@ -217,13 +270,13 @@ TEST(TerrainEditLayers_CreateSelectsNew) {
     CHECK(
         scene.Says("Cannot create layer of type Splines : 1 layer of this type already exists and "
                    "only 1 is allowed"));
-    CHECK(scene.Target().EditLayer() == splines && scene.Undos() == undo + 2);
+    CHECK(scene.Selected() == splines && scene.Undos() == undo + 2);
 
     // 고른 layer가 없어지면 맨 아래고, 돌아오면 다시 그 layer다.
     REQUIRE(scene.Level().Undo() && scene.Level().Undo());
-    CHECK(scene.HasOrder({bottom}) && scene.Target().EditLayer() == bottom);
+    CHECK(scene.HasOrder({bottom}) && scene.Selected() == bottom);
     REQUIRE(scene.Level().Redo() && scene.Level().Redo());
-    CHECK(scene.HasOrder({splines, upper, bottom}) && scene.Target().EditLayer() == splines);
+    CHECK(scene.HasOrder({splines, upper, bottom}) && scene.Selected() == splines);
     CHECK(scene.HasNoLogs());
 }
 
@@ -242,10 +295,10 @@ TEST(TerrainEditLayers_CreateStopsAtLimit) {
         "Currently disabled as the max number of layers has been reached. This can be adjusted in "
         "the terrain settings : maxNumberOfLayers";
     const usize undo = scene.Undos();
-    const Guid selected = scene.Target().EditLayer();
+    const Guid selected = scene.Selected();
     CHECK(scene.Refuses(Action::Create, {}, Reached));
     CHECK(scene.AddStandard() == Guid{} && scene.Says(Reached));
-    CHECK(scene.Undos() == undo && scene.Target().EditLayer() == selected);
+    CHECK(scene.Undos() == undo && scene.Selected() == selected);
     // 다음 명령이 까닭을 지운다.
     CHECK(scene.Edit().SetLocked(selected, true) && !scene.Edit().Notice());
     CHECK(scene.HasNoLogs());
@@ -256,7 +309,7 @@ TEST(TerrainEditLayers_DeleteSelectsBelow) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env));
-    const Guid bottom = scene.Target().EditLayer();
+    const Guid bottom = scene.Selected();
     CHECK(scene.Refuses(Action::Delete, bottom, "The last layer cannot be deleted"));
     CHECK(!scene.Edit().Delete(bottom) && scene.Says("The last layer cannot be deleted"));
     const Guid middle = scene.AddStandard();
@@ -267,20 +320,23 @@ TEST(TerrainEditLayers_DeleteSelectsBelow) {
 
     // 고르지 않은 layer를 지우면 고른 layer는 그대로다.
     REQUIRE(scene.Edit().Delete(middle));
-    CHECK(scene.HasOrder({top, bottom}) && scene.Target().EditLayer() == top);
+    CHECK(scene.HasOrder({top, bottom}) && scene.Selected() == top);
     CHECK(scene.Undos() == undo + 1);
     CHECK(scene.Level().NextUndoTitle() == StringView("Delete Layer"));
+    CHECK(scene.Repeats(
+        [&]() noexcept { return scene.HasOrder({top, middle, bottom}) && scene.Selected() == top; },
+        [&]() noexcept { return scene.HasOrder({top, bottom}) && scene.Selected() == top; }));
     REQUIRE(scene.Level().Undo());
     CHECK(scene.HasOrder({top, middle, bottom}));
 
     // 고른 것이면 바로 아래, 맨 아래였으면 새 맨 아래다.
-    scene.Target().SetEditLayer(middle);
+    scene.Select(middle);
     REQUIRE(scene.Edit().Delete(middle));
-    CHECK(scene.Target().EditLayer() == bottom);
+    CHECK(scene.Selected() == bottom);
     REQUIRE(scene.Level().Undo());
-    scene.Target().SetEditLayer(bottom);
+    scene.Select(bottom);
     REQUIRE(scene.Edit().Delete(bottom));
-    CHECK(scene.HasOrder({top, middle}) && scene.Target().EditLayer() == middle);
+    CHECK(scene.HasOrder({top, middle}) && scene.Selected() == middle);
 
     REQUIRE(scene.Edit().SetLocked(top, true));
     CHECK(scene.Refuses(Action::Delete, top, "Cannot delete a locked edit layer"));
@@ -298,7 +354,7 @@ TEST(TerrainEditLayers_MoveTakesPlace) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env));
-    const Guid bottom = scene.Target().EditLayer();
+    const Guid bottom = scene.Selected();
     const Guid middle = scene.AddStandard();
     const Guid top = scene.AddStandard();
     REQUIRE(middle != Guid{} && top != Guid{});
@@ -307,12 +363,17 @@ TEST(TerrainEditLayers_MoveTakesPlace) {
 
     // 위로 옮기면 target의 위, 아래로 옮기면 target의 아래다.
     REQUIRE(scene.Edit().MoveTo(bottom, top));
-    CHECK(scene.HasOrder({bottom, top, middle}) && scene.Target().EditLayer() == bottom);
+    CHECK(scene.HasOrder({bottom, top, middle}) && scene.Selected() == bottom);
     CHECK(scene.Level().NextUndoTitle() == StringView("Reorder Layer"));
+    CHECK(scene.Repeats(
+        [&]() noexcept {
+            return scene.HasOrder({top, middle, bottom}) && scene.Selected() == bottom;
+        },
+        [&]() noexcept { return scene.HasOrder({bottom, top, middle}); }));
     REQUIRE(scene.Edit().MoveTo(bottom, middle));
     CHECK(scene.HasOrder({top, middle, bottom}));
     REQUIRE(scene.Edit().MoveTo(top, middle));
-    CHECK(scene.HasOrder({middle, top, bottom}) && scene.Target().EditLayer() == top);
+    CHECK(scene.HasOrder({middle, top, bottom}) && scene.Selected() == top);
     CHECK(scene.Undos() == undo + 3);
 
     // 제자리는 아무 일도 아니다.
@@ -333,7 +394,7 @@ TEST(TerrainEditLayers_RenameFollowsRules) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env));
-    const Guid bottom = scene.Target().EditLayer();
+    const Guid bottom = scene.Selected();
     const Guid upper = scene.AddStandard();
     REQUIRE(upper != Guid{});
     TerrainEditLayerEditing& edit = scene.Edit();
@@ -342,7 +403,7 @@ TEST(TerrainEditLayers_RenameFollowsRules) {
 
     // 빈칸과 점이 있어도 된다. 앞뒤 빈칸은 뺀다. 이름을 바꾼 layer를 고른다.
     REQUIRE(edit.Rename(bottom, "  Base v2.1  "));
-    CHECK(scene.IsNamed(bottom, "Base v2.1") && scene.Target().EditLayer() == bottom);
+    CHECK(scene.IsNamed(bottom, "Base v2.1") && scene.Selected() == bottom);
     CHECK(scene.Undos() == undo + 1);
     CHECK(scene.Level().NextUndoTitle() == StringView("Rename Edit Layer"));
 
@@ -381,7 +442,7 @@ TEST(TerrainEditLayers_ShowAndLock) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env));
-    const Guid bottom = scene.Target().EditLayer();
+    const Guid bottom = scene.Selected();
     const Guid middle = scene.AddStandard();
     const Guid top = scene.AddStandard();
     REQUIRE(middle != Guid{} && top != Guid{});
@@ -391,16 +452,20 @@ TEST(TerrainEditLayers_ShowAndLock) {
 
     // 숨기면 고른 layer가 그대로고, 보이게 하면 그 layer다.
     REQUIRE(edit.SetVisible(bottom, false));
-    CHECK(!scene.IsVisible(bottom) && scene.Target().EditLayer() == top);
+    CHECK(!scene.IsVisible(bottom) && scene.Selected() == top);
     CHECK(scene.Level().NextUndoTitle() == StringView("Set Layer Visibility"));
+    CHECK(scene.Repeats([&]() noexcept { return scene.IsVisible(bottom); },
+                        [&]() noexcept { return !scene.IsVisible(bottom); }));
     CHECK(!edit.SetVisible(bottom, false));
     REQUIRE(edit.SetVisible(bottom, true));
-    CHECK(scene.IsVisible(bottom) && scene.Target().EditLayer() == bottom);
+    CHECK(scene.IsVisible(bottom) && scene.Selected() == bottom);
     CHECK(scene.Undos() == undo + 2);
 
     REQUIRE(edit.SetLocked(bottom, true));
     CHECK(scene.IsLocked(bottom) && scene.Undos() == undo + 3);
     CHECK(scene.Level().NextUndoTitle() == StringView("Set Layer Locked"));
+    CHECK(scene.Repeats([&]() noexcept { return !scene.IsLocked(bottom); },
+                        [&]() noexcept { return scene.IsLocked(bottom); }));
     CHECK(!edit.SetLocked(bottom, true) && scene.Undos() == undo + 3);
     constexpr StringView Locked = "Cannot change the visibility of a locked edit layer";
     CHECK(scene.Refuses(Action::Show, bottom, Locked));
@@ -411,15 +476,25 @@ TEST(TerrainEditLayers_ShowAndLock) {
     undo = scene.Undos();
     REQUIRE(edit.ShowOnly(middle));
     CHECK(!scene.IsVisible(bottom) && scene.IsVisible(middle) && !scene.IsVisible(top));
-    CHECK(scene.Target().EditLayer() == middle);
+    CHECK(scene.Selected() == middle);
     CHECK(scene.Level().NextUndoTitle() == StringView("Show Only Selected Layer"));
+    const auto showsAll = [&]() noexcept {
+        return scene.IsVisible(bottom) && scene.IsVisible(middle) && scene.IsVisible(top);
+    };
+    const auto showsMiddle = [&]() noexcept {
+        return !scene.IsVisible(bottom) && scene.IsVisible(middle) && !scene.IsVisible(top);
+    };
+    CHECK(scene.Repeats(showsAll, showsMiddle));
+    // 바뀌는 것이 없어도 고른다. 숨긴 layer가 고른 채 남지 않는다.
+    scene.Select(top);
+    CHECK(!edit.ShowOnly(middle) && !edit.Notice() && scene.Selected() == middle);
+    CHECK(scene.Undos() == undo + 1);
     REQUIRE(edit.ShowAll());
     CHECK(scene.IsVisible(bottom) && scene.IsVisible(middle) && scene.IsVisible(top));
-    CHECK(scene.Target().EditLayer() == middle && !edit.ShowAll());
+    CHECK(scene.Selected() == middle && !edit.ShowAll());
     CHECK(scene.Level().NextUndoTitle() == StringView("Show All Layers"));
     CHECK(scene.Undos() == undo + 2);
-    REQUIRE(scene.Level().Undo());
-    CHECK(!scene.IsVisible(bottom) && scene.IsVisible(middle));
+    CHECK(scene.Repeats(showsMiddle, showsAll));
     CHECK(scene.HasNoLogs());
 }
 
@@ -429,7 +504,7 @@ TEST(TerrainEditLayers_AlphaFollowsTarget) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env));
-    const Guid layer = scene.Target().EditLayer();
+    const Guid layer = scene.Selected();
     TerrainEditLayerEditing& edit = scene.Edit();
     const usize undo = scene.Undos();
     CHECK(scene.Allows(Action::Alpha, layer, "Set the edit layer's alpha"));
@@ -474,8 +549,10 @@ TEST(TerrainEditLayers_AlphaDragIsOneUndo) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env) && scene.UseSculpt());
-    const Guid layer = scene.Target().EditLayer();
+    const Guid layer = scene.Selected();
     TerrainEditLayerEditing& edit = scene.Edit();
+    scene.Click();
+    REQUIRE(scene.Settle());
     const usize undo = scene.Undos();
     const int32 before = scene.Height();
     REQUIRE(edit.BeginAlpha(layer));
@@ -493,6 +570,7 @@ TEST(TerrainEditLayers_AlphaDragIsOneUndo) {
     CHECK(scene.Level().NextUndoTitle() == StringView("Set Layer Alpha"));
     REQUIRE(scene.Settle());
     const int32 after = scene.Height();
+    CHECK(after != before);
     REQUIRE(scene.Level().Undo() && scene.Settle());
     CHECK(scene.Alpha(layer) == 1.0f && scene.Height() == before);
     REQUIRE(scene.Level().Redo() && scene.Settle());
@@ -527,7 +605,7 @@ TEST(TerrainEditLayers_AlphaDragEndsFirst) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env) && scene.UseSculpt());
-    const Guid layer = scene.Target().EditLayer();
+    const Guid layer = scene.Selected();
     TerrainEditLayerEditing& edit = scene.Edit();
     const usize undo = scene.Undos();
     const auto drag = [&](float alpha) noexcept {
@@ -551,9 +629,49 @@ TEST(TerrainEditLayers_AlphaDragEndsFirst) {
     drag(0.6f);
     CHECK(edit.EndAlpha() && scene.Undos() == undo + 6);
 
+    // viewport의 누름도 확정한 뒤 시작한다.
+    drag(0.65f);
+    scene.Click();
+    CHECK(!edit.IsDraggingAlpha() && scene.Alpha(layer) == 0.65f);
+    CHECK(scene.Undos() == undo + 8);
+
+    const Guid first = scene.Mode()->TerrainGuid();
+    const Guid second = scene.tools.AddTerrain();
+    REQUIRE(second != Guid{} && scene.Settle() && scene.Mode()->SetTerrain(first));
+    drag(0.55f);
+    REQUIRE(scene.Mode()->SetTerrain(second));
+    CHECK(!edit.IsDraggingAlpha() && !scene.Level().IsOpen());
+    CHECK(scene.Alpha(layer) == 0.55f && scene.Undos() == undo + 9);
+    REQUIRE(scene.Mode()->SetTerrain(first));
+
     drag(EditLayersHalf);
     REQUIRE(scene.modes.Activate(editor::SelectionModeId));
-    CHECK(!scene.Level().IsOpen() && scene.Undos() == undo + 7);
+    CHECK(!scene.Level().IsOpen() && scene.Undos() == undo + 10);
+    CHECK(scene.HasNoLogs());
+}
+
+// 레벨 쪽이 끌기를 취소하면(레벨 닫기, Tryout) 놓고, 나머지 값은 버린다.
+TEST(TerrainEditLayers_AlphaDragEndedByLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditLayersScene scene(env);
+    REQUIRE(scene.StartLayers(env) && scene.UseSculpt());
+    const Guid layer = scene.Selected();
+    TerrainEditLayerEditing& edit = scene.Edit();
+    editor::EditorLevelSession& levels = *scene.tools.setup.level.levels;
+    const usize undo = scene.Undos();
+    REQUIRE(edit.BeginAlpha(layer));
+    edit.DragAlpha(EditLayersHalf);
+    const auto canceled = levels.Commands().CancelDocumentDrags(levels.Document()->Id());
+    REQUIRE(canceled && canceled.Value() == 1);
+    CHECK(!edit.IsDraggingAlpha() && !scene.Level().IsOpen());
+    CHECK(scene.Alpha(layer) == 1.0f && scene.Undos() == undo);
+    edit.DragAlpha(EditLayersQuarter);
+    CHECK(!edit.EndAlpha() && !edit.Notice() && scene.Alpha(layer) == 1.0f);
+
+    REQUIRE(edit.BeginAlpha(layer));
+    edit.DragAlpha(EditLayersQuarter);
+    CHECK(edit.EndAlpha() && scene.Undos() == undo + 1);
     CHECK(scene.HasNoLogs());
 }
 
@@ -562,7 +680,7 @@ TEST(TerrainEditLayers_ClearFollowsTarget) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env));
-    const Guid bottom = scene.Target().EditLayer();
+    const Guid bottom = scene.Selected();
     const Guid upper = scene.AddStandard();
     REQUIRE(upper != Guid{} && scene.UsePaint("Grass"));
     scene.Click();
@@ -574,11 +692,13 @@ TEST(TerrainEditLayers_ClearFollowsTarget) {
     const usize undo = scene.Undos();
     CHECK(scene.Allows(Action::Clear, upper,
                        "Clears all sculpting heightmap data for this edit layer."));
-    scene.Target().SetEditLayer(bottom);
+    scene.Select(bottom);
     REQUIRE(edit.Clear(upper));
     CHECK(scene.LayerHeight(upper) == flat);
-    CHECK(scene.Target().EditLayer() == upper && scene.Weight(OpsGrass) > 0);
+    CHECK(scene.Selected() == upper && scene.Weight(OpsGrass) > 0);
     CHECK(scene.Level().NextUndoTitle() == StringView("Clear Edit Layer Heightmap Data"));
+    CHECK(scene.Repeats([&]() noexcept { return scene.LayerHeight(upper) > flat; },
+                        [&]() noexcept { return scene.LayerHeight(upper) == flat; }));
 
     REQUIRE(scene.Mode()->SetToolMode(TerrainToolMode::Paint));
     CHECK(scene.Allows(Action::Clear, upper,
@@ -586,15 +706,37 @@ TEST(TerrainEditLayers_ClearFollowsTarget) {
     REQUIRE(edit.Clear(upper));
     CHECK(scene.Weight(OpsGrass) == 0 && scene.Undos() == undo + 2);
     CHECK(scene.Level().NextUndoTitle() == StringView("Clear Edit Layer Weightmap Data"));
-    // 지울 것이 없으면 아무 일도 아니다.
+    // 지울 것이 없으면 고르기만 한다.
+    scene.Select(bottom);
     CHECK(!edit.Clear(upper) && !edit.Notice() && scene.Undos() == undo + 2);
+    CHECK(scene.Selected() == upper);
+    CHECK(scene.Repeats([&]() noexcept { return scene.Weight(OpsGrass) > 0; },
+                        [&]() noexcept { return scene.Weight(OpsGrass) == 0; }));
     REQUIRE(scene.Level().Undo());
-    CHECK(scene.Weight(OpsGrass) > 0);
 
     REQUIRE(scene.Mode()->SetToolMode(TerrainToolMode::Sculpt) &&
             scene.Mode()->SetTool(TerrainToolKind::Visibility));
     CHECK(scene.Allows(Action::Clear, upper,
                        "Removes all holes painted in visibility for this edit layer."));
+    {
+        const auto unrecorded = scene.Level().BeginUnrecorded();
+        const TerrainVertexRect vertex{SculptTestVertex, SculptTestVertex};
+        TerrainDiscardChangeSink discard;
+        auto opened =
+            TerrainWorldEdit::Open(scene.tools.setup.GetWorld(), scene.tools.guid, vertex, discard);
+        const uint8 hole = 255;
+        REQUIRE(opened && opened.Value().Data().WriteWeights(upper, EngineTerrainHoleLayerId,
+                                                             vertex, Span<const uint8>(&hole, 1)));
+    }
+
+    // 구멍만 지운다.
+    REQUIRE(scene.Settle() && edit.Clear(upper));
+    CHECK(scene.Level().NextUndoTitle() == StringView("Clear Edit Layer Visibility Data"));
+    CHECK(scene.Repeats([&]() noexcept { return scene.Weight(EngineTerrainHoleLayerId) == 255; },
+                        [&]() noexcept {
+                            return scene.Weight(EngineTerrainHoleLayerId) == 0 &&
+                                   scene.Weight(OpsGrass) > 0;
+                        }));
 
     // 까닭은 그 layer에 도구를 쓸 수 없는 까닭과 같다.
     REQUIRE(edit.SetVisible(upper, false));
@@ -616,7 +758,7 @@ TEST(TerrainEditLayers_CollapseOntoBelow) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env));
-    const Guid bottom = scene.Target().EditLayer();
+    const Guid bottom = scene.Selected();
     TerrainEditLayerEditing& edit = scene.Edit();
     constexpr StringView NotEnough = "Not enough layers to do collapse";
     CHECK(scene.Refuses(Action::Collapse, bottom, NotEnough));
@@ -629,12 +771,16 @@ TEST(TerrainEditLayers_CollapseOntoBelow) {
     CHECK(scene.Refuses(Action::Collapse, bottom, "Cannot collapse the first layer"));
     CHECK(scene.Allows(Action::Collapse, upper, "Collapse layer 'Layer1' onto layer 'Layer'"));
     REQUIRE(edit.Collapse(upper));
-    CHECK(scene.HasOrder({bottom}) && scene.Target().EditLayer() == bottom);
+    CHECK(scene.HasOrder({bottom}) && scene.Selected() == bottom);
     CHECK(scene.Undos() == undo + 1 && scene.Height() == merged);
     CHECK(scene.LayerHeight(bottom) == merged);
     CHECK(scene.Level().NextUndoTitle() == StringView("Collapse Layer"));
+    CHECK(scene.Repeats(
+        [&]() noexcept { return scene.HasOrder({upper, bottom}) && scene.Selected() == bottom; },
+        [&]() noexcept {
+            return scene.HasOrder({bottom}) && scene.LayerHeight(bottom) == merged;
+        }));
     REQUIRE(scene.Level().Undo());
-    CHECK(scene.HasOrder({upper, bottom}));
 
     // 잠긴 layer와 spline layer다.
     REQUIRE(edit.SetLocked(upper, true));
@@ -644,12 +790,12 @@ TEST(TerrainEditLayers_CollapseOntoBelow) {
     CHECK(scene.Refuses(Action::Collapse, upper, TopLocked));
     CHECK(!edit.Collapse(upper) && scene.Says(TopLocked));
     CHECK(scene.Refuses(Action::CollapseAll, {},
-                        "Cannot collapse all layers. 'Layer1' is(are) included in the collapse but "
-                        "is(are) locked."));
+                        "Cannot collapse all layers. 'Layer1' is included in the collapse but is "
+                        "locked."));
     REQUIRE(edit.SetLocked(bottom, true));
     CHECK(scene.Refuses(Action::CollapseAll, {},
-                        "Cannot collapse all layers. 'Layer, Layer1' is(are) included in the "
-                        "collapse but is(are) locked."));
+                        "Cannot collapse all layers. 'Layer, Layer1' are included in the collapse "
+                        "but are locked."));
     REQUIRE(edit.SetLocked(upper, false));
     CHECK(scene.Refuses(Action::Collapse, upper,
                         "Cannot collapse layer 'Layer1' onto layer 'Layer'. Destination layer "
@@ -673,11 +819,13 @@ TEST(TerrainEditLayers_CollapseOntoBelow) {
                      "Collapse all layers into 'Layer', preserving data while removing all script "
                      "brushes and hidden edit layer data."));
     REQUIRE(edit.CollapseAll());
-    CHECK(scene.HasOrder({bottom}) && scene.Target().EditLayer() == bottom);
+    CHECK(scene.HasOrder({bottom}) && scene.Selected() == bottom);
     CHECK(scene.Height() == shown && scene.Undos() == undo + 1);
     CHECK(scene.Level().NextUndoTitle() == StringView("Collapse All Layers"));
+    CHECK(scene.Repeats(
+        [&]() noexcept { return scene.HasOrder({top, splines, upper, bottom}); },
+        [&]() noexcept { return scene.HasOrder({bottom}) && scene.Selected() == bottom; }));
     REQUIRE(scene.Level().Undo());
-    CHECK(scene.HasOrder({top, splines, upper, bottom}));
 
     // spline layer가 맨 아래면 위의 것을 받지 않는다.
     REQUIRE(edit.MoveTo(splines, bottom));
@@ -728,7 +876,7 @@ TEST(TerrainEditLayers_ToolsWriteSelected) {
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env));
-    const Guid bottom = scene.Target().EditLayer();
+    const Guid bottom = scene.Selected();
     const Guid upper = scene.AddStandard();
     REQUIRE(upper != Guid{} && scene.UseSculpt());
     CHECK(scene.Mode()->EditLayer() == upper);
@@ -759,56 +907,81 @@ TEST(TerrainEditLayers_ToolsWriteSelected) {
     CHECK(scene.HasNoLogs());
 }
 
-// Tryout 중이거나 다른 편집이 열려 있거나 지형이 없으면 아무 명령도 하지 않는다.
+// 고른 layer는 지형마다 남는다. 다른 지형에 갔다 오거나 모드를 껐다 켜도 그대로다.
+TEST(TerrainEditLayers_RemembersSelection) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditLayersScene scene(env);
+    REQUIRE(scene.StartLayers(env));
+    const Guid bottom = scene.Selected();
+    const Guid upper = scene.AddStandard();
+    REQUIRE(upper != Guid{} && scene.Selected() == upper);
+    const Guid first = scene.Mode()->TerrainGuid();
+    const Guid second = scene.tools.AddTerrain();
+    REQUIRE(second != Guid{} && scene.Settle());
+
+    REQUIRE(scene.Mode()->SetTerrain(second));
+    const Guid other = scene.Selected();
+    CHECK(other != Guid{} && other != upper && other != bottom);
+    REQUIRE(scene.Mode()->SetTerrain(first));
+    CHECK(scene.Selected() == upper);
+
+    REQUIRE(scene.modes.Activate(editor::SelectionModeId));
+    REQUIRE(scene.modes.Activate(TerrainEditMode::Id) && scene.Mode()->SetTerrain(first));
+    CHECK(scene.Selected() == upper);
+    // 다시 고르면 그것이 남는다.
+    scene.Select(bottom);
+    REQUIRE(scene.Mode()->SetTerrain(second) && scene.Mode()->SetTerrain(first));
+    CHECK(scene.Selected() == bottom);
+    CHECK(scene.HasNoLogs());
+}
+
+// Tryout 중이거나 다른 편집이 열려 있으면 아무 명령도 하지 않는다.
 TEST(TerrainEditLayers_NothingWhileBlocked) {
     AssetEnv env;
     REQUIRE(env.Ready());
     EditLayersScene scene(env);
     REQUIRE(scene.StartLayers(env));
-    const Guid layer = scene.Target().EditLayer();
-    TerrainEditLayerEditing& edit = scene.Edit();
+    const Guid layer = scene.Selected();
     const usize undo = scene.Undos();
-    const auto refusesAll = [&](const Text& reason) noexcept {
-        for (const Action action :
-             {Action::Create, Action::Delete, Action::Rename, Action::Show, Action::Alpha,
-              Action::Collapse, Action::CollapseAll, Action::Clear, Action::Reorder}) {
-            const TerrainEditLayerCheck check = edit.Check(action, layer);
-            CHECK(!check.isAllowed && check.toolTip.IsIdentical(reason));
-        }
-    };
-    const auto runAll = [&](const Text& reason) noexcept {
-        const auto fails = [&](bool changed) noexcept {
-            CHECK(!changed && edit.Notice() && edit.Notice()->message.IsIdentical(reason));
-        };
-        fails(scene.AddStandard() != Guid{});
-        fails(edit.Delete(layer));
-        fails(edit.MoveTo(layer, layer));
-        fails(edit.Rename(layer, "Fresh"));
-        fails(edit.SetVisible(layer, false));
-        fails(edit.SetLocked(layer, true));
-        fails(edit.SetAlpha(layer, EditLayersHalf));
-        fails(edit.ShowOnly(layer));
-        fails(edit.ShowAll());
-        fails(edit.Clear(layer));
-        fails(edit.Collapse(layer));
-        fails(edit.CollapseAll());
-        fails(edit.BeginAlpha(layer));
-    };
-
     scene.block = EditorModeBlock::Tryout;
-    refusesAll(TerrainEditBlockText(TerrainEditBlock::Tryout));
-    runAll(TerrainEditBlockText(TerrainEditBlock::Tryout));
+    scene.ChecksRefuse(layer, TerrainEditBlockText(TerrainEditBlock::Tryout));
+    scene.CommandsRefuse(layer, TerrainEditBlockText(TerrainEditBlock::Tryout));
     scene.block = EditorModeBlock::None;
     {
         editor::TransactionScope open(scene.Level(), "Other");
         REQUIRE(open.IsOpen());
-        runAll(TerrainEditLayerBusyText());
+        scene.CommandsRefuse(layer, TerrainEditLayerBusyText());
         CHECK(open.Cancel());
     }
 
-    scene.Target().SetTerrain(Guid{});
-    refusesAll(TerrainEditBlockText(TerrainEditBlock::NoTerrain));
-    CHECK(scene.Undos() == undo);
+    CHECK(scene.Undos() == undo && scene.Selected() == layer);
+    CHECK(scene.HasNoLogs());
+}
+
+// 지형이 없거나 주인이 없는 지형이다.
+TEST(TerrainEditLayers_NothingWithoutOwner) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditLayersScene scene(env);
+    REQUIRE(scene.Start(env, false));
+    scene.ChecksRefuse({}, TerrainEditBlockText(TerrainEditBlock::NoTerrain));
+    scene.CommandsRefuse({}, TerrainEditBlockText(TerrainEditBlock::NoTerrain));
+
+    ServiceTerrainScene& setup = scene.tools.setup;
+    ObjectHandle region{};
+    ObjectHandle component{};
+    {
+        const auto unrecorded = setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded && setup.SpawnTerrain(false) && setup.SpawnRegion(region, component));
+        REQUIRE(setup.GetWorld().DestroyActor(setup.spawned.owner));
+    }
+
+    REQUIRE(scene.Settle() && scene.Mode()->SetTerrain(OpsTerrainGuid()));
+    CHECK(scene.Selected() == Guid{});
+    scene.ChecksRefuse(OpsBase, TerrainEditBlockText(TerrainEditBlock::NoOwner));
+    scene.CommandsRefuse(OpsBase, TerrainEditBlockText(TerrainEditBlock::NoOwner));
+    CHECK(scene.Undos() == 0);
     CHECK(scene.HasNoLogs());
 }
 

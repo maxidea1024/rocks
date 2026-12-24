@@ -194,7 +194,7 @@ spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings
 | Collapse | brush 검사(UE `Brushes.Num() > 0` — 두 글)는 TN15 brush가 생길 때 더한다 | "Cannot collapse layer '{0}' onto layer '{1}'. Layer '{0}' contains brush(es)" |
 | Collapse All | `NotEnoughLayers` | "Not enough layers to do collapse" |
 | Collapse All | `CannotBeCollapsedAway`(0번) | "Cannot collapse all layers onto layer '{0}'. The type of layer '{1}' doesn't support being collapsed away"(이름, 종류) |
-| Collapse All | `Locked`(잠긴 layer가 있음) | "Cannot collapse all layers. '{NameList}' is(are) included in the collapse but is(are) locked."(이름 목록은 ", "로 잇는다) |
+| Collapse All | `Locked`(잠긴 layer가 있음) | "Cannot collapse all layers. '{NameList}' is included in the collapse but is locked." 여럿이면 "is"가 둘 다 "are"다(이름 목록은 ", "로 잇는다) |
 
   - 잠그기·빼기 마커·Show Only Selected·Show All은 거부가 없다(UE와 같다 — 빼기 마커 체크 칸 `OnLayersSubstractiveBlendChanged`(`LE/Private/LandscapeEditorDetailCustomization_TargetLayers.cpp:2463`)도 잠금을 보지 않는다). Reorder의 도구 조건(UE `DoesCurrentToolAffectEditLayers`)은 메뉴(TN6) 몫이다.
   - 거부 값이 없는 입력 오류는 `InvalidArgument`와 Error 로그다(계약 위반): 종류가 구체 `TerrainEditLayer` 하위가 아님, alpha가 범위 밖·유한하지 않음(`Validate`와 같다 — UE API는 자르지만 Rocks는 자르지 않는다, Rocks 결정), Reorder의 같은 자리·범위 밖 자리(UE `ReorderLayer`는 거짓). Rename의 None 이름은 UE처럼 받는다(UE `SetName`이 막지 않는다).
