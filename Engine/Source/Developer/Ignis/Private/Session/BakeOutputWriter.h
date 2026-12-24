@@ -32,7 +32,7 @@ class BakeOutputWriter {
 public:
     BakeOutputWriter() noexcept;
 
-    // 폴더를 만들고 전의 lightmaps.json을 지운다. 실패: OutOfMemory, IO 오류.
+    // 폴더를 만들고 전의 lightmaps.json과 volume.rigv를 지운다. 실패: OutOfMemory, IO 오류.
     Result<void> Open(StringView directory) noexcept;
 
     // 실패: OutOfMemory, IO 오류.

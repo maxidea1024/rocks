@@ -21,6 +21,8 @@ struct LevelLightingInput {
     Span<const BulkDataRef> depthSamples;
     // 그 Level이 가질 볼륨의 몫이다(levelInstance 순서).
     Span<const StagedVolumePart> volumes;
+    // 주 Level과 격자가 달라 저장하지 않는 몫이 있다.
+    bool isVolumeDropped = false;
 };
 
 // Docs/Design/Ignis 14.16.1절 표대로 out을 채운다. out은 갓 만든 값이다. 실패: OutOfMemory.

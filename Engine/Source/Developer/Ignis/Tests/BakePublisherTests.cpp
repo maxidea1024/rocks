@@ -1054,20 +1054,20 @@ TEST(BakePublisher_PartFollowsStoredMainVolume) {
         // 이번 볼륨의 범위나 색인 크기가 다르다.
         OtherBounds,
         OtherCells,
-        // 몫의 벽돌에 닿은 칸의 벽돌이 다르다.
-        OtherNeighbor,
-        // 닿지 않은 칸만 다르다.
-        OtherFarBrick,
-        NoVolume
+        NoVolume,
+        // 자료 파일이 사라졌다.
+        NoFile
     };
     struct Case {
         Stored stored;
         uint64 detail;
         bool isPublished;
     };
-    const Case cases[] = {{Stored::Same, 0, true},          {Stored::OtherBounds, 1, false},
-                          {Stored::OtherCells, 1, false},   {Stored::OtherNeighbor, 2, true},
-                          {Stored::OtherFarBrick, 0, true}, {Stored::NoVolume, 1, false}};
+    const Case cases[] = {{Stored::Same, 0, true},
+                          {Stored::OtherBounds, 1, false},
+                          {Stored::OtherCells, 1, false},
+                          {Stored::NoVolume, 1, false},
+                          {Stored::NoFile, 1, false}};
     for (const Case& test : cases) {
         AssetEnv env;
         PublishScene scene(env, "publish-volume-part");
@@ -1084,22 +1084,22 @@ TEST(BakePublisher_PartFollowsStoredMainVolume) {
             second.volume.bounds.min.x -= 100.0;
             break;
         case Stored::OtherCells:
-            second.volume.indexCells.z += PublishBake::VolumeCells;
+            second.volume.indexCells.z += PublishBake::VolumeCells.z;
             REQUIRE(
                 second.volume.mainIndirection.TryResize(second.volume.mainIndirection.Size() * 2));
-            break;
-        case Stored::OtherNeighbor:
-            second.SetCell(PublishBake::SubBrickCell + IntVec3(-1, 1, 1), 1, 1);
-            break;
-        case Stored::OtherFarBrick:
-            second.SetCell(PublishBake::SubBrickCell + IntVec3(-2, 0, 0), 1, 1);
             break;
         case Stored::NoVolume:
             first.volume = BakedVolumeParts();
             break;
+        case Stored::NoFile:
+            break;
         }
 
         REQUIRE(PublishFirst(scene, service, first));
+        if (test.stored == Stored::NoFile) {
+            scene.files.Remove(MainDataFile);
+        }
+
         BakePublisher publisher;
         REQUIRE(second.Publish(service, scene.lock, publisher));
         REQUIRE((publisher.Levels().Size() == 1 && AllPublished(publisher)));
@@ -1112,6 +1112,105 @@ TEST(BakePublisher_PartFollowsStoredMainVolume) {
         ReopenedProject reopened(env, scene);
         REQUIRE(reopened.ready);
         CheckVolumes(reopened.service, publisher.Levels()[0].data, second, 0);
+        // 뺀 몫이 있으면 최신으로 보이지 않는다.
+        const auto* data =
+            OpenValue<LevelLightingData>(reopened.service, publisher.Levels()[0].data);
+        REQUIRE(data != nullptr);
+        CHECK(data->bakeFingerprint == (test.isPublished ? second.Value(750) : 0));
+    }
+}
+
+// 몫의 벽돌이 있는 칸과 그 둘레 26칸만 견준다. 색인의 끝에 있는 벽돌은 안쪽만 본다.
+TEST(BakePublisher_PartChecksNeighborBricks) {
+    AssetEnv env;
+    PublishScene scene(env, "publish-volume-neighbor");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    REQUIRE(PublishFirst(scene, service, PublishBake(env.allocator, 1)));
+    const IntVec3 bricks[] = {PublishBake::SubBrickCell, IntVec3(0, 0, 0),
+                              PublishBake::VolumeCells - IntVec3(1, 1, 1)};
+    uint32 version = 2;
+    for (const IntVec3& brick : bricks) {
+        for (int32 z = brick.z - 2; z <= brick.z + 2; ++z) {
+            for (int32 y = brick.y - 2; y <= brick.y + 2; ++y) {
+                for (int32 x = brick.x - 2; x <= brick.x + 2; ++x) {
+                    const IntVec3 cell(x, y, z);
+                    const IntVec3 cells = PublishBake::VolumeCells;
+                    const IntVec3 offset = cell - brick;
+                    const int32 far = math::Max(
+                        math::Abs(offset.x), math::Max(math::Abs(offset.y), math::Abs(offset.z)));
+                    // 두 칸 떨어진 자리는 축마다 하나만 본다.
+                    const int32 sum =
+                        math::Abs(offset.x) + math::Abs(offset.y) + math::Abs(offset.z);
+                    if (x < 0 || y < 0 || z < 0 || x >= cells.x || y >= cells.y || z >= cells.z ||
+                        (far == 2 && sum != 2)) {
+                        continue;
+                    }
+
+                    PublishBake bake(env.allocator, version++);
+                    bake.KeepOnly(SubIndex);
+                    bake.volume.parts[0].brickCells[0] = brick;
+                    // 저장된 색인에는 어디에도 없는 크기다.
+                    bake.SetCell(cell, 1, 2);
+                    BakePublisher publisher;
+                    REQUIRE(bake.Publish(service, scene.lock, publisher));
+                    REQUIRE(AllPublished(publisher));
+                    CHECK(HasVolumeMismatch(publisher, SubLevelId, far == 2 ? 0 : 2));
+                }
+            }
+        }
+    }
+}
+
+// 저장된 볼륨을 읽거나 낡은 몫을 찾다가 메모리가 모자라도 볼륨을 조용히 빼지 않는다.
+TEST(BakePublisher_VolumeCheckReportsAllocationFailure) {
+    for (const uint32 kept : {SubIndex, MainIndex}) {
+        uint32 failures = 0;
+        for (uint64 attempt = 1;; attempt += 1 + attempt / 12) {
+            AssetEnv env;
+            PublishScene scene(env, "publish-volume-memory");
+            REQUIRE(scene.ready);
+            {
+                AssetService service(env.allocator, scene.layout, scene.Config(env));
+                REQUIRE(service.Initialize());
+                REQUIRE(PublishFirst(scene, service, PublishBake(env.allocator, 1)));
+            }
+
+            PublishBake second(env.allocator, 2);
+            second.KeepOnly(kept);
+            if (kept == MainIndex) {
+                second.volume.bounds.max.z += 1600.0;
+            }
+
+            TaggedFailAllocator failing(env.allocator);
+            bool hasFailed = false;
+            {
+                AssetService service(failing, scene.layout, scene.Config(env));
+                REQUIRE(service.Initialize());
+                BakePublisher publisher;
+                failing.FailOnAttempt(attempt);
+                const bool isDone = second.Publish(service, scene.lock, publisher);
+                hasFailed = failing.Failed();
+                failing.DisableFailure();
+                CHECK(hasFailed || isDone);
+                // 끝까지 성공했으면 볼륨의 진단도 빠지지 않는다.
+                if (isDone && AllPublished(publisher)) {
+                    CHECK(HasVolumeMismatch(publisher, SubLevelId, kept == MainIndex ? 3 : 0));
+                    ReopenedProject reopened(env, scene);
+                    REQUIRE(reopened.ready);
+                    CheckVolumes(reopened.service, publisher.Levels()[0].data, second, 0);
+                }
+            }
+
+            if (!hasFailed) {
+                break;
+            }
+
+            ++failures;
+        }
+
+        CHECK(failures > 0);
     }
 }
 
@@ -1138,9 +1237,10 @@ TEST(BakePublisher_NewMainVolumeMakesPartsStale) {
     enum class Change : uint8 {
         None,
         Bounds,
+        Cells,
         NoVolume
     };
-    for (const Change change : {Change::None, Change::Bounds, Change::NoVolume}) {
+    for (const Change change : {Change::None, Change::Bounds, Change::Cells, Change::NoVolume}) {
         AssetEnv env;
         PublishScene scene(env, "publish-volume-main");
         REQUIRE(scene.ready);
@@ -1152,6 +1252,11 @@ TEST(BakePublisher_NewMainVolumeMakesPartsStale) {
         second.KeepOnly(MainIndex);
         if (change == Change::Bounds) {
             second.volume.bounds.max.z += 1600.0;
+        } else if (change == Change::Cells) {
+            second.volume.indexCells.z *= 2;
+            for (uint32 cell = 0; cell < 4 * 8 * 16 * 4; ++cell) {
+                REQUIRE(second.volume.mainIndirection.TryPushBack(uint8{0}));
+            }
         } else if (change == Change::NoVolume) {
             second.volume = BakedVolumeParts();
         }
@@ -1159,7 +1264,8 @@ TEST(BakePublisher_NewMainVolumeMakesPartsStale) {
         BakePublisher publisher;
         REQUIRE(second.Publish(service, scene.lock, publisher));
         REQUIRE(AllPublished(publisher));
-        CHECK(HasVolumeMismatch(publisher, SubLevelId, change == Change::Bounds ? 3 : 0));
+        CHECK(HasVolumeMismatch(publisher, SubLevelId,
+                                change == Change::Bounds || change == Change::Cells ? 3 : 0));
         CHECK(service.Packages().Count() == 0);
         ReopenedProject reopened(env, scene);
         REQUIRE(reopened.ready);

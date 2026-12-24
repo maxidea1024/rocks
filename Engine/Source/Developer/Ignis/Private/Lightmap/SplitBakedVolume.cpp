@@ -2,6 +2,7 @@
 
 #include "../IgnisAllocator.h"
 #include "FindPublishLevel.h"
+#include "VolumeAtlasLayout.h"
 
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
@@ -16,8 +17,6 @@ namespace SplitBakedVolume_cpp {
 namespace {
 
 constexpr usize ColorBytes = 4;
-// 색인이 벽돌 자리를 8 bit로 적으므로 atlas의 한 축에 이보다 많이 놓지 않는다.
-constexpr int32 AtlasAxisBricks = 256;
 
 constexpr usize CountOf(const IntVec3& size) noexcept {
     return static_cast<usize>(size.x) * static_cast<usize>(size.y) * static_cast<usize>(size.z);
@@ -27,19 +26,6 @@ constexpr usize IndexOf(const IntVec3& at, const IntVec3& size) noexcept {
     return static_cast<usize>(at.x) +
            static_cast<usize>(size.x) *
                (static_cast<usize>(at.y) + static_cast<usize>(size.y) * static_cast<usize>(at.z));
-}
-
-IntVec3 AtlasSlot(uint32 brick) noexcept {
-    constexpr uint32 Axis = AtlasAxisBricks;
-    return IntVec3(static_cast<int32>(brick % Axis), static_cast<int32>(brick / Axis % Axis),
-                   static_cast<int32>(brick / (Axis * Axis)));
-}
-
-// 벽돌 count개를 x, y, z 순으로 놓는 atlas의 크기다.
-IntVec3 AtlasBricks(uint32 count) noexcept {
-    const IntVec3 last = AtlasSlot(count - 1);
-    return IntVec3(last.y > 0 || last.z > 0 ? AtlasAxisBricks : last.x + 1,
-                   last.z > 0 ? AtlasAxisBricks : last.y + 1, last.z + 1);
 }
 
 void PutColor(Array<uint8>& layer, usize texel, const Color& color) noexcept {
@@ -76,7 +62,7 @@ public:
         for (usize brick = 0; brick < baked_.bricks.Size(); ++brick) {
             const ignis::BakeVolumeBrick& info = baked_.bricks[brick];
             if (info.level == 0) {
-                WriteIndirection(info, AtlasSlot(mainBricks++));
+                WriteIndirection(info, VolumeAtlasSlot(mainBricks++));
             }
 
             const uint32 number = partOfLevel_[info.level];
@@ -89,7 +75,7 @@ public:
                 (void)part.brickCells.TryPushBack(info.cell);
             }
 
-            WriteTexels(brick, part, AtlasSlot(part.brickCount++));
+            WriteTexels(brick, part, VolumeAtlasSlot(part.brickCount++));
         }
 
         out_.indexCells = baked_.indexCells;
@@ -149,7 +135,7 @@ private:
             part.level = publishLevelOf(level);
             part.levelInstance = extracted_.levels[level].levelInstance;
             part.isMain = level == 0;
-            part.atlasBricks = AtlasBricks(brickCounts_[level]);
+            part.atlasBricks = VolumeAtlasBricks(brickCounts_[level]);
             if (!Allocate(part, brickCounts_[level]) || !out_.parts.TryPushBack(Move(part))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }

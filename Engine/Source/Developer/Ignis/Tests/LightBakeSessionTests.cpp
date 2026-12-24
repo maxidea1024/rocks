@@ -298,6 +298,56 @@ TEST(LightBakeSession_FindsStaleLighting) {
     CHECK(StartsAgain(scene, session, both));
 }
 
+// 주 Level을 굽기 전에 구운 Level의 볼륨은 저장할 수 없다. 주 Level을 굽고 나면 다시 구우라고
+// 알리고, 최신으로 보지 않는다. 함께 구운 뒤에는 하나만 다시 구워도 볼륨이 같다.
+TEST(LightBakeSession_VolumeFollowsMainLevel) {
+    SessionScene scene("LightBakeSessionVolume");
+    REQUIRE((scene.ready && scene.EditFirstMesh(scene.subLevel, SessionLightmapResolution * 8)));
+    REQUIRE(scene.EditSettings([](WorldSettings& settings) noexcept {
+        settings.lightBakeSettings.volumeLightmapDetailCellSize = 50.0f;
+    }));
+    LightBakeRequest main = scene.Request();
+    LightBakeRequest sub = scene.Request();
+    sub.buildLevels = Span<const ObjectHandle>(&scene.subLevel, 1);
+    LightBakeSession session;
+    REQUIRE(session.Start(scene.GetWorld(), sub));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    CHECK(HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel, 1));
+    REQUIRE(session.Outcome().statistics.Size() == 1);
+    REQUIRE(session.Outcome().statistics[0].volumeBricks > 0);
+
+    REQUIRE(session.Start(scene.GetWorld(), main));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    CHECK((session.Outcome().staleLevels.Size() == 1 &&
+           session.Outcome().staleLevels[0] == FixedId(SubLevelId)));
+
+    LightBakeRequest both = scene.BothRequest();
+    both.skipIfCurrent = true;
+    REQUIRE(session.Start(scene.GetWorld(), both));
+    REQUIRE(session.IsRunning());
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    CHECK(session.Outcome().staleLevels.IsEmpty());
+    const AssetId data = scene.LightingOf(scene.subLevel);
+    const auto ambient = [&](Array<uint8>& out) noexcept {
+        const auto* lighting = OpenValue<LevelLightingData>(scene.service, data);
+        const EditorPackageInfo* info = scene.service.Packages().Find(data);
+        REQUIRE((lighting != nullptr && info != nullptr && lighting->volumes.Size() == 1));
+        auto bytes = info->store->ReadBulk(lighting->volumes[0].data.ambientVector.data);
+        REQUIRE((bytes && out.TryAppend(bytes.Value())));
+    };
+    Array<uint8> whole(scene.env.allocator);
+    Array<uint8> alone(scene.env.allocator);
+    ambient(whole);
+    REQUIRE(session.Start(scene.GetWorld(), sub));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    for (const BakeDiagnostic& diagnostic : session.Outcome().diagnostics) {
+        CHECK(diagnostic.code != IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel);
+    }
+
+    ambient(alone);
+    CHECK((!whole.IsEmpty() && whole == alone));
+}
+
 // 저장하지 못하면 PublishFailed다. 확정하지 못한 Level의 옛 조명은 그대로다.
 TEST(LightBakeSession_ReportsPublishFailure) {
     SessionScene scene("LightBakeSessionPublish");

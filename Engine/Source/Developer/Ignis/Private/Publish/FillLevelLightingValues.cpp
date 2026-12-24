@@ -29,7 +29,8 @@ Result<void> FillHeader(const LevelLightingInput& input, LevelLightingValues& ou
     out.bakedQuality = settings.quality;
     out.bakedSettings = LightBakeWorldSettingsFrom(settings);
     out.fingerprintVersion = bake_extract::BakeFingerprintVersion;
-    out.bakeFingerprint = extracted.bakeFingerprint;
+    // 볼륨을 뺀 자료는 온전하지 않다. 지문을 비워 다시 구울 때까지 최신으로 보지 않게 한다.
+    out.bakeFingerprint = input.isVolumeDropped ? 0 : extracted.bakeFingerprint;
     for (const BakeLevelFingerprint& fingerprint : extracted.levelFingerprints) {
         if (fingerprint.level == extracted.publishLevels[input.level]) {
             out.levelFingerprint = fingerprint.fingerprint;

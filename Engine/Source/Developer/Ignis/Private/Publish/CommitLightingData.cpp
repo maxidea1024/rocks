@@ -169,8 +169,12 @@ private:
         for (usize number = 0; number < desc_.volumeMismatches.Size(); ++number) {
             const BakedVolumeParts& volume = *desc_.publish.volume;
             const BakedVolumePart& part = volume.parts[number];
-            if (part.level != desc_.level ||
-                desc_.volumeMismatches[number] == BakeVolumeMismatch::Grid) {
+            if (part.level != desc_.level) {
+                continue;
+            }
+
+            if (desc_.volumeMismatches[number] == BakeVolumeMismatch::Grid) {
+                isVolumeDropped_ = true;
                 continue;
             }
 
@@ -227,8 +231,9 @@ private:
             return made;
         }
 
-        const LevelLightingInput input{self.desc_.publish, self.desc_.level, self.textures_.View(),
-                                       self.depthSamples_.View(), self.volumes_.View()};
+        const LevelLightingInput input{self.desc_.publish,    self.desc_.level,
+                                       self.textures_.View(), self.depthSamples_.View(),
+                                       self.volumes_.View(),  self.isVolumeDropped_};
         if (auto filled = FillLevelLightingValues(input, self.values_.Value()); !filled) {
             return filled;
         }
@@ -299,19 +304,20 @@ private:
         isRestored = isRestored && packages_.SetImportState(id, Move(oldState_)).IsOk() &&
                      packages_.SetDirty(id, wasDirty_).IsOk();
         if (!isRestored) {
-            // 새 텍스처를 가리키는 채로 두면 그 텍스처를 지울 수 없다. 파일에는 이전 내용이 있다.
+            // 새 텍스처를 가리키는 채로 두면 그 텍스처를 지울 수 없고, 깊이 맵과 볼륨의 bulk는 방금
+            // 뺐다. 파일에는 이전 내용이 있다.
             if (!packages_.Close(id)) {
-                (void)packages_.WriteSaveFields(id, &DataEdit::ClearAtlases, nullptr);
+                (void)packages_.WriteSaveFields(id, &DataEdit::ClearLighting, nullptr);
                 Log::Warning(LogIgnisPublish,
                              "Open lighting data {Path} could not be restored after a failed "
-                             "publish and lost its lightmaps in memory; the file is unchanged",
+                             "publish and lost its lighting in memory; the file is unchanged",
                              desc_.target.dataPath.View());
             }
         }
     }
 
-    static Result<void> ClearAtlases(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                     ObjectHandle asset, void*) noexcept {
+    static Result<void> ClearLighting(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      ObjectHandle asset, void*) noexcept {
         auto borrowed = registry.ResolveForWrite<LevelLightingData>(access, asset);
         if (!borrowed) {
             return Result<void>::Failure(borrowed.Error());
@@ -322,6 +328,9 @@ private:
             return Result<void>::Failure(value.Error());
         }
 
+        value.Value()->instances.Clear();
+        value.Value()->lights.Clear();
+        value.Value()->volumes.Clear();
         return registry.ClearElements(access, asset, value.Value()->atlases);
     }
 
@@ -332,6 +341,7 @@ private:
     Array<LightmapTextureHandles> textures_;
     Array<BulkDataRef> depthSamples_;
     Array<StagedVolumePart> volumes_;
+    bool isVolumeDropped_ = false;
     Optional<LevelLightingValues> values_;
     // 객체가 새 값을 갖고 있고 values_가 이전 값이다.
     bool isSwapped_ = false;

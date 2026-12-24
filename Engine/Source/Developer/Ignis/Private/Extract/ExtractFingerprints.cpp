@@ -500,6 +500,9 @@ private:
         WriteReal(writer, settings.environmentIntensity);
         WriteReal(writer, settings.maxRayDistance);
         writer.WriteBool(settings.forceVolumeLightmapsOnly);
+        // 볼륨의 격자와 벽돌이 달라진다. 품질을 정하는 설정은 넣지 않는다.
+        WriteReal(writer, settings.volumeLightmapDetailCellSize);
+        WriteReal(writer, settings.volumeLightmapMaximumBrickMemoryMiB);
         writer.WriteBool(out_.scene.sky.HasValue());
         if (out_.scene.sky.HasValue()) {
             const BakeSky& sky = out_.scene.sky.Value();

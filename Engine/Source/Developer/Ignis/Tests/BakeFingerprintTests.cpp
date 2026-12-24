@@ -285,6 +285,16 @@ TEST(BakeFingerprint_MeshAndWorldValues) {
             settings.lightBakeSettings.maxBounces = NewBounces;
         });
     });
+    chain.Step("volume lightmap cell size", Expect::Level, [&]() noexcept {
+        return fixture.EditSettings([](WorldSettings& settings) noexcept {
+            settings.lightBakeSettings.volumeLightmapDetailCellSize = NewReal * 10.0f;
+        });
+    });
+    chain.Step("volume lightmap brick memory", Expect::Level, [&]() noexcept {
+        return fixture.EditSettings([](WorldSettings& settings) noexcept {
+            settings.lightBakeSettings.volumeLightmapMaximumBrickMemoryMiB = NewReal;
+        });
+    });
     chain.Step("environment color", Expect::Level, [&]() noexcept {
         return fixture.EditSettings([](WorldSettings& settings) noexcept {
             settings.lightBakeSettings.environmentColor = NewColor;

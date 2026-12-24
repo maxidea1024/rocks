@@ -192,10 +192,10 @@ struct PublishBake {
     void AddVolume() noexcept {
         volume.bounds.min = Vec3d(-100.0, 0.0, 50.0);
         volume.bounds.max = Vec3d(1500.0, 1600.0, 1650.0);
-        volume.indexCells = IntVec3(VolumeCells, VolumeCells, VolumeCells);
+        volume.indexCells = VolumeCells;
         volume.statistics.bricks = 4;
-        for (uint32 cell = 0; cell < VolumeCells * VolumeCells * VolumeCells; ++cell) {
-            for (const uint8 value : {uint8{0}, uint8{0}, uint8{0}, uint8{VolumeCells}}) {
+        for (int32 cell = 0; cell < VolumeCells.x * VolumeCells.y * VolumeCells.z; ++cell) {
+            for (const uint8 value : {uint8{0}, uint8{0}, uint8{0}, uint8{4}}) {
                 CHECK(volume.mainIndirection.TryPushBack(value));
             }
         }
@@ -209,7 +209,7 @@ struct PublishBake {
     // 주 Level의 색인 한 칸이다. 벽돌은 x축으로 한 줄에 있다.
     void SetCell(const IntVec3& cell, uint8 brick, uint8 cells) noexcept {
         const auto at =
-            static_cast<usize>((cell.z * VolumeCells + cell.y) * VolumeCells + cell.x) * 4;
+            static_cast<usize>((cell.z * VolumeCells.y + cell.y) * VolumeCells.x + cell.x) * 4;
         volume.mainIndirection[at] = brick;
         volume.mainIndirection[at + 3] = cells;
     }
@@ -445,8 +445,8 @@ struct PublishBake {
     static constexpr uint32 OccluderIndex = 4;
     static constexpr uint32 DepthWidth = 4;
     static constexpr uint32 DepthHeight = 3;
-    static constexpr int32 VolumeCells = 4;
-    static constexpr IntVec3 SubBrickCell{3, 0, 0};
+    static constexpr IntVec3 VolumeCells{4, 8, 16};
+    static constexpr IntVec3 SubBrickCell{2, 3, 5};
 
     uint32 version;
     BakeExtractResult extracted;

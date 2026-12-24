@@ -1,6 +1,7 @@
 // 볼륨 파일을 읽어 저장할 Level마다 나누는 시험이다(Docs/Design/Ignis 14.18.8·14.18.10절). 나눈
 // 몫을 렌더러와 같은 규칙으로 다시 합쳐 나누기 전과 견준다.
 #include "../../IgnisRunner/Tests/BakeRunFolder.h"
+#include "../Private/Lightmap/VolumeAtlasLayout.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
@@ -34,8 +35,8 @@ String VolumeName(Allocator& allocator) noexcept {
     return Move(name.Value());
 }
 
-// 가장 거친 벽돌 하나를 단계 0까지 나눈 볼륨과 그 결과 폴더다. 주 Level의 벽돌이 256개를 넘어
-// atlas가 두 줄이다.
+// 가장 거친 벽돌 여섯을 단계 0까지 나눈 볼륨과 그 결과 폴더다. 축마다 칸 수가 다르고, 주 Level의
+// 벽돌이 256개를 넘어 atlas가 여러 줄이다.
 struct VolumeResult {
     explicit VolumeResult(Allocator& allocator, bool hasSkyLayer = true) noexcept
         : folder(allocator), result(allocator), baked(allocator), memory(allocator) {
@@ -53,7 +54,7 @@ struct VolumeResult {
         baked.key.sceneRevision = result.sceneRevision;
         baked.first = ignis::BakeVolumeGridPoint{-12, 2, 1};
         baked.cellSize = 25.0;
-        baked.indexCells = IntVec3(16, 16, 16);
+        baked.indexCells = IntVec3(32, 16, 48);
         baked.hasSkyLayer = hasSkyLayer;
         baked.invalidSamples = 13;
         baked.buriedBricks = 17;
@@ -84,7 +85,7 @@ struct VolumeResult {
     }
 
     static uint32 LevelAt(const IntVec3& cell) noexcept {
-        if (cell.x < 12) {
+        if (cell.x < 28) {
             return 0;
         }
 
@@ -205,7 +206,7 @@ bool MergesTo(const BakedVolumeParts& volume, const ignis::BakedVolume& baked,
     Array<MergedCell> merged(allocator);
     Array<uint32> expected(allocator);
     if (volume.parts.IsEmpty() || !volume.parts[0].isMain || !(cells == baked.indexCells) ||
-        count != 16 * 16 * 16 || !merged.TryResize(count) || !expected.TryResize(count)) {
+        count != 32 * 16 * 48 || !merged.TryResize(count) || !expected.TryResize(count)) {
         return false;
     }
 
@@ -264,8 +265,8 @@ TEST(ReadBakedVolume_PartsMergeToTheWhole) {
         REQUIRE(volume.parts.Size() == 4);
         const Guid instances[] = {Guid{}, FirstPlacement, SecondPlacement, Guid{}};
         const uint32 levels[] = {0, 0, 0, 1};
-        const uint32 bricks[] = {1 + 64 + 12 * 16 * 8, 128, 128, 256};
-        const IntVec3 atlases[] = {IntVec3(256, 7, 1), IntVec3(128, 1, 1), IntVec3(128, 1, 1),
+        const uint32 bricks[] = {6 + 6 * 64 + 28 * 16 * 8, 128, 128, 256};
+        const IntVec3 atlases[] = {IntVec3(256, 16, 1), IntVec3(128, 1, 1), IntVec3(128, 1, 1),
                                    IntVec3(256, 1, 1)};
         for (usize index = 0; index < volume.parts.Size(); ++index) {
             const BakedVolumePart& part = volume.parts[index];
@@ -286,6 +287,27 @@ TEST(ReadBakedVolume_PartsMergeToTheWhole) {
         (void)volume.parts.TryPopBack();
         CHECK(MergesTo(volume, scene.baked,
                        [](uint32 level) noexcept { return level != SubNumber; }));
+    }
+}
+
+// 벽돌이 한 줄, 한 면을 채우고 넘치는 자리다.
+TEST(ReadBakedVolume_AtlasFillsRowsThenSlices) {
+    using bake_publish::VolumeAtlasBricks;
+    using bake_publish::VolumeAtlasSlot;
+    struct Case {
+        uint32 count;
+        IntVec3 size;
+        IntVec3 last;
+    };
+    const Case cases[] = {{1, IntVec3(1, 1, 1), IntVec3(0, 0, 0)},
+                          {256, IntVec3(256, 1, 1), IntVec3(255, 0, 0)},
+                          {257, IntVec3(256, 2, 1), IntVec3(0, 1, 0)},
+                          {65536, IntVec3(256, 256, 1), IntVec3(255, 255, 0)},
+                          {65537, IntVec3(256, 256, 2), IntVec3(0, 0, 1)},
+                          {65536 * 2 + 300, IntVec3(256, 256, 3), IntVec3(43, 1, 2)}};
+    for (const Case& test : cases) {
+        CHECK(VolumeAtlasBricks(test.count) == test.size);
+        CHECK(VolumeAtlasSlot(test.count - 1) == test.last);
     }
 }
 

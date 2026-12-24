@@ -217,17 +217,22 @@ Result<void> BakeOutputWriter::Open(StringView directory) noexcept {
         return Result<void>::Failure(FileErrorCode(made));
     }
 
-    // 도중에 멈춘 결과를 온전한 것으로 읽지 않게 한다.
-    auto path = TryFormat(detail::IgnisAllocator(), "{}/{}", directory, LightmapsFileName);
-    if (!path) {
-        return Result<void>::Failure(path.Error());
+    // 도중에 멈춘 결과를 온전한 것으로 읽지 않게 한다. 볼륨은 이번 결과에 없을 수 있다.
+    const StringView stale[] = {LightmapsFileName, ignis::BakeVolumeFileName};
+    for (const StringView name : stale) {
+        auto path = TryFormat(detail::IgnisAllocator(), "{}/{}", directory, name);
+        if (!path) {
+            return Result<void>::Failure(path.Error());
+        }
+
+        const platform::FileStatus deleted =
+            files.Delete(path.Value().View().Data(), path.Value().View().ByteCount());
+        if (!deleted && deleted.code != platform::FileCode::NotFound) {
+            return Result<void>::Failure(FileErrorCode(deleted));
+        }
     }
 
-    const platform::FileStatus deleted =
-        files.Delete(path.Value().View().Data(), path.Value().View().ByteCount());
-    return deleted || deleted.code == platform::FileCode::NotFound
-               ? Result<void>::Success()
-               : Result<void>::Failure(FileErrorCode(deleted));
+    return Result<void>::Success();
 }
 
 Result<void> BakeOutputWriter::AddAtlas(const BakedLightmapImages& images) noexcept {

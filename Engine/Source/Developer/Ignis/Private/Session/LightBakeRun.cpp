@@ -762,12 +762,15 @@ Result<void> LightBakeSession::Run::CollectOutcome() noexcept {
         return appended;
     }
 
-    outcome.volume = thread.Volume().statistics;
     if (auto counted = bake_session::CollectLevelStatistics(extracted, thread.ResultFile(),
                                                             thread.Atlases(), thread.Entries(),
                                                             thread.Volume(), outcome.statistics);
         !counted) {
         return counted;
+    }
+
+    if (!outcome.statistics.IsEmpty()) {
+        outcome.volume = thread.Volume().statistics;
     }
 
     return CopyLevelResults(publisher.Levels(), outcome.levels);
