@@ -42,7 +42,7 @@ bool HasHighQualityCoefficients(Span<const LightingAtlasTextures> atlases) noexc
 } // namespace render_scene_static_lighting_cpp
 
 RenderSceneStaticLighting::RenderSceneStaticLighting(Allocator& allocator) noexcept
-    : allocator_(allocator), data_(allocator), readyCells_(allocator) {
+    : allocator_(allocator), data_(allocator), volumes_(allocator), readyCells_(allocator) {
 }
 
 RenderSceneLightingChange
@@ -50,7 +50,7 @@ RenderSceneStaticLighting::Prepare(World& world, RenderSceneConnection& connecti
     RenderSceneLightingChange change;
     const bool hadUsedLevels = HasUsedLevels();
     const bool usedLowQuality = UsesLowQualityLightmaps();
-    const auto* registry =
+    auto* registry =
         connection.UsesStaticLighting() ? world.GetSubsystem<LevelLightingRegistry>() : nullptr;
     const uint64 revision = registry != nullptr ? registry->ChangeRevision() : 0;
     pendingData_ = registry != nullptr ? registry->Stats().pending : 0;
@@ -63,6 +63,7 @@ RenderSceneStaticLighting::Prepare(World& world, RenderSceneConnection& connecti
         change.usedLevels = Synchronize(world, registry, connection);
     }
 
+    volumes_.Prepare(world, registry, connection);
     Poll(connection, change);
     isMainUnready_ = false;
     for (const Data& data : data_) {
@@ -70,6 +71,11 @@ RenderSceneStaticLighting::Prepare(World& world, RenderSceneConnection& connecti
                                             data.state != DataState::Ready);
     }
 
+    // 볼륨은 그 자료를 쓰는 동안만 켠다. atlas가 실패해 굽지 않은 것으로 그리는 장면에서 켜면
+    // Static 광원의 간접광이 겹친다.
+    const bool isVolumeChanged =
+        volumes_.UpdateUsed(FindUsed(volumes_.ReadyBaseSerial()) != nullptr);
+    change.usedLevels = change.usedLevels || isVolumeChanged;
     change.sky = hadUsedLevels != HasUsedLevels() || usedLowQuality != UsesLowQualityLightmaps();
     return change;
 }
@@ -80,6 +86,7 @@ void RenderSceneStaticLighting::Clear(RenderSceneConnection& connection) noexcep
     }
 
     data_.Clear();
+    volumes_.Clear(connection);
     // 다음 연결에서 처음부터 다시 잡는다.
     readyCells_.Clear();
     hasLeaving_ = false;
@@ -205,7 +212,9 @@ void RenderSceneStaticLighting::Poll(const RenderSceneConnection& connection,
             continue;
         }
 
-        bool ready = true;
+        // 바탕 볼륨이 정해지기 전에 광원을 빼면 이동 물체의 간접광이 빈다. 셀의 자료에는 볼륨이
+        // 없다.
+        bool ready = data.isCell || volumes_.IsBaseSettled(data.serial);
         for (const Atlas& atlas : data.atlases) {
             const RenderLightmapAtlasState state = connection.LightmapAtlasState(atlas.key);
             ready = ready && state == RenderLightmapAtlasState::Ready;
@@ -346,7 +355,7 @@ uint32 RenderSceneStaticLighting::PendingAtlases() const noexcept {
 }
 
 uint32 RenderSceneStaticLighting::PendingLoads() const noexcept {
-    return pendingData_ + PendingAtlases();
+    return pendingData_ + PendingAtlases() + volumes_.PendingVolumes();
 }
 
 } // namespace rocks

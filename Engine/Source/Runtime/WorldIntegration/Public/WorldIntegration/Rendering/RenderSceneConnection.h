@@ -6,6 +6,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <RenderBase/RenderLane.h>
@@ -23,6 +24,7 @@ class EngineShaderHost;
 
 class RenderSceneSubsystem;
 class World;
+struct RenderVolumeLightmapHold;
 
 // 렌더 장면 연결이 한 프레임에 만든 값이다(프레임 arena 안).
 struct RenderSceneFrame {
@@ -200,6 +202,26 @@ public:
     void UnuseLightmapAtlas(const RenderLightmapAtlasKey& atlas) noexcept;
     RenderLightmapAtlasState LightmapAtlasState(const RenderLightmapAtlasKey& atlas) const noexcept;
 
+    // --- 볼륨 라이트맵(장면마다 따로 갖는다 — Renderer 30.6.11절 RS7e4) ---
+    // 렌더러 id를 하나 준다. 쓰고 나면 반드시 RetireVolumeLightmap으로 돌려준다. 오류: id 한도
+    // CapacityExceeded, 할당 실패.
+    //
+    // 사용 예(RenderSceneVolumeLightmaps):
+    //   auto id = connection.AllocateVolumeLightmap();
+    //   ... 추가 packet의 desc.status가 hold->status를 가리킨다 ...
+    //   ... 제거 packet이 받아들여진 뒤(Commit 안) ...
+    //   connection.RetireVolumeLightmap(id.Value(), Move(hold), true);
+    Result<render::RenderVolumeLightmapId> AllocateVolumeLightmap() noexcept;
+    // id와 hold를 돌려준다. wasSent가 참이면 렌더러가 받은 볼륨이다. 다음 Commit(true)의 lane
+    // 마커가 도달한 뒤에 hold를 놓고 id를 다시 쓴다. 거짓이면 바로 놓는다. 부르는 쪽은 그
+    // Commit까지의 packet이 볼륨이나 장면을 제거하게 한다.
+    void RetireVolumeLightmap(render::RenderVolumeLightmapId id,
+                              UniquePtr<RenderVolumeLightmapHold> hold, bool wasSent) noexcept;
+
+    uint32 LiveVolumeLightmaps() const noexcept {
+        return liveVolumeLightmaps_;
+    }
+
     // 구운 조명을 읽는가다(render::ProjectShaderSettings::allowStaticLighting과 같은 값). 거짓이면
     // 월드는 굽지 않은 것처럼 모든 광원을 동적으로 그린다. 월드를 붙이기 전에 정한다. 기본은
     // 참이다.
@@ -293,7 +315,7 @@ public:
 
     // Release를 기다리는 자원 수다(마커 대기).
     uint32 PendingReleases() const noexcept {
-        return static_cast<uint32>(releases_.Size());
+        return static_cast<uint32>(releases_.Size() + volumeReleases_.Size());
     }
 
 private:
@@ -383,6 +405,14 @@ private:
         bool released = false;
     };
 
+    // 렌더러에서 뺀 볼륨 라이트맵이다. 제거는 이미 받아들여졌고 lane 마커만 기다린다.
+    struct VolumeRelease {
+        SlotHandle slot;
+        UniquePtr<RenderVolumeLightmapHold> hold;
+        render::LaneMarker marker;
+        bool markerSet = false;
+    };
+
     // index 할당기다(index는 제거가 받아들여진 뒤 다시 쓴다 — generation을 올린다).
     struct SlotPool {
         explicit SlotPool(Allocator& allocator) noexcept : generations(allocator), free(allocator) {
@@ -411,6 +441,10 @@ private:
     void OnLastUnuse(AssetId material, Retiring& entry) noexcept;
     void OnLastUnuse(const RenderLightmapAtlasKey& atlas, Retiring& entry) noexcept;
     void ReleaseResource(const Retiring& entry) noexcept;
+    // 마커가 없는 볼륨에 마커를 단다(packet이 받아들여진 뒤).
+    void MarkVolumeReleases() noexcept;
+    // 마커가 도달한 볼륨을 놓는다. all이면 모두 놓는다(lane이 멈췄다).
+    void FreeVolumeReleases(bool all) noexcept;
     render::RenderLightmapAtlasDesc
     MakeLightmapAtlasDesc(const RenderLightmapAtlasKey& atlas) const noexcept;
     SlotPool& PoolOf(RetiringKind kind) noexcept;
@@ -483,7 +517,11 @@ private:
     SlotPool toonProfileSlots_;
     SlotPool sparseVolumeTextureSlots_;
     SlotPool lightmapAtlasSlots_;
+    SlotPool volumeLightmapSlots_;
     Array<Retiring> releases_;
+    // 용량은 늘 살아 있는 볼륨 수를 더 담는다(RetireVolumeLightmap이 실패하지 않는다).
+    Array<VolumeRelease> volumeReleases_;
+    uint32 liveVolumeLightmaps_ = 0;
     Array<render::RenderSceneId> removedScenes_;
     // 이번 BuildFrame에 실은 사라진 장면 수다(Commit(true)가 앞에서 그만큼 지운다).
     usize removedScenesInFlight_ = 0;

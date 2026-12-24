@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -12,6 +13,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "../RenderLodSettings.h"
+#include "RenderVolumeLightmapHold.h"
 
 namespace rocks {
 
@@ -70,7 +72,8 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
       lightmapAtlases_(allocator), materialProfiles_(allocator), materialSparseVolumes_(allocator),
       meshSlots_(allocator), materialSlots_(allocator), subsurfaceProfileSlots_(allocator),
       toonProfileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
-      lightmapAtlasSlots_(allocator), releases_(allocator), removedScenes_(allocator) {
+      lightmapAtlasSlots_(allocator), volumeLightmapSlots_(allocator), releases_(allocator),
+      volumeReleases_(allocator), removedScenes_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -91,6 +94,7 @@ RenderSceneConnection::~RenderSceneConnection() noexcept {
     }
 
     releases_.Clear();
+    FreeVolumeReleases(true);
     meshes_.ForEach(
         [this](const RenderMeshKey& mesh, Shared&) noexcept { resources_.ReleaseMesh(mesh); });
     materials_.ForEach(
@@ -595,6 +599,92 @@ void RenderSceneConnection::UnuseLightmapAtlas(const RenderLightmapAtlasKey& atl
     Unuse(lightmapAtlases_, atlas);
 }
 
+Result<render::RenderVolumeLightmapId> RenderSceneConnection::AllocateVolumeLightmap() noexcept {
+    using Allocated = Result<render::RenderVolumeLightmapId>;
+    if (auto reserved =
+            volumeReleases_.TryReserve(volumeReleases_.Size() + liveVolumeLightmaps_ + 1);
+        !reserved) {
+        return Allocated::Failure(reserved.Error());
+    }
+
+    auto slot = Allocate(volumeLightmapSlots_);
+    if (!slot) {
+        return Allocated::Failure(slot.Error());
+    }
+
+    ++liveVolumeLightmaps_;
+    return Allocated::Success(render::RenderVolumeLightmapId{slot.Value()});
+}
+
+void RenderSceneConnection::RetireVolumeLightmap(render::RenderVolumeLightmapId id,
+                                                 UniquePtr<RenderVolumeLightmapHold> hold,
+                                                 bool wasSent) noexcept {
+    if (buildOpen_) {
+        Log::Fatal(LogRenderSceneConnection, "RenderSceneConnection::RetireVolumeLightmap called "
+                                             "between BuildFrame and Commit");
+    }
+
+    --liveVolumeLightmaps_;
+    if (!wasSent) {
+        Free(volumeLightmapSlots_, id.slot);
+        return;
+    }
+
+    VolumeRelease release;
+    release.slot = id.slot;
+    release.hold = Move(hold);
+    // AllocateVolumeLightmap이 자리를 잡아 두었다.
+    const bool pushed = volumeReleases_.TryPushBack(Move(release)).IsOk();
+    ROCKS_ASSERT(pushed);
+    (void)pushed;
+}
+
+void RenderSceneConnection::MarkVolumeReleases() noexcept {
+    bool isMarkerNeeded = false;
+    for (const VolumeRelease& release : volumeReleases_) {
+        isMarkerNeeded = isMarkerNeeded || !release.markerSet;
+    }
+
+    if (!isMarkerNeeded) {
+        return;
+    }
+
+    auto marker = lane_.PostMarker();
+    if (!marker) {
+        // lane이 멈췄다(종료) — 그 뒤로 렌더 작업이 없다.
+        FreeVolumeReleases(true);
+        return;
+    }
+
+    for (VolumeRelease& release : volumeReleases_) {
+        if (!release.markerSet) {
+            release.marker = marker.Value();
+            release.markerSet = true;
+        }
+    }
+}
+
+void RenderSceneConnection::FreeVolumeReleases(bool all) noexcept {
+    usize kept = 0;
+    for (usize index = 0; index < volumeReleases_.Size(); ++index) {
+        VolumeRelease& release = volumeReleases_[index];
+        if (all || (release.markerSet && lane_.IsReached(release.marker))) {
+            Free(volumeLightmapSlots_, release.slot);
+            continue;
+        }
+
+        if (kept != index) {
+            volumeReleases_[kept] = Move(release);
+        }
+
+        ++kept;
+    }
+
+    while (volumeReleases_.Size() > kept) {
+        (void)volumeReleases_.TryPopBack();
+    }
+}
+
 RenderLightmapAtlasState
 RenderSceneConnection::LightmapAtlasState(const RenderLightmapAtlasKey& atlas) const noexcept {
     if (lightmapAtlases_.Find(atlas) == nullptr) {
@@ -961,6 +1051,7 @@ void RenderSceneConnection::Update() noexcept {
     }
 
     (void)releases_.TryResize(kept);
+    FreeVolumeReleases(false);
     // Stop 뒤에는 기본 머티리얼을 놓는 중이라 준비 판정을 하지 않는다.
     if (!started_ || stopping_) {
         return;
@@ -1572,6 +1663,8 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
 
         (void)releases_.TryResize(kept);
     }
+
+    MarkVolumeReleases();
 
     // 실은 사라진 장면을 앞에서 지운다.
     Array<render::RenderSceneId> kept(allocator_);

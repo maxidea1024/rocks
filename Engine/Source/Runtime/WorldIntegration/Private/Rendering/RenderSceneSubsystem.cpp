@@ -1090,6 +1090,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     // 올라오는 구운 조명 자료와 라이트맵 atlas도 센다(30.6.11절 RS7e1).
     out.pendingLoads = PendingPrimitives() + staticLighting_.PendingLoads();
+    if (auto built = staticLighting_.BuildChanges(arena, out); !built) {
+        return built;
+    }
+
     // 지형 component(Renderer 45.2.1절 TNR1 — 머티리얼을 기다리는 것은 pendingLoads에 더한다)다.
     if (auto built = BuildTerrainChanges(arena, out); !built) {
         return built;
@@ -1201,6 +1205,10 @@ Result<bool> RenderSceneSubsystem::BuildClothUpdate(FrameArena& arena, Primitive
 }
 
 void RenderSceneSubsystem::Commit(bool accepted) noexcept {
+    if (connection_ != nullptr) {
+        staticLighting_.Commit(accepted, *connection_);
+    }
+
     for (Primitive& primitive : primitives_) {
         if (accepted && primitive.addInFlight) {
             primitive.addSent = true;

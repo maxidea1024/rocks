@@ -314,6 +314,7 @@ VolumeLightmapFound LevelLightingRegistry::FindVolume(ObjectHandle level) const 
             found.level = level;
             found.dataLevel = level;
             found.lease = &data->Lease();
+            found.serial = data->registration;
             found.isBase = world_ != nullptr && world_->MainLevel() == level;
         }
 
@@ -337,6 +338,7 @@ VolumeLightmapFound LevelLightingRegistry::FindVolume(ObjectHandle level) const 
             found.dataLevel = data.level;
             found.entry = entry;
             found.lease = &data.Lease();
+            found.serial = data.registration;
             return found;
         }
     }
@@ -611,6 +613,7 @@ void LevelLightingRegistry::TrackInstance(const InstanceLevel& instance,
         return;
     }
 
+    volumeRevision_ += instance.isCell ? 0 : 1;
     if (part) {
         (void)AddPart(instance.level, Move(part), instance.isCell);
     }
@@ -744,6 +747,7 @@ void LevelLightingRegistry::Untrack(ObjectHandle level) noexcept {
             Notify(level, LevelLightingChange::Unregistering);
         }
 
+        volumeRevision_ += instanceLevels_[instance].isCell ? 0 : 1;
         (void)instanceLevels_.TryRemoveAt(instance);
     }
 
@@ -1027,7 +1031,13 @@ void LevelLightingRegistry::Register(LevelData& data, AssetLease lease) noexcept
 }
 
 void LevelLightingRegistry::RaiseRevision(const LevelData& data) noexcept {
-    ++(data.isCell ? cellRevision_ : changeRevision_);
+    if (data.isCell) {
+        ++cellRevision_;
+        return;
+    }
+
+    ++changeRevision_;
+    ++volumeRevision_;
 }
 
 void LevelLightingRegistry::MarkRegistered(LevelData& data) noexcept {
@@ -1412,6 +1422,7 @@ void LevelLightingRegistry::NotifyValidity() noexcept {
         data.validityChanged = false;
         notified = true;
         ++changeRevision_;
+        ++volumeRevision_;
         if (!data.isCell) {
             Notify(data.level, LevelLightingChange::ValidityChanged);
         }

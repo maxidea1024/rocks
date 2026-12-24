@@ -181,6 +181,13 @@ public:
         return cellRevision_;
     }
 
+    // ForEachVolume과 FindValidVolume의 답이 달라졌을 수 있을 때마다 커지는 번호다:
+    // ChangeRevision이 오를 때와 Level 인스턴스가 편입되거나 빠질 때다(인스턴스의 볼륨은 주 Level
+    // 자료에 있다).
+    uint64 VolumeRevision() const noexcept {
+        return volumeRevision_;
+    }
+
     // 자료가 올라 있는 Level마다 visitor(ObjectHandle level, uint64 serial,
     // Span<const LightingAtlasTextures> atlases, bool isCell)을 올린 순서대로 부른다. isCell은
     // 스트리밍 셀의 몫인지다. visitor 안에서 등록부를 바꾸지 않는다.
@@ -407,6 +414,7 @@ private:
     uint64 nextSerial_ = 1;
     uint64 changeRevision_ = 0;
     uint64 cellRevision_ = 0;
+    uint64 volumeRevision_ = 0;
     uint64 nextRegistration_ = 1;
     LevelLightingRegistryStats stats_;
 #if ROCKS_WITH_EDITOR_DATA

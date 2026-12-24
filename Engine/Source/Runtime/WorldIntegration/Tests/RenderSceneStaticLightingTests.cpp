@@ -1,5 +1,4 @@
-#include "../../StaticLightingWorld/Tests/LevelLightingRegistryFixture.h"
-#include "RenderSceneTestSupport.h"
+#include "RenderSceneLitTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -13,8 +12,7 @@
 using namespace rocks;
 namespace render_scene_static_lighting_tests {
 
-using namespace rocks::lighting_registry_test;
-using namespace rocks::test::render_scene_test_support;
+using namespace rocks::render_scene_lit_test;
 
 RenderLightmapAtlasKey HighQualityKey() noexcept {
     RenderLightmapAtlasKey key;
@@ -23,98 +21,6 @@ RenderLightmapAtlasKey HighQualityKey() noexcept {
     key.staticShadow = FixedId(LitTextureIds[3]);
     return key;
 }
-
-void SetTextureState(FakeResources& resources, uint64 id, TextureRenderState state) noexcept {
-    FakeResources::Entry& entry = resources.Ensure(FixedId(id));
-    entry.textureState = state;
-    entry.dimension = graphics::TextureDimension::Texture2D;
-}
-
-constexpr uint64 HighQualityTextures[] = {LitTextureIds[0], LitTextureIds[2], LitTextureIds[3]};
-constexpr uint64 LowQualityTextures[] = {LitTextureIds[1], LitTextureIds[3]};
-
-void MakeTexturesReady(FakeResources& resources, bool highQuality = true) noexcept {
-    const Span<const uint64> textures = highQuality ? Span<const uint64>(HighQualityTextures)
-                                                    : Span<const uint64>(LowQualityTextures);
-    for (const uint64 texture : textures) {
-        SetTextureState(resources, texture, TextureRenderState::Ready);
-    }
-}
-
-// 등록부 World와 가짜 렌더 자원·연결을 묶는다.
-struct LitRenderRig {
-    explicit LitRenderRig(AssetEnv& env) noexcept : scene(env) {
-        render::RenderLaneConfig config;
-        config.mode = render::RenderLaneMode::Inline;
-        config.hangTimeoutMs = 0;
-        laneStarted = lane.Start(config).IsOk();
-    }
-
-    ~LitRenderRig() {
-        // 장면이 연결을 가리키므로 World를 먼저 없앤다.
-        if (scene.world.Get() != nullptr) {
-            CHECK(scene.world->Shutdown());
-        }
-
-        scene.world.Reset();
-        connection.Reset();
-        if (laneStarted) {
-            CHECK(lane.Shutdown());
-        }
-    }
-
-    bool Connect(bool highQuality = true) noexcept {
-        auto made =
-            UniquePtr<RenderSceneConnection>::TryMake(allocator, allocator, resources, lane);
-        if (!laneStarted || !made || !made.Value()->Start()) {
-            return false;
-        }
-
-        connection = Move(made.Value());
-        connection->SetHighQualityLightmaps(highQuality);
-        return true;
-    }
-
-    // 연결을 한 프레임 돌린다(accepted면 받아들인다).
-    bool Frame(RenderSceneFrame& frame, bool accepted = true) noexcept {
-        (void)arena.Reset();
-        connection->Update();
-        const bool built = connection->BuildFrame(arena, nullptr, nullptr, frame).IsOk();
-        connection->Commit(built && accepted);
-        return built;
-    }
-
-    // 자료 LitAId를 쿠킹하고, source를 편입한 World에 렌더 장면을 붙여 시작한다. 편입한 Level이다.
-    // beforePlay(ObjectHandle level)는 시작하기 전에 장면을 고친다.
-    template <class Fn>
-    ObjectHandle Play(const AuthoredLevel& source, const LitSpec& spec, Fn&& beforePlay) noexcept {
-        if (!scene.Cook(Span<const LitSpec>(&spec, 1)) || !scene.MakeWorld(true, false, &render)) {
-            return {};
-        }
-
-        World& world = *scene.world;
-        subsystem = world.GetSubsystem<RenderSceneSubsystem>();
-        if (subsystem == nullptr || !subsystem->AttachConnection(connection.Get())) {
-            return {};
-        }
-
-        const ObjectHandle level = scene.Adopt(source, LitAId, {}, true);
-        const bool played = !level.IsNull() && beforePlay(level) && world.BeginPlay().IsOk() &&
-                            scene.rig.Settle() && world.Tick(1.0 / 60.0).IsOk();
-        return played ? level : ObjectHandle{};
-    }
-
-    SystemAllocator allocator;
-    WorldSubsystemType render = RenderSceneSubsystem::Type();
-    RenderSceneSubsystem* subsystem = nullptr;
-    render::testing::RecordingDevice device{allocator};
-    render::RenderLane lane{allocator, device};
-    bool laneStarted = false;
-    FakeResources resources;
-    FrameArena arena{allocator};
-    UniquePtr<RenderSceneConnection> connection;
-    RegistryScene scene;
-};
 
 // 같은 atlas를 두 번 잡으면 id가 같고 텍스처는 한 번만 요청한다. 텍스처가 모두 준비돼야 추가가
 // 실린다. 마지막 사용자가 놓으면 제거가 실리고, 받아들여진 뒤에 텍스처를 놓는다.
