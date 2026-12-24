@@ -8,6 +8,7 @@
 #include <RenderData/RenderLightDesc.h>
 
 #include "../../../Engine/Shaders/Shared/SubsurfaceProfileLayout.h"
+#include "ToonShadingReference.h"
 
 namespace sandbox {
 
@@ -36,6 +37,9 @@ struct ReferenceSurface {
     double opacity = 1.0;
     double customData0 = 0.0;
     double customData1 = 0.0;
+    // Toon의 profile 값이다(shadingModel이 Toon이면 있어야 한다 — 없으면 직접광이 0이다). 이방성과
+    // ramp offset은 다루지 않는다.
+    const ReferenceToonSurface* toon = nullptr;
     // ClearCoat 아래 법선(32.4절 RS9a2 — 셰이더 CLEAR_COAT_BOTTOM_NORMAL)이다. 켜지면
     // clearCoatBottomNormal(단위 world 벡터)이 바닥층 BxDF·area 법선이고 normal 인자는 위층
     // 법선이다. 꺼지면 둘 다 normal이다.
@@ -186,6 +190,8 @@ rocks::Vec3d ReferenceLightContribution(const ReferenceSurface& surface,
 struct ReferenceLightSplit {
     rocks::Vec3d diffuse;
     rocks::Vec3d specular;
+    // Toon의 광원 무게와 무게 × ramp 자리다(ToonShading 6.2절).
+    rocks::Vec2d toonRamp;
 };
 
 ReferenceLightSplit ReferenceLightContributionSplit(

@@ -558,16 +558,16 @@ public:
 // 뒤에만 부르므로 값은 이미 버퍼에 있다.
 class D3D12TimestampSource final : public TimestampSource {
 public:
-    TimestampReadState ReadTimestamps(uint32 first, uint32 count, uint64* ticks) noexcept override {
-        const D3D12_RANGE range = {static_cast<SIZE_T>(first) * sizeof(uint64),
-                                   static_cast<SIZE_T>(first + count) * sizeof(uint64)};
+    TimestampReadState ReadTimestamps(TimestampRange range, uint64* ticks) noexcept override {
+        const D3D12_RANGE read = {static_cast<SIZE_T>(range.first) * sizeof(uint64),
+                                  static_cast<SIZE_T>(range.first + range.count) * sizeof(uint64)};
         void* mapped = nullptr;
-        if (buffer == nullptr || FAILED(buffer->Map(0, &range, &mapped))) {
+        if (buffer == nullptr || FAILED(buffer->Map(0, &read, &mapped))) {
             return TimestampReadState::Disjoint;
         }
 
-        platform::MemoryCopy(ticks, static_cast<const uint8*>(mapped) + range.Begin,
-                             static_cast<usize>(count) * sizeof(uint64));
+        platform::MemoryCopy(ticks, static_cast<const uint8*>(mapped) + read.Begin,
+                             static_cast<usize>(range.count) * sizeof(uint64));
         const D3D12_RANGE noWrite = {0, 0};
         buffer->Unmap(0, &noWrite);
         return TimestampReadState::Ready;

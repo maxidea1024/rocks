@@ -131,6 +131,9 @@
     "AssetKind.TextureCubeArray": {
       "source": "Texture Cube Array"
     },
+    "AssetKind.ToonProfile": {
+      "source": "Toon Profile"
+    },
     "AssetKind.VectorCurveAsset": {
       "source": "Vector Curve"
     },

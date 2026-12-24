@@ -154,6 +154,15 @@ struct ViewDesc {
     // 원근: 수평 화각(라디안)과 가까운 평면(cm)이다.
     double horizontalFov = 1.5707963267948966;
     double nearPlane = 10.0;
+    // 원근 view의 먼 거리(cm, 0이면 끝없음 — UE OverrideFarClippingPlaneDistance)다. 넘은 물체를
+    // 고르지 않는다. finiteFarPlane이면 투영의 먼 평면도 이 거리다(UE bFiniteFarPlane — Renderer
+    // 53.9절). 직교는 orthoFarPlane을 쓴다.
+    double maxViewDistance = 0.0;
+    bool finiteFarPlane = false;
+    // 거리로 고르는 것(광원 fade)의 거리 배율이다(UE FSceneView::LODDistanceFactor — Renderer
+    // 53.4절). 게임 카메라는 현재 화각 ÷ 기본 화각(CameraDirector::LodDistanceFactor)이라 확대하면
+    // 먼 것이 더 오래 남는다. 0 이상이어야 한다.
+    double lodDistanceFactor = 1.0;
     // 직교: 보이는 폭(cm)과 near·far(cm)다.
     double orthoWidth = 0.0;
     double orthoNearPlane = DefaultOrthoNearPlane;

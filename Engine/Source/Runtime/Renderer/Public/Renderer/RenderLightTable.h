@@ -13,14 +13,38 @@ namespace rocks::render {
 // view의 가시 광원이다(행 번호 — RenderLightTable). directional은 결정적 순서(우선순위 높은 순,
 // 같으면 id 순)로 RendererMaxDirectionalLights개까지, local은 행 순이다.
 struct ViewLights {
-    explicit ViewLights(Allocator& allocator) noexcept : directional(allocator), local(allocator) {
+    explicit ViewLights(Allocator& allocator) noexcept
+        : directional(allocator), local(allocator), localFade(allocator) {
     }
 
     Array<uint32> directional;
     Array<uint32> local;
+    // local과 같은 순서의 거리 fade 배율(0–1, LocalLightFade — 53.4절)이다. 광원 색에 곱한다.
+    Array<float> localFade;
     // 상한을 넘어 뺀 directional 수다.
     uint32 droppedDirectional = 0;
 };
+
+// local 광원을 카메라 거리로 흐리게 하고 빼는 설정이다(Docs/Design/Renderer 53.4절 FU4,
+// render.light.* — UE r.MinScreenRadiusForLights·r.LightMaxDrawDistanceScale).
+struct LightDistanceSettings {
+    float minScreenRadius = 0.03f;
+    float maxDrawDistanceScale = 1.0f;
+};
+
+// local 광원 하나의 거리 fade 결과다.
+struct LocalLightFade {
+    // 광원 색에 곱하는 값(0–1)이다.
+    float factor = 1.0f;
+    // 이 view에서 거리 때문에 그리지 않는가다(직교 view는 늘 거짓).
+    bool culled = false;
+};
+
+// view에서 본 local 광원의 거리 fade다(UE GetLightFadeFactor와 SceneVisibility의 광원 판정).
+// directional은 (1, 거짓)이다.
+ROCKS_RENDERER_API LocalLightFade
+ComputeLocalLightFade(const RenderView& view, const RenderLightDesc& light,
+                      const LightDistanceSettings& settings) noexcept;
 
 // 장면의 광원 표다(Docs/Design/Renderer 24.2절 — RS1a, UE FScene 광원 목록의 렌더 쪽). 행 =
 // RenderLightId.slot.index이고 장면마다 하나다. 변경 목록의 광원 부분을 제거 → 추가 → 값 교체 →
@@ -117,7 +141,9 @@ public:
 
     // view의 가시 광원을 모은다(directional 전부 — 결정적 순서·상한, local은 감쇠 구가 frustum과
     // 겹치는 것). out을 비우고 채운다. 오류: 할당 실패.
-    Result<void> GatherViewLights(const RenderView& view, ViewLights& out) const noexcept;
+    // 원근 view는 화면에서 너무 작거나 최대 거리를 넘은 local 광원도 뺀다(53.4절).
+    Result<void> GatherViewLights(const RenderView& view, ViewLights& out,
+                                  const LightDistanceSettings& distance = {}) const noexcept;
 
     // 광원 기술 검사다(유한·종류·반경·원뿔·크기). 어긋나면 이유(영어 정적 문구), 맞으면 nullptr다.
     static const char* ValidateDesc(const RenderLightDesc& desc) noexcept;

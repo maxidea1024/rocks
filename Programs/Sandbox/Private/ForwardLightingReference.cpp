@@ -807,6 +807,41 @@ Vec3d Refract(const Vec3d& incident, const Vec3d& normal, double eta) noexcept {
 }
 
 // UE ApproximateHG(셰이더 ApproximateHg)다.
+// UE SubstrateToonEvaluateCommon(셰이더 ForwardToonBxDF)이다. 확산은 그림자를 이미 담아
+// transmission 칸에 둔다. rampWeight는 광원 색 전의 무게와 무게 × ramp 자리다.
+Terms ToonTerms(const ReferenceToonSurface& toon, const Shading& shading, const Vec3d& N,
+                const Vec3d& V, const AreaLight& area, double shadowTransmission,
+                Vec2d& rampWeight) noexcept {
+    Terms terms;
+    Context context = InitContext(N, V, area.specularL);
+    // 하이라이트의 ramp 자리는 GGX 분포를 가장 큰 값(H = N)으로 나눈 것이다.
+    SphereMaxNoH(context, area.sinAlpha, true);
+    const double a2 = Pow2(Pow2(shading.roughness));
+    double highlight = DistributionGgx(a2, context.NoH) * Pi * a2;
+    if (area.isRect) {
+        const Vec3d rect = RectSpecular(shading.roughness, shading.f0, N, V, area);
+        highlight = (rect.x + rect.y + rect.z) / 3.0;
+    }
+
+    const double transmittance = ReferenceToonTransmittance(toon, shadowTransmission);
+    const double wrapped = Dot(N, area.specularL) * 0.5 + 0.5;
+    const double position = toon.includeShadow ? wrapped * transmittance : wrapped;
+    rampWeight = Vec2d(1.0, position) * (transmittance * area.falloff);
+    const render::RenderToonRampSample diffuse =
+        ReferenceToonRamp(toon.ramp, toon.resolution, position);
+    const Vec3d ramp = toon.unifiedDiffuse
+                           ? Vec3d(1.0, 1.0, 1.0)
+                           : Vec3d(diffuse.diffuse[0], diffuse.diffuse[1], diffuse.diffuse[2]);
+    terms.transmission = Multiply(shading.diffuseColor, ramp) *
+                         (area.falloff * (toon.includeShadow ? 1.0 : transmittance) / Pi);
+    const render::RenderToonRampSample specular =
+        ReferenceToonRamp(toon.ramp, toon.resolution, highlight);
+    terms.specular = Multiply(shading.f0, Vec3d(specular.specular[0], specular.specular[1],
+                                                specular.specular[2])) *
+                     (area.falloff * area.NoL);
+    return terms;
+}
+
 double ApproximateHg(double cosJ, double g) noexcept {
     const double gcos = 1.0 - g * cosJ;
     return ApproximateHgIsotropicPhase * (1.0 - g * g) /
@@ -963,6 +998,7 @@ Terms EyeTerms(const ReferenceSurface& surface, const Shading& shading, const Ve
         const double specular = area.falloff * area.NoL * distribution * visibility * fresnel;
         terms.specular = Vec3d(specular, specular, specular);
     }
+
     const double irisNoL = Saturate(Dot(irisNormal, area.specularL));
     const double power = Lerp(EyeCausticMaxPower, 1.0, irisNoL);
     const double caustic =
@@ -1206,6 +1242,7 @@ ReferenceLightSplit ReferenceLightContributionSplit(
                                  light.rectSourceTexture.IsNull() ? nullptr : inputs.rectAtlas)
              : MakeAreaLight(toLight, light, bxdfNormal, toCamera, areaRoughness, inverseSquared);
     Terms terms;
+    double transmissionShadow = shadow.transmission;
     switch (surface.shadingModel) {
     case ShadingModel::ClearCoat:
         terms = ClearCoatTerms(surface, shading, bxdfNormal, normal, toCamera, area);
@@ -1237,6 +1274,16 @@ ReferenceLightSplit ReferenceLightContributionSplit(
                                        shadow.transmission);
         break;
     }
+    case ShadingModel::Toon:
+        if (surface.toon != nullptr) {
+            Vec2d weight;
+            terms = ToonTerms(*surface.toon, shading, normal, toCamera, area, shadow.transmission,
+                              weight);
+            transmissionShadow = 1.0;
+            split.toonRamp = weight * (ReferenceLuminance(light.color) * mask);
+        }
+
+        break;
     default:
         terms = DefaultLitTerms(shading, normal, toCamera, area);
         break;
@@ -1246,7 +1293,7 @@ ReferenceLightSplit ReferenceLightContributionSplit(
     terms.diffuse = Multiply(terms.diffuse, area.falloffColor);
     terms.transmission = Multiply(terms.transmission, area.falloffColor);
     const Vec3d diffuse =
-        (terms.diffuse * shadow.surface + terms.transmission * shadow.transmission) *
+        (terms.diffuse * shadow.surface + terms.transmission * transmissionShadow) *
         light.diffuseScale;
     const Vec3d specular = terms.specular * (shadow.surface * light.specularScale);
     split.diffuse = Multiply(light.color, diffuse) * mask;

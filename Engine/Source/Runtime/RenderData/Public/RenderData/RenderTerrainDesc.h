@@ -110,6 +110,8 @@ struct TerrainRenderDesc {
 
     // --- 마커 ---
     bool castShadow = true;
+    // 그림자를 양면으로 드리우는가다(UE bCastShadowAsTwoSided — Renderer 53.3절).
+    bool castShadowTwoSided = false;
     bool renderCustomDepth = false;
     uint8 customDepthStencilValue = 0;
     bool visibleInMainPass = true;
