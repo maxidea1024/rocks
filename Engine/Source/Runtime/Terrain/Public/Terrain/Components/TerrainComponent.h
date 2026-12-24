@@ -6,6 +6,7 @@
 #include <Core/Error.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Material/MaterialBase.h>
@@ -14,6 +15,8 @@
 #include <Object/SoftObjectRef.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Grass/TerrainGrassMap.h>
+#include <Terrain/Grass/TerrainGrassTypeTable.h>
 #include <Terrain/Layers/TerrainLayerInfo.h>
 #include <Terrain/Render/TerrainEditorDisplayState.h>
 #include <Terrain/Render/TerrainHeightmapSlot.h>
@@ -194,6 +197,37 @@ public:
     Result<void> SetRenderData(TerrainHeightmapSlot&& slot,
                                SharedPtr<const TerrainWeightmaps> weightmaps) noexcept;
 
+    // grass를 놓을 weight와 높이다(6.8.2절 — UE GrassData). 없으면 null이고 grass가 없다. 에디터
+    // 데이터가 있으면 거기 저장된 것이고, 아니면 SetGrassMap으로 넣은 것이다.
+    const SharedPtr<const TerrainGrassMap>& GrassMap() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+        if (editData_) {
+            return editData_->grass.map;
+        }
+#endif
+
+        return grassMap_;
+    }
+
+    // 에디터 데이터가 없는 component(쿠킹한 레벨)의 grass map을 바꾼다. null은 grass를 없앤다. 다음
+    // Tick부터 새 map으로 놓고, 다 놓일 때까지 앞의 grass를 보인다. 오류(바뀌지 않는다): 크기가 이
+    // component와 다름 InvalidArgument.
+    Result<void> SetGrassMap(SharedPtr<const TerrainGrassMap> map) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 소스에 새로 만든 grass map과 생성 키를 넣는다(6.8.2절). 저장하면 함께 저장된다. 오류
+    // (바뀌지 않는다): 편집 소스가 없음 NotFound, map의 크기가 다름 InvalidArgument.
+    Result<void> StoreGrassMap(TerrainStoredGrassMap&& stored) noexcept;
+#endif
+
+    // grass map의 이름마다 놓을 grass 종류다(6.8.4절). 그리는 머티리얼에서 나온다. null이면 grass를
+    // 놓지 않는다.
+    const SharedPtr<const TerrainGrassTypeTable>& GrassTypes() const noexcept {
+        return grassTypes_;
+    }
+
+    void SetGrassTypes(SharedPtr<const TerrainGrassTypeTable> types) noexcept;
+
     // 이 component 영역의 높이만 바꾼다(편집 붓 — 3.10.3절 부분 갱신). mips는 영역의 mip
     // 사슬(BGRA8, 꽉 찬 행)이고 localBox·mipToMipMaxDeltas·heightBlocks는 그 높이에서 나온 값이다.
     //
@@ -327,6 +361,9 @@ protected:
     void OnTransformUpdated() noexcept override;
 
 private:
+    // grass 입력이 바뀌었음을 지형 subsystem에 알린다(World 밖 객체는 할 일이 없다).
+    void NotifyGrassChanged() noexcept;
+
     // 연결 번호가 connectionSerial일 때 보낼 조건인지다(연결, heightmap, 가시성).
     bool WantsRenderValues(uint64 connectionSerial) const noexcept;
     // ResendRenderValues와 같지만 이미 알린 오류를 기억한 채 다시 보낸다.
@@ -358,6 +395,9 @@ private:
     // 렌더 자료 자리와 렌더 장면에 보낸 상태다(저장하지 않는다).
     ROCKS_NATIVE() TerrainHeightmapSlot heightmapSlot_;
     ROCKS_NATIVE() SharedPtr<const TerrainWeightmaps> weightmaps_;
+    // grass의 입력이다(저장하지 않는다 — 쿠킹 데이터와 머티리얼에서 온다).
+    ROCKS_NATIVE() SharedPtr<const TerrainGrassMap> grassMap_;
+    ROCKS_NATIVE() SharedPtr<const TerrainGrassTypeTable> grassTypes_;
     ROCKS_NATIVE() TerrainRenderState renderState_;
     // 알린 보내기 오류와 그때의 렌더 연결 번호다. 머티리얼 값 말고 다른 까닭으로 다시 보내면
     // None으로 되돌려 또 알린다.

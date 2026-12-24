@@ -37,6 +37,19 @@ public:
         return false;
     }
 
+    // 이 지형(region 포함)의 grass를 켜고 끈다(Docs/Design/Terrain 6.6절 — UE
+    // ALandscape::SetGrassEnabled). 끄면 있는 grass도 다음 Tick에 사라진다. 저장하지 않는다. 예:
+    //   (void)world.With<Terrain>(owner, [](Terrain& terrain) noexcept {
+    //       terrain.SetGrassEnabled(false);
+    //   });
+    void SetGrassEnabled(bool enabled) noexcept {
+        grassEnabled_ = enabled;
+    }
+
+    bool IsGrassEnabled() const noexcept {
+        return grassEnabled_;
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // edit layer 하위 객체 목록이다(UE LandscapeEditLayers — 아래가 0번, 에디터 전용, 5.2절).
     // 조작은 TerrainTools TerrainEditLayerOps(TN2d)가 EditObjects로 한다.
@@ -73,6 +86,9 @@ public:
     ROCKS_PROPERTY(EditorOnly)
     Array<Name> targetLayerCustomOrder;
 #endif
+
+private:
+    ROCKS_NATIVE() bool grassEnabled_ = true;
 };
 
 } // namespace rocks

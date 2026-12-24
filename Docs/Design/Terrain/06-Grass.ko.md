@@ -84,24 +84,30 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 
 **카메라.** 지난 프레임에 그린 view의 위치를 쓴다(UE `ViewLocationsRenderedLastFrame`). Rocks World에는 이 값이 없으므로 `World::ViewLocations()`를 더한다. `RenderSceneSubsystem`이 프레임을 만들 때 채운다(반사 capture와 썸네일 view는 넣지 않는다). 게임과 에디터 viewport가 같은 길이다. view가 없으면 아무것도 만들거나 버리지 않는다.
 
+**에디터.** 편집 World도 `UpdateEditorFrame`에서 subsystem을 Tick한다(`WorldSubsystem::TickInEditor()`, EngineRuntime 16.9절). `TerrainWorldSubsystem`이 켠다.
+
+**항목.** 구역의 묶음 하나는 (component, grass 이름, variety 번호)다. 종류를 읽는 동안에는 있던 것을 둔다. 종류를 읽지 못하면 지우고, `terrain.grass.flush`까지 다시 읽지 않는다. Halton 배치의 시작 번호는 같은 종류 안의 앞 Halton variety 후보 수를 더한 값이다.
+
 **Tick 한 번.**
 1. 지형마다 가장 먼 끝 거리로 먼저 거른다. 그 뒤 component → 이름 → variety → 구역 순서로 본다.
 2. 필요 거리 = 끝 거리 × `cull_distance_scale`. 구역 상자까지 거리가 필요 거리 × `guard_band_multiplier` 안이면 만들고, `guard_band_discard_multiplier` 안이면 유지한다.
-3. 만들 것은 가까운 순으로 프레임당 `max_create_per_frame`개, 동시에 `max_async_tasks`개다. 에디터에서 지형 모드가 켜져 있으면 4배다(Rocks의 선택이다. UE는 `IsGrassCreationPrioritized()`일 때만 그렇다).
-4. 작업이 끝나면 게임 스레드가 프레임당 하나씩 받아 컴포넌트에 넣는다. 받을 때 항목이 이미 버려졌거나 입력 번호가 바뀌었으면 결과를 버린다.
+3. 만들 것은 가까운 순으로 프레임당 `max_create_per_frame`개, 동시에 `max_async_tasks`개다. `TerrainGrassSystem::SetPrioritized(true)`인 동안에는 4배다(UE `SetGrassCreationPrioritized`). 에디터의 지형 모드가 켜는 것은 TN11d다. 작업 스레드가 없는 World는 그 자리에서 계산하고, 대기열이 찼으면 다음 Tick에 다시 넣는다.
+4. 작업이 끝나면 게임 스레드가 프레임당 하나씩(우선할 때는 넷) 받아 컴포넌트에 넣는다. 받을 때 항목이 이미 버려졌거나 입력 번호가 바뀌었으면 결과를 버린다.
 5. 유지 거리 밖에 `min_time_to_keep`초와 `min_frames_to_keep` 프레임이 모두 지난 것을 프레임당 하나씩 지운다.
 
 **다시 만들기.** 제외 상자, grass map(높이, weight, 구멍), type 상태 해시, `density_scale`, `max_instances_per_component`, 지형 scale이 바뀌면 그 항목만 다시 계산한다. `cull_distance_scale`만 바뀌면 배치는 그대로이고 거리 값만 고친다. 새 결과를 넣을 때까지 앞의 인스턴스를 그대로 둔다. 구역 수 S가 달라지면 앞뒤 구역이 하나씩 짝지어지지 않는다. 그때는 (component, 이름, variety) 단위로 바꾼다: 필요 거리 안의 새 구역이 모두 준비된 프레임에 앞의 구역을 한꺼번에 지운다. component 크기가 바뀌면(resize) component가 새것이므로 새로 만든다.
 
 **장치 상한.** `max_instances_per_component`는 렌더러의 `MaxSceneInstances()` ÷ 4를 넘지 않게 자른다. 작은 장치(5,461행)에서도 구역이 잘게 나뉘어 들어간다. 컴포넌트를 새로 만들지 않고 `SetInstances`로 바꾸므로 깜빡임이 없다.
 
-**컴포넌트.** `GrassInstancedStaticMeshComponent`(ISM 상속, `Terrain` 모듈)다. 저장하지 않고 Inspector와 Outliner에 나오지 않는다. 충돌, 내비게이션, picking이 없다(picking은 뒤의 지형을 고른다). 지형 component의 region Actor에 붙고, region이 내려가면 함께 없어진다. 인스턴스 0개인 결과는 컴포넌트를 만들지 않고 "비었음"으로 기억한다.
+**컴포넌트.** `GrassInstancedStaticMeshComponent`(ISM 상속, `Terrain` 모듈)다. 지형 Actor(`Terrain`과 region)마다 하나인 `TerrainGrassActor`가 갖는다. 이 Actor는 같은 Level에 만든 임시 Actor다(`SpawnParams::transient`, EngineRuntime 17.3절): 저장하지 않고, 저장 목록과 Outliner(`IsListedInOutliner()` 거짓)에 나오지 않으며, 게임에서 숨기기와 holdout은 지형 Actor를 따른다. region이 내려가면 함께 없어진다. root는 지형의 위치와 회전이고 scale은 1이다. UE는 컴포넌트를 proxy에 바로 붙인다. Rocks에서 그러면 지형 Actor의 삭제 undo, Inspector의 컴포넌트 트리, 저장에 grass가 섞인다. 충돌과 내비게이션이 없다. 고르지 못한다(`IsSelectable` 거짓). 뒤의 지형이 골라지게 하는 picking 제외는 CM6a4b다. 인스턴스 0개인 결과는 컴포넌트를 만들지 않고 "비었음"으로 기억한다.
 
-**제외 상자.** `AddGrassExclusionBox(owner, box)`, `RemoveGrassExclusionBox(owner)`, `ClearGrassExclusionBoxes()`. 소유자는 약한 참조다. 상자는 world 축이고 판정도 인스턴스의 world 위치로 한다(회전한 지형도 같다). 상자가 닿는 구역만 다시 만든다. 이때는 프레임당 생성 수 상한을 받지 않는다.
+**제외 상자.** `TerrainWorldSubsystem::Grass()`의 `SetExclusionBox(owner, box)`, `RemoveExclusionBox(owner)`, `ClearExclusionBoxes()`. 소유자마다 하나이고, 소유자가 사라지면 상자도 사라진다. 상자는 world 축이고 판정도 인스턴스의 world 위치로 한다(회전한 지형도 같다). 상자가 닿는 구역만 다시 만든다. 이때는 프레임당 생성 수 상한을 받지 않는다.
 
 **끄기.** `Terrain::SetGrassEnabled(false)`와 `terrain.grass.enable 0`은 있는 것을 모두 지우고 돌고 있는 작업의 결과를 버린다.
 
-**CVar.** 6.6절 목록에 `terrain.grass.guard_band_discard_multiplier`(1.4), `terrain.grass.map.max_rendering`(3), `terrain.grass.tick_interval`(1), 명령 `terrain.grass.flush`를 더한다.
+**편집 중인 종류.** `TerrainGrassSystem::UpdateType(id, type)`이 저장하지 않은 값을 바로 보인다. 에셋이 고쳐졌다는 통지가 AssetRuntime에 없으므로 에셋 창이 부른다(TN11e).
+
+**CVar.** 6.6절 목록에 `terrain.grass.map.max_rendering`(3 — TN11d)을 더한다. 명령 `terrain.grass.flush`는 모든 World의 grass를 지우고 다시 만든다.
 
 #### 6.8.5 에디터
 
@@ -116,7 +122,7 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 |---|---|---|
 | TN11a | `TerrainGrassType`, 노드 필드와 그 교환, 재정의, 검사 문구 | — |
 | TN11b | `TerrainGrassMap` 형식과 저장, 생성 키, 배치 계산(2026-12-25 구현, 미빌드) | TN11a, CM6a4a(`InstancedStaticMeshInstances`) |
-| TN11c | 수명, 컴포넌트, 제외 상자, CVar, `World::ViewLocations` | TN11b |
+| TN11c | 수명, 컴포넌트, 제외 상자, CVar, `World::ViewLocations`(2026-12-25 구현, 미빌드). c1은 World 기반(편집 World의 Tick, 임시 Actor, `ViewLocations`), c2–c4는 종류 읽기, 배치와 교체, 시험이다. 장치 상한은 CM6a4b, 우선 모드 연결은 TN11d다 | TN11b |
 | TN11d | TNR10 연결, `TerrainGrassBuilder`, 저장 전 완성 | TNR10, `render-fu13` |
 | TN11e | 쿠킹, 빼기, `terrain-grass` 명령, 에디터 화면 | TN11d |
 

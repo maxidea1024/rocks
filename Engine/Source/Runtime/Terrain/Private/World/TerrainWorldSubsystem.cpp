@@ -91,17 +91,26 @@ WorldSubsystemType TerrainWorldSubsystem::Type() noexcept {
 }
 
 Result<void> TerrainWorldSubsystem::Initialize(World& world) noexcept {
+    if (auto started = grass_.Initialize(); !started) {
+        return started;
+    }
+
     world_ = &world;
     return Result<void>::Success();
 }
 
 void TerrainWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
-    (void)context;
     const RenderTerrainScene* scene = world.GetRenderTerrainScene();
     if (scene == nullptr || scene->ConnectionSerial() == 0) {
         return;
     }
 
+    RefreshLodConsole(world);
+    // 게임 시간이 멈추거나 느려져도 화면의 grass는 실제 시간으로 유지한다.
+    grass_.Tick(world, *this, context.unscaledDeltaSeconds);
+}
+
+void TerrainWorldSubsystem::RefreshLodConsole(World& world) noexcept {
     const TerrainLodConsoleValues console = TerrainLodConsoleValues::Current();
     if (console == lodConsole_) {
         return;
@@ -122,7 +131,7 @@ void TerrainWorldSubsystem::OnTick(World& world, const TickContext& context) noe
 }
 
 void TerrainWorldSubsystem::Deinitialize(World& world) noexcept {
-    (void)world;
+    grass_.Deinitialize(world);
     infos_.Clear();
     proxies_.Clear();
     lodGroups_.Clear();
@@ -759,6 +768,7 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     }
 
     info.ComponentsChanged();
+    grass_.NoteComponent(info.TerrainGuid(), key);
 #if ROCKS_WITH_EDITOR_DATA
     // 새 component는 그 proxy의 heightmap 배치에 자리가 있어야 한다.
     ReserveRenderData(info, proxy);
@@ -774,6 +784,18 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     info.boundsMin_.y = key.y < info.boundsMin_.y ? key.y : info.boundsMin_.y;
     info.boundsMax_.x = key.x > info.boundsMax_.x ? key.x : info.boundsMax_.x;
     info.boundsMax_.y = key.y > info.boundsMax_.y ? key.y : info.boundsMax_.y;
+}
+
+void TerrainWorldSubsystem::ComponentGrassChanged(const TerrainComponent& component) noexcept {
+    const ProxyEntry* entry = proxies_.Find(component.GetOwner());
+    const TerrainInfo* info = entry == nullptr ? nullptr : FindInfo(entry->guid);
+    if (info == nullptr) {
+        return;
+    }
+
+    if (const Optional<IntVec2> key = info->ComponentKey(component.Handle()); key.HasValue()) {
+        grass_.NoteComponent(entry->guid, *key);
+    }
 }
 
 void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle component) noexcept {

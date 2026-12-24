@@ -10,7 +10,9 @@ using Rocks.Build.Rules;
 // paint layer definition asset (TerrainLayerInfo), the project settings (TerrainSettings), the edit layer classes (TerrainEditLayer and
 // its standard, spline and procedural kinds) and the hole layer engine asset id. Stage TN2b1 adds the actors (TerrainProxy, Terrain,
 // TerrainRegion) and the component (TerrainComponent) with its registration rules. Stage TN11a adds the grass type asset (TerrainGrassType) and stage TN11b
-// the grass map of a component (TerrainGrassMap) with the placement of its instances (TerrainGrassPlacement). Stage TN10a1 adds the editor only splines
+// the grass map of a component (TerrainGrassMap) with the placement of its instances (TerrainGrassPlacement). Stage TN11c
+// adds the grass of a World (TerrainGrassSystem): what the last views see is placed on worker threads and shown by transient grass actors
+// (TerrainGrassActor, GrassInstancedStaticMeshComponent). Stage TN10a1 adds the editor only splines
 // (TerrainSplinesComponent, its points and segments, and the World independent curve math in TerrainSplineGeometry). Generated headers
 // are <Terrain/*.generated.h>, module registration is rocks::RegisterTerrainTypes, and the identity spec is Terrain.rocksids.json.
 public sealed class Terrain : EngineModuleRules
@@ -33,6 +35,7 @@ public sealed class Terrain : EngineModuleRules
     // World subsystem catalog (Docs/Design/EngineRuntime chapter 40 ERD135). RenderData: the terrain render values the component sends
     // through the World terrain render scene (Docs/Design/Renderer section 45.2.1). MaterialSchema: the layer name rule of the material
     // combination text and the names of the generated layer parameters (Docs/Design/Terrain sections 14.5.1 and 14.7.2). EngineAssets: the
-    // asset manager of the World, which makes paint layer combinations that are not saved yet (section 14.7.2).
-    protected override string[] PrivateDependencies => ["Compression", "Config", "ContentHashing", "EngineAssets", "MaterialSchema", "ModuleLoader", "RenderData"];
+    // asset manager of the World, which makes paint layer combinations that are not saved yet (section 14.7.2) and loads the grass types. Task: the worker
+    // threads that place the grass (section 6.8.4).
+    protected override string[] PrivateDependencies => ["Compression", "Config", "ContentHashing", "EngineAssets", "MaterialSchema", "ModuleLoader", "RenderData", "Task"];
 }

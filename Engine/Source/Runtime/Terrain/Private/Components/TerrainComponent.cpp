@@ -197,7 +197,46 @@ void TerrainComponent::OnUnregister() noexcept {
     PrimitiveComponent::OnUnregister();
 }
 
+Result<void> TerrainComponent::SetGrassMap(SharedPtr<const TerrainGrassMap> map) noexcept {
+    if (map && map->ComponentSizeQuads() != componentSizeQuads) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    grassMap_ = Move(map);
+    NotifyGrassChanged();
+    return Result<void>::Success();
+}
+
+void TerrainComponent::SetGrassTypes(SharedPtr<const TerrainGrassTypeTable> types) noexcept {
+    grassTypes_ = Move(types);
+    NotifyGrassChanged();
+}
+
+void TerrainComponent::NotifyGrassChanged() noexcept {
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->ComponentGrassChanged(*this);
+    }
+}
+
 #if ROCKS_WITH_EDITOR_DATA
+Result<void> TerrainComponent::StoreGrassMap(TerrainStoredGrassMap&& stored) noexcept {
+    if (!editData_) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (stored.map && stored.map->ComponentSizeQuads() != componentSizeQuads) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    editData_->grass = Move(stored);
+    NotifyGrassChanged();
+    return Result<void>::Success();
+}
+
 Result<void> TerrainComponent::SetEditData(TerrainComponentEditData&& data) noexcept {
     if (data.componentSizeQuads != componentSizeQuads) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

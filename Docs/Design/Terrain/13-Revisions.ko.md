@@ -416,3 +416,9 @@
   - 배치: 유한하지 않은 흔들기와 크기를 거부한다. `InstancedStaticMeshInstances::Assign`은 실패하면 받은 배열을 그대로 둔다.
   - 시험: 구역 경계, Halton 구역, 부드러운 법선, 음수와 비균등 scale의 기울기, 공간 순서의 상자 넓이, 손상된 map.
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 230(2026-12-25): TN11c 구현.
+  - World 기반(c1): 편집 World가 subsystem을 Tick하고 지운 Actor를 정리한다(EngineRuntime 16.9절). 저장하지 않는 임시 Actor(17.3절), `World::ViewLocations`, Outliner에 나오지 않는 Actor(RocksStrata 24장).
+  - grass 수명(c2–c4, 6.8.4절): `TerrainGrassSystem`, `TerrainGrassActor`, `GrassInstancedStaticMeshComponent`, `terrain.grass.*` CVar 12개와 명령 `terrain.grass.flush`, `Terrain::SetGrassEnabled`.
+  - 설계에서 바꾼 것: 컴포넌트는 지형 Actor가 아니라 지형 Actor마다 하나인 임시 Actor에 붙는다. 제외 상자 함수는 `TerrainWorldSubsystem::Grass()`에 있다.
+  - 뒤로 넘긴 것: 장치 상한과 picking 제외(CM6a4b), 에디터의 우선 모드 연결(TN11d).
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

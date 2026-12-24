@@ -1151,8 +1151,22 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::TerrainGrassActor::sceneRoot",
+      "id": "61785bfc4e6b4c64ae642afd71694b51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::TerrainProxy::sceneRoot",
       "id": "5018d09864b14056b3c91026693ccc5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GrassInstancedStaticMeshComponent",
+      "id": "712d74d923a94306994a57a3efe4e1de",
       "aliases": [],
       "retired": false
     },
@@ -1181,6 +1195,13 @@
       "kind": "type",
       "name": "rocks::TerrainEditLayer",
       "id": "5c72b3db39384a6d8f375f04a903fa6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainGrassActor",
+      "id": "688e2995bcdf4996837aad1bdd19eabb",
       "aliases": [],
       "retired": false
     },

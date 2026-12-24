@@ -13,6 +13,7 @@
 #include <Core/TypeKey.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
+#include <Terrain/Grass/TerrainGrassSystem.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
 #include <Terrain/Query/TerrainRayHoles.h>
 #include <Terrain/Render/TerrainLodConsoleValues.h>
@@ -60,8 +61,9 @@ public:
     void Deinitialize(World& world) noexcept override;
 
     // LOD 콘솔 변수와 품질 수준(TerrainLodConsoleValues)이 바뀌었으면 모든 지형의 렌더 값을 다시
-    // 보낸다(UE OnCVarNeedingRenderStateInvalidationChanged). 멈춘 World에서도 본다. 렌더 연결이
-    // 없으면 콘솔 변수를 읽지 않는다(보낸 지형이 없다 — 설정 문맥이 없는 World도 있다).
+    // 보내고(UE OnCVarNeedingRenderStateInvalidationChanged), grass를 마지막으로 그린 카메라에
+    // 맞춘다(Docs/Design/Terrain 6.8.4절). 멈춘 World와 편집 World에서도 본다. 렌더 연결이 없으면
+    // 아무것도 하지 않고 콘솔 변수도 읽지 않는다(보일 지형이 없다 — 설정 문맥이 없는 World도 있다).
     bool IsTickable() const noexcept override {
         return true;
     }
@@ -70,7 +72,21 @@ public:
         return true;
     }
 
+    bool TickInEditor() const noexcept override {
+        return true;
+    }
+
     void OnTick(World& world, const TickContext& context) noexcept override;
+
+    // 이 World의 지형 grass다. 예:
+    //   terrains->Grass().SetPrioritized(true);   // 로딩 화면 동안 빨리 채운다
+    TerrainGrassSystem& Grass() noexcept {
+        return grass_;
+    }
+
+    const TerrainGrassSystem& Grass() const noexcept {
+        return grass_;
+    }
 
     // GUID의 색인이다. 없으면 nullptr이다.
     const TerrainInfo* FindInfo(const Guid& guid) const noexcept;
@@ -324,6 +340,7 @@ private:
     friend class TerrainProxy;
     friend class TerrainCollisionComponent;
     friend class TerrainComponent;
+    friend class TerrainGrassSystem;
 
     // proxy를 등록한다(TerrainProxy::OnFrameworkComponentsRegistered — proxy를 빌린 채). GUID
     // null은 등록하지 않는다. 크기가 다르면 Error 로그와 함께 등록하지 않는다. 에디터 데이터
@@ -335,6 +352,13 @@ private:
     // 있지 않으면 아무것도 하지 않는다.
     void RegisterComponent(TerrainComponent& component) noexcept;
     void UnregisterComponent(TerrainComponent& component) noexcept;
+
+    // component의 grass map이나 grass 종류 테이블이 바뀌었다(TerrainComponent가 부른다). 색인에
+    // 없으면 할 일이 없다: 등록할 때 읽는다.
+    void ComponentGrassChanged(const TerrainComponent& component) noexcept;
+
+    // LOD 콘솔 변수가 바뀌었으면 모든 지형의 렌더 값을 다시 보낸다.
+    void RefreshLodConsole(World& world) noexcept;
 
     // 충돌 component를 충돌 칸 테이블에 넣고 뺀다(TerrainCollisionComponent의 OnRegister 끝·
     // OnUnregister 처음 — 4.6절 1). proxy가 등록돼 있지 않으면 아무것도 하지 않는다.
@@ -429,6 +453,7 @@ private:
     // LOD 그룹의 공동 격자다. 지형 색인과 따로 둔다: component Render 상태는 proxy 등록보다 먼저
     // 생기고 proxy 해제보다 늦게 사라진다(3.10.2절).
     TerrainLodGroups lodGroups_;
+    TerrainGrassSystem grass_;
 #if ROCKS_WITH_EDITOR_DATA
     uint64 renderRequestSerial_ = 0;
     uint64 splineRequestSerial_ = 0;

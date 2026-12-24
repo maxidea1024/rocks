@@ -117,6 +117,8 @@ void TerrainWorldSubsystem::ComponentEditDataReplaced(TerrainComponent& componen
         TakeSavedPendingMerge(*info, component);
         ReserveRenderData(*info, component.GetOwner());
     }
+
+    ComponentGrassChanged(component);
 }
 
 const TerrainHeightQuery* TerrainWorldSubsystem::EnsureHeightQuery(TerrainInfo& info) noexcept {

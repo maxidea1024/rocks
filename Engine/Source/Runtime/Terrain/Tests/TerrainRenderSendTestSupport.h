@@ -94,10 +94,12 @@ inline ObjectHandle SendSpawn(World& world, const SendTerrain& desc, Span<const 
 // 로그·설정 문맥·가짜 장면과 머티리얼 접점·편집 World다. Ready가 둘을 꽂는다(연결은 시험이
 // Connect로 붙인다).
 struct SendRig {
-    // firstSubsystem은 지형 색인 앞에 넣을 subsystem이다(TerrainTestWorld).
-    explicit SendRig(const WorldSubsystemType* firstSubsystem = nullptr) noexcept
+    // firstSubsystem은 지형 색인 앞에 넣을 subsystem이고 scheduler는 World의 작업
+    // 스레드다(TerrainTestWorld).
+    explicit SendRig(const WorldSubsystemType* firstSubsystem = nullptr,
+                     WorkerScheduler* scheduler = nullptr) noexcept
         : materials(scene), settings(test::config::DevelopmentRules()),
-          fixture(WorldKind::Editor, true, true, &settings.Context(), firstSubsystem) {
+          fixture(WorldKind::Editor, true, true, &settings.Context(), firstSubsystem, scheduler) {
     }
 
     bool Ready() noexcept {
