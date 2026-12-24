@@ -243,7 +243,10 @@
       "source": "Scene rendering needs the editor asset source"
     },
     "LevelEditor.Viewport.RebuildLighting": {
-      "source": "LIGHTING NEEDS TO BE REBUILT ({N} unbuilt objects)"
+      "source": "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt objects}})",
+      "args": {
+        "N": "number"
+      }
     },
     "LevelEditor.ViewportToolbar.CoordinateSystem": {
       "source": "Coordinate System"
