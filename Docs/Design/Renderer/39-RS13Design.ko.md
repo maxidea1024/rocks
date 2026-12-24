@@ -201,6 +201,7 @@ RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`D
 **RS13d1 구현 기록(개정 340).**
 
 - **일시 batcher 비우기(바로잡음).** 렌더 장면이 packet에 복사한 직후 비운다(`LineBatchSubsystem::FlushTransient` — UE가 view를 그린 뒤 비우는 것과 같다). 그래서 World tick 밖(호스트가 tick 뒤)에 그린 선도 다음 packet에 한 번 실린다. 렌더 장면이 가져가지 않으면(연결 없음·준비 전) `OnTick`이 그린 프레임 + `LineBatcherTransientKeepFrames`(1)보다 앞 항목을 뺀다. 39.5d절의 "OnTick이 지난 프레임 항목을 뺀다"는 tick 뒤에 그린 선을 잃어 이렇게 바꿨다.
+- **공급자(2026-12-24, Navigation 9.3절 NV8a).** `DebugDrawSource`를 `LineBatchSubsystem`에 등록하면, 렌더 장면이 batcher를 읽기 직전에 첫 view의 카메라 위치로 부른다. 그린 항목은 별도 batcher에 담겨 그 packet에만 실린다. 카메라 거리로 거르는 표시가 쓴다. World가 멈춰 있어도 불린다.
 - **`ROCKS_DEBUG_DRAWING` 0.** `DrawDebug*`는 함수로 남고 batcher를 고르지 않아 아무것도 넣지 않는다(UE의 빈 inline과 달리 호출 비용은 남는다 — 주의).
 - **상한 Warning.** batcher마다 한 번이다(`Flush`가 표지를 풀지 않는다 — 일시 batcher는 프레임마다 비워 반복 경고가 된다).
 - **공용 수학.** UE `FVector::FindBestAxisVectors`를 Core `math::FindBestAxisVectors`(VectorUtility.h)로 더했다. UE `RotateAngleAxis`는 축-각 quaternion 회전(같은 회전, 반올림 차이)이다.

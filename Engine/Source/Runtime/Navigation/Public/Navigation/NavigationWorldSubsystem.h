@@ -13,6 +13,7 @@
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavTileCoord.h>
+#include <World/Debug/DebugDrawSource.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 
@@ -76,6 +77,8 @@ class NavCrowdManager;
 //   HasPendingLevelTiles).
 // - 진단: 수집 Warning은 대상 컴포넌트마다 한 번이다. 설정 dirtyAreaWarningSizeThreshold가 0보다
 //   크면 Game·Tryout World에서 그보다 큰 dirty 영역을 Warning으로 알린다.
+// - 디버그 표시: CVar navigation.draw를 켜면 navmesh와 link를 World에 겹쳐 그린다(9장 NV8).
+//   LineBatchSubsystem이 있는 World에서만 그린다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
 //   종류별로 한 번). 고른 navmesh가 없으면 NavMesh 빈 상태의 결과다(경로·raycast Error, 투영·임의
 //   점 NotReady). Initialize 전·Deinitialize 뒤 질의도 같다.
@@ -85,7 +88,8 @@ class NavCrowdManager;
 //   NavPathResult path = world.GetNavigationSystem()->FindPath(query);
 //
 class ROCKS_NAVIGATION_API NavigationWorldSubsystem final : public WorldSubsystem,
-                                                            public NavigationSystem {
+                                                            public NavigationSystem,
+                                                            public DebugDrawSource {
 public:
     explicit NavigationWorldSubsystem(Allocator& allocator) noexcept;
     ~NavigationWorldSubsystem() override;
@@ -349,6 +353,11 @@ public:
 
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override;
+
+    // CVar navigation.draw가 켜져 있으면 view 둘레의 navmesh를
+    // 그린다(Docs/Design/Navigation 9.5절). World에 LineBatchSubsystem이 있으면 Initialize가
+    // 공급자로 등록한다.
+    void DrawDebug(const DebugDrawView& view, LineBatcher& out) noexcept override;
 
 private:
     // 등록된 invoker 하나다(비유한 위치 Warning은 invoker마다 한 번 — 다시 등록하면 다시 알린다).
@@ -675,6 +684,8 @@ private:
     bool playing_ = false;
     bool warnedUnknownName_ = false;
     bool warnedUnknownSize_ = false;
+    // 디버그 표시 실패를 알렸다(World마다 한 번).
+    bool debugDrawFailureLogged_ = false;
     // 등록된 invoker다(actor → 입력 값 — 4.10절 NV4c).
     HashMap<ObjectHandle, InvokerEntry> invokers_;
     // nav 관여 컴포넌트를 가진 주인 Actor → 등록 수다(2.7.1절 — 갱신 방식과 상관없이 쥔다).

@@ -3,6 +3,7 @@
 // 레벨 navigation 데이터 붙이기 시험(NavLevelAttachTests.cpp·NavStreamedLevelTests.cpp)이 함께 쓰는
 // 장면과 World다(Docs/Design/Navigation 5.5·8.6절): 바닥·다리 장면, 그 장면의 레벨 데이터,
 // 레벨 로더 대신 데이터를 넘기는 편입, Warning 세기.
+#include "../Private/NavDebugConfig.h"
 #include "NavTestGeometry.h"
 
 #include <Collision/BodySettings.generated.h>
@@ -43,6 +44,7 @@
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Level.generated.h>
 #include <World/Navigation/INavLinkCustom.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -168,7 +170,44 @@ struct CapturedWarnings {
 // 물리 장면이 있는 편집 World를 고른다(링크의 떨어짐 투영이 바닥을 맞힌다).
 struct PhysicsEditorWorld {};
 
+// 디버그 표시를 보는 World를 고른다. 콘솔로 CVar를 바꿀 수 있다.
+struct DebugDrawWorld {
+    WorldKind kind = WorldKind::Game;
+    StringView layer = {};
+    // 거짓이면 World에 LineBatchSubsystem이 없다.
+    bool lines = true;
+    // 거짓이면 World에 설정 문맥이 없다.
+    bool configured = true;
+};
+
 struct AttachFixture {
+    explicit AttachFixture(const DebugDrawWorld& options) noexcept
+        : types(allocator), modules(types, allocator),
+          settings(rocks::test::config::DevelopmentRules()) {
+        rocks::config::ConfigContext& context = settings.Context();
+        registered = RegisterWorldTypes(modules).IsOk() &&
+                     RegisterNavigationTypes(modules).IsOk() &&
+                     RegisterWorldTypes(settings.registration).IsOk() &&
+                     RegisterNavigationTypes(settings.registration).IsOk() &&
+                     context.RegisterSettings<NavigationSettings>().IsOk() &&
+                     navigation::RegisterNavDebugConfig(context).IsOk() &&
+                     context
+                         .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
+                                       "<engine>", StringView(AtOnceLayer))
+                         .IsOk() &&
+                     (options.layer.IsEmpty() ||
+                      context
+                          .AddLayerText(rocks::config::ConfigLayer::Project, "Project.json5",
+                                        "Engine", "<project>", options.layer)
+                          .IsOk()) &&
+                     context.Sync().IsOk();
+        // navigation이 앞이어도 LineBatchSubsystem이 먼저 초기화되어야 한다.
+        subsystemTypes[0] = NavigationWorldSubsystem::Type();
+        subsystemTypes[1] = LineBatchSubsystem::Type();
+        CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, options.lines ? 2 : 1),
+                    options.kind, nullptr, options.configured ? &context : nullptr);
+    }
+
     explicit AttachFixture(PhysicsEditorWorld) noexcept
         : types(allocator), modules(types, allocator) {
         rocks::config::ConfigContext& context = settings.Context();

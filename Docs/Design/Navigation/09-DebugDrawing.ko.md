@@ -28,14 +28,12 @@ NV8이다. 지은 navmesh와 링크를 World에 겹쳐 그린다. 선행이던 �
 
 ## 9.3 World 접점(NV8a)
 
-`World/Debug/DebugDrawSource.h`에 둔다.
+`World/Debug/DebugDrawSource.h`와 `DebugDrawView.h`에 둔다.
 
 ```cpp
 // 그리는 view다. location은 카메라의 월드 위치(cm)다.
 struct DebugDrawView {
     Vec3d location;
-    // 레벨 편집 World인지다. 먼 선을 가늘게 장면 위에 그릴지 정한다.
-    bool editor = false;
 };
 
 class DebugDrawSource {
@@ -45,11 +43,13 @@ public:
 ```
 
 - `LineBatchSubsystem::AddSource(DebugDrawSource&)`·`RemoveSource`로 등록한다. 같은 공급자를 두 번 더하면 `AlreadyExists`다. 공급자는 뺄 때까지 살아 있어야 한다.
-- `LineBatchSubsystem::DrawSources(view)`가 view 전용 batcher를 비우고 등록한 차례로 부른다. 렌더 장면의 `BuildSimpleElements`가 batcher를 읽기 직전에 부른다. view가 없는 packet이면 부르지 않고 비우기만 한다.
+- `LineBatchSubsystem::DrawSources(view)`가 view 전용 batcher를 비우고 등록한 차례로 부른다. 렌더 장면의 `BuildSimpleElements`가 batcher를 읽기 직전에 부른다. view가 여럿이면 첫 view다(화면 크기를 따르는 표시와 같다). view가 없는 packet이면 부르지 않고 비우기만 한다.
 - view 전용 batcher의 항목은 그 packet에만 실린다. World가 멈춰 있어도 그린다. 일시 batcher의 프레임 규칙은 따르지 않는다.
 - 상한과 Warning은 다른 batcher와 같다(종류마다 상한, batcher마다 Warning 한 번).
 - `DrawSources`가 도는 동안 `AddSource`·`RemoveSource`는 `WrongContext`다.
 - `ROCKS_DEBUG_DRAWING`이 0이면 부르지 않는다.
+
+- `LineBatcher::DrawTriangle`을 더한다. area마다 색이 다른 면을 삼각형 하나씩 넣는다.
 
 ## 9.4 navmesh에서 꺼내기(NV8a)
 
@@ -73,7 +73,7 @@ public:
 
 ## 9.5 그리기(NV8a)
 
-`NavigationWorldSubsystem`이 `DebugDrawSource`를 구현한다. `LineBatchSubsystem`이 있는 World에서만 등록한다.
+`NavigationWorldSubsystem`이 `DebugDrawSource`를 구현한다. `LineBatchSubsystem`이 있는 World에서만 등록한다(선택 의존이라 늘 먼저 초기화된다). 꺼내다가 할당에 실패하면 World마다 한 번 Warning이다.
 
 | CVar | 기본 | 뜻 | UE |
 |---|---|---|---|
@@ -91,7 +91,7 @@ public:
 | `navigation.draw_fill_distance` | 20000 | 면을 그리는 거리(cm), 0이면 모두 | 없음(ND76) |
 
 - 색, 굵기, 링크의 호(높이 0.4배, 네 마디)와 화살촉(30 cm), 한 방향 링크의 높이 차이는 UE 값이다. 굵기는 경계 변 4, 다각형 변 1.1, 링크 2, 삼각형 변과 tile 상자 0이다.
-- 먼 선은 편집 World에서만 굵기 0, `Foreground`로 그린다. 그때도 `draw_fill_distance`보다 먼 tile은 보지 않는다.
+- 먼 선은 편집 World에서만 굵기 0, `Foreground`로 그린다. 그때도 두 거리 가운데 먼 쪽보다 먼 tile은 보지 않는다(`draw_fill_distance`가 0이면 모두 본다).
 - 스트리밍 셀의 붙지 않은 tile은 그릴 것이 없다. `draw_tile_bounds`가 켜지면 거리 안의 미상주 좌표(5.7절)를 회색 네 변으로 그린다. 높이는 navmesh 경계의 가운데다.
 
 ## 9.6 나머지 자료(NV8b)
@@ -119,10 +119,10 @@ public:
 ## 9.9 시험(NV8a)
 
 - **접점**: 등록한 차례로 부름, 두 번 더하기, 빼기, 부르는 동안의 더하기와 빼기, view 없는 packet은 비우기만, 앞 packet의 항목이 남지 않음, 멈춘 World.
-- **렌더 연결**: 공급자가 그린 선·삼각형이 packet의 단순 요소에 깊이 그룹대로 실림. 카메라 위치가 그대로 넘어옴. 편집 World 표지.
+- **렌더 연결**: 공급자가 그린 선·삼각형이 packet의 단순 요소에 깊이 그룹대로 실림. 카메라 위치가 그대로 넘어옴.
 - **꺼내기**: 평평한 바닥의 삼각형 넓이 합이 바닥 넓이와 같음, 감김이 위를 향함, 경계 변 길이의 합이 둘레와 같음, 이웃 tile을 떼면 그 변이 이어진 변에서 경계 변으로 바뀜, 경사에서 변이 면의 높이를 따름, 층이 둘인 좌표, 원점이 먼 navmesh, 켜지 않은 칸은 빔, 없는 좌표, 빈 navmesh, 할당 실패 뒤 `out`이 그대로.
 - **링크**: 두 끝이 붙음, 시작만·끝만 붙음, 한 방향·양방향, area 번호, 칠하기로 닫힌 링크.
-- **거리 거르기**: 상자가 닿는 거리의 안과 밖, 가까운 차례, 거리가 같은 좌표의 차례, 거리 0(모두), 비유한 값.
+- **거리 거르기**: 상자가 닿는 거리의 안과 밖, 가까운 차례, 거리가 같은 좌표의 차례, 거리 0(모두), 음수와 비유한 값, 좌표를 훑는 길과 tile 자리를 훑는 길의 결과가 같음.
 - **그리기**: 기본은 아무것도 없음, CVar마다 그 칸만 나타남, 올리는 높이(0일 때와 아닐 때), area 색, 거리 밖의 선(게임과 편집 World), agent 고르기(0·−1·없는 번호), 셀이 올라오고 내려갈 때 다음 packet에 반영, 설정 문맥이 없는 World, `LineBatchSubsystem`이 없는 World, 상한을 넘을 때 가까운 tile이 남음.
 
 ## 9.10 UE와 다른 점(8.11절에서 이어짐)

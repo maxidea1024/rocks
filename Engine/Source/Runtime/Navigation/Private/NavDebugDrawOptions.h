@@ -1,0 +1,24 @@
+#pragma once
+
+namespace rocks::navigation {
+
+// navmesh 하나를 그리는 방식이다(Docs/Design/Navigation 9.5절). 기본값은 CVar의 기본값이다.
+struct NavDebugDrawOptions {
+    bool polygons = true;
+    bool boundaries = true;
+    bool links = true;
+    bool failedLinks = false;
+    bool polygonEdges = false;
+    bool triangleEdges = false;
+    bool tileBounds = false;
+    // 모든 점을 올리는 높이(cm)다. 0이 아니면 agent 반경의 1/10을 더한다.
+    double offset = 10.0;
+    // 선을 제 굵기로 그리는 수평 거리(cm)다.
+    double distance = 5000.0;
+    // 면을 그리는 수평 거리(cm)다. 0이면 모두 그린다.
+    double fillDistance = 20000.0;
+    // 참이면 distance보다 먼 선도 가늘게 장면 위에 그린다(편집 World).
+    bool farLines = false;
+};
+
+} // namespace rocks::navigation

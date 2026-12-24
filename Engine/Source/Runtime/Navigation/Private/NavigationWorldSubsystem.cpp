@@ -43,6 +43,7 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.generated.h>
@@ -1132,6 +1133,9 @@ WorldSubsystemType NavigationWorldSubsystem::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
+    // 디버그 표시 공급자를 등록하므로 있으면 먼저 초기화하고 나중에 정리한다(9.5절).
+    static const SubsystemKey debugLines[] = {SubsystemKeyOf<LineBatchSubsystem>()};
+    type.optionalDependencies = Span<const SubsystemKey>(debugLines, 1);
     type.shouldCreate = &WantsNavigation;
     return type;
 }
@@ -1300,15 +1304,27 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
         crowd_ = Move(madeCrowd.Value());
     }
 
-    if (auto plugged = world.SetNavigationSystem(this); !plugged) {
+    const auto dropCrowd = [&]() noexcept {
         if (crowd_) {
             world.ClearEngineStage(EngineStage::CrowdUpdate);
             crowd_.Reset();
         }
-
+    };
+    if (auto plugged = world.SetNavigationSystem(this); !plugged) {
+        dropCrowd();
         return plugged;
     }
 
+    // 마지막 단계다. 실패한 Initialize는 Deinitialize를 받지 않으므로 건 것을 여기서 푼다.
+    if (LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>()) {
+        if (auto added = lines->AddSource(*this); !added) {
+            (void)world.SetNavigationSystem(nullptr);
+            dropCrowd();
+            return added;
+        }
+    }
+
+    debugDrawFailureLogged_ = false;
     world_ = &world;
     built_ = false;
     fullRebuildRequested_ = false;
@@ -1414,6 +1430,10 @@ void NavigationWorldSubsystem::RequestFullRebuild(const char* reason, ErrorCode 
 }
 
 void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
+    if (LineBatchSubsystem* lines = world.GetSubsystem<LineBatchSubsystem>()) {
+        (void)lines->RemoveSource(*this);
+    }
+
     if (world_ != nullptr) {
         (void)world.SetNavigationSystem(nullptr);
     }

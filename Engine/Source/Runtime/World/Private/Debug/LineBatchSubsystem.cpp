@@ -1,5 +1,6 @@
 #include <World/Debug/LineBatchSubsystem.h>
 
+#include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Time/GameClock.h>
@@ -14,7 +15,8 @@ namespace rocks {
 LineBatchSubsystem::LineBatchSubsystem(Allocator& allocator) noexcept
     : world_(allocator), worldPersistent_(allocator), foreground_(allocator),
       foregroundPersistent_(allocator),
-      batchers_{&world_, &worldPersistent_, &foreground_, &foregroundPersistent_} {
+      batchers_{&world_, &worldPersistent_, &foreground_, &foregroundPersistent_},
+      sourceBatcher_(allocator), sources_(allocator) {
 }
 
 LineBatchSubsystem::~LineBatchSubsystem() noexcept = default;
@@ -40,6 +42,7 @@ Result<void> LineBatchSubsystem::Initialize(World& world) noexcept {
         batcher->SetClock(&world.Clock());
     }
 
+    sourceBatcher_.SetClock(&world.Clock());
     return Result<void>::Success();
 }
 
@@ -76,6 +79,58 @@ bool LineBatchSubsystem::IsEmpty() const noexcept {
     }
 
     return true;
+}
+
+Result<void> LineBatchSubsystem::AddSource(DebugDrawSource& source) noexcept {
+    if (drawingSources_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    for (const DebugDrawSource* existing : sources_) {
+        if (existing == &source) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    return sources_.TryPushBack(&source);
+}
+
+Result<void> LineBatchSubsystem::RemoveSource(DebugDrawSource& source) noexcept {
+    if (drawingSources_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    for (usize index = 0; index < sources_.Size(); ++index) {
+        if (sources_[index] == &source) {
+            // 부르는 차례를 지킨다.
+            for (usize next = index + 1; next < sources_.Size(); ++next) {
+                sources_[next - 1] = sources_[next];
+            }
+
+            (void)sources_.TryPopBack();
+            return Result<void>::Success();
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+void LineBatchSubsystem::DrawSources(const DebugDrawView* view) noexcept {
+    sourceBatcher_.Flush();
+#if ROCKS_DEBUG_DRAWING
+    if (view == nullptr) {
+        return;
+    }
+
+    drawingSources_ = true;
+    for (DebugDrawSource* source : sources_) {
+        source->DrawDebug(*view, sourceBatcher_);
+    }
+
+    drawingSources_ = false;
+#else
+    (void)view;
+#endif
 }
 
 } // namespace rocks
