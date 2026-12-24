@@ -302,6 +302,22 @@ Array<uint8> BuildWhole(Allocator& memory, TypeRegistry& types, NamePool& names)
     return Move(bytes.Value());
 }
 
+// 셀 데이터를 여는 시간(검사)과 새 버퍼에 복사하는 시간을 더한다.
+bool MeasureData(Span<const uint8> data, Spread& open, Spread& copy) noexcept {
+    uint64 started = platform::MonotonicNanoseconds();
+    const Result<NavLevelData> opened = NavLevelData::Open(data);
+    open.Add(platform::MonotonicNanoseconds() - started);
+    if (!opened) {
+        return false;
+    }
+
+    started = platform::MonotonicNanoseconds();
+    Array<uint8> owned(NavigationAllocator());
+    const bool copied = owned.TryAppend(data).IsOk();
+    copy.Add(platform::MonotonicNanoseconds() - started);
+    return copied;
+}
+
 // 셀을 모두 올렸다가 모두 내린다. 내린 뒤 tile이 남으면 거짓이다.
 bool MeasureCells(Allocator& memory, TypeRegistry& types, NamePool& names,
                   const NavLevelData& whole, double chunkSize) noexcept {
@@ -320,6 +336,8 @@ bool MeasureCells(Allocator& memory, TypeRegistry& types, NamePool& names,
 
     const NavMesh& mesh = scene.Navigation().AgentNavMesh(0);
     const uint32 firstPool = mesh.TilePoolSize();
+    Spread open;
+    Spread copy;
     Spread attach;
     Spread grow;
     Spread frame;
@@ -336,6 +354,11 @@ bool MeasureCells(Allocator& memory, TypeRegistry& types, NamePool& names,
 
         mostTiles = chunks[i].tiles.Size() > mostTiles ? chunks[i].tiles.Size() : mostTiles;
         mostBytes = cell.Value().Size() > mostBytes ? cell.Value().Size() : mostBytes;
+        // 붙이기 안에서 하는 일 가운데 검사와 byte 복사만 따로 잰다.
+        if (!MeasureData(cell.Value().View(), open, copy)) {
+            return false;
+        }
+
         const uint32 pool = mesh.TilePoolSize();
         uint64 elapsed = 0;
         const ObjectHandle level =
@@ -387,6 +410,8 @@ bool MeasureCells(Allocator& memory, TypeRegistry& types, NamePool& names,
            Milliseconds(grow.longest), frame.Average(), Milliseconds(frame.longest),
            detach.Average(), Milliseconds(detach.longest), bare.Average(),
            Milliseconds(bare.longest));
+    printf("  open=%.3f/%.3fms copy=%.3f/%.3fms (average/longest, part of the attach)\n",
+           open.Average(), Milliseconds(open.longest), copy.Average(), Milliseconds(copy.longest));
     return mesh.TileCount() == 0 && scene.Get().Shutdown().IsOk();
 }
 
