@@ -1,5 +1,5 @@
 // navmesh 디버그 표시 시험이다(Docs/Design/Navigation 9.5·9.9절 NV8a): 칸마다의 색·굵기·높이, 거리
-// 규칙(게임과 편집 World), link 모양, 상한, CVar와 agent 고르기, 스트리밍 셀, 접점이 없는 World.
+// 규칙, link 모양, 상한, CVar와 agent 고르기, 스트리밍 셀, 접점이 없는 World.
 #include "../Private/NavDebugDraw.h"
 #include "../Private/NavDebugDrawOptions.h"
 #include "NavLevelAttachFixture.h"
@@ -24,6 +24,7 @@ using nav_test_geometry::AddFloor;
 using nav_test_geometry::BuildDefault;
 using navigation::DrawNavMesh;
 using navigation::NavDebugDrawOptions;
+using navigation::NavRebuildingTiles;
 
 namespace {
 
@@ -108,7 +109,7 @@ TEST(NavDebugDraw_DefaultsFillAndOutline) {
     REQUIRE(navMesh.IsValid());
     SystemAllocator allocator;
     LineBatcher lines(allocator);
-    REQUIRE(DrawNavMesh(navMesh, NavDebugDrawOptions{}, Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, NavDebugDrawOptions{}, NavRebuildingTiles{}, Center, lines));
     const NavDebugGeometry geometry = Extract(allocator, navMesh);
     REQUIRE(lines.Triangles().Size() == geometry.triangles.Size());
     REQUIRE(lines.Lines().Size() == geometry.boundaryEdges.Size());
@@ -126,7 +127,7 @@ TEST(NavDebugDraw_DefaultsFillAndOutline) {
     lines.Flush();
     NavDebugDrawOptions flat;
     flat.offset = 0.0;
-    REQUIRE(DrawNavMesh(navMesh, flat, Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, flat, NavRebuildingTiles{}, Center, lines));
     CHECK(lines.Triangles()[0].a == geometry.triangles[0].a);
     CHECK(lines.Lines()[0].start == geometry.boundaryEdges[0].start);
 }
@@ -136,65 +137,63 @@ TEST(NavDebugDraw_EachPartAlone) {
     REQUIRE(navMesh.IsValid());
     SystemAllocator allocator;
     LineBatcher lines(allocator);
-    REQUIRE(DrawNavMesh(navMesh, Nothing(), Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, Nothing(), NavRebuildingTiles{}, Center, lines));
     CHECK(lines.IsEmpty());
 
     NavDebugDrawOptions options = Nothing();
     options.polygons = true;
-    REQUIRE(DrawNavMesh(navMesh, options, Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, Center, lines));
     CHECK(lines.Lines().IsEmpty() && !lines.Triangles().IsEmpty());
     const usize triangles = lines.Triangles().Size();
     lines.Flush();
 
     options = Nothing();
     options.boundaries = true;
-    REQUIRE(DrawNavMesh(navMesh, options, Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, Center, lines));
     CHECK(lines.Triangles().IsEmpty());
     CHECK(AllLines(lines, BoundaryColor, BoundaryThickness, DebugDepthGroup::World));
     lines.Flush();
 
     options = Nothing();
     options.polygonEdges = true;
-    REQUIRE(DrawNavMesh(navMesh, options, Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, Center, lines));
     CHECK(lines.Triangles().IsEmpty());
     CHECK(AllLines(lines, PolygonEdgeColor, PolygonEdgeThickness, DebugDepthGroup::World));
     lines.Flush();
 
     options = Nothing();
     options.triangleEdges = true;
-    REQUIRE(DrawNavMesh(navMesh, options, Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, Center, lines));
     CHECK(lines.Triangles().IsEmpty() && lines.Lines().Size() == triangles * 3);
     CHECK(AllLines(lines, TriangleEdgeColor, 0.0f, DebugDepthGroup::World));
     lines.Flush();
 
     options = Nothing();
     options.tileBounds = true;
-    REQUIRE(DrawNavMesh(navMesh, options, Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, Center, lines));
     CHECK(lines.Lines().Size() == navMesh.TileCount() * LinesPerTile);
     CHECK(AllLines(lines, TileBoundsColor, 0.0f, DebugDepthGroup::World));
 }
 
-// 게임에서는 선 거리 밖의 선을 그리지 않고, 편집 World에서는 가늘게 장면 위에 그린다.
+// 선 거리 밖의 선은 그리지 않는다. 면은 면 거리를 따로 따른다.
 TEST(NavDebugDraw_DistanceRules) {
     const NavMesh navMesh = Floor();
     REQUIRE(navMesh.IsValid());
     SystemAllocator allocator;
     LineBatcher lines(allocator);
     const Vec3d far(FloorHalf + DefaultDistance * 2.0, 0.0, 0.0);
-    REQUIRE(DrawNavMesh(navMesh, NavDebugDrawOptions{}, far, lines));
+    REQUIRE(DrawNavMesh(navMesh, NavDebugDrawOptions{}, NavRebuildingTiles{}, far, lines));
     CHECK(lines.Lines().IsEmpty() && !lines.Triangles().IsEmpty());
     lines.Flush();
 
-    NavDebugDrawOptions editor;
-    editor.farLines = true;
-    REQUIRE(DrawNavMesh(navMesh, editor, far, lines));
-    CHECK(!lines.Triangles().IsEmpty());
-    CHECK(AllLines(lines, BoundaryColor, 0.0f, DebugDepthGroup::Foreground));
+    REQUIRE(DrawNavMesh(navMesh, NavDebugDrawOptions{}, NavRebuildingTiles{}, Center, lines));
     const usize boundaries = lines.Lines().Size();
+    CHECK(boundaries > 0);
     lines.Flush();
 
     // 높이는 거리에 들지 않는다.
-    REQUIRE(DrawNavMesh(navMesh, NavDebugDrawOptions{}, Vec3d(0.0, 0.0, 1.0e6), lines));
+    REQUIRE(DrawNavMesh(navMesh, NavDebugDrawOptions{}, NavRebuildingTiles{},
+                        Vec3d(0.0, 0.0, 1.0e6), lines));
     CHECK(lines.Lines().Size() == boundaries);
     lines.Flush();
 
@@ -202,19 +201,18 @@ TEST(NavDebugDraw_DistanceRules) {
     const Vec3d beside(FloorHalf + 1000.0, 0.0, 0.0);
     NavDebugDrawOptions shortFill;
     shortFill.fillDistance = 100.0;
-    REQUIRE(DrawNavMesh(navMesh, shortFill, beside, lines));
+    REQUIRE(DrawNavMesh(navMesh, shortFill, NavRebuildingTiles{}, beside, lines));
     CHECK(lines.Triangles().IsEmpty() && lines.Lines().Size() == boundaries);
     lines.Flush();
 
-    // 면 거리보다도 먼 tile은 편집 World에서도 보지 않는다.
     const Vec3d veryFar(1.0e6, 0.0, 0.0);
-    REQUIRE(DrawNavMesh(navMesh, editor, veryFar, lines));
+    REQUIRE(DrawNavMesh(navMesh, NavDebugDrawOptions{}, NavRebuildingTiles{}, veryFar, lines));
     CHECK(lines.IsEmpty());
 
     // 0이면 거리와 상관없이 채운다.
     NavDebugDrawOptions unlimited;
     unlimited.fillDistance = 0.0;
-    REQUIRE(DrawNavMesh(navMesh, unlimited, veryFar, lines));
+    REQUIRE(DrawNavMesh(navMesh, unlimited, NavRebuildingTiles{}, veryFar, lines));
     CHECK(!lines.Triangles().IsEmpty() && lines.Lines().IsEmpty());
     lines.Flush();
 
@@ -223,11 +221,11 @@ TEST(NavDebugDraw_DistanceRules) {
     blind.polygons = false;
     blind.tileBounds = true;
     blind.distance = 0.0;
-    REQUIRE(DrawNavMesh(navMesh, blind, Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, blind, NavRebuildingTiles{}, Center, lines));
     CHECK(lines.IsEmpty());
 }
 
-// 거리의 경계에 걸친 바닥은 양 끝이 모두 안인 선만 굵다.
+// 거리의 경계에 걸친 바닥은 양 끝이 모두 안인 선만 그린다.
 TEST(NavDebugDraw_BothEndsMustBeNear) {
     const NavMesh navMesh = Floor();
     REQUIRE(navMesh.IsValid());
@@ -236,23 +234,26 @@ TEST(NavDebugDraw_BothEndsMustBeNear) {
     NavDebugDrawOptions options = Nothing();
     options.boundaries = true;
     options.distance = 1200.0;
-    options.farLines = true;
-    REQUIRE(DrawNavMesh(navMesh, options, Vec3d(FloorHalf, 0.0, 0.0), lines));
-    usize near = 0;
-    usize far = 0;
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, Vec3d(FloorHalf, 0.0, 0.0), lines));
+    const auto inside = [&](const Vec3d& point) noexcept {
+        const double dx = point.x - FloorHalf;
+        return dx * dx + point.y * point.y < options.distance * options.distance;
+    };
+    CHECK(AllLines(lines, BoundaryColor, BoundaryThickness, DebugDepthGroup::World));
     for (const BatchedLine& line : lines.Lines()) {
-        const auto inside = [&](const Vec3d& point) noexcept {
-            const double dx = point.x - FloorHalf;
-            return dx * dx + point.y * point.y < options.distance * options.distance;
-        };
-        const bool close = inside(line.start) && inside(line.end);
-        CHECK(line.thickness == (close ? BoundaryThickness : 0.0f));
-        CHECK(line.depthGroup == (close ? DebugDepthGroup::World : DebugDepthGroup::Foreground));
-        near += close ? 1u : 0u;
-        far += close ? 0u : 1u;
+        CHECK(inside(line.start) && inside(line.end));
     }
 
-    CHECK(near > 0 && far > 0);
+    LineBatcher all(allocator);
+    options.distance = DefaultDistance;
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, Vec3d(FloorHalf, 0.0, 0.0), all));
+    options.distance = 1200.0;
+    usize near = 0;
+    for (const BatchedLine& line : all.Lines()) {
+        near += inside(line.start) && inside(line.end) ? 1u : 0u;
+    }
+
+    CHECK(lines.Lines().Size() == near && near < all.Lines().Size());
 }
 
 namespace {
@@ -286,7 +287,7 @@ TEST(NavDebugDraw_LinkShape) {
     options.links = true;
     const NavMesh twoWay = LinkedFloors(true, true);
     REQUIRE(twoWay.IsValid());
-    REQUIRE(DrawNavMesh(twoWay, options, Center, lines));
+    REQUIRE(DrawNavMesh(twoWay, options, NavRebuildingTiles{}, Center, lines));
     REQUIRE(lines.Lines().Size() == LinkArcLines + ArrowLines * 2);
     CHECK(AllLines(lines, LinkColor, LinkThickness, DebugDepthGroup::World));
     // 호는 두 끝을 잇고 가운데가 길이의 0.4배만큼 높다.
@@ -309,10 +310,56 @@ TEST(NavDebugDraw_LinkShape) {
     lines.Flush();
     const NavMesh oneWay = LinkedFloors(true, false);
     REQUIRE(oneWay.IsValid());
-    REQUIRE(DrawNavMesh(oneWay, options, Center, lines));
+    REQUIRE(DrawNavMesh(oneWay, options, NavRebuildingTiles{}, Center, lines));
     REQUIRE(lines.Lines().Size() == LinkArcLines + ArrowLines);
     // 올라가는 한 방향 link는 호가 2.5 cm 높다.
     CHECK(math::Abs(lines.Lines()[1].end.z - top.z - 2.5) <= LiftTolerance);
+}
+
+// 시작점의 tile이 선 거리 밖이어도 거리 안에 든 도막은 그린다.
+TEST(NavDebugDraw_LinkReachesIntoRange) {
+    SystemAllocator allocator;
+    LineBatcher lines(allocator);
+    const NavMesh navMesh = LinkedFloors(true, false);
+    REQUIRE(navMesh.IsValid());
+    NavDebugDrawOptions options = Nothing();
+    options.links = true;
+    // 시작점의 tile은 y가 0 이상이고, 끝점 쪽 도막만 거리 안이다.
+    const Vec3d viewer(LinkEnd.x, LinkEnd.y - 1000.0, 0.0);
+    options.distance = 1290.0;
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, viewer, lines));
+    REQUIRE(!lines.Lines().IsEmpty() && lines.Lines().Size() < LinkArcLines + ArrowLines);
+    for (const BatchedLine& line : lines.Lines()) {
+        CHECK(line.start.y < 0.0 && line.end.y < 0.0);
+    }
+
+    options.distance = 0.0;
+    lines.Flush();
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, viewer, lines));
+    CHECK(lines.IsEmpty());
+}
+
+// 시작점이 붙지 못한 한 방향 link는 쓸 수 없으므로 회색이고, 찾은 범위는 그리지 않는다.
+TEST(NavDebugDraw_UnusableOneWayLinkIsGray) {
+    NavGeometry geometry;
+    REQUIRE(AddFloor(geometry, 100.0, 200.0, 900.0, 900.0, 0.0) &&
+            AddFloor(geometry, 100.0, -900.0, 900.0, -200.0, UpperFloorHeight));
+    NavOffMeshLink link;
+    link.start = Vec3d(500.0, 60.0, 0.0);
+    link.end = LinkEnd;
+    link.bidirectional = false;
+    link.area = NavAreaObstacle;
+    REQUIRE(geometry.AddLink(link));
+    const NavMesh navMesh =
+        BuildDefault(geometry, Bounds(-1000.0, -1000.0, -100.0, 1000.0, 1000.0, 400.0));
+    REQUIRE(navMesh.IsValid());
+    SystemAllocator allocator;
+    LineBatcher lines(allocator);
+    NavDebugDrawOptions options = Nothing();
+    options.failedLinks = true;
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, Center, lines));
+    CHECK(lines.Lines().Size() == LinkArcLines + ArrowLines);
+    CHECK(AllLines(lines, FailedLinkColor, LinkThickness, DebugDepthGroup::World));
 }
 
 TEST(NavDebugDraw_FailedLinksOnlyWhenAsked) {
@@ -322,11 +369,11 @@ TEST(NavDebugDraw_FailedLinksOnlyWhenAsked) {
     REQUIRE(navMesh.IsValid());
     NavDebugDrawOptions options = Nothing();
     options.links = true;
-    REQUIRE(DrawNavMesh(navMesh, options, Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, Center, lines));
     CHECK(lines.IsEmpty());
 
     options.failedLinks = true;
-    REQUIRE(DrawNavMesh(navMesh, options, Center, lines));
+    REQUIRE(DrawNavMesh(navMesh, options, NavRebuildingTiles{}, Center, lines));
     CHECK(CountLines(lines, LinkColor) == LinkArcLines + ArrowLines * 2);
     CHECK(CountLines(lines, FailedLinkColor) == FailedEndLines);
     CHECK(lines.Lines().Size() == LinkArcLines + ArrowLines * 2 + FailedEndLines);
@@ -351,7 +398,7 @@ TEST(NavDebugDraw_LimitKeepsNearestTile) {
                               triangle.depthGroup, 0.0f, LineBatcherNoBatchId);
         }
 
-        REQUIRE(DrawNavMesh(navMesh, NavDebugDrawOptions{}, corner, copy));
+        REQUIRE(DrawNavMesh(navMesh, NavDebugDrawOptions{}, NavRebuildingTiles{}, corner, copy));
         REQUIRE(copy.Triangles().Size() == LineBatcherMaxTriangles);
         const BatchedTriangle& last = copy.Triangles()[LineBatcherMaxTriangles - 1];
         CHECK(last.color == FillColor);
@@ -362,7 +409,7 @@ TEST(NavDebugDraw_LimitKeepsNearestTile) {
 TEST(NavDebugDraw_EmptyNavMeshDrawsNothing) {
     SystemAllocator allocator;
     LineBatcher lines(allocator);
-    CHECK(DrawNavMesh(NavMesh(), NavDebugDrawOptions{}, Center, lines));
+    CHECK(DrawNavMesh(NavMesh(), NavDebugDrawOptions{}, NavRebuildingTiles{}, Center, lines));
     CHECK(lines.IsEmpty());
 }
 
@@ -445,14 +492,15 @@ TEST(NavDebugDraw_ChoosesAgent) {
     CHECK(Drawn(fixture).IsEmpty());
 }
 
-TEST(NavDebugDraw_EditorWorldDrawsFarLinesThin) {
+TEST(NavDebugDraw_EditorWorldFollowsTheSameDistances) {
     AttachFixture fixture(DebugDrawWorld{.kind = WorldKind::Editor});
     REQUIRE(fixture.ready && fixture.AddWideFloor() && fixture.Navigation().Rebuild());
     REQUIRE(Run(fixture, "navigation.draw true"));
     LineBatchSubsystem& lines = *fixture.world->GetSubsystem<LineBatchSubsystem>();
     const DebugDrawView far{Vec3d(WideFloorHalf + DefaultDistance * 2.0, 0.0, 0.0)};
     lines.DrawSources(&far);
-    CHECK(AllLines(lines.SourceBatcher(), BoundaryColor, 0.0f, DebugDepthGroup::Foreground));
+    CHECK(lines.SourceBatcher().Lines().IsEmpty() && !lines.SourceBatcher().Triangles().IsEmpty());
+    CHECK(AllLines(Drawn(fixture), BoundaryColor, BoundaryThickness, DebugDepthGroup::World));
 }
 
 // 셀이 오르내리면 다음 그리기에 바로 보이고, 올라오지 않은 tile은 회색 변이다.
@@ -481,6 +529,19 @@ TEST(NavDebugDraw_FollowsStreamedCells) {
         REQUIRE(!cells[cell].IsNull());
     }
 
+    // 이웃 셀과 맞닿는 자리에 경계 변이 있는가다.
+    const auto hasInnerBoundary = [&]() noexcept {
+        for (const BatchedLine& line : Drawn(fixture).Lines()) {
+            const Vec3d middle = (line.start + line.end) * 0.5;
+            if (line.color == BoundaryColor &&
+                math::Max(math::Abs(middle.x), math::Abs(middle.y)) < WideFloorHalf * 0.75) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    CHECK(!hasInnerBoundary());
     const double whole = boundaryLength();
     const usize wholeTriangles = Drawn(fixture).Triangles().Size();
     CHECK(whole > 0.0 && CountLines(Drawn(fixture), UnloadedTileColor) == 0);
@@ -492,20 +553,12 @@ TEST(NavDebugDraw_FollowsStreamedCells) {
     CHECK(Drawn(fixture).Triangles().Size() < wholeTriangles);
     CHECK(CountLines(Drawn(fixture), UnloadedTileColor) ==
           split.chunks[0].tiles.Size() * LinesPerTile);
-    bool innerBoundary = false;
-    for (const BatchedLine& line : Drawn(fixture).Lines()) {
-        const Vec3d middle = (line.start + line.end) * 0.5;
-        innerBoundary = innerBoundary || (line.color == BoundaryColor &&
-                                          math::Max(math::Abs(middle.x), math::Abs(middle.y)) <
-                                              WideFloorHalf * 0.75);
-    }
-
-    CHECK(innerBoundary);
+    CHECK(hasInnerBoundary());
 }
 
 // 칠하기로 닫힌 smart link는 Null area 색으로 보인다.
 TEST(NavDebugDraw_ClosedLinkUsesItsArea) {
-    constexpr Color ClosedColor(27, 27, 27, 64);
+    constexpr Color ClosedColor(28, 28, 28, 64);
     AttachFixture fixture(DebugDrawWorld{});
     REQUIRE(fixture.ready && fixture.AddFloors(NarrowBridge));
     const ObjectHandle link = SpawnSmartLevelLink(fixture, false);

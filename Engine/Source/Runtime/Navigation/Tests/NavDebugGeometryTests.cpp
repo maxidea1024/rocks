@@ -208,10 +208,32 @@ TEST(NavDebugGeometry_ReportsPaintedArea) {
         const Vec3d middle = (triangle.a + triangle.b + triangle.c) / 3.0;
         const bool inside = math::Abs(middle.x) < 300.0 && math::Abs(middle.y) < 300.0;
         CHECK((triangle.area == NavAreaObstacle) == inside);
+        CHECK(triangle.passable);
         painted += triangle.area == NavAreaObstacle ? AreaNormal(triangle).z : 0.0;
     }
 
     CHECK(painted > 500.0 * 500.0);
+}
+
+// 기본 filter가 지나지 못하는 area다(flag 0).
+TEST(NavDebugGeometry_ReportsImpassableArea) {
+    NavGeometry input;
+    REQUIRE(AddFloor(input, -FloorHalf, -FloorHalf, FloorHalf, FloorHalf, 0.0));
+    REQUIRE(input.AddBoxModifier(Bounds(-300.0, -300.0, -100.0, 300.0, 300.0, 100.0), Transform(),
+                                 NavAreaLowHeight));
+    const NavMesh navMesh =
+        BuildDefault(input, Bounds(-FloorHalf, -FloorHalf, -200.0, FloorHalf, FloorHalf, 600.0));
+    REQUIRE(navMesh.IsValid());
+    SystemAllocator allocator;
+    NavDebugGeometry geometry(allocator);
+    REQUIRE(ExtractAll(navMesh, NavDebugGeometryOptions{}, geometry));
+    usize blocked = 0;
+    for (const NavDebugTriangle& triangle : geometry.triangles) {
+        CHECK(triangle.passable == (triangle.area != NavAreaLowHeight));
+        blocked += triangle.passable ? 0u : 1u;
+    }
+
+    CHECK(blocked > 0 && blocked < geometry.triangles.Size());
 }
 
 TEST(NavDebugGeometry_OnlyRequestedParts) {
@@ -354,7 +376,7 @@ TEST(NavDebugGeometry_LinkEndsAndDirection) {
     const ExtractedLink both(true, LinkFrom(LinkStart, true));
     REQUIRE(both.found);
     CHECK(both.link.startAttached && both.link.endAttached && both.link.bidirectional);
-    CHECK(both.link.area == NavAreaObstacle);
+    CHECK(both.link.area == NavAreaObstacle && both.link.passable);
     CHECK(math::Abs(both.link.radius - LinkRadius) <= PointTolerance);
     CHECK((both.link.start - LinkStart).Length() <= HeightTolerance);
     CHECK((both.link.end - LinkEnd).Length() <= HeightTolerance);
@@ -362,6 +384,12 @@ TEST(NavDebugGeometry_LinkEndsAndDirection) {
     const ExtractedLink oneWay(true, LinkFrom(LinkStart, false));
     REQUIRE(oneWay.found);
     CHECK(oneWay.link.startAttached && oneWay.link.endAttached && !oneWay.link.bidirectional);
+
+    NavOffMeshLink closed = LinkFrom(LinkStart, true);
+    closed.area = NavAreaLowHeight;
+    const ExtractedLink impassable(true, closed);
+    REQUIRE(impassable.found);
+    CHECK(!impassable.link.passable && impassable.link.startAttached);
 
     const ExtractedLink noUpper(false, LinkFrom(LinkStart, true));
     REQUIRE(noUpper.found);
@@ -392,7 +420,10 @@ TEST(NavDebugGeometry_TilesNearestFirst) {
     REQUIRE(navMesh.IsValid() && navMesh.TileCount() == 36);
     SystemAllocator allocator;
     const Vec3d points[] = {Center, Vec3d(1234.5, -777.0, 5000.0), Vec3d(9000.0, 100.0, 0.0)};
-    const double distances[] = {1.0, 500.0, 1500.0, 3000.0, 7000.0, 1.0e5, 1.0e13};
+    // DefaultTileWidth와 그 배수는 tile의 변에 정확히 닿는다.
+    const double distances[] = {1.0,    500.0,  DefaultTileWidth, DefaultTileWidth * 2.0,
+                                1500.0, 3000.0, 7000.0,           1.0e5,
+                                1.0e13};
     for (const Vec3d& point : points) {
         Array<NavTileCoord> all(allocator);
         REQUIRE(navMesh.AppendTileCoordsNear(point, 0.0, all));

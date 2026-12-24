@@ -24,6 +24,13 @@ constexpr Color TileBoundsColor(255, 255, 64);
 constexpr Color UnloadedTileColor(128, 128, 128);
 constexpr Color FailedLinkColor(64, 64, 64);
 constexpr Color UnknownAreaColor(255, 0, 0);
+constexpr Color RebuildingColor(255, 0, 0, 64);
+constexpr Color ForbiddenColor(0, 0, 0);
+// 지은 시간 단계의 색이다. 파랑에서 빨강까지 고르게 나눈 값이다.
+constexpr Color BuildTimeColors[] = {Color(0, 0, 255, 140), Color(64, 0, 191, 140),
+                                     Color(128, 0, 128, 140), Color(191, 0, 64, 140),
+                                     Color(255, 0, 0, 140)};
+constexpr usize BuildTimeColorCount = sizeof(BuildTimeColors) / sizeof(BuildTimeColors[0]);
 
 constexpr float ThinLine = 0.0f;
 constexpr float PolygonEdgeThickness = 1.1f;
@@ -42,6 +49,9 @@ constexpr double LinkArrowSize = 30.0;
 constexpr double LinkArrowLift = 1.333;
 constexpr int LinkEndSides = 16;
 constexpr float NoLifeTime = 0.0f;
+// link는 시작점의 tile이 쥐고 끝점은 이웃 tile까지 간다. 선 거리에 걸친 link를 놓치지 않으려고 이
+// 수만큼 먼 tile의 link도 본다.
+constexpr double LinkSpanTiles = 2.0;
 
 Color Half(Color color) noexcept {
     return Color(static_cast<uint8>(color.r / 2), static_cast<uint8>(color.g / 2),
@@ -62,10 +72,11 @@ double Squared(double value) noexcept {
 // navmesh 하나를 그린다.
 class NavMeshPainter {
 public:
-    NavMeshPainter(const NavMesh& navMesh, const NavDebugDrawOptions& options, const Vec3d& viewer,
+    NavMeshPainter(const NavMesh& navMesh, const NavDebugDrawOptions& options,
+                   const NavRebuildingTiles& rebuilding, const Vec3d& viewer,
                    LineBatcher& out) noexcept
         : navMesh_(navMesh), state_(*NavMeshInternal::StateOf(navMesh)), options_(options),
-          viewer_(viewer), out_(out), geometry_(NavigationAllocator()) {
+          rebuilding_(rebuilding), viewer_(viewer), out_(out), geometry_(NavigationAllocator()) {
         if (options.offset != 0.0) {
             lift_.z = options.offset +
                       static_cast<double>(navMesh.Agent().radius) * AgentRadiusOffsetRatio;
@@ -73,6 +84,10 @@ public:
     }
 
     Result<void> Draw() noexcept {
+        if (options_.buildTimes) {
+            MeasureBuildTimes();
+        }
+
         Array<NavTileCoord> tiles(NavigationAllocator());
         if (HasReach()) {
             if (auto listed = navMesh_.AppendTileCoordsNear(viewer_, Reach(), tiles); !listed) {
@@ -94,24 +109,51 @@ public:
     }
 
 private:
-    // 선 거리보다 먼 tile도 보는가다.
-    bool LooksFar() const noexcept {
-        return options_.polygons || options_.farLines;
+    // 면을 그릴 tile이 있을 수 있는가다. 다시 짓는 tile과 지은 시간은 polygons와 상관없이 그린다.
+    bool FillsTiles() const noexcept {
+        return options_.polygons || options_.buildTimes || !rebuilding_.IsEmpty();
+    }
+
+    // link를 보는 거리다.
+    double LinkReach() const noexcept {
+        return options_.distance > 0.0
+                   ? options_.distance + LinkSpanTiles * static_cast<double>(state_.plan.tileWidth)
+                   : 0.0;
     }
 
     // tile을 보는 거리다. 0이면 모두다.
     double Reach() const noexcept {
-        if (!LooksFar()) {
-            return options_.distance;
+        if (!FillsTiles()) {
+            return LinkReach();
         }
 
-        return options_.fillDistance == 0.0 ? 0.0
-                                            : math::Max(options_.distance, options_.fillDistance);
+        return options_.fillDistance == 0.0 ? 0.0 : math::Max(LinkReach(), options_.fillDistance);
     }
 
     // Reach의 0은 모두라는 뜻이므로, 아무것도 보지 않는 설정을 가려낸다.
     bool HasReach() const noexcept {
-        return LooksFar() || options_.distance > 0.0;
+        return FillsTiles() || options_.distance > 0.0;
+    }
+
+    // 지금 있는 tile의 가장 짧은 시간과 가장 긴 시간을 찾는다.
+    void MeasureBuildTimes() noexcept {
+        bool found = false;
+        state_.tileBuildNanoseconds.ForEach([&](const uint64&, const uint64& nanoseconds) noexcept {
+            shortestBuild_ = found ? math::Min(shortestBuild_, nanoseconds) : nanoseconds;
+            longestBuild_ = found ? math::Max(longestBuild_, nanoseconds) : nanoseconds;
+            found = true;
+        });
+    }
+
+    Color BuildTimeColor(uint64 nanoseconds) const noexcept {
+        if (longestBuild_ == shortestBuild_) {
+            return BuildTimeColors[0];
+        }
+
+        const double ratio = static_cast<double>(nanoseconds - shortestBuild_) /
+                             static_cast<double>(longestBuild_ - shortestBuild_);
+        const auto step = static_cast<usize>(ratio * static_cast<double>(BuildTimeColorCount));
+        return BuildTimeColors[math::Min(step, BuildTimeColorCount - 1)];
     }
 
     double DistanceSquaredTo(NavTileCoord tile) const noexcept {
@@ -132,42 +174,62 @@ private:
     void Line(const Vec3d& start, const Vec3d& end, Color color, float thickness) noexcept {
         if (IsNear(start) && IsNear(end)) {
             out_.DrawLine(start, end, color, DebugDepthGroup::World, thickness);
-        } else if (options_.farLines) {
-            out_.DrawLine(start, end, color, DebugDepthGroup::Foreground, ThinLine);
         }
     }
 
     Result<void> DrawTile(NavTileCoord tile) noexcept {
         const double distanceSquared = DistanceSquaredTo(tile);
-        const bool drawsLines = options_.farLines || distanceSquared <= Squared(options_.distance);
-        const bool fills = options_.polygons && (options_.fillDistance == 0.0 ||
-                                                 distanceSquared <= Squared(options_.fillDistance));
+        const bool drawsLines = distanceSquared <= Squared(options_.distance);
+        const bool drawsLinks = distanceSquared <= Squared(LinkReach());
+        const bool isRebuilding = rebuilding_.Contains(tile);
+        const uint64* buildTime =
+            options_.buildTimes ? state_.tileBuildNanoseconds.Find(TileKeyOf(tile)) : nullptr;
+        const bool fills =
+            (options_.polygons || isRebuilding || buildTime != nullptr) &&
+            (options_.fillDistance == 0.0 || distanceSquared <= Squared(options_.fillDistance));
         NavDebugGeometryOptions parts;
         parts.triangles = fills || (drawsLines && options_.triangleEdges);
         parts.polyEdges = drawsLines && options_.polygonEdges;
         parts.boundaryEdges = drawsLines && options_.boundaries;
-        parts.links = drawsLines && (options_.links || options_.failedLinks);
+        parts.links = drawsLinks && (options_.links || options_.failedLinks);
         geometry_.Clear();
         if (auto extracted = navMesh_.AppendDebugGeometry(tile, parts, geometry_); !extracted) {
             return extracted;
         }
 
         if (fills) {
-            DrawPolygons();
+            DrawPolygons(isRebuilding, buildTime);
         }
 
         if (drawsLines) {
             DrawTileLines(tile);
         }
 
+        for (const NavDebugLink& link : geometry_.links) {
+            if (options_.failedLinks ||
+                (options_.links && link.startAttached && link.endAttached)) {
+                DrawLink(link);
+            }
+        }
+
         return Result<void>::Success();
     }
 
-    void DrawPolygons() noexcept {
+    // 먼저 맞는 색을 쓴다: 다시 짓는 tile, 금지, 지은 시간, area(9.6절). polygons가 꺼져 있으면
+    // tile 단위 색만 그린다.
+    void DrawPolygons(bool isRebuilding, const uint64* buildTime) noexcept {
         for (const NavDebugTriangle& triangle : geometry_.triangles) {
-            out_.DrawTriangle(triangle.a + lift_, triangle.b + lift_, triangle.c + lift_,
-                              AreaColor(triangle.area), DebugDepthGroup::World, NoLifeTime,
-                              LineBatcherNoBatchId);
+            Color color = AreaColor(triangle.area);
+            if (isRebuilding) {
+                color = RebuildingColor;
+            } else if (options_.polygons && options_.forbidden && !triangle.passable) {
+                color = ForbiddenColor;
+            } else if (buildTime != nullptr) {
+                color = BuildTimeColor(*buildTime);
+            }
+
+            out_.DrawTriangle(triangle.a + lift_, triangle.b + lift_, triangle.c + lift_, color,
+                              DebugDepthGroup::World, NoLifeTime, LineBatcherNoBatchId);
         }
     }
 
@@ -190,13 +252,6 @@ private:
         const Color boundaryColor = Half(AreaColor(NavAreaDefault));
         for (const NavDebugEdge& edge : geometry_.boundaryEdges) {
             Line(edge.start + lift_, edge.end + lift_, boundaryColor, BoundaryThickness);
-        }
-
-        for (const NavDebugLink& link : geometry_.links) {
-            if (options_.failedLinks ||
-                (options_.links && link.startAttached && link.endAttached)) {
-                DrawLink(link);
-            }
         }
 
         if (options_.tileBounds) {
@@ -233,11 +288,9 @@ private:
             highest = math::Max(highest, box.max.z);
         }
 
-        const double reach = options_.farLines ? Reach() : options_.distance;
-        const bool all = options_.farLines && reach == 0.0;
         for (const uint64 key : state_.unloadedTiles) {
             const NavTileCoord tile = TileOfKey(key);
-            if (all || DistanceSquaredTo(tile) <= Squared(reach)) {
+            if (DistanceSquaredTo(tile) <= Squared(options_.distance)) {
                 OutlineTile(tile, (lowest + highest) / 2.0, UnloadedTileColor);
             }
         }
@@ -247,7 +300,10 @@ private:
         const Vec3d start = link.start + lift_;
         const Vec3d end = link.end + lift_;
         const bool usable = link.startAttached || (link.bidirectional && link.endAttached);
-        const Color color = usable ? ThreeQuarters(AreaColor(link.area)) : FailedLinkColor;
+        const Color color = !usable ? FailedLinkColor
+                            : options_.forbidden && !link.passable
+                                ? ForbiddenColor
+                                : ThreeQuarters(AreaColor(link.area));
         DrawLinkArc(start, end, link.bidirectional, color);
 
         const Vec3d arrowLift(0.0, 0.0, (end - start).Length() * LinkArrowLift);
@@ -312,17 +368,21 @@ private:
     const NavMesh& navMesh_;
     const NavMesh::State& state_;
     const NavDebugDrawOptions& options_;
+    const NavRebuildingTiles& rebuilding_;
     const Vec3d viewer_;
     LineBatcher& out_;
     NavDebugGeometry geometry_;
     Vec3d lift_;
+    uint64 shortestBuild_ = 0;
+    uint64 longestBuild_ = 0;
 };
 
 } // namespace
 
 Result<void> DrawNavMesh(const NavMesh& navMesh, const NavDebugDrawOptions& options,
-                         const Vec3d& viewer, LineBatcher& out) noexcept {
-    return navMesh.IsValid() ? NavMeshPainter(navMesh, options, viewer, out).Draw()
+                         const NavRebuildingTiles& rebuilding, const Vec3d& viewer,
+                         LineBatcher& out) noexcept {
+    return navMesh.IsValid() ? NavMeshPainter(navMesh, options, rebuilding, viewer, out).Draw()
                              : Result<void>::Success();
 }
 

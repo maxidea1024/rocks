@@ -13,6 +13,8 @@ struct NavDebugTriangle {
     Vec3d b;
     Vec3d c;
     uint8 area = NavAreaDefault;
+    // navmesh 기본 filter가 이 다각형을 지날 수 있는가다.
+    bool passable = true;
 };
 
 // 다각형 변의 한 도막이다. 면의 높이를 따라 detail 정점마다 끊긴다.
@@ -32,6 +34,8 @@ struct NavDebugLink {
     // 그 끝이 다각형에 붙었는가다.
     bool startAttached = false;
     bool endAttached = false;
+    // navmesh 기본 filter가 이 연결을 지날 수 있는가다.
+    bool passable = true;
 };
 
 // 디버그 표시와 도구가 navmesh에서 꺼내는 형상이다(Docs/Design/Navigation 9.4절 — UE

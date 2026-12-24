@@ -12,6 +12,9 @@ namespace {
 constexpr NavDebugDrawOptions Defaults;
 constexpr double MaxDrawOffset = 1000.0;
 constexpr double MaxDrawDistance = 1.0e7;
+constexpr double DefaultRebuiltMilliseconds = 200.0;
+constexpr double MaxRebuiltMilliseconds = 60000.0;
+constexpr double MillisecondsPerSecond = 1000.0;
 
 constinit CVar<bool> DrawVar =
     cvar::Var("navigation.draw", false)
@@ -50,6 +53,35 @@ constinit CVar<bool> DrawTileBoundsVar =
     cvar::Var("navigation.draw_tile_bounds", Defaults.tileBounds)
         .Help("Outlines the navigation mesh tiles (gray: the streaming cell is not loaded).");
 
+constinit CVar<bool> DrawRebuildingVar =
+    cvar::Var("navigation.draw_rebuilding", true)
+        .Help("Fills the tiles that wait for a rebuild, are being rebuilt or were just rebuilt "
+              "with red.");
+
+constinit CVar<double> DrawRebuiltTimeVar =
+    cvar::Var("navigation.draw_rebuilt_time_ms", DefaultRebuiltMilliseconds)
+        .Help("How long a rebuilt tile stays red (milliseconds; 0: not at all).")
+        .Range(0.0, MaxRebuiltMilliseconds);
+
+constinit CVar<bool> DrawForbiddenVar =
+    cvar::Var("navigation.draw_forbidden", Defaults.forbidden)
+        .Help("Draws the polygons and links that the default query filter does not pass in "
+              "black.");
+
+constinit CVar<bool> DrawBuildTimesVar =
+    cvar::Var("navigation.draw_build_times", Defaults.buildTimes)
+        .Help("Colors the tiles by how long they took to build (blue: shortest, red: longest).");
+
+constinit CVar<bool> DrawGeometryVar =
+    cvar::Var("navigation.draw_geometry", false)
+        .Help("Fills the collision geometry that the navigation mesh is built from (worlds that "
+              "rebuild at runtime).");
+
+constinit CVar<bool> DrawElementsVar =
+    cvar::Var("navigation.draw_elements", false)
+        .Help("Draws the bounds of the elements that affect the navigation mesh (worlds that "
+              "rebuild at runtime).");
+
 constinit CVar<double> DrawOffsetVar =
     cvar::Var("navigation.draw_offset", Defaults.offset)
         .Help("Height the drawing is raised by (cm; a tenth of the agent radius is added unless "
@@ -58,8 +90,7 @@ constinit CVar<double> DrawOffsetVar =
 
 constinit CVar<double> DrawDistanceVar =
     cvar::Var("navigation.draw_distance", Defaults.distance)
-        .Help("Horizontal distance from the camera for drawing lines (cm; the level editor draws "
-              "farther lines thin).")
+        .Help("Horizontal distance from the camera for drawing lines (cm).")
         .Range(0.0, MaxDrawDistance);
 
 constinit CVar<double> DrawFillDistanceVar =
@@ -85,7 +116,9 @@ Result<void> RegisterNavDebugConfig(config::ConfigContext& context) noexcept {
 
     return RegisterAll(context, DrawVar, DrawAgentVar, DrawPolygonsVar, DrawBoundariesVar,
                        DrawLinksVar, DrawFailedLinksVar, DrawPolygonEdgesVar, DrawTriangleEdgesVar,
-                       DrawTileBoundsVar, DrawOffsetVar, DrawDistanceVar, DrawFillDistanceVar);
+                       DrawTileBoundsVar, DrawRebuildingVar, DrawRebuiltTimeVar, DrawForbiddenVar,
+                       DrawBuildTimesVar, DrawGeometryVar, DrawElementsVar, DrawOffsetVar,
+                       DrawDistanceVar, DrawFillDistanceVar);
 }
 
 NavDebugConfig ReadNavDebugConfig(World& world) noexcept {
@@ -96,6 +129,10 @@ NavDebugConfig ReadNavDebugConfig(World& world) noexcept {
 
     const auto scope = world.CVarScope();
     config.enabled = DrawVar.Get(scope);
+    if (!config.enabled) {
+        return config;
+    }
+
     config.agent = DrawAgentVar.Get(scope);
     NavDebugDrawOptions& options = config.options;
     options.polygons = DrawPolygonsVar.Get(scope);
@@ -108,7 +145,12 @@ NavDebugConfig ReadNavDebugConfig(World& world) noexcept {
     options.offset = DrawOffsetVar.Get(scope);
     options.distance = DrawDistanceVar.Get(scope);
     options.fillDistance = DrawFillDistanceVar.Get(scope);
-    options.farLines = world.Kind() == WorldKind::Editor;
+    options.forbidden = DrawForbiddenVar.Get(scope);
+    options.buildTimes = DrawBuildTimesVar.Get(scope);
+    config.rebuilding = DrawRebuildingVar.Get(scope);
+    config.rebuiltSeconds = DrawRebuiltTimeVar.Get(scope) / MillisecondsPerSecond;
+    config.geometry = DrawGeometryVar.Get(scope);
+    config.elements = DrawElementsVar.Get(scope);
     return config;
 }
 

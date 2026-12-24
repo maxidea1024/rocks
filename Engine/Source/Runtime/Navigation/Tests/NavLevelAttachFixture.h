@@ -178,6 +178,8 @@ struct DebugDrawWorld {
     bool lines = true;
     // 거짓이면 World에 설정 문맥이 없다.
     bool configured = true;
+    // tile job을 도는 worker다. fixture보다 오래 산다.
+    WorkerScheduler* scheduler = nullptr;
 };
 
 struct AttachFixture {
@@ -205,7 +207,7 @@ struct AttachFixture {
         subsystemTypes[0] = NavigationWorldSubsystem::Type();
         subsystemTypes[1] = LineBatchSubsystem::Type();
         CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, options.lines ? 2 : 1),
-                    options.kind, nullptr, options.configured ? &context : nullptr);
+                    options.kind, options.scheduler, options.configured ? &context : nullptr);
     }
 
     explicit AttachFixture(PhysicsEditorWorld) noexcept

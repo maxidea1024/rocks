@@ -76,12 +76,14 @@ bool HasLinkAt(const dtMeshTile& tile, const dtPoly& poly, unsigned char edge) n
 struct Extraction {
     const dtMeshTile& tile;
     const Vec3d& origin;
+    const navigation::NavFilterCosts& filter;
     const NavDebugGeometryOptions& options;
     NavDebugGeometry& out;
 };
 
 Result<void> AddTriangles(const Extraction& extraction, const dtPoly& poly,
                           const dtPolyDetail& detail) noexcept {
+    const bool passable = extraction.filter.Passes(poly.flags, poly.getArea());
     for (int i = 0; i < detail.triCount; ++i) {
         const unsigned char* corners = DetailTriangle(extraction.tile, detail, i);
         Vec3d points[TriangleCorners];
@@ -91,7 +93,7 @@ Result<void> AddTriangles(const Extraction& extraction, const dtPoly& poly,
         }
 
         // 좌표 변환이 손잡이를 바꾸므로 감김을 뒤집는다(NavCoordinates.h).
-        const NavDebugTriangle triangle{points[0], points[2], points[1], poly.getArea()};
+        const NavDebugTriangle triangle{points[0], points[2], points[1], poly.getArea(), passable};
         if (auto added = extraction.out.triangles.TryPushBack(triangle); !added) {
             return added;
         }
@@ -170,6 +172,7 @@ Result<void> AddLink(const Extraction& extraction, const dtPoly& poly,
     link.bidirectional = (connection.flags & DT_OFFMESH_CON_BIDIR) != 0;
     link.startAttached = HasLinkAt(extraction.tile, poly, LinkStartEdge);
     link.endAttached = HasLinkAt(extraction.tile, poly, LinkEndEdge);
+    link.passable = extraction.filter.Passes(poly.flags, poly.getArea());
     return extraction.out.links.TryPushBack(link);
 }
 
@@ -232,9 +235,14 @@ Result<void> ListNearTiles(const NavMesh::State& state, const Vec3d& point, doub
                            Array<NearTile>& found) noexcept {
     const dtNavMesh& mesh = *state.mesh;
     const Vec3d reach(distance, distance, 0.0);
-    const navigation::NavBoundsTiles range =
+    navigation::NavBoundsTiles range =
         navigation::TilesOf(Box<double>(point - reach, point + reach), state.origin,
                             static_cast<double>(state.plan.tileWidth));
+    // 거리에 변만 닿는 tile은 이 범위의 한 칸 밖이다. 거리는 AddNearTile이 정확히 거른다.
+    range.firstX -= 1.0;
+    range.lastX += 1.0;
+    range.firstY -= 1.0;
+    range.lastY += 1.0;
     const double columns = range.lastX - range.firstX + 1.0;
     const double rows = range.lastY - range.firstY + 1.0;
     const bool indexable =
@@ -281,7 +289,8 @@ Result<void> NavMesh::AppendDebugGeometry(NavTileCoord coord,
     const usize polyEdges = out.polyEdges.Size();
     const usize boundaryEdges = out.boundaryEdges.Size();
     const usize links = out.links.Size();
-    Result<void> extracted = ExtractTile(Extraction{*tile, state_->origin, options, out});
+    Result<void> extracted =
+        ExtractTile(Extraction{*tile, state_->origin, state_->filter.Costs(), options, out});
     if (!extracted) {
         (void)out.triangles.TryResize(triangles);
         (void)out.polyEdges.TryResize(polyEdges);

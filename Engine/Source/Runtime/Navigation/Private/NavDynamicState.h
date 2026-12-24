@@ -2,6 +2,7 @@
 
 // 실행 중 navmesh 갱신 상태다(Docs/Design/Navigation 4.10절 NV4a3a — 색인·dirty 영역·agent별 대기
 // tile).
+#include "NavDebugCollection.h"
 #include "NavElementIndex.h"
 #include "NavNoticeOrigin.h"
 #include "NavTileJob.h"
@@ -60,7 +61,8 @@ struct NavPendingTile {
 struct NavPendingTiles {
     NavPendingTiles() noexcept
         : queue(NavigationAllocator()), queued(NavigationAllocator()),
-          building(NavigationAllocator()), active(NavigationAllocator()) {
+          building(NavigationAllocator()), active(NavigationAllocator()),
+          rebuiltUntil(NavigationAllocator()) {
     }
 
     // 대기를 비운다(짓는 중 집합·문맥은 그대로).
@@ -75,6 +77,10 @@ struct NavPendingTiles {
     HashSet<uint64> building;
     // 활성 tile 좌표 열쇠다(4.10절 NV4c — 활성 tile 모드에서만 쓴다, UE ActiveTileSet).
     HashSet<uint64> active;
+    // 막 붙은 좌표와 붉게 두는 끝 시각이다(displayTime 기준, 9.6절 ND79). 디버그 표시가 켜져 있을
+    // 때만 적는다. 가장 늦은 끝이 지나면 비운다.
+    HashMap<uint64, double> rebuiltUntil;
+    double lastRebuiltUntil = 0.0;
     uint64 nextSequence = 0;
     // 붙이기 세대다(5.5절 NV5d — 레벨 데이터 붙이기·떼기 때 올린다, job이 낼 때 담는다).
     uint64 attachStamp = 0;
@@ -152,6 +158,10 @@ struct NavDynamicState {
     // NextInvokersUpdateTime).
     double worldTime = 0.0;
     double nextInvokerUpdate = 0.0;
+    // 멈춤과 시간 배율을 따르지 않는 시간이다(디버그 표시).
+    double displayTime = 0.0;
+    // 디버그 표시가 모아 둔 입력 형상이다(9.6절 ND80).
+    NavDebugCollection debugCollection;
     // 내기를 시작하는 agent다(Tick마다 돈다 — 한 agent의 독점 방지).
     usize nextAgent = 0;
     // Submit 역압력(CapacityExceeded)이 짓는 중 job 없이 이어진 Tick 수와 그 Warning을 남겼는지다.

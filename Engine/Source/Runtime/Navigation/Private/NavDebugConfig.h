@@ -25,6 +25,14 @@ struct NavDebugConfig {
     bool enabled = false;
     int32 agent = 0;
     NavDebugDrawOptions options;
+    // 다시 짓는 tile을 붉게 그린다.
+    bool rebuilding = false;
+    // 붙은 tile을 붉게 두는 시간(초)이다.
+    double rebuiltSeconds = 0.0;
+    // 수집한 입력 형상을 그린다.
+    bool geometry = false;
+    // nav element 색인의 요소 상자를 그린다.
+    bool elements = false;
 };
 
 // 콘솔 영역 navigation과 디버그 표시 CVar를 등록한다(Docs/Design/Navigation 9.5절). 시험이 자기

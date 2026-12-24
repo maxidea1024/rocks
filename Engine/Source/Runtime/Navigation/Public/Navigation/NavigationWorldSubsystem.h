@@ -41,6 +41,7 @@ struct NavAsyncPathList;
 struct NavIndexedElement;
 struct NavNoticeOrigin;
 struct NavDirtyArea;
+struct NavDebugConfig;
 enum class NavDirtyFrozen : uint8;
 class NavCrowdManager;
 } // namespace navigation
@@ -601,6 +602,11 @@ private:
     // 다시 지은 tile을 commit한다. 데이터 모드에서 자리가 모자라면 키우고, 그래도 안 되면 Warning
     // 뒤 묶음을 버리고 성공이다(전체 다시 짓기를 부르지 않는다).
     Result<void> CommitRebuiltTiles(usize agent, Span<NavTileData> tiles) noexcept;
+    // 디버그 표시가 켜져 있으면 막 붙은 tile을 적는다(9.6절 ND79).
+    void NoteRebuiltTiles(usize agent, Span<const NavTileData> tiles) noexcept;
+    // 형상과 색인의 디버그 표시다(9.6절). 오류: 수집과 할당 실패.
+    Result<void> DrawDebugInputs(const navigation::NavDebugConfig& config, const Vec3d& viewer,
+                                 LineBatcher& out) noexcept;
     // 데이터 모드의 전체 다시 짓기 대체다(색인 다시 채우기 뒤 경계 좌표를 모두 대기에 넣는다).
     bool RequeueLevelDataTiles() noexcept;
     // components의 link 컴포넌트를 모두 투영해 link 표를 새로 만든다(대기를 비운다 — 시작 빌드·

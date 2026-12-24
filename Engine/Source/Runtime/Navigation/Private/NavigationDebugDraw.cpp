@@ -1,15 +1,45 @@
-// World 내비게이션 시스템의 디버그 표시(Docs/Design/Navigation 9.5절 NV8a).
+// World 내비게이션 시스템의 디버그 표시(Docs/Design/Navigation 9.5·9.6절).
 #include <Navigation/NavigationWorldSubsystem.h>
 
 #include "NavDebugConfig.h"
 #include "NavDebugDraw.h"
+#include "NavDebugElements.h"
+#include "NavDynamicState.h"
+#include "NavPhysicsSettings.h"
 #include "NavigationLog.h"
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <World/Debug/LineBatcher.h>
 #include <World/World.h>
+#include <string.h>
 
 namespace rocks {
+
+namespace {
+
+// agent의 다시 짓는 tile이다. 실행 중 갱신이 없거나 표시를 끄면 비어 있다.
+navigation::NavRebuildingTiles RebuildingTilesOf(const navigation::NavDynamicState* state,
+                                                 const navigation::NavDebugConfig& config,
+                                                 usize agent) noexcept {
+    navigation::NavRebuildingTiles tiles;
+    if (state == nullptr || !config.rebuilding || agent >= state->pending.Size()) {
+        return tiles;
+    }
+
+    const navigation::NavPendingTiles& pending = state->pending[agent];
+    tiles.queued = &pending.queued;
+    tiles.building = &pending.building;
+    tiles.now = state->displayTime;
+    if (tiles.now < pending.lastRebuiltUntil) {
+        tiles.rebuiltUntil = &pending.rebuiltUntil;
+    }
+
+    return tiles;
+}
+
+} // namespace
 
 void NavigationWorldSubsystem::DrawDebug(const DebugDrawView& view, LineBatcher& out) noexcept {
     if (world_ == nullptr) {
@@ -17,26 +47,100 @@ void NavigationWorldSubsystem::DrawDebug(const DebugDrawView& view, LineBatcher&
     }
 
     const navigation::NavDebugConfig config = navigation::ReadNavDebugConfig(*world_);
+    // 쓰지 않는 동안 모은 형상을 쥐고 있지 않는다.
+    if (dynamic_ && dynamic_->debugCollection.valid && !(config.enabled && config.geometry)) {
+        dynamic_->debugCollection = navigation::NavDebugCollection();
+    }
+
     if (!config.enabled) {
         return;
     }
 
+    const auto report = [&](const char* what, ErrorCode error) noexcept {
+        if (!debugDrawFailureLogged_) {
+            debugDrawFailureLogged_ = true;
+            Log::Warning(navigation::LogNavigation,
+                         "Navigation debug drawing is incomplete ({Part}: {Error}; reported once "
+                         "per world)",
+                         StringView(what, strlen(what)), ErrorCodeName(error));
+        }
+    };
     for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
         if (config.agent != navigation::NavDrawAllAgents &&
             static_cast<usize>(config.agent) != agent) {
             continue;
         }
 
-        Result<void> drawn =
-            navigation::DrawNavMesh(navMeshes_[agent], config.options, view.location, out);
-        if (!drawn && !debugDrawFailureLogged_) {
-            debugDrawFailureLogged_ = true;
-            Log::Warning(navigation::LogNavigation,
-                         "Navmesh of supported agent {Index} could not be drawn ({Error}; reported "
-                         "once per world)",
-                         agent, ErrorCodeName(drawn.Error()));
+        if (Result<void> drawn = navigation::DrawNavMesh(
+                navMeshes_[agent], config.options, RebuildingTilesOf(dynamic_.Get(), config, agent),
+                view.location, out);
+            !drawn) {
+            report("navmesh", drawn.Error());
         }
     }
+
+    if (Result<void> drawn = DrawDebugInputs(config, view.location, out); !drawn) {
+        report("build input", drawn.Error());
+    }
+}
+
+Result<void> NavigationWorldSubsystem::DrawDebugInputs(const navigation::NavDebugConfig& config,
+                                                       const Vec3d& viewer,
+                                                       LineBatcher& out) noexcept {
+    if (!dynamic_) {
+        return Result<void>::Success();
+    }
+
+    navigation::NavDynamicState& state = *dynamic_;
+    if (config.geometry) {
+        const PhysicsSettings defaultPhysics;
+        if (Result<bool> updated = navigation::UpdateDebugCollection(
+                *world_, navigation::PhysicsOf(*world_, defaultPhysics), areas_, state,
+                config.options.fillDistance, viewer, collectWarnings_, state.debugCollection);
+            !updated) {
+            return Result<void>::Failure(updated.Error());
+        }
+
+        navigation::DrawDebugCollection(state.debugCollection, viewer, out);
+    }
+
+    if (!config.elements) {
+        return Result<void>::Success();
+    }
+
+    if (Result<void> drawn = navigation::DrawNavElements(state.index, config.options, viewer, out);
+        !drawn) {
+        return drawn;
+    }
+
+    return navigation::DrawNavElements(state.frozenIndex, config.options, viewer, out);
+}
+
+void NavigationWorldSubsystem::NoteRebuiltTiles(
+    [[maybe_unused]] usize agent, [[maybe_unused]] Span<const NavTileData> tiles) noexcept {
+#if ROCKS_DEBUG_DRAWING
+    if (!dynamic_ || tiles.IsEmpty()) {
+        return;
+    }
+
+    navigation::NavPendingTiles& pending = dynamic_->pending[agent];
+    const double now = dynamic_->displayTime;
+    if (now >= pending.lastRebuiltUntil) {
+        pending.rebuiltUntil.Clear();
+    }
+
+    const navigation::NavDebugConfig config = navigation::ReadNavDebugConfig(*world_);
+    if (!config.enabled || !config.rebuilding || config.rebuiltSeconds == 0.0) {
+        return;
+    }
+
+    const double until = now + config.rebuiltSeconds;
+    pending.lastRebuiltUntil = math::Max(pending.lastRebuiltUntil, until);
+    for (const NavTileData& tile : tiles) {
+        // 적지 못한 tile은 붉게 보이지 않을 뿐이다. navmesh는 이미 바뀌었다.
+        (void)pending.rebuiltUntil.InsertOrAssign(navigation::TileKeyOf(tile.Coord()), until);
+    }
+#endif
 }
 
 } // namespace rocks

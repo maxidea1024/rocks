@@ -5,6 +5,7 @@
 #include "NavBuildLimits.h"
 #include "NavCrowdManager.h"
 #include "NavDynamicState.h"
+#include "NavElementCollection.h"
 #include "NavLevelDataState.h"
 #include "NavCustomLinkTable.h"
 #include "NavLevelDataAccess.h"
@@ -307,10 +308,9 @@ bool CoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
     return a.y != b.y ? a.y < b.y : a.x < b.x;
 }
 
-// 대기 tile 하나의 형상을 geometry에 모은다: 입력 범위 → 색인 질의(handle 순) → 수집. 고정 형상이
-// 있으면(DynamicModifiersOnly) 고정 색인도 질의해 handle 순으로 합치고, 따라가는 색인에 없는
-// handle은 고정 삼각형을 쓴다. 게임 스레드에서 부른다(worker job은 모은 형상을 소유한다 — 4.10절
-// NV4b). link는 link 표에서 입력 범위와 닿는 원소를 handle 순으로 더한다(6.3.2절).
+// 대기 tile 하나의 형상을 geometry에 모은다(CollectElementsInBox). 게임 스레드에서 부른다(worker
+// job은 모은 형상을 소유한다 — 4.10절 NV4b). link는 link 표에서 입력 범위와 닿는 원소를 handle
+// 순으로 더한다(6.3.2절).
 Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
                                 const NavAreaTable& areas, const navigation::NavDynamicState& state,
                                 const navigation::NavLinkTable& links, const NavMesh& navMesh,
@@ -321,60 +321,10 @@ Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
         return Result<void>::Failure(range.Error());
     }
 
-    handles.Clear();
-    if (Result<void> found = state.index.Query(range.Value(), handles); !found) {
-        return Result<void>::Failure(found.Error());
-    }
-
-    if (!state.frozenIndex.IsActive()) {
-        if (Result<void> collected =
-                CollectNavElements(world, physics, areas, handles.View(), geometry, &warnings);
-            !collected) {
-            return Result<void>::Failure(collected.Error());
-        }
-
-        return navigation::AppendTableLinks(links, &range.Value(), nullptr, geometry);
-    }
-
-    if (Result<void> found = state.frozenIndex.Query(range.Value(), handles); !found) {
-        return Result<void>::Failure(found.Error());
-    }
-
-    // 따라가는 색인과 고정 색인 handle을 늘 handle 순으로 합친다(같은 tile 입력 순서가 짓는 때와
-    // 무관하다 — 5.5절 NV5d).
-    algo::Sort(handles.View(), &ObjectHandleLess);
-
-    const Array<Vec3d>& vertices = state.frozenGeometry.vertices;
-    const Array<uint32>& indices = state.frozenGeometry.indices;
-    for (usize i = 0; i < handles.Size(); ++i) {
-        const ObjectHandle handle = handles[i];
-        if (i > 0 && handles[i - 1] == handle) {
-            continue;
-        }
-
-        if (state.index.Find(handle) != nullptr) {
-            if (Result<void> collected =
-                    CollectNavElements(world, physics, areas, Span<const ObjectHandle>(&handle, 1),
-                                       geometry, &warnings);
-                !collected) {
-                return Result<void>::Failure(collected.Error());
-            }
-
-            continue;
-        }
-
-        const navigation::NavFrozenRange* frozen = state.frozenRanges.Find(handle);
-        if (frozen == nullptr) {
-            continue;
-        }
-
-        for (usize t = frozen->firstIndex; t + 2 < frozen->indexEnd; t += 3) {
-            if (Result<void> added = geometry.AddTriangle(
-                    vertices[indices[t]], vertices[indices[t + 1]], vertices[indices[t + 2]]);
-                !added) {
-                return Result<void>::Failure(added.Error());
-            }
-        }
+    if (Result<void> collected = navigation::CollectElementsInBox(
+            world, physics, areas, state, range.Value(), handles, warnings, geometry);
+        !collected) {
+        return collected;
     }
 
     return navigation::AppendTableLinks(links, &range.Value(), nullptr, geometry);
@@ -1506,6 +1456,7 @@ void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcep
     // invoker 갱신 시각은 World 시간이다(일시정지·시간 배율을 따른다 — UE GetTimeSeconds).
     if (dynamic_) {
         dynamic_->worldTime += context.deltaSeconds;
+        dynamic_->displayTime += context.unscaledDeltaSeconds;
     }
 
     // 지연 전체 다시 짓기는 일시정지·시간 배율과 상관없이 센다(편집기 끌기).
@@ -2200,6 +2151,7 @@ void NavigationWorldSubsystem::DiscardTileJobs() noexcept {
     for (navigation::NavPendingTiles& pending : state.pending) {
         pending.Clear();
         pending.building.Clear();
+        pending.rebuiltUntil.Clear();
     }
 
     // 시작 전 job은 회수하고 실행 중 job은 끝나기를 기다린다(UE EnsureCompletion — job 하나 길이).
@@ -3481,6 +3433,7 @@ Result<void> NavigationWorldSubsystem::CommitRebuiltTiles(usize agent,
         }
     }
 
+    NoteRebuiltTiles(agent, Span<const NavTileData>(tiles.Data(), commitCount));
     return Result<void>::Success();
 }
 

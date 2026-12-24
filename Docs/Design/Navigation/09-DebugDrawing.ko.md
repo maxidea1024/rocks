@@ -11,7 +11,7 @@ NV8이다. 지은 navmesh와 링크를 World에 겹쳐 그린다. 선행이던 �
 - **켜기.** 뷰포트의 show flag `Navigation`이다. 바뀜을 1초마다 확인한다(:1849). navmesh마다 `bEnableDrawing`도 참이어야 그린다(:1911).
 - **무엇을.** `ARecastNavMesh`의 `bDraw*` 필드 스물넷이 정한다(`RecastNavMesh.h:585–664`). 처음부터 켜진 것은 면, 경계 변, 유효한 링크, 화면 글자다(`RecastNavMesh.cpp:505–510`).
 - **자리.** 모든 점을 `DrawOffset`(10 cm)에 agent 반경의 1/10을 더한 만큼 올린다. `DrawOffset`이 0이면 더하지 않는다(:690–693). 반경이 다른 navmesh가 겹쳐 깜박이지 않게 하려는 것이다.
-- **거리.** 선은 양 끝이 카메라에서 수평 `DefaultDrawDistance`(5,000 cm — `BaseEngine.ini:3050`) 안일 때 제 굵기로 그린다. 밖이면 에디터에서만 굵기 0으로 장면 위에 그린다(`bUseThickLines` — :1451). 면은 거리와 상관없이 모두 그린다.
+- **거리.** 선은 양 끝이 카메라에서 수평 `DefaultDrawDistance`(5,000 cm — `BaseEngine.ini:3050`) 안일 때만 그린다(`LineInView` — :76). 에디터에서 먼 선을 굵기 0으로 그리는 가지(`bUseThickLines` — :1580)가 있지만, 같은 거리로 먼저 걸러져 닿지 않는다. 면은 거리와 상관없이 모두 그린다.
 - **색.** 기본 area는 (140, 255, 0, 164), 그 밖은 area의 `DrawColor`다. 경계 변은 기본 색의 절반 밝기(`DarkenColor`), 링크는 area 색의 3/4 밝기(`SemiDarkenColor`)다. 한쪽 끝이라도 붙지 못한 링크는 `bDrawFailedNavLinks`가 켜졌을 때만 그린다.
 - **갱신.** navmesh가 바뀌면 그릴 자료를 모두 다시 모은다.
 
@@ -24,6 +24,8 @@ NV8이다. 지은 navmesh와 링크를 World에 겹쳐 그린다. 선행이던 �
 | ND75 | 그릴 자료 | 매 프레임 거리 안의 tile에서 바로 꺼낸다. 캐시하지 않는다 | 이웃 tile이 붙거나 떨어지면 자기 tile이 그대로여도 경계 변과 링크 상태가 바뀐다. 거리로 걸러 양이 적고, 꺼져 있으면 비용이 없다 |
 | ND76 | 면의 거리 | 면도 거리로 거른다. `navigation.draw_fill_distance` 기본 20,000 cm, 0이면 모두 | 디버그 삼각형은 batcher 하나에 262,144개까지다. 2 km 바닥은 tile이 43,264개라 모두 그리면 넘을 수 있다 |
 | ND77 | 그릴 agent | `navigation.draw_agent`다. 기본 0번, −1이면 모두 | UE `bEnableDrawing`도 navmesh마다 고른다. 겹친 면은 읽기 어렵다 |
+| ND79 | 다시 짓는 tile | 기다리는 tile, 짓는 tile, 막 붙은 tile을 모두 붉게 | UE는 막 붙은 tile만 0.2초 표시하고 에디터 빌드에만 있다. 밀린 양과 자리도 보여야 갱신이 늦는 까닭을 안다 |
+| ND80 | 입력 형상의 캐시 | 모은 형상을 색인이 바뀔 때까지 쥔다(ND75의 예외) | 모으기는 충돌 형상을 삼각형으로 푸는 일이라 tile에서 꺼내기보다 비싸다. 바뀜은 색인의 판 하나로 안다 |
 | ND78 | 글자 | NV8c로 나눈다 | World 글자 `DrawDebugString`이 아직 없다(렌더러 39.5d절). 임시 표시를 만들지 않는다 |
 
 ## 9.3 World 접점(NV8a)
@@ -87,22 +89,37 @@ public:
 | `navigation.draw_triangle_edges` | false | 삼각형의 모든 변 | `bDrawTriangleEdges` |
 | `navigation.draw_tile_bounds` | false | tile 상자의 가운데 높이 네 변 | `bDrawTileBounds` |
 | `navigation.draw_offset` | 10 | 올리는 높이(cm) | `DrawOffset` |
-| `navigation.draw_distance` | 5000 | 선을 제 굵기로 그리는 거리(cm) | `DefaultDrawDistance` |
+| `navigation.draw_distance` | 5000 | 선을 그리는 거리(cm). 두 끝이 모두 안이어야 그린다 | `DefaultDrawDistance` |
 | `navigation.draw_fill_distance` | 20000 | 면을 그리는 거리(cm), 0이면 모두 | 없음(ND76) |
 
 - 색, 굵기, 링크의 호(높이 0.4배, 네 마디)와 화살촉(30 cm), 한 방향 링크의 높이 차이는 UE 값이다. 굵기는 경계 변 4, 다각형 변 1.1, 링크 2, 삼각형 변과 tile 상자 0이다.
-- 먼 선은 편집 World에서만 굵기 0, `Foreground`로 그린다. 그때도 두 거리 가운데 먼 쪽보다 먼 tile은 보지 않는다(`draw_fill_distance`가 0이면 모두 본다).
+- 거리 규칙은 게임과 편집 World가 같다. 링크는 시작점의 tile이 쥐고 끝점은 이웃 tile까지 가므로, 선 거리보다 tile 둘만큼 먼 tile의 링크도 꺼내 도막마다 거리를 본다.
 - 스트리밍 셀의 붙지 않은 tile은 그릴 것이 없다. `draw_tile_bounds`가 켜지면 거리 안의 미상주 좌표(5.7절)를 회색 네 변으로 그린다. 높이는 navmesh 경계의 가운데다.
 
 ## 9.6 나머지 자료(NV8b)
 
-- 다시 짓는 중인 tile을 붉은 면(255, 0, 0, 64)으로 그린다(`bDistinctlyDrawTilesBeingBuilt` — 기본 참).
-- `navigation.draw_geometry`: 수집한 입력 형상을 흰 면(255, 255, 255, 40)으로 그린다(`bDrawPathCollidingGeometry`).
-- `navigation.draw_elements`: nav element 색인의 상자를 흰 선으로 그린다(`bDrawOctree`).
-- `navigation.draw_forbidden`: 기본 filter가 금지한 다각형을 검게 그린다(`bDrawMarkedForbiddenPolys`).
-- `navigation.draw_build_times`: tile을 지은 시간의 순위를 파랑에서 빨강으로 그린다(`bDrawTileBuildTimesHeatMap`). 지은 시간은 개발 빌드에서만 기록한다.
+| CVar | 기본 | 뜻 | UE |
+|---|---|---|---|
+| `navigation.draw_rebuilding` | true | 다시 짓는 tile을 붉은 면(255, 0, 0, 64)으로 | `bDistinctlyDrawTilesBeingBuilt` |
+| `navigation.draw_rebuilt_time_ms` | 200 | 다시 지어 붙인 tile을 붉게 두는 시간. 0이면 두지 않는다 | `ai.nav.RecentlyBuildTileDisplayTime` 0.2초 |
+| `navigation.draw_forbidden` | false | 기본 filter가 지나지 못하는 다각형과 링크를 검게 | `bDrawMarkedForbiddenPolys` |
+| `navigation.draw_build_times` | false | tile을 지은 시간을 다섯 단계 색으로, 파랑(짧음)에서 빨강(김)까지 | `bDrawTileBuildTimesHeatMap` |
+| `navigation.draw_geometry` | false | 수집한 입력 형상을 흰 면(255, 255, 255, 40)으로 | `bDrawPathCollidingGeometry` |
+| `navigation.draw_elements` | false | nav element 색인의 요소 상자를 흰 선으로 | `bDrawOctree`·`bDrawOctreeDetails` |
 
-형상과 색인은 실행 중 갱신이 켜진 World에만 있다. 없으면 그리지 않는다.
+형상과 색인은 실행 중 갱신이 켜진 World에만 있다. 없으면 그리지 않는다. 다시 짓는 tile도 그렇다.
+
+**면의 색.** 다시 짓는 tile, 금지된 다각형, 지은 시간, area의 차례로 먼저 맞는 색을 쓴다(UE `GetTilesDebugGeometry`와 같다). 다시 짓는 tile과 지은 시간은 `draw_polygons`가 꺼져 있어도 그린다. 금지된 다각형은 `draw_polygons`를 따른다.
+
+**다시 짓는 tile(ND79).** 대기열에 있거나, worker가 짓고 있거나, 붙은 지 `draw_rebuilt_time_ms`가 지나지 않은 좌표다. 시간은 Tick의 배율 없는 시간으로 잰다. 표시가 켜져 있을 때만 적는다. 전체 빌드는 적지 않고, 적어 둔 것을 비운다. 아직 다각형이 없는 좌표는 그릴 면이 없다.
+
+**금지.** 꺼낸 삼각형과 링크에 `passable`을 더한다. 기본 filter의 규칙 그대로다(flag의 include·exclude, 이동·진입 비용). 닫힌 smart link는 Null area라 검게 나온다.
+
+**지은 시간.** tile 하나의 rasterize부터 Detour 데이터까지 걸린 시간(ns)이다. worker마다 단조 시계로 재고, tile을 붙일 때 navmesh가 좌표마다 적는다. `ROCKS_DEBUG_DRAWING`이 0이면 재지 않는다. 레벨 데이터에서 붙은 tile은 시간이 없어 area 색이다. 단계는 그 navmesh에 있는 tile의 최솟값과 최댓값 사이를 다섯으로 나눈 것이다. 둘이 같으면 모두 첫 단계다.
+
+**입력 형상(ND80).** 색인에서 view 둘레의 요소를 찾아 tile 빌드와 같은 길로 모은다. DynamicModifiersOnly의 고정 형상도 같다. 모은 것은 색인이 바뀌거나 view가 여유(면 거리의 1/4)를 벗어날 때까지 다시 쓴다. 그래서 가만히 있는 장면은 매 프레임 다시 모으지 않는다. `NavElementIndex::Revision`이 넣기, 빼기, 켜기, 끄기마다 오른다. 면 거리 밖의 삼각형은 그리지 않는다. 올리지 않고 제자리에 그린다(UE와 같다). agent와 상관없이 한 번, navmesh 뒤에 그린다. 상한에 닿으면 navmesh가 남는다.
+
+**요소 상자.** 선 거리(`draw_distance`)를 쓰되, 상자에서 가장 가까운 점까지의 수평 거리로 본다. 상자는 자르지 않고 통째로 그린다.
 
 ## 9.7 글자(NV8c)
 
@@ -121,9 +138,18 @@ public:
 - **접점**: 등록한 차례로 부름, 두 번 더하기, 빼기, 부르는 동안의 더하기와 빼기, view 없는 packet은 비우기만, 앞 packet의 항목이 남지 않음, 멈춘 World.
 - **렌더 연결**: 공급자가 그린 선·삼각형이 packet의 단순 요소에 깊이 그룹대로 실림. 카메라 위치가 그대로 넘어옴.
 - **꺼내기**: 평평한 바닥의 삼각형 넓이 합이 바닥 넓이와 같음, 감김이 위를 향함, 경계 변 길이의 합이 둘레와 같음, 이웃 tile을 떼면 그 변이 이어진 변에서 경계 변으로 바뀜, 경사에서 변이 면의 높이를 따름, 층이 둘인 좌표, 원점이 먼 navmesh, 켜지 않은 칸은 빔, 없는 좌표, 빈 navmesh, 할당 실패 뒤 `out`이 그대로.
-- **링크**: 두 끝이 붙음, 시작만·끝만 붙음, 한 방향·양방향, area 번호, 칠하기로 닫힌 링크.
-- **거리 거르기**: 상자가 닿는 거리의 안과 밖, 가까운 차례, 거리가 같은 좌표의 차례, 거리 0(모두), 음수와 비유한 값, 좌표를 훑는 길과 tile 자리를 훑는 길의 결과가 같음.
-- **그리기**: 기본은 아무것도 없음, CVar마다 그 칸만 나타남, 올리는 높이(0일 때와 아닐 때), area 색, 거리 밖의 선(게임과 편집 World), agent 고르기(0·−1·없는 번호), 셀이 올라오고 내려갈 때 다음 packet에 반영, 설정 문맥이 없는 World, `LineBatchSubsystem`이 없는 World, 상한을 넘을 때 가까운 tile이 남음.
+- **링크**: 두 끝이 붙음, 시작만 붙음, 시작이 붙지 않음(Detour는 끝도 잇지 않는다), 한 방향·양방향, area 번호, 칠하기로 닫힌 링크.
+- **거리 거르기**: 상자가 닿는 거리의 안과 밖, 가까운 차례, 거리가 같은 좌표의 차례, 거리 0(모두), 음수와 비유한 값, 좌표를 훑는 길과 tile 자리를 훑는 길의 결과가 같음(변에 정확히 닿는 거리 포함).
+- **그리기**: 기본은 아무것도 없음, CVar마다 그 칸만 나타남, 올리는 높이(0일 때와 아닐 때), area 색, 거리 밖의 선(게임과 편집 World가 같음), 거리에 걸친 링크, agent 고르기(0·−1·없는 번호), 셀이 올라오고 내려갈 때 다음 packet에 반영, 설정 문맥이 없는 World, `LineBatchSubsystem`이 없는 World, 상한을 넘을 때 가까운 tile이 남음.
+
+### NV8b
+
+- **색 차례**: 네 색이 겹칠 때마다 앞선 것이 이김. 면을 껐을 때 다시 짓는 tile과 지은 시간만 남음.
+- **다시 짓는 tile**: 대기, 짓는 중(gate로 멈춘 worker), 붙은 뒤 시간 안과 밖, 시간 0, 전체 빌드 뒤 비움, 꺼져 있을 때는 적지 않음.
+- **금지**: flag가 0인 area의 다각형과 링크, 비싸도 지날 수 있는 area. 꺼져 있으면 area 색.
+- **지은 시간**: 모든 tile에 시간이 있음(전체 빌드, 다시 짓기), 뗀 tile과 레벨 데이터 tile은 없음, 정한 값으로 다섯 단계의 색, 최솟값과 최댓값이 같을 때.
+- **형상**: 바닥 삼각형의 자리와 색, 거리 밖의 삼각형, 요소가 움직이거나 빠지면 다음 packet에 반영, 여유 안의 이동은 다시 모으지 않음, 고정 형상, Static World.
+- **요소 상자**: 상자의 크기와 색, 거리에 닿는 상자와 모서리에만 드는 상자, 높은 상자, 고정 색인.
 
 ## 9.10 UE와 다른 점(8.11절에서 이어짐)
 
@@ -131,3 +157,7 @@ public:
 66. 면도 거리로 거른다(ND76).
 67. 매 프레임 바로 꺼낸다(ND75). UE는 바뀔 때 전체를 모아 둔다. 그래서 UE처럼 1초를 기다리지 않고 바로 켜진다.
 68. 붙지 않은 스트리밍 tile을 회색 변으로 보인다. UE에는 없다.
+69. 붉은 tile에 기다리는 것과 짓는 것도 든다(ND79). 게임 빌드에서도 보인다.
+70. 금지된 다각형은 exclude flag만이 아니라 기본 filter 전체로 가린다. 비용으로 막힌 area도 검게 나온다.
+71. 색인은 요소 상자를 그린다. UE는 octree node 상자를 그리고 요소 상자는 따로 켠다.
+72. `navigation.draw_polygon_edges`만 켜면 이어진 변만 나온다. UE `GetTilePolyEdges`는 그때 경계 변도 같은 색으로 내고, tile 안의 변을 두 번 낸다.
