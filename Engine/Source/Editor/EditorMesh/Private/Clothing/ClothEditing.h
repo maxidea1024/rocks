@@ -10,6 +10,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <MeshTools/Clothing/ClothColorChannel.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -110,6 +111,9 @@ public:
     // 켜면 같은 천 LOD에서 대상이 같은 다른 마스크가 꺼진다.
     bool SetMaskEnabled(uint32 cloth, uint32 lod, uint32 mask, bool enabled) noexcept;
     bool CopyMask(uint32 cloth, uint32 lod, uint32 from, uint32 to) noexcept;
+    // 시뮬레이션 정점 색의 channel에 scale을 곱해 마스크 값으로 쓴다(15.3절). 색이 없으면 실패다.
+    bool CopyMaskFromVertexColor(uint32 cloth, uint32 lod, uint32 mask, ClothColorChannel channel,
+                                 float scale) noexcept;
     // 마스크의 모든 정점을 이웃 평균 쪽으로 strength(0–1)만큼 한 번 옮긴다(14.6절 6).
     bool SmoothMask(uint32 cloth, uint32 lod, uint32 mask, float strength) noexcept;
     // 마스크 값을 통째로 바꾼다(칠하기 한 획과 Gradient — 14.8절). title은 실행 취소의 이름이고

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -7,6 +8,7 @@
 
 namespace rocks::ui {
 
+class Button;
 class Element;
 class StackPanel;
 class TextShaper;
@@ -26,5 +28,18 @@ Result<void> AddClothFieldRow(ui::StackPanel& rows, Allocator& allocator,
                               const SharedPtr<ui::TextShaper>& shaper, const Text& name,
                               const Text& toolTip, const SharedPtr<ui::Element>& value,
                               bool fill = false) noexcept;
+
+// 메뉴 안에 놓는 천 설정 판의 최소 폭이다(UE MinDesiredWidth 300).
+inline constexpr float ClothSettingsPanelMinWidth = 300.0f;
+
+// 설정 판의 범주 글 한 줄을 rows 끝에 더한다. 오류: 할당·셰이핑의 오류.
+Result<void> AddClothHeading(ui::StackPanel& rows, Allocator& allocator,
+                             const SharedPtr<ui::TextShaper>& shaper, const Text& text) noexcept;
+
+// 설정 판의 오른쪽 아래 단추를 rows 끝에 더하고 돌려준다. 오류: 할당·셰이핑의 오류.
+Result<SharedPtr<ui::Button>> AddClothButton(ui::StackPanel& rows, Allocator& allocator,
+                                             const SharedPtr<ui::TextShaper>& shaper,
+                                             const Text& text,
+                                             Delegate<void()>&& onClicked) noexcept;
 
 } // namespace rocks::editor

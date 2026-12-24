@@ -10,6 +10,7 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <MeshSource/MeshSourceTypes.h>
+#include <MeshTools/Clothing/ClothColorChannel.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistry.h>
 
@@ -214,6 +215,21 @@ ROCKS_MESHTOOLS_API Result<void> CopyClothMask(SkeletalMesh& mesh, const ClothEd
                                                uint32 dataIndex, uint32 clothLod, uint32 from,
                                                uint32 to,
                                                MeshDiagnostic* failure = nullptr) noexcept;
+
+// 같은 천 LOD의 시뮬레이션 정점 색을 마스크 값으로 옮긴다(UE Copy From Vertex Color). 값 = 채널 /
+// 255 × scale이다.
+//
+// 사용 예:
+//   CopyClothMaskFromVertexColor(mesh, context, cloth, clothLod, mask, ClothColorChannel::Red,
+//   100.0f,
+//                                &failure);
+//
+// 오류: 번호 밖 ClothEditTarget, 천 LOD에 색이 없음 ClothEditVertexCount(index = 색 수), 유한하지
+// 않은 값은 ClothNonFinite(index = 정점 번호), 할당 실패.
+ROCKS_MESHTOOLS_API Result<void>
+CopyClothMaskFromVertexColor(SkeletalMesh& mesh, const ClothEditContext& context, uint32 dataIndex,
+                             uint32 clothLod, uint32 mask, ClothColorChannel channel, float scale,
+                             MeshDiagnostic* failure = nullptr) noexcept;
 
 // 마스크 값을 통째로 바꾼다(칠하기 한 획의 결과 — MeshEditor 14.4절). values 길이는 그 천 LOD의
 // 시뮬레이션 정점 수다.

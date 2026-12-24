@@ -130,6 +130,7 @@ Result<void> CopyCloth(Allocator& allocator, const ClothingData& data,
         lod.deformer = {.useMultipleInfluences = source.useMultipleInfluences,
                         .skinningKernelRadius = source.skinningKernelRadius,
                         .smoothTransition = source.smoothTransition};
+        lod.hasColors = !source.simMesh.colors.IsEmpty();
         for (const ClothWeightMap& mask : source.weightMaps) {
             if (auto added = lod.masks.TryPushBack(
                     {.name = mask.name, .target = mask.target, .enabled = mask.enabled});
@@ -369,11 +370,21 @@ bool ClothEditing::DeleteLastLod(uint32 cloth) noexcept {
 }
 
 bool ClothEditing::RebuildMasks(uint32 cloth) noexcept {
-    return Edit("Rebuild Asset Parameter Masks", false,
-                ClothChange::CreateLambda(
-                    [cloth](SkeletalMesh& mesh, const ClothEditContext& context) noexcept {
-                        return ChangedIfOk(RebuildClothMasks(mesh, context, cloth));
-                    }));
+    MeshDiagnostic failure;
+    const bool rebuilt =
+        Edit("Rebuild Asset Parameter Masks", false,
+             ClothChange::CreateLambda(
+                 [cloth, &failure](SkeletalMesh& mesh, const ClothEditContext& context) noexcept {
+                     return ChangedIfOk(RebuildClothMasks(mesh, context, cloth, &failure));
+                 }));
+    if (!rebuilt) {
+        // 명령의 오류는 MeshEditTarget이 남긴다. 여기서는 메시 쪽 까닭이다.
+        Log::Warning(LogEditorMesh,
+                     "The masks of clothing {Cloth} could not be rebuilt: {Issue} ({Index})", cloth,
+                     StringView(MeshIssueName(failure.issue)), failure.index);
+    }
+
+    return rebuilt;
 }
 
 Optional<uint32> ClothEditing::AddMask(uint32 cloth, uint32 lod) noexcept {
@@ -463,6 +474,41 @@ bool ClothEditing::CopyMask(uint32 cloth, uint32 lod, uint32 from, uint32 to) no
 
                 return ChangedIfOk(CopyClothMask(mesh, context, cloth, lod, from, to));
             }));
+}
+
+bool ClothEditing::CopyMaskFromVertexColor(uint32 cloth, uint32 lod, uint32 mask,
+                                           ClothColorChannel channel, float scale) noexcept {
+    Allocator* allocator = &allocator_;
+    MeshDiagnostic failure;
+    const bool done =
+        Edit("Copy From Vertex Color", false,
+             ClothChange::CreateLambda(
+                 [allocator, cloth, lod, mask, channel, scale, &failure](
+                     SkeletalMesh& mesh, const ClothEditContext& context) noexcept -> Result<bool> {
+                     const ClothWeightMap* map = FindClothMask(mesh, cloth, lod, mask);
+                     Array<float> before(*allocator);
+                     if (map != nullptr) {
+                         if (auto kept = before.TryAppend(map->values.View()); !kept) {
+                             return Result<bool>::Failure(kept.Error());
+                         }
+                     }
+
+                     if (auto copied = CopyClothMaskFromVertexColor(mesh, context, cloth, lod, mask,
+                                                                    channel, scale, &failure);
+                         !copied) {
+                         return Result<bool>::Failure(copied.Error());
+                     }
+
+                     return Result<bool>::Success(!SameValues(map->values.View(), before.View()));
+                 }));
+    if (!done) {
+        Log::Warning(LogEditorMesh,
+                     "The vertex colors of clothing {Cloth} LOD {Lod} could not be copied to mask "
+                     "{Mask}: {Issue} ({Index})",
+                     cloth, lod, mask, StringView(MeshIssueName(failure.issue)), failure.index);
+    }
+
+    return done;
 }
 
 bool ClothEditing::SmoothMask(uint32 cloth, uint32 lod, uint32 mask, float strength) noexcept {

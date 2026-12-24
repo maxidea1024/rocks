@@ -1,6 +1,8 @@
 #include "ClothFieldRow.h"
 
+#include <Core/Move.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -17,6 +19,9 @@ constexpr float ClothFieldValueShare = 0.7f;
 constexpr float ClothFieldNameInset = 16.0f;
 constexpr float ClothFieldValueInset = 12.0f;
 constexpr float ClothFieldRowGap = 2.0f;
+// 설정 판의 줄 여백이다(UE Padding 2).
+constexpr float ClothPanelPadding = 2.0f;
+constexpr float ClothPanelHeadingGap = 4.0f;
 
 } // namespace
 
@@ -62,6 +67,44 @@ Result<void> AddClothFieldRow(ui::StackPanel& rows, Allocator& allocator,
     }
 
     return rows.TryAddSlot(line.Value(), {.before = ClothFieldRowGap, .after = ClothFieldRowGap});
+}
+
+Result<void> AddClothHeading(ui::StackPanel& rows, Allocator& allocator,
+                             const SharedPtr<ui::TextShaper>& shaper, const Text& text) noexcept {
+    auto label = ui::MakeStyledLabel(allocator, shaper, text,
+                                     {.typeface = ui::Typeface::Bold, .size = ui::SmallFontSize});
+    if (!label) {
+        return Result<void>::Failure(label.Error());
+    }
+
+    return rows.TryAddSlot(label.Value(), {.before = ClothPanelHeadingGap,
+                                           .after = ClothPanelPadding,
+                                           .crossBefore = ClothPanelHeadingGap});
+}
+
+Result<SharedPtr<ui::Button>> AddClothButton(ui::StackPanel& rows, Allocator& allocator,
+                                             const SharedPtr<ui::TextShaper>& shaper,
+                                             const Text& text,
+                                             Delegate<void()>&& onClicked) noexcept {
+    using ButtonResult = Result<SharedPtr<ui::Button>>;
+    auto button = SharedPtr<ui::Button>::TryMake(allocator, allocator);
+    auto label = ui::MakePlainLabel(allocator, shaper, text, ui::NormalFontSize);
+    if (!button || !label) {
+        return ButtonResult::Failure(!button ? button.Error() : label.Error());
+    }
+
+    auto made = button.Value()->Construct({.content = label.Value(),
+                                           .horizontalAlignment = ui::StackAlignment::Center,
+                                           .verticalAlignment = ui::StackAlignment::Center,
+                                           .onClicked = Move(onClicked)});
+    if (made) {
+        made = rows.TryAddSlot(button.Value(), {.before = ClothPanelHeadingGap,
+                                                .after = ClothPanelPadding,
+                                                .crossAfter = ClothPanelPadding,
+                                                .alignment = ui::StackAlignment::End});
+    }
+
+    return made ? ButtonResult::Success(button.Value()) : ButtonResult::Failure(made.Error());
 }
 
 } // namespace rocks::editor

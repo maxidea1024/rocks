@@ -119,7 +119,6 @@ public:
 
 private:
     Result<void> Build() noexcept;
-    Result<void> AddHeading(const Text& text) noexcept;
     Result<void> AddTargetRows() noexcept;
     Result<void> AddNameRow() noexcept;
     // 이름이 text인 체크 칸 하나를 더하고 box에 둔다.

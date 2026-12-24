@@ -405,6 +405,10 @@ Result<void> RemapMasks(const ClothSimMesh& sourceMesh, Span<const ClothWeightMa
         map.name = source.name;
         map.target = source.target;
         map.enabled = source.enabled;
+        if (source.values.Size() != sourceMesh.positions.Size()) {
+            return fail(ErrorCode::InvalidArgument);
+        }
+
         if (auto moved = RemapClothMaskValues(anchors.View(), source.values.View(), map.values);
             !moved) {
             return fail(moved.Error());
@@ -436,6 +440,21 @@ Result<void> ReplaceMaskValues(ClothingLod& lod, ClothWeightMap& map, Span<const
     }
 
     return Result<void>::Success();
+}
+
+uint8 ChannelOf(const Color& color, ClothColorChannel channel) noexcept {
+    switch (channel) {
+    case ClothColorChannel::Red:
+        return color.r;
+    case ClothColorChannel::Green:
+        return color.g;
+    case ClothColorChannel::Blue:
+        return color.b;
+    case ClothColorChannel::Alpha:
+        return color.a;
+    }
+
+    return 0;
 }
 
 // 다시 맞추고, 실패하면 마스크 상태를 before로 되돌린다.
@@ -1058,6 +1077,36 @@ Result<void> CopyClothMask(SkeletalMesh& mesh, const ClothEditContext& context, 
     }
 
     return ReplaceMaskValues(*lod, *target.Value(), source.Value()->values.View(), failure);
+}
+
+Result<void> CopyClothMaskFromVertexColor(SkeletalMesh& mesh, const ClothEditContext& context,
+                                          uint32 dataIndex, uint32 clothLod, uint32 mask,
+                                          ClothColorChannel channel, float scale,
+                                          MeshDiagnostic* failure) noexcept {
+    using namespace clothing_editing;
+    ClothingLod* lod = nullptr;
+    auto found = FindClothMask(mesh, dataIndex, clothLod, mask, lod, failure);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    const Array<Color>& colors = lod->simMesh.colors;
+    if (colors.IsEmpty() || colors.Size() != lod->simMesh.positions.Size()) {
+        return Result<void>::Failure(
+            Reject(failure, MeshIssue::ClothEditVertexCount, static_cast<uint32>(colors.Size())));
+    }
+
+    Array<float> values(found.Value()->values.GetAllocator());
+    if (auto reserved = values.TryReserve(colors.Size()); !reserved) {
+        return Result<void>::Failure(FailWith(failure, reserved.Error()));
+    }
+
+    for (const Color& color : colors) {
+        // 용량을 앞에서 잡았다.
+        (void)values.TryPushBack(static_cast<float>(ChannelOf(color, channel)) / 255.0f * scale);
+    }
+
+    return SetClothMaskValues(mesh, context, dataIndex, clothLod, mask, values.View(), failure);
 }
 
 Result<void> SetClothMaskValues(SkeletalMesh& mesh, const ClothEditContext& context,

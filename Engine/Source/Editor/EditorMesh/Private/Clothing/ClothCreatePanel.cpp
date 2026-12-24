@@ -99,11 +99,6 @@ constexpr TextLiteral ClothCreateLodDisabledToolTipText =
     Loc("MeshEditor.ClothCreate.CreateLodDisabledToolTip",
         "Select an asset and LOD level to create a simulation mesh.");
 
-// UE 크기와 여백이다(MinDesiredWidth 300, Padding 2).
-constexpr float ClothCreateMinWidth = 300.0f;
-constexpr float ClothCreatePadding = 2.0f;
-constexpr float ClothCreateHeadingGap = 4.0f;
-
 } // namespace
 
 ClothCreatePanel::ClothCreatePanel(Allocator& allocator) noexcept
@@ -145,7 +140,7 @@ Result<void> ClothCreatePanel::Build() noexcept {
     const bool lod = args_.kind == Kind::Lod;
     auto made = lod ? AddTargetRows() : Result<void>::Success();
     if (made) {
-        made = AddHeading(Text(ClothCreateBasicText));
+        made = AddClothHeading(*this, allocator_, args_.ui.shaper, Text(ClothCreateBasicText));
     }
 
     if (made && !lod) {
@@ -170,18 +165,6 @@ Result<void> ClothCreatePanel::Build() noexcept {
     }
 
     return made;
-}
-
-Result<void> ClothCreatePanel::AddHeading(const Text& text) noexcept {
-    auto label = ui::MakeStyledLabel(allocator_, args_.ui.shaper, text,
-                                     {.typeface = ui::Typeface::Bold, .size = ui::SmallFontSize});
-    if (!label) {
-        return Result<void>::Failure(label.Error());
-    }
-
-    return TryAddSlot(label.Value(), {.before = ClothCreateHeadingGap,
-                                      .after = ClothCreatePadding,
-                                      .crossBefore = ClothCreateHeadingGap});
 }
 
 Result<SharedPtr<ui::ComboButton>> ClothCreatePanel::MakeCombo(
@@ -222,7 +205,7 @@ Result<void> ClothCreatePanel::AddTargetRows() noexcept {
     }
 
     lodCombo_ = lod.Value();
-    auto made = AddHeading(Text(ClothCreateTargetText));
+    auto made = AddClothHeading(*this, allocator_, args_.ui.shaper, Text(ClothCreateTargetText));
     if (made) {
         made = AddClothFieldRow(
             *this, allocator_, args_.ui.shaper, Text(ClothCreateTargetAssetText),
@@ -291,7 +274,7 @@ Result<void> ClothCreatePanel::AddPhysicsRow() noexcept {
     }
 
     physics_ = box.Value();
-    auto made = AddHeading(Text(ClothCreateCollisionText));
+    auto made = AddClothHeading(*this, allocator_, args_.ui.shaper, Text(ClothCreateCollisionText));
     if (!made) {
         return made;
     }
@@ -302,28 +285,16 @@ Result<void> ClothCreatePanel::AddPhysicsRow() noexcept {
 }
 
 Result<void> ClothCreatePanel::AddCreateRow() noexcept {
-    auto button = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
-    auto label = ui::MakePlainLabel(allocator_, args_.ui.shaper, Text(ClothCreateButtonText),
-                                    ui::NormalFontSize);
-    if (!button || !label) {
-        return Result<void>::Failure(!button ? button.Error() : label.Error());
-    }
-
     ClothCreatePanel* self = this;
-    auto made = button.Value()->Construct(
-        {.content = label.Value(),
-         .horizontalAlignment = ui::StackAlignment::Center,
-         .verticalAlignment = ui::StackAlignment::Center,
-         .onClicked = Delegate<void()>::CreateLambda([self]() noexcept { self->Create(); })});
-    if (!made) {
-        return made;
+    auto button =
+        AddClothButton(*this, allocator_, args_.ui.shaper, Text(ClothCreateButtonText),
+                       Delegate<void()>::CreateLambda([self]() noexcept { self->Create(); }));
+    if (!button) {
+        return Result<void>::Failure(button.Error());
     }
 
     create_ = button.Value();
-    return TryAddSlot(create_, {.before = ClothCreateHeadingGap,
-                                .after = ClothCreatePadding,
-                                .crossAfter = ClothCreatePadding,
-                                .alignment = ui::StackAlignment::End});
+    return Result<void>::Success();
 }
 
 Result<SharedPtr<ui::Element>> ClothCreatePanel::MakeTargetMenu() noexcept {
@@ -464,7 +435,7 @@ void ClothCreatePanel::Create() noexcept {
 
 Vec2 ClothCreatePanel::ComputeDesiredSize(float scale) const noexcept {
     const Vec2 size = StackPanel::ComputeDesiredSize(scale);
-    return {math::Max(size.x, ClothCreateMinWidth), size.y};
+    return {math::Max(size.x, ClothSettingsPanelMinWidth), size.y};
 }
 
 ui::EditableTextBox* ClothCreatePanel::NameBox() const noexcept {

@@ -7,6 +7,7 @@
 #include "../Private/Clothing/ClothDetailsLayout.h"
 #include "../Private/Clothing/ClothListRow.h"
 #include "../Private/Clothing/ClothMaskList.h"
+#include "../Private/Clothing/ClothVertexColorPanel.h"
 #include "../Private/Clothing/ClothingPanel.h"
 #include "../Private/Clothing/ClothingState.h"
 #include "../Private/Clothing/ClothingTab.h"
@@ -24,7 +25,9 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SpinBox.h>
+#include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/Switcher.h>
 #include <UiFramework/Lists/ListView.h>
@@ -44,6 +47,7 @@ using editor::ClothingTab;
 using editor::ClothList;
 using editor::ClothListRow;
 using editor::ClothMaskList;
+using editor::ClothVertexColorPanel;
 using editor::MeshEditorWindow;
 
 namespace {
@@ -54,6 +58,7 @@ constexpr uint32 Belt = 1;
 constexpr uint32 Reach = 0;
 constexpr uint32 Spare = 1;
 constexpr uint32 Loose = 2;
+constexpr StringView VertexColorLabel = "Copy From Vertex Color";
 
 // 셸 Generic 셋(F2·Delete)이 등록된 명령이다.
 struct GenericCommands {
@@ -224,6 +229,41 @@ struct PanelBench {
         list.ContextMenu()->Close();
         Frames();
         return invoked;
+    }
+
+    // Cloak LOD 0의 모든 시뮬레이션 정점에 색을 준다.
+    bool PaintColors(const Color& color) noexcept {
+        bool made = true;
+        const bool edited = scene.EditBody(ClothFields, [&](SkeletalMesh& mesh) noexcept {
+            ClothSimMesh& sim = mesh.clothing[Cloak].lods[0].simMesh;
+            sim.colors.Clear();
+            for (usize vertex = 0; vertex < sim.positions.Size(); ++vertex) {
+                made = made && sim.colors.TryPushBack(color).IsOk();
+            }
+        });
+        Frames();
+        return edited && made;
+    }
+
+    // Loose 마스크 메뉴의 정점 색 판을 연다. 열지 못하면 null이다.
+    ClothVertexColorPanel* OpenVertexColors() noexcept {
+        ui::MenuRow* entry = MenuEntry(Masks(), Loose, VertexColorLabel);
+        if (entry == nullptr || !entry->IsEnabled() || !entry->Open()) {
+            return nullptr;
+        }
+
+        Frame();
+        return FindPart<ClothVertexColorPanel>(
+            entry->MenuContent(), [](const ClothVertexColorPanel&) noexcept { return true; });
+    }
+
+    float LooseValue() noexcept {
+        float value = -1.0f;
+        CHECK(scene.ReadBody([&value](const SkeletalMesh& mesh) noexcept {
+            value = mesh.clothing[Cloak].lods[0].weightMaps[Loose].values[0];
+            return true;
+        }));
+        return value;
     }
 
     ClothDataList& Data() noexcept {
@@ -657,6 +697,71 @@ TEST(MeshClothingPanel_Masks) {
     CHECK(bench.UndoTitle() == "Delete clothing parameter mask.");
     CHECK(masks.FindRow(3) == nullptr);
     CHECK(bench.state->MaskIndex() == Loose);
+}
+
+// 정점 색이 없는 천 LOD면 하위 메뉴가 꺼진다. 판의 채널과 배율이 마스크에 닿고, Copy가 메뉴를 닫고
+// 실행 취소 하나를 남긴다. 채널을 골라도 메뉴는 열려 있다. 값이 그대로면 기록하지 않는다.
+TEST(MeshClothingPanel_CopyFromVertexColor) {
+    PanelBench bench;
+    REQUIRE(bench.ready);
+    bench.state->SelectCloth(Cloak);
+    bench.Frames();
+    ui::MenuAnchor& menu = *bench.Masks().ContextMenu();
+    ui::MenuRow* disabled = bench.MenuEntry(bench.Masks(), Loose, VertexColorLabel);
+    REQUIRE(disabled != nullptr);
+    CHECK(!disabled->IsEnabled());
+    menu.Close();
+    bench.Frames();
+
+    REQUIRE(bench.PaintColors(Color(255, 51, 0, 102)));
+    const usize before = bench.UndoCount();
+    ClothVertexColorPanel* panel = bench.OpenVertexColors();
+    REQUIRE(panel != nullptr);
+    CHECK(FindText(panel, "Copy Vertex Colors") != nullptr);
+    CHECK(panel->Channel()->SelectedIndex() == 0);
+    CHECK(panel->ScalingFactor()->Value() == Optional<double>(1.0));
+    bench.Click(*panel->CopyButton());
+    CHECK(!menu.IsOpen());
+    CHECK(bench.UndoCount() == before + 1 && bench.UndoTitle() == VertexColorLabel);
+    CHECK(bench.LooseValue() == 1.0f);
+
+    panel = bench.OpenVertexColors();
+    REQUIRE(panel != nullptr);
+    ui::ComboBox& channel = *panel->Channel()->Combo();
+    bench.Click(channel);
+    ui::Button* green = FindPart<ui::Button>(channel.MenuContent(), [](ui::Button& row) noexcept {
+        return FindText(&row, "Green") != nullptr;
+    });
+    REQUIRE(green != nullptr);
+    bench.Click(*green);
+    REQUIRE(menu.IsOpen());
+    CHECK(panel->Channel()->SelectedIndex() == 1);
+    CHECK(TypeNumber(*panel->ScalingFactor(), "10"));
+    bench.Click(*panel->CopyButton());
+    CHECK(bench.UndoCount() == before + 2);
+    CHECK(math::Abs(bench.LooseValue() - 2.0f) <= 1.0e-5f);
+
+    // 같은 값을 다시 옮기면 기록하지 않는다(파랑 0 × 배율, 두 번).
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(bench.state->Editing().CopyMaskFromVertexColor(Cloak, 0, Loose,
+                                                               ClothColorChannel::Blue, 4.0f));
+        CHECK(bench.UndoCount() == before + 3);
+    }
+
+    CHECK(bench.LooseValue() == 0.0f);
+    REQUIRE(bench.scene.commands.Undo(bench.scene.Header(bench.scene.bodyDoc)).IsSuccess());
+    CHECK(math::Abs(bench.LooseValue() - 2.0f) <= 1.0e-5f);
+
+    // 판을 연 뒤 천이 바뀌면 메뉴만 닫히고 Warning 하나다.
+    panel = bench.OpenVertexColors();
+    REQUIRE(panel != nullptr);
+    REQUIRE(bench.state->Editing().RenameMask(Cloak, 0, Reach, "Moved"));
+    const usize stale = bench.UndoCount();
+    WarningCapture warnings;
+    bench.Click(*panel->CopyButton());
+    CHECK(warnings.Take() == 1u);
+    CHECK(!menu.IsOpen() && bench.UndoCount() == stale);
+    CHECK(math::Abs(bench.LooseValue() - 2.0f) <= 1.0e-5f);
 }
 
 // 메뉴를 연 뒤 천이 바뀌면 어느 항목도 고치거나 고르지 않고 Warning 하나를 남긴다.

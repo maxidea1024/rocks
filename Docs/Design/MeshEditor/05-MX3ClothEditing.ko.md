@@ -78,7 +78,7 @@ struct ClothFromSectionSettings {
 
 마스크를 바꾸는 함수는 그 천 LOD의 `simMesh.weightMaps`(`PushClothWeightMaps`)와 `fixedVertexCount`(`CountClothFixedVertices`)를 다시 맞춘다(UE `ApplyParameterMasks` — 원본도 쿠킹 결과와 같은 모양을 유지).
 
-`RebuildClothMasks`와 마스크를 옮기며 LOD 만들기는 15.2절이다. `CopyClothFrom`·`CopyClothMaskFromVertexColor`는 MX7의 뒤 단계다.
+`RebuildClothMasks`와 마스크를 옮기며 LOD 만들기는 15.2절, `CopyClothMaskFromVertexColor`는 15.3절이다. `CopyClothFrom`은 MX7의 뒤 단계다.
 
 ### 5.4 섹션 추출(`ExtractClothSection`)
 
@@ -107,7 +107,7 @@ struct ClothFromSectionSettings {
 |---|---|---|
 | `ClothEditSection` | 메시 LOD·섹션 번호 밖, 원본이 없는 LOD(`hasInput` 거짓), 빈 섹션(만들기), 섹션이 이미 묶임(만들기·LOD 만들기·묶기 — UE `HasClothingData`) | 섹션 번호 |
 | `ClothEditDegenerate` | 넓이 0 삼각형 | 섹션 안 삼각형 번호 |
-| `ClothEditVertexCount` | 용접 뒤 정점 수가 3–65536 밖. 마스크 값 수가 정점 수와 다름(14.4절) | 정점 수. 값 수 |
+| `ClothEditVertexCount` | 용접 뒤 정점 수가 3–65536 밖. 마스크 값 수가 정점 수와 다름(14.4절). 천 LOD에 정점 색이 없음(15.3절) | 정점 수. 값 수. 색 수 |
 | `ClothEditBind` | 천 LOD 번호 밖(UE `!LodData.IsValidIndex` — 알림 `Error_NoClothingLod`), 천 LOD가 이미 매핑됨(UE 알림), `lodMap[lod]`가 다른 천 LOD(알림 없음) | 메시 LOD |
 | `InvalidBoneHierarchy` | 묶기: 메시 본 계층이 `ValidateBoneHierarchy`를 통과하지 못함(기준 본 계산 전 — 쿠킹과 같음, 쓰는 본 번호는 지금 본 이름으로 다시 구함) | 본 번호 |
 | `ClothEditTarget` | 천·마스크 번호 밖, 천 LOD 번호 밖(묶기 밖), LOD 하나뿐인데 마지막 LOD 지우기, 대상 None 마스크 켜기 | 걸린 번호 |

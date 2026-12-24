@@ -219,6 +219,8 @@ struct ClothDump {
     StringView lodMap = "[0, 0]";
     StringView boneIndices = "[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]";
     StringView sharedIterations = "3";
+    StringView vertexColors = R"([{"B": 3, "G": 2, "R": 1, "A": 4}, {"B": 0, "G": 0, "R": 255, )"
+                              R"("A": 255}, {"B": 255, "G": 255, "R": 255, "A": 0}])";
 };
 
 constexpr StringView ClothPhysicsPath = "/Game/RxGolden/PA_Cape.PA_Cape";
@@ -252,8 +254,9 @@ bool WriteClothDump(const ClothDump& dump, StringBuilder<>& out) noexcept {
                       R"("properties": {}}}], "LodData": [{"PhysicalMeshData": {"Vertices": )"
                       R"([{"X": 0, "Y": 0, "Z": 0}, {"X": 10, "Y": 0, "Z": 0}, {"X": 0, )"
                       R"("Y": 10, "Z": 0}], "Normals": [{"X": 0, "Y": 0, "Z": 1}, {"X": 0, )"
-                      R"("Y": 0, "Z": 1}, {"X": 0, "Y": 0, "Z": 1}], "VertexColors": [], )"
-                      R"("Indices": [0, 1, 2], "WeightMaps": [{"key": 1, "value": )"
+                      R"("Y": 0, "Z": 1}, {"X": 0, "Y": 0, "Z": 1}], "VertexColors": )") &&
+        out.TryAppend(dump.vertexColors) &&
+        out.TryAppend(R"(, "Indices": [0, 1, 2], "WeightMaps": [{"key": 1, "value": )"
                       R"({"Values": [], "Name": "None", "CurrentTarget": 1, "bEnabled": )"
                       R"(true}}], "InverseMasses": [], "BoneData": [)");
     for (usize vertex = 0; ok && vertex < 3; ++vertex) {
@@ -732,6 +735,10 @@ TEST(UnrealExchange_SkeletalMeshCloth) {
               lod.simMesh.normals.Size() == 3 && lod.simMesh.indices.Size() == 3 &&
               lod.simMesh.indices[2] == 2 && lod.simMesh.maxBoneWeights == 4 &&
               lod.simMesh.weightMaps.IsEmpty());
+        REQUIRE(lod.simMesh.colors.Size() == 3);
+        CHECK(lod.simMesh.colors[0] == Color(1, 2, 3, 4) &&
+              lod.simMesh.colors[1] == Color(255, 0, 0, 255) &&
+              lod.simMesh.colors[2] == Color(255, 255, 255, 0));
         REQUIRE(lod.simMesh.boneData.Size() == 3);
         CHECK(lod.simMesh.boneData[0].influenceCount == 1 &&
               lod.simMesh.boneData[0].boneIndices[0] == 0 &&
@@ -769,11 +776,14 @@ TEST(UnrealExchange_SkeletalMeshCloth) {
         StringBuilder<> plain(allocator);
         ClothDump fitted;
         fitted.lodMap = "[0]";
+        fitted.vertexColors = "[]";
         REQUIRE(WriteClothArray(Span<const ClothDump>(&fitted, 1), plain));
         const JsonEdit plainEdits[] = {{"settings.MeshClothingAssets", plain.View()}};
         MeshAttempt missing(allocator);
         RunMesh(env, allocator, golden, golden.column, plainEdits, missing);
         REQUIRE(missing.error == ErrorCode::None);
+        // 정점 색이 빈 천은 빈 채로 둔다.
+        CHECK(missing.mesh.Spec().clothing[0].data->lods[0].simMesh.colors.IsEmpty());
         CHECK(missing.mesh.Spec().clothing[0].physicsAsset.IsNull() &&
               missing.mesh.Spec().lods[0].clothBindings.IsEmpty() &&
               CountWarnings(missing.mesh, AssetDiagnosticCode::ClothPhysicsAssetMissing, 0,
@@ -820,6 +830,18 @@ TEST(UnrealExchange_SkeletalMeshCloth) {
         ClothDump wideBone;
         wideBone.boneIndices = "[65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]";
         CHECK(rejects(Span<const ClothDump>(&wideBone, 1), {}, 0));
+        // 정점 색의 수가 정점 수(3)와 다르거나 칸이 byte 밖이거나 빠졌다.
+        for (const StringView colors :
+             {StringView(R"([{"B": 0, "G": 0, "R": 0, "A": 0}])"), StringView("{}"),
+              StringView(R"([{"B": 0, "G": 0, "R": 256, "A": 0}, {"B": 0, "G": 0, "R": 0, "A": )"
+                         R"(0}, {"B": 0, "G": 0, "R": 0, "A": 0}])"),
+              StringView(R"([{"B": 0, "G": 0, "R": 0, "A": 0}, {"B": 0, "G": 0, "R": 0}, {"B": )"
+                         R"(0, "G": 0, "R": 0, "A": 0}])")}) {
+            ClothDump wrongColors;
+            wrongColors.vertexColors = colors;
+            CHECK(rejects(Span<const ClothDump>(&wrongColors, 1), {}, 0));
+        }
+
         const ClothDump twice[] = {fitted, fitted};
         CHECK(rejects(twice, {}, 1));
         ClothDump other = fitted;

@@ -57,10 +57,12 @@ bool BuildClothMesh(MeshSource& mesh, float height, uint16 rowBone) noexcept {
                                  static_cast<float>(vertex / 3) * 10.0f, height);
     }
 
-    positions[9] = Vec3(100.0f, 0.0f, height);
-    positions[10] = Vec3(110.0f, 0.0f, height);
-    positions[11] = Vec3(110.0f, 10.0f, height);
-    positions[12] = Vec3(100.0f, 10.0f, height);
+    // 격자 줄(y 0·10)에 두지 않는다. 가장 가까운 격자 점이 꼭짓점이면 마스크 옮기기의 비율 하나가
+    // 1이 되어 그 꼭짓점 값이 그대로 온다(UE와 같다).
+    positions[9] = Vec3(100.0f, 3.0f, height);
+    positions[10] = Vec3(110.0f, 3.0f, height);
+    positions[11] = Vec3(110.0f, 8.0f, height);
+    positions[12] = Vec3(100.0f, 8.0f, height);
     positions[13] = positions[4];
     const uint32 q0[] = {0, 1, 4, 3};
     const uint32 q1[] = {1, 2, 5, 4};
@@ -758,6 +760,15 @@ TEST(ClothingEditing_CreateLodRemapsMasks) {
     MeshDiagnostic failure;
     CHECK(!scene.CreateLod(0, 1, 0, 3, &failure, true, true));
     CHECK(Rejected(failure, MeshIssue::ClothEditRemap, 2) && SameBytes(before, scene.Bytes()));
+
+    // 원본 마스크의 값 수가 정점 수와 다르면(많아도) 실패다.
+    REQUIRE(scene.PaintSlope(0, spare));
+    REQUIRE(scene.Run([](SkeletalMesh& value) noexcept {
+        return value.clothing[0].lods[0].weightMaps[1].values.TryPushBack(1.0f);
+    }));
+    MeshDiagnostic extra;
+    CHECK(!scene.CreateLod(0, 1, 0, 1, &extra, false, true));
+    CHECK(Rejected(extra, MeshIssue::ClothEditRemap, 0));
 }
 
 // LOD 0의 마스크가 아래 LOD로 차례로 옮겨지고 옛 마스크는 사라진다. LOD가 하나거나 옮길 수 없으면
@@ -1056,6 +1067,102 @@ TEST(ClothingEditing_Masks) {
     }));
     CHECK(Rejected(lodRange, MeshIssue::ClothEditTarget, 2));
     CHECK(scene.Valid());
+}
+
+// 시뮬레이션 정점 색을 마스크로 옮긴다: 새 천은 원본에 색이 없어 흰색, 채널 넷과 배율, 값과 고정
+// 정점 수. 색이 없는 LOD·유한하지 않은 값·번호 밖·할당 실패는 메시를 바꾸지 않는다.
+TEST(ClothingEditing_CopyMaskFromVertexColor) {
+    EditScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Create(0, 0, "Cloth"));
+    const auto copy = [&scene](uint32 clothLod, uint32 mask, ClothColorChannel channel, float scale,
+                               MeshDiagnostic* failure = nullptr) noexcept {
+        return scene.Run([&](SkeletalMesh& value) noexcept {
+            return CopyClothMaskFromVertexColor(value, scene.Context(), 0, clothLod, mask, channel,
+                                                scale, failure);
+        });
+    };
+    const auto lod = [&scene]() noexcept -> const ClothingLod& {
+        return scene.Mesh()->clothing[0].lods[0];
+    };
+    REQUIRE(lod().simMesh.colors.Size() == GridVertices);
+    for (const Color& color : lod().simMesh.colors) {
+        CHECK(color == Color::White());
+    }
+
+    // 색은 에디터 패키지에 저장된다.
+    const Array<uint8> white = scene.Bytes();
+    REQUIRE(scene.Run([](SkeletalMesh& value) noexcept {
+        for (Color& color : value.clothing[0].lods[0].simMesh.colors) {
+            color = Color(255, 51, 0, 102);
+        }
+
+        value.clothing[0].lods[0].simMesh.colors[3] = Color(0, 255, 51, 0);
+        return Result<void>::Success();
+    }));
+    CHECK(!SameBytes(white, scene.Bytes()) && scene.Valid());
+
+    struct Case {
+        ClothColorChannel channel;
+        float scale;
+        float most;
+        float third;
+        int32 fixedVertices;
+    };
+
+    const Case cases[] = {
+        {ClothColorChannel::Red, 100.0f, 100.0f, 0.0f, 1},
+        {ClothColorChannel::Green, 10.0f, 2.0f, 10.0f, 0},
+        {ClothColorChannel::Blue, 1.0f, 0.0f, 0.2f, static_cast<int32>(GridVertices) - 1},
+        {ClothColorChannel::Alpha, 5.0f, 2.0f, 0.0f, 1},
+    };
+    for (const Case& value : cases) {
+        REQUIRE(copy(0, 0, value.channel, value.scale));
+        REQUIRE(lod().weightMaps[0].values.Size() == GridVertices);
+        for (usize vertex = 0; vertex < GridVertices; ++vertex) {
+            const float expected = vertex == 3 ? value.third : value.most;
+            CHECK(math::Abs(lod().weightMaps[0].values[vertex] - expected) <= 1.0e-5f);
+        }
+
+        CHECK(MasksInSync(lod(), scene.allocator));
+        CHECK(lod().simMesh.fixedVertexCount == value.fixedVertices);
+    }
+
+    const Array<uint8> before = scene.Bytes();
+    MeshDiagnostic infinite;
+    CHECK(!copy(0, 0, ClothColorChannel::Red, platform::BitCast<float>(0x7f800000u), &infinite));
+    CHECK(Rejected(infinite, MeshIssue::ClothNonFinite, 0));
+    MeshDiagnostic mask;
+    CHECK(!copy(0, 1, ClothColorChannel::Red, 1.0f, &mask));
+    CHECK(Rejected(mask, MeshIssue::ClothEditTarget, 1));
+    MeshDiagnostic range;
+    CHECK(!copy(1, 0, ClothColorChannel::Red, 1.0f, &range));
+    CHECK(Rejected(range, MeshIssue::ClothEditTarget, 1));
+    CHECK(SameBytes(before, scene.Bytes()));
+    bool done = false;
+    uint64 attempt = 1;
+    for (; !done && attempt < 100; ++attempt) {
+        scene.allocator.FailOnAttempt(attempt);
+        const Result<void> copied = copy(0, 0, ClothColorChannel::Red, 3.0f);
+        scene.allocator.DisableFailure();
+        done = copied.IsOk();
+        if (!done) {
+            CHECK(copied.Error() == ErrorCode::OutOfMemory);
+            CHECK(SameBytes(before, scene.Bytes()));
+        }
+    }
+
+    CHECK(done && attempt > 2);
+
+    REQUIRE(scene.Run([](SkeletalMesh& value) noexcept {
+        value.clothing[0].lods[0].simMesh.colors.Clear();
+        return Result<void>::Success();
+    }));
+    const Array<uint8> colorless = scene.Bytes();
+    MeshDiagnostic none;
+    CHECK(!copy(0, 0, ClothColorChannel::Red, 1.0f, &none));
+    CHECK(Rejected(none, MeshIssue::ClothEditVertexCount, 0));
+    CHECK(SameBytes(colorless, scene.Bytes()) && scene.Valid());
 }
 
 // 실패하면 메시 바이트(에디터 패키지 직렬화)가 그대로다: 이름·섹션·묶인 섹션·LOD·원본 없는 LOD·
