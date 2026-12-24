@@ -339,7 +339,7 @@ public abstract class TestsModule : ModuleRules
         // The static mesh cook physics tests (PhysicsModule 7.1.30 PH6e3b) compare cooked shapes with the Physics cook API, and the
         // project physics settings test (PH6e3c) reads them from a host settings context.
         // The distance field cook tests (Docs/Design/Renderer 37.5a) read the material types of the sections.
-        ["MeshTools"] = ["AssetTestFixtures", "Cloth", "Compression", "CoreTypeBindings", "Curves", "Material", "MaterialSchema", "MeshRepresentation", "Physics", "Config", "HostConfig"],
+        ["MeshTools"] = ["AssetTestFixtures", "Cloth", "Compression", "CoreTypeBindings", "Curves", "Material", "MaterialSchema", "MeshRepresentation", "Physics", "Config", "HostConfig", "PolyteBuild", "Task"],
         // The distance field tests check thread independence with a worker scheduler; the BVH tests draw triangles from LcgFractionStream.
         ["MeshRepresentation"] = ["RenderBase", "Task"],
         // The cluster hierarchy tests check thread independence with a worker scheduler and find shared positions with MeshReduction.

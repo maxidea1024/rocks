@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
+#include <Mesh/StaticMesh/PolyteTables.h>
 #include <PolyteBuild/PolyteDag.h>
 
 // cluster 계층을 GPU가 읽는 page와 계층 노드로 바꾼다(Docs/Design/Polyte 3.2–3.4절, UE
@@ -10,6 +11,10 @@
 namespace rocks {
 
 // positionPrecision이 이 값이면 메시의 촘촘함에서 고른다.
+// page와 표의 배치 판이다(Engine/Shaders/Shared/PolyteLayout.h의 PolyteLayoutVersion과 같다). 쿠킹
+// 캐시의 키에 넣는다.
+inline constexpr uint32 PolytePageLayoutVersion = 1;
+
 inline constexpr int32 PolyteAutoPositionPrecision = NumericLimits<int32>::Min();
 
 struct PolyteEncodeSettings {
@@ -42,29 +47,6 @@ struct PolyteEncodedPage {
     uint32 dependencyCount = 0;
 };
 
-// 묶음의 cluster 가운데 한 page에 든 것이다. 계층의 잎 칸 하나가 조각 하나를 가리킨다.
-struct PolyteEncodedPart {
-    uint32 group = 0;
-    uint32 page = 0;
-    uint32 firstCluster = 0;
-    uint32 clusterCount = 0;
-    // 노드 번호 × 4 + 칸이다.
-    uint32 hierarchySlot = 0;
-};
-
-// 함께 올라와야 그릴 수 있는 cluster 묶음이다. 조각이 모두 올라오면 부모는 더는 잎이 아니다.
-struct PolyteEncodedGroup {
-    uint32 firstPart = 0;
-    uint32 partCount = 0;
-    // 이 묶음을 대신하는 거친 cluster다(PolyteEncodedMesh::groupParents).
-    uint32 firstParent = 0;
-    uint32 parentCount = 0;
-};
-
-// cluster 하나의 자리를 uint 하나에 적는다: page << 12 | page 안 번호다.
-inline constexpr uint32 PolytePlacePageShift = 12;
-inline constexpr uint32 PolytePlaceClusterMask = (1u << PolytePlacePageShift) - 1u;
-
 struct PolyteEncodedMesh {
     explicit PolyteEncodedMesh(Allocator& allocator) noexcept
         : pageWords(allocator), pages(allocator), pageDependencies(allocator), parts(allocator),
@@ -83,8 +65,8 @@ struct PolyteEncodedMesh {
     Array<uint32> pageWords;
     Array<PolyteEncodedPage> pages;
     Array<uint32> pageDependencies;
-    Array<PolyteEncodedPart> parts;
-    Array<PolyteEncodedGroup> groups;
+    Array<PolytePartRecord> parts;
+    Array<PolyteGroupRecord> groups;
     Array<uint32> groupParents;
     // 노드마다 uint 56개이고 0번이 뿌리다.
     Array<uint32> hierarchyWords;
@@ -118,5 +100,15 @@ ROCKS_POLYTEBUILD_API Result<void> EncodePolyteDag(const PolyteDag& dag,
                                                    const PolyteEncodeSettings& settings,
                                                    PolyteEncodedMesh& out,
                                                    PolyteEncodeIssue* issue = nullptr) noexcept;
+
+// PolyteTablesView가 읽는 표의 크기와, 그 표를 한 배열로 이어 적은 것이다. 오류: 할당 실패.
+//
+// 사용 예:
+//   Array<uint32> words(allocator);
+//   if (auto made = AppendPolyteTables(mesh, words); !made) { return made; }
+//   auto tables = PolyteTablesView::Open(words.View(), PolyteTableCountsOf(mesh));
+ROCKS_POLYTEBUILD_API PolyteTableCounts PolyteTableCountsOf(const PolyteEncodedMesh& mesh) noexcept;
+ROCKS_POLYTEBUILD_API Result<void> AppendPolyteTables(const PolyteEncodedMesh& mesh,
+                                                      Array<uint32>& out) noexcept;
 
 } // namespace rocks

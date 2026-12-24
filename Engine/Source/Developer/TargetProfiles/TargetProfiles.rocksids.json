@@ -192,6 +192,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TargetProfile::polyte",
+      "id": "8315cbb9eb2e4221bd5857b109189974",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetProfile::previewGraphicsBackends",
       "id": "b47ebf1dda0245248f95c52b15ec7f9a",
       "aliases": [],

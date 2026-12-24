@@ -2231,6 +2231,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::polyte",
+      "id": "febcc2c2237a4aaea761f7f39a47f103",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::positiveBoundsExtension",
       "id": "241c17f83de1480ebc4d70ab2acfa003",
       "aliases": [],
@@ -2401,6 +2408,125 @@
       "kind": "field",
       "name": "rocks::StaticMeshDistanceFieldMip::data",
       "id": "90c4feff8238441c9b601605b48b8fd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::clusterCount",
+      "id": "311dafc2451c4ddeb9e69eb1ba800a1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::colors",
+      "id": "2144782dbb8e429bbd23e6ce7fca551a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::dependencyCount",
+      "id": "74f31c2eb3374af48f2d0469850dffa4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::groupCount",
+      "id": "1dfcea0ff9804579a82c42d959bfe873",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::hierarchyDepth",
+      "id": "a59afa1c95e8486ab6a72f995bf0290f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::nodeCount",
+      "id": "eea83e1bb0d64fc699820a41c77408cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::normalBits",
+      "id": "4b6f23997abd4e0693d062c92d6c4d20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::pages",
+      "id": "046d6e3118734582819ab59edfdc72b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::parentCount",
+      "id": "03985ee08aa747bf93f7f0c24fd3e161",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::partCount",
+      "id": "aab5796b18b0454fa8f9793c7260a76b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::positionPrecision",
+      "id": "2b4519cb97474d399c2d86d243655f96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::rootPageCount",
+      "id": "401d6aebbf37422c803172a676b3023f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::sectionCount",
+      "id": "decaa8fba5bf40cebac554be0a870c9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::tables",
+      "id": "9c1a43b56fe94fedb597a7d5383e6d08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::tangentBits",
+      "id": "ac063374e9cc4086a2187fe0b5461659",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::texCoordChannels",
+      "id": "4265c6c50e8647718b3d8fac8faec903",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPolyte::triangleCount",
+      "id": "4a368d884ccd41c496642c26eb9d7a2b",
       "aliases": [],
       "retired": false
     },
@@ -3073,6 +3199,13 @@
       "kind": "type",
       "name": "rocks::StaticMeshDistanceFieldMip",
       "id": "13a864774e8b4225adb56956aef0beaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshPolyte",
+      "id": "1790b1de821c42b2b6169361d8fc9015",
       "aliases": [],
       "retired": false
     },

@@ -451,6 +451,21 @@ TEST(TargetProfile_MeshDistanceFields) {
     }
 }
 
+// Polyte 쿠킹은 기본이 꺼짐이고 프로젝트 프로파일이 켠다(Docs/Design/Polyte 3.1절).
+TEST(TargetProfile_Polyte) {
+    ProfileScene scene;
+    REQUIRE(scene.Ready());
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}"));
+    TargetProfile engine(scene.allocator);
+    TargetProfileFailure failure;
+    REQUIRE(scene.Read("Windows", engine, failure, false));
+    CHECK(!engine.polyte);
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5", "{\"polyte\": true}"));
+    TargetProfile project(scene.allocator);
+    REQUIRE(scene.Read("Windows", project, failure));
+    CHECK(project.polyte);
+}
+
 // 설정 JSON 층 도우미: 없는 파일(existed false·성공), 크기 상한(File·CapacityExceeded), JSON
 // 문법(Json·위치), 대입 진단(Text), 성공(existed true).
 TEST(TargetProfile_ConfigJsonLayer) {

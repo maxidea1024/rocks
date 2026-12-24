@@ -267,6 +267,9 @@ struct TargetProfile {
     ROCKS_PROPERTY() bool lowQualityLightmaps = true;
     // 메시 거리장 쿠킹이다(JSON은 칸별 병합).
     ROCKS_PROPERTY() MeshDistanceFieldSettings meshDistanceFields;
+    // Polyte를 켠 정적 메시에 Polyte 데이터를 쿠킹한다(Docs/Design/Polyte 3.1절). 켜면 LOD 0은 줄인
+    // 대체 메시가 된다. 끄면 켠 메시도 보통 메시로 쿠킹한다.
+    ROCKS_PROPERTY() bool polyte = false;
 };
 
 // group의 그룹 값이다(표에 없으면 기본값).

@@ -163,7 +163,7 @@ private:
         PolyteEncodedPage& page = out_.pages.Last();
         const uint32 number = static_cast<uint32>(out_.pages.Size()) - 1;
         if (page.partCount == 0 || out_.parts.Last().group != group) {
-            PolyteEncodedPart part;
+            PolytePartRecord part;
             part.group = group;
             part.page = number;
             part.firstCluster = page.clusterCount;
@@ -201,7 +201,7 @@ private:
     Result<void> LinkParents() noexcept {
         for (usize number = 0; number < dag_.groups.Size(); ++number) {
             const PolyteClusterGroup& group = dag_.groups[number];
-            PolyteEncodedGroup& encoded = out_.groups[number];
+            PolyteGroupRecord& encoded = out_.groups[number];
             encoded.firstParent = static_cast<uint32>(out_.groupParents.Size());
             for (uint32 index = 0; index < group.parentCount; ++index) {
                 for (uint32 piece = group.firstParent + index; piece != PolyteNoGroup;
@@ -228,7 +228,7 @@ private:
             PolyteEncodedPage& page = out_.pages[number];
             page.firstDependency = static_cast<uint32>(out_.pageDependencies.Size());
             for (uint32 index = 0; index < page.partCount; ++index) {
-                const PolyteEncodedGroup& group =
+                const PolyteGroupRecord& group =
                     out_.groups[out_.parts[page.firstPart + index].group];
                 for (uint32 parent = 0; parent < group.parentCount; ++parent) {
                     const uint32 needed =

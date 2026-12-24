@@ -15,6 +15,7 @@
 #include <Mesh/StaticMesh/StaticMeshCookedCollision.h>
 #include <Mesh/StaticMesh/StaticMeshCards.h>
 #include <Mesh/StaticMesh/StaticMeshDistanceField.h>
+#include <Mesh/StaticMesh/StaticMeshPolyte.h>
 #include <Mesh/StaticMesh/StaticMeshRenderData.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <Object/ObjectRefs.h>
@@ -60,7 +61,7 @@ public:
           materialSlots(allocator), sockets(allocator), simpleCollision(allocator),
           defaultCollision(allocator), minLod(allocator), numStreamedLods(allocator),
           renderData(allocator), cookedCollision(allocator), distanceField(allocator),
-          cards(allocator) {
+          cards(allocator), polyte(allocator) {
         numStreamedLods.defaultValue = StaticMeshGroupStreamedLods;
     }
 
@@ -141,6 +142,9 @@ public:
     // 동적 간접광이 표면을 그려 두는 상자들이다(쿠킹 처리기가 채운다 — Docs/Design/Renderer
     // 37.5e절). 거리장이 없으면 비어 있다.
     ROCKS_PROPERTY() StaticMeshCards cards;
+    // 작은 삼각형 묶음의 계층이다(쿠킹 처리기가 채운다 — Docs/Design/Polyte 3장). 있으면
+    // renderData의 LOD 0이 대체 메시다.
+    ROCKS_PROPERTY() StaticMeshPolyte polyte;
 };
 
 // Mesh 모듈 리플렉션 타입 등록은 RegisterMeshTypes(Mesh/MeshBuildSettings.h)다.

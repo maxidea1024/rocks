@@ -24,6 +24,7 @@
 #include "MeshCookCommon.h"
 #include "StaticMeshCookCards.h"
 #include "StaticMeshCookDistanceField.h"
+#include "StaticMeshCookPolyte.h"
 #include "StaticMeshCookReference.h"
 #include "StaticMeshLodBuild.h"
 #include "StaticMeshLodInputs.h"
@@ -467,6 +468,7 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     mesh.cookedCollision.Reset();
     mesh.distanceField.Reset();
     mesh.cards.Reset();
+    mesh.polyte.Reset();
     mesh.minLod.defaultValue = saved.minLod;
     mesh.numStreamedLods.defaultValue = saved.numStreamedLods;
     mesh.lodForCollision = saved.lodForCollision;
@@ -710,6 +712,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     int32 minLod = 0;
     int32 numStreamed = 0;
     int32 lodForCollision = 0;
+    VirtualGeometrySettings polyteSettings;
     NuggetCache* nuggets = context.nuggets;
     ContentHash sccKey{};
     NuggetCacheGetResult got(allocator);
@@ -741,6 +744,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         minLod = mesh.minLod.Resolve(profileName);
         numStreamed = mesh.numStreamedLods.Resolve(profileName);
         lodForCollision = mesh.lodForCollision;
+        polyteSettings = mesh.virtualGeometry;
         if (auto selected = SelectLodInputs(mesh, profileName, inputs, &selection); !selected) {
             return CookFail(context, AssetDiagnosticCode::None, selected.Error());
         }
@@ -854,14 +858,15 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     const uint32 collisionLod =
         StaticMeshCollisionLod(mesh_cook::MapLod(inputs.View(), lodForCollision), inputs.Size());
     const PhysicsSettings& physicsSettings = physics_;
+    // 뒤 LOD가 줄이거나 Polyte가 쓸 빌드 결과다(그 밖은 빈 결과). 정점 순서를 바꾸기 전 것이라 굽기
+    // LOD와 같은 결과가 나온다.
+    Array<StaticMeshBuildResult> bases(allocator);
+    const bool cooksPolyte = mesh_cook::CooksStaticMeshPolyte(*context.profile, polyteSettings);
     if (rebuild) {
         if (auto reserved = builtMesh.lods.TryReserve(inputs.Size()); !reserved) {
             return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
         }
 
-        // 뒤 LOD가 줄일 빌드 결과다(그 밖은 빈 결과). 정점 순서를 바꾸기 전 것이라 굽기 LOD와
-        // 같은 결과가 나온다.
-        Array<StaticMeshBuildResult> bases(allocator);
         if (auto reserved = bases.TryReserve(inputs.Size()); !reserved) {
             return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
         }
@@ -897,7 +902,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             }
 
             StaticMeshBuildResult base(allocator);
-            if (mesh_cook::IsReductionBase(inputs.View(), index)) {
+            if ((index == 0 && cooksPolyte) || mesh_cook::IsReductionBase(inputs.View(), index)) {
                 if (auto copied = ReduceStaticMeshLod(built, MeshReductionSettings{}, base);
                     !copied) {
                     return CookFail(context, AssetDiagnosticCode::None, copied.Error());
@@ -1095,6 +1100,25 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
     }
 
+    // 4b. Polyte(Docs/Design/Polyte 3.6절). 거리장·카드·충돌은 원래 LOD 0에서 만든다.
+    mesh_cook::CookedPolyte polyte(allocator);
+    {
+        mesh_cook::PolyteCookInput input;
+        input.mesh = asset.Value();
+        input.profileName = profileName;
+        input.settings = polyteSettings;
+        input.built = rebuild ? &bases[0] : nullptr;
+        input.build = &inputs[0].build;
+        input.sections = packSections[0].View();
+        input.slotNames = slots.View();
+        input.color = color;
+        if (auto done =
+                mesh_cook::CookStaticMeshPolyte(context, *names, input, polyte, polyteBuilds_);
+            !done) {
+            return done;
+        }
+    }
+
     // 5. 화면 크기(너겟 밖 — 5.5.2절 8).
     float screenSizes[StaticMeshMaxLods] = {};
     const Span<float> screens(screenSizes, cooked.lods.Size());
@@ -1170,10 +1194,13 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
 
         for (usize index = 0; filled && index < cooked.lods.Size(); ++index) {
             CookedLod& source = cooked.lods[index];
-            StaticMeshRenderLod lod = Move(source.lod);
+            // Polyte를 쓰지 않는 경로는 LOD 0 대신 대체 메시를 그린다. 원래 LOD 0은 너겟에만
+            // 남는다.
+            const bool fallback = index == 0 && polyte.hasFallback;
+            StaticMeshRenderLod lod = fallback ? Move(polyte.fallback) : Move(source.lod);
             lod.screenSize = screens[index];
             if (device) {
-                auto added = bulk.Add(source.bytes.View());
+                auto added = bulk.Add(fallback ? polyte.fallbackBytes.View() : source.bytes.View());
                 if (!added) {
                     filled = Result<void>::Failure(added.Error());
                     break;
@@ -1193,6 +1220,9 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
 
         mesh.cards = Move(cards);
+        if (filled) {
+            filled = mesh_cook::StoreStaticMeshPolyte(polyte, bulk, mesh.polyte);
+        }
 
         // 물리 쿠킹 형상(패키지 안 bulk — 로드 때 바로 쓴다, 7.1.30절 PH6e3b).
         StaticMeshCookedCollision& physics = mesh.cookedCollision;

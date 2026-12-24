@@ -20,10 +20,11 @@ class ConfigContext;
 // 미적중이면 원본 로드·빌드(BuildStaticMeshLod)·축소(ReduceStaticMeshLod)·정점 순서
 // (OptimizeStaticMeshOrder)·패킹(PackStaticMeshLod)·물리 쿠킹 형상(convex·충돌
 // LOD 삼각형 — PhysicsModule 7.1.30절 PH6e3b)·Put → 거리장(bucket meshfield, 프로파일이나 메시가 켤
-// 때 — Docs/Design/Renderer 37.5a절)과 카드(bucket meshcards — 37.5e절) → renderData·
-// cookedCollision·distanceField·cards와 대상 프로파일 값 채우기 → 기본 처리기처럼 쿠킹 패키지
-// 쓰기(bulk 정렬 4 KiB 하한) → 에디터 객체 되돌리기(성공·실패 모두). 쿠킹하지 못한 물리 형상(실행
-// 중과 같은 거부)은 경고(InvalidSource — setting은 convex 번호, 삼각형은
+// 때 — Docs/Design/Renderer 37.5a절)과 카드(bucket meshcards — 37.5e절), Polyte(bucket polyte,
+// 프로파일과 메시가 켤 때 — Docs/Design/Polyte 3.6절. LOD 0은 대체 메시가 된다) → renderData·
+// cookedCollision·distanceField·cards·polyte와 대상 프로파일 값 채우기 → 기본 처리기처럼 쿠킹
+// 패키지 쓰기(bulk 정렬 4 KiB 하한) → 에디터 객체 되돌리기(성공·실패 모두). 쿠킹하지 못한 물리
+// 형상(실행 중과 같은 거부)은 경고(InvalidSource — setting은 convex 번호, 삼각형은
 // StaticMeshCookedTriangleWarningSetting)와 빈 ref이고, 무효 convex transform은 InvalidSetting
 // 경고(setting = convex 번호 — 단위 transform으로 굽는다)다. complexCollisionMesh가 다른 패키지
 // 메시면 그 메시 충돌 LOD의 삼각형을 굽는다(PhysicsModule 7.1.30절 PH6e5a — 열 수 없으면
@@ -58,10 +59,10 @@ inline constexpr uint32 StaticMeshStreamingBulkAlignment = 4096;
 // 처리기 정체성이다(출력 배치 — 머리·renderData 채우기 — 가 바뀌면 버전 Guid를 바꾼다). 5: 섹션
 // disabled(Docs/Design/MeshEditor 5.6절). 6: 섹션 접선 다시 구하기(MeshEditor 8.6절). 7: 거리장
 // (Docs/Design/Renderer 37.5a절). 8: 카드(37.5e절). 9: LOD 축소·정점 순서·축소 오차로 정한 화면
-// 크기(Docs/Design/MeshAnimationAssets 5.7절).
+// 크기(Docs/Design/MeshAnimationAssets 5.7절). 10: Polyte(Docs/Design/Polyte 3.6절).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x0000000000000009ull}};
+    Guid{0x524f434b4d455356ull, 0x000000000000000aull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다). 5: 머리
 // 버전 5(섹션 disabled — Docs/Design/MeshEditor 5.6절). 6: 머리 버전 6(섹션 접선 다시 구하기 —
@@ -79,6 +80,11 @@ inline constexpr NuggetProcessorId StaticMeshDistanceFieldNuggetProcessorId{
 inline constexpr NuggetProcessorId StaticMeshCardsNuggetProcessorId{
     Guid{0x524f434b4d534344ull, 0x0000000000000001ull},
     Guid{0x524f434b4d53434eull, 0x0000000000000001ull}};
+
+// Polyte 너겟 키 머리의 정체성이다(값의 뜻이 바뀌면 버전을 올린다).
+inline constexpr NuggetProcessorId StaticMeshPolyteNuggetProcessorId{
+    Guid{0x524f434b4d53504full, 0x0000000000000001ull},
+    Guid{0x524f434b4d53504eull, 0x0000000000000001ull}};
 
 // 대상 프로파일의 쿠킹 정점 색 형식이다(graphicsBackends에 OpenGL이 있으면 UByte4Unorm — 5.5.2절
 // 2).
@@ -145,6 +151,11 @@ public:
         return cardBuilds_;
     }
 
+    // Polyte를 만든 횟수다(시험 — 너겟 적중이면 오르지 않는다).
+    uint64 PolyteBuilds() const noexcept {
+        return polyteBuilds_;
+    }
+
     // 마지막 Cook이 만든 SCC key다(시험 — 너겟 캐시가 없었으면 앞 값 그대로).
     const ContentHash& LastNuggetKey() const noexcept {
         return lastKey_;
@@ -155,6 +166,7 @@ private:
     mutable uint64 builds_ = 0;
     mutable uint64 distanceFieldBuilds_ = 0;
     mutable uint64 cardBuilds_ = 0;
+    mutable uint64 polyteBuilds_ = 0;
     mutable ContentHash lastKey_{};
 };
 

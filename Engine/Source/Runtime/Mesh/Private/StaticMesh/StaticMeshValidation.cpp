@@ -1,5 +1,6 @@
 #include <Mesh/StaticMesh/StaticMeshCardsValidation.h>
 #include <Mesh/StaticMesh/StaticMeshDistanceFieldValidation.h>
+#include <Mesh/StaticMesh/StaticMeshPolyteValidation.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 
 #include "../Common/MeshRenderLodChecks.h"
@@ -68,7 +69,13 @@ Result<void> ValidateStaticMesh(const StaticMesh& mesh, const Package& package, 
         return field;
     }
 
-    return ValidateStaticMeshCards(mesh.cards, meshFailure);
+    if (auto cards = ValidateStaticMeshCards(mesh.cards, meshFailure); !cards) {
+        return cards;
+    }
+
+    const usize sections =
+        mesh.renderData.lods.IsEmpty() ? 0 : mesh.renderData.lods[0].sections.Size();
+    return ValidateStaticMeshPolyte(mesh.polyte, sections, meshFailure);
 }
 
 MeshBounds StaticMeshExtendedBounds(const StaticMesh& mesh) noexcept {

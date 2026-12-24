@@ -398,6 +398,7 @@ Result<ClassDefaultsJudgement> JudgeClassDefaults(Allocator& allocator, const Ty
         judgement.same = stored != nullptr && stored->fingerprint == now;
         break;
     }
+
     case ClassDefaultsAvailability::WithoutRecord:
         judgement.same = stored == nullptr;
         break;
@@ -1267,6 +1268,12 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeSystemCompileFailed";
     case AssetDiagnosticCode::PlumeSystemCompileWarning:
         return "PlumeSystemCompileWarning";
+    case AssetDiagnosticCode::PolyteTooManyMaterials:
+        return "PolyteTooManyMaterials";
+    case AssetDiagnosticCode::PolyteTooLarge:
+        return "PolyteTooLarge";
+    case AssetDiagnosticCode::PolyteUnreducible:
+        return "PolyteUnreducible";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1435,6 +1442,9 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
     case AssetDiagnosticCode::PlumeSystemCompileWarning:
+    case AssetDiagnosticCode::PolyteTooManyMaterials:
+    case AssetDiagnosticCode::PolyteTooLarge:
+    case AssetDiagnosticCode::PolyteUnreducible:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

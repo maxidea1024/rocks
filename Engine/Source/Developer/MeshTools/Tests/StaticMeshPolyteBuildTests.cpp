@@ -1,0 +1,322 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Mesh/StaticMesh/PolytePageView.h>
+#include <Platform/PlatformMath.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/Test.h>
+
+#include "../Private/StaticMeshPolyteBuild.h"
+
+// 정적 메시 빌드 결과에서 Polyte와 대체 메시를 만드는 시험이다(Docs/Design/Polyte 3.5절).
+using namespace rocks;
+using namespace rocks::mesh_cook;
+
+namespace static_mesh_polyte_build_tests_file {
+namespace {
+
+constexpr uint32 Cells = 64;
+constexpr float CellSize = 5.0f;
+constexpr float ColorTolerance = 1.0e-6f;
+
+float HillHeight(float x, float y) noexcept {
+    return 20.0f * platform::PlatformMath::Sin(x * 0.03f) * platform::PlatformMath::Cos(y * 0.04f);
+}
+
+// 언덕진 정사각형이다. U는 가운데 선에서 거울처럼 접힌다. 섹션은 왼쪽, 오른쪽, 빈 것 하나다.
+bool MakeHill(StaticMeshBuildResult& mesh, bool uv = true, bool colors = true) noexcept {
+    const uint32 side = Cells + 1;
+    mesh.texCoordChannels = uv ? 2 : 0;
+    for (uint32 y = 0; y < side; ++y) {
+        for (uint32 x = 0; x < side; ++x) {
+            const float px = static_cast<float>(x) * CellSize;
+            const float py = static_cast<float>(y) * CellSize;
+            const float dx = (HillHeight(px + 0.5f, py) - HillHeight(px - 0.5f, py));
+            const float dy = (HillHeight(px, py + 0.5f) - HillHeight(px, py - 0.5f));
+            const float length = platform::PlatformMath::Sqrt(dx * dx + dy * dy + 1.0f);
+            const Color color(static_cast<uint8>(x * 3), static_cast<uint8>(y * 3), 128, 255);
+            const LinearColor linear = LinearColor::FromSRGB(color);
+            if (!mesh.positions.TryPushBack(Vec3(px, py, HillHeight(px, py))) ||
+                !mesh.normals.TryPushBack(Vec3(-dx / length, -dy / length, 1.0f / length)) ||
+                !mesh.tangents.TryPushBack(Vec3(1.0f, 0.0f, 0.0f)) ||
+                !mesh.binormalSigns.TryPushBack(1.0f) ||
+                (colors &&
+                 !mesh.colors.TryPushBack(Vec4(linear.r, linear.g, linear.b, linear.a)))) {
+                return false;
+            }
+        }
+    }
+
+    for (uint32 channel = 0; channel < mesh.texCoordChannels; ++channel) {
+        for (uint32 y = 0; y < side; ++y) {
+            for (uint32 x = 0; x < side; ++x) {
+                const uint32 folded = channel == 0 ? math::Min(x, Cells - x) : x;
+                if (!mesh.texCoords.TryPushBack(
+                        Vec2(static_cast<float>(folded) / static_cast<float>(Cells),
+                             static_cast<float>(y) / static_cast<float>(Cells)))) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    for (uint32 half = 0; half < 2; ++half) {
+        MeshBuildSection section;
+        section.materialIndex = half + 3;
+        section.castShadow = half == 0;
+        section.firstIndex = static_cast<uint32>(mesh.indices.Size());
+        for (uint32 y = 0; y < Cells; ++y) {
+            for (uint32 x = half * Cells / 2; x < (half + 1) * Cells / 2; ++x) {
+                const uint32 corner = y * side + x;
+                // 법선 쪽에서 보아 시계 방향이다.
+                const uint32 corners[] = {corner, corner + side + 1, corner + 1,
+                                          corner, corner + side,     corner + side + 1};
+                if (!mesh.indices.TryAppend(Span<const uint32>(corners, 6))) {
+                    return false;
+                }
+            }
+        }
+
+        section.triangleCount = static_cast<uint32>(mesh.indices.Size() - section.firstIndex) / 3;
+        if (!mesh.sections.TryPushBack(section)) {
+            return false;
+        }
+    }
+
+    MeshBuildSection empty;
+    empty.materialIndex = 9;
+    return mesh.sections.TryPushBack(empty).IsOk();
+}
+
+template <class T>
+bool SameValues(const Array<T>& left, const Array<T>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+VirtualGeometrySettings Settings() noexcept {
+    VirtualGeometrySettings settings;
+    settings.enabled = true;
+    settings.fallbackTarget = VirtualGeometryFallbackTarget::PercentTriangles;
+    settings.fallbackPercentTriangles = 0.1f;
+    return settings;
+}
+
+} // namespace
+
+TEST(StaticMeshPolyteBuild_FallbackKeepsTheMeshShape) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult mesh(allocator);
+    REQUIRE(MakeHill(mesh));
+    StaticMeshPolyteBuild built(allocator);
+    REQUIRE(BuildStaticMeshPolyte(mesh, Settings(), nullptr, nullptr, built));
+    CHECK(built.issue == PolyteCookIssue::None);
+    CHECK(built.leafTriangles == Cells * Cells * 2);
+    CHECK(built.rootClusters != 0 && built.rootClusters <= 8);
+    CHECK(built.encoded.tangentBits == 0 && built.encoded.format.colors);
+    CHECK(built.encoded.format.texCoordChannels == 2);
+    REQUIRE(built.reducesFallback);
+
+    const StaticMeshBuildResult& fallback = built.fallback;
+    const usize vertices = fallback.positions.Size();
+    CHECK(fallback.indices.Size() / 3 <= built.leafTriangles / 10);
+    CHECK(fallback.indices.Size() / 3 >= built.leafTriangles / 12);
+    CHECK(fallback.normals.Size() == vertices && fallback.tangents.Size() == vertices &&
+          fallback.binormalSigns.Size() == vertices && fallback.colors.Size() == vertices &&
+          fallback.texCoordChannels == 2 && fallback.texCoords.Size() == vertices * 2);
+    CHECK(fallback.bounds.boxMin.x == 0.0 && fallback.bounds.boxMax.x == Cells * CellSize);
+    CHECK(fallback.maxDeviation > 0.0f && fallback.maxDeviation < 5.0f);
+
+    // 섹션의 차례와 값은 원본과 같고 빈 섹션도 남는다.
+    REQUIRE(fallback.sections.Size() == 3);
+    uint32 triangles = 0;
+    for (usize index = 0; index < 3; ++index) {
+        const MeshBuildSection& section = fallback.sections[index];
+        CHECK(section.materialIndex == mesh.sections[index].materialIndex &&
+              section.castShadow == mesh.sections[index].castShadow);
+        triangles += section.triangleCount;
+        for (uint32 at = 0; at < section.triangleCount * 3; ++at) {
+            const uint32 vertex = fallback.indices[section.firstIndex + at];
+            REQUIRE(vertex < vertices);
+            CHECK(vertex >= section.minVertex && vertex <= section.maxVertex);
+        }
+    }
+
+    CHECK(fallback.sections[0].triangleCount != 0 && fallback.sections[1].triangleCount != 0 &&
+          fallback.sections[2].triangleCount == 0);
+    CHECK(triangles * 3 == fallback.indices.Size());
+
+    // 접힌 U 때문에 가운데 선의 왼쪽과 오른쪽은 tangent가 반대다. 채널 1은 U가 X와 같다.
+    for (usize vertex = 0; vertex < vertices; ++vertex) {
+        const Vec3 normal = fallback.normals[vertex];
+        const Vec3 tangent = fallback.tangents[vertex];
+        CHECK(math::Abs(Dot(normal, normal) - 1.0f) < 1.0e-3f);
+        CHECK(math::Abs(Dot(tangent, tangent) - 1.0f) < 1.0e-3f);
+        CHECK(math::Abs(Dot(normal, tangent)) < 1.0e-2f);
+        CHECK(math::Abs(fallback.binormalSigns[vertex]) == 1.0f);
+        const float middle = static_cast<float>(Cells) * CellSize * 0.5f;
+        const float x = fallback.positions[vertex].x;
+        const Vec2 first = fallback.texCoords[vertex];
+        const Vec2 second = fallback.texCoords[vertices + vertex];
+        CHECK(math::Abs(second.x * static_cast<float>(Cells) * CellSize - x) < 2.0f);
+        CHECK(math::Abs((middle - math::Abs(x - middle)) / (middle * 2.0f) - first.x) < 0.01f);
+    }
+
+    for (const MeshBuildSection& section : fallback.sections) {
+        const float side = &section == &fallback.sections[0] ? 1.0f : -1.0f;
+        for (uint32 at = 0; at < section.triangleCount * 3; ++at) {
+            const uint32 vertex = fallback.indices[section.firstIndex + at];
+            CHECK(fallback.tangents[vertex].x * side > 0.5f);
+            CHECK(fallback.binormalSigns[vertex] == side);
+        }
+    }
+}
+
+// 정점 색은 sRGB byte로 저장한 것과 같은 값으로 돌아온다. 줄이지 않는 정점의 색을 본다.
+TEST(StaticMeshPolyteBuild_ColorsRoundTrip) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult mesh(allocator);
+    REQUIRE(MakeHill(mesh, false));
+    const LinearColor expected = LinearColor::FromSRGB(Color(10, 20, 30, 40));
+    for (Vec4& color : mesh.colors) {
+        color = Vec4(expected.r, expected.g, expected.b, expected.a);
+    }
+
+    StaticMeshPolyteBuild built(allocator);
+    REQUIRE(BuildStaticMeshPolyte(mesh, Settings(), nullptr, nullptr, built));
+    REQUIRE(built.reducesFallback && !built.fallback.colors.IsEmpty());
+    for (const Vec4& color : built.fallback.colors) {
+        CHECK(math::Abs(color.x - expected.r) < ColorTolerance &&
+              math::Abs(color.y - expected.g) < ColorTolerance &&
+              math::Abs(color.z - expected.b) < ColorTolerance &&
+              math::Abs(color.w - expected.a) < ColorTolerance);
+    }
+
+    const PolyteEncodedPage& page = built.encoded.pages[0];
+    auto opened = PolytePageView::Open(built.encoded.PageWords(page), 3);
+    REQUIRE(opened);
+    const PolytePageVertex vertex = opened.Value().Attributes(opened.Value().Cluster(0), 0);
+    const Vec4 bytes = vertex.color * 255.0f;
+    CHECK(math::Round(bytes.x) == 10.0f && math::Round(bytes.y) == 20.0f &&
+          math::Round(bytes.z) == 30.0f && math::Round(bytes.w) == 40.0f);
+    // UV가 없어도 tangent는 있다.
+    CHECK(built.fallback.texCoordChannels == 0 &&
+          built.fallback.tangents.Size() == built.fallback.positions.Size());
+}
+
+TEST(StaticMeshPolyteBuild_FollowsTheSettings) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult mesh(allocator);
+    REQUIRE(MakeHill(mesh));
+    const auto build = [&](const VirtualGeometrySettings& settings,
+                           StaticMeshPolyteBuild& out) noexcept {
+        return BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, out).IsOk() &&
+               out.issue == PolyteCookIssue::None;
+    };
+
+    // 100%와 오차 0은 줄이지 않는다.
+    VirtualGeometrySettings settings = Settings();
+    settings.fallbackPercentTriangles = 1.0f;
+    StaticMeshPolyteBuild whole(allocator);
+    REQUIRE(build(settings, whole));
+    CHECK(!whole.reducesFallback && whole.fallback.indices.IsEmpty());
+    settings.fallbackTarget = VirtualGeometryFallbackTarget::RelativeError;
+    settings.fallbackRelativeError = 0.0f;
+    StaticMeshPolyteBuild exact(allocator);
+    REQUIRE(build(settings, exact));
+    CHECK(!exact.reducesFallback);
+
+    // 큰 오차를 허락하면 더 적게 남고, 자동은 상대 오차 1과 같다.
+    settings.fallbackRelativeError = 1.0f;
+    StaticMeshPolyteBuild one(allocator);
+    REQUIRE(build(settings, one));
+    settings.fallbackRelativeError = 4.0f;
+    StaticMeshPolyteBuild coarse(allocator);
+    REQUIRE(build(settings, coarse));
+    REQUIRE(one.reducesFallback && coarse.reducesFallback);
+    CHECK(coarse.fallback.indices.Size() < one.fallback.indices.Size());
+    settings.fallbackTarget = VirtualGeometryFallbackTarget::Auto;
+    StaticMeshPolyteBuild automatic(allocator);
+    REQUIRE(build(settings, automatic));
+    CHECK(SameValues(automatic.fallback.indices, one.fallback.indices));
+
+    // 원본을 버리면 가장 자세한 단계가 성기다. 묶음째 버리므로 목표보다 조금 많이 남는다.
+    settings.keepPercentTriangles = 0.25f;
+    StaticMeshPolyteBuild trimmed(allocator);
+    REQUIRE(build(settings, trimmed));
+    CHECK(trimmed.leafTriangles >= whole.leafTriangles / 4 &&
+          trimmed.leafTriangles < whole.leafTriangles / 2);
+    CHECK(trimmed.encoded.clusterCount < whole.encoded.clusterCount);
+
+    // 저장한 tangent를 쓰면 대체 메시의 tangent도 그것에서 나온다.
+    settings = Settings();
+    settings.explicitTangents = true;
+    settings.tangentPrecision = 9;
+    settings.normalPrecision = 10;
+    settings.positionPrecision = 6;
+    StaticMeshPolyteBuild stored(allocator);
+    REQUIRE(build(settings, stored));
+    CHECK(stored.encoded.tangentBits == 9 && stored.encoded.normalBits == 10 &&
+          stored.encoded.positionPrecision == 6);
+    for (const Vec3& tangent : stored.fallback.tangents) {
+        CHECK(tangent.x > 0.5f);
+    }
+}
+
+TEST(StaticMeshPolyteBuild_BytesDoNotDependOnThreads) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult mesh(allocator);
+    REQUIRE(MakeHill(mesh));
+    StaticMeshPolyteBuild single(allocator);
+    REQUIRE(BuildStaticMeshPolyte(mesh, Settings(), nullptr, nullptr, single));
+    WorkerScheduler scheduler(allocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = 4;
+    REQUIRE(scheduler.Start(config));
+    StaticMeshPolyteBuild threaded(allocator);
+    const bool built =
+        BuildStaticMeshPolyte(mesh, Settings(), &scheduler, &allocator, threaded).IsOk();
+    REQUIRE(scheduler.Shutdown());
+    REQUIRE(built);
+    CHECK(SameValues(single.encoded.pageWords, threaded.encoded.pageWords));
+    CHECK(SameValues(single.fallback.indices, threaded.fallback.indices));
+    CHECK(SameValues(single.fallback.positions, threaded.fallback.positions));
+    CHECK(SameValues(single.fallback.tangents, threaded.fallback.tangents));
+}
+
+TEST(StaticMeshPolyteBuild_ReportsMeshesItCannotBuild) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult empty(allocator);
+    REQUIRE(empty.sections.TryPushBack(MeshBuildSection{}));
+    StaticMeshPolyteBuild built(allocator);
+    REQUIRE(BuildStaticMeshPolyte(empty, Settings(), nullptr, nullptr, built));
+    CHECK(built.issue == PolyteCookIssue::Empty && built.encoded.pages.IsEmpty() &&
+          !built.reducesFallback);
+
+    // 섹션이 index를 벗어난다.
+    StaticMeshBuildResult broken(allocator);
+    REQUIRE(MakeHill(broken));
+    broken.sections[1].triangleCount += 1;
+    CHECK(BuildStaticMeshPolyte(broken, Settings(), nullptr, nullptr, built).Error() ==
+          ErrorCode::InvalidArgument);
+
+    // 가장 거친 격자에도 담을 수 없게 크다.
+    StaticMeshBuildResult huge(allocator);
+    REQUIRE(MakeHill(huge));
+    for (Vec3& position : huge.positions) {
+        position = position * 1.0e13f;
+    }
+
+    REQUIRE(BuildStaticMeshPolyte(huge, Settings(), nullptr, nullptr, built));
+    CHECK(built.issue == PolyteCookIssue::PositionRange && !built.reducesFallback);
+}
+
+} // namespace static_mesh_polyte_build_tests_file

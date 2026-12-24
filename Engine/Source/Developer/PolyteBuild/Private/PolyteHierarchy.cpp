@@ -223,8 +223,8 @@ void WriteItem(const Item& item, uint32 childNode, const PolyteEncodedMesh& mesh
         return;
     }
 
-    const PolyteEncodedPart& part = mesh.parts[item.part];
-    const PolyteEncodedGroup& group = mesh.groups[part.group];
+    const PolytePartRecord& part = mesh.parts[item.part];
+    const PolyteGroupRecord& group = mesh.groups[part.group];
     info[0] = mesh.parts[group.firstPart].page | (group.partCount << PolyteNodePageCountShift);
     info[1] = PolyteNodeLeaf | part.clusterCount;
 }
@@ -247,7 +247,7 @@ Result<void> BuildHierarchy(const PolyteDag& dag, Span<const ClusterCode> codes,
         items.Clear();
         uint32 end = begin;
         for (; end < out.parts.Size() && dag.groups[out.parts[end].group].level == level; ++end) {
-            const PolyteEncodedPart& part = out.parts[end];
+            const PolytePartRecord& part = out.parts[end];
             const PolyteClusterGroup& group = dag.groups[part.group];
             const uint32 first = plan.pageStarts[part.page] + part.firstCluster;
             Item item;

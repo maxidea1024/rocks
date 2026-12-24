@@ -194,7 +194,7 @@ void CheckTables(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator&
 
         uint32 clusters = 0;
         for (uint32 index = 0; index < page.partCount; ++index) {
-            const PolyteEncodedPart& part = mesh.parts[page.firstPart + index];
+            const PolytePartRecord& part = mesh.parts[page.firstPart + index];
             CHECK(part.page == number && part.firstCluster == clusters);
             clusters += part.clusterCount;
         }
@@ -202,9 +202,9 @@ void CheckTables(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator&
         CHECK(clusters == page.clusterCount);
     }
 
-    for (const PolyteEncodedGroup& group : mesh.groups) {
+    for (const PolyteGroupRecord& group : mesh.groups) {
         for (uint32 index = 0; index < group.partCount; ++index) {
-            const PolyteEncodedPart& part = mesh.parts[group.firstPart + index];
+            const PolytePartRecord& part = mesh.parts[group.firstPart + index];
             CHECK(part.page == mesh.parts[group.firstPart].page + index);
         }
     }
@@ -265,8 +265,8 @@ void CheckTables(const PolyteDag& dag, const PolyteEncodedMesh& mesh, Allocator&
                 }
 
                 REQUIRE(found != ~0u);
-                const PolyteEncodedPart& part = mesh.parts[found];
-                const PolyteEncodedGroup& group = mesh.groups[part.group];
+                const PolytePartRecord& part = mesh.parts[found];
+                const PolyteGroupRecord& group = mesh.groups[part.group];
                 CHECK(seen[found]++ == 0);
                 ++reached;
                 CHECK((info[1] & layout::PolyteNodeClusterCountMask) == part.clusterCount);
@@ -312,7 +312,7 @@ void WalkHierarchy(const PolyteEncodedMesh& mesh, uint32 loadedPages, const Vec3
     Array<uint32> groupLoaded(allocator);
     REQUIRE(groupLoaded.TryResize(mesh.groups.Size()));
     for (usize number = 0; number < mesh.groups.Size(); ++number) {
-        const PolyteEncodedGroup& group = mesh.groups[number];
+        const PolyteGroupRecord& group = mesh.groups[number];
         bool loaded = true;
         for (uint32 part = 0; part < group.partCount; ++part) {
             loaded = loaded && mesh.parts[group.firstPart + part].page < loadedPages;
@@ -360,8 +360,8 @@ void WalkHierarchy(const PolyteEncodedMesh& mesh, uint32 loadedPages, const Vec3
                 continue;
             }
 
-            const PolyteEncodedPart* found = nullptr;
-            for (const PolyteEncodedPart& part : mesh.parts) {
+            const PolytePartRecord* found = nullptr;
+            for (const PolytePartRecord& part : mesh.parts) {
                 found = part.hierarchySlot == node * 4 + slot ? &part : found;
             }
 

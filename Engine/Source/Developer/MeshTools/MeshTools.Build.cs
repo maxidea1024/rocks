@@ -31,5 +31,5 @@ public sealed class MeshTools : EngineModuleRules
     // ModuleLoader: the mesh file reader registry is offered as a host service (Docs/Design/MeshEditor section 10.14).
     // MeshRepresentation: the static mesh distance field; Material: blend mode and sidedness of its sections (Docs/Design/Renderer 37.5a).
     // MeshReduction: static mesh LOD reduction and vertex cache order (Docs/Design/MeshAnimationAssets 5.7).
-    protected override string[] PrivateDependencies => ["ModuleLoader", "DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth", "ContentHashing", "Task", "SpatialIndex", "MeshRepresentation", "Material", "MeshReduction"];
+    protected override string[] PrivateDependencies => ["ModuleLoader", "DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth", "ContentHashing", "Task", "SpatialIndex", "MeshRepresentation", "Material", "MeshReduction", "PolyteBuild"];
 }

@@ -20,7 +20,10 @@ enum class ReferencedMeshLod : uint8 {
     // 대상의 충돌 LOD다(대상 lodForCollision을 대상 쿠킹 LOD 번호로 옮겨 자른다).
     Collision,
     // 대상의 가장 고운 LOD다.
-    First
+    First,
+    // 쿠킹하는 메시 자신의 가장 고운 LOD다(target에 self를 준다). 쿠킹이 만든 LOD 0과 같도록
+    // 라이트맵 UV도 만든다(Docs/Design/Polyte 3.5절).
+    Own
 };
 
 // 대상 메시의 쿠킹 입력이다. mesh가 null이면 쓸 대상이 없다(이 메시를 쓴다).
@@ -43,14 +46,20 @@ Result<void> ReferencedMeshFail(const CookContext& context, AssetId target,
                                 uint64 detail = 0) noexcept;
 
 // 대상 메시를 푼다(주 메시 읽기 Borrow 밖에서 — 의존 Open이 패키지를 연다). target이 비었거나 이
-// 메시 자신(self)이면 out.mesh가 null이다. 같은 패키지의 다른 StaticMesh면 이 패키지 bulk 원본,
-// 다른 패키지면 그 bulk 원본(Build 의존 — 없으면 Open)과 LOD 입력·키 조각을 채운다. 오류(진단은
-// context.failure, related = 대상 패키지 id): 의존을 열 수 없음·dependencies 없음·대상이
-// StaticMesh가 아님·패키지 밖 객체 MissingDependency, 대상 원본 LOD 수 상한 초과 InvalidSetting,
-// 대상 LOD 입력 없음 InvalidSource, Registry·할당 오류.
+// 메시 자신(self)이면 out.mesh가 null이다(Own이면 self도 푼다). 같은 패키지의 다른 StaticMesh면 이
+// 패키지 bulk 원본, 다른 패키지면 그 bulk 원본(Build 의존 — 없으면 Open)과 LOD 입력·키 조각을
+// 채운다. 오류(진단은 context.failure, related = 대상 패키지 id): 의존을 열 수 없음·dependencies
+// 없음·대상이 StaticMesh가 아님·패키지 밖 객체 MissingDependency, 대상 원본 LOD 수 상한 초과
+// InvalidSetting, 대상 LOD 입력 없음 InvalidSource, Registry·할당 오류.
 Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name profileName,
                                    ObjectHandle self, ObjectHandle target, ReferencedMeshLod lod,
                                    ReferencedMeshInput& out) noexcept;
+
+// 푼 대상(mesh가 null이 아님)의 LOD를 그 패키지 bulk로 빌드한다. 정점 순서를 바꾸기 전 결과다.
+// pack은 그 LOD의 섹션 정보다. 오류는 BuildReferencedMesh와 같다.
+Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
+                                const ReferencedMeshInput& target, StaticMeshBuildResult& out,
+                                Array<MeshSectionInfo>& pack) noexcept;
 
 // 푼 대상(mesh가 null이 아님)의 LOD를 그 패키지 bulk로 빌드하고 패킹한다(대상의 섹션 정보·빌드
 // 설정, 색 형식은 color). bounds는 빌드한 메시의 bounds다. 오류: 원본 로드 실패 InvalidSource(그

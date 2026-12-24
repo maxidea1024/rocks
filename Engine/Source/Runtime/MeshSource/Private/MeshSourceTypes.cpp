@@ -302,6 +302,8 @@ const char* MeshIssueName(MeshIssue issue) noexcept {
         return "RenderDistanceField";
     case MeshIssue::RenderCards:
         return "RenderCards";
+    case MeshIssue::RenderPolyte:
+        return "RenderPolyte";
     case MeshIssue::RenderSectionRange:
         return "RenderSectionRange";
     case MeshIssue::RenderInfluenceLayout:

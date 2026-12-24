@@ -14,6 +14,9 @@
 #include "PolyteWindowOrder.h"
 #include "PolyteWorkMesh.h"
 
+static_assert(rocks::PolytePageLayoutVersion == rocks::polyte_layout::PolyteLayoutVersion,
+              "The page layout version of the cook key follows the shared layout");
+
 namespace rocks {
 
 namespace {

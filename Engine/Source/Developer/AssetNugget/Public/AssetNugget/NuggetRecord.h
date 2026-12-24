@@ -54,6 +54,8 @@ inline constexpr StringView NuggetBucketMesh = "mesh";
 inline constexpr StringView NuggetBucketMeshDistanceField = "meshfield";
 // 정적 메시 카드(Docs/Design/Renderer 37.5e절 RDD31)다.
 inline constexpr StringView NuggetBucketMeshCards = "meshcards";
+// 정적 메시 Polyte(Docs/Design/Polyte 3장)다.
+inline constexpr StringView NuggetBucketPolyte = "polyte";
 inline constexpr StringView NuggetBucketShader = "shader";
 // 사운드 clip 쿠킹 플랫폼 데이터(Docs/Design/AudioSystem 3.37.3절)다.
 inline constexpr StringView NuggetBucketAudio = "audio";
