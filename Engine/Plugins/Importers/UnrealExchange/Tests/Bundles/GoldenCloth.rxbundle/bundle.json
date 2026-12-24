@@ -10,12 +10,17 @@
     "substrate": false,
     "retainJpegFormat": true
   },
-  "createdUtc": "2026-12-24T06:24:42Z",
+  "createdUtc": "2026-12-24T07:46:16Z",
   "assets": [
     {
       "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth.SK_GoldenCloth",
       "class": "SkeletalMesh",
       "file": "assets/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_PhysicsAsset.SK_GoldenCloth_PhysicsAsset",
+      "class": "PhysicsAsset",
+      "file": "assets/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_PhysicsAsset.json"
     },
     {
       "objectPath": "/Game/RxGoldenCloth/SK_GoldenCloth/SkeletalMeshes/SK_GoldenCloth_Skeleton.SK_GoldenCloth_Skeleton",
