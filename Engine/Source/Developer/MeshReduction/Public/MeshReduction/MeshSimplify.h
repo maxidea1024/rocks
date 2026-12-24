@@ -36,7 +36,9 @@ struct MeshSimplifyInput {
     // 정점의 값도 새로 구한다. 가중치가 0인 값은 바뀌지 않는다. 단위 벡터는 길이가 달라질 수 있으니
     // 호출자가 다시 정규화한다.
     Span<float> attributes;
-    // 속성 값이 1만큼 틀린 것을 위치가 몇 cm 틀린 것과 같게 볼지다. 음수일 수 없다.
+    // 속성 값이 1만큼 틀린 것을 그 부분의 크기(접힌 삼각형 넓이의 제곱근)의 몇 배만큼 위치가 틀린
+    // 것과 같게 볼지다. 예: 가중치가 1이고 크기가 20 cm인 부분의 법선이 0.1만큼 틀리면 2 cm
+    // 틀린 것이다. 그래서 메시 크기를 바꿔도 가중치는 그대로 쓴다. 음수일 수 없다.
     Span<const float> attributeWeights;
     // 정점마다의 표시다. 비어 있으면 모두 0이다. 위치가 같은 정점은 하나만 잠가도 함께 잠긴다.
     Span<const uint8> vertexFlags;
@@ -59,7 +61,8 @@ struct MeshSimplifyInput {
 struct MeshSimplifyResult {
     // indices 앞부분에 남은 삼각형 수다. 0일 수 있다(모두 한 점으로 줄어든 메시).
     uint32 triangleCount = 0;
-    // 축소가 만든 가장 큰 오차(cm)다. 속성 오차도 가중치만큼 든다. 평면만 줄여도 0은 아니다:
+    // 축소가 만든 가장 큰 오차(cm)다. 속성 오차도 가중치만큼 든다. 다만 접힌 조각의 크기를 넘지
+    // 않는다: 속성이 아무리 달라도 틀린 부분은 그 조각뿐이다. 평면만 줄여도 0은 아니다:
     // 삼각형 모양을 고르게 하려고 옮긴 거리의 0.0003배쯤이 든다.
     float error = 0.0f;
 };
@@ -72,7 +75,7 @@ struct MeshSimplifyResult {
 // InvalidArgument다. 이때 입력은 바뀌지 않는다. 라이브러리의 임시 메모리가 모자라면 Fatal이다.
 //
 // 사용 예:
-//   const float weights[] = {16.0f, 16.0f, 16.0f};   // 법선
+//   const float weights[] = {1.0f, 1.0f, 1.0f};   // 법선
 //   MeshSimplifyInput input;
 //   input.positions = positions.View();
 //   input.attributes = normals.View();

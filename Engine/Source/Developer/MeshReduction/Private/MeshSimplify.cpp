@@ -106,20 +106,15 @@ void RunSimplify(void* context) noexcept {
         error *= extent;
     } else {
         const usize attributeCount = input.attributeWeights.Size();
-        float weights[MeshSimplifyMaxAttributes] = {};
-        for (usize index = 0; index < attributeCount; ++index) {
-            weights[index] = input.attributeWeights[index] / extent;
-        }
-
-        unsigned int options = meshopt_SimplifyErrorAbsolute;
+        unsigned int options = meshopt_SimplifyErrorAbsolute | meshopt_SimplifyErrorClamped;
         options |= input.lockBorders ? meshopt_SimplifyLockBorder : 0u;
         options |= input.mode == MeshSimplifyMode::CrossSeams ? meshopt_SimplifyPermissive : 0u;
         options |= input.removeSmallParts ? meshopt_SimplifyPrune : 0u;
-        count = meshopt_simplifyWithUpdate(input.indices.Data(), input.indices.Size(), positions,
-                                           input.positions.Size(), sizeof(Vec3),
-                                           attributeCount != 0 ? input.attributes.Data() : nullptr,
-                                           attributeCount * sizeof(float), weights, attributeCount,
-                                           flags, targetIndices, input.maxError, options, &error);
+        count = meshopt_simplifyWithUpdate(
+            input.indices.Data(), input.indices.Size(), positions, input.positions.Size(),
+            sizeof(Vec3), attributeCount != 0 ? input.attributes.Data() : nullptr,
+            attributeCount * sizeof(float), input.attributeWeights.Data(), attributeCount, flags,
+            targetIndices, input.maxError, options, &error);
     }
 
     job.result.triangleCount = static_cast<uint32>(count / 3);

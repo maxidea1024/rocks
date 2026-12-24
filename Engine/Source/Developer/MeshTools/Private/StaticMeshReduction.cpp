@@ -24,7 +24,8 @@ constexpr uint32 ColorValues = 4;
 constexpr uint32 UvValues = 2;
 static_assert(ColorAt + ColorValues + UvValues * MeshMaxTexCoords <= MeshSimplifyMaxAttributes);
 
-// 속성 가중치다(UE — 값 1의 차이를 몇 cm로 볼지).
+// 속성 가중치다(UE — 값 1의 차이를 몇 cm로 볼지). 축소기의 가중치는 접히는 부분 크기의 배수이므로
+// 목표 삼각형 수에서 한 정점 둘레의 크기로 나눠 넘긴다.
 constexpr float NormalWeight = 16.0f;
 constexpr float TangentWeight = 0.1f;
 constexpr float ColorWeight = 0.1f;
@@ -33,9 +34,8 @@ constexpr float UvWeight = 0.5f;
 // 색이 같다고 보는 성분별 거리다(UE FLinearColor::Equals의 기본값).
 constexpr float ColorsSameThreshold = 1.e-4f;
 
-// 오차에서 maxDeviation으로 가는 나눗수다(UE sqrt(MaxErrorSqr) / 8 — 속성 오차가 든 값이라 그대로
-// 쓰면 화면 크기가 지나치게 커진다).
-constexpr float DeviationDivisor = 8.0f;
+// 정점 하나 둘레의 삼각형 수다.
+constexpr double PatchTriangles = 6.0;
 
 // 정점 목표를 맞추는 시도 수다. 축소기는 삼각형 수로만 멈추므로 삼각형 목표를 낮춰 가며 다시 한다.
 constexpr uint32 MaxVertexTargetTries = 8;
@@ -64,6 +64,8 @@ struct WorkMesh {
     Array<uint32> sections;
     Array<uint32> indices;
     uint32 attributeCount = 0;
+    // 넓이(cm²)다.
+    double area = 0.0;
     float weights[MeshSimplifyMaxAttributes] = {};
 };
 
@@ -393,6 +395,8 @@ Result<void> BuildWorkMesh(const StaticMeshBuildResult& base, float weldingThres
 
                 (void)work.indices.TryPushBack(mapped[vertex]);
             }
+
+            work.area += static_cast<double>(Cross(b - a, c - a).Length()) * 0.5;
         }
     }
 
@@ -432,8 +436,8 @@ Targets ChooseTargets(const MeshReductionSettings& settings, const WorkMesh& wor
     return targets;
 }
 
-Result<void> Simplify(const WorkMesh& work, uint32 targetTriangles, MeshSimplifyMode mode,
-                      Allocator& scratch, Attempt& out) noexcept {
+Result<void> Simplify(const WorkMesh& work, uint32 targetTriangles, Allocator& scratch,
+                      Attempt& out) noexcept {
     out.positions.Clear();
     out.attributes.Clear();
     out.indices.Clear();
@@ -443,14 +447,24 @@ Result<void> Simplify(const WorkMesh& work, uint32 targetTriangles, MeshSimplify
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    const double patchArea = work.area * PatchTriangles / math::Max(targetTriangles, uint32{1});
+    const float patchSize =
+        math::Max(static_cast<float>(math::Sqrt(patchArea)), MeshPointsSameThreshold);
+    float weights[MeshSimplifyMaxAttributes] = {};
+    for (uint32 index = 0; index < work.attributeCount; ++index) {
+        weights[index] = work.weights[index] / patchSize;
+    }
+
     MeshSimplifyInput input;
     input.positions = out.positions.View();
     input.attributes = out.attributes.View();
-    input.attributeWeights = Span<const float>(work.weights, work.attributeCount);
+    input.attributeWeights = Span<const float>(weights, work.attributeCount);
     input.vertexFlags = work.flags.View();
     input.indices = out.indices.View();
     input.targetTriangles = targetTriangles;
-    input.mode = mode;
+    // UE 축소기처럼 속성 경계를 비용으로만 다룬다. 경계를 꼭 지키면 여러 갈래로 나뉜 정점(구의 극
+    // 따위)을 접지 못해 나머지 부분이 거칠어진다. 머티리얼 경계는 표시로 지킨다.
+    input.mode = MeshSimplifyMode::CrossSeams;
     input.removeSmallParts = true;
     auto reduced = SimplifyMesh(input);
     if (!reduced) {
@@ -477,10 +491,9 @@ Result<void> Simplify(const WorkMesh& work, uint32 targetTriangles, MeshSimplify
     return Result<void>::Success();
 }
 
-// 목표까지 줄인다. 경계를 지켜서는 삼각형 목표에 못 미치면 그 뒤로는 경계를 넘는다.
+// 목표까지 줄인다.
 Result<void> SimplifyToTargets(const WorkMesh& work, const Targets& targets, Allocator& scratch,
                                Attempt& best) noexcept {
-    MeshSimplifyMode mode = MeshSimplifyMode::KeepSeams;
     uint32 triangles = targets.triangles;
     if (targets.vertices < work.VertexCount()) {
         const double ratio =
@@ -491,26 +504,13 @@ Result<void> SimplifyToTargets(const WorkMesh& work, const Targets& targets, All
     }
 
     for (uint32 attempt = 0; attempt < MaxVertexTargetTries; ++attempt) {
-        if (auto done = Simplify(work, triangles, mode, scratch, best); !done) {
+        if (auto done = Simplify(work, triangles, scratch, best); !done) {
             return done;
         }
 
-        const usize wanted = static_cast<usize>(triangles) * 3;
-        if (best.indices.Size() > wanted && mode == MeshSimplifyMode::KeepSeams) {
-            mode = MeshSimplifyMode::CrossSeams;
-            Attempt freer(scratch);
-            if (auto done = Simplify(work, triangles, mode, scratch, freer); !done) {
-                return done;
-            }
-
-            if (freer.indices.Size() < best.indices.Size()) {
-                best = Move(freer);
-            }
-        }
-
         // 더 줄지 않으면 여기까지다.
-        if (best.usedVertices <= targets.vertices || best.indices.Size() > wanted ||
-            triangles <= 1) {
+        if (best.usedVertices <= targets.vertices ||
+            best.indices.Size() > static_cast<usize>(triangles) * 3 || triangles <= 1) {
             break;
         }
 
@@ -653,7 +653,7 @@ Result<void> BuildResult(const StaticMeshBuildResult& base, const WorkMesh& work
 
     out.bounds =
         mesh_build::ComputeBounds(out.positions.View(), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 0.0));
-    out.maxDeviation = reduced.error / DeviationDivisor;
+    out.maxDeviation = reduced.error;
     return Result<void>::Success();
 }
 

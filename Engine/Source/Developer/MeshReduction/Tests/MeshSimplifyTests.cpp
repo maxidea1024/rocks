@@ -206,7 +206,7 @@ TEST(MeshSimplify_KeepsMaterialSeams) {
 }
 
 // 가중치가 큰 속성은 모양이 평면이어도 삼각형을 남긴다. 가중치가 0이면 값도 결과도 바뀌지 않는다.
-TEST(MeshSimplify_AttributeWeightsAreCentimeters) {
+TEST(MeshSimplify_AttributeWeightsKeepTriangles) {
     SystemAllocator allocator;
     uint32 counts[2] = {};
     const float cases[] = {0.0f, 10.0f};
@@ -239,6 +239,38 @@ TEST(MeshSimplify_AttributeWeightsAreCentimeters) {
 
     CHECK(counts[0] == 2);
     CHECK(counts[1] > 20);
+}
+
+// 메시를 키워도 같은 가중치면 같은 모양으로 줄고 오차는 크기만큼 커진다.
+TEST(MeshSimplify_AttributeWeightsFollowTheSize) {
+    SystemAllocator allocator;
+    constexpr float Scales[] = {1.0f, 64.0f};
+    uint32 counts[2] = {};
+    float errors[2] = {};
+    for (uint32 index = 0; index < 2; ++index) {
+        TestMesh mesh(allocator);
+        REQUIRE(AppendGrid(16, Vec3(), FlatHeight, mesh));
+        Array<float> attributes(allocator);
+        REQUIRE(attributes.TryResize(mesh.positions.Size()));
+        for (usize vertex = 0; vertex < attributes.Size(); ++vertex) {
+            const float x = mesh.positions[vertex].x - 8.0f;
+            attributes[vertex] = x * x * 0.02f;
+            mesh.positions[vertex] *= Scales[index];
+        }
+
+        const float weights[] = {1.0f};
+        MeshSimplifyInput input = InputOf(mesh, 60);
+        input.attributes = Span<float>(attributes.Data(), attributes.Size());
+        input.attributeWeights = weights;
+        auto reduced = SimplifyMesh(input);
+        REQUIRE(reduced);
+        counts[index] = reduced.Value().triangleCount;
+        errors[index] = reduced.Value().error;
+    }
+
+    CHECK(counts[0] == counts[1]);
+    CHECK(errors[0] > 0.01f);
+    CHECK(math::Abs(errors[1] / errors[0] - 64.0f) < 0.1f);
 }
 
 TEST(MeshSimplify_LockBordersKeepsTheOutline) {
