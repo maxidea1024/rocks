@@ -340,24 +340,24 @@ void NetServerReplication::StopReplication(NetObjectId id,
         return;
     }
 
-    // 처음 상태를 담기 전에 파괴 요청된 부분은 남길 값이 없다.
+    // 마지막 값은 다음 패스의 순번을 받는다. 그래야 이번 패스를 이미 받은 연결에도 간다.
+    const uint32 index = id.Index();
+    const uint32 revision = revision_ + 1;
+    bool complete = revision < NetRevisionPending;
+    // 처음 상태를 다 담지 못한 부분은 남길 값이 없다. 부분 하나를 잃었다고 객체 전체를 없애지는
+    // 않는다.
     for (const NetObjectPart& part : slot->parts) {
-        if (!part.object.IsNull()) {
-            (void)capture_.DropIfLost(part.object);
+        if (complete && !part.object.IsNull()) {
+            (void)capture_.CaptureNow(part.object, revision, WithReferences(context));
         }
     }
 
-    // 부분 하나를 잃었다고 객체 전체를 없애지 않는다.
-    DropLostObjects(revision_ + 1);
+    DropLostObjects(revision);
     slot = SlotOf(id);
     if (slot == nullptr) {
         return; // 루트를 잃었다
     }
 
-    // 마지막 값은 다음 패스의 순번을 받는다. 그래야 이번 패스를 이미 받은 연결에도 간다.
-    const uint32 index = id.Index();
-    const uint32 revision = revision_ + 1;
-    bool complete = revision < NetRevisionPending;
     for (const NetObjectPart& part : slot->parts) {
         complete = complete && (part.object.IsNull() || capture_.Find(part.object).IsValid());
     }
@@ -374,13 +374,9 @@ void NetServerReplication::StopReplication(NetObjectId id,
             continue;
         }
 
-        // 부분끼리의 참조는 남으므로 모두 담은 뒤에 번호를 거둔다.
+        // 부분끼리의 참조는 남으므로 모두 담은 뒤에 번호를 거둔다. 앞에서 뺀 부분을 가리키던 필드는
+        // 여기서 다시 읽는다.
         part.last = capture_.Finish(part.object, revision, WithReferences(context));
-        // 한 번도 담지 못한 부분은 어느 연결에도 간 적이 없다. 처음 상태로 보낸다.
-        if (store_.Creation(part.last) == NetRevisionPending) {
-            store_.SetCreation(part.last, revision);
-        }
-
         const uint32 newest = store_.Revision(part.last);
         slot->revision = newest > slot->revision ? newest : slot->revision;
     }

@@ -20,6 +20,8 @@ constexpr uint8 WorldEpochMask = 0x0F;
 constexpr usize MaxMismatches = 1024;
 // 이만큼 이어서 미룬 객체를 한 번 알린다. 수신 단계가 1초에 60번이면 몇 초다.
 constexpr uint16 ReportedWaits = 256;
+// 자리 0은 객체가 아니므로 "없음"으로 쓴다.
+constexpr uint32 EverySlot = ~uint32{0};
 
 void Count(const NetValueContext& context, const NetStat& stat) noexcept {
     if (context.stats != nullptr) {
@@ -276,6 +278,8 @@ Result<void> NetClientReplication::ReadMessage(Span<const uint8> message,
         return Corrupt(reader);
     }
 
+    // 레코드를 읽는 동안에도 객체에 쓴다(ReadCreate). 통지는 메시지를 다 쓴 뒤에 간다.
+    const auto notifications = registry_->BeginNotifyGroup(access_);
     auto read = ReadObject(reader, index, kind == NetRecordKind::Create, WithReferences(given));
     if (read) {
         reader.AlignToByte();
@@ -386,7 +390,7 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
     Slot& slot = *place.Value();
     if (!slot.parts.IsEmpty() && slot.generation != generation) {
         if (slot.detaching) {
-            FinishDetaching(index, slot, context); // 서버가 그 번호를 다시 쓴다
+            FinishDetaching(index, context); // 서버가 그 번호를 다시 쓴다
         } else {
             // 파괴를 확인한 뒤에만 자리를 다시 쓰므로 정상 흐름에서는 나지 않는다.
             Count(context, StatReplCreateReplaced);
@@ -820,52 +824,72 @@ Result<void> NetClientReplication::ReadDestroy(NetBitReader& reader, uint32 inde
 
 void NetClientReplication::Detach(uint32 index, Slot& slot,
                                   const NetValueContext& context) noexcept {
-    Count(context, StatReplDetached);
-    if (slot.spawned) {
-        FinishObject(index, slot);
-        host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref));
-    }
-
+    Release(index, slot, context);
     Drop(index, slot);
 }
 
-// 기다릴 수 없게 되었다. 그사이 막던 것이 풀렸을 수 있으므로 한 번 더 해 보고 놓는다.
-void NetClientReplication::FinishDetaching(uint32 index, Slot& slot,
-                                           const NetValueContext& context) noexcept {
-    if (!slot.spawned && !slot.discarded) {
-        SpawnObject(index, slot, context);
-    }
-
+// 객체를 host에 놓는다. 기록은 부른 쪽이 Drop으로 없앤다.
+void NetClientReplication::Release(uint32 index, Slot& slot,
+                                   const NetValueContext& context) noexcept {
+    slot.released = true;
     if (slot.spawned) {
-        SpawnParts(index, slot);
-    }
-
-    if (slot.spawned || slot.discarded) {
-        ApplyObject(index, slot, context);
-    }
-
-    if (IsWaiting(slot)) {
-        DetachUnfinished(index, slot, context);
-    } else {
-        Detach(index, slot, context);
+        Count(context, StatReplDetached);
+        FinishObject(index, slot);
+        host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref));
     }
 }
 
-void NetClientReplication::DetachUnfinished(uint32 index, Slot& slot,
+// 다 쓴 것과 forced인 것을 놓는다. 하나씩 없애면 그것을 가리키던, 함께 놓을 객체의 참조가 순서에
+// 따라 사라지므로 모두 놓은 뒤에 없앤다.
+void NetClientReplication::ReleaseDetaching(uint32 forced,
                                             const NetValueContext& context) noexcept {
-    Count(context, StatReplDetachedUnfinished);
-    const NetTypeSchema& type = *store_.Type(slot.parts[0].ref);
-    if (slot.spawned) {
-        Log::Error(LogNetRepl, "Object {Index} of {Type} was kept without its last values", index,
-                   type.Schema().Name());
-    } else {
-        Log::Error(LogNetRepl,
-                   "Object {Index} of {Type} should have been kept, but could not be created in "
-                   "time",
-                   index, type.Schema().Name());
+    bool released = false;
+    for (const uint32 index : queue_) {
+        Slot& slot = *FindSlot(index);
+        if (!slot.detaching) {
+            continue;
+        }
+
+        const bool waiting = IsWaiting(slot);
+        if (waiting && forced != EverySlot && forced != index) {
+            continue;
+        }
+
+        if (waiting) {
+            Count(context, StatReplDetachedUnfinished);
+            Log::Error(LogNetRepl,
+                       "Object {Index} of {Type} should have been kept, but {Problem} in time",
+                       index, store_.Type(slot.parts[0].ref)->Schema().Name(),
+                       slot.spawned ? "its last values were not written" : "it was not created");
+        }
+
+        Release(index, slot, context);
+        released = true;
     }
 
-    Detach(index, slot, context);
+    for (usize entry = 0; released && entry < queue_.Size();) {
+        const uint32 index = queue_[entry];
+        Slot& slot = *FindSlot(index);
+        if (slot.released) {
+            Drop(index, slot); // queue_에서도 빠진다
+        } else {
+            ++entry;
+        }
+    }
+}
+
+// 더 기다릴 수 없게 되었다. 그사이 막던 것이 풀렸을 수 있으므로 한 번 더 해 보고 놓는다. 함께
+// 기다리던 것도 서로를 가리킬 수 있어 같이 한다. 레코드를 읽는 도중이면 다른 객체는 만들기만 한다.
+void NetClientReplication::FinishDetaching(uint32 forced, const NetValueContext& context) noexcept {
+    SpawnQueued(forced == EverySlot, context);
+    for (const uint32 index : queue_) {
+        Slot& slot = *FindSlot(index);
+        if (slot.detaching && (slot.spawned || slot.discarded)) {
+            ApplyObject(index, slot, context);
+        }
+    }
+
+    ReleaseDetaching(forced, context);
 }
 
 void NetClientReplication::Remove(uint32 index, Slot& slot, NetDestroyReason reason) noexcept {
@@ -937,16 +961,7 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     // 놓는 객체의 통지를 받은 코드가 반쯤 없앤 상태를 보지 않는다.
     const auto notifications = registry_->BeginNotifyGroup(access_);
     // 남기기로 한 객체를 먼저 놓는다. 그 값에는 아래에서 없앨 객체의 참조가 있을 수 있다.
-    for (usize entry = 0; entry < queue_.Size();) {
-        const uint32 index = queue_[entry];
-        Slot& slot = *FindSlot(index);
-        if (slot.detaching) {
-            FinishDetaching(index, slot, context); // queue_에서도 빠진다
-        } else {
-            ++entry;
-        }
-    }
-
+    FinishDetaching(EverySlot, context);
     uses_.Clear(); // 나머지는 모두 없앤다. 참조를 다시 쓸 필요가 없다
     for (uint32 page = 0; page < pages_.Size(); ++page) {
         for (uint32 cell = 0; pages_[page] && cell < PageSlots; ++cell) {
@@ -992,15 +1007,16 @@ usize NetClientReplication::ApplyPending(const NetValueContext& given) noexcept 
     return left;
 }
 
-// 새 객체를 모두 만든 뒤에 값을 쓴다. 한 frame의 객체가 서로를 가리켜도 대상이 있다.
-usize NetClientReplication::ApplyQueued(const NetValueContext& given) noexcept {
-    const NetValueContext context = WithReferences(given);
-    // 강한 참조 쓰기의 통지는 다 쓴 뒤에 간다. 받은 코드가 반쯤 쓴 객체를 보지 않는다.
-    const auto notifications = registry_->BeginNotifyGroup(access_);
+void NetClientReplication::SpawnQueued(bool detachingOnly,
+                                       const NetValueContext& context) noexcept {
     // 만든 객체를 기다리던 것이 뒤에 더해질 수 있다.
     for (usize entry = 0; entry < queue_.Size(); ++entry) {
         const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
+        if (detachingOnly && !slot.detaching) {
+            continue;
+        }
+
         if (!slot.spawned && !slot.discarded) {
             SpawnObject(index, slot, context);
         }
@@ -1009,7 +1025,14 @@ usize NetClientReplication::ApplyQueued(const NetValueContext& given) noexcept {
             SpawnParts(index, slot);
         }
     }
+}
 
+// 새 객체를 모두 만든 뒤에 값을 쓴다. 한 frame의 객체가 서로를 가리켜도 대상이 있다.
+usize NetClientReplication::ApplyQueued(const NetValueContext& given) noexcept {
+    const NetValueContext context = WithReferences(given);
+    // 강한 참조 쓰기의 통지는 다 쓴 뒤에 간다. 받은 코드가 반쯤 쓴 객체를 보지 않는다.
+    const auto notifications = registry_->BeginNotifyGroup(access_);
+    SpawnQueued(false, context);
     for (const uint32 index : queue_) {
         Slot& slot = *FindSlot(index);
         if (slot.spawned || slot.discarded) {
@@ -1039,16 +1062,7 @@ usize NetClientReplication::ApplyQueued(const NetValueContext& given) noexcept {
 
     // 줄이기는 실패하지 않는다.
     (void)queue_.TryResize(kept);
-    for (usize entry = 0; entry < queue_.Size();) {
-        const uint32 index = queue_[entry];
-        Slot& slot = *FindSlot(index);
-        if (slot.detaching && !IsWaiting(slot)) {
-            Detach(index, slot, context); // queue_에서도 빠진다
-        } else {
-            ++entry;
-        }
-    }
-
+    ReleaseDetaching(0, context);
     if (context.stats != nullptr) {
         context.stats->Set(StatReplUnresolvedRefs, static_cast<double>(uses_.MissingCount()));
     }

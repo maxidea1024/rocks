@@ -41,12 +41,13 @@ class NetObjectHost {
 public:
     // 객체를 만들어 루트를 앞에, 기본 subobject를 권한 쪽 등록과 같은 순서로 parts에 채운다.
     // parts의 크기는 상대가 알린 수이고 같은 수를 채워야 한다. 아직 시작하지 않는다. 처음 상태를 쓴
-    // 뒤 FinishSpawn이 온다. 실패하면 만든 것을 되돌린다. OutOfMemory나 Busy면 다음 수신 단계에
-    // 다시 부르고, 다른 오류면 그 객체를 다시 시도하지 않는다.
+    // 뒤 FinishSpawn이 온다. 실패하면 만든 것을 되돌린다. OutOfMemory나 Busy면 나중에
+    // 다시 부르고(대개 다음 수신 단계), 다른 오류면 그 객체를 다시 시도하지 않는다.
     virtual Result<void> Spawn(const NetSpawnRequest& request,
                                Span<ObjectHandle> parts) noexcept = 0;
 
-    // 처음 상태를 다 썼다. 같은 frame에 온 다른 객체도 모두 만들어져 있다.
+    // 처음 상태를 다 썼다. 같은 frame에 온 다른 객체도 모두 만들어져 있다. 곧바로 Detach가 올
+    // 객체면 그렇지 않을 수 있다(번호가 다시 쓰이거나 Clear를 불러 서둘러 끝낼 때).
     virtual void FinishSpawn(NetObjectId id, ObjectHandle root) noexcept = 0;
 
     // FinishSpawn이 오지 않은 객체에도 올 수 있다. 게임이 이미 없앤 객체일 수도 있다. subobject도
@@ -236,6 +237,8 @@ private:
         bool mismatched = false;
         // 복제가 끝났다. 남은 값을 다 쓰면 객체를 놓는다.
         bool detaching = false;
+        // host에 놓았다. 함께 놓는 것이 모두 끝나면 없앤다.
+        bool released = false;
         // 만들거나 쓰지 못하고 이어서 미룬 수신 단계의 수다.
         uint16 waits = 0;
     };
@@ -310,9 +313,12 @@ private:
     void FinishObject(uint32 index, Slot& slot) noexcept;
     // 객체를 남기고 상태를 버린다.
     void Detach(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
-    // 다 쓰기를 기다리던 떼어 내기를 지금 끝낸다.
-    void FinishDetaching(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
-    void DetachUnfinished(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    void Release(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    void ReleaseDetaching(uint32 forced, const NetValueContext& context) noexcept;
+    // forced 자리(또는 모든 자리)의 떼어 내기를 지금 끝낸다.
+    void FinishDetaching(uint32 forced, const NetValueContext& context) noexcept;
+    // 대기열의 객체와 부분을 만든다.
+    void SpawnQueued(bool detachingOnly, const NetValueContext& context) noexcept;
     usize ApplyQueued(const NetValueContext& context) noexcept;
     void NoteWaits() noexcept;
     void NoteMismatch(uint32 index, Slot& slot) noexcept;

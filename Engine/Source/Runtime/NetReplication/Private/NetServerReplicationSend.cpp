@@ -89,10 +89,14 @@ void NetServerReplication::DropLostObjects(uint32 revision) noexcept {
     }
 
     lostSeen_ = lost;
-    // 파괴 요청만 받은 객체는 등록을 풀 때가 아직 남아 있다. 잘못이 아니다.
-    const auto isForgotten = [&](ObjectHandle object) noexcept {
+    // 알릴 까닭이다. 파괴 요청만 받은 객체는 등록을 풀 때가 아직 남아 있으므로 잘못이 아니다. GC가
+    // 버리기로 했으면 파괴를 요청했더라도 등록을 풀 때를 놓친 것이다.
+    const auto mistake = [&](ObjectHandle object) noexcept {
         const auto life = registry_->InspectLifecycle(access_, object);
-        return !life || life.Value() != ObjectLifecycle::DestroyRequested;
+        return life && life.Value() == ObjectLifecycle::DestroyRequested ? StringView()
+               : life && life.Value() == ObjectLifecycle::Alive
+                   ? StringView("its state could not be read")
+                   : StringView("it disappeared without being unregistered");
     };
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         const Slot& slot = slots_[index];
@@ -101,10 +105,9 @@ void NetServerReplication::DropLostObjects(uint32 revision) noexcept {
         }
 
         if (!StateOf(slot.parts[0]).IsValid()) {
-            if (isForgotten(slot.parts[0].object)) {
-                Log::Error(LogNetRepl,
-                           "Object {Index} of {Type} disappeared without being unregistered", index,
-                           table_->At(slot.parts[0].schema)->Schema().Name());
+            if (const StringView why = mistake(slot.parts[0].object); !why.IsEmpty()) {
+                Log::Error(LogNetRepl, "Object {Index} of {Type} is no longer replicated: {Reason}",
+                           index, table_->At(slot.parts[0].schema)->Schema().Name(), why);
             }
 
             Unregister(NetObjectId(index, slot.generation));
@@ -117,11 +120,11 @@ void NetServerReplication::DropLostObjects(uint32 revision) noexcept {
                 continue;
             }
 
-            if (isForgotten(part.object)) {
+            if (const StringView why = mistake(part.object); !why.IsEmpty()) {
                 Log::Error(LogNetRepl,
-                           "Subobject {Number} of {Type} of object {Index} disappeared without "
-                           "being removed",
-                           number, table_->At(part.schema)->Schema().Name(), index);
+                           "Subobject {Number} of {Type} of object {Index} is no longer "
+                           "replicated: {Reason}",
+                           number, table_->At(part.schema)->Schema().Name(), index, why);
             }
 
             DropSubobject(index, number, revision);

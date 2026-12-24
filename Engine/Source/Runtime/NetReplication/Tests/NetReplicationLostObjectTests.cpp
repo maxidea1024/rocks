@@ -208,6 +208,61 @@ TEST(NetReplication_ObjectsNeverReadAreNotSentWhenStopped) {
     }
 }
 
+// 끝낼 때 처음 읽는 부분도 메모리가 없으면 뺀다. 읽다 만 부분을 보내면 틀린 값으로 남는다.
+TEST(NetReplication_PartsHalfReadAreLeftOutWhenStopped) {
+    SystemAllocator network;
+    rocks::test::NFailAllocator failing(network);
+    ScopedNetAllocatorOverride scope(failing);
+    ReplicationTypes types;
+    uint32 left = 0;
+    bool failed = true;
+    for (uint32 attempt = 1; failed; ++attempt) {
+        ServerSide server(types);
+        ClientSide client(types);
+        const uint32 connection = Connect(server);
+        auto root = server.Make<ReplicatedWriter>();
+        auto part = server.Make<ReplicatedWriter>();
+        REQUIRE((server.Get(part).SetSpeed(8) && server.Get(part).AddMark(5)));
+        const NetObjectId id = Register(server, {.root = root.Handle()});
+        server.Pass();
+        (void)Deliver(server, client, connection);
+        REQUIRE(server.replication.AddSubobject(id, part.Handle(), server.context));
+        REQUIRE(server.Get(root).SetSpeed(5));
+
+        struct Seen {
+            ClientSide& client;
+            usize parts = 0;
+            bool right = false;
+        } seen{client};
+        client.host.onCallUser = &seen;
+        client.host.onCall = [](void* user, HostCall call, NetObjectId object) noexcept {
+            auto& seen = *static_cast<Seen*>(user);
+            if (call != HostCall::Detach) {
+                return;
+            }
+
+            seen.parts = seen.client.replication.PartCount(object);
+            const ReplicatedWriter* copy = seen.client.Get<ReplicatedWriter>(object, 1);
+            seen.right =
+                seen.parts == 1 || (copy != nullptr && copy->speed == 8 && copy->marks.Size() == 1);
+        };
+        failing.FailOnAttempt(attempt);
+        server.replication.StopReplication(id, server.context);
+        failed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        server.Pass();
+        for (uint32 round = 0; round < 3; ++round) {
+            (void)Deliver(server, client, connection);
+        }
+
+        CHECK((client.host.detached == 1 && client.host.destroyed == 0 && seen.right));
+        CHECK(server.replication.AwaitingReuse() == 0);
+        left += seen.parts == 1 ? 1 : 0;
+    }
+
+    CHECK(left > 0);
+}
+
 // 담은 뒤에 파괴 요청한 객체는 담은 값으로 남는다.
 TEST(NetReplication_ObjectsDestroyedBeforeStoppingKeepTheLastRead) {
     ReplicationTypes types;
@@ -232,28 +287,35 @@ TEST(NetReplication_ObjectsDestroyedBeforeStoppingKeepTheLastRead) {
     CHECK((server.replication.AwaitingReuse() == 0 && logs.errors == 0));
 }
 
-// 등록을 잊은 객체는 GC가 버리기로 하고 아직 회수하지 않았을 때 정리해도 알린다.
+// 등록을 잊은 객체는 GC가 버리기로 하고 아직 회수하지 않았을 때 정리해도 알린다. 파괴를 요청했어도
+// 회수되기 전에 등록을 풀지 않은 것은 잘못이다.
 TEST(NetReplication_ForgottenObjectsAreReportedDuringCollection) {
     ReplicationTypes types;
-    ServerSide server(types);
-    ClientSide client(types);
-    const uint32 connection = Connect(server);
-    auto root = server.Make<ReplicatedWriter>();
-    const ObjectHandle object = root.Handle();
-    const NetObjectId id = Register(server, {.root = object});
-    LogCounter logs(types.allocator);
-    root.Reset();
-    REQUIRE(server.registry.BeginCollection(server.access));
-    for (uint32 step = 0; server.registry.CollectionPhase() == GcPhase::Marking; ++step) {
-        REQUIRE((step < 100'000 && server.registry.StepCollection(server.access, {1, 0})));
-    }
+    for (const bool requested : {false, true}) {
+        ServerSide server(types);
+        ClientSide client(types);
+        const uint32 connection = Connect(server);
+        auto root = server.Make<ReplicatedWriter>();
+        const ObjectHandle object = root.Handle();
+        const NetObjectId id = Register(server, {.root = object});
+        LogCounter logs(types.allocator);
+        if (requested) {
+            REQUIRE(server.registry.RequestDestroy(server.access, object));
+        }
 
-    const auto life = server.registry.InspectLifecycle(server.access, object);
-    REQUIRE((life && life.Value() == ObjectLifecycle::Unreachable));
-    server.Pass();
-    CHECK((!server.replication.IsRegistered(id) && logs.errors == 1));
-    CHECK((Deliver(server, client, connection) == 0 && client.host.spawned == 0));
-    REQUIRE(server.registry.FinishCollectionDeferringReclaim(server.access));
+        root.Reset();
+        REQUIRE(server.registry.BeginCollection(server.access));
+        for (uint32 step = 0; server.registry.CollectionPhase() == GcPhase::Marking; ++step) {
+            REQUIRE((step < 100'000 && server.registry.StepCollection(server.access, {1, 0})));
+        }
+
+        const auto life = server.registry.InspectLifecycle(server.access, object);
+        REQUIRE((life && life.Value() == ObjectLifecycle::Unreachable));
+        server.Pass();
+        CHECK((!server.replication.IsRegistered(id) && logs.errors == 1));
+        CHECK((Deliver(server, client, connection) == 0 && client.host.spawned == 0));
+        REQUIRE(server.registry.FinishCollectionDeferringReclaim(server.access));
+    }
 }
 
 // 담은 뒤에 파괴 요청된 부분은 게임이 뺄 때까지 마지막 값으로 남는다.

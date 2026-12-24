@@ -60,9 +60,11 @@ public:
     // 복제를 끝내고 상태를 버린다. 없는 객체면 아무것도 하지 않는다. 회수되는 객체는 스스로 빠진다.
     ROCKS_NETREPLICATION_API void Remove(ObjectHandle object) noexcept;
 
-    // 처음 상태를 담지 못했는데 파괴 요청되거나 회수되어 이제 담을 수도 없으면 뺀다(LostCount).
-    // 뺐으면 참이다. Finish 앞에 부른다. 그러지 않으면 받는 쪽에 객체에 없던 값이 간다.
-    ROCKS_NETREPLICATION_API bool DropIfLost(ObjectHandle object) noexcept;
+    // 지금 값을 담는다. Changed에는 들지 않는다. 처음 상태조차 다 담지 못했으면(담기 전에 파괴
+    // 요청됐거나 메모리가 없다) 빼고(LostCount) 거짓을 돌려준다. Finish 앞에 부른다. 그러지 않으면
+    // 받는 쪽에 객체에 없던 값이 간다. revision의 규칙은 Finish와 같다.
+    ROCKS_NETREPLICATION_API bool CaptureNow(ObjectHandle object, uint32 revision,
+                                             const NetValueContext& context) noexcept;
 
     // 마지막 값을 담고 등록을 푼다. 상태는 저장소에 남고 부른 쪽이 NetStateStore::Remove로 버린다.
     // 바뀐 필드의 순번은 revision이다(지난 Capture의 순번보다 커야 한다). 이미 파괴 요청된
@@ -136,6 +138,10 @@ private:
     // 필드는 다음에 다시 해야 한다.
     Result<bool> QuantizeField(NetStateRef ref, const Object& object, usize field,
                                NetValueContext& context, bool& recorded) noexcept;
+    // 표시된 필드를 다시 읽는다. 있는 객체에서 읽지 못한 것이 있으면 거짓이다.
+    bool Reread(NetStateRef ref, uint32 revision, const NetValueContext& context) noexcept;
+    // 처음 상태를 담지 못한 채 없어졌으면 뺀다.
+    bool DropIfLost(ObjectHandle object) noexcept;
     void Discard(NetStateRef ref) noexcept;
     uint32 VerifyObject(NetStateRef ref, const Object& object,
                         const NetValueContext& context) noexcept;

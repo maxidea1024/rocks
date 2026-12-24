@@ -2,6 +2,7 @@
 
 #include <TestSupport/NFailAllocator.h>
 #include <Base/InitializerList.h>
+#include <NetBase/NetMemory.h>
 
 // 복제를 끝내는 객체와, 받는 쪽이 만들거나 쓰지 못해 미루는 동안에 오는 것의
 // 시험이다(Docs/Design/GameNetworking 6.17절).
@@ -312,6 +313,232 @@ TEST(NetReplication_RepeatedDetachesKeepWaiting) {
     pin.Value().Reset();
     CHECK(client.replication.ApplyPending(client.context) == 0);
     CHECK((client.host.detached == 1 && copy->speed == 3));
+}
+
+// 놓는 순간의 부분을 적는다.
+struct KeptObjects {
+    explicit KeptObjects(ClientSide& side) noexcept : client(side) {
+        client.host.onCallUser = this;
+        client.host.onCall = [](void* user, HostCall call, NetObjectId id) noexcept {
+            auto& kept = *static_cast<KeptObjects*>(user);
+            if (call == HostCall::Detach && kept.count < 2) {
+                kept.ids[kept.count] = id;
+                kept.partCounts[kept.count] = kept.client.replication.PartCount(id);
+                kept.roots[kept.count++] = kept.client.replication.Find(id);
+            }
+        };
+    }
+
+    ObjectHandle Root(NetObjectId id) const noexcept {
+        return ids[0] == id ? roots[0] : ids[1] == id ? roots[1] : ObjectHandle{};
+    }
+
+    ClientSide& client;
+    NetObjectId ids[2];
+    ObjectHandle roots[2];
+    usize partCounts[2]{};
+    usize count = 0;
+};
+
+// 먼저 끝낸 객체가 나중에 끝낸 것을 가리키면, 받는 쪽이 어느 것을 먼저 다루든 놓은 뒤에도 가리킨다.
+// 나중에 끝낸 것이 먼저 끝낸 것을 가리키던 참조는 권한 쪽이 이미 null로 보냈다.
+TEST(NetReplication_ObjectsDetachedTogetherKeepTheirReferences) {
+    ReplicationTypes types;
+    enum class End {
+        Applied,
+        Cleared,
+        FirstReused,
+        SecondReused
+    };
+    for (const End end : {End::Applied, End::Cleared, End::FirstReused, End::SecondReused}) {
+        for (const uint32 variant : {0u, 1u, 2u, 3u}) {
+            const bool pinned = variant >= 2;
+            const usize early = variant % 2; // 먼저 끝낼 것
+            ServerSide server(types, {.maxObjects = 3});
+            ClientSide client(types);
+            KeptObjects kept(client);
+            const uint32 connection = Connect(server);
+            RootRef<ReplicatedReferences> roots[2];
+            NetObjectId ids[2];
+            for (usize index = 0; index < 2; ++index) {
+                roots[index] = server.Make<ReplicatedReferences>();
+                ids[index] = Register(server, {.root = roots[index].Handle()});
+            }
+
+            const auto link = [&]() noexcept {
+                for (usize index = 0; index < 2; ++index) {
+                    server.Get(roots[index]).target =
+                        WeakObjectRef<Object>(roots[1 - index].Handle());
+                    server.Mark(roots[index].Handle(), "target");
+                }
+            };
+            EncodePin pins[2];
+            if (pinned) {
+                server.Pass();
+                (void)Deliver(server, client, connection);
+                for (usize index = 0; index < 2; ++index) {
+                    auto pin = client.registry.PinForEncode(client.host.access,
+                                                            client.replication.Find(ids[index]));
+                    REQUIRE(pin);
+                    pins[index] = Move(pin.Value());
+                }
+            } else {
+                client.host.spawnError = ErrorCode::Busy;
+            }
+
+            link();
+            server.Pass();
+            (void)Deliver(server, client, connection);
+            server.replication.StopReplication(ids[early], server.context);
+            server.replication.StopReplication(ids[1 - early], server.context);
+
+            server.Pass();
+            Finish(server, client, connection);
+            CHECK((client.replication.ObjectCount() == 2 && kept.count == 0));
+
+            client.host.spawnError = ErrorCode::None;
+            for (EncodePin& pin : pins) {
+                pin.Reset();
+            }
+
+            auto next = server.Make<ReplicatedWriter>();
+            if (end == End::Applied) {
+                CHECK(client.replication.ApplyPending(client.context) == 0);
+            } else if (end == End::Cleared) {
+                client.replication.Clear(client.context);
+            } else {
+                const NetObjectId wanted = ids[end == End::FirstReused ? 0 : 1];
+                NetObjectId nextId = Register(server, {.root = next.Handle()});
+                RootRef<ReplicatedWriter> other;
+                if (nextId.Index() != wanted.Index()) {
+                    other = server.Make<ReplicatedWriter>();
+                    const NetObjectId free = nextId;
+                    nextId = Register(server, {.root = other.Handle()});
+                    server.replication.Unregister(free);
+                }
+
+                REQUIRE(nextId.Index() == wanted.Index());
+                server.Pass();
+                (void)Deliver(server, client, connection);
+                CHECK(HasConverged(server, client, connection, One(nextId)));
+            }
+
+            REQUIRE(kept.count == 2);
+            CHECK(client.stats.Total(StatReplDetachedUnfinished) == 0);
+            for (usize index = 0; index < 2; ++index) {
+                auto root = client.registry.Resolve<ReplicatedReferences>(client.host.access,
+                                                                          kept.Root(ids[index]));
+                REQUIRE(root);
+                const ReplicatedReferences& copy = *root.Value().Get().Value();
+                CHECK(copy.target.Handle() ==
+                      (index == early ? kept.Root(ids[1 - index]) : ObjectHandle{}));
+            }
+        }
+    }
+}
+
+// 번호를 다시 쓴 객체가 큰 메시지로 와도, 놓는 객체의 통지는 메시지를 다 쓴 뒤에 간다.
+TEST(NetReplication_NoticesOfDetachedObjectsComeAfterTheMessage) {
+    ReplicationTypes types;
+    ServerSide server(types, {.maxObjects = 3});
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto writer = server.Make<ReplicatedWriter>();
+    auto links = server.Make<ReplicatedLinks>();
+    const NetObjectId writerId = Register(server, {.root = writer.Handle()});
+    const NetObjectId id = Register(server, {.root = links.Handle()});
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    const ObjectHandle copy = client.replication.Find(id);
+    auto pin = client.registry.PinForEncode(client.host.access, copy);
+    REQUIRE(pin);
+    {
+        auto held = server.registry.Resolve<ReplicatedLinks>(server.access, links.Handle());
+        REQUIRE(held);
+        REQUIRE(server.registry.AddReference(server.access, links.Handle(),
+                                             server.Get(links).members, writer.Handle()));
+    }
+
+    server.replication.StopReplication(id, server.context);
+    server.Pass();
+    Finish(server, client, connection);
+    CHECK(client.host.detached == 0);
+
+    auto big = server.Make<ReplicatedInventory>();
+    for (int32 value = 0; value < 900; ++value) {
+        REQUIRE(server.Get(big).order.TryPushBack(value));
+    }
+
+    const NetObjectId bigId = Register(server, {.root = big.Handle()});
+    REQUIRE(bigId.Index() == id.Index());
+    uint32 notices = 0;
+    bool after = true;
+    REQUIRE(client.registry.TrySubscribeAll(
+        client.host.access, copy,
+        FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+            ++notices;
+            after = after && !client.replication.Find(bigId).IsNull();
+        })));
+    pin.Value().Reset();
+    server.Pass();
+    (void)Deliver(server, client, connection, NetMaxBodyBytes);
+    CHECK(server.stats.Total(StatReplLargeRecords) == 1);
+    CHECK((notices == 1 && after && client.host.detached == 1));
+    CHECK(client.stats.Total(StatReplDetachedUnfinished) == 0);
+    auto kept = client.registry.Resolve<ReplicatedLinks>(client.host.access, copy);
+    REQUIRE(kept);
+    const ReplicatedLinks& left = *kept.Value().Get().Value();
+    CHECK((left.members.Size() == 1 && left.members[0] == client.replication.Find(writerId)));
+}
+
+// 번호를 다시 쓴 생성을 메모리가 없어 읽다 말아도, 앞 객체는 한 번 놓고 새 객체는 다시 받는다.
+TEST(NetReplication_ReusedNumbersSurviveFailedReads) {
+    SystemAllocator network;
+    rocks::test::NFailAllocator failing(network);
+    ScopedNetAllocatorOverride scope(failing);
+    ReplicationTypes types;
+    uint32 failures = 0;
+    uint32 afterwards = 0;
+    bool failed = true;
+    for (uint32 attempt = 1; failed; ++attempt) {
+        ServerSide server(types, {.maxObjects = 2});
+        ClientSide client(types);
+        const uint32 connection = Connect(server);
+        auto root = server.Make<ReplicatedWriter>();
+        auto next = server.Make<ReplicatedWriter>();
+        const NetObjectId id = Register(server, {.root = root.Handle()});
+        server.Pass();
+        (void)Deliver(server, client, connection);
+        const ReplicatedWriter* copy = client.Get<ReplicatedWriter>(id);
+        REQUIRE(copy != nullptr);
+        auto pin = client.registry.PinForEncode(client.host.access, client.replication.Find(id));
+        REQUIRE(pin);
+        REQUIRE(server.Get(root).SetSpeed(3));
+        server.replication.StopReplication(id, server.context);
+        server.Pass();
+        Finish(server, client, connection);
+        pin.Value().Reset();
+        REQUIRE((server.Get(next).AddMark(5) && server.Get(next).AddMark(6)));
+        const NetObjectId nextId = Register(server, {.root = next.Handle()});
+        server.Pass();
+        TestPacket packet;
+        WritePacket(server, connection, packet, NetMaxBodyBytes);
+        REQUIRE(packet.itemCount == 1);
+        failing.FailOnAttempt(attempt);
+        const ErrorCode error = ReadPacket(client, packet.Body());
+        failed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        failures += error == ErrorCode::OutOfMemory ? 1 : 0;
+        afterwards += error == ErrorCode::OutOfMemory && client.host.detached == 1 ? 1 : 0;
+        Resolve(server, connection, packet, error == ErrorCode::None);
+        Finish(server, client, connection);
+        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK((client.host.detached == 1 && client.host.destroyed == 0 && copy->speed == 3));
+        CHECK(client.stats.Total(StatReplDetachedUnfinished) == 0);
+        CHECK(HasConverged(server, client, connection, One(nextId)));
+    }
+
+    CHECK((failures > 0 && afterwards > 0));
 }
 
 // 저장 중이라 쓰지 못하는 동안 떼어 내기, 파괴와 번호 재사용, 구성의 변화가 온다.

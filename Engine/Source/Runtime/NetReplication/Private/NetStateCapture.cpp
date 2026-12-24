@@ -345,6 +345,42 @@ bool NetStateCapture::CaptureObject(NetStateRef ref, const Object& object,
     return changed;
 }
 
+bool NetStateCapture::Reread(NetStateRef ref, uint32 revision,
+                             const NetValueContext& context) noexcept {
+    if (!store_->IsDirty(ref)) {
+        return true;
+    }
+
+    auto borrowed = registry_->Resolve<Object>(access_, store_->Object(ref));
+    auto live = borrowed ? borrowed.Value().Get() : Result<Object*>::Failure(borrowed.Error());
+    if (!live) {
+        return IsGone(live.Error());
+    }
+
+    NetValueContext stamped = context;
+    stamped.revision = revision;
+    NetCaptureResult result;
+    (void)CaptureObject(ref, *live.Value(), stamped, result);
+    return result.deferred == 0;
+}
+
+bool NetStateCapture::CaptureNow(ObjectHandle object, uint32 revision,
+                                 const NetValueContext& context) noexcept {
+    const NetStateRef ref = Find(object);
+    if (!ref.IsValid()) {
+        return false;
+    }
+
+    (void)Reread(ref, revision, context);
+    if (store_->Creation(ref) != NetRevisionPending) {
+        return true;
+    }
+
+    ++lostCount_;
+    Remove(object);
+    return false;
+}
+
 NetStateRef NetStateCapture::Finish(ObjectHandle object, uint32 revision,
                                     const NetValueContext& context) noexcept {
     const NetStateRef ref = Find(object);
@@ -352,21 +388,9 @@ NetStateRef NetStateCapture::Finish(ObjectHandle object, uint32 revision,
         return ref;
     }
 
-    NetValueContext stamped = context;
-    stamped.revision = revision;
-    NetCaptureResult result;
-    auto borrowed = registry_->Resolve<Object>(access_, object);
-    auto live = borrowed ? borrowed.Value().Get() : Result<Object*>::Failure(borrowed.Error());
-    if (store_->IsDirty(ref) && live) {
-        (void)CaptureObject(ref, *live.Value(), stamped, result);
-    } else if (store_->IsDirty(ref) && !IsGone(live.Error())) {
-        Log::Error(LogNetRepl, "The last values of a {Type} could not be read: {Error}",
-                   store_->Type(ref)->Schema().Name(), ErrorCodeName(live.Error()));
-    }
-
-    if (result.deferred != 0) {
-        Log::Error(LogNetRepl, "{Count} last values of a {Type} were not read, out of memory",
-                   result.deferred, store_->Type(ref)->Schema().Name());
+    if (!Reread(ref, revision, context)) {
+        Log::Error(LogNetRepl, "Some last values of a {Type} could not be read",
+                   store_->Type(ref)->Schema().Name());
     }
 
     if (IsAttached()) {
