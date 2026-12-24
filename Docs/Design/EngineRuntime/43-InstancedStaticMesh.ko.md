@@ -315,7 +315,7 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 | ERD199 | 이전 변환 | 렌더 장면이 자동으로 남긴다. 쓰는 쪽이 주는 API는 두지 않는다 | UE는 주지 않으면 속도 0. 렌더 장면의 기존 규칙을 인스턴스로 넓히면 빠뜨릴 일이 없다 |
 | ERD200 | 렌더 자리 | 번호가 아니라 slot | 지우기 하나가 뒤 인스턴스 전부의 다시 올리기로 번지지 않고, 이전 변환이 인스턴스를 따라간다 |
 | ERD201 | seed 0 | 읽을 때 Actor GUID와 컴포넌트 이름에서 계산하고 필드는 그대로 둔다 | UE는 저장할 때 난수를 써 넣는다. 저장 값이 편집 없이 바뀌면 diff와 재쿠킹이 생긴다 |
-| ERD202 | view 위치 | `World::ViewLocations()` — 지난 프레임에 그린 view의 위치를 `RenderSceneSubsystem`이 채운다(지형 6.8.4절) | UE `ViewLocationsRenderedLastFrame`. 거리로 만들고 버리는 시스템이 게임과 에디터에서 같은 값을 쓴다 |
+| ERD202 | view 위치 | `World::ViewLocations()` — 마지막으로 그린 프레임의 view 위치를 `RenderSceneConnection::BuildFrame`이 채운다(2026-12-25 구현, 지형 6.8.4절). view가 없는 프레임은 마지막 값을 남긴다. 썸네일과 반사 capture는 이 길을 지나지 않는다 | UE `ViewLocationsRenderedLastFrame`. 거리로 만들고 버리는 시스템이 게임과 에디터에서 같은 값을 쓴다 |
 
 **단계.** CM6a2(43.11절)는 렌더러와 무관해 먼저 한다(2026-12-25 구현 — `InstanceIdTable`, `InstancedStaticMeshIds.cpp`. 시험은 다음 묶음 빌드에서 돈다). CM6a4a는 `RenderData` 형식, 변경 모으기, `SetInstances`, random이다(2026-12-25 구현 — 장치 없이 시험, 다음 묶음 빌드에서 돈다). 이 단계까지 `WantsSystemState(Render)`는 거짓이다. CM6a4b는 렌더러 55장 RSI1–RSI3과 함께 화면에 나온다.
 

@@ -9,14 +9,13 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
 #include <EditorBackend/WorldEditing/ActorLabels.h>
+#include <EditorBackend/WorldEditing/ActorListing.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
-#include <World/WorldSettings.generated.h>
-#include <World/WorldSettings.h>
 
 namespace rocks::editor {
 
@@ -354,7 +353,8 @@ bool OutlinerActions::IsLevelActor(World& world, ObjectHandle level, ObjectHandl
 }
 
 bool OutlinerActions::IsHiddenActor(World& world, ObjectHandle actor) noexcept {
-    return static_cast<bool>(world.Resolve<WorldSettings>(actor));
+    const auto listed = IsListedInEditor(world, actor);
+    return listed && !listed.Value();
 }
 
 Result<void> OutlinerActions::AttachCandidates(Allocator& allocator, World& world,

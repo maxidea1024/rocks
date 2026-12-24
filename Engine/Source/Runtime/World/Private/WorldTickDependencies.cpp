@@ -715,13 +715,17 @@ void World::ClearEngineStage(EngineStage stage) noexcept {
     }
 }
 
-void World::RunTickableSubsystems(const TickPhaseFrame& frame) noexcept {
+void World::RunTickableSubsystems(const TickPhaseFrame& frame, bool editorFrame) noexcept {
     TickContext context;
     context.phase = TickPhase::LateUpdate;
     context.unscaledDeltaSeconds = frame.unscaledDeltaSeconds;
     context.frameIndex = frame.frameIndex;
     context.paused = frame.paused;
     for (WorldSubsystem* subsystem : tickables_) {
+        if (editorFrame && !subsystem->TickInEditor()) {
+            continue;
+        }
+
         // pause 중에는 TickWhenPaused인 것만 unscaled delta로(TickScheduler pause 정책과 같다).
         if (frame.paused && !subsystem->TickWhenPaused()) {
             continue;

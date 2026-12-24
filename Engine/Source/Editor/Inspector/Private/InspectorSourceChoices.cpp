@@ -7,8 +7,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/ActorListing.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
-#include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditCondition.h>
 #include <Object/EditOptions.h>
@@ -68,7 +68,7 @@ bool PickableClass(const FieldEditorMeta* meta, const TypeLease& candidate) noex
 }
 
 // 객체 후보를 모은다(World의 파괴 대기 아닌 Actor와 그 Component — 29장 ST6b3d 세부 4,
-// WorldSettings 제외 — 41장 41.5절 3).
+// Outliner에 보이지 않는 Actor 제외 — 41장 41.5절 3).
 class ObjectChoiceCollector {
 public:
     ObjectChoiceCollector(World& world, const FieldEditorMeta* meta, const TypeLease& expected,
@@ -96,14 +96,15 @@ public:
                 break;
             }
 
-            // Level의 WorldSettings와 그 Component는 후보가 아니다(41장 41.5절 3 — UE 액터 선택기
-            // IsActorDisplayable). 순회 사이에 사라진 Actor는 아래와 같이 건너뛴다.
-            auto settings = IsWorldSettingsActor(world_, actor);
-            if (!settings && settings.Error() != ErrorCode::StaleHandle) {
-                return Result<void>::Failure(settings.Error());
+            // Outliner에 보이지 않는 Actor(Level의 WorldSettings 등)와 그 Component는 후보가
+            // 아니다(41장 41.5절 3 — UE 액터 선택기 IsActorDisplayable). 순회 사이에 사라진 Actor는
+            // 아래와 같이 건너뛴다.
+            auto listed = IsListedInEditor(world_, actor);
+            if (!listed && listed.Error() != ErrorCode::StaleHandle) {
+                return Result<void>::Failure(listed.Error());
             }
 
-            if (!settings || settings.Value()) {
+            if (!listed || !listed.Value()) {
                 continue;
             }
 

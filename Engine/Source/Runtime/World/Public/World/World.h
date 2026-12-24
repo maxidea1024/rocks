@@ -111,6 +111,14 @@ public:
         return false;
     }
 
+    // 참이면 Tick하지 않는 편집 World에서도 OnTick을 받는다(UE IsTickableInEditor — Docs/Design/
+    // EngineRuntime 16.9절 ERD203): World::UpdateEditorFrame이 프레임마다 시스템 상태를 다시 보내기
+    // 앞에 부른다. IsTickable도 참이어야 한다. 게임플레이를 진행하지 않고 화면에 보일 것을 맞추는
+    // subsystem만 켠다. 초기화 뒤 바뀌지 않아야 한다.
+    virtual bool TickInEditor() const noexcept {
+        return false;
+    }
+
     virtual void OnTick(World&, const TickContext&) noexcept {
     }
 
@@ -244,6 +252,12 @@ struct SpawnParams {
     // Level::SpawnedActors). 맵을 여는 동안 저장된 Actor를 되살릴 때 쓴다. 그래야 다음 저장에도
     // 담긴다. 편집 World에는 게임 중이 없으므로 보지 않는다.
     bool spawnedDuringPlay = false;
+    // 참이면 어느 종류의 World에서든 저장하지 않는 Actor다(UE RF_Transient — Docs/Design/
+    // EngineRuntime 17.3절 ERD204): Runtime 출처와 Level::SpawnedActors라 레벨 저장과 Tryout 복사가
+    // 부분 트리째 뺀다. 엔진이 다른 데이터에서 만들어 내는 Actor(지형의 grass)에 쓴다. 게임 중
+    // Spawn 순번을 쓰지 않으므로 만드는 때가 달라져도 다른 Actor의 난수 seed가 바뀌지 않는다.
+    // entityGuid와 함께 줄 수 없다(InvalidArgument).
+    bool transient = false;
     // 소유 Actor·원인(Actor::SetOwner·SetInstigator와 같은 검사 — 실패하면 Spawn이 실패한다).
     ObjectHandle owner;
     ObjectHandle instigator;
@@ -1194,8 +1208,9 @@ public:
     // 4b STD232·37.18절 STD278 — UE 편집 World Tick(LEVELTICK_TimeOnly)의 시간 진행과 끝의
     // SendAllEndOfFrameUpdates 자리). WorldSettings 값을 다시 읽고 시계를 realDeltaSeconds만큼
     // 진행한 뒤(LastStep이 그 계획이 된다 — view delta·시간의 소스) Tick과 같은 순서로 미룬 편집
-    // 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기를 한다. Tick 함수·고정 스텝·물리·파괴 정리는
-    // 하지 않는다(고정 스텝 수는 계획에 남지만 돌리지 않는다). 호스트가 장면을 그리기 직전
+    // 효과 → 넘긴 지연 변경 → TickInEditor인 subsystem의 OnTick → 시스템 상태 다시 보내기 → 대기
+    // 중인 파괴 정리를 한다. Tick 함수·고정 스텝·물리는 하지 않는다(고정 스텝 수는 계획에 남지만
+    // 돌리지 않는다). 호스트가 장면을 그리기 직전
     // 프레임마다 앞 프레임과의 실제 시간 차를 넘겨 부른다. 오류는 Settle 진입과 같다:
     // Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown. 음수·비유한
     // delta는 InvalidArgument이고 시계와 대기열은 그대로다.
@@ -1207,11 +1222,12 @@ public:
     //   scenes.Frame();   // 다시 만든 Render 상태와 진행한 시간이 이번 장면에 실린다
     Result<void> UpdateEditorFrame(double realDeltaSeconds) noexcept;
 
-    // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시 보내기
-    // 가운데 하나 — 호스트의 유휴 대기 판정).
+    // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시
+    // 보내기·파괴 정리 가운데 하나 — 호스트의 유휴 대기 판정).
     bool HasPendingFrameUpdates() const noexcept {
         return pendingEditEffects_.Size() != 0 || deferredChanges_.Size() != 0 ||
-               systemStateUpdates_.Size() != 0;
+               systemStateUpdates_.Size() != 0 || destroyComponents_.Size() != 0 ||
+               destroyActors_.Size() != 0;
     }
 
     // 저장 전에 미룬 일을 끝낸다(Docs/Design/LevelPackage/06-World.ko.md 6.3절): 미룬 편집 효과 →
@@ -2732,6 +2748,24 @@ public:
         return lastStep_;
     }
 
+    // 마지막으로 그린 프레임에서 이 World를 본 카메라들의 world 위치(cm)다(UE UWorld::
+    // ViewLocationsRenderedLastFrame — Docs/Design/EngineRuntime 43.12절 ERD202). 카메라 둘레에
+    // 만들고 버리는 시스템(지형의 grass)이 게임 화면과 에디터 viewport를 같은 길로 본다. 아직
+    // 그리지 않았으면 비어 있고, 그리기를 멈추면 마지막 값이 남는다. 다음 SetViewLocations까지
+    // 유효하다.
+    //
+    // 사용 예:
+    //   for (const Vec3d& view : world.ViewLocations()) {
+    //       nearest = math::Min(nearest, (view - center).Length());
+    //   }
+    Span<const Vec3d> ViewLocations() const noexcept {
+        return viewLocations_.View();
+    }
+
+    // 렌더 연결이 프레임을 만들 때 부른다(시험은 직접 부른다). 장면을 비추는 view만 넘긴다(반사
+    // capture와 썸네일은 빼고). 유한하지 않은 위치는 뺀다. 할당 실패는 OutOfMemory이고 비워진다.
+    Result<void> SetViewLocations(Span<const Vec3d> locations) noexcept;
+
     WorldStats Stats() const noexcept;
 
     WorldKind Kind() const noexcept {
@@ -3598,7 +3632,8 @@ private:
     Result<LevelAdoption> AdoptLevelInternal(RootRef<Object>&& loaded,
                                              LevelAdoptOptions&& options) noexcept;
     // tickable WorldSubsystem의 OnTick을 부른다(엔진 단계 TickableSubsystems의 World 부분).
-    void RunTickableSubsystems(const TickPhaseFrame& frame) noexcept;
+    // editorFrame이면 TickInEditor인 것만 부른다(UpdateEditorFrame).
+    void RunTickableSubsystems(const TickPhaseFrame& frame, bool editorFrame) noexcept;
     // World API 밖에서 파괴(RequestDestroy·Object::Destroy)된 Actor·Component·Level을 찾아 World
     // 파괴로 돌린다(Actor는 DestroyActor, Component는 파괴 큐, Level은 DestroyLevel — 영구 Level은
     // Fatal). 하나라도 있으면 참.
@@ -3811,6 +3846,8 @@ private:
     cvar::CVarScopeId cvarScope_{};
     CollisionProfileTable collisionProfiles_;
     StepPlan lastStep_;
+    // 마지막으로 그린 프레임의 카메라 위치다(SetViewLocations).
+    Array<Vec3d> viewLocations_{allocator_};
     WorldState state_ = WorldState::Created;
     uint32 hookDepth_ = 0;
     // hook 깊이를 기록하는 엔진 단계(ScriptFrameEnd·LevelStreaming) 밖이라는 표시 값이다.

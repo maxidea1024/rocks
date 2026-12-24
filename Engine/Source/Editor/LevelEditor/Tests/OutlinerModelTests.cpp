@@ -63,6 +63,19 @@ public:
     ObjectHandle whole{};
 };
 
+// 엔진이 만들어 사용자에게 보이지 않는 Actor다.
+class OutlinerGeneratedActor final : public Actor {
+    ROCKS_NATIVE_TYPE(OutlinerGeneratedActor, Actor, 0x1d7be04c93a65f82ull, 0x85f3a96c0e1d7b24ull)
+
+public:
+    explicit OutlinerGeneratedActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    bool IsListedInOutliner() const noexcept override {
+        return false;
+    }
+};
+
 // 편집 World 하나다(소멸: World → 등록).
 struct Fixture {
     Fixture() noexcept : types(allocator), modules(types, allocator) {
@@ -79,6 +92,13 @@ struct Fixture {
         if (part) {
             partToken = part.Value();
             hasPartToken = true;
+        }
+
+        auto generated = RegisterNativeClass<OutlinerGeneratedActor>(types);
+        registered = registered && generated.IsOk();
+        if (generated) {
+            generatedToken = generated.Value();
+            hasGeneratedToken = true;
         }
 
         WorldDesc desc;
@@ -100,6 +120,10 @@ struct Fixture {
 
         if (hasPartToken) {
             CHECK(types.Unregister(partToken).IsOk());
+        }
+
+        if (hasGeneratedToken) {
+            CHECK(types.Unregister(generatedToken).IsOk());
         }
 
         CHECK(modules.Unregister().IsOk());
@@ -169,8 +193,10 @@ struct Fixture {
     ModuleRegistration modules;
     TypeRegistrationToken lampToken;
     TypeRegistrationToken partToken;
+    TypeRegistrationToken generatedToken;
     bool hasLampToken = false;
     bool hasPartToken = false;
+    bool hasGeneratedToken = false;
     bool registered = false;
     UniquePtr<World> world;
 };
@@ -284,6 +310,27 @@ TEST(OutlinerModel_ActorChoosesParent) {
     CHECK(OutlinerActions::ParentActor(world, part) == other);
     REQUIRE(model.Rebuild(world, fixture.Level(), OutlinerTestLevelName));
     CHECK(model.Item(model.FindByActor(part)).parent == model.FindByActor(other));
+}
+
+// 보이지 않는 Actor(24.5절 세부 14)는 행도 부착 후보도 없고 Select All과 같은 클래스 고르기에도
+// 들지 않는다.
+TEST(OutlinerModel_HidesUnlistedActors) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle shown = fixture.Spawn("Shown");
+    const ObjectHandle generated = fixture.Spawn<OutlinerGeneratedActor>("Generated");
+    REQUIRE(!shown.IsNull() && !generated.IsNull());
+    CHECK(OutlinerActions::IsHiddenActor(world, generated));
+    CHECK(!OutlinerActions::IsHiddenActor(world, shown));
+    CHECK(!OutlinerActions::IsLevelActor(world, fixture.Level(), generated));
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(world, fixture.Level(), OutlinerTestLevelName));
+    CHECK(model.RootCount() == 1 && model.FindByActor(generated) == OutlinerNoItem);
+    Array<ObjectHandle> out(fixture.allocator);
+    REQUIRE(LevelSelection::Collect(world, {}, LevelSelectionKind::All, {}, out));
+    REQUIRE(out.Size() == 1);
+    CHECK(out[0] == shown);
 }
 
 // 자식 고르기는 Actor가 정한 부모를 따른다. 그 부모가 다른 레벨이면 뿌리다.

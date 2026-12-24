@@ -436,6 +436,13 @@ public:
     virtual ObjectHandle OutlinerParent() const noexcept {
         return {};
     }
+
+    // 에디터의 Outliner와 레벨 선택 명령이 이 Actor를 보이고 고르는지다(UE AActor::
+    // IsListedInSceneOutliner — Docs/Design/RocksStrata 24.5절 세부 14). 거짓이면 어떤 길로도
+    // 선택되지 않는다. 사용자가 놓지 않은 Actor(맵 설정, 지형의 grass)가 재정의한다.
+    virtual bool IsListedInOutliner() const noexcept {
+        return true;
+    }
 #endif
 
     // 이 클래스가 공간 로드(가까울 때만 읽기)를 받는지다(UE CanChangeIsSpatiallyLoadedFlag —

@@ -1,6 +1,6 @@
 ## 24. 레벨 열기·저장과 Outliner(ST9a 상세 설계)
 
-ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 11(2026-12-25 — Actor가 정하는 Outliner 부모). 개정 10(2026-12-20 — 끌기 시작 때 고르지 않은 행 고르기, 놓아 부착한 뒤 새 부모 펼치기·옮긴 항목 보이기 — UE와 같다). 개정 8(2026-12-12 — ST9a 교차검증 반영: 숨은 선택 유지·오른쪽 누름 Select 하나·범위 취소 실패 Error·Mobility 부착 판정·label 필드 이름 상수, 낡은 서술 정정, UE와 같은 주의). 개정 7(2026-12-09 — ST9a5 self-test 세부 12, UiDemo 견본 삭제). 개정 6(ST9a4b 화면 세부). 개정 5(ST9a4 세부 11, 단계 ST9a4a·ST9a4b). 개정 4(ST9a3 세부 10). 개정 3(ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`).
+ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 12(2026-12-25 — Actor가 정하는 숨김). 개정 11(2026-12-25 — Actor가 정하는 Outliner 부모). 개정 10(2026-12-20 — 끌기 시작 때 고르지 않은 행 고르기, 놓아 부착한 뒤 새 부모 펼치기·옮긴 항목 보이기 — UE와 같다). 개정 8(2026-12-12 — ST9a 교차검증 반영: 숨은 선택 유지·오른쪽 누름 Select 하나·범위 취소 실패 Error·Mobility 부착 판정·label 필드 이름 상수, 낡은 서술 정정, UE와 같은 주의). 개정 7(2026-12-09 — ST9a5 self-test 세부 12, UiDemo 견본 삭제). 개정 6(ST9a4b 화면 세부). 개정 5(ST9a4 세부 11, 단계 ST9a4a·ST9a4b). 개정 4(ST9a3 세부 10). 개정 3(ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`).
 
 ### 24.1 확인한 사실
 
@@ -111,6 +111,11 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - 끌기: 그 부모에 놓으면 이미 붙어 있는 것처럼 거절한다(`AlreadyAttached`). 빈 자리에 놓으면 부착이 없으므로 거절하고 까닭은 "{Name} always stays under {Parent}"다. UE는 둘 다 받고 아무 일도 하지 않는다. 다른 Actor에 붙이는 것은 보통 규칙이고, 붙여도 Outliner의 자리는 그대로다(UE).
    - 두 Actor가 서로를 부모로 두면(지형을 자기 region에 부착) 트리에 뿌리가 없어진다. 그때는 `OutlinerParent`를 준 쪽이 부착 부모로 돌아간다. UE에는 이 처리가 없다. 고리는 모델만 푼다. 자식 고르기와 놓기의 판정은 이 드문 경우에 `OutlinerParent`를 그대로 따른다.
    - 시험: 부모가 트리에 보임, null이면 부착 부모, 부모가 다른 레벨이거나 지워졌으면 뿌리, 고리, 자식 고르기, 놓기의 거절.
+14. **보이지 않는 Actor(개정 12 — UE `AActor::IsListedInSceneOutliner`).** 사용자가 놓지 않은 Actor는 Outliner에 나오지 않고 어떤 길로도 선택되지 않는다. 앞에서는 WorldSettings 형만 검사했다.
+   - World: `virtual bool Actor::IsListedInOutliner() const noexcept`(에디터 데이터 빌드, 기본 참). `WorldSettings`와 지형의 grass Actor([Terrain 6.8.4절](../Terrain/06-Grass.ko.md))가 거짓이다.
+   - 판정은 `EditorBackend`의 `IsListedInEditor(world, object)` 하나다. Component는 소유 Actor를 따른다. 쓰는 곳: `OutlinerActions::IsHiddenActor`(행, 선택 명령, 부착 후보), `WorldDocument::IsSelectable`, Inspector의 객체 후보.
+   - 삭제와 만들기의 거부 문구는 WorldSettings의 것이라 `IsWorldSettingsActor`를 그대로 쓴다. 다른 보이지 않는 Actor는 선택되지 않으므로 편집 명령이 닿지 않는다.
+   - 시험: 행 없음, Select All 제외, 선택 관문, Component의 판정, 빈 handle.
 
 ### 24.6 시험
 
@@ -160,3 +165,4 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 10 | 2026-12-20 | 끌기 시작 때 고르지 않은 행 고르기(UE 누름 선택), 놓아 부착한 뒤 새 부모 펼치기·옮긴 첫 Actor 보이기(UE Moved 처리) — self-test(41장 World 줄 검사 끝)에 접힌 부모에 놓기 검사 |
 | 9 | 2026-12-12 | 선택 알림 까닭(UI 세션): `ListView::IsSelectionPruning`을 지우고 트리 선택 알림의 `SelectionCause`로 바꿈 — Direct면 문서 선택 명령을 보내지 않는다(UE와 같다), 오른쪽 누름 `SelectOnlyRow`는 Pointer |
 | 11 | 2026-12-25 | 세부 13: `Actor::OutlinerParent`로 부착이 아닌 부모를 보임(Terrain TN12b3의 region) |
+| 12 | 2026-12-25 | 세부 14: `Actor::IsListedInOutliner`와 공용 판정 `IsListedInEditor`(Terrain TN11c의 grass Actor) |

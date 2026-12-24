@@ -55,6 +55,11 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
         return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 저장하지 않는 Actor는 이어받을 영속 ID가 없다(17.3절 ERD204).
+    if (params.transient && params.entityGuid != Guid{}) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (const ObjectHandle target : {params.owner, params.instigator}) {
         if (target.IsNull()) {
             continue;
@@ -104,10 +109,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     // 게임 실행 중 생성은 Runtime 출처이고(선언 subobject는 ClassSubobject 그대로) Level의 실행 중
     // 생성 목록(spawnedActors — Transient, 레벨 저장 밖)에 넣는다(Docs/Design/Prefab 14.4절·D15).
     // 재생성은 옛 Actor의 목록·출처를 잇는다(placement — ScriptRuntime 32장 32.75절 c6a-D1).
-    const bool runtime =
-        placement != nullptr
-            ? placement->spawnedList
-            : CreatesRuntimeObjects() || (params.spawnedDuringPlay && RunsGameplayHooks());
+    const bool runtime = placement != nullptr
+                             ? placement->spawnedList
+                             : params.transient || CreatesRuntimeObjects() ||
+                                   (params.spawnedDuringPlay && RunsGameplayHooks());
     const ObjectOrigin origin = placement != nullptr ? placement->origin
                                 : runtime            ? ObjectOrigin::Runtime
                                                      : ObjectOrigin::Default;
@@ -258,7 +263,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.spawnTransform = params.transform;
     record.spawnReplacesRoot = params.replacesRootTransform;
     record.entityId = entityGuid;
-    if (params.entityGuid == Guid{}) {
+    if (params.transient) {
+        // 순번 없이 entityId로 seed를 정한다(다른 Actor의 순번을 밀지 않는다 — 17.3절 ERD204).
+        record.runtimeSpawn = 0;
+    } else if (params.entityGuid == Guid{}) {
         record.runtimeSpawn = ++runtimeSpawns_;
     } else if (params.spawnedDuringPlay) {
         record.runtimeSpawn = ++respawns_;

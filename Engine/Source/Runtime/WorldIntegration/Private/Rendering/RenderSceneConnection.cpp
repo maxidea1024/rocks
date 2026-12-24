@@ -1307,6 +1307,20 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             }
 
             packet.views = Span<const render::ViewDesc>(slots.Value().Data(), filled);
+            // 카메라 둘레에 만들고 버리는 시스템이 다음 프레임에 본다(엔진 런타임 43.12절 ERD202).
+            // 그리지 않은 프레임은 마지막 값을 남긴다.
+            if (filled != 0) {
+                Vec3d locations[RenderSceneMaxViewsPerWorld];
+                for (uint32 index = 0; index < filled; ++index) {
+                    locations[index] = packet.views[index].cameraLocation;
+                }
+
+                if (auto noted = host->SetViewLocations(Span<const Vec3d>(locations, filled));
+                    !noted) {
+                    ClearAddsInFlight();
+                    return noted;
+                }
+            }
         }
 
         // World 디버그 그리기·시각화 컴포넌트(Renderer 39.5d·39.5e절)는 프레임마다 싣는다(화면 크기

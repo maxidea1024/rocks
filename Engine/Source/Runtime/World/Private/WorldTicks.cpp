@@ -559,7 +559,47 @@ Result<void> World::UpdateEditorFrame(double realDeltaSeconds) noexcept {
     // 프레임 몫이다(Tick과 같다).
     FlushDeferredEditEffects();
     ApplyDeferredChangesAtBoundary();
+    {
+        // 화면에 보일 것을 맞추는 subsystem이다(16.9절 ERD203 — UE IsTickableInEditor). 만든
+        // component의 Render 상태가 바로 아래에서 이번 장면에 실린다.
+        HookScope hooks(*this);
+        TickPhaseFrame frame;
+        frame.deltaSeconds = lastStep_.deltaSeconds;
+        frame.unscaledDeltaSeconds = lastStep_.unscaledDeltaSeconds;
+        frame.frameIndex = lastStep_.frameIndex;
+        frame.paused = IsFramePaused();
+        RunTickableSubsystems(frame, true);
+    }
+
+    ApplyDeferredChangesAtBoundary();
     FlushSystemStateUpdates();
+    // Tick의 끝과 같은 정리다. 남기면 다음 저장이 Settle할 때까지 지운 것이 장면에 남는다.
+    if (destroyComponents_.Size() != 0 || destroyActors_.Size() != 0) {
+        uint32 rounds = MaxFrameDestroyRounds;
+        bool emptied = FlushDestroys(rounds);
+        if (RepairBypassedObjects()) {
+            emptied = FlushDestroys(rounds);
+        }
+
+        NoteCarriedDestroys(emptied);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> World::SetViewLocations(Span<const Vec3d> locations) noexcept {
+    viewLocations_.Clear();
+    for (const Vec3d& location : locations) {
+        if (!location.IsFinite()) {
+            continue;
+        }
+
+        if (auto added = viewLocations_.TryPushBack(location); !added) {
+            viewLocations_.Clear();
+            return added;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -719,7 +759,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                     }
 
                     if (stage == EngineStage::TickableSubsystems) {
-                        RunTickableSubsystems(frame);
+                        RunTickableSubsystems(frame, false);
                     }
 
                     auto ran = RunEngineStage(stage, TickPhase::LateUpdate, frame);

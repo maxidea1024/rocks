@@ -115,6 +115,29 @@ public:
     static inline bool whenPaused = false;
 };
 
+// 편집 World의 프레임에서도 도는 Subsystem이다. doomed가 있으면 그 Actor를 파괴한다.
+class EditorTickingRecorder final : public WorldSubsystem {
+public:
+    bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    bool TickInEditor() const noexcept override {
+        return true;
+    }
+
+    void OnTick(World& world, const TickContext& context) noexcept override {
+        Log('E', "et");
+        lastDelta = context.unscaledDeltaSeconds;
+        if (!doomed.IsNull()) {
+            CHECK(world.DestroyActor(doomed).IsOk());
+        }
+    }
+
+    static inline double lastDelta = -1.0;
+    static inline ObjectHandle doomed{};
+};
+
 class LateActor final : public Actor {
     ROCKS_NATIVE_TYPE(LateActor, Actor, 0x5b8a0f3e17c24d69ull, 0xb24c7e19d0a86f53ull)
 
@@ -339,6 +362,39 @@ Result<void> RecordStage(World&, const TickContext&, void* user) noexcept {
 }
 
 } // namespace
+
+// 16.9절 ERD203: Tick하지 않는 편집 World의 프레임은 TickInEditor인 Subsystem만 부른다.
+TEST(WorldSubsystem_EditorFrameTicksEditorSubsystems) {
+    const WorldSubsystemType types[] = {
+        MakeSubsystemType<WorldSubsystem, TickingRecorder>("Ticking"),
+        MakeSubsystemType<WorldSubsystem, EditorTickingRecorder>("EditorTicking")};
+    Fixture fixture(types, WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<LateActor>();
+    REQUIRE(actor);
+    REQUIRE(world.UpdateEditorFrame(0.0));
+    ResetLog();
+    REQUIRE(world.UpdateEditorFrame(0.25));
+    CHECK(LogIs("Eet"));
+    CHECK(EditorTickingRecorder::lastDelta == 0.25);
+
+    // 프레임 안에서 요청한 파괴는 그 프레임이 끝날 때 정리된다(저장이 Settle을 기다리지 않는다).
+    EditorTickingRecorder::doomed = actor.Value();
+    REQUIRE(world.UpdateEditorFrame(0.25));
+    EditorTickingRecorder::doomed = {};
+    CHECK(!world.HasActor(actor.Value()));
+    CHECK(world.IsSettled() && !world.HasPendingFrameUpdates());
+
+    // 프레임 밖에서 요청한 파괴도 같다.
+    auto other = world.SpawnActor<LateActor>();
+    REQUIRE(other && world.DestroyActor(other.Value()));
+    CHECK(world.HasPendingFrameUpdates());
+    REQUIRE(world.UpdateEditorFrame(0.0));
+    CHECK(world.IsSettled());
+    REQUIRE(world.Shutdown());
+}
 
 // 16.5절 tickable: LateUpdate 시작 엔진 단계에서 Timers 뒤·Camera 전에, 등록 항목(OnLateTick) 앞에
 // 돈다. pause 중에는 TickWhenPaused인 것만.
