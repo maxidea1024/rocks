@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/Skeleton.h>
+#include <AnimationTools/SkeletonImportBlendProfile.h>
 #include <AnimationTools/SkeletonImportSlotGroup.h>
 #include <AssetDatabase/AssetImporter.h>
 #include <Core/Containers/Span.h>
@@ -64,11 +65,13 @@ struct SkeletonImportSpec {
     Span<const SkeletonImportSocket> sockets{};
     Span<const SkeletonImportCurve> curves{};
     Span<const SkeletonImportSlotGroup> slotGroups{};
+    Span<const SkeletonImportBlendProfile> blendProfiles{};
     // 재임포트에서 소켓·가상 본·커브와 명세에 있는 본의 리타깃 방식을 명세 값으로 바꾼다(교환
     // 경로처럼 원본 쪽이 정본일 때 — retargetModes가 비면 명세 본은 Animation). 거짓이면 사용자
     // 편집을 보존하고 명세의 새 항목만 더한다. 본은 어느 쪽이든 지우지 않는다(6.6절 4). 슬롯
     // 그룹은 참이면 명세의 그룹과 슬롯을 더하고(슬롯이 다른 그룹에 있으면 명세의 그룹으로 옮긴다),
-    // 거짓이면 그대로 둔다.
+    // 거짓이면 그대로 둔다. 블렌드 프로필은 참이면 이름이 같은 것을 명세 값으로 바꾸고 없는 것을
+    // 더하며, 거짓이면 그대로 둔다.
     bool replaceOnReimport = false;
 };
 
@@ -84,11 +87,12 @@ struct SkeletonImportSpec {
 // 오류(진단은 context.Fail, 이 순서): output이 Skeleton이 아님 TypeMismatch, 본 0개
 // SkeletonMismatch (EmptyMeshHierarchy — UE도 본 없는 스켈레톤을 만들지 않는다), retargetModes 길이
 // InvalidSetting (detail = 길이), 이름 intern 실패 InvalidSetting(detail = 그 목록 안 위치 —
-// 본·가상 본·소켓·커브·슬롯 그룹 순, 커브 연결 본은 커브 번호, 슬롯은 그룹 번호, intern의 원래
-// 오류), 병합의
-// 진단(SkeletonMismatch·InvalidSkeletonData), 검증 위반 InvalidSkeletonData(detail = 진단 index,
-// 없으면 0 — failure가 null이 아니면 세부도 채운다), 할당 실패(진단 코드 없이 원래 오류). 실패하면
-// output은 부분적으로 바뀔 수 있다(서비스가 출력을 버린다 — AssetImporter 계약).
+// 본·가상 본·소켓·커브·슬롯 그룹·블렌드 프로필 순, 커브 연결 본은 커브 번호, 슬롯은 그룹 번호,
+// 프로필의 본은 프로필 번호, intern의 원래 오류), 슬롯 그룹·슬롯·블렌드 프로필 이름의 겹침
+// InvalidSetting(detail = 그룹이나 프로필 번호), 병합의 진단(SkeletonMismatch·InvalidSkeletonData),
+// 검증 위반 InvalidSkeletonData(detail = 진단 index, 없으면 0 — failure가 null이 아니면 세부도
+// 채운다), 할당 실패(진단 코드 없이 원래 오류). 실패하면 output은 부분적으로 바뀔 수 있다(서비스가
+// 출력을 버린다 — AssetImporter 계약).
 ROCKS_ANIMATIONTOOLS_API Result<void>
 ImportSkeleton(AssetImportContext& context, ObjectHandle output, const SkeletonImportSpec& spec,
                SkeletonDiagnostic* failure = nullptr) noexcept;

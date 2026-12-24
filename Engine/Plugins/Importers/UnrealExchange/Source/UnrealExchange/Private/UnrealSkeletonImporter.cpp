@@ -15,7 +15,7 @@ namespace unreal_skeleton_import {
 
 // 임포터 id·버전이다(6.4절 8번).
 constexpr Guid ImporterId{0x932f987c2f7a4160ull, 0x97fc9c9a2bb4767full};
-constexpr uint32 ImporterVersion = 2;
+constexpr uint32 ImporterVersion = 3;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 

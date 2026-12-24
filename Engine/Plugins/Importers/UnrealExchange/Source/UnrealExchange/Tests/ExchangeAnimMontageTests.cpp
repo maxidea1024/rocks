@@ -23,13 +23,13 @@ constexpr AssetId CurveId{Guid{0x91, 4}};
 constexpr StringView Document = R"({
 "settings": {
   "Skeleton": {"objectPath": "/Game/A/Sk.Sk"},
-  "BlendModeIn": "Standard", "BlendModeOut": "Standard",
+  "BlendModeIn": "Standard", "BlendModeOut": "Inertialization",
   "BlendIn": {"CustomCurve": null, "BlendTime": 0.125, "BlendOption": "Linear"},
   "BlendOut": {"CustomCurve": {"objectPath": "/Game/A/Curve.Curve"}, "BlendTime": 0.5,
     "BlendOption": "Custom"},
   "BlendOutTriggerTime": 0.75, "bEnableAutoBlendOut": false, "RateScale": 1.5,
   "SyncGroup": "None", "SyncSlotIndex": 0, "bLoop": false,
-  "BlendProfileIn": null, "BlendProfileOut": null,
+  "BlendProfileIn": {"objectPath": "/game/a/Sk.Sk:Fast"}, "BlendProfileOut": null,
   "bEnableRootMotionTranslation": false, "bEnableRootMotionRotation": false,
   "RootMotionRootLock": "RefPose", "MetaData": [], "ParentAsset": null,
   "AssetMappingTable": null, "TimeStretchCurve": {"SamplingRate": 60},
@@ -252,6 +252,10 @@ TEST(UnrealExchangeAnimMontage_Converts) {
         CHECK(spec.blendIn.time == 0.125f && spec.blendIn.easing == BlendEasing::Linear &&
               spec.blendIn.customCurve.IsNull() && spec.blendOut.time == 0.5f &&
               spec.blendOut.easing == BlendEasing::Custom && spec.blendOut.customCurve == CurveId);
+        CHECK(spec.blendIn.mode == AnimationBlendMode::Standard &&
+              spec.blendIn.boneProfile == "Fast" &&
+              spec.blendOut.mode == AnimationBlendMode::Inertial &&
+              spec.blendOut.boneProfile.IsEmpty());
         CHECK(spec.blendOutTriggerTime == 0.75f && !spec.autoBlendOut && spec.rateScale == 1.5f);
 
         // 한 객체는 한 번만 변환한다. montage가 아닌 에셋은 받지 않는다.
@@ -329,11 +333,14 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
             JsonEdit edit;
             StringView row;
         } cases[] = {
-            {{"settings.BlendModeIn", R"("Inertialization")"}, "BlendModeIn"},
-            {{"settings.BlendModeOut", R"("Inertialization")"}, "BlendModeOut"},
-            {{"settings.BlendProfileIn", R"({"objectPath": "/Game/A/Sk.Sk:P"})"}, "BlendProfileIn"},
-            {{"settings.BlendProfileOut", R"({"objectPath": "/Game/A/Sk.Sk:P"})"},
+            // 다른 스켈레톤의 프로필(앞부분이 같은 이름과 이름이 빈 것도)은 비운다.
+            {{"settings.BlendProfileIn", R"({"objectPath": "/Game/A/Sk2.Sk2:P"})"},
+             "BlendProfileIn"},
+            {{"settings.BlendProfileIn", R"({"objectPath": "/Game/A/Sk.Sk2:P"})"},
+             "BlendProfileIn"},
+            {{"settings.BlendProfileOut", R"({"objectPath": "/Game/A/Sk.Sk:"})"},
              "BlendProfileOut"},
+            {{"settings.BlendProfileOut", R"({"objectPath": "/Game/A/Sk.Sk"})"}, "BlendProfileOut"},
             {{"settings.SyncGroup", R"("Locomotion")"}, "SyncGroup"},
             {{"settings.bEnableRootMotionTranslation", "true"}, "bEnableRootMotionTranslation"},
             {{"settings.bEnableRootMotionRotation", "true"}, "bEnableRootMotionRotation"},
@@ -350,6 +357,10 @@ TEST(UnrealExchangeAnimMontage_Warnings) {
             CHECK(RowOf(item.row) != ExchangeUnknownSettingDetail &&
                   attempt.OnlyWarns(RowOf(item.row), 1));
         }
+
+        const JsonEdit foreign{"settings.BlendProfileIn", R"({"objectPath": "/Game/A/B.B:Fast"})"};
+        Attempt dropped(allocator, env, Span<const JsonEdit>(&foreign, 1));
+        CHECK(dropped.Built() && dropped.composition.Spec().blendIn.boneProfile.IsEmpty());
 
         const JsonEdit unknown{"settings.NewSetting", "1"};
         Attempt added(allocator, env, Span<const JsonEdit>(&unknown, 1));
@@ -421,6 +432,9 @@ TEST(UnrealExchangeAnimMontage_Rejects) {
              RowOf("TimeStretchCurveName")},
             {{"settings.BlendOut.BlendOption", R"("Bounce")"}, Source, Corrupt, 0},
             {{"settings.BlendOut", "1"}, Source, Corrupt, 0},
+            {{"settings.BlendModeIn", R"("Snap")"}, Source, Corrupt, 0},
+            {{"settings.BlendProfileIn", R"("Fast")"}, Bundle, Corrupt, RowOf("BlendProfileIn")},
+            {{"settings.BlendProfileOut", "{}"}, Bundle, Corrupt, RowOf("BlendProfileOut")},
         };
         for (const auto& item : cases) {
             Attempt attempt(allocator, env, Span<const JsonEdit>(&item.edit, 1));
@@ -467,7 +481,7 @@ TEST(UnrealExchangeAnimMontage_ImportCommand) {
         CHECK(tool.Out("SK_Column_Skeleton") && tool.Out("DefaultSlot") && tool.Out("Opening") &&
               tool.Out("rateScale=1.5"));
         const StringView importInfo[] = {ComboAsset, "--import", scene.project.View()};
-        CHECK(Ran(tool, tool.Info(importInfo), "import.importer=unreal_anim_montage 1 current"));
+        CHECK(Ran(tool, tool.Info(importInfo), "import.importer=unreal_anim_montage 2 current"));
 
         CHECK(tool.Info(info) == 0);
         String before(allocator);

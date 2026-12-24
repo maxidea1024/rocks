@@ -24,7 +24,8 @@ namespace rocks {
 // 오류(진단은 context.Fail): Registry Name pool 없음 InvalidArgument(진단 None), output이
 // AnimationComposition이 아님 TypeMismatch(detail 0), 스켈레톤 id·트랙·섹션 없음
 // InvalidSetting(detail 0), 클립 id 없음 InvalidSetting(detail = 모든 트랙을 이어 센 세그먼트
-// 번호), 이름 intern 실패·커브 null InvalidSetting(detail = 그 목록 안 위치), 참조 타입이 다름
+// 번호), 이름 intern 실패·커브 null InvalidSetting(detail = 그 목록 안 위치, 블렌드
+// 프로필 이름은 blendIn 1, blendOut 2), 참조 타입이 다름
 // TypeMismatch(detail: 스켈레톤 0, blendIn 커브 1, blendOut 커브 2, 클립 3 + 세그먼트 번호), 참조
 // 열기 실패는 문맥의 오류, 할당 실패. 실패하면 output은 부분적으로 바뀔 수 있다(서비스가 출력을
 // 버린다 — AssetImporter 계약).

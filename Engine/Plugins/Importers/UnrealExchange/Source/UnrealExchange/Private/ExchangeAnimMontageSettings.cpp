@@ -30,6 +30,12 @@ constexpr ExchangeSettingRow EasingValues[] = {
     EnumValue("Custom", "Custom"),
 };
 
+// UE EMontageBlendMode(AnimMontage.h) → AnimationBlendMode.
+constexpr ExchangeSettingRow BlendModeValues[] = {
+    EnumValue("Standard", "Standard"),
+    EnumValue("Inertialization", "Inertial"),
+};
+
 // UE FAlphaBlend(AlphaBlend.h) → AnimationCompositionBlend.
 constexpr ExchangeSettingRow BlendMembers[] = {
     Row("CustomCurve", Kind::Reference),
@@ -39,7 +45,7 @@ constexpr ExchangeSettingRow BlendMembers[] = {
 
 // 21.6절 표다(행 번호 = 배열 번호 — ExchangeAnimMontageSettingRow).
 constexpr ExchangeSettingRow AnimMontageRows[] = {
-    // 0–6: 명세로 옮김(값은 코드가 번역 문서에서 읽는다). TimeStretchCurveName은 그 이름의 커브가
+    // 0–8: 명세로 옮김(값은 코드가 번역 문서에서 읽는다). TimeStretchCurveName은 그 이름의 커브가
     // 있을 때의 경고에만 쓴다.
     Row("Skeleton", Kind::Reference),
     StructRow("BlendIn", Kind::Struct, BlendMembers),
@@ -48,7 +54,12 @@ constexpr ExchangeSettingRow AnimMontageRows[] = {
     Row("bEnableAutoBlendOut"),
     Row("RateScale"),
     Row("TimeStretchCurveName"),
-    // 7–21: 설정이 아님(data가 정본·파생·편집기·montage가 쓰지 않는 값).
+    StructRow("BlendModeIn", Kind::EnumMap, BlendModeValues),
+    StructRow("BlendModeOut", Kind::EnumMap, BlendModeValues),
+    // 9–10: 코드가 덤프 원문의 경로에서 프로필 이름을 읽는다(21.8절).
+    Row("BlendProfileIn", Kind::Ignore),
+    Row("BlendProfileOut", Kind::Ignore),
+    // 11–25: 설정이 아님(data가 정본·파생·편집기·montage가 쓰지 않는 값).
     Row("CompositeSections", Kind::Ignore),
     Row("TimeStretchCurve", Kind::Ignore),
     Row("RootMotionRootLock", Kind::Ignore),
@@ -64,11 +75,7 @@ constexpr ExchangeSettingRow AnimMontageRows[] = {
     Row("PreviewSkeletalMesh", Kind::Ignore),
     Row("AssetUserData", Kind::Ignore),
     Row("ThumbnailInfo", Kind::Ignore),
-    // 22–31: Rocks 필드가 없다(UE 기본값 — UAnimMontage 생성자).
-    UnsupportedRow("BlendModeIn", R"("Standard")"),
-    UnsupportedRow("BlendModeOut", R"("Standard")"),
-    UnsupportedRow("BlendProfileIn", "null"),
-    UnsupportedRow("BlendProfileOut", "null"),
+    // 26–31: Rocks 필드가 없다(UE 기본값 — UAnimMontage 생성자).
     UnsupportedRow("SyncGroup", R"("None")"),
     UnsupportedRow("bEnableRootMotionTranslation", "false"),
     UnsupportedRow("bEnableRootMotionRotation", "false"),

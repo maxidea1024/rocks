@@ -15,7 +15,7 @@ namespace unreal_anim_montage_import {
 
 // 임포터 id·버전이다(21.6절).
 constexpr Guid ImporterId{0xf3ab5bc93e8944c5ull, 0x8df9320b671a12f0ull};
-constexpr uint32 ImporterVersion = 1;
+constexpr uint32 ImporterVersion = 2;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 

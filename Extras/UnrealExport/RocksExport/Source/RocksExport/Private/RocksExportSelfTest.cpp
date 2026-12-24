@@ -39,6 +39,7 @@
 #include "RocksMaterialBaker.h"
 #include "RocksMeshDescriptionWriter.h"
 #include "RocksPropertyDumper.h"
+#include "RocksSkeletonExtractor.h"
 #include "RocksContentHash.h"
 #include "RocksTextureExtractor.h"
 #include "Serialization/JsonReader.h"
@@ -1102,6 +1103,41 @@ void RocksExportSelfTest::RunMontageExtraction(TArray<FString>& Errors)
 		&& Events[1]->AsObject()->GetStringField(TEXT("name")) == TEXT("RxWindow") && float(Events[1]->AsObject()->GetNumberField(TEXT("time"))) == Length,
 		TEXT("montage events"));
 	Expect(Errors, Data->GetArrayField(TEXT("curves")).Num() == 1, TEXT("montage curves"));
+
+	// 블렌드 프로필(21.8절): 스켈레톤은 하위 객체 덤프, montage는 "스켈레톤 경로:이름" 참조다. 엔진 에셋은 고치지 않는다.
+	USkeleton* Skeleton = DuplicateObject<USkeleton>(Clip->GetSkeleton(), GetTransientPackage());
+	URocksExportGoldenLibrary::AddBlendProfiles(*Skeleton);
+	URocksExportGoldenLibrary::UseBlendProfiles(*Montage, *Skeleton);
+	FRocksAssetBody SkeletonBody;
+	FRocksAssetBody ProfileBody;
+	FRocksSkeletonExtractor::Extract(*Skeleton, SkeletonBody);
+	FRocksAnimMontageExtractor::Extract(*Montage, ProfileBody);
+	const TSharedPtr<FJsonObject> SkeletonSettings = ParseJson(SkeletonBody.Settings);
+	const TSharedPtr<FJsonObject> ProfileSettings = ParseJson(ProfileBody.Settings);
+	Expect(Errors, SkeletonSettings.IsValid() && ProfileSettings.IsValid(), TEXT("blend profile JSON"));
+	if (SkeletonSettings.IsValid() && ProfileSettings.IsValid())
+	{
+		const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
+		const TArray<TSharedPtr<FJsonValue>>& Profiles = SkeletonSettings->GetArrayField(TEXT("BlendProfiles"));
+		const int32 Existing = Clip->GetSkeleton()->BlendProfiles.Num();
+		const bool bCount = Profiles.Num() == Existing + 2;
+		Expect(Errors, bCount, TEXT("blend profile count"));
+		if (bCount)
+		{
+			const TSharedPtr<FJsonObject> Fast = Profiles[Existing]->AsObject();
+			const TSharedPtr<FJsonObject> FastProperties = Fast->GetObjectField(TEXT("properties"));
+			const TArray<TSharedPtr<FJsonValue>>& Entries = FastProperties->GetArrayField(TEXT("ProfileEntries"));
+			Expect(Errors, Fast->GetStringField(TEXT("subobject")) == TEXT("RxFast") && FastProperties->GetStringField(TEXT("Mode")) == TEXT("TimeFactor")
+				&& Profiles[Existing + 1]->AsObject()->GetObjectField(TEXT("properties"))->GetStringField(TEXT("Mode")) == TEXT("WeightFactor"), TEXT("blend profile name or mode"));
+			Expect(Errors, Entries.Num() == 2 && Entries[0]->AsObject()->GetNumberField(TEXT("BlendScale")) == 0.5
+				&& Entries[0]->AsObject()->GetObjectField(TEXT("BoneReference"))->GetStringField(TEXT("BoneName")) == Bones.GetBoneName(Bones.GetRawBoneNum() - 1).ToString(),
+				TEXT("blend profile entries"));
+		}
+
+		Expect(Errors, ProfileSettings->GetObjectField(TEXT("BlendProfileIn"))->GetStringField(TEXT("objectPath")) == Skeleton->GetPathName() + TEXT(":RxFast")
+			&& ProfileSettings->GetStringField(TEXT("BlendModeIn")) == TEXT("Standard")
+			&& ProfileSettings->GetStringField(TEXT("BlendModeOut")) == TEXT("Inertialization"), TEXT("montage blend profile or mode"));
+	}
 	Expect(Errors, Body.References.ContainsByPredicate([](const FRocksPropertyDumper::FReference& Reference) { return Reference.Path == ClipPath && Reference.bHard; }),
 		TEXT("montage references miss the clip"));
 }

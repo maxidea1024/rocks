@@ -442,6 +442,81 @@ TEST(SkeletonImport_SlotGroups) {
     CHECK(!import(invalid, false, true));
 }
 
+// 블렌드 프로필: 새 임포트는 명세 값이다. replaceOnReimport 재임포트는 이름이 같은 것을 통째로
+// 바꾸고 없는 것을 더하되 지우지 않고, 거짓이면 그대로 둔다. 이름이나 본이 겹친 명세는 거부한다.
+TEST(SkeletonImport_BlendProfiles) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    const auto import = [&](Span<const SkeletonImportBlendProfile> profiles, bool existing,
+                            bool replaces, SkeletonDiagnostic* failure = nullptr) noexcept {
+        SkeletonImportSpec spec;
+        spec.bones = Span<const SkeletonImportBone>(BaseBones);
+        spec.blendProfiles = profiles;
+        spec.replaceOnReimport = replaces;
+        FakeContext context(*scene.registry, scene.skeleton, existing);
+        return ImportSkeleton(context, scene.skeleton, spec, failure).IsOk();
+    };
+    // at번째 프로필이 expected와 같은지다.
+    const auto isProfile = [&](usize at, const SkeletonImportBlendProfile& expected) noexcept {
+        auto borrowed = scene.Write();
+        Skeleton* skeleton = borrowed ? Get(borrowed.Value()) : nullptr;
+        if (skeleton == nullptr || at >= skeleton->blendProfiles.Size()) {
+            return false;
+        }
+
+        const BoneBlendProfile& found = skeleton->blendProfiles[at];
+        bool same = found.name == scene.Intern(expected.name) && found.mode == expected.mode &&
+                    found.bones.Size() == expected.bones.Size();
+        for (usize bone = 0; same && bone < expected.bones.Size(); ++bone) {
+            same = found.bones[bone].boneName == scene.Intern(expected.bones[bone].boneName) &&
+                   found.bones[bone].scale == expected.bones[bone].scale;
+        }
+
+        return same;
+    };
+    const auto count = [&]() noexcept {
+        auto borrowed = scene.Write();
+        return borrowed ? Get(borrowed.Value())->blendProfiles.Size() : usize{0};
+    };
+
+    const SkeletonImportBlendScale head[] = {{"head", 0.5f}, {"spine", 0.0f}};
+    const SkeletonImportBlendScale spine[] = {{"spine", 2.0f}};
+    const SkeletonImportBlendProfile first[] = {
+        {"Fast", BoneBlendProfileMode::TimeFactor, head},
+        {"Soft", BoneBlendProfileMode::WeightFactor, spine}};
+    REQUIRE(import(first, false, true));
+    CHECK(count() == 2 && isProfile(0, first[0]) && isProfile(1, first[1]));
+
+    // Fast는 대소문자가 달라도 같은 프로필이다. Soft는 명세에 없어도 남는다.
+    const SkeletonImportBlendProfile second[] = {{"New", BoneBlendProfileMode::TimeFactor, spine},
+                                                 {"FAST", BoneBlendProfileMode::WeightFactor, {}}};
+    REQUIRE(import(second, true, false));
+    CHECK(count() == 2 && isProfile(0, first[0]) && isProfile(1, first[1]));
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        REQUIRE(import(second, true, true));
+        CHECK(count() == 3 && isProfile(0, second[1]) && isProfile(1, first[1]) &&
+              isProfile(2, second[0]));
+    }
+
+    const SkeletonImportBlendProfile repeated[] = {
+        {"Fast", BoneBlendProfileMode::TimeFactor, head},
+        {"fast", BoneBlendProfileMode::TimeFactor, spine}};
+    const SkeletonImportBlendScale twice[] = {{"head", 0.5f}, {"Head", 0.25f}};
+    const SkeletonImportBlendProfile sharedBone[] = {
+        {"Fast", BoneBlendProfileMode::TimeFactor, twice}};
+    const SkeletonImportBlendScale badName[] = {{StringView("\xFF\xFE", 2), 1.0f}};
+    const SkeletonImportBlendProfile invalid[] = {
+        {"Fast", BoneBlendProfileMode::TimeFactor, badName}};
+    const bool modes[] = {false, true};
+    for (const bool existing : modes) {
+        CHECK(!import(repeated, existing, true));
+        CHECK(!import(invalid, existing, true));
+        SkeletonDiagnostic failure;
+        CHECK(!import(sharedBone, existing, true, &failure));
+        CHECK(failure.issue == SkeletonIssue::BlendProfileBone);
+    }
+}
+
 // 재임포트 사슬 불일치: head를 root 아래로 옮긴 명세는 SkeletonMismatch(ParentChainMismatch)이고
 // MergeBonesIntoSkeleton은 실패하면 스켈레톤을 바꾸지 않는다.
 TEST(SkeletonImport_ReimportChainMismatchAndMergeFailures) {

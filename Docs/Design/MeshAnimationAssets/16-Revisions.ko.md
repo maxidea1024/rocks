@@ -49,3 +49,4 @@
 - 개정 39(2026-12-23): AnimationComposition ACM1 — `AnimSlotGroup`을 `AnimationSlotGroup`으로 개명(리플렉션 ID 유지), `ClipEvent`에 `immediate`, 진단 `InvalidAnimationComposition`(6.2·7.3·11절).
 - 개정 40(2026-12-24): AnimationComposition ACM9a — 스켈레톤 임포트 명세에 슬롯 그룹(6.6절 2–4).
 - 개정 41(2026-12-24): AnimationComposition ACM11a1 — 스켈레톤에 본별 블렌드 프로필 `blendProfiles`(6.2절), 새 임포트에서 비우고 재임포트에서 남김(6.6절).
+- 개정 42(2026-12-24): AnimationComposition ACM11a3 — 스켈레톤 임포트 명세에 본별 블렌드 프로필(6.6절 2–4).

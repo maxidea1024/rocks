@@ -43,6 +43,8 @@ struct CompositionValues {
     ObjectHandle skeleton{};
     ObjectHandle blendInCurve{};
     ObjectHandle blendOutCurve{};
+    Name blendInProfile{};
+    Name blendOutProfile{};
     uint64 droppedProperties = 0;
 };
 
@@ -138,7 +140,14 @@ Result<void> BuildSections(AssetImportContext& context, NamePool& names,
     return Result<void>::Success();
 }
 
-// 이벤트·이벤트 트랙과 블렌드 커브 참조를 만든다(보존하는 재임포트는 부르지 않는다).
+// 빈 이름은 None이다.
+Result<Name> InternProfile(AssetImportContext& context, NamePool& names,
+                           const CompositionImportBlend& blend, uint64 position) noexcept {
+    return blend.boneProfile.IsEmpty() ? Result<Name>::Success(Name{})
+                                       : InternChecked(context, names, blend.boneProfile, position);
+}
+
+// 이벤트·이벤트 트랙과 블렌드의 커브 참조·프로필 이름을 만든다(보존하는 재임포트는 부르지 않는다).
 Result<void> BuildSettings(AssetImportContext& context, NamePool& names,
                            const AnimationCompositionImportSpec& spec,
                            CompositionValues& out) noexcept {
@@ -164,6 +173,18 @@ Result<void> BuildSettings(AssetImportContext& context, NamePool& names,
         return Result<void>::Failure(blendOut.Error());
     }
 
+    auto profileIn = InternProfile(context, names, spec.blendIn, BlendInCurvePosition);
+    if (!profileIn) {
+        return Result<void>::Failure(profileIn.Error());
+    }
+
+    auto profileOut = InternProfile(context, names, spec.blendOut, BlendOutCurvePosition);
+    if (!profileOut) {
+        return Result<void>::Failure(profileOut.Error());
+    }
+
+    out.blendInProfile = profileIn.Value();
+    out.blendOutProfile = profileOut.Value();
     out.blendInCurve = blendIn.Value();
     out.blendOutCurve = blendOut.Value();
     return Result<void>::Success();
@@ -194,9 +215,11 @@ Result<bool> KeepsSettings(AssetImportContext& context, ObjectHandle output,
 
 Result<void> WriteBlend(ObjectRegistry& registry, const ObjectAccessContext& access,
                         ObjectHandle output, const CompositionImportBlend& source,
-                        ObjectHandle curve, AnimationCompositionBlend& out) noexcept {
+                        ObjectHandle curve, Name profile, AnimationCompositionBlend& out) noexcept {
     out.time = source.time;
     out.easing = source.easing;
+    out.mode = source.mode;
+    out.boneProfile = profile;
     return registry.SetReference(access, output, out.customCurve, curve);
 }
 
@@ -239,13 +262,13 @@ Result<void> WriteComposition(ObjectRegistry& registry, const ObjectAccessContex
     composition.autoBlendOut = spec.autoBlendOut;
     composition.rateScale = spec.rateScale;
     if (auto written = WriteBlend(registry, access, output, spec.blendIn, values.blendInCurve,
-                                  composition.blendIn);
+                                  values.blendInProfile, composition.blendIn);
         !written) {
         return written;
     }
 
     return WriteBlend(registry, access, output, spec.blendOut, values.blendOutCurve,
-                      composition.blendOut);
+                      values.blendOutProfile, composition.blendOut);
 }
 
 // 채운 컴포지션을 검증한다. 위반은 경고이고, 할당 실패처럼 진단 코드가 없는 오류만 실패다.

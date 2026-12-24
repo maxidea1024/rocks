@@ -47,7 +47,7 @@ Result<Name> Intern(AssetImportContext& context, NamePool& names, StringView tex
 struct InternedSpec {
     explicit InternedSpec(Allocator& allocator) noexcept
         : bones(allocator), virtualBones(allocator), sockets(allocator), curves(allocator),
-          slotGroups(allocator) {
+          slotGroups(allocator), blendProfiles(allocator) {
     }
 
     BoneHierarchy bones;
@@ -55,6 +55,7 @@ struct InternedSpec {
     Array<BoneSocket> sockets;
     Array<SkeletonCurveInfo> curves;
     Array<AnimationSlotGroup> slotGroups;
+    Array<BoneBlendProfile> blendProfiles;
 };
 
 Result<void> InternBones(AssetImportContext& context, NamePool& names,
@@ -252,6 +253,53 @@ Result<void> InternSlotGroups(AssetImportContext& context, NamePool& names,
     return Result<void>::Success();
 }
 
+// 프로필 이름이 겹치는 명세는 슬롯 그룹과 같은 이유로 여기서 거부한다. 본의 겹침과 scale은
+// ValidateSkeleton이 본다.
+Result<void> InternBlendProfiles(AssetImportContext& context, NamePool& names,
+                                 const SkeletonImportSpec& spec, Allocator& allocator,
+                                 Array<BoneBlendProfile>& out) noexcept {
+    if (auto reserved = out.TryReserve(spec.blendProfiles.Size()); !reserved) {
+        return Failed(context, reserved);
+    }
+
+    for (usize index = 0; index < spec.blendProfiles.Size(); ++index) {
+        const SkeletonImportBlendProfile& source = spec.blendProfiles[index];
+        auto name = Intern(context, names, source.name, index);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        for (const BoneBlendProfile& earlier : out) {
+            if (earlier.name == name.Value()) {
+                return Invalid(context, index);
+            }
+        }
+
+        BoneBlendProfile profile(allocator);
+        profile.name = name.Value();
+        profile.mode = source.mode;
+        if (auto reserved = profile.bones.TryReserve(source.bones.Size()); !reserved) {
+            return Failed(context, reserved);
+        }
+
+        for (const SkeletonImportBlendScale& item : source.bones) {
+            auto bone = Intern(context, names, item.boneName, index);
+            if (!bone) {
+                return Result<void>::Failure(bone.Error());
+            }
+
+            BoneBlendScale scale;
+            scale.boneName = bone.Value();
+            scale.scale = item.scale;
+            (void)profile.bones.TryPushBack(scale);
+        }
+
+        (void)out.TryPushBack(Move(profile));
+    }
+
+    return Result<void>::Success();
+}
+
 // existing에 이름(Name 비교)이 같은 항목이 없는 added 소켓만 뒤에 더한다(재임포트 편집 보존).
 Result<void> AppendMissingSockets(Array<BoneSocket>& existing, Array<BoneSocket>& added) noexcept {
     const usize before = existing.Size();
@@ -369,6 +417,32 @@ Result<void> MergeSlotGroups(Array<AnimationSlotGroup>& existing,
     return Result<void>::Success();
 }
 
+// 이름이 같은 프로필은 added의 것으로 통째로 바꾸고 없는 것은 더한다. existing에만 있는 것은 다른
+// 컴포지션이 쓸 수 있어 남긴다(Docs/Design/UnrealExchange 21.8절).
+Result<void> MergeBlendProfiles(Array<BoneBlendProfile>& existing,
+                                Array<BoneBlendProfile>& added) noexcept {
+    for (BoneBlendProfile& item : added) {
+        BoneBlendProfile* match = nullptr;
+        for (BoneBlendProfile& profile : existing) {
+            if (profile.name == item.name) {
+                match = &profile;
+                break;
+            }
+        }
+
+        if (match != nullptr) {
+            *match = Move(item);
+            continue;
+        }
+
+        if (auto pushed = existing.TryPushBack(Move(item)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 명세 본 index의 리타깃 방식이다(명세가 비면 Animation — UE 새 본 기본).
 BoneTranslationRetarget SpecMode(const SkeletonImportSpec& spec, usize index) noexcept {
     return spec.retargetModes.IsEmpty() ? BoneTranslationRetarget::Animation
@@ -433,6 +507,11 @@ Result<void> ImportSkeleton(AssetImportContext& context, ObjectHandle output,
         return made;
     }
 
+    if (auto made = InternBlendProfiles(context, *names, spec, allocator, interned.blendProfiles);
+        !made) {
+        return made;
+    }
+
     auto borrowed = registry.ResolveForWrite<Skeleton>(access, output);
     if (!borrowed) {
         return context.Fail(AssetDiagnosticCode::None, borrowed.Error());
@@ -462,9 +541,9 @@ Result<void> ImportSkeleton(AssetImportContext& context, ObjectHandle output,
         skeleton.sockets = Move(interned.sockets);
         skeleton.curves = Move(interned.curves);
         skeleton.slotGroups = Move(interned.slotGroups);
+        skeleton.blendProfiles = Move(interned.blendProfiles);
         skeleton.retargetSources.Clear();
         skeleton.compatibleSkeletons.Clear();
-        skeleton.blendProfiles.Clear();
         skeleton.useRetargetModesFromCompatibleSkeleton = false;
     } else {
         // 재임포트: 본은 병합(지우지 않는다), 나머지는 편집 보존 또는 명세 값(6.6절 4).
@@ -487,6 +566,9 @@ Result<void> ImportSkeleton(AssetImportContext& context, ObjectHandle output,
             skeleton.sockets = Move(interned.sockets);
             skeleton.curves = Move(interned.curves);
             step = MergeSlotGroups(skeleton.slotGroups, interned.slotGroups);
+            if (step) {
+                step = MergeBlendProfiles(skeleton.blendProfiles, interned.blendProfiles);
+            }
         } else {
             step = AppendMissingVirtualBones(skeleton.virtualBones, interned.virtualBones);
             if (step) {

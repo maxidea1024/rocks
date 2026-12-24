@@ -406,10 +406,58 @@ TEST(UnrealExchange_SkeletonEdits) {
         CHECK(CountWarnings(named.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("SlotGroups"), "SlotGroups") == 1);
 
+        // 블렌드 프로필(21.8절): BlendMask는 빼고, 쓸 수 없는 항목은 고치고 프로필마다 한 번
+        // 알린다. 뒤의 프로필은 제 본을 가리킨다.
+        const JsonEdit profiles[] = {
+            {"settings.BlendProfiles",
+             R"([{"subobject": "Fast", "class": "/Script/Engine.BlendProfile", "properties": )"
+             R"({"OwningSkeleton": {"objectPath": "/Game/A/Sk.Sk"}, "ProfileEntries": )"
+             R"([{"BoneReference": {"BoneName": "Tip"}, "BlendScale": 0.5}, )"
+             R"({"BoneReference": {"BoneName": "Root"}, "BlendScale": 0}], "Mode": "TimeFactor"}}, )"
+             R"({"subobject": "Mask", "class": "/Script/Engine.BlendProfile", "properties": )"
+             R"({"ProfileEntries": [{"BoneReference": {"BoneName": "Tip"}, "BlendScale": 1}], )"
+             R"("Mode": "BlendMask"}}, )"
+             R"({"subobject": "Fixed", "class": "/Script/Engine.BlendProfile", "properties": )"
+             R"({"ProfileEntries": [{"BoneReference": {"BoneName": "None"}, "BlendScale": 2}, )"
+             R"({"BoneReference": {"BoneName": "Tip"}, "BlendScale": -3}, )"
+             R"({"BoneReference": {"BoneName": "TIP"}, "BlendScale": 4}]}}, )"
+             R"({"subobject": "Empty", "class": "/Script/Engine.BlendProfile", "properties": )"
+             R"({"ProfileEntries": [], "Mode": "WeightFactor"}}])"}};
+        SkeletonAttempt blended(allocator);
+        RunSkeleton(env, allocator, golden, golden.columnSkeleton, profiles, blended);
+        REQUIRE(blended.error == ErrorCode::None);
+        const Span<const SkeletonImportBlendProfile> made = blended.skeleton.Spec().blendProfiles;
+        REQUIRE(made.Size() == 3 && made[0].bones.Size() == 2 && made[1].bones.Size() == 1);
+        CHECK(made[0].name == "Fast" && made[0].mode == BoneBlendProfileMode::TimeFactor &&
+              made[0].bones[0].boneName == "Tip" && made[0].bones[0].scale == 0.5f &&
+              made[0].bones[1].boneName == "Root" && made[0].bones[1].scale == 0.0f);
+        CHECK(made[1].name == "Fixed" && made[1].mode == BoneBlendProfileMode::WeightFactor &&
+              made[1].bones[0].boneName == "Tip" && made[1].bones[0].scale == 0.0f);
+        CHECK(made[2].name == "Empty" && made[2].bones.IsEmpty());
+        CHECK(blended.skeleton.Warnings().Size() == 2);
+        CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("BlendProfiles"), "Mask") == 1);
+        CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("BlendProfiles"), "Fixed") == 1);
+
         const struct {
             JsonEdit edit;
             uint64 detail;
         } rejects[] = {
+            {{"settings.BlendProfiles", R"([{"subobject": "Shared"}])"},
+             SkeletonRow("BlendProfiles")},
+            {{"settings.BlendProfiles", R"([{"properties": {"ProfileEntries": []}}])"},
+             SkeletonRow("BlendProfiles")},
+            {{"settings.BlendProfiles",
+              R"([{"subobject": "Fast", "properties": {"ProfileEntries": [], "Mode": "Bogus"}}])"},
+             SkeletonRow("BlendProfiles")},
+            {{"settings.BlendProfiles",
+              R"([{"subobject": "Fast", "properties": {"ProfileEntries": [{"BlendScale": 1}]}}])"},
+             SkeletonRow("BlendProfiles")},
+            {{"settings.BlendProfiles",
+              R"([{"subobject": "Fast", "properties": {"ProfileEntries": )"
+              R"([{"BoneReference": {"BoneName": "Tip"}}]}}])"},
+             SkeletonRow("BlendProfiles")},
             {{"data.bones.1.retargetMode", R"("Bogus")"}, 1},
             {{"data.bones.1.retargetMode", ""}, 1},
             {{"data.bones.0.pose.rotation", "[0, 0, 1]"}, 0},

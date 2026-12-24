@@ -166,8 +166,10 @@ struct SpecData {
         spec.curves = curves;
         spec.events = events;
         spec.eventTracks = eventTracks;
-        spec.blendIn = {0.125f, BlendEasing::Linear, AssetId{}};
-        spec.blendOut = {0.5f, BlendEasing::Custom, CurveAsset};
+        spec.blendIn = {0.125f, BlendEasing::Linear, AssetId{}, AnimationBlendMode::Standard,
+                        "FastHead"};
+        spec.blendOut = {0.5f, BlendEasing::Custom, CurveAsset, AnimationBlendMode::Inertial,
+                         "SoftSpine"};
         spec.blendOutTriggerTime = 0.75f;
         spec.autoBlendOut = false;
         spec.rateScale = 1.5f;
@@ -248,6 +250,10 @@ TEST(AnimationCompositionImport_FillsFields) {
           made->blendOut.easing == BlendEasing::Custom &&
           made->blendOut.customCurve.Handle() == scene.curve.object &&
           made->blendOutTriggerTime == 0.75f && !made->autoBlendOut && made->rateScale == 1.5f);
+    CHECK(made->blendIn.mode == AnimationBlendMode::Standard &&
+          made->blendIn.boneProfile == scene.N("FastHead") &&
+          made->blendOut.mode == AnimationBlendMode::Inertial &&
+          made->blendOut.boneProfile == scene.N("SoftSpine"));
 }
 
 // 규칙을 어긴 컴포지션도 만든다. 첫 위반이 경고와 진단으로 남는다.
@@ -275,6 +281,14 @@ TEST(AnimationCompositionImport_WarnsAboutIssues) {
     REQUIRE(ImportAnimationComposition(range, test.output.object, data.spec, &issue));
     CHECK(issue.issue == AnimationCompositionIssue::Event &&
           issue.clipIssue == ClipIssue::EventTrack && issue.index == 1);
+
+    // 스켈레톤에 없는 블렌드 프로필이다(번호 1 = blendOut).
+    data.spec.eventTracks = data.eventTracks;
+    data.spec.blendOut.boneProfile = "Missing";
+    FakeContext profile(test.scene, test.output.object, true);
+    REQUIRE(ImportAnimationComposition(profile, test.output.object, data.spec, &issue));
+    CHECK(issue.issue == AnimationCompositionIssue::BlendProfile && issue.index == 1);
+    CHECK(test.Output()->blendOut.boneProfile == test.scene.N("Missing"));
 }
 
 // 에셋을 만들 수 없는 명세는 실패한다(코드와 detail). 출력은 바뀌지 않는다.
@@ -338,6 +352,11 @@ TEST(AnimationCompositionImport_Rejects) {
         data.spec.blendIn.customCurve = AssetId{};
         data.spec.blendOut.customCurve = SwingAsset;
         CHECK(rejects(data.spec, Type, 2));
+        data.spec.blendOut.customCurve = CurveAsset;
+        data.spec.blendOut.boneProfile = StringView("\xFF\xFE", 2);
+        CHECK(rejects(data.spec, Setting, 2));
+        data.spec.blendIn.boneProfile = StringView("\xFF\xFE", 2);
+        CHECK(rejects(data.spec, Setting, 1));
     }
 }
 
@@ -373,7 +392,9 @@ TEST(AnimationCompositionImport_Reimport) {
     CHECK(made->clips[0] == scene.recover.object && made->slotTracks[0].segments[0].clip == 0);
     CHECK(made->sections.Size() == 1 && made->curves.IsEmpty());
     CHECK(made->events.Size() == 2 && made->eventTracks.Size() == 2 && !made->autoBlendOut &&
-          made->rateScale == 1.5f && made->blendOut.customCurve.Handle() == scene.curve.object);
+          made->rateScale == 1.5f && made->blendOut.customCurve.Handle() == scene.curve.object &&
+          made->blendOut.mode == AnimationBlendMode::Inertial &&
+          made->blendOut.boneProfile == scene.N("SoftSpine"));
 
     spec.blendIn.customCurve = AssetId{};
     spec.replaceSettingsOnReimport = true;
@@ -384,7 +405,9 @@ TEST(AnimationCompositionImport_Reimport) {
     CHECK(made->events.IsEmpty() && made->eventTracks.IsEmpty() && made->autoBlendOut &&
           made->rateScale == 1.0f && made->blendOutTriggerTime == -1.0f &&
           made->blendOut.easing == BlendEasing::Hermite &&
-          made->blendOut.customCurve.Handle().IsNull());
+          made->blendOut.customCurve.Handle().IsNull() &&
+          made->blendOut.mode == AnimationBlendMode::Standard &&
+          made->blendOut.boneProfile.IsNone());
 }
 
 } // namespace animation_composition_import_tests_file

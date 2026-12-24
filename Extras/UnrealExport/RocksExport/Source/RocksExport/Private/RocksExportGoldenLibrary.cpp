@@ -3,6 +3,8 @@
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/BlendProfile.h"
+#include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Curves/CurveFloat.h"
 
@@ -36,6 +38,9 @@ namespace RocksExportGoldenPrivate
 		Event.MontageTickType = TickType;
 		Event.TrackIndex = 0;
 	}
+
+	static const FName FastProfile(TEXT("RxFast"));
+	static const FName SoftProfile(TEXT("RxSoft"));
 
 	template <class T>
 	static T* CreateAsset(const FString& Folder, const TCHAR* Name)
@@ -107,6 +112,38 @@ void URocksExportGoldenLibrary::FillMontage(UAnimMontage& Montage, UAnimSequence
 	Montage.RefreshCacheData();
 }
 
+void URocksExportGoldenLibrary::AddBlendProfiles(USkeleton& Skeleton)
+{
+	using namespace RocksExportGoldenPrivate;
+
+	const FReferenceSkeleton& Bones = Skeleton.GetReferenceSkeleton();
+	const int32 Last = Bones.GetRawBoneNum() - 1;
+	check(Last > 0);
+	if (Skeleton.GetBlendProfile(FastProfile) == nullptr)
+	{
+		UBlendProfile* Fast = Skeleton.CreateNewBlendProfile(FastProfile);
+		Fast->Mode = EBlendProfileMode::TimeFactor;
+		Fast->SetBoneBlendScale(Last, 0.5f, false, true);
+		Fast->SetBoneBlendScale(Bones.GetParentIndex(Last), 0.0f, false, true);
+	}
+
+	if (Skeleton.GetBlendProfile(SoftProfile) == nullptr)
+	{
+		UBlendProfile* Soft = Skeleton.CreateNewBlendProfile(SoftProfile);
+		Soft->Mode = EBlendProfileMode::WeightFactor;
+		Soft->SetBoneBlendScale(Last, 0.25f, false, true);
+	}
+}
+
+void URocksExportGoldenLibrary::UseBlendProfiles(UAnimMontage& Montage, USkeleton& Skeleton)
+{
+	using namespace RocksExportGoldenPrivate;
+
+	Montage.BlendProfileIn = Skeleton.GetBlendProfile(FastProfile);
+	Montage.BlendModeOut = EMontageBlendMode::Inertialization;
+	Montage.BlendProfileOut = Skeleton.GetBlendProfile(SoftProfile);
+}
+
 bool URocksExportGoldenLibrary::CreateMontageAssets(const FString& Folder, UAnimSequence* Clip)
 {
 	using namespace RocksExportGoldenPrivate;
@@ -118,6 +155,11 @@ bool URocksExportGoldenLibrary::CreateMontageAssets(const FString& Folder, UAnim
 
 	UCurveFloat* Curve = CreateAsset<UCurveFloat>(Folder, TEXT("C_GoldenBlend"));
 	FillCurve(*Curve);
-	FillMontage(*CreateAsset<UAnimMontage>(Folder, TEXT("AM_Golden")), *Clip, *Curve);
+	UAnimMontage* Montage = CreateAsset<UAnimMontage>(Folder, TEXT("AM_Golden"));
+	FillMontage(*Montage, *Clip, *Curve);
+	USkeleton* Skeleton = Clip->GetSkeleton();
+	AddBlendProfiles(*Skeleton);
+	UseBlendProfiles(*Montage, *Skeleton);
+	Skeleton->MarkPackageDirty();
 	return true;
 }

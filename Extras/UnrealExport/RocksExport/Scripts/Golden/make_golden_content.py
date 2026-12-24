@@ -24,7 +24,8 @@
 #   types hidden, and Python does not expose hidden enum entries.
 # - C_GoldenBlend / AM_Golden: float curve (cubic, constant and linear keys, extrapolation, default value) and a montage
 #   made by URocksExportGoldenLibrary (section 21), because Python cannot write slot tracks, sections or curve keys.
-#   Loading the montage registers its slots in SK_Column's skeleton, so the exported skeleton lists them.
+#   Loading the montage registers its slots in SK_Column's skeleton, so the exported skeleton lists them. The same step
+#   adds the blend profiles RxFast and RxSoft to that skeleton (section 21.8) and the montage blends with them.
 #
 # Substrate step (/Game/RxGoldenSubstrate):
 # - M_GoldenSubstrate: two Slab BSDFs stacked with Vertical Layering into FrontMaterial; BaseColor is also connected
@@ -216,6 +217,7 @@ def make_montage(clip_path):
     if not unreal.RocksExportGoldenLibrary.create_montage_assets(ROOT, unreal.load_asset(clip_path)):
         raise RuntimeError("cannot create the montage of %s" % clip_path)
 
+    save(unreal.load_asset(clip_path).get_editor_property("skeleton").get_path_name().split(".")[0])
     for name in ("C_GoldenBlend", "AM_Golden"):
         save("%s/%s" % (ROOT, name))
 
