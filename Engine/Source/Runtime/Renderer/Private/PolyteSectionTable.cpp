@@ -6,6 +6,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererLog.h>
+#include <Shared/PolyteShadingLayout.h>
 #include <Shared/PolyteVisibilityLayout.h>
 
 namespace rocks::render {
@@ -35,8 +36,9 @@ bool NeedsMaterialRaster(MeshPass pass) noexcept {
 using namespace polyte_section_table_file;
 
 PolyteSectionTable::PolyteSectionTable(Allocator& allocator, uint32 capacity) noexcept
-    : rows_(allocator), states_(allocator), scratch_(allocator),
-      ranges_(allocator, math::Min(capacity, PolyteSectionCapacity)), dirty_(allocator) {
+    : rows_(allocator), states_(allocator), bins_(allocator), scratch_(allocator),
+      binTable_(allocator), ranges_(allocator, math::Min(capacity, PolyteSectionCapacity)),
+      dirty_(allocator) {
 }
 
 Result<void> PolyteSectionTable::Update(const RenderScene& scene,
@@ -68,6 +70,7 @@ Result<void> PolyteSectionTable::Update(const RenderScene& scene,
 
 Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
     if (row.count != 0) {
+        ReleaseBins(row);
         ranges_.Free(row.first, row.count);
     }
 
@@ -94,16 +97,53 @@ Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
         return Result<void>::Success();
     }
 
-    if (states_.Size() < ranges_.Size()) {
-        if (auto resized = states_.TryResize(ranges_.Size()); !resized) {
-            ranges_.Free(first.Value(), count);
-            return resized;
+    Array<uint32>* const columns[] = {&states_, &bins_};
+    for (Array<uint32>* const values : columns) {
+        if (values->Size() < ranges_.Size()) {
+            if (auto resized = values->TryResize(ranges_.Size()); !resized) {
+                ranges_.Free(first.Value(), count);
+                return resized;
+            }
         }
     }
 
     row.first = first.Value();
     row.count = count;
     recovered_ = recovered_ || overflowed;
+    return Result<void>::Success();
+}
+
+void PolyteSectionTable::ReleaseBins(const Row& row) noexcept {
+    for (uint32 element = row.first; element < row.first + row.count; ++element) {
+        binTable_.Release(bins_[element]);
+        bins_[element] = 0;
+    }
+}
+
+// key가 null이면 base pass에 그리지 않는 섹션이다. 새 번호를 먼저 얻어, 같은 키는 번호가 그대로다.
+Result<void> PolyteSectionTable::AssignBin(uint32 element, const PolyteShadingKey* key,
+                                           Row& row) noexcept {
+    uint32 number = 0;
+    if (key != nullptr) {
+        auto acquired = binTable_.Acquire(*key);
+        if (!acquired) {
+            return Result<void>::Failure(acquired.Error());
+        }
+
+        number = acquired.Value();
+        if (number == 0) {
+            row.drawable = false;
+            if (!binOverflowReported_) {
+                binOverflowReported_ = true;
+                Log::Warning(LogRenderer,
+                             "Polyte has no free shading bin; further materials are drawn with "
+                             "the fallback meshes of their instances (reported once)");
+            }
+        }
+    }
+
+    binTable_.Release(bins_[element]);
+    bins_[element] = number;
     return Result<void>::Success();
 }
 
@@ -115,9 +155,25 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene, uint32 sc
     }
 
     row.drawable = true;
+    const BasePassDrawState drawState = BasePassDrawStateOf(scene.Flags(sceneRow));
+    uint32 shaded = 0;
     for (const DrawItemKey& item : scene.DrawItems(sceneRow)) {
-        if (item.pass == MeshPass::BasePass && item.cull == graphics::CullMode::None) {
-            scratch_[item.section] |= polyte_layout::PolyteSectionTwoSided;
+        if (item.pass == MeshPass::BasePass) {
+            // 항목은 섹션 차례이고 섹션마다 하나다. 사이의 섹션은 base pass에 그리지 않는다.
+            for (; shaded < item.section; ++shaded) {
+                if (auto assigned = AssignBin(row.first + shaded, nullptr, row); !assigned) {
+                    return assigned;
+                }
+            }
+
+            const PolyteShadingKey key{item.material, drawState};
+            if (auto assigned = AssignBin(row.first + shaded, &key, row); !assigned) {
+                return assigned;
+            }
+
+            ++shaded;
+            scratch_[item.section] |=
+                item.cull == graphics::CullMode::None ? polyte_layout::PolyteSectionTwoSided : 0u;
         } else if (item.pass == MeshPass::Velocity && !item.material.IsNull()) {
             // 위치 전용 velocity 항목이 머티리얼을 갖는 것은 화소 애니메이션뿐이다.
             scratch_[item.section] |= polyte_layout::PolyteSectionPixelAnimation;
@@ -126,8 +182,15 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene, uint32 sc
         }
     }
 
+    for (; shaded < row.count; ++shaded) {
+        if (auto assigned = AssignBin(row.first + shaded, nullptr, row); !assigned) {
+            return assigned;
+        }
+    }
+
     for (uint32 section = 0; section < row.count; ++section) {
         const uint32 element = row.first + section;
+        scratch_[section] |= bins_[element] << polyte_layout::PolyteSectionBinShift;
         if (states_[element] == scratch_[section]) {
             continue;
         }
@@ -145,6 +208,14 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene, uint32 sc
 
 uint32 PolyteSectionTable::StartOf(uint32 sceneRow) const noexcept {
     return sceneRow < rows_.Size() && rows_[sceneRow].count != 0 ? rows_[sceneRow].first + 1u : 0u;
+}
+
+Span<const uint32> PolyteSectionTable::BinsOf(uint32 sceneRow) const noexcept {
+    if (sceneRow >= rows_.Size() || rows_[sceneRow].count == 0) {
+        return {};
+    }
+
+    return bins_.View().Slice(rows_[sceneRow].first, rows_[sceneRow].count);
 }
 
 bool PolyteSectionTable::IsDrawable(uint32 sceneRow) const noexcept {

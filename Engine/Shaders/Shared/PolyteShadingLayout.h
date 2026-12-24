@@ -1,0 +1,43 @@
+// Polyte 셰이딩 bin, 머티리얼 깊이, 타일 목록의 배치다(Docs/Design/Polyte 6.2절).
+#pragma once
+
+#if defined(ROCKS_SHADER_MODEL_MAJOR)
+#define ROCKS_POLYTE_SHADING_CONSTANT static const uint
+#else
+#include <Base/Types.h>
+namespace rocks::polyte_layout {
+#define ROCKS_POLYTE_SHADING_CONSTANT inline constexpr rocks::uint32
+#endif
+
+// ---- 섹션 상태 word의 위 16 bit ----
+// 0은 "셰이딩하지 않음"이다.
+ROCKS_POLYTE_SHADING_CONSTANT PolyteSectionBinShift = 16u;
+ROCKS_POLYTE_SHADING_CONSTANT PolyteShadingBinLimit = 1u << 16u;
+// 머티리얼 깊이는 bin 번호 / PolyteShadingBinLimit이다. float에 정확히 담긴다.
+
+// ---- 타일 ----
+// 한 변의 픽셀 수와, 타일 하나를 그리는 정점 수(삼각형 둘)다.
+ROCKS_POLYTE_SHADING_CONSTANT PolyteShadingTileSize = 8u;
+ROCKS_POLYTE_SHADING_CONSTANT PolyteShadingTilePixels = 64u;
+ROCKS_POLYTE_SHADING_CONSTANT PolyteShadingTileVertices = 6u;
+// 타일 목록의 원소는 타일 x | y << 16이다.
+ROCKS_POLYTE_SHADING_CONSTANT PolyteShadingTileShift = 16u;
+
+// ---- bin 상태(PolyteBinState): bin마다 word 셋 ----
+// 타일 수, 목록의 시작, 지금까지 적은 수다. bin 0의 시작 자리는 나눠 준 목록의 끝이다.
+ROCKS_POLYTE_SHADING_CONSTANT PolyteBinStateWords = 3u;
+ROCKS_POLYTE_SHADING_CONSTANT PolyteBinStateCount = 0u;
+ROCKS_POLYTE_SHADING_CONSTANT PolyteBinStateStart = 1u;
+ROCKS_POLYTE_SHADING_CONSTANT PolyteBinStateWritten = 2u;
+
+// ---- 간접 인자(PolyteBinArguments): bin마다 DrawIndirectArguments 하나 ----
+ROCKS_POLYTE_SHADING_CONSTANT PolyteBinArgumentWords = 4u;
+ROCKS_POLYTE_SHADING_CONSTANT PolyteBinArgsGroupSize = 64u;
+
+// ---- bin의 플래그(PolyteBinFlags) ----
+ROCKS_POLYTE_SHADING_CONSTANT PolyteBinReceivesDecals = 1u;
+
+#undef ROCKS_POLYTE_SHADING_CONSTANT
+#if !defined(ROCKS_SHADER_MODEL_MAJOR)
+} // namespace rocks::polyte_layout
+#endif

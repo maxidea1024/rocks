@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Renderer/PolyteCullView.h>
+#include <Renderer/PolyteShadingBinTable.h>
 
 namespace rocks::render {
 
@@ -18,12 +19,13 @@ struct InstanceScreenSizeLimit;
 // view의 보이는 행을 나눈 결과다.
 struct PolyteViewRows {
     explicit PolyteViewRows(Allocator& allocator) noexcept
-        : candidates(allocator), meshRows(allocator) {
+        : candidates(allocator), meshRows(allocator), bins(allocator) {
     }
 
     void Clear() noexcept {
         candidates.Clear();
         meshRows.Clear();
+        bins.Clear();
         writesVelocity = false;
     }
 
@@ -31,6 +33,8 @@ struct PolyteViewRows {
     Array<PolyteCullCandidate> candidates;
     // 보통 메시로 그리는 행이다(장면 행 오름차순).
     Array<uint32> meshRows;
+    // 후보의 섹션이 쓰는 셰이딩 bin이다(번호 오름차순, 중복 없음).
+    Array<PolyteShadingBin> bins;
     // velocity를 쓰는 후보가 있는가다.
     bool writesVelocity = false;
 };

@@ -17,8 +17,6 @@
 static const float PolyteVisualizeDimScale = 0.25;
 // 옆에서 본 면의 밝기다.
 static const float PolyteVisualizeMinShade = 0.35;
-// 장면 깊이가 이만큼 더 가까우면 다른 물체가 앞에 있다.
-static const float PolyteVisualizeDepthRatio = 1.00001;
 static const float3 PolyteSoftwareColor = float3(0.05, 0.25, 0.9);
 static const float3 PolyteHardwareColor = float3(1.0, 0.35, 0.02);
 
@@ -83,7 +81,7 @@ float4 PolyteVisualizePixel(float4 position : SV_Position) : SV_Target0 {
         uint2(position.xy * float2(rect.zw) / float2(PolyteVisualize.polyteVisualizeTarget.xy)), rect.zw - 1u);
     const PolyteSurface surface = DecodePolyteSurface(polyteVisibilityRead.Load(int3(pixel, 0)));
     const float sceneDepth = polyteSceneDepth.Load(int3(rect.xy + pixel, 0));
-    if (!surface.covered || sceneDepth > surface.depth * PolyteVisualizeDepthRatio) {
+    if (!surface.covered || IsPolyteSurfaceHidden(surface, sceneDepth)) {
         return dimmed;
     }
 

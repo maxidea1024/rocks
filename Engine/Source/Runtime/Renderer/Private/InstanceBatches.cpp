@@ -1,6 +1,7 @@
 #include <Renderer/InstanceBatches.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Renderer/BasePassDrawState.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/ParticleDrawTable.h>
 #include <Renderer/RenderScene.h>
@@ -290,16 +291,11 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             const uint32 instanceFlags = scene.Flags(row);
             uint32 passKey = 0;
             if (pass == MeshPass::BasePass) {
-                passKey |= (instanceFlags & RenderInstanceNoDecals) != 0 ? BatchFlagNoDecals : 0u;
-                passKey |= (instanceFlags & RenderInstanceCastShadow) != 0 &&
-                                   (instanceFlags & RenderInstanceNoContactShadow) == 0
-                               ? BatchFlagCastContactShadow
-                               : 0u;
+                const BasePassDrawState state = BasePassDrawStateOf(instanceFlags);
+                passKey |= state.receivesDecals ? 0u : BatchFlagNoDecals;
+                passKey |= state.castContactShadow ? BatchFlagCastContactShadow : 0u;
                 // 자기 전용 그림자를 받는 표지(53.3절)도 그리기마다 하나다.
-                passKey |= (instanceFlags & RenderInstanceCastShadow) != 0 &&
-                                   (instanceFlags & RenderInstanceSelfShadowOnly) != 0
-                               ? BatchFlagSelfShadowOnly
-                               : 0u;
+                passKey |= state.selfShadowOnly ? BatchFlagSelfShadowOnly : 0u;
             }
 
             // 양면 시전(53.3절)은 그림자 묶음의 cull만 끈다.

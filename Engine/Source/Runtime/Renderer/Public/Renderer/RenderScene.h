@@ -407,7 +407,8 @@ public:
         return removedRows_.View();
     }
 
-    // section 머티리얼이나 그리기 항목이 바뀐 행과 지운 행이다(중복 없음, 순서는 정하지 않는다).
+    // section 머티리얼이나 그리기 항목, BasePassDrawState가 바뀐 행과 지운 행이다(중복 없음, 순서는
+    // 정하지 않는다).
     // ClearChangedSectionRows까지 여러 적용에 걸쳐 쌓인다(Polyte 섹션 상태 표 — Docs/Design/Polyte
     // 6.3절).
     Span<const uint32> ChangedSectionRows() const noexcept {

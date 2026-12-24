@@ -4,6 +4,9 @@
 
 #include "/Engine/Shared/PolyteVisibilityLayout.h"
 
+// 장면 깊이가 이만큼 더 가까우면 다른 물체가 앞에 있다.
+static const float PolyteHiddenDepthRatio = 1.00001;
+
 struct PolyteSurface {
     // 거짓이면 빈 픽셀이다.
     bool covered;
@@ -31,4 +34,9 @@ PolyteSurface DecodePolyteSurface(uint64_t value) {
     surface.visible = (surfaceCode >> PolyteVisibilityTriangleBits) - 1u;
     surface.triangleIndex = surfaceCode & PolyteVisibilityTriangleMask;
     return surface;
+}
+
+// 깊이를 내보낸 뒤에 그린 보통 메시가 앞에 있는가다.
+bool IsPolyteSurfaceHidden(PolyteSurface surface, float sceneDepth) {
+    return sceneDepth > surface.depth * PolyteHiddenDepthRatio;
 }

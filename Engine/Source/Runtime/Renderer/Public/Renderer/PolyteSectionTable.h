@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Renderer/DirtyElementList.h>
 #include <Renderer/ElementRangeAllocator.h>
+#include <Renderer/PolyteShadingBinTable.h>
 
 namespace rocks::render {
 
@@ -18,7 +19,8 @@ inline constexpr uint32 PolyteSectionCapacity = (1u << 24) - 1u;
 
 // 장면 하나의 Polyte 섹션 상태 표다(Docs/Design/Polyte 6.3절, 배치는
 // Shared/PolyteVisibilityLayout.h). 메시에 Polyte 데이터가 있는 정적 메시 행마다 섹션 수만큼의 줄을
-// 갖는다. 줄의 값은 보통 메시의 그리기 항목에서 얻으므로 두 경로가 같은 상태로 그린다.
+// 갖는다. 줄의 값은 보통 메시의 그리기 항목에서 얻으므로 두 경로가 같은 상태로 그린다. 위 16 bit는
+// 셰이딩 bin이다(6.2.1절).
 //
 // 사용 예(Renderer::ApplyFrame, GPU Scene 갱신 앞):
 //   if (sections.Update(scene, meshes)) {
@@ -41,8 +43,15 @@ public:
     uint32 StartOf(uint32 sceneRow) const noexcept;
 
     // 줄이 있고 모든 섹션을 고정 기능으로 그릴 수 있는가다. 머티리얼 셰이더가 깊이나 velocity를
-    // 정하는 섹션이 있으면 거짓이다.
+    // 정하는 섹션이나 셰이딩 bin을 얻지 못한 섹션이 있으면 거짓이다.
     bool IsDrawable(uint32 sceneRow) const noexcept;
+
+    // 행의 섹션마다 셰이딩 bin이다(줄이 없으면 비었다). 0은 base pass에 그리지 않는 섹션이다.
+    Span<const uint32> BinsOf(uint32 sceneRow) const noexcept;
+
+    const PolyteShadingBinTable& Bins() const noexcept {
+        return binTable_;
+    }
 
     Span<const uint32> States() const noexcept {
         return states_.View();
@@ -74,14 +83,20 @@ private:
     };
 
     Result<void> Resize(Row& row, uint32 count) noexcept;
+    void ReleaseBins(const Row& row) noexcept;
     Result<void> WriteStates(const RenderScene& scene, uint32 sceneRow, Row& row) noexcept;
+    Result<void> AssignBin(uint32 element, const PolyteShadingKey* key, Row& row) noexcept;
 
     Array<Row> rows_;
     Array<uint32> states_;
+    // 줄마다 쥔 셰이딩 bin이다. states_는 장치에 올린 값이라 놓은 줄에도 옛 값이 남는다.
+    Array<uint32> bins_;
     Array<uint32> scratch_;
+    PolyteShadingBinTable binTable_;
     ElementRangeAllocator ranges_;
     DirtyElementList dirty_;
     bool overflowReported_ = false;
+    bool binOverflowReported_ = false;
     bool recovered_ = false;
 };
 

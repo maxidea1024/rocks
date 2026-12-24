@@ -6,6 +6,7 @@
 #include <Renderer/PolyteViewRows.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/PolyteCullLayout.h>
+#include <Shared/PolyteShadingLayout.h>
 #include <Shared/PolyteVisibilityLayout.h>
 #include <TestSupport/Test.h>
 
@@ -21,6 +22,16 @@ using renderer_test::DrawMaterialId;
 using renderer_test::InstanceId;
 using renderer_test::PlainInstanceFlags;
 using renderer_test::TranslationOf;
+
+// 섹션 상태의 아래 16 bit다. 위는 셰이딩 bin이다.
+constexpr uint32 StateBits = (1u << polyte_layout::PolyteSectionBinShift) - 1u;
+
+bool SetFlags(PolyteSceneBench& bench, uint32 index, uint32 flags) {
+    const RenderInstanceFlagsUpdate update{InstanceId(index), flags};
+    SceneChangeList changes;
+    changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&update, 1);
+    return bench.Apply(changes);
+}
 
 bool Split(PolyteSceneBench& bench, Span<const uint32> rows, PolyteViewRows& out,
            bool velocity = true, const InstanceScreenSizeLimit* limit = nullptr) {
@@ -63,7 +74,7 @@ TEST(PolyteSectionTable_StatesFollowTheMaterials) {
     for (const Case& value : cases) {
         REQUIRE(bench.Assign(0, value.material));
         CHECK(sections->StartOf(0) == start);
-        CHECK(sections->States()[start - 1] == value.state);
+        CHECK((sections->States()[start - 1] & StateBits) == value.state);
         CHECK(sections->IsDrawable(0) == value.drawable);
     }
 }
@@ -113,7 +124,7 @@ TEST(PolyteSectionTable_ReusesRemovedRows) {
     CHECK(sections.StartOf(0) == 0);
     REQUIRE(bench.Add(2, DrawMaterialId));
     CHECK(sections.StartOf(2) == 1);
-    CHECK(sections.States()[0] == 0 && sections.States().Size() == 2);
+    CHECK((sections.States()[0] & StateBits) == 0 && sections.States().Size() == 2);
     REQUIRE(bench.Add(0, DrawMaterialId, PlainInstanceFlags, 0, 2));
     CHECK(sections.StartOf(0) == 3);
 }
@@ -154,6 +165,86 @@ TEST(PolyteSectionTable_FullTableFallsBack) {
     scene.Clear(bench.meshes, bench.materials);
     REQUIRE(small.Update(scene, bench.meshes));
     CHECK(small.StartOf(0) == 0 && small.StartOf(1) == 0);
+}
+
+// 같은 그리기 상태의 섹션은 bin 하나를 나눠 쓰고, bin은 상태 word의 위 16 bit다.
+TEST(PolyteSectionTable_BinsFollowTheDrawState) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId) && bench.Add(1, DrawMaterialId));
+    REQUIRE(bench.Add(2, PolyteSceneBench::TwoSidedId));
+    PolyteSectionTable& sections = *bench.Sections();
+    const auto binOf = [&sections](uint32 row) { return sections.BinsOf(row)[0]; };
+    CHECK(binOf(0) == 1 && binOf(1) == 1 && binOf(2) == 2);
+    CHECK(sections.States()[sections.StartOf(2) - 1] ==
+          (2u << polyte_layout::PolyteSectionBinShift | polyte_layout::PolyteSectionTwoSided));
+    CHECK(sections.Bins().KeyOf(2).material == PolyteSceneBench::TwoSidedId);
+    sections.MarkUploaded();
+
+    // 플래그만 바뀌어도 그 행의 줄을 다시 올리고, 그리기 상태가 같으면 올리지 않는다.
+    REQUIRE(SetFlags(bench, 1, PlainInstanceFlags | RenderInstanceNoDecals));
+    CHECK(binOf(0) == 1 && binOf(1) == 3);
+    CHECK(!sections.Bins().KeyOf(3).state.receivesDecals);
+    const ElementRange changed{sections.StartOf(1) - 1, 1};
+    REQUIRE(sections.DirtyRanges().Size() == 1);
+    CHECK(sections.DirtyRanges()[0] == changed);
+    sections.MarkUploaded();
+    REQUIRE(
+        SetFlags(bench, 1, PlainInstanceFlags | RenderInstanceNoDecals | RenderInstanceNoPolyte));
+    CHECK(binOf(1) == 3 && sections.DirtyRanges().IsEmpty());
+
+    // 마지막 섹션이 떠난 번호는 다시 쓴다.
+    REQUIRE(bench.Assign(2, DrawMaterialId));
+    CHECK(binOf(2) == 1);
+    REQUIRE(bench.Assign(0, PolyteSceneBench::AnimatedId));
+    CHECK(binOf(0) == 2 && binOf(2) == 1);
+    REQUIRE(bench.Remove(0) && bench.Remove(1) && bench.Remove(2));
+    CHECK(sections.Bins().NumberLimit() == 1 && sections.BinsOf(0).IsEmpty());
+}
+
+// 같은 키는 같은 번호이고, 가장 작은 빈 번호부터 쓰며, 자리가 없으면 0이다.
+TEST(PolyteShadingBinTable_CountsUsers) {
+    SystemAllocator allocator;
+    PolyteShadingBinTable bins(allocator, 2);
+    PolyteShadingKey first;
+    first.material = DrawMaterialId;
+    PolyteShadingKey second = first;
+    second.state.alphaHoldout = true;
+    PolyteShadingKey third = first;
+    third.state.selfShadowOnly = true;
+    const auto acquire = [&bins](const PolyteShadingKey& key) {
+        const auto acquired = bins.Acquire(key);
+        CHECK(acquired.IsOk());
+        return acquired ? acquired.Value() : NumericLimits<uint32>::Max();
+    };
+    CHECK(acquire(first) == 1 && acquire(second) == 2 && acquire(first) == 1);
+    CHECK(acquire(third) == 0 && bins.NumberLimit() == 3);
+    bins.Release(0);
+    bins.Release(1);
+    CHECK(acquire(third) == 0);
+    bins.Release(1);
+    CHECK(acquire(third) == 1 && bins.KeyOf(1) == third && bins.KeyOf(2) == second);
+    bins.Release(1);
+    bins.Release(2);
+    CHECK(bins.NumberLimit() == 1);
+    CHECK(acquire(second) == 1);
+}
+
+// view의 bin은 후보로 그리는 행의 것뿐이고 번호 차례다.
+TEST(PolyteViewRows_CollectsTheBins) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, PolyteSceneBench::MaskedId));
+    REQUIRE(bench.Add(1, PolyteSceneBench::TwoSidedId) && bench.Add(2, DrawMaterialId));
+    REQUIRE(bench.Add(3, PolyteSceneBench::TwoSidedId));
+    const uint32 rows[] = {3, 2, 1, 0};
+    PolyteViewRows out(bench.allocator);
+    REQUIRE(bench.Apply() && Split(bench, rows, out));
+    REQUIRE(out.candidates.Size() == 3 && out.bins.Size() == 2);
+    CHECK(out.bins[0].number == 2 && out.bins[1].number == 3);
+    CHECK(out.bins[0].key.material == PolyteSceneBench::TwoSidedId);
+    CHECK(out.bins[1].key.material == DrawMaterialId);
+
+    REQUIRE(Split(bench, Span<const uint32>(&rows[3], 1), out));
+    CHECK(out.candidates.IsEmpty() && out.bins.IsEmpty());
 }
 
 // 조건을 모두 만족한 행만 후보가 되고, 나머지는 순서대로 보통 메시 쪽에 남는다.

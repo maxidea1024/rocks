@@ -21,6 +21,9 @@ inline constexpr shader::ShaderParameterLayout RasterLayouts[] = {
 inline constexpr shader::ShaderParameterLayout ExportLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteExportParameters>(),
     shader::ShaderParameterLayoutOf<PolyteExportConstants>()};
+inline constexpr shader::ShaderParameterLayout ShadingLayouts[] = {
+    shader::ShaderParameterLayoutOf<PolyteShadingParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteShadingConstants>()};
 inline constexpr shader::ShaderParameterLayout VisualizeLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteVisualizeParameters>(),
     shader::ShaderParameterLayoutOf<PolyteVisualizeConstants>()};
@@ -43,14 +46,20 @@ constexpr shader::ShaderTypeDesc MakeRasterType(const shader::ShaderTypeName& ty
     return desc;
 }
 
-constexpr shader::ShaderTypeDesc MakeCullType(const shader::ShaderTypeName& type,
-                                              const char* path) noexcept {
+constexpr shader::ShaderTypeDesc
+MakeComputeType(const shader::ShaderTypeName& type, const char* path,
+                Span<const shader::ShaderParameterLayout> layouts) noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         type, path, type.name, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
-    desc.parameterLayouts = CullLayouts;
+    desc.parameterLayouts = layouts;
     desc.shouldCompile = &ShouldCompile;
     desc.requiredFeatures = shader::ShaderFeatureCompute;
     return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeCullType(const shader::ShaderTypeName& type,
+                                              const char* path) noexcept {
+    return MakeComputeType(type, path, CullLayouts);
 }
 
 // visibility buffer를 읽는 PS다.
@@ -93,6 +102,17 @@ inline constexpr shader::ShaderTypeDesc DepthExportPixelDesc = MakeSurfaceType(
     PolyteDepthExportPixelType, "/Engine/Private/Polyte/PolyteExport.rsf", ExportLayouts);
 inline constexpr shader::ShaderTypeDesc VelocityExportPixelDesc = MakeSurfaceType(
     PolyteVelocityExportPixelType, "/Engine/Private/Polyte/PolyteExport.rsf", ExportLayouts);
+inline constexpr shader::ShaderTypeDesc MaterialDepthPixelDesc = MakeSurfaceType(
+    PolyteMaterialDepthPixelType, "/Engine/Private/Polyte/PolyteMaterialDepth.rsf", ShadingLayouts);
+inline constexpr shader::ShaderTypeDesc ShadingStencilPixelDesc =
+    MakeSurfaceType(PolyteShadingStencilPixelType, "/Engine/Private/Polyte/PolyteMaterialDepth.rsf",
+                    ShadingLayouts);
+inline constexpr shader::ShaderTypeDesc TileCountComputeDesc = MakeComputeType(
+    PolyteTileCountComputeType, "/Engine/Private/Polyte/PolyteShadingTiles.rsf", ShadingLayouts);
+inline constexpr shader::ShaderTypeDesc TileArgsComputeDesc = MakeComputeType(
+    PolyteTileArgsComputeType, "/Engine/Private/Polyte/PolyteShadingTiles.rsf", ShadingLayouts);
+inline constexpr shader::ShaderTypeDesc TileListComputeDesc = MakeComputeType(
+    PolyteTileListComputeType, "/Engine/Private/Polyte/PolyteShadingTiles.rsf", ShadingLayouts);
 inline constexpr shader::ShaderTypeDesc VisualizePixelDesc = MakeSurfaceType(
     PolyteVisualizePixelType, "/Engine/Private/Polyte/PolyteVisualize.rsf", VisualizeLayouts);
 

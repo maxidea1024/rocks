@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Renderer/BasePassDrawState.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -618,6 +619,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         const uint32 row = update.id.slot.index;
+        // Polyte의 셰이딩 bin은 그리기 상태를 담는다(Docs/Design/Polyte 6.2.1절).
+        if (BasePassDrawStateOf(flags_[row]) != BasePassDrawStateOf(update.flags)) {
+            MarkSectionsChanged(row);
+        }
+
         flags_[row] = update.flags;
         MarkShapeDirty(row, frame);
     }

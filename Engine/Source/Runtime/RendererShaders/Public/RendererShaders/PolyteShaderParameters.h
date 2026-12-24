@@ -12,9 +12,10 @@
 // Polyte 엔진 셰이더의 상수와 자원이다(Docs/Design/Polyte 5장). 빌드가
 // PolyteShaderParameters.shaderparams.h(생성 표)와 /Engine/Generated/RendererShaders/<구조체
 // 이름>.rsh(생성 HLSL)를 만든다. 버퍼의 배치는 Shared/PolyteLayout.h와
-// Shared/PolyteCullLayout.h, Shared/PolyteVisibilityLayout.h이고 채우는 쪽은
+// Shared/PolyteCullLayout.h, Shared/PolyteVisibilityLayout.h, Shared/PolyteShadingLayout.h이고
+// 채우는 쪽은
 // Renderer/PolyteCullGpu, Renderer/PolyteRasterGpu, Renderer/PolyteExportGpu,
-// Renderer/PolyteVisualizeGpu다.
+// Renderer/PolyteVisualizeGpu, Renderer/PolyteShadingGpu다.
 namespace rocks::render {
 
 // culling CS들의 자원이다. CS마다 저마다 일부만 쓴다.
@@ -94,6 +95,32 @@ struct alignas(16) PolyteExportParameters {
 ROCKS_SHADER_PARAMETERS(Name = "PolyteExport", RootConstants)
 struct alignas(16) PolyteExportConstants {
     shader::ShaderUint4 polyteExportRect;
+};
+
+// 셰이딩할 픽셀을 bin과 타일로 나누는 셰이더들의 자원이다(6.2.2절). 셰이더마다 저마다 일부만 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteShadingResources")
+struct alignas(16) PolyteShadingParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    // bin마다의 플래그다(PolyteBinReceivesDecals).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinFlags;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> polyteSceneDepth;
+    // 픽셀의 bin을 담은 깊이다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> polyteMaterialDepth;
+    // bin마다의 상태와 간접 인자, 타일 목록이다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteBinState;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteBinArguments;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteTileList;
+};
+
+// 그 상수다(32 byte — 뜻은 Polyte/PolyteShading.rsh).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteShading", RootConstants)
+struct alignas(16) PolyteShadingConstants {
+    shader::ShaderUint4 polyteShadingRect;
+    shader::ShaderUint4 polyteShadingBins;
 };
 
 // visibility buffer를 색으로 보이는 PS의 자원이다(6.5절).

@@ -295,9 +295,10 @@ bool PolyteTestRenderer::AddVisibilityRead(render::RenderGraph& graph,
     return log_.Check(exported.IsOk(), "the read back is recorded");
 }
 
-bool PolyteTestRenderer::ReadTexture(render::RenderHandle handle, Span<uint8> out) noexcept {
+bool PolyteTestRenderer::ReadTexture(render::RenderHandle handle, Span<uint8> out,
+                                     uint32 plane) noexcept {
     auto texture = handles_.Texture(handle);
-    return texture && device_.ReadTexture(texture.Value(), 0, 0, out).IsOk();
+    return texture && device_.ReadTexture(texture.Value(), 0, plane, out).IsOk();
 }
 
 bool PolyteTestRenderer::ReadVisibility(render::RenderHandle handle, IntVec2 size,

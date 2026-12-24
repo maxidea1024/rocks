@@ -14,6 +14,7 @@
 #include <Renderer/PolyteExportGpu.h>
 #include <Renderer/PolyteRasterGpu.h>
 #include <Renderer/PolyteSettings.h>
+#include <Renderer/PolyteShadingGpu.h>
 #include <Renderer/PolyteVisualizeGpu.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -71,6 +72,8 @@ struct PolyteViewOutput {
 //   (void)views.AddPost(frame, inputs, drawn.Value(), hzb);
 //   ... velocity pass ...
 //   (void)views.AddVelocity(frame, inputs, drawn.Value(), velocity, format);
+//   ... 보통 메시의 base pass ...
+//   auto tiles = views.AddShadingTiles(frame, inputs, drawn.Value(), rows.bins, bufferSize);
 //
 // 한 view의 AddMain과 AddPost 사이에 다른 view의 AddMain을 부르지 않는다. 스레드: 렌더 lane
 // 전용이다.
@@ -114,6 +117,14 @@ public:
                              const PolyteViewOutput& drawn, GraphTexture velocity,
                              graphics::PixelFormat format) noexcept;
 
+    // 최종 장면 깊이에서 보이는 픽셀을 bin의 타일로 나눈다. bufferSize는 inputs.depth 텍스처의
+    // 크기다. 오류: AddMain과 같다.
+    Result<PolyteShadingOutput> AddShadingTiles(const SceneGpuFrame& frame,
+                                                const PolyteViewInputs& inputs,
+                                                const PolyteViewOutput& drawn,
+                                                Span<const PolyteShadingBin> bins,
+                                                IntVec2 bufferSize) const noexcept;
+
     // 장치 자원을 놓고 닫는다.
     void Release(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
 
@@ -134,6 +145,7 @@ private:
     PolyteCullGpu culling_;
     PolyteRasterGpu raster_;
     PolyteExportGpu exporter_;
+    PolyteShadingGpu shading_;
     PolyteVisualizeGpu visualizer_;
     uint64 frame_ = NumericLimits<uint64>::Max();
     // 이 프레임에 그린 view 수와, 그 가운데 카운터를 읽는 순번이다.

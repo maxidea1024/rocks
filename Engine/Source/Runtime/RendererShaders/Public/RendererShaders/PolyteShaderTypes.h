@@ -17,6 +17,11 @@ ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwareVertexType, "PolyteRasterHardwareVert
 ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwarePixelType, "PolyteRasterHardwarePixel");
 ROCKS_SHADER_TYPE_NAME(PolyteDepthExportPixelType, "PolyteDepthExportPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteVelocityExportPixelType, "PolyteVelocityExportPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteMaterialDepthPixelType, "PolyteMaterialDepthPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteShadingStencilPixelType, "PolyteShadingStencilPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteTileCountComputeType, "PolyteTileCountCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteTileArgsComputeType, "PolyteTileArgsCompute");
+ROCKS_SHADER_TYPE_NAME(PolyteTileListComputeType, "PolyteTileListCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteVisualizePixelType, "PolyteVisualizePixel");
 
 inline constexpr char PolyteSceneName[] = "polyteScene";
@@ -39,5 +44,9 @@ inline constexpr char PolyteVisibleReadName[] = "polyteVisibleRead";
 inline constexpr char PolyteRasterArgumentsName[] = "polyteRasterArguments";
 inline constexpr char PolyteVisibilityName[] = "polyteVisibility";
 inline constexpr char PolyteExportCameraName[] = "polyteExportCamera";
+inline constexpr char PolyteBinFlagsName[] = "polyteBinFlags";
+inline constexpr char PolyteBinStateName[] = "polyteBinState";
+inline constexpr char PolyteBinArgumentsName[] = "polyteBinArguments";
+inline constexpr char PolyteTileListName[] = "polyteTileList";
 
 } // namespace rocks::render

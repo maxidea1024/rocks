@@ -58,7 +58,8 @@ Result<GraphBufferView> UploadPolyteSections(const SceneGpuFrame& frame, Allocat
 }
 
 PolyteViewGpu::PolyteViewGpu(Allocator& allocator) noexcept
-    : culling_(allocator), raster_(allocator), exporter_(allocator), visualizer_(allocator) {
+    : culling_(allocator), raster_(allocator), exporter_(allocator), shading_(allocator),
+      visualizer_(allocator) {
 }
 
 Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
@@ -72,6 +73,10 @@ Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
     }
 
     if (auto opened = exporter_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    if (auto opened = shading_.Open(shaders); !opened) {
         return opened;
     }
 
@@ -166,6 +171,21 @@ Result<void> PolyteViewGpu::AddVelocity(const SceneGpuFrame& frame, const Polyte
     exported.velocity = velocity;
     exported.velocityFormat = format;
     return exporter_.AddVelocity(frame, drawn.visibility, exported);
+}
+
+Result<PolyteShadingOutput> PolyteViewGpu::AddShadingTiles(const SceneGpuFrame& frame,
+                                                           const PolyteViewInputs& inputs,
+                                                           const PolyteViewOutput& drawn,
+                                                           Span<const PolyteShadingBin> bins,
+                                                           IntVec2 bufferSize) const noexcept {
+    PolyteShadingInputs shaded;
+    shaded.drawn = &drawn;
+    shaded.meshes = inputs.meshes;
+    shaded.sections = inputs.sections;
+    shaded.depth = &inputs.depth;
+    shaded.bufferSize = bufferSize;
+    shaded.bins = bins;
+    return shading_.AddTiles(frame, shaded);
 }
 
 void PolyteViewGpu::Release(graphics::Device& device, Array<RenderHandle>& retired) noexcept {

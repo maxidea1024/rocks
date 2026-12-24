@@ -43,6 +43,31 @@ bool WritesVelocity(const PolyteViewRowsInputs& inputs, uint32 row) noexcept {
                                             limit->viewToClip) >= limit->minScreenRadiusSquared;
 }
 
+// used는 번호마다 1 bit다.
+constexpr uint32 BinWordBits = 32;
+
+void MarkBins(Span<const uint32> bins, Array<uint32>& used) noexcept {
+    for (const uint32 bin : bins) {
+        used[bin / BinWordBits] |= 1u << (bin % BinWordBits);
+    }
+}
+
+// bin 0은 base pass에 그리지 않는 섹션이라 뺀다.
+Result<void> CollectBins(const PolyteShadingBinTable& table, Span<const uint32> used,
+                         Array<PolyteShadingBin>& out) noexcept {
+    for (uint32 number = 1; number < table.NumberLimit(); ++number) {
+        if ((used[number / BinWordBits] >> (number % BinWordBits) & 1u) == 0) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(PolyteShadingBin{number, table.KeyOf(number)}); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace polyte_view_rows_file
 
 using namespace polyte_view_rows_file;
@@ -53,6 +78,14 @@ Result<void> SplitPolyteRows(const PolyteViewRowsInputs& inputs, PolyteViewRows&
     const bool active = inputs.polyte->IsActive() && sections != nullptr;
     if (auto reserved = out.meshRows.TryEnsureCapacity(inputs.visibleRows.Size()); !reserved) {
         return reserved;
+    }
+
+    Array<uint32> usedBins(out.bins.GetAllocator());
+    if (active) {
+        const usize words = sections->Bins().NumberLimit() / BinWordBits + 1;
+        if (auto resized = usedBins.TryResize(words); !resized) {
+            return resized;
+        }
     }
 
     for (const uint32 row : inputs.visibleRows) {
@@ -75,6 +108,15 @@ Result<void> SplitPolyteRows(const PolyteViewRowsInputs& inputs, PolyteViewRows&
         if (auto pushed = out.candidates.TryPushBack(candidate); !pushed) {
             out.Clear();
             return pushed;
+        }
+
+        MarkBins(sections->BinsOf(row), usedBins);
+    }
+
+    if (active) {
+        if (auto collected = CollectBins(sections->Bins(), usedBins.View(), out.bins); !collected) {
+            out.Clear();
+            return collected;
         }
     }
 

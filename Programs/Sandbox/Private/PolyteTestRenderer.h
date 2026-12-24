@@ -98,8 +98,9 @@ public:
     bool ReadWords(rocks::render::RenderHandle handle, rocks::uint64 firstWord,
                    rocks::Span<rocks::uint32> out) noexcept;
 
-    // 내보낸 텍스처의 mip 0 전체를 읽는다.
-    bool ReadTexture(rocks::render::RenderHandle handle, rocks::Span<rocks::uint8> out) noexcept;
+    // 내보낸 텍스처의 mip 0 전체를 읽는다. plane 1은 스텐실이다.
+    bool ReadTexture(rocks::render::RenderHandle handle, rocks::Span<rocks::uint8> out,
+                     rocks::uint32 plane = 0) noexcept;
 
     // visibility buffer를 읽을 수 있는 텍스처로 옮기는 pass를 넣고, 실행한 뒤 그것을 읽는다.
     bool AddVisibilityRead(rocks::render::RenderGraph& graph,

@@ -31,9 +31,10 @@ UE 5.8은 compute로 한다. Rocks는 다르게 한다(PYD26). GBuffer C가 sRGB
 
 bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pass 그리기 항목의 머티리얼과, 픽셀 셰이더의 답을 바꾸는 그리기 플래그 넷(decal 받기, 접촉 그림자, 자기 전용 그림자, holdout)이다.
 
-- `PolyteShadingBinTable`(장면마다 하나, `RendererPolyte`가 가진다)이 키마다 번호를 주고 쓰는 섹션 수를 센다. 0이 되면 번호를 다시 쓴다. 번호는 1부터 65535까지이고 0은 "셰이딩하지 않음"이다. 넘치면 그 섹션을 가진 행을 대체 메시로 그리고 Warning을 한 번 낸다.
+- `PolyteShadingBinTable`(장면마다 하나, 섹션 상태 표가 가진다)이 키마다 번호를 주고 쓰는 섹션 수를 센다. 0이 되면 번호를 다시 쓴다. 번호는 1부터 65535까지이고 0은 "셰이딩하지 않음"이다. 넘치면 그 섹션을 가진 행을 대체 메시로 그리고 Warning을 한 번 낸다.
 - 번호는 섹션 상태 word의 위 16비트에 둔다(6.3절). 그래서 머티리얼이나 플래그가 바뀌면 그 행의 줄만 다시 올린다. 플래그 변경도 `ChangedSectionRows()`에 넣는다.
 - 표는 bin마다 쓰는 행을 세지 않는다. view는 자기 후보 행의 섹션을 훑어 그릴 bin의 bit 집합을 만든다. 화면에 없는 bin도 간접 그리기 하나를 내지만 타일이 0개라 비용이 작다.
+- 네 플래그의 판정은 `BasePassDrawStateOf` 하나이고 보통 메시의 묶음도 이것으로 나뉜다.
 
 ### 6.2.2 pass
 
@@ -48,7 +49,8 @@ bin 하나는 그리기 상태가 같은 픽셀의 묶음이다. 키는 base pas
 | `Polyte.Stencil` | 전체 화면 PS | decal을 받는 bin의 픽셀에 장면 스텐실 ReceiveDecal을 세운다. 보통 메시가 base pass에서 쓰는 비트와 같다 |
 | `BasePass.Polyte` | raster | 대상은 base pass와 같고 이어 그린다. 깊이는 `MaterialDepth`를 읽기 전용으로 붙이고 비교는 Equal이다. bin마다 간접 그리기 하나이고 사각형의 z가 그 bin의 깊이 값이다. 깊이 시험이 그 bin의 픽셀만 남긴다 |
 
-- 타일 하나에 든 bin은 많아야 픽셀 수만큼이다. 그래서 목록의 상한은 view 픽셀 수이고 넘칠 수 없다. 원소는 타일 x, y를 16비트씩 담은 word다.
+- 타일 하나에 든 bin은 많아야 픽셀 수만큼이고, bin 하나의 타일은 많아야 모든 타일이다. 목록의 크기는 view 픽셀 수와 타일 수 × bin 수 가운데 작은 쪽이라 넘칠 수 없다. 원소는 타일 x, y를 16비트씩 담은 word다.
+- bin마다 상태 word 셋(타일 수, 목록의 시작, 적은 수)을 둔다. bin 0의 시작 자리는 나눠 준 목록의 끝이다(`Shared/PolyteShadingLayout.h`). decal을 받는지는 view의 bin마다 word 하나로 올린다. 받는 bin이 없으면 스텐실 pass를 넣지 않는다.
 - 자리 나누기는 bin끼리 순서가 섞여도 되므로 atomic 더하기 하나다. 앞에서부터 합을 구하는 pass가 필요 없다.
 - 간접 그리기의 `firstInstance`는 쓰지 않는다. D3D12에서 `SV_InstanceID`에 더해지지 않기 때문이다. 정점 셰이더가 bin 번호(그리기 상수)로 목록 시작을 읽는다.
 - 색 대상 하나라도 clear가 필요하면(보통 base pass가 아무것도 그리지 않는 view) 보통 base pass가 먼저 지운다. 이 pass는 늘 Load다.
