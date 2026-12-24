@@ -13,4 +13,4 @@
 - [30.3 RS7b — 반사 capture(개정 106–118)](30.03-ReflectionCapture.ko.md)
 - [30.4 RS7c — 화면 AO(개정 119)](30.04-AmbientOcclusion.ko.md)
 - [30.5 RS7d — decal(개정 128)](30.05-Decal.ko.md)
-- [30.6 RS7e — 구운 정적 조명 표본(개정 730)](30.06-BakedLighting.ko.md)
+- [30.6 RS7e — 구운 정적 조명 표본(개정 731)](30.06-BakedLighting.ko.md)
