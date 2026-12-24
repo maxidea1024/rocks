@@ -50,9 +50,7 @@ public:
     ~AttributeSet() noexcept;
 
     // 이 묶음이 붙은 컴포넌트다. 붙어 있지 않으면 null이다.
-    AbilitySystemComponent* AbilitySystem() const noexcept {
-        return component_;
-    }
+    AbilitySystemComponent* AbilitySystem() const noexcept;
 
     // 이 묶음의 필드 member의 수치다. 컴포넌트에 붙어 있을 때만 안다. 아니면 비었다.
     AttributeKey KeyOf(const AttributeValue& member) const noexcept;
@@ -90,7 +88,8 @@ private:
 
     // 이 객체 안에 있는 수치 필드의 자리다. 붙어 있는 동안만 있다.
     ROCKS_NATIVE() Array<Member> members_;
-    ROCKS_NATIVE() AbilitySystemComponent* component_ = nullptr;
+    // 이 묶음의 값을 가진 컴포넌트의 상태다. 붙어 있지 않으면 null이다.
+    ROCKS_NATIVE() detail::AttributeTable* table_ = nullptr;
 };
 
 } // namespace rocks

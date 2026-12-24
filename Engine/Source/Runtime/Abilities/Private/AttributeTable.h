@@ -37,6 +37,10 @@ public:
         return owner_;
     }
 
+    AbilitySystemComponent& Component() const noexcept {
+        return component_;
+    }
+
     // --- 묶음 ---
 
     // type의 묶음을 만들어 붙인다. initial의 값을 모두 적은 뒤에 자른다. 그래서 체력을 최대
