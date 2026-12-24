@@ -118,7 +118,7 @@ Result<void> HomeTiles::Initialize() noexcept {
     tiles_->SetPointerScrolling(false);
     tiles_->SetSelectionMode(ui::ListSelectionMode::Single);
     // 타일이 선택 바탕을 직접 그린다(이름 칸·테두리).
-    tiles_->SetSelectionOverlayEnabled(false);
+    tiles_->SetRowPainting(ui::ListRowPainting::TextColor);
     tiles_->SetSelectOnNavigation(true);
     tiles_->SetOnItemDoubleClicked(
         Delegate<void(uint64)>::CreateLambda([self](uint64) noexcept { self->OpenSelected(); }));

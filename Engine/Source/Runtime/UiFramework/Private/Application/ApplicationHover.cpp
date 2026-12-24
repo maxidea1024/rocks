@@ -2,6 +2,23 @@
 
 namespace rocks::ui {
 
+namespace {
+
+// 올림이 바뀐 요소에 알리고 그 부모에도 알린다(부모가 행 바탕을 대신 그릴 수 있다 — 53.16.4절).
+void NotifyHoverChanged(Element& item, uint32 user, bool entered) noexcept {
+    if (entered) {
+        item.OnMouseEnter(user);
+    } else {
+        item.OnMouseLeave(user);
+    }
+
+    if (Element* parent = item.Parent()) {
+        parent->OnChildHoverChanged(item);
+    }
+}
+
+} // namespace
+
 bool Application::IsHovered(const Element& target, uint32 user) const noexcept {
     for (const auto& entry : hover_) {
         if (entry.user != user) {
@@ -40,11 +57,46 @@ void Application::ClearHover(uint32 user) noexcept {
         ++hoverVersion_;
         for (const auto& weak : path) {
             if (auto item = weak.Lock()) {
-                item->OnMouseLeave(user);
+                NotifyHoverChanged(*item, user, false);
             }
         }
 
         return;
+    }
+}
+
+void Application::ReleaseHoverForSubtree(const Element& subtree) noexcept {
+    // 알림이 경로를 바꿀 수 있어 하나를 뺄 때마다 처음부터 다시 찾는다.
+    for (;;) {
+        SharedPtr<Element> found;
+        uint32 user = 0;
+        for (Hover& entry : hover_) {
+            for (usize i = 0; i < entry.path.Size() && !found; ++i) {
+                SharedPtr<Element> node = entry.path[i].Lock();
+                if (node && node->IsWithin(subtree)) {
+                    (void)entry.path.TryRemoveAt(i);
+                    found = Move(node);
+                    user = entry.user;
+                }
+            }
+
+            if (found) {
+                break;
+            }
+        }
+
+        if (!found) {
+            return;
+        }
+
+        ++hoverVersion_;
+        for (PointerMemory& memory : pointerMemory_) {
+            if (memory.user == user) {
+                memory.stale = true;
+            }
+        }
+
+        NotifyHoverChanged(*found, user, false);
     }
 }
 
@@ -116,13 +168,13 @@ Result<void> Application::UpdateHover(uint32 user, Element* hit,
     // 들어옴 FBubblePolicy — Docs/Design/UiToolkit 47.6절).
     for (usize i = 0; i < exits && version == hoverVersion_; ++i) {
         if (auto item = previous[i].Lock()) {
-            item->OnMouseLeave(user);
+            NotifyHoverChanged(*item, user, false);
         }
     }
     for (usize i = 0; i < enters && version == hoverVersion_; ++i) {
         auto& item = path[i];
         if (root_ && item->IsInputPathActive(*root_, true)) {
-            item->OnMouseEnter(user);
+            NotifyHoverChanged(*item, user, true);
         }
     }
 

@@ -5179,6 +5179,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedCargo::weight",
+      "id": "aa49c42714b14a678bdd0625fc6a20d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedHit::bones",
       "id": "fb8f499ce0194db9984356c156c2776a",
       "aliases": [],
@@ -5307,6 +5314,97 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedLinks::target",
       "id": "c04bca3ba98441478c1f0f3b729d1073",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::cargo",
+      "id": "76f1c76641934e80b58b72cc95f6c9f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::charge",
+      "id": "bd25895bbf334f35bbdc3e9bf518c5bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::counts",
+      "id": "1f3fec3ce2214d038a20e655a79698e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::crates",
+      "id": "ccf10e756ec7472998ce8353ffe1fbda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::hit",
+      "id": "9277b553b1224749a1ef5a8c8a9b5ac8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::items",
+      "id": "a8a3726df91d4800808d65a0eae2711f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::leader",
+      "id": "510f5310ea714b6ebf6d938c52af734f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::links",
+      "id": "76fabfdfa0b542e3b2d22a7549783bda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::pair",
+      "id": "1a14be645ecc455cb3a5ec888fb20f5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::power",
+      "id": "96eced2c387c429fa8d4eb8014e11efd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::quiet",
+      "id": "71a303909ecb40edb5454411ea575612",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::ranks",
+      "id": "f5c14240276b402bafdc6f80cfac7753",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedListener::sparks",
+      "id": "0b167afb2d1049daa5130589934730ba",
       "aliases": [],
       "retired": false
     },
@@ -5566,6 +5664,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedSlot::item",
       "id": "d290d515d81e4d7485685067140ed587",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedSpark::heat",
+      "id": "d6191eb13b724755a50f208e8d78804c",
       "aliases": [],
       "retired": false
     },
@@ -9458,6 +9563,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedCargo",
+      "id": "c5de2b3f1e0248f783b8f30ff93056a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedHit",
       "id": "457767019eae4f6fbb7e3a134ac3cb28",
       "aliases": [],
@@ -9474,6 +9586,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedLinks",
       "id": "8f64fcbf756f452f9d7469c923d1347b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedListener",
+      "id": "883033276b0b4dc6a3a3e60ccaf40672",
       "aliases": [],
       "retired": false
     },
@@ -9509,6 +9628,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedSlot",
       "id": "a2ec549bbd8e473cb6bc24aeb630823c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedSpark",
+      "id": "e7ca6a5f0cc14810a8fa2cfbca08c33f",
       "aliases": [],
       "retired": false
     },

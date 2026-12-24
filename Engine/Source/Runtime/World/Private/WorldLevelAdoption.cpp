@@ -610,6 +610,7 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         record.entityId = actor.entityId;
         record.spawnedList = batch.spawned;
         record.fromLevel = batch.fromLevel;
+        record.netReceived = batch.received;
         if (batch.freshIds) {
             record.runtimeSpawn = ++runtimeSpawns_;
         } else if (batch.spawned && !batch.fromLevel && saveSource_ != nullptr &&
@@ -622,6 +623,7 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         record.decoded = true;
         // 숨김·충돌·initialLifeSpan 사본(저장 값)이다.
         SyncActorFlags(actor.handle);
+        NoteActorNetClass(actor.handle);
         // 되돌리기(ForgetActorBatch)는 레코드가 있는 Actor마다 하나씩 뺀다.
         FindLevelRecord(level)->actorCount += 1;
         // Actor 묶음 편입은 호출자가 Commit 전에 가입시켰으므로(PrepareActorCluster) 실제 소속을
@@ -651,6 +653,7 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
             ComponentRecord entry;
             entry.component = component.handle;
             entry.actor = actor.handle;
+            entry.netClass = HasOwnNetFields(component.handle, false);
             auto inserted = componentRecords_.Insert(component.handle.slot, entry);
             if (!inserted || inserted.Value() != InsertOutcome::Inserted) {
                 return rollback(inserted ? ErrorCode::InvalidArgument : inserted.Error());
@@ -658,7 +661,9 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
 
             ++componentCount_;
             // 용량을 위에서 확보했다.
-            (void)actors_.Find(slot.Value())->components.TryPushBack(component.handle);
+            ActorRecord& ownerRecord = *actors_.Find(slot.Value());
+            (void)ownerRecord.components.TryPushBack(component.handle);
+            ownerRecord.netBundle = ownerRecord.netBundle || entry.netClass;
             (void)With<Component>(component.handle, [this, &actor](Component& value) noexcept {
                 value.world_ = this;
                 value.owner_ = actor.handle;

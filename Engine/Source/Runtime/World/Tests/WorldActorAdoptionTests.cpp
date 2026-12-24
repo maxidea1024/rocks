@@ -12,6 +12,7 @@
 #include <World/LevelMembership.h>
 #include <World/WorldCreationPermit.h>
 #include <World/Private/LevelGraphTestAccess.h>
+#include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <stdio.h>
@@ -21,6 +22,8 @@
 // 떼기, 구간 원자 hook, hook 안 편입, 변경 없는 거부, 구움·바깥 부착, Level 클러스터, 외부 장부
 // 칸, DestroyLevel, Placed 목록.
 using namespace rocks;
+using world_fixture::ReplicatedActor;
+using world_fixture::ReplicatedPartActor;
 using world_fixture::SubobjectActor;
 using world_fixture::SubobjectClashActor;
 namespace world_actor_adoption_tests_file {
@@ -71,6 +74,8 @@ public:
     }
 
     bool fail = false;
+    // 마지막으로 깬 HookActor가 OnAwake에서 본 권한이다.
+    static inline bool awakeAuthority = false;
 };
 
 // 다음으로 깨는 HookActor가 OnAwake 안에서 부를 편입이다(hook 안 편입 시험).
@@ -84,6 +89,7 @@ Result<void> HookActor::OnAwake() noexcept {
     }
 
     Note('a');
+    awakeAuthority = HasAuthority();
     if (nestedAdopt != nullptr) {
         const NestedAdopt run = nestedAdopt;
         nestedAdopt = nullptr;
@@ -943,6 +949,40 @@ TEST(World_DestroyLevelDestroysSpawnedActors) {
     REQUIRE(env.Frame());
     CHECK(!world.GetActorState(a));
     CHECK(!world.HasLevel(level.Value()));
+    REQUIRE(world.Shutdown());
+}
+
+// 클라이언트 World의 묶음 편입이다(엔진 런타임 44.9절). 복제로 받은 묶음은 OnAwake부터 권한이 없고,
+// 처음부터 가진 복제 Component도 센다.
+TEST(World_AdoptActorsDecidesAuthorityBeforeHooks) {
+    AdoptWorld env(21);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    world.SetHasAuthority(false);
+    RootRef<Object> held[1];
+    const Guid ids[] = {Guid{0x4E, 1}, Guid{0x4E, 2}, Guid{0x4E, 3}, Guid{0x4E, 4}};
+    const ActorAdoptGroup groups[] = {Group(1)};
+    REQUIRE(env.Build(ObjectTypeIdOf<HookActor>(), 1, held));
+    const ObjectHandle local = held[0].Handle();
+    REQUIRE(world.AdoptActors(held, Options(Span<const Guid>(ids, 1), groups)));
+    CHECK(HookActor::awakeAuthority && world.HasActorAuthority(local));
+
+    REQUIRE(env.Build(ObjectTypeIdOf<HookActor>(), 1, held));
+    const ObjectHandle received = held[0].Handle();
+    ActorAdoptOptions options = Options(Span<const Guid>(ids + 1, 1), groups);
+    options.received = true;
+    REQUIRE(world.AdoptActors(held, options));
+    CHECK(!HookActor::awakeAuthority && !world.HasActorAuthority(received));
+
+    REQUIRE(env.Build(ObjectTypeIdOf<ReplicatedPartActor>(), 1, held));
+    const ObjectHandle mixed = held[0].Handle();
+    REQUIRE(world.AdoptActors(held, Options(Span<const Guid>(ids + 2, 1), groups)));
+    CHECK(!world.HasActorAuthority(mixed) && !world.IsReplicatedClass(mixed));
+
+    REQUIRE(env.Build(ObjectTypeIdOf<ReplicatedActor>(), 1, held));
+    const ObjectHandle replicated = held[0].Handle();
+    REQUIRE(world.AdoptActors(held, Options(Span<const Guid>(ids + 3, 1), groups)));
+    CHECK(!world.HasActorAuthority(replicated) && world.IsReplicatedClass(replicated));
     REQUIRE(world.Shutdown());
 }
 

@@ -89,6 +89,8 @@ public:
     void RequestScrollIntoView(const SharedPtr<Element>& child, ScrollIntoViewAlignment alignment,
                                float padding = 0) noexcept;
     void ScrollToEnd() noexcept;
+    // 다음 배치에서 child가 보이게 한다(판독기의 ScrollIntoView 부탁 — 가장 적게 옮긴다).
+    bool RevealDescendant(const SharedPtr<Element>& child) noexcept override;
     float GetMaxScrollOffset() const noexcept;
 
 private:

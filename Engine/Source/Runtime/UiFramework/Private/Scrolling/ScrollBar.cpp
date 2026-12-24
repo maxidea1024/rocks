@@ -2,6 +2,13 @@
 
 namespace rocks::ui {
 
+namespace {
+
+// 접근성 값의 최댓값이다(백분율).
+constexpr double AccessiblePercent = 100;
+
+} // namespace
+
 Result<void> ScrollBar::Construct(Args&& args) noexcept {
     auto result = SetState(args.offset, args.thumbSize);
     if (result) {
@@ -234,6 +241,29 @@ Result<void> ScrollBar::OnPaint(PaintList& list, int32 layer) const noexcept {
 
 AccessibleRole ScrollBar::GetAccessibleRole() const noexcept {
     return AccessibleRole::ScrollBar;
+}
+
+Result<void> ScrollBar::GetAccessibleValue(AccessibleValue& value) const noexcept {
+    const float range = 1.0f - thumbSize_;
+    const double percent = range > 0 ? offset_ / range * AccessiblePercent : 0;
+    value.SetNumber(percent, 0, AccessiblePercent, 0, range <= 0);
+    return Result<void>::Success();
+}
+
+AccessibleActions ScrollBar::GetAccessibleActions() const noexcept {
+    return thumbSize_ < 1 ? AccessibleActions(AccessibleAction::SetNumber) : AccessibleActions();
+}
+
+bool ScrollBar::PerformAccessibleAction(AccessibleAction action,
+                                        const AccessibleArgument& argument) noexcept {
+    if (action != AccessibleAction::SetNumber || thumbSize_ >= 1 ||
+        !math::IsFinite(argument.number)) {
+        return false;
+    }
+
+    const double percent = math::Clamp(argument.number, 0.0, AccessiblePercent);
+    ScrollTo(static_cast<float>(percent / AccessiblePercent) * (1.0f - thumbSize_));
+    return true;
 }
 
 } // namespace rocks::ui
