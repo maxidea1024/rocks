@@ -82,3 +82,4 @@
 - [50. 외부 업스케일러 어댑터 설계(UP1–UP4 — 공통 기반·FSR 3.1·DLSS·XeSS)](50-UpscalerAdapterDesign.ko.md)
 - [51. 후처리 catalog 설계(PP1–PP6 — 지역 노출·DOF·motion blur·렌즈/필름·색 보정·HDR 출력·PostProcess Volume·후처리 머티리얼)](51-PostProcessCatalogDesign/README.ko.md)
 - [52. 반투명 조명 볼륨 설계(TLV1–TLV7 — cascade 볼륨·광원 주입·그림자·ambient cubemap·temporal·반투명 머티리얼 소비·시각화)](52-TranslucencyLightingVolumeDesign.ko.md)
+- [55. 인스턴스 묶음 설계(RSI1–RSI4·TNR10 — 인스턴스 여럿인 정적 메시·GPU 행 구간·chunk 가시성·grass map 그리기)](55-InstancedMeshDesign.ko.md)

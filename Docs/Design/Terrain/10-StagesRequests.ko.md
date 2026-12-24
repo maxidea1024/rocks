@@ -21,7 +21,7 @@
 | TN8 | (8.10절, TN8a–TN8e로 나눈다) Paint 도구·TargetLayers 패널과 칠 layer 썸네일(7.9.7절 — 그리기는 Strata ST8b2)·Create Layer Info 화면·칠 제한·layer 가져오기·내보내기. `TerrainLayerInfo` 새 에셋 만들기 hook(새 layer info 기본)과 `layerName` 태그 hook(2.6절 TN2a 세부) | TN7, TN5 | 칠 시험·화면 |
 | TN9 | (8.11절, TN9a–TN9c로 나눈다) EditLayersStack 패널·메뉴(UE 항목 — 7.5절), 종류를 고르는 창, 도구가 만드는 layer | TN8 | 조작마다 undo 시험·화면 |
 | TN10 | (8.12절, TN10a1–TN10a6으로 나눈다) spline 데이터·래스터·Splines 도구·텍스트 복사·붙이기·`EditorApplySpline`(메시 생성은 CM6 뒤 TN10b) | TN9, ST9c | 래스터 UE 식 대조·화면 |
-| TN11 | grass type·grass map(TNR10)과 그 쿠킹·배치(component 분할)·수명·`SetGrassEnabled` | TN5, TN12, CM6, TNR10 | 결정적 배치 시험·화면 |
+| TN11 | (6.8절, TN11a–TN11e로 나눈다) grass type·grass map(TNR10)과 그 쿠킹·배치(component 분할)·수명·`SetGrassEnabled` | TN5, TN12, CM6(CM6a2·CM6a4), TNR10. TN11a–TN11c는 렌더러를 기다리지 않는다 | 결정적 배치 시험·화면 |
 | TN12 | 쿠킹(TN12a1–a6 — 9.7절): 렌더 데이터·충돌·가장자리 일치(9.3절 — LOD 그룹 포함)·대상별 빼기·증분 키·저장 압축(TND17). 충돌 쿠킹 형상(`CookHeightfieldShape`)은 소스 높이·칸 재질이 바뀌면 다시 굽거나 떼야 한다(형식만 맞으면 소스와 대조 없이 복원된다 — 물리 12.11절). TN12b(b1–b4 — 9.8절): region 만들기와 격자 바꾸기, 셀마다의 조합 머티리얼, 화면, region마다의 파일 | TN3, TN4, TNR13, (TN12b) CR22 | 쿠킹 결정성·쿠킹 게임에서 같은 결과(1.1절 4 — grass는 TN11 뒤) |
 | TN13 | 내비게이션 heightfield 원소, 지형 아래 채우기, 지형 속성 둘(4.5절) | TN3, TNR7 | navmesh 시험(1.1절 5) |
 | TN14 | HLOD `TerrainMeshProxyComponent` | TN12b, CR36, CM19 | HLOD 시험 |
@@ -112,7 +112,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | TNR7 | Navigation | 수집 원소에 heightfield(tile 안 칸만 삼각형으로, 구멍 칸 빼기), 표면 아래 채우기와 막기. 지형 세션이 구현한다 — 설계 [내비게이션 10장](../Navigation/10-Heightfields.ko.md) NV10a·NV10b | TN13 |
 | TNR8 | 물리(PhysicsModule·PhysicsJoltAdapter) | 사용자 결정(2026-12-17 "니가 다 해도 되지 않아?")으로 지형 세션이 구현한다 — 설계 [물리 모듈 12장](../PhysicsModule/12-Heightfield.ko.md) PH13a–PH13d(물리 개정 116·117 리뷰 반영, 어댑터 개정 12, 지형 개정 75). PH13a·PH13b 구현 끝(물리 개정 118 — 12.9절, 지형 개정 76), PH13c 구현 끝(물리 개정 119 — 12.10절, 지형 개정 77 — `PhysicsScene::ReplaceHeightfield`), PH13d 구현 끝(물리 개정 120 — 12.11절, 지형 개정 89 — `CookHeightfieldShape`, TN12 선행). PA07 heightfield 형상 원소(정사각 표본·`uint16` 높이·표본 scale(offset은 UE처럼 −32768 고정)·칸 재질 번호, Static body), Jolt 칸 구멍 patch(재질 번호 255 — CastRay·CastShape·CollideShape·삼각형 열거 모두), 칸 물리 재질 테이블(삼각형 메시 재질 테이블과 같은 길), 편집 획의 높이·칸 재질 갱신(물리 12.4절 — 형상 다시 만들기), heightfield 쿠킹 형상. 단순·복잡 형상 거르기는 원소 마커 `simpleQuery`·`complexQuery`가 이미 있어(물리 7.1.29절) heightfield 원소에 같이 쓰기만 하면 된다(4.2절 — 개정 74 확인) | TN3·TN12·TN13 |
 | TNR9 | (지움 — 개정 1) | 요청하던 "사용자 변경 기록 단계"는 기존 `StructuralStep`(EditorBackend)으로 충족한다(5.7절). 번호는 다시 쓰지 않는다 | — |
-| TNR10 | 렌더 세션 | 받는 곳 문서에 적음, 접수 전(개정 74 — 렌더러 17.3절). 고정 LOD 오프스크린 그리기로 머티리얼 `Terrain.GrassOutput` 값 읽기(6.6절) | TN11 |
+| TNR10 | 지형 세션이 구현(렌더 세션 동의) | 설계 끝([렌더러 55.7절](../Renderer/55-InstancedMeshDesign.ko.md)), 구현은 `render-fu13` 뒤. 고정 LOD 오프스크린 그리기로 머티리얼 `Terrain.GrassOutput` 값 읽기(6.6절) | TN11 |
 | TNR11 | Strata | 편집 모드 틀(7.3절) — [Strata 51장](../RocksStrata/51-EditorModes.ko.md)(설계 끝, 이 세션이 구현), 모드 콤보·Modes 패널·입력 먼저 받기·ray·편집 명령 가로채기 | TN6 |
 | TNR12 | 입력·UI 툴킷 | 펜 압력(뒤로 미룸 — 없으면 1) | TN7 뒤 |
 | TNR13 | 레벨 패키지(LevelAssets·AssetRuntime) | 레벨 안 Actor·component가 쓰는 bulk를 두는 자리: `LevelAsset` 옆 테이블(entity·component 경로 → `BulkDataRef` — `navigationData`와 같은 방식, 레벨 패키지가 (가)로 정함). 에디터 저장 staging·열기, 쿠킹 sidecar 배치, component 단위 증분 쿠킹 hook(이웃 가장자리 해시 키 — 9.3절). 접수: 2026-12-15 레벨 패키지 담당 세션 회신(SP-AS5 나머지·Prefab 요청 뒤 착수, 착수 때 LevelPackage 문서에 먼저 적음) | TN2e·TN12 |

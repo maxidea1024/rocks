@@ -170,7 +170,7 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 | `DistanceCullFade` | 1 | 1(UE fade 없는 primitive는 `FadeTimeScaleBias` (0, 1)) — fade 단계에서 칸 | `:2013–2020` |
 
 - **양면 픽셀 노멀.** UE는 tangent 공간 노멀 머티리얼의 world 노멀을 `TwoSidedSign`으로 뒤집는다(`MaterialTemplate.ush:4378–4381`). 뒤집을지는 머티리얼 속성(`tangentSpaceNormal`)이 정하므로 생성 원문 `EvaluateMaterialNormal`이 뒤집어야 한다(MSR21, 21.9절). pass는 `EvaluateMaterialNormal` 결과를 그대로 `pixelNormal`에 넣고 그 뒤 `ReflectionVector`를 채운다. MSR21 전에는 양면 머티리얼의 뒷면 노멀이 뒤집히지 않는다(RS0 Unlit에서 노멀은 PixelNormal·ReflectionVector 노드만 읽는다).
-- **단일 인스턴스 가정.** RS0 GPU Scene 항목은 primitive 하나 = 인스턴스 하나다(UE 비 ISM 정적 메시와 같다). ISM(인스턴스 여럿)이 오면 primitive 값(Object·Actor·local 경계)을 별도 표로 나누고 이 표를 고친다.
+- **단일 인스턴스 가정.** RS0 GPU Scene 항목은 primitive 하나 = 인스턴스 하나다(UE 비 ISM 정적 메시와 같다). 인스턴스 여럿(ISM)은 primitive 값을 묶음 테이블로 나눈다: [55.4절](55-InstancedMeshDesign.ko.md).
 
 ### 21.7 GPU Scene 인스턴스 항목(MRD7 확정)
 
