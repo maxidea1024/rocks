@@ -981,19 +981,22 @@ public:
     // instancing 모드의 공개 전 subobject(PathTarget::Staged) 또는 기록 모드의 Registry 밖
     // subobject(PathTarget::Raw — 31장 32.57절 c5b3-D4)다. SETF와 같은 종류별 변환(단일 값·
     // Optional·수학 미러·struct·컨테이너)을 그 객체 경로에 쓴다 — 상자 분리·setter·통지 없이
-    // 제자리, 값 거부도 실패다(기본값은 계약). 실패: 계산 속성 Unsupported, 묶음이 Field가 아니면
-    // InvalidArgument, Raw의 non-null 단일 참조·참조 원소·키 값은 로그 없이 Unsupported(기본값은
-    // 참조를 담지 못한다 — 호출자가 원인을 남긴다. null 단일 참조는 쓸 것이 없어 성공 — 임시
-    // 인스턴스의 참조는 null), 변환·쓰기 거부는 원인 로그 뒤 그 오류, 할당 실패 OutOfMemory.
-    Result<void> ReplayFieldWrite(sparks::VmHostCall& call, const PathTarget& target) noexcept;
+    // 제자리, 값 거부도 실패다(기본값은 계약). 계산 속성은 object(그 subobject)에 setter를 바로
+    // 부른다 — C++ InitSubobjectDefaults와 같은 자리다(type은 object의 타입이거나 그 기반).
+    // 실패: 바로 부를 setter가 없는 계산 속성 Unsupported, 묶음이 Field가 아니면 InvalidArgument,
+    // Raw의 non-null 단일 참조·참조 원소·키 값은 로그 없이 Unsupported(기본값은 참조를 담지 못한다
+    // — 호출자가 원인을 남긴다. null 단일 참조는 쓸 것이 없어 성공 — 임시 인스턴스의 참조는 null),
+    // 변환·쓰기 거부는 원인 로그 뒤 그 오류, 할당 실패 OutOfMemory.
+    Result<void> ReplayFieldWrite(sparks::VmHostCall& call, const PathTarget& target,
+                                  Object& object, const TypeLease& type) noexcept;
 
     // 묶음 binding이 TypeId 있는 Type 참조면 그 TypeId, 아니면 빈 값이다(component 초안의 타입 —
     // 08-EI2f9 f9-D4).
     TypeId BoundType(uint64 binding) const noexcept;
 
     // 묶음 binding을 component 초안(타입 component)의 생성 인자로 재생할 수 있는지다(08-EI2f9
-    // f9-D4 — 등록 때 정적으로 거른다). 오류: Field 묶음이 아님 InvalidArgument, 계산 속성
-    // (getter·setter 함수 필드 — 공개 전 객체에 함수를 부르지 않는다) Unsupported, 필드의 소유
+    // f9-D4 — 등록 때 정적으로 거른다). 오류: Field 묶음이 아님 InvalidArgument, 공개 전 객체에
+    // 바로 부를 setter가 없는 계산 속성 Unsupported, 필드의 소유
     // 타입이 component 타입이나 그 기반이 아님 TypeMismatch, 타입 조회 오류.
     Result<void> CheckReplayableField(uint64 binding, TypeId component) const noexcept;
 
@@ -1323,6 +1326,13 @@ private:
                                          ObjectHandle object) noexcept;
     sparks::VmFaultKind SetComputedField(sparks::VmHostCall& call, const Binding& binding,
                                          ObjectHandle object) noexcept;
+    // 계산 속성의 생성 인자를 재생한다(ReplayFieldWrite — setter를 공개 전 object에 부른다).
+    Result<void> ReplayComputedWrite(sparks::VmHostCall& call, const Binding& binding,
+                                     Object& object, const TypeLease& type) noexcept;
+    // 엔진 함수 호출을 준비하고 창(cursor부터)의 인자를 넣는다. 실패는 fault 또는 call 실패로
+    // 알린다.
+    sparks::VmFaultKind PrepareFromWindow(sparks::VmHostCall& call, const Binding& binding,
+                                          FunctionCall& invocation, WindowCursor& cursor) noexcept;
     // 엔진 함수 호출을 준비하고 창(cursor부터)의 인자를 넣어 self로 부른다(CallNative·계산
     // 속성 공용). 실패는 fault 또는 call 실패로 알린다.
     sparks::VmFaultKind InvokeFromWindow(sparks::VmHostCall& call, const Binding& binding,

@@ -3677,8 +3677,8 @@ struct ScriptClassOps {
                 !replayable) {
                 return refuse(replayable.Error(),
                               replayable.Error() == ErrorCode::Unsupported
-                                  ? "a construction argument sets a computed engine property "
-                                    "(getter or setter functions run only on published objects)"
+                                  ? "a construction argument sets an engine property whose setter "
+                                    "cannot run before the component is published"
                                   : "a construction argument is not a field of the component type",
                               owner->name);
             }
@@ -3806,11 +3806,11 @@ struct ScriptClassOps {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 
-                auto replayed =
-                    runtime.host_.ReplayFieldWrite(call, PathTarget::Raw(*subobject, *lease));
+                auto replayed = runtime.host_.ReplayFieldWrite(
+                    call, PathTarget::Raw(*subobject, *lease), *subobject, *lease);
                 if (!replayed && replayed.Error() == ErrorCode::Unsupported) {
                     return unrecordable(owned, "sets an argument that a defaults record cannot "
-                                               "hold (an object reference or a computed property)");
+                                               "hold (an object reference)");
                 }
 
                 if (!replayed) {
@@ -3870,8 +3870,15 @@ struct ScriptClassOps {
         for (const ScriptOwnedComponent& owned : record.owned) {
             const usize index = context.IndexOf(owned.id);
             const ObjectHandle subobject = context.SubobjectHandle(index);
-            if (index == SubobjectDefaultsContext::NoIndex || subobject.IsNull()) {
+            Object* const object = context.Subobject(index);
+            if (index == SubobjectDefaultsContext::NoIndex || subobject.IsNull() ||
+                object == nullptr) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            auto type = runtime.types_->Acquire(owned.type);
+            if (!type) {
+                return Result<void>::Failure(type.Error());
             }
 
             // reload 뒤 캡처·대조가 실패한 revision은 생성 인자를 모른다(32.31절 c1-D2 — 인자
@@ -3904,7 +3911,7 @@ struct ScriptClassOps {
                     }
 
                     replayed = runtime.host_.ReplayFieldWrite(
-                        call, PathTarget::Staged(*transaction, subobject));
+                        call, PathTarget::Staged(*transaction, subobject), *object, type.Value());
                 }
 
                 if (!replayed) {

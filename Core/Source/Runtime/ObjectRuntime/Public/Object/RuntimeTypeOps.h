@@ -1177,6 +1177,8 @@ struct RuntimeExternalInstanceOps {
 // 오류이고, 함수 자신의 실패(ReturnsResult)는 성공으로 돌아와 errorOffset의 ErrorCode에 남는다.
 // parameters는 schema 매개변수 순서다. 스크립트 재정의의 기반 구현 호출은 함수가 아니라 대상 타입의
 // 대리 연산(RuntimeScriptProxyOps::baseCalls)이 맡는다(40-EI10-Plan.ko.md e10-D4).
+// invokeUnpublished는 같은 호출을 공개 전 객체의 주소로 바로 한다(FunctionCall::InvokeUnpublished —
+// 선언 subobject의 생성 인자). ScriptSetter 함수에만 있고 그 밖은 null이다.
 struct RuntimeFunctionOps {
     Guid functionId{};
     Result<void> (*construct)(void* frame, Allocator& allocator) noexcept = nullptr;
@@ -1188,6 +1190,7 @@ struct RuntimeFunctionOps {
     // frame 안 함수 실패 코드(ErrorCode)의 위치다(ReturnsResult 함수만 — 그 밖은 0이고 읽지
     // 않는다).
     uint32 errorOffset = 0;
+    Result<void> (*invokeUnpublished)(Object& self, void* frame) noexcept = nullptr;
 };
 
 // 리플렉션 interface 등록의 실행 정보다(TypeRegistry::RegisterInterface — Docs/Design/
