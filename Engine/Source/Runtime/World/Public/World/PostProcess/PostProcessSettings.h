@@ -758,6 +758,26 @@ struct PostProcessSettings {
     ROCKS_PROPERTY(Edit, Category = "Reflections", EnableIf = "overrideReflectionMethod",
                    DisplayName = "Method")
     ReflectionMethod reflectionMethod = ReflectionMethod::ScreenSpace;
+    // 반사 방식이 Radia일 때의 값이다(Docs/Design/Renderer 37.5o절 7).
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaReflectionQuality = false;
+    ROCKS_PROPERTY(Edit, Category = "Reflections|Radia",
+                   EnableIf = "overrideRadiaReflectionQuality", Min = 0.25, SliderMax = 2,
+                   DisplayName = "Quality")
+    float radiaReflectionQuality = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaReflectionScreenTraces = false;
+    ROCKS_PROPERTY(Edit, Category = "Reflections|Radia",
+                   EnableIf = "overrideRadiaReflectionScreenTraces", DisplayName = "Screen Traces")
+    bool radiaReflectionScreenTraces = true;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaReflectionMaxRoughness = false;
+    ROCKS_PROPERTY(Edit, Category = "Reflections|Radia",
+                   EnableIf = "overrideRadiaReflectionMaxRoughness", Advanced, Min = 0, Max = 1,
+                   DisplayName = "Max Roughness to Trace",
+                   Help = "Rougher surfaces read the global illumination probes instead of tracing "
+                          "their own rays.")
+    float radiaReflectionMaxRoughness = 0.4f;
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overrideScreenSpaceReflectionIntensity = false;
     ROCKS_PROPERTY(Edit, Category = "Reflections|Screen Space Reflections",

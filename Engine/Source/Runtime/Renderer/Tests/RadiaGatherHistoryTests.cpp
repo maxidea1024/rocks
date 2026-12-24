@@ -40,13 +40,26 @@ struct HistoryBench {
         return handle.Value();
     }
 
-    bool Record(uint32 view, bool ready = true) noexcept {
+    // ready는 깊이가, reflection은 추적한 반사가 있는가와 그것이 준비되었는가다.
+    enum class Reflection : uint8 {
+        None,
+        Ready,
+        Pending
+    };
+
+    bool Record(uint32 view, bool ready = true, Reflection reflection = Reflection::None) noexcept {
         RadiaGatherHistory history;
         history.view = ViewOf(view);
         history.probePosition = Texture();
         history.probeRadiance = Texture();
         history.gather = Texture();
         history.sceneDepth = Texture(ready);
+        if (reflection != Reflection::None) {
+            history.reflection = Texture();
+            history.reflectionFrames = Texture(reflection == Reflection::Ready);
+            history.preExposure = 0.5f;
+        }
+
         history.layout.width = view + 1;
         history.layout.height = 1;
         return list.Record(history).IsOk();
@@ -102,6 +115,25 @@ TEST(RadiaGatherHistory_DropsBrokenViews) {
     CHECK(bench.list.Previous(ViewOf(4)) != nullptr);
     // 쓰지 않는 것도 모두 놓는다.
     CHECK(bench.retired.Size() == 4 * HistoryTextures);
+}
+
+// 추적한 반사는 있는 view만 함께 넘기고 함께 놓는다.
+TEST(RadiaGatherHistory_CarriesReflections) {
+    using Reflection = HistoryBench::Reflection;
+    HistoryBench bench;
+    REQUIRE(bench.Record(0, true, Reflection::Ready) && bench.Record(1) &&
+            bench.Record(2, true, Reflection::Pending));
+    REQUIRE(bench.AddView(0, false) && bench.AddView(1, false) && bench.AddView(2, false));
+    REQUIRE(bench.list.BeginFrame(bench.handles, bench.views.View(), bench.retired).IsOk());
+    const RadiaGatherHistory* traced = bench.list.Previous(ViewOf(0));
+    REQUIRE(traced != nullptr);
+    CHECK(!traced->reflection.IsNull() && !traced->reflectionFrames.IsNull());
+    CHECK(traced->preExposure == 0.5f);
+    const RadiaGatherHistory* untraced = bench.list.Previous(ViewOf(1));
+    REQUIRE(untraced != nullptr);
+    CHECK(untraced->reflection.IsNull() && untraced->reflectionFrames.IsNull());
+    CHECK(bench.list.Previous(ViewOf(2)) == nullptr);
+    CHECK(bench.retired.Size() == 3 * HistoryTextures + 2 * 2);
 }
 
 TEST(RadiaGatherHistory_ReleaseHandsBackOnce) {

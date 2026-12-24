@@ -29,6 +29,8 @@ const Vec3d BaseColor(0.8, 0.5, 0.3);
 constexpr double Metallic = 0.25;
 constexpr double DielectricF0 = 0.04;
 constexpr double RoughSpecular = 0.45;
+// M_SsrMirror의 색이다.
+constexpr double MirrorColor = 0.9;
 // 면의 가장자리와 다른 물체에서 이만큼(cm) 안은 견주지 않는다.
 constexpr double EdgeMargin = 25.0;
 // 화소마다 쏘는 경로 수와, 직접광을 빼고 튕기는 횟수다.
@@ -118,7 +120,6 @@ Vec3d VisibleMicroNormal(const Vec3d& normal, const Vec3d& toCamera, double alph
 // start에서 direction 쪽으로 이어지는 경로 하나가 가져오는 빛 × π다.
 Vec3d PathLight(Vec3d start, Vec3d direction, uint32& state,
                 const RadiaSceneLight& light) noexcept {
-    const Vec3d albedo = LitConstantColor();
     // 조도로 센다: 표면에서 나가는 밝기 × π = 반사율 × 조도 + 자체발광 × π.
     Vec3d sum = Vec3d::Zero();
     Vec3d weight = Vec3d::Splat(1.0);
@@ -131,7 +132,10 @@ Vec3d PathLight(Vec3d start, Vec3d direction, uint32& state,
         }
 
         const Vec3d direct = DirectIrradiance(hit, light);
-        const double emitted = RadiaSceneEmissive * math::Pi<double>;
+        const bool mirror = light.mirrorFloor && hit.object == RadiaSceneFloor;
+        const Vec3d albedo =
+            mirror ? Vec3d::Splat(MirrorColor * RoughSpecular) : LitConstantColor();
+        const double emitted = mirror ? 0.0 : RadiaSceneEmissive * math::Pi<double>;
         sum = sum + Vec3d(weight.x * (albedo.x * direct.x + emitted),
                           weight.y * (albedo.y * direct.y + emitted),
                           weight.z * (albedo.z * direct.z + emitted));
@@ -223,13 +227,21 @@ RadiaSurfaceHit TraceObjects(const Vec3d& start, const Vec3d& direction) noexcep
     return hit;
 }
 
-bool IsClearHit(const RadiaSurfaceHit& hit, const Vec3d& start, const Vec3d& direction) noexcept {
+bool IsClearSurface(const RadiaSurfaceHit& hit) noexcept {
     const Vec3d relative = hit.position - ObjectCenters[hit.object];
     for (uint32 axis = 0; axis < 3; ++axis) {
         const double edge = ObjectHalves[hit.object][axis] - math::Abs(relative[axis]);
         if (hit.normal[axis] == 0.0 && edge < EdgeMargin) {
             return false;
         }
+    }
+
+    return true;
+}
+
+bool IsClearHit(const RadiaSurfaceHit& hit, const Vec3d& start, const Vec3d& direction) noexcept {
+    if (!IsClearSurface(hit)) {
+        return false;
     }
 
     for (uint32 object = 0; object < RadiaSceneObjects; ++object) {

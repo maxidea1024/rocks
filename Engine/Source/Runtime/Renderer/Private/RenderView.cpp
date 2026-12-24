@@ -97,7 +97,8 @@ bool IsFiniteRadiaSettings(const PostRadiaSettings& radia) noexcept {
            math::IsFinite(radia.skylightLeakingTint[1]) &&
            math::IsFinite(radia.skylightLeakingTint[2]) &&
            math::IsFinite(radia.fullSkylightLeakingDistance) &&
-           math::IsFinite(radia.ambientOcclusionIntensity);
+           math::IsFinite(radia.ambientOcclusionIntensity) &&
+           math::IsFinite(radia.reflectionQuality) && math::IsFinite(radia.reflectionMaxRoughness);
 }
 
 } // namespace

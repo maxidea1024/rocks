@@ -23,7 +23,8 @@ class RenderScene;
 // 필요하다. ViewDesc로 묻는 쪽은 조명을 끈 view도 요청대로 참이다.
 inline bool ViewUsesRadia(const ViewDesc& view, const IndirectLightingCaps& caps) noexcept {
     return view.radiaVisualization != RadiaVisualization::None ||
-           ResolveIndirectLightingMethods(view.post, caps).gi == DynamicGiMethod::Radia;
+           ResolveIndirectLightingMethods(view.post, view.renderPath, caps).gi ==
+               DynamicGiMethod::Radia;
 }
 
 inline bool ViewUsesRadia(const RenderView& view) noexcept {

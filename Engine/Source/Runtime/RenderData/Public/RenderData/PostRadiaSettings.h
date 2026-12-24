@@ -43,6 +43,13 @@ struct PostRadiaSettings {
     float fullSkylightLeakingDistance = 1000.0f;
     // 짧은 거리 AO의 세기(0–1)다. 0이면 구하지 않는다(37.5n절 7).
     float ambientOcclusionIntensity = 1.0f;
+    // 아래 셋은 ReflectionMethod::Radia를 고른 view만 쓴다(37.5o절 7). 반사의 품질(0.25–20)이다.
+    // 크면 잡음을 지울 때 이웃을 더 본다. 0.25 이하면 2 × 2픽셀에 광선 하나만 쏜다.
+    float reflectionQuality = 1.0f;
+    // 반사 광선을 먼저 화면의 깊이로 추적한다. 끄면 보이는 것에 따라 반사가 달라지지 않는다.
+    bool reflectionScreenTraces = true;
+    // 이 거칠기까지 광선을 쏜다(0–1). 더 거친 표면은 화면 probe의 빛을 읽는다.
+    float reflectionMaxRoughness = 0.4f;
 
     bool operator==(const PostRadiaSettings&) const noexcept = default;
 };

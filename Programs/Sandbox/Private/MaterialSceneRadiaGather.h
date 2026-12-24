@@ -10,7 +10,8 @@
 
 #include "MaterialSceneRadiaCommon.h"
 
-// 장면 RG(화면 probe의 확산 간접광과 거친 반사 — Docs/Design/Renderer 37.5m절 8·37.5o절 4)이다.
+// 장면 RG(화면 probe의 확산 간접광과 거친 반사, 추적하는 반사 — Docs/Design/Renderer 37.5m절
+// 8·37.5o절)이다.
 // 장면 RL의 방을 Radia GI로 그리고, 화소마다의 확산 간접광을 CPU 경로 추적과 견준다. 화면 추적,
 // world probe, 하늘빛, 시간 누적, 장면 색에 더하는 합성까지 지난다. 두 렌더 경로를 그린다.
 namespace sandbox {
@@ -28,6 +29,12 @@ enum class RadiaGatherCheck : rocks::uint8 {
     NoWorldProbes,
     // 짧은 거리 AO를 켠 그림이다(37.5n절 7). 다른 그림은 AO를 끈다.
     Occlusion,
+    // 반사를 추적한 그림이다(37.5o절). 방의 모든 표면을 추적한다. 장면 색의 합성도 본다.
+    Reflection,
+    // 2 × 2픽셀에 광선 하나로 같은 그림을 그린다.
+    ReflectionHalf,
+    // 바닥이 거울이다.
+    MirrorFloor,
     // 카메라를 옮긴 바로 다음 프레임이다. 이력이 이어지고 새로 드러난 곳만 처음부터 센다.
     Moved,
     // 하늘빛을 더했다.
@@ -47,6 +54,9 @@ struct RadiaGatherSceneStep {
     bool sun = true;
     bool worldProbes = true;
     bool occlusion = false;
+    // 반사 광선 하나의 픽셀 수다. 0이면 반사를 추적하지 않는다.
+    rocks::uint32 reflection = 0;
+    bool mirrorFloor = false;
 };
 
 rocks::uint32 RadiaGatherSceneFrames() noexcept;
@@ -73,12 +83,31 @@ struct RadiaGatherSceneState {
 
 using RadiaGatherSceneCheckFn = void (*)(bool, const char*) noexcept;
 
-// gather는 렌더러가 넘긴 간접광(RGBA16Float, RadiaGatherSceneRows 줄 — 위에서부터 앞면, 뒷면, 거친
-// 반사(Deferred만), 짧은 거리 AO), color는 후처리 앞의 장면 색(RGBA16Float)이다. 모두 줄 사이에 빈
-// 곳이 없다.
+// 렌더러가 넘긴 그림들이다. 모두 줄 사이에 빈 곳이 없다.
+// - gather: 간접광(RGBA16Float, RadiaGatherSceneRows 줄 — 위에서부터 앞면, 뒷면, 거친
+// 반사(Deferred만),
+//   짧은 거리 AO)이다.
+// - color: 후처리 앞의 장면 색(RGBA16Float)이다.
+// - reflection, reflectionFrames: 추적한 반사의 층(RGBA16Float)과 센 프레임 수(R16Float)다.
+// Deferred
+//   view가 반사를 추적할 때만 있다.
+struct RadiaGatherSceneImages {
+    explicit RadiaGatherSceneImages(rocks::Allocator& allocator) noexcept
+        : gather(allocator), color(allocator), reflection(allocator), reflectionFrames(allocator) {
+    }
+
+    rocks::Array<rocks::uint8> gather;
+    rocks::Array<rocks::uint8> color;
+    rocks::Array<rocks::uint8> reflection;
+    rocks::Array<rocks::uint8> reflectionFrames;
+};
+
+// 이 프레임이 반사를 추적하는가다.
+bool RadiaGatherSceneReflects(const RadiaGatherSceneStep& step,
+                              rocks::render::RenderPath path) noexcept;
+
 void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, rocks::render::RenderPath path,
-                           const rocks::Array<rocks::uint8>& gather,
-                           const rocks::Array<rocks::uint8>& color, RadiaGatherSceneState& state,
+                           const RadiaGatherSceneImages& images, RadiaGatherSceneState& state,
                            RadiaGatherSceneCheckFn check) noexcept;
 
 } // namespace sandbox

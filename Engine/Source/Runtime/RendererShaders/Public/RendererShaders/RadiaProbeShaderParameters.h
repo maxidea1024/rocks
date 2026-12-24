@@ -9,7 +9,7 @@
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
 
-// Radia 화면 probe pass의 상수와 자원이다(Docs/Design/Renderer 37.5m절). 빌드가
+// Radia 화면 probe와 반사 pass의 상수와 자원이다(Docs/Design/Renderer 37.5m·37.5o절). 빌드가
 // RadiaProbeShaderParameters.shaderparams.h(생성 표)와
 // /Engine/Generated/RendererShaders/<구조체 이름>.rsh(생성 HLSL)를 만든다. 배치는
 // Shared/RadiaProbeLayout.h이고 채우는 쪽은 Renderer/RadiaProbeGpu다.
@@ -21,9 +21,9 @@ namespace rocks::render {
 // RadiaProbeCompositeCompute·RadiaProbeFilterCompute·RadiaProbeIrradianceCompute — 5절,
 // RadiaProbeRoughCompute — 37.5o절 4.1,
 // RadiaProbeIntegrateCompute·RadiaGatherTemporalCompute — 6절,
-// RadiaShortRangeOcclusionCompute — 37.5n절 7). CS마다 저마다 일부만 쓴다. 이름이
-// …Target인 것은 앞의 같은 자원을 쓰는 view다. 장면 색과 조도의 짝 샘플러는 bilinear clamp, surface
-// cache 둘은 point clamp, 거리장은 bilinear clamp다.
+// RadiaShortRangeOcclusionCompute — 37.5n절 7, RadiaReflection…Compute 여덟 — 37.5o절 5·6). CS마다
+// 저마다 일부만 쓴다. 이름이 …Target인 것은 앞의 같은 자원을 쓰는 view다. 장면 색과 조도의 짝
+// 샘플러는 bilinear clamp, surface cache 둘은 point clamp, 거리장은 bilinear clamp다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaProbe")
 struct alignas(16) RadiaProbeParameters {
     // 화면의 표면이다. Forward+에는 GBuffer가 없다(RadiaProbeFlagGBuffer가 꺼져 있다).
@@ -55,7 +55,19 @@ struct alignas(16) RadiaProbeParameters {
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaOcclusion;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaRemainingCounts;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaRemainingRays;
+    // 반사를 추적할 타일의 목록과 수, 광선(방향과 원뿔의 반각)과 쏜 픽셀의 깊이, 모은 빛, 누적한
+    // 빛과 센 프레임이다(37.5o절 3). 추적한 빛과 맞은 거리는 radiaProbeRadiance와 radiaProbeHits다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaReflectionTiles;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaReflectionTileCounts;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaReflectionRays;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaReflectionRayDepth;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaReflectionResolved;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>>
+        radiaReflectionAccumulated;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaReflectionFrames;
     // 지난 프레임의 것이다.
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaPreviousReflection;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<float>> radiaPreviousReflectionFrames;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>>
         radiaPreviousProbePosition;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>>
@@ -124,6 +136,25 @@ struct alignas(16) RadiaProbeParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         radiaOcclusionTarget;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaReflectionTilesTarget;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaReflectionTileCountsTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        radiaReflectionRaysTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR32f>>
+        radiaReflectionRayDepthTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        radiaReflectionResolvedTarget;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        radiaReflectionAccumulatedTarget;
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<float, shader::ShaderImageR16f>>
+        radiaReflectionFramesTarget;
+    // 장면 버퍼 크기의 반사 층이다. SSR과 같은 꼴이다(rgb × 옅어짐, 옅어짐).
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        radiaReflectionLayerTarget;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaRemainingCountsTarget;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> radiaRemainingRaysTarget;
     GraphTextureUavParameter<
@@ -131,7 +162,7 @@ struct alignas(16) RadiaProbeParameters {
         radiaFeedbackTarget;
 };
 
-// 그 상수다(128 byte — 뜻은 Radia/RadiaProbeCommon.rsh).
+// 그 상수다(128 byte — 뜻은 Radia/RadiaProbeCommon.rsh와 Radia/RadiaReflectionCommon.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "RadiaProbeRoot", RootConstants)
 struct alignas(16) RadiaProbeConstants {
     shader::ShaderUint4 probeGrid;

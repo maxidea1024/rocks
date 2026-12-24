@@ -702,7 +702,21 @@ void RunRadiaSpecularConeProbes(ProbeContext& context) noexcept {
                                                        acos(fmin(fmax(cosine, -1.0), 1.0))) *
                                      closed;
                         e.value[3] = 0.0;
-                                });
+                    });
+}
+
+// 추적하는 반사의 식(37.5o절 5·6)이다.
+void RunRadiaReflectionProbes(ProbeContext& context) noexcept {
+    CheckFloatProbe(context, "RadiaReflection.Math",
+                    MakeProbeRequest(ProbeRadiaReflection, 0, Width, Height),
+                    UniformTolerance(2.0e-3, 0.0), [](uint32 c, const float*, ProbeExpectation& e) {
+                        e.value[0] = 1.0;
+                        e.value[1] = 1.0;
+                        // 원뿔의 입체각이 1 ÷ pdf다: 2π(1 − cos) = 1 ÷ pdf.
+                        const double share = exp2(-static_cast<double>(ProbeUnit(c, 3, 0)) * 16.0);
+                        e.value[2] = 2.0 * asin(sqrt(0.5 * share));
+                        e.value[3] = 15.0;
+                    });
 }
 
 void RunRayProbes(ProbeContext& context) noexcept {
@@ -958,6 +972,7 @@ void RunRandomSamplingProbes(ProbeContext& context) noexcept {
     RunRadiaWorldProbeProbes(context);
     RunRadiaOcclusionProbes(context);
     RunRadiaSpecularConeProbes(context);
+    RunRadiaReflectionProbes(context);
 }
 
 } // namespace sandbox::engine_shaders

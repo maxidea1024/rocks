@@ -20,10 +20,13 @@
 namespace sandbox::radia_test {
 
 inline constexpr rocks::uint32 RadiaSceneObjects = 3;
+inline constexpr rocks::uint32 RadiaSceneFloor = 0;
 // M_LitConstant의 자체발광이다.
 inline constexpr double RadiaSceneEmissive = 0.01;
 // M_LitConstant의 거칠기다.
 inline constexpr double RadiaSceneRoughness = 0.45;
+// 거울 바닥에 거는 M_SsrMirror의 거칠기다.
+inline constexpr double RadiaSceneMirrorRoughness = 0.05;
 // 렌더러가 넘기는 간접광 그림(37.5o절 4)의 칸이다: 앞면, 뒷면, 거친 반사(Deferred만), 짧은 거리 AO.
 inline constexpr rocks::uint32 RadiaGatherImageRoughRow = 2;
 rocks::uint32 RadiaGatherImageOcclusionRow(rocks::render::RenderPath path) noexcept;
@@ -56,6 +59,9 @@ RadiaSurfaceHit TraceObjects(const rocks::Vec3d& start, const rocks::Vec3d& dire
 bool IsClearHit(const RadiaSurfaceHit& hit, const rocks::Vec3d& start,
                 const rocks::Vec3d& direction) noexcept;
 
+// 만난 자리가 면의 가장자리에서 먼가다.
+bool IsClearSurface(const RadiaSurfaceHit& hit) noexcept;
+
 enum class RadiaShade : rocks::uint8 {
     Lit,
     Shadow,
@@ -69,6 +75,9 @@ RadiaShade ShadeOf(const RadiaSurfaceHit& hit, double margin) noexcept;
 struct RadiaSceneLight {
     double sun = 1.0;
     rocks::Vec3d sky = rocks::Vec3d::Zero();
+    // 바닥이 M_SsrMirror(금속, 자체발광 없음)다. 튕긴 빛에서는 확산으로 어림한다(surface cache와
+    // 같다).
+    bool mirrorFloor = false;
 };
 
 // 자리에 닿는 조도다. 간접광은 여러 번 튕긴 빛과 하늘빛의 합이고, seed가 같으면 값이 같다.

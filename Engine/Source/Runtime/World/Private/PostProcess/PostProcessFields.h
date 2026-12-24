@@ -230,6 +230,12 @@ void VisitPostProcessFields(Visitor& visitor) noexcept {
                  &Settings::radiaAmbientOcclusionIntensity, PostProcessRange{0.0f, 1.0f});
     visitor.Enum(&Settings::overrideReflectionMethod, &Settings::reflectionMethod,
                  ReflectionMethod::RayTraced);
+    visitor.SetNumber(&Settings::overrideRadiaReflectionQuality, &Settings::radiaReflectionQuality,
+                      PostProcessRange{0.25f});
+    visitor.Set(&Settings::overrideRadiaReflectionScreenTraces,
+                &Settings::radiaReflectionScreenTraces);
+    visitor.SetNumber(&Settings::overrideRadiaReflectionMaxRoughness,
+                      &Settings::radiaReflectionMaxRoughness, PostProcessRange{0.0f, 1.0f});
     visitor.Lerp(&Settings::overrideScreenSpaceReflectionIntensity,
                  &Settings::screenSpaceReflectionIntensity, PostProcessRange{0.0f, 100.0f});
     visitor.Lerp(&Settings::overrideScreenSpaceReflectionQuality,

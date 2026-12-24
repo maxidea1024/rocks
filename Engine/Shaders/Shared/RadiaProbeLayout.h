@@ -54,6 +54,11 @@ ROCKS_RADIA_CONSTANT RadiaProbeFlagPreviousOcclusion = 64u;
 // GBuffer D가 있다. clear coat의 바닥 법선도 담고 있다(37.5o절 4.2).
 ROCKS_RADIA_CONSTANT RadiaProbeFlagCustomData = 128u;
 ROCKS_RADIA_CONSTANT RadiaProbeFlagClearCoatBottomNormal = 256u;
+// 반사(37.5o절 5·6)에서 거리장에 맞은 자리의 장면 색을 읽는다, 거리장의 밖에서 화면을 다시 추적한다, 지난 프레임의 반사와
+// 깊이가 있다.
+ROCKS_RADIA_CONSTANT RadiaReflectionFlagHitColor = 512u;
+ROCKS_RADIA_CONSTANT RadiaReflectionFlagDistant = 1024u;
+ROCKS_RADIA_CONSTANT RadiaReflectionFlagHistory = 2048u;
 
 // ---- 확산 간접광 텍스처(radiaGather)의 칸 ----
 // view 사각형 크기의 칸을 위에서부터 앞면, 뒷면, 거친 반사(GBuffer가 있는 view만), 짧은 거리 AO(켠 view만)로 쓴다.

@@ -79,7 +79,8 @@ TEST(IndirectLighting_ResolveLowersUnavailableMethods) {
          IndirectLightingLowering::NotImplemented}};
     for (const auto& entry : giCases) {
         const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
-            PostWith(entry.gi, ReflectionMethod::ScreenSpace), {entry.rayScene});
+            PostWith(entry.gi, ReflectionMethod::ScreenSpace), render::RenderPath::Deferred,
+            {entry.rayScene});
         CHECK(resolved.requestedGi == entry.gi);
         CHECK(resolved.gi == entry.resolved);
         CHECK(resolved.giLowering == entry.reason);
@@ -100,15 +101,16 @@ TEST(IndirectLighting_ResolveLowersUnavailableMethods) {
          IndirectLightingLowering::NoRayScene}};
     for (const auto& entry : reflectionCases) {
         const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
-            PostWith(DynamicGiMethod::None, entry.reflection), {entry.rayScene});
+            PostWith(DynamicGiMethod::None, entry.reflection), render::RenderPath::Deferred,
+            {entry.rayScene});
         CHECK(resolved.requestedReflection == entry.reflection);
         CHECK(resolved.reflection == entry.resolved);
         CHECK(resolved.reflectionLowering == entry.reason);
     }
 
     // 기본 요청은 GI 없음·SSR이다(지금 동작).
-    const render::IndirectLightingResolution defaults =
-        render::ResolveIndirectLightingMethods(render::PostSettings{}, {});
+    const render::IndirectLightingResolution defaults = render::ResolveIndirectLightingMethods(
+        render::PostSettings{}, render::RenderPath::Deferred, {});
     CHECK(defaults.gi == DynamicGiMethod::None &&
           defaults.reflection == ReflectionMethod::ScreenSpace);
     CHECK(defaults.giLowering == IndirectLightingLowering::None &&
@@ -137,7 +139,8 @@ TEST(IndirectLighting_RadiaReasonOrder) {
         caps.meshDistanceFields = entry.fields;
         caps.radiaReflectionsImplemented = entry.implemented;
         const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
-            PostWith(DynamicGiMethod::Radia, ReflectionMethod::Radia), caps);
+            PostWith(DynamicGiMethod::Radia, ReflectionMethod::Radia), render::RenderPath::Deferred,
+            caps);
         const bool usable = entry.reason == IndirectLightingLowering::None;
         CHECK(resolved.giLowering == entry.reason && resolved.reflectionLowering == entry.reason);
         CHECK(resolved.gi == (usable ? DynamicGiMethod::Radia : DynamicGiMethod::None));
@@ -148,21 +151,67 @@ TEST(IndirectLighting_RadiaReasonOrder) {
     render::IndirectLightingCaps caps;
     caps.radiaImplemented = caps.radiaDevice = caps.meshDistanceFields = true;
     const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
-        PostWith(DynamicGiMethod::Radia, ReflectionMethod::Radia), caps);
+        PostWith(DynamicGiMethod::Radia, ReflectionMethod::Radia), render::RenderPath::Deferred,
+        caps);
     CHECK(resolved.gi == DynamicGiMethod::Radia &&
           resolved.giLowering == IndirectLightingLowering::None);
     CHECK(resolved.reflection == ReflectionMethod::ScreenSpace &&
           resolved.reflectionLowering == IndirectLightingLowering::NotImplemented);
 }
 
-// 배율 셋은 색 × 세기(음수 세기는 0)이고 결정이 Radia인 축만 정적 배율이 0이다(UE Lumen 규칙).
+// Radia 반사는 켜져 있고, 결정된 GI가 Radia이고, Deferred view일 때만 쓴다(37.5o절 6.4).
+TEST(IndirectLighting_RadiaReflectionNeedsRadiaAndDeferred) {
+    using render::DynamicGiMethod;
+    using render::IndirectLightingLowering;
+    using render::ReflectionMethod;
+    using render::RenderPath;
+    const struct {
+        DynamicGiMethod gi;
+        RenderPath path;
+        bool enabled;
+        IndirectLightingLowering reason;
+    } cases[] = {
+        {DynamicGiMethod::Radia, RenderPath::Deferred, true, IndirectLightingLowering::None},
+        {DynamicGiMethod::Radia, RenderPath::ForwardPlus, true,
+         IndirectLightingLowering::NeedsDeferredPath},
+        {DynamicGiMethod::None, RenderPath::Deferred, true,
+         IndirectLightingLowering::NeedsRadiaGlobalIllumination},
+        {DynamicGiMethod::VoxelConeTracing, RenderPath::ForwardPlus, true,
+         IndirectLightingLowering::NeedsRadiaGlobalIllumination},
+        {DynamicGiMethod::Radia, RenderPath::Deferred, false, IndirectLightingLowering::TurnedOff}};
+    for (const auto& entry : cases) {
+        render::IndirectLightingCaps caps;
+        caps.radiaImplemented = caps.radiaDevice = caps.meshDistanceFields = true;
+        caps.voxelConeTracingImplemented = caps.voxelConeTracingDevice = true;
+        caps.radiaReflectionsImplemented = true;
+        caps.radiaReflectionsEnabled = entry.enabled;
+        const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
+            PostWith(entry.gi, ReflectionMethod::Radia), entry.path, caps);
+        CHECK(resolved.gi == entry.gi);
+        CHECK(resolved.reflectionLowering == entry.reason);
+        CHECK(resolved.reflection == (entry.reason == IndirectLightingLowering::None
+                                          ? ReflectionMethod::Radia
+                                          : ReflectionMethod::ScreenSpace));
+    }
+
+    // GI를 요청했어도 낮춰져 Radia가 아니면 반사도 쓰지 못한다. 사유는 같은 것이다.
+    render::IndirectLightingCaps caps;
+    caps.radiaImplemented = caps.radiaDevice = caps.radiaReflectionsImplemented = true;
+    const render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(
+        PostWith(DynamicGiMethod::Radia, ReflectionMethod::Radia), RenderPath::Deferred, caps);
+    CHECK(resolved.reflectionLowering == IndirectLightingLowering::NoMeshDistanceFields);
+}
+
+// 배율 셋은 색 × 세기(음수 세기는 0)다. 결정된 GI가 Radia면 정적 diffuse만 0이고, 정적 반사는
+// 방식과 상관없이 그대로다(37.5o절 RDD134).
 TEST(IndirectLighting_ScalesFollowColorIntensityAndRadia) {
     render::PostSettings post;
     post.indirectLightingColor[0] = 0.5f;
     post.indirectLightingColor[1] = 1.0f;
     post.indirectLightingColor[2] = 2.0f;
     post.indirectLightingIntensity = 2.0f;
-    render::IndirectLightingResolution resolved = render::ResolveIndirectLightingMethods(post, {});
+    render::IndirectLightingResolution resolved =
+        render::ResolveIndirectLightingMethods(post, render::RenderPath::Deferred, {});
     render::IndirectLightingScales scales = render::ComputeIndirectLightingScales(post, resolved);
     CHECK(SameScale(scales.indirect, 1.0f, 2.0f, 4.0f));
     CHECK(SameScale(scales.precomputedDiffuse, 1.0f, 2.0f, 4.0f));
@@ -174,7 +223,7 @@ TEST(IndirectLighting_ScalesFollowColorIntensityAndRadia) {
     CHECK(SameScale(scales.precomputedSpecular, 1.0f, 2.0f, 4.0f));
     resolved.reflection = render::ReflectionMethod::Radia;
     scales = render::ComputeIndirectLightingScales(post, resolved);
-    CHECK(SameScale(scales.precomputedSpecular, 0.0f, 0.0f, 0.0f));
+    CHECK(SameScale(scales.precomputedSpecular, 1.0f, 2.0f, 4.0f));
     CHECK(SameScale(scales.indirect, 1.0f, 2.0f, 4.0f));
 
     post.indirectLightingIntensity = -1.0f;
@@ -210,7 +259,7 @@ TEST(IndirectLighting_ViewCarriesResolutionAndScales) {
     auto made = render::MakeRenderView(desc);
     REQUIRE(made);
     const render::IndirectLightingResolution resolved =
-        render::ResolveIndirectLightingMethods(made.Value().post, {});
+        render::ResolveIndirectLightingMethods(made.Value().post, made.Value().renderPath, {});
     CHECK(resolved.requestedGi == render::DynamicGiMethod::Radia);
     CHECK(resolved.gi == render::DynamicGiMethod::None);
     render::ViewConstants constants;

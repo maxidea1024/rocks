@@ -196,7 +196,7 @@ TEST(MaterialSourceWriter_RefractionCoverageDefine) {
     REQUIRE(Generate(fixture, traits, ignored));
     CHECK(Contains(ignored.source.text.View(), define));
     // 굴절하지 않는 머티리얼은 방식을 쓰지 않는다.
-    traits.usesDistortion = false;
+    traits.refractionMethod = RefractionMethod::None;
     Generated plain(env.allocator);
     REQUIRE(Generate(fixture, traits, plain));
     CHECK(!Contains(plain.source.text.View(), define));

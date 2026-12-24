@@ -4854,6 +4854,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaReflectionMaxRoughness",
+      "id": "d5d7fc35415949f29df3cddda8504429",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaReflectionQuality",
+      "id": "74ef3385203d4cf9a5371d37a36bbc66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaReflectionScreenTraces",
+      "id": "36eaf0c637f64ddfbf422ababd666b7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideRadiaSceneDetail",
       "id": "99dc7b59b6394edc8ba19a3295294363",
       "aliases": [],
@@ -5094,6 +5115,27 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::radiaMaxTraceDistance",
       "id": "b53f378d38114d1eaf88c2db2ad9c5da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaReflectionMaxRoughness",
+      "id": "6a4b0c6b8712458cb9c0121cd3c2ffce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaReflectionQuality",
+      "id": "cc274630341c4727a79e8adf994d2b95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaReflectionScreenTraces",
+      "id": "6318322b102d47258395be661556e630",
       "aliases": [],
       "retired": false
     },

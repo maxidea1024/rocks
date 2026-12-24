@@ -294,6 +294,31 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.short_range_ao.foreground_fraction", "0.5"));
     REQUIRE(Assign(context, "render.radia.short_range_ao.foreground_power", "2"));
     REQUIRE(Assign(context, "render.radia.short_range_ao.neighborhood_clamp", "3"));
+    REQUIRE(Assign(context, "render.radia.reflection.enabled", "0"));
+    REQUIRE(Assign(context, "render.radia.reflection.downsample", "2"));
+    REQUIRE(Assign(context, "render.radia.reflection.max_roughness", "0.3"));
+    REQUIRE(Assign(context, "render.radia.reflection.foliage_max_roughness", "0.2"));
+    REQUIRE(Assign(context, "render.radia.reflection.roughness_fade", "0.2"));
+    REQUIRE(Assign(context, "render.radia.reflection.sampling_bias", "0.3"));
+    REQUIRE(Assign(context, "render.radia.reflection.max_ray_intensity", "20"));
+    REQUIRE(Assign(context, "render.radia.reflection.screen_traces", "0"));
+    REQUIRE(Assign(context, "render.radia.reflection.screen_traces.iterations", "30"));
+    REQUIRE(Assign(context, "render.radia.reflection.screen_traces.thickness", "0.01"));
+    REQUIRE(Assign(context, "render.radia.reflection.screen_traces.history_thickness", "0.02"));
+    REQUIRE(Assign(context, "render.radia.reflection.scene_color_at_hit", "0"));
+    REQUIRE(Assign(context, "render.radia.reflection.distant_screen_traces", "0"));
+    REQUIRE(Assign(context, "render.radia.reflection.distant_screen_traces.max_distance", "1000"));
+    REQUIRE(Assign(context, "render.radia.reflection.reconstruction", "0"));
+    REQUIRE(Assign(context, "render.radia.reflection.reconstruction.samples", "6"));
+    REQUIRE(Assign(context, "render.radia.reflection.reconstruction.radius", "4"));
+    REQUIRE(Assign(context, "render.radia.reflection.temporal", "0"));
+    REQUIRE(Assign(context, "render.radia.reflection.temporal.max_frames", "8"));
+    REQUIRE(Assign(context, "render.radia.reflection.temporal.clamp_scale", "2"));
+    REQUIRE(Assign(context, "render.radia.reflection.temporal.distance_threshold", "0.05"));
+    REQUIRE(Assign(context, "render.radia.reflection.spatial_filter", "0"));
+    REQUIRE(Assign(context, "render.radia.reflection.spatial_filter.radius", "6"));
+    REQUIRE(Assign(context, "render.radia.reflection.spatial_filter.samples", "7"));
+    REQUIRE(Assign(context, "render.radia.reflection.feedback", "0"));
     REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
     REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
     REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
@@ -394,6 +419,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     radia.worldProbe = render::RadiaWorldProbeSettings{
         false, 3, 1000.0f, 1.5f, 32, 64, 16, 50, 4, 2.0f, 3000.0f, false, 15.0f, true};
     radia.occlusion = render::RadiaOcclusionSettings{false, 1, 4, 5, 0.5f, 2.0f, 3.0f};
+    radia.reflection = render::RadiaReflectionSettings{
+        false,   2,     0.3f, 0.2f, 0.2f,  0.3f, 20.0f, false, 30,    0.01f, 0.02f, false, false,
+        1000.0f, false, 6,    4.0f, false, 8,    2.0f,  0.05f, false, 6.0f,  7,     false};
     CHECK(system.radia == radia);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 

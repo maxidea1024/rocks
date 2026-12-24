@@ -1,0 +1,171 @@
+#include "RadiaTraceBindings.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/RadiaSceneQuality.h>
+#include <Renderer/SkyLightGpu.h>
+#include <RendererShaders/RadiaShaderTypes.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/RadiaProbeLayout.h>
+#include <Shared/RadiaWorldProbeLayout.h>
+
+#include "DistanceFieldBindings.h"
+#include "EngineComputeDispatch.h"
+#include "PostPassHelpers.h"
+
+namespace rocks::render::radia_trace {
+
+namespace {
+
+// 광선의 시작을 표면에서 띄우는 거리(cm)다(UE r.Lumen.DiffuseIndirect.SurfaceBias).
+constexpr float RadiaProbeSurfaceBias = 5.0f;
+// 카메라에서 이 거리(cm)부터 객체마다의 거리장을 쓰지 않는다(UE
+// r.Lumen.DiffuseIndirect.CardTraceEndDistanceFromCamera).
+constexpr float RadiaProbeMeshTraceEnd = 4000.0f;
+// 막힌 광선에 하늘을 다 더하는 거리의 가장 작은 값(cm)이다.
+constexpr float RadiaProbeMinFullLeakDistance = 0.1f;
+// half가 담는 가장 큰 값이다.
+constexpr float RadiaProbeMaxLeak = 65504.0f;
+
+bool HasTracedScene(const RadiaProbeHistory& previous) noexcept {
+    return !previous.sceneColor.IsNull() && !previous.sceneDepth.IsNull();
+}
+
+} // namespace
+
+graphics::PipelineBindingNames FieldNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[0] = RadiaWorldProbeTableName;
+    names.bufferViews[1] = RadiaWorldProbeCellsName;
+    names.bufferViews[2] = RadiaRemainingCountsName;
+    names.bufferViews[3] = RadiaRemainingRaysName;
+    names.bufferViews[4] = DistanceFieldObjectsName;
+    names.bufferViews[5] = DistanceFieldAssetsName;
+    names.bufferViews[6] = DistanceFieldIndirectionName;
+    names.bufferViews[7] = DistanceFieldObjectRowsName;
+    names.bufferViews[8] = GlobalDistanceFieldClipmapsName;
+    names.bufferViews[9] = GlobalDistanceFieldPageTableName;
+    names.bufferViews[10] = GlobalDistanceFieldPageObjectsName;
+    names.bufferViews[11] = RadiaCardsName;
+    names.bufferViews[12] = RadiaMeshCardsName;
+    names.bufferViews[13] = RadiaPagesName;
+    names.bufferViews[14] = RadiaCardPagesName;
+    names.bufferViews[15] = RadiaInstancesName;
+    return names;
+}
+
+graphics::PipelineBindingNames TraceNames(const graphics::PipelineBindingNames& read) noexcept {
+    graphics::PipelineBindingNames names = read;
+    names.writableTextures[0] = RadiaProbeRadianceTargetName;
+    names.writableTextures[1] = RadiaProbeHitsTargetName;
+    names.writableBuffers[2] = RadiaRemainingCountsTargetName;
+    names.writableBuffers[3] = RadiaRemainingRaysTargetName;
+    names.writableTextures[4] = RadiaFeedbackTargetName;
+    return names;
+}
+
+Result<RadiaWorldProbeBinding> MakeEmptyWorldProbes(RenderGraph& graph) noexcept {
+    using Out = Result<RadiaWorldProbeBinding>;
+    const shader::ShaderFloat4 rows[RadiaWorldProbeTableHead]{};
+    auto table = UploadFloat4Buffer(graph, rows, "RadiaEmptyWorldProbeTable");
+    auto cells = engine_compute::UploadRawBuffer(graph, {}, "RadiaEmptyWorldProbeCells");
+    auto texture = post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA16Float,
+                                              "RadiaEmptyWorldProbeAtlas");
+    if (!table || !cells || !texture) {
+        return Out::Failure(!table ? table.Error() : !cells ? cells.Error() : texture.Error());
+    }
+
+    RadiaWorldProbeBinding binding;
+    binding.table = table.Value();
+    binding.cells = cells.Value();
+    binding.radiance = texture.Value();
+    binding.hitDistance = texture.Value();
+    return Out::Success(binding);
+}
+
+void FillInputs(const RadiaProbeInputs& inputs, const RadiaWorldProbeBinding& worldProbes,
+                GraphTexture missing, radia_lighting::GraphViews& views,
+                RadiaProbeParameters& out) noexcept {
+    const auto orFallback = [&](GraphTexture texture) noexcept {
+        return texture.IsNull() ? missing : texture;
+    };
+    const auto linearClamp = post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    out.sceneDepth.texture = inputs.sceneDepth;
+    out.sceneDepth.sampler = radia_lighting::TexelSampler();
+    out.gbufferA.view = views.Read(orFallback(inputs.gbufferA));
+    out.gbufferB.view = views.Read(orFallback(inputs.gbufferB));
+    out.gbufferD.view = views.Read(orFallback(inputs.gbufferD));
+    out.sceneVelocity.view = views.Read(orFallback(inputs.velocity));
+    out.radiaClosestHzb.view = views.Read(inputs.closestHzb);
+    out.radiaProbeNoise.view = views.Read(inputs.blueNoise);
+
+    out.radiaPreviousSceneColor.texture = orFallback(inputs.previous.sceneColor);
+    out.radiaPreviousSceneColor.sampler = linearClamp;
+    out.radiaPreviousSceneDepth.view = views.Read(orFallback(inputs.previous.sceneDepth));
+
+    FillDistanceFieldBinding(inputs.meshFields, out);
+    out.distanceFieldObjectRows.view = inputs.meshFields.gpuRowObjects;
+    FillGlobalDistanceFieldBinding(inputs.globalField, out);
+    out.globalDistanceFieldPageObjects.view = inputs.globalField.pageObjects;
+    out.radiaCards.view = inputs.scene.cards;
+    out.radiaMeshCards.view = inputs.scene.meshCards;
+    out.radiaPages.view = inputs.scene.pages;
+    out.radiaCardPages.view = inputs.scene.cardPages;
+    out.radiaInstances.view = inputs.scene.instances;
+    out.radiaSurfaceDepth.texture = inputs.surface.depth;
+    out.radiaSurfaceDepth.sampler = radia_lighting::TexelSampler();
+    out.radiaSurfaceValues.texture = inputs.lighting.final;
+    out.radiaSurfaceValues.sampler = radia_lighting::TexelSampler();
+    out.radiaSkyCube.texture = inputs.skyCube;
+    out.radiaSkyCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
+    out.radiaWorldProbeTable.view = worldProbes.table;
+    out.radiaWorldProbeCells.view = worldProbes.cells;
+    out.radiaWorldProbeRadiance.texture = worldProbes.radiance;
+    out.radiaWorldProbeRadiance.sampler = linearClamp;
+    out.radiaWorldProbeHitDistance.view = views.Read(worldProbes.hitDistance);
+    out.radiaFeedbackTarget.view = views.Write(inputs.feedback.board);
+}
+
+uint32 FlagsOf(const RadiaProbeInputs& inputs) noexcept {
+    uint32 flags = 0;
+    flags |= !inputs.gbufferA.IsNull() ? RadiaProbeFlagGBuffer : 0u;
+    flags |= !inputs.gbufferD.IsNull() ? RadiaProbeFlagCustomData : 0u;
+    flags |= inputs.clearCoatBottomNormal ? RadiaProbeFlagClearCoatBottomNormal : 0u;
+    flags |= HasTracedScene(inputs.previous) ? RadiaProbeFlagPreviousScene : 0u;
+    flags |= !inputs.velocity.IsNull() ? RadiaProbeFlagVelocity : 0u;
+    return flags;
+}
+
+RadiaProbeConstants MakeConstants(const RadiaProbeInputs& inputs) noexcept {
+    const RadiaProbeSettings& probe = inputs.settings.probe;
+    const float maxTraceDistance = RadiaMaxTraceDistanceOf(inputs.settings, inputs.quality);
+    // 막힌 광선에 더하는 하늘의 비율이다(채널마다 half).
+    uint32 leak[3];
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const float amount = math::Max(inputs.quality.skylightLeaking, 0.0f) *
+                             math::Max(inputs.quality.skylightLeakingTint[channel], 0.0f);
+        leak[channel] = platform::PlatformMath::FloatToHalf(math::Min(amount, RadiaProbeMaxLeak));
+    }
+
+    RadiaProbeConstants constants{};
+    constants.probePreviousColor = shader::ShaderFloat4{
+        inputs.previous.sceneColorUvScale.x, inputs.previous.sceneColorUvScale.y,
+        inputs.previous.sceneColorUvBias.x, inputs.previous.sceneColorUvBias.y};
+    constants.probeField =
+        shader::ShaderFloat4{RadiaProbeSurfaceBias, probe.meshTraceDistance,
+                             1.0f / RadiaCachedPreExposureOf(inputs.settings), 0.0f};
+    constants.probeFeedback = shader::ShaderUint4{
+        inputs.feedback.tileSize | (static_cast<uint32>(inputs.feedback.jitter.x) << 8u) |
+            (static_cast<uint32>(inputs.feedback.jitter.y) << 16u),
+        inputs.feedback.firstRow, leak[0] | (leak[1] << 16u), leak[2]};
+    constants.probeScale = shader::ShaderFloat4{
+        inputs.settings.feedback.levelBias, inputs.previous.sceneColorScale,
+        math::Clamp(inputs.quality.fullSkylightLeakingDistance, RadiaProbeMinFullLeakDistance,
+                    math::Max(maxTraceDistance, RadiaProbeMinFullLeakDistance)),
+        math::Max(RadiaProbeMeshTraceEnd, probe.meshTraceDistance)};
+    return constants;
+}
+
+} // namespace rocks::render::radia_trace

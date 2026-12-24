@@ -9,7 +9,8 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RadiaProbeLayout.h>
 
-// 화면 probe와 확산 간접광의 지난 프레임이다(Docs/Design/Renderer 37.5m절 6). 렌더 lane에서만 쓴다.
+// 화면 probe와 확산 간접광, 반사의 지난 프레임이다(Docs/Design/Renderer 37.5m절 6·37.5o절 3). 렌더
+// lane에서만 쓴다.
 //
 // 사용 예:
 //   history.BeginFrame(handles, views, retired);          // 그래프를 기록하기 전
@@ -26,6 +27,11 @@ struct RadiaGatherHistory {
     RenderHandle probeRadiance;
     RenderHandle gather;
     RenderHandle sceneDepth;
+    // 추적한 반사(RadiaReflectionTargets::accumulated·frames)다. 추적하지 않은 view는 null이다.
+    RenderHandle reflection;
+    RenderHandle reflectionFrames;
+    // 반사에 곱해 둔 노출이다.
+    float preExposure = 1.0f;
     // probe의 배치다. 이번 배치와 다르면 probe의 것은 쓰지 못한다(간접광과 깊이는 화면 UV로
     // 읽으므로 크기가 달라도 쓴다).
     RadiaProbeLayout layout;

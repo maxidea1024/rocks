@@ -1,105 +1,19 @@
 // 화면에서 끝나지 않은 광선을 거리장으로 잇는다(엔진 셰이더 타입 RadiaProbeFieldTraceCompute — Docs/Design/Renderer 37.5m절
 // 4, UE LumenScreenProbeTracing.usf ScreenProbeTraceMeshSDFsCS·ScreenProbeTraceVoxelsCS). thread 하나가 광선 하나다.
-// 가까이는 전역 거리장의 객체 격자에서 찾은 객체마다의 거리장, 그 뒤는 전역 거리장이다. 맞으면 surface cache의 최종 조명,
-// 빗나가면 하늘이다. world probe가 덮는 자리의 광선은 짧은 거리까지만 가고, 빗나가면 world probe를 읽는다(37.5n절 6).
+// 맞으면 surface cache의 최종 조명, 빗나가면 하늘이다. world probe가 덮는 자리의 광선은 짧은 거리까지만 가고, 빗나가면
+// world probe를 읽는다(37.5n절 6).
 // 아래 파일들이 읽는 자원의 이름은 이 파일의 파라미터에 있다.
-#include "/Engine/Private/Radia/RadiaProbeCommon.rsh"
-
-#include "/Engine/Private/DistanceField/DistanceFieldObjectTrace.rsh"
-#include "/Engine/Private/Math/ScreenNoise.rsh"
-#include "/Engine/Private/Radia/RadiaHitLighting.rsh"
+#include "/Engine/Private/Radia/RadiaFieldTrace.rsh"
 #include "/Engine/Private/Radia/RadiaProbeSky.rsh"
 #include "/Engine/Private/Radia/RadiaSurfaceFeedback.rsh"
 #include "/Engine/Private/Radia/RadiaWorldProbeSampling.rsh"
-
-// 객체 격자의 칸을 따라가는 걸음 수의 상한과, 본 객체를 기억하는 수다.
-#define RADIA_PROBE_CELL_STEPS 8u
-#define RADIA_PROBE_SEEN_OBJECTS 8u
-// 객체마다의 거리장을 쓰는 거리는 카메라에서 이 비율부터 줄어든다(끝까지의 1 ÷ 6).
-static const float RadiaMeshTraceFadeScale = 6.0;
-
-struct RadiaMeshFieldHit {
-    bool found;
-    float distanceAlong;
-    uint object;
-};
-
-// 광선이 [from, to]에서 만나는 가장 가까운 객체다. 전역 거리장의 칸마다 가까운 객체 넷만 본다.
-RadiaMeshFieldHit TraceRadiaMeshFields(float3 start, float3 direction, float from, float to) {
-    RadiaMeshFieldHit nearest;
-    nearest.found = false;
-    nearest.distanceAlong = to;
-    nearest.object = 0u;
-    uint rows = 0u;
-    distanceFieldObjectRows.GetDimensions(rows);
-    uint seen[RADIA_PROBE_SEEN_OBJECTS];
-    [unroll]
-    for (uint clearIndex = 0u; clearIndex < RADIA_PROBE_SEEN_OBJECTS; ++clearIndex) {
-        seen[clearIndex] = GlobalDistanceFieldNoObject;
-    }
-
-    uint seenCount = 0u;
-    float time = from;
-    const uint clipmapCount = GlobalDistanceFieldClipmapCount();
-    [loop]
-    for (uint stepIndex = 0u; stepIndex < RADIA_PROBE_CELL_STEPS && time < nearest.distanceAlong; ++stepIndex) {
-        const float3 position = start + direction * time;
-        const uint clipmap = GlobalDistanceFieldClipmapOf(position);
-        float cellLength = to;
-        if (clipmap < clipmapCount) {
-            cellLength = LoadGlobalDistanceFieldClipmap(clipmap).voxelLength *
-                         (float(GlobalDistanceFieldUniquePageSize) / float(GlobalDistanceFieldObjectCellsPerAxis));
-            const uint4 objects = LoadGlobalDistanceFieldObjects(position, clipmap);
-            [loop]
-            for (uint entry = 0u; entry < GlobalDistanceFieldObjectsPerCell; ++entry) {
-                const uint row = objects[entry] & GlobalDistanceFieldObjectRowMask;
-                bool fresh = objects[entry] != GlobalDistanceFieldNoObject && row < rows;
-                [unroll]
-                for (uint earlier = 0u; earlier < RADIA_PROBE_SEEN_OBJECTS; ++earlier) {
-                    fresh = fresh && seen[earlier] != row;
-                }
-
-                if (fresh) {
-                    seen[seenCount % RADIA_PROBE_SEEN_OBJECTS] = row;
-                    ++seenCount;
-                    const uint number = distanceFieldObjectRows.Load(row);
-                    if (number != DistanceFieldNoObject) {
-                        const DistanceFieldObject object = LoadDistanceFieldObject(number);
-                        // 격자는 몇 프레임에 한 번 만들므로 행의 주인이 바뀌었을 수 있다.
-                        if (object.sceneRow == int(row)) {
-                            const float3 objectStart = DistanceFieldRelativePosition(
-                                object, cameraPositionHigh, cameraPositionLow + (start + direction * from));
-                            const DistanceFieldObjectHit hit = TraceDistanceFieldObject(
-                                object, objectStart, direction, nearest.distanceAlong - from);
-                            if (hit.found && from + hit.distanceAlong < nearest.distanceAlong) {
-                                nearest.found = true;
-                                nearest.distanceAlong = from + hit.distanceAlong;
-                                nearest.object = number;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        time += cellLength;
-    }
-
-    return nearest;
-}
-
-// 되먹임의 자리(Radia/RadiaSurfaceFeedback.rsh의 control)다.
-uint4 RadiaProbeFeedbackControl() {
-    const uint tile = RadiaProbeRoot.probeFeedback.x;
-    return uint4(tile & 255u, (tile >> 8u) & 255u, (tile >> 16u) & 255u, RadiaProbeRoot.probeFeedback.y);
-}
 
 // 이 광선이 되먹임을 적는 픽셀인가다. 타일마다 probe 하나가 광선 하나를 적는다.
 bool RadiaProbeWritesFeedback(uint2 texel, out uint2 pixel) {
     const uint2 scaled = texel * RadiaProbeRoot.probeGrid.w;
     const uint side = RadiaProbeRoot.probeTrace.x;
     pixel = scaled / side;
-    const uint4 control = RadiaProbeFeedbackControl();
+    const uint4 control = RadiaTraceFeedbackControl();
     const uint tile = control.x;
     bool writes = false;
     if (tile != 0u && all(scaled % side < RadiaProbeRoot.probeGrid.ww) && all(pixel < uint2(renderSize))) {
@@ -133,67 +47,32 @@ void RadiaProbeFieldTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : S
         const float3 start = probe.xyz + facing * bias;
         // 화면 추적은 표면의 뒤로 조금 들어가 멈출 수 있다.
         const float reached = max(asfloat(entry.y) - 2.0 * bias, bias);
-        const float fade =
-            saturate(RadiaMeshTraceFadeScale * (1.0 - probe.w / max(RadiaProbeRoot.probeScale.w, 1.0)));
-        const float meshRange = min(RadiaProbeRoot.probeField.y * fade, maxDistance);
-
-        RadiaSurfaceSampling sampling;
-        sampling.bias = RadiaMeshHitBias;
-        sampling.encoding = RadiaSurfaceLinear;
-        sampling.finest = true;
-        sampling.atlasSize = float(RadiaProbeRoot.probeControl.w);
-        uint4 objects = GlobalDistanceFieldNoObject.xxxx;
-        float3 normal = float3(0.0, 0.0, 1.0);
-        float strength = 1.0;
+        RadiaFieldRay ray;
+        ray.start = start;
+        ray.direction = direction;
+        ray.reached = reached;
+        ray.meshRange = min(RadiaMeshRangeAt(probe.w), maxDistance);
+        ray.globalPull = 0.0;
+        ray.maxDistance = maxDistance;
+        ray.noisePixel = float2(texel) + 0.5;
+        ray.noiseFrame = RadiaProbeRoot.probeTrace.w % RadiaProbeSequence;
+        ray.stepScale = 1.0;
+        ray.expandsByRayDistance = true;
+        const RadiaFieldHit field = TraceRadiaFields(ray);
         RadiaProbeHit hit;
-        hit.found = false;
+        hit.found = field.found;
         // 거리장에서는 맞은 자리의 속도를 모른다.
         hit.moving = false;
-        hit.distanceAlong = maxDistance;
-        float globalStart = reached;
-        if (reached < meshRange) {
-            const RadiaMeshFieldHit mesh = TraceRadiaMeshFields(start, direction, reached, meshRange);
-            globalStart = meshRange;
-            if (mesh.found) {
-                const DistanceFieldObject object = LoadDistanceFieldObject(mesh.object);
-                hit.found = true;
-                hit.distanceAlong = mesh.distanceAlong;
-                const float3 position = start + direction * mesh.distanceAlong;
-                normal = DistanceFieldObjectHitNormal(
-                    object, DistanceFieldRelativePosition(object, cameraPositionHigh, cameraPositionLow + position));
-                objects = RadiaMeshHitObjects(object.sceneRow);
-            }
-        }
-
-        if (!hit.found && globalStart < maxDistance) {
-            GlobalDistanceFieldRay ray = MakeGlobalDistanceFieldRay(start, direction, globalStart, maxDistance);
-            ray.ditheredTransparency = true;
-            ray.noisePixel = float2(texel) + 0.5;
-            ray.noiseFrame = RadiaProbeRoot.probeTrace.w % RadiaProbeSequence;
-            const GlobalDistanceFieldHit field = TraceGlobalDistanceField(ray);
-            if (field.found) {
-                const float3 position = start + direction * field.distanceAlong;
-                hit.found = true;
-                hit.distanceAlong = field.distanceAlong;
-                normal = GlobalDistanceFieldNormal(position, field.clipmap);
-                objects = RadiaGlobalHitObjects(position, normal, field.clipmap);
-                sampling.bias = RadiaGlobalHitBias(field.clipmap);
-                strength = RadiaGlobalHitFade(ray, field);
-            }
-        }
-
+        hit.distanceAlong = field.distanceAlong;
         float3 radiance = float3(0.0, 0.0, 0.0);
         if (hit.found) {
-            const RadiaSurfaceSum sum =
-                SampleRadiaObjects(objects, start + direction * hit.distanceAlong, normal, sampling);
-            radiance = RadiaSurfaceValue(sum) * (RadiaProbeRoot.probeField.z * preExposure * strength) +
-                       RadiaProbeSkyLeak(direction, hit.distanceAlong);
+            radiance = RadiaFieldRadiance(field) + RadiaProbeSkyLeak(direction, hit.distanceAlong);
             uint2 feedbackPixel;
             if (RadiaProbeWritesFeedback(texel, feedbackPixel)) {
                 // 칸 하나의 원뿔이 맞은 자리에서 덮는 반지름이다.
                 const float cells = float(RadiaProbeRoot.probeTrace.x << chosen.level);
                 const float radius = hit.distanceAlong * (2.0 / cells);
-                WriteRadiaFeedback(feedbackPixel, RadiaProbeFeedbackControl(), sum, radius,
+                WriteRadiaFeedback(feedbackPixel, RadiaTraceFeedbackControl(), field.sum, radius,
                                    RadiaProbeRoot.probeScale.x);
             }
         } else if (coverage.covered) {

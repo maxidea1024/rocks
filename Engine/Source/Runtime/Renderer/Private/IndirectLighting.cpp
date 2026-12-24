@@ -49,7 +49,33 @@ IndirectLightingLowering IndirectGiLowering(DynamicGiMethod method,
     return IndirectLightingLowering::NotImplemented;
 }
 
-IndirectLightingLowering IndirectReflectionLowering(ReflectionMethod method,
+// Radia 반사를 쓸 수 없는 사유다(37.5o절 6.4). 간접광과 같은 사유가 먼저다.
+IndirectLightingLowering RadiaReflectionLowering(DynamicGiMethod gi, RenderPath path,
+                                                 const IndirectLightingCaps& caps) noexcept {
+    if (!caps.radiaReflectionsImplemented) {
+        return IndirectLightingLowering::NotImplemented;
+    }
+
+    const IndirectLightingLowering radia = RadiaLowering(caps);
+    if (radia != IndirectLightingLowering::None) {
+        return radia;
+    }
+
+    if (!caps.radiaReflectionsEnabled) {
+        return IndirectLightingLowering::TurnedOff;
+    }
+
+    if (gi != DynamicGiMethod::Radia) {
+        return IndirectLightingLowering::NeedsRadiaGlobalIllumination;
+    }
+
+    return path == RenderPath::Deferred ? IndirectLightingLowering::None
+                                        : IndirectLightingLowering::NeedsDeferredPath;
+}
+
+// gi는 결정된 간접광 방식이다.
+IndirectLightingLowering IndirectReflectionLowering(ReflectionMethod method, DynamicGiMethod gi,
+                                                    RenderPath path,
                                                     const IndirectLightingCaps& caps) noexcept {
     switch (method) {
     case ReflectionMethod::None:
@@ -59,8 +85,7 @@ IndirectLightingLowering IndirectReflectionLowering(ReflectionMethod method,
         return caps.rayScene ? IndirectLightingLowering::NotImplemented
                              : IndirectLightingLowering::NoRayScene;
     case ReflectionMethod::Radia:
-        return caps.radiaReflectionsImplemented ? RadiaLowering(caps)
-                                                : IndirectLightingLowering::NotImplemented;
+        return RadiaReflectionLowering(gi, path, caps);
     }
 
     return IndirectLightingLowering::NotImplemented;
@@ -78,7 +103,7 @@ Vec3 IndirectScaleOf(const PostSettings& post) noexcept {
 } // namespace
 
 IndirectLightingResolution
-ResolveIndirectLightingMethods(const PostSettings& post,
+ResolveIndirectLightingMethods(const PostSettings& post, RenderPath path,
                                const IndirectLightingCaps& caps) noexcept {
     IndirectLightingResolution out;
     out.requestedGi = post.dynamicGlobalIlluminationMethod;
@@ -98,7 +123,8 @@ ResolveIndirectLightingMethods(const PostSettings& post,
     }
 
     out.requestedReflection = post.reflectionMethod;
-    out.reflectionLowering = IndirectReflectionLowering(out.requestedReflection, caps);
+    out.reflectionLowering =
+        IndirectReflectionLowering(out.requestedReflection, out.gi, path, caps);
     out.reflection = out.reflectionLowering == IndirectLightingLowering::None
                          ? out.requestedReflection
                          : ReflectionMethod::ScreenSpace;
@@ -110,11 +136,11 @@ ComputeIndirectLightingScales(const PostSettings& post,
                               const IndirectLightingResolution& resolution) noexcept {
     IndirectLightingScales out;
     out.indirect = IndirectScaleOf(post);
-    // Radia가 GI·반사를 맡으면 라이트맵 GI·반사 capture를 끈다(UE R/SceneRendering.cpp:2052–2067).
+    // Radia가 GI를 맡으면 라이트맵 GI를 끈다(UE R/SceneRendering.cpp:2052–2067). 반사 capture는
+    // 끄지 않는다(37.5o절 RDD134).
     out.precomputedDiffuse =
         resolution.gi == DynamicGiMethod::Radia ? Vec3(0.0f, 0.0f, 0.0f) : out.indirect;
-    out.precomputedSpecular =
-        resolution.reflection == ReflectionMethod::Radia ? Vec3(0.0f, 0.0f, 0.0f) : out.indirect;
+    out.precomputedSpecular = out.indirect;
     return out;
 }
 
@@ -130,6 +156,12 @@ const char* IndirectLightingLoweringText(IndirectLightingLowering reason) noexce
         return "the device lacks the compute or storage texture features the method needs";
     case IndirectLightingLowering::NoMeshDistanceFields:
         return "the project was cooked without mesh distance fields, or they are turned off";
+    case IndirectLightingLowering::NeedsRadiaGlobalIllumination:
+        return "the global illumination method of the view is not Radia";
+    case IndirectLightingLowering::NeedsDeferredPath:
+        return "the view uses the Forward+ render path";
+    case IndirectLightingLowering::TurnedOff:
+        return "render.radia.reflection.enabled is off";
     }
 
     return "unknown";

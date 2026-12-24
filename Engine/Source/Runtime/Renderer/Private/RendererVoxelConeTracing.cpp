@@ -25,7 +25,7 @@ namespace {
 // view의 결정 GI가 VoxelConeTracing인가다(36.4a절 — 낮춤 경고와 같은 능력으로 결정한다).
 bool RequestsVoxelConeTracing(const RenderViewResult& view,
                               const IndirectLightingCaps& caps) noexcept {
-    return ResolveIndirectLightingMethods(view.view.post, caps).gi ==
+    return ResolveIndirectLightingMethods(view.view.post, view.view.renderPath, caps).gi ==
            DynamicGiMethod::VoxelConeTracing;
 }
 
@@ -1235,6 +1235,7 @@ RendererGpu::IndirectLightingCapsFor(const graphics::Device& device) const noexc
     caps.voxelConeTracingImplemented = true;
     caps.voxelConeTracingDevice = VoxelConeTracingDeviceSupported(device);
     caps.radiaImplemented = true;
+    caps.radiaReflectionsImplemented = true;
     caps.radiaDevice = DistanceFieldCapsFor(device).radia;
     caps.meshDistanceFields =
         desc_.meshDistanceFieldsCooked && renderer_->DistanceFields().Settings().enabled;

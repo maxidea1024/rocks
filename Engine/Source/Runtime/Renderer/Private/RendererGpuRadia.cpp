@@ -15,12 +15,15 @@ namespace {
 
 constexpr char RadiaGatherLabel[] = "RadiaGather";
 
-// 이력으로 넘길 텍스처를 export해 담는다. 실패하면 이미 export한 것을 놓는다.
-Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, ViewId view,
+// 이력으로 넘길 텍스처를 export해 담는다. 추적하지 않은 view의 reflections는 비어 있다. 실패하면
+// 이미 export한 것을 놓는다.
+Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, const RenderView& view,
                                       const RadiaProbeTargets& targets,
+                                      const RadiaReflectionTargets& reflections,
                                       RadiaGatherHistoryList& list) noexcept {
     RadiaGatherHistory history;
-    history.view = view;
+    history.view = view.id;
+    history.preExposure = view.preExposure;
     history.layout = targets.layout;
     history.occlusion = targets.occlusion;
     history.roughReflection = targets.roughReflection;
@@ -32,9 +35,15 @@ Result<void> RecordRadiaGatherHistory(const SceneGpuFrame& frame, ViewId view,
     const Request requests[] = {{targets.position, &history.probePosition},
                                 {targets.radiance, &history.probeRadiance},
                                 {targets.gather, &history.gather},
-                                {targets.sceneDepth, &history.sceneDepth}};
+                                {targets.sceneDepth, &history.sceneDepth},
+                                {reflections.accumulated, &history.reflection},
+                                {reflections.frames, &history.reflectionFrames}};
     Result<void> status = Result<void>::Success();
     for (const Request& request : requests) {
+        if (request.source.IsNull()) {
+            continue;
+        }
+
         auto exported = frame.graph.ExportTexture(request.source);
         if (!exported) {
             status = Result<void>::Failure(exported.Error());
@@ -164,6 +173,16 @@ RenderHandle RendererGpu::LatestRadiaGather(RenderSceneId scene, ViewId view) co
     return latest != nullptr ? latest->gather : RenderHandle{};
 }
 
+RendererGpu::RadiaReflectionHistoryInfo
+RendererGpu::LatestRadiaReflection(RenderSceneId scene, ViewId view) const noexcept {
+    const SceneBuffers* buffers = FindScene(scene);
+    const RadiaGatherHistory* latest =
+        buffers != nullptr ? buffers->radiaGather.Latest(view) : nullptr;
+    return latest != nullptr
+               ? RadiaReflectionHistoryInfo{latest->reflection, latest->reflectionFrames}
+               : RadiaReflectionHistoryInfo{};
+}
+
 Result<void> RendererGpu::ImportRadiaGatherHistory(const SceneGpuFrame& frame,
                                                    const SceneBuffers& buffers,
                                                    const RenderViewResult& view,
@@ -235,8 +254,8 @@ Result<void> RendererGpu::ImportRadiaGatherHistory(const SceneGpuFrame& frame,
 
 Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                          const RenderViewResult& view, RadiaProbeInputs& inputs,
-                                         GraphTexture& importedHistory,
-                                         GraphTexture& irradiance) noexcept {
+                                         GraphTexture& importedHistory, GraphTexture& irradiance,
+                                         GraphTexture& reflection) noexcept {
     const RendererRadia& radia = renderer_->Radia();
     const RenderSceneId scene = buffers.scene;
     const bool open =
@@ -305,7 +324,56 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
     }
 
     irradiance = gathered.Value().gather;
-    return RecordRadiaGatherHistory(frame, view.view.id, gathered.Value(), buffers.radiaGather);
+    auto traced = AddRadiaReflections(frame, buffers, view.view, inputs);
+    if (!traced) {
+        return Result<void>::Failure(traced.Error());
+    }
+
+    reflection = traced.Value().layer;
+    return RecordRadiaGatherHistory(frame, view.view, gathered.Value(), traced.Value(),
+                                    buffers.radiaGather);
+}
+
+Result<RadiaReflectionTargets>
+RendererGpu::AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                 const RenderView& view, const RadiaProbeInputs& trace) noexcept {
+    using Out = Result<RadiaReflectionTargets>;
+    if (view.indirectLighting.reflection != ReflectionMethod::Radia || trace.gbufferA.IsNull()) {
+        return Out::Success(RadiaReflectionTargets{});
+    }
+
+    if (!radiaReflections_.IsOpen()) {
+        if (!radiaReflectionsReported_) {
+            radiaReflectionsReported_ = true;
+            Log::Error(LogRenderer,
+                       "Renderer cannot trace Radia reflections: the engine shader set has no "
+                       "Radia reflection shaders (recook the engine shaders); views that request "
+                       "them reflect only the global illumination probes (reported once)");
+        }
+
+        return Out::Success(RadiaReflectionTargets{});
+    }
+
+    RadiaReflectionInputs inputs;
+    inputs.trace = &trace;
+    inputs.bufferSize = view.bufferSize;
+    const RadiaGatherHistory* history = buffers.radiaGather.Previous(view.id);
+    if (history != nullptr && !history->reflection.IsNull()) {
+        auto accumulated =
+            frame.graph.ImportTexture(history->reflection, "RadiaPreviousReflection");
+        auto frames =
+            frame.graph.ImportTexture(history->reflectionFrames, "RadiaPreviousReflectionFrames");
+        if (!accumulated || !frames) {
+            return Out::Failure(!accumulated ? accumulated.Error() : frames.Error());
+        }
+
+        inputs.previousReflection = accumulated.Value();
+        inputs.previousFrames = frames.Value();
+        inputs.previousScale =
+            history->preExposure > 0.0f ? view.preExposure / history->preExposure : 1.0f;
+    }
+
+    return AddRadiaReflectionPasses(frame, radiaReflections_, radiaLighting_.Shaders(), inputs);
 }
 
 } // namespace rocks::render

@@ -83,6 +83,16 @@ ROCKS_SHADER_TYPE_NAME(RadiaProbeIntegrateComputeType, "RadiaProbeIntegrateCompu
 ROCKS_SHADER_TYPE_NAME(RadiaGatherTemporalComputeType, "RadiaGatherTemporalCompute");
 // 화면의 깊이로 찾는 짧은 거리 AO다(37.5n절 7).
 ROCKS_SHADER_TYPE_NAME(RadiaShortRangeOcclusionComputeType, "RadiaShortRangeOcclusionCompute");
+// 추적하는 반사(37.5o절 5·6): 타일을 고르고, 광선을 고르고, 화면을 추적하고, 끝나지 않은 광선을
+// 모으고, 거리장을 추적하고, 이웃 광선을 모으고, 지난 프레임과 섞고, 흔들리는 픽셀을 이웃과 섞는다.
+ROCKS_SHADER_TYPE_NAME(RadiaReflectionTilesComputeType, "RadiaReflectionTilesCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaReflectionRaysComputeType, "RadiaReflectionRaysCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaReflectionScreenTraceComputeType, "RadiaReflectionScreenTraceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaReflectionCompactComputeType, "RadiaReflectionCompactCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaReflectionFieldTraceComputeType, "RadiaReflectionFieldTraceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaReflectionResolveComputeType, "RadiaReflectionResolveCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaReflectionTemporalComputeType, "RadiaReflectionTemporalCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaReflectionSpatialComputeType, "RadiaReflectionSpatialCompute");
 // world probe 캐시의 CS들이다(37.5n절 5·6).
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeMarkComputeType, "RadiaWorldProbeMarkCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaWorldProbeReuseComputeType, "RadiaWorldProbeReuseCompute");
@@ -164,6 +174,16 @@ inline constexpr char RadiaProbeRoughTargetName[] = "radiaProbeRoughTarget";
 inline constexpr char RadiaGatherTargetName[] = "radiaGatherTarget";
 inline constexpr char RadiaSceneDepthTargetName[] = "radiaSceneDepthTarget";
 inline constexpr char RadiaOcclusionTargetName[] = "radiaOcclusionTarget";
+inline constexpr char RadiaReflectionTilesName[] = "radiaReflectionTiles";
+inline constexpr char RadiaReflectionTileCountsName[] = "radiaReflectionTileCounts";
+inline constexpr char RadiaReflectionTilesTargetName[] = "radiaReflectionTilesTarget";
+inline constexpr char RadiaReflectionTileCountsTargetName[] = "radiaReflectionTileCountsTarget";
+inline constexpr char RadiaReflectionRaysTargetName[] = "radiaReflectionRaysTarget";
+inline constexpr char RadiaReflectionRayDepthTargetName[] = "radiaReflectionRayDepthTarget";
+inline constexpr char RadiaReflectionResolvedTargetName[] = "radiaReflectionResolvedTarget";
+inline constexpr char RadiaReflectionAccumulatedTargetName[] = "radiaReflectionAccumulatedTarget";
+inline constexpr char RadiaReflectionFramesTargetName[] = "radiaReflectionFramesTarget";
+inline constexpr char RadiaReflectionLayerTargetName[] = "radiaReflectionLayerTarget";
 inline constexpr char RadiaRemainingCountsTargetName[] = "radiaRemainingCountsTarget";
 inline constexpr char RadiaRemainingRaysTargetName[] = "radiaRemainingRaysTarget";
 inline constexpr char RadiaWorldProbeTableName[] = "radiaWorldProbeTable";

@@ -79,4 +79,29 @@ inline constexpr shader::ShaderTypeDesc ShortRangeOcclusionComputeDesc = MakeTyp
     RadiaShortRangeOcclusionComputeType, "/Engine/Private/Radia/RadiaShortRangeOcclusion.rsf",
     shader::ShaderStageCompute, ProbeLayouts);
 
+inline constexpr shader::ShaderTypeDesc ReflectionTilesComputeDesc =
+    MakeType(RadiaReflectionTilesComputeType, "/Engine/Private/Radia/RadiaReflectionTiles.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc ReflectionRaysComputeDesc =
+    MakeType(RadiaReflectionRaysComputeType, "/Engine/Private/Radia/RadiaReflectionRays.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc ReflectionScreenTraceComputeDesc = MakeType(
+    RadiaReflectionScreenTraceComputeType, "/Engine/Private/Radia/RadiaReflectionScreenTrace.rsf",
+    shader::ShaderStageCompute, ProbeTraceLayouts);
+inline constexpr shader::ShaderTypeDesc ReflectionCompactComputeDesc =
+    MakeType(RadiaReflectionCompactComputeType, "/Engine/Private/Radia/RadiaReflectionCompact.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc ReflectionFieldTraceComputeDesc = MakeType(
+    RadiaReflectionFieldTraceComputeType, "/Engine/Private/Radia/RadiaReflectionFieldTrace.rsf",
+    shader::ShaderStageCompute, ProbeTraceLayouts);
+inline constexpr shader::ShaderTypeDesc ReflectionResolveComputeDesc =
+    MakeType(RadiaReflectionResolveComputeType, "/Engine/Private/Radia/RadiaReflectionResolve.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc ReflectionTemporalComputeDesc = MakeType(
+    RadiaReflectionTemporalComputeType, "/Engine/Private/Radia/RadiaReflectionTemporal.rsf",
+    shader::ShaderStageCompute, ProbeLayouts);
+inline constexpr shader::ShaderTypeDesc ReflectionSpatialComputeDesc =
+    MakeType(RadiaReflectionSpatialComputeType, "/Engine/Private/Radia/RadiaReflectionSpatial.rsf",
+             shader::ShaderStageCompute, ProbeLayouts);
+
 } // namespace rocks::render::radia

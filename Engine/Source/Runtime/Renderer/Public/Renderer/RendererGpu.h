@@ -53,6 +53,7 @@
 #include <Renderer/RadiaGatherHistory.h>
 #include <Renderer/RadiaLightingGpu.h>
 #include <Renderer/RadiaProbeGpu.h>
+#include <Renderer/RadiaReflectionGpu.h>
 #include <Renderer/RadiaWorldProbeGpu.h>
 #include <Renderer/RadiaSceneGpu.h>
 #include <Renderer/RadiaSurfaceGpu.h>
@@ -389,6 +390,9 @@ struct RendererSceneOutput {
     GraphBuffer translucencyVolumeVisibleVoxels{};
     // 셰이더 print 버퍼(52.12절 TLV7b1 — 요청이 있는 view만, 아니면 IsNull — 시험·진단)다.
     DebugPrintBuffers debugPrint{};
+    // 추적한 Radia 반사 층(37.5o절 3 — 그 pass를 돌린 view만, 장면 extent RGBA16Float. rgb는 노출을
+    // 곱한 빛 × 옅어짐, a는 옅어짐 — 시험·진단)이다.
+    GraphTexture radiaReflections{};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -1054,6 +1058,16 @@ public:
     // 2배 — RadiaProbeTargets::gather)이다. 구하지 않은 view는 null이다. 시험·진단 readback용이고
     // handle은 렌더러의 것이다.
     RenderHandle LatestRadiaGather(RenderSceneId scene, ViewId view) const noexcept;
+
+    // 같은 view의 추적한 반사(RadiaReflectionTargets::accumulated·frames)다. 추적하지 않은 view는
+    // 모두 null이다. 시험·진단 readback용이고 handle은 렌더러의 것이다.
+    struct RadiaReflectionHistoryInfo {
+        RenderHandle accumulated;
+        RenderHandle frames;
+    };
+
+    RadiaReflectionHistoryInfo LatestRadiaReflection(RenderSceneId scene,
+                                                     ViewId view) const noexcept;
 
     // 마지막 AddScenePasses의 view VoxelConeTracing 상태다(36.5절 VC2b — 시험·진단 readback).
     // atlas(RGBA8 3D, r = opacity)·페이지 테이블(R32Uint 3D) export handle, clipmap, 이번 프레임에
@@ -2760,11 +2774,19 @@ private:
     // GI 방식이 Radia인 view의 확산 간접광(37.5m절)을 구해 irradiance에 둔다. inputs에는 공유
     // 상수와 view의 텍스처(sky cube, 파란 잡음, 깊이, HZB, GBuffer, velocity)를 채워 넘긴다.
     // importedHistory는 이 그래프가 이미 import한 TAA history이고, 여기서 import하면 채운다.
-    // 셰이더나 Radia 장면이 없으면 한 번 알리고, 자원이 아직 없는 프레임은 그냥 넘긴다(irradiance는
-    // 그대로다).
+    // 셰이더나 Radia 장면이 없으면 한 번 알리고, 자원이 아직 없는 프레임은 그냥 넘긴다(irradiance와
+    // reflection은 그대로다). 반사 방식이 Radia인 view는 추적한 반사 층(37.5o절)을 reflection에
+    // 둔다.
     Result<void> AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                 const RenderViewResult& view, RadiaProbeInputs& inputs,
-                                GraphTexture& importedHistory, GraphTexture& irradiance) noexcept;
+                                GraphTexture& importedHistory, GraphTexture& irradiance,
+                                GraphTexture& reflection) noexcept;
+    // 반사 방식이 Radia인 Deferred view의 반사를 추적한다(37.5o절 5·6). trace는 화면 probe에 넘긴
+    // 입력이다. 아닌 view와, 셰이더가 없는 view(한 번 알린다)는 빈 결과다.
+    Result<RadiaReflectionTargets> AddRadiaReflections(const SceneGpuFrame& frame,
+                                                       const SceneBuffers& buffers,
+                                                       const RenderView& view,
+                                                       const RadiaProbeInputs& trace) noexcept;
     // 지난 프레임의 장면 색과 probe, 간접광을 inputs.previous에 잇는다.
     Result<void> ImportRadiaGatherHistory(const SceneGpuFrame& frame, const SceneBuffers& buffers,
                                           const RenderViewResult& view, RadiaProbeInputs& inputs,
@@ -3099,6 +3121,9 @@ private:
     // 화면 probe의 셰이더(37.5m절)와, Radia view를 비추지 못함을 알렸는가(한 번)다.
     RadiaProbeShaders radiaProbes_;
     bool radiaGatherReported_ = false;
+    // 추적하는 반사의 셰이더(37.5o절)와, 추적하지 못함을 알렸는가(한 번)다.
+    RadiaReflectionShaders radiaReflections_;
+    bool radiaReflectionsReported_ = false;
     // debug 출력 CS 둘(52.12절 TLV7b2)과 셰이더 print 셰이더 일곱(TLV7b1)이다. 옛 쿠킹이면 열리지
     // 않고, 쓰려는 view에서 Error 한 번이다.
     TranslucencyLightingVolumeDebugShaders translucencyLightingVolumeDebug_;

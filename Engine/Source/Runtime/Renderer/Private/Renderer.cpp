@@ -838,6 +838,7 @@ namespace {
 // capture 근평면(UE GReflectionCaptureNearPlane 5 cm)이다.
 // 반사 축 낮춤 마커의 bit 시작(GI 축은 0부터 — 35.2절 RS11a)이다.
 constexpr uint32 IndirectLoweringReflectionShift = 8;
+constexpr uint32 IndirectLoweringForwardBit = 1u << 16;
 constexpr int32 SkyLightCaptureExposureLog2 = 4;
 constexpr double SkyLightCaptureNearPlane = 5.0;
 
@@ -1307,8 +1308,10 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         if (made) {
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
             // 낮춘 방식은 (축, 요청)마다 한 번 알린다(35.2절 RS11a — 조용한 대체 금지).
+            IndirectLightingCaps caps = indirectLightingCaps_;
+            caps.radiaReflectionsEnabled = radia_.Settings().reflection.enabled;
             const IndirectLightingResolution resolved =
-                ResolveIndirectLightingMethods(made.Value().post, indirectLightingCaps_);
+                ResolveIndirectLightingMethods(made.Value().post, made.Value().renderPath, caps);
             made.Value().indirectLighting = resolved;
             const uint32 giBit = 1u << static_cast<uint32>(resolved.requestedGi);
             if (resolved.giLowering != IndirectLightingLowering::None &&
@@ -1322,9 +1325,20 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                     IndirectLightingLoweringText(resolved.giLowering));
             }
 
+            // Forward+ view는 요청한 설정을 두 경로가 함께 쓰는 것이 보통이라 Info로 알린다(37.5o절
+            // RDD131).
+            const bool forward =
+                resolved.reflectionLowering == IndirectLightingLowering::NeedsDeferredPath;
+            if (forward && (indirectLoweringReported_ & IndirectLoweringForwardBit) == 0) {
+                indirectLoweringReported_ |= IndirectLoweringForwardBit;
+                Log::Info(LogRenderer,
+                          "Radia reflections need the Deferred render path; Forward+ views that "
+                          "request them use screen space reflections");
+            }
+
             const uint32 reflectionBit = 1u << (IndirectLoweringReflectionShift +
                                                 static_cast<uint32>(resolved.requestedReflection));
-            if (resolved.reflectionLowering != IndirectLightingLowering::None &&
+            if (resolved.reflectionLowering != IndirectLightingLowering::None && !forward &&
                 (indirectLoweringReported_ & reflectionBit) == 0) {
                 indirectLoweringReported_ |= reflectionBit;
                 Log::Warning(

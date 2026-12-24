@@ -19,6 +19,7 @@
 #include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
 #include "/Engine/Private/Lighting/RadiaSpecularOcclusion.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionMath.rsh"
 #include "/Engine/Private/Radia/RadiaShortRangeOcclusion.rsh"
 #include "/Engine/Private/Radia/RadiaWorldProbeMath.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
@@ -525,6 +526,24 @@ float4 ProbeRadiaSpecularConeFloat(uint c) {
                   RadiaSpecularVisibility(openDirection, ProbeDirection(c, 7u), ProbeUnit(c, 10u)), 0.0);
 }
 
+// 반사의 식이다: 잡음을 지우는 공간을 오간 빛의 비율, 표본이 맡는 입체각 × pdf, 원뿔의 반각, 네 프레임에 지난 픽셀.
+float4 ProbeRadiaReflectionFloat(uint c) {
+    const float3 radiance = float3(ProbeUnit(c, 0u), ProbeUnit(c, 1u), ProbeUnit(c, 2u)) * 50.0 + 0.01;
+    const float3 kept = FromRadiaDenoiser(ToRadiaDenoiser(radiance)) / radiance;
+    // 반구보다 좁은 원뿔이다.
+    const float pdf = exp2(ProbeUnit(c, 3u) * 16.0) / TwoPi;
+    const float coneAngle = RadiaConeAngleOfPdf(pdf);
+    const uint2 texel = uint2(c & 7u, (c >> 3u) & 7u);
+    uint visited = 0u;
+    [unroll] for (uint frame = 0u; frame < 4u; ++frame) {
+        const uint2 jitter = RadiaReflectionJitter(texel, frame + c);
+        visited |= 1u << (jitter.x + jitter.y * 2u);
+    }
+
+    return float4((kept.x + kept.y + kept.z) / 3.0, RadiaConeSolidAngle(coneAngle) * pdf, coneAngle,
+                  float(visited));
+}
+
 float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
     const uint f = ProbeFunction();
     const uint s = ProbeSelector();
@@ -577,7 +596,11 @@ float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
         return ProbeRadiaOcclusionFloat(s, c);
     }
 
-    return ProbeRadiaSpecularConeFloat(c);
+    if (f < ProbeRadiaReflection) {
+        return ProbeRadiaSpecularConeFloat(c);
+    }
+
+    return ProbeRadiaReflectionFloat(c);
 }
 
 // 공유 모서리 watertight 시험이다: 삼각형 A(p0, p1, p2)와 B(p2, p1, p3)가 모서리 p1–p2를 나눈다. 광선은

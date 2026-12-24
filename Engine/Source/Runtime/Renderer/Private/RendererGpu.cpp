@@ -1529,6 +1529,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 추적하는 반사(37.5o절)다. 없으면 반사를 요청한 view에서 Error 한 번이다.
+    RadiaReflectionShaders radiaReflections;
+    if (auto opened = OpenRadiaReflections(*allocator_, shaders, slots, radiaReflections);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 화면 probe가 읽는 world probe(37.5n절)다. 없는 까닭과 알림은 위와 같다.
     RadiaWorldProbeShaders radiaWorldProbes;
     if (auto opened = OpenRadiaWorldProbes(*allocator_, shaders, slots, radiaWorldProbes);
@@ -1745,6 +1752,8 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     radiaVisualize_ = Move(radiaVisualize);
     radiaVisualizeReported_ = false;
     radiaProbes_ = Move(radiaProbes);
+    radiaReflections_ = Move(radiaReflections);
+    radiaReflectionsReported_ = false;
     radiaWorldProbes_.SetShaders(Move(radiaWorldProbes));
     radiaGatherReported_ = false;
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
@@ -3191,6 +3200,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     radiaCardPlacement_ = RadiaCardPlacementShaders{};
     radiaVisualize_ = RadiaVisualizeShaders{};
     radiaProbes_ = RadiaProbeShaders{};
+    radiaReflections_ = RadiaReflectionShaders{};
     radiaWorldProbes_.SetShaders(RadiaWorldProbeShaders{});
     translucencyLightingVolume_ = TranslucencyLightingVolumeShaders{};
     translucencyLightingVolumeVisualize_ = TranslucencyLightingVolumeVisualizeShaders{};
@@ -10439,6 +10449,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         GraphTexture forwardIndirectOcclusion = aoWhite;
         // 화면 확산 irradiance(36.4b절 VC4c — VoxelConeTracing 모드 ≥ 1 view만, 아니면 검은 1×1)다.
         GraphTexture viewIrradiance = irradianceBlack;
+        // 추적한 Radia 반사 층(37.5o절)이다. 구하지 않으면 null이다.
+        GraphTexture viewRadiaReflection{};
         // voxel 반사(36.4d절 VC6 — 모드 2 Deferred view만, 아니면 검은(α 0) 1×1)다.
         GraphTexture viewSpecular = irradianceBlack;
         // 반투명 GI 볼륨(36.4e절 VC7a — 모드 ≥ 1·볼륨 켬 view만, 아니면 검은 1×1 — 반투명 pass가
@@ -12089,7 +12101,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             gatherInputs.clearCoatBottomNormal = desc_.clearCoatBottomNormal;
             gatherInputs.velocity = output.velocity;
             return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, importedTemporalHistory,
-                                  viewIrradiance);
+                                  viewIrradiance, viewRadiaReflection);
         };
 
         // Forward+ 화면 AO(30.4절 RS7c2 — HZB 뒤·base pass 앞, prepass 끔이면 없음)다.
@@ -12878,13 +12890,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // screen-space 반사(34.2절 RS10b — UE RenderScreenSpaceReflections, 조명 뒤·반사 합성
             // 앞): 추적 색은 이전 TAA history(historyReset·없음이면 현재 장면 색 — UE와 같다),
             // HZB는 이번 프레임 furthest다.
-            lighting.screenSpaceReflections = GraphTexture{};
+            // 추적한 Radia 반사가 있으면 그 자리에 넣고 SSR을 그리지 않는다(37.5o절 6.4). 아직
+            // 구하지 못한 프레임은 거친 반사만 쓴다.
+            const bool radiaReflection =
+                view.view.indirectLighting.reflection == ReflectionMethod::Radia;
+            lighting.screenSpaceReflections = viewRadiaReflection;
+            output.radiaReflections = viewRadiaReflection;
             // 시간 AA가 아닌 view는 SSR 시간 필터를 거친다(34.2절 RS10c — 셰이더가 없으면 열 때
             // Error를 남겼고 SSR을 그리지 않는다).
             const bool ssrTemporal = ScreenSpaceReflectionTemporalRequired(
                 view.view.temporalAA, desc_.screenSpaceReflectionTemporal);
             const ScreenSpaceReflectionQuality ssrQuality =
-                screenSpaceReflectionsOpen_ && !finalHzb.furthest.IsNull() &&
+                !radiaReflection && screenSpaceReflectionsOpen_ && !finalHzb.furthest.IsNull() &&
                         (!ssrTemporal || screenSpaceReflectionsTemporalOpen_)
                     ? SelectScreenSpaceReflectionQuality(view.view.post,
                                                          desc_.screenSpaceReflectionQuality)

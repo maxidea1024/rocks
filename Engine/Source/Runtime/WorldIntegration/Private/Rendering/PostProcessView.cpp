@@ -401,6 +401,12 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
     counter.Copy(s.overrideRadiaAmbientOcclusionIntensity, s.radiaAmbientOcclusionIntensity,
                  post.radia.ambientOcclusionIntensity);
     counter.CopyEnum(s.overrideReflectionMethod, s.reflectionMethod, post.reflectionMethod);
+    counter.Copy(s.overrideRadiaReflectionQuality, s.radiaReflectionQuality,
+                 post.radia.reflectionQuality);
+    counter.Copy(s.overrideRadiaReflectionScreenTraces, s.radiaReflectionScreenTraces,
+                 post.radia.reflectionScreenTraces);
+    counter.Copy(s.overrideRadiaReflectionMaxRoughness, s.radiaReflectionMaxRoughness,
+                 post.radia.reflectionMaxRoughness);
     counter.Copy(s.overrideScreenSpaceReflectionIntensity, s.screenSpaceReflectionIntensity,
                  post.screenSpaceReflectionIntensity);
     counter.Copy(s.overrideScreenSpaceReflectionQuality, s.screenSpaceReflectionQuality,

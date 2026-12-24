@@ -1,0 +1,36 @@
+#pragma once
+
+#include <Core/Result.h>
+#include <Graphics/PipelineState.h>
+#include <RenderGraph/GraphTypes.h>
+#include <Renderer/RadiaProbeGpu.h>
+#include <RendererShaders/RadiaProbeShaderParameters.h>
+
+#include "RadiaLightingPasses.h"
+
+// 화면 probe와 반사가 함께 쓰는, 광선을 추적하는 CS들의 자원과 상수다(Renderer 내부,
+// Docs/Design/Renderer 37.5m절 4·37.5o절 5).
+namespace rocks::render::radia_trace {
+
+// 거리장을 추적하는 CS가 읽는 버퍼의 이름이다(열여섯을 다 쓴다).
+graphics::PipelineBindingNames FieldNames() noexcept;
+
+// read에, 추적하는 CS가 쓰는 자원의 이름을 더한다. read는 읽는 버퍼의 이름만 담고 있어야 한다.
+graphics::PipelineBindingNames TraceNames(const graphics::PipelineBindingNames& read) noexcept;
+
+// world probe가 없을 때 묶는 것이다. 표의 clipmap 수가 0이라 나머지는 읽지 않는다.
+Result<RadiaWorldProbeBinding> MakeEmptyWorldProbes(RenderGraph& graph) noexcept;
+
+// 화면의 표면, 지난 장면, 거리장, surface cache, 하늘, world probe, 되먹임 판을 채운다. missing은
+// 없는 입력의 자리다(표지가 꺼져 있어 읽지 않는다). 오류는 views.Status()가 낸다.
+void FillInputs(const RadiaProbeInputs& inputs, const RadiaWorldProbeBinding& worldProbes,
+                GraphTexture missing, radia_lighting::GraphViews& views,
+                RadiaProbeParameters& out) noexcept;
+
+// probeControl.y의 표지 가운데 화면의 표면과 지난 장면의 것이다.
+uint32 FlagsOf(const RadiaProbeInputs& inputs) noexcept;
+
+// probePreviousColor, probeField, probeFeedback, probeScale을 채운다. 나머지는 부르는 쪽이 정한다.
+RadiaProbeConstants MakeConstants(const RadiaProbeInputs& inputs) noexcept;
+
+} // namespace rocks::render::radia_trace

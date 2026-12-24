@@ -13709,8 +13709,9 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     skyLight.source = render::RenderSkyLightSource::SpecifiedCubemap;
     skyLight.cubemap = render::RenderTextureRef{skyCube ? skyCube.Value().slot : SlotHandle{}};
     skyLight.cubemapMips = SpecifiedCaptureCubeMips;
-    Array<uint8> gather(allocator);
-    Array<uint8> color(allocator);
+    // 거울 바닥이다(M_SsrMirror).
+    const render::RenderMaterialId mirror = MaterialIdOf(TestMaterial::SsrMirror);
+    RadiaGatherSceneImages images(allocator);
     RadiaGatherSceneState state(allocator);
     RadiaWorldProbeState worldProbes(allocator);
     RadiaGatherSceneStep last;
@@ -13744,6 +13745,13 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
             packet.changes.skyLight = step.sky ? skyLight : render::RenderSkyLightDesc{};
         }
 
+        const render::RenderMaterialAssignment floor{instances[radia_test::RadiaSceneFloor].id, 0,
+                                                     step.mirrorFloor ? mirror : material};
+        if (step.mirrorFloor != last.mirrorFloor) {
+            packet.changes.materialAssignments =
+                Span<const render::RenderMaterialAssignment>(&floor, 1);
+        }
+
         last = step;
 
         render::RenderGraphDesc graphDesc;
@@ -13754,6 +13762,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle exported;
+        render::RenderHandle exportedReflection;
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -13771,6 +13780,16 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                 ok = handle.IsOk();
                 exported = handle ? handle.Value() : render::RenderHandle{};
                 Check(ok, "scene RG scene color exports");
+                const bool reflects = RadiaGatherSceneReflects(step, path);
+                const bool traced = !outputs.IsEmpty() && !outputs[0].radiaReflections.IsNull();
+                Check(traced == reflects,
+                      "scene RG traces reflections only in the Deferred view that asks for them");
+                if (ok && traced) {
+                    auto layer = graph.ExportTexture(outputs[0].radiaReflections);
+                    ok = layer.IsOk();
+                    exportedReflection = layer ? layer.Value() : render::RenderHandle{};
+                    Check(ok, "scene RG the reflection layer exports");
+                }
             }
 
             auto executed =
@@ -13790,10 +13809,21 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
             const usize bytes = rowBytes * static_cast<usize>(RadiaGatherSceneSize.y);
             // 간접광의 handle은 렌더러의 것이라 놓지 않는다.
             const render::RenderHandle latest = gpu.LatestRadiaGather(RadiaGatherSceneId, view.id);
-            ok = !latest.IsNull() && ReadExported(device, handles, exported, bytes, color) &&
+            ok = !latest.IsNull() && ReadExported(device, handles, exported, bytes, images.color) &&
                  ReadExported(device, handles, latest, rowBytes * RadiaGatherSceneRows(step, path),
-                              gather);
+                              images.gather);
             Check(ok, "scene RG scene color and indirect light read back");
+            images.reflection.Clear();
+            images.reflectionFrames.Clear();
+            if (ok && !exportedReflection.IsNull()) {
+                const render::RendererGpu::RadiaReflectionHistoryInfo history =
+                    gpu.LatestRadiaReflection(RadiaGatherSceneId, view.id);
+                ok = !history.frames.IsNull() &&
+                     ReadExported(device, handles, exportedReflection, bytes, images.reflection) &&
+                     ReadExported(device, handles, history.frames, bytes / 4,
+                                  images.reflectionFrames);
+                Check(ok, "scene RG the reflection and its history read back");
+            }
         }
 
         if (ok && compares && step.worldProbes) {
@@ -13813,6 +13843,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
         lastCamera = view.cameraLocation;
 
         RetireHandle(device, handles, exported, removals);
+        RetireHandle(device, handles, exportedReflection, removals);
         for (const render::RenderHandle handle : frameRetired) {
             RetireHandle(device, handles, handle, removals);
         }
@@ -13822,7 +13853,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
         }
 
         if (compares) {
-            CheckRadiaGatherScene(step, path, gather, color, state, &Check);
+            CheckRadiaGatherScene(step, path, images, state, &Check);
         }
     }
 
@@ -20708,7 +20739,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
     // 장면 U 요청이 이 장치에서 결정된 방식이다(36.4a절 — CheckIndirectLightingRequest의 기대).
     out.indirectGiResolved =
-        render::ResolveIndirectLightingMethods(forward.post, renderer.GetIndirectLightingCaps()).gi;
+        render::ResolveIndirectLightingMethods(forward.post, forward.renderPath,
+                                               renderer.GetIndirectLightingCaps())
+            .gi;
     views[ShadingModelLoneView] = views[ShadingModelDeferredView];
     views[ShadingModelLoneView].id = render::ViewId{SlotHandle{ShadingModelLoneView, 1}};
     views[ShadingModelLoneView].cameraLocation = Vec3d(CameraX, ShadingModelLoneViewY, 0.0);

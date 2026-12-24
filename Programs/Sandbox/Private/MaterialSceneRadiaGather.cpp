@@ -5,6 +5,7 @@
 
 #include "MaterialSceneRadiaLighting.h"
 #include "MaterialSceneRadiaOcclusion.h"
+#include "MaterialSceneRadiaReflection.h"
 #include "MaterialSceneRadiaRough.h"
 
 using namespace rocks;
@@ -44,9 +45,15 @@ constexpr GatherPhase GatherPhases[] = {
     {GatherSettleFrames, {RadiaGatherCheck::NoScreenTraces, false, false, false, true}},
     {GatherSettleFrames, {RadiaGatherCheck::NoWorldProbes, true, false, false, true, false}},
     {GatherSettleFrames, {RadiaGatherCheck::Occlusion, true, false, false, true, true, true}},
+    {GatherSettleFrames, {RadiaGatherCheck::Reflection, true, false, false, true, true, false, 1}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::ReflectionHalf, true, false, false, true, true, false, 2}},
+    // 바닥의 카드를 다시 담고 빛이 다시 튕기기를 기다린다.
+    {GatherWarmupFrames,
+     {RadiaGatherCheck::MirrorFloor, true, false, false, true, true, false, 1, true}},
     // 옮기기 앞의 누적과 world probe를 다시 채운다.
-    {GatherSettleFrames, {RadiaGatherCheck::None, true, false, false, true}},
-    {0, {RadiaGatherCheck::Moved, true, true, false, true}},
+    {GatherWarmupFrames, {RadiaGatherCheck::None, true, false, false, true, true, false, 1}},
+    {0, {RadiaGatherCheck::Moved, true, true, false, true, true, false, 1}},
     {GatherWarmupFrames, {RadiaGatherCheck::Sky, true, true, true, true}},
     {GatherDarkFrames, {RadiaGatherCheck::Dark, true, true, false, false}}};
 
@@ -82,6 +89,12 @@ const char* CheckName(RadiaGatherCheck check) noexcept {
         return "no world probes";
     case RadiaGatherCheck::Occlusion:
         return "short range occlusion";
+    case RadiaGatherCheck::Reflection:
+        return "traced reflections";
+    case RadiaGatherCheck::ReflectionHalf:
+        return "traced reflections, a ray for four pixels";
+    case RadiaGatherCheck::MirrorFloor:
+        return "mirror floor";
     case RadiaGatherCheck::Moved:
         return "moved camera";
     case RadiaGatherCheck::Sky:
@@ -110,6 +123,8 @@ RadiaSceneLight LightOf(const RadiaGatherSceneStep& step) noexcept {
     if (step.sky) {
         light.sky = Vec3d(RadiaGatherSceneSky());
     }
+
+    light.mirrorFloor = step.mirrorFloor;
 
     return light;
 }
@@ -159,9 +174,10 @@ void CheckAgainstPaths(const RadiaGatherSceneStep& step, const render::ViewDesc&
 }
 
 // 해가 닿지 않는 화소의 장면 색은 자체발광과 확산색 × 간접광, Deferred는 거친 반사의 합이다.
-void CheckComposition(const render::ViewDesc& view, const Array<uint8>& gather,
-                      const Array<uint8>& color, bool occluded,
-                      RadiaGatherSceneCheckFn check) noexcept {
+// 추적한 반사는 그 비율만큼 거친 반사를 대신한다.
+void CheckComposition(const render::ViewDesc& view, const RadiaGatherSceneImages& images,
+                      bool occluded, RadiaGatherSceneCheckFn check) noexcept {
+    const Array<uint8>& gather = images.gather;
     const Vec3d diffuse = radia_test::LitConstantDiffuse();
     const RadiaCameraRays rays(view, RadiaGatherSceneSize);
     const uint32 width = static_cast<uint32>(RadiaGatherSceneSize.x);
@@ -186,14 +202,19 @@ void CheckComposition(const render::ViewDesc& view, const Array<uint8>& gather,
 
         if (view.renderPath == render::RenderPath::Deferred) {
             const usize roughRow = radia_test::RadiaGatherImageRoughRow;
-            light = light + RadiaRoughContribution(
-                                PixelColor(gather, PixelCount() * roughRow + index), hit.normal,
-                                direction * -1.0, occluded ? &open : nullptr);
+            Vec3d reflected = PixelColor(gather, PixelCount() * roughRow + index);
+            if (!images.reflection.IsEmpty()) {
+                reflected = reflected * (1.0 - PixelAlpha(images.reflection, index)) +
+                            PixelColor(images.reflection, index);
+            }
+
+            light = light + RadiaRoughContribution(reflected, hit.normal, direction * -1.0,
+                                                   occluded ? &open : nullptr);
         }
 
         const Vec3d expected = Vec3d::Splat(radia_test::RadiaSceneEmissive) + light;
-        worst = math::Max(
-            worst, LargestRelativeError(PixelColor(color, index), expected, GatherComposeFloor));
+        worst = math::Max(worst, LargestRelativeError(PixelColor(images.color, index), expected,
+                                                      GatherComposeFloor));
         ++count;
     }
 
@@ -315,6 +336,11 @@ render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& step,
     view.renderPath = path;
     view.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::Radia;
     view.post.radia.finalGatherScreenTraces = step.screenTraces;
+    if (step.reflection > 0) {
+        view.post.reflectionMethod = render::ReflectionMethod::Radia;
+        view.post.radia.reflectionMaxRoughness = 1.0f;
+    }
+
     if (step.moved) {
         view.cameraLocation = view.cameraLocation + GatherCameraMove;
     }
@@ -341,17 +367,26 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     settings.radia.worldProbe.gridResolution = 40;
     settings.radia.worldProbe.probeResolution = 16;
     settings.radia.occlusion.enabled = step.occlusion;
+    settings.radia.reflection.downsample = math::Max(step.reflection, 1u);
     return settings;
 }
 
+bool RadiaGatherSceneReflects(const RadiaGatherSceneStep& step, render::RenderPath path) noexcept {
+    return step.reflection > 0 && path == render::RenderPath::Deferred;
+}
+
 void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath path,
-                           const Array<uint8>& gather, const Array<uint8>& color,
-                           RadiaGatherSceneState& state, RadiaGatherSceneCheckFn check) noexcept {
+                           const RadiaGatherSceneImages& images, RadiaGatherSceneState& state,
+                           RadiaGatherSceneCheckFn check) noexcept {
+    const Array<uint8>& gather = images.gather;
     printf("    scene RG %s, %s\n", path == render::RenderPath::Deferred ? "Deferred" : "Forward+",
            CheckName(step.check));
     const usize pixels =
         static_cast<usize>(RadiaGatherSceneSize.x) * RadiaGatherSceneRows(step, path);
-    const bool sized = gather.Size() == pixels * 8 && color.Size() == PixelCount() * 8;
+    const usize reflected = RadiaGatherSceneReflects(step, path) ? PixelCount() : 0;
+    const bool sized = gather.Size() == pixels * 8 && images.color.Size() == PixelCount() * 8 &&
+                       images.reflection.Size() == reflected * 8 &&
+                       images.reflectionFrames.Size() == reflected * 2;
     check(sized, "scene RG the images have their sizes");
     if (!sized) {
         return;
@@ -366,12 +401,31 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
               "scene RG only uncovered pixels start their history again");
         check(counts.kept * 4 > counts.surface * 3,
               "scene RG the history follows the surfaces when the camera moves");
+        if (reflected > 0) {
+            CheckRadiaReflectionFrames(view, images.reflectionFrames, check);
+        }
+
         return;
     }
 
     if (step.check == RadiaGatherCheck::Occlusion) {
         CheckRadiaOcclusion(view, RadiaGatherSceneSettings(step).radia, gather, check);
-        CheckComposition(view, gather, color, true, check);
+        CheckComposition(view, images, true, check);
+        return;
+    }
+
+    if (step.reflection > 0) {
+        if (reflected > 0) {
+            const RadiaReflectionSurfaces surfaces = step.mirrorFloor
+                                                         ? RadiaReflectionSurfaces::MirrorFloor
+                                                         : RadiaReflectionSurfaces::Rough;
+            CheckRadiaReflection(view, images.reflection, LightOf(step), surfaces, check);
+        }
+
+        if (step.check == RadiaGatherCheck::Reflection) {
+            CheckComposition(view, images, false, check);
+        }
+
         return;
     }
 
@@ -388,7 +442,7 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     }
 
     if (step.check == RadiaGatherCheck::Bounce) {
-        CheckComposition(view, gather, color, false, check);
+        CheckComposition(view, images, false, check);
         bool copied = state.bounce.TryResize(gather.Size()).IsOk();
         for (usize index = 0; copied && index < gather.Size(); ++index) {
             state.bounce[index] = gather[index];

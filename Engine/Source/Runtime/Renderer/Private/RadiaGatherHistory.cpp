@@ -8,15 +8,27 @@ namespace rocks::render {
 
 namespace {
 
-constexpr usize RadiaGatherHistoryTextures = 4;
+constexpr usize RadiaGatherHistoryTextures = 6;
 constexpr char RadiaGatherHistoryLabel[] = "Radia gather history";
 
+bool IsReadyTexture(const RenderHandleTable& handles, RenderHandle texture) noexcept {
+    const auto state = handles.State(texture);
+    return state && state.Value() == RenderResourceState::Ready;
+}
+
 bool IsReadyHistory(const RenderHandleTable& handles, const RadiaGatherHistory& history) noexcept {
-    const RenderHandle textures[RadiaGatherHistoryTextures] = {
-        history.probePosition, history.probeRadiance, history.gather, history.sceneDepth};
-    for (const RenderHandle texture : textures) {
-        const auto state = handles.State(texture);
-        if (!state || state.Value() != RenderResourceState::Ready) {
+    // 앞의 넷은 늘 있고, 반사는 추적한 view만 있다.
+    const RenderHandle required[] = {history.probePosition, history.probeRadiance, history.gather,
+                                     history.sceneDepth};
+    for (const RenderHandle texture : required) {
+        if (!IsReadyTexture(handles, texture)) {
+            return false;
+        }
+    }
+
+    const RenderHandle optional[] = {history.reflection, history.reflectionFrames};
+    for (const RenderHandle texture : optional) {
+        if (!texture.IsNull() && !IsReadyTexture(handles, texture)) {
             return false;
         }
     }
@@ -36,7 +48,8 @@ bool ContinuesView(Span<const RenderViewResult> views, ViewId view) noexcept {
 
 void HandBackHistory(RadiaGatherHistory& history, Array<RenderHandle>& retired) noexcept {
     RenderHandle* textures[RadiaGatherHistoryTextures] = {
-        &history.probePosition, &history.probeRadiance, &history.gather, &history.sceneDepth};
+        &history.probePosition, &history.probeRadiance, &history.gather,
+        &history.sceneDepth,    &history.reflection,    &history.reflectionFrames};
     for (RenderHandle* texture : textures) {
         HandBackResource(*texture, retired, RadiaGatherHistoryLabel);
     }
