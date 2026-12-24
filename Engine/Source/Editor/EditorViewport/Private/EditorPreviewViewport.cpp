@@ -563,6 +563,12 @@ void EditorPreviewViewport::OnLeftLost() noexcept {
     }
 }
 
+void EditorPreviewViewport::OnOtherButtonDown(EditorViewportButton button) noexcept {
+    if (toolPress_) {
+        tool_->OnOtherButtonDown(button);
+    }
+}
+
 void EditorPreviewViewport::OnHover(const Optional<EditorViewportPointer>& pointer) noexcept {
     if (tool_ != nullptr) {
         tool_->OnHover(pointer);

@@ -196,6 +196,28 @@ Optional<Vec2d> SkirtPointerPixel(const EditorViewportView& view) noexcept {
     return projection.Value().WorldToPixel(Vec3d(best.position));
 }
 
+// pointer에서 한 획을 칠한다. 프레임을 그리는 동안 이어지고 실행 취소 하나로 남아야 한다.
+bool PaintsOneStroke(ClothPaintViewportTool& tool, const EditorViewportPointer& pointer,
+                     const TransactionHistory& history,
+                     const PanelSelfCheckContext& context) noexcept {
+    const usize before = history.UndoCount();
+    if (!tool.OnLeftDown(pointer)) {
+        return false;
+    }
+
+    const bool drawn = context.drawFrames.Execute() && tool.Painter().IsPainting();
+    tool.OnLeftUp(pointer);
+    return drawn && history.UndoCount() == before + 1;
+}
+
+// 기록이 count개가 될 때까지 되돌린다.
+bool UndoTo(TransactionHistory& history, usize count) noexcept {
+    while (history.UndoCount() > count && history.Undo().IsOk()) {
+    }
+
+    return history.UndoCount() == count;
+}
+
 } // namespace
 
 bool CheckClothPaintDrawing(const ClothPaintSelfCheckArgs& args,
@@ -212,6 +234,7 @@ bool CheckClothPaintDrawing(const ClothPaintSelfCheckArgs& args,
         return false;
     }
 
+    const usize untouched = args.history.UndoCount();
     const Result<uint32> cloth = AddSkirt(args);
     if (!SkirtExpect(cloth.IsOk(), "the mesh gets a skirt", passed)) {
         return false;
@@ -231,13 +254,16 @@ bool CheckClothPaintDrawing(const ClothPaintSelfCheckArgs& args,
                     "the paint tool reads the skirt", passed);
         SkirtExpect(context.capture.Execute(ClothPaintMeshCaptureName),
                     "the capture of the painted cloth is written", passed);
+        SkirtExpect(pixel.HasValue() &&
+                        PaintsOneStroke(*tool, {.pixel = *pixel}, args.history, context),
+                    "a stroke is one undo step", passed);
         tool->OnHover({});
     }
 
     window.SetClothPaintActive(false);
     // 탭이 닫히지 않았어도 메시는 되돌린다.
     const bool closed = window.Docks()->CloseTab(SkeletalMeshEditorClothingTab).IsOk();
-    const bool undone = args.history.Undo().IsOk();
+    const bool undone = UndoTo(args.history, untouched);
     SkirtExpect(closed && context.drawFrames.Execute(), "the clothing tab closes", passed);
     SkirtExpect(undone, "the mesh returns to its content", passed);
     return passed;

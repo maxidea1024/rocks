@@ -358,6 +358,11 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             }
 
             reply.releaseCapture = true;
+        } else if (event.type == ui::PointerEventType::Down) {
+            const Optional<EditorViewportButton> button = ViewportButtonOf(event.button);
+            if (button && *button != EditorViewportButton::Left) {
+                interaction_->OnOtherButtonDown(*button);
+            }
         } else if (event.type == ui::PointerEventType::Cancel) {
             LoseInteractionPress();
         }

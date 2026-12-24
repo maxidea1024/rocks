@@ -17,6 +17,7 @@ class MeshFileReaderRegistry;
 } // namespace rocks
 
 namespace rocks::ui {
+class CommandSet;
 class DockManager;
 class Element;
 class TextShaper;
@@ -58,6 +59,8 @@ struct MeshEditorWindowArgs {
     EditorViewportModuleApi* viewports = nullptr;
     // 천 칠하기 설정을 고치는 모듈이다. 비면 칠하기 설정 자리에 안내 글이 있다.
     ClothPaintServices clothPaint{};
+    // 스킨 메시 편집기의 명령 셋이다(천 칠하기 단축키가 찾는다). 비면 그 단축키가 없다.
+    SharedPtr<ui::CommandSet> commandSet{};
 };
 
 // 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·

@@ -2,7 +2,6 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../../SettingsEditor/Tests/SettingsSectionTestSupport.h"
 #include "../Private/Clothing/ClothingPanel.h"
 #include "../Private/Clothing/ClothingState.h"
 #include "../Private/Clothing/ClothingTab.h"
@@ -12,29 +11,21 @@
 #include "../Private/Clothing/Paint/ClothPaintPanelSetup.h"
 #include "../Private/Clothing/Paint/ClothPaintViewRange.h"
 #include "../Private/Clothing/Paint/ClothPaintViewportTool.h"
-#include "../Private/MeshEditorCommands.h"
 #include "../Private/MeshEditorWindow.h"
 #include "../Private/Preview/MeshPreview.h"
-#include "MeshClothTestSupport.h"
-#include "MeshEditorWindowTestSupport.h"
+#include "MeshClothPaintWindowTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
-#include <Config/ConfigLoader.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
-#include <Core/Module/ModuleEntry.h>
-#include <Core/Text/NamePool.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
-#include <EditorFramework/Shell/AssetEditorExtension.h>
-#include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/ClothPaintSettings.generated.h>
 #include <EditorMesh/ClothPaintSettings.h>
-#include <EditorMesh/EditorMesh.module.generated.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportView.h>
@@ -42,9 +33,7 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Object/EditorDisplayText.h>
-#include <Object/ObjectRegistry.h>
 #include <RenderData/ViewDesc.h>
-#include <SettingsEditor/SettingsEditor.module.generated.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
@@ -59,19 +48,15 @@
 // 다른 창, 실행 취소 키, 안내 글, "Smooth Mesh", 보는 범위, 켜고 끄기와 탭 닫기, 단추 글.
 namespace mesh_cloth_paint_tests_file {
 
-using namespace mesh_cloth_test;
+using namespace mesh_cloth_paint_window_test;
 using editor::ClothingPanel;
 using editor::ClothingState;
 using editor::ClothPaintMode;
 using editor::ClothPaintPanel;
 using editor::ClothPaintPanelSetup;
-using editor::ClothPaintSettings;
 using editor::ClothPaintTool;
 using editor::ClothPaintViewRange;
 using editor::ClothPaintViewRangeOf;
-using editor::MeshEditorKind;
-using editor::MeshEditorWindow;
-using settings_section_test::SectionSessions;
 using settings_section_test::UserFolder;
 
 namespace {
@@ -79,93 +64,6 @@ namespace {
 constexpr Vec2 PaintView{500, 1400};
 constexpr StringView RowPrefix = "SettingsSectionObject/";
 constexpr StringView RadiusRow = "SettingsSectionObject/Brush/radius";
-
-Result<void> RegisterPaintTypes(ModuleRegistration& registration, const ModuleLease&) noexcept {
-    if (auto mesh = generated::EditorMesh::RegisterModuleTypes(registration); !mesh) {
-        return mesh;
-    }
-
-    return generated::SettingsEditor::RegisterModuleTypes(registration);
-}
-
-const ModuleEntry& PaintSettingsEntry() noexcept {
-    static constexpr ModuleEntry entry = []() constexpr noexcept {
-        ModuleEntry made = ::rocks::detail::MakeModuleEntry<::rocks::DefaultModuleImplementation>(
-            "ClothPaintProbe");
-        made.registerTypes = &RegisterPaintTypes;
-        return made;
-    }();
-    return entry;
-}
-
-constexpr ModuleTableRow PaintSettingsRows[] = {
-    {"ClothPaintProbe", &PaintSettingsEntry, nullptr, 0, LoadingPhase::Default},
-};
-
-RegistryOptions PaintRegistryOptions(NamePool& pool) noexcept {
-    RegistryOptions options;
-    options.names = &pool;
-    return options;
-}
-
-// 설정 문맥과 설정 세션이다. 소멸 순서: 세션 → 문맥 → Registry → 등록 → pool → 형식.
-struct PaintRig {
-    explicit PaintRig(const config::ConfigContextOptions& options) noexcept
-        : types(allocator), registration(types, allocator), names(allocator),
-          objects(allocator, types, {0x434C5054, 1}, PaintRegistryOptions(names)) {
-        ready = Make(options);
-    }
-
-    ~PaintRig() noexcept {
-        sessions = nullptr;
-        config = nullptr;
-        CHECK(objects.Shutdown(objects.OwnerAccess()));
-        CHECK(registration.Unregister());
-        CHECK(names.Shutdown());
-        CHECK(types.Shutdown());
-    }
-
-    bool Make(const config::ConfigContextOptions& options) noexcept {
-        if (!names.Initialize() || !generated::EditorMesh::RegisterModuleTypes(registration) ||
-            !generated::SettingsEditor::RegisterModuleTypes(registration)) {
-            return false;
-        }
-
-        auto made =
-            UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects, options);
-        if (!made) {
-            return false;
-        }
-
-        config = Move(made.Value());
-        if (!config->Initialize() || !config->RegisterSettings<ClothPaintSettings>() ||
-            !config::LoadConfigFiles(*config, platform::PhysicalFileSystem()) || !config->Sync()) {
-            return false;
-        }
-
-        auto opened = UniquePtr<SectionSessions>::TryMake(
-            allocator, allocator, ModuleTable(PaintSettingsRows), "ClothPaintProbe");
-        if (!opened) {
-            return false;
-        }
-
-        sessions = Move(opened.Value());
-        return sessions->ready;
-    }
-
-    const ClothPaintSettings& Settings() const noexcept {
-        return config->Get<ClothPaintSettings>();
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    ModuleRegistration registration;
-    NamePool names;
-    ObjectRegistry objects;
-    UniquePtr<config::ConfigContext> config;
-    UniquePtr<SectionSessions> sessions;
-    bool ready = false;
-};
 
 // 천이 있는 Body의 Clothing 패널을 화면에 붙인 자리다. 칠하기 설정은 rig의 설정을 고친다.
 struct PaintBench {
@@ -400,61 +298,6 @@ bool ShowsPaintRows(const PaintBench& bench, Span<const StringView> rows) noexce
 
     return shown == rows.Size();
 }
-
-// 칠하기 명령까지 있는 스킨 메시 창이다. 설정 모듈은 없다(칠하기 설정은 안내 글이다).
-struct PaintWindow {
-    PaintWindow(Scene& scene, MeshEditorKind kind) noexcept
-        : extensions(scene.allocator), bindings(scene.allocator) {
-        auto details =
-            extensions.RegisterAssetDetails(mesh_editor_window_test::EmptyDetails(scene.allocator));
-        auto set = SharedPtr<ui::CommandSet>::TryMake(scene.allocator, scene.allocator);
-        auto made = SharedPtr<MeshEditorWindow>::TryMake(scene.allocator, scene.allocator);
-        if (!details || !set || !made || !editor::DefineMeshEditorCommands(kind, *set.Value())) {
-            return;
-        }
-
-        token = Move(details.Value());
-        const bool skeletal = kind == MeshEditorKind::Skeletal;
-        editor::AssetEditorArgs args;
-        args.details.allocator = &scene.allocator;
-        args.details.document = skeletal ? scene.bodyDoc : scene.boxDoc;
-        args.details.commands = &scene.commands;
-        args.details.object = skeletal ? scene.body : scene.box;
-        args.details.shaper = scene.shaper;
-        args.details.assets = &scene.assets.session;
-        args.bindings = &bindings;
-        if (!made.Value()->Build({.kind = kind, .editor = &args, .extensions = &extensions})) {
-            return;
-        }
-
-        window = Move(made.Value());
-        auto commands =
-            editor::MakeMeshEditorCommandList(scene.allocator, kind, set.Value(), bindings, window);
-        if (commands) {
-            list = Move(commands.Value());
-        }
-    }
-
-    ~PaintWindow() noexcept {
-        if (window) {
-            window->Release();
-        }
-    }
-
-    // 단추가 켜짐을 active로 보이고 글과 도움말도 그런지다.
-    bool Shows(bool active) const noexcept {
-        const Guid id = editor::SkeletalMeshClothPaintCommand;
-        const StringView label = active ? "Deactivate Cloth Paint" : "Activate Cloth Paint";
-        return window->IsClothPaintActive() == active && list->IsChecked(id) == active &&
-               list->HasLiveLabel(id) && list->LabelOf(id).SourcePattern() == label;
-    }
-
-    editor::ShellExtensions extensions;
-    ui::BindingManager bindings;
-    editor::ShellExtensionToken token;
-    SharedPtr<MeshEditorWindow> window;
-    SharedPtr<ui::CommandList> list;
-};
 
 } // namespace
 

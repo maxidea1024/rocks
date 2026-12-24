@@ -47,6 +47,14 @@ inline constexpr Guid SkeletalMeshReimportLodsCommand{SkeletalMeshEditorCommandD
 inline constexpr Guid SkeletalMeshReimportLodsNewFileCommand{SkeletalMeshEditorCommandDomain, 4};
 // 천 칠하기를 켜고 끈다(14.6절 1).
 inline constexpr Guid SkeletalMeshClothPaintCommand{SkeletalMeshEditorCommandDomain, 5};
+// 천 칠하기 단축키다(14.8절 5·6 — 미리보기 viewport가 초점을 가졌을 때).
+inline constexpr Guid SkeletalMeshBrushRadiusUpCommand{SkeletalMeshEditorCommandDomain, 6};
+inline constexpr Guid SkeletalMeshBrushRadiusDownCommand{SkeletalMeshEditorCommandDomain, 7};
+inline constexpr Guid SkeletalMeshBrushStrengthUpCommand{SkeletalMeshEditorCommandDomain, 8};
+inline constexpr Guid SkeletalMeshBrushStrengthDownCommand{SkeletalMeshEditorCommandDomain, 9};
+inline constexpr Guid SkeletalMeshBrushFalloffUpCommand{SkeletalMeshEditorCommandDomain, 10};
+inline constexpr Guid SkeletalMeshBrushFalloffDownCommand{SkeletalMeshEditorCommandDomain, 11};
+inline constexpr Guid SkeletalMeshApplyClothGradientCommand{SkeletalMeshEditorCommandDomain, 12};
 
 // 툴바와 그 Mesh 묶음, 재임포트 펼침 메뉴와 그 묶음이다(UE "Mesh"·"Reimport").
 inline constexpr StringView StaticMeshEditorToolBarName = "AssetEditor.StaticMeshEditor.ToolBar";

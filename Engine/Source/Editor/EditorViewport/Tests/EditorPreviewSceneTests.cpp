@@ -121,6 +121,11 @@ public:
         ++losses;
     }
 
+    void OnOtherButtonDown(editor::EditorViewportButton button) noexcept override {
+        ++otherButtons;
+        lastButton = button;
+    }
+
     void OnHover(const Optional<editor::EditorViewportPointer>& pointer) noexcept override {
         hovers += pointer.HasValue() ? 1u : 0u;
     }
@@ -141,6 +146,8 @@ public:
     uint32 drags = 0;
     uint32 ups = 0;
     uint32 losses = 0;
+    uint32 otherButtons = 0;
+    editor::EditorViewportButton lastButton = editor::EditorViewportButton::Left;
     uint32 hovers = 0;
     uint32 clicks = 0;
     uint32 focusLosses = 0;
@@ -212,9 +219,10 @@ struct PreviewBench {
         return count;
     }
 
-    bool Pointer(ui::PointerEventType type, Vec2 position) noexcept {
+    bool Pointer(ui::PointerEventType type, Vec2 position,
+                 input::MouseButton button = input::MouseButton::Left) noexcept {
         ui::PointerEvent event{type, position};
-        event.button = input::MouseButton::Left;
+        event.button = button;
         const Result<bool> routed = app.RoutePointer(event);
         return routed && routed.Value();
     }
@@ -566,23 +574,37 @@ TEST(EditorPreviewViewport_ToolTakesLeftPress) {
     CHECK(bench.Pointer(ui::PointerEventType::Up, moved));
     CHECK(tool.downs == 1u && tool.drags >= 1u && tool.ups == 1u && tool.losses == 0u);
 
+    // 받은 누름 중의 다른 단추는 도구만 안다. 카메라는 움직이지 않고 누름은 이어진다.
+    const uint64 camera = bench.viewport->View().Navigation().Revision();
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter, input::MouseButton::Right));
+    CHECK(tool.otherButtons == 1u && tool.lastButton == editor::EditorViewportButton::Right);
+    CHECK(bench.Pointer(ui::PointerEventType::Move, moved));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, moved, input::MouseButton::Right));
+    CHECK(tool.ups == 1u && tool.losses == 0u);
+    CHECK(bench.Pointer(ui::PointerEventType::Up, moved));
+    CHECK(tool.downs == 2u && tool.ups == 2u);
+    CHECK(bench.viewport->View().Navigation().Revision() == camera);
+
     // 조명 끌기는 도구가 모른다.
     REQUIRE(bench.scene->SetSkyRotation(PreviewSkyStart));
     CHECK(bench.Key(input::Key::K, true));
     CHECK(tool.keys == 0u);
     CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter, input::MouseButton::Right));
+    CHECK(tool.otherButtons == 1u);
     CHECK(bench.Pointer(ui::PointerEventType::Move, moved));
     CHECK(bench.Pointer(ui::PointerEventType::Up, moved));
     CHECK(bench.Key(input::Key::K, false));
-    CHECK(tool.downs == 1u && tool.ups == 1u);
+    CHECK(tool.downs == 2u && tool.ups == 2u);
     CHECK(bench.scene->SkyRotation() != PreviewSkyStart);
 
     // 누름을 받은 채 떼면 잃은 것으로 안다. 뗀 뒤에는 아무것도 받지 않는다.
     CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
     bench.viewport->SetTool(nullptr);
-    CHECK(tool.downs == 2u && tool.losses == 1u && bench.viewport->Tool() == nullptr);
+    CHECK(tool.downs == 3u && tool.losses == 1u && bench.viewport->Tool() == nullptr);
     CHECK(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
-    CHECK(tool.ups == 1u && tool.losses == 1u);
+    CHECK(tool.ups == 2u && tool.losses == 1u);
     elements.Clear();
     REQUIRE(bench.viewport->DrawSceneViewElements(render::ViewDesc{}, elements));
     CHECK(tool.draws == 1u && elements.IsEmpty());
@@ -592,7 +614,7 @@ TEST(EditorPreviewViewport_ToolTakesLeftPress) {
     bench.viewport->SetTool(&tool);
     CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
     CHECK(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
-    CHECK(tool.downs == 3u && tool.ups == 1u && tool.clicks == 1u);
+    CHECK(tool.downs == 4u && tool.ups == 2u && tool.clicks == 1u);
     bench.viewport->SetTool(nullptr);
 }
 

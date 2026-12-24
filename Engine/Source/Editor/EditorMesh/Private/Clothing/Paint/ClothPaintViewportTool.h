@@ -1,10 +1,13 @@
 #pragma once
 
+#include "ClothBrushStep.h"
+#include "ClothPaintDraw.h"
 #include "ClothPainter.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorViewport/EditorPreviewViewportTool.h>
@@ -15,18 +18,29 @@ class ConfigContext;
 
 } // namespace rocks::config
 
+namespace rocks::ui {
+
+class BindingManager;
+class CommandList;
+class CommandSet;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
 
 class ClothingTab;
+class ClothPaintPanel;
 class EditorPreviewViewport;
 
-// 미리보기 viewport의 천 칠하기 도구다(Docs/Design/MeshEditor 14.7절 — UE FClothPaintingModeTool).
-// 칠하기가 켜진 동안 값 색 메시와 브러시를 그리고, 그동안 viewport를 계속 다시 그린다(UE도 칠하는
-// 동안 실시간이다). 스킨 메시 창이 하나 갖는다. 소유 스레드 전용이다.
+// 미리보기 viewport의 천 칠하기 도구다(Docs/Design/MeshEditor 14.7·14.8절 — UE
+// FClothPaintingModeTool). 칠하기가 켜진 동안 값 색 메시와 브러시를 그리고, 그동안 viewport를 계속
+// 다시 그린다(UE도 칠하는 동안 실시간이다). 원근 view에서 천을 맞힌 왼쪽 누름이 획이고, 천을
+// 빗나간 누름과 Alt 누름은 카메라의 것이다. 스킨 메시 창이 하나 갖는다. 소유 스레드 전용이다.
 //
 // 사용 예(스킨 메시 창):
 //   paintTool_->Start({.clothing = clothing_.Get(), .viewport = preview_->Viewport(),
-//                      .settings = editor.preview.settings, .isActive = ...});
+//                      .settings = editor.preview.settings, .isActive = ...,
+//                      .commandSet = args.commandSet, .bindings = editor.bindings});
 //   ...Clothing 탭과 viewport를 놓기 전에...
 //   paintTool_->Release();
 class ClothPaintViewportTool final : public EditorPreviewViewportTool {
@@ -38,18 +52,24 @@ public:
         const config::ConfigContext* settings = nullptr;
         // 칠하기가 켜져 있는가다(MeshEditorWindow::IsClothPaintActive).
         Delegate<bool()> isActive{};
+        // 단축키의 정의와 지금 키다(DefineClothPaintCommands). 둘 가운데 하나라도 없으면 단축키가
+        // 없다. bindings는 Release까지 산다.
+        SharedPtr<ui::CommandSet> commandSet{};
+        const ui::BindingManager* bindings = nullptr;
     };
 
     explicit ClothPaintViewportTool(Allocator& allocator) noexcept;
     ~ClothPaintViewportTool() noexcept override;
 
-    // viewport의 도구가 된다. 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists.
+    // viewport의 도구가 된다. 오류: 재료가 모자람 InvalidArgument, 두 번 AlreadyExists, 단축키
+    // 잇기의 할당 실패.
     Result<void> Start(StartArgs&& args) noexcept;
-    // viewport에서 빠지고 천 상태를 놓는다(여러 번 불러도 된다). 천 상태가 부서지기 전에 부른다.
+    // viewport에서 빠지고 천 상태를 놓는다(여러 번 불러도 된다). 진행 중인 획은 쓰지 않고 버린다.
+    // 천 상태가 부서지기 전에 부른다.
     void Release() noexcept;
 
     // 미리보기가 메시 LOD에서 숨길 섹션을 out 뒤에 더한다(14.7절 7): 값 색 메시를 그리는 동안 고른
-    // 천에 묶인 섹션이다. 오류는 메시 읽기·할당의 오류다.
+    // 천에 묶인 섹션이다(H를 누르는 동안은 없다). 오류는 메시 읽기·할당의 오류다.
     Result<void> AppendHiddenSections(uint32 meshLod, Array<uint32>& out) noexcept;
 
     // 칠하는 천이다(시험·self-test).
@@ -67,6 +87,7 @@ public:
     void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftLost() noexcept override;
+    void OnOtherButtonDown(EditorViewportButton button) noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
     void OnViewFocusLost() noexcept override;
 
@@ -76,13 +97,31 @@ private:
     ClothPaintSettings Settings() const noexcept;
     // 지금 카메라로 본 포인터의 자리다. 포인터가 viewport 밖이면 빈 값이다.
     Optional<ClothPaintPointer> PointerRay() const noexcept;
+    ClothPaintStrokeView StrokeView() const noexcept;
+    bool IsPointerInside() const noexcept;
+    // 프레임 시각이다(초 — 화면에 붙지 않았으면 0).
+    double Now() const noexcept;
+    // 진행 중인 획을 문서에 쓰고 끝낸다. 획이 없으면 아무 일도 없다.
+    void FinishStroke() noexcept;
     void OnActiveChanged() noexcept;
 
+    Result<void> MapCommands() noexcept;
+    bool CanApplyGradient() noexcept;
+    void ApplyGradient() noexcept;
+    // 설정을 고치는 칸이다(칠하기를 켠 적이 없으면 null).
+    ClothPaintPanel* Panel() const noexcept;
+
+    Allocator& allocator_;
     StartArgs args_{};
+    // 명령 목록은 args_의 정의와 지금 키를 참조로 쥔다.
+    SharedPtr<ui::CommandList> commands_;
     ClothPainter painter_;
     // 맡은 천 상태다(탭 내용을 다시 지으면 달라진다).
     const ClothingState* state_ = nullptr;
     Optional<EditorViewportPointer> pointer_{};
+    double strokeStart_ = 0.0;
+    // H를 누르고 있다: 값 색 메시와 브러시를 감추고 칠하지 않는다.
+    bool hidden_ = false;
     Array<uint32> found_;
 };
 

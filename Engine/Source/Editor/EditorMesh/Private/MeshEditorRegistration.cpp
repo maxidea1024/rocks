@@ -241,13 +241,15 @@ Result<AssetEditorContent> MeshEditorRegistration::Make(MeshEditorKind kind,
         return Result<AssetEditorContent>::Failure(window.Error());
     }
 
-    if (auto built = window.Value()->Build({.kind = kind,
-                                            .editor = &args,
-                                            .extensions = extensions_,
-                                            .readers = readers_,
-                                            .commands = commands_,
-                                            .viewports = viewports_,
-                                            .clothPaint = clothPaint_});
+    if (auto built = window.Value()->Build(
+            {.kind = kind,
+             .editor = &args,
+             .extensions = extensions_,
+             .readers = readers_,
+             .commands = commands_,
+             .viewports = viewports_,
+             .clothPaint = clothPaint_,
+             .commandSet = kind == MeshEditorKind::Skeletal ? skeletalCommands_ : staticCommands_});
         !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }

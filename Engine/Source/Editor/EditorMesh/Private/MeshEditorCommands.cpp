@@ -4,6 +4,7 @@
 
 #include "MeshEditorCommands.h"
 
+#include "Clothing/Paint/ClothPaintCommands.h"
 #include "EditorMeshLog.h"
 #include "MeshEditorRegistration.h"
 #include "MeshReimportMenu.h"
@@ -255,7 +256,17 @@ Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) 
         }
     }
 
-    return Result<void>::Success();
+    if (kind != MeshEditorKind::Skeletal) {
+        return Result<void>::Success();
+    }
+
+    auto painting = DefineClothPaintCommands(set);
+    if (!painting) {
+        Log::Error(LogEditorMesh, "The cloth paint commands could not be defined ({Error})",
+                   ErrorCodeName(painting.Error()));
+    }
+
+    return painting;
 }
 
 Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const ModuleLease& lease,

@@ -187,6 +187,7 @@ private:
     void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
     void OnLeftLost() noexcept override;
+    void OnOtherButtonDown(EditorViewportButton button) noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
     void OnClick(const EditorViewportClick& click) noexcept override;
     void OnMarquee(const EditorViewportMarquee& marquee) noexcept override;

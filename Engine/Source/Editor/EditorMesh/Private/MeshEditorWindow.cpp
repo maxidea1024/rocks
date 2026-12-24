@@ -474,7 +474,9 @@ Result<void> MeshEditorWindow::StartClothPaint(const MeshEditorWindowArgs& args)
                               .viewport = preview_->Viewport().Get(),
                               .settings = args.editor->preview.settings,
                               .isActive = Delegate<bool()>::CreateLambda(
-                                  [this]() noexcept { return IsClothPaintActive(); })});
+                                  [this]() noexcept { return IsClothPaintActive(); }),
+                              .commandSet = args.commandSet,
+                              .bindings = args.editor->bindings});
 }
 
 Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& args,
