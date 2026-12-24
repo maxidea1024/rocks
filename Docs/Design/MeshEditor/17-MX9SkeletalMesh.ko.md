@@ -17,7 +17,9 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 | MX9d | 본 자세 미리보기: Details의 본 변환 값, gizmo로 돌리기·옮기기, Reset Bone Transforms | MX9c, 요청 MXR19(17.6절) |
 | MX9e1 | 가상 본 더하기·이름 바꾸기·지우기(17.9절) | MX9c1 |
 | MX9e2 | Translation Retargeting 열과 메뉴(17.9절) | MX9e1 |
-| MX9f | Morph Target Previewer | MX5 |
+| MX9f1 | Morph Target Previewer: 목록, 가중치 미리 보기, 이름 복사(17.10절) | MX5 |
+| MX9f2 | morph target 이름 바꾸기·지우기(17.10절) | MX9f1 |
+| MX9f3 | 파일에서 morph target 임포트·재임포트(17.10절) | MX9f2 |
 | MX9g | Anim Curves(스켈레톤 커브 정보 편집) | MX9a |
 | MX9h | Find/Replace(소켓·커브 이름) | MX9c, MX9g |
 | MX9i | 에셋 가족 줄, Toolbox | 스켈레톤·애니메이션 편집기(EditorAnimation) |
@@ -237,3 +239,45 @@ UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–96
 - 고르개: 찾기, 누르기와 Enter, 메뉴 닫힘, 스켈레톤에 없는 본과 가상 본이 없음.
 - 트리: 접두사와 이름 칸, 메뉴의 묶음과 켜짐, F2와 두 번 누르기, 열 켜기와 칸의 있음, 방식 바꾸기와 자손까지.
 - self-test 캡처: `SkeletalMeshRetargeting.ppm`(열과 가상 본), `SkeletalMeshVirtualBonePicker.ppm`.
+
+## 17.10 MX9f — Morph Target Previewer
+
+UE 근거는 `PE/SMorphTargetViewer.cpp`, `InterchangeMeshUtilities.cpp`의 `ImportMorphTarget`, `USkeletalMeshComponent::SetMorphTarget`이다.
+
+### MX9f1 — 목록과 가중치
+
+1. **탭.** 오른쪽 위 묶음에서 Skeleton Tree 뒤의 "Morph Target Previewer"다. 위에서부터 메시 이름, 찾기 칸, 목록이다. 스킨 메시의 배치 판을 하나 올린다.
+2. **목록의 항목.** 문서의 원본에서 읽는다. LOD마다 쿠킹이 읽는 원본(생성 LOD는 baked)의 `Morph-<이름>`과 `MorphNormal-<이름>` 속성을 이름으로 묶는다. 차례는 LOD 0의 차례이고, LOD 0에 없는 것은 그 뒤에 LOD 차례로 온다. 이름은 대소문자를 가리지 않고 하나다. 문서가 바뀌면 다시 읽는다. bulk는 읽지 않는다.
+3. **열.** "Morph Target Name", "Weight", "Auto", "Vert Count"다.
+   - 이름 뒤에 LOD 0의 상태가 붙는다: 원본이 있으면 "{Name} (Imported with LOD geometry)", 없으면 "{Name} (Empty or invalid Morph Data)"다. 도움말은 LOD마다 한 줄이다. 찾는 글을 강조한다. 찾기는 이름만 본다.
+   - Vert Count는 화면의 메시(저장된 메시)의 LOD 0에서 그 morph가 옮기는 렌더 정점 수다. 화면의 메시에 없으면 비운다.
+4. **가중치.** 끄는 범위는 −1에서 1이고, 치는 값은 `render.morph_target.max_blend_weight`(기본 5)의 부호 양쪽까지다. 끄는 동안에는 그 행만 바뀌고, 놓거나 확정하면 고른 행 모두에 같은 값을 쓴다. 고르지 않은 행을 고치면 그 행만이다.
+   - Auto는 값을 덮어쓰지 않는 상태이고 처음은 켜져 있다. 가중치를 고치면 꺼진다. 끄면 지금 보이는 값으로 덮어쓰고(0이어도 남는다), 켜면 덮어쓰기를 뺀다. 고른 행의 체크를 누르면 고른 행이 모두 따른다. Auto인 행은 0을 보인다. 메시 창에는 재생하는 애니메이션이 없다. 재생이 생기면 커브의 값을 보인다.
+   - 화면의 메시에 없는 morph(저장하지 않은 임포트나 이름 바꾸기)는 칸이 꺼지고, 도움말이 "Save the mesh to preview this morph target."이다.
+   - 가중치는 창의 값이다. 에셋에 쓰지 않고 실행 취소에도 넣지 않는다. UE는 미리보기 컴포넌트를 고치는 기록을 남긴다. 탭을 닫으면 모두 지운다(UE와 같다). 문서에서 없어진 morph의 가중치도 지운다. 실행 취소로 돌아오면 Auto다.
+5. **미리보기.** 창은 프레임마다 덮어쓴 값을 미리보기 컴포넌트에 맞춘다. 화면의 메시가 바뀌면(로드, 저장 뒤 다시 읽기) 다시 쓴다. 컴포넌트의 이름은 메시를 읽은 pool의 것이므로 글로 바꿔 찾는다. World가 멈춰 있어도 그려진다.
+6. **런타임.** `SkeletalMeshComponent`는 자세가 그대로인 메시의 가중치만 바뀌면 새 pose를 렌더러에 보내지 않았다. 렌더 장면이 skinning 프레임이 새것일 때만 보내기 때문이다. 가중치가 달라지면 skinning을 다시 쓰게 한다(엔진 런타임 38.9절).
+7. **고르기와 메뉴.** 여럿 고르기다. 고른 것은 이름으로 남아, 목록을 다시 읽어도 그대로다. 문맥 메뉴의 묶음 "Selected Item Actions"에 "Copy Names"(도움말 "Copy the names of selected morph targets to clipboard")가 있다. 이름마다 `\r\n`을 붙인다. 고른 것이 없으면 메뉴가 열리지 않는다.
+8. 고른 morph가 옮기는 정점을 viewport에 표시하는 것(UE Morph Target Verts)은 MX8h의 렌더러 보기와 함께 한다.
+
+### MX9f2 — 이름 바꾸기와 지우기
+
+1. "Rename"(도움말 "Rename the selected morph targets")은 고른 것마다 차례로 "Rename Morph target" 대화상자를 연다. "Current Name:"과 "New Name:" 칸, Rename·Cancel 단추다. 빈 이름은 "Morph targets must have a name!", 다른 morph가 쓰는 이름은 "Name in use!"로 막는다. UE는 겹친 이름을 막지 않는다. 대소문자만 바꾸는 것은 된다.
+2. 이름을 바꾸면 모든 LOD의 원본과 baked의 속성 이름을 바꾸고 속성 차례(요소, 이름)를 다시 맞춘다. bulk는 그대로다. 스켈레톤 커브와 애니메이션은 고치지 않는다(UE와 같다). 실행 취소 글은 "Rename Morph Target"이고 하나마다 기록 하나다.
+3. "Delete"(도움말 "Deletes the selected morph targets.")는 속성을 모든 LOD에서 뺀다. 실행 취소 글은 "Delete Morph Targets"이고 하나다. Delete 키도 같다.
+4. 덮어쓴 가중치는 새 이름을 따른다. 화면의 메시는 저장할 때까지 옛것이므로 칸은 꺼진다(4항).
+
+### MX9f3 — 임포트
+
+1. 위의 "Import Morph Target" 단추(도움말 "Import a new morph target from a file.")는 파일을 고르게 하고 LOD 0에 새 morph를 더한다. 행의 메뉴에는 LOD마다 "LOD {n}" 하위 메뉴가 있고 "Import"·"Reimport"·"Reimport With New File"이 있다. 파일에서 임포트한 morph에만 있다.
+2. 파일은 LOD 임포트와 같은 길로 읽는다(13장). 그 LOD의 원본과 정점 수, 면의 꼭짓점 차례가 같아야 한다. 다르면 "The file must have the same topology as LOD {n}."을 알린다. 차이가 있는 정점과 코너 노멀만 값으로 넣는다.
+3. 이름은 파일의 메시 이름이고, 재임포트면 그 morph의 이름이다. LOD와 morph마다 원본 파일을 적어 둔다. 기본 메시를 재임포트해도 따로 넣은 morph는 토폴로지가 같으면 남고, 다르면 빠지고 경고한다.
+
+### 시험
+
+- 원본 읽기(순수): 두 접두사를 묶기, LOD를 합친 차례, 생성 LOD의 baked, 대소문자만 다른 이름.
+- 가중치: 넣기·Auto·상한, 고른 행 모두, 문서에서 없어질 때, 탭을 닫을 때.
+- 컴포넌트: 자세가 그대로일 때 가중치만 바꾸면 pose가 나가고, 멈추면 더 나가지 않음. 멈춘 World.
+- 목록: 찾기와 강조, 다시 읽어도 남는 고르기, 화면에 없는 morph의 꺼진 칸, 메뉴와 복사.
+- 이름 바꾸기와 지우기: 모든 LOD, 속성 차례, 겹친 이름, 실행 취소. 임포트: 토폴로지 거절, 이름, 재임포트.
+- self-test 캡처: `SkeletalMeshMorphTargets.ppm`.
