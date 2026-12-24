@@ -22,6 +22,8 @@ namespace {
 constexpr uint64 LowMask = NumericLimits<uint32>::Max();
 constexpr uint64 OperationMask = 0xFFu;
 constexpr uint64 BytesPerMiB = 1024 * 1024;
+// 진단에 담는 길이의 단위 수(cm마다)다.
+constexpr double LengthUnitsPerCentimeter = 1000.0;
 
 uint64 MiB(uint64 bytes) noexcept {
     return (bytes + BytesPerMiB - 1) / BytesPerMiB;
@@ -379,13 +381,16 @@ Text VolumeCellSizeText(const BakeDiagnostic& diagnostic) noexcept {
         static_cast<ignis::BakeVolumeGrowth>(diagnostic.detail) == ignis::BakeVolumeGrowth::Memory
             ? Loc("Ignis.Diagnostic.VolumeCellSizeMemory",
                   "A volume lightmap with {Configured} cm cells does not fit in its memory limit, "
-                  "so {Used} cm cells were used. Raise the limit or make the importance volumes "
-                  "smaller.")
+                  "so {Used} cm cells were used. Raise the limit, use a larger cell size, or add "
+                  "importance volumes around the parts that need it.")
             : Loc("Ignis.Diagnostic.VolumeCellSizeIndex",
                   "The level is too large for a volume lightmap with {Configured} cm cells, so "
-                  "{Used} cm cells were used. Make the importance volumes smaller.");
-    return Text::Format(pattern,
-                        {{"Configured", diagnostic.values[0]}, {"Used", diagnostic.values[1]}});
+                  "{Used} cm cells were used. Use a larger cell size, or add importance volumes "
+                  "around the parts that need it.");
+    return Text::Format(
+        pattern,
+        {{"Configured", static_cast<double>(diagnostic.values[0]) / LengthUnitsPerCentimeter},
+         {"Used", static_cast<double>(diagnostic.values[1]) / LengthUnitsPerCentimeter}});
 }
 
 Text VolumeMismatchText(uint64 detail) noexcept {
@@ -404,8 +409,8 @@ Text VolumeMismatchText(uint64 detail) noexcept {
 
     return Loc(
         "Ignis.Diagnostic.VolumeGridMismatch",
-        "The volume lightmap of this level does not fit the one of the main level, so it was "
-        "not saved. Build lighting for both levels together.");
+        "The volume lightmap of this level was not saved because the main level has no matching "
+        "one. Build lighting for both levels together.");
 }
 
 Text SamplesText(const BakeDiagnostic& diagnostic) noexcept {
@@ -544,9 +549,10 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
         const Text pattern = Loc("Ignis.Diagnostic.BricksDropped",
                                  "Volume lightmap bricks were dropped to stay inside the {Limit} "
                                  "MiB memory limit (dropped: {Count}, kept: {Kept}).");
-        return Text::Format(
-            pattern,
-            {{"Limit", diagnostic.values[1]}, {"Count", detail}, {"Kept", diagnostic.values[0]}});
+        return Text::Format(pattern, {{"Limit", static_cast<double>(diagnostic.values[1]) /
+                                                    static_cast<double>(BytesPerMiB)},
+                                      {"Count", detail},
+                                      {"Kept", diagnostic.values[0]}});
     }
 
     case IgnisDiagnosticCode::ResumeNotPossible: {

@@ -161,7 +161,6 @@ Result<void> AddAllocationObject(ExtractState& state, ObjectHandle component, ui
     return out.allocationObjects.TryPushBack(object);
 }
 
-// 메시·인스턴스·할당·머티리얼 조합을 채운다.
 // 순회한 Level에 번호를 준다: 주 Level이 0이고 나머지는 1부터 (에셋 id, 인스턴스 Guid) 순이다.
 // 결과를 게시할 번호를 scene.bakedLevels에 담는다.
 Result<void> NumberLevels(const ExtractState& state, BakeExtractResult& out) noexcept {
@@ -207,6 +206,7 @@ uint32 LevelNumberOf(const BakeExtractResult& out, const BakeTargetLevel& level)
     return static_cast<uint32>(algo::LowerBound(others, level, BakeTargetLevelLess)) + 1;
 }
 
+// 메시·인스턴스·할당·머티리얼 조합을 채운다.
 Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noexcept {
     BakeScene& scene = out.scene;
     Allocator& allocator = state.allocator;

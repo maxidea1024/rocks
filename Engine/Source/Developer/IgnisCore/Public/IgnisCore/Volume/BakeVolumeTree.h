@@ -65,7 +65,7 @@ ROCKS_IGNISCORE_API uint32 BakeVolumeBrickLimit(const BakeScene& scene) noexcept
 // 장면에서 나무를 만든다. 스레드 수와 조각의 순서가 결과를 바꾸지 않는다.
 //
 // 인자: scene은 ValidateBakeScene을 통과한 장면이다. allocator는 여러 스레드가 함께 쓴다.
-// 실패: OutOfMemory, Cancelled.
+// 실패: OutOfMemory, Cancelled, InvalidArgument(장면의 범위가 유한하지 않거나 터무니없이 멂).
 ROCKS_IGNISCORE_API Result<BakeVolumeTree> BuildBakeVolumeTree(const BakeScene& scene,
                                                                BakeWorkSplitter& splitter,
                                                                Allocator& allocator) noexcept;

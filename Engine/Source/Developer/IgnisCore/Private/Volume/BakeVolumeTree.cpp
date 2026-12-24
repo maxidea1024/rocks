@@ -15,6 +15,20 @@ namespace BakeVolumeTree_cpp {
 // 색인이 가리킬 수 있는 벽돌 수다(축마다 256).
 constexpr uint32 MaximumBricks = 256u * 256u * 256u;
 constexpr double BytesPerMiB = 1024.0 * 1024.0;
+// 장면의 범위로 받는 좌표의 상한(cm)이다. 이 밖의 값은 깨진 자료다.
+constexpr double MaximumCoordinate = 1.0e15;
+
+bool IsUsableRange(const BakeBox& range) noexcept {
+    // NaN은 비교가 거짓이다.
+    return range.low.MaxAbsComponent() <= MaximumCoordinate &&
+           range.high.MaxAbsComponent() <= MaximumCoordinate && range.low.x <= range.high.x &&
+           range.low.y <= range.high.y && range.low.z <= range.high.z;
+}
+
+usize TopBrickCount(const BakeVolumeGrid& grid) noexcept {
+    return static_cast<usize>(grid.topBricks.x) * static_cast<usize>(grid.topBricks.y) *
+           static_cast<usize>(grid.topBricks.z);
+}
 
 bool HasOccluder(const BakeScene& scene) noexcept {
     for (const BakeInstance& instance : scene.instances) {
@@ -39,29 +53,33 @@ public:
             return error;
         }
 
+        if (!IsUsableRange(refiner_.Range())) {
+            return ErrorCode::InvalidArgument;
+        }
+
         const double cellSize = scene_->settings.volumeLightmapDetailCellSize;
-        const uint32 limit = BakeVolumeBrickLimit(*scene_);
+        const usize limit = BakeVolumeBrickLimit(*scene_);
         tree_->grid = GridOf(cellSize);
         tree_->growth =
             tree_->grid.cellSize > cellSize ? BakeVolumeGrowth::Index : BakeVolumeGrowth::None;
         for (;;) {
-            if (const ErrorCode error = refiner_.Bin(tree_->grid); error != ErrorCode::None) {
-                return error;
-            }
+            const usize tops = TopBrickCount(tree_->grid);
+            const bool isLast = tops == 1;
+            if (tops <= limit || isLast) {
+                if (const ErrorCode error = RefineCoarse(); error != ErrorCode::None) {
+                    return error;
+                }
 
-            if (const ErrorCode error = RefineAll(1); error != ErrorCode::None) {
-                return error;
-            }
-
-            if (refiner_.TopCount() + PartTotal() <= limit || refiner_.TopCount() == 1) {
-                break;
+                if (tops + refiner_.MiddleCount() <= limit || isLast) {
+                    break;
+                }
             }
 
             tree_->grid = GridOf(tree_->grid.cellSize * 2.0);
             tree_->growth = BakeVolumeGrowth::Memory;
         }
 
-        if (const ErrorCode error = RefineAll(0); error != ErrorCode::None) {
+        if (const ErrorCode error = RefineFine(); error != ErrorCode::None) {
             return error;
         }
 
@@ -74,20 +92,23 @@ private:
         return MakeBakeVolumeGrid(range.low, range.high, scene_->origin, cellSize);
     }
 
-    ErrorCode RefineAll(uint32 finestStep) noexcept {
-        const usize count = refiner_.TopCount();
-        parts_.Clear();
+    ErrorCode RefineCoarse() noexcept {
+        const ErrorCode error = refiner_.Bin(tree_->grid, *splitter_);
+        return error == ErrorCode::None ? refiner_.RefineTops(*splitter_) : error;
+    }
+
+    ErrorCode RefineFine() noexcept {
+        const usize count = refiner_.MiddleCount();
         if (!parts_.TryReserve(count)) {
             return ErrorCode::OutOfMemory;
         }
 
-        for (usize top = 0; top < count; ++top) {
+        for (usize middle = 0; middle < count; ++middle) {
             (void)parts_.TryEmplaceBack(*allocator_);
         }
 
-        return splitter_->ForEach(count, [&](usize top) noexcept {
-            return refiner_.Refine(top, finestStep, parts_[top]);
-        });
+        return splitter_->ForEach(
+            count, [&](usize middle) noexcept { return refiner_.Refine(middle, parts_[middle]); });
     }
 
     usize PartTotal() const noexcept {
@@ -100,14 +121,18 @@ private:
     }
 
     ErrorCode Join() noexcept {
-        if (!tree_->bricks.TryReserve(refiner_.TopCount() + PartTotal())) {
+        if (!tree_->bricks.TryReserve(refiner_.TopCount() + refiner_.MiddleCount() + PartTotal())) {
             return ErrorCode::OutOfMemory;
         }
 
         for (usize top = 0; top < refiner_.TopCount(); ++top) {
             (void)tree_->bricks.TryPushBack(
                 BakeVolumeBrick{refiner_.TopCell(top), BakeVolumeCoarsestStep, 0});
-            (void)tree_->bricks.TryAppend(parts_[top].View());
+        }
+
+        for (usize middle = 0; middle < refiner_.MiddleCount(); ++middle) {
+            (void)tree_->bricks.TryPushBack(refiner_.MiddleAt(middle));
+            (void)tree_->bricks.TryAppend(parts_[middle].View());
         }
 
         algo::Sort(tree_->bricks.View(), BakeVolumeBrickLess);
@@ -119,7 +144,7 @@ private:
     Allocator* allocator_;
     BakeVolumeTree* tree_;
     BakeVolumeRefiner refiner_;
-    // 가장 거친 벽돌마다의 결과다.
+    // 단계 1 벽돌마다의 단계 0 벽돌이다.
     Array<Array<BakeVolumeBrick>> parts_;
 };
 

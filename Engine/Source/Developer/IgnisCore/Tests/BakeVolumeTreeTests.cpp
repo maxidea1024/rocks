@@ -3,6 +3,7 @@
 // 벽돌과 메모리 상한을 본다.
 #include "BakeBruteForceBackend.h"
 #include "BakeSerialSplitter.h"
+#include "BakeThreadSplitter.h"
 #include "BakeTraceTestScene.h"
 
 #include <Core/Math/MathUtility.h>
@@ -69,6 +70,10 @@ struct TreeScene {
     BakeVolumeTree Build(bool isReversed = false) noexcept {
         CHECK(scene.IsReady());
         BakeSerialSplitter splitter(isReversed);
+        return BuildWith(splitter);
+    }
+
+    BakeVolumeTree BuildWith(BakeWorkSplitter& splitter) noexcept {
         auto tree = BuildBakeVolumeTree(scene.Scene(), splitter, allocator);
         CHECK(tree);
         return tree ? Move(tree.Value()) : BakeVolumeTree(allocator);
@@ -76,8 +81,12 @@ struct TreeScene {
 
     void Trim(BakeVolumeTree& tree) noexcept {
         BakeBruteForceBackend backend(allocator);
-        REQUIRE(backend.Prepare(scene.Scene(), CancelToken{}));
         BakeSerialSplitter splitter;
+        TrimWith(backend, splitter, tree);
+    }
+
+    void TrimWith(BakeBackend& backend, BakeWorkSplitter& splitter, BakeVolumeTree& tree) noexcept {
+        REQUIRE(backend.Prepare(scene.Scene(), CancelToken{}));
         REQUIRE(TrimBakeVolumeTree(tree, scene.Scene(), backend, splitter, CancelToken{}));
     }
 
@@ -85,6 +94,13 @@ struct TreeScene {
     BakeTraceTestScene scene;
     uint32 material = 0;
 };
+
+// 벽돌을 꼭 bricks개까지 허락한다.
+void LimitTo(BakeScene& scene, uint32 bricks) noexcept {
+    scene.settings.volumeLightmapMaximumBrickMemoryMiB =
+        static_cast<float>((bricks + 0.5) * BakeVolumeBrickBytes(scene) / (1024.0 * 1024.0));
+    CHECK(BakeVolumeBrickLimit(scene) == bricks);
+}
 
 uint32 CountOf(const BakeVolumeTree& tree, uint32 step) noexcept {
     uint32 count = 0;
@@ -444,21 +460,14 @@ TEST(BakeVolumeTree_GrowsCellsForTheMemoryLimit) {
     const BakeVolumeTree full = test.Build();
     REQUIRE(full.grid.topBricks == IntVec3(3, 3, 3));
 
-    BakeSceneSettings& settings = test.scene.Scene().settings;
-    const auto limitTo = [&](uint32 bricks) noexcept {
-        settings.volumeLightmapMaximumBrickMemoryMiB = static_cast<float>(
-            (bricks + 0.5) * BakeVolumeBrickBytes(test.scene.Scene()) / (1024.0 * 1024.0));
-        CHECK(BakeVolumeBrickLimit(test.scene.Scene()) == bricks);
-    };
-
-    limitTo(20);
+    LimitTo(test.scene.Scene(), 20);
     const BakeVolumeTree grown = test.Build();
     CheckShape(grown);
     CHECK((grown.growth == BakeVolumeGrowth::Memory && grown.grid.cellSize == CellSize * 2.0));
     CHECK(CountOf(grown, 2) + CountOf(grown, 1) <= 20);
 
     // 상한이 0이어도 가장 거친 벽돌이 하나면 멈춘다.
-    limitTo(0);
+    LimitTo(test.scene.Scene(), 0);
     const BakeVolumeTree single = test.Build();
     CHECK(CountOf(single, BakeVolumeCoarsestStep) == 1);
 }
@@ -530,9 +539,7 @@ TEST(BakeVolumeTree_TrimDropsTheFarthestBricks) {
     REQUIRE(BrickAt(full, requested, 0) != nullptr);
 
     const auto trimTo = [&](uint32 bricks) noexcept {
-        BakeScene& scene = test.scene.Scene();
-        scene.settings.volumeLightmapMaximumBrickMemoryMiB =
-            static_cast<float>((bricks + 0.5) * BakeVolumeBrickBytes(scene) / (1024.0 * 1024.0));
+        LimitTo(test.scene.Scene(), bricks);
         BakeVolumeTree tree = test.Build();
         CHECK(tree.growth == BakeVolumeGrowth::None);
         test.Trim(tree);
@@ -545,6 +552,30 @@ TEST(BakeVolumeTree_TrimDropsTheFarthestBricks) {
     const BakeVolumeTree half = trimTo(coarse + fine / 2);
     CHECK(BrickAt(half, Vec3d(light.position), 0) == nullptr);
     CHECK(BrickAt(half, requested, 0) != nullptr);
+    // 바닥의 가장자리에서 떨어진 벽돌은 바닥과의 높이 차가 곧 먼 정도다. 남은 것이 거둔 것보다 멀지
+    // 않다.
+    double farthestKept = 0.0;
+    double nearestDropped = BrickEdge * 100.0;
+    uint32 droppedCount = 0;
+    for (const BakeVolumeBrick& brick : full.bricks) {
+        const Vec3d center =
+            full.grid.PointAt(brick.cell * 4) + Vec3d(BrickEdge, BrickEdge, BrickEdge) * 0.5;
+        const double height = math::Abs(center.z + 37.0);
+        if (brick.step != 0 || math::Abs(center.x) > 900.0 || math::Abs(center.y) > 900.0 ||
+            height > BrickEdge * 2.0) {
+            continue;
+        }
+
+        if (BrickAt(half, center, 0) != nullptr) {
+            farthestKept = math::Max(farthestKept, height);
+        } else {
+            nearestDropped = math::Min(nearestDropped, height);
+            ++droppedCount;
+        }
+    }
+
+    CHECK((droppedCount > 0 && farthestKept > 0.0));
+    CHECK(farthestKept <= nearestDropped + 1.0e-3);
     // 거리가 같은 벽돌이 많다. 한쪽으로 쏠리지 않고 고르게 남는다.
     uint32 right = 0;
     uint32 left = 0;
@@ -556,6 +587,70 @@ TEST(BakeVolumeTree_TrimDropsTheFarthestBricks) {
 
     CHECK((left > fine / 8 && right > fine / 8));
     CHECK(BrickAt(trimTo(coarse + RequestedCount), requested, 0) != nullptr);
+}
+
+TEST(BakeVolumeTree_TrimRemovesBuriedBricksBeforeTheLimit) {
+    TreeScene test;
+    test.scene.AddRoom(Vec3(), -500.0f, test.material);
+    test.AddDensity(Vec3d(), 300.0, 0, 0);
+    BakeVolumeTree open = test.Build();
+    test.Trim(open);
+    REQUIRE(open.buriedBricks > 0);
+
+    // 묻힌 벽돌을 빼고 남는 수가 상한이면 더 거둘 것이 없다.
+    const uint32 left = static_cast<uint32>(open.bricks.Size());
+    LimitTo(test.scene.Scene(), left);
+    BakeVolumeTree exact = test.Build();
+    test.Trim(exact);
+    CHECK((exact.bricks == open.bricks && exact.droppedBricks == 0));
+    CHECK(exact.buriedBricks == open.buriedBricks);
+
+    LimitTo(test.scene.Scene(), left - 5);
+    BakeVolumeTree fewer = test.Build();
+    test.Trim(fewer);
+    CHECK((fewer.droppedBricks == 5 && fewer.buriedBricks == open.buriedBricks));
+}
+
+TEST(BakeVolumeTree_ThreadsDoNotChangeTheTree) {
+    constexpr uint32 QuadCount = 40;
+    TreeScene test(2600.0);
+    RandomStream random(5);
+    for (uint32 quad = 0; quad < QuadCount; ++quad) {
+        Vec3 center;
+        center.x = random.NextFloatInRange(-2400.0f, 2400.0f);
+        center.y = random.NextFloatInRange(-2400.0f, 2400.0f);
+        center.z = random.NextFloatInRange(-2400.0f, 2400.0f);
+        test.AddFloor(center, random.NextFloatInRange(20.0f, 120.0f)).level = quad % 5;
+    }
+
+    test.scene.AddRoom(Vec3(1500.0f, 1500.0f, 1500.0f), -600.0f, test.material);
+    test.AddDensity(Vec3d(1500.0, 1500.0, 1500.0), 300.0, 0, 0);
+    BakeVolumeTree expected = test.Build();
+    REQUIRE(expected.grid.topBricks.x > 1);
+    // 묻힌 벽돌을 뺀 뒤에도 상한을 넘게 한다.
+    LimitTo(test.scene.Scene(), CountOf(expected, 1) + CountOf(expected, 2) + 60);
+    test.Trim(expected);
+    REQUIRE((expected.buriedBricks > 0 && expected.droppedBricks > 0));
+
+    BakeThreadSplitter threads;
+    BakeVolumeTree actual = test.BuildWith(threads);
+    BakeBruteForceBackend backend(test.allocator);
+    test.TrimWith(backend, threads, actual);
+    CHECK((actual.bricks == expected.bricks && actual.grid == expected.grid));
+    CHECK((actual.buriedBricks == expected.buriedBricks &&
+           actual.droppedBricks == expected.droppedBricks));
+}
+
+TEST(BakeVolumeTree_RejectsUnusableRanges) {
+    TreeScene test;
+    (void)test.AddFloor(Vec3(), 90.0f);
+    test.scene.Scene().importanceVolumes.Clear();
+    test.scene.Scene().meshes[0].positions[0].x = 1.0e30f;
+    BakeSerialSplitter splitter;
+    auto tree = BuildBakeVolumeTree(test.scene.Scene(), splitter, test.allocator);
+    // 자동 범위는 장면의 가운데를 자른 상자라 유한하지만 터무니없이 멀다.
+    REQUIRE(!tree);
+    CHECK(tree.Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace rocks::ignis::test::bake_volume_tree_tests_file

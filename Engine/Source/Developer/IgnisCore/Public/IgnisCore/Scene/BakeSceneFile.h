@@ -71,7 +71,8 @@ enum class BakeSceneChunk : uint32 {
 inline constexpr uint32 BakeSceneChunkCount = 11;
 
 // 장면 내용을 검사한다: 정렬·중복, 번호 범위(인스턴스의 mesh·allocation, 할당의 instance,
-// section의 조합 번호, 삼각형 index), 할당·인스턴스 상호 참조, 메시 배열 길이, 값 범위(설정 —
+// section의 조합 번호, 삼각형 index), 할당·인스턴스 상호 참조(할당의 해상도 = 인스턴스의
+// lightmapResolution), bakedLevels의 순서와 중복, 메시 배열 길이, 값 범위(설정 —
 // ValidateLightBakeWorldSettings, 플래그의 모르는 bit, enum 값, 하늘 resolution·faces 개수, IES
 // 크기, 밀도 mip 범위), 표면(아래). 위반은 InvalidArgument다.
 //

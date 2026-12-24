@@ -89,16 +89,17 @@ TEST(BakeDiagnosticText_FillsArguments) {
     diagnostic.code = IgnisDiagnosticCode::VolumeBricksDropped;
     diagnostic.detail = 12;
     diagnostic.values[0] = 7600;
-    diagnostic.values[1] = 30;
-    CHECK(ShowsAs(diagnostic, "Volume lightmap bricks were dropped to stay inside the 30 MiB "
-                              "memory limit (dropped: 12, kept: 7600)."));
+    diagnostic.values[1] = (uint64{1} << 20) * 5 / 2;
+    CHECK(ShowsAs(diagnostic, "Volume lightmap bricks were dropped to stay inside the 2.5 MiB "
+                              "memory limit (dropped: 12, kept: 7,600)."));
 
     diagnostic.code = IgnisDiagnosticCode::VolumeCellSizeIncreased;
     diagnostic.detail = static_cast<uint64>(ignis::BakeVolumeGrowth::Index);
-    diagnostic.values[0] = 200;
-    diagnostic.values[1] = 400;
-    CHECK(ShowsAs(diagnostic, "The level is too large for a volume lightmap with 200 cm cells, so "
-                              "400 cm cells were used. Make the importance volumes smaller."));
+    diagnostic.values[0] = 12500;
+    diagnostic.values[1] = 25000;
+    CHECK(ShowsAs(diagnostic, "The level is too large for a volume lightmap with 12.5 cm cells, so "
+                              "25 cm cells were used. Use a larger cell size, or add importance "
+                              "volumes around the parts that need it."));
 }
 
 } // namespace rocks::bake_diagnostic_text_tests

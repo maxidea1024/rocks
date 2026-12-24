@@ -230,7 +230,12 @@ private:
             return error;
         }
 
-        if (const ErrorCode error = refiner.Bin(tree_->grid); error != ErrorCode::None) {
+        if (const ErrorCode error = refiner.Bin(tree_->grid, *splitter_);
+            error != ErrorCode::None) {
+            return error;
+        }
+
+        if (const ErrorCode error = refiner.RefineTops(*splitter_); error != ErrorCode::None) {
             return error;
         }
 
@@ -238,9 +243,9 @@ private:
             return ErrorCode::OutOfMemory;
         }
 
-        return splitter_->ForEach(refiner.TopCount(), [&](usize top) noexcept {
+        return splitter_->ForEach(refiner.MiddleCount(), [&](usize middle) noexcept {
             Array<BakeVolumeDistance> part(*allocator_);
-            if (const ErrorCode error = refiner.Measure(top, part); error != ErrorCode::None) {
+            if (const ErrorCode error = refiner.Measure(middle, part); error != ErrorCode::None) {
                 return error;
             }
 
