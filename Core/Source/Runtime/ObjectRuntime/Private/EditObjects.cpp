@@ -10,6 +10,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Object/FieldValueSame.h>
 #include <Object/ObjectBatchPublish.h>
 #include <Object/ObjectRegistry.h>
@@ -800,9 +801,11 @@ Result<EditOutcome> EditField(ObjectRegistry& registry, const ObjectAccessContex
 
 // 진행 중인 Interactive 편집이다. 접근 문맥은 복사해 둔다. 시작 값 상자는 객체마다 항목의 고유
 // 최상위 필드 다음에 그 객체의 동반 필드(CN-D31) 순서다(boxFields — 객체 i는 boxStarts[i]부터
-// boxStarts[i + 1] 전, undo 기록과 같은 상자 — CN-D28). open은 객체마다 열린 짝의 항목 수(Begin의
-// BeforeEdit — 다음 갱신이 생략하고 그 갱신의 AfterEdit가 닫는다), succeeded·results·prepared는
-// Begin에서 확보한 갱신·취소용 배열이다(Cancel — 소멸자 포함 — 은 할당하지 않는다).
+// boxStarts[i + 1] 전, undo 기록과 같은 상자 — CN-D28). 값 상자에 담을 수 없는 강한 참조 필드는
+// 같은 순서로 참조 기록에 따로 둔다(referenceFields — 객체 i는 referenceStarts[i]부터). open은
+// 객체마다 열린 짝의 항목 수(Begin의 BeforeEdit — 다음 갱신이 생략하고 그 갱신의 AfterEdit가
+// 닫는다), succeeded·results·prepared는 Begin에서 확보한 갱신·취소용 배열이다(Cancel — 소멸자 포함
+// — 은 할당하지 않는다).
 struct InteractiveEdit::State {
     State(ObjectRegistry& registry_, const ObjectAccessContext& access_,
           const EditRequest& request) noexcept
@@ -811,20 +814,15 @@ struct InteractiveEdit::State {
           companions(registry_.ObjectAllocator()), boxFields(registry_.ObjectAllocator()),
           boxStarts(registry_.ObjectAllocator()), open(registry_.ObjectAllocator()),
           succeeded(registry_.ObjectAllocator()), results(registry_.ObjectAllocator()),
-          prepared(registry_.ObjectAllocator()), boxPointers(registry_.ObjectAllocator()) {
+          prepared(registry_.ObjectAllocator()), boxes(registry_.ObjectAllocator()),
+          boxPointers(registry_.ObjectAllocator()), referenceFields(registry_.ObjectAllocator()),
+          referenceStarts(registry_.ObjectAllocator()), records(registry_.ObjectAllocator()),
+          recordPointers(registry_.ObjectAllocator()), plan(registry_.ObjectAllocator()) {
     }
 
     ~State() {
         if (counted) {
             registry.AdjustInteractiveEdits(-1);
-        }
-
-        for (usize index = boxCount; index > 0; --index) {
-            boxes[index - 1].~DetachedValue();
-        }
-
-        if (boxes) {
-            (void)registry.ObjectAllocator().Deallocate(boxes);
         }
     }
 
@@ -840,6 +838,18 @@ struct InteractiveEdit::State {
 
     Span<const Guid> BoxFields(uint32 object) const noexcept {
         return Span<const Guid>(boxFields.Data() + boxStarts[object], BoxCount(object));
+    }
+
+    // 객체 하나의 참조 기록 필드와 기록이다(BoxFields와 같은 규칙).
+    Span<const Guid> ReferenceFields(uint32 object) const noexcept {
+        return Span<const Guid>(referenceFields.Data() + referenceStarts[object],
+                                referenceStarts[object + 1] - referenceStarts[object]);
+    }
+
+    Span<UndoReferenceValue* const> References(uint32 object) const noexcept {
+        return Span<UndoReferenceValue* const>(recordPointers.Data() + referenceStarts[object],
+                                               referenceStarts[object + 1] -
+                                                   referenceStarts[object]);
     }
 
     // 갱신·취소가 hook·관찰자를 부르는 동안 켜 둔다(같은 편집의 재진입 Busy).
@@ -883,10 +893,18 @@ struct InteractiveEdit::State {
     Array<EditObjectResult> results;
     // Cancel의 원자 교환 준비 자리다(객체 하나의 상자 수 중 가장 큰 수 — Begin에서 확보).
     PreparedSlots prepared;
-    DetachedValue* boxes = nullptr;
-    // boxes 원소의 주소표다(Cancel이 객체마다 UndoTarget과 같은 포인터 view로 넘긴다).
+    Array<UniquePtr<DetachedValue>> boxes;
+    // boxes 원소의 주소 목록이다(Cancel이 객체마다 UndoTarget과 같은 포인터 view로 넘긴다).
     Array<DetachedValue*> boxPointers;
-    usize boxCount = 0;
+    // 값 상자에 담을 수 없는 필드의 시작 내용이다(강한 참조 — undo와 같은 참조 기록).
+    Array<Guid> referenceFields;
+    // 객체마다 referenceFields 시작 자리다(객체 수 + 1).
+    Array<usize> referenceStarts;
+    Array<UniquePtr<UndoReferenceValue>> records;
+    // records 원소의 주소 목록이다(UndoTarget::references와 같은 포인터 view).
+    Array<UndoReferenceValue*> recordPointers;
+    // Cancel의 참조 되쓰기 준비다(자리는 객체 하나의 기록 수 중 가장 큰 수 — Begin에서 확보).
+    detail::UndoReferencePlan plan;
     // Begin의 관찰자 목록과 발행 한도다(After·Cancelled는 Begin의 Before를 받은 관찰자에게만).
     EditObservers* observers = nullptr;
     uint64 limit = 0;
@@ -901,13 +919,13 @@ struct InteractiveEdit::State {
 
 namespace {
 
-// 동반 필드(형이 고른 필드 — 호출자는 원인을 모른다)의 시작 값을 둘 수 없으면 원인을 남긴다(강한
-// 참조는 Unsupported — Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.9절 4). 항목 필드는
-// 호출자가 고른 것이라 남기지 않는다.
-void LogCompanionCaptureFailure(const InteractiveEdit::State& state, uint32 object, usize index,
+// 동반 필드(형이 고른 필드 — 호출자는 원인을 모른다)의 시작 값을 둘 수 없으면 원인을 남긴다
+// (Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.9절 4). 항목 필드는 호출자가 고른 것이라
+// 남기지 않는다.
+void LogCompanionCaptureFailure(const InteractiveEdit::State& state, uint32 object, Guid field,
                                 ErrorCode error) noexcept {
     for (const EditItem& item : state.items) {
-        if (item.path.steps[0].fieldId == state.boxFields[index]) {
+        if (item.path.steps[0].fieldId == field) {
             return;
         }
     }
@@ -917,31 +935,86 @@ void LogCompanionCaptureFailure(const InteractiveEdit::State& state, uint32 obje
     Log::Error(LogObjectEdit,
                "Edit companion {Field} of {Type} #{Slot} cannot keep a start value for an "
                "interactive edit: {Error}",
-               state.boxFields[index], type, state.objects[object].slot,
-               StringView(ErrorCodeName(error)));
+               field, type, state.objects[object].slot, StringView(ErrorCodeName(error)));
 }
 
-// 객체마다 항목 최상위 필드와 그 객체의 동반 필드(CN-D31)의 시작 값(메모리 — getter를 거치지
-// 않는다)을 상자로 두고 Cancel의 준비 자리를 확보한다.
-Result<void> DetachStartValues(InteractiveEdit::State& state) noexcept {
-    usize widest = 0;
-    usize companion = 0;
-    for (uint32 object = 0; object < state.objects.Size(); ++object) {
-        const usize start = state.boxFields.Size();
-        if (auto pushed = state.boxStarts.TryPushBack(start); !pushed) {
+// object의 field의 지금 값을 시작 값 목록에 넣는다: 값 상자에, 강한 참조를 담아 상자가 거절하면
+// 참조 기록에 둔다(기록부 RecordBefore와 같은 순서). 어느 쪽도 담지 못하는 모양은 Unsupported다.
+Result<void> AddStartField(InteractiveEdit::State& state, uint32 object, Guid field) noexcept {
+    Allocator& allocator = state.registry.ObjectAllocator();
+    auto box = UniquePtr<DetachedValue>::TryMake(allocator, allocator);
+    if (!box) {
+        return Result<void>::Failure(box.Error());
+    }
+
+    auto captured =
+        CaptureUndoValue(state.registry, state.access, state.objects[object], field, *box.Value());
+    if (captured) {
+        if (auto pushed = state.boxFields.TryPushBack(field); !pushed) {
             return pushed;
         }
 
-        for (const EditItem& item : state.items) {
-            const Guid field = item.path.steps[0].fieldId;
+        if (auto pushed = state.boxPointers.TryPushBack(box.Value().Get()); !pushed) {
+            return pushed;
+        }
+
+        return state.boxes.TryPushBack(Move(box.Value()));
+    }
+
+    if (captured.Error() != ErrorCode::Unsupported) {
+        LogCompanionCaptureFailure(state, object, field, captured.Error());
+        return captured;
+    }
+
+    auto record = UniquePtr<UndoReferenceValue>::TryMake(allocator, allocator);
+    if (!record) {
+        return Result<void>::Failure(record.Error());
+    }
+
+    if (auto recorded = CaptureUndoReferences(state.registry, state.access, state.objects[object],
+                                              field, *record.Value());
+        !recorded) {
+        LogCompanionCaptureFailure(state, object, field, recorded.Error());
+        return recorded;
+    }
+
+    if (auto pushed = state.referenceFields.TryPushBack(field); !pushed) {
+        return pushed;
+    }
+
+    if (auto pushed = state.recordPointers.TryPushBack(record.Value().Get()); !pushed) {
+        return pushed;
+    }
+
+    return state.records.TryPushBack(Move(record.Value()));
+}
+
+// 객체마다 항목 최상위 필드와 그 객체의 동반 필드(CN-D31)의 시작 값(메모리 — getter를 거치지
+// 않는다)을 상자나 참조 기록으로 두고 Cancel의 준비 자리를 확보한다.
+Result<void> DetachStartValues(InteractiveEdit::State& state) noexcept {
+    usize widest = 0;
+    usize widestReferences = 0;
+    usize companion = 0;
+    for (uint32 object = 0; object < state.objects.Size(); ++object) {
+        if (auto pushed = state.boxStarts.TryPushBack(state.boxFields.Size()); !pushed) {
+            return pushed;
+        }
+
+        if (auto pushed = state.referenceStarts.TryPushBack(state.referenceFields.Size());
+            !pushed) {
+            return pushed;
+        }
+
+        for (usize item = 0; item < state.items.Size(); ++item) {
+            const Guid field = state.items[item].path.steps[0].fieldId;
             bool seen = false;
-            for (usize index = start; index < state.boxFields.Size(); ++index) {
-                seen = seen || state.boxFields[index] == field;
+            for (usize earlier = 0; earlier < item; ++earlier) {
+                seen = seen || state.items[earlier].path.steps[0].fieldId == field;
             }
 
             if (!seen) {
-                if (auto pushed = state.boxFields.TryPushBack(field); !pushed) {
-                    return pushed;
+                if (auto added = AddStartField(state, object, field); !added) {
+                    return added;
                 }
             }
         }
@@ -950,49 +1023,29 @@ Result<void> DetachStartValues(InteractiveEdit::State& state) noexcept {
         for (; companion < state.companions.Size() &&
                state.companions[companion].objectIndex == object;
              ++companion) {
-            if (auto pushed = state.boxFields.TryPushBack(state.companions[companion].field);
-                !pushed) {
-                return pushed;
+            if (auto added = AddStartField(state, object, state.companions[companion].field);
+                !added) {
+                return added;
             }
         }
 
-        const usize width = state.boxFields.Size() - start;
+        const usize width = state.boxFields.Size() - state.boxStarts[object];
         widest = width > widest ? width : widest;
+        const usize references = state.referenceFields.Size() - state.referenceStarts[object];
+        widestReferences = references > widestReferences ? references : widestReferences;
     }
 
     if (auto pushed = state.boxStarts.TryPushBack(state.boxFields.Size()); !pushed) {
         return pushed;
     }
 
-    const usize count = state.boxFields.Size();
-    Allocator& allocator = state.registry.ObjectAllocator();
-    auto memory = allocator.Allocate(sizeof(DetachedValue) * count, alignof(DetachedValue));
-    if (!memory) {
-        return Result<void>::Failure(memory.Error());
+    if (auto pushed = state.referenceStarts.TryPushBack(state.referenceFields.Size()); !pushed) {
+        return pushed;
     }
 
-    state.boxes = static_cast<DetachedValue*>(memory.Value());
-    for (; state.boxCount < count; ++state.boxCount) {
-        ::new (state.boxes + state.boxCount) DetachedValue(allocator);
-    }
-
-    if (auto sized = state.boxPointers.TryResize(count); !sized) {
-        return sized;
-    }
-
-    for (usize index = 0; index < count; ++index) {
-        state.boxPointers[index] = state.boxes + index;
-    }
-
-    for (uint32 object = 0; object < state.objects.Size(); ++object) {
-        for (usize index = state.boxStarts[object]; index < state.boxStarts[object + 1]; ++index) {
-            if (auto captured =
-                    CaptureUndoValue(state.registry, state.access, state.objects[object],
-                                     state.boxFields[index], state.boxes[index]);
-                !captured) {
-                LogCompanionCaptureFailure(state, object, index, captured.Error());
-                return captured;
-            }
+    if (widestReferences != 0) {
+        if (auto reserved = state.plan.Reserve(widestReferences); !reserved) {
+            return reserved;
         }
     }
 
@@ -1219,15 +1272,18 @@ Result<void> InteractiveEdit::Cancel() noexcept {
                 state.registry, state.access, state.objects[object], state.BoxFields(object),
                 Span<DetachedValue* const>(state.boxPointers.Data() + state.boxStarts[object],
                                            boxes),
-                state.prepared.Fresh(boxes));
+                state.prepared.Fresh(boxes), state.ReferenceFields(object),
+                state.References(object), &state.plan);
             if (swapped) {
                 continue;
             }
 
             result.result = swapped.Error();
-            if (swapped.Error() == ErrorCode::StaleHandle ||
-                swapped.Error() == ErrorCode::Destroyed) {
-                // Discard된 객체는 건너뛴다(되돌릴 객체가 없다 — 취소로 둔다).
+            const bool isGone = swapped.Error() == ErrorCode::StaleHandle ||
+                                swapped.Error() == ErrorCode::Destroyed;
+            if (isGone && !state.registry.Resolve(state.access, state.objects[object])) {
+                // Discard된 객체는 건너뛴다(되돌릴 객체가 없다 — 취소로 둔다). 객체는 살아 있고
+                // 참조의 시작 대상이 사라진 것은 되쓰기 실패다.
                 continue;
             }
 
@@ -1245,6 +1301,8 @@ Result<void> InteractiveEdit::Cancel() noexcept {
             if (result.cancelled && result.result == ErrorCode::None) {
                 ApplyFields(state.registry, state.access, state.objects[object],
                             state.BoxFields(object));
+                ApplyFields(state.registry, state.access, state.objects[object],
+                            state.ReferenceFields(object));
             }
         }
 
