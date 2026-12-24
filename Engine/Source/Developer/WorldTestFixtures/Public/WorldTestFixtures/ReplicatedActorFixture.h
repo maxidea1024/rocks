@@ -2,6 +2,7 @@
 
 #include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectRefs.h>
 #include <World/Actor.h>
 #include <World/Component.h>
 
@@ -48,6 +49,19 @@ public:
 
     // 시험이 정리 hook 안에서 부를 것이다.
     static inline void (*onDestroy)(ReplicatedComponent& component) noexcept = nullptr;
+};
+
+// 자기는 복제 클래스가 아니고 처음부터 가진 Component가 복제 클래스다.
+ROCKS_CLASS()
+class ReplicatedPartActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedPartActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+protected:
+    ROCKS_PROPERTY(Subobject) ObjectRef<ReplicatedComponent> part;
 };
 
 } // namespace rocks::world_fixture

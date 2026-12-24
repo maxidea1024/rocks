@@ -395,6 +395,39 @@ constexpr double LifeSpanTolerance = 1.0e-9;
 
 } // namespace
 
+bool World::IsActorOwnedBy(ObjectHandle actor, ObjectHandle owner) noexcept {
+    if (owner.IsNull()) {
+        return false;
+    }
+
+    // 복제로 받은 소유자는 SetActorOwner의 고리 검사를 거치지 않아 사슬이 고리일 수 있다. 지나온
+    // 자리 하나를 간격을 두 배씩 늘려 옮겨 적으므로(Brent) 고리에 들면 곧 그 자리를 다시 만난다.
+    ObjectHandle current = actor;
+    ObjectHandle seen;
+    usize steps = 0;
+    usize limit = 1;
+    while (!current.IsNull()) {
+        if (current == owner) {
+            return true;
+        }
+
+        if (current == seen) {
+            return false;
+        }
+
+        if (++steps == limit) {
+            seen = current;
+            steps = 0;
+            limit *= 2;
+        }
+
+        auto next = With<Actor>(current, [](Actor& value) noexcept { return value.Owner(); });
+        current = next ? next.Value() : ObjectHandle{};
+    }
+
+    return false;
+}
+
 Result<void> World::SetActorOwner(ObjectHandle actor, ObjectHandle owner) noexcept {
     if (FindActorRecord(actor) == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -410,21 +443,14 @@ Result<void> World::SetActorOwner(ObjectHandle actor, ObjectHandle owner) noexce
             return Result<void>::Failure(ErrorCode::Destroyed);
         }
 
-        // 새 소유자의 소유 사슬에 자신이 있으면 고리다(UE SetOwner — Error 로그 후 거부). 복제로
-        // 받은 소유자는 이 검사를 거치지 않아 사슬이 이미 고리일 수 있으므로 Actor 수에서 멈춘다.
-        ObjectHandle current = owner;
-        for (usize depth = 0; !current.IsNull() && depth <= actors_.Size(); ++depth) {
-            if (current == actor) {
-                LogContextScope context("World", Name());
-                Log::Error(LogWorld,
-                           "Rejected actor owner: ownership would form a cycle (slot {Owner} -> "
-                           "slot {Actor})",
-                           owner.slot, actor.slot);
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            auto next = With<Actor>(current, [](Actor& value) noexcept { return value.Owner(); });
-            current = next ? next.Value() : ObjectHandle{};
+        // 새 소유자의 소유 사슬에 자신이 있으면 고리다(UE SetOwner — Error 로그 후 거부).
+        if (IsActorOwnedBy(owner, actor)) {
+            LogContextScope context("World", Name());
+            Log::Error(LogWorld,
+                       "Rejected actor owner: ownership would form a cycle (slot {Owner} -> "
+                       "slot {Actor})",
+                       owner.slot, actor.slot);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 

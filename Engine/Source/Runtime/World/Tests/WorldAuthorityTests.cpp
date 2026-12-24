@@ -15,6 +15,7 @@ namespace rocks::test::world_authority_tests_file {
 using world_fixture::DerivedReplicatedActor;
 using world_fixture::ReplicatedActor;
 using world_fixture::ReplicatedComponent;
+using world_fixture::ReplicatedPartActor;
 
 namespace {
 
@@ -43,10 +44,10 @@ struct AuthorityWorld {
         desc.name = "Authority";
         desc.context = {0x417574686f726974ull, 1};
         desc.timeStep = {AuthorityStep, 0.25, 8};
+        desc.hasAuthority = authority;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
-            world->SetHasAuthority(authority);
         }
     }
 
@@ -162,6 +163,17 @@ TEST(WorldAuthority_ClientsOwnOnlyLocalBundles) {
     auto deferred = world.AddComponentDeferred<ReplicatedComponent>(local.Value());
     REQUIRE(deferred);
     CHECK(!fixture.ActorAuthority(local.Value()));
+}
+
+TEST(WorldAuthority_DeclaredReplicatedPartsCountFromTheStart) {
+    AuthorityWorld fixture(false);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto actor = world.SpawnActorDeferred<ReplicatedPartActor>();
+    REQUIRE(actor);
+    CHECK(!world.HasActorAuthority(actor.Value()) && !world.IsReplicatedClass(actor.Value()));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    CHECK(!fixture.ActorAuthority(actor.Value()));
 }
 
 TEST(WorldAuthority_ReceivedActorsNeverHaveIt) {

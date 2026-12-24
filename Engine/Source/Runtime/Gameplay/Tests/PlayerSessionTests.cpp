@@ -111,6 +111,15 @@ public:
         Record("logout");
     }
 
+    Result<void> StartPlay() noexcept override {
+        if (auto started = GameDirector::StartPlay(); !started) {
+            return started;
+        }
+
+        return failStart ? Result<void>::Failure(ErrorCode::DependencyFailed)
+                         : Result<void>::Success();
+    }
+
     bool KeepInactivePlayerState(ObjectHandle controller) noexcept override {
         // Logout 다음이고 PlayerController는 아직 PlayerState를 안다.
         auto known =
@@ -127,6 +136,8 @@ public:
     static inline Hook onInit = nullptr;
     static inline Hook onPostLogin = nullptr;
     static inline bool failInit = false;
+    // World를 시작한 뒤 실패를 돌려준다.
+    static inline bool failStart = false;
     static inline bool keep = true;
 };
 
@@ -155,9 +166,13 @@ public:
         Record(Index == 0 ? "a.end" : "b.end");
         // World가 아직 살아 있다. 시작을 기다리던 클라이언트의 World면 Initialized다.
         CHECK(world.State() == WorldState::Playing || world.State() == WorldState::Initialized);
+        CHECK(game.CurrentWorld() == &world);
         MapDesc again;
         again.name = "Again";
         CHECK(!game.OpenWorld(again));
+        if (onEnding != nullptr) {
+            onEnding(game, world);
+        }
     }
 
     void OnWorldClosing(GameInstance& game, World& world) noexcept override {
@@ -186,6 +201,8 @@ public:
         }
     }
 
+    // 시험이 OnWorldEnding 안에서 부를 것이다.
+    static inline void (*onEnding)(GameInstance& game, World& world) noexcept = nullptr;
     static inline bool failOpen = false;
     static inline bool openOnTick = false;
     static inline bool switchOnClose = false;
@@ -200,6 +217,44 @@ const GameInstanceSubsystemType hookSubsystems[] = {
     MakeSubsystemType<GameInstanceSubsystem, HookB>("HookB")};
 
 GameInstanceClient* activeClient = nullptr;
+
+// OnWorldEnding 안에서 볼 플레이어와 쓸 엔진이다.
+ObjectHandle endingPlayer;
+Engine* endingEngine = nullptr;
+
+// 플레이어가 아직 살아 있는지 보고 여느 때처럼 내보낸다.
+void LogoutWhileEnding(GameInstance& game, World& world) noexcept {
+    ObjectHandle controller;
+    CHECK(game.WithPlayer(endingPlayer, [&controller](Player& value) noexcept {
+        controller = value.PlayerControllerHandle();
+    }));
+    auto state = world.GetActorState(controller);
+    CHECK(state && state.Value() == ActorState::Playing);
+    CHECK(game.LogoutPlayer(endingPlayer));
+    state = world.GetActorState(controller);
+    CHECK(state && state.Value() == ActorState::PendingDestroy);
+}
+
+void DestroyWhileEnding(GameInstance& game, World& world) noexcept {
+    CHECK(endingEngine->DestroyWorld(&world, EndPlayReason::Quit));
+    CHECK(game.CurrentWorld() == nullptr);
+}
+
+// 초기화할 때 본 World의 권한과 스트리밍 방식을 남긴다.
+class ModeProbeSubsystem final : public WorldSubsystem {
+public:
+    Result<void> Initialize(World& world) noexcept override {
+        authority = world.HasAuthority();
+        streaming = world.StreamingMode();
+        return Result<void>::Success();
+    }
+
+    static inline bool authority = false;
+    static inline WorldStreamingMode streaming = WorldStreamingMode::BySources;
+};
+
+const WorldSubsystemType modeProbe[] = {
+    MakeSubsystemType<WorldSubsystem, ModeProbeSubsystem>("ModeProbe")};
 
 // 시작할 때 다른 World를 열려고 하는 Actor다.
 class StartActor final : public Actor {
@@ -289,7 +344,12 @@ struct Fixture {
         client.Reset();
         activeClient = nullptr;
         SessionDirector::failInit = false;
+        SessionDirector::failStart = false;
         SessionDirector::keep = true;
+        HookA::onEnding = nullptr;
+        HookB::onEnding = nullptr;
+        endingPlayer = {};
+        endingEngine = nullptr;
         HookA::failOpen = false;
         HookB::failOpen = false;
         HookA::openOnTick = false;
@@ -918,6 +978,104 @@ TEST(PlayerSession_WorldHooksPairForEveryWorld) {
     eventCount = 0;
     REQUIRE(fixture.engine->Shutdown());
     CHECK(TookEvents(ended));
+}
+
+// 44.4절: 끝내기 전 알림 때 접속한 사람이 살아 있고, 그 안의 LogoutPlayer는 World를 바꿀 때도
+// 엔진을 끝낼 때도 PlayerController까지 내보낸다.
+TEST(PlayerSession_EndingHookSeesLivePlayersAndCanLogThemOut) {
+    Fixture fixture;
+    fixture.game.subsystems = hookSubsystems;
+    REQUIRE(fixture.Start());
+    endingPlayer = fixture.Join("acct-1", "Mina");
+    HookB::onEnding = &LogoutWhileEnding;
+    REQUIRE(fixture.Login(endingPlayer));
+    REQUIRE(fixture.engine->RunFrame());
+    eventCount = 0;
+    REQUIRE(fixture.Open("Next"));
+    const char* const changed[] = {"b.end",   "logout",  "keep?",  "a.end",
+                                   "b.close", "a.close", "a.open", "b.open"};
+    CHECK(TookEvents(changed));
+
+    REQUIRE(fixture.Login(endingPlayer));
+    REQUIRE(fixture.engine->RunFrame());
+    eventCount = 0;
+    REQUIRE(fixture.engine->Shutdown());
+    const char* const ended[] = {"b.end", "logout", "keep?", "a.end", "b.close", "a.close"};
+    CHECK(TookEvents(ended));
+}
+
+// 끝내기 전 알림 안에서 World를 파괴해도 닫기는 한 번이고, 남은 Subsystem은 없어진 World를 받지
+// 않는다.
+TEST(PlayerSession_EndingHookCanDestroyTheWorld) {
+    Fixture fixture;
+    fixture.game.subsystems = hookSubsystems;
+    REQUIRE(fixture.Start());
+    endingEngine = fixture.engine.Get();
+    HookB::onEnding = &DestroyWhileEnding;
+    eventCount = 0;
+    REQUIRE(fixture.Open("Next"));
+    const char* const changed[] = {"b.end", "b.close", "a.close", "a.open", "b.open"};
+    CHECK(TookEvents(changed));
+    REQUIRE(fixture.Current() != nullptr);
+    CHECK(fixture.Current()->Name() == StringView("Next"));
+
+    // 시작한 뒤 실패해 버릴 때도 같다.
+    SessionDirector::failStart = true;
+    CHECK(fixture.Open("Broken").Error() == ErrorCode::DependencyFailed);
+    const char* const broken[] = {"b.end",  "b.close", "a.close", "a.open",
+                                  "b.open", "b.end",   "b.close", "a.close"};
+    CHECK(TookEvents(broken));
+    CHECK(fixture.Current() == nullptr);
+    SessionDirector::failStart = false;
+
+    REQUIRE(fixture.Open("Last"));
+    eventCount = 0;
+    REQUIRE(fixture.engine->Shutdown());
+    const char* const ended[] = {"b.end", "b.close", "a.close"};
+    CHECK(TookEvents(ended));
+}
+
+// StartPlay가 World를 시작한 뒤 실패하면 보통 닫기와 같은 순서로 끝낸다: 끝내기 전 알림 → Logout →
+// 닫기.
+TEST(PlayerSession_FailedStartAfterPlayingClosesInOrder) {
+    Fixture fixture;
+    fixture.game.netMode = NetMode::Standalone;
+    fixture.game.subsystems = hookSubsystems;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.engine->DestroyWorld(fixture.Current(), EndPlayReason::Quit));
+    SessionDirector::failStart = true;
+    eventCount = 0;
+    CHECK(fixture.Open("Broken").Error() == ErrorCode::DependencyFailed);
+    const char* const failed[] = {"a.open", "b.open", "init",    "postlogin", "b.end",
+                                  "a.end",  "logout", "b.close", "a.close"};
+    CHECK(TookEvents(failed));
+    CHECK(fixture.Current() == nullptr);
+    SessionDirector::failStart = false;
+    REQUIRE(fixture.Open("Next"));
+    CHECK(fixture.Current()->State() == WorldState::Playing);
+}
+
+// 44.9절: WorldSubsystem은 초기화할 때부터 맞는 권한과 스트리밍 방식을 본다.
+TEST(PlayerSession_WorldSubsystemsInitializeWithTheMode) {
+    const struct {
+        NetMode mode;
+        bool authority;
+        WorldStreamingMode streaming;
+    } cases[] = {
+        {NetMode::Client, false, WorldStreamingMode::BySources},
+        {NetMode::DedicatedServer, true, WorldStreamingMode::AllCellsWithoutClientOnly},
+        {NetMode::Standalone, true, WorldStreamingMode::BySources},
+    };
+    for (const auto& entry : cases) {
+        ModeProbeSubsystem::authority = !entry.authority;
+        Fixture fixture;
+        fixture.game.netMode = entry.mode;
+        fixture.game.worldSubsystems = modeProbe;
+        REQUIRE(fixture.Start());
+        CHECK(ModeProbeSubsystem::authority == entry.authority);
+        CHECK(ModeProbeSubsystem::streaming == entry.streaming);
+        CHECK(fixture.Current()->HasAuthority() == entry.authority);
+    }
 }
 
 // OnInstanceTick은 World가 없어도 돌고, 그 안의 OpenWorld는 미루지 않는다.

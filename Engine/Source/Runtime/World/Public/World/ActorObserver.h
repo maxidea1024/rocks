@@ -17,12 +17,14 @@ enum class ActorNoticeKind : uint8 {
     // Actor가 Playing이 된 직후다(OnStart와 초기 겹침 뒤 — UE APawn::OnPawnBeginPlay의 자리).
     Started,
     // Starting을 보낸 Actor를 정리하기 직전이다(정리 hook 앞 — UE AActor::OnEndPlay의 자리). 정말
-    // 시작했는지는 따지지 않는다. Actor의 Component도 모두 함께 없어지며, 그 하나하나의
+    // 시작했는지는 따지지 않는다. 객체가 World API 밖에서 이미 파괴됐을 수 있으므로 actor는
+    // handle로만 쓴다. Actor의 Component도 모두 함께 없어지며, 그 하나하나의
     // ComponentRemoving은 따로 오지 않는다.
     Ending,
     // Starting을 보낸 Actor의 소유자(Actor::Owner)가 바뀌었다. 새 값은 Actor에서 읽는다.
     OwnerChanged,
-    // Starting을 보낸 Actor에 더한 Component의 등록과 OnAwake가 끝났다.
+    // Starting을 보낸 Actor에 더한 Component의 등록과 OnAwake가 끝났다. 그 OnAwake가 더한
+    // Component의 알림이 먼저 온다.
     ComponentAdded,
     // Starting을 보낸 Actor에서 Component 하나를 정리하기 직전이다(정리 hook 앞). 객체가 World API
     // 밖에서 이미 파괴됐을 수 있으므로 component는 handle로만 쓴다. ComponentAdded가 오지 않은

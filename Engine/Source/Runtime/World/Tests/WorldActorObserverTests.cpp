@@ -540,20 +540,50 @@ TEST(WorldActorObserver_WorldEndAnnouncesEveryActorOnce) {
     World& world = *fixture.world;
     REQUIRE(world.BeginPlay());
     REQUIRE(world.AddActorObserver(&ObserverHear, nullptr));
-    (void)fixture.Spawn();
-    (void)fixture.Spawn();
+    const ObjectHandle first = fixture.Spawn();
+    const ObjectHandle second = fixture.Spawn();
     fixture.Frame();
     // 아직 시작하지 않은 Actor는 끝도 알리지 않는다.
-    (void)fixture.Spawn();
+    const ObjectHandle waiting = fixture.Spawn();
 
     REQUIRE(world.EndPlay(EndPlayReason::Quit));
-    usize endings = 0;
-    for (usize index = 0; index < observerEventCount; ++index) {
-        endings += strcmp(observerEvents[index].text, "ending") == 0 ? 1 : 0;
-    }
+    auto endings = [](ObjectHandle actor) noexcept {
+        usize count = 0;
+        for (usize index = 0; index < observerEventCount; ++index) {
+            const ObserverEvent& event = observerEvents[index];
+            count += event.actor == actor && strcmp(event.text, "ending") == 0 ? 1 : 0;
+        }
 
-    CHECK(endings == 2);
+        return count;
+    };
+    // World가 스스로 만든 WorldSettings의 끝도 오므로 만든 것만 센다.
+    CHECK(endings(first) == 1 && endings(second) == 1 && endings(waiting) == 0);
     observerEventCount = 0;
+    REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
+}
+
+// Level을 내리면 그 Actor의 끝을 하나씩 알린다. 다른 Level의 Actor는 알리지 않는다.
+TEST(WorldActorObserver_LevelUnloadAnnouncesItsActors) {
+    ObserverWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.BeginPlay());
+    REQUIRE(world.AddActorObserver(&ObserverHear, nullptr));
+    auto level = world.CreateLevel("Cell");
+    REQUIRE(level);
+    SpawnParams inside;
+    inside.level = level.Value();
+    auto actor = world.SpawnActor<ObserverActor>(inside);
+    REQUIRE(actor);
+    REQUIRE(world.AddComponent<ObserverComponent>(actor.Value()));
+    fixture.Spawn();
+    fixture.Frame();
+    observerEventCount = 0;
+    REQUIRE(world.DestroyLevel(level.Value()));
+    fixture.Frame();
+    CHECK(observerEvents[0].actor == actor.Value());
+    CHECK(ObserverEventsAre({"ending", "c.destroy", "a.destroy"}));
+    CHECK(!world.HasLevel(level.Value()));
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
 }
 

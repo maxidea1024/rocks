@@ -610,6 +610,7 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         record.entityId = actor.entityId;
         record.spawnedList = batch.spawned;
         record.fromLevel = batch.fromLevel;
+        record.netReceived = batch.received;
         if (batch.freshIds) {
             record.runtimeSpawn = ++runtimeSpawns_;
         } else if (batch.spawned && !batch.fromLevel && saveSource_ != nullptr &&

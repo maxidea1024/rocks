@@ -450,10 +450,11 @@ Result<void> World::Settle() noexcept {
 
     Log::Error(LogWorld,
                "World could not settle for save within {Passes} passes ({Effects} deferred edit "
-               "effects, {Actors} actor and {Components} component destroys, {Changes} deferred "
+               "effects (rescan: {Rescan}), {Actors} actor and {Components} component destroys, "
+               "{Changes} deferred "
                "changes still pending); a hook keeps queuing work",
-               MaxSettlePasses, pendingEditEffects_.Size(), destroyActors_.Size(),
-               destroyComponents_.Size(), deferredChanges_.Size());
+               MaxSettlePasses, pendingEditEffects_.Size(), rescanEditEffects_,
+               destroyActors_.Size(), destroyComponents_.Size(), deferredChanges_.Size());
     return Result<void>::Failure(ErrorCode::Busy);
 }
 

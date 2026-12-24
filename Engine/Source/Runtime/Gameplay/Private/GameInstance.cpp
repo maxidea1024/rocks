@@ -610,7 +610,9 @@ void GameInstance::NotifyWorldEnding(World& world) noexcept {
 
     const bool wasOpening = opening_;
     opening_ = true;
-    for (usize index = services_->subsystems.Count(); index > 0; --index) {
+    // hook이 World를 파괴하면 붙은 World가 비고 world 참조는 더 쓸 수 없다.
+    for (usize index = services_->subsystems.Count(); index > 0 && attachedWorld_ != nullptr;
+         --index) {
         services_->subsystems.At(index - 1)->OnWorldEnding(*this, world);
     }
 
@@ -941,9 +943,14 @@ void GameInstance::CloseCurrentWorld(EndPlayReason reason) noexcept {
     }
 
     World* previous = currentWorld_;
+    NotifyWorldEnding(*previous);
+    if (currentWorld_ != previous) {
+        // hook이 World를 파괴했다(OnWorldDestroyed가 비우고 닫았다).
+        return;
+    }
+
     currentWorld_ = nullptr;
     DetachRegenerationListener(*previous);
-    NotifyWorldEnding(*previous);
     // 21.3절 정리 → EndPlay(대기 순서대로 Pawn → PlayerController → 나머지 → OnWorldEndPlay).
     // 파괴는 World Tick 밖이므로 즉시다(Engine::DestroyWorld 규칙).
     CleanupPlayers(*previous);
@@ -973,6 +980,11 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     desc.kind = map.kind;
     desc.outerSubsystems = SubsystemLookup();
     desc.beginPlay = false;
+    // 여기서부터 새 World의 모드가 정해진다(옛 World를 닫는 hook까지는 SetNetMode가 듣는다).
+    // WorldSubsystem의 Initialize도 권한과 스트리밍 방식을 보게 만들 때 넘긴다(44.9절).
+    modeFixed_ = true;
+    desc.hasAuthority = netMode_ != NetMode::Client;
+    desc.streamingMode = StreamingModeOf(netMode_);
     auto created = engine_->CreateWorld(desc);
     if (!created) {
         LogOpenFailure(map.name, "CreateWorld", created.Error());
@@ -994,21 +1006,15 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
         return Result<void>::Failure(error);
     };
 
-    // 여기서부터 이 World의 모드가 정해진다(옛 World를 닫는 hook까지는 SetNetMode가 듣는다).
-    modeFixed_ = true;
     // 클라이언트의 게임 World는 서버의 시작을 기다린다(RunReplicatedBeginPlay — 44.6절).
     const bool waitsForServer = netMode_ == NetMode::Client &&
                                 (map.kind == WorldKind::Game || map.kind == WorldKind::Tryout);
-    // 권한 World인지다(44.9절). Subsystem hook과 맵 준비가 보기 전에 정한다.
-    world->SetHasAuthority(netMode_ != NetMode::Client);
     // GameplayWorldSubsystem은 Preview·Inactive World에는 없다.
     auto* gameplay = world->GetSubsystem<GameplayWorldSubsystem>();
     if (gameplay != nullptr) {
         gameplay->waitsForServer_ = waitsForServer;
     }
 
-    // Subsystem hook과 맵 준비가 보기 전에 정한다(44.12절 순서 1).
-    world->SetStreamingMode(StreamingModeOf(netMode_));
     // 전용 서버는 화면을 그리지 않아 구운 조명을 읽지 않는다(Docs/Design/Ignis 14.17.6절).
     if (auto* loader = world->GetSubsystem<LevelLoader>()) {
         loader->SetLoadLighting(!IsDedicatedServer());
@@ -1109,6 +1115,24 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     currentWorld_ = world;
     AttachRegenerationListener(*world);
     auto unwind = [&](const char* failedStage, ErrorCode error) noexcept {
+        // StartPlay가 World를 시작한 뒤 실패했으면 보통 닫기와 같은 순서로 끝낸다(44.12절).
+        const bool playing = currentWorld_ == world && world->State() == WorldState::Playing;
+        if (playing) {
+            NotifyWorldEnding(*world);
+        }
+
+        if (currentWorld_ != world) {
+            // hook이 World를 파괴했다(OnWorldDestroyed가 비우고 닫았다).
+            LogOpenFailure(map.name, failedStage, error);
+            return Result<void>::Failure(error);
+        }
+
+        if (playing) {
+            CleanupPlayers(*world);
+            auto ended = world->EndPlay(EndPlayReason::Quit);
+            (void)ended;
+        }
+
         currentWorld_ = nullptr;
         DetachRegenerationListener(*world);
         ForgetPlayerControllers();
@@ -1815,6 +1839,10 @@ void GameInstanceClient::OnEngineShutdown(Engine&) noexcept {
         // GameInstance.cpp:147–177).
         if (game.currentWorld_ != nullptr) {
             game.NotifyWorldEnding(*game.currentWorld_);
+        }
+
+        // hook이 World를 파괴했으면 비어 있다.
+        if (game.currentWorld_ != nullptr) {
             // 21.3절: Logout이 GameDirector가 살아 있을 때 돌도록 EndPlay(Quit) 전에 정리한다.
             game.CleanupPlayers(*game.currentWorld_);
             auto ended = game.currentWorld_->EndPlay(EndPlayReason::Quit);

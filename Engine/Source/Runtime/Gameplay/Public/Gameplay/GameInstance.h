@@ -48,7 +48,8 @@ public:
     // 종료 — Docs/Design/GameNetworking 6.22절). World의 Actor와 Player가 모두 살아 있고 Logout은
     // 아직 돌지 않았다. 게임 코드가 World::EndPlay나 Engine::DestroyWorld를 직접 부르면 오지
     // 않는다. 그래서 여기서 하는 정리는 OnWorldClosing도 되풀이해야 한다(이미 했으면 건너뛴다).
-    // 이 안의 OpenWorld는 Busy다.
+    // GameInstance::CurrentWorld는 아직 이 World다. 여기서 World를 파괴하면 OnWorldClosing이 바로
+    // 오고 남은 Subsystem의 OnWorldEnding은 부르지 않는다. 이 안의 OpenWorld는 Busy다.
     //
     // 사용 예(살아 있는 객체로 마지막 상태를 보낸다):
     //   void OnWorldEnding(GameInstance&, World& world) noexcept override { FlushAll(world); }

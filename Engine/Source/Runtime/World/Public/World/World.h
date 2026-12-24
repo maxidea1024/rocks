@@ -377,6 +377,9 @@ struct ActorAdoptOptions {
     // entityIds가 이번 spawn에 새로 낸 난수에서 왔다. 실행마다 다른 ID이므로 난수 key로 쓰지 않고
     // 게임 중 Spawn 순번을 매긴다(World::RandomSeedOf).
     bool freshIds = false;
+    // 서버에서 복제로 받은 Actor들이다(World::MarkActorReceived와 같은 표시). OnAwake도 맞는
+    // HasAuthority를 보게 hook보다 먼저 세운다.
+    bool received = false;
 };
 
 // World::AdoptActors 결과다.
@@ -487,6 +490,11 @@ struct WorldDesc {
     // 넣는다). 비면 WorldSettings다. WorldSettings 파생이고 만들 수 있는(추상 아님) 등록 클래스가
     // 아니면 Initialize가 InvalidArgument다.
     TypeId worldSettingsType{};
+    // 게임 결과를 정하는 World(서버, 단독 실행)인지다(World::HasAuthority). Subsystem의
+    // Initialize도 물을 수 있게 만들 때 정한다.
+    bool hasAuthority = true;
+    // 스트리밍 셀을 고르는 방식이다(World::StreamingMode).
+    WorldStreamingMode streamingMode = WorldStreamingMode::BySources;
 };
 
 namespace detail {
@@ -1348,6 +1356,15 @@ public:
 
     Result<ActorState> GetActorState(ObjectHandle actor) const noexcept;
 
+    // actor가 owner이거나, actor에서 소유자(Actor::Owner)를 따라 올라가면 owner가 나오는지다(UE
+    // AActor::IsOwnedBy). 소유 사슬은 이것으로 걷는다: 복제로 받은 소유자들은 잠깐 고리를 이룰 수
+    // 있는데, 고리에 들면 거짓으로 끝난다. owner가 null이거나 사슬에 사라진 Actor가 있으면
+    // 거짓이다.
+    //
+    // 사용 예(내 무기가 쏜 것인지):
+    //   const bool mine = world.IsActorOwnedBy(projectile, myPawn);
+    bool IsActorOwnedBy(ObjectHandle actor, ObjectHandle owner) noexcept;
+
     // Actor의 게임 숨김·충돌 켬 마커다(Actor::IsHidden·GetActorEnableCollision의 장부 사본 —
     // Docs/Design/WorldSettings 3.4.1절). 레코드가 없으면 숨김 거짓·충돌 참이다(Actor 마커가
     // 없으면 컴포넌트 자기 값).
@@ -1871,7 +1888,8 @@ public:
     Result<void> BlockTillStreamed(StreamingBlockScope scope) noexcept;
 
     // 스트리밍 셀을 고르는 방식이다(Docs/Design/WorldStreaming 4.9절). 기본은 BySources다.
-    // GameInstance가 NetMode에 맞춰 맵을 열 때 정한다. 바꾸면 다음 판정부터 듣는다.
+    // GameInstance가 NetMode에 맞춰 World를 만들 때 정한다(WorldDesc::streamingMode). 바꾸면 다음
+    // 판정부터 듣는다.
     void SetStreamingMode(WorldStreamingMode mode) noexcept {
         streamingMode_ = mode;
     }
@@ -1881,8 +1899,8 @@ public:
     }
 
     // 이 World가 게임 결과를 정하는 쪽(서버, 단독 실행)인지다(Docs/Design/EngineRuntime 44.9절).
-    // 기본은 참이고, GameInstance가 맵을 열 때 NetMode가 Client면 거짓으로 정한다. 객체를 두고
-    // 물을 때는 Actor::HasAuthority를 쓴다.
+    // 만들 때 정하고(WorldDesc::hasAuthority — 기본은 참), GameInstance는 NetMode가 Client면
+    // 거짓으로 만든다. 객체를 두고 물을 때는 Actor::HasAuthority를 쓴다.
     void SetHasAuthority(bool authority) noexcept {
         hasAuthority_ = authority;
     }
