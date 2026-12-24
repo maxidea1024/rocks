@@ -188,12 +188,11 @@ bool LastValues::AreKeptBy(ServerSide& server, ClientSide& client, uint32 connec
 
             const Target& target = targets_[next++];
             const ObjectHandle expected = client.replication.Find(target.object);
-            // 대상이 먼저 없어졌으면 null이다. 대상을 먼저 놓았으면 놓은 객체를 가리킨
-            // 채일 수 있다.
+            // 이쪽에 있거나 먼저 놓은 대상은 반드시 가리킨다. 놓은 뒤 그 번호를 다시 썼으면 놓은
+            // 객체를 가리킨 채다.
             const bool right =
                 target.number == number &&
-                (object == expected || (object.IsNull() && !IsOnServer(server, target.object)) ||
-                 (expected.IsNull() && client.host.IsDetached(object)));
+                (object == expected || (expected.IsNull() && client.host.IsDetached(object)));
             if (!right && same) {
                 Log::Error(LogCategory{"NetTest"},
                            "Target {At}: slot {Slot} is held for object {Index} part {Part} at "

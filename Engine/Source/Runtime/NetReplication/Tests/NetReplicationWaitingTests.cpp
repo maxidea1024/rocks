@@ -437,6 +437,203 @@ TEST(NetReplication_ObjectsDetachedTogetherKeepTheirReferences) {
     }
 }
 
+// 기다릴 것이 없어도 같다. 마지막 값을 보낼 것이 있는 쪽은 떼어 내기가 더 늦게 온다.
+TEST(NetReplication_DetachedObjectsKeepTheirReferences) {
+    ReplicationTypes types;
+    for (const bool written : {false, true}) { // 마지막 값이 떼어 내기와 함께 오는지
+        for (const usize early : {usize{0}, usize{1}}) {
+            ServerSide server(types);
+            ClientSide client(types);
+            KeptObjects kept(client);
+            const uint32 connection = Connect(server);
+            RootRef<ReplicatedReferences> roots[2];
+            NetObjectId ids[2];
+            for (usize index = 0; index < 2; ++index) {
+                roots[index] = server.Make<ReplicatedReferences>();
+                ids[index] = Register(server, {.root = roots[index].Handle()});
+            }
+
+            // 계속 복제하는 객체가 가리키던 것은 null이 된다.
+            auto witness = server.Make<ReplicatedReferences>();
+            const NetObjectId witnessId = Register(server, {.root = witness.Handle()});
+            const auto link = [&]() noexcept {
+                for (usize index = 0; index < 2; ++index) {
+                    server.Get(roots[index]).target =
+                        WeakObjectRef<Object>(roots[1 - index].Handle());
+                    server.Mark(roots[index].Handle(), "target");
+                }
+            };
+            server.Get(witness).target = WeakObjectRef<Object>(roots[0].Handle());
+            if (!written) {
+                link();
+            }
+
+            server.Pass();
+            (void)Deliver(server, client, connection);
+            if (written) {
+                link();
+            }
+
+            server.replication.StopReplication(ids[early], server.context);
+            server.replication.StopReplication(ids[1 - early], server.context);
+            server.Pass();
+            Finish(server, client, connection);
+            REQUIRE(kept.count == 2);
+            CHECK(client.replication.ObjectCount() == 1);
+            CHECK(client.stats.Total(StatReplDetachedUnfinished) == 0);
+            for (usize index = 0; index < 2; ++index) {
+                auto root = client.registry.Resolve<ReplicatedReferences>(client.host.access,
+                                                                          kept.Root(ids[index]));
+                REQUIRE(root);
+                const ReplicatedReferences& copy = *root.Value().Get().Value();
+                CHECK(copy.target.Handle() ==
+                      (index == early ? kept.Root(ids[1 - index]) : ObjectHandle{}));
+            }
+
+            auto left = client.registry.Resolve<ReplicatedReferences>(
+                client.host.access, client.replication.Find(witnessId));
+            REQUIRE(left);
+            CHECK(left.Value().Get().Value()->target.Handle().IsNull());
+        }
+    }
+}
+
+// 놓은 객체의 번호는 서버가 다시 쓸 때까지 그 객체와 부분을 가리킨다. 값이 그보다 늦게 쓰여도
+// 남는다.
+TEST(NetReplication_NumbersOfDetachedObjectsStayUntilReused) {
+    ReplicationTypes types;
+    enum class Then {
+        Written,
+        Lost,
+        Cleared,
+        Reused,       // 새 객체가 온 뒤에야 쓸 수 있게 된다
+        WrittenAtLast // 새 객체가 올 때에 쓸 수 있다
+    };
+    for (const Then then :
+         {Then::Written, Then::Lost, Then::Cleared, Then::Reused, Then::WrittenAtLast}) {
+        ServerSide server(types, {.maxObjects = 3});
+        ClientSide client(types);
+        const uint32 connection = Connect(server);
+        auto from = server.Make<ReplicatedReferences>();
+        auto root = server.Make<ReplicatedWriter>();
+        auto base = server.Make<ReplicatedWriter>();
+        auto added = server.Make<ReplicatedWriter>();
+        const ObjectHandle subobjects[] = {base.Handle()};
+        const NetObjectId id = Register(server, {.root = from.Handle()});
+        const NetObjectId target =
+            Register(server, {.root = root.Handle(), .subobjects = subobjects});
+        REQUIRE(server.replication.AddSubobject(target, added.Handle(), server.context));
+        server.Pass();
+        (void)Deliver(server, client, connection);
+
+        const ObjectHandle targets[] = {root.Handle(), base.Handle(), added.Handle()};
+        NetObjectReference numbers[3];
+        ObjectHandle copies[3];
+        for (usize part = 0; part < 3; ++part) {
+            numbers[part] = server.replication.FindReference(targets[part]);
+            copies[part] = client.replication.Find(numbers[part]);
+            CHECK(!copies[part].IsNull());
+            REQUIRE(server.Get(from).members.TryPushBack(WeakObjectRef<Object>(targets[part])));
+        }
+
+        const ObjectHandle copy = client.replication.Find(id);
+        auto pin = client.registry.PinForEncode(client.host.access, copy);
+        REQUIRE(pin);
+        server.Mark(from.Handle(), "members");
+        server.replication.StopReplication(id, server.context);
+        server.replication.StopReplication(target, server.context);
+        server.Pass();
+        Finish(server, client, connection);
+
+        // 가리키는 쪽만 기다린다. 놓은 쪽은 더 복제하지 않지만 번호로는 찾는다.
+        CHECK((client.host.detached == 1 && client.replication.ObjectCount() == 1));
+        CHECK((client.replication.Find(target).IsNull() &&
+               client.replication.PartCount(target) == 0 &&
+               client.replication.RoleOf(target) == NetRole::None &&
+               !client.replication.StateOf(target).IsValid()));
+        for (usize part = 0; part < 3; ++part) {
+            CHECK(client.replication.Find(numbers[part]) == copies[part]);
+        }
+
+        LogCounter logs(types.allocator);
+        if (then != Then::Reused) {
+            pin.Value().Reset();
+        }
+
+        if (then == Then::Lost) {
+            client.host.Lose(copies[0]);
+        }
+
+        if (then == Then::Written || then == Then::Lost) {
+            CHECK(client.replication.ApplyPending(client.context) == 0);
+        } else if (then == Then::Cleared) {
+            client.replication.Clear(client.context);
+        } else {
+            auto next = server.Make<ReplicatedWriter>();
+            auto other = server.Make<ReplicatedWriter>();
+            NetObjectId nextId = Register(server, {.root = next.Handle()});
+            if (nextId.Index() != target.Index()) {
+                const NetObjectId free = nextId;
+                nextId = Register(server, {.root = other.Handle()});
+                server.replication.Unregister(free);
+            }
+
+            REQUIRE(nextId.Index() == target.Index());
+            server.Pass();
+            (void)Deliver(server, client, connection);
+            CHECK(!client.replication.Find(nextId).IsNull());
+            pin.Value().Reset();
+            CHECK(client.replication.ApplyPending(client.context) == 0);
+        }
+
+        CHECK((client.host.detached == 2 && client.host.destroyed == 0 && logs.errors == 0));
+        for (const NetObjectReference& number : numbers) {
+            CHECK(client.replication.Find(number).IsNull() ==
+                  (then != Then::Written && then != Then::Lost));
+        }
+
+        auto left = client.registry.Resolve<ReplicatedReferences>(client.host.access, copy);
+        REQUIRE(left);
+        const ReplicatedReferences& kept = *left.Value().Get().Value();
+        REQUIRE(kept.members.Size() == 3);
+        for (usize part = 0; part < 3; ++part) {
+            CHECK(kept.members[part].Handle() ==
+                  (then == Then::Lost || then == Then::Reused ? ObjectHandle{} : copies[part]));
+        }
+    }
+}
+
+// generation은 한 바퀴 돌면 같은 수가 된다. 그사이의 객체를 못 본 연결도 새 객체로 다룬다.
+TEST(NetReplication_WrappedNumbersReplaceDetachedObjects) {
+    ReplicationTypes types;
+    ServerSide server(types, {.maxObjects = 2});
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedWriter>();
+    const NetObjectId id = Register(server, {.root = root.Handle()});
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    const ObjectHandle copy = client.replication.Find(id);
+    server.replication.StopReplication(id, server.context);
+    server.Pass();
+    Finish(server, client, connection);
+    REQUIRE((client.host.detached == 1 && server.replication.AwaitingReuse() == 0));
+
+    auto next = server.Make<ReplicatedWriter>();
+    NetObjectId nextId = Register(server, {.root = next.Handle()});
+    for (uint32 round = 0; round < 512 && !(nextId == id); ++round) {
+        server.replication.Unregister(nextId);
+        nextId = Register(server, {.root = next.Handle()});
+    }
+
+    REQUIRE(nextId == id);
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK(HasConverged(server, client, connection, One(nextId)));
+    CHECK(!(client.replication.Find(nextId) == copy));
+    CHECK((client.host.IsDetached(copy) && client.host.destroyed == 0));
+}
+
 // 번호를 다시 쓴 객체가 큰 메시지로 와도, 놓는 객체의 통지는 메시지를 다 쓴 뒤에 간다.
 TEST(NetReplication_NoticesOfDetachedObjectsComeAfterTheMessage) {
     ReplicationTypes types;

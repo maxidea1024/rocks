@@ -152,10 +152,11 @@ public:
     // 오류를 남기고 net.repl.detached_unfinished에 더한다.
     ROCKS_NETREPLICATION_API void Clear(const NetValueContext& context) noexcept;
 
-    // 이 번호의 루트다. 없거나 만들지 못했으면 null이다.
+    // 이 번호의 루트다. 없거나 만들지 못했거나 이미 놓았으면(NetObjectHost::Detach) null이다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(NetObjectId id) const noexcept;
 
-    // 참조가 가리키는 루트나 부분이다. 없거나 만들지 못했으면 null이다.
+    // 참조가 가리키는 루트나 부분이다. 없거나 만들지 못했으면 null이다. 놓은 객체도 권한 쪽이 그
+    // 번호를 다시 쓸 때까지 돌려준다. 그사이 게임이 없앤 객체일 수 있다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(const NetObjectReference& reference) const noexcept;
 
     // 이 프로세스에서 맡은 역할이다. 없는 객체면 None이다.
@@ -207,6 +208,8 @@ private:
         bool finished = false;
         // 만들지 못했다. 값은 상태에만 쌓는다.
         bool discarded = false;
+        // 놓은 객체다(Slot::kept). 상태는 이미 버렸다.
+        ObjectHandle kept{};
     };
 
     // 처음 상태까지 받았지만 아직 만들지 못한 부분이다.
@@ -217,7 +220,7 @@ private:
     struct Slot {
         Slot() noexcept;
 
-        Array<Part> parts; // 비었으면 없는 객체다
+        Array<Part> parts; // 비었으면 빈 자리다
         // 이 순번까지는 빠짐없이 받았다. 합을 견줄 수 있는지를 정한다.
         uint32 complete = 0;
         uint8 completeEpoch = 0; // complete가 어느 회차의 것인지
@@ -237,8 +240,9 @@ private:
         bool mismatched = false;
         // 복제가 끝났다. 남은 값을 다 쓰면 객체를 놓는다.
         bool detaching = false;
-        // host에 놓았다. 함께 놓는 것이 모두 끝나면 없앤다.
-        bool released = false;
+        // host에 놓았고 상태가 없다. 이 번호를 가리키는 참조를 풀 때에만 본다. 나머지는 없는
+        // 객체로 다룬다(FindSlot).
+        bool kept = false;
         // 만들거나 쓰지 못하고 이어서 미룬 수신 단계의 수다.
         uint16 waits = 0;
     };
@@ -269,6 +273,9 @@ private:
 
     static uint32 PartNumber(const Slot& slot, usize part) noexcept;
     NetValueContext WithReferences(const NetValueContext& context) const noexcept;
+    // 빈 자리와 놓은 객체의 자리도 준다. 잡지 않은 자리면 null이다.
+    const Slot* SlotAt(uint32 index) const noexcept;
+    // 복제 중인 객체가 없으면 null이다.
     const Slot* FindSlot(uint32 index) const noexcept;
     Slot* FindSlot(uint32 index) noexcept;
     Result<Slot*> TrySlot(uint32 index) noexcept;
@@ -299,6 +306,7 @@ private:
     void RemovePart(uint32 index, const Slot& slot, const Part& part, uint32 number) noexcept;
     void DropState(NetStateRef ref) noexcept;
     void ResetSlot(uint32 index, Slot& slot) noexcept;
+    void Dequeue(uint32 index, Slot& slot) noexcept;
     void Enqueue(uint32 index, Slot& slot) noexcept;
     // 이 대상을 가리키는 필드를 객체에 다시 쓰게 한다.
     void RewriteUsers(const NetObjectReference& target) noexcept;
@@ -311,8 +319,6 @@ private:
     Result<void> CheckMade(NetStateRef ref, ObjectHandle object) const noexcept;
     void ApplyObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     void FinishObject(uint32 index, Slot& slot) noexcept;
-    // 객체를 남기고 상태를 버린다.
-    void Detach(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     void Release(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     void ReleaseDetaching(uint32 forced, const NetValueContext& context) noexcept;
     // forced 자리(또는 모든 자리)의 떼어 내기를 지금 끝낸다.

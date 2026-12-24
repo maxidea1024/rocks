@@ -118,8 +118,8 @@ public:
                                                         const NetValueContext& context) noexcept;
 
     // 빼지 않았는데 상태를 잃은 객체의 수다: 회수되었거나, 처음 상태를 담기 전에 파괴
-    // 요청됐거나, 타입을 다시 읽지 못했다. 늘기만 한다. 커졌으면 등록한 쪽이 Find로 없어진 것을
-    // 찾아 정리한다.
+    // 요청됐거나, 타입을 다시 읽지 못했거나, CaptureNow가 메모리가 없어 처음 상태를 다 담지 못했다.
+    // 늘기만 한다. 커졌으면 등록한 쪽이 Find로 없어진 것을 찾아 정리한다.
     uint32 LostCount() const noexcept {
         return lostCount_;
     }

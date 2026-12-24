@@ -75,14 +75,14 @@ NetClientReplication::Working::Working(NetClientReplication& owner) noexcept : o
     owner.working_ = true;
 }
 
-const NetClientReplication::Slot* NetClientReplication::FindSlot(uint32 index) const noexcept {
+const NetClientReplication::Slot* NetClientReplication::SlotAt(uint32 index) const noexcept {
     const uint32 page = index / PageSlots;
-    if (page >= pages_.Size() || !pages_[page]) {
-        return nullptr;
-    }
+    return page < pages_.Size() && pages_[page] ? &pages_[page]->slots[index % PageSlots] : nullptr;
+}
 
-    const Slot& slot = pages_[page]->slots[index % PageSlots];
-    return slot.parts.IsEmpty() ? nullptr : &slot;
+const NetClientReplication::Slot* NetClientReplication::FindSlot(uint32 index) const noexcept {
+    const Slot* slot = SlotAt(index);
+    return slot == nullptr || slot->parts.IsEmpty() || slot->kept ? nullptr : slot;
 }
 
 NetClientReplication::Slot* NetClientReplication::FindSlot(uint32 index) noexcept {
@@ -117,18 +117,22 @@ NetClientReplication::WithReferences(const NetValueContext& context) const noexc
 }
 
 ObjectHandle NetClientReplication::Find(NetObjectId id) const noexcept {
-    return Find(NetObjectReference{.object = id});
+    const Slot* slot = FindSlot(id.Index());
+    return slot != nullptr && slot->generation == id.Generation() && slot->parts[0].made
+               ? store_.Object(slot->parts[0].ref)
+               : ObjectHandle{};
 }
 
 ObjectHandle NetClientReplication::Find(const NetObjectReference& reference) const noexcept {
-    const Slot* slot = FindSlot(reference.object.Index());
+    const Slot* slot = SlotAt(reference.object.Index());
     if (slot == nullptr || slot->generation != reference.object.Generation()) {
         return ObjectHandle{};
     }
 
-    for (usize part = 0; part < slot->parts.Size(); ++part) {
-        if (slot->parts[part].made && PartNumber(*slot, part) == reference.part) {
-            return store_.Object(slot->parts[part].ref);
+    for (usize number = 0; number < slot->parts.Size(); ++number) {
+        const Part& part = slot->parts[number];
+        if (part.made && PartNumber(*slot, number) == reference.part) {
+            return slot->kept ? part.kept : store_.Object(part.ref);
         }
     }
 
@@ -246,7 +250,7 @@ Result<void> NetClientReplication::ReadState(NetBitReader& reader,
         return Result<void>::Success();
     }
 
-    // 레코드를 읽는 동안에도 객체에 쓴다(ReadDestroy). 통지는 frame을 다 쓴 뒤에 간다.
+    // 레코드를 읽는 동안에도 객체에 쓴다(ReadCreate). 통지는 frame을 다 쓴 뒤에 간다.
     const auto notifications = registry_->BeginNotifyGroup(access_);
     auto read = ReadRecords(reader, WithReferences(given));
     (void)ApplyQueued(given);
@@ -388,9 +392,11 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
     }
 
     Slot& slot = *place.Value();
-    if (!slot.parts.IsEmpty() && slot.generation != generation) {
-        if (slot.detaching) {
-            FinishDetaching(index, context); // 서버가 그 번호를 다시 쓴다
+    if (slot.kept || (!slot.parts.IsEmpty() && slot.generation != generation)) {
+        if (slot.kept || slot.detaching) {
+            // 서버가 그 번호를 다시 쓴다. 옛 번호를 가리키는 값도 지금 써야 한다.
+            FinishDetaching(index, context);
+            ResetSlot(index, slot);
         } else {
             // 파괴를 확인한 뒤에만 자리를 다시 쓰므로 정상 흐름에서는 나지 않는다.
             Count(context, StatReplCreateReplaced);
@@ -804,54 +810,48 @@ Result<void> NetClientReplication::ReadDestroy(NetBitReader& reader, uint32 inde
         return Result<void>::Success();
     }
 
-    if (slot->queued) {
-        // 쓰지 못한 마지막 값이 있거나, 이 frame에서 없어진 객체를 가리킨다.
-        if (slot->spawned) {
-            ApplyObject(index, *slot, context);
-        }
-
-        if (IsWaiting(*slot)) {
-            // 이 레코드를 거절하면 frame의 다른 객체까지 멈춘다. 상태는 이쪽에 있으므로 다 쓴
-            // 뒤에(ApplyPending) 놓는다.
-            slot->detaching = true;
-            return Result<void>::Success();
-        }
-    }
-
-    Detach(index, *slot, context);
+    // 남은 값을 다 쓴 뒤에 놓는다(ApplyQueued). 만들지 못했거나 다 쓰지 못했으면 다음 수신 단계로
+    // 미룬다. 이 레코드를 거절하면 frame의 다른 객체까지 멈춘다.
+    slot->detaching = true;
+    Enqueue(index, *slot);
     return Result<void>::Success();
 }
 
-void NetClientReplication::Detach(uint32 index, Slot& slot,
-                                  const NetValueContext& context) noexcept {
-    Release(index, slot, context);
-    Drop(index, slot);
-}
-
-// 객체를 host에 놓는다. 기록은 부른 쪽이 Drop으로 없앤다.
+// 객체를 host에 놓고 상태를 버린다. 이것을 가리키는 필드는 그대로 두고, 이 번호의 참조도 번호가
+// 다시 쓰일 때까지 풀어 준다. 놓는 순서나 패킷의 손실에 따라 남는 참조가 달라지지 않는다.
 void NetClientReplication::Release(uint32 index, Slot& slot,
                                    const NetValueContext& context) noexcept {
-    slot.released = true;
-    if (slot.spawned) {
-        Count(context, StatReplDetached);
-        FinishObject(index, slot);
-        host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref));
+    if (!slot.spawned) {
+        Drop(index, slot);
+        return;
     }
+
+    Count(context, StatReplDetached);
+    FinishObject(index, slot);
+    host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref));
+    for (Part& part : slot.parts) {
+        if (part.ref.IsValid()) {
+            part.kept = store_.Object(part.ref);
+            DropState(part.ref);
+            part.ref = NetStateRef{};
+        }
+    }
+
+    Dequeue(index, slot);
+    slot.kept = true;
+    slot.detaching = false;
+    --liveCount_;
 }
 
-// 다 쓴 것과 forced인 것을 놓는다. 하나씩 없애면 그것을 가리키던, 함께 놓을 객체의 참조가 순서에
-// 따라 사라지므로 모두 놓은 뒤에 없앤다.
+// 다 쓴 것과 forced인 것을 놓는다.
 void NetClientReplication::ReleaseDetaching(uint32 forced,
                                             const NetValueContext& context) noexcept {
-    bool released = false;
-    for (const uint32 index : queue_) {
+    for (usize entry = 0; entry < queue_.Size();) {
+        const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
-        if (!slot.detaching) {
-            continue;
-        }
-
-        const bool waiting = IsWaiting(slot);
-        if (waiting && forced != EverySlot && forced != index) {
+        const bool waiting = slot.detaching && IsWaiting(slot);
+        if (!slot.detaching || (waiting && forced != EverySlot && forced != index)) {
+            ++entry;
             continue;
         }
 
@@ -863,18 +863,7 @@ void NetClientReplication::ReleaseDetaching(uint32 forced,
                        slot.spawned ? "its last values were not written" : "it was not created");
         }
 
-        Release(index, slot, context);
-        released = true;
-    }
-
-    for (usize entry = 0; released && entry < queue_.Size();) {
-        const uint32 index = queue_[entry];
-        Slot& slot = *FindSlot(index);
-        if (slot.released) {
-            Drop(index, slot); // queue_에서도 빠진다
-        } else {
-            ++entry;
-        }
+        Release(index, slot, context); // queue_에서도 빠진다
     }
 }
 
@@ -945,14 +934,17 @@ void NetClientReplication::ResetSlot(uint32 index, Slot& slot) noexcept {
         }
     }
 
+    Dequeue(index, slot);
+    slot = Slot();
+}
+
+void NetClientReplication::Dequeue(uint32 index, Slot& slot) noexcept {
     for (usize entry = 0; slot.queued && entry < queue_.Size(); ++entry) {
         if (queue_[entry] == index) {
             (void)queue_.TryRemoveAt(entry);
-            break;
+            slot.queued = false;
         }
     }
-
-    slot = Slot();
 }
 
 void NetClientReplication::Clear(const NetValueContext& given) noexcept {
@@ -966,7 +958,9 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     for (uint32 page = 0; page < pages_.Size(); ++page) {
         for (uint32 cell = 0; pages_[page] && cell < PageSlots; ++cell) {
             Slot& slot = pages_[page]->slots[cell];
-            if (!slot.parts.IsEmpty()) {
+            if (slot.kept) {
+                ResetSlot(page * PageSlots + cell, slot);
+            } else if (!slot.parts.IsEmpty()) {
                 Remove(page * PageSlots + cell, slot, NetDestroyReason::Reset);
             }
         }
@@ -1051,7 +1045,7 @@ usize NetClientReplication::ApplyQueued(const NetValueContext& given) noexcept {
         }
 
         slot.waits = 0;
-        // 놓을 객체는 아래에서 뺀다. 여기서 빼면 그것을 가리키던 객체가 queue_에 더해진다.
+        // 놓을 객체는 아래에서 놓으며 뺀다.
         slot.queued = slot.detaching;
         if (slot.detaching) {
             queue_[kept++] = index;

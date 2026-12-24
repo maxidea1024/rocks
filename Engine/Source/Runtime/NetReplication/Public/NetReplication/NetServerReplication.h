@@ -158,9 +158,9 @@ public:
     // 알리기만 한다. 아직 만들지 않은 연결에는 아무것도 가지 않는다. 옛 번호면 아무것도 하지
     // 않는다.
     //
-    // 이미 파괴 요청한 객체면 마지막으로 담은(BeginPass) 값이 간다. 한 번도 담지 못한 subobject는
-    // 빠지고, 루트를 담지 못했으면 Unregister와 같다. 지금 값을 남기려면 파괴 요청보다 먼저
-    // 부른다.
+    // 이미 파괴 요청한 객체면 마지막으로 담은(BeginPass) 값이 간다. 지금 값을 남기려면 파괴
+    // 요청보다 먼저 부른다. 처음 상태를 한 번도 다 담지 못한 subobject(파괴 요청했거나 메모리가
+    // 없을 때)는 빠지고, 루트가 그렇다면 Unregister와 같다.
     ROCKS_NETREPLICATION_API void StopReplication(NetObjectId id,
                                                   const NetValueContext& context) noexcept;
 
