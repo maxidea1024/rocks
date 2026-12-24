@@ -64,6 +64,10 @@ Mat4d ReflectionCaptureFaceRotation(uint32 face) noexcept {
                            Vector4<double>(0.0, 0.0, 0.0, 1.0));
 }
 
+bool ReflectionCaptureExcludesSky(const RenderSkyLightDesc& sky) noexcept {
+    return sky.present && sky.diffuse != RenderSkyLightDiffuse::Baked;
+}
+
 double ReflectionCaptureSkyAlpha(double distance, double skyDistanceThreshold,
                                  bool skyLightPresent) noexcept {
     if (!skyLightPresent) {

@@ -824,7 +824,7 @@ TEST(WorldIntegration_SkyDiffuseFollowsLighting) {
 
     constexpr SkyCase Cases[] = {
         {ComponentMobility::Static, true, render::RenderSkyLightDiffuse::Baked},
-        {ComponentMobility::Stationary, true, render::RenderSkyLightDiffuse::Dynamic},
+        {ComponentMobility::Stationary, true, render::RenderSkyLightDiffuse::OccludedInLightmap},
         {ComponentMobility::Stationary, false, render::RenderSkyLightDiffuse::BakedInLightmap},
         {ComponentMobility::Movable, false, render::RenderSkyLightDiffuse::Dynamic},
     };

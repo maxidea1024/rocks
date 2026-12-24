@@ -41,6 +41,8 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapPenumbraFloat4 = 6;
 // 인코딩인가다(없으면 LQ).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapShadowChannelMask = 15;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapHighQualityBit = 16;
+// 이 bit는 atlas에 하늘 가림 텍스처가 있는가다(30.6.9절 RS7e2d).
+ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapSkyOcclusionBit = 32;
 // 표시 비트(정수값 float로 담는다 — 21.7절): 비트 0 = local → world 행렬식이 음수.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagNegativeDeterminant = 1;
 // 비트 1 = 인스턴스가 아닌 행(해제된 행과 라이트맵 행 — 해제된 행은 항목이 비었다 — Renderer 22.7절, UE도 해제 행을 무효 값으로 지운다).

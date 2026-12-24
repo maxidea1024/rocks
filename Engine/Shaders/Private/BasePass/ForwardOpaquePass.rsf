@@ -38,6 +38,11 @@
                                                                   : ObjectShadowReceiverInset)
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+// D3D11·GLES 형식은 텍스처 16장(결정 RN13)이 차서 하늘 가림을 읽지 않는다: 조명 11 + DBuffer 3 + 계수 1 + 그림자 1이다
+// (30.6.12절). sky 확산은 가림 없이 더한다.
+#if defined(ROCKS_BACKEND_D3D11) || defined(ROCKS_BACKEND_GLES)
+#define LIGHTMAP_READS_SKY_OCCLUSION 0
+#endif
 #include "/Engine/Private/StaticLighting/LightmapSample.rsh"
 #endif
 // Forward+ screen-space 반사 설정(34.2절 RS10d — 생성 머티리얼 원문이 설정을 읽은 머티리얼만 정의, 기본 0)이다.

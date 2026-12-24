@@ -4373,14 +4373,13 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     out.terrainSlots = FindTerrainBindingSlots(*stages[0], *stages[1]);
     static_assert(NoMaterialBindingSlot == 0xFFFF'FFFFu,
                   "MaterialPassShaders lightmap slots start as the none marker");
-    out.lightmapTextureSlot =
-        SlotOrNone(graphics::FindTextureSlot(*stages[1], StaticLightingCoefficientsName));
-    out.lightmapSamplerSlot =
-        SlotOrNone(graphics::FindSamplerSlot(*stages[1], StaticLightingCoefficientsSamplerName));
-    out.staticShadowTextureSlot =
-        SlotOrNone(graphics::FindTextureSlot(*stages[1], StaticLightingShadowName));
-    out.staticShadowSamplerSlot =
-        SlotOrNone(graphics::FindSamplerSlot(*stages[1], StaticLightingShadowSamplerName));
+    for (uint32 index = 0; index < LightmapTextureCount; ++index) {
+        out.lightmapSlots.textures[index] =
+            SlotOrNone(graphics::FindTextureSlot(*stages[1], LightmapTextureNames[index]));
+        out.lightmapSlots.samplers[index] =
+            SlotOrNone(graphics::FindSamplerSlot(*stages[1], LightmapSamplerNames[index]));
+    }
+
     out.ready = true;
     return Result<void>::Success();
 }
@@ -5660,7 +5659,8 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                                    static_cast<float>(frame.desc.color.z * frame.colorScale), 1.0f};
         constants.skyLightParameters = {
             static_cast<float>(SkyLightCubeMipCount(frame.resolution) - 1),
-            static_cast<float>(static_cast<uint32>(frame.desc.diffuse)), 0.0f, 0.0f};
+            static_cast<float>(static_cast<uint32>(frame.desc.diffuse)),
+            frame.desc.castShadows ? 1.0f : 0.0f, 0.0f};
     } else {
         // sky light가 없으면 capture를 놓고 검은 cube·0 버퍼를 묶는다(셰이딩 없음 상수).
         const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance};
@@ -7210,15 +7210,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ReportMeshState(batch.mesh, state);
 
             // 라이트맵 atlas도 머티리얼 텍스처와 같다(장면은 준비된 atlas만 쓰므로 보통 Ready다).
-            const RenderHandle lightmapHandle =
-                lightmapDraw ? RenderHandle{lightmapAtlas->coefficients.slot} : RenderHandle{};
-            // 정적 그림자가 없는 atlas는 계수를 대신 묶는다. 그 인스턴스는 채널 bit가 0이라
-            // 셰이더가 읽은 값을 버린다.
-            const RenderHandle staticShadowHandle =
-                lightmapDraw && !lightmapAtlas->staticShadow.IsNull()
-                    ? RenderHandle{lightmapAtlas->staticShadow.slot}
-                    : lightmapHandle;
-            const RenderHandle lightmapHandles[] = {lightmapHandle, staticShadowHandle};
+            RenderHandle lightmapHandles[LightmapTextureCount];
+            if (lightmapDraw) {
+                const RenderHandle coefficients{lightmapAtlas->coefficients.slot};
+                lightmapHandles[LightmapCoefficientsTexture] = coefficients;
+                // 정적 그림자나 하늘 가림이 없는 atlas는 계수를 대신 묶는다. 라이트맵 행의 bit가
+                // 0이라 셰이더가 읽은 값을 버린다.
+                lightmapHandles[LightmapStaticShadowTexture] =
+                    lightmapAtlas->staticShadow.IsNull()
+                        ? coefficients
+                        : RenderHandle{lightmapAtlas->staticShadow.slot};
+                lightmapHandles[LightmapSkyOcclusionTexture] =
+                    lightmapAtlas->skyOcclusion.IsNull()
+                        ? coefficients
+                        : RenderHandle{lightmapAtlas->skyOcclusion.slot};
+            }
+
             for (const RenderHandle& handle : lightmapHandles) {
                 if (lightmapDraw && state == RenderResourceState::Ready) {
                     auto lightmapState = handles.State(handle);
@@ -7415,7 +7422,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
             auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
                 material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot +
-                1 + LightmapTextureBindings);
+                1 + LightmapTextureCount);
             auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
                 material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
             bool recorded =
@@ -7505,11 +7512,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            const uint32 lightmapSlots[] = {shaders.lightmapTextureSlot,
-                                            shaders.staticShadowTextureSlot};
-            for (usize index = 0; recorded && lightmapDraw && index < LightmapTextureBindings;
+            for (usize index = 0; recorded && lightmapDraw && index < LightmapTextureCount;
                  ++index) {
-                if (lightmapSlots[index] == NoMaterialBindingSlot) {
+                const uint32 lightmapSlot = shaders.lightmapSlots.textures[index];
+                if (lightmapSlot == NoMaterialBindingSlot) {
                     continue;
                 }
 
@@ -7534,7 +7540,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 if (recorded) {
                     bindings.Value()[textureBindings++] = MaterialTextureBinding{
-                        graphics::ShaderStage::Pixel, lightmapSlots[index], lightmap.Value()};
+                        graphics::ShaderStage::Pixel, lightmapSlot, lightmap.Value()};
                 }
             }
 
@@ -7573,10 +7579,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             bound.textureCount = textureBindings;
             bound.sparseVolumes = sparseBindings.Value().Data();
             bound.sparseVolumeCount = sparseVolumeBindings;
-            bound.lightmapSamplerSlot =
-                lightmapDraw ? shaders.lightmapSamplerSlot : NoMaterialBindingSlot;
-            bound.staticShadowSamplerSlot =
-                lightmapDraw ? shaders.staticShadowSamplerSlot : NoMaterialBindingSlot;
+            bound.lightmapSlots = lightmapDraw ? shaders.lightmapSlots : LightmapBindingSlots{};
             sections.Value()[0] = mesh->sections[batch.section];
             accesses.Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
             draw.pipeline = pipeline.Value();

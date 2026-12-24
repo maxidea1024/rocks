@@ -288,6 +288,18 @@ TEST(Renderer_ReflectionCaptureFaceBasis) {
     CHECK(NearVector(render::ReflectionCaptureFaceRotation(6).Row(0).Xyz(), Vec3d(1.0, 0.0, 0.0)));
 }
 
+// 모두 구운 sky light(Static)의 하늘은 capture가 직접 찍는다.
+TEST(Renderer_ReflectionCaptureExcludesSky) {
+    render::RenderSkyLightDesc sky;
+    CHECK(!render::ReflectionCaptureExcludesSky(sky));
+    sky.present = true;
+    CHECK(render::ReflectionCaptureExcludesSky(sky));
+    sky.diffuse = render::RenderSkyLightDiffuse::OccludedInLightmap;
+    CHECK(render::ReflectionCaptureExcludesSky(sky));
+    sky.diffuse = render::RenderSkyLightDiffuse::Baked;
+    CHECK(!render::ReflectionCaptureExcludesSky(sky));
+}
+
 TEST(Renderer_ReflectionCaptureSkyAlphaAndFullyRough) {
     constexpr double Threshold = 1000.0;
     CHECK(render::ReflectionCaptureSkyAlpha(5000.0, Threshold, false) == 1.0);

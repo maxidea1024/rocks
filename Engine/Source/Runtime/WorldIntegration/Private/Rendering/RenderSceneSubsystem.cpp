@@ -1575,10 +1575,10 @@ RenderSceneSubsystem::FindSkyDiffuse(ObjectHandle component) const noexcept {
         return render::RenderSkyLightDiffuse::Baked;
     }
 
-    // 저품질 라이트맵만 Stationary sky light를 담는다.
+    // 저품질 라이트맵만 Stationary sky light를 담는다. 고품질은 하늘 가림만 담는다.
     return staticLighting_.UsesLowQualityLightmaps()
                ? render::RenderSkyLightDiffuse::BakedInLightmap
-               : render::RenderSkyLightDiffuse::Dynamic;
+               : render::RenderSkyLightDiffuse::OccludedInLightmap;
 }
 
 void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexcept {

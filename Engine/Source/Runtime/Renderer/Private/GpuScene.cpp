@@ -130,14 +130,16 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)), 0.0f, 0.0f};
 }
 
-void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting, bool highQuality,
+void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
+                             const RenderLightmapAtlasDesc& atlas,
                              shader::ShaderFloat4* out) noexcept {
     for (uint32 float4 = 0; float4 < GpuSceneInstanceFloat4Count; ++float4) {
         out[float4] = {};
     }
 
-    const uint32 header =
-        lighting.shadowChannelMask | (highQuality ? GpuSceneLightmapHighQualityBit : 0u);
+    const uint32 header = lighting.shadowChannelMask |
+                          (atlas.highQuality ? GpuSceneLightmapHighQualityBit : 0u) |
+                          (atlas.skyOcclusion.IsNull() ? 0u : GpuSceneLightmapSkyOcclusionBit);
     out[GpuSceneLightmapHeaderFloat4] = {static_cast<float>(header), 0.0f, 0.0f,
                                          static_cast<float>(GpuSceneInstanceFlagFree)};
     out[GpuSceneLightmapCoordinateFloat4] = ToShaderFloat4(lighting.coordinateScaleBias);
@@ -583,7 +585,7 @@ void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& mesh
         } else if (const uint32 external = ExternalIndexOf(gpuRow); external != NoGpuSceneRow) {
             PackExternalGpuSceneEntry(externals_[external].entry, entry);
         } else if (const uint32 owner = LightmapSceneRow(sceneRow); owner != NoGpuSceneRow) {
-            PackGpuSceneLightmapRow(scene.StaticLighting(owner), scene.IsLightmapHighQuality(owner),
+            PackGpuSceneLightmapRow(scene.StaticLighting(owner), scene.LightmapAtlasOf(owner),
                                     entry);
         } else {
             PackGpuSceneEntry(scene, sceneRow, meshes, entry);

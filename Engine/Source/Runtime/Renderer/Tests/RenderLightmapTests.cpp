@@ -244,19 +244,27 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
 
 // 변환만 바뀌면 인스턴스 행만 다시 올리고, 라이트맵 행 번호는 그대로 남는다.
 // 행 머리 x는 그림자 채널 mask에 atlas 품질 bit를 더한 값이다. 셰이더가 복원 식을 이 bit로 고른다.
+// 하늘 가림 텍스처가 있으면 그 bit도 더한다.
 TEST(GpuScene_LightmapRowTellsTheAtlasQuality) {
     Bench bench;
     REQUIRE(bench.atlases.Add(Atlas(1), AtlasDesc(true)));
+    RenderLightmapAtlasDesc occluded = AtlasDesc(true);
+    occluded.skyOcclusion = render::RenderTextureRef{SlotHandle{8, 1}};
+    REQUIRE(bench.atlases.Add(Atlas(2), occluded));
     const RenderInstanceAdd adds[] = {{Instance(0), bench.Desc(Atlas(0))},
-                                      {Instance(1), bench.Desc(Atlas(1))}};
+                                      {Instance(1), bench.Desc(Atlas(1))},
+                                      {Instance(2), bench.Desc(Atlas(2))}};
     REQUIRE(bench.Add(adds));
     const shader::ShaderFloat4* low = bench.Uploaded(bench.gpu.LightmapRowOf(0));
     const shader::ShaderFloat4* high = bench.Uploaded(bench.gpu.LightmapRowOf(1));
-    REQUIRE(low != nullptr && high != nullptr);
+    const shader::ShaderFloat4* sky = bench.Uploaded(bench.gpu.LightmapRowOf(2));
+    REQUIRE(low != nullptr && high != nullptr && sky != nullptr);
     CHECK(low[render::GpuSceneLightmapHeaderFloat4].x == 5.0f);
     CHECK(high[render::GpuSceneLightmapHeaderFloat4].x ==
           5.0f + static_cast<float>(render::GpuSceneLightmapHighQualityBit));
-    CHECK(!bench.scene.IsLightmapHighQuality(0) && bench.scene.IsLightmapHighQuality(1));
+    CHECK(sky[render::GpuSceneLightmapHeaderFloat4].x ==
+          5.0f + static_cast<float>(render::GpuSceneLightmapHighQualityBit |
+                                    render::GpuSceneLightmapSkyOcclusionBit));
 }
 
 // base pass 묶음은 atlas마다 나뉘고(묶는 텍스처가 다르다) 같은 atlas의 인스턴스는 한 묶음이다.

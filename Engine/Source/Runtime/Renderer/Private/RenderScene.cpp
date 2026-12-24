@@ -1,5 +1,6 @@
 #include <Renderer/RenderScene.h>
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -1060,14 +1061,11 @@ double RenderScene::WorldOffsetDisableDistanceSquared(uint32 row) const noexcept
     return math::Max(math::Square(distance * viewDistanceScale_), MinDisableDistanceSquared);
 }
 
-bool RenderScene::IsLightmapHighQuality(uint32 row) const noexcept {
-    if (!HasLightmap(row)) {
-        return false;
-    }
-
+const RenderLightmapAtlasDesc& RenderScene::LightmapAtlasOf(uint32 row) const noexcept {
     // 쓰는 인스턴스가 있는 atlas는 지울 수 없어 늘 있다(RenderLightmapAtlasTable).
     const RenderLightmapAtlasDesc* atlas = lightmapAtlases_->Find(staticLighting_[row].atlas);
-    return atlas != nullptr && atlas->highQuality;
+    ROCKS_ASSERT(atlas != nullptr);
+    return *atlas;
 }
 
 const char* RenderScene::AddStaticLightingViolation(const RenderInstanceDesc& desc,

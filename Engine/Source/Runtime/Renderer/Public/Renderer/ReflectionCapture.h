@@ -5,6 +5,7 @@
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <Renderer/ReflectionCaptureSlot.h>
 
@@ -57,6 +58,11 @@ inline constexpr uint32 ReflectionCaptureFloat4Count = 7;
 // CalcCubeFaceViewRotationMatrix — face 0–5 = +X·−X·+Y·−Y·+Z·−Z, up은 +Y, ±Y면은 ∓Z, right = up ×
 // dir). face ≥ 6이면 단위 행렬이다.
 ROCKS_RENDERER_API Mat4d ReflectionCaptureFaceRotation(uint32 face) noexcept;
+
+// 반사 capture가 하늘을 빼고 sky light에 맡기는가다(UE CaptureSceneToScratchCubemap의
+// SkyLightCaptureParameters.x == 1). 확산까지 모두 구운 sky light(Static)는 실행 중에 바뀌지
+// 않으므로 capture가 하늘을 직접 찍는다(x == 2 — sky light가 없을 때와 같다).
+ROCKS_RENDERER_API bool ReflectionCaptureExcludesSky(const RenderSkyLightDesc& sky) noexcept;
 
 // capture cube에 쓰는 알파다(UE CopySceneColorToCubeFaceColorPS 갈래 x = 1·2): sky light가 있으면
 // 1 − smoothstep(0.8 D, D, distance)(distance가 무한이면 0), 없으면 1.

@@ -240,10 +240,10 @@ ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 scene
                                           const RenderMeshTable& meshes,
                                           shader::ShaderFloat4* out) noexcept;
 
-// 라이트맵 행 하나(30.6.3절 RS7e1)를 채운다. highQuality는 atlas의 인코딩이고 out은
+// 라이트맵 행 하나(30.6.3절 RS7e1)를 채운다. atlas는 그 인스턴스가 쓰는 atlas이고 out은
 // GpuSceneInstanceFloat4Count개다.
 ROCKS_RENDERER_API void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
-                                                bool highQuality,
+                                                const RenderLightmapAtlasDesc& atlas,
                                                 shader::ShaderFloat4* out) noexcept;
 
 // 업로드 구간마다 buffer에 Device::UpdateBuffer를 부르고 성공하면 scene.MarkUploaded()다(offset =

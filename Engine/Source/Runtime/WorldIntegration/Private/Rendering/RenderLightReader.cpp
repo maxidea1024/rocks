@@ -290,6 +290,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.role = RenderLightRole::Sky;
             read.sky.present = true;
             read.sky.color = ToVector(sky.LinearLightColor() * sky.Intensity());
+            read.sky.castShadows = sky.CastsShadows();
             read.sky.volumetricScatteringIntensity =
                 math::Max(sky.VolumetricScatteringIntensity(), 0.0f);
             read.sky.lowerHemisphereIsBlack = sky.IsLowerHemisphereBlack();

@@ -37,6 +37,18 @@ constexpr Color UnusedShadowTexel(0, 255, 255, 255);
 constexpr float InvPenumbraSize = 2.0f;
 constexpr uint32 AllShadowChannels = 0xF;
 
+// 하늘이다. 아래 반구만 한 색이라 조도 ÷ π가 색 × (1 − n.z) ÷ 2이고, 2차 SH까지로 정확하다.
+constexpr Vec3d SkyColor(1.5, 1.2, 1.0);
+constexpr Vec3d SkyLowerColor(0.6, 0.45, 0.3);
+constexpr uint32 SkyResolution = 32;
+// bent normal은 벽 앞쪽 아래를 보고 가림은 0.5쯤이다. 가림만 곱한 값과 조회 방향까지 바꾼 값이
+// 다르다.
+constexpr Color SkyTexel(51, 128, 26, 180);
+constexpr Color UnusedSkyTexel(255, 128, 255, 20);
+// cube 해상도로 적분한 SH의 오차다. 비율은 서로 나눠 없어진다.
+constexpr double SkyTolerance = 0.03;
+constexpr double SkyRatioTolerance = 0.015;
+
 constexpr int32 FirstColumn = 9;
 constexpr int32 LastColumn = 24;
 constexpr int32 FirstRow = 12;
@@ -82,6 +94,30 @@ double ExpectedMask(uint32 side) noexcept {
     return static_cast<double>(shadow.z);
 }
 
+// 조도 ÷ π를 하늘 색으로 나눈 값이다(lookup은 단위 길이가 아니어도 된다 — 셰이더의 SH 조회와 같다).
+double SkyLobe(const Vec3d& lookup) noexcept {
+    return (1.0 - lookup.z) * 0.5;
+}
+
+// 하늘 가림을 곱한 확산 ÷ 곱하지 않은 확산이다(UE GetSkyLighting — 벽 법선은 −X).
+double ExpectedSkyRatio(uint32 side) noexcept {
+    if (side != 0) {
+        return 1.0;
+    }
+
+    const Vec3d normal(-1.0, 0.0, 0.0);
+    const SkyOcclusionSample sample = DecodeSkyOcclusion(SkyTexel);
+    const Vec3d bent =
+        Vec3d(static_cast<double>(sample.bentNormal.x), static_cast<double>(sample.bentNormal.y),
+              static_cast<double>(sample.bentNormal.z))
+            .NormalizedOr(normal);
+    const double visibility = static_cast<double>(sample.occlusion);
+    const double weight = 1.0 - (1.0 - visibility) * (1.0 - visibility);
+    const Vec3d lookup = bent + (normal - bent) * weight;
+    const double geometry = math::Clamp(Dot(bent, normal), 0.0, 1.0);
+    return SkyLobe(lookup) / SkyLobe(normal) * visibility * (geometry + (1.0 - geometry) * weight);
+}
+
 bool FillTexels(Array<Color>& texels, const Color& upper, const Color& lower,
                 const Color& unused) noexcept {
     if (!texels.TryResize(usize{LightmapSceneAtlasSize} * LightmapSceneAtlasSize)) {
@@ -116,6 +152,10 @@ bool FillLightmapSceneShadowTexels(Array<Color>& texels) noexcept {
     return FillTexels(texels, ShadowTexel, ShadowTexel, UnusedShadowTexel);
 }
 
+bool FillLightmapSceneSkyTexels(Array<Color>& texels) noexcept {
+    return FillTexels(texels, SkyTexel, SkyTexel, UnusedSkyTexel);
+}
+
 render::RenderStaticLightingDesc LightmapSceneLighting(uint32 side) noexcept {
     render::RenderStaticLightingDesc desc;
     desc.coordinateScaleBias = CoordinateScaleBias;
@@ -145,7 +185,8 @@ render::RenderLightDesc LightmapSceneSun(LightmapSceneFrame frame) noexcept {
     desc.direction = Vec3d(-0.8, 0.0, 0.6);
     desc.tangent = Vec3d(0.0, 1.0, 0.0);
     desc.color = SunColor;
-    desc.directLightingBaked = frame == LightmapSceneFrame::Baked;
+    desc.directLightingBaked =
+        frame != LightmapSceneFrame::Masked && frame != LightmapSceneFrame::Unbaked;
     if (frame == LightmapSceneFrame::Masked) {
         desc.mobility = render::RenderLightMobility::Stationary;
         desc.castStaticShadows = true;
@@ -156,7 +197,92 @@ render::RenderLightDesc LightmapSceneSun(LightmapSceneFrame frame) noexcept {
     return desc;
 }
 
-void CheckLightmapScene(const Array<Array<uint8>>& frames, bool readsMasks,
+render::RenderSkyLightDesc LightmapSceneSky(LightmapSceneFrame frame) noexcept {
+    render::RenderSkyLightDesc desc;
+    desc.present = true;
+    desc.color = SkyColor;
+    desc.lowerHemisphereIsBlack = true;
+    desc.lowerHemisphereColor = SkyLowerColor;
+    desc.lowerHemisphereCoverage = 1.0;
+    desc.cubemapResolution = SkyResolution;
+    switch (frame) {
+    case LightmapSceneFrame::SkyBaked:
+        desc.diffuse = render::RenderSkyLightDiffuse::BakedInLightmap;
+        break;
+    case LightmapSceneFrame::SkyDynamic:
+        desc.diffuse = render::RenderSkyLightDiffuse::Dynamic;
+        break;
+    case LightmapSceneFrame::SkyUnoccluded:
+        desc.diffuse = render::RenderSkyLightDiffuse::OccludedInLightmap;
+        desc.castShadows = false;
+        break;
+    case LightmapSceneFrame::SkyOccluded:
+        desc.diffuse = render::RenderSkyLightDiffuse::OccludedInLightmap;
+        break;
+    default:
+        desc.present = false;
+        break;
+    }
+
+    return desc;
+}
+
+namespace {
+
+// 하늘 프레임 넷을 대조한다. 모두 SkyBaked를 뺀 차이라 라이트맵과 하늘 반사가 빠진다.
+void CheckLightmapSceneSky(const Array<Array<uint8>>& frames, bool readsSkyOcclusion,
+                           DecalCheck check) noexcept {
+    const Array<uint8>& base = frames[static_cast<usize>(LightmapSceneFrame::SkyBaked)];
+    const double weight = SkyLobe(Vec3d(-1.0, 0.0, 0.0)) * (1.0 - Metallic);
+    const Vec3d expected(SkyColor.x * SkyLowerColor.x * BaseColor.x * weight,
+                         SkyColor.y * SkyLowerColor.y * BaseColor.y * weight,
+                         SkyColor.z * SkyLowerColor.z * BaseColor.z * weight);
+    for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
+        const double ratio = readsSkyOcclusion ? ExpectedSkyRatio(side) : 1.0;
+        double dynamicError = 0.0;
+        double lightmapError = 0.0;
+        double ratioError = 0.0;
+        double ratioSample = 0.0;
+        for (int32 y = FirstRow; y < LastRow; ++y) {
+            for (int32 x = FirstColumn; x < LastColumn; ++x) {
+                const int32 column = side == 0 ? x : SpecifiedCaptureSceneSize.x - 1 - x;
+                const usize pixel =
+                    static_cast<usize>(y) * static_cast<usize>(SpecifiedCaptureSceneSize.x) +
+                    static_cast<usize>(column);
+                const auto added = [&](LightmapSceneFrame frame) noexcept {
+                    return PixelAt(frames[static_cast<usize>(frame)], pixel) - PixelAt(base, pixel);
+                };
+                const Vec3d dynamic = added(LightmapSceneFrame::SkyDynamic);
+                const Vec3d unoccluded = added(LightmapSceneFrame::SkyUnoccluded);
+                const Vec3d occluded = added(LightmapSceneFrame::SkyOccluded);
+                dynamicError = math::Max(dynamicError, RelativeError(dynamic, expected));
+                lightmapError = math::Max(lightmapError, RelativeError(unoccluded, dynamic));
+                ratioSample = occluded.x / unoccluded.x;
+                ratioError = math::Max(
+                    ratioError, math::Max(math::Abs(ratioSample - ratio),
+                                          math::Max(math::Abs(occluded.y / unoccluded.y - ratio),
+                                                    math::Abs(occluded.z / unoccluded.z - ratio))));
+            }
+        }
+
+        const char* name = side == 0 ? "left" : "right";
+        printf("    scene LM %s sky: dynamic error %.5f, lightmap error %.5f, occlusion %.4f, "
+               "reference %.4f, error %.5f\n",
+               name, dynamicError, lightmapError, ratioSample, ratio, ratioError);
+        check(dynamicError <= SkyTolerance,
+              "scene LM dynamic sky light matches the lower hemisphere irradiance");
+        check(lightmapError <= RelativeTolerance,
+              "scene LM sky light added with the lightmap matches the dynamic sky light");
+        check(ratioError <= SkyRatioTolerance,
+              side == 0
+                  ? "scene LM stationary sky light is multiplied by the baked sky occlusion"
+                  : "scene LM stationary sky light is whole where the atlas has no occlusion");
+    }
+}
+
+} // namespace
+
+void CheckLightmapScene(const Array<Array<uint8>>& frames, bool readsMasks, bool readsSkyOcclusion,
                         DecalCheck check) noexcept {
     const Array<uint8>& bakedImage = frames[static_cast<usize>(LightmapSceneFrame::Baked)];
     const Array<uint8>& maskedImage = frames[static_cast<usize>(LightmapSceneFrame::Masked)];
@@ -220,6 +346,7 @@ void CheckLightmapScene(const Array<Array<uint8>>& frames, bool readsMasks,
           "scene LM stationary sun is shadowed where the lightmap has no channel for it");
     check(weakest >= 1.0 - RelativeTolerance,
           "scene LM walls without lightmaps are lit by the sun again");
+    CheckLightmapSceneSky(frames, readsSkyOcclusion, check);
 }
 
 } // namespace sandbox

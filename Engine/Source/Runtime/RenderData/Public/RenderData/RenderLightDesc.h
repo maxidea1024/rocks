@@ -405,7 +405,10 @@ enum class RenderSkyLightDiffuse : uint8 {
     // 어디에도 더하지 않는다(구운 Static — 라이트맵과 볼륨 라이트맵에 들어 있다).
     Baked,
     // 라이트맵을 쓰는 화소에만 더하지 않는다(저품질 라이트맵의 Stationary).
-    BakedInLightmap
+    BakedInLightmap,
+    // 라이트맵을 쓰는 화소에는 base pass가 하늘 가림을 곱해 더한다(고품질 라이트맵의 Stationary —
+    // RS7e2d). 나머지 화소는 Dynamic과 같다.
+    OccludedInLightmap
 };
 
 // sky light 광원 출처다(UE ESkyLightSourceType).
@@ -447,6 +450,9 @@ struct RenderSkyLightDesc {
     uint32 cubemapResolution = DefaultSkyLightCubemapResolution;
     RenderSkyLightSource source = RenderSkyLightSource::CapturedScene;
     RenderSkyLightDiffuse diffuse = RenderSkyLightDiffuse::Dynamic;
+    // 그림자를 드리우는가다(UE CastShadows). OccludedInLightmap일 때 라이트맵의 하늘 가림을 곱할지
+    // 정한다. 끄면 가림 없이 더한다.
+    bool castShadows = true;
     // 장면을 찍는 sky light를 다시 찍게 하는 번호다. 구운 조명이 바뀌면 게임 lane이
     // 올린다(30.6.10절 RS7e1). 실시간 capture와 지정 cube는 보지 않는다.
     uint32 captureRevision = 0;

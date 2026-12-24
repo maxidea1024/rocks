@@ -31,6 +31,7 @@
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/ScreenSpaceReflectionsGpu.h>
 #include <Renderer/LightProfileAtlasGpu.h>
+#include <Renderer/LightmapBindingSlots.h>
 #include <Renderer/RectLightAtlasGpu.h>
 #include <Renderer/SingleLayerWaterGpu.h>
 #include <Renderer/SubsurfaceRecombineGpu.h>
@@ -1988,13 +1989,8 @@ private:
         Array<uint32> sparseVolumeSlots;
         // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — Terrain 정점 입력 pass만).
         TerrainBindingSlots terrainSlots;
-        // 라이트맵 계수 atlas의 픽셀 단계 텍스처·샘플러 자리다(30.6.4절 RS7e1 — 라이트맵 정책
-        // 퍼뮤테이션만, 아니면 없음).
-        uint32 lightmapTextureSlot = 0xFFFF'FFFFu;
-        uint32 lightmapSamplerSlot = 0xFFFF'FFFFu;
-        // 정적 그림자 atlas의 자리다(30.6.7절 RS7e2b — 규칙은 위와 같다).
-        uint32 staticShadowTextureSlot = 0xFFFF'FFFFu;
-        uint32 staticShadowSamplerSlot = 0xFFFF'FFFFu;
+        // 라이트맵 atlas의 자리다(30.6.4절 RS7e1 — 라이트맵 정책 퍼뮤테이션만, 아니면 모두 없음).
+        LightmapBindingSlots lightmapSlots;
         bool ready = false;
     };
 

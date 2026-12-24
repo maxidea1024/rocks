@@ -6,6 +6,7 @@
 #include "/Engine/Generated/RendererShaders/MeshPassParameters.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
+#define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
 #include "/Engine/Private/StaticLighting/LightmapSample.rsh"
 #include "/Engine/Shared/SubsurfaceProfileLayout.h"
 #if TOON_SHADING

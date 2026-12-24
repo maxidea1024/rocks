@@ -239,8 +239,8 @@ public:
         return !staticLighting_[row].atlas.IsNull();
     }
 
-    // 그 행의 라이트맵 atlas가 고품질(HQ) 인코딩인가다(라이트맵이 없으면 거짓).
-    bool IsLightmapHighQuality(uint32 row) const noexcept;
+    // 그 행의 라이트맵 atlas다. 라이트맵을 가진 행에만 부른다.
+    const RenderLightmapAtlasDesc& LightmapAtlasOf(uint32 row) const noexcept;
 
     const DrawDistanceRange& DrawDistance(uint32 row) const noexcept {
         return drawDistance_[row];

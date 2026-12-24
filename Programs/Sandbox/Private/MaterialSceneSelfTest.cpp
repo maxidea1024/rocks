@@ -13076,18 +13076,22 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
     const render::RenderMaterialId wallMaterial = MaterialIdOf(TestMaterial::LitConstant);
-    // 벽마다 계수, 정적 그림자 순서다.
-    render::RenderHandle textures[LightmapSceneSideCount * 2];
+    // 벽마다 계수, 정적 그림자 순서고 끝은 왼쪽 벽의 하늘 가림이다.
+    constexpr usize SkyTexture = LightmapSceneSideCount * 2;
+    render::RenderHandle textures[SkyTexture + 1];
     Array<Color> coefficientTexels(allocator);
     Array<Color> shadowTexels(allocator);
+    Array<Color> skyTexels(allocator);
     complete = complete && FillLightmapSceneTexels(coefficientTexels) &&
-               FillLightmapSceneShadowTexels(shadowTexels);
-    for (usize index = 0; complete && index < LightmapSceneSideCount * 2; ++index) {
+               FillLightmapSceneShadowTexels(shadowTexels) && FillLightmapSceneSkyTexels(skyTexels);
+    for (usize index = 0; complete && index <= SkyTexture; ++index) {
         auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
         textures[index] = reserved ? reserved.Value() : render::RenderHandle{};
         complete = !textures[index].IsNull() &&
                    BindLightmapSceneAtlas(device, allocator, handles, textures[index],
-                                          index % 2 == 0 ? coefficientTexels : shadowTexels);
+                                          index == SkyTexture ? skyTexels
+                                          : index % 2 == 0    ? coefficientTexels
+                                                              : shadowTexels);
     }
 
     renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
@@ -13100,6 +13104,9 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         atlases[side].desc.coefficients = render::RenderTextureRef{textures[side * 2].slot};
         atlases[side].desc.staticShadow = render::RenderTextureRef{textures[side * 2 + 1].slot};
         atlases[side].desc.highQuality = side == 0;
+        if (side == 0) {
+            atlases[side].desc.skyOcclusion = render::RenderTextureRef{textures[SkyTexture].slot};
+        }
 
         render::RenderInstanceAdd& instance = unbaked[side];
         instance.id = render::RenderInstanceId{SlotHandle{side, 2}};
@@ -13138,6 +13145,8 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&sunAdd, 1);
         } else {
             packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&sunUpdate, 1);
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = LightmapSceneSky(sceneFrame);
         }
 
         if (sceneFrame == LightmapSceneFrame::Unbaked) {
@@ -13203,7 +13212,12 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
 
     if (complete) {
         printf("    scene LM %s\n", path == render::RenderPath::Deferred ? "Deferred" : "Forward+");
-        CheckLightmapScene(images, readsMasks, &Check);
+        // D3D11·GLES 형식의 Forward+는 텍스처 자리가 없어 하늘 가림을 읽지 않는다(30.6.12절).
+        const graphics::Backend backend = device.Info().backend;
+        const bool readsSkyOcclusion =
+            path == render::RenderPath::Deferred ||
+            (backend != graphics::Backend::D3D11 && backend != graphics::Backend::OpenGL);
+        CheckLightmapScene(images, readsMasks, readsSkyOcclusion, &Check);
     }
 
     for (const render::RenderHandle handle : textures) {

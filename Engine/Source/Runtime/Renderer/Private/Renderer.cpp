@@ -2622,7 +2622,7 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
 
     capturesDeferredReported_ = capturesDeferredReported_ && !sceneReady;
     ReflectionCapturePlanInputs inputs;
-    inputs.skyLightPresent = sky.present;
+    inputs.skyLightPresent = ReflectionCaptureExcludesSky(sky);
     inputs.skyDistanceThreshold = sky.skyDistanceThreshold;
     inputs.limit = maxReflectionCaptures_;
     inputs.capturesPerFrame = reflectionCapturesPerFrame_;
@@ -2654,7 +2654,7 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
     out.jobs.Clear();
     out.slotCount = capturePlan_.slotCount;
     out.resolution = reflectionCaptureResolution_;
-    out.skyLightPresent = sky.present;
+    out.skyLightPresent = ReflectionCaptureExcludesSky(sky);
     out.skyDistanceThreshold = sky.skyDistanceThreshold;
     if (!out.shadingDescs.TryEnsureCapacity(capturePlan_.shadingRows.Size()) ||
         !out.shadingSlots.TryEnsureCapacity(capturePlan_.shadingRows.Size()) ||

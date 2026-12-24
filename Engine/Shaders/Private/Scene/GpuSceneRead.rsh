@@ -87,6 +87,8 @@ struct GpuSceneLightmap {
     bool present;
     // 고품질(HQ) 인코딩인가다(거짓이면 LQ).
     bool highQuality;
+    // atlas에 하늘 가림이 있는가다(거짓이면 가림이 없다).
+    bool hasSkyOcclusion;
     uint shadowChannelBits;
     float4 coordinateScaleBias;
     float4 scale[2];
@@ -111,6 +113,7 @@ GpuSceneLightmap LoadGpuSceneLightmap(uint instanceIndex) {
         const uint header = (uint)sceneResources_instanceData[base + GpuSceneLightmapHeaderFloat4].x;
         lightmap.shadowChannelBits = header & GpuSceneLightmapShadowChannelMask;
         lightmap.highQuality = (header & GpuSceneLightmapHighQualityBit) != 0u;
+        lightmap.hasSkyOcclusion = (header & GpuSceneLightmapSkyOcclusionBit) != 0u;
         lightmap.coordinateScaleBias = sceneResources_instanceData[base + GpuSceneLightmapCoordinateFloat4];
         lightmap.scale[0] = sceneResources_instanceData[base + GpuSceneLightmapScaleFloat4];
         lightmap.scale[1] = sceneResources_instanceData[base + GpuSceneLightmapScaleFloat4 + 1u];

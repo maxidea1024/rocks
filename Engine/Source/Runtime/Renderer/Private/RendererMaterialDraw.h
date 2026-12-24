@@ -15,6 +15,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/LightmapBindingSlots.h>
 #include <Renderer/TerrainBindingSlots.h>
 
 namespace rocks::render {
@@ -39,14 +40,14 @@ inline constexpr uint32 TerrainDataSlot = 8;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");
-// 라이트맵 계수 atlas와 샘플러 이름이다(StaticLighting/LightmapSample.rsh — 그리기마다 묶는다,
-// 30.6.4절 RS7e1).
-inline constexpr StringView StaticLightingCoefficientsName("StaticLightingCoefficients");
-inline constexpr StringView
-    StaticLightingCoefficientsSamplerName("StaticLightingCoefficientsSampler");
-// 정적 그림자 atlas와 샘플러 이름이다(같은 곳 — 30.6.7절 RS7e2b).
-inline constexpr StringView StaticLightingShadowName("StaticLightingShadow");
-inline constexpr StringView StaticLightingShadowSamplerName("StaticLightingShadowSampler");
+// 라이트맵 atlas 텍스처와 샘플러 이름이다(LightmapBindingSlots 순서,
+// StaticLighting/LightmapSample.rsh — 그리기마다 묶는다, 30.6.4절 RS7e1).
+inline constexpr StringView LightmapTextureNames[LightmapTextureCount] = {
+    StringView("StaticLightingCoefficients"), StringView("StaticLightingShadow"),
+    StringView("StaticLightingSkyOcclusion")};
+inline constexpr StringView LightmapSamplerNames[LightmapTextureCount] = {
+    StringView("StaticLightingCoefficientsSampler"), StringView("StaticLightingShadowSampler"),
+    StringView("StaticLightingSkyOcclusionSampler")};
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
 // 공유 — MaterialSystem 7.4절 9항).
@@ -86,8 +87,6 @@ struct MaterialTextureBinding {
 // 텍스처 slot 하나가 단계마다 내는 텍스처 묶기 최대 수다(SVT slot은 page table·tile A·B — 48.10절
 // 4). 묶기 배열은 slot 수 × MaterialStageCount × 이 값 + 1이다.
 inline constexpr uint32 MaterialTextureBindingsPerSlot = 3;
-// 라이트맵 정책 그리기가 더하는 텍스처 묶기 수다(계수·정적 그림자 atlas — 30.6.4·30.6.7절).
-inline constexpr uint32 LightmapTextureBindings = 2;
 // SVT slot 하나가 단계마다 쓰는 MaterialPassShaders::sparseVolumeSlots 자리 수다(tile A·tile B·tile
 // A 샘플러·tile B 샘플러·packed 상수 블록 — page table은 textureSlots의 MaterialTexture<k> 자리).
 inline constexpr uint32 MaterialSparseVolumeSlotsPerStage = 5;
@@ -132,11 +131,9 @@ struct MaterialDraw {
     // SVT slot의 샘플러·상수 블록 묶기다(48.10절 4 — 없으면 0개).
     const MaterialSparseVolumeBinding* sparseVolumes = nullptr;
     uint32 sparseVolumeCount = 0;
-    // 라이트맵 계수 atlas의 픽셀 단계 샘플러 자리다(30.6.4절 RS7e1 — 라이트맵 정책 그리기만,
-    // 텍스처는 textures에 있다). 샘플러는 trilinear·clamp다.
-    uint32 lightmapSamplerSlot = NoMaterialBindingSlot;
-    // 정적 그림자 atlas의 샘플러 자리다(30.6.7절 RS7e2b — 샘플러 값은 같다).
-    uint32 staticShadowSamplerSlot = NoMaterialBindingSlot;
+    // 라이트맵 atlas의 자리다(30.6.4절 RS7e1 — 라이트맵 정책 그리기만, 텍스처는 textures에 있다).
+    // 샘플러는 모두 trilinear·clamp다.
+    LightmapBindingSlots lightmapSlots;
 };
 
 graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
