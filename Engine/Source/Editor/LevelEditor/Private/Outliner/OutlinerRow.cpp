@@ -138,21 +138,37 @@ Result<void> OutlinerRow::Initialize() noexcept {
     current_->SetVisibility(ui::Visibility::Collapsed);
     type_ = type.Value();
     type_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
-    type_->SetVisibility(ui::Visibility::HitTestInvisible);
     // 열 칸은 넘치면 칸 경계에서 자른다(UE SMultiColumnTableRow 칸 OnDemand — 긴 이름이 Type 열을
     // 덮지 않게).
     label_->SetClipping(ui::ElementClipping::OnDemand);
     worldLabel_->SetClipping(ui::ElementClipping::OnDemand);
     current_->SetClipping(ui::ElementClipping::OnDemand);
     type_->SetClipping(ui::ElementClipping::OnDemand);
-    // 긴 레벨 이름은 "…"로 줄인다(전체 이름은 BindWorld가 다는 툴팁에 있다).
+    // 긴 글은 "…"로 줄인다. 줄인 이름과 형식은 올리면 전체 글이 툴팁으로 보인다(World 줄의 전체
+    // 이름은 BindWorld가 다는 툴팁에 있다). 누름은 처리하지 않아 행 선택으로 간다.
     auto marker = ui::MakeEllipsisMarker(allocator_, view_.Shaper(), ui::NormalFontSize);
     if (!marker) {
         return Result<void>::Failure(marker.Error());
     }
 
-    worldLabel_->SetEllipsisMarker(marker.Value());
-    worldLabel_->SetOverflow(ui::TextOverflow::End);
+    ui::TextLabel* name = label_->Label();
+    ui::TextLabel* shortened[] = {name, worldLabel_.Get(), type_.Get()};
+    for (ui::TextLabel* text : shortened) {
+        text->SetEllipsisMarker(marker.Value());
+        text->SetOverflow(ui::TextOverflow::End);
+    }
+
+    // 이름 레이블은 편집 요소 안이라 맞음 대상이 아니다 — 편집 요소가 툴팁을 낸다.
+    ready = label_->SetToolTipFactory(ui::Element::ToolTipFactory::CreateLambda(
+        [name]() noexcept { return name->MakeFullTextToolTip(); }));
+    if (ready) {
+        ready = type_->SetFullTextToolTip(true);
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
     initialized_ = true;
     return Result<void>::Success();
 }
@@ -401,8 +417,7 @@ Result<void> OutlinerRow::Arrange(const ui::Geometry& geometry) noexcept {
                                      {labelWidth, worldLabel_->GetDesiredSize().y});
     }
 
-    type_->SetVisibility(typeColumn.visible ? ui::Visibility::HitTestInvisible
-                                            : ui::Visibility::Collapsed);
+    type_->SetVisibility(typeColumn.visible ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     if (arranged && typeColumn.visible) {
         const float width = typeColumn.width - 2 * OutlinerCellGap;
         arranged = PlaceOutlinerCell(*type_, geometry, typeColumn.x + OutlinerCellGap,

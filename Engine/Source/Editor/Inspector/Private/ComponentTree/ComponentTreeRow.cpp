@@ -99,7 +99,18 @@ Result<void> ComponentTreeRow::Initialize() noexcept {
     label_ = label.Value();
     label_->SetVisibility(ui::Visibility::HitTestInvisible);
     label_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
-    // 긴 이름은 행 경계에서 자른다.
+    // 긴 이름은 "…"로 줄이고 행 경계에서 자른다(전체 이름은 행 툴팁에 있다).
+    auto marker = ui::MakeEllipsisMarker(allocator_, view_.Shaper(), ui::NormalFontSize);
+    if (!marker) {
+        return Result<void>::Failure(marker.Error());
+    }
+
+    ui::TextLabel* shortened[] = {label_.Get(), editor.Value()->Label()};
+    for (ui::TextLabel* text : shortened) {
+        text->SetEllipsisMarker(marker.Value());
+        text->SetOverflow(ui::TextOverflow::End);
+    }
+
     label_->SetClipping(ui::ElementClipping::OnDemand);
     editor_ = editor.Value();
     editor_->SetVisibility(ui::Visibility::Collapsed);

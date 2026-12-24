@@ -162,6 +162,12 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
         }
 
         const Node& node = nodes_[handle];
+        // 닫힌 탭만 남은 가지는 싣지 않는다(33.19절 1 — 닫힌 자리는 저장하지 않는다).
+        if (node.kind != Kind::Stack && (!HasOpenTabs(node.first) || !HasOpenTabs(node.second))) {
+            self(self, HasOpenTabs(node.first) ? node.first : node.second);
+            return;
+        }
+
         (void)writer.BeginObject();
         (void)writer.Key("type");
         if (node.kind == Kind::Stack) {
@@ -206,7 +212,7 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
 
         (void)writer.EndObject();
     };
-    writeNode(writeNode, root_);
+    writeNode(writeNode, HasOpenTabs(root_) ? root_ : SlotHandle{});
     (void)writer.EndObject();
     auto written = writer.Finish();
     if (!written) {
@@ -686,6 +692,7 @@ Result<void> DockManager::ApplyLayout(RestoreState&& state, SlotHandle root) noe
     root_ = root;
     for (usize i = 0; i < tabs_.Size(); ++i) {
         tabs_[i].stack = locations[i];
+        tabs_[i].closedStack = {};
     }
 
     RestoreSidebar(state.sidebar.View());

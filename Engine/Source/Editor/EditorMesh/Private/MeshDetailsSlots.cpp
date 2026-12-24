@@ -96,8 +96,6 @@ constexpr float SlotNameMinWidth = 40.0f;
 constexpr Vec2 SlotIconSize{12, 12};
 // 줄 안 칸 사이 여백이다.
 constexpr float SlotLineGap = 4.0f;
-// 텍스처 메뉴 단추 뒤 여백이다(UE ML 218행 — 뒤 3, 다음 칸 앞 3).
-constexpr float TexturesGap = 6.0f;
 
 // 복사 JSON 키다(필드 도구 이름 — 8.3절 9).
 constexpr StringView SlotNameKey = "slotName";
@@ -383,8 +381,9 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSlotValue(Allocator& alloc
         return ElementResult::Failure(named.Error());
     }
 
-    // 슬롯 줄: 텍스처 메뉴 단추(UE FMaterialItemView), "Slot"·이름 칸(최소 폭 160, 채움)·지우기
-    // 단추(UE SMaterialSlotWidget).
+    // 슬롯 줄: "Slot"·이름 칸(채움)·지우기 단추(UE SMaterialSlotWidget). 텍스처 메뉴 단추(UE
+    // FMaterialItemView)는 그 위의 자기 줄이다 — UE처럼 한 줄에 두면 창 기본 폭에서 이름 칸과
+    // 지우기 단추가 값 칸 밖으로 잘린다(8.7.1절 1).
     auto slotLine = MakeLine(allocator, ui::StackDirection::Horizontal);
     auto label = ui::MakePlainLabel(allocator, ui.shaper, Text(SlotLabelText), ui.fontSize);
     auto box = SharedPtr<ui::EditableTextBox>::TryMake(allocator, allocator, ui.shaper, ui.platform,
@@ -422,12 +421,7 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSlotValue(Allocator& alloc
             }));
     remove.Value()->SetEnabled(CanDeleteSlot(slot));
     ui::StackPanel& slotPanel = *slotLine.Value();
-    made = slotPanel.TryAddSlot(textures.Value(), {.alignment = ui::StackAlignment::Center});
-    if (made) {
-        made = slotPanel.TryAddSlot(
-            label.Value(), {.before = TexturesGap, .alignment = ui::StackAlignment::Center});
-    }
-
+    made = slotPanel.TryAddSlot(label.Value(), {.alignment = ui::StackAlignment::Center});
     if (made) {
         made = slotPanel.TryAddSlot(box.Value(), {.rule = ui::StackSizeRule::Fill,
                                                   .minSize = SlotNameMinWidth,
@@ -451,13 +445,17 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeSlotValue(Allocator& alloc
         return ElementResult::Failure(made.Error());
     }
 
-    // 아래 줄: 슬롯 줄과 덧씌움 줄(보일 때 — 8.3절 5).
+    // 아래 줄: 텍스처 메뉴 단추, 슬롯 줄, 덧씌움 줄(보일 때 — 8.3절 5).
     auto content = MakeLine(allocator, ui::StackDirection::Vertical);
     if (!content) {
         return ElementResult::Failure(content.Error());
     }
 
-    made = content.Value()->TryAddSlot(slotLine.Value(), {});
+    made = content.Value()->TryAddSlot(textures.Value(), {.alignment = ui::StackAlignment::Start});
+    if (made) {
+        made = content.Value()->TryAddSlot(slotLine.Value(), {.before = SlotLineGap});
+    }
+
     SharedPtr<InspectorObjectEntryBox> overlay;
     if (made && IsOverlayShown(slot)) {
         auto overlayLine = MakeLine(allocator, ui::StackDirection::Horizontal);

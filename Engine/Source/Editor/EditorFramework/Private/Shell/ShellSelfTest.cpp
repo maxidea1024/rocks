@@ -3337,6 +3337,22 @@ void CheckLightingValidity(ui::UiWindowSet& windows, World& world, const auto& e
            "shell frames update the baked lighting validity of the editing World");
 }
 
+StringView LayoutTextOf(const Array<uint8>& layout) noexcept {
+    return {reinterpret_cast<const char*>(layout.Data()), layout.Size()};
+}
+
+// 레벨 viewport 패널이 든 독 영역의 배치를 JSON byte로 읽는다(닫혀 있으면 거짓).
+bool ReadViewportAreaLayout(PanelRegistry& panels, Array<uint8>& layout) noexcept {
+    const SharedPtr<ui::Element> viewport = panels.Content(ShellViewportPanelId);
+    for (const ui::Element* at = viewport.Get(); at != nullptr; at = at->Parent()) {
+        if (const auto* area = ui::ElementCast<ui::DockManager>(at)) {
+            return area->SaveLayout(ShellLayoutVersion, layout).IsOk();
+        }
+    }
+
+    return false;
+}
+
 // New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨
 // 없이 대화상자를 열고 이름 상자(처음 초점, 비운 NewLevel)에서 Enter를 누르면 OK로 닫히고 그 경로에
 // 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 보고(CheckEditorWorldSubsystems) 레벨
@@ -3381,9 +3397,17 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         const auto checkViewport = [&extensions, &checkContext]() noexcept {
             return extensions.RunSelfCheck(ShellViewportPanelId, checkContext);
         };
+        // 이 검사는 viewport 패널을 닫았다 연다. 배치는 그대로여야 한다(UiToolkit 33.19절 1).
+        Array<uint8> layoutBefore(allocator);
+        Array<uint8> layoutAfter(allocator);
+        expect(ReadViewportAreaLayout(panels, layoutBefore),
+               "the panel layout is read before the level viewport reopens");
         expect(RunViewportSceneSelfTest(allocator, windows, panels, levels.Session(), scenes,
                                         ViewportPanelCheck::CreateLambda(checkViewport)),
                "the level viewport scene checks pass");
+        expect(ReadViewportAreaLayout(panels, layoutAfter) &&
+                   LayoutTextOf(layoutBefore) == LayoutTextOf(layoutAfter),
+               "the reopened level viewport returns to its place in the panel layout");
     } else {
         expect(false, "the new self-test level has an editor World");
     }

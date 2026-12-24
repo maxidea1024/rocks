@@ -1,6 +1,6 @@
 ## 20. 배치 저장·복원과 패널 메뉴(ST5a 상세 설계)
 
-ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 10(2026-12-20 — 20.2절 STD279 주 창 처음 최대화). 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
+ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 11(2026-12-24 — 20.12절 3: 닫은 자리는 묶음째 남는다). 개정 10(2026-12-20 — 20.2절 STD279 주 창 처음 최대화). 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
 
 ### 20.1 확인한 사실
 
@@ -220,7 +220,7 @@ public:
    - 창 자리(`SetWindowHost`)가 없는 등록부(시험·UiDemo)는 (3) 대신 예전처럼 독 영역 첫 묶음에 연다.
    - `IsOpen`은 떠 있는 창에 열린 패널도 참이다(Window 메뉴 체크). `Unregister`·`CloseOwner`는 떠 있는 창의 패널도 닫는다(`PanelWindowHost::CloseInWindow` — 창이 비면 닫힌다).
 3. **STD168 — 닫힌 자리**(UE `ClosedTab`, UiToolkit 33.19절):
-   - 탭을 닫으면 독 영역이 그 자리를 기억한다: 같은 묶음에 남은 탭이 있으면 그 탭과 같은 묶음, 묶음이 비면 형제 쪽 탭 옆(분할 방향·몫 그대로), 루트 혼자였으면 앞 기억을 둔다.
+   - 탭을 닫으면 그 묶음이 비어도 독 트리에 남아 자리를 지킨다(UE와 같다 — UiToolkit 33.19절 1 개정 18). 다시 열면 원래 자리와 몫으로 돌아온다.
    - 기본 배치의 닫힌 자리는 등록 때 선언한다(`PanelRegistry::SetClosedPlace` → `DockManager::SetClosedPlace`): Output Log(셸)·Asset Browser(확장)는 `LevelViewport` 아래(Bottom, 몫 `ShellBottomPanelShare` 0.35)다. 같은 자리를 선언한 탭 중 하나가 열려 있으면 그 탭 묶음에 함께 든다(UE 한 묶음).
    - 확장 등록(`PanelExtension`)은 `openOnRegister = false`이고 `placement.relativeTo`가 있으면 그것을 닫힌 자리로 선언한다(가장자리 `edge`는 기준 탭이 없어 닫힌 자리가 되지 않는다 — 열지 않는 가장자리 확장은 없다)(UE 배치의 `ClosedTab`). 배치에 없는 탭은 placement를 비운다 → 새 창. Inspector 2–4는 placement를 뺀다(UE Details 2–4).
    - 셸 패널 ID는 공개 헤더 `EditorFramework/Shell/ShellPanelIds.h`(`ShellViewportPanelId` "LevelViewport"·`ShellOutputLogPanelId` "OutputLog"·`ShellBottomPanelShare`)에 둔다(Asset Browser 모듈이 자리를 가리킨다).
@@ -230,7 +230,7 @@ public:
    - `Run`이 끝날 때 떠 있는 창의 탭도 닫힌 채 돌아간다(전에는 열린 채 주 영역 첫 묶음에 붙어 그 배치가 저장되었다 — 다음 실행에 Preferences가 뷰포트에 붙는 원인). 그래서 종료 저장 배치에는 주 창에 붙은 패널만 든다. 떠 있는 창 저장·복원은 후속이다(UE는 떠 있는 창도 배치에 저장한다).
 5. **셸 연결**: `ShellPanelWindows`(EditorFramework 비공개 — `PanelWindowHost`)가 `DockWindowController`(`OpenTabInNewWindow`·`RevealTab`·`CloseTab`·`IsTabOpen` — UiToolkit 33.19절)와 주 창으로 창 일을 한다. `RegisterShellPanels` 뒤 `panels.SetWindowHost`로 단다(확장 등록 전). Settings(Project Settings·Editor Preferences)·Tool Parts·Keyboard Shortcuts·Element Tree·Inspector 2–4·Reference Viewer는 새 창으로 열린다.
 6. **시험**:
-   - EngineTests `ToolElements_DockClosedPlace*`: 묶음에 남은 탭 옆 되살림, 빈 묶음 → 형제 옆(방향·몫), 선언 자리(SetClosedPlace 오류 — 모르는 id NotFound, 빈·자기 relativeTo·몫 범위 InvalidArgument), 같은 자리 탭 묶음에 합류, `CanRestoreTab` 거짓이면 OpenTab은 첫 묶음, TransferTabTo가 자리를 지움.
+   - EngineTests `ToolElements_DockClosedPlace*`: 묶음에 남은 탭 옆 되살림, 빈 묶음 → 원래 자리(닫고 여는 순서와 상관없이), 선언 자리(SetClosedPlace 오류 — 모르는 id NotFound, 빈·자기 relativeTo·몫 범위 InvalidArgument), 같은 자리 탭 묶음에 합류, `CanRestoreTab` 거짓이면 OpenTab은 첫 묶음, TransferTabTo가 자리를 지움.
    - EditorTests `PanelRegistry_Open*`(가짜 창 자리): 열린 탭 앞으로, 창에 열린 탭은 RevealInWindow, 닫힌 자리 되살림, 자리 없음 → OpenInNewWindow(windowSize 전달), 창 자리 없음 → 첫 묶음, IsOpen이 창 자리를 봄, Unregister·CloseOwner가 CloseInWindow를 부름. `ShellExtensions_*`: openOnRegister 거짓 + placement → 닫힌 자리 선언.
    - self-test `CheckPanelPlaces`: Output Log는 뷰포트 아래(내용 위 끝 ≥ 뷰포트 아래 끝)에 열린다. Keyboard Shortcuts는 새 창(주 독 영역에 없고 창 수 +1, 독 영역 내용 1000×600 논리 ±2)에 열리고 캡처 `PanelWindow.ppm`을 직접 본다. 다시 열기는 창을 더 만들지 않는다. 닫으면 다음 프레임에 창이 닫힌다. 확장 검사(`ShellExtensions::CheckSubject`)·Keyboard Shortcuts·Element Tree 캡처는 패널이 든 창을 찍는다(Editor Preferences·Project Settings 캡처가 새 창 — 직접 확인).
 7. **단계**:
@@ -239,4 +239,4 @@ public:
 |---|---|---|
 | L4 | 완료 — `DockManager` 닫힌 자리, `DockWindowController` 창 열기·앞으로·닫기, `PanelWindowHost`·`PanelDesc::windowSize`·`SetClosedPlace`, `ShellPanelWindows`, `ShellPanelIds.h`, 확장 닫힌 자리 선언, Inspector 2–4 placement 빼기, Run 끝 탭 닫힘, `PanelRegistry::Close`, 배치 판 8 | EngineTests `ToolElements_DockClosedPlace*` 4개, EditorTests `ShellExtensions_PanelOpenFollowsTheUnrealOrder`, self-test 캡처 직접 확인 |
 
-8. **한계·후속**: 닫힌 자리·떠 있는 창을 배치 파일에 저장하지 않는다. 다시 연 떠 있는 창은 앞 위치·크기가 아니라 기본 크기·가운데다. 빈 묶음 자리는 형제 쪽 첫 묶음 탭을 기준으로 되살려 형제가 분할이면 그 분할 전체 옆이 아니라 첫 묶음 옆이다(UE는 빈 묶음을 트리에 남긴다).
+8. **한계·후속**: 닫힌 자리·떠 있는 창을 배치 파일에 저장하지 않는다. 다시 연 떠 있는 창은 앞 위치·크기가 아니라 기본 크기·가운데다.

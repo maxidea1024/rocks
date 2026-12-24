@@ -30,6 +30,17 @@ bool DockManager::HasDocked(SlotHandle handle) const noexcept {
                                      : HasDocked(node->first) || HasDocked(node->second);
 }
 
+bool DockManager::HasOpenTabs(SlotHandle handle) const noexcept {
+    const Node* node = nodes_.Find(handle);
+    if (!node) {
+        return false;
+    }
+
+    return node->kind == Kind::Stack
+               ? !node->tabs.IsEmpty() || FindSidebarTabOf(handle, MaxSize) != MaxSize
+               : HasOpenTabs(node->first) || HasOpenTabs(node->second);
+}
+
 SlotHandle DockManager::FirstStackIn(SlotHandle handle) const noexcept {
     while (const Node* node = nodes_.Find(handle)) {
         if (node->kind == Kind::Stack) {

@@ -99,6 +99,14 @@ Result<void> SoundGraphMemberRow::Initialize() noexcept {
 
     icon.Value()->SetDesiredSize(MemberIconSize);
     icon.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    // 긴 이름은 "…"로 줄이고 행 경계에서 자른다(전체 이름은 행 툴팁에 있다).
+    auto marker = ui::MakeEllipsisMarker(allocator_, view_.Shaper(), ui::NormalFontSize);
+    if (!marker) {
+        return Result<void>::Failure(marker.Error());
+    }
+
+    label.Value()->Label()->SetEllipsisMarker(marker.Value());
+    label.Value()->Label()->SetOverflow(ui::TextOverflow::End);
     label.Value()->SetClipping(ui::ElementClipping::OnDemand);
     expander_ = expander.Value();
     icon_ = icon.Value();

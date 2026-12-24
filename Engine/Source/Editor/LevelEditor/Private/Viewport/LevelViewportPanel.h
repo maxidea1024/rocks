@@ -31,6 +31,7 @@ class ConfigContext;
 namespace rocks::ui {
 
 class CommandList;
+class Frame;
 class Overlay;
 class TextLabel;
 class TextShaper;
@@ -282,7 +283,9 @@ private:
     LevelSelectionOutline outline_;
     SharedPtr<ui::Overlay> toolBarHost_;
     SharedPtr<ui::TextLabel> hint_;
+    // 조명 알림 글과 그 바탕 상자다.
     SharedPtr<ui::TextLabel> lightingNotice_;
+    SharedPtr<ui::Frame> lightingNoticeBox_;
     UniquePtr<ShellMenuToolBar> toolBar_;
     SceneViewRegistration registration_;
     // 설정 Sync 알림 구독이다(args_.settings가 있을 때).
