@@ -209,3 +209,6 @@
 | PUD228 | Custom 정점이 512개를 넘으면 Plane 단면과 실행 설정 경고 한 번 | 차이 | 10.15.3절 — UE는 상한이 없고 FU13b는 사각형 512개가 상한이라 묶음 전체를 버림 | FU13b 상한을 올림(정점 번호 `uint16`·고정 index buffer를 바꿔야 함) |
 | PUD229 | `useGpuInit`이어도 PU9 전에는 CPU로 만든다 | 순서 | 10.15.5절 — UE는 GPU 초기화면 CPU 생성을 건너뛰지만(NIR:1053) Rocks에 GPU 초기화가 없음 | 그리지 않음 |
 | PUD230 | 고정 나눔의 `customFactor ≤ 0`은 1 | 차이(UE 결함) | 10.15.9절 — UE는 0을 돌려줘 그리기 자료가 깨짐 | UE 그대로 |
+| PUD231 | 렌더러 매개변수 값은 이름마다 근원(인스턴스 속성·User·엔진 값·없음)을 정하는 리더로 읽는다 | 구조 | 10.16.2절 — `PlumeScriptInputSources`가 세 근원을 이미 묶음 | 이미터마다 저장소 사본 |
+| PUD232 | 속성 binding은 근원(인스턴스 속성·노출 User)에 이름·binding 타입이 같을 때만 값(아니면 기본값, 경고 없음), 렌더러 enabled binding은 검사 없이 근원이 없으면 0 | UE 같음 | 10.16.2절 — UE `CanBindToHostParameterMap`·`PopulateRequiredBindings`·`AddZeroed` | 둘 다 기본값 |
+| PUD233 | 광원 기록 위치는 sim → world를 마친 월드 위치(double) | UE 같음 | 10.16.4절 | sim 위치와 변환 따로 |
