@@ -407,7 +407,7 @@ Result<NavLevelData> Corrupt() noexcept {
     return Result<NavLevelData>::Failure(ErrorCode::CorruptData);
 }
 
-// agent 항목 하나를 읽는다(검사 포함). 실패: CorruptData·OutOfMemory.
+// agent 항목 하나를 읽는다(tile 내용은 보지 않는다). 실패: CorruptData·OutOfMemory.
 ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
     uint32 nameBytes = 0;
     Span<const uint8> name;
@@ -488,8 +488,7 @@ ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
             return ErrorCode::CorruptData;
         }
 
-        if ((i > 0 && !navigation::TileCoordBefore(agent.tiles[i - 1].coord, tile.coord)) ||
-            !ValidTile(tile.bytes, tile.coord)) {
+        if (i > 0 && !navigation::TileCoordBefore(agent.tiles[i - 1].coord, tile.coord)) {
             return ErrorCode::CorruptData;
         }
 
@@ -617,6 +616,27 @@ NavLevelData::NavLevelData() noexcept : agents_(NavigationAllocator()) {
 }
 
 Result<NavLevelData> NavLevelData::Open(Span<const uint8> bytes) noexcept {
+    Result<NavLevelData> opened = OpenFrame(bytes);
+    if (!opened) {
+        return opened;
+    }
+
+    for (const NavLevelAgent& agent : opened.Value().Agents()) {
+        for (const NavLevelTile& tile : agent.tiles) {
+            if (!IsTileValid(tile)) {
+                return Corrupt();
+            }
+        }
+    }
+
+    return opened;
+}
+
+bool NavLevelData::IsTileValid(const NavLevelTile& tile) noexcept {
+    return ValidTile(tile.bytes, tile.coord);
+}
+
+Result<NavLevelData> NavLevelData::OpenFrame(Span<const uint8> bytes) noexcept {
     if (bytes.Size() > NavMaxLevelDataBytes) {
         return Corrupt();
     }

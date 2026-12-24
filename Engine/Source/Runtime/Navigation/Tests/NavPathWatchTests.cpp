@@ -606,7 +606,7 @@ TEST(NavPathWatch_TilePoolResizeKeepsRefs) {
     REQUIRE(NavMeshBuilder::RemoveTile(navMesh, startTile));
     CHECK(!navMesh.IsValidPolyRef(startRef));
     CHECK(navMesh.IsValidPolyRef(endRef));
-    // 자리는 키우기만 한다(줄이면 옛 자리가 새 navmesh 밖이다 — 개정 57).
+    // 자리는 키우기만 한다(줄이면 옛 자리가 없어진다 — 개정 57).
     REQUIRE(navMesh.TilePoolSize() - 1u >= navMesh.TileCount());
     CHECK(NavMeshBuilder::ResizeTilePool(navMesh, navMesh.TilePoolSize() - 1u).Error() ==
           ErrorCode::InvalidArgument);
@@ -614,7 +614,7 @@ TEST(NavPathWatch_TilePoolResizeKeepsRefs) {
     CHECK(navMesh.IsValidPolyRef(endRef));
     CHECK(!navMesh.IsValidPolyRef(startRef));
 
-    // 같은 형상으로 그 tile을 다시 붙여도 옛 ref는 죽은 채다(빈 자리 salt를 옮겼다).
+    // 같은 형상으로 그 tile을 다시 붙여도 옛 ref는 죽은 채다(빈 자리 salt가 남았다).
     Result<NavTileData> tile = NavMeshBuilder::BuildTile(navMesh, startTile, geometry);
     REQUIRE(tile);
     REQUIRE(NavMeshBuilder::CommitTiles(navMesh, Span<NavTileData>(&tile.Value(), 1)));

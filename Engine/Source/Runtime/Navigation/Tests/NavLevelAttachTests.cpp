@@ -709,7 +709,8 @@ TEST(NavLevelAttach_ExportRoundTrip) {
     CHECK(SameBytes(TileBytes(navigation.AgentNavMesh(0)), TileBytes(built.AgentNavMesh(0))));
     CHECK(Crosses(*fixture.world->GetNavigationSystem()));
     // 같은 레벨에 다시 붙이라고 하면 Warning을 내고 무시한다.
-    navigation.OnLevelAdopting(level, bytes.View());
+    LevelNavigationData again = LevelNavigationData::Borrow(bytes.View());
+    navigation.OnLevelAdopting(level, again);
     CHECK(navigation.AttachedLevelCount() == 1u);
     REQUIRE(!fixture.AdoptLevel(noArea.View(), package).IsNull());
     CHECK(warnings.Count() == 0u);
