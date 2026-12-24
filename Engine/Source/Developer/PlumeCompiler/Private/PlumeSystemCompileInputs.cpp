@@ -18,6 +18,8 @@ PlumeSystemCompileInputs::PlumeSystemCompileInputs(
     : registry(&registryIn), emitters(detail::PlumeCompilerAllocator()),
       emitterNames(detail::PlumeCompilerAllocator()),
       eventHandlers(detail::PlumeCompilerAllocator()),
+      rendererAttributes(detail::PlumeCompilerAllocator()),
+      rendererPreviousAttributes(detail::PlumeCompilerAllocator()),
       userParameters(detail::PlumeCompilerAllocator()),
       staticValues(detail::PlumeCompilerAllocator()),
       rapidIterationValues(detail::PlumeCompilerAllocator()),

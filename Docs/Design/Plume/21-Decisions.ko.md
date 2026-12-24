@@ -167,5 +167,20 @@
 | PUD161 | World 하나는 호스트 하나(시간·호스트 난수 공유)이고 phase 무리 tick(`BeginFrame`·`TickGroup`·`EndFrame`)을 쓴다. 열린 프레임 동안 같은 인자를 무리마다 넘기고 `ticking_`은 `TickGroup` 안에서만 참(무리 사이 solo·추가 허용). `Tick` 의미는 그대로 | 같음 | 8.22.2절 — 묶음 결과는 `Tick`과 bit까지 같음 | phase마다 호스트 — 시간·난수가 갈라짐 |
 | PUD162 | 실효 phase는 부모 설정 phase(`Late` hook 포함)의 **다음** phase(UE `CalculateTickGroup` +1), 자기 phase와 max 안 함. 강등은 바로, 승격은 프레임 끝에 옮긴다 | 같음(Physics 구간만 대응 차이) | 8.22.6절 — 8.2절 표 정정 | 같은 phase — 부모보다 먼저 돌 수 있음 |
 | PUD163 | 완료 알림은 무리 tick 안이면 phase 항목의 무리 tick 뒤, 밖이면 바로 보낸다(활성 번호로 한 번). 무리 tick 안의 삭제는 알림 뒤 | 차이 | 8.22.7절 — 호스트 처리기 안 삭제 금지 계약, 관측 결과는 UE TickEnd 삭제와 같음 | UE 그대로 TickEnd — Rocks에 같은 자리가 없음 |
-| PUD164 | `Plume.SpawnAt`은 효과용 임시 Actor를 만들고 자동 파괴면 함께 없앤다 | 차이 | 8.22.8절 — Rocks 컴포넌트는 Actor 소유 | UE처럼 World 설정 Actor 밑 — 수명이 World 끝까지 쌓임 |
+| PUD164 | `Plume.SpawnAt`은 효과용 임시 Actor를 만들고 root 효과 컴포넌트가 없어지면 함께 없앤다(PUD192가 넓힘) | 차이 | 8.22.8절 — Rocks 컴포넌트는 Actor 소유 | UE처럼 World 설정 Actor 밑 — 수명이 World 끝까지 쌓임 |
 | PUD165 | 풀 방식 `AutoRelease`는 None으로 동작하고 경고 한 번, `ManualRelease`는 `Unsupported` | 차이 | 8.22.8절 — `AutoRelease`는 쓰는 쪽이 보는 동작이 None과 같음(성능만 다름), `ManualRelease`는 다른 동작 | 모두 경고 후 None — `ManualRelease`의 수명 계약을 조용히 바꿈. 모두 `Unsupported` — 흔한 `AutoRelease` 효과가 안 보임 |
+| PUD191 | 생성 함수의 C++ 모양은 자유 함수 `SpawnEffectAt`·`SpawnEffectAttached`(효과 컴포넌트 handle, null = 만들지 않음)와 옵션 struct, 변환은 `Transform` 하나 | 결정 | 8.24.4절 — Sparks 이름·나뉜 인자는 바인딩 단계 | 위치·회전·크기 인자 셋 |
+| PUD192 | `EffectActor`는 root 효과 컴포넌트가 파괴되면 언제나 함께 없어진다(해제에서 처리 — 편집 World 포함) | 개선 | 8.24.2절 | 자동 파괴일 때만 |
+| PUD193 | `KeepWorldPosition`은 `AttachTo` KeepWorld, `SnapToTarget` 크기는 UE 식을 축별로 직접 계산, 0 성분 `InvalidArgument` | 차이 | 8.24.4절 | UE `GetSafeScaleReciprocal`(0을 0으로) |
+| PUD194 | `SpawnEffectAttached`도 subsystem이 없으면 인자를 보기 전에 null handle | 결정 | 8.24.4절 — 서버가 같은 호출을 그대로 씀 | 인자 검사 먼저 |
+| PUD195 | 효과 Actor의 컴포넌트에 붙인 효과는 그 효과 Actor에 들어가 함께 없어진다 | 차이 | 8.24.2절 | UE처럼 World 설정 Actor 밑 — 부모가 없어져도 남음 |
+| PUD196 | PU6을 a(자산·binding·컴파일·layout·경계)·b(cutout)·c(렌더 데이터)·d(머티리얼 계약)·e(대상 연결·장면·스크린샷)로 나누고 FU13 없이 되는 a·b를 앞에 둠 | 순서 | 10.12.1절 — Renderer FU13이 engine-runtime에 없음 | FU13을 기다림 |
+| PUD197 | 렌더러 binding은 `{rootName, type, source}`만 저장하고 풀이 결과는 쓸 때 계산 | 차이(저장) | 10.12.3절 — 캐시 불일치가 없고 이미터 이름이 바뀌어도 그대로 | UE처럼 캐시 필드 저장 |
+| PUD198 | 이전 프레임 binding 여덟은 원 binding에서 만듦(저장 안 함) | 같음 | 10.12.2절 — UE도 `Transient` | 필드로 저장 |
+| PUD199 | `Plume` → `Material` 모듈 의존(`ObjectRef<MaterialBase>`) | 결정 | 10.12.2절 — Hard 참조로 쿠킹이 머티리얼을 싣는다 | `SoftObjectRef<Asset>` |
+| PUD200 | binding 타입 성분 수가 layout 슬롯과 다르면 열 없음 + 경고 한 번 | 차이 | 10.12.5절 — UE는 잘못된 offset을 조용히 읽음 | UE처럼 그대로 읽음 |
+| PUD201 | `materialParamValidMask`는 런타임 layout이 열을 찾은 dynamic parameter 슬롯마다 0xF로 계산 | 같음(값) | 10.12.5절 — `…ChannelMask` static 변수가 없으면 UE도 0xF | UE처럼 편집 때 계산해 자산에 저장 |
+| PUD202 | 프로젝트 렌더 기본값은 `PlumeRenderDefaults` struct로 받고 설정 로드는 11.9절 `PlumeSettings`와 함께 | 순서 | 10.12.6절 | 지금 `PlumeSettings` 전체 구현 |
+| PUD203 | 입자·이미터로 풀리는 binding의 이전 이름은 이름공간(`Particles.`·`Emitter.`)을 붙인 뒤 첫 마디 뒤에 `Previous`를 넣음(root는 `Previous.`로 시작 — `Particles.Previous.Module.Foo`, Explicit 소스 유지) | 차이 | 10.12.3절 — UE는 이름공간 없는 `RootName` 마디 기준(여러 마디 이름은 `Particles.Module.Previous.Foo` — Plume 컴파일러는 `Particles.` 바로 뒤 `Previous`만 알아봄, PUD78)이고 이전 binding을 `ImplicitFromSource`로 되돌림 | UE대로 rootName 마디 기준·소스 되돌림 |
+| PUD204 | 컴파일 결과 `RendererBindings` 구역은 쓰지 않음(구역 번호는 형식에 남김) — binding은 실행 설정이 layout으로 푼다 | 차이 | 10.12.5절 — PUD197과 짝, UE도 `CacheFromCompiledData`에서 푼다 | 컴파일러가 offset 구역을 씀 |
+| PUD205 | binding 이름과 머티리얼 attribute binding 변수 이름은 `String`, 기본값은 생성자에서 만들고 할당 실패는 Fatal | 차이(저장) | 10.12.2절 — `Name`은 등록표 pool이 필요해 객체 생성자에서 만들 수 없음 | `Name` + init hook |

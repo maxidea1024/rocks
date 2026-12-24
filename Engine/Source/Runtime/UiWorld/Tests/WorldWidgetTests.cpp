@@ -1,13 +1,16 @@
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/Rendering/NullUiRenderer.h>
+#include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <World/Actor.generated.h>
-#include <World/Tests/ComponentEditTestSupport.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/WorldWidgetInteraction.h>
+#include <UiWorld/WorldWidgetPresenter.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 
 namespace rocks::ui {
 
@@ -91,6 +94,62 @@ TEST(UiWorld_WidgetRayUsesPivotPlayerCaptureAndProjectedPlayerLayer) {
         CHECK(!user.Value().Get().Value()->CachedElement());
         CHECK(!widget.WindowRoot());
         CHECK(widget.WindowApplication().PendingTeardownCount() == 0);
+    }
+
+    REQUIRE(world.Shutdown());
+}
+
+// 표면이 없는 위젯도 렌더 lane이 대상을 버리면 자기 보관 타깃을 한 번 다시 그린다.
+TEST(UiWorld_WidgetPresenterRedrawsADroppedTarget) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterUiWorldTypes(modules));
+    WorldDesc desc;
+    desc.name = "WorldWidgetPresenterTests";
+    desc.context = {0x574944, 2};
+    World world(allocator, types, desc);
+    REQUIRE(world.Initialize());
+    {
+        auto& objects = world.Objects();
+        const auto access = world.Access();
+        ObjectAccessScope scope(access);
+        auto actor = world.SpawnActor<Actor>();
+        REQUIRE(actor);
+        auto added = world.AddComponent<WorldWidgetComponent>(actor.Value());
+        REQUIRE(added);
+        auto component = objects.ResolveForWrite<WorldWidgetComponent>(access, added.Value());
+        REQUIRE(component);
+        auto& widget = *component.Value().Get().Value();
+        REQUIRE(widget.SetDrawSize({40, 20}));
+        auto owner = objects.NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id());
+        REQUIRE(owner);
+        auto user = objects.ResolveForWrite<UserWidget>(access, owner.Value().Handle());
+        REQUIRE(user);
+        REQUIRE(user.Value().Get().Value()->Initialize(objects));
+        REQUIRE(widget.SetWidget(owner.Value().Handle()));
+
+        NullUiRenderer renderer(allocator);
+        WorldWidgetPresenter presenter(allocator, renderer);
+        UiDrawBuffer buffer(allocator);
+        const auto prepare = [&](uint64 frame) noexcept {
+            buffer.Clear();
+            return presenter.Prepare(widget, frame, buffer);
+        };
+        auto first = prepare(0);
+        REQUIRE(first);
+        CHECK(first.Value());
+        auto idle = prepare(1);
+        REQUIRE(idle);
+        CHECK(!idle.Value());
+        renderer.NoteDroppedTarget();
+        auto redrawn = prepare(2);
+        REQUIRE(redrawn);
+        CHECK(redrawn.Value() && buffer.PendingPassCount() == 1);
+        auto settled = prepare(3);
+        REQUIRE(settled);
+        CHECK(!settled.Value() && buffer.PendingPassCount() == 0);
+        REQUIRE(widget.SetWidget({}));
     }
 
     REQUIRE(world.Shutdown());

@@ -153,6 +153,12 @@ Result<void> Widget::ApplySemantics(ObjectRegistry& objects, Element& element) n
         return accessible;
     }
 
+    // 위젯이 툴팁을 정하지 않았으면 Element가 스스로 단 툴팁(링크 주소·잘린 글자의 전체 글자)을
+    // 그대로 둔다(UE UWidget::SynchronizeProperties).
+    if (toolTipWidget_.Handle().IsNull() && !toolTipText_.IsValid()) {
+        return Result<void>::Success();
+    }
+
     return ApplyToolTip(objects, element, toolTipText_, toolTipWidget_.Handle());
 }
 

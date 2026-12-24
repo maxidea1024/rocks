@@ -251,6 +251,7 @@ template <class Member>
 void FillMemberValueOps(RuntimeStructFieldOps& ops) noexcept {
     ops.value = CopyableValueOps<Member>();
     ops.container = ContainerOpsOf<Member>();
+    ops.assignReference = ReferenceAssignOf<Member>();
     if constexpr (InstancedStructField<Member>::Supported) {
         ops.instancedContent = &InstancedContentAddress<Member>;
     }

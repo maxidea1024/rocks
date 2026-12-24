@@ -681,9 +681,10 @@ bool ScreenRenderer::AddScene(render::RenderFrameContext& context, render::Rende
            (openTarget(OutputFormat) && AddScenePasses(context, graph, target, packet));
 }
 
-void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
-                                 ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept {
+usize ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
+                                  ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept {
     bool added = false;
+    usize failed = 0;
     for (ui::UiFrameTarget& target : packet.ui.Targets()) {
         // 앞 pass(tone map·텍스처 표시)가 그린 백버퍼에 이어 그린다. 다른 창 대상은 이 그래프의
         // 스왑체인이 아니다. 그래프에 기록하기 전의 실패(창 불일치·모르는 창·크기 불일치)는 UI만
@@ -694,6 +695,7 @@ void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::Re
                 : Result<void>::Failure(ErrorCode::InvalidArgument);
         if (!result) {
             ++stats_.uiFailures;
+            ++failed;
             if (!uiWarned_) {
                 uiWarned_ = true;
                 Log::Warning(LogSandboxScreen,
@@ -710,6 +712,8 @@ void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::Re
     if (added) {
         ++stats_.uiFrames;
     }
+
+    return failed;
 }
 
 graphics::TextureHandle ScreenRenderer::CaptureTexture(render::RenderFrameContext& context,
@@ -781,6 +785,8 @@ void ScreenRenderer::DropSceneFrame(render::RenderLaneContext& context,
                                     const ScreenPacket& packet) noexcept {
     scenes_.FinishFrame(context.Lane(), false, packet.scenes, sceneRetired_);
     RetireSceneHandles(context);
+    // 이 프레임의 UI도 그리지 못했다. 게임 lane이 보관 표면을 다시 그린다.
+    ui_.NoteDroppedTargets(packet.ui.Targets().Size());
 }
 
 void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noexcept {
@@ -830,13 +836,14 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
     const bool hdrWindow = colorSpace.Value() != graphics::SwapChainColorSpace::Srgb;
     bool added = renderer.AddScene(context, graph, hdrWindow, packet, target);
     graphics::TextureHandle capture;
+    usize uiFailed = 0;
     if (added && target.IsLayer()) {
         ui::UiWindowLayers layers;
         layers.scene = target.layer;
-        renderer.AddUiPasses(context, graph, packet, &layers);
+        uiFailed = renderer.AddUiPasses(context, graph, packet, &layers);
         added = renderer.AddLayerComposite(context, graph, layers, packet, capture);
     } else if (added) {
-        renderer.AddUiPasses(context, graph, packet, nullptr);
+        uiFailed = renderer.AddUiPasses(context, graph, packet, nullptr);
         capture = renderer.AddCapturePass(context, graph, swapChain, packet);
     }
 
@@ -850,6 +857,11 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
         renderer.FinishFrame(context, graph, capture, packet.captureSlot, packet.scenes);
     // 장면 도우미의 handle(직전 HZB 등)은 이 그래프가 실행된 뒤 회수한다.
     renderer.RetireSceneHandles(context);
+    // 그래프가 실패하면 더한 대상도 모두 버려진다.
+    if (const usize dropped = finished ? uiFailed : packet.ui.Targets().Size(); dropped != 0) {
+        renderer.ui_.NoteDroppedTargets(dropped);
+    }
+
     if (finished && packet.inspecting) {
         ++renderer.stats_.inspectorFrames;
     }

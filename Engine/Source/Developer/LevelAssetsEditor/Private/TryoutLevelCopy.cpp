@@ -245,11 +245,9 @@ Result<void> ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
 
 #endif
 
-} // namespace
-
-Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandle level,
-                                  const LevelScriptRegistryBinder* binder,
-                                  TryoutLevelBody& out) noexcept {
+// level의 본문을 encoded에 뜨고 out에 그 밖의 값을 채운다.
+Result<void> EncodeTryoutBody(Allocator& allocator, World& edit, ObjectHandle level,
+                              LevelBodyEncodeResult& encoded, TryoutLevelBody& out) noexcept {
     out.level = AssetId{};
     out.lightingData = AssetId{};
     out.levelTransform = Transform{};
@@ -343,13 +341,32 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
         }
     }
 
-    LevelBodyEncodeResult encoded(allocator);
     if (auto made =
             EncodeLevelBody(allocator, edit.Objects(), edit.Objects().Types(), edit.Access(), level,
                             LevelSaveConfig::Editor, encoded, {}, &references);
         !made) {
         Log::Error(LogTryoutLevelCopy, "Level {Level} could not be encoded for tryout: {Error}",
                    out.level.value, ErrorCodeName(made.Error()));
+        return made;
+    }
+
+    return Result<void>::Success();
+}
+
+void TakeEncodedBody(LevelBodyEncodeResult& encoded, TryoutLevelBody& out) noexcept {
+    out.bytes = Move(encoded.bytes);
+    out.types = Move(encoded.description.types);
+    out.subobjects = Move(encoded.description.subobjects);
+    out.actorCount = encoded.actorCount;
+}
+
+} // namespace
+
+Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandle level,
+                                  const LevelScriptRegistryBinder* binder,
+                                  TryoutLevelBody& out) noexcept {
+    LevelBodyEncodeResult encoded(allocator);
+    if (auto made = EncodeTryoutBody(allocator, edit, level, encoded, out); !made) {
         return made;
     }
 
@@ -370,14 +387,22 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     (void)binder;
 #endif
 
-    out.bytes = Move(encoded.bytes);
-    out.types = Move(encoded.description.types);
-    out.subobjects = Move(encoded.description.subobjects);
-    out.actorCount = encoded.actorCount;
+    TakeEncodedBody(encoded, out);
     return Result<void>::Success();
 }
 
 namespace level_detail {
+
+Result<void> EncodeTryoutLevelBody(Allocator& allocator, World& edit, ObjectHandle level,
+                                   TryoutLevelBody& out) noexcept {
+    LevelBodyEncodeResult encoded(allocator);
+    if (auto made = EncodeTryoutBody(allocator, edit, level, encoded, out); !made) {
+        return made;
+    }
+
+    TakeEncodedBody(encoded, out);
+    return Result<void>::Success();
+}
 
 LevelAdoptOptions TryoutLevelAdoptOptions(const TryoutLevelBody& body) noexcept {
     LevelAdoptOptions adopt;

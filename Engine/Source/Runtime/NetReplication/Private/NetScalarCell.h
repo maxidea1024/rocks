@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
+#include <Core/Text/Name.h>
 #include <Meta/TypeSchema.h>
 #include <Platform/Memory.h>
 
@@ -106,6 +108,20 @@ constexpr uint32 BytesForRange(uint64 maximum) noexcept {
     }
 
     return maximum <= NumericLimits<uint32>::Max() ? 4 : 8;
+}
+
+// 칸은 byte로 비교하므로 구조체의 빈 자리를 0으로 둔 채 멤버만 옮긴다. 표시만 다른 None은 모두
+// 기본값으로 둔다. 받는 쪽도 기본값을 갖는다.
+inline void StoreName(const Name& name, uint8* cell) noexcept {
+    if (name.IsNone()) {
+        return;
+    }
+
+    Store(cell + ROCKS_OFFSET_OF(Name, domain), name.domain);
+    Store(cell + ROCKS_OFFSET_OF(Name, id), name.id);
+    Store(cell + ROCKS_OFFSET_OF(Name, displayId), name.displayId);
+    Store(cell + ROCKS_OFFSET_OF(Name, number), name.number);
+    Store(cell + ROCKS_OFFSET_OF(Name, kind), name.kind);
 }
 
 } // namespace rocks::net::scalar_cell

@@ -710,6 +710,56 @@ Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter&
     return Result<bool>::Success(trimmed);
 }
 
+// 렌더러가 읽는 이전 값 속성(rendererPreviousAttributes — Particles.Previous.X)마다 원본
+// Particles.X가 모은 속성에 있으면 원본 타입으로 더하고 이름 순으로 다시 정렬한다(10.12.4절 합성 —
+// UE bFoundSource, 없으면 더하지 않아 렌더러는 기본값을 읽는다). 더한 속성은 생성·갱신이 커밋한다.
+// 오류는 할당 실패뿐이다.
+Result<void> SystemCompileAddRendererPrevious(NamePool& names, Span<const Name> previous,
+                                              Array<PlumeScriptAttribute>& attributes) noexcept {
+    bool added = false;
+    for (const Name name : previous) {
+        bool known = false;
+        for (const PlumeScriptAttribute& attribute : attributes) {
+            known = known || attribute.name == name;
+        }
+
+        auto lease = names.Acquire(name);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        const StringView text = lease.Value().View();
+        if (known || !text.StartsWith(SystemCompilePreviousPrefix)) {
+            continue;
+        }
+
+        StringBuilder<> sourceText(detail::PlumeCompilerAllocator());
+        const usize prefix = SystemCompilePreviousPrefix.ByteCount();
+        if (!sourceText.TryAppend(SystemCompileParticlesPrefix) ||
+            !sourceText.TryAppend(text.SliceBytes(prefix, text.ByteCount() - prefix))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto source = names.TryFind(sourceText.View());
+        if (!source) {
+            continue;
+        }
+
+        for (const PlumeScriptAttribute& attribute : attributes) {
+            if (attribute.name == source.Value()) {
+                if (!attributes.TryPushBack(PlumeScriptAttribute{name, attribute.type})) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                added = true;
+                break;
+            }
+        }
+    }
+
+    return added ? SystemCompileSort(names, attributes) : Result<void>::Success();
+}
+
 // 단계들(0 생성, 1 갱신, 입자면 2부터 처리기 — 08.21.3절)을 지금까지 모은 attributes로 컴파일해
 // 쓴 속성을 더하고, 더 늘지 않을 때까지 되풀이한 뒤 이름 순으로 정렬한다(PU4e2 순서 2·3 —
 // 메시지는 버린다). 한 번만 모으면 갱신이 읽는 생성 쓰기 속성(예: Previous.Age의 원본 Age)이 없어
@@ -920,6 +970,12 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
                 stages, particles, &missing, result);
             !gathered) {
             return Out::Failure(gathered.Error());
+        }
+
+        if (auto previous = SystemCompileAddRendererPrevious(
+                names, emitter.rendererPreviousAttributes, particles);
+            !previous) {
+            return Out::Failure(previous.Error());
         }
 
         PlumeCompiledEmitter& slot = result.emitters[index];
