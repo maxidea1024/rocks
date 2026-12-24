@@ -181,6 +181,14 @@ TEST(EngineAudioWorld_SpawnSoundAttachedWithOptions) {
     SoundAttachOptions low;
     low.pitch = 0.0f;
     CHECK(scope.audio->SpawnSoundAttached(root, sound, low).Error() == ErrorCode::InvalidArgument);
+    // 거절한 것은 컴포넌트를 남기지 않는다.
+    ObjectHandle quiet;
+    const ObjectHandle quietRoot = scope.SpawnRooted(quiet);
+    REQUIRE(!quietRoot.IsNull());
+    CHECK(scope.audio->SpawnSoundAttached(quietRoot, sound, loud).Error() ==
+          ErrorCode::InvalidArgument);
+    const ObjectHandle left = scope.world->FindComponent<AudioComponent>(quiet);
+    CHECK(left.IsNull() || scope.world->IsPendingDestroy(left));
     REQUIRE(fixture.RunUntilIdle());
 }
 

@@ -21,6 +21,10 @@ public:
     // 못했으면 NotFound, 진동 커브의 잘못, 할당 실패.
     Result<void> Play(CuePlayContext& context) const noexcept override;
 
+    bool NeedsPlace() const noexcept override {
+        return false;
+    }
+
 private:
     AssetId effect_;
     bool looping_;

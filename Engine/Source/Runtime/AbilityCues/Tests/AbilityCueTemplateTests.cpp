@@ -285,6 +285,16 @@ TEST(AbilityCueTemplate_ChecksTheCameraShakeElement) {
     duration = PlatformMath::Infinity<double>();
     CHECK(isRejected("the camera shake has a value that is not finite"));
     duration = 1.0;
+    element.shake.patterns[0].pitch.amplitude =
+        PlatformMath::QuietNaN<decltype(element.shake.patterns[0].pitch.amplitude)>();
+    CHECK(isRejected("the camera shake has a value that is not finite"));
+    element.shake.patterns[0].pitch.amplitude = 0;
+    // 하나라도 끝나지 않으면 끝나지 않는 흔들림이다.
+    CameraShakePatternSettings lasting;
+    lasting.duration = -1.0;
+    REQUIRE(element.shake.patterns.TryPushBack(lasting));
+    CHECK(isRejected("an endless camera shake must be in the loop list"));
+    REQUIRE(element.shake.patterns.TryPopBack());
 
     for (float* const strength : {&element.strength.minimum, &element.strength.maximum}) {
         for (const float bad : {-0.01f, PlatformMath::QuietNaN<float>()}) {
@@ -389,6 +399,10 @@ TEST(CueStrength_GoesFromMinimumToMaximum) {
     strength.minimum = 2.0f;
     strength.maximum = 0.0f;
     CHECK(strength.At(0.0f) == 2.0f && strength.At(0.25f) == 1.5f && strength.At(1.0f) == 0.0f);
+    // 반올림해도 끝 값을 넘지 않는다.
+    strength.minimum = 1.0f;
+    strength.maximum = 0.4f;
+    CHECK(strength.At(1.0f) == 0.4f);
 }
 
 TEST(AbilityCueTemplate_ElementsMustBeReadable) {

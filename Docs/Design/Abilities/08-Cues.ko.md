@@ -78,6 +78,7 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 
 - 항목마다 `condition`과 `placement`를 따로 정할 수 있다. `overrideCondition`, `overridePlacement`를 켠 것만 에셋의 것 대신 쓴다. UE와 같다.
 - `StopWith`에 건 함수는 `loop`에서 켠 것을 끌 때 한 번 부른다. 나머지 세 목록에서는 `StopWith`가 `InvalidArgument`다. 끝나지 않는 것을 한 번짜리 목록에 넣은 잘못이 드러난다.
+- 화면이나 패드에 내는 항목은 `CueRuntimeElement::NeedsPlace()`를 거짓으로 돌려준다. 신호에 위치가 없고 대상에 뿌리가 없어도 낸다.
 - 항목 하나가 실패하면 에셋과 항목 번호를 넣어 Warning을 남기고 다음 항목으로 간다. 같은 에셋의 같은 항목은 World마다 한 번만 남긴다.
 
 | 종류 | 단계 | 칸 | 끌 때 |
@@ -88,13 +89,13 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 | `HapticCueElement` | AB6d | 진동 에셋, 되풀이, 바꿔치기 이름 | 진동을 멈춘다 |
 | `DecalCueElement` | 대기 | 머티리얼, 크기, 사라지기 시작할 때와 걸리는 시간 | 사라지기 시작한다 |
 
-음량, 음높이, 흔들림의 세기는 `CueStrength{minimum, maximum}`이다. 정규화한 크기 0을 `minimum`, 1을 `maximum`으로 잇는다. 둘이 같으면 고정된 값이다. 기본은 둘 다 1이다. 범위를 벗어난 크기는 0과 1로 자른다. UE의 렌즈 효과와 입력 장치 속성은 그 기능이 엔진에 생길 때 항목으로 더한다.
+음량, 음높이, 흔들림의 세기는 `CueStrength{minimum, maximum}`이다. 정규화한 크기 0을 `minimum`, 1을 `maximum`으로 잇는다. 둘이 같으면 고정된 값이고, 반올림해도 두 값의 사이를 벗어나지 않는다. 기본은 둘 다 1이다. 범위를 벗어난 크기는 0과 1로 자른다. UE의 렌즈 효과와 입력 장치 속성은 그 기능이 엔진에 생길 때 항목으로 더한다.
 
 ### 이펙트와 소리
 
 `EffectCueElement`
 
-- 붙이지 않으면 `SpawnEffectAt`, 붙이면 `SpawnEffectAttached`로 만든다. 끝나면 스스로 사라진다.
+- 붙이지 않으면 `SpawnEffectAt`, 붙이면 `SpawnEffectAttached`로 만든다. 끝나면 스스로 사라진다. 읽었지만 돌릴 수 없는 시스템이면 Plume이 Warning을 남기고 이펙트를 없앤다.
 - `magnitudeVariable`을 적으면 켜기 전에 그 User 변수(실수)에 정규화한 크기를 넣는다. 그 변수가 없는 시스템이면 Plume이 Warning을 남긴다.
 - 끌 때는 새 입자만 멈춘다. 아직 켜지지 않았으면 만든 것을 바로 없앤다.
 - 끝나지 않는 Plume 시스템을 한 번짜리 목록에 넣은 잘못은 아직 찾지 못한다. Plume에 시스템이 끝나는지 알려 주는 함수가 없다. UE는 `IsLooping`으로 검사한다.
@@ -105,13 +106,13 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 - `volume`과 `pitch`는 소리 에셋의 값에 곱한다. 음량은 0–4, 음높이는 0.4–2이고 벗어나면 `InvalidAbilityCue`다.
 - `fadeOutMs`는 끌 때 줄어드는 시간이다. 기본 500이고 0–60000이다. 0이어도 딸깍 소리가 나지 않을 만큼(512 mix frame)은 줄인다.
 - 되풀이하는 소리를 한 번짜리 목록에 넣으면 내지 않고 Warning을 남긴다. 소리 에셋을 읽어야 알 수 있어서 쿠킹이 아니라 낼 때 본다. 길이를 모르는 SoundGraph는 거르지 못한다.
-- 오디오 장치가 없는 실행에서는 아무 일도 하지 않는다.
+- 오디오 장치가 없거나 동시에 낼 수 있는 수가 찼으면 소리가 나지 않는다. 잘못이 아니므로 로그도 남기지 않는다.
 
-둘 다 참조가 비었거나 하위 객체를 가리키면 `InvalidAbilityCue`다. `Cue` bundle을 읽지 못한 에셋의 이펙트와 소리는 내지 않는다. 항목은 읽은 에셋을 `CuePlayContext::LoadedAsset(asset)`으로 얻는다. 언어를 바꾼 뒤에도 읽을 때의 판을 준다. 항목이 스스로 거절할 때는 `CuePlayContext::Refuse(problem)`을 돌려주면 그 설명이 로그에 남는다.
+둘 다 참조가 비었거나 하위 객체를 가리키면 `InvalidAbilityCue`다. `Cue` bundle을 읽지 못한 에셋의 이펙트, 소리, 진동은 내지 않는다. 하나라도 읽지 못하면 그 연출의 것을 모두 내지 않는다. 항목은 읽은 에셋을 `CuePlayContext::LoadedAsset(asset)`으로 얻는다. 언어를 바꾼 뒤에도 읽을 때의 판을 준다. 항목이 스스로 거절할 때는 `CuePlayContext::Refuse(problem)`을 돌려주면 그 설명이 로그에 남는다.
 
 ### 카메라 흔들림과 진동
 
-둘 다 이 컴퓨터의 플레이어에게만 낸다. 대상에서 플레이어를 찾는 차례는 조건의 `viewer`(아래)와 같다. 플레이어가 없으면 아무 일도 하지 않는다. `viewer`를 따로 정하지 않아도 남의 신호로 내 화면이 흔들리지 않는다.
+둘 다 이 컴퓨터의 플레이어에게만 낸다. 대상에서 플레이어를 찾는 차례는 조건의 `viewer`(아래)와 같다. 플레이어가 없으면 아무 일도 하지 않는다. `viewer`를 따로 정하지 않아도 남의 신호로 내 화면이 흔들리지 않는다. 대상의 플레이어에게만 내는 것은 자리를 쓰지 않으므로, 뿌리가 없는 Controller나 PlayerState가 대상이어도 낸다.
 
 `CameraShakeCueElement`
 
@@ -120,14 +121,14 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 - `everyPlayer`를 켜면 Pawn을 조종하는 이 컴퓨터의 모든 플레이어에게 낸다. 폭발이 그렇다. 항목의 자리에서 Pawn까지의 거리로 세기를 줄인다. `innerRadius` 안은 그대로이고 `outerRadius`에서 0이 되며, 그 사이는 `falloff` 제곱으로 준다. `innerRadius`가 `outerRadius`보다 작지 않으면 `innerRadius`에서 끊긴다. 둘 다 0이면 거리를 보지 않는다. UE와 같다.
 - `everyPlayer`가 꺼져 있으면 대상을 조종하는 플레이어의 카메라만 흔든다. 거리는 보지 않는다.
 - 끝나지 않는 패턴(`duration`이 0 이하)을 한 번짜리 목록에 두면 `InvalidAbilityCue`다. 끌 때는 패턴의 `blendOutTime`에 걸쳐 잦아든다.
-- `singleInstance`인 흔들림은 한 플레이어에게 항목마다 하나다. 두 대상이 켠 것을 함께 쓰므로, 하나를 끄면 남은 쪽의 것도 끝난다. UE와 같다.
+- `singleInstance`인 흔들림은 한 플레이어에게 항목마다 하나다. 두 대상이 켠 것을 함께 쓰므로, 하나를 끄면 남은 쪽의 것도 끝난다. UE와 같다. 다른 항목이나 다른 연출의 흔들림은 따로 센다. UE는 흔들림 클래스가 같으면 연출이 달라도 함께 센다.
 
 `HapticCueElement`
 
 - `effect`는 `input::HapticEffectAsset`이고 `Cue` bundle로 읽는다. 대상을 조종하는 플레이어의 패드에 낸다. 게임을 멈춘 동안에는 멈춰 있고 게임의 시간 배율을 따른다. UE와 같다.
 - `looping`을 켠 것은 `loop`에만 둔다. 다른 목록이면 `InvalidAbilityCue`다.
 - `playbackTag`를 적으면 같은 플레이어가 같은 이름으로 내던 진동을 바꿔 친다. 비우면 겹쳐 낸다.
-- 끌 때는 진동 에셋과 `playbackTag`가 같은 것을 멈춘다. 다른 연출이 같은 에셋을 같은 이름으로 내고 있으면 그것도 멈춘다. UE와 같다. 따로 끄려면 `playbackTag`를 다르게 적는다.
+- 끌 때는 진동 에셋과 `playbackTag`가 같은 것을 멈춘다. 다른 연출이 같은 에셋을 같은 이름으로 내고 있으면 그것도 멈춘다. UE와 같다. 따로 끄려면 두 연출에 서로 다른 `playbackTag`를 적는다. 한쪽이 비면 그것을 끌 때 같은 에셋의 진동을 모두 멈춘다.
 - UE의 `bPlayInWorld`(거리에 따라 줄어드는 진동)는 `ForceFeedbackComponent`에 해당하는 것이 엔진에 생길 때 넣는다.
 
 `DecalCueElement`는 데칼 컴포넌트에 머티리얼을 정하는 길이 아직 본선에 없어 기다린다. 렌더링 쪽 작업이 합쳐지면 넣는다.
@@ -158,6 +159,7 @@ Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
 - 대상 컴포넌트는 신호의 `attachComponent`다. 없으면 `socket`을 가진 컴포넌트를 몸 Actor에서 찾고, 그것도 없으면 뿌리 컴포넌트다. 소켓을 써야 하는데 어디에도 없으면 Warning을 남기고 뿌리의 자리를 쓴다. UE는 Character면 그 메시를 먼저 보는데, Rocks의 Character는 메시를 정해 두지 않으므로 소켓의 이름으로 찾는다.
 - 자리는 내는 때의 것이다. 신호를 보낸 뒤 대상이 사라졌으면 받은 때 기억한 뿌리의 자리를 쓴다. 죽으면서 보낸 신호가 사라지지 않는다. 이때는 붙이지 않는다.
 - 대상에 뿌리가 없고 신호에 위치도 없으면 내지 않는다. 대상의 크기가 0이거나 부모 때문에 비틀려 있어도 위치는 맞게 낸다.
+- 크기가 0이거나 비틀린 곳에는 지금 자리를 지키며 붙을 수 없다. 이때는 가장 가까운 조상 컴포넌트에 붙는다. 붙을 조상도 없으면 붙이지 않고 그 자리에 둔다.
 
 ## 8.5 태그로 에셋 찾기
 

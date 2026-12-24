@@ -29,7 +29,7 @@ Result<void> AttachSound(AudioComponent& audio, ObjectHandle attachTo,
             return placed;
         }
 
-        // 크기는 소리에 쓰이지 않는다. 월드 값을 지키려 하면 크기가 0인 부모에 붙지 못한다.
+        // 크기는 소리에 쓰이지 않으므로 부모를 따른다.
         rules = {AttachmentRule::KeepWorld, AttachmentRule::KeepWorld,
                  AttachmentRule::KeepRelative};
     }

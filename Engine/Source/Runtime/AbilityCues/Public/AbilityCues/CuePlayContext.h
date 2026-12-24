@@ -61,6 +61,7 @@ public:
     ObjectHandle Target() const noexcept;
     const AbilityCueParameters& Parameters() const noexcept;
 
+    // 낼 자리다. NeedsPlace가 거짓인 항목은 찾은 자리가 없으면 원점을 받는다.
     const CuePlace& Place() const noexcept {
         return place_;
     }

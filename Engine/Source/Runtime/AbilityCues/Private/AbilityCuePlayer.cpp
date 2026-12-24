@@ -328,18 +328,20 @@ void AbilityCuePlayer::PlayList(World& world, const AbilityCueLibrary& library, 
         const CuePlacementTemplate& placement =
             element.placement.HasValue() ? element.placement.Value() : data.placement;
         const FoundCuePlace found = FindCuePlace(world, cue, placement);
-        if (found.missesSocket && Report({entry, list, index, true})) {
+        const bool needsPlace = element.runtime->NeedsPlace();
+        if (needsPlace && found.missesSocket && Report({entry, list, index, true})) {
             Log::Warning(LogAbilities,
                          "The target of ability cue {Asset} has no socket {Socket} ({List} "
                          "{Element}). Its root component is used",
                          data.asset, placement.socket.View(), DescribeAbilityCueList(list), index);
         }
 
-        if (!found.place.HasValue()) {
+        if (needsPlace && !found.place.HasValue()) {
             continue;
         }
 
-        CuePlayContext context(world, library, entry, cue, found.place.Value(), stops);
+        const CuePlace place = found.place.HasValue() ? found.place.Value() : CuePlace{};
+        CuePlayContext context(world, library, entry, cue, place, stops);
         const Result<void> played = element.runtime->Play(context);
         if (!played && Report({entry, list, index, false})) {
             Log::Warning(

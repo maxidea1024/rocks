@@ -242,9 +242,62 @@ TEST(SoundCue_NeverCutsTheSoundOff) {
     const AbilityCueHandle cue = test.scene.Start(test.component, Heavy);
     REQUIRE(test.Frame());
     test.scene.Remove(test.component, cue);
-    REQUIRE(test.scene.world.Frame() && test.engine.Frames(SettleFrames));
+    // 멈춘 다음 프레임에는 줄어드는 중이다.
+    REQUIRE(test.scene.world.Frame() && test.engine.Frames(1));
+    REQUIRE(test.Playing().Size() == 1);
+    CHECK(test.Playing()[0].activity == PlaybackActivity::Stopping);
+    REQUIRE(test.engine.Frames(SettleFrames));
     CHECK(test.Playing().IsEmpty());
     CHECK(test.engine.audio->PlaybackEnds().Size() == 1);
+}
+
+// 켜 둔 소리는 대상이 사라지면 끝난다. World가 먼저 끝나는 것은 장면이 끝날 때 본다.
+TEST(SoundCue_StopsWhenTheTargetGoes) {
+    for (const CueAttach attach : {CueAttach::None, CueAttach::Target}) {
+        SoundCueScene test(List::Loop, true);
+        test.MakeCue().fadeOutMs = 0.0f;
+        test.scene.assets.EditCue(test.cue).placement.attach = attach;
+        test.Open();
+        (void)test.scene.Start(test.component, Heavy);
+        REQUIRE(test.Frame());
+        REQUIRE(test.Playing().Size() == 1);
+        REQUIRE(test.scene.world.world->DestroyActor(test.actor));
+        REQUIRE(test.scene.world.Frame() && test.scene.world.Frame());
+        REQUIRE(test.engine.Frames(SettleFrames));
+        CHECK(test.Playing().IsEmpty());
+
+        const ObjectHandle other = test.scene.world.Give(test.scene.SpawnAt({}));
+        (void)test.scene.Start(other, Heavy);
+        REQUIRE(test.Frame());
+        CHECK(test.Playing().Size() == 1);
+    }
+}
+
+// 동시에 낼 수 있는 수가 차면 조용히 넘어간다.
+TEST(SoundCue_IsQuietWhenTooManySoundsPlay) {
+    SoundCueScene test(List::Loop, true);
+    (void)test.MakeCue();
+    test.scene.assets.EditCue(test.cue).placement.attach = CueAttach::Target;
+    test.Open();
+    const SoundSourceRef filler = engine_audio_test::MakeSound(
+        test.scene.system,
+        engine_audio_test::MakeConstantPcm(test.scene.system, ClipLevel, LongClipFrames), true);
+    auto& audio = *test.scene.world.world->GetSubsystem<AudioWorldSubsystem>();
+    uint32 filled = 0;
+    while (filled <= MaxPlaybacks && audio.Play2D(filler).IsOk()) {
+        ++filled;
+    }
+
+    REQUIRE(filled == MaxPlaybacks);
+    AbilityLogs logs;
+    const AbilityCueHandle cue = test.scene.Start(test.component, Heavy);
+    REQUIRE(test.scene.world.Frame());
+    test.scene.Settle();
+    REQUIRE(test.scene.world.Frame());
+    CHECK(test.Attached().IsNull());
+    test.scene.Remove(test.component, cue);
+    REQUIRE(test.scene.world.Frame());
+    CHECK(logs.Took(0));
 }
 
 TEST(SoundCue_RefusesALoopInAOneShotList) {

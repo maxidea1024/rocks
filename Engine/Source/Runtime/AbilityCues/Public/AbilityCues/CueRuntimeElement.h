@@ -20,6 +20,12 @@ public:
     // 간다.
     virtual Result<void> Play(CuePlayContext& context) const noexcept = 0;
 
+    // 낼 자리가 있어야 하는지다. 화면이나 패드에 내는 항목은 거짓이다. 그러면 신호에 위치가 없고
+    // 대상에 뿌리가 없어도 낸다.
+    virtual bool NeedsPlace() const noexcept {
+        return true;
+    }
+
 protected:
     CueRuntimeElement() noexcept = default;
 };

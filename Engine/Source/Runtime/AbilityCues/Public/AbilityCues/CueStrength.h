@@ -15,7 +15,8 @@ struct ROCKS_ABILITYCUES_API CueStrength {
     ROCKS_PROPERTY(Edit, Category = "Strength") float minimum = 1.0f;
     ROCKS_PROPERTY(Edit, Category = "Strength") float maximum = 1.0f;
 
-    // magnitude(0–1)일 때의 세기다. 예: CuePlayContext::Magnitude().
+    // magnitude(0–1)일 때의 세기다. minimum과 maximum 사이를 벗어나지 않는다. 예:
+    // CuePlayContext::Magnitude().
     float At(float magnitude) const noexcept;
 };
 

@@ -123,6 +123,26 @@ TEST(CuePlace_FindsTargetsWithoutAnExactTransform) {
     CHECK(scene.Plays(parameters) && scene.PlayedAt(Here));
 }
 
+// 자리를 지키며 붙을 수 없는 곳이면 가장 가까운 조상에 붙는다. 조상도 안 되면 그 자리에 놓아둔다.
+TEST(CuePlace_AttachesWhereItCanStay) {
+    PlaceScene scene;
+    scene.Edit().placement.attach = CueAttach::Target;
+    scene.Begin();
+    SceneComponent& root = scene.world.Get<SceneComponent>(scene.Root());
+    REQUIRE(root.SetRelativeTransform(
+        Transform(Rotator<double>{0.0, 90.0, 0.0}.ToQuaternion(), Here, Vec3d(1.0, 2.0, 1.0))));
+    const ObjectHandle arm = scene.AddSocket();
+    REQUIRE(scene.world.Get<SceneComponent>(arm).SetRelativeRotation(
+        Rotator<double>{0.0, 45.0, 0.0}.ToQuaternion()));
+    AbilityCueParameters parameters;
+    parameters.attachComponent = arm;
+    CHECK(scene.Plays(parameters) && scene.PlayedAt(Here) && scene.place.parent == scene.Root());
+
+    REQUIRE(scene.world.Get<SceneComponent>(scene.Root()).SetRelativeScale(Vec3d(1.0, 0.0, 1.0)));
+    CHECK(scene.Plays(parameters) && scene.PlayedAt(Here) && scene.place.parent.IsNull());
+    CHECK(scene.Plays() && scene.PlayedAt(Here) && scene.place.parent.IsNull());
+}
+
 TEST(CuePlace_AttachesToTheTarget) {
     PlaceScene scene;
     CuePlacement& placement = scene.Edit().placement;

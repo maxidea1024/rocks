@@ -26,6 +26,11 @@ public:
     // 흔든 뒤 처음 오류를 돌려준다.
     Result<void> Play(CuePlayContext& context) const noexcept override;
 
+    // 거리로 줄일 때만 자리를 쓴다.
+    bool NeedsPlace() const noexcept override {
+        return reach_.HasValue();
+    }
+
 private:
     // player는 PlayerController다. null이면 아무것도 하지 않는다.
     Result<void> Shake(CuePlayContext& context, ObjectHandle player, double scale) const noexcept;

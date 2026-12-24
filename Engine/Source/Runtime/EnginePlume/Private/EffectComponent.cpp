@@ -227,14 +227,7 @@ void EffectComponent::Activate(bool reset) noexcept {
     //    않으므로 파괴한다(UE NC 1324–1333).
     PlumeWorldSubsystem* subsystem = Subsystem();
     if (subsystem == nullptr || subsystem->IsCleanedUp()) {
-        if (autoDestroy && HasWorld()) {
-            if (auto destroyed = Destroy(); !destroyed) {
-                Log::Warning(LogEnginePlume,
-                             "Effect component that can not activate was not destroyed ({Error})",
-                             ErrorCodeName(destroyed.Error()));
-            }
-        }
-
+        DestroyIfUnplayable();
         return;
     }
 
@@ -253,6 +246,8 @@ void EffectComponent::Activate(bool reset) noexcept {
         Log::Warning(LogEnginePlume,
                      "Effect component was not activated: Plume system {Asset} failed to load",
                      system_.asset);
+        // 완료가 오지 않으므로 여기서 없앤다.
+        DestroyIfUnplayable();
         return;
     }
 
@@ -668,6 +663,18 @@ void EffectComponent::DestroyInstance() noexcept {
             Log::Warning(LogEnginePlume, "Effect instance was not removed ({Error})",
                          ErrorCodeName(removed.Error()));
         }
+    }
+}
+
+void EffectComponent::DestroyIfUnplayable() noexcept {
+    if (!autoDestroy || !HasWorld()) {
+        return;
+    }
+
+    if (auto destroyed = Destroy(); !destroyed) {
+        Log::Warning(LogEnginePlume,
+                     "Effect component that can not activate was not destroyed ({Error})",
+                     ErrorCodeName(destroyed.Error()));
     }
 }
 

@@ -42,13 +42,16 @@ void StopEffect(World& world, ObjectHandle effect) noexcept {
 } // namespace
 
 Result<void> EffectCueRuntime::Play(CuePlayContext& context) const noexcept {
-    // 읽지 못한 시스템으로 만든 이펙트는 켜지지도 사라지지도 않는다.
-    if (auto loaded = context.LoadedAsset(system_.asset); !loaded) {
+    const auto loaded = context.LoadedAsset(system_.asset);
+    if (!loaded) {
         return Result<void>::Failure(loaded.Error());
     }
 
+    // 읽은 뒤 언어를 바꿨어도 읽어 둔 판을 낸다.
+    SoftObjectRef<PlumeSystem> system(system_.objectPath.GetAllocator());
+    system.asset = loaded.Value().Asset();
     World& world = context.GetWorld();
-    auto spawned = SpawnEffect(world, system_, context.Place());
+    auto spawned = SpawnEffect(world, system, context.Place());
     if (!spawned || spawned.Value().IsNull()) {
         return spawned ? Result<void>::Success() : Result<void>::Failure(spawned.Error());
     }

@@ -7,6 +7,7 @@
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/PlayerController.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
@@ -40,20 +41,27 @@ Result<void> CameraShakeCueRuntime::Play(CuePlayContext& context) const noexcept
         return Shake(context, FindLocalPlayer(world, context.Target()), strength);
     }
 
+    // 이 Subsystem이 없는 World는 카메라를 갱신하지 않는다.
+    const auto* const gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay == nullptr) {
+        return Result<void>::Success();
+    }
+
     Result<void> done = Result<void>::Success();
     const Vec3d center = context.Place().transform.translation;
-    world.ForEachActor([&](ObjectHandle actor) noexcept {
-        const Optional<Vec3d> pawn = PawnLocationOf(world, actor);
+    for (const ObjectHandle controller : gameplay->Controllers()) {
+        const Optional<Vec3d> pawn = PawnLocationOf(world, controller);
         if (!pawn.HasValue()) {
-            return;
+            continue;
         }
 
         const double reached = reach_.Value().ScaleAt((pawn.Value() - center).Length());
-        auto shaken = Shake(context, actor, strength * reached);
+        auto shaken = Shake(context, controller, strength * reached);
         if (!shaken && done) {
             done = Move(shaken);
         }
-    });
+    }
+
     return done;
 }
 

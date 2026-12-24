@@ -24,6 +24,11 @@ uint32 FadeFramesOf(const AudioWorldSubsystem& audio, double seconds) noexcept {
     return math::Max(frames, audio::DefaultStopFadeFrames);
 }
 
+// 소리 하나가 나지 않았을 뿐 잘못이 아닌지다. 장치가 없거나 동시에 낼 수 있는 수가 찼다.
+bool IsJustSilent(ErrorCode error) noexcept {
+    return error == ErrorCode::NotReady || error == ErrorCode::CapacityExceeded;
+}
+
 } // namespace
 
 Result<void> SoundCueRuntime::Play(CuePlayContext& context) const noexcept {
@@ -63,7 +68,8 @@ Result<void> SoundCueRuntime::PlayAtPlace(CuePlayContext& context, AudioWorldSub
     const Transform& at = context.Place().transform;
     auto played = audio.PlayAt(sound, at.translation, at.rotation, Move(options));
     if (!played) {
-        return Result<void>::Failure(played.Error());
+        return IsJustSilent(played.Error()) ? Result<void>::Success()
+                                            : Result<void>::Failure(played.Error());
     }
 
     if (!context.IsLoop() || !played.Value().IsValid()) {
@@ -89,9 +95,8 @@ Result<void> SoundCueRuntime::PlayAttached(CuePlayContext& context, AudioWorldSu
     options.pitch = pitch;
     auto spawned = audio.SpawnSoundAttached(place.parent, sound, options);
     if (!spawned) {
-        // 장치가 없거나 동시 재생 수가 차서 재생이 시작되지 않은 것은 잘못이 아니다.
-        return spawned.Error() == ErrorCode::NotReady ? Result<void>::Success()
-                                                      : Result<void>::Failure(spawned.Error());
+        return IsJustSilent(spawned.Error()) ? Result<void>::Success()
+                                             : Result<void>::Failure(spawned.Error());
     }
 
     World& world = context.GetWorld();

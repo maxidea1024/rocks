@@ -5,6 +5,7 @@
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Camera/Shakes/CameraShakeModifier.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
@@ -12,6 +13,14 @@
 
 // 플레이어의 화면과 패드에 내는 연출 시험의 환경이다(Docs/Design/Abilities 8.4절).
 namespace rocks::ability_test {
+
+// 카메라를 갱신하는 World다. GameplayWorldSubsystem이 프레임마다 흔들림을 흘린다.
+struct CameraCueScene : CuePlayScene {
+    explicit CameraCueScene(
+        const WorldSubsystemType& gameplay = GameplayWorldSubsystem::Type()) noexcept
+        : CuePlayScene(WorldKind::Game, Span<const WorldSubsystemType>(&gameplay, 1)) {
+    }
+};
 
 // 능력 컴포넌트가 있는 Pawn을 조종하는 플레이어 하나다. scene의 World가 끝날 때까지 쓴다.
 struct CuePlayer {

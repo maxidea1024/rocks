@@ -37,6 +37,36 @@ Transform CueTransformOf(const SceneComponent& scene, StringView socket) noexcep
                      scene.WorldScale3D());
 }
 
+// 월드 자리를 지키며 붙을 수 있는 곳이다.
+struct CueParent {
+    ObjectHandle component;
+    StringView socket;
+};
+
+// component의 socket이나, 그것이 안 되면 가장 가까운 조상이다. 비틀렸거나 크기가 0인 자리에 붙으면
+// 지금 자리를 지키는 상대 값이 없다. 조상에도 없으면 비었다.
+CueParent FindCueParent(World& world, ObjectHandle component, StringView socket) noexcept {
+    CueParent found{component, socket};
+    while (!found.component.IsNull()) {
+        bool canAttach = false;
+        ObjectHandle parent;
+        (void)world.With<SceneComponent>(
+            found.component, [&](const SceneComponent& scene) noexcept {
+                const auto place = scene.GetSocketTransform(found.socket, TransformSpace::World);
+                canAttach = place && place.Value().scale.x != 0.0 && place.Value().scale.y != 0.0 &&
+                            place.Value().scale.z != 0.0;
+                parent = scene.Parent();
+            });
+        if (canAttach) {
+            return found;
+        }
+
+        found = {parent, StringView()};
+    }
+
+    return {};
+}
+
 // 연출이 붙을 SceneComponent다. attachComponent, target에서 socket을 가진 것, target의 뿌리의
 // 차례다. 없으면 null이다.
 ObjectHandle FindCueComponent(World& world, ObjectHandle attachComponent, ObjectHandle target,
@@ -114,8 +144,9 @@ FoundCuePlace FindCuePlace(World& world, const QueuedAbilityCue& cue,
     }
 
     if (attaches) {
-        place.parent = component;
-        place.socket = hasSocket ? socket : StringView();
+        const CueParent parent = FindCueParent(world, component, hasSocket ? socket : StringView());
+        place.parent = parent.component;
+        place.socket = parent.socket;
     }
 
     found.missesSocket =

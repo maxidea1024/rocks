@@ -39,9 +39,10 @@ struct HapticCueScene {
         members[0] = scene.LastPackage();
     }
 
-    // tag를 맡고 진동을 내는 연출을 더한다.
-    HapticCueElement& MakeCue(StringView tag, List list) noexcept {
-        const ObjectHandle cue = scene.Cue(tag, Span<const uint64>(members));
+    // tag를 맡고 진동을 내는 연출을 더한다. inBundle이 거짓이면 연출의 bundle에 진동이 없다.
+    HapticCueElement& MakeCue(StringView tag, List list, bool inBundle = true) noexcept {
+        const ObjectHandle cue =
+            scene.Cue(tag, inBundle ? Span<const uint64>(members) : Span<const uint64>());
         HapticCueElement& element = scene.assets.AddElementOf<HapticCueElement>(cue, list);
         if (!element.effect.TryAssign(effect, StringView())) {
             platform::Fatal("Test cue could not refer to its haptic effect");
@@ -146,6 +147,30 @@ TEST(HapticCue_StopsWithTheCue) {
         // 남은 것은 길이가 없어 바로 끝난다.
         CHECK(Advance(player, 0.1f) == input::MotorValues{} && EffectsOf(player) == 0);
     }
+}
+
+// 자리가 없는 대상도 플레이어를 찾으면 낸다. 켜 둔 채 World가 끝나도 된다.
+TEST(HapticCue_NeedsNoPlace) {
+    HapticCueScene test;
+    test.MakeCue(Heavy, List::Loop).looping = true;
+    test.scene.Open();
+    const CuePlayer player(test.scene, {});
+    (void)test.scene.Start(test.scene.world.Give(player.controller), Heavy);
+    REQUIRE(test.Frame());
+    CHECK(EffectsOf(player) == 1);
+    test.scene.world.End();
+}
+
+TEST(HapticCue_NeedsItsEffect) {
+    HapticCueScene test;
+    (void)test.MakeCue(Heavy, List::Executed, false);
+    test.scene.Open();
+    const CuePlayer player(test.scene, {});
+    AbilityLogs logs;
+    test.scene.Execute(player.component, Heavy);
+    REQUIRE(test.Frame());
+    CHECK(EffectsOf(player) == 0);
+    CHECK(logs.Took(0, 1, "could not play executed 0: NotFound"));
 }
 
 } // namespace haptic_cue_element_tests_file
