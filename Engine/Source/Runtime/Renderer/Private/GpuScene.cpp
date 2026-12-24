@@ -151,6 +151,34 @@ void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
     out[GpuSceneLightmapPenumbraFloat4] = ToShaderFloat4(lighting.invUniformPenumbraSize);
 }
 
+void PackGpuSceneVolumeLightmapRow(const Box<double>& bounds, const VolumeLightmapLayout& layout,
+                                   shader::ShaderFloat4* out) noexcept {
+    for (uint32 float4 = 0; float4 < GpuSceneInstanceFloat4Count; ++float4) {
+        out[float4] = {};
+    }
+
+    const Vec3d high = HighPart(bounds.min);
+    out[GpuSceneVolumeLightmapOriginHighFloat4] =
+        PositionFloat4(high, static_cast<float>(GpuSceneInstanceFlagFree));
+    out[GpuSceneVolumeLightmapOriginLowFloat4] =
+        PositionFloat4(bounds.min - high, static_cast<float>(layout.brickSize));
+    const IntVec3& cells = layout.indirectionDimensions;
+    const Vec3d size = bounds.max - bounds.min;
+    out[GpuSceneVolumeLightmapCellsFloat4] = {
+        static_cast<float>(cells.x / size.x), static_cast<float>(cells.y / size.y),
+        static_cast<float>(cells.z / size.z), static_cast<float>(layout.IndirectionFirstZ())};
+    const IntVec3 layer = layout.LayerSize();
+    out[GpuSceneVolumeLightmapIndirectionFloat4] = {
+        static_cast<float>(cells.x), static_cast<float>(cells.y), static_cast<float>(cells.z),
+        static_cast<float>(layer.z)};
+    const IntVec3 stack = layout.StackSize();
+    out[GpuSceneVolumeLightmapTexelFloat4] = {
+        1.0f / static_cast<float>(stack.x), 1.0f / static_cast<float>(stack.y),
+        1.0f / static_cast<float>(stack.z), 1.0f / static_cast<float>(layer.z)};
+    out[GpuSceneVolumeLightmapStackFloat4] = {static_cast<float>(stack.x),
+                                              static_cast<float>(stack.y), 0.0f, 0.0f};
+}
+
 GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept
     : capacity_(desc.capacity), frameSlots_(desc.frameSlots), gpuRowOf_(allocator),
       lightmapRowOf_(allocator), sceneRowOf_(allocator), free_(allocator), released_(allocator),

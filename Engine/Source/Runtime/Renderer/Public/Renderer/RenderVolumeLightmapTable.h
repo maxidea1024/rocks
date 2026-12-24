@@ -29,8 +29,8 @@ namespace rocks::render {
 //   table.Apply(changes);
 //   render::VolumeLightmapUploadPlan plan(allocator);
 //   if (table.Plan(limits, plan)) {
-//       ... plan을 GPU 명령으로 기록한다 ...
-//       table.Commit(plan);   // 기록하지 못했으면 부르지 않는다(다음 Plan이 같은 일을 준다)
+//       ... plan을 GPU 명령으로 기록하고 실행한다 ...
+//       table.Commit(plan);   // 실패했으면 부르지 않는다(다음 Plan이 같은 일을 준다)
 //   }
 class ROCKS_RENDERER_API RenderVolumeLightmapTable {
 public:
@@ -51,8 +51,14 @@ public:
     Result<void> Plan(const VolumeLightmapUploadLimits& limits,
                       VolumeLightmapUploadPlan& out) noexcept;
 
-    // plan을 GPU에 기록했음을 알린다. 다 올라간 볼륨은 Ready가 된다.
+    // plan을 GPU가 실행했음을 알린다. 다 올라간 볼륨은 Ready가 되고 CPU의 texel을 놓는다.
     void Commit(const VolumeLightmapUploadPlan& plan) noexcept;
+
+    // GPU 텍스처의 내용을 잃었다. CPU에 남은 것이 없으므로 준비된 볼륨까지 모두 거부하고 끈다.
+    void RejectAll(ErrorCode error, const char* reason) noexcept;
+
+    // 이 장치가 볼륨을 올릴 수 없다. 올리는 중인 볼륨만 거부한다.
+    void RejectUploading(ErrorCode error, const char* reason) noexcept;
 
     // 바탕이 켜져 있는가다. 거짓이면 볼륨 정책으로 그리지 않는다.
     bool IsEnabled() const noexcept;
@@ -65,6 +71,11 @@ public:
     // 지금 계획한 배치다(볼륨이 없으면 빈 배치).
     const VolumeLightmapLayout& Layout() const noexcept {
         return layout_;
+    }
+
+    // GPU 텍스처에 올라가 있다고 아는 배치다(마지막 Commit — 없으면 빈 배치).
+    const VolumeLightmapLayout& ResidentLayout() const noexcept {
+        return residentLayout_;
     }
 
     // 합친 색인이다(꺼져 있으면 비어 있다). 다음 Apply나 Plan까지 유효하다.

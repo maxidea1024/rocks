@@ -19,6 +19,7 @@
 #include "LensShaderTypeDescs.h"
 #include "MotionBlurShaderTypeDescs.h"
 #include "RoughRefractionShaderTypeDescs.h"
+#include "VolumeLightmapShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
@@ -3126,6 +3127,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &SparseVolumeTextureUploadTilesComputeDesc,
     &SparseVolumeTexturePageTableUpdateComputeDesc,
     &SparseVolumeTextureSampleComputeDesc,
+    &volume_lightmap::UploadComputeDesc,
+    &volume_lightmap::CopyComputeDesc,
+    &volume_lightmap::IndirectionComputeDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

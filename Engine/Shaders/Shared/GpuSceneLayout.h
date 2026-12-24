@@ -43,6 +43,17 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapShadowChannelMask = 15;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapHighQualityBit = 16;
 // 이 bit는 atlas에 하늘 가림 텍스처가 있는가다(30.6.9절 RS7e2d).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapSkyOcclusionBit = 32;
+// 볼륨 라이트맵 행의 배치다(30.6.10절 RS7e4). 버퍼의 마지막 행이고 float4 0의 w에
+// GpuSceneInstanceFlagFree를 둔다. 0 = 볼륨 최소점 상위, 1 = 최소점 하위와 벽돌 크기(칸), 2 = 색인
+// 칸 ÷ cm와 색인 구역의 첫 z, 3 = 색인 차원과 벽돌 층 하나의 깊이(texel), 4 = 1 ÷ 쌓은 텍스처
+// 크기와 1 ÷ ambient 텍스처 깊이(가로·세로는 같다), 5 = 쌓은 텍스처의 가로·세로다. 수는 모두 정수값
+// 이거나 float이고 나머지는 0이다.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneVolumeLightmapOriginHighFloat4 = 0;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneVolumeLightmapOriginLowFloat4 = 1;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneVolumeLightmapCellsFloat4 = 2;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneVolumeLightmapIndirectionFloat4 = 3;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneVolumeLightmapTexelFloat4 = 4;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneVolumeLightmapStackFloat4 = 5;
 // 표시 비트(정수값 float로 담는다 — 21.7절): 비트 0 = local → world 행렬식이 음수.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagNegativeDeterminant = 1;
 // 비트 1 = 인스턴스가 아닌 행(해제된 행과 라이트맵 행 — 해제된 행은 항목이 비었다 — Renderer 22.7절, UE도 해제 행을 무효 값으로 지운다).
@@ -60,6 +71,8 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneWireframeBlueScale = 65536;
 
 ROCKS_SHADER_STATIC_ASSERT(GpuSceneLightmapPenumbraFloat4 < GpuSceneInstanceFloat4Count,
                            "the lightmap row must fit in one GPU Scene row");
+ROCKS_SHADER_STATIC_ASSERT(GpuSceneVolumeLightmapStackFloat4 < GpuSceneInstanceFloat4Count,
+                           "the volume lightmap row must fit in one GPU Scene row");
 ROCKS_SHADER_STATIC_ASSERT(GpuSceneWorldOffsetFloat4 + 1 == GpuSceneInstanceFloat4Count,
                            "the GPU Scene instance layout must end with the world offset float4");
 

@@ -591,6 +591,67 @@ TEST(Renderer_VolumeLightmapCapacityRejectsWholeVolumes) {
     CHECK(small.Frame({10, 1, 1}) == 0);
     CHECK(large.status.Reason() == ErrorCode::CapacityExceeded);
     CHECK(small.table.Layout().IsEmpty() && small.table.UsedSlotCount() == 0);
+
+    // 색인은 버퍼 하나에 들어야 한다.
+    Volume wide(allocator);
+    REQUIRE(BuildBase(wide, 6));
+    Fixture buffers(allocator);
+    VolumeLightmapUploadLimits limits = Unlimited;
+    limits.bufferBytes = CellCount * 4 - 1;
+    buffers.Add(Id(0), wide);
+    CHECK(buffers.Frame(limits) == 0);
+    CHECK(wide.status.Reason() == ErrorCode::CapacityExceeded);
+    limits.bufferBytes = CellCount * 4;
+    Volume exact(allocator);
+    REQUIRE(BuildBase(exact, 7));
+    buffers.Add(Id(1), exact);
+    CHECK(buffers.Frame(limits) == 8);
+    CHECK(exact.status.State() == RenderVolumeLightmapState::Ready);
+}
+
+// 텍스처를 잃으면 켜진 볼륨과 반쯤 올린 볼륨이 모두 꺼지고, 새 볼륨은 처음부터 다시 받는다.
+TEST(Renderer_VolumeLightmapLostTexturesRejectEveryVolume) {
+    SystemAllocator allocator;
+    constexpr VolumeLightmapUploadLimits OneBrick{2048, 1, 65535};
+    Volume base(allocator);
+    Volume part(allocator);
+    Volume partial(allocator);
+    Volume next(allocator);
+    REQUIRE(BuildBase(base, 1) && BuildPart(part, 2, 0, 4) && BuildPart(partial, 3, 8, 4) &&
+            BuildBase(next, 4));
+    Fixture fixture(allocator);
+    fixture.AddUsed(Id(0), base);
+    fixture.AddUsed(Id(1), part);
+    fixture.Add(Id(2), partial);
+    CHECK(fixture.Frame(OneBrick) == 1);
+
+    // 장치가 더 올리지 못하면 올리는 중인 것만 거부한다.
+    fixture.table.RejectUploading(ErrorCode::Unsupported, "test");
+    CHECK(partial.status.Reason() == ErrorCode::Unsupported);
+    CHECK(fixture.table.IsEnabled() && fixture.table.UsedSlotCount() == 12);
+    CHECK(fixture.table.PendingBrickCount() == 0);
+    CHECK(fixture.Frame() == 0);
+    Volume* const kept[] = {&base, &part};
+    CHECK(MatchesLastVolume(fixture.atlas, kept));
+
+    fixture.table.RejectAll(ErrorCode::DependencyFailed, "test");
+    CHECK(base.status.Reason() == ErrorCode::DependencyFailed &&
+          part.status.Reason() == ErrorCode::DependencyFailed);
+    CHECK(!fixture.table.IsEnabled() && fixture.table.UsedSlotCount() == 0);
+    CHECK(fixture.Frame() == 0);
+    CHECK(fixture.table.Layout().IsEmpty() && fixture.table.Indirection().IsEmpty());
+    // 거부를 아직 못 본 켜기와 끄기는 위반이 아니다.
+    fixture.Use(Id(0), true);
+    fixture.Use(Id(0), false);
+    CHECK(fixture.table.ContractViolations() == 0 && !fixture.table.IsEnabled());
+
+    // 거부된 id가 남아 있어도 새 바탕을 받는다.
+    fixture.AddUsed(Id(3), next);
+    Volume* const order[] = {&next};
+    CHECK(MatchesLastVolume(fixture.atlas, order));
+    fixture.Remove(Id(1));
+    fixture.Remove(Id(0));
+    CHECK(fixture.table.ContractViolations() == 0 && fixture.table.IsEnabled());
 }
 
 TEST(Renderer_VolumeLightmapReplacesTheBaseInOnePacket) {

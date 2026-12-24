@@ -6,10 +6,12 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Math/Matrix4.h>
+#include <Core/Math/Shapes.h>
 #include <Core/Math/Vector3.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderStaticLightingDesc.h>
+#include <Renderer/VolumeLightmapLayout.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // GPU Scene의 CPU 부분이다(Docs/Design/Renderer 22.7절, 21.7절 항목). 장면마다 하나이고 렌더러가
@@ -245,6 +247,12 @@ ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 scene
 ROCKS_RENDERER_API void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
                                                 const RenderLightmapAtlasDesc& atlas,
                                                 shader::ShaderFloat4* out) noexcept;
+
+// 볼륨 라이트맵 행 하나(30.6.10절 RS7e4)를 채운다. bounds는 켜진 바탕의 범위, layout은 비어 있지
+// 않은 배치이고 out은 GpuSceneInstanceFloat4Count개다.
+ROCKS_RENDERER_API void PackGpuSceneVolumeLightmapRow(const Box<double>& bounds,
+                                                      const VolumeLightmapLayout& layout,
+                                                      shader::ShaderFloat4* out) noexcept;
 
 // 업로드 구간마다 buffer에 Device::UpdateBuffer를 부르고 성공하면 scene.MarkUploaded()다(offset =
 // 첫 행 × 12 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 마커를 세우지 않아 다음 Update가

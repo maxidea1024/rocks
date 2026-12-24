@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -12,6 +13,9 @@ namespace rocks::render {
 // normal과 알파의 directional 그림자(RGBA8)다.
 inline constexpr uint32 VolumeLightmapTexelWords = 1 + VolumeLightmapStackLayers;
 
+// render.volume_lightmap.max_upload_kib_per_frame의 기본값이다.
+inline constexpr uint32 DefaultVolumeLightmapMaxUploadKib = 8192;
+
 // 한 프레임에 올릴 수 있는 양이다.
 struct VolumeLightmapUploadLimits {
     // 장치의 3D 텍스처 한 변 상한이다.
@@ -20,9 +24,12 @@ struct VolumeLightmapUploadLimits {
     uint64 brickBytes = 0;
     // 벽돌 수의 한도다(dispatch 그룹 수).
     uint32 bricks = 0;
+    // 셰이더가 읽는 버퍼 하나의 상한이다. 색인은 나누어 올리지 않으므로 넘는 바탕은 거부한다.
+    uint64 bufferBytes = NumericLimits<uint64>::Max();
 };
 
-// 볼륨 하나에서 이번에 올릴 벽돌이다. Span은 다음 Apply나 Commit까지 산다.
+// 볼륨 하나에서 이번에 올릴 벽돌이다. Span은 테이블의 다음 Apply, Plan, Commit이나
+// 거부까지 산다.
 struct VolumeLightmapBrickUpload {
     uint32 row = 0;
     uint32 brickCount = 0;

@@ -479,6 +479,16 @@ GpuScene* Renderer::FindGpuScene(RenderSceneId id) noexcept {
     return nullptr;
 }
 
+RenderVolumeLightmapTable* Renderer::FindVolumeLightmaps(RenderSceneId id) noexcept {
+    for (UniquePtr<RenderScene>& scene : scenes_) {
+        if (scene->Id() == id) {
+            return &scene->VolumeLightmaps();
+        }
+    }
+
+    return nullptr;
+}
+
 const GpuScene* Renderer::FindGpuScene(RenderSceneId id) const noexcept {
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->Id() == id) {

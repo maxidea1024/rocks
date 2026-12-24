@@ -199,6 +199,9 @@ void RenderVolumeLightmapTable::Violation(const char* command, RenderVolumeLight
 void RenderVolumeLightmapTable::Reject(uint32 row, ErrorCode error, const char* reason) noexcept {
     Row& volume = rows_[row];
     ReleaseSlots(volume);
+    isMergeDirty_ = isMergeDirty_ || volume.isUsed;
+    volume.isUsed = false;
+    volume.uploadedBricks = 0;
     volume.state = RenderVolumeLightmapState::Rejected;
     volume.texels = Array<uint32>(rows_.GetAllocator());
     volume.indirection = Array<uint32>(rows_.GetAllocator());
@@ -214,6 +217,24 @@ void RenderVolumeLightmapTable::Reject(uint32 row, ErrorCode error, const char* 
     Log::Warning(LogRenderer,
                  "Volume lightmap {Index}:{Generation} is not used: {Reason} ({Error})", row,
                  volume.generation, reason, ErrorCodeName(error));
+}
+
+void RenderVolumeLightmapTable::RejectAll(ErrorCode error, const char* reason) noexcept {
+    for (uint32 index = 0; index < rows_.Size(); ++index) {
+        if (rows_[index].alive && rows_[index].state != RenderVolumeLightmapState::Rejected) {
+            Reject(index, error, reason);
+        }
+    }
+
+    residentLayout_ = VolumeLightmapLayout{};
+}
+
+void RenderVolumeLightmapTable::RejectUploading(ErrorCode error, const char* reason) noexcept {
+    for (uint32 index = 0; index < rows_.Size(); ++index) {
+        if (rows_[index].alive && rows_[index].state == RenderVolumeLightmapState::Uploading) {
+            Reject(index, error, reason);
+        }
+    }
 }
 
 void RenderVolumeLightmapTable::ReleaseSlots(Row& row) noexcept {
@@ -403,6 +424,11 @@ void RenderVolumeLightmapTable::Use(const RenderVolumeLightmapUse& use) noexcept
     }
 
     Row& row = rows_[use.id.slot.index];
+    // 준비를 본 게임 lane이 켜는 사이에 텍스처를 잃을 수 있다. 상태가 알리므로 위반이 아니다.
+    if (row.state == RenderVolumeLightmapState::Rejected) {
+        return;
+    }
+
     if (use.used && row.state != RenderVolumeLightmapState::Ready) {
         Violation("use", use.id, "the volume is not ready");
         return;
@@ -500,7 +526,14 @@ uint32 RenderVolumeLightmapTable::NextUsedPart(uint64 afterSerial) const noexcep
 
 Result<void> RenderVolumeLightmapTable::Place(uint32 row,
                                               const VolumeLightmapUploadLimits& limits) noexcept {
+    using namespace render_volume_lightmap_table_cpp;
     Row& volume = rows_[row];
+    if (volume.isBase && volume.indirection.Size() > limits.bufferBytes / IndirectionEntryBytes) {
+        Reject(row, ErrorCode::CapacityExceeded,
+               "its indirection does not fit in one storage buffer of the device");
+        return Result<void>::Success();
+    }
+
     // 쓰는 자리가 없으면 옛 배치를 이을 까닭이 없다(벽돌 크기가 다른 새 바탕일 수 있다).
     const VolumeLightmapLayout current = usedSlotCount_ == 0 ? VolumeLightmapLayout{} : layout_;
     const uint64 required = static_cast<uint64>(usedSlotCount_) + volume.brickCount;

@@ -620,6 +620,7 @@ void RendererGpu::SetSystemSettings(const RendererSystemSettings& settings) noex
     desc_.forwardScreenSpaceReflectionIntensity = settings.forwardScreenSpaceReflectionIntensity;
     desc_.skyLightTimeSlice = settings.skyLightTimeSlice;
     desc_.voxelConeTracing = settings.voxelConeTracing;
+    desc_.volumeLightmapMaxUploadKib = settings.volumeLightmapMaxUploadKib;
 }
 
 RendererGpu::~RendererGpu() {
@@ -1431,6 +1432,11 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    VolumeLightmapShaders volumeLightmapShaders;
+    if (auto opened = OpenVolumeLightmap(*allocator_, shaders, volumeLightmapShaders); !opened) {
+        return opened;
+    }
+
     // 반투명 조명 볼륨 CS(52.5절 TLV1·52.6절 TLV2 — Deferred만)다. Deferred를 쿠킹하지 않은
     // 집합이면 없다(볼륨을 쓰려는 view에서 Error 한 번).
     TranslucencyLightingVolumeShaders translucencyLightingVolume;
@@ -1623,6 +1629,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     heterogeneousVolumeVoxelGrid_ = Move(heterogeneousVolumeVoxelGrid);
     heterogeneousVolumeVoxelGridMissingReported_ = false;
     sparseVolumeTextureShaders_ = Move(sparseVolumeTextureShaders);
+    volumeLightmapShaders_ = Move(volumeLightmapShaders);
     translucencyLightingVolume_ = Move(translucencyLightingVolume);
     translucencyLightingVolumeMissingReported_ = false;
     translucencyLightingVolumeUnsupportedReported_ = false;
@@ -2011,6 +2018,7 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
                                Array<RenderHandle>& retired) noexcept {
     // 그림자 캐시 항목(43.5c절 BW3a)이다.
     ReleaseShadowCache(scene, retired);
+    scene.volumeLightmap.Release(retired);
     scene.sceneConstants->Release(device);
     for (UniquePtr<ConstantBlock>& block : scene.viewConstants) {
         block->Release(device);
@@ -3364,9 +3372,9 @@ Result<RendererGpu::SceneBuffers*> RendererGpu::CreateScene(graphics::Device& de
                                                             RenderSceneId scene,
                                                             uint32 capacity) noexcept {
     // 빈 행은 0이다(아직 배정된 적 없는 행은 InstanceIndices에 나오지 않는다). 장치에 0 초기화
-    // 생성이 없어 초기 자료로 넘긴다.
+    // 생성이 없어 초기 자료로 넘긴다. 마지막 한 행은 볼륨 라이트맵 행이다(30.6.10절 RS7e4).
     graphics::BufferDesc desc;
-    desc.size = capacity * GpuSceneEntryBytes;
+    desc.size = (uint64{capacity} + 1) * GpuSceneEntryBytes;
     desc.usage = graphics::BufferUsage::ShaderRead;
     Array<uint8> zeros(*allocator_);
     if (auto sized = zeros.TryResize(desc.size); !sized) {
@@ -3461,6 +3469,27 @@ Result<ConstantBlock*> RendererGpu::CustomDepthViewConstantBlock(SceneBuffers& s
     }
 
     return Result<ConstantBlock*>::Success(scene.customDepthViewConstants[index].Get());
+}
+
+void RendererGpu::FinishVolumeLightmaps(bool executed, Array<RenderHandle>& retired) noexcept {
+    for (UniquePtr<SceneBuffers>& buffers : scenes_) {
+        if (RenderVolumeLightmapTable* table = renderer_->FindVolumeLightmaps(buffers->scene)) {
+            buffers->volumeLightmap.Finish(executed, *table, retired);
+        }
+    }
+}
+
+const VolumeLightmapGpu* RendererGpu::VolumeLightmapOf(RenderSceneId scene) const noexcept {
+    const SceneBuffers* buffers = FindScene(scene);
+    return buffers != nullptr ? &buffers->volumeLightmap : nullptr;
+}
+
+VolumeLightmapStats RendererGpu::VolumeLightmapStatsOf(RenderSceneId scene) const noexcept {
+    const SceneBuffers* buffers = FindScene(scene);
+    const RenderScene* rendered = renderer_->FindScene(scene);
+    return buffers != nullptr && rendered != nullptr
+               ? buffers->volumeLightmap.Stats(rendered->VolumeLightmaps())
+               : VolumeLightmapStats{};
 }
 
 void RendererGpu::PostEditorPickReadbacks(RenderLane& lane, bool executed,
@@ -5285,7 +5314,32 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
         return uploaded;
     }
 
-    if (auto set = buffers->sceneConstants->SetStruct(renderer_->LastSceneConstants()); !set) {
+    RenderVolumeLightmapTable* volumes = renderer_->FindVolumeLightmaps(scene);
+    if (volumes == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto prepared = buffers->volumeLightmap.Prepare(device, handles, volumeLightmapShaders_,
+                                                        *volumes, desc_.volumeLightmapMaxUploadKib);
+        !prepared) {
+        return prepared;
+    }
+
+    SceneConstants sceneConstants = renderer_->LastSceneConstants();
+    if (volumes->IsEnabled()) {
+        shader::ShaderFloat4 row[GpuSceneInstanceFloat4Count];
+        PackGpuSceneVolumeLightmapRow(volumes->Bounds(), volumes->Layout(), row);
+        const Span<const uint8> bytes(reinterpret_cast<const uint8*>(row), sizeof(row));
+        if (auto updated = device.UpdateBuffer(deviceBuffer.Value(),
+                                               buffers->capacity * GpuSceneEntryBytes, bytes);
+            !updated) {
+            return updated;
+        }
+
+        sceneConstants.volumeLightmapRow = buffers->capacity + 1;
+    }
+
+    if (auto set = buffers->sceneConstants->SetStruct(sceneConstants); !set) {
         return set;
     }
 
@@ -5899,6 +5953,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     SceneBuffers& buffers = *found;
+    // 볼륨 라이트맵 올리기도 읽는 pass보다 먼저다(30.6.10절 RS7e4).
+    if (auto recorded =
+            buffers.volumeLightmap.Record(graph, cache, *shaders_, volumeLightmapShaders_, retired);
+        !recorded) {
+        return recorded;
+    }
+
     const Span<const RenderViewResult> frameViews = renderer_->Views();
     // 직전 HZB: 이번 프레임에도 있고 이어지며(historyReset 아님) 크기가 같고 handle이 Ready인(직전
     // 그래프가 성공한) view만 PreviousHzb로 둔다. 담겨 있던 handle은 모두 retired로 넘긴다(주인은

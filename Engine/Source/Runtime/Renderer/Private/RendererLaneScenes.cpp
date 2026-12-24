@@ -158,6 +158,7 @@ void RendererLaneScenes::FinishFrame(RenderLane& lane, bool executed,
     }
 
     packetsApplied_ = false;
+    gpu_.FinishVolumeLightmaps(executed, retired);
     gpu_.PostEditorPickReadbacks(lane, executed, packets, retired);
 }
 

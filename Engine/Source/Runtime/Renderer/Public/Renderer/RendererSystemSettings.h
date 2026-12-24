@@ -19,6 +19,7 @@
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/ToonProfileAtlas.h>
 #include <Renderer/TranslucencyLightingVolume.h>
+#include <Renderer/VolumeLightmapUploadPlan.h>
 #include <Renderer/VolumetricFogGrid.h>
 #include <Renderer/VoxelConeTracing.h>
 
@@ -84,6 +85,8 @@ struct RendererSystemSettings {
     LightDistanceSettings lightDistance;
     // render.view_distance_scale이다(53.5절 — 메시 그리기 거리와 WPO 끄기 거리의 배율).
     double viewDistanceScale = 1.0;
+    // render.volume_lightmap.max_upload_kib_per_frame이다(30.6.10절 RS7e4).
+    uint32 volumeLightmapMaxUploadKib = DefaultVolumeLightmapMaxUploadKib;
     // render.graph.transient_aliasing(UE r.RDG.TransientAllocator)이다. 그래프를 만드는 쪽이
     // GraphResourcePool::SetTransientAliasing으로 넘긴다.
     bool transientAliasing = true;

@@ -45,6 +45,13 @@ constinit CVar<int32> TransientAliasingVar =
               "that support it (UE r.RDG.TransientAllocator).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumeLightmapMaxUploadVar =
+    cvar::Var("render.volume_lightmap.max_upload_kib_per_frame",
+              static_cast<int32>(DefaultVolumeLightmapMaxUploadKib))
+        .Help("KiB of volume lightmap bricks uploaded to the GPU in one frame. A volume lights "
+              "the scene once all of its bricks are uploaded.")
+        .Range(64, 262144);
+
 constinit CVar<int32> ShadowQualityVar =
     cvar::Var("render.shadow.quality", 5)
         .Help("Shadow filter quality: 0 no dynamic shadows, 1 nearest texel, 2 bilinear, 3 3x3 "
@@ -460,7 +467,7 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::IesAtlasMaxProfileCountVar, cvars::LightFunctionAtlasVar,
         cvars::LightFunctionMaxLightCountVar, cvars::LightMinScreenRadiusVar,
         cvars::LightMaxDrawDistanceScaleVar, cvars::ViewDistanceScaleVar,
-        cvars::TransientAliasingVar);
+        cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -496,6 +503,8 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.lightDistance.maxDrawDistanceScale = cvars::LightMaxDrawDistanceScaleVar.Get();
     settings.viewDistanceScale = cvars::ViewDistanceScaleVar.Get();
     settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
+    settings.volumeLightmapMaxUploadKib =
+        static_cast<uint32>(cvars::VolumeLightmapMaxUploadVar.Get());
     return settings;
 }
 

@@ -165,6 +165,8 @@ ROCKS_SHADER_PARAMETERS(Name = "Scene")
 struct alignas(16) SceneConstants {
     // GPU Scene 인스턴스 수다(21.7절 항목 수).
     uint32 instanceCount = 0;
+    // 볼륨 라이트맵 행의 번호 + 1이다(30.6.10절 RS7e4 — 0이면 켜진 볼륨이 없다).
+    uint32 volumeLightmapRow = 0;
     // 대기 광원 0·1이다(53.6절 — 머티리얼의 대기 광원 노드, UE View.AtmosphereLight*). 방향은 광원
     // 쪽 단위 벡터(없으면 (0, 0, 1), 0번은 대표 directional), 지면 조도는 색 × 지면 투과율(대기가
     // 없으면 색), 우주 조도는 색이다. w는 0이다.

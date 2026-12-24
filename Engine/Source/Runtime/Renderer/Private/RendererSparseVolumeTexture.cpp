@@ -21,6 +21,7 @@
 #include <Renderer/SparseVolumeTextureStreaming.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
+#include "RawBufferUpload.h"
 #include "RendererMaterialDraw.h"
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -74,37 +75,6 @@ IntVec3 SparseVolumePageTableMipSize(const IntVec3& resolution, uint32 mip) noex
         return shifted > 0 ? shifted : 1;
     };
     return IntVec3(axis(resolution.x), axis(resolution.y), axis(resolution.z));
-}
-
-// raw 읽기 버퍼를 만들어 올린다(빈 데이터는 0 word 하나 — 버퍼 크기는 0일 수 없다).
-Result<GraphBufferView> UploadSparseVolumeRawBuffer(RenderGraph& graph, Span<const uint8> bytes,
-                                                    const char* name) noexcept {
-    static const uint32 Zero = 0;
-    const Span<const uint8> data =
-        bytes.IsEmpty() ? Span<const uint8>(reinterpret_cast<const uint8*>(&Zero), sizeof(Zero))
-                        : bytes;
-    graphics::BufferDesc desc;
-    desc.size = data.Size();
-    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw;
-    auto buffer = graph.CreateBuffer(desc, name);
-    if (!buffer) {
-        return Result<GraphBufferView>::Failure(buffer.Error());
-    }
-
-    if (auto uploaded = graph.UploadBuffer(buffer.Value(), data); !uploaded) {
-        return Result<GraphBufferView>::Failure(uploaded.Error());
-    }
-
-    graphics::BufferViewDesc view;
-    view.kind = graphics::BufferViewKind::Raw;
-    view.access = graphics::ViewAccess::Read;
-    return graph.CreateBufferView(buffer.Value(), view);
-}
-
-template <typename T>
-Span<const uint8> SparseVolumeBytes(Span<const T> values) noexcept {
-    return Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
-                             values.Size() * sizeof(T));
 }
 
 // 엔진 CS 한 번(올리기·page table 갱신)의 기록이다. 쓰기 텍스처는 slot 0에 직접 묶는다.
@@ -986,8 +956,8 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
     if (tileCount != 0) {
         const uint32 groups =
             tileCount < MaxWrappedGroupsPerAxis ? tileCount : MaxWrappedGroupsPerAxis;
-        auto dstCoords = UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.DstCoords()),
-                                                     "SparseVolumeTextureUploadCoords");
+        auto dstCoords =
+            UploadRawBuffer(graph, BytesOf(batch.DstCoords()), "SparseVolumeTextureUploadCoords");
         if (!dstCoords) {
             return Result<void>::Failure(dstCoords.Error());
         }
@@ -1003,14 +973,12 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
                 continue;
             }
 
-            auto occupancy =
-                UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.Occupancy(attribute)),
-                                            "SparseVolumeTextureUploadOccupancy");
-            auto starts =
-                UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.VoxelStarts(attribute)),
-                                            "SparseVolumeTextureUploadStarts");
-            auto voxelBytes = UploadSparseVolumeRawBuffer(graph, batch.Voxels(attribute),
-                                                          "SparseVolumeTextureUploadVoxels");
+            auto occupancy = UploadRawBuffer(graph, BytesOf(batch.Occupancy(attribute)),
+                                             "SparseVolumeTextureUploadOccupancy");
+            auto starts = UploadRawBuffer(graph, BytesOf(batch.VoxelStarts(attribute)),
+                                          "SparseVolumeTextureUploadStarts");
+            auto voxelBytes =
+                UploadRawBuffer(graph, batch.Voxels(attribute), "SparseVolumeTextureUploadVoxels");
             graphics::TextureViewDesc write;
             write.access = graphics::ViewAccess::ReadWrite;
             auto target = graph.CreateTextureView(entry.graphTiles[attribute], write);
@@ -1053,9 +1021,8 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
         return Result<void>::Success();
     }
 
-    auto updatesView =
-        UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(update.pageTableWords.View()),
-                                    "SparseVolumeTexturePageTableUpdates");
+    auto updatesView = UploadRawBuffer(graph, BytesOf(update.pageTableWords.View()),
+                                       "SparseVolumeTexturePageTableUpdates");
     if (!updatesView) {
         return Result<void>::Failure(updatesView.Error());
     }

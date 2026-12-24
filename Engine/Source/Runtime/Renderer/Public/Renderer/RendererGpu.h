@@ -83,6 +83,8 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/StaticShadowCaps.h>
+#include <Renderer/VolumeLightmapGpu.h>
+#include <Renderer/VolumeLightmapUploadPlan.h>
 #include <ShaderCore/ShaderType.h>
 
 // 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d, 23.5절 RS0b3). Renderer(CPU
@@ -549,6 +551,8 @@ struct RendererGpuDesc {
     // VoxelConeTracing 설정이다(36.5절 VC2b — 호스트가 VoxelConeTracingSettingsFromCVars로 채운다).
     // view가 GI VoxelConeTracing을 요청하면 이 배치로 voxel화한다.
     VoxelConeTracingSettings voxelConeTracing{};
+    // 볼륨 라이트맵 벽돌을 프레임마다 올리는 양의 한도(KiB)다(30.6.10절 RS7e4).
+    uint32 volumeLightmapMaxUploadKib = DefaultVolumeLightmapMaxUploadKib;
     // 실시간 sky light capture 시간 분할이다(43.5e절 BW4 — 호스트가
     // SkyLightTimeSliceSettingsFromCVars로 채운다).
     SkyLightTimeSliceSettings skyLightTimeSlice{};
@@ -859,6 +863,18 @@ public:
     void PostEditorPickReadbacks(RenderLane& lane, bool executed,
                                  Span<const RendererFramePacket> packets,
                                  Array<RenderHandle>& retired) noexcept;
+
+    // 이번 프레임에 기록한 볼륨 라이트맵 올리기를 확정한다(30.6.10절 RS7e4 — 다 올라간 볼륨은
+    // Ready를 게시한다). 그래프를 실행한 뒤 부른다. executed가 거짓이면 이번에 만든 텍스처를 버리고
+    // 다음 프레임에 다시 기록한다. 놓을 handle을 retired에 붙인다.
+    // RendererLaneScenes::FinishFrame이 부른다.
+    void FinishVolumeLightmaps(bool executed, Array<RenderHandle>& retired) noexcept;
+
+    // 장면의 볼륨 라이트맵 텍스처다(시험 readback — 장면이 없으면 null).
+    const VolumeLightmapGpu* VolumeLightmapOf(RenderSceneId scene) const noexcept;
+
+    // 장면의 볼륨 라이트맵 통계다(장면이 없으면 모두 0).
+    VolumeLightmapStats VolumeLightmapStatsOf(RenderSceneId scene) const noexcept;
 
     // 마지막 AddScenePasses가 export한 view의 노출 텍스처(29.3절 — PostExposureFormat 1×1, 다음
     // 프레임의 이력, 시험 readback)다. 없으면 null이다.
@@ -1409,7 +1425,7 @@ private:
               latestRoughRefraction(allocator), previousRoughRefraction(allocator),
               latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
               toonProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
-              lightProfileAtlasLayout(allocator), voxelViews(allocator) {
+              lightProfileAtlasLayout(allocator), voxelViews(allocator), volumeLightmap(allocator) {
         }
 
         RenderSceneId scene;
@@ -1593,6 +1609,8 @@ private:
         bool lightProfileAtlasRenderTarget = false;
         // VoxelConeTracing을 요청한 view 상태(36.5절 VC2b — 그 프레임에 요청이 없으면 버린다)다.
         Array<UniquePtr<VoxelConeTracingViewState>> voxelViews;
+        // 볼륨 라이트맵 텍스처(30.6.10절 RS7e4)다.
+        VolumeLightmapGpu volumeLightmap;
     };
 
     // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).
@@ -3038,6 +3056,8 @@ private:
     GraphTexture sparseVolumeTextureBlackUint_;
     GraphConstantBuffer sparseVolumeTextureZeroUniforms_;
     bool sparseVolumeTextureShadersMissingReported_ = false;
+    // 볼륨 라이트맵 올리기 CS(30.6.10절 RS7e4)다. 없는 집합이면 볼륨을 받을 때 거부하며 알린다.
+    VolumeLightmapShaders volumeLightmapShaders_;
     // 스트리밍을 마지막으로 갱신한 렌더러 프레임 번호와 그 출력이다(48.9절 7).
     uint64 sparseVolumeTextureStreamingFrame_ = 0;
     Array<UniquePtr<SparseVolumeTextureGpuUpdate>> sparseVolumeTextureUpdates_;

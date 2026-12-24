@@ -610,6 +610,9 @@ public:
     const GpuScene* FindGpuScene(RenderSceneId id) const noexcept;
     GpuScene* FindGpuScene(RenderSceneId id) noexcept;
 
+    // 장면의 볼륨 라이트맵 테이블이다(없으면 nullptr). RendererGpu가 계획을 세우고 확정한다.
+    RenderVolumeLightmapTable* FindVolumeLightmaps(RenderSceneId id) noexcept;
+
     // 마지막으로 적용에 성공한 장면이다(Views·InstanceIndices·LastSceneConstants가 이 장면 것이다).
     RenderSceneId LastScene() const noexcept {
         return lastScene_;
