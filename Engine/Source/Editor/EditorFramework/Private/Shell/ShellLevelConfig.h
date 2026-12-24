@@ -5,6 +5,7 @@
 
 namespace rocks {
 
+class WorkerScheduler;
 class WorldSubsystemCatalog;
 
 } // namespace rocks
@@ -35,6 +36,7 @@ struct ShellLevelParts {
     EditorWorldEndHook worldEnded{};
     EditorWorldServices* worldServices = nullptr;
     const tags::TagDictionary* tags = nullptr;
+    WorkerScheduler* scheduler = nullptr;
 };
 
 // 셸 레벨 세션의 설정이다. 창을 띄우는 셸(ShellLevels)과 창 없는 명령(ShellCommandletRun —

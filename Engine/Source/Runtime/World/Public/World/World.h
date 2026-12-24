@@ -119,6 +119,13 @@ public:
         return false;
     }
 
+    // 편집 World에서 다음 프레임에 할 일이 남았는지다(World::HasPendingFrameUpdates가
+    // TickInEditor인 것에 묻는다). 참인 동안 호스트가 화면이 가만히 있어도 프레임을 쉬지 않고
+    // 돌린다. 여러 프레임에 나눠 하는 일(지형의 grass 배치)이 있을 때만 참이어야 한다.
+    virtual bool NeedsEditorFrame() const noexcept {
+        return false;
+    }
+
     virtual void OnTick(World&, const TickContext&) noexcept {
     }
 
@@ -875,7 +882,7 @@ public:
     // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
     Result<void> SetRenderMaterialScene(RenderMaterialScene* scene) noexcept;
 
-    // --- 후처리 원천 목록(Docs/Design/Renderer 51.9.3절 — UE UWorld::PostProcessVolumes) ---
+    // --- 후처리 소스 목록(Docs/Design/Renderer 51.9.3절 — UE UWorld::PostProcessVolumes) ---
     // 후처리 설정을 가진 등록된 컴포넌트다(PostProcessComponent). 컴포넌트가 Render 상태를 만들고
     // 없앨 때 스스로 넣고 뺀다. 순서는 뜻이 없다. 섞기(CollectPostProcessLayers)와 에셋 준비
     // (WorldIntegration)가 World 전체를 훑지 않고 이 목록만 본다.
@@ -1222,12 +1229,9 @@ public:
     Result<void> UpdateEditorFrame(double realDeltaSeconds) noexcept;
 
     // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시
-    // 보내기·파괴 정리 가운데 하나 — 호스트의 유휴 대기 판정).
-    bool HasPendingFrameUpdates() const noexcept {
-        return pendingEditEffects_.Size() != 0 || deferredChanges_.Size() != 0 ||
-               systemStateUpdates_.Size() != 0 || destroyComponents_.Size() != 0 ||
-               destroyActors_.Size() != 0;
-    }
+    // 보내기·파괴 정리·프레임이 더 필요한 subsystem(WorldSubsystem::NeedsEditorFrame) 가운데 하나 —
+    // 호스트의 유휴 대기 판정).
+    bool HasPendingFrameUpdates() const noexcept;
 
     // 저장 전에 미룬 일을 끝낸다(Docs/Design/LevelPackage/06-World.ko.md 6.3절): 미룬 편집 효과 →
     // World API 밖 파괴 복구 → 대기 중인 파괴 → 빈 파괴 대기 Level 회수를, 모두 빌 때까지
@@ -1348,6 +1352,10 @@ public:
     // Docs/Design/WorldSettings 3.4.1절). 레코드가 없으면 숨김 거짓·충돌 참이다(Actor 마커가
     // 없으면 컴포넌트 자기 값).
     bool IsActorHiddenInGame(ObjectHandle actor) const noexcept;
+
+    // 저장하지 않는 Actor(SpawnParams::transient)인지다. 레코드가 없으면 거짓이다. 저장할 결과를
+    // World에서 만드는 도구(조명 굽기)는 이런 Actor를 건너뛴다: 카메라가 온 길에 따라 있고 없다.
+    bool IsTransientActor(ObjectHandle actor) const noexcept;
     bool IsActorCollisionEnabled(ObjectHandle actor) const noexcept;
 
     // object가 이 World의 파괴 대기 Actor·Component인지다(스크립트 host의 PendingDestroy 조회 —
@@ -2847,6 +2855,8 @@ private:
         // respawned면 저장에서 되살린 순번이다.
         uint64 runtimeSpawn = 0;
         bool respawned = false;
+        // 저장하지 않는 Actor다(SpawnParams::transient — IsTransientActor).
+        bool transient = false;
         // World 안 Entity ID다(entityIndex_의 key — 레벨 인스턴스면 결합 값, WorldEditing 2.3절).
         Guid entityId;
         // 마지막 SetLifeSpan의 번호다(0이면 없음 — 힙의 오래된 항목은 번호가 달라 무시한다).
@@ -3138,6 +3148,7 @@ private:
     // 출처·spawnedActors, 아니면 Default·actors 끝).
     struct ActorPlacement {
         bool spawnedList = false;
+        bool transient = false;
         ObjectOrigin origin = ObjectOrigin::Default;
         // 참이면 actors의 insertAt에 끼운다(길이를 넘으면 끝).
         bool insert = false;
@@ -3687,6 +3698,7 @@ private:
         ObjectHandle actor;
         uint32 position = 0;
         bool spawnedList = false;
+        bool transient = false;
         bool fromLevel = false;
         ObjectOrigin origin = ObjectOrigin::Default;
         uint32 ledgerEntry = 0;
@@ -3926,7 +3938,7 @@ private:
     void* actorPlayObserverContext_ = nullptr;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
-    // 후처리 원천이다(PostProcessSources).
+    // 후처리 소스다(PostProcessSources).
     Array<ObjectHandle> postProcessSources_{allocator_};
     // 기본이 아닌 물리 볼륨이다(AddPhysicsVolume — 35.14절).
     Array<ObjectHandle> physicsVolumes_{allocator_};

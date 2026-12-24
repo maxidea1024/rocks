@@ -12,6 +12,8 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Object/AssetId.h>
+#include <Platform/Thread.h>
+#include <Task/WorkerScheduler.h>
 #include <Terrain/Grass/GrassInstancedStaticMeshComponent.generated.h>
 #include <Terrain/Grass/TerrainGrassActor.generated.h>
 #include <Terrain/Grass/TerrainGrassType.generated.h>
@@ -43,6 +45,13 @@ inline constexpr AssetId MeadowId{Guid{0x6772617373747970ull, 1}};
 inline constexpr AssetId CloverId{Guid{0x6772617373747970ull, 2}};
 inline constexpr AssetId GrassMeshId{Guid{0x67726173736d6573ull, 1}};
 
+// 맡긴 작업이 모두 끝날 때까지 기다린다. 다음 Tick이 그 결과를 본다.
+inline void WaitForGrassWorkers(const WorkerScheduler& workers) noexcept {
+    while (workers.Stats().inFlight != 0) {
+        platform::YieldThread();
+    }
+}
+
 // 만들어진 grass 컴포넌트 하나다.
 struct GrassShown {
     ObjectHandle component;
@@ -54,7 +63,11 @@ struct GrassShown {
 
 // 지형 하나와 그 component마다의 grass다. 바탕은 "Meadow" 하나이고 모든 곳의 weight가 1이다.
 struct GrassRig {
-    explicit GrassRig(WorkerScheduler* scheduler = nullptr) noexcept : rig(nullptr, scheduler) {
+    explicit GrassRig(WorkerScheduler* scheduler = nullptr, WorldKind kind = WorldKind::Editor,
+                      const WorldSubsystemType* firstSubsystem = nullptr) noexcept
+        : rig(firstSubsystem, scheduler, kind) {
+        place.root =
+            Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d(GrassScale, GrassScale, GrassScale));
     }
 
     // bases마다 component 하나인 지형을 만들고 grass를 넣는다. 카메라는 아직 없다.
@@ -78,10 +91,7 @@ struct GrassRig {
         }
 
         rig.scene.Connect();
-        SendTerrain desc;
-        desc.root =
-            Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d(GrassScale, GrassScale, GrassScale));
-        terrain = rig.Spawn(desc, bases, components);
+        terrain = rig.Spawn(place, bases, components);
         if (!SetType(MeadowId, GrassDensity, GrassCull)) {
             return false;
         }
@@ -105,6 +115,12 @@ struct GrassRig {
 
     // id를 variety 하나인 종류로 정한다.
     bool SetType(const AssetId& id, float density, float endCull, bool useGrid = true) noexcept {
+        type->varieties.Clear();
+        return AddVariety(density, endCull, useGrid) && Grass().UpdateType(id, *type).IsOk();
+    }
+
+    // type에 variety 하나를 더한다. 쓰려면 UpdateType을 부른다.
+    bool AddVariety(float density, float endCull, bool useGrid) noexcept {
         TerrainGrassVariety variety(env.allocator);
         if (!variety.grassMesh.TryAssign(GrassMeshId, StringView())) {
             return false;
@@ -116,9 +132,7 @@ struct GrassRig {
         variety.useGrid = useGrid;
         // 배치가 상자 시험의 자리와 어긋나지 않게 칸 가운데에 둔다.
         variety.placementJitter = 0.0f;
-        type->varieties.Clear();
-        return type->varieties.TryPushBack(Move(variety)).IsOk() &&
-               Grass().UpdateType(id, *type).IsOk();
+        return type->varieties.TryPushBack(Move(variety)).IsOk();
     }
 
     bool SetMap(ObjectHandle component, uint8 weight) noexcept {
@@ -147,6 +161,15 @@ struct GrassRig {
                                    value.SetGrassTypes(Move(table.Value()));
                                })
                             .IsOk();
+    }
+
+    // 지형 root를 고친다.
+    template <class Function>
+    bool EditRoot(Function&& edit) noexcept {
+        World& world = rig.GetWorld();
+        auto root = world.With<TerrainProxy>(
+            terrain, [](TerrainProxy& proxy) noexcept { return proxy.SceneRootHandle(); });
+        return root && world.With<SceneComponent>(root.Value(), edit).IsOk();
     }
 
     // 다음 Tick부터 카메라 하나가 location에 있다.
@@ -228,6 +251,8 @@ struct GrassRig {
     RootRef<Package> package;
     TerrainGrassType* type = nullptr;
     SendRig rig;
+    // Start가 만들 지형이다.
+    SendTerrain place;
     Array<ObjectHandle> components{TerrainAllocator()};
     ObjectHandle terrain;
 };

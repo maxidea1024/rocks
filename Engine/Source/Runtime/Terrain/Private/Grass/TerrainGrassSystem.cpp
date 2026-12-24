@@ -208,6 +208,7 @@ TerrainGrassSystemStats TerrainGrassSystem::Stats() const noexcept {
 
     TerrainGrassSystemStats stats = state_->stats;
     stats.components = static_cast<uint32>(state_->entries.Size());
+    stats.pendingComponents = static_cast<uint32>(state_->notes.Size());
     stats.jobs = static_cast<uint32>(state_->jobs.Size());
     for (const UniquePtr<TerrainGrassEntry>& entry : state_->entries) {
         for (const TerrainGrassPatch& patch : entry->patches) {
@@ -222,9 +223,27 @@ TerrainGrassSystemStats TerrainGrassSystem::Stats() const noexcept {
 }
 
 void TerrainGrassSystem::NoteComponent(const Guid& terrain, IntVec2 key) noexcept {
-    if (state_ && !state_->notes.TryPushBack(State::Note{terrain, key})) {
+    if (!state_ || state_->readAll) {
+        return;
+    }
+
+    if (!state_->running || !state_->notes.TryPushBack(State::Note{terrain, key})) {
         state_->readAll = true;
     }
+}
+
+void TerrainGrassSystem::Idle() noexcept {
+    if (state_ && state_->running) {
+        state_->running = false;
+        state_->readAll = true;
+        state_->notes.Clear();
+    }
+}
+
+bool TerrainGrassSystem::HasPendingWork() const noexcept {
+    return state_ && state_->running &&
+           (!state_->jobs.IsEmpty() || !state_->candidates.IsEmpty() || state_->readAll ||
+            !state_->notes.IsEmpty() || state_->flushRequested);
 }
 
 void TerrainGrassSystem::OnTypeReady(const ComponentAssetReady& ready) noexcept {
@@ -253,6 +272,7 @@ void TerrainGrassSystem::Tick(World& world, TerrainWorldSubsystem& terrains,
     }
 
     State& state = *state_;
+    state.running = true;
     state.time += deltaSeconds;
     ++state.frame;
 
@@ -291,6 +311,7 @@ void TerrainGrassSystem::Tick(World& world, TerrainWorldSubsystem& terrains,
     state.RefreshEntries(world);
     state.AcceptJobs(world);
     // 그린 카메라가 없으면 어디에 둘지 모르므로 놓지도 지우지도 않는다.
+    state.candidates.Clear();
     if (!world.ViewLocations().IsEmpty()) {
         state.VisitSections(world);
         state.ExpireSection(world);
@@ -446,8 +467,23 @@ void TerrainGrassSystem::State::DropGoneExclusions(World& world) noexcept {
     }
 }
 
+bool TerrainGrassSystem::State::IsMovable(World& world, const TerrainInfo& info) noexcept {
+    ObjectHandle proxy = info.Owner();
+    if (proxy.IsNull() && info.RegionCount() != 0) {
+        proxy = info.RegionAt(0);
+    }
+
+    auto root = world.With<TerrainProxy>(
+        proxy, [](TerrainProxy& value) noexcept { return value.SceneRootHandle(); });
+    auto mobility =
+        world.With<SceneComponent>(root ? root.Value() : ObjectHandle{},
+                                   [](SceneComponent& value) noexcept { return value.Mobility(); });
+    return mobility && mobility.Value() == ComponentMobility::Movable;
+}
+
 void TerrainGrassSystem::State::ReadFrames(World& world, TerrainWorldSubsystem& terrains) noexcept {
     frames.Clear();
+    framesMissing = false;
     for (usize index = 0; index < entries.Size(); ++index) {
         const Guid terrain = entries[index]->terrain;
         if (index != 0 && entries[index - 1]->terrain == terrain) {
@@ -464,7 +500,9 @@ void TerrainGrassSystem::State::ReadFrames(World& world, TerrainWorldSubsystem& 
         frame.toWorld = Transform(placed->rotation, placed->translation, Vec3d::One());
         frame.scale = placed->scale;
         frame.enabled = console.enable;
-        const ObjectHandle owner = terrains.FindInfo(terrain)->Owner();
+        const TerrainInfo& info = *terrains.FindInfo(terrain);
+        frame.movable = IsMovable(world, info);
+        const ObjectHandle owner = info.Owner();
         if (!owner.IsNull()) {
             (void)world.With<Terrain>(owner, [&](Terrain& value) noexcept {
                 frame.enabled = frame.enabled && value.IsGrassEnabled();
@@ -484,6 +522,7 @@ void TerrainGrassSystem::State::ReadFrames(World& world, TerrainWorldSubsystem& 
         }
 
         if (!added) {
+            framesMissing = true;
             ReportFailure(added.Error());
         }
     }
@@ -545,20 +584,32 @@ TerrainGrassProxy* TerrainGrassSystem::State::VisitProxy(World& world, ObjectHan
         found->actorSerial = 0;
     }
 
-    if (!found->actor.IsNull()) {
-        if (!SameGrassPlace(found->placed, frame.toWorld)) {
-            auto root =
-                world.With<TerrainGrassActor>(found->actor, [](TerrainGrassActor& actor) noexcept {
-                    return actor.SceneRootHandle();
-                });
-            if (root) {
-                (void)world.With<SceneComponent>(root.Value(), [&](SceneComponent& value) noexcept {
-                    return value.SetRelativeTransform(frame.toWorld);
-                });
-            }
+    bool isFollowed = found->movable == frame.movable;
+    if (!found->actor.IsNull() && isFollowed && !SameGrassPlace(found->placed, frame.toWorld)) {
+        auto root =
+            world.With<TerrainGrassActor>(found->actor, [](TerrainGrassActor& actor) noexcept {
+                return actor.SceneRootHandle();
+            });
+        Result<void> moved = Result<void>::Failure(ErrorCode::NotReady);
+        if (root) {
+            moved = world.With<SceneComponent>(root.Value(), [&](SceneComponent& value) noexcept {
+                return value.SetRelativeTransform(frame.toWorld);
+            });
         }
 
-        if (found->hidden != hidden) {
+        if (!moved) {
+            isFollowed = false;
+            ReportFailure(moved.Error());
+        }
+    }
+
+    if (!found->actor.IsNull()) {
+        if (!isFollowed) {
+            // 이동성이 달라졌거나 옮기지 못했다. 지금 자리에 새 Actor로 다시 놓는다.
+            (void)world.DestroyActor(found->actor);
+            found->actor = {};
+            found->actorSerial = 0;
+        } else if (found->hidden != hidden) {
             (void)world.With<TerrainGrassActor>(found->actor,
                                                 [&](TerrainGrassActor& actor) noexcept {
                                                     return actor.SetActorHiddenInGame(hidden);
@@ -567,11 +618,17 @@ TerrainGrassProxy* TerrainGrassSystem::State::VisitProxy(World& world, ObjectHan
     }
 
     found->placed = frame.toWorld;
+    found->movable = frame.movable;
     found->hidden = hidden;
     return found;
 }
 
 void TerrainGrassSystem::State::DropUnvisitedProxies(World& world) noexcept {
+    if (framesMissing) {
+        // 보지 못한 까닭이 메모리일 수 있다. 다음 Tick에 정한다.
+        return;
+    }
+
     (void)proxies.EraseIf([&](const ObjectHandle&, const TerrainGrassProxy& proxy) noexcept {
         if (proxy.visited == this->frame) {
             return false;
@@ -589,6 +646,10 @@ void TerrainGrassSystem::State::RefreshEntries(World& world) noexcept {
     for (UniquePtr<TerrainGrassEntry>& item : entries) {
         TerrainGrassEntry& entry = *item;
         const TerrainGrassFrame* frame = FindFrame(entry.terrain);
+        if (frame == nullptr && framesMissing) {
+            continue;
+        }
+
         if (frame == nullptr || !frame->enabled) {
             ClearEntry(world, entry);
             continue;

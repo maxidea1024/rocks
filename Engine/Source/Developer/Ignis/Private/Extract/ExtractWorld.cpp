@@ -702,7 +702,10 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
 
 Result<void> CollectActor(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
                           Array<ObjectHandle>& components) noexcept {
-    if (actor.IsNull() || state.world.IsPendingDestroy(actor)) {
+    // 저장하지 않는 Actor(지형의 grass)는 굽지 않는다. 카메라가 온 길에 따라 있고 없어서, 넣으면
+    // 같은 레벨의 결과가 구울 때마다 달라진다.
+    if (actor.IsNull() || state.world.IsPendingDestroy(actor) ||
+        state.world.IsTransientActor(actor)) {
         return Result<void>::Success();
     }
 

@@ -1641,7 +1641,7 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         // 상속 필드 수다(Actor 13·Component 3·SceneComponent 15 — 태그 31.4절·Actor 이벤트 셋
-        // PhysicsModule 7.1.14절·영속 Entity ID WorldEditing 2.1절·Actor 표지 셋
+        // PhysicsModule 7.1.14절·영속 Entity ID WorldEditing 2.1절·Actor 마커 셋
         // WorldSettings 3.4.1절 포함).
         {NativeTypeIdOf<LoggingComponent>(), ObjectTypeIdOf<Component>(),
          3 + ComponentEditorFields},
@@ -2074,8 +2074,13 @@ TEST(WorldEdit_TransientActorsStayOutOfTheSavedList) {
     auto origin = world.Objects().GetOrigin(world.Access(), actor.Value());
     REQUIRE(origin);
     CHECK(origin.Value() == ObjectOrigin::Runtime);
+    auto ordinary = world.SpawnActor<Actor>();
+    REQUIRE(ordinary);
+    CHECK(world.IsTransientActor(actor.Value()) && !world.IsTransientActor(ordinary.Value()));
+    REQUIRE(world.DestroyActor(ordinary.Value()));
     REQUIRE(world.DestroyActor(actor.Value()));
     REQUIRE(world.Settle());
+    CHECK(!world.IsTransientActor(actor.Value()));
     REQUIRE(counts(saved, spawned));
     CHECK(saved == savedBefore && spawned == spawnedBefore);
     REQUIRE(world.Shutdown());

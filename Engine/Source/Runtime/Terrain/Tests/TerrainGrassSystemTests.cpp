@@ -108,7 +108,7 @@ TEST(Terrain_GrassLimitsTheWorkOfAFrame) {
     CHECK(quick.Stats().placedJobs == 4 && quick.Shown().Size() == 4);
 }
 
-// 작업이 도는 동안 입력이 바뀌면 그 결과를 넣지 않는다.
+// 작업이 도는 동안 넣을 곳이 사라지면 그 결과를 버린다.
 TEST(Terrain_GrassDropsLateResults) {
     GrassRig grass;
     REQUIRE(grass.Start(OneBase));
@@ -277,7 +277,8 @@ TEST(Terrain_GrassExclusionFollowsAMovedTerrain) {
     box.max = Vec3d(GrassSize + 10.0, GrassSize + 10.0, 1000.0);
     REQUIRE(grass.Grass().SetExclusionBox(grass.terrain, box));
     REQUIRE(grass.Tick(3));
-    CHECK(grass.VisibleInstances() == 0);
+    // 놓을 것이 없다는 결과도 결과다. 다시 계산하지 않는다.
+    CHECK(grass.VisibleInstances() == 0 && grass.Stats().startedJobs == 1);
 
     World& world = grass.rig.GetWorld();
     auto root = world.With<TerrainProxy>(
@@ -448,9 +449,9 @@ TEST(Terrain_GrassWorkersPlaceTheSameInstances) {
         GrassRig threaded(&workers);
         REQUIRE(threaded.Start(RowBases));
         REQUIRE(threaded.LookFrom(NearView));
-        // 작업이 언제 끝나는지는 정해지지 않았다. 다 놓일 때까지 프레임을 돌린다.
-        while (threaded.Stats().placedJobs < 3) {
+        for (int32 frame = 0; frame < 6; ++frame) {
             REQUIRE(threaded.Tick());
+            WaitForGrassWorkers(workers);
         }
 
         const Array<GrassShown> left = direct.Shown();

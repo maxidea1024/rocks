@@ -80,6 +80,11 @@ private:
     // 색인에 든 component의 grass 입력이 바뀌었거나 새로 들었다. 값은 다음 Tick에 읽는다.
     void NoteComponent(const Guid& terrain, IntVec2 key) noexcept;
     void Tick(World& world, TerrainWorldSubsystem& terrains, double deltaSeconds) noexcept;
+    // 렌더 연결이 없는 프레임이다. 있는 것은 그대로 두고, 그동안의 알림은 다음 Tick에 색인 전체를
+    // 다시 읽어 맞춘다.
+    void Idle() noexcept;
+    // 다음 프레임에 할 일이 남았는지다(WorldSubsystem::NeedsEditorFrame).
+    bool HasPendingWork() const noexcept;
 
     // 지형의 world 변환이다(TerrainWorldSubsystem::FrameOf).
     static Optional<Transform> FrameOf(TerrainWorldSubsystem& terrains,

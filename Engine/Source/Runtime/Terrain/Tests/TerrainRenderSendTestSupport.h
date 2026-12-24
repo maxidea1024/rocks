@@ -51,12 +51,16 @@ struct SendTerrain {
     int32 quads = SendQuads;
     Transform root = Transform::Identity();
     AssetId material{};
+    // null이면 영구 Level이다.
+    ObjectHandle level{};
 };
 
 // 주인 지형 하나와 bases마다 component 하나를 만든다. handle은 components 끝에 붙인다.
 inline ObjectHandle SendSpawn(World& world, const SendTerrain& desc, Span<const IntVec2> bases,
                               Array<ObjectHandle>& components) noexcept {
-    auto spawned = world.SpawnActorDeferred<Terrain>();
+    SpawnParams params;
+    params.level = desc.level;
+    auto spawned = world.SpawnActorDeferred<Terrain>(params);
     SendMust(spawned);
     const ObjectHandle actor = spawned.Value();
     auto root = world.With<TerrainProxy>(actor, [&](TerrainProxy& proxy) noexcept {
@@ -97,9 +101,10 @@ struct SendRig {
     // firstSubsystem은 지형 색인 앞에 넣을 subsystem이고 scheduler는 World의 작업
     // 스레드다(TerrainTestWorld).
     explicit SendRig(const WorldSubsystemType* firstSubsystem = nullptr,
-                     WorkerScheduler* scheduler = nullptr) noexcept
+                     WorkerScheduler* scheduler = nullptr,
+                     WorldKind kind = WorldKind::Editor) noexcept
         : materials(scene), settings(test::config::DevelopmentRules()),
-          fixture(WorldKind::Editor, true, true, &settings.Context(), firstSubsystem, scheduler) {
+          fixture(kind, true, true, &settings.Context(), firstSubsystem, scheduler) {
     }
 
     bool Ready() noexcept {

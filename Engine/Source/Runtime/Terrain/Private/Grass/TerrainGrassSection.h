@@ -16,7 +16,8 @@ struct TerrainGrassSection {
     // 때 구했다.
     uint64 boxes = 0;
     uint64 boxesSerial = 0;
-    // 도는 작업의 번호와 그 입력이다. 작업이 없으면 job이 0이다.
+    // 도는 작업의 번호와 그 입력이다. 작업이 없으면 job이 0이다. 입력이 그새 바뀌어도 끝까지 돌리고
+    // 결과를 넣은 뒤 다시 놓는다: 입력이 프레임마다 바뀌어도(움직이는 제외 상자) 뒤따라간다.
     uint64 job = 0;
     uint64 jobRevision = 0;
     uint64 jobBoxes = 0;
@@ -26,10 +27,6 @@ struct TerrainGrassSection {
 
     bool IsPlaced(uint64 revision) const noexcept {
         return placedRevision == revision && placedBoxes == boxes;
-    }
-
-    bool IsWorking(uint64 revision) const noexcept {
-        return job != 0 && jobRevision == revision && jobBoxes == boxes;
     }
 };
 

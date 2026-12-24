@@ -230,6 +230,8 @@ private:
     // 충돌 칸 테이블과 그 역방향 테이블이다(4.6절 1 — 범위·질의 묶음과 관계없다).
     HashMap<uint64, ComponentEntry> collisionComponents_{TerrainAllocator()};
     HashMap<ObjectHandle, uint64> collisionKeys_{TerrainAllocator()};
+    // 지형의 world 변환을 읽지 못했다고 이미 알렸다(TerrainWorldSubsystem::FrameOf). 읽으면 내린다.
+    bool frameFailureReported_ = false;
     bool hasBounds_ = false;
     IntVec2 boundsMin_{};
     IntVec2 boundsMax_{};

@@ -15,6 +15,7 @@ EditorLevelSessionConfig MakeShellLevelConfig(ShellAssets& assets,
             .outerSubsystems = parts.outerSubsystems,
             .worldEnded = parts.worldEnded,
             .worldServices = parts.worldServices,
+            .scheduler = parts.scheduler,
             // 프로젝트 WorldSettings 클래스다(41.3절 4 — ShellAssets::Open이 풀었다).
             .worldSettingsType = assets.WorldSettingsClass().Type()};
 }

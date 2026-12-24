@@ -422,3 +422,12 @@
   - 설계에서 바꾼 것: 컴포넌트는 지형 Actor가 아니라 지형 Actor마다 하나인 임시 Actor에 붙는다. 제외 상자 함수는 `TerrainWorldSubsystem::Grass()`에 있다.
   - 뒤로 넘긴 것: 장치 상한과 picking 제외(CM6a4b), 에디터의 우선 모드 연결(TN11d).
   - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 231(2026-12-25): TN11c 리뷰 반영(6.8.4절).
+  - 구역마다 도는 작업은 하나다. 도는 동안 입력이 바뀌면 끝난 결과를 먼저 넣고 다시 놓는다. 앞의 규칙(버리기)으로는 제외 상자가 프레임마다 움직이는 동안 화면이 멈췄다.
+  - 제외 상자가 닿은 구역은 지형의 위치와 회전도 입력이다. 지형을 옮기면 치운 자리가 따라 움직이던 것을 고쳤다.
+  - Movable인 지형을 게임 중에 따라간다. 앞에서는 grass의 root가 늘 Static이라 움직이지 못했다.
+  - 편집 World의 작업 스레드(RocksStrata 24장 세부 15)와 `WorldSubsystem::NeedsEditorFrame`(EngineRuntime 16.9절). 앞에서는 에디터가 배치를 UI 스레드에서 계산했고, 화면이 쉬면 남은 grass가 놓이지 않았다.
+  - 조명 굽기와 다시 구울 물체 수가 임시 Actor를 건너뛴다(`World::IsTransientActor`, EngineRuntime 17.3절, Ignis 14.8.4절).
+  - 렌더가 없는 World가 바뀐 component를 끝없이 적던 것, 먼 component의 구역까지 모두 보던 것, 지형의 자리를 얻지 못한 Tick에 grass를 지우던 것을 고쳤다.
+  - 시험: `TerrainGrassInputTests.cpp`(붙들어 둔 작업 스레드, 움직이는 상자와 지형, 이동성, 렌더 다시 붙이기, 에디터 프레임, Halton variety 둘, Level 내림, 에셋 읽기).
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.

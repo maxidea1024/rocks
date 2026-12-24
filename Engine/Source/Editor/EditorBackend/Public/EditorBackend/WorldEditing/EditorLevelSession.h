@@ -44,7 +44,7 @@ class AutosaveService;
 class EditorAssetSession;
 class EditorWorldServices;
 
-// 편집 World의 문맥 id("EDLEVEL" 표지)와 진단 이름이다.
+// 편집 World의 문맥 id("EDLEVEL" 마커)와 진단 이름이다.
 inline constexpr ContextId EditorLevelWorldContext{0x45444C4556454C00ull, 1};
 inline constexpr StringView EditorLevelWorldName = "EditorLevel";
 
@@ -107,6 +107,9 @@ struct EditorLevelSessionConfig {
     // 뒤에 worldEnded). started 동안 세션은 열리는 중이다(LevelId·dirty·세대는 열기 전 값). 서비스
     // 콜백 안의 Open·Close·ClosePackage는 Fatal이다. 비면 서비스 없이 연다. 이 세션보다 오래 산다.
     EditorWorldServices* worldServices = nullptr;
+    // 선택 — 편집 World의 작업 스레드다(WorldDesc::gcScheduler — GC 표식, navmesh 짓기, 지형 grass
+    // 배치). 없으면 그 일을 모두 부른 스레드에서 한다(창 없는 명령). 이 세션보다 오래 산다.
+    WorkerScheduler* scheduler = nullptr;
     // 선택 — 편집 World의 WorldSettings 클래스다(WorldDesc::worldSettingsType — 수리·편집
     // CreateLevel의 클래스, Docs/Design/WorldSettings 2.6절). types에 등록된 것이어야 한다. 비면
     // WorldSettings다.

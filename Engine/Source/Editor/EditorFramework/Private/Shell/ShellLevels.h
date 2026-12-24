@@ -6,9 +6,11 @@
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Localization/Text.h>
+#include <Task/WorkerScheduler.h>
 #include <UiFramework/Application/Commands.h>
 
 namespace rocks::ui {
@@ -96,7 +98,7 @@ public:
     // 닫힌 뒤 불린다(모달이 없다 — 주 창 닫기 요청이 지워지지 않는다).
     void ConfirmDiscard(Continuation&& next) noexcept;
 
-    // 나가기 확인 표지를 켠다: 다음 주 창 닫기에서 다시 묻지 않고 바뀐 레벨을 버린다. 다른
+    // 나가기 확인 마커를 켠다: 다음 주 창 닫기에서 다시 묻지 않고 바뀐 레벨을 버린다. 다른
     // 프로젝트로 다시 띄운 뒤 셸을 닫을 때 쓴다(30.4절 8 ST7c2 — 묻기는 ConfirmDiscard로 이미
     // 했다).
     void ConfirmExit() noexcept {
@@ -258,6 +260,9 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     // 셸 태그 사전이다(빌림 — 세션 설정에도 같은 포인터).
     const tags::TagDictionary* tags_ = nullptr;
+    // 편집 World의 작업 스레드다. World가 쓰므로 session_보다 먼저 만들고 나중에 부순다. 시작하지
+    // 못했으면 null이고 World가 UI 스레드에서 일한다.
+    UniquePtr<WorkerScheduler> workers_;
     EditorLevelSession session_;
     SharedPtr<ui::CommandList> mainFrameCommands_;
     SharedPtr<ui::CommandList> genericCommands_;

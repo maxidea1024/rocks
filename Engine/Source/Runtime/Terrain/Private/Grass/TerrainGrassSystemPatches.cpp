@@ -4,6 +4,7 @@
 #include <Terrain/Grass/TerrainGrassActor.generated.h>
 #include <Terrain/Grass/TerrainGrassSystem.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <World/SceneComponent.generated.h>
 
 #include "../TerrainLog.h"
 #include "../World/TerrainObjectGone.h"
@@ -52,15 +53,13 @@ Vec3d GrassOrigin(const TerrainGrassEntry& entry, const Vec3d& scale) noexcept {
                  0.0);
 }
 
-// 구역이 차지하는 지형 공간의 상자다. 높이는 component 전체의 것이다.
-Box<double> GrassSectionBox(const TerrainGrassEntry& entry, const TerrainGrassPatch& patch,
-                            usize section) noexcept {
-    const TerrainGrassLayout& layout = patch.layout;
-    const Vec3d& scale = patch.scale;
+// component를 한 변 perSide칸으로 나눈 at 칸이 차지하는 지형 공간의 상자다. 높이는 component
+// 전체의 것이다.
+Box<double> GrassBox(const TerrainGrassEntry& entry, const Vec3d& scale, int32 perSide,
+                     IntVec2 at) noexcept {
     const Vec3d origin = GrassOrigin(entry, scale);
-    const IntVec2 at = GrassSectionAt(layout, section);
-    const double stepX = scale.x * entry.sizeQuads / layout.sectionsPerSide;
-    const double stepY = scale.y * entry.sizeQuads / layout.sectionsPerSide;
+    const double stepX = scale.x * entry.sizeQuads / perSide;
+    const double stepY = scale.y * entry.sizeQuads / perSide;
     // scale이 음수면 축이 뒤집힌다.
     const Vec3d first(origin.x + stepX * at.x, origin.y + stepY * at.y, scale.z * entry.minHeight);
     const Vec3d last(first.x + stepX, first.y + stepY, scale.z * entry.maxHeight);
@@ -70,6 +69,12 @@ Box<double> GrassSectionBox(const TerrainGrassEntry& entry, const TerrainGrassPa
     box.max =
         Vec3d(math::Max(first.x, last.x), math::Max(first.y, last.y), math::Max(first.z, last.z));
     return box;
+}
+
+Box<double> GrassSectionBox(const TerrainGrassEntry& entry, const TerrainGrassPatch& patch,
+                            usize section) noexcept {
+    return GrassBox(entry, patch.scale, patch.layout.sectionsPerSide,
+                    GrassSectionAt(patch.layout, section));
 }
 
 double GrassDistance(const Box<double>& box, Span<const Vec3d> views) noexcept {
@@ -95,6 +100,14 @@ uint64 HashGrassPoint(uint64 seed, const Vec3d& point) noexcept {
     return HashCombine(hash, platform::BitCast<uint64>(point.z));
 }
 
+// 제외 상자는 world에 있으므로 같은 상자라도 지형이 움직이면 덮는 자리가 다르다.
+uint64 HashGrassFrame(const Transform& toWorld) noexcept {
+    const Quatd& rotation = toWorld.rotation;
+    const uint64 hash = HashGrassPoint(HashGrassPoint(1, toWorld.translation),
+                                       Vec3d(rotation.x, rotation.y, rotation.z));
+    return HashCombine(hash, platform::BitCast<uint64>(rotation.w));
+}
+
 int32 ToGrassCullDistance(float distance) noexcept {
     constexpr float Limit = 1.0e9f;
     return static_cast<int32>(math::Clamp(distance, 0.0f, Limit));
@@ -102,10 +115,10 @@ int32 ToGrassCullDistance(float distance) noexcept {
 
 // 새 컴포넌트의 값이다(UE FGrassBuilderBase 뒤의 컴포넌트 설정 — LandscapeGrass.cpp:3010–3110).
 Result<void> SetUpGrassComponent(GrassInstancedStaticMeshComponent& component,
-                                 const TerrainGrassPatch& patch, int32 seed,
+                                 const TerrainGrassPatch& patch, int32 seed, bool movable,
                                  bool holdout) noexcept {
     const TerrainGrassVarietyValues& values = patch.Values();
-    component.SetMobility(ComponentMobility::Static);
+    component.SetMobility(movable ? ComponentMobility::Movable : ComponentMobility::Static);
     if (auto set = component.SetCollisionEnabled(CollisionEnabled::NoCollision); !set) {
         return set;
     }
@@ -201,6 +214,11 @@ void TerrainGrassSystem::State::RefreshPatches(World& world, TerrainGrassEntry& 
             ClearPatch(world, entry.patches[index - 1]);
             (void)entry.patches.TryRemoveAt(index - 1);
         }
+    }
+
+    entry.farthestCull = 0.0f;
+    for (const TerrainGrassPatch& patch : entry.patches) {
+        entry.farthestCull = math::Max(entry.farthestCull, patch.endCullDistance);
     }
 
     entry.patchSource = entry.source;
@@ -367,21 +385,30 @@ Result<void> TerrainGrassSystem::State::RefreshVariety(World& world, TerrainGras
 void TerrainGrassSystem::State::VisitSections(World& world) noexcept {
     candidates.Clear();
     hasExpired = false;
+    const double guardBand = math::Max(console.guardBand, console.guardBandDiscard);
     for (usize index = 0; index < entries.Size(); ++index) {
-        const TerrainGrassFrame* frame = FindFrame(entries[index]->terrain);
+        TerrainGrassEntry& entry = *entries[index];
+        const TerrainGrassFrame* frame = FindFrame(entry.terrain);
         if (frame == nullptr || frame->views.IsEmpty()) {
             continue;
         }
 
-        for (usize patch = 0; patch < entries[index]->patches.Size(); ++patch) {
-            VisitPatch(world, index, patch, *frame);
+        // 큰 지형은 대부분이 멀다. 놓은 것이 없는 먼 component는 상자 하나로 거른다.
+        if (!entry.active && GrassDistance(GrassBox(entry, entry.patchScale, 1, IntVec2{}),
+                                           frame->views.View()) > entry.farthestCull * guardBand) {
+            continue;
+        }
+
+        entry.active = false;
+        for (usize patch = 0; patch < entry.patches.Size(); ++patch) {
+            entry.active = VisitPatch(world, index, patch, *frame) || entry.active;
         }
     }
 
     algo::Sort(candidates.View(), GrassCandidateBefore);
 }
 
-void TerrainGrassSystem::State::VisitPatch(World& world, usize entryIndex, usize patchIndex,
+bool TerrainGrassSystem::State::VisitPatch(World& world, usize entryIndex, usize patchIndex,
                                            const TerrainGrassFrame& frame) noexcept {
     const TerrainGrassEntry& entry = *entries[entryIndex];
     TerrainGrassPatch& patch = entries[entryIndex]->patches[patchIndex];
@@ -389,8 +416,10 @@ void TerrainGrassSystem::State::VisitPatch(World& world, usize entryIndex, usize
     const double keepDistance = math::Max(
         createDistance, static_cast<double>(patch.endCullDistance) * console.guardBandDiscard);
     bool isComplete = true;
+    bool isActive = patch.IsHidden();
     for (usize index = 0; index < patch.sections.Size(); ++index) {
         TerrainGrassSection& section = patch.sections[index];
+        isActive = isActive || section.placedRevision != 0 || section.job != 0;
         const double distance =
             GrassDistance(GrassSectionBox(entry, patch, index), frame.views.View());
         const bool isKept = distance <= keepDistance;
@@ -412,7 +441,7 @@ void TerrainGrassSystem::State::VisitPatch(World& world, usize entryIndex, usize
             }
 
             isComplete = false;
-            if (!section.IsWorking(patch.revision)) {
+            if (section.job == 0) {
                 TerrainGrassCandidate candidate{distance, entryIndex, patchIndex, index,
                                                 section.placedRevision == patch.revision};
                 if (auto added = candidates.TryPushBack(candidate); !added) {
@@ -442,6 +471,8 @@ void TerrainGrassSystem::State::VisitPatch(World& world, usize entryIndex, usize
     if (isComplete && patch.IsHidden()) {
         RevealSections(world, patch);
     }
+
+    return isActive;
 }
 
 bool TerrainGrassSystem::State::GatherBoxes(const TerrainGrassEntry& entry,
@@ -471,7 +502,11 @@ bool TerrainGrassSystem::State::GatherBoxes(const TerrainGrassEntry& entry,
             continue;
         }
 
-        hash = HashGrassPoint(HashGrassPoint(hash + 1, exclusion.box.min), exclusion.box.max);
+        if (hash == 0) {
+            hash = HashGrassFrame(frame.toWorld);
+        }
+
+        hash = HashGrassPoint(HashGrassPoint(hash, exclusion.box.min), exclusion.box.max);
         if (out != nullptr && !out->TryPushBack(exclusion.box)) {
             return false;
         }
@@ -484,13 +519,16 @@ void TerrainGrassSystem::State::StartJobs(World& world) noexcept {
     const int32 factor = prioritized ? PrioritizedGrassFactor : 1;
     const usize maxJobs = static_cast<usize>(console.maxAsyncTasks * factor);
     const int32 maxCreated = console.maxCreatePerFrame * factor;
+    // 작업 스레드가 없으면 이 자리에서 계산하므로 다시 놓는 것도 센다.
+    const bool countsRefreshes = world.GcScheduler() == nullptr;
     int32 created = 0;
     for (const TerrainGrassCandidate& candidate : candidates) {
         if (jobs.Size() >= maxJobs) {
             return;
         }
 
-        if (!candidate.refresh && created >= maxCreated) {
+        const bool isCounted = !candidate.refresh || countsRefreshes;
+        if (isCounted && created >= maxCreated) {
             continue;
         }
 
@@ -504,7 +542,7 @@ void TerrainGrassSystem::State::StartJobs(World& world) noexcept {
             return;
         }
 
-        created += candidate.refresh ? 0 : 1;
+        created += isCounted ? 1 : 0;
     }
 }
 
@@ -590,6 +628,7 @@ Result<void> TerrainGrassSystem::State::StartJob(World& world,
     section.jobRevision = patch.revision;
     section.jobBoxes = section.boxes;
     section.boxesSerial = exclusionsSerial;
+    entry.active = true;
     ++stats.startedJobs;
     return Result<void>::Success();
 }
@@ -666,19 +705,24 @@ bool TerrainGrassSystem::State::AcceptJob(World& world, TerrainGrassJob& job) no
     TerrainGrassEntry* entry = nullptr;
     TerrainGrassPatch* patch = nullptr;
     TerrainGrassSection* section = nullptr;
-    const TerrainGrassFrame* frame = FindFrame(job.terrain);
-    if (frame == nullptr || !FindJobTarget(job, entry, patch, section)) {
+    if (!FindJobTarget(job, entry, patch, section)) {
         return false;
     }
 
+    // 넣지 못해도 기다림은 끝났다. 그러지 않으면 이 구역을 다시 놓지 않는다.
     section->job = 0;
+    const TerrainGrassFrame* frame = FindFrame(job.terrain);
+    if (frame == nullptr) {
+        return false;
+    }
+
     const Result<void> placed = job.error == ErrorCode::None
                                     ? PlaceSection(world, *entry, *patch, *section, job, *frame)
                                     : Result<void>::Failure(job.error);
     if (!placed) {
         ReportFailure(placed.Error());
-        if (placed.Error() == ErrorCode::OutOfMemory) {
-            // 다음 Tick에 다시 놓는다.
+        if (placed.Error() == ErrorCode::OutOfMemory || placed.Error() == ErrorCode::NotReady) {
+            // 다음 Tick에 다시 놓는다. NotReady는 지형 Actor의 기록을 만들지 못한 것이다.
             return false;
         }
     } else {
@@ -728,7 +772,8 @@ Result<void> TerrainGrassSystem::State::PlaceSection(World& world, TerrainGrassE
     const ObjectHandle component = added.Value();
     Result<void> ready = world.With<GrassInstancedStaticMeshComponent>(
         component, [&](GrassInstancedStaticMeshComponent& value) noexcept {
-            if (auto set = SetUpGrassComponent(value, patch, job.placement.seed, entry.holdout);
+            if (auto set = SetUpGrassComponent(value, patch, job.placement.seed, frame.movable,
+                                               entry.holdout);
                 !set) {
                 return set;
             }
@@ -773,9 +818,23 @@ TerrainGrassSystem::State::EnsureActor(World& world, TerrainGrassEntry& entry,
         SpawnParams params = SpawnParams::At(frame.toWorld, level.Value());
         params.replacesRootTransform = true;
         params.transient = true;
-        auto spawned = world.SpawnActor<TerrainGrassActor>(params);
+        auto spawned = world.SpawnActorDeferred<TerrainGrassActor>(params);
         if (!spawned) {
             return spawned;
+        }
+
+        if (frame.movable) {
+            auto root = world.With<TerrainGrassActor>(
+                spawned.Value(),
+                [](TerrainGrassActor& actor) noexcept { return actor.SceneRootHandle(); });
+            (void)world.With<SceneComponent>(root ? root.Value() : ObjectHandle{},
+                                             [](SceneComponent& value) noexcept {
+                                                 value.SetMobility(ComponentMobility::Movable);
+                                             });
+        }
+
+        if (auto finished = world.FinishSpawning(spawned.Value()); !finished) {
+            return Result<ObjectHandle>::Failure(finished.Error());
         }
 
         if (proxy->hidden) {

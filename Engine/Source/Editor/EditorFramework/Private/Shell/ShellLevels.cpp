@@ -12,11 +12,14 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <Engine/Engine.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <Localization/Loc.h>
+#include <Platform/Thread.h>
 #include <PlatformWindow/Clipboard.h>
 #include <PlatformWindow/Window.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
@@ -37,7 +40,7 @@ namespace {
 constexpr int32 PromptSaveButton = 0;
 constexpr int32 PromptDiscardButton = 1;
 
-// 창 제목의 이름 앞 구분과 dirty 표지다(레벨 이름은 경로 마지막 칸).
+// 창 제목의 이름 앞 구분과 dirty 마커다(레벨 이름은 경로 마지막 칸).
 constexpr StringView TitleSeparator = " - ";
 constexpr StringView TitleDirtyMark = "*";
 
@@ -67,6 +70,30 @@ Text FailureText(const TextLiteral& pattern, ErrorCode error,
                          {"Diagnostic", Text::FromValue(AssetDiagnosticName(diagnostic.code))}});
 }
 
+// 편집 World의 작업 스레드 수다. 게임 World와 같은 규칙이다(EngineConfig::gcWorkers의 자동 값).
+UniquePtr<WorkerScheduler> StartLevelWorkers(Allocator& allocator) noexcept {
+    const uint32 processors = platform::LogicalProcessorCount();
+    WorkerSchedulerConfig config;
+    config.workerCount =
+        math::Min(processors > 1 ? processors - 1 : 0u, EngineConfig::MaxAutoGcWorkers);
+    if (config.workerCount == 0) {
+        return {};
+    }
+
+    auto made = UniquePtr<WorkerScheduler>::TryMake(allocator, allocator);
+    const Result<void> started =
+        made ? made.Value()->Start(config) : Result<void>::Failure(made.Error());
+    if (!started) {
+        Log::Warning(LogEditorFramework,
+                     "The worker threads of the level World could not start, so its background "
+                     "work runs on the UI thread ({Error})",
+                     ErrorCodeName(started.Error()));
+        return {};
+    }
+
+    return Move(made.Value());
+}
+
 } // namespace
 
 ShellLevels::ShellLevels(Allocator& allocator, ShellAssets& assets,
@@ -76,12 +103,14 @@ ShellLevels::ShellLevels(Allocator& allocator, ShellAssets& assets,
                          EditorWorldEndHook worldEnded, EditorWorldServices* worldServices,
                          const tags::TagDictionary* tags) noexcept
     : allocator_(allocator), assets_(assets), shaper_(Move(shaper)), tags_(tags),
+      workers_(StartLevelWorkers(allocator)),
       session_(allocator, MakeShellLevelConfig(assets, {.subsystemCatalog = subsystemCatalog,
                                                         .settings = settings,
                                                         .outerSubsystems = outerSubsystems,
                                                         .worldEnded = worldEnded,
                                                         .worldServices = worldServices,
-                                                        .tags = tags})),
+                                                        .tags = tags,
+                                                        .scheduler = workers_.Get()})),
       title_(allocator), newLevelPath_(allocator) {
     // 에셋 흐름(삭제·이름 바꾸기·임포트 교체)이 열린 레벨 패키지를 세션 쪽으로 닫는다(24.4절).
     assets_.Session().SetPackageCloser(&session_);

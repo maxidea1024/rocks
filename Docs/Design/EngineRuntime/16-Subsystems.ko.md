@@ -123,5 +123,6 @@
 - 고르는 것은 16.5절의 `TickInEditor()`다(ERD202). `IsTickable()`과 함께 참이면 `UpdateEditorFrame`이 `OnTick`을 부른다. 초기화 순서이고, 자리는 미룬 편집 효과 → 넘긴 지연 변경 → **여기** → 넘긴 지연 변경 → 시스템 상태 다시 보내기다. 만든 component가 그 프레임의 장면에 실린다.
 - 게임플레이를 진행하는 subsystem은 켜지 않는다. 화면에 보일 것을 편집 결과에 맞추는 것만 켠다.
 - 같은 함수의 끝에서 대기 중인 파괴를 Tick과 같은 예산(`MaxFrameDestroyRounds`)으로 정리한다. 앞에서는 저장이 `Settle`할 때까지 지운 것이 장면에 남았다. `HasPendingFrameUpdates`도 파괴 대기를 센다.
+- 여러 프레임에 나눠 일하는 subsystem은 `NeedsEditorFrame()`으로 남은 일을 알린다. `TickInEditor()`인 것 하나라도 참이면 `HasPendingFrameUpdates`가 참이고, 호스트가 쉬지 않고 다음 프레임을 돌린다. `IsSettled`에는 들지 않으므로 저장을 막지 않는다. 기본은 거짓이다.
 
-시험: `WorldSubsystem_EditorFrameTicksEditorSubsystems`(켠 것만 돎, 프레임 delta, 안팎에서 요청한 파괴의 정리).
+시험: `WorldSubsystem_EditorFrameTicksEditorSubsystems`(켠 것만 돎, 프레임 delta, 안팎에서 요청한 파괴의 정리, 남은 일 알리기).

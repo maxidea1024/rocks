@@ -1,6 +1,6 @@
 ## 24. 레벨 열기·저장과 Outliner(ST9a 상세 설계)
 
-ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 12(2026-12-25 — Actor가 정하는 숨김). 개정 11(2026-12-25 — Actor가 정하는 Outliner 부모). 개정 10(2026-12-20 — 끌기 시작 때 고르지 않은 행 고르기, 놓아 부착한 뒤 새 부모 펼치기·옮긴 항목 보이기 — UE와 같다). 개정 8(2026-12-12 — ST9a 교차검증 반영: 숨은 선택 유지·오른쪽 누름 Select 하나·범위 취소 실패 Error·Mobility 부착 판정·label 필드 이름 상수, 낡은 서술 정정, UE와 같은 주의). 개정 7(2026-12-09 — ST9a5 self-test 세부 12, UiDemo 견본 삭제). 개정 6(ST9a4b 화면 세부). 개정 5(ST9a4 세부 11, 단계 ST9a4a·ST9a4b). 개정 4(ST9a3 세부 10). 개정 3(ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`).
+ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 13(2026-12-25 — 편집 World의 작업 스레드). 개정 12(2026-12-25 — Actor가 정하는 숨김). 개정 11(2026-12-25 — Actor가 정하는 Outliner 부모). 개정 10(2026-12-20 — 끌기 시작 때 고르지 않은 행 고르기, 놓아 부착한 뒤 새 부모 펼치기·옮긴 항목 보이기 — UE와 같다). 개정 8(2026-12-12 — ST9a 교차검증 반영: 숨은 선택 유지·오른쪽 누름 Select 하나·범위 취소 실패 Error·Mobility 부착 판정·label 필드 이름 상수, 낡은 서술 정정, UE와 같은 주의). 개정 7(2026-12-09 — ST9a5 self-test 세부 12, UiDemo 견본 삭제). 개정 6(ST9a4b 화면 세부). 개정 5(ST9a4 세부 11, 단계 ST9a4a·ST9a4b). 개정 4(ST9a3 세부 10). 개정 3(ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`).
 
 ### 24.1 확인한 사실
 
@@ -117,6 +117,8 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - 삭제와 만들기의 거부 문구는 WorldSettings의 것이라 `IsWorldSettingsActor`를 그대로 쓴다. 다른 보이지 않는 Actor는 선택되지 않으므로 편집 명령이 닿지 않는다.
    - 시험: 행 없음, Select All 제외, 선택 관문, Component의 판정, 빈 handle.
 
+15. **편집 World의 작업 스레드(개정 13).** `ShellLevels`가 `WorkerScheduler` 하나를 만들어 `EditorLevelSessionConfig::scheduler`로 넘긴다. GC 마킹, navmesh, 지형 grass 배치가 쓴다. 수는 게임 World와 같다(논리 프로세서 − 1, 많아도 `EngineConfig::MaxAutoGcWorkers`). 시작하지 못하면 Warning을 남기고 UI 스레드에서 일한다. 창 없는 명령은 만들지 않는다.
+
 ### 24.6 시험
 
 - EditorTests(EditorBackend): `EditorLevelSession` — 열기(세대·관찰자·문서 등록), 다른 레벨 열기는 앞 것 닫음, dirty 닫기 Busy·discard 닫기, 저장 뒤 깨끗·저장 수, ClosePackage(열린 레벨 dirty Busy·깨끗하면 닫힘·다른 id), 실패 정리(없는 id·레벨 아님 TypeMismatch 뒤 열린 것 없음), `CheckAttachActor` 규칙마다(Static 자식 → 움직이는 부모 `MobilityMismatch` 포함 — UE `CanParentActors`) 양성·음성, `CreateLevel` 단계(undo 휴지통·redo 되살림).
@@ -166,3 +168,4 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 9 | 2026-12-12 | 선택 알림 까닭(UI 세션): `ListView::IsSelectionPruning`을 지우고 트리 선택 알림의 `SelectionCause`로 바꿈 — Direct면 문서 선택 명령을 보내지 않는다(UE와 같다), 오른쪽 누름 `SelectOnlyRow`는 Pointer |
 | 11 | 2026-12-25 | 세부 13: `Actor::OutlinerParent`로 부착이 아닌 부모를 보임(Terrain TN12b3의 region) |
 | 12 | 2026-12-25 | 세부 14: `Actor::IsListedInOutliner`와 공용 판정 `IsListedInEditor`(Terrain TN11c의 grass Actor) |
+| 13 | 2026-12-25 | 세부 15: 편집 World의 작업 스레드(Terrain TN11c 리뷰) |

@@ -80,28 +80,28 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 
 #### 6.8.4 수명(`TerrainGrassSystem`)
 
-`TerrainWorldSubsystem`이 하나를 갖고 Tick마다 돌린다. 렌더가 없는 World는 만들지 않는다.
+`TerrainWorldSubsystem`이 하나를 갖고 Tick마다 돌린다. 렌더가 없는 World는 만들지 않고 바뀐 component도 적어 두지 않는다. 렌더가 (다시) 붙으면 색인 전체를 한 번 읽는다.
 
 **카메라.** 지난 프레임에 그린 view의 위치를 쓴다(UE `ViewLocationsRenderedLastFrame`). Rocks World에는 이 값이 없으므로 `World::ViewLocations()`를 더한다. `RenderSceneSubsystem`이 프레임을 만들 때 채운다(반사 capture와 썸네일 view는 넣지 않는다). 게임과 에디터 viewport가 같은 길이다. view가 없으면 아무것도 만들거나 버리지 않는다.
 
-**에디터.** 편집 World도 `UpdateEditorFrame`에서 subsystem을 Tick한다(`WorldSubsystem::TickInEditor()`, EngineRuntime 16.9절). `TerrainWorldSubsystem`이 켠다.
+**에디터.** 편집 World도 `UpdateEditorFrame`에서 subsystem을 Tick한다(`WorldSubsystem::TickInEditor()`, EngineRuntime 16.9절). `TerrainWorldSubsystem`이 켠다. 놓을 것이나 도는 작업이 남았으면 `NeedsEditorFrame()`이 참이라 화면이 가만히 있어도 다 놓일 때까지 프레임이 돈다. 편집 World도 작업 스레드를 갖는다(셸이 만든다 — [RocksStrata 24장](../RocksStrata/24-LevelOutliner.ko.md) 세부 15).
 
 **항목.** 구역의 묶음 하나는 (component, grass 이름, variety 번호)다. 종류를 읽는 동안에는 있던 것을 둔다. 종류를 읽지 못하면 지우고, `terrain.grass.flush`까지 다시 읽지 않는다. Halton 배치의 시작 번호는 같은 종류 안의 앞 Halton variety 후보 수를 더한 값이다.
 
 **Tick 한 번.**
-1. 지형마다 가장 먼 끝 거리로 먼저 거른다. 그 뒤 component → 이름 → variety → 구역 순서로 본다.
+1. component마다 가장 먼 끝 거리로 먼저 거른다. 놓은 것도 도는 작업도 없는 component의 상자가 유지 거리 밖이면 구역을 보지 않는다. 그 뒤 component → 이름 → variety → 구역 순서로 본다.
 2. 필요 거리 = 끝 거리 × `cull_distance_scale`. 구역 상자까지 거리가 필요 거리 × `guard_band_multiplier` 안이면 만들고, `guard_band_discard_multiplier` 안이면 유지한다.
-3. 만들 것은 가까운 순으로 프레임당 `max_create_per_frame`개, 동시에 `max_async_tasks`개다. `TerrainGrassSystem::SetPrioritized(true)`인 동안에는 4배다(UE `SetGrassCreationPrioritized`). 에디터의 지형 모드가 켜는 것은 TN11d다. 작업 스레드가 없는 World는 그 자리에서 계산하고, 대기열이 찼으면 다음 Tick에 다시 넣는다.
-4. 작업이 끝나면 게임 스레드가 프레임당 하나씩(우선할 때는 넷) 받아 컴포넌트에 넣는다. 받을 때 항목이 이미 버려졌거나 입력 번호가 바뀌었으면 결과를 버린다.
+3. 만들 것은 가까운 순으로 프레임당 `max_create_per_frame`개, 동시에 `max_async_tasks`개다. `TerrainGrassSystem::SetPrioritized(true)`인 동안에는 4배다(UE `SetGrassCreationPrioritized`). 에디터의 지형 모드가 켜는 것은 TN11d다. 작업 스레드가 없는 World는 그 자리에서 계산하고(그때는 다시 놓는 것도 `max_create_per_frame`에 센다), 대기열이 찼으면 다음 Tick에 다시 넣는다. 구역 하나에 도는 작업은 늘 하나다. 작업이 도는 동안 입력이 또 바뀌어도 새로 만들지 않는다.
+4. 작업이 끝나면 게임 스레드가 프레임당 하나씩(우선할 때는 넷) 받아 컴포넌트에 넣는다. 받을 때 구역이 이미 없어졌거나 구역 수가 달라졌으면 결과를 버린다. 그사이 입력만 바뀌었으면 결과를 넣고 새 입력으로 다시 놓는다. 넣는 결과는 화면에 있던 것보다 늘 새것이다. 버리면 입력이 프레임마다 바뀌는 동안(움직이는 제외 상자, 칠하기) 화면이 멈춘다.
 5. 유지 거리 밖에 `min_time_to_keep`초와 `min_frames_to_keep` 프레임이 모두 지난 것을 프레임당 하나씩 지운다.
 
 **다시 만들기.** 제외 상자, grass map(높이, weight, 구멍), type 상태 해시, `density_scale`, `max_instances_per_component`, 지형 scale이 바뀌면 그 항목만 다시 계산한다. `cull_distance_scale`만 바뀌면 배치는 그대로이고 거리 값만 고친다. 새 결과를 넣을 때까지 앞의 인스턴스를 그대로 둔다. 구역 수 S가 달라지면 앞뒤 구역이 하나씩 짝지어지지 않는다. 그때는 (component, 이름, variety) 단위로 바꾼다: 필요 거리 안의 새 구역이 모두 준비된 프레임에 앞의 구역을 한꺼번에 지운다. component 크기가 바뀌면(resize) component가 새것이므로 새로 만든다.
 
 **장치 상한.** `max_instances_per_component`는 렌더러의 `MaxSceneInstances()` ÷ 4를 넘지 않게 자른다. 작은 장치(5,461행)에서도 구역이 잘게 나뉘어 들어간다. 컴포넌트를 새로 만들지 않고 `SetInstances`로 바꾸므로 깜빡임이 없다.
 
-**컴포넌트.** `GrassInstancedStaticMeshComponent`(ISM 상속, `Terrain` 모듈)다. 지형 Actor(`Terrain`과 region)마다 하나인 `TerrainGrassActor`가 갖는다. 이 Actor는 같은 Level에 만든 임시 Actor다(`SpawnParams::transient`, EngineRuntime 17.3절): 저장하지 않고, 저장 목록과 Outliner(`IsListedInOutliner()` 거짓)에 나오지 않으며, 게임에서 숨기기와 holdout은 지형 Actor를 따른다. region이 내려가면 함께 없어진다. root는 지형의 위치와 회전이고 scale은 1이다. UE는 컴포넌트를 proxy에 바로 붙인다. Rocks에서 그러면 지형 Actor의 삭제 undo, Inspector의 컴포넌트 트리, 저장에 grass가 섞인다. 충돌과 내비게이션이 없다. 고르지 못한다(`IsSelectable` 거짓). 뒤의 지형이 골라지게 하는 picking 제외는 CM6a4b다. 인스턴스 0개인 결과는 컴포넌트를 만들지 않고 "비었음"으로 기억한다.
+**컴포넌트.** `GrassInstancedStaticMeshComponent`(ISM 상속, `Terrain` 모듈)다. 지형 Actor(`Terrain`과 region)마다 하나인 `TerrainGrassActor`가 갖는다. 이 Actor는 같은 Level에 만든 임시 Actor다(`SpawnParams::transient`, EngineRuntime 17.3절): 저장하지 않고, 저장 목록과 Outliner(`IsListedInOutliner()` 거짓)에 나오지 않으며, 게임에서 숨기기와 holdout은 지형 Actor를 따른다. region이 내려가면 함께 없어진다. root는 지형의 위치와 회전이고 scale은 1이다. 지형 root가 Movable이면 grass의 root와 컴포넌트도 Movable이라 게임 중에 지형을 따라간다. 아니면 Static이다. 이동성이 바뀌면 grass Actor를 다시 만든다. UE는 컴포넌트를 proxy에 바로 붙인다. Rocks에서 그러면 지형 Actor의 삭제 undo, Inspector의 컴포넌트 트리, 저장에 grass가 섞인다. 충돌과 내비게이션이 없다. 고르지 못한다(`IsSelectable` 거짓). 뒤의 지형이 골라지게 하는 picking 제외는 CM6a4b다. 인스턴스 0개인 결과는 컴포넌트를 만들지 않고 "비었음"으로 기억한다.
 
-**제외 상자.** `TerrainWorldSubsystem::Grass()`의 `SetExclusionBox(owner, box)`, `RemoveExclusionBox(owner)`, `ClearExclusionBoxes()`. 소유자마다 하나이고, 소유자가 사라지면 상자도 사라진다. 상자는 world 축이고 판정도 인스턴스의 world 위치로 한다(회전한 지형도 같다). 상자가 닿는 구역만 다시 만든다. 이때는 프레임당 생성 수 상한을 받지 않는다.
+**제외 상자.** `TerrainWorldSubsystem::Grass()`의 `SetExclusionBox(owner, box)`, `RemoveExclusionBox(owner)`, `ClearExclusionBoxes()`. 소유자마다 하나이고, 소유자가 사라지면 상자도 사라진다. 상자는 world 축이고 판정도 인스턴스의 world 위치로 한다(회전한 지형도 같다). 상자가 닿는 구역만 다시 만든다. 작업 스레드가 있으면 프레임당 생성 수 상한을 받지 않는다. 상자가 닿은 구역은 지형이 움직여도 다시 만든다.
 
 **끄기.** `Terrain::SetGrassEnabled(false)`와 `terrain.grass.enable 0`은 있는 것을 모두 지우고 돌고 있는 작업의 결과를 버린다.
 

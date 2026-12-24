@@ -20,7 +20,7 @@ constexpr uint32 MaxLog = 64;
 char logText[MaxLog * 3 + 1] = {};
 uint32 logCount = 0;
 
-// 사건 하나는 세 글자(대상 표지 + 사건 두 글자)다.
+// 사건 하나는 세 글자(대상 마커 + 사건 두 글자)다.
 void Log(char tag, const char* event) noexcept {
     if (logCount < MaxLog) {
         logText[logCount * 3] = tag;
@@ -57,7 +57,7 @@ void* FindOuter(const void*, SubsystemKey key) noexcept {
     return key == OuterKey ? &outerThing : nullptr;
 }
 
-// hook마다 기록하는 Subsystem이다. 표지는 파생 타입이 정한다.
+// hook마다 기록하는 Subsystem이다. 마커는 파생 타입이 정한다.
 template <char Tag>
 class Recorder : public WorldSubsystem {
 public:
@@ -131,6 +131,10 @@ public:
         return true;
     }
 
+    bool NeedsEditorFrame() const noexcept override {
+        return busy;
+    }
+
     void OnTick(World& world, const TickContext& context) noexcept override {
         Log('E', "et");
         lastDelta = context.unscaledDeltaSeconds;
@@ -141,6 +145,7 @@ public:
 
     static inline double lastDelta = -1.0;
     static inline ObjectHandle doomed{};
+    static inline bool busy = false;
 };
 
 class LateActor final : public Actor {
@@ -398,6 +403,12 @@ TEST(WorldSubsystem_EditorFrameTicksEditorSubsystems) {
     CHECK(world.HasPendingFrameUpdates());
     REQUIRE(world.UpdateEditorFrame(0.0));
     CHECK(world.IsSettled());
+
+    // 할 일이 남은 subsystem이 있으면 프레임이 더 필요하다. 저장을 막는 일은 아니다.
+    EditorTickingRecorder::busy = true;
+    CHECK(world.HasPendingFrameUpdates() && world.IsSettled());
+    EditorTickingRecorder::busy = false;
+    CHECK(!world.HasPendingFrameUpdates());
     REQUIRE(world.Shutdown());
 }
 

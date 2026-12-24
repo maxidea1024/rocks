@@ -41,6 +41,10 @@ struct TerrainGrassEntry {
     bool holdout = false;
 
     Array<TerrainGrassPatch> patches{TerrainAllocator()};
+    // patches에서 가장 먼 끝 거리(cm)다. 이보다 먼 component는 구역을 보지 않고 지나간다.
+    float farthestCull = 0.0f;
+    // 놓았거나 놓는 중인 구역이 있을 수 있다. 참이면 멀어도 구역을 본다(지우는 때를 정한다).
+    bool active = false;
 };
 
 } // namespace rocks

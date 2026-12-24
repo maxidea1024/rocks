@@ -735,6 +735,22 @@ void World::RunEditorTickableSubsystems() noexcept {
     }
 }
 
+bool World::HasPendingFrameUpdates() const noexcept {
+    if (pendingEditEffects_.Size() != 0 || deferredChanges_.Size() != 0 ||
+        systemStateUpdates_.Size() != 0 || destroyComponents_.Size() != 0 ||
+        destroyActors_.Size() != 0) {
+        return true;
+    }
+
+    for (const WorldSubsystem* subsystem : tickables_) {
+        if (subsystem->TickInEditor() && subsystem->NeedsEditorFrame()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void World::TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame) noexcept {
     // pause 중에는 TickWhenPaused인 것만 unscaled delta로(TickScheduler pause 정책과 같다).
     if (frame.paused && !subsystem.TickWhenPaused()) {

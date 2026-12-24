@@ -76,6 +76,11 @@ public:
         return true;
     }
 
+    // 놓을 grass가 남았으면 화면이 가만히 있어도 편집 World의 프레임을 이어 간다.
+    bool NeedsEditorFrame() const noexcept override {
+        return grass_.HasPendingWork();
+    }
+
     void OnTick(World& world, const TickContext& context) noexcept override;
 
     // 이 World의 지형 grass다. 예:

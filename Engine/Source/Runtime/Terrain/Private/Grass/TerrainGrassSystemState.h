@@ -42,6 +42,8 @@ struct TerrainGrassSystem::State {
     void DropGoneExclusions(World& world) noexcept;
     // 항목이 있는 지형마다 frame을 만든다.
     void ReadFrames(World& world, TerrainWorldSubsystem& terrains) noexcept;
+    // 변환을 정하는 지형 Actor(주인, 없으면 첫 region)의 root가 Movable인지다.
+    static bool IsMovable(World& world, const TerrainInfo& info) noexcept;
     // 지형의 frame이다. 자리를 모르는 지형이면 nullptr이다.
     const TerrainGrassFrame* FindFrame(const Guid& terrain) const noexcept;
     // 지형 Actor의 값을 읽고 grass Actor의 위치와 숨김을 맞춘다. 읽지 못하면 nullptr이다.
@@ -70,7 +72,8 @@ struct TerrainGrassSystem::State {
                                 TerrainGrassPatch&& next) noexcept;
     // 구역을 거리로 나눈다: 놓을 후보를 모으고, 지울 것을 고르고, 다 놓인 patch를 보인다.
     void VisitSections(World& world) noexcept;
-    void VisitPatch(World& world, usize entryIndex, usize patchIndex,
+    // 놓았거나 놓는 중인 구역이 있으면 참이다.
+    bool VisitPatch(World& world, usize entryIndex, usize patchIndex,
                     const TerrainGrassFrame& frame) noexcept;
     // 구역에 닿는 제외 상자의 해시를 새로 구한다. out이 있으면 상자도 담는다(실패하면 거짓).
     bool GatherBoxes(const TerrainGrassEntry& entry, const TerrainGrassPatch& patch, usize section,
@@ -81,11 +84,12 @@ struct TerrainGrassSystem::State {
     void StartJobs(World& world) noexcept;
     Result<void> StartJob(World& world, const TerrainGrassCandidate& candidate,
                           const TerrainGrassFrame& frame) noexcept;
-    // 끝난 작업을 받는다. 새로 놓은 결과는 한 번에 하나만 넣는다.
+    // 끝난 작업을 받는다. 새로 놓은 결과는 한 번에 하나만 넣는다. 도는 동안 입력이 바뀐 결과도
+    // 넣는다: 앞의 것보다 새것이고, 다음 Tick에 새 입력으로 다시 놓는다.
     void AcceptJobs(World& world) noexcept;
     // 결과 하나를 넣는다. 넣을 곳이 사라졌으면 버리고 거짓이다.
     bool AcceptJob(World& world, TerrainGrassJob& job) noexcept;
-    // 작업을 기다리는 구역과 그 patch다. 그새 바뀌었으면 거짓이다.
+    // 작업을 기다리는 구역과 그 patch다. 그새 없어졌거나 다시 나뉘었으면 거짓이다.
     bool FindJobTarget(const TerrainGrassJob& job, TerrainGrassEntry*& entry,
                        TerrainGrassPatch*& patch, TerrainGrassSection*& section) const noexcept;
     Result<void> PlaceSection(World& world, TerrainGrassEntry& entry, TerrainGrassPatch& patch,
@@ -119,6 +123,8 @@ struct TerrainGrassSystem::State {
     Array<Note> notes{TerrainAllocator()};
     // 알림을 적지 못했다: 다음 Tick에 색인 전체를 다시 읽는다.
     bool readAll = false;
+    // Tick이 돌고 있다. 화면에 그리지 않는 World(서버)에서는 거짓이고, 그동안 알림을 쌓지 않는다.
+    bool running = false;
 
     Array<TerrainGrassExclusion> exclusions{TerrainAllocator()};
     // 제외 상자나 지형의 위치가 바뀔 때마다 새 번호다.
@@ -127,6 +133,8 @@ struct TerrainGrassSystem::State {
     Array<UniquePtr<TerrainGrassJob>> jobs{TerrainAllocator()};
     // Tick 하나의 임시 목록이다.
     Array<TerrainGrassFrame> frames{TerrainAllocator()};
+    // 메모리가 모자라 frames에 빠진 지형이 있다. 그 지형의 grass를 지우지 않는다.
+    bool framesMissing = false;
     Array<TerrainGrassCandidate> candidates{TerrainAllocator()};
     // 이번 Tick에 지울 구역 가운데 가장 오래 멀었던 것이다.
     TerrainGrassCandidate expired;

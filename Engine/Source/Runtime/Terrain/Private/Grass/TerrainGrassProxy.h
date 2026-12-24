@@ -14,8 +14,9 @@ struct TerrainGrassProxy {
     // 바뀐다.
     ObjectHandle actor;
     uint64 actorSerial = 0;
-    // Actor에 넣은 위치와 숨김이다.
+    // Actor에 넣은 위치와 이동성, 숨김이다.
     Transform placed;
+    bool movable = false;
     bool hidden = false;
 
     // 지형 Actor에서 읽은 값이다. overridesSerial은 재정의가 바뀔 때마다 새 번호다.

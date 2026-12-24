@@ -102,6 +102,7 @@ Result<void> TerrainWorldSubsystem::Initialize(World& world) noexcept {
 void TerrainWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
     const RenderTerrainScene* scene = world.GetRenderTerrainScene();
     if (scene == nullptr || scene->ConnectionSerial() == 0) {
+        grass_.Idle();
         return;
     }
 
