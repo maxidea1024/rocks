@@ -3,7 +3,9 @@
 #include <Abilities/AbilityInputEntry.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Memory/Allocator.h>
+#include <InputActions/InputAction.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectRefs.h>
 #include <Object/StructRefArray.h>
 
 namespace rocks {
@@ -14,6 +16,8 @@ namespace rocks {
 //
 // 예: entries = [{action: IA_Fire, inputTag: Input.Ability.Primary},
 //                {action: IA_Dash, inputTag: Input.Ability.Dash}]
+//     confirmAction = IA_Fire, cancelAction = IA_Dash
+// 조준하는 동안에는 IA_Fire가 쏘지 않고 대상을 고른다.
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
 ROCKS_CLASS()
@@ -25,6 +29,11 @@ public:
     }
 
     ROCKS_PROPERTY(Edit, Category = "Input") StructRefArray<AbilityInputEntry> entries;
+    // 누르면 조준을 확인하고 취소한다(AbilitySystemComponent의 Confirm과 CancelTargeting). 비면
+    // 쓰지 않는다. 둘은 달라야 한다. entries의 액션과 같아도 된다. 그러면 듣는 조준이 있는 누름은
+    // 능력에 가지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Targeting") ObjectRef<input::InputAction> confirmAction;
+    ROCKS_PROPERTY(Edit, Category = "Targeting") ObjectRef<input::InputAction> cancelAction;
 };
 
 } // namespace rocks

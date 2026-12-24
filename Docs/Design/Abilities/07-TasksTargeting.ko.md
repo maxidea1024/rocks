@@ -247,7 +247,7 @@ UE의 `WaitConfirm`은 서버가 예측을 확인하기를 기다리는 것이�
 - `rotation`은 미리보기의 방향이다. 조준하는 동안 바꿀 수 있다. 고른 자리에는 방향이 없으므로 능력은 이 값을 읽어 같은 방향으로 만든다.
 - `placedClass`가 비었거나 Actor가 아니면 `InvalidArgument`, 등록되지 않았으면 `NotFound`로 시작하지 못한다. 미리보기를 만들다가 실패하면 Error를 남기고 미리보기 없이 조준한다. 가늠쇠와 함께 쓸 수 있다.
 
-**입력(AB5a4c).** `AbilityInputMap`에 확인과 취소의 액션을 넣는다. 누르면 컴포넌트의 `Confirm()`과 `CancelTargeting()`을 부른다. UE의 `ConfirmTargetCommand`와 `CancelTargetCommand`다.
+**입력(AB5a4c).** `AbilityInputMap`의 `confirmAction`과 `cancelAction`이 컴포넌트의 `Confirm()`과 `CancelTargeting()`을 부른다(6.7절). UE의 `ConfirmTargetCommand`와 `CancelTargetCommand`다. 듣는 조준이 있는 누름은 능력에 가지 않으므로, 능력을 시작하는 버튼으로 확인도 할 수 있다.
 
 ## 7.5 막힌 것(AB5b)
 

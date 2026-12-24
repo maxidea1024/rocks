@@ -48,9 +48,9 @@ Result<void> AbilityInputMapCookProcessor::Cook(CookContext& context) const noex
 
     if (!issues.IsEmpty()) {
         for (const AbilityInputIssue& issue : issues) {
-            Log::Error(LogAbilitiesCook, "{Path}: {Problem} (entry {Entry})",
+            Log::Error(LogAbilitiesCook, "{Path}: {Problem} ({Field} {Entry})",
                        AbilityCookPath(context), DescribeAbilityInputIssue(issue.kind),
-                       issue.entry);
+                       DescribeAbilityInputUse(issue.use), issue.entry);
         }
 
         return AbilityCookFail(context, AssetDiagnosticCode::InvalidAbilityInputMap,

@@ -2,6 +2,9 @@
 
 #include <Abilities/AbilityInputIssue.h>
 #include <Abilities/AbilityInputTemplate.h>
+#include <Abilities/AbilityInputUse.h>
+#include <Abilities/ConfirmAnswer.h>
+#include <Abilities/Tasks/WaitConfirmTask.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
@@ -44,6 +47,15 @@ constexpr uint64 MissingPackage = 0x3f;
 constexpr uint64 ContextIdHigh = 0x4142494e;
 // 표의 항목 수다.
 constexpr usize EntryCount = 2;
+
+// 표에 무엇을 더 적는지다.
+enum class MapLayout : uint8 {
+    Plain,
+    // 첫 액션이 확인이고 둘째 액션이 취소다.
+    Answers,
+    // 첫 액션이 DashTag도 누른다.
+    Shared,
+};
 
 // 다시 만들어진 객체 하나다.
 struct Regenerated {
@@ -113,13 +125,20 @@ struct PlayerRig {
 
 // 액션 둘(패키지 1, 2)을 PrimaryTag와 DashTag에 잇는 표(패키지 3)가 있는 Pawn이다.
 struct BindingScene : GrantPreloadScene {
-    explicit BindingScene(AssetId map = Id(3), float holdSeconds = 0.0f) noexcept
+    explicit BindingScene(AssetId map = Id(3), float holdSeconds = 0.0f,
+                          MapLayout layout = MapLayout::Plain) noexcept
         : player(world.system) {
         const ObjectHandle primary = assets.Action();
         const ObjectHandle dash = assets.Action();
         const ObjectHandle inputs = assets.InputMap();
         assets.AddInput(inputs, primary, PrimaryTag);
         assets.AddInput(inputs, dash, DashTag);
+        if (layout == MapLayout::Answers) {
+            assets.SetAnswers(inputs, primary, dash);
+        } else if (layout == MapLayout::Shared) {
+            assets.AddInput(inputs, primary, DashTag);
+        }
+
         Publish();
         player.Add(Id(1), "SpaceBar", holdSeconds);
         player.Add(Id(2), "F");
@@ -164,6 +183,26 @@ struct BindingScene : GrantPreloadScene {
         return given.Value();
     }
 
+    // 도는 능력 ability가 확인이나 취소를 기다린다. 답은 journal에 적지 않고 answers에 센다.
+    void Await(const AbilityHandle& ability) noexcept {
+        const auto task = WaitConfirmTask::Start(
+            world.Get<ability_test::TestAbility>(Abilities().AbilityObject(ability)), {},
+            [this](ConfirmAnswer answer) noexcept {
+                ++(answer == ConfirmAnswer::Confirmed ? confirmed : cancelled);
+            });
+        if (!task) {
+            platform::Fatal("Test confirmation could not be awaited");
+        }
+    }
+
+    // 지난 확인 뒤 들은 답이 이만큼인지다. 본 것은 비운다.
+    bool Answered(uint32 confirms, uint32 cancels) noexcept {
+        const bool matched = confirmed == confirms && cancelled == cancels;
+        confirmed = 0;
+        cancelled = 0;
+        return matched;
+    }
+
     // 입력을 전달하고 World를 한 프레임 흘린다.
     void Step(std::initializer_list<InputEvent> events = {}, bool reachesLayer = true) noexcept {
         player.Frame(reachesLayer ? &world.Get<InputComponent>(layer).Bindings() : nullptr,
@@ -185,6 +224,8 @@ struct BindingScene : GrantPreloadScene {
     ObjectHandle pawn;
     ObjectHandle component;
     ObjectHandle layer;
+    uint32 confirmed = 0;
+    uint32 cancelled = 0;
 };
 
 } // namespace
@@ -216,6 +257,52 @@ TEST(AbilityInputMap_BuildsEntriesInOrder) {
     const auto empty = scene.BuildInputMap(scene.InputMap());
     CHECK(empty && empty.Value()->Inputs().IsEmpty());
     CHECK(scene.BuildInputMap(primary).Error() == ErrorCode::TypeMismatch);
+}
+
+// 확인과 취소가 항목보다 먼저다. 항목과 같은 액션이어도 된다.
+TEST(AbilityInputMap_BuildsAnswersFirst) {
+    EffectScene scene;
+    const ObjectHandle map = scene.InputMap();
+    const ObjectHandle primary = scene.Action();
+    const ObjectHandle dash = scene.Action();
+    scene.AddInput(map, primary, PrimaryTag);
+    scene.SetAnswers(map, primary, dash);
+    CHECK(scene.InputIssues(map).IsEmpty());
+    const auto built = scene.BuildInputMap(map);
+    REQUIRE(built);
+    const Span<const AbilityInputTemplate> entries = built.Value()->Inputs();
+    REQUIRE(entries.Size() == 3);
+    CHECK(entries[0].use == AbilityInputUse::Confirm && entries[1].use == AbilityInputUse::Cancel &&
+          entries[2].use == AbilityInputUse::Ability);
+    CHECK(entries[0].action == entries[2].action && entries[0].action != entries[1].action);
+    // 하나만 정해도 된다.
+    scene.SetAnswers(map, {}, dash);
+    const auto cancelOnly = scene.BuildInputMap(map);
+    REQUIRE(cancelOnly && cancelOnly.Value()->Inputs().Size() == 2);
+    CHECK(cancelOnly.Value()->Inputs()[0].use == AbilityInputUse::Cancel);
+}
+
+TEST(AbilityInputMap_ReportsBrokenAnswers) {
+    using Kind = AbilityInputIssue::Kind;
+    EffectScene scene;
+    const ObjectHandle map = scene.InputMap();
+    const ObjectHandle action = scene.Action();
+    const ObjectHandle lost = scene.Action();
+    scene.SetAnswers(map, action, action);
+    const auto same = scene.InputIssues(map);
+    REQUIRE(same.Size() == 1);
+    CHECK((same[0] == AbilityInputIssue{Kind::CancelIsConfirm, 0, AbilityInputUse::Cancel}));
+    scene.SetAnswers(map, lost, action);
+    scene.AddInput(map, action, {});
+    scene.Discard(lost);
+    const auto broken = scene.InputIssues(map);
+    REQUIRE(broken.Size() == 2);
+    CHECK((broken[0] == AbilityInputIssue{Kind::UnreadableAction, 0, AbilityInputUse::Confirm}));
+    CHECK((broken[1] == AbilityInputIssue{Kind::MissingTag, 0, AbilityInputUse::Ability}));
+    AbilityLogs logs;
+    scene.SetAnswers(map, action, action);
+    CHECK(scene.BuildInputMap(map).Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Took(2, 0, "the entry has no tag (entry 0)"));
 }
 
 TEST(AbilityInputMap_ReportsEveryProblem) {
@@ -279,6 +366,110 @@ TEST(AbilityInputBinding_PressesFromActions) {
     CHECK(scene.journal.Took("release2") && scene.BindingCount() == 0);
     scene.Step({InputEvent::KeyDown(Key::Space)});
     CHECK(scene.journal.Took("") && scene.Abilities().UnbindInput() && logs.Took(0));
+}
+
+// 확인을 기다리는 조준이 있으면 그 누름은 능력에 가지 않는다. 능력을 시작시킨 누름이 그 능력의
+// 조준을 확인하지 않는다. 오래 눌러야 하는 액션도 그렇다.
+TEST(AbilityInputBinding_AnswersInsteadOfPressing) {
+    for (const float hold : {0.0f, 0.15f}) {
+        AbilityLogs logs;
+        BindingScene scene(GrantPreloadScene::Id(3), hold, MapLayout::Answers);
+        const AbilityHandle ability = scene.Listen(PrimaryTag);
+        (void)scene.Listen(DashTag);
+        REQUIRE(scene.Bind());
+        scene.Settle();
+        CHECK(scene.BindingCount() == EntryCount);
+        auto hook = decltype(scene.probe.hook)::TryCreate(
+            scene.world.system,
+            [&](ability_test::TestAbilityCall call, ability_test::TestAbility&) noexcept {
+                if (call == ability_test::TestAbilityCall::Activate) {
+                    scene.Await(ability);
+                }
+            });
+        REQUIRE(hook);
+        scene.probe.hook = Move(hook.Value());
+        const auto press = [&](const InputEvent& down, const InputEvent& up) noexcept {
+            scene.Step({down});
+            scene.Step();
+            scene.Step();
+            scene.Step({up});
+            scene.Step();
+        };
+        const InputEvent down = InputEvent::KeyDown(Key::Space);
+        const InputEvent up = InputEvent::KeyUp(Key::Space);
+        press(down, up);
+        CHECK(scene.journal.Took("can1 Activated1 activate1 release1") && scene.Answered(0, 0));
+        scene.probe.hook.Reset();
+        press(down, up);
+        CHECK(scene.journal.Took("") && scene.Answered(1, 0));
+        // 듣는 조준이 없으면 능력의 입력이다.
+        press(down, up);
+        CHECK(scene.journal.Took("press1 release1") && scene.Answered(0, 0));
+        scene.Await(ability);
+        scene.Step({InputEvent::KeyDown(Key::F)});
+        CHECK(scene.journal.Took("") && scene.Answered(0, 1));
+        // 답한 뒤에도 누르고 있던 것은 다시 눌러야 한다.
+        scene.Step();
+        CHECK(scene.journal.Took(""));
+        scene.Step({InputEvent::KeyUp(Key::F)});
+        scene.Step({InputEvent::KeyDown(Key::F)});
+        CHECK(scene.journal.Took("can2 Activated2 activate2") && logs.Took(0));
+    }
+}
+
+// 위의 층이 막은 동안 끝난 확인은 다음 누름에서 다시 듣는다.
+TEST(AbilityInputBinding_AnswersEachPress) {
+    BindingScene scene(GrantPreloadScene::Id(3), 0.0f, MapLayout::Answers);
+    const AbilityHandle ability = scene.Listen(PrimaryTag);
+    REQUIRE(scene.Abilities().TryActivate(ability));
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    scene.journal.Clear();
+    scene.Await(ability);
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.Answered(1, 0));
+    scene.Await(ability);
+    scene.Step();
+    scene.Step({}, false);
+    scene.Step();
+    CHECK(scene.Answered(0, 0));
+    scene.Step({InputEvent::KeyUp(Key::Space)});
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.Answered(1, 0) && scene.journal.Took(""));
+}
+
+// 답을 듣는 함수가 이음을 풀어도 된다. 그 누름은 능력에 가지 않는다.
+TEST(AbilityInputBinding_UnbindsInsideAnAnswer) {
+    BindingScene scene(GrantPreloadScene::Id(3), 0.0f, MapLayout::Answers);
+    const AbilityHandle ability = scene.Listen(PrimaryTag);
+    REQUIRE(scene.Abilities().TryActivate(ability));
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    scene.journal.Clear();
+    const auto task = WaitConfirmTask::Start(
+        scene.world.Get<ability_test::TestAbility>(scene.Abilities().AbilityObject(ability)), {},
+        [&](ConfirmAnswer) noexcept { CHECK(scene.Abilities().UnbindInput()); });
+    REQUIRE(task);
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.journal.Took("") && scene.BindingCount() == 0);
+}
+
+// 한 액션이 태그 둘을 누르면 표의 순서로 누르고 뗀다.
+TEST(AbilityInputBinding_PressesInTheOrderOfTheMap) {
+    BindingScene scene(GrantPreloadScene::Id(3), 0.0f, MapLayout::Shared);
+    (void)scene.Listen(PrimaryTag);
+    (void)scene.Listen(DashTag);
+    REQUIRE(scene.Bind());
+    scene.Settle();
+    CHECK(scene.BindingCount() == EntryCount);
+    scene.Step({InputEvent::KeyDown(Key::Space)});
+    CHECK(scene.journal.Took("can1 Activated1 activate1 can2 Activated2 activate2"));
+    // 다른 액션이 같은 태그를 누르고 있으면 뗀 것이 아니다.
+    scene.Step({InputEvent::KeyDown(Key::F)});
+    scene.Step({InputEvent::KeyUp(Key::Space)});
+    CHECK(scene.journal.Took("release1"));
+    scene.Step({InputEvent::KeyUp(Key::F)});
+    CHECK(scene.journal.Took("release2"));
 }
 
 // 화면의 버튼이 함께 누르고 있으면 풀어도 눌린 채다.

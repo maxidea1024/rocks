@@ -91,6 +91,13 @@ struct EffectScene {
     // map에 항목을 더한다. 빈 액션과 빈 태그는 채우지 않는다.
     void AddInput(ObjectHandle map, ObjectHandle action, StringView tag) noexcept;
 
+    // map의 확인과 취소의 액션을 정한다.
+    void SetAnswers(ObjectHandle map, ObjectHandle confirm, ObjectHandle cancel) noexcept {
+        AbilityInputMap& data = Get<AbilityInputMap>(map);
+        Link<AbilityInputMap>(map, data.confirmAction, confirm);
+        Link<AbilityInputMap>(map, data.cancelAction, cancel);
+    }
+
     // 새 패키지의 대표 에셋인 능력 정의다. 클래스는 TestAbility다.
     ObjectHandle Definition() noexcept;
 

@@ -304,6 +304,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityInputMap::cancelAction",
+      "id": "41d1d3d0426f4f16a711b8ef8e74ed21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityInputMap::confirmAction",
+      "id": "1defa38d61ed4b64bcb1ecec0bc18fd6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityInputMap::entries",
       "id": "96e1d56869b44934822cced22986330d",
       "aliases": [],
