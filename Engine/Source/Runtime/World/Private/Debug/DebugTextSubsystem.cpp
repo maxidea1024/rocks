@@ -104,8 +104,9 @@ bool DebugTextSubsystem::IsExpired(const DebugTextEntry& entry) const noexcept {
     }
 
     // −1이 아닌 음수는 0과 같다(UE).
-    return clock.GameTimeSeconds() - entry.startSeconds >=
-           static_cast<double>(math::Max(entry.duration, 0.0f));
+    // 정밀도를 맞춘다. 한 프레임 시간을 그대로 넘긴 글자가 반올림 때문에 한 번 더 보이지 않는다.
+    return static_cast<float>(clock.GameTimeSeconds() - entry.startSeconds) >=
+           math::Max(entry.duration, 0.0f);
 }
 
 void DebugTextSubsystem::RemoveExpired() noexcept {
@@ -229,11 +230,12 @@ void DebugTextSubsystem::NoteShown() noexcept {
         return;
     }
 
-    const double now = world_->Clock().GameTimeSeconds();
+    // 처음 보인 프레임도 보인 시간에 넣는다(UE는 그린 바로 뒤에 그 프레임의 시간을 뺀다).
+    const double start = world_->Clock().GameTimeSeconds() - world_->LastStep().deltaSeconds;
     for (DebugTextEntry& entry : entries_) {
         if (!entry.shown) {
             entry.shown = true;
-            entry.startSeconds = now;
+            entry.startSeconds = start;
         }
     }
 

@@ -60,7 +60,7 @@ public:
         return Result<void>::Success();
     }
 
-    // 글자를 붙인 다각형의 area 번호와 이름을 줄로 낸다.
+    // 글자를 붙인 다각형의 area 번호와 이름을 줄로 내고 빈 줄로 끝낸다.
     void AddAreaLines(NamePool* names) noexcept {
         bool titled = false;
         for (usize area = 0; area < NavMaxAreas; ++area) {
@@ -85,6 +85,10 @@ public:
             }
 
             out_.AddLine(line.View());
+        }
+
+        if (titled) {
+            out_.AddLine("");
         }
     }
 

@@ -284,7 +284,7 @@ TEST(DebugText_GroupsStayTogether) {
     CHECK(texts.Texts().IsEmpty());
 }
 
-// 시간은 처음 보인 때부터 잰다. 아무리 짧아도 한 번은 보인다.
+// 시간은 처음 보인 프레임부터 잰다. 아무리 짧아도 한 번은 보인다.
 TEST(DebugText_LifetimeStartsWhenShown) {
     TextWorld fixture(TextWorldKind::Plain);
     REQUIRE(fixture.ready);
@@ -293,16 +293,16 @@ TEST(DebugText_LifetimeStartsWhenShown) {
     REQUIRE(texts.Add(Somewhere, "0", Lasting(0.0f)));
     REQUIRE(texts.Add(Somewhere, "s", Lasting(Frame / 1024.0f)));
     REQUIRE(texts.Add(Somewhere, "n", Lasting(-2.0f)));
+    REQUIRE(texts.Add(Somewhere, "1", Lasting(Frame)));
     REQUIRE(texts.Add(Somewhere, "3", Lasting(Frame * 3.0f)));
     REQUIRE(texts.Add(Somewhere, "p", Lasting(DebugTextPersistent)));
     // Tick 밖에서 넣은 글자도 보이기 전에는 빠지지 않는다.
     REQUIRE(fixture.Tick());
-    CHECK(Reads(texts, "0sn3p"));
+    CHECK(Reads(texts, "0sn13p"));
+    // 보인 프레임의 시간이 든다. 같은 프레임에 두 번 알려도 한 번만 센다.
     texts.NoteShown();
-    CHECK(Reads(texts, "s3p"));
+    CHECK(Reads(texts, "3p"));
     texts.NoteShown();
-    CHECK(Reads(texts, "s3p"));
-    REQUIRE(fixture.Tick());
     CHECK(Reads(texts, "3p"));
     REQUIRE(fixture.Tick());
     CHECK(Reads(texts, "3p"));
@@ -385,19 +385,37 @@ TEST(DebugText_RedrawnTextsFitTheLimitEveryFrame) {
     CHECK(logs.Warnings() == before);
 }
 
+// 그 프레임의 시간만큼 보이게 다시 넣는 글자는 프레임 길이가 바뀌어도 겹치지 않는다.
+TEST(DebugText_FrameLongTextsNeverOverlap) {
+    TextWorld fixture(TextWorldKind::Plain);
+    REQUIRE(fixture.ready);
+    DebugTextSubsystem& texts = fixture.Texts();
+    constexpr double Lengths[] = {1.0 / 60.0, 1.0 / 90.0, 1.0 / 75.0, 1.0 / 144.0, 1.0 / 60.0};
+    for (uint32 round = 0; round < 200; ++round) {
+        for (const double seconds : Lengths) {
+            // Actor Tick처럼 이 프레임의 시간으로 넣는다.
+            REQUIRE(texts.Add(Somewhere, "a", Lasting(static_cast<float>(seconds))));
+            REQUIRE(fixture.world->Tick(seconds));
+            REQUIRE(Reads(texts, "a"));
+            texts.NoteShown();
+            REQUIRE(texts.Texts().IsEmpty());
+        }
+    }
+}
+
 // 편집 World에서도 보인 글자는 시간이 되면 빠지고, 보이지 않는 글자도 쌓이지 않는다.
 TEST(DebugText_ExpiresInEditorWorlds) {
     TextWorld fixture(TextWorldKind::Editor);
     REQUIRE(fixture.ready);
     DebugTextSubsystem& texts = fixture.Texts();
     REQUIRE(texts.Add(Somewhere, "0", Lasting(0.0f)));
-    REQUIRE(texts.Add(Somewhere, "2", Lasting(static_cast<float>(FrameSeconds) * 2.0f)));
+    REQUIRE(texts.Add(Somewhere, "3", Lasting(static_cast<float>(FrameSeconds) * 3.0f)));
     REQUIRE(fixture.world->UpdateEditorFrame(FrameSeconds));
     texts.NoteShown();
-    CHECK(Reads(texts, "2"));
+    CHECK(Reads(texts, "3"));
     REQUIRE(fixture.world->UpdateEditorFrame(FrameSeconds));
     texts.NoteShown();
-    CHECK(Reads(texts, "2"));
+    CHECK(Reads(texts, "3"));
     REQUIRE(fixture.world->UpdateEditorFrame(FrameSeconds));
     texts.NoteShown();
     CHECK(texts.Texts().IsEmpty());

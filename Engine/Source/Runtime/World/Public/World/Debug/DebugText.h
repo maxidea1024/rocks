@@ -54,7 +54,8 @@ struct DebugTextEntry {
     ObjectHandle baseActor{};
     // 넣은 World 프레임(GameClock::FrameIndex)이다.
     uint64 frame = 0;
-    // 시간을 재기 시작한 게임 시각(초)이다. 처음 보인 때이고, 아직 보이지 않았으면 넣은 때다.
+    // 시간을 재기 시작한 게임 시각(초)이다. 처음 보인 프레임의 시작이고, 아직 보이지 않았으면 넣은
+    // 때다.
     double startSeconds = 0.0;
     // 한 번이라도 보였다(DebugTextSubsystem::NoteShown).
     bool shown = false;

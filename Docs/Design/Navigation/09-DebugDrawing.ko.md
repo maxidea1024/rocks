@@ -131,7 +131,7 @@ public:
 | `navigation.draw_polygon_labels` | 다각형마다 `Index Tile/Poly: [tile : 다각형]` | `bDrawPolygonLabels` |
 | `navigation.draw_polygon_costs` | `Cost Default/Fixed: [이동 : 진입]`. 기본 filter의 값이다 | `bDrawDefaultPolygonCost` |
 | `navigation.draw_polygon_flags` | `Flags Poly/Area: [다각형 : area]` | `bDrawPolygonFlags` |
-| `navigation.draw_polygon_areas` | `AreaID: 번호`. 화면 줄에 나온 area의 번호와 이름을 붙인다 | `bDrawPolygonAreaIDs` |
+| `navigation.draw_polygon_areas` | `AreaID: 번호`. 화면 줄에 나온 area의 번호와 이름을 붙이고 빈 줄로 끝낸다 | `bDrawPolygonAreaIDs` |
 | `navigation.draw_build_time_labels` | tile마다 지은 시간(ms) | `bDrawTileBuildTimes` |
 | `navigation.draw_information` | 화면 왼쪽의 요약 | `bDrawOnScreenInformation` |
 
@@ -139,7 +139,7 @@ public:
 - **tile 글자**의 자리는 tile 상자의 가운데를 navmesh에 투영한 곳이다. 먼저 tile 폭의 1/100 안에서 찾고, 없으면 절반 안에서 찾는다. 그래도 없으면 상자의 윗면 가운데다. 좌표마다 하나이고, 지은 시간도 켜져 있으면 그 아래 줄에 붙인다.
 - 자리는 면처럼 `draw_offset`만큼 올린다.
 - 선 거리(`draw_distance`) 안의 자리만 낸다. 가까운 tile부터 넣는다.
-- **요약**은 그리는 agent마다 이 차례다: 다시 지어야 하면 그 알림, agent 번호와 갱신 방식, navmesh가 없으면 그 알림만, agent 반경과 높이, 셀 크기와 높이와 오르는 높이, 영역 나누기, tile 수. 켜진 것이 있으면 활성 tile 수, invoker 수, 짓는 중과 남은 tile 수. 그다음 smart link 수. `draw_build_times`나 `draw_build_time_labels`가 켜져 있으면 지은 시간의 평균, 최소와 최대, 합, 100 m²마다와 1 km²마다의 시간도 낸다. agent 사이는 한 줄을 띄운다.
+- **요약**은 그리는 agent마다 이 차례다: 전체 다시 짓기를 기다리면(미룬 경계 바뀜 포함) 그 알림, agent 번호와 갱신 방식, navmesh가 없으면 그 알림만, agent 반경과 높이, 셀 크기와 높이와 오르는 높이, 영역 나누기, tile 수, smart link 수. 켜진 것이 있으면 활성 tile 수, invoker 수, 짓는 중과 남은 tile 수. 남은 수에는 짓는 중인 것도 든다. `draw_build_times`나 `draw_build_time_labels`가 켜져 있으면 지은 시간의 평균, 최소와 최대, 합, 100 m²마다와 1 km²마다의 시간도 낸다. agent 사이는 한 줄을 띄운다.
 - 글자는 진단이라 번역하지 않는다.
 
 ## 9.8 단계
@@ -173,7 +173,7 @@ public:
 - **다각형 글자**: 넷을 하나씩과 함께 켰을 때의 내용과 차례, 가운데 자리, 링크 다각형은 없음, 비용과 flag가 다른 area, 나온 area만 화면 줄에 번호 차례로.
 - **tile 글자**: 좌표, 투영한 자리와 투영이 없을 때의 자리, 지은 시간은 좌표마다 하나, 시간이 없는 tile(레벨 데이터)은 없음.
 - **거리와 상한**: 선 거리의 안과 밖, 가까운 tile이 남음.
-- **요약**: 갱신 방식마다, 활성 tile과 invoker, 짓는 중과 남은 수, 지은 시간의 다섯 값, navmesh가 없는 agent, agent가 둘일 때의 빈 줄.
+- **요약**: 갱신 방식마다, 다시 짓기를 기다리는 동안의 알림, 활성 tile과 invoker, 짓는 중과 남은 수, 지은 시간의 다섯 값, navmesh가 없는 agent, agent가 둘일 때의 빈 줄(area 목록이 끼어도).
 - **World**: 모두 꺼짐이 기본, `navigation.draw`가 꺼지면 없음, 글자 목록이 없는 World, 스트리밍 셀이 내려가면 그 글자도 없음.
 
 ## 9.10 UE와 다른 점(8.11절에서 이어짐)
@@ -192,3 +192,6 @@ public:
 76. 지은 시간을 압축 층과 navigation 자료로 나누어 재지 않는다. 합만 낸다.
 77. tile 글자에 층 번호가 없다. Rocks의 tile은 층을 나누지 않고 좌표마다 하나다.
 78. 요약에 navigation data 목록과 main navigation data가 없다. Rocks는 agent 번호가 그 구실을 한다.
+79. 요약도 기본이 꺼짐이다. UE `bDrawOnScreenInformation`은 켜짐이다.
+80. 다시 지어야 한다는 알림은 전체 다시 짓기를 기다릴 때만 낸다. UE `NeedsRebuild`는 navmesh가 없거나 tile 작업이 남아도 참이다. Rocks는 그 둘을 따로 보인다("No navmesh", 남은 tile 수).
+81. 지은 시간 글자에 tile 해상도와 삼각형 수가 없다.

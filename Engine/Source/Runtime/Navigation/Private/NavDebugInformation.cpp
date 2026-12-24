@@ -110,17 +110,18 @@ void AddNavMeshInformation(const NavMesh& navMesh, const NavDebugInformation& in
                  static_cast<double>(agent.maxStepHeight));
     AddFormatted(out, "Region part {}", PartitioningText(generation.partitioning));
     AddFormatted(out, "Tile count: {}", navMesh.TileCount());
+    AddFormatted(out, "Smart links: {}", information.smartLinks);
     if (information.activeTilesOnly) {
         AddFormatted(out, "Active tiles: {}", information.activeTiles);
         AddFormatted(out, "Invoker locations: {}", information.invokers);
     }
 
     if (information.runningTiles > 0 || information.waitingTiles > 0) {
+        // 남은 수에는 짓는 중인 tile도 든다(UE).
         AddFormatted(out, "Tile jobs running/remaining: {} / {}", information.runningTiles,
-                     information.waitingTiles);
+                     information.runningTiles + information.waitingTiles);
     }
 
-    AddFormatted(out, "Smart links: {}", information.smartLinks);
     if (information.buildTimes) {
         AddBuildTimes(*NavMeshInternal::StateOf(navMesh), out);
     }

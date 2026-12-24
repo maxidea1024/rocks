@@ -147,7 +147,9 @@ NavigationWorldSubsystem::InformationOf(usize agent,
     navigation::NavDebugInformation information;
     information.agent = agent;
     information.generation = runtimeGeneration_;
-    information.needsRebuild = fullRebuildRequested_;
+    // 경계가 바뀌면 마지막 바뀜에서 잠시 기다렸다가 전체를 다시 짓는다.
+    information.needsRebuild =
+        fullRebuildRequested_ || (dynamic_ && dynamic_->boundsRebuildScheduled);
     information.activeTilesOnly = activeTiles_;
     information.smartLinks = customLinks_ ? customLinks_->entries.Size() : 0;
     information.buildTimes = config.options.buildTimes || config.labels.buildTimes;

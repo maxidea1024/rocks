@@ -422,6 +422,11 @@ bool Run(AttachFixture& fixture, StringView line) noexcept {
     return context.ExecuteConsoleLine(line, nullptr) && context.Sync();
 }
 
+} // namespace
+
+#if ROCKS_DEBUG_DRAWING
+namespace {
+
 // 공급자를 원점의 view로 부른 결과다.
 const LineBatcher& Drawn(AttachFixture& fixture) noexcept {
     LineBatchSubsystem& lines = *fixture.world->GetSubsystem<LineBatchSubsystem>();
@@ -432,7 +437,6 @@ const LineBatcher& Drawn(AttachFixture& fixture) noexcept {
 
 } // namespace
 
-#if ROCKS_DEBUG_DRAWING
 TEST(NavDebugDraw_CVarTurnsWorldDrawingOn) {
     AttachFixture fixture(DebugDrawWorld{});
     REQUIRE(fixture.ready && fixture.AddWideFloor() && fixture.world->BeginPlay());

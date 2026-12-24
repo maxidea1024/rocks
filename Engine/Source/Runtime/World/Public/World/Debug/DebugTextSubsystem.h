@@ -35,7 +35,8 @@ inline constexpr uint64 DebugTextUnshownKeepFrames = 1;
 //   texts->NoteShown();
 //
 // - 차례는 넣은 차례다. 다만 같은 묶음의 글자는 이어져 있다.
-// - 시간은 처음 보인 때부터 게임 시각으로 잰다. World가 멈추면 흐르지 않는다. 시간이 다 된 글자는
+// - 시간은 처음 보인 프레임부터(그 프레임도 넣어) 게임 시각으로 잰다. World가 멈추면 흐르지 않는다.
+// 시간이 다 된 글자는
 //   NoteShown이 바로 빼므로, 매 프레임 다시 넣는 글자(duration 0)가 앞 프레임 것과 겹치지 않는다.
 //   편집 World도 같다. 아무도 보여 주지 않으면 DebugTextUnshownKeepFrames 프레임
 //   뒤에 넣은 때부터 잰다.

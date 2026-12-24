@@ -195,7 +195,7 @@ TEST(NavDebugLabels_PolygonText) {
 
         // 이름을 읽을 pool이 없으면 번호만 낸다.
         if (labels.polygonAreas) {
-            CHECK(ReadsLines(texts, {"Areas:", "  1", "  63"}));
+            CHECK(ReadsLines(texts, {"Areas:", "  1", "  63", ""}));
         } else {
             CHECK(texts.Lines().IsEmpty());
         }
@@ -245,7 +245,7 @@ TEST(NavDebugLabels_AreaLinesAreNamed) {
     labels.polygonCosts = true;
     NavDebugDrawOptions drawing;
     REQUIRE(AddNavMeshLabels(navMesh, labels, drawing, &names.pool, Center, texts));
-    CHECK(ReadsLines(texts, {"Areas:", "  2: Mud", "  63: Default"}));
+    CHECK(ReadsLines(texts, {"Areas:", "  2: Mud", "  63: Default", ""}));
     usize muddy = 0;
     for (const DebugTextLabel& label : texts.Labels()) {
         muddy += texts.TextOf(label) == "Cost Default/Fixed: [3.000 : 7.500]\nAreaID: 2" ? 1u : 0u;
@@ -258,7 +258,7 @@ TEST(NavDebugLabels_AreaLinesAreNamed) {
     drawing.distance = 1500.0;
     REQUIRE(AddNavMeshLabels(navMesh, labels, drawing, &names.pool, Vec3d(WideHalf, WideHalf, 0.0),
                              texts));
-    CHECK(!texts.Labels().IsEmpty() && ReadsLines(texts, {"Areas:", "  63: Default"}));
+    CHECK(!texts.Labels().IsEmpty() && ReadsLines(texts, {"Areas:", "  63: Default", ""}));
 
     // 글자가 하나도 없으면 제목도 없다.
     texts.Clear();
@@ -455,9 +455,9 @@ TEST(NavDebugInformation_BasicLines) {
     CHECK(ReadsLines(texts, {"*** NAVMESH NEEDS TO BE REBUILT ***", "Navmesh of agent 2 (Dynamic)",
                              "AgentRadius 34.0, AgentHeight 144.0",
                              "CellSize 19.0, CellHeight 10.0, AgentMaxStepHeight 35.0",
-                             "Region part Watershed", "Tile count: 36", "Active tiles: 9",
-                             "Invoker locations: 1", "Tile jobs running/remaining: 2 / 0",
-                             "Smart links: 5", ""}));
+                             "Region part Watershed", "Tile count: 36", "Smart links: 5",
+                             "Active tiles: 9", "Invoker locations: 1",
+                             "Tile jobs running/remaining: 2 / 2", ""}));
 
     // navmesh가 없는 agent다.
     texts.Clear();
@@ -507,6 +507,11 @@ bool Run(AttachFixture& fixture, StringView line) noexcept {
     return context.ExecuteConsoleLine(line, nullptr) && context.Sync();
 }
 
+} // namespace
+
+#if ROCKS_DEBUG_DRAWING
+namespace {
+
 // 공급자를 원점의 view로 부른 결과다.
 const DebugTextBatch& TextsOf(AttachFixture& fixture) noexcept {
     DebugTextSubsystem& texts = *fixture.world->GetSubsystem<DebugTextSubsystem>();
@@ -528,7 +533,6 @@ usize CountLabelsWith(AttachFixture& fixture, StringView part) noexcept {
 
 } // namespace
 
-#if ROCKS_DEBUG_DRAWING
 // CVar마다 그 글자만 나오고, navigation.draw가 꺼지면 없다.
 TEST(NavDebugLabels_CVarsChooseTexts) {
     AttachFixture fixture(DebugDrawWorld{});
@@ -563,7 +567,7 @@ TEST(NavDebugLabels_CVarsChooseTexts) {
 
     // 이름은 World의 pool에서 읽는다.
     REQUIRE(Run(fixture, "navigation.draw_polygon_areas true"));
-    CHECK(ReadsLines(TextsOf(fixture), {"Areas:", "  63: Default"}));
+    CHECK(ReadsLines(TextsOf(fixture), {"Areas:", "  63: Default", ""}));
     REQUIRE(Run(fixture, "navigation.draw_polygon_areas false"));
 
     REQUIRE(Run(fixture, "navigation.draw_information true"));
@@ -606,8 +610,41 @@ TEST(NavDebugInformation_FollowsChosenAgents) {
 
     REQUIRE(second > 0);
     CHECK(both.TextOf(both.Lines()[second - 1]).IsEmpty());
+    // area 목록이 끼어도 사이는 빈 줄이다.
+    REQUIRE(Run(fixture, "navigation.draw_polygon_areas true"));
+    const DebugTextBatch& named = TextsOf(fixture);
+    REQUIRE(CountLinesFrom(named, "Areas:") == 2);
+    for (usize i = 1; i < named.Lines().Size(); ++i) {
+        if (named.TextOf(named.Lines()[i]).StartsWith("Navmesh of agent") ||
+            named.TextOf(named.Lines()[i]) == "Areas:") {
+            CHECK(named.TextOf(named.Lines()[i - 1]).IsEmpty());
+        }
+    }
+
     REQUIRE(Run(fixture, "navigation.draw_agent 2"));
     CHECK(TextsOf(fixture).IsEmpty());
+}
+
+// 경계가 넓어져 전체 다시 짓기를 기다리는 동안 알림이 나온다.
+TEST(NavDebugInformation_TellsWaitingRebuild) {
+    constexpr StringView Notice = "*** NAVMESH NEEDS TO BE REBUILT ***";
+    // 다시 짓기를 미루는 0.5초를 넘기는 Tick 수다.
+    constexpr uint32 TicksPastDelay = 32;
+    AttachFixture fixture(DebugDrawWorld{.layer = StringView(DynamicLayer)});
+    REQUIRE(fixture.ready && fixture.AddWideFloor() && fixture.world->BeginPlay() &&
+            fixture.Tick());
+    REQUIRE(Run(fixture, "navigation.draw true") &&
+            Run(fixture, "navigation.draw_information true"));
+    CHECK(!HasLine(TextsOf(fixture), Notice));
+    REQUIRE(fixture.world->SpawnActor<NavMeshBoundsVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d(20000.0, 0.0, 0.0), VolumeScale))));
+    REQUIRE(fixture.Tick());
+    CHECK(HasLine(TextsOf(fixture), Notice));
+    for (uint32 tick = 0; tick < TicksPastDelay; ++tick) {
+        REQUIRE(fixture.Tick());
+    }
+
+    CHECK(!HasLine(TextsOf(fixture), Notice));
 }
 
 // 짓는 중인 tile과 기다리는 tile의 수다.
@@ -632,7 +669,7 @@ TEST(NavDebugInformation_CountsTileJobs) {
     REQUIRE(pending > 0);
     char buffer[TextBytes];
     FixedStringBuilder expected(buffer);
-    expected.AppendFormat("Tile jobs running/remaining: 1 / {}", pending);
+    expected.AppendFormat("Tile jobs running/remaining: 1 / {}", pending + 1);
     CHECK(HasLine(TextsOf(fixture), expected.View()));
 }
 
