@@ -12,7 +12,7 @@ namespace rocks {
 // - Paused: 재생이 있고 SetPaused(true)다.
 // - FadingIn: FadeIn으로 시작해 올라가는 중이다.
 // - FadingOut: 다 내린 뒤 끝난다(FadeOut, 0으로 내리는 AdjustVolume).
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class AudioPlayState : uint8 {
     Playing = 0,
     Stopped = 1,

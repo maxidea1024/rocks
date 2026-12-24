@@ -15,6 +15,10 @@
 #include <Engine/Engine.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
+#include <World/Debug/DebugTextSubsystem.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <World/Level.generated.h>
+#include <World/WorldCreationPermit.h>
 
 // 쿠킹한 오디오 에셋을 실제 AssetManager와 ComponentAssetLoader로 읽는 World 시험 장면이다
 // (Docs/Design/AudioSystem 3.63절). 장면마다 PrepareTypes → AddAsset·AddClip(id는 1부터 차례로) →
@@ -51,11 +55,12 @@ struct CookedAudioScene {
 
         subsystems[0] = ComponentAssetLoader::Type();
         subsystems[1] = AudioWorldSubsystem::Type();
+        subsystems[2] = DebugTextSubsystem::Type();
         WorldCreateDesc desc;
         desc.name = name;
         desc.kind = kind;
         desc.beginPlay = kind != WorldKind::Editor;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 2);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 3);
         auto created = audio.engine.CreateWorld(desc);
         world = created ? created.Value() : nullptr;
         return world != nullptr && Loader().BindManager(*rig.manager).IsOk();
@@ -112,6 +117,60 @@ struct CookedAudioScene {
                                           &bulk);
     }
 
+    // 다른 World에서 fill(World&, 레벨 handle)로 채운 레벨을 저장하고, 다시 읽어 이 World의 주
+    // 레벨로 편입한다(맵을 여는 길). fill이 거짓이거나 실패하면 null handle이다.
+    template <class Fill>
+    ObjectHandle OpenMainLevel(Fill&& fill) noexcept {
+        WorldCreateDesc desc;
+        desc.name = "Author";
+        // 편집 World의 레벨만 주 레벨에 필요한 WorldSettings를 가진다.
+        desc.kind = WorldKind::Editor;
+        desc.beginPlay = false;
+        auto author = audio.engine.CreateWorld(desc);
+        if (!author) {
+            return ObjectHandle{};
+        }
+
+        World& source = *author.Value();
+        auto made = source.CreateLevel("Map");
+        if (!made || !fill(source, made.Value())) {
+            return ObjectHandle{};
+        }
+
+        auto bytes =
+            SaveObjectGraph(env.allocator, source.Objects(), source.Access(), made.Value());
+        if (!bytes || !audio.engine.DestroyWorld(&source)) {
+            return ObjectHandle{};
+        }
+
+        auto permit = world->BeginExternalCreation();
+        if (!permit) {
+            return ObjectHandle{};
+        }
+
+        ObjectGraphLoadOptions options;
+        options.worldOnlyCreationKey = permit.Value().CreationKey();
+        auto body = LoadObjectGraph(env.allocator, world->Objects(), world->Objects().Types(),
+                                    world->Access(), bytes.Value().View(), options);
+        if (!body) {
+            return ObjectHandle{};
+        }
+
+        const ObjectHandle level = body.Value().Handle();
+        LevelAdoptOptions adopt;
+        adopt.main = true;
+        return world->AdoptLevel(Move(body.Value()), Move(adopt)) ? level : ObjectHandle{};
+    }
+
+    // OpenMainLevel의 fill이 처음 놓은 Actor다(0번은 WorldSettings다, 없으면 null).
+    ObjectHandle FirstActor(ObjectHandle level) noexcept {
+        ObjectHandle actor;
+        (void)world->With<rocks::Level>(level, [&](rocks::Level& value) noexcept {
+            actor = value.Actors().Size() > 1 ? value.Actors()[1] : ObjectHandle{};
+        });
+        return actor;
+    }
+
     template <class T>
     SoftObjectRef<T> Ref(uint64 id) noexcept {
         SoftObjectRef<T> asset(env.allocator);
@@ -164,7 +223,7 @@ struct CookedAudioScene {
     // 쓰는 동안 살려 두는 원본 패키지다.
     Array<RootRef<Package>> packages;
     Array<float> chunk;
-    WorldSubsystemType subsystems[2];
+    WorldSubsystemType subsystems[3];
     // StartWorld 전에 바꾼다.
     WorldKind kind = WorldKind::Game;
     World* world = nullptr;

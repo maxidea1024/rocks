@@ -4,15 +4,13 @@
 #include <AudioAssets/MixSnapshot.h>
 #include <AudioAssets/ReverbPreset.generated.h>
 #include <AudioAssets/ReverbPreset.h>
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <EngineAudio/ReverbZone.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
-#include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Memory.h>
-#include <World/Level.generated.h>
-#include <World/WorldCreationPermit.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
@@ -202,12 +200,14 @@ TEST(EngineAudioWorldSettings_BrokenReverb) {
         CHECK(SamePeak(scene.Stats().reverbWet, 0.5f));
     }
 
+    // 범위 밖이면 설정 전체 대신 기본값을 쓰므로 기본 페이드(2초)가 끝나야 크기가 0이다.
+    constexpr uint32 DefaultFadeFrames = TestRate * 2 / PumpFrames + CookedSceneStartFrames;
     const float notANumber = platform::BitCast<float>(uint32{0x7fc00000u});
     for (const float broken : {2.0f, notANumber}) {
         REQUIRE(scene.Change([broken](WorldSettings& settings) noexcept {
             settings.defaultReverb.volume = broken;
         }));
-        REQUIRE(scene.audio.Frames(CookedSceneStartFrames));
+        REQUIRE(scene.audio.Frames(DefaultFadeFrames));
         CHECK(SamePeak(scene.Stats().reverbWet, 0.0f));
         REQUIRE(scene.Change(
             [](WorldSettings& settings) noexcept { settings.defaultReverb.volume = 0.5f; }));
@@ -376,40 +376,17 @@ TEST(EngineAudioWorldSettings_MainLevelReplacesSettings) {
     const uint64 room = scene.Stats().reverbPresetKey;
     REQUIRE(room != 0);
 
-    // 다른 World에서 지은 레벨을 저장해 편입 전 본문으로 읽는다.
-    WorldCreateDesc desc;
-    desc.name = "Author";
-    auto author = scene.audio.engine.CreateWorld(desc);
-    REQUIRE(author);
-    auto source = author.Value()->CreateLevel("Map");
-    REQUIRE(source);
-    SpawnParams params;
-    params.level = source.Value();
-    auto settings = author.Value()->SpawnActor<WorldSettings>(params);
-    REQUIRE(settings);
-    REQUIRE(
-        author.Value()->With<WorldSettings>(settings.Value(), [](WorldSettings& value) noexcept {
-            value.defaultReverb.fadeTime = 0.0f;
-            (void)value.defaultReverb.preset.TryAssign(FixedId(HallAsset), StringView());
-        }));
-    auto bytes = SaveObjectGraph(env.allocator, author.Value()->Objects(), author.Value()->Access(),
-                                 source.Value());
-    REQUIRE(bytes);
-    ObjectHandle level;
-    {
-        World& world = *scene.world;
-        auto permit = world.BeginExternalCreation();
-        REQUIRE(permit);
-        ObjectGraphLoadOptions options;
-        options.worldOnlyCreationKey = permit.Value().CreationKey();
-        auto body = LoadObjectGraph(env.allocator, world.Objects(), world.Objects().Types(),
-                                    world.Access(), bytes.Value().View(), options);
-        REQUIRE(body);
-        level = body.Value().Handle();
-        LevelAdoptOptions adopt;
-        adopt.main = true;
-        REQUIRE(world.AdoptLevel(Move(body.Value()), Move(adopt)));
-    }
+    const ObjectHandle level = scene.OpenMainLevel([](World& author, ObjectHandle map) noexcept {
+        return author
+            .With<WorldSettings>(author.LevelWorldSettings(map),
+                                 [](WorldSettings& value) noexcept {
+                                     value.defaultReverb.fadeTime = 0.0f;
+                                     (void)value.defaultReverb.preset.TryAssign(FixedId(HallAsset),
+                                                                                StringView());
+                                 })
+            .IsOk();
+    });
+    REQUIRE(!level.IsNull());
 
     REQUIRE(scene.Run());
     const uint64 hall = scene.Stats().reverbPresetKey;

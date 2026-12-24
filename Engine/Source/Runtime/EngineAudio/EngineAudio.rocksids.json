@@ -52,6 +52,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::disableParameterUpdatesWhilePlaying",
+      "id": "1f531348dc1541f29716495e39ed3e76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AudioComponent::enableHighPassFilter",
       "id": "72fc45a074e94ed491d75aa2fba6a765",
       "aliases": [],
@@ -87,6 +94,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::modulationSettings_",
+      "id": "a1fd15329d2648b296cf4d2eb1ac9642",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AudioComponent::occlusionCheckInterval",
       "id": "dd627c87315a4fc9bb321ac1b50bbebd",
       "aliases": [],
@@ -108,8 +122,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::parameters_",
+      "id": "07c7cbd0762d4faa9e7e9f1b2d53d127",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AudioComponent::pitchMultiplier",
       "id": "3d7b9b7ad54c41318ff48b8af3ad1ad2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::pitchRandomMax",
+      "id": "d50fdc79bf7d43389e7905298034be32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::pitchRandomMin",
+      "id": "407a4a2cd58b4c1784c7243ae3e2933e",
       "aliases": [],
       "retired": false
     },
@@ -192,6 +227,90 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AudioComponent::volumeRandomMax",
+      "id": "8edbdfa15f1e499c8595e4159c6b1b9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioComponent::volumeRandomMin",
+      "id": "fae5b07ebb5f4f339f0c5fc7d39ff0a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ComponentModulationDestination::modulators",
+      "id": "c758e0e9aef1455b97c82012bf96da48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ComponentModulationDestination::value",
+      "id": "6d5b7788c873467daa6a821a04ae7c52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ComponentModulationSettings::highPass",
+      "id": "95daac6b16b04b7c92554541156fa061",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ComponentModulationSettings::highPassRouting",
+      "id": "ced2d80705ea43a085bee28a5c963434",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ComponentModulationSettings::lowPass",
+      "id": "50299b7551e044d582bda2b2f2ed50c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ComponentModulationSettings::lowPassRouting",
+      "id": "cb483531dada49c1aa95a1aa1c27b257",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ComponentModulationSettings::pitch",
+      "id": "6d77a010c8594f20b616f9cf541b3ff5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ComponentModulationSettings::pitchRouting",
+      "id": "bec3acc7e3fc47219b7dd53d7cb2534d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ComponentModulationSettings::volume",
+      "id": "153f141cbaab4f33ba83f02cb5d955f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ComponentModulationSettings::volumeRouting",
+      "id": "3ca1c645d1444c9899df07b99ba1a674",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ReverbZoneComponent::applyReverb",
       "id": "db4dc81ba0f3442d94f9178cfbc1c87f",
       "aliases": [],
@@ -255,6 +374,118 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SoundGraphParameter::bankArray",
+      "id": "9f5c9526282e487bb82e0ec2807a46dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::bankValue",
+      "id": "b6f4487a608744b58c3880034f86129b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::boolArray",
+      "id": "2d610ad420e94b65a2f805365c1d969b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::boolValue",
+      "id": "f64e7b75fa67434987e052169a8654ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::clipArray",
+      "id": "54ab9b159ada46c8a5dcd38602213092",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::clipValue",
+      "id": "610a491ea3d54e81964b0dd7cf371dcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::floatArray",
+      "id": "0f0fe25e272d44b3b161db5491311661",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::floatValue",
+      "id": "bada82e0d9ba43cb9b7c2f264b3cf189",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::intArray",
+      "id": "86a4c30ba0454881aaf9ff8bed973b7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::intValue",
+      "id": "ba74b14bb7194f308d9245d699805d75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::name",
+      "id": "ded3ed73e568419396ca9f53b17c76b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::stringArray",
+      "id": "4eb87d3a3bc94f24a66490453362ded3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::stringValue",
+      "id": "bc22d34c0fd043608f48cbf772d72383",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::timeArray",
+      "id": "e524a643f7c749dfb777f2768a6034ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::timeValue",
+      "id": "f7b37eef20e24720821e9bc3df6fd959",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphParameter::type",
+      "id": "d171bb712bde49dc81676db750f12123",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ZoneBusOverride::bus",
       "id": "b4cc5f2cb0f84f8484ca7a593ff92a85",
       "aliases": [],
@@ -296,9 +527,219 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::AudioComponent::IsPaused",
+      "id": "abbc1899f63841f49328a30b09388eed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::IsPlaying",
+      "id": "1e4fc21a8f2942a199fb14605918f037",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::IsVirtualized",
+      "id": "f84a037ef29447d399665b4b2dc7bba1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::PlayState",
+      "id": "e651a5b4c9824fb9b3830f072c3d3716",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::ResetParameters",
+      "id": "a5a76f70b94e443db8d4e49398dbd000",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::ScriptAdjustVolume",
+      "id": "f3363483bbcc47219157c33f363a1b51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::ScriptFadeIn",
+      "id": "d51576223d4f4369a4c774483f7cf2b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::ScriptFadeOut",
+      "id": "669e9d907d034eedbcb6d9b1bee7c1e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::ScriptPlay",
+      "id": "b286a70eb6384daa8c42863561c53e5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::ScriptPlayFrom",
+      "id": "20d45818d0bc4d7cae9f9840e6ba44fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::ScriptStop",
+      "id": "d686e63849fd4d1fb9cf7680fcd149ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetAttenuationAsset",
+      "id": "1903efd67ab14857897dbc4e2d563e40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetBoolParameter",
+      "id": "b817f017265347bc93825817562c863f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetCategoryAsset",
+      "id": "1c34cadad18d4ac98ff58f29fa2a56b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetFloatParameter",
+      "id": "b1b6d1b749f3473fb7c9195af7e39853",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetHighPassFilter",
+      "id": "511ddbef98124416a2908b0f9c0ef5d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetIntParameter",
+      "id": "1633901df60840fcb81ef49f0a5f5f3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetLowPassFilter",
+      "id": "bb0dfdcf0e99489d8282bab38f79f492",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetPaused",
+      "id": "c66a8eae27604418a51ce130376d447a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetPitchMultiplier",
+      "id": "fac46df030864aeaa203b4ae527c19a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetSoundAsset",
+      "id": "2fae9f6de9624bf29fe8b9e8a9bdbdcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetStringParameter",
+      "id": "7dc89681f1284b0ca24fa4e0fc116ad1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetTimeParameter",
+      "id": "6d904922a8cf4a7381ef51467bd97964",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::SetVolumeMultiplier",
+      "id": "59d9a399902d4761a1f00bcb9438ac12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AudioComponent::TriggerParameter",
+      "id": "8e57e9122015482fa2586875827380ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::AmbientSound::audio",
+      "id": "a82a509f9fbc4fef95a0fa07bf78d970",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::AudioVolume::bounds",
+      "id": "ff0a14e41c964db6bfa56c302c24a260",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::AudioVolume::zone",
+      "id": "978d8dfb2eb946b0a44cd6716a10a0ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AmbientSound",
+      "id": "7a42e976a9a34e48a2cc9526ae680444",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AudioComponent",
       "id": "8671626a5b5f4edf98ee6098533d6708",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AudioFadeCurve",
+      "id": "89c4611b0c664e788f21e1e43da9cce6",
       "aliases": [],
       "retired": false
     },
@@ -311,8 +752,43 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AudioVolume",
+      "id": "80333d8d916e4310b3dd2c3d950c5ccd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ComponentModulationDestination",
+      "id": "d4a728b8edc14214b4be68d241e61b0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ComponentModulationSettings",
+      "id": "4ccbbe2249244588a60dcfa32a4cfa33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ReverbZoneComponent",
       "id": "09ffa8b9f46d40b88fa799a5836eac80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundGraphParameter",
+      "id": "d65cc2445d18440bb1924803d1cd7435",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundGraphParameterType",
+      "id": "27390863412448bab81796865869d3c9",
       "aliases": [],
       "retired": false
     },

@@ -1,4 +1,5 @@
 #include "AudioEngineSettingsInternal.h"
+#include "GraphParameterValues.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
@@ -12,6 +13,8 @@
 #include <AudioAssets/ImpulseResponse.generated.h>
 #include <AudioAssets/ImpulseResponse.h>
 #include <AudioAssets/MixBus.generated.h>
+#include <AudioAssets/Modulation/ControlModulator.generated.h>
+#include <AudioAssets/Modulation/ControlModulator.h>
 #include <AudioAssets/MixBus.h>
 #include <AudioAssets/MixSnapshot.generated.h>
 #include <AudioAssets/MixSnapshot.h>
@@ -302,6 +305,35 @@ Result<MixBusRef> AudioEngineSubsystem::MakeLoadedBus(AssetManager& assets,
         assets, lease,
         [this](MixBus& bus, ObjectRegistry& registry, const ObjectAccessContext& access) noexcept {
             return bus.MakeRef(allocator_, registry, access);
+        });
+}
+
+Result<soundgraph::SoundGraphClip>
+AudioEngineSubsystem::MakeLoadedGraphClip(AssetManager& assets, const AssetLease& lease) noexcept {
+    return MakeLoadedValue<SoundClip, soundgraph::SoundGraphClip>(
+        assets, lease,
+        [this](SoundClip& clip, ObjectRegistry&, const ObjectAccessContext&) noexcept {
+            return engine_audio_detail::GraphClipOf(allocator_, &clip);
+        });
+}
+
+Result<ControlModulatorRef>
+AudioEngineSubsystem::MakeLoadedModulator(AssetManager& assets, const AssetLease& lease) noexcept {
+    return MakeLoadedValue<ControlModulator, ControlModulatorRef>(
+        assets, lease,
+        [this](ControlModulator& modulator, ObjectRegistry& registry,
+               const ObjectAccessContext& access) noexcept {
+            return modulator.MakeRef(allocator_, registry, access);
+        });
+}
+
+Result<WaveTableBankRef>
+AudioEngineSubsystem::MakeLoadedWaveTableBank(AssetManager& assets,
+                                              const AssetLease& lease) noexcept {
+    return MakeLoadedValue<WaveTableBank, WaveTableBankRef>(
+        assets, lease,
+        [](WaveTableBank& bank, ObjectRegistry&, const ObjectAccessContext&) noexcept {
+            return engine_audio_detail::GraphBankOf(&bank);
         });
 }
 

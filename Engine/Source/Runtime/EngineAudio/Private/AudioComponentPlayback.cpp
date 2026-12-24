@@ -2,6 +2,7 @@
 #include "PlaybackFader.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EngineAudio/AudioComponent.generated.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
@@ -25,7 +26,7 @@ bool NotifiesIn(const World& world, ObjectHandle component) noexcept {
 } // namespace
 
 Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
-    Result<void> played = StartPlay(startFrame, {});
+    Result<void> played = StartPlay({startFrame}, {});
     RefreshPlayState();
     return played;
 }
@@ -37,7 +38,7 @@ Result<void> AudioComponent::FadeIn(float seconds, float level, uint32 startFram
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Result<void> played = StartPlay(startFrame, fade);
+    Result<void> played = StartPlay({startFrame}, fade);
     RefreshPlayState();
     return played;
 }
@@ -98,6 +99,39 @@ Result<void> AudioComponent::SendFade(const PlayFade& fade, bool fadeOut) noexce
     fadingIn_ = false;
     RefreshPlayState();
     return Result<void>::Success();
+}
+
+Result<void> AudioComponent::ScriptPlay() noexcept {
+    return Play();
+}
+
+Result<void> AudioComponent::ScriptPlayFrom(float startSeconds) noexcept {
+    if (!math::IsFinite(startSeconds) || startSeconds < 0.0f) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Result<void> played = StartPlay({0, startSeconds}, {});
+    RefreshPlayState();
+    return played;
+}
+
+void AudioComponent::ScriptStop() noexcept {
+    Stop();
+}
+
+Result<void> AudioComponent::ScriptFadeIn(float seconds, float level,
+                                          AudioFadeCurve curve) noexcept {
+    return FadeIn(seconds, level, 0, curve);
+}
+
+Result<void> AudioComponent::ScriptFadeOut(float seconds, float level,
+                                           AudioFadeCurve curve) noexcept {
+    return FadeOut(seconds, level, curve);
+}
+
+Result<void> AudioComponent::ScriptAdjustVolume(float seconds, float level,
+                                                AudioFadeCurve curve) noexcept {
+    return AdjustVolume(seconds, level, curve);
 }
 
 AudioPlayState AudioComponent::PlayState() const noexcept {

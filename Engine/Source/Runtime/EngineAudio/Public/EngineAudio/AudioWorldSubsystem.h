@@ -2,10 +2,13 @@
 
 #include <AudioAssets/ReverbPreset.h>
 #include <EngineAudio/ReverbZone.h>
+#include <Core/Math/RandomStream.h>
 #include <Core/TypeKey.h>
 #include <EngineAudio/AudioOcclusionQuery.h>
 #include <EngineAudio/AudioPlayback.h>
+#include <EngineAudio/SoundGraphArgument.h>
 #include <AudioAssets/SoundSourceRef.h>
+#include <World/Debug/DebugTextSource.h>
 #include <World/World.h>
 #include <WorldAudioTypes/ZoneInteriorSettings.h>
 
@@ -28,17 +31,22 @@ namespace rocks {
 class AudioEngineSubsystem;
 struct ComponentAssetReady;
 
-class ROCKS_ENGINEAUDIO_API AudioWorldSubsystem final : public WorldSubsystem {
+class ROCKS_ENGINEAUDIO_API AudioWorldSubsystem final : public WorldSubsystem,
+                                                        public DebugTextSource {
 public:
     explicit AudioWorldSubsystem(Allocator& allocator) noexcept;
     ~AudioWorldSubsystem() override;
 
     // World Subsystem 목록에 넣을 생성 정보다(이름 "Audio", 기본 생성 판정 — Game·Editor·Tryout).
+    // DebugTextSubsystem이 목록에 있으면 그 뒤에 초기화한다.
     static WorldSubsystemType Type() noexcept;
 
     // 엔진 쪽을 찾아 scene을 잡는다. 엔진 쪽이 없어도 성공한다(재생은 빈 handle).
     Result<void> Initialize(World& world) noexcept override;
     void OnWorldEndPlay(World& world) noexcept override;
+    // 켠 월드 표시의 글자다(AudioVisualization.cpp — 3.61.8절). DebugTextSubsystem이 view마다
+    // 부른다.
+    void DrawDebugText(const DebugDrawView& view, DebugTextBatch& out) noexcept override;
     // World pause를 scene 일시정지로 넘긴다(3.44.1절 — pause 중에도 tick한다, 단일 스텝 frame은
     // 일시정지가 아니다).
     bool IsTickable() const noexcept override {
@@ -104,6 +112,10 @@ public:
     // 이 World 재생의 감쇠를 바꾼다(AudioEngineSubsystem::SetPlaybackAttenuation — 3.63.5절).
     Result<void> SetPlaybackAttenuation(PlaybackHandle handle,
                                         SoundAttenuationRef attenuation) noexcept;
+    // 이 World 재생의 SoundGraph 파라미터다(AudioEngineSubsystem의 같은 이름 함수 — 3.63.15절).
+    Result<void> SetParameterValue(PlaybackHandle handle, StringView name,
+                                   const SoundGraphArgument& argument) noexcept;
+    Result<void> TriggerParameter(PlaybackHandle handle, StringView name) noexcept;
     // 이 World 재생의 페이드다(AudioEngineSubsystem의 같은 이름 함수 — 3.63.7절).
     Result<void> AdjustPlaybackVolume(PlaybackHandle handle, const PlayFade& fade) noexcept;
     Result<void> FadeOutPlayback(PlaybackHandle handle, const PlayFade& fade) noexcept;
@@ -164,6 +176,17 @@ public:
     // 이 World의 영역 밖 안팎 설정이다(UE WorldSettings::DefaultAmbientZoneSettings).
     Result<void> SetDefaultInteriorSettings(const ZoneInteriorSettings& settings) noexcept;
 
+    // 이 World에서 소리의 무작위 값을 뽑는 난수의 seed다(3.63.15절). 부르지 않으면 늘 같은 seed로
+    // 시작해, 재생 차례가 같으면 결과도 같다. 예: audio->SetRandomSeed(sessionSeed).
+    void SetRandomSeed(uint64 seed) noexcept {
+        random_.Seed(seed);
+    }
+
+    // 두 값 사이에서 하나를 뽑는다(차례는 상관없고, 같으면 그 값이다). 값은 유한해야 한다.
+    float RandomBetween(float first, float second) noexcept {
+        return first == second ? first : first + (second - first) * random_.NextFloat01();
+    }
+
     // 이 World scene의 코드 일시정지다(AudioEngineSubsystem::SetScenePaused와 같다 — World pause와
     // OR). 엔진 오디오가 없으면 성공(할 일 없음)이다.
     Result<void> SetPaused(bool paused) noexcept;
@@ -206,6 +229,8 @@ private:
     // 이 World가 base 믹스를 바꿨다(끝날 때 엔진 기본으로 되돌린다).
     bool changedBaseMix_ = false;
     bool visualizing_ = false;
+    // 소리의 무작위 음량과 피치를 뽑는다.
+    RandomStream random_ = RandomStream(0);
     AudioSceneId scene_;
 
     // 마지막으로 읽은 World 설정이다.

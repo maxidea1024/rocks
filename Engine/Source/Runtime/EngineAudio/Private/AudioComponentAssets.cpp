@@ -11,6 +11,7 @@
 #include <EngineAudio/AudioComponent.generated.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
+#include <EngineAudio/SoundGraphParameter.generated.h>
 #include <World/World.h>
 
 // AudioComponent의 에셋 참조다(Docs/Design/AudioSystem 3.63.3절 AU11a 사운드, 3.63.5절 AU11b 감쇠·
@@ -39,7 +40,7 @@ bool AudioComponent::IsAssetLoadPending() const noexcept {
             pending || IsAudioAssetLoading(*this, ComponentSoundConcurrencyAssetSlotFirst + index);
     }
 
-    return pending;
+    return pending || AreParametersLoading() || AreModulatorsLoading();
 }
 
 bool AudioComponent::IsReadyToStart() const noexcept {
@@ -55,6 +56,9 @@ Result<void> AudioComponent::OnRegister() noexcept {
     RequestAttenuation();
     RequestCategory();
     RequestConcurrency();
+    RequestParameters();
+    RequestModulators();
+    BuildSavedModulation();
     return Result<void>::Success();
 }
 
@@ -83,6 +87,9 @@ void AudioComponent::OnUnregister() noexcept {
     }
 
     DropConcurrencyAssets();
+    DropParameterAssets();
+    DropModulators();
+    savedModulation_.Reset();
     SceneComponent::OnUnregister();
 }
 
@@ -382,6 +389,39 @@ void AudioComponent::OnConcurrencyReady(const ComponentAssetReady& ready) noexce
                  &AudioComponent::ApplyLoadedConcurrency);
 }
 
+void AudioComponent::OnParameterClipReady(const ComponentAssetReady& ready) noexcept {
+    DeliverAsset(ready,
+                 ReadSharedValue<soundgraph::SoundGraphClip>(
+                     ready,
+                     [](AudioEngineSubsystem& engine, AssetManager& assets,
+                        const AssetLease& lease) noexcept {
+                         return engine.MakeLoadedGraphClip(assets, lease);
+                     }),
+                 &AudioComponent::ApplyLoadedParameterClip);
+}
+
+void AudioComponent::OnParameterBankReady(const ComponentAssetReady& ready) noexcept {
+    DeliverAsset(
+        ready,
+        ReadSharedValue<WaveTableBankRef>(ready,
+                                          [](AudioEngineSubsystem& engine, AssetManager& assets,
+                                             const AssetLease& lease) noexcept {
+                                              return engine.MakeLoadedWaveTableBank(assets, lease);
+                                          }),
+        &AudioComponent::ApplyLoadedParameterBank);
+}
+
+void AudioComponent::OnModulatorReady(const ComponentAssetReady& ready) noexcept {
+    DeliverAsset(
+        ready,
+        ReadSharedValue<ControlModulatorRef>(ready,
+                                             [](AudioEngineSubsystem& engine, AssetManager& assets,
+                                                const AssetLease& lease) noexcept {
+                                                 return engine.MakeLoadedModulator(assets, lease);
+                                             }),
+        &AudioComponent::ApplyLoadedModulator);
+}
+
 // 아래 넷은 요청한 에셋을 지금 참조와 대조한다. 늦게 끝난 옛 요청이 바뀐 참조 자리에 들어가지 않게
 // 한다(EngineRuntime ERD64). 실패면 값이 비어 있다.
 void AudioComponent::ApplyLoadedSound(const ComponentAssetReady& ready,
@@ -443,7 +483,7 @@ void AudioComponent::PlayAfterLoad() noexcept {
     awaitingSound_ = false;
     // 소리가 없으면 로드에 실패했다(경고는 이미 남겼다).
     if (sound_.IsValid()) {
-        auto played = StartPlay(awaitingStartFrame_, awaitingFade_);
+        auto played = StartPlay(awaitingStart_, awaitingFade_);
         if (played) {
             RefreshPlayState();
             return;

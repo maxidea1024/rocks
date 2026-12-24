@@ -38,7 +38,7 @@ enum class SoundNaturalFalloffMode : uint8 {
     Continues = 2
 };
 
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_AUDIOASSETS_API AttenuationSettings final : public Asset {
     ROCKS_GENERATED_BODY()
 

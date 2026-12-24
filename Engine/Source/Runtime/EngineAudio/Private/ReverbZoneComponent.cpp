@@ -225,6 +225,14 @@ void ReverbZoneComponent::DestroySystemState(SystemStateKind kind) noexcept {
 }
 
 void ReverbZoneComponent::OnTransformUpdated() noexcept {
+    UpdateZoneShape();
+}
+
+void ReverbZoneComponent::OnParentShapeChanged() noexcept {
+    UpdateZoneShape();
+}
+
+void ReverbZoneComponent::UpdateZoneShape() noexcept {
     if (zone_ == 0) {
         return;
     }

@@ -35,6 +35,7 @@
 #include <EngineAudio/AudioRunTraits.h>
 #include <EngineAudio/AudioVisualization.h>
 #include <EngineAudio/SignalBusListener.h>
+#include <EngineAudio/SoundGraphArgument.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <SoundGraph/SoundGraphParameterValue.h>
 #include <SoundGraph/SoundGraphProbes.h>
@@ -302,6 +303,11 @@ public:
                                            const WaveTableBank* bank) noexcept;
     Result<void> SetWaveTableBankArrayParameter(PlaybackHandle handle, StringView name,
                                                 Span<const WaveTableBank* const> banks) noexcept;
+
+    // 만들어 둔 값을 보낸다(3.63.15절 — AudioComponent가 남겨 둔 파라미터). 이름·타입 규칙은 값
+    // 파라미터와 같다. 오류: 잘못된 handle은 InvalidArgument, 할당 실패.
+    Result<void> SetParameterValue(PlaybackHandle handle, StringView name,
+                                   const SoundGraphArgument& argument) noexcept;
 
     // SoundGraph 재생 교체다(3.57.10절). 도는 재생의 그래프를 sound의 그래프로 바꾸고 fadeSeconds
     // 동안 옛·새 인스턴스를 교차 페이드한다(같은 voice — 옛 꼬리가 끊기지 않는다, 0이면 바로). 값
@@ -957,6 +963,20 @@ public:
     MakeBusEffectChain(Span<const SharedPtr<const BusEffectValue>> effects) noexcept;
     Result<SharedPtr<const TangentCurve>> MakeLoadedCurve(AssetManager& assets,
                                                           const AssetLease& lease) noexcept;
+    // 로드한 clip·WaveTableBank 에셋의 SoundGraph 값이다(3.63.15절). 오류는 위와 같다.
+    Result<soundgraph::SoundGraphClip> MakeLoadedGraphClip(AssetManager& assets,
+                                                           const AssetLease& lease) noexcept;
+    Result<WaveTableBankRef> MakeLoadedWaveTableBank(AssetManager& assets,
+                                                     const AssetLease& lease) noexcept;
+
+    // 로드한 모듈레이터 에셋의 스냅숏이다(3.63.15절). 오류는 위와 같다.
+    Result<ControlModulatorRef> MakeLoadedModulator(AssetManager& assets,
+                                                    const AssetLease& lease) noexcept;
+
+    // 재생에 넘기는 공유 값의 allocator다. 제어 쪽이 마지막 참조를 놓아도 안전하다.
+    Allocator& SharedValueAllocator() noexcept {
+        return allocator_;
+    }
 
     // 로딩 동작의 청크 1 후크를 건다(3.46.5·3.46.10절 — LoadCookedClip이 부르고, 쿠킹 데이터를
     // 다른 길로 올린 호스트도 부를 수 있다). categoryLoading은 분류 사슬의 로딩 동작이다(3.12절 —
@@ -1163,8 +1183,6 @@ private:
     SendGraphParameter(PlaybackHandle handle, StringView name, soundgraph::SoundPinType type,
                        const soundgraph::SoundValue& value,
                        SharedPtr<const soundgraph::SoundGraphParameterValue> holder = {}) noexcept;
-    // clip 에셋의 그래프 clip 값(PCM·cue 정보 — null은 clip 없음)이다. PCM이 없으면 NotReady.
-    Result<soundgraph::SoundGraphClip> GraphClipOf(const SoundClip* clip) noexcept;
     // 소유자 값 파라미터다(만들기 실패는 그 오류).
     Result<void>
     SendGraphHolder(PlaybackHandle handle, StringView name,

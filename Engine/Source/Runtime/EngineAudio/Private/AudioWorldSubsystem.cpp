@@ -3,6 +3,7 @@
 #include <EngineAudio/AudioComponent.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
+#include <World/Debug/DebugTextSubsystem.h>
 #include <World/SceneComponent.generated.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::AudioWorldSubsystem)
@@ -28,10 +29,20 @@ WorldSubsystemType AudioWorldSubsystem::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
+    // 월드 표시의 글자를 등록하므로, 있으면 먼저 초기화하고 나중에 정리한다.
+    static const SubsystemKey debugTexts[] = {SubsystemKeyOf<DebugTextSubsystem>()};
+    type.optionalDependencies = Span<const SubsystemKey>(debugTexts);
     return type;
 }
 
 Result<void> AudioWorldSubsystem::Initialize(World& world) noexcept {
+    // 실패한 Initialize는 Deinitialize를 받지 않으므로 scene을 잡기 전에 한다.
+    if (DebugTextSubsystem* texts = world.GetSubsystem<DebugTextSubsystem>()) {
+        if (auto added = texts->AddSource(*this); !added) {
+            return added;
+        }
+    }
+
     world_ = &world;
     engine_ = GetEngineSubsystem<AudioEngineSubsystem>(world);
     if (engine_ != nullptr) {
@@ -47,7 +58,10 @@ void AudioWorldSubsystem::OnWorldEndPlay(World& world) noexcept {
 }
 
 void AudioWorldSubsystem::Deinitialize(World& world) noexcept {
-    (void)world;
+    if (DebugTextSubsystem* texts = world.GetSubsystem<DebugTextSubsystem>()) {
+        (void)texts->RemoveSource(*this);
+    }
+
     ReleaseScene();
     engine_ = nullptr;
     world_ = nullptr;
@@ -239,6 +253,26 @@ Result<void> AudioWorldSubsystem::SetPlaybackAttenuation(PlaybackHandle handle,
     }
 
     return engine_->SetPlaybackAttenuation(handle, Move(attenuation));
+}
+
+Result<void> AudioWorldSubsystem::SetParameterValue(PlaybackHandle handle, StringView name,
+                                                    const SoundGraphArgument& argument) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->SetParameterValue(handle, name, argument);
+}
+
+Result<void> AudioWorldSubsystem::TriggerParameter(PlaybackHandle handle,
+                                                   StringView name) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->TriggerParameter(handle, name);
 }
 
 Result<void> AudioWorldSubsystem::AdjustPlaybackVolume(PlaybackHandle handle,

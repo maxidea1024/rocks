@@ -56,6 +56,17 @@ inline constexpr uint32 WorldDefaultReverbAssetSlot =
     ComponentReverbZoneAssetSlotFirst + ComponentReverbZoneAssetSlotCount;
 inline constexpr uint32 WorldDefaultMixAssetSlot = WorldDefaultReverbAssetSlot + 1;
 
+// SoundGraph 파라미터의 에셋 slot 범위다(AudioComponent — 저장된 파라미터가 쓰는 clip과 bank의
+// 차례, AudioSystem 3.63.15절 AU11g2).
+inline constexpr uint32 ComponentSoundParameterAssetSlotFirst = WorldDefaultMixAssetSlot + 1;
+inline constexpr uint32 ComponentSoundParameterAssetSlotCount = 32;
+
+// 모듈레이터 에셋 slot 범위다(AudioComponent — 대상 i의 목록 j → 시작 + i × 8 + j, AudioSystem
+// 3.63.15절 AU11g3).
+inline constexpr uint32 ComponentSoundModulatorAssetSlotFirst =
+    ComponentSoundParameterAssetSlotFirst + ComponentSoundParameterAssetSlotCount;
+inline constexpr uint32 ComponentSoundModulatorAssetSlotCount = 32;
+
 static_assert(ComponentMaterialSlotFirst > ComponentSoundCategoryAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 

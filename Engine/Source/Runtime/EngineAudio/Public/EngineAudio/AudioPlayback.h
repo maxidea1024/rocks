@@ -12,6 +12,7 @@
 #include <AudioAssets/SoundConcurrencyEntry.h>
 #include <AudioAssets/SoundPlaybackSettings.h>
 #include <AudioAssets/SoundSourceRef.h>
+#include <EngineAudio/AudioFadeCurve.h>
 #include <Object/ObjectHandle.h>
 
 // 재생 handle·상태·결과·옵션이다(Docs/Design/AudioSystem 3.4·3.35.4절).
@@ -166,18 +167,6 @@ struct BeatPlay {
     BeatClockId clock;
     audio::BeatBoundary boundary;
     BeatCommandCallback onBeat;
-};
-
-// 재생 페이드의 곡선이다(3.63.7절, UE EAudioFaderCurve). t는 페이드의 진행 [0, 1]이다.
-enum class AudioFadeCurve : uint8 {
-    // 고르게 바꾼다.
-    Linear,
-    // dB로 고르게 바꾼다. −80 dB 아래는 −80 dB로 본다.
-    Logarithmic,
-    // 처음과 끝이 완만하다: 0.5·sin(πt − π/2) + 0.5.
-    SCurve,
-    // 처음이 빠르다: sin(πt/2).
-    Sine
 };
 
 // 재생 페이드 하나다. seconds는 유한한 0 이상, level은 [0, MaxVoiceGain]이다. 재생의 volume과 따로

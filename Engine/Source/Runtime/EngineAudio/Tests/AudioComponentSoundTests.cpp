@@ -22,6 +22,7 @@
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <World/Actor.generated.h>
+#include <World/Debug/DebugTextSubsystem.h>
 
 // AU11a·AU11b 시험이다(Docs/Design/AudioSystem 3.63.4·3.63.6절): 쿠킹한 clip을 실제 AssetManager와
 // ComponentAssetLoader로 읽어, 컴포넌트의 사운드 에셋 참조가 로드 뒤 시작·재생되는지, 로드 전
@@ -68,7 +69,6 @@ constexpr uint32 ShortFrames = 480;
 constexpr uint32 StartFrames = 6;
 // 끝나거나 사라지기를 기다리는 frame 상한이다.
 constexpr uint32 EndFrames = 64;
-constexpr float LevelTolerance = 1.0e-2f;
 
 struct SoundScene : engine_audio_test::CookedAudioScene {
     using CookedAudioScene::CookedAudioScene;
@@ -232,6 +232,29 @@ TEST(EngineAudioComponentSound_StartsAndPlaysAfterLoad) {
     CHECK(scene.Loader().Stats().held == 0);
     CHECK(scene.Hears(0.0f));
 }
+
+#if ROCKS_DEBUG_DRAWING
+
+// 월드 표시의 글자는 에셋 경로의 마지막 마디로 소리를 부른다(3.61.8절).
+TEST(EngineAudioComponentSound_DebugTextNamesAsset) {
+    AssetEnv env;
+    SoundScene scene(env);
+    REQUIRE(scene.Prepare());
+    REQUIRE(!scene.Spawn(LoudAsset).IsNull());
+    REQUIRE(scene.rig.Settle());
+    scene.audio.audio->RequestVisualization(true);
+    REQUIRE(scene.audio.Frames(StartFrames));
+    auto* texts = scene.world->GetSubsystem<DebugTextSubsystem>();
+    REQUIRE(texts != nullptr);
+    const DebugDrawView view;
+    texts->DrawSources(&view);
+    const DebugTextBatch& batch = texts->SourceBatch();
+    REQUIRE(batch.Labels().Size() == 1);
+    CHECK(batch.TextOf(batch.Labels()[0]).StartsWith("P1 (Vol: "));
+    scene.audio.audio->RequestVisualization(false);
+}
+
+#endif
 
 // autoActivate가 꺼져 있으면 로드해도 재생하지 않고, Play하면 바로 난다.
 TEST(EngineAudioComponentSound_DoesNotPlayWithoutAutoActivate) {

@@ -503,6 +503,26 @@ TEST(EngineAudio_ReverbZoneComponent) {
     audio->SetListener(Vec3d(BeyondHysteresis * 4.0, 0.0, 0.0), Quatd::Identity());
     REQUIRE(fixture.Frames(SettleFrames));
     CHECK(Stats(fixture).reverbZoneId == 0);
+
+    // 상자를 키우면 같은 영역이 그만큼 커진다. 줄이면 다시 밖이다.
+    const auto resize = [&](double halfExtent) noexcept {
+        return world.With<BoxComponent>(box.Value(), [&](BoxComponent& shape) noexcept {
+            return shape.SetBoxExtent(Vec3d(halfExtent, halfExtent, halfExtent));
+        });
+    };
+    REQUIRE(resize(BeyondHysteresis * 8.0));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(Stats(fixture).reverbZoneId == id);
+    REQUIRE(resize(ZoneHalfExtent));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(Stats(fixture).reverbZoneId == 0);
+
+    // scale로 키운 것도 같다.
+    REQUIRE(world.With<BoxComponent>(box.Value(), [](BoxComponent& shape) noexcept {
+        return shape.SetRelativeScale(Vec3d(100.0, 100.0, 100.0));
+    }));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(Stats(fixture).reverbZoneId == id);
     REQUIRE(fixture.engine.DestroyWorld(&world));
 }
 

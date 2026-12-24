@@ -112,11 +112,14 @@ protected:
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
     void OnTransformUpdated() noexcept override;
+    void OnParentShapeChanged() noexcept override;
 
 private:
     AudioWorldSubsystem* Subsystem() const noexcept;
     Result<ReverbZoneValue> MakeValue() const noexcept;
     bool TryParentShape(VolumeShape& shape) noexcept;
+    // 등록된 영역의 모양을 부모의 지금 모양으로 바꾼다.
+    void UpdateZoneShape() noexcept;
     void Unregister() noexcept;
 
     // 에셋 로드다(ReverbZoneAssets.cpp — 3.63.9절). 자리마다 값 하나를 만들어 두고, 한 종류가 모두

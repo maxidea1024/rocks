@@ -392,8 +392,7 @@ TEST(EngineAudioReverbZoneAsset_InteriorEditReachesPlayingSound) {
     REQUIRE(scene.Zone(zone, [](ReverbZoneComponent& value) noexcept {
         ZoneInteriorSettings interior;
         interior.interiorVolume = 0.5f;
-        value.SetInterior(interior);
-        return true;
+        return value.SetInterior(interior).IsOk();
     }));
     CHECK(SamePeak(scene.Level(), plain * 0.5f));
 }
