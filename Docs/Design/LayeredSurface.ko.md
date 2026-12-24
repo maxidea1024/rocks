@@ -384,7 +384,7 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 
 ### 8.10 decal
 
-저장한 단어에는 블렌드할 수 없다. 그래서 다층 저장 view는 Forward+처럼 decal을 DBuffer에 모으고 base pass가 적용한다([렌더러](Renderer/30-RS7Design.ko.md) 30.5절). GBuffer decal pass는 돌지 않는다.
+저장한 단어에는 블렌드할 수 없다. 그래서 다층 저장 view는 Forward+처럼 decal을 DBuffer에 모으고 base pass가 적용한다([렌더러](Renderer/30-RS7Design/30.05-Decal.ko.md) 30.5절). GBuffer decal pass는 돌지 않는다.
 
 | 순서 | pass |
 |---|---|
