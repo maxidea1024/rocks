@@ -23,4 +23,13 @@ Result<void> CopyGraphNodeField(Allocator& allocator, Span<const uint8> record,
                                 Span<const uint8> source, Span<const PathStep> path,
                                 Array<uint8>& out) noexcept;
 
+// before에서 edited로 바뀐 최상위 필드만 record에 옮긴 Record를 out에 쓴다. 대리 값을 문서에 맞추기
+// 전에 온 편집을, 그사이 다르게 쓰인 문서의 Record 위에 얹을 때 쓴다. edited에서 빠진 필드는
+// 뺀다(기본값이다). 세 Record의 struct와 버전이 같아야 한다.
+//
+// 오류: CopyGraphNodeField와 같다. 실패하면 out은 그대로다.
+Result<void> RebaseGraphNodeRecord(Allocator& allocator, Span<const uint8> record,
+                                   Span<const uint8> before, Span<const uint8> edited,
+                                   Array<uint8>& out) noexcept;
+
 } // namespace rocks::editor::detail

@@ -60,7 +60,7 @@ public:
     MaterialNodeAssets& operator=(const MaterialNodeAssets&) = delete;
 
     // 종류가 type인 새 노드의 properties에 고른 에셋 가운데 맞는 첫 것을 넣는다. 맞는 것이 없거나
-    // 그 에셋을 읽지 못하면 그대로 두고 성공이다(읽지 못한 까닭은 Warning). 오류: 할당 실패.
+    // 고른 에셋을 읽지 못하거나 쓸 수 없으면 그대로 두고 성공이다(까닭은 Warning). 오류: 할당 실패.
     Result<void> FillSelected(Name type, Array<uint8>& properties) noexcept;
 
     // 에셋이 바뀐 노드의 나머지 속성과 연결을 맞춘다. 텍스처를 읽지 못하면 샘플러 종류를 그대로
@@ -77,11 +77,17 @@ private:
     Result<bool> Fits(const material::MaterialNodeDefinition& definition,
                       const material::MaterialAssetReferenceField& reference, AssetId asset,
                       StringView& typeName) noexcept;
+    // properties의 reference를 asset으로 바꾸고 그 에셋이 정하는 속성도 채운다. 실패하면
+    // properties는 그대로다.
+    Result<void> FillAsset(const material::MaterialNodeDefinition& definition,
+                           const material::MaterialAssetReferenceField& reference, AssetId asset,
+                           StringView typeName, Array<uint8>& properties) noexcept;
     // asset 패키지를 열고 대표 객체를 돌려준다.
     Result<ObjectHandle> OpenAsset(AssetId asset) noexcept;
     // 텍스처에 맞는 samplerType을 쓴다. 텍스처가 아니면 쓰지 않고 거짓이다.
     Result<bool> WriteSamplerType(AssetId texture, nodegraph::NodePropertyWriter& writer) noexcept;
-    // function의 핀 목록을 inputs·outputs에 쓴다(null이면 빈 목록).
+    // function의 핀 목록을 inputs·outputs에 쓴다(function이 null이면 빈 목록). 부모 없는 인스턴스는
+    // NotFound다.
     Result<void> WriteFunctionPins(AssetId function,
                                    nodegraph::NodePropertyWriter& writer) noexcept;
     // properties의 texture에 맞춰 samplerType을 바꾼다. 읽지 못하면 Warning이고 그대로다.

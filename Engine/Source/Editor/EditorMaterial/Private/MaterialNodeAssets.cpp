@@ -23,8 +23,10 @@
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
+#include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
+#include <NodeGraph/NodeTypeDescriptor.h>
 #include <Object/TypeRegistry.h>
 
 namespace rocks::editor {
@@ -44,7 +46,7 @@ constexpr StringView NodeAssetClassField = "expectedClass";
 constexpr StringView NodeSamplerTypeField = "samplerType";
 constexpr StringView NodeFunctionInputsField = "inputs";
 constexpr StringView NodeFunctionOutputsField = "outputs";
-// 함수 인스턴스의 부모를 따라가는 한도다(순환 보호 — 쿠킹의 모으기와 같은 값).
+// 함수 인스턴스 사슬의 한도다. 이만큼 이어지면 거절한다(순환 보호 — 쿠킹의 모으기와 같다).
 constexpr uint32 MaxFunctionParents = 64;
 
 // 한 모양의 텍스처만 받는 노드다(번역의 텍스처 검사와 같다). 없는 종류는 모든 모양을 받는다.
@@ -133,6 +135,27 @@ Result<void> FinishProperties(const NodePropertyWriter& writer, Array<uint8>& pr
 
     properties = Move(record.Value());
     return Result<void>::Success();
+}
+
+// properties가 정하는 동적 핀을 만들 수 있는지다. 함수의 핀 id가 겹치거나 0이거나 입력 종류를
+// 모르거나 핀이 너무 많으면 실패다 — 그대로 문서에 쓰면 노드 전체가 거절된다.
+Result<void> CheckCallPins(Allocator& allocator, NamePool& names,
+                           const MaterialNodeDefinition& definition,
+                           Span<const uint8> properties) noexcept {
+    if (definition.dynamicPins == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 함수 호출의 핀은 속성만으로 정해진다.
+    const nodegraph::GraphDocument document(allocator);
+    const nodegraph::Graph graph(allocator);
+    nodegraph::GraphNode node(allocator);
+    if (auto copied = node.properties.bytes.TryAppend(properties); !copied) {
+        return copied;
+    }
+
+    nodegraph::PinList pins(allocator);
+    return definition.dynamicPins(nodegraph::DynamicPinsInput{document, graph, node, names}, pins);
 }
 
 } // namespace
@@ -253,7 +276,7 @@ Result<void> MaterialNodeAssets::WriteFunctionPins(AssetId function,
             break;
         }
 
-        if (depth == MaxFunctionParents) {
+        if (depth + 1 == MaxFunctionParents) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
 
@@ -265,10 +288,14 @@ Result<void> MaterialNodeAssets::WriteFunctionPins(AssetId function,
         }
 
         source = pointer.Value()->parent.Handle();
+        if (source.IsNull()) {
+            // 부모가 없거나 사라졌다. 핀을 알 수 없다.
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
     }
 
     if (source.IsNull()) {
-        // 함수가 없으면 핀도 없다(기본값 — 쓰지 않는다).
+        // 함수를 비웠으면 핀도 없다(기본값 — 쓰지 않는다).
         return Result<void>::Success();
     }
 
@@ -292,7 +319,15 @@ Result<void> MaterialNodeAssets::FillSelected(Name type, Array<uint8>& propertie
 
     Array<AssetId> selected(allocator_);
     if (auto read = sources_.browsing->SelectedAssets(selected); !read) {
-        return read;
+        if (read.Error() == ErrorCode::OutOfMemory) {
+            return read;
+        }
+
+        Log::Warning(LogEditorMaterial,
+                     "The selected assets could not be read ({Error}); the new {Node} node is left "
+                     "empty",
+                     ErrorCodeName(read.Error()), definition->type);
+        return Result<void>::Success();
     }
 
     AssetId asset{};
@@ -313,45 +348,65 @@ Result<void> MaterialNodeAssets::FillSelected(Name type, Array<uint8>& propertie
         return Result<void>::Success();
     }
 
-    NodePropertyWriter writer(allocator_, definition->propertiesSchema());
-    const StringView textureFields[] = {reference->field, NodeSamplerTypeField};
-    const StringView functionFields[] = {reference->field, NodeFunctionInputsField,
+    auto filled = FillAsset(*definition, *reference, asset, typeName, properties);
+    if (filled || filled.Error() == ErrorCode::OutOfMemory) {
+        return filled;
+    }
+
+    Log::Warning(LogEditorMaterial,
+                 "The selected asset {Asset} could not be used ({Error}); the new {Node} node is "
+                 "left empty",
+                 asset.value, ErrorCodeName(filled.Error()), definition->type);
+    return Result<void>::Success();
+}
+
+Result<void> MaterialNodeAssets::FillAsset(const MaterialNodeDefinition& definition,
+                                           const MaterialAssetReferenceField& reference,
+                                           AssetId asset, StringView typeName,
+                                           Array<uint8>& properties) noexcept {
+    NodePropertyWriter writer(allocator_, definition.propertiesSchema());
+    const StringView textureFields[] = {reference.field, NodeSamplerTypeField};
+    const StringView functionFields[] = {reference.field, NodeFunctionInputsField,
                                          NodeFunctionOutputsField};
-    const StringView assetFields[] = {reference->field};
+    const StringView assetFields[] = {reference.field};
     Span<const StringView> replaced = assetFields;
-    Result<void> filled = Result<void>::Success();
-    if (reference->role == MaterialAssetReferenceRole::Texture) {
+    if (reference.role == MaterialAssetReferenceRole::Texture) {
         replaced = textureFields;
-        auto sampled = WriteSamplerType(asset, writer);
-        filled = sampled ? Result<void>::Success() : Result<void>::Failure(sampled.Error());
-    } else if (reference->role == MaterialAssetReferenceRole::Function) {
-        replaced = functionFields;
-        filled = WriteFunctionPins(asset, writer);
-    }
-
-    if (!filled) {
-        if (filled.Error() == ErrorCode::OutOfMemory) {
-            return filled;
+        if (auto sampled = WriteSamplerType(asset, writer); !sampled) {
+            return Result<void>::Failure(sampled.Error());
         }
-
-        Log::Warning(LogEditorMaterial,
-                     "The selected asset {Asset} could not be read ({Error}); the new {Node} node "
-                     "is left empty",
-                     asset.value, ErrorCodeName(filled.Error()), definition->type);
-        return Result<void>::Success();
+    } else if (reference.role == MaterialAssetReferenceRole::Function) {
+        replaced = functionFields;
+        if (auto written = WriteFunctionPins(asset, writer); !written) {
+            return written;
+        }
     }
 
-    if (auto written = WriteReference(allocator_, reference->field, asset, typeName, writer);
+    if (auto written = WriteReference(allocator_, reference.field, asset, typeName, writer);
         !written) {
         return written;
     }
 
-    if (auto copied = CopyOtherFields(allocator_, *definition, properties.View(), replaced, writer);
+    if (auto copied = CopyOtherFields(allocator_, definition, properties.View(), replaced, writer);
         !copied) {
         return copied;
     }
 
-    return FinishProperties(writer, properties);
+    Array<uint8> filled(allocator_);
+    if (auto finished = FinishProperties(writer, filled); !finished) {
+        return finished;
+    }
+
+    if (reference.role == MaterialAssetReferenceRole::Function) {
+        if (auto checked = CheckCallPins(allocator_, *sources_.packages.Registry().Names(),
+                                         definition, filled.View());
+            !checked) {
+            return checked;
+        }
+    }
+
+    properties = Move(filled);
+    return Result<void>::Success();
 }
 
 Result<void> MaterialNodeAssets::AdjustTexture(const MaterialNodeDefinition& definition,
@@ -383,21 +438,29 @@ Result<void> MaterialNodeAssets::AdjustFunction(const MaterialNodeDefinition& de
                                                 AssetId function,
                                                 Array<uint8>& properties) noexcept {
     NodePropertyWriter writer(allocator_, definition.propertiesSchema());
-    if (auto written = WriteFunctionPins(function, writer); !written) {
+    Result<void> made = WriteFunctionPins(function, writer);
+    if (made) {
+        const StringView replaced[] = {NodeFunctionInputsField, NodeFunctionOutputsField};
+        made = CopyOtherFields(allocator_, definition, properties.View(), replaced, writer);
+    }
+
+    if (made) {
+        made = FinishProperties(writer, properties);
+    }
+
+    if (made) {
+        made = CheckCallPins(allocator_, *sources_.packages.Registry().Names(), definition,
+                             properties.View());
+    }
+
+    if (!made) {
         Log::Error(LogEditorMaterial,
-                   "The inputs and outputs of the material function {Asset} could not be read "
+                   "The inputs and outputs of the material function {Asset} could not be used "
                    "({Error}); the function call is unchanged",
-                   function.value, ErrorCodeName(written.Error()));
-        return written;
+                   function.value, ErrorCodeName(made.Error()));
     }
 
-    const StringView replaced[] = {NodeFunctionInputsField, NodeFunctionOutputsField};
-    if (auto copied = CopyOtherFields(allocator_, definition, properties.View(), replaced, writer);
-        !copied) {
-        return copied;
-    }
-
-    return FinishProperties(writer, properties);
+    return made;
 }
 
 Result<void> MaterialNodeAssets::Adjust(GraphNodePropertyChange& change) noexcept {

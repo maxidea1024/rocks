@@ -172,13 +172,16 @@ struct NodeScene {
 
     // 에셋 문서의 Edit 노드 속성이다(에셋 Registry로 읽는다 — 읽지 못하면 기본값).
     EditableNodeProperties Stored(Guid node) noexcept {
+        return Parse(StoredBytes(node).View());
+    }
+
+    EditableNodeProperties Parse(Span<const uint8> bytes) noexcept {
         ObjectRegistry& objects = scene.set->Registry();
         EditableNodeProperties value(objects.ObjectAllocator());
-        const Array<uint8> bytes = StoredBytes(node);
-        auto lease = AcquireStructRecordType(objects.Types(), bytes.View());
+        auto lease = AcquireStructRecordType(objects.Types(), bytes);
         CHECK(lease);
-        CHECK(lease && LoadStructRecord(scene.allocator, objects, objects.OwnerAccess(),
-                                        bytes.View(), lease.Value(), &value));
+        CHECK(lease && LoadStructRecord(scene.allocator, objects, objects.OwnerAccess(), bytes,
+                                        lease.Value(), &value));
         return value;
     }
 
@@ -822,11 +825,15 @@ TEST(GraphNodeEditing_PropertyChangeHandler) {
         GraphEdge edge;
         uint32 calls = 0;
         uint32 rejected = 0;
+        ErrorCode error = ErrorCode::None;
         bool fail = false;
         bool cut = true;
     } handler{scene, edge};
     scene.editing->SetOnRejected(GraphNodeEditing::RejectedHandler::CreateLambda(
-        [&handler](StringView, const CommandResult&) noexcept { ++handler.rejected; }));
+        [&handler](StringView, const CommandResult& result) noexcept {
+            handler.error = result.error;
+            ++handler.rejected;
+        }));
     scene.editing->SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
         [&handler](editor::GraphNodePropertyChange& change) noexcept -> Result<void> {
             ++handler.calls;
@@ -872,7 +879,7 @@ TEST(GraphNodeEditing_PropertyChangeHandler) {
     // 실패하면 문서와 간선은 그대로이고 대리 값이 돌아온다.
     handler.fail = true;
     REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
-    CHECK(handler.rejected == 1 && wired());
+    CHECK(handler.rejected == 1 && handler.error == ErrorCode::DependencyFailed && wired());
     CHECK(scene.Stored(EditNodeA).level == StoredLevel);
     scene.editing->Flush();
     CHECK(scene.ProxyLevel(0) == StoredLevel);
@@ -886,6 +893,50 @@ TEST(GraphNodeEditing_PropertyChangeHandler) {
     REQUIRE(scene.editing->Reset(scene.editing->Targets(), level.View()));
     CHECK(scene.Stored(EditNodeA).level == NewNodeLevel);
     CHECK(scene.ProxyLevel(0) == NewNodeLevel);
+}
+
+// 처리기가 고쳐 쓴 뒤 다시 읽기 전에 온 편집은 바뀐 필드만 문서 값에 얹는다. 처리기가 채운 값이
+// 대리 객체의 옛 값으로 돌아가지 않는다.
+TEST(GraphNodeEditing_EditBeforeReloadKeepsAdjusted) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    const Guid nodes[] = {EditNodeA};
+    REQUIRE(scene.editing->Show(SampleMain, nodes));
+    // level이 바뀌면 tag를 맞춘다(함수를 바꾸면 핀을 다시 읽는 처리기처럼).
+    scene.editing->SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
+        [&scene](editor::GraphNodePropertyChange& change) noexcept -> Result<void> {
+            const Graph* graph = change.view.FindGraph(change.graph);
+            const GraphNode* node = change.view.FindNode(*graph, change.nodes[0].node);
+            const EditableNodeProperties before = scene.Parse(node->properties.bytes.View());
+            EditableNodeProperties after = scene.Parse(change.nodes[0].properties.View());
+            if (before.level != after.level) {
+                after.tag = scene.scene.nodes.pinB;
+                change.nodes[0].properties = scene.RecordOf(after);
+            }
+
+            return Result<void>::Success();
+        }));
+
+    const NodePath label(GeneratedType<EditableNodeProperties>::Schema(), "label");
+    REQUIRE(scene.Stored(EditNodeA).tag == scene.scene.nodes.pinA);
+    REQUIRE(scene.SetLevel(scene.editing->Targets(), EditedLevel).IsSuccess());
+    CHECK(scene.Stored(EditNodeA).tag == scene.scene.nodes.pinB);
+    REQUIRE(scene.Set(scene.editing->Targets(), label, TextValue(scene.scene.allocator, NodeNote))
+                .IsSuccess());
+    const EditableNodeProperties both = scene.Stored(EditNodeA);
+    CHECK(both.level == EditedLevel && both.tag == scene.scene.nodes.pinB);
+    CHECK(both.label.View() == NodeNote);
+    CHECK(scene.scene.History().UndoCount() == 2);
+
+    // 다시 읽은 뒤에도 같다.
+    scene.editing->Flush();
+    CHECK(scene.ProxyLevel(0) == EditedLevel && !scene.editing->HasPending());
+    REQUIRE(scene.Set(scene.editing->Targets(), label, TextValue(scene.scene.allocator, NodeTitle))
+                .IsSuccess());
+    CHECK(scene.Stored(EditNodeA).tag == scene.scene.nodes.pinB);
+    CHECK(scene.Stored(EditNodeA).label.View() == NodeTitle);
 }
 
 // 끄는 동안 프레임마다 문서가 따라 바뀌고(기록 없음) 놓으면 undo 하나가 끌기 이름으로 남는다. 여러

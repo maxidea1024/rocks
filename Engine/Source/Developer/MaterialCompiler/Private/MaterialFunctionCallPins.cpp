@@ -112,6 +112,7 @@ Result<void> WriteMaterialFunctionCallPins(Allocator& allocator, NamePool& names
         return read;
     }
 
+    detail::SortFunctionSignature(signature);
     if (auto written =
             WriteCallPins(allocator, "inputs", GeneratedType<FunctionCallInput>::Schema(),
                           signature.inputs.View(), &WriteCallInput, call);

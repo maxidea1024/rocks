@@ -330,8 +330,9 @@ public:
     void RefreshPinPresentation() noexcept;
 
     // 새 노드의 속성을 문서에 넣기 전에 고치는 호스트 처리기다(Docs/Design/NodeGraph 11.4.13절
-    // GD-V109). 노드를 만드는 모든 길이 부른다. 처리기 안에서 이 캔버스와 그래프를 바꾸지 않는다.
-    // 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 비운다.
+    // GD-V109). 액션 메뉴에서 종류를 골라 만들 때 부른다(붙여넣기·복제는 부르지 않는다). 처리기
+    // 안에서 이 캔버스와 그래프를 바꾸지 않는다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저
+    // 비운다.
     //
     // 사용 예:
     //   canvas->SetNodePrepare(nodegraph::GraphNodePrepare::CreateLambda(

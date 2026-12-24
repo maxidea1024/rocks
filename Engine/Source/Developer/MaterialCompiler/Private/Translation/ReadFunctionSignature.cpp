@@ -64,14 +64,15 @@ Result<bool> ReadSignaturePin(NamePool& names, nodegraph::NodePropertyReader& pr
             return unreadable(relevance.Error());
         }
 
+        // 핀의 표시만 정한다(번역의 핀 목록이 이 값에 걸리지 않게 읽지 못하면 거짓이다).
         auto preview = properties.ReadBool("usePreviewValueAsDefault", false);
-        if (!preview) {
-            return unreadable(preview.Error());
+        if (!preview && preview.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(preview.Error());
         }
 
         pin.type = static_cast<FunctionInputType>(kind.Value());
         pin.relevance = static_cast<BlendInputRelevance>(relevance.Value());
-        pin.usePreviewValueAsDefault = preview.Value();
+        pin.usePreviewValueAsDefault = preview && preview.Value();
         pin.attributes = pin.type == FunctionInputType::MaterialAttributes;
     }
 
@@ -142,9 +143,12 @@ Result<void> ReadFunctionSignaturePins(NamePool& names, const MaterialNodeCatalo
         }
     }
 
-    SortSignaturePins(out.inputs);
-    SortSignaturePins(out.outputs);
     return Result<void>::Success();
+}
+
+void SortFunctionSignature(FunctionSignature& signature) noexcept {
+    SortSignaturePins(signature.inputs);
+    SortSignaturePins(signature.outputs);
 }
 
 } // namespace rocks::material::detail

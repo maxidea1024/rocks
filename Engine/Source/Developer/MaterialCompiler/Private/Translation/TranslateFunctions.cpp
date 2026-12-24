@@ -336,7 +336,6 @@ Result<void> Translator::ExpandFunctions() noexcept {
     functionInputType_ = find(FunctionInputTypeName);
     functionOutputType_ = find(FunctionOutputTypeName);
     materialSampleType_ = find(MaterialSampleTypeName);
-    layerOutputType_ = find(LayerOutputTypeName);
     attributeLayersType_ = find(AttributeLayersTypeName);
     layerStackType_ = find(LayerStackTypeName);
     const auto is = [](Name type, Name expected) noexcept {
@@ -591,6 +590,7 @@ Result<void> Translator::ReadSignature(const nodegraph::GraphDocument* document,
     }
 
     if (!classifyOutputs) {
+        SortFunctionSignature(out);
         return Result<void>::Success();
     }
 
@@ -599,7 +599,8 @@ Result<void> Translator::ReadSignature(const nodegraph::GraphDocument* document,
         return Result<void>::Failure(valuePin.Error());
     }
 
-    // MaterialAttributes 출력 판정이다(6.12절 MS2e3 — LayerOutput은 읽을 때 정해졌다).
+    // MaterialAttributes 출력 판정이다(6.12절 MS2e3 — LayerOutput은 읽을 때 정해졌다). 처음 읽는
+    // 함수가 의존 목록에 오르므로 그래프 노드 순으로 판정한다.
     for (FunctionSignaturePin& pin : out.outputs) {
         if (pin.attributes) {
             continue;
@@ -614,6 +615,7 @@ Result<void> Translator::ReadSignature(const nodegraph::GraphDocument* document,
         pin.attributes = attributes.Value();
     }
 
+    SortFunctionSignature(out);
     return Result<void>::Success();
 }
 

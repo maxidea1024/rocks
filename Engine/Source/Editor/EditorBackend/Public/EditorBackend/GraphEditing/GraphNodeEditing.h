@@ -123,7 +123,8 @@ public:
         onPending_ = Move(handler);
     }
 
-    // 문서가 편집을 거절했을 때 부른다(로그는 이미 남겼다 — 화면 알림용).
+    // 문서나 속성 처리기가 편집을 거절했을 때 부른다(로그는 이미 남겼다 — 화면 알림용).
+    // result.error가 원인이다(문서의 거절이면 result.issue도 있다).
     void SetOnRejected(RejectedHandler&& handler) noexcept {
         onRejected_ = Move(handler);
     }
@@ -164,10 +165,10 @@ private:
     // 하나).
     void WriteChanged(StringView title) noexcept;
     // 문서와 다른 대리 값을 writes에 모으고 그 명령을 list에 넣는다. 만들지 못한 노드는 로그를
-    // 남기고 다시 읽기에 맡기며 결과는 거짓이다. live(끌기 중)면 로그 없이 바로 거짓이다 — 놓을 때
-    // 다시 한다.
+    // 남기고 다시 읽기에 맡기며 결과는 거짓이다(failure는 첫 원인). live(끌기 중)면 로그 없이 바로
+    // 거짓이다 — 놓을 때 다시 한다.
     bool CollectWrites(StringView title, bool live, Array<detail::GraphNodeWrite>& writes,
-                       nodegraph::GraphCommandList& list) noexcept;
+                       nodegraph::GraphCommandList& list, ErrorCode& failure) noexcept;
     // 문서에 쓴 값을 노드의 맞춘 값으로 둔다.
     void AcceptWrites(StringView title, Array<detail::GraphNodeWrite>& writes) noexcept;
     // 만들지 못한 편집을 알리고 노드를 다시 읽기에 맡긴다.

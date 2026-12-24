@@ -599,7 +599,6 @@ private:
     HashMap<Guid, LayerResult> layers_;
     // 레이어 검사 문구다(LayerResult 범위).
     Array<String> layerDiagnostics_;
-    Name layerOutputType_;
     Name attributeLayersType_;
     Name layerStackType_;
     Name functionCallType_;

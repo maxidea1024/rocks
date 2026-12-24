@@ -38,7 +38,7 @@ public:
     struct Entry {
         explicit Entry(Allocator& allocator) noexcept
             : stored(allocator), canonical(allocator), description(allocator), baseline(allocator),
-              identity(allocator) {
+              identity(allocator), held(allocator) {
         }
 
         Guid node;
@@ -47,8 +47,9 @@ public:
         RootRef<GraphNodeObject> root;
         // 그래프 문서의 속성 바이트다(다른 쪽 변경을 알아본다).
         Array<uint8> stored;
-        // 대리 값을 Record로 쓴 바이트다. 문서의 바이트와 다를 수 있다(빈 바이트 = 기본값, 옛
-        // 버전). 대리 값이 바뀌었는지는 이것과 견준다. 속성 값이 없으면 비어 있다.
+        // 문서의 값을 대리 값으로 읽고 Record로 쓴 바이트다. 문서의 바이트와 다를 수 있다(빈 바이트
+        // = 기본값, 옛 버전). 대리 값이 바뀌었는지는 이것과 견준다(held가 있으면 그것과). 속성 값이
+        // 없으면 비어 있다.
         Array<uint8> canonical;
         String description;
         // 새 노드의 속성을 대리 값으로 읽고 다시 쓴 바이트다(되돌리기 기준 — MED23). 기준이 없으면
@@ -57,6 +58,10 @@ public:
         // 노드마다 따로 정하는 최상위 필드의 id다(GraphSchema::NodeIdentityFields — 새 노드의
         // 값이라는 기준이 없어 되돌리지 않는다).
         Array<Guid> identity;
+        // 처리기가 문서에 다르게 쓴 뒤 다시 읽기 전까지 대리 값이 들고 있는 Record다. 그사이의
+        // 편집은 이것과 견주고, 바뀐 필드만 문서 값(canonical)에 얹는다. 비어 있으면 대리 값은
+        // canonical과 같다.
+        Array<uint8> held;
         // baseline과 identity를 정했다(없음으로 정한 것도 참이다). 노드 종류가 바뀐 Reload가
         // 거짓으로 돌린다.
         bool baselineReady = false;

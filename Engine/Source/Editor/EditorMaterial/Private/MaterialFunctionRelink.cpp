@@ -15,10 +15,10 @@ namespace rocks::editor {
 
 namespace {
 
-// 호출 노드의 핀 하나다. 이름은 속성 바이트를 빌린다.
+// 호출 노드의 핀 하나다. 이름은 UE처럼 대소문자를 가리지 않는다.
 struct CallPin {
     Name key;
-    StringView name;
+    Name name;
 };
 
 // 호출 노드 하나의 바꾸기 전과 뒤의 핀이다.
@@ -58,13 +58,18 @@ Result<void> ReadCallPinList(NamePool& names, nodegraph::NodePropertyReader& rea
             return Result<void>::Failure(text.Error());
         }
 
+        auto name = names.TryIntern(text.Value());
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
         auto key = material::MaterialGuidPinKey(names, material::MaterialFunctionCallPinPrefix,
                                                 id.Value());
         if (!key) {
             return Result<void>::Failure(key.Error());
         }
 
-        if (auto added = out.TryPushBack(CallPin{key.Value(), text.Value()}); !added) {
+        if (auto added = out.TryPushBack(CallPin{key.Value(), name.Value()}); !added) {
             return added;
         }
     }
@@ -93,7 +98,7 @@ Result<void> ReadCallPins(Allocator& allocator, NamePool& names, Span<const uint
 }
 
 // name과 같은 이름의 첫 핀이다(없으면 null).
-const CallPin* FindCallPinByName(Span<const CallPin> pins, StringView name) noexcept {
+const CallPin* FindCallPinByName(Span<const CallPin> pins, Name name) noexcept {
     for (const CallPin& pin : pins) {
         if (pin.name == name) {
             return &pin;
@@ -121,6 +126,23 @@ const CallPins* FindCall(Span<const CallPins> calls, Guid node) noexcept {
     }
 
     return nullptr;
+}
+
+// node의 key 핀이 이제 없는 핀(고아 핀)인지다.
+bool IsRetainedPin(const nodegraph::GraphReadView& view, const nodegraph::Graph& graph, Guid node,
+                   Name key) noexcept {
+    const nodegraph::GraphNode* found = view.FindNode(graph, node);
+    if (found == nullptr) {
+        return false;
+    }
+
+    for (const nodegraph::RetainedPin& pin : found->retainedPins) {
+        if (pin.key == key) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 바뀐 호출의 출력에서 나가는 간선의 새 핀이다. 없으면 None이다.
@@ -205,8 +227,15 @@ Result<void> RelinkMaterialFunctionCalls(Allocator& allocator, NamePool& names,
             continue;
         }
 
-        if (auto cut = change.before.Disconnect(change.graph, edge); !cut) {
-            return cut;
+        // 바뀌지 않는 쪽이 고아 핀이면 마지막 간선을 끊을 때 핀도 사라진다. 새 간선을 먼저 잇고
+        // 끊는다. 그 밖에는 먼저 끊는다(입력 핀은 간선을 하나만 받는다).
+        const bool keepsPin =
+            (from == nullptr && IsRetainedPin(change.view, *graph, edge.fromNode, edge.fromPin)) ||
+            (to == nullptr && IsRetainedPin(change.view, *graph, edge.toNode, edge.toPin));
+        if (!keepsPin) {
+            if (auto cut = change.before.Disconnect(change.graph, edge); !cut) {
+                return cut;
+            }
         }
 
         for (const Name target : targets) {
@@ -219,6 +248,12 @@ Result<void> RelinkMaterialFunctionCalls(Allocator& allocator, NamePool& names,
             moved.toPin = target;
             if (auto joined = change.after.InsertEdge(change.graph, moved); !joined) {
                 return joined;
+            }
+        }
+
+        if (keepsPin) {
+            if (auto cut = change.after.Disconnect(change.graph, edge); !cut) {
+                return cut;
             }
         }
     }

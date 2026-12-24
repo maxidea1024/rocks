@@ -65,6 +65,10 @@ constexpr uint64 SecondFunctionId = 4304;
 constexpr uint64 FunctionInstanceId = 4305;
 // 그래프가 비어 핀을 읽을 수 없는 함수다.
 constexpr uint64 BrokenFunctionId = 4306;
+// 부모가 없는 함수 인스턴스, 핀 id가 겹친 함수, 이름이 같은 입력이 둘인 함수다.
+constexpr uint64 LooseInstanceId = 4307;
+constexpr uint64 ClashFunctionId = 4308;
+constexpr uint64 TwinFunctionId = 4309;
 constexpr uint64 AbsentAssetId = 4399;
 
 constexpr Guid NodeAssetsGraph{0x4e41, 1};
@@ -72,7 +76,8 @@ constexpr Guid ConstantNode{0x4e41, 10};
 constexpr Guid CallNode{0x4e41, 11};
 constexpr Guid NextCallNode{0x4e41, 12};
 constexpr Guid SumNode{0x4e41, 13};
-// 첫 함수: 입력 A·B, 출력 Result. 둘째 함수: 입력 A·C, 출력 Extra·Result.
+constexpr Guid RetainedNode{0x4e41, 15};
+// 첫 함수: 입력 A·B, 출력 Result. 둘째 함수: 입력 A·C, 출력 Extra·RESULT(대소문자만 다르다).
 constexpr Guid FirstA{0x4e42, 1};
 constexpr Guid FirstB{0x4e42, 2};
 constexpr Guid FirstResult{0x4e42, 3};
@@ -80,6 +85,11 @@ constexpr Guid SecondA{0x4e43, 1};
 constexpr Guid SecondC{0x4e43, 2};
 constexpr Guid SecondExtra{0x4e43, 3};
 constexpr Guid SecondResult{0x4e43, 4};
+constexpr Guid TwinA{0x4e44, 1};
+constexpr Guid TwinOtherA{0x4e44, 2};
+constexpr Guid TwinResult{0x4e44, 3};
+constexpr Guid ClashPin{0x4e45, 1};
+constexpr Guid ClashOtherNode{0x4e45, 2};
 constexpr uint64 NodeAssetsSource = 0x4e41ull;
 constexpr uint64 NodeAssetsSeed = 0x4e41ull;
 
@@ -135,7 +145,10 @@ struct NodeAssetsBench {
             !MakeAsset<MaterialFunction>("MF_First", FirstFunctionId) ||
             !MakeAsset<MaterialFunction>("MF_Second", SecondFunctionId) ||
             !MakeAsset<MaterialFunctionInstance>("MFI_Second", FunctionInstanceId) ||
-            !MakeAsset<MaterialFunction>("MF_Broken", BrokenFunctionId) || !FillAssets() ||
+            !MakeAsset<MaterialFunction>("MF_Broken", BrokenFunctionId) ||
+            !MakeAsset<MaterialFunctionInstance>("MFI_Loose", LooseInstanceId) ||
+            !MakeAsset<MaterialFunction>("MF_Clash", ClashFunctionId) ||
+            !MakeAsset<MaterialFunction>("MF_Twin", TwinFunctionId) || !FillAssets() ||
             !browsing.AddProvider(browser, nullptr, StringView())) {
             return false;
         }
@@ -180,7 +193,11 @@ struct NodeAssetsBench {
                FillFunction(FirstFunctionId, {{FirstA, "A"}, {FirstB, "B"}},
                             {{FirstResult, "Result"}, {}}) &&
                FillFunction(SecondFunctionId, {{SecondA, "A"}, {SecondC, "C"}},
-                            {{SecondExtra, "Extra"}, {SecondResult, "Result"}}) &&
+                            {{SecondExtra, "Extra"}, {SecondResult, "RESULT"}}) &&
+               FillFunction(ClashFunctionId, {{ClashPin, "A"}, {ClashPin, "B", ClashOtherNode}},
+                            {{}, {}}) &&
+               FillFunction(TwinFunctionId, {{TwinA, "A"}, {TwinOtherA, "A"}},
+                            {{TwinResult, "Result"}, {}}) &&
                WithBorrow<MaterialFunctionInstance>(
                    objects, instance, [&](MaterialFunctionInstance& value) noexcept {
                        return objects
@@ -193,6 +210,8 @@ struct NodeAssetsBench {
     struct PinSpec {
         Guid id;
         StringView name;
+        // 0이면 노드 id는 핀 id와 같다.
+        Guid node{};
     };
 
     struct PinPair {
@@ -235,7 +254,7 @@ struct NodeAssetsBench {
                          ? writer.Finish()
                          : Result<Array<uint8>>::Failure(ErrorCode::InvalidArgument);
         GraphNode node(set->Registry().ObjectAllocator());
-        node.id = pin.id;
+        node.id = pin.node == Guid{} ? pin.id : pin.node;
         node.type = Intern(type);
         node.typeSchemaVersion = 1;
         return bytes && node.properties.bytes.TryAppend(bytes.Value().View()).IsOk() &&
@@ -274,9 +293,9 @@ struct NodeAssetsBench {
                AddNode(list, NextCallNode, "Material.FunctionCall", call) &&
                AddNode(list, SumNode, "Material.Add", Record("Material.Add")) &&
                list.InsertEdge(NodeAssetsGraph,
-                               Edge(ConstantNode, Intern("Value"), CallNode, Pin(FirstA))) &&
+                               Edge(ConstantNode, Intern("Result"), CallNode, Pin(FirstA))) &&
                list.InsertEdge(NodeAssetsGraph,
-                               Edge(ConstantNode, Intern("Value"), CallNode, Pin(FirstB))) &&
+                               Edge(ConstantNode, Intern("Result"), CallNode, Pin(FirstB))) &&
                list.InsertEdge(NodeAssetsGraph,
                                Edge(CallNode, Pin(FirstResult), NextCallNode, Pin(FirstA))) &&
                list.InsertEdge(NodeAssetsGraph,
@@ -568,6 +587,8 @@ TEST(MaterialNodeAssets_FillFunction) {
     CHECK(bench.Look(Call, "materialFunction", instance.View()).asset ==
           FixedId(FunctionInstanceId));
     CHECK(SameRecord(bench.CallRecord(BrokenFunctionId), bench.Record(Call)));
+    CHECK(SameRecord(bench.CallRecord(LooseInstanceId), bench.Record(Call)));
+    CHECK(SameRecord(bench.CallRecord(ClashFunctionId), bench.Record(Call)));
 }
 
 // Details에서 텍스처를 바꾸면 샘플러 종류가 따라온다. 비우거나 읽지 못하면 그대로다.
@@ -591,11 +612,11 @@ TEST(MaterialNodeAssets_AdjustTexture) {
 }
 
 // 함수를 바꾸면 이름이 같은 핀의 연결이 새 핀으로 옮겨 가고 나머지는 끊긴다. 서로 이어진 두 호출을
-// 한 번에 바꿔도 된다. undo는 처음 연결을 되살린다.
+// 한 번에 바꿔도 된다. 이름은 대소문자를 가리지 않는다.
 TEST(MaterialNodeAssets_AdjustFunctionRelinks) {
     NodeAssetsBench bench;
     REQUIRE(bench.ok);
-    const Name value = bench.Intern("Value");
+    const Name value = bench.Intern("Result");
     const Name sum = bench.Intern("A");
     REQUIRE(bench.EdgeCount() == 4);
 
@@ -619,6 +640,51 @@ TEST(MaterialNodeAssets_AdjustFunctionRelinks) {
     CHECK(bench.EdgeCount() == 1);
 }
 
+// 새 함수에 이름이 같은 입력이 여럿이면 저마다 같은 이름의 첫 옛 입력의 연결을 받는다(UE와 같다).
+TEST(MaterialNodeAssets_AdjustFunctionTwinInputs) {
+    NodeAssetsBench bench;
+    REQUIRE(bench.ok);
+    const Name value = bench.Intern("Result");
+    const Guid nodes[] = {CallNode};
+    REQUIRE(bench.Change(nodes, "materialFunction", FixedId(TwinFunctionId)));
+    CHECK(bench.EdgeCount() == 4);
+    CHECK(bench.Has(ConstantNode, value, CallNode, bench.Pin(TwinA)));
+    CHECK(bench.Has(ConstantNode, value, CallNode, bench.Pin(TwinOtherA)));
+    CHECK(bench.Has(CallNode, bench.Pin(TwinResult), NextCallNode, bench.Pin(FirstA)));
+}
+
+// 연결의 다른 끝이 이제 없는 핀(고아 핀)이어도 함수를 바꿀 수 있고 그 연결도 옮겨 간다.
+TEST(MaterialNodeAssets_AdjustFunctionKeepsRetainedPin) {
+    NodeAssetsBench bench;
+    REQUIRE(bench.ok);
+    const Name gone = bench.Intern("Gone");
+    GraphNode node(bench.env.allocator);
+    node.id = RetainedNode;
+    node.type = bench.Intern("Material.Add");
+    node.typeSchemaVersion = 1;
+    RetainedPin pin(bench.env.allocator);
+    pin.key = gone;
+    NodeLayout place(bench.env.allocator);
+    place.node = RetainedNode;
+    GraphCommandList list(bench.env.allocator);
+    REQUIRE(node.properties.bytes.TryAppend(bench.Record("Material.Add").View()) &&
+            node.retainedPins.TryPushBack(Move(pin)) &&
+            list.InsertNode(NodeAssetsGraph, node, place) &&
+            list.InsertEdge(NodeAssetsGraph, NodeAssetsBench::Edge(CallNode, bench.Pin(FirstResult),
+                                                                   RetainedNode, gone)) &&
+            bench.Apply(list));
+
+    const Guid nodes[] = {CallNode};
+    REQUIRE(bench.Change(nodes, "materialFunction", FixedId(SecondFunctionId)));
+    CHECK(bench.Has(CallNode, bench.Pin(SecondResult), RetainedNode, gone));
+    CHECK(!bench.Has(CallNode, bench.Pin(FirstResult), RetainedNode, gone));
+    // 옮겨 간 뒤 호출 노드에는 옛 핀이 남지 않는다.
+    const GraphReadView view = bench.mutator->View();
+    const GraphNode* call = view.FindNode(*view.FindGraph(NodeAssetsGraph), CallNode);
+    REQUIRE(call != nullptr);
+    CHECK(call->retainedPins.IsEmpty());
+}
+
 // 함수를 읽지 못하면 편집을 거절하고 문서는 그대로다.
 TEST(MaterialNodeAssets_AdjustFunctionRefuses) {
     NodeAssetsBench bench;
@@ -627,6 +693,8 @@ TEST(MaterialNodeAssets_AdjustFunctionRefuses) {
     const uint64 before = bench.mutator->Revision();
     CHECK(!bench.Change(nodes, "materialFunction", FixedId(BrokenFunctionId)));
     CHECK(!bench.Change(nodes, "materialFunction", FixedId(AbsentAssetId)));
+    CHECK(!bench.Change(nodes, "materialFunction", FixedId(LooseInstanceId)));
+    CHECK(!bench.Change(nodes, "materialFunction", FixedId(ClashFunctionId)));
     CHECK(bench.mutator->Revision() == before && bench.EdgeCount() == 4);
 }
 
