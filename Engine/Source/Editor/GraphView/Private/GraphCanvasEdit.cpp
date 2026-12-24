@@ -144,6 +144,12 @@ Result<void> GraphCanvas::SetCommands(const ui::CommandSet* generic,
     }
 
     if (mapped) {
+        mapped = map(
+            GenericRenameCommand, [self]() noexcept { (void)self->RenameSelectedComment(); },
+            [self]() noexcept { return self->CanRenameComment(); });
+    }
+
+    if (mapped) {
         // 몸짓 중에는 처리하지 않는다(marquee 미리보기가 놓을 때 결과를 덮는다).
         mapped = map(
             GenericSelectAllCommand, [self]() noexcept { self->SelectAll(); },

@@ -110,6 +110,7 @@ Result<void> GraphCanvas::OpenMenu(Vec2 graphPoint, Span<const GraphPinRef> from
     }
 
     menuGraphPoint_ = graphPoint;
+    menuUser_ = user;
     // 메뉴는 그 그래프 점의 패널 자리에서 연다(anchor는 원점에 크기 0 — UiToolkit 26.9절).
     // factory가 모은 항목을 복사해 간다.
     auto opened =
@@ -238,7 +239,7 @@ void GraphCanvas::ChooseAction(const nodegraph::GraphActionEntry& entry) noexcep
     }
 
     if (comment) {
-        (void)CreateCommentAt(menuGraphPoint_);
+        (void)CreateCommentAt(menuGraphPoint_, menuUser_);
         return;
     }
 

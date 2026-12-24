@@ -304,9 +304,12 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
 
 GraphCanvas::~GraphCanvas() noexcept {
     // drag 중에 부서지면 bracket을 되돌린다(모델은 캔버스보다 오래 산다 — 열린 채 두면 Busy).
-    if (leftGesture_ == LeftGesture::NodeDrag) {
+    if (DragBracketOpen()) {
         FinishNodeDrag(false);
     }
+
+    // 이름 칸도 캔버스보다 오래 살 수 있다. 고치던 글은 버린다.
+    DetachCommentRename();
 
     if (connectMove_) {
         connectMove_ = false;
@@ -334,8 +337,10 @@ GraphCanvas::~GraphCanvas() noexcept {
 }
 
 Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexcept {
-    // 옛 모델의 노드 drag는 취소한다(선택은 새 모델에서 뜻이 없다).
+    // 옛 모델의 노드 drag는 취소한다(선택은 새 모델에서 뜻이 없다). 고치던 이름은 옛 모델에
+    // 넣는다(초점을 잃을 때와 같다).
     (void)CancelInteraction();
+    CloseCommentRename(true, false);
     ClearSelection();
     // 메뉴 항목은 옛 문서·등록표를 빌린다.
     CloseActionMenu();
@@ -411,8 +416,9 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     }
 
     // 선택은 그래프마다다(UE 패널 하나에 선택 하나 — 그래프를 바꾸면 비운다). 열린 노드 메뉴의
-    // 자리·끈 핀은 예전 그래프 것이라 닫는다.
+    // 자리·끈 핀은 예전 그래프 것이라 닫는다. 고치던 이름은 예전 그래프에 넣는다.
     (void)CancelInteraction();
+    CloseCommentRename(true, false);
     ClearSelection();
     CloseActionMenu();
     CloseContextMenu();
@@ -595,6 +601,10 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         }
     }
 
+    if (auto placed = PlaceCommentRename(geometry); !placed) {
+        return placed;
+    }
+
     if (nodeLayer_.Get() == nullptr) {
         return Result<void>::Success();
     }
@@ -775,14 +785,17 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             const GraphPinRef pin{hit.node, hit.pin, hit.direction};
             if (hit.kind == GraphHitKind::Node || hit.kind == GraphHitKind::Pin) {
                 SelectForContextMenu(hit.node);
+            } else if (hit.kind == GraphHitKind::Comment) {
+                SelectCommentForContextMenu(hit.comment);
             }
 
             if (onContextMenu_.IsBound()) {
                 const GraphContextMenuKind kind =
-                    hit.kind == GraphHitKind::Pin    ? GraphContextMenuKind::Pin
-                    : hit.kind == GraphHitKind::Node ? GraphContextMenuKind::Node
-                    : hit.kind == GraphHitKind::Wire ? GraphContextMenuKind::Wire
-                                                     : GraphContextMenuKind::Empty;
+                    hit.kind == GraphHitKind::Pin       ? GraphContextMenuKind::Pin
+                    : hit.kind == GraphHitKind::Node    ? GraphContextMenuKind::Node
+                    : hit.kind == GraphHitKind::Wire    ? GraphContextMenuKind::Wire
+                    : hit.kind == GraphHitKind::Comment ? GraphContextMenuKind::Comment
+                                                        : GraphContextMenuKind::Empty;
                 const nodegraph::GraphEdge wire =
                     hit.kind == GraphHitKind::Wire ? hit.edge : nodegraph::GraphEdge{};
                 // 노드·핀이 아니면 노드·핀은 빈 값이다(GraphContextMenuContext 주석).
@@ -790,8 +803,9 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
                 const Guid node = onNode ? hit.node : Guid{};
                 const GraphPinRef target =
                     hit.kind == GraphHitKind::Pin ? pin : GraphPinRef{node, Name(), {}};
-                const GraphContextMenuContext context =
+                GraphContextMenuContext context =
                     MakeContextMenuContext(kind, node, target, wire, panGraphPoint_, event.userId);
+                context.comment = hit.comment;
                 onContextMenu_.Execute(context);
                 return reply;
             }
@@ -800,6 +814,8 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
                 (void)OpenPinContextMenu(pin, panGraphPoint_, event.userId);
             } else if (hit.kind == GraphHitKind::Node) {
                 (void)OpenNodeContextMenu(hit.node, panGraphPoint_, event.userId);
+            } else if (hit.kind == GraphHitKind::Comment) {
+                (void)OpenCommentContextMenu(hit.comment, panGraphPoint_, event.userId);
             } else {
                 (void)OpenActionMenu(panGraphPoint_, {}, event.userId);
             }
@@ -825,7 +841,7 @@ void GraphCanvas::OnPointerCaptureLost(ui::PointerSource source, uint32 user,
                                        uint32 pointer) noexcept {
     panning_ = false;
     // 노드 drag는 commit하고 marquee는 버린다(UE OnMouseCaptureLost → FinalizeNodeMovements).
-    if (leftGesture_ == LeftGesture::NodeDrag) {
+    if (DragBracketOpen()) {
         FinishNodeDrag(true);
     }
 
@@ -936,6 +952,8 @@ void GraphCanvas::OnModelClosed() noexcept {
         leftGesture_ = LeftGesture::Ended;
     }
 
+    // 고치던 이름을 넣을 문서도 없다.
+    CloseCommentRename(false, false);
     // 닫힌 모델은 다시 읽을 수 없다 — 예전 노드를 남기지 않는다.
     ClearNodes();
     if (commentLayer_.Get() != nullptr) {
@@ -1163,9 +1181,19 @@ GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) 
 
 GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
     GraphHit hit;
-    if (nodeLayer_.Get() == nullptr) {
+    if (nodeLayer_.Get() == nullptr || HitTestNodes(panelPoint, hit)) {
         return hit;
     }
+
+    // 노드 밖에서만 주석과 연결선을 본다(UE SGraphPanel — 노드 위 hover가 앞선다).
+    if (!HitTestComments(view_.PanelToGraph(panelPoint), hit)) {
+        (void)HitTestWires(panelPoint, hit);
+    }
+
+    return hit;
+}
+
+bool GraphCanvas::HitTestNodes(Vec2 panelPoint, GraphHit& hit) const noexcept {
 
     const Vec2 graphPoint = view_.PanelToGraph(panelPoint);
     const bool pins = view_.Detail() >= GraphDetail::Medium;
@@ -1196,14 +1224,14 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
                 if (content.inputs[index].value.info.kind != nodegraph::GraphPinValueKind::None &&
                     BoxContains(layout.inputs[index].editor, local)) {
                     hit.kind = GraphHitKind::Node;
-                    return hit;
+                    return true;
                 }
 
                 if (BoxContains(layout.inputs[index].widget, local)) {
                     hit.kind = GraphHitKind::Pin;
                     hit.pin = content.inputs[index].key;
                     hit.direction = nodegraph::PinDirection::Input;
-                    return hit;
+                    return true;
                 }
             }
 
@@ -1213,27 +1241,22 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
                     hit.kind = GraphHitKind::Pin;
                     hit.pin = content.outputs[index].key;
                     hit.direction = nodegraph::PinDirection::Output;
-                    return hit;
+                    return true;
                 }
             }
 
             // 고급 핀 화살표 줄이다(11.4.11절 ME0c — 핀처럼 Medium 상세 이상).
             if (layout.hasAdvancedArrow && BoxContains(layout.advancedArrow, local)) {
                 hit.kind = GraphHitKind::AdvancedArrow;
-                return hit;
+                return true;
             }
         }
 
         hit.kind = GraphHitKind::Node;
-        return hit;
+        return true;
     }
 
-    // 노드 밖에서만 주석과 연결선을 본다(UE SGraphPanel — 노드 위 hover가 앞선다).
-    if (!HitTestComments(graphPoint, hit)) {
-        (void)HitTestWires(panelPoint, hit);
-    }
-
-    return hit;
+    return false;
 }
 
 bool GraphCanvas::HitTestWires(Vec2 panelPoint, GraphHit& hit) const noexcept {

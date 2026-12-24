@@ -188,6 +188,13 @@ void GraphCanvas::SelectForContextMenu(Guid node) noexcept {
     }
 }
 
+void GraphCanvas::SelectCommentForContextMenu(Guid comment) noexcept {
+    if (!commentSelection_.Contains(comment)) {
+        const Guid only[] = {comment};
+        SetSelection({}, only);
+    }
+}
+
 Result<void> GraphCanvas::CheckContextTarget(GraphContextMenuKind kind,
                                              const GraphPinRef& pin) noexcept {
     if (contextAnchor_.Get() == nullptr || model_.Get() == nullptr) {
@@ -255,6 +262,28 @@ Result<void> GraphCanvas::OpenPinContextMenu(const GraphPinRef& pin, Vec2 graphP
     return OpenContextMenuAt(GraphContextMenuKind::Pin, pin.node, pin, graphPoint, user);
 }
 
+Result<void> GraphCanvas::OpenCommentContextMenu(Guid comment, Vec2 graphPoint,
+                                                 uint32 user) noexcept {
+    if (contextAnchor_.Get() == nullptr || model_.Get() == nullptr) {
+        Log::Warning(LogGraphView,
+                     "Graph comment {Comment} context menu needs an open model on the canvas",
+                     comment);
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    nodegraph::CommentBox found(allocator_);
+    if (auto copied = CopyComment(comment, found); !copied) {
+        Log::Warning(LogGraphView, "Graph comment {Comment} context menu could not open ({Error})",
+                     comment, ErrorCodeName(copied.Error()));
+        return copied;
+    }
+
+    SelectCommentForContextMenu(comment);
+    contextComment_ = comment;
+    return OpenContextMenuAt(GraphContextMenuKind::Comment, Guid{}, GraphPinRef{}, graphPoint,
+                             user);
+}
+
 Result<void> GraphCanvas::OpenContextMenuAt(GraphContextMenuKind kind, Guid node,
                                             const GraphPinRef& pin, Vec2 graphPoint,
                                             uint32 user) noexcept {
@@ -270,6 +299,10 @@ Result<void> GraphCanvas::OpenContextMenuAt(GraphContextMenuKind kind, Guid node
     contextPoint_ = graphPoint;
     contextUser_ = user;
     contextEmpty_ = false;
+    if (kind != GraphContextMenuKind::Comment) {
+        contextComment_ = Guid{};
+    }
+
     auto opened =
         contextAnchor_->OpenAt(view_.GraphToPanel(graphPoint), user, ui::FocusCause::Pointer);
     if (!opened) {
@@ -326,7 +359,9 @@ Result<SharedPtr<ui::Element>> GraphCanvas::MakeContextMenu() noexcept {
 
     ui::MenuBuilder menu(context.Value(), contextAnchor_.Get());
     Result<void> built = contextKind_ == GraphContextMenuKind::Pin ? BuildPinContextMenu(menu)
-                                                                   : BuildNodeContextMenu(menu);
+                         : contextKind_ == GraphContextMenuKind::Comment
+                             ? BuildCommentContextMenu(menu)
+                             : BuildNodeContextMenu(menu);
     if (!built) {
         return Result<SharedPtr<ui::Element>>::Failure(built.Error());
     }
@@ -356,6 +391,7 @@ void GraphCanvas::ExtendContextMenu(ui::MenuBuilder& menu, StringView section) n
     GraphContextMenuContext context =
         MakeContextMenuContext(contextKind_, contextNode_, contextPin_, nodegraph::GraphEdge{},
                                contextPoint_, contextUser_);
+    context.comment = contextComment_;
     context.section = section;
     onExtendContextMenu_.Execute(context, menu);
 }
@@ -447,6 +483,44 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
     }
 
     ExtendContextMenu(menu, GraphContextMenuSections::NodeActions);
+    menu.BeginSection(Text(ContextGeneralHeading));
+    AddSelectionEntries(menu, deletable);
+    // 상하류 선택은 Duplicate 뒤다(UE MaterialGraphNode 515–520행 — 11.4.9절 GD-V87).
+    AddSelectConnectedEntries(menu);
+    ExtendContextMenu(menu, GraphContextMenuSections::General);
+    menu.BeginSection(Text(ContextOrganizationHeading));
+    AddArrangeEntries(menu);
+    ExtendContextMenu(menu, GraphContextMenuSections::Organization);
+    return Result<void>::Success();
+}
+
+Result<void> GraphCanvas::BuildCommentContextMenu(ui::MenuBuilder& menu) noexcept {
+    menu.BeginSection(Text(ContextGeneralHeading));
+    if (!model_->IsReadOnly()) {
+        const ui::KeyChord shortcut = commands_.Get() != nullptr
+                                          ? CommandShortcut(*commands_, GenericRenameCommand)
+                                          : ui::KeyChord{};
+        menu.AddEntry(Text(ui::CommonText::Rename),
+                      {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                           (void)RenameComment(contextComment_, contextUser_);
+                       })},
+                      shortcut);
+    }
+
+    // 주석은 언제나 지울 수 있다.
+    AddSelectionEntries(menu, true);
+    ExtendContextMenu(menu, GraphContextMenuSections::General);
+    if (!selection_.IsEmpty()) {
+        menu.BeginSection(Text(ContextOrganizationHeading));
+        AddArrangeEntries(menu);
+    }
+
+    ExtendContextMenu(menu, GraphContextMenuSections::Organization);
+    return Result<void>::Success();
+}
+
+void GraphCanvas::AddSelectionEntries(ui::MenuBuilder& menu, bool deletable) noexcept {
+    const bool editable = model_.Get() != nullptr && !model_->IsReadOnly();
     // General은 UE MaterialGraphNode 순서다: Delete·Cut·Copy·Duplicate(Paste는 노드 메뉴에 없다 —
     // 11.4.8절 GD-V69). 단축키는 범위 명령 목록의 바인딩이다(없으면 비었다). 클립보드 문맥이 없으면
     // 복사 항목을 숨기고, 읽기 전용이면 Copy만 남는다.
@@ -454,7 +528,6 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
         return commands_.Get() != nullptr ? CommandShortcut(*commands_, id) : ui::KeyChord{};
     };
     const bool clipboard = clipboard_.text != nullptr;
-    menu.BeginSection(Text(ContextGeneralHeading));
     if (editable) {
         menu.AddEntry(Text(ContextDelete),
                       {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
@@ -497,14 +570,6 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
                            [this]() noexcept { return CanDuplicateSelection(); })},
                       shortcut(GenericDuplicateCommand));
     }
-
-    // 상하류 선택은 Duplicate 뒤다(UE MaterialGraphNode 515–520행 — 11.4.9절 GD-V87).
-    AddSelectConnectedEntries(menu);
-    ExtendContextMenu(menu, GraphContextMenuSections::General);
-    menu.BeginSection(Text(ContextOrganizationHeading));
-    AddArrangeEntries(menu);
-    ExtendContextMenu(menu, GraphContextMenuSections::Organization);
-    return Result<void>::Success();
 }
 
 Result<void> GraphCanvas::BuildPinContextMenu(ui::MenuBuilder& menu) noexcept {

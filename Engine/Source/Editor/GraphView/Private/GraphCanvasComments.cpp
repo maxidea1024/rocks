@@ -19,10 +19,9 @@ namespace rocks::editor {
 
 namespace {
 
-// 새 주석의 문구와 색이다(UE MaterialEditor CreateNewMaterialExpressionComment·
-// GraphEditorSettings DefaultCommentNodeTitleColor). 문구는 문서에 남는 값이라 번역하지 않는다.
+// 새 주석의 문구다(UE MaterialEditor CreateNewMaterialExpressionComment). 문서에 남는 값이라
+// 번역하지 않는다.
 constexpr StringView NewCommentText = "Comment";
-constexpr LinearColor NewCommentColor{0.15f, 0.15f, 0.15f, 0.5f};
 
 // 지금 그래프의 주석이다(배치가 없으면 빈 목록).
 Span<const nodegraph::CommentBox> CommentsOf(const nodegraph::GraphDocumentLayout& layout,
@@ -110,6 +109,12 @@ Optional<Box2<float>> GraphCanvas::CommentTitleBounds(Guid comment) const noexce
 
     const Box2<float> box = element->Bounds();
     return Box2<float>(box.min, {box.max.x, box.min.y + element->TitleHeight()});
+}
+
+Vec2 GraphCanvas::CommentBubbleSize(Guid comment) const noexcept {
+    const GraphCommentElement* element =
+        commentLayer_.Get() != nullptr ? commentLayer_->Find(comment) : nullptr;
+    return element != nullptr ? element->BubbleSize() : Vec2{};
 }
 
 bool GraphCanvas::HitTestComments(Vec2 graphPoint, GraphHit& hit) const noexcept {
@@ -344,7 +349,7 @@ bool GraphCanvas::CreateComment() noexcept {
     return CreateCommentAt(PastePoint());
 }
 
-bool GraphCanvas::CreateCommentAt(Vec2 graphPoint) noexcept {
+bool GraphCanvas::CreateCommentAt(Vec2 graphPoint, uint32 user) noexcept {
     if (!EditReady("create a comment", true, false) || graph_ == Guid{}) {
         return false;
     }
@@ -363,7 +368,7 @@ bool GraphCanvas::CreateCommentAt(Vec2 graphPoint) noexcept {
     const Box2<float> box = MakeGraphCommentBox(boxes.View(), graphPoint);
     comment.position = box.min;
     comment.size = box.Size();
-    comment.color = NewCommentColor;
+    comment.color = GraphCommentDefaultColor;
     nodegraph::GraphCommandList list(allocator_);
     if (built) {
         auto id = ids->Next();
@@ -400,6 +405,10 @@ bool GraphCanvas::CreateCommentAt(Vec2 graphPoint) noexcept {
     if (model_.Get() == model.Get() && graph_ == target) {
         const Guid created[] = {comment.id};
         SetSelection({}, created);
+        // 바로 이름을 고친다(GD-V92 — Esc면 "Comment"로 남는다).
+        if (model_.Get() == model.Get() && graph_ == target) {
+            (void)RenameComment(comment.id, user);
+        }
     }
 
     return true;

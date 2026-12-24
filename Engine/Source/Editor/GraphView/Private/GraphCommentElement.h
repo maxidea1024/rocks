@@ -25,9 +25,12 @@ inline constexpr float GraphCommentWrapInset = 32.0f;
 // 오른쪽 아래 크기 조절 손잡이의 크기와 가장자리 간격이다(UE Comment_Handle 16·Fudge 3).
 inline constexpr float GraphCommentHandleSize = 16.0f;
 inline constexpr float GraphCommentHandleInset = 3.0f;
+// 말풍선 글을 접는 폭이다(화면 px).
+inline constexpr float GraphCommentBubbleWrap = 400.0f;
 
 // 주석 상자 하나의 그림이다(Docs/Design/NodeGraph 11.4.12절 NG6b1 — UE SGraphNodeComment). 바탕을
-// 주석 색으로, 위쪽 제목 띠를 그 색의 0.6배로 칠하고 제목을 상자 폭에서 접어 그린다. 포인터는
+// 주석 색으로, 위쪽 제목 띠를 그 색의 0.6배로 칠하고 제목을 상자 폭에서 접어 그린다. 축소한
+// 보기에서는 제목을 말풍선으로 상자 위에 확대율과 상관없는 크기로 보인다(GD-V96). 포인터는
 // 받지 않는다(적중은 캔버스가 상자와 제목 높이로 판정한다).
 //
 // 수명: 주석 층이 자식으로 쥔다. 소유 스레드 전용이다.
@@ -43,6 +46,15 @@ public:
                             const GraphNodeStyle& style) noexcept;
 
     void SetSelected(bool selected) noexcept;
+    // 보기 배율과, 말풍선을 보일 만큼 축소했는지다(배치 전에 층이 부른다).
+    void SetBubbleView(float zoom, bool zoomedOut) noexcept;
+    // 지금 보이는 말풍선 상자의 크기다(화면 px — 없으면 0). 상자 왼쪽 위에서 BubbleLift만큼 위에
+    // 아래 변이 놓인다.
+    Vec2 BubbleSize() const noexcept;
+
+    float BubbleLift() const noexcept {
+        return style_.bubbleGap;
+    }
 
     bool Selected() const noexcept {
         return selected_;
@@ -80,10 +92,16 @@ public:
 private:
     // 제목 레이블을 다시 만든다.
     Result<void> RebuildTitle() noexcept;
+    // 말풍선 레이블을 다시 만든다(말풍선이 꺼졌거나 글이 없으면 지운다).
+    Result<void> RebuildBubble() noexcept;
+    void ApplyBubbleVisibility() noexcept;
+    LinearColor BubbleColor() const noexcept;
+    Result<void> PaintBubble(ui::PaintList& list, int32 layer) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     SharedPtr<ui::TextLabel> title_;
+    SharedPtr<ui::TextLabel> bubble_;
     GraphNodeStyle style_;
     Guid id_;
     Vec2 position_{};
@@ -91,6 +109,10 @@ private:
     String text_;
     LinearColor color_{};
     uint32 fontSize_ = 0;
+    float zoom_ = 1.0f;
+    bool zoomedOut_ = false;
+    bool showBubble_ = false;
+    bool colorBubble_ = false;
     bool movesContents_ = true;
     bool selected_ = false;
 };

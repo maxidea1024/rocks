@@ -3,6 +3,8 @@
 #include "GraphCommentRules.h"
 #include "GraphLayerElements.h"
 
+#include <Core/Math/MathUtility.h>
+
 namespace rocks::editor {
 
 GraphCommentLayer::GraphCommentLayer(Allocator& allocator,
@@ -146,12 +148,17 @@ Result<void> GraphCommentLayer::Arrange(const ui::Geometry& geometry) noexcept {
             continue;
         }
 
+        comment->SetBubbleView(zoom, view_.Detail() <= GraphDetail::Medium);
         const Box2<float> box = comment->Bounds();
         const Vec2 size = box.Size();
         const Vec2 panel = view_.GraphToPanel(box.min);
         const float margin = comment->OutlineReach() * zoom;
-        if (panel.x + size.x * zoom < -margin || panel.y + size.y * zoom < -margin ||
-            panel.x > geometry.size.x + margin || panel.y > geometry.size.y + margin) {
+        // 말풍선은 상자 위와 오른쪽으로 나간다(화면 크기 그대로).
+        const Vec2 bubble = comment->BubbleSize();
+        const float width = math::Max(size.x * zoom, bubble.x);
+        const float above = bubble.y > 0.0f ? bubble.y + comment->BubbleLift() : 0.0f;
+        if (panel.x + width < -margin || panel.y + size.y * zoom < -margin ||
+            panel.x > geometry.size.x + margin || panel.y - above > geometry.size.y + margin) {
             continue;
         }
 
