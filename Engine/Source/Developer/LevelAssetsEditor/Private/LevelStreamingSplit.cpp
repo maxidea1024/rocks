@@ -674,6 +674,14 @@ private:
             if (auto pushed = placementCells.TryPushBack(cell); !pushed) {
                 return pushed;
             }
+
+            if (cell == LevelMainBodyCell) {
+                continue;
+            }
+
+            if (auto noted = state_.placementCells.Insert(placement.instance, cell); !noted) {
+                return Result<void>::Failure(noted.Error());
+            }
         }
 
         const LevelCellSplit split{static_cast<uint32>(plans.Size()), actorCells.View(),

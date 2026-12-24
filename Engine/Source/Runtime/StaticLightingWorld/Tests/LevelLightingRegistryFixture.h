@@ -13,6 +13,8 @@
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <StaticLighting/LevelLightingData.h>
 #include <StaticLighting/LightBakeKey.generated.h>
+#include <StaticLighting/LightingPart.h>
+#include <StaticLighting/LightingPartPayload.h>
 #include <StaticLighting/Lightmap/LightmapInstanceEntry.generated.h>
 #include <StaticLighting/Volume/VolumeLightmapData.generated.h>
 #include <StaticLighting/Volume/VolumeLightmapEntry.generated.h>
@@ -98,7 +100,7 @@ struct LitSpec {
     bool corrupt = false;
 };
 
-// 등록부 Warning을 센다("could not be loaded"·"already provided").
+// 등록부 Warning을 센다("could not be loaded"·"already provided"·"could not be used").
 class RegistryWarningCounter final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
@@ -111,6 +113,8 @@ public:
             ++unloadable;
         } else if (Contains(event.messageTemplate, "already provided")) {
             ++duplicates;
+        } else if (Contains(event.messageTemplate, "could not be used")) {
+            ++unusable;
         }
 
         return Result<void>::Success();
@@ -129,6 +133,7 @@ public:
 
     uint32 unloadable = 0;
     uint32 duplicates = 0;
+    uint32 unusable = 0;
 };
 
 // 시험 구간의 로그(Manual 모드 — Pump로 받는다)다.
@@ -152,6 +157,11 @@ struct RegistryLogs {
     uint32 Duplicates() noexcept {
         (void)logs.Pump();
         return counter.duplicates;
+    }
+
+    uint32 Unusable() noexcept {
+        (void)logs.Pump();
+        return counter.unusable;
     }
 
     RegistryWarningCounter counter;
@@ -504,7 +514,8 @@ struct RegistryScene {
     // authored Level을 대상 World로 옮겨 편입한다(lighting이 0이면 자료 없음).
     ObjectHandle Adopt(const AuthoredLevel& authored, uint64 lighting, Guid instance = {},
                        bool main = false, AssetId levelAsset = {},
-                       int32 streamingCell = NoStreamingCell) noexcept {
+                       int32 streamingCell = NoStreamingCell,
+                       SharedPtr<const LevelLightingPayload> payload = {}) noexcept {
         auto bytes =
             SaveObjectGraph(env.allocator, author->Objects(), author->Access(), authored.level);
         if (!bytes) {
@@ -536,8 +547,51 @@ struct RegistryScene {
         options.levelAsset = levelAsset;
         options.main = main;
         options.streamingCell = streamingCell;
+        options.lightingPayload = Move(payload);
         auto adopted = world->AdoptLevel(Move(loaded.Value()), Move(options));
         return adopted ? level : ObjectHandle{};
+    }
+
+    // 로더가 읽어 둔 것과 같은 조명 몫이다. 항목은 instances의 키(순서는 상관없다)이고 첫 atlas를
+    // 쓴다. isMain이면 광원 LitKey(0x101)과 자기 몫 볼륨도 든다. 실패하면 null이다.
+    SharedPtr<const LevelLightingPayload> MakePart(Span<const LightBakeKey> instances,
+                                                   AssetId texture, bool isMain) noexcept {
+        LightingPart part(env.allocator);
+        LightingAtlasTextures atlas;
+        atlas.hqCoefficients = texture;
+        bool filled = part.atlases.TryPushBack(atlas).IsOk();
+        for (const LightBakeKey& key : instances) {
+            LightmapInstanceEntry entry(env.allocator);
+            entry.key = key;
+            entry.atlas = 0;
+            entry.addVectors[2] = Vec4(LitTinyAdd, 0.5f, 0.5f, 0.0f);
+            entry.scaleVectors[2] = Vec4(LitNegativeScale, 1.0f, 1.0f, 1.0f);
+            filled = filled && part.instances.TryPushBack(Move(entry)).IsOk();
+        }
+
+        part.instances.Sort(
+            [](const LightmapInstanceEntry& left, const LightmapInstanceEntry& right) noexcept {
+                return LightBakeKeyLess(left.key, right.key);
+            });
+        if (isMain) {
+            LightBakeLightEntry light;
+            light.key = LitKey(0x101);
+            light.hasStaticLighting = true;
+            VolumeLightmapEntry volume(env.allocator);
+            volume.data.bounds.min = Vec3d(LitOwnVolumeMark, -10.0, -10.0);
+            volume.data.bounds.max = Vec3d(10.0, 10.0, 10.0);
+            filled = filled && part.lights.TryPushBack(light).IsOk() &&
+                     part.volumes.TryPushBack(Move(volume)).IsOk();
+        }
+
+        Array<uint8> bytes(env.allocator);
+        auto made = SharedPtr<LightingPartPayload>::TryMake(env.allocator, env.allocator);
+        if (!filled || !WriteLightingPart(part, {}, bytes) || !made ||
+            !made.Value()->Read(bytes.View(), {})) {
+            return {};
+        }
+
+        return Move(made.Value());
     }
 
     // 에셋을 상주시킨다(lease를 쥔다 — 상주 경로 시험).

@@ -107,8 +107,11 @@ struct LevelRecodeCells {
     // 남은 주 본문을 인코딩하는 구성이다. Editor는 합치기만 하고 본문을 다시 편집 본문으로 쓰는
     // 길이며(Tryout — 3.8절 11), 그때 split은 null이어야 한다(셀은 늘 Cooked다).
     LevelSaveConfig config = LevelSaveConfig::Cooked;
-    // split을 주면 null이 아니다.
+    // split을 주고 splitOnly가 아니면 null이 아니다.
     Array<LevelRecodePart>* parts = nullptr;
+    // 참이면 split까지만 하고 어떤 본문도 인코딩하지 않는다(셀 번호만 알고 싶을 때). out은
+    // 그대로이고 nodeCheck·componentData->cook도 부르지 않는다.
+    bool splitOnly = false;
 };
 
 // level(임시 Registry의 Strip한 Level)의 배치 기록을 꺼내 placements.cook으로 고친 뒤 다시 넣는다.

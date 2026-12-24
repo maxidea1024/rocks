@@ -17,6 +17,7 @@
 #include <AssetTestFixtures/CombinationAssets.generated.h>
 #include <AssetTestFixtures/CombinationAssets.h>
 #include <Core/FileError.h>
+#include <Core/ScopeExit.h>
 #include <TestSupport/NFailAllocator.h>
 #include <stdio.h>
 #include <string.h>
@@ -709,6 +710,10 @@ TEST(EditorPackageSave_ScriptClassTag) {
     ops.events = GeneratedType<Asset>::Ops().events;
     auto registered = env.types.Register(schema, Move(ops));
     REQUIRE(registered);
+    // 장면이 닫힌 뒤, 기반 타입을 내리는 env보다 먼저 내린다.
+    ROCKS_ON_SCOPE_EXIT {
+        CHECK(env.types.Unregister(registered.Value()));
+    };
     Sources sources(env.allocator);
     REQUIRE(MakeSources(env, sources));
     SaveScene scene(env, sources);

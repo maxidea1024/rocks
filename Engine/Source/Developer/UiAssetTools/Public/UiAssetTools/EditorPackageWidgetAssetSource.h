@@ -20,7 +20,7 @@ namespace rocks::ui_asset_tools {
 // 접근 범위 안에서 visit에 준다. 연 패키지는 닫지 않는다(집합의 수명을 따른다 — 같은 에셋을 다시
 // 열 때 파일을 다시 읽지 않는다). 패키지 집합의 스레드 규칙을 따른다.
 //
-// 오류: 색인에 없는 에셋 NotFound, 대표 객체가 WidgetAsset이 아님 TypeMismatch, 대표 객체 없음과
+// 오류: 색인에 없는 에셋 NotFound, 대표 객체가 type이 아님 TypeMismatch, 대표 객체 없음과
 // 그 밖의 열기 오류는 Open·FindChild의 오류다(visit을 부르지 않는다). 열기의 자세한 진단
 // (AssetDiagnostic)이 필요하면 호출자가 먼저 EditorPackageSet::Open으로 연다(validate --ui처럼).
 //
@@ -38,7 +38,7 @@ public:
     explicit EditorPackageWidgetAssetSource(EditorPackageSet& packages,
                                             Array<EditorWarning>* warnings = nullptr) noexcept;
 
-    Result<void> WithAsset(AssetId asset, Visit visit) noexcept override;
+    Result<void> WithAsset(AssetId asset, TypeId type, Visit visit) noexcept override;
 
 private:
     EditorPackageSet& packages_;

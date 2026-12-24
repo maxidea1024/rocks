@@ -4,6 +4,10 @@
   "culture": "en",
   "domain": "UiWidget",
   "texts": {
+    "0007a675-5b3e-731a-3f0c-98ffe43e9e3e": {
+      "source": "Typeface",
+      "context": "rocks::ui::RichTextStyle::typeface DisplayName"
+    },
     "00b3cb83-06e8-dbc2-d9c3-77ca6f5c8435": {
       "source": "Translation Y",
       "context": "rocks::ui::WidgetAnimationChannel::TranslationY DisplayName"
@@ -59,6 +63,10 @@
     "04b550cf-e756-d4d5-5fbd-faca845c51c3": {
       "source": "Slider Handle Color",
       "context": "rocks::ui::RadialSliderWidget::handleColor_ DisplayName"
+    },
+    "04d555d2-99db-9e6e-776d-9ccae35e176f": {
+      "source": "Decorator classes that turn tags into styles, images or widgets.",
+      "context": "rocks::ui::RichTextBlockWidget::decoratorClasses_ Help"
     },
     "04e3ad23-b594-7170-334b-cf1b69fe951e": {
       "source": "Text Label Widget",
@@ -164,6 +172,10 @@
       "source": "Pointer",
       "context": "rocks::ui::WidgetSelectionCause::Pointer DisplayName"
     },
+    "0af1ec7f-9800-9bc7-d4a8-0b72b49e683c": {
+      "source": "Mono",
+      "context": "rocks::ui::WidgetTypeface::Mono DisplayName"
+    },
     "0b9b3b09-d98a-84c8-5936-b27fdb0e149d": {
       "source": "Enable Slider",
       "context": "rocks::ui::SpinBoxWidget::sliderEnabled_ DisplayName"
@@ -191,6 +203,10 @@
     "0d660829-831f-4901-2723-73e45ee78586": {
       "source": "Safe Zone",
       "context": "Category Safe Zone"
+    },
+    "0dd4f53a-bf9b-466e-ab31-f1c6a74a2a0f": {
+      "source": "Bold Italic",
+      "context": "rocks::ui::WidgetTypeface::BoldItalic DisplayName"
     },
     "0de3695b-f590-bd48-00ce-76c91544a348": {
       "source": "Widget Size Rule",
@@ -223,6 +239,14 @@
     "101ebb35-5f81-4b36-4d89-e3c9ec2a2bd0": {
       "source": "Unit the value is stored in, such as cm or Seconds; empty for none.",
       "context": "rocks::ui::NumericEntryBoxWidget::unit_ Help"
+    },
+    "10241bbd-e8cb-073f-b588-439992abb6ef": {
+      "source": "Redraw the texture on the frames selected by the phase.",
+      "context": "rocks::ui::OffscreenLayerWidget::renderOnPhase_ Help"
+    },
+    "106110c4-ff26-b14a-7c10-06fd9c9bc7a1": {
+      "source": "Bold Condensed Italic",
+      "context": "rocks::ui::WidgetTypeface::BoldCondensedItalic DisplayName"
     },
     "106c62b3-fe88-f571-9079-05d66bc6ad18": {
       "source": "Entry Height",
@@ -260,6 +284,10 @@
       "source": "Undetermined Committed",
       "context": "rocks::ui::NumericEntryBoxWidget::undeterminedCommitted_ DisplayName"
     },
+    "131011af-e4d8-f9e0-5964-3db31a71d50f": {
+      "source": "Override Color",
+      "context": "rocks::ui::RichTextStyle::overrideTint DisplayName"
+    },
     "133bb972-698f-f2e9-593e-f5eca9592d1e": {
       "source": "Shadow Color",
       "context": "rocks::ui::ShadowBoxWidget::shadowColor_ DisplayName"
@@ -283,10 +311,6 @@
     "143e2b05-a204-dc32-76c7-a6028b886a14": {
       "source": "Margin",
       "context": "rocks::ui::TextLayoutWidget::margin_ DisplayName"
-    },
-    "1452e28f-bc6f-5807-ab61-6ab838565dd6": {
-      "source": "Effect",
-      "context": "Category Effect"
     },
     "148cab73-79bd-c1c5-813b-b8fc4b103d81": {
       "source": "Grid Panel Widget",
@@ -351,6 +375,10 @@
     "185bdc36-d21b-ef42-67f0-8c4ebe52d8bd": {
       "source": "Entry Layout",
       "context": "Category Entry Layout"
+    },
+    "18659459-5856-1939-ce04-b472f3c7c9f0": {
+      "source": "Caching",
+      "context": "Category Caching"
     },
     "18823074-519a-45c3-e8c6-34ecd4565df0": {
       "source": "Right",
@@ -472,6 +500,10 @@
       "source": "Column Fill",
       "context": "rocks::ui::GridPanelWidget::columnFill_ DisplayName"
     },
+    "1f6c95cb-dbda-8bce-824c-fe1b520b5e22": {
+      "source": "Render on Phase",
+      "context": "rocks::ui::OffscreenLayerWidget::renderOnPhase_ DisplayName"
+    },
     "1feeb8f9-f121-456d-f8ab-6a9db6a7ebe2": {
       "source": "Stack Widget Slot",
       "context": "rocks::ui::StackWidgetSlot DisplayName"
@@ -520,6 +552,10 @@
       "source": "Unit",
       "context": "rocks::ui::NumericEntryBoxWidget::unit_ DisplayName"
     },
+    "22755efd-a314-9c06-ba60-b7f56f253c12": {
+      "source": "Medium",
+      "context": "rocks::ui::WidgetTypeface::Medium DisplayName"
+    },
     "22b34dc8-c767-3fe5-b6a6-e09814ce4077": {
       "source": "Widget Selection Cause",
       "context": "rocks::ui::WidgetSelectionCause DisplayName"
@@ -535,6 +571,10 @@
     "235d8096-7475-c481-c9fc-fa36c743890e": {
       "source": "Has Min Value",
       "context": "rocks::ui::SpinBoxWidget::hasMinValue_ DisplayName"
+    },
+    "23fc5520-f09f-9131-0eea-e48e29ff2041": {
+      "source": "Reuse the recorded drawing of the content while it does not change.",
+      "context": "rocks::ui::CachePanelWidget::canCache_ Help"
     },
     "24704add-9d5f-f463-9ca4-c3fa37281d69": {
       "source": "Show Scroll Bar",
@@ -772,6 +812,10 @@
       "source": "Down",
       "context": "rocks::ui::Widget::navDown_ DisplayName"
     },
+    "3333b84e-002f-82f3-4dd2-839fdc362155": {
+      "source": "Text Style Sheet",
+      "context": "rocks::ui::RichTextBlockWidget::styleSheet_ DisplayName"
+    },
     "33cf7628-eaaf-3b24-af6b-c4fadf70844e": {
       "source": "Tile View Widget",
       "context": "rocks::ui::TileViewWidget DisplayName"
@@ -808,6 +852,10 @@
       "source": "Padding",
       "context": "rocks::ui::AlignedWidgetSlot::padding_ DisplayName"
     },
+    "3659c029-bc59-8b2c-c04a-18797bda5156": {
+      "source": "Named styles shared by rich text. The style named Default applies to text outside any tag.",
+      "context": "rocks::ui::RichTextStyleSheet::styles Help"
+    },
     "3663104a-690c-a447-156f-1b5a819b89c9": {
       "source": "Multi",
       "context": "rocks::ui::WidgetSelectionMode::Multi DisplayName"
@@ -815,6 +863,10 @@
     "36b3a32c-e909-cd9b-f683-0e866f484779": {
       "source": "Child Layout",
       "context": "Category Child Layout"
+    },
+    "36befc66-e8bc-8d75-3e03-e142d49aca0f": {
+      "source": "Light",
+      "context": "rocks::ui::WidgetTypeface::Light DisplayName"
     },
     "36d8d316-f4fb-1dfc-96d1-d6a5c04b9f96": {
       "source": "Number Of Pieces",
@@ -883,6 +935,10 @@
     "39ebf3bf-5d24-f07f-1bc4-1a4feb5fbee0": {
       "source": "Items",
       "context": "Category Items"
+    },
+    "3a214967-aeab-da36-8739-0febc7f841af": {
+      "source": "Decorator Classes",
+      "context": "rocks::ui::RichTextBlockWidget::decoratorClasses_ DisplayName"
     },
     "3a2babd8-8b88-5099-5ee7-925db3a0e13e": {
       "source": "Editable Text Box Widget",
@@ -1052,6 +1108,10 @@
       "source": "Content",
       "context": "rocks::ui::WidgetShadowShape::Content DisplayName"
     },
+    "4745f583-dc4b-b2ac-120e-ed8807672af6": {
+      "source": "Font Size",
+      "context": "rocks::ui::RichTextStyle::fontSize DisplayName"
+    },
     "47616d2a-2cce-aa2e-0425-85156e1365fd": {
       "source": "Animation",
       "context": "rocks::ui::WidgetAnimationEventBinding::animation DisplayName"
@@ -1123,6 +1183,10 @@
     "4c2a0dd9-a224-55f1-8f5f-d751ba6d9f36": {
       "source": "Entry Widgets",
       "context": "rocks::ui::ListViewWidget::entryWidgets_ DisplayName"
+    },
+    "4c768f50-7717-7670-2585-d558255bdec9": {
+      "source": "Retain Rendering",
+      "context": "rocks::ui::OffscreenLayerWidget::retainRendering_ DisplayName"
     },
     "4cc543bd-8e0f-39b6-754b-f8aa41a78e70": {
       "source": "Period",
@@ -1235,6 +1299,10 @@
     "53acee97-8dad-c917-94ff-b5ae019354bf": {
       "source": "Shows the undetermined state; wins over Checked when both are on.",
       "context": "rocks::ui::CheckBoxWidget::indeterminate_ Help"
+    },
+    "53bd2fd8-dd9b-cc93-c753-3babbe143bbe": {
+      "source": "Bold Condensed",
+      "context": "rocks::ui::WidgetTypeface::BoldCondensed DisplayName"
     },
     "53cba63a-e19e-bdd0-ff26-8ca5ef04daf5": {
       "source": "When off, Y shows as undetermined.",
@@ -1504,6 +1572,10 @@
       "source": "Curve",
       "context": "rocks::ui::WidgetAnimationTrack::curve DisplayName"
     },
+    "6648f836-6505-e805-9b4e-17b1e772358e": {
+      "source": "Redraw the texture on the frames in which the content changed.",
+      "context": "rocks::ui::OffscreenLayerWidget::renderOnInvalidation_ Help"
+    },
     "670f8322-bfb9-c2ba-ac85-824763e2358b": {
       "source": "Window Title Bar Area Widget",
       "context": "rocks::ui::WindowTitleBarAreaWidget DisplayName"
@@ -1515,6 +1587,10 @@
     "6859fb3e-004b-66f9-c23b-a5103228d1db": {
       "source": "Unit the value is stored in, such as cm or Seconds; empty for none.",
       "context": "rocks::ui::VectorInputBoxWidget::unit_ Help"
+    },
+    "6890b437-a00f-af95-ac16-3a2d186705cd": {
+      "source": "Can Cache",
+      "context": "rocks::ui::CachePanelWidget::canCache_ DisplayName"
     },
     "694b49de-5be3-4670-dd1e-8e7bca22475d": {
       "source": "Max Fractional Digits",
@@ -1712,6 +1788,10 @@
       "source": "Glass Group Widget Slot",
       "context": "rocks::ui::GlassGroupWidgetSlot DisplayName"
     },
+    "7470e522-4af5-6cda-1212-f03c48122e35": {
+      "source": "Styles",
+      "context": "rocks::ui::RichTextStyleSheet::styles DisplayName"
+    },
     "7474e1c2-b943-94bc-8af7-cf59d94a5698": {
       "source": "Height Override",
       "context": "rocks::ui::SizeBoxWidget::heightOverride_ DisplayName"
@@ -1783,6 +1863,10 @@
     "77883a8a-34dd-4218-0a7d-9efe3c29ae7f": {
       "source": "Size of each piece.",
       "context": "rocks::ui::CircularThrobberWidget::pieceSize_ Help"
+    },
+    "77986944-e5b2-7d9d-cc69-aedfca5c32b6": {
+      "source": "Very Light",
+      "context": "rocks::ui::WidgetTypeface::VeryLight DisplayName"
     },
     "77b2cfbe-d16d-a922-8930-6de02e3d2e91": {
       "source": "Toggle Fullscreen",
@@ -1864,6 +1948,10 @@
       "source": "Low Quality Fallback Color",
       "context": "rocks::ui::BackgroundBlurWidget::fallbackTint_ DisplayName"
     },
+    "7eea78c7-1df7-5730-fe0c-aedee426fb93": {
+      "source": "Override Font Size",
+      "context": "rocks::ui::RichTextStyle::overrideFontSize DisplayName"
+    },
     "7ef09f72-825c-bf4a-585c-b92fd9f116eb": {
       "source": "Render Opacity",
       "context": "rocks::ui::Widget::renderOpacity_ DisplayName"
@@ -1883,6 +1971,10 @@
     "7f961906-6baa-dc3b-f1f7-7ce200d93ace": {
       "source": "List View Widget",
       "context": "rocks::ui::ListViewWidget DisplayName"
+    },
+    "7f9c6252-a74c-249c-b174-0049105c00ca": {
+      "source": "Styles",
+      "context": "Category Styles"
     },
     "7fc1bae4-e17f-bbc1-985c-84ea07f33293": {
       "source": "Row Span",
@@ -1923,6 +2015,10 @@
     "82d75021-3b1a-74ae-46a0-aee2509d50a6": {
       "source": "Events Backward",
       "context": "rocks::ui::WidgetAnimation::eventsBackward_ DisplayName"
+    },
+    "83922bdc-245e-335b-6c60-1d946b6dd43c": {
+      "source": "Style sheet asset shared by rich text widgets.",
+      "context": "rocks::ui::RichTextBlockWidget::styleSheet_ Help"
     },
     "83de1063-461d-de55-ca0c-24b0117b4212": {
       "source": "Slider Handle Color",
@@ -1999,6 +2095,14 @@
     "8829bd1a-eb0e-a8f4-e84b-bd5bea1b99de": {
       "source": "Down and Up",
       "context": "rocks::ui::WidgetButtonPressMethod::DownAndUp DisplayName"
+    },
+    "882f799e-18c6-0451-78c8-aa1f544983e3": {
+      "source": "Black Italic",
+      "context": "rocks::ui::WidgetTypeface::BlackItalic DisplayName"
+    },
+    "88311455-796a-4520-5ac7-1cd5b9566d42": {
+      "source": "Override Default Style",
+      "context": "rocks::ui::RichTextBlockWidget::overrideDefaultStyle_ DisplayName"
     },
     "886b4796-e638-e510-347b-b46867afb537": {
       "source": "Has Max Slider Value",
@@ -2096,6 +2200,10 @@
       "source": "Delta",
       "context": "rocks::ui::SpinBoxWidget::delta_ DisplayName"
     },
+    "8f41c82a-d4cd-ab4b-8bc2-2c516a2c87a3": {
+      "source": "Decorator Instances",
+      "context": "rocks::ui::RichTextBlockWidget::decoratorInstances_ DisplayName"
+    },
     "8f5fa63c-2e2d-ec3a-0fca-9872897a613f": {
       "source": "Padding",
       "context": "rocks::ui::BorderWidget::padding_ DisplayName"
@@ -2140,6 +2248,10 @@
       "source": "Widget asset used for each entry; its controller is the entry class.",
       "context": "rocks::ui::ListViewWidget::entryWidgetAsset_ Help"
     },
+    "9309e7ab-8a47-1386-5900-ad694a9767f1": {
+      "source": "Bold",
+      "context": "rocks::ui::WidgetTypeface::Bold DisplayName"
+    },
     "9317b9a9-15d5-1ffc-32c3-9b2dd30c27fa": {
       "source": "Options",
       "context": "rocks::ui::ComboBoxKeyWidget::options_ DisplayName"
@@ -2147,6 +2259,10 @@
     "937823fd-88d4-1577-5e86-773f5f4bf33f": {
       "source": "Disabled",
       "context": "rocks::ui::WidgetPixelSnapping::Disabled DisplayName"
+    },
+    "938f7c07-18cc-702d-e28d-2d200dfb2f95": {
+      "source": "Rich Text Block Decorator",
+      "context": "rocks::ui::RichTextBlockDecorator DisplayName"
     },
     "93a9766b-36b9-1fa8-fa1e-c86b6d76f7fe": {
       "source": "Opening",
@@ -2212,6 +2328,10 @@
       "source": "Panel Widget",
       "context": "rocks::ui::PanelWidget DisplayName"
     },
+    "988a2a38-6bed-e0d0-3082-38006f68c8b7": {
+      "source": "Rich Text Widget Decorator",
+      "context": "rocks::ui::RichTextWidgetDecorator DisplayName"
+    },
     "98f19665-a59e-515b-1db0-e298b23ea712": {
       "source": "When off, W shows as undetermined.",
       "context": "rocks::ui::VectorInputBoxWidget::hasW_ Help"
@@ -2256,6 +2376,10 @@
       "source": "Tree View Widget",
       "context": "rocks::ui::TreeViewWidget DisplayName"
     },
+    "9b9bef5a-ba87-5bcd-843c-8240137239d1": {
+      "source": "Draw the content into a texture and reuse it. When off, the content is drawn directly and the effect is not applied.",
+      "context": "rocks::ui::OffscreenLayerWidget::retainRendering_ Help"
+    },
     "9bdd6b87-4dd3-d0fc-2ea3-87717cfbb9e4": {
       "source": "Widget View Models",
       "context": "rocks::ui::WidgetViewModels DisplayName"
@@ -2275,6 +2399,10 @@
     "9cb00c17-16bd-c35e-9ab4-f16595a190d7": {
       "source": "Widget Clipping",
       "context": "rocks::ui::WidgetClipping DisplayName"
+    },
+    "9ce940ed-729f-1777-e7d3-ac5e9301168f": {
+      "source": "Override Italic",
+      "context": "rocks::ui::RichTextStyle::overrideItalic DisplayName"
     },
     "9d9faaf9-2206-3b43-00c6-b49bd09f8a53": {
       "source": "Apply Alpha to Blur",
@@ -2383,6 +2511,10 @@
     "a6c3af80-e125-1139-5816-e97a93d3872a": {
       "source": "Check State Changed",
       "context": "rocks::ui::CheckBoxWidget::changed_ DisplayName"
+    },
+    "a6ef1d61-9538-7c97-5720-fd5c3382b429": {
+      "source": "Widget Typeface",
+      "context": "rocks::ui::WidgetTypeface DisplayName"
     },
     "a6f39394-743a-7fb4-136c-28ddf5196d6c": {
       "source": "Dynamic Entry Box",
@@ -2656,6 +2788,10 @@
       "source": "Wrap Stack Widget",
       "context": "rocks::ui::WrapStackWidget DisplayName"
     },
+    "ba3444d4-2220-adc9-7af4-1c2281787829": {
+      "source": "Rich Text Style Sheet",
+      "context": "rocks::ui::RichTextStyleSheet DisplayName"
+    },
     "ba7cc200-c5c1-b389-88c0-7b7cd38ebdf0": {
       "source": "Strike Through",
       "context": "rocks::ui::TextLayoutWidget::strikeThrough_ DisplayName"
@@ -2840,6 +2976,10 @@
       "source": "Vector image key path used as the glass shape when no shape asset is set; with neither, the corner radius shapes the glass.",
       "context": "rocks::ui::GlassSurfaceWidget::shapeImage_ Help"
     },
+    "c4451d27-389e-cf66-6fe1-a6af69eb3f2d": {
+      "source": "Italic",
+      "context": "rocks::ui::WidgetTypeface::Italic DisplayName"
+    },
     "c480441c-11ab-89f1-637f-7c168f0e5186": {
       "source": "Fill Rules",
       "context": "Category Fill Rules"
@@ -2916,6 +3056,10 @@
       "source": "Scrollbar Placement",
       "context": "rocks::ui::ScrollBoxWidget::placement_ DisplayName"
     },
+    "c9ce7d13-3992-1e90-5c13-838c103c373b": {
+      "source": "Uses this widget's font size and color for untagged text instead of the style sheet's Default style.",
+      "context": "rocks::ui::RichTextBlockWidget::overrideDefaultStyle_ Help"
+    },
     "c9ef4f41-333a-4a1c-268c-c6be4e65c0da": {
       "source": "View Model Execution",
       "context": "rocks::ui::ViewModelExecution DisplayName"
@@ -2967,6 +3111,10 @@
     "cda330e8-4434-9ee4-ba5c-6042044bf756": {
       "source": "Allow Modifier Keys",
       "context": "rocks::ui::InputKeySelectorWidget::allowModifiers_ DisplayName"
+    },
+    "ce3eea19-b892-ed52-7348-c25fd54eb67c": {
+      "source": "Italic",
+      "context": "rocks::ui::RichTextStyle::italic DisplayName"
     },
     "ce5f2486-b68e-ab66-6d5a-0a1c501091cd": {
       "source": "Mouse Capture End",
@@ -3048,6 +3196,10 @@
       "source": "Slider Exponent",
       "context": "rocks::ui::SpinBoxWidget::sliderExponent_ DisplayName"
     },
+    "d2bbf62f-d5c7-2d17-a972-188b3ac6f4c3": {
+      "source": "Override Typeface",
+      "context": "rocks::ui::RichTextStyle::overrideTypeface DisplayName"
+    },
     "d2fc5887-5a58-04a7-d53b-70429def7dd9": {
       "source": "Summary",
       "context": "rocks::ui::WidgetAccessibleBehavior::Summary DisplayName"
@@ -3100,6 +3252,10 @@
       "source": "Rich Text Style",
       "context": "rocks::ui::RichTextStyle DisplayName"
     },
+    "d5bb6aae-1426-aace-3325-9fc07ad14482": {
+      "source": "Render on Invalidation",
+      "context": "rocks::ui::OffscreenLayerWidget::renderOnInvalidation_ DisplayName"
+    },
     "d5cfc5aa-3576-3e3e-c4ca-b930f35c0af0": {
       "source": "Fixed",
       "context": "rocks::ui::WidgetListRowHeightMode::Fixed DisplayName"
@@ -3115,6 +3271,10 @@
     "d61c9fc9-1d28-39d9-fbe5-c1df36c1b5f2": {
       "source": "Widget Accessible Behavior",
       "context": "rocks::ui::WidgetAccessibleBehavior DisplayName"
+    },
+    "d65e2016-7fcc-6cfe-8998-78fc3065bebd": {
+      "source": "Black",
+      "context": "rocks::ui::WidgetTypeface::Black DisplayName"
     },
     "d69dd368-0a01-59bc-3248-34de59df6c0e": {
       "source": "Clockwise Order",
@@ -3287,6 +3447,10 @@
     "e07e7570-7754-bcb1-86f1-3711b4d52254": {
       "source": "Shows the value in the unit that reads best, such as km for a large cm value.",
       "context": "rocks::ui::NumericEntryBoxWidget::bestFitUnit_ Help"
+    },
+    "e0b69d98-b543-d3f3-cdb4-bbcc874ccc2b": {
+      "source": "Regular",
+      "context": "rocks::ui::WidgetTypeface::Regular DisplayName"
     },
     "e0d0fe21-26d2-03f9-3ec6-331546415841": {
       "source": "Game",

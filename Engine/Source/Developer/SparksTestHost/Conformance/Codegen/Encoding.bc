@@ -7,45 +7,55 @@ t0 = "Probe.Order"
 t1 = "m"
 t2 = ""
 t3 = "x"
-t4 = "Probe.Same"
-t5 = "Probe.Make"
-t6 = "/Game/Data/Rules"
-t7 = "Soft<DataAsset>"
-t8 = "tab\tquote\" $sign \xf0\x9f\x98\x80"
-t9 = "line \"one\""
-t10 = ">S<s>"
-t11 = "Probe.Names"
-t12 = "S<s>,s>b"
-t13 = "Set.Add"
-t14 = "Label"
-t15 = "Words"
-t16 = "string"
-t17 = "Count"
-t18 = "int"
-t19 = "Label.Words"
-t20 = "Label.Count"
-t21 = "Probe.Later"
-t22 = ">w"
-t23 = "NextTick"
-t24 = "x>void"
-t25 = "Probe.Ready"
-t26 = "Probe.Look"
-t27 = ">x"
-t28 = "Component.Owner"
-t29 = "Probe"
-t30 = "x>?<x>"
-t31 = "Actor.Find<Probe>"
-t32 = "Probe.$init"
-t33 = "DataAsset"
-t34 = "Probe.Data"
-t35 = "Set<string>"
-t36 = "Label.$default"
-t37 = "ScriptableComponent"
-t38 = "Data"
-t39 = "Names"
-t40 = "Ready"
-t41 = "sparks 0.4.0"
-t42 = "Main"
+t4 = "this"
+t5 = "Probe"
+t6 = "a"
+t7 = "string"
+t8 = "b"
+t9 = "string?"
+t10 = "Probe.Same"
+t11 = "int?"
+t12 = "y"
+t13 = "q"
+t14 = "quat"
+t15 = "r"
+t16 = "Probe.Make"
+t17 = "/Game/Data/Rules"
+t18 = "Soft<DataAsset>"
+t19 = "tab\tquote\" $sign \xf0\x9f\x98\x80"
+t20 = "line \"one\""
+t21 = ">S<s>"
+t22 = "Probe.Names"
+t23 = "S<s>,s>b"
+t24 = "Set.Add"
+t25 = "Label"
+t26 = "Words"
+t27 = "Count"
+t28 = "int"
+t29 = "Label.Words"
+t30 = "Label.Count"
+t31 = "text"
+t32 = "Probe.Later"
+t33 = ">w"
+t34 = "NextTick"
+t35 = "x>void"
+t36 = "Probe.Ready"
+t37 = "Probe.Look"
+t38 = ">x"
+t39 = "Component.Owner"
+t40 = "x>?<x>"
+t41 = "Actor.Find<Probe>"
+t42 = "Probe.$init"
+t43 = "DataAsset"
+t44 = "Probe.Data"
+t45 = "Set<string>"
+t46 = "Label.$default"
+t47 = "ScriptableComponent"
+t48 = "Data"
+t49 = "Names"
+t50 = "Ready"
+t51 = "sparks 0.4.0"
+t52 = "Main"
 ref0 = literal Soft<DataAsset> "/Game/Data/Rules" id 5a7e000000000000000000000000000d
 ref1 = field Probe.Names args ">S<s>"
 ref2 = language Set.Add args "S<s>,s>b"
@@ -70,6 +80,10 @@ class0 = Probe : ScriptableComponent s0 r1 b1 init Probe.$init base 5a7e00000000
 
 function Probe.Order  scalar=2/2 ref=1/1 buf=4/4 params=0/1/2 returns sx1
   body 7961659be49daa82518fb3267e2727fa6288f469e5f8c735bd922927f23cbb6a
+  param this: Probe  r0  0000..0020
+  param a: string  b0  0000..0020
+  param b: string?  b1  0000..0020
+  @13:9
   0000  ISSOME.B  s0, b1    ; 13:20
   0001  BRT  s0, 0009    ; 13:20
   0002  JMP  0011    ; 13:20
@@ -93,22 +107,35 @@ function Probe.Order  scalar=2/2 ref=1/1 buf=4/4 params=0/1/2 returns sx1
 
 function Probe.Same  scalar=20/20 ref=1/1 buf=0/0 params=12/1/0 returns sx1
   body 3cbce1569016af65978047bd0dbbee6d75af1ca150277f5a16c3ec1ef3086ffb
+  param x: int?  s0..s1  0000..0008
+  param y: int?  s2..s3  0000..0008
+  param q: quat  s4..s7  0000..0008
+  param r: quat  s8..s11  0000..0008
+  param this: Probe  r0  0000..0008
+  @17:9
   0000  MUL.QUAT  s12, s4, s8    ; 17:22
   0001  MOV.S  s16, s12    ; 17:9
   0002  MOV.S  s17, s13    ; 17:9
   0003  MOV.S  s18, s14    ; 17:9
   0004  MOV.S  s19, s15    ; 17:9
+  @19:9
   0005  EQN  s12, s0, s2 x2    ; 19:16
   0007  RET  s12 x1    ; 19:9
 
 function Probe.Make  scalar=4/5 ref=1/1 buf=2/4 params=0/1/0 returns bx1
   body 1f76dca67e78f59b068e53ddb9e020f066d9e22c1b4ace9e861ce324d908bb91
-  0000  LOADSTR  b0, t6    ; 23:43
+  param this: Probe  r0  0000..0025
+  local text: string  b0  0006..0024
+  @23:9
+  0000  LOADSTR  b0, t17    ; 23:43
   0001  NEWLIT  s0, ref0 args 0    ; 23:37
   0003  MOV.S  s2, s0    ; 23:9
   0004  MOV.S  s3, s1    ; 23:9
-  0005  LOADSTR  b0, t8    ; 25:20
-  0006  LOADSTR  b1, t9    ; 26:19
+  @25:9
+  0005  LOADSTR  b0, t19    ; 25:20
+  @26:9
+  0006  LOADSTR  b1, t20    ; 26:19
+  @28:9
   0007  GETF.B  b1, r0, ref1    ; 28:21
   0009  MOV.B  b2, b1    ; 28:21
   0010  MOV.B  b3, b0    ; 28:21
@@ -118,6 +145,7 @@ function Probe.Make  scalar=4/5 ref=1/1 buf=2/4 params=0/1/0 returns bx1
   0014  MOV.B  b1, b2    ; 28:21
   0015  LOADNULL.B  b2    ; 28:21
   0016  SETF.B  r0, b1, ref1    ; 28:21
+  @30:9
   0018  LOADI  s0, 2    ; 30:42
   0019  NEWS  b1, ref3    ; 30:16
   0020  SETSF.B  b1, b0, ref4    ; 30:16
@@ -127,15 +155,21 @@ function Probe.Make  scalar=4/5 ref=1/1 buf=2/4 params=0/1/0 returns bx1
 function Probe.Later  scalar=0/0 ref=2/3 buf=0/0 params=0/1/0 returns sx0
   body 8f3c338cd9ae32c2ae3a37e3bb5ebd4af73892a9f0634fe3ad8b1ce4bd6c2de5
   await 0002  live r0
+  param this: Probe  r0  0000..0007
+  @34:9
   0000  CALLL  ref6    ; 34:15
   0001  MOV.R  r1, r2    ; 34:15
   0002  AWAIT  -, r1    ; 34:9
+  @35:9
   0004  MOV.R  r2, r0    ; 35:9
   0005  EMIT  ref7    ; 35:9
+  @36:5
   0006  RET  -    ; 36:5
 
 function Probe.Look  scalar=0/0 ref=2/3 buf=0/0 params=0/1/0 returns rx1
   body c04bfcbf9ffde2e019692c168e1466cab6d091a759f95e653171d08324b974da
+  param this: Probe  r0  0000..0006
+  @39:9
   0000  GETF.R  r1, r0, ref8    ; 39:16
   0002  MOV.R  r2, r1    ; 39:16
   0003  CALLN  ref10    ; 39:16
@@ -144,9 +178,12 @@ function Probe.Look  scalar=0/0 ref=2/3 buf=0/0 params=0/1/0 returns rx1
 
 function Probe.$init  scalar=0/0 ref=2/2 buf=1/1 params=0/1/0 returns sx0
   body 5c9e69337f30b085a786c9e6e96e0ca53f2450c33af06f3ae074d35d23416c67
-  0000  LOADSTR  b0, t6    ; 7:5
+  param this: Probe  r0  0000..0009
+  @7:9
+  0000  LOADSTR  b0, t17    ; 7:5
   0001  NEWLIT  r1, ref11 args 0    ; 7:5
   0003  SETF.R  r0, r1, ref12    ; 7:5
+  @8:9
   0005  NEWSET  b0, ref13    ; 8:5
   0006  SETF.B  r0, b0, ref1    ; 8:5
   0008  RET  -    ; 41:1

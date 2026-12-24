@@ -54,13 +54,24 @@ public:
         return Result<void>::Success();
     }
 
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override {
+        (void)entry;
+        (void)profile;
+        return dependency.asset == through ? CookDependencyRule::Through
+                                           : CookDependencyRule::Default;
+    }
+
+    // 거쳐 가기만 할 에셋이다.
+    AssetId through{};
     bool enabled = true;
     ErrorCode failure = ErrorCode::None;
 };
 
 // 장면: L(Maps/L — Hard → H, 태그 = B·A·H), A(Lit/A — 태그 = C), B·C·H, P(Other/P — 프로그램만
 // 쓴다, Hard → C), 없는 Gone, 쿠킹에서 뺀 N(Never/N), 같은 id 파일 둘 D. L과 A만 시험 처리기
-// 타입이다. M(Broken/M)은 태그 = Gone·N이다.
+// 타입이다. M(Broken/M)은 태그 = Gone·N이다. R(Pass/R)은 Hard → A, 태그 = B다.
 constexpr uint64 LevelId = 800;
 constexpr uint64 FirstId = 801;
 constexpr uint64 SecondId = 802;
@@ -71,9 +82,11 @@ constexpr uint64 GoneId = 806;
 constexpr uint64 NeverId = 807;
 constexpr uint64 TwiceId = 808;
 constexpr uint64 BrokenId = 809;
+constexpr uint64 PassId = 810;
 const uint64 TextIds[] = {FirstId, SecondId, ThirdId, HardId, GoneId, NeverId};
 const Dep LevelDeps[] = {{HardId, K::Hard}};
 const Dep ProgramDeps[] = {{ThirdId, K::Hard}};
+const Dep PassDeps[] = {{FirstId, K::Hard}};
 
 struct AddedScene {
     explicit AddedScene(AssetEnv& sceneEnv, bool withEngine = false) noexcept
@@ -83,6 +96,7 @@ struct AddedScene {
             {UseTagKey, ids(SecondId)}, {UseTagKey, ids(FirstId)}, {UseTagKey, ids(HardId)}};
         const PackageTagInput firstTags[] = {{UseTagKey, ids(ThirdId)}};
         const PackageTagInput brokenTags[] = {{UseTagKey, ids(GoneId)}, {UseTagKey, ids(NeverId)}};
+        const PackageTagInput passTags[] = {{UseTagKey, ids(SecondId)}};
         const Node game[] = {{"Maps/L.rasset", LevelId, NodeType::Test, LevelDeps, levelTags},
                              {"Lit/A.rasset", FirstId, NodeType::Test, {}, firstTags},
                              {"Lit/B.rasset", SecondId, NodeType::Base},
@@ -92,7 +106,8 @@ struct AddedScene {
                              {"Never/N.rasset", NeverId, NodeType::Base},
                              {"Dup/One.rasset", TwiceId, NodeType::Base},
                              {"Dup/Two.rasset", TwiceId, NodeType::Base},
-                             {"Broken/M.rasset", BrokenId, NodeType::Test, {}, brokenTags}};
+                             {"Broken/M.rasset", BrokenId, NodeType::Test, {}, brokenTags},
+                             {"Pass/R.rasset", PassId, NodeType::Test, PassDeps, passTags}};
         const Node source[] = {
             {"Project/Content/Maps/L.rasset", LevelId, NodeType::Test, LevelDeps, levelTags},
             {"Project/Content/Lit/A.rasset", FirstId, NodeType::Test, {}, firstTags},
@@ -178,6 +193,29 @@ TEST(CookTargets_AddedDependencies) {
     scene.uses.failure = ErrorCode::OutOfMemory;
     CHECK(ComputeCookTargets(env.allocator, scene.Request(), out).Error() ==
           ErrorCode::OutOfMemory);
+}
+
+// 거쳐 가는 에셋(CookDependencyRule::Through)은 대상이 아니지만 처리기가 그 에셋에 더한 의존은
+// 대상이다. 그 간선은 다른 대상의 added에 섞이지 않는다(A의 id가 R보다 작다).
+TEST(CookTargets_AddedDependenciesThrough) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AddedScene scene(env);
+    REQUIRE(scene.ready);
+    const StringView paths[] = {"/Game/Pass/R"};
+    CookTargetSet out(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(paths), out));
+    const uint64 plain[] = {FirstId, SecondId, ThirdId, PassId};
+    const uint64 root[] = {SecondId};
+    const uint64 first[] = {ThirdId};
+    CHECK(SameTargets(out, plain) && out.diagnostics.IsEmpty());
+    CHECK(AddedAre(out, PassId, root) && AddedAre(out, FirstId, first));
+
+    scene.uses.through = FixedId(FirstId);
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(paths), out));
+    const uint64 passed[] = {SecondId, ThirdId, PassId};
+    CHECK(SameTargets(out, passed) && out.diagnostics.IsEmpty());
+    CHECK(AddedAre(out, PassId, root) && AddedAre(out, ThirdId, {}));
 }
 
 // 더한 의존이 색인에 없으면 MissingDependency, 쿠킹에서 뺀 에셋이면 NeverCookReferenced 오류다

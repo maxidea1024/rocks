@@ -6,18 +6,19 @@ interface 084e2a9d37c07cb85e79797efa7255b3f764a4f2d0dbf89f3440de571b2fd569
 t0 = "Listener.on CVars.Changed"
 t1 = ">i64"
 t2 = "Listener.Count"
-t3 = "Listener.on Count.Changed"
-t4 = "Listener.$init"
-t5 = "Listener"
-t6 = "ScriptableComponent"
-t7 = "Count"
-t8 = "int"
-t9 = "x>void"
-t10 = "CVars.Changed"
-t11 = "CVars"
-t12 = "Changed"
-t13 = "sparks 0.4.0"
-t14 = "Main"
+t3 = "this"
+t4 = "Listener"
+t5 = "Listener.on Count.Changed"
+t6 = "Listener.$init"
+t7 = "ScriptableComponent"
+t8 = "Count"
+t9 = "int"
+t10 = "x>void"
+t11 = "CVars.Changed"
+t12 = "CVars"
+t13 = "Changed"
+t14 = "sparks 0.4.0"
+t15 = "Main"
 ref0 = field Listener.Count args ">i64"
 ref1 = event CVars.Changed args "x>void"
 class0 = Listener : ScriptableComponent s1 r0 b0 init Listener.$init base 5a7e0000000000000000000000000007
@@ -27,18 +28,25 @@ class0 = Listener : ScriptableComponent s1 r0 b0 init Listener.$init base 5a7e00
 
 function Listener.on CVars.Changed  scalar=2/2 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body 3df6bd32f8bf288179a32db36df1e2ae3a2c3d24af386c76e7b48954378316a8
+  param this: Listener  r0  0000..0007
+  @5:9
   0000  GETF.S  s0, r0, ref0    ; 5:17
   0002  LOADI  s1, 1    ; 5:25
   0003  ADD.I64  s0, s0, s1    ; 5:17
   0004  SETF.S  r0, s0, ref0    ; 5:9
+  @6:5
   0006  RET  -    ; 6:5
 
 function Listener.on Count.Changed  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body fa4f2c6d39985f94fc3014a12767e824fa84daf9caa874f7232c592bad04c1e1
+  param this: Listener  r0  0000..0001
+  @9:5
   0000  RET  -    ; 9:5
 
 function Listener.$init  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   body c3aa720f6d47270837db4a7ed84f133e7f9d5bd0ea802111604fbce3dc5fd78c
+  param this: Listener  r0  0000..0004
+  @2:9
   0000  LOADI  s0, 0    ; 2:5
   0001  SETF.S  r0, s0, ref0    ; 2:5
   0003  RET  -    ; 10:1

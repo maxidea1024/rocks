@@ -53,7 +53,8 @@ public:
           streamingDescriptors(allocator), embeddedLevels(allocator), standaloneLevels(allocator),
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
-          lightingData(allocator), streamingCells(allocator), streamingLayerTypes(allocator) {
+          lightingData(allocator), streamingCells(allocator), streamingLayerTypes(allocator),
+          lightingTextures(allocator), lightingBulk(allocator) {
     }
 
     // 레벨 본문 — graph v2 byte(2.3절). 에디터 패키지는 패키지 안 bulk(Zstd), 쿠킹 패키지는
@@ -122,7 +123,8 @@ public:
     // 없거나 손상돼도 레벨 적재는 실패하지 않는다(미구움으로 그린다). 쿠킹은 레벨 쿠킹 처리기가 이
     // 간선을 Follow로 판정해 cookSoftReferences와 무관하게 레벨과 함께 한다(태그
     // LightBake.LevelData — 14.6.9절 IG1c2).
-    // 굽기 게시(IG7)만 바꾼다 — 편집 저장은 그대로 두고 복제는 비운다.
+    // 굽기 게시(IG7)만 바꾼다 — 편집 저장은 그대로 두고 복제는 비운다. 스트리밍 레벨의 쿠킹
+    // 패키지에서는 비어 있다: 자료를 아래 lightingPart와 셀의 lightingPart로 나눠 싣는다.
     ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelLightingData> lightingData;
     // 스트리밍 레벨의 셀 표다(Docs/Design/WorldStreaming 3.6절 — (격자, 공간 셀 먼저, 단계, 칸, 층)
     // 순). 쿠킹 패키지에만 있다. 셀이 있으면 위 본문 필드와 componentData는 늘 읽는 Actor의 것이다.
@@ -131,6 +133,16 @@ public:
     // WorldStreamingSettings::layers와 같은 순서의 층 종류다. 스트리밍 레벨의 쿠킹 패키지에만 있다.
     // 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다.
     ROCKS_PROPERTY(ReadOnly) Array<WorldLayerType> streamingLayerTypes;
+    // 늘 읽는 Actor의 구운 조명과 레벨 전체의 광원·볼륨이다(LightingPart byte — Docs/Design/Ignis
+    // 14.17.4절). 스트리밍 레벨의 쿠킹 패키지에만 있다. 뜻은 StreamingCellRecord의 같은 이름 칸과
+    // 같다.
+    ROCKS_PROPERTY(ReadOnly) BulkDataRef lightingPart;
+    ROCKS_PROPERTY(ReadOnly) WorldBodyCodec lightingCodec = WorldBodyCodec::None;
+    ROCKS_PROPERTY(ReadOnly) uint64 lightingRawBytes = 0;
+    ROCKS_PROPERTY(ReadOnly) Array<SoftObjectRef<>> lightingTextures;
+    // lightingPart의 깊이 맵과 볼륨 층이 번호로 가리키는 bulk다(ReadLightingPart의 bulk). 레벨과
+    // 함께 읽지 않고 쓸 때 읽는다.
+    ROCKS_PROPERTY(ReadOnly) Array<BulkDataRef> lightingBulk;
 };
 
 } // namespace rocks

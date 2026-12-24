@@ -201,6 +201,11 @@ double ListViewBaseWidget::ScrollOffset() const noexcept {
     return live ? StaticElementCast<ListView>(*live).ScrollOffset() : 0;
 }
 
+double ListViewBaseWidget::ScrollDistanceRemaining() const noexcept {
+    auto live = CachedElement();
+    return live ? StaticElementCast<ListView>(*live).ScrollDistanceRemaining() : 0;
+}
+
 Result<void> ListViewBaseWidget::ScrollToStart() noexcept {
     return SetScrollOffset(0);
 }

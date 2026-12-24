@@ -293,6 +293,17 @@ Result<AssetId> World::GetLevelLightingData(ObjectHandle level) const noexcept {
     return Result<AssetId>::Success(record->lightingData);
 }
 
+Result<SharedPtr<const LevelLightingPayload>>
+World::GetLevelLightingPayload(ObjectHandle level) const noexcept {
+    using Out = Result<SharedPtr<const LevelLightingPayload>>;
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Out::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Out::Success(record->lightingPayload);
+}
+
 Result<void> World::SetLevelLightingData(ObjectHandle level, AssetId lightingData) noexcept {
     LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {
@@ -304,7 +315,7 @@ Result<void> World::SetLevelLightingData(ObjectHandle level, AssetId lightingDat
     }
 
     if (!record->announced || !(record->instanceGuid == Guid{}) ||
-        record->streamingCell != NoStreamingCell) {
+        record->streamingCell != NoStreamingCell || record->lightingPayload) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

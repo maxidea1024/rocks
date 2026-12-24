@@ -212,7 +212,9 @@ TEST(ScriptHeldAssets_ServiceUsesItsAsset) {
         REQUIRE(world.Value()->Initialize());
         CHECK(fixture.UsesKit(*world.Value()) == hold);
         CHECK(logs.Contains("the asset is not resident") == !hold);
-        CHECK(logs.Errors() == 0);
+        // 거부는 받지 않은 자리도 오류로 알린다.
+        CHECK(logs.Contains("was not taken by host value kind") == !hold);
+        CHECK((logs.Errors() == 0) == hold);
         CHECK(world.Value()->Shutdown().IsOk());
 
         if (fixture.host.Session().BoundWorld() == world.Value().Get()) {

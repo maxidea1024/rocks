@@ -5,8 +5,8 @@
 #include <UiCore/Declarative.h>
 
 #include <UiCore/WidgetSurface.h>
-#include <UiCore/CacheRoot.h>
 #include <UiCore/ThemeColors.h>
+#include <UiFramework/Effects/SurfaceContentCapture.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 
@@ -28,6 +28,9 @@ public:
         ElementChild content{};
         uint32 phase = 0;
         uint32 phaseCount = 1;
+        bool retainRendering = true;
+        bool renderOnPhase = true;
+        bool renderOnInvalidation = false;
         LinearColor effectTint{1, 1, 1, 1};
         SharedPtr<MaterialBrush> effectMaterial{};
         Name textureParameter{};
@@ -39,7 +42,10 @@ public:
 
     WidgetSurface* GetWidgetSurface() noexcept override;
     WidgetSurfaceKind SurfaceKind() const noexcept override;
+    // 보관을 끄면 거짓이다(recorder가 타깃을 놓고 자손 표면을 바깥에 묶는다).
     bool WantsManagedSurface() const noexcept override;
+    // 내용이 바뀔 때 다시 그리는 레이어는 안쪽 보관 표면·viewport의 새 그림도 따른다.
+    bool FollowsInnerSurfaces() const noexcept override;
     SlotHandle ManagedSurface() const noexcept override;
     void SetManagedSurface(SlotHandle texture) noexcept override;
 
@@ -52,6 +58,27 @@ public:
 
     // 전체 주기 중 phase 프레임에 생략 가능한 캡처를 예약한다. 명시적 갱신은 즉시 허용한다.
     Result<void> SetPhase(uint32 phase, uint32 count) noexcept;
+
+    // 보관 여부다(UE URetainerBox bRetainRender). 기본은 참이다. 끄면 텍스처를 놓고 자식을 창에
+    // 바로 그린다: effect 머티리얼·색을 쓰지 않고 레이어 경계로 자르지도 않는다. 다시 켜면 첫
+    // 캡처부터 한다. 효과를 끄고 견주거나, 매 프레임 바뀌는 동안 캡처 비용을 없앨 때 쓴다.
+    void SetRetainRendering(bool retain) noexcept;
+    bool IsRetainRendering() const noexcept;
+
+    // 언제 다시 그릴지다(UE URetainerBox RenderOnPhase·RenderOnInvalidation). 둘 다 켜면 어느
+    // 한쪽이 맞을 때, 둘 다 끄면 RequestRender와 모양 변경(크기·배율·물려받은 색·비활성·테마) 때만
+    // 다시 그린다. UE는 만들 때만 정하지만 여기서는 실행 중에 바꿀 수 있고, 바꾸면 한 번 다시
+    // 그린다.
+    //   onPhase: SetPhase의 차례인 프레임마다 그린다(기본 참 — 주기 1이면 매 프레임).
+    //   onInvalidation: 자식의 그림·배치가 바뀌었거나, 매 프레임 그리는 자식(SetVolatile)이 있거나,
+    //                   안쪽 보관 표면·viewport가 새로 그려진 프레임에 그린다(기본 거짓).
+    //
+    // 사용 예(바뀔 때만 다시 그리는 넓은 화면):
+    //   layer->SetRenderRules(false, true);
+    void SetRenderRules(bool onPhase, bool onInvalidation) noexcept;
+    bool RendersOnPhase() const noexcept;
+    bool RendersOnInvalidation() const noexcept;
+
     bool NeedsCapture(uint64 frame) const noexcept override;
     Result<void> SetEffectTint(LinearColor tint) noexcept;
     void RequestRender() noexcept;
@@ -122,6 +149,12 @@ private:
     };
 
     CaptureKey CurrentKey() const noexcept;
+    // 지금 자식 기록에 쓸 값이다.
+    SurfaceContentState ContentState() const noexcept;
+    // 자식의 그림이 마지막 캡처와 다른지다(매 프레임 항목이 있으면 늘 참).
+    bool ContentChanged() const noexcept;
+    // 창에 표면을 합성하는지다. 아니면 자식을 바로 그린다.
+    bool ComposesSurface() const noexcept;
     // 내용이 찬 표면 화소 크기(크기 × 배율)다. 타깃은 이것의 올림이라, 그리기는 찬 부분(uvEnd)만
     // 쓴다.
     Vec2 SurfaceContentPixels() const noexcept;
@@ -154,22 +187,23 @@ private:
     WeakPtr<MaterialBrush> sendReportedBrush_;
     WeakPtr<MaterialBrush> blendReportedBrush_;
     mutable WeakPtr<MaterialBrush> deadReportedBrush_;
-    mutable CacheRoot contentCache_;
+    // 자식 전용 기록과 마지막 캡처의 비교다.
+    mutable SurfaceContentCapture capture_;
     // 마지막 OnPaint가 본 물려받은 전경색·비활성이다. 첫 캡처는 기본값이고 다음 프레임에 맞춘다
     // (45.6절 4항과 같다). 테마는 기록 때마다 창에서 찾는다(FindTheme).
     mutable LinearColor paintForeground_{1, 1, 1, 1};
     mutable bool paintDisabled_ = false;
-    // 자식 기록에 넘긴 테마(주소·revision — 비교용)·resolver다. 바뀔 때만 넘긴다(넘기면 자식
-    // 기록을 모두 다시 만든다).
-    mutable const ThemeColors* recordTheme_ = nullptr;
-    mutable uint64 recordThemeRevision_ = 0;
-    mutable VectorImageResolver* recordVectorImages_ = nullptr;
     mutable CaptureKey capturedKey_{};
-    mutable bool capturedValid_ = false;
+    // 마지막 캡처와 같다고 확인한 자식의 그리기 계획·그림 revision이다.
+    mutable uint64 checkedPlan_ = 0;
+    mutable uint64 checkedPaint_ = 0;
     SlotHandle retained_{};
     uint32 phase_ = 0;
     uint32 phaseCount_ = 1;
     bool requested_ = true;
+    bool retainRendering_ = true;
+    bool renderOnPhase_ = true;
+    bool renderOnInvalidation_ = false;
 };
 
 } // namespace rocks::ui

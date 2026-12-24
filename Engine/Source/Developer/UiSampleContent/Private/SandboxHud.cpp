@@ -4,6 +4,7 @@
 #include <UiWidget/Controls/ProgressBarWidget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Effects/CachePanelWidget.generated.h>
 #include <UiWidget/Layout/AnchorCanvasWidget.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
 #include <UiWorld/BoundActionBarWidget.generated.h>
@@ -57,7 +58,7 @@ CanvasSlot SandboxHudBarSlot(uint32 row) noexcept {
                       .alignment = {0, 1}};
 }
 
-// 캔버스 전체 칸이다(화면 스택 — 여백 0).
+// 캔버스 전체 칸이다(고정 부분·화면 스택 — 여백 0).
 CanvasSlot SandboxHudFillSlot() noexcept {
     return CanvasSlot{
         .anchorMin = {0, 0}, .anchorMax = {1, 1}, .offset = {0, 0, 0, 0}, .alignment = {0, 0}};
@@ -241,14 +242,48 @@ Result<void> BuildSandboxHud(ObjectRegistry& objects, ObjectHandle asset) noexce
     }
 
     SandboxHudBuilder builder{objects, access, *tree, *canvasBorrow.Value().Get().Value()};
-    if (auto health = builder.AddBar("HealthFrame", "HealthBar", 1, SandboxHudHealthValue,
-                                     SandboxHudHealthColor);
+    // 바뀌지 않는 막대·조준선은 캐시 판 아래에 둔다(Docs/Design/UiToolkit 53.10.5절 1항 — 화면을
+    // 열고 닫거나 동작 표시줄이 바뀌어도 다시 기록하지 않는다).
+    auto fixed = builder.AddWidget(GeneratedType<CachePanelWidget>::Id(), SandboxHudFixedName,
+                                   SandboxHudFillSlot());
+    if (!fixed) {
+        return Result<void>::Failure(fixed.Error());
+    }
+
+    auto fixedCanvas =
+        tree->ConstructWidget(objects, GeneratedType<AnchorCanvasWidget>::Id(), "HudFixedCanvas");
+    if (!fixedCanvas) {
+        return Result<void>::Failure(fixedCanvas.Error());
+    }
+
+    {
+        auto panel = objects.ResolveForWrite<CachePanelWidget>(access, fixed.Value());
+        if (!panel) {
+            return Result<void>::Failure(panel.Error());
+        }
+
+        if (auto held =
+                panel.Value().Get().Value()->SetContent(objects, fixedCanvas.Value().Handle());
+            !held) {
+            return held;
+        }
+    }
+
+    auto fixedBorrow =
+        objects.ResolveForWrite<AnchorCanvasWidget>(access, fixedCanvas.Value().Handle());
+    if (!fixedBorrow) {
+        return Result<void>::Failure(fixedBorrow.Error());
+    }
+
+    SandboxHudBuilder fixedBuilder{objects, access, *tree, *fixedBorrow.Value().Get().Value()};
+    if (auto health = fixedBuilder.AddBar("HealthFrame", "HealthBar", 1, SandboxHudHealthValue,
+                                          SandboxHudHealthColor);
         !health) {
         return health;
     }
 
-    if (auto energy = builder.AddBar("EnergyFrame", "EnergyBar", 0, SandboxHudEnergyValue,
-                                     SandboxHudEnergyColor);
+    if (auto energy = fixedBuilder.AddBar("EnergyFrame", "EnergyBar", 0, SandboxHudEnergyValue,
+                                          SandboxHudEnergyColor);
         !energy) {
         return energy;
     }
@@ -256,19 +291,19 @@ Result<void> BuildSandboxHud(ObjectRegistry& objects, ObjectHandle asset) noexce
     const Vec4 noPadding{};
     const Vec2 horizontal{SandboxHudCrosshairLength, SandboxHudCrosshairThickness};
     const Vec2 vertical{SandboxHudCrosshairThickness, SandboxHudCrosshairLength};
-    if (auto line = builder.AddBorder("CrosshairHorizontal", SandboxHudCrosshairTint, noPadding,
-                                      SandboxHudCenterSlot(horizontal));
+    if (auto line = fixedBuilder.AddBorder("CrosshairHorizontal", SandboxHudCrosshairTint,
+                                           noPadding, SandboxHudCenterSlot(horizontal));
         !line) {
         return Result<void>::Failure(line.Error());
     }
 
-    if (auto line = builder.AddBorder("CrosshairVertical", SandboxHudCrosshairTint, noPadding,
-                                      SandboxHudCenterSlot(vertical));
+    if (auto line = fixedBuilder.AddBorder("CrosshairVertical", SandboxHudCrosshairTint, noPadding,
+                                           SandboxHudCenterSlot(vertical));
         !line) {
         return Result<void>::Failure(line.Error());
     }
 
-    // 화면 스택은 막대·조준선 다음이다(같은 zOrder는 추가 순서로 그려진다 — 연 화면이 HUD를
+    // 화면 스택은 고정 부분 다음이다(같은 zOrder는 추가 순서로 그려진다 — 연 화면이 HUD를
     // 덮는다). 동작 표시줄은 활성 화면의 동작을 보이므로 화면 위에 남는다.
     if (auto screens = builder.AddWidget(GeneratedType<ScreenStackWidget>::Id(),
                                          SandboxHudScreensName, SandboxHudFillSlot());

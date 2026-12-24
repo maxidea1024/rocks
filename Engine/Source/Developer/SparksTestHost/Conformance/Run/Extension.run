@@ -1,13 +1,21 @@
 # Extension events (language 5.5): the module that declares the event, a module that imports it and
 # a handler in either one use the same event key, so an emit from one side reaches the other.
-new #1 Poker -> ok
-new #2 Door -> ok
-hook #1 Enable -> ok
-hook #2 Enable -> ok
-Poker.PokeSelf(#1, 2) -> void
-Poker.Poke(#1, #2, 3) -> void
-Door.Relay(#2, #1, 4) -> void
-Door.Relay(#2, #2, 5) -> void
-Poker.Ring(#1, 6) -> void
-fields #1
-fields #2
+new #1 Poker -> ok (5 steps)
+new #2 Door -> ok (3 steps)
+hook #1 Enable -> ok (0 steps)
+hook #2 Enable -> ok (0 steps)
+Poker.PokeSelf(#1, 2) -> void (4 steps)
+  log info "own 2"
+  deliver #1 Poker.on this.Poked -> ok (11 steps)
+Poker.Poke(#1, #2, 3) -> void (8 steps)
+  log info "door 3"
+  deliver #2 Door.on this.Poked -> ok (11 steps)
+Door.Relay(#2, #1, 4) -> void (4 steps)
+  log info "own 4"
+  deliver #1 Poker.on this.Poked -> ok (11 steps)
+Door.Relay(#2, #2, 5) -> void (4 steps)
+  log info "door 5"
+  deliver #2 Door.on this.Poked -> ok (11 steps)
+Poker.Ring(#1, 6) -> void (5 steps)
+fields #1 -> Poker(Sent: 1, Own: 6)
+fields #2 -> Door(Total: 8)

@@ -11,67 +11,79 @@ k4 = 0x4008000000000000
 t0 = "Hp.Next"
 t1 = ">i64"
 t2 = "Hp.Cursor"
-t3 = "Hp.Fetch"
-t4 = ">w"
-t5 = "NextTick"
-t6 = "Hp.Compute"
-t7 = "Hp.Hold"
-t8 = "World"
-t9 = ">x"
-t10 = "World.Audio"
-t11 = "Hp.Cue"
-t12 = "x,x>?<x>"
-t13 = "AudioSystem.StartLoop"
-t14 = "f64,e>w"
-t15 = "Delay"
-t16 = "x>void"
-t17 = "LoopHandle.Pause"
-t18 = "Hp.Equal"
-t19 = "Hp.Read"
-t20 = ">?<i64>"
-t21 = "Hp.Shield"
-t22 = "Hp.Chain"
-t23 = "Hp.Paths"
-t24 = ">A<s>"
-t25 = "Hp.Names"
-t26 = "y"
-t27 = "x"
-t28 = "A<s>,s>void"
-t29 = "Array.Add"
-t30 = ">?<x>"
-t31 = "Hp.Hum"
-t32 = "Hp.Consts"
-t33 = "Game.Home"
-t34 = "Tag"
-t35 = "Hp.on Owner.Damaged"
-t36 = "Component.Owner"
-t37 = "Hp"
-t38 = "x>?<x>"
-t39 = "Actor.Find<Hp>"
-t40 = "Hp.Opened"
-t41 = "Hp.$init"
-t42 = "Array<vec3>"
-t43 = ">A<v3>"
-t44 = "Hp.Points"
-t45 = "Array<string>"
-t46 = "ScriptableComponent"
-t47 = "Shield"
-t48 = "int?"
-t49 = "Points"
-t50 = "Names"
-t51 = "Cue"
-t52 = "SoundAsset"
-t53 = "Hum"
-t54 = "LoopHandle?"
-t55 = "Cursor"
-t56 = "int"
-t57 = "Opened"
-t58 = "x,f64>void"
-t59 = "Actor.Damaged"
-t60 = "Owner"
-t61 = "Damaged"
-t62 = "sparks 0.4.0"
-t63 = "Main"
+t3 = "this"
+t4 = "Hp"
+t5 = "Hp.Fetch"
+t6 = ">w"
+t7 = "NextTick"
+t8 = "Hp.Compute"
+t9 = "Hp.Hold"
+t10 = "World"
+t11 = ">x"
+t12 = "World.Audio"
+t13 = "Hp.Cue"
+t14 = "x,x>?<x>"
+t15 = "AudioSystem.StartLoop"
+t16 = "f64,e>w"
+t17 = "Delay"
+t18 = "x>void"
+t19 = "LoopHandle.Pause"
+t20 = "siren"
+t21 = "LoopHandle?"
+t22 = "n"
+t23 = "int"
+t24 = "Hp.Equal"
+t25 = "x"
+t26 = "int?"
+t27 = "Hp.Read"
+t28 = ">?<i64>"
+t29 = "Hp.Shield"
+t30 = "h"
+t31 = "Hp?"
+t32 = "Hp.Chain"
+t33 = "target"
+t34 = "Hp.Paths"
+t35 = ">A<s>"
+t36 = "Hp.Names"
+t37 = "y"
+t38 = "A<s>,s>void"
+t39 = "Array.Add"
+t40 = ">?<x>"
+t41 = "Hp.Hum"
+t42 = "small"
+t43 = "uint8"
+t44 = "Hp.Consts"
+t45 = "Game.Home"
+t46 = "Tag"
+t47 = "Hp.on Owner.Damaged"
+t48 = "Component.Owner"
+t49 = "x>?<x>"
+t50 = "Actor.Find<Hp>"
+t51 = "Hp.Opened"
+t52 = "amount"
+t53 = "float"
+t54 = "loop"
+t55 = "LoopHandle"
+t56 = "Hp.$init"
+t57 = "Array<vec3>"
+t58 = ">A<v3>"
+t59 = "Hp.Points"
+t60 = "Array<string>"
+t61 = "ScriptableComponent"
+t62 = "Shield"
+t63 = "Points"
+t64 = "Names"
+t65 = "Cue"
+t66 = "SoundAsset"
+t67 = "Hum"
+t68 = "Cursor"
+t69 = "Opened"
+t70 = "x,f64>void"
+t71 = "Actor.Damaged"
+t72 = "Owner"
+t73 = "Damaged"
+t74 = "sparks 0.4.0"
+t75 = "Main"
 ref0 = field Hp.Cursor args ">i64"
 ref1 = language NextTick args ">w"
 ref2 = context World
@@ -108,19 +120,25 @@ class0 = Hp : ScriptableComponent s3 r2 b2 init Hp.$init base 5a7e00000000000000
 
 function Hp.Next  scalar=2/2 ref=1/1 buf=0/0 params=0/1/0 returns sx1
   body 609a943ee8f236c667e7cc68de026fbb40e2ec4095eabb20f44a0e5f03669a84
+  param this: Hp  r0  0000..0009
+  @15:9
   0000  GETF.S  s0, r0, ref0    ; 15:9
   0002  LOADI  s1, 1    ; 15:19
   0003  ADD.I64  s0, s0, s1    ; 15:9
   0004  SETF.S  r0, s0, ref0    ; 15:9
+  @16:9
   0006  GETF.S  s0, r0, ref0    ; 16:16
   0008  RET  s0 x1    ; 16:9
 
 function Hp.Fetch  scalar=3/3 ref=2/3 buf=0/0 params=0/1/0 returns sx2
   body 70e26fe2aa7f032fe96f829a1e2706bc7aa98ec5570b4b85a3bc2309a831fe9e
   await 0002  live
+  param this: Hp  r0  0000..0008
+  @20:9
   0000  CALLL  ref1    ; 20:15
   0001  MOV.R  r1, r2    ; 20:15
   0002  AWAIT  -, r1    ; 20:9
+  @21:9
   0004  LOADI  s0, 1    ; 21:16
   0005  LOADI  s1, 0    ; 21:9
   0006  MOV.S  s2, s0    ; 21:9
@@ -129,9 +147,12 @@ function Hp.Fetch  scalar=3/3 ref=2/3 buf=0/0 params=0/1/0 returns sx2
 function Hp.Compute  scalar=1/1 ref=2/3 buf=0/0 params=0/1/0 returns sx1
   body 6701e821e07038d00160ae95c47bd9aa3c4e3efa4649148f5b52777f6878ed15
   await 0002  live
+  param this: Hp  r0  0000..0006
+  @25:9
   0000  CALLL  ref1    ; 25:15
   0001  MOV.R  r1, r2    ; 25:15
   0002  AWAIT  -, r1    ; 25:9
+  @26:9
   0004  LOADI  s0, 2    ; 26:16
   0005  RET  s0 x1    ; 26:9
 
@@ -139,6 +160,11 @@ function Hp.Hold  scalar=5/7 ref=4/6 buf=0/0 params=0/1/0 returns sx2
   body a5ff072fe7f91eae4043fa1d60f5b577843052691fa181bff2b8e4166285a7b5
   held r1 x1
   await 0022  live s0..s2 r1
+  param this: Hp  r0  0000..0037
+  local siren: LoopHandle?  r1  0010..0036
+  local n: int  s2  0016..0025
+  local n: int  s2  0027..0035
+  @30:9
   0000  GETCTX  r2, ref2    ; 30:21
   0001  GETF.R  r2, r2, ref3    ; 30:21
   0003  GETF.R  r3, r0, ref4    ; 30:43
@@ -147,11 +173,13 @@ function Hp.Hold  scalar=5/7 ref=4/6 buf=0/0 params=0/1/0 returns sx2
   0007  CALLN  ref5    ; 30:21
   0008  MOV.R  r2, r4    ; 30:21
   0009  MOV.R  r1, r2    ; 30:9
+  @31:9
   0010  MOV.R  r4, r0    ; 31:27
   0011  CALL  ref6    ; 31:27
   0012  MOV.S  s0, s5    ; 31:27
   0013  MOV.S  s1, s6    ; 31:27
   0014  TRY.S  s2, s0 x2, else 0025    ; 31:17
+  @32:9
   0016  LOADK  s3, k0    ; 32:21
   0017  LOADI  s4, 0    ; 32:26
   0018  MOV.S  s5, s3    ; 32:15
@@ -162,12 +190,14 @@ function Hp.Hold  scalar=5/7 ref=4/6 buf=0/0 params=0/1/0 returns sx2
   0024  JMP  0027    ; 32:9
   0025  RELEASE  r1    ; 31:17
   0026  RETERR.S  s0 x2    ; 31:17
+  @33:9
   0027  ISSOME.R  s0, r1    ; 33:9
   0028  BRF  s0, 0033    ; 33:9
   0029  MOV.R  r2, r1    ; 33:9
   0030  MOV.R  r4, r2    ; 33:9
   0031  CALLN  ref8    ; 33:9
   0032  JMP  0033    ; 33:9
+  @34:9
   0033  LOADI  s0, 0    ; 34:9
   0034  MOV.S  s1, s2    ; 34:9
   0035  RELEASE  r1    ; 34:9
@@ -175,6 +205,9 @@ function Hp.Hold  scalar=5/7 ref=4/6 buf=0/0 params=0/1/0 returns sx2
 
 function Hp.Equal  scalar=6/6 ref=1/1 buf=0/0 params=2/1/0 returns sx1
   body 8cf1952435d56e0c4cbd006c308d7f9dece2807f63f2608c4f840e04f1c3fb8d
+  param x: int?  s0..s1  0000..0015
+  param this: Hp  r0  0000..0015
+  @38:9
   0000  LOADI  s2, 5    ; 38:21
   0001  LOADI  s3, 1    ; 38:21
   0002  MOV.S  s4, s2    ; 38:21
@@ -191,6 +224,9 @@ function Hp.Equal  scalar=6/6 ref=1/1 buf=0/0 params=2/1/0 returns sx1
 
 function Hp.Read  scalar=4/4 ref=3/3 buf=0/0 params=0/2/0 returns sx1
   body 79594aa23e6854ba31746cff240ccb3a69dd5a985fa87d7a324d2ea009a3d648
+  param this: Hp  r0  0000..0017
+  param h: Hp?  r1  0000..0017
+  @42:9
   0000  ISSOME.R  s0, r1    ; 42:16
   0001  BRF  s0, 0008    ; 42:16
   0002  MOV.R  r2, r1    ; 42:16
@@ -210,6 +246,10 @@ function Hp.Read  scalar=4/4 ref=3/3 buf=0/0 params=0/2/0 returns sx1
 
 function Hp.Chain  scalar=5/6 ref=3/4 buf=0/0 params=0/2/0 returns sx1
   body 1faf8ea81b2159b1feca1056dd2370f1c4d2471af4098d7dfb395edbe5db4160
+  param this: Hp  r0  0000..0022
+  param target: Hp?  r1  0000..0022
+  local n: int?  s0..s1  0015..0018
+  @46:9
   0000  ISSOME.R  s0, r1    ; 46:17
   0001  BRF  s0, 0011    ; 46:17
   0002  MOV.R  r2, r1    ; 46:17
@@ -225,6 +265,7 @@ function Hp.Chain  scalar=5/6 ref=3/4 buf=0/0 params=0/2/0 returns sx1
   0012  LOADI  s4, 0    ; 46:17
   0013  MOV.S  s0, s3    ; 46:9
   0014  MOV.S  s1, s4    ; 46:9
+  @47:9
   0015  MOV.S  s2, s0    ; 47:16
   0016  BRF  s2, 0019    ; 47:16
   0017  MOV.S  s0, s1    ; 47:16
@@ -235,15 +276,19 @@ function Hp.Chain  scalar=5/6 ref=3/4 buf=0/0 params=0/2/0 returns sx1
 
 function Hp.Paths  scalar=4/5 ref=3/5 buf=2/4 params=0/1/0 returns sx0
   body ea1af361b3b9b71eb5553882f0aedbf55c90a0550b1ca5b67d42fd4524a27e36
+  param this: Hp  r0  0000..0050
+  local small: uint8  s0  0036..0038
+  @51:9
   0000  GETF.B  b0, r0, ref11    ; 51:9
   0002  MOV.R  r3, r0    ; 51:15
   0003  CALL  ref12    ; 51:15
   0004  MOV.S  s0, s4    ; 51:15
-  0005  LOADSTR  b1, t26    ; 51:25
+  0005  LOADSTR  b1, t37    ; 51:25
   0006  SETE  b0, s0, b1 [bx1 key sx1]    ; 51:9
   0008  SETF.B  r0, b0, ref11    ; 51:9
+  @52:9
   0010  GETF.B  b0, r0, ref11    ; 52:9
-  0012  LOADSTR  b1, t27    ; 52:19
+  0012  LOADSTR  b1, t25    ; 52:19
   0013  MOV.B  b2, b0    ; 52:9
   0014  MOV.B  b3, b1    ; 52:9
   0015  LOADNULL.B  b0    ; 52:9
@@ -251,6 +296,7 @@ function Hp.Paths  scalar=4/5 ref=3/5 buf=2/4 params=0/1/0 returns sx0
   0017  MOV.B  b0, b2    ; 52:9
   0018  LOADNULL.B  b2    ; 52:9
   0019  SETF.B  r0, b0, ref11    ; 52:9
+  @53:9
   0021  GETCTX  r1, ref2    ; 53:15
   0022  GETF.R  r1, r1, ref3    ; 53:15
   0024  GETF.R  r2, r0, ref4    ; 53:37
@@ -259,13 +305,18 @@ function Hp.Paths  scalar=4/5 ref=3/5 buf=2/4 params=0/1/0 returns sx0
   0028  CALLN  ref5    ; 53:15
   0029  MOV.R  r1, r3    ; 53:15
   0030  SETF.R  r0, r1, ref14    ; 53:9
+  @54:9
   0032  LOADNULL.R  r1    ; 54:15
   0033  SETF.R  r0, r1, ref14    ; 54:9
+  @55:9
   0035  LOADI  s0, 200    ; 55:28
+  @56:9
   0036  LOADK  s1, k1    ; 56:29
+  @59:9
   0037  LOADI  s1, 0    ; 59:19
   0038  LT.U  s2, s1, s0    ; 59:9
   0039  BRF  s2, 0049    ; 59:9
+  @60:13
   0040  GETF.S  s2, r0, ref0    ; 60:13
   0042  LOADI  s3, 1    ; 60:23
   0043  ADD.I64  s2, s2, s3    ; 60:13
@@ -273,12 +324,16 @@ function Hp.Paths  scalar=4/5 ref=3/5 buf=2/4 params=0/1/0 returns sx0
   0046  LOADI  s2, 1    ; 59:9
   0047  ADD.U8  s1, s1, s2    ; 59:9
   0048  JMP  0038    ; 59:9
+  @62:5
   0049  RET  -    ; 62:5
 
 function Hp.Consts  scalar=4/4 ref=1/1 buf=1/1 params=0/1/0 returns sx1
   body fd5615488918820f91620ee6e0b73de56b757e67975ba0d36fbf6a9d79fb64ae
-  0000  LOADSTR  b0, t33    ; 65:20
+  param this: Hp  r0  0000..0014
+  @65:9
+  0000  LOADSTR  b0, t45    ; 65:20
   0001  NEWLIT  s0, ref15 args 0    ; 65:20
+  @67:9
   0003  LOADK  s0, k2    ; 67:16
   0004  LOADK  s1, k2    ; 67:16
   0005  LOADK  s2, k2    ; 67:16
@@ -295,6 +350,11 @@ function Hp.on Owner.Damaged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns sx
   body d75b820320e7195d12d99200fcfd9e833978ade272a285c7eb3e53b16ef6cd6c
   held r1 x1
   await 0026  live r0..r1
+  param amount: float  s0  0000..0036
+  param this: Hp  r0  0000..0036
+  local loop: LoopHandle  r1  0012..0016
+  local loop: LoopHandle  r1  0022..0034
+  @72:9
   0000  GETCTX  r2, ref2    ; 72:24
   0001  GETF.R  r2, r2, ref3    ; 72:24
   0003  GETF.R  r3, r0, ref4    ; 72:46
@@ -305,19 +365,25 @@ function Hp.on Owner.Damaged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns sx
   0009  ISSOME.R  s1, r2    ; 72:13
   0010  BRF  s1, 0016    ; 72:13
   0011  MOV.R  r1, r2    ; 72:13
+  @73:13
   0012  LOADK  s1, k0    ; 73:26
   0013  LT.F  s1, s1, s0    ; 73:17
   0014  BRT  s1, 0022    ; 73:17
   0015  JMP  0024    ; 73:17
+  @81:9
   0016  GETF.R  r2, r0, ref16    ; 81:21
   0018  MOV.R  r4, r2    ; 81:21
   0019  CALLN  ref18    ; 81:21
   0020  MOV.R  r2, r4    ; 81:21
+  @83:5
   0021  RET  -    ; 83:5
+  @74:17
   0022  RELEASE  r1    ; 74:17
   0023  RET  -    ; 74:17
+  @77:13
   0024  WAITEV  r2, r0, ref19    ; 77:19
   0026  AWAIT  -, r2    ; 77:13
+  @78:13
   0028  MOV.R  r2, r1    ; 78:13
   0029  ISSOME.R  s1, r2    ; 78:13
   0030  BRF  s1, 0034    ; 78:13
@@ -329,10 +395,14 @@ function Hp.on Owner.Damaged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns sx
 
 function Hp.$init  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns sx0
   body 07bf5b43ad29363b266ef953fc2c8216f35ee0bda34fc1a7a4d3fa7d4632b9f8
+  param this: Hp  r0  0000..0010
+  @6:9
   0000  NEWA  b0, ref20    ; 6:5
   0001  SETF.B  r0, b0, ref21    ; 6:5
+  @7:9
   0003  NEWA  b0, ref22    ; 7:5
   0004  SETF.B  r0, b0, ref11    ; 7:5
+  @10:9
   0006  LOADI  s0, 0    ; 10:5
   0007  SETF.S  r0, s0, ref0    ; 10:5
   0009  RET  -    ; 84:1

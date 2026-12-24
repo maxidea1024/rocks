@@ -77,6 +77,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 | `assets` | `Array<SoftObjectRef<>>` | 셀 본문이 Hard로 쓰는 에셋(주 본문의 `assetReferences`에 해당) |
 | `softReferences` | `Array<SoftObjectRef<>>` | 셀 본문의 Soft 값 |
 | `componentData` | `Array<LevelComponentData>` | 셀 Actor의 componentData 행 |
+| `lightingPart`·`lightingCodec`·`lightingRawBytes`·`lightingTextures` | [Ignis 14.17.4절](../Ignis/14-Stages/14.17-IG13Details.ko.md) | 셀 Actor와 배치의 구운 조명과 그 텍스처. 주 본문의 몫은 `LevelAsset`의 같은 이름 칸에 있다 |
 
 배치 기록과 펼친 노드 참조 행은 에셋 칸이 아니라 본문 graph 안 `Level` 객체의 필드다(`Level.h` — `placements`·`expandedReferences`). 셀 본문의 `Level` 객체가 자기 셀 몫을 가진다.
 
@@ -88,7 +89,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 2. 셀 본문 bulk는 주 본문과 같은 배치(sidecar가 있으면 sidecar)·같은 codec을 쓴다. 셀마다 범위 읽기 한 번이다(LevelLoader 본문 읽기와 같은 길).
 3. 셀 표는 entity가 셀 하나에만 든다(셀 사이 중복 없음). 주 본문 entity와도 겹치지 않는다. 본문 인코딩은 강한 참조로 닿는 객체를 모두 담으므로, 인코딩 뒤 본문 노드의 Actor 집합이 그 셀(또는 주 본문)의 소속과 정확히 같은지 검사한다. 다르면 `CorruptData`(`StreamingDescriptorsStale`)다. 셀 Actor가 자기 `Level` 객체를 강한 참조로 가리켜도 같다(셀마다 `Level`이 다르다). weak로 가리키면 본문에서 null이 되므로 Warning이다.
 4. `entityLevels`(SoftEntityId가 가리키는 레벨 — Prefab 14.8절)는 주 Level 것 그대로다(셀은 같은 레벨 에셋의 일부다 — 4.8절).
-5. navigation 자료는 셀에 나눠 싣는다(3.11절). 그때까지, 그리고 `lightingData`는 주 Level에 그대로 둔다(조명을 셀별로 나누는 일은 Ignis 몫이다 — 5.4절 WS8).
+5. navigation 자료는 셀에 나눠 싣는다(3.11절). 구운 조명도 셀에 나눠 싣고 `lightingData`는 비운다. 조명 자료 패키지는 함께 쿠킹하지 않고 그 텍스처만 대상이다(Ignis 14.17.4절 IG13b). 유도 키에 조명 자료의 id와 콘텐츠 해시를 넣는다.
 6. 쿠킹 키: 본문·기술자 표·WorldSettings 값은 이미 패키지 콘텐츠 해시에 든다. 처리기 버전 Guid를 올린다(출력 모양이 바뀜). 층 에셋은 Soft 의존이라 콘텐츠 해시에 들지 않는데 셀 나누기는 층의 종류(`layerType`)를 읽는다. 그래서 레벨 처리기의 유도 키에 저장한 의존 가운데 지금 색인에 있는 `WorldLayerAsset`의 수와 층마다 (id, 색인의 패키지 지문)을 쓴다. 층을 고치면 지문이, 지우면 수가 바뀌어 레벨을 다시 쿠킹한다. 저장할 때 없던 층은 의존 표에 없으므로, 나중에 만들면 레벨을 다시 저장해야 한다.
 7. 상한: `streamingDescriptors`·`streamingCells`·`componentData`(레벨과 셀)는 원소 1,048,576개까지다(`Level::actors`·`MaxLevelObjects`와 같다). 배열 필드의 기본 상한 65,536이면 그보다 Actor가 많은 레벨을 저장하지 못한다.
 

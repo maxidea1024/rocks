@@ -159,11 +159,12 @@ TEST(ScriptDebugObjects_ShowsEveryKindOfField) {
     CHECK(fixture.Is("Scores", "Map<string, int32>", "1 item", true));
     CHECK(fixture.Is("Limit", "int32?", "5"));
     CHECK(fixture.Is("Anchor", "AssignPoint?", "null"));
-    CHECK(fixture.Is("Atom", "AssignAtom", "AssignAtom {A: 0, B: 0}", true));
-    CHECK(fixture.Is("Inner", "AssignInner", "AssignInner {Value: 0, Fixed: 0, Point: {…}}", true));
+    // 엔진 struct의 멤버는 등록 스키마 순서(FieldId 순)다.
+    CHECK(fixture.Is("Atom", "AssignAtom", "AssignAtom {B: 0, A: 0}", true));
+    CHECK(fixture.Is("Inner", "AssignInner", "AssignInner {Fixed: 0, Point: {…}, Value: 0}", true));
     CHECK(fixture.Is("Kind", "Class<AssignKindBase>?", "AssignKindCurrent"));
     CHECK(fixture.Is("Peer", "AssignTarget?", "null"));
-    CHECK(fixture.Is("Mixed", "AssignMixed", R"(AssignMixed {Weight: 0, Note: "", Link: null})",
+    CHECK(fixture.Is("Mixed", "AssignMixed", R"(AssignMixed {Weight: 0, Link: null, Note: ""})",
                      true));
     static_cast<void>(link);
 

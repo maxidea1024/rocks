@@ -146,8 +146,11 @@ bool WriteRef(World& world, ObjectHandle object, Span<const PathStep> path,
 // 빈 원소를 at 자리에 끼운다.
 bool InsertSpare(World& world, ObjectHandle object, uint32 at) noexcept {
     const PathStep step{SparesId, at, PathSelector::Index};
+    // 단일 값 원소는 값과 함께 끼운다. 빈 weak 참조다.
+    FieldValue empty(world.Objects().ObjectAllocator());
+    empty.kind = ValueKind::WeakObjectReference;
     return PathInsertElement(world.Objects(), world.Access(), object,
-                             PropertyPath{Span<const PathStep>(&step, 1)}, nullptr)
+                             PropertyPath{Span<const PathStep>(&step, 1)}, &empty)
                .IsOk() ||
            FailWith("insert", "spare");
 }

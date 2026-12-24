@@ -17,7 +17,6 @@ using reflection_fixture::ReplicatedBits;
 using reflection_fixture::ReplicatedHit;
 using reflection_fixture::ReplicatedModel;
 using reflection_fixture::ReplicatedModelChild;
-using reflection_fixture::ReplicatedOwner;
 using reflection_fixture::ReplicatedStance;
 using reflection_fixture::ReplicatedSwitch;
 
@@ -29,11 +28,10 @@ struct Scene {
         auto registered = GeneratedType<ReplicatedModel>::Register(types);
         REQUIRE(registered);
         model = registered.Value();
-        auto refused = GeneratedType<ReplicatedOwner>::Register(types);
-        REQUIRE(refused);
-        owner = refused.Value();
         REQUIRE(GeneratedType<ReplicatedBits>::Register(types));
-        REQUIRE(GeneratedType<ReplicatedSwitch>::Register(types));
+        auto registeredSwitch = GeneratedType<ReplicatedSwitch>::Register(types);
+        REQUIRE(registeredSwitch);
+        refused = registeredSwitch.Value();
     }
 
     template <class T>
@@ -47,7 +45,7 @@ struct Scene {
     TypeRegistry types;
     ModuleRegistration bindings;
     TypeRegistrationToken model{};
-    TypeRegistrationToken owner{};
+    TypeRegistrationToken refused{};
 };
 
 usize FieldNamed(const NetSchema& schema, StringView name) noexcept {
@@ -190,14 +188,11 @@ TEST(NetTypeSchema_ObjectsRoundTripThroughState) {
 TEST(NetTypeSchema_SaysWhichFieldCannotBeReplicated) {
     Scene scene;
     NetSchemaFailure failure;
-    const TypeLease owner = scene.Acquire<ReplicatedOwner>();
-    auto made = NetTypeSchema::TryMake(owner, &failure);
-    CHECK(!made && made.Error() == ErrorCode::Unsupported);
-    CHECK(failure.field == StringView("model") && StringView(failure.reason).ByteCount() != 0);
     const TypeLease bits = scene.Acquire<ReplicatedSwitch>();
-    made = NetTypeSchema::TryMake(bits, &failure);
+    auto made = NetTypeSchema::TryMake(bits, &failure);
     CHECK(!made && made.Error() == ErrorCode::Unsupported);
-    CHECK(failure.field == StringView("bits") && failure.member == StringView("open"));
+    CHECK(failure.field == StringView("bits") && failure.member == StringView("open") &&
+          StringView(failure.reason).ByteCount() != 0);
     auto hit = scene.types.AcquireValueType(TypeIdOf<ReplicatedHit>(), TypeKind::Struct);
     REQUIRE(hit);
     CHECK(NetTypeSchema::TryMake(hit.Value()).Error() == ErrorCode::InvalidArgument);
@@ -235,9 +230,9 @@ TEST(NetTypeSchema_CacheFollowsRegistrations) {
         CHECK(first.Value().Get() == again.Value().Get() && cache.Count() == 1);
         old = first.Value();
         // 실패도 기억한다.
-        const TypeLease owner = scene.Acquire<ReplicatedOwner>();
-        CHECK(cache.Find(owner).Error() == ErrorCode::Unsupported);
-        CHECK(cache.Find(owner).Error() == ErrorCode::Unsupported && cache.Count() == 2);
+        const TypeLease refused = scene.Acquire<ReplicatedSwitch>();
+        CHECK(cache.Find(refused).Error() == ErrorCode::Unsupported);
+        CHECK(cache.Find(refused).Error() == ErrorCode::Unsupported && cache.Count() == 2);
         CHECK(cache.Find(TypeLease()).Error() == ErrorCode::InvalidArgument);
     }
 
@@ -257,11 +252,11 @@ TEST(NetTypeSchema_CacheFollowsRegistrations) {
 
     old = {};
     // 캐시가 lease를 쥐므로 놓아야 등록을 풀 수 있다. 만들지 못한 타입도 같다.
-    CHECK(scene.types.Unregister(scene.owner).Error() == ErrorCode::Busy);
+    CHECK(scene.types.Unregister(scene.refused).Error() == ErrorCode::Busy);
     CHECK(scene.types.Unregister(next.Value()).Error() == ErrorCode::Busy);
     cache.Clear();
     CHECK(cache.Count() == 0);
-    CHECK(scene.types.Unregister(scene.owner));
+    CHECK(scene.types.Unregister(scene.refused));
     CHECK(scene.types.Unregister(next.Value()));
 }
 

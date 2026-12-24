@@ -395,7 +395,8 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                     }
                 }
 
-                if (error == ErrorCode::None) {
+                const bool encodes = cells == nullptr || !cells->splitOnly;
+                if (error == ErrorCode::None && encodes) {
                     const LevelSaveConfig config =
                         cells != nullptr ? cells->config : LevelSaveConfig::Cooked;
                     if (auto encoded = EncodeRecodedLevel(allocator, temporary, access, level,

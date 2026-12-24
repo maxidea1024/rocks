@@ -8,43 +8,44 @@ t0 = "Keeper.Read"
 t1 = ">f64"
 t2 = "Keeper.Rate"
 t3 = "Keeper.Zero"
-t4 = "Keeper.$init"
-t5 = ">i64"
-t6 = "Keeper.Count"
-t7 = "Keeper.Plain"
-t8 = ">b"
-t9 = "Keeper.On"
-t10 = "a\tb"
-t11 = ">s"
-t12 = "Keeper.Title"
-t13 = "Keeper"
-t14 = "WorldService"
-t15 = "Rate"
-t16 = "float"
-t17 = "game.keeper.rate"
-t18 = "Keeper speed"
-t19 = "Count"
-t20 = "int"
-t21 = "game.keeper.count"
-t22 = "Keeper count"
-t23 = "Plain"
-t24 = "On"
-t25 = "bool"
-t26 = "game.keeper.on"
-t27 = "Keeper switch"
-t28 = "Title"
-t29 = "string"
-t30 = "game.keeper.title"
-t31 = "Keeper \"title\""
-t32 = "Zero"
-t33 = "game.keeper.zero"
-t34 = "No initial value"
-t35 = "Warden"
-t36 = "Alert"
-t37 = "game.warden.on"
-t38 = "Warden switch"
-t39 = "sparks 0.4.0"
-t40 = "Main"
+t4 = "this"
+t5 = "Keeper"
+t6 = "Keeper.$init"
+t7 = ">i64"
+t8 = "Keeper.Count"
+t9 = "Keeper.Plain"
+t10 = ">b"
+t11 = "Keeper.On"
+t12 = "a\tb"
+t13 = ">s"
+t14 = "Keeper.Title"
+t15 = "WorldService"
+t16 = "Rate"
+t17 = "float"
+t18 = "game.keeper.rate"
+t19 = "Keeper speed"
+t20 = "Count"
+t21 = "int"
+t22 = "game.keeper.count"
+t23 = "Keeper count"
+t24 = "Plain"
+t25 = "On"
+t26 = "bool"
+t27 = "game.keeper.on"
+t28 = "Keeper switch"
+t29 = "Title"
+t30 = "string"
+t31 = "game.keeper.title"
+t32 = "Keeper \"title\""
+t33 = "Zero"
+t34 = "game.keeper.zero"
+t35 = "No initial value"
+t36 = "Warden"
+t37 = "Alert"
+t38 = "game.warden.on"
+t39 = "Warden switch"
+t40 = "sparks 0.4.0"
+t41 = "Main"
 ref0 = field Keeper.Rate args ">f64"
 ref1 = field Keeper.Zero args ">f64"
 ref2 = field Keeper.Count args ">i64"
@@ -69,6 +70,8 @@ cvar5 = Warden.Alert "game.warden.on" bool default false help "Warden switch"
 
 function Keeper.Read  scalar=2/2 ref=1/1 buf=0/0 params=0/1/0 returns sx1
   body d663b332b051a2f698a3c5f67c9070bb48911c47ea7d30d84a8c8e1192f2f803
+  param this: Keeper  r0  0000..0006
+  @10:9
   0000  GETF.S  s0, r0, ref0    ; 10:16
   0002  GETF.S  s1, r0, ref1    ; 10:23
   0004  ADD.F64  s0, s0, s1    ; 10:16
@@ -76,14 +79,20 @@ function Keeper.Read  scalar=2/2 ref=1/1 buf=0/0 params=0/1/0 returns sx1
 
 function Keeper.$init  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns sx0
   body 4b1d57cc8074b4b305929d1faff913d6f1fbb36fa1652579ea3e25efdb66412c
+  param this: Keeper  r0  0000..0016
+  @2:74
   0000  LOADK  s0, k0    ; 2:5
   0001  SETF.S  r0, s0, ref0    ; 2:5
+  @3:67
   0003  LOADI  s0, -3    ; 3:5
   0004  SETF.S  r0, s0, ref2    ; 3:5
+  @4:9
   0006  LOADI  s0, 0    ; 4:5
   0007  SETF.S  r0, s0, ref3    ; 4:5
+  @5:56
   0009  LOADI  s0, 1    ; 5:5
   0010  SETF.S  r0, s0, ref4    ; 5:5
-  0012  LOADSTR  b0, t10    ; 6:5
+  @6:62
+  0012  LOADSTR  b0, t12    ; 6:5
   0013  SETF.B  r0, b0, ref5    ; 6:5
   0015  RET  -    ; 12:1
