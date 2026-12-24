@@ -37,27 +37,119 @@ AB6의 범위다. 신호의 타입, 효과의 `cues` 칸, 보내는 길(8.2·8.3
 
 `Abilities`는 `IAbilityCueSink`만 안다. 함수는 `HandleCue(world, notice)` 하나다. `AbilityCueNotice`는 종류, 태그, 컴포넌트와 그 몸 Actor, `AbilityCueParameters`이고, 효과가 보낸 것이면 그 문맥과 원본·대상의 태그가 더 있다. 부르는 동안만 유효하다. `AbilityCues` 모듈의 World Subsystem `AbilityCueSubsystem`이 `AbilityWorldSubsystem::SetCueSink`로 자신을 등록한다. World마다 하나이고, 둘째는 `AlreadyExists`다. 없으면 신호는 사라진다. 전용 서버에서는 정상이므로 Debug 로그 한 번뿐이다.
 
-- 몸 Actor가 `IAbilityCueReceiver`를 구현하면 먼저 받는다. 처리했다고 답하면 에셋을 찾지 않는다.
 - 신호는 효과를 적용하고 지우는 가운데, 게임 코드의 알림보다 먼저 보낸다. 그래서 알림이 그 효과를 지우거나 또 쌓아도 켜고 끄는 차례가 뒤집히지 않는다. 받는 쪽은 게임 상태를 바꿀 수 없고, 수치는 아직 다시 세지 않았을 수 있다. 재생은 그 프레임의 LateUpdate에 모아서 한다. 그래서 되돌리는 예측이 연출을 두 번 내지 않게 10장이 이 자리에서 거른다.
 
 ## 8.4 `AbilityCue` 에셋
 
-`Asset`을 상속하고 태그 하나를 맡는다. UE는 정해진 폴더의 클래스를 모두 훑어 태그 표를 만든다. Rocks는 에셋 목록이 `PrimaryAsset` 종류로 이미 찾아 주므로 폴더 설정이 없다. 같은 태그를 둘이 맡으면 쿠킹 오류다.
+`Asset`을 상속하고 태그 하나를 맡는다. 에셋 자체는 가볍다. Plume 시스템과 소리는 약한 참조이고 `Cue` bundle에 든다.
 
-- 태그에 맞는 에셋이 없으면 조상 태그의 에셋을 쓴다. `AbilityCue.Burn.Heavy`가 없으면 `AbilityCue.Burn`이다. `callParent`면 자기 것을 낸 뒤 조상 것도 낸다.
-- 처음 쓸 때 읽으면 늦는다. 뿌리 에셋의 실행 사본이 자기가 보낼 신호 태그의 목록을 갖고, 컴포넌트가 능력을 받을 때 그 에셋을 미리 읽게 한다. 코드로 보내는 태그는 능력 정의의 `extraCues`에 적는다. 그래도 아직 읽지 못했으면 읽은 뒤 내고, `Executed`가 0.5초 넘게 늦으면 버린다(설정 `game.abilities.cue_max_delay_ms`).
-
-칸은 이렇다.
-
-| 묶음 | 칸 |
+| 칸 | 뜻 |
 |---|---|
-| 한 번 | `burst`: Plume 시스템, 소리, 카메라 흔들림, 진동, 데칼의 목록. 항목마다 붙일 소켓, 조건(표면, 몸의 태그), 크기에 따른 세기 |
-| 계속 | `loop`: 같은 목록. `Active`에서 켜고 `Removed`에서 끈다. 끌 때의 `ending` 목록이 따로 있다 |
-| Actor | `actor`(`ClassRef<AbilityCueActor>`): 움직임이나 코드가 있는 연출 |
+| `tag` | 맡은 신호 태그 |
+| `condition`, `placement` | 항목들이 함께 쓰는 조건과 자리 |
+| `started` | `Started`에 한 번 내는 항목 |
+| `loop` | `Active`에 켜고 `Removed`에 끄는 항목 |
+| `executed` | `Executed`마다 내는 항목 |
+| `removed` | `Removed`에 한 번 내는 항목 |
+| `actor` | `ClassRef<AbilityCueActor>`. 움직임이나 코드가 있는 연출(8.7절). AB6e에서 넣는다 |
+| `callParent` | 자기 것을 낸 뒤 가장 가까운 조상 태그의 에셋도 낸다 |
 
-- 카메라 흔들림·진동·데칼은 그 기능을 가진 모듈이 있을 때 항목 종류를 더한다. 처음에는 Plume과 소리, 데칼이다. 항목은 다형 하위 객체(`CueElement`)라 모듈이 새 종류를 더할 수 있다.
+목록 넷은 UE `GameplayCueNotify_Looping`의 네 묶음과 같다. 한 번만 내는 연출(UE `Burst`)은 `executed`만 채운 에셋이다. 그래서 에셋 타입을 둘로 나누지 않는다.
 
-## 8.5 `AbilityCueActor`
+### 항목
+
+항목은 `CueElement`를 상속한 하위 객체다. 효과의 규칙(5.1절)과 같은 방식이다. 에셋의 항목이 `CreateRuntimeElement(CueDataReader&)`로 바뀌지 않는 실행 객체 `CueRuntimeElement`를 만들고, World는 실행 객체만 쓴다. 다른 모듈이 새 종류를 더할 수 있다.
+
+```cpp
+class FlashElement final : public CueElement {
+    ...
+    Result<UniquePtr<CueRuntimeElement>>
+    CreateRuntimeElement(CueDataReader& reader) const noexcept override {
+        return reader.MakeElement<FlashRuntime>(brightness);
+    }
+};
+
+// 실행 객체는 켠 것을 끄는 함수를 스스로 건다.
+Result<void> FlashRuntime::Play(CuePlayContext& context) const noexcept {
+    ...
+    return context.StopWith([light](World& world) noexcept { ... });
+}
+```
+
+- 항목마다 `condition`과 `placement`를 따로 정할 수 있다. `overrideCondition`, `overridePlacement`를 켠 것만 에셋의 것 대신 쓴다. UE와 같다.
+- `StopWith`에 건 함수는 `loop`에서 켠 것을 끌 때 한 번 부른다. 나머지 세 목록에서는 `StopWith`가 `InvalidArgument`다. 끝나지 않는 것을 한 번짜리 목록에 넣은 잘못이 드러난다.
+- 항목 하나가 실패하면 에셋과 항목 번호를 넣어 Warning을 남기고 다음 항목으로 간다. 같은 에셋의 같은 항목은 World마다 한 번만 남긴다.
+
+| 종류 | 단계 | 칸 | 끌 때 |
+|---|---|---|---|
+| `EffectCueElement` | AB6c | Plume 시스템, 크기를 넣을 변수 이름 | 새 입자를 멈추고 남은 입자는 끝까지 보인다 |
+| `SoundCueElement` | AB6c | 소리, 음량, 음높이, 사라지는 시간(ms) | 정한 시간 동안 줄인다 |
+| `CameraShakeCueElement` | AB6d | 흔들림, 세기, 모두에게 낼지, 안쪽·바깥 반경과 줄어드는 지수 | 흔들림을 끝낸다 |
+| `HapticCueElement` | AB6d | 진동 에셋, 되풀이 | 진동을 멈춘다 |
+| `DecalCueElement` | AB6d | 머티리얼, 크기, 사라지기 시작할 때와 걸리는 시간 | 사라지기 시작한다 |
+
+음량, 음높이, 흔들림의 세기는 `CueStrength{minimum, maximum}`이다. 정규화한 크기 0을 `minimum`, 1을 `maximum`으로 잇는다. 둘이 같으면 고정된 값이다. 기본은 둘 다 1이다. UE의 렌즈 효과와 입력 장치 속성은 그 기능이 엔진에 생길 때 항목으로 더한다.
+
+### 조건 `CueCondition`
+
+| 칸 | 뜻 |
+|---|---|
+| `viewer` | 누구 화면에 내는지. `Everyone`, `LocallyControlled`, `NotLocallyControlled` |
+| `viewerSource` | `viewer`를 대상으로 볼지 일으킨 사람으로 볼지. 기본은 대상 |
+| `chance` | 낼 확률 0–1. 기본 1 |
+| `allowedSurfaces`, `rejectedSurfaces` | 맞은 표면. `allowedSurfaces`가 비었으면 모든 표면 |
+| `targetTags` | 대상이 갖출 태그(`TagRequirements`). 재생할 때의 태그를 본다 |
+
+- 표면은 물리 재질의 표면 종류다. 맞은 표면을 모르면 기본 표면으로 본다.
+- `viewerSource`가 가리키는 Actor에 플레이어가 없으면 `LocallyControlled`는 거짓이고 `NotLocallyControlled`는 참이다.
+- 확률은 항목마다 따로 뽑는다. 에셋의 조건을 함께 쓰는 항목은 한 번 뽑은 것을 나눠 쓴다. "반의 확률로 불꽃과 소리를 함께"가 어긋나지 않는다. UE는 이때도 항목마다 뽑는다.
+
+### 자리 `CuePlacement`
+
+| 칸 | 뜻 |
+|---|---|
+| `attach` | `None`은 그 자리에 두고, `Target`은 대상을 따라간다. 기본은 `None` |
+| `socket` | 대상의 소켓이나 뼈. 비었으면 대상 컴포넌트 |
+| `overrideRotation`·`rotation`, `overrideScale`·`scale` | 켠 것은 늘 그 값이고, 붙인 뒤에도 대상을 따르지 않는다 |
+
+- 자리는 신호의 위치, 대상의 소켓 순으로 고른다. 신호에 방향이 있으면 X축이 그쪽을 본다. UE와 같다.
+- 대상 컴포넌트는 신호의 `attachComponent`다. 없으면 `socket`을 가진 컴포넌트를 몸 Actor에서 찾고, 그것도 없으면 뿌리 컴포넌트다. 소켓이 어디에도 없으면 Warning을 남기고 뿌리의 자리를 쓴다.
+- 대상이 이미 사라졌고 신호에 위치도 없으면 내지 않는다.
+
+## 8.5 태그로 에셋 찾기
+
+UE는 정해진 폴더의 클래스를 모두 훑어 태그 테이블을 만든다. Rocks는 폴더를 정하지 않고 에셋 목록에서 `AbilityCue` 타입을 모두 찾는다.
+
+- `AssetManager::ListPrimaryAssets(type, out)`을 더한다. `type`과 그 파생의 PrimaryAsset을 AssetId 순으로 준다. 쿠킹한 게임은 매니페스트를, 에디터는 색인을 본다. UE의 `GetPrimaryAssetIdList`와 같다.
+- 연출 에셋은 아무도 가리키지 않아 그대로 두면 쿠킹되지 않는다. 프로젝트가 `primaryAssets` 규칙을 적게 하면 잊었을 때 연출이 조용히 빠진다. 그래서 처리기가 답한다: `CookProcessor::AlwaysPrimary(profile)`이 참인 타입은 규칙 없이도 PrimaryAsset이고 쿠킹의 뿌리다. `AbilityCue`는 서버 프로필에서만 거짓이다. 제외 폴더와 꺼진 플러그인은 그대로 뺀다.
+- 같은 태그를 둘이 맡으면 쿠킹 오류 `DuplicateAbilityCueTag`다. 에셋은 태그를 패키지 태그로도 적고, 처리기는 색인에서 같은 값을 찾는다. 이 입력은 처리기의 유도 키에 넣는다. 그래야 남이 태그를 바꿨을 때 다시 검사한다. 에디터 실행에서 겹치면 Error를 남기고 AssetId가 앞선 것을 쓴다.
+- 빈 태그와 사전에 없는 태그, 틀린 항목은 쿠킹 오류 `InvalidAbilityCue`다.
+
+World마다 `AbilityCueSubsystem`이 시작할 때 목록의 에셋을 비동기로 읽어 실행 사본과 `태그 → 사본` 테이블을 만든다. World가 끝나면 놓는다. 엔진 전체에 하나를 두지 않은 까닭은 에디터에서 에셋을 만들고 고친 뒤 다시 실행하면 새 목록을 봐야 하고, 에셋이 가벼워 다시 읽는 값이 싸기 때문이다.
+
+- 태그에 맞는 에셋이 없으면 조상 태그의 에셋을 쓴다. `AbilityCue.Burn.Heavy`가 없으면 `AbilityCue.Burn`이다. 조상에도 없으면 태그마다 한 번 Debug 로그를 남긴다. 연출이 없는 신호는 흔해서 Warning이 아니다.
+- 에셋 하나를 읽지 못하면 Error를 남기고 그것 없이 이어 간다.
+
+### 늦게 읽힌 것
+
+Plume 시스템과 소리는 `Cue` bundle로 처음 쓸 때 읽고, World가 끝날 때까지 쥔다. 처음 쓸 때 읽으면 늦으므로 미리 읽는 길이 있다.
+
+- 능력과 효과의 실행 사본은 자기가 보낼 신호 태그의 목록을 갖는다. 코드로 보내는 태그는 능력 정의의 `extraCues`에 적는다. 컴포넌트가 능력을 받거나 사본을 미리 읽을 때 `IAbilityCueSink::PreloadCues(world, tags)`를 부른다(AB6f).
+- 그래도 아직 읽지 못했으면 읽은 뒤에 낸다. 신호를 받은 때부터 `game.abilities.cue_max_delay_ms`(기본 500)가 넘었으면 `Started`, `Executed`, `Removed`의 한 번짜리는 버린다. `Active`의 `loop`는 늦어도 켠다. 그 사이에 `Removed`가 왔으면 켜지 않는다.
+- 태그 테이블을 아직 만드는 중에 온 신호도 같은 규칙으로 기다린다.
+- 기다리는 시간은 World의 시각으로 잰다. 멈춘 동안에는 늦어지지 않는다.
+
+## 8.6 재생
+
+`AbilityCueSubsystem`은 신호를 받으면 값을 베껴 줄에 넣기만 한다. 재생은 `LateUpdate`의 자기 차례에 온 순서대로 한다. 효과를 적용하는 가운데에는 Actor가 빌려져 있어 컴포넌트를 더할 수 없고, 카메라가 움직이기 전에 자리를 잡아야 해서다. 재생하는 동안 새로 온 신호는 다음 프레임에 낸다. 연출이 연출을 끝없이 부르지 않는다.
+
+- 켜진 `loop`는 (컴포넌트, 태그, 에셋)마다 하나다. 이미 켜져 있을 때 온 `Active`는 `loop`를 다시 켜지 않는다. `Started`의 항목은 올 때마다 낸다.
+- `Removed`는 `loop`를 먼저 끄고 `removed`를 낸다.
+- 대상 컴포넌트가 사라지면 `loop`를 끄고 `removed`는 내지 않는다. UE와 같다. 죽어서 사라질 때의 연출은 게임이 신호로 따로 보낸다.
+- World가 끝나면 모두 끈다. 줄에 남은 신호는 버린다.
+- 몸 Actor가 `IAbilityCueReceiver`를 구현하면 재생하는 자리에서 먼저 묻는다. `Handled`라고 답하면 에셋을 찾지 않는다. 컴포넌트가 아니라 몸 Actor에만 묻는 것은 UE와 같다.
+
+## 8.7 `AbilityCueActor`
 
 - `ReceiveStarted`·`ReceiveActive`·`ReceiveExecuted`·`ReceiveRemoved(target, parameters)`를 재정의한다. Sparks에서도 된다.
 - 옵션은 UE와 같다: 대상에 붙이기, 일으킨 사람마다·원본 객체마다 따로, `Started`·`Active`를 겹쳐 받을지, 미리 만들 개수, 끝난 뒤 없앨 때까지의 시간.
