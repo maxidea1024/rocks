@@ -332,10 +332,7 @@ struct Fixture {
     }
 
     ~Fixture() {
-        for (RootRef<RemotePlayer>& root : roots) {
-            root.Reset();
-        }
-
+        ReleasePlayers();
         if (engine) {
             CHECK(engine->Shutdown().IsOk());
         }
@@ -357,6 +354,14 @@ struct Fixture {
         SessionDirector::onInit = nullptr;
         SessionDirector::onPostLogin = nullptr;
         StartActor::reopen = false;
+    }
+
+    // 시험이 Shutdown을 직접 부르기 바로 앞에 부른다. root가 남아 있으면 Registry가 Busy다. 다음 GC
+    // 전까지 객체는 살아 있어 끝내는 hook이 본다.
+    void ReleasePlayers() noexcept {
+        for (RootRef<RemotePlayer>& root : roots) {
+            root.Reset();
+        }
     }
 
     template <class Function>
@@ -999,6 +1004,7 @@ TEST(PlayerSession_EndingHookSeesLivePlayersAndCanLogThemOut) {
     REQUIRE(fixture.Login(endingPlayer));
     REQUIRE(fixture.engine->RunFrame());
     eventCount = 0;
+    fixture.ReleasePlayers();
     REQUIRE(fixture.engine->Shutdown());
     const char* const ended[] = {"b.end", "logout", "keep?", "a.end", "b.close", "a.close"};
     CHECK(TookEvents(ended));

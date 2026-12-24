@@ -3664,7 +3664,7 @@ private:
     WorldStreamingMode streamingMode_ = WorldStreamingMode::BySources;
     bool hasAuthority_ = true;
     // Actor와 Component 자신의 복제 필드 수다(HasOwnNetFields가 처음 쓸 때 정한다).
-    static constexpr uint32 UnknownNetFields = 0xffffffffu;
+    static constexpr uint32 UnknownNetFields = NumericLimits<uint32>::Max();
     uint32 actorNetFields_ = UnknownNetFields;
     uint32 componentNetFields_ = UnknownNetFields;
     StreamingBlocker streamingBlocker_ = nullptr;
