@@ -423,6 +423,47 @@ void MenuAnchor::OnActivated() noexcept {
     }
 }
 
+AccessibleState MenuAnchor::GetAccessibleState() const noexcept {
+    AccessibleState state;
+    if (GetAccessibleActions().Contains(AccessibleAction::Expand)) {
+        state.expanded = IsOpen();
+    }
+
+    return state;
+}
+
+AccessibleActions MenuAnchor::GetAccessibleActions() const noexcept {
+    if (!factory_) {
+        return Button::GetAccessibleActions();
+    }
+
+    AccessibleActions actions(AccessibleAction::Expand);
+    actions.Add(AccessibleAction::Collapse);
+    return actions;
+}
+
+bool MenuAnchor::PerformAccessibleAction(AccessibleAction action,
+                                         const AccessibleArgument& argument) noexcept {
+    if (!GetAccessibleActions().Contains(action)) {
+        return false;
+    }
+
+    if (action == AccessibleAction::Expand) {
+        if (!IsOpen()) {
+            Activate(argument.user, FocusCause::Navigation);
+        }
+
+        return IsOpen();
+    }
+
+    if (action == AccessibleAction::Collapse) {
+        Close();
+        return true;
+    }
+
+    return Button::PerformAccessibleAction(action, argument);
+}
+
 Result<void> MenuAnchor::Arrange(const Geometry& geometry) noexcept {
     if (layer_ && geometry != GetGeometry()) {
         layer_->InvalidateArrangement();

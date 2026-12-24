@@ -408,6 +408,7 @@ Result<void> DockWindowController::UpdateDragImage(Entry& entry) noexcept {
     VectorImageAtlas& icons = windows_.Icons();
     UiRenderer& renderer = windows_.Renderer();
     PaintList list(allocator_);
+    entry.window->App().PreparePaintList(list);
     list.SetVectorImageResolver(&icons);
     auto result = entry.area->PaintFloatingPreview(list);
     if (!result) {

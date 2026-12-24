@@ -35,11 +35,9 @@ public:
     // item(범주 또는 절 키)을 보인다. 오류: Initialize 전·모르는 키 NotReady, 셰이핑 오류(Warning을
     // 남긴다).
     Result<void> Bind(ui::TableItem item) noexcept;
-    void SetSelected(bool selected) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
 
 private:
     Allocator& allocator_;
@@ -47,7 +45,6 @@ private:
     SharedPtr<ui::ExpanderArrow> expander_;
     SharedPtr<ui::TextLabel> name_;
     ui::TableItem item_{};
-    bool selected_ = false;
     bool initialized_ = false;
 };
 

@@ -6,6 +6,11 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Input/InputEvent.h>
+#include <UiCore/Accessibility/AccessibleArgument.h>
+#include <UiCore/Accessibility/AccessibleBehavior.h>
+#include <UiCore/Accessibility/AccessibleItem.h>
+#include <UiCore/Accessibility/AccessibleTextContent.h>
+#include <UiCore/Accessibility/AccessibleValue.h>
 #include <UiCore/Geometry.h>
 #include <UiCore/KeyChord.h>
 #include <UiCore/KeyEvent.h>
@@ -52,51 +57,6 @@ inline constexpr uint8 NoCursorOverride = 255;
 // 늘어나는 값이라 겹치지 않는다).
 inline constexpr uint64 NotAppliedTextRevision = NumericLimits<uint64>::Max();
 
-// 중립 접근성 역할이다. 플랫폼 어댑터는 제어 이름과 역할을 별개로 전달한다.
-enum class AccessibleRole : uint8 {
-    Group,
-    Text,
-    Button,
-    CheckBox,
-    Slider,
-    ScrollBar,
-    SpinBox,
-    Image,
-    Progress,
-    List,
-    // Docs/Design/UiToolkit 31.2절(UW4c0)에서 더한 역할이다.
-    Link,
-    RadioButton,
-    RadioGroup,
-    ComboBox,
-    TreeItem,
-    // Docs/Design/UiToolkit 32.4절(UW4d1a)에서 더한 역할이다: 툴바 묶음과 메뉴 항목.
-    Toolbar,
-    MenuItem,
-    // Docs/Design/UiToolkit 34.7절(UW4d2)에서 더한 역할이다: 목록 안 항목 행(단축키 표 명령 행).
-    ListItem,
-    // Docs/Design/UiToolkit 35.5절(UW4d3)에서 더한 역할이다: 펼침 계층 목록(디테일 격자).
-    Tree
-};
-// 접근성 체크 상태다(체크 상자·라디오·토글 세그먼트).
-enum class AccessibleCheck : uint8 {
-    Unchecked,
-    Checked,
-    Mixed
-};
-// 역할 밖의 접근성 상태다(Docs/Design/UiToolkit 31.2절): 펼침(콤보·트리 항목·펼침 영역)과 체크.
-// 비어 있으면 그 상태가 없는 요소다.
-struct AccessibleState {
-    Optional<bool> expanded{};
-    Optional<AccessibleCheck> checked{};
-};
-enum class AccessibleBehavior : uint8 {
-    Auto,
-    Custom,
-    Summary,
-    ToolTip,
-    Excluded
-};
 class ElementSemantics;
 class WidgetSurface;
 class CacheRoot;
@@ -273,8 +233,41 @@ public:
     bool IsAccessible() const noexcept;
     bool AllowsAccessibleChildren() const noexcept;
     virtual AccessibleRole GetAccessibleRole() const noexcept;
-    // 펼침·체크 상태다(기본은 둘 다 없음). 상태가 바뀌면 요소가 다시 그리기를 요청한다.
+    // 직접 정한 글자가 있는지다: SetAccessibility로 준 문구·툴팁 문구·자식 모으기(Summary), 또는
+    // 요소가 스스로 주는 글자(DefaultAccessibleText). 거짓이면 GetAccessibleText는 자식 글자를 이은
+    // 것이다. 접근성 트리가 배치용 틀을 가릴 때 쓴다.
+    bool HasOwnAccessibleText(bool summary = false) const noexcept;
+    // 툴팁 설명 문구를 푼다. 없으면 빈 글자다. 오류는 GetAccessibleText와 같다.
+    Result<void> GetToolTipText(String& output) const noexcept;
+    // 펼침·체크·선택 상태다(기본은 모두 없음). 상태가 바뀌면 요소가 다시 그리기를 요청한다.
     virtual AccessibleState GetAccessibleState() const noexcept;
+    // 값이다(편집 칸의 글자, 슬라이더의 수 — Docs/Design/UiToolkit 53.14.3절). 기본은 값 없음으로
+    // 둔다. 비밀번호 칸은 글자를 내주지 않는다. 할당 실패만 오류다.
+    virtual Result<void> GetAccessibleValue(AccessibleValue& value) const noexcept;
+    // 판독기가 글자·단어·줄 단위로 읽을 글이다(53.14.6절). 초점이 있는 요소에만 묻는다. 줄 글이
+    // 있으면 content를 채우고 참을, 없으면(비밀번호 칸, 아직 배치하지 않음) 거짓을 준다. 할당
+    // 실패만 오류다. 기본은 거짓이다. 재정의는 AccessibleTextRevision과 짝으로 한다.
+    virtual Result<bool> GetAccessibleTextContent(AccessibleTextContent& content) const noexcept;
+    // 그 글이나 선택이 바뀌면 달라지는 값이다. 바뀐 프레임에 판독기에 바로 알리는 데 쓴다. 자리만
+    // 바뀐 것(스크롤)은 넣지 않아도 된다. 기본은 0이다.
+    virtual uint64 AccessibleTextRevision() const noexcept;
+    // 판독기가 부탁할 수 있는 동작이다. 초점과 보이게 옮기기(Focus·ScrollIntoView)는 Application이
+    // 맡으므로 넣지 않는다. 꺼짐은 보지 않아도 된다(Application이 확인한다). 기본은 없음이다.
+    virtual AccessibleActions GetAccessibleActions() const noexcept;
+    // 부탁받은 동작을 한다. 사람이 조작한 것과 같은 알림을 낸다. 했으면 참이고, 이미 그 상태인
+    // 펼침·접힘·고르기도 참이다. 직접 부르지 말고 Application::PerformAccessibleAction을 쓴다(붙어
+    // 있고 보이고 켜졌는지를 거기서 확인한다). 재정의는 GetAccessibleActions와 짝으로 한다.
+    virtual bool PerformAccessibleAction(AccessibleAction action,
+                                         const AccessibleArgument& argument) noexcept;
+    // 묶음이 자식 항목의 역할·상태·동작을 채운다(목록이 행을, 도킹 화면이 탭을 설명한다). item에는
+    // 자식이 스스로 답한 값이 들어 있다. 기본은 그대로 둔다.
+    virtual void DescribeAccessibleChild(const Element& child, AccessibleItem& item) const noexcept;
+    // DescribeAccessibleChild가 넣은 동작을 child에 한다. 했으면 참이다. 기본은 거짓이다.
+    virtual bool PerformAccessibleChildAction(Element& child, AccessibleAction action,
+                                              const AccessibleArgument& argument) noexcept;
+    // 스크롤하는 요소가 자손 child를 보이는 자리로 옮긴다. 옮겼거나 옮기기로 했으면 참이다. 기본은
+    // 거짓이다(스크롤하지 않는 요소).
+    virtual bool RevealDescendant(const SharedPtr<Element>& child) noexcept;
     // 요소가 스스로 주는 화면 판독기 글자다(behavior가 Auto일 때). 보이는 글자를 주는 요소는 이미
     // 푼 글자를 Text::FromValue로 감싸 주고, 고정 문구는 Loc을 준다. 빈 Text·빈 글자면 자식 글자를
     // 잇는다.
@@ -342,6 +335,15 @@ public:
     using ToolTipFactory = Delegate<Result<SharedPtr<Element>>()>;
     Result<void> SetToolTipFactory(ToolTipFactory&& factory, const Text& description = Text(),
                                    bool interactive = false) noexcept;
+    // 부품이 자기 내용으로 스스로 만드는 툴팁이다(링크 주소, 잘린 글자의 전체 글자). 쓰는 쪽이
+    // SetToolTipFactory로 정한 툴팁이 있으면 그것이 먼저이고, 떼면 다시 이것이다. 다시 달면 열린
+    // 툴팁이 새 내용으로 바뀐다. 할당 실패는 OutOfMemory다.
+    //
+    // 사용 예(글자 부품의 생성자·초기화):
+    //   (void)SetOwnToolTipFactory(ToolTipFactory::CreateLambda([this]() noexcept {
+    //       return MakeFullTextToolTip();
+    //   }));
+    Result<void> SetOwnToolTipFactory(ToolTipFactory&& factory) noexcept;
     bool HasToolTip() const noexcept;
     bool IsToolTipInteractive() const noexcept;
     Result<SharedPtr<Element>> MakeToolTip() noexcept;
@@ -380,6 +382,10 @@ public:
     input::MouseCursor ResolveMouseCursor(Vec2 position) const noexcept;
     virtual void OnMouseEnter(uint32 user) noexcept;
     virtual void OnMouseLeave(uint32 user) noexcept;
+    // 자식 child의 올림이 바뀐 뒤 부모에 온다(child의 OnMouseEnter·OnMouseLeave 바로 뒤 —
+    // Docs/Design/UiToolkit 53.16.4절). 자식의 올림 모양을 대신 그리는 부모(ListView의 행 바탕)가
+    // 다시 그리기를 요청한다. 트리는 바꾸지 않는다. 기본은 아무것도 하지 않는다.
+    virtual void OnChildHoverChanged(Element& child) noexcept;
     virtual input::MouseCursor QueryMouseCursor(Vec2 position) const noexcept;
 
     // 기본 구현은 이벤트를 소비하지 않는다.
@@ -416,6 +422,9 @@ public:
     // 된다(Application이 갱신을 다시 돈다).
     virtual void OnDropHintChanged(DropHintState state) noexcept;
 
+    // 포인터로 누르거나 끌어 쓰는 요소인지다(UE SWidget::IsInteractable — 버튼·슬라이더·입력 칸).
+    // 월드 위젯 포인터가 커서 모양을 고를 때 묻는다. 기본은 거짓이다.
+    virtual bool IsInteractable() const noexcept;
     // 키보드 focus를 받을 수 있는 Element만 재정의한다.
     virtual bool SupportsKeyboardFocus() const noexcept;
     // Tab·방향(키·게임패드) 탐색의 정지인지다(SupportsKeyboardFocus가 참일 때만 뜻이 있다 — 기본
@@ -458,6 +467,17 @@ public:
     virtual void OnFocusReceived(uint32) noexcept;
 
     virtual void OnFocusLost(uint32) noexcept;
+
+    // user의 초점이 이 요소나 그 자손으로 들어왔거나(within 참) 그 밖으로 나갔다(거짓 —
+    // Docs/Design/UiToolkit 53.16.4절, UE SWidget::OnFocusChanging이 경로에 알리는 것과 같은
+    // 쓰임). 자손 사이에서 옮긴 초점은 알리지 않는다. OnFocusLost·OnFocusReceived 뒤에 오고, 알림
+    // 안의 SetFocus는 Busy로 거절된다. 트리는 바꾸지 않는다. 기본은 아무것도 하지 않는다. 초점을
+    // 쥔 요소를 떼거나 옮기거나 없애면 다음 배치가 초점을 정리할 때 온다(그때까지 살아 있는 앞
+    // 경로의 조상 모두에게).
+    //
+    // 사용 예(목록 — 초점이 없으면 선택 바탕이 옅어진다):
+    //   void OnFocusWithinChanged(uint32, bool) noexcept override { InvalidatePaint(); }
+    virtual void OnFocusWithinChanged(uint32 user, bool within) noexcept;
 
     // 초점을 쥔 채 이 요소(또는 조상)가 비활성이 되었거나(enabled 거짓) 다시 활성이 되었다
     // (Docs/Design/UiToolkit 20.5절). 초점은 그대로라 OnFocusLost는 오지 않는다. 비활성인 동안
@@ -564,6 +584,16 @@ public:
     // 수 있고, 바꿀 때 InvalidatePaint를 부른다. 잘못된 ColorRef는 InvalidArgument다.
     Result<void> SetForegroundColor(ColorRef color) noexcept;
     virtual ColorRef GetForegroundColor() const noexcept;
+    // 부모가 이 자식에게만 다른 전경색을 물려준다(목록이 선택한 행의 글자색을 줄 때 —
+    // Docs/Design/UiToolkit 53.16.2절). 기본은 ColorSource::Foreground(부모 값 그대로)다. 이 요소
+    // 자신의 GetForegroundColor는 이 값 위에서 풀리므로, 스스로 색을 정하는 요소(버튼)는 자기 색을
+    // 지킨다. 부모가 정하는 값이라 자식 자신이나 사용자는 SetForegroundColor를 쓴다. 자식을 떼는
+    // 부모는 기본값으로 돌려놓는다. 잘못된 ColorRef는 InvalidArgument다.
+    //
+    // 사용 예(부모 패널):
+    //   (void)row.SetInheritedForeground(selected ? style.selectedText : style.text);
+    Result<void> SetInheritedForeground(ColorRef color) noexcept;
+    ColorRef GetInheritedForeground() const noexcept;
 
 protected:
     // 그릴 때 자식에게 물려줄 전경색이다. disabled는 이 요소나 조상이 비활성인지다(UE는 비활성이면
@@ -848,8 +878,8 @@ private:
     // 이면 아직이다(문맥 없는 호스트의 0과 구별해 처음 한 번은 꼭 부른다).
     uint64 textRevision_ = NotAppliedTextRevision;
 
-    // 부모 전경색 inherited 아래에서 이 요소가 자식에게 물려줄 전경색이다. disabled는 이 요소나
-    // 조상이 비활성인지다.
+    // 부모 전경색 inherited 아래에서 이 요소가 자식에게 물려줄 전경색이다(부모가 이 요소에만 준
+    // SetInheritedForeground를 먼저 푼다). disabled는 이 요소나 조상이 비활성인지다.
     LinearColor ResolveForeground(const ThemeColors& theme, LinearColor inherited,
                                   bool disabled) const noexcept;
     Result<void> PaintSubtree(PaintList& list, int32 layer, int32& highest, CacheRoot* cache,
@@ -905,6 +935,7 @@ private:
     uint8 cursorOverride_ = NoCursorOverride;
     float renderOpacity_ = 1;
     ColorRef foregroundColor_{ColorSource::Foreground};
+    ColorRef inheritedForeground_{ColorSource::Foreground};
     bool hasRenderTransform_ = false;
     Vec2 desiredSize_{};
     Vec2 desiredSeenByParent_{};

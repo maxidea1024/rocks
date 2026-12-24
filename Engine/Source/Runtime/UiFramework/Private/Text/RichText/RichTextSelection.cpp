@@ -9,8 +9,8 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/CommonText.h>
+#include <UiFramework/Text/WordAt.h>
 
-#include "../WordAt.h"
 #include "RichTextObjectText.h"
 
 namespace rocks::ui {

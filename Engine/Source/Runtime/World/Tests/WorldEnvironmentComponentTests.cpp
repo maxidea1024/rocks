@@ -1135,17 +1135,17 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<PlaneReflectionCaptureComponent>(),
          ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
         // 환경 Actor는 선언 root 1을 더한다(Prefab 10.7절 — 기반 ReflectionCapture는 없다).
-        {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 14 + ActorEditorFields, false},
-        {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 14 + ActorEditorFields, false},
-        {ObjectTypeIdOf<DecalActor>(), ObjectTypeIdOf<Actor>(), 14 + ActorEditorFields, false},
-        {ObjectTypeIdOf<ReflectionCapture>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields,
+        {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, false},
+        {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, false},
+        {ObjectTypeIdOf<DecalActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, false},
+        {ObjectTypeIdOf<ReflectionCapture>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields,
          true},
         {ObjectTypeIdOf<SphereReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         14 + ActorEditorFields, false},
+         16 + ActorEditorFields, false},
         {ObjectTypeIdOf<BoxReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         14 + ActorEditorFields, false},
+         16 + ActorEditorFields, false},
         {ObjectTypeIdOf<PlaneReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         14 + ActorEditorFields, false},
+         16 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);

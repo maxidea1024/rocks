@@ -154,6 +154,8 @@ public:
     bool IsContextMenuOpen() const noexcept;
 
     // 원문에서 객체 자리를 alt 글자로 바꾼 것이다(27.9절).
+    // 글 전체가 글자 노드 하나이고, 링크만 따로 노드가 있다.
+    AccessibleRole GetAccessibleRole() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
