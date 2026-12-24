@@ -17,6 +17,7 @@ ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwareVertexType, "PolyteRasterHardwareVert
 ROCKS_SHADER_TYPE_NAME(PolyteRasterHardwarePixelType, "PolyteRasterHardwarePixel");
 ROCKS_SHADER_TYPE_NAME(PolyteDepthExportPixelType, "PolyteDepthExportPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteVelocityExportPixelType, "PolyteVelocityExportPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteVisualizePixelType, "PolyteVisualizePixel");
 
 inline constexpr char PolyteSceneName[] = "polyteScene";
 inline constexpr char PolyteCandidatesName[] = "polyteCandidates";

@@ -14,6 +14,7 @@
 #include <Renderer/PolyteExportGpu.h>
 #include <Renderer/PolyteRasterGpu.h>
 #include <Renderer/PolyteSettings.h>
+#include <Renderer/PolyteVisualizeGpu.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 namespace rocks::render {
@@ -113,6 +114,11 @@ public:
         return culling_;
     }
 
+    // AddMain의 결과를 색으로 보인다. Open한 뒤에 쓴다.
+    const PolyteVisualizeGpu& Visualizer() const noexcept {
+        return visualizer_;
+    }
+
 private:
     Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
                            const PolyteViewOutput& drawn, bool clearDepth) noexcept;
@@ -121,6 +127,7 @@ private:
     PolyteCullGpu culling_;
     PolyteRasterGpu raster_;
     PolyteExportGpu exporter_;
+    PolyteVisualizeGpu visualizer_;
     uint64 frame_ = NumericLimits<uint64>::Max();
     // 이 프레임에 그린 view 수와, 그 가운데 카운터를 읽는 순번이다.
     uint32 views_ = 0;

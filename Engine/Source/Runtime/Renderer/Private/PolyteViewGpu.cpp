@@ -58,7 +58,7 @@ Result<GraphBufferView> UploadPolyteSections(const SceneGpuFrame& frame, Allocat
 }
 
 PolyteViewGpu::PolyteViewGpu(Allocator& allocator) noexcept
-    : culling_(allocator), raster_(allocator), exporter_(allocator) {
+    : culling_(allocator), raster_(allocator), exporter_(allocator), visualizer_(allocator) {
 }
 
 Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
@@ -72,6 +72,10 @@ Result<void> PolyteViewGpu::Open(ShaderSet& shaders) noexcept {
     }
 
     if (auto opened = exporter_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    if (auto opened = visualizer_.Open(shaders); !opened) {
         return opened;
     }
 

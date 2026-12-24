@@ -1,0 +1,92 @@
+// visibility buffer를 색으로 보인다(엔진 셰이더 타입 PolyteVisualizePixel — Docs/Design/Polyte 6.5절). 전체 화면
+// 삼각형이고 출력은 sRGB 부호 값이다.
+//
+// root 상수 PolyteVisualize: polyteVisualizeDepth = (장면 깊이 안 view 사각형의 시작 xy, render 크기 zw),
+// polyteVisualizeTarget = (출력 크기 xy, PolyteVisualize* 종류 z(0이면 그린 것이 없다), 직교 투영이면 w = 1),
+// polyteVisualizeProjection = view → clip 행렬의 (00, 11, 20, 21), polyteVisualizePlane.x = 22다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteVisualizeConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteVisualizeParameters.rsh"
+#include "/Engine/Private/Color/ColorMaps.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/Math/IntegerHash.rsh"
+#include "/Engine/Private/Polyte/PolyteVisibility.rsh"
+#include "/Engine/Shared/PolyteCullLayout.h"
+
+// Polyte를 칠하지 않는 픽셀에 남기는 원래 색의 비율이다.
+static const float PolyteVisualizeDimScale = 0.25;
+// 옆에서 본 면의 밝기다.
+static const float PolyteVisualizeMinShade = 0.35;
+// 장면 깊이가 이만큼 더 가까우면 다른 물체가 앞에 있다.
+static const float PolyteVisualizeDepthRatio = 1.00001;
+static const float3 PolyteSoftwareColor = float3(0.05, 0.25, 0.9);
+static const float3 PolyteHardwareColor = float3(1.0, 0.35, 0.02);
+
+// 이웃 픽셀과 깊이 차다. step 방향과 그 반대 가운데 작은 쪽을 쓰고, 둘 다 비었으면 0이다.
+float PolyteDepthStep(int2 pixel, int2 offset, float depth) {
+    const int2 size = int2(PolyteVisualize.polyteVisualizeDepth.zw);
+    float best = 0.0;
+    bool found = false;
+    [unroll] for (int side = -1; side <= 1; side += 2) {
+        const int2 place = pixel + offset * side;
+        if (all(place >= 0) && all(place < size)) {
+            const PolyteSurface neighbor = DecodePolyteSurface(polyteVisibilityRead.Load(int3(place, 0)));
+            const float difference = (neighbor.depth - depth) * (float)side;
+            if (neighbor.covered && (!found || abs(difference) < abs(best))) {
+                best = difference;
+                found = true;
+            }
+        }
+    }
+
+    return best;
+}
+
+// 면의 view 공간 법선이 시선 쪽을 보는 정도다. device 깊이는 면 위에서 화면 좌표에 선형이다.
+float PolyteFacing(int2 pixel, float depth) {
+    const float2 size = float2(PolyteVisualize.polyteVisualizeDepth.zw);
+    const float2 slope = float2(PolyteDepthStep(pixel, int2(1, 0), depth), PolyteDepthStep(pixel, int2(0, 1), depth)) *
+                         float2(size.x * 0.5, size.y * -0.5);
+    const float4 projection = PolyteVisualize.polyteVisualizeProjection;
+    const float depthScale = PolyteVisualize.polyteVisualizePlane.x;
+    float3 normal = float3(slope * projection.xy, depthScale);
+    if (PolyteVisualize.polyteVisualizeTarget.w == 0u) {
+        const float2 ndc = ((float2(pixel) + 0.5) / size * 2.0 - 1.0) * float2(1.0, -1.0);
+        normal.z = depth - depthScale - dot(ndc - projection.zw, slope);
+    }
+
+    const float lengthSquared = dot(normal, normal);
+    return lengthSquared > 0.0 ? abs(normal.z) / sqrt(lengthSquared) : 1.0;
+}
+
+// 선형 색이다.
+float3 PolyteVisualizeColor(PolyteSurface surface, uint mode) {
+    const uint3 words = polyteVisibleRead.Load3(surface.visible * (PolyteItemWords * 4u));
+    if (mode == PolyteVisualizeRasterMode) {
+        return (words.z & PolyteItemHardware) != 0u ? PolyteHardwareColor : PolyteSoftwareColor;
+    }
+
+    const uint cluster = HashCombine(HashPcg(words.y), words.x & PolyteRowMask);
+    return DistinctIndexColor(mode == PolyteVisualizeTriangles ? HashCombine(cluster, surface.triangleIndex) : cluster);
+}
+
+float4 PolyteVisualizePixel(float4 position : SV_Position) : SV_Target0 {
+    const float4 scene = polyteSceneColor.Load(int3(position.xy, 0));
+    const float4 dimmed = float4(scene.rgb * PolyteVisualizeDimScale, scene.a);
+    const uint mode = PolyteVisualize.polyteVisualizeTarget.z;
+    if (mode == 0u) {
+        return dimmed;
+    }
+
+    const uint4 rect = PolyteVisualize.polyteVisualizeDepth;
+    const uint2 pixel = min(
+        uint2(position.xy * float2(rect.zw) / float2(PolyteVisualize.polyteVisualizeTarget.xy)), rect.zw - 1u);
+    const PolyteSurface surface = DecodePolyteSurface(polyteVisibilityRead.Load(int3(pixel, 0)));
+    const float sceneDepth = polyteSceneDepth.Load(int3(rect.xy + pixel, 0));
+    if (!surface.covered || sceneDepth > surface.depth * PolyteVisualizeDepthRatio) {
+        return dimmed;
+    }
+
+    const float shade = lerp(PolyteVisualizeMinShade, 1.0, PolyteFacing(int2(pixel), surface.depth));
+    return float4(LinearToSrgb(PolyteVisualizeColor(surface, mode) * shade), scene.a);
+}

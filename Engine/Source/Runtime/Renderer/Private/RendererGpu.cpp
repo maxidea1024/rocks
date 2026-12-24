@@ -1754,6 +1754,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     globalDistanceFields_.SetShaders(Move(globalDistanceFieldShaders));
     distanceFieldVisualize_ = Move(distanceFieldVisualize);
     distanceFieldVisualizeReported_ = false;
+    polyteVisualizeReported_ = false;
     // Polyte를 쿠킹하지 않는 backend면 NotFound이고 닫혀 있다.
     if (auto opened = polyteViews_.Open(shaders);
         !opened && opened.Error() != ErrorCode::NotFound) {
@@ -16850,6 +16851,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return prepared;
             }
 
+            // Polyte 시각화(Docs/Design/Polyte 6.5절)다. 값은 사슬을 넣는 동안만 읽힌다.
+            PostPolyteVisualizationInputs polyteVisualization;
+            if (view.view.polyteVisualization != PolyteVisualization::None &&
+                view.view.postProcessing && !view.skyLightCapture && !view.reflectionCapture) {
+                if (polyteViews_.IsOpen()) {
+                    polyteVisualization.pass = &polyteViews_.Visualizer();
+                    polyteVisualization.frame = &sceneFrame;
+                    PolyteVisualizeInputs& source = polyteVisualization.source;
+                    source.mode = view.view.polyteVisualization;
+                    source.drawn = &polyteDrawn;
+                    source.view = &view.constants;
+                    source.sceneDepth = output.depth;
+                    source.depthOrigin = view.view.viewRectMin;
+                    source.renderSize = view.view.renderSize;
+                    post.polyteVisualization = &polyteVisualization;
+                } else if (!polyteVisualizeReported_) {
+                    polyteVisualizeReported_ = true;
+                    Log::Warning(LogRenderer, "Polyte cannot be visualized: this device or its "
+                                              "engine shader set has no Polyte shaders");
+                }
+            }
+
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;
             post.outputRectMin = view.view.outputRectMin;
@@ -17160,8 +17183,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                  view.simpleElements.HasVertices(RenderSimpleElementCollection::Editor)) ||
                 (ROCKS_DEBUG_DRAWING &&
                  view.simpleElements.HasVertices(RenderSimpleElementCollection::Debug));
-            distortionUses.sceneVisualization =
-                post.depthOfFieldVisualization != nullptr || post.motionVisualization != nullptr;
+            distortionUses.sceneVisualization = post.depthOfFieldVisualization != nullptr ||
+                                                post.motionVisualization != nullptr ||
+                                                post.polyteVisualization != nullptr;
             distortionUses.sceneMaterials =
                 drawsPostMaterials && postMaterials.ReadsSceneAfterUpscale();
             const bool distortsInUpscaler =

@@ -12,7 +12,7 @@
 | PY6 | (PYR1 먼저) 1.3절의 view 조건과 CPU 그리기 목록에서 빼기, 소프트웨어·하드웨어 래스터(고정 기능), visibility buffer, 깊이·velocity 내보내기, 시각화 Triangles·Clusters·Raster Mode | PY5 |
 | PY6a | page 읽기 셰이더, visibility buffer, `PolyteRasterGpu`, CPU 참조와 Sandbox 대조 | PYR1 |
 | PY6b | 섹션 상태 표, `RendererGpu` 연결: view마다 후보 나누기, Main과 Post 순서, 깊이와 velocity 내보내기 | PY6a |
-| PY6c | 시각화 셋, 뷰포트 메뉴 | PY6b |
+| PY6c | 시각화 셋(6.5절) | PY6b |
 | PY7 | bin 나누기, `PolyteVertexInput`, 셰이딩 compute, 섹션 상태, 정적 조명, Layered | PY6 |
 | PY8 | 머티리얼 래스터 bin: Masked, pixel depth offset, WPO와 거리 끔 | PY7 |
 | PY9 | 그림자, custom depth, 선택·집기, 카드 캡처, ISM. 끝나면 Windows 프로필의 `polyte`를 켠다(PYD25) | PY8 |
@@ -44,6 +44,7 @@ PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 �
 - 스트리밍: 자리를 page 4개로 줄여도 구멍이 없고, 요청 결과가 충분해지면 상주 전체와 같은 영상이 된다. 읽기 실패·메시 해제·재등록을 섞는다.
 - 섹션 상태 표(CPU, PY6b): 머티리얼을 바꾸거나 인스턴스를 지우고 다시 만들 때 줄의 값과 자리, 올릴 구간, 넘침. view 후보: Polyte 행은 보통 메시 pass와 가림 후보에 없고 그림자 항목은 남는다.
 - Sandbox `RunPolyteExportChecks`(PY6b): 렌더러가 쓰는 `PolyteViewGpu`를 장면 깊이보다 작은 view 사각형에 돌린다. 내보낸 깊이가 visibility buffer와 픽셀마다 bit까지 같고 사각형 밖은 비어 있다. velocity는 깊이에서 되살린 자리를 이전 변환과 이전 카메라로 옮긴 CPU 값과 맞고, 쓰지 않는 인스턴스에는 표지가 남는다. Main과 Post 사이에 더 가까운 깊이가 들어오면 그 뒤의 픽셀은 깊이도 velocity도 바꾸지 않는다.
+- 같은 시험의 시각화(PY6c): 그린 화면에 세 종류를 칠한다. 같은 cluster나 삼각형의 픽셀은 색상이 같고 이웃한 것끼리는 대부분 다르다. Raster Mode는 목록의 하드웨어 bit와 맞고, 음영은 구의 법선과 평균 0.05 안에서 맞는다. 가려진 픽셀과 빈 픽셀은 원래 색의 1/4이다.
 - page 상태(CPU, PY4): 표와 가짜 소스로 올리기 차례(종속 page 먼저), 묶음이 갖춰지기 전에는 잎 칸이 비어 있고 부모 bit가 서 있음, 자리 부족, 읽기 실패와 다시 읽기, 읽는 중 메시 해제, GPU 자원 손실 뒤 다시 올리기를 본다. 모든 상태에서 CPU 절단면이 틈 없이 하나로 정해진다.
 - 넘침: 용량을 작게 해 Warning과 다음 프레임 확장을 본다.
 - D3D12와 Vulkan 모두.

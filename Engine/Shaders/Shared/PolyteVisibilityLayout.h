@@ -53,6 +53,11 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportPreviousCameraHigh = 14u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportPreviousCameraLow = 15u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportCameraFloat4Count = 16u;
 
+// ---- 시각화의 종류(PolyteVisualization과 같은 값) ----
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeTriangles = 1u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeClusters = 2u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeRasterMode = 3u;
+
 ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityTriangleMask + 1u == PolyteLayoutMaxTriangles,
                            "a pixel names every triangle of a cluster");
 ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityMaxClusters ==

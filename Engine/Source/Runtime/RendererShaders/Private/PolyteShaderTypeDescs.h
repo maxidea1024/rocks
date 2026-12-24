@@ -21,6 +21,9 @@ inline constexpr shader::ShaderParameterLayout RasterLayouts[] = {
 inline constexpr shader::ShaderParameterLayout ExportLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteExportParameters>(),
     shader::ShaderParameterLayoutOf<PolyteExportConstants>()};
+inline constexpr shader::ShaderParameterLayout VisualizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<PolyteVisualizeParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteVisualizeConstants>()};
 
 // 64 bit 이미지 원자 연산이 있는 backend만이다(PolyteCapsOf).
 inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
@@ -50,11 +53,13 @@ constexpr shader::ShaderTypeDesc MakeCullType(const shader::ShaderTypeName& type
     return desc;
 }
 
-constexpr shader::ShaderTypeDesc MakeExportType(const shader::ShaderTypeName& type) noexcept {
-    shader::ShaderTypeDesc desc =
-        shader::MakeShaderTypeDesc(type, "/Engine/Private/Polyte/PolyteExport.rsf", type.name,
-                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
-    desc.parameterLayouts = ExportLayouts;
+// visibility buffer를 읽는 PS다.
+constexpr shader::ShaderTypeDesc
+MakeSurfaceType(const shader::ShaderTypeName& type, const char* path,
+                Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        type, path, type.name, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = layouts;
     desc.shouldCompile = &ShouldCompile;
     return desc;
 }
@@ -84,9 +89,11 @@ inline constexpr shader::ShaderTypeDesc RasterHardwareVertexDesc = MakeRasterTyp
 inline constexpr shader::ShaderTypeDesc RasterHardwarePixelDesc =
     MakeRasterType(PolyteRasterHardwarePixelType, "/Engine/Private/Polyte/PolyteRasterHardware.rsf",
                    shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
-inline constexpr shader::ShaderTypeDesc DepthExportPixelDesc =
-    MakeExportType(PolyteDepthExportPixelType);
-inline constexpr shader::ShaderTypeDesc VelocityExportPixelDesc =
-    MakeExportType(PolyteVelocityExportPixelType);
+inline constexpr shader::ShaderTypeDesc DepthExportPixelDesc = MakeSurfaceType(
+    PolyteDepthExportPixelType, "/Engine/Private/Polyte/PolyteExport.rsf", ExportLayouts);
+inline constexpr shader::ShaderTypeDesc VelocityExportPixelDesc = MakeSurfaceType(
+    PolyteVelocityExportPixelType, "/Engine/Private/Polyte/PolyteExport.rsf", ExportLayouts);
+inline constexpr shader::ShaderTypeDesc VisualizePixelDesc = MakeSurfaceType(
+    PolyteVisualizePixelType, "/Engine/Private/Polyte/PolyteVisualize.rsf", VisualizeLayouts);
 
 } // namespace rocks::render::polyte

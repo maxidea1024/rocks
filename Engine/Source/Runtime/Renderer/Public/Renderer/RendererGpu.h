@@ -3397,6 +3397,7 @@ private:
     // Polyte page 버퍼와 표다(Docs/Design/Polyte 4.1절).
     PolyteGpu polyte_;
     PolyteViewGpu polyteViews_;
+    bool polyteVisualizeReported_ = false;
     // 장면마다의 Radia 표다(37.5f절 4.1).
     RadiaSceneGpu radiaScenes_;
     // 장면마다의 surface cache atlas(37.5g절)와, 카드 캡처 묶음이 목록 상한을 넘었음을 알렸는가다.

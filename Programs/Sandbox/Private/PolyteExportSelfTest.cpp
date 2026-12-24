@@ -5,6 +5,7 @@
 #if SANDBOX_POLYTE_BUILD
 #include "PolyteTestMesh.h"
 #include "PolyteTestRenderer.h"
+#include "PolyteVisualizeCompare.h"
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/Float16.h>
@@ -46,6 +47,11 @@ constexpr uint32 ExportAnimatedSection = 1;
 constexpr double ExportRelativeTolerance = 2.0e-3;
 constexpr double ExportVelocityTolerance = 1.0e-4;
 constexpr double ExportRatioTolerance = 1.0e-3;
+constexpr render::PolyteVisualization ExportVisualizations[] = {
+    render::PolyteVisualization::Triangles, render::PolyteVisualization::Clusters,
+    render::PolyteVisualization::RasterMode};
+constexpr usize ExportVisualizationCount =
+    sizeof(ExportVisualizations) / sizeof(ExportVisualizations[0]);
 
 struct ExportInstance {
     Mat4d linear;
@@ -65,7 +71,8 @@ struct ExportCase {
 
 struct ExportImage {
     explicit ExportImage(Allocator& allocator) noexcept
-        : visible(allocator), pixels(allocator), depth(allocator), velocity(allocator) {
+        : visible(allocator), pixels(allocator), depth(allocator), velocity(allocator),
+          painted(allocator) {
     }
 
     Array<uint32> visible;
@@ -73,6 +80,8 @@ struct ExportImage {
     // 장면 버퍼 전체다.
     Array<float> depth;
     Array<Float16> velocity;
+    // 시각화 하나다.
+    Array<uint8> painted;
 };
 
 class PolyteExportRun {
@@ -93,16 +102,24 @@ private:
         render::RenderHandle words;
         render::RenderHandle depth;
         render::RenderHandle velocity;
+        render::RenderHandle painted[ExportVisualizationCount];
         uint32 capacity = 0;
     };
 
     bool AddScene() noexcept;
     void MakeView() noexcept;
-    bool AddClear(render::RenderGraph& graph, render::GraphTexture texture, bool depth) noexcept;
+    bool AddColorClear(render::RenderGraph& graph, render::GraphTexture texture,
+                       const graphics::ClearColor& clear) noexcept;
+    bool AddWall(render::RenderGraph& graph, render::GraphTexture depth) noexcept;
+    bool AddVisualizations(const render::SceneGpuFrame& frame,
+                           const render::PolyteViewOutput& drawn, render::GraphTexture depth,
+                           Exported& out) noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame, const ExportCase& drawn,
                    Exported& out) noexcept;
     bool Read(const Exported& from, ExportImage& out) noexcept;
     void Compare(const ExportCase& drawn, const ExportImage& image) noexcept;
+    void CompareVisualizations(const ExportCase& drawn, const Exported& from,
+                               ExportImage& image) noexcept;
     // 픽셀의 깊이에서 되살린 자리의 velocity(xy)와 깊이 비(z)다.
     Vec3d VelocityAt(const ExportInstance& instance, int32 x, int32 y, double depth) const noexcept;
 
@@ -193,27 +210,81 @@ void PolyteExportRun::MakeView() noexcept {
     hzbCamera_.hzbMips = render::HzbMipCountFor(hzbCamera_.hzbSize);
 }
 
-// 깊이면 벽의 깊이로, 색이면 쓰지 않은 velocity의 표지로 지운다.
-bool PolyteExportRun::AddClear(render::RenderGraph& graph, render::GraphTexture texture,
-                               bool depth) noexcept {
+bool PolyteExportRun::AddColorClear(render::RenderGraph& graph, render::GraphTexture texture,
+                                    const graphics::ClearColor& clear) noexcept {
     static TraceScopeName passName("Sandbox.PolyteExportClear");
     render::GraphPassAccesses accesses(graph);
-    if (depth) {
-        render::GraphDepthTarget target;
-        target.texture = texture;
-        target.clearDepth = static_cast<float>(PolyteTestNear / ExportWallDistance);
-        accesses.DepthTarget(target);
-    } else {
-        render::GraphColorTarget target;
-        target.texture = texture;
-        target.clear = graphics::ClearColor{render::VelocityNotWrittenMarker, 0.0f, 0.0f, 0.0f};
-        accesses.ColorTarget(target);
-    }
-
+    render::GraphColorTarget target;
+    target.texture = texture;
+    target.clear = clear;
+    accesses.ColorTarget(target);
     return graph
         .AddPass(passName, render::GraphPassKind::Raster, render::GraphPassFlags::None, accesses,
                  [](render::GraphPassContext&) noexcept {})
         .IsOk();
+}
+
+// 장면 깊이를 벽의 깊이로 지운다.
+bool PolyteExportRun::AddWall(render::RenderGraph& graph, render::GraphTexture depth) noexcept {
+    static TraceScopeName passName("Sandbox.PolyteExportWall");
+    render::GraphPassAccesses accesses(graph);
+    render::GraphDepthTarget target;
+    target.texture = depth;
+    target.clearDepth = static_cast<float>(PolyteTestNear / ExportWallDistance);
+    accesses.DepthTarget(target);
+    return graph
+        .AddPass(passName, render::GraphPassKind::Raster, render::GraphPassFlags::None, accesses,
+                 [](render::GraphPassContext&) noexcept {})
+        .IsOk();
+}
+
+// 한 가지 색인 화면에 세 종류를 칠한다.
+bool PolyteExportRun::AddVisualizations(const render::SceneGpuFrame& frame,
+                                        const render::PolyteViewOutput& drawn,
+                                        render::GraphTexture depth, Exported& out) noexcept {
+    render::RenderGraph& graph = frame.graph;
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(PolyteTestScreen.x * PolyteVisualizeScale);
+    desc.height = static_cast<uint32>(PolyteTestScreen.y * PolyteVisualizeScale);
+    desc.format = graphics::PixelFormat::RGBA8Unorm;
+    desc.usage = graphics::TextureUsage::RenderTarget;
+    auto source = graph.CreateTexture(desc, "PolyteTestScreenColor");
+    const LinearColor& color = PolyteVisualizeSource;
+    if (!test_.Check(source.IsOk() &&
+                         AddColorClear(graph, source.Value(),
+                                       graphics::ClearColor{color.r, color.g, color.b, color.a}),
+                     "the screen to paint is made")) {
+        return false;
+    }
+
+    render::PolyteVisualizeInputs inputs;
+    inputs.drawn = &drawn;
+    inputs.view = &constants_;
+    inputs.sceneDepth = depth;
+    inputs.depthOrigin = ExportOrigin;
+    inputs.renderSize = PolyteTestScreen;
+    inputs.color = source.Value();
+    inputs.targetSize = IntVec2(PolyteTestScreen.x * PolyteVisualizeScale,
+                                PolyteTestScreen.y * PolyteVisualizeScale);
+    inputs.targetFormat = desc.format;
+    for (usize index = 0; index < ExportVisualizationCount; ++index) {
+        auto target = graph.CreateTexture(desc, "PolyteTestPainted");
+        if (!test_.Check(target.IsOk(), "the painted screen is made")) {
+            return false;
+        }
+
+        inputs.mode = ExportVisualizations[index];
+        inputs.target = target.Value();
+        const bool added = views_.Visualizer().AddPass(frame, inputs).IsOk();
+        auto exported = graph.ExportTexture(target.Value(), graphics::ResourceAccess::CopySource);
+        if (!test_.Check(added && exported, "the visualization is recorded")) {
+            return false;
+        }
+
+        out.painted[index] = exported.Value();
+    }
+
+    return true;
 }
 
 bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const ExportCase& drawn,
@@ -258,7 +329,7 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
     }
 
     if (drawn.second &&
-        !test_.Check(AddClear(graph, depth.Value(), true) &&
+        !test_.Check(AddWall(graph, depth.Value()) &&
                          views_.AddPost(frame, inputs, main.Value(), open.Value()).IsOk(),
                      "the second pass is recorded")) {
         return false;
@@ -266,11 +337,14 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
 
     const bool ok =
         test_.Check(
-            AddClear(graph, velocity.Value(), false) &&
+            AddColorClear(
+                graph, velocity.Value(),
+                graphics::ClearColor{render::VelocityNotWrittenMarker, 0.0f, 0.0f, 0.0f}) &&
                 views_.AddVelocity(frame, inputs, main.Value(), velocity.Value(), desc.format)
                     .IsOk(),
             "the velocity export is recorded") &&
-        renderer_.AddVisibilityRead(graph, main.Value().visibility, out.words);
+        renderer_.AddVisibilityRead(graph, main.Value().visibility, out.words) &&
+        AddVisualizations(frame, main.Value(), depth.Value(), out);
     const auto handleOf = [](const Result<render::RenderHandle>& exported) noexcept {
         return exported ? exported.Value() : render::RenderHandle{};
     };
@@ -397,6 +471,31 @@ void PolyteExportRun::Compare(const ExportCase& drawn, const ExportImage& image)
     (void)test_.Check(wrongVelocity == 0, "the velocity matches the CPU value");
 }
 
+void PolyteExportRun::CompareVisualizations(const ExportCase& drawn, const Exported& from,
+                                            ExportImage& image) noexcept {
+    const Vec3d center = instances_[0].position - PolytePlace(0.0, 0.0);
+    PolyteVisualizeImage painted;
+    painted.visibility = image.pixels.View();
+    painted.visible = image.visible.View();
+    painted.wall = drawn.second ? static_cast<float>(PolyteTestNear / ExportWallDistance) : 0.0f;
+    painted.sphereCenter =
+        Vec3d(Dot(center, PolyteTestForward), Dot(center, PolyteTestRight), center.z);
+    const usize bytes = static_cast<usize>(PolyteTestScreen.x) *
+                        static_cast<usize>(PolyteTestScreen.y) *
+                        static_cast<usize>(PolyteVisualizeScale * PolyteVisualizeScale) * 4;
+    for (usize index = 0; index < ExportVisualizationCount; ++index) {
+        if (!test_.Check(image.painted.TryResize(bytes) &&
+                             renderer_.ReadTexture(from.painted[index], image.painted.View()),
+                         "the painted screen reads back")) {
+            return;
+        }
+
+        painted.mode = ExportVisualizations[index];
+        painted.painted = image.painted.View();
+        ComparePolyteVisualization(test_, allocator_, painted);
+    }
+}
+
 void PolyteExportRun::Run(const ExportCase& drawn) noexcept {
     if (!test_.Check(AddScene(), "the instances are written")) {
         return;
@@ -409,6 +508,14 @@ void PolyteExportRun::Run(const ExportCase& drawn) noexcept {
     });
     ExportImage image(allocator_);
     ok = ok && Read(exported, image);
+    if (ok) {
+        CompareVisualizations(drawn, exported, image);
+    }
+
+    for (const render::RenderHandle painted : exported.painted) {
+        renderer_.Retire(painted);
+    }
+
     renderer_.Retire(exported.visible);
     renderer_.Retire(exported.words);
     renderer_.Retire(exported.depth);

@@ -2821,6 +2821,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const bool visualizeMotionBlur =
         motionView != nullptr && motionView->motionBlur != nullptr && !chain.gammaOnly;
     const bool visualizeReprojection = motionView != nullptr && motionView->reprojection;
+    const bool visualizePolyte = chain.polyteVisualization != nullptr && !chain.gammaOnly;
     const bool visualizeDof = chain.depthOfFieldVisualization != nullptr && !chain.gammaOnly;
     const bool visualizeColorGrading = chain.visualizeColorGrading && !chain.gammaOnly;
     const bool fxaa =
@@ -2841,6 +2842,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     PostChainStages stages;
     stages.fxaa = fxaa;
     stages.smaa = smaa;
+    stages.visualizePolyte = visualizePolyte;
     stages.visualizeSuperResolution = labelsSuperResolution;
     stages.visualizeMotionBlur = visualizeMotionBlur;
     stages.visualizeDepthOfField = visualizeDof;
@@ -3144,7 +3146,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                          LocalExposureVisualizationMode::Overview;
     GraphTexture miniFont{};
     if (visualizeHdr || visualizeDof || visualizeColorGrading || visualizeMotionBlur ||
-        visualizeReprojection || overview || labelsSuperResolution) {
+        visualizeReprojection || visualizePolyte || overview || labelsSuperResolution) {
         auto font = AddMiniFontTexture(graph);
         if (!font) {
             return Result<PostChainOutputs>::Failure(font.Error());
@@ -3171,6 +3173,48 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         pass.miniFont = miniFont;
         return AddPostCanvasTextPass(graph, cache, opened, pass, labels);
     };
+
+    // Polyte 시각화(Docs/Design/Polyte 6.5절 — UE AddPass NaniteVisualization)다.
+    if (visualizePolyte) {
+        PostStageTarget polyteTarget = display;
+        if (lastStage != PostChainStage::VisualizePolyte) {
+            auto ldr =
+                CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizePolyteLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            polyteTarget = ldr.Value();
+            outputs.visualizePolyteLdr = polyteTarget.texture;
+        }
+
+        auto pixels =
+            CreateLdrTarget(graph, chain.renderSize, ldrFormat, "PostVisualizePolytePixels");
+        if (!pixels) {
+            return Result<PostChainOutputs>::Failure(pixels.Error());
+        }
+
+        outputs.visualizePolytePixels = pixels.Value().texture;
+        const PostPolyteVisualizationInputs& polyte = *chain.polyteVisualization;
+        PolyteVisualizeInputs source = polyte.source;
+        source.color = current;
+        source.target = outputs.visualizePolytePixels;
+        source.targetSize = chain.renderSize;
+        source.targetFormat = ldrFormat;
+        if (auto pass = polyte.pass->AddPass(*polyte.frame, source); !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        PostCanvasText labels;
+        (void)AddPolyteVisualizationLabels(labels, source.mode);
+        const bool invert = invertAlpha && lastStage == PostChainStage::VisualizePolyte;
+        if (auto pass = addLabels(outputs.visualizePolytePixels, polyteTarget, labels, invert);
+            !pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = polyteTarget.texture;
+    }
 
     // super resolution 가시화(54.9절 TS5d)는 업스케일러가 이미 그렸고 여기서는 이름만 쓴다.
     if (labelsSuperResolution) {

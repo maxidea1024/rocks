@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
 #include <RenderGraph/Parameters/GraphBufferUavParameter.h>
+#include <RenderGraph/Parameters/GraphTextureParameter.h>
 #include <RenderGraph/Parameters/GraphTextureSrvParameter.h>
 #include <RenderGraph/Parameters/GraphTextureUavParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -12,7 +13,8 @@
 // PolyteShaderParameters.shaderparams.h(생성 표)와 /Engine/Generated/RendererShaders/<구조체
 // 이름>.rsh(생성 HLSL)를 만든다. 버퍼의 배치는 Shared/PolyteLayout.h와
 // Shared/PolyteCullLayout.h, Shared/PolyteVisibilityLayout.h이고 채우는 쪽은
-// Renderer/PolyteCullGpu, Renderer/PolyteRasterGpu, Renderer/PolyteExportGpu다.
+// Renderer/PolyteCullGpu, Renderer/PolyteRasterGpu, Renderer/PolyteExportGpu,
+// Renderer/PolyteVisualizeGpu다.
 namespace rocks::render {
 
 // culling CS들의 자원이다. CS마다 저마다 일부만 쓴다.
@@ -92,6 +94,25 @@ struct alignas(16) PolyteExportParameters {
 ROCKS_SHADER_PARAMETERS(Name = "PolyteExport", RootConstants)
 struct alignas(16) PolyteExportConstants {
     shader::ShaderUint4 polyteExportRect;
+};
+
+// visibility buffer를 색으로 보이는 PS의 자원이다(6.5절).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteVisualizeResources")
+struct alignas(16) PolyteVisualizeParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
+    // 칠하기 전의 화면과 장면 깊이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> polyteSceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> polyteSceneDepth;
+};
+
+// 그 상수다(64 byte — 뜻은 Polyte/PolyteVisualize.rsf).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteVisualize", RootConstants)
+struct alignas(16) PolyteVisualizeConstants {
+    shader::ShaderUint4 polyteVisualizeDepth;
+    shader::ShaderUint4 polyteVisualizeTarget;
+    shader::ShaderFloat4 polyteVisualizeProjection;
+    shader::ShaderFloat4 polyteVisualizePlane;
 };
 
 } // namespace rocks::render

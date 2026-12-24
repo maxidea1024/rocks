@@ -76,6 +76,15 @@ PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 �
 
 view mode "Polyte Visualization"의 종류: Overview, Triangles, Clusters, Groups, Primitives, Instances, Pages, Overdraw, Raster Mode, Raster Bins, Shading Bins, Mask, Material Count, Fallback(대체 메시로 그린 인스턴스와 이유). 마지막 종류는 UE에 없다. "왜 이 메시는 Polyte가 아닌가"를 화면에서 바로 알 수 있게 1.3절의 번호별 색을 준다.
 
-PY6이 넣는 것은 Triangles, Clusters, Raster Mode 셋이다. `ViewDesc::polyteVisualization`이 고르고, 후처리 뒤 화면에 visibility buffer를 다시 읽어 색을 칠한다. 색은 번호의 해시이고 법선 없이 깊이의 기울기로 옅은 음영을 준다. 보통 메시가 앞에 있는 픽셀과 Polyte가 아닌 픽셀은 원래 화면을 어둡게 남긴다.
+PY6이 넣는 것은 Triangles, Clusters, Raster Mode 셋이다. `ViewDesc::polyteVisualization`이 고르고, 후처리 사슬이 톤 매핑과 SMAA 뒤, 다른 가시화 앞에서(`PostChainStage::VisualizePolyte`) visibility buffer를 다시 읽어 색을 칠한다.
+
+- 출력 픽셀은 가운데가 놓인 render 픽셀 하나를 읽는다. 업스케일러가 있으면 render 픽셀이 그대로 크게 보인다.
+- 색: Clusters는 cluster 자리(`PolyteDrawCluster::place`)와 GPU Scene 행의 해시, Triangles는 거기에 삼각형 번호를 더한 해시, Raster Mode는 소프트웨어 파랑, 하드웨어 주황이다. 자리로 색을 정하므로 카메라가 움직여도 같은 cluster는 같은 색이다.
+- 음영은 삼각형 면의 기울기다. device 깊이는 면 위에서 화면 좌표에 선형이므로(원근은 `d − M22 ∝ 1/z`) 이웃 픽셀과의 차로 view 공간 법선이 바로 나온다. 양쪽 이웃 가운데 차가 작은 쪽을 써서 윤곽을 건너지 않는다. 음영은 `0.35 + 0.65 · |n.z|`다.
+- 보통 메시가 앞에 있는 픽셀(장면 깊이가 visibility의 깊이보다 가깝다)과 Polyte가 아닌 픽셀은 원래 색의 1/4이다. 그 view에 Polyte가 하나도 없으면 화면 전체가 그렇다.
+- 왼쪽 위에 종류의 이름과 Raster Mode의 색 뜻을 쓴다.
+- 후처리를 끈 view, 하늘빛·반사 capture view는 그리지 않는다. 장치가 Polyte를 지원하지 않으면 한 번 알리고 화면을 그대로 둔다. 렌즈 왜곡은 마지막 단이 한다(54.8절의 가시화 규칙).
+
+뷰포트의 보기 메뉴에는 렌더러의 시각화가 아직 하나도 없다. 거리장, Radia, Polyte를 한 번에 PY10에서 넣는다.
 
 통계: 인스턴스·노드·cluster·삼각형 수(후보, 보임, 소프트웨어, 하드웨어), 상주 page, 요청, 넘침 횟수, 화질 배율.
