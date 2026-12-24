@@ -1,11 +1,19 @@
 #pragma once
 
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Module/ModuleImplementation.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <SettingsEditor/ProjectSettingWrite.h>
+#include <SettingsEditor/SettingsSectionEditing.h>
 #include <SettingsEditor/SettingsSections.h>
+
+namespace rocks {
+
+class ModuleLoader;
+
+} // namespace rocks
 
 namespace rocks::config {
 class ConfigContext;
@@ -52,6 +60,19 @@ public:
     virtual Result<ProjectSettingWrite> WriteProjectSetting(config::ConfigContext& config,
                                                             TypeId type, StringView field,
                                                             StringView jsonValue) noexcept = 0;
+
+    // 설정 struct type 하나를 자기 화면에서 고칠 창구를 연다(31장 세부 17 — UE
+    // SAdvancedPreviewDetailsTab이 설정 객체를 직접 고치는 자리). 설정 화면과 같은 세션을 쥐고,
+    // 창구를 부수면 놓는다. config·modules는 셸 재료다(PanelContext의 settings·modules). 오류:
+    // 세션을 시작하지 못함(그 오류), 설정 목록에 없거나 노출 필드가 없는 type NotFound, 할당 실패.
+    // 원인은 이 모듈이 LogSettingsEditor로 남긴다.
+    //
+    // 사용 예:
+    //   auto editing =
+    //       settings->EditSection(config, modules, GeneratedType<ProbeSettings>::Id());
+    //   if (!editing) { /* 안내 글을 보인다 */ }
+    virtual Result<UniquePtr<SettingsSectionEditing>>
+    EditSection(config::ConfigContext& config, ModuleLoader& modules, TypeId type) noexcept = 0;
 };
 
 } // namespace rocks::editor
