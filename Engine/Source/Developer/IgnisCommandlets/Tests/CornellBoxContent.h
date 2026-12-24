@@ -187,12 +187,12 @@ private:
             return Result<void>::Failure(spawned.Error());
         }
 
-        if (options_.giSamples == 0) {
-            return Result<void>::Success();
-        }
-
         return world.WithWorldSettings<WorldSettings>([this](WorldSettings& settings) noexcept {
-            settings.lightBakeSettings.giSamples = options_.giSamples;
+            // 기본값으로는 상자에 볼륨 라이트맵의 표본이 축마다 셋뿐이다.
+            settings.lightBakeSettings.volumeLightmapDetailCellSize = 50.0f;
+            if (options_.giSamples != 0) {
+                settings.lightBakeSettings.giSamples = options_.giSamples;
+            }
         });
     }
 
