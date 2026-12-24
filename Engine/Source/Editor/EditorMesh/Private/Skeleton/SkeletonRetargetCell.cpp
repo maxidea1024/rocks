@@ -59,6 +59,8 @@ Result<void> SkeletonRetargetCell::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(!label ? label.Error() : combo.Error());
     }
 
+    // 좁은 열에서 긴 이름이 화살표와 단추 밖으로 나가지 않는다.
+    label.Value()->SetClipping(ui::ElementClipping::OnDemand);
     auto ready = combo.Value()->Construct({.content = label.Value(),
                                            .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(
                                                this, &SkeletonRetargetCell::MakeMenu)});

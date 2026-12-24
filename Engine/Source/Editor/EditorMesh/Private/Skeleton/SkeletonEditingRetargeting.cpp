@@ -30,11 +30,14 @@ bool SkeletonEditing::CanSetRetargetModeRecursive() const noexcept {
         return false;
     }
 
+    const SkeletonModel& model = args_.state->Model();
     bool any = false;
     for (const SkeletonItemRef& ref : args_.state->Selection().Items()) {
         if (ref.kind == SkeletonItemKind::Bone) {
             any = true;
-            if (!CanHold(SkeletonItemKind::SkeletonSocket, ref)) {
+            // 스켈레톤에 없는 본이거나, 방식의 수가 본의 수와 다른 에셋이면 방식이 없다.
+            const uint32 index = model.Find(ref);
+            if (index == NoSkeletonItem || !model.Items()[index].retargetMode.HasValue()) {
                 return false;
             }
         }

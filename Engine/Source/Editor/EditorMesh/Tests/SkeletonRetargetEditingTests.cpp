@@ -96,6 +96,8 @@ TEST(SkeletonEditing_RetargetModes_Refused) {
     }));
     bench.records = bench.UndoCount();
     CHECK(Shows(bench, "spine", {}));
+    REQUIRE(bench.Pick(SkeletonItemKind::Bone, "spine"));
+    CHECK(!bench.editing.CanSetRetargetModeRecursive());
     CHECK(bench.editing.SetRetargetMode(spine, Mode::Skeleton).Error() == ErrorCode::CorruptData &&
           bench.window.notices == 2u && bench.window.notice.View() == FailedText &&
           bench.Unchanged());

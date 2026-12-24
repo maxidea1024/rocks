@@ -228,7 +228,7 @@ UE 근거는 `SK/EditableSkeleton.cpp` 249–275·603–620·831–848·927–96
    | Animation Relative | Use relative translation from animation similar to an additive animation. |
    | Orient and Scale | Orient And Scale Translation. |
 
-3. **자손까지.** 열이 보이고 본을 골랐으면 문맥 메뉴에 "Bone Translation Retargeting" 묶음이 있다. "Recursively Set Translation Retargeting {Skeleton, Animation, AnimationScaled, AnimationRelative, OrientAndScale}" 다섯(이 차례)은 고른 본과 스켈레톤 계층의 모든 자손을 바꾼다. 실행 취소 글은 "Set Bone Translation Retargeting Mode Recursive"다. 가상 본은 대상이 아니다. 고른 본 가운데 스켈레톤에 없는 본이 있거나 스켈레톤을 고칠 수 없으면 항목이 꺼진다.
+3. **자손까지.** 열이 보이고 본을 골랐으면 문맥 메뉴에 "Bone Translation Retargeting" 묶음이 있다. "Recursively Set Translation Retargeting {Skeleton, Animation, AnimationScaled, AnimationRelative, OrientAndScale}" 다섯(이 차례)은 고른 본과 스켈레톤 계층의 모든 자손을 바꾼다. 실행 취소 글은 "Set Bone Translation Retargeting Mode Recursive"다. 가상 본은 대상이 아니다. 고른 본 가운데 스켈레톤에 없는 본이 있거나, 방식의 수가 본의 수와 다른 에셋이거나, 스켈레톤을 고칠 수 없으면 항목이 꺼진다.
 4. 바뀌는 것이 없으면 기록하지 않는다. 실패하면 "The retargeting modes could not be changed."를 알린다.
 5. 문맥 메뉴의 묶음 차례는 UE와 같다: Selected Item Actions, Selected Bone Actions, Bone Translation Retargeting, Selected Virtual Bone Actions, Selected Socket Actions.
 

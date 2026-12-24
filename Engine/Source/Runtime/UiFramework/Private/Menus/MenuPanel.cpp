@@ -1,7 +1,14 @@
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuPanel.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogMenuPanel{"UiFramework.MenuPanel"};
+
+} // namespace
 
 MenuPanel::MenuPanel(Allocator& allocator, const SharedPtr<MenuContext>& context,
                      MenuAnchor* owner) noexcept
@@ -204,7 +211,13 @@ bool MenuPanel::FocusFirstItem(uint32 user) noexcept {
     for (usize i = 0; i < ChildCount(); ++i) {
         const auto moved =
             app.MoveFocusWithin(user, ChildRefAt(i), true, false, FocusCause::Navigation);
-        if (moved && moved.Value()) {
+        if (!moved) {
+            Log::Warning(LogMenuPanel, "The focus could not move into a menu row: {Error}",
+                         ErrorCodeName(moved.Error()));
+            continue;
+        }
+
+        if (moved.Value()) {
             ScrollIntoView(i);
             return true;
         }

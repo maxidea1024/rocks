@@ -249,6 +249,33 @@ bool CheckSkeletonSocket(MeshEditorWindow& window, TransactionHistory& history,
            passed;
 }
 
+namespace {
+
+// 첫 항목에서 가상 본을 이을 수 있는 가장 뒤의 스켈레톤 본이다. 메시의 본이 앞이라 뒤의 본은 깊거나
+// 스켈레톤에만 있는 본이다. 이미 이어진 본은 건너뛴다. 없으면 비어 있다.
+Optional<Name> FindFreeVirtualBoneTarget(Span<const SkeletonItem> items) noexcept {
+    for (usize i = items.Size(); i > 1; --i) {
+        const SkeletonItem& bone = items[i - 1];
+        if (!bone.retargetMode.HasValue()) {
+            continue;
+        }
+
+        bool linked = false;
+        for (const SkeletonItem& item : items) {
+            linked = linked || (item.ref.kind == SkeletonItemKind::VirtualBone &&
+                                item.parent == 0 && item.target == bone.ref.name);
+        }
+
+        if (!linked) {
+            return bone.ref.name;
+        }
+    }
+
+    return {};
+}
+
+} // namespace
+
 bool CheckSkeletonRetargeting(MeshEditorWindow& window, TransactionHistory& history,
                               const PanelSelfCheckContext& context) noexcept {
     if (!context.drawFrames.IsBound() || !context.capture.IsBound()) {
@@ -268,31 +295,28 @@ bool CheckSkeletonRetargeting(MeshEditorWindow& window, TransactionHistory& hist
     SkeletonState& state = *tools->State();
     SkeletonTree& tree = *panel->Tree();
     const Span<const SkeletonItem> items = state.Model().Items();
-    const SkeletonItemRef source = items[0].ref;
-    // 메시의 본이 앞이라 마지막으로 찾은 본이 가장 깊거나 스켈레톤에만 있는 본이다.
-    Name target = source.name;
-    for (const SkeletonItem& item : items) {
-        if (item.retargetMode.HasValue()) {
-            target = item.ref.name;
-        }
-    }
-
+    const Optional<Name> target = FindFreeVirtualBoneTarget(items);
     const usize records = history.UndoCount();
-    Expect(state.Selection().SelectOne(source).IsOk(), "the first bone is selected", passed);
-    if (!tools->Editing()->CanAddVirtualBones()) {
-        Log::Info(LogEditorMesh, "Skeleton self check: the skeleton is read-only; the retargeting "
-                                 "column is not checked");
-        state.Selection().Clear();
-        return passed;
+    Expect(state.Selection().SelectOne(items[0].ref).IsOk(), "the first bone is selected", passed);
+    const bool adds = target.HasValue() && tools->Editing()->CanAddVirtualBones();
+    if (adds) {
+        Expect(tools->Editing()->AddVirtualBones(target.Value()).IsOk(), "a virtual bone is added",
+               passed);
+    } else {
+        Log::Info(LogEditorMesh, "Skeleton self check: no virtual bone can be added; only the "
+                                 "retargeting column is checked");
     }
 
     tree.SetRetargetingShown(true);
-    Expect(tools->Editing()->AddVirtualBones(target).IsOk() && context.drawFrames.Execute() &&
-               tree.IsRetargetingShown() && context.capture.Execute(RetargetingCaptureName),
+    Expect(context.drawFrames.Execute() && tree.IsRetargetingShown() &&
+               context.capture.Execute(RetargetingCaptureName),
            "the capture of the retargeting column is written", passed);
 
-    Expect(history.UndoCount() == records + 1 && history.Undo().IsOk(),
-           "the virtual bone is undone", passed);
+    if (adds) {
+        Expect(history.UndoCount() == records + 1 && history.Undo().IsOk(),
+               "the virtual bone is undone", passed);
+    }
+
     tree.SetRetargetingShown(false);
     state.Selection().Clear();
     return Expect(context.drawFrames.Execute() && !tree.IsRetargetingShown(),

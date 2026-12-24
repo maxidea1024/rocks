@@ -32,8 +32,8 @@ class SkeletonSheet;
 class SkeletonState;
 
 // 스킨 메시 창의 소켓·가상 본·translation retargeting 편집이다(Docs/Design/MeshEditor 17.7·17.9절 —
-// UE FEditableSkeleton· SSkeletonTree). 메시의 소켓과 스켈레톤의 소켓을 함께 다룬다. 명령 하나가
-// 실행 취소 하나이고, 끝나면 고른 것 (SkeletonState::Selection)을 맞춘다. 실패하면 두 에셋과 고른
+// UE FEditableSkeleton·SSkeletonTree). 메시의 소켓과 스켈레톤의 소켓을 함께 다룬다. 명령 하나가
+// 실행 취소 하나이고, 끝나면 고른 것(SkeletonState::Selection)을 맞춘다. 실패하면 두 에셋과 고른
 // 것은 그대로이고 알림과 Warning으로 알린다. 소유 스레드 전용이다.
 //
 // 사용 예:
