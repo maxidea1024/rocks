@@ -131,12 +131,17 @@ bool SameReverbZoneValue(const ReverbZoneValue& a, const ReverbZoneValue& b) noe
         return false;
     }
 
-    if (a.preset.HasValue() && (a.preset.Value().presetKey != b.preset.Value().presetKey ||
-                                !sameReverb(a.preset.Value().params, b.preset.Value().params))) {
-        return false;
+    if (a.preset.HasValue()) {
+        const ReverbPresetValue& pa = a.preset.Value();
+        const ReverbPresetValue& pb = b.preset.Value();
+        if (pa.presetKey != pb.presetKey || !sameReverb(pa.params, pb.params) ||
+            pa.kind != pb.kind || pa.impulse.Get() != pb.impulse.Get() ||
+            pa.convolutionBlockFrames != pb.convolutionBlockFrames) {
+            return false;
+        }
     }
 
-    // 버스·체인은 같은 스냅숏(공유 참조)일 때만 같다.
+    // 버스·체인·곡선은 같은 스냅숏(공유 참조)일 때만 같다.
     if (a.sendCount != b.sendCount) {
         return false;
     }
@@ -145,7 +150,8 @@ bool SameReverbZoneValue(const ReverbZoneValue& a, const ReverbZoneValue& b) noe
         const ZoneBusSendValue& x = a.sends[index];
         const ZoneBusSendValue& y = b.sends[index];
         if (x.listenerInside != y.listenerInside || x.send.bus.Get() != y.send.bus.Get() ||
-            x.send.level != y.send.level || x.send.levelMethod != y.send.levelMethod) {
+            x.send.levelCurve.Get() != y.send.levelCurve.Get() ||
+            !(static_cast<const MixBusSendSettings&>(x.send) == y.send)) {
             return false;
         }
     }

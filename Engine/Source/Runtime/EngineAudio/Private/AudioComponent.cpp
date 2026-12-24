@@ -1,4 +1,5 @@
 #include "AudioEngineSettingsInternal.h"
+#include "ComponentAudioAssets.h"
 #include "ValueRange.h"
 
 #include <AudioAssets/AudioObjectKey.h>
@@ -46,8 +47,9 @@ Result<void> AudioComponent::StartPlay(uint32 startFrame, const Optional<PlayFad
 
     if (!sound_.IsValid()) {
         // 소리를 내지 않는 실행은 로드하지 않는다(엔진 오디오가 없을 때의 빈 handle과 같다).
-        return CanHearSound() ? Result<void>::Failure(ErrorCode::NotReady)
-                              : Result<void>::Success();
+        return engine_audio_detail::CanHearSound(GetWorld())
+                   ? Result<void>::Failure(ErrorCode::NotReady)
+                   : Result<void>::Success();
     }
 
     awaitingSound_ = false;

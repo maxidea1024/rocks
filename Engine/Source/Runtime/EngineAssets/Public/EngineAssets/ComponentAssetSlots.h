@@ -44,6 +44,12 @@ inline constexpr uint32 ComponentSoundConcurrencyAssetSlotFirst =
     ComponentBodyOverrideSlotFirst + ComponentBodyOverrideSlotCount;
 inline constexpr uint32 ComponentSoundConcurrencyAssetSlotCount = 8;
 
+// 리버브 존 에셋 slot 범위다(ReverbZoneComponent — AudioSystem 3.63.9절 AU11d): 프리셋 하나, 효과
+// 교체의 버스 8과 효과 8 × 8, 버스 send의 버스 8과 곡선 8. 안의 자리는 컴포넌트가 정한다.
+inline constexpr uint32 ComponentReverbZoneAssetSlotFirst =
+    ComponentSoundConcurrencyAssetSlotFirst + ComponentSoundConcurrencyAssetSlotCount;
+inline constexpr uint32 ComponentReverbZoneAssetSlotCount = 89;
+
 static_assert(ComponentMaterialSlotFirst > ComponentSoundCategoryAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 

@@ -1,4 +1,7 @@
+#include "ComponentAudioAssets.h"
+
 #include <Core/Diagnostics/Log.h>
+#include <EngineAssets/ComponentAssetSlots.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <EngineAudio/ReverbZoneComponent.h>
 #include <EngineAudio/ReverbZoneComponent.generated.h>
@@ -9,6 +12,8 @@
 // 리버브 존 컴포넌트다(Docs/Design/AudioSystem 3.48.5절 AU7h2a).
 namespace rocks {
 
+using engine_audio_detail::ReleaseAudioAsset;
+
 namespace {
 
 inline constexpr LogCategory LogReverbZone{"ReverbZone"};
@@ -16,7 +21,8 @@ inline constexpr LogCategory LogReverbZone{"ReverbZone"};
 } // namespace
 
 ReverbZoneComponent::ReverbZoneComponent(Allocator& allocator) noexcept
-    : SceneComponent(allocator) {
+    : SceneComponent(allocator), presetAsset_(allocator), busOverrideAssets_(allocator),
+      busSendAssets_(allocator), allocator_(&allocator) {
 }
 
 AudioWorldSubsystem* ReverbZoneComponent::Subsystem() const noexcept {
@@ -24,7 +30,10 @@ AudioWorldSubsystem* ReverbZoneComponent::Subsystem() const noexcept {
 }
 
 void ReverbZoneComponent::SetReverbPreset(Optional<ReverbPresetValue> preset) noexcept {
+    ReleaseAudioAsset(*this, ComponentReverbZoneAssetSlotFirst);
+    (void)presetAsset_.TryAssign(AssetId{}, StringView());
     preset_ = Move(preset);
+    presetFromAsset_ = false;
 }
 
 Result<void>
@@ -38,6 +47,9 @@ ReverbZoneComponent::SetBusOverrides(Span<const ZoneBusOverrideValue> overrides)
     }
 
     overrideCount_ = static_cast<uint32>(overrides.Size());
+    DropBusOverrideAssets();
+    busOverrideAssets_.Clear();
+    overridesFromAssets_ = false;
     return Result<void>::Success();
 }
 
@@ -51,6 +63,9 @@ Result<void> ReverbZoneComponent::SetBusSends(Span<const ZoneBusSendValue> sends
     }
 
     sendCount_ = static_cast<uint32>(sends.Size());
+    DropBusSendAssets();
+    busSendAssets_.Clear();
+    sendsFromAssets_ = false;
     return Result<void>::Success();
 }
 
@@ -127,6 +142,11 @@ Result<void> ReverbZoneComponent::RefreshZone() noexcept {
         return Result<void>::Success();
     }
 
+    // 첫 로드가 끝나기 전의 반쪽 값은 등록하지 않는다(3.63.9절).
+    if (zone_ == 0 && IsAssetLoadPending()) {
+        return Result<void>::Success();
+    }
+
     auto value = MakeValue();
     if (!value) {
         return Result<void>::Failure(value.Error());
@@ -175,7 +195,7 @@ Result<void> ReverbZoneComponent::CreateSystemState(SystemStateKind kind) noexce
     zone_ = 0;
     VolumeShape shape;
     AudioWorldSubsystem* audio = Subsystem();
-    if (audio == nullptr || !zoneEnabled || !TryParentShape(shape)) {
+    if (audio == nullptr || !zoneEnabled || !TryParentShape(shape) || IsAssetLoadPending()) {
         return Result<void>::Success();
     }
 

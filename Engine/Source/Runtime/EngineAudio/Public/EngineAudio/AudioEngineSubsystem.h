@@ -935,6 +935,19 @@ public:
                                                      const AssetLease& lease) noexcept;
     Result<SoundConcurrencyEntry> MakeLoadedConcurrency(AssetManager& assets,
                                                         const AssetLease& lease) noexcept;
+    // 로드한 리버브 프리셋·믹서 버스·버스 효과 프리셋·커브 에셋의 값이다(3.63.9절 — 리버브 존이
+    // 쓴다). 오류는 위와 같다.
+    Result<ReverbPresetValue> MakeLoadedReverbPreset(AssetManager& assets,
+                                                     const AssetLease& lease) noexcept;
+    Result<MixBusRef> MakeLoadedBus(AssetManager& assets, const AssetLease& lease) noexcept;
+    Result<SharedPtr<const BusEffectValue>> MakeLoadedBusEffect(AssetManager& assets,
+                                                                const AssetLease& lease) noexcept;
+    // MakeLoadedBusEffect 값들을 차례로 이은 체인이다(빈 칸은 건너뛴다). 오류: 효과가
+    // audio::MaxBusEffects보다 많음 CapacityExceeded, 할당 실패.
+    Result<BusEffectChainRef>
+    MakeBusEffectChain(Span<const SharedPtr<const BusEffectValue>> effects) noexcept;
+    Result<SharedPtr<const TangentCurve>> MakeLoadedCurve(AssetManager& assets,
+                                                          const AssetLease& lease) noexcept;
 
     // 로딩 동작의 청크 1 후크를 건다(3.46.5·3.46.10절 — LoadCookedClip이 부르고, 쿠킹 데이터를
     // 다른 길로 올린 호스트도 부를 수 있다). categoryLoading은 분류 사슬의 로딩 동작이다(3.12절 —

@@ -1,6 +1,4 @@
-#include "../../AssetRuntime/Tests/ManagerTestSupport.h"
-#include "AudioEngineTestSupport.h"
-#include "CookedClipTestSupport.h"
+#include "CookedAudioSceneTestSupport.h"
 
 #include <Audio/Panner.h>
 #include <AudioAssets/AudioAssetsTypes.h>
@@ -72,17 +70,11 @@ constexpr uint32 StartFrames = 6;
 constexpr uint32 EndFrames = 64;
 constexpr float LevelTolerance = 1.0e-2f;
 
-struct SoundScene {
-    // output이 거짓이면 소리를 내지 않는 실행이다(서버).
-    explicit SoundScene(AssetEnv& sceneEnv, bool output = true) noexcept
-        : env(sceneEnv), rig(sceneEnv),
-          audio(DeterministicOptions(output), nullptr, &sceneEnv.allocator),
-          files(sceneEnv.allocator), chunk(sceneEnv.allocator) {
-    }
+struct SoundScene : engine_audio_test::CookedAudioScene {
+    using CookedAudioScene::CookedAudioScene;
 
     bool Prepare() noexcept {
-        if (!audio.initialized || !env.Ready() || !RegisterAudioAssetsTypes(env.modules) ||
-            !chunk.TryResize(static_cast<usize>(engine_audio_test::PumpFrames) * 2)) {
+        if (!PrepareTypes()) {
             return false;
         }
 
@@ -129,73 +121,7 @@ struct SoundScene {
             return false;
         }
 
-        for (uint64 id = 1; id <= LastAsset; ++id) {
-            rig.scene.Add(id).cookedPackage = files[id - 1].View();
-        }
-
-        for (RootRef<Package>& package : packages) {
-            package.Reset();
-        }
-
-        if (!rig.Cook() || !rig.Start()) {
-            return false;
-        }
-
-        subsystems[0] = ComponentAssetLoader::Type();
-        subsystems[1] = AudioWorldSubsystem::Type();
-        WorldCreateDesc desc;
-        desc.name = "AudioComponentSound";
-        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 2);
-        auto created = audio.engine.CreateWorld(desc);
-        world = created ? created.Value() : nullptr;
-        return world != nullptr && Loader().BindManager(*rig.manager).IsOk();
-    }
-
-    ComponentAssetLoader& Loader() noexcept {
-        return *world->GetSubsystem<ComponentAssetLoader>();
-    }
-
-    // fill로 값을 채운 T 에셋 하나를 쿠킹 패키지로 쓴다. 파일은 id 순서로 쌓인다.
-    template <class T, class Fill>
-    bool AddAsset(uint64 id, Fill&& fill, PackageBulkSource* bulk = nullptr) noexcept {
-        ObjectRegistry& source = *env.source;
-        auto made = NewPackage(source, source.OwnerAccess(), FixedId(id), PackageKind::Cooked);
-        if (!made || files.Size() != id - 1) {
-            return false;
-        }
-
-        RootRef<Package>& package = packages[id - 1];
-        package = Move(made.Value());
-        const ObjectHandle asset = asset_test::Make<T>(source, TypeIdOf<T>(), package.Handle(), "");
-        T* object = Pointer<T>(source, asset);
-        if (object == nullptr) {
-            return false;
-        }
-
-        fill(*object);
-        PackageWriteOptions options = CookedOptions();
-        options.bulkSource = bulk;
-        Array<uint8> bytes = Write(env.allocator, source, package.Handle(), options);
-        return !bytes.IsEmpty() && files.TryPushBack(Move(bytes)).IsOk();
-    }
-
-    bool AddClip(uint64 id, Span<const uint8> platform, uint32 frames) noexcept {
-        return AddClip(id, platform, frames, [](SoundClip&) noexcept {});
-    }
-
-    template <class Setup>
-    bool AddClip(uint64 id, Span<const uint8> platform, uint32 frames, Setup&& setup) noexcept {
-        TestBulkSource bulk;
-        return !platform.IsEmpty() && AddAsset<SoundClip>(
-                                          id,
-                                          [&](SoundClip& clip) noexcept {
-                                              clip.platformData = bulk.Add(1, platform);
-                                              clip.channelCount = 1;
-                                              clip.sampleRate = engine_audio_test::TestRate;
-                                              clip.frameCount = frames;
-                                              setup(clip);
-                                          },
-                                          &bulk);
+        return StartWorld("AudioComponentSound", LastAsset);
     }
 
     // 방향 없는(2D 출력) 선형 감쇠다.
@@ -205,13 +131,6 @@ struct SoundScene {
             settings.shapeExtents.x = InnerRadius;
             settings.falloffDistance = falloff;
         });
-    }
-
-    template <class T>
-    SoftObjectRef<T> Ref(uint64 id) noexcept {
-        SoftObjectRef<T> asset(env.allocator);
-        (void)asset.TryAssign(FixedId(id), StringView());
-        return asset;
     }
 
     // id의 사운드를 리스너에서 SourceDistance 떨어진 곳에 둔다(0이면 사운드 없음).
@@ -263,15 +182,7 @@ struct SoundScene {
     // component에 function을 부른 결과다(없으면 거짓).
     template <class Function>
     bool With(ObjectHandle component, Function&& function) noexcept {
-        bool result = false;
-        const bool found = world
-                               ->With<AudioComponent>(component,
-                                                      [&](AudioComponent& value) noexcept {
-                                                          result = function(value);
-                                                          return Result<void>::Success();
-                                                      })
-                               .IsOk();
-        return found && result;
+        return Ask<AudioComponent>(component, Forward<Function>(function));
     }
 
     bool Alive(ObjectHandle component) noexcept {
@@ -280,21 +191,6 @@ struct SoundScene {
 
     bool Playing(ObjectHandle component) noexcept {
         return With(component, [](AudioComponent& value) noexcept { return value.IsPlaying(); });
-    }
-
-    // frame을 돌린 뒤의 출력 크기(왼쪽, 원본 크기로 되돌린 값)다.
-    float Level(uint32 frames = StartFrames) noexcept {
-        if (!audio.Frames(frames)) {
-            return -1.0f;
-        }
-
-        const float peak = engine_audio_test::CapturePeak(audio, chunk).left;
-        audio.audio->Device()->NullOutput()->CaptureTo(Span<float>());
-        return peak / audio::MonoUpmixLinearGain;
-    }
-
-    bool Hears(float level, uint32 frames = StartFrames) noexcept {
-        return math::Abs(Level(frames) - level) < LevelTolerance;
     }
 
     // component가 사라질 때까지 frame을 돌린다(상한이면 거짓).
@@ -307,16 +203,6 @@ struct SoundScene {
 
         return !Alive(component);
     }
-
-    AssetEnv& env;
-    ManagerRig rig;
-    // World가 lease를 놓은 뒤 AssetManager가 없어지도록 rig 다음에 둔다.
-    AudioEngine audio;
-    Array<Array<uint8>> files;
-    Array<float> chunk;
-    RootRef<Package> packages[LastAsset];
-    WorldSubsystemType subsystems[2];
-    World* world = nullptr;
 };
 
 } // namespace

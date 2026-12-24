@@ -199,8 +199,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ReverbZoneComponent::busOverrideAssets_",
+      "id": "5bfbcc02c7a042af9d7a3d2298bb5f39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbZoneComponent::busSendAssets_",
+      "id": "9538e431fe73470293c174ef71c6ec66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ReverbZoneComponent::interior",
       "id": "d1898144f5c043afad58cd9f1a2e466e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbZoneComponent::presetAsset_",
+      "id": "3deb14b9d7054d968a3a9ab75c22b05b",
       "aliases": [],
       "retired": false
     },
@@ -229,6 +250,48 @@
       "kind": "field",
       "name": "rocks::ReverbZoneComponent::zoneEnabled",
       "id": "e09ceff705b44bf3ae6030a2bbf7c906",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneBusOverride::bus",
+      "id": "b4cc5f2cb0f84f8484ca7a593ff92a85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneBusOverride::crossfadeTime",
+      "id": "9f016db8a17348299f49f1b008ef790f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneBusOverride::effects",
+      "id": "1e3e8b53c9664b52acfd7aa175e8e6e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneBusSend::bus",
+      "id": "2d1e8632d308429aba90000822333e95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneBusSend::levelCurve",
+      "id": "cc99b795fda24270b1e43a99e742b503",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneBusSend::listenerInside",
+      "id": "0967bc34381a4f61a929b277129ec23b",
       "aliases": [],
       "retired": false
     },
@@ -306,6 +369,20 @@
       "kind": "type",
       "name": "rocks::ReverbZoneComponent",
       "id": "09ffa8b9f46d40b88fa799a5836eac80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ZoneBusOverride",
+      "id": "df4faf338f0649c69a97ce21d5ff0ac8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ZoneBusSend",
+      "id": "e7c07d7199734bd7bb0b9e1ec1139030",
       "aliases": [],
       "retired": false
     },

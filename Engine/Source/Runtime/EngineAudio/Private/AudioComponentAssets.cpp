@@ -1,20 +1,16 @@
-#include "AudioEngineSettingsInternal.h"
+#include "ComponentAudioAssets.h"
 
-#include <AssetRuntime/AssetManager.h>
 #include <AudioAssets/AttenuationSettings.generated.h>
 #include <AudioAssets/ConcurrencyGroup.generated.h>
 #include <AudioAssets/SoundCategory.generated.h>
 #include <AudioAssets/SoundSource.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
-#include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <EngineAudio/AudioComponent.generated.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
-#include <Platform/Atomics.h>
 #include <World/World.h>
 
 // AudioComponent의 에셋 참조다(Docs/Design/AudioSystem 3.63.3절 AU11a 사운드, 3.63.5절 AU11b 감쇠·
@@ -24,74 +20,23 @@ namespace rocks {
 static_assert(ComponentSoundConcurrencyAssetSlotCount == MaxConcurrencyGroups,
               "each concurrency group of a component needs its own asset slot");
 
-namespace {
-
-// 같은 에셋을 쓰는 컴포넌트가 나누는 재생 값이다(EngineRuntime 33.5절).
-template <class Value>
-struct SharedAudioAssetValue final : ComponentAssetShared {
-    Value value;
-};
-
-// 준비된 에셋의 재생 값이다: 나눠 쓰는 값이 있으면 그것, 없으면 make(engine, manager, lease)로
-// 만들어 나눈다.
-template <class Value, class Make>
-Result<Value> ReadSharedValue(const ComponentAssetReady& ready, Make make) noexcept {
-    using Shared = SharedAudioAssetValue<Value>;
-    if (ready.error != ErrorCode::None) {
-        return Result<Value>::Failure(ready.error);
-    }
-
-    if (SharedPtr<const Shared> found = ready.loader->FindShared<Shared>(ready)) {
-        return Result<Value>::Success(found->value);
-    }
-
-    const auto* audio = ready.world->GetSubsystem<AudioWorldSubsystem>();
-    AudioEngineSubsystem* engine = audio != nullptr ? audio->EngineAudio() : nullptr;
-    if (engine == nullptr) {
-        return Result<Value>::Failure(ErrorCode::NotReady);
-    }
-
-    Result<Value> made = make(*engine, *ready.manager, *ready.lease);
-    if (!made) {
-        return made;
-    }
-
-    // 나누지 못해도 이 컴포넌트는 쓸 수 있다.
-    auto shared = SharedPtr<Shared>::TryMake(*ready.allocator);
-    auto added = Result<void>::Failure(ErrorCode::OutOfMemory);
-    if (shared) {
-        shared.Value()->value = made.Value();
-        added = ready.loader->AddShared(ready, Move(shared.Value()));
-    }
-
-    if (!added) {
-        Log::Warning(LogEngineAudio,
-                     "Audio asset {Asset} is not shared between components ({Error})", ready.asset,
-                     ErrorCodeName(added.Error()));
-    }
-
-    return made;
-}
-
-} // namespace
-
-bool AudioComponent::CanHearSound() const noexcept {
-    const AudioWorldSubsystem* audio = Subsystem();
-    const AudioEngineSubsystem* engine = audio != nullptr ? audio->EngineAudio() : nullptr;
-    return engine != nullptr && engine->RunTraits().audioOutput;
-}
+using engine_audio_detail::IsAudioAssetLoading;
+using engine_audio_detail::ReadSharedValue;
+using engine_audio_detail::ReleaseAudioAsset;
+using engine_audio_detail::RequestAudioAsset;
 
 bool AudioComponent::IsAssetLoadPending() const noexcept {
     if (!IsRegistered()) {
         return false;
     }
 
-    bool pending = IsLoading(ComponentSoundAssetSlot) ||
-                   IsLoading(ComponentSoundAttenuationAssetSlot) ||
-                   IsLoading(ComponentSoundCategoryAssetSlot);
+    bool pending = IsAudioAssetLoading(*this, ComponentSoundAssetSlot) ||
+                   IsAudioAssetLoading(*this, ComponentSoundAttenuationAssetSlot) ||
+                   IsAudioAssetLoading(*this, ComponentSoundCategoryAssetSlot);
     for (uint32 index = 0; index < concurrencyAssets_.Size() && index < MaxConcurrencyGroups;
          ++index) {
-        pending = pending || IsLoading(ComponentSoundConcurrencyAssetSlotFirst + index);
+        pending =
+            pending || IsAudioAssetLoading(*this, ComponentSoundConcurrencyAssetSlotFirst + index);
     }
 
     return pending;
@@ -119,19 +64,19 @@ void AudioComponent::OnUnregister() noexcept {
     endsQuietly_ = true;
     notifiedState_ = AudioPlayState::Stopped;
     // 에셋에서 온 값만 비운다. 코드로 넣은 값은 다시 얻을 길이 없으므로 남긴다.
-    ReleaseAsset(ComponentSoundAssetSlot);
+    ReleaseAudioAsset(*this, ComponentSoundAssetSlot);
     if (soundFromAsset_) {
         sound_ = SoundSourceRef{};
         soundFromAsset_ = false;
     }
 
-    ReleaseAsset(ComponentSoundAttenuationAssetSlot);
+    ReleaseAudioAsset(*this, ComponentSoundAttenuationAssetSlot);
     if (attenuationFromAsset_) {
         attenuation_ = SoundAttenuationRef{};
         attenuationFromAsset_ = false;
     }
 
-    ReleaseAsset(ComponentSoundCategoryAssetSlot);
+    ReleaseAudioAsset(*this, ComponentSoundCategoryAssetSlot);
     if (categoryFromAsset_) {
         category_ = SoundCategoryChainRef{};
         categoryFromAsset_ = false;
@@ -190,7 +135,7 @@ Result<void> AudioComponent::SetAttenuation(SoundAttenuationRef attenuation) noe
         }
     }
 
-    ReleaseAsset(ComponentSoundAttenuationAssetSlot);
+    ReleaseAudioAsset(*this, ComponentSoundAttenuationAssetSlot);
     (void)attenuationAsset_.TryAssign(AssetId{}, StringView());
     attenuation_ = Move(attenuation);
     attenuationFromAsset_ = false;
@@ -214,7 +159,7 @@ Result<void> AudioComponent::SetCategoryAsset(const SoftObjectRef<SoundCategory>
 }
 
 void AudioComponent::SetCategory(SoundCategoryChainRef chain) noexcept {
-    ReleaseAsset(ComponentSoundCategoryAssetSlot);
+    ReleaseAudioAsset(*this, ComponentSoundCategoryAssetSlot);
     (void)categoryAsset_.TryAssign(AssetId{}, StringView());
     category_ = Move(chain);
     categoryFromAsset_ = false;
@@ -267,7 +212,7 @@ bool AudioComponent::DropSound() noexcept {
     // 잠시 끈다).
     lastPlayback_ = PlaybackHandle{};
     awaitingSound_ = false;
-    ReleaseAsset(ComponentSoundAssetSlot);
+    ReleaseAudioAsset(*this, ComponentSoundAssetSlot);
     sound_ = SoundSourceRef{};
     soundFromAsset_ = false;
     return playing;
@@ -294,7 +239,7 @@ void AudioComponent::RestartSoundLoad() noexcept {
 }
 
 void AudioComponent::RestartAttenuationLoad() noexcept {
-    ReleaseAsset(ComponentSoundAttenuationAssetSlot);
+    ReleaseAudioAsset(*this, ComponentSoundAttenuationAssetSlot);
     attenuation_ = SoundAttenuationRef{};
     attenuationFromAsset_ = false;
     if (IsRegistered()) {
@@ -302,14 +247,14 @@ void AudioComponent::RestartAttenuationLoad() noexcept {
     }
 
     // 로드하는 동안 재생 중인 소리는 옛 감쇠를 쓴다(준비되면 바꾼다).
-    if (!IsLoading(ComponentSoundAttenuationAssetSlot)) {
+    if (!IsAudioAssetLoading(*this, ComponentSoundAttenuationAssetSlot)) {
         SendAttenuation();
         PlayAfterLoad();
     }
 }
 
 void AudioComponent::RestartCategoryLoad() noexcept {
-    ReleaseAsset(ComponentSoundCategoryAssetSlot);
+    ReleaseAudioAsset(*this, ComponentSoundCategoryAssetSlot);
     category_ = SoundCategoryChainRef{};
     categoryFromAsset_ = false;
     if (IsRegistered()) {
@@ -331,7 +276,7 @@ void AudioComponent::RestartConcurrencyLoad() noexcept {
 
 void AudioComponent::DropConcurrencyAssets() noexcept {
     for (uint32 index = 0; index < ComponentSoundConcurrencyAssetSlotCount; ++index) {
-        ReleaseAsset(ComponentSoundConcurrencyAssetSlotFirst + index);
+        ReleaseAudioAsset(*this, ComponentSoundConcurrencyAssetSlotFirst + index);
         loadedConcurrency_[index] = SoundConcurrencyEntry{};
     }
 
@@ -339,20 +284,16 @@ void AudioComponent::DropConcurrencyAssets() noexcept {
 }
 
 void AudioComponent::RequestSound() noexcept {
-    RequestAsset(ComponentSoundAssetSlot, soundAsset_.asset, soundAsset_.objectPath.View(),
-                 GeneratedType<SoundSource>::Id(), &OnSoundReady);
+    RequestAudioAsset(*this, ComponentSoundAssetSlot, soundAsset_, &OnSoundReady);
 }
 
 void AudioComponent::RequestAttenuation() noexcept {
-    RequestAsset(ComponentSoundAttenuationAssetSlot, attenuationAsset_.asset,
-                 attenuationAsset_.objectPath.View(), GeneratedType<AttenuationSettings>::Id(),
-                 &OnAttenuationReady);
+    RequestAudioAsset(*this, ComponentSoundAttenuationAssetSlot, attenuationAsset_,
+                      &OnAttenuationReady);
 }
 
 void AudioComponent::RequestCategory() noexcept {
-    RequestAsset(ComponentSoundCategoryAssetSlot, categoryAsset_.asset,
-                 categoryAsset_.objectPath.View(), GeneratedType<SoundCategory>::Id(),
-                 &OnCategoryReady);
+    RequestAudioAsset(*this, ComponentSoundCategoryAssetSlot, categoryAsset_, &OnCategoryReady);
 }
 
 void AudioComponent::RequestConcurrency() noexcept {
@@ -374,60 +315,11 @@ void AudioComponent::RequestConcurrency() noexcept {
         }
 
         if (!repeated) {
-            RequestAsset(ComponentSoundConcurrencyAssetSlotFirst + static_cast<uint32>(index),
-                         group.asset, group.objectPath.View(),
-                         GeneratedType<ConcurrencyGroup>::Id(), &OnConcurrencyReady);
+            RequestAudioAsset(*this,
+                              ComponentSoundConcurrencyAssetSlotFirst + static_cast<uint32>(index),
+                              group, &OnConcurrencyReady);
         }
     }
-}
-
-void AudioComponent::RequestAsset(uint32 slot, const AssetId& asset, StringView path, TypeId type,
-                                  void (*ready)(const ComponentAssetReady&) noexcept) noexcept {
-    if (asset.IsNull() || !CanHearSound()) {
-        return;
-    }
-
-    auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
-    if (loader == nullptr || loader->Manager() == nullptr) {
-        // 호스트 구성 문제라 프로세스에서 처음 한 번만 남긴다(EngineRuntime 33.4절).
-        static uint32 reported = 0;
-        if (platform::AtomicExchange(&reported, 1u) == 0) {
-            Log::Warning(LogEngineAudio,
-                         "Audio asset {Asset} is not loaded: the world has no "
-                         "ComponentAssetLoader bound to an AssetManager",
-                         asset);
-        }
-
-        return;
-    }
-
-    if (path.ByteCount() != 0) {
-        Log::Warning(LogEngineAudio,
-                     "Audio asset {Asset} is not loaded: sub-object paths are not supported",
-                     asset);
-        return;
-    }
-
-    if (auto requested = loader->Request(Handle(), slot, asset, type, ready); !requested) {
-        Log::Warning(LogEngineAudio, "Audio asset {Asset} could not be requested ({Error})", asset,
-                     ErrorCodeName(requested.Error()));
-    }
-}
-
-void AudioComponent::ReleaseAsset(uint32 slot) noexcept {
-    // OnUnregister에서는 World가 이미 등록 표시를 내렸으므로 World 연결로 판단한다(33.3절 4).
-    if (!HasWorld()) {
-        return;
-    }
-
-    if (auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>()) {
-        loader->Release(Handle(), slot);
-    }
-}
-
-bool AudioComponent::IsLoading(uint32 slot) const noexcept {
-    const auto* loader = HasWorld() ? GetWorld().GetSubsystem<ComponentAssetLoader>() : nullptr;
-    return loader != nullptr && loader->IsPending(Handle(), slot);
 }
 
 template <class Value>
@@ -435,9 +327,7 @@ void AudioComponent::DeliverAsset(const ComponentAssetReady& ready, Result<Value
                                   void (AudioComponent::*apply)(const ComponentAssetReady&,
                                                                 Value) noexcept) noexcept {
     if (!value) {
-        Log::Warning(LogEngineAudio,
-                     "Audio asset {Asset} of an audio component failed to load ({Error})",
-                     ready.asset, ErrorCodeName(value.Error()));
+        engine_audio_detail::WarnAudioAssetFailed(ready, value.Error());
     }
 
     // 컴포넌트가 사라졌으면 With가 실패한다(할 일 없음).

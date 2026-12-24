@@ -5,10 +5,16 @@
 #include <AssetRuntime/Package.h>
 #include <AudioAssets/AttenuationSettings.generated.h>
 #include <AudioAssets/AttenuationSettings.h>
+#include <AudioAssets/BusEffectPreset.generated.h>
+#include <AudioAssets/BusEffectPreset.h>
 #include <AudioAssets/ConcurrencyGroup.generated.h>
 #include <AudioAssets/ConcurrencyGroup.h>
 #include <AudioAssets/ImpulseResponse.generated.h>
 #include <AudioAssets/ImpulseResponse.h>
+#include <AudioAssets/MixBus.generated.h>
+#include <AudioAssets/MixBus.h>
+#include <AudioAssets/ReverbPreset.generated.h>
+#include <AudioAssets/ReverbPreset.h>
 #include <AudioAssets/SoundCategory.generated.h>
 #include <AudioAssets/SoundCategory.h>
 #include <AudioAssets/SoundClip.generated.h>
@@ -19,6 +25,8 @@
 #include <AudioAssets/WaveTableBank.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <CurveAssets/FloatCurveAsset.generated.h>
+#include <CurveAssets/FloatCurveAsset.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Object/ObjectRegistry.h>
 #include <SoundGraph/SoundGraph.generated.h>
@@ -269,6 +277,89 @@ AudioEngineSubsystem::MakeLoadedConcurrency(AssetManager& assets,
         assets, lease,
         [](ConcurrencyGroup& group, ObjectRegistry&, const ObjectAccessContext&) noexcept {
             return group.MakeEntry();
+        });
+}
+
+Result<ReverbPresetValue>
+AudioEngineSubsystem::MakeLoadedReverbPreset(AssetManager& assets,
+                                             const AssetLease& lease) noexcept {
+    return MakeLoadedValue<ReverbPreset, ReverbPresetValue>(
+        assets, lease,
+        [](ReverbPreset& preset, ObjectRegistry& registry,
+           const ObjectAccessContext& access) noexcept {
+            using Made = Result<ReverbPresetValue>;
+            ReverbPresetValue value;
+            auto made = preset.MakeValue(value, registry, access);
+            return made ? Made::Success(Move(value)) : Made::Failure(made.Error());
+        });
+}
+
+Result<MixBusRef> AudioEngineSubsystem::MakeLoadedBus(AssetManager& assets,
+                                                      const AssetLease& lease) noexcept {
+    return MakeLoadedValue<MixBus, MixBusRef>(
+        assets, lease,
+        [this](MixBus& bus, ObjectRegistry& registry, const ObjectAccessContext& access) noexcept {
+            return bus.MakeRef(allocator_, registry, access);
+        });
+}
+
+Result<SharedPtr<const BusEffectValue>>
+AudioEngineSubsystem::MakeLoadedBusEffect(AssetManager& assets, const AssetLease& lease) noexcept {
+    using Value = SharedPtr<const BusEffectValue>;
+    return MakeLoadedValue<BusEffectPreset, Value>(
+        assets, lease,
+        [this](BusEffectPreset& preset, ObjectRegistry& registry,
+               const ObjectAccessContext& access) noexcept {
+            auto made = SharedPtr<BusEffectValue>::TryMake(allocator_);
+            if (!made) {
+                return Result<Value>::Failure(made.Error());
+            }
+
+            auto filled = preset.MakeEffectValue(*made.Value().Get(), registry, access);
+            return filled ? Result<Value>::Success(Value(Move(made.Value())))
+                          : Result<Value>::Failure(filled.Error());
+        });
+}
+
+Result<BusEffectChainRef> AudioEngineSubsystem::MakeBusEffectChain(
+    Span<const SharedPtr<const BusEffectValue>> effects) noexcept {
+    using Made = Result<BusEffectChainRef>;
+    auto made = SharedPtr<BusEffectChainValue>::TryMake(allocator_);
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    BusEffectChainValue& chain = *made.Value().Get();
+    chain.serial = NextMixBusSerial();
+    for (const SharedPtr<const BusEffectValue>& effect : effects) {
+        if (!effect) {
+            continue;
+        }
+
+        if (chain.count >= audio::MaxBusEffects) {
+            return Made::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        chain.entries[chain.count++] = *effect.Get();
+    }
+
+    return Made::Success(BusEffectChainRef(Move(made.Value())));
+}
+
+Result<SharedPtr<const TangentCurve>>
+AudioEngineSubsystem::MakeLoadedCurve(AssetManager& assets, const AssetLease& lease) noexcept {
+    using Value = SharedPtr<const TangentCurve>;
+    return MakeLoadedValue<FloatCurveAsset, Value>(
+        assets, lease,
+        [this](FloatCurveAsset& asset, ObjectRegistry&, const ObjectAccessContext&) noexcept {
+            auto made = SharedPtr<TangentCurve>::TryMake(allocator_, allocator_);
+            if (!made) {
+                return Result<Value>::Failure(made.Error());
+            }
+
+            auto copied = made.Value()->TryCopyFrom(asset.curve);
+            return copied ? Result<Value>::Success(Value(Move(made.Value())))
+                          : Result<Value>::Failure(copied.Error());
         });
 }
 

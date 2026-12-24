@@ -297,8 +297,6 @@ protected:
 
 private:
     AudioWorldSubsystem* Subsystem() const noexcept;
-    // 이 World에서 소리가 날 수 있는가(엔진 오디오가 있고 출력하는 실행 — 아니면 로드하지 않는다).
-    bool CanHearSound() const noexcept;
     // 지금 재생이 끝나지 않았다(로드 대기는 세지 않는다).
     bool HasActivePlayback() const noexcept;
     // 지금 재생만 멈춘다(로드 대기는 그대로).
@@ -346,10 +344,6 @@ private:
     void RequestAttenuation() noexcept;
     void RequestCategory() noexcept;
     void RequestConcurrency() noexcept;
-    void RequestAsset(uint32 slot, const AssetId& asset, StringView path, TypeId type,
-                      void (*ready)(const ComponentAssetReady&) noexcept) noexcept;
-    void ReleaseAsset(uint32 slot) noexcept;
-    bool IsLoading(uint32 slot) const noexcept;
     // 동시 발음 그룹 요청과 에셋에서 온 항목을 놓는다(참조 목록과 코드 항목은 그대로).
     void DropConcurrencyAssets() noexcept;
     // 지금 감쇠를 재생 중인 소리에 낸다.

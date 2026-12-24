@@ -71,4 +71,4 @@
 - [3.60c AU10h5 — 모듈레이션 미리듣기, Tryout 소리, 분석기(개정 199)](03.60c-Au10h5ModulationPreview.ko.md)
 - [3.61 AU8b — 재생 들여다보기, 월드 표시, AudioInspector(개정 207)](03.61-Au8bVisualization.ko.md)
 - [3.62 AU9e — 앱 수명과 모바일 오디오 세션(개정 210)](03.62-Au9eAppLifecycle.ko.md)
-- [3.63 AU11 — 레벨에 놓는 소리(개정 215)](03.63-Au11LevelSounds.ko.md)
+- [3.63 AU11 — 레벨에 놓는 소리(개정 216)](03.63-Au11LevelSounds.ko.md)
