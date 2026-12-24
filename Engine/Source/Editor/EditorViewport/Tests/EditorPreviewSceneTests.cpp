@@ -552,6 +552,27 @@ TEST(EditorPreviewViewport_FramesTargetOnce) {
     CHECK(viewport.Commands()->Execute(editor::EditorViewportFrameSelectedCommand));
     CHECK(viewport.IsFramePending());
 
+    // 무대 경계가 있으면 바닥은 그 경계에, 카메라는 대상에 맞춘다(움직이는 대상).
+    World& world = bench.scene->GetWorld();
+    const auto floorTop = [&]() noexcept {
+        Vec3d location{};
+        CHECK(world.With<SceneComponent>(bench.scene->Floor(), [&](SceneComponent& floor) noexcept {
+            location = floor.RelativeLocation();
+        }));
+        return location.z;
+    };
+    (void)bench.SceneFrame();
+    const double fitted = floorTop();
+    viewport.SetStageBounds(EditorPreviewViewport::TargetBounds::CreateLambda([]() noexcept {
+        return Optional<Box<double>>(
+            Box<double>{Vec3d(-50.0, -50.0, -30.0), Vec3d(50.0, 50.0, 100.0)});
+    }));
+    viewport.RequestFrame();
+    (void)bench.SceneFrame();
+    CHECK(math::Abs(floorTop() - (fitted - 30.0)) < 1.0e-6);
+    CHECK(viewport.View().Navigation().Camera().perspective.lookAt == Vec3d(0.0, 0.0, 50.0));
+    viewport.RequestFrame();
+
     // 실패 글이 앞선다. 지우면 돌아온다.
     viewport.SetProblem(Invariant("Broken"));
     CHECK(viewport.Hint() == EditorPreviewHint::Problem);

@@ -72,9 +72,9 @@ public:
     // 천에 묶인 섹션이다(H를 누르는 동안은 없다). 오류는 메시 읽기·할당의 오류다.
     Result<void> AppendHiddenSections(uint32 meshLod, Array<uint32>& out) noexcept;
 
-    // 미리보기가 천을 멈출지다(15.5절 3): 값 색 메시를 그리는 동안 참이다. H를 누르는 동안은
-    // 거짓이다.
-    bool StopsCloth() noexcept;
+    // 미리보기가 천을 멈출지다(15.5절 3): 칠하기를 켠 동안 참이다(고른 마스크가 없어도). H를
+    // 누르는 동안은 거짓이다.
+    bool StopsCloth() const noexcept;
 
     // 칠하는 천이다(시험·self-test).
     const ClothPainter& Painter() const noexcept {

@@ -146,6 +146,9 @@ public:
     bool IsOnScreen() const noexcept;
 
     void SetTargetBounds(TargetBounds&& bounds) noexcept;
+    // 바닥과 하늘을 맞출 경계다. 천처럼 움직이는 대상은 기준 자세의 경계를 준다. F가 카메라만 지금
+    // 모습에 맞추고 바닥은 옮기지 않는다. 비우거나 빈 값을 답하면 대상 경계를 쓴다.
+    void SetStageBounds(TargetBounds&& bounds) noexcept;
     // F(EditorViewportFrameSelectedCommand)가 대상 맞추기 전에 묻는다. 참이면 대상을 맞추지 않는다.
     // 비우면 늘 대상을 맞춘다. 장면이 없으면 묻지 않는다.
     void SetOnFocus(FocusHandler&& handler) noexcept;
@@ -284,6 +287,7 @@ private:
     SceneViewRegistry* views_ = nullptr;
     EditorPreviewScene* scene_ = nullptr;
     TargetBounds targetBounds_{};
+    TargetBounds stageBounds_{};
     FocusHandler onFocus_{};
     PickHandler onPick_{};
     Text problem_{};

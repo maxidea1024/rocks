@@ -15,7 +15,6 @@
 #include <EditorViewport/EditorViewportView.h>
 
 #include <Cloth/ClothSimResult.h>
-#include <Core/Math/MathUtility.h>
 #include <Core/Optional.h>
 #include <UiCore/KeyEvent.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
@@ -36,7 +35,8 @@ constexpr double ClothFrame = 1.0 / 60.0;
 constexpr uint32 ClothFallFrames = 10;
 constexpr uint32 ClothHeldFrames = 3;
 constexpr float ClothFallen = -1.0f;
-constexpr float ClothRestTolerance = 1.0e-3f;
+// 천을 다시 만든 프레임과 첫 천 진행 프레임이다.
+constexpr uint32 ClothRestartFrames = 2;
 // 메시 LOD 둘 모두에 천이 있다(시험 메시는 LOD 1을 그린다).
 constexpr uint32 ClothLods = 2;
 constexpr uint32 ClothLodMask = 3;
@@ -86,7 +86,8 @@ struct ClothBench {
         }
     }
 
-    // 그릴 자유 정점의 높이다(cm). 스킨 자세로 그리면(천이 멈췄으면) 빈 값이다.
+    // 그릴 자유 정점의 높이다(cm). 스킨 자세로 그리면(천이 멈췄거나, 천을 다시 만들고 아직
+    // 진행하지 않았으면) 빈 값이다.
     Optional<float> Height() noexcept {
         ClothSimulationUpdate update(worlds.allocator);
         CHECK(GetWorld().With<SkeletalMeshComponent>(
@@ -105,10 +106,11 @@ struct ClothBench {
         return height.HasValue() && height.Value() < ClothFallen;
     }
 
-    // 천을 막 다시 만들어 기준 자세인지다.
-    bool IsFresh() noexcept {
+    // 다시 도는 천이 기준 자세 가까이에서 시작했는지다(앞서 처진 자세를 잇지 않는다).
+    bool RestartsFromRest() noexcept {
+        Run(ClothRestartFrames);
         const Optional<float> height = Height();
-        return height.HasValue() && math::Abs(height.Value()) < ClothRestTolerance;
+        return height.HasValue() && height.Value() > ClothFallen;
     }
 
     bool HoldKey(bool down) noexcept {
@@ -140,7 +142,7 @@ TEST(MeshPreview_ClothFollowsRealtime) {
     REQUIRE(assets.ready);
     ClothBench bench(scene, worlds, assets);
     REQUIRE(bench.ready);
-    CHECK(bench.IsFresh());
+    CHECK(!bench.Height().HasValue());
     bench.Run(ClothFallFrames);
     CHECK(bench.GetWorld().State() == WorldState::Playing);
     REQUIRE(bench.HasFallen());
@@ -170,8 +172,8 @@ TEST(MeshPreview_ClothFollowsRealtime) {
     CHECK(bench.Height().HasValue() && bench.Height().Value() == hidden.Value());
 }
 
-// 칠할 마스크가 있으면 천을 멈추고 스킨 자세로 그린다. H를 누르는 동안과 칠하기를 끈 뒤에는 기준
-// 자세에서 다시 움직인다. 마스크가 없는 천을 고르면 멈추지 않는다.
+// 칠하기를 켜면 마스크를 고르지 않아도 천을 멈추고 스킨 자세로 그린다. H를 누르는 동안과 칠하기를
+// 끈 뒤에는 기준 자세에서 다시 움직인다.
 TEST(MeshPreview_ClothStopsWhilePainting) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -186,18 +188,19 @@ TEST(MeshPreview_ClothStopsWhilePainting) {
     ClothBench bench(scene, worlds, assets);
     REQUIRE(bench.ready);
     MeshEditorWindow& window = bench.Window();
-    window.SetClothPaintActive(true);
-    REQUIRE(window.Clothing()->State() != nullptr);
     bench.Run(ClothFallFrames);
     CHECK(bench.HasFallen());
 
+    window.SetClothPaintActive(true);
+    REQUIRE(window.Clothing()->State() != nullptr);
+    bench.Run(1);
+    CHECK(!bench.Height().HasValue());
     window.Clothing()->State()->SelectCloth(0);
     bench.Run(1);
     CHECK(!bench.Height().HasValue());
 
     CHECK(bench.HoldKey(true));
-    bench.Run(1);
-    CHECK(bench.IsFresh());
+    CHECK(bench.RestartsFromRest());
     bench.Run(ClothFallFrames);
     CHECK(bench.HasFallen());
     CHECK(bench.HoldKey(false));
@@ -214,14 +217,10 @@ TEST(MeshPreview_ClothStopsWhilePainting) {
     // 둘째 천에는 마스크가 없다.
     window.Clothing()->State()->SelectCloth(1);
     bench.Run(1);
-    CHECK(bench.IsFresh());
-    window.Clothing()->State()->SelectCloth(0);
-    bench.Run(1);
     CHECK(!bench.Height().HasValue());
 
     window.SetClothPaintActive(false);
-    bench.Run(1);
-    CHECK(bench.IsFresh());
+    CHECK(bench.RestartsFromRest());
     bench.Run(ClothFallFrames);
     CHECK(bench.HasFallen());
 }

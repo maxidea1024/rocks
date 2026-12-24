@@ -73,7 +73,7 @@ public:
     using HiddenSections = Delegate<Result<void>(uint32 meshLod, Array<uint32>& out)>;
     void SetHiddenSections(HiddenSections&& hidden) noexcept;
 
-    // 프레임마다 천을 멈출지 묻는 함수다. 참이면 천을 기준 자세로 그린다. 참이던 답이 거짓이 되면
+    // 프레임마다 천을 멈출지 묻는 함수다. 참이면 천을 스킨 자세로 그린다. 참이던 답이 거짓이 되면
     // 기준 자세에서 다시 움직인다(15.5절 3). 비우면 멈추지 않는다. 스킨 메시만 쓴다. 묻는 대상이
     // 부서지기 전에 비운다.
     using ClothStopped = Delegate<bool()>;
@@ -137,6 +137,8 @@ private:
     Result<Target> ReadTarget() const noexcept;
     // 로드된 메시의 경계다(기다리는 중이면 빈 값). 실패했으면 안내 글을 보인다.
     Optional<Box<double>> TargetBounds() noexcept;
+    // 스킨 메시의 기준 자세 경계다(천을 뺀 값 — 바닥과 하늘을 맞춘다). 로드 전이면 빈 값이다.
+    Optional<Box<double>> RestBounds() const noexcept;
     void OnStateChanged() noexcept;
     void ReleaseScene() noexcept;
 
@@ -157,6 +159,7 @@ private:
     Array<uint32> nextHidden_;
     bool failureShown_ = false;
     bool updateFailureReported_ = false;
+    bool clothFailureReported_ = false;
 };
 
 } // namespace rocks::editor

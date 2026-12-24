@@ -179,6 +179,10 @@ void EditorPreviewViewport::SetTargetBounds(TargetBounds&& bounds) noexcept {
     targetBounds_ = Move(bounds);
 }
 
+void EditorPreviewViewport::SetStageBounds(TargetBounds&& bounds) noexcept {
+    stageBounds_ = Move(bounds);
+}
+
 void EditorPreviewViewport::SetOnFocus(FocusHandler&& handler) noexcept {
     onFocus_ = Move(handler);
 }
@@ -425,7 +429,9 @@ bool EditorPreviewViewport::TryFrame() noexcept {
     }
 
     const Box<double>& box = bounds.Value();
-    Result<void> framed = scene_->FitToTarget(box);
+    const Optional<Box<double>> stage =
+        stageBounds_.IsBound() ? stageBounds_.Execute() : Optional<Box<double>>();
+    Result<void> framed = scene_->FitToTarget(stage.HasValue() ? stage.Value() : box);
     if (framed) {
         framed = view_->FrameBox(box.Center(), box.HalfExtents());
     }

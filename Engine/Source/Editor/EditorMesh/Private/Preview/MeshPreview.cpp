@@ -134,6 +134,8 @@ Result<void> MeshPreview::Build(const AssetEditorArgs& editor, MeshEditorKind ki
     viewport_->SetTargetBounds(EditorPreviewViewport::TargetBounds::CreateLambda(
         [self]() noexcept { return self->TargetBounds(); }));
     if (kind_ == MeshEditorKind::Skeletal) {
+        viewport_->SetStageBounds(EditorPreviewViewport::TargetBounds::CreateLambda(
+            [self]() noexcept { return self->RestBounds(); }));
         // 섹션 클릭과 F의 섹션 맞추기는 UE에서도 스킨 메시 편집기에만 있다.
         viewport_->SetOnPick(EditorPreviewViewport::PickHandler::CreateLambda(
             [self](const EditorPreviewPick& pick) noexcept { self->OnPick(pick); }));
@@ -250,6 +252,7 @@ void MeshPreview::ReleaseScene() noexcept {
         // view 토큰을 World보다 먼저 놓는다.
         viewport_->SetScene(nullptr);
         viewport_->SetTargetBounds({});
+        viewport_->SetStageBounds({});
         viewport_->SetOnPick({});
         viewport_->SetOnFocus({});
     }
@@ -279,8 +282,16 @@ void MeshPreview::UpdateFrame(double) noexcept {
     World& world = scene_->GetWorld();
     Result<void> updated = kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model)
                                                              : UpdateStatic(world, model);
+    // 천이 실패해도 섹션 표시는 따라간다.
     if (updated && kind_ == MeshEditorKind::Skeletal) {
-        updated = UpdateCloth(world);
+        const Result<void> cloth = UpdateCloth(world);
+        if (!cloth && !clothFailureReported_) {
+            Log::Error(LogEditorMesh,
+                       "The skeletal mesh preview could not simulate its clothing ({Error})",
+                       ErrorCodeName(cloth.Error()));
+        }
+
+        clothFailureReported_ = !cloth;
     }
 
     if (updated) {
@@ -566,6 +577,20 @@ Optional<Box<double>> MeshPreview::TargetBounds() noexcept {
     const ComponentBounds& bounds = read.Value().bounds;
     return Optional<Box<double>>(
         Box<double>{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent});
+}
+
+Optional<Box<double>> MeshPreview::RestBounds() const noexcept {
+    // 메시 컴포넌트는 원점에 배율 없이 놓으므로 메시 공간이 곧 World다.
+    Optional<Box<double>> rest;
+    const Result<void> read = scene_->GetWorld().With<SkeletalMeshComponent>(
+        component_, [&rest](SkeletalMeshComponent& value) noexcept {
+            if (const auto* const mesh = value.LoadedSkinnedMesh()) {
+                const ComponentBounds& bounds = mesh->bounds;
+                rest =
+                    Box<double>{bounds.origin - bounds.boxExtent, bounds.origin + bounds.boxExtent};
+            }
+        });
+    return read ? rest : Optional<Box<double>>();
 }
 
 bool MeshPreview::SelfCheck(const PanelSelfCheckContext& context) const noexcept {

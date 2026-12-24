@@ -75,7 +75,7 @@
    - `ApplyProfile(profile)`, `SetSkyRotation(degrees)`, `SetLightDirection(pitch, yaw)`, `SetEnvironmentVisible`, `SetFloorVisible`. 하늘 회전은 하늘 메시와 sky light의 cube 각을 함께 돌린다.
    - `UpdateFrame(seconds)`: host의 프레임 갱신이다. 장면이 `Create`에서 등록하고 소멸자에서 뺀다. 편집기가 부르지 않는다.
 4. **`EditorPreviewViewport`.** `EditorViewportView`와 등록 토큰, 안내 글을 묶은 요소다.
-   - `SetTargetBounds(delegate)`·`RequestFrame()`: 편집기가 대상 경계를 답하는 함수를 준다. 로드 전에는 빈 값이다. 크기가 정해지고 경계가 나오는 첫 장면 프레임에 바닥과 카메라를 한 번 맞춘다(시간으로 기다리지 않는다).
+   - `SetTargetBounds(delegate)`·`RequestFrame()`: 편집기가 대상 경계를 답하는 함수를 준다. 로드 전에는 빈 값이다. 크기가 정해지고 경계가 나오는 첫 장면 프레임에 바닥과 카메라를 한 번 맞춘다(시간으로 기다리지 않는다). 움직이는 대상은 `SetStageBounds`로 바닥과 하늘을 맞출 경계를 따로 준다(천이 도는 스킨 메시).
    - 재료: `EditorPreviewViewportArgs`(scenes·views·commands·menus)다. `SetScene(scene)`이 view 등록 토큰을 걸고 `SetScene(nullptr)`이 놓는다. 장면은 viewport보다 오래 산다.
    - 처음 방향은 UE 썸네일 궤도 기본값(Pitch −11.25°, Yaw −157.5°)이다. 에셋마다 저장하는 궤도 값은 ST8b가 더한다.
    - 키: 레벨 viewport와 같은 카메라 조작, F(대상 맞추기), K·L 끌기(하늘·빛 회전, 0.22°/픽셀).
