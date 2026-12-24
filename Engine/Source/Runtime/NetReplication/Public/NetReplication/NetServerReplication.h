@@ -314,7 +314,8 @@ public:
     ROCKS_NETREPLICATION_API NetRecordState RecordState(uint32 connection,
                                                         NetObjectId id) const noexcept;
 
-    // 이 연결이 지금 상태를 모두 확인했는지다. 메시지에도 들어가지 않아 보내지 못한 객체가 있으면
+    // 이 연결이 마지막 BeginPass가 담은 상태를 모두 확인했는지다. 그 뒤에 바뀐 것은 모른다. 없는
+    // 연결이면 참이다. 메시지에도 들어가지 않아 보내지 못한 객체가 있으면
     // 거짓이다.
     ROCKS_NETREPLICATION_API bool IsSettled(uint32 connection) const noexcept;
 
