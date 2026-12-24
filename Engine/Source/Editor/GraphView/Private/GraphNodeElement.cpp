@@ -365,6 +365,17 @@ void GraphNodeElement::SetAdvancedArrowState(GraphAdvancedArrowState state) noex
     InvalidatePaint();
 }
 
+void GraphNodeElement::SetPinCues(const Optional<GraphPinRef>& hovered,
+                                  const Optional<GraphPinRef>& marked) noexcept {
+    if (hovered == hoveredPinCue_ && marked == markedPinCue_) {
+        return;
+    }
+
+    hoveredPinCue_ = hovered;
+    markedPinCue_ = marked;
+    InvalidatePaint();
+}
+
 void GraphNodeElement::SetRerouteColor(LinearColor color, bool inactive) noexcept {
     if (color == rerouteColor_ && inactive == rerouteInactive_) {
         return;
@@ -677,6 +688,48 @@ Result<void> GraphNodeElement::PaintPinIcon(ui::PaintList& list, int32 layer,
                             LinearColor{1, 1, 1, 1}, layer);
 }
 
+Result<void> GraphNodeElement::PaintPinCues(ui::PaintList& list, int32 layer,
+                                            const ui::Geometry& geometry) const noexcept {
+    // 표시한 핀 위에 포인터가 있으면 진한 바탕 하나만 칠한다.
+    const bool same = hoveredPinCue_ && markedPinCue_ && *hoveredPinCue_ == *markedPinCue_;
+    const Optional<GraphPinRef> cues[] = {same ? Optional<GraphPinRef>() : hoveredPinCue_,
+                                          markedPinCue_};
+    const LinearColor colors[] = {style_.hoveredPinColor, style_.markedPinColor};
+    for (usize cue = 0; cue < sizeof(cues) / sizeof(cues[0]); ++cue) {
+        if (!cues[cue] || !(cues[cue]->node == content_.node)) {
+            continue;
+        }
+
+        const bool input = cues[cue]->direction == nodegraph::PinDirection::Input;
+        const Array<GraphNodePinContent>& pins = input ? content_.inputs : content_.outputs;
+        const Array<GraphPinRowLayout>& rows = input ? layout_.inputs : layout_.outputs;
+        for (usize index = 0; index < pins.Size() && index < rows.Size(); ++index) {
+            if (!(pins[index].key == cues[cue]->pin)) {
+                continue;
+            }
+
+            Box2<float> box = rows[index].widget;
+            float radius = style_.pinCueRadius;
+            if (content_.reroute) {
+                const Vec2 grown{style_.pinCueRadius, style_.pinCueRadius};
+                box = Box2<float>(rows[index].icon.min - grown, rows[index].icon.max + grown);
+                radius = box.Size().y * 0.5f;
+            }
+
+            if (auto painted = list.TryAddBrush(BoxGeometry(geometry, box),
+                                                FillBrush(Vec4{radius, radius, radius, radius}),
+                                                colors[cue], layer);
+                !painted) {
+                return painted;
+            }
+
+            break;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> GraphNodeElement::PaintReroute(ui::PaintList& list, int32 layer,
                                             const ui::Geometry& geometry) const noexcept {
     if (layout_.outputs.IsEmpty()) {
@@ -803,6 +856,10 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     }
 
     if (content_.reroute) {
+        if (auto painted = PaintPinCues(list, layer, geometry); !painted) {
+            return painted;
+        }
+
         if (auto painted = PaintReroute(list, layer, geometry); !painted) {
             return painted;
         }
@@ -866,6 +923,10 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
         if (auto painted = fill(divider, faded(style_.titleDividerColor)); !painted) {
             return painted;
         }
+    }
+
+    if (auto painted = PaintPinCues(list, layer, geometry); !painted) {
+        return painted;
     }
 
     // 핀 그림.

@@ -143,6 +143,13 @@ ui::PointerReply GraphCanvas::PressPin(const ui::PointerEvent& event, const Grap
     }
 
     RecordPress(event);
+    if (press == GraphPinPress::Mark) {
+        // 떼면 표시하고 끌면 연결을 복사한다(11.4.15절 GD-V129).
+        pressPin_ = pin;
+        leftGesture_ = LeftGesture::PinMark;
+        return {.handled = true, .capture = true};
+    }
+
     if (press == GraphPinPress::Connect) {
         const GraphPinRef pins[] = {pin};
         const ui::PointerReply reply = BeginConnect(Span<const GraphPinRef>(pins), pin, local);
@@ -154,12 +161,26 @@ ui::PointerReply GraphCanvas::PressPin(const ui::PointerEvent& event, const Grap
         return reply;
     }
 
-    // 옮기기·복사는 간선의 건너편 핀들에서 끈다(UE 448–513행 — 중복 없이 간선 순서).
+    // 옮기기는 간선의 건너편 핀들에서 끈다(UE 448–513행).
     Array<GraphPinRef> others(allocator_);
+    if (auto collected = CollectOppositePins(edges.View(), pin.direction, others); !collected) {
+        Log::Warning(LogGraphView, "A graph canvas could not start a pin connection ({Error})",
+                     ErrorCodeName(collected.Error()));
+        return {.handled = true};
+    }
+
+    return StartConnectMove(edges.View(), others.View(), pin,
+                            Text(Loc("GraphView.MovePinLinks", "Move Pin Links")), local);
+}
+
+Result<void> GraphCanvas::CollectOppositePins(Span<const nodegraph::GraphEdge> edges,
+                                              nodegraph::PinDirection direction,
+                                              Array<GraphPinRef>& out) noexcept {
+    out.Clear();
     for (const nodegraph::GraphEdge& edge : edges) {
-        const GraphPinRef other = OppositeConnectPin(edge, pin.direction);
+        const GraphPinRef other = OppositeConnectPin(edge, direction);
         bool seen = false;
-        for (const GraphPinRef& kept : others) {
+        for (const GraphPinRef& kept : out) {
             seen = seen || kept == other;
         }
 
@@ -167,19 +188,12 @@ ui::PointerReply GraphCanvas::PressPin(const ui::PointerEvent& event, const Grap
             continue;
         }
 
-        if (auto pushed = others.TryPushBack(other); !pushed) {
-            Log::Warning(LogGraphView, "A graph canvas could not start a pin connection ({Error})",
-                         ErrorCodeName(pushed.Error()));
-            return {.handled = true};
+        if (auto pushed = out.TryPushBack(other); !pushed) {
+            return pushed;
         }
     }
 
-    if (press == GraphPinPress::CopyLinks) {
-        return BeginConnect(others.View(), pin, local);
-    }
-
-    return StartConnectMove(edges.View(), others.View(), pin,
-                            Text(Loc("GraphView.MovePinLinks", "Move Pin Links")), local);
+    return Result<void>::Success();
 }
 
 Optional<ui::PointerReply> GraphCanvas::PressWire(const ui::PointerEvent& event,
@@ -192,13 +206,11 @@ Optional<ui::PointerReply> GraphCanvas::PressWire(const ui::PointerEvent& event,
         return {};
     }
 
-    const nodegraph::GraphEdge edges[] = {hit.edge};
-    if (press == GraphWirePress::BreakLink) {
-        // UE BreakSinglePinLink(자르기 끔 — 누를 때).
-        BreakEdges(Span<const nodegraph::GraphEdge>(edges),
-                   Text(Loc("GraphView.BreakPinLink", "Break Pin Link")));
-        return ui::PointerReply{.handled = true};
+    if (press == GraphWirePress::Slice) {
+        return BeginSlice(event, hit, local);
     }
+
+    const nodegraph::GraphEdge edges[] = {hit.edge};
 
     // 커서에 가까운 끝(hit.direction)을 떼고 그 건너편 끝 핀에서 끈다(UE
     // OnMouseDownDisconnectClosestPinFromWire).
@@ -412,6 +424,12 @@ void GraphCanvas::UpdateConnectTarget(const Optional<GraphPinRef>& target, bool 
     }
 
     connectTarget_ = target;
+    UpdatePinCues(false);
+    BuildFeedback(connectPins_.View(), target);
+}
+
+void GraphCanvas::BuildFeedback(Span<const GraphPinRef> starts,
+                                const Optional<GraphPinRef>& target) noexcept {
     connectChecks_.Clear();
     Array<GraphConnectLine> lines(allocator_);
     Result<void> built = Result<void>::Success();
@@ -429,7 +447,7 @@ void GraphCanvas::UpdateConnectTarget(const Optional<GraphPinRef>& target, bool 
             }
         } else {
             const nodegraph::GraphReadView view = read.Value().View();
-            for (const GraphPinRef& start : connectPins_) {
+            for (const GraphPinRef& start : starts) {
                 // 시작 핀 자신은 판정하지 않는다(UE FDragConnection::HoverTargetChanged).
                 if (start == *target) {
                     continue;
@@ -669,6 +687,7 @@ void GraphCanvas::DiscardConnect() noexcept {
     const bool had = !connectPins_.IsEmpty() || connectTarget_ || !connectMessages_.IsEmpty();
     connectPins_.Clear();
     connectTarget_.Reset();
+    markTarget_.Reset();
     connectChecks_.Clear();
     connectMessages_.Clear();
     connectTexts_.Clear();
@@ -677,6 +696,7 @@ void GraphCanvas::DiscardConnect() noexcept {
         return;
     }
 
+    UpdatePinCues(false);
     nodes_.ForEach([](const Guid& id, NodeEntry& entry) noexcept {
         (void)id;
         if (entry.element.Get() != nullptr) {

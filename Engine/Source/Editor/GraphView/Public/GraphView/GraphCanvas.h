@@ -21,6 +21,7 @@
 #include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
+#include <GraphView/GraphSliceLine.h>
 #include <GraphView/GraphViewModel.h>
 #include <GraphView/GraphViewStates.h>
 #include <GraphView/GraphViewTransform.h>
@@ -411,6 +412,17 @@ public:
     const Optional<GraphPinRef>& HoveredPin() const noexcept {
         return hoveredPin_;
     }
+
+    // Shift+클릭으로 표시한 핀이다(11.4.15절 GD-V129 — 다른 핀을 Shift+클릭하면 둘을 잇는다).
+    const Optional<GraphPinRef>& MarkedPin() const noexcept {
+        return markedPin_;
+    }
+
+    // 지금 그리는 자르기 선이다(패널 좌표 — 11.4.15절 GD-V128). 자르는 중이 아니거나, 아직 문턱
+    // 안이거나, Alt를 뗀 동안이면 비었다.
+    Optional<GraphSliceLine> SliceLine() const noexcept;
+    // 자르기 선에 걸린 연결선 수다(마지막 배치 — 시험·진단).
+    usize SlicedWireCount() const noexcept;
 
     // hover 연결선이다(노드 밖 연결선 위 — NG5b2).
     const Optional<nodegraph::GraphEdge>& HoveredWire() const noexcept {
@@ -883,6 +895,10 @@ private:
         Marquee,
         // 핀에서 연결 drag 중이다(NG5d — 문턱 없이 누를 때부터).
         Connect,
+        // 자르기 선을 긋는 중이다(11.4.15절 GD-V128 — 문턱 안에서 떼면 누른 연결선 하나).
+        Slice,
+        // 핀을 Shift로 눌렀다(문턱 안에서 떼면 표시, 넘으면 연결 복사 — 11.4.15절 GD-V129).
+        PinMark,
         // 고급 핀 화살표 줄을 눌렀다(11.4.11절 ME0c — 놓을 때 줄 위면 펼치기·접기, drag 없음).
         ArrowPress,
         // 취소·실패한 몸짓이다(버튼을 뗄 때 capture만 놓는다).
@@ -966,11 +982,69 @@ private:
     // 핀 누름이다(수식키로 연결 drag·끊기·옮기기·복사 — NG5d2 GD-V38).
     ui::PointerReply PressPin(const ui::PointerEvent& event, const GraphPinRef& pin,
                               Vec2 local) noexcept;
-    // 연결선 누름이다(Alt 끊기·Ctrl 옮기기 — GD-V39). marquee로 넘기면 비었다.
+    // 연결선 누름이다(Alt 자르기·Ctrl 옮기기 — GD-V39·GD-V128). marquee로 넘기면 비었다.
     Optional<ui::PointerReply> PressWire(const ui::PointerEvent& event, const GraphHit& hit,
                                          Vec2 local) noexcept;
+    // 왼쪽 몸짓이 하던 일을 지금까지의 결과로 끝낸다(오른쪽 버튼이 확대로 넘겨받을 때 — GD-V130).
+    // 끝낼 수 없는 몸짓(연결·자르기·핀 표시·화살표 줄)이면 그대로 두고 거짓이다.
+    bool YieldLeftGesture() noexcept;
+    // marquee 미리보기를 선택으로 정한다.
+    void CommitMarquee() noexcept;
+
+    // 연결선 편집이다(GraphCanvasWireEdit.cpp — 11.4.15절 NG6c2).
+    // 지금 그래프를 고칠 수 있는지다(열린 쓰기 모델).
+    bool WiresEditable() const noexcept;
+    // edge 위 graphPoint에 재경유를 넣고 그것만 고른다(GD-V127).
+    void InsertRerouteOn(const nodegraph::GraphEdge& edge, Vec2 graphPoint) noexcept;
+    // 자르기를 시작한다. wire는 누른 자리의 연결선이다(없으면 비었다).
+    ui::PointerReply BeginSlice(const ui::PointerEvent& event, const Optional<GraphHit>& wire,
+                                Vec2 local) noexcept;
+    // 걸린 연결선을 표시하고 점선을 놓는다(배치에서 — 연결선을 놓은 뒤).
+    void PlaceSlice() noexcept;
+    // 놓는다: Alt를 누르고 있으면 걸린 연결을 끊는다.
+    void EndSlice(const ui::PointerEvent& event) noexcept;
+    // line에 걸린 보이는 연결선이다. 오류: 할당 실패.
+    Result<void> CollectSlicedWires(const GraphSliceLine& line,
+                                    Array<nodegraph::GraphEdge>& out) const noexcept;
+
+    // 핀 표시다(GraphCanvasPinMark.cpp — 11.4.15절 GD-V129).
+    // 문턱을 넘은 Shift 끌기다. 연결이 있으면 건너편 핀들에서 끌고(복사), 없으면 끝난다.
+    void StartPinCopy(Vec2 local) noexcept;
+    // Shift+클릭이다: 표시하거나, 표시한 핀과 잇거나, 같은 핀이면 지운다. local은 클릭한 자리다.
+    void ClickMarkPin(const GraphPinRef& pin, Vec2 local) noexcept;
+    void SetMarkedPin(const Optional<GraphPinRef>& pin) noexcept;
+    // 표시한 핀에서 over까지 이을 때의 두 핀이다(재경유 점은 상대와 반대 방향의 핀을 고른다).
+    // 표시한 핀이 없거나 같은 핀이면 거짓이다.
+    bool ResolveMarkPins(const GraphPinRef& over, GraphPinRef& start,
+                         GraphPinRef& target) const noexcept;
+    // 표시한 동안 over에 이을 수 있는지를 상자로 보인다(비었거나 같은 핀이면 지운다). force면 같은
+    // 핀이어도 다시 판정한다.
+    void ShowMarkFeedback(const Optional<GraphPinRef>& over, bool force) noexcept;
+    // 피드백 상자를 커서(패널) 옆에 둔다.
+    void AnchorMarkFeedback(Vec2 local) noexcept;
+    // 배치가 노드를 맞춘 뒤 표시한 핀이 아직 있는지 본다(없거나 읽기 전용이면 지운다).
+    void ValidateMark() noexcept;
+    // 올라간 핀과 표시한 핀의 바탕을 노드 Element에 맞춘다. force면 같아도 다시 건다(Element를 새로
+    // 만든 뒤).
+    void UpdatePinCues(bool force) noexcept;
+    // hover·표시한 핀으로 연결선 강조 대상을 정한다.
+    void UpdateEmphasis() noexcept;
+
+    // 오른쪽 버튼 pan·확대다(GraphCanvasPan.cpp — 11.4.15절 GD-V130).
+    ui::PointerReply BeginPan(const ui::PointerEvent& event, Vec2 local) noexcept;
+    ui::PointerReply MovePan(const ui::PointerEvent& event) noexcept;
+    ui::PointerReply EndPan(const ui::PointerEvent& event) noexcept;
+    // pan 대신 확대할지다(왼쪽·가운데 버튼이나 Alt를 함께 누름).
+    bool PanZooms(const ui::PointerEvent& event) const noexcept;
+    // 움직이지 않은 오른쪽 클릭의 문맥 메뉴다.
+    void OpenMenuUnderPress(uint32 user) noexcept;
+
     // 누른 포인터를 기록한다(몸짓 시작).
     void RecordPress(const ui::PointerEvent& event) noexcept;
+    // edges의 건너편 핀(중복 없이 간선 순서)을 out에 모은다. direction은 이쪽 핀의 방향이다.
+    Result<void> CollectOppositePins(Span<const nodegraph::GraphEdge> edges,
+                                     nodegraph::PinDirection direction,
+                                     Array<GraphPinRef>& out) noexcept;
     // 지금 그래프에서 pin에 닿은 간선을 out에 모은다(그래프 간선 순서).
     Result<void> CollectPinEdges(const GraphPinRef& pin, Array<nodegraph::GraphEdge>& out) noexcept;
     // edges를 Execute 하나로 끊는다(실패는 Warning).
@@ -994,6 +1068,9 @@ private:
     void DiscardConnect() noexcept;
     // 대상을 바꾸고(force면 같아도) 시작 핀마다 다시 판정해 피드백을 만든다.
     void UpdateConnectTarget(const Optional<GraphPinRef>& target, bool force) noexcept;
+    // starts와 target을 판정해 피드백 문구와 상자를 만든다(target이 비면 "새 노드" 줄이다).
+    void BuildFeedback(Span<const GraphPinRef> starts,
+                       const Optional<GraphPinRef>& target) noexcept;
     // 시작 핀 start와 other를 판정한다.
     Result<nodegraph::ConnectCheck> CheckConnectPins(const nodegraph::GraphReadView& view,
                                                      const GraphPinRef& start,
@@ -1342,8 +1419,13 @@ private:
     // hover 핀·연결선을 바꾸고 연결선 층 강조 대상을 정한다(핀은 연결이 있을 때만 — GD-V15).
     void SetHover(const Optional<GraphPinRef>& pin,
                   const Optional<nodegraph::GraphEdge>& wire) noexcept;
-    // hover 핀의 툴팁을 달거나 뗀다(GraphCanvasActivity.cpp). hover 핀이 바뀔 때 부른다.
+    // hover 핀이나 연결선의 툴팁을 달거나 뗀다(GraphCanvasActivity.cpp). hover가 바뀔 때 부른다.
     void UpdatePinToolTip() noexcept;
+    // 연결선 툴팁의 두 끝이다(11.4.15절 GD-V132). 끝 핀이 없으면 거짓이다.
+    bool HoveredWireEnds(PinSlot& from, PinSlot& to) const noexcept;
+    // 그 글이다(접근성 설명 — 줄마다 노드 제목이나 핀 이름).
+    Text HoveredWireToolTip() const noexcept;
+    Result<SharedPtr<ui::Element>> MakeWireToolTip() noexcept;
     // 포인터 아래 핀의 툴팁 글이다(없으면 빈 Text).
     Text HoveredPinToolTip() const noexcept;
     Result<SharedPtr<ui::Element>> MakePinToolTip() noexcept;
@@ -1452,6 +1534,8 @@ private:
     bool panning_ = false;
     Vec2 panGraphPoint_{};
     float panTravel_ = 0;
+    // 확대로 쓴 이동량 가운데 아직 배율 단계가 되지 않은 나머지다(GD-V130).
+    float panZoomTravel_ = 0;
     Vec2 panLastWindow_{};
     // 선택(NG5c)이다: 선택 집합, marquee 미리보기(previewActive_일 때 그린다), 알림.
     OrderedSet<Guid> selection_;
@@ -1496,6 +1580,20 @@ private:
     bool renameSwallowText_ = false;
     Vec2 dragAnchorStart_{};
     Vec2 dragDelta_{};
+    // 누른 자리의 연결선이다(자르기·Shift 클릭 — GD-V128·GD-V129).
+    Optional<GraphHit> pressWire_;
+    // 자르기 선의 두 끝이다(그래프 좌표).
+    Vec2 sliceStart_{};
+    Vec2 sliceEnd_{};
+    // Shift로 누른 핀, 표시한 핀, 표시한 핀과 이을 수 있는지 보이는 상대 핀이다(GD-V129).
+    GraphPinRef pressPin_;
+    Optional<GraphPinRef> markedPin_;
+    Optional<GraphPinRef> markTarget_;
+    // 배치에서 markTarget_을 다시 판정한다.
+    bool markStale_ = false;
+    // 바탕을 건 핀이다(올라간 핀, 표시한 핀).
+    Optional<GraphPinRef> cueHovered_;
+    Optional<GraphPinRef> cueMarked_;
     // 연결 drag(NG5d1)다: 시작 핀, 커서(패널 좌표), 대상 핀과 그 판정(시작 핀 순서 — 시작 핀
     // 자신은 건너뜀), 피드백 문구(GraphConnectMessage 값), 바깥 변경 표지, drop 처리기.
     Array<GraphPinRef> connectPins_;

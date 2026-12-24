@@ -14,7 +14,7 @@ namespace rocks::editor {
 namespace {
 
 bool SameEmphasis(const GraphWireEmphasis& left, const GraphWireEmphasis& right) noexcept {
-    if (left.pins.Size() != right.pins.Size() ||
+    if (left.immediate != right.immediate || left.pins.Size() != right.pins.Size() ||
         static_cast<bool>(left.wire) != static_cast<bool>(right.wire)) {
         return false;
     }
@@ -132,8 +132,10 @@ void GraphWireLayer::SetEmphasis(const GraphWireEmphasis& emphasis, float darkFr
 
     darkFraction_ = darkFraction;
     if (changed) {
+        const bool running = emphasisImmediate_ && emphasis.immediate;
         emphasisPins_.Clear();
         emphasisWire_ = emphasis.wire;
+        emphasisImmediate_ = emphasis.immediate;
         if (auto kept = emphasisPins_.TryAppend(emphasis.pins); !kept) {
             Log::Warning(LogGraphView, "A graph wire layer could not keep its emphasis ({Error})",
                          ErrorCodeName(kept.Error()));
@@ -141,16 +143,18 @@ void GraphWireLayer::SetEmphasis(const GraphWireEmphasis& emphasis, float darkFr
         }
 
         // 대상이 바뀌면 그 프레임 시각부터 다시 잰다(UE도 hover가 바뀐 시각부터 지연을 센다).
-        // 연결선 hover는 지연 없이 바로 fade를 시작한다(UE SGraphPanel::OnSplineHoverStateChanged가
-        // 시작 시각을 지연만큼 당긴다).
-        hoverStart_ = FindFrameTime().current;
-        if (emphasisWire_) {
-            hoverStart_ -= GraphWireHoverFadeDelay;
-        }
+        // 연결선 hover와 표시한 핀은 지연 없이 바로 fade를 시작한다(UE SGraphPanel::
+        // OnSplineHoverStateChanged가 시작 시각을 지연만큼 당긴다).
+        if (!running) {
+            hoverStart_ = FindFrameTime().current;
+            if (emphasisWire_ || emphasisImmediate_) {
+                hoverStart_ -= GraphWireHoverFadeDelay;
+            }
 
-        fadeTimer_.Reset();
-        if (!Emphasis().Empty()) {
-            StartFade();
+            fadeTimer_.Reset();
+            if (!Emphasis().Empty()) {
+                StartFade();
+            }
         }
     }
 
@@ -191,8 +195,8 @@ void GraphWireLayer::StepFade() noexcept {
 }
 
 bool GraphWireLayer::Emphasized(const GraphWireEntry& wire) const noexcept {
-    if (emphasisWire_) {
-        return SameGraphEdgeEnds(*emphasisWire_, wire.edge);
+    if (emphasisWire_ && SameGraphEdgeEnds(*emphasisWire_, wire.edge)) {
+        return true;
     }
 
     for (const GraphPinRef& pin : emphasisPins_) {
@@ -278,6 +282,10 @@ Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
         wire.painted = emphasis
                            ? ApplyWireEmphasis(wire.look, Emphasized(wire), darkFraction_, fraction)
                            : wire.look;
+        if (wire.sliced) {
+            wire.painted.color.a *= GraphSlicedWireAlpha;
+        }
+
         const GraphWireActivity activity =
             activity_.IsBound() ? activity_.Execute(wire.edge) : GraphWireActivity{};
         wire.painted = ApplyWireActivity(wire.painted, activity);

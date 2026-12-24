@@ -669,7 +669,8 @@ TEST(GraphView_CanvasConnectModelChanges) {
 }
 
 // Alt 핀 누름은 그 핀의 간선을 모두 끊는다(Execute 하나 — undo하면 돌아온다, drag 없음). 간선
-// 없는 핀은 불변이다. Alt 연결선 누름은 그 간선 하나만 끊는다(NG5d2 GD-V38·GD-V39).
+// 없는 핀은 불변이다. 움직이지 않은 Alt 연결선 클릭은 그 간선 하나만 끊는다(NG5d2 GD-V38,
+// 11.4.15절 GD-V128 — 놓을 때다).
 TEST(GraphView_CanvasConnectBreak) {
     ConnectBench connect;
     REQUIRE(connect.ok);
@@ -702,11 +703,12 @@ TEST(GraphView_CanvasConnectBreak) {
     CHECK(connect.EdgeCount() == edges);
     CHECK(!connect.bench.model->CanUndo());
 
-    // Alt 연결선 누름은 그 간선만 끊는다(같은 출력 핀의 다른 간선은 남는다).
+    // Alt 연결선 클릭은 그 간선만 끊는다(같은 출력 핀의 다른 간선은 남는다).
     const Vec2 wire = connect.WirePoint(SampleParamA, env.pinValue, SampleAdd, env.pinA, 0.5f);
     REQUIRE(canvas.HitTestGraph(wire).kind == editor::GraphHitKind::Wire);
     REQUIRE(connect.Down(wire));
     CHECK(!canvas.ConnectDragOpen());
+    CHECK(connect.EdgeCount() == edges);
     REQUIRE(connect.Up(wire));
     REQUIRE(connect.Key(input::Key::LeftAlt, false));
     CHECK(connect.EdgeCount() == edges - 1);
@@ -930,8 +932,9 @@ TEST(GraphView_CanvasConnectMoveWire) {
     CHECK(connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
 }
 
-// Shift 핀 누름은 복사다(문서 불변으로 건너편 핀에서 끌고 놓으면 새 간선만 더한다). 간선 없는
-// Shift 핀과 Shift 연결선 누름은 연결 drag가 아니다.
+// Shift 핀 끌기는 복사다(문턱을 넘으면 문서 불변으로 건너편 핀에서 끌고, 놓으면 새 간선만
+// 더한다). 간선 없는 Shift 핀과 Shift 연결선 끌기는 연결 drag가 아니다. 움직이지 않은 Shift 클릭은
+// 핀 표시다(GraphCanvasPinMarkTests).
 TEST(GraphView_CanvasConnectCopy) {
     ConnectBench connect;
     REQUIRE(connect.ok);
@@ -944,12 +947,13 @@ TEST(GraphView_CanvasConnectCopy) {
     REQUIRE(connect.Key(input::Key::LeftShift, true));
 
     REQUIRE(connect.Down(addA));
+    CHECK(!canvas.ConnectDragOpen());
+    REQUIRE(connect.Move(defaultsA));
     CHECK(canvas.ConnectDragOpen());
     CHECK(!canvas.ConnectMoveOpen());
     REQUIRE(canvas.ConnectStartPins().Size() == 1);
     CHECK(canvas.ConnectStartPins()[0] == paramA);
     CHECK(connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
-    REQUIRE(connect.Move(defaultsA));
     REQUIRE(connect.Up(defaultsA));
     CHECK(connect.EdgeCount() == edges + 1);
     CHECK(connect.HasEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA));
@@ -961,23 +965,29 @@ TEST(GraphView_CanvasConnectCopy) {
     // Shift를 쥔 채 Esc는 복사 drag를 버린다. 간선 둘인 핀은 건너편 핀 둘에서 끈다.
     const Vec2 paramAValue = connect.Pin(SampleParamA, PinDirection::Output, env.pinValue);
     REQUIRE(connect.Down(paramAValue));
+    REQUIRE(connect.Move(EmptyPoint));
     CHECK(canvas.ConnectStartPins().Size() == 2);
     CHECK(canvas.PreviewWireCount() == 2);
     CHECK(connect.Escape(false, true));
     CHECK(!canvas.ConnectDragOpen());
-    REQUIRE(connect.Up(paramAValue));
+    REQUIRE(connect.Up(EmptyPoint));
     CHECK(connect.EdgeCount() == edges);
 
-    // 간선 없는 Shift 핀은 drag하지 않는다(UE MarkedPin — NG6).
+    // 간선 없는 Shift 핀은 끌어도 연결 drag가 아니고, 표시하지도 않는다(UE MarkedPin은 클릭이다).
     REQUIRE(connect.Down(defaultsA));
+    REQUIRE(connect.Move(EmptyPoint));
     CHECK(!canvas.ConnectDragOpen());
-    REQUIRE(connect.Up(defaultsA));
+    REQUIRE(connect.Up(EmptyPoint));
+    CHECK(!canvas.MarkedPin());
 
-    // Shift 연결선 누름은 marquee다(연결 drag·끊기 없음).
+    // Shift 연결선 끌기는 marquee다(연결 drag·끊기 없음).
     const Vec2 wire = connect.WirePoint(SampleParamA, env.pinValue, SampleAdd, env.pinA, 0.5f);
     REQUIRE(connect.Down(wire));
     CHECK(!canvas.ConnectDragOpen());
-    REQUIRE(connect.Up(wire));
+    REQUIRE(connect.Move(EmptyPoint));
+    CHECK(canvas.MarqueeBox());
+    REQUIRE(connect.Up(EmptyPoint));
+    CHECK(!canvas.MarkedPin());
     REQUIRE(connect.Key(input::Key::LeftShift, false));
     CHECK(connect.EdgeCount() == edges);
     CHECK(!connect.bench.model->CanUndo());

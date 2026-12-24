@@ -619,4 +619,30 @@ TEST(GraphView_RerouteEmphasis) {
     CHECK(shows(middle, {false, false, true, false, false}));
 }
 
+// 재경유 점의 표시: 점을 Shift+클릭하면 출력 핀을 표시한다. 표시한 핀이 출력이면 점의 입력에 잇고,
+// 표시한 점에서 입력 핀을 누르면 출력에서 잇는다. 같은 점은 지운다.
+TEST(GraphView_RerouteMark) {
+    RerouteBench reroute;
+    REQUIRE(reroute.ok);
+    GraphCanvas& canvas = reroute.Canvas();
+    TestEnv& env = reroute.bench.env;
+    REQUIRE(reroute.Key(input::Key::LeftShift, true));
+    REQUIRE(reroute.Click(reroute.Pin(SampleParamA, PinDirection::Output, env.pinValue)));
+    REQUIRE(canvas.MarkedPin());
+    REQUIRE(reroute.Click(reroute.Dot(SecondReroute)));
+    CHECK(!canvas.MarkedPin());
+    CHECK(reroute.HasEdge(MakeEdge(SampleParamA, env.pinValue, SecondReroute, env.pinIn)));
+    CHECK(!reroute.HasEdge(reroute.FirstToSecond()));
+
+    REQUIRE(reroute.Click(reroute.Dot(SampleReroute)));
+    REQUIRE(canvas.MarkedPin());
+    CHECK(canvas.MarkedPin()->direction == PinDirection::Output);
+    REQUIRE(reroute.Click(reroute.Dot(SampleReroute)));
+    CHECK(!canvas.MarkedPin());
+    REQUIRE(reroute.Click(reroute.Dot(SampleReroute)));
+    REQUIRE(reroute.Click(reroute.Pin(SampleAdd, PinDirection::Input, env.pinA)));
+    CHECK(reroute.HasEdge(MakeEdge(SampleReroute, env.pinOut, SampleAdd, env.pinA)));
+    REQUIRE(reroute.Key(input::Key::LeftShift, false));
+}
+
 } // namespace graph_canvas_reroute_tests_file

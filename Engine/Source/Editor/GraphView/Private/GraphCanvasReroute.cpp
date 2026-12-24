@@ -201,4 +201,27 @@ Optional<GraphPinRef> GraphCanvas::ResolveConnectTarget(const GraphHit& hit) con
     return ReroutePin(hit.node, OtherDirection(connectPins_[0].direction));
 }
 
+bool GraphCanvas::ResolveMarkPins(const GraphPinRef& over, GraphPinRef& start,
+                                  GraphPinRef& target) const noexcept {
+    if (!markedPin_) {
+        return false;
+    }
+
+    start = *markedPin_;
+    target = over;
+    const bool dotStart = RerouteDot(start.node) != nullptr;
+    const bool dotTarget = RerouteDot(target.node) != nullptr;
+    if (start == target || (dotStart && start.node == target.node)) {
+        return false;
+    }
+
+    if (dotTarget) {
+        target = *ReroutePin(target.node, OtherDirection(start.direction));
+    } else if (dotStart) {
+        start = *ReroutePin(start.node, OtherDirection(target.direction));
+    }
+
+    return true;
+}
+
 } // namespace rocks::editor

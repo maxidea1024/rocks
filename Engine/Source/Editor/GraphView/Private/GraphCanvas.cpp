@@ -186,10 +186,6 @@ Guid GraphOwningNode(const nodegraph::GraphDocument& document, Guid node) noexce
     return Guid{};
 }
 
-float Length(Vec2 value) noexcept {
-    return math::Sqrt(value.x * value.x + value.y * value.y);
-}
-
 } // namespace
 
 GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept
@@ -342,6 +338,7 @@ Result<void> GraphCanvas::SetModel(const SharedPtr<GraphViewModel>& model) noexc
     (void)CancelInteraction();
     CloseCommentRename(true, CommentRenameFocused());
     ClearSelection();
+    SetMarkedPin({});
     // 메뉴 항목은 옛 문서·등록표를 빌린다.
     CloseActionMenu();
     CloseContextMenu();
@@ -421,6 +418,7 @@ Result<void> GraphCanvas::SetGraph(Guid graph) noexcept {
     (void)CancelInteraction();
     CloseCommentRename(true, CommentRenameFocused());
     ClearSelection();
+    SetMarkedPin({});
     CloseActionMenu();
     CloseContextMenu();
     jumpPending_.Reset();
@@ -547,6 +545,12 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         }
     }
 
+    // 표시한 핀과의 판정은 바깥 변경으로 바뀔 수 있다.
+    if (markStale_) {
+        markStale_ = false;
+        ShowMarkFeedback(hoveredPin_, true);
+    }
+
     if (commentLayer_.Get() != nullptr) {
         const float scale = MeasuredLayoutScale();
         if (auto measured = commentLayer_->Prepass(scale > 0.0f ? scale : 1.0f); !measured) {
@@ -624,6 +628,7 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
 
     PlaceWires(geometry.size);
     PlaceConnectPreview();
+    PlaceSlice();
     if (auto wired = wireLayer_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {})); !wired) {
         return wired;
     }
@@ -713,12 +718,7 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             break;
         }
 
-        // UE: 오른쪽 버튼은 바로 capture·고정밀 이동(커서 잠금)이고 움직이면 pan이다.
-        panning_ = true;
-        panGraphPoint_ = view_.PanelToGraph(*local);
-        panTravel_ = 0.0f;
-        panLastWindow_ = event.position;
-        return {.handled = true, .capture = true, .lockCursor = true};
+        return BeginPan(event, *local);
     case ui::PointerEventType::Move: {
         if (!panning_) {
             // capture 없는 이동은 hover 핀·연결선을 기억한다(강조 — NG5b2).
@@ -737,6 +737,9 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
 
             SetHover(pin, wire);
             SetHoverNode(node);
+            // 표시한 핀이 있으면 그 핀과 이을 수 있는지 보인다(11.4.15절 GD-V129).
+            ShowMarkFeedback(pin, false);
+            AnchorMarkFeedback(*local);
             // 화살표 줄 단추 바탕이다(11.4.11절 ME0c — 바꿀 수 있을 때만). 누르는 중의 바탕은
             // 누른 포인터의 이동만 바꾼다(다른 포인터 hover가 지우지 않게).
             if (leftGesture_ != LeftGesture::ArrowPress) {
@@ -749,89 +752,14 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             break;
         }
 
-        const Vec2 windowDelta = event.hasDelta ? event.delta : event.position - panLastWindow_;
-        panLastWindow_ = event.position;
-        panTravel_ += Length(windowDelta);
-        // 창 이동량을 로컬 이동량으로 바꾼다(부모 배율·회전).
-        const Optional<Vec2> from = Local(event.position);
-        const Optional<Vec2> to = Local(event.position + windowDelta);
-        if (from && to && !(windowDelta.x == 0.0f && windowDelta.y == 0.0f)) {
-            fitPending_ = false;
-            jumpPending_.Reset();
-            fitSelectionPending_ = false;
-            view_.Pan(*to - *from);
-            ViewChanged();
-        }
-
-        // pan 중이면 붙이는 자리는 패널 가운데다(UE — 커서가 패널 밖일 수 있다).
-        pastePoint_ = view_.PanelToGraph(GetGeometry().size * 0.5f);
-        return {.handled = true};
+        return MovePan(event);
     }
-    case ui::PointerEventType::Up: {
+    case ui::PointerEventType::Up:
         if (!panning_ || event.button != input::MouseButton::Right) {
             break;
         }
 
-        panning_ = false;
-        ui::PointerReply reply{.handled = true, .releaseCapture = true};
-        if (panTravel_ <= ui::PointerDragThreshold) {
-            // 움직이지 않은 오른쪽 클릭은 문맥 메뉴다(UE SGraphPanel dead zone). 노드·핀이면 그
-            // 노드가 선택에 없을 때 그 노드 하나로 바꾼다. 처리기가 있으면 그것, 없으면 핀 메뉴·
-            // 노드 메뉴·노드 생성 메뉴다(11.4.7절 GD-V58–GD-V60).
-            GraphHit hit = HitTestGraph(view_.GraphToPanel(panGraphPoint_));
-            // 고급 핀 화살표 줄은 노드 메뉴다(11.4.11절 ME0c).
-            if (hit.kind == GraphHitKind::AdvancedArrow) {
-                hit.kind = GraphHitKind::Node;
-            }
-
-            const GraphPinRef pin{hit.node, hit.pin, hit.direction};
-            if (hit.kind == GraphHitKind::Node || hit.kind == GraphHitKind::Pin) {
-                SelectForContextMenu(hit.node);
-            } else if (hit.kind == GraphHitKind::Comment) {
-                SelectCommentForContextMenu(hit.comment);
-            }
-
-            if (onContextMenu_.IsBound()) {
-                const GraphContextMenuKind kind =
-                    hit.kind == GraphHitKind::Pin       ? GraphContextMenuKind::Pin
-                    : hit.kind == GraphHitKind::Node    ? GraphContextMenuKind::Node
-                    : hit.kind == GraphHitKind::Wire    ? GraphContextMenuKind::Wire
-                    : hit.kind == GraphHitKind::Comment ? GraphContextMenuKind::Comment
-                                                        : GraphContextMenuKind::Empty;
-                const nodegraph::GraphEdge wire =
-                    hit.kind == GraphHitKind::Wire ? hit.edge : nodegraph::GraphEdge{};
-                // 노드·핀이 아니면 노드·핀은 빈 값이다(GraphContextMenuContext 주석).
-                const bool onNode = hit.kind == GraphHitKind::Node || hit.kind == GraphHitKind::Pin;
-                const Guid node = onNode ? hit.node : Guid{};
-                const GraphPinRef target =
-                    hit.kind == GraphHitKind::Pin ? pin : GraphPinRef{node, Name(), {}};
-                GraphContextMenuContext context =
-                    MakeContextMenuContext(kind, node, target, wire, panGraphPoint_, event.userId);
-                context.comment = hit.comment;
-                onContextMenu_.Execute(context);
-                return reply;
-            }
-
-            if (hit.kind == GraphHitKind::Pin) {
-                (void)OpenPinContextMenu(pin, panGraphPoint_, event.userId);
-            } else if (hit.kind == GraphHitKind::Node) {
-                (void)OpenNodeContextMenu(hit.node, panGraphPoint_, event.userId);
-            } else if (hit.kind == GraphHitKind::Comment) {
-                (void)OpenCommentContextMenu(hit.comment, panGraphPoint_, event.userId);
-            } else {
-                (void)OpenActionMenu(panGraphPoint_, {}, event.userId);
-            }
-
-            return reply;
-        }
-
-        // 누른 그래프 점의 지금 자리(패널 안으로 자름)에 커서를 둔다(UE SoftwareCursorPosition).
-        const Vec2 size = GetGeometry().size;
-        const Vec2 panel = view_.GraphToPanel(panGraphPoint_);
-        const Vec2 clamped{math::Clamp(panel.x, 0.0f, size.x), math::Clamp(panel.y, 0.0f, size.y)};
-        reply.releaseCursorAt = GetGeometry().render.Apply(clamped);
-        return reply;
-    }
+        return EndPan(event);
     default:
         break;
     }
@@ -856,6 +784,7 @@ void GraphCanvas::OnPointerCaptureLost(ui::PointerSource source, uint32 user,
 
 void GraphCanvas::OnMouseLeave(uint32 user) noexcept {
     SetHover({}, {});
+    ShowMarkFeedback({}, false);
     SetHoverNode({});
     // 누르는 중이 아니면 화살표 줄 바탕도 지운다(누르는 중은 capture가 사건을 받는다).
     if (leftGesture_ != LeftGesture::ArrowPress) {
@@ -952,8 +881,12 @@ void GraphCanvas::OnModelClosed() noexcept {
                   "connected");
         ResetLeftGesture();
         leftGesture_ = LeftGesture::Ended;
+    } else if (leftGesture_ == LeftGesture::Slice || leftGesture_ == LeftGesture::PinMark) {
+        ResetLeftGesture();
+        leftGesture_ = LeftGesture::Ended;
     }
 
+    SetMarkedPin({});
     // 고치던 이름을 넣을 문서도 없다.
     CloseCommentRename(false, false);
     // 닫힌 모델은 다시 읽을 수 없다 — 예전 노드를 남기지 않는다.
@@ -1388,28 +1321,48 @@ void GraphCanvas::SetHover(const Optional<GraphPinRef>& pin,
         hoveredWire_ = wire;
         InvalidatePaint();
         if (pinChanged) {
-            UpdatePinToolTip();
+            UpdatePinCues(false);
         }
+
+        UpdatePinToolTip();
     }
 
+    UpdateEmphasis();
+}
+
+void GraphCanvas::UpdateEmphasis() noexcept {
     if (wireLayer_.Get() == nullptr) {
         return;
     }
 
+    const auto follow = [this](const GraphPinRef& pin, Array<GraphPinRef>& out) noexcept {
+        if (auto collected = CollectEmphasisPins(pin, out); !collected) {
+            Log::Warning(LogGraphView, "A graph canvas could not follow a pin's wires ({Error})",
+                         ErrorCodeName(collected.Error()));
+            out.Clear();
+        }
+    };
+
     GraphWireEmphasis emphasis;
     Array<GraphPinRef> pins(allocator_);
     if (hoveredPin_) {
-        if (auto collected = CollectEmphasisPins(*hoveredPin_, pins); !collected) {
-            Log::Warning(LogGraphView, "A graph canvas could not follow its hovered pin ({Error})",
-                         ErrorCodeName(collected.Error()));
-            pins.Clear();
-        }
-
-        emphasis.pins = pins.View();
+        follow(*hoveredPin_, pins);
     } else if (hoveredWire_) {
         emphasis.wire = hoveredWire_;
     }
 
+    // 표시한 핀의 연결선은 기다림 없이 강조한다(11.4.15절 GD-V129 — UE MarkedPin).
+    if (markedPin_) {
+        Array<GraphPinRef> marked(allocator_);
+        follow(*markedPin_, marked);
+        emphasis.immediate = !marked.IsEmpty();
+        if (auto appended = pins.TryAppend(marked.View()); !appended) {
+            Log::Warning(LogGraphView, "A graph canvas could not follow a pin's wires ({Error})",
+                         ErrorCodeName(appended.Error()));
+        }
+    }
+
+    emphasis.pins = pins.View();
     wireLayer_->SetEmphasis(emphasis, Visuals().HoverDeemphasisDarkFraction(nodesDomain_));
 }
 
@@ -1732,7 +1685,10 @@ void GraphCanvas::SyncNodes() noexcept {
                      ErrorCodeName(synced.Error()));
         ClearNodes();
         nodeRebuildPending_ = true;
+        return;
     }
+
+    ValidateMark();
 }
 
 Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,

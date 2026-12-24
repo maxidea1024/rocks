@@ -4,6 +4,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <GraphView/GraphAdvancedArrowState.h>
+#include <GraphView/GraphHit.h>
 #include <GraphView/GraphNodeContent.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <GraphView/GraphNodeStyle.h>
@@ -101,6 +102,23 @@ public:
     void ClearPinDimming() noexcept;
     bool PinDimmed(nodegraph::PinDirection direction, usize index) const noexcept;
 
+    // 포인터가 올라간 핀과 표시한 핀이다(11.4.15절 GD-V129 — 바탕을 칠한다). 이 노드의 핀이 아니면
+    // 그리지 않는다. 내용을 다시 채워도 남고, 핀이 사라지면 그리지 않는다. 재경유 점은 두 핀 가운데
+    // 어느 쪽이든 점에 칠한다.
+    //
+    // 사용 예:
+    //   element->SetPinCues(hovered, {});
+    void SetPinCues(const Optional<GraphPinRef>& hovered,
+                    const Optional<GraphPinRef>& marked) noexcept;
+
+    const Optional<GraphPinRef>& HoveredPinCue() const noexcept {
+        return hoveredPinCue_;
+    }
+
+    const Optional<GraphPinRef>& MarkedPinCue() const noexcept {
+        return markedPinCue_;
+    }
+
     // 재경유 점의 색을 정한다(11.4.15절 GD-V122 — 캔버스가 사슬을 거슬러 정한다). inactive면 쓰이지
     // 않는 핀 색으로 그린다. 내용을 다시 채우면(SetContent) 출력 핀 색으로 돌아간다. 재경유 점이
     // 아니면 그리기에 쓰이지 않는다. 같으면 아무것도 하지 않는다.
@@ -177,6 +195,9 @@ private:
     Result<void> PaintPinIcon(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
                               nodegraph::PinKind kind, bool connected, LinearColor base,
                               const Box2<float>& icon, bool dimmed) const noexcept;
+    // 올라간 핀과 표시한 핀의 바탕이다(핀 그림보다 먼저 그린다).
+    Result<void> PaintPinCues(ui::PaintList& list, int32 layer,
+                              const ui::Geometry& geometry) const noexcept;
     // 재경유 점이다. 한쪽 핀이라도 연결이 있으면 채운 그림이고, 두 핀이 다 흐릴 때만 흐리다.
     Result<void> PaintReroute(ui::PaintList& list, int32 layer,
                               const ui::Geometry& geometry) const noexcept;
@@ -196,6 +217,8 @@ private:
     GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
     // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
     Array<bool> pinDims_;
+    Optional<GraphPinRef> hoveredPinCue_;
+    Optional<GraphPinRef> markedPinCue_;
     LinearColor rerouteColor_;
     bool rerouteInactive_ = false;
     uint64 fillRevision_ = 0;

@@ -577,6 +577,7 @@ void GraphCanvas::ResetLeftGesture() noexcept {
     }
 
     leftGesture_ = LeftGesture::None;
+    pressWire_.Reset();
     dragNodes_.Clear();
     dragComments_.Clear();
     dragDelta_ = Vec2{};
@@ -591,7 +592,7 @@ void GraphCanvas::ResetLeftGesture() noexcept {
         ApplySelectionLook();
     }
 
-    // 덧층의 marquee를 지운다.
+    // 덧층의 marquee와 자르기 선을 지운다.
     InvalidateArrangement();
     InvalidatePaint();
 }
@@ -600,16 +601,31 @@ Optional<ui::PointerReply> GraphCanvas::HandleLeftPointer(const ui::PointerEvent
                                                           Vec2 local) noexcept {
     switch (event.type) {
     case ui::PointerEventType::Down:
-        if (event.button != input::MouseButton::Left) {
-            // 왼쪽 몸짓 중의 다른 버튼은 무시한다.
-            if (leftGesture_ != LeftGesture::None) {
-                return ui::PointerReply{.handled = true};
-            }
-
-            return {};
+        if (panning_) {
+            // pan 중의 다른 버튼은 확대다(GD-V130). 눌렀으면 놓을 때 문맥 메뉴가 뜨지 않는다.
+            panZoomTravel_ = 0.0f;
+            panTravel_ = math::Max(panTravel_, ui::PointerDragThreshold * 2.0f);
+            return ui::PointerReply{.handled = true};
         }
 
-        if (panning_ || leftGesture_ != LeftGesture::None) {
+        if (event.button != input::MouseButton::Left) {
+            if (leftGesture_ == LeftGesture::None) {
+                return {};
+            }
+
+            // 고르거나 옮기는 중의 오른쪽 버튼은 하던 일을 정하고 확대로 넘어간다. 그 밖의 버튼과
+            // 몸짓은 무시한다.
+            if (event.button == input::MouseButton::Right && IsPressPointer(event) &&
+                YieldLeftGesture()) {
+                ui::PointerReply reply = BeginPan(event, local);
+                panTravel_ = ui::PointerDragThreshold * 2.0f;
+                return reply;
+            }
+
+            return ui::PointerReply{.handled = true};
+        }
+
+        if (leftGesture_ != LeftGesture::None) {
             return ui::PointerReply{.handled = true};
         }
 
@@ -681,8 +697,21 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
         return PressPin(event, GraphPinRef{hit.node, hit.pin, hit.direction}, local);
     }
 
+    if (hit.kind == GraphHitKind::Wire && event.clickCount == DoubleClickCount &&
+        !ControlDown(event.userId) && !ShiftDown(event.userId) && !AltDown(event.userId) &&
+        EditIdle()) {
+        // 연결선을 두 번 누르면 재경유를 넣는다(11.4.15절 GD-V127).
+        InsertRerouteOn(hit.edge, view_.PanelToGraph(local));
+        return {.handled = true};
+    }
+
+    if (hit.kind == GraphHitKind::None && AltDown(event.userId) && WiresEditable()) {
+        // 빈 곳의 Alt는 자르기 선이다(11.4.15절 GD-V128).
+        return BeginSlice(event, {}, local);
+    }
+
     if (hit.kind == GraphHitKind::Wire) {
-        // Alt·Ctrl 연결선 누름은 끊기·옮기기다(GD-V39). 그 밖은 아래 marquee다.
+        // Alt·Ctrl 연결선 누름은 자르기·옮기기다(GD-V39). 그 밖은 아래 marquee다.
         if (Optional<ui::PointerReply> reply = PressWire(event, hit, local)) {
             return *reply;
         }
@@ -733,6 +762,9 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
         resizeBox_ = *comment;
     } else {
         leftGesture_ = LeftGesture::Marquee;
+        // 움직이지 않은 Shift 클릭은 가까운 끝 핀을 표시한다(GD-V129).
+        pressWire_ =
+            hit.kind == GraphHitKind::Wire ? Optional<GraphHit>(hit) : Optional<GraphHit>();
         marqueeStart_ = graphPoint;
         marqueeEnd_ = graphPoint;
     }
@@ -752,6 +784,21 @@ ui::PointerReply GraphCanvas::MoveLeftGesture(const ui::PointerEvent& event, Vec
     if (leftGesture_ == LeftGesture::ArrowPress) {
         SetArrowLook(pressNode_, ArrowUnder(local, pressNode_) ? GraphAdvancedArrowState::Pressed
                                                                : GraphAdvancedArrowState::Normal);
+        return {.handled = true};
+    }
+
+    // 자르기 선은 보기가 따라가지 않는다(GD-V128). 걸린 선은 배치가 정한다.
+    if (leftGesture_ == LeftGesture::Slice) {
+        sliceEnd_ = view_.PanelToGraph(local);
+        InvalidateArrangement();
+        return {.handled = true};
+    }
+
+    if (leftGesture_ == LeftGesture::PinMark) {
+        if (leftTravel_ > ui::PointerDragThreshold) {
+            StartPinCopy(local);
+        }
+
         return {.handled = true};
     }
 
@@ -1044,6 +1091,19 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
         }
 
         break;
+    case LeftGesture::Slice:
+        EndSlice(event);
+        return reply;
+    case LeftGesture::PinMark: {
+        const GraphPinRef pin = pressPin_;
+        const Optional<Vec2> local = Local(event.position);
+        ResetLeftGesture();
+        if (deadZone && local) {
+            ClickMarkPin(pin, *local);
+        }
+
+        return reply;
+    }
     case LeftGesture::NodePress:
     case LeftGesture::CommentEdgePress: {
         // 움직이지 않은 클릭이다(UE ClickedOnNode — 놓을 때 정한다).
@@ -1056,10 +1116,23 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
     }
     case LeftGesture::Marquee: {
         if (deadZone || !previewActive_) {
+            const Optional<Vec2> local = Local(event.position);
+            // 연결선의 Shift 클릭은 가까운 끝 핀의 Shift 클릭이다(GD-V129 — 선택은 그대로다).
+            if (deadZone && local && pressShift_ && !pressControl_ && !pressAlt_ && pressWire_ &&
+                WiresEditable()) {
+                const nodegraph::GraphEdge edge = pressWire_->edge;
+                const GraphPinRef pin =
+                    pressWire_->direction == nodegraph::PinDirection::Output
+                        ? GraphPinRef{edge.fromNode, edge.fromPin, nodegraph::PinDirection::Output}
+                        : GraphPinRef{edge.toNode, edge.toPin, nodegraph::PinDirection::Input};
+                ResetLeftGesture();
+                ClickMarkPin(pin, *local);
+                return reply;
+            }
+
             // 빈 곳·연결선 클릭은 선택을 비운다.
             if (deadZone) {
                 ClearSelection();
-                const Optional<Vec2> local = Local(event.position);
                 // 만들기는 몸짓이 끝난 상태에서 한다(주석 이름 칸 등이 몸짓 중이면 거부한다).
                 ResetLeftGesture();
                 if (local) {
@@ -1072,23 +1145,7 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
             break;
         }
 
-        OrderedSet<Guid> next(allocator_);
-        OrderedSet<Guid> nextComments(allocator_);
-        Result<void> copied = CopySelectionSet(preview_, next);
-        if (copied) {
-            copied = CopySelectionSet(commentPreview_, nextComments);
-        }
-
-        if (!copied) {
-            Log::Warning(LogGraphView, "A graph canvas could not apply its marquee ({Error})",
-                         ErrorCodeName(copied.Error()));
-            break;
-        }
-
-        previewActive_ = false;
-        preview_.Clear();
-        commentPreview_.Clear();
-        CommitSelection(Move(next), Move(nextComments));
+        CommitMarquee();
         break;
     }
     default:
@@ -1099,7 +1156,56 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
     return reply;
 }
 
+void GraphCanvas::CommitMarquee() noexcept {
+    OrderedSet<Guid> next(allocator_);
+    OrderedSet<Guid> nextComments(allocator_);
+    Result<void> copied = CopySelectionSet(preview_, next);
+    if (copied) {
+        copied = CopySelectionSet(commentPreview_, nextComments);
+    }
+
+    if (!copied) {
+        Log::Warning(LogGraphView, "A graph canvas could not apply its marquee ({Error})",
+                     ErrorCodeName(copied.Error()));
+        return;
+    }
+
+    previewActive_ = false;
+    preview_.Clear();
+    commentPreview_.Clear();
+    CommitSelection(Move(next), Move(nextComments));
+}
+
+bool GraphCanvas::YieldLeftGesture() noexcept {
+    switch (leftGesture_) {
+    case LeftGesture::Marquee:
+        if (previewActive_) {
+            CommitMarquee();
+        }
+
+        break;
+    case LeftGesture::NodeDrag:
+    case LeftGesture::CommentResize:
+        FinishNodeDrag(true);
+        break;
+    case LeftGesture::NodePress:
+    case LeftGesture::CommentEdgePress:
+        // 아직 아무 일도 하지 않았다.
+        break;
+    default:
+        return false;
+    }
+
+    ResetLeftGesture();
+    return true;
+}
+
 ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    if (leftGesture_ == LeftGesture::Slice) {
+        // Alt를 떼거나 다시 누르면 자르기 선이 사라지고 나타난다(GD-V128).
+        InvalidateArrangement();
+    }
+
     if (key.input.type != input::InputEventType::KeyDown) {
         TrackNodeKey(key);
         return Element::OnKeyEvent(key);
@@ -1148,6 +1254,12 @@ ui::KeyReply GraphCanvas::OnKeyEvent(const ui::KeyEvent& key) noexcept {
         // Escape도 수식키를 보지 않는다).
         if ((plain || (leftGesture_ != LeftGesture::None && leftGesture_ != LeftGesture::Ended)) &&
             CancelInteraction()) {
+            return ui::KeyReply::Handled();
+        }
+
+        // 핀 표시를 지운다(GD-V129).
+        if (plain && markedPin_) {
+            SetMarkedPin({});
             return ui::KeyReply::Handled();
         }
 

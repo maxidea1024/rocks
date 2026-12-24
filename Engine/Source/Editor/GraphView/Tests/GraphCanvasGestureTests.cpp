@@ -522,10 +522,17 @@ TEST(GraphView_CanvasGestureMarquee) {
     REQUIRE(gesture.Modifier(input::Key::LeftShift, false));
     CHECK(gesture.SelectionIs({SampleParamA, SampleParamB, SampleAdd, SampleReroute}));
 
-    // Alt 빼기.
+    // Alt는 자르기 선이다(11.4.15절 GD-V128 — 선택은 그대로다). 빼기는 Ctrl로 한다.
     REQUIRE(gesture.Modifier(input::Key::LeftAlt, true));
-    REQUIRE(gesture.Drag({380, 60}, {600, 150}));
+    REQUIRE(gesture.Down({380, 60}));
+    REQUIRE(gesture.Move({600, 150}));
+    CHECK(canvas.SliceLine() && !canvas.MarqueeBox());
+    REQUIRE(gesture.Up({600, 150}));
     REQUIRE(gesture.Modifier(input::Key::LeftAlt, false));
+    CHECK(gesture.SelectionIs({SampleParamA, SampleParamB, SampleAdd, SampleReroute}));
+    REQUIRE(gesture.Modifier(input::Key::LeftControl, true));
+    REQUIRE(gesture.Drag({380, 60}, {600, 150}));
+    REQUIRE(gesture.Modifier(input::Key::LeftControl, false));
     CHECK(gesture.SelectionIs({SampleParamA, SampleAdd, SampleReroute}));
 
     // Ctrl 반전(대칭차).
