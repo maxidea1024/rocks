@@ -18,6 +18,7 @@ AnimationCompositionAssetBlend(const SharedPtr<const AnimationCompositionData>& 
     AnimationCompositionPlayBlend blend;
     blend.time = source.time;
     blend.easing = source.easing;
+    blend.mode = source.mode;
     blend.customCurve = SharedPtr<const TangentCurve>(data, &source.customCurve);
     blend.boneProfile = source.boneProfile;
     return blend;
@@ -41,10 +42,12 @@ bool HasImmediateEvent(const Array<ClipEvent>& events) noexcept {
 
 AnimationCompositionInstance::AnimationCompositionInstance(
     Allocator& allocator, AnimationCompositionHandle handle,
-    const AnimationCompositionPlaySource& source, AnimationCompositionNoticeQueue& notices) noexcept
-    : handle_(handle), source_(source), notices_(notices), timeline_(allocator), fires_(allocator),
-      immediateStates_(allocator), ranges_(allocator), found_(allocator), hits_(allocator),
-      queue_(allocator), tracker_(allocator), dispatch_(allocator), endDispatch_(allocator) {
+    const AnimationCompositionPlaySource& source, AnimationCompositionNoticeQueue& notices,
+    AnimationCompositionInertialRequests& inertialRequests) noexcept
+    : handle_(handle), source_(source), notices_(notices), inertialRequests_(inertialRequests),
+      timeline_(allocator), fires_(allocator), immediateStates_(allocator), ranges_(allocator),
+      found_(allocator), hits_(allocator), queue_(allocator), tracker_(allocator),
+      dispatch_(allocator), endDispatch_(allocator) {
     hasImmediateEvents_ = HasImmediateEvent(Data().events);
     for (const AnimationCompositionClip& clip : Data().clips) {
         hasImmediateEvents_ = hasImmediateEvents_ || HasImmediateEvent(clip.data->events);
@@ -131,6 +134,8 @@ AnimationCompositionInstance::ReadBlend(const AnimationCompositionPlaySettings& 
     const AnimationCompositionPlayResume& resume = *settings.resume;
     const bool blendsIn = resume.phase == AnimationCompositionBlendPhase::In;
     AnimationCompositionPlayBlend blend = resume.blend;
+    // 시작한 순간의 자세 차이를 모르므로 받은 시간대로 섞는다(7.4절).
+    blend.mode = AnimationBlendMode::Standard;
     if (blend.easing == BlendEasing::Custom && !blend.customCurve) {
         const AnimationCompositionPlayBlend asset = AnimationCompositionAssetBlend(
             source_.data, blendsIn ? Data().blendIn : Data().blendOut);
@@ -152,6 +157,23 @@ AnimationCompositionInstance::ReadBlend(const AnimationCompositionPlaySettings& 
     // 이미 지나간 BlendedIn은 다시 알리지 않는다.
     blendedInReported_ = resume.blendElapsed >= static_cast<double>(blend.time);
     return Result<void>::Success();
+}
+
+void AnimationCompositionInstance::RequestInertialBlendIn() noexcept {
+    RequestInertialBlend(blend_, blend_.time);
+}
+
+void AnimationCompositionInstance::RequestInertialBlend(const AnimationCompositionPlayBlend& blend,
+                                                        float duration) noexcept {
+    if (blend.mode != AnimationBlendMode::Inertial) {
+        return;
+    }
+
+    AnimationCompositionInertialRequest request;
+    request.slotGroup = Data().slotGroup;
+    request.duration = duration;
+    request.boneProfile = blend.boneProfile;
+    inertialRequests_.Set(request);
 }
 
 float AnimationCompositionInstance::WeightAt(double time) const noexcept {
@@ -247,6 +269,8 @@ void AnimationCompositionInstance::Interrupt(const AnimationCompositionPlayBlend
         // 이미 내려가는 중이면 UE처럼 시간만 바꾼다.
         AnimationCompositionPlayBlend next = wasActive ? blend : blend_;
         next.time = blend.time;
+        next.mode = wasActive ? blend.mode : AnimationBlendMode::Standard;
+        RequestInertialBlend(next, next.time);
         SetSpan(next, WeightAt(now), 0.0f, now);
     }
 
@@ -469,7 +493,10 @@ void AnimationCompositionInstance::Reactivate(double now) noexcept {
                  source_.asset);
     phase_ = AnimationCompositionBlendPhase::In;
     blendedInReported_ = false;
-    SetSpan(AnimationCompositionAssetBlend(source_.data, Data().blendIn), WeightAt(now), 1.0f, now);
+    const AnimationCompositionPlayBlend blendIn =
+        AnimationCompositionAssetBlend(source_.data, Data().blendIn);
+    SetSpan(blendIn, WeightAt(now), 1.0f, now);
+    RequestInertialBlend(blendIn, blendIn.time);
     UpdateBlendOutTime();
 }
 
@@ -483,7 +510,8 @@ void AnimationCompositionInstance::SetSpan(const AnimationCompositionPlayBlend& 
     span_.startTime = startTime;
     span_.from = from;
     span_.to = to;
-    span_.blendTime = static_cast<double>(blend.time);
+    span_.blendTime =
+        blend.mode == AnimationBlendMode::Inertial ? 0.0 : static_cast<double>(blend.time);
     span_.easing = blend.easing;
     span_.customCurve = blend.easing == BlendEasing::Custom ? blend_.customCurve.Get() : nullptr;
 }
@@ -552,14 +580,21 @@ void AnimationCompositionInstance::ReportBlendedIn(double time) noexcept {
 
 void AnimationCompositionInstance::BeginAutoBlendOut() noexcept {
     const double startTime = blendOutAt_;
-    const double duration = blendOutTime_;
+    const float duration = static_cast<float>(blendOutTime_);
+    // 끝까지 남은 시간은 에셋의 블렌드 시간보다 짧을 수 있다(5.3절).
+    const double span = AutoBlendOutSpan();
+    const AnimationCompositionPlayBlend blendOut = AssetBlendOut();
     ReportBlendedIn(startTime);
     phase_ = AnimationCompositionBlendPhase::AutoOut;
-    SetSpan(AssetBlendOut(), WeightAt(startTime), 0.0f, startTime);
-    // 끝까지 남은 시간은 에셋의 블렌드 시간보다 짧을 수 있다(5.3절).
-    span_.blendTime = duration;
+    SetSpan(blendOut, WeightAt(startTime), 0.0f, startTime);
+    span_.blendTime = span;
+    RequestInertialBlend(blendOut, duration);
     UpdateBlendOutTime();
     Notify(AnimationCompositionNoticeKind::BlendingOut);
+}
+
+double AnimationCompositionInstance::AutoBlendOutSpan() const noexcept {
+    return Data().blendOut.mode == AnimationBlendMode::Inertial ? 0.0 : blendOutTime_;
 }
 
 void AnimationCompositionInstance::End(double time) noexcept {

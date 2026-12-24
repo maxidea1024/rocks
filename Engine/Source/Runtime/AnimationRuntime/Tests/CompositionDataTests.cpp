@@ -21,6 +21,7 @@ TEST(CompositionData_Read) {
     REQUIRE(fixture.ready);
     fixture.scene.Value()->blendIn.boneProfile = fixture.scene.N("FastHead");
     fixture.scene.Value()->blendOut.boneProfile = fixture.scene.N("SoftSpine");
+    fixture.scene.Value()->blendOut.mode = AnimationBlendMode::Inertial;
     REQUIRE(fixture.Load());
     AnimationCompositionData data(fixture.env.allocator);
     AnimationCompositionDiagnostic failure;
@@ -62,6 +63,8 @@ TEST(CompositionData_Read) {
           data.blendOut.customCurve.Evaluate(1.0f) == 1.0f);
     CHECK(data.blendIn.boneProfile == fixture.scene.N("FastHead") &&
           data.blendOut.boneProfile == fixture.scene.N("SoftSpine"));
+    CHECK(data.blendIn.mode == AnimationBlendMode::Standard &&
+          data.blendOut.mode == AnimationBlendMode::Inertial);
     CHECK(data.blendOutTriggerTime == 0.75f && !data.autoBlendOut && data.rateScale == 1.5f);
 
     // 재생 자료만으로 타임라인을 만든다.

@@ -20,7 +20,8 @@ constexpr usize NoticesPerChange = 2;
 } // namespace animation_composition_detail
 
 AnimationCompositionPlayer::AnimationCompositionPlayer(Allocator& allocator) noexcept
-    : allocator_(allocator), instances_(allocator), notices_(allocator) {
+    : allocator_(allocator), instances_(allocator), notices_(allocator),
+      inertialRequests_(allocator) {
 }
 
 AnimationCompositionPlayer::~AnimationCompositionPlayer() noexcept = default;
@@ -35,7 +36,8 @@ AnimationCompositionPlayer::Play(const AnimationCompositionPlaySource& source,
         handle = AnimationCompositionHandle::Create();
     }
 
-    auto created = UniquePtr<Instance>::TryMake(allocator_, allocator_, handle, source, notices_);
+    auto created = UniquePtr<Instance>::TryMake(allocator_, allocator_, handle, source, notices_,
+                                                inertialRequests_);
     if (!created) {
         return Result<AnimationCompositionHandle>::Failure(created.Error());
     }
@@ -56,6 +58,11 @@ AnimationCompositionPlayer::Play(const AnimationCompositionPlaySource& source,
         return Result<AnimationCompositionHandle>::Failure(reserved.Error());
     }
 
+    // 재생마다 그룹이 달라도 모자라지 않는다.
+    if (auto reserved = inertialRequests_.Reserve(instances_.Size() + 1); !reserved) {
+        return Result<AnimationCompositionHandle>::Failure(reserved.Error());
+    }
+
     // 여기부터 실패하지 않는다. 블렌드 아웃 중인 재생을 이어받았으면 다른 재생을 끊지
     // 않는다(6.1절).
     if (instance.IsActive()) {
@@ -71,6 +78,7 @@ AnimationCompositionPlayer::Play(const AnimationCompositionPlaySource& source,
         }
     }
 
+    instance.RequestInertialBlendIn();
     if (stage_ != Stage::Idle) {
         // 프레임 도중에 시작했으면 지금 시각부터 남은 시간을 함께 흐른다.
         instance.BeginFrame(now_, scope_);

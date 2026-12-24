@@ -3,6 +3,8 @@
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <AnimationRuntime/ClipEventFilterContext.h>
 #include <AnimationRuntime/Composition/AnimationCompositionEvent.h>
+#include <AnimationRuntime/Composition/AnimationCompositionInertialRequest.h>
+#include <AnimationRuntime/Composition/AnimationCompositionInertialRequests.h>
 #include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <AnimationRuntime/Composition/AnimationCompositionNotice.h>
 #include <AnimationRuntime/Composition/AnimationCompositionNoticeQueue.h>
@@ -119,6 +121,17 @@ public:
     // BeginFrame까지 유효하다.
     Result<void> CollectSlot(Name slot, Array<AnimationSlotPlayback>& out) const noexcept;
 
+    // 관성 블렌드로 동작을 바꾼 그룹마다의 요청이다(7.4절). pose를 평가한 뒤 PoseInertializer에
+    // 넘기고 ClearInertialRequests로 비운다. 비우지 않으면 쌓이며, 그룹마다 마지막 요청만 남는다.
+    // 가리키는 자료는 다음 조작이나 BeginFrame까지 유효하다.
+    Span<const AnimationCompositionInertialRequest> InertialRequests() const noexcept {
+        return inertialRequests_.View();
+    }
+
+    void ClearInertialRequests() noexcept {
+        inertialRequests_.Clear();
+    }
+
     // 이번 프레임에 재생 하나가 낸 root motion(component 공간)이다. 이번 프레임에 끝난 재생도 다음
     // BeginFrame까지 찾을 수 있다. 위치가 움직이지 않았거나 BeginFrame의 scope 밖이면 비어 있다.
     // 위치가 움직였으면 rootMotion.enable이 꺼진 클립을 지나도 항등이 들어 있다(UE와 같다).
@@ -153,6 +166,7 @@ private:
     Allocator& allocator_;
     Array<UniquePtr<Instance>> instances_;
     animation_composition_detail::AnimationCompositionNoticeQueue notices_;
+    animation_composition_detail::AnimationCompositionInertialRequests inertialRequests_;
     // 지금까지 진행한 시각과 이번 프레임이 끝나는 시각(초)이다.
     double now_ = 0.0;
     double frameEnd_ = 0.0;

@@ -285,6 +285,10 @@ Result<void> CheckBlend(ObjectRegistry& registry, const ObjectAccessContext& acc
         return Invalid(failure, Issue::BlendEasingRange, index);
     }
 
+    if (static_cast<uint32>(blend.mode) >= AnimationBlendModeCount) {
+        return Invalid(failure, Issue::BlendModeRange, index);
+    }
+
     if (!blend.boneProfile.IsNone() && !HasBlendProfile(skeleton, blend.boneProfile)) {
         return Invalid(failure, Issue::BlendProfile, index);
     }
@@ -471,6 +475,8 @@ const char* AnimationCompositionIssueName(AnimationCompositionIssue issue) noexc
         return "BlendTime";
     case AnimationCompositionIssue::BlendEasingRange:
         return "BlendEasingRange";
+    case AnimationCompositionIssue::BlendModeRange:
+        return "BlendModeRange";
     case AnimationCompositionIssue::BlendCurve:
         return "BlendCurve";
     case AnimationCompositionIssue::BlendProfile:

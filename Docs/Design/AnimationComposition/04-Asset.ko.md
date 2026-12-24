@@ -78,7 +78,7 @@ struct AnimationCompositionBlend {
 - 섹션이 하나 이상 있고 첫 섹션은 0초에 시작한다. 섹션 이름은 비어 있지 않고 겹치지 않는다. 시작 시간은 서로 다르고 컴포지션 길이보다 작다. 재생은 길이를 float로 쓰므로 float로 바꾼 길이와 비교한다. 그러지 않으면 내림 때문에 길이가 0인 마지막 섹션이 생길 수 있다.
 - `nextSection`은 비어 있거나 있는 섹션을 가리킨다.
 - 자체 이벤트와 커브는 클립과 같은 규칙을 지킨다: 시간과 끝이 길이 안, (시간, 트랙) 순서, 확률 0~1, 커브 이름이 비지 않고 겹치지 않음.
-- 블렌드 시간은 유한하고 0 이상이다. 곡선이 Custom이면 `customCurve`가 있어야 하고 그 커브에 키가 하나 이상 있어야 한다. UE는 커브가 없으면 말없이 Linear를 쓴다. `blendOutTriggerTime`과 `rateScale`은 유한하다.
+- 블렌드 시간은 유한하고 0 이상이다. `mode`는 열거 안의 값이다. `Inertial`이어도 곡선 규칙은 그대로 검사한다. 곡선이 Custom이면 `customCurve`가 있어야 하고 그 커브에 키가 하나 이상 있어야 한다. UE는 커브가 없으면 말없이 Linear를 쓴다. `blendOutTriggerTime`과 `rateScale`은 유한하다.
 - `boneProfile`은 비어 있거나 스켈레톤에 있는 프로필이다. `mode`는 정해진 값이다. `Inertial`이면 `easing`과 `customCurve`를 읽지 않지만, 값은 같은 규칙으로 검사한다.
 - 즉시 이벤트는 컴포지션의 `events`에서만 쓴다. 클립의 이벤트에 있으면 클립 검증이 거부한다(`ClipIssue::ImmediateEvent`).
 

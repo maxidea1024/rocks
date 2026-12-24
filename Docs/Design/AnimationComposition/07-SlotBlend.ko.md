@@ -157,9 +157,14 @@ root motion과 이벤트의 가중에는 프로필을 적용하지 않는다. UE
 
 보통의 블렌드는 두 동작을 함께 평가해 섞는다. 관성 블렌드는 새 동작으로 바로 바꾸고, 바꾸는 순간의 자세 차이와 속도를 짧은 시간에 0으로 줄인다. 앞 동작을 더 평가하지 않으므로 싸고, 움직이던 방향이 이어진다. UE의 `EMontageBlendMode::Inertialization`과 그것을 처리하는 Inertialization 노드다.
 
-- 블렌드의 `mode`가 `Inertial`이면 재생의 가중은 바로 1(정지면 0)이 되고, 컴포넌트에 블렌드 시간만큼의 관성 블렌드를 요청한다. 정지면 재생은 그 프레임에 끝난다.
+- 블렌드의 `mode`가 `Inertial`이면 재생의 가중은 바로 1(정지면 0)이 되고, 컴포넌트에 블렌드 시간만큼의 관성 블렌드를 요청한다. 정지면 재생은 그 프레임에 끝난다. 상태의 `blendTime`은 0이다.
+- 스스로 블렌드 아웃할 때는 5.3절의 시작 시각에 재생이 끝나고, 5.3절의 걸리는 시간을 요청한다. 그 뒤에 놓인 이벤트는 나지 않는다. UE와 같다.
+- 슬롯 그룹마다 마지막 요청만 남긴다. 그룹이 다르면 본마다 짧은 시간을 쓴다. UE와 같다.
+- 이미 내려가는 재생을 다시 끊을 때는 `mode`를 보지 않는다. 새 시간이 남은 시간보다 짧으면 그 시간으로 줄여 계속 내려간다(6.4절).
 - UE는 그래프 끝에 둔 노드가 요청을 처리한다. 그래프가 없는 컴포넌트에서는 모든 슬롯 레이어를 덮은 뒤의 pose에 적용한다. 물리 블렌드보다 앞이다.
-- 슬롯이 어느 레이어에도 없는 재생은 요청하지 않는다. 이어받은 재생(`resume`)도 요청하지 않는다. 그 순간의 자세 차이를 모르기 때문이다.
+- 재생의 슬롯이 레이어에 있는지는 보지 않는다. 보이지 않는 재생이면 자세 차이가 없으므로 아무것도 바뀌지 않는다.
+- 이어받은 재생(`resume`)은 `mode`를 보지 않고 받은 시간대로 블렌드한다. 시작한 순간의 자세 차이를 모르기 때문이다. 관성 블렌드로 시작한 재생은 상태의 `blendTime`이 0이므로 가중도 그대로 맞는다.
+- root motion에는 적용하지 않는다. 가중이 바로 바뀌므로 움직임도 바로 새 재생의 것이 된다. UE와 같다.
 - `easing`과 `customCurve`는 쓰지 않는다. UE의 노드도 읽지 않는다.
 - 프로필이 있으면 본마다 시간이 다르다. `TimeFactor`는 시간에 `scale`을 곱하고 `WeightFactor`는 나눈다(0은 건너뛴다).
 
@@ -169,11 +174,15 @@ root motion과 이벤트의 가중에는 프로필을 적용하지 않는다. UE
 class PoseInertializer {
 public:
     // 다음 Apply에서 시작할 요청이다. 한 프레임에 여럿이면 본마다 가장 짧은 시간을 쓴다.
-    Result<void> Request(float duration, Span<const float> boneDurations) noexcept;
+    Result<void> Request(float duration, Name boneProfile) noexcept;
     void AddTime(float seconds) noexcept;
+    // 기록이 없을 때 지금 보이는 pose를 첫 기록으로 넣는다.
+    Result<void> Seed(const PoseInertializerFrame& frame, Span<const Transform3f> local,
+                      const CurveSet& curves) noexcept;
     Result<void> Apply(const PoseInertializerFrame& frame, Span<Transform3f> local,
                        CurveSet& curves) noexcept;
-    bool IsActive() const noexcept;
+    bool IsActive() const noexcept;      // 진행 중이거나 요청이 있으면 참
+    bool HasHistory() const noexcept;
     void Reset() noexcept;
 };
 ```
@@ -181,7 +190,7 @@ public:
 1. 앞의 두 프레임에 낸 pose와 커브, 컴포넌트의 변환, 프레임 시간을 기억한다.
 2. 요청이 있으면 본마다 앞 프레임의 pose와 새 pose의 차이를 구한다. 이동과 scale은 방향과 크기, 회전은 축과 각이다. 앞의 두 프레임으로 그 크기가 변하던 속도를 구한다. 앞 프레임이 하나뿐이면 속도는 0이고, 하나도 없으면 요청을 버린다.
 3. 차이는 5차 다항식으로 0이 된다. 시작의 크기와 속도를 지키고, 끝에서 속도와 가속도가 0이며, 0을 지나치지 않는다. 멀어지던 속도는 0으로 본다(UE `CalcInertialFloat`의 식 그대로다).
-4. 커브도 같은 식으로 줄인다. 한쪽에만 있는 커브는 없는 쪽을 0으로 본다.
+4. 커브도 같은 식으로 줄인다. 한쪽에만 있는 커브는 없는 쪽을 0으로 본다. 속도는 앞의 두 프레임의 값으로 구한다. UE의 식은 새 pose의 커브 값이 섞여 속도가 틀리므로 따르지 않는다(9장).
 5. 진행 중에 다시 요청하면 지금 보이는 pose에서 다시 시작한다. 연달아 끊기면 남아 있던 시간을 새 요청에서 뺀다. 그러지 않으면 목표가 계속 바뀌어 자세가 무너진다.
 6. root 본의 월드 위치가 텔레포트 거리(`GetTeleportDistanceThreshold`)보다 멀리 옮겨졌으면 그 프레임의 요청을 버리고, 속도도 쓰지 않는다.
 7. 붙은 Actor가 바뀌었으면 root 본의 차이를 월드 공간에서 구한다. 붙어 있지 않고 컴포넌트가 두 프레임 안에 크게 돌았으면(반각의 코사인 0.999 미만) root의 회전만 월드 공간에서 구한다.

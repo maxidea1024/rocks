@@ -70,6 +70,7 @@ Result<void> ReadBlend(ObjectRegistry& registry, const ObjectAccessContext& acce
                        AnimationCompositionBlendData& out) noexcept {
     out.time = blend.time;
     out.easing = blend.easing;
+    out.mode = blend.mode;
     out.boneProfile = blend.boneProfile;
     if (blend.easing != BlendEasing::Custom) {
         return Result<void>::Success();

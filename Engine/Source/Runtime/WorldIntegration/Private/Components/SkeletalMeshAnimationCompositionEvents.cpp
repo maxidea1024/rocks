@@ -97,6 +97,7 @@ bool SkeletalMeshAnimationCompositions::AdvanceFrame(
         return false;
     }
 
+    secondsSincePose_ += delta;
     AnimationCompositionEvent event;
     while (player_.NextImmediateEvent(event)) {
         Fire(owner, event);

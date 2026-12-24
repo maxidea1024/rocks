@@ -283,6 +283,7 @@ SkeletalMeshAnimationCompositions::PutEntry(SkeletalMeshComponent& owner, const 
     entry.kind = kind;
     entry.lastUse = ++useCounter_;
     entry.loaded = Move(loaded);
+    PrepareInertializer(entry.loaded);
     if (place.evicted) {
         ReleaseEntry(owner, entries_[*place.evicted]);
     }
@@ -454,6 +455,7 @@ Result<void> SkeletalMeshAnimationCompositions::Apply(SkeletalMeshComponent& own
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     } else {
         entry->loaded = Move(loaded);
+        PrepareInertializer(entry->loaded);
         entry->binding.Reset();
         ForgetMissingLayers(asset);
     }
@@ -659,6 +661,7 @@ Result<AnimationCompositionPlayBlend> SkeletalMeshAnimationCompositions::Resolve
     AnimationCompositionPlayBlend resolved;
     resolved.time = blend.time;
     resolved.easing = blend.easing;
+    resolved.mode = blend.mode;
     resolved.boneProfile = blend.boneProfile;
     if (blend.easing != BlendEasing::Custom || blend.customCurve.IsNull()) {
         return BlendResult::Success(Move(resolved));
@@ -1114,6 +1117,7 @@ void SkeletalMeshAnimationCompositions::OnMeshChanged() noexcept {
     }
 
     player_.EndAll();
+    ForgetPose();
 }
 
 void SkeletalMeshAnimationCompositions::OnMeshSettled(SkeletalMeshComponent& owner) noexcept {
@@ -1134,6 +1138,7 @@ void SkeletalMeshAnimationCompositions::Reset(SkeletalMeshComponent& owner, bool
     }
 
     player_.EndAll();
+    ForgetPose();
     DrainNow(owner);
     FlushCancelled(owner);
     silent_ = wasSilent;

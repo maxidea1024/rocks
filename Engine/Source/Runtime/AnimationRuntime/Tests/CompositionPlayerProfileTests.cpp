@@ -334,7 +334,8 @@ TEST(CompositionPlayerProfile_KeepsPastCurve) {
     CHECK(Near(fixture.ArmWeight(handle), 0.75f, Tolerance) && kept.Lock());
     REQUIRE(fixture.Frame(0.1875));
     CHECK(Near(fixture.ArmWeight(handle), 0.375f, Tolerance));
-    REQUIRE(fixture.Frame(0.5));
+    // 끝난 재생은 다음 프레임을 시작할 때 지운다.
+    REQUIRE(fixture.Frame(0.5) && fixture.Frame(0.125));
     CHECK(!fixture.player.Find(handle) && !kept.Lock());
 }
 

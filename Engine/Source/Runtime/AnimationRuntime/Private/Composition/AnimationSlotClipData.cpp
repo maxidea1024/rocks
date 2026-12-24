@@ -177,6 +177,7 @@ Result<void> CopyBlend(const AnimationCompositionPlayBlend& blend,
                        AnimationCompositionBlendData& out) noexcept {
     out.time = blend.time;
     out.easing = blend.easing;
+    out.mode = blend.mode;
     out.boneProfile = blend.boneProfile;
     return blend.easing == BlendEasing::Custom ? out.customCurve.TryCopyFrom(*blend.customCurve)
                                                : Result<void>::Success();

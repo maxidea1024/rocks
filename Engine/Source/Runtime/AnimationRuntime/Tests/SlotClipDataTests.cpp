@@ -227,6 +227,7 @@ TEST(SlotClipData_Contents) {
     fixture.settings.slot = fixture.N("Mouth");
     fixture.settings.blendIn.time = 0.5f;
     fixture.settings.blendIn.easing = BlendEasing::Linear;
+    fixture.settings.blendIn.mode = AnimationBlendMode::Inertial;
     auto curve = SharedPtr<TangentCurve>::TryMake(fixture.allocator, fixture.allocator);
     REQUIRE(curve && curve.Value()->TryAddKey(0.0f, 0.0f) && curve.Value()->TryAddKey(1.0f, 1.0f));
     fixture.settings.blendOut.time = 0.125f;
@@ -242,6 +243,8 @@ TEST(SlotClipData_Contents) {
           out.sections[0].nextSection.IsNone());
     CHECK(out.blendIn.time == 0.5f && out.blendIn.easing == BlendEasing::Linear &&
           out.blendIn.customCurve.Keys().IsEmpty());
+    CHECK(out.blendIn.mode == AnimationBlendMode::Inertial &&
+          out.blendOut.mode == AnimationBlendMode::Standard);
     CHECK(out.blendOut.time == 0.125f && out.blendOut.easing == BlendEasing::Custom &&
           out.blendOut.customCurve.Keys().Size() == 2);
     CHECK(out.blendOutTriggerTime == 0.75f && out.autoBlendOut && out.hasRootMotion &&

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Animation/Composition/AnimationBlendMode.h>
 #include <Animation/Composition/BlendEasing.h>
 #include <Core/Text/Name.h>
 #include <CurveAssets/FloatCurveAsset.h>
@@ -22,6 +23,11 @@ struct AnimationCompositionBlend {
     float time = 0.25f;
     ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Option")
     BlendEasing easing = BlendEasing::Hermite;
+    // Inertial이면 easing과 customCurve를 쓰지 않는다(7.4절).
+    ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Mode",
+                   Help = "Inertial switches at once and fades out the pose difference over the "
+                          "blend time. It ignores the blend option.")
+    AnimationBlendMode mode = AnimationBlendMode::Standard;
     // easing이 Custom일 때 쓰는 커브(시간 0~1 → 가중 0~1)다. 그때는 비어 있으면 안 된다.
     ROCKS_PROPERTY(Edit, Category = "Blend", ShowIf = "easing == BlendEasing::Custom")
     ObjectRef<FloatCurveAsset> customCurve;

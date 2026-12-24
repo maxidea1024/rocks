@@ -87,8 +87,9 @@ Result<void> AnimationCompositionInstance::FindMoment(double limit) noexcept {
         return Result<void>::Success();
     }
 
-    const double finish =
-        phase_ == AnimationCompositionBlendPhase::In ? blendOutAt_ + blendOutTime_ : BlendEndTime();
+    const double finish = phase_ == AnimationCompositionBlendPhase::In
+                              ? blendOutAt_ + AutoBlendOutSpan()
+                              : BlendEndTime();
     const double target = math::Max(math::Min(limit, finish) - baseTime_, elapsed_);
     ranges_.Clear();
     if (start_.rate != 0.0f && target > elapsed_ && frameRanges_ < MaxAnimationCompositionRanges) {

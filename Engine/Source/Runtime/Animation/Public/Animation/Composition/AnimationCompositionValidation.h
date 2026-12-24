@@ -42,6 +42,7 @@ enum class AnimationCompositionIssue : uint8 {
     Curve,               // 자체 커브 규칙 위반(커브, 앞 커브 — 규칙은 clipIssue)
     BlendTime,           // 블렌드 시간이 비유한이거나 음수(0 = blendIn, 1 = blendOut)
     BlendEasingRange,    // 곡선 값이 열거 밖(0 = blendIn, 1 = blendOut)
+    BlendModeRange,      // 블렌드 방식이 열거 밖(0 = blendIn, 1 = blendOut)
     BlendCurve,          // Custom인데 customCurve가 없거나 키가 없음(0 = blendIn, 1 = blendOut)
     BlendProfile,        // 스켈레톤에 없는 boneProfile(0 = blendIn, 1 = blendOut)
     BlendOutTriggerTime, // blendOutTriggerTime이 비유한

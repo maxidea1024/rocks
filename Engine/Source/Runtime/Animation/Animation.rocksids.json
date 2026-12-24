@@ -220,6 +220,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationCompositionBlend::mode",
+      "id": "e9872857ea914a4f9f360289874b84ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationCompositionBlend::time",
       "id": "c8c64bb0fbf84e86b6c0dd9d16ff3487",
       "aliases": [],
@@ -926,6 +933,13 @@
       "kind": "type",
       "name": "rocks::AnimationAsset",
       "id": "48d968c3d8784dedba0ec2861d30d3f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationBlendMode",
+      "id": "e115189721ef4ba69029529608e25709",
       "aliases": [],
       "retired": false
     },

@@ -7,6 +7,7 @@
 #include <AnimationRuntime/Composition/AnimationCompositionBlendStep.h>
 #include <AnimationRuntime/Composition/AnimationCompositionEvent.h>
 #include <AnimationRuntime/Composition/AnimationCompositionEventHit.h>
+#include <AnimationRuntime/Composition/AnimationCompositionInertialRequests.h>
 #include <AnimationRuntime/Composition/AnimationCompositionNoticeQueue.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlaySettings.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlaySource.h>
@@ -57,7 +58,8 @@ class AnimationCompositionInstance {
 public:
     AnimationCompositionInstance(Allocator& allocator, AnimationCompositionHandle handle,
                                  const AnimationCompositionPlaySource& source,
-                                 AnimationCompositionNoticeQueue& notices) noexcept;
+                                 AnimationCompositionNoticeQueue& notices,
+                                 AnimationCompositionInertialRequests& inertialRequests) noexcept;
 
     // 설정을 검사하고 시각 now에서 시작한다. 통지는 내지 않는다.
     Result<void> Start(const AnimationCompositionPlaySettings& settings, double now) noexcept;
@@ -74,7 +76,12 @@ public:
         return source_;
     }
 
-    // 마지막으로 시작한 블렌드다. 새로 시작한 재생이면 블렌드 인이다.
+    // 새로 시작한 재생의 블렌드 인이 관성 블렌드면 요청한다. Start가 성공하고 재생을 받아들인 뒤
+    // 부른다.
+    void RequestInertialBlendIn() noexcept;
+
+    // 마지막으로 시작한 블렌드다. 새로 시작한 재생이면 블렌드 인이다. time은 관성 블렌드여도 설정한
+    // 시간이다.
     const AnimationCompositionPlayBlend& CurrentBlend() const noexcept {
         return blend_;
     }
@@ -264,6 +271,10 @@ private:
     double BlendEndTime() const noexcept;
     void ReportBlendedIn(double time) noexcept;
     void BeginAutoBlendOut() noexcept;
+    // 스스로 블렌드 아웃하는 데 재생이 더 걸리는 시간이다. 관성 블렌드면 바로 끝나므로 0이다.
+    double AutoBlendOutSpan() const noexcept;
+    // blend가 관성 블렌드면 이 재생의 그룹에 duration초를 요청한다.
+    void RequestInertialBlend(const AnimationCompositionPlayBlend& blend, float duration) noexcept;
     // 이 재생이 끝나는 시각이다. 끝나지 않으면 AnimationCompositionNever다.
     double FinishTime() const noexcept;
     void End(double time) noexcept;
@@ -299,6 +310,7 @@ private:
     AnimationCompositionHandle handle_;
     AnimationCompositionPlaySource source_;
     AnimationCompositionNoticeQueue& notices_;
+    AnimationCompositionInertialRequests& inertialRequests_;
     AnimationCompositionTimeline timeline_;
 
     AnimationCompositionStart start_;

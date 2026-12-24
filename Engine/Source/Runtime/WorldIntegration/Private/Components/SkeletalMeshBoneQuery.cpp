@@ -104,7 +104,7 @@ Result<void> SkeletalMeshComponent::EvaluateAnimationBones(Span<const uint16> bo
         return prepared;
     }
 
-    // Tick의 평가(EvaluateAnimationPose)와 같은 조건이다.
+    // 관성 블렌드를 뺀 목표 자세를 준다. 재생이 없으면 단일 클립이나 참조 pose가 목표다(7.4절).
     const bool hasCompositions = animationCompositions_ && !animationCompositions_->IsIdle();
     if (forceRefPose_ || (!hasClipBinding_ && !hasCompositions)) {
         for (usize index = 0; index < bones.Size(); ++index) {

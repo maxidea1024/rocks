@@ -294,6 +294,11 @@ constexpr BrokenRule BrokenRules[] = {
          return true;
      },
      Issue::BlendEasingRange, 0},
+    {[](CompositionScene& s) noexcept {
+         s.Value()->blendOut.mode = static_cast<AnimationBlendMode>(AnimationBlendModeCount);
+         return true;
+     },
+     Issue::BlendModeRange, 1},
     {[](CompositionScene& s) noexcept { return s.SetCurve(s.Value()->blendOut, ObjectHandle{}); },
      Issue::BlendCurve, 1},
     {[](CompositionScene& s) noexcept {
@@ -494,6 +499,7 @@ TEST(AnimationComposition_ValidateAccepts) {
     CHECK(scene.Validate());
     value.blendIn.boneProfile = scene.N("fasthead");
     value.blendOut.boneProfile = scene.N("SoftSpine");
+    value.blendOut.mode = AnimationBlendMode::Inertial;
     CHECK(scene.Validate());
     // 가산 종류가 모두 같은 클립은 한 트랙에 함께 놓을 수 있다.
     scene.Clip(scene.swing)->additive.type = AdditiveType::LocalSpace;

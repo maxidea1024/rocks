@@ -367,8 +367,9 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
     clipPlaying_ = false;
     // 빈 경로라 할당하지 않아 실패하지 않는다.
     (void)currentClip_.TryAssign(AssetId{}, StringView{});
-    // 그래프 모드(뒤 단계)는 참조 pose다(38.10절). 진행 중인 컴포지션은 참조 pose 위에 이어진다.
-    if (keepsCompositions && animationCompositions_ && !animationCompositions_->IsIdle() &&
+    // 그래프 모드(뒤 단계)는 참조 pose다(38.10절). 진행 중인 컴포지션과 관성 블렌드는 참조 pose
+    // 위에 이어진다.
+    if (keepsCompositions && animationCompositions_ && animationCompositions_->AffectsPose() &&
         enableAnimation_ && !noSkeletonUpdate_ && LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
     } else {
