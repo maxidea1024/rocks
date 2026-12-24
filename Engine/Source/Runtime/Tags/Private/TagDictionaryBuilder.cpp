@@ -2,6 +2,8 @@
 
 #include "TagNameRules.h"
 
+#include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Algorithms.h>
 #include <Core/Guid.h>
@@ -26,11 +28,11 @@ constexpr StringView TagRedirectToKey = "to";
 constexpr char TagDictionaryHashDomain[] = "rocks.tagdictionary.1";
 
 // 글자 저장소 오프셋·node 번호가 uint32라서 두는 상한이다.
-constexpr usize MaxTagStoreBytes = 0xffffffffu;
-constexpr usize MaxTagNodes = 0xfffffffeu;
+constexpr usize MaxTagStoreBytes = NumericLimits<uint32>::Max();
+constexpr usize MaxTagNodes = NumericLimits<uint32>::Max() - 1;
 
 // node 위치가 없음(최상위 태그의 부모)이다.
-constexpr uint32 NoTagNodeIndex = 0xffffffffu;
+constexpr uint32 NoTagNodeIndex = NumericLimits<uint32>::Max();
 
 struct TagBuildEntry {
     StringView name;
