@@ -69,10 +69,49 @@ Transform3f ExtractAnimationCompositionRootMotion(
 
 ## 8.4 전용 서버
 
-- 시간만 진행하면 섹션, 이벤트, root motion, 통지가 모두 나온다. pose는 계산하지 않는다. `OnlyTickAnimationCompositionsWhenNotRendered`가 이 방식이다.
-- 지금 `VisibilityBasedPoseTick`은 값과 상관없이 항상 pose를 계산한다. 화면에 보이는지를 렌더러(RS12)가 아직 알려 주지 않기 때문이다. 전용 서버는 렌더링하지 않으므로 항상 "보이지 않음"이다. 그래서 서버 쪽은 RS12를 기다리지 않고 ACM6d에서 구현한다. `triggerOnDedicatedServer`로 이벤트를 거르는 연결도 이때 한다.
-- 무기 판정처럼 특정 본의 위치가 필요하면 본 목록을 주고 `EvaluateAnimationCompositionBones`를 부른다. 그 본과 조상 본만 계산한다.
-- 전용 서버라고 해서 방식을 몰래 바꾸지 않는다. 컴포넌트 설정이 정한다.
+시간만 진행하면 섹션, 이벤트, root motion, 통지가 모두 나온다. 전용 서버는 화면을 그리지 않으므로 pose를 계산하지 않고 이 방식으로 돌 수 있다.
+
+**전용 서버인지 아는 방법.** `World::IsDedicatedServer()`다. `GameInstance`가 World를 열 때 `NetMode`에 맞춰 `World::SetDedicatedServer`로 정한다(스트리밍 방식을 정하는 자리와 같다). 기본은 거짓이다. 에디터와 미리 보기 World는 정하지 않는다.
+
+**보이는지.** 전용 서버의 메시는 항상 "보이지 않음"이다. 그 밖의 World는 최근에 그렸는지를 렌더러(RS12)가 아직 알려 주지 않으므로 항상 "보임"으로 본다. 렌더러가 알려 주게 되면 `SkinnedMeshComponent::IsPoseVisible()` 한 곳만 바꾼다.
+
+**보이지 않을 때 하는 일**은 컴포넌트의 `visibilityBasedPoseTick`이 정한다. 전용 서버라고 해서 다른 값으로 바꾸지 않는다. 보이면 값과 상관없이 모두 한다.
+
+| 값 | 컴포지션 시간 | 단일 클립 시간 | pose |
+|---|---|---|---|
+| `AlwaysTickPoseAndRefreshBones` | 진행 | 진행 | 계산 |
+| `AlwaysTickPose` | 진행 | 진행 | 그대로 둠 |
+| `OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying` | 진행 | 컴포지션을 재생할 때만 진행 | 컴포지션을 재생할 때만 계산 |
+| `OnlyTickAnimationCompositionsWhenNotRendered` | 진행 | 멈춤 | 그대로 둠 |
+| `OnlyTickPoseWhenRendered` | 멈춤 | 멈춤 | 그대로 둠 |
+
+- 시간이 진행하면 그 이벤트와 통지도 나온다. 멈추면 나오지 않는다. `OnlyTickPoseWhenRendered`에서는 재생을 시작해도 끝나지 않으므로, 서버에서 컴포지션을 쓰는 컴포넌트에는 맞지 않는다.
+- "컴포지션을 재생할 때"는 Tick을 시작할 때 진행 중인 재생이 있는지로 정한다. 그래서 마지막 재생이 끝난 프레임에도 pose를 계산해, 끝난 재생의 pose가 남지 않는다. UE는 진행한 뒤에 다시 보므로 끝나기 직전의 pose가 남는다.
+- 셋째 값에서 단일 클립도 진행하는 것은 UE와 같다. UE의 주석은 그래프를 갱신하지 않는다고 하지만, 코드(`AnimInstance.cpp:709`)는 재생 중이면 그래프까지 갱신한다.
+- 넷째 값에서 컴포지션이 진행하는 동안 단일 클립의 진행 중인 구간 이벤트는 끝난다(UE `ClearQueuedAnimEvents`와 같다). 다시 보이면 새로 시작한다.
+- pose를 그대로 두면 소켓에 붙은 자식과 물리 body도 마지막 pose를 따른다. 컴포넌트를 옮기면 함께 옮겨진다. leader를 따르는 컴포넌트는 첫째 값일 때만 leader의 pose를 복사한다.
+- `SetPosition`처럼 pose를 바로 바꾸는 함수는 값과 상관없이 그 자리에서 계산한다.
+- `PoseableMeshComponent`는 바뀐 본이 있을 때만 다시 만들므로 이 값을 쓰지 않는다.
+- `SkeletalMeshActor`의 기본값은 `AlwaysTickPose`다(UE와 같다). 그러므로 전용 서버에서는 pose가 갱신되지 않는다. 서버의 판정이 본을 쓰면 첫째 값으로 바꾸거나 아래 함수를 쓴다.
+
+**이벤트 거르기.** 컴포지션과 단일 클립 모두 `ClipEventFilterContext::dedicatedServer`에 `World::IsDedicatedServer()`를 넣는다. `triggerOnDedicatedServer`가 거짓인 이벤트는 전용 서버에서 나오지 않는다. 즉시 이벤트는 이 설정으로 거르지 않는다(8.2절, UE의 Branching Point와 같다).
+
+**필요한 본만 계산하기.** 무기 판정처럼 특정 본의 위치가 필요하면 `SkeletalMeshComponent::EvaluateAnimationBones`를 부른다. UE에는 없는 함수다.
+
+```cpp
+// 결과는 component 공간이다. World 공간은 WorldTransform을 곱한다.
+const uint16 bones[] = {static_cast<uint16>(mesh.BoneIndex(handName))};
+Transform3f transforms[1];
+if (auto done = mesh.EvaluateAnimationBones(bones, transforms); !done) { return done; }
+```
+
+- 지금 시간의 pose다. 단일 클립 위에 컴포지션을 레이어 순서로 덮은 값이고, 보이는 컴포넌트의 Tick이 계산하는 값과 같다. 물리로 섞은 결과는 넣지 않는다.
+- 그 본과 조상만 계산한다. 가상 본이면 그 본이 가리키는 본도 계산한다. 숨긴 본도 계산한다.
+- 컴포넌트의 pose, 시간, 이벤트, 커브를 바꾸지 않는다. 이벤트 처리기 안에서 불러도 된다.
+- 같은 본 목록으로 다시 부르면 할당하지 않는다. 목록이나 메시가 바뀌면 계산할 본을 다시 고른다.
+- 오류: 두 span의 길이가 다르거나 본 번호가 범위 밖이면 `InvalidArgument`, 메시를 로드하지 않았으면 `NotReady`, leader를 따르는 컴포넌트면 `Unsupported`(leader에 부른다), 할당 실패. 실패하면 결과 배열을 바꾸지 않는다. `forceRefPose`면 참조 pose를 준다.
+
+개정 18까지 이 함수의 이름은 `EvaluateAnimationCompositionBones`였다. 단일 클립까지 합친 결과이므로 바꿨다.
 
 ## 8.5 네트워킹 요구와 대응
 
