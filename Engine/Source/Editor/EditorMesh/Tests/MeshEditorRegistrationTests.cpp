@@ -107,8 +107,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
         CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 2);
     }
 
-    // 명령 셋 둘에는 재임포트 넷씩이, 스킨 메시에는 천 칠하기도 있고 부모가 없다(6.6절·10.13절·
-    // 10.14절 7·14.6절 1).
+    // 명령 셋 둘에는 재임포트 넷씩이, 스킨 메시에는 천 칠하기 토글과 칠하기 명령 일곱도 있고
+    // 부모가 없다(6.6절·10.13절·10.14절 7·14.6절 1·14.8절 6).
     const ui::CommandSet* staticSet =
         shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
     const ui::CommandSet* skeletalSet =
@@ -122,12 +122,19 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           staticSet->Find(editor::StaticMeshReimportNewFileCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsCommand) != nullptr &&
           staticSet->Find(editor::StaticMeshReimportLodsNewFileCommand) != nullptr);
-    CHECK(skeletalSet->Commands().Size() == 5 &&
+    CHECK(skeletalSet->Commands().Size() == 12 &&
           skeletalSet->Find(editor::SkeletalMeshClothPaintCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportNewFileCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportLodsCommand) != nullptr &&
           skeletalSet->Find(editor::SkeletalMeshReimportLodsNewFileCommand) != nullptr);
+    CHECK(skeletalSet->Find(editor::SkeletalMeshBrushRadiusUpCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshBrushRadiusDownCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshBrushStrengthUpCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshBrushStrengthDownCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshBrushFalloffUpCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshBrushFalloffDownCommand) != nullptr &&
+          skeletalSet->Find(editor::SkeletalMeshApplyClothGradientCommand) != nullptr);
     CHECK(staticSet->Parent() == nullptr);
     CHECK(skeletalSet->Parent() == nullptr);
 

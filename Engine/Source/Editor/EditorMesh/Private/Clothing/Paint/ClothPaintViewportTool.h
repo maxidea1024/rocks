@@ -95,7 +95,8 @@ private:
     // 칠하기가 켜져 있으면 천 상태를 잡고 고른 마스크에 맞춘다. 칠할 것이 없으면 거짓이다.
     bool Prepare() noexcept;
     ClothPaintSettings Settings() const noexcept;
-    // 지금 카메라로 본 포인터의 자리다. 포인터가 viewport 밖이면 빈 값이다.
+    // 지금 카메라로 본 포인터의 자리다. 포인터 자리를 모르면 빈 값이다(획 중에는
+    // viewport 밖일 수도 있다 — IsPointerInside).
     Optional<ClothPaintPointer> PointerRay() const noexcept;
     ClothPaintStrokeView StrokeView() const noexcept;
     bool IsPointerInside() const noexcept;
@@ -103,6 +104,9 @@ private:
     double Now() const noexcept;
     // 진행 중인 획을 문서에 쓰고 끝낸다. 획이 없으면 아무 일도 없다.
     void FinishStroke() noexcept;
+    // 누름이 viewport 밖에서 끝났으면 포인터를 지운다. 누르는 동안 나간 것은 view가 따로 알리지
+    // 않으므로, 지우지 않으면 브러시가 가장자리에 남는다.
+    void ForgetOutsidePointer() noexcept;
     void OnActiveChanged() noexcept;
 
     Result<void> MapCommands() noexcept;

@@ -239,10 +239,17 @@ bool ClothPaintViewportTool::OnKey(const ui::KeyEvent& key) noexcept {
 
     const bool down = key.input.type == input::InputEventType::KeyDown;
     if (key.input.key == input::Key::H) {
+        if (!down) {
+            const bool shown = hidden_;
+            hidden_ = false;
+            return shown;
+        }
+
         const bool plain = !key.chord.control && !key.chord.shift && !key.chord.alt;
-        const bool handled = down ? plain && args_.isActive.Execute() : hidden_;
-        hidden_ = down && (handled || hidden_);
-        return handled;
+        if (plain && args_.isActive.Execute()) {
+            hidden_ = true;
+            return true;
+        }
     }
 
     if (!down || !args_.isActive.Execute()) {
@@ -296,10 +303,18 @@ void ClothPaintViewportTool::OnLeftDrag(const EditorViewportPointer& pointer) no
 void ClothPaintViewportTool::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
     pointer_ = pointer;
     FinishStroke();
+    ForgetOutsidePointer();
 }
 
 void ClothPaintViewportTool::OnLeftLost() noexcept {
     FinishStroke();
+    ForgetOutsidePointer();
+}
+
+void ClothPaintViewportTool::ForgetOutsidePointer() noexcept {
+    if (!IsPointerInside()) {
+        pointer_ = {};
+    }
 }
 
 void ClothPaintViewportTool::OnOtherButtonDown(EditorViewportButton button) noexcept {

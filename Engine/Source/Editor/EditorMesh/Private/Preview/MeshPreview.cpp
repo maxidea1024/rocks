@@ -55,7 +55,7 @@ StringView MeshPreviewKindName(MeshEditorKind kind) noexcept {
 } // namespace
 
 MeshPreview::MeshPreview(Allocator& allocator) noexcept
-    : allocator_(allocator), hiddenSections_(allocator), nextHidden_(allocator) {
+    : allocator_(allocator), nextHidden_(allocator) {
 }
 
 MeshPreview::~MeshPreview() noexcept {
@@ -219,7 +219,6 @@ void MeshPreview::ReleaseScene() noexcept {
     }
 
     component_ = {};
-    hiddenSections_.Clear();
     scene_.Reset();
 }
 
@@ -269,13 +268,19 @@ Result<void> MeshPreview::UpdateSections(World& world) noexcept {
         }
     }
 
-    bool same = nextHidden_.Size() == hiddenSections_.Size();
-    for (usize index = 0; same && index < nextHidden_.Size(); ++index) {
-        same = nextHidden_[index] == hiddenSections_[index];
+    auto* const scene = world.GetSubsystem<RenderSceneSubsystem>();
+    if (scene == nullptr) {
+        return Result<void>::Success();
     }
 
-    auto* const scene = world.GetSubsystem<RenderSceneSubsystem>();
-    if (same || scene == nullptr) {
+    // 렌더 장면이 가진 값과 견준다. 거기서 저장하지 못했으면 다음 프레임에 다시 준다.
+    const Span<const uint32> current = scene->GetEditorSections(component_).hiddenSections;
+    bool same = nextHidden_.Size() == current.Size();
+    for (usize index = 0; same && index < current.Size(); ++index) {
+        same = nextHidden_[index] == current[index];
+    }
+
+    if (same) {
         return Result<void>::Success();
     }
 
@@ -283,9 +288,6 @@ Result<void> MeshPreview::UpdateSections(World& world) noexcept {
     EditorSectionView view;
     view.hiddenSections = nextHidden_.View();
     scene->SetEditorSections(component_, view);
-    Array<uint32> previous = Move(hiddenSections_);
-    hiddenSections_ = Move(nextHidden_);
-    nextHidden_ = Move(previous);
     viewport_->View().RequestRedraw();
     return Result<void>::Success();
 }

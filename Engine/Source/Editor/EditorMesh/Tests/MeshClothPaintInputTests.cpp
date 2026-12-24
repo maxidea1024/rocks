@@ -44,6 +44,8 @@ namespace {
 
 constexpr Vec2 InputView{1600, 1000};
 constexpr double InputEyeHeight = 100.0;
+// 판이 화면을 다 덮는 높이다.
+constexpr double InputCloseHeight = 5.0;
 constexpr EditorViewportModifiers HoldAlt{.control = false, .shift = false, .alt = true};
 constexpr EditorViewportModifiers HoldControl{.control = true, .shift = false, .alt = false};
 // 기본 브러시(반지름 128, 세기 0.5, Paint Value 100)가 판 전체의 값 5를 한 번, 두 번, 세 번 칠한
@@ -125,29 +127,32 @@ struct InputBench {
         return window->window->Preview()->Viewport()->View();
     }
 
-    bool LookDown() noexcept {
+    bool LookDown(double height = InputEyeHeight) noexcept {
         EditorViewportCamera camera;
-        camera.perspective.location = Vec3d(GridStep, GridStep, InputEyeHeight);
+        camera.perspective.location = Vec3d(GridStep, GridStep, height);
         camera.perspective.rotation = Rotator<double>(-90.0, 0.0, 0.0);
         return View().Navigation().SetCamera(camera).IsOk() && View().PixelSize().x > 0 &&
                View().PixelSize().y > 0;
     }
 
-    // vertex가 보이는 자리다.
+    // vertex 옆(1 cm 안쪽)이 보이는 자리다. 꼭짓점과 변은 반올림에 따라 삼각형을 빗나가므로 어느
+    // 삼각형의 안을 가리킨다.
     EditorViewportPointer At(uint32 vertex, EditorViewportModifiers modifiers = {}) const noexcept {
+        const Vec3d corner(static_cast<double>(vertex % GridSide) * GridStep,
+                           static_cast<double>(vertex / GridSide) * GridStep, 0.0);
+        const Vec3d inner(GridStep * 1.3, GridStep * 0.9, 0.0);
         const auto projection =
             EditorViewportProjection::Make(View().Navigation().Camera(), View().PixelSize());
         const Optional<Vec2d> pixel =
-            projection.HasValue() ? projection.Value().WorldToPixel(Vec3d(
-                                        static_cast<double>(vertex % GridSide) * GridStep,
-                                        static_cast<double>(vertex / GridSide) * GridStep, 0.0))
-                                  : Optional<Vec2d>();
+            projection.HasValue()
+                ? projection.Value().WorldToPixel(corner + (inner - corner) * 0.05)
+                : Optional<Vec2d>();
         CHECK(pixel.HasValue());
         return {.pixel = pixel.HasValue() ? pixel.Value() : Vec2d(1.0, 1.0),
                 .modifiers = modifiers};
     }
 
-    // 천이 없는 viewport 구석이다.
+    // viewport 구석이다(처음 높이에서는 천이 없다).
     static EditorViewportPointer Corner() noexcept {
         return {.pixel = Vec2d(1.0, 1.0)};
     }
@@ -248,7 +253,7 @@ struct InputBench {
 } // namespace
 
 // 획 하나: 누를 때 한 번 칠하고, 흐름이 켜져 있으면 그릴 때마다 한 번 더 칠한다(멈춰 있어도
-// 쌓인다). viewport 밖에서는 칠하지 않는다. 떼면 한 번 쓰고, 실행 취소 하나로 돌아간다.
+// 쌓인다). 떼면 한 번 쓰고, 실행 취소 하나로 돌아간다.
 TEST(MeshClothPaintInput_StrokeFlowsAndRecordsOnce) {
     InputBench bench;
     REQUIRE(bench.ready);
@@ -257,8 +262,6 @@ TEST(MeshClothPaintInput_StrokeFlowsAndRecordsOnce) {
     CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedTwice));
     CHECK(bench.Draw() && bench.Same(bench.Shown(8), PaintedThrice));
     // 그리기 전에는 끌어도 칠하지 않는다.
-    bench.tool->OnLeftDrag(InputBench::Beyond());
-    CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedThrice));
     bench.tool->OnLeftDrag(InputBench::Corner());
     CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedThrice));
     CHECK(bench.Same(bench.Stored(0), GridValue) && bench.Recorded(0));
@@ -268,6 +271,35 @@ TEST(MeshClothPaintInput_StrokeFlowsAndRecordsOnce) {
     CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedThrice) && bench.Recorded(1));
     REQUIRE(bench.scene.commands.Undo(bench.scene.Header(bench.scene.bodyDoc)).IsSuccess());
     CHECK(bench.Draw() && bench.Same(bench.Shown(0), GridValue));
+}
+
+// 천이 화면 밖까지 이어져도 viewport 밖에서는 칠하지 않는다. 밖에서 떼거나 누름을 잃으면 브러시도
+// 사라진다.
+TEST(MeshClothPaintInput_OutsideViewportPaintsNothing) {
+    InputBench bench;
+    REQUIRE(bench.ready && bench.LookDown(InputCloseHeight));
+    bench.tool->OnHover({});
+    REQUIRE(bench.Draw());
+    const usize without = bench.BrushLineCount();
+    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
+    bench.tool->OnLeftDrag(InputBench::Beyond());
+    CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedOnce));
+    // 바로 안쪽은 칠한다.
+    bench.tool->OnLeftDrag(InputBench::Corner());
+    CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedTwice));
+    CHECK(bench.BrushLineCount() > without);
+    bench.tool->OnLeftDrag(InputBench::Beyond());
+    bench.tool->OnLeftUp(InputBench::Beyond());
+    CHECK(bench.Recorded(1) && bench.Same(bench.Stored(0), PaintedTwice));
+    CHECK(bench.Draw() && bench.BrushLineCount() == without);
+
+    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
+    bench.tool->OnLeftDrag(InputBench::Beyond());
+    bench.tool->OnLeftLost();
+    CHECK(bench.Recorded(2) && bench.Draw() && bench.BrushLineCount() == without);
+    // 안에서 떼면 브러시가 남는다.
+    REQUIRE(bench.Click(bench.At(GridCenter)));
+    CHECK(bench.Draw() && bench.BrushLineCount() > without);
 }
 
 // 흐름을 끄면 누를 때 한 번만 칠한다. 끌어도 이어지지 않는다.
@@ -392,7 +424,9 @@ TEST(MeshClothPaintInput_StrokeSwallowsControlKeys) {
     CHECK(!bench.Key(input::Key::Z, true, HoldControl));
     REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
     CHECK(bench.Key(input::Key::Z, true, HoldControl) &&
-          bench.Key(input::Key::Y, true, HoldControl));
+          bench.Key(input::Key::Y, true, HoldControl) &&
+          bench.Key(input::Key::H, true, HoldControl));
+    CHECK(bench.Draw() && !bench.elements.IsEmpty() && !bench.Key(input::Key::H, false));
     CHECK(!bench.Key(input::Key::Z) && !bench.Key(input::Key::Z, false, HoldControl));
     CHECK(bench.tool->Painter().IsPainting() && bench.Recorded(1));
     bench.tool->OnLeftUp(bench.At(GridCenter));

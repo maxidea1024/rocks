@@ -120,8 +120,7 @@ private:
     ShellSceneRendering* scenes_ = nullptr;
     ObjectHandle component_{};
     HiddenSections hidden_{};
-    // 렌더 장면에 준 숨은 섹션과, 다시 물을 때 쓰는 임시 배열이다.
-    Array<uint32> hiddenSections_;
+    // 숨길 섹션을 물을 때 쓰는 임시 배열이다.
     Array<uint32> nextHidden_;
     // 미리보기 World는 Tick하지 않으므로 skinning 갱신 번호를 스스로 센다.
     uint64 skinningFrame_ = 0;
