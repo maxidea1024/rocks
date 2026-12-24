@@ -57,6 +57,7 @@ class PanelRegistry;
 class ShellAssetBrowsing;
 class ShellAssetEditing;
 class ShellAssetEvents;
+class ShellAppliedEdits;
 class ShellHostProfile;
 class ShellConsole;
 class ShellExtensions;
@@ -142,6 +143,11 @@ public:
     // 준다.
     void SetHostProfile(ShellHostProfile* profile) noexcept {
         hostProfile_ = profile;
+    }
+
+    // 적용해야 레벨에 보이는 편집기가 쓰는 서비스다(이 객체보다 오래 산다). 창을 열기 전에 준다.
+    void SetAppliedEdits(ShellAppliedEdits* edits) noexcept {
+        appliedEdits_ = edits;
     }
 
     // OS 창 공장을 바꾼다(Attach 전 — 비우면 platform::Window::Create).
@@ -434,6 +440,7 @@ private:
     AssetThumbnailService* thumbnails_ = nullptr;
     ShellAssetEvents* assetEvents_ = nullptr;
     ShellHostProfile* hostProfile_ = nullptr;
+    ShellAppliedEdits* appliedEdits_ = nullptr;
     AssetEditorPreviewArgs preview_{};
     WindowMaker makeWindow_;
     // 공통 메뉴 소유자다(RegisterMenus).

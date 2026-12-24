@@ -72,6 +72,7 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Rendering/ShellTexturePreview.h>
 #include <EditorFramework/Shell/LevelViewportKeys.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellHostProfile.h>
 #include <EditorFramework/Shell/StartupProject.h>
@@ -523,6 +524,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellUnsavedEdits unsavedEdits(allocator, assets.Session().Packages(),
                                    platform::PhysicalFileSystem(),
                                    assets.Session().Layout().SavedDirectory(), unsavedEditsView);
+    // 적용해야 레벨에 보이는 편집 창(머티리얼)이 쓴다(MaterialEditor 12.4절).
+    ShellAppliedEdits appliedEdits(allocator, assetEditing.Editing(), unsavedEdits);
     // 에셋 썸네일이다(52장). 만드는 일감이 미리보기 서비스를 쓰므로 그 뒤에 만들어 먼저 부순다.
     // 패널과 선택기의 재료라 등록부보다 먼저 만든다.
     ShellThumbnails thumbnails(allocator, {.index = assets.Session().Service().Index(),
@@ -617,6 +620,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     assetEditors.SetThumbnails(&thumbnails.Service());
     assetEditors.SetAssetEvents(&assets.Events());
     assetEditors.SetHostProfile(&hostProfile);
+    assetEditors.SetAppliedEdits(&appliedEdits);
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -969,6 +973,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 프레임 갱신 대상이다(포인터가 많아 delegate 안에 직접 담지 않는다 — 이 함수가 끝날 때까지
     // 산다).
     struct FrameTargets {
+        ShellAppliedEdits* appliedEdits;
         ShellUnsavedEdits* unsavedEdits;
         ShellAssetSource* assetSource;
         ShellLightingValidity* lightingValidity;
@@ -996,7 +1001,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
-    FrameTargets frameTargets{.unsavedEdits = &unsavedEdits,
+    FrameTargets frameTargets{.appliedEdits = &appliedEdits,
+                              .unsavedEdits = &unsavedEdits,
                               .assetSource = &assetSource,
                               .lightingValidity = &lightingValidity,
                               .lightBake = &lightBake,
@@ -1027,6 +1033,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 시작·RunFrame·끝이다(STD179·STD180 — 셸 프레임 경계).
         Log::SetFrame(++frame->shellFrame);
         // 저장하지 않은 에셋 변경을 소스에 넘긴다(50.3절 — 같은 프레임의 소스 Tick이 쿠킹한다).
+        frame->appliedEdits->Tick();
         frame->unsavedEdits->Tick();
         UpdateEditorHdrOutput(frame->windows->Renderer());
         // 소스 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).

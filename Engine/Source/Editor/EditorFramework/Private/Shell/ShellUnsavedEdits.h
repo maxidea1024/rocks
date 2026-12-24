@@ -32,6 +32,9 @@ class ShellUnsavedEditsHost;
 //
 // 레벨, 아직 파일이 없는 새 패키지, 읽기 전용 패키지는 다루지 않는다.
 //
+// 편집 창이 붙잡은 에셋(Hold)은 다르게 다룬다(Docs/Design/MaterialEditor 12.4절). 고친 내용은 창의
+// 미리보기 에셋에만 보이고, 적용(ShowApplied)하거나 저장해야 레벨에 보인다.
+//
 // 사용 예(RunWindows):
 //   ShellUnsavedEdits edits(allocator, packages, files, layout.SavedDirectory(), host);
 //   edits.Start();
@@ -59,6 +62,28 @@ public:
     // 저장된 에셋의 편집본을 뗀다. 화면을 다시 읽히는 것은 부른 쪽 몫이다(ShellAssetRefresh가
     // 이어서 한 번만 알린다). 저장 뒤 또 고친 에셋은 편집본을 둔다 — 다음 Tick이 새로 쓴다.
     void ForgetSaved(Span<const AssetId> changed) noexcept;
+
+    // asset의 지금 상태를 적용한 상태로 붙잡는다. 그 뒤의 변경은 ShowApplied까지 레벨에 보이지
+    // 않는다. preview는 색인에 없는 에셋이고, live이면 여기서 바로 asset의 사본이 된다. 사본을 쓸
+    // 수 없으면(새 패키지·읽기 전용) HasPreview가 거짓이고 붙잡기는 성공한다. 오류: 켜지 않았으면
+    // NotReady, 열리지 않은 패키지 NotFound, 이미 붙잡았으면 AlreadyExists, 할당 실패.
+    Result<void> Hold(AssetId asset, AssetId preview, bool live) noexcept;
+    // 붙잡기를 풀고 미리보기 에셋을 거둔다. 적용하지 않은 변경은 다른 에셋처럼 보인다. 붙잡지
+    // 않았으면 무동작이다.
+    void Release(AssetId asset) noexcept;
+    // 미리보기 에셋을 변경마다 다시 쓸지 정한다. 켜면 다음 Tick이 지금 상태로 맞춘다.
+    void SetLive(AssetId asset, bool live) noexcept;
+    // 적용한 뒤 바뀌었는가다(붙잡지 않았으면 거짓).
+    bool HasUnapplied(AssetId asset) const noexcept;
+    // 미리보기 에셋을 읽을 수 있는가다.
+    bool HasPreview(AssetId asset) const noexcept;
+    // 붙잡은 에셋의 지금 상태를 적용한 상태로 하고 레벨과 미리보기 에셋에 보인다. 저장된 상태와
+    // 같으면 레벨은 저장된 파일을 읽는다. 오류: 붙잡지 않았으면 NotFound, 고치는 도중 Busy, 쓰기
+    // 실패. 실패하면 적용한 상태는 그대로다.
+    Result<void> ShowApplied(AssetId asset) noexcept;
+    // 붙잡은 에셋의 지금 상태를 적용한 상태로 적기만 한다(저장한 뒤, 적용한 상태로 되돌린 뒤).
+    // isShown이면 레벨이 이미 그 상태를 보이고 있어 다시 쓰지 않는다.
+    void AcceptCurrent(AssetId asset, bool isShown) noexcept;
 
     // 다음 Tick이 할 일이 있는가다(셸이 유휴 대기를 줄인다).
     bool HasPendingWork() const noexcept;
@@ -92,15 +117,43 @@ private:
         uint64 version = 0;
     };
 
+    // 편집 창이 붙잡은 에셋 하나다.
+    struct Held {
+        explicit Held(Allocator& allocator) noexcept : preview(allocator) {
+        }
+
+        AssetId asset;
+        // 적용한 상태의 패키지와 세대다.
+        ObjectHandle package;
+        uint64 generation = 0;
+        // 미리보기 에셋의 사본이다(asset이 미리보기 에셋 id다).
+        Edit preview;
+        bool live = true;
+    };
+
     usize FindEdit(AssetId asset) const noexcept;
+    usize FindHeld(AssetId asset) const noexcept;
+    // 붙잡혀 있고 적용하지 않은 변경이 있어 레벨에 보이지 않는 패키지인가다.
+    bool IsFrozen(const EditorPackageInfo& package) const noexcept;
+    // 사본을 쓸 수 있는 패키지인가다.
+    bool CanCopy(const EditorPackageInfo& package) const noexcept;
+    // 붙잡은 에셋의 미리보기 사본을 지금 다시 써야 하는가다.
+    bool NeedsPreview(const Held& held) const noexcept;
+    void WritePreviews() noexcept;
+    // held의 미리보기 사본을 쓴다. 실패는 Warning으로 남긴다.
+    void WritePreview(Held& held) noexcept;
+    // asset을 edit의 새 사본으로 쓰고 읽게 한다. edit.asset이 asset과 다르면 미리보기 에셋이다.
+    Result<void> WriteCopyOf(AssetId asset, Edit& edit) noexcept;
+    // 저장할 때 맞추는 값을 맞춘다. 그 일이 세대를 올리면 이미 맞춘 상태들도 따라 올린다.
+    Result<void> Prepare(AssetId asset) noexcept;
     // 편집본으로 보일 수 있는 패키지인가다.
     bool IsShowable(const EditorPackageInfo& package) const noexcept;
     // 지금 상태를 아직 쓰지 않았고 지금 쓸 수 있는가다.
     bool NeedsCopy(const EditorPackageInfo& package) const noexcept;
     // asset의 항목 번호를 out에 둔다(없으면 만든다).
     Result<void> FindOrAddEdit(AssetId asset, usize& out) noexcept;
-    // edits_[at]의 지금 상태를 사본으로 쓰고 읽게 한다.
-    Result<void> WriteEdit(usize at) noexcept;
+    // at의 편집본을 떼고 화면을 다시 읽히게 적는다. 실패하면 그대로다.
+    Result<void> ReturnToSaved(usize at) noexcept;
     // at의 편집본을 떼고 항목을 지운다. 실패하면 그대로다.
     Result<void> DropEdit(usize at) noexcept;
     void DropFinished() noexcept;
@@ -116,6 +169,7 @@ private:
     ShellUnsavedEditsHost& host_;
     String directory_;
     Array<Edit> edits_;
+    Array<Held> held_;
     // 다 쓴 사본이다(원천이 읽지 않게 되면 지운다).
     Array<String> retired_;
     // 아직 viewport에 알리지 못한 에셋이다.

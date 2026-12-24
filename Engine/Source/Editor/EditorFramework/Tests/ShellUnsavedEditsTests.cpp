@@ -1,11 +1,4 @@
-#include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
-#include "../Private/Shell/ShellUnsavedEdits.h"
-#include "../Private/Shell/ShellUnsavedEditsHost.h"
-
-#include <Base/Compiler.h>
-#include <Core/Delegate.h>
-#include <Core/FileRead.h>
-#include <TestSupport/Test.h>
+#include "ShellUnsavedEditsTestSupport.h"
 
 // 저장하지 않은 에셋 변경 보이기의 시험이다(Docs/Design/RocksStrata 50.6절): 상태마다 하는 일,
 // 고치는 도중과 앞의 것을 기다리는 동안의 합치기, 실패 뒤 다시, 사본 파일 지우기.
@@ -14,185 +7,7 @@
 namespace shell_unsaved_edits_tests_file {
 
 using namespace rocks;
-using namespace rocks::editor_session_test;
-using editor::ShellUnsavedEdits;
-using editor::ShellUnsavedEditsHost;
-
-constexpr uint64 HeroEditId = 3290;
-constexpr uint64 OtherEditId = 3291;
-constexpr uint64 NewEditId = 3292;
-constexpr StringView HeroEditPath = "/Game/ShellEdits/Hero";
-constexpr StringView OtherEditPath = "/Game/ShellEdits/Other";
-constexpr StringView NewEditPath = "/Game/ShellEdits/New";
-constexpr StringView EditsFolder = "/EditorPreview";
-
-// 원천과 viewport 대신이다: 에셋마다 지금 읽는 사본을 적고, 정한 오류로 거부한다.
-class FakeEditsHost final : public ShellUnsavedEditsHost {
-public:
-    struct Copy {
-        AssetId asset;
-        String path;
-    };
-
-    explicit FakeEditsHost(Allocator& allocator) noexcept
-        : allocator(allocator), copies(allocator), refreshed(allocator) {
-    }
-
-    bool IsEditing() const noexcept override {
-        return isEditing;
-    }
-
-    bool IsUpdating() const noexcept override {
-        return isUpdating;
-    }
-
-    Result<void> PrepareCopy(AssetId asset) noexcept override {
-        ++prepareCalls;
-        if (prepareError != ErrorCode::None) {
-            return Result<void>::Failure(prepareError);
-        }
-
-        return onPrepare ? onPrepare.Execute(asset) : Result<void>::Success();
-    }
-
-    Result<void> UseCopy(AssetId asset, StringView path) noexcept override {
-        ++useCalls;
-        if (useError != ErrorCode::None) {
-            return Result<void>::Failure(useError);
-        }
-
-        (void)UseSaved(asset);
-        Copy copy{asset, String(allocator)};
-        if (auto kept = copy.path.TryAssign(path); !kept) {
-            return kept;
-        }
-
-        return copies.TryPushBack(Move(copy));
-    }
-
-    Result<void> UseSaved(AssetId asset) noexcept override {
-        if (savedError != ErrorCode::None) {
-            return Result<void>::Failure(savedError);
-        }
-
-        for (usize at = 0; at < copies.Size(); ++at) {
-            if (copies[at].asset == asset) {
-                (void)copies.TryRemoveAt(at);
-                break;
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    bool IsReading(StringView path) const noexcept override {
-        bool isReading = holdsFiles;
-        for (const Copy& copy : copies) {
-            isReading = isReading || copy.path.View() == path;
-        }
-
-        return isReading;
-    }
-
-    Result<void> Refresh(Span<const AssetId> assets) noexcept override {
-        ++refreshCalls;
-        refreshed.Clear();
-        if (auto kept = refreshed.TryAppend(assets); !kept) {
-            return kept;
-        }
-
-        return refreshError == ErrorCode::None ? Result<void>::Success()
-                                               : Result<void>::Failure(refreshError);
-    }
-
-    // id가 읽는 사본의 경로다(없으면 빈 값 — 저장된 파일).
-    StringView PathOf(uint64 id) const noexcept {
-        for (const Copy& copy : copies) {
-            if (copy.asset == FixedId(id)) {
-                return copy.path.View();
-            }
-        }
-
-        return {};
-    }
-
-    Allocator& allocator;
-    Array<Copy> copies;
-    Array<AssetId> refreshed;
-    // 쓰기 전에 맞추는 일이다(비면 없음).
-    Delegate<Result<void>(AssetId)> onPrepare;
-    uint32 prepareCalls = 0;
-    uint32 useCalls = 0;
-    uint32 refreshCalls = 0;
-    bool isEditing = false;
-    bool isUpdating = false;
-    bool holdsFiles = false;
-    ErrorCode prepareError = ErrorCode::None;
-    ErrorCode useError = ErrorCode::None;
-    ErrorCode savedError = ErrorCode::None;
-    ErrorCode refreshError = ErrorCode::None;
-};
-
-// 저장한 에셋 둘이 열린 세션이다.
-struct EditsScene {
-    EditsScene() noexcept
-        : scene(env, "shell-unsaved-edits-project", "shell-unsaved-edits-engine"),
-          host(env.allocator) {
-    }
-
-    bool Prepare() noexcept {
-        return env.Ready() && scene.Prepare(env, nullptr) && scene.Open(env) &&
-               scene.CreateSaved(HeroEditPath, HeroEditId) &&
-               scene.CreateSaved(OtherEditPath, OtherEditId);
-    }
-
-    EditorPackageSet& Packages() noexcept {
-        return scene.session.Packages();
-    }
-
-    StringView SavedDirectory() noexcept {
-        return scene.session.Layout().SavedDirectory();
-    }
-
-    bool Edit(uint64 id, int32 level) noexcept {
-        auto* asset =
-            Pointer<EditableAsset>(Packages().Registry(), RepresentativeOf(Packages(), id));
-        if (asset == nullptr) {
-            return false;
-        }
-
-        asset->level = level;
-        return Packages().MarkDirty(FixedId(id)).IsOk();
-    }
-
-    bool Save(uint64 id) noexcept {
-        auto scope = scene.session.BeginWrite();
-        return scope &&
-               Packages().Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{}).IsOk();
-    }
-
-    // 사본 폴더의 파일 수다(폴더가 없으면 0).
-    usize CopyCount() noexcept {
-        String folder(env.allocator);
-        Array<String> paths(env.allocator);
-        bool exists = false;
-        const bool listed = folder.TryAssign(SavedDirectory()) && folder.TryAppend(EditsFolder) &&
-                            ListDirectoryFiles(platform::PhysicalFileSystem(), folder.View(),
-                                               EditorPackageExtension, paths, exists);
-        CHECK(listed);
-        return paths.Size();
-    }
-
-    bool FileExists(StringView path) noexcept {
-        bool exists = false;
-        return platform::PhysicalFileSystem().FileExists(path.Data(), path.ByteCount(), exists) &&
-               exists;
-    }
-
-    AssetEnv env;
-    SessionScene scene;
-    FakeEditsHost host;
-};
+using namespace rocks::shell_unsaved_edits_test;
 
 bool CopyPath(StringView path, String& out) noexcept {
     return out.TryAssign(path).IsOk();
@@ -485,6 +300,124 @@ TEST(ShellUnsavedEdits_SkipsUnshowable) {
     REQUIRE(rig.Edit(NewEditId, 6));
     edits.Tick();
     CHECK(rig.host.useCalls == 1 && !rig.host.PathOf(NewEditId).IsEmpty());
+}
+
+// 붙잡은 에셋은 고쳐도 레벨에 보이지 않고 미리보기 에셋만 다시 쓴다. 적용하면 레벨에 보인다. 저장된
+// 상태로 되돌아온 뒤에도 적용해야 저장된 파일로 돌아간다.
+TEST(ShellUnsavedEdits_HeldAssetWaitsForApply) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    const AssetId hero = FixedId(HeroEditId);
+    const AssetId preview = FixedId(PreviewEditId);
+    CHECK(edits.Hold(hero, preview, true).Error() == ErrorCode::NotReady);
+    edits.Start();
+    REQUIRE(edits.Hold(hero, preview, true));
+    CHECK(edits.Hold(hero, preview, true).Error() == ErrorCode::AlreadyExists);
+    // 고치지 않은 에셋도 바로 미리보기가 있다. 여는 것만으로는 저장할 때 맞추는 일을 하지 않는다.
+    CHECK(edits.HasPreview(hero) && !edits.HasUnapplied(hero));
+    CHECK(rig.host.previewCalls == 1 && rig.host.useCalls == 0 && rig.host.prepareCalls == 0);
+    REQUIRE(rig.host.copies.Size() == 1);
+    CHECK(rig.host.copies[0].asset == preview && rig.host.copies[0].original == hero);
+    edits.Tick();
+    CHECK(rig.host.refreshed.Size() == 1 && rig.host.refreshed[0] == preview);
+
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    CHECK(edits.HasUnapplied(hero) && edits.HasPendingWork());
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 2 && rig.host.useCalls == 0 && !edits.HasPendingWork());
+    CHECK(edits.VersionOf(hero) == 0);
+
+    rig.host.isEditing = true;
+    CHECK(edits.ShowApplied(hero).Error() == ErrorCode::Busy);
+    CHECK(edits.HasUnapplied(hero));
+    rig.host.isEditing = false;
+    REQUIRE(edits.ShowApplied(hero));
+    CHECK(!edits.HasUnapplied(hero) && edits.VersionOf(hero) != 0);
+    CHECK(rig.host.useCalls == 1 && rig.host.previewCalls == 2);
+    edits.Tick();
+    CHECK(rig.host.useCalls == 1 && rig.host.refreshed.Size() == 1);
+    CHECK(rig.host.refreshed[0] == hero);
+
+    // undo가 저장된 상태로 돌아온 것과 같다: 깨끗하지만 레벨은 적용한 모습이다.
+    REQUIRE(rig.Edit(HeroEditId, 0));
+    REQUIRE(rig.Packages().SetDirty(hero, false));
+    edits.Tick();
+    CHECK(edits.HasUnapplied(hero) && !rig.host.PathOf(HeroEditId).IsEmpty());
+    REQUIRE(edits.ShowApplied(hero));
+    CHECK(rig.host.PathOf(HeroEditId).IsEmpty() && !edits.HasUnapplied(hero));
+
+    edits.Release(hero);
+    CHECK(rig.host.copies.IsEmpty() && !edits.HasPreview(hero));
+    edits.Tick();
+    CHECK(rig.CopyCount() == 0);
+}
+
+// 따라가기를 끄면 미리보기는 그대로고, 켜거나 적용하면 지금 상태로 맞는다. 붙잡기를 풀면 적용하지
+// 않은 변경이 다른 에셋처럼 보인다.
+TEST(ShellUnsavedEdits_HeldPreviewCanStop) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), false));
+    CHECK(rig.host.previewCalls == 1);
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 1);
+    REQUIRE(edits.ShowApplied(hero));
+    CHECK(rig.host.previewCalls == 2 && rig.host.useCalls == 1);
+
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 2);
+    edits.SetLive(hero, true);
+    CHECK(edits.HasPendingWork());
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 3 && rig.host.useCalls == 1);
+
+    edits.Release(hero);
+    edits.Tick();
+    CHECK(rig.host.useCalls == 2);
+}
+
+// 저장할 때 맞추는 일이 세대를 올려도 적용하지 않은 변경으로 보지 않는다. 적용한 상태로 되돌렸다고
+// 적으면 레벨을 다시 쓰지 않는다. 쓰지 못한 적용은 적용한 상태를 바꾸지 않는다.
+TEST(ShellUnsavedEdits_HeldKeepsAppliedState) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), true));
+    rig.host.onPrepare = Delegate<Result<void>(AssetId)>::CreateLambda(
+        [&rig](AssetId asset) noexcept { return rig.Packages().MarkDirty(asset); });
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    REQUIRE(edits.ShowApplied(hero));
+    CHECK(!edits.HasUnapplied(hero));
+    const uint32 useCalls = rig.host.useCalls;
+    const uint32 previewCalls = rig.host.previewCalls;
+    edits.Tick();
+    CHECK(rig.host.useCalls == useCalls && rig.host.previewCalls == previewCalls);
+
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    edits.AcceptCurrent(hero, true);
+    edits.Tick();
+    CHECK(!edits.HasUnapplied(hero) && rig.host.useCalls == useCalls);
+
+    rig.host.useError = ErrorCode::OutOfMemory;
+    REQUIRE(rig.Edit(HeroEditId, 7));
+    CHECK(edits.ShowApplied(hero).Error() == ErrorCode::OutOfMemory);
+    CHECK(edits.HasUnapplied(hero));
+    rig.host.useError = ErrorCode::None;
+    REQUIRE(edits.ShowApplied(hero));
+    CHECK(!edits.HasUnapplied(hero) && rig.host.useCalls == useCalls + 2);
+    CHECK(edits.ShowApplied(FixedId(OtherEditId)).Error() == ErrorCode::NotFound);
 }
 
 } // namespace shell_unsaved_edits_tests_file
