@@ -75,7 +75,7 @@
 | Components | CM11 `StreamingSourceComponent`를 2.6.4절 모양으로(WS5 뒤) | 아니오 |
 | Terrain | TN12b region을 공간 로드 Actor로, 지형 격자 이름을 `runtimeGrid`에(WS3 뒤). 공유 속성을 가진 `Terrain`은 `CanBeSpatiallyLoaded()` 거짓 | 아니오 |
 | Navigation | 셀별 tile 자료를 셀 표에 둔다. 설계는 [내비게이션](../Navigation/08-StreamingCells.ko.md) 8장(NV9a–e), 셀 쪽 자리는 3.11절이다. 셀의 tile은 편입 뒤 여러 Tick에 나눠 붙으므로, 길까지 기다리려면 `NavigationSystem::HasPendingLevelTiles()`도 본다. 나눠 싣는 쿠킹과 셀 읽기는 NV9b에서 함께 켠다. 그 전에는 주 Level 자료를 한꺼번에 붙인다 | 아니오 |
-| Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 조회는 끝났다(Ignis IG7d1 — `LevelLightingRegistry`, 볼륨 조회 포함). 셀별 나누기는 WS8에 남는다 | WS5 전에 필요 |
+| Ignis·렌더 | 셀 Level의 구움 조회가 주 Level 자료를 보게(4.10절 — `GetLevelStreamingCell`), 셀별 자료 나누기(WS8). 조회는 끝났다(Ignis IG7d1 — `LevelLightingRegistry`, 볼륨 조회 포함). 셀별 나누기는 WS8에 남는다(설계는 Ignis 14.17절 IG13) | WS5 전에 필요 |
 | Physics | region 격자가 `World::WithWorldSettings`로 `streaming.mainGrid`·`additionalGrids`의 셀 크기를 읽기(2.2절) | 아니오 |
 | Sparks | reload 대상을 모으기 앞에 `World::NotifyRegenerationPrepare()`와 회수(4.6절)는 WS5에서 이 세션이 `ScriptSession::ApplyPendingReload`에 넣는다(자리는 Sparks와 정함). EI4e: `Teleport` prefetch(4.7.1절), 층 API(4.4.4절), 셀 사이 참조(4.8절) — WS6 뒤 | 아니오 |
 | Strata | `streaming` 설정·Actor 칸은 Inspector에 그대로 나온다. 층 창·셀 보기는 후속 | 아니오 |
