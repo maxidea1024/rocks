@@ -21,7 +21,7 @@ class TerrainGroupNeighbors;
 class TerrainInfo;
 class TerrainWorldSubsystem;
 class World;
-struct TerrainComponentEditData;
+struct TerrainNeighborEdges;
 
 // 같은 LOD 그룹의 지형이 드나들거나 움직였을 때 경계 법선이 낡은 component의 높이 병합을
 // 예약한다(Docs/Design/Terrain 9.3.1절). component에 저장된 이웃 줄(neighborEdges)을 지금 이웃과
@@ -29,10 +29,14 @@ struct TerrainComponentEditData;
 // 높이 편집은 병합 처리가 스스로 예약하므로 여기서 보지 않는다.
 //
 // 사용 예(병합 처리기):
-//   if (watch.Check()) { ... }      // 처리 지점마다, 예약이 있는지 보기 전
+//   if (watch.Check()) { ... }          // 처리 지점마다, 예약이 있는지 보기 전
+//   (void)watch.Check(true);            // 저장 전 — 앞서 실패한 지형도 다시 견준다
+//   options.holdGroups = dragging && !watch.IsSettled();
+//   if (options.holdGroups) { watch.RecheckAll(); }
 //
-// 그룹 지형의 목록(GUID, 색인 번호, 칸 번호, 그룹 키, 위치)이 앞의 것과 같으면 바로 돌아온다.
-// 처음 부를 때는 모든 그룹 지형을 견준다.
+// 그룹 지형의 목록(GUID, 색인 번호, 칸 번호, 그룹 키, 주인, 위치)이 앞의 것과 같으면 바로
+// 돌아온다. 다르면 바뀐 지형과, 그 지형에 맞닿거나 그 줄을 저장한 지형만 견준다. 처음 부를 때는
+// 모든 그룹 지형을 견준다.
 //
 // 수명: world를 빌린다. 게임 스레드 전용이다.
 class ROCKS_TERRAINEDITOR_API TerrainEditorGroupWatch final {
@@ -43,35 +47,56 @@ public:
     TerrainEditorGroupWatch(const TerrainEditorGroupWatch&) = delete;
     TerrainEditorGroupWatch& operator=(const TerrainEditorGroupWatch&) = delete;
 
-    // 기억한 목록과 이웃 관계를 버린다. 다음 Check가 처음처럼 견준다.
+    // 기억한 것을 모두 버린다. 다음 Check가 처음처럼 견준다.
     void Clear() noexcept;
 
     // 바뀐 관계를 찾아 예약한다. 하나라도 예약했으면 참이다. 예약한 component의 proxy는 재저장
-    // 목록에 넣는다. 지워지거나 떠난 이웃의 줄은 비우고, 레벨이 내려간 이웃의 줄은 둔다. 같은
-    // 그룹인데 맞댈 수 없는 지형 짝은 그렇게 된 때에 한 번 Warning으로 알린다. 할당이나 예약의
-    // 실패도 Warning이다.
-    bool Check() noexcept;
+    // 목록에 넣는다. 레벨이 내려간 이웃의 줄은 둔다. 지워진 이웃의 줄과, 옮긴 지형에 남은 로드되지
+    // 않은 이웃의 줄은 예약한 뒤 비운다. 주인이 없는 지형은 병합할 수 없어 견주지 않는다.
+    //
+    // 같은 그룹인데 맞댈 수 없는 지형 짝은 그렇게 된 때에 한 번 Warning으로 알린다. 할당이나 예약의
+    // 실패도 Warning이고, 그 지형은 다음에 관계가 바뀔 때나 retryFailed로 부를 때 다시 견준다.
+    bool Check(bool retryFailed = false) noexcept;
+
+    // 그룹 지형의 목록이 마지막 Check의 것과 같은지다. 지형을 끄는 동안에는 거짓이다.
+    bool IsSettled() const noexcept;
+
+    // 다음 Check가 모든 그룹 지형을 견준다. 이웃을 보지 않고 병합한 뒤에
+    // 부른다(TerrainWorldMergeOptions::holdGroups).
+    void RecheckAll() noexcept {
+        recheckAll_ = true;
+    }
 
 private:
-    // 그룹 지형 하나의 마지막 상태다.
+    // 그룹 지형 하나다. 앞쪽은 견주는 상태이고 뒤쪽은 감시자가 기억하는 것이다.
     struct Member {
+        // 견주는 상태가 같은지다. 칸 범위와 레벨은 칸 번호와 색인 번호가 대신한다.
+        bool SameState(const Member& other) const noexcept;
+
         Guid terrainGuid;
         uint64 serial = 0;
         uint64 revision = 0;
         uint32 groupKey = 0;
         int32 componentSizeQuads = 0;
+        bool hasOwner = false;
         Transform frame;
 
-        bool operator==(const Member& other) const noexcept;
-    };
+        // 칸 키의 최소·최대(양 끝 포함)다.
+        bool hasBounds = false;
+        IntVec2 minimum;
+        IntVec2 maximum;
+        ObjectHandle level;
 
-    // 마지막에 본 이웃 하나다.
-    struct Relation {
-        ObjectHandle component;
-        usize direction = 0;
-        Guid neighborTerrain;
-        ObjectHandle neighborComponent;
-        ObjectHandle neighborLevel;
+        // 저장된 줄이 맞는 위치다. 허용 차이 안에서 움직이면 그대로 둔다.
+        Transform anchor;
+        // 이 지형의 줄을 준 지형들이다.
+        Array<Guid> rowSources{TerrainAllocator()};
+        // 옮겼거나 그룹을 바꿔, 지금 이웃이 없는 줄을 모두 비워야 한다.
+        bool dropMissing = false;
+        // 앞의 견주기가 실패했다.
+        bool failed = false;
+        // 이번 Check에서 바뀌었거나 빠졌다.
+        bool changed = false;
     };
 
     // 알린 어긋남이다.
@@ -84,41 +109,53 @@ private:
         bool operator==(const Mismatch& other) const noexcept = default;
     };
 
+    // 지형의 지금 상태를 읽는다. 그룹 키가 0이거나 위치를 읽을 수 없으면(이웃이 될 수 없다)
+    // 거짓이다.
+    static bool ReadMember(TerrainWorldSubsystem& subsystem, const TerrainInfo& info,
+                           Member& out) noexcept;
+
+    static Member* FindMember(Span<Member> members, const Guid& terrainGuid) noexcept;
+
+    // 두 지형이 같은 그룹이고 맞댈 수 있으며 칸이 맞닿거나 겹치는지다.
+    static bool Touches(const Member& member, const Member& other) noexcept;
+
     // 지금의 그룹 지형 목록이다(GUID 순).
     Result<void> CollectMembers(TerrainWorldSubsystem& subsystem,
                                 Array<Member>& out) const noexcept;
 
-    static const Member* FindMember(Span<const Member> members, const Guid& terrainGuid) noexcept;
+    // members에 앞 목록(members_)의 기억을 옮기고, 두 목록에서 바뀌거나 빠진 것을 표시한다.
+    void FollowMembers(Span<Member> members) noexcept;
 
-    // member 지형의 바깥 component를 모두 견준다. 찾은 이웃은 relations에 더한다.
-    Result<bool> CheckTerrain(TerrainWorldSubsystem& subsystem, const Member& member,
-                              Array<Relation>& relations) noexcept;
+    // 앞 목록에서 빠진 지형을 지운 것(removed_)과 그룹을 떠난 것(left_)으로 가른다. 레벨이 내려간
+    // 지형은 어느 쪽도 아니다.
+    void NoteDeparted(const TerrainWorldSubsystem& subsystem) noexcept;
 
-    // component 하나를 견준다. 낡았으면 참이고, 없어진 이웃의 줄은 비운다. dropMissing이면 지금
-    // 이웃이 없는 줄을 까닭과 상관없이 비운다.
+    // member를 견줘야 하는지다(이번에 바뀌었거나, 앞에 실패했거나, 바뀐 지형과 관계가 있다).
+    bool IsAffected(const Member& member, Span<const Member> members) const noexcept;
+
+    // 지형의 바깥 component를 모두 견준다. 예약했으면 requested를 참으로 한다(실패해도 앞의 예약은
+    // 남는다).
+    Result<void> CheckTerrain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
+                              bool dropMissing, Array<Guid>& rowSources, bool& requested) noexcept;
+
+    // component 하나를 견준다. 낡았으면 참이다. 감시자가 비울 줄은 dropped에 방향의 bit로 적고,
+    // 남을 줄의 소스 지형은 rowSources에 더한다.
     Result<bool> CheckComponent(const TerrainInfo& info, const TerrainGroupNeighbors& group,
-                                IntVec2 key, TerrainComponentEditData& data, bool dropMissing,
-                                Array<Relation>& relations) const noexcept;
+                                IntVec2 key, const TerrainNeighborEdges& edges, bool dropMissing,
+                                uint8& dropped, Array<Guid>& rowSources) const noexcept;
 
-    // 앞서 본 이웃이 레벨과 함께 내려간 것이 아니라 없어지거나 떠났는지다. 앞서 본 적이 없으면
-    // 거짓이다.
-    bool IsNeighborRemoved(ObjectHandle component, usize direction) const noexcept;
-
-    // 그룹을 떠난 지형에서 이웃 줄을 가진 component를 모두 예약한다(병합이 줄을 비운다).
-    bool RequestLeft(TerrainWorldSubsystem& subsystem, const TerrainInfo& info) noexcept;
-
-    // component의 Heightmap 병합과 그 proxy의 재저장을 예약한다.
-    static bool Request(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
-                        ObjectHandle component, ObjectHandle proxy) noexcept;
-
-    // 맞댈 수 없는 짝을 알린다.
+    // 맞댈 수 없는 짝을 알린다. 바뀐 지형이 든 짝만 다시 견준다.
     Result<void> ReportMismatches(const TerrainWorldSubsystem& subsystem,
                                   Span<const Member> members) noexcept;
 
     World& world_;
     Array<Member> members_{TerrainAllocator()};
-    Array<Relation> relations_{TerrainAllocator()};
     Array<Mismatch> mismatches_{TerrainAllocator()};
+    // 레벨이 World에 남은 채 지워진 지형이다. 다시 등록되면 뺀다.
+    Array<Guid> removed_{TerrainAllocator()};
+    // 그룹을 떠나 줄을 비울 지형이다. 비우면 뺀다.
+    Array<Guid> left_{TerrainAllocator()};
+    bool recheckAll_ = false;
 };
 
 } // namespace rocks

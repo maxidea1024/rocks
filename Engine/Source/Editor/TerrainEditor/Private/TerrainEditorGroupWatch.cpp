@@ -47,28 +47,38 @@ StringView EditorGroupFitReason(TerrainGroupFit fit) noexcept {
     return StringView("they do not fit");
 }
 
-// component에 이웃 줄이 하나라도 있는지다.
-bool EditorGroupHasRows(const TerrainComponentEditData& data) noexcept {
-    for (const TerrainNeighborEdge& edge : data.neighborEdges.directions) {
-        if (!edge.heights.IsEmpty()) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // 두 지형이 같은 자리에 component를 가지는지다(지형의 칸 = 다른 지형의 칸 + keyOffset).
 Result<bool> EditorGroupOverlaps(const TerrainInfo& info, const TerrainInfo& other,
                                  IntVec2 keyOffset) noexcept {
+    IntVec2 minimum{};
+    IntVec2 maximum{};
+    IntVec2 otherMinimum{};
+    IntVec2 otherMaximum{};
+    if (!info.ComponentBounds(minimum, maximum) ||
+        !other.ComponentBounds(otherMinimum, otherMaximum)) {
+        return Result<bool>::Success(false);
+    }
+
+    otherMinimum = otherMinimum + keyOffset;
+    otherMaximum = otherMaximum + keyOffset;
+    if (minimum.x > otherMaximum.x || minimum.y > otherMaximum.y || maximum.x < otherMinimum.x ||
+        maximum.y < otherMinimum.y) {
+        return Result<bool>::Success(false);
+    }
+
+    // component가 적은 쪽을 훑는다.
+    const bool walkInfo = info.ComponentCount() <= other.ComponentCount();
+    const TerrainInfo& walked = walkInfo ? info : other;
+    const TerrainInfo& searched = walkInfo ? other : info;
+    const IntVec2 toSearched = walkInfo ? IntVec2{-keyOffset.x, -keyOffset.y} : keyOffset;
     Array<ObjectHandle> components(TerrainAllocator());
-    if (auto listed = info.ComponentsInRowMajorOrder(components); !listed) {
+    if (auto listed = walked.ComponentsInRowMajorOrder(components); !listed) {
         return Result<bool>::Failure(listed.Error());
     }
 
     for (const ObjectHandle component : components) {
-        const Optional<IntVec2> key = info.ComponentKey(component);
-        if (key.HasValue() && !other.FindComponent(*key - keyOffset).IsNull()) {
+        const Optional<IntVec2> key = walked.ComponentKey(component);
+        if (key.HasValue() && !searched.FindComponent(*key + toSearched).IsNull()) {
             return Result<bool>::Success(true);
         }
     }
@@ -76,54 +86,87 @@ Result<bool> EditorGroupOverlaps(const TerrainInfo& info, const TerrainInfo& oth
     return Result<bool>::Success(false);
 }
 
+bool EditorGroupContains(Span<const Guid> guids, const Guid& guid) noexcept {
+    for (const Guid& entry : guids) {
+        if (entry == guid) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 없으면 더한다.
+Result<void> EditorGroupAddUnique(Array<Guid>& guids, const Guid& guid) noexcept {
+    return EditorGroupContains(guids.View(), guid) ? Result<void>::Success()
+                                                   : guids.TryPushBack(guid);
+}
+
+// key 칸의 여덟 이웃 칸 가운데 자기 지형의 component가 없는 칸이 있는지다.
+bool EditorGroupIsBorder(const TerrainInfo& info, IntVec2 key) noexcept {
+    for (const IntVec2 offset : TerrainComponentKeys::Neighbors) {
+        if (info.FindComponent(key + offset).IsNull()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// component의 Heightmap 병합과 그 proxy의 재저장을 예약한다.
+Result<void> EditorGroupRequest(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
+                                ObjectHandle component, ObjectHandle proxy) noexcept {
+    if (auto requested =
+            subsystem.RequestMerge(terrainGuid, component, TerrainMergeKind::Heightmap);
+        !requested) {
+        return requested;
+    }
+
+    return subsystem.NoteProxyModified(terrainGuid, proxy);
+}
+
 } // namespace
 
-bool TerrainEditorGroupWatch::Member::operator==(const Member& other) const noexcept {
+bool TerrainEditorGroupWatch::Member::SameState(const Member& other) const noexcept {
     return terrainGuid == other.terrainGuid && serial == other.serial &&
            revision == other.revision && groupKey == other.groupKey &&
-           componentSizeQuads == other.componentSizeQuads &&
+           componentSizeQuads == other.componentSizeQuads && hasOwner == other.hasOwner &&
            frame.translation == other.frame.translation && frame.rotation == other.frame.rotation &&
            frame.scale == other.frame.scale;
 }
 
 void TerrainEditorGroupWatch::Clear() noexcept {
     members_.Clear();
-    relations_.Clear();
     mismatches_.Clear();
+    removed_.Clear();
+    left_.Clear();
+    recheckAll_ = false;
 }
 
-Result<void> TerrainEditorGroupWatch::CollectMembers(TerrainWorldSubsystem& subsystem,
-                                                     Array<Member>& out) const noexcept {
-    for (usize index = 0; index < subsystem.InfoCount(); ++index) {
-        const TerrainInfo& info = subsystem.InfoAt(index);
-        if (info.LodGroupKey() == 0) {
-            continue;
-        }
-
-        // 위치를 읽을 수 없는 지형은 이웃이 될 수 없다.
-        const Optional<Transform> frame = subsystem.TerrainToWorld(info.TerrainGuid());
-        if (!frame.HasValue()) {
-            continue;
-        }
-
-        Member member;
-        member.terrainGuid = info.TerrainGuid();
-        member.serial = info.Serial();
-        member.revision = info.ComponentsRevision();
-        member.groupKey = info.LodGroupKey();
-        member.componentSizeQuads = info.ComponentSizeQuads();
-        member.frame = *frame;
-        if (auto added = out.TryPushBack(member); !added) {
-            return added;
-        }
+bool TerrainEditorGroupWatch::ReadMember(TerrainWorldSubsystem& subsystem, const TerrainInfo& info,
+                                         Member& out) noexcept {
+    if (info.LodGroupKey() == 0) {
+        return false;
     }
 
-    return Result<void>::Success();
+    const Optional<Transform> frame = subsystem.TerrainToWorld(info.TerrainGuid());
+    if (!frame.HasValue()) {
+        return false;
+    }
+
+    out.terrainGuid = info.TerrainGuid();
+    out.serial = info.Serial();
+    out.revision = info.ComponentsRevision();
+    out.groupKey = info.LodGroupKey();
+    out.componentSizeQuads = info.ComponentSizeQuads();
+    out.hasOwner = !info.Owner().IsNull();
+    out.frame = *frame;
+    return true;
 }
 
-const TerrainEditorGroupWatch::Member*
-TerrainEditorGroupWatch::FindMember(Span<const Member> members, const Guid& terrainGuid) noexcept {
-    for (const Member& member : members) {
+TerrainEditorGroupWatch::Member*
+TerrainEditorGroupWatch::FindMember(Span<Member> members, const Guid& terrainGuid) noexcept {
+    for (Member& member : members) {
         if (member.terrainGuid == terrainGuid) {
             return &member;
         }
@@ -132,35 +175,155 @@ TerrainEditorGroupWatch::FindMember(Span<const Member> members, const Guid& terr
     return nullptr;
 }
 
-bool TerrainEditorGroupWatch::IsNeighborRemoved(ObjectHandle component,
-                                                usize direction) const noexcept {
-    for (const Relation& relation : relations_) {
-        if (relation.component != component || relation.direction != direction) {
+bool TerrainEditorGroupWatch::Touches(const Member& member, const Member& other) noexcept {
+    IntVec2 offset{};
+    if (member.groupKey != other.groupKey || !member.hasBounds || !other.hasBounds ||
+        TerrainGroupNeighbors::Compare(member.componentSizeQuads, member.frame,
+                                       other.componentSizeQuads, other.frame,
+                                       offset) != TerrainGroupFit::Fits) {
+        return false;
+    }
+
+    const IntVec2 minimum = other.minimum + offset;
+    const IntVec2 maximum = other.maximum + offset;
+    return member.minimum.x <= maximum.x + 1 && member.minimum.y <= maximum.y + 1 &&
+           member.maximum.x >= minimum.x - 1 && member.maximum.y >= minimum.y - 1;
+}
+
+bool TerrainEditorGroupWatch::IsSettled() const noexcept {
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return members_.IsEmpty();
+    }
+
+    usize count = 0;
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        Member now;
+        if (!ReadMember(*subsystem, subsystem->InfoAt(index), now)) {
             continue;
         }
 
-        const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
-        const TerrainInfo* info =
-            subsystem != nullptr ? subsystem->FindInfo(relation.neighborTerrain) : nullptr;
-        if (info != nullptr && info->ComponentKey(relation.neighborComponent).HasValue()) {
-            // 옮겼거나 그룹을 바꿨다.
-            return true;
+        if (count == members_.Size() || !members_[count].SameState(now)) {
+            return false;
         }
 
-        // TODO(TN12b): 레벨은 남고 region만 내려간 이웃은 지운 것이 아니다.
-        auto unloading = world_.IsLevelPendingDestroy(relation.neighborLevel);
-        return unloading && !unloading.Value();
+        ++count;
     }
 
-    return false;
+    return count == members_.Size();
+}
+
+Result<void> TerrainEditorGroupWatch::CollectMembers(TerrainWorldSubsystem& subsystem,
+                                                     Array<Member>& out) const noexcept {
+    for (usize index = 0; index < subsystem.InfoCount(); ++index) {
+        const TerrainInfo& info = subsystem.InfoAt(index);
+        Member member;
+        if (!ReadMember(subsystem, info, member)) {
+            continue;
+        }
+
+        member.hasBounds = info.ComponentBounds(member.minimum, member.maximum);
+        const ObjectHandle proxy = member.hasOwner           ? info.Owner()
+                                   : info.RegionCount() != 0 ? info.RegionAt(0)
+                                                             : ObjectHandle{};
+        if (auto level = world_.GetActorLevel(proxy)) {
+            member.level = level.Value();
+        }
+
+        member.anchor = member.frame;
+        member.changed = true;
+        if (auto added = out.TryPushBack(Move(member)); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void TerrainEditorGroupWatch::FollowMembers(Span<Member> members) noexcept {
+    for (Member& before : members_) {
+        before.changed = true;
+    }
+
+    for (Member& member : members) {
+        Member* before = FindMember(members_.View(), member.terrainGuid);
+        if (before == nullptr || before->serial != member.serial) {
+            continue;
+        }
+
+        IntVec2 offset{};
+        const bool stayed =
+            before->groupKey == member.groupKey &&
+            TerrainGroupNeighbors::Compare(before->componentSizeQuads, before->anchor,
+                                           member.componentSizeQuads, member.frame,
+                                           offset) == TerrainGroupFit::Fits &&
+            offset == IntVec2{};
+        if (stayed) {
+            member.anchor = before->anchor;
+        }
+
+        member.dropMissing = before->dropMissing || !stayed;
+        member.failed = before->failed;
+        member.rowSources = Move(before->rowSources);
+        member.changed = recheckAll_ || !before->SameState(member);
+        before->changed = member.changed;
+    }
+}
+
+void TerrainEditorGroupWatch::NoteDeparted(const TerrainWorldSubsystem& subsystem) noexcept {
+    for (usize index = removed_.Size(); index-- > 0;) {
+        if (subsystem.FindInfo(removed_[index]) != nullptr) {
+            (void)removed_.TryRemoveAt(index);
+        }
+    }
+
+    for (const Member& before : members_) {
+        const TerrainInfo* info = subsystem.FindInfo(before.terrainGuid);
+        Result<void> noted = Result<void>::Success();
+        if (info == nullptr) {
+            // TODO(TN12b): 레벨은 남고 region만 내려간 지형은 지운 것이 아니다.
+            auto unloading = world_.IsLevelPendingDestroy(before.level);
+            if (unloading && !unloading.Value()) {
+                noted = EditorGroupAddUnique(removed_, before.terrainGuid);
+            }
+        } else if (info->Serial() == before.serial && info->LodGroupKey() == 0) {
+            noted = EditorGroupAddUnique(left_, before.terrainGuid);
+        }
+
+        if (!noted) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} left its LOD group, but that could not be noted; "
+                         "border normals may stay old: {Error}",
+                         before.terrainGuid, ErrorCodeName(noted.Error()));
+        }
+    }
+}
+
+bool TerrainEditorGroupWatch::IsAffected(const Member& member,
+                                         Span<const Member> members) const noexcept {
+    if (member.changed || member.failed) {
+        return true;
+    }
+
+    const auto related = [&](Span<const Member> others) noexcept {
+        for (const Member& other : others) {
+            if (other.changed &&
+                (EditorGroupContains(member.rowSources.View(), other.terrainGuid) ||
+                 Touches(member, other))) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    return related(members) || related(members_.View());
 }
 
 Result<bool> TerrainEditorGroupWatch::CheckComponent(const TerrainInfo& info,
                                                      const TerrainGroupNeighbors& group,
-                                                     IntVec2 key, TerrainComponentEditData& data,
-                                                     bool dropMissing,
-                                                     Array<Relation>& relations) const noexcept {
-    const ObjectHandle component = info.FindComponent(key);
+                                                     IntVec2 key, const TerrainNeighborEdges& edges,
+                                                     bool dropMissing, uint8& dropped,
+                                                     Array<Guid>& rowSources) const noexcept {
     bool stale = false;
     for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
         const IntVec2 target = key + TerrainComponentKeys::Neighbors[direction];
@@ -168,128 +331,95 @@ Result<bool> TerrainEditorGroupWatch::CheckComponent(const TerrainInfo& info,
             continue;
         }
 
-        Array<uint16>& row = data.neighborEdges.directions[direction].heights;
+        const TerrainNeighborEdge& edge = edges.directions[direction];
+        Guid source = edge.terrainGuid;
         if (const Optional<TerrainGroupCell> cell = group.FindCell(target); cell.HasValue()) {
-            Relation relation;
-            relation.component = component;
-            relation.direction = direction;
-            relation.neighborTerrain = cell->terrainGuid;
-            relation.neighborComponent = cell->component;
-            const TerrainInfo* neighbor =
-                world_.GetSubsystem<TerrainWorldSubsystem>()->FindInfo(cell->terrainGuid);
-            if (auto level = world_.GetActorLevel(neighbor->ComponentProxy(cell->key))) {
-                relation.neighborLevel = level.Value();
-            }
-
-            if (auto added = relations.TryPushBack(relation); !added) {
-                return Result<bool>::Failure(added.Error());
-            }
-
-            stale = stale || !group.IsRowCurrent(*cell, direction, row.View());
+            stale = stale || !group.IsRowCurrent(*cell, direction, edge);
+            source = cell->terrainGuid;
+        } else if (edge.IsEmpty()) {
+            continue;
+        } else if (dropMissing || !group.KeepsRow(source) ||
+                   EditorGroupContains(removed_.View(), source)) {
+            dropped = static_cast<uint8>(dropped | (1u << direction));
+            stale = true;
             continue;
         }
 
-        if (!row.IsEmpty() && (dropMissing || IsNeighborRemoved(component, direction))) {
-            row.Clear();
-            stale = true;
+        if (auto added = EditorGroupAddUnique(rowSources, source); !added) {
+            return Result<bool>::Failure(added.Error());
         }
     }
 
     return Result<bool>::Success(stale);
 }
 
-bool TerrainEditorGroupWatch::Request(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
-                                      ObjectHandle component, ObjectHandle proxy) noexcept {
-    auto requested = subsystem.RequestMerge(terrainGuid, component, TerrainMergeKind::Heightmap);
-    if (requested) {
-        requested = subsystem.NoteProxyModified(terrainGuid, proxy);
-    }
-
-    if (!requested) {
-        Log::Warning(LogTerrainEditor,
-                     "Terrain {Terrain} merge next to another terrain of its LOD group could not "
-                     "be requested: {Error}",
-                     terrainGuid, ErrorCodeName(requested.Error()));
-        return false;
-    }
-
-    return true;
-}
-
-Result<bool> TerrainEditorGroupWatch::CheckTerrain(TerrainWorldSubsystem& subsystem,
-                                                   const Member& member,
-                                                   Array<Relation>& relations) noexcept {
-    auto group = TerrainGroupNeighbors::Find(world_, member.terrainGuid);
+Result<void> TerrainEditorGroupWatch::CheckTerrain(TerrainWorldSubsystem& subsystem,
+                                                   const Guid& terrainGuid, bool dropMissing,
+                                                   Array<Guid>& rowSources,
+                                                   bool& requested) noexcept {
+    rowSources.Clear();
+    auto group = TerrainGroupNeighbors::Find(world_, terrainGuid);
     if (!group) {
-        return Result<bool>::Failure(group.Error());
+        return Result<void>::Failure(group.Error());
     }
 
-    const TerrainInfo* info = subsystem.FindInfo(member.terrainGuid);
+    const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
     Array<ObjectHandle> components(TerrainAllocator());
     if (auto listed = info->ComponentsInRowMajorOrder(components); !listed) {
-        return Result<bool>::Failure(listed.Error());
+        return listed;
     }
 
-    // 이 지형이 움직였거나 그룹을 바꿨으면 남은 줄은 앞 자리의 것이다.
-    const Member* before = FindMember(members_.View(), member.terrainGuid);
-    const bool dropMissing = before != nullptr && before->serial == member.serial &&
-                             (before->groupKey != member.groupKey ||
-                              !(before->frame.translation == member.frame.translation) ||
-                              !(before->frame.rotation == member.frame.rotation) ||
-                              !(before->frame.scale == member.frame.scale));
-    bool requested = false;
     for (const ObjectHandle component : components) {
         const Optional<IntVec2> key = info->ComponentKey(component);
-        if (!key.HasValue()) {
+        if (!key.HasValue() || !EditorGroupIsBorder(*info, *key)) {
             continue;
         }
 
-        Result<bool> checked = Result<bool>::Success(false);
-        auto read = world_.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
-            if (TerrainComponentEditData* data = value.EditData()) {
-                checked = CheckComponent(*info, group.Value(), *key, *data, dropMissing, relations);
-            }
-        });
-        if (!read || !checked) {
-            return Result<bool>::Failure(!read ? read.Error() : checked.Error());
-        }
-
-        if (checked.Value() &&
-            Request(subsystem, member.terrainGuid, component, info->ComponentProxy(*key))) {
-            requested = true;
-        }
-    }
-
-    return Result<bool>::Success(requested);
-}
-
-bool TerrainEditorGroupWatch::RequestLeft(TerrainWorldSubsystem& subsystem,
-                                          const TerrainInfo& info) noexcept {
-    Array<ObjectHandle> components(TerrainAllocator());
-    if (auto listed = info.ComponentsInRowMajorOrder(components); !listed) {
-        Log::Warning(LogTerrainEditor,
-                     "Terrain {Terrain} left its LOD group, but its components could not be "
-                     "listed; border normals may stay old: {Error}",
-                     info.TerrainGuid(), ErrorCodeName(listed.Error()));
-        return false;
-    }
-
-    bool requested = false;
-    for (const ObjectHandle component : components) {
-        ObjectHandle proxy;
-        auto hasRows =
-            world_.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
-                proxy = value.GetOwner();
+        uint8 dropped = 0;
+        auto stale = world_.With<TerrainComponent>(
+            component, [&](TerrainComponent& value) noexcept -> Result<bool> {
                 const TerrainComponentEditData* data = value.EditData();
-                return data != nullptr && EditorGroupHasRows(*data);
+                return data == nullptr
+                           ? Result<bool>::Success(false)
+                           : CheckComponent(*info, group.Value(), *key, data->neighborEdges,
+                                            dropMissing, dropped, rowSources);
             });
-        if (hasRows && hasRows.Value() &&
-            Request(subsystem, info.TerrainGuid(), component, proxy)) {
-            requested = true;
+        if (!stale) {
+            return Result<void>::Failure(stale.Error());
+        }
+
+        if (!stale.Value()) {
+            continue;
+        }
+
+        if (auto asked =
+                EditorGroupRequest(subsystem, terrainGuid, component, info->ComponentProxy(*key));
+            !asked) {
+            return asked;
+        }
+
+        requested = true;
+        if (dropped == 0) {
+            continue;
+        }
+
+        // 병합은 지운 지형과 내려간 지형을 구별하지 못하므로 여기서 비운다.
+        auto cleared =
+            world_.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+                TerrainNeighborEdges& edges = value.EditData()->neighborEdges;
+                for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount;
+                     ++direction) {
+                    if ((dropped & (1u << direction)) != 0) {
+                        edges.directions[direction].Clear();
+                    }
+                }
+            });
+        if (!cleared) {
+            return Result<void>::Failure(cleared.Error());
         }
     }
 
-    return requested;
+    return Result<void>::Success();
 }
 
 Result<void> TerrainEditorGroupWatch::ReportMismatches(const TerrainWorldSubsystem& subsystem,
@@ -303,10 +433,23 @@ Result<void> TerrainEditorGroupWatch::ReportMismatches(const TerrainWorldSubsyst
                 continue;
             }
 
-            IntVec2 offset{};
             Mismatch mismatch;
             mismatch.first = left.terrainGuid;
             mismatch.second = right.terrainGuid;
+            if (!left.changed && !right.changed) {
+                // 앞의 판단을 잇는다.
+                for (const Mismatch& known : mismatches_) {
+                    if (known.first == mismatch.first && known.second == mismatch.second) {
+                        if (auto added = found.TryPushBack(known); !added) {
+                            return added;
+                        }
+                    }
+                }
+
+                continue;
+            }
+
+            IntVec2 offset{};
             mismatch.fit = TerrainGroupNeighbors::Compare(
                 left.componentSizeQuads, left.frame, right.componentSizeQuads, right.frame, offset);
             if (mismatch.fit == TerrainGroupFit::Fits) {
@@ -345,10 +488,22 @@ Result<void> TerrainEditorGroupWatch::ReportMismatches(const TerrainWorldSubsyst
     return Result<void>::Success();
 }
 
-bool TerrainEditorGroupWatch::Check() noexcept {
+bool TerrainEditorGroupWatch::Check(bool retryFailed) noexcept {
     auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
     if (subsystem == nullptr) {
         Clear();
+        return false;
+    }
+
+    bool retry = false;
+    if (retryFailed) {
+        retry = !left_.IsEmpty();
+        for (const Member& member : members_) {
+            retry = retry || member.failed;
+        }
+    }
+
+    if (!recheckAll_ && !retry && IsSettled()) {
         return false;
     }
 
@@ -359,35 +514,38 @@ bool TerrainEditorGroupWatch::Check() noexcept {
         return false;
     }
 
-    bool same = members.Size() == members_.Size();
-    for (usize index = 0; same && index < members.Size(); ++index) {
-        same = members[index] == members_[index];
-    }
-
-    if (same) {
-        return false;
-    }
-
+    FollowMembers(members.View());
+    NoteDeparted(*subsystem);
     bool requested = false;
-    for (const Member& before : members_) {
-        const TerrainInfo* info = subsystem->FindInfo(before.terrainGuid);
-        if (info != nullptr && info->Serial() == before.serial && info->LodGroupKey() == 0) {
-            requested = RequestLeft(*subsystem, *info) || requested;
-        }
-    }
-
-    Array<Relation> relations(TerrainAllocator());
-    for (const Member& member : members) {
-        auto checked = CheckTerrain(*subsystem, member, relations);
+    const auto check = [&](const Guid& terrainGuid, bool dropMissing,
+                           Array<Guid>& rowSources) noexcept {
+        auto checked = CheckTerrain(*subsystem, terrainGuid, dropMissing, rowSources, requested);
         if (!checked) {
             Log::Warning(LogTerrainEditor,
                          "Terrain {Terrain} could not be compared with the other terrains of its "
-                         "LOD group; border normals may stay old: {Error}",
-                         member.terrainGuid, ErrorCodeName(checked.Error()));
+                         "LOD group; border normals may stay old until the group changes or the "
+                         "level is saved: {Error}",
+                         terrainGuid, ErrorCodeName(checked.Error()));
+        }
+
+        return checked.IsOk();
+    };
+    for (usize index = left_.Size(); index-- > 0;) {
+        const TerrainInfo* info = subsystem->FindInfo(left_[index]);
+        Array<Guid> rowSources(TerrainAllocator());
+        if (info == nullptr || info->LodGroupKey() != 0 || check(left_[index], false, rowSources)) {
+            (void)left_.TryRemoveAt(index);
+        }
+    }
+
+    for (Member& member : members) {
+        // 주인이 로드되면 바뀐 지형이 되어 견준다.
+        if (!member.hasOwner || !IsAffected(member, members.View())) {
             continue;
         }
 
-        requested = checked.Value() || requested;
+        member.failed = !check(member.terrainGuid, member.dropMissing, member.rowSources);
+        member.dropMissing = member.dropMissing && member.failed;
     }
 
     if (auto reported = ReportMismatches(*subsystem, members.View()); !reported) {
@@ -397,7 +555,7 @@ bool TerrainEditorGroupWatch::Check() noexcept {
     }
 
     members_ = Move(members);
-    relations_ = Move(relations);
+    recheckAll_ = false;
     return requested;
 }
 

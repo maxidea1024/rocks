@@ -1,6 +1,7 @@
 // LOD 그룹 이웃 시험이다(Docs/Design/Terrain 9.3.1절 — 에디터 데이터 빌드): 두 지형을 맞댈 수 있는
 // 조건, 나눈 지형의 경계 법선이 한 지형과 같음(변, 모서리, 자기 이웃 칸의 첫 줄), 저장하는 줄,
-// 이웃의 병합 예약이 한 번으로 끝남, 이웃이 없을 때 저장된 줄 쓰기.
+// 이웃의 병합 예약이 한 번으로 끝남, 이웃이 없을 때 저장된 줄을 두거나 버리기, 세 지형 겹침, 이웃을
+// 보지 않는 병합.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -9,6 +10,7 @@
 #include <Core/Math/Transform.h>
 #include <TerrainTools/World/TerrainComponentKeys.h>
 #include <TerrainTools/World/TerrainGroupNeighbors.h>
+#include <TerrainTools/World/TerrainWorldMergeOptions.h>
 #include <TestSupport/Test.h>
 
 #include "TerrainGroupTestSupport.h"
@@ -20,6 +22,10 @@ using namespace terrain_group;
 namespace {
 
 constexpr uint16 NeighborsRaised = 45000;
+// TerrainNeighborEdges의 (+1, 0) 방향이다.
+constexpr usize NeighborsRight = 4;
+// 이 World에 없는 지형이다.
+constexpr Guid NeighborsUnknown{0x6e65696768626f72ull, 1};
 
 Transform NeighborsFrame(const Vec3d& location) noexcept {
     return Transform(Quatd::Identity(), location, Vec3d(100.0, 100.0, 100.0));
@@ -31,11 +37,15 @@ TerrainGroupFit NeighborsCompare(const Transform& other, int32 otherQuads = Part
                                           other, offset);
 }
 
-// 지형의 높이를 모두 다시 병합하고 그룹 이웃 예약 수를 돌려준다(실패는 -1).
-int64 NeighborsMerge(World& world, const Guid& guid) noexcept {
+// 이웃 시험이 World에서 레벨을 내릴 때 쓰는 프레임 시간이다.
+constexpr double NeighborsTickSeconds = 1.0 / 60.0;
+
+// 지형에 예약된 병합을 처리하고 그룹 이웃 예약 수를 돌려준다(실패는 -1).
+int64 NeighborsMerge(World& world, const Guid& guid,
+                     const TerrainWorldMergeOptions& options = {}) noexcept {
     OpsNoPaintLayers paint;
-    auto merged =
-        TerrainWorldMerge::Process(world, guid, paint, TerrainTestCollision(), world.Access());
+    auto merged = TerrainWorldMerge::Process(world, guid, paint, TerrainTestCollision(),
+                                             world.Access(), options);
     return merged ? static_cast<int64>(merged.Value().groupNeighbors) : -1;
 }
 
@@ -260,8 +270,8 @@ TEST(TerrainTools_GroupEditReachesNeighbor) {
     CHECK(logs.ToolWarnings() == 0 && logs.ToolErrors() == 0);
 }
 
-// 맞지 않는 지형과 다른 그룹의 지형은 이웃이 아니다. 지금 이웃이 없으면 저장된 줄을 쓴다.
-TEST(TerrainTools_GroupUsesStoredRows) {
+// 다른 그룹의 지형은 이웃이 아니다. World에 있으면서 떠난 이웃의 줄은 병합이 버린다.
+TEST(TerrainTools_GroupDropsRowsOfMovedTerrain) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture(WorldKind::Editor);
     REQUIRE(fixture.Ready());
@@ -282,7 +292,11 @@ TEST(TerrainTools_GroupUsesStoredRows) {
     CHECK(!found.Value().FindCell(IntVec2{0, 0}).HasValue());
     CHECK(!found.Value().FindCell(IntVec2{1, 1}).HasValue());
 
-    // 이웃이 다른 그룹으로 갔다. 병합은 레벨이 내려간 것과 구별하지 않고 줄을 둔다.
+    CHECK(!found.Value().KeepsRow(guids[1]));
+    CHECK(!found.Value().KeepsRow(Guid{}));
+    CHECK(found.Value().KeepsRow(NeighborsUnknown));
+
+    // 이웃이 다른 그룹으로 갔다.
     REQUIRE(GroupSetKey(world, guids[1], GroupKey + 1));
     found = TerrainGroupNeighbors::Find(world, guids[0]);
     REQUIRE(found);
@@ -290,10 +304,124 @@ TEST(TerrainTools_GroupUsesStoredRows) {
     CHECK(found.Value().Terrains().IsEmpty());
     REQUIRE(NeighborsRequest(world, guids[0]));
     CHECK(NeighborsMerge(world, guids[0]) == 0);
+    CHECK(GroupRowCount(world, guids[0], IntVec2{0, 0}) == 0);
+    CHECK(!GroupMatches(whole, world, guids[0], pieces[0].first));
+
+    CHECK(TerrainGroupNeighbors::Find(world, Guid{}).Error() == ErrorCode::NotFound);
+    CHECK(logs.ToolWarnings() == 0 && logs.ToolErrors() == 0);
+}
+
+// 이웃의 레벨이 내려가면 저장된 줄로 같은 법선을 얻는다.
+TEST(TerrainTools_GroupKeepsRowsOfUnloadedTerrain) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture(WorldKind::Editor);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto level = world.CreateLevel("Neighbor");
+    REQUIRE(level);
+    const Guid all = GroupCreatePiece(world, GroupPiece{IntVec2{0, 0}, 2, 1});
+    const Guid stays = GroupCreatePiece(world, GroupPiece{IntVec2{0, 0}, 1, 1});
+    const Guid leaves = GroupCreatePiece(world, GroupPiece{IntVec2{1, 0}, 1, 1}, level.Value());
+    Array<PartsValues> whole(TerrainAllocator());
+    REQUIRE(all != Guid{});
+    REQUIRE(stays != Guid{});
+    REQUIRE(leaves != Guid{});
+    REQUIRE(PartsRead(world, all, whole));
+    REQUIRE(GroupSetKey(world, stays, GroupKey));
+    REQUIRE(GroupSetKey(world, leaves, GroupKey));
+    REQUIRE(NeighborsRequest(world, stays));
+    REQUIRE(NeighborsMerge(world, stays) == 1);
+    CHECK(GroupMatches(whole, world, stays, IntVec2{0, 0}));
+
+    REQUIRE(world.DestroyLevel(level.Value()));
+    REQUIRE(world.Tick(NeighborsTickSeconds));
+    REQUIRE(PartsInfo(world, leaves) == nullptr);
+    REQUIRE(NeighborsRequest(world, stays));
+    CHECK(NeighborsMerge(world, stays) == 0);
+    CHECK(GroupRowCount(world, stays, IntVec2{0, 0}) == 1);
+    CHECK(GroupMatches(whole, world, stays, IntVec2{0, 0}));
+
+    // 줄을 준 지형을 모르면 두지 않는다.
+    REQUIRE(GroupPutRow(world, stays, IntVec2{0, 0}, NeighborsRight, Guid{}, NeighborsRaised));
+    REQUIRE(NeighborsRequest(world, stays));
+    CHECK(NeighborsMerge(world, stays) == 0);
+    CHECK(GroupRowCount(world, stays, IntVec2{0, 0}) == 0);
+    CHECK(logs.ToolWarnings() == 0 && logs.ToolErrors() == 0);
+}
+
+// 두 지형이 같은 칸에 겹쳐 있고 셋째 지형이 그 옆에 있다. 셋째는 GUID가 작은 쪽만 읽고, 겹친 둘은
+// 모두 셋째를 읽는다.
+TEST(TerrainTools_GroupOverlapAsksEveryReader) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture(WorldKind::Editor);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const GroupPiece pieces[] = {
+        {IntVec2{0, 0}, 1, 1}, {IntVec2{1, 0}, 1, 1}, {IntVec2{1, 0}, 1, 1}};
+    Guid guids[3];
+    Array<PartsValues> whole(TerrainAllocator());
+    REQUIRE(NeighborsBuild(world, pieces, 2, 1, guids, whole));
+    auto found = TerrainGroupNeighbors::Find(world, guids[0]);
+    REQUIRE(found);
+    const auto cell = found.Value().FindCell(IntVec2{1, 0});
+    REQUIRE(cell.HasValue());
+    const Guid read = cell->terrainGuid;
+    const Guid hidden = read == guids[1] ? guids[2] : guids[1];
+
+    TerrainDiscardChangeSink sink;
+    Array<Guid> asked(TerrainAllocator());
+    TerrainWorldMergeOptions options;
+    options.groupTerrains = &asked;
+    const TerrainVertexRect rightEdge{IntVec2{PartsQuads - 1, 2}, IntVec2{PartsQuads - 1, 4}};
+    REQUIRE(GroupWriteHeights(world, guids[0], rightEdge, NeighborsRaised, sink));
+    CHECK(NeighborsMerge(world, guids[0], options) == 2);
+    REQUIRE(asked.Size() == 2);
+    CHECK((asked[0] == read && asked[1] == hidden) || (asked[0] == hidden && asked[1] == read));
+    CHECK(NeighborsMerge(world, read) == 0);
+    CHECK(NeighborsMerge(world, hidden) == 0);
+
+    // 읽히지 않는 지형의 편집은 셋째 지형을 예약하지 않는다. 읽히는 쪽은 예약한다.
+    const TerrainVertexRect leftEdge{IntVec2{1, 2}, IntVec2{1, 4}};
+    REQUIRE(GroupWriteHeights(world, hidden, leftEdge, NeighborsRaised, sink));
+    CHECK(NeighborsMerge(world, hidden) == 0);
+    CHECK(!NeighborsPending(world, guids[0]));
+    REQUIRE(GroupWriteHeights(world, read, leftEdge, NeighborsRaised, sink));
+    CHECK(NeighborsMerge(world, read) == 1);
+    CHECK(NeighborsPending(world, guids[0]));
+    CHECK(logs.ToolWarnings() == 0 && logs.ToolErrors() == 0);
+}
+
+// holdGroups 병합은 저장된 줄로 법선을 구하고, 줄을 바꾸지 않고, 이웃을 예약하지 않는다.
+TEST(TerrainTools_GroupHeldMergeLeavesNeighbors) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture(WorldKind::Editor);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const GroupPiece pieces[] = {{IntVec2{0, 0}, 1, 1}, {IntVec2{1, 0}, 1, 1}};
+    Guid guids[2];
+    Array<PartsValues> whole(TerrainAllocator());
+    REQUIRE(NeighborsBuild(world, pieces, 2, 1, guids, whole));
+
+    // 오른쪽 지형이 멀리 있어도(끄는 중) 왼쪽의 줄과 법선은 그대로다.
+    TerrainWorldMergeOptions held;
+    held.holdGroups = true;
+    REQUIRE(GroupSetRoot(world, guids[1], "relativeTransform.translation.y",
+                         GroupComponentLength * 4.0));
+    REQUIRE(NeighborsRequest(world, guids[0]));
+    CHECK(NeighborsMerge(world, guids[0], held) == 0);
     CHECK(GroupRowCount(world, guids[0], IntVec2{0, 0}) == 1);
     CHECK(GroupMatches(whole, world, guids[0], pieces[0].first));
 
-    CHECK(TerrainGroupNeighbors::Find(world, Guid{}).Error() == ErrorCode::NotFound);
+    // 맞닿은 자리에서 높이가 바뀌어도 예약하지 않는다. 보통 병합은 예약한다.
+    REQUIRE(GroupSetRoot(world, guids[1], "relativeTransform.translation.y", 0.0));
+    TerrainDiscardChangeSink sink;
+    const TerrainVertexRect beside{IntVec2{1, 2}, IntVec2{1, 5}};
+    REQUIRE(GroupWriteHeights(world, guids[1], beside, NeighborsRaised, sink));
+    CHECK(NeighborsMerge(world, guids[1], held) == 0);
+    CHECK(!NeighborsPending(world, guids[0]));
+    REQUIRE(NeighborsRequest(world, guids[1]));
+    CHECK(NeighborsMerge(world, guids[1]) == 1);
+    CHECK(NeighborsPending(world, guids[0]));
     CHECK(logs.ToolWarnings() == 0 && logs.ToolErrors() == 0);
 }
 

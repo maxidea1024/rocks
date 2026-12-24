@@ -187,6 +187,16 @@ Result<EditorMergeObject> EditorMergeClassify(World& world, ObjectHandle object)
     return Result<EditorMergeObject>::Success(EditorMergeObject::Other);
 }
 
+bool EditorMergeContains(Span<const Guid> guids, const Guid& guid) noexcept {
+    for (const Guid& entry : guids) {
+        if (entry == guid) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // objects에 object가 있는지다(되살린 proxy 목록 — 짧다).
 bool EditorMergeContains(Span<const ObjectHandle> objects, ObjectHandle object) noexcept {
     for (const ObjectHandle candidate : objects) {
@@ -522,6 +532,12 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
 
     (void)componentWatch_.Check();
     (void)CheckGroups();
+    // 지형의 위치를 끄는 동안에는 지나가는 자리의 지형에 줄을 남기지 않는다(9.3.1절).
+    options.holdGroups = options.deferFieldWrites && !groupWatch_.IsSettled();
+    if (options.holdGroups) {
+        groupWatch_.RecheckAll();
+    }
+
     ErrorCode first = ErrorCode::None;
     if (splines_.Check()) {
         // 갱신이 바꾼 component의 병합은 아래 목록에 든다.
@@ -535,7 +551,7 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
 
     // 처리가 색인을 바꿀 수 있으므로 GUID를 먼저 모은다.
     Array<Guid> pending(TerrainAllocator());
-    if (auto listed = CollectPending(*subsystem, false, pending); !listed) {
+    if (auto listed = CollectPending(*subsystem, pending); !listed) {
         return Result<usize>::Failure(listed.Error());
     }
 
@@ -546,36 +562,41 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
         deferredPending_ = false;
     }
 
-    usize processed = 0;
-    uint32 groupNeighbors = 0;
-    auto process = [&](Span<const Guid> terrains) noexcept {
-        usize succeeded = 0;
+    Array<Guid> groupTerrains(TerrainAllocator());
+    options.groupTerrains = &groupTerrains;
+    const auto process = [&](const Guid& guid) noexcept {
         processing_ = true;
-        for (const Guid& guid : terrains) {
-            auto merged = TerrainWorldMerge::Process(world_, guid, paintLayers_, collision_,
-                                                     world_.Access(), options);
-            if (merged) {
-                ++succeeded;
-                groupNeighbors += merged.Value().groupNeighbors;
-                if (merged.Value().deferredComponents > 0) {
-                    deferredPending_ = true;
-                }
-            } else if (first == ErrorCode::None) {
-                first = merged.Error();
-            }
+        auto merged = TerrainWorldMerge::Process(world_, guid, paintLayers_, collision_,
+                                                 world_.Access(), options);
+        processing_ = false;
+        if (!merged) {
+            first = first == ErrorCode::None ? merged.Error() : first;
+            return false;
         }
 
-        processing_ = false;
-        return succeeded;
+        if (merged.Value().deferredComponents > 0) {
+            deferredPending_ = true;
+        }
+
+        return true;
     };
-    processed = process(pending.View());
-    // 바뀐 높이에 맞닿은 그룹 지형이다(9.3.1절). 그 병합은 법선만 바꾸므로 한 번이면 끝난다.
-    // 실패했으면 남은 예약을 되풀이하지 않는다.
-    if (groupNeighbors > 0 && first == ErrorCode::None) {
-        if (auto listed = CollectPending(*subsystem, true, pending); !listed) {
-            first = listed.Error();
-        } else {
-            (void)process(pending.View());
+    usize processed = 0;
+    for (Guid& guid : pending) {
+        if (process(guid)) {
+            // 실패한 지형만 남긴다.
+            guid = Guid{};
+            ++processed;
+        }
+    }
+
+    // 바뀐 높이에 맞닿은 그룹 지형이다(9.3.1절). 그 병합은 법선만 바꾸므로 한 번이면 끝난다. 앞의
+    // 처리에서 순서가 뒤여서 이미 병합한 지형은 예약이 없고, 방금 실패한 지형은 되풀이하지 않는다.
+    options.groupTerrains = nullptr;
+    for (usize index = 0; index < groupTerrains.Size(); ++index) {
+        const Guid& guid = groupTerrains[index];
+        if (subsystem->HasMergeRequests(guid) && !EditorMergeContains(pending.View(), guid) &&
+            !EditorMergeContains(groupTerrains.View().Slice(0, index), guid)) {
+            (void)process(guid);
         }
     }
 
@@ -588,17 +609,16 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
     return Result<usize>::Success(processed);
 }
 
-bool TerrainEditorMerge::CheckGroups() noexcept {
-    return history_.OpenEditCount() == 0 && groupWatch_.Check();
+bool TerrainEditorMerge::CheckGroups(bool retryFailed) noexcept {
+    return history_.OpenEditCount() == 0 && groupWatch_.Check(retryFailed);
 }
 
 Result<void> TerrainEditorMerge::CollectPending(const TerrainWorldSubsystem& subsystem,
-                                                bool groupedOnly, Array<Guid>& out) noexcept {
+                                                Array<Guid>& out) noexcept {
     out.Clear();
     for (usize index = 0; index < subsystem.InfoCount(); ++index) {
         const TerrainInfo& info = subsystem.InfoAt(index);
-        if ((groupedOnly && info.LodGroupKey() == 0) ||
-            !subsystem.HasMergeRequests(info.TerrainGuid())) {
+        if (!subsystem.HasMergeRequests(info.TerrainGuid())) {
             continue;
         }
 
@@ -1342,6 +1362,7 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
 
     propagation_.FlushAll();
     splines_.Retry();
+    (void)CheckGroups(true);
     if (auto merged = ProcessPending(); !merged) {
         Log::Error(LogTerrainEditor,
                    "Terrain merge before saving failed; the level is saved without it and the "

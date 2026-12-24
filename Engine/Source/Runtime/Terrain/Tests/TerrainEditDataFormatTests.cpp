@@ -101,8 +101,9 @@ bool SameEditData(const TerrainComponentEditData& left,
     }
 
     for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
-        if (!SamePlane(left.neighborEdges.directions[direction].heights,
-                       right.neighborEdges.directions[direction].heights)) {
+        const TerrainNeighborEdge& a = left.neighborEdges.directions[direction];
+        const TerrainNeighborEdge& b = right.neighborEdges.directions[direction];
+        if (a.terrainGuid != b.terrainGuid || !SamePlane(a.heights, b.heights)) {
             return false;
         }
     }
@@ -185,13 +186,16 @@ bool BuildFullEditData(int32 componentSizeQuads, TerrainComponentEditData& out) 
         }
     }
 
+    out.neighborEdges.directions[1].terrainGuid = MakeGuid(20, 1);
+    out.neighborEdges.directions[4].terrainGuid = MakeGuid(20, 2);
+    out.neighborEdges.directions[7].terrainGuid = MakeGuid(20, 3);
     const usize side = static_cast<usize>(componentSizeQuads) + 1;
     return FillPlane16(out.neighborEdges.directions[1].heights, side, 41) &&
            FillPlane16(out.neighborEdges.directions[4].heights, side, 43) &&
            FillPlane16(out.neighborEdges.directions[7].heights, 1, 47);
 }
 
-// BuildFullEditData(7)의 판 2 byte 배치(스펙 2.3절)를 손으로 셈한 구간 시작이다.
+// BuildFullEditData(7)의 판 3 byte 배치(스펙 2.3절)를 손으로 셈한 구간 시작이다.
 constexpr usize Plane16Size = 2 * SmallVertexCount;
 constexpr usize Plane8Size = SmallVertexCount;
 constexpr usize EdgeSize = 2 * (SmallComponentQuads + 1);
@@ -207,7 +211,10 @@ constexpr usize MergedWeightCountOffset = MergedOffset + Plane16Size + 2 * Plane
 constexpr usize MergedFirstOffset = MergedWeightCountOffset + 4; // layerInfo (10, 1)
 constexpr usize MergedSecondOffset = MergedFirstOffset + GuidSize + Plane8Size;
 constexpr usize NeighborMaskOffset = MergedSecondOffset + GuidSize + Plane8Size;
-constexpr usize FullSize = NeighborMaskOffset + 1 + 2 * EdgeSize + 2;
+constexpr usize FirstEdgeOffset = NeighborMaskOffset + 1; // GUID (20, 1)
+constexpr usize SecondEdgeOffset = FirstEdgeOffset + GuidSize + EdgeSize;
+constexpr usize CornerEdgeOffset = SecondEdgeOffset + GuidSize + EdgeSize;
+constexpr usize FullSize = CornerEdgeOffset + GuidSize + 2;
 
 uint32 ReadU32At(const Array<uint8>& bytes, usize offset) noexcept {
     return static_cast<uint32>(bytes[offset]) | (static_cast<uint32>(bytes[offset + 1]) << 8) |
@@ -247,13 +254,13 @@ bool Plane8At(const Array<uint8>& bytes, usize offset, usize count, uint32 seed)
     return true;
 }
 
-// 빈 편집 소스(layer·칠 layer·이웃 없음, 병합 평면 기본값)의 판 2 byte를 직접 만든다. CSQ와 정점
+// 빈 편집 소스(layer·칠 layer·이웃 없음, 병합 평면 기본값)의 판 3 byte를 직접 만든다. CSQ와 정점
 // 수를 따로 받아 "길이는 맞지만 CSQ만 허용 밖"인 입력을 만들 수 있다.
 bool CraftEmptyEditData(int32 componentSizeQuads, usize vertexCount, Array<uint8>& out) noexcept {
     constexpr uint8 Magic[] = {'T', 'N', 'E', 'D'};
     ByteWriter writer(out);
     writer.WriteBytes(Span<const uint8>(Magic));
-    writer.WriteU16LE(2);
+    writer.WriteU16LE(3);
     writer.WriteU16LE(0);
     writer.WriteU32LE(static_cast<uint32>(componentSizeQuads));
     writer.WriteU32LE(0);
@@ -411,6 +418,18 @@ TEST(Terrain_EditDataValidateRejects) {
     }
 
     {
+        // 줄이 없는 방향에는 소스 지형도 없다. 줄이 있는데 소스를 모르는 것은 된다.
+        TerrainComponentEditData data;
+        REQUIRE(BuildFullEditData(SmallComponentQuads, data));
+        data.neighborEdges.directions[1].terrainGuid = Guid{};
+        CHECK(data.Validate());
+        data.neighborEdges.directions[3].terrainGuid = MakeGuid(20, 4);
+        CHECK(data.Validate().Error() == ErrorCode::InvalidArgument);
+        data.neighborEdges.directions[3].Clear();
+        CHECK(data.Validate());
+    }
+
+    {
         TerrainComponentEditData data;
         REQUIRE(BuildFullEditData(SmallComponentQuads, data));
         data.componentSizeQuads = 6;
@@ -436,7 +455,7 @@ TEST(Terrain_EditDataFormatRoundTrip) {
     }
 }
 
-// 판 2의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커.
+// 판 3의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커.
 TEST(Terrain_EditDataFormatLayout) {
     SystemAllocator allocator;
     auto created = TerrainComponentEditData::TryCreate(SmallComponentQuads);
@@ -446,7 +465,7 @@ TEST(Terrain_EditDataFormatLayout) {
     constexpr usize MergedSize = 2 * SmallVertexCount + SmallVertexCount + SmallVertexCount;
     REQUIRE(bytes.Size() == HeaderSize + 4 + MergedSize + 4 + 1);
     CHECK(bytes[0] == 'T' && bytes[1] == 'N' && bytes[2] == 'E' && bytes[3] == 'D');
-    CHECK(bytes[VersionOffset] == 2 && bytes[VersionOffset + 1] == 0);
+    CHECK(bytes[VersionOffset] == 3 && bytes[VersionOffset + 1] == 0);
     CHECK(bytes[PendingOffset] == 0 && bytes[PendingOffset + 1] == 0);
     CHECK(bytes[ComponentQuadsOffset] == SmallComponentQuads &&
           bytes[ComponentQuadsOffset + 1] == 0);
@@ -459,7 +478,7 @@ TEST(Terrain_EditDataFormatLayout) {
     REQUIRE(BuildFullEditData(SmallComponentQuads, full));
     Array<uint8> fullBytes(allocator);
     REQUIRE(WriteBytes(full, fullBytes));
-    constexpr usize NeighborBytes = 2 * (SmallComponentQuads + 1) * 2 + 2;
+    constexpr usize NeighborBytes = 3 * GuidSize + 2 * (SmallComponentQuads + 1) * 2 + 2;
     const uint8 mask = fullBytes[fullBytes.Size() - NeighborBytes - 1];
     CHECK(mask == ((1u << 1) | (1u << 4) | (1u << 7)));
 }
@@ -507,9 +526,42 @@ TEST(Terrain_EditDataFormatFullLayout) {
     CHECK(Plane8At(bytes, MergedSecondOffset + GuidSize, SmallVertexCount, 39));
 
     CHECK(bytes[NeighborMaskOffset] == ((1u << 1) | (1u << 4) | (1u << 7)));
-    CHECK(Plane16At(bytes, NeighborMaskOffset + 1, SmallComponentQuads + 1, 41));
-    CHECK(Plane16At(bytes, NeighborMaskOffset + 1 + EdgeSize, SmallComponentQuads + 1, 43));
-    CHECK(Plane16At(bytes, NeighborMaskOffset + 1 + 2 * EdgeSize, 1, 47));
+    CHECK(GuidAt(bytes, FirstEdgeOffset, 20, 1));
+    CHECK(Plane16At(bytes, FirstEdgeOffset + GuidSize, SmallComponentQuads + 1, 41));
+    CHECK(GuidAt(bytes, SecondEdgeOffset, 20, 2));
+    CHECK(Plane16At(bytes, SecondEdgeOffset + GuidSize, SmallComponentQuads + 1, 43));
+    CHECK(GuidAt(bytes, CornerEdgeOffset, 20, 3));
+    CHECK(Plane16At(bytes, CornerEdgeOffset + GuidSize, 1, 47));
+}
+
+// 판 2에는 줄의 소스 지형이 없다. 줄은 읽고 소스는 모름(null)으로 둔다.
+TEST(Terrain_EditDataFormatReadsVersion2Edges) {
+    SystemAllocator allocator;
+    TerrainComponentEditData data;
+    REQUIRE(BuildFullEditData(SmallComponentQuads, data));
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteBytes(data, bytes));
+    REQUIRE(bytes.Size() == FullSize);
+
+    Array<uint8> older(allocator);
+    REQUIRE(older.TryAppend(Span<const uint8>(bytes.Data(), FirstEdgeOffset)));
+    REQUIRE(
+        older.TryAppend(Span<const uint8>(bytes.Data() + FirstEdgeOffset + GuidSize, EdgeSize)));
+    REQUIRE(
+        older.TryAppend(Span<const uint8>(bytes.Data() + SecondEdgeOffset + GuidSize, EdgeSize)));
+    REQUIRE(older.TryAppend(Span<const uint8>(bytes.Data() + CornerEdgeOffset + GuidSize, 2)));
+    // 판만 낮추고 GUID를 남긴 byte는 길이가 맞지 않는다.
+    bytes[VersionOffset] = 2;
+    CHECK(ReadError(bytes) == ErrorCode::CorruptData);
+    older[VersionOffset] = 2;
+    auto read = TerrainEditDataFormat::TryRead(older.View());
+    REQUIRE(read);
+    CHECK(!SameEditData(data, read.Value()));
+    for (TerrainNeighborEdge& edge : data.neighborEdges.directions) {
+        edge.terrainGuid = Guid{};
+    }
+
+    CHECK(SameEditData(data, read.Value()));
 }
 
 TEST(Terrain_EditDataFormatWriteAppendsAndRejectsInvalid) {
@@ -573,7 +625,7 @@ TEST(Terrain_EditDataFormatRejectsHeader) {
     CHECK(mutated(0, 'X') == ErrorCode::CorruptData);
     CHECK(mutated(3, 'd') == ErrorCode::CorruptData);
     CHECK(mutated(VersionOffset, 0) == ErrorCode::CorruptData);
-    CHECK(mutated(VersionOffset, 3) == ErrorCode::Unsupported);
+    CHECK(mutated(VersionOffset, 4) == ErrorCode::Unsupported);
     CHECK(mutated(PendingOffset, 8) == ErrorCode::CorruptData);
     CHECK(mutated(PendingOffset + 1, 1) == ErrorCode::CorruptData);
     CHECK(mutated(ComponentQuadsOffset + 3, 0x80) == ErrorCode::CorruptData);

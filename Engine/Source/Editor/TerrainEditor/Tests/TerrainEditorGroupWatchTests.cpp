@@ -1,6 +1,7 @@
 // LOD 그룹 이웃 감시 시험이다(Docs/Design/Terrain 9.3.1절 — 에디터 데이터 빌드): 그룹 넣기와
-// 나가기, 이웃의 높이 편집, 옮기기, 지우기와 그 undo·redo, 레벨 내리기, 낡은 줄로 연 장면, 끄는
-// 동안 미루기, 맞댈 수 없는 짝의 Warning이 한 번인지.
+// 나가기, 이웃의 높이 편집, 옮기기, 지우기와 그 undo·redo, 레벨 내리기, 낡은 줄로 연 장면, 보지
+// 못한 사이에 옮기거나 지운 이웃, 다른 지형의 병합 실패, 끄는 동안 미루기와 지나간 자리, 맞댈 수
+// 없는 짝의 Warning이 한 번인지.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -11,6 +12,7 @@
 #include <TestSupport/Test.h>
 
 #include "../../../Developer/TerrainTools/Tests/TerrainGroupTestSupport.h"
+#include "TerrainEditorDragSettings.h"
 #include "TerrainEditorTestSupport.h"
 
 namespace rocks::test::terrain_editor::group_watch_tests_file {
@@ -26,13 +28,21 @@ constexpr uint16 WatchRaised = 45000;
 constexpr double WatchCrookedMove = 50.0;
 constexpr usize WatchLeft = 0;
 constexpr usize WatchRight = 1;
+// TerrainNeighborEdges의 (+1, 0) 방향이다.
+constexpr usize WatchRightDirection = 4;
+
+// 끄는 지형의 다음 자리다.
+struct WatchPlace {
+    World* world = nullptr;
+    double y = 0.0;
+};
 
 EditWrite WatchWriteLocation(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
     (void)objectIndex;
-    World& world = *static_cast<World*>(user);
-    auto written = world.With<SceneComponent>(object, [](SceneComponent& scene) noexcept {
+    const WatchPlace& place = *static_cast<const WatchPlace*>(user);
+    auto written = place.world->With<SceneComponent>(object, [&](SceneComponent& scene) noexcept {
         Transform moved = scene.RelativeTransform();
-        moved.translation.y += GroupComponentLength;
+        moved.translation.y = place.y;
         return scene.SetRelativeTransform(moved);
     });
     if (!written) {
@@ -46,8 +56,10 @@ EditWrite WatchWriteLocation(void* user, ObjectHandle object, uint32 objectIndex
 // 두 지형은 아직 그룹에 없다. separateLevel이면 오른쪽 지형을 다른 Level에 둔다. groupedBefore면
 // 병합 없이 그룹 키만 넣고 처리기를 단다(이웃 없이 저장한 레벨과 같다).
 struct WatchScene {
-    explicit WatchScene(bool separateLevel = false, bool groupedBefore = false) noexcept
-        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
+    explicit WatchScene(bool separateLevel = false, bool groupedBefore = false,
+                        rocks::config::ConfigContext* settings = nullptr) noexcept
+        : editor(OpsLayerCount, false, false, settings),
+          merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
                 TerrainTestSplineModulation()) {
         if (!editor.ready) {
             return;
@@ -346,12 +358,119 @@ TEST(TerrainEditorGroup_StaleRowsOnOpen) {
     scene.CheckQuiet();
 }
 
-// 끄는 동안에는 관계를 보지 않고 놓을 때 한 번 본다.
-TEST(TerrainEditorGroup_DragWaitsForRelease) {
+// 처리기가 없는 사이에 이웃이 떠났다(이 지형의 레벨이 내려가 있는 동안 옮긴 것과 같다). 다시 볼 때
+// 저장된 줄의 소스 지형으로 알아낸다.
+TEST(TerrainEditorGroup_NeighborMovedUnseen) {
+    WatchScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Join());
+    REQUIRE(scene.IsJoined());
+    scene.merge.Detach();
+    {
+        TransactionScope scope(scene.editor.History(), "Move");
+        REQUIRE(GroupSetRoot(scene.editor.GetWorld(), scene.guids[WatchRight],
+                             "relativeTransform.translation.y", GroupComponentLength * 4.0));
+    }
+
+    CHECK(scene.Rows(WatchLeft) == 1);
+    REQUIRE(scene.merge.Attach());
+    scene.merge.Tick();
+    CHECK(scene.IsApart());
+    scene.CheckQuiet();
+}
+
+// 지운 지형의 줄은 나중에 열린 지형에서도 비운다. World에 없는 다른 지형의 줄은 둔다.
+TEST(TerrainEditorGroup_RemembersDeletedTerrain) {
     WatchScene scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.Join());
     World& world = scene.editor.GetWorld();
+    {
+        TransactionScope scope(scene.editor.History(), "Delete Terrain");
+        REQUIRE(scene.sink.BeginOperation());
+        REQUIRE(scene.sink.DestroyActor(world, GroupOwner(world, scene.guids[WatchRight])));
+        scene.sink.EndOperation();
+    }
+
+    REQUIRE(PartsInfo(world, scene.guids[WatchRight]) == nullptr);
+    constexpr Guid Unloaded{0x756e6c6f61646564ull, 1};
+    const Guid sources[] = {scene.guids[WatchRight], Unloaded};
+    const usize kept[] = {0, 1};
+    for (usize index = 0; index < 2; ++index) {
+        // 저장된 줄을 가진 지형이 그룹에 새로 들어온다.
+        const int32 row = 4 + static_cast<int32>(index) * 4;
+        Guid opened;
+        {
+            auto unrecorded = scene.editor.History().BeginUnrecorded();
+            REQUIRE(unrecorded);
+            opened = GroupCreatePiece(world, GroupPiece{IntVec2{0, row}, 1, 1});
+            REQUIRE(opened != Guid{});
+            REQUIRE(GroupPutRow(world, opened, IntVec2{0, 0}, WatchRightDirection, sources[index],
+                                WatchRaised));
+            REQUIRE(GroupSetKey(world, opened, GroupKey));
+        }
+
+        scene.merge.Tick();
+        CHECK(GroupRowCount(world, opened, IntVec2{0, 0}) == kept[index]);
+    }
+
+    CHECK(!scene.AnyPending());
+}
+
+// 한 지형의 병합이 실패해도 다른 지형의 이웃은 같은 처리에서 맞춘다.
+TEST(TerrainEditorGroup_OtherFailureDoesNotStop) {
+    WatchScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Join());
+    World& world = scene.editor.GetWorld();
+    // 편집 소스가 없는 지형은 병합할 수 없다.
+    Guid broken;
+    {
+        auto unrecorded = scene.editor.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        broken = GroupCreatePiece(world, GroupPiece{IntVec2{8, 8}, 1, 1});
+        REQUIRE(broken != Guid{});
+        REQUIRE(world.With<TerrainComponent>(
+            PartsComponent(world, broken, IntVec2{0, 0}),
+            [](TerrainComponent& component) noexcept { component.ResetEditData(); }));
+    }
+
+    {
+        TransactionScope scope(scene.editor.History(), "Sculpt");
+        REQUIRE(scene.sink.BeginOperation());
+        const TerrainVertexRect beside{IntVec2{1, 2}, IntVec2{2, 5}};
+        const TerrainVertexRect besideWhole{IntVec2{PartsQuads + 1, 2}, IntVec2{PartsQuads + 2, 5}};
+        CHECK(GroupWriteHeights(world, scene.guids[WatchRight], beside, WatchRaised, scene.sink));
+        CHECK(GroupWriteHeights(world, scene.all, besideWhole, WatchRaised, scene.sink));
+        CHECK(scene.editor.scene.Subsystem().RequestFullMerge(broken, TerrainMergeKind::Heightmap));
+        scene.sink.EndOperation();
+    }
+
+    CHECK(scene.editor.scene.Subsystem().HasMergeRequests(broken));
+    REQUIRE(PartsRead(world, scene.all, scene.whole));
+    CHECK(scene.IsJoined());
+}
+
+// 지형의 위치를 끈다. 멀어지는 동안 옆 지형의 줄과 법선은 그대로이고, 놓을 때 한 번 본다. 끄는
+// 동안 병합하는 설정이면 병합이 지나가는 자리에서 돌지만 이웃을 보지 않는다.
+void WatchDrag(bool mergesDuringDrag) {
+    DragSettings settings(mergesDuringDrag);
+    REQUIRE(settings.ready);
+    WatchScene scene(false, false, settings.Context());
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Join());
+    World& world = scene.editor.GetWorld();
+    // 지나가는 자리에 맞닿는 그룹 지형이다.
+    constexpr int32 PassedRow = 3;
+    Guid passed;
+    {
+        TransactionScope scope(scene.editor.History(), "Create Terrain");
+        passed = GroupCreatePiece(world, GroupPiece{IntVec2{0, PassedRow}, 1, 1});
+        REQUIRE(passed != Guid{});
+        REQUIRE(GroupSetKey(world, passed, GroupKey));
+    }
+
+    REQUIRE(scene.IsJoined());
     auto root = world.With<Actor>(GroupOwner(world, scene.guids[WatchRight]),
                                   [](Actor& actor) noexcept { return actor.RootComponent(); });
     auto lease = world.Objects().Types().Acquire(ObjectTypeIdOf<SceneComponent>());
@@ -361,21 +480,43 @@ TEST(TerrainEditorGroup_DragWaitsForRelease) {
     REQUIRE(ParsePropertyPath(lease.Value(), StringView("relativeTransform"), path));
     const ObjectHandle targets[] = {root.Value()};
     const EditItem items[] = {{path.View(), EditChangeKind::Interactive}};
+    WatchPlace place{&world, 0.0};
     {
         TransactionScope scope(scene.editor.History(), "Drag");
         auto drag = InteractiveEdit::Begin(world.Objects(), world.Access(),
                                            {targets, items, EditOrigin::User});
         REQUIRE(drag);
-        REQUIRE(drag.Value().Update(&WatchWriteLocation, &world));
+        for (int32 row = 1; row <= PassedRow; ++row) {
+            place.y = GroupComponentLength * row;
+            const uint64 processed = scene.merge.RenderProcessCount();
+            REQUIRE(drag.Value().Update(&WatchWriteLocation, &place));
+            scene.merge.Tick();
+            CHECK((scene.merge.RenderProcessCount() != processed) == mergesDuringDrag);
+            CHECK(scene.Rows(WatchLeft) == 1);
+            CHECK(scene.Matches(WatchLeft));
+            CHECK(scene.Rows(WatchRight) == 1);
+            CHECK(GroupRowCount(world, passed, IntVec2{0, 0}) == 0);
+        }
+
+        place.y = GroupComponentLength * (PassedRow * 3);
+        REQUIRE(drag.Value().Update(&WatchWriteLocation, &place));
         scene.merge.Tick();
-        CHECK(scene.Rows(WatchLeft) == 1);
-        CHECK(scene.Matches(WatchLeft));
-        REQUIRE(drag.Value().Commit(&WatchWriteLocation, &world));
+        REQUIRE(drag.Value().Commit(&WatchWriteLocation, &place));
     }
 
     CHECK(scene.IsApart());
+    CHECK(GroupRowCount(world, passed, IntVec2{0, 0}) == 0);
+    CHECK(!scene.editor.scene.Subsystem().HasMergeRequests(passed));
     REQUIRE(scene.editor.History().Undo());
     CHECK(scene.IsJoined());
+}
+
+TEST(TerrainEditorGroup_DragWaitsForRelease) {
+    WatchDrag(false);
+}
+
+TEST(TerrainEditorGroup_DragPassesAlignedPlaces) {
+    WatchDrag(true);
 }
 
 } // namespace rocks::test::terrain_editor::group_watch_tests_file

@@ -1,4 +1,4 @@
-// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 2)").
+// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 3)").
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -20,6 +20,9 @@ constexpr uint8 EditDataMagic[EditDataMagicSize] = {'T', 'N', 'E', 'D'};
 // 평면 마커 bit다(edit layer: height alpha 있음, 칠 layer: alpha 있음).
 constexpr uint8 EditPlaneHasAlpha = 1u << 0;
 constexpr uint8 EditPlaneKnownFlags = EditPlaneHasAlpha;
+
+// 이웃 줄마다 소스 지형 GUID를 적기 시작한 판이다.
+constexpr uint16 EditNeighborGuidVersion = 3;
 
 bool EditDataCountFits(usize count) noexcept {
     return count <= static_cast<usize>(NumericLimits<uint32>::Max());
@@ -179,7 +182,7 @@ Result<void> ReadEditMerged(ByteReader& reader, usize vertexCount,
     return Result<void>::Success();
 }
 
-Result<void> ReadEditNeighbors(ByteReader& reader, int32 componentSizeQuads,
+Result<void> ReadEditNeighbors(ByteReader& reader, uint16 version, int32 componentSizeQuads,
                                TerrainNeighborEdges& edges) noexcept {
     const uint8 mask = reader.ReadU8();
     for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
@@ -187,9 +190,13 @@ Result<void> ReadEditNeighbors(ByteReader& reader, int32 componentSizeQuads,
             continue;
         }
 
+        TerrainNeighborEdge& edge = edges.directions[direction];
+        if (version >= EditNeighborGuidVersion) {
+            edge.terrainGuid = ReadEditDataGuid(reader);
+        }
+
         const usize length = TerrainNeighborEdges::EdgeLength(direction, componentSizeQuads);
-        if (auto read = ReadEditPlane16(reader, length, edges.directions[direction].heights);
-            !read) {
+        if (auto read = ReadEditPlane16(reader, length, edge.heights); !read) {
             return read;
         }
     }
@@ -260,14 +267,17 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
 
     uint8 mask = 0;
     for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
-        if (!data.neighborEdges.directions[direction].heights.IsEmpty()) {
+        if (!data.neighborEdges.directions[direction].IsEmpty()) {
             mask = static_cast<uint8>(mask | (1u << direction));
         }
     }
 
     writer.WriteU8(mask);
     for (const TerrainNeighborEdge& edge : data.neighborEdges.directions) {
-        WriteEditPlane16(writer, edge.heights);
+        if (!edge.IsEmpty()) {
+            WriteEditDataGuid(writer, edge.terrainGuid);
+            WriteEditPlane16(writer, edge.heights);
+        }
     }
 
     return writer.Status();
@@ -314,7 +324,8 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
         return ReadResult::Failure(read.Error());
     }
 
-    if (auto read = ReadEditNeighbors(reader, componentSizeQuads, data.neighborEdges); !read) {
+    if (auto read = ReadEditNeighbors(reader, version, componentSizeQuads, data.neighborEdges);
+        !read) {
         return ReadResult::Failure(read.Error());
     }
 

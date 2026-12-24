@@ -284,11 +284,12 @@ private:
     void TickMerge() noexcept;
 
     // LOD 그룹 이웃의 드나듦과 이동을 본다(9.3.1절). 끄는 동안에는 보지 않는다. 예약했으면 참이다.
-    bool CheckGroups() noexcept;
+    // retryFailed면 앞서 실패한 지형도 다시 견준다.
+    bool CheckGroups(bool retryFailed = false) noexcept;
 
-    // 병합 예약이 있는 지형의 GUID를 out에 담는다(먼저 비운다). groupedOnly면 LOD 그룹에 든
-    // 지형만이다. 할당 실패는 Error 로그와 그 오류다.
-    static Result<void> CollectPending(const TerrainWorldSubsystem& subsystem, bool groupedOnly,
+    // 병합 예약이 있는 지형의 GUID를 out에 담는다(먼저 비운다). 할당 실패는 Error 로그와 그
+    // 오류다.
+    static Result<void> CollectPending(const TerrainWorldSubsystem& subsystem,
                                        Array<Guid>& out) noexcept;
 
     // 렌더 예약이 남은 지형이 있는지다.

@@ -569,7 +569,9 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
     auto texels = info != nullptr ? TerrainComponentTexels::Create(info->SubsectionSizeQuads(),
                                                                    info->NumSubsections())
                                   : Result<TerrainComponentTexels>::Failure(ErrorCode::NotFound);
-    auto group = TerrainGroupNeighbors::Find(world, terrainGuid);
+    auto group = options.holdGroups
+                     ? Result<TerrainGroupNeighbors>::Success(TerrainGroupNeighbors::Held())
+                     : TerrainGroupNeighbors::Find(world, terrainGuid);
     if (!opened || !texels || !group) {
         TerrainWorldRestoreBatch(*subsystem, terrainGuid, batch);
         return ProcessResult::Failure(!opened   ? opened.Error()
@@ -591,6 +593,7 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         .firstError = ErrorCode::None,
         .outcome = TerrainMergeOutcome{},
         .deferFieldWrites = options.deferFieldWrites,
+        .groupTerrains = options.groupTerrains,
     };
     TerrainWorldMergeEntry initial;
     initial.requested = batch.full;

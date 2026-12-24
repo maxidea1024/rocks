@@ -12,7 +12,7 @@
 
 namespace rocks {
 
-// component 편집 소스의 byte 형식이다(Docs/Design/Terrain 2.3절 "byte 형식(판 2)"). 레벨 패키지의
+// component 편집 소스의 byte 형식이다(Docs/Design/Terrain 2.3절 "byte 형식(판 3)"). 레벨 패키지의
 // component별 bulk(TNR13)에 이 byte를 둔다. 모두 little-endian이고 마커 "TNED"·판 번호로 시작한다.
 //
 // 사용 예:
@@ -21,8 +21,8 @@ namespace rocks {
 //   auto read = TerrainEditDataFormat::TryRead(bytes.View());
 //   // read.Value()는 editData와 같은 값이다.
 struct ROCKS_TERRAIN_API TerrainEditDataFormat {
-    // 이 코드가 쓰고 읽는 판이다.
-    static constexpr uint16 Version = 2;
+    // 이 코드가 쓰는 판이다. 읽기는 이 판까지다.
+    static constexpr uint16 Version = 3;
 
     // data를 output 끝에 덧붙인다(output을 비우지 않는다). pending은 data 밖에서 아는 남은
     // 병합(예약 테이블)이고 data.merged.pending과 합쳐 적는다. 실패: data.Validate()의 오류

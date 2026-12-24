@@ -274,9 +274,10 @@ Result<void> TerrainComponentEditData::Validate() const noexcept {
     }
 
     for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
-        const usize size = neighborEdges.directions[direction].heights.Size();
-        if (!IsComponentPlaneSize(
-                size, TerrainNeighborEdges::EdgeLength(direction, componentSizeQuads), true)) {
+        const TerrainNeighborEdge& edge = neighborEdges.directions[direction];
+        const usize length = TerrainNeighborEdges::EdgeLength(direction, componentSizeQuads);
+        if (!IsComponentPlaneSize(edge.heights.Size(), length, true) ||
+            (edge.IsEmpty() && edge.terrainGuid != Guid{})) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }

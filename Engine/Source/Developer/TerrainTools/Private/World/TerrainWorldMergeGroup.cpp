@@ -77,10 +77,11 @@ void TerrainWorldMergeFillRows(const TerrainWorldMergeState& state, usize index,
     const int32 quads = state.info.ComponentSizeQuads();
     const TerrainNeighborEdges& edges = state.edit.EditData(index).neighborEdges;
     for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
-        const Array<uint16>& row = edges.directions[direction].heights;
+        const TerrainNeighborEdge& edge = edges.directions[direction];
+        const Array<uint16>& row = edge.heights;
         const IntVec2 target = key + TerrainComponentKeys::Neighbors[direction];
         if (row.IsEmpty() || !state.info.FindComponent(target).IsNull() ||
-            state.group.FindCell(target).HasValue()) {
+            state.group.FindCell(target).HasValue() || !state.group.KeepsRow(edge.terrainGuid)) {
             continue;
         }
 
@@ -99,15 +100,18 @@ Result<void> TerrainWorldMergeStoreRow(TerrainWorldMergeState& state, usize inde
     const int32 quads = state.info.ComponentSizeQuads();
     const IntVec2 target =
         state.edit.ComponentKey(index) + TerrainComponentKeys::Neighbors[direction];
-    Array<uint16>& row = state.edit.EditData(index).neighborEdges.directions[direction].heights;
+    TerrainNeighborEdge& edge = state.edit.EditData(index).neighborEdges.directions[direction];
     if (!state.group.InGroup() || !state.info.FindComponent(target).IsNull()) {
-        row.Clear();
+        edge.Clear();
         return Result<void>::Success();
     }
 
     const Optional<TerrainGroupCell> cell = state.group.FindCell(target);
     if (!cell.HasValue()) {
-        // 이웃의 레벨이 내려가 있을 수 있다. 없어진 이웃의 줄은 감시자가 비운다.
+        if (!state.group.KeepsRow(edge.terrainGuid)) {
+            edge.Clear();
+        }
+
         return Result<void>::Success();
     }
 
@@ -123,56 +127,103 @@ Result<void> TerrainWorldMergeStoreRow(TerrainWorldMergeState& state, usize inde
     }
 
     if (read) {
-        row = Move(copied);
+        edge.heights = Move(copied);
+        edge.terrainGuid = cell->terrainGuid;
     }
 
     return Result<void>::Success();
 }
 
-// cell의 component가 우리 쪽(direction의 반대)으로 저장한 줄이 index번 component의 새 높이와
-// 다르면 그 병합을 예약한다. 예약했으면 참이다.
-bool TerrainWorldMergeRequestCell(TerrainWorldMergeState& state, usize index, usize direction,
-                                  const TerrainGroupCell& cell) noexcept {
+// 맞댈 수 있는 지형 하나에 예약을 보내는 동안의 상태다. 그 지형이 고르는 이웃은 처음 필요할 때 한
+// 번만 찾는다.
+struct TerrainWorldMergeGroupTarget {
+    const TerrainGroupNeighbor& neighbor;
+    const TerrainInfo& info;
+    TerrainGroupNeighbors group{};
+    bool searched = false;
+    bool failed = false;
+    bool requested = false;
+};
+
+// target 지형이 자기 칸 cellKey의 이웃으로 component를 고르는지다. 여러 지형이 겹치면 다른 지형을
+// 고를 수 있다.
+bool TerrainWorldMergeTargetReads(TerrainWorldMergeState& state,
+                                  TerrainWorldMergeGroupTarget& target, IntVec2 cellKey,
+                                  ObjectHandle component) noexcept {
+    if (!target.searched) {
+        target.searched = true;
+        auto found = TerrainGroupNeighbors::Find(state.world, target.neighbor.terrainGuid);
+        if (!found) {
+            Log::Error(LogTerrainTools,
+                       "Terrain {Neighbor} could not be asked to follow the edge of terrain "
+                       "{Terrain}: its LOD group neighbors could not be found: {Error}",
+                       target.neighbor.terrainGuid, state.info.TerrainGuid(),
+                       ErrorCodeName(found.Error()));
+            state.Fail(found.Error());
+            target.failed = true;
+            return false;
+        }
+
+        target.group = Move(found.Value());
+    }
+
+    const Optional<TerrainGroupCell> cell = target.group.FindCell(cellKey);
+    return cell.HasValue() && cell->component == component;
+}
+
+// index번 component의 direction 쪽에 있는 target 지형의 component가 우리 쪽으로 저장한 줄이 새
+// 높이와 다르면 그 병합을 예약한다.
+void TerrainWorldMergeRequestCell(TerrainWorldMergeState& state, usize index, usize direction,
+                                  TerrainWorldMergeGroupTarget& target) noexcept {
     const usize toward = TerrainGroupNeighbors::Opposite(direction);
-    const TerrainInfo* other = state.subsystem.FindInfo(cell.terrainGuid);
-    // 이웃이 이 자리에 자기 component도 가지면 우리 높이를 읽지 않는다.
-    if (other == nullptr ||
-        !other->FindComponent(cell.key + TerrainComponentKeys::Neighbors[toward]).IsNull()) {
-        return false;
+    const IntVec2 otherKey = state.edit.ComponentKey(index) +
+                             TerrainComponentKeys::Neighbors[direction] - target.neighbor.keyOffset;
+    const IntVec2 ourKey = otherKey + TerrainComponentKeys::Neighbors[toward];
+    const ObjectHandle component = target.info.FindComponent(otherKey);
+    // 그 지형이 이 자리에 자기 component도 가지면 우리 높이를 읽지 않는다.
+    if (component.IsNull() || !target.info.FindComponent(ourKey).IsNull()) {
+        return;
     }
 
     const int32 quads = state.info.ComponentSizeQuads();
     const Span<const uint16> heights = state.edit.EditData(index).merged.heights.View();
     ObjectHandle proxy;
-    auto stale = state.world.With<TerrainComponent>(
-        cell.component, [&](TerrainComponent& component) noexcept {
-            const TerrainComponentEditData* data = component.EditData();
-            proxy = component.GetOwner();
-            return data != nullptr && !TerrainGroupNeighbors::RowMatches(
-                                          heights, quads, toward,
-                                          data->neighborEdges.directions[toward].heights.View());
+    auto stale =
+        state.world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
+            const TerrainComponentEditData* data = value.EditData();
+            proxy = value.GetOwner();
+            if (data == nullptr) {
+                return false;
+            }
+
+            const TerrainNeighborEdge& edge = data->neighborEdges.directions[toward];
+            return edge.terrainGuid != state.info.TerrainGuid() ||
+                   !TerrainGroupNeighbors::RowMatches(heights, quads, toward, edge.heights.View());
         });
-    if (!stale || !stale.Value()) {
-        return false;
+    if (!stale || !stale.Value() ||
+        !TerrainWorldMergeTargetReads(state, target, ourKey, state.edit.ComponentAt(index))) {
+        return;
     }
 
+    const Guid& terrainGuid = target.neighbor.terrainGuid;
     auto requested =
-        state.subsystem.RequestMerge(cell.terrainGuid, cell.component, TerrainMergeKind::Heightmap);
+        state.subsystem.RequestMerge(terrainGuid, component, TerrainMergeKind::Heightmap);
     if (requested) {
-        requested = state.subsystem.NoteProxyModified(cell.terrainGuid, proxy);
+        requested = state.subsystem.NoteProxyModified(terrainGuid, proxy);
     }
 
     if (!requested) {
         Log::Error(LogTerrainTools,
                    "Terrain {Terrain} component at grid key ({X}, {Y}) could not be asked to "
                    "follow the edge of terrain {Neighbor}: {Error}",
-                   cell.terrainGuid, cell.key.x, cell.key.y, state.info.TerrainGuid(),
+                   terrainGuid, otherKey.x, otherKey.y, state.info.TerrainGuid(),
                    ErrorCodeName(requested.Error()));
         state.Fail(requested.Error());
-        return false;
+        return;
     }
 
-    return true;
+    target.requested = true;
+    ++state.outcome.groupNeighbors;
 }
 
 } // namespace
@@ -228,26 +279,44 @@ void TerrainWorldMergeGroupRows(TerrainWorldMergeState& state) noexcept {
 }
 
 void TerrainWorldMergeGroupRequests(TerrainWorldMergeState& state) noexcept {
-    if (state.group.Terrains().IsEmpty()) {
-        return;
-    }
-
-    for (usize index = 0; index < state.entries.Size(); ++index) {
-        if (!state.entries[index].heightsMerged) {
+    for (const TerrainGroupNeighbor& neighbor : state.group.Terrains()) {
+        const TerrainInfo* other = state.subsystem.FindInfo(neighbor.terrainGuid);
+        IntVec2 minimum{};
+        IntVec2 maximum{};
+        // 주인이 없는 지형은 병합할 수 없다. 주인이 로드되면 감시자가 견준다.
+        if (other == nullptr || other->Owner().IsNull() ||
+            !other->ComponentBounds(minimum, maximum)) {
             continue;
         }
 
-        for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
-            const IntVec2 target =
-                state.edit.ComponentKey(index) + TerrainComponentKeys::Neighbors[direction];
-            if (!state.info.FindComponent(target).IsNull()) {
+        // 그 지형과 맞닿을 수 있는 우리 칸이다.
+        minimum = minimum + neighbor.keyOffset - IntVec2{1, 1};
+        maximum = maximum + neighbor.keyOffset + IntVec2{1, 1};
+        TerrainWorldMergeGroupTarget target{.neighbor = neighbor, .info = *other};
+        for (usize index = 0; index < state.entries.Size() && !target.failed; ++index) {
+            const IntVec2 key = state.edit.ComponentKey(index);
+            if (!state.entries[index].heightsMerged || key.x < minimum.x || key.y < minimum.y ||
+                key.x > maximum.x || key.y > maximum.y) {
                 continue;
             }
 
-            const Optional<TerrainGroupCell> cell = state.group.FindCell(target);
-            if (cell.HasValue() && TerrainWorldMergeRequestCell(state, index, direction, *cell)) {
-                ++state.outcome.groupNeighbors;
+            for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount;
+                 ++direction) {
+                TerrainWorldMergeRequestCell(state, index, direction, target);
             }
+        }
+
+        if (!target.requested || state.groupTerrains == nullptr) {
+            continue;
+        }
+
+        if (auto added = state.groupTerrains->TryPushBack(neighbor.terrainGuid); !added) {
+            Log::Error(LogTerrainTools,
+                       "Terrain {Neighbor} was asked to follow the edge of terrain {Terrain}, but "
+                       "it could not be listed for processing: {Error}",
+                       neighbor.terrainGuid, state.info.TerrainGuid(),
+                       ErrorCodeName(added.Error()));
+            state.Fail(added.Error());
         }
     }
 }

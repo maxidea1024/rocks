@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
@@ -82,6 +83,8 @@ struct TerrainWorldMergeState {
     TerrainMergeOutcome outcome;
     // EditObjects 필드 쓰기를 미루는지다(TerrainWorldMergeOptions::deferFieldWrites).
     bool deferFieldWrites = false;
+    // 병합을 예약한 다른 지형을 모으는 곳이다(TerrainWorldMergeOptions::groupTerrains).
+    Array<Guid>* groupTerrains = nullptr;
 };
 
 // 칸 키의 묶음 번호다(칸이 비었으면 entries.Size()).

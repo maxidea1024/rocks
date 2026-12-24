@@ -6,13 +6,11 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
-#include <Config/Tests/ConfigTestSupport.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
-#include <Terrain/TerrainSettings.generated.h>
 #include <Terrain/TerrainSettings.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorSplineUpdate.h>
@@ -22,6 +20,7 @@
 #include <TestSupport/Test.h>
 
 #include "../../../Developer/TerrainTools/Tests/TerrainSplineUpdateTestSupport.h"
+#include "TerrainEditorDragSettings.h"
 #include "TerrainEditorTestSupport.h"
 
 namespace rocks::test::terrain_editor::spline_update_tests_file {
@@ -39,29 +38,10 @@ constexpr double SplineEditMoved = 40.0;
 constexpr usize SplineEditCenter =
     static_cast<usize>(SplineEditRow) * OpsSide + static_cast<usize>(SplineEditColumn);
 constexpr Guid SplineEditOtherGuid{0x73706c696e656f74ull, 2};
-constexpr const char* SplineEditDragText =
-    R"({ "Terrain": { "updateEditLayersDuringInteractiveChanges": true } })";
 
 Vec3d SplineEditAt(double x) noexcept {
     return Vec3d(x, static_cast<double>(SplineEditRow), SplineEditHeight);
 }
-
-// 끄는 동안 병합을 켠 설정 문맥이다.
-struct SplineEditSettings {
-    SplineEditSettings() noexcept {
-        config::ConfigContext& context = fixture.Context();
-        ready = RegisterTerrainTypes(fixture.registration).IsOk() &&
-                context.RegisterSettings<TerrainSettings>().IsOk() &&
-                context
-                    .AddLayerText(config::ConfigLayer::Engine, "Engine.json5", "Engine", "<engine>",
-                                  StringView(SplineEditDragText))
-                    .IsOk() &&
-                context.Sync().IsOk();
-    }
-
-    rocks::test::config::ConfigFixture fixture;
-    bool ready = false;
-};
 
 // 처리기를 달고 곧은 spline 하나를 놓아 지형에 반영한 장면이다.
 struct SplineEditScene {
@@ -338,10 +318,10 @@ TEST(TerrainEditor_SplineRequestSources) {
 // 끄는 동안 갱신은 설정을 따른다. 꺼져 있으면 놓을 때 한 번, 켜져 있으면 끄는 동안에도 한다.
 // 취소하면 처음으로 돌아간다.
 TEST(TerrainEditor_SplineDragFollowsSetting) {
-    SplineEditSettings settings;
+    DragSettings settings(true);
     REQUIRE(settings.ready);
     for (const bool isEnabled : {false, true}) {
-        SplineEditScene scene(isEnabled ? &settings.fixture.Context() : nullptr);
+        SplineEditScene scene(isEnabled ? settings.Context() : nullptr);
         REQUIRE(scene.ready);
         SplineEditDrag write{&scene.GetWorld(), SplineEditMoved};
         PropertyPathBuffer path;

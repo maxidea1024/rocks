@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Terrain/TerrainAllocator.h>
@@ -12,6 +13,18 @@ namespace rocks {
 
 // 이웃 component의 경계 바깥 한 줄 높이 하나다(비어 있으면 그 방향 이웃 높이가 없다).
 struct TerrainNeighborEdge {
+    bool IsEmpty() const noexcept {
+        return heights.IsEmpty();
+    }
+
+    void Clear() noexcept {
+        terrainGuid = Guid{};
+        heights.Clear();
+    }
+
+    // 높이를 준 지형이다. 비어 있는 줄에서는 null이다. 줄이 있는데 null이면 모르는 것이다(판 2
+    // 이하의 byte).
+    Guid terrainGuid;
     Array<uint16> heights{TerrainAllocator()};
 };
 

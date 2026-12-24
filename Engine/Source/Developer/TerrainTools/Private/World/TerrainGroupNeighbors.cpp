@@ -96,6 +96,13 @@ TerrainGroupFit TerrainGroupNeighbors::Compare(int32 componentSizeQuads, const T
     return TerrainGroupFit::Fits;
 }
 
+TerrainGroupNeighbors TerrainGroupNeighbors::Held() noexcept {
+    TerrainGroupNeighbors group;
+    group.inGroup_ = true;
+    group.held_ = true;
+    return group;
+}
+
 Result<TerrainGroupNeighbors> TerrainGroupNeighbors::Find(World& world,
                                                           const Guid& terrainGuid) noexcept {
     using FindResult = Result<TerrainGroupNeighbors>;
@@ -219,14 +226,32 @@ Optional<TerrainGroupCell> TerrainGroupNeighbors::FindCell(IntVec2 key) const no
 }
 
 bool TerrainGroupNeighbors::IsRowCurrent(const TerrainGroupCell& cell, usize direction,
-                                         Span<const uint16> row) const noexcept {
+                                         const TerrainNeighborEdge& edge) const noexcept {
+    if (edge.IsEmpty() || edge.terrainGuid != cell.terrainGuid) {
+        return false;
+    }
+
     bool matches = true;
     (void)TerrainGroupReadHeights(
         *world_, cell.component, TerrainGroupVertexCount(componentSizeQuads_),
         [&](Span<const uint16> heights) noexcept {
-            matches = RowMatches(heights, componentSizeQuads_, direction, row);
+            matches = RowMatches(heights, componentSizeQuads_, direction, edge.heights.View());
         });
     return matches;
+}
+
+bool TerrainGroupNeighbors::KeepsRow(const Guid& source) const noexcept {
+    if (held_) {
+        return true;
+    }
+
+    if (!inGroup_ || source == Guid{}) {
+        return false;
+    }
+
+    // TODO(TN12b): 주인은 로드돼 있고 region만 내려간 이웃의 줄은 둔다.
+    const auto* subsystem = world_->GetSubsystem<TerrainWorldSubsystem>();
+    return subsystem != nullptr && subsystem->FindInfo(source) == nullptr;
 }
 
 } // namespace rocks

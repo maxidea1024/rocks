@@ -49,7 +49,7 @@ struct ROCKS_TERRAINTOOLS_API TerrainWorldMerge {
     //   component cachedLocalBox다. 짝이 없으면 Warning을 남기고 건너뛴다. 실패·미룸이 있거나
     //   예약한 높이·weight를 병합하지 못한 component는 만들지 않고 Collision 예약을 되돌린다.
     // - 그룹 이웃: 새 높이와 다른 줄을 저장한 이웃 지형의 component에 Heightmap을 예약한다
-    //   (outcome.groupNeighbors). 부르는 쪽이 그 지형을 이어서 처리한다.
+    //   (outcome.groupNeighbors, 그 지형들은 options.groupTerrains). 부르는 쪽이 이어서 처리한다.
     // - 알림: 바꾼 component마다 NotifyMergedDataChanged(바꾼 종류 — 충돌은 알리지 않는다)를
     //   부른다.
     // - 미룸(options.deferFieldWrites — 5.7절 TN2d4c2): bounds·배치 필드를 쓰지 않는다. 경계 값이

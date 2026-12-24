@@ -152,6 +152,26 @@ inline bool GroupMatches(const Array<PartsValues>& whole, World& world, const Gu
     return true;
 }
 
+// key 칸 component의 direction 쪽 줄을 source 지형이 준 것처럼 손으로 넣는다(높이는 모두 value).
+inline bool GroupPutRow(World& world, const Guid& guid, IntVec2 key, usize direction,
+                        const Guid& source, uint16 value) noexcept {
+    auto put = world.With<TerrainComponent>(
+        PartsComponent(world, guid, key), [&](TerrainComponent& component) noexcept {
+            TerrainNeighborEdge& edge = component.EditData()->neighborEdges.directions[direction];
+            if (!edge.heights.TryResize(TerrainNeighborEdges::EdgeLength(direction, PartsQuads))) {
+                return false;
+            }
+
+            for (uint16& height : edge.heights) {
+                height = value;
+            }
+
+            edge.terrainGuid = source;
+            return true;
+        });
+    return put && put.Value();
+}
+
 // key 칸 component에 저장된 이웃 줄의 수다. 읽지 못하면 방향 수보다 큰 값이다.
 inline usize GroupRowCount(World& world, const Guid& guid, IntVec2 key) noexcept {
     usize count = TerrainNeighborEdges::DirectionCount + 1;
@@ -164,7 +184,7 @@ inline usize GroupRowCount(World& world, const Guid& guid, IntVec2 key) noexcept
 
             count = 0;
             for (const TerrainNeighborEdge& edge : data->neighborEdges.directions) {
-                count += edge.heights.IsEmpty() ? 0 : 1;
+                count += edge.IsEmpty() ? 0 : 1;
             }
         });
     return count;
