@@ -237,7 +237,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
          - 분리 실행이 실패하면 Error와 알림을 남기고 셸은 그대로다.
        - 최근 목록 넣기: 프로젝트 모듈이 붙었거나(`Attached`) 모듈 없는 프로젝트가 열리면 셸 첫 프레임 뒤 맨 앞에 넣고 저장한다. 실패는 Warning이다. 모듈 적재가 실패한 실행은 넣지 않는다. 다시 빌드 뒤 다시 띄운 실행이 넣는다.
      - **ST7c3 패널·메뉴.**
-       - `Projects` 패널(id `Projects`)이다. 위는 최근 목록(ListView)이다. 행은 이름(기술자 이름), 경로, 마지막 연 때(지역 시각 `yyyy-mm-dd hh:mm`)다. 없는 경로의 행은 흐리다.
+       - `Projects` 패널(id `Projects`)이다. 위는 최근 목록(ListView)이다. 행은 이름(기술자 이름), 경로, 마지막 연 때(지역 시각을 UI 언어 표기로 쓴 날짜와 시각)다. 없는 경로의 행은 흐리다.
        - 아래 단추는 Open(고른 행이 있고 경로가 있을 때), Browse...(`.rocksproject` 파일 대화상자), Remove from List(고른 행이 있을 때)다.
        - 두 번 누르기와 Enter는 Open과 같다. 처음 고른 행은 첫 행이다(키보드만으로 열 수 있다).
        - 지금 연 프로젝트의 행은 "(open)" 표지가 붙고 Open이 꺼진다.
