@@ -527,14 +527,16 @@ TEST(AbilityCuePlay_StopsWhenTheWorldEnds) {
 
 // 에셋을 읽는 동안 World가 끝나면 늦게 온 답은 버린다.
 TEST(AbilityCuePlay_EndsWhileLoading) {
-    CuePlayScene cues;
-    (void)FullCue(cues, Heavy);
-    cues.Publish();
-    cues.Execute(cues.world.Give(cues.SpawnAt({})), Heavy);
-    CHECK(cues.FrameTook({}));
-    cues.world.End();
-    cues.Settle();
-    CHECK(cues.Took({}));
+    {
+        CuePlayScene cues;
+        (void)FullCue(cues, Heavy);
+        cues.Publish();
+        cues.Execute(cues.world.Give(cues.SpawnAt({})), Heavy);
+        CHECK(cues.FrameTook({}));
+        cues.world.End();
+        cues.Settle();
+        CHECK(cues.Took({}));
+    }
 
     HeavyAssetScene assets;
     assets.Execute(assets.component, Heavy);

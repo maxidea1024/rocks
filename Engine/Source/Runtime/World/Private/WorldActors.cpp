@@ -318,6 +318,22 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     return Result<ObjectHandle>::Success(handle);
 }
 
+namespace {
+
+// root 상대 × spawn이다(UE RootRelative * UserSpawnTransform). 0인 크기가 있으면 곱한 행렬에서
+// 회전을 되찾을 수 없으므로 성분별로 곱한다.
+Result<Transform> PlaceRoot(const Transform& relative, const Transform& spawn) noexcept {
+    const Vec3d scale = relative.scale * spawn.scale;
+    if (scale.x != 0.0 && scale.y != 0.0 && scale.z != 0.0) {
+        return Transform::TryMultiply(relative, spawn);
+    }
+
+    return Result<Transform>::Success(Transform(spawn.rotation * relative.rotation,
+                                                spawn.TransformPoint(relative.translation), scale));
+}
+
+} // namespace
+
 Result<Transform> World::GetPendingRootWorld(ObjectHandle actor) noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr || !record->hasSpawnTransform) {
@@ -333,10 +349,9 @@ Result<Transform> World::GetPendingRootWorld(ObjectHandle actor) noexcept {
         return Result<Transform>::Success(record->spawnTransform);
     }
 
-    // world = root 상대 × spawn(UE RootRelative * UserSpawnTransform).
     auto relative = With<SceneComponent>(
         root.Value(), [](SceneComponent& scene) noexcept { return scene.RelativeTransform(); });
-    return relative ? Transform::TryMultiply(relative.Value(), record->spawnTransform)
+    return relative ? PlaceRoot(relative.Value(), record->spawnTransform)
                     : Result<Transform>::Failure(relative.Error());
 }
 

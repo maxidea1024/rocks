@@ -9,6 +9,7 @@
 #include <AudioAssets/SoundClip.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <EngineAudio/AudioComponent.generated.h>
 #include <EngineAudio/AudioComponent.h>
 #include <EngineAudio/AudioInspection.h>
@@ -242,8 +243,8 @@ TEST(SoundCue_NeverCutsTheSoundOff) {
     const AbilityCueHandle cue = test.scene.Start(test.component, Heavy);
     REQUIRE(test.Frame());
     test.scene.Remove(test.component, cue);
-    // 멈춘 다음 프레임에는 줄어드는 중이다.
-    REQUIRE(test.scene.world.Frame() && test.engine.Frames(1));
+    // 첫 프레임에 멈추라고 전하고, 그때 들여다본 값은 다음 프레임에 온다. 줄어드는 중이다.
+    REQUIRE(test.scene.world.Frame() && test.engine.Frames(2));
     REQUIRE(test.Playing().Size() == 1);
     CHECK(test.Playing()[0].activity == PlaybackActivity::Stopping);
     REQUIRE(test.engine.Frames(SettleFrames));
@@ -275,13 +276,15 @@ TEST(SoundCue_StopsWhenTheTargetGoes) {
 
 // 동시에 낼 수 있는 수가 차면 조용히 넘어간다.
 TEST(SoundCue_IsQuietWhenTooManySoundsPlay) {
+    // 오디오 엔진이 소리를 놓을 때까지 산다.
+    SystemAllocator fillerMemory;
     SoundCueScene test(List::Loop, true);
     (void)test.MakeCue();
     test.scene.assets.EditCue(test.cue).placement.attach = CueAttach::Target;
     test.Open();
     const SoundSourceRef filler = engine_audio_test::MakeSound(
-        test.scene.system,
-        engine_audio_test::MakeConstantPcm(test.scene.system, ClipLevel, LongClipFrames), true);
+        fillerMemory, engine_audio_test::MakeConstantPcm(fillerMemory, ClipLevel, LongClipFrames),
+        true);
     auto& audio = *test.scene.world.world->GetSubsystem<AudioWorldSubsystem>();
     uint32 filled = 0;
     while (filled <= MaxPlaybacks && audio.Play2D(filler).IsOk()) {
