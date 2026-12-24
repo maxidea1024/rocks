@@ -103,6 +103,10 @@ struct PlayerRig {
         if (!actions.AddContext(Move(bundle), 0)) {
             platform::Fatal("Test input context could not be added");
         }
+
+        // 문맥을 더한 뒤 처음 평가할 때 눌려 있던 키는 뗄 때까지 듣지 않는다. 시험이 누를 키가
+        // 거기에 걸리지 않게 빈 프레임을 하나 보낸다.
+        Frame(nullptr);
     }
 
     // 한 프레임의 입력을 bindings에 전달한다. null이면 위의 층이 막은 것이다.
