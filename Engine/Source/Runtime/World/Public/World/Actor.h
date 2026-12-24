@@ -428,6 +428,14 @@ public:
     // 로드를 막는 클래스의 spatiallyLoaded를 사용자·도구 편집에서 잠근다. 파생이 자기 CanEdit을
     // 선언하면 이것을 가리므로 Actor::CanEdit(query)도 함께 본다. 편집 진입점이 부른다.
     bool CanEdit(const EditQuery& query) const noexcept;
+
+    // 에디터의 Outliner가 이 Actor를 아래에 보일 Actor다(UE AActor::GetSceneOutlinerParent —
+    // Docs/Design/RocksStrata 24.5절 세부 13). null이면 루트가 붙은 Actor 아래이거나 뿌리다.
+    // 부착하지 않았지만 다른 Actor의 일부인 클래스(지형의 region)가 재정의한다. 부착과 transform은
+    // 바꾸지 않는다.
+    virtual ObjectHandle OutlinerParent() const noexcept {
+        return {};
+    }
 #endif
 
     // 이 클래스가 공간 로드(가까울 때만 읽기)를 받는지다(UE CanChangeIsSpatiallyLoadedFlag —

@@ -3,7 +3,6 @@
 #include <Core/Containers/HashSet.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
-#include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -174,7 +173,7 @@ Result<void> LevelSelection::Collect(World& world, ObjectHandle targetLevel,
                 return;
             }
 
-            const ObjectHandle parent = AttachParentActor(world, actor);
+            const ObjectHandle parent = OutlinerActions::ParentActor(world, actor);
             if (!parent.IsNull() && parents.Contains(parent)) {
                 failure = found.TryPushBack(actor);
             }

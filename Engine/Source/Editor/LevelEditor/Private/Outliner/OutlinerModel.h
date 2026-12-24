@@ -14,15 +14,15 @@ class World;
 namespace rocks::editor {
 
 // Outliner 모델이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD64·24.5절 세부 1 — UE
-// FActorMode·FActorHierarchy). 열린 레벨의 Actor를 항목으로 모으고 루트 부착 부모로 트리를
-// 만든다. 레벨 세션 세대·문서 revision이 바뀌면 Rebuild로 통째로 다시 만든다(키는 entityGuid
+// FActorMode·FActorHierarchy). 열린 레벨의 Actor를 항목으로 모으고 OutlinerActions::ParentActor로
+// 트리를 만든다. 레벨 세션 세대·문서 revision이 바뀌면 Rebuild로 통째로 다시 만든다(키는 entityGuid
 // 해시라 다시 만들어도 같은 Actor는 같은 키다). 뿌리와 자식은 거르기에 든 것만 정렬 순서로 내준다:
 // 정렬은 Item Label(또는 Type 다음 Label) 대소문자 무시, 같은 값은 Spawn 순번 오름이다. 거르기는
 // 보일 이름 부분 일치(대소문자 무시)이고 맞는 항목의 조상도 든다(UE 텍스트 필터). 게임 스레드
 // 전용이다.
 //
 // World 줄(Docs/Design/RocksStrata/41-WorldSettingsPanel.ko.md 41.4절 1 — UE FWorldTreeItem)은
-// 항목이 아니라 표지다(HasWorldItem·WorldLabel): 트리는 그 줄 하나를 뿌리로 두고 이 모델의
+// 항목이 아니라 마커다(HasWorldItem·WorldLabel): 트리는 그 줄 하나를 뿌리로 두고 이 모델의
 // 뿌리 Actor를 그 자식으로 보인다. 거르기·정렬은 Actor에만 걸린다.
 //
 // 사용 예:
@@ -38,7 +38,7 @@ public:
     explicit OutlinerModel(Allocator& allocator) noexcept;
 
     // level에 든 파괴 대기 아닌 Actor로 다시 만든다(거르기·정렬은 유지한다). levelName은 World
-    // 줄 이름이다(레벨 경로의 마지막 이름). level이 있고 성공하면 World 표지가 선다(null이면
+    // 줄 이름이다(레벨 경로의 마지막 이름). level이 있고 성공하면 World 마커가 선다(null이면
     // 없다). 실패(할당)하면 빈 모델이 되고 그 오류다.
     Result<void> Rebuild(World& world, ObjectHandle level, StringView levelName) noexcept;
     void Clear() noexcept;
@@ -78,7 +78,9 @@ private:
     uint64 UniqueKey(uint64 seed) const noexcept;
     Result<void> AddActor(World& world, ObjectHandle actor) noexcept;
     bool Precedes(uint32 a, uint32 b) const noexcept;
-    // 거르기 표지와 뿌리·자식 목록을 지금 거르기·정렬로 다시 만든다.
+    // item부터 부모를 따라가면 item으로 돌아오는지다.
+    bool IsInCycle(uint32 item) const noexcept;
+    // 거르기 마커와 뿌리·자식 목록을 지금 거르기·정렬로 다시 만든다.
     Result<void> ApplyView() noexcept;
 
     Allocator& allocator_;

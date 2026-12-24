@@ -110,11 +110,11 @@ Tryout도 셀로 나눈다. 조합 머티리얼은 편집기의 에셋 집합에
 | --- | --- |
 | New의 "Region Grid Size" 줄 | UE World Partition Grid Size 자리. 대상 레벨이 `streaming.enabled`일 때만 보인다. 1–256, 기본 2, 마지막 값을 사용자 설정에 둔다. 줄이 숨은 레벨에서는 0으로 만든다. Import로 만드는 새 지형도 같다 |
 | New와 Import의 viewport 상자 | component 줄 가운데 `Region Grid Size`마다의 줄을 region 줄의 색으로 그린다(UE `LandscapeEdModeComponentTools.cpp:2064`). 격자의 원점은 지형의 (0, 0) component다 |
-| Resize의 "Region Grid Size" 줄 | Original과 New 두 칸. 0은 "None"으로 보인다. 켤 때 지금 값이다. 격자만 다르면 Apply가 `ChangeTerrainGridSize`를 부르고(제목 "Change Terrain Region Grid"), component 크기도 다르면 Resize 하나로 함께 바꾼다. 레벨의 스트리밍이 꺼져 있어도 보인다. UE에는 이 줄이 없고 명령으로만 격자를 바꾼다 |
+| Resize의 "Region Grid Size" 줄 | Original과 New 두 칸. Original의 0은 "None"으로 보인다. New는 수 칸이라 0 그대로다. 켤 때 지금 값이다. 격자만 다르면 Apply가 `ChangeTerrainGridSize`를 부르고(제목 "Change Terrain Region Grid"), component 크기도 다르면 Resize 하나로 함께 바꾼다. 레벨의 스트리밍이 꺼져 있어도 보인다. UE에는 이 줄이 없고 명령으로만 격자를 바꾼다 |
 | Inspector의 Terrain "Information" | UE `LandscapeProxyUIDetails`의 줄: Component Resolution, Component Count, Subsections, Resolution, Proxy Count(Rocks "Region Count"), Total Component Count, Overall Resolution. 읽기만 하는 글이다. 고른 것이 모두 한 지형의 것일 때만 보인다(UE). Component Count와 Resolution은 고른 Actor 자신의 것이고, 고른 region들의 값이 서로 다르면 "Multiple Values"다. UE의 Resolution은 늘 주인의 것이라 격자가 있는 지형에서는 뜻이 없어 따르지 않는다. Region Count는 주인을 세지 않는다(UE의 Proxy Count는 센다) |
 | Inspector의 region 속성 | UE `FLandscapeProxyUIDetails`. 상속 필드는 읽기 전용이고 툴팁 끝에 "This property is inherited from the parent terrain."을 보인다. 덮어쓰기 가능 필드는 이름 앞에 체크 상자가 있다. 끄면 주인의 값이고 고칠 수 없다. 켜거나 끄면 Transaction "Change Property Override" 하나에서 고른 region 모두를 바꾼다(`SetTerrainSharedPropertyOverride`). 되돌리기 화살표는 덮어쓴 region이 하나라도 있으면 보이고 "Reset Property Override"로 모두 끈다. region마다 다르면 상자가 미정 모양이고, 값은 상자를 켜야 고친다. `terrain` 필드는 읽기 전용이다. Inspector의 확장은 RocksStrata 29장 ST6d11이다 |
 | Inspector의 "New Regions Spatially Loaded" | 스트리밍이 꺼진 레벨에서는 숨긴다(UE `bAreNewLandscapeActorsSpatiallyLoaded`) |
-| Outliner | region은 `Terrain` 아래에 보인다(UE `GetSceneOutlinerParent`). Outliner가 부착이 아닌 부모를 받는 자리가 없으면 그 자리를 먼저 더한다 |
+| Outliner | region은 `Terrain` 아래에 보인다(UE `GetSceneOutlinerParent`). 끌어서 뿌리로 옮기거나 자기 지형에 붙일 수 없다. Actor가 부모를 정하는 자리(`Actor::OutlinerParent`)는 RocksStrata 24.5절 세부 13이다 |
 
 스트리밍이 꺼진 레벨에 region이 있는 지형은 문제가 아니다. region은 레벨과 함께 로드된다. 반대로 스트리밍이 켜진 레벨에서 격자가 0인 지형은 통째로 늘 로드된다. 이때 Resize 패널이 알림 한 줄을 보인다: "This level uses world streaming, but the terrain has no regions, so all of it stays loaded."
 

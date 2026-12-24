@@ -12,6 +12,7 @@
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Actors/TerrainSharedProperties.h>
 #include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
 #include <World/World.h>
 
 #include "TerrainWorldTestSupport.h"
@@ -221,6 +222,37 @@ TEST(Terrain_RegionEditLockOverridable) {
     const ObjectHandle others[] = {other.Value()};
     CHECK(LockAnswers(world, others, holdout, LockSourcedOrigins, NoTargetIndex));
     CHECK(logs.Errors() == 0 && logs.Warnings() == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// Outliner는 region을 등록된 지형의 주인 아래에 보인다. 주인이 없으면 부모가 없다.
+TEST(Terrain_RegionOutlinerParent) {
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const Guid guid{0x6f75746c696e6572ull, 1};
+    const auto spawn = [&](auto deferred) noexcept {
+        CHECK(deferred);
+        const ObjectHandle actor = deferred ? deferred.Value() : ObjectHandle{};
+        CHECK(world.With<TerrainProxy>(
+            actor, [&](TerrainProxy& value) noexcept { value.terrainGuid = guid; }));
+        CHECK(world.FinishSpawning(actor));
+        return actor;
+    };
+    const auto parentOf = [&](ObjectHandle actor) noexcept {
+        auto parent = world.With<Actor>(
+            actor, [](const Actor& value) noexcept { return value.OutlinerParent(); });
+        CHECK(parent);
+        return parent ? parent.Value() : actor;
+    };
+    const ObjectHandle region = spawn(world.SpawnActorDeferred<TerrainRegion>());
+    CHECK(parentOf(region).IsNull());
+    const ObjectHandle owner = spawn(world.SpawnActorDeferred<Terrain>());
+    CHECK(parentOf(region) == owner && parentOf(owner).IsNull());
+    REQUIRE(world.DestroyActor(owner) && world.Settle());
+    CHECK(parentOf(region).IsNull());
+    TerrainRegion outside(fixture.allocator);
+    CHECK(outside.OutlinerParent().IsNull());
     REQUIRE(world.Shutdown());
 }
 

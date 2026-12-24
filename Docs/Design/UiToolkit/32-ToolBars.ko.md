@@ -88,6 +88,6 @@
 
 - `CommandAction`에 선택 동작 `label`(`Delegate<Text()>`)을 더한다. 켜고 끄는 명령이 지금 할 일을 말하는 자리다(예: "Activate Cloth Paint"·"Deactivate Cloth Paint"). UE는 단추 글의 `TAttribute<FText>`로 같은 일을 한다.
 - `CommandList::LabelOf(id)`는 그 글이고, 묶지 않았거나 빈 글이면 명령 이름이다.
-- 툴바 단추는 속성 갱신마다 묻고 글이 바뀌었을 때만 다시 셰이핑한다(UiFramework `LabelAttribute`). 접근 이름도 같은 글이다. 메뉴와 넘침 메뉴는 열 때의 글이다.
+- 툴바 단추는 속성 갱신마다 묻고 글이 바뀌었을 때만 다시 셰이핑한다(UiFramework `LabelAttribute`. 굵은 글처럼 다른 글꼴이면 `FontStyle`을 받는 `Bind`를 쓴다 — Terrain TN12b3). 접근 이름도 같은 글이다. 메뉴와 넘침 메뉴는 열 때의 글이다.
 - 항목이 글을 따로 정했거나(`labelOverride`) 아이콘만 있는 단추는 바뀌지 않는다.
 - 시험: `ToolElements_ToolBarLabelFollowsState`, `UiFramework_CommandListLabelOf`.

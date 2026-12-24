@@ -4,6 +4,8 @@
 #include <Base/Compiler.h>
 #if ROCKS_WITH_EDITOR_DATA
 #include <Terrain/Actors/TerrainSharedProperties.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include "../TerrainLog.h"
 
@@ -87,6 +89,13 @@ bool TerrainRegion::IsOverridden(StringView name) const noexcept {
     }
 
     return false;
+}
+
+ObjectHandle TerrainRegion::OutlinerParent() const noexcept {
+    const auto* subsystem = HasWorld() ? GetWorld().GetSubsystem<TerrainWorldSubsystem>() : nullptr;
+    const TerrainInfo* const info =
+        subsystem != nullptr ? subsystem->FindInfo(terrainGuid) : nullptr;
+    return info != nullptr ? info->Owner() : ObjectHandle{};
 }
 #endif
 

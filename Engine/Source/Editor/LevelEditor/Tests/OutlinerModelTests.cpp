@@ -1,3 +1,4 @@
+#include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerModel.h"
 
 #include <Base/Compiler.h>
@@ -12,16 +13,18 @@
 #include <World/World.h>
 
 // Outliner 모델 시험이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.6절 ST9a3): 루트 부착
-// 계층(다른 레벨·부모 없음은 뿌리), Item Label 정렬(대소문자 무시·오름·내림·같은 값은 Spawn 순)과
-// Type 정렬, 거르기(맞는 항목의 조상이 든다·수), 다시 만들기 뒤 키 안정(0 아님·유일·파괴 대기
-// 빠짐), 빈 label은 타입 이름, 레벨 없음, World 줄 표지(41장 41.4절 1 — 키 겹침 없음·거르기 중
-// 남음·항목 타입).
+// 계층(다른 레벨·부모 없음은 뿌리), Actor가 정한 부모(세부 13), Item Label 정렬(대소문자
+// 무시·오름·내림·같은 값은 Spawn 순)과 Type 정렬, 거르기(맞는 항목의 조상이 든다·수), 다시 만들기
+// 뒤 키 안정(0 아님·유일·파괴 대기 빠짐), 빈 label은 타입 이름, 레벨 없음, World 줄
+// 마커(41장 41.4절 1 — 키 겹침 없음·거르기 중 남음·항목 타입).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
 
 namespace outliner_model_tests_file {
 
+using editor::ActorAttachCheck;
+using editor::OutlinerActions;
 using editor::OutlinerItem;
 using editor::OutlinerModel;
 using editor::OutlinerNoItem;
@@ -42,6 +45,21 @@ public:
     }
 };
 
+// 부착이 아닌 부모를 정하는 Actor다.
+class OutlinerPartActor final : public Actor {
+    ROCKS_NATIVE_TYPE(OutlinerPartActor, Actor, 0x6a1f83c05d7e4b29ull, 0x9c24e7b1f0685a3dull)
+
+public:
+    explicit OutlinerPartActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    ObjectHandle OutlinerParent() const noexcept override {
+        return whole;
+    }
+
+    ObjectHandle whole{};
+};
+
 // 편집 World 하나다(소멸: World → 등록).
 struct Fixture {
     Fixture() noexcept : types(allocator), modules(types, allocator) {
@@ -51,6 +69,13 @@ struct Fixture {
         if (token) {
             lampToken = token.Value();
             hasLampToken = true;
+        }
+
+        auto part = RegisterNativeClass<OutlinerPartActor>(types);
+        registered = registered && part.IsOk();
+        if (part) {
+            partToken = part.Value();
+            hasPartToken = true;
         }
 
         WorldDesc desc;
@@ -68,6 +93,10 @@ struct Fixture {
         world.Reset();
         if (hasLampToken) {
             CHECK(types.Unregister(lampToken).IsOk());
+        }
+
+        if (hasPartToken) {
+            CHECK(types.Unregister(partToken).IsOk());
         }
 
         CHECK(modules.Unregister().IsOk());
@@ -136,7 +165,9 @@ struct Fixture {
     TypeRegistry types;
     ModuleRegistration modules;
     TypeRegistrationToken lampToken;
+    TypeRegistrationToken partToken;
     bool hasLampToken = false;
+    bool hasPartToken = false;
     bool registered = false;
     UniquePtr<World> world;
 };
@@ -202,6 +233,52 @@ TEST(OutlinerModel_HierarchyFollowsRootAttachment) {
     REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     CHECK(model.RootCount() == 3u);
     CHECK(model.Item(model.FindByActor(child)).parent == OutlinerNoItem);
+}
+
+// Actor가 정한 부모 아래에 보인다. 부착보다 먼저다. 그 부모가 없어지거나 고리가 되면 부착
+// 부모다. 자식 고르기와 놓기의 판정도 같은 부모를 본다.
+TEST(OutlinerModel_ActorChoosesParent) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle whole = fixture.Spawn("Whole");
+    const ObjectHandle part = fixture.Spawn<OutlinerPartActor>("Part");
+    const ObjectHandle other = fixture.Spawn("Other");
+    REQUIRE(!whole.IsNull() && !part.IsNull() && !other.IsNull());
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(world, fixture.Level(), OutlinerTestLevelName));
+    CHECK(model.RootCount() == 3 && OutlinerActions::ParentActor(world, part).IsNull());
+
+    const ObjectHandle dragged[] = {part};
+    CHECK(OutlinerActions::CheckAttach(world, dragged, whole) == ActorAttachCheck::Allowed);
+    REQUIRE(world.With<OutlinerPartActor>(
+        part, [&](OutlinerPartActor& value) noexcept { value.whole = whole; }));
+    REQUIRE(model.Rebuild(world, fixture.Level(), OutlinerTestLevelName));
+    CHECK(model.RootCount() == 2);
+    const uint32 wholeItem = model.FindByActor(whole);
+    REQUIRE(model.ChildCount(wholeItem) == 1);
+    CHECK(model.Item(model.ChildAt(wholeItem, 0)).actor == part);
+    CHECK(OutlinerActions::CheckAttach(world, dragged, whole) == ActorAttachCheck::AlreadyAttached);
+    CHECK(OutlinerActions::CheckAttach(world, dragged, other) == ActorAttachCheck::Allowed);
+    CHECK(OutlinerActions::CheckDetach(world, dragged) == ActorAttachCheck::NotAttached);
+
+    REQUIRE(fixture.Attach(part, other));
+    CHECK(OutlinerActions::ParentActor(world, part) == whole);
+    CHECK(OutlinerActions::CheckDetach(world, dragged) == ActorAttachCheck::Allowed);
+
+    // whole을 part에 붙이면 둘이 서로의 부모다. part가 부착 부모로 돌아가 셋이 한 줄로 이어진다.
+    REQUIRE(fixture.Attach(whole, part));
+    REQUIRE(model.Rebuild(world, fixture.Level(), OutlinerTestLevelName));
+    REQUIRE(model.RootCount() == 1);
+    CHECK(model.Item(model.RootAt(0)).actor == other);
+    const uint32 partItem = model.FindByActor(part);
+    CHECK(model.Item(partItem).parent == model.RootAt(0));
+    CHECK(model.Item(model.FindByActor(whole)).parent == partItem);
+
+    REQUIRE(world.DestroyActor(whole));
+    CHECK(OutlinerActions::ParentActor(world, part) == other);
+    REQUIRE(world.Settle());
+    CHECK(OutlinerActions::ParentActor(world, part) == other);
 }
 
 TEST(OutlinerModel_SortsByLabelAndType) {

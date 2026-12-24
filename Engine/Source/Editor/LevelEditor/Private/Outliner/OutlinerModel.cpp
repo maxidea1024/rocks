@@ -142,9 +142,15 @@ Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level,
 
     // 부모는 같은 레벨 항목일 때만 잇는다(다른 레벨 부모면 뿌리 — 24.5절 세부 1).
     for (OutlinerItem& item : items_) {
-        const ObjectHandle parent = AttachParentActor(world, item.actor);
-        if (const uint32* found = parent.IsNull() ? nullptr : actorIndex_.Find(parent)) {
-            item.parent = *found;
+        item.parent = FindByActor(OutlinerActions::ParentActor(world, item.actor));
+    }
+
+    // Actor가 정한 부모가 다시 그 Actor에 붙어 있으면 부착 부모로 돌아간다(24.5절 세부 13).
+    // 부착만으로는 고리가 생기지 않는다.
+    for (uint32 index = 0; index < items_.Size(); ++index) {
+        const uint32 attached = FindByActor(AttachParentActor(world, items_[index].actor));
+        if (items_[index].parent != attached && IsInCycle(index)) {
+            items_[index].parent = attached;
         }
     }
 
@@ -165,6 +171,19 @@ Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level,
 
     hasWorld_ = true;
     return Result<void>::Success();
+}
+
+bool OutlinerModel::IsInCycle(uint32 item) const noexcept {
+    uint32 current = items_[item].parent;
+    for (usize steps = 0; current != OutlinerNoItem && steps < items_.Size(); ++steps) {
+        if (current == item) {
+            return true;
+        }
+
+        current = items_[current].parent;
+    }
+
+    return false;
 }
 
 uint32 OutlinerModel::ItemCount() const noexcept {

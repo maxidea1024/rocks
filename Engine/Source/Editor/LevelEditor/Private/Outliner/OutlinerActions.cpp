@@ -236,6 +236,14 @@ CommandResult OutlinerActions::Select(const OutlinerEditTarget& target,
         SelectionEdit{.mode = SelectionMode::Replace, .handles = actors});
 }
 
+ObjectHandle OutlinerActions::ParentActor(World& world, ObjectHandle actor) noexcept {
+    const auto shown = world.With<Actor>(
+        actor, [](const Actor& value) noexcept { return value.OutlinerParent(); });
+    return shown && !shown.Value().IsNull() && !world.IsPendingDestroy(shown.Value())
+               ? shown.Value()
+               : AttachParentActor(world, actor);
+}
+
 ActorAttachCheck OutlinerActions::CheckAttach(World& world, Span<const ObjectHandle> dragged,
                                               ObjectHandle target) noexcept {
     if (dragged.IsEmpty()) {
@@ -246,6 +254,10 @@ ActorAttachCheck OutlinerActions::CheckAttach(World& world, Span<const ObjectHan
         if (const ActorAttachCheck check = CheckAttachActor(world, child, target);
             check != ActorAttachCheck::Allowed) {
             return check;
+        }
+
+        if (ParentActor(world, child) == target) {
+            return ActorAttachCheck::AlreadyAttached;
         }
     }
 

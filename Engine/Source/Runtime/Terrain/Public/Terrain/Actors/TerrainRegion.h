@@ -5,6 +5,7 @@
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectHandle.h>
 #include <Terrain/Actors/TerrainProxy.h>
 #include <World/SoftEntityId.h>
 #if ROCKS_WITH_EDITOR_DATA
@@ -56,6 +57,9 @@ public:
     // 마커가 하나라도 있으면 참이다. World의 이름 pool이 없거나 이름 찾기가 NotFound 밖으로
     // 실패하면 거짓과 Error 로그다. 예: const bool isOwn = region.IsOverridden("castShadow");
     bool IsOverridden(StringView name) const noexcept;
+
+    // 등록된 지형의 주인이다(UE ALandscapeStreamingProxy::GetSceneOutlinerParent). 없으면 null이다.
+    ObjectHandle OutlinerParent() const noexcept override;
 #endif
 
     // 주인 Terrain이다(UE LandscapeActorRef). 지형 도구만 바꾼다.

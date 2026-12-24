@@ -80,8 +80,12 @@ public:
     static CommandResult Select(const OutlinerEditTarget& target,
                                 Span<const ObjectHandle> actors) noexcept;
 
+    // Outliner에서 actor의 부모 Actor다(24.5절 세부 13): Actor::OutlinerParent, 없으면 루트가 붙은
+    // Actor다. 둘 다 없으면 null이다. 게임 스레드 전용이다.
+    static ObjectHandle ParentActor(World& world, ObjectHandle actor) noexcept;
+
     // dragged를 target 행에 놓아도 되는지다(끄는 것마다 CheckAttachActor — 첫 거부, 비었으면
-    // NotActor).
+    // NotActor). 붙지 않았어도 이미 target 아래에 보이면 AlreadyAttached다.
     static ActorAttachCheck CheckAttach(World& world, Span<const ObjectHandle> dragged,
                                         ObjectHandle target) noexcept;
     // dragged를 빈 자리에 놓아 뗄 수 있는지다(하나라도 붙어 있으면 Allowed, 아니면 NotAttached).

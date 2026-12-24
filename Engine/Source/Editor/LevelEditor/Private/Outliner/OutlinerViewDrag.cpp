@@ -32,6 +32,8 @@ constexpr TextLiteral DropOntoText = Loc("Outliner.Drop.Onto", "{Target}. {Reaso
 constexpr TextLiteral DropRootText = Loc("Outliner.Drop.Root", "Move to root");
 constexpr TextLiteral DropAtRootText =
     Loc("Outliner.Drop.AtRoot", "{Name} is already assigned to root");
+constexpr TextLiteral DropStaysText =
+    Loc("Outliner.Drop.Stays", "{Name} always stays under {Parent}");
 
 // 부착 거부의 이유 글이다(없으면 빈 Optional — 지워진 Actor 등).
 Optional<Text> OutlinerAttachReason(ActorAttachCheck check) noexcept {
@@ -231,8 +233,15 @@ ui::DragOverReply OutlinerView::DetachVerdict(OutlinerDragOperation& operation) 
     Optional<Text> reason;
     const uint32 first = model_.FindByActor(operation.Actors()[0]);
     if (check == ActorAttachCheck::NotAttached && first != OutlinerNoItem) {
-        reason = Text::Format(DropAtRootText,
-                              {{"Name", Text::FromValue(model_.Item(first).label.View())}});
+        // 붙지 않았는데 부모가 있으면 Actor가 정한 것이다(24.5절 세부 13).
+        const OutlinerItem& item = model_.Item(first);
+        const Text name = Text::FromValue(item.label.View());
+        reason = item.parent == OutlinerNoItem
+                     ? Text::Format(DropAtRootText, {{"Name", name}})
+                     : Text::Format(
+                           DropStaysText,
+                           {{"Name", name},
+                            {"Parent", Text::FromValue(model_.Item(item.parent).label.View())}});
     }
 
     operation.SetVerdict(ui::DragOverReply::Reject, Move(reason));
