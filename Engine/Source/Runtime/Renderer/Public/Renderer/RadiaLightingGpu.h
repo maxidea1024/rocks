@@ -12,6 +12,7 @@
 #include <RenderBase/ShaderSet.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/DistanceFieldGpu.h>
 #include <Renderer/GlobalDistanceFieldGpu.h>
 #include <Renderer/PostShaderPass.h>
 #include <Renderer/RadiaLightingUpdate.h>
@@ -40,11 +41,18 @@ struct RadiaLightingShaders {
     PostShaderPass arguments;
     PostShaderPass tileLights;
     PostShaderPass shadow;
+    // directional 광원에 메시마다의 거리장을 추적하는 shadow다(37.5i절).
+    PostShaderPass meshShadow;
     PostShaderPass direct;
     PostShaderPass combine;
-    // 공유 상수를 읽는 셋의 자리다.
+    // 그림자 격자를 채우는 셋이다.
+    PostShaderPass shadowObjects;
+    PostShaderPass shadowTiles;
+    PostShaderPass shadowOffsets;
+    // 공유 상수를 읽는 넷의 자리다.
     SharedConstantSlotMap tileLightsSlots;
     SharedConstantSlotMap shadowSlots;
+    SharedConstantSlotMap meshShadowSlots;
     SharedConstantSlotMap directSlots;
 
     bool IsOpen() const noexcept {
@@ -91,6 +99,11 @@ struct RadiaLightingInputs {
     // 하나에서 RadiaLightingMaxViews개까지다.
     Span<const RadiaLightingView> views{};
     const RadiaLights* lights = nullptr;
+    // 메시마다의 거리장으로 추적하는 directional 광원의 격자와, 장면의 거리장 객체다. 격자가 비면
+    // 모든 광원이 전역 거리장을 추적하고 meshFields를 읽지 않는다. 있으면 객체가 하나 이상이어야
+    // 한다.
+    Span<const RadiaShadowGrid> shadowGrids{};
+    DistanceFieldBinding meshFields{};
     double firstClipmapExtent = 0.0;
     GraphTexture lightProfileAtlas;
     GraphTexture rectLightAtlas;

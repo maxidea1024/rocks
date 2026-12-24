@@ -13,6 +13,7 @@
 #include <Renderer/DistanceFieldGpu.h>
 #include <Renderer/GlobalDistanceFieldGpu.h>
 #include <Renderer/GlobalDistanceFieldSampling.h>
+#include <Renderer/MeshDistanceFieldShadow.h>
 #include <Renderer/MeshDistanceFieldTrace.h>
 #include <Renderer/RendererDistanceFields.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -62,6 +63,8 @@ private:
         rocks::Vec3d normal;
         // 거리의 허용 오차(cm)다.
         double tolerance = 0.0;
+        // 같은 광선에 닿는 빛의 몫이다(그림자 추적).
+        double visibility = 1.0;
     };
 
     // 입력을 올리고 결과 버퍼를 내보낸다. record는 (입력 view, 결과 view)로 추적 CS를 넣는다.

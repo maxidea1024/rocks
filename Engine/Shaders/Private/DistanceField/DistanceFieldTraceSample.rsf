@@ -4,13 +4,13 @@
 // 버퍼는 raw(ByteAddressBuffer)다:
 //   - distanceFieldTraceInputs: 광선마다 (시작 world 상위 xyz, 최대 거리), (하위 xyz, 객체 번호), (방향 xyz, 0) —
 //     48 byte,
-//   - distanceFieldTraceResults: 광선마다 (맞음 0·1, 거리, 걸음 수, 0)과 (법선 xyz, 0) — 32 byte.
+//   - distanceFieldTraceResults: 광선마다 (맞음 0·1, 거리, 걸음 수, 그림자 추적의 빛의 몫)과 (법선 xyz, 0) — 32 byte.
 // root 상수 DistanceFieldSampleRoot(C++ DistanceFieldSampleConstants): sampleControl = (광선 수, 0, 0, 0).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Generated/RendererShaders/DistanceFieldTraceSampleParameters.rsh"
 #include "/Engine/Generated/RendererShaders/DistanceFieldSampleConstants.rsh"
-#include "/Engine/Private/DistanceField/DistanceFieldObjectTrace.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldShadowTrace.rsh"
 
 [numthreads(64, 1, 1)]
 void DistanceFieldTraceSampleCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
@@ -25,8 +25,9 @@ void DistanceFieldTraceSampleCompute(uint3 groupId : SV_GroupID, uint groupIndex
         const float3 normal = hit.found
                                   ? DistanceFieldObjectHitNormal(object, start + direction * hit.distanceAlong)
                                   : float3(0.0, 0.0, 0.0);
+        const float visibility = TraceDistanceFieldObjectShadow(object, start, direction, high.w);
         distanceFieldTraceResults.Store4(
-            index << 5u, asuint(float4(hit.found ? 1.0 : 0.0, hit.distanceAlong, float(hit.steps), 0.0)));
+            index << 5u, asuint(float4(hit.found ? 1.0 : 0.0, hit.distanceAlong, float(hit.steps), visibility)));
         distanceFieldTraceResults.Store4((index << 5u) + 16u, asuint(float4(normal, 0.0)));
     }
 }

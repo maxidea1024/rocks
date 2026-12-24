@@ -89,6 +89,7 @@ struct StaticMeshImportSpec {
     AssetId complexCollisionMesh{};
     AssetId distanceFieldReplacementMesh{};
     bool generateMeshDistanceField = false;
+    float distanceFieldSelfShadowBias = 0.0f;
     int32 lightMapResolution = StaticMeshDefaultLightMapResolution;
     int32 lightMapCoordinateIndex = 0;
     Vec3d positiveBoundsExtension{};

@@ -20,6 +20,7 @@
 #include "PostPassHelpers.h"
 #include "PowerOfTwo.h"
 #include "RadiaLightingPasses.h"
+#include "RadiaShadowPasses.h"
 
 namespace rocks::render {
 
@@ -171,21 +172,22 @@ Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
                                       RadiaLightingShaders& out) noexcept {
     RadiaLightingShaders opened;
     Result<void> result = Result<void>::Success();
-    const auto open =
-        [&](const shader::ShaderTypeName& type, const shader::ShaderParameterLayout& layout,
-            const graphics::PipelineBindingNames& names, PostShaderPass& pass) noexcept {
-            if (!result) {
-                return;
-            }
+    const auto open = [&](const shader::ShaderTypeName& type,
+                          const shader::ShaderParameterLayout& layout,
+                          const graphics::PipelineBindingNames& names, PostShaderPass& pass,
+                          uint32 permutation = 0) noexcept {
+        if (!result) {
+            return;
+        }
 
-            auto made = post_pass::OpenPass(allocator, shaders, type, 0, layout, names);
-            if (!made) {
-                result = Result<void>::Failure(made.Error());
-                return;
-            }
+        auto made = post_pass::OpenPass(allocator, shaders, type, permutation, layout, names);
+        if (!made) {
+            result = Result<void>::Failure(made.Error());
+            return;
+        }
 
-            pass = Move(made.Value());
-        };
+        pass = Move(made.Value());
+    };
     open(RadiaLightingMoveComputeType,
          shader::ShaderParameterLayoutOf<RadiaLightingMoveParameters>(), RadiaMoveNames(),
          opened.move);
@@ -203,6 +205,16 @@ Result<void> OpenRadiaLightingShaders(Allocator& allocator, ShaderSet& shaders,
     const auto& lighting = shader::ShaderParameterLayoutOf<RadiaLightingParameters>();
     open(RadiaTileLightsComputeType, lighting, radia_lighting::LightingNames(), opened.tileLights);
     open(RadiaLightShadowComputeType, lighting, radia_lighting::LightingNames(), opened.shadow);
+    // 메시 거리장 퍼뮤테이션(RadiaMeshShadowsDimension)은 1번이다.
+    open(RadiaLightShadowComputeType, lighting, radia_lighting::LightingNames(), opened.meshShadow,
+         1);
+    const auto& shadowGrid = shader::ShaderParameterLayoutOf<RadiaShadowGridParameters>();
+    open(RadiaShadowObjectsComputeType, shadowGrid, radia_lighting::ShadowGridNames(),
+         opened.shadowObjects);
+    open(RadiaShadowTilesComputeType, shadowGrid, radia_lighting::ShadowGridNames(),
+         opened.shadowTiles);
+    open(RadiaShadowOffsetsComputeType, shadowGrid, radia_lighting::ShadowGridNames(),
+         opened.shadowOffsets);
     open(RadiaDirectLightingComputeType, lighting, radia_lighting::LightingNames(), opened.direct);
     if (result) {
         result = radia_lighting::BuildSlotMaps(shaders, slots, opened);
@@ -488,7 +500,9 @@ Result<void> RadiaLightingGpu::RecordLighting(const SceneGpuFrame& frame,
     }
 
     if (inputs.bindings == nullptr || inputs.lights == nullptr || inputs.views.IsEmpty() ||
-        inputs.views.Size() > RadiaLightingMaxViews || inputs.firstClipmapExtent <= 0.0) {
+        inputs.views.Size() > RadiaLightingMaxViews || inputs.firstClipmapExtent <= 0.0 ||
+        inputs.shadowGrids.Size() > RadiaShadowGrids::MaxGrids ||
+        (!inputs.shadowGrids.IsEmpty() && inputs.meshFields.objectCount == 0)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

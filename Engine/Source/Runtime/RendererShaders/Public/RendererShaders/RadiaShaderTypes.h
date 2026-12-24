@@ -43,6 +43,14 @@ ROCKS_SHADER_TYPE_NAME(RadiaTileLightsComputeType, "RadiaTileLightsCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaLightShadowComputeType, "RadiaLightShadowCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaDirectLightingComputeType, "RadiaDirectLightingCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaLightingCombineComputeType, "RadiaLightingCombineCompute");
+// RadiaLightShadowCompute가 directional 광원에 메시마다의 거리장을 추적하는가다(0·1 — 37.5i절).
+inline constexpr char RadiaMeshShadowsDimension[] = "RADIA_MESH_SHADOWS";
+
+// directional 광원의 그림자 격자를 채우는 셋이다: 객체가 걸치는 타일 묶음, 타일마다의 객체(세기와
+// 쓰기), 목록의 자리.
+ROCKS_SHADER_TYPE_NAME(RadiaShadowObjectsComputeType, "RadiaShadowObjectsCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaShadowTilesComputeType, "RadiaShadowTilesCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaShadowOffsetsComputeType, "RadiaShadowOffsetsCompute");
 
 // 버퍼와 쓰기 텍스처의 이름이다(PipelineBindingNames에 적는다).
 inline constexpr char RadiaCardsName[] = "radiaCards";
@@ -71,5 +79,11 @@ inline constexpr char RadiaTileListName[] = "radiaTileList";
 inline constexpr char RadiaTileLightsName[] = "radiaTileLights";
 inline constexpr char RadiaLightTilesName[] = "radiaLightTiles";
 inline constexpr char RadiaLightVisibilityName[] = "radiaLightVisibility";
+inline constexpr char RadiaShadowStateName[] = "radiaShadowState";
+inline constexpr char RadiaShadowBlocksName[] = "radiaShadowBlocks";
+inline constexpr char RadiaShadowTilesName[] = "radiaShadowTiles";
+inline constexpr char RadiaShadowObjectsName[] = "radiaShadowObjects";
+inline constexpr char RadiaShadowTileListName[] = "radiaShadowTileList";
+inline constexpr char RadiaShadowObjectListName[] = "radiaShadowObjectList";
 
 } // namespace rocks::render

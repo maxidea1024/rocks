@@ -56,6 +56,8 @@ struct DistanceFieldObject {
     // 최소·최대 그리기 거리의 제곱이다.
     float2 drawDistanceSquared;
     uint asset;
+    // 이 거리(cm) 안의 자기 표면은 그림자를 드리우지 않는다.
+    float selfShadowBias;
     // 상자 공간 → world의 축 배율과 그 최솟값이다.
     float3 volumeToWorldScale;
     float volumeScale;
@@ -87,6 +89,7 @@ DistanceFieldObject LoadDistanceFieldObject(uint index) {
     object.mostlyTwoSided = volumeExtent.w < 0.0;
     object.drawDistanceSquared = drawDistance.xy;
     object.asset = uint(drawDistance.z);
+    object.selfShadowBias = drawDistance.w;
     object.volumeToWorldScale = volumeScale.xyz;
     object.volumeScale = volumeScale.w;
     return object;

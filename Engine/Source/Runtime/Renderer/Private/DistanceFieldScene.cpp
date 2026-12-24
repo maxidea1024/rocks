@@ -148,7 +148,7 @@ bool WriteDistanceFieldObject(const RenderScene& scene, uint32 row, uint32 gpuRo
         range.maximum > 0.0 && farthest < static_cast<double>(UnlimitedDrawDistanceSquared)
             ? static_cast<float>(farthest)
             : UnlimitedDrawDistanceSquared,
-        static_cast<float>(asset), 0.0f};
+        static_cast<float>(asset), scene.DistanceFieldSelfShadowBias(row)};
 
     const Vec3d axisScale(volumeToWorld.GetScaledAxis(0).Length(),
                           volumeToWorld.GetScaledAxis(1).Length(),

@@ -49,6 +49,12 @@ Result<void> RendererGpu::AddRadiaLighting(const SceneGpuFrame& frame, RenderSce
     inputs.views = Span<const RadiaLightingView>(views, count);
     inputs.lights = &lighting.lights;
     inputs.firstClipmapExtent = lighting.firstClipmapExtent;
+    // 거리장 객체가 없으면 격자 없이 전역 거리장만 추적한다(그것도 비어 있다).
+    if (distanceFields_.FindBinding(scene, inputs.meshFields) &&
+        inputs.meshFields.objectCount != 0) {
+        inputs.shadowGrids = lighting.shadows.View();
+    }
+
     return radiaLighting_.RecordLighting(frame, inputs, scene);
 }
 

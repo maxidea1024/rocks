@@ -743,6 +743,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     component.WorldPositionOffsetDisableDistance();
                 distances.worldPositionOffsetWritesVelocity =
                     component.WorldPositionOffsetWritesVelocity();
+                // 거리장 자기 그림자 거리(Renderer 37.5i절 RD4b)다. setter와 메시 로드가 render
+                // state를 다시 만들어 늘 추가로 실린다.
+                distances.distanceFieldSelfShadowBias =
+                    component.EffectiveDistanceFieldSelfShadowBias();
                 // custom depth(Renderer 51.9.5절 PP6b)다. setter가 render state를 다시 만들어
                 // 늘 추가로 실린다.
                 customDepth.enabled = component.RendersCustomDepth();
@@ -867,6 +871,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 distances.worldPositionOffsetDisableDistance;
             entry.desc.worldPositionOffsetWritesVelocity =
                 distances.worldPositionOffsetWritesVelocity;
+            entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
             entry.desc.sectionMaterials = materials.Value();
             primitive.addInFlight = true;
         } else {

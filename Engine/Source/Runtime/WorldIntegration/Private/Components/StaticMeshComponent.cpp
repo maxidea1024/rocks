@@ -503,6 +503,11 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
     out.materialSlotCount = mesh.materialSlots.Size();
     out.complexity = mesh.complexity;
     out.doubleSidedGeometry = mesh.doubleSidedGeometry;
+    // 음수와 유한하지 않은 값은 0으로 본다(UE는 proxy가 0 이상으로 자른다).
+    out.distanceFieldSelfShadowBias =
+        component_checks::NonNegative(mesh.distanceFieldSelfShadowBias)
+            ? mesh.distanceFieldSelfShadowBias
+            : 0.0f;
     if (auto copied = CopyBodyCollisionDefaults(mesh.defaultCollision, out.defaultCollision);
         !copied) {
         return copied;
@@ -601,6 +606,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
 
     loadedMesh_.bounds = info.bounds;
     loadedMesh_.materialSlotCount = info.materialSlotCount;
+    loadedMesh_.distanceFieldSelfShadowBias = info.distanceFieldSelfShadowBias;
     loadedMesh_.complexity = info.complexity;
     loadedMesh_.deferredConvexes = info.deferredConvexes;
     loadedMesh_.deferredTriangles = info.deferredTriangles;
@@ -612,6 +618,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
         ClearLoadedMeshInfo();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
     if (auto copied =
             CopyBodyCollisionDefaults(info.defaultCollision, loadedMesh_.defaultCollision);
         !copied) {
@@ -983,6 +990,14 @@ Result<void> StaticMeshComponent::SetDistanceFieldSelfShadowBias(float bias) noe
 
     Change(distanceFieldSelfShadowBias_, bias);
     return Result<void>::Success();
+}
+
+float StaticMeshComponent::EffectiveDistanceFieldSelfShadowBias() const noexcept {
+    if (overrideDistanceFieldSelfShadowBias_) {
+        return distanceFieldSelfShadowBias_;
+    }
+
+    return loadedMeshInfo_ ? loadedMesh_.distanceFieldSelfShadowBias : 0.0f;
 }
 
 Result<void> StaticMeshComponent::SetSubDivisionStepSize(int32 step) noexcept {

@@ -380,6 +380,7 @@ TEST(WorldIntegration_RenderSceneSendsDrawDistanceAndWorldOffset) {
     CHECK(desc.minDrawDistance == 0.0 && desc.maxDrawDistance == 0.0);
     CHECK(desc.evaluateWorldPositionOffset && desc.worldPositionOffsetWritesVelocity &&
           desc.worldPositionOffsetDisableDistance == 0.0);
+    CHECK(desc.distanceFieldSelfShadowBias == 0.0f);
 
     REQUIRE(
         rig.world->With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
@@ -387,11 +388,14 @@ TEST(WorldIntegration_RenderSceneSendsDrawDistanceAndWorldOffset) {
                   value.SetWorldPositionOffsetDisableDistance(2500));
             value.SetEvaluateWorldPositionOffset(false);
             value.SetWorldPositionOffsetWritesVelocity(false);
+            value.SetOverrideDistanceFieldSelfShadowBias(true);
+            CHECK(value.SetDistanceFieldSelfShadowBias(15.0f));
         }));
     REQUIRE(added());
     CHECK(desc.minDrawDistance == 50.0 && desc.maxDrawDistance == 4000.0);
     CHECK(!desc.evaluateWorldPositionOffset && !desc.worldPositionOffsetWritesVelocity &&
           desc.worldPositionOffsetDisableDistance == 2500.0);
+    CHECK(desc.distanceFieldSelfShadowBias == 15.0f);
 }
 
 // custom depth 값(Renderer 51.9.5절 PP6b)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.

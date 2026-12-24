@@ -121,6 +121,10 @@ public:
     // bounds 확장이다(cm — 확장 bounds는 StaticMeshExtendedBounds가 계산한다).
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d positiveBoundsExtension {};
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d negativeBoundsExtension {};
+    // 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다(UE DistanceFieldSelfShadowBias).
+    // 정점을 움직이는 머티리얼의 표면이 움직이지 않는 거리장에 가려질 때 올린다.
+    ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced, Min = 0, Units = "Centimeters")
+    float distanceFieldSelfShadowBias = 0.0f;
     // 최소 LOD·스트리밍 LOD 수다(쿠킹은 대상 프로파일 값 — 5.5.2절 9).
     ROCKS_PROPERTY(Edit, Category = "LOD Settings", DisplayName = "Minimum LOD")
     PerPlatformInt32 minLod;

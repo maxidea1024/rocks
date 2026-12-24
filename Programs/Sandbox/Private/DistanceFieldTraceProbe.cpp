@@ -152,6 +152,8 @@ bool DistanceFieldTraceProbe::RecordObjects(render::DistanceFieldGpu& gpu,
         ExpectedHit expected;
         expected.hit = render::TraceDistanceFieldObject(row, mips, resident, exact,
                                                         TraceVector(direction), ObjectRayRange);
+        expected.visibility = render::TraceDistanceFieldObjectShadow(
+            row, mips, resident, exact, TraceVector(direction), ObjectRayRange);
         if (expected.hit.found) {
             expected.normal = render::DistanceFieldObjectHitNormal(
                 row, mips, resident, exact + TraceVector(direction) * expected.hit.distance);
@@ -236,10 +238,15 @@ uint32 DistanceFieldTraceProbe::CompareObjects(const char* label) const noexcept
     uint32 wrongFound = 0;
     uint32 wrongDistances = 0;
     uint32 wrongNormals = 0;
+    uint32 wrongShadows = 0;
+    uint32 shadowed = 0;
     double worst = 0.0;
     for (usize index = 0; index < expected_.Size(); ++index) {
         const ExpectedHit& expected = expected_[index];
         const ShaderFloat4& hit = results_[index * TraceResultFloats];
+        // 걸음 하나가 1/64이고, 자기 그림자 거리 안에서는 자리의 작은 차이가 크게 보인다.
+        shadowed += expected.visibility < render::DistanceFieldShadowMinimum ? 1u : 0u;
+        wrongShadows += math::Abs(expected.visibility - hit.w) <= 0.1 ? 0u : 1u;
         if ((hit.x != 0.0f) != expected.hit.found) {
             ++wrongFound;
             continue;
@@ -261,17 +268,21 @@ uint32 DistanceFieldTraceProbe::CompareObjects(const char* label) const noexcept
 
     // 스치는 광선과 모서리의 법선은 필터의 작은 차이로도 갈린다.
     const uint32 limit = TraceRayCount / 50;
-    if (wrongFound + wrongDistances + wrongNormals != 0) {
-        printf("    %s: of %u object rays (%u hits) found %u, distance %u (worst %.4f cm), normal "
-               "%u differ\n",
-               label, TraceRayCount, hits, wrongFound, wrongDistances, worst, wrongNormals);
+    if (wrongFound + wrongDistances + wrongNormals + wrongShadows != 0) {
+        printf("    %s: of %u object rays (%u hits, %u shadowed) found %u, distance %u (worst "
+               "%.4f cm), normal %u, shadow %u differ\n",
+               label, TraceRayCount, hits, shadowed, wrongFound, wrongDistances, worst,
+               wrongNormals, wrongShadows);
     }
 
     return CountTraceFailure(hits * 4 > TraceRayCount, label, "many object rays hit") +
            CountTraceFailure(wrongFound <= limit, label, "object rays hit like the CPU trace") +
            CountTraceFailure(wrongDistances <= limit, label,
                              "object rays stop where the CPU trace stops") +
-           CountTraceFailure(wrongNormals <= limit, label, "the hit normals equal the CPU normals");
+           CountTraceFailure(wrongNormals <= limit, label,
+                             "the hit normals equal the CPU normals") +
+           CountTraceFailure(shadowed * 4 > TraceRayCount, label, "many object rays are shadowed") +
+           CountTraceFailure(wrongShadows <= limit, label, "the shadows equal the CPU shadows");
 }
 
 uint32 DistanceFieldTraceProbe::CompareGlobal(

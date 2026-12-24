@@ -158,6 +158,33 @@ constinit CVar<float> ShadowBiasVar =
               "r.LumenScene.DirectLighting.GlobalSDF.ShadowRayBias).")
         .Range(0.0f, 100.0f);
 
+constinit CVar<bool> MeshDistanceFieldsVar =
+    cvar::Var("render.radia.direct_lighting.mesh_distance_fields",
+              Defaults.lighting.meshDistanceFields)
+        .Help("Trace the shadows of directional lights against the distance field of each mesh. "
+              "Off traces only the coarser global distance field (UE "
+              "r.LumenScene.DirectLighting.OffscreenShadowing.TraceMeshSDFs).");
+
+constinit CVar<float> MeshShadowBiasVar =
+    cvar::Var("render.radia.direct_lighting.mesh_shadow_bias", Defaults.lighting.meshShadowBias)
+        .Help("Distance, in centimeters, between a surface and the start of its shadow rays "
+              "against mesh distance fields (UE "
+              "r.LumenScene.DirectLighting.MeshSDF.ShadowRayBias).")
+        .Range(0.0f, 100.0f);
+
+constinit CVar<float> ShadowTileSizeVar =
+    cvar::Var("render.radia.direct_lighting.shadow_tile_size", Defaults.lighting.shadowTileSize)
+        .Help("Target size, in centimeters, of the tiles that collect the shadow casters of a "
+              "directional light (UE r.DFShadowCullTileWorldSize).")
+        .Range(10.0f, 10000.0f);
+
+constinit CVar<int32> ObjectsPerShadowTileVar =
+    cvar::Var("render.radia.direct_lighting.objects_per_shadow_tile",
+              static_cast<int32>(Defaults.lighting.objectsPerShadowTile))
+        .Help("Average number of shadow casters one tile can hold. Tiles that do not fit trace the "
+              "global distance field (UE r.DFShadowAverageObjectsPerCullTile).")
+        .Range(1, 1024);
+
 constinit CVar<float> LightingUpdateSpeedVar =
     cvar::Var("render.radia.lighting.update_speed", Defaults.lighting.updateSpeed)
         .Help("Scales how much of the surface cache is lit again in one frame (UE Lumen Scene "
@@ -212,10 +239,11 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         cvars::OrthographicMinResolutionVar, cvars::MaxResolutionVar, cvars::FixedResolutionVar,
         cvars::KeepUnusedFramesVar, cvars::RecaptureEveryFrameVar, cvars::FreezeVar,
         cvars::DilationVar, cvars::CachedExposureVar, cvars::DirectLightingVar,
-        cvars::DirectUpdateFactorVar, cvars::ShadowBiasVar, cvars::LightingUpdateSpeedVar,
-        cvars::LightingFrustumDistanceVar, cvars::LightingUpdateAllVar, cvars::MaxTraceDistanceVar,
-        cvars::VisualizeCardDistanceVar, cvars::VisualizeCardIndexVar,
-        cvars::VisualizeCardDirectionVar);
+        cvars::DirectUpdateFactorVar, cvars::ShadowBiasVar, cvars::MeshDistanceFieldsVar,
+        cvars::MeshShadowBiasVar, cvars::ShadowTileSizeVar, cvars::ObjectsPerShadowTileVar,
+        cvars::LightingUpdateSpeedVar, cvars::LightingFrustumDistanceVar,
+        cvars::LightingUpdateAllVar, cvars::MaxTraceDistanceVar, cvars::VisualizeCardDistanceVar,
+        cvars::VisualizeCardIndexVar, cvars::VisualizeCardDirectionVar);
 }
 
 RadiaSettings RadiaSettingsFromCVars() noexcept {
@@ -246,6 +274,11 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.lighting.direct = cvars::DirectLightingVar.Get();
     settings.lighting.directUpdateFactor = cvars::DirectUpdateFactorVar.Get();
     settings.lighting.shadowBias = cvars::ShadowBiasVar.Get();
+    settings.lighting.meshDistanceFields = cvars::MeshDistanceFieldsVar.Get();
+    settings.lighting.meshShadowBias = cvars::MeshShadowBiasVar.Get();
+    settings.lighting.shadowTileSize = cvars::ShadowTileSizeVar.Get();
+    settings.lighting.objectsPerShadowTile =
+        static_cast<uint32>(cvars::ObjectsPerShadowTileVar.Get());
     settings.lighting.updateSpeed = cvars::LightingUpdateSpeedVar.Get();
     settings.lighting.frustumDistance = cvars::LightingFrustumDistanceVar.Get();
     settings.lighting.updateAll = cvars::LightingUpdateAllVar.Get();

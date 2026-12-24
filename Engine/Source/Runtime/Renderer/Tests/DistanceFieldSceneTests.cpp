@@ -493,6 +493,7 @@ TEST(DistanceFieldScene_ObjectRowsKeepPrecision) {
         RenderInstanceAdd add = InstanceAddOf(0, entry.matrix);
         add.desc.maxDrawDistance = 3000.0;
         add.desc.minDrawDistance = 20.0;
+        add.desc.distanceFieldSelfShadowBias = 7.5f;
         REQUIRE(bench.Add(Span<const RenderInstanceAdd>(&add, 1)));
         REQUIRE(bench.objects.ObjectCount() == 1);
         const Span<const shader::ShaderFloat4> row = bench.RowOf(0);
@@ -511,7 +512,8 @@ TEST(DistanceFieldScene_ObjectRowsKeepPrecision) {
               row[DistanceFieldObjectVolumeExtent].w > 0.0f);
         CHECK(row[DistanceFieldObjectDrawDistance].x == 400.0f &&
               row[DistanceFieldObjectDrawDistance].y == 9000000.0f &&
-              row[DistanceFieldObjectDrawDistance].z == 0.0f);
+              row[DistanceFieldObjectDrawDistance].z == 0.0f &&
+              row[DistanceFieldObjectDrawDistance].w == 7.5f);
         const shader::ShaderFloat4& scale = row[DistanceFieldObjectVolumeScale];
         CHECK(math::Abs(scale.w - math::Min(math::Min(scale.x, scale.y), scale.z)) < 1.0e-4f);
 

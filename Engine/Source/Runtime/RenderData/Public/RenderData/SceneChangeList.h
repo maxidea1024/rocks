@@ -134,6 +134,9 @@ struct RenderInstanceDesc {
     Color wireframeColor = Color(255, 255, 255, 255);
     // custom depth(Renderer 51.9.5절 PP6b)다. 바꾸려면 인스턴스를 다시 추가한다.
     RenderCustomDepthDesc customDepth;
+    // 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다(UE DistanceFieldSelfShadowBias
+    // — Renderer 37.5i절, 0 이상). 바꾸려면 인스턴스를 다시 추가한다.
+    float distanceFieldSelfShadowBias = 0.0f;
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.

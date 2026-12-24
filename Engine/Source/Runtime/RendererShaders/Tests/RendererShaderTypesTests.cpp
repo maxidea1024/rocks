@@ -158,7 +158,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // temporal super resolution CS 여덟(54.2절 TS2·54.5절 TS4b)이 더해졌다.
     // 장면 거리장 CS 셋(37.5b절 RD2a)과 전역 거리장 CS 열하나(37.5c절 RD2b)가 더해졌다.
     // Radia surface cache 직접광 CS 열(37.5h절 RD4a)이 더해졌다.
-    REQUIRE(types.Size() == 358);
+    REQUIRE(types.Size() == 361);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");

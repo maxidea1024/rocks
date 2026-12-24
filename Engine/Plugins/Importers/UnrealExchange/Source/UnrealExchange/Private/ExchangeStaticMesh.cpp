@@ -1,3 +1,4 @@
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <Mesh/Common/MeshReductionSettings.generated.h>
 #include <Mesh/Common/MeshSectionInfo.generated.h>
@@ -737,6 +738,9 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
              SettingRow::NumStreamedLods},
             {OptInt32(Member(root, "LODForCollision"), spec.lodForCollision),
              SettingRow::LodForCollision},
+            {OptFloat(Member(root, "DistanceFieldSelfShadowBias"),
+                      spec.distanceFieldSelfShadowBias),
+             SettingRow::DistanceFieldSelfShadowBias},
             {OptBool(Member(root, "GenerateMeshDistanceField"), spec.generateMeshDistanceField),
              SettingRow::GenerateMeshDistanceField},
         };
@@ -748,6 +752,8 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
         }
 
         spec.lodGroup = WithoutNone(spec.lodGroup);
+        // UE도 그릴 때 0 이상으로 자른다.
+        spec.distanceFieldSelfShadowBias = math::Max(spec.distanceFieldSelfShadowBias, 0.0f);
         if (auto read = ImportValue(Member(root, "NaniteSettings"), spec.virtualGeometry,
                                     static_cast<uint64>(SettingRow::NaniteSettings));
             !read) {

@@ -33,6 +33,16 @@ struct RadiaLightingSettings {
     // 그림자 광선을 표면에서 띄우는 거리다(전역 거리장 voxel 반 개의 배수 —
     // …DirectLighting.GlobalSDF.ShadowRayBias).
     float shadowBias = 1.0f;
+    // directional 광원의 그림자를 메시마다의 거리장으로 추적한다(37.5i절 —
+    // …DirectLighting.OffscreenShadowing.TraceMeshSDFs). 끄면 전역 거리장만 쓴다.
+    bool meshDistanceFields = true;
+    // 그 광선을 표면에서 띄우는 거리(cm — …DirectLighting.MeshSDF.ShadowRayBias)다.
+    float meshShadowBias = 2.0f;
+    // 광원에서 본 평면을 나누는 타일의 목표 크기(cm — r.DFShadowCullTileWorldSize)와, 타일마다
+    // 담는 객체 수의 평균 상한(r.DFShadowAverageObjectsPerCullTile)이다. 넘친 타일은 전역 거리장을
+    // 추적한다.
+    float shadowTileSize = 200.0f;
+    uint32 objectsPerShadowTile = 128;
     // 갱신량에 곱하는 속도다(PostProcessVolume의 Lumen Scene Lighting Update Speed).
     float updateSpeed = 1.0f;
     // 화면 절두체에서 이만큼(cm) 안의 페이지를 먼저 비춘다. 음수면 보지 않는다

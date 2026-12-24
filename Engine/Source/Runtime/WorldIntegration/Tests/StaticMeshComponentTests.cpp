@@ -577,6 +577,39 @@ TEST(MeshComponent_BoundsFromLoadedMeshInfo) {
     REQUIRE(world.Shutdown());
 }
 
+// 거리장 자기 그림자 거리(Renderer 37.5i절): 재정의를 켜야 컴포넌트 값이고, 아니면 메시 값이다.
+TEST(MeshComponent_DistanceFieldSelfShadowBias) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    LoadedMesh loaded(fixture);
+    auto assetBorrow = loaded.Write();
+    REQUIRE(assetBorrow);
+    StaticMesh* asset = Get(assetBorrow.Value());
+    REQUIRE(asset != nullptr);
+    asset->distanceFieldSelfShadowBias = 12.5f;
+    ObjectHandle actor;
+    const ObjectHandle mesh = fixture.AddMesh(actor);
+    REQUIRE(!mesh.IsNull());
+    CHECK(world.With<StaticMeshComponent>(mesh, [&](StaticMeshComponent& component) noexcept {
+        REQUIRE(component.SetDistanceFieldSelfShadowBias(4.0f));
+        CHECK(component.EffectiveDistanceFieldSelfShadowBias() == 0.0f);
+        REQUIRE(component.SetStaticMesh(Soft<StaticMesh>(fixture.allocator, ChairAsset)));
+        REQUIRE(ApplyMesh(component, ChairAsset, *asset));
+        CHECK(component.EffectiveDistanceFieldSelfShadowBias() == 12.5f);
+        component.SetOverrideDistanceFieldSelfShadowBias(true);
+        CHECK(component.EffectiveDistanceFieldSelfShadowBias() == 4.0f);
+        component.SetOverrideDistanceFieldSelfShadowBias(false);
+
+        // 음수인 메시 값은 0이다.
+        asset->distanceFieldSelfShadowBias = -3.0f;
+        REQUIRE(ApplyMesh(component, ChairAsset, *asset));
+        CHECK(component.EffectiveDistanceFieldSelfShadowBias() == 0.0f);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
 // 30.4절: StaticMeshActor root·profile "BlockAll"·Static·overlap 꺼짐·useDefaultCollision, 게임
 // 초기화 뒤 메시 교체 거부, root 재사용·다른 타입 거부.
 TEST(MeshComponent_StaticMeshActor) {

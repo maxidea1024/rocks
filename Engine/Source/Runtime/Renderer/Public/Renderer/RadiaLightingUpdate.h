@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Renderer/RadiaLights.h>
 #include <Renderer/RadiaSettings.h>
+#include <Renderer/RadiaShadowGrid.h>
 #include <Renderer/RenderView.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -55,12 +56,15 @@ struct RadiaLightingFrame {
     // 광원 위치의 기준이다.
     Array<uint32> views;
     RadiaLights lights;
+    // 메시 거리장으로 추적하는 directional 광원의 격자다(37.5i절).
+    RadiaShadowGrids shadows;
     // 전역 거리장 첫 clipmap의 반 크기(cm)다.
     double firstClipmapExtent = 0.0;
 
     void Clear() noexcept {
         views.Clear();
         lights.Clear();
+        shadows = RadiaShadowGrids{};
         firstClipmapExtent = 0.0;
     }
 };

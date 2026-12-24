@@ -5,11 +5,12 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderParameterLayout.h>
+#include <ShaderCore/ShaderPermutation.h>
 #include <ShaderCore/ShaderType.h>
 
 #include "RadiaShaderTypeDescs.h"
 
-// Radia surface cache 직접광의 엔진 셰이더 타입 desc다(Docs/Design/Renderer 37.5h절).
+// Radia surface cache 직접광의 엔진 셰이더 타입 desc다(Docs/Design/Renderer 37.5h·37.5i절).
 // RendererShaderTypes.cpp만 include해 타입 목록에 넣는다.
 namespace rocks::render::radia {
 
@@ -34,6 +35,20 @@ inline constexpr shader::ShaderParameterLayout LightingCombineLayouts[] = {
     shader::ShaderParameterLayoutOf<RadiaLightingCombineParameters>(),
     shader::ShaderParameterLayoutOf<RadiaLightingCombineConstants>()};
 
+inline constexpr shader::ShaderParameterLayout ShadowGridLayouts[] = {
+    shader::ShaderParameterLayoutOf<RadiaShadowGridParameters>(),
+    shader::ShaderParameterLayoutOf<RadiaShadowGridConstants>()};
+inline constexpr shader::ShaderPermutationDimension LightShadowDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(RadiaMeshShadowsDimension)};
+
+constexpr shader::ShaderTypeDesc MakeLightShadowType() noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeType(RadiaLightShadowComputeType, "/Engine/Private/Radia/RadiaLightShadow.rsf",
+                 shader::ShaderStageCompute, LightingLayouts);
+    desc.permutation.dimensions = LightShadowDimensions;
+    return desc;
+}
+
 inline constexpr shader::ShaderTypeDesc LightingMoveComputeDesc =
     MakeType(RadiaLightingMoveComputeType, "/Engine/Private/Radia/RadiaLightingMove.rsf",
              shader::ShaderStageCompute, LightingMoveLayouts);
@@ -55,14 +70,21 @@ inline constexpr shader::ShaderTypeDesc LightingArgumentsComputeDesc =
 inline constexpr shader::ShaderTypeDesc TileLightsComputeDesc =
     MakeType(RadiaTileLightsComputeType, "/Engine/Private/Radia/RadiaTileLights.rsf",
              shader::ShaderStageCompute, LightingLayouts);
-inline constexpr shader::ShaderTypeDesc LightShadowComputeDesc =
-    MakeType(RadiaLightShadowComputeType, "/Engine/Private/Radia/RadiaLightShadow.rsf",
-             shader::ShaderStageCompute, LightingLayouts);
+inline constexpr shader::ShaderTypeDesc LightShadowComputeDesc = MakeLightShadowType();
 inline constexpr shader::ShaderTypeDesc DirectLightingComputeDesc =
     MakeType(RadiaDirectLightingComputeType, "/Engine/Private/Radia/RadiaDirectLighting.rsf",
              shader::ShaderStageCompute, LightingLayouts);
 inline constexpr shader::ShaderTypeDesc LightingCombineComputeDesc =
     MakeType(RadiaLightingCombineComputeType, "/Engine/Private/Radia/RadiaLightingCombine.rsf",
              shader::ShaderStageCompute, LightingCombineLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowObjectsComputeDesc =
+    MakeType(RadiaShadowObjectsComputeType, "/Engine/Private/Radia/RadiaShadowObjects.rsf",
+             shader::ShaderStageCompute, ShadowGridLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowTilesComputeDesc =
+    MakeType(RadiaShadowTilesComputeType, "/Engine/Private/Radia/RadiaShadowTiles.rsf",
+             shader::ShaderStageCompute, ShadowGridLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowOffsetsComputeDesc =
+    MakeType(RadiaShadowOffsetsComputeType, "/Engine/Private/Radia/RadiaShadowOffsets.rsf",
+             shader::ShaderStageCompute, ShadowGridLayouts);
 
 } // namespace rocks::render::radia

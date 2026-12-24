@@ -2119,6 +2119,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMesh::distanceFieldSelfShadowBias",
+      "id": "a6575d872ca345c3ba4c2823524ba66c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMesh::doubleSidedGeometry",
       "id": "c1eb7394b54f40fd80603d1023cf7134",
       "aliases": [],

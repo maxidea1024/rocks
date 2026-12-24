@@ -45,7 +45,7 @@ ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectWorldToVolume = 3;
 ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectVolumeToWorld = 6;
 // 상자 공간 반 크기(xyz)와 표면 넓힘(w — 음수면 거의 양면)이다.
 ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectVolumeExtent = 9;
-// 최소·최대 그리기 거리의 제곱(xy), 에셋 번호(z), 자기 그림자 치우침(w — 아직 0)이다.
+// 최소·최대 그리기 거리의 제곱(xy), 에셋 번호(z), 자기 그림자를 드리우지 않는 거리(w, cm)다.
 ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectDrawDistance = 10;
 // 상자 공간 → world의 축 배율(xyz)과 그 최솟값(w)이다.
 ROCKS_DISTANCE_FIELD_CONSTANT DistanceFieldObjectVolumeScale = 11;

@@ -22,6 +22,7 @@ StaticMesh : StreamableRenderAsset
     defaultCollision   : BodyCollisionDefaults                    // 기본 충돌 값(PhysicsModule 7.1.28절 — PH6c4)
     lightMapResolution int32(4), lightMapCoordinateIndex int32(0)   // 제약은 Ignis 14.7.3절(임포트·쿠킹·굽기 추출)
     positiveBoundsExtension, negativeBoundsExtension : Vec3d       // 확장 bounds는 소비자가 계산(5.5.1절 9)
+    distanceFieldSelfShadowBias float(0)                           // cm, UE DistanceFieldSelfShadowBias(Renderer 37.5i절)
     minLod PerPlatformInt32(0), numStreamedLods PerPlatformInt32(−1) // 쿠킹은 대상 프로파일 값(5.5.2절 9)
   쿠킹 데이터:
     renderData         : StaticMeshRenderData

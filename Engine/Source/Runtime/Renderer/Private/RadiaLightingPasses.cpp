@@ -17,9 +17,11 @@
 #include <RendererShaders/RadiaShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RadiaLightingLayout.h>
+#include <Shared/RadiaShadowLayout.h>
 
 #include "DistanceFieldBindings.h"
 #include "EngineComputeDispatch.h"
+#include "RadiaShadowPasses.h"
 
 namespace rocks::render::radia_lighting {
 
@@ -47,8 +49,11 @@ struct LightingBuffers {
     GraphBuffer visibility;
     GraphBuffer tileArguments;
     GraphBuffer lightTileArguments;
+    // view 행과, 그 뒤의 그림자 격자 행이다.
     GraphBufferView views;
     GraphBufferView lights;
+    // 격자가 있을 때만 있다.
+    ShadowLists shadows;
 };
 
 // 공유 상수를 함께 묶는 dispatch의 기록이다.
@@ -73,19 +78,6 @@ struct LightingPass {
     TraceScopeName& name;
     engine_compute::IndirectGroups groups;
 };
-
-Result<GraphBuffer> CreateRawBuffer(RenderGraph& graph, uint64 uints, const char* name,
-                                    bool indirect = false) noexcept {
-    graphics::BufferDesc desc;
-    desc.size = uints * sizeof(uint32);
-    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite |
-                 graphics::BufferUsage::Raw;
-    if (indirect) {
-        desc.usage = desc.usage | graphics::BufferUsage::Indirect;
-    }
-
-    return graph.CreateBuffer(desc, name);
-}
 
 Result<void> CreateBuffers(RenderGraph& graph, const RadiaLightingInputs& inputs, uint32 maxTiles,
                            LightingBuffers& out) noexcept {
@@ -121,13 +113,22 @@ Result<void> CreateBuffers(RenderGraph& graph, const RadiaLightingInputs& inputs
 
 Result<void> UploadTables(RenderGraph& graph, const RadiaLightingInputs& inputs,
                           LightingBuffers& out) noexcept {
-    shader::ShaderFloat4 rows[RadiaLightingMaxViews * RadiaLightingViewFloat4Count] = {};
-    const usize rowCount = inputs.views.Size() * RadiaLightingViewFloat4Count;
+    shader::ShaderFloat4 rows[RadiaLightingMaxViews * RadiaLightingViewFloat4Count +
+                              RadiaShadowMaxGrids * RadiaShadowGridFloat4Count] = {};
+    const usize viewRows = inputs.views.Size() * RadiaLightingViewFloat4Count;
+    const usize rowCount = viewRows + inputs.shadowGrids.Size() * RadiaShadowGridFloat4Count;
     for (usize index = 0; index < inputs.views.Size(); ++index) {
         PackRadiaLightingView(
             *inputs.views[index].view, inputs.settings.lighting.frustumDistance,
             Span<shader::ShaderFloat4>(&rows[index * RadiaLightingViewFloat4Count],
                                        RadiaLightingViewFloat4Count));
+    }
+
+    for (usize index = 0; index < inputs.shadowGrids.Size(); ++index) {
+        PackRadiaShadowGrid(
+            inputs.shadowGrids[index],
+            Span<shader::ShaderFloat4>(&rows[viewRows + index * RadiaShadowGridFloat4Count],
+                                       RadiaShadowGridFloat4Count));
     }
 
     auto views = UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(rows, rowCount),
@@ -204,30 +205,6 @@ Result<void> AddSelectPasses(const SceneGpuFrame& frame, const RadiaLightingShad
     return Result<void>::Success();
 }
 
-// 상태의 firstState부터 count칸으로 간접 인자를 쓴다.
-Result<void> AddArgumentsPass(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
-                              const LightingBuffers& buffers, GraphBuffer target, uint32 firstState,
-                              uint32 count) noexcept {
-    GraphViews views(frame.graph);
-    auto* parameters = frame.graph.AllocateParameters<RadiaLightingArgumentsParameters>();
-    if (parameters == nullptr) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    parameters->radiaLightingCounts.view = views.Read(buffers.state);
-    parameters->radiaLightingArguments.view = views.Write(target);
-    if (auto made = views.Status(); !made) {
-        return made;
-    }
-
-    RadiaLightingArgumentsConstants constants{};
-    constants.argumentsControl = shader::ShaderUint4{firstState, count, 0u, 0u};
-    return engine_compute::AddDispatch(
-        frame.graph, frame.cache, frame.shaders, shaders.arguments.entry, *shaders.arguments.map,
-        ArgumentsNames(), parameters, constants, GraphTextureView{}, ComputeGroupCount{count, 1, 1},
-        RadiaLightingArgumentsPassName);
-}
-
 // 비추는 CS 셋이 함께 쓰는 자원이다. CS마다 자원 지도가 자기가 읽는 것만 고른다.
 Result<RadiaLightingParameters*> FillLightingParameters(const SceneGpuFrame& frame,
                                                         const RadiaLightingInputs& inputs,
@@ -259,6 +236,12 @@ Result<RadiaLightingParameters*> FillLightingParameters(const SceneGpuFrame& fra
     parameters->radiaSurfaceDepth.view = views.Read(inputs.surface.depth);
     parameters->radiaSurfaceNormal.view = views.Read(inputs.surface.normal);
     FillGlobalDistanceFieldBinding(inputs.views[viewIndex].field, *parameters);
+    if (!inputs.shadowGrids.IsEmpty()) {
+        FillDistanceFieldBinding(inputs.meshFields, *parameters);
+        parameters->radiaShadowTileList.view = views.Read(buffers.shadows.tiles);
+        parameters->radiaShadowObjectList.view = views.Read(buffers.shadows.objects);
+    }
+
     parameters->radiaLightingState.view = views.Write(buffers.state);
     parameters->radiaTileLights.view = views.Write(buffers.tileLights);
     parameters->radiaLightTiles.view = views.Write(buffers.lightTiles);
@@ -340,7 +323,10 @@ RadiaLightingConstants LightingConstants(const SceneGpuFrame& frame,
     constants.lightingControl =
         shader::ShaderUint4{inputs.lights->count, static_cast<uint32>(inputs.views.Size()),
                             static_cast<uint32>(frame.number + 1), 0u};
-    constants.lightingLimits = shader::ShaderUint4{targets.maxTiles, 0u, 0u, 0u};
+    constants.lightingLimits = shader::ShaderUint4{
+        targets.maxTiles, static_cast<uint32>(inputs.shadowGrids.Size()),
+        static_cast<uint32>(inputs.views.Size() * RadiaLightingViewFloat4Count), 0u};
+    constants.lightingMesh.x = inputs.settings.lighting.meshShadowBias;
     constants.lightingScale = shader::ShaderFloat4{
         RadiaCachedPreExposureOf(inputs.settings), inputs.settings.lighting.shadowBias,
         inputs.settings.lighting.maxTraceDistance, static_cast<float>(targets.atlasSize)};
@@ -367,12 +353,14 @@ Result<void> AddLightingPasses(const SceneGpuFrame& frame, const RadiaLightingSh
         return added;
     }
 
-    if (auto added = AddArgumentsPass(frame, shaders, buffers, buffers.lightTileArguments,
-                                      RadiaLightingStateLightTiles, viewCount);
+    if (auto added = AddArgumentsPass(frame, shaders,
+                                      ArgumentsRequest{buffers.state, buffers.lightTileArguments,
+                                                       RadiaLightingStateLightTiles, viewCount});
         !added) {
         return added;
     }
 
+    const bool traceMeshes = !inputs.shadowGrids.IsEmpty();
     for (uint32 index = 0; index < viewCount; ++index) {
         auto traced = FillLightingParameters(frame, inputs, targets, buffers, index);
         if (!traced) {
@@ -383,7 +371,8 @@ Result<void> AddLightingPasses(const SceneGpuFrame& frame, const RadiaLightingSh
         const uint64 offset =
             uint64{index} * RadiaLightingArgumentsBytes + RadiaLightingArgumentsPerElement;
         const LightingPass shadow{
-            shaders.shadow, shaders.shadowSlots, RadiaLightShadowPassName,
+            traceMeshes ? shaders.meshShadow : shaders.shadow,
+            traceMeshes ? shaders.meshShadowSlots : shaders.shadowSlots, RadiaLightShadowPassName,
             engine_compute::IndirectGroups{buffers.lightTileArguments, offset}};
         if (auto added =
                 AddLightingPass(frame, shadow, traced.Value(), constants, *inputs.bindings);
@@ -430,6 +419,42 @@ Result<void> AddCombinePass(const SceneGpuFrame& frame, const RadiaLightingShade
 
 } // namespace
 
+Result<GraphBuffer> CreateRawBuffer(RenderGraph& graph, uint64 uints, const char* name,
+                                    bool indirect) noexcept {
+    graphics::BufferDesc desc;
+    desc.size = uints * sizeof(uint32);
+    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::ShaderWrite |
+                 graphics::BufferUsage::Raw;
+    if (indirect) {
+        desc.usage = desc.usage | graphics::BufferUsage::Indirect;
+    }
+
+    return graph.CreateBuffer(desc, name);
+}
+
+Result<void> AddArgumentsPass(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
+                              const ArgumentsRequest& request) noexcept {
+    GraphViews views(frame.graph);
+    auto* parameters = frame.graph.AllocateParameters<RadiaLightingArgumentsParameters>();
+    if (parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    parameters->radiaLightingCounts.view = views.Read(request.counts);
+    parameters->radiaLightingArguments.view = views.Write(request.target);
+    if (auto made = views.Status(); !made) {
+        return made;
+    }
+
+    RadiaLightingArgumentsConstants constants{};
+    constants.argumentsControl =
+        shader::ShaderUint4{request.firstState, request.count, request.limit, 0u};
+    return engine_compute::AddDispatch(
+        frame.graph, frame.cache, frame.shaders, shaders.arguments.entry, *shaders.arguments.map,
+        ArgumentsNames(), parameters, constants, GraphTextureView{},
+        ComputeGroupCount{request.count, 1, 1}, RadiaLightingArgumentsPassName);
+}
+
 graphics::PipelineBindingNames SelectNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = RadiaCardsName;
@@ -458,6 +483,11 @@ graphics::PipelineBindingNames LightingNames() noexcept {
     names.bufferViews[5] = RadiaPageUpdateListName;
     names.bufferViews[6] = GlobalDistanceFieldClipmapsName;
     names.bufferViews[7] = GlobalDistanceFieldPageTableName;
+    names.bufferViews[8] = DistanceFieldObjectsName;
+    names.bufferViews[9] = DistanceFieldAssetsName;
+    names.bufferViews[10] = DistanceFieldIndirectionName;
+    names.bufferViews[11] = RadiaShadowTileListName;
+    names.bufferViews[12] = RadiaShadowObjectListName;
     names.writableBuffers[0] = RadiaLightingStateName;
     names.writableBuffers[1] = RadiaTileLightsName;
     names.writableBuffers[2] = RadiaLightTilesName;
@@ -486,6 +516,7 @@ Result<void> BuildSlotMaps(ShaderSet& shaders, const SharedConstantSlotTable& sl
     const Request requests[] = {
         {opened.tileLights.entry, &opened.tileLightsSlots, RadiaTileLightsComputeType.name},
         {opened.shadow.entry, &opened.shadowSlots, RadiaLightShadowComputeType.name},
+        {opened.meshShadow.entry, &opened.meshShadowSlots, RadiaLightShadowComputeType.name},
         {opened.direct.entry, &opened.directSlots, RadiaDirectLightingComputeType.name}};
     for (const Request& request : requests) {
         const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(request.entry)};
@@ -565,10 +596,20 @@ Result<void> AddPasses(const SceneGpuFrame& frame, const RadiaLightingShaders& s
         return added;
     }
 
-    if (auto added = AddArgumentsPass(frame, shaders, buffers, buffers.tileArguments,
-                                      RadiaLightingStateTiles, 1);
+    if (auto added = AddArgumentsPass(
+            frame, shaders,
+            ArgumentsRequest{buffers.state, buffers.tileArguments, RadiaLightingStateTiles, 1});
         !added) {
         return added;
+    }
+
+    if (!inputs.shadowGrids.IsEmpty()) {
+        auto shadows = AddShadowGridPasses(frame, shaders, inputs, buffers.views);
+        if (!shadows) {
+            return Result<void>::Failure(shadows.Error());
+        }
+
+        buffers.shadows = shadows.Value();
     }
 
     if (auto added = AddLightingPasses(frame, shaders, inputs, targets, buffers); !added) {

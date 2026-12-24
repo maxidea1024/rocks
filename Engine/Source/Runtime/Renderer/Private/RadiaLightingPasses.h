@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <Graphics/PipelineState.h>
@@ -28,9 +29,26 @@ graphics::PipelineBindingNames ArgumentsNames() noexcept;
 graphics::PipelineBindingNames LightingNames() noexcept;
 graphics::PipelineBindingNames CombineNames() noexcept;
 
-// 공유 상수를 읽는 CS 셋의 자리를 찾는다.
+// 공유 상수를 읽는 CS 넷의 자리를 찾는다.
 Result<void> BuildSlotMaps(ShaderSet& shaders, const SharedConstantSlotTable& slots,
                            RadiaLightingShaders& opened) noexcept;
+
+// raw 읽기·쓰기 버퍼다. indirect면 간접 dispatch 인자로도 쓴다.
+Result<GraphBuffer> CreateRawBuffer(RenderGraph& graph, uint64 uints, const char* name,
+                                    bool indirect = false) noexcept;
+
+// counts의 firstState부터 count칸을 개수로 읽어 target에 간접 dispatch 인자를 쓴다. limit을 넘은
+// 개수는 0으로 본다.
+struct ArgumentsRequest {
+    GraphBuffer counts;
+    GraphBuffer target;
+    uint32 firstState = 0;
+    uint32 count = 0;
+    uint32 limit = NumericLimits<uint32>::Max();
+};
+
+Result<void> AddArgumentsPass(const SceneGpuFrame& frame, const RadiaLightingShaders& shaders,
+                              const ArgumentsRequest& request) noexcept;
 
 Result<GraphBufferView> RawView(RenderGraph& graph, GraphBuffer buffer,
                                 graphics::ViewAccess access) noexcept;

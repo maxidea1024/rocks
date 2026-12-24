@@ -240,6 +240,11 @@ public:
         return drawDistance_[row];
     }
 
+    // 거리장 그림자를 드리우지 않는 자기 표면까지의 거리(cm — 37.5i절)다.
+    float DistanceFieldSelfShadowBias(uint32 row) const noexcept {
+        return distanceFieldSelfShadowBias_[row];
+    }
+
     // 정점을 움직이는(WPO) 머티리얼이 켜져 있는가다(53.5절 — 끄기 거리는 view마다 셰이더가 본다).
     bool WorldOffsetActive(uint32 row) const noexcept {
         return rows_[row].worldOffsetActive;
@@ -589,6 +594,7 @@ private:
     Array<Color> wireframeColor_;
     Array<RenderCustomDepthDesc> customDepth_;
     Array<DrawDistanceRange> drawDistance_;
+    Array<float> distanceFieldSelfShadowBias_;
     Array<bool> evaluateWorldOffset_;
     Array<bool> worldOffsetWritesVelocity_;
     Array<double> worldOffsetDisableDistance_;

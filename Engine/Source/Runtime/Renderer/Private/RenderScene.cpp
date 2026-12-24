@@ -135,17 +135,17 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
     : allocator_(&allocator), id_(id), generation_(allocator), alive_(allocator), mesh_(allocator),
       localBounds_(allocator), localToWorld_(allocator), previousLocalToWorld_(allocator),
       actorWorldPosition_(allocator), flags_(allocator), wireframeColor_(allocator),
-      customDepth_(allocator), drawDistance_(allocator), evaluateWorldOffset_(allocator),
-      worldOffsetWritesVelocity_(allocator), worldOffsetDisableDistance_(allocator),
-      sortPriority_(allocator), sortDistanceOffset_(allocator), meshBounds_(allocator),
-      worldBounds_(allocator), dirtyPending_(allocator), negativeDeterminant_(allocator),
-      dirtyFrame_(allocator), shapeFrame_(allocator), transformFrame_(allocator),
-      teleportFrame_(allocator), rows_(allocator), kind_(allocator), skins_(allocator),
-      cloths_(allocator), clothScratchEntries_(allocator), clothScratchValues_(allocator),
-      dirtyRows_(allocator), removedRows_(allocator), movedThisFrame_(allocator),
-      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
-      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
-      heterogeneousVolumes_(allocator), terrains_(allocator) {
+      customDepth_(allocator), drawDistance_(allocator), distanceFieldSelfShadowBias_(allocator),
+      evaluateWorldOffset_(allocator), worldOffsetWritesVelocity_(allocator),
+      worldOffsetDisableDistance_(allocator), sortPriority_(allocator),
+      sortDistanceOffset_(allocator), meshBounds_(allocator), worldBounds_(allocator),
+      dirtyPending_(allocator), negativeDeterminant_(allocator), dirtyFrame_(allocator),
+      shapeFrame_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
+      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
+      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
+      removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
+      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
+      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -200,6 +200,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(wireframeColor_, rows);
     ensure(customDepth_, rows);
     ensure(drawDistance_, rows);
+    ensure(distanceFieldSelfShadowBias_, rows);
     ensure(evaluateWorldOffset_, rows);
     ensure(worldOffsetWritesVelocity_, rows);
     ensure(worldOffsetDisableDistance_, rows);
@@ -236,6 +237,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(wireframeColor_, rows);
     ResizeReserved(customDepth_, rows);
     ResizeReserved(drawDistance_, rows);
+    ResizeReserved(distanceFieldSelfShadowBias_, rows);
     ResizeReserved(evaluateWorldOffset_, rows);
     ResizeReserved(worldOffsetWritesVelocity_, rows);
     ResizeReserved(worldOffsetDisableDistance_, rows);
@@ -403,6 +405,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         if (!desc.localToWorld.IsFinite() || !desc.actorWorldPosition.IsFinite() ||
             !IsFiniteDistance(desc.maxDrawDistance) || !IsFiniteDistance(desc.minDrawDistance) ||
             !IsFiniteDistance(desc.worldPositionOffsetDisableDistance) ||
+            !IsFiniteDistance(static_cast<double>(desc.distanceFieldSelfShadowBias)) ||
             !math::IsFinite(desc.translucencySortDistanceOffset)) {
             Violation("add", add.id,
                       "transform or a distance is not finite, or a distance is "
@@ -422,6 +425,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         wireframeColor_[row] = desc.wireframeColor;
         customDepth_[row] = desc.customDepth;
         drawDistance_[row] = DrawDistanceRange{desc.minDrawDistance, desc.maxDrawDistance};
+        distanceFieldSelfShadowBias_[row] = desc.distanceFieldSelfShadowBias;
         evaluateWorldOffset_[row] = desc.evaluateWorldPositionOffset;
         worldOffsetWritesVelocity_[row] = desc.worldPositionOffsetWritesVelocity;
         worldOffsetDisableDistance_[row] = desc.worldPositionOffsetDisableDistance;

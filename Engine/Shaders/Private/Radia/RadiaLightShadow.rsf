@@ -1,16 +1,21 @@
 // 타일과 광원의 짝마다 가려짐을 구한다(엔진 셰이더 타입 RadiaLightShadowCompute — Docs/Design/Renderer 37.5h절 4.5, UE
 // LumenSceneDirectLightingShadowMask.usf와 LumenSceneDirectLightingSoftwareRayTracing.usf
 // LumenSceneDirectLightingTraceGlobalSDF). 짝 하나가 묶음 하나이고, 추적하는 view마다 한 번 부른다. texel마다 광원 함수
-// × 구름 × 그림자를 8 bit로 쓴다.
+// × 구름 × 그림자를 8 bit로 쓴다. RADIA_MESH_SHADOWS면 directional 광원은 그림자 격자가 덮는 곳에서 메시마다의
+// 거리장을 추적한다(37.5i절).
 #include "/Engine/Private/Radia/RadiaTileLighting.rsh"
 #include "/Engine/Private/DistanceField/GlobalDistanceFieldTrace.rsh"
+#if RADIA_MESH_SHADOWS
+#include "/Engine/Private/Radia/RadiaMeshShadow.rsh"
+#endif
 
 // 이보다 어두우면 추적하지 않는다.
 static const float RadiaShadowMinimum = 0.01;
 
 groupshared uint RadiaTexelVisibility[RadiaLightingTileTexels];
 
-float RadiaTraceShadow(ForwardLight light, RadiaLitSurface surface, float3 toLight, float NoL, uint2 texel) {
+// 전역 거리장을 추적한다.
+float RadiaTraceGlobalShadow(ForwardLight light, RadiaLitSurface surface, float3 toLight, float NoL, uint2 texel) {
     const uint4 control = RadiaLightingRoot.lightingControl;
     const float4 scale = RadiaLightingRoot.lightingScale;
     const bool directional = light.kind == ForwardLightKindDirectional;
@@ -31,6 +36,28 @@ float RadiaTraceShadow(ForwardLight light, RadiaLitSurface surface, float3 toLig
     ray.noiseFrame = control.z & 7u;
     const GlobalDistanceFieldHit hit = TraceGlobalDistanceField(ray);
     return hit.found ? 0.0 : 1.0;
+}
+
+float RadiaTraceShadow(uint lightIndex, ForwardLight light, RadiaLitSurface surface, float3 toLight, float NoL,
+                       uint2 texel) {
+    float visibility = 1.0;
+    bool traced = false;
+#if RADIA_MESH_SHADOWS
+    [branch]
+    if (light.kind == ForwardLightKindDirectional) {
+        uint2 list = uint2(0u, 0u);
+        traced = FindRadiaShadowList(lightIndex, surface.position, list);
+        if (traced) {
+            visibility = TraceRadiaMeshShadow(list, surface.position, normalize(toLight), NoL);
+        }
+    }
+#endif
+    [branch]
+    if (!traced) {
+        visibility = RadiaTraceGlobalShadow(light, surface, toLight, NoL, texel);
+    }
+
+    return visibility;
 }
 
 [numthreads(8, 8, 1)]
@@ -60,7 +87,7 @@ void RadiaLightShadowCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_Group
             [branch]
             if (visibility > RadiaShadowMinimum && light.castsShadows) {
                 const float NoL = dot(surface.normal, normalize(toLight));
-                visibility *= RadiaTraceShadow(light, surface, toLight, NoL, lit.atlasTexel + thread.xy);
+                visibility *= RadiaTraceShadow(lightIndex, light, surface, toLight, NoL, lit.atlasTexel + thread.xy);
             }
         }
     }

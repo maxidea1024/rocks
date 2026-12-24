@@ -2448,6 +2448,10 @@ Result<void> Renderer::BuildRadiaLighting(const RenderScene& scene) noexcept {
         return built;
     }
 
+    const usize directionalCount = radiaLighting_.lights.count - radiaLighting_.lights.local.Size();
+    BuildRadiaShadowGrids(scene.Lights(), first.lights.directional.View().Left(directionalCount),
+                          radia_.Settings().lighting, layout.Extent(layout.clipmapCount - 1),
+                          radiaLighting_.shadows);
     ReportForwardLightDrops(radiaLighting_.lights.records);
     if (radiaLighting_.lights.dropped > 0 && !radiaLightsOverLimitReported_) {
         radiaLightsOverLimitReported_ = true;
