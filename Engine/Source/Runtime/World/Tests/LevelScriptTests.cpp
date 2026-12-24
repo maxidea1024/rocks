@@ -606,6 +606,79 @@ TEST(LevelScript_AdoptionOrder) {
     }
 }
 
+namespace {
+
+// Tick 안 엔진 단계에서 레벨을 편입하고 미룬 레벨 스크립트를 깨운다(AdoptPreparedLevel의 순서).
+struct StageAdoption {
+    static Result<void> Run(World& world, const TickContext&, void* user) noexcept {
+        StageAdoption& stage = *static_cast<StageAdoption*>(user);
+        if (!stage.map.Handle().IsNull()) {
+            LevelAdoptOptions options;
+            options.deferLevelScript = true;
+            auto adopted = world.AdoptLevel(Move(stage.map), Move(options));
+            stage.adopted = adopted ? ErrorCode::None : adopted.Error();
+        }
+
+        auto finished = world.FinishLevelScript(stage.level);
+        stage.finished = finished ? ErrorCode::None : finished.Error();
+        return Result<void>::Success();
+    }
+
+    RootRef<Object> map;
+    ObjectHandle level;
+    ErrorCode adopted = ErrorCode::NotFound;
+    ErrorCode finished = ErrorCode::NotFound;
+};
+
+} // namespace
+
+// Tick 안에서 올라온 레벨도 LevelStreaming 단계에서 레벨 스크립트가 깨고, 다음 프레임에
+// 시작한다. 편입할 수 없는 다른 단계에서는 Busy이고 레벨 스크립트는 Constructed로 남는다.
+TEST(LevelScript_FinishesInsideLevelStreamingStage) {
+    ScriptFixture fixture(WorldKind::Game);
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto map = fixture.Build(1, ObjectTypeIdOf<TraceLevelScript>());
+    REQUIRE(map);
+    const ObjectHandle level = map.Value().Handle();
+    LevelScriptTrace trace;
+    fixture.Wire(level, trace);
+    const ObjectHandle script = fixture.Field(level);
+    REQUIRE(!script.IsNull());
+    StageAdoption streaming;
+    streaming.map = Move(map.Value());
+    streaming.level = level;
+    REQUIRE(world.SetEngineStage(EngineStage::LevelStreaming, &StageAdoption::Run, &streaming));
+    REQUIRE(world.Tick(FrameSeconds));
+    world.ClearEngineStage(EngineStage::LevelStreaming);
+    CHECK((streaming.adopted == ErrorCode::None && streaming.finished == ErrorCode::None));
+    REQUIRE(world.GetLevelScript(level) == script);
+    CHECK(world.GetActorState(script).Value() == ActorState::Initialized);
+    CHECK(trace.Find(script, Event::Awake) != LevelScriptTrace::NotFound);
+    CHECK(trace.Find(script, Event::Enable) != LevelScriptTrace::NotFound);
+    CHECK(trace.Find(script, Event::Start) == LevelScriptTrace::NotFound);
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(trace.Find(script, Event::Start) != LevelScriptTrace::NotFound);
+
+    auto other = fixture.Build(2, ObjectTypeIdOf<PlainLevelScript>());
+    REQUIRE(other);
+    const ObjectHandle deferred = other.Value().Handle();
+    LevelAdoptOptions options;
+    options.deferLevelScript = true;
+    REQUIRE(world.AdoptLevel(Move(other.Value()), Move(options)));
+    StageAdoption early;
+    early.level = deferred;
+    REQUIRE(world.SetEngineStage(EngineStage::TickableSubsystems, &StageAdoption::Run, &early));
+    REQUIRE(world.Tick(FrameSeconds));
+    world.ClearEngineStage(EngineStage::TickableSubsystems);
+    CHECK(early.finished == ErrorCode::Busy);
+    CHECK(world.GetActorState(world.GetLevelScript(deferred)).Value() == ActorState::Constructed);
+    REQUIRE(world.FinishLevelScript(deferred));
+    REQUIRE(world.Shutdown());
+}
+
 // 저장 때 꺼진 배치 Actor는 OnAwake만 받고 OnEnable은 없다. 레벨 스크립트 OnEnable은 그 Actor를
 // 켜진 것으로 세지 않고, 켜진 Actor는 모두 레벨 스크립트보다 먼저 켜진다.
 TEST(LevelScript_AdoptionDisabledActorAwakeOnly) {

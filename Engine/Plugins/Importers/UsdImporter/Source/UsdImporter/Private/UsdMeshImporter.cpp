@@ -13,11 +13,10 @@ constexpr StringView UsdSkeletalImporterName = "usd_skeletal_mesh";
 } // namespace
 
 UsdMeshImporter::UsdMeshImporter(bool skinned) noexcept {
-    static constexpr StringView extensions[] = {"usda", "usd"};
     info_.name = "usd_static_mesh";
     info_.version = 2;
     info_.id = {0xafd874c2b17f40aaULL, 0xb30e98630ba67b98ULL};
-    info_.extensions = extensions;
+    info_.extensions = mesh_import::UsdExtensions;
     static constexpr StringView prefixes[] = {"image:"};
     info_.rolePrefixes = prefixes;
     info_.outputType = TypeIdOf<StaticMesh>();

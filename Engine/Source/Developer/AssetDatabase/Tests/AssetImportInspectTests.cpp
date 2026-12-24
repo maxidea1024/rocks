@@ -1,6 +1,7 @@
 #include "AssetImportInspectTestSupport.h"
 #include "AssetImportSceneTestSupport.h"
 
+#include <AssetDatabase/AssetImportFile.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <Core/FileError.h>
 
@@ -370,6 +371,149 @@ TEST(AssetImportInspect_Rules) {
     REQUIRE(inspection.AddSource("part:0", "A.tpart", true));
     CHECK(inspection.AddSource("part:0", "B.tpart", true).Error() == ErrorCode::InvalidArgument &&
           inspection.sources.Size() == 1 && inspection.sources[0].path.View() == "A.tpart");
+}
+
+// 에셋을 만들지 않는 읽기다(10.14절 1): 주 파일과 꼭 필요한 옆 파일만 순서대로 읽는다. 실패하면
+// out은 그대로고 만든 파일이 없다.
+TEST(AssetImportInspect_ReadFile) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    InspectScene scene(env, sources, "inspect-read");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.base.layout, scene.base.Config(env));
+    REQUIRE(service.Initialize());
+    const String path = scene.base.Absolute(env.allocator, SceneFile);
+    const auto textOf = [](const AssetImportSource& source) noexcept {
+        return StringView(reinterpret_cast<const char*>(source.bytes.Data()), source.bytes.Size());
+    };
+
+    REQUIRE(scene.base.PutSource(
+        SceneFile, "value=1\nparts=?Parts/A.tpart,./Parts/B.tpart,?Parts/Gone.tpart"));
+    AssetImportFile file(env.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(service.ReadImportFile(path.View(), file, &failure));
+    REQUIRE(file.sources.Size() == 2 && file.storage.Size() == 2);
+    CHECK(file.sources[0].role == DefaultImportSourceRole && file.sources[0].path == path.View());
+    CHECK(file.sources[1].role == "part:1" && textOf(file.sources[1]) == "value=200" &&
+          file.sources[1].path.EndsWith("SourceArt/Parts/B.tpart"));
+    CHECK(!file.location.absolute && file.location.relative.View().EndsWith("House.tscene"));
+    CHECK(scene.scene.inner.calls == 0 && Matches(env, scene.base, service.Index()));
+
+    // 이동해도 view가 유효하다.
+    AssetImportFile moved = rocks::Move(file);
+    REQUIRE(moved.sources.Size() == 2);
+    CHECK(moved.sources[1].role == "part:1" && textOf(moved.sources[1]) == "value=200");
+
+    // 실패는 앞서 읽은 결과를 바꾸지 않는다.
+    const auto refuses = [&](StringView from, AssetDiagnosticCode code, ErrorCode error,
+                             uint64 detail) noexcept {
+        failure = {};
+        auto read = service.ReadImportFile(from, moved, &failure);
+        return !read && read.Error() == error && failure.code == code && failure.error == error &&
+               failure.detail == detail && moved.sources.Size() == 2 &&
+               textOf(moved.sources[1]) == "value=200";
+    };
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=Parts/A.tpart,Parts/Gone.tpart"));
+    CHECK(refuses(path.View(), AssetDiagnosticCode::MissingSource, ErrorCode::NotFound, 2));
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=http://site/x.tpart"));
+    CHECK(refuses(path.View(), AssetDiagnosticCode::MissingSource, ErrorCode::NotFound, 1));
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nbroken=1"));
+    CHECK(refuses(path.View(), AssetDiagnosticCode::InvalidSource, ErrorCode::CorruptData, 0));
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nbroken=2"));
+    CHECK(refuses(path.View(), AssetDiagnosticCode::UnsupportedSourceFormat, ErrorCode::Unsupported,
+                  0));
+    const String gone = scene.base.Absolute(env.allocator, "SourceArt/Gone.tscene");
+    CHECK(refuses(gone.View(), AssetDiagnosticCode::MissingSource, ErrorCode::NotFound, 0));
+    const String unknown = scene.base.Absolute(env.allocator, "SourceArt/House.unknown");
+    CHECK(refuses(unknown.View(), AssetDiagnosticCode::UnsupportedSourceFormat,
+                  ErrorCode::Unsupported, 0));
+    CHECK(
+        refuses("House.tscene", AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, 0));
+    CHECK(Matches(env, scene.base, service.Index()));
+}
+
+// 기록 위치는 오가도 같고(10.14절 5), 있는 파일인지를 함께 알린다. 실패하면 빈 글이다.
+TEST(AssetImportInspect_LocatesAndResolves) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    InspectScene scene(env, sources, "inspect-locate");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.base.layout, scene.base.Config(env));
+    const String path = scene.base.Absolute(env.allocator, SceneFile);
+    AssetSourceLocation location(env.allocator);
+    String found(env.allocator);
+    bool exists = true;
+    const auto errorOf = [](const Result<void>& result) noexcept {
+        return result ? ErrorCode::None : result.Error();
+    };
+    CHECK(errorOf(service.LocateImportFile(path.View(), location)) == ErrorCode::NotReady);
+    CHECK(errorOf(service.ResolveImportFile("Project", SceneFile, found, &exists)) ==
+              ErrorCode::NotReady &&
+          found.IsEmpty() && !exists);
+    REQUIRE(service.Initialize());
+
+    // 파일이 없어도 위치는 있다.
+    REQUIRE(service.LocateImportFile(path.View(), location));
+    CHECK(!location.absolute && !location.root.IsEmpty() &&
+          location.relative.View().EndsWith("House.tscene"));
+    exists = true;
+    REQUIRE(
+        service.ResolveImportFile(location.root.View(), location.relative.View(), found, &exists));
+    CHECK(found.View() == path.View() && !exists);
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1"));
+    REQUIRE(
+        service.ResolveImportFile(location.root.View(), location.relative.View(), found, &exists));
+    CHECK(found.View() == path.View() && exists);
+    REQUIRE(service.ResolveImportFile(location.root.View(), location.relative.View(), found));
+    CHECK(found.View() == path.View());
+
+    CHECK(errorOf(service.ResolveImportFile("NoSuchRoot", location.relative.View(), found,
+                                            &exists)) == ErrorCode::NotFound &&
+          found.IsEmpty() && !exists);
+    CHECK(errorOf(service.LocateImportFile("House.tscene", location)) ==
+          ErrorCode::InvalidArgument);
+}
+
+// 읽기의 할당 실패마다 OutOfMemory이고 out은 그대로다.
+TEST(AssetImportInspect_ReadFileAllocationFailures) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    InspectScene scene(env, sources, "inspect-read-oom");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.base.PutSource(SceneFile, "value=1\nparts=Parts/A.tpart,Parts/B.tpart"));
+    const String path = scene.base.Absolute(env.allocator, SceneFile);
+    TaggedFailAllocator failing(env.allocator);
+    AssetService service(failing, scene.base.layout, scene.base.Config(env));
+    REQUIRE(service.Initialize());
+    uint32 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        AssetImportFile file(failing);
+        AssetDiagnostic failure;
+        failing.FailOnAttempt(attempt);
+        auto read = service.ReadImportFile(path.View(), file, &failure);
+        const bool failed = failing.Failed();
+        failing.DisableFailure();
+        if (read) {
+            CHECK(file.sources.Size() == 3);
+            if (!failed) {
+                break;
+            }
+
+            continue;
+        }
+
+        CHECK(read.Error() == ErrorCode::OutOfMemory && failure.code == AssetDiagnosticCode::None &&
+              file.sources.IsEmpty() && file.storage.IsEmpty());
+        ++failures;
+    }
+
+    CHECK(failures > 0);
 }
 
 // 할당 실패마다 OutOfMemory이고 아무것도 남지 않는다.

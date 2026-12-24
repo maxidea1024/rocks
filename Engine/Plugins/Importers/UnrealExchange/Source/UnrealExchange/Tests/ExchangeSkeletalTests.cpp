@@ -21,6 +21,8 @@ namespace {
 constexpr StringView ColumnSkeletonPath =
     "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton";
 constexpr StringView ColumnPath = "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column.SK_Column";
+constexpr StringView ColumnPhysicsPath =
+    "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_PhysicsAsset.SK_Column_PhysicsAsset";
 constexpr StringView CubeSkeletonPath =
     "/Engine/EngineMeshes/SkeletalCube_Skeleton.SkeletalCube_Skeleton";
 constexpr StringView CubePath = "/Engine/EngineMeshes/SkeletalCube.SkeletalCube";
@@ -423,7 +425,7 @@ TEST(UnrealExchange_SkeletonEdits) {
 }
 
 // golden 스킨 메시 셋: 본·LOD 원본(가중치·morph 속성)·LOD 설정(이름 바꾼 행·enum 대응)·슬롯·
-// 스켈레톤 참조, 물리 에셋 경고.
+// 스켈레톤·물리 에셋 참조, 경고 없음.
 TEST(UnrealExchange_SkeletalMeshGolden) {
     SystemAllocator allocator;
     {
@@ -439,6 +441,10 @@ TEST(UnrealExchange_SkeletalMeshGolden) {
         REQUIRE(grid.TryAssign(GridMaterialPath) && skeletonPath.TryAssign(ColumnSkeletonPath));
         REQUIRE(references.Insert(Move(grid), gridId));
         REQUIRE(references.Insert(Move(skeletonPath), skeletonId));
+        const AssetId physicsId{Guid{0x73, 0x74}};
+        String physicsPath(allocator);
+        REQUIRE(physicsPath.TryAssign(ColumnPhysicsPath));
+        REQUIRE(references.Insert(Move(physicsPath), physicsId));
 
         ExchangeSkeletalMesh column(allocator);
         ExchangeMeshFailure failure;
@@ -470,13 +476,12 @@ TEST(UnrealExchange_SkeletalMeshGolden) {
               Near(lod.weightOfPrioritization, 1.0));
         REQUIRE(spec.slots.Size() == 1);
         CHECK(spec.slots[0].material == gridId && spec.slots[0].uvDensity.initialized);
-        CHECK(spec.skeleton == skeletonId && spec.sockets.IsEmpty() &&
-              spec.skinWeightProfiles.IsEmpty() && spec.minLod == 0 &&
+        CHECK(spec.skeleton == skeletonId && spec.physicsAsset == physicsId &&
+              spec.sockets.IsEmpty() && spec.skinWeightProfiles.IsEmpty() && spec.minLod == 0 &&
               !spec.virtualGeometry.enabled && spec.replaceSettingsOnReimport);
-        // 물리 에셋(범위 밖)만 Rocks 필드가 없다.
-        CHECK(column.Warnings().Size() == 1 &&
-              CountWarnings(column, AssetDiagnosticCode::UnsupportedSetting,
-                            MeshRow("PhysicsAsset"), "PhysicsAsset") == 1);
+        CHECK(MeshRow("PhysicsAsset") ==
+              static_cast<uint64>(ExchangeSkeletalMeshSettingRow::PhysicsAsset));
+        CHECK(column.Warnings().IsEmpty());
         PrintWarnings(column);
 
         // 참조가 없으면 스켈레톤·머티리얼을 비운다(서비스가 보조 스켈레톤을 만든다).
@@ -544,7 +549,6 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
             {"settings.Sockets", Sockets},
             {"settings.MinLod", R"({"Default": 1, "PerPlatform": []})"},
             {"settings.PositiveBoundsExtension", R"({"X": 1, "Y": 2, "Z": 3})"},
-            {"settings.PhysicsAsset", "null"},
             {"data.materials.0.Extra", "1"},
         };
         MeshAttempt attempt(allocator);
@@ -758,8 +762,7 @@ TEST(UnrealExchange_SkeletalMeshCloth) {
                             "PointWeightMaps") == 1 &&
               CountWarnings(attempt.mesh, AssetDiagnosticCode::ClothLodMapTrimmed, 0, "LodMap") ==
                   1);
-        // 메시 PhysicsAsset(범위 밖) 경고 하나를 더해 여섯이다.
-        CHECK(attempt.mesh.Warnings().Size() == 6);
+        CHECK(attempt.mesh.Warnings().Size() == 5);
         PrintWarnings(attempt.mesh);
 
         // references에 없는 physics asset은 비우고 알린다. lodMap [0]은 자르지 않는다.

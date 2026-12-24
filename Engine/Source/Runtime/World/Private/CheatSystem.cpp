@@ -19,6 +19,8 @@
 #include <World/CheatSet.generated.h>
 #include <World/WorldLog.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::CheatSystem)
+
 // 치트 집합 인스턴스·치트 콘솔 명령·인자 읽기다
 // (Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.4절).
 namespace rocks {

@@ -529,8 +529,9 @@ TEST(EnginePlume_EffectPhase) {
         return phase;
     };
     auto setBehavior = [&](EffectTickBehavior behavior) noexcept {
-        return fixture.On(component,
-                          [&](EffectComponent& value) noexcept { value.tickBehavior = behavior; });
+        return fixture.On(component, [&](EffectComponent& value) noexcept {
+            CHECK(value.SetTickBehavior(behavior));
+        });
     };
     REQUIRE(fixture.On(component, [](EffectComponent& value) noexcept {
         (void)value.Detach();
@@ -568,7 +569,7 @@ TEST(EnginePlume_EffectPhaseWithoutFrameData) {
     const SharedPtr<const PlumeSystemRuntimeData> early = fixture.source.Make();
     const ObjectHandle component = fixture.Spawn();
     REQUIRE(fixture.On(component, [](EffectComponent& value) noexcept {
-        value.tickBehavior = EffectTickBehavior::ForceLast;
+        CHECK(value.SetTickBehavior(EffectTickBehavior::ForceLast));
         CHECK(value.CalculatePhase() == PlumePreRenderPhase);
     }));
     REQUIRE(fixture.Load(component, SystemAsset, early));
@@ -727,7 +728,8 @@ TEST(EnginePlume_EffectDeactivateUntilComplete) {
 }
 
 // 컴포넌트 값은 새 인스턴스에 설정으로, 기존 인스턴스에 setter로 들어간다. 쓸 수 없는 warmup
-// override·고정 경계는 활성마다 한 번 경고한다(PUD176).
+// override는 활성마다 한 번 경고한다(PUD176 — 무효 고정 경계는 setter가 거절하므로 리플렉션 쓰기
+// 경로로 EnginePlumeEffectTimeTests.cpp가 본다).
 TEST(EnginePlume_EffectInstanceValues) {
     Fixture fixture;
     REQUIRE(fixture.started);
@@ -737,23 +739,22 @@ TEST(EnginePlume_EffectInstanceValues) {
     REQUIRE(fixture.On(component, [](EffectComponent& value) noexcept {
         value.randomSeedOffset = FirstSeedOffset;
         value.warmupOverride = EffectWarmupOverride{UnusableWarmupTicks, 1.0f / 15.0f};
-        value.fixedBounds = Box<double>{Vec3d(BoundsExtent, BoundsExtent, BoundsExtent),
-                                        Vec3d(-BoundsExtent, -BoundsExtent, -BoundsExtent)};
     }));
     REQUIRE(fixture.Load(component, SystemAsset, fixture.data));
     CHECK(logs.Count(WarmupWarning) == 1);
-    CHECK(logs.Count(BoundsWarning) == 1);
+    CHECK(logs.Count(BoundsWarning) == 0);
     REQUIRE(fixture.On(component, [](EffectComponent& value) noexcept {
         CHECK(value.Instance()->RandomSeedOffset() == FirstSeedOffset);
         value.randomSeedOffset = SecondSeedOffset;
         value.warmupOverride.Reset();
-        value.fixedBounds = Box<double>{Vec3d(-BoundsExtent, -BoundsExtent, -BoundsExtent),
-                                        Vec3d(BoundsExtent, BoundsExtent, BoundsExtent)};
+        CHECK(value.SetSystemFixedBounds(
+            Box<double>{Vec3d(-BoundsExtent, -BoundsExtent, -BoundsExtent),
+                        Vec3d(BoundsExtent, BoundsExtent, BoundsExtent)}));
         value.ResetSystem();
         CHECK(value.Instance()->RandomSeedOffset() == SecondSeedOffset);
     }));
     CHECK(logs.Count(WarmupWarning) == 1);
-    CHECK(logs.Count(BoundsWarning) == 1);
+    CHECK(logs.Count(BoundsWarning) == 0);
 }
 
 // ResetSystem은 같은 인스턴스를 처음부터 다시 돌린다.

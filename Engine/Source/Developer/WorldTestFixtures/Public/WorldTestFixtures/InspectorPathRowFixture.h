@@ -5,6 +5,7 @@
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/InstancedStruct.h>
 #include <World/Component.h>
 #include <WorldTestFixtures/InspectorFixture.h>
 
@@ -42,7 +43,7 @@ struct InspectorPathEntry {
 };
 
 // Inspector 필드 경로 행 fixture다(Docs/Design/RocksStrata 29장 ST6d 세부 9 ST6d7): struct 배열,
-// 단일 struct, Atomic struct, FlattenStruct, struct Map, 고급 필드.
+// 단일 struct, Atomic struct, FlattenStruct, struct Map, 고급 필드, InstancedStruct(ST6d9).
 ROCKS_CLASS()
 class InspectorPathProbeComponent final : public Component {
     ROCKS_GENERATED_BODY()
@@ -59,6 +60,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Paths") OrderedMap<int32, InspectorProbeRange> table;
     ROCKS_PROPERTY(Edit, Category = "Paths") int32 plain = 5;
     ROCKS_PROPERTY(Edit, Category = "Paths", Advanced) int32 rare = 6;
+    ROCKS_PROPERTY(Edit, Category = "Paths") InstancedStruct<> boxed;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Paths") InstancedStruct<> boxedShown;
 };
 
 } // namespace rocks::world_fixture

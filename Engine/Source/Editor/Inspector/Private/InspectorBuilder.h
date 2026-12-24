@@ -215,6 +215,7 @@ public:
 
 private:
     struct Entry;
+    class PathContents;
 
     // 스키마로 푼 필드 경로 행이다: frame은 끝 필드 앞까지의 경로·상태, counts는 지나는 배열들의
     // 원소 수 해시다.
@@ -265,6 +266,11 @@ private:
     Result<void> CollectEntry(const FieldSchema& field, const TypeSchema& owner,
                               StructView fieldStruct, Frame frame, StringView category,
                               const TypeSchema* categoryType, Array<Entry>& entries) noexcept;
+    // path의 InstancedStruct에 담긴 struct다. 자기 마디가 없는 자리(FlattenStruct 필드·경로 행이
+    // 지나는 필드)에 쓴다: 지을 때 모양을 표에 남겨 다시 읽기가 형 바뀜을 보고, 담긴 struct의
+    // lease를 표가 쥔다(leases의 맨 뒤). 비었거나 대상마다 다르거나 읽지 못하면 빈 view다. 오류는
+    // 할당 실패다.
+    Result<StructView> FlatContent(uint32 group, PropertyPath path) noexcept;
     // field의 범주 경로를 out에 둔다. 범주가 없으면 선언 타입 표시 이름이고 그 타입을 돌려준다
     // (있으면 null).
     Result<const TypeSchema*> CategoryOf(const FieldSchema& field, String& out) noexcept;

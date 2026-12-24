@@ -3,7 +3,8 @@
 // 부분 형상·겹친 같은 비용 modifier 포함), 형상이 바뀐 뒤 바뀐 tile만 다시 지으면 바뀐 형상의 전체
 // 빌드와 같음, 빈 tile commit은 지우기, 판, 다른 navmesh tile 거부, tile 자리 수, 경계 밖·정밀도
 // 밖 좌표, 빈 navmesh. 경계 바꾸기(4.10절 NV4a3b — UpdateBounds·BoundsChangedTiles). 문맥 사본
-// 빌드(4.10절 NV4b — worker에서 지은 tile, 잡은 때의 값, 다시 지은 navmesh의 commit 거부).
+// 빌드(4.10절 NV4b — worker에서 지은 tile, 잡은 때의 값, 다시 지은 navmesh의 commit 거부). 일부
+// 좌표만 든 navmesh(8.8절 NV9d — BuildSubset).
 #include <Navigation/NavMeshTileBytes.h>
 #include "NavTestGeometry.h"
 
@@ -940,6 +941,85 @@ TEST(NavTile_ContextKeepsCapturedState) {
     CHECK(empty.BuildSerial() == 0u);
     Result<NavTileData> nothing = NavMeshBuilder::BuildTile(empty, removed, geometry);
     CHECK(!nothing && nothing.Error() == ErrorCode::NotReady);
+}
+
+TEST(NavTile_SubsetMatchesFull) {
+    // 다른 형상으로 지은 navmesh의 문맥으로 지은 부분 navmesh가 그 형상의 전체 빌드와 같다.
+    const NavGeometry geometry = RichGeometry();
+    Result<NavMesh> full = BuildRich(geometry);
+    Result<NavMesh> source = BuildRich(NavGeometry());
+    REQUIRE(full);
+    REQUIRE(source);
+    SystemAllocator allocator;
+    Array<NavTileCoord> coords(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(source.Value(), coords));
+    REQUIRE(coords.Size() > 4u);
+
+    Result<NavMesh> all =
+        NavMeshBuilder::BuildSubset(source.Value(), coords.View(), geometry, nullptr);
+    REQUIRE(all);
+    CHECK(SameBytes(all.Value(), full.Value()));
+    CHECK(all.Value().BuildSerial() != source.Value().BuildSerial());
+    // 원래 navmesh는 읽기만 한다.
+    CHECK(source.Value().TileCount() == 0u);
+    CHECK(source.Value().Version() == 1u);
+
+    // 좌표의 차례는 상관없다.
+    Array<NavTileCoord> reversed(allocator);
+    for (usize i = coords.Size(); i > 0; --i) {
+        REQUIRE(reversed.TryPushBack(coords[i - 1]));
+    }
+
+    Result<NavMesh> shuffled =
+        NavMeshBuilder::BuildSubset(source.Value(), reversed.View(), geometry, nullptr);
+    REQUIRE(shuffled);
+    CHECK(SameBytes(shuffled.Value(), full.Value()));
+
+    WorkerScheduler scheduler(allocator);
+    REQUIRE(scheduler.Start({.workerCount = 3}));
+    Result<NavMesh> parallel =
+        NavMeshBuilder::BuildSubset(source.Value(), coords.View(), geometry, &scheduler);
+    CHECK(parallel);
+    CHECK(parallel && SameBytes(parallel.Value(), full.Value()));
+    REQUIRE(scheduler.Shutdown());
+
+    // 좌표 하나만 지으면 그 tile만 있고, 전체 빌드에서 꺼낸 것과 같은 byte다.
+    for (const NavTileCoord coord : coords) {
+        Result<NavMesh> one = NavMeshBuilder::BuildSubset(
+            source.Value(), Span<const NavTileCoord>(&coord, 1), geometry, nullptr);
+        REQUIRE(one);
+        Result<NavMesh> alone = BuildRich(NavGeometry());
+        REQUIRE(alone);
+        Result<NavTileData> tile = NavMeshBuilder::BuildTile(alone.Value(), coord, geometry);
+        REQUIRE(tile);
+        const bool empty = tile.Value().IsEmpty();
+        CHECK(one.Value().TileCount() == (empty ? 0u : 1u));
+        NavTileData tiles[] = {Move(tile.Value())};
+        REQUIRE(NavMeshBuilder::CommitTiles(alone.Value(), tiles));
+        CHECK(empty || SameBytes(one.Value(), alone.Value()));
+    }
+}
+
+TEST(NavTile_SubsetRejects) {
+    const NavGeometry geometry = RichGeometry();
+    Result<NavMesh> built = BuildRich(geometry);
+    REQUIRE(built);
+    // 경계 밖 좌표와 빈 목록은 tile 없는 navmesh다.
+    const NavTileCoord outside[] = {{40, 40}};
+    Result<NavMesh> nothing =
+        NavMeshBuilder::BuildSubset(built.Value(), outside, geometry, nullptr);
+    REQUIRE(nothing);
+    CHECK(nothing.Value().TileCount() == 0u);
+    Result<NavMesh> empty = NavMeshBuilder::BuildSubset(built.Value(), {}, geometry, nullptr);
+    REQUIRE(empty);
+    CHECK(empty.Value().TileCount() == 0u);
+
+    const NavTileCoord far[] = {{FarTile, 0}};
+    Result<NavMesh> rejected = NavMeshBuilder::BuildSubset(built.Value(), far, geometry, nullptr);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    const NavMesh none;
+    Result<NavMesh> missing = NavMeshBuilder::BuildSubset(none, outside, geometry, nullptr);
+    CHECK(!missing && missing.Error() == ErrorCode::NotReady);
 }
 
 } // namespace rocks::test::nav_tile_rebuild_tests_file

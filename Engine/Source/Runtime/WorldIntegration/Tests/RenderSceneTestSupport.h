@@ -1,6 +1,7 @@
 #pragma once
 
 #include <RenderBase/Tests/RecordingDevice.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/FrameArena.h>
@@ -30,6 +31,8 @@
 namespace rocks::test::render_scene_test_support {
 
 constexpr AssetId MeshAsset{Guid{0x52534d4553480000ull, 1}};
+// 시험 메시의 렌더 LOD 수다.
+constexpr uint32 MeshLodCount = 3;
 constexpr AssetId MaterialAsset{Guid{0x52534d4154000000ull, 2}};
 // 지정 cube 시험 텍스처다(Renderer 30.3절 RS7b5a — cube와 cube가 아닌 2D).
 constexpr AssetId CubeAsset{Guid{0x5253435542450000ull, 3}};
@@ -115,8 +118,13 @@ struct FakeResources final : public RenderSceneResources {
 
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {
         const Entry* entry = Find(mesh.asset);
-        if (entry == nullptr || !meshReady) {
+        if (entry == nullptr || !meshReady || (mesh.lod == waitingLod && !waitingLodFailed)) {
             return entry != nullptr;
+        }
+
+        if (mesh.lod == waitingLod) {
+            out.state = MeshRenderState::Failed;
+            return true;
         }
 
         out.state = MeshRenderState::Ready;
@@ -133,11 +141,11 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         // 섹션 → 슬롯 표다. skinned LOD는 lodSectionSlots가 있으면 그 LOD의 표다(섹션 보기 시험).
-        out.sectionMaterialIndices = mesh.kind == RenderMeshKind::Skinned &&
-                                             mesh.lod < MaxSkinnedLods &&
-                                             !lodSectionSlots[mesh.lod].IsEmpty()
-                                         ? lodSectionSlots[mesh.lod]
-                                         : Span<const uint32>(sectionSlots, sectionCount);
+        out.sectionMaterialIndices =
+            mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods &&
+                    !lodSectionSlots[mesh.lod].IsEmpty()
+                ? lodSectionSlots[mesh.lod]
+                : Span<const uint32>(sectionSlots, mesh.lod == twoSectionLod ? 2 : sectionCount);
         return true;
     }
 
@@ -297,10 +305,15 @@ struct FakeResources final : public RenderSceneResources {
     // 요청을 거부할 SVT다(null이면 없음).
     AssetId refusedVolume{};
     bool meshReady = true;
-    // 메시 섹션마다의 머티리얼 슬롯이다(기본 섹션 하나 → 슬롯 0).
+    // 메시 섹션마다의 머티리얼 슬롯이다(기본은 섹션 하나 → 슬롯 0만 쓴다).
     static constexpr usize MaxSections = 4;
-    uint32 sectionSlots[MaxSections] = {};
+    uint32 sectionSlots[MaxSections] = {0, 1};
     usize sectionCount = 1;
+    // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패다).
+    uint32 waitingLod = NumericLimits<uint32>::Max();
+    bool waitingLodFailed = false;
+    // 이 LOD만 section이 둘이다(머티리얼 slot 0·1).
+    uint32 twoSectionLod = NumericLimits<uint32>::Max();
     render::RenderMeshDesc meshDesc;
     // skinned 메시 기술(LOD마다)과 마지막으로 잡은 메시 키다.
     static constexpr uint32 MaxSkinnedLods = 4;
@@ -451,6 +464,7 @@ struct SceneRig {
                 mesh.asset = MeshAsset;
                 StaticMeshLoadInfo info(allocator);
                 info.materialSlotCount = 1;
+                info.renderLodCount = MeshLodCount;
                 return component.SetStaticMesh(mesh).IsOk() &&
                        info.renderSlotMaterials.TryPushBack(material).IsOk() &&
                        component.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();

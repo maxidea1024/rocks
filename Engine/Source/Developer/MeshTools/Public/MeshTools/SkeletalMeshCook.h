@@ -26,10 +26,12 @@ inline constexpr uint32 SkeletalMeshStreamingBulkAlignment = 4096;
 
 // 처리기 정체성이다(출력 배치 — 머리·renderData 채우기 — 가 바뀌면 버전 Guid를 바꾼다).
 // 2: 쿠킹 천 값과 천 섹션·매핑 stream(Docs/Design/ClothSimulation 8.9절). 3: 섹션 disabled
-// (Docs/Design/MeshEditor 5.6절). 4: 섹션 접선 다시 구하기(MeshEditor 8.6절).
+// (Docs/Design/MeshEditor 5.6절). 4: 섹션 접선 다시 구하기(MeshEditor 8.6절). 5: baked가 있는
+// inline 축소 LOD의 생성 판정(Docs/Design/MeshAnimationAssets 6.7.1절 4, 개정 43 — 너겟 키에는
+// 고른 원본이 들어 있어 아래 정체성은 그대로다).
 inline constexpr NuggetProcessorId SkeletalMeshCookProcessorId{
     Guid{0x524f434b534b4d43ull, 0x0000000000000001ull},
-    Guid{0x524f434b534b4d56ull, 0x0000000000000004ull}};
+    Guid{0x524f434b534b4d56ull, 0x0000000000000005ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·inverse-bind·LOD byte — 의 뜻이 바뀌면 버전을 올린다).
 // 2: 머리 버전 2·LOD 덩어리의 천 매핑 stream. 3: part 2 천 계산 값(LOD 덩어리는 part 3부터 —

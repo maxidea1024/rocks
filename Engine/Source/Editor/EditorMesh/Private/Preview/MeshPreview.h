@@ -1,0 +1,120 @@
+#pragma once
+
+#include "../MeshEditorWindow.h"
+
+#include <EditorFramework/Rendering/PreviewWorldHost.h>
+
+#include <Core/Delegate.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+#include <Object/Object.h>
+#include <World/SceneComponent.h>
+
+namespace rocks {
+class World;
+} // namespace rocks
+
+namespace rocks::editor {
+
+class EditorPreviewScene;
+class EditorPreviewViewport;
+class MeshPreviewState;
+class ShellSceneRendering;
+struct AssetEditorArgs;
+struct PanelSelfCheckContext;
+
+// 메시 편집기의 미리보기다(Docs/Design/MeshEditor 13.4절, RocksStrata 48.8절 AP4 — UE
+// SStaticMeshEditorViewport·SAnimationEditorViewport + FAdvancedPreviewScene). 미리보기 장면에 메시
+// 컴포넌트 하나를 놓고, 메시가 로드되면 바닥과 카메라를 맞춘다. 스킨 메시는 기준 자세다. 메시를
+// 보일 수 없으면 까닭을 글로 보인다. 창 상태(MeshPreviewState)의 LOD로 그린다.
+//
+// 사용 예(창 내용 짓기):
+//   auto preview = UniquePtr<MeshPreview>::TryMake(allocator, allocator);
+//   if (auto built = preview.Value()->Build(*args.editor, kind, state); !built) { return built; }
+//   ...preview.Value()->Viewport()를 Viewport 탭 내용으로...
+//   preview.Value()->Release();   // 문서를 닫기 전, 창보다 먼저
+//
+// 수명: state와 셸 서비스는 Release까지 산다. viewport 요소는 창이 더 쥘 수 있다(Release 뒤 안내
+// 글만 보인다). 스레드: UI 스레드 전용이다.
+class MeshPreview final : private PreviewWorldFrameClient {
+public:
+    explicit MeshPreview(Allocator& allocator) noexcept;
+    ~MeshPreview() noexcept;
+
+    MeshPreview(const MeshPreview&) = delete;
+    MeshPreview& operator=(const MeshPreview&) = delete;
+
+    // viewport와 장면을 짓는다. 장면을 만들 수 없으면(셸 렌더 없음·만들기 실패) viewport만 두고
+    // 성공이다 — 까닭은 로그와 안내 글이다(메시 세부는 그대로 편집할 수 있다). 오류: 문서가 에셋
+    // 문서가 아님 InvalidArgument, viewport 만들기의 오류, state 듣기의 오류.
+    Result<void> Build(const AssetEditorArgs& editor, MeshEditorKind kind,
+                       MeshPreviewState& state) noexcept;
+
+    // 장면을 부순다(여러 번 불러도 된다).
+    void Release() noexcept;
+
+    const SharedPtr<EditorPreviewViewport>& Viewport() const noexcept {
+        return viewport_;
+    }
+
+    // 미리보기 장면이 있는가다(시험).
+    bool HasScene() const noexcept {
+        return static_cast<bool>(scene_);
+    }
+
+    // 미리보기 장면이다(없으면 null).
+    EditorPreviewScene* Scene() const noexcept {
+        return scene_.Get();
+    }
+
+    // 메시 컴포넌트가 지금 그리는 LOD다(장면이 없으면 빈 값 — 시험·self-test).
+    Optional<int32> ShownLod() const noexcept;
+
+    // self-test 검사다: 메시가 로드돼 장면이 다 그려질 때까지 프레임을 돌리고 창을 캡처한다
+    // (StaticMeshPreview.ppm·SkeletalMeshPreview.ppm). context에 프레임·캡처 함수가 없으면 아무것도
+    // 보지 않고 참이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) const noexcept;
+
+private:
+    // 미리보기 메시 컴포넌트의 로드 상태와 경계다.
+    struct Target {
+        bool pending = true;
+        bool loaded = false;
+        ComponentBounds bounds{};
+    };
+
+    // --- PreviewWorldFrameClient --- (창 상태의 LOD를 컴포넌트에 주고 스킨 자세를 맞춘다)
+    void UpdateFrame(double seconds) noexcept override;
+
+    Result<void> BuildScene(const AssetEditorArgs& editor, AssetId mesh) noexcept;
+    Result<void> SpawnStatic(World& world, AssetId mesh) noexcept;
+    Result<void> SpawnSkeletal(World& world, AssetId mesh) noexcept;
+    Result<void> UpdateStatic(World& world, int32 forcedLodModel) noexcept;
+    Result<void> UpdateSkeletal(World& world, int32 forcedLodModel) noexcept;
+    Result<Target> ReadTarget() const noexcept;
+    // 로드된 메시의 경계다(기다리는 중이면 빈 값). 실패했으면 안내 글을 보인다.
+    Optional<Box<double>> TargetBounds() noexcept;
+    void OnStateChanged() noexcept;
+    void ReleaseScene() noexcept;
+
+    Allocator& allocator_;
+    MeshEditorKind kind_ = MeshEditorKind::Static;
+    MeshPreviewState* state_ = nullptr;
+    DelegateHandle stateChanged_{};
+    PreviewWorldHost* worlds_ = nullptr;
+    SharedPtr<EditorPreviewViewport> viewport_{};
+    UniquePtr<EditorPreviewScene> scene_;
+    ShellSceneRendering* scenes_ = nullptr;
+    ObjectHandle component_{};
+    // 미리보기 World는 Tick하지 않으므로 skinning 갱신 번호를 스스로 센다.
+    uint64 skinningFrame_ = 0;
+    bool failureShown_ = false;
+    bool updateFailureReported_ = false;
+};
+
+} // namespace rocks::editor

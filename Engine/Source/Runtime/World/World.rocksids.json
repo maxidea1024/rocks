@@ -7066,6 +7066,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldStreamingSettings::baseNavigationLayers",
+      "id": "9e30fdfd567d4666a940334999605c8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldStreamingSettings::enabled",
       "id": "5fed6d71c9da47008575c4726734ebf4",
       "aliases": [],
@@ -7089,6 +7096,13 @@
       "kind": "field",
       "name": "rocks::WorldStreamingSettings::mainGrid",
       "id": "8747db42fd7646eeb24c3d950ff9bba2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldStreamingSettings::navigationChunkSize",
+      "id": "94bb1f66944243d4a7a3cac74964b9fb",
       "aliases": [],
       "retired": false
     },

@@ -230,8 +230,10 @@ struct SpawnParams {
     // 소속 Level이다. null이면 영구 Level이다. 파괴 대기 중인 Level이면 Spawn이 Destroyed로
     // 실패한다.
     ObjectHandle level;
-    // hasTransform이면 FinishSpawning이 root SceneComponent의 상대 Transform으로 쓴다(root에 부모가
-    // 없으면 월드 Transform — UE SpawnTransform, 17.3절). root가 없으면 무시한다.
+    // hasTransform이면 FinishSpawning이 root SceneComponent에 쓴다(root 상대 Transform ×
+    // transform이 root의 월드 Transform이다 — UE SpawnTransform, 17.3절). root가 이미 있으면
+    // Component OnRegister 전에 쓰므로 OnRegister와 OnAwake가 옮긴 위치를 본다. OnRegister가 만든
+    // root는 등록을 마친 뒤, Actor OnAwake가 만든 root는 OnAwake 뒤에 쓴다. root가 없으면 무시한다.
     Transform transform;
     bool hasTransform = false;
     // 참이면 root의 클래스 기본 상대 Transform을 곱하지 않고 transform을 그대로 쓴다. 전에 있던
@@ -718,8 +720,9 @@ public:
     // 오류: 할당 실패.
     Result<void> CollectRequestedDestroys(Array<ObjectHandle>& out) const noexcept;
 
-    // Spawn 인자의 Transform을 아직 쓰지 않은 Actor(지연 Spawn 중이거나 OnAwake 안)의 루트가 놓일
-    // World 위치다. 이미 썼거나 루트나 인자가 없으면 NotFound, 나타낼 수 없는 합성이면 그 오류다.
+    // Spawn 인자의 Transform을 아직 쓰지 않은 Actor의 루트가 놓일 World 위치다. 지연 Spawn
+    // 중이거나, OnRegister나 OnAwake가 루트를 막 만들어 그 hook이 끝나기를 기다리는 때다. 이미
+    // 썼거나 루트나 인자가 없으면 NotFound, 나타낼 수 없는 합성이면 그 오류다.
     Result<Transform> GetPendingRootWorld(ObjectHandle actor) noexcept;
 
     // 레벨이 준 Actor인지다. 레벨 본문의 Actor와 배치를 펼친 Actor가 참이고, 게임이 만든 Actor와 이
@@ -1757,6 +1760,7 @@ public:
     // (Removing — 첫 요청에서 한 번, Actor 파괴를 큐에 넣기 전) 더한 순서로 부를 listener를
     // 더한다·지운다(Docs/Design/Ignis 14.6.6절). CreateLevel·persistent Level·EndPlay·Shutdown
     // 정리는 알리지 않는다. 조명을 다시 구우면 LightingDataChanged가 온다(SetLevelLightingData).
+    // 배치된 prefab까지 펼친 뒤에는 AdoptionFinished가 온다(NotifyLevelAdoptionFinished).
     // Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
     // 파괴는 알리지 않는다). listener는 hook이다 — 그 안의 편입(AdoptLevel)·파괴(DestroyLevel)·
     // Shutdown은 Busy다. owner는 그동안 살아 있어야 한다.
@@ -1771,6 +1775,20 @@ public:
     //   (void)world.AddLevelListener(&OnLevel, &registry);
     Result<void> AddLevelListener(LevelListener listener, void* owner) noexcept;
     Result<void> RemoveLevelListener(LevelListener listener, void* owner) noexcept;
+
+    // level의 편입이 끝났다고 레벨 listener에 LevelChange::AdoptionFinished를 알린다. 레벨 로더의
+    // AdoptPreparedLevel이 배치 펼치기·참조 되살리기·레벨 스크립트 깨우기 뒤에 부른다. AdoptLevel을
+    // 직접 쓰는 쪽은 펼칠 것을 마친 뒤 부른다(부르지 않으면 이 알림이 없다 —
+    // Docs/Design/WorldStreaming 4.10절).
+    // 오류: 이 World의 Level이 아니면 StaleHandle, 파괴를 요청한 Level이면 Destroyed, Adopted를
+    // 알리지 않은 Level이면 InvalidArgument, 이미 알렸으면 AlreadyExists, 레벨 listener에 알리는
+    // 중이면 Busy.
+    //
+    // 사용 예:
+    //   auto adopted = world.AdoptLevel(Move(root), Move(options));
+    //   /* 레벨에 딸린 것을 만든다 */
+    //   (void)world.NotifyLevelAdoptionFinished(adopted.Value().level);
+    Result<void> NotifyLevelAdoptionFinished(ObjectHandle level) noexcept;
 
     // 셀 스트리밍 소스 제공자를 더한다·뺀다(UE UWorldPartitionSubsystem::
     // RegisterStreamingSourceProvider — Docs/Design/WorldStreaming 4.2절). 스트리밍을 쓰지 않는
@@ -1902,7 +1920,8 @@ public:
     //   (void)world.SpawnLevelPlacements(adopted.Value().level);
     //   auto finished = world.FinishLevelScript(adopted.Value().level);
     //
-    // 오류: Created World InvalidArgument, 종료 중 ShuttingDown, hook 안 Busy, 모르는 Level
+    // 오류: Created World InvalidArgument, 종료 중 ShuttingDown, 편입할 수 없는 자리
+    // (CanAdoptLevelNow가 거짓 — LevelStreaming 단계 밖의 hook·Tick 안) Busy, 모르는 Level
     // StaleHandle, 파괴 대기 Level Destroyed, FinishSpawning의 오류.
     Result<void> FinishLevelScript(ObjectHandle level) noexcept;
 
@@ -2245,6 +2264,16 @@ public:
     //   const bool streamed = cell && cell.Value() != NoStreamingCell;
     //   const ObjectHandle baked = streamed ? world.MainLevel() : level;
     Result<int32> GetLevelStreamingCell(ObjectHandle level) const noexcept;
+
+    // level의 형상과 navigation modifier가 저장한 navmesh에 들어 있는지다
+    // (LevelAdoptOptions::baseNavigation — Docs/Design/Navigation 8.7절). 거짓이면 그 셀이 오르내릴
+    // 때마다 닿는 tile을 다시 지어야 한다. 셀이 아닌 Level은 늘 참이다. 이 World의 Level이 아니면
+    // StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto base = world.IsLevelBaseNavigation(level);
+    //   if (base && !base.Value()) { /* 닿는 tile을 다시 짓기 */ }
+    Result<bool> IsLevelBaseNavigation(ObjectHandle level) const noexcept;
 
     // level을 편입할 때 받은 레벨 조명 자료 AssetId다(LevelAdoptOptions::lightingData —
     // CreateLevel·자료 없는 편입은 빈 값, Docs/Design/Ignis 14.6.6절). 이 World의 Level이 아니면
@@ -2874,12 +2903,16 @@ private:
         AssetId levelAsset;
         // 편입 때 받은 스트리밍 셀 번호다(셀이 아니면 NoStreamingCell).
         int32 streamingCell = NoStreamingCell;
+        // 저장한 navmesh에 든 셀인지다(편입 옵션 — 셀이 아니면 참).
+        bool baseNavigation = true;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
         // 편입 때 받은 레벨 Transform이다(Docs/Design/Prefab 16.42.2절 T1 — 기본 identity).
         Transform levelTransform;
         // 레벨 listener에 Adopted를 알렸다(Removing은 이 Level만 알린다 — 14.6.6절).
         bool announced = false;
+        // 레벨 listener에 AdoptionFinished를 알렸다(한 번만 알린다).
+        bool adoptionFinished = false;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
         UniquePtr<LevelKeepAlive> keepAlive;
         // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는
@@ -3103,10 +3136,11 @@ private:
                                                   bool* failed = nullptr) noexcept;
     // 편집 World 모드의 생성 초기화(통로 Construct — ScriptRuntime 35장 32.110절 f3c-D2)다. Actor는
     // decode하지 않았으면 자기 Construct 뒤 Component마다 ConstructExternalComponent다(게임 경로
-    // Awake 순서). 예외: Spawn 중 C++ 등록
-    // hook(OnFrameworkComponentsRegistered·OnTransformUpdated)이 붙인 Component는 그
-    // AddComponent에서 바로 Construct되어 Actor보다 먼저다(게임 경로는 Actor Awake 뒤로 미룬다 —
-    // `$init`은 상수식·component 생성뿐이라 Sparks에서 보이는 차이가 없다, 32.111절 리뷰 N2).
+    // Awake 순서). 예외: Spawn 중 Component 등록을 마친 뒤의 C++
+    // hook(OnFrameworkComponentsRegistered, OnRegister가 만든 root를 놓을 때의
+    // OnTransformUpdated)이 붙인 Component는 그 AddComponent에서 바로 Construct되어 Actor보다
+    // 먼저다(게임 경로는 Actor Awake 뒤로 미룬다 — `$init`은 상수식·component 생성뿐이라 Sparks에서
+    // 보이는 차이가 없다, 32.111절 리뷰 N2).
     // Component는 한 번만(externalConstructed_), decode했거나 파괴 대기면 하지 않는다. 거짓이면
     // Faulted다: 실패한 Component는 이미 파괴 표시했고(MarkComponentDestroy), Actor와 나머지
     // Component는 호출자가 DestroyActorFor로 정리한다(N4).
@@ -3357,9 +3391,10 @@ private:
                                      Span<uint8> groupFailed = {}) noexcept;
     // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
     bool FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept;
-    // FinishSpawning의 깨우기 단계다(등록 → PreAwake → OnAwake → Component → Spawn Transform →
-    // PostAwake). 성공하면 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고 ActivateActor가
-    // 끈다 — 편집 World·파괴 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
+    // FinishSpawning의 깨우기 단계다(Spawn Transform → 등록 → PreAwake → OnAwake → Component →
+    // PostAwake. OnRegister가 만든 root는 등록 뒤에, OnAwake가 만든 root는 Component 단계 전에
+    // Spawn Transform을 받는다). 성공하면 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고
+    // ActivateActor가 끈다 — 편집 World·파괴 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
     Result<bool> AwakenActor(ObjectHandle actor) noexcept;
     // FinishSpawning의 켜기 단계다(Initialized → 활성이면 OnEnable → 시작 큐). AwakenActor가 참을
     // 돌려준 Actor에만 부른다. 생성 중 Enable이 외부 통로에서 Faulted면 Actor를 정리하고 그

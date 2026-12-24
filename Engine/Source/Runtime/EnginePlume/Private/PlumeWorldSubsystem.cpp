@@ -23,6 +23,10 @@ namespace {
 constexpr uint64 PlumeWorldHostSeed = 0;
 // 마지막 Plume phase 번호다(PreRender).
 constexpr uint32 PlumeLastPhase = PlumePhaseCount - 1;
+// 프레임 처음 항목(phase 0)의 priority다. 효과 컴포넌트 solo 보조 tick(priority −1)보다 먼저 돌아
+// 보조 tick이 늘 열린 프레임에서 돈다(PUD188 — solo 전환은 프레임 끝으로 미뤄지고 solo 인스턴스도
+// BeginFrame이 올린 호스트 시간을 본다). 다른 phase 항목은 0이라 보조 tick 뒤에 돈다.
+constexpr int32 PlumeFrameStartPriority = -2;
 
 } // namespace
 
@@ -67,6 +71,7 @@ void PlumeWorldSubsystem::PostInitialize(World& world) noexcept {
     for (uint32 phase = 0; phase < PlumePhaseCount; ++phase) {
         TickFunctionSettings settings;
         settings.phase = PlumePhaseTickPhase(phase);
+        settings.priority = phase == 0 ? PlumeFrameStartPriority : 0;
         if (auto registered =
                 world.RegisterSubsystemTickFunction(*this, static_cast<uint8>(phase), settings);
             !registered) {
@@ -327,6 +332,9 @@ PlumeWorldSubsystem::AddEffect(SharedPtr<const PlumeSystemRuntimeData> data, uin
     // 더하기가 첫 활성이다.
     record.activation = 1;
     record.transformWarned = false;
+    record.velocityWarned = false;
+    record.solo = false;
+    record.soloWarned = false;
     ++liveEffects_;
     const PlumeEffectHandle effect{index, record.generation};
     record.instance->SetCompletionHandler(PlumeCompletionHandler::CreateLambda(
@@ -454,6 +462,103 @@ Result<void> PlumeWorldSubsystem::SetEffectPhase(PlumeEffectHandle effect, uint3
     return moved;
 }
 
+Result<void> PlumeWorldSubsystem::SetEffectSolo(PlumeEffectHandle effect, bool solo) noexcept {
+    if (inGroupTick_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    EffectRecord* record = Find(effect);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 열린 프레임은 프레임 끝, 알림 중은 다음 경계에서 옮긴다(PUD188 — 한 프레임에 묶음과 보조
+    // tick이 같은 인스턴스를 두 번 돌리거나 한 번도 돌리지 않게).
+    if (host_->IsFrameOpen() || host_->IsBusy() || record->instance->IsForcedSolo() == solo) {
+        record->solo = solo;
+        return Result<void>::Success();
+    }
+
+    // home으로 돌아오는 인스턴스가 꺼진 묶음이면 완료 알림이 곧바로 온다 — 모았다가 보낸다.
+    ++deferNotices_;
+    auto set = host_->SetSolo(*record->instance, solo);
+    --deferNotices_;
+    if (!set) {
+        DispatchNotices();
+        return set;
+    }
+
+    record = Find(effect);
+    record->solo = solo;
+    if (!solo) {
+        RefreshPhase(effect);
+        record = Find(effect);
+    }
+
+    if (!solo && record->phase != record->placed) {
+        const uint32 phase = record->phase;
+        ++deferNotices_;
+        auto moved = MoveEffect(effect, phase);
+        --deferNotices_;
+        if (!moved) {
+            Log::Warning(LogEnginePlume,
+                         "Plume effect of {System} was not moved to phase {Phase} ({Error})",
+                         Find(effect)->data->name.View(), phase, ErrorCodeName(moved.Error()));
+        }
+    }
+
+    DispatchNotices();
+    return Result<void>::Success();
+}
+
+bool PlumeWorldSubsystem::IsEffectSolo(PlumeEffectHandle effect) const noexcept {
+    const EffectRecord* record = Find(effect);
+    return record != nullptr && record->solo;
+}
+
+Result<void> PlumeWorldSubsystem::TickSoloEffect(PlumeEffectHandle effect, PlumeAgeDriver& driver,
+                                                 float deltaTime) noexcept {
+    if (inGroupTick_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    EffectRecord* record = Find(effect);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 완료 함수가 효과 표를 바꿀 수 있으므로 기록을 다시 보지 않는다.
+    return PlumeTickAgeDriver(*host_, *record->instance, driver, deltaTime);
+}
+
+Result<void> PlumeWorldSubsystem::AdvanceEffect(PlumeEffectHandle effect, int32 ticks,
+                                                float deltaTime) noexcept {
+    if (inGroupTick_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    EffectRecord* record = Find(effect);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return host_->AdvanceSimulation(*record->instance, ticks, deltaTime);
+}
+
+Result<void> PlumeWorldSubsystem::AdvanceEffectByTime(PlumeEffectHandle effect, float seconds,
+                                                      float deltaTime) noexcept {
+    if (inGroupTick_) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    EffectRecord* record = Find(effect);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return host_->AdvanceSimulationByTime(*record->instance, seconds, deltaTime);
+}
+
 Result<uint64> PlumeWorldSubsystem::BeginEffectActivation(PlumeEffectHandle effect) noexcept {
     EffectRecord* record = Find(effect);
     if (record == nullptr) {
@@ -484,12 +589,21 @@ Result<uint32> PlumeWorldSubsystem::PlacedPhase(PlumeEffectHandle effect) const 
 void PlumeWorldSubsystem::RelocateEffects() noexcept {
     ++deferNotices_;
     for (usize index = 0; index < effects_.Size(); ++index) {
+        if (!effects_[index].live) {
+            continue;
+        }
+
+        const PlumeEffectHandle effect{static_cast<uint32>(index), effects_[index].generation};
+        // solo를 먼저 맞춘다: home으로 돌아온 인스턴스는 같은 경계에서 원하는 phase로 간다.
+        if (effects_[index].solo != effects_[index].instance->IsForcedSolo()) {
+            ReconcileSolo(effect);
+        }
+
         const EffectRecord& record = effects_[index];
         if (!record.live || record.phase == record.placed) {
             continue;
         }
 
-        const PlumeEffectHandle effect{static_cast<uint32>(index), record.generation};
         const uint32 phase = record.phase;
         if (auto moved = MoveEffect(effect, phase); !moved) {
             Log::Warning(LogEnginePlume,
@@ -500,6 +614,61 @@ void PlumeWorldSubsystem::RelocateEffects() noexcept {
 
     --deferNotices_;
     DispatchNotices();
+}
+
+void PlumeWorldSubsystem::ReconcileSolo(PlumeEffectHandle effect) noexcept {
+    EffectRecord* record = Find(effect);
+    if (record == nullptr) {
+        return;
+    }
+
+    const bool solo = record->solo;
+    auto set = host_->SetSolo(*record->instance, solo);
+    if (set) {
+        // solo 동안 다시 계산하지 않았으므로 home으로 돌아올 phase를 지금 정한다.
+        if (!solo) {
+            RefreshPhase(effect);
+        }
+
+        return;
+    }
+
+    // 알림은 부르는 쪽(RelocateEffects)이 모으므로 기록은 그대로 살아 있다.
+    record = Find(effect);
+    if (!record->soloWarned) {
+        record->soloWarned = true;
+        Log::Warning(LogEnginePlume,
+                     "Plume effect of {System} solo mode was not changed to {Solo} ({Error})",
+                     record->data->name.View(), solo, ErrorCodeName(set.Error()));
+    }
+
+    record->solo = record->instance->IsForcedSolo();
+}
+
+void PlumeWorldSubsystem::RefreshPhases() noexcept {
+    for (usize index = 0; index < effects_.Size(); ++index) {
+        const EffectRecord& record = effects_[index];
+        if (!record.live || record.solo) {
+            continue;
+        }
+
+        RefreshPhase(PlumeEffectHandle{static_cast<uint32>(index), record.generation});
+    }
+}
+
+void PlumeWorldSubsystem::RefreshPhase(PlumeEffectHandle effect) noexcept {
+    const EffectRecord* record = Find(effect);
+    if (record == nullptr || record->owner.phaseOf == nullptr || world_ == nullptr) {
+        return;
+    }
+
+    // 함수는 읽기만 한다(PlumeEffectPhaseFn 계약) — 그래도 값을 복사해 부르고 기록을 다시 찾는다.
+    const PlumeEffectOwner owner = record->owner;
+    const uint32 phase = owner.phaseOf(*world_, owner.component);
+    EffectRecord* refreshed = Find(effect);
+    if (phase < PlumePhaseCount && refreshed != nullptr) {
+        refreshed->phase = phase;
+    }
 }
 
 void PlumeWorldSubsystem::RemoveEmptyEntries() noexcept {
@@ -646,6 +815,7 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
             RemoveEmptyEntries();
         }
 
+        RefreshPhases();
         RelocateEffects();
         if (auto begun = host_->BeginFrame(static_cast<float>(context.deltaSeconds)); !begun) {
             if (!beginWarned_) {

@@ -136,6 +136,14 @@ public:
     // 열린 프레임(BeginFrame–EndFrame 사이)인가.
     bool IsFrameOpen() const noexcept;
 
+    // 호스트 Tick 중이거나 어느 묶음(solo 포함)이 알림 중인가다(08.23-Pu5h3cPhaseSoloTime.ko.md —
+    // 이때 solo API·전진·나이 갱신은 WrongContext다). World 연결이 solo 옮기기를 다음 경계로 미룰지
+    // 정할 때 쓴다.
+    //   if (!host.IsBusy()) { (void)host.SetSolo(*instance, true); }
+    bool IsBusy() const noexcept {
+        return Busy();
+    }
+
     // 인스턴스를 같은 컴파일 결과의 다른 묶음으로 옮긴다(UE TransferInstance — 실효 tick 무리가
     // 바뀔 때, 8.22.2절). 인스턴스 상태(입자·이벤트·매개변수·시드 offset·나이·tick 수)는 그대로이고
     // 묶음 상태(묶음 tick 수 — 시스템 VM 시드, 고정 틱 누적)는 옮기지 않는다. 이미 그 묶음이면

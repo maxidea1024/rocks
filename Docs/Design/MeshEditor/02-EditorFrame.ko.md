@@ -64,4 +64,4 @@
 
 1. **Toolbox·Find/Replace·에셋 가족 줄은 MX9다.** 그 전에는 배치에서 빠지고 가운데·오른쪽이 넓어진다. 기능 단계를 나눈 것이고 축소가 아니다.
 2. **편집 중 객체의 미리보기는 에디터 빌드 결과다.** UE는 메시 Build가 에디터 렌더 데이터를 곧바로 만든다. Rocks는 렌더 데이터가 쿠킹 산출물이라 미리보기 쪽 빌드가 따로 있다(MXD7). 보이는 결과는 같다.
-3. **Preview Scene Settings 프로필은 기본 하나부터다.** UE는 프로필 여럿(`UAssetViewerSettings`)을 프로젝트 설정에 둔다. 프로필 추가·저장은 MX5 세부에서 정한다.
+3. **Preview Scene Settings 프로필은 기본 하나부터다.** UE는 프로필 여럿(`UAssetViewerSettings`)을 엔진 기본값으로 준다. 프로필 추가·복제·삭제와 저장은 [13.7절](13-MX5SkeletalPreview.ko.md)이다.

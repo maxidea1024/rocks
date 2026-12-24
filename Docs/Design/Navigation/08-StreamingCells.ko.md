@@ -36,6 +36,8 @@
 | ND68 | 셀 통지 | `DynamicModifiersOnly`에서 agent마다 "바뀐 좌표" 집합을 둔다. 실행 중 바뀜이 닿은 좌표가 들어가고, 셀이 내려가도 남는다. 셀이 오르내려 생긴 등록·해제는 저장 navmesh에 든 요소면 바뀐 좌표만 다시 짓는다. 바뀐 좌표의 tile을 붙이면 다시 짓는다 | 저장한 그대로인 tile을 다시 짓지 않는 것은 UE와 같다. 바뀐 좌표를 다시 짓는 것은 다르다(차이 60): Rocks는 tile cache layer 대신 World 형상으로 다시 지으므로, 옆 셀이 없을 때 다시 지은 tile은 그 셀이 올라오면 고쳐야 한다 |
 | ND69 | 층에 든 Actor | 저장 navmesh에는 층이 없는 Actor와 `WorldStreamingSettings::baseNavigationLayers`의 층에 하나라도 든 Actor만 넣는다. 층은 셀 나누기의 묶음이 확정한 값이다(층이 섞인 묶음은 층이 없다). `Editor` 종류 층은 층이 없는 것으로 본다(쿠킹이 뺀다) | UE `BaseNavmeshDataLayers`(하나라도 들면 넣는다 — `IsInBaseNavmesh`). 셀과 다른 층 값을 쓰면 늘 올라오는 셀의 Actor가 저장 navmesh에서 빠질 수 있다. 지금 저장은 편집 World의 모든 Actor로 지은 navmesh를 내보내므로, 켜지 않은 층의 벽도 길을 막는다 |
 | ND70 | Tryout | 스트리밍을 켠 Tryout은 편집 World에서 내보낸 데이터를 나눠 쓴다. 편집 World가 navmesh를 짓지 않았으면 레벨 에셋에 저장된 데이터를 쓴다. 둘 다 없으면 ND67이다 | 형상으로 지으면 시작할 때 올라온 셀 밖에는 navmesh가 없다. 쿠킹한 게임과 결과도 다르다 |
+| ND71 | 나눠 붙이기 | 셀의 tile은 한 Tick에 정한 수까지만 붙이고 뗀다(NV9e). 시간이 아니라 수로 자른다. 아직 붙지 않은 좌표는 미상주 집합에 남아 `needsStreaming`으로 알린다. 주 데이터와 `Whole`은 지금처럼 한 번에 붙인다 | 기본 묶음의 붙이기가 한 프레임을 넘는다. 수로 자르면 기계와 부하에 상관없이 같은 Tick에 같은 tile이 붙는다. UE는 묶음을 한 번에 붙인다 |
+| ND72 | 자리 키우기 | tile의 데이터와 이음을 옮기지 않고 자리 배열만 새로 잡는다(NV9e). 자리 번호와 salt가 그대로라 tile ref도 그대로다. vendoring한 Detour에 함수를 하나 더한다(`Rocks.patch`) | 키우는 시간의 대부분이 tile 복사와 다시 잇기다 |
 
 `Dynamic` World와 활성 tile 모드(invoker)는 지금처럼 저장 데이터를 쓰지 않고 올라온 형상으로 짓는다(차이 27). 셀 데이터도 Debug 로그만 남기고 쓰지 않는다.
 
@@ -98,9 +100,9 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 2. 스트리밍 레벨이면 셀 나누기가 `BuildNavTileChunks`로 묶음을 만들어 공간 자료로 넣는다. 묶음만 든 셀도 생긴다. 그 셀의 본문은 Actor가 없는 `Level`이다.
 3. 셀마다 `WriteNavCellData`의 byte를 `StreamingCellRecord`의 새 칸 `navigationData`·`navigationCodec`·`navigationRawBytes`에 둔다. 배치와 codec은 셀 본문과 같다.
 4. 주 `navigationData`는 `WriteNavMainData`의 byte다.
-5. 스트리밍 레벨의 데이터를 열거나 나누지 못하면 Warning을 내고 navigation 데이터 없이 쿠킹한다. 스트리밍하지 않는 레벨은 지금처럼 Warning만 내고 byte를 그대로 옮긴다(5.6절). 할당 실패와 셀 배치 오류는 쿠킹을 멈춘다.
+5. 스트리밍 레벨의 데이터를 열거나 나누지 못하면 Warning을 내고 navigation 데이터 없이 쿠킹한다. 스트리밍하지 않는 레벨은 지금처럼 Warning만 내고 byte를 그대로 옮긴다(5.6절). 할당 실패와 셀 배치 오류는 쿠킹을 멈춘다. 할당 실패로 멈추는 것은 스트리밍하지 않는 레벨도 같다. 메모리가 모자라 navmesh만 빠진 패키지를 조용히 만들지 않으려는 것이다.
 6. tile이 하나도 없는 데이터(경계 volume이 없는 레벨 등)는 나누지 않고 `Whole` 그대로 옮긴다.
-7. 묶음이 있는데 주 격자가 `clientOnlyVisible`이면 Warning을 낸다: 전용 서버에는 navmesh가 없다(ND63).
+7. 묶음이 있는데 주 격자가 `clientOnlyVisible`이면 Warning을 낸다: 전용 서버에는 navmesh가 없다(ND63). 쿠킹과 Tryout이 함께 쓰는 셀 나누기가 로그로만 알리고, 쿠킹 진단 코드는 두지 않는다.
 
 - `navigationChunkSize`는 EditorOnly 칸이다. 저장·쿠킹 검사는 `enabled`일 때 100 cm(`NavMinTileChunkSize`) 미만이면 `InvalidStreamingSettings`다. 값은 본문 해시로 쿠킹 키에 든다. 처리기 버전 Guid를 올린다.
 - 굽는 레벨 인스턴스(월드 스트리밍 3.8절)의 안쪽 레벨 데이터는 쓰지 않는다. 편집 World의 navmesh가 안쪽 형상까지 보고 지은 바깥 레벨 데이터만 나눈다. 경계 volume은 바깥 레벨의 것만 세므로(ND16), 안쪽 레벨에만 있는 경계는 navmesh를 만들지 않는다.
@@ -125,6 +127,7 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
   3. 붙은 데이터도 형상 base도 없으면 주 데이터의 원점·높이·상자로 빈 navmesh를 새로 만든다(ND65·ND66). 앞 맵이 남긴 빈 navmesh는 버린다. 다른 레벨의 `Whole`이나 형상 base가 남아 있으면 그 navmesh에 5.5절 재배치로 붙인다.
   4. 좌표 목록을 navmesh 원점 기준으로 옮겨(5.5절 Δt) 적고, tile이 없는 좌표를 미상주 집합에 넣는다. 형상이나 다른 레벨의 tile이 이미 있는 좌표는 셀이 올라올 때 쌓기에 얹는다. agent 기록에 주 데이터의 이름·지문·원점·tile 폭과 주 Level을 적는다.
   - 데이터 모드다(ND20). 붙은 tile이 없어도 형상으로 짓지 않는다.
+  - tile 자리는 좌표 목록 수만큼 잡되 16,384개(`NavStreamingInitialTiles`)를 넘지 않는다. 그보다 큰 맵은 셀이 오르며 5.5절대로 두 배씩 키운다. 목록이 수백만인 맵이 시작할 때 자리를 모두 잡지 않게 하려는 것이다.
 - **셀 데이터(`Cell`)**
   1. 주 데이터 기록이 없으면 붙이지 않는다. 주 데이터를 버릴 때 이미 Warning을 냈으므로 Debug 로그다.
   2. agent마다 주 데이터 기록과 이름·지문·원점·tile 폭이 같아야 한다. 다르면 그 agent를 Warning과 함께 버린다. 셀마다 지문을 다시 계산하지 않고 주 데이터에서 읽은 값과 견준다.
@@ -133,14 +136,26 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
   - 셀 데이터에는 상자가 없으므로 경계를 고치지 않는다(`RefreshLevelBounds`를 부르지 않는다).
   - 셀에 데이터가 없으면 아무것도 하지 않는다. 그 셀에 navigation tile이 없다는 뜻이다.
 - **셀 떼기**: 5.5절과 같다. 빈 좌표는 지금 주 데이터의 목록에 있을 때만 미상주 집합으로 돌아간다. 주 맵이 사라졌으면 기다려도 오지 않기 때문이다.
-- **주 Level 떼기**: 주 데이터 기록·상자·좌표 목록·바뀐 좌표를 빼고, 목록에서 온 좌표를 미상주 집합에서 뺀다. 실행 중 지은 tile을 지우는 일(5.5절 유령 tile)은 맵 전체 상자를 훑지 않고 바뀐 좌표만 본다. 바뀐 좌표를 비우기 전에 한다.
-- **살아 있는 좌표**: 미상주 집합에 있는 좌표는 경계 안이어도 짓지 않는다. 주 데이터의 경계가 맵 전체라 지금 판정(`TileLive`)만으로는 올라오지 않은 셀 자리에 tile이 생긴다. 저장할 때 비어 있던 좌표는 목록에 없으므로 지금처럼 짓는다.
-- **진행 중인 job**: `Cell`을 붙이거나 뗄 때는 그 좌표의 job만 버리고 다시 쌓는다. 지금의 agent 전체 세대(`attachStamp`)를 올리면, 셀이 계속 오르내리는 동안 무관한 tile까지 되풀이해 버린다. 경계와 높이가 바뀌는 `Whole`·`Main`은 지금처럼 전체 세대를 올린다.
+- **주 Level 떼기**: 주 데이터 기록·상자·좌표 목록·바뀐 좌표를 빼고, 목록에서 온 좌표를 미상주 집합에서 뺀다. 실행 중 지은 tile을 지우는 일(5.5절 유령 tile)은 맵 전체 상자의 좌표를 훑지 않고 navmesh에 지금 있는 tile을 훑는다. 바뀐 좌표만 보면 NV9b 단계에서는 집합이 없고, 집합에 넣지 못한 좌표(할당 실패)의 tile이 남는다. 지운 자리는 미상주로 두지 않는다. 내려간 주 맵은 기다려도 오지 않기 때문이다. 다른 레벨의 `Whole`을 뗄 때는 5.5절대로 미상주로 둔다.
+- **살아 있는 좌표**: 미상주 집합에 있는 좌표는 경계 안이어도 짓지 않는다. 주 데이터의 경계가 맵 전체라 지금 판정(`TileLive`)만으로는 올라오지 않은 셀 자리에 tile이 생긴다. 저장할 때 비어 있던 좌표는 목록에 없으므로 지금처럼 짓는다. 막는 것은 주 데이터의 목록에 있는 좌표뿐이다. 따로 편입한 레벨의 `Whole`을 떼어 비운 좌표가 주 데이터의 경계 안이고 목록에 없으면, 형상으로 다시 지을 수 있다.
+- **진행 중인 job**: `Cell`을 붙이거나 뗄 때는 그 좌표의 job에 버림 표지(`NavTileJob::stale`)를 두고, 거둘 때 결과를 버린 뒤 좌표를 다시 쌓는다. 그때 미상주면 짓기 직전에 빠진다. 지금의 agent 전체 세대(`attachStamp`)를 올리면, 셀이 계속 오르내리는 동안 무관한 tile까지 되풀이해 버린다. 경계와 높이가 바뀌는 `Whole`·`Main`은 지금처럼 전체 세대를 올린다.
 - **링크 알림**: smart link 등록 확인(`WarnUnregisteredLevelLinks`)은 셀 Level에서 하지 않는다. 링크 Actor가 다른 셀에 있을 수 있고, 그 Actor가 올라오면 칠하기가 맞춘다.
-- 주 Level이 아닌 `Level`에 `Main`이나 `Cell`이 오거나, 셀 Level에 `Whole`·`Main`이 오면 Warning을 내고 쓰지 않는다. 셀 Level도 주 Level도 아닌 레벨(따로 편입한 레벨 인스턴스)의 `Whole`은 5.5절대로 붙인다.
+- 주 Level이 아닌 `Level`에 `Main`이나 `Cell`이 오거나, 셀 Level에 `Whole`·`Main`이 오면 Warning을 내고 쓰지 않는다. `Main`을 받은 주 Level이 아닌 레벨은 그 뒤 데이터가 없는 레벨로 다룬다. 셀 Level도 주 Level도 아닌 레벨(따로 편입한 레벨 인스턴스)의 `Whole`은 5.5절대로 붙인다.
 - 옮긴 레벨(레벨 Transform)은 스트리밍 레벨이 될 수 없으므로 여기서 다루지 않는다.
 
-비용: 셀 하나를 붙이는 일은 편입 한 번 안에서 끝난다(시간 예산은 셀 단위다 — 월드 스트리밍 4.6절). 기본값이면 묶음 하나에 tile이 최대 약 10,500개(1,024 m 칸, 10 m tile)라 한 프레임에 붙이기에 클 수 있다. tile 자리를 키우는 프레임은 지금 tile을 모두 옮기므로 더 크다. NV9b에서 둘 다 재고 이 절에 적는다. 한 프레임 예산을 크게 넘으면 묶음을 여러 프레임에 나눠 붙이는 단계를 더한다.
+### 비용(2026-12-24 측정)
+
+셀 하나를 붙이는 일은 편입 한 번 안에서 끝난다(시간 예산은 셀 단위다 — 월드 스트리밍 4.6절). `StreamingBench`가 2,048 m 바닥(tile 43,264개, 폭 988 cm)을 묶음 크기 셋으로 나눠 모두 올렸다 내린다. Development, i5-13600KF, 네 번 잰 범위이고 다른 빌드가 함께 돌고 있었다. 붙이기와 떼기는 평균, 자리 키우기는 평균과 가장 긴 값이다.
+
+| 묶음 | tile 최대 | 붙이기 | 자리 키우기가 든 붙이기 | 떼기 | 다음 프레임 |
+|---|---|---|---|---|---|
+| 256 m | 676 | 1.3–1.7 ms | 45–72 ms, 최대 64–110 ms | 0.8–1.0 ms | 0.02 ms |
+| 512 m | 2,704 | 5.4–9.6 ms | 44–51 ms, 최대 57–64 ms | 2.9–3.4 ms | 0.02–0.05 ms |
+| 1,024 m(기본) | 10,816 | 22.5–25.3 ms | 55–95 ms, 최대 71–151 ms | 12–25 ms | 0.04–0.08 ms |
+
+- navigation 데이터가 없는 셀의 편입은 0.003 ms 이하다. 위 시간은 모두 tile 몫이고 tile 하나에 약 2.1 µs다.
+- 자리는 16,384개에서 65,536개까지 두 번 키웠다. 키우는 프레임은 묶음 크기와 상관없이 길다. 지금 tile을 모두 복사하고 이웃을 다시 잇기 때문이다.
+- 기본 묶음은 한 프레임(60 Hz에서 16.7 ms)을 넘고, 자리 키우기는 몇 배를 넘는다. 그래서 여러 프레임에 나눠 붙이는 NV9e를 더한다. 그 전까지는 `navigationChunkSize`를 줄이면 붙이기는 짧아지지만 자리 키우기는 그대로다.
 
 ## 8.7 `DynamicModifiersOnly`(NV9c)
 
@@ -153,7 +168,8 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
   - NV9c에서는 층 없는 셀만 true다. NV9d가 목록을 더한다.
 - **스트리밍 통지**: 저장 셀이 오르내려 생긴 통지다. 둘 가운데 하나다.
   - 편입 창(5.5절) 안에서 온 등록·값 바뀜·이동.
-  - 소유 Level이 파괴 대기(`IsLevelPendingDestroy`)일 때 온 해제. 게임이 먼저 파괴한 Actor의 해제는 그때 Level이 파괴 대기가 아니므로 실행 중 바뀜이다.
+  - 소유 Level이 파괴 대기(`IsLevelPendingDestroy`)일 때 온 해제. 해제는 Tick 끝에 오므로 게임이 같은 프레임에 먼저 파괴한 Actor도 Level이 파괴 대기일 수 있다. 파괴 이유(`Component::GetEndReason()`)가 `Destroyed`면 실행 중 바뀜이다. 먼저 정해진 이유가 남는다.
+- **앞 맵의 레벨**: 새 주 데이터가 붙을 때 이미 파괴 대기인 레벨과 앞 맵의 셀이다. 그 Actor의 통지는 새 맵이 붙은 뒤에도 온다. 파괴 이유와 상관없이 스트리밍 통지로 본다. 이 레벨들이 World에서 모두 사라지면 잊는다.
 - **실행 중 바뀜**: 그 밖의 모든 통지다. 저장 셀이 아닌 셀의 등록·해제와, 따로 편입한 레벨의 통지도 여기에 든다.
 - **바뀐 좌표**: agent마다 두는 좌표 집합이다. 저장한 내용과 지금 World가 다를 수 있는 좌표다.
 
@@ -163,14 +179,14 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 2. **스트리밍 통지**: 닿은 좌표 가운데 바뀐 좌표만 쌓는다. 저장한 그대로인 tile과 저장할 때 비어 있던 좌표는 그대로 둔다.
 3. **한 Tick의 차례**: 실행 중 바뀜을 먼저 처리하고 스트리밍 통지를 나중에 처리한다. 같은 Tick에 온 둘의 순서에 결과가 달라지지 않는다.
 4. **붙인 뒤**: 붙인 tile의 좌표가 바뀐 좌표면 쌓는다. 셀이 내려가 있는 동안 바뀐 것과, 전에 바뀌었다가 저장본으로 되돌아온 것이 모두 다시 반영된다. 파괴한 문도 되살아나지 않는다. 다시 지을 때까지 몇 프레임은 저장 당시 tile이 보인다.
-5. **셀을 떼도 바뀐 좌표는 남는다.** 새 주 데이터가 붙거나 주 Level이 내려갈 때만 비운다. 크기는 맵의 tile 좌표 수를 넘지 않는다.
+5. **셀을 떼도 바뀐 좌표는 남는다.** 새 주 데이터가 붙거나 주 Level이 내려갈 때만 비운다. 크기는 맵의 tile 좌표 수를 넘지 않는다. 새 주 데이터가 붙기 전에 쌓인 통지는 앞 맵에서 일어난 일이므로 모두 스트리밍 통지로 바꾼다. 맵을 한 프레임 안에 바꿔도 앞 맵의 바뀜이 새 맵에 적히지 않는다.
 6. **형상 고정**
    - 고정 뒤 편입한 저장 셀의 형상은 그 셀에 navigation 데이터가 없어도 고정 형상에 더한다. 그 상자를 스트리밍 통지로 쌓는다(규칙 2). 그 형상 없이 다시 지은 옆 tile이 여기서 고쳐진다.
    - 셀이 내려가면 지금처럼 고정 형상에서 뺀다. 좌표 목록에 있는 tile은 그대로 둔다. 바닥 형상이 사라졌다고 다시 지으면 tile에 구멍만 난다. 목록에 없는 바뀐 좌표(저장할 때 비어 있던 자리에 실행 중 지은 tile)는 쌓는다. 떼어 줄 셀이 없으므로 다시 지어 지워야 한다.
    - 저장 셀이 아닌 셀의 형상은 고정 형상에 넣지 않는다. 처음 고정할 때 이미 올라와 있어도 뺀다. `Static`의 결과와 같게 하려는 것이다.
 7. **진행 중인 job**: 좌표는 쌓을 때 이미 바뀐 좌표에 들어 있다. job이 도는 동안 옆 셀이 올라와도 규칙 2가 그 좌표를 다시 쌓고, 대기 처리는 앞 job이 끝난 뒤 한 번 더 짓는다.
-8. **전체 다시 짓기 요청**: 맵 전체 경계를 훑지 않는다. 쌓기에 있는 좌표와 바뀐 좌표를 쌓고, 쌓은 좌표를 모두 바뀐 좌표에 넣는다. 잃어버린 통지가 어느 좌표였는지 모르기 때문이다.
-9. **시작 전 편입**: 색인을 켜기 전에 온 통지는 지금처럼 버리고 `FillModifierIndex`가 World를 훑는다. 이때 저장 셀이 아닌 셀과 따로 편입한 레벨의 modifier·링크는 실행 중 바뀜으로 다룬다(규칙 1). 저장 셀의 요소는 저장한 그대로로 본다. 시작 전에 게임 코드가 주 Level에 만든 modifier도 그렇게 보는 것은 NV5d와 같은 한계다.
+8. **전체 다시 짓기 요청**: 맵 전체 경계를 훑지 않는다. 쌓기에 있는 좌표와 바뀐 좌표를 쌓고, 쌓은 좌표를 모두 바뀐 좌표에 넣는다. 잃어버린 통지가 어느 좌표였는지 모르기 때문이다. 아직 처리하지 않은 실행 중 바뀜의 영역은 버리기 전에 바뀐 좌표에 적는다. 올라오지 않은 좌표에 닿은 바뀜이 여기서 사라지지 않는다. 대기 중인 링크와 nav 관여 Component는 색인을 다시 채우기 전에 처리한다. 채우고 나면 옛 상자를 알 수 없다.
+9. **시작 전 편입**: 색인을 켜기 전에 온 통지는 지금처럼 버리고 `FillModifierIndex`가 World를 훑는다. 이때 저장 셀이 아닌 레벨의 modifier·링크·nav 관여 Component는 실행 중 바뀜으로 다룬다(규칙 1). 층에 든 셀, 따로 편입한 레벨, 영구 Level이 여기에 든다. 저장 셀의 요소는 저장한 그대로로 본다. 시작 전에 게임 코드가 주 Level에 만든 modifier도 그렇게 보는 것은 NV5d와 같은 한계다. 실행 중에 새 주 데이터가 붙을 때도 같다. 그때 World에 남아 있는 다른 레벨의 요소를 실행 중 바뀜으로 다룬다. 이 규칙은 주 데이터를 가진 agent만 따른다.
 
 집합에 넣다가 할당에 실패하면 전체 다시 짓기를 요청한다(지금 dirty 처리와 같다).
 
@@ -185,13 +201,32 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 | nav 관여 Component(`QueueRelevant`·`UnregisterNavRelevant`) | 대기 집합을 표지가 있는 표로 바꾼다. 한 프레임에 둘 다 오면 실행 중 바뀜이 이긴다 |
 | 처음 형상 고정(`FreezeWorldGeometry`) | 저장 셀이 아닌 셀의 형상을 거른다 |
 
-한계: 다시 짓는 tile에 닿는 형상이 아직 올라오지 않은 셀에 있으면 그 형상 없이 짓는다. 그 셀이 올라오면 규칙 6이 다시 짓는다.
+한계
+
+- 다시 짓는 tile에 닿는 형상이 아직 올라오지 않은 셀에 있으면 그 형상 없이 짓는다. 그 셀이 올라오면 규칙 6이 다시 짓는다.
+- 전체 다시 짓기에서 색인 채우기까지 할당에 실패하면 다음 Tick에 다시 한다. 그 사이에 온 통지는 놓친다. 붙어 있는 좌표는 규칙 8이 모두 다시 짓고, 올라오지 않은 좌표의 바뀜만 빠진다.
+
+셀로 나누지 않은 맵에서 NV5d와 달라지는 것은 nav 관여 Component뿐이다. modifier volume과 같은 규칙이 된다.
+
+- 편입 창 안에서 온 nav 관여 Component의 통지는 그 레벨의 데이터로 막 붙인 좌표를 다시 짓지 않는다.
+- 시작 전에 있던 nav 관여 Component도 색인에 든다. 실행 중에 바뀌거나 없어지면 그 자리를 다시 짓는다.
 
 ## 8.8 저장 navmesh에 드는 층(NV9d)
 
-- `WorldStreamingSettings`에 `Array<SoftObjectRef<WorldLayerAsset>> baseNavigationLayers`(EditorOnly, 기본 빈 목록)를 더한다. 맵 `layers`에 없는 층은 저장 검사가 `InvalidStreamingSettings`로 막는다.
-- 내보내기는 스트리밍 레벨에서 빼야 할 요소가 닿는 좌표를 모은다. 뺄 Actor는 묶음이 확정한 `Runtime` 층이 있고, 그 가운데 목록에 든 층이 하나도 없는 Actor다. 셀 나누기와 같은 묶음 함수를 쓰므로 `baseNavigation`이 false인 셀의 Actor와 정확히 같다. 그 좌표만 그 요소를 뺀 입력으로 다시 지어 데이터에 담는다. 편집 World의 navmesh는 바꾸지 않는다.
-- 층의 종류는 부르는 쪽(LevelAssetsEditor)이 읽어 "뺄 Actor" 목록으로 넘긴다. Navigation은 층 에셋을 모른다.
+- `WorldStreamingSettings`에 `Array<SoftObjectRef<Object>> baseNavigationLayers`(EditorOnly, 기본 빈 목록)를 더한다. 맵 `layers`에 없는 층은 저장 검사가 `InvalidStreamingSettings`로 막는다.
+- **뺄 Actor**: 묶음이 확정한 `Runtime` 층이 있고, 그 가운데 목록에 든 층이 하나도 없는 Actor다. LevelAssetsEditor가 저장할 스트리밍 행을 셀 나누기와 같은 함수(`BuildStreamingPartition`)로 나눠, `baseNavigation`이 false인 셀의 행을 Actor로 바꾼다. 배치 행은 그 배치가 펼친 Actor 모두다. 쿠킹처럼 굽는 레벨 인스턴스의 행과 그것을 가리키는 참조를 먼저 뺀다. 남겨 두면 인스턴스에 붙은 Actor의 층이 섞여 저장과 쿠킹의 판정이 갈린다. 셀의 `baseNavigation`을 적는 쪽도 같은 판정 함수를 쓴다. Navigation은 층을 모르고 Actor 목록만 받는다.
+- **내보내기**: `NavigationSystem::ExportLevelData(level, excludedActors, out)`이다. 목록이 비면 지금처럼 편집 navmesh의 tile을 그대로 쓴다. 목록이 있으면 agent마다 다음을 한다.
+  1. 뺄 Actor의 Component가 색인에 낸 상자와 링크 상자로 `AppendDirtyTiles`를 불러, 레벨 상자 안에서 바뀔 수 있는 좌표를 모은다.
+  2. 그 좌표들의 입력 범위에 닿는 요소를 색인에서 모아 뺄 요소를 거르고, 한 번에 handle 순으로 수집한다. 링크 표에서도 뺄 Component의 링크를 거른다.
+     남는 링크 가운데 끝점이 뺄 Actor 위에 떨어져 있던 것은 그 Actor를 무시하고 다시 투영한 점을 쓰고, 1의 좌표에 그 링크의 옛 상자와 새 상자를 더한다. 링크 표 자체는 바꾸지 않는다.
+  3. `NavMeshBuilder::BuildSubset`이 편집 navmesh와 같은 원점·높이 범위·설정으로 그 좌표만 든 navmesh를 짓는다(worker와 함께).
+  4. 데이터를 쓸 때 그 좌표는 새 navmesh의 tile을, 나머지는 편집 navmesh의 tile을 쓴다. 새로 지어 비면 그 좌표에는 tile이 없다.
+  - 결과 byte는 뺄 Actor 없이 처음부터 지은 navmesh를 내보낸 것과 같다. 편집 World의 navmesh는 바꾸지 않는다.
+  - 경계 volume은 층과 무관하게 모두 쓴다. 층에 따라 데이터의 상자가 바뀌면 주 데이터의 좌표 목록과 맞지 않는다.
+  - 색인이 모든 요소를 따라가는 `Dynamic` World(편집 World는 늘 그렇다)만 목록을 받는다. 다른 World는 `Unsupported`다.
+- **레벨 인스턴스의 안쪽 레벨**: 지금 편집 World에는 안쪽 레벨이 없다(`LevelInstanceActor`는 Game·Tryout World에서만 읽는다). Strata가 안쪽 레벨을 편집 World에 펼치는 단계는, 층을 물려받아 `baseNavigation`이 false인 셀에 구워질 안쪽 Actor도 이 목록에 넣어야 한다.
+- **층의 종류**: 저장은 스트리밍을 켠 레벨에 층이 있는 행이 있을 때만 층 에셋을 열어 읽고, 저장이 연 패키지는 닫는다. Tryout은 셀을 나누려고 이미 읽은 값을 쓴다. 읽지 못하면 Warning을 남기고 저장된 navigation 데이터를 그대로 둔다(내비게이션 때문에 저장을 막지 않는다).
+- **옛 데이터**: 목록이나 층을 바꾸고 편집 navmesh를 짓지 않은 채 저장하면 옛 데이터가 남고, 셀의 `baseNavigation`은 새 목록을 따른다. 이 세션에서 navmesh를 짓지 않은 모든 저장과 같은 규칙이고, 저장이 남기는 "저장된 데이터를 그대로 둔다" 로그가 이것도 알린다. 층 에셋의 종류만 바꿔도 레벨을 다시 저장해야 데이터가 바뀐다.
 - Static 게임에서는 층을 켜도 navmesh가 바뀌지 않는다. UE와 같다. 층에 따라 길이 바뀌어야 하면 `DynamicModifiersOnly`의 modifier나 `Dynamic`을 쓴다.
 
 ## 8.9 단계
@@ -199,9 +234,10 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | NV9a | 형식 판 2, `NavLevelDataSplit`, 셀 나누기의 공간 자료(월드 스트리밍 3.11절). 쿠킹 출력은 아직 바꾸지 않는다(`Whole` 그대로) | WS7 |
-| NV9b | `navigationChunkSize`, 쿠킹이 나눠 싣기, 셀 칸 읽기, `Main`·`Cell` 붙이기와 떼기, 살아 있는 좌표(8.6절), Tryout, 붙이는 시간 측정 | NV9a |
+| NV9b | `navigationChunkSize`, 쿠킹이 나눠 싣기, 셀 칸 읽기, `Main`·`Cell` 붙이기와 떼기, 살아 있는 좌표(8.6절), Tryout. 붙이는 시간은 NV9c와 함께 처음 빌드할 때 재서 push 전에 8.6절에 적는다 | NV9a |
 | NV9c | `baseNavigation` 칸, `DynamicModifiersOnly`(8.7절) | NV9b |
 | NV9d | `baseNavigationLayers`(8.8절) | NV9c |
+| NV9e | 셀 tile을 여러 프레임에 나눠 붙이고 떼기, tile을 다시 잇지 않는 자리 키우기(ND71·ND72, 8.6절 비용). 상세 규칙은 단계를 시작할 때 이 장에 적는다 | NV9d |
 
 나눠 쓰는 쿠킹과 읽는 로더를 같은 단계에 둔다. 따로 두면 그 사이에 쿠킹한 스트리밍 맵에는 navmesh가 없다. NV9b만 있으면 `DynamicModifiersOnly` 맵에서 셀이 오를 때 옆 tile을 불필요하게, 또는 형상이 모자란 채 다시 지으므로 NV9b와 NV9c는 한 번에 push한다.
 
@@ -218,7 +254,8 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
   - 쿠킹한 맵에서 셀이 오르면 그 tile만 붙고 내려가면 떨어진다. 형상 빌드는 0번이다.
   - 모든 셀이 오른 navmesh의 경로가 나누지 않은 데이터의 경로와 같다.
   - 한 번도 오르지 않은 셀을 지나는 경로와 raycast가 `needsStreaming`이다. 셀이 오르면 표지가 없다.
-  - 자리 키우기, 주 데이터의 지문이 다름(셀마다 알리지 않음), 셀 데이터의 지문·좌표가 다름, 주 데이터 없는 맵의 Warning 한 번, 경계 volume 없는 맵은 Warning 없음, 상자만 있고 tile이 없는 맵, 주 Level을 먼저 내림, 읽기 실패.
+  - 자리 키우기, 주 데이터의 지문이 다름(셀마다 알리지 않음), 셀 데이터의 지문·좌표가 다름, 주 데이터 없는 맵의 Warning 한 번, 경계 volume 없는 맵은 Warning 없음, 상자만 있고 tile이 없는 맵, 주 Level을 먼저 내림, 읽기 실패(셀은 navigation 없이 편입).
+  - 셀을 붙이면 그 좌표에서 돌던 job의 결과를 버린다(job gate hook).
   - 옛 셀이 남은 채 원점이 다른 맵으로 바꿈. 그 뒤 옛 셀이 내려가도 새 맵의 tile과 미상주 집합이 그대로다.
   - 따로 편입한 레벨 인스턴스의 `Whole`과 셀 tile이 같은 좌표에 쌓임.
   - 셀을 붙이는 동안 무관한 좌표의 job 결과가 살아남음(job gate hook).
@@ -233,8 +270,14 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
   - job이 도는 동안 옆 셀이 올라옴(job gate hook으로 순서 고정).
   - 저장할 때 빈 좌표에 실행 중 지은 tile이 그 형상의 셀이 내려가면 지워진다.
   - 층에 든 셀의 modifier는 오르내릴 때마다 반영되고, 형상은 어느 쪽 고정 시점에도 들어가지 않는다.
-  - 시작 전에 편입한 셀, 전체 다시 짓기 요청의 범위, 새 주 데이터가 집합을 비움.
-- **NV9d**: 층에 든 벽이 저장 navmesh를 막지 않음, 목록에 든 층은 막음, 두 층 가운데 하나만 목록에 있어도 막음, 층이 섞인 묶음은 막음, `Editor` 층은 막지 않음, 편집 World navmesh는 그대로, 목록에 없는 층 저장 오류.
+  - 게임이 파괴한 구멍과 같은 프레임에 그 셀이 내려감, 자기 tile이 없는 저장 셀의 형상, 한 Tick 안 통지 순서.
+  - 시작 전에 편입한 셀, 전체 다시 짓기 요청의 범위와 처리하지 않은 바뀜(구멍·nav 관여 Component·링크), 새 주 데이터가 집합을 비움.
+  - 한 프레임 안에 맵을 바꿀 때 앞 맵의 통지가 새 주 데이터의 앞과 뒤에 옴, 그때 남아 있던 영구 Level의 요소.
+  - 나누지 않은 데이터를 쓰는 agent와 나누지 않은 맵의 nav 관여 Component.
+  - 쿠킹·로더·Tryout이 `baseNavigation`을 넘김.
+- **NV9d**: 층에 든 벽이 저장 navmesh를 막지 않음, 목록에 든 층은 막음, 두 층 가운데 하나만 목록에 있어도 막음, 층이 섞인 묶음은 막음, `Editor` 층에만 든 벽은 막음, 편집 World navmesh는 그대로, 목록에 없는 층 저장 오류.
+  - 내보내기: 벽·modifier·링크를 뺀 byte가 그것 없이 지은 byte와 같다(좌표가 떨어진 여럿, agent 둘, 층에 든 바닥은 좌표가 비워짐). 목록이 비면 지금과 같은 byte. 뺄 받침 위로 떨어지던 남는 링크는 바닥에 닿는다(받침이 navigation 형상이든 아니든). 레벨 상자 밖만 바꾸는 Actor, 이미 없는 Actor handle, `Static` World의 `Unsupported`.
+  - 저장: 배치가 펼친 Actor가 모두 목록에 듦, 굽는 인스턴스에 붙은 Actor는 층이 섞이지 않고 따로 읽는 인스턴스에 붙은 Actor는 섞임, 스트리밍을 끈 레벨은 빈 목록, 저장이 연 층 패키지가 닫힘, 읽을 수 없는 층의 Warning. Tryout이 저장과 같은 목록을 넘김.
 
 ## 8.11 UE와 다른 점(6.11절에서 이어짐)
 

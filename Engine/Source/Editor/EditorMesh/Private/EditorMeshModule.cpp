@@ -7,11 +7,19 @@
 #include "MeshEditorCVars.h"
 #include "MeshEditorRegistration.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorMesh/ClothPaintSettings.generated.h>
+#include <EditorMesh/ClothPaintSettings.h>
 #include <EditorShellApi/EditorShell.h>
+#include <EditorViewport/EditorViewportModuleApi.h>
+#include <Inspector/InspectorModuleApi.h>
+#include <MeshTools/Import/MeshFileReaderRegistry.h>
+#include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <SettingsEditor/SettingsEditorModuleApi.h>
 
 namespace rocks::editor {
 
@@ -25,9 +33,14 @@ public:
     EditorMeshModule() noexcept : registration_(allocator_) {
     }
 
-    // 메시 편집기 CVar(덧씌움 줄 — Docs/Design/MeshEditor 8.3절 5)를 올린다.
+    // 메시 편집기 CVar(덧씌움 줄 — Docs/Design/MeshEditor 8.3절 5)와 천 칠하기 사용자 설정(14.6절
+    // 3)을 올린다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
-        return RegisterMeshEditorCVars(context);
+        if (auto registered = RegisterMeshEditorCVars(context); !registered) {
+            return registered;
+        }
+
+        return context.RegisterSettings<ClothPaintSettings>();
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -38,9 +51,39 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        // 형식은 임포터 플러그인이 올린다. 나중에 올리는 것도 같은 등록부에 보인다.
+        const MeshFileReaderRegistry* readers = context.Services().Find<MeshFileReaderRegistry>();
+        if (readers == nullptr) {
+            Log::Warning(LogEditorMesh,
+                         "The mesh editors have no mesh file readers; LOD import stays off");
+        }
+
+        auto* viewports =
+            context.Loader().Find<EditorViewportModuleApi>(EditorViewportModuleApi::ModuleName);
+        if (viewports == nullptr) {
+            Log::Warning(LogEditorMesh,
+                         "The mesh editors have no viewport module; the preview scene settings "
+                         "tab stays off");
+        }
+
+        auto& loader = context.Loader();
+        const ClothPaintServices clothPaint{
+            .settings = loader.Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName),
+            .inspector = loader.Find<InspectorModuleApi>(InspectorModuleApi::ModuleName),
+            .modules = &loader};
+        if (clothPaint.settings == nullptr || clothPaint.inspector == nullptr) {
+            Log::Warning(LogEditorMesh,
+                         "The mesh editors have no settings screen module; the cloth paint "
+                         "settings stay off");
+        }
+
         return registration_.Register({.extensions = shell->Extensions(),
                                        .kinds = shell->AssetKinds(),
-                                       .commands = shell->Commands()},
+                                       .commands = shell->Commands(),
+                                       .menus = shell->Menus(),
+                                       .readers = readers,
+                                       .viewports = viewports,
+                                       .clothPaint = clothPaint},
                                       context.Lease());
     }
 

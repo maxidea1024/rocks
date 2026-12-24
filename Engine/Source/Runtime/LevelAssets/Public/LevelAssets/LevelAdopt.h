@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Move.h>
 #include <LevelAssets/LevelBody.h>
 #include <World/World.h>
 
@@ -166,6 +167,16 @@ public:
         return options_.streamingCell;
     }
 
+    // 편입할 때 navigation system에 넘길 데이터를 옮겨 받는다(LevelAdoptOptions::navigationData를
+    // 바꾼다). 편입하거나 놓을 때까지 이 객체가 byte를 쥔다. 빈 배열이면 데이터가 없는 레벨이다.
+    // 예:
+    //   prepared.Value().SetNavigationData(Move(bytes));
+    //   auto adopted = AdoptPreparedLevel(world, Move(prepared.Value()));
+    void SetNavigationData(Array<uint8>&& bytes) noexcept {
+        navigation_ = Move(bytes);
+        options_.navigationData = navigation_.View();
+    }
+
     // prepare의 WorldSettings 수리 결과다(수리하지 않았으면 모두 거짓·0).
     const LevelWorldSettingsRepair& WorldSettingsRepair() const noexcept {
         return repair_;
@@ -190,8 +201,8 @@ private:
     LevelAdoptOptions options_;
     LevelBodyAdoptChecks checks_;
     LevelWorldSettingsRepair repair_;
-    // options_.navigationData가 가리키는 사본이다(동기 준비 — LevelLoader::PrepareLevelNow가
-    // 채운다. 비면 options_.navigationData는 호출자 byte이고 편입까지 살아 있어야 한다).
+    // options_.navigationData가 가리키는 사본이다(SetNavigationData와 LevelLoader가 채운다. 비면
+    // options_.navigationData는 호출자 byte이고 편입까지 살아 있어야 한다).
     Array<uint8> navigation_;
 };
 

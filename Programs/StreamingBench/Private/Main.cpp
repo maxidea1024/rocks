@@ -1,4 +1,5 @@
 #include "CellBench.h"
+#include "NavigationBench.h"
 #include "SelectionBench.h"
 
 #include <Launch/EntryPoint.h>
@@ -8,6 +9,7 @@
 // - 셀 고르기: 셀 1,024개부터 65,536개까지, 소스 하나와 넷
 // - 경계 왕복: 소스가 셀 경계에서 왕복할 때 바뀌는 셀 수
 // - 셀 하나: Actor 10·100·1,000개 셀의 준비·편입·시작 프레임·내리기 시간
+// - navigation: 묶음 크기 256·512·1,024 m 셀의 tile 붙이기·떼기 시간(Docs/Design/Navigation 8.6절)
 namespace {
 
 using namespace rocks;
@@ -35,6 +37,11 @@ int RunMain(launch::ApplicationContext& context) noexcept {
             printf("StreamingBench failed: a cell with %u actors\n", actors);
             return ExitFailed;
         }
+    }
+
+    if (!streaming_bench::MeasureNavigation(context.Modules())) {
+        printf("StreamingBench failed: navigation cells\n");
+        return ExitFailed;
     }
 
     return 0;

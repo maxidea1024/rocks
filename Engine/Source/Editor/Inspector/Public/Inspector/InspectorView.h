@@ -132,6 +132,10 @@ public:
     // 밀린 다시 읽기를 지금 한다(시험·self-test가 프레임 없이 확인할 때).
     void FlushPending() noexcept;
 
+    // 이 보기의 행을 끄는 중인지다. 같은 문서를 보는 다른 보기의 끌기는 세지 않는다(그것까지는
+    // EditDocument::OpenDrags).
+    bool IsDragging() const noexcept;
+
     usize TargetCount() const noexcept;
     // 격자를 보이는 중인지다(거짓이면 안내 글).
     bool IsShowingGrid() const noexcept;

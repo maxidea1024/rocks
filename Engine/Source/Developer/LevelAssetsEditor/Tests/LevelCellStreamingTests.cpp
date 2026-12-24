@@ -129,8 +129,11 @@ TEST(LevelCellStreaming_FollowsCookedLayer) {
     CHECK(map.streaming->CellTarget(map.bare) == StreamingCellTarget::Unloaded);
 
     REQUIRE(map.streaming->SetLayerState(night, WorldLayerState::Activated, false));
-    CHECK(map.RunUntil(map.bare, StreamingCellState::Activated));
+    REQUIRE(map.RunUntil(map.bare, StreamingCellState::Activated));
     CHECK(!map.scene.rig.IsLoaded(NightId));
+    // 쿠킹이 적은 표지를 World가 가진다(Docs/Design/Navigation 8.7.1절).
+    auto base = map.scene.world->IsLevelBaseNavigation(map.streaming->CellLevel(map.bare));
+    CHECK(base && !base.Value());
 }
 
 TEST(LevelCellStreaming_CancelsCookedPrepare) {

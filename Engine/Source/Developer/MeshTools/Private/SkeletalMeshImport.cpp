@@ -17,6 +17,7 @@
 
 #include "Clothing/ClothingEditorCopy.h"
 #include "MeshImportCommon.h"
+#include "SkeletalBoneRemap.h"
 #include "SkeletalMeshKeptLods.h"
 
 // 스킨 메시 임포트 서비스다(Docs/Design/MeshAnimationAssets 6.7.3절 — MA5b3). 정적 메시 임포트와
@@ -98,36 +99,16 @@ Result<void> BuildBones(AssetImportContext& context, NamePool& names,
         return SkeletonFail(context, empty, ErrorCode::InvalidArgument, skeletonFailure);
     }
 
-    if (!out.bones.TryReserve(spec.bones.Size()) ||
-        !out.referencePose.TryReserve(spec.bones.Size())) {
-        return OutOfMemory(context);
-    }
-
-    for (usize index = 0; index < spec.bones.Size(); ++index) {
-        const SkeletonImportBone& source = spec.bones[index];
-        auto name = InternChecked(context, names, source.name, index);
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        BoneInfo bone(allocator);
-        bone.name = name.Value();
-        bone.parentIndex = source.parentIndex;
-#if ROCKS_WITH_EDITOR_DATA
-        if (!bone.exportName.TryAssign(source.name)) {
-            return OutOfMemory(context);
-        }
-#endif
-        (void)out.bones.TryPushBack(Move(bone));
-        (void)out.referencePose.TryPushBack(source.referencePose);
-    }
-
-    // 저장 전 정규화(6.4절 3 — 스켈레톤 임포트와 같다).
-    (void)NormalizeBoneReferencePose(out);
     SkeletonDiagnostic diagnostic;
-    if (auto valid = ValidateBoneHierarchy(out, allocator, &diagnostic); !valid) {
-        diagnostic.role = BoneHierarchyRole::Mesh;
-        return SkeletonFail(context, diagnostic, valid.Error(), skeletonFailure);
+    if (auto built = InternBones(names, spec.bones, allocator, out, diagnostic); !built) {
+        // 진단 코드가 없으면 이름 intern 실패(본 번호가 있음)이거나 할당 실패다.
+        if (diagnostic.code == AssetDiagnosticCode::None) {
+            return diagnostic.index == SkeletonNoIndex
+                       ? context.Fail(AssetDiagnosticCode::None, built.Error())
+                       : Invalid(context, diagnostic.index, built.Error());
+        }
+
+        return SkeletonFail(context, diagnostic, built.Error(), skeletonFailure);
     }
 
     return Result<void>::Success();
@@ -461,35 +442,6 @@ Result<void> FitClothLodMaps(AssetImportContext& context, StructRefArray<Clothin
     return Result<void>::Success();
 }
 
-// 다시 찾지 못한 천 본이 가리키는 루트 본 번호다(UE RefreshBoneMapping).
-constexpr int32 ClothFallbackBone = 0;
-
-// 재임포트 보존: 옛 천의 쓰는 본 번호를 새 메시 본에서 이름으로 다시 찾고(UE
-// UClothingAssetCommon::RefreshBoneMapping — 이름 수와 번호 수가 다르면 번호를 이름 수로 다시
-// 만든다), 기준 본도 옛 본 이름으로 다시 찾는다. 없는 이름은 루트 0이다(6.7.3절 6).
-Result<void> RemapKeptClothBones(StructRefArray<ClothingData>& clothing,
-                                 const BoneHierarchy& oldBones,
-                                 const BoneHierarchy& newBones) noexcept {
-    Result<void> step = Result<void>::Success();
-    for (usize index = 0; step && index < clothing.Size(); ++index) {
-        ClothingData& cloth = clothing[index];
-        step = cloth.usedBoneIndices.TryResize(cloth.usedBoneNames.Size());
-        for (usize position = 0; step && position < cloth.usedBoneNames.Size(); ++position) {
-            const int32 bone = FindBoneIndex(newBones, cloth.usedBoneNames[position]);
-            cloth.usedBoneIndices[position] = bone == NoParentBone ? ClothFallbackBone : bone;
-        }
-
-        const int32 old = cloth.referenceBoneIndex;
-        const bool known = old >= 0 && static_cast<usize>(old) < oldBones.bones.Size();
-        const int32 reference =
-            known ? FindBoneIndex(newBones, oldBones.bones[static_cast<usize>(old)].name)
-                  : NoParentBone;
-        cloth.referenceBoneIndex = reference == NoParentBone ? ClothFallbackBone : reference;
-    }
-
-    return step;
-}
-
 // 스켈레톤을 정한다(6.7.3절 2·3): null이면 보조 출력, 아니면 기존·구성원 스켈레톤에 메시 본을
 // 맞출 수 있는지 판정한다. out은 메시가 참조할 스켈레톤 대표 객체, needsMerge는 기존 스켈레톤에
 // 본을 더해야 하는지다(고치기는 다른 단계가 모두 끝난 뒤 MergeIntoSkeleton — 실패해도 이미 열려
@@ -682,6 +634,18 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
             !opened) {
             return opened;
         }
+    }
+
+    // 메시 물리 에셋이다(보존 재임포트면 옛 참조를 둔다).
+    ObjectHandle physics{};
+    if (!keepSettings) {
+        auto opened = OpenTyped(context, spec.physicsAsset, TypeIdOf<PhysicsAsset>(),
+                                spec.slots.Size() * ReferencesPerSlot + 1);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        physics = opened.Value();
     }
 
     // 2. 스켈레톤(보조 출력·참조·본 더하기).
@@ -908,7 +872,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     }
 
     if (step && keepSettings) {
-        step = RemapKeptClothBones(mesh.clothing, mesh.bones, bones);
+        step = RemapClothBones(mesh.clothing, mesh.bones, bones);
     }
 
     if (!step) {
@@ -936,6 +900,10 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     }
 
     if (step && !keepSettings) {
+        step = registry.SetReference(access, output, mesh.physicsAsset, physics);
+    }
+
+    if (step && !keepSettings) {
         step = WriteCloths(registry, access, output, mesh.clothing, cloths);
     }
 
@@ -949,6 +917,8 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
     }
 
+    // 두 파일의 기록은 남는다(Docs/Design/MeshEditor 11장 MXD22).
+    mesh.contentSources.last = SkeletalMeshContent::All;
     mesh.sockets = Move(sockets);
     mesh.skinWeightProfiles = Move(interned.profiles);
     if (!keepSettings) {

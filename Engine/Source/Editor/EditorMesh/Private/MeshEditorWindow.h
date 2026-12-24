@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Clothing/Paint/ClothPaintServices.h"
+#include "Preview/MeshPreviewState.h"
+
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 
@@ -7,6 +10,11 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks {
+class MeshFileReaderRegistry;
+} // namespace rocks
 
 namespace rocks::ui {
 class DockManager;
@@ -16,9 +24,17 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class AssetWindowReimport;
+class ClothingTab;
+class EditDocument;
+class EditorCommands;
 class MeshDetailsLayout;
+class MeshLodImport;
+class EditorViewportModuleApi;
+class MeshPreview;
+class PreviewSceneTab;
+class SkeletalContentImport;
 class ShellExtensions;
-class StaticMeshPreview;
 struct PanelSelfCheckContext;
 
 // 메시 편집기 창의 종류다(Docs/Design/MeshEditor 6.7절 — 탭 id·글·기본 배치가 갈린다).
@@ -33,13 +49,22 @@ struct MeshEditorWindowArgs {
     MeshEditorKind kind = MeshEditorKind::Static;
     const AssetEditorArgs* editor = nullptr;
     ShellExtensions* extensions = nullptr;
+    // LOD로 읽을 수 있는 메시 파일 형식이다. null이면 LOD Import가 꺼진다.
+    const MeshFileReaderRegistry* readers = nullptr;
+    // 셸 명령이다. null이면 Clothing 탭 목록의 F2·Delete 키가 없다.
+    const EditorCommands* commands = nullptr;
+    // Preview Scene Settings 탭을 만든다. null이면 그 탭이 없다.
+    EditorViewportModuleApi* viewports = nullptr;
+    // 천 칠하기 설정을 고치는 모듈이다. 비면 칠하기 설정 자리에 안내 글이 있다.
+    ClothPaintServices clothPaint{};
 };
 
 // 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·
-// FSkeletalMeshEditor의 탭 셋 가운데 이 단계 몫). 독 영역 하나에 Viewport(정적은 미리보기
-// StaticMeshPreview, 스킨은 자리 글)와 세부 탭(정적 Details·스킨 Asset Details — Inspector 세부
+// FSkeletalMeshEditor의 탭 셋 가운데 이 단계 몫). 독 영역 하나에 Viewport(미리보기
+// MeshPreview)와 세부 탭(정적 Details·스킨 Asset Details — Inspector 세부
 // 공장, 메시 객체)을 등록하고 UE 기본 배치로 연다(정적: 오른쪽 기둥 0.25 / 0.95, 스킨: 오른쪽 0.2,
-// Viewport 탭 줄 숨김). Release는 세부 내용과 미리보기 장면을 놓는다(그 뒤 문서·명령·객체를 쓰지
+// Viewport 탭 줄 숨김). 스킨 메시는 세부 탭 뒤에 Preview Scene Settings가 있고, 정적 메시는 Window
+// 메뉴로 연다(13.7절). Release는 세부 내용과 미리보기 장면을 놓는다(그 뒤 문서·명령·객체를 쓰지
 // 않는다 — AssetEditorContent 계약). 세부에는 Details 상태 MeshDetailsLayout을 인스턴스 배치로
 // 건다(8.2절 — 메시 타입). 소유 스레드 전용이다.
 //
@@ -71,12 +96,47 @@ public:
     // NotReady).
     Result<void> AskBeforeClose(AssetEditorCloseReply&& reply) noexcept;
 
+    // 이 에셋의 재임포트다(host가 주지 않았거나 Release 뒤에는 null).
+    AssetWindowReimport* Reimport() const noexcept {
+        return released_ ? nullptr : reimport_;
+    }
+
+    // LOD 임포트다(Build 전·Release 뒤에는 null).
+    MeshLodImport* LodImport() const noexcept {
+        return released_ ? nullptr : lodImport_.Get();
+    }
+
+    // 형상이나 스킨 가중치만 읽는 임포트다(정적 메시이거나 Build 전·Release 뒤에는 null).
+    SkeletalContentImport* ContentImport() const noexcept {
+        return released_ ? nullptr : contentImport_.Get();
+    }
+
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
     MeshEditorKind Kind() const noexcept {
         return kind_;
     }
 
     const SharedPtr<ui::DockManager>& Docks() const noexcept {
         return docks_;
+    }
+
+    // Clothing 탭이다(정적 메시이거나 Build 전·Release 뒤에는 null).
+    ClothingTab* Clothing() const noexcept {
+        return released_ ? nullptr : clothing_.Get();
+    }
+
+    // 천 칠하기가 켜져 있는지다(Clothing 탭을 닫으면 꺼진 것이다 — 14.6절 1).
+    bool IsClothPaintActive() const noexcept;
+    // 천 칠하기를 켜고 끈다. 켜면 Clothing 탭을 열고 앞으로 가져온다. 탭을 열지 못하면 Warning을
+    // 남기고 켜지 않는다. 정적 메시이거나 Release 뒤에는 아무것도 하지 않는다.
+    void SetClothPaintActive(bool active) noexcept;
+
+    // Preview Scene Settings 탭이다(뷰포트 모듈이 없거나 Build 전·Release 뒤에는 null).
+    PreviewSceneTab* PreviewScene() const noexcept {
+        return released_ ? nullptr : previewScene_.Get();
     }
 
     // Details 상태다(Build 전·Release 뒤에는 null — 시험·self-test).
@@ -89,35 +149,73 @@ public:
         return details_.element;
     }
 
-    // Viewport 탭 내용이다(정적은 미리보기 viewport, 스킨은 자리 글 Frame — 시험·self-test).
+    // 미리보기 값이다(고른 LOD — Details·viewport 툴바·미리보기 장면이 함께 본다). 창과 함께 산다.
+    MeshPreviewState& PreviewState() noexcept {
+        return previewState_;
+    }
+
+    // 미리보기다(Build 전에는 null — 시험·self-test).
+    const MeshPreview* Preview() const noexcept {
+        return preview_.Get();
+    }
+
+    // Viewport 탭 내용이다(미리보기 viewport — 툴바 문맥에서 창을 찾을 때와 시험·self-test).
     const SharedPtr<ui::Element>& Viewport() const noexcept {
         return viewport_;
     }
 
     // 셸 self-test 내용 검사다(6.8절): 탭 둘이 열려 있고, Viewport 탭 줄이 숨겨져 있고, 탭 내용이
-    // 세부 요소·viewport인지 본다. 버려도 되는 프로젝트면(context.scratchProject) 정적 메시에 빌드
-    // 설정을 하나 모은 채로 둔다(빌드 묶음 캡처와 셸의 닫기 물음 검사가 쓴다). 아니고 context가
-    // 프레임·캡처 함수를 주면 정적 메시의 미리보기 그림을 본다. 실패는 항목마다 Error 로그와 거짓이다.
+    // 세부 요소·viewport인지 본다. 버려도 되는 프로젝트면(context.scratchProject) 정적 메시에
+    // 빌드 설정을 하나 모은 채로 두고(빌드 묶음 캡처와 셸의 닫기 물음 검사가 쓴다), 스킨 메시는
+    // Clothing 탭을 본 뒤(CheckClothingTab — 천 둘이 남는다) 형상을 따로 읽은 것으로 적는다(원본
+    // 셋을 보이는 재임포트 펼침 캡처). 아니고 context가
+    // 프레임·캡처 함수를 주면 미리보기 그림과 LOD 메뉴를 본다. 실패는 항목마다 Error 로그와
+    // 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
 private:
-    // Viewport 탭 내용을 만든다(정적: 미리보기, 스킨: 자리 글).
+    // Viewport 탭 내용인 미리보기를 만든다.
     Result<void> BuildViewport(const MeshEditorWindowArgs& args) noexcept;
-    Result<SharedPtr<ui::Element>>
-    MakeViewportHint(const SharedPtr<ui::TextShaper>& shaper) noexcept;
-    // 원본 LOD를 하나 넣고 LOD 0의 빌드 묶음을 펼쳐 캡처한 뒤 설정 하나를 모은다.
+    // 펼친 LOD Import 콤보와, 만든 glTF를 LOD 1로 임포트한 창을 캡처한다(10.14절 8 — LOD 0 뒤).
+    bool SelfCheckLodImport(const PanelSelfCheckContext& context) noexcept;
+    // 미리보기 그림과, 펼친 LOD 메뉴를 캡처한다(엔진 메시나 임포트한 메시 창).
+    bool SelfCheckPreview(const PanelSelfCheckContext& context) noexcept;
+    // Preview Scene Settings 탭을 앞에 두고 캡처한 뒤 세부 탭으로 돌아온다.
+    bool SelfCheckPreviewScene(const PanelSelfCheckContext& context) noexcept;
+    // 원본 LOD를 하나 넣고 LOD를 하나 더 임포트한 뒤, LOD 0의 빌드 묶음을 펼쳐 캡처한 뒤 설정
+    // 하나를 모은다.
     bool SelfCheckBuildSettings(const PanelSelfCheckContext& context) noexcept;
+    // 형상을 따로 읽은 것으로 적는다(그 뒤 재임포트 펼침은 원본 셋을 보인다 — 11.4절 3).
+    bool SelfCheckContentSources() noexcept;
+    // 스킨 메시의 내용 임포트를 만든다.
+    Result<void> StartContentImport(const MeshEditorWindowArgs& args) noexcept;
     Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
+    // 스킨 메시의 Clothing 탭을 등록한다(열지는 않는다).
+    Result<void> RegisterClothing(const MeshEditorWindowArgs& args, ui::DockManager& area) noexcept;
+    // Preview Scene Settings 탭을 등록한다(열지는 않는다).
+    Result<void> RegisterPreviewScene(const MeshEditorWindowArgs& args,
+                                      ui::DockManager& area) noexcept;
 
     Allocator& allocator_;
     MeshEditorKind kind_ = MeshEditorKind::Static;
+    AssetWindowReimport* reimport_ = nullptr;
+    EditorAssetSession* assets_ = nullptr;
+    EditDocument* document_ = nullptr;
+    ObjectHandle mesh_{};
+    // Details 상태와 미리보기가 빌리므로 그보다 오래 산다.
+    MeshPreviewState previewState_;
+    SharedPtr<MeshLodImport> lodImport_;
+    SharedPtr<SkeletalContentImport> contentImport_;
+    // 탭 생성기도 쥔다. 내용은 탭을 처음 열 때 만든다.
+    SharedPtr<ClothingTab> clothing_;
+    SharedPtr<PreviewSceneTab> previewScene_;
     AssetDetailsContent details_{};
     // Details 상태와 그 인스턴스 배치다(세부 내용이 빌린다 — release까지 산다). 행 요소는 상태를
     // 약하게 잡는다.
     SharedPtr<MeshDetailsLayout> layout_;
     InspectorInstanceLayout instanceLayouts_[1]{};
     SharedPtr<ui::Element> viewport_;
-    UniquePtr<StaticMeshPreview> preview_;
+    UniquePtr<MeshPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
     bool released_ = false;
 };

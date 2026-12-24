@@ -15,6 +15,7 @@
 #include <LevelAssets/WorldLayerAsset.generated.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <Navigation/NavigationModule.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -142,7 +143,8 @@ struct DescriptorScene {
         : sources(env.allocator), root(name), project(env.allocator, root.Root()),
           hooks(env.allocator, env.types), set(env.allocator, SaveConfig(env, project, hooks)) {
         ready = env.Ready() && RegisterWorldTypes(env.modules).IsOk() &&
-                RegisterLevelAssetsTypes(env.modules).IsOk() && RegisterFixtureTypes(env.modules) &&
+                RegisterLevelAssetsTypes(env.modules).IsOk() &&
+                RegisterNavigationTypes(env.modules).IsOk() && RegisterFixtureTypes(env.modules) &&
                 MakeSources(env, sources) && root.made && project.ready && project.files.Ready() &&
                 project.files.AddFile("Base.rasset", sources.base.View()) && project.Rebuild();
         if (!ready) {

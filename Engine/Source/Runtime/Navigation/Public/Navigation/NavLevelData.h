@@ -10,6 +10,7 @@
 #include <Core/Text/StringView.h>
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavAreaTable.h>
+#include <Navigation/NavLevelDataKind.h>
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <Navigation/NavTileCoord.h>
@@ -20,7 +21,7 @@ namespace rocks {
 class NamePool;
 
 // 형식 판이다(다르면 열기가 Unsupported — 다시 지어 저장한다).
-inline constexpr uint32 NavLevelDataVersion = 1;
+inline constexpr uint32 NavLevelDataVersion = 2;
 // tile 빌드 판이다. tile을 짓는 코드가 결과를 바꾸면 올린다(지문에 들어가 옛 데이터를 버린다 —
 // 5.2절 ND17).
 inline constexpr uint32 NavTileBuildVersion = 1;
@@ -39,7 +40,9 @@ struct NavLevelTile {
 
 // 연 레벨 데이터의 agent 항목 하나다(5.3절 — 문자열·tile byte는 연 byte를 가리킨다).
 struct NavLevelAgent {
-    NavLevelAgent() noexcept : boxes(NavigationAllocator()), tiles(NavigationAllocator()) {
+    NavLevelAgent() noexcept
+        : boxes(NavigationAllocator()), streamed(NavigationAllocator()),
+          tiles(NavigationAllocator()) {
     }
 
     // agent 이름이다(NavAgentConfig::name의 글자 — 빈 이름은 기본 agent).
@@ -55,6 +58,8 @@ struct NavLevelAgent {
     float maxHeight = 0.0f;
     // 그 레벨 경계 volume 상자다(World cm, (min, max) 사전순).
     Array<Box<double>> boxes;
+    // 스트리밍 셀에 있는 tile의 좌표다((y, x) 순서 — NavLevelDataKind::Main만).
+    Array<NavTileCoord> streamed;
     // tile이다((y, x) 순서).
     Array<NavLevelTile> tiles;
 };
@@ -74,8 +79,13 @@ public:
     // bytes를 검사하고 연다(5.3절 읽기 검사 — Detour addTile에 넘겨도 안전한 tile만 받는다).
     // 실패: Unsupported(형식·Detour 판·배치 표지가 다름), CorruptData(그 밖의 어긋남 —
     // 길이, 정렬, 같은 좌표·상자·agent 이름, tile 내부 색인, 빈 tile, off-mesh 연결, 비유한 값,
-    // 상한), OutOfMemory.
+    // 상한, 종류에 맞지 않는 내용 — 8.3절), OutOfMemory.
     static Result<NavLevelData> Open(Span<const uint8> bytes) noexcept;
+
+    // 데이터의 종류다(Docs/Design/Navigation 8.3절).
+    NavLevelDataKind Kind() const noexcept {
+        return kind_;
+    }
 
     Span<const NavLevelAgent> Agents() const noexcept {
         return agents_.View();
@@ -83,9 +93,11 @@ public:
 
 private:
     Array<NavLevelAgent> agents_;
+    NavLevelDataKind kind_ = NavLevelDataKind::Whole;
 };
 
-// 레벨 navigation 데이터를 쓴다(5.3절). agent를 설정 순서로 더한 뒤 Finish로 byte를 얻는다.
+// 레벨 하나의 navigation 데이터(NavLevelDataKind::Whole)를 쓴다(5.3절). agent를 설정 순서로 더한 뒤
+// Finish로 byte를 얻는다.
 //
 // 사용 예:
 //   NavLevelDataWriter writer;
@@ -106,10 +118,23 @@ public:
     Result<void> AddAgent(const NavMesh& navMesh, StringView agentName,
                           Span<const Box<double>> boxes, NamePool* names) noexcept;
 
+    // AddAgent와 같되 replaced 좌표는 navMesh 대신 replacement의 tile을 쓴다(8.8절 — 그 좌표에
+    // replacement의 tile이 없으면 쓰지 않는다). replacement는 NavMeshBuilder::BuildSubset이
+    // navMesh에서 만든 것이어야 하고, replaced는 (y, x) 순서로 겹치지 않는다(AppendDirtyTiles의
+    // 순서). 실패: AddAgent와 같다, InvalidArgument(원점이나 tile 폭이 다른 replacement — Warning).
+    Result<void> AddAgentReplacing(const NavMesh& navMesh, const NavMesh& replacement,
+                                   Span<const NavTileCoord> replaced, StringView agentName,
+                                   Span<const Box<double>> boxes, NamePool* names) noexcept;
+
     // 머리말을 붙인 byte를 돌려준다(쓴 내용을 옮긴다 — 다시 쓰려면 새 writer). 실패: OutOfMemory.
     Result<Array<uint8>> Finish() noexcept;
 
 private:
+    // replacement가 null이면 모든 tile이 navMesh의 것이다.
+    Result<void> WriteAgent(const NavMesh& navMesh, const NavMesh* replacement,
+                            Span<const NavTileCoord> replaced, StringView agentName,
+                            Span<const Box<double>> boxes, NamePool* names) noexcept;
+
     Array<uint8> body_;
     uint32 agentCount_ = 0;
 };

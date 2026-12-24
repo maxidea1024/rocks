@@ -9,7 +9,7 @@
 
 // 셀 나누기 시험이다(Docs/Design/WorldStreaming 3.2·3.3·3.5절·5.5절 WS2): 묶음(무향·사슬·자기
 // 참조·없는 대상), 어긋남 셋의 고침과 알림, 격자·층 고르기, 층 조합마다 다른 셀, 주 본문, 이름과
-// 정렬 값, 행 순서 무관, 오류와 할당 실패.
+// 정렬 값, 행 순서 무관, 공간 자료, 오류와 할당 실패.
 using namespace rocks;
 
 namespace streaming_partition_tests_file {
@@ -37,7 +37,7 @@ AssetId LayerId(uint64 id) noexcept {
 struct PartitionFixture {
     PartitionFixture() noexcept
         : names(allocator), settings(allocator), layerTypes(allocator), rows(allocator),
-          plan(allocator) {
+          regions(allocator), plan(allocator) {
         if (!names.Initialize()) {
             return;
         }
@@ -83,6 +83,28 @@ struct PartitionFixture {
         return added ? added.Value() : nullptr;
     }
 
+    // x에 있는 100cm 상자의 공간 자료다. 내용 상자는 사방으로 spill만큼 넓다.
+    bool AddRegion(double x, double spill) noexcept {
+        StreamingRegion region;
+        region.placement = Box<double>(Vec3d(x, 0, 0), Vec3d(x + 100, 100, 100));
+        region.content = Box<double>(Vec3d(x - spill, -spill, -spill),
+                                     Vec3d(x + 100 + spill, 100 + spill, 100 + spill));
+        return regions.TryPushBack(region).IsOk();
+    }
+
+    // region 자료가 든 셀이다. 정확히 한 셀에 드는 것도 본다.
+    const StreamingCellPlan* CellOfRegion(uint32 region) const noexcept {
+        const StreamingCellPlan* found = nullptr;
+        for (const StreamingCellPlan& cell : plan.cells) {
+            if (CountOf(cell.regions, region) != 0) {
+                CHECK(CountOf(cell.regions, region) == 1 && found == nullptr);
+                found = &cell;
+            }
+        }
+
+        return found;
+    }
+
     bool Refer(uint64 from, uint64 to) noexcept {
         for (StreamingActorDescriptor& row : rows) {
             if (row.entity == EntityId(from)) {
@@ -122,7 +144,8 @@ struct PartitionFixture {
     }
 
     StreamingPartitionInput Input() noexcept {
-        return StreamingPartitionInput{settings, names, layerTypes.View(), rows.View()};
+        return StreamingPartitionInput{settings, names, layerTypes.View(), rows.View(),
+                                       regions.View()};
     }
 
     Result<void> Build() noexcept {
@@ -203,6 +226,7 @@ struct PartitionFixture {
     WorldStreamingSettings settings;
     Array<WorldLayerType> layerTypes;
     Array<StreamingActorDescriptor> rows;
+    Array<StreamingRegion> regions;
     StreamingPartition plan;
     bool ready = false;
 };
@@ -607,6 +631,85 @@ TEST(StreamingPartition_RowOrderDoesNotMatter) {
     CHECK(SamePlan(first, second));
 }
 
+TEST(StreamingPartition_RegionsJoinActorCells) {
+    PartitionFixture f;
+    CHECK(f.ready && f.Add(1, 100) && f.Add(2, 100) && f.Add(3, 100));
+    CHECK(f.SetLayers(2, {NightLayer}) && f.SetGrid(3, "Detail"));
+    CHECK(f.AddRegion(300, 5000) && f.AddRegion(25000, 0) && f.AddRegion(500, 0));
+    CHECK(f.Build().IsOk());
+    CHECK(f.EveryRowOnce() && f.plan.issues.IsEmpty());
+    // 같은 칸이라도 층이 있거나 다른 격자인 셀에는 들지 않는다.
+    CHECK(f.plan.cells.Size() == 4);
+    const StreamingCellPlan* cell = f.CellOf(1);
+    CHECK(cell != nullptr && f.CellOfRegion(0) == cell && f.CellOfRegion(2) == cell);
+    CHECK(cell != nullptr && cell->regions.Size() == 2 && cell->regions[0] == 0 &&
+          cell->regions[1] == 2);
+    CHECK(f.CellOf(2)->regions.IsEmpty() && f.CellOf(3)->regions.IsEmpty());
+    // 내용 상자는 자료의 content까지 덮고, 칸 상자는 그대로다.
+    CHECK(cell != nullptr && cell->contentBounds.min.x == -4700 &&
+          cell->contentBounds.max.x == 5400);
+    CHECK(cell != nullptr && cell->cellBounds.min.x == 0 && cell->cellBounds.max.x == 10000);
+
+    // 자료만 든 셀이다. 정렬 값과 이름은 주 격자의 층 없는 셀과 같다.
+    const StreamingCellPlan* alone = f.CellOfRegion(1);
+    CHECK(alone != nullptr && alone->rows.IsEmpty() && alone->spatial && alone->grid == 0);
+    CHECK(NoLayers(alone) && alone->priority == cell->priority);
+    CHECK(alone != nullptr && alone->contentBounds.min.x == 25000 &&
+          alone->contentBounds.max.x == 25100);
+}
+
+TEST(StreamingPartition_RegionsAloneMakeCells) {
+    PartitionFixture f;
+    CHECK(f.ready && f.AddRegion(100, 0) && f.AddRegion(-200, 0) && f.AddRegion(200, 0));
+    CHECK(f.Build().IsOk());
+    CHECK(f.plan.cells.Size() == 2 && f.plan.persistentRows.IsEmpty());
+    CHECK(f.CellOfRegion(0) == f.CellOfRegion(2));
+    CHECK(f.CellOfRegion(0) != f.CellOfRegion(1));
+    // 자료를 넣는 순서가 달라도 같은 셀이다.
+    PartitionFixture reversed;
+    CHECK(reversed.ready && reversed.AddRegion(200, 0) && reversed.AddRegion(-200, 0) &&
+          reversed.AddRegion(100, 0));
+    CHECK(reversed.Build().IsOk() && SamePlan(f, reversed));
+    CHECK(reversed.CellOfRegion(0) != nullptr);
+    CHECK(reversed.CellOfRegion(0) == reversed.CellOfRegion(2));
+    CHECK(reversed.CellOfRegion(0) != reversed.CellOfRegion(1));
+}
+
+TEST(StreamingPartition_RefusesBadRegions) {
+    const auto lastIssueIs = [](const PartitionFixture& f, StreamingPartitionIssueKind kind,
+                                uint32 region) noexcept {
+        if (f.plan.issues.IsEmpty()) {
+            return false;
+        }
+
+        const StreamingPartitionIssue& issue = f.plan.issues[f.plan.issues.Size() - 1];
+        return issue.kind == kind && issue.region == region;
+    };
+
+    // 행이 없어도 자료 번호로 알린다.
+    PartitionFixture placement;
+    CHECK(placement.ready && placement.AddRegion(100, 0) && placement.AddRegion(100, 0));
+    placement.regions[1].placement.max.x = 0;
+    auto built = placement.Build();
+    CHECK(!built && built.Error() == ErrorCode::InvalidArgument);
+    CHECK(lastIssueIs(placement, StreamingPartitionIssueKind::InvalidRegion, 1));
+
+    PartitionFixture content;
+    CHECK(content.ready && content.Add(1, 100) && content.AddRegion(100, 0));
+    content.regions[0].content = Box<double>::Empty();
+    built = content.Build();
+    CHECK(!built && built.Error() == ErrorCode::InvalidArgument);
+    CHECK(lastIssueIs(content, StreamingPartitionIssueKind::InvalidRegion, 0));
+    CHECK(content.plan.cells.IsEmpty() && content.plan.persistentRows.IsEmpty());
+
+    PartitionFixture huge;
+    CHECK(huge.ready && huge.AddRegion(100, 0) && huge.AddRegion(100, 0));
+    huge.regions[1].placement.max.x = 1.0e30;
+    built = huge.Build();
+    CHECK(!built && built.Error() == ErrorCode::InvalidArgument);
+    CHECK(lastIssueIs(huge, StreamingPartitionIssueKind::RegionOutOfRange, 1));
+}
+
 TEST(StreamingPartition_RefusesBadRows) {
     PartitionFixture duplicate;
     CHECK(duplicate.ready && duplicate.Add(1, 100) && duplicate.Add(1, 200));
@@ -639,6 +742,7 @@ TEST(StreamingPartition_RefusesBadRows) {
 TEST(StreamingPartition_AllocationFailureLeavesNoCells) {
     PartitionFixture f;
     CHECK(FillMixed(f, {1, 2, 3, 4, 5, 6, 7, 8}));
+    CHECK(f.AddRegion(9000, 0) && f.AddRegion(-70000, 0));
     CHECK(f.Build().IsOk());
     bool finished = false;
     for (uint64 attempt = 1; attempt <= MaxAllocationFailures && !finished; ++attempt) {

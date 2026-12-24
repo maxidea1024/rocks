@@ -355,6 +355,11 @@ UE `GetStreamingPerformanceForCell`(`WorldPartitionRuntimeHash.cpp:246-290`)과 
 
 - `Loaded` 셀은 World에 편입하지 않으므로 `ForEachLevel`, Actor 찾기, 태그 찾기(엔진 런타임 31.5절)에 나오지 않는다. 그래서 31.5절이 미뤄 둔 "보이지 않는 Level 거르기"는 따로 더할 것이 없다. 파괴 대기 Actor는 이미 뺀다.
 - 레벨 listener는 셀마다 `Adopted`·`Removing`을 받는다. 셀은 `lightingData`가 비어 있다. 조명 등록부는 `GetLevelStreamingCell(level) >= 0`인 Level의 구운 자료를 주 Level에서 찾는다(Ignis IG7d1 — 14.16.3절). 구움 lookup의 키는 Actor `entityGuid`라 그대로 맞는다. navigation 자료는 NV9b부터 셀마다 있고, 그 전에는 비어 있다.
+- 셀의 Actor를 모두 보아야 하는 쪽(게임 네트워킹의 `LevelBlock`)은 `LevelChange::AdoptionFinished`를 쓴다. `Adopted`는 배치된 prefab을 펼치기 전이라 펼친 Actor가 아직 없다. `AdoptPreparedLevel`이 배치 펼치기, 참조 되살리기, 레벨 스크립트 깨우기를 마친 뒤, 그 Level Actor의 BeginPlay 전에 `World::NotifyLevelAdoptionFinished(level)`로 알린다. 내비게이션 `OnLevelAdopted`와 같은 자리다.
+  - `Adopted`를 알린 Level만, 한 번만 알린다. 그 사이 hook이 파괴를 요청한 Level에는 알리지 않는다. 그 Level은 `Adopted`와 `Removing`만 받는다.
+  - 배치나 Actor가 일부 실패해도 알린다(편입은 성공이다). 셀이 아닌 Level(주 Level·레벨 인스턴스)도 같다.
+  - `World::AdoptLevel`을 직접 쓰는 쪽은 펼칠 것을 마친 뒤 스스로 부른다. 부르지 않으면 이 통지가 없다.
+  - 내리는 쪽은 `Removing`이다. 그때 Actor·`GetEntityId`·`GetLevelStreamingCell`을 모두 쓸 수 있다. World의 `EndPlay`·`Shutdown` 정리는 알리지 않는다.
 - 조명을 다시 구우면 주 Level이 `LevelChange::LightingDataChanged`를 받는다. 스트리밍은 이것에 반응하지 않는다. 멈추는 것은 `Removing`에서만이다.
 
 ## 4.11 끝
