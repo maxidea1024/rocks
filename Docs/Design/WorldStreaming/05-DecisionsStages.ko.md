@@ -153,3 +153,4 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 13(2026-12-23): 공간 자료 issue의 번호 칸 `region`(3.11절 5), 셀의 navigation 자료를 읽는 때(4.3.1·4.10절 — NV9b).
 - 개정 14(2026-12-23): 스트리밍 설정의 navigation 칸 `navigationChunkSize`·`baseNavigationLayers`와 검사를 2.1절에 적음(NV9b·NV9d).
 - 개정 15(2026-12-23): 배치를 펼친 뒤의 레벨 통지 `LevelChange::AdoptionFinished`(4.10절), 게임 네트워킹 요청의 셀별 배치 목록을 거둠(5.4절).
+- 개정 16(2026-12-24): 셀의 조명 칸과 규칙 5(3.6절 — Ignis IG13b). 읽고 편입하는 일은 IG13c에 남는다.
