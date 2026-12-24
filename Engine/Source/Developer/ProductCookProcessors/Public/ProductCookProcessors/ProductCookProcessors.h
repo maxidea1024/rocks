@@ -16,6 +16,7 @@
 #include <MeshTools/PhysicsAssetCook.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <PlumeCook/PlumeEmitterCook.h>
 #include <PlumeCook/PlumeSystemCook.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
@@ -68,6 +69,9 @@ struct ProductCookProcessors {
     // PlumeSystem(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md PU5h3b2 —
     // 시스템 컴파일 결과를 쿠킹 패키지에 싣는다).
     PlumeSystemCookProcessor plumeSystem;
+    // PlumeEmitter(Docs/Design/Plume/10-Renderers/10.13-Pu6bCutoutBake.ko.md PU6b — Sprite 렌더러
+    // cutout을 구워 싣는다).
+    PlumeEmitterCookProcessor plumeEmitter;
     // WidgetAsset(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 컴파일 검증 뒤
     // 기본 쓰기).
     WidgetAssetCookProcessor widgetAsset;

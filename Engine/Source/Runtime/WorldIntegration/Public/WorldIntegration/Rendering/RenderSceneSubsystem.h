@@ -212,7 +212,9 @@ public:
     // - World line batcher(LineBatchSubsystem — 없으면 빈 값, Renderer 39.5d절 RS13d1): 깊이
     // 그룹마다
     //   집합 하나, 수집은 ROCKS_DEBUG_DRAWING이면 Debug, 아니면 Normal(UE line batch proxy 규칙).
-    //   복사한 뒤 일시 batcher를 비운다(LineBatchSubsystem::FlushTransient).
+    //   복사한 뒤 일시 batcher를 비운다(LineBatchSubsystem::FlushTransient). 디버그 그리기
+    //   공급자(DebugDrawSource)는 읽기 직전에 view의 카메라 위치로 부른다(view가 null이면 부르지
+    //   않는다).
     // - 보이는 시각화 컴포넌트(39.5e절 RS13d2): World 깊이 그룹 집합 하나, 수집은 게임·Tryout
     // World면
     //   Normal, 아니면 Editor. view(없으면 null — 화면 크기 배율 1)는 이 World의 view다.

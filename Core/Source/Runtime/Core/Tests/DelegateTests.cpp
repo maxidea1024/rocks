@@ -261,6 +261,38 @@ TEST(MulticastDelegate_ModificationDuringBroadcast) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// Round는 만든 때의 항목만 부른다. 그사이 제거한 것은 빠지고, 정리는 끝난 뒤에 한다.
+TEST(MulticastDelegate_RoundCallsTheEntriesOfItsStart) {
+    SystemAllocator allocator;
+    {
+        MulticastDelegate<void(int)> first(allocator);
+        MulticastDelegate<void(int)> second(allocator);
+        int kept = 0;
+        int left = 0;
+        int added = 0;
+        REQUIRE(second.TryAddLambda([&](int value) noexcept { kept += value; }));
+        auto leaving = second.TryAddLambda([&](int value) noexcept { left += value; });
+        REQUIRE(leaving);
+        REQUIRE(first.TryAddLambda([&](int) noexcept {
+            CHECK(second.Remove(leaving.Value()));
+            for (int index = 0; index < 8; ++index) {
+                CHECK(second.TryAddLambda([&](int value) noexcept { added += value; }));
+            }
+        }));
+        {
+            const MulticastDelegate<void(int)>::Round round(second);
+            first.Broadcast(1);
+            round.Broadcast(3);
+            CHECK(kept == 3 && left == 0 && added == 0);
+            CHECK(second.Stats().entries == 10); // 제거한 항목도 아직 있다
+        }
+        CHECK(second.Stats().entries == 9);
+        second.Broadcast(1);
+        CHECK(kept == 4 && left == 0 && added == 8);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 TEST(MulticastDelegate_WeakTargetsAndAllocationFailure) {
     SystemAllocator system;
     {

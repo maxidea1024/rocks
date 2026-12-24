@@ -1274,6 +1274,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeSystemCompileFailed";
     case AssetDiagnosticCode::PlumeSystemCompileWarning:
         return "PlumeSystemCompileWarning";
+    case AssetDiagnosticCode::PlumeCutoutUnsupportedFormat:
+        return "PlumeCutoutUnsupportedFormat";
+    case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
+        return "PlumeCutoutDegenerateHull";
     case AssetDiagnosticCode::HardDependencyBudgetExceeded:
         return "HardDependencyBudgetExceeded";
     case AssetDiagnosticCode::EncoderUnavailable:
@@ -1444,6 +1448,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
     case AssetDiagnosticCode::PlumeSystemCompileWarning:
+    case AssetDiagnosticCode::PlumeCutoutUnsupportedFormat:
+    case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

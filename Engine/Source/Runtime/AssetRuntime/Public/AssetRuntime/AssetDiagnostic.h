@@ -412,6 +412,13 @@ enum class AssetDiagnosticCode : uint16 {
     // 쿠킹 진단 setting = 메시지 code 번호).
     PlumeSystemCompileFailed,
     PlumeSystemCompileWarning,
+    // Plume cutout 굽기(Docs/Design/Plume/10-Renderers/10.13-Pu6bCutoutBake.ko.md 10.13.4절 PU6b —
+    // 둘 다 경고, related = cutout 텍스처 에셋): 텍스처 원본 형식을 굽지 못해 기본 사각형을 썼다
+    // (PlumeCutoutUnsupportedFormat — setting = TextureSourceFormat 값), 볼록 껍질을 만들지 못한
+    // 프레임이 있어 그 프레임은 기본 사각형을 썼다(PlumeCutoutDegenerateHull — setting = 그런
+    // 프레임 수).
+    PlumeCutoutUnsupportedFormat,
+    PlumeCutoutDegenerateHull,
     // 쿠킹 게시(Docs/Design/SparksRelease.ko.md 4.2절 — 오류): PrimaryAsset이나 prefab이 Hard
     // 의존으로 함께 상주시키는 패키지 크기의 합이 프로파일 hardDependencyBudgetKb를 넘었다(asset =
     // 그 에셋, related = 폐포에서 가장 큰 에셋 — 크기와 목록은 로그).
