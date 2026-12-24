@@ -19,7 +19,7 @@
 | TN10b | 메시(카탈로그 CM6 뒤) | 점과 segment에 메시가 붙는다 |
 
 - TN10b로 가는 것: 메시와 그 값(`mesh`, 머티리얼, 크기, socket, segment의 메시 목록, 난수 seed, 그림자, 충돌), 메시가 있어야 뜻이 있는 점의 `layerName`, `raisesTerrain`, `lowersTerrain`. UE는 점의 래스터를 이어진 자리가 둘 이상일 때만 하고(`GetPoints().Num() < 2`면 건너뜀 — SR `ApplySplinesInternal`), 자리가 둘 이상인 것은 메시가 있을 때뿐이다(SP:2535–2575). 메시 없이 이 값들을 두면 아무 일도 하지 않는 필드가 된다. `SplineComponent`로 복사하기도 TN10b다(UE는 만든 메시에서 읽는다).
-- TN12b로 가는 것: `TerrainSplineActor`, region이 있는 지형, 다른 주인이나 레벨로 옮기기.
+- 두지 않는 것(TND24): `TerrainSplineActor`, 다른 주인이나 레벨로 옮기기. region이 있는 지형에서도 spline은 `Terrain`에 있다.
 
 #### 8.12.2 TN10a1 — 데이터와 곡선
 
@@ -238,13 +238,13 @@ Manage 탭의 도구다. 자리는 UE 도구 막대의 순서를 따른다. 붓�
 - "Owner: {Names}" — 주인 Actor의 이름.
 - "Select Spline Points"나 "Select Spline Segments" — 단추 처음, 앞 더하기, 앞, 이어진 모두, 다음, 다음 더하기, 끝, 구분선, 점과 segment 바꾸기. segment를 하나라도 골랐으면 segment에 하고, 점은 놓는다(UE). 다만 점과 segment를 함께 고른 동안은 Inspector가 비어 이 단추들도 없다: 두 클래스에 공통된 속성이 없다(UE도 같다). 그때는 패널의 "Select all"이나 화면에서 다시 고른다. "이어진 모두"는 고른 점에 이어진 segment에서도 시작한다. 바꾸기는 고른 segment의 두 끝 점, 또는 고른 점에 이어진 segment 모두를 고른다.
 - segment면 "Flip Selected Segment(s)" 단추.
-- "Move to current level"은 TN12b, "Update Spline Mesh Levels"는 TN10b다.
+- "Move to current level"은 두지 않는다(TND24). "Update Spline Mesh Levels"는 TN10b에서 정한다.
 
 **edit layer 메뉴.** spline layer의 메뉴에 묶음 "Splines"와 항목 "Toggle Splines Tool"(툴팁 "Toggles between the Splines tool and the last editing tool", 단축키 글 "Dbl-Click")을 더한다. 줄을 두 번 눌러도 같다. 도구가 Splines가 아니고 그 줄이 spline layer면 Splines 도구로, 아니면 마지막에 쓴 Sculpt나 Paint 도구로 간다(처음은 Sculpt). 그 layer를 고른다(`LandscapeEdMode.cpp:4099`). 이름 칸을 두 번 누르는 것은 이름 고치기다.
 
 **복사와 붙이기.** Copy, Cut, Paste, Duplicate, Delete는 이 도구가 켜진 동안 spline에 한다.
 
-- 글은 JSON이다(`TerrainSplineText`): `{"terrainSplines": 1, "points": […], "segments": […]}`. 점과 segment의 키는 필드의 이름이고 segment는 점을 글 안의 번호로 가리킨다. 자리는 spline 좌표다(UE). segment만 골라도 두 끝점이 들어간다. 점만 고르면 그 사이의 segment는 들어가지 않는다(UE). UE의 `SPLINE LOCATION`은 spline Actor의 것이라 TN12b에서 판을 올려 더한다.
+- 글은 JSON이다(`TerrainSplineText`): `{"terrainSplines": 1, "points": […], "segments": […]}`. 점과 segment의 키는 필드의 이름이고 segment는 점을 글 안의 번호로 가리킨다. 자리는 spline 좌표다(UE). segment만 골라도 두 끝점이 들어간다. 점만 고르면 그 사이의 segment는 들어가지 않는다(UE). UE의 `SPLINE LOCATION`은 spline Actor의 것이라 없다.
 - 붙이기: 대상 지형에 더하고 그것을 고른다(UE는 고르지 않는다. 바로 옮길 수 있게 한다). 두 끝이 모두 있지 않거나, 같은 점이거나, 앞의 것과 같은 두 점을 잇는 segment는 버리고 Warning이다. Duplicate는 (500, 500, 0)을 더해 붙이고 클립보드는 그대로 둔다. undo 하나다.
 - 손상된 것(범위 밖의 값 따위)은 복사하지 않고 Warning으로 수를 알린다.
 - Cut은 Copy 뒤에 Delete다. 클립보드에 넣지 못했거나 복사하지 못한 손상된 것이 있으면 아무것도 넣지 않고 지우지 않는다. 이을 수 있는 점은 Delete처럼 묻는다. 이름은 "Cut Terrain Splines"다. Paste와 Duplicate는 "Paste Terrain Splines"와 "Duplicate Terrain Splines"다.

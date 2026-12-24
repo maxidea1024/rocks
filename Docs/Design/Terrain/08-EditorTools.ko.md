@@ -97,7 +97,7 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 
 ### 8.6 Splines 도구
 
-지형 위에 곡선으로 길과 둑을 놓는다. 데이터, 래스터, 도구의 동작, 화면은 [8.12절](08-SplineTools.ko.md)이다. 고른 spline을 다른 레벨의 지형으로 옮기는 것은 TN12b, spline 메시와 그것을 Actor로 바꾸는 것은 TN10b다.
+지형 위에 곡선으로 길과 둑을 놓는다. 데이터, 래스터, 도구의 동작, 화면은 [8.12절](08-SplineTools.ko.md)이다. 고른 spline을 다른 레벨로 옮기는 명령은 두지 않는다(TND24). spline 메시와 그것을 Actor로 바꾸는 것은 TN10b다.
 
 ### 8.7 Region gizmo
 
@@ -114,5 +114,5 @@ UE `ALandscapeGizmoActiveActor`(복사·붙여넣기 상자 — 크기·회전·
 - **새 지형 크기 맞추기.** 파일 크기에 맞는 component 배치를 UE `FLandscapeImportHelper`처럼 고르고 후보 목록을 보인다.
 - **기존 지형에 가져오기.** gizmo의 자리를 기준으로 변환을 고른다(UE `ELandscapeImportTransformType` — `LE/Public/LandscapeImportHelper.h:49–57`): Original, Expand, Resample, Subregion. 식과 화면은 [8.9.8절](08-ImportExport.ko.md)이다. 크기 바꾸기 도구의 Expand·Clip·Resample(8.5절)과 다르다.
 - **가져오는 자리.** 고른 edit layer(또는 새 지형의 첫 layer)에 쓴다. Transaction "Importing Terrain Heightmap"·"Importing Terrain Layer"(UE `LandscapeEdMode.cpp:3456·3472`).
-- **내보내기**([8.9.8절](08-ImportExport.ko.md)): 지형 전체와, Copy/Paste 상자의 복사본. 선택지는 UE와 같다(`LandscapeEditorObject.h:626–660`): `exportEditLayer`(참이면 고른 edit layer, 거짓이면 병합 결과). `exportSingleFile`(거짓이면 region마다 타일 파일), `importExportMode`(LoadedOnly·All — 로드되지 않은 region 포함 여부), 내보낼 때의 `flipYAxis`는 region이 생기는 TN12b다.
+- **내보내기**([8.9.8절](08-ImportExport.ko.md)): 지형 전체와, Copy/Paste 상자의 복사본. 선택지는 UE와 같다(`LandscapeEditorObject.h:626–660`): `exportEditLayer`(참이면 고른 edit layer, 거짓이면 병합 결과). `exportSingleFile`(거짓이면 region마다 타일 파일)과 내보낼 때의 `flipYAxis`는 9.8.6절의 TN12b4다. `importExportMode`(LoadedOnly, All)는 두지 않는다(TND24).
 - **명령줄**: 화면 없이 레벨을 열어 가져오기·내보내기를 하는 `RocksStrata --run=terrain-import`·`terrain-export`(사용법 오류 2·실행 실패 1·성공 0)를 둔다([8.9.8절](08-ImportExport.ko.md) — 시험과 자동화).

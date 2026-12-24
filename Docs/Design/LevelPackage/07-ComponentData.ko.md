@@ -186,7 +186,7 @@ public:
 - **다른 레벨의 이웃**(LP-D24): 쿠커는 같은 레벨 행만 `Find`로 본다.
   - CR22 전에도 같은 LOD 그룹의 지형이 다른 레벨 패키지에 있을 수 있다. 그 이웃의 가장자리는 이번 범위 밖이다. 다른 레벨 쪽 이웃은 "없음"으로 키에 들어가고 쿠킹 가장자리도 이웃 없이 계산한다.
   - 지형에는 이 한계가 없다. 다른 레벨의 이웃까지 에디터 병합이 맞춘 값을 저장한다(Terrain TND20, TN12a5).
-  - 레벨 사이 조회(다른 레벨 패키지의 행을 의존으로 열기)는 CR22 셀 경계와 함께 정한다(Terrain TN12b).
+  - 레벨 사이 조회(다른 레벨 패키지의 행을 의존으로 열기)는 두지 않는다. 월드 스트리밍은 행을 레벨 전체에서 쿠킹한 뒤 셀로 옮기고(WorldStreaming 3.7절), 지형의 이웃도 저장한 병합 결과에 들어 있다(Terrain 9.8.4절).
 - **세부(TNR13c)**:
   - 입력에 `index`(`const AssetIndex*` — `CookContext::index`)를 더한다. 쿠커는 의존 에셋 지문을 `index->FindById(id)`의 `fingerprint`(패키지 헤더·섹션 표의 SHA-256 — 내용이 바뀌면 바뀐다)로 키에 쓴다. 너겟이 없어도 같은 값이 들어온다. null이 아니다(색인 없는 `Cook`은 `InvalidArgument`로 시작하지 않는다). 지문은 그 패키지만 담으므로, 쿠커는 간접으로 읽는 에셋(의존의 의존)도 지문을 따로 쓴다.
   - bucket은 `LevelComponentDataNuggetBucket`(`"level_component"` — `LevelCook.h`)이다.

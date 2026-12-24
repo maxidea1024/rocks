@@ -17,7 +17,7 @@
 다른 단계로 가는 것:
 
 - 칠 layer 파일의 형식, 가져오기, 내보내기와 그 목록 줄: 8.10.6절(TN8e). UE의 다시 가져올 경로는 읽는 화면이 없어 두지 않는다(같은 절).
-- region마다 파일을 나누는 내보내기(`exportSingleFile`, 내보낼 때의 `flipYAxis`)와 로드하지 않은 region(`importExportMode`): region이 생기는 TN12b. UE도 region이 없는 지형에서는 두 줄을 감추거나 끈다.
+- region마다 파일을 나누는 내보내기(`exportSingleFile`, 내보낼 때의 `flipYAxis`): 9.8.6절의 TN12b4. UE도 region이 없는 지형에서는 두 줄을 감추거나 끈다. 로드하지 않은 region(`importExportMode`)은 두지 않는다(TND24).
 - spline 옮기기: spline이 생기는 TN10. 식생을 옮기는 것은 이 문서 밖이다.
 
 ### 빈 칸의 값
@@ -52,7 +52,7 @@ component의 크기(section의 quad 수, section 수)를 바꾼 새 지형을 �
 5. 옛 component가 있던 곳에만 component를 만든다. Resample은 같은 칸이고, 나머지는 옛 component와 넓이가 겹치는 칸이다. UE는 모두 만든 뒤 지운다.
 6. 옛 지형을 지우고 전체 병합을 예약한다.
 
-undo 하나다. 제목은 "Changing Terrain Component Size"다. 실패하면 모두 되돌린다. 옛 지형을 지우지 못해도 새 지형을 없앤다. region이 있는 지형은 거부한다(Warning). region의 격자를 다시 나누는 일은 TN12b다.
+undo 하나다. 제목은 "Changing Terrain Component Size"다. 실패하면 모두 되돌린다. 옛 지형을 지우지 못해도 새 지형을 없앤다. region이 있는 지형은 새 격자의 region으로 만든다(9.8.3절).
 
 **도구와 패널.** Manage 탭의 Resize다. 켤 때와 대상 지형이 바뀔 때 새 값을 지금 값으로 되돌린다(UE `EnterTool`). 되돌리기는 undo에 남지 않는다. viewport에는 아무것도 그리지 않고, 누름은 선택으로 넘긴다(UE).
 

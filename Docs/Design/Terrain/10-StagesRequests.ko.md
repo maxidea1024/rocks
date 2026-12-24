@@ -22,7 +22,7 @@
 | TN9 | (8.11절, TN9a–TN9c로 나눈다) EditLayersStack 패널·메뉴(UE 항목 — 7.5절), 종류를 고르는 창, 도구가 만드는 layer | TN8 | 조작마다 undo 시험·화면 |
 | TN10 | (8.12절, TN10a1–TN10a6으로 나눈다) spline 데이터·래스터·Splines 도구·텍스트 복사·붙이기·`EditorApplySpline`(메시 생성은 CM6 뒤 TN10b) | TN9, ST9c | 래스터 UE 식 대조·화면 |
 | TN11 | grass type·grass map(TNR10)과 그 쿠킹·배치(component 분할)·수명·`SetGrassEnabled` | TN5, TN12, CM6, TNR10 | 결정적 배치 시험·화면 |
-| TN12 | 쿠킹(TN12a1–a6 — 9.7절): 렌더 데이터·충돌·가장자리 일치(9.3절 — LOD 그룹 포함)·대상별 빼기·증분 키·저장 압축(TND17). 충돌 쿠킹 형상(`CookHeightfieldShape`)은 소스 높이·칸 재질이 바뀌면 다시 굽거나 떼야 한다(형식만 맞으면 소스와 대조 없이 복원된다 — 물리 12.11절). CR22 뒤 TN12b: region 공간 로드·격자 크기 바꾸기·편집 영역·spline 메시 Actor | TN3, TN4, TNR13, (TN12b) CR22·CM6 | 쿠킹 결정성·쿠킹 게임에서 같은 결과(1.1절 4 — grass는 TN11 뒤) |
+| TN12 | 쿠킹(TN12a1–a6 — 9.7절): 렌더 데이터·충돌·가장자리 일치(9.3절 — LOD 그룹 포함)·대상별 빼기·증분 키·저장 압축(TND17). 충돌 쿠킹 형상(`CookHeightfieldShape`)은 소스 높이·칸 재질이 바뀌면 다시 굽거나 떼야 한다(형식만 맞으면 소스와 대조 없이 복원된다 — 물리 12.11절). TN12b(b1–b4 — 9.8절): region 만들기와 격자 바꾸기, 셀마다의 조합 머티리얼, 화면, region마다의 파일 | TN3, TN4, TNR13, (TN12b) CR22 | 쿠킹 결정성·쿠킹 게임에서 같은 결과(1.1절 4 — grass는 TN11 뒤) |
 | TN13 | 내비게이션 heightfield 원소, 지형 아래 채우기, 지형 속성 둘(4.5절) | TN3, TNR7 | navmesh 시험(1.1절 5) |
 | TN14 | HLOD `TerrainMeshProxyComponent` | TN12b, CR36, CM19 | HLOD 시험 |
 | TN15 | Polyte 지형, runtime virtual texture, Sparks 스크립트 brush·사용자 도구(절차 edit layer, EditLayersStack Brushes 메뉴), LandscapePatch 대응, GPU 물리 머티리얼 출력, 머티리얼 위치 오프셋 충돌 굽기, render target 그리기·가져오기·내보내기, 절차 edit layer GPU 그리기(GPU 병합 전체는 TN1 측정이 예산을 넘으면 그때 — 5.3절) | Polyte, 렌더 RVT·render target, Sparks | 항목별 |
@@ -88,8 +88,8 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | --- | --- | --- |
 | Strata ST9b(레벨 viewport·구성 요소 트리) | TN6, component Details | 설계 37장, ST9b1–3 막힘 없음 |
 | Strata ST9c(picking·gizmo) | TN7(Copy/Paste·Mirror·가져오기 변환)·TN10 | SP-RN2 스펙 대기 |
-| 카탈로그 CM6(ISM·SplineMesh) | TN10b·TN11·TN12b | 대기 |
-| 카탈로그 CR22(World Partition) | TN12b·TN14 | 스펙 push(WorldStreaming 개정 2 — d9dfd02bc). Actor 필드는 WS1, 쿠킹은 WS3이고 TN12b는 WS3 뒤에 시작한다(런타임 셀과 맞추는 일은 WS8) |
+| 카탈로그 CM6(ISM·SplineMesh) | TN10b·TN11 | 대기 |
+| 카탈로그 CR22(World Partition) | TN12b·TN14 | WS1–WS7 구현됨. TN12b를 시작할 수 있다 |
 | 카탈로그 CR36(HLOD) | TN14 | 없음 |
 | 물리 PA07(heightfield 형상) | TN3 | 물리 PH13(12장) — 지형 세션이 구현(개정 75). TN3은 PH13a·PH13b 뒤, 편집 획 충돌 갱신은 PH13c, TN12 쿠킹은 PH13d |
 | 레벨 패키지 component별 bulk(TNR13) | TN2e·TN12 | 설계 끝(LevelPackage 7장 개정 5 — a28b671ec, LP-D17–D25), 구현 TNR13a부터(TN2e는 TNR13a 뒤). TNR13b(쿠커·로드)·TNR13c(행 너겟) 끝(f67b10754 — LevelPackage 7장 개정 11 7.4–7.6절, 개정 59): `WriteComponentKey`에 이웃 8방향 가장자리 hash·없음 마커, 읽는 노드 리플렉션 값, 읽는 에셋 지문(간접 포함)을 모두 쓴다. 쿠커는 같은 레벨 행만 본다(LP-D24 — 다른 레벨 패키지의 이웃은 없음으로 키에 들고 가장자리도 이웃 없이 구한다. CR22 셀도 행 쿠킹 뒤에 나누므로 이웃은 같은 레벨 안에서 끝난다 — 9.2절). 테이블 `LevelAsset::componentData`(`LevelComponentData{entity, subPath, type, data, codec, rawBytes, hash}` — 키는 레벨 값 entityGuid와 Actor 아래 이름 경로), 에디터 용도 `NativeEditDataPurpose::LevelSave`, 쿠킹 `LevelComponentDataCooker`(`WriteLevelKey`·`WriteComponentKey`·`CookComponent` — `LevelCookProcessor::AddComponentDataCooker(TypeId, cooker)`, base 사슬로 찾음), 런타임 타입 hook `ReadCookedLevelData(CookedLevelDataReader&)`(쿠커를 건 형에 없으면 쿠킹 `Unsupported`) |

@@ -130,7 +130,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 - component 집합은 칸 키가 아니라 handle로 둔다. component가 등록 해제되면 빠진다(UE도 포인터 집합이다). 바꾸는 쪽은 `TerrainWorldSubsystem::FindSelection(GUID)`로 얻고 `TerrainInfo::Selection()`은 읽기만 한다.
 - 영역 mask는 정점마다 float 0–1이고 정점 `CSQ × CSQ` 타일로 둔다(타일 키 = `floor(정점 / CSQ)`). 지형 끝의 마지막 정점 줄은 component가 없는 칸의 타일에 들어간다. 모두 0이 된 타일은 값을 버리고 번호만 남긴다(지워진 것을 표시가 알아야 한다). component는 (CSQ + 1)² 정점을 그리므로 `HasRegion`과 `RegionRevision`은 오른쪽, 아래, 대각선 타일의 첫 줄도 본다. float인 까닭은 mask 붓이 조금씩 쌓는 값이라 8 bit면 작은 세기가 사라지기 때문이다.
 - API: `SetComponents`, `AddComponents`, `RemoveComponents`, `ClearComponents`, `ReadRegion(rect, out)`, `WriteRegion(rect, values)`, `ClearRegion`, `HasRegion(칸 키)`, `Revision()`, `RegionRevision(칸 키)`.
-- undo 기록은 이 값을 처음 바꾸는 도구가 만든다: component 선택은 Select 도구(TN6b), 영역은 Mask 도구(TN7). `ChangeGridSize`나 크기가 다른 지형으로 다시 만들어지면 색인과 함께 사라진다.
+- undo 기록은 이 값을 처음 바꾸는 도구가 만든다: component 선택은 Select 도구(TN6b), 영역은 Mask 도구(TN7). 크기가 다른 지형으로 다시 만들어지면 색인과 함께 사라진다. 격자 바꾸기(9.8.3절)는 지형의 색인이 남으므로 그대로 둔다.
 
 **`TerrainWorldDisplay`의 입력.**
 

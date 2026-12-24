@@ -31,6 +31,10 @@
 | TND19 | **쿠킹한 component는 자기 heightmap과 weightmap을 갖는다**(9.7.3절) | 에디터처럼 이웃과 나눠 쓴다(행 하나의 쿠킹이 이웃에 기대고, region이 따로 내려갈 때 주인을 정할 수 없다). 노는 weight channel이 많으면 레벨을 올릴 때 묶는다(TN12a6 측정) | 확정(권장안, 개정 207) |
 | TND20 | **가장자리 법선은 병합이 맞추고 쿠커는 저장된 병합 결과를 쓴다**(9.3절) | 쿠커가 이웃을 읽어 다시 계산(에디터 화면과 쿠킹한 게임이 달라질 수 있고 같은 계산이 두 곳에 생긴다) | 확정(권장안, 개정 207 — TND15의 방법을 바꿈) |
 | TND21 | **내비게이션 수집 방식 속성을 두지 않는다**(4.5절) | UE `NavigationGeometryGatheringMode`(Default·Instant·Lazy)를 그대로 들인다(Rocks는 tile을 지을 때만 모으고 높이 표본을 공유하므로 고를 것이 없다) | 확정(권장안, 개정 217) |
+| TND22 | **component를 region에 넣을지는 지형의 격자 크기가 정한다**(9.8.2절) | 레벨의 스트리밍 설정으로 정한다(UE — 설정을 껐다 켜면 새 component의 자리가 달라진다) | 확정(권장안, 개정 220) |
+| TND23 | **격자를 바꿀 때 component를 새로 만들어 편집 소스를 옮긴다**(9.8.3절) | component를 다른 Actor로 옮기는 기능을 World와 Transaction에 더한다(쓰는 곳이 여기뿐이고 객체 참조·기록·저장 id의 규칙이 모두 새로 필요하다) | 확정(권장안, 개정 220) |
+| TND24 | **로드되지 않은 region을 편집하는 기능은 에디터가 레벨의 일부만 열 때 만든다**(9.8.1절) | 지금 만든다(에디터가 레벨을 통째로 열어 쓰이지 않고 시험할 수 없다) | 확정(권장안, 개정 220) |
+| TND25 | **셀이 쓰는 파생 에셋은 그 셀의 에셋 목록에 둔다**(9.8.4절) | 모두 주 레벨에 둔다(내려간 셀의 조합 머티리얼이 메모리에 남는다) | 확정(권장안, 개정 220) |
 
 ### 11.2 UE와 다른 점
 
@@ -65,7 +69,9 @@
 | 런타임 edge fixup·스트리밍 mip 가장자리 patch | 병합이 맞춤(TND15, TND20) | 병합이 이웃 높이를 읽는다 |
 | 쿠킹 heightmap delta 저장 형식 | 예측 차이 + 공용 무손실 codec(TND17) | 실제 지형으로 재어 고른 전처리 |
 | Blueprint brush·Blueprint 사용자 도구 | Sparks 스크립트 brush·사용자 도구(TN15) | Blueprint 없음 |
-| 하위 레벨 proxy(MoveToLevel) | 만들지 않음 — region은 World Partition으로(9.2절) | Rocks 레벨 스트리밍은 CR22와 함께 |
+| 하위 레벨 proxy(MoveToLevel), spline Actor | 만들지 않음(TND24) | 지형을 나누는 길은 월드 스트리밍 하나다 |
+| World Partition 레벨이면 늘 proxy에 넣고, 크기 상한과 Resize를 끈다 | 지형의 격자 크기로 정하고(TND22), 상한과 Resize를 그대로 둔다(9.8.1절, 9.8.3절) | 에디터가 레벨을 통째로 연다. 격자도 패널에서 바꾼다 |
+| 나눠 내보내면 오른쪽과 아래쪽 끝의 한 줄이 빠지고, proxy가 있는 칸만 쓴다 | 끝의 줄까지 쓰고 빈 칸도 쓴다(9.8.6절) | 내보낸 파일을 다시 가져오면 같은 지형이다 |
 | `landscape.*`·`grass.*`·`r.Landscape*`·`Landscape.*` CVar | `terrain.*`·`terrain.grass.*` snake_case(같은 기본값 — 3.8절·6.6절) | Rocks CVar 이름 규칙 |
 | 편집기 설정 `LandscapeEditorControlType` | `TerrainEditorControlType`(같은 값) | 이름 규칙 |
 | 옛 비 edit layer 지형·XYOffset·Retopologize·MeshCollision | 없음 | UE 5.7 폐기 |

@@ -1,0 +1,136 @@
+# 지형 — 9.8 region과 월드 스트리밍(TN12b)
+
+[목차](README.ko.md) · [9. region·스트리밍·쿠킹](09-CookStreaming.ko.md)
+
+지형을 `TerrainRegion`으로 나눠 두면 쿠킹한 게임에서 region이 월드 스트리밍 셀과 함께 드나든다. 이 절은 region을 만들고 지우는 규칙, 격자 바꾸기, 셀마다의 조합 머티리얼, 화면, region마다의 파일을 정한다.
+
+## 9.8.1 근거와 범위
+
+UE 5.8 근거(`L` = `Runtime/Landscape`, `LE` = `Editor/LandscapeEditor`):
+
+- World Partition 레벨의 지형은 component를 streaming proxy가 갖는다. proxy의 칸은 `floor(sectionBase / 격자 quad 수)`이고(`L/Private/LandscapeConfigHelper.cpp:56–94`), proxy의 `sectionBase`는 칸 × 격자 quad 수다. 공유 속성과 자리는 주인에서 받는다.
+- `ChangeGridSize`(`LandscapeConfigHelper.cpp:96`)는 component를 새 칸의 proxy로 옮기고, 각 component가 쓰던 머티리얼(구멍, LOD별 포함)을 지키며, 빈 옛 proxy를 지운다.
+- 새 지형은 만든 다음 `ChangeGridSize(WorldPartitionGridSize)`를 부른다(`LE/Private/LandscapeEditorDetailCustomization_NewLandscape.cpp:1293`). 기본은 2다. World Partition이 아닌 레벨에서는 줄이 숨고 proxy를 만들지 않는다.
+- Add 도구는 `FindOrAddLandscapeProxy`(`L/Private/LandscapeSubsystem.cpp:1312`)로 칸의 proxy를 찾거나 만든다.
+- World Partition 레벨에서 Resize와 MoveToLevel 도구는 꺼진다(`LE/Private/SLandscapeEditor.cpp:402`).
+
+Rocks의 월드 스트리밍은 셀로 나누는 일을 쿠킹과 Tryout이 한다. **에디터는 레벨을 통째로 연다**([월드 스트리밍](../WorldStreaming/05-DecisionsStages.ko.md) 5.2절). 그래서 편집 중에는 로드되지 않은 region이 없고, 게임 World에서는 병합이 돌지 않는다. 다음은 이 단계에서 만들지 않는다(TND24).
+
+| 만들지 않는 것 | 까닭 |
+| --- | --- |
+| 편집 영역 `TerrainEditArea`(UE `RegionSize`의 `ALocationVolume`) | 에디터가 레벨의 일부만 열 때 쓰는 묶음이다 |
+| `importExportMode`(LoadedOnly, All) | 로드되지 않은 region이 없어 둘이 같다 |
+| 로드되지 않은 칸과 빈 칸의 구별, 붓·Add·Delete의 막기 규칙 | 같다 |
+| 자기 지형의 `neighborEdges` 줄 | 같다. 이웃은 늘 World에 있다 |
+| Move to Region, Move to Current Level | UE도 World Partition에서 끈다. Rocks에는 하위 레벨이 없다 |
+| `TerrainSplineActor` | spline 데이터는 편집 전용이고 늘 로드되는 `Terrain`에 있다. 스트리밍할 것은 메시뿐이고, region마다의 메시 Actor는 TN10b가 만든다 |
+
+이 가운데 위의 네 줄은 "에디터가 레벨의 일부만 열기"가 생기는 때에 그 기능과 함께 정한다.
+
+크기 상한(8.5절 — 한 변 8,191 quad)도 그대로 둔다. UE는 World Partition에서 상한을 두지 않지만, 에디터가 지형 전체를 여는 동안은 메모리와 전체 그림의 크기(한 변 16,384)가 상한을 정한다.
+
+## 9.8.2 데이터
+
+`Terrain`에 두 필드를 더한다(둘 다 EditorOnly).
+
+| 필드 | 형 | 기본 | 뜻 |
+| --- | --- | --- | --- |
+| `gridSizeInComponents` | `int32` | 0 | region 하나의 한 변이 갖는 component 수. 0이면 region을 만들지 않고 component를 `Terrain`이 갖는다. Inspector는 읽기만 하고, 바꾸는 길은 `ChangeTerrainGridSize`뿐이다 |
+| `newRegionsSpatiallyLoaded` | `bool` | 참 | 앞으로 만드는 region의 `spatiallyLoaded`. 이미 있는 region은 바꾸지 않는다(UE `bAreNewLandscapeActorsSpatiallyLoaded`) |
+
+도구가 region에 넣을지는 **지형의 값**이 정한다(TND22). UE는 레벨이 World Partition인지로 정한다. 지형의 값으로 정하면 레벨의 스트리밍을 잠시 껐다 켜도 새 component의 자리가 바뀌지 않는다. 레벨 설정은 새 지형의 기본값에만 쓴다.
+
+**region 하나의 규칙.** 격자가 `G`인 지형에서 component `(x, y)`의 region 칸은 `(floor(x / G), floor(y / G))`이고, region의 `sectionBase`는 칸 × `G` × component quad 수다. 나눗셈은 음수에서도 내림이다. region을 만들 때 정하는 것은 다음과 같다.
+
+- 지형 GUID, component 크기 셋, `sectionBase`, 공유 속성, 자리: 주인에서 온다(2.5절).
+- `terrain`: 주인의 `SoftEntityId`.
+- `spatiallyLoaded`: 주인의 `newRegionsSpatiallyLoaded`.
+- `runtimeGrid`와 `worldLayers`: 주인의 값. 주인은 공간 로드되지 않으므로 주인의 `runtimeGrid`는 region의 기본값 노릇만 한다. 이름이 맵의 격자에 없으면 쿠킹이 기본 격자를 쓰고 `StreamingUnknownGrid` Warning을 낸다. 맵에 격자를 더하는 도구는 두지 않는다. 사용자가 World Settings에 적는다.
+- 레벨과 폴더: 주인과 같다.
+- 표시 이름: `<지형 이름>_Region_X<칸 x>_Y<칸 y>`. 같은 이름이 있으면 다른 Actor처럼 번호를 붙인다.
+
+만든 뒤에 region의 `runtimeGrid`, `spatiallyLoaded`, `worldLayers`를 사용자가 따로 바꾸는 것은 막지 않는다(UE와 같다). 격자가 있는 지형에 속한 region의 `terrain` 필드는 잠근다(UE `LandscapeActorRef`).
+
+**region 찾기.** 같은 지형의 region 가운데 `sectionBase`가 그 칸과 같은 것을 쓴다. 둘 이상이면 색인에서 앞선 것이다. 격자에 맞지 않는 `sectionBase`의 region은 찾지 않는다. 그런 region이 가진 component는 격자를 바꾸거나 다시 나눌 때까지 그대로 둔다.
+
+## 9.8.3 조작(TN12b1)
+
+모두 `TerrainTools`에 있고 `TerrainChangeSink`로 기록하므로 undo 하나다. 실패하면 부르는 쪽이 Transaction을 취소해 모두 되돌린다.
+
+**격자 바꾸기** `ChangeTerrainGridSize(World&, terrainGuid, gridSizeInComponents, sink)`:
+
+1. 주인이 없거나, 값이 0보다 작거나 256보다 크면 거부한다.
+2. 모든 component가 이미 새 값에 맞는 자리(0이면 `Terrain`, 아니면 그 칸의 region)에 있고 값도 같으면 아무것도 바꾸지 않는다.
+3. 값을 적는다. 자리가 맞지 않는 component를 칸별로 모아, 칸마다 region을 찾거나 만든다. 0이면 `Terrain`이 받는다.
+4. component와 충돌 component를 새 주인 아래에 **새로 만든다**(TND23). 컴포넌트를 다른 Actor로 옮기는 기능은 World에 없고, 새로 만들기는 기존 undo 단계로 되돌아간다. 옮기는 것은 다음과 같다.
+   - 편집 소스는 `TerrainEditLayerData`의 복사본이다. 병합 결과와 이웃 줄도 함께 간다.
+   - component의 편집 필드 전부(8.9.8절 `TerrainCopyObjectFields`).
+   - 앞 주인의 머티리얼과 구멍 머티리얼, LOD별 머티리얼이 새 주인과 다르고 component의 덮어쓰기가 비어 있으면, 앞 주인의 값을 component의 덮어쓰기로 적는다. UE는 proxy의 값을 먼저 바꾸지만 보이는 결과는 같다.
+5. 옛 component를 지우고, component가 하나도 남지 않은 region을 지운다. 격자에 맞지 않는 region도 비면 지운다.
+6. 전체 병합을 예약한다.
+
+선택한 component와 선택 영역은 칸으로 적혀 있어 그대로 남는다(7.6절). 색인이 지형을 지우지 않게, 새 component를 모두 만든 뒤에 옛 것을 지운다. 같은 칸을 두 component가 잠시 갖지 않도록, 지우고 만드는 차례는 칸 단위가 아니라 "편집 소스를 모두 복사 → 옛 component를 지움 → 새 component를 만듦"이다. 주인은 끝까지 남아 있으므로 색인도 남는다.
+
+**새 지형**: `TerrainCreateParams::gridSizeInComponents`(기본 0). 0이 아니면 주인은 component 없이 만들고, component는 처음부터 region에 만든다. UE처럼 만든 뒤 옮기지 않는다.
+
+**Add**: 지형의 격자가 0이면 지금처럼 `Terrain`에, 아니면 칸의 region에 넣는다. region을 새로 만들면 같은 Transaction이다.
+
+**Delete**: component를 지운 region이 비면 region Actor도 지운다. undo하면 region과 component가 함께 돌아온다. region이 비지 않았으면 Actor는 남는다.
+
+**Resize**: region이 있는 지형도 받는다(8.9.8절의 거부를 없앤다). 새 지형은 `TerrainResize::gridSizeInComponents`로 만들고, 옛 주인과 옛 region을 모두 지운다. region마다 다르게 둔 `runtimeGrid`, `spatiallyLoaded`, 공유 속성 덮어쓰기는 옮기지 않는다. 칸이 짝을 이루지 않기 때문이다. UE는 World Partition에서 Resize를 끈다.
+
+component의 자리는 `TerrainComponent::ExpectedRelativeLocation(sectionBase, 주인의 sectionBase)`다. 지금 만들기 코드는 주인의 `sectionBase`를 (0, 0)으로 두므로 인자로 바꾼다. 층 추가·Fill·가져오기처럼 component를 찾아 쓰는 코드는 색인(`TerrainInfo`)으로 찾으므로 그대로다.
+
+## 9.8.4 쿠킹과 실행(TN12b2)
+
+region은 보통 Actor로 기술자 행을 갖는다. 상자는 component 상자의 합이고, 셀은 월드 스트리밍 3.3절 규칙으로 정한다. 렌더 데이터와 충돌 행은 레벨 전체에서 쿠킹한 뒤 셀로 옮긴다(3.7절). 저장한 병합 결과를 쓰므로 가장자리도 그대로 맞는다(9.3절). 게임 World의 색인은 region이 먼저 오거나 나중에 와도 같은 결과를 낸다(2.7절).
+
+**셀마다의 조합 머티리얼**(TND25). 지금 쿠커는 저장 태그로 선언한 파생 에셋을 모두 주 레벨의 `assetReferences`(Hard)에 넣는다. 셀이 내려가도 조합 머티리얼이 메모리에 남는다. 다음과 같이 나눈다.
+
+1. 본문을 나눠 인코딩한 뒤, 본문마다 실린 노드에서 파생 에셋 선언을 다시 모은다. 저장할 때와 같은 `CollectNodeTags` hook과 같은 id 식을 쓴다.
+2. 셀 본문의 노드가 선언한 것은 그 셀의 `StreamingCellRecord::assets`(Soft)에 넣는다. 셀을 편입하기 전에 로드되고, 셀이 내려가면 풀린다.
+3. 주 본문의 노드가 선언한 것은 주 레벨의 `assetReferences`에 넣는다. 둘 다 선언했으면 둘 다 넣는다.
+4. 저장 태그에는 있으나 어느 본문의 노드도 선언하지 않은 것은 주 레벨에 둔다. 지금과 같고, 빠뜨리면 로드 실패이기 때문이다.
+
+나누지 않은 레벨은 지금과 같다. 레벨 처리기의 버전 Guid를 올린다. 셀 표의 뜻이 바뀌므로 월드 스트리밍 3.6절 규칙 1에도 적는다. 이 규칙은 지형에만 쓰는 것이 아니라 파생 에셋을 선언하는 모든 component의 것이다.
+
+Tryout도 셀로 나눈다. 조합 머티리얼은 편집기의 에셋 집합에서 오므로 위의 나누기가 필요 없다. region의 편집 소스는 native 블록으로 셀과 함께 온다. 여러 component가 나눠 쓰는 heightmap과 weightmap의 묶음은 region이 드나들 때 다시 정해지는지 시험한다.
+
+## 9.8.5 화면(TN12b3)
+
+| 곳 | 내용 |
+| --- | --- |
+| New의 "Region Grid Size" 줄 | UE World Partition Grid Size 자리. 대상 레벨이 `streaming.enabled`일 때만 보인다. 1–256, 기본 2, 마지막 값을 사용자 설정에 둔다. 줄이 숨은 레벨에서는 0으로 만든다. Import로 만드는 새 지형도 같다 |
+| New와 Import의 viewport 상자 | component 줄 가운데 `Region Grid Size`마다의 줄을 region 줄의 색으로 그린다(UE `LandscapeEdModeComponentTools.cpp:2064`). 격자의 원점은 지형의 (0, 0) component다 |
+| Resize의 "Region Grid Size" 줄 | Original과 New 두 칸. 0은 "None"으로 보인다. 켤 때 지금 값이다. 격자만 다르면 Apply가 `ChangeTerrainGridSize`를 부르고(제목 "Change Terrain Region Grid"), component 크기도 다르면 Resize 하나로 함께 바꾼다. 레벨의 스트리밍이 꺼져 있어도 보인다. UE에는 이 줄이 없고 명령으로만 격자를 바꾼다 |
+| Inspector의 Terrain "Information" | UE `LandscapeProxyUIDetails`의 줄: Component Resolution, Component Count, Subsections, Resolution, Proxy Count(Rocks "Region Count"), Total Component Count, Overall Resolution. 읽기만 하는 글이고 region에서도 보인다. 여러 지형을 고르면 값이 다른 줄은 "Multiple Values"다 |
+| Outliner | region은 `Terrain` 아래에 보인다(UE `GetSceneOutlinerParent`). Outliner가 부착이 아닌 부모를 받는 자리가 없으면 그 자리를 먼저 더한다 |
+
+스트리밍이 꺼진 레벨에 region이 있는 지형은 문제가 아니다. region은 레벨과 함께 로드된다. 반대로 스트리밍이 켜진 레벨에서 격자가 0인 지형은 통째로 늘 로드된다. 이때 Resize 패널이 알림 한 줄을 보인다: "This level uses world streaming, but the terrain has no regions, so all of it stays loaded."
+
+## 9.8.6 region마다의 파일(TN12b4)
+
+내보내기에 두 값을 더한다. 격자가 0인 지형에서는 감춘다(UE와 같다).
+
+| 값 | 기본 | 뜻 |
+| --- | --- | --- |
+| `exportSingleFile` | 거짓 | 참이면 지금처럼 파일 하나다. 거짓이면 region의 격자 칸마다 파일 하나다 |
+| `flipYAxis` | 거짓 | 파일 이름의 Y 번호를 뒤집는다. 가져올 때의 같은 값과 짝이다 |
+
+- 이름은 `{이름}_x{X}_y{Y}{확장자}`이고 번호는 `region 칸 − 지형 시작이 든 region 칸`이다. UE는 `(region의 시작 − 지형의 시작) / 격자 quad 수`로 나눠, 지형의 시작이 격자에 맞지 않으면 두 region이 같은 번호를 받을 수 있다.
+- 파일의 사각형은 region 칸을 지형의 범위로 자른 것이고, 이웃과 함께 갖는 마지막 줄과 칸은 이웃 파일에만 쓴다(UE). 가져오기의 타일이 겹침 없이 이어 붙기 때문이다. 오른쪽 끝과 아래쪽 끝의 파일에는 이웃이 없으므로 마지막 줄을 넣는다. UE는 그 줄을 잃는다.
+- 그래서 끝의 파일은 크기가 다르다. 타일 가져오기(7.9.5절)의 "크기가 모두 같아야 한다"를 "같은 세로줄의 타일은 너비가, 같은 가로줄의 타일은 높이가 같아야 한다"로 넓힌다. 이 규칙이면 빈틈없이 이어 붙는다.
+- 지형 범위 안의 칸은 component가 없어도 모두 쓴다. 가져오기는 빠진 자리를 오류로 보기 때문이다. 빈 정점은 가장 가까운 component의 값이다(8.9.8절 규칙). UE는 proxy가 있는 칸만 쓴다.
+- 칠 layer도 같은 이름 규칙이다. 파일은 하나씩 만들어 쓰므로 지형 전체의 그림을 메모리에 두지 않는다. 그래서 한 변의 상한은 파일 하나에만 건다.
+- 명령줄 내보내기에 `--per-region`과 `--flip-y`를 더한다.
+
+## 9.8.7 단계와 시험
+
+| 단계 | 내용 | 시험 |
+| --- | --- | --- |
+| TN12b1 | 필드 둘, region 찾기·만들기, 격자 바꾸기, 새 지형·Add·Delete·Resize의 region | 음수 칸의 내림, 0 → 2 → 3 → 0에서 병합한 높이·weight·구멍·component 필드·보이는 머티리얼이 같음, 같은 값은 기록 없음, 빈 region만 지움, 마지막 component를 지운 region의 undo·redo, 격자에 맞지 않는 region에서 가져옴, Resize 뒤 옛 Actor가 남지 않음, 도중 실패의 되돌림, 저장하고 다시 열기 |
+| TN12b2 | 셀마다의 파생 에셋, 지형 레벨의 셀 쿠킹과 로드 | 셀에만 있는 조합이 주 레벨 참조에 없고 셀 `assets`에 있음, 둘이 함께 쓰는 조합은 둘 다, 선언하지 않은 저장 태그는 주 레벨. 스트리밍 레벨을 쿠킹해 셀을 하나씩 넣고 빼며 높이 질의·충돌 trace·이웃 LOD·조합 머티리얼·색인 확인, 넣는 차례를 바꿔도 같은 결과. Tryout의 셀에서 region의 텍스처 묶음 |
+| TN12b3 | 9.8.5절의 화면 | 줄의 보임과 값, 격자만 바꾸기와 크기까지 바꾸기, `terrain` 필드 잠금, Outliner의 부모, 상자의 줄 수. 화면 확인 |
+| TN12b4 | region마다의 파일, 줄마다 다른 타일 크기 | 내보내고 다시 가져와 같은 값(마지막 줄 포함), `flipYAxis` 짝, 시작이 격자에 맞지 않는 지형, 빈 칸, 같은 세로줄에서 너비가 다른 타일의 거부, 명령줄 |
+
+`TODO(TN12b)`로 남긴 세 곳(`TerrainGroupNeighbors.cpp`, `TerrainEditorComponentWatch.cpp`, `TerrainEditorGroupWatch.cpp`)은 로드되지 않은 region을 다루는 자리다. TN12b1에서 주석을 "에디터가 레벨의 일부만 열 때"로 고친다.

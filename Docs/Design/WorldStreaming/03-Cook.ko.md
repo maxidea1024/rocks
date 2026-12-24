@@ -83,7 +83,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 
 규칙:
 
-1. **셀 의존은 Soft로 적는다.** 주 패키지의 Hard 의존(`assetReferences`)은 주 본문의 것만이다. 셀의 Hard 에셋은 `assets`(Soft)에 두어 주 레벨과 함께 상주하지 않게 한다. 쿠커는 원천 간선(편집기 레벨의 Hard)을 따라 그 에셋을 쿠킹 대상에 넣는다. 매니페스트 검증은 대상 밖 Soft를 오류로 잡지 않으므로(로드 때 `NotFound`), 레벨 처리기가 셀 `assets`마다 쿠킹 대상인지 따로 검사하고 아니면 `MissingDependency`로 실패한다.
+1. **셀 의존은 Soft로 적는다.** 주 패키지의 Hard 의존(`assetReferences`)은 주 본문의 것만이다. 셀의 Hard 에셋은 `assets`(Soft)에 두어 주 레벨과 함께 상주하지 않게 한다. 쿠커는 원천 간선(편집기 레벨의 Hard)을 따라 그 에셋을 쿠킹 대상에 넣는다. 매니페스트 검증은 대상 밖 Soft를 오류로 잡지 않으므로(로드 때 `NotFound`), 레벨 처리기가 셀 `assets`마다 쿠킹 대상인지 따로 검사하고 아니면 `MissingDependency`로 실패한다. 파생 에셋(저장 태그로 선언한 것 — AssetSystem 24.5절)도 같다: 셀 본문의 노드가 선언한 것은 그 셀의 `assets`에, 주 본문의 노드가 선언했거나 어느 노드도 선언하지 않은 것은 주 레벨의 `assetReferences`에 둔다(Terrain 9.8.4절).
 2. 셀 본문 bulk는 주 본문과 같은 배치(sidecar가 있으면 sidecar)·같은 codec을 쓴다. 셀마다 범위 읽기 한 번이다(LevelLoader 본문 읽기와 같은 길).
 3. 셀 표는 entity가 셀 하나에만 든다(셀 사이 중복 없음). 주 본문 entity와도 겹치지 않는다. 본문 인코딩은 강한 참조로 닿는 객체를 모두 담으므로, 인코딩 뒤 본문 노드의 Actor 집합이 그 셀(또는 주 본문)의 소속과 정확히 같은지 검사한다. 다르면 `CorruptData`(`StreamingDescriptorsStale`)다. 셀 Actor가 자기 `Level` 객체를 강한 참조로 가리켜도 같다(셀마다 `Level`이 다르다). weak로 가리키면 본문에서 null이 되므로 Warning이다.
 4. `entityLevels`(SoftEntityId가 가리키는 레벨 — Prefab 14.8절)는 주 Level 것 그대로다(셀은 같은 레벨 에셋의 일부다 — 4.8절).

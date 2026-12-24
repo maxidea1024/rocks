@@ -98,7 +98,7 @@ UE `FLandscapeEditDataInterface`(`L/Public/LandscapeEdit.h`) 대응. `TerrainToo
 | `ReadMergedHeights(rect)`·`ReadMergedWeights(layerInfo, rect)` | 병합 결과 |
 | `ReadHeightAlpha`·`WriteHeightAlpha` | alpha 섞기 layer |
 | `ComponentsInRect(rect)` | 걸친 component |
-| `ChangeGridSize(gridSizeInComponents)` | region을 다시 만들고 component를 옮긴다(9.2절) |
+| `ChangeTerrainGridSize(gridSizeInComponents)` | component를 새 격자의 region에 다시 만든다(9.8.3절) |
 
 - **변경 기록 sink.** `TerrainEditData`는 쓰기마다 변경 기록 sink interface(`TerrainChangeSink` — 쓰기 전 사각형 값을 받는다)를 부른다. 에디터는 Transaction에 사각형 차이 단계를 쌓는 sink(5.7절)를, commandlet·쿠커는 기록하지 않는 sink를 넘긴다. 그래서 Developer 모듈이 Editor 모듈(EditorBackend Transaction)에 의존하지 않는다. 에디터 sink는 열린 Transaction이 없으면 `NotFound`(`TransactionHistory::RecordStructural`과 같은 오류)를 돌려 쓰기를 막는다(조용히 기록 없이 쓰지 않는다). 기록 시점: 획(열린 Transaction 하나)의 첫 기록에서 `ReserveStructural` 뒤 `RecordStructural`로 단계를 넣고 그 Transaction id를 쥔다. 다음 기록마다 열린 Transaction이 있고 id가 같은지 보고, 아니면(그 사이 닫힘·취소) `NotFound`다. 같으면 이미 넣은 단계에 덧붙인다. 예약을 첫 기록에서 하므로 획을 배타 상호작용으로 감싸도 `CheckStructuralEntry`의 `Busy`와 부딪히지 않는다.
 - **기록 종류.** 사각형 기록(평면 값 — 아래 쓰기) 말고 layer 항목 기록이 있다: component의 `layers` 항목(`layerGuid`) 더하기와 빼기(빼기는 그 항목 전체 — 높이·height alpha·weight 평면 — 를 담는다). edit layer Create·Delete·Collapse가 쓰고, `TerrainRectChangeStep`이 같은 단계 안에서 멱등 규칙으로 되돌린다(5.5절 TN2d2 세부).
@@ -312,7 +312,7 @@ UE `FLandscapeEditDataInterface::SetAlphaData`(`LandscapeEditInterface.cpp:2106�
 
 - 기록 단위는 (component, edit layer, 평면, 바뀐 사각형)의 이전·이후 값이다. 필드 상자는 쓰지 않는다: 편집 소스는 리플렉션 밖 메모리 객체라(2.3절) 필드 상자로 되돌릴 수 없고, 큰 배열이다(255 quad × 2 subsection component 하나의 높이 평면이 511² × 2 = 522,242 B ≈ 510 KiB).
 - Strata Transaction에는 이미 사용자 단계 interface가 있다: `StructuralStep`(`EditorBackend/Transactions/StructuralStep.h:44–144`)과 `TransactionHistory::ReserveStructural`·`RecordStructural`(`TransactionHistory.h:266–283`)이 UE `FChange`(`Engine/Source/Runtime/Core/Public/Misc/Change.h`)와 같은 몫이다. `TerrainEditor`가 `TerrainRectChangeStep`(StructuralStep 구현)을 두고, 에디터 sink(5.5절)가 사각형 차이를 Transaction 단계에 모은다(사이에 다른 단계가 끼지 않은 이어진 기록은 한 단계 — TN2d4 세부).
-  - `CheckApply`: World Tick·hook 안이면 `Busy`만 본다(`World::CheckSettle()`처럼). 하나라도 실패하면 그 Transaction 아래 undo가 모두 막히므로(Strata 17.11절), 기록 밖에서 사라진 component(region 내림 — TN12b)로 거부하지 않는다.
+  - `CheckApply`: World Tick·hook 안이면 `Busy`만 본다(`World::CheckSettle()`처럼). 하나라도 실패하면 그 Transaction 아래 undo가 모두 막히므로(Strata 17.11절), 기록 밖에서 사라진 component로 거부하지 않는다.
   - `Apply(toRedoSide)`: 사각형 값을 맞바꾸고(평면 있음·없음 포함) layer 항목 기록을 멱등 규칙으로 적용한 뒤(5.5절 TN2d2 세부 — undo는 뒤 기록부터, redo는 앞 기록부터) 그 영역 병합을 예약한다. 이미 그 쪽인 기록은 건드리지 않는다. 없는 component의 기록은 Warning을 남기고 건너뛰며 첫 오류(`NotFound`)를 돌려준다(`SubtreeRecord`가 잃은 루트를 건너뛰는 것과 같다).
   - 객체를 만들거나 없애지 않고 hold·고정도 없으므로 `TouchesObjects` 거짓·`Covers` 거짓·`Objects` 비움이다. `ChangesContent` 참.
   - `VisitPackageAnchors`: 기록한 component의 소유 Actor(`Terrain`·`TerrainRegion`)를 준다(패키지 dirty — Strata 19.3절).

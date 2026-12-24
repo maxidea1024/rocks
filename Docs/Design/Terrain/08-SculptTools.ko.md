@@ -47,7 +47,7 @@ TN7f의 세부는 [8.9.7절](08-RegionTools.ko.md), TN7g의 세부는 [8.9.8절]
 - component가 없는 칸은 이웃에서 이어 받은 높이로 채운다(`TerrainMissingHeights` — UE `GetHeightDataInternal`). 그래서 지형 가장자리의 법선과 평균이 낭떠러지를 보지 않는다. 이웃도 없는 칸은 32768이다. 채운 값은 계산에만 쓰고 쓰지 않는다.
 - 사각형을 받는 `Open`은 빈 칸이 있으면 그 칸을 둘러싼 이웃 component도 빌린다(그 높이로 채워야 하므로).
 
-**읽히지 않은 region.** UE는 붓이 읽히지 않은 component에 걸치면 듣지 않는다(BR:350). 지형을 region으로 나눠 읽는 것은 TN12b라 지금은 읽히지 않은 component가 없다. 색인도 빈 칸과 읽히지 않은 칸을 가르지 않는다. TN12b가 둘을 가르고 같은 규칙을 넣는다.
+**읽히지 않은 region.** UE는 붓이 읽히지 않은 component에 걸치면 듣지 않는다(BR:350). Rocks 에디터는 레벨을 통째로 열어 읽히지 않은 component가 없다(9.8.1절). 레벨의 일부만 열 수 있게 되면 색인이 빈 칸과 읽히지 않은 칸을 가르고 같은 규칙을 넣는다.
 
 **합성 읽기와 쓰기.** Smooth, Flatten과 뒤의 Ramp, Erosion, Hydro Erosion은 `combinedLayersOperation`이 참이면 고른 layer까지 합성한 높이로 계산한다(TL:783–930).
 

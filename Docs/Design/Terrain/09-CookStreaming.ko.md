@@ -17,15 +17,10 @@
 ### 9.2 Rocks region
 
 - `Terrain`은 공간 로드되지 않는다(UE 1과 같다). `TerrainRegion`은 component를 격자로 묶는다. 격자 크기는 `gridSizeInComponents`(새 지형 기본 2)다.
-- **CR22(World Partition) 전.** region은 같은 레벨에 있는 보통 Actor이고 레벨과 함께 모두 로드된다. 스트리밍은 없다. component 데이터는 레벨 패키지의 component별 bulk(TNR13)로 나눠 두므로 저장 단위는 component별로 나뉜다.
-- **CR22 뒤(TN12b).** region은 World Partition 셀에 놓이는 공간 로드 Actor다(UE partition Actor와 같은 뜻 — 격자 크기는 지형이 정하고 셀 크기와 따로다). 격자 크기 바꾸기(`TerrainEditData::ChangeGridSize` — 5.5절)는 region을 다시 만들고 component를 옮긴다(Transaction 하나).
-  - 월드 스트리밍 스펙(WorldStreaming 개정 2 — d9dfd02bc)과 맞춘 규칙이다.
-    - `TerrainRegion`은 공간 로드 Actor이고, 지형 격자 이름을 Actor `runtimeGrid`에 적는다(WorldStreaming 2.3절·3.4절). 맵의 `streaming.mainGrid`와 `additionalGrids`에 그 이름이 없으면 기본 격자로 가고 Warning이 난다. 맵에 격자를 더하는 일은 TN12b 도구 스펙이 정한다.
-    - 공유 속성을 가진 `Terrain`은 `CanBeSpatiallyLoaded()`가 거짓이다(WorldStreaming 2.3절).
-    - 조합 머티리얼(14.3절)은 지금 주 레벨이 모두 참조하므로 셀이 내려가도 메모리에 남는다. TN12b가 셀마다 그 셀의 조합만 참조하게 나눈다.
-    - 이웃 region 조회는 같은 레벨 안에서 끝난다. 쿠커가 행을 셀로 나누는 것은 행 쿠킹 뒤다(WorldStreaming 3.1절 4·3.7절).
+- **월드 스트리밍을 쓰지 않는 레벨.** region은 같은 레벨에 있는 보통 Actor이고 레벨과 함께 모두 로드된다. component 데이터는 레벨 패키지의 component별 bulk(TNR13)로 나눠 둔다.
+- **월드 스트리밍을 쓰는 레벨(TN12b).** region은 셀에 놓이는 공간 로드 Actor다. 격자 크기는 지형이 정하고 셀 크기와 따로다. 규칙과 화면은 [9.8절](09-Regions.ko.md)이다.
 - **격자 바꾸기는 edit layer를 복제하지 않는다**(개정 43 — 개정 42 정정): UE `ChangeConfiguration`(`L/Private/LandscapeConfigHelper.cpp:478–493`)은 격자 크기만 바뀌면 `ChangeGridSize`로 component만 옮긴다. `DuplicateLayerAndMoveBrushes`(`L/Private/LandscapeEditLayers.cpp:8834`)는 component·subsection 크기를 바꿔 새 지형을 만드는 경로가 부르고, Rocks에서는 8.5절 Resize 도구 몫이다(5.5절 TN2d2 세부).
-- **편집 영역**(UE 2)은 TN12b의 가져오기 도구가 쓴다. 이름은 `TerrainEditArea`(편집 전용, 쿠킹하지 않음)다.
+- **편집 영역**(UE 2)은 에디터가 레벨의 일부만 열 수 있게 될 때 만든다(TND24).
 - **하위 레벨 방식**(UE 3)은 만들지 않는다. Rocks 레벨 스트리밍·World Partition은 CR22와 함께 정하도록 레벨 패키지가 미뤄 두었다([레벨 패키지](../LevelPackage/01-ScopeUe.ko.md) 1장 `:9`, [결정](../LevelPackage/05-DecisionsStages.ko.md) LP-D12 `:22`).
 
 ### 9.3 가장자리 일치(TND15)
@@ -33,11 +28,11 @@
 UE는 런타임에 가장자리를 고친다. Rocks는 **쿠킹이 가장자리를 맞춰 내보내고 런타임 보정을 두지 않는다**:
 
 - component 렌더 데이터의 높이는 공유 가장자리 정점을 양쪽이 같은 값으로 갖는다(2.3절 — 겹침 정점 일치 검사).
-- 법선은 6개 삼각형 평균(5.1절)이고, 가장자리 정점의 이웃 삼각형은 옆 component 높이를 쓴다. 이 계산은 **에디터 병합이 하고, 쿠커는 저장된 병합 결과를 그대로 쓴다**(개정 207 정정 — TND20). 쿠커가 이웃을 따로 읽어 법선을 다시 구하면 에디터 화면과 쿠킹한 게임이 다를 수 있고, 같은 계산이 두 곳에 생긴다. UE snapshot이 자기 쪽 삼각형만으로 법선을 만들고 런타임에 이웃과 섞는 것(`LandscapeEdgeFixup.h:140–196`)을 병합이 미리 하는 셈이다. 다른 레벨 패키지에 있어 함께 로드되지 않은 이웃은 TN12b가 저장된 이웃 가장자리 줄로 다룬다(아래 "에디터").
+- 법선은 6개 삼각형 평균(5.1절)이고, 가장자리 정점의 이웃 삼각형은 옆 component 높이를 쓴다. 이 계산은 **에디터 병합이 하고, 쿠커는 저장된 병합 결과를 그대로 쓴다**(개정 207 정정 — TND20). 쿠커가 이웃을 따로 읽어 법선을 다시 구하면 에디터 화면과 쿠킹한 게임이 다를 수 있고, 같은 계산이 두 곳에 생긴다. UE snapshot이 자기 쪽 삼각형만으로 법선을 만들고 런타임에 이웃과 섞는 것(`LandscapeEdgeFixup.h:140–196`)을 병합이 미리 하는 셈이다. 같은 지형의 이웃은 편집 중에 늘 로드돼 있다(9.8.1절).
 - **LOD 그룹(TND16).** `lodGroupKey`가 같은 다른 지형도 이웃이다. 같은 그룹의 지형은 component 크기, scale(Z 포함), 회전, 기준 높이가 같고 component 격자가 맞물릴 때만 이웃으로 친다(Rocks 규칙 — 어긋나면 에디터가 Warning을 남긴다). 병합은 같은 World의 그룹 이웃 가장자리 줄도 읽는다(9.3.1절).
 - mip은 "가장자리 texel은 가장자리 표본만으로 평균" 규칙(5.1절 6)이라 같은 원본이면 양쪽 mip 가장자리가 같다. 저장 압축이 무손실이므로(TND17 — 9.4절) 풀어도 같다. 그래서 UE `landscape.PatchStreamingMipEdges`의 몫도 필요 없다.
 - 그러므로 로드 순서와 상관없이 가장자리 높이·법선이 같다. 남는 차이는 **로드되지 않은 이웃 쪽 정점 LOD**뿐이고, 이것은 3장 LOD 규칙(이웃 LOD 없으면 자기 LOD — UE와 같다)으로 처리한다.
-- **에디터.** 이웃 region이 로드되지 않은 채 가장자리 component를 고치면 법선 계산에 이웃 줄이 없다. 이때는 저장된 이웃 가장자리 줄(`TerrainComponentEditData::neighborEdges` — 2.3절, UE snapshot과 같은 몫)을 쓰고, 이웃이 로드되면 둘 다 다시 계산한다(subsystem Tick — 2.7절).
+- **에디터.** 같은 지형의 region은 레벨과 함께 모두 열리므로 이웃 줄이 늘 있다(9.8.1절). 저장된 이웃 가장자리 줄(`TerrainComponentEditData::neighborEdges` — 2.3절, UE snapshot과 같은 몫)은 다른 레벨에 있는 같은 LOD 그룹의 지형에만 쓴다(9.3.1절).
 - **UE와의 차이.** UE는 쿠킹 단위가 proxy별이고, LOD 그룹으로 묶인 다른 지형과 스트리밍 mip 가장자리, 압축 저장 복원까지 런타임 보정이 맡는다. Rocks는 병합이 같은 지형과 같은 LOD 그룹의 이웃 가장자리를 읽고, 저장 압축은 무손실이라 그 단계가 없다. 이웃이 바뀌면 병합 결과(이 component의 편집 byte)가 바뀌므로 증분 키에 이웃을 따로 넣지 않는다. component 단위 증분 쿠킹 hook은 레벨 패키지 요청 TNR13이다(`LevelComponentDataCooker::WriteComponentKey`). 키와 의존은 9.7절이다.
 
 #### 9.3.1 그룹 이웃의 가장자리(TN12a5)
@@ -62,7 +57,7 @@ UE 근거: `L/Private/LandscapeGroup.cpp:149–220`(등록하면 자기와 여�
 
 | 그 방향의 칸 | 적는 것 |
 | --- | --- |
-| 자기 지형의 component | 비움(TN12b가 로드되지 않은 region을 위해 적는다) |
+| 자기 지형의 component | 비움(이웃이 늘 로드돼 있다 — 9.8.1절) |
 | 그룹 이웃 | 이웃 높이에서 경계 바깥 한 줄 |
 | 없음, 그룹 키 0 | 비움 |
 | 없음, 그룹 키 있음 | 줄의 소스 지형에 따라 둔다(아래) |
@@ -75,7 +70,7 @@ UE 근거: `L/Private/LandscapeGroup.cpp:149–220`(등록하면 자기와 여�
 | World에 없음 | 레벨이 내려가 있다 | 두고, 병합이 이웃 높이로 쓴다 |
 | 모름(null — 앞 판의 byte) | 판단할 수 없다 | 버린다 |
 
-UE도 이웃이 해제될 때 가장자리를 되돌리지 않는다. 이 규칙은 저장된 줄만 보고 정하므로, 이 지형의 레벨이 내려가 있는 동안 이웃이 바뀌었어도 다시 연 때에 맞춰진다. 로드된 지형의 region만 내려간 경우는 TN12b가 가른다.
+UE도 이웃이 해제될 때 가장자리를 되돌리지 않는다. 이 규칙은 저장된 줄만 보고 정하므로, 이 지형의 레벨이 내려가 있는 동안 이웃이 바뀌었어도 다시 연 때에 맞춰진다. 편집 중에 지형의 region만 내려가는 일은 없다(9.8.1절).
 
 **다시 병합할 때.** 저장된 줄이 지금 이웃의 높이와 다르면 그 component는 낡았다. 줄을 견주므로 편집, undo, 이동, 레벨 열기를 따로 다루지 않는다.
 
@@ -139,7 +134,7 @@ HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponen
 
 ### 9.7 TN12a 세부 — 지형 하나를 쿠킹해 게임에서 쓰기
 
-레벨에 저장한 지형이 쿠킹한 게임에서 에디터와 같은 화면, 충돌, 질의 값을 낸다. region 공간 로드와 격자 바꾸기는 TN12b, grass는 TN11이다.
+레벨에 저장한 지형이 쿠킹한 게임에서 에디터와 같은 화면, 충돌, 질의 값을 낸다. region 공간 로드와 격자 바꾸기는 TN12b([9.8절](09-Regions.ko.md)), grass는 TN11이다.
 
 #### 9.7.1 흐름
 

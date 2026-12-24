@@ -41,7 +41,7 @@
 
 - 도구 모드는 도구가 있는 것만 보인다. 이 단계에서는 Manage뿐이고 Sculpt와 Paint 탭은 TN7과 TN8이 첫 도구와 함께 더한다. 누를 수 없는 단추를 미리 두지 않는다. 그래서 새 지형을 만든 뒤와 지형이 있을 때의 기본 도구는 이 단계에서 Select이고, TN7이 UE처럼 Sculpt로 바꾼다.
 - 설정 필드도 쓰는 도구와 함께 더한다. 7.5절 테이블의 기본값이 그때의 값이다.
-- Resize는 Import/Export 화면, 가져오기 변환과 계산을 같이 쓰므로 TN7에서 만든다. Move to Region은 TN12b다.
+- Resize는 Import/Export 화면, 가져오기 변환과 계산을 같이 쓰므로 TN7에서 만든다. Move to Region은 만들지 않는다(TND24).
 
 #### 7.9.3 TN6b1 — component 더하기와 지우기
 
@@ -87,7 +87,7 @@
 
 - 견주는 때는 처리 지점마다 예약이 있는지 보기 **전**이다: 기록부 알림, Transaction 닫기 직전, `Tick`(열린 Transaction이 없을 때), 저장 전, `ProcessPending` 시작.
 - 기준은 `Attach`에서 적는다. 그 뒤에 처음 본 지형과 색인 번호가 달라진 지형은 새 지형이라 기준만 적는다. 레벨을 연 뒤(`CheckOpenedTerrains`)에도 견준다. 새로 들어온 지형은 기준만 적히고, 이미 있던 지형에서 없어진 칸은 놓치지 않는다. 색인에서 사라진 지형의 기록은 버린다.
-- region이 스트리밍으로 드나드는 것은 편집이 아니므로 TN12b가 뺀다.
+- 편집 중에는 region이 스트리밍으로 드나들지 않는다(9.8.1절).
 
 **sink와 기록.** `TerrainChangeSink`에 구조 함수 둘을 더한다. 기본 구현은 기록하지 않는다(`AddComponentDeferred` → prepare → `FinishAddingComponent`, `DestroyComponent` → `World::Settle`). `DestroyComponent`는 요청만 하므로 정리까지 해야 색인에서 빠지고, 이웃 병합과 같은 칸 다시 더하기가 맞는다. 정리할 수 없으면(`CheckSettle`) 바꾸기 전에 그 오류다. 에디터 sink는 Strata 함수를 쓴다. 지금 `AddComponentRecorded`에는 등록 전 준비 단계가 없어 이 세션이 더한다: `AddComponentRecorded(history, world, actor, type, ComponentPrepare{function, user})`. 뜻은 `SpawnActorRecorded`의 준비 단계와 같다(redo는 prepare를 다시 부르지 않고, 실패하면 파괴를 요청하고 기록 없이 바뀐 것으로 알린다).
 
@@ -117,7 +117,7 @@
 - **대상.** 켤 때 고른 Actor가 지형이면 그것, 아니면 색인의 첫 지형이다. 켤 때 선택에는 고른 지형만 남기고, 끝낼 때 비운다. 그러지 않으면 모드 안에서 누른 Delete 키가 앞서 고른 다른 Actor를 지운다. 문서의 선택을 구독해 다른 지형을 고르면 바꾼다. 대상이 사라지면(삭제, undo) 첫 지형, 없으면 New다. New를 보던 중에 지형이 생기면(만들기, undo) 그 지형의 Select다. 색인의 변화는 `Tick`이 아니라 기록부 알림과 입력 앞에서 본다. 그래서 가만히 있을 때 프레임을 돌리지 않는다.
 - **편집할 수 없는 까닭.** 어느 까닭이든 패널 위에 글로 보인다.
   - `EditorModeManager::Block()`(Tryout, 레벨 없음)과 지형 없음: 누름을 넘긴다. 카메라가 움직인다(UE와 같다). New는 지형 없음을 보지 않는다.
-  - 주인 없음: Add와 Delete가 누름을 받되 바꾸지 않고, 놓을 때 창으로 까닭을 보인다. UE는 막지 않아 일부만 바뀐다. Select는 그대로 된다. region이 숨은 레벨에 있을 때도 같은 창으로 막아야 하지만, 지금 Strata에는 레벨을 숨기는 기능이 없다. region의 레벨 상태를 보는 TN12b가 더한다.
+  - 주인 없음: Add와 Delete가 누름을 받되 바꾸지 않고, 놓을 때 창으로 까닭을 보인다. UE는 막지 않아 일부만 바뀐다. Select는 그대로 된다. region이 숨은 레벨에 있을 때도 같은 창으로 막아야 하지만, 지금 Strata에는 레벨을 숨기는 기능이 없다. 레벨을 숨기는 기능이 생길 때 더한다.
   - 대상 layer를 고칠 수 없음: TN7과 TN8이 같은 창으로 더한다.
 - **누르기.** 왼쪽 단추이고 Alt가 없으면 모드가 받는다. Ctrl 규칙은 `terrainEditorControlType`(기본 IgnoreCtrl)이다. 오른쪽과 가운데 단추, Alt 누름은 카메라로 넘긴다. 누르면 자리를 구하고, 자리가 있으면 도구를 시작한다. 자리가 없으면 Select, Add, Delete는 누름을 먹고 뗄 때까지 아무것도 하지 않는다(UE와 같다. 넘기면 picking까지 가서 Actor 선택이 바뀐다). New는 테두리를 잡지 못한 누름을 넘긴다. 끄는 도중에 Tryout이 시작되면 셸이 열린 Transaction을 취소한다. 그 누름은 선택을 되돌리고 로그 없이 끝나며, 뗄 때까지의 입력은 버린다. `TransactionScope::Abandon()`으로 이미 닫힌 Transaction을 놓는다.
 - **Transaction.** 누름 하나가 하나다. 도구가 처음 바꿀 때 열고, 놓거나 누름을 잃으면 닫는다. 바뀐 것이 없으면 취소한다. 제목은 "Terrain Editing: {도구 이름}"이다.
@@ -194,7 +194,7 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 - **Scale**은 0을 받지 않는다. 0을 넣으면 앞 값이 음수일 때 −1, 아니면 1이다. X와 Y는 함께 바뀐다. undo 하나다.
 - **Fill World**는 자리를 원점으로 하고, 월드 한 변(2 × `HalfWorldMax`)을 덮는 component 수를 상한으로 잘라 넣는다. UE는 int32로 바꾼 뒤 자르므로 작은 section에서 값이 넘친다. Rocks는 실수로 자르고, 음수 scale은 크기만 본다.
 - **Fit To Data**는 파일에 맞는 배치를 다시 고른다(`TerrainImportSizing::Choose`).
-- 칠 layer 목록과 Auto-Fill, Layer Alphamap Type은 8.10.6절의 TN8e3이다. World Partition 격자와 영역 크기는 TN12b다. 다시 가져올 파일 경로는 두지 않는다(8.10.6절).
+- 칠 layer 목록과 Auto-Fill, Layer Alphamap Type은 8.10.6절의 TN8e3이다. region 격자 크기의 줄은 9.8.5절의 TN12b3이고, 영역 크기는 두지 않는다(TND24). 다시 가져올 파일 경로는 두지 않는다(8.10.6절).
 
 **만들기.** `TerrainEditMode::CreateNewTerrain()` 하나가 두 단추를 받는다.
 
@@ -272,5 +272,5 @@ UE의 New 미리보기는 quad 선을 모두 그린다. 255 quad × 32 칸이면
 
 - Sculpt와 Paint 도구, 원형 붓, 붓 크기 끌기 조작, 멈춘 채 적용, 펜 압력, 영역 선택: TN7과 TN8.
 - 기존 지형에 가져오기, 내보내기, Resize: TN7. 칠 layer 가져오기: TN8.
-- region에 더하기, Move to Region: TN12b.
+- region에 더하기: TN12b1(9.8.3절).
 - edit layer 목록: TN9. spline: TN10.

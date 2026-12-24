@@ -74,7 +74,7 @@ TerrainGrassType (에셋)                   grass 종류 목록
       3. 상속 필드는 World에 있는 region이면 거짓이다(UE region은 `GetLandscapeActor() != this`라 주인이 없어도 늘 잠긴다). World에 없는 region(`HasWorld()` 거짓 — prefab 원형·그래프로 읽은 객체)은 참이다(UE `ALandscapeProxy`의 `IsTemplate()`).
       4. 덮어쓰기 가능 필드는 마커가 있을 때만 참이다(UE `ALandscapeStreamingProxy`는 원형이어도 `IsSharedPropertyOverridden`을 본다). 마커가 비었으면 거짓이다(이름 pool을 보지 않는다). 마커는 World 이름 pool에서 테이블 이름의 토큰을 찾아(`TryFind`) Name으로 비교한다(대소문자 무시 — 복사·토글과 같다). 이름이 pool에 없으면(`NotFound`) 어느 region도 표시하지 않았으므로 거짓이다. 마커가 있는데 World에 이름 pool이 없거나 그 밖의 찾기 실패면 거짓과 Error 로그다(잠그는 쪽이 안전하다 — 조용히 열지 않는다). 복사(`TerrainSharedLookupNames`)는 pool이 없으면 마커 없음으로 보는데, 마커가 있으면 그 이름은 다른 pool의 것이라 잠금은 Error로 알린다.
       - 원형 한계: World에 없는 region은 이름 pool을 볼 수 없다(hook은 registry를 받지 않고 `Object`는 registry를 드러내지 않는다). 그래서 마커가 있으면 이름을 대조하지 않고 참이다(UE는 그 필드 이름이 있을 때만 참). 원형 region 편집은 드물어 이 한계로 둔다.
-      - 주인 `Terrain`은 잠그지 않는다(UE `GetLandscapeActor() == this`). UE `LandscapeActorRef`(Rocks `terrain`)의 grid 기반 잠금(`ULandscapeSubsystem::IsGridBased`)은 grid 기반 지형 마커가 생기는 격자 단계(9.2절 `ChangeGridSize`)에서 넣는다(10장 TN2b2b2 행 후속).
+      - 주인 `Terrain`은 잠그지 않는다(UE `GetLandscapeActor() == this`). UE `LandscapeActorRef`(Rocks `terrain`)의 grid 기반 잠금(`ULandscapeSubsystem::IsGridBased`)은 `gridSizeInComponents`가 0이 아닌 지형의 region에 건다(9.8.2절, TN12b3).
       - 토글 떼기(TN2b2b1 4번)는 region을 마커로 나눈다. 마커가 있는 region은 마커·값 필드 편집(받은 origin — 쓰기 전에 마커가 있어 잠기지 않는다)이고, 마커가 없는 region은 값 필드 하나를 주인 값으로 쓰는 편집(origin `Propagation` — UE 떼기의 `CopyProperty`처럼 잠금을 거치지 않는다, 값이 같으면 빠진다)이다. 뒤 편집의 쓰기는 값만 쓴다(마커 필드는 항목이 아니라 건드리지 않는다 — 나눈 뒤 마커가 생긴 region은 쓰지 않고 `Busy`와 Error 로그). 둘은 이 순서로 열린 Transaction 하나에 남고(빈 쪽은 부르지 않는다) outcome은 region 수를 더한다(`firstError`는 앞 편집 먼저). 앞 편집이 오류면 뒤 편집을 하지 않고 그 오류다(아무것도 쓰지 않음). 뒤 편집이 오류로 끝나면 앞 편집이 없었을 때는 그 오류이고, 있었을 때는 Success로 마커 없는 region 모두를 `failed`로 세고 `firstError`에 그 오류를 두며 Error 로그를 남긴다(Failure는 늘 아무것도 쓰지 않음이다). 마커 없는 region의 값 쓰기는 관찰자에 `Propagation`으로 보인다(Strata `AssetEditing`의 override 기록은 `Undo`만 거르므로 복사와 같이 기록된다).
       - 등록 때 맞춤(`SyncTerrainRegionWithOwner`)은 편집 시스템 밖 직접 쓰기라 걸리지 않는다.
     - Inspector의 덮어쓰기 체크 칸(UE `FLandscapeProxyUIDetails`)은 TNR6(자유 meta) 뒤 편집기 단계다.
@@ -98,7 +98,7 @@ UE는 편집 데이터도 GPU 텍스처 객체(`UTexture2D` 하위 객체)로 �
 | `layers[i].heightAlpha` | `uint16[(CSQ + 1)²]` 또는 없음 | alpha 섞기 layer만: 상위 14 bit alpha·하위 2 bit 섞기 마커(5.1절 3, UE `PackHeightAlpha`·`UnpackHeightAlpha` — `SH/Landscape/LandscapeCommon.ush:43–60`) |
 | `layers[i].weights` | 칠 layer마다 (`TerrainLayerInfo` 에셋 id, `uint8[(CSQ + 1)²]`, alpha 섞기면 alpha 평면) | |
 | `merged` | 높이 `uint16[(CSQ + 1)²]`·법선 `uint8[2][(CSQ + 1)²]`·칠 layer마다 `uint8` 평면 | 병합 결과(5.3절). 열 때 다시 병합하지 않도록 함께 저장한다(UE도 최종 텍스처를 저장한다) |
-| `neighborEdges` | 8방향 이웃의 가장자리 한 줄 높이와 그 줄을 준 지형의 GUID | 이웃이 로드되지 않았을 때 법선 계산(9.3절) |
+| `neighborEdges` | 8방향 이웃의 가장자리 한 줄 높이와 그 줄을 준 지형의 GUID | 다른 레벨에 있는 LOD 그룹 이웃이 로드되지 않았을 때 법선 계산(9.3.1절) |
 
 weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하위 2 bit 마커 — UE `PackWeightAlpha`·`UnpackWeightAlpha`, `LandscapeCommon.ush:79–93`)이다. 정점 순서는 행 우선(y 바깥, x 안)이다.
 
@@ -231,7 +231,7 @@ UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`
 
 - `TerrainWorldSubsystem`(World subsystem)이 GUID → `TerrainInfo`를 갖고 LOD 그룹 키 → 지형 목록(TND16)을 답한다. proxy가 World에 등록·해제될 때 갱신된다(UE `ULandscapeInfo::RegisterActor`·`RegisterActorComponent`).
 - `TerrainInfo`: 주인(`Terrain`, 없을 수 있음 — region만 로드된 경우), region 목록(정렬), `(componentX, componentY) → TerrainComponent`, 칠 layer 사용 테이블, 선택 영역 mask(편집 — 8.1절).
-- subsystem은 에디터 병합 예약 테이블을 갖는다(`#if ROCKS_WITH_EDITOR_DATA` — 5.4절). 처리는 `TerrainEditor`가 정해진 시점에 동기로 한다(게임 World Tick이 아니다 — 편집 World 시계는 흐르지 않는다, Strata 37.7절 2. 에디터 프레임 처리 지점 `TerrainEditorMerge::Tick`은 셸 서비스 `tick`이 부르고 마커가 있을 때만 처리한다 — 5.7절 TN2d4c2. 병합은 Developer 모듈 `TerrainTools`라 게임 빌드의 런타임 모듈이 부르지 않는다). 편집 World에 이 subsystem이 생기려면 TNR14가 필요하다. subsystem Tick(게임 World): grass 갱신(6.6절), 에디터에서 이웃 region이 로드·내림될 때 가장자리 법선 재계산과 `neighborEdges` 갱신(9.3절). 런타임 가장자리 보정은 없다(TND15).
+- subsystem은 에디터 병합 예약 테이블을 갖는다(`#if ROCKS_WITH_EDITOR_DATA` — 5.4절). 처리는 `TerrainEditor`가 정해진 시점에 동기로 한다(게임 World Tick이 아니다 — 편집 World 시계는 흐르지 않는다, Strata 37.7절 2. 에디터 프레임 처리 지점 `TerrainEditorMerge::Tick`은 셸 서비스 `tick`이 부르고 마커가 있을 때만 처리한다 — 5.7절 TN2d4c2. 병합은 Developer 모듈 `TerrainTools`라 게임 빌드의 런타임 모듈이 부르지 않는다). 편집 World에 이 subsystem이 생기려면 TNR14가 필요하다. subsystem Tick(게임 World): grass 갱신(6.6절). 런타임 가장자리 보정은 없다(TND15).
 
 **TN2c 세부.** 근거: `L/Private/Landscape.cpp:1948–1958`(proxy의 info 찾기·만들기), `:3255–3330`(proxy `PostRegisterAllComponents`·`UnregisterAllComponents`), `:2490–2545`(component `OnRegister`·`OnUnregister`), `:5629–5700`(`FixupSharedData`), `:6434–6470`(주인이 생긴 뒤 region 맞추기), `:6570–6772`(`ULandscapeInfo::RegisterActor`·`UnregisterActor`), `:7036–7130`(`RegisterActorComponent`·`UnregisterActorComponent`), `L/Private/LandscapeUtils.cpp:613–633`(region 정렬). TN2c를 TN2c1(등록 색인)과 TN2c2(칠 layer 사용 테이블·병합 예약 테이블·World 질의)로 나눈다. TN2c2 세부는 TN2c1 뒤 이 절에 더한다.
 

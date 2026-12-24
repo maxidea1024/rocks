@@ -18,7 +18,7 @@
 
 세부는 [8.12절](08-SplineTools.ko.md)이다. 여기는 뼈대만 적는다.
 
-- **소유자.** UE 4·5와 같이 둘이다: region 없는 지형(한 레벨)은 `Terrain`의 splines component, World Partition 지형은 `TerrainSplineActor`(대상 지형 GUID — TN12b). 셀 단위 메시 Actor `TerrainSplineMeshesActor`도 TN12b다.
+- **소유자.** UE 4·5와 같이 둘이다: region 없는 지형(한 레벨)은 `Terrain`의 splines component, World Partition 지형은 spline Actor다. Rocks는 앞의 것만 둔다(TND24). region마다의 메시 Actor `TerrainSplineMeshesActor`는 TN10b다.
 - **데이터.** `TerrainSplinesComponent`가 제어점(`TerrainSplinePoint`)과 segment(`TerrainSplineSegment`)를 하위 객체로 갖는다. 에디터에만 있다. 게임은 병합한 결과를 쓴다.
 - **곡선.** Core `InterpCurve<Vec3d>`를 쓴다(`SplineComponent`와 같은 타입). 접선은 UE처럼 양끝의 길이와 제어점의 회전에서 만든다.
 - **메시.** 점의 메시는 `ControlPointMeshComponent`, segment의 메시는 `SplineMeshComponent`(카탈로그 CM6)다. CM6 뒤 TN10b다.
