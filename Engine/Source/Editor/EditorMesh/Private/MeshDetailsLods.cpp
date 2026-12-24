@@ -157,14 +157,22 @@ void MeshDetailsLayout::SetLodChecked(uint32 lod, bool checked) noexcept {
     refresh_.Request();
 }
 
-void MeshDetailsLayout::DropMissingLod() noexcept {
-    droppingLod_ = true;
+Result<void> MeshDetailsLayout::DropMissing() noexcept {
+    droppingMissing_ = true;
     preview_->KeepLodBelow(LodCount());
-    droppingLod_ = false;
+    Result<void> marks = DropMissingMarks();
+    droppingMissing_ = false;
+    return marks;
 }
 
 void MeshDetailsLayout::OnPreviewChanged() noexcept {
-    if (started_ && !droppingLod_) {
+    if (!started_ || droppingMissing_) {
+        return;
+    }
+
+    // 강조·격리만 바뀌면 행 구성은 그대로다.
+    SyncMarks();
+    if (shownPreviewLod_ != preview_->Lod()) {
         refresh_.Request();
     }
 }

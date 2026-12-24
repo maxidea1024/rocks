@@ -4,15 +4,21 @@
 
 #include "ClothEditing.h"
 
+#include "../EditorMeshLog.h"
 #include "ClothNotice.h"
 #include "Paint/ClothPaintMesh.h"
 
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Localization/Loc.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <MeshSource/MeshSourceTypes.h>
 #include <MeshTools/Clothing/ClothPaintOps.h>
 #include <MeshTools/Clothing/ClothPaintTopology.h>
 #include <MeshTools/Clothing/ClothingEditing.h>
@@ -25,8 +31,13 @@ namespace {
 constexpr TextLiteral ClothEditFailedText =
     Loc("MeshEditor.Cloth.EditFailed", "The clothing data could not be changed.");
 
+constexpr TextLiteral ClothCreateFailedText = Loc(
+    "MeshEditor.Cloth.CreateFailed", "The clothing data could not be created from the section.");
+
 // 고치는 필드다. 천 묶음은 LOD(sourceLods)에도 있다.
 constexpr StringView ClothEditFields[] = {"clothing", "sourceLods"};
+// 만들기가 고치는 필드다. 메시에서 뺄 섹션은 섹션 정보에 적는다.
+constexpr StringView ClothCreateFields[] = {"clothing", "sectionInfo"};
 
 ClothingLod* FindClothLod(SkeletalMesh& mesh, uint32 cloth, uint32 lod) noexcept {
     if (cloth >= mesh.clothing.Size() || lod >= mesh.clothing[cloth].lods.Size()) {
@@ -225,6 +236,12 @@ void ClothEditing::NotifyFailed() noexcept {
 }
 
 bool ClothEditing::Edit(StringView title, bool bindings, const ClothChange& change) noexcept {
+    return EditWith(title, Span<const StringView>(ClothEditFields, bindings ? 2 : 1),
+                    ClothEditFailedText, change);
+}
+
+bool ClothEditing::EditWith(StringView title, Span<const StringView> fields,
+                            const TextLiteral& failed, const ClothChange& change) noexcept {
     if (document_ == nullptr) {
         return false;
     }
@@ -234,7 +251,6 @@ bool ClothEditing::Edit(StringView title, bool bindings, const ClothChange& chan
     context.access = &document_->History().Access();
     context.mesh = target_.Mesh();
     context.names = context.registry->Names();
-    const Span<const StringView> fields(ClothEditFields, bindings ? 2 : 1);
     const auto edited =
         target_.Edit(fields, title,
                      MeshVisitor::CreateLambda([&context, &change](const MeshView& view) noexcept {
@@ -242,10 +258,81 @@ bool ClothEditing::Edit(StringView title, bool bindings, const ClothChange& chan
                      }));
     // 로그는 MeshEditTarget이 남긴다.
     if (!edited) {
-        NotifyFailed();
+        ShowClothNotice(allocator_, window_, Text(failed));
     }
 
     return edited.IsOk();
+}
+
+Optional<uint32> ClothEditing::CreateFromSection(StringView title, uint32 lod, uint32 section,
+                                                 const ClothMake& make) noexcept {
+    uint32 made = 0;
+    MeshDiagnostic failure;
+    const bool created = EditWith(
+        title, ClothCreateFields, ClothCreateFailedText,
+        ClothChange::CreateLambda([this, &make, &made, &failure](
+                                      SkeletalMesh& mesh,
+                                      const ClothEditContext& context) noexcept -> Result<bool> {
+            const AssetDocument* asset = document_->AsAssetDocument();
+            if (asset == nullptr) {
+                return Result<bool>::Failure(ErrorCode::NotReady);
+            }
+
+            auto package = context.registry->Resolve<Package>(*context.access, asset->Package());
+            if (!package) {
+                return Result<bool>::Failure(package.Error());
+            }
+
+            auto pointer = package.Value().Get();
+            if (!pointer) {
+                return Result<bool>::Failure(pointer.Error());
+            }
+
+            ClothEditContext source = context;
+            source.package = pointer.Value();
+            auto index = make.Execute(mesh, source, &failure);
+            if (!index) {
+                return Result<bool>::Failure(index.Error());
+            }
+
+            made = index.Value();
+            return Result<bool>::Success(true);
+        }));
+    if (!created) {
+        // 명령의 오류는 MeshEditTarget이 남긴다. 여기서는 섹션과 메시 쪽 까닭이다.
+        Log::Warning(LogEditorMesh,
+                     "The clothing could not be made from section {Section} of LOD {Lod}: {Issue} "
+                     "({Index})",
+                     section, lod, StringView(MeshIssueName(failure.issue)), failure.index);
+        return {};
+    }
+
+    return made;
+}
+
+Optional<uint32> ClothEditing::CreateCloth(const NewCloth& settings) noexcept {
+    return CreateFromSection(
+        "Create Clothing Data from Section", settings.lod, settings.section,
+        ClothMake::CreateLambda([&settings](SkeletalMesh& mesh, const ClothEditContext& context,
+                                            MeshDiagnostic* failure) noexcept {
+            ClothFromSectionSettings source;
+            source.name = settings.name;
+            source.removeFromMesh = settings.removeFromMesh;
+            source.physicsAsset = settings.physicsAsset;
+            return CreateClothFromSection(mesh, context, settings.lod, settings.section, source,
+                                          failure);
+        }));
+}
+
+Optional<uint32> ClothEditing::CreateClothLod(const NewClothLod& settings) noexcept {
+    return CreateFromSection(
+        "Create Clothing LOD from Section", settings.lod, settings.section,
+        ClothMake::CreateLambda([&settings](SkeletalMesh& mesh, const ClothEditContext& context,
+                                            MeshDiagnostic* failure) noexcept {
+            return CreateClothLodFromSection(mesh, context, settings.lod, settings.section,
+                                             settings.cloth, settings.clothLod,
+                                             settings.removeFromMesh, 0, failure);
+        }));
 }
 
 bool ClothEditing::DeleteCloth(uint32 cloth) noexcept {

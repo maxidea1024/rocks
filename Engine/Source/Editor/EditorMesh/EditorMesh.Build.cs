@@ -33,6 +33,7 @@ public sealed class EditorMesh : EngineModuleRules
     // Clothing tab (section 12.5 MX4c): PlatformWindow (the clipboard of the name boxes).
     // Cloth paint settings (section 14.6 MX6b): SettingsEditor (edits the user settings through the settings screen session).
     // Cloth paint drawing (section 14.7 MX6c): RenderData (the simple elements and the view of the preview viewport).
+    // Clothing creation panel (section 13.6 MX5c): PhysicsAssets (the type of the physics asset box).
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
@@ -40,6 +41,6 @@ public sealed class EditorMesh : EngineModuleRules
         "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
         "Material", "Config", "ReflectionText", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
         "EditorViewport", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation",
-        "SettingsEditor", "RenderData"
+        "SettingsEditor", "RenderData", "PhysicsAssets"
     ];
 }

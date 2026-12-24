@@ -61,6 +61,7 @@ using editor::EditorPreviewViewport;
 using editor::MeshEditorRegistration;
 using editor::MeshEditorWindow;
 using editor::MeshPreviewState;
+using editor::MeshSectionRef;
 using mesh_editor_window_test::EmptyDetails;
 
 namespace {
@@ -350,6 +351,93 @@ TEST(MeshPreviewState_Lod) {
     state.OnChanged().Remove(handle.Value());
     state.SetLod(0);
     CHECK(state.Lod() == 0 && changes == 2u);
+}
+
+// 강조와 격리는 섹션끼리·슬롯끼리만 함께 있고, 둘 다 있으면 같은 것이다. 끄기는 그 값만 지운다(UE
+// PersonaMeshDetails 6112–6250행).
+TEST(MeshPreviewState_MarksExcludeEachOther) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    uint32 changes = 0;
+    auto handle = state.OnChanged().TryAddLambda([&changes]() noexcept { ++changes; });
+    REQUIRE(handle);
+    const MeshSectionRef first{0, 0};
+    const MeshSectionRef second{0, 1};
+
+    state.HighlightSection(first);
+    state.HighlightSection(first);
+    CHECK(state.HighlightedSection() == first && changes == 1u);
+    state.IsolateSection(first);
+    CHECK(state.HighlightedSection() == first && state.IsolatedSection() == first);
+    state.HighlightSection(second);
+    CHECK(state.HighlightedSection() == second && !state.IsolatedSection().HasValue());
+    state.IsolateSection(first);
+    CHECK(state.IsolatedSection() == first && !state.HighlightedSection().HasValue());
+    CHECK(changes == 4u);
+
+    state.HighlightSlot(2);
+    CHECK(state.HighlightedSlot() == 2u && !state.IsolatedSection().HasValue());
+    state.IsolateSlot(2);
+    CHECK(state.HighlightedSlot() == 2u && state.IsolatedSlot() == 2u);
+    state.IsolateSlot(1);
+    CHECK(state.IsolatedSlot() == 1u && !state.HighlightedSlot().HasValue());
+    state.HighlightSlot(1);
+    state.ClearHighlight();
+    CHECK(state.IsolatedSlot() == 1u && !state.HighlightedSlot().HasValue());
+    state.ClearIsolate();
+    CHECK(!state.IsolatedSlot().HasValue());
+    changes = 0;
+    state.ClearIsolate();
+    state.ClearMarks();
+    CHECK(changes == 0u);
+
+    state.HighlightSection(first);
+    state.IsolateSection(first);
+    state.HighlightSlot(0);
+    CHECK(!state.HighlightedSection().HasValue() && !state.IsolatedSection().HasValue());
+    state.ClearMarks();
+    CHECK(!state.HighlightedSlot().HasValue());
+    state.OnChanged().Remove(handle.Value());
+}
+
+// 다른 LOD의 섹션을 표시하면 미리보기 LOD가 따라가고, 그리는 LOD가 바뀌면 섹션 표시가 풀린다.
+// 자동과 LOD 0은 같은 LOD를 그린다. 슬롯 표시는 LOD와 상관없다.
+TEST(MeshPreviewState_MarksFollowLod) {
+    SystemAllocator allocator;
+    MeshPreviewState state(allocator);
+    uint32 changes = 0;
+    auto handle = state.OnChanged().TryAddLambda([&changes]() noexcept { ++changes; });
+    REQUIRE(handle);
+    const MeshSectionRef base{0, 1};
+    const MeshSectionRef distant{2, 1};
+    state.HighlightSection(base);
+    CHECK(state.Lod() == MeshPreviewState::AutoLod);
+    state.SetLod(0);
+    CHECK(state.HighlightedSection() == base);
+    state.IsolateSection(distant);
+    CHECK(state.Lod() == 2 && state.DrawnLod() == 2u && state.IsolatedSection() == distant);
+    CHECK(changes == 3u);
+    state.SetLod(1);
+    CHECK(!state.IsolatedSection().HasValue() && changes == 4u);
+
+    state.HighlightSlot(3);
+    state.SetLod(2);
+    CHECK(state.HighlightedSlot() == 3u);
+    // 메시가 바뀌면 없어진 번호를 지운다.
+    const uint32 sections[] = {2, 1, 2};
+    state.KeepMarksWithin(sections, 4);
+    CHECK(state.HighlightedSlot() == 3u);
+    state.KeepMarksWithin(sections, 3);
+    CHECK(!state.HighlightedSlot().HasValue());
+    state.HighlightSection(distant);
+    state.KeepMarksWithin(sections, 3);
+    CHECK(state.HighlightedSection() == distant);
+    state.KeepMarksWithin(Span<const uint32>(sections, 2), 3);
+    CHECK(!state.HighlightedSection().HasValue());
+    state.HighlightSection({1, 1});
+    state.KeepMarksWithin(sections, 3);
+    CHECK(!state.HighlightedSection().HasValue());
+    state.OnChanged().Remove(handle.Value());
 }
 
 // 셸 렌더가 없으면 두 종류 모두 안내 글만 있는 viewport다. LOD를 바꾸고 놓아도 된다.
