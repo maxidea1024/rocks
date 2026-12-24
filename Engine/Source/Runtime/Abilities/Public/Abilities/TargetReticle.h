@@ -19,7 +19,7 @@ class AbilityTargetActor;
 //
 // 사용 예(고를 수 있으면 초록, 없으면 빨강):
 //   ROCKS_CLASS()
-//   class BlastCircle final : public TargetReticle {
+//   class BlastCircle : public TargetReticle {
 //       ROCKS_GENERATED_BODY()
 //   public:
 //       using TargetReticle::TargetReticle;

@@ -11,7 +11,7 @@ namespace rocks::abilities_fixture {
 // 게임이 만든 능력이다. 받은 호출을 TestAbilityProbe에 알린다. 그것이 없으면 아무 일도 하지 않는
 // 능력이다.
 ROCKS_CLASS()
-class ROCKS_ABILITIESTESTFIXTURES_API TestAbility final : public Ability {
+class ROCKS_ABILITIESTESTFIXTURES_API TestAbility : public Ability {
     ROCKS_GENERATED_BODY()
 
 public:

@@ -268,7 +268,6 @@ TEST(AbilityScriptWait_HearsAttributes) {
     ScriptWaitScene scene;
     REQUIRE(scene.ready);
     const ObjectHandle object = scene.Prepare("Numbers");
-    scene.SetClass(object, "Numbers.Vitals", TypeIdOf<TestVitalsSet>());
     scene.SetObject(object, "Numbers.Bare", scene.world.Spawn());
     AbilityLogs logs;
     scene.Begin();

@@ -6,7 +6,7 @@ namespace rocks::abilities_fixture {
 
 // 보호막이 더 있는 체력 묶음이다. 체력의 수치는 기반의 것과 같다.
 ROCKS_CLASS()
-class ROCKS_ABILITIESTESTFIXTURES_API TestEliteVitalsSet final : public TestVitalsSet {
+class ROCKS_ABILITIESTESTFIXTURES_API TestEliteVitalsSet : public TestVitalsSet {
     ROCKS_GENERATED_BODY()
 
 public:

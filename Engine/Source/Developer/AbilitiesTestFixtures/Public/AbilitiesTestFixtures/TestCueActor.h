@@ -12,7 +12,7 @@ namespace rocks::abilities_fixture {
 
 // 불린 함수마다 TestCueProbe::onActor에 알리는 연출 Actor다.
 ROCKS_CLASS()
-class ROCKS_ABILITIESTESTFIXTURES_API TestCueActor final : public AbilityCueActor {
+class ROCKS_ABILITIESTESTFIXTURES_API TestCueActor : public AbilityCueActor {
     ROCKS_GENERATED_BODY()
 
 public:

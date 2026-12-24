@@ -139,8 +139,13 @@ void AbilityTargetActor::OnStopTargeting() noexcept {
 }
 
 void AbilityTargetActor::OnAim() noexcept {
+    // 재정의가 조준을 끝내거나 다른 조준을 시작할 수 있다. 그러면 찾은 것을 버린다.
+    const WaitTargetsTask* const task = task_;
     const ObjectHandle found = ReceiveAim().Handle();
-    aimed_ = !found.IsNull() && Passes(found) ? found : ObjectHandle{};
+    const bool passes = task_ == task && !found.IsNull() && Passes(found);
+    if (task_ == task) {
+        aimed_ = passes ? found : ObjectHandle{};
+    }
 }
 
 bool AbilityTargetActor::CanConfirm() const noexcept {
@@ -284,19 +289,21 @@ void AbilityTargetActor::StartTargeting(WaitTargetsTask& task) noexcept {
     acceptsTargetId_ = ScriptFunctionId(GetWorld(), "ReceiveAcceptsTarget");
     canConfirmId_ = ScriptFunctionId(GetWorld(), "ReceiveCanConfirm");
     OnStartTargeting();
-    // 재정의가 조준을 끝낼 수 있다. 가늠쇠는 겨눈 자리에 만든다.
-    if (task_ != nullptr) {
+    // 재정의가 조준을 끝내거나 다른 조준을 시작할 수 있다. 가늠쇠는 겨눈 자리에 만든다.
+    if (task_ == &task) {
         OnAim();
     }
 
-    if (task_ != nullptr) {
-        SpawnReticle();
+    if (task_ == &task) {
+        SpawnReticle(task);
     }
 
-    PlaceReticle();
+    if (task_ == &task) {
+        PlaceReticle();
+    }
 }
 
-void AbilityTargetActor::SpawnReticle() noexcept {
+void AbilityTargetActor::SpawnReticle(const WaitTargetsTask& task) noexcept {
     if (reticleClass.IsNull()) {
         return;
     }
@@ -317,7 +324,7 @@ void AbilityTargetActor::SpawnReticle() noexcept {
         error = passable ? world.FinishSpawning(spawned.Value()).Error() : passable.Error();
     }
 
-    if (error != ErrorCode::None && task_ != nullptr) {
+    if (error != ErrorCode::None && task_ == &task) {
         Log::Error(LogAbilities, "The target reticle of actor {Avatar} could not be made: {Error}",
                    world.GetEntityId(Avatar()), ErrorCodeName(error));
         (void)world.DestroyActor(reticle_);
@@ -358,8 +365,9 @@ void AbilityTargetActor::StopTargeting() noexcept {
 }
 
 Result<bool> AbilityTargetActor::Choose(AbilityTargetData& targets) noexcept {
+    const WaitTargetsTask* const task = task_;
     UpdateAim();
-    if (task_ == nullptr || !CanConfirm()) {
+    if (task_ == nullptr || task_ != task || !CanConfirm()) {
         return Result<bool>::Success(false);
     }
 

@@ -47,11 +47,11 @@ struct NamedProgram {
     }
 };
 
-// program을 binding schema 글자 schemaText(ExpandSchema 형식)로 컴파일한다. 실패하면 null이다.
-inline const sparks::BytecodeModule* CompileProgram(TypeRegistry& types, Allocator& allocator,
-                                                    Compiled& compiled, const NamedProgram& program,
-                                                    StringView schemaText,
-                                                    Span<const NamedTypeId> named) noexcept {
+// program을 binding schema 글자 schema로 컴파일한다. schema가 비었으면 compiled에 더해 둔 것만
+// 쓴다. 실패하면 까닭을 출력하고 null이다.
+inline const sparks::BytecodeModule* CompileNamed(Allocator& allocator, Compiled& compiled,
+                                                  const NamedProgram& program,
+                                                  StringView schema) noexcept {
     StringBuilder<ScriptManifestBytes> manifest(allocator);
     manifest.Append("{ \"schema\": 1, \"entries\": [");
     for (usize index = 0; index < program.names.Size(); ++index) {
@@ -65,19 +65,32 @@ inline const sparks::BytecodeModule* CompileProgram(TypeRegistry& types, Allocat
     }
 
     manifest.Append("\n] }");
-    StringBuilder<ScriptSchemaBytes> schema(allocator);
-    if (manifest.HasFailed() || !ExpandSchema(types, named, schemaText, schema)) {
-        FailWith("schema", schema.View());
+    if (manifest.HasFailed()) {
+        FailWith("manifest", manifest.View());
         return nullptr;
     }
 
     const sparks::BytecodeModule* const module =
-        compiled.Build(schema.View(), program.text, "Main.spark", manifest.View());
+        compiled.Build(schema, program.text, "Main.spark", manifest.View());
     if (module == nullptr) {
         FailWith("compile", compiled.FirstDiagnostic());
     }
 
     return module;
+}
+
+// program을 binding schema 글자 schemaText(ExpandSchema 형식)로 컴파일한다. 실패하면 null이다.
+inline const sparks::BytecodeModule* CompileProgram(TypeRegistry& types, Allocator& allocator,
+                                                    Compiled& compiled, const NamedProgram& program,
+                                                    StringView schemaText,
+                                                    Span<const NamedTypeId> named) noexcept {
+    StringBuilder<ScriptSchemaBytes> schema(allocator);
+    if (!ExpandSchema(types, named, schemaText, schema)) {
+        FailWith("schema", schema.View());
+        return nullptr;
+    }
+
+    return CompileNamed(allocator, compiled, program, schema.View());
 }
 
 // object의 int32 필드 field가 expected인지다.

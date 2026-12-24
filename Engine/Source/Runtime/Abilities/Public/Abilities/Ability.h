@@ -74,7 +74,7 @@ struct AbilityScriptWaits;
 //
 // 사용 예:
 //   ROCKS_CLASS()
-//   class ReloadAbility final : public Ability {
+//   class ReloadAbility : public Ability {
 //       ROCKS_GENERATED_BODY()
 //   public:
 //       explicit ReloadAbility(Allocator& allocator) noexcept : Ability(allocator) {}
@@ -584,12 +584,13 @@ public:
     ScriptMoveToLocation(const Vec3d& location, double seconds,
                          const SoftObjectRef<CurveAsset>& curve) noexcept;
 
-    // type의 조준 Actor를 만들어 대상을 고르게 한다. 끝나면 그 Actor를 없앤다. seconds는 조준할 수
+    // type의 조준 Actor를 만들어 대상을 고르게 한다. 끝나면 그 Actor를 없앤다. 필드에 담은 클래스도
+    // 받도록 type이 첫 인자가 아니다(첫 인자면 Sparks의 타입 인자가 된다). seconds는 조준할 수
     // 있는 시간(초)이고 0이면 정하지 않는다. once가 거짓이면 고를 때마다 듣는다.
     ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTargets")
-    WeakObjectRef<AbilityTargetsWait> ScriptWaitTargets(ClassRef<AbilityTargetActor> type,
-                                                        TargetConfirm confirm, double seconds,
-                                                        bool once) noexcept;
+    WeakObjectRef<AbilityTargetsWait> ScriptWaitTargets(TargetConfirm confirm,
+                                                        ClassRef<AbilityTargetActor> type,
+                                                        double seconds, bool once) noexcept;
     // 이미 있는 조준 Actor로 고르게 한다. 끝나도 없애지 않는다.
     ROCKS_FUNCTION(ScriptCallable, ScriptNonNull, ScriptName = "WaitTargetsWith")
     WeakObjectRef<AbilityTargetsWait> ScriptWaitTargetsWith(WeakObjectRef<AbilityTargetActor> actor,

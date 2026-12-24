@@ -8,7 +8,7 @@ namespace rocks::abilities_fixture {
 
 // 힘과 거기서 이어지는 수치의 묶음이다. moveSpeed는 가장 센 감소 하나만 듣는다.
 ROCKS_CLASS()
-class ROCKS_ABILITIESTESTFIXTURES_API TestPowerSet final : public AttributeSet {
+class ROCKS_ABILITIESTESTFIXTURES_API TestPowerSet : public AttributeSet {
     ROCKS_GENERATED_BODY()
 
 public:

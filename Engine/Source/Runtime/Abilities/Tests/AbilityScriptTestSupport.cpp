@@ -1,24 +1,9 @@
-#include "AbilityScriptSchema.h"
 #include "AbilityScriptTestSupport.h"
 
-#include <Abilities/AbilityActivation.generated.h>
-#include <Abilities/AbilityEffectEventKind.generated.h>
-#include <Abilities/AbilityEffectOutcome.generated.h>
-#include <Abilities/AbilityEffectRefusal.generated.h>
-#include <Abilities/AbilityEffectRemoval.generated.h>
-#include <Abilities/AbilityFailure.generated.h>
-#include <Abilities/AbilityStateEnd.generated.h>
-#include <Abilities/AbilityTargetSelf.generated.h>
-#include <Abilities/AttributeComparison.generated.h>
-#include <Abilities/AttributeOp.generated.h>
-#include <Abilities/ConfirmAnswer.generated.h>
-#include <Abilities/TargetAnswer.generated.h>
-#include <Abilities/TargetConfirm.generated.h>
-#include <Abilities/TargetReticleFacing.generated.h>
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Text/StringBuilder.h>
-#include <Gameplay/Components/MovementMode.generated.h>
 #include <Platform/Fatal.h>
+#include <ScriptRuntime/Tests/EngineSchemaTestSupport.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 
 // AbilityScripts와 ScriptAbilityScene의 정의다.
@@ -27,7 +12,6 @@ namespace rocks::ability_test {
 namespace {
 
 using test::script_runtime::FailWith;
-using test::script_runtime::NamedTypeId;
 
 constexpr usize ReasonBytes = 256;
 
@@ -46,27 +30,26 @@ void EndScripts(void* context, World& world) noexcept {
     CHECK(static_cast<ScriptSession*>(context)->EndWorld(world));
 }
 
+// 시험 프로그램이 쓰는 엔진 모듈이다.
+constexpr StringView AbilityScriptModules[] = {"CoreTypeBindings",
+                                               "AssetRuntime",
+                                               "Collision",
+                                               "CurveAssets",
+                                               "GameplayTasks",
+                                               "Gameplay",
+                                               "ScriptWorld",
+                                               "Tags",
+                                               "World",
+                                               "Abilities",
+                                               "AbilitiesTestFixtures",
+                                               "AbilityCues"};
+
 // program을 컴파일한 모듈이다. 실패하면 까닭을 출력하고 null이다.
-const sparks::BytecodeModule* CompileAbilities(TypeRegistry& types, Allocator& allocator,
+const sparks::BytecodeModule* CompileAbilities(Allocator& allocator,
                                                test::script_runtime::Compiled& compiled,
                                                const NamedProgram& program) noexcept {
-    const NamedTypeId named[] = {{"AbilityActivationOutcome", TypeIdOf<AbilityActivationOutcome>()},
-                                 {"AbilityEffectEventKind", TypeIdOf<AbilityEffectEventKind>()},
-                                 {"AbilityEffectOutcome", TypeIdOf<AbilityEffectOutcome>()},
-                                 {"AbilityEffectRefusal", TypeIdOf<AbilityEffectRefusal>()},
-                                 {"AbilityEffectRemoval", TypeIdOf<AbilityEffectRemoval>()},
-                                 {"AbilityFailure", TypeIdOf<AbilityFailure>()},
-                                 {"AbilityStateEnd", TypeIdOf<AbilityStateEnd>()},
-                                 {"AbilityTargetSelf", TypeIdOf<AbilityTargetSelf>()},
-                                 {"AttributeComparison", TypeIdOf<AttributeComparison>()},
-                                 {"AttributeOp", TypeIdOf<AttributeOp>()},
-                                 {"ConfirmAnswer", TypeIdOf<ConfirmAnswer>()},
-                                 {"MovementMode", TypeIdOf<MovementMode>()},
-                                 {"TargetAnswer", TypeIdOf<TargetAnswer>()},
-                                 {"TargetConfirm", TypeIdOf<TargetConfirm>()},
-                                 {"TargetReticleFacing", TypeIdOf<TargetReticleFacing>()}};
-    return test::script_runtime::CompileProgram(types, allocator, compiled, program,
-                                                AbilityScriptSchema(), named);
+    return test::script_runtime::CompileWithEngine(allocator, compiled, program,
+                                                   AbilityScriptModules);
 }
 
 } // namespace
@@ -83,7 +66,7 @@ bool AbilityScripts::AttachTo(AbilityScene& target) noexcept {
     attached = &target;
     target.onEnded = &EndScripts;
     target.endedContext = &session;
-    loaded = CompileAbilities(target.types, allocator, compiled, program);
+    loaded = CompileAbilities(allocator, compiled, program);
     if (loaded == nullptr) {
         return false;
     }
@@ -93,8 +76,7 @@ bool AbilityScripts::AttachTo(AbilityScene& target) noexcept {
 }
 
 bool AbilityScripts::Reload(const NamedProgram& next) noexcept {
-    const sparks::BytecodeModule* const module =
-        CompileAbilities(attached->types, allocator, reloaded, next);
+    const sparks::BytecodeModule* const module = CompileAbilities(allocator, reloaded, next);
     if (module == nullptr) {
         return false;
     }

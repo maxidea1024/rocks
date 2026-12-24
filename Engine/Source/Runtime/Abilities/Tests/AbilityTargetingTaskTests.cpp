@@ -301,6 +301,24 @@ TEST(WaitTargetsTask_SurvivesAnAbilityEndedWhileSpawning) {
     CHECK(scene.IsGone(scene.aim) && scene.Noted(""));
 }
 
+// 조준을 시작하는 가운데 그것을 끝내고 다른 조준을 시작했다. 앞의 시작이 뒤의 것을 건드리지 않는다.
+TEST(WaitTargetsTask_LeavesAnAimStartedInsideAnother) {
+    TargetingScene scene;
+    const ObjectHandle own = scene.Own();
+    TestTargetActor& aimer = scene.world.Get<TestTargetActor>(own);
+    scene.Hook(aimer, [&](TestTargetCall call) noexcept {
+        if (call == TestTargetCall::Start && aimer.Calls(call) == 1) {
+            aimer.CancelTargets();
+            CHECK(scene.AimWith(own) == ErrorCode::None);
+        }
+    });
+    CHECK(scene.AimWith(own) == ErrorCode::None);
+    CHECK(aimer.Calls(TestTargetCall::Start) == 2 && aimer.Calls(TestTargetCall::Stop) == 1);
+    CHECK(aimer.Calls(TestTargetCall::Aim) == 1 && aimer.IsTargeting());
+    CHECK(scene.Noted("cancelled") && scene.Confirm() == 1 && scene.Noted("chosen"));
+    aimer.hook.Reset();
+}
+
 // 만드는 동안 스스로 다른 조준에 쓰이면 뒤의 것을 취소한다.
 TEST(WaitTargetsTask_CancelsWhenItsActorIsTaken) {
     TargetingScene scene;

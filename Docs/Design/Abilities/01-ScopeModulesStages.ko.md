@@ -207,3 +207,5 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 - 개정 56(2026-12-25): AB7c를 둘로 나누고 AB7c1을 구현했다(9.5절). `WasCancelled()`가 참인 경우를 기다리기의 종류마다 정했다. `WaitEffect…`의 빈 질의는 잘못이고, 모두 들으려면 `MatchAll`을 켠다.
 - 개정 57(2026-12-25): AB7c2의 세부를 정했다(9.5절). `CollectTargets`의 기본은 `AimActor()`를 넣는 것이고 가늠쇠의 기본 자리도 거기다(7.4절). Sparks가 재정의하는 `ReceiveAim`, `ReceiveAcceptsTarget`, `ReceiveCanConfirm`, `ReceiveAimChanged`를 더했다.
 - 개정 58(2026-12-25): AB7c2를 구현했다. AB7c1 리뷰를 반영했다(9.5절). 능력이 끝나며 끝난 기다리기에도 `Finished`가 오고, 디버그 단일 스텝 프레임에도 알리고, 이벤트의 문맥을 베끼지 못해도 이벤트를 듣는다. Sparks의 함수 이름은 `Try`로 시작할 수 없으므로(RMC2604) `TryActivate…`를 `ActivateAbility`, `ActivateAbilityFromEvent`, `ActivateAbilityByDefinition`, `ActivateAbilitiesByTags`로 바꿨다(9.4절).
+- 개정 59(2026-12-25): AB7d의 세부 설계(9.6절). hook의 짝과 답하지 못했을 때의 규칙, 필드에 쓴 것을 알아채는 법, 묶음의 함수, 다시 읽기.
+- 개정 60(2026-12-25): AB7c2 리뷰 반영. `WaitTargets`는 `confirm`이 앞이고(클래스 값을 받게), 수치 묶음 함수는 타입 인자를 받는다(`AddAttributeSet<T>()`, `MakeAttribute<T>(name)`). 스크립트가 부른 C++이 Sparks Actor를 만들 수 있게 World가 만드는 구간을 연다([엔진 런타임](../EngineRuntime/17-ActorLifecycle.ko.md) 17.11절). 시험은 빌드가 만든 schema로 컴파일한다(11.4절).

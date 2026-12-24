@@ -157,7 +157,7 @@ class Snipes : Aims {
     }
 
     async fn Snipe() {
-        let aim = WaitTargets(FarAim, TargetConfirm.Ask, 0.0, true);
+        let aim = WaitTargets(TargetConfirm.Ask, FarAim, 0.0, true);
         Expect(!aim.IsFinished() && aim.Answer() == TargetAnswer.Cancelled && aim.Targets() == null && aim.TakeTargets().Count == 0);
         let actor = aim.TargetActor() as? FarAim ?? return;
         Expect(actor.IsTargeting() && Math.NearlyEqual(actor.MaxRange, 1000.0, 0.001) && actor.Reticle() == null);
@@ -211,7 +211,7 @@ class Follows : Aims {
         if (Pointer != null) {
             Launch(Follow(WaitTargetsWith(Pointer, Confirm(), seconds, !Repeats)));
         } else {
-            Launch(Follow(WaitTargets(Kind, Confirm(), seconds, !Repeats)));
+            Launch(Follow(WaitTargets(Confirm(), Kind, seconds, !Repeats)));
         }
     }
 
@@ -253,14 +253,14 @@ class Follows : Aims {
 
 class Wrong : Aims {
     override fn ReceiveActivate() {
-        let none = WaitTargets(null, TargetConfirm.Ask, 0.0, true);
+        let none = WaitTargets(TargetConfirm.Ask, null, 0.0, true);
         Expect(none.IsFinished() && none.WasCancelled() && none.TargetActor() == null);
         let gone = WaitTargetsWith(null, TargetConfirm.Ask, 0.0, true);
         Expect(gone.IsFinished() && gone.WasCancelled() && gone.Answer() == TargetAnswer.Cancelled);
         // 바로 고르는 것은 되풀이하지 못한다.
-        let repeated = WaitTargets(FarAim, TargetConfirm.Instant, 0.0, false);
+        let repeated = WaitTargets(TargetConfirm.Instant, FarAim, 0.0, false);
         Expect(repeated.IsFinished() && repeated.WasCancelled());
-        let past = WaitTargets(FarAim, TargetConfirm.Ask, -1.0, true);
+        let past = WaitTargets(TargetConfirm.Ask, FarAim, -1.0, true);
         Expect(past.IsFinished() && past.WasCancelled());
     }
 }
@@ -271,7 +271,7 @@ class Places : Aims {
     }
 
     async fn Place() {
-        let aim = WaitTargets(Placed, TargetConfirm.Ask, 0.0, true);
+        let aim = WaitTargets(TargetConfirm.Ask, Placed, 0.0, true);
         let actor = aim.TargetActor() as? Placed ?? return;
         Expect(actor.HasHit() && actor.Preview() != null && actor.PlacedClass == Statue);
         await aim.Finished;
@@ -289,7 +289,7 @@ class Sources : Aims {
     }
 
     async fn Try() {
-        let aim = WaitTargets(FarAim, TargetConfirm.Ask, 0.0, true);
+        let aim = WaitTargets(TargetConfirm.Ask, FarAim, 0.0, true);
         let actor = aim.TargetActor() as? FarAim ?? return;
         Expect(actor.HasHit());
         actor.SetSource(Spot, "", vec3(0.0, 0.0, 0.0));

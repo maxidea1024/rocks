@@ -235,14 +235,13 @@ class Tagged : Checker {
 // --- 수치 ---
 
 class Numbers : Checker {
-    var Vitals: Class<AttributeSet>? = null;
     var Bare: Actor? = null;
 
     override fn ReceiveActivate() {
         let abilities = World.System<AbilityWorldSystem>();
-        let mana = abilities.MakeAttribute(Vitals, "mana");
-        let health = abilities.MakeAttribute(Vitals, "health");
-        let maxHealth = abilities.MakeAttribute(Vitals, "maxHealth");
+        let mana = abilities.MakeAttribute<TestVitalsSet>("mana");
+        let health = abilities.MakeAttribute<TestVitalsSet>("health");
+        let maxHealth = abilities.MakeAttribute<TestVitalsSet>("maxHealth");
         let less = AttributeComparison.Less;
         Launch(Follow(WaitAttributeChange(mana, null, false), 1));
         Launch(Follow(WaitAttribute(mana, less, 20.0, null, true), 10));
@@ -255,7 +254,7 @@ class Numbers : Checker {
     }
 
     async fn Read() {
-        let change = WaitAttributeChange(World.System<AbilityWorldSystem>().MakeAttribute(Vitals, "mana"), null, true);
+        let change = WaitAttributeChange(World.System<AbilityWorldSystem>().MakeAttribute<TestVitalsSet>("mana"), null, true);
         Expect(Near(change.Old(), 0.0) && Near(change.Now(), 0.0));
         await change.Finished;
         let heard = change ?? return;
@@ -561,18 +560,48 @@ class Goes : Checker {
 }
 )spark";
 
-constexpr StringView WaitNames[] = {
-    "Checker",        "Checker.Checks", "Checker.Failed",   "Checker.Heard",
-    "Checker.Ended",  "Times",          "Bursts",           "Hears",
-    "Hears.Victim",   "Instants",       "Samples",          "Counts",
-    "Hoards",         "Tagged",         "Numbers",          "Numbers.Vitals",
-    "Numbers.Bare",   "Affected",       "Affected.Other",   "Carries",
-    "Uses",           "Buttons",        "States",           "Stops",
-    "Early",          "Listener",       "Listener.Wait",    "Listener.State",
-    "Listener.Nexts", "Listener.Ends",  "Listener.Cancels", "Listener.StateEnds",
-    "Listener.Quits", "Shares",         "Shares.Other",     "Keeps",
-    "Keeps.Kept",     "Touches",        "Touches.Enemy",    "Moves",
-    "Speeds",         "Goes",           "Goes.Curve"};
+constexpr StringView WaitNames[] = {"Checker",
+                                    "Checker.Checks",
+                                    "Checker.Failed",
+                                    "Checker.Heard",
+                                    "Checker.Ended",
+                                    "Times",
+                                    "Bursts",
+                                    "Hears",
+                                    "Hears.Victim",
+                                    "Instants",
+                                    "Samples",
+                                    "Counts",
+                                    "Hoards",
+                                    "Tagged",
+                                    "Numbers",
+                                    "Numbers.Bare",
+                                    "Affected",
+                                    "Affected.Other",
+                                    "Carries",
+                                    "Uses",
+                                    "Buttons",
+                                    "States",
+                                    "Stops",
+                                    "Early",
+                                    "Listener",
+                                    "Listener.Wait",
+                                    "Listener.State",
+                                    "Listener.Nexts",
+                                    "Listener.Ends",
+                                    "Listener.Cancels",
+                                    "Listener.StateEnds",
+                                    "Listener.Quits",
+                                    "Shares",
+                                    "Shares.Other",
+                                    "Keeps",
+                                    "Keeps.Kept",
+                                    "Touches",
+                                    "Touches.Enemy",
+                                    "Moves",
+                                    "Speeds",
+                                    "Goes",
+                                    "Goes.Curve"};
 
 constexpr NamedProgram WaitProgram{WaitText, WaitNames};
 

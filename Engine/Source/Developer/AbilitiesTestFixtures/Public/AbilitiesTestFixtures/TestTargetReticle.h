@@ -16,7 +16,7 @@ namespace rocks::abilities_fixture {
 
 // 모든 것을 막는 상자가 있는 가늠쇠다. 바뀐 횟수를 센다.
 ROCKS_CLASS()
-class ROCKS_ABILITIESTESTFIXTURES_API TestTargetReticle final : public TargetReticle {
+class ROCKS_ABILITIESTESTFIXTURES_API TestTargetReticle : public TargetReticle {
     ROCKS_GENERATED_BODY()
 
 public:

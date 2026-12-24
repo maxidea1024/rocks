@@ -58,24 +58,21 @@ constexpr StringView Text =
 }
 
 class Numbers : Checker {
-    var Vitals: Class<AttributeSet>? = null;
-    var Power: Class<AttributeSet>? = null;
 
     override fn Run() {
         let abilities = World.System<AbilityWorldSystem>();
         let system = System ?? return;
         // 이름은 대소문자를 가리지 않고, 필드에 적힌 대로 돌려준다.
-        let health = abilities.MakeAttribute(Vitals, "HEALTH");
-        let mana = abilities.MakeAttribute(Vitals, "mana");
+        let health = abilities.MakeAttribute<TestVitalsSet>("HEALTH");
+        let mana = abilities.MakeAttribute<TestVitalsSet>("mana");
         Expect(abilities.IsAttributeSet(health) && abilities.AttributeName(health) == "health");
-        Expect(abilities.IsSameAttribute(health, abilities.MakeAttribute(Vitals, "health")));
+        Expect(abilities.IsSameAttribute(health, abilities.MakeAttribute<TestVitalsSet>("health")));
         Expect(!abilities.IsSameAttribute(health, mana));
 
-        // 수치가 아닌 필드와 빈 묶음이다.
-        let none = abilities.MakeAttribute(Vitals, "regeneration");
+        // 수치가 아닌 필드다.
+        let none = abilities.MakeAttribute<TestVitalsSet>("regeneration");
         Expect(!abilities.IsAttributeSet(none) && abilities.AttributeName(none) == "");
         Expect(!abilities.IsSameAttribute(none, none));
-        Expect(!abilities.IsAttributeSet(abilities.MakeAttribute(null, "health")));
 
         if (let value = system.Attribute(health)) {
             Expect(Near(value.BaseValue, 100.0) && Near(value.CurrentValue, 100.0));
@@ -87,14 +84,14 @@ class Numbers : Checker {
         Expect(system.Attribute(none) == null && !system.SetAttributeBase(none, 1.0));
 
         // 묶음을 붙이고 뗀다.
-        let strength = abilities.MakeAttribute(Power, "strength");
-        Expect(system.FindAttributeSet(Power) == null && system.Attribute(strength) == null);
-        let added = system.AddAttributeSet(Power);
-        Expect(added != null && system.FindAttributeSet(Power) == added);
+        let strength = abilities.MakeAttribute<TestPowerSet>("strength");
+        Expect(system.FindAttributeSet<TestPowerSet>() == null && system.Attribute(strength) == null);
+        let added = system.AddAttributeSet<TestPowerSet>();
+        Expect(added != null && system.FindAttributeSet<TestPowerSet>() == added);
         Expect(Near(system.Attribute(strength)?.BaseValue, 10.0));
-        Expect(system.AddAttributeSet(Power) == null);
-        Expect(system.RemoveAttributeSet(Power) && system.Attribute(strength) == null);
-        Expect(!system.RemoveAttributeSet(Power));
+        Expect(system.AddAttributeSet<TestPowerSet>() == null);
+        Expect(system.RemoveAttributeSet<TestPowerSet>() && system.Attribute(strength) == null);
+        Expect(!system.RemoveAttributeSet<TestPowerSet>());
         Expect(system.OwnerActor() == system.Owner && system.AvatarActor() == system.Owner);
         Expect(system.SetActors(null, this) && system.AvatarActor() == this);
     }
@@ -119,8 +116,6 @@ class Tagging : Checker {
 }
 
 class Watches : Checker {
-    var Vitals: Class<AttributeSet>? = null;
-    var Power: Class<AttributeSet>? = null;
     var Health: AttributeWatch? = null;
     var Strength: AttributeWatch? = null;
     var State: TagWatch? = null;
@@ -138,12 +133,12 @@ class Watches : Checker {
     override fn Run() {
         let abilities = World.System<AbilityWorldSystem>();
         let system = System ?? return;
-        let health = abilities.MakeAttribute(Vitals, "health");
+        let health = abilities.MakeAttribute<TestVitalsSet>("health");
         Health = system.WatchAttribute(health);
         Expect(Health != null && system.WatchAttribute(health) == Health);
         Expect(Near(Health?.Value(), 100.0) && Near(Health?.BaseValue(), 100.0));
         // 아직 없는 수치도 듣는다.
-        Strength = system.WatchAttribute(abilities.MakeAttribute(Power, "strength"));
+        Strength = system.WatchAttribute(abilities.MakeAttribute<TestPowerSet>("strength"));
         Expect(Strength != null && Strength != Health && !(Strength?.HasAttribute() ?? true));
         Expect(Near(Strength?.Value(), 0.0));
 
@@ -176,7 +171,6 @@ class Watches : Checker {
 }
 
 class Effects : Checker {
-    var Vitals: Class<AttributeSet>? = null;
     var Boost: Soft<AbilityEffect>? = null;
     var Burn: Soft<AbilityEffect>? = null;
     var Hurt: Soft<AbilityEffect>? = null;
@@ -189,8 +183,8 @@ class Effects : Checker {
 
     fn Look(system: AbilitySystemComponent) {
         let abilities = World.System<AbilityWorldSystem>();
-        let maxHealth = abilities.MakeAttribute(Vitals, "maxHealth");
-        let mana = abilities.MakeAttribute(Vitals, "mana");
+        let maxHealth = abilities.MakeAttribute<TestVitalsSet>("maxHealth");
+        let mana = abilities.MakeAttribute<TestVitalsSet>("mana");
         let applied = system.ApplyEffect(Boost, 2.0) ?? return;
         let effect = applied.Effect;
         Expect(applied.Outcome == AbilityEffectOutcome.Attached && system.HasEffect(effect));
@@ -231,7 +225,7 @@ class Effects : Checker {
 
     fn Change(system: AbilitySystemComponent) {
         let abilities = World.System<AbilityWorldSystem>();
-        let mana = abilities.MakeAttribute(Vitals, "mana");
+        let mana = abilities.MakeAttribute<TestVitalsSet>("mana");
         let spec = system.MakeEffectSpec(Burn, 1.0) ?? return;
         Expect(spec.SetCallerValueByName("Drain", -5.0));
         let applied = spec.ApplyTo(system) ?? return;
@@ -493,12 +487,8 @@ constexpr StringView Names[] = {"Checker",
                                 "Checker.Checks",
                                 "Checker.Failed",
                                 "Numbers",
-                                "Numbers.Vitals",
-                                "Numbers.Power",
                                 "Tagging",
                                 "Watches",
-                                "Watches.Vitals",
-                                "Watches.Power",
                                 "Watches.Health",
                                 "Watches.Strength",
                                 "Watches.State",
@@ -513,7 +503,6 @@ constexpr StringView Names[] = {"Checker",
                                 "Watches.HeardExactly",
                                 "Watches.Magnitude",
                                 "Effects",
-                                "Effects.Vitals",
                                 "Effects.Boost",
                                 "Effects.Burn",
                                 "Effects.Hurt",
@@ -566,12 +555,10 @@ TEST(AbilitySystemScript_ReadsAndWritesNumbers) {
     ScriptSystemScene scene(Program);
     REQUIRE(scene.ready);
     const ObjectHandle checker = scene.SpawnChecker("Numbers");
-    scene.SetClass(checker, "Numbers.Vitals", TypeIdOf<TestVitalsSet>());
-    scene.SetClass(checker, "Numbers.Power", TypeIdOf<TestPowerSet>());
     AbilityLogs logs;
     REQUIRE(scene.world.Frame());
-    CHECK(scene.Checked(checker, 19));
-    CHECK(logs.Took(0, 6, "AbilitySystemComponent.RemoveAttributeSet"));
+    CHECK(scene.Checked(checker, 18));
+    CHECK(logs.Took(0, 5, "AbilitySystemComponent.RemoveAttributeSet"));
     CHECK(scene.world.Current(scene.component, scene.keys.health) == 80.0f);
     CHECK(scene.Abilities().AvatarActor() == checker);
 }
@@ -591,8 +578,6 @@ TEST(AbilitySystemScript_HearsWhatItWatches) {
     ScriptSystemScene scene(Program);
     REQUIRE(scene.ready);
     const ObjectHandle checker = scene.SpawnChecker("Watches");
-    scene.SetClass(checker, "Watches.Vitals", TypeIdOf<TestVitalsSet>());
-    scene.SetClass(checker, "Watches.Power", TypeIdOf<TestPowerSet>());
     AbilityLogs logs;
     REQUIRE(scene.world.Frame());
     CHECK(scene.Checked(checker, 6));
@@ -714,7 +699,6 @@ TEST(AbilitySystemScript_UsesEffects) {
     REQUIRE(scene.ready);
     scene.Load();
     const ObjectHandle checker = scene.SpawnChecker("Effects");
-    scene.SetClass(checker, "Effects.Vitals", TypeIdOf<TestVitalsSet>());
     scene.SetAsset(checker, "Effects.Boost", ScriptSystemScene::Id(ScriptSystemScene::Boost));
     scene.SetAsset(checker, "Effects.Burn", ScriptSystemScene::Id(ScriptSystemScene::Burn));
     scene.SetAsset(checker, "Effects.Hurt", ScriptSystemScene::Id(ScriptSystemScene::Hurt));
@@ -919,9 +903,7 @@ TEST(AbilitySystemScript_WorldMayEndWhileItListens) {
     ScriptSystemScene scene(Program);
     REQUIRE(scene.ready);
     scene.Load();
-    const ObjectHandle watcher = scene.SpawnChecker("Watches");
-    scene.SetClass(watcher, "Watches.Vitals", TypeIdOf<TestVitalsSet>());
-    scene.SetClass(watcher, "Watches.Power", TypeIdOf<TestPowerSet>());
+    (void)scene.SpawnChecker("Watches");
     (void)scene.SpawnChecker("Listener");
     AbilityLogs logs;
     REQUIRE(scene.world.Frame());

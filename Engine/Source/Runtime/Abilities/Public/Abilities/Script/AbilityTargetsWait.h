@@ -30,7 +30,7 @@ struct AbilityTargetsHeard {
 // 시간이 지난 것도 답이다. WasCancelled는 답을 듣지 못한 것이다.
 //
 // 사용 예(Sparks — 바라보는 적에게 피해를 준다):
-//   let aim = WaitTargets(FarAim, TargetConfirm.Ask, 5.0, true);
+//   let aim = WaitTargets(TargetConfirm.Ask, FarAim, 5.0, true);
 //   await aim.Finished;
 //   if (let targets = aim?.Targets()) { _ = ApplyEffectToTargets(targets, "Damage"); }
 ROCKS_CLASS(ScriptType)

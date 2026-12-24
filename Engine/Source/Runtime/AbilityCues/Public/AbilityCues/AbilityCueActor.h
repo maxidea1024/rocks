@@ -25,7 +25,7 @@ class CueActorSet;
 //
 // 사용 예(대상을 도는 방패):
 //   ROCKS_CLASS()
-//   class ShieldCue final : public AbilityCueActor {
+//   class ShieldCue : public AbilityCueActor {
 //       ROCKS_GENERATED_BODY()
 //   public:
 //       explicit ShieldCue(Allocator& allocator) noexcept : AbilityCueActor(allocator) {}

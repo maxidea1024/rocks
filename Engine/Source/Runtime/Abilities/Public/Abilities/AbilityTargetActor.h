@@ -30,7 +30,7 @@ class WaitTargetsTask;
 //
 // 사용 예(가장 다친 아군 하나를 고르는 게임의 Actor):
 //   ROCKS_CLASS()
-//   class WoundedAllyTarget final : public AbilityTargetActor {
+//   class WoundedAllyTarget : public AbilityTargetActor {
 //       ROCKS_GENERATED_BODY()
 //   public:
 //       explicit WoundedAllyTarget(Allocator& allocator) noexcept : AbilityTargetActor(allocator)
@@ -191,7 +191,7 @@ private:
 
     // OnAim을 부르고 가늠쇠를 옮긴다. 부른 뒤에는 조준이 끝났을 수 있다.
     void UpdateAim() noexcept;
-    void SpawnReticle() noexcept;
+    void SpawnReticle(const WaitTargetsTask& task) noexcept;
     // 가늠쇠를 겨눈 자리로 옮긴다. 조준이 끝났거나 가늠쇠가 없으면 아무 일도 없다.
     void PlaceReticle() noexcept;
 

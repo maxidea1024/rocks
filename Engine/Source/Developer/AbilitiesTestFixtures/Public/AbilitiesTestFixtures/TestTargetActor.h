@@ -14,7 +14,7 @@ namespace rocks::abilities_fixture {
 
 // 게임이 만든 조준 Actor다. 정해 둔 target을 고르고, 받은 호출을 센다.
 ROCKS_CLASS()
-class ROCKS_ABILITIESTESTFIXTURES_API TestTargetActor final : public AbilityTargetActor {
+class ROCKS_ABILITIESTESTFIXTURES_API TestTargetActor : public AbilityTargetActor {
     ROCKS_GENERATED_BODY()
 
 public:

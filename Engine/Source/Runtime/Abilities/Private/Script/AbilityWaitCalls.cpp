@@ -2,6 +2,7 @@
 #include "AbilityScriptValues.h"
 #include "AbilityScriptWaits.h"
 
+#include <Abilities/AbilitiesLog.h>
 #include <Abilities/Ability.h>
 #include <Abilities/Script/AbilityConfirmWait.generated.h>
 #include <Abilities/Script/AbilityConfirmWait.h>
@@ -32,6 +33,8 @@
 #include <Abilities/Tasks/WaitVelocityTask.h>
 #include <AssetRuntime/AssetManager.h>
 #include <Base/InitializerList.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
 #include <Core/Text/NamePool.h>
 #include <CurveAssets/CurveAsset.generated.h>
 #include <EngineAssets/FindAssetManager.h>
@@ -104,12 +107,16 @@ WeakObjectRef<AbilityTargetsWait> WaitChoice(Ability& ability, StringView functi
                         return Result<Heard>::Success(Move(heard));
                     }
 
+                    // 대상을 담지 못해도 골랐다는 답은 남긴다. 그러면 Targets가 null이다.
                     auto copy = told.targets.TryClone();
-                    if (!copy) {
-                        return Result<Heard>::Failure(copy.Error());
+                    if (copy) {
+                        heard.targets.Emplace(Move(copy.Value()));
+                    } else {
+                        Log::Error(LogAbilities,
+                                   "The targets a script chose could not be kept: {Error}",
+                                   ErrorCodeName(copy.Error()));
                     }
 
-                    heard.targets.Emplace(Move(copy.Value()));
                     return Result<Heard>::Success(Move(heard));
                 });
             return WaitTargetsTask::Start(
@@ -302,9 +309,9 @@ Ability::ScriptMoveToLocation(const Vec3d& location, double seconds,
 
 // --- 조준 ---
 
-WeakObjectRef<AbilityTargetsWait> Ability::ScriptWaitTargets(ClassRef<AbilityTargetActor> type,
-                                                             TargetConfirm confirm, double seconds,
-                                                             bool once) noexcept {
+WeakObjectRef<AbilityTargetsWait> Ability::ScriptWaitTargets(TargetConfirm confirm,
+                                                             ClassRef<AbilityTargetActor> type,
+                                                             double seconds, bool once) noexcept {
     return WaitChoice(*this, "WaitTargets",
                       {.type = type, .confirm = confirm, .seconds = seconds, .once = once});
 }

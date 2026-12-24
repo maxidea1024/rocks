@@ -89,8 +89,8 @@ MG5를 앞에 두는 까닭은 기능의 데이터 에셋과 콘텐츠가 플러
 
 ### 1.7 개정 이력
 
-- 개정 18(2026-12-24): 에셋 타입 모듈 목록에 빠져 있던 `GameFeatures`를 더했다(6.3절).
 - 개정 19(2026-12-25): `GameFrameworkComponent`의 `HasAuthority`를 없앴다. 네트워킹이 `Component::HasAuthority`를 객체 단위로 더했고(엔진 런타임 44.9절), UE의 것도 소유 Actor의 권한이다.
+- 개정 18(2026-12-24): 에셋 타입 모듈 목록에 빠져 있던 `GameFeatures`를 더했다(6.3절).
 - 개정 17(2026-12-24): MG7 리뷰 반영. 7.4절 — 스크립트의 주인을 World Subsystem으로, `on Enable`·`on Disable` 대신 재정의 함수 `ReceiveActivation`·`ReceiveDeactivation`. 7.2절 — hook 안에서 World나 플레이어가 사라질 때.
 - 개정 16(2026-12-24): MG7 구현. 7.2절 — `OnWorldAdded` 실패의 되돌리기, 직접 없앤 World, AI의 Controller. 7.3절 — 등록 방식의 판정, 나간 플레이어. 7.4절 — action 이름을 `GameFeatureActionAddScripts`로, 두 번 적은 클래스는 쪽이 달라도 오류, 다시 읽힌 클래스.
 - 개정 15(2026-12-24): MG7 세부 설계(7장). 설정 파일의 층·때·실패, World와 플레이어 hook, 입력 컨텍스트의 겹침 규칙, World마다 사는 스크립트 객체. 5.8절의 로그아웃 hook과 `OnActivating` 스크립트를 이것으로 바꿨다.

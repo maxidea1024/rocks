@@ -28,15 +28,16 @@ class Fireball : Ability {
     }
 
     async fn Cast() {
-        let aim = WaitTargets(AimActor);
-        await aim?.Finished;
-        if (!(aim?.IsConfirmed() ?? false) || !Commit()) {
+        let aim = WaitTargets(TargetConfirm.Ask, BoltAim, 0.0, true);
+        await aim.Finished;
+        let targets = aim?.Targets();
+        if (targets == null || !Commit()) {
             Cancel();
             return;
         }
 
         // 어느 길로 나가든 End나 Cancel을 부른다. 그냥 return하면 능력이 켜진 채 남는다.
-        if (!ThrowBolt(aim)) {
+        if (!ThrowBolt(targets)) {
             Cancel();
             return;
         }
@@ -162,7 +163,7 @@ class DashButton : Component {
 |---|---|
 | Actor | `OwnerActor()`, `AvatarActor()`, `SetActors(owner, avatar): bool` |
 | 수치 | `Attribute(attribute): AttributeValue?`, `AttributeWithTags(attribute, sourceTags, targetTags): float32?`, `SetAttributeBase(attribute, value): bool`, `ApplyToAttribute(attribute, op, magnitude): bool` |
-| 수치 묶음 | `AddAttributeSet(type)`, `FindAttributeSet(type)`: `AttributeSet?`, `RemoveAttributeSet(type): bool` |
+| 수치 묶음 | `AddAttributeSet<T>(): T?`, `FindAttributeSet<T>(): T?`, `RemoveAttributeSet<T>(): bool` |
 | 태그 | `HasTag(tag): bool`, `TagCount(tag): int32`, `OwnedTags(): TagSet`, `AddLooseTag(tag): bool`, `RemoveLooseTag(tag): bool` |
 | 효과를 쓰기 | `Preload(effect): AbilityPreload?`, `MakeEffectSpec(effect, level): AbilityEffectSpecObject?`, `ApplyEffect(effect, level): AbilityEffectApplied?` |
 | 효과를 지우기 | `RemoveEffect(effect): bool`, `RemoveEffectStacks(effect, stacks): bool`, `RemoveEffects(query): int32`, `RemoveEffectsWithTags(tags): int32` |
@@ -210,7 +211,7 @@ class DashButton : Component {
 - event 이름 `Changed`는 Sparks가 필드의 변화에 쓰는 이름이라 쓰지 못한다.
 - `Finished`는 읽기가 끝날 때 한 번 온다. 이미 끝난 것을 다시 받았으면 오지 않는다. 기다리기 전에 `IsFinished()`를 본다. 읽지 못한 효과를 `Preload`에 또 넘기면 같은 객체로 다시 읽고, 끝나면 `Finished`가 또 온다. `Release()`는 읽어 둔 것을 놓는다. 다음 `Preload`는 새 객체다.
 
-**수치를 글로 가리키기.** `AbilityWorldSystem`에 `MakeAttribute(set: Class<AttributeSet>?, name: string): AttributeRef`를 더한다. 그런 수치가 없으면 Warning 뒤 빈 값이다. `IsAttributeSet(attribute)`, `IsSameAttribute(a, b)`, `AttributeName(attribute): string`도 둔다. 되풀이해 쓰는 수치는 `@edit var Health: AttributeRef`로 두고 에디터에서 고른다.
+**수치를 글로 가리키기.** `AbilityWorldSystem`에 `MakeAttribute<T>(name: string): AttributeRef`를 더한다. T는 수치 묶음 클래스다(`MakeAttribute<WarriorSet>("Rage")`). 그런 수치가 없으면 Warning 뒤 빈 값이다. `IsAttributeSet(attribute)`, `IsSameAttribute(a, b)`, `AttributeName(attribute): string`도 둔다. 되풀이해 쓰는 수치는 `@edit var Health: AttributeRef`로 두고 에디터에서 고른다.
 
 - `AttributeValue`의 `BaseValue`와 `CurrentValue`는 스크립트가 읽기만 한다. 수치는 `SetAttributeBase`와 `ApplyToAttribute`로 바꾼다.
 - `AttributeRef`의 이름은 엔진 `Name`이다. 스크립트에는 보이지 않지만 값과 함께 옮긴다([ScriptRuntime](../ScriptRuntime/52-StructNames.ko.md) 39절).
@@ -284,7 +285,7 @@ class Thorns : Ability {
 | `WaitMovementMode(mode, once)`, `WaitMovementModeChange(once)` | `AbilityMovementWait`: `Change()`, `TakeChanges(): Array<MovementModeChange>` |
 | `WaitVelocity(direction, minimumSpeed, once)` | `AbilityWait` |
 | `MoveToLocation(location, seconds, curve)` | `AbilityMoveWait`: `HasArrived()` |
-| `WaitTargets(type, confirm, seconds, once)`, `WaitTargetsWith(actor, confirm, seconds, once)` | `AbilityTargetsWait`: `Answer(): TargetAnswer`, `Targets(): AbilityTargets?`, `TakeTargets(): Array<AbilityTargetChoice>`, `TargetActor(): AbilityTargetActor?` |
+| `WaitTargets(confirm, type, seconds, once)`, `WaitTargetsWith(actor, confirm, seconds, once)` | `AbilityTargetsWait`: `Answer(): TargetAnswer`, `Targets(): AbilityTargets?`, `TakeTargets(): Array<AbilityTargetChoice>`, `TargetActor(): AbilityTargetActor?` |
 
 - `WaitEffect…`의 `query`가 비었으면 `InvalidArgument`로 취소된다. 모든 효과를 들으려면 `MatchAll`을 켠다. `RemoveEffects`와 같은 규칙이다(9.4절).
 - `MoveToLocation`의 `curve`는 `Soft<CurveAsset>?`다. 실수 커브면 세 축에 같이, 벡터 커브면 축마다 쓴다. 미리 읽어 두어야 한다. 읽지 않았으면 `NotReady`로 취소된다. null이면 고르게 옮긴다.
@@ -309,7 +310,7 @@ class Snipe : Ability {
     override fn ReceiveActivate() { Launch(Aim()); }
 
     async fn Aim() {
-        let aim = WaitTargets(FarAim, TargetConfirm.Ask, 5.0, true);
+        let aim = WaitTargets(TargetConfirm.Ask, FarAim, 5.0, true);
         await aim.Finished;
         if (let targets = aim?.Targets()) { _ = ApplyEffectToTargets(targets, "Damage"); }
         End();
@@ -318,8 +319,9 @@ class Snipe : Ability {
 ```
 
 - 값을 채우는 길은 둘이다. Sparks 파생 클래스가 `on Awake`에서 필드를 정하고 `WaitTargets`에 넘기거나, `SpawnActor`로 만든 Actor에 값을 쓰고 `WaitTargetsWith`에 넘긴다. 앞의 것은 기다리기가 만들고 없앤다. 뒤의 것은 없애지 않으므로 여러 번 쓸 수 있고, 능력이 `RequestDestroy`로 없앤다.
+- `type`은 `Class<AbilityTargetActor>?` 값이다. 필드에 담아 두고 상황마다 바꿔 넘길 수 있다. C++ 함수의 첫 인자가 클래스면 Sparks에서 타입 인자가 되어([SparksBinding](../SparksBinding.ko.md) B14) 값을 받지 못한다. 그래서 `confirm`이 앞이다.
 - 답(`TargetAnswer`)은 `Cancelled`와 `TimedOut`도 결과다. 그래서 그때의 `WasCancelled()`는 거짓이고 `Answer()`로 안다. `WaitConfirm`과 같다. 답을 듣지 못하고 끝났으면 `WasCancelled()`가 참이고 `Answer()`는 `Cancelled`다. `once`가 거짓이면 취소나 시간이 끝낸 것도 마지막 답으로 들어온다.
-- `Targets()`는 마지막 답이 `Chosen`일 때만 있다. 아무도 없는 빈 목록일 수 있다. 부를 때마다 새 객체다. `AbilityTargetChoice`는 `Answer`와 `Targets`다.
+- `Targets()`는 마지막 답이 `Chosen`일 때만 있다. 아무도 없는 빈 목록일 수 있다. 메모리가 모자라 대상을 담지 못했으면 Error를 남기고 null이다. 답은 그대로 `Chosen`이다. 부를 때마다 새 객체다. `AbilityTargetChoice`는 `Answer`와 `Targets`다.
 - `TargetActor()`는 조준하는 동안의 조준 Actor다. 끝났으면 null이다.
 - 조준 Actor의 필드를 연다. 이름은 C++ 필드의 첫 글자를 크게 쓴 것이다. `source`와 `collisionProfile`은 `SetSource(object, socket, offset)`과 `SetCollisionProfile(name)`으로 쓴다. `object`는 Actor나 `SceneComponent`이고 null이면 몸 Actor다. 다른 객체면 Warning을 남기고 그대로 둔다. 없는 프로필은 조준을 시작할 때 `NotFound`다.
 - `previewMaterial`과 `blockedMaterial`은 열지 않는다. 스크립트가 쓰는 머티리얼 에셋 형식이 아직 없다. 에디터에서 정한 prefab을 만들어 `WaitTargetsWith`에 넘긴다.
@@ -339,20 +341,76 @@ class Snipe : Ability {
 
 ## 9.6 수치
 
-AB7d다. Sparks 클래스가 `AttributeSet`을 파생한다.
+AB7d다. Sparks 클래스가 `AttributeSet`을 파생한다. UE에는 없다. UE의 묶음은 C++만 만든다.
 
 ```
 class WarriorSet : AttributeSet {
-    var Rage: AttributeValue = AttributeValue(0.0);
+    var Rage: AttributeValue = AttributeValue(BaseValue: 0.0);
+    var MaxRage: AttributeValue = AttributeValue(BaseValue: 100.0);
+    // 피해가 잠시 들르는 수치다.
+    var Hurt: AttributeValue = AttributeValue();
 
     override fn ReceiveClampBase(attribute: AttributeRef, value: float32): Result<float32> {
-        return IsAttribute(attribute, "Rage") ? Clamp(value, 0.0, 100.0) : value;
+        if (IsAttribute(attribute, "Rage")) {
+            return Math.Clamp(value, 0.0, MaxRage.CurrentValue);
+        }
+
+        return value;
+    }
+
+    // 받은 피해만큼 분노가 찬다.
+    override fn ReceiveEffectExecuted(execution: AttributeScriptExecution) {
+        if (IsAttribute(execution.Attribute, "Hurt")) {
+            let system = AbilitySystem() ?? return;
+            _ = system.SetAttributeBase(Attribute("Hurt"), 0.0);
+            _ = system.SetAttributeBase(Attribute("Rage"), Rage.BaseValue + execution.Now);
+        }
     }
 }
 ```
 
-- `AttributeValue` 필드가 수치다. 컴포넌트가 정본을 갖고 필드에 사본을 써 준다(ABD5). 스크립트에서 필드를 쓰면 다음에 덮인다. 컴파일러가 막을 길이 아직 없어, 개발 빌드에서는 정본과 다른 것을 보면 Error로 수치 이름을 말한다.
-- hook은 재정의한 것만 부른다. 재정의하지 않은 묶음의 합산은 스크립트를 부르지 않는다.
+**필드.** `AttributeValue` 필드가 수치다. C++ 묶음을 파생하면 그 수치도 갖는다. 에셋과 컴포넌트에서 고르는 이름은 필드 이름이다. `AttributeValue(BaseValue: …)`로 처음 값을 적는다. `@edit`를 붙이면 에디터에 보인다. `let`으로 적으면 컴포넌트가 값을 쓸 수 없어 묶음을 붙이지 못하고 Error가 까닭을 말한다.
+
+- 컴포넌트가 정본을 갖고 필드에 사본을 써 준다(ABD5). 스크립트는 읽기만 한다. 바꿀 때는 컴포넌트를 부른다. 컴파일러가 필드에 쓰는 것을 막지는 못한다. 컴포넌트가 다음에 그 수치를 쓸 때 정본과 다른 값을 보면 Error로 수치를 말하고 정본으로 덮는다.
+- C++ 묶음의 수치도 필드에 `ScriptReadOnly`를 붙이면 `set.Health.CurrentValue`로 읽힌다.
+
+**hook.** C++의 hook과 짝이다(2.3절). C++ 함수의 기본 본문이 부른다. C++ 파생이 재정의하고 기반을 부르지 않으면 Sparks의 것은 불리지 않는다. 9.1절과 같다. 재정의한 것만 부르므로 재정의하지 않은 묶음을 셈하는 데는 스크립트가 끼지 않는다.
+
+| Sparks | C++ | 답하지 못하면 |
+|---|---|---|
+| `ReceiveClampBase(attribute: AttributeRef, value: float32): Result<float32>` | `ClampBase` | 자르지 않은 값 |
+| `ReceiveClampCurrent(attribute, value): Result<float32>` | `ClampCurrent` | 자르지 않은 값 |
+| `ReceiveBaseChanged(attribute, old: float32, now: float32)` | `OnBaseChanged` | 없음 |
+| `ReceiveCurrentChanged(attribute, old, now)` | `OnCurrentChanged` | 없음 |
+| `ReceiveCanExecute(execution: AttributeScriptExecution): Result<bool>` | `CanExecute` | 그 변경을 하지 않는다 |
+| `ReceiveExecutionMagnitude(execution): Result<float32>` | `CanExecute`가 고친 `magnitude` | 그 변경을 하지 않는다 |
+| `ReceiveEffectExecuted(execution)` | `OnEffectExecuted` | 없음 |
+| `ReceiveStackRule(attribute): AttributeStackRule` | `StackRule` | `All` |
+
+- 답하지 못한 까닭은 묶음마다 한 번 Warning으로 남긴다. 유한하지 않은 값을 돌려주면 C++ hook과 같이 Error다.
+- 두 자르기와 `ReceiveStackRule`은 `const`다. 자기 필드에 쓰지 못한다. `ReceiveClampCurrent` 안에서 능력 체계를 바꾸는 함수는 Busy라 Warning 뒤 듣지 않는다.
+- `ReceiveCanExecute`가 참이면 이어서 `ReceiveExecutionMagnitude`를 묻는다. `AttributeScriptExecution`은 `Attribute`, `Op`, `Magnitude`, `Old`, `Now`, `Effect`, `EffectAsset`, `Instigator`, `Causer`, `SourceObject`, `Level`, `Stacks`다. `Old`와 `Now`는 바꾼 뒤의 `ReceiveEffectExecuted`에서만 뜻이 있다.
+
+**묶음의 함수.**
+
+- `Attribute(name): AttributeRef`는 이 묶음의 수치를 가리키는 값이다. `IsAttribute(attribute, name): bool`은 그 수치인지다. 이름은 ASCII 대소문자를 가리지 않는다. 이 묶음에 그 이름이 없으면 Warning을 남기고 비었거나 거짓이다.
+- `AbilitySystem(): AbilitySystemComponent?`. 셋 다 묶음이 붙어 있는 동안만 듣는다. `on Awake`에서는 아직 붙지 않았다.
+
+**만들기와 없애기.** 능력의 객체와 같다(9.1절). `World::CreateScriptObject`로 만들고, 떼면 기다리던 실행을 취소한 뒤 `DestroyScriptObject`다. 스크립트 host가 없는 World에서는 `Unsupported`다.
+
+- 스크립트를 다시 읽어도 붙은 묶음은 남고 값은 지킨다. 고친 hook은 바로 듣는다. 더한 수치는 묶음을 다시 붙일 때 듣는다. 없앤 수치는 다음에 셀 때 Error를 남기고 앞의 값에 멈춘다.
+- `AttributeValue`의 두 필드는 스크립트가 쓸 수 있는 값이 된다. 그래야 `AttributeValue(BaseValue: …)`로 만들 수 있다. 사본이라 고쳐도 컴포넌트에는 영향이 없다. `currentValue`의 `ReadOnly`는 뺀다. `Edit`가 아니므로 에디터에 보이지 않는 것은 같다.
+
+**코드.** `Private/Script/AttributeScript.h`가 묻고 알리는 함수이고, `AttributeScriptFunctions`가 함수 id다. World마다 한 번 찾는다. `AttributeSetRecord`가 Sparks 클래스인지와 이미 알렸는지를 갖는다.
+
+**시험.**
+
+- 처음 값, `@edit` 필드의 `initial`, C++ 묶음을 파생한 Sparks 묶음, 겹치는 묶음의 거절, `let` 수치의 Error.
+- hook마다: 부른 차례와 받은 값, 재정의하지 않은 것은 부르지 않음, 오류와 `Error`의 결과와 한 번뿐인 Warning, NaN.
+- hook 안의 `SetAttributeBase`와 깊이 한도, `ReceiveClampCurrent` 안의 Busy, 묶음을 붙이고 떼는 일의 거절.
+- 스크립트가 필드에 쓴 것을 Error로 말하고 덮는다. 다음 셈부터는 조용하다.
+- `Attribute`·`IsAttribute`: 대소문자, 없는 이름, 떨어진 묶음.
+- 떼면 기다리던 실행이 취소된다. 다시 읽은 뒤의 값과 hook. 할당 실패.
 
 ## 9.7 조건, 계산, 연출 Actor
 
@@ -369,4 +427,5 @@ class WarriorSet : AttributeSet {
 - 새 `EffectRule` 종류, `IAbilityCueSink`, 커스텀 질의 함수와 질의의 태그 식(`WaitTagsMatch`의 두 집합으로 쓸 수 없는 것), 게임이 만드는 task, 게임이 만든 대상 항목 형식의 필드, 이벤트의 효과 문맥은 C++만이다.
 - 조준의 `CollectTargets`를 재정의해 Actor가 아닌 것을 고르는 일도 C++만이다. 능력이 스스로 찾은 것은 `MakeTargets()`로 담는다.
 - Sparks가 `SpawnActor`로 만드는 Actor의 필드를 `Awake` 앞에 채우는 길은 없다. 만든 뒤에 채운다.
+- 수치 hook이 받는 효과의 태그, 맞은 자리, 호출자가 정한 값은 C++만 읽는다. 스크립트는 `EffectAsset`과 `Instigator`로 가린다.
 - 예측(`@deterministic`)하는 능력은 AB9 뒤다.
