@@ -1,6 +1,6 @@
 # 노드 그래프(NodeGraph) 설계
 
-기준일: 2026-12-24, 개정 44. 이 문서는 여러 전용 편집기(머티리얼·사운드·애니메이션·VFX·PCG 등)가 함께 쓰는 노드 그래프 체계를 정한다. 범위는 다음과 같다.
+기준일: 2026-12-24, 개정 45. 이 문서는 여러 전용 편집기(머티리얼·사운드·애니메이션·VFX·PCG 등)가 함께 쓰는 노드 그래프 체계를 정한다. 범위는 다음과 같다.
 
 > **콘텐츠 해시 전환(예정, [ContentHash](../ContentHash.ko.md), 2026-11-28).** 이 문서가 콘텐츠 주소·동일성 판정으로 정한 SHA-256 값(그래프 의미 해시와 시드 id)은 `ContentHash`(BLAKE3-256, 32 byte)로 바뀐다. 하위 호환 없이 일괄 B(CH-B3b)에서 한 번에 바뀌고, 그때 본문과 형식 버전을 고친다. 외부 무결성·프로토콜 SHA-256(CH5)은 남는다.
 
@@ -99,6 +99,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`, commit 
     - [NG6 세부](11-ModulesAndView/11.4.9-NG6.ko.md)
     - [ME0 그래프 모양 정돈](11-ModulesAndView/11.4.10-ME0Look.ko.md)
     - [ME0c 고급 핀 화살표 펼치기·접기](11-ModulesAndView/11.4.11-ME0cAdvancedToggle.ko.md)
+    - [NG6b 주석 상자](11-ModulesAndView/11.4.12-NG6bComments.ko.md)
 - [12. 도메인 적용](12-DomainUse.ko.md)
 - [13. 검증](13-Verification.ko.md)
 - [14. 단계](14-Stages.ko.md)
