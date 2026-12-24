@@ -23,7 +23,7 @@
 | TN10 | (8.12절, TN10a1–TN10a6으로 나눈다) spline 데이터·래스터·Splines 도구·텍스트 복사·붙이기·`EditorApplySpline`(메시 생성은 CM6 뒤 TN10b) | TN9, ST9c | 래스터 UE 식 대조·화면 |
 | TN11 | grass type·grass map(TNR10)과 그 쿠킹·배치(component 분할)·수명·`SetGrassEnabled` | TN5, TN12, CM6, TNR10 | 결정적 배치 시험·화면 |
 | TN12 | 쿠킹(TN12a1–a6 — 9.7절): 렌더 데이터·충돌·가장자리 일치(9.3절 — LOD 그룹 포함)·대상별 빼기·증분 키·저장 압축(TND17). 충돌 쿠킹 형상(`CookHeightfieldShape`)은 소스 높이·칸 재질이 바뀌면 다시 굽거나 떼야 한다(형식만 맞으면 소스와 대조 없이 복원된다 — 물리 12.11절). CR22 뒤 TN12b: region 공간 로드·격자 크기 바꾸기·편집 영역·spline 메시 Actor | TN3, TN4, TNR13, (TN12b) CR22·CM6 | 쿠킹 결정성·쿠킹 게임에서 같은 결과(1.1절 4 — grass는 TN11 뒤) |
-| TN13 | 내비게이션 heightfield 원소·수집 방식 | TN3, TNR7 | navmesh 시험(1.1절 5) |
+| TN13 | 내비게이션 heightfield 원소, 지형 아래 채우기, 지형 속성 둘(4.5절) | TN3, TNR7 | navmesh 시험(1.1절 5) |
 | TN14 | HLOD `TerrainMeshProxyComponent` | TN12b, CR36, CM19 | HLOD 시험 |
 | TN15 | Polyte 지형, runtime virtual texture, Sparks 스크립트 brush·사용자 도구(절차 edit layer, EditLayersStack Brushes 메뉴), LandscapePatch 대응, GPU 물리 머티리얼 출력, 머티리얼 위치 오프셋 충돌 굽기, render target 그리기·가져오기·내보내기, 절차 edit layer GPU 그리기(GPU 병합 전체는 TN1 측정이 예산을 넘으면 그때 — 5.3절) | Polyte, 렌더 RVT·render target, Sparks | 항목별 |
 
@@ -109,7 +109,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | TNR4 | 머티리얼 | TN5e1이 태그와 유도를 없앰(개정 129, 14.7.1절 — 조합 머티리얼이 `Terrain`을 스스로 가짐). 그 전 기록: TNR4a 끝(개정 93 — 머티리얼 세션이 구현, f06f36464·머티리얼 개정 144 12.8절: 상수 `material::TerrainVertexInputName`·`TerrainMaterialTagKey`(MaterialSchema `VertexInputUsage.h`), 태그 값은 AssetId 36자 소문자 정규 표기만 받고 읽지 못하는 값·빈 값·null id는 그 레벨이 Hard로 참조하는 머티리얼 유도를 `InvalidArgument`로 멈춘다(Error 로그). 일치 대상은 유도가 따라가는 머티리얼·instance id다: 조합 instance(레벨 하위 객체)면 부모 머티리얼 id, 별도 패키지 instance면 그 instance id. 레벨에 `VertexInputType=Terrain`은 내지 않는다(참조 머티리얼 전부에 붙는다). TN4가 태그를 낸다). 사용 대상 몫 스펙 접수(개정 91 — 머티리얼 8.4절 개정 143: 이름 `Terrain`, 쿠킹 유도 패키지 태그, 단계 TNR4a). 9.3절 정적 파라미터 몫은 TN5 스펙 때 접수한다. 처음 기록은 개정 74 — 머티리얼 8.4절 사용 대상 `Terrain`·9.3절 정적 파라미터. Rocks 사용 마커는 bool이 아니라 사용 대상 집합(`VertexInputUsage` — 머티리얼 8.4절)의 이름 `Terrain`이고 쿠킹 유도는 Plume처럼 패키지 태그 `VertexInputType`을 바란다(태그를 내는 쪽은 지형 TN4). 사용 마커 "지형"(UE `bIsUsedWithLandscape` — `TerrainVertexInput` 셰이더 조건, TN4 선행), 정적 파라미터 종류 "지형 layer weight"(UE `FStaticTerrainLayerWeightParameter` — Rocks 9.3절 테이블에 없음, TN5 선행) | TN4·TN5 |
 | TNR5 | 렌더 세션 | 구현함(개정 143 — 렌더러 45.2.14절 개정 653·654, 빌드 전). UE처럼 바탕 머티리얼 바꾸기와 덧그리기 목록이다. 처음 요청의 view 상수 방식은 버렸다(3.9절). 선·원·상자는 기존 simple element 묶음(RS13) | TN6 |
 | TNR6 | EditorMetadata·Inspector | meta `TerrainInherited`(읽기 전용 표시)·`TerrainOverridable`(override 마커) | TN2 |
-| TNR7 | Navigation | 수집 원소에 heightfield(칸 → 삼각형, 구멍 칸 빼기 — 4.5절), 수집 방식(Default·Instant·Lazy) | TN13 |
+| TNR7 | Navigation | 수집 원소에 heightfield(tile 안 칸만 삼각형으로, 구멍 칸 빼기), 표면 아래 채우기와 막기. 지형 세션이 구현한다 — 설계 [내비게이션 10장](../Navigation/10-Heightfields.ko.md) NV10a·NV10b | TN13 |
 | TNR8 | 물리(PhysicsModule·PhysicsJoltAdapter) | 사용자 결정(2026-12-17 "니가 다 해도 되지 않아?")으로 지형 세션이 구현한다 — 설계 [물리 모듈 12장](../PhysicsModule/12-Heightfield.ko.md) PH13a–PH13d(물리 개정 116·117 리뷰 반영, 어댑터 개정 12, 지형 개정 75). PH13a·PH13b 구현 끝(물리 개정 118 — 12.9절, 지형 개정 76), PH13c 구현 끝(물리 개정 119 — 12.10절, 지형 개정 77 — `PhysicsScene::ReplaceHeightfield`), PH13d 구현 끝(물리 개정 120 — 12.11절, 지형 개정 89 — `CookHeightfieldShape`, TN12 선행). PA07 heightfield 형상 원소(정사각 표본·`uint16` 높이·표본 scale(offset은 UE처럼 −32768 고정)·칸 재질 번호, Static body), Jolt 칸 구멍 patch(재질 번호 255 — CastRay·CastShape·CollideShape·삼각형 열거 모두), 칸 물리 재질 테이블(삼각형 메시 재질 테이블과 같은 길), 편집 획의 높이·칸 재질 갱신(물리 12.4절 — 형상 다시 만들기), heightfield 쿠킹 형상. 단순·복잡 형상 거르기는 원소 마커 `simpleQuery`·`complexQuery`가 이미 있어(물리 7.1.29절) heightfield 원소에 같이 쓰기만 하면 된다(4.2절 — 개정 74 확인) | TN3·TN12·TN13 |
 | TNR9 | (지움 — 개정 1) | 요청하던 "사용자 변경 기록 단계"는 기존 `StructuralStep`(EditorBackend)으로 충족한다(5.7절). 번호는 다시 쓰지 않는다 | — |
 | TNR10 | 렌더 세션 | 받는 곳 문서에 적음, 접수 전(개정 74 — 렌더러 17.3절). 고정 LOD 오프스크린 그리기로 머티리얼 `Terrain.GrassOutput` 값 읽기(6.6절) | TN11 |
@@ -143,7 +143,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | [렌더러](../Renderer/README.ko.md) 4.2절·WorldIntegration | 인스턴스 종류 `Terrain`, World interface `RenderTerrainScene`(TNR1), 텍스처 부분 갱신(TNR2), 편집 표시 상태(TNR5), grass 출력 읽기(TNR10) | TN4 직전 — 17.3절 "받은 요청(접수 전)"으로 적음(개정 74), 본문 개정은 렌더 세션이 접수 때 |
 | [Plume](../Plume/README.ko.md) 9장 | `LandscapePort` → `TerrainPort`(Plume 세션에 요청) | Plume 세션 |
 | [물리 Jolt 어댑터](../PhysicsJoltAdapter.ko.md) | heightfield 칸 구멍 patch(TNR8 — 질의 마커 거르기는 이미 있다) | TN3 — 구멍 항목에 요청을 적음(개정 74), 본문 개정은 물리 세션이 접수 때 |
-| [내비게이션](../Navigation/README.ko.md) 2.4절 | heightfield 원소·수집 방식(TNR7) | TN13 |
+| [내비게이션](../Navigation/README.ko.md) 2.4절 | heightfield 원소·아래 채우기(TNR7, 10장) | TN13 |
 | [Strata](../RocksStrata/README.ko.md) 20장·51장 | 모드 콤보·편집 모드 틀(TNR11) | TN6 |
 | [Strata](../RocksStrata/README.ko.md)·[레벨 패키지](../LevelPackage/README.ko.md) 6장 World | 편집 World의 모듈 subsystem(TNR14) | TN6 전 |
 | [Strata](../RocksStrata/README.ko.md) 17장·ObjectSerialization | 구조 스냅샷·복제·Tryout의 native 부가 byte(TNR15) | NP1·NP2 끝, NP3은 Strata 복제 명령 때 |

@@ -75,7 +75,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 14. filter의 모르는 area 이름은 질의 `Invalid`다(3.6절). UE는 그 항목을 건너뛴다.
 15. modifier 순서에서 같은 값은 수집 순서다(2.6절 — NV3: Actor 차례, Actor 안에서는 `NavModifierVolume` 먼저·컴포넌트 차례, 컴포넌트 안에서는 원소 배열 순서. NV4a부터 요소 handle 순서·원소 배열 순서). UE 정렬은 불안정하고 장애물 원소는 상자 → 캡슐 → convex → 구 순서로 만든다(`NavigationModifier.cpp:976–1033`).
 16. 장애물 구 원소 modifier는 원소 center를 쓴다. UE `CreateAreaModifiers`는 구 center를 빠뜨린다(`NavigationModifier.cpp:1024–1029`).
-17. `NavModifierVolume`에 `bMaskFillCollisionUnderneathForNavmesh`·`NavMeshResolution`이 없고 area 없음(UE `AreaClass` None — modifier를 내지 않는다)을 나타낼 수 없다(빈 이름은 Null). modifier `bExpandTopByCellHeight`(위 넓힘은 UE 기본 `bUseExtraTopCellWhenMarkingAreas` 참으로 늘 한다)와 filter의 `MaxSearchNodes`·`bInstantiateForQuerier`·meta filter·backtracking은 필요해지면 더한다. `UNavModifierComponent`·`bIncludeAgentHeight`는 개정 87(2.7절)이다.
+17. `NavModifierVolume`에 `NavMeshResolution`이 없고(채우기 막기는 10.3절) area 없음(UE `AreaClass` None — modifier를 내지 않는다)을 나타낼 수 없다(빈 이름은 Null). modifier `bExpandTopByCellHeight`(위 넓힘은 UE 기본 `bUseExtraTopCellWhenMarkingAreas` 참으로 늘 한다)와 filter의 `MaxSearchNodes`·`bInstantiateForQuerier`·meta filter·backtracking은 필요해지면 더한다. `UNavModifierComponent`·`bIncludeAgentHeight`는 개정 87(2.7절)이다.
 18. 아래를 향한 원기둥 modifier(뒤집힌 캡슐·구 장애물, 거울 scale.z)는 원기둥이 실제로 있는 자리를 칠한다. UE는 원점을 밑면으로 두어 위쪽 공간을 칠한다.
 19. `GrowConvexHull`의 평행 판정은 교점 식의 분모 0이다. UE는 교점이 원점(0, 0)이면 평행으로 본다.
 20. 장애물 Convex 원소 modifier는 원소 center·rotation을 점에 적용한다(물리 body·삼각형 경로와 같다). UE `CreateAreaModifiers`는 `VertexData`에 컴포넌트 transform만 쓴다(`NavigationModifier.cpp:1003–1015`).

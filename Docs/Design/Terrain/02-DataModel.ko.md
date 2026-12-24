@@ -201,7 +201,6 @@ UE 공유 속성 중 들이는 것(근거 `LandscapeProxy.h` 줄 번호, 기본�
 | `bodyCollision`(`BodyCollisionDefaults` — 프로필·충돌 켬·object type·응답) | `BodyInstance`(854) | 덮어쓰기 가능 | 프로필 빈 값(= `BlockAll`, 4.6절 1) |
 | `generateOverlapEvents` | (864) | 덮어쓰기 가능 | 끔 |
 | `usedForNavigation`·`fillCollisionUnderTerrainForNavmesh` | (933·937) | 덮어쓰기 가능 | 켬·끔 |
-| `navigationGeometryGatheringMode` | `NavigationGeometryGatheringMode`(941) | 덮어쓰기 가능 | Default(4.5절) |
 | `maxPaintedLayersPerComponent` | (948, 에디터 전용) | 덮어쓰기 가능 | 0 |
 | `grassTypeOverrides` | `GrassTypesOverrides`(842) | 덮어쓰기 가능 | 비움 |
 | `streamingDistanceMultiplier` | (599) | 덮어쓰기 가능 | 1 |
