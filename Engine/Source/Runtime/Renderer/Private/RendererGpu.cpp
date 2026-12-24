@@ -4377,6 +4377,10 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
         SlotOrNone(graphics::FindTextureSlot(*stages[1], StaticLightingCoefficientsName));
     out.lightmapSamplerSlot =
         SlotOrNone(graphics::FindSamplerSlot(*stages[1], StaticLightingCoefficientsSamplerName));
+    out.staticShadowTextureSlot =
+        SlotOrNone(graphics::FindTextureSlot(*stages[1], StaticLightingShadowName));
+    out.staticShadowSamplerSlot =
+        SlotOrNone(graphics::FindSamplerSlot(*stages[1], StaticLightingShadowSamplerName));
     out.ready = true;
     return Result<void>::Success();
 }
@@ -6949,7 +6953,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     };
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
-            bool gbuffer = false, bool gbufferD = false, bool withoutDepth = false,
+            bool gbuffer = false, GBufferOptionalTargets gbufferTargets = {},
+            bool withoutDepth = false,
             TranslucentBlendPass translucentBlend =
                 TranslucentBlendPass::Standard) noexcept -> Result<Span<const DrawBatch>> {
         auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
@@ -7082,7 +7087,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // GBuffer D 그리기 거부(32.3절 RS9a1 — 조용히 대체하지 않는다, 원인마다 revision마다
             // Error 한 번). Deferred view의 머티리얼 depth·velocity(gbuffer = Deferred view)도 같이
             // 뺀다.
-            bool writesGBufferD = false;
+            GBufferOptionalTargets writtenTargets;
             const bool layered = gbuffer && layeredView;
             if ((pass == MeshPass::MaterialDepth || pass == MeshPass::MaterialVelocity) &&
                 gbuffer && !layered &&
@@ -7091,8 +7096,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (basePass && gbuffer && !layered) {
-                const uint8 failure = GBufferDrawFailure(*passes, gbufferD, device.Caps().features);
-                writesGBufferD = WritesGBufferD(passes->gbuffer);
+                const uint8 failure =
+                    GBufferDrawFailure(*passes, gbufferTargets.customData, device.Caps().features);
+                writtenTargets.customData = WritesGBufferD(passes->gbuffer);
                 if (failure != 0) {
                     ReportGBufferDrawFailure(*material, failure);
                     continue;
@@ -7119,6 +7125,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                      : "the project shaders were cooked without static lighting");
             }
 
+            writtenTargets.staticShadow =
+                lightmapDraw && gbuffer && WritesGBufferE(lightmapShaders);
             const MaterialPassShaders& shaders =
                 pass == MeshPass::ShadowMaterial     ? passes->shadow
                 : pass == MeshPass::MaterialVelocity ? passes->velocity
@@ -7204,9 +7212,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 라이트맵 atlas도 머티리얼 텍스처와 같다(장면은 준비된 atlas만 쓰므로 보통 Ready다).
             const RenderHandle lightmapHandle =
                 lightmapDraw ? RenderHandle{lightmapAtlas->coefficients.slot} : RenderHandle{};
-            if (lightmapDraw && state == RenderResourceState::Ready) {
-                auto lightmapState = handles.State(lightmapHandle);
-                state = !lightmapState ? RenderResourceState::Failed : lightmapState.Value();
+            // 정적 그림자가 없는 atlas는 계수를 대신 묶는다. 그 인스턴스는 채널 bit가 0이라
+            // 셰이더가 읽은 값을 버린다.
+            const RenderHandle staticShadowHandle =
+                lightmapDraw && !lightmapAtlas->staticShadow.IsNull()
+                    ? RenderHandle{lightmapAtlas->staticShadow.slot}
+                    : lightmapHandle;
+            const RenderHandle lightmapHandles[] = {lightmapHandle, staticShadowHandle};
+            for (const RenderHandle& handle : lightmapHandles) {
+                if (lightmapDraw && state == RenderResourceState::Ready) {
+                    auto lightmapState = handles.State(handle);
+                    state = !lightmapState ? RenderResourceState::Failed : lightmapState.Value();
+                }
             }
 
             if (!streamsReady || state != RenderResourceState::Ready) {
@@ -7230,7 +7247,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (layered) {
                     SetLayeredBasePassColorTargets(request.state);
                 } else {
-                    SetBasePassColorTargets(request.state, gbuffer, gbufferD, writesGBufferD);
+                    SetBasePassColorTargets(request.state, gbuffer, gbufferTargets, writtenTargets);
                 }
 
                 // prepass 켬: 깊이 쓰기 없이 GreaterEqual, early pass에서 마스크한 머티리얼만
@@ -7289,7 +7306,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             } else if (pass == MeshPass::SingleLayerWater) {
                 // 물(32.13절 RS9d3a): Forward+는 장면 색, Deferred는 장면 색 + GBuffer A·B·C(D
                 // 없음), 깊이 쓰기(UE depth prepass 없는 갈래 — DepthWrite).
-                SetBasePassColorTargets(request.state, gbuffer, false, false);
+                SetBasePassColorTargets(request.state, gbuffer, {}, {});
                 request.state.depthStencil = DepthReadWrite();
             } else if (pass == MeshPass::Distortion) {
                 // 굴절 누적(28.4절): offset 가산(One·One, 색·alpha), 깊이 대상 없음(셰이더가 장면
@@ -7488,29 +7505,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
-            if (recorded && lightmapDraw) {
-                auto lightmap =
-                    ImportTextureOnce(device, handles, graph, importedTextures, lightmapHandle);
+            const uint32 lightmapSlots[] = {shaders.lightmapTextureSlot,
+                                            shaders.staticShadowTextureSlot};
+            for (usize index = 0; recorded && lightmapDraw && index < LightmapTextureBindings;
+                 ++index) {
+                if (lightmapSlots[index] == NoMaterialBindingSlot) {
+                    continue;
+                }
+
+                auto lightmap = ImportTextureOnce(device, handles, graph, importedTextures,
+                                                  lightmapHandles[index]);
                 recorded = lightmap.IsOk();
                 if (!recorded) {
                     failedStep = "lightmap atlas import";
                     failedError = lightmap.Error();
+                    break;
                 }
 
                 bool seen = false;
                 for (const GraphTexture& entry : declared) {
-                    seen = seen || (recorded && entry == lightmap.Value());
+                    seen = seen || entry == lightmap.Value();
                 }
 
-                if (recorded && !seen) {
+                if (!seen) {
                     accesses.Texture(lightmap.Value(), graphics::ResourceAccess::SrvGraphics);
                     recorded = declared.TryPushBack(lightmap.Value()).IsOk();
                 }
 
-                if (recorded && shaders.lightmapTextureSlot != NoMaterialBindingSlot) {
-                    bindings.Value()[textureBindings++] =
-                        MaterialTextureBinding{graphics::ShaderStage::Pixel,
-                                               shaders.lightmapTextureSlot, lightmap.Value()};
+                if (recorded) {
+                    bindings.Value()[textureBindings++] = MaterialTextureBinding{
+                        graphics::ShaderStage::Pixel, lightmapSlots[index], lightmap.Value()};
                 }
             }
 
@@ -7551,6 +7575,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             bound.sparseVolumeCount = sparseVolumeBindings;
             bound.lightmapSamplerSlot =
                 lightmapDraw ? shaders.lightmapSamplerSlot : NoMaterialBindingSlot;
+            bound.staticShadowSamplerSlot =
+                lightmapDraw ? shaders.staticShadowSamplerSlot : NoMaterialBindingSlot;
             sections.Value()[0] = mesh->sections[batch.section];
             accesses.Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
             draw.pipeline = pipeline.Value();
@@ -10224,9 +10250,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // view shading model mask(32.6.13절 RS9b2b — 재합성 pass 요구)다.
             output.shadingModelMask =
                 deferred ? ViewShadingModelMask(device, surfaceBatches, layeredView) : 0u;
-            const bool gbufferD =
+            // E는 라이트맵으로 그릴 묶음이 있을 때 붙이고, 그때는 D 층도 있다(30.6.7절 RS7e2b).
+            GBufferOptionalTargets gbufferTargets;
+            gbufferTargets.staticShadow =
+                deferred && !layeredView && ViewNeedsGBufferE(device, surfaceBatches);
+            output.gbufferCustomData =
                 layeredView ? (output.shadingModelMask & GBufferCustomDataShadingModels) != 0
                             : deferred && ViewNeedsGBufferD(device, surfaceBatches);
+            const bool gbufferD = gbufferTargets.staticShadow || output.gbufferCustomData;
+            gbufferTargets.customData = gbufferD;
             // GBuffer 저장 view에는 DBuffer가 없어(Deferred decal은 GBuffer에 쓴다 — 30.5절)
             // 머티리얼 DBuffer 조회가 (0, 0, 0, 1)이다(28.7.2절 RS5f2b — UE r.DBuffer 0과 같다).
             // 조용히 그 값이 되지 않게 처음 하나를 알린다.
@@ -10248,13 +10280,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             auto baseDraws = recordMaterialDraws(MeshPass::BasePass, view.baseBatches.View(),
-                                                 baseAccesses, deferred, gbufferD);
+                                                 baseAccesses, deferred, gbufferTargets);
             if (!baseDraws) {
                 return Result<void>::Failure(baseDraws.Error());
             }
 
             auto skyDraws = recordMaterialDraws(MeshPass::Sky, view.skyBatches.View(), baseAccesses,
-                                                deferred, gbufferD);
+                                                deferred, gbufferTargets);
             if (!skyDraws) {
                 return Result<void>::Failure(skyDraws.Error());
             }
@@ -10353,10 +10385,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const char* names[] = {"GBufferA", "GBufferB", "GBufferC", "GBufferD"};
                 GraphTexture* outputsOf[] = {&output.gbufferA, &output.gbufferB, &output.gbufferC,
                                              &output.gbufferD};
-                const usize gbufferTargets = gbufferD ? 4 : 3;
-                for (usize index = 0; index < gbufferTargets; ++index) {
+                const usize gbufferCount = gbufferD ? 4 : 3;
+                for (usize index = 0; index < gbufferCount; ++index) {
                     graphics::TextureDesc gbufferDesc = colorDesc;
                     gbufferDesc.format = formats[index];
+                    const bool isLayers = index == RendererGBufferDTarget - 1;
+                    if (isLayers) {
+                        gbufferDesc.dimension = graphics::TextureDimension::Texture2DArray;
+                        gbufferDesc.arraySize = gbufferTargets.staticShadow ? 2 : 1;
+                    }
+
                     auto texture = graph.CreateTexture(gbufferDesc, names[index]);
                     if (!texture) {
                         return Result<void>::Failure(texture.Error());
@@ -10371,6 +10409,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     target.texture = texture.Value();
                     target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
                     baseAccesses.ColorTarget(target);
+                    if (isLayers && gbufferTargets.staticShadow) {
+                        target.slice = GBufferStaticShadowLayer;
+                        target.clear = graphics::ClearColor{1.0f, 1.0f, 1.0f, 1.0f};
+                        baseAccesses.ColorTarget(target);
+                    }
                 }
             }
 
@@ -11722,7 +11765,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.bindings = &bindings;
             // DefaultLit·Unlit만 그린 view는 전용 PS다(43.5b절 BW2).
             output.deferredLightingDefaultLit = DeferredLightingUsesDefaultLitPixel(
-                output.shadingModelMask, !output.gbufferD.IsNull());
+                output.shadingModelMask, output.gbufferCustomData);
             const DeferredLightingShaders& directLighting =
                 output.deferredLightingDefaultLit ? defaultLitLighting_ : deferredLighting_;
             // Toon 픽셀은 전용 PS가 조명한다(ToonShading 6.5절 — 위 PS는 그 픽셀을 거른다).
@@ -13882,12 +13925,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return black;
             }
 
+            // D는 배열 텍스처라 대체 값도 배열이다.
+            if (gbufferDEmpty.IsNull()) {
+                auto empty = CreateGBufferDEmptyTexture(graph);
+                if (!empty) {
+                    return Result<void>::Failure(empty.Error());
+                }
+
+                gbufferDEmpty = empty.Value();
+            }
+
             const bool gbuffer4 = deferred && gbufferReads;
-            const GraphTexture gbuffer[] = {
-                gbuffer4 ? output.gbufferA : sceneColorCopyBlack,
-                gbuffer4 ? output.gbufferB : sceneColorCopyBlack,
-                gbuffer4 ? output.gbufferC : sceneColorCopyBlack,
-                gbuffer4 && !output.gbufferD.IsNull() ? output.gbufferD : sceneColorCopyBlack};
+            const GraphTexture gbuffer[] = {gbuffer4 ? output.gbufferA : sceneColorCopyBlack,
+                                            gbuffer4 ? output.gbufferB : sceneColorCopyBlack,
+                                            gbuffer4 ? output.gbufferC : sceneColorCopyBlack,
+                                            gbuffer4 && !output.gbufferD.IsNull() ? output.gbufferD
+                                                                                  : gbufferDEmpty};
             target.sceneGBufferA.texture = gbuffer[0];
             target.sceneGBufferB.texture = gbuffer[1];
             target.sceneGBufferC.texture = gbuffer[2];
@@ -14029,7 +14082,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentVolumeView = deferred;
             translucentVolumeDrawn = false;
             auto drawsOf = recordMaterialDraws(MeshPass::Translucent, batches, translucentAccesses,
-                                               false, false, !depthTest, blendPass);
+                                               false, {}, !depthTest, blendPass);
             translucentVolumeView = false;
             translucentResponsivePass = false;
             MeshPassParameters* translucentParameters =

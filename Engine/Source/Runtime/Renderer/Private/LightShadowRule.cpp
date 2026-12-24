@@ -61,6 +61,10 @@ RenderLightDesc ApplyLightShadowRule(const RenderLightDesc& light,
     applied.castShadows = rule.CastsShadows();
     applied.dynamicShadowDistance = rule.distance;
     applied.dynamicShadowCascades = rule.cascades;
+    if (!rule.usesMask) {
+        applied.shadowMapChannel = RenderNoShadowMapChannel;
+    }
+
     return applied;
 }
 

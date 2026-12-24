@@ -963,7 +963,7 @@ struct alignas(16) MeshPassParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferC;
-    GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> sceneGBufferD;
     // SceneTextureLookup AmbientOcclusion id의 화면 AO(r — 같은 두 pass가 묶는다, 정수 Load)다.
     // AO가 꺼졌거나 그리지 못한 view는 흰 1×1(UE GetScreenSpaceAOFallback)이다. 투명 조명의
     // forwardLight.indirectOcclusion(흰 자리)과 다른 자원이다.
@@ -1094,7 +1094,7 @@ struct alignas(16) DeferredLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
     // GBuffer D(RGBA8Unorm — Renderer 32.3절 RS9a1, D를 쓰는 그리기가 없는 view는 1×1 0 텍스처)다.
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     // 화면 AO(R — Renderer 30.4절 RS7c1, 꺼지면 1×1 흰 텍스처)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     // screen-space 반사(34.2절 RS10b — 반사 합성 PS만 읽는다, 없으면 1×1 0)다.
@@ -1161,7 +1161,7 @@ struct alignas(16) SubsurfaceRecombineParameters {
     // Renderer/GBufferEncoding.h 배치)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     // 장면 깊이(reversed-Z — HalfRes LerpFactor의 선형 깊이)와 profile atlas(Tint·커널)다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
@@ -1191,7 +1191,7 @@ ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceTileResources")
 struct alignas(16) SubsurfaceTileParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> tileFlagsInput;
     // 종류 목록 CS(SubsurfaceTileTypeListCompute — 32.9절 RS9b4)가 읽는 타일 종류 OR(Burley setup이
@@ -1233,7 +1233,7 @@ struct alignas(16) SubsurfaceSeparableParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceInput;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> tileList;
@@ -1285,7 +1285,7 @@ struct alignas(16) SubsurfaceBurleyPassParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> burleyHistory;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
     // Setup은 읽기 view다(mip CS가 같은 pass에서 mip k − 1을 읽고 mip k에 쓴다).
     GraphTextureSrvParameter<shader::ShaderTexture2D<>> burleySetup;
@@ -1790,7 +1790,7 @@ struct alignas(16) AmbientCubemapCompositeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
     // D가 없는 view는 1×1 0 텍스처다(Deferred 조명과 같다).
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     // 화면 AO(R — 꺼지면 1×1 흰 텍스처)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     // PreintegratedGF(128×32 RG — sky 자원)다.
@@ -2598,7 +2598,7 @@ struct alignas(16) ScreenSpaceReflectionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     // furthest HZB(mip 전체)·velocity(없으면 1×1 마커)·추적 색(이전 TAA history 또는 현재 장면
     // 색)이다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> hzb;
@@ -2873,7 +2873,7 @@ struct alignas(16) ExposureIlluminanceParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
     // D가 없는 view는 1×1 0 텍스처다(Deferred 조명과 같다).
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     // PreintegratedGF(128×32 RG — sky 자원)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> preintegratedGf;
     // 볼륨이 없는 view는 검은 1³이다.

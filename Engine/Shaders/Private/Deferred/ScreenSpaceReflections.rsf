@@ -95,8 +95,9 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
     if (ShadingModelUsesCustomData(shadingModel)) {
         uint width = 0u;
         uint height = 0u;
-        gbufferD.GetDimensions(width, height);
-        customData = gbufferD.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+        uint layers = 0u;
+        gbufferD.GetDimensions(width, height, layers);
+        customData = gbufferD.Load(int4(min(pixel, int2(width, height) - int2(1, 1)), GBufferCustomDataLayer, 0));
     }
 
     const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(int3(pixel, 0)), encodedB, gbufferC.Load(int3(pixel, 0)), customData);

@@ -115,6 +115,9 @@ struct ShadingParameters {
     float2 irisCausticCode;
     // 물체별 그림자 받기(ObjectShadowReceiver*)다. MakeShadingParameters는 받지 않음이고 불투명 조명 pass가 채운다.
     uint objectShadowReceiver;
+    // 구운 정적 그림자 채널 넷이다(1 = 빛 — Docs/Design/Renderer 30.6.7절 RS7e2b). staticLighting이 거짓이면 읽지
+    // 않는다.
+    float4 staticShadows;
     // 라이트맵으로 그린 화소인가다(Docs/Design/Renderer 30.6.9절 RS7e1 — sky light 확산을 이미 담았을 수 있다).
     // MakeShadingParameters는 거짓이고 불투명 조명 pass가 채운다.
     bool staticLighting;
@@ -204,6 +207,7 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.irisPlaneNormalCode = surface.irisPlaneNormalCode;
     shading.irisCausticCode = surface.irisCausticCode;
     shading.objectShadowReceiver = ObjectShadowReceiverNone;
+    shading.staticShadows = float4(1.0, 1.0, 1.0, 1.0);
     shading.staticLighting = false;
 #if LAYERED_SLAB_SHADING
     shading.slab = DefaultLayeredSlab();

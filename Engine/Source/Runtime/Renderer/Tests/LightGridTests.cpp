@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Math/Vector4.h>
@@ -305,6 +306,39 @@ TEST(LightGrid_PackForwardLightData) {
     point.contactShadowLength = 0.1f;
     render::PackForwardLightData(point, Vec3d(), data, false);
     CHECK(data[9].x == 0.0f && data[9].w == 1.0f);
+}
+
+// 구운 그림자 채널은 칸 5.z의 bit 3–6이고, 그런 directional의 칸 7.xy는 CSM이 없을 때의 거리
+// fade(0, 1)다(30.6.6절 RS7e2b).
+TEST(LightGrid_PackStaticShadowChannel) {
+    constexpr int32 ChannelCount = 4;
+    shader::ShaderFloat4 data[render::ForwardLightFloat4Count];
+    for (const RenderLightKind kind : {RenderLightKind::Directional, RenderLightKind::Point}) {
+        RenderLightDesc desc;
+        desc.kind = kind;
+        desc.attenuationRadius = 100.0f;
+        desc.castShadows = true;
+        render::PackForwardLightData(desc, Vec3d(), data);
+        const shader::ShaderFloat4 plain = data[7];
+        CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows));
+        for (int32 channel = 0; channel < ChannelCount; ++channel) {
+            desc.shadowMapChannel = channel;
+            render::PackForwardLightData(desc, Vec3d(), data);
+            const uint32 bit =
+                1u << (render::ForwardLightStaticShadowShift + static_cast<uint32>(channel));
+            CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows | bit));
+            if (kind == RenderLightKind::Directional) {
+                CHECK(data[7].x == 0.0f && data[7].y == 1.0f);
+            } else {
+                CHECK(data[7].x == plain.x && data[7].y == plain.y);
+            }
+        }
+
+        // 그림자가 없는 광원에는 채널이 없다.
+        desc.castShadows = false;
+        render::PackForwardLightData(desc, Vec3d(), data);
+        CHECK(data[5].z == 0.0f);
+    }
 }
 
 // 장면 광원 표와 가시 목록을 만든다.

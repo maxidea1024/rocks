@@ -13006,15 +13006,10 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
     }
 }
 
-// 라이트맵 계수 texel로 텍스처를 만들어 예약한 handle에 묶는다.
+// 라이트맵 atlas의 texel(LightmapSceneAtlasSize²)로 텍스처를 만들어 예약한 handle에 묶는다.
 bool BindLightmapSceneAtlas(graphics::Device& device, Allocator& allocator,
-                            render::RenderHandleTable& handles,
-                            render::RenderHandle handle) noexcept {
-    Array<Color> texels(allocator);
-    if (!FillLightmapSceneTexels(texels)) {
-        return false;
-    }
-
+                            render::RenderHandleTable& handles, render::RenderHandle handle,
+                            const Array<Color>& texels) noexcept {
     graphics::TextureDesc desc;
     desc.width = LightmapSceneAtlasSize;
     desc.height = LightmapSceneAtlasSize;
@@ -13078,18 +13073,29 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
     const render::RenderMaterialId wallMaterial = MaterialIdOf(TestMaterial::LitConstant);
-    render::RenderHandle textures[LightmapSceneSideCount];
+    // 벽마다 계수, 정적 그림자 순서다.
+    render::RenderHandle textures[LightmapSceneSideCount * 2];
+    Array<Color> coefficientTexels(allocator);
+    Array<Color> shadowTexels(allocator);
+    complete = complete && FillLightmapSceneTexels(coefficientTexels) &&
+               FillLightmapSceneShadowTexels(shadowTexels);
+    for (usize index = 0; complete && index < LightmapSceneSideCount * 2; ++index) {
+        auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
+        textures[index] = reserved ? reserved.Value() : render::RenderHandle{};
+        complete = !textures[index].IsNull() &&
+                   BindLightmapSceneAtlas(device, allocator, handles, textures[index],
+                                          index % 2 == 0 ? coefficientTexels : shadowTexels);
+    }
+
+    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
     render::RenderLightmapAtlasAdd atlases[LightmapSceneSideCount];
     render::RenderInstanceAdd baked[LightmapSceneSideCount];
     render::RenderInstanceAdd unbaked[LightmapSceneSideCount];
     render::RenderInstanceId bakedIds[LightmapSceneSideCount];
     for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
-        auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
-        textures[side] = reserved ? reserved.Value() : render::RenderHandle{};
-        complete = complete && !textures[side].IsNull() &&
-                   BindLightmapSceneAtlas(device, allocator, handles, textures[side]);
         atlases[side].id = render::RenderLightmapAtlasId{SlotHandle{side, 1}};
-        atlases[side].desc.coefficients = render::RenderTextureRef{textures[side].slot};
+        atlases[side].desc.coefficients = render::RenderTextureRef{textures[side * 2].slot};
+        atlases[side].desc.staticShadow = render::RenderTextureRef{textures[side * 2 + 1].slot};
         atlases[side].desc.highQuality = side == 0;
 
         render::RenderInstanceAdd& instance = unbaked[side];
@@ -13110,13 +13116,15 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     const render::ViewDesc view = MakeSpecifiedCaptureView(path);
     const render::RenderLightId sunId{SlotHandle{0, 1}};
     const render::RenderLightAdd sunAdd{sunId, LightmapSceneSun(LightmapSceneFrame::Baked)};
-    const render::RenderLightUpdate sunUpdate{sunId, LightmapSceneSun(LightmapSceneFrame::Unbaked)};
+    bool readsMasks = false;
     for (uint32 step = 0; complete && step < LightmapSceneFrameCount; ++step) {
+        const LightmapSceneFrame sceneFrame = static_cast<LightmapSceneFrame>(step);
+        const render::RenderLightUpdate sunUpdate{sunId, LightmapSceneSun(sceneFrame)};
         const uint64 frame = FirstFrame + 1 + step;
         render::RendererFramePacket packet;
         packet.scene = LightmapSceneId;
         packet.views = Span<const render::ViewDesc>(&view, 1);
-        if (static_cast<LightmapSceneFrame>(step) == LightmapSceneFrame::Baked) {
+        if (sceneFrame == LightmapSceneFrame::Baked) {
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
@@ -13126,9 +13134,12 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.adds = baked;
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&sunAdd, 1);
         } else {
+            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&sunUpdate, 1);
+        }
+
+        if (sceneFrame == LightmapSceneFrame::Unbaked) {
             packet.changes.removes = bakedIds;
             packet.changes.adds = unbaked;
-            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&sunUpdate, 1);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -13150,6 +13161,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
                      .IsOk() &&
                  outputs.Size() == 1;
             Check(ok, "scene LM applies, uploads and adds the scene passes");
+            readsMasks = ok && renderer.Views()[0].readsStaticShadows;
             if (ok) {
                 auto handle = graph.ExportTexture(outputs[0].sceneColor);
                 ok = handle.IsOk();
@@ -13188,7 +13200,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
 
     if (complete) {
         printf("    scene LM %s\n", path == render::RenderPath::Deferred ? "Deferred" : "Forward+");
-        CheckLightmapScene(images, &Check);
+        CheckLightmapScene(images, readsMasks, &Check);
     }
 
     for (const render::RenderHandle handle : textures) {
@@ -18339,6 +18351,7 @@ void RunVoxelRelightScene(graphics::Device& device, Allocator& allocator,
     // 호스트가 장치의 GI 능력을 렌더러에 알린다(장면 V와 같다 — 없으면 VoxelConeTracing 요청이
     // None으로 낮아진다).
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
     // Wireframe 보기 모드 능력(42.5c절 RN6c)도 이 장치의 것이다.
     renderer.SetWireframeFill(device.Caps().features.wireframeFill);
     const auto close = [&]() noexcept {
@@ -19706,6 +19719,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     // 동적 GI 방식 능력은 이 장치의 것이다(36.4a절 — lane 없는 시험이 넣는다).
     if (opened) {
         renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+        renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
         renderer.SetWireframeFill(device.Caps().features.wireframeFill);
     }
 

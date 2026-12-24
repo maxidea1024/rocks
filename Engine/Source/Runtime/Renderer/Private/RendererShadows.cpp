@@ -25,10 +25,22 @@ bool BetterShadowDirectional(const RenderLightDesc& candidate,
 }
 
 // 그림자 규칙(30.6.6절)을 적용한 광원이다.
-RenderLightDesc ShadowedLight(const RenderLightDesc& light,
-                              const ShadowSettings& settings) noexcept {
+RenderLightDesc ShadowedLight(const RenderLightDesc& light, const ShadowSettings& settings,
+                              const RenderViewResult& view) noexcept {
     return ApplyLightShadowRule(
-        light, ResolveLightShadowRule(light, settings.unbuilt, StaticShadowMasksReadable));
+        light, ResolveLightShadowRule(light, settings.unbuilt, view.readsStaticShadows));
+}
+
+// views 가운데 이 광원의 동적 그림자를 만드는 view가 있는가다.
+bool HasDynamicShadow(const RenderLightDesc& light, const ShadowSettings& settings,
+                      Span<const RenderViewResult> views) noexcept {
+    for (const RenderViewResult& view : views) {
+        if (ResolveLightShadowRule(light, settings.unbuilt, view.readsStaticShadows).isDynamic) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 화면 반지름으로 고르는 그림자 후보(local 광원 행 또는 물체 행)다.
@@ -104,7 +116,8 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
     // view별 CSM(26.3절 — view 순서, 가까운 단 먼저).
     for (usize viewIndex = firstView; directionalRow != nullptr && viewIndex < endView;
          ++viewIndex) {
-        const RenderLightDesc sun = ShadowedLight(lights.Desc(*directionalRow), shadowSettings_);
+        const RenderLightDesc sun =
+            ShadowedLight(lights.Desc(*directionalRow), shadowSettings_, views[viewIndex]);
         CsmCascade cascades[MaxShadowCascades];
         const uint32 count =
             ComputeCsmCascades(views[viewIndex].view, sun, shadowSettings_, cascades);
@@ -179,7 +192,7 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
         for (uint32 index = 0; index < view.lightGrid.localCount; ++index) {
             const uint32 row = view.lights.local[index];
             const RenderLightDesc& desc = lights.Desc(row);
-            if (!ResolveLightShadowRule(desc, shadowSettings_.unbuilt, StaticShadowMasksReadable)
+            if (!ResolveLightShadowRule(desc, shadowSettings_.unbuilt, view.readsStaticShadows)
                      .isDynamic) {
                 continue;
             }
@@ -299,9 +312,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     uint32 directionalCount = 0;
     for (uint32 row = 0; enabled && row < lights.RowCount(); ++row) {
         if (!lights.IsRowAlive(row) || lights.Desc(row).kind != RenderLightKind::Directional ||
-            !ResolveLightShadowRule(lights.Desc(row), shadowSettings_.unbuilt,
-                                    StaticShadowMasksReadable)
-                 .isDynamic) {
+            !HasDynamicShadow(lights.Desc(row), shadowSettings_, views)) {
             continue;
         }
 
@@ -514,8 +525,6 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     // 구름 불투명 그림자(44.5d절 VC4b2 — UE GetFirstWholeSceneShadowMap, CSM은 먼 단부터 정렬):
     // 대기 광원 0이 그림자 directional이고 castShadowsOnClouds면 view마다 그 광원의 배치된 가장 먼
     // cascade 데이터 위치를 구름 상수에 넣는다.
-    const RenderLightDesc sun =
-        hasDirectional ? ShadowedLight(lights.Desc(chosen), shadowSettings_) : RenderLightDesc{};
     const RenderLightDesc* cloudLight = lights.AtmosphereLight(0);
     const bool cloudOpaqueShadow = hasDirectional &&
                                    volumetricCloud_.sampleAtmosphericLightShadowmap &&
@@ -616,6 +625,17 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             if (desc.kind == RenderLightKind::Directional) {
                 grid.forwardLightData[slot * ForwardLightFloat4Count + 8].x =
                     static_cast<float>(objectCount);
+                // 구운 그림자 mask를 쓰면 CSM이 끝나는 거리에서 구운 값으로 넘어간다(30.6.6절
+                // RS7e2b).
+                const RenderLightDesc shadowed = ShadowedLight(desc, shadowSettings_, result);
+                if (count > 0 && shadowed.shadowMapChannel >= 0) {
+                    const ShadowDistanceFade distanceFade =
+                        ComputeShadowDistanceFade(shadowed, shadowSettings_);
+                    shader::ShaderFloat4& cell =
+                        grid.forwardLightData[slot * ForwardLightFloat4Count + 7];
+                    cell.x = static_cast<float>(distanceFade.scale);
+                    cell.y = static_cast<float>(distanceFade.offset);
+                }
             }
 
             grid.forwardLightData[slot * ForwardLightFloat4Count + 6] =
@@ -649,7 +669,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
 
         if (farCascadeFound) {
-            const ShadowDistanceFade fade = ComputeShadowDistanceFade(sun, shadowSettings_);
+            const ShadowDistanceFade fade = ComputeShadowDistanceFade(
+                ShadowedLight(lights.Desc(chosen), shadowSettings_, result), shadowSettings_);
             const shader::ShaderFloat4 shadow{static_cast<float>(farCascadeAt),
                                               static_cast<float>(fade.scale),
                                               static_cast<float>(fade.offset), 1.0f};
@@ -670,7 +691,9 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         PackShadowViewData(*captureShadowSetup, *cloudLight, shadowSettings_,
                            skyLight_.desc.capturePosition, shadows_.atlas.size,
                            skyLight_.cloudOpaqueShadowData);
-        const ShadowDistanceFade fade = ComputeShadowDistanceFade(sun, shadowSettings_);
+        const ShadowDistanceFade fade = ComputeShadowDistanceFade(
+            ShadowedLight(*cloudLight, shadowSettings_, views[captureShadowSetup->viewIndex]),
+            shadowSettings_);
         for (SkyCloudCaptureFace& face : skyLight_.cloudFaces) {
             face.cloudConstants.cloudOpaqueShadow = shader::ShaderFloat4{
                 0.0f, static_cast<float>(fade.scale), static_cast<float>(fade.offset), 1.0f};

@@ -45,7 +45,9 @@ bool IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) n
 
 bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noexcept {
     const StringView name = resource.name;
-    return name == StaticLightingCoefficientsName || name == StaticLightingCoefficientsSamplerName;
+    return name == StaticLightingCoefficientsName ||
+           name == StaticLightingCoefficientsSamplerName || name == StaticLightingShadowName ||
+           name == StaticLightingShadowSamplerName;
 }
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept {
@@ -96,10 +98,12 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
         }
     }
 
-    if (material.lightmapSamplerSlot != NoMaterialBindingSlot) {
+    const uint32 lightmapSamplers[] = {material.lightmapSamplerSlot,
+                                       material.staticShadowSamplerSlot};
+    for (const uint32 slot : lightmapSamplers) {
         const graphics::SamplerDesc lightmap = LightmapSamplerDesc();
-        if (!commands.SetSampler(graphics::ShaderStage::Pixel, material.lightmapSamplerSlot,
-                                 &lightmap)) {
+        if (slot != NoMaterialBindingSlot &&
+            !commands.SetSampler(graphics::ShaderStage::Pixel, slot, &lightmap)) {
             return false;
         }
     }

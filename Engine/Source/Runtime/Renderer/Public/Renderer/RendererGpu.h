@@ -80,6 +80,7 @@
 #include <Renderer/PostMotionBlurGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
+#include <Renderer/StaticShadowCaps.h>
 #include <ShaderCore/ShaderType.h>
 
 // 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d, 23.5절 RS0b3). Renderer(CPU
@@ -184,6 +185,12 @@ inline constexpr graphics::PixelFormat RendererGBufferCFormat =
 // 지운다(D를 쓰지 않는 그리기는 쓰기 mask 0이라 0이 남는다). GBuffer base pass의 MRT 번호다.
 inline constexpr graphics::PixelFormat RendererGBufferDFormat = graphics::PixelFormat::RGBA8Unorm;
 inline constexpr uint32 RendererGBufferDTarget = 4;
+// GBuffer E(구운 그림자 채널 넷 — 30.6.7절 RS7e2b)다. D와 형식·크기가 같아 한 텍스처 배열의 두
+// 층이다. Deferred 조명 pass가 텍스처 한 자리로 둘을 읽는다(D3D11 단계당 16장). E가 있는 view는 D
+// 층도 있다.
+inline constexpr uint32 RendererGBufferETarget = 5;
+inline constexpr uint32 GBufferCustomDataLayer = 0;
+inline constexpr uint32 GBufferStaticShadowLayer = 1;
 
 // GBuffer D 그리기 거부 원인 bit다(32.3절 RS9a1): 형식에 그 머티리얼의 GBuffer pass가 없음(GLES
 // MRT 4 — 결정 RN4), 장치에 타깃별 쓰기 mask 없음, D가 없는 pass에 D를 쓰는 PS.
@@ -199,12 +206,21 @@ inline constexpr uint8 GBufferDrawFailureMissingTarget = 1u << 2;
 ROCKS_RENDERER_API uint8 GBufferDrawFailureOf(bool noGBufferPass, bool writesD, bool passHasD,
                                               bool independentBlend) noexcept;
 
-// base pass 파이프라인의 색 타깃(수·형식)과 GBuffer D 쓰기 mask를 채운다(25.4절·32.3절): Forward+는
-// 장면 색 하나, Deferred(gbuffer)는 장면 색과 GBuffer A·B·C, D가 붙은 pass(gbufferD)는 다섯째
-// 타깃 D이고 D를 쓰지 않는 PS(writesD 거짓)는 D 쓰기 mask가 None이다(지운 0이 남는다 — 같은 pass의
-// 두 파이프라인이 D 있음·mask로 갈린다). 다른 칸은 바꾸지 않는다.
+// GBuffer base pass에 붙는 선택 색 타깃이다. staticShadow면 customData도 참이다(번호가 고정이다).
+struct GBufferOptionalTargets {
+    // D(32.3절 RS9a1)다.
+    bool customData = false;
+    // E(30.6.7절 RS7e2b)다.
+    bool staticShadow = false;
+};
+
+// base pass 파이프라인의 색 타깃(수·형식)과 GBuffer D·E 쓰기 mask를 채운다(25.4절·32.3절·30.6.7절):
+// Forward+는 장면 색 하나, Deferred(gbuffer)는 장면 색과 GBuffer A·B·C, 그 뒤가 attached의 D·E다.
+// 붙은 타깃을 쓰지 않는 PS(written의 칸이 거짓)는 그 쓰기 mask가 None이다(지운 값이 남는다 — 같은
+// pass의 파이프라인들이 mask로 갈린다). 다른 칸은 바꾸지 않는다.
 ROCKS_RENDERER_API void SetBasePassColorTargets(graphics::PipelineDesc& state, bool gbuffer,
-                                                bool gbufferD, bool writesD) noexcept;
+                                                GBufferOptionalTargets attached,
+                                                GBufferOptionalTargets written) noexcept;
 
 // 머티리얼이 렌더러와 다른 ClearCoat 아래 법선 설정으로 컴파일됐는가(32.4절 RS9a2 — traits
 // clearCoatBottomNormal은 ClearCoat를 내는 머티리얼만 설정 값이다). 참이면 그 머티리얼을 그리지
@@ -309,6 +325,9 @@ struct RendererSceneOutput {
     // GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR, Forward+ view·머티리얼 pass가
     // 없으면 0이다.
     uint32 shadingModelMask = 0;
+    // GBuffer D 층 0에 커스텀 데이터를 쓰는 묶음이 있는가다. 구운 그림자(E)만으로 D가 생긴 view는
+    // 거짓이다(30.6.7절 RS7e2b).
+    bool gbufferCustomData = false;
     // Deferred 직접광에 DefaultLit 전용 PS를 썼는가다(43.5b절 BW2 — 시험·진단).
     bool deferredLightingDefaultLit = false;
     // Toon 픽셀의 조명·반사 합성 pass를 넣었는가다(ToonShading 6.5절 — 시험·진단).
@@ -1068,6 +1087,11 @@ public:
     // 이 렌더러가 장치에서 쓸 수 있는 동적 GI 방식 능력이다(36.4a절 — VoxelConeTracing 구현 참,
     // 장치는 VoxelConeTracingDeviceSupported). 호스트가 Renderer::SetIndirectLightingCaps로 넣는다.
     IndirectLightingCaps IndirectLightingCapsFor(const graphics::Device& device) const noexcept;
+
+    // 이 렌더러가 장치에서 구운 그림자 mask를 읽는 경로다(30.6.7절 RS7e2b — 프로젝트 셰이더의 정적
+    // 조명과 색 대상 수, 장치의 색 대상 수와 대상마다의 쓰기 mask). 호스트가
+    // Renderer::SetStaticShadowCaps로 넣는다.
+    StaticShadowCaps StaticShadowCapsFor(const graphics::Device& device) const noexcept;
 
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
     // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단
@@ -1968,6 +1992,9 @@ private:
         // 퍼뮤테이션만, 아니면 없음).
         uint32 lightmapTextureSlot = 0xFFFF'FFFFu;
         uint32 lightmapSamplerSlot = 0xFFFF'FFFFu;
+        // 정적 그림자 atlas의 자리다(30.6.7절 RS7e2b — 규칙은 위와 같다).
+        uint32 staticShadowTextureSlot = 0xFFFF'FFFFu;
+        uint32 staticShadowSamplerSlot = 0xFFFF'FFFFu;
         bool ready = false;
     };
 
@@ -2514,6 +2541,8 @@ private:
     // GBuffer PS가 GBuffer D를 쓰는가다(PS binding layout renderTargetMask bit 4 — 쿠킹된 셰이더가
     // 판정 근거, 32.3절 RS9a1).
     static bool WritesGBufferD(const MaterialPassShaders& shaders) noexcept;
+    // GBuffer PS가 GBuffer E를 쓰는가다(bit 5 — 라이트맵 정책만, 30.6.7절 RS7e2b).
+    static bool WritesGBufferE(const MaterialPassShaders& shaders) noexcept;
     // 머티리얼의 GBuffer base pass 그리기 거부 원인 bit(GBufferDrawFailure*, 0이면 그린다)다.
     // passHasD는 그 view의 base pass에 GBuffer D가 붙었는가다.
     static uint8 GBufferDrawFailure(const MaterialGpu& material, bool passHasD,
@@ -2523,6 +2552,8 @@ private:
     // view의 base pass에 GBuffer D가 필요한가(그 view 묶음의 GBuffer PS 가운데 그릴 수 있고 D를
     // 쓰는 것이 있다)다. 머티리얼을 준비하므로 recordMaterialDraws 전에 부른다.
     bool ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches) noexcept;
+    // view의 base pass에 GBuffer E가 필요한가(라이트맵 정책으로 그릴 묶음이 있다)다.
+    bool ViewNeedsGBufferE(graphics::Device& device, Span<const InstanceBatch> batches) noexcept;
     // view의 다층 저장 base pass에 prepass 깊이 사본이 필요한가다(LayeredSurface 8.6절).
     bool LayeredStorageNeedsDepthCopy(graphics::Device& device,
                                       Span<const InstanceBatch> batches) noexcept;

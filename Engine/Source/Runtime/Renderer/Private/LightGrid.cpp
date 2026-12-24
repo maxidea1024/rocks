@@ -212,11 +212,19 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
     // 5: scale 둘, 표지(정수 값 float — bit 0 동적 그림자, UE ShadowedBits: 그림자 없는 광원은
     // Deferred 직접광에 화면 AO를 곱한다, Renderer 30.4절 개정 121. bit 1 투과, 그림자 광원만 —
     // 32.6.19절)와 예약(RS5 volumetric — 24.4절 표).
+    // bit 3–6은 구운 그림자 mask의 채널이다(30.6.6절 RS7e2b — ApplyLightShadowRule이 mask를 쓰는
+    // 광원에만 채널을 남긴다).
+    const bool usesMask = desc.castShadows && desc.shadowMapChannel >= 0;
     uint32 flags = desc.castVolumetricShadow ? ForwardLightFlagVolumetricShadow : 0u;
     if (desc.castShadows) {
         flags |= ForwardLightFlagShadows;
         if (desc.transmission) {
             flags |= ForwardLightFlagTransmission;
+        }
+
+        if (usesMask) {
+            flags |=
+                1u << (ForwardLightStaticShadowShift + static_cast<uint32>(desc.shadowMapChannel));
         }
     }
 
@@ -230,6 +238,13 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
     // 번호(RS9e3·RS9e4 전에는 없음).
     out[7] = shader::ShaderFloat4{desc.rectBarnCosAngle, desc.rectBarnLength,
                                   ForwardLightNoIesSlice, 0.0f};
+    // mask를 쓰는 directional은 xy가 거리 fade다. CSM이 없으면 모든 거리에서 구운 값이고(0, 1),
+    // 렌더러가 CSM을 만든 광원만 고친다.
+    if (!local && usesMask) {
+        out[7].x = 0.0f;
+        out[7].y = 1.0f;
+    }
+
     // 8: rect source texture atlas UV(RS9e2c 전에는 없음 — 0이면 texture 없음).
     out[8] = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
     // 9: contact shadow(34.2절 RS10e1 — UE LightRendering.cpp:671–688: WS면 길이 × −1, 설정이
@@ -341,7 +356,7 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
         const RenderLightDesc& source = table.Desc(row);
         RenderLightDesc desc =
             ApplyLightShadowRule(source, ResolveLightShadowRule(source, settings.unbuiltShadows,
-                                                                StaticShadowMasksReadable));
+                                                                settings.readsStaticShadows));
         desc.color = table.LightingColor(row);
         PackForwardLightData(desc, view.cameraLocation,
                              &out.forwardLightData[slot++ * ForwardLightFloat4Count],
@@ -355,7 +370,7 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
         const RenderLightDesc& source = table.Desc(lights.local[index]);
         RenderLightDesc desc =
             ApplyLightShadowRule(source, ResolveLightShadowRule(source, settings.unbuiltShadows,
-                                                                StaticShadowMasksReadable));
+                                                                settings.readsStaticShadows));
         desc.color = desc.color * static_cast<double>(lights.localFade[index]);
         PackForwardLightData(desc, view.cameraLocation,
                              &out.forwardLightData[slot++ * ForwardLightFloat4Count],

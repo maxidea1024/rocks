@@ -1197,6 +1197,9 @@ inline constexpr uint32 SubsurfaceShadowShadingModels =
     ShadingModelBit(ShadingModel::Eye) | ShadingModelBit(ShadingModel::Hair);
 // GBuffer D를 쓰는 GBuffer base pass의 색 타깃 수(SceneColor·A·B·C·D — MRT 5)다.
 inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
+// 구운 그림자 mask(GBuffer E)까지 쓰는 GBuffer base pass의 색 타깃 수다(Renderer 30.6.7절 RS7e2b).
+// 형식이 이보다 적으면 라이트맵 정책의 PS도 E를 쓰지 않는다(GBufferPass.rsf GBUFFER_PASS_WRITES_E).
+inline constexpr uint32 GBufferPassTargetsWithStaticShadow = 6;
 
 // 렌더러가 지원하는 shading model 집합 비트(1u << ShadingModel)다. RS0은 Unlit만이고 RS1이
 // DefaultLit을, RS9a1(32.3절)이 GBuffer D 모델 넷(Subsurface·ClearCoat·TwoSidedFoliage·Cloth)을,

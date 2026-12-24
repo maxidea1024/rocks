@@ -1,6 +1,7 @@
 #include <Base/InitializerList.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShadowRule.h>
+#include <Renderer/StaticShadowCaps.h>
 #include <TestSupport/Test.h>
 
 // 정적 광원의 그림자 규칙 시험이다(Docs/Design/Renderer 30.6.6절 표).
@@ -165,6 +166,38 @@ TEST(LightShadowRule_AppliesToDesc) {
     CHECK(applied.dynamicShadowDistance == static_cast<double>(settings.distance));
     CHECK(applied.dynamicShadowCascades == settings.cascades);
     CHECK(render::ContactShadowEligible(applied));
+}
+
+// 채널은 mask를 쓰는 규칙에서만 남는다. 광원 데이터의 채널 표지가 이 값을 그대로 쓴다.
+TEST(LightShadowRule_ChannelFollowsMask) {
+    const UnbuiltShadowSettings settings;
+    for (const RenderLightKind kind : AllKinds) {
+        RenderLightDesc light = MakeLight(kind, RenderLightMobility::Stationary);
+        light.precomputedValid = true;
+        light.shadowMapChannel = 2;
+        for (const bool reads : {false, true}) {
+            const RenderLightDesc applied =
+                render::ApplyLightShadowRule(light, ResolveLightShadowRule(light, settings, reads));
+            CHECK(applied.shadowMapChannel == (reads ? 2 : render::RenderNoShadowMapChannel));
+        }
+
+        light.precomputedValid = false;
+        CHECK(render::ApplyLightShadowRule(light, ResolveLightShadowRule(light, settings, true))
+                  .shadowMapChannel == render::RenderNoShadowMapChannel);
+    }
+}
+
+// Forward+는 정적 조명 셰이더만, Deferred는 GBuffer E까지 있어야 mask를 읽는다.
+TEST(LightShadowRule_CapsFollowRenderPath) {
+    using render::ReadsStaticShadows;
+    using render::RenderPath;
+    using render::StaticShadowCaps;
+    CHECK(!ReadsStaticShadows(RenderPath::ForwardPlus, StaticShadowCaps{}));
+    CHECK(!ReadsStaticShadows(RenderPath::Deferred, StaticShadowCaps{}));
+    const StaticShadowCaps forwardOnly{true, false};
+    CHECK(ReadsStaticShadows(RenderPath::ForwardPlus, forwardOnly));
+    CHECK(!ReadsStaticShadows(RenderPath::Deferred, forwardOnly));
+    CHECK(ReadsStaticShadows(RenderPath::Deferred, StaticShadowCaps{true, true}));
 }
 
 } // namespace light_shadow_rule_tests_file

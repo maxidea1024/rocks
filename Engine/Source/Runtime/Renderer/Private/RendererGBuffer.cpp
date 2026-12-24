@@ -31,7 +31,9 @@ static_assert(static_cast<uint32>(SHADINGMODEL_SUBSURFACE_SHADOW_MASK) ==
                   SubsurfaceShadowShadingModels,
               "the shader SSS shadow model set must match SubsurfaceShadowShadingModels");
 static_assert(RendererGBufferDTarget + 1 == GBufferPassTargetsWithCustomData,
-              "GBuffer D is the last GBuffer base pass target");
+              "GBuffer D is the target after GBuffer C");
+static_assert(RendererGBufferETarget + 1 == GBufferPassTargetsWithStaticShadow,
+              "GBuffer E is the last GBuffer base pass target");
 
 bool ClearCoatBottomNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
                                    bool rendererClearCoatBottomNormal) noexcept {
@@ -73,26 +75,60 @@ uint8 GBufferDrawFailureOf(bool noGBufferPass, bool writesD, bool passHasD,
     return passHasD ? uint8{0} : GBufferDrawFailureMissingTarget;
 }
 
-void SetBasePassColorTargets(graphics::PipelineDesc& state, bool gbuffer, bool gbufferD,
-                             bool writesD) noexcept {
-    state.colorTargetCount = !gbuffer ? 1 : gbufferD ? GBufferPassTargetsWithCustomData : 4;
+void SetBasePassColorTargets(graphics::PipelineDesc& state, bool gbuffer,
+                             GBufferOptionalTargets attached,
+                             GBufferOptionalTargets written) noexcept {
+    constexpr uint32 RequiredTargets = 4;
+    state.colorTargetCount = 1;
     state.colorFormats[0] = RendererSceneColorFormat;
     if (!gbuffer) {
         return;
     }
 
+    state.colorTargetCount = attached.staticShadow ? GBufferPassTargetsWithStaticShadow
+                             : attached.customData ? GBufferPassTargetsWithCustomData
+                                                   : RequiredTargets;
     state.colorFormats[1] = RendererGBufferAFormat;
     state.colorFormats[2] = RendererGBufferBFormat;
     state.colorFormats[3] = RendererGBufferCFormat;
-    if (gbufferD) {
-        state.colorFormats[RendererGBufferDTarget] = RendererGBufferDFormat;
-        state.blend[RendererGBufferDTarget].writeMask =
-            writesD ? graphics::ColorWriteMask::All : graphics::ColorWriteMask::None;
+    const auto attach = [&state](uint32 target, bool isWritten) noexcept {
+        state.colorFormats[target] = RendererGBufferDFormat;
+        state.blend[target].writeMask =
+            isWritten ? graphics::ColorWriteMask::All : graphics::ColorWriteMask::None;
+    };
+    if (attached.customData || attached.staticShadow) {
+        attach(RendererGBufferDTarget, written.customData);
+    }
+
+    if (attached.staticShadow) {
+        attach(RendererGBufferETarget, written.staticShadow);
     }
 }
 
 bool RendererGpu::WritesGBufferD(const MaterialPassShaders& shaders) noexcept {
     return shaders.ready && (shaders.pixelRenderTargetMask & (1u << RendererGBufferDTarget)) != 0;
+}
+
+bool RendererGpu::WritesGBufferE(const MaterialPassShaders& shaders) noexcept {
+    return shaders.ready && (shaders.pixelRenderTargetMask & (1u << RendererGBufferETarget)) != 0;
+}
+
+StaticShadowCaps RendererGpu::StaticShadowCapsFor(const graphics::Device& device) const noexcept {
+    StaticShadowCaps caps;
+    if (project_ == nullptr) {
+        return caps;
+    }
+
+    const shader::ShaderFormatFacts& facts = project_->Library().Facts();
+    const graphics::DeviceCaps& deviceCaps = device.Caps();
+    const DeferredStorage storage = SelectDeferredStorage(
+        facts.renderPaths, deviceCaps.features.pixelStores, desc_.layeredSurfaceStorage);
+    caps.forward = facts.staticLighting;
+    caps.deferred = facts.staticLighting && storage == DeferredStorage::GBuffer &&
+                    facts.limits.renderTargets >= GBufferPassTargetsWithStaticShadow &&
+                    deviceCaps.limits.colorAttachments >= GBufferPassTargetsWithStaticShadow &&
+                    deviceCaps.features.independentBlend;
+    return caps;
 }
 
 uint8 RendererGpu::GBufferDrawFailure(const MaterialGpu& material, bool passHasD,
@@ -127,6 +163,26 @@ bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device,
         const MaterialGpu* material = PrepareMaterial(device, batch.material);
         if (material != nullptr && WritesGBufferD(material->gbuffer) &&
             GBufferDrawFailure(*material, true, features) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool RendererGpu::ViewNeedsGBufferE(graphics::Device& device,
+                                    Span<const InstanceBatch> batches) noexcept {
+    if (!StaticShadowCapsFor(device).deferred) {
+        return false;
+    }
+
+    for (const InstanceBatch& batch : batches) {
+        if (batch.lightmapAtlas.IsNull()) {
+            continue;
+        }
+
+        const MaterialGpu* material = PrepareMaterial(device, batch.material);
+        if (material != nullptr && WritesGBufferE(material->gbufferLightmap)) {
             return true;
         }
     }

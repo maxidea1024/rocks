@@ -47,6 +47,7 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SimpleElementVertices.h>
 #include <Renderer/SkyAtmosphere.h>
+#include <Renderer/StaticShadowCaps.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/TerrainDrawItem.h>
 #include <Renderer/TerrainFrame.h>
@@ -506,6 +507,8 @@ struct RenderViewResult {
     bool skyLightCapture = false;
     // 이 view가 읽는 그림자 묶음(ShadowFrame::groups — 53.3절)이다.
     uint32 shadowGroup = 0;
+    // 이 view가 구운 그림자 mask를 읽는가다(30.6.7절 RS7e2b — ReadsStaticShadows).
+    bool readsStaticShadows = false;
     // 가시 광원(장면 광원 테이블 행 — 24.2절)이다.
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
@@ -686,6 +689,17 @@ public:
 
     const IndirectLightingCaps& GetIndirectLightingCaps() const noexcept {
         return indirectLightingCaps_;
+    }
+
+    // 구운 그림자 mask를 읽을 수 있는 경로다(30.6.7절 RS7e2b). 렌더 lane은 적용 전에 매 프레임
+    // RendererGpu::StaticShadowCapsFor(장치)를 넣고, lane 없는 도구·시험은 Open 뒤에 넣는다. 넣지
+    // 않으면 모든 view가 Stationary 광원을 장면 전체 동적 그림자로 그린다.
+    void SetStaticShadowCaps(const StaticShadowCaps& caps) noexcept {
+        staticShadowCaps_ = caps;
+    }
+
+    const StaticShadowCaps& GetStaticShadowCaps() const noexcept {
+        return staticShadowCaps_;
     }
 
     // 장치에 wireframe 채우기(DeviceFeatures::wireframeFill — 42.5c절 RN6c)가 있는가다. 렌더 lane은
@@ -1160,6 +1174,7 @@ private:
     // 한 번 — 35.2절 RS11a)다.
     uint32 indirectLoweringReported_ = 0;
     IndirectLightingCaps indirectLightingCaps_{};
+    StaticShadowCaps staticShadowCaps_{};
     VoxelConeTracingSettings voxelConeTracing_{};
     // 장면 무효화 값과 그리지 않은 PathTracing view 수, 그것을 알렸는가(Error 한 번)다(35.2절
     // RS11b).

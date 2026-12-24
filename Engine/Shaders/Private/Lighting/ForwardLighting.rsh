@@ -108,6 +108,19 @@ float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     return LightingSplitSum(ForwardDirectLightingSplit(inputs, surface));
 }
 
+// 라이트맵이 있는 표면의 직접광 합이다. staticShadows는 구운 그림자 채널 넷(SampleStaticShadows — Docs/Design/Renderer
+// 30.6.7절 RS7e2b)이다.
+float3 ForwardDirectLightingWithStaticShadows(MaterialInputs inputs, SurfaceAttributes surface, float4 staticShadows) {
+    LightingSplit lighting = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
+    if (ViewModeDirectLighting()) {
+        DirectLightingSurface lit = ForwardDirectLightingSurface(inputs, surface);
+        lit.shading.staticShadows = staticShadows;
+        lighting = EvaluateDirectLighting(lit);
+    }
+
+    return LightingSplitSum(lighting);
+}
+
 #if DIRECT_LIGHTING_CLOUD_SHADOW == 2
 // 대표 directional 광원(번호 0)에 정점 구름 그림자 cloudShadow를 곱한 직접광이다(44.5d절 VC4b3b —
 // 반투명·물 PS가 VS 보간 값을 넘긴다).

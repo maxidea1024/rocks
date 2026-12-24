@@ -95,7 +95,12 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     // Eye IrisPlaneNormal 코드(32.10절 RS9b5a — Deferred D yz와 같은 값을 float로 쓴다)다.
     EvaluateMaterialEyeCodes(inputs, surface);
     // alpha는 0이다(UE 불투명 base pass alpha는 SSS 분리용 확산 세기 — SSS 모델이 생길 때 채운다).
+#if STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+    const float3 direct = ForwardDirectLightingWithStaticShadows(
+        inputs, surface, SampleStaticShadows(VertexInputGetInstanceIndex(varyings), VertexInputGetLightmapUv(varyings)));
+#else
     const float3 direct = ForwardDirectLighting(inputs, surface);
+#endif
     // sky light(30.2절 RS7a2)다. 화면 AO는 불투명·마스크만 곱한다(30.4절 RS7c2 — UE MATERIALBLENDING_SOLID·MASKED).
     // Forward+ screen-space 반사(34.2절 RS10d — 설정을 켜고 컴파일한 머티리얼만)다.
     float4 ssr = float4(0.0, 0.0, 0.0, 0.0);

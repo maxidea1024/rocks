@@ -41,7 +41,7 @@ float4 SubsurfaceRecombinePixel(float4 svPosition : SV_Position) : SV_Target0 {
     const float diffuseFactor = luminance > 0.0 ? saturate(color.a / luminance) : 0.0;
     const float3 diffuse = color.rgb * diffuseFactor;
     const float3 specular = color.rgb * (1.0 - diffuseFactor);
-    const float4 profileData = gbufferD.Load(pixel);
+    const float4 profileData = gbufferD.Load(int4(pixel.xy, GBufferCustomDataLayer, 0));
     const uint row = SubsurfaceProfileRow(profileData.r);
     const float3 tint = SubsurfaceProfileTexel(SubsurfaceTintScaleColumn, row).rgb;
     const uint mode = SubsurfaceRecombine.controls.x;

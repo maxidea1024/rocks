@@ -56,6 +56,9 @@ inline constexpr uint32 ForwardLightFlagShadows = 1u << 0;
 inline constexpr uint32 ForwardLightFlagTransmission = 1u << 1;
 // 볼륨 안개 그림자(UE bCastVolumetricShadow — 40.5a절 VF1)다.
 inline constexpr uint32 ForwardLightFlagVolumetricShadow = 1u << 2;
+// 구운 그림자 mask를 쓰는 광원의 채널 표지 넷(bit 3–6)의 첫 bit다(30.6.6절 RS7e2b). mask를 쓰지
+// 않으면 모두 0이다.
+inline constexpr uint32 ForwardLightStaticShadowShift = 3;
 // CPU 참조 판정의 상대 여유다(GPU float 경계 차이 — 24.4절).
 inline constexpr double LightGridReferenceMargin = 1.0 / 65536.0;
 // 역반경의 반경 하한이다(UE 1/max(1e-5, R)).
@@ -95,6 +98,9 @@ struct LightGridSettings {
     // 굽지 않은 정적 광원의 미리 보기 그림자(30.6.6절 RS7e2 — ShadowSettings::unbuilt와 같은 값)다.
     // 광원의 그림자 표지를 정한다.
     UnbuiltShadowSettings unbuiltShadows{};
+    // 이 view가 구운 그림자 mask를 읽는가다(StaticShadowCaps.h ReadsStaticShadows — 렌더러가
+    // view마다 채운다).
+    bool readsStaticShadows = false;
 };
 
 // slice = log2(z·b + o)·s다(UE CalculateGridZParams).

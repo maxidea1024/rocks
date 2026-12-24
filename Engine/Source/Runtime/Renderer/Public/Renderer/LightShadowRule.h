@@ -9,7 +9,7 @@
 //
 // 사용 예:
 //   const LightShadowRule rule = ResolveLightShadowRule(lights.Desc(row), settings.unbuilt,
-//                                                       StaticShadowMasksReadable);
+//                                                       view.readsStaticShadows);
 //   if (rule.isDynamic) {
 //       const RenderLightDesc sun = ApplyLightShadowRule(lights.Desc(row), rule);
 //       ComputeCsmCascades(view, sun, settings, cascades);
@@ -41,17 +41,14 @@ struct LightShadowRule {
     }
 };
 
-// 구운 그림자 mask를 읽는 셰이더가 있는가다. GBuffer D·E로 mask를 나르는 RS7e2b가 켠다(30.6.1절).
-// 그때까지 mask를 쓸 광원은 동적 그림자로 그린다.
-inline constexpr bool StaticShadowMasksReadable = false;
-
 // 광원의 규칙이다. masksAvailable이 거짓이면 mask를 읽을 수 없는 view라, mask를 쓸 광원을 장면 전체
 // 동적 그림자로 그린다. directional은 미리 보기 거리와 단 수를 쓴다.
 ROCKS_RENDERER_API LightShadowRule ResolveLightShadowRule(const RenderLightDesc& light,
                                                           const UnbuiltShadowSettings& settings,
                                                           bool masksAvailable) noexcept;
 
-// light의 castShadows와 directional CSM 값을 rule의 것으로 바꾼 사본이다.
+// light의 castShadows와 directional CSM 값을 rule의 것으로 바꾼 사본이다. mask를 쓰지 않으면 채널을
+// 지운다(광원 데이터의 채널 표지가 이 값이다).
 ROCKS_RENDERER_API RenderLightDesc ApplyLightShadowRule(const RenderLightDesc& light,
                                                         const LightShadowRule& rule) noexcept;
 

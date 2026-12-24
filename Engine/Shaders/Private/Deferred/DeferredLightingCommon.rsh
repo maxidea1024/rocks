@@ -78,12 +78,32 @@ float4 DeferredGBufferCustomData(uint shadingModel, int2 pixel) {
     [branch] if (ShadingModelUsesCustomData(shadingModel)) {
         uint width = 0u;
         uint height = 0u;
-        gbufferD.GetDimensions(width, height);
-        customData = gbufferD.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+        uint layers = 0u;
+        gbufferD.GetDimensions(width, height, layers);
+        customData = gbufferD.Load(int4(min(pixel, int2(width, height) - int2(1, 1)), GBufferCustomDataLayer, 0));
     }
 #endif
 
     return customData;
+}
+
+// 정적 그림자 채널 넷(GBuffer E — 30.6.7절 RS7e2b)이다. 표지가 있는 화소만 읽는다(표지가 없는 화소는 뒤에 그린 물체가
+// 남긴 값일 수 있다). E가 없는 형식의 view에서는 mask를 쓰는 광원이 없어 값이 쓰이지 않는다.
+float4 DeferredStaticShadows(bool staticLighting, int2 pixel) {
+    float4 shadows = float4(1.0, 1.0, 1.0, 1.0);
+#if !LAYERED_SLAB_SHADING
+    [branch] if (staticLighting) {
+        uint width = 0u;
+        uint height = 0u;
+        uint layers = 0u;
+        gbufferD.GetDimensions(width, height, layers);
+        if (layers > GBufferStaticShadowLayer) {
+            shadows = gbufferD.Load(int4(pixel, GBufferStaticShadowLayer, 0));
+        }
+    }
+#endif
+
+    return shadows;
 }
 
 // 이 pass가 조명하지 않는 픽셀이다: 하늘, Unlit, 그리고 closure마다 평가하는 pass가 맡는 픽셀(LayeredSurface 8.7절 —
@@ -138,6 +158,7 @@ DeferredPixel DecodeDeferredPixel(float4 svPosition) {
     lit.shading = MakeShadingParameters(surface);
     lit.shading.objectShadowReceiver =
         GBufferSelfShadowOnly(gbuffer.perObjectData) ? ObjectShadowReceiverSelf : ObjectShadowReceiverInset;
+    lit.shading.staticShadows = DeferredStaticShadows(gbuffer.staticLighting, pixel.xy);
     lit.shading.staticLighting = gbuffer.staticLighting;
     // 산란 켬 view의 profile 픽셀은 base color 1이다(UE DeferredShadingCommon.ush:1151–1156 — F0는 위에서 실제 base
     // color로 만들었다, sky 확산 색·AO multi-bounce도 이 값).

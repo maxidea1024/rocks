@@ -1489,9 +1489,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     const Span<const ReflectionCaptureSlotUse> captureSlots =
         reflectionCapture ? Span<const ReflectionCaptureSlotUse>()
                           : reflectionCaptures_.shadingSlots.View();
+    result.readsStaticShadows = ReadsStaticShadows(result.view.renderPath, staticShadowCaps_);
+    LightGridSettings gridSettings = lightGrid_;
+    gridSettings.readsStaticShadows = result.readsStaticShadows;
     if (auto grid =
             BuildViewLightGrid(result.view, result.lights, scene.Lights(), captures, captureSlots,
-                               lightGrid_, maxLightGridEntries_, result.lightGrid);
+                               gridSettings, maxLightGridEntries_, result.lightGrid);
         !grid) {
         return grid;
     }

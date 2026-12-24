@@ -140,8 +140,10 @@ MaterialPassSceneGBufferSample MaterialPassSceneGBufferAtUv(float2 bufferUv) {
     sample.a = sceneGBufferA.Load(texel);
     sample.b = sceneGBufferB.Load(texel);
     sample.c = sceneGBufferC.Load(texel);
-    sceneGBufferD.GetDimensions(width, height);
-    sample.d = sceneGBufferD.Load(MaterialPassScenePointTexel(bufferUv, width, height));
+    uint layers = 0u;
+    sceneGBufferD.GetDimensions(width, height, layers);
+    sample.d = sceneGBufferD.Load(
+        int4(MaterialPassScenePointTexel(bufferUv, width, height).xy, GBufferCustomDataLayer, 0));
     return sample;
 }
 

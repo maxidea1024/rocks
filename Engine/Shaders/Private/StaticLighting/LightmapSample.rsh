@@ -19,6 +19,9 @@
 
 Texture2D<float4> StaticLightingCoefficients;
 SamplerState StaticLightingCoefficientsSampler;
+// 정적 그림자 거리다(채널 넷). atlas에 없으면 계수 텍스처가 묶인다(인스턴스의 채널 bit가 0이라 값을 버린다).
+Texture2D<float4> StaticLightingShadow;
+SamplerState StaticLightingShadowSampler;
 
 // atlas 세로에서 계수 하나가 차지하는 비율이다(계수 둘을 위아래로 쌓는다).
 static const float LightmapCoefficientHeight = 0.5;
@@ -43,6 +46,14 @@ LightmapLighting SampleLightmap(uint instanceIndex, float2 uv, float3 worldNorma
     }
 
     return lighting;
+}
+
+// 인스턴스의 정적 그림자 채널 넷이다(1 = 빛, UE GetPrecomputedShadowMasks). 라이트맵만 있고 채널이 없으면 0이다: 굽기가
+// 그 광원에 완전히 가려졌다고 본 표면이다.
+float4 SampleStaticShadows(uint instanceIndex, float2 uv) {
+    const GpuSceneLightmap lightmap = LoadGpuSceneLightmap(instanceIndex);
+    return DecodeStaticShadowChannels(StaticLightingShadow.Sample(StaticLightingShadowSampler, uv),
+                                      lightmap.invUniformPenumbraSize, lightmap.shadowChannelBits);
 }
 
 // 라이트맵이 주는 확산 휘도다(preExposure 전). shading의 색은 pass가 고른 값 그대로 쓴다: 산란 view의
