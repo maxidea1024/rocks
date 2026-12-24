@@ -111,6 +111,7 @@ struct BoxBench {
     DistributionValue value{allocator};
     RefusingSource source;
     SharedPtr<DistributionValueBox> box;
+    Vec2 view = DistributionView;
 
     bool Make(const DistributionMode& mode = {}) noexcept {
         auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
@@ -134,7 +135,7 @@ struct BoxBench {
     }
 
     bool Paint() noexcept {
-        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(DistributionView, {}), 1));
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(view, {}), 1));
     }
 
     bool Send(PointerEventType type, Vec2 at, Vec2 delta = {}) noexcept {
@@ -445,6 +446,8 @@ void CollectRows(Element& element, Array<MenuRow*>& rows) noexcept {
 
 TEST(ToolElements_DistributionBoxPicksModeInMenu) {
     BoxBench bench(1);
+    // 열 줄이 잘리지 않고 다 보이는 높이다.
+    bench.view.y = 1000;
     REQUIRE(bench.Make(ConstantOne));
     REQUIRE(bench.box->ModeButton()->Open());
     REQUIRE(bench.Paint());

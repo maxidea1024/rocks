@@ -1,4 +1,5 @@
 #include <Base/InitializerList.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -26,7 +27,8 @@ TEST(UiCore_LightCodeSyntaxColorsAreReadable) {
     CodeEditorStyle style = DefaultCodeEditorStyle();
     style.syntax = light;
     CHECK(IsValidCodeEditorStyle(style));
-    style.diagnosticError = ColorRef::Specified({-1, 0, 0, 1});
+    style.diagnosticError =
+        ColorRef::Specified({platform::PlatformMath::QuietNaN<float>(), 0, 0, 1});
     CHECK(!IsValidCodeEditorStyle(style));
 }
 

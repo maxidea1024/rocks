@@ -663,7 +663,6 @@ void EditableText::OnFocusReceived(uint32 user) noexcept {
         textInput_->Activate(*this);
     }
 
-    chord_ = {};
     InvalidatePaint();
     NotifyStateChanged();
 }
@@ -725,7 +724,6 @@ void EditableText::HandleFocusLost(uint32 user) noexcept {
     canRevert_ = false;
     focusText_.Clear();
     keepPointerSelection_ = false;
-    chord_ = {};
     dragging_ = false;
     InvalidatePaint();
     NotifyStateChanged();
@@ -1152,15 +1150,6 @@ void EditableText::RestoreHistory(bool redo) noexcept {
     NotifyChanged(snapshot.Value().View());
 }
 
-bool EditableText::OnPreviewKeyChord(uint32 user, const input::InputEvent&,
-                                     KeyChord chord) noexcept {
-    if (focused_ && focusUser_ == user) {
-        chord_ = chord;
-    }
-
-    return false;
-}
-
 KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
     const uint32 user = key.user;
     const input::InputEvent& event = key.input;
@@ -1199,9 +1188,10 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
         return Element::OnKeyEvent(key);
     }
 
-    const bool extend = chord_.shift;
-    const bool command = (chord_.control || chord_.super) && !chord_.alt;
-    if (!chord_.control && !chord_.super && !chord_.alt && KeyTypesText(event.key)) {
+    const KeyChord& chord = key.chord;
+    const bool extend = chord.shift;
+    const bool command = (chord.control || chord.super) && !chord.alt;
+    if (!chord.control && !chord.super && !chord.alt && KeyTypesText(event.key)) {
         // 곧 Text 사건으로 글자가 들어온다 — 누름을 삼켜 위 요소의 키 바인딩(viewport W·E·R,
         // Outliner 명령)이 받지 않게 한다(UE FSlateEditableTextLayout::HandleKeyDown 끝 "Absorb
         // this event so it is not bubbled").
@@ -1226,7 +1216,7 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
     }
     case Key::F10:
         // Shift+F10은 caret 자리에 문맥 메뉴를 연다(Windows 관례 — 22.7a절).
-        if (!chord_.shift || command || chord_.alt) {
+        if (!chord.shift || command || chord.alt) {
             return Element::OnKeyEvent(key);
         }
 
@@ -1296,7 +1286,7 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
         // 1199·1208행).
         if (command) {
             CopySelection(false);
-        } else if (extend && !chord_.alt) {
+        } else if (extend && !chord.alt) {
             PasteClipboard();
         } else {
             return Element::OnKeyEvent(key);
@@ -1305,7 +1295,7 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
         break;
     case Key::Backspace:
         // Alt+Backspace는 되돌리기, Shift까지 누르면 다시 하기다(UE 1217·1227행).
-        if (chord_.alt) {
+        if (chord.alt) {
             RestoreHistory(extend);
             break;
         }

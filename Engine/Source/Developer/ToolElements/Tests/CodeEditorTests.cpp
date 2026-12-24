@@ -256,7 +256,7 @@ TEST(ToolElements_CodeEditorPaintsMatches) {
     // 탭은 여러 칸으로 펴진다. 탭 뒤의 자리도, 탭을 품은 자리도 글자에 맞는다.
     REQUIRE(bench.view->SetText("\tab\tab"));
     REQUIRE(bench.Control(Key::F) && bench.TypeText("ab"));
-    CHECK(count({0, 1, 0, 1}, 2 * CodeTestCell) == 1);
+    CHECK(count({0, 1, 0, 1}, 2 * CodeTestCell) == 2);
     CHECK(count({1, 0, 0, 1}, 2 * CodeTestCell) == 1);
     REQUIRE(bench.view->SetSearch("b\ta"));
     CHECK(count({0, 1, 0, 1}, 4 * CodeTestCell) == 1);

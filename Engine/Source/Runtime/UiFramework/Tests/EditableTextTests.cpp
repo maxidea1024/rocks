@@ -123,9 +123,7 @@ void Type(EditableText& editor, uint32 codePoint) noexcept {
 }
 
 void Press(EditableText& editor, input::Key key, KeyChord chord = {}) noexcept {
-    const auto event = input::InputEvent::KeyDown(key);
-    (void)editor.OnPreviewKeyChord(EditUser, event, chord);
-    (void)editor.SendKey(EditUser, event, chord);
+    (void)editor.SendKey(EditUser, input::InputEvent::KeyDown(key), chord);
 }
 
 } // namespace
@@ -1120,7 +1118,7 @@ TEST(UiFramework_EditableTextAlternativeShortcuts) {
     editor.MoveCaret(7, false);
     tap(Key::Insert, shift);
     CHECK(editor.GetText() == "one twoone");
-    editor.SetSelection(4, 7);
+    editor.SetSelection(4, 3);
     tap(Key::Delete, shift);
     CHECK(copied("two") && editor.GetText() == "one one");
     // 고른 글이 없으면 뒤 글자를 지우기만 한다.

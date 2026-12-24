@@ -140,8 +140,6 @@ public:
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
     void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept override;
-    bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,
-                           KeyChord chord) noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     void OnPointerCaptureLost(PointerSource source, uint32 user, uint32 pointer) noexcept override;
@@ -312,7 +310,6 @@ private:
     bool revertOnEscape_ = false;
     bool focused_ = false;
     bool dragging_ = false;
-    KeyChord chord_;
     // 지금 포인터 끌기의 선택 단위와 처음 고른 단위 구간이다.
     SelectionUnit dragUnit_ = SelectionUnit::Cluster;
     usize unitBegin_ = 0;
