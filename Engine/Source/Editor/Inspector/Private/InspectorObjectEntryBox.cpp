@@ -1,3 +1,4 @@
+#include "Editors/InspectorAssetLine.h"
 #include "InspectorAssetLookup.h"
 #include "InspectorEntryAssetValue.h"
 
@@ -122,7 +123,9 @@ InspectorObjectEntryBox::Make(Allocator& allocator, const InspectorRowUi& ui,
     self.menu_ = Move(parts.Value().menu);
     self.line_ = Move(parts.Value().line);
     auto built = self.TryAddChild(self.line_);
-    if (built && content) {
+    if (built && content && self.line_->Thumbnail() != nullptr) {
+        built = self.line_->AddContent(content, EntryContentGap);
+    } else if (built && content) {
         built = self.TryAddChild(content);
         if (built) {
             built = self.SetSlotBefore(*content, EntryContentGap);
@@ -137,7 +140,7 @@ InspectorObjectEntryBox::Make(Allocator& allocator, const InspectorRowUi& ui,
 }
 
 Result<void> InspectorObjectEntryBox::Refresh() noexcept {
-    return RefreshInspectorEntryLine(line_);
+    return line_ ? line_->Refresh() : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 } // namespace rocks::editor

@@ -1447,6 +1447,78 @@ TEST(MaterialNewNodeProperties_DefaultsAndText) {
             .Error() == ErrorCode::NotFound);
 }
 
+// 식별 필드(Docs/Design/MaterialEditor MED23)는 엔진 노드 전부에서 맞는다: 식별자를 받아 쓴 새
+// Record와 식별자 없이 쓴 Record(되돌리기 기준)는 그 필드에서만 다르다. 파라미터 노드는 이름과 id
+// 둘이다. 어긋나면 막 만든 노드에 되돌리기 화살표가 뜬다.
+TEST(MaterialNewNodeProperties_IdentityFieldsCoverNewValues) {
+    NewNodeEnv node;
+    REQUIRE(node.ready);
+    nodegraph::SeededGraphIdSource ids(0x4e4e5033ull, Guid{0x4e4e50, 3});
+    const auto open = [&node](const Array<uint8>& bytes, const TypeSchema& schema) noexcept {
+        return RecordReader::Open(node.env.allocator, bytes.View(), schema.id, schema.version,
+                                  schema.version);
+    };
+    usize compared = 0;
+    for (Span<const MaterialNodeDefinition> group : BuiltinMaterialNodeGroups()) {
+        for (const MaterialNodeDefinition& definition : group) {
+            if (definition.propertiesSchema == nullptr) {
+                continue;
+            }
+
+            const bool inMaterial =
+                node.env.registry.FindNodeType(node.env.material.Domain(),
+                                               node.env.Intern(definition.type)) != nullptr;
+            const MaterialGraphSchema& schema = inMaterial ? node.env.material : node.env.function;
+            const nodegraph::RegisteredNodeType* registered =
+                node.env.registry.FindNodeType(schema.Domain(), node.env.Intern(definition.type));
+            if (registered == nullptr) {
+                continue;
+            }
+
+            const Span<const StringView> identity =
+                schema.NodeIdentityFields(registered->descriptor);
+            CHECK(!HasNodeFlag(definition.flags, MaterialNodeFlags::Parameter) ||
+                  identity.Size() == 2);
+            bool withIds = false;
+            bool withoutIds = false;
+            const Array<uint8> made = node.Write(schema, definition.type, &ids, withIds);
+            const Array<uint8> baseline = node.Write(schema, definition.type, nullptr, withoutIds);
+            REQUIRE(withIds && withoutIds);
+            const TypeSchema& properties = definition.propertiesSchema();
+            auto madeReader = open(made, properties);
+            auto baselineReader = open(baseline, properties);
+            REQUIRE(madeReader && baselineReader);
+            for (const FieldSchema& field : properties.fields) {
+                const StringView name(field.name.Data(), field.name.Size());
+                bool identityField = false;
+                for (const StringView entry : identity) {
+                    identityField = identityField || entry == name;
+                }
+
+                if (identityField) {
+                    continue;
+                }
+
+                auto left = madeReader.Value().Find(field.id);
+                auto right = baselineReader.Value().Find(field.id);
+                bool same = left.IsOk() == right.IsOk();
+                if (left && right) {
+                    same = left.Value().payload.Size() == right.Value().payload.Size();
+                    for (usize at = 0; same && at < left.Value().payload.Size(); ++at) {
+                        same = left.Value().payload[at] == right.Value().payload[at];
+                    }
+                }
+
+                CHECK(same);
+            }
+
+            ++compared;
+        }
+    }
+
+    CHECK(compared > 0);
+}
+
 TEST(MaterialNewNodeProperties_ParameterIdsAndNames) {
     NewNodeEnv node;
     REQUIRE(node.ready);

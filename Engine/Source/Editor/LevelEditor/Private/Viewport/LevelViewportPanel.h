@@ -129,6 +129,11 @@ public:
         return *viewport_;
     }
 
+    // 이 패널이 보이는 레벨 세션이다.
+    EditorLevelSession& Session() const noexcept {
+        return session_;
+    }
+
     // 패널 명령 목록이다(셋 "EditorViewport" — 없으면 null).
     const ui::CommandList* Commands() const noexcept {
         return commands_.Get();

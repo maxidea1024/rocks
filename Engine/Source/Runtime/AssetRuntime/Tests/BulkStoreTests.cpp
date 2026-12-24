@@ -1,5 +1,6 @@
 #include "StoreTestSupport.h"
 
+#include <AssetRuntime/PackageBulkFile.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <Core/FileError.h>
 #include <TestSupport/NFailAllocator.h>
@@ -743,6 +744,79 @@ TEST(FilePackageBulkStore_Detach) {
     CHECK(attached.store.Detach(&failure).Error() == ErrorCode::CorruptData);
     CHECK(failure.code == AssetDiagnosticCode::CorruptPackage && failure.detail == 3);
     CHECK(attached.store.IsAttached());
+}
+
+// 저장소 밖에서 읽기(7.1절 15): LocateFile의 자리로 ReadPackageBulkFile이 저장소와 같은 byte를
+// 읽는다. 저장소가 사라져도 읽힌다. 메모리에만 있는 bulk·연결을 끊은 저장소는 거짓이고 out을 바꾸지
+// 않는다. 저장 byte 손상 CorruptData, 바뀐 파일 StaleHandle, 없는 파일 NotFound다.
+TEST(FilePackageBulkStore_LocateFile) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StoreScene scene(env.allocator);
+    REQUIRE(MakeStoreScene(env, scene, 2519));
+    const Array<uint8>* const files[] = {&scene.zstd, &scene.raw};
+    for (const Array<uint8>* file : files) {
+        MemoryPackageFiles read(env.allocator);
+        REQUIRE(read.Set(ScenePath, file->View()));
+        const Span<const uint8> expected[] = {scene.pixels.View(), scene.data.View(),
+                                              scene.data.View()};
+        for (usize index = 0; index < 3; ++index) {
+            PackageBulkFile where(env.allocator);
+            {
+                AttachedStore attached(env, file->View());
+                REQUIRE(attached.ready);
+                auto located =
+                    attached.store.LocateFile(RefOf(attached.bulk.entries[index]), where);
+                REQUIRE(located);
+                CHECK(located.Value());
+                CHECK(attached.files.opens == 0);
+            }
+
+            Array<uint8> bytes(env.allocator);
+            REQUIRE(ReadPackageBulkFile(env.allocator, read, where, bytes));
+            CHECK(bytes.Size() == expected[index].Size() &&
+                  memcmp(bytes.Data(), expected[index].Data(), expected[index].Size()) == 0);
+        }
+    }
+
+    AttachedStore attached(env, scene.zstd.View());
+    REQUIRE(attached.ready);
+    FilePackageBulkStore& store = attached.store;
+    PackageBulkFile where(env.allocator);
+    CHECK(store.LocateFile(BulkDataRef{}, where).Error() == ErrorCode::InvalidArgument);
+    BulkDataRef wrong = RefOf(attached.bulk.entries[0]);
+    wrong.bulkId = 9;
+    CHECK(store.LocateFile(wrong, where).Error() == ErrorCode::NotFound);
+    wrong.bulkId = 1;
+    wrong.rawBytes += 1;
+    CHECK(store.LocateFile(wrong, where).Error() == ErrorCode::TypeMismatch);
+    auto unsaved = store.AddUnsaved(Copy(env.allocator, scene.data.View()));
+    REQUIRE(unsaved);
+    auto inMemory = store.LocateFile(unsaved.Value(), where);
+    REQUIRE(inMemory);
+    CHECK(!inMemory.Value() && where.path.IsEmpty());
+
+    REQUIRE(store.LocateFile(RefOf(attached.bulk.entries[0]), where));
+    Array<uint8> bytes(env.allocator);
+    Array<uint8> corrupt = Copy(env.allocator, scene.zstd.View());
+    const usize at = static_cast<usize>(where.offset);
+    corrupt[at] = static_cast<uint8>(corrupt[at] ^ 1);
+    REQUIRE(attached.files.Set(ScenePath, corrupt.View()));
+    CHECK(ReadPackageBulkFile(env.allocator, attached.files, where, bytes).Error() ==
+          ErrorCode::CorruptData);
+    REQUIRE(attached.files.Set(ScenePath, scene.raw.View()));
+    CHECK(ReadPackageBulkFile(env.allocator, attached.files, where, bytes).Error() ==
+          ErrorCode::StaleHandle);
+    REQUIRE(attached.files.Delete(ScenePath.Data(), ScenePath.ByteCount()));
+    CHECK(ReadPackageBulkFile(env.allocator, attached.files, where, bytes).Error() ==
+          ErrorCode::NotFound);
+
+    // 모두 메모리로 읽고 연결을 끊은 저장소다.
+    REQUIRE(attached.files.Set(ScenePath, scene.zstd.View()));
+    REQUIRE(store.Detach());
+    auto detached = store.LocateFile(RefOf(attached.bulk.entries[0]), where);
+    REQUIRE(detached);
+    CHECK(!detached.Value());
 }
 
 // Package에 잇기(7.1절 15): 새 패키지에 저장소를 이으면 BulkBytes가 저장소에 묻는다(진단 포함).

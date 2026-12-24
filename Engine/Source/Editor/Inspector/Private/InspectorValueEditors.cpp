@@ -84,13 +84,14 @@ Result<void> InspectorValueEditors::RegisterKind(ValueKind kind, StringView owne
     return Add(kind, TypeId{}, Guid{}, owner, factory);
 }
 
-Result<void> InspectorValueEditors::RegisterStruct(TypeId type, StringView owner,
-                                                   InspectorValueFactory factory) noexcept {
+Result<void>
+InspectorValueEditors::RegisterStruct(TypeId type, StringView owner, InspectorValueFactory factory,
+                                      const InspectorStructCellOptions& options) noexcept {
     if (type == TypeId{}) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Add(ValueKind::Struct, type, Guid{}, owner, factory);
+    return Add(ValueKind::Struct, type, Guid{}, owner, factory, options);
 }
 
 Result<void> InspectorValueEditors::RegisterField(const Guid& field, StringView owner,
@@ -104,7 +105,8 @@ Result<void> InspectorValueEditors::RegisterField(const Guid& field, StringView 
 }
 
 Result<void> InspectorValueEditors::Add(ValueKind kind, TypeId type, const Guid& field,
-                                        StringView owner, InspectorValueFactory factory) noexcept {
+                                        StringView owner, InspectorValueFactory factory,
+                                        const InspectorStructCellOptions& structOptions) noexcept {
     if (owner.IsEmpty() || factory == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -123,7 +125,8 @@ Result<void> InspectorValueEditors::Add(ValueKind kind, TypeId type, const Guid&
                 .type = type,
                 .field = field,
                 .owner = String(allocator_),
-                .factory = factory};
+                .factory = factory,
+                .structOptions = structOptions};
     if (auto named = entry.owner.TryAssign(owner); !named) {
         return named;
     }
@@ -213,6 +216,16 @@ InspectorValueFactory InspectorValueEditors::Find(ValueType type) const noexcept
     }
 
     return nullptr;
+}
+
+InspectorStructCellOptions InspectorValueEditors::StructOptions(TypeId type) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (entry.kind == ValueKind::Struct && entry.field == Guid{} && entry.type == type) {
+            return entry.structOptions;
+        }
+    }
+
+    return {};
 }
 
 InspectorValueFactory InspectorValueEditors::FindField(const Guid& field) const noexcept {

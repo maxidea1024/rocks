@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorAudio", "EditorViewport"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -233,10 +233,11 @@ public abstract class TestsModule : ModuleRules
         // The level editor Sparks owner tests (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.128) open a level session with the
         // EditorBackend level session test support, compile Sparks sources (test only, SR-D1) and write program folders with the script game
         // test support.
+        // The asset thumbnail tests check thumbnail images (Docs/Design/RocksStrata section 52.6).
         // The shell WorldSettings class tests (Docs/Design/RocksStrata section 41.3) resolve the project class from a Config test fixture context.
         // The shell lighting build tests (Docs/Design/Ignis section 14.16.10) register the types a lighting build reads, copy the host target
         // profile and make a lighting data asset.
-        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Material", "ScriptGame", "ScriptRuntime",
+        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Material", "RasterCodec", "ScriptGame", "ScriptRuntime",
             "ScriptWorld", "SparksCompiler", "StaticLighting", "Terrain", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The material preview tests edit a material package (EditorBackend documents) and store the preview shape in a Config test fixture
@@ -244,6 +245,9 @@ public abstract class TestsModule : ModuleRules
         ["EditorMaterial"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
         // The texture view tests upload cooked textures through the render caches (Docs/Design/TextureEditor.ko.md section 7.3).
         ["EditorTexture"] = ["AssetTestFixtures", "ContentHashing", "WorldIntegration"],
+        // The thumbnail load tests load cooked packages through the AssetRuntime manager test rig (Docs/Design/RocksStrata section 52.6). The
+        // skeleton subject tests search the asset index of the EditorBackend session test support.
+        ["EditorThumbnails"] = ["AssetTestFixtures", "ContentHashing", "EditorBackend"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
         ["PlatformWindow"] = ["PlatformWindowTestFixtures"],
@@ -275,7 +279,8 @@ public abstract class TestsModule : ModuleRules
         // (Docs/Design/RocksStrata section 36.4); the level viewport panel tests open a level in the editor asset session scene
         // (EditorBackend/Tests/EditorAssetSessionTestSupport.h — Docs/Design/RocksStrata section 37.12). The Shapes placement tests
         // place a StaticMeshActor and read its root StaticMeshComponent mesh (WorldIntegration — Docs/Design/RocksStrata section 36.3 item 24).
-        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "Gameplay", "Navigation", "WorldIntegration"],
+        // The level thumbnail test draws through the shell scene service on a recording device (Docs/Design/RocksStrata section 52.6).
+        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase", "UiRender"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
         // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
         ["LocalizationTools"] = ["ReflectionTestFixtures", "AssetRuntime"],
@@ -542,6 +547,7 @@ public abstract class TestsModule : ModuleRules
         ["EditorFramework"] = ["AssetRuntime"],
         ["EditorMaterial"] = ["AssetRuntime"],
         ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
+        ["EditorThumbnails"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
         ["EditorAssetSourceHost"] = ["AssetRuntime"],

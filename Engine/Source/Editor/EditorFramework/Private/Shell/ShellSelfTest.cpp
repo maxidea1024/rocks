@@ -3485,8 +3485,9 @@ bool ReadViewportAreaLayout(PanelRegistry& panels, Array<uint8>& layout) noexcep
 // 닫는다(끝 검사는 열린 레벨이 없음을 본다).
 void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                          ShellLevels& levels, PanelRegistry& panels, ShellExtensions& extensions,
-                         ShellSceneRendering& scenes, const config::ConfigContext* settings,
-                         const NamePool& names, const auto& expect) noexcept {
+                         ShellSceneRendering& scenes, AssetThumbnailService* thumbnails,
+                         const config::ConfigContext* settings, const NamePool& names,
+                         const auto& expect) noexcept {
     const bool opened =
         !levels.Session().IsOpen() && levels.NewLevelDialog().IsOk() && DrawShellFrames(windows);
     ui::UiWindow* modal = opened ? windows.ActiveModalWindow() : nullptr;
@@ -3527,7 +3528,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         Array<uint8> layoutAfter(allocator);
         expect(ReadViewportAreaLayout(panels, layoutBefore),
                "the panel layout is read before the level viewport reopens");
-        expect(RunViewportSceneSelfTest(allocator, windows, panels, levels.Session(), scenes,
+        expect(RunViewportSceneSelfTest(allocator, windows, panels, levels, scenes, thumbnails,
                                         ViewportPanelCheck::CreateLambda(checkViewport)),
                "the level viewport scene checks pass");
         expect(ReadViewportAreaLayout(panels, layoutAfter) &&
@@ -4438,6 +4439,7 @@ int32 RunShellSelfTest(
                                  settings, pick),
                "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
+                            assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
                             settings, assets.Names(), expect);
         // 저장한 에셋이 화면에 다시 보이는지다(49.7절 AP3a4 — /Game에 쓰므로 self-test 프로젝트만).
         expect(assetEditors != nullptr && scenes.SceneConnection() != nullptr &&

@@ -18,6 +18,7 @@
 #include <GraphView/GraphNodeStyle.h>
 #include <GraphView/GraphNodeTypeMenu.h>
 #include <GraphView/GraphPinValueSink.h>
+#include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
 #include <GraphView/GraphViewModel.h>
@@ -308,7 +309,19 @@ public:
         return wireShape_;
     }
 
-    // 핀 툴팁의 글을 주는 쪽이다(Docs/Design/AudioSystem 3.60b.5절). 없으면 핀 툴팁이 없다.
+    // 핀의 보임·흐림·이름·툴팁을 정하는 편집기 처리기다(11.4.2절 개정 44 — null이면 모두 보통
+    // 모양). 노드를 전부 다시 만든다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 뗀다.
+    //
+    // 사용 예:
+    //   canvas->SetPinPresenter(presenter);
+    //   canvas->RefreshPinPresentation();   // 에셋 설정이 바뀐 뒤
+    void SetPinPresenter(const SharedPtr<GraphPinPresenter>& presenter) noexcept;
+    // 처리기의 바깥 상태가 바뀌었을 수 있다. 다음 배치에서 처리기에 묻고, 바뀌었을 때만 노드를
+    // 다시 채운다.
+    void RefreshPinPresentation() noexcept;
+
+    // 핀 툴팁의 글을 주는 쪽이다(Docs/Design/AudioSystem 3.60b.5절). 없거나 빈 글이면 핀
+    // 처리기(SetPinPresenter)의 글을 쓴다.
     // 포인터가 다른 핀으로 가면 툴팁을 닫고 지연부터 다시 센다. 캔버스가 쥔다.
     //
     // 사용 예:
@@ -1017,6 +1030,8 @@ private:
     void RequestNodeRebuild() noexcept;
     // 노드 하나를 다음 배치에서 다시 본다(flags는 cpp의 dirty 표지).
     void MarkNodeDirty(Guid node, uint8 flags) noexcept;
+    // 지금 노드를 모두 이번 맞추기에서 다시 채우게 한다(배치 안 — SyncNodes).
+    void MarkAllNodesDirty() noexcept;
     // 모은 노드 변경을 반영한다(배치에서 — 읽기 한 번).
     void SyncNodes() noexcept;
     Result<void> RebuildNodes(const GraphViewRead& read, const nodegraph::Graph& graph) noexcept;
@@ -1038,10 +1053,14 @@ private:
                   const Optional<nodegraph::GraphEdge>& wire) noexcept;
     // hover 핀의 툴팁을 달거나 뗀다(GraphCanvasActivity.cpp). hover 핀이 바뀔 때 부른다.
     void UpdatePinToolTip() noexcept;
+    // 포인터 아래 핀의 툴팁 글이다(없으면 빈 Text).
+    Text HoveredPinToolTip() const noexcept;
     Result<SharedPtr<ui::Element>> MakePinToolTip() noexcept;
     // hover 노드를 바꾸고 이전·새 노드 Element의 hover 테두리를 맞춘다(없는 노드면 지운다).
     void SetHoverNode(const Optional<Guid>& node) noexcept;
     PinSlot FindPinSlot(const GraphPinRef& pin) const noexcept;
+    // 편집기가 숨긴 연결 있는 핀인지다.
+    bool PinHidden(const GraphPinRef& pin) const noexcept;
     // 연결선 모양(색·두께)을 끝 노드 내용으로 다시 정한다(O(E)).
     void UpdateWireLooks() noexcept;
     // 연결선 끝점과 화면 안 여부를 정한다(노드 층 배치 뒤).
@@ -1076,6 +1095,11 @@ private:
     bool nodesReadOnly_ = false;
     uint64 nodeRebuildCount_ = 0;
     Optional<GraphPinRef> hoveredPin_;
+    SharedPtr<GraphPinPresenter> pinPresenter_;
+    // 다음 배치에서 처리기에 상태를 다시 묻는다.
+    bool pinPresentationPending_ = false;
+    // 처리기의 상태가 바뀌어 노드를 다시 채운다(머문 핀의 툴팁을 다시 정한다).
+    bool pinPresentationChanged_ = false;
     PinToolTipSource pinToolTipSource_;
     // 마지막으로 만든 핀 툴팁의 레이블이다(닫혔으면 비었다).
     WeakPtr<ui::TextLabel> pinToolTipLabel_;

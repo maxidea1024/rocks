@@ -215,4 +215,22 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
     return Result<void>::Success();
 }
 
+Span<const StringView>
+MaterialGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept {
+    // WriteNewNodeProperties가 ids로 정하는 필드다.
+    static constexpr StringView ParameterFields[] = {ParameterNameField, ParameterIdField};
+    static constexpr StringView FunctionFields[] = {FunctionIdField};
+    const MaterialNodeDefinition* definition = catalog_.Find(type.type);
+    if (definition == nullptr || definition->propertiesSchema == nullptr) {
+        return {};
+    }
+
+    if (HasNodeFlag(definition->flags, MaterialNodeFlags::Parameter)) {
+        return ParameterFields;
+    }
+
+    return IsFunctionIdType(definition->type) ? Span<const StringView>(FunctionFields)
+                                              : Span<const StringView>();
+}
+
 } // namespace rocks::material

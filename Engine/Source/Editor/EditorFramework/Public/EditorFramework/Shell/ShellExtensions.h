@@ -14,6 +14,8 @@
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 #include <EditorFramework/Shell/ShellFrameExtension.h>
 #include <EditorFramework/Shell/TryoutExtension.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailExtension.h>
+#include <EditorFramework/Thumbnails/AssetThumbnailStage.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -371,6 +373,31 @@ public:
         return preSaveHooks_;
     }
 
+    // 에셋 타입들의 썸네일 그리는 법을 등록한다(Docs/Design/RocksStrata 52장 STD344 — 타입마다
+    // 하나). types는 복사한다. 토큰을 놓으면 등록(그 lease)을 놓는다 — 이미 만든 일감은 lease
+    // 사본으로 코드를 보존한다. 오류: types가 비었거나 빈 타입·같은 타입이 두 번이거나 함수 없음
+    // InvalidArgument, 타입 하나라도 이미 있음 AlreadyExists, 할당 실패.
+    Result<ShellExtensionToken>
+    RegisterAssetThumbnail(Span<const TypeId> types, AssetThumbnailExtension&& extension) noexcept;
+
+    // type에 정확히 등록한 썸네일이다(없으면 null — 등록을 놓을 때까지 산다).
+    const AssetThumbnailExtension* FindAssetThumbnail(TypeId type) const noexcept;
+
+    // 장면으로 그리는 썸네일의 무대를 만드는 법을 등록한다(52.4절 3 — 하나). 토큰을 놓으면 등록을
+    // 놓는다. 오류: 함수 없음 InvalidArgument, 이미 있음 AlreadyExists.
+    Result<ShellExtensionToken>
+    RegisterAssetThumbnailStage(AssetThumbnailStageExtension&& extension) noexcept;
+
+    // 등록한 무대다(없으면 null — 등록을 놓을 때까지 산다).
+    const AssetThumbnailStageExtension* FindAssetThumbnailStage() const noexcept {
+        return stageHandle_ != 0 ? &thumbnailStage_ : nullptr;
+    }
+
+    // 썸네일이나 무대 등록이 바뀔 때마다 오른다(썸네일 서비스가 그림을 다시 고른다).
+    uint64 AssetThumbnailRevision() const noexcept {
+        return thumbnailRevision_;
+    }
+
     // 프레임마다 할 일을 등록한다(설명은 ShellFrameExtension). 셸에 붙어 있을 때 토큰을 놓으면
     // detach를 먼저 부른다. 오류: 빈 owner·update 없음 InvalidArgument, 할당 실패.
     Result<ShellExtensionToken> RegisterFrameExtension(ShellFrameExtension&& extension) noexcept;
@@ -441,6 +468,17 @@ private:
         AssetPreSaveToken token;
     };
 
+    // 썸네일 등록 하나다.
+    struct ThumbnailEntry {
+        explicit ThumbnailEntry(Allocator& allocator) noexcept : types(allocator) {
+        }
+
+        uint64 handle = 0;
+        Array<TypeId> types;
+        AssetThumbnailExtension extension;
+    };
+
+    // 프레임 확장 등록 하나다.
     struct FrameEntry {
         uint64 handle = 0;
         ShellFrameExtension extension;
@@ -460,6 +498,8 @@ private:
     const EditorEntry* FindEditor(TypeId type) const noexcept;
     // handle이 편집기 등록이면 알림 뒤 놓고 참이다(ShellExtensionsAssetEditors.cpp).
     bool ReleaseEditor(uint64 handle) noexcept;
+    // handle이 썸네일 등록이면 놓고 참이다(ShellExtensionsAssetThumbnails.cpp).
+    bool ReleaseThumbnail(uint64 handle) noexcept;
     // entry를 panels_에 올리고 기본 배치 자리에 연다.
     Result<void> Publish(Entry& entry) noexcept;
     // entry의 배치 기준(relativeTo)이 Attach가 아직 올리지 않은 다른 확장인지다.
@@ -512,6 +552,12 @@ private:
     // 저장 전 hook 테이블과 그 등록이다(등록이 표보다 먼저 부서진다 — 선언 순서).
     AssetPreSaveHooks preSaveHooks_;
     Array<PreSaveEntry> preSaves_;
+    // 썸네일 등록과 그 변경 수다.
+    Array<UniquePtr<ThumbnailEntry>> thumbnails_;
+    AssetThumbnailStageExtension thumbnailStage_{};
+    // 무대 등록의 handle이다(0이면 등록이 없다).
+    uint64 stageHandle_ = 0;
+    uint64 thumbnailRevision_ = 0;
     // 프레임 확장이다(등록 순서).
     Array<FrameEntry> frames_;
     // Tryout 확장이다(등록 순서).

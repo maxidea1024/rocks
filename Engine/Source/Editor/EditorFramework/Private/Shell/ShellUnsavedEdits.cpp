@@ -91,6 +91,21 @@ usize ShellUnsavedEdits::FindEdit(AssetId asset) const noexcept {
     return at;
 }
 
+uint64 ShellUnsavedEdits::VersionOf(AssetId asset) const noexcept {
+    const usize at = FindEdit(asset);
+    if (at < edits_.Size() && edits_[at].version != 0) {
+        return edits_[at].version;
+    }
+
+    for (const AssetId& returning : refresh_) {
+        if (returning == asset) {
+            return ReturningVersion;
+        }
+    }
+
+    return 0;
+}
+
 bool ShellUnsavedEdits::IsShowable(const EditorPackageInfo& package) const noexcept {
     // 원천 색인에 파일이 없거나(새 패키지·사라진 파일) 저장할 수 없는 패키지는 사본도 쓸 수 없다.
     if (!package.dirty || package.unsaved || package.missing || package.readOnly ||
@@ -138,6 +153,10 @@ void ShellUnsavedEdits::Tick() noexcept {
     }
 
     SendRefresh();
+}
+
+bool ShellUnsavedEdits::IsEditing() const noexcept {
+    return started_ && host_.IsEditing();
 }
 
 bool ShellUnsavedEdits::HasPendingWork() const noexcept {
@@ -221,6 +240,7 @@ Result<void> ShellUnsavedEdits::DropEdit(usize at) noexcept {
     }
 
     (void)edits_.TryRemoveAt(at);
+    ++revision_;
     return Result<void>::Success();
 }
 
@@ -303,7 +323,7 @@ Result<void> ShellUnsavedEdits::WriteEdit(usize at) noexcept {
         return Result<void>::Failure(made.Error());
     }
 
-    ++nextNumber_;
+    const uint64 version = nextNumber_++;
     String path(allocator_);
     if (auto kept = path.TryAssign(name.View()); !kept) {
         return kept;
@@ -332,6 +352,8 @@ Result<void> ShellUnsavedEdits::WriteEdit(usize at) noexcept {
     }
 
     edits_[at].path = Move(path);
+    edits_[at].version = version;
+    ++revision_;
     (void)refresh_.TryPushBack(asset);
     return Result<void>::Success();
 }
@@ -355,6 +377,7 @@ void ShellUnsavedEdits::SendRefresh() noexcept {
 
     reportedRefresh_ = ErrorCode::None;
     refresh_.Clear();
+    ++revision_;
 }
 
 void ShellUnsavedEdits::DeleteUnread() noexcept {

@@ -62,9 +62,9 @@ constexpr double MaterialPreviewReadySeconds = 300.0;
 // 구를 큐브로 바꿨을 때 바뀌어야 하는 창 그림의 몫이다(창의 5분의 1인 미리보기에서 두 도형의
 // 윤곽·명암이 다른 넓이보다 작고 툴바 아이콘보다 크다).
 constexpr float MaterialPreviewMinimumChange = 0.003f;
-// Plane은 바닥에 누운 메시다. 앞면이 처음 카메라 쪽(+X)을 보고 텍스처 위가 화면 위로 가게
-// 세운다(UE는 서 있는 EditorPlane을 yaw 180°로 돌린다).
-constexpr Rotator<double> MaterialPreviewPlaneRotation(0.0, -90.0, 90.0);
+// Plane은 바닥에 누운 메시다. 앞면이 처음 카메라 쪽(+Y)을 보고 텍스처 위가 화면 위로 가게
+// 세운다.
+constexpr Rotator<double> MaterialPreviewPlaneRotation(0.0, 0.0, 90.0);
 
 Text ProblemText(MaterialPreviewProblem problem) noexcept {
     switch (problem) {

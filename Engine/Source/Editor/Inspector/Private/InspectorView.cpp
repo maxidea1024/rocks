@@ -309,7 +309,7 @@ void InspectorView::Watch(EditDocument* document) noexcept {
 }
 
 void InspectorView::OnRevisionChanged(const EditDocument&, uint64) noexcept {
-    ScheduleReread(true);
+    ScheduleReread(!source_->IsResetting());
 }
 
 void InspectorView::ApplyTextContext(const ui::UiHostServices& host) noexcept {

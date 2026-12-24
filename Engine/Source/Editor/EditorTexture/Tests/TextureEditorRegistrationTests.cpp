@@ -79,7 +79,8 @@ bool HasNothing(const TextureEditorTestShell& shell) noexcept {
     const ExpectedTextureKinds expected;
     for (const ExpectedTextureKind& row : expected.rows) {
         if (shell.kinds.FindExact(row.type) != nullptr ||
-            !shell.extensions.AssetEditorName(row.type).IsEmpty()) {
+            !shell.extensions.AssetEditorName(row.type).IsEmpty() ||
+            shell.extensions.FindAssetThumbnail(row.type) != nullptr) {
             return false;
         }
     }
@@ -118,6 +119,7 @@ TEST(TextureEditor_RegistersKindsAndOneEditor) {
         CHECK(width == 1000);
         CHECK(height == 600);
         CHECK(shell.extensions.AssetEditorLayoutVersion(row.type) == 1);
+        CHECK(shell.extensions.FindAssetThumbnail(row.type) != nullptr);
     }
 
     const ui::CommandSet* set = shell.commands.FindSet(TextureEditorCommandSetName);

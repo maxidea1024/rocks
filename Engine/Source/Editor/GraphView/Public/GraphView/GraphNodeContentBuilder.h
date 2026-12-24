@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <GraphView/GraphNodeContent.h>
+#include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphVisualRegistry.h>
 #include <NodeGraph/GraphReadView.h>
@@ -26,6 +27,8 @@ struct GraphNodeContentInput {
     StringView markMessage;
     // 읽기 전용 모델인지다(값 편집기를 보이되 끈다 — 11.4.7절 GD-V52).
     bool readOnly = false;
+    // 핀 모양을 정하는 편집기 처리기다(없으면 모두 보통 모양).
+    const GraphPinPresenter* presenter = nullptr;
 };
 
 // 노드 하나의 그릴 내용을 만든다(Docs/Design/NodeGraph 11.4절 NG5b "보일 핀"). 핀 순서는 서술 핀
@@ -34,7 +37,8 @@ struct GraphNodeContentInput {
 // 붙인다. 등록되지 않은 종류(자리 노드)와 핀 목록 계산 실패(issue·pinsError)는 간선 끝·
 // retainedPins로 핀 줄을 만들고 제목이 빨강이다 — 실패 로그는 부른 쪽이 노드마다 한 번 남긴다.
 // 제목은 서술 menu.displayName(비면 종류 Name 원문), 핀 이름은 displayName(비면 데이터 핀은 키
-// 원문, 흐름 핀은 이름 없음)이다.
+// 원문, 흐름 핀은 이름 없음)이다. presenter가 있으면 서술 핀마다 모양을 물어 숨길 핀을 빼고(연결이
+// 있으면 hiddenInputs·hiddenOutputs에 적는다) 흐림·이름·툴팁을 쓴다. 흐린 핀은 값 편집기가 없다.
 //
 // 핀 값(11.4.7절 NG5e2 GD-V51·GD-V52): 연결 없는 입력 Data 핀(정책 Hidden 아님)은 도메인 schema의
 // DescribePinValue로 편집기 kind를 정하고, 저장 값이 있으면 DecodePinValue로 읽는다(실패면

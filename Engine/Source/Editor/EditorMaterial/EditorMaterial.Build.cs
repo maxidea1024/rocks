@@ -26,11 +26,13 @@ public sealed class EditorMaterial : EngineModuleRules
     // NodeGraphTools: the fragment JSON context of the canvas clipboard.
     // ToolElements, UiFramework, UiCore: the dock area and the tab labels. Localization: the tab and kind names.
     // EditorViewport, World, WorldIntegration, EngineAssets and Mesh: the material preview (section 6). RenderData: the material domain.
+    // Inspector, CurveAssets, CurveAtlas, Texture, PhysicsAssets: the asset cell of material asset references and the classes it accepts.
     // Config: the user settings. PlatformBase: the self-test wait limit and the file system of the user settings.
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "GraphView", "AssetDatabase",
         "AssetCooker", "MaterialCook", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
-        "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "Mesh", "RenderData", "Config", "PlatformBase"
+        "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "Mesh", "RenderData", "Config", "PlatformBase",
+        "Inspector", "CurveAssets", "CurveAtlas", "Texture", "PhysicsAssets"
     ];
 }

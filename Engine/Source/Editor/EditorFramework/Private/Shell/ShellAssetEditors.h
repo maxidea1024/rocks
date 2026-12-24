@@ -49,6 +49,7 @@ class UiWindowSet;
 
 namespace rocks::editor {
 
+class AssetThumbnailService;
 class AssetDocument;
 class AssetKindRegistry;
 class MenuRegistry;
@@ -119,6 +120,16 @@ public:
 
     ShellAssetEditors(const ShellAssetEditors&) = delete;
     ShellAssetEditors& operator=(const ShellAssetEditors&) = delete;
+
+    // 창 내용의 에셋 칸이 쓰는 썸네일이다(이 객체보다 오래 산다). 창을 열기 전에 준다.
+    void SetThumbnails(AssetThumbnailService* thumbnails) noexcept {
+        thumbnails_ = thumbnails;
+    }
+
+    // 건 썸네일 서비스다(없으면 null).
+    AssetThumbnailService* Thumbnails() const noexcept {
+        return thumbnails_;
+    }
 
     // OS 창 공장을 바꾼다(Attach 전 — 비우면 platform::Window::Create).
     void SetWindowMaker(WindowMaker&& maker) noexcept {
@@ -407,6 +418,7 @@ private:
     ui::BindingManager& bindings_;
     SharedPtr<ui::TextShaper> shaper_;
     ShellAssetBrowsing* browsing_ = nullptr;
+    AssetThumbnailService* thumbnails_ = nullptr;
     AssetEditorPreviewArgs preview_{};
     WindowMaker makeWindow_;
     // 공통 메뉴 소유자다(RegisterMenus).

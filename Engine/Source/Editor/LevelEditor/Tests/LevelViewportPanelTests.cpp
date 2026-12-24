@@ -1,8 +1,10 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../../../Runtime/RenderBase/Tests/RecordingDevice.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
 #include "../Private/Selection/LevelEditorCommands.h"
+#include "../Private/Viewport/LevelThumbnail.h"
 #include "../Private/Viewport/LevelViewportGizmo.h"
 #include "../Private/Viewport/LevelViewportPanel.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
@@ -21,6 +23,7 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/ShellLightingState.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
@@ -30,11 +33,18 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
+#include <RenderBase/RenderLane.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/SceneLaneRenderer.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiRender/LaneUiRenderer.h>
+#include <UiRender/UiLaneRenderer.h>
 #include <Platform/PlatformMath.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -404,6 +414,135 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
     CHECK(scene.tracker.Size() == 0);
     CHECK(!scene.tracker.CurrentCamera().HasValue());
     REQUIRE(scene.levels->Close(true));
+}
+
+// 레벨 썸네일은 viewport 가운데의 정사각형을 담는다(52.4절 16).
+TEST(LevelThumbnail_CropsViewportToSquare) {
+    constexpr int32 ImageSize = 256;
+    constexpr double Tolerance = 1.0e-9;
+    EditorViewportCamera camera;
+    camera.fovDegrees = 90.0;
+    // 가로가 두 배면 정사각형의 화각은 세로 화각이다.
+    EditorViewportCamera cropped = LevelThumbnailCamera(camera, IntVec2(800, 400), ImageSize);
+    CHECK(math::Abs(math::Tan(math::DegreesToRadians(cropped.fovDegrees * 0.5)) - 0.5) <=
+          Tolerance);
+    CHECK(cropped.perspective.location == camera.perspective.location);
+    CHECK(LevelThumbnailCamera(camera, IntVec2(400, 800), ImageSize).fovDegrees == 90.0);
+    CHECK(LevelThumbnailCamera(camera, IntVec2(), ImageSize).fovDegrees == 90.0);
+
+    // 직교는 짧은 변의 길이가 그림 한 변에 담긴다.
+    camera.type = EditorViewportType::Top;
+    cropped = LevelThumbnailCamera(camera, IntVec2(800, 400), ImageSize);
+    CHECK(math::Abs(cropped.OrthoUnitsPerPixel() * ImageSize -
+                    camera.OrthoUnitsPerPixel() * 400.0) <= Tolerance);
+}
+
+// 지금 viewport에 열린 레벨만 찍을 수 있다.
+TEST(LevelThumbnail_NeedsOpenLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    const auto errorOf = [&scene, &env](uint64 level) noexcept {
+        return MakeLevelThumbnail({.allocator = env.allocator, .asset = FixedId(level), .type = {}},
+                                  scene.tracker)
+            .Error();
+    };
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::Unsupported);
+
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    const LevelViewportPanelArgs args{
+        .views = &scene.views, .commands = &scene.commands, .tracker = &scene.tracker};
+    auto panel = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                        shaper.Value(), args);
+    REQUIRE(panel);
+    REQUIRE(panel.Value()->Initialize());
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::Unsupported);
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    CHECK(errorOf(ViewportPanelLevelId + 1) == ErrorCode::Unsupported);
+    // 맞는 레벨이면 장면 렌더 서비스가 있어야 한다.
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::NotReady);
+    REQUIRE(scene.levels->Close(true));
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::Unsupported);
+    panel.Value().Reset();
+}
+
+// 찍는 중에 레벨이 닫히면 view를 놓고 끝난다. 다 찍기 전에 버려도 남는 것이 없다.
+TEST(LevelThumbnail_StopsWhenLevelCloses) {
+    constexpr int32 ImageSize = 256;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    const LevelViewportPanelArgs args{
+        .views = &scene.views, .commands = &scene.commands, .tracker = &scene.tracker};
+    auto panel = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                        shaper.Value(), args);
+    REQUIRE(panel);
+    REQUIRE(panel.Value()->Initialize());
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+
+    render::testing::RecordingDevice device(env.allocator);
+    render::RenderLane lane(env.allocator, device);
+    render::RenderLaneConfig config;
+    config.mode = render::RenderLaneMode::Inline;
+    config.hangTimeoutMs = 0;
+    REQUIRE(lane.Start(config));
+    {
+        ui::UiLaneRenderer uiLane(env.allocator);
+        ui::LaneUiRenderer renderer(env.allocator, lane, uiLane);
+        WorkerScheduler scheduler(env.allocator);
+        render::SceneLaneRenderer sceneLane(
+            env.allocator, render::RendererDesc{&scheduler, render::DefaultFrameSlots},
+            render::RendererGpuDesc{});
+        ShellSceneRendering scenes(env.allocator, lane, device, sceneLane, renderer);
+        const AssetThumbnailArgs thumbnail{.allocator = env.allocator,
+                                           .asset = FixedId(ViewportPanelLevelId),
+                                           .type = {},
+                                           .preview = {.scenes = &scenes},
+                                           .maxSize = ImageSize};
+        auto target = scenes.CreateRenderTarget(static_cast<uint32>(ImageSize),
+                                                static_cast<uint32>(ImageSize));
+        REQUIRE(target);
+
+        auto made = MakeLevelThumbnail(thumbnail, scene.tracker);
+        REQUIRE(made);
+        AssetThumbnailJob& job = *made.Value();
+        IntVec2 size;
+        auto prepared = job.Prepare(size);
+        REQUIRE(prepared);
+        CHECK(prepared.Value());
+        CHECK(size == IntVec2(ImageSize, ImageSize));
+        REQUIRE(job.Draw(target.Value()));
+        CHECK(scenes.Views().ViewCount(*scene.levels->GetWorld()) == 1);
+        auto drawn = job.IsDrawn();
+        REQUIRE(drawn);
+        CHECK(!drawn.Value());
+        REQUIRE(scene.levels->Close(true));
+        CHECK(scenes.Views().Size() == 0);
+        CHECK(job.IsDrawn().Error() == ErrorCode::Unsupported);
+        CHECK(job.Prepare(size).Error() == ErrorCode::Unsupported);
+        // 다시 열어도 앞의 일감은 끝난 것이다.
+        REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+        CHECK(job.Draw(target.Value()).Error() == ErrorCode::Unsupported);
+        made.Value().Reset();
+
+        auto dropped = MakeLevelThumbnail(thumbnail, scene.tracker);
+        REQUIRE(dropped);
+        REQUIRE(dropped.Value()->Draw(target.Value()));
+        dropped.Value().Reset();
+        CHECK(scenes.Views().Size() == 0);
+        REQUIRE(scene.levels->Close(true));
+        scenes.ReleaseRenderTarget(target.Value());
+    }
+
+    REQUIRE(lane.Shutdown());
+    panel.Value().Reset();
 }
 
 // 다시 구울 물체가 있으면 왼쪽 위에 알린다(Docs/Design/Ignis 14.16.7절).

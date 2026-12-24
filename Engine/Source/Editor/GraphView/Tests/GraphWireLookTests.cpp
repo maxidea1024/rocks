@@ -42,6 +42,10 @@ TEST(GraphView_WireLook) {
     const GraphWireLook disabled = ComputeWireLook(Base, PinKind::Flow, false, true);
     CHECK(SameColor(disabled.color, {0.2f, 0.4f, 0.1f, 0.5f}));
     CHECK(Near(disabled.thickness, 0.5f));
+    // 쓰이지 않는 핀에 닿은 선은 색만 흐리다(UE FMaterialGraphConnectionDrawingPolicy).
+    const GraphWireLook inactive = ComputeWireLook(Base, PinKind::Data, false, false, true);
+    CHECK(SameColor(inactive.color, editor::GraphInactiveWireColor));
+    CHECK(Near(inactive.thickness, editor::GraphDataWireThickness));
 }
 
 // 시간 비율: 0.75초까지 0, 그 뒤 0.6초 동안 SmoothStep(가운데 0.5), 끝나면 1이다.

@@ -923,19 +923,33 @@ void GraphCanvas::AddArrangeEntries(ui::MenuBuilder& menu) noexcept {
 }
 
 void GraphCanvas::AddStraightenPinEntries(ui::MenuBuilder& menu) noexcept {
-    if (contextLinks_.IsEmpty() || !EditIdle()) {
+    // 숨은 핀의 선은 그리지 않으므로 펼 것이 없다.
+    const auto drawn = [this](const nodegraph::GraphEdge& edge) noexcept {
+        return PinEndpoint({edge.fromNode, edge.fromPin, nodegraph::PinDirection::Output}) &&
+               PinEndpoint({edge.toNode, edge.toPin, nodegraph::PinDirection::Input});
+    };
+    bool any = false;
+    for (const nodegraph::GraphEdge& edge : contextLinks_) {
+        any = any || drawn(edge);
+    }
+
+    if (!any || !EditIdle()) {
         return;
     }
 
     menu.AddSubMenu(
         Text(ArrangeStraightenMenu),
-        ui::MenuFill::CreateLambda([this](ui::MenuBuilder& sub) noexcept {
+        ui::MenuFill::CreateLambda([this, drawn](ui::MenuBuilder& sub) noexcept {
             sub.AddEntry(Text(ArrangeStraightenAll),
                          {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
                               ArrangeLogResult("straighten pin connections",
                                                StraightenPinConnections(contextPin_));
                           })});
             for (usize index = 0; index < contextLinks_.Size(); ++index) {
+                if (!drawn(contextLinks_[index])) {
+                    continue;
+                }
+
                 sub.AddEntry(contextStraightenLabels_[index],
                              {.execute = Delegate<void()>::CreateLambda([this, index]() noexcept {
                                   ArrangeLogResult(

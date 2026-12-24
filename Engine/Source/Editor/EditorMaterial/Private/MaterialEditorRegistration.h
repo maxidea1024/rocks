@@ -144,6 +144,7 @@ private:
     AssetKindToken kind_;
     ShellExtensionToken editor_;
     ShellExtensionToken preSave_;
+    ShellExtensionToken thumbnail_;
     CommandSetToken commandsToken_;
     MenuOwnerToken menuOwner_;
 };

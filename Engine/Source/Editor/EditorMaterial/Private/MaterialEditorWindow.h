@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
@@ -23,14 +24,19 @@ class CommandList;
 class CommandSet;
 class DockManager;
 class Element;
+class UiTimer;
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
+class EditCommands;
+class EditDocument;
 class GraphCanvas;
+class GraphNodeEditing;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialEditorPreferences;
+class MaterialPinPresenter;
 class MaterialPreview;
 class ShellExtensions;
 struct PanelSelfCheckContext;
@@ -62,6 +68,9 @@ struct MaterialEditorWindowArgs {
 // 클립보드(5.8절 ME1c2b 세부 6): 창이 조각 JSON 문맥(에셋 Registry의 Name pool·Registry·접근
 // 문맥)을 쥐고 캔버스에 OS 클립보드로 단다(출처는 그래프 세션의 에셋 id). 결과 노드는 정의에
 // 복제 능력이 없어 Copy가 빼고 붙여넣기가 거부한다(세부 7 — UE CanDuplicateNode 거짓).
+//
+// Details 대상(7.3절 6): 캔버스에서 고른 노드의 속성이다. 고른 것이 없거나 결과 노드가 들어 있으면
+// 머티리얼이다. 선택 통지 다음 프레임에 바꾼다.
 //
 // 수명: 독 영역·탭 내용은 창이 쥔다(탭 생성기가 내용 SharedPtr과 세부 내용의 lease를 쥔다 — 창이
 // 부서질 때까지 Inspector 코드를 보존한다). 이 객체는 host가 쥔 release가 쥐고 release 뒤 부서진다.
@@ -100,6 +109,24 @@ public:
         return details_.element;
     }
 
+    // 결과 노드와 속성 노드의 핀 모양이다(8장 — 시험·self-test).
+    const MaterialPinPresenter* Pins() const noexcept {
+        return pins_.Get();
+    }
+
+    // Details가 보이는 노드의 대리 편집이다(시험 — 세부 공장이 대상을 바꾸지 못하면 null).
+    GraphNodeEditing* NodeDetails() const noexcept {
+        return nodes_.Get();
+    }
+
+    // Details가 고른 노드를 보이는지다(거짓이면 머티리얼).
+    bool IsShowingNodes() const noexcept {
+        return showingNodes_;
+    }
+
+    // 미룬 Details 바꾸기와 다시 읽기를 지금 한다(프레임 없는 시험·self-test).
+    void FlushDetails() noexcept;
+
     // Viewport 탭의 미리보기다(툴바 묶음·시험).
     const SharedPtr<MaterialPreview>& Preview() const noexcept {
         return preview_;
@@ -125,6 +152,18 @@ private:
     Result<void> BuildGraph(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
+    // 고른 노드를 Details에 잇는다(MaterialEditorWindowDetails.cpp — 결과 노드 종류를 정한 뒤).
+    Result<void> BuildNodeDetails(const MaterialEditorWindowArgs& args) noexcept;
+    // 다음 프레임에 FlushDetails를 부른다.
+    void ScheduleDetails() noexcept;
+    // 지금 선택을 Details에 보인다. 오류: 대리 값을 끄는 중이거나 문서를 다른 쪽이 잡음 Busy, 그
+    // 밖은 읽기·대상 바꾸기의 오류.
+    Result<void> ShowSelection() noexcept;
+    Result<void> ShowMaterial() noexcept;
+    // Details 탭이 뒤에 있으면 앞으로 가져와 깜빡인다.
+    void RevealDetails() noexcept;
+    // 선택 통지와 예약을 끊는다.
+    void StopDetails() noexcept;
     // 클립보드 self-check다(ME1c2b2 — 5.10절). 실패는 Error 로그와 거짓이다.
     bool SelfCheckClipboard() noexcept;
     // 읽기 전용 self-check다(MaterialEditor 5.7절 ME1b4 세부 6): 그래프 모델이 읽기 전용이고,
@@ -136,6 +175,24 @@ private:
     // 연 메뉴로 Constant3을 더하면 새 노드가 그 입력에 이어지고 undo 하나로 되돌아간다. 실패는
     // Error 로그와 거짓이다.
     bool SelfCheckNodeMenu() noexcept;
+    // 보기 가운데에서 연 노드 메뉴로 이름이 name인 항목을 더한다(pins는 메뉴를 연 핀 — 오른쪽
+    // 클릭·핀 끌기와 같은 길).
+    bool AddNodeFromMenu(Span<const GraphPinRef> pins, StringView name) noexcept;
+    // 하나만 고른 노드의 속성 바이트를 out에 읽는다(self-check용 — 못 읽으면 거짓).
+    bool ReadSelectedNode(Array<uint8>& out) const noexcept;
+    // 하나만 고른 노드의 속성 바이트가 bytes인지다.
+    bool SelectedNodeIs(Span<const uint8> bytes) const noexcept;
+    // 노드 속성 self-check다(MaterialEditor 7.5절 ME2b·ME2d): 새 Constant3을 고르면 Details가 그
+    // 속성이고, 색 바꾸기와 기준값 되돌리기가 undo 하나씩이며, 끄는 동안 노드가 따라 바뀌고
+    // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께
+    // 갖는다. 그래프는 처음과 같아진다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckNodeDetails(const PanelSelfCheckContext& context) noexcept;
+    // 결과 노드 핀 self-check다(MaterialEditor 8.4절): 결과 노드가 규칙이 정한 핀만 보이고,
+    // Surface를 잇거나 Use Material Attributes를 켜면 핀이 바뀌며 undo 하나로 되돌아간다. 프레임을
+    // 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckOutputPins(const PanelSelfCheckContext& context) noexcept;
+    // 결과 노드에 있는 핀이 규칙이 보이라고 한 핀과 같은지다.
+    bool ResultPinsFollowRules(Guid result) const noexcept;
     // 결과 노드의 첫 입력 핀이다(없거나 읽지 못하면 빈 Optional).
     Optional<GraphPinRef> ResultFirstInput() const noexcept;
     // 지금 그래프에 from 노드 → to 핀 간선이 있는지다.
@@ -153,8 +210,17 @@ private:
     AssetDetailsContent details_{};
     SharedPtr<GraphSessionModel> model_;
     SharedPtr<GraphCanvas> canvas_;
+    // 머티리얼 설정에 따라 결과 노드 핀을 숨기고 흐리게 한다(8장 — Release가 캔버스에서 뗀다).
+    SharedPtr<MaterialPinPresenter> pins_;
     SharedPtr<MaterialPreview> preview_;
     SharedPtr<ui::DockManager> docks_;
+    // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).
+    UniquePtr<GraphNodeEditing> nodes_;
+    SharedPtr<ui::UiTimer> detailsTimer_;
+    // 선택이 바뀌었는데 Details가 아직 따라가지 않았다.
+    bool selectionPending_ = false;
+    // Details의 대상이 노드다.
+    bool showingNodes_ = false;
     // 창 명령 목록이다(캔버스를 약하게 잡는다 — 이 창보다 오래 산다,
     // MakeMaterialEditorCommandList).
     SharedPtr<ui::CommandList> commands_;
@@ -164,6 +230,10 @@ private:
     AssetId asset_{};
     // 클립보드 출처 에셋 id다(asset_의 값 — self-check가 본다).
     Guid clipboardAsset_{};
+    // 머티리얼 문서와 그 명령이다(self-check가 설정을 바꾼다 — Release가 놓는다).
+    EditDocument* document_ = nullptr;
+    EditCommands* edits_ = nullptr;
+    ObjectHandle material_{};
     // 결과 노드 종류 이름이다(BuildCommands가 찾는다).
     Name outputType_{};
     bool released_ = false;

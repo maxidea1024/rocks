@@ -81,13 +81,13 @@
     - MaterialSchema는 편집기 의존이 없어야 하므로 시각을 거기 두지 않는다.
   - 진단 표지는 MaterialCompiler 진단(E4)이다(ME5).
   - 키 눌러 노드 만들기(1.4절 `[MaterialEditorSpawnNodes]`, UE 키 표 그대로)는 ME3이다.
-- **MED6 Details.** Inspector 하나다(UE와 같은 고르기 규칙 — 1.5절). 고를 때마다 Details 탭을 앞으로 가져온다(UE `FocusDetailsPanel`).
+- **MED6 Details.** Inspector 하나다(UE와 같은 고르기 규칙 — 1.5절). 고를 때마다 Details 탭을 앞으로 가져온다(UE `FocusDetailsPanel`). ME2 세부는 [7장](07-NodeDetails.ko.md)이다.
   - 선택 없음·결과 노드: 머티리얼 에셋 객체다. `graph`·`layout`처럼 그래프 화면이 고치는 필드는 Edit 노출이 없어 행이 없다(Inspector는 노출 필드만 보인다 — 5.1절).
   - ME1 동안(ME2 전)은 무엇을 골라도 머티리얼 에셋 객체다. 아래 노드·여럿·주석 규칙은 ME2부터다.
   - 노드 하나:
     - 그 노드 속성 struct를 보인다(MaterialSchema 노드 정의의 리플렉션 struct — Record 바이트를 풀어 보임).
-    - Inspector 대상은 지금 `ObjectHandle`뿐이다. ME2가 먼저 struct 값 대상(타입 + 바이트 + 고침 대리자)을 Inspector에 더한다.
-    - 고치면 대리자가 `SetNodeProperties` 명령 하나로 다시 쓴다.
+    - 노드마다 대리 객체를 만들어 Inspector에 넘긴다(7장 MED19).
+    - 고치면 `SetNodeProperties` 명령 하나로 다시 쓴다.
   - 여럿:
     - 같은 종류면 그 종류의 공통 속성이다.
     - 종류가 섞이면 모든 노드 공통 필드만 보인다. UE와 같이 Desc(노드 설명 — 말풍선 글 `NodeLayout.bubble`) 하나다(1.5절).

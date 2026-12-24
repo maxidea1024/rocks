@@ -145,7 +145,7 @@ UI 몫은 `PropertyGrid`(35장 — UW4d3·PGM)가 채웠다. 남은 것은 리�
 |---|---|---|
 | `FDragDropOperation`·`DetectDrag`·drag 이벤트 | drag·drop 기반 | **있음** UW4g(29장): `DragOperation`·`detectDrag`·`beginDrag`, Element drag 가상 함수, Application 라우팅 |
 | `FDecoratedDragDropOp` | 커서 옆 장식 | **있음** `DragDecorator` |
-| `FAssetDragDropOp`·Actor·Class drag op | 자산·액터 끌기 | **부분** Strata Outliner `OutlinerDragOperation`(ST9a4b — Actor 부착), 에셋·폴더 `AssetDragOperation`(EditorFramework `DragDrop/` — Asset Browser가 시작하고, 폴더 옮기기와 SoundGraph 편집기가 받는다) |
+| `FAssetDragDropOp`·Actor·Class drag op | 자산·액터 끌기 | **부분** Strata Outliner `OutlinerDragOperation`(ST9a4b — Actor 부착), 에셋·폴더 `AssetDragOperation`(EditorFramework `DragDrop/` — Asset Browser가 시작하고, 폴더 옮기기, SoundGraph 편집기, Inspector 에셋 칸(Strata 33.13절 11)이 받는다). 레벨 viewport와 머티리얼 캔버스에 놓기는 아직 없다 |
 | `SDropTarget`·`SAssetDropTarget` | drop 받는 칸 | **부분**. drop 칸 상태가 bool 하나다 — Candidate·Active·Rejected·세션별 상태는 DT1–DT3(36장) |
 | `FDelayedDrag` | 문턱 넘어야 drag | **있음** `detectDrag` 문턱(`PointerDragThreshold`) |
 | OS 파일 drop | 탐색기에서 끌어 임포트 | **있음** `OsFileDragOperation`(갤러리 끌기 견본 파일 칸 — Asset Browser 임포트는 Strata ST8c) |

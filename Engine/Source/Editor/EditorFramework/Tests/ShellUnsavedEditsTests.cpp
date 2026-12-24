@@ -233,6 +233,47 @@ TEST(ShellUnsavedEdits_ShowsEachChange) {
     CHECK(!rig.FileExists(first.View()) && rig.CopyCount() == 2);
 }
 
+// 보이는 편집본마다 번호가 있고, 저장된 모습으로 돌아가면 0이다. 돌아가는 알림이 늦으면 그동안은
+// 돌리는 중이다.
+TEST(ShellUnsavedEdits_NumbersShownVersions) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    CHECK(edits.VersionOf(FixedId(HeroEditId)) == 0);
+    uint64 revision = edits.Revision();
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    const uint64 first = edits.VersionOf(FixedId(HeroEditId));
+    CHECK(first != 0 && first != ShellUnsavedEdits::ReturningVersion);
+    CHECK(edits.VersionOf(FixedId(OtherEditId)) == 0);
+    CHECK(edits.Revision() != revision);
+    revision = edits.Revision();
+    edits.Tick();
+    CHECK(edits.Revision() == revision);
+
+    // 거부된 사본은 번호를 바꾸지 않는다.
+    rig.host.useError = ErrorCode::OutOfMemory;
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    edits.Tick();
+    CHECK(edits.VersionOf(FixedId(HeroEditId)) == first);
+    rig.host.useError = ErrorCode::None;
+    REQUIRE(rig.Edit(HeroEditId, 7));
+    edits.Tick();
+    CHECK(edits.VersionOf(FixedId(HeroEditId)) != first);
+
+    REQUIRE(rig.Save(HeroEditId));
+    rig.host.refreshError = ErrorCode::OutOfMemory;
+    edits.Tick();
+    CHECK(edits.VersionOf(FixedId(HeroEditId)) == ShellUnsavedEdits::ReturningVersion);
+    revision = edits.Revision();
+    rig.host.refreshError = ErrorCode::None;
+    edits.Tick();
+    CHECK(edits.VersionOf(FixedId(HeroEditId)) == 0);
+    CHECK(edits.Revision() != revision);
+}
+
 // 고치는 도중에는 쓰지 않는다. 앞의 편집본이 나올 때까지의 변경은 마지막 상태 하나로 합쳐진다. 다른
 // 에셋의 첫 편집본은 기다리지 않는다.
 TEST(ShellUnsavedEdits_WaitsAndMerges) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Inspector/InspectorAssetContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
@@ -367,9 +368,8 @@ public:
     // NotReady, 값 다름·빈 값·색인에 없음 NotFound, 행 조건은 AssetChoices와 같다, 여는 쪽 오류.
     Result<void> EditAsset() const noexcept;
 
-    // 에셋 문맥의 셸 에셋 브라우저 연결이다(에셋 칸 메뉴 Browse 선택기 — 없거나 handle이 비면
-    // null).
-    ShellAssetBrowsing* AssetBrowsing() const noexcept;
+    // 에셋 문맥이다(에셋 칸의 Browse 선택기·썸네일 — handle이 비면 빈 문맥).
+    InspectorAssetContext AssetContext() const noexcept;
 
     // 쓸 수 있는 값 행인지다(아래 쓰기 오류가 없을 때 참 — 명령 검증은 따로다).
     bool IsEditable() const noexcept;

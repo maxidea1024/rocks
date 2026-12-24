@@ -2,6 +2,7 @@
 
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Editors/InspectorAssetCombo.h"
+#include "../Private/Editors/InspectorAssetLine.h"
 #include "../Private/InspectorBuilder.h"
 
 #include <AssetTestFixtures/AssetTestFixtures.module.generated.h>
@@ -9,15 +10,18 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <Inspector/InspectorAssetReferenceCell.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
+#include <UiCore/DragEvent.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Frame.h>
-#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
 
@@ -54,6 +58,7 @@ constexpr StringView AnyAssetRow = "CommandShapeProbeComponent/Assets/anyAsset";
 constexpr StringView KindAssetRow = "CommandShapeProbeComponent/Assets/kindAsset";
 constexpr StringView PlainOnlyRow = "CommandShapeProbeComponent/Assets/plainOnly";
 constexpr StringView KindRow = "CommandShapeProbeComponent/Kinds/kind";
+constexpr StringView LinkRow = "CommandShapeProbeComponent/Asset Link/link";
 constexpr StringView BrowserPanel = "AssetBrowser";
 
 constexpr uint64 ZetaBoltId = 7101;
@@ -205,23 +210,58 @@ bool WriteAsset(InspectorSource& source, StringView row, ValueKind kind, uint64 
 }
 
 // row 값 칸(참조 줄)이다. 칸 Element를 holder에 쥐고 줄을 돌려준다(아니면 null).
-ui::HorizontalStack* MakeLine(Fixture& fixture, InspectorSource& source, StringView row,
-                              SharedPtr<ui::Element>& holder) noexcept {
+ui::StackPanel* MakeLine(Fixture& fixture, InspectorSource& source, StringView row,
+                         SharedPtr<ui::Element>& holder) noexcept {
     auto element =
         source.MakeValueElement(Describe(source, source.FindKey(row)), fixture.allocator);
     CHECK(element.IsOk());
     holder = element ? element.Value() : SharedPtr<ui::Element>{};
-    auto* line = ui::ElementCast<ui::HorizontalStack>(holder.Get());
+    auto* line = ui::ElementCast<ui::StackPanel>(holder.Get());
     return line != nullptr && line->ChildCount() > BrowseChild ? line : nullptr;
 }
 
-editor::InspectorAssetMenu* MenuOf(ui::HorizontalStack& line) noexcept {
+editor::InspectorAssetMenu* MenuOf(ui::StackPanel& line) noexcept {
     auto* combo = ui::ElementCast<editor::InspectorAssetCombo>(line.ChildAt(ComboChild));
     return combo != nullptr ? combo->Menu().Get() : nullptr;
 }
 
-ui::Button* ButtonOf(ui::HorizontalStack& line, usize child) noexcept {
+ui::Button* ButtonOf(ui::StackPanel& line, usize child) noexcept {
     return ui::ElementCast<ui::Button>(line.ChildAt(child));
+}
+
+// items를 끄는 끌기 사건이다.
+ui::DragEvent DragOf(Fixture& fixture, const SharedPtr<ui::TextShaper>& shaper,
+                     std::initializer_list<editor::AssetDragItem> items) noexcept {
+    ui::DragEvent event{};
+    auto operation = SharedPtr<editor::AssetDragOperation>::TryMake(fixture.allocator,
+                                                                    fixture.allocator, shaper);
+    CHECK(operation.IsOk() &&
+          operation.Value()
+              ->Initialize(Span<const editor::AssetDragItem>(items.begin(), items.size()),
+                           Text::FromValue(items.begin()->path))
+              .IsOk());
+    if (operation) {
+        event.operation = SharedPtr<ui::DragOperation>(operation.Value());
+    }
+
+    return event;
+}
+
+// link struct의 에셋 칸이다(EditableAsset만).
+Result<editor::InspectorValueCell> MakeLinkCell(const editor::InspectorValueArgs& args) noexcept {
+    return editor::MakeAssetReferenceCell(
+        args, {.assetMember = "asset",
+               .classMember = "typeName",
+               .allowedType = GeneratedType<asset_fixture::EditableAsset>::Id()});
+}
+
+// 맞는 에셋이 없는 형식의 link 칸이다.
+Result<editor::InspectorValueCell>
+MakeClosedLinkCell(const editor::InspectorValueArgs& args) noexcept {
+    return editor::MakeAssetReferenceCell(
+        args, {.assetMember = "asset",
+               .classMember = "typeName",
+               .allowedType = GeneratedType<asset_fixture::EditableLinkAsset>::Id()});
 }
 
 void Press(ui::Button& button) noexcept {
@@ -294,7 +334,7 @@ TEST(InspectorAssetRef_ValueCell) {
           ui::PropertyGridAssetValueWidth);
 
     SharedPtr<ui::Element> cell;
-    ui::HorizontalStack* line = MakeLine(scene.fixture, source, IconRow, cell);
+    ui::StackPanel* line = MakeLine(scene.fixture, source, IconRow, cell);
     REQUIRE(line != nullptr);
     editor::InspectorAssetMenu* menu = MenuOf(*line);
     REQUIRE(menu != nullptr);
@@ -398,7 +438,7 @@ TEST(InspectorAssetRef_Menu) {
 
     // Copy → Clear → Paste가 값을 되돌린다. 해석되지 않는 클립보드는 Paste가 꺼지고 쓰지 않는다.
     SharedPtr<ui::Element> cell;
-    ui::HorizontalStack* line = MakeLine(scene.fixture, source, IconRow, cell);
+    ui::StackPanel* line = MakeLine(scene.fixture, source, IconRow, cell);
     REQUIRE(line != nullptr && MenuOf(*line) != nullptr);
     editor::InspectorAssetMenu& menu = *MenuOf(*line);
     REQUIRE(menu.CanCopy());
@@ -486,6 +526,134 @@ TEST(InspectorAssetRef_Menu) {
     scene.browsing.SetPickerSource(nullptr, {});
 }
 
+// 끌어 놓기(33.13절 10): Asset Browser의 끌기를 칸 어디에나 놓는다. 에셋 하나를 끌 때만 받고(UE),
+// 맞으면 값을 쓰고 undo 하나다. 함께 끈 폴더는 세지 않는다. 맞지 않는 형식·읽기 전용은 거절하고
+// 쓰지 않는다. 폴더만·에셋 여럿·다른 끌기는 모른 척한다.
+TEST(InspectorAssetRef_Drop) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.fixture.allocator;
+    InspectorSource source(allocator);
+    const ObjectHandle one[] = {scene.first};
+    REQUIRE(scene.Target(source, one));
+    CellSetup setup(scene.fixture, source);
+    REQUIRE(setup.ready);
+
+    SharedPtr<ui::Element> cell;
+    REQUIRE(MakeLine(scene.fixture, source, IconRow, cell) != nullptr);
+    auto* line = ui::ElementCast<editor::InspectorAssetLine>(cell.Get());
+    REQUIRE(line != nullptr);
+    CHECK(line->OnDragOver(ui::DragEvent{}) == ui::DragOverReply::Unhandled);
+    CHECK(!line->OnDrop(ui::DragEvent{}));
+
+    // 폴더는 경로가 에셋과 같아도 에셋이 아니다(id가 없다).
+    const ui::DragEvent folder =
+        DragOf(scene.fixture, setup.shaper, {{.path = "/Game/Alpha/Anchor"}});
+    CHECK(line->OnDragOver(folder) == ui::DragOverReply::Unhandled && !line->OnDrop(folder));
+    const editor::AssetDragItem anchor{.path = "/Game/Alpha/Anchor", .asset = FixedId(AnchorId)};
+    const editor::AssetDragItem bolt{.path = "/Game/Zeta/Bolt", .asset = FixedId(ZetaBoltId)};
+    const ui::DragEvent many = DragOf(scene.fixture, setup.shaper, {anchor, bolt});
+    CHECK(line->OnDragOver(many) == ui::DragOverReply::Unhandled && !line->OnDrop(many));
+    // 끄는 사이에 사라진 에셋은 받지 않는다.
+    const ui::DragEvent missing =
+        DragOf(scene.fixture, setup.shaper,
+               {{.path = "/Game/Alpha/Missing", .asset = FixedId(MissingId)}});
+    CHECK(line->OnDragOver(missing) == ui::DragOverReply::Reject && !line->OnDrop(missing));
+    CHECK(scene.fixture.History().UndoCount() == 0);
+
+    const ui::DragEvent asset =
+        DragOf(scene.fixture, setup.shaper, {{.path = "/Game/Alpha"}, anchor});
+    CHECK(line->OnDragOver(asset) == ui::DragOverReply::Accept);
+    line->OnDragLeave(asset);
+    REQUIRE(line->OnDrop(asset));
+    CHECK(ReadValue(source, IconRow, allocator).guid == FixedId(AnchorId).value);
+    CHECK(scene.fixture.History().UndoCount() == 1);
+
+    // 맞지 않는 형식이다.
+    REQUIRE(MakeLine(scene.fixture, source, KindAssetRow, cell) != nullptr);
+    line = ui::ElementCast<editor::InspectorAssetLine>(cell.Get());
+    REQUIRE(line != nullptr);
+    CHECK(line->OnDragOver(asset) == ui::DragOverReply::Reject && !line->OnDrop(asset));
+    CHECK(scene.fixture.History().UndoCount() == 1);
+
+    // 읽기 전용 칸이다.
+    auto locked = editor::InspectorAssetMenu::ForField(
+        allocator, source.Handle(source.FindKey(IconRow)), {}, true);
+    REQUIRE(locked.IsOk());
+    CHECK(locked.Value()->CheckDrop(FixedId(AnchorId)).Error() == ErrorCode::PermissionDenied);
+}
+
+// struct를 대신하는 에셋 칸(33.13절 11): 멤버 행이 없고 폭은 등록한 폭이다. 고르면 에셋과 형식
+// 이름을 undo 하나로 쓰고, 지우면 둘 다 빈다. 허용 형식 밖은 고를 수 없다. 공장이 없으면 멤버
+// 행이 보인다.
+TEST(InspectorAssetRef_StructCell) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.fixture.allocator;
+    InspectorSource source(allocator);
+    const ObjectHandle one[] = {scene.first};
+    REQUIRE(scene.Target(source, one));
+    CellSetup setup(scene.fixture, source);
+    REQUIRE(setup.ready);
+    const uint64 key = source.FindKey(LinkRow);
+    REQUIRE(key != 0);
+    CHECK(source.ChildCount(key) == 2);
+
+    const TypeId linkType = GeneratedType<world_fixture::CommandShapeAssetLink>::Id();
+    REQUIRE(
+        setup.editors
+            .RegisterStruct(linkType, "Tests", &MakeLinkCell,
+                            {.showMembers = false, .valueWidth = ui::PropertyGridAssetValueWidth})
+            .IsOk());
+    CHECK(source.ChildCount(key) == 0 && source.ChildKey(key, 0) == 0);
+    CHECK(Describe(source, key).valueWidth == ui::PropertyGridAssetValueWidth);
+
+    const editor::FieldHandle link = source.Handle(key);
+    const auto typeName = [&]() noexcept {
+        FieldValue value(allocator);
+        String text(allocator);
+        CHECK(link.Child("typeName").Read(value).IsOk());
+        if (value.name.IsValid()) {
+            CHECK(link.NameText(value.name, text).IsOk());
+        }
+
+        return text;
+    };
+    const auto asset = [&]() noexcept {
+        FieldValue value(allocator);
+        CHECK(link.Child("asset").Read(value).IsOk());
+        return value.guid;
+    };
+
+    SharedPtr<ui::Element> cell;
+    ui::StackPanel* line = MakeLine(scene.fixture, source, LinkRow, cell);
+    REQUIRE(line != nullptr && MenuOf(*line) != nullptr);
+    editor::InspectorAssetMenu& menu = *MenuOf(*line);
+    CHECK(menu.Label().SourcePattern() == StringView("None") && menu.CanClear());
+    menu.Pick(FixedId(AnchorId));
+    CHECK(asset() == FixedId(AnchorId).value && typeName().View() == StringView("EditableAsset"));
+    CHECK(scene.fixture.History().UndoCount() == 1);
+    CHECK(menu.Label().SourcePattern() == StringView("Anchor"));
+
+    // 색인에 없는 에셋은 형식을 몰라 쓰지 않는다.
+    menu.Pick(FixedId(MissingId));
+    CHECK(asset() == FixedId(AnchorId).value && scene.fixture.History().UndoCount() == 1);
+    REQUIRE(scene.browser.Pick({MissingId, ZetaBoltId}));
+    menu.UseSelected();
+    CHECK(asset() == FixedId(ZetaBoltId).value);
+    menu.Clear();
+    CHECK(asset() == Guid{} && typeName().IsEmpty());
+
+    // 허용 형식 밖이다.
+    CHECK(setup.editors.UnregisterOwner("Tests") == 1);
+    REQUIRE(setup.editors.RegisterStruct(linkType, "Tests", &MakeClosedLinkCell).IsOk());
+    CHECK(source.ChildCount(key) == 2);
+    line = MakeLine(scene.fixture, source, LinkRow, cell);
+    REQUIRE(line != nullptr && MenuOf(*line) != nullptr);
+    CHECK(MenuOf(*line)->CheckDrop(FixedId(AnchorId)).Error() == ErrorCode::TypeMismatch);
+    CHECK(setup.editors.UnregisterOwner("Tests") == 1);
+}
+
 // Use Selected는 브라우저 선택 순서에서 처음 맞는 에셋을 쓰고(색인에 없는 것은 건너뛴다, 맞는 것이
 // 없으면 쓰지 않는다), 찾아가기는 브라우저에 값 에셋을 보이게 한다(값 다름·빈 값 NotFound, 브라우저
 // 연결이 없으면 NotReady).
@@ -511,7 +679,7 @@ TEST(InspectorAssetRef_UseSelectedAndBrowse) {
     CHECK(kind.SelectedAsset().Error() == ErrorCode::NotFound);
 
     SharedPtr<ui::Element> cell;
-    ui::HorizontalStack* line = MakeLine(scene.fixture, source, IconRow, cell);
+    ui::StackPanel* line = MakeLine(scene.fixture, source, IconRow, cell);
     REQUIRE(line != nullptr && ButtonOf(*line, UseChild) != nullptr);
     Press(*ButtonOf(*line, UseChild));
     CHECK(scene.fixture.History().NextUndoTitle() == StringView("Edit Icon"));

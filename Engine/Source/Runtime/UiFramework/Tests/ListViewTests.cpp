@@ -699,6 +699,13 @@ TEST(UiFramework_MultiSelectionSurvivesRecyclingAndReportsAlignedScroll) {
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(reported == 51 && view.ItemAtRow(1).key == 51 && source.created == 3);
     CHECK(!view.IsItemVisible(1) && view.IsSelected(1) && view.IsSelected(3));
+    // 한 번만의 맞춤은 다음 요청에 남지 않는다.
+    REQUIRE(view.ScrollIndexIntoView(60, ScrollIntoViewAlignment::Start));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ItemAtRow(0).key == 61);
+    REQUIRE(view.ScrollIndexIntoView(50));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ItemAtRow(1).key == 51);
     REQUIRE(view.ScrollIndexIntoView(0));
     view.CancelScrollIntoView();
     REQUIRE(app.UpdatePaintCache(area, 1));
@@ -1828,6 +1835,14 @@ TEST(UiFramework_ListScrollBarFollowsWheelAndExpansion) {
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(view.ScrollOffset() > 0);
     CHECK(view.GetScrollBar()->Offset() == static_cast<float>(view.ScrollOffset() / 200.0));
+
+    // Ctrl+휠은 바깥에 넘긴다(타일 크기 바꾸기 — UE STableViewBase).
+    const double scrolled = view.ScrollOffset();
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)));
+    CHECK(!view.OnPointerEvent({.type = PointerEventType::Wheel, .position = {}, .wheel = -1})
+               .handled);
+    CHECK(view.ScrollOffset() == scrolled);
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)));
 
     // 펼치기 전 4행(40)은 넘치지 않는다. 1을 펼치면 6행(60)이라 막대가 보이고 손잡이는 50/60이다.
     source.roots = 4;

@@ -6,7 +6,7 @@
 
 에셋 편집기(정적 메시·스킨 메시·머티리얼·Plume·Prefab)의 미리보기 viewport가 함께 쓰는 바탕의 기준이다. 미리보기 World와 빛·하늘·바닥, viewport 요소, 고친 에셋을 다시 보이는 길을 정한다. 썸네일(ST8b)도 이 장면을 쓴다. 텍스처 편집기 미리보기는 World가 없으므로 이 장에서는 그리는 길만 정하고(48.6절), 화면은 텍스처 편집기 스펙이 정한다.
 
-상태: 개정 4(2026-12-23 — 하늘 회전 기본값). 개정 1(2026-12-22 — 첫 판). 사용자 지시(2026-12-22 "매터리얼, 텍스쳐 에디터에서 미리보기가 아직 구현이 안되어 있음", "스테이틱 메시도 없고", "권장안대로 하시오").
+상태: 개정 6(2026-12-23 — 처음 카메라 yaw 정정). 개정 4(2026-12-23 — 하늘 회전 기본값). 개정 1(2026-12-22 — 첫 판). 사용자 지시(2026-12-22 "매터리얼, 텍스쳐 에디터에서 미리보기가 아직 구현이 안되어 있음", "스테이틱 메시도 없고", "권장안대로 하시오").
 
 순서: AP1(엔진 콘텐츠) → AP2(장면·viewport) → 텍스처 편집기 → AP4(정적 메시) → AP5(머티리얼) → AP3(저장 전 편집본). AP3의 "저장하면 다시 보이기"는 AP4보다 먼저 한다(48.5절).
 
@@ -77,7 +77,7 @@
 4. **`EditorPreviewViewport`.** `EditorViewportView`와 등록 토큰, 안내 글을 묶은 요소다.
    - `SetTargetBounds(delegate)`·`RequestFrame()`: 편집기가 대상 경계를 답하는 함수를 준다. 로드 전에는 빈 값이다. 크기가 정해지고 경계가 나오는 첫 장면 프레임에 바닥과 카메라를 한 번 맞춘다(시간으로 기다리지 않는다).
    - 재료: `EditorPreviewViewportArgs`(scenes·views·commands·menus)다. `SetScene(scene)`이 view 등록 토큰을 걸고 `SetScene(nullptr)`이 놓는다. 장면은 viewport보다 오래 산다.
-   - 처음 방향은 UE 썸네일 궤도 기본값(Pitch −11.25°, Yaw −157.5°)이다. 에셋마다 저장하는 궤도 값은 ST8b가 더한다.
+   - 처음 방향은 UE 썸네일 궤도 기본값(Pitch −11.25°, Yaw −157.5°)이다. 궤도 yaw는 물체를 돌리는 각이므로 카메라 yaw는 `90 − (−157.5)` = −112.5°다. 에셋마다 저장하는 궤도 값은 ST8b가 더한다.
    - 키: 레벨 viewport와 같은 카메라 조작, F(대상 맞추기), K·L 끌기(하늘·빛 회전, 0.22°/픽셀).
    - 툴바: 메뉴 `AssetEditor.PreviewToolbar`의 묶음 `View`(Camera·View Modes·Show)와 `Settings`(Performance and Scalability·Settings)다. 편집기는 같은 메뉴에 자기 묶음을 더한다. LOD 메뉴는 `View` 뒤에 더해 UE처럼 Show와 Performance 사이에 선다([MeshEditor 13.4절](../MeshEditor/13-MX5SkeletalPreview.ko.md)). 자기 묶음의 글이 바뀌면 `EditorPreviewViewport::RefreshToolBar`를 부른다.
      - 레벨 viewport와 같은 항목을 `AppendEditorViewportToolbar`가 짓고, 같은 명령을 `MapEditorViewportViewCommands`가 묶는다. 두 viewport는 `EditorViewportToolbarTarget`으로 자기 view를 알린다.
@@ -141,6 +141,7 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 6 | 2026-12-23 | 처음 카메라 yaw 정정: −157.5° → −112.5°. UE의 궤도 yaw는 물체를 돌리는 각이다(`EditorViewportClient.cpp` `ComputeOrbitMatrix`). 머티리얼 미리보기의 평면도 새 방향을 본다 |
 | 5 | 2026-12-23 | `AssetEditorPreviewArgs::renderer`: 편집기가 자기 갱신 텍스처를 만들 때 쓰는 `UiRenderer`다. 받은 편집기는 창을 닫을 때 텍스처를 놓는다(SoundGraph 창의 Spectrogram, AudioSystem 3.60c.6절) |
 | 4 | 2026-12-23 | 화면 확인 반영: 하늘 회전 기본값 109.389° → 0°(배경 그림의 주 조명 자리에 맞춤). self-test 캡처는 머티리얼 셰이더 컴파일까지 기다린다(37장 STD321) |
 | 3 | 2026-12-23 | 정정: 미리보기 에셋을 `requiredAssets`에 넣지 않는다(에디터의 에셋 원천이 시작하지 못했다). 시험은 에셋 파일의 id를 본다 |

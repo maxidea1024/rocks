@@ -179,6 +179,8 @@ Result<void> AssetBrowserView::Initialize() noexcept {
         return resolved;
     }
 
+    AttachPreferences();
+    thumbnailSize_ = preferences_.Values().thumbnailSize;
     // 엔진 전용이면 엔진 콘텐츠를 늘 보인다(22.5절 ST8a4 9).
     engineOnly_ = session_.IsEngineOnly();
     showEngine_ = engineOnly_;
@@ -233,7 +235,7 @@ Result<void> AssetBrowserView::Initialize() noexcept {
                    ErrorCodeName(rebuilt.Error()));
     }
 
-    SetViewMode(AssetBrowserViewMode::Tiles);
+    SetViewMode(preferences_.Values().viewMode);
     // 처음 폴더는 프로젝트 /Game, 엔진 전용 /Engine이다(22.5절 ST8a4 8).
     Navigate(model_.FindFolderByPath(engineOnly_ ? EngineMount : GameMount), true);
     return Result<void>::Success();
@@ -574,11 +576,11 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
 
     if (ready) {
         tiles.Value()->SetSelectionOverlayEnabled(false);
-        ready = tiles.Value()->SetTileWidth(AssetBrowserTileWidth, false);
+        ready = tiles.Value()->SetTileWidth(AssetTileMetricsOf(thumbnailSize_).Width(), false);
     }
 
     if (ready) {
-        ready = tiles.Value()->SetRowHeight(AssetBrowserTileHeight);
+        ready = tiles.Value()->SetRowHeight(AssetTileMetricsOf(thumbnailSize_).Height());
     }
 
     if (ready) {
@@ -1051,6 +1053,9 @@ void AssetBrowserView::SetViewMode(AssetBrowserViewMode mode) noexcept {
         for (const uint64 key : previous->SelectedKeys()) {
             WarnFailure(current->SetItemSelection(key, true), "restore the selection");
         }
+
+        // 숨은 보기의 행이 썸네일을 계속 만들게 하지 않는다.
+        previous->ReleaseAllRows();
     }
 
     // 타일 보기는 Name 오름차순이다 — 그 밖의 정렬은 되돌린다(견본 D14).
@@ -1150,7 +1155,8 @@ void AssetBrowserView::RefreshAssets(bool keepScroll) noexcept {
 
     ui::ListView* view = AssetView();
     const bool tile = mode_ == AssetBrowserViewMode::Tiles;
-    const double rowHeight = tile ? AssetBrowserTileHeight : AssetBrowserListRowHeight;
+    const double rowHeight =
+        tile ? AssetTileMetricsOf(thumbnailSize_).Height() : AssetBrowserListRowHeight;
     const uint32 columns = view->ItemsPerLine();
     // 맨 위 항목 키와 그 안 거리를 적어 둔다(22.5절 ST8a4 10 — Fixed 높이라 목록이 키로 잡지
     // 않는다).
@@ -1194,6 +1200,7 @@ void AssetBrowserView::RefreshAssets(bool keepScroll) noexcept {
     }
 
     tiles_->Refresh();
+    topTile_.Reset();
     list_->Refresh();
     if (keepScroll) {
         // 고른 항목은 키로 다시 고른다(사라진 것은 빠진다).
@@ -1394,13 +1401,14 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
     menu.BeginSection(ViewTypeText);
     const auto mode = [self](AssetBrowserViewMode value) noexcept -> ui::MenuAction {
         return {.execute = Delegate<void()>::CreateLambda(
-                    [self, value]() noexcept { self->SetViewMode(value); }),
+                    [self, value]() noexcept { self->ChooseViewMode(value); }),
                 .isChecked = Delegate<bool()>::CreateLambda(
                     [self, value]() noexcept { return self->mode_ == value; }),
                 .check = ui::MenuCheckKind::Radio};
     };
     menu.AddEntry(TilesText, mode(AssetBrowserViewMode::Tiles));
     menu.AddEntry(ListText, mode(AssetBrowserViewMode::List));
+    AddThumbnailMenu(menu);
     menu.BeginSection(ContentSectionText);
     menu.AddEntry(ShowEngineText, {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
                                        self->SetShowEngineContent(!self->showEngine_);
@@ -1450,6 +1458,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckContextMenus() && passed;
     passed = CheckBrowsing() && passed;
     passed = CheckKinds(context) && passed;
+    passed = CheckThumbnails(context) && passed;
     passed = CheckPreview(context) && passed;
     if (context.scratchProject) {
         passed = CheckImport() && passed;
@@ -1716,6 +1725,7 @@ Result<void> AssetBrowserView::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     arranging_ = false;
+    topTile_.Reset();
     // 배치 중 확정된 이름은 목록 배치가 끝난 뒤 바꾼다(목록 배치 안에서 모델을 바꾸지 않는다 —
     // 22.5절 ST8a5b 7). 새 에셋 임시 항목이면 만들거나 버린다(33.12절 5).
     if (commitKey_ != 0) {

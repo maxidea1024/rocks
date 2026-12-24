@@ -11,6 +11,7 @@
 
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCommands.h"
+#include "MaterialPinPresenter.h"
 #include "Preview/MaterialPreview.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -26,6 +27,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphBinding.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
+#include <EditorBackend/GraphEditing/GraphNodeEditing.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
@@ -162,6 +164,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
         built = BuildCommands(args);
     }
 
+    if (built) {
+        built = BuildNodeDetails(args);
+    }
+
     if (!built) {
         Release();
         return built;
@@ -242,6 +248,29 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     clipboardAsset_ = asset_.value;
     canvas.Value()->SetClipboard({.text = text.Value().Get(), .sourceAsset = clipboardAsset_});
     clipboardText_ = Move(text.Value());
+
+    auto pins = SharedPtr<MaterialPinPresenter>::TryMake(allocator_, allocator_);
+    if (!pins) {
+        (void)canvas.Value()->SetModel({});
+        return Result<void>::Failure(pins.Error());
+    }
+
+    Result<void> started = pins.Value()->Initialize(args.registry->Names());
+    if (started) {
+        started =
+            pins.Value()->Start(*editor.details.document, editor.details.object, canvas.Value());
+    }
+
+    if (!started) {
+        (void)canvas.Value()->SetModel({});
+        return started;
+    }
+
+    pins_ = Move(pins.Value());
+    document_ = editor.details.document;
+    edits_ = editor.details.commands;
+    material_ = editor.details.object;
+    canvas.Value()->SetPinPresenter(SharedPtr<GraphPinPresenter>(pins_));
     model_ = Move(model.Value());
     canvas_ = Move(canvas.Value());
     return Result<void>::Success();
@@ -571,6 +600,28 @@ bool MaterialEditorWindow::HasEdge(Guid from, const GraphPinRef& to) const noexc
     return false;
 }
 
+bool MaterialEditorWindow::AddNodeFromMenu(Span<const GraphPinRef> pins, StringView name) noexcept {
+    const Vec2 center = canvas_->View().PanelToGraph(canvas_->GetGeometry().size * 0.5f);
+    if (!canvas_->OpenActionMenu(center, pins)) {
+        return false;
+    }
+
+    GraphActionMenu* menu = canvas_->OpenedActionMenu();
+    if (menu == nullptr) {
+        canvas_->CloseActionMenu();
+        return false;
+    }
+
+    for (usize index = 0; index < menu->EntryCount(); ++index) {
+        if (menu->EntryAt(index).displayName == name) {
+            return menu->ChooseEntry(index);
+        }
+    }
+
+    canvas_->CloseActionMenu();
+    return false;
+}
+
 bool MaterialEditorWindow::SelfCheckNodeMenu() noexcept {
     bool passed = true;
     usize nodes = 0;
@@ -582,28 +633,6 @@ bool MaterialEditorWindow::SelfCheckNodeMenu() noexcept {
     }
 
     const usize before = nodes;
-    // 보기 가운데에서 메뉴를 열고 이름이 name인 항목을 고른다(오른쪽 클릭·핀 끌기와 같은 길).
-    const auto choose = [this](Span<const GraphPinRef> pins, StringView name) noexcept {
-        const Vec2 center = canvas_->View().PanelToGraph(canvas_->GetGeometry().size * 0.5f);
-        if (!canvas_->OpenActionMenu(center, pins)) {
-            return false;
-        }
-
-        GraphActionMenu* menu = canvas_->OpenedActionMenu();
-        if (menu == nullptr) {
-            canvas_->CloseActionMenu();
-            return false;
-        }
-
-        for (usize index = 0; index < menu->EntryCount(); ++index) {
-            if (menu->EntryAt(index).displayName == name) {
-                return menu->ChooseEntry(index);
-            }
-        }
-
-        canvas_->CloseActionMenu();
-        return false;
-    };
     const auto chosenNode = [this]() noexcept {
         const OrderedSet<Guid>& selection = canvas_->Selection();
         return selection.Count() == 1 ? *selection.begin() : Guid{};
@@ -611,8 +640,8 @@ bool MaterialEditorWindow::SelfCheckNodeMenu() noexcept {
 
     // 빈 곳 메뉴: Constant(속성 있는 종류)가 하나 늘고 골라진다.
     canvas_->ClearSelection();
-    const bool added = choose({}, MaterialEditorSelfCheckConstant) && CountNodes(nodes, results) &&
-                       nodes == before + 1;
+    const bool added = AddNodeFromMenu({}, MaterialEditorSelfCheckConstant) &&
+                       CountNodes(nodes, results) && nodes == before + 1;
     MaterialEditorSelfExpect(added && !(chosenNode() == Guid{}) && !canvas_->ActionMenuOpen(),
                              "the node menu adds one selected Constant node", passed);
     if (added) {
@@ -626,7 +655,7 @@ bool MaterialEditorWindow::SelfCheckNodeMenu() noexcept {
     if (MaterialEditorSelfExpect(input.HasValue(), "the result node has an input pin", passed)) {
         const GraphPinRef pins[] = {*input};
         canvas_->ClearSelection();
-        const bool wired = choose(pins, MaterialEditorSelfCheckConstant3) &&
+        const bool wired = AddNodeFromMenu(pins, MaterialEditorSelfCheckConstant3) &&
                            CountNodes(nodes, results) && nodes == before + 1;
         const Guid created = chosenNode();
         MaterialEditorSelfExpect(wired && !(created == Guid{}) && HasEdge(created, *input),
@@ -764,6 +793,16 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 결과 노드 핀(8장): 설정과 연결에 따라 핀이 바뀐다.
+    if (!SelfCheckOutputPins(context)) {
+        passed = false;
+    }
+
+    // 노드 속성(ME2b): 고른 노드를 Details에서 고치고 되돌린다.
+    if (!SelfCheckNodeDetails(context)) {
+        passed = false;
+    }
+
     return passed;
 }
 
@@ -773,6 +812,7 @@ void MaterialEditorWindow::Release() noexcept {
     }
 
     released_ = true;
+    StopDetails();
     if (preview_) {
         preview_->Release();
     }
@@ -780,16 +820,29 @@ void MaterialEditorWindow::Release() noexcept {
     // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가
     // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).
     if (canvas_) {
+        canvas_->SetPinPresenter({});
         canvas_->SetClipboard({});
         (void)canvas_->SetModel({});
     }
 
+    if (pins_) {
+        pins_->Stop();
+        pins_.Reset();
+    }
+
+    document_ = nullptr;
+    edits_ = nullptr;
+    material_ = {};
     clipboardText_.Reset();
     model_.Reset();
     if (details_.release.IsBound()) {
         Delegate<void()> release = Move(details_.release);
         release.Execute();
     }
+
+    // 세부 내용이 대리 문서에서 손을 뗀 뒤 부순다.
+    details_.retarget = {};
+    nodes_ = nullptr;
 }
 
 } // namespace rocks::editor

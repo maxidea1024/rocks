@@ -20,6 +20,8 @@
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
 #include <Object/NativeClass.h>
 #include <TestSupport/Test.h>
 
@@ -59,6 +61,10 @@ TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
     CHECK(extensions.AssetEditorDisplayName(material)->SourcePattern() == "Material Editor");
     // 저장 전 참조 맞춤 hook이 Material 형에 걸린다.
     CHECK(extensions.AssetPreSave().Find(material) != nullptr);
+    // 머티리얼과 인스턴스의 썸네일이 있다(Docs/Design/RocksStrata 52장).
+    const TypeId instance = ObjectTypeIdOf<MaterialInstance>();
+    CHECK(extensions.FindAssetThumbnail(material) != nullptr);
+    CHECK(extensions.FindAssetThumbnail(instance) != nullptr);
     // 편집기 catalog는 첫 창을 열 때 만든다.
     CHECK(registration.Catalog() == nullptr);
 
@@ -81,6 +87,8 @@ TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
     CHECK(kinds.FindExact(material) == nullptr);
     CHECK(extensions.AssetEditorName(material).IsEmpty());
     CHECK(extensions.AssetPreSave().Find(material) == nullptr);
+    CHECK(extensions.FindAssetThumbnail(material) == nullptr);
+    CHECK(extensions.FindAssetThumbnail(instance) == nullptr);
 
     // 놓은 뒤 다른 등록이 올릴 수 있다(앞 등록이 남기지 않았다).
     REQUIRE(other.Register(

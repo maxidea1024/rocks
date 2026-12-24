@@ -25,8 +25,18 @@ struct GraphNodePinContent {
     // 종류의 통과 쌍(NodeTypeDescriptor::passThrough)에 든 핀이다. 비활성 노드에서도 이 핀에 닿은
     // 연결선은 흐리게 하지 않는다(UE BlueprintConnectionDrawingPolicy — 11.4절 NG5b2).
     bool passThrough = false;
+    // 지금 쓰이지 않는 핀이다(GraphPinPresentation::inactive — 그림·이름·연결선이 흐리다).
+    bool inactive = false;
+    // 핀 위에 머물 때의 글이다(GraphPinPresentation::toolTip).
+    Text toolTip;
     // 값 편집기다(입력 Data 핀이고 연결이 없을 때만 — 11.4.7절 GD-V52, kind None이면 없음).
     GraphNodePinValue value;
+};
+
+// 연결이 있는데 숨긴 핀이다(GraphPinPresentation::hidden). 이름은 상대 핀의 연결 메뉴가 쓴다.
+struct GraphHiddenPin {
+    Name key;
+    Text name;
 };
 
 // 노드 핀 목록 문제다.
@@ -42,7 +52,7 @@ enum class GraphNodeIssue : uint8 {
 // 잡기보다 오래 쥘 수 있다.
 struct GraphNodeContent {
     explicit GraphNodeContent(Allocator& allocator) noexcept
-        : inputs(allocator), outputs(allocator) {
+        : inputs(allocator), outputs(allocator), hiddenInputs(allocator), hiddenOutputs(allocator) {
     }
 
     Guid node;
@@ -51,6 +61,9 @@ struct GraphNodeContent {
     LinearColor titleColor;
     Array<GraphNodePinContent> inputs;
     Array<GraphNodePinContent> outputs;
+    // 연결이 있는데 숨긴 핀이다. 이 핀의 연결선은 그리지 않는다.
+    Array<GraphHiddenPin> hiddenInputs;
+    Array<GraphHiddenPin> hiddenOutputs;
     bool disabled = false;
     GraphNodeIssue issue = GraphNodeIssue::None;
     // PinsFailed의 원인이다.

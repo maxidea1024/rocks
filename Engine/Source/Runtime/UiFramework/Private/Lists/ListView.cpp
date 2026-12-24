@@ -539,6 +539,7 @@ Result<void> ListView::RequestIndex(uint32 index, Optional<uint32> focusUser,
     const uint64 key = ItemAt(index).key;
     requestedIndex_ = index;
     requestedKey_ = key;
+    requestedAlignment_.Reset();
     focusUser_ = focusUser;
     if (focusUser) {
         SetNavigationIndex(index, key);
@@ -567,6 +568,16 @@ Result<void> ListView::ScrollToEnd() noexcept {
 
 Result<void> ListView::ScrollIndexIntoView(uint32 index) noexcept {
     return RequestIndex(index, {});
+}
+
+Result<void> ListView::ScrollIndexIntoView(uint32 index,
+                                           ScrollIntoViewAlignment alignment) noexcept {
+    auto requested = RequestIndex(index, {});
+    if (requested) {
+        requestedAlignment_ = alignment;
+    }
+
+    return requested;
 }
 
 Result<void> ListView::NavigateToIndex(uint32 index, uint32 user) noexcept {
@@ -1399,11 +1410,13 @@ Result<void> ListView::FinishArrangement() noexcept {
 
 void ListView::AlignRequested(double top, double bottom, float viewHeight) noexcept {
     const double height = bottom - top;
-    if (scrollAlignment_ == ScrollIntoViewAlignment::Center) {
+    const ScrollIntoViewAlignment alignment =
+        requestedAlignment_ ? *requestedAlignment_ : scrollAlignment_;
+    if (alignment == ScrollIntoViewAlignment::Center) {
         offset_ = top + (height - viewHeight) * 0.5;
-    } else if (scrollAlignment_ == ScrollIntoViewAlignment::End) {
+    } else if (alignment == ScrollIntoViewAlignment::End) {
         offset_ = bottom - viewHeight;
-    } else if (scrollAlignment_ == ScrollIntoViewAlignment::Start || top < offset_ ||
+    } else if (alignment == ScrollIntoViewAlignment::Start || top < offset_ ||
                height >= viewHeight) {
         offset_ = top;
     } else if (bottom > offset_ + viewHeight) {
@@ -2093,6 +2106,12 @@ PointerReply ListView::OnPointerEvent(const PointerEvent& event) noexcept {
 
     if (!pointerScrolling_ || event.type != PointerEventType::Wheel ||
         !math::IsFinite(event.wheel)) {
+        return {};
+    }
+
+    // Ctrl+휠은 바깥(타일 크기·확대)의 것이다(UE STableViewBase::OnMouseWheel).
+    if (const Application* app = Application::Find(*this);
+        app != nullptr && app->IsControlDown(event.userId)) {
         return {};
     }
 

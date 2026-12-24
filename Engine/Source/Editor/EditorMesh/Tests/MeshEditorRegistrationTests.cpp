@@ -131,6 +131,10 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     CHECK(staticSet->Parent() == nullptr);
     CHECK(skeletalSet->Parent() == nullptr);
 
+    // 두 종류 모두 썸네일이 있다(Docs/Design/RocksStrata 52장).
+    CHECK(shell.extensions.FindAssetThumbnail(staticMesh) != nullptr);
+    CHECK(shell.extensions.FindAssetThumbnail(skeletalMesh) != nullptr);
+
     // 툴바마다 Mesh 묶음에 재임포트 단추와 펼침이 있다(10.13절 7). 정적 메시의 펼침에는 명령 넷이
     // 있고, 스킨 메시의 펼침은 열 때 메시가 읽은 원본에 맞춰 채운다(11.4절 3).
     struct ToolBarRow {
@@ -182,6 +186,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
 
     registration.Release();
     CHECK(!registration.IsRegistered());
+    CHECK(shell.extensions.FindAssetThumbnail(staticMesh) == nullptr);
+    CHECK(shell.extensions.FindAssetThumbnail(skeletalMesh) == nullptr);
     CHECK(shell.kinds.FindExact(staticMesh) == nullptr);
     CHECK(shell.kinds.FindExact(skeletalMesh) == nullptr);
     CHECK(shell.extensions.AssetEditorName(staticMesh).IsEmpty());

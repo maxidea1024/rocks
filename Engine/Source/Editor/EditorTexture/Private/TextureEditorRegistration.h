@@ -49,11 +49,11 @@ public:
     TextureEditorRegistration(const TextureEditorRegistration&) = delete;
     TextureEditorRegistration& operator=(const TextureEditorRegistration&) = delete;
 
-    // 명령 셋 → 툴바 → 종류 다섯 → 편집기를 올린다. 오류: 두 번 AlreadyExists, 각 등록의 오류(올린
-    // 것은 모두 놓는다 — 셸 테이블에 텍스처 줄이 남아 있으면 AlreadyExists).
+    // 명령 셋 → 툴바 → 종류 다섯 → 편집기 → 썸네일을 올린다. 오류: 두 번 AlreadyExists, 각 등록의
+    // 오류(올린 것은 모두 놓는다 — 셸 테이블에 텍스처 줄이 남아 있으면 AlreadyExists).
     Result<void> Register(const Shell& shell, ModuleLease lease) noexcept;
-    // 편집기(host가 그 창 내용을 놓는다)·종류·툴바·명령 셋을 놓고 설정 문맥을 뗀다. 올리지 않았으면
-    // 아무것도 하지 않는다.
+    // 썸네일·편집기(host가 그 창 내용을 놓는다)·종류·툴바·명령 셋을 놓고 설정 문맥을 뗀다. 올리지
+    // 않았으면 아무것도 하지 않는다.
     void Release() noexcept;
 
     bool IsRegistered() const noexcept {
@@ -70,6 +70,7 @@ private:
     Result<void> RegisterToolBar(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<void> RegisterKind(const Shell& shell, usize index, const ModuleLease& lease) noexcept;
     Result<void> RegisterEditor(const Shell& shell, const ModuleLease& lease) noexcept;
+    Result<void> RegisterThumbnail(const Shell& shell, const ModuleLease& lease) noexcept;
     Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
     Result<void> FillToolBar(ui::ToolBarBuilder& bar, const MenuFillContext& context) noexcept;
     bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
@@ -88,6 +89,7 @@ private:
     Array<WeakPtr<TextureEditorWindow>> windows_;
     AssetKindToken kinds_[TextureEditorKindCount];
     ShellExtensionToken editor_;
+    ShellExtensionToken thumbnail_;
     MenuOwnerToken menuOwner_;
     CommandSetToken commandsToken_;
 };

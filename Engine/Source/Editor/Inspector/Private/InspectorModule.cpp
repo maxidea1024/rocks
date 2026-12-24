@@ -378,7 +378,8 @@ private:
             editors_, layouts_,
             InspectorAssetContext{.assets = context.assets,
                                   .browsing = context.assetBrowsing,
-                                  .kinds = context.kinds},
+                                  .kinds = context.kinds,
+                                  .thumbnails = context.thumbnails},
             worldSettingsState_, preferences_);
         if (!panel) {
             return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
@@ -410,7 +411,8 @@ private:
             editors_, layouts_,
             InspectorAssetContext{.assets = context.assets,
                                   .browsing = context.assetBrowsing,
-                                  .kinds = context.kinds},
+                                  .kinds = context.kinds,
+                                  .thumbnails = context.thumbnails},
             InspectorTabs[tab].id, viewStates_[tab], preferences_);
         if (!panel) {
             return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
@@ -462,20 +464,51 @@ private:
             return Result<AssetDetailsContent>::Failure(ready.Error());
         }
 
-        made->SetAssetContext(
-            {.assets = args.assets, .browsing = args.browsing, .kinds = args.kinds});
-        const ObjectHandle objects[] = {args.object};
-        if (auto shown = made->SetTargets(
-                {.document = args.document, .commands = args.commands, .objects = objects});
-            !shown) {
+        made->SetAssetContext({.assets = args.assets,
+                               .browsing = args.browsing,
+                               .kinds = args.kinds,
+                               .thumbnails = args.thumbnails});
+        // 처음 대상이다. release가 비우면 retarget도 끝난다.
+        struct AssetTarget {
+            EditDocument* document = nullptr;
+            EditCommands* commands = nullptr;
+            ObjectHandle object{};
+        };
+        auto asset = SharedPtr<AssetTarget>::TryMake(
+            allocator, AssetTarget{args.document, args.commands, args.object});
+        if (!asset) {
+            return Result<AssetDetailsContent>::Failure(asset.Error());
+        }
+
+        const auto show = [made, asset = asset.Value()](
+                              const AssetDetailsTargets& targets) noexcept -> Result<void> {
+            if (asset->document == nullptr) {
+                return Result<void>::Failure(ErrorCode::WrongContext);
+            }
+
+            if (targets.document == nullptr) {
+                const ObjectHandle objects[] = {asset->object};
+                return made->SetTargets(
+                    {.document = asset->document, .commands = asset->commands, .objects = objects});
+            }
+
+            return made->SetTargets({.document = targets.document,
+                                     .commands = targets.commands,
+                                     .objects = targets.objects,
+                                     .defaults = targets.defaults});
+        };
+        if (auto shown = show({}); !shown) {
             (void)made->SetTargets({});
             return Result<AssetDetailsContent>::Failure(shown.Error());
         }
 
         AssetDetailsContent content;
         content.element = made;
-        content.release =
-            Delegate<void()>::CreateLambda([made]() noexcept { (void)made->SetTargets({}); });
+        content.release = Delegate<void()>::CreateLambda([made, asset = asset.Value()]() noexcept {
+            asset->document = nullptr;
+            (void)made->SetTargets({});
+        });
+        content.retarget = Delegate<Result<void>(const AssetDetailsTargets&)>::CreateLambda(show);
         return Result<AssetDetailsContent>::Success(Move(content));
     }
 

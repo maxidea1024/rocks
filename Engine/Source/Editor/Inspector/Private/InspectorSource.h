@@ -8,7 +8,7 @@
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorClassLayout.h>
-#include <Inspector/InspectorDefaultsProvider.h>
+#include <EditorBackend/InspectorDefaultsProvider.h>
 #include <Inspector/InspectorEditGate.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorPreferences.h>
@@ -76,6 +76,10 @@ public:
     // 값 마디마다 모든 대상의 값을 다시 읽어 다름·읽기 실패를 고친다(표는 그대로 — STD113의 값
     // 몫). 읽기 실패는 한 번 읽기에 Warning 한 줄(첫 행·행 수 — 같은 첫 행·오류는 한 번만)이다.
     void ReadValues() noexcept;
+    // 기준값 제공자의 되돌리기 안인지다(보기는 그동안 바로 다시 읽지 않는다 — 표를 쓰는 중이다).
+    bool IsResetting() const noexcept {
+        return resetting_;
+    }
 
     // 공장이 만든 살아 있는 값 칸을 다시 보인다(STD113 — ReadValues 뒤). focus는 초점 잎
     // 요소(없으면 null)다. 그 요소를 담은 칸과 끌기 중인 행의 칸은 건너뛴다(사용자가 편집 중인
@@ -159,11 +163,15 @@ public:
     Result<void> ValueOptions(uint64 key, Array<String>& out) const noexcept;
     // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있음 — LZ5e3).
     static bool HasValueOptions(const InspectorNode& node) noexcept;
+    // 원소 수·모양이 바뀌었으면 표를 다시 짓는다(실패는 Warning).
+    void RebuildIfChanged() noexcept;
     // 마디의 필드 공장이다(Localization 8.4절 LZ5e5b3 — 그 필드 자신의 값·struct·Optional 행만,
     // 원소 행은 아니다. 등록부가 없거나 공장이 없으면 null).
     InspectorValueFactory FieldFactoryOf(const InspectorNode& node) const noexcept;
     // 마디의 값 칸 공장이다(필드 공장, 없으면 등록부의 값 형식 공장 — 없으면 null).
     InspectorValueFactory FactoryOf(const InspectorNode& node) const noexcept;
+    // struct 공장이 멤버 행을 보이지 않게 등록했는지다(InspectorStructCellOptions).
+    bool HidesMembers(const InspectorNode& node) const noexcept;
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;
@@ -355,6 +363,11 @@ public:
     }
 
 private:
+    // 다름·되돌리기를 정하는 hook이다(null이면 기준 객체와 견준다).
+    InspectorDefaultsProvider* Defaults() const noexcept {
+        return targetDefaults_ != nullptr ? targetDefaults_ : defaults_;
+    }
+
     // 사용자 정의 행 기록을 배치들에서 옮기고 짓는 쪽 뷰를 만든다(29장 ST6d4 — 보임 delegate를
     // 묻는다). layouts의 번호가 뷰의 source다.
     Result<void> TakeCustoms(Span<InspectorLayoutBuilder* const> layouts,
@@ -710,7 +723,9 @@ private:
     Array<Rotator<double>> rotationStarts_;
     Array<double> ratioStarts_;
     InspectorPreferences* preferences_ = nullptr;
+    // 보기의 기준과 지금 대상이 준 기준이다(대상의 것이 먼저다 — Defaults).
     InspectorDefaultsProvider* defaults_ = nullptr;
+    InspectorDefaultsProvider* targetDefaults_ = nullptr;
     InspectorEditGate* editGate_ = nullptr;
     const InspectorValueEditors* editors_ = nullptr;
     const InspectorClassLayouts* layouts_ = nullptr;
@@ -722,6 +737,7 @@ private:
     bool refreshRequested_ = false;
     // 사용자 정의 delegate 호출 깊이다(그 안의 다시 짓기 요청은 보기가 미룬다).
     mutable uint32 customCallDepth_ = 0;
+    bool resetting_ = false;
     // 알린 Warning 기억이다(InspectorBuilder::SetWarned).
     HashSet<uint64> warnedLayout_;
     // 마지막 짓기의 사용자 정의 행 기록과 그때의 보임이다(29장 ST6d4 — 칸 공장이 보기 수명 동안

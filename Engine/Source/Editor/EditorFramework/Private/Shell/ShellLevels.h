@@ -6,6 +6,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Localization/Text.h>
@@ -129,6 +130,13 @@ public:
     // Open Level 대화상자가 열려 있는지다(self-test).
     bool IsChoosingLevel() const noexcept {
         return choosingLevel_;
+    }
+
+    // 레벨을 저장한 뒤 부르는 함수를 건다(비우면 뗀다 — 52.4절 16 레벨 썸네일). 함수가 가리키는
+    // 것은 뗄 때까지 산다.
+    using SavedHandler = Delegate<void(AssetId level)>;
+    void SetSavedHandler(SavedHandler&& handler) noexcept {
+        saved_ = Move(handler);
     }
 
     // Tryout 재료를 건다(38장 세부 4 — New Level·Open Level 켜짐 판정, null이면 뗀다). Tryout
@@ -267,6 +275,7 @@ private:
     ui::UiWindow* primary_ = nullptr;
     SharedPtr<ui::Element> anchor_;
     ShellAssetBrowsing* browsing_ = nullptr;
+    SavedHandler saved_{};
     SharedPtr<ui::CustomDialog> prompt_;
     SharedPtr<ui::MessageDialog> message_;
     Continuation pending_;

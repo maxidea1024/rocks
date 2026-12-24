@@ -10,7 +10,6 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
-#include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -113,9 +112,10 @@ Result<void> AssetPicker::BuildParts() noexcept {
         auto tiles = SharedPtr<ui::TileView>::TryMake(allocator_, allocator_, *source_);
         if (tiles) {
             tiles.Value()->SetSelectionOverlayEnabled(false);
-            auto sized = tiles.Value()->SetTileWidth(AssetBrowserTileWidth, false);
+            const AssetTileMetrics metrics = AssetTileMetricsOf(ThumbnailSize());
+            auto sized = tiles.Value()->SetTileWidth(metrics.Width(), false);
             if (sized) {
-                sized = tiles.Value()->SetRowHeight(AssetBrowserTileHeight);
+                sized = tiles.Value()->SetRowHeight(metrics.Height());
             }
 
             view = sized ? Result<SharedPtr<ui::ListView>>::Success(tiles.Value())
@@ -300,7 +300,7 @@ void AssetPicker::Refresh() noexcept {
 }
 
 AssetId AssetPicker::AssetIdOf(uint64 key) const noexcept {
-    return FindAssetOfViewKey(allocator_, session_.Service().Index(), model_, key);
+    return FindAssetOfViewKey(model_, key);
 }
 
 void AssetPicker::UpdateFooter() noexcept {
