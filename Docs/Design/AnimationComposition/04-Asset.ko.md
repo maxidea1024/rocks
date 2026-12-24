@@ -98,6 +98,8 @@ struct AnimationCompositionBlend {
 
 `AnimationClipData`는 단일 클립 재생과 함께 쓴다. `WorldIntegration`의 `AnimationClipShared`는 이것에 공유 값의 기반만 더한 타입이다.
 
+재생 자료의 클립 목록은 `AnimationClipData`를 공유 포인터로 갖는다. 클립 하나를 슬롯에 재생할 때(6.10절) 재생마다 자료를 새로 만들어도 클립의 재생 데이터를 복사하지 않기 위해서다.
+
 `ReadAnimationCompositionData`가 에셋에서 `AnimationCompositionData`를 만든다. 규칙은 다음과 같다.
 
 - 먼저 4.3절 검증을 한다. 쿠킹을 거치지 않은 내용이나 어긋난 참조가 재생까지 가지 않는다.

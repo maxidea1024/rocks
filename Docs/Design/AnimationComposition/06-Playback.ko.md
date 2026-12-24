@@ -43,6 +43,7 @@ Result<AnimationCompositionHandle> PlayAnimationComposition(
 Result<void> PreloadAnimationComposition(const SoftObjectRef<AnimationComposition>& composition);
 Result<AnimationCompositionHandle> PlayClipInSlot(
     const SoftObjectRef<AnimationClip>& clip, Name slot, const ClipInSlotOptions& options = {});
+Result<void> PreloadSlotClip(const SoftObjectRef<AnimationClip>& clip);
 
 Result<void> StopAnimationComposition(
     AnimationCompositionHandle handle, Optional<AnimationCompositionBlendOverride> blendOut = {});
@@ -75,13 +76,15 @@ AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const;
 
 `PlayClipInSlot`은 에셋을 만들지 않고 클립 하나를 슬롯에 재생한다. UE의 Play Slot Animation as Dynamic Montage에 대응한다.
 
+세부 규칙은 6.10절이다.
+
 | `ClipInSlotOptions` 필드 | 기본값 | 뜻 |
 |---|---|---|
 | `blendIn`, `blendOut` | 0.25초, Hermite | 블렌드 설정 |
 | `playRate` | 1 | 재생 배율 |
-| `loopCount` | 1 | 반복 횟수. 소수를 쓸 수 있고, 정수 부분과 나머지를 세그먼트 둘로 나눈다 |
+| `loopCount` | 1 | 반복 횟수. 0보다 크고 유한하다. 소수를 쓸 수 있고, 정수 부분과 나머지를 세그먼트 둘로 나눈다 |
 | `blendOutTriggerTime` | −1초 | 4.1절과 같다 |
-| `startPosition` | 0초 | 시작 위치 |
+| `startPosition` | 0초 | 반복까지 펼친 타임라인의 시작 위치. 역재생이면 끝 쪽 위치를 준다 |
 
 ## 6.2 로드
 
@@ -239,3 +242,33 @@ while (player.NextNotice(notice)) { /* 처리기 */ }             // 6
 - World가 철거되는 중이면 처리기를 부르지 않는다. 단일 클립의 이벤트와 같다.
 - 같은 메시의 사본만 새로 온 경우(다시 로드)에도 연결이 옛 사본의 것이므로 진행 중인 재생을 끝낸다. 기다리던 재생은 새 사본으로 이어서 기다린다.
 - `enableAnimation`을 끄면 멈춘 채로 있다가 다시 켜면 이어진다.
+
+## 6.10 클립 하나를 슬롯에 재생하기
+
+`PlayClipInSlot`은 클립 하나로 재생 자료를 만들어 6.8절 재생기에 넘긴다. 에셋이 없을 뿐 컴포지션 재생과 같으므로 핸들, 조작 함수, 통지, 로드 대기, 그룹 규칙이 모두 그대로다. 같은 그룹의 앞 재생은 늘 끊는다. UE도 그렇다.
+
+**만드는 자료**
+
+- 섹션은 0초의 `Default` 하나이고 다음 섹션은 없다. 트랙은 `slot` 하나다. 끝없이 반복하려면 `SetNextAnimationCompositionSection(handle, "Default", "Default")`를 부른다.
+- `loopCount`의 정수 부분은 클립 전체를 그만큼 반복하는 세그먼트 하나가 되고, 나머지가 있으면 그 비율만큼 재생하는 세그먼트를 뒤에 붙인다. 1보다 작으면 뒤의 것만 있다. 정수면 나머지 세그먼트를 만들지 않는다.
+- 나머지 세그먼트는 앞의 반복에 이어지는 부분이다. 클립의 `rateScale`이 음수면 클립을 끝에서부터 거꾸로 재생하므로 클립의 뒤쪽 범위를 쓴다. UE는 이때도 앞쪽 범위를 써서 이어지는 곳에서 pose가 튄다(9장).
+- 클립의 `rateScale`은 세그먼트 배율에, `playRate`는 재생 배율에 들어간다.
+- root motion과 가산 설정은 클립의 것이다. root motion이 켜진 클립이면 6.3절의 2번도 적용한다.
+- 통지와 상태의 에셋(`AnimationCompositionChange::composition`, `AnimationCompositionStatus::asset`)은 클립의 id다.
+
+**오류를 알리는 때**
+
+- 부른 즉시 `InvalidArgument`: 슬롯 이름이 비었음, `playRate`나 `blendOutTriggerTime`이 유한하지 않음, `loopCount`가 0 이하이거나 유한하지 않거나 정수 부분이 32비트를 넘음, 블렌드 시간이 음수이거나 유한하지 않음, `startPosition`이 음수이거나 유한하지 않음. `Custom` 커브의 규칙은 6.1절과 같다.
+- 로드해야 아는 것: 스켈레톤에 없는 슬롯은 `NotFound`, 길이를 넘은 `startPosition`과 float로 나타낼 수 없는 길이는 `InvalidArgument`다. 기다린 뒤에 알게 되면 `NotStarted`(`InvalidOptions`)다. UE는 없는 슬롯을 스켈레톤에 등록하지만 여기서는 컴포지션 에셋과 같이 거부한다(9장).
+- 클립의 `rateScale`이 0이거나 유한하지 않은 것, 길이가 0인 것, 가산 기준 클립의 스켈레톤이 다른 것은 클립을 읽을 때의 오류다. 기다린 뒤면 `LoadFailed`다.
+- 스켈레톤에 있는 슬롯이라도 컴포넌트에 그 슬롯의 레이어가 없으면 7.2절과 같이 Warning을 낸다.
+
+**자료를 나눠 쓰는 방식**
+
+- 클립도 6.9절의 항목 하나를 쓴다. 32개 한도와 놓는 순서를 컴포지션과 함께 센다. 슬롯이나 설정을 바꿔 재생해도 항목은 하나이고 메시와의 연결도 하나다.
+- 항목이 갖는 것은 `AnimationSlotClipData`다. 재생 데이터를 읽은 클립(가산이면 기준 클립도), 스켈레톤의 슬롯과 그룹 이름이 있다. 여러 컴포넌트가 나눠 읽는다.
+- 재생마다 새로 만드는 것은 섹션, 트랙, 세그먼트, 블렌드뿐이다. 클립의 재생 데이터는 복사하지 않고 함께 쥔다. 그래서 `AnimationCompositionClip`은 `AnimationClipData`를 값이 아니라 공유 포인터로 갖는다(4.5절).
+- 한 에셋 id를 컴포지션과 클립으로 함께 재생하려 하면 `TypeMismatch`다.
+- `PreloadSlotClip(clip)`은 재생하지 않고 항목만 만든다.
+
+UE의 `StopSlotAnimation`과 `IsPlayingSlotAnimation`은 핸들로 `StopAnimationComposition`과 `FindAnimationComposition`을 부르면 된다.
