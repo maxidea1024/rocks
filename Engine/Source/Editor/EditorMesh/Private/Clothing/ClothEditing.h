@@ -22,6 +22,7 @@ struct ClothEditContext;
 namespace rocks::editor {
 
 class AssetEditorWindow;
+class ClothPaintMesh;
 class EditCommands;
 class EditDocument;
 
@@ -54,6 +55,11 @@ public:
     NamePool* Names() const noexcept;
     // 메시의 천을 out에 옮긴다. 오류: Set 전 NotReady, 메시 빌리기·할당의 오류.
     Result<void> Read(ClothSnapshot& out) const noexcept;
+    // 천 LOD의 시뮬레이션 메시와 마스크 값을 out에 옮긴다(칠하기 — 14.8절). 오류: Set 전 NotReady,
+    // 번호 밖이거나 값 수가 정점 수와 다름 InvalidArgument, 메시 빌리기·할당의 오류. 실패하면 out은
+    // 그대로다.
+    Result<void> ReadPaintMesh(uint32 cloth, uint32 lod, uint32 mask,
+                               ClothPaintMesh& out) const noexcept;
 
     // 아래는 모두 성공했는지를 준다(값이 그대로여서 기록하지 않은 것도 성공).
     bool DeleteCloth(uint32 cloth) noexcept;
@@ -71,6 +77,10 @@ public:
     bool CopyMask(uint32 cloth, uint32 lod, uint32 from, uint32 to) noexcept;
     // 마스크의 모든 정점을 이웃 평균 쪽으로 strength(0–1)만큼 한 번 옮긴다(14.6절 6).
     bool SmoothMask(uint32 cloth, uint32 lod, uint32 mask, float strength) noexcept;
+    // 마스크 값을 통째로 바꾼다(칠하기 한 획과 Gradient — 14.8절). title은 실행 취소의 이름이고
+    // 돌아올 때까지만 읽는다. values 길이가 시뮬레이션 정점 수와 다르면 실패다.
+    bool SetMaskValues(uint32 cloth, uint32 lod, uint32 mask, StringView title,
+                       Span<const float> values) noexcept;
     bool SetDeformer(uint32 cloth, uint32 lod, const ClothSnapshot::Deformer& deformer) noexcept;
 
 private:

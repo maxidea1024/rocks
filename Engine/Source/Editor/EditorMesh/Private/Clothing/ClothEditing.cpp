@@ -5,6 +5,7 @@
 #include "ClothEditing.h"
 
 #include "ClothNotice.h"
+#include "Paint/ClothPaintMesh.h"
 
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -95,6 +96,17 @@ Result<bool> ChangedIfOk(const Result<void>& result) noexcept {
     return result ? Result<bool>::Success(true) : Result<bool>::Failure(result.Error());
 }
 
+// 마스크 값을 values로 바꾼다. 값이 같으면 거짓이다(기록하지 않는다).
+Result<bool> WriteMaskValues(SkeletalMesh& mesh, const ClothEditContext& context, uint32 cloth,
+                             uint32 lod, uint32 mask, Span<const float> values) noexcept {
+    const ClothWeightMap* map = FindClothMask(mesh, cloth, lod, mask);
+    if (map != nullptr && SameValues(map->values.View(), values)) {
+        return Result<bool>::Success(false);
+    }
+
+    return ChangedIfOk(SetClothMaskValues(mesh, context, cloth, lod, mask, values));
+}
+
 Result<void> CopyCloth(Allocator& allocator, const ClothingData& data,
                        Array<ClothSnapshot::Cloth>& out) noexcept {
     ClothSnapshot::Cloth cloth(allocator);
@@ -160,6 +172,22 @@ Result<void> ClothEditing::Read(ClothSnapshot& out) const noexcept {
             }
 
             return Result<bool>::Success(false);
+        }));
+    return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+}
+
+Result<void> ClothEditing::ReadPaintMesh(uint32 cloth, uint32 lod, uint32 mask,
+                                         ClothPaintMesh& out) const noexcept {
+    auto read = target_.Visit(
+        false, MeshVisitor::CreateLambda([cloth, lod, mask,
+                                          &out](const MeshView& view) noexcept -> Result<bool> {
+            const ClothWeightMap* map = FindClothMask(*view.skeletalMesh, cloth, lod, mask);
+            if (map == nullptr) {
+                return Result<bool>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            const auto copied = out.Assign(view.skeletalMesh->clothing[cloth].lods[lod], *map);
+            return copied ? Result<bool>::Success(false) : Result<bool>::Failure(copied.Error());
         }));
     return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
 }
@@ -308,29 +336,34 @@ bool ClothEditing::CopyMask(uint32 cloth, uint32 lod, uint32 from, uint32 to) no
 
 bool ClothEditing::SmoothMask(uint32 cloth, uint32 lod, uint32 mask, float strength) noexcept {
     Allocator* allocator = &allocator_;
-    return Edit(
-        "Painting Cloth Property Values", false,
-        ClothChange::CreateLambda([allocator, cloth, lod, mask,
-                                   strength](SkeletalMesh& mesh,
-                                             const ClothEditContext& context) noexcept {
-            const ClothWeightMap* map = FindClothMask(mesh, cloth, lod, mask);
-            if (map == nullptr) {
-                return Result<bool>::Failure(ErrorCode::InvalidArgument);
-            }
+    return Edit("Painting Cloth Property Values", false,
+                ClothChange::CreateLambda(
+                    [allocator, cloth, lod, mask,
+                     strength](SkeletalMesh& mesh, const ClothEditContext& context) noexcept {
+                        const ClothWeightMap* map = FindClothMask(mesh, cloth, lod, mask);
+                        if (map == nullptr) {
+                            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+                        }
 
-            Array<float> values(*allocator);
-            if (auto smoothed = SmoothedMaskValues(*allocator, mesh.clothing[cloth].lods[lod], *map,
-                                                   strength, values);
-                !smoothed) {
-                return Result<bool>::Failure(smoothed.Error());
-            }
+                        Array<float> values(*allocator);
+                        if (auto smoothed = SmoothedMaskValues(
+                                *allocator, mesh.clothing[cloth].lods[lod], *map, strength, values);
+                            !smoothed) {
+                            return Result<bool>::Failure(smoothed.Error());
+                        }
 
-            if (SameValues(map->values.View(), values.View())) {
-                return Result<bool>::Success(false);
-            }
+                        return WriteMaskValues(mesh, context, cloth, lod, mask, values.View());
+                    }));
+}
 
-            return ChangedIfOk(SetClothMaskValues(mesh, context, cloth, lod, mask, values.View()));
-        }));
+bool ClothEditing::SetMaskValues(uint32 cloth, uint32 lod, uint32 mask, StringView title,
+                                 Span<const float> values) noexcept {
+    return Edit(title, false,
+                ClothChange::CreateLambda(
+                    [cloth, lod, mask, values](SkeletalMesh& mesh,
+                                               const ClothEditContext& context) noexcept {
+                        return WriteMaskValues(mesh, context, cloth, lod, mask, values);
+                    }));
 }
 
 bool ClothEditing::SetDeformer(uint32 cloth, uint32 lod,
