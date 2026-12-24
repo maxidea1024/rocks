@@ -59,7 +59,7 @@ SocketManagerPanel::~SocketManagerPanel() noexcept {
 
 void SocketManagerPanel::Disconnect() noexcept {
     if (editing_) {
-        editing_->State().SetOnChanged({});
+        (void)editing_->State().OnChanged().RemoveAll(this);
     }
 
     onSynced_ = {};
@@ -110,10 +110,14 @@ Result<void> SocketManagerPanel::Initialize(Args&& args) noexcept {
         return ready;
     }
 
+    auto heard = args.editing->State().OnChanged().TryAddRaw(this, &SocketManagerPanel::Sync);
+    if (!heard) {
+        return Result<void>::Failure(heard.Error());
+    }
+
     splitter_ = Move(splitter.Value());
     editing_ = Move(args.editing);
     onSynced_ = Move(args.onSynced);
-    editing_->State().SetOnChanged(Delegate<void()>::CreateRaw(this, &SocketManagerPanel::Sync));
     Sync();
     return Result<void>::Success();
 }

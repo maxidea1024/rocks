@@ -119,7 +119,8 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     toolbarTarget_ = {.view = view_.Get(),
                       .commands = commands_.Get(),
                       .shaper = shaper_,
-                      .showCommands = Span<const Guid>(PreviewShowCommands)};
+                      .showCommands = Span<const Guid>(PreviewShowCommands),
+                      .showMenu = &showMenu_};
     if (built) {
         built = TryAddChild(view_);
     }
@@ -204,6 +205,33 @@ void EditorPreviewViewport::SetProblem(Text&& problem) noexcept {
     // 글이 바뀌었을 수 있다 — 다시 묶는다.
     hintShown_ = EditorPreviewHint::None;
     UpdateHint();
+}
+
+Result<void> EditorPreviewViewport::SetOverlay(const SharedPtr<ui::Element>& overlay) noexcept {
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (overlay_) {
+        (void)RemoveChild(*overlay_);
+        overlay_.Reset();
+    }
+
+    if (!overlay) {
+        return Result<void>::Success();
+    }
+
+    // 그림(첫 자식) 바로 위다.
+    auto added = TryInsertChild(1, overlay);
+    if (added) {
+        overlay_ = overlay;
+    }
+
+    return added;
+}
+
+void EditorPreviewViewport::SetShowMenu(ui::MenuFill&& fill) noexcept {
+    showMenu_ = Move(fill);
 }
 
 const ui::CommandList* EditorPreviewViewport::Commands() const noexcept {
@@ -356,6 +384,11 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
         geometry.MakeChild({width, bar}, PreviewOffset(0, 0), {}, {}));
     if (arranged) {
         arranged = view_->ArrangeIfNeeded(
+            geometry.MakeChild({width, below}, PreviewOffset(0, bar), {}, {}));
+    }
+
+    if (arranged && overlay_) {
+        arranged = overlay_->ArrangeIfNeeded(
             geometry.MakeChild({width, below}, PreviewOffset(0, bar), {}, {}));
     }
 

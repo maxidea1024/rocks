@@ -34,7 +34,7 @@ bool SameSockets(Span<const uint32> a, Span<const uint32> b) noexcept;
 class SocketViewState final {
 public:
     explicit SocketViewState(Allocator& allocator) noexcept
-        : entries_(allocator), selected_(allocator) {
+        : entries_(allocator), selected_(allocator), changed_(allocator) {
     }
 
     SocketViewState(const SocketViewState&) = delete;
@@ -64,9 +64,9 @@ public:
     // 문서가 바뀐 뒤의 목록이다. 고른 소켓을 새 목록에서 찾고, 찾지 못한 것은 뺀다.
     void Replace(Array<SocketEntry>&& entries) noexcept;
 
-    // 목록이나 고른 것이 바뀔 때마다 부른다(하나만 — 탭 내용). 부르는 동안 다시 걸 수 없다.
-    void SetOnChanged(Delegate<void()>&& changed) noexcept {
-        changed_ = Move(changed);
+    // 목록이나 고른 것이 바뀔 때마다 부른다(탭 내용, viewport).
+    MulticastDelegate<void()>& OnChanged() noexcept {
+        return changed_;
     }
 
     // Select가 하나 이상을 새로 고를 때마다 부른다(하나만 — 창).
@@ -80,7 +80,7 @@ private:
 
     Array<SocketEntry> entries_;
     Array<uint32> selected_;
-    Delegate<void()> changed_;
+    MulticastDelegate<void()> changed_;
     Delegate<void()> picked_;
 };
 

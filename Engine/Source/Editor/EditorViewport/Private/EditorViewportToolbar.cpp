@@ -242,6 +242,12 @@ Result<void> FillViewModes(ui::MenuBuilder& menu, Allocator&,
 
 Result<void> FillShow(ui::MenuBuilder& menu, Allocator&,
                       const EditorViewportToolbarTarget& target) noexcept {
+    if (target.showMenu != nullptr && target.showMenu->IsBound()) {
+        if (auto filled = target.showMenu->Execute(menu); !filled) {
+            return filled;
+        }
+    }
+
     // Grid 뒤에 쓰는 쪽의 토글이 선다(37.14절 5 — 다른 show flag는 렌더러에 생길 때 더한다).
     menu.BeginSection(Text(EditorViewportCommonShowFlagsHeading));
     AddViewportCommand(menu, target, EditorViewportToggleGridCommand, ui::MenuCheckKind::Check);

@@ -230,10 +230,12 @@ TEST(MeshPreview_ClickNeedsSelectionMode) {
     PreviewConfig settings(worlds);
     REQUIRE(settings.ready);
     {
+        // 정적 메시 창의 클릭은 소켓과 충돌, 변의 것이다(StaticMeshViewPickTests).
         SectionBench bench(scene, MeshEditorKind::Static, worlds);
         REQUIRE(bench.ready);
         bench.Click();
-        CHECK(!bench.Viewport().IsPickPending());
+        REQUIRE(bench.Viewport().IsPickPending() && bench.Answer(render::RenderInstanceId{}, 0));
+        CHECK(!bench.State().HighlightedSection().HasValue());
     }
 
     SectionRenderer renderer(worlds);

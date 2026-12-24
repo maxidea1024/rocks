@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::ui {
 
@@ -32,6 +33,9 @@ struct EditorViewportToolbarTarget {
     SharedPtr<ui::TextShaper> shaper{};
     // Show 메뉴에서 Grid 뒤에 더 보일 토글 명령이다(예: 미리보기의 바닥·배경). 정적 배열이다.
     Span<const Guid> showCommands{};
+    // 선택 — Show 메뉴의 공용 묶음 앞을 채우는 함수의 자리다. 메뉴를 열 때 비어 있으면 부르지
+    // 않는다.
+    const ui::MenuFill* showMenu = nullptr;
 };
 
 // viewport 툴바 오른쪽 콤보 다섯을 더한다(Docs/Design/RocksStrata 37.12절 6·48.4절 4 — UE

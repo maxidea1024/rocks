@@ -1,0 +1,867 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "StaticMeshViewTool.h"
+
+#include "../Collision/CollisionViewState.h"
+#include "../EditorMeshLog.h"
+#include "../Preview/MeshPreviewState.h"
+#include "../Sockets/SocketViewState.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorFramework/Rendering/SceneViewElements.h>
+#include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportGizmo.h>
+#include <EditorViewport/EditorViewportProjection.h>
+#include <EditorViewport/EditorViewportView.h>
+#include <Object/ObjectRegistry.h>
+#include <RenderData/EditorPicking.h>
+#include <RenderData/RenderSimpleElements.h>
+#include <UiCore/KeyEvent.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Text/TextShaper.h>
+
+namespace rocks::editor {
+
+namespace static_mesh_view_tool_file {
+
+namespace {
+
+using render::RenderDepthGroup;
+using render::RenderSimpleColor;
+
+// UE StaticMeshEditorViewportClient.cpp의 색이다.
+constexpr uint32 SimpleSelectedColor = RenderSimpleColor(20, 220, 20);
+constexpr uint32 SimpleColor = RenderSimpleColor(0, 125, 0);
+constexpr uint32 ComplexColor = RenderSimpleColor(0, 0, 125);
+constexpr uint32 SocketSelectedColor = RenderSimpleColor(255, 220, 220);
+constexpr uint32 SocketColor = RenderSimpleColor(255, 128, 128);
+constexpr uint32 EdgeColor = RenderSimpleColor(255, 255, 0);
+constexpr uint32 NormalColor = RenderSimpleColor(0, 255, 0);
+constexpr uint32 TangentColor = RenderSimpleColor(255, 0, 0);
+constexpr uint32 BinormalColor = RenderSimpleColor(0, 0, 255);
+constexpr uint32 VertexColor = RenderSimpleColor(0, 255, 0);
+constexpr uint32 BoundsColor = RenderSimpleColor(72, 72, 255);
+constexpr uint32 SphereColor = RenderSimpleColor(255, 255, 0);
+
+// 법선·접선·종법선의 길이, 정점 상자의 반 크기, 소켓을 맞출 때의 여유다(cm).
+constexpr double BasisLength = 5.0;
+constexpr double VertexHalfSize = 2.0;
+constexpr double SocketFocusMargin = 30.0;
+constexpr usize BoxLines = 12;
+constexpr double ScreenSizeSteps = 1000.0;
+
+// 고르기 id다. 상태를 두지 않게 종류와 번호를 그대로 싣는다. 종류 None은 소켓이고, 0은 고를 수
+// 없는 것이다.
+constexpr uint32 ElementIndexBits = 16;
+constexpr uint32 ElementIndexLimit = 1u << ElementIndexBits;
+
+constexpr uint32 ElementId(SimpleCollisionShapeKind kind, usize index) noexcept {
+    return index >= ElementIndexLimit
+               ? 0
+               : ((static_cast<uint32>(kind) << ElementIndexBits) | static_cast<uint32>(index)) + 1;
+}
+
+Vec3d ToWorld(const Vec3& value) noexcept {
+    return Vec3d(value.x, value.y, value.z);
+}
+
+Result<void> AddLines(SceneViewElements& out, RenderDepthGroup group,
+                      Span<const MeshWireLine> lines, uint32 color, uint32 element = 0) noexcept {
+    Result<void> added = Result<void>::Success();
+    for (const MeshWireLine& line : lines) {
+        if (added) {
+            added = out.AddLine(
+                group, {.start = line.start, .end = line.end, .color = color, .hitProxy = element});
+        }
+    }
+
+    return added;
+}
+
+// 화면의 짧은 변에 견준 경계 구의 지름이다(UE ComputeBoundsScreenSize).
+double ScreenSize(const EditorViewportCamera& camera, IntVec2 pixels, const Vec3d& center,
+                  double radius) noexcept {
+    const auto width = static_cast<double>(pixels.x);
+    const auto height = static_cast<double>(pixels.y);
+    if (!camera.IsPerspective()) {
+        const double shorter = width < height ? width : height;
+        return 2.0 * radius / (shorter * camera.OrthoUnitsPerPixel());
+    }
+
+    const double across = 1.0 / math::Tan(math::DegreesToRadians(camera.fovDegrees) * 0.5);
+    const double down = across * width / height;
+    const double distance = (center - camera.ViewLocation()).Length();
+    return (across > down ? across : down) * radius / (distance > 1.0 ? distance : 1.0);
+}
+
+// 누른 칸이 먼저이고, 없으면 가장 가까운 칸의 요소다. 없으면 0이다.
+uint32 NearestElement(const render::EditorPickResult& result, IntVec2 point) noexcept {
+    const IntVec2 at = point - result.origin;
+    uint32 found = 0;
+    int64 nearest = 0;
+    for (usize cell = 0; cell < result.elements.Size(); ++cell) {
+        const uint32 element = result.elements[cell];
+        if (element == 0) {
+            continue;
+        }
+
+        const int64 x = static_cast<int64>(cell % static_cast<usize>(result.size.x)) - at.x;
+        const int64 y = static_cast<int64>(cell / static_cast<usize>(result.size.x)) - at.y;
+        const int64 distance = x * x + y * y;
+        if (found == 0 || distance < nearest) {
+            found = element;
+            nearest = distance;
+        }
+    }
+
+    return found;
+}
+
+bool IsFinite(const Vec2& uv) noexcept {
+    return math::IsFinite(uv.x) && math::IsFinite(uv.y);
+}
+
+} // namespace
+
+} // namespace static_mesh_view_tool_file
+
+using namespace static_mesh_view_tool_file;
+
+bool StaticMeshViewTool::Budget::Take(StaticMeshLayer layer, usize count) noexcept {
+    if (count > lines) {
+        skipped |= 1u << static_cast<uint32>(layer);
+        return false;
+    }
+
+    lines -= count;
+    return true;
+}
+
+StaticMeshViewTool::StaticMeshViewTool(Allocator& allocator) noexcept
+    : allocator_(allocator), shapes_(allocator), geometry_(allocator), complexLines_(allocator),
+      edges_(allocator), labels_(allocator) {
+}
+
+StaticMeshViewTool::~StaticMeshViewTool() noexcept {
+    Release();
+}
+
+Result<void> StaticMeshViewTool::Start(StartArgs&& args) noexcept {
+    if (started_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (args.document == nullptr || args.commands == nullptr || args.mesh.IsNull() ||
+        args.viewport == nullptr || !args.shaper || !args.source || args.preview == nullptr ||
+        args.sockets == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto overlay = SharedPtr<StaticMeshOverlay>::TryMake(allocator_, allocator_, args.shaper);
+    if (!overlay) {
+        return Result<void>::Failure(overlay.Error());
+    }
+
+    // 여기서부터 실패하면 Release가 건 것을 푼다.
+    args_ = Move(args);
+    started_ = true;
+    overlay_ = Move(overlay.Value());
+    shapes_.Start(*args_.document, *args_.commands, args_.mesh);
+    Result<void> ready = args_.document->AddListener(*this);
+    if (ready) {
+        auto heard = args_.sockets->OnChanged().TryAddRaw(this, &StaticMeshViewTool::Redraw);
+        if (heard) {
+            socketsChanged_ = heard.Value();
+        } else {
+            ready = Result<void>::Failure(heard.Error());
+        }
+    }
+
+    if (ready) {
+        ready = args_.viewport->SetOverlay(SharedPtr<ui::Element>(overlay_));
+    }
+
+    if (!ready) {
+        Release();
+        return ready;
+    }
+
+    views_.SetOnChanged(Delegate<void()>::CreateRaw(this, &StaticMeshViewTool::Redraw));
+    if (args_.collision != nullptr) {
+        args_.collision->SetOnChanged(
+            Delegate<void()>::CreateRaw(this, &StaticMeshViewTool::Redraw));
+    }
+
+    args_.viewport->SetOnPick(EditorPreviewViewport::PickHandler::CreateLambda(
+        [this](const EditorPreviewPick& pick) noexcept { OnPick(pick); }));
+    args_.viewport->SetOnFocus(
+        EditorPreviewViewport::FocusHandler::CreateLambda([this]() noexcept { return Focus(); }));
+    args_.viewport->SetTool(this);
+    return Result<void>::Success();
+}
+
+void StaticMeshViewTool::Release() noexcept {
+    if (!started_) {
+        return;
+    }
+
+    started_ = false;
+    args_.viewport->SetTool(nullptr);
+    args_.viewport->SetOnPick({});
+    args_.viewport->SetOnFocus({});
+    (void)args_.viewport->SetOverlay({});
+    if (args_.collision != nullptr) {
+        args_.collision->SetOnChanged({});
+    }
+
+    (void)args_.sockets->OnChanged().Remove(socketsChanged_);
+    socketsChanged_ = {};
+    args_.document->RemoveListener(*this);
+    views_.SetOnChanged({});
+    overlay_->ClearAll();
+    shapes_.Release();
+    FollowMesh({});
+    click_ = {};
+    args_ = {};
+}
+
+void StaticMeshViewTool::OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept {
+    (void)document;
+    (void)revision;
+    Redraw();
+}
+
+void StaticMeshViewTool::Redraw() noexcept {
+    args_.viewport->View().RequestRedraw();
+}
+
+bool StaticMeshViewTool::IsCollisionShown() const noexcept {
+    return args_.collision != nullptr && args_.collision->IsShown();
+}
+
+void StaticMeshViewTool::ToggleCollision() noexcept {
+    if (args_.collision != nullptr) {
+        args_.collision->SetShown(!args_.collision->IsShown());
+    }
+}
+
+uint32 StaticMeshViewTool::UvChannelCount() const noexcept {
+    const Optional<MeshDrawInfo> info = started_ ? args_.source->Info() : Optional<MeshDrawInfo>();
+    return info.HasValue() ? info.Value().uvChannels : 0;
+}
+
+// ---- 그리는 메시 ----
+
+void StaticMeshViewTool::FollowMesh(const Optional<MeshDrawInfo>& info) noexcept {
+    const Optional<MeshDrawKey> key =
+        info.HasValue() ? Optional<MeshDrawKey>(info.Value().key) : Optional<MeshDrawKey>();
+    if (key == drawn_) {
+        return;
+    }
+
+    drawn_ = key;
+    geometry_.Clear();
+    geometryRead_ = false;
+    geometryReady_ = false;
+    complexLines_.Clear();
+    complexRead_ = false;
+    complexReady_ = false;
+    complexTooMany_ = false;
+    edges_.Clear();
+    uvDirty_ = true;
+}
+
+bool StaticMeshViewTool::ReadyGeometry() noexcept {
+    if (geometryRead_) {
+        return geometryReady_;
+    }
+
+    geometryRead_ = true;
+    const auto read = args_.source->ReadGeometry(geometry_);
+    geometryReady_ = read.IsOk();
+    if (!read) {
+        Log::Warning(LogEditorMesh, "The viewport cannot read the vertices of the mesh ({Error})",
+                     ErrorCodeName(read.Error()));
+    }
+
+    return geometryReady_;
+}
+
+bool StaticMeshViewTool::ReadyComplexLines() noexcept {
+    if (complexRead_) {
+        return complexReady_;
+    }
+
+    complexRead_ = true;
+    MeshCollisionTriangles triangles(allocator_);
+    Result<void> read = args_.source->ReadCollision(triangles);
+    // 닫힌 메시는 변이 삼각형보다 많다. 어차피 그리지 못할 메시의 변을 모으지 않는다.
+    complexTooMany_ = read && triangles.indices.Size() / 3 > StaticMeshMaxLines;
+    if (read && !complexTooMany_) {
+        Array<MeshEdge> edges(allocator_);
+        read = CollectMeshEdges(triangles.indices.View(), edges);
+        if (read) {
+            read = complexLines_.TryReserve(edges.Size());
+        }
+
+        for (const MeshEdge& edge : edges) {
+            if (read) {
+                read = complexLines_.TryPushBack(
+                    {triangles.vertices[edge.a], triangles.vertices[edge.b]});
+            }
+        }
+    }
+
+    complexReady_ = read.IsOk();
+    if (!read) {
+        complexLines_.Clear();
+        Log::Warning(LogEditorMesh,
+                     "The viewport cannot read the complex collision of the mesh ({Error})",
+                     ErrorCodeName(read.Error()));
+    }
+
+    return complexReady_;
+}
+
+// ---- 그리기 ----
+
+Result<void> StaticMeshViewTool::DrawElements(const render::ViewDesc& view,
+                                              SceneViewElements& out) noexcept {
+    (void)view;
+    shapes_.Refresh();
+    const Optional<MeshDrawInfo> info = args_.source->Info();
+    FollowMesh(info);
+    const EditorViewportView& shown = args_.viewport->View();
+    const auto projection =
+        EditorViewportProjection::Make(shown.Navigation().Camera(), shown.PixelSize());
+    if (!info.HasValue() || !projection.HasValue()) {
+        overlay_->ClearAll();
+        // 다시 보일 때 상자를 새로 만든다.
+        uvDirty_ = true;
+        return Result<void>::Success();
+    }
+
+    const bool basis = views_.IsShown(StaticMeshView::Normals) ||
+                       views_.IsShown(StaticMeshView::Tangents) ||
+                       views_.IsShown(StaticMeshView::Binormals);
+    const bool needsGeometry = basis || views_.IsShown(StaticMeshView::Vertices);
+    const bool hasGeometry = needsGeometry && ReadyGeometry();
+    Budget budget;
+    Result<void> drawn = DrawSockets(out, budget);
+    if (drawn) {
+        drawn = DrawSimpleCollision(out, budget);
+    }
+
+    if (drawn && views_.IsShown(StaticMeshView::ComplexCollision) &&
+        !shapes_.UsesSimpleAsComplex() && ReadyComplexLines()) {
+        drawn = DrawComplexCollision(out, budget);
+    }
+
+    if (drawn) {
+        drawn = DrawSelectedEdges(out, budget);
+    }
+
+    if (drawn && hasGeometry) {
+        drawn = DrawBasis(out, budget);
+    }
+
+    if (drawn && hasGeometry && views_.IsShown(StaticMeshView::Vertices)) {
+        drawn = DrawVertices(out, budget);
+    }
+
+    if (drawn && views_.IsShown(StaticMeshView::Pivot)) {
+        drawn = AppendEditorViewportGizmo(projection.Value(), {.dpiScale = shown.DpiScale()}, out);
+    }
+
+    if (drawn && views_.IsShown(StaticMeshView::Bounds)) {
+        drawn = DrawBounds(info.Value(), out);
+    }
+
+    if (!UpdateUvEdges(info.Value())) {
+        budget.skipped |= 1u << static_cast<uint32>(StaticMeshLayer::UvEdges);
+    }
+
+    UpdateOverlay(info.Value(), projection.Value(), budget.skipped);
+    return drawn;
+}
+
+Result<void> StaticMeshViewTool::DrawSockets(SceneViewElements& out,
+                                             Budget& budget) const noexcept {
+    // 마름모의 변은 열둘이다.
+    const Span<const StaticMeshShapes::Socket> sockets = shapes_.Sockets();
+    if (!views_.IsShown(StaticMeshView::Sockets) ||
+        !budget.Take(StaticMeshLayer::Sockets, sockets.Size() * MeshWireSocketLines)) {
+        return Result<void>::Success();
+    }
+
+    Array<MeshWireLine> lines(allocator_);
+    for (usize index = 0; index < sockets.Size(); ++index) {
+        lines.Clear();
+        Result<void> added = AppendSocketWire(sockets[index].pose, lines);
+        if (added) {
+            const bool selected = args_.sockets->IsSelected(static_cast<uint32>(index));
+            added = AddLines(out, RenderDepthGroup::Foreground, lines.View(),
+                             selected ? SocketSelectedColor : SocketColor,
+                             ElementId(SimpleCollisionShapeKind::None, index));
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> StaticMeshViewTool::DrawSimpleCollision(SceneViewElements& out,
+                                                     Budget& budget) const noexcept {
+    const bool asComplex =
+        views_.IsShown(StaticMeshView::ComplexCollision) && shapes_.UsesSimpleAsComplex();
+    if (args_.collision == nullptr || (!args_.collision->IsShown() && !asComplex)) {
+        return Result<void>::Success();
+    }
+
+    usize count = 0;
+    for (const StaticMeshShapes::Shape& shape : shapes_.Shapes()) {
+        count += shape.lineCount;
+    }
+
+    if (!budget.Take(StaticMeshLayer::SimpleCollision, count)) {
+        return Result<void>::Success();
+    }
+
+    for (const StaticMeshShapes::Shape& shape : shapes_.Shapes()) {
+        const bool selected = args_.collision->IsSelected(shape.ref);
+        if (auto added = AddLines(out, RenderDepthGroup::World, shapes_.Lines(shape),
+                                  selected ? SimpleSelectedColor : SimpleColor,
+                                  ElementId(shape.ref.kind, shape.ref.index));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> StaticMeshViewTool::DrawComplexCollision(SceneViewElements& out,
+                                                      Budget& budget) const noexcept {
+    const usize count = complexTooMany_ ? StaticMeshMaxLines + 1 : complexLines_.Size();
+    return budget.Take(StaticMeshLayer::ComplexCollision, count)
+               ? AddLines(out, RenderDepthGroup::World, complexLines_.View(), ComplexColor)
+               : Result<void>::Success();
+}
+
+Result<void> StaticMeshViewTool::DrawSelectedEdges(SceneViewElements& out,
+                                                   Budget& budget) const noexcept {
+    // 고른 변이 있으면 푼 사본도 있다.
+    if (!budget.Take(StaticMeshLayer::SelectedEdges, edges_.Edges().Size())) {
+        return Result<void>::Success();
+    }
+
+    for (const MeshEdge& edge : edges_.Edges()) {
+        if (auto added =
+                out.AddLine(RenderDepthGroup::World, {.start = ToWorld(geometry_.positions[edge.a]),
+                                                      .end = ToWorld(geometry_.positions[edge.b]),
+                                                      .color = EdgeColor});
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> StaticMeshViewTool::DrawBasis(SceneViewElements& out, Budget& budget) const noexcept {
+    struct Axis {
+        StaticMeshView view;
+        StaticMeshLayer layer;
+        const Array<Vec3>& directions;
+        uint32 color;
+    };
+
+    const Axis axes[] = {
+        {StaticMeshView::Normals, StaticMeshLayer::Normals, geometry_.normals, NormalColor},
+        {StaticMeshView::Tangents, StaticMeshLayer::Tangents, geometry_.tangents, TangentColor},
+        {StaticMeshView::Binormals, StaticMeshLayer::Binormals, geometry_.binormals,
+         BinormalColor}};
+    for (const Axis& axis : axes) {
+        if (!views_.IsShown(axis.view) || !budget.Take(axis.layer, axis.directions.Size())) {
+            continue;
+        }
+
+        Result<void> added = out.Reserve(RenderDepthGroup::World, axis.directions.Size());
+        for (usize vertex = 0; added && vertex < axis.directions.Size(); ++vertex) {
+            const Vec3d start = ToWorld(geometry_.positions[vertex]);
+            added = out.AddLine(RenderDepthGroup::World,
+                                {.start = start,
+                                 .end = start + ToWorld(axis.directions[vertex]) * BasisLength,
+                                 .color = axis.color});
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> StaticMeshViewTool::DrawVertices(SceneViewElements& out,
+                                              Budget& budget) const noexcept {
+    const usize count = geometry_.positions.Size() * BoxLines;
+    if (!budget.Take(StaticMeshLayer::Vertices, count)) {
+        return Result<void>::Success();
+    }
+
+    // 원점에 놓인 상자의 선을 정점마다 옮긴다.
+    const Vec3d half(VertexHalfSize, VertexHalfSize, VertexHalfSize);
+    Array<MeshWireLine> box(allocator_);
+    Result<void> added = AppendBoxWire({-half, half}, Transform(), box);
+    if (added) {
+        added = out.Reserve(RenderDepthGroup::World, count);
+    }
+
+    for (const Vec3& position : geometry_.positions) {
+        const Vec3d center = ToWorld(position);
+        for (const MeshWireLine& line : box) {
+            if (added) {
+                added = out.AddLine(
+                    RenderDepthGroup::World,
+                    {.start = center + line.start, .end = center + line.end, .color = VertexColor});
+            }
+        }
+    }
+
+    return added;
+}
+
+Result<void> StaticMeshViewTool::DrawBounds(const MeshDrawInfo& info,
+                                            SceneViewElements& out) const noexcept {
+    Array<MeshWireLine> lines(allocator_);
+    Result<void> added = AppendBoxWire(info.bounds, Transform(), lines);
+    if (added) {
+        added = AddLines(out, RenderDepthGroup::World, lines.View(), BoundsColor);
+    }
+
+    lines.Clear();
+    const Vec3d center = info.bounds.Center();
+    const Vec3d axes[] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+    for (usize axis = 0; axis < 3; ++axis) {
+        if (added) {
+            added = AppendCircleWire(center, axes[axis], axes[(axis + 1) % 3], info.boundsRadius,
+                                     lines);
+        }
+    }
+
+    return added ? AddLines(out, RenderDepthGroup::World, lines.View(), SphereColor) : Move(added);
+}
+
+// ---- 화면 글과 UV ----
+
+void StaticMeshViewTool::UpdateOverlay(const MeshDrawInfo& info,
+                                       const EditorViewportProjection& projection,
+                                       uint32 skipped) noexcept {
+    const EditorViewportView& shown = args_.viewport->View();
+    const double size = ScreenSize(shown.Navigation().Camera(), shown.PixelSize(),
+                                   info.bounds.Center(), info.boundsRadius);
+    const Vec3d extent = info.bounds.max - info.bounds.min;
+    const int32 selectedLod = args_.preview->Lod();
+    const int32 minimumLod = shapes_.MinimumLod();
+    const bool below = selectedLod != MeshPreviewState::AutoLod && selectedLod < minimumLod;
+    overlay_->SetStats(StaticMeshStats{
+        .lod = info.key.lod,
+        .violatedMinimumLod = below ? Optional<int32>(minimumLod) : Optional<int32>(),
+        // 화면에 보이는 자릿수까지만 견줘 카메라가 조금 움직일 때 글을 다시 짓지 않는다.
+        .screenSize = math::Round(size * ScreenSizeSteps) / ScreenSizeSteps,
+        .triangleCount = info.triangleCount,
+        .vertexCount = info.vertexCount,
+        .uvChannels = info.uvChannels,
+        .size = IntVec3(static_cast<int32>(extent.x), static_cast<int32>(extent.y),
+                        static_cast<int32>(extent.z)),
+        .collisionPrimitives = static_cast<uint32>(shapes_.Shapes().Size()),
+        .sectionsHidden =
+            args_.preview->IsolatedSection().HasValue() || args_.preview->IsolatedSlot().HasValue(),
+        .skippedLayers = skipped,
+        .uvChannel = views_.UvChannel()});
+    UpdateSocketNames(projection);
+}
+
+void StaticMeshViewTool::UpdateSocketNames(const EditorViewportProjection& projection) noexcept {
+    NamePool* const names = args_.document->History().Registry().Names();
+    if (names == nullptr) {
+        return;
+    }
+
+    labels_.Clear();
+    if (views_.IsShown(StaticMeshView::Sockets)) {
+        for (const StaticMeshShapes::Socket& socket : shapes_.Sockets()) {
+            const Optional<Vec2d> pixel = projection.WorldToPixel(socket.pose.translation);
+            if (pixel.HasValue() &&
+                !labels_.TryPushBack({.name = socket.name, .pixel = pixel.Value()})) {
+                Log::Warning(LogEditorMesh, "Not enough memory to show the socket names");
+                labels_.Clear();
+                break;
+            }
+        }
+    }
+
+    overlay_->SetSockets(labels_.View(), *names, args_.viewport->View().DpiScale());
+}
+
+bool StaticMeshViewTool::UpdateUvEdges(const MeshDrawInfo& info) noexcept {
+    const Optional<uint32>& channel = views_.UvChannel();
+    const bool changed = channel != uvChannel_ || uvDirty_;
+    if (!changed && !uvSelectionDirty_) {
+        return !uvTooMany_;
+    }
+
+    uvChannel_ = channel;
+    uvDirty_ = false;
+    uvSelectionDirty_ = false;
+    Array<StaticMeshUvEdge> all(allocator_);
+    Array<StaticMeshUvEdge> selected(allocator_);
+    const bool shown = channel.HasValue() && channel.Value() < info.uvChannels && ReadyGeometry();
+    if (!shown) {
+        uvTooMany_ = false;
+        overlay_->SetUvEdges(Move(all), Move(selected), false);
+        return true;
+    }
+
+    const Span<const Vec2> uvs = geometry_.Uvs(channel.Value());
+    const auto append = [&uvs](Span<const MeshEdge> edges, Array<StaticMeshUvEdge>& out) noexcept {
+        Result<void> added = out.TryReserve(edges.Size());
+        for (const MeshEdge& edge : edges) {
+            if (added && IsFinite(uvs[edge.a]) && IsFinite(uvs[edge.b])) {
+                added = out.TryPushBack({uvs[edge.a], uvs[edge.b]});
+            }
+        }
+
+        return added;
+    };
+
+    // 고른 변만 바뀌었으면 전체 변은 그대로다. 큰 메시의 변을 클릭마다 모으지 않는다.
+    Result<void> built = Result<void>::Success();
+    if (changed) {
+        Array<MeshEdge> edges(allocator_);
+        uvTooMany_ = geometry_.triangles.Size() / 3 > StaticMeshMaxUvEdges;
+        if (!uvTooMany_) {
+            built = CollectMeshEdges(geometry_.triangles.View(), edges);
+            uvTooMany_ = built && edges.Size() > StaticMeshMaxUvEdges;
+        }
+
+        if (built && !uvTooMany_) {
+            built = append(edges.View(), all);
+        }
+    }
+
+    if (built && !uvTooMany_) {
+        built = append(edges_.Edges(), selected);
+    }
+
+    if (!built) {
+        Log::Warning(LogEditorMesh, "The UV channel could not be shown ({Error})",
+                     ErrorCodeName(built.Error()));
+    }
+
+    if (changed || !built) {
+        overlay_->SetUvEdges(Move(all), Move(selected), built && !uvTooMany_);
+    } else {
+        overlay_->SetSelectedUvEdges(Move(selected));
+    }
+
+    return !uvTooMany_;
+}
+
+// ---- 고르기 ----
+
+void StaticMeshViewTool::OnClick(const EditorViewportClick& click) noexcept {
+    click_ = {};
+    const EditorViewportView& shown = args_.viewport->View();
+    const auto projection =
+        EditorViewportProjection::Make(shown.Navigation().Camera(), shown.PixelSize());
+    if (!projection.HasValue() || !drawn_.HasValue()) {
+        return;
+    }
+
+    click_ = PendingClick{.revision = args_.document->Revision(),
+                          .mesh = drawn_.Value(),
+                          .ray = {.ray = projection.Value().PixelToRay(click.pointer.pixel),
+                                  .perspective = projection.Value().IsPerspective(),
+                                  .eye = projection.Value().ViewLocation()}};
+}
+
+void StaticMeshViewTool::OnPick(const EditorPreviewPick& pick) noexcept {
+    if (!click_.HasValue() || pick.click.button != EditorViewportButton::Left) {
+        return;
+    }
+
+    const PendingClick click = click_.Value();
+    click_ = {};
+    // 답이 오는 사이 문서나 그리는 메시가 바뀌었으면 번호가 다른 것을 가리킨다.
+    if (click.revision != args_.document->Revision() || drawn_ != Optional(click.mesh)) {
+        return;
+    }
+
+    const uint32 element = NearestElement(pick.result, pick.point);
+    if (element != 0) {
+        PickElement(element, pick.click.pointer.modifiers.control);
+    } else {
+        PickEdges(click, pick.click.pointer.modifiers);
+    }
+
+    uvSelectionDirty_ = true;
+    Redraw();
+}
+
+void StaticMeshViewTool::PickElement(uint32 element, bool toggle) noexcept {
+    const auto kind = static_cast<SimpleCollisionShapeKind>((element - 1) >> ElementIndexBits);
+    const uint32 index = (element - 1) & (ElementIndexLimit - 1);
+    edges_.Clear();
+    if (kind != SimpleCollisionShapeKind::None) {
+        if (args_.collision == nullptr) {
+            return;
+        }
+
+        const CollisionShapeRef shape{.kind = kind, .index = index};
+        args_.sockets->Clear();
+        if (toggle && args_.collision->IsSelected(shape)) {
+            args_.collision->Remove(shape);
+            return;
+        }
+
+        if (!toggle) {
+            args_.collision->Clear();
+        }
+
+        if (auto added = args_.collision->Add(shape); !added) {
+            WarnPick(added.Error());
+        }
+
+        return;
+    }
+
+    if (index >= args_.sockets->Entries().Size()) {
+        return;
+    }
+
+    if (args_.collision != nullptr) {
+        args_.collision->Clear();
+    }
+
+    Array<uint32> next(args_.sockets->GetAllocator());
+    Result<void> added = Result<void>::Success();
+    const bool removes = toggle && args_.sockets->IsSelected(index);
+    if (toggle) {
+        for (const uint32 socket : args_.sockets->Selected()) {
+            if (added && socket != index) {
+                added = next.TryPushBack(socket);
+            }
+        }
+    }
+
+    if (added && !removes) {
+        added = next.TryPushBack(index);
+    }
+
+    if (!added) {
+        WarnPick(added.Error());
+        return;
+    }
+
+    args_.sockets->Select(Move(next));
+}
+
+void StaticMeshViewTool::PickEdges(const PendingClick& click,
+                                   const EditorViewportModifiers& modifiers) noexcept {
+    args_.sockets->Clear();
+    if (args_.collision != nullptr) {
+        args_.collision->Clear();
+    }
+
+    if (!modifiers.control && !modifiers.shift) {
+        edges_.Clear();
+    }
+
+    if (!ReadyGeometry()) {
+        return;
+    }
+
+    Array<bool> twoSided(allocator_);
+    Result<void> picked = twoSided.TryReserve(geometry_.sections.Size());
+    for (const MeshDrawSection& section : geometry_.sections) {
+        if (picked) {
+            picked = twoSided.TryPushBack(args_.source->IsTwoSided(section.material));
+        }
+    }
+
+    Array<MeshEdge> found(allocator_);
+    if (picked) {
+        picked = FindMeshEdges(geometry_, twoSided.View(), click.ray, found);
+    }
+
+    if (picked) {
+        picked = modifiers.control ? edges_.Toggle(found.View()) : edges_.Add(found.View());
+    }
+
+    if (!picked) {
+        WarnPick(picked.Error());
+    }
+}
+
+void StaticMeshViewTool::WarnPick(ErrorCode error) const noexcept {
+    Log::Warning(LogEditorMesh, "The click could not select anything ({Error})",
+                 ErrorCodeName(error));
+}
+
+// ---- 맞추기와 키 ----
+
+bool StaticMeshViewTool::Focus() noexcept {
+    shapes_.Refresh();
+    Optional<Box<double>> box;
+    const auto include = [&box](const Box<double>& part) noexcept {
+        box = box.HasValue() ? box.Value().Union(part) : part;
+    };
+    for (const uint32 socket : args_.sockets->Selected()) {
+        if (socket < shapes_.Sockets().Size()) {
+            const Vec3d place = shapes_.Sockets()[socket].pose.translation;
+            const Vec3d margin(SocketFocusMargin, SocketFocusMargin, SocketFocusMargin);
+            include({place - margin, place + margin});
+        }
+    }
+
+    if (!box.HasValue() && args_.collision != nullptr) {
+        for (const StaticMeshShapes::Shape& shape : shapes_.Shapes()) {
+            if (args_.collision->IsSelected(shape.ref) && shape.bounds.HasValue()) {
+                include(shape.bounds.Value());
+            }
+        }
+    }
+
+    if (!box.HasValue()) {
+        return false;
+    }
+
+    if (auto framed =
+            args_.viewport->View().FrameBox(box.Value().Center(), box.Value().HalfExtents());
+        !framed) {
+        Log::Warning(LogEditorMesh, "The preview could not frame the selection ({Error})",
+                     ErrorCodeName(framed.Error()));
+    }
+
+    return true;
+}
+
+bool StaticMeshViewTool::OnKey(const ui::KeyEvent& key) noexcept {
+    return key.input.type == input::InputEventType::KeyDown && args_.editCommands &&
+           args_.editCommands->Process(key.chord, key.input.repeat);
+}
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

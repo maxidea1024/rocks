@@ -14,6 +14,7 @@
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/KeyEvent.h>
+#include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::ui {
 
@@ -214,6 +215,20 @@ public:
         return tool_;
     }
 
+    // 그림 위에 놓을 요소다(null이면 뗀다). 그림과 같은 자리와 크기로 놓이고, 안내 글과 문맥 메뉴가
+    // 그 위에 온다. 마우스를 받지 않는 요소를 준다(ui::Visibility::HitTestInvisible). 오류:
+    // Initialize 전이면 NotReady, 자식 더하기의 오류(앞 요소는 떼어진 채다).
+    //
+    // 사용 예(정적 메시 편집기의 메시 통계):
+    //   (void)viewport->SetOverlay(statistics);
+    //   ...
+    //   (void)viewport->SetOverlay({});   // 요소가 읽는 것이 부서지기 전에
+    Result<void> SetOverlay(const SharedPtr<ui::Element>& overlay) noexcept;
+
+    // Show 메뉴의 공용 묶음 앞에 채울 함수다(BeginSection부터 채운다). 메뉴를 열 때마다 부른다.
+    // 비우면 공용 묶음만 있다. 부르는 대상이 부서지기 전에 비운다.
+    void SetShowMenu(ui::MenuFill&& fill) noexcept;
+
     // 명령 목록이다(셸 명령이 없으면 null). 에셋 편집기는 AssetEditorContent::elementCommands로
     // 넘길 수 있다.
     const ui::CommandList* Commands() const noexcept;
@@ -292,11 +307,13 @@ private:
     PickHandler onPick_{};
     Text problem_{};
     SharedPtr<EditorViewportView> view_{};
+    SharedPtr<ui::Element> overlay_{};
     SharedPtr<ui::Overlay> toolBarHost_{};
     SharedPtr<ui::TextLabel> hint_{};
     // 그림의 왼쪽 위에 놓인 크기 없는 anchor다.
     SharedPtr<ui::MenuAnchor> contextMenu_{};
     SharedPtr<ui::CommandList> commands_{};
+    ui::MenuFill showMenu_{};
     EditorViewportToolbarTarget toolbarTarget_{};
     EditorPreviewViewportContext toolbarContext_{};
     // 툴바는 문맥·대상보다 나중에 선언해 먼저 부순다.

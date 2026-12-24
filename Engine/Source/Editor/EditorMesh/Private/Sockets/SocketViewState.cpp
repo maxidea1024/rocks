@@ -58,7 +58,7 @@ void SocketViewState::Select(Array<uint32>&& sockets) noexcept {
     }
 
     selected_ = Move(sockets);
-    changed_.ExecuteIfBound();
+    changed_.Broadcast();
     if (!selected_.IsEmpty()) {
         picked_.ExecuteIfBound();
     }
@@ -67,7 +67,7 @@ void SocketViewState::Select(Array<uint32>&& sockets) noexcept {
 void SocketViewState::Clear() noexcept {
     if (!selected_.IsEmpty()) {
         selected_.Clear();
-        changed_.ExecuteIfBound();
+        changed_.Broadcast();
     }
 }
 
@@ -79,7 +79,7 @@ void SocketViewState::Replace(Array<SocketEntry>&& entries) noexcept {
 
     KeepDistinct(selected_, next.Size());
     entries_ = Move(entries);
-    changed_.ExecuteIfBound();
+    changed_.Broadcast();
 }
 
 uint32 SocketViewState::FindMoved(uint32 socket, Span<const SocketEntry> next) const noexcept {

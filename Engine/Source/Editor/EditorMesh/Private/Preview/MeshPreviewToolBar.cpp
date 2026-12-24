@@ -7,6 +7,7 @@
 #include "../MeshDetailsLayout.h"
 #include "../MeshEditorRegistration.h"
 #include "../MeshEditorWindow.h"
+#include "../Viewport/StaticMeshViewCommands.h"
 #include "MeshPreviewState.h"
 
 #include <Core/Delegate.h>
@@ -21,7 +22,8 @@
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
-// 메시 편집기 미리보기 툴바의 LOD 묶음이다(Docs/Design/MeshEditor 13.4절 3).
+// 메시 편집기 미리보기 툴바의 LOD 묶음이다(Docs/Design/MeshEditor 13.4절 3). 정적 메시는 UV 콤보가
+// 뒤에 있다(16.6절 8).
 namespace rocks::editor {
 
 namespace {
@@ -102,6 +104,10 @@ Result<void> FillLodSection(ui::ToolBarBuilder& bar, const MenuFillContext& fill
             return FillLodMenu(menu, weak);
         }),
         Text(MeshPreviewLodToolTip));
+    if (window->ViewTool() != nullptr) {
+        AddStaticMeshUvCombo(bar, window);
+    }
+
     return Result<void>::Success();
 }
 

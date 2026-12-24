@@ -6,6 +6,9 @@
 
 #include "../EditorMeshLog.h"
 
+#include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
@@ -17,7 +20,11 @@
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <Localization/Loc.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/ObjectRegistry.h>
 #include <Object/SoftObjectRef.h>
 #include <Platform/Clock.h>
 #include <RenderData/EditorPicking.h>
@@ -559,6 +566,58 @@ Optional<int32> MeshPreview::ShownLod() const noexcept {
                   return value.RenderLod();
               });
     return lod ? Optional<int32>(lod.Value()) : Optional<int32>();
+}
+
+Result<void> MeshPreview::VisitStaticMesh(const StaticMeshVisitor& visit) const noexcept {
+    if (!scene_ || kind_ != MeshEditorKind::Static) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const auto* const loader = scene_->GetWorld().GetSubsystem<ComponentAssetLoader>();
+    AssetManager* const manager = loader != nullptr ? loader->Manager() : nullptr;
+    const AssetLease* const lease =
+        manager != nullptr ? loader->FindLease(component_, StaticMeshComponent::StaticMeshAssetSlot)
+                           : nullptr;
+    if (lease == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    ErrorCode error = ErrorCode::None;
+    const Result<void> opened = manager->With(*lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = manager->Registry();
+        auto mesh = registry.Resolve<StaticMesh>(registry.OwnerAccess(), object);
+        auto outermost = registry.GetOutermost(registry.OwnerAccess(), object);
+        if (!mesh || !outermost) {
+            error = mesh ? outermost.Error() : mesh.Error();
+            return;
+        }
+
+        auto package = registry.Resolve<Package>(registry.OwnerAccess(), outermost.Value());
+        if (!package) {
+            error = package.Error();
+            return;
+        }
+
+        const auto value = mesh.Value().Get();
+        const auto bulk = package.Value().Get();
+        if (!value || !bulk) {
+            error = value ? bulk.Error() : value.Error();
+            return;
+        }
+
+        const Result<void> visited = visit.Execute(PreviewStaticMesh{.handle = object,
+                                                                     .value = *value.Value(),
+                                                                     .package = *bulk.Value(),
+                                                                     .registry = registry});
+        if (!visited) {
+            error = visited.Error();
+        }
+    });
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
 Optional<Box<double>> MeshPreview::TargetBounds() noexcept {

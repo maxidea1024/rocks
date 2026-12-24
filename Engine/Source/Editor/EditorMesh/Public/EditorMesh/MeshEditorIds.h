@@ -70,6 +70,16 @@ inline constexpr Guid StaticMeshPasteCollisionCommand{StaticMeshEditorCommandDom
 inline constexpr Guid StaticMeshAutoConvexCommand{StaticMeshEditorCommandDomain, 19};
 inline constexpr Guid StaticMeshCopyCollisionFromSelectedCommand{StaticMeshEditorCommandDomain, 20};
 inline constexpr Guid StaticMeshFindSourceCommand{StaticMeshEditorCommandDomain, 21};
+// 정적 메시 viewport의 보기 명령이다(16.6절 1 — Show 메뉴 차례).
+inline constexpr Guid StaticMeshShowSocketsCommand{StaticMeshEditorCommandDomain, 22};
+inline constexpr Guid StaticMeshShowVerticesCommand{StaticMeshEditorCommandDomain, 23};
+inline constexpr Guid StaticMeshShowNormalsCommand{StaticMeshEditorCommandDomain, 24};
+inline constexpr Guid StaticMeshShowTangentsCommand{StaticMeshEditorCommandDomain, 25};
+inline constexpr Guid StaticMeshShowBinormalsCommand{StaticMeshEditorCommandDomain, 26};
+inline constexpr Guid StaticMeshShowPivotCommand{StaticMeshEditorCommandDomain, 27};
+inline constexpr Guid StaticMeshShowBoundsCommand{StaticMeshEditorCommandDomain, 28};
+inline constexpr Guid StaticMeshShowSimpleCollisionCommand{StaticMeshEditorCommandDomain, 29};
+inline constexpr Guid StaticMeshShowComplexCollisionCommand{StaticMeshEditorCommandDomain, 30};
 // 천 칠하기를 켜고 끈다(14.6절 1).
 inline constexpr Guid SkeletalMeshClothPaintCommand{SkeletalMeshEditorCommandDomain, 5};
 // 천 칠하기 단축키다(14.8절 5·6 — 미리보기 viewport가 초점을 가졌을 때).

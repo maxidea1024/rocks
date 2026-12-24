@@ -17,6 +17,7 @@ class MeshFileReaderRegistry;
 } // namespace rocks
 
 namespace rocks::ui {
+class CommandList;
 class CommandSet;
 class DockManager;
 class Element;
@@ -42,6 +43,7 @@ class MeshSectionMenu;
 class PreviewSceneTab;
 class SkeletalContentImport;
 class ShellExtensions;
+class StaticMeshViewTool;
 struct PanelSelfCheckContext;
 
 // 메시 편집기 창의 종류다(Docs/Design/MeshEditor 6.7절 — 탭 id·글·기본 배치가 갈린다).
@@ -165,6 +167,14 @@ public:
         return released_ ? nullptr : sockets_.Get();
     }
 
+    // 정적 메시 viewport의 그리기와 고르기다(스킨 메시이거나 Build 전·Release 뒤에는 null).
+    StaticMeshViewTool* ViewTool() const noexcept {
+        return viewTool_.Get();
+    }
+
+    // viewport의 Show 메뉴에 commands의 보기 명령을 넣는다(정적 메시만). 목록은 Release까지 쥔다.
+    void SetViewCommands(const SharedPtr<ui::CommandList>& commands) noexcept;
+
     // Details 상태다(Build 전·Release 뒤에는 null — 시험·self-test).
     MeshDetailsLayout* DetailsLayout() const noexcept {
         return layout_.Get();
@@ -222,6 +232,8 @@ private:
     Result<void> StartSectionMenu(const MeshEditorWindowArgs& args) noexcept;
     // 천 칠하기 도구를 미리보기 viewport에 얹는다(탭 등록 뒤).
     Result<void> StartClothPaint(const MeshEditorWindowArgs& args) noexcept;
+    // 정적 메시의 보기 도구를 미리보기 viewport에 얹는다(소켓·충돌 도구 뒤).
+    Result<void> StartStaticView(const MeshEditorWindowArgs& args) noexcept;
     // Preview Scene Settings 탭을 등록한다(열지는 않는다).
     Result<void> RegisterPreviewScene(const MeshEditorWindowArgs& args,
                                       ui::DockManager& area) noexcept;
@@ -260,6 +272,8 @@ private:
     SharedPtr<ui::DockManager> docks_;
     // Clothing 탭과 viewport를 빌린다(Release가 먼저 놓는다).
     UniquePtr<ClothPaintViewportTool> paintTool_;
+    // 소켓·충돌 도구와 viewport, 미리보기를 빌린다(Release가 먼저 놓는다).
+    UniquePtr<StaticMeshViewTool> viewTool_;
     bool released_ = false;
 };
 

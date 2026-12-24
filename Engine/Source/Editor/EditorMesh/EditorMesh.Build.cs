@@ -37,6 +37,8 @@ public sealed class EditorMesh : EngineModuleRules
     // Add Clothing (section 15.4 MX7c): EditorBackend (the asset session that opens the source mesh), EditorFramework (the asset picker).
     // Collision menu (section 16.4 MX8c): Task (the convex decomposition worker), Collision (the body defaults copied from another mesh),
     // PlatformBase (showing the source file), PhysicsAssets (the simple collision shapes).
+    // Static mesh viewport drawing (section 16.6 MX8e): EngineAssets (the loaded mesh of the preview component), GraphicsTypes (the
+    // vertex formats of the render streams).
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
@@ -44,6 +46,6 @@ public sealed class EditorMesh : EngineModuleRules
         "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
         "Material", "Config", "ReflectionText", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
         "EditorViewport", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation",
-        "SettingsEditor", "RenderData", "PhysicsAssets", "Collision", "Task"
+        "SettingsEditor", "RenderData", "PhysicsAssets", "Collision", "Task", "EngineAssets", "GraphicsTypes"
     ];
 }

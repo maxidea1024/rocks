@@ -16,8 +16,8 @@ namespace {
 
 struct StateBench {
     StateBench() noexcept : names(allocator), state(allocator) {
-        ready = names.Initialize(NamePoolConfig{}).IsOk();
-        state.SetOnChanged(Delegate<void()>::CreateLambda([this]() noexcept { ++changes; }));
+        ready = names.Initialize(NamePoolConfig{}).IsOk() &&
+                state.OnChanged().TryAddLambda([this]() noexcept { ++changes; }).IsOk();
         state.SetOnSelected(Delegate<void()>::CreateLambda([this]() noexcept { ++picks; }));
     }
 

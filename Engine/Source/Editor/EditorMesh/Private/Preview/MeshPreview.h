@@ -18,6 +18,9 @@
 #include <World/SceneComponent.h>
 
 namespace rocks {
+class ObjectRegistry;
+class Package;
+class StaticMesh;
 class World;
 struct EditorSectionView;
 } // namespace rocks
@@ -31,6 +34,15 @@ struct AssetEditorArgs;
 struct EditorPreviewPick;
 struct EditorViewportClick;
 struct PanelSelfCheckContext;
+
+// 미리보기가 그리는 정적 메시다(MeshPreview::VisitStaticMesh). 부름이 끝나면 쓸 수 없다.
+struct PreviewStaticMesh {
+    ObjectHandle handle{};
+    const StaticMesh& value;
+    // 메시의 bulk를 담은 패키지다.
+    const Package& package;
+    ObjectRegistry& registry;
+};
 
 // 메시 편집기의 미리보기다(Docs/Design/MeshEditor 13.4절, RocksStrata 48.8절 AP4 — UE
 // SStaticMeshEditorViewport·SAnimationEditorViewport + FAdvancedPreviewScene). 미리보기 장면에 메시
@@ -101,6 +113,18 @@ public:
 
     // 메시 컴포넌트가 지금 그리는 LOD다(장면이 없으면 빈 값 — 시험·self-test).
     Optional<int32> ShownLod() const noexcept;
+
+    // 로드된 정적 메시를 잠깐 읽는다(16.6절 2). visit 안에서 World와 에셋 상태를 바꾸지 않는다.
+    // 오류: 장면이 없거나 로드 전이거나 스킨 메시면 NotReady, visit의 오류.
+    //
+    // 사용 예:
+    //   auto read = preview.VisitStaticMesh(MeshPreview::StaticMeshVisitor::CreateLambda(
+    //       [&count](const PreviewStaticMesh& mesh) noexcept {
+    //           count = mesh.value.materialSlots.Size();
+    //           return Result<void>::Success();
+    //       }));
+    using StaticMeshVisitor = Delegate<Result<void>(const PreviewStaticMesh&)>;
+    Result<void> VisitStaticMesh(const StaticMeshVisitor& visit) const noexcept;
 
     // self-test 검사다: 메시가 로드돼 장면이 다 그려질 때까지 프레임을 돌리고 창을 캡처한다
     // (StaticMeshPreview.ppm·SkeletalMeshPreview.ppm). context에 프레임·캡처 함수가 없으면 아무것도

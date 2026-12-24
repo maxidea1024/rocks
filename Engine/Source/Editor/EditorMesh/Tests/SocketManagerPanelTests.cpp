@@ -277,21 +277,24 @@ struct DetailsBench {
 
         layout = madeLayout.Value();
         view = madeView.Value();
-        sockets.editing->State().SetOnChanged(
-            Delegate<void()>::CreateRaw(layout.Get(), &SocketDetailsLayout::Sync));
+        const bool heard = sockets.editing->State()
+                               .OnChanged()
+                               .TryAddRaw(layout.Get(), &SocketDetailsLayout::Sync)
+                               .IsOk();
         instances[0] = {.type = ObjectTypeIdOf<StaticMesh>(),
                         .customize = Delegate<Result<void>(InspectorLayoutBuilder&)>::CreateRaw(
                             layout.Get(), &SocketDetailsLayout::Customize)};
         targets[0] = scene.box;
         view->SetAssetContext({.assets = &scene.assets.session});
-        ready = view->Initialize({.editors = &editors, .instanceLayouts = instances}).IsOk() &&
+        ready = heard &&
+                view->Initialize({.editors = &editors, .instanceLayouts = instances}).IsOk() &&
                 view->SetTargets(
                         {.document = scene.boxDoc, .commands = &scene.commands, .objects = targets})
                     .IsOk();
     }
 
     ~DetailsBench() noexcept {
-        sockets.editing->State().SetOnChanged({});
+        sockets.editing->State().OnChanged().Clear();
         view.Reset();
     }
 

@@ -127,7 +127,7 @@ void MeshSocketEditing::Release() noexcept {
     document_ = nullptr;
     window_ = nullptr;
     target_.Reset();
-    state_.SetOnChanged({});
+    state_.OnChanged().Clear();
     state_.SetOnSelected({});
     state_.Replace(Array<SocketEntry>(allocator_));
 }

@@ -16,10 +16,18 @@
 #include <EditorViewport/EditorViewportView.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
+#include <ToolElements/ToolBars/ToolBarBlock.h>
+#include <ToolElements/ToolBars/ToolBarBuilder.h>
+#include <ToolElements/ToolBars/ToolBarKind.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
@@ -937,6 +945,107 @@ TEST(EditorPreviewViewport_FocusHandlerComesFirst) {
     handles = false;
     CHECK(viewport.Commands()->Execute(editor::EditorViewportFrameSelectedCommand));
     CHECK(asked == 2u && viewport.IsFramePending());
+}
+
+// 얹은 요소는 그림과 같은 자리에서 그림 바로 위에 놓이고, 마우스는 그림이 받는다. 바꾸거나 떼면
+// 앞의 것이 남지 않는다.
+TEST(EditorPreviewViewport_OverlayCoversImage) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    Allocator& allocator = bench.host.allocator;
+    auto first = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    auto second = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(first && second);
+    first.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    const usize children = viewport.ChildCount();
+    REQUIRE(viewport.SetOverlay(SharedPtr<ui::Element>(first.Value())) && bench.Frame());
+    CHECK(viewport.ChildCount() == children + 1 && viewport.ChildAt(0) == &viewport.View() &&
+          viewport.ChildAt(1) == first.Value().Get());
+    const auto image = viewport.View().GetGeometry().WindowBounds();
+    const auto shown = first.Value()->GetGeometry().WindowBounds();
+    REQUIRE(image && shown);
+    CHECK(image.Value().min == shown.Value().min && image.Value().max == shown.Value().max);
+
+    RecordingTool tool;
+    viewport.SetScene(bench.scene.Get());
+    viewport.SetTool(&tool);
+    CHECK(bench.Pointer(ui::PointerEventType::Down, PreviewViewCenter));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, PreviewViewCenter));
+    CHECK(tool.downs == 1u && tool.ups == 1u);
+    viewport.SetTool(nullptr);
+
+    REQUIRE(viewport.SetOverlay(SharedPtr<ui::Element>(second.Value())));
+    CHECK(viewport.ChildCount() == children + 1 && viewport.ChildAt(1) == second.Value().Get() &&
+          first.Value()->Parent() == nullptr);
+    REQUIRE(viewport.SetOverlay({}) && viewport.SetOverlay({}));
+    CHECK(viewport.ChildCount() == children && second.Value()->Parent() == nullptr);
+
+    auto fresh = SharedPtr<EditorPreviewViewport>::TryMake(
+        allocator, allocator, SharedPtr<ui::TextShaper>(), EditorPreviewViewportArgs{});
+    REQUIRE(fresh);
+    const auto early = fresh.Value()->SetOverlay(SharedPtr<ui::Element>(first.Value()));
+    CHECK(!early && early.Error() == ErrorCode::NotReady);
+}
+
+// Show 메뉴 앞을 채우는 함수는 메뉴를 열 때마다 불리고, 공용 묶음보다 먼저다. 비우면 공용 묶음만
+// 있다.
+TEST(EditorPreviewViewport_ShowMenuComesFirst) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    EditorPreviewViewport& viewport = *bench.viewport;
+    Allocator& allocator = bench.host.allocator;
+    auto shaper = SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    uint32 fills = 0;
+    // 툴바의 셋째 콤보인 Show 메뉴를 열어 첫 줄의 글을 준다.
+    const auto firstRow = [&](String& out) noexcept {
+        ui::ToolBarBuilder bar(allocator, shaper.Value(), {}, ui::ToolBarKind::Slim);
+        auto filled =
+            editor::AppendEditorViewportViewCombos(bar, allocator, viewport.ToolbarTarget());
+        auto made = bar.MakeToolBar();
+        if (!filled || !made || made.Value()->BlockCount() == 0) {
+            return false;
+        }
+
+        const ui::ToolBarBlock* show = made.Value()->BlockAt(made.Value()->BlockCount() - 1);
+        auto context = SharedPtr<ui::MenuContext>::TryMake(
+            allocator, allocator, bench.app,
+            ui::MenuLabelFactory::CreateLambda(
+                [&allocator, &shaper](const Text& text, const ui::FontStyle& style) noexcept {
+                    return ui::MakeStyledLabel(allocator, shaper.Value(), text, style);
+                }));
+        if (show == nullptr || !show->fill || !context) {
+            return false;
+        }
+
+        ui::MenuBuilder menu(context.Value(), nullptr);
+        auto panel = show->fill->Execute(menu)
+                         ? menu.MakePanel()
+                         : Result<SharedPtr<ui::MenuPanel>>::Failure(ErrorCode::InvalidArgument);
+        for (usize index = 0; panel && index < panel.Value()->ChildCount(); ++index) {
+            const auto* row = ui::ElementCast<ui::MenuRow>(panel.Value()->ChildAt(index));
+            if (row != nullptr) {
+                return out.TryAssign(row->LabelText()).IsOk();
+            }
+        }
+
+        return false;
+    };
+    String shared(allocator);
+    REQUIRE(firstRow(shared));
+    viewport.SetShowMenu(ui::MenuFill::CreateLambda([&fills](ui::MenuBuilder& menu) noexcept {
+        ++fills;
+        menu.BeginSection(Text::FromValue("Mesh"));
+        menu.AddEntry(Text::FromValue("Sockets"),
+                      {.execute = Delegate<void()>::CreateLambda([]() noexcept {})});
+        return Result<void>::Success();
+    }));
+    String row(allocator);
+    CHECK(firstRow(row) && row.View() == StringView("Sockets") && fills == 1u);
+    CHECK(firstRow(row) && fills == 2u);
+    viewport.SetShowMenu({});
+    CHECK(firstRow(row) && row.View() == shared.View() && fills == 2u);
 }
 
 // 격자를 켜면 그 view가 격자 선을 낸다. 편집 view가 아니면 셸이 선을 묻지 않는다.

@@ -28,9 +28,14 @@
 #include "Preview/MeshSectionMenu.h"
 #include "Preview/MeshSectionSelfCheck.h"
 #include "Preview/PreviewSceneTab.h"
+#include "Sockets/MeshSocketEditing.h"
 #include "Sockets/MeshSocketTools.h"
 #include "Sockets/SocketManagerTab.h"
 #include "Sockets/SocketSelfCheck.h"
+#include "Viewport/PreviewMeshReader.h"
+#include "Viewport/StaticMeshViewCommands.h"
+#include "Viewport/StaticMeshViewSelfCheck.h"
+#include "Viewport/StaticMeshViewTool.h"
 
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <Core/Delegate.h>
@@ -339,6 +344,10 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
         built = StartClothPaint(args);
     }
 
+    if (built && args.kind == MeshEditorKind::Static) {
+        built = StartStaticView(args);
+    }
+
     if (!built) {
         Release();
         return built;
@@ -594,6 +603,45 @@ Result<void> MeshEditorWindow::StartClothPaint(const MeshEditorWindowArgs& args)
                               .bindings = args.editor->bindings});
 }
 
+Result<void> MeshEditorWindow::StartStaticView(const MeshEditorWindowArgs& args) noexcept {
+    auto made = UniquePtr<StaticMeshViewTool>::TryMake(allocator_, allocator_);
+    auto source = UniquePtr<PreviewMeshReader>::TryMake(allocator_, *preview_);
+    if (!made || !source) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const AssetEditorArgs& editor = *args.editor;
+    if (auto started =
+            made.Value()->Start({.document = editor.details.document,
+                                 .commands = editor.details.commands,
+                                 .mesh = editor.details.object,
+                                 .viewport = preview_->Viewport().Get(),
+                                 .shaper = editor.details.shaper,
+                                 .source = UniquePtr<MeshDrawSource>(Move(source.Value())),
+                                 .preview = &previewState_,
+                                 .sockets = &sockets_->Editing().State(),
+                                 .collision = collision_ ? &collision_->Editing().State() : nullptr,
+                                 .editCommands = sockets_->Commands()});
+        !started) {
+        return started;
+    }
+
+    viewTool_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+void MeshEditorWindow::SetViewCommands(const SharedPtr<ui::CommandList>& commands) noexcept {
+    if (!viewTool_ || !commands) {
+        return;
+    }
+
+    preview_->Viewport()->SetShowMenu(
+        ui::MenuFill::CreateLambda([commands](ui::MenuBuilder& menu) noexcept {
+            FillStaticMeshShowMenu(menu, *commands);
+            return Result<void>::Success();
+        }));
+}
+
 Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& args,
                                                     ui::DockManager& area) noexcept {
     const AssetEditorArgs& editor = *args.editor;
@@ -764,6 +812,16 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
                                                          .mesh = mesh_},
                                                         context),
                              "the cloth paint tool draws over the preview", passed);
+    }
+
+    if (kind_ == MeshEditorKind::Static && preview_ && !context.scratchProject) {
+        MeshEditorSelfExpect(document_ != nullptr && assets_ != nullptr &&
+                                 CheckStaticMeshView({.window = *this,
+                                                      .history = document_->History(),
+                                                      .packages = assets_->Packages(),
+                                                      .mesh = mesh_},
+                                                     context),
+                             "the viewport shows the shapes of the mesh", passed);
     }
 
     if (context.scratchProject && kind_ == MeshEditorKind::Static) {
@@ -983,6 +1041,12 @@ void MeshEditorWindow::Release() noexcept {
     if (const UniquePtr<MeshSectionMenu> sectionMenu = Move(sectionMenu_)) {
         preview_->SetSectionMenu({});
         sectionMenu->Release();
+    }
+
+    // 보기 도구는 소켓과 충돌의 고른 것, 미리보기를 빌린다.
+    if (const UniquePtr<StaticMeshViewTool> viewTool = Move(viewTool_)) {
+        preview_->Viewport()->SetShowMenu({});
+        viewTool->Release();
     }
 
     // 소켓 도구는 충돌 도구를 빌린다.

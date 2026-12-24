@@ -12,6 +12,7 @@
 | MX8d | Socket Manager 탭과 소켓 명령(16.5절) | MX8c의 고른 것 상태 |
 | MX8e | viewport 그리기와 Show 토글, 클릭으로 고르기, 화면 글, UV 보기(16.6절) | MX8c·MX8d |
 | MX8f | gizmo로 옮기기·돌리기·크기 바꾸기(16.7절) | MX8e |
+| MX8g | Vert Colors·Physical Material Masks 보기(16.6절 1), UV 채널 지우기(16.6절 8) | 렌더러의 보기 두 가지(지우기는 없음) |
 
 뒤로 미루는 것은 셋이다. 기반이 없어서다.
 
@@ -149,13 +150,69 @@ UE 근거는 `UnrealEd/Private/SSocketManager.cpp`, `StaticMeshEditor.cpp` 173�
 - 창: 탭의 기본 배치, 창을 닫은 뒤.
 - self-test: 소켓 둘을 만든 탭의 캡처.
 
-## 16.6 MX8e — viewport 그리기
+## 16.6 MX8e — viewport 그리기와 고르기
 
-1. **Show 메뉴.** Mesh Components 묶음에 Sockets(Alt+S)·Vertices(Alt+V)·Vert Colors·Normals(Alt+N)·Tangents(Alt+T)·Binormals(Alt+B)를 둔다. 구분선 뒤는 Show Pivot(Alt+P)·Grid·Bounds·Simple Collision·Complex Collision·Physical Material Masks다. 소켓만 처음부터 켜져 있다. Nanite Fallback·Distance Field·Ray Tracing Fallback은 Rocks에 대응하는 자료가 생길 때 더한다.
-2. **색**(0–255). 단순 충돌은 고른 것 (20, 220, 20)·나머지 (0, 125, 0), 복잡 충돌은 (0, 0, 125), 소켓은 고른 것 (255, 220, 220)·나머지 (255, 128, 128)이다. 법선은 녹색, 접선은 빨강, 종법선은 파랑이고 길이는 5 cm다.
-3. **클릭.** 형상이나 소켓을 고른다. Ctrl은 더하고 뺀다. 빈 곳은 모두 푼다. 단순 충돌 보기를 끄면 형상 고르기도 풀린다.
-4. **화면 글.** LOD, Current Screen Size, Triangles, Vertices, UV Channels, Approx Size, Num Collision Primitives다.
-5. **UV 콤보.** None과 채널마다 "UV Channel {0}"이다. 고른 채널의 UV를 화면 위에 겹쳐 그린다. 고른 변은 노란색이다.
+UE 근거는 `StaticMeshEditorViewportClient.cpp`(그리기 505–720행, 글 750–1042행, 클릭 1081–1420행), `SStaticMeshEditorViewport.cpp` 1114–1163행(F), `StaticMeshEditorViewportToolbarSections.cpp`, `StaticMeshEditorActions.cpp`, `PrimitiveDrawingUtils.cpp` 1851–1925행(UV)이다. 자리는 EditorMesh `Private/Viewport/`다.
+
+1. **보기 값**(`StaticMeshViewState`). 창이 하나를 갖고 저장하지 않는다. 처음에는 소켓만 켜져 있다. 단순 충돌의 켬은 `CollisionViewState`가 갖는다(16.4절 1).
+
+   | 묶음 | 항목(단축키) |
+   |---|---|
+   | Mesh Components | Sockets(Alt+S), Vertices(Alt+V), Normals(Alt+N), Tangents(Alt+T), Binormals(Alt+B) |
+   | 구분선 뒤 | Show Pivot(Alt+P), Bounds, Simple Collision, Complex Collision |
+
+   Show 메뉴의 맨 위에 이 묶음을 두고, Grid를 비롯한 공용 묶음이 그 뒤에 온다. 명령은 정적 메시 편집기 명령 셋에 있고 글과 도움말은 UE와 같다. Grid의 Shift+Alt+G는 이 편집기만의 키라 두지 않는다(공용 명령이다).
+   - **Vert Colors·Physical Material Masks**는 렌더러의 보기가 먼저 있어야 하므로 여기서 만들지 않는다(MX8g). Nanite Fallback·Distance Field·Ray Tracing Fallback은 대응하는 자료가 생길 때 더한다.
+2. **그릴 메시**(`MeshDrawGeometry`). 미리보기가 그리고 있는 쿠킹 LOD에서 위치, 접선 기저, UV, 삼각형, 섹션을 푼 사본이다. 편집 중인 원본이 아니라 화면에 보이는 것과 같은 정점이다(UE도 렌더 데이터를 쓴다). 화면에 필요한 보기가 켜졌을 때 읽고, 메시 객체나 LOD가 바뀌면 다시 읽는다. 읽지 못하면 Warning을 한 번 남기고 그 보기를 그리지 않는다. 복잡 충돌은 이 사본이 아니라 미리보기 메시의 충돌 LOD에서 따로 읽는다. 삼각형이 40만 개를 넘으면 변을 모으지 않고 바로 "Too many elements to draw"에 넣는다.
+3. **그리기.** 소켓과 단순 충돌은 편집 중인 메시의 값이라 저장하기 전에도 바로 보인다. 나머지는 미리보기 메시의 값이다.
+
+   | 것 | 모양 | 색(sRGB) | 깊이 |
+   |---|---|---|---|
+   | 단순 충돌 | 종류마다 UE `DrawElemWire`의 선(원은 32각). 원기둥은 위아래 원과 옆선 넷 | 고른 것 (20, 220, 20), 나머지 (0, 125, 0) | World |
+   | 복잡 충돌 | 충돌 삼각형의 변 | (0, 0, 125) | World |
+   | 소켓 | 크기 5의 마름모 뼈대. 소켓의 크기를 곱한다 | 고른 것 (255, 220, 220), 나머지 (255, 128, 128) | Foreground |
+   | 고른 변 | 선 | (255, 255, 0) | World |
+   | 법선·접선·종법선 | 정점에서 5 cm | 녹색·빨강·파랑 | World |
+   | 정점 | 반 크기 2 cm의 상자 뼈대 | 녹색 | World |
+   | Pivot | 옮기기 gizmo의 모양(잡을 수 없다) | gizmo의 색 | Foreground |
+   | Bounds | 상자와, 세 축의 원(32각) | 상자 (72, 72, 255), 원 노랑 | World |
+
+   - 복잡 충돌을 켰는데 메시가 단순 충돌을 복잡 충돌로 쓰면(Use Simple Collision As Complex) 단순 충돌을 그린다.
+   - 여러 삼각형이 함께 쓰는 정점과 변은 한 번만 그린다(UE는 되풀이한다).
+   - 한 프레임에 그리는 선은 40만 개까지다. 렌더러의 정점 상한 안이다. 넘게 될 보기는 통째로 그리지 않고, 화면 글에 "Too many elements to draw: {0}"으로 보기 이름을 적는다.
+4. **클릭으로 고르기.** 소켓과 단순 충돌의 선에 편집 hit proxy를 붙여 렌더러가 답하게 한다. 그래서 메시에 가려진 형상은 잡히지 않고 소켓은 늘 잡힌다. 누른 칸이 먼저이고, 그 칸에 소켓이나 형상이 없으면(메시가 있어도) 그 둘레(5픽셀)에서 가장 가까운 칸이다. 왼쪽 클릭만 고른다.
+   - **소켓이나 형상:** 그것만 고른다. Ctrl은 넣고 뺀다. 다른 종류의 고른 것은 비운다.
+   - **그 밖:** 메시의 변을 고른다. 클릭 광선에서 10 cm 안에 있는 변 중 가장 가까운 것이고, 같은 자리의 변은 함께 고른다. 양면이 아닌 머티리얼의 뒤나 옆을 보이는 삼각형은 처음부터 후보가 아니다. 거리가 같으면 눈에 가까운 변이다. 직교 보기에서는 윗변과 아랫변이 겹쳐 보이기 때문이다. 그래서 보이는 변 중 가장 가까운 것이 잡힌다(UE는 모든 변에서 가장 가까운 것을 찾은 뒤 뒤를 보이면 버려서, 바로 옆의 보이는 변을 놓친다). Ctrl은 넣고 빼고, Shift는 더하고, 없으면 새로 고른다. 소켓과 형상은 비운다.
+   - 변을 찾지 못하면 고른 변도 비운다. Ctrl이나 Shift를 누르고 있었으면 그대로 둔다.
+   - 답이 오는 사이 문서나 그리는 메시가 바뀌었으면 그 클릭은 없던 일이다. 번호가 다른 것을 가리킬 수 있기 때문이다.
+   - 고른 변은 그리는 메시나 LOD가 바뀌면 비운다. 실행 취소 대상이 아니다.
+5. **F.** 고른 소켓이 있으면 그 자리들을 30 cm 넓힌 상자, 고른 형상이 있으면 그 경계, 없으면 메시에 맞춘다.
+6. **키.** viewport에 초점이 있으면 Delete·Ctrl+D·Ctrl+C·Ctrl+V·F2를 16.5절 7의 명령 목록으로 처리한다.
+7. **화면 글.** 왼쪽 위에 세로로 놓는다. 그림자가 있는 흰 글이고 마우스를 받지 않는다.
+   - "LOD: {0}", 고른 LOD가 최소 LOD보다 낮으면 그 뒤에 경고 "Selected LOD is below the minimum of {0}"
+   - "Current Screen Size: {0}"(늘 소수 셋째 자리까지 — 식은 UE `ComputeBoundsScreenSize`. UE는 여섯째 자리까지 쓰지만, 카메라가 움직일 때마다 글을 새로 짓지 않으려고 줄였다), "Triangles: {0}", "Vertices: {0}", "UV Channels: {0}"
+   - "Approx Size: {0}x{1}x{2}"(경계 상자의 변, 소수점 아래 버림), "Num Collision Primitives: {0}"
+   - 섹션이나 슬롯을 Isolate로 하나만 보이고 있으면 "Mesh Sections Hidden"
+   - UE의 Estimated Compressed Disk Size는 추정할 압축 자료가 없어 두지 않는다.
+   - 소켓을 보이면 소켓 자리에 이름을 (255, 196, 196)으로 쓴다. 눈 뒤의 소켓은 쓰지 않는다.
+8. **UV 콤보.** 툴바의 LOD 다음에 "UV" 콤보를 둔다. "None", 구분선, 채널마다 "UV Channel {0}"이다. 메뉴는 열 때 그리는 LOD의 채널 수를 본다.
+   - 고르면 화면 글 아래에 "Showing UV channel {0} for LOD {1}"과 정사각형 상자를 그린다. 상자는 남는 자리의 짧은 변만큼 크고 바탕은 검정 40%다. UV (0, 0)이 왼쪽 위다.
+   - 변은 흰색, 고른 변이 있으면 회색(0.4), 0–1을 벗어난 끝이 있으면 빨강(0.6, 0, 0)이다. 고른 변은 그 위에 노란색 2픽셀이다.
+   - 채널이 없는 LOD면 글만 보인다. 상자에 그리는 변은 20만 개까지이고 넘으면 상자 대신 같은 까닭을 글로 보인다. 삼각형이 그만큼 많으면 변을 모으지도 않는다. 고른 변이 바뀌면 고른 변만 다시 만든다.
+   - UE 메뉴의 Remove Selected(고른 UV 채널을 메시에서 지우기)는 원본을 고치는 기능이라 MX8g에서 한다.
+9. **viewport 모듈에 더하는 것.** `EditorPreviewViewport::SetOverlay`(그림 위에 놓는, 마우스를 받지 않는 요소)와 `SetShowMenu`(Show 메뉴 앞에 자기 묶음을 채우는 함수)다.
+10. **도구.** 그리기와 입력은 `EditorPreviewViewportTool` 하나(`StaticMeshViewTool`)가 맡는다. 장면이 없는 창(셸 렌더 없음)에서도 명령과 메뉴는 그대로이고 그릴 것만 없다.
+
+### 시험
+
+- `MeshDrawGeometry`: 만든 메시를 쿠킹 형식으로 싼 뒤 다시 푼 값(16·32비트 index, 두 가지 접선 형식, 두 가지 UV 형식, 홀수 채널), 깨진 자료.
+- 선: 종류마다 끝점이 형상의 표면에 있다. 축이 다른 회전, convex의 크기, 반지름이 다른 테이퍼드 캡슐과 한쪽이 삼켜진 것, 마름모.
+- 변 고르기: 가장 가까운 변, 함께 쓰는 변, 뒤를 보이는 변, 양면, 10 cm 밖, Ctrl·Shift, UV 짝.
+- 도구: 켬마다 그린 선의 수와 색, 고른 것의 색, 선의 상한과 글, 클릭의 답(가운데·둘레·빈 곳·Ctrl·바뀐 문서), F의 상자, 키.
+- 글: 값마다의 줄, 최소 LOD 경고, 화면 크기 식, 소켓 이름의 자리와 눈 뒤.
+- 메뉴: 항목 차례와 켜짐, UV 콤보의 채널 수.
+- 메뉴와 겹쳐 놓는 요소: `SetOverlay`의 자리·차례·바꾸기·떼기와 `Initialize` 전의 거부, `SetShowMenu`가 공용 묶음보다 먼저 채움.
+- self-test: 임시 소켓과 구를 더한 뒤 진짜 클릭으로 소켓과 변을 고른다. 단순 충돌·소켓·법선을 켠 화면, UV 화면, 연 Show 메뉴를 캡처하고 실행 취소로 되돌린다.
 
 ## 16.7 MX8f — gizmo
 
