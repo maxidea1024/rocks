@@ -188,7 +188,7 @@ RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`D
 - **`DebugDraw` 함수(UE `DrawDebug*` 대응).** `World/Debug/DebugDraw.h` 자유 함수다: `DrawDebugLine`·`DrawDebugPoint`·`DrawDebugDirectionalArrow`·`DrawDebugBox`(축·회전)·`DrawDebugCoordinateSystem`·`DrawDebugCrosshairs`·`DrawDebugCircle`·`DrawDebugCircleArc`·`DrawDebugSphere`·`DrawDebugCylinder`·`DrawDebugCone`·`DrawDebugCapsule`·`DrawDebugFrustum`·`DrawDebugCamera`·`DrawDebugSolidBox`·`DrawDebugMesh`·`DrawDebugSolidPlane`·`FlushPersistentDebugLines`.
   - 인자 순서·기본값은 UE와 같다(`persistent = false`, `lifeTime = -1`, `depthGroup = World`, `thickness = 0`). batcher 고르기·수명은 UE 규칙 그대로다.
   - `ROCKS_DEBUG_DRAWING`이 0이면 빈 inline이다(UE와 같다). World에 `LineBatchSubsystem`이 없으면 무동작이다.
-  - 문자열(`DrawDebugString`)·canvas·float history·spline은 뒤다(글꼴 FT3·canvas가 필요 — 주의). 전용 서버의 클라이언트 전달은 네트워크 단계다(지금은 그리기만 — 전용 서버 World에는 렌더 장면이 없어 결과가 같다).
+  - 문자열(`DrawDebugString`)은 [엔진 런타임 45장](../EngineRuntime/45-DebugText.ko.md)이다. canvas·float history·spline은 뒤다. 전용 서버의 클라이언트 전달은 네트워크 단계다(지금은 그리기만 — 전용 서버 World에는 렌더 장면이 없어 결과가 같다).
 - **packet 연결.** `RenderSceneSubsystem::BuildChanges`가 batcher 넷을 단순 요소 집합(수집: `ROCKS_DEBUG_DRAWING`이면 Debug, 아니면 Normal — UE proxy 규칙, 깊이 그룹: batcher 쪽, view: 모든 view)으로 arena에 복사해 packet `simpleElements`에 싣는다. 비었으면 싣지 않는다. 메시는 새 단순 요소 `RenderSimpleTriangle`(world 꼭짓점 셋·색)로 싣는다.
   - UE와 다른 점(주의만): UE 메시는 `DebugMeshMaterial` 메시 배치라 디버그 빌드에서도 장면에 그린다. Rocks는 같은 수집의 unlit 삼각형이다(디버그 빌드면 PC9b 합성 — 결과는 tone map을 받지 않는다).
   - 단순 요소 삼각형은 일반·합성 경로에서 기존 삼각형 목록(두꺼운 선·점)과 같은 그리기에 든다(정점 = clip 좌표, 근평면 자르기는 삼각형 단위 — 꼭짓점 중 하나라도 근평면 뒤면 그 삼각형을 다각형으로 잘라 붙인다).
