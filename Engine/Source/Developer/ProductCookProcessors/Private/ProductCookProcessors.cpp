@@ -1,3 +1,5 @@
+#include "CookTagDictionary.h"
+
 #include <ProductCookProcessors/ProductCookProcessors.h>
 
 #include <Core/Module/ModuleEntry.h>
@@ -100,6 +102,22 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     }
 
     if (auto registered = RegisterGameFeatureDataCookProcessor(&processors.gameFeatureData, table);
+        !registered) {
+        return registered;
+    }
+
+    // 배치가 없는 호스트에서는 능력 효과를 쿠킹하려 할 때 처리기가 이유를 남긴다.
+    if (processors.layout != nullptr) {
+        auto built = BuildCookTagDictionary(processors.formats.GetAllocator(), *processors.layout,
+                                            processors.tags);
+        if (!built) {
+            return Result<void>::Failure(built.Error());
+        }
+
+        processors.abilityEffect.SetTags(built.Value() ? &processors.tags : nullptr);
+    }
+
+    if (auto registered = RegisterAbilityEffectCookProcessor(&processors.abilityEffect, table);
         !registered) {
         return registered;
     }

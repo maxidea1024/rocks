@@ -432,6 +432,7 @@ Result<void> HostRegisterProcessors(EditorAssetSourceHost::Impl& impl) noexcept 
 
     impl.product = Move(made.Value());
     impl.product->settings = impl.desc.settings;
+    impl.product->layout = impl.desc.layout;
     if (auto registered = RegisterProductCookProcessors(impl.product.Get(), impl.processors);
         !registered) {
         return registered;

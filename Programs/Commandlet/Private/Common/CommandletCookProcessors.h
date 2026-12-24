@@ -12,8 +12,13 @@
 //
 // 사용 예(CommandletHost):
 //   CommandletCookProcessors cook(allocator);
-//   assetContext.cookProcessors = {&RegisterCommandletCookProcessors, &cook};
+//   assetContext.cookProcessors = {&RegisterCommandletCookProcessors, &cook,
+//                                  &PrepareCommandletCookProcessors};
 namespace rocks {
+
+namespace commandlet_host {
+struct EditSession;
+} // namespace commandlet_host
 
 // 명령 동안 산다. 전역 원천 연결은 처음 등록이 만들고 묶음이 파괴될 때 뗀다.
 struct CommandletCookProcessors {
@@ -23,6 +28,12 @@ struct CommandletCookProcessors {
     ProductCookProcessors processors;
     UniquePtr<MaterialCookRunBinding> binding;
 };
+
+// state(CommandletCookProcessors*)의 처리기가 session의 프로젝트에서 태그 원본을 찾게 한다
+// (Docs/Design/Abilities 3.6절). 등록 앞에 부른다. session은 등록이 끝날 때까지 산다. 오류: null
+// state InvalidArgument.
+Result<void> PrepareCommandletCookProcessors(void* state,
+                                             const commandlet_host::EditSession& session) noexcept;
 
 // state(CommandletCookProcessors*)의 제품 처리기를 table에 등록하고, 아직 없으면 실행 안 표·다시
 // 만들기 hook을 전역 원천에 건다. 오류: null state InvalidArgument, RegisterProductCookProcessors의

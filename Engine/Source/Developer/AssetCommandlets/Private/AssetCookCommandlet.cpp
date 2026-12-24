@@ -579,10 +579,18 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
 
     DefaultCookProcessor processor;
     CookProcessorTable processors(allocator, session.types.Types(), processor);
-    if (command.cookProcessors.registerProcessors != nullptr) {
-        if (auto registered =
-                command.cookProcessors.registerProcessors(command.cookProcessors.state, processors);
-            !registered) {
+    const AssetCookProcessorSetup& setup = command.cookProcessors;
+    if (setup.prepare != nullptr) {
+        if (auto prepared = setup.prepare(setup.state, session); !prepared) {
+            return prepared.Error() == ErrorCode::OutOfMemory
+                       ? Result<int32>::Failure(prepared.Error())
+                       : Fail(output, allocator, CookName, 1, "{}: cannot prepare cook processors",
+                              ErrorCodeName(prepared.Error()));
+        }
+    }
+
+    if (setup.registerProcessors != nullptr) {
+        if (auto registered = setup.registerProcessors(setup.state, processors); !registered) {
             return registered.Error() == ErrorCode::OutOfMemory
                        ? Result<int32>::Failure(registered.Error())
                        : Fail(output, allocator, CookName, 1, "{}: cannot register cook processors",

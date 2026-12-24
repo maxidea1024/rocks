@@ -113,6 +113,8 @@ struct AssetTypeHookSetup {
     void* state = nullptr;
 };
 
+struct EditSession;
+
 // asset-cook의 쿠킹 처리기 등록이다(Docs/Design/AssetSystem 12.14절 — 표를 만든 뒤 부른다):
 // table(기본 처리기를 fallback으로 둔 세션 표)에 처리기를 등록한다. 처리기는 state가 소유하고 명령
 // 동안 산다. 실패하면 그 오류로 명령이 실패한다. 없으면 기본 처리기만 쓴다. 제품은 텍스처·정적
@@ -120,12 +122,14 @@ struct AssetTypeHookSetup {
 // 레벨·prefab·머티리얼·머티리얼 인스턴스 처리기 묶음을 건다
 // (ProductCookProcessors 모듈 — 명령 실행 파일은 전역 머티리얼 원천 연결을 더한 감싸개, RocksStrata
 // 39장).
+// prepare(선택)는 등록 바로 앞에 불린다. 쿠킹하는 프로젝트를 알아야 하는 처리기에 열린 세션을 준다
+// (Docs/Design/Abilities 3.6절 — 태그 원본의 자리). 세션은 명령과 함께 사라지므로 등록이 끝난
+// 뒤에는 쓰지 않는다. 실패하면 등록하지 않고 그 오류로 명령이 실패한다.
 struct AssetCookProcessorSetup {
     Result<void> (*registerProcessors)(void* state, CookProcessorTable& table) noexcept = nullptr;
     void* state = nullptr;
+    Result<void> (*prepare)(void* state, const EditSession& session) noexcept = nullptr;
 };
-
-struct EditSession;
 
 // asset-cook의 Sparks 쿠킹 준비다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10):
 // `--sparks-program=<목록>`이 있으면 처리기 등록 뒤·CookProject 전에 begin(state, 세션, 목록 절대

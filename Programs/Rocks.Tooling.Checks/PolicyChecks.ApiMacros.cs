@@ -86,6 +86,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Abilities/Private/EffectSchedule.h",
         "Engine/Source/Runtime/Abilities/Private/EffectSpecState.h",
         "Engine/Source/Runtime/Abilities/Private/TagCountMap.h",
+        // 시험이 쿠킹 검사의 태그 사전을 직접 만든다(Abilities AB2d3).
+        "Engine/Source/Developer/ProductCookProcessors/Private/CookTagDictionary.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
         // 시험이 iOS·Mac 입력 대응 표를 Windows에서 직접 푼다.

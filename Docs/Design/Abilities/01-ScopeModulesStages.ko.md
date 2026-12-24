@@ -42,7 +42,7 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | `Abilities`(`Engine/Source/Runtime/`) | 이 문서의 실행 부분 전부 | GameplayTasks, Gameplay, World, Tags, CurveAssets, EngineAssets, InputActions, PropertyBinding, ScriptRuntime |
 | `AbilityCues`(`Engine/Source/Runtime/`) | 연출 에셋과 재생(8장). 소리·Plume에 기댄다 | Abilities, EnginePlume, EngineAudio |
 | `AbilityFeatures`(`Engine/Source/Runtime/`) | Game Feature action 둘(11.2절) | Abilities, GameFeatures |
-| `AbilitiesCook`(`Engine/Source/Developer/`) | 효과·능력 에셋의 쿠킹 검사(3.6절) | Abilities, AssetCooker |
+| `AbilitiesCook`(`Engine/Source/Developer/`) | 효과·능력 에셋의 쿠킹 검사(3.6절) | Abilities, AssetCooker, Tags |
 
 연출을 나누는 까닭은 전용 서버가 소리와 이펙트 없이 `Abilities`만 쓰기 때문이다. `Abilities`는 신호를 보내는 곳(`IAbilityCueSink`)만 안다.
 
@@ -129,3 +129,4 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 - 개정 9(2026-12-24): AB2d를 셋으로 나누고 AB2d1을 구현했다. lease의 통지와 끝나는 때, 읽을 곳, 다시 저장한 에셋(3.4절), 처음 효과 `startingEffects`(3.4절, 6.3절).
 - 개정 10(2026-12-24): AB2d2를 구현했다. 연출 신호를 켜고 끄는 때와 세는 방법, 딸린 값, 받는 인터페이스(8.2·8.3절).
 - 개정 11(2026-12-24): AB2d1·AB2d2 리뷰를 반영했다. World가 끝날 때 기다리던 함수를 놓는 규칙, 거절된 처음 효과의 Error(3.4절), 신호에 딸린 크기의 셈, 태그 사전이 없는 World의 신호, `AddCue`가 UE와 다른 점(8.2절).
+- 개정 12(2026-12-24): AB2d3을 구현했다. 효과의 쿠킹 처리기, 태그 사전의 원본과 없을 때, 쿠킹 키, 에셋 타입 모듈 목록(3.6절).

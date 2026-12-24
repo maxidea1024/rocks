@@ -409,7 +409,10 @@ enum class AssetDiagnosticCode : uint16 {
     // GameFeatureData 쿠킹 검증(Docs/Design/ModularGameplay 6.3절 — 오류): 빈 action, 쿠킹이 빼는
     // 클래스의 action, action 자신의 데이터 검사 실패다(이유는 로그). 게임에서 그 기능을 켤 수
     // 없다.
-    InvalidGameFeatureData
+    InvalidGameFeatureData,
+    // AbilityEffect 쿠킹 검증(Docs/Design/Abilities 3.6절 — 오류): 없는 수치·태그·커브 행, 서로
+    // 맞지 않는 칸처럼 적용할 수 없는 효과다(이유는 로그). 게임도 그 효과를 읽지 않는다.
+    InvalidAbilityEffect
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

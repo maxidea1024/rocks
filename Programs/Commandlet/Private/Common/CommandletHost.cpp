@@ -346,7 +346,8 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     assetContext.importTranslator = {&TranslateTextureImportArguments, nullptr};
     // 쿠킹 처리기다(텍스처 12.14절, 정적·스킨 메시·애니메이션 클립 — MeshAnimationAssets 13.1절 1).
     CommandletCookProcessors cookProcessors(allocator);
-    assetContext.cookProcessors = {&RegisterCommandletCookProcessors, &cookProcessors};
+    assetContext.cookProcessors = {&RegisterCommandletCookProcessors, &cookProcessors,
+                                   &PrepareCommandletCookProcessors};
     // Sparks 레벨 쿠킹 준비다(`--sparks-program` — ScriptRuntime 38-EI6f3b.ko.md 32.129절
     // b2-D10: 레벨 binder·클래스 키 공급).
     CommandletCookScripts cookScripts(allocator, cookProcessors);

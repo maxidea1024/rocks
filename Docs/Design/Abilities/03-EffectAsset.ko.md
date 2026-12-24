@@ -97,9 +97,16 @@ World 객체는 에셋을 강하게 가리킬 수 없다(ERD60). 컴포넌트의
 
 ## 3.6 쿠킹 검사
 
-`AbilitiesCook`(AB2d)이 에셋마다 본다. 사본을 만들 때와 같은 함수(`ValidateAbilityEffect`)를 쓴다. 잘못 하나는 `AbilityEffectIssue{kind, part, item}`이다. `part`는 자리(기간, 최대 기간, 주기, 변경, 넘침 효과, 연출 신호, 효과 전체)이고 `item`은 목록 안의 번호다. 편집기도 이 값으로 칸을 표시한다. 같은 자리의 같은 잘못은 한 번만 적는다.
+Developer 모듈 `AbilitiesCook`의 쿠킹 처리기 `AbilityEffectCookProcessor`가 효과 에셋마다 본다. 사본을 만들 때와 같은 함수(`ValidateAbilityEffect`)를 쓴다. 잘못이 있으면 잘못마다 Error를 한 줄 남기고, 진단 `InvalidAbilityEffect`로 쿠킹이 실패한다. 없으면 기본 쓰기다. 언어별 에셋 판은 받지 않는다. 능력 에셋의 처리기는 능력과 함께 넣는다(AB4).
 
-- Sparks로 만든 수치 묶음과 능력 클래스는 쿠킹 때 등록되어 있지 않을 수 있다(StateTree 13.4절). 그런 클래스의 수치 이름과 파라미터 이름은 쿠킹에서 보지 않고 사본을 만들 때 본다. 그래서 모르는 묶음(`UnknownAttributeSet`), 등록되었지만 수치 묶음이 아닌 클래스(`NotAttributeSet`), 없는 수치(`UnknownAttribute`)를 가르고, 쿠킹은 모르는 묶음만 넘긴다. 나머지 검사는 그대로 한다.
+잘못 하나는 `AbilityEffectIssue{kind, part, item}`이다. `part`는 자리(기간, 최대 기간, 주기, 변경, 넘침 효과, 연출 신호, 효과 전체)이고 `item`은 목록 안의 번호다. 편집기도 이 값으로 칸을 표시한다. 같은 자리의 같은 잘못은 한 번만 적는다.
+
+- 태그는 태그 사전에서 찾는다. 사전은 제품 처리기 묶음(`ProductCookProcessors`)이 처리기를 등록할 때 만든다. 원본은 쿠킹하는 프로그램에 링크된 C++ 선언, 그 뒤 엔진·프로젝트·켜진 플러그인의 `Config/Tags`다. 에디터 셸과 Sparks 사전이 쓰는 함수(`BuildSparksTagDictionary`)와 같다. 쿠킹할 프로젝트는 `ProductCookProcessors::layout`이 알려 준다. `asset-cook`은 세션을 연 뒤에야 알 수 있어 `AssetCookProcessorSetup::prepare`로 등록 바로 앞에 준다.
+- 태그 원본이 틀렸으면 이유를 Error로 한 번 남기고 사전 없이 계속한다. 그때는 효과의 쿠킹만 `DependencyFailed`로 실패한다. 효과를 쓰지 않는 프로젝트의 쿠킹까지 막을 까닭이 없다.
+- 게임의 C++ 모듈에서만 선언한 태그는 그 모듈을 링크하지 않은 `asset-cook`이 모른다. 오타와 구별할 수 없으므로 없는 태그로 본다. 효과에 쓰는 태그는 `Config/Tags`에도 적는다. 같은 이름은 한 태그가 된다.
+- 쿠킹 키에 사전의 해시를 더한다(`WriteDerivedKey`). 태그가 바뀌면 효과를 모두 다시 검사한다. 효과를 가리키는 에셋의 키는 바뀌지 않는다. 에디터의 에셋 소스는 시작할 때 읽은 사전을 쓴다. 태그 파일을 고쳤으면 에디터를 다시 연다.
+- 효과 에셋을 명령(`asset-cook`·`asset-new` 등)과 에디터가 열려면 그 타입의 모듈이 에셋 타입 모듈 목록(`AssetTypeModules`)에 있어야 한다. `Abilities`와 함께 빠져 있던 `GameFeatures`(기능 데이터)와 `GameplayInteractions`(의존하는 StateTree·행동 트리·Blackboard·EQS·Smart Object 정의까지)를 더했다.
+- Sparks로 만든 수치 묶음과 능력 클래스는 쿠킹 때 등록되어 있지 않을 수 있다(StateTree 13.4절). 그런 클래스의 수치 이름과 파라미터 이름은 쿠킹에서 보지 않고 사본을 만들 때 본다. 그래서 모르는 묶음(`UnknownAttributeSet`), 등록되었지만 수치 묶음이 아닌 클래스(`NotAttributeSet`), 없는 수치(`UnknownAttribute`)를 가르고, 쿠킹은 모르는 묶음만 Info를 남기고 넘긴다. 나머지 검사는 그대로 한다.
 - 효과: 패키지의 대표 에셋이 아님(넘침 효과가 가리키는 것도 본다), 없는 수치·태그·커브 행, 행이나 수치 이름만 있고 테이블이나 묶음이 빔, 크기가 빈 변경, `Timed`인데 기간이 없음, `Instant`인데 주기·쌓기·태그 주기·계속 조건이 있음, `clearOnOverflow`인데 `denyOverflow`가 아님(UE는 말없이 아무 일도 하지 않는다), 어느 레벨에서나 1ms보다 짧은 기간·최대 기간·주기(레벨이나 수치에 따라 바뀌는 값은 적용할 때 본다), 유한하지 않은 수, 0부터 9까지가 아닌 단계, 모양이 깨진 태그 질의, 태그도 이름도 없는 `CallerMagnitude`, 태그가 없는 연출 신호, 같은 종류의 규칙 둘, 주기 효과에 `RemoveOther`(UE도 막는다), 쌓이는 수에 한도가 없는데 넘침 칸(`overflowEffects`·`denyOverflow`·`clearOnOverflow`)을 씀. 규칙에 대한 것은 AB3에서 넣는다. 규칙에 딸린 칸은 그 규칙을 켰을 때만 본다. `Infinite` 효과에 남은 `duration`, 주기가 0일 때의 커브, 쌓지 않을 때의 한도와 넘침 칸은 틀렸어도 잘못이 아니고 사본에도 옮기지 않는다. `scaleByStacks`는 쌓지 않아도 옮긴다. 쌓지 않는 효과도 한 번에 여럿(`SetStackCount`)을 적용할 수 있기 때문이다. UE 편집기가 이 칸들을 끄는 것과 같다.
 - UE는 쌓기 `Extend`와 `Clear`가 아닌 만료를 함께 쓰면 경고한다. 만료 뒤에 늘어난 전체 기간으로 다시 재기 때문이다. Rocks는 늘어나기 전의 기간으로 다시 재므로(4.4절) 막지 않는다.
 - 능력: 태그를 주지 않는 재사용 대기 효과(ABD10), 즉시가 아닌 비용 효과, 비용에 더하기가 아닌 변경(6.4절), 비용이나 대기 효과에 확률 규칙(6.5절), 클래스에 없는 파라미터 이름.

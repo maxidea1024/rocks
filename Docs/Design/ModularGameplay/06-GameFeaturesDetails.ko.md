@@ -80,7 +80,7 @@ Sparks 클래스는 에셋이 아니라 프로그램에 들어 있으므로 컴�
 - 부분 쿠킹과 에디터의 에셋 준비는 PrimaryAsset 표시만 한다. 데이터 에셋을 뿌리로 넣거나 없다고 멈추지 않는다. 레벨 하나를 쿠킹하는 데 모든 기능의 콘텐츠를 끌어오지 않게 하려는 것이다.
 - `Content` 폴더가 없는 기능은 마운트도 없어서 대상 계산이 알 수 없다. 쿠킹이 대상의 플러그인을 해석할 때(`ProjectCookPluginMounts`) 오류로 알린다.
 - 이 규칙은 `AssetCooker`에 있고 타입은 보지 않는다. 엔진 모듈의 클래스를 쿠커가 알 필요가 없게 하려는 것이다. 타입이 다르면 등록할 때 `TypeMismatch`다.
-- `GameFeatureData`의 쿠킹 처리기는 Developer 모듈 `GameFeaturesCook`에 있다. `ValidateGameFeatureData`가 문제를 찾으면 이유를 Error로 남기고 진단 `InvalidGameFeatureData`로 실패한다. 문제가 없으면 기본 쓰기다. 언어별 판은 받지 않는다. 기능은 원본 경로로 데이터를 찾기 때문이다.
+- `GameFeatureData`의 쿠킹 처리기는 Developer 모듈 `GameFeaturesCook`에 있다. `ValidateGameFeatureData`가 문제를 찾으면 이유를 Error로 남기고 진단 `InvalidGameFeatureData`로 실패한다. 문제가 없으면 기본 쓰기다. 언어별 판은 받지 않는다. 기능은 원본 경로로 데이터를 찾기 때문이다. `asset-cook`과 `asset-new`가 이 타입을 알도록 `GameFeatures`를 에셋 타입 모듈 목록(`AssetTypeModules`)에 넣는다([Abilities](../Abilities/03-EffectAsset.ko.md) 3.6절).
 - `AssetManager::HasBundle(asset, name)`을 더한다. 빈 bundle은 매니페스트에 없고 `LoadPrimaryAsset`은 없는 이름을 거부하므로, 있는 것만 골라 부른다.
 
 ## 6.4 상태 기계(MG6c)

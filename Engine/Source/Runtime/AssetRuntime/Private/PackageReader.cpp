@@ -1227,6 +1227,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "InvalidWidgetAsset";
     case AssetDiagnosticCode::InvalidGameFeatureData:
         return "InvalidGameFeatureData";
+    case AssetDiagnosticCode::InvalidAbilityEffect:
+        return "InvalidAbilityEffect";
     case AssetDiagnosticCode::LevelScriptCollider:
         return "LevelScriptCollider";
     case AssetDiagnosticCode::ClothLodMapTrimmed:

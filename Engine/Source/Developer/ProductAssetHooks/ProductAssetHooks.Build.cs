@@ -20,8 +20,9 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // 06.12.13-BasicModules.ko.md PU4f1a). InputActions, UiScreens and UiWorld are asset type modules too (input action and context
     // assets, input icon sets, screen and game screen widgets — Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4a): linked
     // here for the same reason. SubtitleUi: the subtitle widget class that subtitle WidgetAssets name as their controller
-    // (Docs/Design/AudioSystem section 3.59.4).
+    // (Docs/Design/AudioSystem section 3.59.4). Abilities, GameFeatures and GameplayInteractions: the ability effect, game feature data, state tree,
+    // behavior tree, blackboard, environment query and smart object definition assets (Docs/Design/Abilities section 3.6), linked for the same reason.
     protected override string[] PrivateDependencies =>
         ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWorld", "SubtitleUi"];
+            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "GameFeatures", "GameplayInteractions"];
 }
