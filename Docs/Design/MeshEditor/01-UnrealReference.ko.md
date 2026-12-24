@@ -13,8 +13,8 @@
    - Preview Scene Settings(`StaticMeshEditor_PreviewScene`)와 Secondary Toolbar(`StaticMeshEditor_SecondaryToolbar`)는 탭 생성기만 있고 기본 배치에 없다(Window 메뉴로 연다).
 3. **툴바**(공통 `CommonActions` 뒤):
    - `Mesh` 묶음: Reimport Mesh(+ 펼침: Reimport Mesh·Reimport Mesh With New File·Reimport Mesh + LODs·… With New File), Reimport Mesh With Dialog(+ 같은 펼침).
-   - `Command` 묶음: Collision 콤보(Simple·Complex Collision 보기 등 그리기 옵션), UV 콤보(UV 채널 보기).
-4. **Asset 메뉴 `AssetEditorActions`**: 충돌 만들기 명령(Add Box·Sphere·Capsule Simplified Collision, Add 10DOP-X·Y·Z·18DOP·26DOP Simplified Collision, Auto Convex Collision, Remove Collision, Convert Boxes to Convex)과 LOD·UV 도구다.
+   - `Command` 묶음: Collision 콤보(메뉴 막대의 Collision 메뉴와 같은 내용), UV 콤보(UV 채널 보기).
+4. **Collision 메뉴**(메뉴 막대에서 Asset 뒤): 충돌 만들기 명령(Add Box·Sphere·Capsule Simplified Collision, Add 10DOP-X·Y·Z·18DOP·26DOP Simplified Collision, Auto Convex Collision, Remove Collision, Convert Boxes to Convex)과 고른 충돌의 지우기·복제·복사·붙여넣기다. 순서는 [16.4절](16-MX8StaticMesh.ko.md)이다. Asset 메뉴 `AssetEditorActions`에는 Find Source, Additional Data, Bake Out Materials가 있다.
 5. **보기 토글**(viewport Show 메뉴): Wireframe, Vert Colors, Grid, Bounds, Simple Collision, Complex Collision, Sockets, Normals, Tangents, Binormals, Vertices, Show Pivot, UV, Additional Data, Nanite Fallback, Visualize Distance Field, Ray Tracing Fallback, Physical Material Masks. Reset Camera.
 
 ### 1.2 스킨 메시 편집기(`ED/SkeletalMeshEditor`)
